@@ -41,8 +41,17 @@ export function playbookPromptBlocks(markdown) {
     const wasInFence = fence !== null;
     fence = nextFence(fence, line);
     if (wasInFence || fence) { if (current) current.lines.push(line); continue; }
-    const heading = line.match(/^#{1,6}\s+(.+?)\s*$/);
-    if (heading) { flush(); if (heading[1].includes('提示词')) current = {title:heading[1], lines:[]}; continue; }
+    const heading = line.match(/^(#{1,6})\s+(.+?)\s*$/);
+    if (heading) {
+      const level = heading[1].length;
+      // A prompt block often pastes a whole document with its own big headings (# / ##),
+      // e.g. "#### B1 · 真实图提示词" followed by "# 现行真实图提示词". Those belong to the block.
+      // Only a heading at most one level bigger than the block heading ends it.
+      if (current && level < current.level - 1) { current.lines.push(line); continue; }
+      flush();
+      if (heading[2].includes('提示词')) current = {title:heading[2], level, lines:[]};
+      continue;
+    }
     if (current) current.lines.push(line);
   }
   flush();

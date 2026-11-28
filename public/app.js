@@ -16089,10 +16089,15 @@ function playbookPromptBlocks(markdown) {
       if (current3) current3.lines.push(line);
       continue;
     }
-    const heading = line.match(/^#{1,6}\s+(.+?)\s*$/);
+    const heading = line.match(/^(#{1,6})\s+(.+?)\s*$/);
     if (heading) {
+      const level = heading[1].length;
+      if (current3 && level < current3.level - 1) {
+        current3.lines.push(line);
+        continue;
+      }
       flush();
-      if (heading[1].includes("提示词")) current3 = { title: heading[1], lines: [] };
+      if (heading[2].includes("提示词")) current3 = { title: heading[2], level, lines: [] };
       continue;
     }
     if (current3) current3.lines.push(line);

@@ -127,3 +127,30 @@ test('renderPromptPage renders the complete un-truncated prompt block in the car
   assert.match(html, /7\. AI海报：6 种风格与 12 套配色/);
   assert.match(html, /共 <strong>1<\/strong> 份提示词/);
 });
+
+test('a pasted document with bigger headings stays inside its prompt card', () => {
+  const md = [
+    '### 第二部分 · 提示词',
+    '#### 怎么用',
+    '说明',
+    '#### B1 · 真实图提示词',
+    '最后更新：2026-11-22',
+    '# 现行真实图提示词',
+    '真实图正文',
+    '#### B2 · AI海报提示词',
+    '最后更新：2026-11-25',
+    '# 现行AI海报提示词',
+    '海报说明',
+    '## 执行入口（助手临时生成每篇提示词时必须遵守）',
+    '海报模板',
+    '#### C1 · 转移对话提示词',
+    '转移内容',
+    '### 第三部分 · 技能包',
+    '# 不属于任何提示词',
+  ].join('\n');
+  const blocks = playbookPromptBlocks(md);
+  assert.deepEqual(blocks.map(b => b.title), ['B1 · 真实图提示词', 'B2 · AI海报提示词', 'C1 · 转移对话提示词']);
+  assert.match(blocks[0].content, /# 现行真实图提示词\n真实图正文/);
+  assert.match(blocks[1].content, /海报说明[\s\S]*## 执行入口[\s\S]*海报模板/);
+  assert.equal(blocks[2].content, '转移内容');
+});
