@@ -758,7 +758,15 @@ export const reviewFunnelRelease=Object.freeze({
   baseline:'d3ee78ac-508e-41eb-8cf8-9547b9b2e93a',
   bytes:3378842,sha256:'7a00f565c1fd21b1ea272dc54a454a264b43780cd3a10f355fddd5ad2fc82d2c',
   label:'production-review-funnel'});
-const acceptedRelease=commit=>commit===reviewFunnelRelease.commit?reviewFunnelRelease:
+// Content review prompts page: a pasted document inside one prompt no longer splits into several cards. Frontend only, no migrations.
+export const promptCardsRelease=Object.freeze({
+  commit:'de40431a2fc77a64e2e195b665223c31ac821ad9',
+  tree:'ff45dcf367430fe07a80510b5cda88d1c84ce94b',
+  baseline:'f20fc6ee-0b54-4c65-af8d-2981eb23c97c',
+  bytes:3379008,sha256:'336764765d7106731f187ecea5ed329c72884c237bfa14f1771eb7715924ee19',
+  label:'production-prompt-cards'});
+const acceptedRelease=commit=>commit===promptCardsRelease.commit?promptCardsRelease:
+  commit===reviewFunnelRelease.commit?reviewFunnelRelease:
   commit===noLoginPopupRelease.commit?noLoginPopupRelease:
   commit===notesSplitBackfillRelease.commit?notesSplitBackfillRelease:
   commit===privacyPolicyRelease.commit?privacyPolicyRelease:
