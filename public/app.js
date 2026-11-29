@@ -11370,7 +11370,9 @@ init_dom();
 init_format();
 init_entry();
 init_modal();
-var FILTERS = [["all", "全部"], ["idea", "想法"], ["todo", "已转待办"], ["landed", "已落地"]];
+var FILTERS = [["all", "全部"], ["idea", "想法"], ["todo", "已转待办"], ["landed", "已落地"], ["dropped", "不做了"]];
+var SINK = { landed: 1, dropped: 2 };
+var MARKS = { landed: '<span class="idea-done-mark" aria-label="已落地">✅</span> ', dropped: '<span class="idea-drop-mark" aria-label="不做了">⊘</span> ' };
 var view = { items: [], total: 0, truncated: false, filter: "all", open: /* @__PURE__ */ new Set(), loaded: false, readOnly: false, error: "" };
 var day4 = (value) => value ? `${Number(value.slice(5, 7))}月${Number(value.slice(8, 10))}日` : "";
 var stamp2 = (line) => /^\s*✅/.test(line);
@@ -11400,11 +11402,11 @@ function card(item, readOnly) {
   return `<article class="idea-card" data-status="${e(item.status)}" data-idea="${e(item.id)}">
 <header class="idea-card-head"><span class="idea-status idea-status-${e(item.status)}">${e(item.label)}</span>${stars}
 <time datetime="${e(item.created_at)}">${e(day4(item.date))}</time>${landed}</header>
-<h3 class="idea-title">${item.status === "landed" ? '<span class="idea-done-mark" aria-label="已落地">✅</span> ' : ""}${e(ideaTitle(item.text))}</h3>
+<h3 class="idea-title">${MARKS[item.status] || ""}<span class="idea-title-text">${e(ideaTitle(item.text))}</span></h3>
 ${body4 ? `<p class="idea-body${long && !open ? " clamped" : ""}">${e(body4)}</p>${long ? `<button class="btn text small" type="button" data-action="idea-expand" data-id="${e(item.id)}">${open ? "收起" : "展开"}</button>` : ""}` : ""}
 ${item.todos.length ? `<ul class="idea-todos" aria-label="关联的待办">${item.todos.map(todoLine).join("")}</ul>` : ""}
 ${readOnly ? "" : `<footer class="idea-card-foot"><a class="btn text small" href="/?page=notes&date=${e(item.date)}${item.category === "work" ? "&notes_category=work" : ""}" data-nav="notes" data-notes-date="${e(item.date)}" data-notes-category="${item.category === "work" ? "work" : "life"}">在碎碎念里看</a>
-${item.status === "landed" ? "" : `<button class="btn small primary" type="button" data-action="idea-todo" data-id="${e(item.id)}">转成待办</button>`}</footer>`}
+${SINK[item.status] ? "" : `<button class="btn small primary" type="button" data-action="idea-todo" data-id="${e(item.id)}">转成待办</button>`}</footer>`}
 </article>`;
 }
 function renderIdeas(state2 = view) {
@@ -11412,7 +11414,7 @@ function renderIdeas(state2 = view) {
   if (state2.error) return `<section class="ideas-page"><p class="form-message" role="alert">${e(state2.error)}</p>
 <button class="btn" type="button" data-action="ideas-reload">重新读取</button></section>`;
   const counts = Object.fromEntries(FILTERS.map(([id2]) => [id2, id2 === "all" ? state2.items.length : state2.items.filter((item) => item.status === id2).length]));
-  const shown2 = state2.items.filter((item) => state2.filter === "all" || item.status === state2.filter).map((item, index) => [item, index]).sort(([a, i], [b, j]) => (a.status === "landed") - (b.status === "landed") || i - j).map(([item]) => item);
+  const shown2 = state2.items.filter((item) => state2.filter === "all" || item.status === state2.filter).map((item, index) => [item, index]).sort(([a, i], [b, j]) => (SINK[a.status] || 0) - (SINK[b.status] || 0) || i - j).map(([item]) => item);
   const tabs = FILTERS.map(([id2, label]) => `<button type="button" role="tab" aria-selected="${state2.filter === id2}" data-action="ideas-filter" data-filter="${id2}">${label}<span>${counts[id2]}</span></button>`).join("");
   const empty3 = state2.items.length ? `<p class="ideas-empty">这一栏还没有想法。</p>` : `<div class="ideas-empty"><p>想法池还是空的。</p><p class="muted">在碎碎念里点一条下面的「放进想法池」，它就会出现在这里。</p></div>`;
   return `<section class="ideas-page">

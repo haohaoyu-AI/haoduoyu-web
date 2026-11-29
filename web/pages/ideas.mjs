@@ -9,7 +9,10 @@ import { toast } from "../ui/toast.mjs";
 import { smartDayLabel } from "./todo-smart.mjs";
 import { settleQueuedTodo } from "./todo-actions.mjs";
 
-const FILTERS = [["all", "全部"], ["idea", "想法"], ["todo", "已转待办"], ["landed", "已落地"]];
+const FILTERS = [["all", "全部"], ["idea", "想法"], ["todo", "已转待办"], ["landed", "已落地"], ["dropped", "不做了"]];
+// In 全部: open ideas first, then 已落地, then 不做了 at the very end.
+const SINK = {landed: 1, dropped: 2};
+const MARKS = {landed: '<span class="idea-done-mark" aria-label="已落地">✅</span> ', dropped: '<span class="idea-drop-mark" aria-label="不做了">⊘</span> '};
 const view = { items: [], total: 0, truncated: false, filter: "all", open: new Set(), loaded: false, readOnly: false, error: "" };
 
 const day = value => value ? `${Number(value.slice(5, 7))}月${Number(value.slice(8, 10))}日` : "";
@@ -45,14 +48,14 @@ function card(item, readOnly) {
   return `<article class="idea-card" data-status="${e(item.status)}" data-idea="${e(item.id)}">
 <header class="idea-card-head"><span class="idea-status idea-status-${e(item.status)}">${e(item.label)}</span>${stars}
 <time datetime="${e(item.created_at)}">${e(day(item.date))}</time>${landed}</header>
-<h3 class="idea-title">${item.status === "landed" ? '<span class="idea-done-mark" aria-label="已落地">✅</span> ' : ""}${e(ideaTitle(item.text))}</h3>
+<h3 class="idea-title">${MARKS[item.status] || ""}<span class="idea-title-text">${e(ideaTitle(item.text))}</span></h3>
 ${body ? `<p class="idea-body${long && !open ? " clamped" : ""}">${e(body)}</p>${long ? `<button class="btn text small" type="button" ` +
   `data-action="idea-expand" data-id="${e(item.id)}">${open ? "收起" : "展开"}</button>` : ""}` : ""}
 ${item.todos.length ? `<ul class="idea-todos" aria-label="关联的待办">${item.todos.map(todoLine).join("")}</ul>` : ""}
 ${readOnly ? "" : `<footer class="idea-card-foot"><a class="btn text small" href="/?page=notes&date=${e(item.date)}` +
   `${item.category === "work" ? "&notes_category=work" : ""}" data-nav="notes" data-notes-date="${e(item.date)}" ` +
   `data-notes-category="${item.category === "work" ? "work" : "life"}">在碎碎念里看</a>
-${item.status === "landed" ? "" : `<button class="btn small primary" type="button" data-action="idea-todo" data-id="${e(item.id)}">转成待办</button>`}</footer>`}
+${SINK[item.status] ? "" : `<button class="btn small primary" type="button" data-action="idea-todo" data-id="${e(item.id)}">转成待办</button>`}</footer>`}
 </article>`;
 }
 export function renderIdeas(state = view) {
@@ -60,9 +63,8 @@ export function renderIdeas(state = view) {
   if (state.error) return `<section class="ideas-page"><p class="form-message" role="alert">${e(state.error)}</p>
 <button class="btn" type="button" data-action="ideas-reload">重新读取</button></section>`;
   const counts = Object.fromEntries(FILTERS.map(([id]) => [id, id === "all" ? state.items.length : state.items.filter(item => item.status === id).length]));
-  // In 全部, ideas still to do come first and the landed ones sink to the end (newest first within each).
   const shown = state.items.filter(item => state.filter === "all" || item.status === state.filter)
-    .map((item, index) => [item, index]).sort(([a, i], [b, j]) => (a.status === "landed") - (b.status === "landed") || i - j).map(([item]) => item);
+    .map((item, index) => [item, index]).sort(([a, i], [b, j]) => (SINK[a.status] || 0) - (SINK[b.status] || 0) || i - j).map(([item]) => item);
   const tabs = FILTERS.map(([id, label]) => `<button type="button" role="tab" aria-selected="${state.filter === id}" data-action="ideas-filter" data-filter="${
     id}">${label}<span>${counts[id]}</span></button>`).join("");
   const empty = state.items.length ? `<p class="ideas-empty">这一栏还没有想法。</p>` :
