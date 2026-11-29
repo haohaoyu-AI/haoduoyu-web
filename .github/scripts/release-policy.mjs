@@ -772,7 +772,15 @@ export const diaryTitleMobileRelease=Object.freeze({
   baseline:'bdb23650-9cd9-4bf0-829b-14550aa9847c',
   bytes:3379134,sha256:'81b9b8ccfbec35f9937032cf48d51a6fee9e6dcd3716d67f35d5e063d175469c',
   label:'production-diary-title-mobile'});
-const acceptedRelease=commit=>commit===diaryTitleMobileRelease.commit?diaryTitleMobileRelease:
+// AI 日报「一页纸」tab: newest report signed 一页纸 shown first; kept out of the daily timeline. Frontend only, no migrations.
+export const onePagerRelease=Object.freeze({
+  commit:'9bd14de9313fe59c467b732b6b36837c20e40c72',
+  tree:'48b5ad75aa08244350b6d00e76e435558403b0ae',
+  baseline:'3cab9a54-3bb4-468d-bbd1-776c51d99b39',
+  bytes:3381079,sha256:'9f7857e3f084aab5eb17f351beb9cec1bb376483575521ed0fbdcceee4db79f3',
+  label:'production-one-pager'});
+const acceptedRelease=commit=>commit===onePagerRelease.commit?onePagerRelease:
+  commit===diaryTitleMobileRelease.commit?diaryTitleMobileRelease:
   commit===promptCardsRelease.commit?promptCardsRelease:
   commit===reviewFunnelRelease.commit?reviewFunnelRelease:
   commit===noLoginPopupRelease.commit?noLoginPopupRelease:
