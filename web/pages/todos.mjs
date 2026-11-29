@@ -387,7 +387,7 @@ function paintTodoDom() {
   const voice = $("#todo-form [data-action=voice-toggle]", root);
   if (voice) {
     voice.hidden = !state.me || Boolean(state.me.publicBusiness);
-    if (!voice.classList.contains("is-recording") && !voice.classList.contains("is-transcribing")) {
+    if (!voice.classList?.contains?.("is-recording") && !voice.classList?.contains?.("is-transcribing")) {
       voice.disabled = day.adding;
     }
   }

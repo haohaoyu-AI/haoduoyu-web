@@ -247,7 +247,7 @@ function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
   const voice = find('[data-action="voice-toggle"]');
   if (voice) {
     voice.hidden = item.deleted || !item.canEdit || !state.me || Boolean(state.me.publicBusiness);
-    if (!voice.classList.contains('is-recording') && !voice.classList.contains('is-transcribing')) {
+    if (!voice.classList?.contains?.('is-recording') && !voice.classList?.contains?.('is-transcribing')) {
       voice.disabled = busy || !item.canEdit;
     }
   }

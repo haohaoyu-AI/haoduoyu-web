@@ -779,7 +779,23 @@ export const onePagerRelease=Object.freeze({
   baseline:'3cab9a54-3bb4-468d-bbd1-776c51d99b39',
   bytes:3381079,sha256:'9f7857e3f084aab5eb17f351beb9cec1bb376483575521ed0fbdcceee4db79f3',
   label:'production-one-pager'});
-const acceptedRelease=commit=>commit===onePagerRelease.commit?onePagerRelease:
+// 想法池: landed ideas struck through; 不做了 ideas faded with their own filter. Read-side status only, no migrations.
+export const ideaStrikeRelease=Object.freeze({
+  commit:'89a80003d774999840c2faa197a3f9cf9c054ef2',
+  tree:'c8dad80a5769b2e05eb79ccc094fc4dbb1048b85',
+  baseline:'a1a65d28-716a-43a9-b9ff-dec2b65efa1a',
+  bytes:3382185,sha256:'99d3443bd515d1a9d399b3b7d0c9a43c5cbc2ea9bdf71ad2579557715f73886a',
+  label:'production-idea-strike'});
+// 想法池: one-tap 已落地 / 不做了 / 撤回 on each idea (rewrites its 状态 line); one date per card. Public /ideas adds has_todos. No migrations.
+export const ideaButtonsRelease=Object.freeze({
+  commit:'93f8c3ce69d24c30ee8125d56c588ee99e82c200',
+  tree:'fdde4d95c8f771d7559f0abbb4412167b38a4bff',
+  baseline:'4e1afbf7-ab9b-488c-80f6-d023eefe0c01',
+  bytes:3385395,sha256:'4bad2ce8c9e1adedd19988ad4210d107de0591984a944f46a1d2e8912e08910b',
+  label:'production-idea-buttons'});
+const acceptedRelease=commit=>commit===ideaButtonsRelease.commit?ideaButtonsRelease:
+  commit===ideaStrikeRelease.commit?ideaStrikeRelease:
+  commit===onePagerRelease.commit?onePagerRelease:
   commit===diaryTitleMobileRelease.commit?diaryTitleMobileRelease:
   commit===promptCardsRelease.commit?promptCardsRelease:
   commit===reviewFunnelRelease.commit?reviewFunnelRelease:

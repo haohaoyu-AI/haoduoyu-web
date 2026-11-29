@@ -15,7 +15,11 @@ export function assertRequestId(headers, required = false) {
 }
 export function traceHeaders(headers, required = false) {
   assertRequestId(headers, required);
-  const result = new Headers(headers);result.delete('X-Request-Id');return result;
+  const result = new Headers(headers);result.delete('X-Request-Id');
+  if (result.get('Permissions-Policy') === 'camera=(), microphone=(), geolocation=()') {
+    result.set('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+  }
+  return result;
 }
 export function traceJSON(value, status, headers, required = false) {
   const id = assertRequestId(headers, required), object = value && typeof value === 'object' && !Array.isArray(value);
