@@ -21,6 +21,7 @@ import { setMenu } from "./ui/menu.mjs";
 import { closeModal, openModal } from "./ui/modal.mjs";
 import { popover } from "./ui/popover.mjs";
 import { toast } from "./ui/toast.mjs";
+import { toggleVoiceInput } from "./core/voice-input.mjs";
 
 function actionCloseModal({}) {
   closeModal();
@@ -129,7 +130,8 @@ const actions = {
   "refresh": actionRefresh,
   "new-key": actionNewKey,
   "revoke-key": actionRevokeKey,
-  "copy-token": actionCopyToken
+  "copy-token": actionCopyToken,
+  "voice-toggle": ({ target }) => toggleVoiceInput(target)
 };
 export {
   actions

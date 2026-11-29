@@ -40,6 +40,7 @@ import {handleWorkReminders} from './work-reminders.mjs';
 import {handleAiReports} from './ai-reports.mjs';
 import {handleContentReview} from './content-review.mjs';
 import {handleOpenaiReview} from './openai-review.mjs';
+import {handleSpeechTranscribe} from './speech-transcribe.mjs';
 
 const prefix='/api/v1';
 const revalidatedStatic=new Set(['/app.js','/style.css','/memos.css','/favicon.svg','/openapi.json','/sw.js']);
@@ -296,6 +297,8 @@ async function handle(request,env,trace) {
     if(BODY_SUMMARY_ROUTES.includes(route))return handleBodySummary(db,request,route,dailyNotesOwner(env),env,origin);
     if(route==='/note-entries'||route.startsWith('/note-entries/'))
       return handleNoteEntries(db,request,route,env,origin,state.revision);
+    if(route==='/speech/transcribe')
+      return handleSpeechTranscribe(db,request,env,origin);
     if(route==='/ai-reports'||route.startsWith('/ai-reports/'))
       return handleAiReports(db,request,route,env,origin,state.revision);
     if(route==='/openai-review'||route.startsWith('/openai-review/'))
@@ -389,7 +392,7 @@ export default {
       'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
       // A page that brings its own policy (the Claude connector's approval page) keeps it.
       'Content-Security-Policy':response.headers.get('Content-Security-Policy')||"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
-      'Permissions-Policy':'camera=(), microphone=(), geolocation=()',
+      'Permissions-Policy':'camera=(), microphone=(self), geolocation=()',
     })) response.headers.set(key,value);
     if(response.status===500) logServerFailure(trace,caughtError,!didThrow);
     return response;

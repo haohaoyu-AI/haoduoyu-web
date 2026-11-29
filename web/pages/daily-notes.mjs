@@ -1,4 +1,5 @@
-import {e} from '../core/dom.mjs';
+import {e, icon} from '../core/dom.mjs';
+import {state} from '../core/state.mjs';
 import {dailyNotesToday, dailyNotesRouteCategory} from '../core/daily-notes-state.mjs';
 import {noteDraftNeedsAttention} from '../core/notes-editor-view.mjs';
 import {paintNoteSuggestion} from './note-suggest.mjs';
@@ -154,6 +155,8 @@ export function paintDailyNotes(root, item, {compatibility = false, editing = fa
 function entryControlsMarkup() {
   return '<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions">' +
     '<button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button>' +
+    '<button class="btn text voice-btn" type="button" data-action="voice-toggle" data-voice-target="note" aria-label="语音转文字" title="点击说话，自动转文字">' +
+      icon('mic', 16) + '<span>语音</span></button>' +
     '<span class="note-entry-send-feedback" role="status" aria-live="polite"></span>' +
     '<button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button>' +
     '<button class="btn text" type="button" data-note-entry-action="delete">删除</button></div>' +
@@ -241,6 +244,13 @@ function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
   save.setAttribute('aria-label', sendLabel);
   save.setAttribute('title', sendLabel);
   save.disabled = busy || !item.dirty || item.composing || item.phase === 'oversize';
+  const voice = find('[data-action="voice-toggle"]');
+  if (voice) {
+    voice.hidden = item.deleted || !item.canEdit || !state.me || Boolean(state.me.publicBusiness);
+    if (!voice.classList.contains('is-recording') && !voice.classList.contains('is-transcribing')) {
+      voice.disabled = busy || !item.canEdit;
+    }
+  }
   const feedback = find('.note-entry-send-feedback');
   feedback.textContent = item.pending ? '发送中…' : !item.manualSubmitted || item.dirty ? '' :
     item.phase === 'queued' ? '已存本机，待同步' : item.phase === 'saved' ? '发送成功' : '';

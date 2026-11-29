@@ -2,9 +2,11 @@ import { $, e, icon } from "../core/dom.mjs";
 import { resetSessionIndexes } from "../core/session-index-state.mjs";
 import { runtime } from "../core/state.mjs";
 import { stopPageEntry } from "../ui/entry.mjs";
+import { stopActiveVoiceRecording } from "../core/voice-input.mjs";
 import { closePopover } from "../ui/popover.mjs";
 function renderLogin() {
   resetSessionIndexes();
+  stopActiveVoiceRecording();
   stopPageEntry();
   closePopover({ restoreFocus: false });
   runtime.modalRequestVersion++;

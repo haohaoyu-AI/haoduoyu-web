@@ -1,0 +1,342 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { createPublicKey, createVerify, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { handleSpeechTranscribe, clearSpeechTokenCache } from '../src/speech-transcribe.mjs';
+import { csrfFor, digest } from '../src/security.mjs';
+import { insertVoiceText, pickVoiceMimeType } from '../web/core/voice-input.mjs';
+import { frontendSource } from './frontend-client.mjs';
+import worker from '../dist/server/index.js';
+
+function createDb(t) {
+  const sql = new DatabaseSync(':memory:');
+  sql.exec('PRAGMA foreign_keys=ON');
+  t.after(() => sql.close());
+  for (const name of readdirSync(new URL('../drizzle/', import.meta.url)).filter(n => n.endsWith('.sql')).sort()) {
+    for (const stmt of readFileSync(new URL('../drizzle/' + name, import.meta.url), 'utf8')
+      .split('--> statement-breakpoint')
+      .map(s => s.trim())
+      .filter(Boolean)) {
+      sql.exec(stmt);
+    }
+  }
+  const db = {
+    prepare(text) {
+      let values = [];
+      return {
+        bind(...v) { values = v; return this; },
+        async first() { return sql.prepare(text).get(...values) || null; },
+        async all() { return { results: sql.prepare(text).all(...values) }; },
+        async run() { return { meta: { changes: Number(sql.prepare(text).run(...values).changes) } }; },
+      };
+    },
+    async batch(statements) {
+      sql.exec('BEGIN');
+      try {
+        const out = [];
+        for (const s of statements) out.push(await s.run());
+        sql.exec('COMMIT');
+        return out;
+      } catch (e) {
+        sql.exec('ROLLBACK');
+        throw e;
+      }
+    },
+  };
+  const owner = randomUUID();
+  const stamp = new Date().toISOString();
+  sql.prepare('INSERT INTO matrix_users(id,username,password_hash,created_at) VALUES(?,?,?,?)').run(owner, 'synthetic', 'hash', stamp);
+  const sessionToken = randomBytes(32).toString('hex');
+  sql.prepare('INSERT INTO matrix_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
+    .run(digest(sessionToken), owner, new Date(Date.now() + 86400000).toISOString());
+  const apiKey = 'hdy_' + randomBytes(32).toString('hex');
+  sql.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
+    .run(randomUUID(), 'synthetic-key', digest(apiKey), '["toutiao-haoduoyu"]', '["read","write"]', stamp);
+  sql.exec('INSERT INTO matrix_control(id,revision,initialized) VALUES(1,1,1)');
+  return { db, owner, sessionToken, csrfToken: csrfFor(sessionToken), apiKey };
+}
+
+function createRuntimeServiceAccount() {
+  const { publicKey, privateKey } = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  });
+  return {
+    publicKeyPem: publicKey,
+    serviceAccountJson: JSON.stringify({
+      type: 'service_account',
+      project_id: 'synthetic-stt-project',
+      private_key_id: 'kid-' + randomBytes(4).toString('hex'),
+      private_key: privateKey.replace(/\n/g, '\\n'),
+      client_email: 'stt-test@synthetic-stt-project.iam.gserviceaccount.com',
+      token_uri: 'https://oauth2.googleapis.com/token',
+    }),
+  };
+}
+
+test('speech transcribe rejects unauthenticated, public-business, API key, missing CSRF, wrong method, and query params', async t => {
+  clearSpeechTokenCache();
+  const { db, sessionToken, csrfToken, apiKey } = createDb(t);
+  const { serviceAccountJson } = createRuntimeServiceAccount();
+  const origin = 'http://localhost';
+  const env = { DB: db, SITE_ORIGIN: origin, GCP_SPEECH_SERVICE_ACCOUNT: serviceAccountJson, PUBLIC_BUSINESS_MODE: '1', PUBLIC_BUSINESS_USER_ID: 'owner' };
+
+  const wrongMethod = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe', {
+    method: 'GET',
+    headers: { Cookie: `matrix_session=${sessionToken}` },
+  }), env);
+  assert.equal(wrongMethod.status, 404);
+
+  const withQuery = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe?x=1', {
+    method: 'POST',
+    headers: { Origin: origin, Cookie: `matrix_session=${sessionToken}`, 'X-CSRF-Token': csrfToken, 'Content-Type': 'audio/webm' },
+    body: new Uint8Array([1, 2, 3]),
+  }), env);
+  assert.equal(withQuery.status, 400);
+
+  const guestRes = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe', {
+    method: 'POST',
+    headers: { Origin: origin, 'Content-Type': 'audio/webm' },
+    body: new Uint8Array([1, 2, 3]),
+  }), env);
+  assert.equal(guestRes.status, 401);
+
+  const publicBusinessRes = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe', {
+    method: 'POST',
+    headers: { Origin: origin, 'X-Public-Business': '1', 'Content-Type': 'audio/webm' },
+    body: new Uint8Array([1, 2, 3]),
+  }), env);
+  assert.equal(publicBusinessRes.status, 401);
+
+  const keyRes = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe', {
+    method: 'POST',
+    headers: { Origin: origin, Authorization: `Bearer ${apiKey}`, 'Content-Type': 'audio/webm' },
+    body: new Uint8Array([1, 2, 3]),
+  }), env);
+  assert.equal(keyRes.status, 403);
+
+  const noCsrf = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe', {
+    method: 'POST',
+    headers: { Origin: origin, Cookie: `matrix_session=${sessionToken}`, 'Content-Type': 'audio/webm' },
+    body: new Uint8Array([1, 2, 3]),
+  }), env);
+  assert.equal(noCsrf.status, 403);
+});
+
+test('speech transcribe validates configuration, audio MIME type, empty body, and 5MB cap', async t => {
+  clearSpeechTokenCache();
+  const { db, sessionToken, csrfToken } = createDb(t);
+  const { serviceAccountJson } = createRuntimeServiceAccount();
+  const origin = 'http://localhost';
+  const authHeaders = { Origin: origin, Cookie: `matrix_session=${sessionToken}`, 'X-CSRF-Token': csrfToken };
+
+  await assert.rejects(
+    handleSpeechTranscribe(db, new Request(origin + '/speech/transcribe', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': 'audio/webm' },
+      body: new Uint8Array([1, 2, 3]),
+    }), {}, origin),
+    err => err.status === 503 && err.code === 'SPEECH_NOT_CONFIGURED'
+  );
+
+  const env = { GCP_SPEECH_SERVICE_ACCOUNT: serviceAccountJson };
+  await assert.rejects(
+    handleSpeechTranscribe(db, new Request(origin + '/speech/transcribe', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': 'application/json' },
+      body: '{"a":1}',
+    }), env, origin),
+    err => err.status === 415 && err.code === 'UNSUPPORTED_AUDIO_TYPE'
+  );
+
+  await assert.rejects(
+    handleSpeechTranscribe(db, new Request(origin + '/speech/transcribe', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': 'audio/webm;codecs=opus' },
+      body: new Uint8Array(0),
+    }), env, origin),
+    err => err.status === 400 && err.code === 'EMPTY_AUDIO'
+  );
+
+  await assert.rejects(
+    handleSpeechTranscribe(db, new Request(origin + '/speech/transcribe', {
+      method: 'POST',
+      headers: { ...authHeaders, 'Content-Type': 'audio/webm' },
+      body: new Uint8Array(5 * 1024 * 1024 + 1),
+    }), env, origin),
+    err => err.status === 413 && err.code === 'AUDIO_TOO_LARGE'
+  );
+});
+
+test('speech transcribe signs RS256 JWT, caches token across calls, and sends Chirp 2 V2 request', async t => {
+  clearSpeechTokenCache();
+  const { db, sessionToken, csrfToken } = createDb(t);
+  const { publicKeyPem, serviceAccountJson } = createRuntimeServiceAccount();
+  const origin = 'http://localhost';
+  const tokenCalls = [];
+  const speechCalls = [];
+
+  const env = {
+    GCP_SPEECH_SERVICE_ACCOUNT: serviceAccountJson,
+    SPEECH_FETCH: async (url, init) => {
+      if (url === 'https://oauth2.googleapis.com/token') {
+        const params = new URLSearchParams(init.body);
+        const assertion = params.get('assertion');
+        const parts = assertion.split('.');
+        assert.equal(parts.length, 3);
+        const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+        const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+        assert.equal(header.alg, 'RS256');
+        assert.equal(claims.iss, 'stt-test@synthetic-stt-project.iam.gserviceaccount.com');
+        assert.equal(claims.scope, 'https://www.googleapis.com/auth/cloud-platform');
+        const verifier = createVerify('RSA-SHA256');
+        verifier.update(`${parts[0]}.${parts[1]}`);
+        assert.equal(verifier.verify(createPublicKey(publicKeyPem), Buffer.from(parts[2], 'base64url')), true);
+        tokenCalls.push(assertion);
+        return Response.json({ access_token: 'synthetic-access-token', expires_in: 3600 });
+      }
+      speechCalls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return Response.json({
+        results: [
+          { alternatives: [{ transcript: '今天下午三点，' }] },
+          { alternatives: [{ transcript: '记得整理碎碎念。' }] },
+        ],
+      });
+    },
+  };
+
+  const audio = Buffer.from('fake-webm-opus-audio-bytes');
+  const headers = {
+    Origin: origin,
+    Cookie: `matrix_session=${sessionToken}`,
+    'X-CSRF-Token': csrfToken,
+    'Content-Type': 'audio/webm;codecs=opus',
+  };
+
+  const res1 = await handleSpeechTranscribe(db, new Request(origin + '/speech/transcribe', { method: 'POST', headers, body: audio }), env, origin);
+  assert.equal(res1.status, 200);
+  const json1 = await res1.json();
+  assert.deepEqual(json1.data, {
+    text: '今天下午三点，记得整理碎碎念。',
+    model: 'chirp_2',
+    location: 'asia-southeast1',
+  });
+
+  const res2 = await handleSpeechTranscribe(db, new Request(origin + '/speech/transcribe', { method: 'POST', headers, body: audio }), env, origin);
+  assert.equal(res2.status, 200);
+  assert.equal(tokenCalls.length, 1, 'OAuth access token should be cached across consecutive requests');
+  assert.equal(speechCalls.length, 2);
+  assert.equal(
+    speechCalls[0].url,
+    'https://asia-southeast1-speech.googleapis.com/v2/projects/synthetic-stt-project/locations/asia-southeast1/recognizers/_:recognize'
+  );
+  assert.equal(speechCalls[0].headers.Authorization, 'Bearer synthetic-access-token');
+  assert.deepEqual(speechCalls[0].body, {
+    config: {
+      autoDecodingConfig: {},
+      model: 'chirp_2',
+      languageCodes: ['cmn-Hans-CN'],
+      features: { enableAutomaticPunctuation: true },
+    },
+    content: audio.toString('base64'),
+  });
+});
+
+test('speech transcribe maps upstream errors and clears cached token on 403', async t => {
+  clearSpeechTokenCache();
+  const { db, sessionToken, csrfToken } = createDb(t);
+  const { serviceAccountJson } = createRuntimeServiceAccount();
+  const origin = 'http://localhost';
+  let statusToReturn = 403;
+  let tokenCount = 0;
+
+  const env = {
+    GCP_SPEECH_SERVICE_ACCOUNT: serviceAccountJson,
+    SPEECH_FETCH: async url => {
+      if (url === 'https://oauth2.googleapis.com/token') {
+        tokenCount++;
+        return Response.json({ access_token: 'tok-' + tokenCount, expires_in: 3600 });
+      }
+      return Response.json({ error: { code: statusToReturn, message: 'upstream' } }, { status: statusToReturn });
+    },
+  };
+  const makeReq = () => new Request(origin + '/speech/transcribe', {
+    method: 'POST',
+    headers: { Origin: origin, Cookie: `matrix_session=${sessionToken}`, 'X-CSRF-Token': csrfToken, 'Content-Type': 'audio/mp4' },
+    body: new Uint8Array([1, 2, 3, 4]),
+  });
+
+  await assert.rejects(handleSpeechTranscribe(db, makeReq(), env, origin), err => err.status === 502 && err.code === 'SPEECH_UPSTREAM_ERROR');
+  statusToReturn = 429;
+  await assert.rejects(handleSpeechTranscribe(db, makeReq(), env, origin), err => err.status === 502 && err.code === 'SPEECH_UPSTREAM_ERROR');
+  assert.equal(tokenCount, 2, '403 upstream failure should evict cached token');
+  statusToReturn = 400;
+  await assert.rejects(handleSpeechTranscribe(db, makeReq(), env, origin), err => err.status === 400 && err.code === 'SPEECH_AUDIO_REJECTED');
+});
+
+test('worker Permissions-Policy allows microphone=(self) and frontend renders voice buttons cleanly', async () => {
+  const res = await worker.fetch(new Request('http://localhost/'), {});
+  assert.equal(res.headers.get('Permissions-Policy'), 'camera=(), microphone=(self), geolocation=()');
+  await res.text();
+
+  const source = await frontendSource();
+  const context = vm.createContext({
+    AbortController, AbortSignal, DOMException, Headers, URL, URLSearchParams, Intl,
+    document: { querySelector() { return null; }, querySelectorAll() { return []; }, addEventListener() {}, body: { style: {} } },
+    window: { addEventListener() {}, setInterval() { return 0; }, clearInterval() {} },
+    localStorage: { getItem() {}, setItem() {} },
+    location: { href: 'http://localhost/', search: '' },
+    setTimeout, clearTimeout, requestAnimationFrame() {},
+  });
+  new vm.Script(source).runInContext(context);
+  vm.runInContext(`state.me = { id: 'u1', username: 'owner', csrfToken: 't1' };`, context);
+
+  const todoHtml = vm.runInContext('renderTodos()', context);
+  assert.match(todoHtml, /data-action="voice-toggle"[^>]*data-voice-target="todo"/);
+  assert.doesNotMatch(todoHtml, /data-action="voice-toggle"[^>]*\bhidden\b/);
+
+  vm.runInContext(`state.me = { id: 'public-business', username: '公开编辑', publicBusiness: true };`, context);
+  const publicTodoHtml = vm.runInContext('renderTodos()', context);
+  assert.match(publicTodoHtml, /data-action="voice-toggle"[^>]*data-voice-target="todo"[^>]*\bhidden\b/);
+
+  const notesControls = vm.runInContext('entryControlsMarkup()', context);
+  assert.match(notesControls, /data-action="voice-toggle"[^>]*data-voice-target="note"/);
+});
+
+test('insertVoiceText handles cursor, ASCII spacing, todo trailing period, maxlength, and pickVoiceMimeType order', () => {
+  assert.deepEqual(insertVoiceText('', '今天去超市。', { isTodo: true }), {
+    value: '今天去超市',
+    cursor: 5,
+    empty: false,
+  });
+  assert.deepEqual(insertVoiceText('买牛奶', '和鸡蛋。', { isTodo: true }), {
+    value: '买牛奶和鸡蛋',
+    cursor: 6,
+    empty: false,
+  });
+  assert.deepEqual(insertVoiceText('第一句。', '第二句。', { isTodo: false }), {
+    value: '第一句。第二句。',
+    cursor: 8,
+    empty: false,
+  });
+  assert.deepEqual(insertVoiceText('hello', 'world', { selectionStart: 5, selectionEnd: 5 }), {
+    value: 'hello world',
+    cursor: 11,
+    empty: false,
+  });
+  assert.deepEqual(insertVoiceText('abcd', '123456', { isTodo: true, maxLength: 7 }), {
+    value: 'abcd 12',
+    cursor: 7,
+    empty: false,
+  });
+  assert.deepEqual(insertVoiceText('原文', '   ', { isTodo: true }), {
+    value: '原文',
+    cursor: 2,
+    empty: true,
+  });
+  const mime = pickVoiceMimeType({ isTypeSupported: t => t === 'audio/mp4' || t === 'audio/ogg;codecs=opus' });
+  assert.equal(mime, 'audio/mp4');
+});
