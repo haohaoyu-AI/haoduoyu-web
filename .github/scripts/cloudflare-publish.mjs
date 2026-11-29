@@ -294,6 +294,9 @@ export async function diagnoseExistingWorker(config,{request=fetch,timeoutMs=300
     // Successful GET inspection is not a successful publish. The publisher is
     // never called in this mode, even when every preflight check passes.
     report.status='diagnosed';
+    // Report the live version IDs even when a later consistency check fails (IDs only, no settings).
+    try {const active=activeDeployment(raw.deployments);
+      report.current={deployment_id:active.id,active_version_id:active.versionId,latest_version_id:latestVersion(raw.versions)};}catch {}
     try {
       const snapshot=stateSnapshot(raw,config.expectedCurrentVersion);
       report.current={deployment_id:snapshot.active.id,active_version_id:snapshot.active.versionId,latest_version_id:snapshot.latest};
