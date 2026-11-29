@@ -13,7 +13,7 @@ import { renderLogin } from "./pages/login.mjs";
 import { keyModal } from "./pages/settings.mjs";
 import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel, retryTodoCreate } from "./pages/todos.mjs";
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
-import { openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea } from "./pages/ideas.mjs";
+import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea } from "./pages/ideas.mjs";
 import { changeTodoCount, changeTodoTemplate, deleteTodo, openTodoCount,
   openTodoMenu, openTodoNote, openTodoText, restoreTodo } from "./pages/todo-actions.mjs";
 import { formEnd } from "./ui/components.mjs";
@@ -87,6 +87,7 @@ const actions = {
   "ideas-filter": ({ target }) => setIdeasFilter(target.dataset.filter),
   "idea-expand": ({ target }) => toggleIdea(target.dataset.id),
   "idea-todo": ({ target }) => openIdeaTodo(target.dataset.id),
+  "idea-mark": ({ target }) => markIdea(target.dataset.id, target.dataset.to),
   "ideas-reload": () => reloadIdeas(),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),
   "todo-restore": ({ target }) => restoreTodo(target.dataset),

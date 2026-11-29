@@ -141,3 +141,30 @@ test('public mode allows reading only tagged ideas, never linked task text or ed
   assert.equal((await call('/ideas/'+id+'/todos','POST',{todo_id:todo.id},anon)).status,401);
   assert.equal((await call('/ideas')).data.items[0].todos[0].id,todo.id);
 });
+
+test('one tap rewrites only the idea\'s 状态 line, and 撤回 puts it back to a plain idea', async () => {
+  const {markedIdeaText}=await import('../web/pages/ideas.mjs');
+  const idea='想法 ⑥：提醒\n比如这样。\n状态：想法池\n优先级：⭐';
+  assert.equal(markedIdeaText(idea,'dropped','2026-11-29'),'想法 ⑥：提醒\n比如这样。\n状态：不做了（11/29）\n优先级：⭐');
+  assert.equal(markedIdeaText(idea,'landed','2026-12-03'),'想法 ⑥：提醒\n比如这样。\n状态：✅ 已落地（12/3）\n优先级：⭐');
+  assert.equal(markedIdeaText('✅ 已落地 11/19\n想法 ①：读\n状态：✅ 已落地（11/19）\n优先级：⭐⭐⭐','idea','2026-11-29'),'想法 ①：读\n状态：想法池\n优先级：⭐⭐⭐');
+  // No 状态 line yet: added above 优先级, or at the end.
+  assert.equal(markedIdeaText('一个想法\n优先级：⭐','dropped','2026-11-29'),'一个想法\n状态：不做了（11/29）\n优先级：⭐');
+  assert.equal(markedIdeaText('随手一句  ','landed','2026-11-29'),'随手一句\n状态：✅ 已落地（11/29）');
+  const {ideaStatus}=await import('../src/idea-pool.mjs');
+  assert.equal(ideaStatus(markedIdeaText(idea,'dropped','2026-11-29'),[]).status,'dropped');
+  assert.equal(ideaStatus(markedIdeaText(idea,'landed','2026-11-29'),[]).status,'landed');
+});
+
+test('the open site shows the status buttons but not 转成待办', async () => {
+  const {renderIdeas}=await import('../web/pages/ideas.mjs');
+  const item=(id,status,extra={})=>({id,status,label:'想法',text:id,date:'2026-11-20',created_at:'2026-11-20T00:00:00Z',todos:[],...extra});
+  const html=renderIdeas({items:[item('甲','idea'),item('乙','dropped'),item('丙','landed',{has_todos:true})],total:3,truncated:false,filter:'all',open:new Set(),loaded:true,readOnly:true,error:''});
+  const part=id=>html.slice(html.indexOf(`data-idea="${id}"`)).split('</article>')[0];
+  assert.match(part('甲'),/data-to="landed"/);assert.match(part('甲'),/data-to="dropped"/);assert.doesNotMatch(part('甲'),/data-action="idea-todo"/);
+  assert.match(part('乙'),/data-to="idea"[^>]*>撤回/);
+  assert.doesNotMatch(part('丙'),/data-action="idea-mark"/);
+  // One date per card: a landed idea shows only its landing day, without the word 落地 repeated.
+  const landed=renderIdeas({items:[item('丁','landed',{landed_at:'2026-11-29T06:00:00Z'})],total:1,truncated:false,filter:'all',open:new Set(),loaded:true,error:''});
+  assert.equal([...landed.matchAll(/<time /g)].length,1);assert.match(landed,/>11月29日<\/time>/);assert.doesNotMatch(landed,/日落地/);
+});

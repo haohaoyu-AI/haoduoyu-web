@@ -126,8 +126,10 @@ export async function handleIdeas(db,request,route,env,origin) {
       // Only the designated public workspace's tagged ideas, never private links or other notes.
       if(actor.id!==owner)throw fail(403,'FORBIDDEN','想法池不在当前公开工作区');
       const {items,total,truncated}=await listIdeas(store,owner,actor.id);
-      return Response.json({data:{items:items.map(({id,text,date,created_at,status,label,landed_at,priority,priority_label})=>
-        ({id,text,date,created_at,status,label,landed_at,priority,priority_label,todos:[]})),total,truncated,readOnly:true}},
+      // has_todos (no task text) only says whether 已落地 comes from linked 待办, so the page knows 撤回 would not apply.
+      return Response.json({data:{items:items.map(({id,text,date,created_at,status,label,landed_at,priority,priority_label,todos})=>
+        ({id,text,date,created_at,status,label,landed_at,priority,priority_label,todos:[],has_todos:todos.some(todo=>!todo.deleted)})),
+        total,truncated,readOnly:true}},
         {headers:{'Cache-Control':'private, no-store','X-Robots-Tag':'noindex'}});
     });
   }

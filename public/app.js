@@ -11395,18 +11395,25 @@ function todoLine(todo) {
   const when = todo.kind === "future" ? "未来待办" : smartDayLabel(todo.date, bjtDate());
   return `<li class="idea-todo${todo.completed ? " done" : ""}${todo.deleted ? " gone" : ""}"><span class="idea-todo-mark" aria-hidden="true">${todo.deleted ? "×" : todo.completed ? "✓" : "○"}</span><span class="idea-todo-text">${e(todo.text)}</span><em>${todo.deleted ? "已删除" : e(when)}</em></li>`;
 }
+function statusButtons(item, readOnly) {
+  const id2 = e(item.id), busy2 = marking.has(item.id) ? " disabled" : "";
+  const button2 = (to, label, cls = "text") => `<button class="btn small ${cls}" type="button" data-action="idea-mark" data-id="${id2}" data-to="${to}"${busy2}>${label}</button>`;
+  if (item.status === "landed" && (item.has_todos || item.todos.some((todo) => !todo.deleted))) return "";
+  if (SINK[item.status]) return button2("idea", "撤回");
+  return button2("dropped", "不做了") + button2("landed", "✅ 已落地") + (readOnly ? "" : `<button class="btn small primary" type="button" data-action="idea-todo" data-id="${id2}">转成待办</button>`);
+}
 function card(item, readOnly) {
   const body4 = ideaBody(item.text), open = view.open.has(item.id), long = body4.length > 120 || body4.split("\n").length > 3;
   const stars = item.priority ? `<span class="idea-stars" aria-label="优先级 ${item.priority} 星">${"⭐".repeat(Math.min(item.priority, 5))}</span>` : "";
-  const landed = item.status === "landed" ? `<span class="idea-landed-at">${e(day4(bjtDate(item.landed_at || Date.now())))}落地</span>` : "";
+  const when = item.status === "landed" ? `<time class="idea-landed-at" datetime="${e(item.landed_at || "")}">${e(day4(bjtDate(item.landed_at || Date.now())))}</time>` : `<time datetime="${e(item.created_at)}">${e(day4(item.date))}</time>`;
   return `<article class="idea-card" data-status="${e(item.status)}" data-idea="${e(item.id)}">
 <header class="idea-card-head"><span class="idea-status idea-status-${e(item.status)}">${e(item.label)}</span>${stars}
-<time datetime="${e(item.created_at)}">${e(day4(item.date))}</time>${landed}</header>
+${when}</header>
 <h3 class="idea-title">${MARKS[item.status] || ""}<span class="idea-title-text">${e(ideaTitle(item.text))}</span></h3>
 ${body4 ? `<p class="idea-body${long && !open ? " clamped" : ""}">${e(body4)}</p>${long ? `<button class="btn text small" type="button" data-action="idea-expand" data-id="${e(item.id)}">${open ? "收起" : "展开"}</button>` : ""}` : ""}
 ${item.todos.length ? `<ul class="idea-todos" aria-label="关联的待办">${item.todos.map(todoLine).join("")}</ul>` : ""}
-${readOnly ? "" : `<footer class="idea-card-foot"><a class="btn text small" href="/?page=notes&date=${e(item.date)}${item.category === "work" ? "&notes_category=work" : ""}" data-nav="notes" data-notes-date="${e(item.date)}" data-notes-category="${item.category === "work" ? "work" : "life"}">在碎碎念里看</a>
-${SINK[item.status] ? "" : `<button class="btn small primary" type="button" data-action="idea-todo" data-id="${e(item.id)}">转成待办</button>`}</footer>`}
+${`<footer class="idea-card-foot"><a class="btn text small" href="/?page=notes&date=${e(item.date)}${item.category === "work" ? "&notes_category=work" : ""}" data-nav="notes" data-notes-date="${e(item.date)}" data-notes-category="${item.category === "work" ? "work" : "life"}">在碎碎念里看</a>
+${statusButtons(item, readOnly)}</footer>`}
 </article>`;
 }
 function renderIdeas(state2 = view) {
@@ -11418,7 +11425,7 @@ function renderIdeas(state2 = view) {
   const tabs = FILTERS.map(([id2, label]) => `<button type="button" role="tab" aria-selected="${state2.filter === id2}" data-action="ideas-filter" data-filter="${id2}">${label}<span>${counts[id2]}</span></button>`).join("");
   const empty3 = state2.items.length ? `<p class="ideas-empty">这一栏还没有想法。</p>` : `<div class="ideas-empty"><p>想法池还是空的。</p><p class="muted">在碎碎念里点一条下面的「放进想法池」，它就会出现在这里。</p></div>`;
   return `<section class="ideas-page">
-<p class="ideas-intro">${state2.readOnly ? "这里只展示已放进想法池的条目。编辑请使用管理员入口。" : "碎碎念里贴了「想法池」标签的都在这里。想好了就「转成待办」，待办都做完，想法就算落地了。"}</p>
+<p class="ideas-intro">${state2.readOnly ? "碎碎念里贴了「想法池」标签的都在这里。做完了点「✅ 已落地」，不想做了点「不做了」。" : "碎碎念里贴了「想法池」标签的都在这里。想好了就「转成待办」，待办都做完，想法就算落地了。"}</p>
 <div class="ideas-filters" role="tablist" aria-label="按状态看">${tabs}</div>
 ${state2.truncated ? `<p class="muted">只显示最新的 ${state2.items.length} 条（共 ${state2.total} 条）。</p>` : ""}
 <div class="ideas-list">${shown2.length ? shown2.map((item) => card(item, state2.readOnly)).join("") : empty3}</div>
@@ -11454,6 +11461,47 @@ function toggleIdea(id2) {
   if (view.open.has(id2)) view.open.delete(id2);
   else view.open.add(id2);
   paint();
+}
+var marking = /* @__PURE__ */ new Set();
+var STATUS_LINE = /^\s*状态[：:].*$/m;
+function markedIdeaText(text, to, today2) {
+  const when = `${Number(today2.slice(5, 7))}/${Number(today2.slice(8, 10))}`;
+  const line = to === "landed" ? `状态：✅ 已落地（${when}）` : to === "dropped" ? `状态：不做了（${when}）` : "状态：想法池";
+  let value = String(text || "");
+  if (to === "idea") value = value.replace(/^\s*✅[^\n]*\n/, "");
+  if (STATUS_LINE.test(value)) return value.replace(STATUS_LINE, line);
+  const lines = value.split("\n"), stars = lines.findIndex((row) => /^\s*优先级[：:]/.test(row));
+  if (stars >= 0) {
+    lines.splice(stars, 0, line);
+    return lines.join("\n");
+  }
+  return value.replace(/\s*$/, "") + "\n" + line;
+}
+async function markIdea(id2, to) {
+  const item = view.items.find((row) => row.id === id2);
+  if (!item || marking.has(id2) || !["landed", "dropped", "idea"].includes(to)) return;
+  marking.add(id2);
+  paint();
+  try {
+    const note = await api(`/note-entries/${encodeURIComponent(id2)}`);
+    const text = markedIdeaText(note.text, to, bjtDate());
+    if (text !== note.text) await api(`/note-entries/${encodeURIComponent(id2)}`, {
+      method: "PUT",
+      body: { category: note.category, date: note.date, text, version: note.version, save_id: crypto.randomUUID() }
+    });
+    Object.assign(item, {
+      text,
+      status: to,
+      label: { landed: "已落地", dropped: "不做了", idea: "想法池" }[to],
+      landed_at: to === "landed" ? (/* @__PURE__ */ new Date()).toISOString() : null
+    });
+    toast(to === "landed" ? "已标记为已落地 ✅" : to === "dropped" ? "已标记为不做了，点「撤回」可恢复" : "已撤回，回到想法");
+  } catch (error2) {
+    toast(error2?.status === 409 ? "这条想法刚在别处改过，请刷新后再点一次。" : error2?.message || "没改成，请稍后再试。", true);
+  } finally {
+    marking.delete(id2);
+    paint();
+  }
 }
 async function reloadIdeas() {
   view.loaded = false;
@@ -18897,6 +18945,7 @@ var actions = {
   "ideas-filter": ({ target }) => setIdeasFilter(target.dataset.filter),
   "idea-expand": ({ target }) => toggleIdea(target.dataset.id),
   "idea-todo": ({ target }) => openIdeaTodo(target.dataset.id),
+  "idea-mark": ({ target }) => markIdea(target.dataset.id, target.dataset.to),
   "ideas-reload": () => reloadIdeas(),
   "todo-delete": ({ target }) => deleteTodo(target.dataset),
   "todo-restore": ({ target }) => restoreTodo(target.dataset),
