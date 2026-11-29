@@ -36,7 +36,7 @@ const PAGE_HEADERS = {
   todos: ["每日待办", "今日任务与日程安排"],
   notes: ["碎碎念", "随时记录想法与状态"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
-  "ai-reports": ["AI 日报", "待拍板、日报和周报"],
+  "ai-reports": ["AI 日报", "一页纸、待拍板、日报和周报"],
   settings: ["设置", "待办偏好、AI 配置与账号安全"]
 };
 function renderPageHeader() {
