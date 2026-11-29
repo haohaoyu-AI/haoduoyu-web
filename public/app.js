@@ -7162,7 +7162,7 @@ function pageRouteParams() {
   if (state.page === "notes") {
     return { date: dailyNotesRouteDate(), notes_category: dailyNotesRouteCategory() === "work" ? "work" : "" };
   }
-  if (state.page === "ai-reports") return { date: state.aiDailyDate || "", ai_tab: state.aiDailyTab || "reports", account: state.account || "V字" };
+  if (state.page === "ai-reports") return { date: state.aiDailyDate || "", ai_tab: state.aiDailyTab || "onepage", account: state.account || "V字" };
   if (state.page === "settings") return { tab: state.settingsTab };
   if (state.page === "review") return { account: state.account || "V字" };
   return {};
@@ -7204,7 +7204,7 @@ function readRoute() {
     setDailyNotesRouteDate(params.get("date"));
     setDailyNotesRouteCategory(params.get("notes_category"));
   }
-  state.aiDailyTab = legacyWeekly ? "weekly" : ["reports", "weekly"].includes(params.get("ai_tab")) ? params.get("ai_tab") : "reports";
+  state.aiDailyTab = legacyWeekly ? "weekly" : ["onepage", "reports", "weekly"].includes(params.get("ai_tab")) ? params.get("ai_tab") : "onepage";
   state.aiDailyDate = state.page === "ai-reports" && validTodoDate(params.get("date")) ? params.get("date") : "";
   state.todoDate = state.page === "todos" && validTodoDate(params.get("date")) ? params.get("date") : "";
   state.todoPanel = state.page === "todos" && ["history", "templates", "future"].includes(params.get("todo_panel")) ? params.get("todo_panel") : "";
@@ -13840,10 +13840,13 @@ function renderAiReports() {
       <section class="ai-panel ai-report-panel" aria-labelledby="ai-report-panel-title">
       <header class="ai-panel-head"><h2 id="ai-report-panel-title">汇报</h2>
       <div class="page-tabs segmented ai-daily-tabs" role="group" aria-label="汇报类型">
-        <button class="btn" type="button" data-ai-daily-tab="reports" aria-pressed="true">日报</button>
+        <button class="btn" type="button" data-ai-daily-tab="onepage" aria-pressed="true">一页纸</button>
+        <button class="btn" type="button" data-ai-daily-tab="reports" aria-pressed="false">日报</button>
         <button class="btn" type="button" data-ai-daily-tab="weekly" aria-pressed="false">周报</button>
       </div></header>
-      <section data-ai-daily-panel="reports">
+      <section data-ai-daily-panel="onepage"><p id="ai-onepage-status" role="status"></p>
+        <div id="ai-onepage" aria-live="polite"></div></section>
+      <section data-ai-daily-panel="reports" hidden>
       <div class="ai-calendar-layout"><button class="btn ai-calendar-step" type="button" data-ai-report-month="-1" aria-label="上个月">‹</button>
         <div class="ai-calendar-body"><h2 id="ai-report-date-title" aria-live="polite"></h2><div id="ai-report-calendar"></div></div>
         <button class="btn ai-calendar-step" type="button" data-ai-report-month="1" aria-label="下个月">›</button></div>
@@ -14009,6 +14012,20 @@ function todayReports(today2, list3) {
 function paintAiReportDayHead(date2) {
   const head = document.querySelector("#ai-reports #ai-report-dayhead");
   if (head) head.innerHTML = date2 ? `<button type="button" class="notes-read-back" data-ai-report-back="1">← 返回时间轴</button><h3 class="notes-read-title">${e(reportDayTitle(date2))} 的汇报</h3><p class="notes-read-sub">汇报的是前一天（${e(reportDayTitle(new Date(Date.parse(date2 + "T00:00:00Z") - 864e5).toISOString().slice(0, 10)))}）做的事</p>` : "";
+}
+var isOnePager = (row) => /^一页纸(?:$|[\s·|｜:：（(-])/.test(String(row?.author ?? ""));
+function paintOnePager(items, { loading = false, error: error2 = "" } = {}) {
+  const box = document.querySelector("#ai-reports #ai-onepage"), status = document.querySelector("#ai-reports #ai-onepage-status");
+  if (!box || !status) return;
+  const row = (items || []).filter(isOnePager).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+  status.textContent = error2 || (loading ? "正在读取一页纸…" : row ? "" : "还没有一页纸。AI 每天整理一次，写好后这里会自动显示。");
+  if (!row) {
+    box.innerHTML = "";
+    return;
+  }
+  const when = new Date(row.created_at), writer = String(row.author).replace(/^一页纸[\s·|｜:：（(-]*/, "").replace(/[）)]$/, "");
+  const stamp4 = Number.isFinite(when.getTime()) ? `${dateFormatter.format(when)} ${timeFormatter.format(when)}` : "";
+  box.innerHTML = `<article class="ai-onepage-card"><p class="notes-read-sub">更新于 ${e(stamp4)}${writer ? " · " + e(writer) : ""}</p><div class="ai-report-markdown">${renderSafeMarkdown(reportContent(row.content).body)}</div></article>`;
 }
 
 // shared/review-publish-state.mjs
@@ -15194,7 +15211,7 @@ function renderWeeklyReview(data3, vm2) {
 init_api();
 init_state();
 init_daily_notes_state();
-var AI_DAILY_TABS = Object.freeze(["reports", "weekly"]);
+var AI_DAILY_TABS = Object.freeze(["onepage", "reports", "weekly"]);
 var sequence3 = 0, registered2 = false, selectedDate = "", visibleMonth = "", pageSession = null;
 var allReports = null, openReportDay = "";
 function selectDailyTab(name) {
@@ -15290,16 +15307,23 @@ async function loadAiReports({ resetDate = false } = {}) {
   if (!visibleMonth) visibleMonth = selectedDate.slice(0, 7);
   const ticket2 = ++sequence3, date2 = selectedDate;
   const current3 = () => ticket2 === sequence3 && session === runtime.sessionEpoch && state.page === "ai-reports";
-  if (!allReports) paintAiReportTimeline([], visibleMonth, { loading: true });
+  if (!allReports) {
+    paintAiReportTimeline([], visibleMonth, { loading: true });
+    paintOnePager([], { loading: true });
+  }
   paintAiDailyReminders(null, "", true);
-  selectDailyTab(state.aiDailyTab || "reports");
+  selectDailyTab(state.aiDailyTab || "onepage");
   const report = readAllAiReports(api, current3).then((items) => {
     if (current3() && items) {
-      allReports = items;
+      paintOnePager(items);
+      allReports = items.filter((row) => !isOnePager(row));
       paintReports();
     }
   }).catch((error2) => {
-    if (current3()) paintAiReportTimeline([], visibleMonth, { error: error2.message || "读取失败，请稍后重试。" });
+    if (current3()) {
+      paintAiReportTimeline([], visibleMonth, { error: error2.message || "读取失败，请稍后重试。" });
+      paintOnePager([], { error: error2.message || "读取失败，请稍后重试。" });
+    }
   });
   const reminders = api("/work-reminders?date=" + encodeURIComponent(date2)).then((data3) => {
     if (current3()) paintAiDailyReminders(data3);
@@ -17826,7 +17850,7 @@ var PAGE_HEADERS = {
   todos: ["每日待办", "今日任务与日程安排"],
   notes: ["碎碎念", "随时记录想法与状态"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
-  "ai-reports": ["AI 日报", "待拍板、日报和周报"],
+  "ai-reports": ["AI 日报", "一页纸、待拍板、日报和周报"],
   settings: ["设置", "待办偏好、AI 配置与账号安全"]
 };
 function renderPageHeader() {

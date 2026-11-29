@@ -5,10 +5,10 @@ import {runtime,state} from './core/state.mjs';
 import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
 import {renderWeeklyReview} from './pages/review-weekly.mjs';
 import {paintAiReports,paintAiDailyReminders,paintAiCalendar,reportDay,reportShownDay,paintAiReportTimeline,
-  paintDecisionHistory,paintAiReportDayHead}
+  paintDecisionHistory,paintAiReportDayHead,paintOnePager,isOnePager}
   from './pages/ai-reports.mjs';
 
-const AI_DAILY_TABS = Object.freeze(['reports', 'weekly']);
+const AI_DAILY_TABS = Object.freeze(['onepage', 'reports', 'weekly']);
 let sequence = 0, registered = false, selectedDate = '', visibleMonth = '', pageSession = null;
 // Reports read for the timeline, and the work day opened from it ('' shows the list).
 let allReports = null, openReportDay = '';
@@ -112,13 +112,15 @@ export async function loadAiReports({resetDate = false} = {}) {
   if (!visibleMonth) visibleMonth = selectedDate.slice(0,7);
   const ticket = ++sequence, date = selectedDate;
   const current = () => ticket === sequence && session === runtime.sessionEpoch && state.page === 'ai-reports';
-  if (!allReports) paintAiReportTimeline([], visibleMonth, {loading:true});
+  if (!allReports) { paintAiReportTimeline([], visibleMonth, {loading:true}); paintOnePager([], {loading:true}); }
   paintAiDailyReminders(null, '', true);
-  selectDailyTab(state.aiDailyTab || 'reports');
+  selectDailyTab(state.aiDailyTab || 'onepage');
   const report = readAllAiReports(api, current).then(items => {
-    if (current() && items) { allReports = items; paintReports(); }
+    // 一页纸 has its own tab; the 日报 timeline keeps only the daily work reports.
+    if (current() && items) { paintOnePager(items); allReports = items.filter(row => !isOnePager(row)); paintReports(); }
   }).catch(error => {
-    if (current()) paintAiReportTimeline([], visibleMonth, {error:error.message || '读取失败，请稍后重试。'});
+    if (current()) { paintAiReportTimeline([], visibleMonth, {error:error.message || '读取失败，请稍后重试。'});
+      paintOnePager([], {error:error.message || '读取失败，请稍后重试。'}); }
   });
   const reminders = api('/work-reminders?date=' + encodeURIComponent(date)).then(data => {
     if (current()) paintAiDailyReminders(data);

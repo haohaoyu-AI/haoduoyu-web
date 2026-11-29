@@ -17,10 +17,13 @@ export function renderAiReports() {
       <section class="ai-panel ai-report-panel" aria-labelledby="ai-report-panel-title">
       <header class="ai-panel-head"><h2 id="ai-report-panel-title">汇报</h2>
       <div class="page-tabs segmented ai-daily-tabs" role="group" aria-label="汇报类型">
-        <button class="btn" type="button" data-ai-daily-tab="reports" aria-pressed="true">日报</button>
+        <button class="btn" type="button" data-ai-daily-tab="onepage" aria-pressed="true">一页纸</button>
+        <button class="btn" type="button" data-ai-daily-tab="reports" aria-pressed="false">日报</button>
         <button class="btn" type="button" data-ai-daily-tab="weekly" aria-pressed="false">周报</button>
       </div></header>
-      <section data-ai-daily-panel="reports">
+      <section data-ai-daily-panel="onepage"><p id="ai-onepage-status" role="status"></p>
+        <div id="ai-onepage" aria-live="polite"></div></section>
+      <section data-ai-daily-panel="reports" hidden>
       <div class="ai-calendar-layout"><button class="btn ai-calendar-step" type="button" data-ai-report-month="-1" aria-label="上个月">‹</button>
         <div class="ai-calendar-body"><h2 id="ai-report-date-title" aria-live="polite"></h2><div id="ai-report-calendar"></div></div>
         <button class="btn ai-calendar-step" type="button" data-ai-report-month="1" aria-label="下个月">›</button></div>
@@ -212,4 +215,20 @@ export function paintAiReportDayHead(date) {
   if (head) head.innerHTML = date ? '<button type="button" class="notes-read-back" data-ai-report-back="1">← 返回时间轴</button>' +
     `<h3 class="notes-read-title">${e(reportDayTitle(date))} 的汇报</h3>` +
     `<p class="notes-read-sub">汇报的是前一天（${e(reportDayTitle(new Date(Date.parse(date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10)))}）做的事</p>` : '';
+}
+
+/** 一页纸: a report whose author is 「一页纸」 (optionally followed by the writer, e.g. 一页纸·小鱼). */
+export const isOnePager = row => /^一页纸(?:$|[\s·|｜:：（(-])/.test(String(row?.author ?? ''));
+
+/** Only the newest 一页纸 is shown; it replaces the previous one rather than stacking up. */
+export function paintOnePager(items, {loading = false, error = ''} = {}) {
+  const box = document.querySelector('#ai-reports #ai-onepage'), status = document.querySelector('#ai-reports #ai-onepage-status');
+  if (!box || !status) return;
+  const row = (items || []).filter(isOnePager).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+  status.textContent = error || (loading ? '正在读取一页纸…' : row ? '' : '还没有一页纸。AI 每天整理一次，写好后这里会自动显示。');
+  if (!row) { box.innerHTML = ''; return; }
+  const when = new Date(row.created_at), writer = String(row.author).replace(/^一页纸[\s·|｜:：（(-]*/, '').replace(/[）)]$/, '');
+  const stamp = Number.isFinite(when.getTime()) ? `${dateFormatter.format(when)} ${timeFormatter.format(when)}` : '';
+  box.innerHTML = `<article class="ai-onepage-card"><p class="notes-read-sub">更新于 ${e(stamp)}${writer ? ' · ' + e(writer) : ''}</p>` +
+    `<div class="ai-report-markdown">${renderSafeMarkdown(reportContent(row.content).body)}</div></article>`;
 }

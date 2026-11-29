@@ -38,7 +38,9 @@ test('report reading page has no report entry controls and offers date navigatio
     assert.match(html, new RegExp(`data-ai-daily-tab="${name}"`));
     assert.match(html, new RegExp(`data-ai-daily-panel="${name}"`));
   }
-  assert.match(html, /data-ai-daily-tab="reports" aria-pressed="true"/);
+  // 一页纸 opens first; 日报 and 周报 sit beside it.
+  assert.match(html, /data-ai-daily-tab="onepage" aria-pressed="true"/);
+  assert.match(html, /data-ai-daily-tab="reports" aria-pressed="false"/);
   assert.match(html, /data-ai-daily-panel="weekly" hidden/);
   assert.doesNotMatch(html, /账号优化|当天工作提醒|前一天 AI 汇报/);
 });
@@ -168,4 +170,10 @@ test('reads all pages before selecting a day, including more than 100 reports', 
     {items:first,has_more:true} : {items:[{id:'100',content:'2026-10-29\nmore',created_at:'2026-10-30T03:00:00Z'}],has_more:false}; });
   assert.equal(rows.filter(row=>reportDay(row)==='2026-10-29').length,101);
   assert.deepEqual(paths,['/ai-reports?offset=0','/ai-reports?offset=100']);
+});
+
+test('一页纸 is recognised by its author name and kept out of the daily report timeline', async () => {
+  const {isOnePager} = await import('../web/pages/ai-reports.mjs');
+  for (const author of ['一页纸', '一页纸·小鱼', '一页纸｜Codex', '一页纸 (Claude)']) assert.equal(isOnePager({author}), true, author);
+  for (const author of ['小鱼', 'Codex 一页纸', '一页纸张', 'GPT']) assert.equal(isOnePager({author}), false, author);
 });

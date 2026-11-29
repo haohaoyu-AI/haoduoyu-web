@@ -34,7 +34,7 @@ function pageRouteParams() {
   if (state.page === "notes") {
     return { date: dailyNotesRouteDate(), notes_category: dailyNotesRouteCategory() === "work" ? "work" : "" };
   }
-  if (state.page === "ai-reports") return { date: state.aiDailyDate || "", ai_tab: state.aiDailyTab || "reports", account: state.account || "V字" };
+  if (state.page === "ai-reports") return { date: state.aiDailyDate || "", ai_tab: state.aiDailyTab || "onepage", account: state.account || "V字" };
   if (state.page === "settings") return { tab: state.settingsTab };
   if (state.page === "review") return { account: state.account || "V字" };
   return {};
@@ -76,7 +76,7 @@ function readRoute() {
     setDailyNotesRouteDate(params.get("date"));
     setDailyNotesRouteCategory(params.get("notes_category"));
   }
-  state.aiDailyTab = legacyWeekly ? "weekly" : ["reports", "weekly"].includes(params.get("ai_tab")) ? params.get("ai_tab") : "reports";
+  state.aiDailyTab = legacyWeekly ? "weekly" : ["onepage", "reports", "weekly"].includes(params.get("ai_tab")) ? params.get("ai_tab") : "onepage";
   state.aiDailyDate = state.page === "ai-reports" && validTodoDate(params.get("date")) ? params.get("date") : "";
   state.todoDate = state.page === "todos" && validTodoDate(params.get("date")) ? params.get("date") : "";
   state.todoPanel = state.page === "todos" && ["history", "templates", "future"].includes(params.get("todo_panel")) ? params.get("todo_panel") : "";
