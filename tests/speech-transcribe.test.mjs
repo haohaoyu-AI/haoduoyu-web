@@ -77,12 +77,12 @@ function createRuntimeServiceAccount() {
   };
 }
 
-test('speech transcribe rejects unauthenticated, public-business, API key, missing CSRF, wrong method, and query params', async t => {
+test('speech transcribe: public no-login mode is allowed same-origin; rejects API key, missing CSRF, cross-site, wrong method, query params', async t => {
   clearSpeechTokenCache();
-  const { db, sessionToken, csrfToken, apiKey } = createDb(t);
+  const { db, owner, sessionToken, csrfToken, apiKey } = createDb(t);
   const { serviceAccountJson } = createRuntimeServiceAccount();
   const origin = 'http://localhost';
-  const env = { DB: db, SITE_ORIGIN: origin, GCP_SPEECH_SERVICE_ACCOUNT: serviceAccountJson, PUBLIC_BUSINESS_MODE: '1', PUBLIC_BUSINESS_USER_ID: 'owner' };
+  const env = { DB: db, SITE_ORIGIN: origin, GCP_SPEECH_SERVICE_ACCOUNT: serviceAccountJson, PUBLIC_BUSINESS_MODE: '1', PUBLIC_BUSINESS_USER_ID: 'owner', DAILY_NOTES_OWNER_ID: owner };
 
   const wrongMethod = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe', {
     method: 'GET',
@@ -102,14 +102,29 @@ test('speech transcribe rejects unauthenticated, public-business, API key, missi
     headers: { Origin: origin, 'Content-Type': 'audio/webm' },
     body: new Uint8Array([1, 2, 3]),
   }), env);
-  assert.equal(guestRes.status, 401);
+  assert.equal(guestRes.status, 403);
 
+  // No-login mode: same-origin request with the public header passes auth (415 proves it reached audio checks).
   const publicBusinessRes = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe', {
+    method: 'POST',
+    headers: { Origin: origin, 'X-Public-Business': '1', 'Content-Type': 'text/plain' },
+    body: 'x',
+  }), env);
+  assert.equal(publicBusinessRes.status, 415);
+
+  const crossSite = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe', {
+    method: 'POST',
+    headers: { Origin: 'https://evil.example', 'X-Public-Business': '1', 'Content-Type': 'audio/webm' },
+    body: new Uint8Array([1, 2, 3]),
+  }), env);
+  assert.equal(crossSite.status, 403);
+
+  const privateGuest = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe', {
     method: 'POST',
     headers: { Origin: origin, 'X-Public-Business': '1', 'Content-Type': 'audio/webm' },
     body: new Uint8Array([1, 2, 3]),
-  }), env);
-  assert.equal(publicBusinessRes.status, 401);
+  }), { ...env, PUBLIC_BUSINESS_MODE: '0' });
+  assert.equal(privateGuest.status, 401);
 
   const keyRes = await worker.fetch(new Request(origin + '/api/v1/speech/transcribe', {
     method: 'POST',
@@ -128,7 +143,7 @@ test('speech transcribe rejects unauthenticated, public-business, API key, missi
 
 test('speech transcribe validates configuration, audio MIME type, empty body, and 5MB cap', async t => {
   clearSpeechTokenCache();
-  const { db, sessionToken, csrfToken } = createDb(t);
+  const { db, owner, sessionToken, csrfToken } = createDb(t);
   const { serviceAccountJson } = createRuntimeServiceAccount();
   const origin = 'http://localhost';
   const authHeaders = { Origin: origin, Cookie: `matrix_session=${sessionToken}`, 'X-CSRF-Token': csrfToken };
@@ -138,11 +153,11 @@ test('speech transcribe validates configuration, audio MIME type, empty body, an
       method: 'POST',
       headers: { ...authHeaders, 'Content-Type': 'audio/webm' },
       body: new Uint8Array([1, 2, 3]),
-    }), {}, origin),
+    }), { DAILY_NOTES_OWNER_ID: owner }, origin),
     err => err.status === 503 && err.code === 'SPEECH_NOT_CONFIGURED'
   );
 
-  const env = { GCP_SPEECH_SERVICE_ACCOUNT: serviceAccountJson };
+  const env = { DAILY_NOTES_OWNER_ID: owner, GCP_SPEECH_SERVICE_ACCOUNT: serviceAccountJson };
   await assert.rejects(
     handleSpeechTranscribe(db, new Request(origin + '/speech/transcribe', {
       method: 'POST',
@@ -173,13 +188,14 @@ test('speech transcribe validates configuration, audio MIME type, empty body, an
 
 test('speech transcribe signs RS256 JWT, caches token across calls, and sends Chirp 2 V2 request', async t => {
   clearSpeechTokenCache();
-  const { db, sessionToken, csrfToken } = createDb(t);
+  const { db, owner, sessionToken, csrfToken } = createDb(t);
   const { publicKeyPem, serviceAccountJson } = createRuntimeServiceAccount();
   const origin = 'http://localhost';
   const tokenCalls = [];
   const speechCalls = [];
 
   const env = {
+    DAILY_NOTES_OWNER_ID: owner,
     GCP_SPEECH_SERVICE_ACCOUNT: serviceAccountJson,
     SPEECH_FETCH: async (url, init) => {
       if (url === 'https://oauth2.googleapis.com/token') {
@@ -247,13 +263,14 @@ test('speech transcribe signs RS256 JWT, caches token across calls, and sends Ch
 
 test('speech transcribe maps upstream errors and clears cached token on 403', async t => {
   clearSpeechTokenCache();
-  const { db, sessionToken, csrfToken } = createDb(t);
+  const { db, owner, sessionToken, csrfToken } = createDb(t);
   const { serviceAccountJson } = createRuntimeServiceAccount();
   const origin = 'http://localhost';
   let statusToReturn = 403;
   let tokenCount = 0;
 
   const env = {
+    DAILY_NOTES_OWNER_ID: owner,
     GCP_SPEECH_SERVICE_ACCOUNT: serviceAccountJson,
     SPEECH_FETCH: async url => {
       if (url === 'https://oauth2.googleapis.com/token') {
@@ -300,7 +317,8 @@ test('worker Permissions-Policy allows microphone=(self) and frontend renders vo
 
   vm.runInContext(`state.me = { id: 'public-business', username: '公开编辑', publicBusiness: true };`, context);
   const publicTodoHtml = vm.runInContext('renderTodos()', context);
-  assert.match(publicTodoHtml, /data-action="voice-toggle"[^>]*data-voice-target="todo"[^>]*\bhidden\b/);
+  assert.match(publicTodoHtml, /data-action="voice-toggle"[^>]*data-voice-target="todo"/);
+  assert.doesNotMatch(publicTodoHtml, /data-action="voice-toggle"[^>]*\bhidden\b/);
 
   const notesControls = vm.runInContext('entryControlsMarkup()', context);
   assert.match(notesControls, /data-action="voice-toggle"[^>]*data-voice-target="note"/);

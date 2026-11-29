@@ -1,6 +1,7 @@
 import { fail } from './security.mjs';
 import { storeFor } from './storage.mjs';
-import { authenticate, requireAdmin, requireCsrf } from './security.mjs';
+import { noteEditor } from './public-note-access.mjs';
+import { dailyNotesOwner } from './daily-notes.mjs';
 
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 25000;
@@ -166,14 +167,14 @@ async function readAudioBytes(request) {
   return Buffer.concat(chunks);
 }
 
-/** Handles POST /api/v1/speech/transcribe for authenticated owner sessions. */
+/** Handles POST /api/v1/speech/transcribe for the owner session, or anyone when the site runs in public (no-login) mode. */
 export async function handleSpeechTranscribe(db, request, env, origin) {
   if (request.method !== 'POST') throw fail(404, 'NOT_FOUND', '接口不存在');
   if (new URL(request.url).search) throw fail(400, 'VALIDATION_ERROR', '不接受查询参数');
 
-  const actor = await authenticate(storeFor(db), request, 'write');
-  requireAdmin(actor);
-  requireCsrf(request, actor, origin);
+  // Same access rule as 碎碎念 writes: owner session with CSRF, or same-origin public request in no-login mode.
+  const actor = await noteEditor(storeFor(db), request, dailyNotesOwner(env), env, 'speech', origin, { write: true });
+  if (!actor) throw fail(401, 'UNAUTHORIZED', '请先登录');
 
   const sa = parseServiceAccount(env?.GCP_SPEECH_SERVICE_ACCOUNT);
   if (!sa) throw fail(503, 'SPEECH_NOT_CONFIGURED', '语音转文字服务尚未配置密钥');

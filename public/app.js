@@ -661,10 +661,12 @@ async function transcribeAndApply(session, blob) {
   session.transcribing = true;
   paintTranscribingButton(session);
   const csrf = state.me?.csrfToken;
-  if (!csrf || state.me?.publicBusiness) {
-    toast("这个功能仅限网站所有者使用。", true);
+  const isPublic = Boolean(state.me?.publicBusiness);
+  if (!csrf && !isPublic) {
+    toast("请刷新页面后再试。", true);
     return;
   }
+  const authHeaders = isPublic ? { "X-Public-Business": "1" } : { "X-CSRF-Token": csrf };
   let res;
   try {
     res = await fetch("/api/v1/speech/transcribe", {
@@ -673,7 +675,7 @@ async function transcribeAndApply(session, blob) {
       headers: {
         Accept: "application/json",
         "Content-Type": blob.type || session.mimeType || "audio/webm",
-        "X-CSRF-Token": csrf
+        ...authHeaders
       },
       body: blob
     });
@@ -688,7 +690,7 @@ async function transcribeAndApply(session, blob) {
   }
   if (session.cancelled) return;
   if (!res.ok) {
-    const fallback = res.status === 401 || res.status === 403 ? "这个功能仅限网站所有者使用。" : res.status === 503 ? "语音转文字服务尚未配置密钥。" : "语音识别失败，请稍后重试。";
+    const fallback = res.status === 401 || res.status === 403 ? "没有权限使用语音，请刷新页面后再试。" : res.status === 503 ? "语音转文字服务尚未配置密钥。" : "语音识别失败，请稍后重试。";
     toast(payload?.error?.message || fallback, true);
     return;
   }
@@ -782,8 +784,8 @@ function bindRecorderSession(session) {
 }
 async function toggleVoiceInput(button2) {
   if (!button2) return;
-  if (!state.me || state.me.publicBusiness || !state.me.csrfToken) {
-    toast("这个功能仅限网站所有者使用。", true);
+  if (!state.me || !state.me.publicBusiness && !state.me.csrfToken) {
+    toast("请刷新页面后再试。", true);
     return;
   }
   if (activeSession) {
@@ -9405,7 +9407,7 @@ aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending ?
 }
 function todoForm(day9) {
   const label = day9.date === bjtDate() ? "今天想完成什么？" : "这一天的计划";
-  const canVoice = Boolean(state.me && !state.me.publicBusiness);
+  const canVoice = Boolean(state.me);
   return `<form id="todo-form" class="daily-todo-form" data-date="${e(day9.date)}" aria-label="添加 ${e(day9.date)} 的计划">
 <label for="todo-text" class="sr-only">${label}</label><input id="todo-text" class="input" name="text" maxlength="500" required
 autocomplete="off" placeholder="${label}" value="${e(day9.draft)}" >
@@ -9587,7 +9589,7 @@ function paintTodoDom() {
   }
   const voice = $("#todo-form [data-action=voice-toggle]", root3);
   if (voice) {
-    voice.hidden = !state.me || Boolean(state.me.publicBusiness);
+    voice.hidden = !state.me;
     if (!voice.classList?.contains?.("is-recording") && !voice.classList?.contains?.("is-transcribing")) {
       voice.disabled = day9.adding;
     }
@@ -11435,7 +11437,7 @@ function paintEntryEditor(node3, item, confirmId, labels4, labelsVerified) {
   save.disabled = busy2 || !item.dirty || item.composing || item.phase === "oversize";
   const voice = find('[data-action="voice-toggle"]');
   if (voice) {
-    voice.hidden = item.deleted || !item.canEdit || !state.me || Boolean(state.me.publicBusiness);
+    voice.hidden = item.deleted || !item.canEdit || !state.me;
     if (!voice.classList?.contains?.("is-recording") && !voice.classList?.contains?.("is-transcribing")) {
       voice.disabled = busy2 || !item.canEdit;
     }
