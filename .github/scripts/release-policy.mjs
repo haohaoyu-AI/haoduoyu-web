@@ -804,7 +804,8 @@ export const voiceToTextRelease=Object.freeze({
 export const voicePublicRelease=Object.freeze({
   commit:'d5c6a79c87eafad7361774ce80b4ee0746f1ebde',
   tree:'cde8d49514829a557419dd262c404e361f3c60d8',
-  baseline:'37a9ff38-87b4-4a53-9a1d-b5751637ca26',
+  // 37a9ff38 之后反重力在后台加了语音密钥，生成 f1f1ee8f（代码与 37a9ff38 相同，已只读核验；站长确认）。
+  baseline:'f1f1ee8f-0381-48af-9c00-a31621afbe5e',
   bytes:3411328,sha256:'c41a0da9705a15c7b8ec010c2e392c7e98951f2431412615a26d77b22d91998b',
   label:'production-voice-public'});
 const acceptedRelease=commit=>commit===voicePublicRelease.commit?voicePublicRelease:
