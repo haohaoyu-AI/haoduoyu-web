@@ -779,7 +779,15 @@ export const onePagerRelease=Object.freeze({
   baseline:'3cab9a54-3bb4-468d-bbd1-776c51d99b39',
   bytes:3381079,sha256:'9f7857e3f084aab5eb17f351beb9cec1bb376483575521ed0fbdcceee4db79f3',
   label:'production-one-pager'});
-const acceptedRelease=commit=>commit===onePagerRelease.commit?onePagerRelease:
+// 想法池: landed ideas struck through; 不做了 ideas faded with their own filter. Read-side status only, no migrations.
+export const ideaStrikeRelease=Object.freeze({
+  commit:'89a80003d774999840c2faa197a3f9cf9c054ef2',
+  tree:'c8dad80a5769b2e05eb79ccc094fc4dbb1048b85',
+  baseline:'a1a65d28-716a-43a9-b9ff-dec2b65efa1a',
+  bytes:3382185,sha256:'99d3443bd515d1a9d399b3b7d0c9a43c5cbc2ea9bdf71ad2579557715f73886a',
+  label:'production-idea-strike'});
+const acceptedRelease=commit=>commit===ideaStrikeRelease.commit?ideaStrikeRelease:
+  commit===onePagerRelease.commit?onePagerRelease:
   commit===diaryTitleMobileRelease.commit?diaryTitleMobileRelease:
   commit===promptCardsRelease.commit?promptCardsRelease:
   commit===reviewFunnelRelease.commit?reviewFunnelRelease:
