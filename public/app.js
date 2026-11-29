@@ -11405,10 +11405,10 @@ function statusButtons(item, readOnly) {
 function card(item, readOnly) {
   const body4 = ideaBody(item.text), open = view.open.has(item.id), long = body4.length > 120 || body4.split("\n").length > 3;
   const stars = item.priority ? `<span class="idea-stars" aria-label="优先级 ${item.priority} 星">${"⭐".repeat(Math.min(item.priority, 5))}</span>` : "";
-  const landed = item.status === "landed" ? `<span class="idea-landed-at">${e(day4(bjtDate(item.landed_at || Date.now())))}落地</span>` : "";
+  const when = item.status === "landed" ? `<time class="idea-landed-at" datetime="${e(item.landed_at || "")}">${e(day4(bjtDate(item.landed_at || Date.now())))}</time>` : `<time datetime="${e(item.created_at)}">${e(day4(item.date))}</time>`;
   return `<article class="idea-card" data-status="${e(item.status)}" data-idea="${e(item.id)}">
 <header class="idea-card-head"><span class="idea-status idea-status-${e(item.status)}">${e(item.label)}</span>${stars}
-<time datetime="${e(item.created_at)}">${e(day4(item.date))}</time>${landed}</header>
+${when}</header>
 <h3 class="idea-title">${MARKS[item.status] || ""}<span class="idea-title-text">${e(ideaTitle(item.text))}</span></h3>
 ${body4 ? `<p class="idea-body${long && !open ? " clamped" : ""}">${e(body4)}</p>${long ? `<button class="btn text small" type="button" data-action="idea-expand" data-id="${e(item.id)}">${open ? "收起" : "展开"}</button>` : ""}` : ""}
 ${item.todos.length ? `<ul class="idea-todos" aria-label="关联的待办">${item.todos.map(todoLine).join("")}</ul>` : ""}

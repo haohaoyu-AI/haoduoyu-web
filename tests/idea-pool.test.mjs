@@ -164,4 +164,7 @@ test('the open site shows the status buttons but not 转成待办', async () => 
   assert.match(part('甲'),/data-to="landed"/);assert.match(part('甲'),/data-to="dropped"/);assert.doesNotMatch(part('甲'),/data-action="idea-todo"/);
   assert.match(part('乙'),/data-to="idea"[^>]*>撤回/);
   assert.doesNotMatch(part('丙'),/data-action="idea-mark"/);
+  // One date per card: a landed idea shows only its landing day, without the word 落地 repeated.
+  const landed=renderIdeas({items:[item('丁','landed',{landed_at:'2026-11-29T06:00:00Z'})],total:1,truncated:false,filter:'all',open:new Set(),loaded:true,error:''});
+  assert.equal([...landed.matchAll(/<time /g)].length,1);assert.match(landed,/>11月29日<\/time>/);assert.doesNotMatch(landed,/日落地/);
 });
