@@ -40,7 +40,7 @@ const notesIdentityNow = () => JSON.stringify([runtime.sessionEpoch, state.me?.i
   state.me?.publicBusiness === true, getOfflineRuntime()?.state.scope || '']);
 const notesVisible = () => state.page === 'notes' && notesIdentity === notesIdentityNow();
 const diaryTitle = createDiaryTitleController({identity:notesIdentityNow,date:dailyNotesRouteDate,
-  visible:()=>notesVisible()&&!notesRefreshPaused,isGuest:()=>!state.me||state.me.publicBusiness===true,
+  visible:()=>notesVisible()&&!notesRefreshPaused,isGuest:()=>!state.me,
   root:()=>document.querySelector('#diary-title-form'),onLogin:()=>renderLogin()});
 
 const draftFields = ['id', 'date', 'draft', 'version', 'serverText', 'contentHash', 'label', 'labels', 'labelKnown', 'createdAt', 'updatedAt', 'dirty',
