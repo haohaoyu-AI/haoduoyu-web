@@ -802,8 +802,8 @@ export const voiceToTextRelease=Object.freeze({
   label:'production-voice-to-text'});
 // 语音转文字：免登录模式（公开编辑）也可使用，同源 + X-Public-Business；站长会话照旧。No migrations.
 export const voicePublicRelease=Object.freeze({
-  commit:'e7aec9bef9aa8eb82d58cfb526af1b48cb12a891',
-  tree:'a47291a54a1fbcce9d69e65dd9c43e9506315334',
+  commit:'d5c6a79c87eafad7361774ce80b4ee0746f1ebde',
+  tree:'cde8d49514829a557419dd262c404e361f3c60d8',
   baseline:'37a9ff38-87b4-4a53-9a1d-b5751637ca26',
   bytes:3411328,sha256:'c41a0da9705a15c7b8ec010c2e392c7e98951f2431412615a26d77b22d91998b',
   label:'production-voice-public'});
