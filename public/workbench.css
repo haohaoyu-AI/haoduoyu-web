@@ -1335,3 +1335,48 @@ body.floating-workbench {
 @media (max-width:640px) {
   #daily-notes .diary-title-card { flex-basis:100%; max-width:none; order:2; }
 }
+
+/* Voice-to-text button in 每日待办 & 碎碎念 */
+.voice-btn {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  font-variant-numeric:tabular-nums; transition:background .15s ease, border-color .15s ease, color .15s ease;
+}
+.voice-btn svg { flex:none; display:block; }
+#daily-todos .daily-todo-form > .btn.voice-btn {
+  flex:none; min-width:46px; width:auto; padding-inline:12px;
+  background:var(--site-surface-warm); color:var(--ink); border:1px solid var(--color-divider);
+  box-shadow:none;
+}
+#daily-todos .daily-todo-form > .btn.voice-btn:hover:not(:disabled) {
+  background:#fff; border-color:rgba(200,86,42,.35); color:var(--site-accent);
+}
+#daily-notes .note-entry-actions .voice-btn {
+  padding:0 12px; border-radius:999px; border:1px solid var(--color-divider);
+  background:var(--site-surface-warm); color:var(--ink-2); font-size:13px;
+}
+#daily-notes .note-entry-actions .voice-btn:hover:not(:disabled) {
+  background:#fff; border-color:rgba(200,86,42,.35); color:var(--site-accent);
+}
+.voice-btn.is-recording,
+#daily-todos .daily-todo-form > .btn.voice-btn.is-recording,
+#daily-notes .note-entry-actions .voice-btn.is-recording {
+  background:rgba(217,65,45,.12); border-color:rgba(217,65,45,.45); color:#b93822; font-weight:600;
+}
+.voice-btn.is-transcribing,
+#daily-todos .daily-todo-form > .btn.voice-btn.is-transcribing,
+#daily-notes .note-entry-actions .voice-btn.is-transcribing {
+  background:var(--site-accent-soft); border-color:rgba(200,86,42,.3); color:var(--site-accent);
+}
+.voice-dot {
+  width:8px; height:8px; border-radius:999px; background:#d9412d; flex:none;
+  animation:voice-pulse 1.1s ease-in-out infinite;
+}
+@keyframes voice-pulse {
+  0%, 100% { opacity:1; transform:scale(1); }
+  50% { opacity:.45; transform:scale(.82); }
+}
+@media (max-width:480px) {
+  #daily-todos .daily-todo-form { gap:6px; }
+  #daily-todos .daily-todo-form > .btn { min-width:56px; padding-inline:12px; }
+  #daily-todos .daily-todo-form > .btn.voice-btn { min-width:44px; padding-inline:10px; }
+}

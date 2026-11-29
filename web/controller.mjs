@@ -16,6 +16,7 @@ import { renderDailyNotes } from "./pages/daily-notes.mjs";
 import { loadDailyNotes, paintDailyNotesPage } from "./daily-notes-controller.mjs";
 import { skeleton } from "./ui/components.mjs";
 import { replacePageContent, stopPageEntry } from "./ui/entry.mjs";
+import { stopActiveVoiceRecording } from "./core/voice-input.mjs";
 import { setMenu, syncMenu } from "./ui/menu.mjs";
 import { closeModal } from "./ui/modal.mjs";
 import { closePopover } from "./ui/popover.mjs";
@@ -78,6 +79,7 @@ function renderShell() {
   if (state.page === "settings" && (!Object.hasOwn(settingsTabs, state.settingsTab) ||
     state.me?.publicBusiness && !["todo", "ai"].includes(state.settingsTab)))
     state.settingsTab = "todo";
+  stopActiveVoiceRecording();
   stopPageEntry();
   closePopover({ restoreFocus: false });
   if (reuseShell()) {

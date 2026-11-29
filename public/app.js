@@ -442,7 +442,8 @@ var init_dom = __esm({
       refresh: '<path d="M20 7a8 8 0 1 0 0 10M20 3v5h-5"/>',
       copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',
       key: '<circle cx="8" cy="8" r="5"/><path d="m12 12 9 9m-3-3 3-3m-6 0 3-3"/>',
-      bulb: '<path d="M9 18h6m-5 3h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.6 1 2.5h6c0-.9.2-1.7 1-2.5A6 6 0 0 0 12 3z"/>'
+      bulb: '<path d="M9 18h6m-5 3h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.6 1 2.5h6c0-.9.2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
+      mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/>'
     };
     icon = (name, size = 17) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.articles}</svg>`;
   }
@@ -513,6 +514,350 @@ var init_entry = __esm({
   }
 });
 
+// web/ui/toast.mjs
+function toast(message, error2 = false) {
+  const node3 = document.createElement("div");
+  node3.className = `toast${error2 ? " error" : ""}`;
+  node3.setAttribute("role", error2 ? "alert" : "status");
+  node3.textContent = message;
+  $("#toasts").append(node3);
+  while ($("#toasts").children.length > 3) $("#toasts").firstElementChild.remove();
+  setTimeout(() => node3.remove(), error2 ? 8e3 : 4500);
+}
+var init_toast = __esm({
+  "web/ui/toast.mjs"() {
+    init_dom();
+  }
+});
+
+// web/core/voice-input.mjs
+function formatElapsed(ms) {
+  const sec = Math.max(0, Math.min(55, Math.floor(ms / 1e3)));
+  return `00:${String(sec).padStart(2, "0")}`;
+}
+function pickVoiceMimeType(recorderClass = typeof MediaRecorder === "function" ? MediaRecorder : null) {
+  if (!recorderClass || typeof recorderClass.isTypeSupported !== "function") return "";
+  return MIME_CANDIDATES.find((type) => {
+    try {
+      return recorderClass.isTypeSupported(type);
+    } catch {
+      return false;
+    }
+  }) || "";
+}
+function insertVoiceText(existingText, spokenText, { isTodo = false, selectionStart = null, selectionEnd = null, maxLength = null } = {}) {
+  const base = String(existingText ?? "");
+  let spoken = String(spokenText ?? "").trim();
+  if (isTodo) spoken = spoken.replace(/。+$/, "");
+  if (!spoken) return { value: base, cursor: base.length, empty: true };
+  const validSelection = Number.isInteger(selectionStart) && Number.isInteger(selectionEnd) && selectionStart >= 0 && selectionEnd >= selectionStart && selectionEnd <= base.length;
+  const start = validSelection ? selectionStart : base.length;
+  const end = validSelection ? selectionEnd : base.length;
+  const before = base.slice(0, start);
+  const after = base.slice(end);
+  const needsSpace = Boolean(before && /[A-Za-z0-9]$/.test(before) && /^[A-Za-z0-9]/.test(spoken));
+  const sep = needsSpace ? " " : "";
+  let inserted = sep + spoken;
+  if (Number.isInteger(maxLength) && maxLength > 0) {
+    const budget2 = Math.max(0, maxLength - before.length - after.length);
+    if (inserted.length > budget2) inserted = inserted.slice(0, budget2);
+  }
+  const value = before + inserted + after;
+  const cursor = before.length + inserted.length;
+  return { value, cursor, empty: false };
+}
+function stopTracks(stream) {
+  try {
+    stream?.getTracks?.().forEach((track) => {
+      try {
+        track.stop();
+      } catch {
+      }
+    });
+  } catch {
+  }
+}
+function restoreButton(session) {
+  const { button: button2 } = session;
+  if (!button2) return;
+  button2.classList.remove("is-recording", "is-transcribing");
+  button2.removeAttribute("aria-pressed");
+  button2.disabled = false;
+  if (button2.dataset.voiceIdleHtml !== void 0) {
+    button2.innerHTML = button2.dataset.voiceIdleHtml;
+    delete button2.dataset.voiceIdleHtml;
+  }
+  button2.setAttribute("aria-label", "语音转文字");
+  button2.title = "点击说话，自动转文字";
+}
+function paintRecordingButton(session) {
+  const { button: button2, startedAt, targetType } = session;
+  if (!button2?.isConnected) return;
+  const time3 = formatElapsed(Date.now() - startedAt);
+  button2.classList.add("is-recording");
+  button2.classList.remove("is-transcribing");
+  button2.setAttribute("aria-pressed", "true");
+  button2.setAttribute("aria-label", `停止录音（${time3}）`);
+  button2.title = "点击停止录音并转文字";
+  button2.innerHTML = `<span class="voice-dot" aria-hidden="true"></span><span>${targetType === "todo" ? time3 : `停止 ${time3}`}</span>`;
+}
+function paintTranscribingButton(session) {
+  const { button: button2, targetType } = session;
+  if (!button2?.isConnected) return;
+  button2.classList.remove("is-recording");
+  button2.classList.add("is-transcribing");
+  button2.disabled = true;
+  button2.setAttribute("aria-label", "正在识别语音");
+  button2.innerHTML = `<span>${targetType === "todo" ? "识别中" : "识别中…"}</span>`;
+}
+function clearTimers(session) {
+  if (session.timerId) {
+    clearInterval(session.timerId);
+    session.timerId = null;
+  }
+  if (session.maxTimerId) {
+    clearTimeout(session.maxTimerId);
+    session.maxTimerId = null;
+  }
+}
+function resolveVoiceTarget(button2, targetType) {
+  if (targetType === "todo") return $("#todo-text");
+  return button2?.closest?.(".note-entry")?.querySelector?.("textarea[data-note-entry-editor]") || $("textarea[data-note-entry-editor]");
+}
+function stopActiveVoiceRecording() {
+  const session = activeSession;
+  if (!session) return;
+  session.cancelled = true;
+  clearTimers(session);
+  stopTracks(session.stream);
+  try {
+    if (session.recorder && session.recorder.state !== "inactive") session.recorder.stop();
+  } catch {
+  }
+  restoreButton(session);
+  if (activeSession === session) activeSession = null;
+}
+function finishRecording(session) {
+  if (session.stopping || session.cancelled) return;
+  session.stopping = true;
+  clearTimers(session);
+  try {
+    if (session.recorder && session.recorder.state !== "inactive") {
+      session.recorder.stop();
+      return;
+    }
+  } catch {
+  }
+  stopTracks(session.stream);
+  restoreButton(session);
+  if (activeSession === session) activeSession = null;
+}
+async function transcribeAndApply(session, blob) {
+  if (session.cancelled) return;
+  if (!blob || !blob.size) {
+    toast("没有录到声音，请重试。", true);
+    return;
+  }
+  session.transcribing = true;
+  paintTranscribingButton(session);
+  const csrf = state.me?.csrfToken;
+  if (!csrf || state.me?.publicBusiness) {
+    toast("这个功能仅限网站所有者使用。", true);
+    return;
+  }
+  let res;
+  try {
+    res = await fetch("/api/v1/speech/transcribe", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": blob.type || session.mimeType || "audio/webm",
+        "X-CSRF-Token": csrf
+      },
+      body: blob
+    });
+  } catch {
+    toast("暂时无法连接网站，请检查网络后重试。", true);
+    return;
+  }
+  let payload = null;
+  try {
+    payload = await res.json();
+  } catch {
+  }
+  if (session.cancelled) return;
+  if (!res.ok) {
+    const fallback = res.status === 401 || res.status === 403 ? "这个功能仅限网站所有者使用。" : res.status === 503 ? "语音转文字服务尚未配置密钥。" : "语音识别失败，请稍后重试。";
+    toast(payload?.error?.message || fallback, true);
+    return;
+  }
+  const spoken = payload?.data?.text || "";
+  if (!spoken.trim()) {
+    toast("没有听清说话内容，请重试。", true);
+    return;
+  }
+  const target = session.targetEl?.isConnected ? session.targetEl : resolveVoiceTarget(session.button, session.targetType);
+  if (!target || target.disabled || target.readOnly) {
+    toast("输入框已关闭，请重新打开后再试。", true);
+    return;
+  }
+  const maxLength = target.maxLength > 0 ? target.maxLength : session.targetType === "todo" ? 500 : null;
+  const result = insertVoiceText(target.value, spoken, {
+    isTodo: session.targetType === "todo",
+    selectionStart: session.selectionStart,
+    selectionEnd: session.selectionEnd,
+    maxLength
+  });
+  if (result.empty) {
+    toast("没有听清说话内容，请重试。", true);
+    return;
+  }
+  target.value = result.value;
+  try {
+    target.focus();
+    target.setSelectionRange(result.cursor, result.cursor);
+  } catch {
+  }
+  target.dispatchEvent(new Event("input", { bubbles: true }));
+  toast("已填入语音文字");
+}
+function micErrorMessage(error2) {
+  const name = error2?.name || "";
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") return "请允许浏览器使用麦克风权限后再试。";
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") return "未检测到可用的麦克风设备。";
+  if (name === "NotReadableError" || name === "TrackStartError") return "麦克风正被其他应用占用，请稍后重试。";
+  return "无法启动录音，请检查麦克风或使用 HTTPS 访问。";
+}
+function createRecorder(stream, mimeType) {
+  const opts = [];
+  if (mimeType) {
+    opts.push({ mimeType, audioBitsPerSecond: 32e3 }, { mimeType });
+  }
+  opts.push({ audioBitsPerSecond: 32e3 }, {});
+  for (const option of opts) {
+    try {
+      return new MediaRecorder(stream, option);
+    } catch {
+    }
+  }
+  throw new Error("RECORDER_INIT_FAILED");
+}
+function bindRecorderSession(session) {
+  const { recorder, stream } = session;
+  session.timerId = setInterval(() => paintRecordingButton(session), 500);
+  session.maxTimerId = setTimeout(() => finishRecording(session), MAX_RECORDING_MS);
+  recorder.ondataavailable = (event) => {
+    if (event.data && event.data.size > 0) session.chunks.push(event.data);
+  };
+  recorder.onerror = () => {
+    clearTimers(session);
+    stopTracks(stream);
+    restoreButton(session);
+    if (activeSession === session) activeSession = null;
+    toast("录音过程中发生异常，请重试。", true);
+  };
+  recorder.onstop = async () => {
+    clearTimers(session);
+    stopTracks(stream);
+    try {
+      if (!session.cancelled) {
+        const blob = new Blob(session.chunks, { type: recorder.mimeType || session.mimeType || "audio/webm" });
+        await transcribeAndApply(session, blob);
+      }
+    } finally {
+      restoreButton(session);
+      if (activeSession === session) activeSession = null;
+    }
+  };
+  try {
+    recorder.start(250);
+  } catch {
+    clearTimers(session);
+    stopTracks(stream);
+    restoreButton(session);
+    if (activeSession === session) activeSession = null;
+    toast("无法开始录音，请重试。", true);
+  }
+}
+async function toggleVoiceInput(button2) {
+  if (!button2) return;
+  if (!state.me || state.me.publicBusiness || !state.me.csrfToken) {
+    toast("这个功能仅限网站所有者使用。", true);
+    return;
+  }
+  if (activeSession) {
+    if (activeSession.button === button2) {
+      if (!activeSession.transcribing) finishRecording(activeSession);
+      return;
+    }
+    stopActiveVoiceRecording();
+  }
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder !== "function") {
+    toast("当前浏览器不支持录音功能，请升级浏览器或在 HTTPS 下使用。", true);
+    return;
+  }
+  const targetType = button2.dataset.voiceTarget === "todo" ? "todo" : "note";
+  const targetEl = resolveVoiceTarget(button2, targetType);
+  if (!targetEl || targetEl.disabled || targetEl.readOnly) {
+    toast("请先打开输入框再开始语音输入。", true);
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (error2) {
+    toast(micErrorMessage(error2), true);
+    return;
+  }
+  const mimeType = pickVoiceMimeType();
+  let recorder;
+  try {
+    recorder = createRecorder(stream, mimeType);
+  } catch {
+    stopTracks(stream);
+    toast("当前浏览器无法初始化录音组件。", true);
+    return;
+  }
+  const session = {
+    button: button2,
+    targetType,
+    targetEl,
+    selectionStart: Number.isInteger(targetEl.selectionStart) ? targetEl.selectionStart : null,
+    selectionEnd: Number.isInteger(targetEl.selectionEnd) ? targetEl.selectionEnd : null,
+    stream,
+    recorder,
+    mimeType: recorder.mimeType || mimeType || "audio/webm",
+    chunks: [],
+    startedAt: Date.now(),
+    timerId: null,
+    maxTimerId: null,
+    stopping: false,
+    transcribing: false,
+    cancelled: false
+  };
+  button2.dataset.voiceIdleHtml = button2.innerHTML;
+  activeSession = session;
+  paintRecordingButton(session);
+  bindRecorderSession(session);
+}
+var MAX_RECORDING_MS, MIME_CANDIDATES, activeSession;
+var init_voice_input = __esm({
+  "web/core/voice-input.mjs"() {
+    init_dom();
+    init_state();
+    init_toast();
+    MAX_RECORDING_MS = 55e3;
+    MIME_CANDIDATES = [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/mp4",
+      "audio/ogg;codecs=opus"
+    ];
+    activeSession = null;
+  }
+});
+
 // web/ui/popover.mjs
 function closePopover({ restoreFocus = true } = {}) {
   if (!runtime.activePopover) return;
@@ -553,6 +898,7 @@ var init_popover = __esm({
 // web/pages/login.mjs
 function renderLogin() {
   resetSessionIndexes();
+  stopActiveVoiceRecording();
   stopPageEntry();
   closePopover({ restoreFocus: false });
   runtime.modalRequestVersion++;
@@ -597,6 +943,7 @@ var init_login = __esm({
     init_session_index_state();
     init_state();
     init_entry();
+    init_voice_input();
     init_popover();
     SESSION_RETRY = "haoduoyu.sessionEnded";
   }
@@ -5735,18 +6082,6 @@ var init_api = __esm({
   }
 });
 
-// web/ui/toast.mjs
-init_dom();
-function toast(message, error2 = false) {
-  const node3 = document.createElement("div");
-  node3.className = `toast${error2 ? " error" : ""}`;
-  node3.setAttribute("role", error2 ? "alert" : "status");
-  node3.textContent = message;
-  $("#toasts").append(node3);
-  while ($("#toasts").children.length > 3) $("#toasts").firstElementChild.remove();
-  setTimeout(() => node3.remove(), error2 ? 8e3 : 4500);
-}
-
 // web/pages/todo-note-field.mjs
 init_dom();
 function todoNoteField(item, { pending = false, editing = null, error: error2 = "", date: date2 = "", future = false, hasDraft = false } = {}) {
@@ -6304,6 +6639,7 @@ init_state();
 init_todos_state();
 init_format();
 init_runtime();
+init_toast();
 var ADD_CHOICES = [...PERIOD_GROUPS.slice(0, 4), ["every_week", "每周"], ["every_month", "每月"], PERIOD_GROUPS[4]];
 var REPEAT_OF = { every_week: "week", every_month: "month" }, REPEAT_LABEL = { week: "每周", month: "每月" };
 function choiceValue(choice, today2 = bjtDate()) {
@@ -7391,6 +7727,7 @@ init_dom();
 init_format();
 init_state();
 init_modal();
+init_toast();
 function profileForAccount(id2) {
   return (state.accountProfiles || []).find((profile) => profile.account_id === id2);
 }
@@ -9068,9 +9405,12 @@ aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending ?
 }
 function todoForm(day9) {
   const label = day9.date === bjtDate() ? "今天想完成什么？" : "这一天的计划";
+  const canVoice = Boolean(state.me && !state.me.publicBusiness);
   return `<form id="todo-form" class="daily-todo-form" data-date="${e(day9.date)}" aria-label="添加 ${e(day9.date)} 的计划">
 <label for="todo-text" class="sr-only">${label}</label><input id="todo-text" class="input" name="text" maxlength="500" required
 autocomplete="off" placeholder="${label}" value="${e(day9.draft)}" >
+<button class="btn voice-btn" type="button" data-action="voice-toggle" data-voice-target="todo" aria-label="语音转文字"
+title="点击说话，自动转文字"${canVoice ? "" : " hidden"}${day9.adding ? " disabled" : ""}>${icon("mic", 17)}</button>
 <button class="btn primary" type="submit" ${day9.adding ? "disabled" : ""}>添加</button></form>`;
 }
 function todoCaption(day9) {
@@ -9244,6 +9584,13 @@ function paintTodoDom() {
     button2.disabled = day9.adding;
     button2.textContent = "添加";
     button2.setAttribute("aria-busy", String(day9.adding));
+  }
+  const voice = $("#todo-form [data-action=voice-toggle]", root3);
+  if (voice) {
+    voice.hidden = !state.me || Boolean(state.me.publicBusiness);
+    if (!voice.classList?.contains?.("is-recording") && !voice.classList?.contains?.("is-transcribing")) {
+      voice.disabled = day9.adding;
+    }
   }
   paintTodoSaving(root3, day9);
   paintTodoPanels(root3);
@@ -10923,6 +11270,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
 
 // web/pages/daily-notes.mjs
 init_dom();
+init_state();
 init_daily_notes_state();
 function legacyEditorMarkup() {
   return '<article id="notes-legacy-card" class="note-entry note-entry-editing notes-legacy-card" hidden><div class="note-entry-head"><time id="notes-legacy-time" class="note-entry-time" hidden></time><span id="notes-legacy-status" class="note-entry-status" role="status" aria-live="polite"></span></div><p id="notes-message" class="notes-message" role="alert" hidden></p><div class="notes-sheet"><label for="notes-editor" class="sr-only">原有记录内容</label><textarea id="notes-editor" class="notes-editor" aria-label="原有记录或保留草稿，只读" readonly hidden></textarea><div id="notes-reader" class="notes-reader"></div><p id="notes-empty" hidden>这条记录没有文字。</p></div><div class="notes-footer"><span id="notes-detail" class="notes-detail"></span><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button><div id="notes-write-actions" class="notes-write-actions" hidden><button class="btn" type="button" data-notes-action="save">立即保存</button><button class="btn" type="button" data-notes-action="restore" hidden>恢复原有记录</button><button class="btn text" type="button" data-notes-action="delete">删除原有记录</button></div></div><div id="notes-delete-confirm" class="notes-confirm" hidden><p>删除原有记录？</p><button class="btn" type="button" data-notes-action="cancel-delete">取消</button><button class="btn" type="button" data-notes-action="confirm-delete">确认删除</button></div><div id="notes-resolution" class="notes-resolution" hidden><button class="btn" type="button" data-notes-action="check">核对服务器版本</button><button class="btn" type="button" data-notes-action="retry" hidden>重试同一保存</button><div id="notes-conflict-actions" hidden><p>服务器上的文字：</p><pre id="notes-remote"></pre><button class="btn" type="button" data-notes-action="use-server">采用服务器内容</button><button class="btn" type="button" data-notes-action="use-draft">用此草稿保存到新版本</button></div></div></article>';
@@ -11008,7 +11356,7 @@ function paintDailyNotes(root3, item, { compatibility = false, editing = false }
   if (compatibility) paintTime(find("#notes-legacy-time"), item.updatedAt);
 }
 function entryControlsMarkup() {
-  return '<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions"><button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button><button class="btn text" type="button" data-note-entry-action="delete">删除</button></div><div class="note-entry-confirm notes-confirm" hidden><p>删除这条记录？</p><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn" type="button" data-note-entry-action="confirm-delete">确认删除</button></div><div class="note-entry-resolution notes-resolution" hidden><button class="btn" type="button" data-note-entry-action="check">核对保存结果</button><button class="btn" type="button" data-note-entry-action="retry" hidden>重试原保存</button><div class="note-entry-conflict" hidden><p>服务器上的文字：</p><pre></pre><button class="btn" type="button" data-note-entry-action="use-server">采用服务器内容</button><button class="btn" type="button" data-note-entry-action="use-draft">用此草稿保存</button></div></div>';
+  return '<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions"><button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button><button class="btn text voice-btn" type="button" data-action="voice-toggle" data-voice-target="note" aria-label="语音转文字" title="点击说话，自动转文字">' + icon("mic", 16) + '<span>语音</span></button><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button><button class="btn text" type="button" data-note-entry-action="delete">删除</button></div><div class="note-entry-confirm notes-confirm" hidden><p>删除这条记录？</p><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn" type="button" data-note-entry-action="confirm-delete">确认删除</button></div><div class="note-entry-resolution notes-resolution" hidden><button class="btn" type="button" data-note-entry-action="check">核对保存结果</button><button class="btn" type="button" data-note-entry-action="retry" hidden>重试原保存</button><div class="note-entry-conflict" hidden><p>服务器上的文字：</p><pre></pre><button class="btn" type="button" data-note-entry-action="use-server">采用服务器内容</button><button class="btn" type="button" data-note-entry-action="use-draft">用此草稿保存</button></div></div>';
 }
 var IDEA_LABEL = "想法池";
 function createEntryElement(item, editing) {
@@ -11085,6 +11433,13 @@ function paintEntryEditor(node3, item, confirmId, labels4, labelsVerified) {
   save.setAttribute("aria-label", sendLabel);
   save.setAttribute("title", sendLabel);
   save.disabled = busy2 || !item.dirty || item.composing || item.phase === "oversize";
+  const voice = find('[data-action="voice-toggle"]');
+  if (voice) {
+    voice.hidden = item.deleted || !item.canEdit || !state.me || Boolean(state.me.publicBusiness);
+    if (!voice.classList?.contains?.("is-recording") && !voice.classList?.contains?.("is-transcribing")) {
+      voice.disabled = busy2 || !item.canEdit;
+    }
+  }
   const feedback = find(".note-entry-send-feedback");
   feedback.textContent = item.pending ? "发送中…" : !item.manualSubmitted || item.dirty ? "" : item.phase === "queued" ? "已存本机，待同步" : item.phase === "saved" ? "发送成功" : "";
   find('[data-note-entry-action="delete"]').hidden = item.deleted;
@@ -11370,6 +11725,7 @@ init_dom();
 init_format();
 init_entry();
 init_modal();
+init_toast();
 var FILTERS = [["all", "全部"], ["idea", "想法"], ["todo", "已转待办"], ["landed", "已落地"], ["dropped", "不做了"]];
 var SINK = { landed: 1, dropped: 2 };
 var MARKS = { landed: '<span class="idea-done-mark" aria-label="已落地">✅</span> ', dropped: '<span class="idea-drop-mark" aria-label="不做了">⊘</span> ' };
@@ -17892,6 +18248,7 @@ init_session_index_state();
 init_state();
 init_login();
 init_entry();
+init_voice_input();
 init_modal();
 init_popover();
 var reviewHomeHref = "?page=review&account=V%E5%AD%97";
@@ -17934,6 +18291,7 @@ function renderShell() {
   redirectMobileArticlePage();
   if (state.page === "settings" && (!Object.hasOwn(settingsTabs, state.settingsTab) || state.me?.publicBusiness && !["todo", "ai"].includes(state.settingsTab)))
     state.settingsTab = "todo";
+  stopActiveVoiceRecording();
   stopPageEntry();
   closePopover({ restoreFocus: false });
   if (reuseShell()) {
@@ -18518,6 +18876,7 @@ init_format();
 init_state();
 init_todos_state();
 init_runtime();
+init_toast();
 var activeWindow = null, opening = false;
 function node2(doc, tag2, text = "", className = "") {
   const result = doc.createElement(tag2);
@@ -18883,6 +19242,8 @@ init_state();
 init_login();
 init_modal();
 init_popover();
+init_toast();
+init_voice_input();
 function actionCloseModal({}) {
   closeModal();
 }
@@ -18988,7 +19349,8 @@ var actions = {
   "refresh": actionRefresh,
   "new-key": actionNewKey,
   "revoke-key": actionRevokeKey,
-  "copy-token": actionCopyToken
+  "copy-token": actionCopyToken,
+  "voice-toggle": ({ target }) => toggleVoiceInput(target)
 };
 
 // web/forms.mjs
@@ -18998,6 +19360,7 @@ init_dom();
 init_state();
 init_login();
 init_modal();
+init_toast();
 async function submitLoginForm({ data: data3 }) {
   await api("/auth/login", { method: "POST", body: { username: data3.username, password: data3.password } });
   await init({ freshLogin: true });
@@ -19131,6 +19494,7 @@ init_dom();
 init_state();
 init_modal();
 init_popover();
+init_toast();
 init_daily_notes_state();
 async function handleClick(event) {
   closeMobileMenuOutside(event.target);

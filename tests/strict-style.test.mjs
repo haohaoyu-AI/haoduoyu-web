@@ -8,7 +8,7 @@ import {fixture} from './harness.mjs';
 const source=await frontendSource();
 const POLICY="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 const SECURITY={'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
-  'Permissions-Policy':'camera=(), microphone=(), geolocation=()'};
+  'Permissions-Policy':'camera=(), microphone=(self), geolocation=()'};
 function client() {
   const context=vm.createContext({AbortController,AbortSignal,DOMException,Headers,URL,URLSearchParams,Intl,
     document:{querySelector(){return null;},querySelectorAll(){return [];},addEventListener(){},body:{style:{}}},

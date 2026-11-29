@@ -165,7 +165,7 @@ test('existing explicitly classified500 message reflection is preserved while th
   const old = await request(app, '/api/v1/accounts', {target: baseline}), value = await request(app, '/api/v1/accounts');
   assert.equal(value.status, 500);assert.ok(old.json.error.message === canary && value.json.error.message === canary);
   assert.ok(isDeepStrictEqual(traceJSON(value.json, value.status, value.headers, true), old.json));
-  assert.deepEqual([...traceHeaders(value.headers, true)], [...old.headers]);
+  assert.deepEqual([...traceHeaders(value.headers, true)], [...traceHeaders(old.headers)]);
   assert.equal(logs.length, 1);logRow(logs[0], value);assert.equal(logs[0][0].includes(canary), false);
   t.diagnostic('Pre-existing explicit-status500 HTTP message reflection confirmed on both versions; no canary value printed');
 });
