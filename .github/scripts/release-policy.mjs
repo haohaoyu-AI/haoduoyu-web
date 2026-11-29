@@ -793,7 +793,15 @@ export const ideaButtonsRelease=Object.freeze({
   baseline:'4e1afbf7-ab9b-488c-80f6-d023eefe0c01',
   bytes:3385395,sha256:'4bad2ce8c9e1adedd19988ad4210d107de0591984a944f46a1d2e8912e08910b',
   label:'production-idea-buttons'});
-const acceptedRelease=commit=>commit===ideaButtonsRelease.commit?ideaButtonsRelease:
+// 碎碎念与每日待办: voice-to-text via POST /api/v1/speech/transcribe (owner session + CSRF -> Speech-to-Text V2 Chirp 2). No migrations.
+export const voiceToTextRelease=Object.freeze({
+  commit:'eb3812ba82a0a0ddaf3a0aace07c997deaa974c6',
+  tree:'d61b0c83579b64a2d74d2ebdf300f8de24f6d6d0',
+  baseline:'b2448270-222e-4d0c-befc-60839a852a26',
+  bytes:3411274,sha256:'34e4f2942286bf15c2411b28f7203e72c46fb03bd924cf78473f21e6a7ee46b7',
+  label:'production-voice-to-text'});
+const acceptedRelease=commit=>commit===voiceToTextRelease.commit?voiceToTextRelease:
+  commit===ideaButtonsRelease.commit?ideaButtonsRelease:
   commit===ideaStrikeRelease.commit?ideaStrikeRelease:
   commit===onePagerRelease.commit?onePagerRelease:
   commit===diaryTitleMobileRelease.commit?diaryTitleMobileRelease:
