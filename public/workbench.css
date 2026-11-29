@@ -1241,6 +1241,12 @@ body.floating-workbench {
 .ideas-list{display:grid;gap:12px}
 .idea-card{display:grid;gap:8px;padding:16px 18px;border:1px solid var(--color-base-divider,rgba(0,0,0,.08));border-radius:16px;background:var(--color-base-surface,#fff)}
 .idea-card[data-status=landed]{opacity:.78}
+/* 已落地: the idea itself is struck through, like a ticked-off to-do. 不做了: faded, dashed, no strike. */
+.idea-card[data-status=landed] :is(.idea-title-text,.idea-body){text-decoration:line-through;text-decoration-thickness:1.5px;text-decoration-color:var(--color-base-success,#2f7a3d)}
+.idea-card[data-status=dropped]{opacity:.5;border-style:dashed;background:transparent}
+.idea-card[data-status=dropped] :is(.idea-title,.idea-body){color:var(--color-base-text-muted,#9a918b)}
+.idea-drop-mark{color:var(--color-base-text-muted,#9a918b);font-weight:400}
+.idea-status-dropped{background:transparent;border:1px dashed currentColor;color:var(--color-base-text-muted,#9a918b)}
 .idea-card-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;color:var(--color-base-text-muted,#9a918b)}
 .idea-card-head time{margin-left:auto}
 .idea-status{padding:1px 10px;border-radius:999px;background:var(--color-base-surface-muted,#f4efeb);color:var(--color-base-text-secondary,#6b6460);font-size:12px}

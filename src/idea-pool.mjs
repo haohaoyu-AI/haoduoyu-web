@@ -62,8 +62,11 @@ async function todosFor(store,user,ids) {
 // one is open; otherwise whatever the idea's own 「状态：」 line says (kept as written).
 // An idea with no linked to-dos also counts as 已落地 when its own 「状态：」 line says so (starts with ✅ or
 // contains 已落地); then the time is when the idea was last edited.
+// A 「状态：」 line that starts with 不做了 / 放弃 / 已放弃 / ❌ marks the idea as given up; this wins over linked to-dos.
 export function ideaStatus(text,todos,editedAt=null) {
   const live=todos.filter(todo=>!todo.deleted);
+  const own=/^\s*状态[：:]\s*(.+?)\s*$/m.exec(text)?.[1]??'';
+  if(/^(?:❌|不做了|已?放弃)/.test(own))return {status:'dropped',label:'不做了',landed_at:null};
   if(live.length&&live.every(todo=>todo.completed))
     return {status:'landed',label:'已落地',landed_at:live.map(todo=>todo.updated_at).filter(Boolean).sort().at(-1)??null};
   if(live.length)return {status:'todo',label:'已转待办',landed_at:null};

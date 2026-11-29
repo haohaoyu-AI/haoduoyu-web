@@ -86,6 +86,8 @@ test('status and priority come from the idea text unless linked to-dos decide', 
   assert.equal(ideaStatus('状态：快要已落地了',[]).status,'landed');
   assert.equal(ideaStatus('✅ 第一行不算\n状态：想法池',[]).status,'idea');
   assert.equal(ideaStatus('状态：✅',[{completed:false,deleted:false}]).status,'todo');
+  for(const line of ['不做了（11/29 没必要）','放弃','已放弃','❌ 不需要'])assert.deepEqual(ideaStatus('a\n状态：'+line,[{completed:false,deleted:false}]),{status:'dropped',label:'不做了',landed_at:null});
+  assert.equal(ideaStatus('a\n状态：先不做了，下周再说',[]).status,'idea');
   assert.deepEqual(ideaPriority('优先级：⭐⭐'),{priority:2,priority_label:'⭐⭐'});
   assert.deepEqual(ideaPriority('无'),{priority:null,priority_label:null});
 });
@@ -112,10 +114,13 @@ test('转成待办 asks for a one-line version only with a valid idea, from the 
 test('the page marks landed ideas with ✅ and lists them after the open ones', async () => {
   const {renderIdeas}=await import('../web/pages/ideas.mjs');
   const item=(id,status)=>({id,status,label:status==='landed'?'已落地':'想法',text:id,date:'2026-11-20',created_at:'2026-11-20T00:00:00Z',todos:[],category:'life'});
-  const html=renderIdeas({items:[item('甲','landed'),item('乙','idea'),item('丙','todo')],total:3,truncated:false,filter:'all',open:new Set(),loaded:true,error:''});
+  const html=renderIdeas({items:[item('丁','dropped'),item('甲','landed'),item('乙','idea'),item('丙','todo')],total:4,truncated:false,filter:'all',open:new Set(),loaded:true,error:''});
   const order=[...html.matchAll(/data-idea="([^"]+)"/g)].map(match=>match[1]);
-  assert.deepEqual(order,['乙','丙','甲']);
-  assert.match(html,/✅<\/span> 甲/);assert.doesNotMatch(html,/✅<\/span> 乙/);
+  assert.deepEqual(order,['乙','丙','甲','丁']);
+  assert.match(html,/✅<\/span> <span class="idea-title-text">甲/);assert.doesNotMatch(html,/✅<\/span> <span class="idea-title-text">乙/);
+  // 不做了 gets its own mark and no 转成待办 button.
+  assert.match(html,/⊘<\/span> <span class="idea-title-text">丁/);
+  assert.doesNotMatch(html.slice(html.indexOf('data-idea="丁"')),/data-action="idea-todo"/);
 });
 
 test('public mode allows reading only tagged ideas, never linked task text or edits', async t=>{
