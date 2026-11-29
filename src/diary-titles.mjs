@@ -1,3 +1,4 @@
+import {noteEditor} from './public-note-access.mjs';
 import {authenticate,bodyFor,digest,fail,requireCsrf,stable} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
 import {snapshotDate} from './business-snapshot.mjs';
@@ -98,13 +99,14 @@ export function diaryTitleText(value) {
     throw fail(400,'VALIDATION_ERROR','小标题最多 40 个字，不能包含换行或文件名不支持的符号');
   return value.trim();
 }
-async function titleActor(store,request,owner,origin,write) {
-  // Anonymous public-workspace identity and generic API keys never expose journal titles.
-  const actor=await authenticate(store,request,write?'write':'read');
-  if(actor.kind!=='session'||actor.id!==owner)throw fail(403,'FORBIDDEN','日记小标题仅网站所有者可用');
-  if(write) {
-    if(request.headers.has('authorization'))throw fail(403,'FORBIDDEN','请从网站保存小标题');
-    requireCsrf(request,actor,origin);
+async function titleActor(store,request,owner,env,origin,write) {
+  // Same rule as 碎碎念 and 打分: the owner's login, or the open workspace when the site runs without login.
+  // Generic API keys still never read or write journal titles.
+  if(write&&request.headers.has('authorization'))throw fail(403,'FORBIDDEN','请从网站保存小标题');
+  const actor=await noteEditor(store,request,owner,env,'titles',origin,{write});
+  if(!actor) {
+    const credentials=request.headers.has('authorization')||/(?:^|;\s*)matrix_session=/.test(request.headers.get('cookie')||'');
+    throw credentials?fail(403,'FORBIDDEN','日记小标题仅网站所有者可用'):fail(401,'UNAUTHORIZED','请先登录');
   }
   return actor;
 }
@@ -116,10 +118,10 @@ export async function handleDiaryTitles(db,request,route,env,origin,revision) {
   const owner=dailyNotesOwner(env),date=snapshotDate(match[1]);
   if(new URL(request.url).search||date>beijingDay(Date.now()))throw fail(400,'VALIDATION_ERROR','请选择有效的日记日期');
   if(request.method==='GET')return consistentRead(db,async store=>{
-    await titleActor(store,request,owner,origin,false);
+    await titleActor(store,request,owner,env,origin,false);
     return json(view(date,await read(store,owner,date)));
   },revision);
-  await titleActor(storeFor(db),request,owner,origin,true);
+  await titleActor(storeFor(db),request,owner,env,origin,true);
   const input=await bodyFor(request);
   if(Object.keys(input).sort().join(',')!=='save_id,title,version'||typeof input.save_id!=='string'||!uuid.test(input.save_id)||
     !Number.isSafeInteger(input.version)||input.version<0||input.version>=Number.MAX_SAFE_INTEGER)
@@ -127,7 +129,7 @@ export async function handleDiaryTitles(db,request,route,env,origin,revision) {
   const title=diaryTitleText(input.title),key='diary-title:'+input.save_id.toLowerCase();
   const hash=digest(JSON.stringify(stable({date,title,version:input.version})));
   return (await mutate(db,async store=>{
-    const actor=await titleActor(store,request,owner,origin,true);
+    const actor=await titleActor(store,request,owner,env,origin,true);
     const row=await read(store,owner,date),current=view(date,row);
     const saved=await store.get('SELECT request_hash,response_json FROM idempotency WHERE actor=? AND key=?',actor.actor,key);
     if(saved) {

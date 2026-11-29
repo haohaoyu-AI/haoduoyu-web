@@ -11887,7 +11887,7 @@ var diaryTitle = createDiaryTitleController({
   identity: notesIdentityNow,
   date: dailyNotesRouteDate,
   visible: () => notesVisible() && !notesRefreshPaused,
-  isGuest: () => !state.me || state.me.publicBusiness === true,
+  isGuest: () => !state.me,
   root: () => document.querySelector("#diary-title-form"),
   onLogin: () => renderLogin()
 });
