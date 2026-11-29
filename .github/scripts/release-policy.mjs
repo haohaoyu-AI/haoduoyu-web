@@ -786,7 +786,15 @@ export const ideaStrikeRelease=Object.freeze({
   baseline:'a1a65d28-716a-43a9-b9ff-dec2b65efa1a',
   bytes:3382185,sha256:'99d3443bd515d1a9d399b3b7d0c9a43c5cbc2ea9bdf71ad2579557715f73886a',
   label:'production-idea-strike'});
-const acceptedRelease=commit=>commit===ideaStrikeRelease.commit?ideaStrikeRelease:
+// 想法池: one-tap 已落地 / 不做了 / 撤回 on each idea (rewrites its 状态 line); one date per card. Public /ideas adds has_todos. No migrations.
+export const ideaButtonsRelease=Object.freeze({
+  commit:'93f8c3ce69d24c30ee8125d56c588ee99e82c200',
+  tree:'fdde4d95c8f771d7559f0abbb4412167b38a4bff',
+  baseline:'4e1afbf7-ab9b-488c-80f6-d023eefe0c01',
+  bytes:3385395,sha256:'4bad2ce8c9e1adedd19988ad4210d107de0591984a944f46a1d2e8912e08910b',
+  label:'production-idea-buttons'});
+const acceptedRelease=commit=>commit===ideaButtonsRelease.commit?ideaButtonsRelease:
+  commit===ideaStrikeRelease.commit?ideaStrikeRelease:
   commit===onePagerRelease.commit?onePagerRelease:
   commit===diaryTitleMobileRelease.commit?diaryTitleMobileRelease:
   commit===promptCardsRelease.commit?promptCardsRelease:
