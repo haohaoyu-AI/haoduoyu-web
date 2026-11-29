@@ -765,7 +765,15 @@ export const promptCardsRelease=Object.freeze({
   baseline:'f20fc6ee-0b54-4c65-af8d-2981eb23c97c',
   bytes:3379008,sha256:'336764765d7106731f187ecea5ed329c72884c237bfa14f1771eb7715924ee19',
   label:'production-prompt-cards'});
-const acceptedRelease=commit=>commit===promptCardsRelease.commit?promptCardsRelease:
+// Diary title shows on the phone (open no-login mode), same access rule as 碎碎念 and 打分. No migrations.
+export const diaryTitleMobileRelease=Object.freeze({
+  commit:'e4b1cf43496739a2df9f583a6f5f1370aa742180',
+  tree:'dff0f92eb70a83e0109d0d27225b30b200dcc7e1',
+  baseline:'bdb23650-9cd9-4bf0-829b-14550aa9847c',
+  bytes:3379134,sha256:'81b9b8ccfbec35f9937032cf48d51a6fee9e6dcd3716d67f35d5e063d175469c',
+  label:'production-diary-title-mobile'});
+const acceptedRelease=commit=>commit===diaryTitleMobileRelease.commit?diaryTitleMobileRelease:
+  commit===promptCardsRelease.commit?promptCardsRelease:
   commit===reviewFunnelRelease.commit?reviewFunnelRelease:
   commit===noLoginPopupRelease.commit?noLoginPopupRelease:
   commit===notesSplitBackfillRelease.commit?notesSplitBackfillRelease:
