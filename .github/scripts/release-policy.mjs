@@ -800,7 +800,15 @@ export const voiceToTextRelease=Object.freeze({
   baseline:'b2448270-222e-4d0c-befc-60839a852a26',
   bytes:3411274,sha256:'34e4f2942286bf15c2411b28f7203e72c46fb03bd924cf78473f21e6a7ee46b7',
   label:'production-voice-to-text'});
-const acceptedRelease=commit=>commit===voiceToTextRelease.commit?voiceToTextRelease:
+// 语音转文字：免登录模式（公开编辑）也可使用，同源 + X-Public-Business；站长会话照旧。No migrations.
+export const voicePublicRelease=Object.freeze({
+  commit:'e7aec9bef9aa8eb82d58cfb526af1b48cb12a891',
+  tree:'a47291a54a1fbcce9d69e65dd9c43e9506315334',
+  baseline:'37a9ff38-87b4-4a53-9a1d-b5751637ca26',
+  bytes:3411328,sha256:'c41a0da9705a15c7b8ec010c2e392c7e98951f2431412615a26d77b22d91998b',
+  label:'production-voice-public'});
+const acceptedRelease=commit=>commit===voicePublicRelease.commit?voicePublicRelease:
+  commit===voiceToTextRelease.commit?voiceToTextRelease:
   commit===ideaButtonsRelease.commit?ideaButtonsRelease:
   commit===ideaStrikeRelease.commit?ideaStrikeRelease:
   commit===onePagerRelease.commit?onePagerRelease:
