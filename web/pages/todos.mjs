@@ -225,7 +225,7 @@ aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending ?
 }
 function todoForm(day) {
   const label = day.date === bjtDate() ? "今天想完成什么？" : "这一天的计划";
-  const canVoice = Boolean(state.me && !state.me.publicBusiness);
+  const canVoice = Boolean(state.me);
   return `<form id="todo-form" class="daily-todo-form" data-date="${e(day.date)}" aria-label="添加 ${e(day.date)} 的计划">
 <label for="todo-text" class="sr-only">${label}</label><input id="todo-text" class="input" name="text" maxlength="500" required
 autocomplete="off" placeholder="${label}" value="${e(day.draft)}" >
@@ -386,7 +386,7 @@ function paintTodoDom() {
   }
   const voice = $("#todo-form [data-action=voice-toggle]", root);
   if (voice) {
-    voice.hidden = !state.me || Boolean(state.me.publicBusiness);
+    voice.hidden = !state.me;
     if (!voice.classList?.contains?.("is-recording") && !voice.classList?.contains?.("is-transcribing")) {
       voice.disabled = day.adding;
     }

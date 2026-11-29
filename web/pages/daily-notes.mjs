@@ -246,7 +246,7 @@ function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
   save.disabled = busy || !item.dirty || item.composing || item.phase === 'oversize';
   const voice = find('[data-action="voice-toggle"]');
   if (voice) {
-    voice.hidden = item.deleted || !item.canEdit || !state.me || Boolean(state.me.publicBusiness);
+    voice.hidden = item.deleted || !item.canEdit || !state.me;
     if (!voice.classList?.contains?.('is-recording') && !voice.classList?.contains?.('is-transcribing')) {
       voice.disabled = busy || !item.canEdit;
     }
