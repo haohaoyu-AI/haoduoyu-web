@@ -11727,11 +11727,12 @@ init_dom();
 init_format();
 init_entry();
 init_modal();
+init_popover();
 init_toast();
-var FILTERS = [["all", "全部"], ["idea", "想法"], ["todo", "已转待办"], ["landed", "已落地"], ["dropped", "不做了"]];
+var FILTERS = [["open", "进行中"], ["landed", "已落地"], ["dropped", "不做了"]];
+var inFilter = (item, filter) => filter === "open" ? !SINK[item.status] : item.status === filter;
 var SINK = { landed: 1, dropped: 2 };
-var MARKS = { landed: '<span class="idea-done-mark" aria-label="已落地">✅</span> ', dropped: '<span class="idea-drop-mark" aria-label="不做了">⊘</span> ' };
-var view = { items: [], total: 0, truncated: false, filter: "all", open: /* @__PURE__ */ new Set(), loaded: false, readOnly: false, error: "" };
+var view = { items: [], total: 0, truncated: false, filter: "open", open: /* @__PURE__ */ new Set(), loaded: false, readOnly: false, error: "" };
 var day4 = (value) => value ? `${Number(value.slice(5, 7))}月${Number(value.slice(8, 10))}日` : "";
 var stamp2 = (line) => /^\s*✅/.test(line);
 function titleIndex(lines) {
@@ -11742,6 +11743,7 @@ function ideaTitle(text) {
   const lines = String(text || "").split("\n"), index = titleIndex(lines);
   return index >= 0 ? lines[index].trim() : "（空）";
 }
+var shownTitle = (text) => ideaTitle(text).replace(/^[✅⊘\s]+/, "").replace(/^想法\s*[^：:]{0,4}[：:]\s*/, "") || ideaTitle(text);
 function ideaBody(text) {
   const lines = String(text || "").split("\n"), index = titleIndex(lines);
   return lines.slice(index + 1).filter((line) => !/^\s*(状态|优先级)[：:]/.test(line)).join("\n").trim();
@@ -11753,37 +11755,44 @@ function todoLine(todo) {
   const when = todo.kind === "future" ? "未来待办" : smartDayLabel(todo.date, bjtDate());
   return `<li class="idea-todo${todo.completed ? " done" : ""}${todo.deleted ? " gone" : ""}"><span class="idea-todo-mark" aria-hidden="true">${todo.deleted ? "×" : todo.completed ? "✓" : "○"}</span><span class="idea-todo-text">${e(todo.text)}</span><em>${todo.deleted ? "已删除" : e(when)}</em></li>`;
 }
-function statusButtons(item, readOnly) {
+function cardActions(item, readOnly) {
   const id2 = e(item.id), busy2 = marking.has(item.id) ? " disabled" : "";
-  const button2 = (to, label, cls = "text") => `<button class="btn small ${cls}" type="button" data-action="idea-mark" data-id="${id2}" data-to="${to}"${busy2}>${label}</button>`;
-  if (item.status === "landed" && (item.has_todos || item.todos.some((todo) => !todo.deleted))) return "";
-  if (SINK[item.status]) return button2("idea", "撤回");
-  return button2("dropped", "不做了") + button2("landed", "✅ 已落地") + (readOnly ? "" : `<button class="btn small primary" type="button" data-action="idea-todo" data-id="${id2}">转成待办</button>`);
+  const todo = !readOnly && !SINK[item.status] ? `<button class="btn small text idea-todo-btn" type="button" data-action="idea-todo" data-id="${id2}">转成待办</button>` : "";
+  return todo + `<button class="btn small text idea-more" type="button" data-action="idea-more" data-id="${id2}"${busy2} aria-label="更多：已落地、不做了、在碎碎念里看" aria-haspopup="menu">⋯</button>`;
+}
+function ideaMenu(item) {
+  const id2 = e(item.id);
+  const mark = (to, label) => `<button type="button" role="menuitem" data-action="idea-mark" data-id="${id2}" data-to="${to}">${label}</button>`;
+  const linked2 = item.status === "landed" && (item.has_todos || item.todos.some((todo) => !todo.deleted));
+  const marks = linked2 ? "" : SINK[item.status] ? mark("idea", "撤回") : mark("landed", "已落地") + mark("dropped", "不做了");
+  const work = item.category === "work";
+  return marks + `<a role="menuitem" href="/?page=notes&date=${e(item.date)}${work ? "&notes_category=work" : ""}" data-nav="notes" data-notes-date="${e(item.date)}" data-notes-category="${work ? "work" : "life"}">在碎碎念里看</a>`;
+}
+function ownNote(item) {
+  if (item.status !== "idea" || !item.label || ["想法", "想法池"].includes(item.label)) return "";
+  const note = item.label.replace(/^想法池[（(](.+)[）)]$/, "$1");
+  return shownTitle(item.text).startsWith(note) ? "" : `<span class="idea-note">${e(note)}</span>`;
 }
 function card(item, readOnly) {
-  const body4 = ideaBody(item.text), open = view.open.has(item.id), long = body4.length > 120 || body4.split("\n").length > 3;
-  const stars = item.priority ? `<span class="idea-stars" aria-label="优先级 ${item.priority} 星">${"⭐".repeat(Math.min(item.priority, 5))}</span>` : "";
-  const when = item.status === "landed" ? `<time class="idea-landed-at" datetime="${e(item.landed_at || "")}">${e(day4(bjtDate(item.landed_at || Date.now())))}</time>` : `<time datetime="${e(item.created_at)}">${e(day4(item.date))}</time>`;
+  const body4 = ideaBody(item.text), open = view.open.has(item.id), long = body4.length > 80 || body4.split("\n").length > 2;
+  const when = item.status === "landed" ? `<time datetime="${e(item.landed_at || "")}">${e(day4(bjtDate(item.landed_at || Date.now())))}</time>` : `<time datetime="${e(item.created_at)}">${e(day4(item.date))}</time>`;
   return `<article class="idea-card" data-status="${e(item.status)}" data-idea="${e(item.id)}">
-<header class="idea-card-head"><span class="idea-status idea-status-${e(item.status)}">${e(item.label)}</span>${stars}
-${when}</header>
-<h3 class="idea-title">${MARKS[item.status] || ""}<span class="idea-title-text">${e(ideaTitle(item.text))}</span></h3>
-${body4 ? `<p class="idea-body${long && !open ? " clamped" : ""}">${e(body4)}</p>${long ? `<button class="btn text small" type="button" data-action="idea-expand" data-id="${e(item.id)}">${open ? "收起" : "展开"}</button>` : ""}` : ""}
+<header class="idea-card-head"><h3 class="idea-title"><span class="idea-title-text">${e(shownTitle(item.text))}</span></h3>${when}</header>
+${body4 ? `<p class="idea-body${long && !open ? " clamped" : ""}">${e(body4)}</p>` : ""}
 ${item.todos.length ? `<ul class="idea-todos" aria-label="关联的待办">${item.todos.map(todoLine).join("")}</ul>` : ""}
-${`<footer class="idea-card-foot"><a class="btn text small" href="/?page=notes&date=${e(item.date)}${item.category === "work" ? "&notes_category=work" : ""}" data-nav="notes" data-notes-date="${e(item.date)}" data-notes-category="${item.category === "work" ? "work" : "life"}">在碎碎念里看</a>
-${statusButtons(item, readOnly)}</footer>`}
+<footer class="idea-card-foot">${ownNote(item)}${long ? `<button class="btn small text idea-expand" type="button" data-action="idea-expand" data-id="${e(item.id)}">${open ? "收起" : "展开"}</button>` : ""}<span class="idea-card-actions">${cardActions(item, readOnly)}</span></footer>
 </article>`;
 }
 function renderIdeas(state2 = view) {
   if (!state2.loaded && !state2.error) return '<section class="ideas-page" aria-busy="true"><p class="muted">正在读取想法池…</p></section>';
   if (state2.error) return `<section class="ideas-page"><p class="form-message" role="alert">${e(state2.error)}</p>
 <button class="btn" type="button" data-action="ideas-reload">重新读取</button></section>`;
-  const counts = Object.fromEntries(FILTERS.map(([id2]) => [id2, id2 === "all" ? state2.items.length : state2.items.filter((item) => item.status === id2).length]));
-  const shown2 = state2.items.filter((item) => state2.filter === "all" || item.status === state2.filter).map((item, index) => [item, index]).sort(([a, i], [b, j]) => (SINK[a.status] || 0) - (SINK[b.status] || 0) || i - j).map(([item]) => item);
-  const tabs = FILTERS.map(([id2, label]) => `<button type="button" role="tab" aria-selected="${state2.filter === id2}" data-action="ideas-filter" data-filter="${id2}">${label}<span>${counts[id2]}</span></button>`).join("");
-  const empty3 = state2.items.length ? `<p class="ideas-empty">这一栏还没有想法。</p>` : `<div class="ideas-empty"><p>想法池还是空的。</p><p class="muted">在碎碎念里点一条下面的「放进想法池」，它就会出现在这里。</p></div>`;
+  const counts = Object.fromEntries(FILTERS.map(([id2]) => [id2, state2.items.filter((item) => inFilter(item, id2)).length]));
+  const filter = FILTERS.some(([id2]) => id2 === state2.filter) ? state2.filter : "open";
+  const shown2 = state2.items.filter((item) => inFilter(item, filter));
+  const tabs = FILTERS.map(([id2, label]) => `<button type="button" role="tab" aria-selected="${filter === id2}" data-action="ideas-filter" data-filter="${id2}">${label}<span>${counts[id2]}</span></button>`).join("");
+  const empty3 = state2.items.length ? `<p class="ideas-empty">这里还没有。</p>` : `<div class="ideas-empty"><p>想法池还是空的。</p><p class="muted">在碎碎念里点一条下面的「⋯ → 放进想法池」，它就会出现在这里。</p></div>`;
   return `<section class="ideas-page">
-<p class="ideas-intro">${state2.readOnly ? "碎碎念里贴了「想法池」标签的都在这里。做完了点「✅ 已落地」，不想做了点「不做了」。" : "碎碎念里贴了「想法池」标签的都在这里。想好了就「转成待办」，待办都做完，想法就算落地了。"}</p>
 <div class="ideas-filters" role="tablist" aria-label="按状态看">${tabs}</div>
 ${state2.truncated ? `<p class="muted">只显示最新的 ${state2.items.length} 条（共 ${state2.total} 条）。</p>` : ""}
 <div class="ideas-list">${shown2.length ? shown2.map((item) => card(item, state2.readOnly)).join("") : empty3}</div>
@@ -11814,6 +11823,10 @@ function setIdeasFilter(filter) {
     view.filter = filter;
     paint();
   }
+}
+function openIdeaMenu(trigger) {
+  const item = view.items.find((row) => row.id === trigger.dataset.id);
+  if (item && !trigger.disabled) popover(trigger, ideaMenu(item), { menu: true, label: "这条想法" });
 }
 function toggleIdea(id2) {
   if (view.open.has(id2)) view.open.delete(id2);
@@ -19307,6 +19320,7 @@ var actions = {
   "todo-edit-text": ({ target }) => openTodoText(target.dataset),
   "ideas-filter": ({ target }) => setIdeasFilter(target.dataset.filter),
   "idea-expand": ({ target }) => toggleIdea(target.dataset.id),
+  "idea-more": ({ target }) => openIdeaMenu(target),
   "idea-todo": ({ target }) => openIdeaTodo(target.dataset.id),
   "idea-mark": ({ target }) => markIdea(target.dataset.id, target.dataset.to),
   "ideas-reload": () => reloadIdeas(),

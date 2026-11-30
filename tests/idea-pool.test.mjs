@@ -111,16 +111,28 @@ test('转成待办 asks for a one-line version only with a valid idea, from the 
   assert.ok(reply.status!==200||reply.data.needs_model===false||typeof reply.data.todo==='string',reply.text);
 });
 
-test('the page marks landed ideas with ✅ and lists them after the open ones', async () => {
+test('the page has three tabs: open ideas by default, then 已落地 and 不做了', async () => {
   const {renderIdeas}=await import('../web/pages/ideas.mjs');
   const item=(id,status)=>({id,status,label:status==='landed'?'已落地':'想法',text:id,date:'2026-11-20',created_at:'2026-11-20T00:00:00Z',todos:[],category:'life'});
-  const html=renderIdeas({items:[item('丁','dropped'),item('甲','landed'),item('乙','idea'),item('丙','todo')],total:4,truncated:false,filter:'all',open:new Set(),loaded:true,error:''});
-  const order=[...html.matchAll(/data-idea="([^"]+)"/g)].map(match=>match[1]);
-  assert.deepEqual(order,['乙','丙','甲','丁']);
-  assert.match(html,/✅<\/span> <span class="idea-title-text">甲/);assert.doesNotMatch(html,/✅<\/span> <span class="idea-title-text">乙/);
-  // 不做了 gets its own mark and no 转成待办 button.
-  assert.match(html,/⊘<\/span> <span class="idea-title-text">丁/);
-  assert.doesNotMatch(html.slice(html.indexOf('data-idea="丁"')),/data-action="idea-todo"/);
+  const items=[item('丁','dropped'),item('甲','landed'),item('乙','idea'),item('丙','todo')];
+  const ids=filter=>[...renderIdeas({items,total:4,truncated:false,filter,open:new Set(),loaded:true,error:''}).matchAll(/data-idea="([^"]+)"/g)].map(match=>match[1]);
+  assert.deepEqual(ids('open'),['乙','丙']);assert.deepEqual(ids('all'),['乙','丙']);
+  assert.deepEqual(ids('landed'),['甲']);assert.deepEqual(ids('dropped'),['丁']);
+  const html=renderIdeas({items,total:4,truncated:false,filter:'dropped',open:new Set(),loaded:true,error:''});
+  // No stars, emoji marks or status pills on the cards; 不做了 has no 转成待办.
+  assert.doesNotMatch(html,/⭐|✅|⊘|idea-status/);
+  assert.doesNotMatch(html,/data-action="idea-todo"/);
+});
+
+test('the card title drops the 「想法 ⑪：」 number; the ⋯ menu holds the status actions', async () => {
+  const {renderIdeas,ideaMenu}=await import('../web/pages/ideas.mjs');
+  const item={id:'a',status:'idea',label:'等 App 做好再说',text:'想法 ⑪：配方编号\n正文\n状态：等 App 做好再说\n优先级：⭐⭐',date:'2026-11-25',created_at:'2026-11-25T00:00:00Z',todos:[],category:'life'};
+  const html=renderIdeas({items:[item],total:1,truncated:false,filter:'open',open:new Set(),loaded:true,error:''});
+  assert.match(html,/<span class="idea-title-text">配方编号<\/span>/);
+  assert.match(html,/class="idea-note">等 App 做好再说</);
+  assert.match(html,/data-action="idea-todo"/);assert.match(html,/data-action="idea-more"/);
+  assert.doesNotMatch(html,/data-action="idea-mark"/);
+  assert.match(ideaMenu(item),/data-to="landed"/);assert.match(ideaMenu(item),/data-to="dropped"/);assert.match(ideaMenu(item),/在碎碎念里看/);
 });
 
 test('public mode allows reading only tagged ideas, never linked task text or edits', async t=>{
@@ -156,15 +168,14 @@ test('one tap rewrites only the idea\'s 状态 line, and 撤回 puts it back to 
   assert.equal(ideaStatus(markedIdeaText(idea,'landed','2026-11-29'),[]).status,'landed');
 });
 
-test('the open site shows the status buttons but not 转成待办', async () => {
-  const {renderIdeas}=await import('../web/pages/ideas.mjs');
+test('the open site keeps the ⋯ status menu but not 转成待办', async () => {
+  const {renderIdeas,ideaMenu}=await import('../web/pages/ideas.mjs');
   const item=(id,status,extra={})=>({id,status,label:'想法',text:id,date:'2026-11-20',created_at:'2026-11-20T00:00:00Z',todos:[],...extra});
-  const html=renderIdeas({items:[item('甲','idea'),item('乙','dropped'),item('丙','landed',{has_todos:true})],total:3,truncated:false,filter:'all',open:new Set(),loaded:true,readOnly:true,error:''});
-  const part=id=>html.slice(html.indexOf(`data-idea="${id}"`)).split('</article>')[0];
-  assert.match(part('甲'),/data-to="landed"/);assert.match(part('甲'),/data-to="dropped"/);assert.doesNotMatch(part('甲'),/data-action="idea-todo"/);
-  assert.match(part('乙'),/data-to="idea"[^>]*>撤回/);
-  assert.doesNotMatch(part('丙'),/data-action="idea-mark"/);
-  // One date per card: a landed idea shows only its landing day, without the word 落地 repeated.
-  const landed=renderIdeas({items:[item('丁','landed',{landed_at:'2026-11-29T06:00:00Z'})],total:1,truncated:false,filter:'all',open:new Set(),loaded:true,error:''});
-  assert.equal([...landed.matchAll(/<time /g)].length,1);assert.match(landed,/>11月29日<\/time>/);assert.doesNotMatch(landed,/日落地/);
+  const html=renderIdeas({items:[item('甲','idea')],total:1,truncated:false,filter:'open',open:new Set(),loaded:true,readOnly:true,error:''});
+  assert.doesNotMatch(html,/data-action="idea-todo"/);assert.match(html,/data-action="idea-more"/);
+  assert.match(ideaMenu(item('乙','dropped')),/data-to="idea"[^>]*>撤回/);
+  assert.doesNotMatch(ideaMenu(item('丙','landed',{has_todos:true})),/data-action="idea-mark"/);
+  // One date per card: a landed idea shows only its landing day.
+  const landed=renderIdeas({items:[item('丁','landed',{landed_at:'2026-11-29T06:00:00Z'})],total:1,truncated:false,filter:'landed',open:new Set(),loaded:true,error:''});
+  assert.equal([...landed.matchAll(/<time /g)].length,1);assert.match(landed,/>11月29日<\/time>/);
 });
