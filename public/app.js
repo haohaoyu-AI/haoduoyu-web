@@ -11761,7 +11761,8 @@ function cardActions(item, readOnly) {
   return todo + `<button class="btn small text idea-more" type="button" data-action="idea-more" data-id="${id2}"${busy2} aria-label="更多：已落地、不做了、在碎碎念里看" aria-haspopup="menu">⋯</button>`;
 }
 function ideaMenu(item) {
-  const id2 = e(item.id), mark = (to, label) => `<button type="button" role="menuitem" data-action="idea-mark" data-id="${id2}" data-to="${to}">${label}</button>`;
+  const id2 = e(item.id);
+  const mark = (to, label) => `<button type="button" role="menuitem" data-action="idea-mark" data-id="${id2}" data-to="${to}">${label}</button>`;
   const linked2 = item.status === "landed" && (item.has_todos || item.todos.some((todo) => !todo.deleted));
   const marks = linked2 ? "" : SINK[item.status] ? mark("idea", "撤回") : mark("landed", "已落地") + mark("dropped", "不做了");
   const work = item.category === "work";

@@ -54,7 +54,8 @@ function cardActions(item, readOnly) {
 }
 // What the ⋯ menu offers: mark as landed / given up, put it back, or open the 碎碎念 it came from.
 export function ideaMenu(item) {
-  const id = e(item.id), mark = (to, label) => `<button type="button" role="menuitem" data-action="idea-mark" data-id="${id}" data-to="${to}">${label}</button>`;
+  const id = e(item.id);
+  const mark = (to, label) => `<button type="button" role="menuitem" data-action="idea-mark" data-id="${id}" data-to="${to}">${label}</button>`;
   // Landed because every linked 待办 is done: that comes from the 待办, so there is nothing to put back here.
   const linked = item.status === "landed" && (item.has_todos || item.todos.some(todo => !todo.deleted));
   const marks = linked ? "" : SINK[item.status] ? mark("idea", "撤回") : mark("landed", "已落地") + mark("dropped", "不做了");
