@@ -6,8 +6,8 @@ import { dailyNotesOwner } from './daily-notes.mjs';
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 25000;
 const TOKEN_REFRESH_MARGIN_MS = 60000;
-const DEFAULT_LOCATION = 'asia-southeast1';
-const DEFAULT_MODEL = 'chirp_2';
+const DEFAULT_LOCATION = 'eu';
+const DEFAULT_MODEL = 'chirp_3';
 const DEFAULT_TOKEN_URI = 'https://oauth2.googleapis.com/token';
 const AUDIO_TYPE_PATTERN = /^audio\/[a-z0-9.+-]+$/;
 
