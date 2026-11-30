@@ -808,7 +808,15 @@ export const voicePublicRelease=Object.freeze({
   baseline:'f1f1ee8f-0381-48af-9c00-a31621afbe5e',
   bytes:3411328,sha256:'c41a0da9705a15c7b8ec010c2e392c7e98951f2431412615a26d77b22d91998b',
   label:'production-voice-public'});
-const acceptedRelease=commit=>commit===voicePublicRelease.commit?voicePublicRelease:
+// 想法池去花哨：三个标签页、按钮收进⋯、卡片和碎碎念统一（PR #228）。只改前端显示，No migrations.
+export const ideasSimplifyRelease=Object.freeze({
+  commit:'287b0b9b2d9accef774595f27af0d1b8fb08c613',
+  tree:'fb254f4569e3bfc66ff3e7e51943faf65e07e341',
+  baseline:'649a3a7d-40c6-4128-92da-707981017841',
+  bytes:3410931,sha256:'1a44845d049ab25d4b5de4a0ea78ce463c27eaadf4c410c2f0c332e44da47013',
+  label:'production-ideas-simplify'});
+const acceptedRelease=commit=>commit===ideasSimplifyRelease.commit?ideasSimplifyRelease:
+  commit===voicePublicRelease.commit?voicePublicRelease:
   commit===voiceToTextRelease.commit?voiceToTextRelease:
   commit===ideaButtonsRelease.commit?ideaButtonsRelease:
   commit===ideaStrikeRelease.commit?ideaStrikeRelease:
