@@ -40,14 +40,16 @@
 | `platform_article_id` | 字符串。头条文章或草稿的 item / pgc id，不要转成数字 | 必填 |
 | `title` | 字符串，当前草稿标题 | 必填 |
 | `alternate_titles` | 正好 4 条互不相同的字符串 | 必填 |
-| `sample_title` | 字符串，对标原文标题 | 必填 |
-| `sample_url` | http 或 https 链接，对标原文 | 必填 |
+| `sample_title` | 字符串，对标原文标题 | 可空。不传或 `null` 表示这篇没有对标，不要编造标题 |
+| `sample_url` | http 或 https 链接，对标原文 | 可空。不传或 `null` 表示没有对标。有值时必须是不含账号密码的 HTTP 或 HTTPS 地址 |
 | `draft_saved_at` | 带时区的 ISO 时间。不传则用服务器收到请求的时间 | 可空 |
-| `reference_article_id` | 已有爆文样本的 UUID。不传时，若该账号下只有一条相同 `sample_url` 的样本，会自动连上 | 可空 |
+| `reference_article_id` | 已有爆文样本的 UUID。不传时，若该账号下只有一条相同 `sample_url` 的样本，会自动连上。没有 `sample_url` 时不会自动连 | 可空 |
 | `id` | 小写 UUID。不传则由服务器生成；同一平台编号重复调用时忽略新 id，沿用原行 | 可空 |
 | `image_count` | 初稿配图数量 | 可空 |
 | `draft_ref` | 平台的草稿引用，例如 `{"pgc_id":"7702864660600570431"}`，编号保持字符串 | 可空 |
 | `match_evidence` | 正文和封面等核对材料，见下文 | 可空 |
+
+没有对标的稿也可以进待发布。`sample_title` 和 `sample_url` 省略或传 `null` 都会存成空，页面按自选题显示。不要为了通过校验编造标题或链接。同一篇再次调用时，这两个字段以本次请求为准：不传或 `null` 会清掉之前存过的对标。
 
 成功后 `publish_status` 为 `pending`。爆文库用 `draft_saved_at` 作为「我们什么时候仿写入库的」，用对标样本自己的 `published_at` 作为「样本什么时候发的」。样本发布时间仍写在现有的 `PUT /api/v1/review/benchmark-articles/:id`，字段 `published_at`。
 

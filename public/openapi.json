@@ -15585,7 +15585,7 @@
           "Content review"
         ],
         "summary": "存草稿（待发布稿）",
-        "description": "存草稿：建立或更新一篇待发布稿（publish_status=pending）。必须带4条备选标题和对标原文标题/链接。",
+        "description": "存草稿：建立或更新一篇待发布稿（publish_status=pending）。必须带4条备选标题。对标原文标题和链接可以不传或为 null；传入的 sample_url 仍须是不含凭据的 HTTP 或 HTTPS 地址。",
         "security": [],
         "parameters": [
           {
@@ -27063,11 +27063,9 @@
         "additionalProperties": false,
         "required": [
           "title",
-          "alternate_titles",
-          "sample_title",
-          "sample_url"
+          "alternate_titles"
         ],
-        "description": "存草稿：建立或更新一篇待发布稿（publish_status=pending）。必须带4条备选标题和对标原文标题/链接。",
+        "description": "存草稿：建立或更新一篇待发布稿（publish_status=pending）。必须带4条备选标题。对标原文标题和链接可以不传或为 null；传入的 sample_url 仍须是不含凭据的 HTTP 或 HTTPS 地址。",
         "properties": {
           "id": {
             "type": "string",
@@ -27112,7 +27110,7 @@
               "null"
             ],
             "maxLength": 2000,
-            "description": "对标原文标题"
+            "description": "对标原文标题。待发布稿可省略或传 null，表示没有对标；不要填占位标题。"
           },
           "sample_url": {
             "type": [
@@ -27120,7 +27118,7 @@
               "null"
             ],
             "format": "uri",
-            "description": "对标原文链接"
+            "description": "对标原文链接。待发布稿可省略或传 null。有值时必须是不含凭据的 HTTP 或 HTTPS 地址。"
           },
           "reference_article_id": {
             "type": [

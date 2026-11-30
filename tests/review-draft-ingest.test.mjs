@@ -6,6 +6,8 @@ import {readFileSync} from 'node:fs';
 import {handleContentReview} from '../src/content-review.mjs';
 import {digest,csrfFor} from '../src/security.mjs';
 import {reviewOverviewMetrics} from '../web/core/review-overview-metrics.mjs';
+import {normalizeReviewData} from '../web/core/review-data.mjs';
+import {renderContentReviewContent} from '../web/pages/content-review.mjs';
 
 function fixture(t) {
   const sql=new DatabaseSync(':memory:');sql.exec('PRAGMA foreign_keys=ON');t.after(()=>sql.close());
@@ -129,4 +131,69 @@ test('a matched publication can be posted again without a second row',async t=>{
   assert.equal(second.data.publish_status,'published');assert.equal(second.data.matched,true);
   const rows=(await app.call('articles?account='+encodeURIComponent('V字'))).data.items;
   assert.equal(rows.length,1);assert.equal(rows[0].publish_status,'published');
+});
+
+test('a pending draft can be saved, updated and shown without a sample title or url',async t=>{
+  const spec=JSON.parse(readFileSync(new URL('../public/openapi.json',import.meta.url),'utf8'));
+  assert.deepEqual(spec.components.schemas.ReviewDraftSave.required,['title','alternate_titles']);
+  const app=fixture(t);
+  const base={account:'V字',platform_article_id:'item-no-sample',title:'没有对标的草稿',alternate_titles:alternates,
+    draft_saved_at:'2026-11-18T09:05:00+08:00'};
+  const created=await app.call('drafts','POST',base);
+  assert.equal(created.status,201);
+  assert.equal(created.data.publish_status,'pending');
+  assert.equal(created.data.sample_title,null);
+  assert.equal(created.data.sample_url,null);
+  const explicit=await app.call('drafts','POST',{...base,title:'明确空对标',sample_title:null,sample_url:null});
+  assert.equal(explicit.status,200);
+  assert.equal(explicit.data.id,created.data.id);
+  assert.equal(explicit.data.title,'明确空对标');
+  assert.equal(explicit.data.publish_status,'pending');
+  assert.equal(explicit.data.sample_title,null);
+  assert.equal(explicit.data.sample_url,null);
+  const titleOnly=await app.call('drafts','POST',{account:'V字',platform_article_id:'item-title-only',title:'只有对标标题',
+    alternate_titles:alternates,sample_title:'有标题没有链接',draft_saved_at:base.draft_saved_at});
+  assert.equal(titleOnly.status,201);
+  assert.equal(titleOnly.data.sample_title,'有标题没有链接');
+  assert.equal(titleOnly.data.sample_url,null);
+  assert.equal(titleOnly.data.publish_status,'pending');
+  const urlOnly=await app.call('drafts','POST',{account:'V字',platform_article_id:'item-url-only',title:'只有对标链接',
+    alternate_titles:alternates,sample_url:'https://www.toutiao.com/article/real-sample',draft_saved_at:base.draft_saved_at});
+  assert.equal(urlOnly.status,201);
+  assert.equal(urlOnly.data.sample_title,null);
+  assert.equal(urlOnly.data.sample_url,'https://www.toutiao.com/article/real-sample');
+  for (const sample_url of ['不是链接','javascript:alert(1)','ftp://example.com/a','https://user:pass@example.com/a']) {
+    const rejected=await app.call('drafts','POST',{...base,sample_url});
+    assert.equal(rejected.status,400,sample_url);
+    assert.equal(rejected.error.code,'VALIDATION_ERROR');
+    assert.notEqual(rejected.error.message,'草稿必须带对标原文标题 sample_title 和链接 sample_url');
+  }
+  const unchanged=await app.call('articles?account='+encodeURIComponent('V字'));
+  const kept=unchanged.data.items.find(row=>row.id===created.data.id);
+  assert.equal(kept.title,'明确空对标');
+  assert.equal(kept.sample_url,null);
+  const linked=await app.call('drafts','POST',{...base,title:'后来补上对标',sample_title:'后来的对标',sample_url:'https://www.toutiao.com/article/added'});
+  assert.equal(linked.status,200);
+  assert.equal(linked.data.id,created.data.id);
+  assert.equal(linked.data.publish_status,'pending');
+  assert.equal(linked.data.sample_title,'后来的对标');
+  assert.equal(linked.data.sample_url,'https://www.toutiao.com/article/added');
+  const cleared=await app.call('drafts','POST',{...base,title:'对标又清空',sample_title:null,sample_url:null});
+  assert.equal(cleared.status,200);
+  assert.equal(cleared.data.sample_title,null);
+  assert.equal(cleared.data.sample_url,null);
+  const rows=(await app.call('articles?account='+encodeURIComponent('V字'))).data.items;
+  const pending=rows.filter(row=>row.publish_status==='pending');
+  assert.equal(pending.length,3);
+  assert.equal(pending.find(row=>row.id===created.data.id).sample_title,null);
+  const data=normalizeReviewData({articles:rows});
+  const now='2026-11-18T12:00:00Z';
+  const list=renderContentReviewContent(data,{account:'V字',secondary:'articles',now,filters:{range:'all'},article:created.data.id,loading:false,error:''});
+  assert.match(list,/草稿箱 3 篇/);
+  assert.match(list,/对标又清空/);
+  assert.match(list,/review-publish-pending">待发布/);
+  assert.match(list,/review-imitation[\s\S]*自选题/);
+  assert.doesNotMatch(list,/review-imitation[\s\S]*href=/);
+  const cockpit=renderContentReviewContent(data,{account:'V字',secondary:'cockpit',now,filters:{metricsRange:'this'},article:'',loading:false,error:''});
+  assert.match(cockpit,/review-publish-pending">待发布 <strong>3<\/strong>/);
 });
