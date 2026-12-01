@@ -35,3 +35,11 @@ Claude、Grokbot 或其他已获用户授权且已经拥有该仓库访问能力
 4. 预览通过后，同一次续发运行再次核对候选提交及生产基线，才将该 UUID 切到 100%。保留生产首页、登录、触屏和桌面截图回归，以及异常回滚流程。旧版回滚源码不含 #235，沿用其登记的回滚通道。
 
 候选地址格式为 `<版本前缀>-<Worker 名>.<账号子域>.workers.dev`。Cloudflare 的 Version URLs 支持在正式部署前验收已上传版本；未启用时不能据此确认界面。[Cloudflare 官方说明](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/)
+
+## 生产验收先等页面版本生效
+
+切流回执确认后，用实际验收的浏览器打开首页和目标页，禁用 Service Worker，拦截业务写入。页面的 `haoduoyu-shell-version` 应与已验证候选的 `public/index.html` 相同。以切流回执时间为起点，每 5 秒重读一次仍在返回已知旧标记的页面，默认最多等 180 秒，参数 `timeoutMs` 可按本次窗口设定。多个页面共用同一截止时间。保留每次读取的时间和标记。
+
+浏览器脚本可导入 `scripts/wait-release-shell.mjs`，调用 `await waitForReleaseShell(page, url, {expected, previous, cutoverAt, timeoutMs, onSample})`，直接在返回新标记的这次导航上核对 JS/CSS 和界面。如果两版 HTML 标记相同（例如后端改动），改为核对能区分版本的只读接口特征。
+
+超过时限仍未读到新版，或遇到异常状态码、未知版本、资源或界面验收失败，按本次回滚点立即回滚。首页通常返回 `Cache-Control: no-store`。记录 `CF-Cache-Status`、`Age`、`Cache-Control` 和 `ETag`；仅凭一次旧标记不清缓存。部署状态与浏览器观察均写入发布记录。
