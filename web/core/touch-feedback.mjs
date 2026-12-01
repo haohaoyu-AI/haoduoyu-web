@@ -33,13 +33,13 @@ export function transitionRoute(render, back = false) {
   }).catch(() => {});
 }
 
-let pending = 0, timer;
+let pendingTouchRequests = 0, progressTimer;
 export function beginTouchProgress() {
   if (!touchMode()) return () => {};
-  if (!pending++) timer = setTimeout(() => document.documentElement.setAttribute("data-touch-loading", ""), 150);
+  if (!pendingTouchRequests++) progressTimer = setTimeout(() => document.documentElement.setAttribute("data-touch-loading", ""), 150);
   return () => {
-    if (--pending) return;
-    clearTimeout(timer);
+    if (--pendingTouchRequests) return;
+    clearTimeout(progressTimer);
     document.documentElement.removeAttribute("data-touch-loading");
   };
 }
