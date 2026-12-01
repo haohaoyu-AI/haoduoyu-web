@@ -827,6 +827,7 @@ export const pwaTouchRelease=Object.freeze({
   commit:'be22121f1ccfdcec74040e013a64d26e73737fcc',
   tree:'f4e8e4ab4387e106b21d6953cfbda3ce2617d77f',
   baseline:'9660f638-59e4-4c32-9fbc-693c648d4122',
+  uploadedVersion:'322a9b87-59ce-453a-9f3b-58bf11555c19',
   bytes:3547856,sha256:'5350780fdf19dc7865afe2b7a905ecabcb0a0642ce5b1be40c2f42ec9688a3f9',
   label:'production-pwa-touch'});
 const acceptedRelease=commit=>commit===pwaTouchRelease.commit?pwaTouchRelease:
