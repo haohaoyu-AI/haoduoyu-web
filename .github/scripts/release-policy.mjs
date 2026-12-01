@@ -835,6 +835,7 @@ export const pwaFeedbackRelease=Object.freeze({
   commit:'b8cfca78af0d5fc25a55df301bb8a93b466877da',
   tree:'79a719523d1629a1ce01b69bda11c4e81e53ccaf',
   baseline:'5425446f-f903-419e-ab58-b917a5020a43',
+  uploadedVersion:'230d6ed6-5908-4dd2-995f-cdf74d626cdc',
   bytes:3555525,sha256:'bff74bda21597f2009d1efb7fc538a7087b960d1a253de9d1e62d03b53226375',
   label:'production-pwa-held-feedback'});
 const acceptedRelease=commit=>commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:

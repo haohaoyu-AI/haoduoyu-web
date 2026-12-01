@@ -417,6 +417,7 @@ export async function publishExistingWorker(config,{request=fetch,timeoutMs=3000
     check(identifier(deployed?.id),'DEPLOYMENT_RESPONSE_MISMATCH');
     const deployment={id:deployed.id,versionId:uploadedId};
     report.deployment_id=deployment.id;
+    report.deployment_confirmed_at=new Date().toISOString();
     const after=await state(api,uploadedId);
     same(after.active,deployment,'DEPLOYMENT_NOT_CONFIRMED');check(after.latest===uploadedId,'LATEST_VERSION_CHANGED');
     same(after.version,baseline.version);same(after.settings,baseline.settings);same(after.combined,baseline.combined);
