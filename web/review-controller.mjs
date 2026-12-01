@@ -172,7 +172,7 @@ export async function loadContentReview(context) {
     clearTimeout(searchTimer);
     data = normalizeReviewData(); vm.filters = savedArticleView(); vm.tags = null; identity = currentIdentity;
   }
-  vm = {...vm,...requested,archiveAllowed:false,loading:true,error:''}; paintContentReviewPage();
+  if (!context?.silent) { vm = {...vm,...requested,archiveAllowed:false,loading:true,error:''}; paintContentReviewPage(); }
   const ticket = ++sequence, epoch = runtime.sessionEpoch;
   const current = () => ticket === sequence && epoch === runtime.sessionEpoch && state.page === 'review' && route().account === requested.account && 
     Boolean(root());
@@ -180,7 +180,7 @@ export async function loadContentReview(context) {
   try {
     const result = await readContentReviewDataWithRetry(read,requested.account,current);
     if (!current() || !result) return;
-    data = result; syncViewFromRoute(); paintContentReviewPage(); focusBenchmark(vm.benchmark);
+    data = result; syncViewFromRoute(); paintContentReviewPage(); if (!context?.silent) focusBenchmark(vm.benchmark);
     void loadReviewAi(requested.account, {force:true});
     void loadArticleTags(read, requested.account, current);
   } catch (error) {

@@ -29,10 +29,12 @@ function actionCloseModal({}) {
 function actionMenu({}) {
   setMenu(!$(".shell").classList.contains("menu-open"));
 }
-function actionSettingsTab({ target }) {
+async function actionSettingsTab({ target }) {
   if (Object.hasOwn(settingsTabs, target.dataset.tab)) {
-    navigate("settings", target.dataset.tab);
-    $("[data-action=settings-tab][data-tab=" + state.settingsTab + "]")?.focus();
+    const tab = target.dataset.tab;
+    const rendered = navigate("settings", tab);
+    if (rendered) await rendered;
+    if (state.page === "settings" && state.settingsTab === tab) $("[data-action=settings-tab][data-tab=" + tab + "]")?.focus();
   }
 }
 function actionDetailInfo({ target }) {

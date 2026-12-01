@@ -1,5 +1,5 @@
 import { beginPageRequests, isRequestAbort } from "./core/requests.mjs";
-import { api } from "./core/api.mjs";
+import { api, foregroundChanged } from "./core/api.mjs";
 import { retryUntil } from "./core/retry-after.mjs";
 import { legacyPages, nav, settingsTabs } from "./core/constants.mjs";
 import { $, $$, e, icon } from "./core/dom.mjs";
@@ -32,7 +32,7 @@ const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
 
-import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
+import {beginTouchProgress, standaloneTouch, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
   review: ["内容复盘", "数据表现与爆款方法沉淀"],
   todos: ["每日待办", "今日任务与日程安排"],
@@ -140,7 +140,7 @@ function navigate(page, tab) {
   }
   updateRoute(true, {exitReviewArchive:true});
   closeModal();
-  transitionRoute(() => {
+  return transitionRoute(() => {
     renderShell();
     window.scrollTo({ top: 0, behavior: "instant" });
   });
@@ -153,32 +153,34 @@ function pageLoading(page) {
   if (page === "ideas") return renderIdeas();
   return skeleton();
 }
-function setPageBody(html, page) {
+function setPageBody(html, page, animate = true) {
   if (page === "review") {
-    if (html) replacePageContent(html, true);
+    if (html) replacePageContent(html, animate);
     else paintContentReviewPage();
   }
   else if (page === "todos") paintTodos();
   else if (page === "notes") paintDailyNotesPage();
   else if (page === "ai-reports") return;
-  else replacePageContent(html, true);
+  else replacePageContent(html, animate);
 }
-async function renderPage({foreground = false} = {}) {
+async function renderPage({foreground = false, signal} = {}) {
   if (redirectMobileArticlePage()) { renderShell(); return; }
-  stopPageEntry();
-  closePopover({ restoreFocus: false });
+  if (!foreground) { stopPageEntry(); closePopover({ restoreFocus: false }); }
   const version = ++runtime.renderVersion, page = state.page;
   const context = beginPageRequests();
+  context.silent = foreground;
+  const abort = () => context.controller.abort();
+  signal?.addEventListener("abort", abort, {once:true});
   const counter = $("#page-count");
   if (counter) counter.hidden = true;
   const hasTodos = page === "todos";
-  const finishProgress = beginTouchProgress();
+  const finishProgress = foreground ? () => {} : beginTouchProgress();
   if (!foreground) replacePageContent(pageLoading(page));
   if (hasTodos) {
     const loading = loadTodos(context);
     if (foreground) await loading;
   }
-  $("#page-content")?.setAttribute("aria-busy", "true");
+  if (!foreground) $("#page-content")?.setAttribute("aria-busy", "true");
   try {
     let html = "";
     switch (page) {
@@ -189,7 +191,7 @@ async function renderPage({foreground = false} = {}) {
         await loadDailyNotes();
         break;
       case "ai-reports":
-        await loadAiReports({resetDate:!foreground});
+        await loadAiReports({resetDate:!foreground, silent:foreground, signal});
         break;
       case "ideas":
         html = await loadIdeas(context);
@@ -210,20 +212,21 @@ async function renderPage({foreground = false} = {}) {
         }
         break;
     }
-    if (version === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
-      setPageBody(html, page);
+    if (!signal?.aborted && version === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
+      setPageBody(html, page, !foreground);
       if (counter?.isConnected) {
         counter.hidden = true;
         counter.textContent = "";
       }
     }
   } catch (err) {
-    if (!isRequestAbort(err) && !err.staleSession && version === runtime.renderVersion && state.me) setPageBody(`<div class="card ` +
+    if (!foreground && !isRequestAbort(err) && !err.staleSession && version === runtime.renderVersion && state.me) setPageBody(`<div class="card ` +
       `error-panel" role="alert"><span class="empty-icon">${icon("info", 23)}</span><h3>本次数据读取失败</h3><p>${e(err.message)}</p>` +
       `<button class="btn" data-action="refresh">${icon("refresh")}重新加载</button></div>`, page);
   } finally {
+    signal?.removeEventListener("abort", abort);
     finishProgress();
-    if (version === runtime.renderVersion) $("#page-content")?.setAttribute("aria-busy", "false");
+    if (!foreground && version === runtime.renderVersion) $("#page-content")?.setAttribute("aria-busy", "false");
   }
 }
 function editingCurrentPage() {
@@ -236,22 +239,37 @@ function editingCurrentPage() {
     return field.value !== field.defaultValue;
   });
 }
+let hiddenSince = null, foregroundRead;
 export async function refreshForeground() {
-  if (!window.matchMedia?.("(display-mode: standalone)").matches || document.visibilityState !== "visible" || !state.me) return;
-  // Todos already has a draft-preserving visibility watcher.
+  if (!standaloneTouch() || !state.me) return;
+  if (document.visibilityState !== "visible") {
+    hiddenSince = Date.now();
+    foregroundRead?.abort();
+    return;
+  }
+  const away = hiddenSince === null ? 0 : Date.now() - hiddenSince;
+  hiddenSince = null;
+  if (away < 30000 || foregroundRead) return;
+  // The main todo view already reconciles changed rows in place.
   if (state.page === "todos" && !["templates","future"].includes(state.todoPanel)) return;
+  if (state.page === "settings" && state.settingsTab === "security") return;
   if (editingCurrentPage() || $("#page-content")?.getAttribute("aria-busy") === "true") return;
-  const route = location.href, top = window.scrollY, left = window.scrollX;
-  let interacted = false;
+  const route = location.href, version = runtime.renderVersion, epoch = runtime.sessionEpoch;
+  const top = window.scrollY, left = window.scrollX;
   const interaction = new AbortController();
+  foregroundRead = interaction;
   for (const event of ["pointerdown","wheel","keydown"]) {
-    window.addEventListener(event, () => { interacted = true; }, {once:true, passive:true, signal:interaction.signal});
+    window.addEventListener(event, () => interaction.abort(), {once:true, passive:true, signal:interaction.signal});
   }
   try {
-    await renderPage({foreground:true});
-    if (!interacted && location.href === route && document.visibilityState === "visible" && (top !== window.scrollY || left !== window.scrollX))
-      window.scrollTo({top, left, behavior:"instant"});
-  } finally { interaction.abort(); }
+    if (!await foregroundChanged(interaction.signal) || interaction.signal.aborted || location.href !== route ||
+        version !== runtime.renderVersion || epoch !== runtime.sessionEpoch || !state.me || editingCurrentPage()) return;
+    await renderPage({foreground:true, signal:interaction.signal});
+    if (!interaction.signal.aborted && location.href === route && document.visibilityState === "visible" &&
+        (top !== window.scrollY || left !== window.scrollX)) window.scrollTo({top, left, behavior:"instant"});
+  } catch {
+    // Keep the last successful view when a background revalidation is offline or interrupted.
+  } finally { interaction.abort(); foregroundRead = null; }
 }
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();

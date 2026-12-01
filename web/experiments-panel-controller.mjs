@@ -28,7 +28,8 @@ function register() {
       applyPlaybook:saved => { data = {...data, playbooks:data.playbooks.map(item => String(item.id) === String(saved.id) ? {...item, ...saved} : item)}; }});
   });
 }
-export async function loadExperimentsPanel() {
+export async function loadExperimentsPanel({silent = false} = {}) {
+  if (silent) return loadReviewAi(account(), {force:true, silent:true});
   register();
   const ticket = ++sequence, session = runtime.sessionEpoch;
   data = null; panelError = false; paint();

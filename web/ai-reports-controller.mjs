@@ -39,25 +39,26 @@ async function readAllReviewReports(current) {
     if (!data.has_more || !data.items.length) return items;
   }
 }
-async function loadWeekly() {
+async function loadWeekly({silent = false} = {}) {
   const root = document.querySelector('#ai-reports');
   const box = root?.querySelector('#ai-weekly-list'), status = root?.querySelector('#ai-weekly-status');
-  if (!box || weeklyRead?.session === runtime.sessionEpoch && weeklyRead.loaded) return;
+  if (!box || !silent && weeklyRead?.session === runtime.sessionEpoch && weeklyRead.loaded) return;
   const session = runtime.sessionEpoch, current = () => session === runtime.sessionEpoch && state.page === 'ai-reports';
+  const previous = weeklyRead;
   weeklyRead = {session, loaded:false};
-  status.textContent = '正在读取周报…';
+  if (!silent) status.textContent = '正在读取周报…';
   try {
     const reports = await readAllReviewReports(current);
     if (!reports || !current()) return;
     const html = renderWeeklyReview({reports}, {account: state.account || 'V字', now: new Date().toISOString()});
     const live = document.querySelector('#ai-reports #ai-weekly-list');
     if (!live) return;
-    live.innerHTML = html;
+    if (!silent || previous?.html !== html) live.innerHTML = html;
     document.querySelector('#ai-reports #ai-weekly-status').textContent = html ? '' : '还没有周报，小小鱼每周日写。';
-    weeklyRead.loaded = true;
+    weeklyRead = {session, loaded:true, html};
   } catch (error) {
     weeklyRead = null;
-    if (current()) document.querySelector('#ai-reports #ai-weekly-status').textContent = error.message || '周报读取失败，请稍后重试。';
+    if (!silent && current()) document.querySelector('#ai-reports #ai-weekly-status').textContent = error.message || '周报读取失败，请稍后重试。';
   }
 }
 
@@ -100,7 +101,7 @@ export async function readAllAiReports(read, current = () => true) {
   }
 }
 
-export async function loadAiReports({resetDate = false} = {}) {
+export async function loadAiReports({resetDate = false, silent = false, signal} = {}) {
   registerAiReportEvents();
   const session = runtime.sessionEpoch;
   if (pageSession !== session || resetDate) {
@@ -111,10 +112,9 @@ export async function loadAiReports({resetDate = false} = {}) {
   if (!selectedDate) selectedDate = dailyNotesToday();
   if (!visibleMonth) visibleMonth = selectedDate.slice(0,7);
   const ticket = ++sequence, date = selectedDate;
-  const current = () => ticket === sequence && session === runtime.sessionEpoch && state.page === 'ai-reports';
-  if (!allReports) { paintAiReportTimeline([], visibleMonth, {loading:true}); paintOnePager([], {loading:true}); }
-  paintAiDailyReminders(null, '', true);
-  selectDailyTab(state.aiDailyTab || 'onepage');
+  const current = () => !signal?.aborted && ticket === sequence && session === runtime.sessionEpoch && state.page === 'ai-reports';
+  if (!silent && !allReports) { paintAiReportTimeline([], visibleMonth, {loading:true}); paintOnePager([], {loading:true}); }
+  if (!silent) { paintAiDailyReminders(null, '', true); selectDailyTab(state.aiDailyTab || 'onepage'); }
   const report = readAllAiReports(api, current).then(items => {
     // 一页纸 has its own tab; the 日报 timeline keeps only the daily work reports.
     if (current() && items) { paintOnePager(items); allReports = items.filter(row => !isOnePager(row)); paintReports(); }
@@ -127,8 +127,9 @@ export async function loadAiReports({resetDate = false} = {}) {
   }).catch(error => {
     if (current()) paintAiDailyReminders(null, error.message || '提醒读取失败，请稍后重试');
   });
-  void loadExperimentsPanel();
-  await Promise.all([report, reminders]);
+  void loadExperimentsPanel({silent});
+  const weekly = silent && state.aiDailyTab === 'weekly' ? loadWeekly({silent}) : null;
+  await Promise.all([report, reminders, weekly]);
 }
 
 /** The seven days before the shown one, read only on request so opening the page stays one reminder read. */

@@ -1,0 +1,5 @@
+{
+  "name": "haoduoyu-pwa-browser-check",
+  "private": true,
+  "dependencies": { "playwright-core": "1.56.0" }
+}
