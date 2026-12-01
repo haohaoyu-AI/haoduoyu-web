@@ -269,7 +269,8 @@ test('recent window uses Beijing today and reads all 60 days in one bounded proj
   assert.deepEqual(records.map(row=>row.entity_id).sort(),value.index.entities.map(row=>row.entity_id).sort());
   const budget=snapshotBudget(),rebuilt=projectWorkbenchSnapshot(value.data,{scope_id:value.index.scope_id,
     generated_at:value.index.generated_at,version:2},budget);
-  const {write_scope_guard,workbench_revision,...projection}=value.index;
+  const {write_scope_guard,todo_text_write_guard,workbench_revision,...projection}=value.index;
+  assert.equal(todo_text_write_guard,'desktop-todo-text-v1');
   assert.equal(write_scope_guard,'desktop-todo-expected-scope-v1');
   assert.ok(Number.isSafeInteger(workbench_revision)&&workbench_revision>=0);
   assert.deepEqual(projection,rebuilt,'index and data are from exactly the same scoped projection');
