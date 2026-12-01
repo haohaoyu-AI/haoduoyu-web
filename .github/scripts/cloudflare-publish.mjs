@@ -300,6 +300,17 @@ export async function diagnoseExistingWorker(config,{request=fetch,timeoutMs=300
     try {
       const snapshot=stateSnapshot(raw,config.expectedCurrentVersion);
       report.current={deployment_id:snapshot.active.id,active_version_id:snapshot.active.versionId,latest_version_id:snapshot.latest};
+      if(snapshot.active.versionId===config.expectedCurrentVersion && snapshot.latest!==snapshot.active.versionId &&
+        snapshot.latest===config.sourceReferenceVersion) {
+        const candidate=await api(`/versions/${snapshot.latest}`);
+        same(versionSnapshot(candidate,snapshot.latest),snapshot.version);
+        check(candidate.annotations?.['workers/commit_sha']===config.expectedSourceCommit,'CANDIDATE_COMMIT_MISMATCH');
+        check(Number.isSafeInteger(raw.version.number)&&raw.version.number>0&&candidate.number===raw.version.number+1,
+          'CANDIDATE_NOT_NEXT_VERSION');
+        report.candidate={version_id:snapshot.latest,commit:config.expectedSourceCommit,
+          previous_number:raw.version.number,number:candidate.number};
+        report.code='CANDIDATE_VERIFIED';return report;
+      }
       check(snapshot.active.versionId===config.expectedCurrentVersion&&snapshot.latest===config.expectedCurrentVersion,
         'CURRENT_VERSION_MISMATCH');
       if(config.sourceReferenceVersion!==undefined) {
@@ -441,7 +452,7 @@ export async function main(env=process.env,{request=fetch,read=readFile,output=c
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
   main().then(report=>{if(report.status!=='deployed'&&
-    !(report.status==='diagnosed'&&report.code==='PREFLIGHT_VALID'))process.exitCode=1;}).catch(()=>{
+    !(report.status==='diagnosed'&&['PREFLIGHT_VALID','CANDIDATE_VERIFIED'].includes(report.code)))process.exitCode=1;}).catch(()=>{
     console.error('{"status":"blocked","code":"PUBLISH_FAILED"}');process.exitCode=1;
   });
 
