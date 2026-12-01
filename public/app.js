@@ -173,8 +173,8 @@ function backgroundRequests() {
   }
   return backgroundContext;
 }
-function assertRequestActive(context, signal) {
-  if (context.controller.signal.aborted || signal?.aborted) throw requestAbort();
+function assertRequestActive(context2, signal) {
+  if (context2.controller.signal.aborted || signal?.aborted) throw requestAbort();
 }
 function requestKey(path, options3, envelope2) {
   const settings = {};
@@ -222,13 +222,13 @@ function subscribeRequest(entry, signal) {
     if (contextSignal.aborted || signal?.aborted) abort();
   });
 }
-function pendingGet(path, options3, envelope2, context, factory) {
-  assertRequestActive(context, options3.signal);
+function pendingGet(path, options3, envelope2, context2, factory) {
+  assertRequestActive(context2, options3.signal);
   const key = requestKey(path, options3, envelope2) ?? /* @__PURE__ */ Symbol("unshared request");
-  let entry = context.pending.get(key);
+  let entry = context2.pending.get(key);
   if (!entry) {
-    entry = { key, context, controller: new AbortController(), consumers: /* @__PURE__ */ new Set(), done: false };
-    context.pending.set(key, entry);
+    entry = { key, context: context2, controller: new AbortController(), consumers: /* @__PURE__ */ new Set(), done: false };
+    context2.pending.set(key, entry);
     let pending;
     try {
       pending = factory(entry.controller.signal);
@@ -952,12 +952,12 @@ var init_login = __esm({
 });
 
 // web/ui/modal.mjs
-function openModal(title, body4, { drawer: drawer2 = false, context = "" } = {}) {
+function openModal(title, body4, { drawer: drawer2 = false, context: context2 = "" } = {}) {
   cancelModalRequests();
   closePopover();
   runtime.modalRequestVersion++;
   if (!$("#overlay").contains(document.activeElement)) runtime.lastFocus = document.activeElement;
-  $("#overlay").innerHTML = `<div class="modal-backdrop ${drawer2 ? "drawer-backdrop" : ""}"><section class="modal ${drawer2 ? "drawer" : ""}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><header class="modal-head"><div>${context}<h2 id="modal-title">${e(title)}</h2></div><button class="icon-button" data-action="close-modal" aria-label="关闭">${icon("close", 20)}</button></header><div class="modal-body">${body4}</div></section></div>`;
+  $("#overlay").innerHTML = `<div class="modal-backdrop ${drawer2 ? "drawer-backdrop" : ""}"><section class="modal ${drawer2 ? "drawer" : ""}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><header class="modal-head"><div>${context2}<h2 id="modal-title">${e(title)}</h2></div><button class="icon-button" data-action="close-modal" aria-label="关闭">${icon("close", 20)}</button></header><div class="modal-body">${body4}</div></section></div>`;
   document.body.style.overflow = "hidden";
   requestAnimationFrame(() => {
     const field2 = $("input:not([type=checkbox]),select,textarea,button", $("#overlay"));
@@ -1432,8 +1432,8 @@ function notesContext({ db, getScope, getGeneration = () => 0, now = Date.now, l
   const capabilityKey = (scope) => entityKey(scope, "capability:note-entry");
   return { db, capture, load: load2, capabilityKey, now, labelsV1 };
 }
-function readingMethods(context) {
-  const { db, capture, load: load2, capabilityKey } = context;
+function readingMethods(context2) {
+  const { db, capture, load: load2, capabilityKey } = context2;
   async function capability() {
     const owner2 = capture();
     const record = await db.transaction(["meta"], "readonly", (tx) => tx.get("meta", capabilityKey(owner2.scope)));
@@ -1496,12 +1496,12 @@ function readingMethods(context) {
   }
   return { read: read2, capability, fence };
 }
-function writingMethods(context) {
-  const { db, capture, capabilityKey, now } = context;
+function writingMethods(context2) {
+  const { db, capture, capabilityKey, now } = context2;
   async function write(path, route2, value, { baseline } = {}) {
     route2 ||= noteReadRoute(path);
     if (!route2) throw missing2();
-    const owner2 = capture(), data3 = checkedResponse(route2, value, context.labelsV1);
+    const owner2 = capture(), data3 = checkedResponse(route2, value, context2.labelsV1);
     const incoming = route2.kind === "note_entry" ? [data3] : data3.entries;
     await db.transaction(["entities", "meta"], "readwrite", async (tx) => {
       owner2.active();
@@ -1545,7 +1545,7 @@ function writingMethods(context) {
       owner2.active();
     });
     owner2.active();
-    const result = await context.read(path, route2);
+    const result = await context2.read(path, route2);
     owner2.active();
     return result.data;
   }
@@ -1568,10 +1568,10 @@ function writingMethods(context) {
   return { write, captureAcknowledged };
 }
 function createNotesCache(options3) {
-  const context = notesContext(options3);
-  const reading = readingMethods(context);
-  Object.assign(context, reading);
-  return { ...reading, ...writingMethods(context) };
+  const context2 = notesContext(options3);
+  const reading = readingMethods(context2);
+  Object.assign(context2, reading);
+  return { ...reading, ...writingMethods(context2) };
 }
 var uuidPattern, hashPattern, isObject, fail, missing2, validDay, timestamp, noteEntity, removed, liveOperation;
 var init_notes = __esm({
@@ -1962,10 +1962,10 @@ var init_resolution_ledger = __esm({
 function createConflictStore({ db, now = Date.now, canDispatch = () => true }) {
   async function record({ operation: operation2, remote = null, reason = "version" }) {
     return db.transaction(["entities", "outbox", "conflicts"], "readwrite", async (tx) => {
-      const current3 = await tx.get("outbox", operation2.key);
-      if (!current3 || current3.scope !== operation2.scope) throw new Error("Offline operation is no longer current");
-      if (!canDispatch(operation2) || !canDispatch(current3)) return null;
-      if (current3.claim_owner !== operation2.claim_owner || ["archived", "conflict"].includes(current3.status)) {
+      const current4 = await tx.get("outbox", operation2.key);
+      if (!current4 || current4.scope !== operation2.scope) throw new Error("Offline operation is no longer current");
+      if (!canDispatch(operation2) || !canDispatch(current4)) return null;
+      if (current4.claim_owner !== operation2.claim_owner || ["archived", "conflict"].includes(current4.status)) {
         throw new Error("Offline conflict claim changed");
       }
       const entity = await tx.get("entities", entityKey(operation2.scope, operation2.entity_id));
@@ -1974,16 +1974,16 @@ function createConflictStore({ db, now = Date.now, canDispatch = () => true }) {
         key,
         scope: operation2.scope,
         entity_id: operation2.entity_id,
-        operation: current3,
+        operation: current4,
         local: entity?.local || operation2.local,
         remote,
         reason,
         created_at: now(),
         resolved_at: null
       };
-      conflict = await recordResolutionConflict(tx, current3, conflict);
+      conflict = await recordResolutionConflict(tx, current4, conflict);
       await tx.put("conflicts", conflict);
-      await tx.put("outbox", { ...current3, status: "conflict", error: reason });
+      await tx.put("outbox", { ...current4, status: "conflict", error: reason });
       if (entity) await tx.put("entities", { ...entity, conflict: key, dirty: true });
       return conflict;
     });
@@ -2067,11 +2067,11 @@ function contextFor({ conflict, remote, choice, uuid: uuid5 }) {
   };
   return { type, scope, id: id2, local, remote, choice, fresh, reserve };
 }
-function operation(context, id2, method2, path, body4, value, base = null, deleted2 = false) {
+function operation(context2, id2, method2, path, body4, value, base = null, deleted2 = false) {
   const local = { ...value, id: id2, version: (body4.version || 0) + 1, can_edit: true, deleted: deleted2, deleted_at: null };
   return {
-    scope: context.scope,
-    entity_type: context.type,
+    scope: context2.scope,
+    entity_type: context2.type,
     entity_id: id2,
     method: method2,
     path,
@@ -2080,56 +2080,56 @@ function operation(context, id2, method2, path, body4, value, base = null, delet
     local
   };
 }
-function copyResult(context, id2, operations) {
+function copyResult(context2, id2, operations) {
   return {
     mode: "copy",
     target_id: id2,
     operations,
-    explanation: removed2(context.local) ? "将删除前的本机内容另存为新记录，原记录保持原状。" : "将本机内容另存为新记录，原记录保持原状。"
+    explanation: removed2(context2.local) ? "将删除前的本机内容另存为新记录，原记录保持原状。" : "将本机内容另存为新记录，原记录保持原状。"
   };
 }
-function todoPlan(context, value) {
-  const { id: id2, remote, local, choice, fresh } = context, path = "/todos/" + id2;
+function todoPlan(context2, value) {
+  const { id: id2, remote, local, choice, fresh } = context2, path = "/todos/" + id2;
   if (choice === "use-local" && remote && !removed2(remote) && remote.date === value.date && remote.text === value.text) {
     const method2 = removed2(local) ? "DELETE" : "PATCH";
     const body4 = method2 === "DELETE" ? { date: value.date, version: remote.version } : { completed: value.completed, version: remote.version };
     return {
       mode: "replace",
       target_id: id2,
-      operations: [operation(context, id2, method2, path, body4, value, remote, method2 === "DELETE")]
+      operations: [operation(context2, id2, method2, path, body4, value, remote, method2 === "DELETE")]
     };
   }
   const target = fresh(), created = { ...value, completed: false };
-  const operations = [operation(context, target, "POST", "/todos", { id: target, date: value.date, text: value.text }, created)];
-  if (value.completed) operations.push(operation(context, target, "PATCH", "/todos/" + target, { completed: true, version: 1 }, value));
-  return copyResult(context, target, operations);
+  const operations = [operation(context2, target, "POST", "/todos", { id: target, date: value.date, text: value.text }, created)];
+  if (value.completed) operations.push(operation(context2, target, "PATCH", "/todos/" + target, { completed: true, version: 1 }, value));
+  return copyResult(context2, target, operations);
 }
-function undatedPlan(context, value) {
-  const { id: id2, remote, local, choice, fresh } = context, path = "/unscheduled-todos/" + id2;
+function undatedPlan(context2, value) {
+  const { id: id2, remote, local, choice, fresh } = context2, path = "/unscheduled-todos/" + id2;
   if (choice === "use-local" && remote && !removed2(remote) && remote.text === value.text) {
     const method2 = removed2(local) ? "DELETE" : "PATCH";
     const body4 = method2 === "DELETE" ? { version: remote.version } : { completed: value.completed, version: remote.version };
-    return { mode: "replace", target_id: id2, operations: [operation(context, id2, method2, path, body4, value, remote, method2 === "DELETE")] };
+    return { mode: "replace", target_id: id2, operations: [operation(context2, id2, method2, path, body4, value, remote, method2 === "DELETE")] };
   }
   const target = fresh(), created = { ...value, completed: false };
-  const operations = [operation(context, target, "POST", "/unscheduled-todos", { id: target, text: value.text }, created)];
-  if (value.completed) operations.push(operation(context, target, "PATCH", "/unscheduled-todos/" + target, { completed: true, version: 1 }, value));
-  return copyResult(context, target, operations);
+  const operations = [operation(context2, target, "POST", "/unscheduled-todos", { id: target, text: value.text }, created)];
+  if (value.completed) operations.push(operation(context2, target, "PATCH", "/unscheduled-todos/" + target, { completed: true, version: 1 }, value));
+  return copyResult(context2, target, operations);
 }
-function templatePlan(context, value) {
-  const { id: id2, remote, local, choice, fresh } = context;
+function templatePlan(context2, value) {
+  const { id: id2, remote, local, choice, fresh } = context2;
   if (choice === "use-local" && remote && !removed2(remote)) {
     const method2 = removed2(local) ? "DELETE" : "PATCH", body4 = { version: remote.version };
     if (method2 === "PATCH") body4.text = value.text;
     return { mode: "replace", target_id: id2, operations: [
-      operation(context, id2, method2, "/todo-templates/" + id2, body4, value, remote, method2 === "DELETE")
+      operation(context2, id2, method2, "/todo-templates/" + id2, body4, value, remote, method2 === "DELETE")
     ] };
   }
   const target = fresh();
-  return copyResult(context, target, [operation(context, target, "POST", "/todo-templates", { id: target, text: value.text }, value)]);
+  return copyResult(context2, target, [operation(context2, target, "POST", "/todo-templates", { id: target, text: value.text }, value)]);
 }
-function notePlan(context, value) {
-  const { id: id2, remote, local, choice, fresh } = context;
+function notePlan(context2, value) {
+  const { id: id2, remote, local, choice, fresh } = context2;
   if (choice === "use-local" && remote && !removed2(remote) && remote.category === value.category && remote.date === value.date && (local.labels_version !== 1 || remote.labels_version === 1 && remote.label === (value.label ?? null))) {
     const method2 = removed2(local) ? "DELETE" : "PUT", body5 = { version: remote.version, save_id: fresh() };
     if (method2 === "PUT") {
@@ -2137,41 +2137,41 @@ function notePlan(context, value) {
       Object.assign(body5, fields4);
     }
     return { mode: "replace", target_id: id2, operations: [
-      operation(context, id2, method2, "/note-entries/" + id2, body5, value, remote, method2 === "DELETE")
+      operation(context2, id2, method2, "/note-entries/" + id2, body5, value, remote, method2 === "DELETE")
     ] };
   }
   const target = fresh(), body4 = { ...value, version: 0, save_id: fresh() };
-  return copyResult(context, target, [operation(context, target, "PUT", "/note-entries/" + target, body4, value)]);
+  return copyResult(context2, target, [operation(context2, target, "PUT", "/note-entries/" + target, body4, value)]);
 }
 function liveMemoGroup(group) {
   return group && uuidPattern3.test(group.id) && revision(group.version) && group.deleted_at === null && !group.deleted && (group.position === void 0 || Number.isSafeInteger(group.position) && group.position >= 0 && group.position <= 1e6);
 }
-function memoOperation(context, id2, body4, value, base = null) {
-  const kind = context.type === "memo_note" ? "notes" : "groups";
-  const result = operation(context, id2, "PUT", "/memos/" + kind + "/" + id2, body4, value, base);
-  if (context.type === "memo_note") Object.assign(result, { protocol: 2, depends_on: ["memo-group:" + body4.group_id] });
+function memoOperation(context2, id2, body4, value, base = null) {
+  const kind = context2.type === "memo_note" ? "notes" : "groups";
+  const result = operation(context2, id2, "PUT", "/memos/" + kind + "/" + id2, body4, value, base);
+  if (context2.type === "memo_note") Object.assign(result, { protocol: 2, depends_on: ["memo-group:" + body4.group_id] });
   return result;
 }
-function memoParentCopy(context, value, groups) {
+function memoParentCopy(context2, value, groups) {
   const live3 = groups.filter(liveMemoGroup).sort((a, b) => (a.position || 0) - (b.position || 0) || a.id.localeCompare(b.id));
   const operations = [];
   let parent = live3[0]?.id.toLowerCase();
   if (!parent) {
-    parent = context.fresh();
+    parent = context2.fresh();
     const groupValue = { title: "本机冲突副本", position: 0 };
-    const groupBody = { ...groupValue, version: 0, save_id: context.fresh() };
-    operations.push(memoOperation({ ...context, type: "memo_group" }, parent, groupBody, groupValue));
+    const groupBody = { ...groupValue, version: 0, save_id: context2.fresh() };
+    operations.push(memoOperation({ ...context2, type: "memo_group" }, parent, groupBody, groupValue));
   }
-  const target = context.fresh(), local = { ...value, group_id: parent };
-  const body4 = { ...local, version: 0, save_id: context.fresh() };
-  operations.push(memoOperation(context, target, body4, local));
+  const target = context2.fresh(), local = { ...value, group_id: parent };
+  const body4 = { ...local, version: 0, save_id: context2.fresh() };
+  operations.push(memoOperation(context2, target, body4, local));
   return {
-    ...copyResult(context, target, operations),
+    ...copyResult(context2, target, operations),
     explanation: "原笔记所在位置已不可用，将本机正文另存为新笔记，原内容保留。"
   };
 }
-function memoPlan(context, value, groups) {
-  const { id: id2, remote, local, choice, fresh, type } = context;
+function memoPlan(context2, value, groups) {
+  const { id: id2, remote, local, choice, fresh, type } = context2;
   if (removed2(local)) return {
     mode: "blocked",
     operations: [],
@@ -2179,27 +2179,27 @@ function memoPlan(context, value, groups) {
     explanation: "本机保留的是删除意图；备忘录删除需联网确认，原文与冲突仍保留。"
   };
   if (type === "memo_note" && !groups.some((group) => group?.id === value.group_id && liveMemoGroup(group)))
-    return memoParentCopy(context, value, groups);
+    return memoParentCopy(context2, value, groups);
   const replace = choice === "use-local" && remote && !removed2(remote) && (type !== "memo_note" || remote.group_id === value.group_id);
   const target = replace ? id2 : fresh(), body4 = { ...value, version: replace ? remote.version : 0, save_id: fresh() };
-  const operations = [memoOperation(context, target, body4, value, replace ? remote : null)];
-  return replace ? { mode: "replace", target_id: target, operations } : copyResult(context, target, operations);
+  const operations = [memoOperation(context2, target, body4, value, replace ? remote : null)];
+  return replace ? { mode: "replace", target_id: target, operations } : copyResult(context2, target, operations);
 }
 function planConflictResolution({ conflict, remote = null, choice, groups = [], uuid: uuid5 = () => crypto.randomUUID() }) {
-  const context = contextFor({ conflict, remote, choice, uuid: uuid5 });
-  if (choice === "use-server") return { mode: "server", target_id: context.id, operations: [] };
-  if (choice === "use-local" && removed2(context.local) && (!remote || removed2(remote)))
-    return { mode: "server", target_id: context.id, operations: [], explanation: "线上已删除，确认删除结果；删除前原文仍保留。" };
+  const context2 = contextFor({ conflict, remote, choice, uuid: uuid5 });
+  if (choice === "use-server") return { mode: "server", target_id: context2.id, operations: [] };
+  if (choice === "use-local" && removed2(context2.local) && (!remote || removed2(remote)))
+    return { mode: "server", target_id: context2.id, operations: [], explanation: "线上已删除，确认删除结果；删除前原文仍保留。" };
   if (!Array.isArray(groups)) invalid();
-  context.reserve(groups.map((group) => group?.id));
-  if (context.type === "note_entry" && context.local?.labels_version !== 1 && remote?.labels_version === 1 && remote.label !== null)
+  context2.reserve(groups.map((group) => group?.id));
+  if (context2.type === "note_entry" && context2.local?.labels_version !== 1 && remote?.labels_version === 1 && remote.label !== null)
     throw new TypeError("标签尚未核实，请联网读取后重新核对；原文已保留。");
-  const value = content(context.local, context.type);
-  if (context.type === "todo") return todoPlan(context, value);
-  if (context.type === "unscheduled_todo") return undatedPlan(context, value);
-  if (context.type === "template") return templatePlan(context, value);
-  if (context.type === "note_entry") return notePlan(context, value);
-  return memoPlan(context, value, groups);
+  const value = content(context2.local, context2.type);
+  if (context2.type === "todo") return todoPlan(context2, value);
+  if (context2.type === "unscheduled_todo") return undatedPlan(context2, value);
+  if (context2.type === "template") return templatePlan(context2, value);
+  if (context2.type === "note_entry") return notePlan(context2, value);
+  return memoPlan(context2, value, groups);
 }
 var prefixes, uuidPattern3, clientIdPattern, removed2, revision, plain, invalid;
 var init_conflict_plan = __esm({
@@ -2865,15 +2865,15 @@ async function noteCapacity(tx, operation2, old) {
   }
   if (count3 >= 200) throw Object.assign(new Error("本机当日记录已达 200 条，草稿已保留。"), { code: "OFFLINE_CACHE_LIMIT" });
 }
-async function acknowledgeOperation(context, operation2, remote) {
-  const { db, checkScope, owner: owner2, now } = context;
-  context.requireDispatch(operation2);
+async function acknowledgeOperation(context2, operation2, remote) {
+  const { db, checkScope, owner: owner2, now } = context2;
+  context2.requireDispatch(operation2);
   if (operation2.entity_type === "note_entry" && !completeNoteRow(remote)) throw new Error("Incomplete note acknowledgement");
   checkScope(operation2.scope);
   await db.transaction(["entities", "outbox", "conflicts"], "readwrite", async (tx) => {
     checkScope(operation2.scope);
-    const current3 = await tx.get("outbox", operation2.key);
-    if (!context.canDispatch(current3) || current3.claim_owner !== owner2 || !["sending", "unknown"].includes(current3.status)) {
+    const current4 = await tx.get("outbox", operation2.key);
+    if (!context2.canDispatch(current4) || current4.claim_owner !== owner2 || !["sending", "unknown"].includes(current4.status)) {
       throw new Error("Offline operation claim changed");
     }
     const key = entityKey(operation2.scope, operation2.entity_id), entity = await tx.get("entities", key);
@@ -2889,16 +2889,16 @@ async function acknowledgeOperation(context, operation2, remote) {
       dirty: remaining,
       conflict: null
     });
-    await recordResolutionAck(tx, current3, confirmed2, now());
+    await recordResolutionAck(tx, current4, confirmed2, now());
   });
 }
-function storageMethods(context) {
-  const { db, checkScope, uuid: uuid5, now, owner: owner2 } = context;
+function storageMethods(context2) {
+  const { db, checkScope, uuid: uuid5, now, owner: owner2 } = context2;
   async function enqueueInTransaction(tx, input) {
     input.assertActive?.();
     checkScope(input.scope);
     const operation2 = operationFor(input, uuid5, now());
-    context.requireDispatch(operation2);
+    context2.requireDispatch(operation2);
     checkScope(input.scope);
     input.assertActive?.();
     const all = (await tx.getAll("outbox")).filter((value) => value.scope === input.scope);
@@ -2948,27 +2948,27 @@ function storageMethods(context) {
     return db.transaction(["entities", "outbox", "meta"], "readwrite", (tx) => enqueueInTransaction(tx, input));
   }
   async function update(operation2, fields4, { rateLimitedUntil } = {}) {
-    if (!context.canDispatch(operation2)) return null;
+    if (!context2.canDispatch(operation2)) return null;
     return db.transaction(["outbox", "meta", "conflicts"], "readwrite", async (tx) => {
-      const current3 = await tx.get("outbox", operation2.key);
-      const held = await tx.get("meta", context.leaseKey(operation2.scope));
-      if (!context.canDispatch(current3) || held?.owner !== owner2 || !["queued", "unknown", "sending"].includes(current3.status)) return null;
-      if (!Object.hasOwn(fields4, "claim_owner") && current3.claim_owner !== owner2) return null;
-      const result = { ...current3, ...fields4 };
+      const current4 = await tx.get("outbox", operation2.key);
+      const held = await tx.get("meta", context2.leaseKey(operation2.scope));
+      if (!context2.canDispatch(current4) || held?.owner !== owner2 || !["queued", "unknown", "sending"].includes(current4.status)) return null;
+      if (!Object.hasOwn(fields4, "claim_owner") && current4.claim_owner !== owner2) return null;
+      const result = { ...current4, ...fields4 };
       await tx.put("outbox", result);
       if (Number.isSafeInteger(rateLimitedUntil)) {
-        const key = context.rateLimitKey(operation2.scope), old = await tx.get("meta", key);
+        const key = context2.rateLimitKey(operation2.scope), old = await tx.get("meta", key);
         await tx.put("meta", { key, until: Math.max(Number.isSafeInteger(old?.until) ? old.until : 0, rateLimitedUntil) });
       }
       if (fields4.status) await recordResolutionFailure(tx, result, fields4);
       return result;
     });
   }
-  const acknowledge = (operation2, remote) => acknowledgeOperation(context, operation2, remote);
+  const acknowledge = (operation2, remote) => acknowledgeOperation(context2, operation2, remote);
   return { enqueue, enqueueInTransaction, update, acknowledge };
 }
-function remoteMethods(context) {
-  const { network } = context;
+function remoteMethods(context2) {
+  const { network } = context2;
   async function readRemote(operation2) {
     const scope = operation2.scope, type = operation2.entity_type;
     if (type === "note_entry" || type === "memo_note" || type === "unscheduled_todo") {
@@ -3001,8 +3001,8 @@ function remoteMethods(context) {
   }
   return { readRemote };
 }
-function receiptMethods(context) {
-  const { network, readRemote } = context;
+function receiptMethods(context2) {
+  const { network, readRemote } = context2;
   async function receiptRead(operation2) {
     const note = operation2.entity_type === "note_entry", scope = operation2.scope;
     const receiptPath = (note ? "/note-entries" : "/memos") + "/operations/" + operation2.save_id;
@@ -3036,8 +3036,8 @@ function receiptMethods(context) {
   }
   return { receiptRead };
 }
-function processingMethods(context) {
-  const { receiptRead, readRemote, acknowledge, update, network, conflicts, now, owner: owner2 } = context;
+function processingMethods(context2) {
+  const { receiptRead, readRemote, acknowledge, update, network, conflicts, now, owner: owner2 } = context2;
   async function reconcile(operation2) {
     if (!["todo", "template", "unscheduled_todo"].includes(operation2.entity_type)) return receiptRead(operation2);
     const remote = await readRemote(operation2);
@@ -3053,8 +3053,8 @@ function processingMethods(context) {
   }
   async function fail6(operation2, error2) {
     if ([409, 410, 404].includes(error2.status)) {
-      const current3 = await context.db.transaction(["outbox"], "readonly", (tx) => tx.get("outbox", operation2.key));
-      if (!context.canDispatch(current3)) return;
+      const current4 = await context2.db.transaction(["outbox"], "readonly", (tx) => tx.get("outbox", operation2.key));
+      if (!context2.canDispatch(current4)) return;
       let remote = null;
       try {
         remote = await readRemote(operation2);
@@ -3068,9 +3068,9 @@ function processingMethods(context) {
     const status = [401, 403].includes(error2.status) ? "paused" : error2.status && error2.status < 500 && error2.status !== 429 ? "blocked" : "unknown";
     const next = error2.status === 429 ? retryUntil(now(), Math.max(delay, retryAfterDelay(error2.retryAfterMs))) : now() + delay;
     if (error2.status === 429) {
-      if (context.rateLimitScope !== operation2.scope) context.rateLimitedUntil = 0;
-      context.rateLimitScope = operation2.scope;
-      context.rateLimitedUntil = Math.max(context.rateLimitedUntil || 0, next);
+      if (context2.rateLimitScope !== operation2.scope) context2.rateLimitedUntil = 0;
+      context2.rateLimitScope = operation2.scope;
+      context2.rateLimitedUntil = Math.max(context2.rateLimitedUntil || 0, next);
     }
     return update(operation2, {
       status,
@@ -3080,12 +3080,12 @@ function processingMethods(context) {
     }, error2.status === 429 ? { rateLimitedUntil: next } : {});
   }
   async function process(operation2) {
-    if (!context.canDispatch(operation2)) return;
+    if (!context2.canDispatch(operation2)) return;
     try {
       const claimed = await update(operation2, { claim_owner: owner2 });
       if (!claimed) return;
       if (claimed.protocol === 3 || claimed.protocol === 5 && claimed.resolution_id) {
-        const origin = await context.db.transaction(["conflicts"], "readonly", (tx) => tx.get("conflicts", claimed.origin_conflict));
+        const origin = await context2.db.transaction(["conflicts"], "readonly", (tx) => tx.get("conflicts", claimed.origin_conflict));
         if (!origin || origin.scope !== claimed.scope || origin.resolved_at !== null || origin.resolution?.id !== claimed.resolution_id || !origin.resolution.operation_keys.includes(claimed.key))
           throw Object.assign(new Error("本机选择凭据不完整，原请求已保留。"), { status: 422, code: "OFFLINE_DECISION_EVIDENCE_MISSING" });
       }
@@ -3109,10 +3109,10 @@ function processingMethods(context) {
   }
   return { reconcile, fail: fail6, process };
 }
-async function dependencyState(context, operation2, rows) {
+async function dependencyState(context2, operation2, rows) {
   if (!operation2.depends_on?.length) return "ready";
   if (operation2.depends_on.some((id2) => rows.some((row) => row.entity_id === id2 && active2(row)))) return "pending";
-  return context.db.transaction(["entities", "outbox"], "readonly", async (tx) => {
+  return context2.db.transaction(["entities", "outbox"], "readonly", async (tx) => {
     for (const id2 of operation2.depends_on) {
       const parent = await tx.get("entities", entityKey(operation2.scope, id2));
       if (deleted(parent?.server)) return "deleted";
@@ -3124,26 +3124,26 @@ async function dependencyState(context, operation2, rows) {
     return "ready";
   });
 }
-async function dependenciesReady(context, operation2, rows) {
-  const state2 = await dependencyState(context, operation2, rows);
+async function dependenciesReady(context2, operation2, rows) {
+  const state2 = await dependencyState(context2, operation2, rows);
   if (state2 === "deleted") {
-    const claimed = await context.update(operation2, { claim_owner: context.owner });
+    const claimed = await context2.update(operation2, { claim_owner: context2.owner });
     if (claimed) {
-      const entity = await context.db.transaction(["entities"], "readonly", (tx) => tx.get("entities", entityKey(operation2.scope, operation2.entity_id)));
-      await context.conflicts.record({ operation: claimed, remote: entity?.server || null, reason: "MEMO_GROUP_UNAVAILABLE" });
+      const entity = await context2.db.transaction(["entities"], "readonly", (tx) => tx.get("entities", entityKey(operation2.scope, operation2.entity_id)));
+      await context2.conflicts.record({ operation: claimed, remote: entity?.server || null, reason: "MEMO_GROUP_UNAVAILABLE" });
     }
   }
   return state2 === "ready";
 }
-function executionMethods(context) {
-  const { getScope, lease, state: state2, list: list3, checkScope, process, db, leaseKey, owner: owner2, now, retryable, canDispatch, cooldown } = context;
+function executionMethods(context2) {
+  const { getScope, lease, state: state2, list: list3, checkScope, process, db, leaseKey, owner: owner2, now, retryable, canDispatch, cooldown } = context2;
   let running = null;
   async function run() {
     const scope = getScope();
     if (!scope) return { phase: "paused", pending: 0 };
-    if (context.rateLimitScope !== scope) {
-      context.rateLimitScope = scope;
-      context.rateLimitedUntil = 0;
+    if (context2.rateLimitScope !== scope) {
+      context2.rateLimitScope = scope;
+      context2.rateLimitedUntil = 0;
     }
     if (!await lease(scope)) return { phase: "busy", pending: (await list3(scope)).length };
     state2.phase = "syncing";
@@ -3152,7 +3152,7 @@ function executionMethods(context) {
     try {
       for (let count3 = 0; count3 < 1e3; count3++) {
         checkScope(scope);
-        const blockedUntil = Math.max(await cooldown(scope), context.rateLimitedUntil || 0);
+        const blockedUntil = Math.max(await cooldown(scope), context2.rateLimitedUntil || 0);
         if (blockedUntil > now()) {
           state2.rateLimitedUntil = blockedUntil;
           break;
@@ -3160,7 +3160,7 @@ function executionMethods(context) {
         const rows = await list3(scope);
         let operation2;
         for (const candidate of await retryable(scope)) {
-          if (candidate.next_attempt_at <= now() && await dependenciesReady(context, candidate, rows)) {
+          if (candidate.next_attempt_at <= now() && await dependenciesReady(context2, candidate, rows)) {
             operation2 = candidate;
             break;
           }
@@ -3176,7 +3176,7 @@ function executionMethods(context) {
     } catch (error2) {
       state2.phase = "paused";
       state2.error = error2.code || "OFFLINE_UNKNOWN";
-      state2.rateLimitedUntil = context.rateLimitedUntil || 0;
+      state2.rateLimitedUntil = context2.rateLimitedUntil || 0;
       return { ...state2 };
     } finally {
       await db.transaction(["meta"], "readwrite", async (tx) => {
@@ -3208,41 +3208,41 @@ function executionMethods(context) {
   return { run, drain, resume };
 }
 function createOutbox(options3) {
-  const context = createContext(options3);
-  Object.assign(context, storageMethods(context));
-  Object.assign(context, remoteMethods(context));
-  Object.assign(context, receiptMethods(context));
-  Object.assign(context, processingMethods(context));
-  Object.assign(context, executionMethods(context));
-  const preparationReads = remoteMethods({ ...context, network: context.readNetwork });
-  const prepare = createConflictPreparation({ readRemote: preparationReads.readRemote, network: context.readNetwork });
+  const context2 = createContext(options3);
+  Object.assign(context2, storageMethods(context2));
+  Object.assign(context2, remoteMethods(context2));
+  Object.assign(context2, receiptMethods(context2));
+  Object.assign(context2, processingMethods(context2));
+  Object.assign(context2, executionMethods(context2));
+  const preparationReads = remoteMethods({ ...context2, network: context2.readNetwork });
+  const prepare = createConflictPreparation({ readRemote: preparationReads.readRemote, network: context2.readNetwork });
   const decisions = createConflictDecisions({
-    db: context.db,
-    getScope: context.getScope,
-    now: context.now,
-    uuid: context.uuid,
-    canDispatch: context.canDispatch,
+    db: context2.db,
+    getScope: context2.getScope,
+    now: context2.now,
+    uuid: context2.uuid,
+    canDispatch: context2.canDispatch,
     prepare,
     append: async (tx, inputs, { assertActive }) => {
       const result = [];
-      for (const input of inputs) result.push(await context.enqueueInTransaction(tx, { ...input, assertActive }));
+      for (const input of inputs) result.push(await context2.enqueueInTransaction(tx, { ...input, assertActive }));
       return result;
     }
   });
   async function resolve(...args) {
-    const scope = context.getScope();
+    const scope = context2.getScope();
     try {
       return await decisions.resolve(...args);
     } finally {
-      if (scope && context.state.phase !== "syncing") await context.db.transaction(["meta"], "readwrite", async (tx) => {
-        const key = context.leaseKey(scope), held = await tx.get("meta", key);
-        if (held?.owner === context.owner) await tx.delete("meta", key);
+      if (scope && context2.state.phase !== "syncing") await context2.db.transaction(["meta"], "readwrite", async (tx) => {
+        const key = context2.leaseKey(scope), held = await tx.get("meta", key);
+        if (held?.owner === context2.owner) await tx.delete("meta", key);
       }).catch(() => {
       });
     }
   }
-  context.conflicts.resolve = resolve;
-  const { enqueue, drain, resume, list: list3, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown } = context;
+  context2.conflicts.resolve = resolve;
+  const { enqueue, drain, resume, list: list3, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown } = context2;
   return { enqueue, drain, resume, list: list3, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown, resolve };
 }
 var RETRY_DELAYS, STORED_COOLDOWN_MAX_MS, storedPause, prefixes3, uuidPattern4, active2, deleted, ordered, needsUpgrade;
@@ -3426,8 +3426,8 @@ async function applySnapshot({
 }) {
   await db.transaction(["entities", "meta"], "readwrite", async (tx) => {
     identity3(scope, getScope);
-    const current3 = await tx.get("meta", key);
-    if (!equal(current3 ?? null, initial.meta ?? null)) fail2("OFFLINE_SNAPSHOT_CHANGED", "其他页面已更新本地快照，请重新核对。");
+    const current4 = await tx.get("meta", key);
+    if (!equal(current4 ?? null, initial.meta ?? null)) fail2("OFFLINE_SNAPSHOT_CHANGED", "其他页面已更新本地快照，请重新核对。");
     if (progressKey && !equal(await tx.get("meta", progressKey) ?? null, initial.progress ?? null))
       fail2("OFFLINE_SNAPSHOT_CHANGED", "其他页面已更新同步进度，请重新核对。");
     if (otherKey && !equal(await tx.get("meta", otherKey) ?? null, initial.otherMeta ?? null))
@@ -3714,16 +3714,16 @@ var init_sync = __esm({
 });
 
 // web/offline/window-sync.mjs
-function active3(context, scope, generation) {
-  if (context.getScope() !== scope || context.getGeneration() !== generation)
+function active3(context2, scope, generation) {
+  if (context2.getScope() !== scope || context2.getGeneration() !== generation)
     throw error("OFFLINE_SCOPE_CHANGED", "身份范围已变化，原本机内容和待提交内容已保留。");
 }
-async function acquire(context, scope, generation, historyDate2) {
-  return context.db.transaction(["meta", "entities"], "readwrite", async (tx) => {
-    active3(context, scope, generation);
-    const key = entityKey(scope, "snapshot-window-gate"), old = (await tx.get("meta", key))?.value || {}, time3 = context.now();
+async function acquire(context2, scope, generation, historyDate2) {
+  return context2.db.transaction(["meta", "entities"], "readwrite", async (tx) => {
+    active3(context2, scope, generation);
+    const key = entityKey(scope, "snapshot-window-gate"), old = (await tx.get("meta", key))?.value || {}, time3 = context2.now();
     if (old.retry_at > time3 || old.lease_until > time3 || !historyDate2 && old.next_auto_at > time3) return null;
-    const token = context.uuid(), gate = {
+    const token = context2.uuid(), gate = {
       ...old,
       lease_token: token,
       lease_until: time3 + LEASE_MS,
@@ -3735,8 +3735,8 @@ async function acquire(context, scope, generation, historyDate2) {
     return { key, token, gate, rows, proofs };
   });
 }
-async function verifiedBatch(context, value, scope, historyDate2) {
-  const budget2 = budget(SNAPSHOT_PULL_LIMITS, context.crypto);
+async function verifiedBatch(context2, value, scope, historyDate2) {
+  const budget2 = budget(SNAPSHOT_PULL_LIMITS, context2.crypto);
   budget2.request();
   budget2.response(value);
   check(value?.batch_format === "haoduoyu-workbench-window-v1");
@@ -3791,22 +3791,22 @@ function serverRow(old, record, time3) {
 }
 async function archiveProofs(tx, scope, initial) {
   for (const [i, name] of legacy.entries()) {
-    const key = entityKey(scope, name), current3 = await tx.get("meta", key);
-    if (!same(current3, initial.proofs[i])) throw error("OFFLINE_SNAPSHOT_CHANGED", "其他页面已更新快照，请稍后重试。");
-    if (current3) {
+    const key = entityKey(scope, name), current4 = await tx.get("meta", key);
+    if (!same(current4, initial.proofs[i])) throw error("OFFLINE_SNAPSHOT_CHANGED", "其他页面已更新快照，请稍后重试。");
+    if (current4) {
       const archive = entityKey(scope, name + "-archive"), previous = await tx.get("meta", archive);
-      if ((current3.value?.verified_at || 0) >= (previous?.value?.verified_at || 0)) await tx.put("meta", { ...current3, key: archive });
+      if ((current4.value?.verified_at || 0) >= (previous?.value?.verified_at || 0)) await tx.put("meta", { ...current4, key: archive });
       await tx.delete("meta", key);
     }
   }
 }
-async function applyBatch(context, scope, generation, initial, batch, historyDate2) {
-  await context.db.transaction(["entities", "meta"], "readwrite", async (tx) => {
-    active3(context, scope, generation);
+async function applyBatch(context2, scope, generation, initial, batch, historyDate2) {
+  await context2.db.transaction(["entities", "meta"], "readwrite", async (tx) => {
+    active3(context2, scope, generation);
     const gate = await tx.get("meta", initial.key);
     if (gate?.value?.lease_token !== initial.token) throw error("OFFLINE_SNAPSHOT_CHANGED", "另一个页面已接手同步，请稍后重试。");
     const { index, coverage, records } = batch, ids = new Set(index.entities.map((row) => row.entity_id));
-    const cached = new Map(initial.rows.map((row) => [row.entity_id, row])), time3 = context.now();
+    const cached = new Map(initial.rows.map((row) => [row.entity_id, row])), time3 = context2.now();
     for (const record of records) {
       const key2 = entityKey(scope, record.entity_id), old = await tx.get("entities", key2);
       await tx.put("entities", { ...serverRow(old, record, time3), key: key2, scope, entity_id: record.entity_id });
@@ -3824,16 +3824,16 @@ async function applyBatch(context, scope, generation, initial, batch, historyDat
       } });
     }
     await archiveProofs(tx, scope, initial);
-    active3(context, scope, generation);
+    active3(context2, scope, generation);
     const key = entityKey(scope, historyDate2 ? "snapshot-v2-date:" + historyDate2 : "snapshot-v2-window");
     await tx.put("meta", { key, value: { index, coverage, verified_at: time3, partial: true } });
     await tx.put("meta", { key: initial.key, value: { ...gate.value, lease_token: null, lease_until: 0, retry_at: 0, failures: 0 } });
   });
 }
-async function failedAttempt(context, scope, generation, initial, failure3) {
-  if (context.getScope() !== scope || context.getGeneration() !== generation) return;
-  await context.db.transaction(["meta"], "readwrite", async (tx) => {
-    active3(context, scope, generation);
+async function failedAttempt(context2, scope, generation, initial, failure3) {
+  if (context2.getScope() !== scope || context2.getGeneration() !== generation) return;
+  await context2.db.transaction(["meta"], "readwrite", async (tx) => {
+    active3(context2, scope, generation);
     const row = await tx.get("meta", initial.key);
     if (row?.value?.lease_token !== initial.token) return;
     const failures = Math.min(5, (row.value.failures || 0) + 1), delay = Math.max(RETRY_MS * 2 ** (failures - 1), failure3.retryAfterMs || 0);
@@ -3842,26 +3842,26 @@ async function failedAttempt(context, scope, generation, initial, failure3) {
       lease_token: null,
       lease_until: 0,
       failures,
-      retry_at: Math.max(context.now() + Math.min(delay, 36e5), failure3.rateLimitedUntil || 0)
+      retry_at: Math.max(context2.now() + Math.min(delay, 36e5), failure3.rateLimitedUntil || 0)
     } });
   });
 }
-async function pullWindow(context, { historyDate: historyDate2 } = {}) {
+async function pullWindow(context2, { historyDate: historyDate2 } = {}) {
   if (historyDate2 !== void 0) check(date(historyDate2), "请选择有效的历史日期。");
-  const scope = context.getScope(), generation = context.getGeneration();
+  const scope = context2.getScope(), generation = context2.getGeneration();
   if (!/^[a-f0-9]{64}$/.test(scope || "")) throw error("OFFLINE_SCOPE_REQUIRED", "请先联网核实身份。");
-  const initial = await acquire(context, scope, generation, historyDate2);
+  const initial = await acquire(context2, scope, generation, historyDate2);
   if (!initial) return { status: "throttled", scope, remaining_dates: 0, history_incomplete: true };
   try {
     const path = "/workbench-snapshot?window=" + (historyDate2 ? "date&date=" + historyDate2 : "recent") + "&version=2";
-    const value = await context.request(path);
-    active3(context, scope, generation);
-    const batch = await verifiedBatch(context, value, scope, historyDate2);
-    active3(context, scope, generation);
-    await applyBatch(context, scope, generation, initial, batch, historyDate2);
+    const value = await context2.request(path);
+    active3(context2, scope, generation);
+    const batch = await verifiedBatch(context2, value, scope, historyDate2);
+    active3(context2, scope, generation);
+    await applyBatch(context2, scope, generation, initial, batch, historyDate2);
     return { status: "synced", scope, remaining_dates: 0, history_incomplete: true, coverage: batch.coverage };
   } catch (failure3) {
-    await failedAttempt(context, scope, generation, initial, failure3).catch(() => {
+    await failedAttempt(context2, scope, generation, initial, failure3).catch(() => {
     });
     throw failure3;
   }
@@ -3875,13 +3875,13 @@ function createWindowSnapshotSync({
   crypto: crypto2 = globalThis.crypto,
   uuid: uuid5 = () => globalThis.crypto.randomUUID()
 }) {
-  const context = { db, request: request2, getScope, getGeneration, now, crypto: crypto2, uuid: uuid5 };
+  const context2 = { db, request: request2, getScope, getGeneration, now, crypto: crypto2, uuid: uuid5 };
   let flight = null, selectedDate2;
   return { pull(options3) {
     if (flight && options3?.historyDate !== selectedDate2)
       return Promise.reject(error("OFFLINE_SYNC_BUSY", "正在保存另一份快照，请稍后选择历史日期。"));
     selectedDate2 = options3?.historyDate;
-    if (!flight) flight = pullWindow(context, options3).finally(() => {
+    if (!flight) flight = pullWindow(context2, options3).finally(() => {
       flight = null;
     });
     return flight;
@@ -3950,10 +3950,10 @@ function createDailyNotesContext({
   clearTimer = clearTimeout,
   delay = 700
 }) {
-  const context = { pages: /* @__PURE__ */ new Map(), disposed: false, options: { load: load2, put, remove, restore, onSaved, uuid: uuid5 } };
-  const pages = context.pages;
+  const context2 = { pages: /* @__PURE__ */ new Map(), disposed: false, options: { load: load2, put, remove, restore, onSaved, uuid: uuid5 } };
+  const pages = context2.pages;
   const emit2 = () => {
-    if (!context.disposed) onChange();
+    if (!context2.disposed) onChange();
   };
   const page = (date2) => {
     if (!validDailyNotesDate(date2)) throw new Error("请选择有效日期。");
@@ -3994,10 +3994,10 @@ function createDailyNotesContext({
   };
   function schedule(item) {
     stopTimer(item);
-    if (!context.disposed && item.canEdit && item.dirty && !item.pending && !item.loading && !item.composing && !["conflict", "unknown", "error", "oversize"].includes(item.phase)) {
+    if (!context2.disposed && item.canEdit && item.dirty && !item.pending && !item.loading && !item.composing && !["conflict", "unknown", "error", "oversize"].includes(item.phase)) {
       item.timer = setTimer(() => {
         item.timer = null;
-        void context.save(item.date);
+        void context2.save(item.date);
       }, delay);
     }
   }
@@ -4015,22 +4015,22 @@ function createDailyNotesContext({
     schedule(item);
   }
   function dispose() {
-    context.disposed = true;
+    context2.disposed = true;
     for (const item of pages.values()) stopTimer(item);
   }
-  Object.assign(context, { page, emit: emit2, stopTimer, adopt, schedule, matches: matches3, accepted, dispose });
-  return context;
+  Object.assign(context2, { page, emit: emit2, stopTimer, adopt, schedule, matches: matches3, accepted, dispose });
+  return context2;
 }
-function createReadingActions(context) {
-  const { page, emit: emit2, stopTimer, adopt, schedule } = context;
-  const { load: load2 } = context.options;
+function createReadingActions(context2) {
+  const { page, emit: emit2, stopTimer, adopt, schedule } = context2;
+  const { load: load2 } = context2.options;
   async function read2(date2) {
     const item = page(date2), sequence5 = ++item.sequence, writeEpoch = item.writeEpoch;
     item.loading = true;
     emit2();
     try {
       const value = checkedPage(await load2(date2), date2);
-      if (context.disposed || sequence5 !== item.sequence) return;
+      if (context2.disposed || sequence5 !== item.sequence) return;
       if (item.pending || writeEpoch !== item.writeEpoch) return;
       if (["conflict", "unknown"].includes(item.phase)) {
         item.remote = value;
@@ -4046,12 +4046,12 @@ function createReadingActions(context) {
         item.error = "";
       }
     } catch (error2) {
-      if (!context.disposed && sequence5 === item.sequence) {
+      if (!context2.disposed && sequence5 === item.sequence) {
         item.error = error2.message;
         if (!["conflict", "unknown"].includes(item.phase)) item.phase = "error";
       }
     } finally {
-      if (!context.disposed && sequence5 === item.sequence) {
+      if (!context2.disposed && sequence5 === item.sequence) {
         item.loading = false;
         emit2();
         schedule(item);
@@ -4060,7 +4060,7 @@ function createReadingActions(context) {
   }
   function edit(date2, text, { composing = false } = {}) {
     const item = page(date2);
-    if (context.disposed || !item.canEdit || !item.loaded || ["delete", "restore"].includes(item.pending?.kind)) return;
+    if (context2.disposed || !item.canEdit || !item.loaded || ["delete", "restore"].includes(item.pending?.kind)) return;
     item.composing = composing;
     item.draft = text;
     item.dirty = text !== item.serverText;
@@ -4077,9 +4077,9 @@ function createReadingActions(context) {
   }
   return { read: read2, edit };
 }
-function createWritingActions(context) {
-  const { page, emit: emit2, stopTimer, matches: matches3, accepted } = context;
-  const { put, remove, restore, uuid: uuid5 } = context.options;
+function createWritingActions(context2) {
+  const { page, emit: emit2, stopTimer, matches: matches3, accepted } = context2;
+  const { put, remove, restore, uuid: uuid5 } = context2.options;
   async function send(item, operation2) {
     stopTimer(item);
     item.pending = operation2;
@@ -4095,19 +4095,19 @@ function createWritingActions(context) {
         version: operation2.version,
         save_id: operation2.saveId
       }) : put(item.date, { text: operation2.text, version: operation2.version, save_id: operation2.saveId }));
-      if (context.disposed || item.pending !== operation2) return;
+      if (context2.disposed || item.pending !== operation2) return;
       const value = checkedPage(raw, item.date);
       if (!matches3(value, operation2)) throw new Error("保存响应需要重新核对。");
       accepted(item, value, operation2);
     } catch (error2) {
-      if (context.disposed || item.pending !== operation2) return;
+      if (context2.disposed || item.pending !== operation2) return;
       if (error2.status === 409) {
         item.pending = null;
         item.phase = "conflict";
         item.dirty = true;
         item.error = "服务器已有新版本，草稿已保留，不会自动覆盖。";
         emit2();
-        await context.read(item.date);
+        await context2.read(item.date);
       } else if (error2.status >= 400 && error2.status < 500) {
         item.pending = null;
         item.phase = "error";
@@ -4118,14 +4118,14 @@ function createWritingActions(context) {
         item.phase = "unknown";
         item.error = "正在核对保存结果，草稿已保留。";
         emit2();
-        await context.reconcile(item.date);
+        await context2.reconcile(item.date);
       }
     }
   }
   async function save(date2) {
     const item = page(date2);
     stopTimer(item);
-    if (context.disposed || !item.canEdit || !item.loaded || item.loading || item.pending || ["conflict", "unknown"].includes(item.phase) || !item.dirty) return;
+    if (context2.disposed || !item.canEdit || !item.loaded || item.loading || item.pending || ["conflict", "unknown"].includes(item.phase) || !item.dirty) return;
     if (dailyNotesBytes(item.draft) > DAILY_NOTES_MAX_BYTES) {
       item.phase = "oversize";
       item.error = "文字超过 64 KiB，草稿已保留。";
@@ -4136,34 +4136,34 @@ function createWritingActions(context) {
   }
   async function deletePage(date2) {
     const item = page(date2);
-    if (context.disposed || !item.canEdit || !item.loaded || item.pending || ["conflict", "unknown"].includes(item.phase) || item.version === 0 || item.deleted) return;
+    if (context2.disposed || !item.canEdit || !item.loaded || item.pending || ["conflict", "unknown"].includes(item.phase) || item.version === 0 || item.deleted) return;
     return send(item, { kind: "delete", text: item.draft, version: item.version, saveId: uuid5() });
   }
   async function retryPending(date2) {
     const item = page(date2), operation2 = item.pending;
-    if (context.disposed || item.phase !== "unknown" || !operation2?.retryReady || operation2.checking || !item.canEdit) return;
+    if (context2.disposed || item.phase !== "unknown" || !operation2?.retryReady || operation2.checking || !item.canEdit) return;
     operation2.retryReady = false;
     return send(item, operation2);
   }
   async function restorePage(date2) {
     const item = page(date2);
-    if (context.disposed || !item.canEdit || !item.loaded || !item.deleted || item.pending || item.dirty || ["conflict", "unknown"].includes(item.phase)) return;
+    if (context2.disposed || !item.canEdit || !item.loaded || !item.deleted || item.pending || item.dirty || ["conflict", "unknown"].includes(item.phase)) return;
     return send(item, { kind: "restore", text: "", version: item.version, saveId: uuid5() });
   }
   return { save, deletePage, restorePage, retryPending };
 }
-function createResolutionActions(context) {
-  const { page, emit: emit2, stopTimer, adopt, matches: matches3, accepted } = context;
-  const { load: load2 } = context.options;
+function createResolutionActions(context2) {
+  const { page, emit: emit2, stopTimer, adopt, matches: matches3, accepted } = context2;
+  const { load: load2 } = context2.options;
   async function reconcile(date2) {
     const item = page(date2), operation2 = item.pending;
-    if (context.disposed || item.phase !== "unknown" || !operation2 || operation2.checking) return;
+    if (context2.disposed || item.phase !== "unknown" || !operation2 || operation2.checking) return;
     operation2.checking = true;
     operation2.retryReady = false;
     emit2();
     try {
       const value = checkedPage(await load2(date2), date2);
-      if (context.disposed || item.pending !== operation2) return;
+      if (context2.disposed || item.pending !== operation2) return;
       item.canEdit = value.can_edit;
       if (matches3(value, operation2)) accepted(item, value, operation2);
       else if (value.version > operation2.version) {
@@ -4178,7 +4178,7 @@ function createResolutionActions(context) {
         item.error = operation2.retryReady ? "已核对服务器尚无新版本。可手动重试原保存，后续草稿仍会保留。" : "保存结果尚未确认，草稿已保留。请再次核对，暂不重复发送。";
       }
     } catch (error2) {
-      if (!context.disposed && item.pending === operation2) item.error = "核对失败，草稿已保留：" + error2.message;
+      if (!context2.disposed && item.pending === operation2) item.error = "核对失败，草稿已保留：" + error2.message;
     } finally {
       operation2.checking = false;
       emit2();
@@ -4202,14 +4202,14 @@ function createResolutionActions(context) {
     item.phase = item.dirty ? "dirty" : "saved";
     item.error = "";
     emit2();
-    return context.save(date2);
+    return context2.save(date2);
   }
   return { reconcile, useServer, useDraft };
 }
 function createDailyNotesStore(options3) {
-  const context = createDailyNotesContext(options3);
-  Object.assign(context, createReadingActions(context), createWritingActions(context), createResolutionActions(context));
-  const { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose } = context;
+  const context2 = createDailyNotesContext(options3);
+  Object.assign(context2, createReadingActions(context2), createWritingActions(context2), createResolutionActions(context2));
+  const { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose } = context2;
   return { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose };
 }
 var DAILY_NOTES_MAX_BYTES, routeDate, routeCategory, dailyNotesRouteCategory;
@@ -4249,16 +4249,16 @@ function checked(body4, method2, labelsV1) {
   }
   return structuredClone(body4);
 }
-function createNoteMutations(context) {
+function createNoteMutations(context2) {
   async function mutate(path, options3, route2, guard) {
-    const { state: state2, cache: cache2, outbox, now } = context, owner2 = state2.scope, generation = context.generation;
+    const { state: state2, cache: cache2, outbox, now } = context2, owner2 = state2.scope, generation = context2.generation;
     const active5 = () => {
       guard();
-      if (!owner2 || owner2 !== state2.scope || generation !== context.generation)
+      if (!owner2 || owner2 !== state2.scope || generation !== context2.generation)
         throw failure2("身份范围已变化，本次修改未保存。", "OFFLINE_SCOPE_CHANGED");
     };
     active5();
-    const body4 = checked(options3.body, route2.method, context.features.labelsV1 === true);
+    const body4 = checked(options3.body, route2.method, context2.features.labelsV1 === true);
     if (!await cache2.noteCapability()) throw failure2("请先联网核实碎碎念编辑能力。", "OFFLINE_SCOPE_REQUIRED");
     active5();
     const stored = await cache2.entity("note-entry:" + route2.id), visible3 = offlineValue(stored);
@@ -4276,7 +4276,7 @@ function createNoteMutations(context) {
     if (route2.method === "DELETE" && !visible3) throw failure2("此记录尚未保存在本机。", "OFFLINE_CACHE_MISS");
     if (visible3 && route2.method === "PUT" && (visible3.category !== body4.category || visible3.date !== body4.date))
       throw failure2("记录的分类和日期不可更改。");
-    const labelMode = context.features.labelsV1 === true;
+    const labelMode = context2.features.labelsV1 === true;
     const persisted = stored?.label_evidence;
     const matches3 = persisted && persisted.version === visible3?.version && persisted.category === visible3?.category && persisted.date === visible3?.date && persisted.created_at === visible3?.created_at;
     const evidence2 = visible3?.labels_version === 1 && Object.hasOwn(visible3, "label") ? visible3 : stored?.api_server?.labels_version === 1 && stored.api_server.version === visible3?.version && stored.api_server.category === visible3?.category && stored.api_server.date === visible3?.date && stored.api_server.created_at === visible3?.created_at ? stored.api_server : matches3 ? persisted : null;
@@ -4320,9 +4320,9 @@ function createNoteMutations(context) {
     active5();
     if (["acked", "archived"].includes(result.operation.status) && result.entity.server?.can_edit !== void 0)
       return result.entity.server;
-    await context.refresh();
-    context.broadcast();
-    if (context.online()) context.scheduleRetry();
+    await context2.refresh();
+    context2.broadcast();
+    if (context2.online()) context2.scheduleRetry();
     return localDocument({ local: result.entity.local, server: stored?.api_server || (stored?.server?.can_edit !== void 0 ? stored.server : null), operation: result.operation });
   }
   return { mutate };
@@ -4349,8 +4349,8 @@ function createDraftRevisionTracker() {
     return revision2;
   };
 }
-function unchangedEntrySinceSnapshot(epochs, id2, current3, snapshotRevision, currentRevision) {
-  return epochs.has(id2) === Boolean(current3) && (!current3 || current3.writeEpoch === epochs.get(id2) && (snapshotRevision === void 0 || snapshotRevision === currentRevision));
+function unchangedEntrySinceSnapshot(epochs, id2, current4, snapshotRevision, currentRevision) {
+  return epochs.has(id2) === Boolean(current4) && (!current4 || current4.writeEpoch === epochs.get(id2) && (snapshotRevision === void 0 || snapshotRevision === currentRevision));
 }
 function uniqueRetainedDrafts(rows) {
   const seen = /* @__PURE__ */ new Set();
@@ -4468,12 +4468,12 @@ async function purgeVerifiedDrafts({ db, getScope, getGeneration }, snapshots, t
     active5();
     for (const { snapshot, value, digest: digest2 } of candidates) {
       active5();
-      const current3 = await tx.get("meta", snapshot.key);
-      if (!current3 || current3.scope !== owner2 || current3.draft_kind !== "note_entry" || JSON.stringify(current3) !== JSON.stringify(snapshot) || !matchesDeletedEntry(current3.data, value)) continue;
+      const current4 = await tx.get("meta", snapshot.key);
+      if (!current4 || current4.scope !== owner2 || current4.draft_kind !== "note_entry" || JSON.stringify(current4) !== JSON.stringify(snapshot) || !matchesDeletedEntry(current4.data, value)) continue;
       const key = entityKey(owner2, "deleted-note-proof:" + digest2);
       const previous = await tx.get("meta", key);
       await tx.put("meta", { key, scope: owner2, version: Math.max(previous?.version || 0, value.version) });
-      await tx.delete("meta", current3.key);
+      await tx.delete("meta", current4.key);
     }
     active5();
   });
@@ -4492,9 +4492,9 @@ async function purgeUserDeletedDrafts({ db, getScope, getGeneration }, raw, snap
     for (const snapshot of snapshots) {
       const row = snapshot.data;
       if (snapshot.scope !== owner2 || snapshot.draft_kind !== "note_entry" || !row || !eligible(row) || row.id !== target.id || row.category !== target.category || row.date !== target.date || row.version !== target.version || row.draft !== target.draft || JSON.stringify([...row.labels].sort()) !== JSON.stringify([...target.labels].sort())) continue;
-      const current3 = await tx.get("meta", snapshot.key);
-      if (current3 && JSON.stringify(current3) === JSON.stringify(snapshot)) {
-        await tx.delete("meta", current3.key);
+      const current4 = await tx.get("meta", snapshot.key);
+      if (current4 && JSON.stringify(current4) === JSON.stringify(snapshot)) {
+        await tx.delete("meta", current4.key);
         removed4 = true;
       }
     }
@@ -4533,8 +4533,8 @@ async function discardSelectedDraft({ db, getScope, getGeneration, pending }, sn
   await Promise.all([...pending]);
   return db.transaction(["meta"], "readwrite", async (tx) => {
     if (owner2 !== getScope() || generation !== getGeneration()) throw new Error("草稿身份范围已变化。");
-    const current3 = await tx.get("meta", snapshot.key);
-    if (!current3 || current3.scope !== owner2 || current3.draft_kind !== snapshot.draft_kind || JSON.stringify(current3) !== JSON.stringify(snapshot))
+    const current4 = await tx.get("meta", snapshot.key);
+    if (!current4 || current4.scope !== owner2 || current4.draft_kind !== snapshot.draft_kind || JSON.stringify(current4) !== JSON.stringify(snapshot))
       throw new Error("草稿已变化，请重新查看后再删除。");
     await tx.delete("meta", snapshot.key);
     if (owner2 !== getScope() || generation !== getGeneration()) throw new Error("草稿身份范围已变化。");
@@ -4737,9 +4737,9 @@ function createNoteConflictDraftGuard({ getStores, getIdentity, getComposing = (
     });
     const initial = snapshot(initialStores);
     return () => {
-      const current3 = find();
-      if (identity5 !== getIdentity() || current3.length !== initialStores.length || current3.some(([category, store], index) => category !== initialStores[index][0] || store !== initialStores[index][1])) changed();
-      if (snapshot(current3) !== initial) changed();
+      const current4 = find();
+      if (identity5 !== getIdentity() || current4.length !== initialStores.length || current4.some(([category, store], index) => category !== initialStores[index][0] || store !== initialStores[index][1])) changed();
+      if (snapshot(current4) !== initial) changed();
     };
   };
 }
@@ -4783,14 +4783,14 @@ function memoDocument(entity, records, canEdit, index = false) {
   if (!entity.dirty && !operation2 && !conflict) return local;
   return localDocument({ local, server: entity.server || null, operation: operation2, conflict });
 }
-function scoped(context, assertActive = () => {
+function scoped(context2, assertActive = () => {
 }) {
   assertActive();
-  const scope = context.getScope(), generation = context.getGeneration();
+  const scope = context2.getScope(), generation = context2.getGeneration();
   if (!scope) throw fail3("请先联网核实工作台，本机笔记仍保留。", "OFFLINE_SCOPE_REQUIRED");
   return { scope, check() {
     assertActive();
-    if (context.getScope() !== scope || context.getGeneration() !== generation)
+    if (context2.getScope() !== scope || context2.getGeneration() !== generation)
       throw fail3("身份范围已变化，输入内容已保留。", "OFFLINE_SCOPE_CHANGED");
   } };
 }
@@ -4811,11 +4811,11 @@ function checkedInput(raw, kind, createId) {
   }
   return body4;
 }
-function memoReads(context) {
+function memoReads(context2) {
   async function project(path) {
-    const route2 = memoRoute(path), guard = scoped(context);
+    const route2 = memoRoute(path), guard = scoped(context2);
     if (!route2 || route2.kind === "groups") throw fail3("此备忘录尚未缓存。", "OFFLINE_CACHE_MISS");
-    const result = await context.db.transaction(["entities", "outbox", "conflicts", "meta"], "readonly", async (tx) => {
+    const result = await context2.db.transaction(["entities", "outbox", "conflicts", "meta"], "readonly", async (tx) => {
       guard.check();
       const cap = await tx.get("meta", entityKey(guard.scope, "memo-capability"));
       const entities = (await tx.getAll("entities")).filter((row) => row.scope === guard.scope);
@@ -4847,19 +4847,19 @@ function memoReads(context) {
   }
   return { project };
 }
-function memoCache(context) {
+function memoCache(context2) {
   const serverFence3 = (rows, route2) => JSON.stringify(rows.filter((row) => row.server && row.entity_id.startsWith("memo-") && (route2.kind === "index" || row.entity_id === "memo-note:" + route2.id)).map((row) => [row.entity_id, Object.fromEntries(fields3.map((field2) => [field2, row.server[field2]]))]).sort((a, b) => a[0].localeCompare(b[0])));
   async function fence(path) {
-    const guard = scoped(context), route2 = memoRoute(path);
-    const rows = await context.db.transaction(["entities"], "readonly", (tx) => tx.getAll("entities"));
+    const guard = scoped(context2), route2 = memoRoute(path);
+    const rows = await context2.db.transaction(["entities"], "readonly", (tx) => tx.getAll("entities"));
     guard.check();
     return serverFence3(rows.filter((row) => row.scope === guard.scope), route2);
   }
   async function remember(path, value, { baseline } = {}) {
-    const route2 = memoRoute(path), guard = scoped(context);
+    const route2 = memoRoute(path), guard = scoped(context2);
     if (!route2) return value;
     if (route2.kind === "index" && (!Array.isArray(value?.groups) || !Array.isArray(value.notes) || typeof value.can_edit !== "boolean")) throw fail3("备忘录索引不完整，未覆盖本机内容。");
-    await context.db.transaction(["entities", "meta"], "readwrite", async (tx) => {
+    await context2.db.transaction(["entities", "meta"], "readwrite", async (tx) => {
       guard.check();
       const initial = (await tx.getAll("entities")).filter((row) => row.scope === guard.scope);
       if (baseline !== void 0 && baseline !== serverFence3(initial, route2))
@@ -4885,27 +4885,27 @@ function memoCache(context) {
         key: entityKey(guard.scope, "memo-capability"),
         can_edit: value.can_edit,
         ...value.draft_scope ? { draft_scope: value.draft_scope } : {},
-        verified_at: context.now()
+        verified_at: context2.now()
       });
       guard.check();
     });
     guard.check();
-    return context.project(path);
+    return context2.project(path);
   }
   return { remember, fence };
 }
-function memoWrites(context) {
+function memoWrites(context2) {
   async function mutate(path, options3, assertActive) {
-    const route2 = memoRoute(path), guard = scoped(context, assertActive);
+    const route2 = memoRoute(path), guard = scoped(context2, assertActive);
     if (!route2 || !["notes", "groups"].includes(route2.kind) || options3.method?.toUpperCase() !== "PUT") {
       throw fail3("备忘录删除和恢复需联网确认。", "OFFLINE_UNSUPPORTED");
     }
-    const body4 = checkedInput(options3.body, route2.kind, context.uuid);
-    const cap = await context.db.transaction(["meta"], "readonly", (tx) => tx.get("meta", entityKey(guard.scope, "memo-capability")));
+    const body4 = checkedInput(options3.body, route2.kind, context2.uuid);
+    const cap = await context2.db.transaction(["meta"], "readonly", (tx) => tx.get("meta", entityKey(guard.scope, "memo-capability")));
     guard.check();
     if (cap?.can_edit !== true) throw fail3("请先联网确认备忘录编辑权限。", "OFFLINE_SCOPE_REQUIRED");
     const key = keyFor(guard.scope, route2.kind, route2.id);
-    const old = await context.db.transaction(["entities"], "readonly", (tx) => tx.get("entities", key));
+    const old = await context2.db.transaction(["entities"], "readonly", (tx) => tx.get("entities", key));
     guard.check();
     const visible3 = offlineValue(old);
     if (visible3?.deleted_at || visible3?.deleted) throw fail3("笔记已删除，请联网核对后恢复。", "OFFLINE_MEMO_DELETED");
@@ -4914,11 +4914,11 @@ function memoWrites(context) {
       ...body4,
       id: route2.id,
       version: body4.version + 1,
-      created_at: visible3?.created_at || new Date(context.now()).toISOString(),
-      updated_at: new Date(context.now()).toISOString(),
+      created_at: visible3?.created_at || new Date(context2.now()).toISOString(),
+      updated_at: new Date(context2.now()).toISOString(),
       deleted_at: null
     };
-    const result = await context.outbox.enqueue({
+    const result = await context2.outbox.enqueue({
       scope: guard.scope,
       entity_type: route2.kind === "notes" ? "memo_note" : "memo_group",
       entity_id: route2.id,
@@ -4942,9 +4942,9 @@ function memoWrites(context) {
   return { mutate };
 }
 function createMemoOfflineAdapter(options3) {
-  const context = { getGeneration: () => 0, now: Date.now, uuid: () => crypto.randomUUID(), ...options3 };
-  Object.assign(context, memoReads(context), memoCache(context), memoWrites(context));
-  return { project: context.project, remember: context.remember, mutate: context.mutate, fence: context.fence };
+  const context2 = { getGeneration: () => 0, now: Date.now, uuid: () => crypto.randomUUID(), ...options3 };
+  Object.assign(context2, memoReads(context2), memoCache(context2), memoWrites(context2));
+  return { project: context2.project, remember: context2.remember, mutate: context2.mutate, fence: context2.fence };
 }
 var uuid4, active4, fail3, keyFor, fields3;
 var init_memos = __esm({
@@ -4960,27 +4960,27 @@ var init_memos = __esm({
 });
 
 // web/offline/runtime.mjs
-async function scopeProbe(context, options3 = {}) {
-  if (!context.scopeProbe) return identityProbe(context, SCOPE_INDEX, options3);
+async function scopeProbe(context2, options3 = {}) {
+  if (!context2.scopeProbe) return identityProbe(context2, SCOPE_INDEX, options3);
   try {
-    return await identityProbe(context, SCOPE_ONLY, options3);
+    return await identityProbe(context2, SCOPE_ONLY, options3);
   } catch (error2) {
     if (error2?.status !== 404) throw error2;
-    return identityProbe(context, SCOPE_INDEX, options3);
+    return identityProbe(context2, SCOPE_INDEX, options3);
   }
 }
 function recentScope({ scopeReuseMs, scopeCheckedAt, now, state: state2 }) {
   const age = now() - scopeCheckedAt;
   return Boolean(scopeReuseMs && state2.identity && state2.verifiedScope && state2.verifiedScope === state2.scope && scopeCheckedAt && age >= 0 && age < scopeReuseMs);
 }
-async function identityProbe(context, path, options3 = {}) {
-  const scope = context.state.scope, generation = context.generation;
+async function identityProbe(context2, path, options3 = {}) {
+  const scope = context2.state.scope, generation = context2.generation;
   if (scope) {
-    const deadline = Math.max(context.cooldownUntil || 0, await context.outbox.cooldown(scope));
-    if (generation !== context.generation || scope !== context.state.scope) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
-    if (deadline > context.now()) throw Object.assign(
+    const deadline = Math.max(context2.cooldownUntil || 0, await context2.outbox.cooldown(scope));
+    if (generation !== context2.generation || scope !== context2.state.scope) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
+    if (deadline > context2.now()) throw Object.assign(
       new Error("请求较多，请稍后重试。"),
-      { status: 429, rateLimitedUntil: deadline, retryAfterMs: deadline - context.now() }
+      { status: 429, rateLimitedUntil: deadline, retryAfterMs: deadline - context2.now() }
     );
   }
   const controller = new AbortController(), external2 = options3.signal;
@@ -4995,7 +4995,7 @@ async function identityProbe(context, path, options3 = {}) {
         controller.abort();
       }, 1e4);
     });
-    return await Promise.race([context.request(path, { ...options3, signal: controller.signal }), expired]);
+    return await Promise.race([context2.request(path, { ...options3, signal: controller.signal }), expired]);
   } finally {
     clearTimeout(timer);
     external2?.removeEventListener("abort", abort);
@@ -5073,11 +5073,11 @@ function runtimeContext(options3) {
   const cache2 = createOfflineCache({
     db,
     getScope: () => state2.scope,
-    getGeneration: () => context.generation,
+    getGeneration: () => context2.generation,
     now,
     labelsV1: features.labelsV1 === true
   });
-  const context = {
+  const context2 = {
     db,
     request: request2,
     now,
@@ -5107,10 +5107,10 @@ function runtimeContext(options3) {
     if (opts?.method && !["GET", "HEAD"].includes(opts.method.toUpperCase()) && !writableRoute(path, opts, features) && !noteMutationRoute(path, opts, features) && !(features.memos && memoRoute(path) && opts.method.toUpperCase() === "PUT"))
       throw fail4("此本机操作需新版页面处理，原内容已保留。", "OFFLINE_UPGRADE_REQUIRED");
     if (!online() || !state2.verifiedScope || state2.verifiedScope !== state2.scope) throw offlineError();
-    const owner2 = state2.scope, generation = context.generation;
+    const owner2 = state2.scope, generation = context2.generation;
     const checkCooldown = async () => {
-      const deadline = Math.max(context.cooldownUntil || 0, await context.outbox.cooldown(owner2));
-      if (owner2 !== state2.scope || generation !== context.generation) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
+      const deadline = Math.max(context2.cooldownUntil || 0, await context2.outbox.cooldown(owner2));
+      if (owner2 !== state2.scope || generation !== context2.generation) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
       if (deadline > now()) throw Object.assign(
         new Error("请求较多，请稍后重试。"),
         { status: 429, rateLimitedUntil: deadline, retryAfterMs: deadline - now() }
@@ -5118,21 +5118,21 @@ function runtimeContext(options3) {
     };
     try {
       await checkCooldown();
-      if (opts?.method && !["GET", "HEAD"].includes(opts.method.toUpperCase())) await context.verifyScope();
-      if (!state2.verifiedScope || owner2 !== state2.scope || generation !== context.generation) throw offlineError();
+      if (opts?.method && !["GET", "HEAD"].includes(opts.method.toUpperCase())) await context2.verifyScope();
+      if (!state2.verifiedScope || owner2 !== state2.scope || generation !== context2.generation) throw offlineError();
       await checkCooldown();
       const labelOpts = features.labelsV1 && path.startsWith("/note-entries") ? { ...opts, headers: { ...opts?.headers, "X-Note-Labels-Version": "1" } } : opts;
       const result = await request2(path, labelOpts);
-      if (owner2 !== state2.scope || generation !== context.generation) throw fail4("身份范围已变化。", "OFFLINE_SCOPE_CHANGED");
+      if (owner2 !== state2.scope || generation !== context2.generation) throw fail4("身份范围已变化。", "OFFLINE_SCOPE_CHANGED");
       return result;
     } catch (error2) {
-      if (owner2 !== state2.scope || generation !== context.generation)
+      if (owner2 !== state2.scope || generation !== context2.generation)
         throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
-      if ([401, 403].includes(error2.status) && generation === context.generation) await context.invalidate({ forget: true });
+      if ([401, 403].includes(error2.status) && generation === context2.generation) await context2.invalidate({ forget: true });
       throw error2;
     }
   };
-  context.outbox = createOutbox({
+  context2.outbox = createOutbox({
     db,
     request: send,
     getScope: () => state2.scope,
@@ -5148,30 +5148,30 @@ function runtimeContext(options3) {
     supportedDependencies: features.memos === true,
     resolutionReceipts: true
   });
-  context.snapshot = createSnapshotSync({ db, request: send, getScope: () => state2.scope, now, progressive: progressiveSnapshot });
-  context.snapshotV2 = windowedSnapshot ? createWindowSnapshotSync({
+  context2.snapshot = createSnapshotSync({ db, request: send, getScope: () => state2.scope, now, progressive: progressiveSnapshot });
+  context2.snapshotV2 = windowedSnapshot ? createWindowSnapshotSync({
     db,
     request: send,
     getScope: () => state2.scope,
-    getGeneration: () => context.generation,
+    getGeneration: () => context2.generation,
     now,
     uuid: uuid5
   }) : features.snapshotV2 === true ? createSnapshotSync({ db, request: send, getScope: () => state2.scope, now, version: 2, progressive: progressiveSnapshot }) : null;
-  context.memos = createMemoOfflineAdapter({
+  context2.memos = createMemoOfflineAdapter({
     db,
     cache: cache2,
-    outbox: context.outbox,
+    outbox: context2.outbox,
     getScope: () => state2.scope,
-    getGeneration: () => context.generation,
+    getGeneration: () => context2.generation,
     now,
     uuid: uuid5
   });
-  return context;
+  return context2;
 }
-async function adoptIdentity(context, me, index, generation, invalidate) {
-  const { cache: cache2, state: state2, emit: emit2, onIdentity } = context;
+async function adoptIdentity(context2, me, index, generation, invalidate) {
+  const { cache: cache2, state: state2, emit: emit2, onIdentity } = context2;
   const identity5 = safeIdentity(me);
-  if (generation !== context.generation) throw fail4("身份读取已过期。", "OFFLINE_SCOPE_CHANGED");
+  if (generation !== context2.generation) throw fail4("身份读取已过期。", "OFFLINE_SCOPE_CHANGED");
   if (!scopePattern.test(index?.scope_id) || index.complete !== true || index.projection !== "current")
     throw fail4("身份范围读取不完整，请联网重试。", "OFFLINE_SCOPE_REQUIRED");
   if (state2.scope && (state2.scope !== index.scope_id || identityFingerprint(state2.identity) !== identityFingerprint(identity5))) {
@@ -5179,34 +5179,34 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
     throw fail4("当前身份范围已变化，原本机内容与队列已保留，请重新打开页面。", "OFFLINE_SCOPE_CHANGED");
   }
   await cache2.saveIdentity(identity5, index.scope_id);
-  if (generation !== context.generation || state2.scope && state2.scope !== index.scope_id) {
+  if (generation !== context2.generation || state2.scope && state2.scope !== index.scope_id) {
     await invalidate({ forget: true });
     throw fail4("身份核实已过期，原本机数据已保留。", "OFFLINE_SCOPE_CHANGED");
   }
   state2.scope = index.scope_id;
   state2.verifiedScope = index.scope_id;
   state2.identity = identity5;
-  context.scopeCheckedAt = context.now();
+  context2.scopeCheckedAt = context2.now();
   state2.online = true;
   onIdentity(me);
   emit2();
   return me;
 }
-function identityActions(context) {
-  const { cache: cache2, state: state2, emit: emit2, request: request2, onIdentity } = context;
+function identityActions(context2) {
+  const { cache: cache2, state: state2, emit: emit2, request: request2, onIdentity } = context2;
   async function invalidate({ forget = false } = {}) {
-    context.generation++;
-    context.scopeCheckedAt = 0;
-    context.pulledAt = 0;
-    context.syncNotBefore = 0;
-    context.readFailures = 0;
-    context.readPauseUntil = 0;
-    clearTimeout(context.historyTimer);
-    context.historyRetry = false;
+    context2.generation++;
+    context2.scopeCheckedAt = 0;
+    context2.pulledAt = 0;
+    context2.syncNotBefore = 0;
+    context2.readFailures = 0;
+    context2.readPauseUntil = 0;
+    clearTimeout(context2.historyTimer);
+    context2.historyRetry = false;
     state2.historyRemaining = 0;
-    context.authFlight = null;
-    context.scopeFlight = null;
-    context.cooldownUntil = 0;
+    context2.authFlight = null;
+    context2.scopeFlight = null;
+    context2.cooldownUntil = 0;
     state2.scope = null;
     state2.verifiedScope = null;
     state2.identity = null;
@@ -5217,23 +5217,23 @@ function identityActions(context) {
     if (forget) await cache2.forgetIdentity();
     emit2();
   }
-  const adopt = (me, index, generation) => adoptIdentity(context, me, index, generation, invalidate);
+  const adopt = (me, index, generation) => adoptIdentity(context2, me, index, generation, invalidate);
   async function authenticate(options3 = {}) {
-    const generation = context.generation;
+    const generation = context2.generation;
     let liveIdentity = null;
     try {
-      const me = await identityProbe(context, "/auth/me", options3);
+      const me = await identityProbe(context2, "/auth/me", options3);
       liveIdentity = safeIdentity(me);
       let index;
       try {
-        index = await scopeProbe(context, { suppressAuthRedirect: true });
+        index = await scopeProbe(context2, { suppressAuthRedirect: true });
       } catch (error2) {
         error2.offlineScopeFailure = true;
         throw error2;
       }
       return await adopt(me, index, generation);
     } catch (error2) {
-      if (generation !== context.generation) throw fail4("身份核实已过期。", "OFFLINE_SCOPE_CHANGED");
+      if (generation !== context2.generation) throw fail4("身份核实已过期。", "OFFLINE_SCOPE_CHANGED");
       state2.verifiedScope = null;
       if ([401, 403].includes(error2.status)) {
         await invalidate({ forget: true });
@@ -5241,7 +5241,7 @@ function identityActions(context) {
       }
       if (!networkFailure(error2)) throw error2;
       const cached = await cache2.readIdentity();
-      if (generation !== context.generation || !cached?.identity || !scopePattern.test(cached.scope)) throw error2;
+      if (generation !== context2.generation || !cached?.identity || !scopePattern.test(cached.scope)) throw error2;
       if (liveIdentity && identityFingerprint(liveIdentity) !== identityFingerprint(cached.identity)) {
         await invalidate({ forget: true });
         throw fail4("当前身份已变化，请联网核实后重新打开。", "OFFLINE_SCOPE_CHANGED");
@@ -5255,55 +5255,55 @@ function identityActions(context) {
     }
   }
   function verify() {
-    if (!context.authFlight) {
+    if (!context2.authFlight) {
       const flight = authenticate().finally(() => {
-        if (context.authFlight === flight) context.authFlight = null;
+        if (context2.authFlight === flight) context2.authFlight = null;
       });
-      context.authFlight = flight;
+      context2.authFlight = flight;
     }
-    return context.authFlight;
+    return context2.authFlight;
   }
   async function verifyScopeOnce() {
     if (!state2.identity || !state2.verifiedScope) return verify();
-    const generation = context.generation, owner2 = state2.scope;
+    const generation = context2.generation, owner2 = state2.scope;
     try {
-      const index = await scopeProbe(context);
-      if (generation !== context.generation || state2.scope !== owner2 || index?.scope_id !== owner2 || index.complete !== true || index.projection !== "current") {
+      const index = await scopeProbe(context2);
+      if (generation !== context2.generation || state2.scope !== owner2 || index?.scope_id !== owner2 || index.complete !== true || index.projection !== "current") {
         await invalidate({ forget: true });
         throw fail4("身份范围已变化，本机内容与队列已保留。", "OFFLINE_SCOPE_CHANGED");
       }
-      context.scopeCheckedAt = context.now();
+      context2.scopeCheckedAt = context2.now();
       return state2.identity;
     } catch (error2) {
-      if (generation !== context.generation || state2.scope !== owner2) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
+      if (generation !== context2.generation || state2.scope !== owner2) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
       state2.verifiedScope = null;
       if ([401, 403].includes(error2.status)) await invalidate({ forget: true });
       throw error2;
     }
   }
   function verifyScope() {
-    if (recentScope(context)) return Promise.resolve(state2.identity);
-    if (!context.scopeFlight) {
+    if (recentScope(context2)) return Promise.resolve(state2.identity);
+    if (!context2.scopeFlight) {
       const flight = verifyScopeOnce().finally(() => {
-        if (context.scopeFlight === flight) context.scopeFlight = null;
+        if (context2.scopeFlight === flight) context2.scopeFlight = null;
       });
-      context.scopeFlight = flight;
+      context2.scopeFlight = flight;
     }
-    return context.scopeFlight;
+    return context2.scopeFlight;
   }
   return { authenticate, verify, verifyScope, invalidate };
 }
-function stateActions(context) {
-  const { state: state2, outbox, emit: emit2, online } = context;
+function stateActions(context2) {
+  const { state: state2, outbox, emit: emit2, online } = context2;
   async function refresh() {
-    const sequence5 = context.refreshSequence = (context.refreshSequence || 0) + 1;
+    const sequence5 = context2.refreshSequence = (context2.refreshSequence || 0) + 1;
     if (!state2.scope) {
       emit2();
       return { ...state2 };
     }
-    const owner2 = state2.scope, generation = context.generation;
+    const owner2 = state2.scope, generation = context2.generation;
     const [pending, conflicts] = await Promise.all([outbox.list(owner2), outbox.conflicts.list(owner2)]);
-    if (sequence5 !== context.refreshSequence || owner2 !== state2.scope || generation !== context.generation) return { ...state2 };
+    if (sequence5 !== context2.refreshSequence || owner2 !== state2.scope || generation !== context2.generation) return { ...state2 };
     state2.pending = pending.length;
     state2.conflicts = conflicts.length;
     state2.online = online() && state2.online;
@@ -5314,25 +5314,25 @@ function stateActions(context) {
   }
   async function queue() {
     if (!state2.scope) return { operations: [], conflicts: [] };
-    const owner2 = state2.scope, generation = context.generation;
+    const owner2 = state2.scope, generation = context2.generation;
     const result = { operations: await outbox.list(owner2), conflicts: await outbox.conflicts.list(owner2) };
     result.operations = result.operations.map((row) => outbox.canDispatch(row) ? row : { ...row, needs_upgrade: true });
     result.conflicts = result.conflicts.map((row) => outbox.canDispatch(row.operation) ? row : { ...row, needs_upgrade: true });
-    return owner2 === state2.scope && generation === context.generation ? result : { operations: [], conflicts: [] };
+    return owner2 === state2.scope && generation === context2.generation ? result : { operations: [], conflicts: [] };
   }
   async function resolve(key, choice, options3 = {}) {
     if (!state2.scope) throw fail4("请先核实身份。", "OFFLINE_SCOPE_REQUIRED");
     const conflict = (await outbox.conflicts.list(state2.scope)).find((row) => row.key === key);
     if (conflict && !outbox.canDispatch(conflict.operation)) throw fail4("此本机操作需新版页面处理，原内容已保留。", "OFFLINE_UPGRADE_REQUIRED");
-    const owner2 = state2.scope, generation = context.generation;
+    const owner2 = state2.scope, generation = context2.generation;
     const checkDraft = captureConflictDraftGuard(conflict?.entity_id);
     const active5 = () => {
       if (options3.signal?.aborted) throw new DOMException("请求已取消", "AbortError");
-      if (owner2 !== state2.scope || generation !== context.generation) throw fail4("身份已变化，原文已保留。", "OFFLINE_SCOPE_CHANGED");
+      if (owner2 !== state2.scope || generation !== context2.generation) throw fail4("身份已变化，原文已保留。", "OFFLINE_SCOPE_CHANGED");
       checkDraft();
     };
     active5();
-    await context.verifyScope();
+    await context2.verifyScope();
     active5();
     const result = await outbox.resolve(key, choice, {
       scope: owner2,
@@ -5341,62 +5341,62 @@ function stateActions(context) {
       copyConfirmed: options3.copyConfirmed
     });
     await refresh();
-    context.broadcast();
-    if (result.resolution?.state === "queued" && context.online()) context.scheduleRetry();
+    context2.broadcast();
+    if (result.resolution?.state === "queued" && context2.online()) context2.scheduleRetry();
     return result;
   }
   return { refresh, queue, resolve };
 }
-function pauseFailedRead(context, stage, error2) {
-  if (!context.windowedSnapshot || !["identity", "cache", "snapshot"].includes(stage) || [401, 403].includes(error2.status)) return;
-  context.readFailures = Math.min(5, (context.readFailures || 0) + 1);
-  const delay = Math.min(READ_PAUSE_MAX_MS, 6e4 * 2 ** (context.readFailures - 1));
-  context.readPauseUntil = Math.max(context.readPauseUntil || 0, context.now() + delay, error2.rateLimitedUntil || 0);
+function pauseFailedRead(context2, stage, error2) {
+  if (!context2.windowedSnapshot || !["identity", "cache", "snapshot"].includes(stage) || [401, 403].includes(error2.status)) return;
+  context2.readFailures = Math.min(5, (context2.readFailures || 0) + 1);
+  const delay = Math.min(READ_PAUSE_MAX_MS, 6e4 * 2 ** (context2.readFailures - 1));
+  context2.readPauseUntil = Math.max(context2.readPauseUntil || 0, context2.now() + delay, error2.rateLimitedUntil || 0);
 }
-async function pauseRefused(context, stage, error2, owner2, active5) {
-  const { now } = context;
+async function pauseRefused(context2, stage, error2, owner2, active5) {
+  const { now } = context2;
   if (error2.status !== 429) return;
   const deadline = Math.min(
     now() + STORED_COOLDOWN_MAX_MS,
     Number.isSafeInteger(error2.rateLimitedUntil) ? error2.rateLimitedUntil : retryUntil(now(), error2.retryAfterMs)
   );
-  if (stage === "snapshot") context.historyRetry = true;
+  if (stage === "snapshot") context2.historyRetry = true;
   if (["cache", "snapshot"].includes(stage)) {
-    context.readPauseUntil = Math.max(context.readPauseUntil || 0, deadline);
+    context2.readPauseUntil = Math.max(context2.readPauseUntil || 0, deadline);
     return;
   }
-  context.cooldownUntil = Math.max(context.cooldownUntil || 0, deadline);
+  context2.cooldownUntil = Math.max(context2.cooldownUntil || 0, deadline);
   if (!owner2) return;
   const assertActive = () => {
     if (!active5()) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
   };
   try {
-    await context.outbox.setCooldown(owner2, context.cooldownUntil, assertActive);
+    await context2.outbox.setCooldown(owner2, context2.cooldownUntil, assertActive);
   } catch {
   }
 }
-async function runSync(context) {
-  const { state: state2, emit: emit2, outbox, snapshot, now, online } = context;
+async function runSync(context2) {
+  const { state: state2, emit: emit2, outbox, snapshot, now, online } = context2;
   if (!online()) {
     state2.verifiedScope = null;
-    return context.refresh();
+    return context2.refresh();
   }
   let stage = "identity";
-  let owner2 = state2.scope, generation = context.generation;
-  const active5 = () => generation === context.generation && owner2 === state2.scope;
+  let owner2 = state2.scope, generation = context2.generation;
+  const active5 = () => generation === context2.generation && owner2 === state2.scope;
   try {
-    if (state2.scope) context.cooldownUntil = Math.max(context.cooldownUntil || 0, await outbox.cooldown(state2.scope));
+    if (state2.scope) context2.cooldownUntil = Math.max(context2.cooldownUntil || 0, await outbox.cooldown(state2.scope));
     if (!active5()) return { ...state2 };
-    if (context.cooldownUntil > now() || (context.readPauseUntil || 0) > now()) {
-      context.scheduleRetry();
-      if (state2.historyRemaining || context.historyRetry) context.scheduleHistory();
-      return context.refresh();
+    if (context2.cooldownUntil > now() || (context2.readPauseUntil || 0) > now()) {
+      context2.scheduleRetry();
+      if (state2.historyRemaining || context2.historyRetry) context2.scheduleHistory();
+      return context2.refresh();
     }
-    if (!recentScope(context)) await context.verify();
-    if (generation !== context.generation || owner2 && owner2 !== state2.scope) return { ...state2 };
-    if (!state2.verifiedScope) return context.refresh();
+    if (!recentScope(context2)) await context2.verify();
+    if (generation !== context2.generation || owner2 && owner2 !== state2.scope) return { ...state2 };
+    if (!state2.verifiedScope) return context2.refresh();
     owner2 = state2.scope;
-    generation = context.generation;
+    generation = context2.generation;
     state2.phase = "syncing";
     emit2();
     stage = "outbox";
@@ -5409,34 +5409,34 @@ async function runSync(context) {
       { status: 429, rateLimitedUntil: drained.rateLimitedUntil }
     );
     stage = "cache";
-    if (state2.verifiedScope && !((context.readPauseUntil || 0) > now())) await context.cache.captureDocuments();
+    if (state2.verifiedScope && !((context2.readPauseUntil || 0) > now())) await context2.cache.captureDocuments();
     if (!active5()) return { ...state2 };
-    const pulled = now() - context.pulledAt;
-    if (state2.verifiedScope && !((context.readPauseUntil || 0) > now()) && !(state2.historyRemaining === 0 && context.scopeReuseMs && context.pulledAt && pulled >= 0 && pulled < context.scopeReuseMs)) {
+    const pulled = now() - context2.pulledAt;
+    if (state2.verifiedScope && !((context2.readPauseUntil || 0) > now()) && !(state2.historyRemaining === 0 && context2.scopeReuseMs && context2.pulledAt && pulled >= 0 && pulled < context2.scopeReuseMs)) {
       stage = "snapshot";
-      const result = await (context.snapshotV2 || snapshot).pull({ date: today(now) });
+      const result = await (context2.snapshotV2 || snapshot).pull({ date: today(now) });
       if (!active5()) return { ...state2 };
       state2.historyRemaining = result.remaining_dates || 0;
-      if (context.windowedSnapshot) state2.historyIncomplete = true;
-      context.historyRetry = false;
-      if (!state2.historyRemaining && (!context.windowedSnapshot || result.status === "synced")) context.pulledAt = now();
-      if (context.lastTodoPath) {
+      if (context2.windowedSnapshot) state2.historyIncomplete = true;
+      context2.historyRetry = false;
+      if (!state2.historyRemaining && (!context2.windowedSnapshot || result.status === "synced")) context2.pulledAt = now();
+      if (context2.lastTodoPath) {
         stage = "cache";
-        const date2 = offlineReadRoute(context.lastTodoPath).date;
-        if ((await context.cache.entities()).some((row) => row.needs_api_refresh && row.server?.date === date2))
-          await context.call(context.lastTodoPath);
+        const date2 = offlineReadRoute(context2.lastTodoPath).date;
+        if ((await context2.cache.entities()).some((row) => row.needs_api_refresh && row.server?.date === date2))
+          await context2.call(context2.lastTodoPath);
       }
     }
     if (!active5()) return { ...state2 };
-    if (!state2.historyRemaining && (!context.windowedSnapshot || context.pulledAt))
-      state2.lastSuccess = context.windowedSnapshot ? context.pulledAt : now();
+    if (!state2.historyRemaining && (!context2.windowedSnapshot || context2.pulledAt))
+      state2.lastSuccess = context2.windowedSnapshot ? context2.pulledAt : now();
     state2.error = null;
     state2.errorStage = null;
-    context.readFailures = 0;
+    context2.readFailures = 0;
   } catch (error2) {
     if (!active5()) return { ...state2 };
-    pauseFailedRead(context, stage, error2);
-    await pauseRefused(context, stage, error2, owner2, active5);
+    pauseFailedRead(context2, stage, error2);
+    await pauseRefused(context2, stage, error2, owner2, active5);
     if (!active5()) return { ...state2 };
     state2.error = error2.message;
     state2.errorStage = stage;
@@ -5444,61 +5444,61 @@ async function runSync(context) {
     else if (networkFailure(error2)) state2.online = false;
   }
   state2.phase = "idle";
-  await context.refresh();
+  await context2.refresh();
   if (!active5()) return { ...state2 };
-  context.broadcast();
-  if (state2.pending && state2.online && !context.stopped) context.scheduleRetry();
-  if ((state2.historyRemaining || context.historyRetry) && state2.online && (!state2.error || Math.max(context.cooldownUntil || 0, context.readPauseUntil || 0) > now()))
-    context.scheduleHistory();
+  context2.broadcast();
+  if (state2.pending && state2.online && !context2.stopped) context2.scheduleRetry();
+  if ((state2.historyRemaining || context2.historyRetry) && state2.online && (!state2.error || Math.max(context2.cooldownUntil || 0, context2.readPauseUntil || 0) > now()))
+    context2.scheduleHistory();
   return { ...state2 };
 }
-function syncActions(context) {
-  const { state: state2, emit: emit2, outbox, snapshot, now, online } = context;
-  const run = () => runSync(context);
+function syncActions(context2) {
+  const { state: state2, emit: emit2, outbox, snapshot, now, online } = context2;
+  const run = () => runSync(context2);
   function scheduleHistory() {
-    clearTimeout(context.historyTimer);
-    if (context.stopped || context.windowedSnapshot) return;
-    const owner2 = state2.scope, generation = context.generation;
-    context.historyTimer = setTimeout(() => {
-      if (!context.stopped && owner2 === state2.scope && generation === context.generation && online()) void sync();
-    }, Math.min(MAX_TIMER_DELAY, Math.max(500, (context.cooldownUntil || 0) - now(), (context.readPauseUntil || 0) - now())));
-    context.historyTimer?.unref?.();
+    clearTimeout(context2.historyTimer);
+    if (context2.stopped || context2.windowedSnapshot) return;
+    const owner2 = state2.scope, generation = context2.generation;
+    context2.historyTimer = setTimeout(() => {
+      if (!context2.stopped && owner2 === state2.scope && generation === context2.generation && online()) void sync();
+    }, Math.min(MAX_TIMER_DELAY, Math.max(500, (context2.cooldownUntil || 0) - now(), (context2.readPauseUntil || 0) - now())));
+    context2.historyTimer?.unref?.();
   }
   function sync({ rerun = false } = {}) {
-    if (context.syncFlight) {
-      if (!context.windowedSnapshot || rerun) context.syncAgain = true;
-      return context.syncFlight;
+    if (context2.syncFlight) {
+      if (!context2.windowedSnapshot || rerun) context2.syncAgain = true;
+      return context2.syncFlight;
     }
-    if (context.windowedSnapshot && !rerun && context.syncNotBefore > now()) return context.refresh();
-    if (context.windowedSnapshot) context.syncNotBefore = now() + WINDOW_REFRESH_MS;
-    context.syncFlight = run().finally(() => {
-      context.syncFlight = null;
-      const again = context.syncAgain;
-      context.syncAgain = false;
-      if (again && !context.stopped) queueMicrotask(() => {
-        if (!context.stopped && online()) void sync();
+    if (context2.windowedSnapshot && !rerun && context2.syncNotBefore > now()) return context2.refresh();
+    if (context2.windowedSnapshot) context2.syncNotBefore = now() + WINDOW_REFRESH_MS;
+    context2.syncFlight = run().finally(() => {
+      context2.syncFlight = null;
+      const again = context2.syncAgain;
+      context2.syncAgain = false;
+      if (again && !context2.stopped) queueMicrotask(() => {
+        if (!context2.stopped && online()) void sync();
       });
     });
-    return context.syncFlight;
+    return context2.syncFlight;
   }
   function scheduleRetry() {
-    clearTimeout(context.timer);
-    const owner2 = state2.scope, generation = context.generation;
+    clearTimeout(context2.timer);
+    const owner2 = state2.scope, generation = context2.generation;
     if (!owner2) return;
     outbox.retryable(owner2).then(async (operations) => {
-      if (context.stopped || state2.scope !== owner2 || context.generation !== generation) return;
+      if (context2.stopped || state2.scope !== owner2 || context2.generation !== generation) return;
       if (!operations.length) return;
       const next = Math.min(...operations.map((row) => row.next_attempt_at || 0));
-      const deadline = Math.max(context.cooldownUntil || 0, context.readPauseUntil || 0, await outbox.cooldown(owner2));
-      if (context.stopped || state2.scope !== owner2 || context.generation !== generation) return;
+      const deadline = Math.max(context2.cooldownUntil || 0, context2.readPauseUntil || 0, await outbox.cooldown(owner2));
+      if (context2.stopped || state2.scope !== owner2 || context2.generation !== generation) return;
       const delay = Math.min(MAX_TIMER_DELAY, Math.max(100, next - now(), deadline - now()));
-      clearTimeout(context.timer);
-      context.timer = setTimeout(() => {
-        if (!context.stopped) void sync({ rerun: true });
+      clearTimeout(context2.timer);
+      context2.timer = setTimeout(() => {
+        if (!context2.stopped) void sync({ rerun: true });
       }, delay);
-      context.timer?.unref?.();
+      context2.timer?.unref?.();
     }).catch((error2) => {
-      if (!context.stopped && state2.scope === owner2 && context.generation === generation) {
+      if (!context2.stopped && state2.scope === owner2 && context2.generation === generation) {
         state2.error = error2.message;
         emit2();
       }
@@ -5506,47 +5506,47 @@ function syncActions(context) {
   }
   return { sync, scheduleRetry, scheduleHistory };
 }
-async function unmanaged(context, path, options3, guard) {
+async function unmanaged(context2, path, options3, guard) {
   try {
     guard();
-    return await context.request(path, options3);
+    return await context2.request(path, options3);
   } catch (error2) {
-    if ([401, 403].includes(error2.status)) await context.invalidate({ forget: true });
+    if ([401, 403].includes(error2.status)) await context2.invalidate({ forget: true });
     throw error2;
   }
 }
-async function mutateMemo(context, path, options3, guard) {
-  const value = await context.memos.mutate(path, options3, guard);
+async function mutateMemo(context2, path, options3, guard) {
+  const value = await context2.memos.mutate(path, options3, guard);
   guard();
-  await context.refresh();
-  context.broadcast();
-  if (context.online()) context.scheduleRetry();
+  await context2.refresh();
+  context2.broadcast();
+  if (context2.online()) context2.scheduleRetry();
   return value;
 }
-async function rememberRead(context, path, value, baseline, memo) {
-  if (memo) return context.memos.remember(path, value, { baseline });
+async function rememberRead(context2, path, value, baseline, memo) {
+  if (memo) return context2.memos.remember(path, value, { baseline });
   try {
-    return await context.cache.write(path, value, { baseline });
+    return await context2.cache.write(path, value, { baseline });
   } catch (error2) {
     if (["OFFLINE_RESPONSE_INVALID", "OFFLINE_SCOPE_CHANGED", "OFFLINE_CACHE_CHANGED"].includes(error2.code)) throw error2;
-    context.state.error = error2.message;
-    context.state.errorStage = "cache";
-    context.emit();
+    context2.state.error = error2.message;
+    context2.state.errorStage = "cache";
+    context2.emit();
     return value;
   }
 }
 function labelRequestOptions(path, options3, features) {
   return features.labelsV1 && path.startsWith("/note-entries") ? { ...options3, headers: { ...options3.headers, "X-Note-Labels-Version": "1" } } : options3;
 }
-async function readCachedOffline(context, path, guard) {
-  const { state: state2, cache: cache2, features } = context;
+async function readCachedOffline(context2, path, guard) {
+  const { state: state2, cache: cache2, features } = context2;
   state2.verifiedScope = null;
   state2.online = false;
   const memo = features.memos && memoRoute(path);
   if (memo) {
-    const value = await context.memos.project(path);
+    const value = await context2.memos.project(path);
     guard();
-    await context.refresh();
+    await context2.refresh();
     return value;
   }
   const cached = await cache2.read(path);
@@ -5554,60 +5554,60 @@ async function readCachedOffline(context, path, guard) {
   if (kind === "overview") state2.cachedAt = cached.saved_at;
   if (kind === "todo") state2.partial = cached.data.offline_partial === true;
   const data3 = ["legacy", ...!features.notes ? ["note_entries", "note_entry"] : [], "memos", "memo_note"].includes(kind) ? { ...cached.data, can_edit: false, ...Array.isArray(cached.data.entries) ? { entries: cached.data.entries.map((entry) => ({ ...entry, can_edit: false })) } : {} } : cached.data;
-  await context.refresh();
+  await context2.refresh();
   return data3;
 }
-async function offlineDispatch(context, mutate, path, input = {}, readRetried = false) {
-  const { state: state2, cache: cache2, features } = context;
+async function offlineDispatch(context2, mutate, path, input = {}, readRetried = false) {
+  const { state: state2, cache: cache2, features } = context2;
   const { offlineGuard: guard = () => {
   }, requireNetwork = false, ...options3 } = input;
   guard();
   const method2 = (options3.method || "GET").toUpperCase(), route2 = writableRoute(path, options3, features);
   const memo = features.memos && memoRoute(path);
   const noteRoute = noteMutationRoute(path, options3, features);
-  if (noteRoute) return context.noteMutations.mutate(path, options3, noteRoute, guard);
-  if (path === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context.authenticate(options3) : context.verify();
+  if (noteRoute) return context2.noteMutations.mutate(path, options3, noteRoute, guard);
+  if (path === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context2.authenticate(options3) : context2.verify();
   if (["/auth/login", "/auth/logout"].includes(path) && method2 === "POST") {
-    const value = await context.request(path, labelRequestOptions(path, options3, features));
-    await context.invalidate({ forget: true });
+    const value = await context2.request(path, labelRequestOptions(path, options3, features));
+    await context2.invalidate({ forget: true });
     return value;
   }
   if (route2) return mutate(path, options3, route2, guard);
-  if (memo && method2 === "PUT") return mutateMemo(context, path, options3, guard);
-  if (method2 !== "GET" || !offlineReadRoute(path)) return unmanaged(context, path, options3, guard);
-  if (offlineReadRoute(path).kind === "todo") context.lastTodoPath = path;
+  if (memo && method2 === "PUT") return mutateMemo(context2, path, options3, guard);
+  if (method2 !== "GET" || !offlineReadRoute(path)) return unmanaged(context2, path, options3, guard);
+  if (offlineReadRoute(path).kind === "todo") context2.lastTodoPath = path;
   try {
-    if (context.online() && state2.identity) await context.verifyScope();
+    if (context2.online() && state2.identity) await context2.verifyScope();
     guard();
-    const owner2 = state2.scope, generation = context.generation;
-    const baseline = owner2 ? await (memo ? context.memos.fence(path) : cache2.fence(path)) : void 0;
+    const owner2 = state2.scope, generation = context2.generation;
+    const baseline = owner2 ? await (memo ? context2.memos.fence(path) : cache2.fence(path)) : void 0;
     guard();
-    const value = await context.request(path, labelRequestOptions(path, options3, features));
+    const value = await context2.request(path, labelRequestOptions(path, options3, features));
     guard();
-    if (owner2 !== state2.scope || generation !== context.generation) throw fail4("身份范围已变化，本次读取已取消。", "OFFLINE_SCOPE_CHANGED");
+    if (owner2 !== state2.scope || generation !== context2.generation) throw fail4("身份范围已变化，本次读取已取消。", "OFFLINE_SCOPE_CHANGED");
     if (offlineReadRoute(path).kind === "todo") state2.partial = false;
     if (!state2.scope) return value;
-    const projection = await rememberRead(context, path, value, baseline, memo);
+    const projection = await rememberRead(context2, path, value, baseline, memo);
     return requireNetwork ? value : projection;
   } catch (error2) {
     if ([401, 403].includes(error2.status)) {
-      await context.invalidate({ forget: true });
+      await context2.invalidate({ forget: true });
       throw error2;
     }
-    if (error2.code === "OFFLINE_CACHE_CHANGED" && !readRetried) return offlineDispatch(context, mutate, path, input, true);
+    if (error2.code === "OFFLINE_CACHE_CHANGED" && !readRetried) return offlineDispatch(context2, mutate, path, input, true);
     if (requireNetwork || !networkFailure(error2)) throw error2;
-    return readCachedOffline(context, path, guard);
+    return readCachedOffline(context2, path, guard);
   }
 }
-function mutationActions(context) {
-  const { state: state2, cache: cache2, now, uuid: uuid5, outbox } = context;
+function mutationActions(context2) {
+  const { state: state2, cache: cache2, now, uuid: uuid5, outbox } = context2;
   async function mutate(path, options3, route2, guard) {
     guard();
     if (!state2.scope || !state2.identity) throw fail4("请先联网读取此工作台，再保存离线内容。", "OFFLINE_SCOPE_REQUIRED");
-    const owner2 = state2.scope, generation = context.generation;
+    const owner2 = state2.scope, generation = context2.generation;
     const active5 = () => {
       guard();
-      if (owner2 !== state2.scope || generation !== context.generation)
+      if (owner2 !== state2.scope || generation !== context2.generation)
         throw fail4("身份范围已变化，本次修改未保存，输入已保留。", "OFFLINE_SCOPE_CHANGED");
     };
     const body4 = checkedBody(route2, options3, uuid5), id2 = route2.id || body4.id;
@@ -5650,49 +5650,49 @@ function mutationActions(context) {
       assertActive: active5
     });
     active5();
-    await context.refresh();
-    context.broadcast();
-    context.readPauseUntil = 0;
-    if (context.online()) context.scheduleRetry();
+    await context2.refresh();
+    context2.broadcast();
+    context2.readPauseUntil = 0;
+    if (context2.online()) context2.scheduleRetry();
     return structuredClone(entity.local);
   }
-  const call = (path, input, readRetried) => offlineDispatch(context, mutate, path, input, readRetried);
+  const call = (path, input, readRetried) => offlineDispatch(context2, mutate, path, input, readRetried);
   return { call, mutate };
 }
-function lifecycleActions(context) {
+function lifecycleActions(context2) {
   let stop = () => {
   };
-  const broadcast = () => context.channel?.postMessage({ type: "changed", scope: context.state.scope });
+  const broadcast = () => context2.channel?.postMessage({ type: "changed", scope: context2.state.scope });
   function start({ window: window2 = globalThis.window, document: document2 = globalThis.document, BroadcastChannel = globalThis.BroadcastChannel } = {}) {
     stop();
-    context.stopped = false;
+    context2.stopped = false;
     const sync = () => {
-      if (document2?.visibilityState !== "hidden") void context.sync();
+      if (document2?.visibilityState !== "hidden") void context2.sync();
     };
     const offline = () => {
-      context.state.verifiedScope = null;
-      void context.refresh();
+      context2.state.verifiedScope = null;
+      void context2.refresh();
     };
     window2?.addEventListener("online", sync);
     window2?.addEventListener("focus", sync);
     window2?.addEventListener("haoduoyu:sync-request", sync);
     window2?.addEventListener("offline", offline);
     document2?.addEventListener("visibilitychange", sync);
-    const timer = setInterval(sync, context.windowedSnapshot ? WINDOW_REFRESH_MS : 3e5);
+    const timer = setInterval(sync, context2.windowedSnapshot ? WINDOW_REFRESH_MS : 3e5);
     timer?.unref?.();
     if (BroadcastChannel) {
-      context.channel = new BroadcastChannel("haoduoyu-offline-status-v1");
-      context.channel.onmessage = (event) => {
-        if (event.data?.type === "changed" && event.data.scope === context.state.scope) void context.refresh();
+      context2.channel = new BroadcastChannel("haoduoyu-offline-status-v1");
+      context2.channel.onmessage = (event) => {
+        if (event.data?.type === "changed" && event.data.scope === context2.state.scope) void context2.refresh();
       };
     }
     stop = () => {
-      context.stopped = true;
-      clearTimeout(context.timer);
-      clearTimeout(context.historyTimer);
+      context2.stopped = true;
+      clearTimeout(context2.timer);
+      clearTimeout(context2.historyTimer);
       clearInterval(timer);
-      context.channel?.close();
-      context.channel = null;
+      context2.channel?.close();
+      context2.channel = null;
       window2?.removeEventListener("online", sync);
       window2?.removeEventListener("focus", sync);
       window2?.removeEventListener("haoduoyu:sync-request", sync);
@@ -5703,17 +5703,17 @@ function lifecycleActions(context) {
     return stop;
   }
   return { start, stop: () => {
-    context.stopped = true;
-    clearTimeout(context.historyTimer);
+    context2.stopped = true;
+    clearTimeout(context2.historyTimer);
     stop();
   }, broadcast };
 }
-async function readTodoMonthSnapshot(context, month) {
+async function readTodoMonthSnapshot(context2, month) {
   if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) || month.startsWith("0000")) return null;
-  if (context.syncFlight) {
+  if (context2.syncFlight) {
     let timer;
     const completed = await Promise.race([
-      context.syncFlight.then(() => true),
+      context2.syncFlight.then(() => true),
       new Promise((resolve) => {
         timer = setTimeout(() => resolve(false), 5e3);
       })
@@ -5721,9 +5721,9 @@ async function readTodoMonthSnapshot(context, month) {
     clearTimeout(timer);
     if (!completed) return null;
   }
-  const owner2 = context.state.scope, generation = context.generation;
-  if (!owner2 || context.state.verifiedScope !== owner2) return null;
-  const result = await context.db.transaction(["entities", "meta"], "readonly", async (tx) => {
+  const owner2 = context2.state.scope, generation = context2.generation;
+  if (!owner2 || context2.state.verifiedScope !== owner2) return null;
+  const result = await context2.db.transaction(["entities", "meta"], "readonly", async (tx) => {
     let snapshot = await tx.get("meta", entityKey(owner2, "snapshot-v2"));
     const progress = await tx.get("meta", entityKey(owner2, "snapshot-v2-progress"));
     if (progress?.value?.partial && progress.value.index?.scope_id === owner2 && (progress.value.verified_at || 0) >= (snapshot?.value?.verified_at || 0)) {
@@ -5731,7 +5731,7 @@ async function readTodoMonthSnapshot(context, month) {
       snapshot = progress;
     }
     const index = snapshot?.value?.index, verified = snapshot?.value?.verified_at;
-    if (index?.complete !== true || index.scope_id !== owner2 || !Array.isArray(index.entities) || !Number.isFinite(verified) || verified > context.now() || context.now() - verified > 6e4) return null;
+    if (index?.complete !== true || index.scope_id !== owner2 || !Array.isArray(index.entities) || !Number.isFinite(verified) || verified > context2.now() || context2.now() - verified > 6e4) return null;
     const entities = (await tx.getAll("entities")).filter((row) => row.scope === owner2);
     const byId = new Map(entities.map((row) => [row.entity_id, row]));
     const items = /* @__PURE__ */ new Map();
@@ -5754,15 +5754,15 @@ async function readTodoMonthSnapshot(context, month) {
     for (const item of items.values()) (days[item.date] ||= []).push(item);
     return { days, verified_at: verified };
   });
-  if (generation !== context.generation || owner2 !== context.state.scope || context.state.verifiedScope !== owner2)
+  if (generation !== context2.generation || owner2 !== context2.state.scope || context2.state.verifiedScope !== owner2)
     throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
   return result;
 }
-async function acceptMovedTodo(context, { source, todo }, token) {
-  const active5 = () => token && context.state.scope === token.scope && context.state.verifiedScope === token.scope && context.generation === token.generation;
+async function acceptMovedTodo(context2, { source, todo }, token) {
+  const active5 = () => token && context2.state.scope === token.scope && context2.state.verifiedScope === token.scope && context2.generation === token.generation;
   if (!active5() || !source?.id || source.id !== todo?.id) return "refresh";
   const ids = ["unscheduled_todo:" + source.id, "todo:" + source.id];
-  return context.db.transaction(["entities", "outbox", "conflicts", "meta"], "readwrite", async (tx) => {
+  return context2.db.transaction(["entities", "outbox", "conflicts", "meta"], "readwrite", async (tx) => {
     if (!active5()) return "refresh";
     const [operations, conflicts] = await Promise.all([tx.getAll("outbox"), tx.getAll("conflicts")]);
     if (operations.some((op) => op.scope === token.scope && ids.includes(op.entity_id) && !["done", "archived"].includes(op.status)) || conflicts.some((conflict) => conflict.scope === token.scope && conflict.resolved_at === null && ids.includes(conflict.operation?.entity_id || conflict.entity_id))) return "pending";
@@ -5788,11 +5788,11 @@ async function acceptMovedTodo(context, { source, todo }, token) {
     return Array.isArray(day9?.data?.items) ? "saved" : "refresh";
   });
 }
-async function acceptTodoNote(context, type, row, token) {
-  const active5 = () => token && context.state.scope === token.scope && context.state.verifiedScope === token.scope && context.generation === token.generation;
+async function acceptTodoNote(context2, type, row, token) {
+  const active5 = () => token && context2.state.scope === token.scope && context2.state.verifiedScope === token.scope && context2.generation === token.generation;
   if (!active5() || !["todo", "unscheduled_todo"].includes(type) || !row?.id || !Number.isSafeInteger(row.version)) return "refresh";
   const id2 = type + ":" + row.id, key = entityKey(token.scope, id2);
-  const result = await context.db.transaction(["entities", "outbox", "conflicts"], "readwrite", async (tx) => {
+  const result = await context2.db.transaction(["entities", "outbox", "conflicts"], "readwrite", async (tx) => {
     if (!active5()) return "refresh";
     const [operations, conflicts] = await Promise.all([tx.getAll("outbox"), tx.getAll("conflicts")]);
     if (operations.some((op) => op.scope === token.scope && op.entity_id === id2 && !["done", "archived"].includes(op.status)) || conflicts.some((conflict) => conflict.scope === token.scope && conflict.resolved_at === null && (conflict.operation?.entity_id || conflict.entity_id) === id2)) return "pending";
@@ -5808,46 +5808,46 @@ async function acceptTodoNote(context, type, row, token) {
     return "saved";
   });
   if (result === "saved" && active5()) {
-    await context.refresh();
-    context.broadcast();
+    await context2.refresh();
+    context2.broadcast();
   }
   return result;
 }
-async function todoSettled(context, type, todoId) {
-  const owner2 = context.state.scope;
+async function todoSettled(context2, type, todoId) {
+  const owner2 = context2.state.scope;
   if (!owner2) return true;
   const id2 = type + ":" + todoId;
-  const [pending, conflicts] = await Promise.all([context.outbox.list(owner2), context.outbox.conflicts.list(owner2)]);
+  const [pending, conflicts] = await Promise.all([context2.outbox.list(owner2), context2.outbox.conflicts.list(owner2)]);
   return !pending.some((op) => op.entity_id === id2) && !conflicts.some((row) => (row.operation?.entity_id || row.entity_id) === id2);
 }
 function createOfflineRuntime(options3) {
-  const context = runtimeContext(options3);
-  Object.assign(context, identityActions(context), stateActions(context), syncActions(context), lifecycleActions(context));
-  Object.assign(context, mutationActions(context));
-  context.noteMutations = createNoteMutations(context);
-  const drafts = createDraftJournal({ db: context.db, getScope: () => context.state.scope, getGeneration: () => context.generation, now: context.now });
+  const context2 = runtimeContext(options3);
+  Object.assign(context2, identityActions(context2), stateActions(context2), syncActions(context2), lifecycleActions(context2));
+  Object.assign(context2, mutationActions(context2));
+  context2.noteMutations = createNoteMutations(context2);
+  const drafts = createDraftJournal({ db: context2.db, getScope: () => context2.state.scope, getGeneration: () => context2.generation, now: context2.now });
   function captureRateLimitContext() {
-    const scope = context.state.scope;
-    return scope && context.state.verifiedScope === scope ? { scope, generation: context.generation } : null;
+    const scope = context2.state.scope;
+    return scope && context2.state.verifiedScope === scope ? { scope, generation: context2.generation } : null;
   }
   async function recordRateLimit(token, delay) {
     const active5 = () => {
-      if (!token || context.generation !== token.generation || context.state.scope !== token.scope || context.state.verifiedScope !== token.scope) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
+      if (!token || context2.generation !== token.generation || context2.state.scope !== token.scope || context2.state.verifiedScope !== token.scope) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
     };
     try {
       active5();
-      const deadline = Math.min(context.now() + STORED_COOLDOWN_MAX_MS, retryUntil(context.now(), delay));
-      context.cooldownUntil = Math.max(context.cooldownUntil || 0, deadline);
-      await context.outbox.setCooldown(token.scope, context.cooldownUntil, active5);
+      const deadline = Math.min(context2.now() + STORED_COOLDOWN_MAX_MS, retryUntil(context2.now(), delay));
+      context2.cooldownUntil = Math.max(context2.cooldownUntil || 0, deadline);
+      await context2.outbox.setCooldown(token.scope, context2.cooldownUntil, active5);
       active5();
-      if (!context.stopped) context.scheduleRetry();
+      if (!context2.stopped) context2.scheduleRetry();
     } catch {
     }
   }
   async function callWithRateLimit(path, options4) {
     const token = captureRateLimitContext();
     try {
-      return await context.call(path, options4);
+      return await context2.call(path, options4);
     } catch (error2) {
       if (error2.status === 429) await recordRateLimit(token, error2.retryAfterMs);
       throw error2;
@@ -5855,37 +5855,37 @@ function createOfflineRuntime(options3) {
   }
   return {
     call: callWithRateLimit,
-    sync: context.sync,
-    start: context.start,
-    stop: context.stop,
-    refresh: context.refresh,
+    sync: context2.sync,
+    start: context2.start,
+    stop: context2.stop,
+    refresh: context2.refresh,
     async downloadDate(date2) {
-      if (!context.windowedSnapshot) throw fail4("请更新页面后下载历史日期。", "OFFLINE_UPGRADE_REQUIRED");
-      await context.verifyScope();
-      const result = await context.snapshotV2.pull({ historyDate: date2 });
-      await context.refresh();
+      if (!context2.windowedSnapshot) throw fail4("请更新页面后下载历史日期。", "OFFLINE_UPGRADE_REQUIRED");
+      await context2.verifyScope();
+      const result = await context2.snapshotV2.pull({ historyDate: date2 });
+      await context2.refresh();
       return result;
     },
     captureRateLimitContext,
     recordRateLimit,
-    readMemo: (path) => context.memos.project(path),
-    readTodoMonthSnapshot: (month) => readTodoMonthSnapshot(context, month),
+    readMemo: (path) => context2.memos.project(path),
+    readTodoMonthSnapshot: (month) => readTodoMonthSnapshot(context2, month),
     async findTodo(id2) {
-      const owner2 = context.state.scope, generation = context.generation;
+      const owner2 = context2.state.scope, generation = context2.generation;
       if (!owner2) throw fail4("请先读取工作台数据，原未来待办仍保留。", "OFFLINE_SCOPE_REQUIRED");
-      const entity = await context.cache.entity("todo:" + id2);
-      if (owner2 !== context.state.scope || generation !== context.generation) throw fail4("账号已切换，原未来待办仍保留。", "OFFLINE_SCOPE_CHANGED");
+      const entity = await context2.cache.entity("todo:" + id2);
+      if (owner2 !== context2.state.scope || generation !== context2.generation) throw fail4("账号已切换，原未来待办仍保留。", "OFFLINE_SCOPE_CHANGED");
       return structuredClone(offlineValue(entity) || null);
     },
     // Confirmed server moves are reflected without discarding local edits.
-    acceptMovedTodo: (move, token) => acceptMovedTodo(context, move, token),
-    acceptTodoNote: (type, row, token) => acceptTodoNote(context, type, row, token),
-    todoSettled: (type, id2) => todoSettled(context, type, id2),
-    queue: context.queue,
-    resolve: context.resolve,
-    invalidate: context.invalidate,
-    state: context.state,
-    localRead: async (path) => (await context.cache.read(path)).data,
+    acceptMovedTodo: (move, token) => acceptMovedTodo(context2, move, token),
+    acceptTodoNote: (type, row, token) => acceptTodoNote(context2, type, row, token),
+    todoSettled: (type, id2) => todoSettled(context2, type, id2),
+    queue: context2.queue,
+    resolve: context2.resolve,
+    invalidate: context2.invalidate,
+    state: context2.state,
+    localRead: async (path) => (await context2.cache.read(path)).data,
     retainDrafts: drafts.capture,
     retainedDrafts: drafts.list,
     retainedDraftRecords: drafts.records,
@@ -5895,9 +5895,9 @@ function createOfflineRuntime(options3) {
     discardSelectedDraft: drafts.discardSelected,
     flushDrafts: drafts.flush,
     subscribe(callback) {
-      context.listeners.add(callback);
-      callback({ ...context.state });
-      return () => context.listeners.delete(callback);
+      context2.listeners.add(callback);
+      callback({ ...context2.state });
+      return () => context2.listeners.delete(callback);
     }
   };
 }
@@ -5966,6 +5966,46 @@ var init_runtime = __esm({
   }
 });
 
+// web/core/foreground-reads.mjs
+function observePageRead(page, path, options3, stamp4) {
+  if (options3.method && options3.method !== "GET" || !endpoints[page]?.test(path.split("?")[0])) return;
+  if (path.includes("&read_revision=")) return;
+  if (current?.stamp !== stamp4) current = { stamp: stamp4, reads: /* @__PURE__ */ new Map() };
+  const pageReads = current;
+  const headers = options3.headers, envelope2 = options3.envelope;
+  const key = JSON.stringify([path, headers, Boolean(envelope2)]);
+  return (value) => {
+    if (current === pageReads) pageReads.reads.set(key, { path, headers, envelope: envelope2, value: JSON.stringify(value) });
+  };
+}
+async function pageReadsChanged(stamp4, read2, signal) {
+  if (current?.stamp !== stamp4 || !current.reads.size) return true;
+  const results = await Promise.all([...current.reads.values()].map(async (previous) => {
+    const { path, headers, envelope: envelope2 } = previous;
+    try {
+      const data3 = await read2(path, { headers, envelope: envelope2, signal, suppressAuthRedirect: true });
+      return previous.value !== JSON.stringify(data3);
+    } catch (error2) {
+      if ([401, 403, 404, 409].includes(error2.status)) return true;
+      throw error2;
+    }
+  }));
+  return results.some(Boolean);
+}
+var endpoints, current;
+var init_foreground_reads = __esm({
+  "web/core/foreground-reads.mjs"() {
+    endpoints = {
+      ideas: /^\/ideas$/,
+      "ai-reports": /^\/(ai-reports|work-reminders|review\/(reports|ai))$/,
+      notes: /^\/(note-entries(?:\/(?:labels|month))?|daily-notes|daily-scores|diary-titles\/[\d-]+)$/,
+      review: /^\/review\//,
+      todos: /^\/(unscheduled-todos|todo-templates)$/,
+      settings: /^\/(todo-preferences|api-keys|audit|review\/ai(?:\/models)?)$/
+    };
+  }
+});
+
 // web/core/storage.mjs
 var storage;
 var init_storage = __esm({
@@ -5987,10 +6027,16 @@ var init_storage = __esm({
 
 // web/core/touch-feedback.mjs
 function registerTouchPress() {
-  let contact;
+  let contact, showTimer, releaseTimer;
   function clear() {
+    clearTimeout(showTimer);
+    clearTimeout(releaseTimer);
     contact?.control.removeAttribute("data-touch-pressed");
     contact = null;
+  }
+  function show() {
+    contact.control.setAttribute("data-touch-pressed", "");
+    contact.shownAt = performance.now();
   }
   const options3 = { capture: true, passive: true };
   document.addEventListener("pointerdown", (event) => {
@@ -5999,13 +6045,26 @@ function registerTouchPress() {
     if (!touchMode() || !event.isPrimary) return;
     const control = event.target.closest?.(pressTargets);
     if (!control || control.matches(":disabled,[aria-disabled=true]")) return;
-    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, control };
-    control.setAttribute("data-touch-pressed", "");
+    const list3 = Boolean(control.closest(".daily-todo-row,.idea-card,[role=listitem],li"));
+    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, control, list: list3, shownAt: null };
+    if (list3) showTimer = setTimeout(show, 80);
+    else show();
   }, options3);
   document.addEventListener("pointermove", (event) => {
-    if (contact && contact.id === event.pointerId && Math.hypot(event.clientX - contact.x, event.clientY - contact.y) > 8) clear();
+    if (contact?.id !== event.pointerId) return;
+    const distance = Math.hypot(event.clientX - contact.x, event.clientY - contact.y);
+    if (distance > (contact.list ? 3 : 8)) clear();
   }, options3);
-  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  document.addEventListener("pointerup", (event) => {
+    if (contact?.id !== event.pointerId) return;
+    clearTimeout(showTimer);
+    if (contact.shownAt === null) show();
+    contact.id = null;
+    const remaining = 100 - (performance.now() - contact.shownAt);
+    if (remaining > 0) releaseTimer = setTimeout(clear, remaining);
+    else clear();
+  }, options3);
+  for (const type of ["pointercancel", "lostpointercapture"]) {
     document.addEventListener(type, (event) => {
       if (event.pointerId === contact?.id) clear();
     }, options3);
@@ -6039,6 +6098,7 @@ function transitionRoute(render, back = false) {
     }
   }).catch(() => {
   });
+  return transition.updateCallbackDone;
 }
 function beginTouchProgress() {
   if (!touchMode()) return () => {
@@ -6073,7 +6133,7 @@ var init_touch_feedback = __esm({
   "web/core/touch-feedback.mjs"() {
     init_storage();
     matches2 = (query) => globalThis.window?.matchMedia?.(query)?.matches;
-    touchMode = () => matches2("(pointer: coarse)") || matches2("(display-mode: standalone)");
+    touchMode = () => matches2("(pointer: coarse)");
     reduced = () => matches2("(prefers-reduced-motion: reduce)");
     vibrationKey = "haoduoyu.touch.vibration";
     pressTargets = "button,a[href],summary,[role=tab],[role=button],[role=checkbox],[role=menuitem],input[type=checkbox],[data-nav],.daily-todo-check,.daily-todo-text";
@@ -6086,7 +6146,9 @@ var init_touch_feedback = __esm({
 var api_exports = {};
 __export(api_exports, {
   api: () => api,
-  apiNetwork: () => apiNetwork
+  apiNetwork: () => apiNetwork,
+  foregroundChanged: () => foregroundChanged,
+  standaloneTouch: () => standaloneTouch
 });
 function apiOptions(options3) {
   const opts = { credentials: "same-origin", ...options3, headers: { Accept: "application/json", ...options3.headers || {} } };
@@ -6130,9 +6192,9 @@ async function apiTransport(path, opts) {
   };
 }
 function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedirect = false) {
-  const current3 = epoch === runtime.sessionEpoch && identity5 === (state.me?.id ?? null);
+  const current4 = epoch === runtime.sessionEpoch && identity5 === (state.me?.id ?? null);
   const ownerOnly = response.status === 401 && state.me?.publicBusiness === true;
-  if (response.status === 401 && path !== "/auth/login" && current3 && !suppressAuthRedirect && !ownerOnly) {
+  if (response.status === 401 && path !== "/auth/login" && current4 && !suppressAuthRedirect && !ownerOnly) {
     state.me = null;
     closeModal();
     sessionEnded();
@@ -6147,19 +6209,27 @@ function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedir
     const serverTime = Date.parse(response.serverDate);
     error2.retryAfterMs = retryAfterDelay(parseRetryAfter(response.retryAfter, Number.isFinite(serverTime) ? serverTime : Date.now()));
   }
-  if (response.status === 401 && !current3) error2.staleSession = true;
+  if (response.status === 401 && !current4) error2.staleSession = true;
   return error2;
 }
+function foregroundChanged(signal) {
+  return pageReadsChanged(foregroundStamp(), readNetwork, signal);
+}
 function apiNetwork(path, options3 = {}) {
-  const finish = beginTouchProgress();
-  return readNetwork(path, options3).finally(finish);
+  const finish = options3.context?.silent ? () => {
+  } : beginTouchProgress();
+  const remember = standaloneTouch() && observePageRead(state.page, path, options3, foregroundStamp());
+  return readNetwork(path, options3).then((value) => {
+    if (remember) remember(value);
+    return value;
+  }).finally(finish);
 }
 async function readNetwork(path, options3 = {}) {
   const epoch = runtime.sessionEpoch, identity5 = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
-  const { envelope: envelope2 = false, context, suppressAuthRedirect = false, ...requestOptions } = options3;
+  const { envelope: envelope2 = false, context: context2, suppressAuthRedirect = false, ...requestOptions } = options3;
   const opts = apiOptions(requestOptions), method2 = (opts.method || "GET").toUpperCase();
-  const scope = method2 === "GET" ? context || backgroundRequests() : null;
+  const scope = method2 === "GET" ? context2 || backgroundRequests() : null;
   const response = scope ? await pendingGet(
     path,
     opts,
@@ -6192,6 +6262,7 @@ function api(path, options3 = {}) {
     if (state.me && state.me.id === me.id) state.me = me;
   }, active5);
 }
+var foregroundStamp, standaloneTouch;
 var init_api = __esm({
   "web/core/api.mjs"() {
     init_session_index_state();
@@ -6201,7 +6272,10 @@ var init_api = __esm({
     init_requests();
     init_runtime();
     init_retry_after();
+    init_foreground_reads();
     init_touch_feedback();
+    foregroundStamp = () => JSON.stringify([runtime.sessionEpoch, runtime.renderVersion, location.href]);
+    standaloneTouch = () => touchMode() && window.matchMedia("(display-mode: standalone)").matches;
   }
 });
 
@@ -6436,8 +6510,8 @@ async function startSmartTodo(day9, sentence, given) {
         return;
       }
     }
-    const context = day9.date === FUTURE_SCOPE ? "future" : "today";
-    const data3 = await api("/todo-parse", { method: "POST", body: { text: sentence, context } });
+    const context2 = day9.date === FUTURE_SCOPE ? "future" : "today";
+    const data3 = await api("/todo-parse", { method: "POST", body: { text: sentence, context: context2 } });
     if (sequence5 !== smart.sequence) return;
     if (!data3.needs_model) {
       clearSmartTodo();
@@ -6792,7 +6866,7 @@ var cache = {
 };
 var paintingFuture = false;
 var owner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id ?? null, getOfflineRuntime()?.state.scope ?? null]);
-function current() {
+function current2() {
   const key = owner();
   if (cache.owner !== key) Object.assign(cache, {
     owner: key,
@@ -6819,7 +6893,7 @@ function current() {
 var visible = () => Boolean(state.me) && state.page === "todos" && state.todoPanel === "future";
 var onTodos = () => Boolean(state.me) && state.page === "todos";
 function renderUnscheduledTodos() {
-  const v = current();
+  const v = current2();
   return `<section id="todo-future" aria-label="未来待办" ${visible() ? "" : "hidden"}>
 <form id="todo-future-form" class="daily-todo-form"><label class="sr-only" for="todo-future-text">未来待办</label>
 <input id="todo-future-text" class="input" name="text" maxlength="500" required autocomplete="off" placeholder="还没确定日期的事" value="${e(v.draft)}">
@@ -6831,7 +6905,7 @@ function renderUnscheduledTodos() {
 <ul id="todo-future-items" class="daily-todo-items"></ul></section>`;
 }
 function futureTodoView() {
-  return current();
+  return current2();
 }
 function futureRepainting() {
   return paintingFuture;
@@ -6867,16 +6941,16 @@ function futurePanel(item, v, off) {
 }
 function quickScheduleUnscheduledTodo(id2, date2) {
   if (!validTodoDate(date2)) return;
-  current().dates[id2] = date2;
+  current2().dates[id2] = date2;
   return scheduleUnscheduledTodo(id2);
 }
 function pickUnscheduledTodoDate(id2) {
-  current().picking[id2] = true;
+  current2().picking[id2] = true;
   paintUnscheduledTodos();
   $(`[data-future-date-id="${CSS.escape(id2)}"]`)?.focus();
 }
 function toggleUnscheduledTodoPanel(id2) {
-  const v = current();
+  const v = current2();
   v.open = v.open === id2 ? "" : id2;
   paintUnscheduledTodos();
 }
@@ -6886,14 +6960,14 @@ function timesRow(item, times, off) {
   return `<div class="todo-future-panel-row"><span class="todo-future-panel-label">${span}做几次（日子不固定，做一次勾一次）</span><div class="todo-future-chips">${chips}</div></div>`;
 }
 function groupRow(group) {
-  const v = current(), lead = group.open[0] || group.copies[0], busy2 = v.pending || group.copies.some((x) => v.uncertain[x.id]), off = busy2 ? "disabled" : "";
+  const v = current2(), lead = group.open[0] || group.copies[0], busy2 = v.pending || group.copies.some((x) => v.uncertain[x.id]), off = busy2 ? "disabled" : "";
   const full = !group.open.length, check2 = `future-check-${lead.id}`, open = v.open === lead.id;
   const panel2 = `<div class="todo-future-panel" id="todo-future-panel-${e(lead.id)}">${timesRow(lead, group.times, off)}<div class="todo-future-panel-foot"><button class="btn small text danger" type="button" data-action="todo-future-delete-all" data-id="${e(lead.id)}" ${off}>删除</button></div></div>`;
   return `<li class="daily-todo-row todo-future-times-row${full ? " is-complete" : ""}${open ? " is-open" : ""}"><label class="daily-todo-check" for="${e(check2)}"><input id="${e(check2)}" type="checkbox" ${full ? `data-future-extra-id="${e(lead.id)}" ${off} aria-label="${e(group.text)} 又做了一次（已做够）"` : `data-future-todo-id="${e(lead.id)}" ${off} aria-label="${e(group.text)} 做了一次"`}></label><div class="daily-todo-main"><label class="daily-todo-text" for="${e(check2)}">${e(group.text)}</label><span class="todo-future-repeat">${REPEAT_LABEL[group.recurrence]} ${group.times} 次</span><span class="todo-future-times${full ? " is-full" : ""}">${timesLabel(group)}</span></div><button class="icon-button todo-future-more" type="button" data-action="todo-future-menu" data-id="${e(lead.id)}" aria-expanded="${open}" aria-controls="todo-future-panel-${e(lead.id)}" aria-label="安排 ${e(group.text)}">▾</button>` + (open ? panel2 : "") + `</li>`;
 }
 function futureRow(item) {
   if (item.group) return groupRow(item.group);
-  const v = current(), busy2 = v.pending || v.uncertain[item.id], off = busy2 ? "disabled" : "", check2 = `future-check-${item.id}`, open = v.open === item.id;
+  const v = current2(), busy2 = v.pending || v.uncertain[item.id], off = busy2 ? "disabled" : "", check2 = `future-check-${item.id}`, open = v.open === item.id;
   const note = todoNoteField(item, { pending: busy2, editing: v.noteEdit, error: v.noteError, future: true });
   const badge = item.recurrence ? `<span class="todo-future-repeat">${REPEAT_LABEL[item.recurrence] || ""}</span>` : "";
   const today2 = bjtDate(), due = item.due_date ? `<span class="todo-future-due${dueSoon(item.due_date, today2) ? " is-soon" : ""}${daysUntil(item.due_date, today2) < 0 ? " is-over" : ""}">${dueLabel(item.due_date, today2)}</span>` : "";
@@ -6932,7 +7006,7 @@ function paintUnscheduledTodos() {
   }
 }
 function paintFutureList() {
-  const v = current(), root3 = $("#todo-future");
+  const v = current2(), root3 = $("#todo-future");
   if (!root3) return;
   root3.hidden = !visible();
   const input = $("#todo-future-text", root3), button2 = $("#todo-future-form button", root3), status = $("#todo-future-status", root3), error2 = $("#todo-future-error", root3), list3 = $("#todo-future-items", root3);
@@ -6952,7 +7026,7 @@ function dueTodos(items, today2 = bjtDate()) {
 function paintDueList() {
   const list3 = $("#todo-due");
   if (!list3) return;
-  const v = current(), today2 = bjtDate(), show = !state.todoPanel && (!state.todoDate || state.todoDate === today2);
+  const v = current2(), today2 = bjtDate(), show = !state.todoPanel && (!state.todoDate || state.todoDate === today2);
   const due = show ? dueTodos(v.items, today2) : [], dueIds = new Set(due.map((x) => x.id));
   const nudges = show ? repeatGroups(v.items, today2).filter((group) => needsNudge(group, today2) && !group.open.some((x) => dueIds.has(x.id))) : [];
   const html = due.map((item) => {
@@ -6967,7 +7041,7 @@ function paintDueList() {
 }
 async function loadDueTodos() {
   if (!onTodos() || state.todoPanel || state.todoDate && state.todoDate !== bjtDate()) return;
-  const v = current(), key = v.owner;
+  const v = current2(), key = v.owner;
   if (v.loading || v.loaded) return paintDueList();
   v.loading = true;
   try {
@@ -6984,13 +7058,13 @@ async function loadDueTodos() {
   }
 }
 function refreshFutureTodos() {
-  current().loaded = false;
+  current2().loaded = false;
   void loadUnscheduledTodos();
   void loadDueTodos();
 }
 async function loadUnscheduledTodos() {
   if (!visible()) return;
-  const v = current(), key = v.owner;
+  const v = current2(), key = v.owner;
   if (v.loading) return;
   v.loading = true;
   v.error = "";
@@ -7029,19 +7103,19 @@ function paintHeard(v) {
 }
 function inputUnscheduledTodo(el3) {
   if (el3.id === "todo-future-text") {
-    const v = current();
+    const v = current2();
     v.draft = el3.value;
     if (!v.manualPeriod) v.newPeriod = readPeriodWords(el3.value)?.period || readTimes(el3.value)?.every || "none";
     paintHeard(v);
   }
   if (el3.id === "todo-future-period") {
-    const v = current();
+    const v = current2();
     v.newPeriod = el3.value;
     v.manualPeriod = true;
     paintHeard(v);
   }
-  if (el3.dataset?.futureDateId) current().dates[el3.dataset.futureDateId] = el3.value;
-  if (el3.dataset?.futureDueId) current().dues[el3.dataset.futureDueId] = el3.value;
+  if (el3.dataset?.futureDateId) current2().dates[el3.dataset.futureDateId] = el3.value;
+  if (el3.dataset?.futureDueId) current2().dues[el3.dataset.futureDueId] = el3.value;
 }
 function moved(row, date2, source, todo, complete = false) {
   const completed = complete ? true : row.completed;
@@ -7113,7 +7187,7 @@ function formatMovedDate(date2) {
 }
 async function scheduleUnscheduledTodo(id2, { complete = false } = {}) {
   if (!onTodos()) return;
-  const v = current(), key = v.owner, row = v.items.find((item) => item.id === id2 && !item.deleted_at && !item.deleted);
+  const v = current2(), key = v.owner, row = v.items.find((item) => item.id === id2 && !item.deleted_at && !item.deleted);
   if (!row || v.pending) return;
   const unresolved2 = v.uncertain[id2], original = unresolved2?.row || structuredClone(row), finishing = unresolved2?.complete ?? complete, date2 = unresolved2?.date || (finishing ? bjtDate() : v.dates[id2] || "");
   v.pending = true;
@@ -7235,23 +7309,23 @@ var futureHooks = {
   repaint: () => paintUnscheduledTodos(),
   plain: (day9, text) => addTyped(text, "none"),
   commandItems: () => bridge?.todayItems?.() || [],
-  consume: (day9, sentence) => done(current(), sentence),
+  consume: (day9, sentence) => done(current2(), sentence),
   refresh: () => {
     refreshFutureTodos();
     bridge?.refreshToday?.();
   },
   async saveElsewhere(day9, request2, label, note) {
-    const v = current();
+    const v = current2();
     await bridge.toDay(request2, note);
     done(v, smartSentence(v), `已添加到 ${label}`);
   },
   async saveDaily(day9, text, note) {
-    const v = current();
+    const v = current2();
     await bridge.daily(text, note);
     done(v, smartSentence(v), "已存为常用并加到今天");
   },
   async saveFuture(day9, proposal, label) {
-    const v = current();
+    const v = current2();
     await addFutureTodo(proposal);
     done(v, smartSentence(v), `已加到 ${label}`);
   }
@@ -7259,7 +7333,7 @@ var futureHooks = {
 var smartSentence = (v) => v.smartTyped || "";
 async function submitUnscheduledTodo({ data: data3 }) {
   if (!visible()) return;
-  const v = current(), typed = String(data3.text || "").trim();
+  const v = current2(), typed = String(data3.text || "").trim();
   if (v.pending) return;
   if (!typed || typed.length > 500) {
     v.error = "请填写 1–500 字的内容。";
@@ -7277,7 +7351,7 @@ async function submitUnscheduledTodo({ data: data3 }) {
   return addTyped(typed, String(data3.period || "none"));
 }
 async function addTyped(typed, choice) {
-  const v = current(), key = v.owner, heard = readPeriodWords(typed);
+  const v = current2(), key = v.owner, heard = readPeriodWords(typed);
   if (choice === "none" && !v.manualPeriod && heard) choice = heard.period;
   const counted = readTimes(typed);
   if (choice === "none" && !v.manualPeriod && counted?.every) choice = counted.every;
@@ -7320,7 +7394,7 @@ async function addFutureTodo(proposal) {
   return addOne(proposal);
 }
 async function addOne(proposal) {
-  const v = current(), key = v.owner, change3 = { period: proposal.period || null };
+  const v = current2(), key = v.owner, change3 = { period: proposal.period || null };
   if (proposal.recurrence) change3.recurrence = proposal.recurrence;
   if (proposal.due_date) change3.due_date = proposal.due_date;
   const row = await api("/unscheduled-todos", { method: "POST", body: { id: crypto.randomUUID(), text: proposal.text } });
@@ -7333,7 +7407,7 @@ async function addOne(proposal) {
 var transient = (error2) => error2.status === 404 || error2.status === 409 || error2.status === 429 || error2.status >= 500 || error2.code === "NETWORK_UNAVAILABLE" || !error2.status;
 var same2 = (saved, change3) => Object.entries(change3).every(([name, value]) => (saved[name] ?? null) === value);
 async function addMeta(id2, change3, key) {
-  const v = current(), live3 = () => v.owner === key && owner() === key, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const v = current2(), live3 = () => v.owner === key && owner() === key, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   let last = null;
   for (let attempt = 0; attempt < 10; attempt++) {
     if (attempt) await wait(Math.min(400 * attempt, 2e3));
@@ -7361,7 +7435,7 @@ async function addMeta(id2, change3, key) {
   undo(id2, key, last);
 }
 function undo(id2, key, error2) {
-  const v = current();
+  const v = current2();
   if (v.owner !== key || owner() !== key) return;
   v.items = v.items.map((x) => {
     if (x.id !== id2) return x;
@@ -7373,7 +7447,7 @@ function undo(id2, key, error2) {
 }
 async function change(id2, method2, body4) {
   if (!visible()) return;
-  const v = current(), key = v.owner, row = v.items.find((x) => x.id === id2);
+  const v = current2(), key = v.owner, row = v.items.find((x) => x.id === id2);
   if (!row || v.pending) return;
   v.pending = true;
   v.error = "";
@@ -7394,19 +7468,19 @@ function toggleUnscheduledTodo(el3) {
   return el3.checked ? scheduleUnscheduledTodo(el3.dataset.futureTodoId, { complete: true }) : change(el3.dataset.futureTodoId, "PATCH", { completed: false });
 }
 function deleteUnscheduledTodo(id2) {
-  const v = current();
+  const v = current2();
   if (v.open === id2) v.open = "";
   return change(id2, "DELETE", {});
 }
 function setUnscheduledTodoRepeat(id2, repeat) {
-  const v = current(), row = v.items.find((x) => x.id === id2);
+  const v = current2(), row = v.items.find((x) => x.id === id2);
   if (!row) return;
   const recurrence = repeat || null, choices = periodChoices(bjtDate());
   const period = !recurrence ? row.period || null : periodFits(row.period, recurrence) ? row.period : recurrence === "week" ? choices.week : choices.month;
   return savePeriod(id2, { period, recurrence });
 }
 function setUnscheduledTodoDue(id2, clear = false) {
-  const v = current(), row = v.items.find((x) => x.id === id2);
+  const v = current2(), row = v.items.find((x) => x.id === id2);
   if (!row) return;
   const value = clear ? null : v.dues[id2] ?? row.due_date ?? "";
   if (!clear && !validTodoDate(value)) {
@@ -7418,13 +7492,13 @@ function setUnscheduledTodoDue(id2, clear = false) {
   return savePeriod(id2, { period: row.period || null, due_date: value });
 }
 function setUnscheduledTodoPeriod(id2, period) {
-  const row = current().items.find((x) => x.id === id2);
+  const row = current2().items.find((x) => x.id === id2);
   if (!row) return;
   return savePeriod(id2, { period: period || null });
 }
 async function savePeriod(id2, change3) {
   if (!visible()) return;
-  const v = current(), key = v.owner, row = v.items.find((x) => x.id === id2);
+  const v = current2(), key = v.owner, row = v.items.find((x) => x.id === id2);
   if (!row || v.pending) return;
   if (same2(row, change3)) {
     v.open = "";
@@ -7450,7 +7524,7 @@ async function savePeriod(id2, change3) {
   }
 }
 async function setUnscheduledTodoTimes(id2, times) {
-  const v = current(), key = v.owner, row = v.items.find((x) => x.id === id2);
+  const v = current2(), key = v.owner, row = v.items.find((x) => x.id === id2);
   if (!row || !row.recurrence || v.pending || !Number.isInteger(times) || times < 1 || times > MAX_TIMES) return;
   const group = repeatGroups(v.items, bjtDate()).find((g) => g.copies.some((x) => x.id === id2));
   if (!group) return;
@@ -7487,12 +7561,12 @@ async function setUnscheduledTodoTimes(id2, times) {
   }
 }
 async function removeCopy(copy, key) {
-  const v = current(), latest2 = v.items.find((x) => x.id === copy.id) || copy;
+  const v = current2(), latest2 = v.items.find((x) => x.id === copy.id) || copy;
   const updated = await api("/unscheduled-todos/" + encodeURIComponent(copy.id), { method: "DELETE", body: { version: latest2.version } });
   if (v.owner === key && owner() === key) v.items = v.items.map((x) => x.id === copy.id ? updated : x);
 }
 async function deleteUnscheduledTodoTimes(id2) {
-  const v = current(), key = v.owner;
+  const v = current2(), key = v.owner;
   if (v.pending) return;
   const group = repeatGroups(v.items, bjtDate()).find((g) => g.copies.some((x) => x.id === id2));
   if (!group) return deleteUnscheduledTodo(id2);
@@ -7512,7 +7586,7 @@ async function deleteUnscheduledTodoTimes(id2) {
   }
 }
 async function addUnscheduledTodoExtra(el3) {
-  const v = current(), key = v.owner, id2 = el3.dataset.futureExtraId, today2 = bjtDate();
+  const v = current2(), key = v.owner, id2 = el3.dataset.futureExtraId, today2 = bjtDate();
   const group = repeatGroups(v.items, today2).find((g) => g.copies.some((x) => x.id === id2));
   if (!group || group.open.length || v.pending) {
     el3.checked = false;
@@ -8035,17 +8109,17 @@ function todoCountNote(done3, target, rest = "") {
   return `${done3}/${target ?? "∞"} 次${rest ? ` · ${rest}` : ""}`;
 }
 function todoCountChange(note, action, target = 0) {
-  const current3 = todoCount(note), text = String(note ?? "").trim();
+  const current4 = todoCount(note), text = String(note ?? "").trim();
   if (action === "set") {
     if (target !== null && (!Number.isInteger(target) || target < 1 || target > TODO_COUNT_MAX)) return null;
-    const done3 = current3?.done ?? 0;
-    return todoCountNote(target === null ? done3 : Math.min(done3, target), target, current3 ? current3.rest : text);
+    const done3 = current4?.done ?? 0;
+    return todoCountNote(target === null ? done3 : Math.min(done3, target), target, current4 ? current4.rest : text);
   }
-  if (!current3) return null;
-  if (action === "clear") return current3.rest;
-  const limit = current3.target ?? TODO_COUNT_OPEN_MAX;
-  if (action === "add") return current3.done < limit ? todoCountNote(current3.done + 1, current3.target, current3.rest) : null;
-  if (action === "undo") return current3.done > 0 ? todoCountNote(current3.done - 1, current3.target, current3.rest) : null;
+  if (!current4) return null;
+  if (action === "clear") return current4.rest;
+  const limit = current4.target ?? TODO_COUNT_OPEN_MAX;
+  if (action === "add") return current4.done < limit ? todoCountNote(current4.done + 1, current4.target, current4.rest) : null;
+  if (action === "undo") return current4.done > 0 ? todoCountNote(current4.done - 1, current4.target, current4.rest) : null;
   return null;
 }
 
@@ -8060,13 +8134,13 @@ function watchVisibleTodoDay({ window: window2, document: document2, selection, 
   };
   async function refresh() {
     if (running || composing || stopped || now() < after || document2.visibilityState !== "visible" || window2.navigator.onLine === false) return;
-    const current3 = selection();
-    if (!current3) return;
+    const current4 = selection();
+    if (!current4) return;
     running = true;
     after = now() + 5e3;
     try {
-      const data3 = await read2(current3.date);
-      if (!stopped && !composing && document2.visibilityState === "visible" && selection()?.key === current3.key) apply(current3, data3);
+      const data3 = await read2(current4.date);
+      if (!stopped && !composing && document2.visibilityState === "visible" && selection()?.key === current4.key) apply(current4, data3);
     } catch (error2) {
       after = now() + Math.max(2e4, Number(error2?.retryAfterMs) || 0);
     } finally {
@@ -8130,10 +8204,10 @@ async function loadTodoMonth(snapshot, controller, expired, deps) {
     for (let start = 0; start < dates.length; start += 5) {
       const batch = dates.slice(start, start + 5).filter((date2) => !snapshot.fresh.has(date2));
       if (!batch.length) continue;
-      const context = { controller, pending: /* @__PURE__ */ new Map() };
+      const context2 = { controller, pending: /* @__PURE__ */ new Map() };
       const results = await Promise.allSettled(batch.map(async (date2) => {
         const revision2 = revisions.get(date2) || 0;
-        const value = await deps.read(date2, context);
+        const value = await deps.read(date2, context2);
         if (!Array.isArray(value?.items)) throw new Error("月记录读取不完整，请重试");
         if (valid3()) {
           if ((snapshot.revisions.get(date2) || 0) === revision2) snapshot.days.set(date2, value.items);
@@ -8173,7 +8247,7 @@ async function loadTodoMonth(snapshot, controller, expired, deps) {
 }
 function createTodoMonthLoader({ read: read2, seed, active: active5, changed: changed2 = () => {
 }, now = Date.now }) {
-  let owner2 = "", current3 = null;
+  let owner2 = "", current4 = null;
   const limits = { cooldown: 0 };
   const monthDays = (month) => {
     const end = /* @__PURE__ */ new Date(`${month}-01T00:00:00Z`);
@@ -8190,19 +8264,19 @@ function createTodoMonthLoader({ read: read2, seed, active: active5, changed: ch
   }
   function open(month, nextOwner) {
     if (owner2 !== nextOwner) {
-      cancel(current3);
+      cancel(current4);
       months.clear();
       owner2 = nextOwner;
-      current3 = null;
+      current4 = null;
       limits.cooldown = 0;
     }
-    if (current3?.month !== month) cancel(current3);
+    if (current4?.month !== month) cancel(current4);
     let snapshot = months.get(month);
     if (!snapshot) {
       snapshot = { month, owner: owner2, days: /* @__PURE__ */ new Map(), fresh: /* @__PURE__ */ new Set(), revisions: /* @__PURE__ */ new Map(), expiresAt: 0, loading: false, error: "", retryAt: 0 };
       months.set(month, snapshot);
     }
-    current3 = snapshot;
+    current4 = snapshot;
     const count3 = monthDays(month), deadline = Math.max(snapshot.retryAt, limits.cooldown);
     if (snapshot.fresh.size === count3 && now() < snapshot.expiresAt) snapshot.error = "";
     const expired = snapshot.fresh.size === count3 && now() >= snapshot.expiresAt;
@@ -8222,7 +8296,7 @@ function createTodoMonthLoader({ read: read2, seed, active: active5, changed: ch
         now,
         limits,
         changed: changed2,
-        isCurrent: (value) => current3 === value
+        isCurrent: (value) => current4 === value
       });
     }
     return snapshot;
@@ -8235,7 +8309,7 @@ function createTodoMonthLoader({ read: read2, seed, active: active5, changed: ch
     snapshot.revisions.set(date2, (snapshot.revisions.get(date2) || 0) + 1);
     return true;
   }
-  return { open, update, cancel: () => cancel(current3) };
+  return { open, update, cancel: () => cancel(current4) };
 }
 
 // web/core/todo-templates-state.mjs
@@ -8588,8 +8662,8 @@ function todoActionContext({ id: id2, date: date2, owner: owner2 = todoOwner() }
   return item ? { day: day9, item, owner: owner2 } : null;
 }
 function canOpenTodoMenu({ id: id2, date: date2, anchor }) {
-  const context = todoActionContext({ id: id2, date: date2 });
-  return Boolean(context && anchor?.isConnected && !context.item.deleted_at && !todoBusy(context.day, id2));
+  const context2 = todoActionContext({ id: id2, date: date2 });
+  return Boolean(context2 && anchor?.isConnected && !context2.item.deleted_at && !todoBusy(context2.day, id2));
 }
 function openTodoMenu({ target, id: id2, date: date2, anchor }) {
   date2 ||= target?.dataset.date;
@@ -8611,9 +8685,9 @@ ${counting}<button data-action="${commonAction}" ${attributes}>${commonLabel}</b
 <button data-action="todo-delete" ${attributes}>删除</button>`, { menu: true, label: "事项操作" });
 }
 async function changeTodoCount(options3, action, target = 0) {
-  const context = todoActionContext({ ...options3, owner: options3.owner || todoOwner() });
-  if (!context || todoBusy(context.day, context.item.id) || context.day.countWrites?.has(context.item.id)) return false;
-  const { day: day9, item, owner: owner2 } = context, note = todoCountChange(item.note, action, target);
+  const context2 = todoActionContext({ ...options3, owner: options3.owner || todoOwner() });
+  if (!context2 || todoBusy(context2.day, context2.item.id) || context2.day.countWrites?.has(context2.item.id)) return false;
+  const { day: day9, item, owner: owner2 } = context2, note = todoCountChange(item.note, action, target);
   if (note === null) return false;
   (day9.countWrites ||= /* @__PURE__ */ new Set()).add(item.id);
   try {
@@ -8631,11 +8705,11 @@ async function changeTodoCount(options3, action, target = 0) {
   }
 }
 function openTodoCount({ id: id2, date: date2, owner: owner2 }) {
-  const context = todoActionContext({ id: id2, date: date2, owner: owner2 || todoOwner() });
-  if (!context) return;
-  const count3 = todoCount(context.item.note);
-  openModal("设置次数", `<form id="todo-count-form" data-id="${e(id2)}" data-date="${e(date2)}" data-owner="${e(context.owner)}">
-<p class="muted">${e(context.item.text)}</p>
+  const context2 = todoActionContext({ id: id2, date: date2, owner: owner2 || todoOwner() });
+  if (!context2) return;
+  const count3 = todoCount(context2.item.note);
+  openModal("设置次数", `<form id="todo-count-form" data-id="${e(id2)}" data-date="${e(date2)}" data-owner="${e(context2.owner)}">
+<p class="muted">${e(context2.item.text)}</p>
 <label class="todo-count-open"><input type="checkbox" name="open" value="1"${count3 && count3.target === null ? " checked" : ""}>
   不限次数，只记做了几次</label>
 <label for="todo-count-target">一共要做几次</label>
@@ -8753,9 +8827,9 @@ function openFutureNote(options3) {
 function openTodoNote(options3) {
   watchTodoNotes();
   if (options3.target?.dataset.future === "1") return openFutureNote(options3);
-  const context = todoActionContext({ ...options3, date: options3.date || options3.target?.dataset.date, owner: options3.owner || options3.target?.dataset.owner });
-  if (!context || context.item.deleted_at || todoBusy(context.day, context.item.id)) return;
-  const { item, day: day9 } = context;
+  const context2 = todoActionContext({ ...options3, date: options3.date || options3.target?.dataset.date, owner: options3.owner || options3.target?.dataset.owner });
+  if (!context2 || context2.item.deleted_at || todoBusy(context2.day, context2.item.id)) return;
+  const { item, day: day9 } = context2;
   const draft = dailyTodoDraft(day9, item.id) || { id: item.id, text: item.note || "", base: item.note || "" };
   day9.noteDrafts.set(item.id, draft);
   day9.noteEdit = draft;
@@ -8933,28 +9007,28 @@ function saveDailyTodoNote(day9, item, owner2) {
 async function commitTodoNote(input, { retry = false } = {}) {
   if (input?.dataset?.future === "1") return commitFutureNote(input);
   if (todoRepainting()) return;
-  const context = todoActionContext({ id: input.dataset.id, date: input.dataset.date });
-  if (!context || context.day.noteEdit?.id !== context.item.id) return;
-  const { day: day9, item, owner: owner2 } = context;
+  const context2 = todoActionContext({ id: input.dataset.id, date: input.dataset.date });
+  if (!context2 || context2.day.noteEdit?.id !== context2.item.id) return;
+  const { day: day9, item, owner: owner2 } = context2;
   rememberNote(input);
   if (day9.noteEdit.error && !retry) return;
   if (await saveDailyTodoNote(day9, item, owner2) && todoSessionActive(owner2)) paintTodos();
 }
 async function submitTodoNote({ form, data: data3 }) {
-  const context = todoActionContext({ id: form.dataset.id, date: form.dataset.date, owner: form.dataset.owner });
-  if (!context) return;
+  const context2 = todoActionContext({ id: form.dataset.id, date: form.dataset.date, owner: form.dataset.owner });
+  if (!context2) return;
   const button2 = form.querySelector("button[type=submit]"), message = form.querySelector(".form-message");
   if (button2.disabled) return;
   button2.disabled = true;
   message.textContent = "";
   try {
-    const saved = await api(`/todos/${encodeURIComponent(context.item.id)}/note`, {
+    const saved = await api(`/todos/${encodeURIComponent(context2.item.id)}/note`, {
       method: "PATCH",
       body: { note: String(data3.note ?? ""), version: Number(form.dataset.version) }
     });
-    if (!todoSessionActive(context.owner)) return;
-    mergeTodo(context.day, saved);
-    context.day.revision++;
+    if (!todoSessionActive(context2.owner)) return;
+    mergeTodo(context2.day, saved);
+    context2.day.revision++;
     closeModal();
     paintTodos();
     await loadTodos();
@@ -8969,8 +9043,8 @@ function textTarget({ id: id2, date: date2, owner: owner2, future }) {
     const view3 = futureTodoView(), item = view3.items.find((row) => row.id === id2 && !row.deleted_at && !row.deleted);
     return item && !view3.pending && !view3.uncertain[id2] ? { item, view: view3 } : null;
   }
-  const context = todoActionContext({ id: id2, date: date2, owner: owner2 || todoOwner() });
-  return context && !context.item.deleted_at && !todoBusy(context.day, id2) ? context : null;
+  const context2 = todoActionContext({ id: id2, date: date2, owner: owner2 || todoOwner() });
+  return context2 && !context2.item.deleted_at && !todoBusy(context2.day, id2) ? context2 : null;
 }
 function openTodoText(options3) {
   const target = textTarget(options3);
@@ -9089,9 +9163,9 @@ async function todoActionFailure(day9, error2, owner2) {
   }
 }
 async function deleteTodo(options3) {
-  const context = todoActionContext(options3);
-  if (!context || context.item.deleted_at || todoBusy(context.day, context.item.id)) return;
-  const { day: day9, item, owner: owner2 } = context, ticket2 = { item, phase: "deleting", timer: null };
+  const context2 = todoActionContext(options3);
+  if (!context2 || context2.item.deleted_at || todoBusy(context2.day, context2.item.id)) return;
+  const { day: day9, item, owner: owner2 } = context2, ticket2 = { item, phase: "deleting", timer: null };
   day9.removals.set(item.id, ticket2);
   day9.error = "";
   day9.notice = "";
@@ -9167,9 +9241,9 @@ function todoTemplateRequest(day9, item) {
   return request2;
 }
 async function changeTodoTemplate(options3, remove = false) {
-  const context = todoActionContext(options3);
-  if (!context || context.item.deleted_at || todoBusy(context.day, context.item.id)) return;
-  const { day: day9, item, owner: owner2 } = context;
+  const context2 = todoActionContext(options3);
+  if (!context2 || context2.item.deleted_at || todoBusy(context2.day, context2.item.id)) return;
+  const { day: day9, item, owner: owner2 } = context2;
   if (remove !== Boolean(item.template_active) || templateState().pending.has(item.template_id)) return;
   day9.templateWrites.add(item.id);
   day9.error = "";
@@ -9242,10 +9316,10 @@ function paintTodoPreferences() {
   const error2 = $("#todo-preferences-error");
   if (error2) error2.textContent = prefs.error;
 }
-async function loadTodoPreferences(context) {
+async function loadTodoPreferences(context2) {
   const prefs = todoPreferences(), owner2 = todoOwner();
   try {
-    const saved = await api("/todo-preferences", { context });
+    const saved = await api("/todo-preferences", { context: context2 });
     if (!todoSessionActive(owner2)) return;
     receiveTodoPreferences(saved.completed_mode, saved.version);
     prefs.error = "";
@@ -9314,7 +9388,7 @@ function monthOwner() {
   return JSON.stringify([todoOwner(), offline?.state.scope || null]);
 }
 var monthLoader = createTodoMonthLoader({
-  read: (date2, context) => api(`/todos?date=${encodeURIComponent(date2)}`, { context }),
+  read: (date2, context2) => api(`/todos?date=${encodeURIComponent(date2)}`, { context: context2 }),
   active: (owner2) => owner2 === monthOwner() && todoSessionActive(todoOwner()),
   async seed(month, owner2, { refresh = false } = {}) {
     const loaded = [];
@@ -9713,10 +9787,10 @@ function paintTodoDom() {
 function todoReadActive(owner2, version2, date2, day9, sequence5) {
   return todoSessionActive(owner2) && version2 === runtime.renderVersion && todoDate() === date2 && day9.sequence === sequence5 && todosVisible();
 }
-async function loadTodos(context) {
+async function loadTodos(context2) {
   if (!todosVisible()) return;
-  if (context?.controller?.signal) {
-    context.controller.signal.addEventListener("abort", () => monthLoader.cancel(), { once: true });
+  if (context2?.controller?.signal) {
+    context2.controller.signal.addEventListener("abort", () => monthLoader.cancel(), { once: true });
   }
   if (state.todoPanel === "future") {
     await loadUnscheduledTodos();
@@ -9730,9 +9804,9 @@ async function loadTodos(context) {
   day9.error = "";
   paintTodos();
   try {
-    const data3 = await api(`/todos?date=${encodeURIComponent(date2)}`, { context });
+    const data3 = await api(`/todos?date=${encodeURIComponent(date2)}`, { context: context2 });
     if (!todoReadActive(owner2, version2, date2, day9, sequence5) || priorScope && priorScope !== getOfflineRuntime()?.state.scope) return;
-    if (day9.revision !== revision2) return loadTodos(context);
+    if (day9.revision !== revision2) return loadTodos(context2);
     receiveTodoPreferences(data3.completed_mode, data3.preferences_version);
     day9.items = data3.items;
     day9.loaded = true;
@@ -10025,13 +10099,13 @@ async function loadFloatingToday() {
   if (!state.me) return;
   const date2 = bjtDate(), day9 = todoDay(date2), owner2 = todoOwner();
   const sequence5 = ++day9.sequence, revision2 = day9.revision;
-  const current3 = () => todoSessionActive(owner2) && date2 === bjtDate() && day9.sequence === sequence5;
+  const current4 = () => todoSessionActive(owner2) && date2 === bjtDate() && day9.sequence === sequence5;
   day9.loading = true;
   day9.error = "";
   paintTodos();
   try {
     const data3 = await api(`/todos?date=${encodeURIComponent(date2)}`);
-    if (!current3()) return;
+    if (!current4()) return;
     if (day9.revision !== revision2) {
       void loadFloatingToday();
       return;
@@ -10040,9 +10114,9 @@ async function loadFloatingToday() {
     day9.items = data3.items;
     day9.loaded = true;
   } catch (error2) {
-    if (current3() && !isRequestAbort(error2) && !error2.staleSession) day9.error = error2.message;
+    if (current4() && !isRequestAbort(error2) && !error2.staleSession) day9.error = error2.message;
   } finally {
-    if (current3()) {
+    if (current4()) {
       day9.loading = false;
       paintTodos();
     }
@@ -10318,7 +10392,7 @@ async function addTodo(todo) {
   }
   return FUTURE[todo.when] || todo.when === "deadline" ? `未来 · ${whenLabel(todo)}` : whenLabel(todo);
 }
-async function actOnNoteSuggestion(target, { relabel, current: current3 }) {
+async function actOnNoteSuggestion(target, { relabel, current: current4 }) {
   const id2 = target.dataset.noteSuggestId, reading = readings.get(id2), action = target.dataset.noteSuggest;
   if (!reading || reading.busy) return;
   if (action === "dismiss") {
@@ -10349,7 +10423,7 @@ async function actOnNoteSuggestion(target, { relabel, current: current3 }) {
       }
       reading.done = { ...reading.done, todos: added };
     } else if (action === "labels") {
-      const merged = [.../* @__PURE__ */ new Set([...current3(id2) || [], ...reading.labels])];
+      const merged = [.../* @__PURE__ */ new Set([...current4(id2) || [], ...reading.labels])];
       if (!await relabel(id2, merged)) throw new Error("标签没贴上，可以点「编辑」手动选");
       reading.done = { ...reading.done, labels: true };
     }
@@ -10432,7 +10506,7 @@ function createEntriesContext({
 }) {
   if (!["life", "work"].includes(category)) throw new Error("请选择有效分类。");
   const pages = /* @__PURE__ */ new Map(), entries = /* @__PURE__ */ new Map();
-  const context = {
+  const context2 = {
     category,
     pages,
     entries,
@@ -10441,7 +10515,7 @@ function createEntriesContext({
     options: { load: load2, loadEntry, loadOperation, loadVerified, put, remove, restore, onSaved, discardUnsent, prepareDelete, finishDelete, uuid: uuid5 }
   };
   const emit2 = () => {
-    if (!context.disposed) onChange();
+    if (!context2.disposed) onChange();
   };
   const page = (date2) => {
     if (!validDailyNotesDate(date2)) throw new Error("请选择有效日期。");
@@ -10503,7 +10577,7 @@ function createEntriesContext({
     };
   }
   function adopt(item, value, preserve = false) {
-    if (isLocalDocument(value)) return context.adoptLocal(item, value, preserve);
+    if (isLocalDocument(value)) return context2.adoptLocal(item, value, preserve);
     item.canEdit = value.can_edit;
     item.serverText = value.deleted ? "" : value.text;
     item.version = value.version;
@@ -10530,15 +10604,15 @@ function createEntriesContext({
   }
   function schedule(item) {
     stopTimer(item);
-    if (!manualSave && !item.recoveredBaseline && !context.disposed && !context.autosavePaused && item.canEdit && item.dirty && !item.pending && !item.loading && !item.composing && !blocked(item) && !["error", "oversize"].includes(item.phase) && (persistedVersion(item) > 0 || item.draft.trim())) {
+    if (!manualSave && !item.recoveredBaseline && !context2.disposed && !context2.autosavePaused && item.canEdit && item.dirty && !item.pending && !item.loading && !item.composing && !blocked(item) && !["error", "oversize"].includes(item.phase) && (persistedVersion(item) > 0 || item.draft.trim())) {
       item.timer = setTimer(() => {
         item.timer = null;
-        void context.save(item.id);
+        void context2.save(item.id);
       }, delay);
     }
   }
   function merge(item, value) {
-    if (isLocalDocument(value)) return context.mergeLocal(item, value);
+    if (isLocalDocument(value)) return context2.mergeLocal(item, value);
     if (item.localBacked && !item.localConflict && value.version < item.localVersion) return;
     if (item.localQueued && !item.localConflict && (value.deleted !== item.deleted || !value.deleted && (value.text !== item.durableText || (value.label || "") !== item.label))) {
       item.remote = value;
@@ -10569,14 +10643,14 @@ function createEntriesContext({
     }
   }
   function dispose() {
-    context.disposed = true;
+    context2.disposed = true;
     for (const item of entries.values()) stopTimer(item);
   }
-  Object.assign(context, { page, entry, emit: emit2, stopTimer, adopt, schedule, merge, makeEntry, dispose });
-  return context;
+  Object.assign(context2, { page, entry, emit: emit2, stopTimer, adopt, schedule, merge, makeEntry, dispose });
+  return context2;
 }
-function createEntryLocalActions(context) {
-  const { adopt, stopTimer } = context;
+function createEntryLocalActions(context2) {
+  const { adopt, stopTimer } = context2;
   function adoptLocal(item, value, preserve = false) {
     const { local, server, operation: operation2, conflict } = documentState(value), draft = item.draft;
     if (server && server.version >= item.version) adopt(item, server, true);
@@ -10618,7 +10692,7 @@ function createEntryLocalActions(context) {
     const { local, operation: operation2, conflict, server } = documentState(value);
     if (local.version < persistedVersion(item) || item.pending) return;
     if (item.localQueued && !operation2 && !conflict) {
-      if (server) context.merge(item, server);
+      if (server) context2.merge(item, server);
       return;
     }
     item.writeEpoch++;
@@ -10626,20 +10700,20 @@ function createEntryLocalActions(context) {
   }
   return { adoptLocal, mergeLocal };
 }
-function createEntryReadingActions(context) {
-  const { category, page, entry, entries, emit: emit2, adopt, merge, schedule, makeEntry } = context;
-  const { load: load2, loadEntry } = context.options;
+function createEntryReadingActions(context2) {
+  const { category, page, entry, entries, emit: emit2, adopt, merge, schedule, makeEntry } = context2;
+  const { load: load2, loadEntry } = context2.options;
   async function read2(date2, options3 = {}) {
-    const current3 = page(date2), sequence5 = ++current3.sequence;
-    const epochs = new Map(current3.ids.map((id2) => [id2, entry(id2)?.writeEpoch]));
-    current3.loading = true;
-    current3.error = "";
+    const current4 = page(date2), sequence5 = ++current4.sequence;
+    const epochs = new Map(current4.ids.map((id2) => [id2, entry(id2)?.writeEpoch]));
+    current4.loading = true;
+    current4.error = "";
     emit2();
     try {
       const value = checkedCollection(await load2(date2, options3), category, date2);
-      if (context.disposed || sequence5 !== current3.sequence) return;
-      current3.canEdit = value.can_edit;
-      current3.labelsComplete = [2, 3].includes(value.labels_version);
+      if (context2.disposed || sequence5 !== current4.sequence) return;
+      current4.canEdit = value.can_edit;
+      current4.labelsComplete = [2, 3].includes(value.labels_version);
       const found = /* @__PURE__ */ new Set();
       for (const raw of value.entries) {
         const visible3 = noteValue(raw);
@@ -10652,39 +10726,39 @@ function createEntryReadingActions(context) {
           if (!isLocalDocument(raw)) item.phase = "saved";
         } else if (!item.pending && item.writeEpoch === epochs.get(item.id)) merge(item, raw);
       }
-      const retained = current3.ids.filter((id2) => {
+      const retained = current4.ids.filter((id2) => {
         const item = entry(id2);
         return found.has(id2) || item.version === 0 || item.dirty || item.pending || item.deleted || item.localBacked || blocked(item) || item.writeEpoch !== epochs.get(id2);
       });
-      current3.ids = [.../* @__PURE__ */ new Set([...retained, ...value.entries.map((raw) => noteValue(raw).id)])];
-      current3.loaded = true;
-      await Promise.all(current3.ids.filter((id2) => !found.has(id2) && persistedVersion(entry(id2)) > 0 && (entry(id2).dirty || entry(id2).localBacked) && !entry(id2).pending).map((id2) => readOne(id2, options3)));
+      current4.ids = [.../* @__PURE__ */ new Set([...retained, ...value.entries.map((raw) => noteValue(raw).id)])];
+      current4.loaded = true;
+      await Promise.all(current4.ids.filter((id2) => !found.has(id2) && persistedVersion(entry(id2)) > 0 && (entry(id2).dirty || entry(id2).localBacked) && !entry(id2).pending).map((id2) => readOne(id2, options3)));
     } catch (error2) {
-      if (!context.disposed && sequence5 === current3.sequence) current3.error = error2.message;
+      if (!context2.disposed && sequence5 === current4.sequence) current4.error = error2.message;
     } finally {
-      if (!context.disposed && sequence5 === current3.sequence) {
-        current3.loading = false;
+      if (!context2.disposed && sequence5 === current4.sequence) {
+        current4.loading = false;
         emit2();
-        for (const id2 of current3.ids) schedule(entry(id2));
+        for (const id2 of current4.ids) schedule(entry(id2));
       }
     }
   }
   async function readOne(id2, options3 = {}) {
     const item = entry(id2);
-    if (!item || context.disposed) return;
+    if (!item || context2.disposed) return;
     const sequence5 = ++item.sequence, epoch = item.writeEpoch;
     item.loading = true;
     emit2();
     try {
       const value = checkedEntry(await loadEntry(id2, options3), category, item.date, id2);
-      if (!context.disposed && sequence5 === item.sequence && !item.pending && epoch === item.writeEpoch) merge(item, value);
+      if (!context2.disposed && sequence5 === item.sequence && !item.pending && epoch === item.writeEpoch) merge(item, value);
     } catch (error2) {
-      if (!context.disposed && sequence5 === item.sequence) {
+      if (!context2.disposed && sequence5 === item.sequence) {
         item.error = error2.message;
         if (!blocked(item)) item.phase = "error";
       }
     } finally {
-      if (!context.disposed && sequence5 === item.sequence) {
+      if (!context2.disposed && sequence5 === item.sequence) {
         item.loading = false;
         emit2();
         schedule(item);
@@ -10693,31 +10767,31 @@ function createEntryReadingActions(context) {
   }
   return { read: read2, readOne };
 }
-function createEntryEditingActions(context) {
-  const { page, entry, entries, emit: emit2, stopTimer, schedule, makeEntry } = context;
-  const { uuid: uuid5 } = context.options;
+function createEntryEditingActions(context2) {
+  const { page, entry, entries, emit: emit2, stopTimer, schedule, makeEntry } = context2;
+  const { uuid: uuid5 } = context2.options;
   function start(date2, { label = "", labels: labels4 = label ? [label] : [] } = {}) {
-    const current3 = page(date2);
-    if (!validLabels(labels4, context.category)) throw new Error("标签无效。");
-    if (context.disposed || !current3.loaded || !current3.canEdit || date2 !== dailyNotesToday()) return;
-    const existing = entry(current3.composerId);
+    const current4 = page(date2);
+    if (!validLabels(labels4, context2.category)) throw new Error("标签无效。");
+    if (context2.disposed || !current4.loaded || !current4.canEdit || date2 !== dailyNotesToday()) return;
+    const existing = entry(current4.composerId);
     if (existing && persistedVersion(existing) === 0 && !existing.deleted && existing.label === label) return existing;
     const id2 = uuid5();
     if (!uuidPattern6.test(id2) || entries.has(id2)) throw new Error("暂时无法新建记录，请重试。");
-    const item = makeEntry(id2, date2, current3.canEdit);
+    const item = makeEntry(id2, date2, current4.canEdit);
     item.labels = [...labels4];
     item.label = item.labels[0] || "";
     item.labelKnown = true;
     item.labelComplete = true;
     entries.set(id2, item);
-    current3.ids.push(id2);
-    current3.composerId = id2;
+    current4.ids.push(id2);
+    current4.composerId = id2;
     emit2();
     return item;
   }
   function edit(id2, text, { composing = false } = {}) {
     const item = entry(id2);
-    if (!item || context.disposed || !item.canEdit || item.deleted || item.discarding || ["delete", "restore"].includes(item.pending?.kind)) return;
+    if (!item || context2.disposed || !item.canEdit || item.deleted || item.discarding || ["delete", "restore"].includes(item.pending?.kind)) return;
     item.draft = text;
     item.composing = composing;
     item.dirty = text !== savedText(item) || !equalLabels(item.labels, item.serverLabels);
@@ -10735,7 +10809,7 @@ function createEntryEditingActions(context) {
   function relabelDraft(id2, labels4 = []) {
     const item = entry(id2);
     if (typeof labels4 === "string") labels4 = labels4 ? [labels4] : [];
-    if (!item || context.disposed || !item.canEdit || item.deleted || item.discarding || item.pending || (!item.labelKnown || context.multiLabels && !item.labelComplete) || !validLabels(labels4, context.category)) return false;
+    if (!item || context2.disposed || !item.canEdit || item.deleted || item.discarding || item.pending || (!item.labelKnown || context2.multiLabels && !item.labelComplete) || !validLabels(labels4, context2.category)) return false;
     item.labels = [...labels4];
     item.label = labels4[0] || "";
     item.dirty = item.draft !== savedText(item) || !equalLabels(item.labels, item.serverLabels);
@@ -10745,26 +10819,26 @@ function createEntryEditingActions(context) {
   }
   return { start, edit, relabelDraft };
 }
-function createEntryRecoveryActions(context) {
-  const { category, page, entry, entries, makeEntry, stopTimer, emit: emit2 } = context;
+function createEntryRecoveryActions(context2) {
+  const { category, page, entry, entries, makeEntry, stopTimer, emit: emit2 } = context2;
   function restoreDraft(raw) {
-    if (!raw || raw.category !== category || !validDailyNotesDate(raw.date) || !uuidPattern6.test(raw.id) || raw.label && !validNoteLabel(raw.label) || typeof raw.draft !== "string" || raw.draft.length > 262144 || context.disposed) return;
-    const current3 = page(raw.date);
+    if (!raw || raw.category !== category || !validDailyNotesDate(raw.date) || !uuidPattern6.test(raw.id) || raw.label && !validNoteLabel(raw.label) || typeof raw.draft !== "string" || raw.draft.length > 262144 || context2.disposed) return;
+    const current4 = page(raw.date);
     let item = entry(raw.id);
     if (item?.deleted || item && (item.pending || item.composing || item.dirty)) return item;
     const pendingDurable = item && raw.pending?.saveId && raw.pending.saveId === item.localOperation?.save_id;
     if (item && persistedVersion(item) > 0 && raw.draft === savedText(item) && (!raw.labels || equalLabels(raw.labels, item.serverLabels)) && (!raw.pending || pendingDurable)) return item;
     if (!item) {
-      item = makeEntry(raw.id, raw.date, current3.canEdit);
+      item = makeEntry(raw.id, raw.date, current4.canEdit);
       entries.set(item.id, item);
     }
     if (!persistedVersion(item)) {
       item.labels = validLabels(raw.labels, category) ? raw.labels : raw.label ? [raw.label] : [];
       item.label = item.labels[0] || "";
       item.labelKnown = raw.labelKnown === true;
-      item.labelComplete = current3.labelsComplete === true;
+      item.labelComplete = current4.labelsComplete === true;
     }
-    if (!current3.ids.includes(item.id)) current3.ids.push(item.id);
+    if (!current4.ids.includes(item.id)) current4.ids.push(item.id);
     stopTimer(item);
     item.writeEpoch++;
     item.draft = raw.draft;
@@ -10807,7 +10881,7 @@ function createEntryRecoveryActions(context) {
   }
   function dropRestoredDraft(id2, draft) {
     const item = entry(id2);
-    if (!item?.recoveredBaseline || item.draft !== draft || item.composing || item.discarding || item.localQueued || item.pending && !item.pending.uncertain || context.disposed) return false;
+    if (!item?.recoveredBaseline || item.draft !== draft || item.composing || item.discarding || item.localQueued || item.pending && !item.pending.uncertain || context2.disposed) return false;
     stopTimer(item);
     item.writeEpoch++;
     item.recoveredBaseline = null;
@@ -10822,22 +10896,22 @@ function createEntryRecoveryActions(context) {
       item.phase = savedPhase(item);
     } else {
       entries.delete(item.id);
-      const current3 = page(item.date);
-      current3.ids = current3.ids.filter((value) => value !== item.id);
+      const current4 = page(item.date);
+      current4.ids = current4.ids.filter((value) => value !== item.id);
     }
     emit2();
     return true;
   }
   return { restoreDraft, dropRestoredDraft };
 }
-function createEntryPersistActions(context) {
-  const { category, page, entry, entries, emit: emit2, stopTimer } = context;
-  const { uuid: uuid5, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context.options;
+function createEntryPersistActions(context2) {
+  const { category, page, entry, entries, emit: emit2, stopTimer } = context2;
+  const { uuid: uuid5, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context2.options;
   async function save(id2) {
     const item = entry(id2);
     if (!item) return;
     stopTimer(item);
-    if (context.disposed || !item.canEdit || item.deleted || item.discarding || item.loading || item.pending || blocked(item) || !item.dirty || item.composing) return;
+    if (context2.disposed || !item.canEdit || item.deleted || item.discarding || item.loading || item.pending || blocked(item) || !item.dirty || item.composing) return;
     if (item.recoveredBaseline) {
       const snapshot = { draft: item.draft, labels: [...item.labels], epoch: item.writeEpoch, version: persistedVersion(item) };
       item.loading = true;
@@ -10846,7 +10920,7 @@ function createEntryPersistActions(context) {
       try {
         if (!loadVerified) throw new Error("无法直接核对线上记录");
         const list3 = checkedCollection(await loadVerified(item.date), category, item.date);
-        if (context.disposed || entry(id2) !== item || item.writeEpoch !== snapshot.epoch || item.draft !== snapshot.draft || !equalLabels(item.labels, snapshot.labels) || item.pending || item.composing || !item.canEdit || item.deleted || item.discarding) return;
+        if (context2.disposed || entry(id2) !== item || item.writeEpoch !== snapshot.epoch || item.draft !== snapshot.draft || !equalLabels(item.labels, snapshot.labels) || item.pending || item.composing || !item.canEdit || item.deleted || item.discarding) return;
         if (list3.entries.some(isLocalDocument)) throw new Error("无法确认线上最新状态");
         const same3 = list3.entries.find((value) => value.id === id2);
         if (same3 && same3.text === snapshot.draft && equalLabels(labelsOf(same3), snapshot.labels)) {
@@ -10862,7 +10936,7 @@ function createEntryPersistActions(context) {
           return;
         }
       } catch {
-        if (!context.disposed && entry(id2) === item) item.error = "无法核对线上记录，请稍后重试；本机草稿仍保留。";
+        if (!context2.disposed && entry(id2) === item) item.error = "无法核对线上记录，请稍后重试；本机草稿仍保留。";
         return;
       } finally {
         item.loading = false;
@@ -10876,7 +10950,7 @@ function createEntryPersistActions(context) {
       return;
     }
     if (!persistedVersion(item) && !item.draft.trim()) return;
-    if (context.multiLabels && !item.labelComplete && !equalLabels(item.labels, item.serverLabels)) {
+    if (context2.multiLabels && !item.labelComplete && !equalLabels(item.labels, item.serverLabels)) {
       item.phase = "error";
       item.error = "请联网核实完整标签后再保存，草稿已保留。";
       emit2();
@@ -10888,19 +10962,19 @@ function createEntryPersistActions(context) {
       emit2();
       return;
     }
-    return context.send(item, {
+    return context2.send(item, {
       kind: "put",
       version: persistedVersion(item),
       text: item.draft,
       saveId: uuid5(),
-      ...context.multiLabels && item.labelComplete && (!persistedVersion(item) || !equalLabels(item.labels, item.serverLabels)) ? { labels: [...item.labels] } : {},
-      ...!context.multiLabels && !persistedVersion(item) && item.label ? { label: item.label } : {},
-      ...!context.multiLabels && item.label ? { expectedLabel: item.label } : {}
+      ...context2.multiLabels && item.labelComplete && (!persistedVersion(item) || !equalLabels(item.labels, item.serverLabels)) ? { labels: [...item.labels] } : {},
+      ...!context2.multiLabels && !persistedVersion(item) && item.label ? { label: item.label } : {},
+      ...!context2.multiLabels && item.label ? { expectedLabel: item.label } : {}
     });
   }
   async function deleteEntry(id2) {
     const item = entry(id2);
-    if (!item || context.disposed || !item.canEdit || item.discarding || item.pending || blocked(item) || item.deleted) return;
+    if (!item || context2.disposed || !item.canEdit || item.discarding || item.pending || blocked(item) || item.deleted) return;
     if (!persistedVersion(item)) {
       stopTimer(item);
       item.discarding = true;
@@ -10914,11 +10988,11 @@ function createEntryPersistActions(context) {
         emit2();
         return;
       }
-      if (context.disposed || entry(id2) !== item) return;
-      const current3 = page(item.date);
-      current3.ids = current3.ids.filter((value) => value !== id2);
+      if (context2.disposed || entry(id2) !== item) return;
+      const current4 = page(item.date);
+      current4.ids = current4.ids.filter((value) => value !== id2);
       entries.delete(id2);
-      if (current3.composerId === id2) current3.composerId = "";
+      if (current4.composerId === id2) current4.composerId = "";
       emit2();
       return;
     }
@@ -10934,9 +11008,9 @@ function createEntryPersistActions(context) {
       emit2();
       return;
     }
-    if (context.disposed || entry(id2) !== item) return;
+    if (context2.disposed || entry(id2) !== item) return;
     item.discarding = false;
-    const result = await context.send(item, { kind: "delete", version: persistedVersion(item), saveId: uuid5() });
+    const result = await context2.send(item, { kind: "delete", version: persistedVersion(item), saveId: uuid5() });
     if (result && prepared) {
       try {
         await finishDelete(prepared, result);
@@ -10946,9 +11020,9 @@ function createEntryPersistActions(context) {
   }
   return { save, deleteEntry };
 }
-function createEntryWritingActions(context) {
-  const { category, page, entry, entries, emit: emit2, stopTimer, adopt, schedule } = context;
-  const { put, remove, restore, uuid: uuid5, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context.options;
+function createEntryWritingActions(context2) {
+  const { category, page, entry, entries, emit: emit2, stopTimer, adopt, schedule } = context2;
+  const { put, remove, restore, uuid: uuid5, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context2.options;
   const matches3 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted : operation2.kind === "restore" ? !value.deleted : !value.deleted && value.text === operation2.text && (!operation2.labels || [2, 3].includes(value.labels_version) && equalLabels(value.labels, operation2.labels) || value.labels_version === 1 && equalLabels(labelsOf(value), operation2.labels)) && (!operation2.label || value.labels_version === 1 && value.label === operation2.label) && (!operation2.expectedLabel || value.labels_version === 1 && value.label === operation2.expectedLabel));
   function accepted(item, value, operation2) {
     const preserve = operation2.kind === "put" && item.draft !== operation2.text;
@@ -10990,7 +11064,7 @@ function createEntryWritingActions(context) {
         text: operation2.text,
         ...operation2.labels ? { labels: operation2.labels } : operation2.label ? { label: operation2.label } : {}
       }, options3);
-      if (context.disposed || item.pending !== operation2) return;
+      if (context2.disposed || item.pending !== operation2) return;
       const value = checkedEntry(raw, category, item.date, item.id);
       if (isLocalDocument(value)) {
         acceptedLocal(item, value, operation2);
@@ -11000,7 +11074,7 @@ function createEntryWritingActions(context) {
       accepted(item, value, operation2);
       return value;
     } catch (error2) {
-      if (context.disposed || item.pending !== operation2) return;
+      if (context2.disposed || item.pending !== operation2) return;
       if (localFailure(error2)) {
         item.pending = operation2.uncertain ? operation2 : null;
         item.phase = operation2.uncertain ? "unknown" : "error";
@@ -11011,7 +11085,7 @@ function createEntryWritingActions(context) {
         item.phase = "conflict";
         item.error = error2.message || "这条记录已有新版本，草稿已保留。";
         emit2();
-        await context.readOne(item.id);
+        await context2.readOne(item.id);
       } else if (error2.status >= 400 && error2.status < 500) {
         item.pending = null;
         item.phase = "error";
@@ -11023,31 +11097,31 @@ function createEntryWritingActions(context) {
         item.phase = "unknown";
         item.error = "正在核对保存结果，草稿已保留。";
         emit2();
-        await context.reconcile(item.id);
+        await context2.reconcile(item.id);
       }
     }
   }
-  context.send = send;
-  const { save, deleteEntry } = createEntryPersistActions(context);
+  context2.send = send;
+  const { save, deleteEntry } = createEntryPersistActions(context2);
   async function restoreEntry(id2) {
     const item = entry(id2);
-    if (!item || context.disposed || !item.canEdit || !item.deleted || item.pending || blocked(item)) return;
+    if (!item || context2.disposed || !item.canEdit || !item.deleted || item.pending || blocked(item)) return;
     return send(item, { kind: "restore", version: persistedVersion(item), saveId: uuid5() });
   }
   return { matches: matches3, accepted, acceptedLocal, send, save, deleteEntry, restoreEntry };
 }
-function createEntryResolutionActions(context) {
-  const { category, entry, emit: emit2, stopTimer, adopt, matches: matches3, accepted, acceptedLocal } = context;
-  const { load: load2, loadEntry, loadOperation } = context.options;
+function createEntryResolutionActions(context2) {
+  const { category, entry, emit: emit2, stopTimer, adopt, matches: matches3, accepted, acceptedLocal } = context2;
+  const { load: load2, loadEntry, loadOperation } = context2.options;
   async function reconcile(id2) {
     const item = entry(id2), operation2 = item?.pending;
-    if (context.disposed || item?.phase !== "unknown" || !operation2 || operation2.checking) return;
+    if (context2.disposed || item?.phase !== "unknown" || !operation2 || operation2.checking) return;
     operation2.checking = true;
     operation2.retryReady = false;
     emit2();
     try {
       const receipt = await loadOperation(operation2.saveId);
-      if (context.disposed || item.pending !== operation2) return;
+      if (context2.disposed || item.pending !== operation2) return;
       if (!receipt || typeof receipt.found !== "boolean" || receipt.found && (receipt.id !== id2 || receipt.version !== operation2.version + 1 || typeof receipt.content_hash !== "string")) {
         throw new Error("保存凭据不完整。");
       }
@@ -11060,14 +11134,14 @@ function createEntryResolutionActions(context) {
         value = collection.entries.find((raw) => noteValue(raw).id === id2);
         if (isLocalDocument(value)) throw new Error("原保存结果仍由同步队列核实，本机内容已保留。");
         if (!value) {
-          if (context.disposed || item.pending !== operation2) return;
+          if (context2.disposed || item.pending !== operation2) return;
           item.canEdit = collection.can_edit;
           operation2.retryReady = collection.can_edit;
           item.error = operation2.retryReady ? "服务器尚未收到此保存，可重试；后续草稿已保留。" : "保存尚未确认，草稿已保留。";
           return;
         }
       }
-      if (context.disposed || item.pending !== operation2) return;
+      if (context2.disposed || item.pending !== operation2) return;
       if (isLocalDocument(value)) {
         if (documentState(value).operation?.save_id === operation2.saveId) return acceptedLocal(item, value, operation2);
         throw new Error("保存结果仍由同步队列核实，本机内容已保留。");
@@ -11086,7 +11160,7 @@ function createEntryResolutionActions(context) {
         item.error = operation2.retryReady ? "服务器尚无新版本，可重试原保存；后续草稿已保留。" : "保存结果尚未确认，草稿已保留，请再次核对。";
       }
     } catch (error2) {
-      if (!context.disposed && item.pending === operation2) {
+      if (!context2.disposed && item.pending === operation2) {
         item.error = "核对失败，草稿已保留：" + error2.message;
         if ([401, 403].includes(error2.status)) item.canEdit = false;
       }
@@ -11097,9 +11171,9 @@ function createEntryResolutionActions(context) {
   }
   async function retryPending(id2) {
     const item = entry(id2), operation2 = item?.pending;
-    if (context.disposed || item?.phase !== "unknown" || !item.canEdit || !operation2?.retryReady || operation2.checking) return;
+    if (context2.disposed || item?.phase !== "unknown" || !item.canEdit || !operation2?.retryReady || operation2.checking) return;
     operation2.retryReady = false;
-    return context.send(item, operation2);
+    return context2.send(item, operation2);
   }
   function useServer(id2) {
     const item = entry(id2);
@@ -11129,21 +11203,21 @@ function createEntryResolutionActions(context) {
     item.phase = item.dirty ? "dirty" : "saved";
     item.error = "";
     emit2();
-    return context.save(id2);
+    return context2.save(id2);
   }
   return { reconcile, retryPending, useServer, useDraft };
 }
 function createNoteEntriesStore(options3) {
-  const context = createEntriesContext(options3);
-  Object.assign(context, createEntryLocalActions(context));
+  const context2 = createEntriesContext(options3);
+  Object.assign(context2, createEntryLocalActions(context2));
   Object.assign(
-    context,
-    createEntryReadingActions(context),
-    createEntryEditingActions(context),
-    createEntryWritingActions(context),
-    createEntryRecoveryActions(context)
+    context2,
+    createEntryReadingActions(context2),
+    createEntryEditingActions(context2),
+    createEntryWritingActions(context2),
+    createEntryRecoveryActions(context2)
   );
-  Object.assign(context, createEntryResolutionActions(context));
+  Object.assign(context2, createEntryResolutionActions(context2));
   const {
     category,
     pages,
@@ -11165,12 +11239,12 @@ function createNoteEntriesStore(options3) {
     restoreDraft,
     dropRestoredDraft,
     dispose
-  } = context;
+  } = context2;
   const pauseAutosave = () => {
-    context.autosavePaused = true;
-    for (const item of entries.values()) context.stopTimer(item);
+    context2.autosavePaused = true;
+    for (const item of entries.values()) context2.stopTimer(item);
     return () => {
-      context.autosavePaused = false;
+      context2.autosavePaused = false;
     };
   };
   return {
@@ -11203,9 +11277,9 @@ init_daily_notes_state();
 function validNoteMonth(month) {
   return typeof month === "string" && /^\d{4}-\d{2}$/.test(month) && validDailyNotesDate(month + "-01");
 }
-function coalesceNoteMonthFlight(current3, next) {
-  if (!current3 || current3.root !== next.root || current3.target !== next.target || current3.expected !== next.expected || current3.sequence !== next.sequence) return false;
-  if (next.chosenDate) current3.chosenDate = next.chosenDate;
+function coalesceNoteMonthFlight(current4, next) {
+  if (!current4 || current4.root !== next.root || current4.target !== next.target || current4.expected !== next.expected || current4.sequence !== next.sequence) return false;
+  if (next.chosenDate) current4.chosenDate = next.chosenDate;
   return true;
 }
 function shiftNoteMonth(month, delta2) {
@@ -11311,7 +11385,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
   }
   async function load2(force = false) {
     if (!active5() || !panel2.open || !validNoteMonth(month) || !force && loaded === month) return;
-    const current3 = ++sequence5, target = month;
+    const current4 = ++sequence5, target = month;
     loaded = "";
     days = /* @__PURE__ */ new Map();
     find("#notes-month-grid").replaceChildren();
@@ -11320,14 +11394,14 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
     find("#notes-month-status").textContent = "";
     try {
       const data3 = await request2("/note-entries/month?month=" + target);
-      if (!active5() || current3 !== sequence5 || target !== month) return;
+      if (!active5() || current4 !== sequence5 || target !== month) return;
       days = checkedNoteMonth(data3, target);
       loaded = target;
       if (!selected.startsWith(target + "-")) selected = [...days.keys()][0] || target + "-01";
       find("#notes-month-status").textContent = "仅展示已同步记录；待同步草稿请在原日期查看。";
       paint4();
     } catch (error2) {
-      if (!active5() || current3 !== sequence5) return;
+      if (!active5() || current4 !== sequence5) return;
       find("#notes-month-status").textContent = error2.message || "月记录读取失败，请重试。";
     }
   }
@@ -11600,9 +11674,9 @@ function paintLegacySummary(root3, legacy2, active5) {
   edit.textContent = draft ? "查看保留的原有草稿" : "查看原有记录";
   node3.querySelector('[data-notes-action="export-legacy"]').hidden = !draft;
 }
-function paintRetainedDrafts(root3, current3, drafts) {
+function paintRetainedDrafts(root3, current4, drafts) {
   const box = root3.querySelector("#notes-drafts");
-  const retained = [...new Set(drafts.filter((value) => value.date !== current3.date || value.category !== current3.category).map((value) => value.category + ":" + value.date))];
+  const retained = [...new Set(drafts.filter((value) => value.date !== current4.date || value.category !== current4.category).map((value) => value.category + ":" + value.date))];
   box.hidden = !retained.length;
   box.innerHTML = "<span>保留的草稿：</span>" + retained.map((key) => {
     const [category, date2] = key.split(":");
@@ -11635,7 +11709,7 @@ function paintOtherLegacy(root3, list3, legacy2, category) {
   exportButton.dataset.legacyCategory = category;
   exportButton.hidden = !draft;
 }
-function paintNoteEntries(root3, store, current3, legacy2, {
+function paintNoteEntries(root3, store, current4, legacy2, {
   drafts = [],
   confirmId = "",
   active: active5 = "",
@@ -11645,16 +11719,16 @@ function paintNoteEntries(root3, store, current3, legacy2, {
   labelsVerified = true
 } = {}) {
   const find = (selector) => root3.querySelector(selector), list3 = find("#notes-entry-list");
-  root3.dataset.date = current3.date;
+  root3.dataset.date = current4.date;
   const dateInput = find("#notes-date");
-  if (dateInput.value !== current3.date) dateInput.value = current3.date;
-  find('[data-notes-action="next"]').disabled = current3.date >= dailyNotesToday();
-  const canEdit = current3.loaded && current3.canEdit;
+  if (dateInput.value !== current4.date) dateInput.value = current4.date;
+  find('[data-notes-action="next"]').disabled = current4.date >= dailyNotesToday();
+  const canEdit = current4.loaded && current4.canEdit;
   find('[data-notes-action="new"]').hidden = !canEdit;
-  find('[data-notes-action="login"]').hidden = !current3.loaded || current3.canEdit;
-  find("#notes-entry-message").textContent = current3.error;
-  find("#notes-entry-message").hidden = !current3.error;
-  const items = current3.ids.map((id2) => store.entry(id2)).filter(Boolean);
+  find('[data-notes-action="login"]').hidden = !current4.loaded || current4.canEdit;
+  find("#notes-entry-message").textContent = current4.error;
+  find("#notes-entry-message").hidden = !current4.error;
+  const items = current4.ids.map((id2) => store.entry(id2)).filter(Boolean);
   const saved = items.filter((item) => !item.deleted && item.id !== active5 && (item.version > 0 || item.localVersion > 0 || noteDraftNeedsAttention(item)));
   const unpublished2 = find("#notes-unpublished");
   const nodes = new Map([...list3.children, ...unpublished2.children].filter((node3) => node3.dataset.noteEntry).map((node3) => [node3.dataset.noteEntry, node3])), wanted = new Set(saved.map((item) => item.id));
@@ -11677,16 +11751,16 @@ function paintNoteEntries(root3, store, current3, legacy2, {
   composer.dataset.active = active5;
   find(".notes-published").hidden = Boolean(activeItem);
   unpublished2.hidden = Boolean(activeItem);
-  find('[data-notes-action="new"]').hidden = !canEdit || current3.date !== dailyNotesToday() || Boolean(activeItem);
+  find('[data-notes-action="new"]').hidden = !canEdit || current4.date !== dailyNotesToday() || Boolean(activeItem);
   find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending || activeItem?.composing);
   const ordered2 = [...list3.children].sort((a, b) => String(a.dataset.sortTime || "").localeCompare(String(b.dataset.sortTime || "")));
   list3.append(...ordered2);
-  find("#notes-entry-empty").hidden = !(current3.allLoaded ?? current3.loaded) || Boolean(activeItem) || saved.length > 0 || legacy2.version > 0 || noteDraftNeedsAttention(legacy2) || Boolean(otherLegacy && (otherLegacy.version > 0 || noteDraftNeedsAttention(otherLegacy)));
+  find("#notes-entry-empty").hidden = !(current4.allLoaded ?? current4.loaded) || Boolean(activeItem) || saved.length > 0 || legacy2.version > 0 || noteDraftNeedsAttention(legacy2) || Boolean(otherLegacy && (otherLegacy.version > 0 || noteDraftNeedsAttention(otherLegacy)));
   const unresolved2 = items.some(noteDraftNeedsAttention) || noteDraftNeedsAttention(legacy2);
   const status = find("#notes-status");
-  status.textContent = !current3.loaded && current3.loading ? "" : current3.error ? "读取失败" : unresolved2 ? "有未发送内容" : canEdit ? "" : current3.loaded ? "公开只读" : "";
-  status.hidden = canEdit && !current3.error && !unresolved2;
-  paintRetainedDrafts(root3, current3, drafts);
+  status.textContent = !current4.loaded && current4.loading ? "" : current4.error ? "读取失败" : unresolved2 ? "有未发送内容" : canEdit ? "" : current4.loaded ? "公开只读" : "";
+  status.hidden = canEdit && !current4.error && !unresolved2;
+  paintRetainedDrafts(root3, current4, drafts);
 }
 
 // web/diary-title-controller.mjs
@@ -11748,9 +11822,9 @@ async function saveDiaryTitle(session) {
 function createDiaryTitleController({ identity: identity5, date: date2, visible: visible3, isGuest, root: root3, onLogin, uuid: uuid5 = () => crypto.randomUUID(), request: request2 = apiNetwork }) {
   let owner2, pages = /* @__PURE__ */ new Map();
   function page(day9) {
-    const current3 = identity5();
-    if (current3 !== owner2) {
-      owner2 = current3;
+    const current4 = identity5();
+    if (current4 !== owner2) {
+      owner2 = current4;
       pages = /* @__PURE__ */ new Map();
     }
     if (!pages.has(day9)) pages.set(day9, { base: "", draft: "", version: 0, loaded: false, loading: false, saving: false, attempt: null, status: "", denied: false });
@@ -11909,10 +11983,10 @@ ${state2.truncated ? `<p class="muted">只显示最新的 ${state2.items.length}
 function paint() {
   replacePageContent(renderIdeas());
 }
-async function loadIdeas(context) {
+async function loadIdeas(context2) {
   view.error = "";
   try {
-    const data3 = await api("/ideas", { context });
+    const data3 = await api("/ideas", { context: context2 });
     Object.assign(view, {
       items: data3.items || [],
       total: data3.total || 0,
@@ -12164,8 +12238,8 @@ async function saveContext(section, text) {
   }
 }
 function shown(data3) {
-  const current3 = data3?.current, last = data3?.last;
-  return current3 && !current3.empty ? current3 : last;
+  const current4 = data3?.current, last = data3?.last;
+  return current4 && !current4.empty ? current4 : last;
 }
 function stats(summary3) {
   const row = el2("div", "body-summary-stats"), compare3 = [];
@@ -12245,26 +12319,26 @@ function draw(section) {
 
 // web/pages/label-backfill.mjs
 init_api();
-var current2 = null, repaint2 = () => {
+var current3 = null, repaint2 = () => {
 };
 function setLabelBackfillRepaint(callback) {
   repaint2 = callback;
 }
 function labelBackfillState() {
-  return current2;
+  return current3;
 }
 async function findOldNotes(label) {
   const reading = { label, status: "reading", items: [], picked: [], done: [], message: "", busy: false };
-  current2 = reading;
+  current3 = reading;
   repaint2();
   try {
     const data3 = await api("/note-entries/label-backfill", { method: "POST", body: { label } });
-    if (current2 !== reading) return;
+    if (current3 !== reading) return;
     reading.items = Array.isArray(data3.items) ? data3.items : [];
     reading.picked = reading.items.map(() => true);
     reading.status = data3.off ? "off" : reading.items.length ? "ready" : "empty";
   } catch (error2) {
-    if (current2 !== reading) return;
+    if (current3 !== reading) return;
     reading.status = "error";
     reading.message = error2?.message || "没能读完旧碎碎念，请稍后再试";
   }
@@ -12278,7 +12352,7 @@ var day5 = (date2) => `${Number(date2.slice(5, 7))}/${Number(date2.slice(8))}`;
 function paintLabelBackfill(root3) {
   const box = root3.querySelector("#notes-label-backfill");
   if (!box) return;
-  const reading = current2;
+  const reading = current3;
   box.hidden = !reading;
   if (!reading) {
     box.replaceChildren();
@@ -12345,10 +12419,10 @@ function paintLabelBackfill(root3) {
   box.replaceChildren(...parts2);
 }
 async function actOnLabelBackfill(target, { addLabel }) {
-  const reading = current2, action = target.dataset.labelBackfill;
+  const reading = current3, action = target.dataset.labelBackfill;
   if (!reading) return;
   if (action === "close") {
-    current2 = null;
+    current3 = null;
     repaint2();
     return;
   }
@@ -12375,7 +12449,7 @@ async function actOnLabelBackfill(target, { addLabel }) {
     }
     reading.done[index] = ok;
     if (!ok) failed++;
-    if (current2 !== reading) return;
+    if (current3 !== reading) return;
     repaint2();
   }
   reading.busy = false;
@@ -12493,10 +12567,10 @@ async function hydrateNotesDrafts(legacy2, entries, category) {
   if (!active5()) return;
   for (const { raw, record } of entryDrafts) {
     if (!raw || raw.kind !== "note_entry" || raw.category !== category || seen.has(raw.id)) continue;
-    const current3 = entries.entries.get(raw.id);
-    if (current3 && originals.get(raw.id) !== current3) continue;
-    if (!unchangedEntrySinceSnapshot(epochs, raw.id, current3, revisions.get(raw.id), current3 && entryDraftRevision(current3))) continue;
-    if (current3 && (current3.pending || current3.composing || current3.dirty)) continue;
+    const current4 = entries.entries.get(raw.id);
+    if (current4 && originals.get(raw.id) !== current4) continue;
+    if (!unchangedEntrySinceSnapshot(epochs, raw.id, current4, revisions.get(raw.id), current4 && entryDraftRevision(current4))) continue;
+    if (current4 && (current4.pending || current4.composing || current4.dirty)) continue;
     const restored = entries.restoreDraft(raw);
     if (restored?.recoveredBaseline) entryRecoveryGuard.remember(restored, record);
     seen.add(raw.id);
@@ -13004,7 +13078,7 @@ function paintDailyNotesPage() {
   root3.querySelector("#notes-labels").hidden = notesView !== "labels";
   for (const button2 of root3.querySelectorAll("[data-notes-view]"))
     button2.setAttribute("aria-pressed", String(button2.dataset.notesView === notesView));
-  const date2 = dailyNotesRouteDate(), category = dailyNotesRouteCategory(), legacy2 = notesStore.page(date2), current3 = entryStore.page(date2);
+  const date2 = dailyNotesRouteDate(), category = dailyNotesRouteCategory(), legacy2 = notesStore.page(date2), current4 = entryStore.page(date2);
   root3.querySelector("#notes-label-status").textContent = notesLabelMessage;
   const archivedNames = new Set(notesArchivedLabels.map((row) => row.name));
   const activeLabels = [.../* @__PURE__ */ new Set(["生活", "工作", ...notesLabels])].filter((name) => !archivedNames.has(name));
@@ -13044,16 +13118,16 @@ function paintDailyNotesPage() {
   const otherPage = otherStore?.page(date2);
   const mixedStore = { entry: (id2) => entryStore.entry(id2) || otherStore?.entry(id2) };
   const mixed = {
-    ...current3,
-    ids: [...current3.ids, ...otherPage?.ids || []],
+    ...current4,
+    ids: [...current4.ids, ...otherPage?.ids || []],
     error: joinNotesErrors([
-      current3.error,
+      current4.error,
       otherPage?.error && (otherCategory === "work" ? "工作：" : "生活：") + otherPage.error,
       legacy2.error && (category === "work" ? "工作原记录：" : "生活原记录：") + legacy2.error,
       otherLegacy?.error && (otherCategory === "work" ? "工作原记录：" : "生活原记录：") + otherLegacy.error
     ]),
-    loading: current3.loading || Boolean(otherPage?.loading) || legacy2.loading || Boolean(otherLegacy?.loading),
-    allLoaded: current3.loaded && Boolean(otherPage?.loaded) && legacy2.loaded && Boolean(otherLegacy?.loaded) && !current3.error && !otherPage?.error && !legacy2.error && !otherLegacy?.error
+    loading: current4.loading || Boolean(otherPage?.loading) || legacy2.loading || Boolean(otherLegacy?.loading),
+    allLoaded: current4.loaded && Boolean(otherPage?.loaded) && legacy2.loaded && Boolean(otherLegacy?.loaded) && !current4.error && !otherPage?.error && !legacy2.error && !otherLegacy?.error
   };
   mixed.ids.sort((a, b) => {
     const first = mixedStore.entry(a), second = mixedStore.entry(b);
@@ -13261,13 +13335,13 @@ async function readDailyScore(date2, expected = notesIdentityNow()) {
 }
 async function saveDailyScore(date2, score) {
   if (!Number.isInteger(score) || score < 1 || score > 10 || scoreRecord.canEdit === false) return;
-  const current3 = scoreRecord.date === date2 ? scoreRecord : { date: date2, score: null, version: 0, saveId: "", canEdit: true };
-  const saveId = current3.pending === score && current3.saveId ? current3.saveId : crypto.randomUUID();
-  scoreRecord = { ...current3, date: date2, status: "保存中…", saveId, pending: score };
+  const current4 = scoreRecord.date === date2 ? scoreRecord : { date: date2, score: null, version: 0, saveId: "", canEdit: true };
+  const saveId = current4.pending === score && current4.saveId ? current4.saveId : crypto.randomUUID();
+  scoreRecord = { ...current4, date: date2, status: "保存中…", saveId, pending: score };
   paintDailyScore();
   const expected = notesIdentityNow();
   try {
-    const saved = await api("/daily-scores/" + date2, { method: "PUT", body: { score, version: current3.version || 0, save_id: saveId } });
+    const saved = await api("/daily-scores/" + date2, { method: "PUT", body: { score, version: current4.version || 0, save_id: saveId } });
     if (expected !== notesIdentityNow()) return;
     scoreRecord = { date: date2, score: saved.score, version: saved.version, status: "已保存", saveId: "", pending: null, canEdit: saved.can_edit !== false };
     scoreByDate.set(date2, saved.score);
@@ -13283,14 +13357,14 @@ async function saveDailyScore(date2, score) {
 function monthTime(value) {
   return value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value)) : "";
 }
-function monthOptions(select, values, current3, allLabel) {
+function monthOptions(select, values, current4, allLabel) {
   select.replaceChildren(...values.map((value) => {
     const option = document.createElement("option");
     option.value = value;
     option.textContent = value || allLabel;
     return option;
   }));
-  select.value = values.includes(current3) ? current3 : "";
+  select.value = values.includes(current4) ? current4 : "";
 }
 var WEEKDAYS2 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 function dayTitle(date2) {
@@ -13792,9 +13866,9 @@ function floatingNotesSnapshot() {
   const item = selectedFloatingEntry(store, floatingNoteId, floatingNoteDate);
   const entries = [], errors = [];
   for (const category of ["life", "work"]) {
-    const source = entryStores.get(category), current3 = source?.page(date2);
-    if (current3?.error) errors.push(current3.error);
-    for (const id2 of current3?.ids || []) {
+    const source = entryStores.get(category), current4 = source?.page(date2);
+    if (current4?.error) errors.push(current4.error);
+    for (const id2 of current4?.ids || []) {
       const value = source.entry(id2);
       if (value && !value.deleted && (value.version || value.localVersion || value.dirty || value.pending)) entries.push(value);
     }
@@ -14129,8 +14203,8 @@ function keySidebarResize(event) {
   if (!handle || handle.hidden || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
   event.stopPropagation();
-  const current3 = Number(handle.getAttribute("aria-valuenow")), step = event.shiftKey ? 32 : 16;
-  const next = event.key === "Home" ? Number(handle.getAttribute("aria-valuemin")) : event.key === "End" ? Number(handle.getAttribute("aria-valuemax")) : current3 + (event.key === "ArrowRight" ? step : -step);
+  const current4 = Number(handle.getAttribute("aria-valuenow")), step = event.shiftKey ? 32 : 16;
+  const next = event.key === "Home" ? Number(handle.getAttribute("aria-valuemin")) : event.key === "End" ? Number(handle.getAttribute("aria-valuemax")) : current4 + (event.key === "ArrowRight" ? step : -step);
   applySidebarWidth(next, true);
 }
 function setupSidebarResize() {
@@ -14742,10 +14816,10 @@ function summarizeArticles(rows = []) {
     rate_denominator: "Articles in this publication week with valid reads_24h and a computed verdict; includes provisional fixed-threshold judgments."
   };
 }
-function summarySentence(current3, week) {
+function summarySentence(current4, week) {
   const label = week === "last" ? "上周" : "本周";
-  const judged = current3.judged_count;
-  return `${label}发布 ${current3.count} 篇，${judged ? `可判定 ${judged} 篇，爆款 ${current3.hits} 篇、扑街 ${current3.flops} 篇` : "暂无有效 24h 阅读样本"}。`;
+  const judged = current4.judged_count;
+  return `${label}发布 ${current4.count} 篇，${judged ? `可判定 ${judged} 篇，爆款 ${current4.hits} 篇、扑街 ${current4.flops} 篇` : "暂无有效 24h 阅读样本"}。`;
 }
 function firstSentence(markdown) {
   if (typeof markdown !== "string") return "";
@@ -14768,12 +14842,12 @@ function buildOverview(data3 = {}, options3 = {}) {
     return published && published >= start && published <= end;
   });
   const rows = cohort(bounds.start, bounds.end), previousRows = cohort(bounds.previousStart, bounds.previousEnd);
-  const current3 = summarizeArticles(rows), previous = summarizeArticles(previousRows), changes = {};
+  const current4 = summarizeArticles(rows), previous = summarizeArticles(previousRows), changes = {};
   for (const field2 of ["count", "published_count", "hits", "flops", "hit_rate", "flop_rate", "miss_rate", "median_ctr", "ctr_median"]) {
     changes[field2] = {
-      current: current3[field2],
+      current: current4[field2],
       previous: previous[field2],
-      delta: current3[field2] !== null && previous[field2] !== null ? current3[field2] - previous[field2] : null,
+      delta: current4[field2] !== null && previous[field2] !== null ? current4[field2] - previous[field2] : null,
       unit: ["hit_rate", "flop_rate", "miss_rate", "median_ctr", "ctr_median"].includes(field2) ? "percentage_points" : "count"
     };
   }
@@ -14788,12 +14862,12 @@ function buildOverview(data3 = {}, options3 = {}) {
     return { ...result, reads_median: result.reads_24h, ctr_median: result.ctr_24h, completion_median: result.completion_24h };
   });
   const alerts = [];
-  if (current3.missing_24h_count) alerts.push({
+  if (current4.missing_24h_count) alerts.push({
     code: "missing_24h",
-    count: current3.missing_24h_count,
+    count: current4.missing_24h_count,
     last_snapshot_date: null,
     days_since_snapshot: null,
-    message: `${current3.missing_24h_count} 篇缺少已记录年龄 12–72 小时的快照；24h 指标暂缺。`
+    message: `${current4.missing_24h_count} 篇缺少已记录年龄 12–72 小时的快照；24h 指标暂缺。`
   });
   const articleIds = new Set(allRows.filter(counted).map((row) => id(row.id)));
   const dates = array(data3.snapshots).filter((snapshot) => articleIds.has(id(snapshot.article_id))).map((snapshot) => day6(snapshot.snapshot_date)).filter(Boolean).sort();
@@ -14807,9 +14881,9 @@ function buildOverview(data3 = {}, options3 = {}) {
     days_since_snapshot: elapsed,
     message: latest2 ? `最近快照为 ${latest2}，距今 ${elapsed} 个上海日历日，已超过 2 日采集间隔。` : "已有文章但尚无有效日期的采集快照，无法确认采集连续性。"
   });
-  const summary3 = summarySentence(current3, week);
+  const summary3 = summarySentence(current4, week);
   const conclusion = weeklyConclusion(data3.reports, account3, bounds, week);
-  return { account: account3 ?? null, week, range: range2, ...bounds, rows, previousRows, current: current3, previous, changes, trend, alerts, summary: summary3, conclusion };
+  return { account: account3 ?? null, week, range: range2, ...bounds, rows, previousRows, current: current4, previous, changes, trend, alerts, summary: summary3, conclusion };
 }
 
 // shared/review-experiments.mjs
@@ -15251,20 +15325,20 @@ function resetReviewAi() {
   ai = { status: "idle", messages: {} };
   account = "";
 }
-async function loadReviewAi(nextAccount = "V字", { force = false } = {}) {
+async function loadReviewAi(nextAccount = "V字", { force = false, silent = false } = {}) {
   if (!force && account === nextAccount && ["ready", "loading"].includes(ai.status)) return;
   account = nextAccount;
-  const current3 = ++ticket, quiet = ai.status === "ready";
+  const current4 = ++ticket, quiet = ai.status === "ready";
   if (!quiet) {
     ai = { ...ai, status: "loading" };
     emit();
   }
   try {
     const data3 = await request("/review/ai?account=" + encodeURIComponent(nextAccount));
-    if (current3 !== ticket) return;
+    if (current4 !== ticket || silent && quiet && JSON.stringify(data3) === JSON.stringify(ai.data)) return;
     ai = { ...ai, status: "ready", data: data3, error: "", ...ai.dirty ? {} : { draft: structuredClone(data3.settings) } };
   } catch (error2) {
-    if (current3 !== ticket) return;
+    if (current4 !== ticket) return;
     ai = quiet ? ai : { ...ai, status: "error", error: error2.message || "AI 结果读取失败" };
   }
   emit();
@@ -15306,9 +15380,9 @@ async function runFeature(feature, once = {}) {
   ai = { ...ai, busy: "", once: {} };
   await loadReviewAi(account, { force: true });
 }
-async function changeRule(target, context) {
+async function changeRule(target, context2) {
   const id2 = target.dataset.ruleId, status = target.dataset.status;
-  const playbook2 = context.playbooks().find((item) => String(item.id) === target.dataset.playbookId);
+  const playbook2 = context2.playbooks().find((item) => String(item.id) === target.dataset.playbookId);
   if (!playbook2?.content_hash || ai.busy) return;
   ai = { ...ai, busy: "rule:" + id2 };
   say("rules", "");
@@ -15318,19 +15392,19 @@ async function changeRule(target, context) {
       method: "PATCH",
       body: { account: playbook2.account, playbook_id: playbook2.id, expected_hash: playbook2.content_hash, save_id: crypto.randomUUID(), status }
     });
-    context.applyPlaybook(saved);
+    context2.applyPlaybook(saved);
     say("rules", status === "trial" ? "已进入试验。之后用了这条的文章会自动对比。" : status === "kept" ? "已采纳，记入规则。" : "已放弃这条。");
   } catch (error2) {
     say("rules", error2.status === 409 ? "规则刚刚被更新过，已重新读取，请再点一次。" : error2.message || "没有保存，请重试。", true);
-    if (error2.status === 409) context.reload?.();
+    if (error2.status === 409) context2.reload?.();
   }
   ai = { ...ai, busy: "" };
   emit();
 }
-function reviewAiClick(target, context = {}) {
+function reviewAiClick(target, context2 = {}) {
   const action = target.dataset.aiAction, feature = target.dataset.aiFeature;
   if (action === "reload") {
-    void loadReviewAi(account || context.account, { force: true });
+    void loadReviewAi(account || context2.account, { force: true });
     return true;
   }
   if (action === "options") {
@@ -15344,7 +15418,7 @@ function reviewAiClick(target, context = {}) {
     return true;
   }
   if (action === "rule-status") {
-    void changeRule(target, context);
+    void changeRule(target, context2);
     return true;
   }
   return false;
@@ -15421,16 +15495,17 @@ function register() {
     });
   });
 }
-async function loadExperimentsPanel() {
+async function loadExperimentsPanel({ silent = false } = {}) {
+  if (silent) return loadReviewAi(account2(), { force: true, silent: true });
   register();
   const ticket2 = ++sequence2, session = runtime.sessionEpoch;
   data = null;
   panelError = false;
   paint2();
   void loadReviewAi(account2());
-  const current3 = () => ticket2 === sequence2 && session === runtime.sessionEpoch && state.page === "ai-reports";
+  const current4 = () => ticket2 === sequence2 && session === runtime.sessionEpoch && state.page === "ai-reports";
   data = {};
-  if (current3()) paint2();
+  if (current4()) paint2();
 }
 
 // web/core/review-data.mjs
@@ -15587,10 +15662,10 @@ function aggregate(rows = []) {
   result.partial.verdict = result.judged_count > 0 && result.judged_count < rows.length;
   return result;
 }
-function compareMetrics(current3 = {}, previous = {}) {
+function compareMetrics(current4 = {}, previous = {}) {
   const result = {};
   for (const field2 of ["count", ...SUM_FIELDS, ...AVG_FIELDS, "hits", "flops", "hit_rate", "published_count", "total_reads", "average_ctr", "recent_hits"]) {
-    const now = finiteNumber2(current3[field2]);
+    const now = finiteNumber2(current4[field2]);
     const before = finiteNumber2(previous[field2]);
     result[field2] = {
       current: now,
@@ -15607,8 +15682,8 @@ function periodSummary(data3, { start, end, periodType } = {}) {
   const previousStart = duration3 > 0 ? shiftDay4(start, -duration3) : "";
   const rows = articleRows(data3, { start, end, periodType });
   const previousRows = duration3 > 0 ? articleRows(data3, { start: previousStart, end: previousEnd, periodType }) : [];
-  const current3 = aggregate(rows), previous = aggregate(previousRows);
-  return { start, end, previousStart, previousEnd, rows, previousRows, current: current3, previous, changes: compareMetrics(current3, previous) };
+  const current4 = aggregate(rows), previous = aggregate(previousRows);
+  return { start, end, previousStart, previousEnd, rows, previousRows, current: current4, previous, changes: compareMetrics(current4, previous) };
 }
 function dailySummary(data3, date2) {
   const previousDate = shiftDay4(date2, -1);
@@ -15642,9 +15717,9 @@ function dailySeries(data3 = {}, { start = "", end = "9999-12-31" } = {}) {
     return { date: date2, ...aggregate(rows) };
   });
 }
-function diffRules(previous, current3) {
+function diffRules(previous, current4) {
   const before = new Map(rules(previous?.rules ?? previous).map((rule) => [rule.rule_id, rule]));
-  const after = new Map(rules(current3?.rules ?? current3).map((rule) => [rule.rule_id, rule]));
+  const after = new Map(rules(current4?.rules ?? current4).map((rule) => [rule.rule_id, rule]));
   const added = [], removed4 = [], unchanged2 = [], changed2 = [];
   for (const [id2, rule] of before) {
     const next = after.get(id2);
@@ -15759,35 +15834,36 @@ function selectDailyTab(name) {
   if (name === "weekly") void loadWeekly();
 }
 var weeklyRead = null;
-async function readAllReviewReports(current3) {
+async function readAllReviewReports(current4) {
   const items = [];
   for (let offset = 0; ; offset += 100) {
     const data3 = await api("/review/reports?offset=" + offset);
-    if (!current3()) return null;
+    if (!current4()) return null;
     if (!Array.isArray(data3?.items) || typeof data3.has_more !== "boolean") throw new Error("周报读取不完整，请稍后重试。");
     items.push(...data3.items);
     if (!data3.has_more || !data3.items.length) return items;
   }
 }
-async function loadWeekly() {
+async function loadWeekly({ silent = false } = {}) {
   const root3 = document.querySelector("#ai-reports");
   const box = root3?.querySelector("#ai-weekly-list"), status = root3?.querySelector("#ai-weekly-status");
-  if (!box || weeklyRead?.session === runtime.sessionEpoch && weeklyRead.loaded) return;
-  const session = runtime.sessionEpoch, current3 = () => session === runtime.sessionEpoch && state.page === "ai-reports";
+  if (!box || !silent && weeklyRead?.session === runtime.sessionEpoch && weeklyRead.loaded) return;
+  const session = runtime.sessionEpoch, current4 = () => session === runtime.sessionEpoch && state.page === "ai-reports";
+  const previous = weeklyRead;
   weeklyRead = { session, loaded: false };
-  status.textContent = "正在读取周报…";
+  if (!silent) status.textContent = "正在读取周报…";
   try {
-    const reports = await readAllReviewReports(current3);
-    if (!reports || !current3()) return;
+    const reports = await readAllReviewReports(current4);
+    if (!reports || !current4()) return;
     const html = renderWeeklyReview({ reports }, { account: state.account || "V字", now: (/* @__PURE__ */ new Date()).toISOString() });
     const live3 = document.querySelector("#ai-reports #ai-weekly-list");
     if (!live3) return;
-    live3.innerHTML = html;
+    if (!silent || previous?.html !== html) live3.innerHTML = html;
     document.querySelector("#ai-reports #ai-weekly-status").textContent = html ? "" : "还没有周报，小小鱼每周日写。";
-    weeklyRead.loaded = true;
+    weeklyRead = { session, loaded: true, html };
   } catch (error2) {
     weeklyRead = null;
-    if (current3()) document.querySelector("#ai-reports #ai-weekly-status").textContent = error2.message || "周报读取失败，请稍后重试。";
+    if (!silent && current4()) document.querySelector("#ai-reports #ai-weekly-status").textContent = error2.message || "周报读取失败，请稍后重试。";
   }
 }
 function aiReportsYesterday(today2 = dailyNotesToday()) {
@@ -15809,11 +15885,11 @@ function sortAiReports(items) {
 function reportsForDailyDate(items, date2) {
   return sortAiReports(items.filter((row) => reportDay(row) === aiReportsYesterday(date2)));
 }
-async function readAllAiReports(read2, current3 = () => true) {
+async function readAllAiReports(read2, current4 = () => true) {
   const items = [], seen = /* @__PURE__ */ new Set();
   for (let offset = 0; ; offset += 100) {
     const data3 = await read2("/ai-reports?offset=" + offset);
-    if (!current3()) return null;
+    if (!current4()) return null;
     if (!Array.isArray(data3?.items) || typeof data3.has_more !== "boolean" || data3.items.length > 100 || data3.has_more && data3.items.length !== 100)
       throw new Error("汇报读取不完整，请稍后重试。");
     for (const row of data3.items) if (!seen.has(row.id)) {
@@ -15823,7 +15899,7 @@ async function readAllAiReports(read2, current3 = () => true) {
     if (!data3.has_more) return items;
   }
 }
-async function loadAiReports({ resetDate = false } = {}) {
+async function loadAiReports({ resetDate = false, silent = false, signal } = {}) {
   registerAiReportEvents();
   const session = runtime.sessionEpoch;
   if (pageSession !== session || resetDate) {
@@ -15837,32 +15913,35 @@ async function loadAiReports({ resetDate = false } = {}) {
   if (!selectedDate) selectedDate = dailyNotesToday();
   if (!visibleMonth) visibleMonth = selectedDate.slice(0, 7);
   const ticket2 = ++sequence3, date2 = selectedDate;
-  const current3 = () => ticket2 === sequence3 && session === runtime.sessionEpoch && state.page === "ai-reports";
-  if (!allReports) {
+  const current4 = () => !signal?.aborted && ticket2 === sequence3 && session === runtime.sessionEpoch && state.page === "ai-reports";
+  if (!silent && !allReports) {
     paintAiReportTimeline([], visibleMonth, { loading: true });
     paintOnePager([], { loading: true });
   }
-  paintAiDailyReminders(null, "", true);
-  selectDailyTab(state.aiDailyTab || "onepage");
-  const report = readAllAiReports(api, current3).then((items) => {
-    if (current3() && items) {
+  if (!silent) {
+    paintAiDailyReminders(null, "", true);
+    selectDailyTab(state.aiDailyTab || "onepage");
+  }
+  const report = readAllAiReports(api, current4).then((items) => {
+    if (current4() && items) {
       paintOnePager(items);
       allReports = items.filter((row) => !isOnePager(row));
       paintReports();
     }
   }).catch((error2) => {
-    if (current3()) {
+    if (current4()) {
       paintAiReportTimeline([], visibleMonth, { error: error2.message || "读取失败，请稍后重试。" });
       paintOnePager([], { error: error2.message || "读取失败，请稍后重试。" });
     }
   });
   const reminders = api("/work-reminders?date=" + encodeURIComponent(date2)).then((data3) => {
-    if (current3()) paintAiDailyReminders(data3);
+    if (current4()) paintAiDailyReminders(data3);
   }).catch((error2) => {
-    if (current3()) paintAiDailyReminders(null, error2.message || "提醒读取失败，请稍后重试");
+    if (current4()) paintAiDailyReminders(null, error2.message || "提醒读取失败，请稍后重试");
   });
-  void loadExperimentsPanel();
-  await Promise.all([report, reminders]);
+  void loadExperimentsPanel({ silent });
+  const weekly = silent && state.aiDailyTab === "weekly" ? loadWeekly({ silent }) : null;
+  await Promise.all([report, reminders, weekly]);
 }
 async function loadDecisionHistory(button2) {
   const base = selectedDate || dailyNotesToday(), session = runtime.sessionEpoch;
@@ -15970,11 +16049,11 @@ function currentPlaybooks(books = [], account3) {
     const scope = scopeOf(book.account);
     if (!latest2.has(scope)) latest2.set(scope, book);
   }
-  const current3 = [...latest2.values()].map((book) => ({
+  const current4 = [...latest2.values()].map((book) => ({
     ...book,
     rules: (book.rules || []).filter((rule) => scopes.includes(scopeOf(rule.scope ?? book.account)))
   })).filter((book) => scopes.includes(scopeOf(book.account)) || book.rules.length);
-  return resolveRuleOverrides(current3, account3);
+  return resolveRuleOverrides(current4, account3);
 }
 function resolveRuleOverrides(books, account3) {
   const scopes = applicableScopes(account3), occurrences = /* @__PURE__ */ new Map();
@@ -16197,23 +16276,23 @@ function summarize(rows) {
     max_hours: ages.length ? Math.max(...ages) : null
   };
 }
-function headline(current3, previous) {
+function headline(current4, previous) {
   const comparable = previous.record_count > 0;
-  const both = (key) => comparable && current3[key] !== null && previous[key] !== null;
+  const both = (key) => comparable && current4[key] !== null && previous[key] !== null;
   const tile = (key, unit, extra = {}) => ({
     key,
     unit,
-    value: current3[key],
+    value: current4[key],
     previous: comparable ? previous[key] : null,
     // Reads span orders of magnitude, so their change is relative; rates change in percentage points.
-    delta: !both(key) ? null : unit === "relative" ? previous[key] ? (current3[key] - previous[key]) / previous[key] * 100 : null : current3[key] - previous[key],
+    delta: !both(key) ? null : unit === "relative" ? previous[key] ? (current4[key] - previous[key]) / previous[key] * 100 : null : current4[key] - previous[key],
     ...extra
   });
   return [
     tile("record_count", "count"),
-    tile("median_reads", "relative", { sample: current3.coverage.average_reads }),
-    tile("hit_rate", "points", { hits: current3.hits, sample: current3.coverage.hits }),
-    tile("median_ctr", "points", { sample: current3.coverage.average_ctr })
+    tile("median_reads", "relative", { sample: current4.coverage.average_reads }),
+    tile("hit_rate", "points", { hits: current4.hits, sample: current4.coverage.hits }),
+    tile("median_ctr", "points", { sample: current4.coverage.average_ctr })
   ];
 }
 function reviewTrends(data3 = {}, options3 = {}) {
@@ -16631,31 +16710,31 @@ function rulesIntroMarkdown(markdown) {
 function playbookPromptBlocks(markdown) {
   const lines = String(markdown || "").replace(/\r\n?/g, "\n").split("\n");
   const blocks = [];
-  let current3 = null, fence = null;
+  let current4 = null, fence = null;
   const flush = () => {
-    const content2 = current3?.lines.join("\n").trim();
-    if (content2) blocks.push({ title: current3.title, content: content2 });
-    current3 = null;
+    const content2 = current4?.lines.join("\n").trim();
+    if (content2) blocks.push({ title: current4.title, content: content2 });
+    current4 = null;
   };
   for (const line of lines) {
     const wasInFence = fence !== null;
     fence = nextFence(fence, line);
     if (wasInFence || fence) {
-      if (current3) current3.lines.push(line);
+      if (current4) current4.lines.push(line);
       continue;
     }
     const heading = line.match(/^(#{1,6})\s+(.+?)\s*$/);
     if (heading) {
       const level = heading[1].length;
-      if (current3 && level < current3.level - 1) {
-        current3.lines.push(line);
+      if (current4 && level < current4.level - 1) {
+        current4.lines.push(line);
         continue;
       }
       flush();
-      if (heading[2].includes("提示词")) current3 = { title: heading[2], level, lines: [] };
+      if (heading[2].includes("提示词")) current4 = { title: heading[2], level, lines: [] };
       continue;
     }
-    if (current3) current3.lines.push(line);
+    if (current4) current4.lines.push(line);
   }
   flush();
   return blocks;
@@ -16788,11 +16867,11 @@ function summarize2(rows) {
     samples: { judged: judged.sample, readsMedian: reads3.sample, ctrMedian: ctr.sample, avgReadSeconds: seconds.sample, completion: completion.sample }
   };
 }
-function metricDelta(current3, previous) {
-  if (current3 === null || previous === null || !Number.isFinite(current3) || !Number.isFinite(previous)) return null;
-  if (current3 === previous) return 0;
+function metricDelta(current4, previous) {
+  if (current4 === null || previous === null || !Number.isFinite(current4) || !Number.isFinite(previous)) return null;
+  if (current4 === previous) return 0;
   if (previous === 0) return null;
-  const rounded = Math.round((current3 - previous) / Math.abs(previous) * 100);
+  const rounded = Math.round((current4 - previous) / Math.abs(previous) * 100);
   return Number.isFinite(rounded) ? rounded : null;
 }
 function dailySeries2(rows, bounds, nowMs) {
@@ -16812,11 +16891,11 @@ function reviewOverviewMetrics(data3, { account: account3, range: range2 = "24h"
   const published = rows.filter((row) => reviewPublishState(row) === "published");
   const pendingCount = rows.filter((row) => reviewPublishState(row) === "pending" && publishedIn({ published_at: row.draft_saved_at || row.created_at }, bounds, nowMs)).length;
   const unmatchedCount = rows.filter((row) => reviewPublishState(row) === "unmatched").length;
-  const current3 = summarize2(published.filter((row) => publishedIn(row, bounds, nowMs)));
-  if (!bounds.previous) return { ...current3, pendingCount, unmatchedCount };
+  const current4 = summarize2(published.filter((row) => publishedIn(row, bounds, nowMs)));
+  if (!bounds.previous) return { ...current4, pendingCount, unmatchedCount };
   const previous = summarize2(published.filter((row) => publishedIn(row, bounds.previous, nowMs)));
   return {
-    ...current3,
+    ...current4,
     pendingCount,
     unmatchedCount,
     previous,
@@ -17579,8 +17658,8 @@ function archives(data3, vm2, rows, override, archive = "") {
   const groupsHtml = REVIEW_SECTION_GROUPS.flatMap(([, , ids]) => ids).map(tabHtml).join("");
   return `<section class="review-secondary"><div class="review-secondary-bar"><div class="review-secondary-tabs" role="tablist" aria-label="内容复盘">${groupsHtml}</div>${archive}</div>${updatedLine(data3, selected)}<div class="review-secondary-panel" id="review-secondary-panel" role="tabpanel" aria-labelledby="review-secondary-${selected}">${body4}</div></section>`;
 }
-function metricChange(label, current3, previous, prefix = "") {
-  const delta2 = metricDelta(current3, previous);
+function metricChange(label, current4, previous, prefix = "") {
+  const delta2 = metricDelta(current4, previous);
   const head = prefix ? `${label} ${prefix}` : label;
   if (delta2 === null) return `<small class="review-stat-change">${e(head)} —</small>`;
   if (delta2 === 0) return `<small class="review-stat-change">${e(head)} 持平</small>`;
@@ -17592,29 +17671,29 @@ function statCard(label, body4, change3) {
 }
 function overview(data3, vm2) {
   const range2 = ["this", "last", "30d"].includes(vm2.filters?.metricsRange) ? vm2.filters.metricsRange : "this";
-  const current3 = reviewOverviewMetrics(data3, { account: vm2.account, range: range2, now: vm2.now || (/* @__PURE__ */ new Date()).toISOString() });
-  const noSample = range2 !== "last" && current3.observedCount === 0;
+  const current4 = reviewOverviewMetrics(data3, { account: vm2.account, range: range2, now: vm2.now || (/* @__PURE__ */ new Date()).toISOString() });
+  const noSample = range2 !== "last" && current4.observedCount === 0;
   const value = (formatted) => noSample ? '<strong class="review-stat-empty">数据未满24h</strong>' : `<strong>${e(formatted)}</strong>`;
-  const earlier = current3.previous || {};
-  const change3 = (left, right, prefix = "") => current3.comparisonLabel ? metricChange(current3.comparisonLabel, left, right, prefix) : "";
+  const earlier = current4.previous || {};
+  const change3 = (left, right, prefix = "") => current4.comparisonLabel ? metricChange(current4.comparisonLabel, left, right, prefix) : "";
   const publishSummary = `<div class="review-publish-summary" role="status" aria-label="发布状态">
-    <span class="review-publish review-publish-pending">待发布 <strong>${e(current3.pendingCount ?? 0)}</strong></span>
-    <span class="review-publish review-publish-published">已发布 <strong>${e(current3.count)}</strong></span>
-    ${current3.unmatchedCount || 0 ? `<span class="review-publish review-publish-unmatched">未能对上 <strong>${e(current3.unmatchedCount)}</strong></span>` : ""}
+    <span class="review-publish review-publish-pending">待发布 <strong>${e(current4.pendingCount ?? 0)}</strong></span>
+    <span class="review-publish review-publish-published">已发布 <strong>${e(current4.count)}</strong></span>
+    ${current4.unmatchedCount || 0 ? `<span class="review-publish review-publish-unmatched">未能对上 <strong>${e(current4.unmatchedCount)}</strong></span>` : ""}
     <span class="review-note">阅读、点击率、爆 / 中 / 扑只统计已发布。待发布在草稿箱里，不进入这些数字。</span></div>`;
   const cards = [
-    statCard("发文数", `<strong>${e(current3.count)}<small>篇</small></strong>`, change3(current3.count, earlier.count)),
+    statCard("发文数", `<strong>${e(current4.count)}<small>篇</small></strong>`, change3(current4.count, earlier.count)),
     statCard(
       "爆 / 中 / 扑",
-      `<strong>${e(reviewNumber(current3.hits))} / ${e(reviewNumber(current3.middle))} / ${e(reviewNumber(current3.flops))}</strong>`,
-      change3(current3.hits, earlier.hits, "爆")
+      `<strong>${e(reviewNumber(current4.hits))} / ${e(reviewNumber(current4.middle))} / ${e(reviewNumber(current4.flops))}</strong>`,
+      change3(current4.hits, earlier.hits, "爆")
     ),
-    statCard("阅读中位数", value(reviewNumber(current3.readsMedian)), change3(current3.readsMedian, earlier.readsMedian)),
-    statCard("CTR 中位数", value(reviewNumber(current3.ctrMedian, "ctr")), change3(current3.ctrMedian, earlier.ctrMedian)),
-    statCard("平均阅读时长", value(reviewDuration(current3.avgReadSeconds)), change3(current3.avgReadSeconds, earlier.avgReadSeconds)),
-    statCard("平均阅读完成率", value(reviewNumber(current3.completion, "completion_rate")), change3(current3.completion, earlier.completion))
+    statCard("阅读中位数", value(reviewNumber(current4.readsMedian)), change3(current4.readsMedian, earlier.readsMedian)),
+    statCard("CTR 中位数", value(reviewNumber(current4.ctrMedian, "ctr")), change3(current4.ctrMedian, earlier.ctrMedian)),
+    statCard("平均阅读时长", value(reviewDuration(current4.avgReadSeconds)), change3(current4.avgReadSeconds, earlier.avgReadSeconds)),
+    statCard("平均阅读完成率", value(reviewNumber(current4.completion, "completion_rate")), change3(current4.completion, earlier.completion))
   ].join("");
-  return `<section class="review-overview-metrics" aria-label="文章指标"><div class="review-filters"><label>统计时间<select class="input" data-review-filter="metricsRange">${options2([["this", "本周"], ["last", "上周"], ["30d", "近30天"]], range2)}</select></label><button class="btn text review-inline-refresh" type="button" data-review-action="refresh">刷新</button></div><div class="review-stats">${cards}</div>${publishSummary}${renderCockpitTrends(data3, vm2, current3.window)}</section>` + weeklyLink(data3, vm2);
+  return `<section class="review-overview-metrics" aria-label="文章指标"><div class="review-filters"><label>统计时间<select class="input" data-review-filter="metricsRange">${options2([["this", "本周"], ["last", "上周"], ["30d", "近30天"]], range2)}</select></label><button class="btn text review-inline-refresh" type="button" data-review-action="refresh">刷新</button></div><div class="review-stats">${cards}</div>${publishSummary}${renderCockpitTrends(data3, vm2, current4.window)}</section>` + weeklyLink(data3, vm2);
 }
 function weeklyLink(data3, vm2) {
   const [latest2] = weeklyReviews(data3.reports, vm2.account);
@@ -17844,7 +17923,7 @@ function staleRead(message = "复盘资料在读取时发生变化，请重新�
   return Object.assign(new Error(message), { code: "READ_REVISION_CHANGED" });
 }
 var REVIEW_PAGE_AHEAD = 3;
-async function readReviewCollection(read2, resource, selectedAccount, current3 = () => true) {
+async function readReviewCollection(read2, resource, selectedAccount, current4 = () => true) {
   if (!resources.includes(resource)) throw new Error("未知的复盘资料类型。");
   const items = [], seen = /* @__PURE__ */ new Set(), foreignIds = /* @__PURE__ */ new Set();
   const accountQuery = resource === "playbooks" ? "" : `account=${encodeURIComponent(selectedAccount)}&`;
@@ -17869,17 +17948,17 @@ async function readReviewCollection(read2, resource, selectedAccount, current3 =
     return page.has_more;
   };
   const first = await fetchPage(0);
-  if (!current3()) return null;
+  if (!current4()) return null;
   for (let offset = 100, more = accept(first); more; offset += 100 * REVIEW_PAGE_AHEAD) {
     const pages = await Promise.all(Array.from({ length: REVIEW_PAGE_AHEAD }, (_, index) => fetchPage(offset + index * 100)));
-    if (!current3()) return null;
+    if (!current4()) return null;
     for (const page of pages) if (more) more = accept(page);
   }
   return { items, read_revision: revision2, foreignIds };
 }
-async function readContentReviewData(read2, selectedAccount, current3 = () => true) {
-  const results = await Promise.all(resources.map((name) => readReviewCollection(read2, name, selectedAccount, current3)));
-  if (!current3() || results.some((result2) => result2 === null)) return null;
+async function readContentReviewData(read2, selectedAccount, current4 = () => true) {
+  const results = await Promise.all(resources.map((name) => readReviewCollection(read2, name, selectedAccount, current4)));
+  if (!current4() || results.some((result2) => result2 === null)) return null;
   const revisions = results.map((result2) => result2.read_revision).filter((value) => value !== void 0);
   if (revisions.length && revisions.some((value) => value !== revisions[0])) throw staleRead();
   const result = normalizeReviewData(Object.fromEntries(resources.map((key, index) => [key, results[index].items])));
@@ -17893,12 +17972,12 @@ async function readContentReviewData(read2, selectedAccount, current3 = () => tr
   result.loadedAt = (/* @__PURE__ */ new Date()).toISOString();
   return result;
 }
-async function readContentReviewDataWithRetry(read2, selectedAccount, current3 = () => true) {
+async function readContentReviewDataWithRetry(read2, selectedAccount, current4 = () => true) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      return await readContentReviewData(read2, selectedAccount, current3);
+      return await readContentReviewData(read2, selectedAccount, current4);
     } catch (error2) {
-      if (!current3()) return null;
+      if (!current4()) return null;
       if (error2.code !== "READ_REVISION_CHANGED" || attempt) throw error2;
     }
   }
@@ -18005,9 +18084,9 @@ function paintContentReviewPage() {
   for (const child of node3.children) if (child !== dialog?.parentElement && dialog) child.inert = true;
   if (dialog) dialog.querySelector(".review-drawer-close")?.focus({ preventScroll: true });
 }
-async function loadContentReview(context) {
+async function loadContentReview(context2) {
   registerEvents();
-  pageContext2 = context;
+  pageContext2 = context2;
   const [{ apiNetwork: apiNetwork2 }, { state: state2, runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
   const requested = route(), currentIdentity = `${runtime2.sessionEpoch}:${state2.me?.id || ""}:${requested.account}`;
   if (identity4 !== currentIdentity) {
@@ -18017,35 +18096,37 @@ async function loadContentReview(context) {
     vm.tags = null;
     identity4 = currentIdentity;
   }
-  vm = { ...vm, ...requested, archiveAllowed: false, loading: true, error: "" };
-  paintContentReviewPage();
+  if (!context2?.silent) {
+    vm = { ...vm, ...requested, archiveAllowed: false, loading: true, error: "" };
+    paintContentReviewPage();
+  }
   const ticket2 = ++sequence4, epoch = runtime2.sessionEpoch;
-  const current3 = () => ticket2 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
-  const read2 = (path) => apiNetwork2(path, context ? { context } : {});
+  const current4 = () => ticket2 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
+  const read2 = (path) => apiNetwork2(path, context2 ? { context: context2 } : {});
   try {
-    const result = await readContentReviewDataWithRetry(read2, requested.account, current3);
-    if (!current3() || !result) return;
+    const result = await readContentReviewDataWithRetry(read2, requested.account, current4);
+    if (!current4() || !result) return;
     data2 = result;
     syncViewFromRoute();
     paintContentReviewPage();
-    focusBenchmark(vm.benchmark);
+    if (!context2?.silent) focusBenchmark(vm.benchmark);
     void loadReviewAi(requested.account, { force: true });
-    void loadArticleTags(read2, requested.account, current3);
+    void loadArticleTags(read2, requested.account, current4);
   } catch (error2) {
-    if (!current3() || error2.name === "AbortError") return;
+    if (!current4() || error2.name === "AbortError") return;
     vm.loading = false;
     vm.error = error2.message || "读取失败，请稍后重试。";
     paintContentReviewPage();
   }
 }
-async function loadArticleTags(read2, account3, current3) {
+async function loadArticleTags(read2, account3, current4) {
   try {
     const tags = await read2("/review/ai/tags?account=" + encodeURIComponent(account3));
-    if (!current3()) return;
+    if (!current4()) return;
     vm.tags = tags && Array.isArray(tags.dimensions) ? tags : null;
     paintContentReviewPage();
   } catch {
-    if (current3()) {
+    if (current4()) {
       vm.tags = null;
       paintContentReviewPage();
     }
@@ -18237,7 +18318,7 @@ function onReviewKeydown(event) {
   if (event.target.matches("[data-review-secondary]") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
     event.preventDefault();
     const ids = REVIEW_SECTION_GROUPS.flatMap(([, , groupIds]) => groupIds);
-    const current3 = vm.secondary === "review" ? "rules" : vm.secondary, index = Math.max(0, ids.indexOf(current3));
+    const current4 = vm.secondary === "review" ? "rules" : vm.secondary, index = Math.max(0, ids.indexOf(current4));
     vm.secondary = event.key === "Home" ? ids[0] : event.key === "End" ? ids.at(-1) : ids[(index + (event.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length];
     vm.benchmark = "";
     writeRoute({ section: vm.secondary, benchmark: "" });
@@ -18296,7 +18377,7 @@ function registerEvents() {
     else {
       syncViewFromRoute();
       paintContentReviewPage();
-      focusBenchmark(vm.benchmark);
+      if (!context?.silent) focusBenchmark(vm.benchmark);
     }
   });
 }
@@ -18334,8 +18415,8 @@ function changeArticleList(target) {
     return true;
   }
   if (reviewSortKeys.includes(reviewSort)) {
-    const current3 = vm.filters.sort;
-    const ascending = current3?.key === reviewSort && current3.direction === "descending";
+    const current4 = vm.filters.sort;
+    const ascending = current4?.key === reviewSort && current4.direction === "descending";
     const group = target.closest("[data-review-keep-open]")?.dataset.reviewKeepOpen;
     vm.filters.sort = { key: reviewSort, direction: ascending ? "ascending" : "descending" };
     paintContentReviewPage();
@@ -18405,9 +18486,9 @@ function reuseShell() {
   if (!main || shell?.dataset.session !== String(runtime.sessionEpoch) || shell.dataset.user !== state.me?.id) return false;
   setMenu(false);
   for (const link of $$(".nav-item,.mobile-nav-item", shell)) {
-    const current3 = link.dataset.nav === state.page;
-    link.classList.toggle("active", current3);
-    if (current3) link.setAttribute("aria-current", "page");
+    const current4 = link.dataset.nav === state.page;
+    link.classList.toggle("active", current4);
+    if (current4) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   syncWorkbenchNavigation();
@@ -18472,7 +18553,7 @@ function navigate(page, tab) {
   }
   updateRoute(true, { exitReviewArchive: true });
   closeModal();
-  transitionRoute(() => {
+  return transitionRoute(() => {
     renderShell();
     window.scrollTo({ top: 0, behavior: "instant" });
   });
@@ -18485,34 +18566,39 @@ function pageLoading(page) {
   if (page === "ideas") return renderIdeas();
   return skeleton();
 }
-function setPageBody(html, page) {
+function setPageBody(html, page, animate = true) {
   if (page === "review") {
-    if (html) replacePageContent(html, true);
+    if (html) replacePageContent(html, animate);
     else paintContentReviewPage();
   } else if (page === "todos") paintTodos();
   else if (page === "notes") paintDailyNotesPage();
   else if (page === "ai-reports") return;
-  else replacePageContent(html, true);
+  else replacePageContent(html, animate);
 }
-async function renderPage({ foreground = false } = {}) {
+async function renderPage({ foreground = false, signal } = {}) {
   if (redirectMobileArticlePage()) {
     renderShell();
     return;
   }
-  stopPageEntry();
-  closePopover({ restoreFocus: false });
+  if (!foreground) {
+    stopPageEntry();
+    closePopover({ restoreFocus: false });
+  }
   const version2 = ++runtime.renderVersion, page = state.page;
-  const context = beginPageRequests();
+  const context2 = beginPageRequests();
+  context2.silent = foreground;
+  signal?.addEventListener("abort", () => context2.controller.abort(), { once: true });
   const counter = $("#page-count");
   if (counter) counter.hidden = true;
   const hasTodos = page === "todos";
-  const finishProgress = beginTouchProgress();
+  const finishProgress = foreground ? () => {
+  } : beginTouchProgress();
   if (!foreground) replacePageContent(pageLoading(page));
   if (hasTodos) {
-    const loading = loadTodos(context);
+    const loading = loadTodos(context2);
     if (foreground) await loading;
   }
-  $("#page-content")?.setAttribute("aria-busy", "true");
+  if (!foreground) $("#page-content")?.setAttribute("aria-busy", "true");
   try {
     let html = "";
     switch (page) {
@@ -18523,41 +18609,41 @@ async function renderPage({ foreground = false } = {}) {
         await loadDailyNotes();
         break;
       case "ai-reports":
-        await loadAiReports({ resetDate: !foreground });
+        await loadAiReports({ resetDate: !foreground, silent: foreground, signal });
         break;
       case "ideas":
-        html = await loadIdeas(context);
+        html = await loadIdeas(context2);
         break;
       case "review":
-        await loadContentReview(context);
+        await loadContentReview(context2);
         break;
       case "settings":
         if (state.settingsTab === "todo") {
-          await loadTodoPreferences(context);
+          await loadTodoPreferences(context2);
           html = renderTodoSettings();
         } else if (state.settingsTab === "ai") {
-          const keys = state.me?.publicBusiness ? null : await api("/api-keys", { context });
+          const keys = state.me?.publicBusiness ? null : await api("/api-keys", { context: context2 });
           html = `${aiSettingsPage()}${keys ? `<div class="settings-keys-card">${renderKeys(keys)}</div>` : ""}`;
           void loadAiSettings();
         } else if (state.settingsTab === "security") html = renderSecurity();
         else {
-          const [audit, keys] = await Promise.all([api("/audit", { context }), api("/api-keys", { context })]);
+          const [audit, keys] = await Promise.all([api("/audit", { context: context2 }), api("/api-keys", { context: context2 })]);
           html = renderAudit(audit, keys);
         }
         break;
     }
-    if (version2 === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
-      setPageBody(html, page);
+    if (!signal?.aborted && version2 === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
+      setPageBody(html, page, !foreground);
       if (counter?.isConnected) {
         counter.hidden = true;
         counter.textContent = "";
       }
     }
   } catch (err) {
-    if (!isRequestAbort(err) && !err.staleSession && version2 === runtime.renderVersion && state.me) setPageBody(`<div class="card error-panel" role="alert"><span class="empty-icon">${icon("info", 23)}</span><h3>本次数据读取失败</h3><p>${e(err.message)}</p><button class="btn" data-action="refresh">${icon("refresh")}重新加载</button></div>`, page);
+    if (!foreground && !isRequestAbort(err) && !err.staleSession && version2 === runtime.renderVersion && state.me) setPageBody(`<div class="card error-panel" role="alert"><span class="empty-icon">${icon("info", 23)}</span><h3>本次数据读取失败</h3><p>${e(err.message)}</p><button class="btn" data-action="refresh">${icon("refresh")}重新加载</button></div>`, page);
   } finally {
     finishProgress();
-    if (version2 === runtime.renderVersion) $("#page-content")?.setAttribute("aria-busy", "false");
+    if (!foreground && version2 === runtime.renderVersion) $("#page-content")?.setAttribute("aria-busy", "false");
   }
 }
 function editingCurrentPage() {
@@ -18570,24 +18656,35 @@ function editingCurrentPage() {
     return field2.value !== field2.defaultValue;
   });
 }
+var hiddenSince = null, foregroundRead;
 async function refreshForeground() {
-  if (!window.matchMedia?.("(display-mode: standalone)").matches || document.visibilityState !== "visible" || !state.me) return;
+  if (!standaloneTouch() || !state.me) return;
+  if (document.visibilityState !== "visible") {
+    hiddenSince = Date.now();
+    foregroundRead?.abort();
+    return;
+  }
+  const away = hiddenSince === null ? 0 : Date.now() - hiddenSince;
+  hiddenSince = null;
+  if (away < 3e4 || foregroundRead) return;
   if (state.page === "todos" && !["templates", "future"].includes(state.todoPanel)) return;
+  if (state.page === "settings" && state.settingsTab === "security") return;
   if (editingCurrentPage() || $("#page-content")?.getAttribute("aria-busy") === "true") return;
-  const route2 = location.href, top = window.scrollY, left = window.scrollX;
-  let interacted = false;
+  const route2 = location.href, version2 = runtime.renderVersion, epoch = runtime.sessionEpoch;
+  const top = window.scrollY, left = window.scrollX;
   const interaction = new AbortController();
+  foregroundRead = interaction;
   for (const event of ["pointerdown", "wheel", "keydown"]) {
-    window.addEventListener(event, () => {
-      interacted = true;
-    }, { once: true, passive: true, signal: interaction.signal });
+    window.addEventListener(event, () => interaction.abort(), { once: true, passive: true, signal: interaction.signal });
   }
   try {
-    await renderPage({ foreground: true });
-    if (!interacted && location.href === route2 && document.visibilityState === "visible" && (top !== window.scrollY || left !== window.scrollX))
-      window.scrollTo({ top, left, behavior: "instant" });
+    if (!await foregroundChanged(interaction.signal) || interaction.signal.aborted || location.href !== route2 || version2 !== runtime.renderVersion || epoch !== runtime.sessionEpoch || !state.me || editingCurrentPage()) return;
+    await renderPage({ foreground: true, signal: interaction.signal });
+    if (!interaction.signal.aborted && location.href === route2 && document.visibilityState === "visible" && (top !== window.scrollY || left !== window.scrollX)) window.scrollTo({ top, left, behavior: "instant" });
+  } catch {
   } finally {
     interaction.abort();
+    foregroundRead = null;
   }
 }
 async function init({ freshLogin = false } = {}) {
@@ -19182,9 +19279,9 @@ function paintNotes(view3) {
   view3.notesInput.disabled = !page?.loaded || !page.canEdit || item?.canEdit === false;
   view3.notesInput.readOnly = Boolean(view3.frozen);
   view3.labels.disabled = Boolean(view3.frozen) || !snap?.labelsVerified || !page?.canEdit || Boolean(item?.pending) || item?.labelComplete === false;
-  const current3 = [...view3.options.querySelectorAll("input")].map((input) => input.value);
+  const current4 = [...view3.options.querySelectorAll("input")].map((input) => input.value);
   const available = [.../* @__PURE__ */ new Set([...snap?.labels || [], ...item?.labels || []])];
-  if (JSON.stringify(current3) !== JSON.stringify(available)) {
+  if (JSON.stringify(current4) !== JSON.stringify(available)) {
     const fragment2 = view3.doc.createDocumentFragment();
     for (const name of available) {
       const label = node2(view3.doc, "label"), input = node2(view3.doc, "input");
@@ -19246,8 +19343,8 @@ function mountFloating(pip) {
       event.detail.waitUntil(Promise.reject(new Error("输入尚未完成，请结束输入后再刷新。")));
       return;
     }
-    const current3 = floatingNotesSnapshot()?.item;
-    if (tab === "notes" && view3.notesInput.value !== (current3?.draft || "")) editFloatingNote(view3.notesInput.value);
+    const current4 = floatingNotesSnapshot()?.item;
+    if (tab === "notes" && view3.notesInput.value !== (current4?.draft || "")) editFloatingNote(view3.notesInput.value);
     view3.frozen = true;
     paint4();
     event.detail.onFailure?.(() => {
@@ -19414,10 +19511,12 @@ function actionCloseModal({}) {
 function actionMenu({}) {
   setMenu(!$(".shell").classList.contains("menu-open"));
 }
-function actionSettingsTab({ target }) {
+async function actionSettingsTab({ target }) {
   if (Object.hasOwn(settingsTabs, target.dataset.tab)) {
-    navigate("settings", target.dataset.tab);
-    $("[data-action=settings-tab][data-tab=" + state.settingsTab + "]")?.focus();
+    const tab = target.dataset.tab;
+    const rendered = navigate("settings", tab);
+    if (rendered) await rendered;
+    if (state.page === "settings" && state.settingsTab === tab) $("[data-action=settings-tab][data-tab=" + tab + "]")?.focus();
   }
 }
 function actionDetailInfo({ target }) {
@@ -19748,9 +19847,9 @@ function handleKeydown(event) {
   if (event.key === "Escape") closeMediaNavigation();
   if (runtime.activePopover) {
     if (event.key === "Tab") {
-      const current3 = runtime.activePopover;
+      const current4 = runtime.activePopover;
       setTimeout(() => {
-        if (runtime.activePopover === current3 && !current3.node.contains(document.activeElement)) closePopover({ restoreFocus: false });
+        if (runtime.activePopover === current4 && !current4.node.contains(document.activeElement)) closePopover({ restoreFocus: false });
       }, 0);
     }
     if (event.key === "Escape") {

@@ -26,7 +26,7 @@ async function waitForWorker(page, observe, arg) {
 }
 async function run() {
   const original = shell(released), broken = shell(rejected), fixed = shell();
-  let current = original;
+  let current = original, denyApi = false, previewApiRequests = 0;
   const server = createServer((req,res) => {
     const path = new URL(req.url,'http://localhost').pathname;
     res.setHeader('Cache-Control','no-store');
@@ -36,7 +36,8 @@ async function run() {
       res.end(current.assets.get(path));return;
     }
     if (path.startsWith('/api/v1/')) {
-      let data = {items:[]};
+      if (denyApi) {previewApiRequests++;res.writeHead(401).end();return;}
+      let data = {items:[],has_more:false};
       if (path.endsWith('/auth/me')) data = {id:'fixture',username:'合成测试',publicBusiness:true};
       if (path.endsWith('/accounts')) data = [];
       if (path.includes('/workbench-snapshot/')) data = {scope_id:'a'.repeat(64),complete:true,projection:'current'};
@@ -117,7 +118,10 @@ async function run() {
       verifyPressed(await hold(page,nav,label+'-cancel',{cancel:true}));
       await ctx.close();
     }
+    await require('./browser-pwa-review.cjs').checkReview(browser,origin);
+    denyApi = true;
     await require('./browser-pwa-preview.cjs').inspectPreview(browser,origin);
+    assert.equal(previewApiRequests,0,'candidate UI check must not contact business APIs');
   } finally {await browser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

@@ -29,9 +29,9 @@ Claude、Grokbot 或其他已获用户授权且已经拥有该仓库访问能力
 
 #235 曾在手机模拟里切页正常，但真实触点按住时没有变暗，生产已回滚到旧源码 133d4fe。下一次发布须先合入按住反馈修复、通过 CI，再请站长在本次窗口确认家里电脑和其他 AI 都没有发布。核对 GitHub 在途发布、Cloudflare 当前唯一 100% 部署及最新版本，写下回滚点。
 
-1. 在 Cloudflare 后台核对 haoduoyu-prod 的 Settings → Domains & Routes → Version URLs 和访问权限。仓库生成的 Wrangler 配置显式设置了 `workers_dev: false` 和 `preview_urls: false`；实际托管设置须另行核实。发布作业需要环境变量 `CLOUDFLARE_WORKERS_SUBDOMAIN`（账号的 workers.dev 子域标签）。未确认可用、需要开启公开访问或调整 Access 时先请站长决定。预览沿用生产资源，只做同源只读验收。
+1. 在 Cloudflare 后台核对 haoduoyu-prod 的 Settings → Domains & Routes → Version URLs 和访问权限。仓库生成的 Wrangler 配置显式设置了 `workers_dev: false` 和 `preview_urls: false`；实际托管设置须另行核实。独立验收作业读取仓库级 Actions secret `PWA_PREVIEW_SUBDOMAIN`（账号的 workers.dev 子域标签）。未确认可用、需要开启公开访问或调整 Access 时先请站长决定。浏览器仅向该版本读取同源静态外壳。会话和业务接口在浏览器内使用合成数据，因此关闭公开业务模式也可验收。无需站长登录或改变生产数据可见性。若 Cloudflare Access 拦截静态外壳，验收会在切流前停止，应由站长决定预览访问方式。
 2. 按原流程登记修复后的固定源与 Worker 摘要。首次运行手动发布工作流时留空 `uploaded_version`。对于包含 #235 的提交，上传并校验成功后返回 `awaiting_preview / UPLOAD_VERIFIED`，线上流量保持原样。若上传回读异常，先用只读诊断核实，勿重复上传。
-3. 核对候选 UUID、提交注释、相邻版本号及回滚基线，按续发流程登记精确的 `uploadedVersion`。从 Deployments 打开该版本的专属地址。续发运行先在该地址用 Chromium 触屏核对 HTML 的 shell 版本和实际 CSS、JS 字节，发送真实触摸序列，检查按住、松手及切页。拒绝跨域跳转和业务写请求。预览不可访问或任一断言失败，工作流止于切流前，线上继续旧版。
+3. 核对候选 UUID、提交注释、相邻版本号及回滚基线，按续发流程登记精确的 `uploadedVersion`。从 Deployments 打开该版本的专属地址。续发运行先在该地址用 Chromium 触屏核对 HTML 的 shell 版本和实际 CSS、JS 字节，发送真实触摸序列，检查按住、松手及切页。预览与发布使用不同的临时运行器。验收自动校验锁文件和固定浏览器镜像，只读仓库，没有生产环境或发布 token。成功和失败日志均省略地址。预览不可访问或任一断言失败，工作流止于切流前，线上继续旧版。
 4. 预览通过后，同一次续发运行再次核对候选提交及生产基线，才将该 UUID 切到 100%。保留生产首页、登录、触屏和桌面截图回归，以及异常回滚流程。旧版回滚源码不含 #235，沿用其登记的回滚通道。
 
 候选地址格式为 `<版本前缀>-<Worker 名>.<账号子域>.workers.dev`。Cloudflare 的 Version URLs 支持在正式部署前验收已上传版本；未启用时不能据此确认界面。[Cloudflare 官方说明](https://developers.cloudflare.com/workers/versions-and-deployments/version-urls/)

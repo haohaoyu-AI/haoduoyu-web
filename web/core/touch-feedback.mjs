@@ -1,7 +1,7 @@
 import {storage} from "./storage.mjs";
 
 const matches = query => globalThis.window?.matchMedia?.(query)?.matches;
-export const touchMode = () => matches("(pointer: coarse)") || matches("(display-mode: standalone)");
+export const touchMode = () => matches("(pointer: coarse)");
 const reduced = () => matches("(prefers-reduced-motion: reduce)");
 const vibrationKey = "haoduoyu.touch.vibration";
 
@@ -9,10 +9,16 @@ const pressTargets = "button,a[href],summary,[role=tab],[role=button],[role=chec
   "input[type=checkbox],[data-nav],.daily-todo-check,.daily-todo-text";
 
 export function registerTouchPress() {
-  let contact;
+  let contact, showTimer, releaseTimer;
   function clear() {
+    clearTimeout(showTimer);
+    clearTimeout(releaseTimer);
     contact?.control.removeAttribute("data-touch-pressed");
     contact = null;
+  }
+  function show() {
+    contact.control.setAttribute("data-touch-pressed", "");
+    contact.shownAt = performance.now();
   }
   const options = {capture:true, passive:true};
   document.addEventListener("pointerdown", event => {
@@ -21,13 +27,26 @@ export function registerTouchPress() {
     if (!touchMode() || !event.isPrimary) return;
     const control = event.target.closest?.(pressTargets);
     if (!control || control.matches(":disabled,[aria-disabled=true]")) return;
-    contact = {id:event.pointerId, x:event.clientX, y:event.clientY, control};
-    control.setAttribute("data-touch-pressed", "");
+    const list = Boolean(control.closest(".daily-todo-row,.idea-card,[role=listitem],li"));
+    contact = {id:event.pointerId, x:event.clientX, y:event.clientY, control, list, shownAt:null};
+    if (list) showTimer = setTimeout(show, 80);
+    else show();
   }, options);
   document.addEventListener("pointermove", event => {
-    if (contact && contact.id === event.pointerId && Math.hypot(event.clientX - contact.x, event.clientY - contact.y) > 8) clear();
+    if (contact?.id !== event.pointerId) return;
+    const distance = Math.hypot(event.clientX - contact.x, event.clientY - contact.y);
+    if (distance > (contact.list ? 3 : 8)) clear();
   }, options);
-  for (const type of ["pointerup","pointercancel","lostpointercapture"]) {
+  document.addEventListener("pointerup", event => {
+    if (contact?.id !== event.pointerId) return;
+    clearTimeout(showTimer);
+    if (contact.shownAt === null) show();
+    contact.id = null; // Implicit capture is released after pointerup.
+    const remaining = 100 - (performance.now() - contact.shownAt);
+    if (remaining > 0) releaseTimer = setTimeout(clear, remaining);
+    else clear();
+  }, options);
+  for (const type of ["pointercancel","lostpointercapture"]) {
     document.addEventListener(type, event => { if (event.pointerId === contact?.id) clear(); }, options);
   }
   window.addEventListener("blur", clear);
@@ -61,6 +80,7 @@ export function transitionRoute(render, back = false) {
       document.documentElement.removeAttribute("data-route-back");
     }
   }).catch(() => {});
+  return transition.updateCallbackDone;
 }
 
 let pendingTouchRequests = 0, progressTimer;

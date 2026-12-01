@@ -13,15 +13,29 @@ function candidateOrigin() {
 }
 async function inspectPreview(browser,origin) {
   const expected = /name="haoduoyu-shell-version" content="([a-f0-9]{64})"/.exec(readFileSync('public/index.html','utf8'))[1];
+  const sw = readFileSync('public/sw.js','utf8');
+  const shell = JSON.parse(/HAODUOYU_SHELL_START \*\/ (.*?) \/\* HAODUOYU_SHELL_END/.exec(sw)[1]);
+  const staticPaths = new Set(shell.assets.map(asset => asset.url));
   const context = await browser.newContext({...devices['Pixel 7'],serviceWorkers:'block',acceptDownloads:false});
   try {
     await context.routeWebSocket('**/*',socket=>socket.close());
     await context.route('**/*',async route=>{
-      const req=route.request();
-      if (new URL(req.url()).origin!==origin || !['GET','HEAD'].includes(req.method())) return route.abort();
-      const response=await route.fetch({maxRedirects:0});
-      if (response.status()>=300 && response.status()<400) return route.abort();
-      return route.fulfill({response});
+      const req=route.request(), url=new URL(req.url());
+      if (url.origin!==origin || !['GET','HEAD'].includes(req.method())) return route.abort();
+      if (url.pathname.startsWith('/api/v1/')) {
+        // The candidate supplies the real shell. Only the test browser sees this synthetic session.
+        let data = {items:[]};
+        if (url.pathname==='/api/v1/auth/me') data={id:'touch-fixture',username:'预览验收',publicBusiness:true};
+        if (url.pathname==='/api/v1/accounts') data=[];
+        if (url.pathname.includes('/workbench-snapshot/')) data={scope_id:'a'.repeat(64),complete:true,projection:'current'};
+        return route.fulfill({json:{data}});
+      }
+      if (!staticPaths.has(url.pathname)) return route.abort();
+      try {
+        const response=await route.fetch({maxRedirects:0});
+        if (response.status()>=300 && response.status()<400) return route.abort();
+        return route.fulfill({response});
+      } catch { await route.abort().catch(()=>{}); }
     });
     const page=await context.newPage(), assets=new Map();
     page.on('response',r=>assets.set(new URL(r.url()).pathname,r));
@@ -41,7 +55,7 @@ async function inspectPreview(browser,origin) {
     });
     await page.locator('.mobile-nav-item[data-nav=ideas]').tap();await page.locator('.ideas-page').waitFor();
     assert.ok(await page.evaluate(()=>window.previewTransitions>0));
-    console.log('Verified read-only preview '+origin+', shell '+expected+', held feedback and navigation.');
+    console.log('Verified candidate shell '+expected+', held feedback and navigation with synthetic data.');
   } finally {await context.close();}
 }
 async function main() {
@@ -49,4 +63,4 @@ async function main() {
   try {await inspectPreview(browser,origin);} finally {await browser.close();}
 }
 module.exports={inspectPreview};
-if (require.main===module) main().catch(error=>{console.error(error);process.exitCode=1;});
+if (require.main===module) main().catch(()=>{console.error('Candidate preview failed. Check Version URL access, shell identity and touch assertions.');process.exitCode=1;});

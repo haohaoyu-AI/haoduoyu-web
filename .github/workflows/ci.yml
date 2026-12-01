@@ -67,6 +67,7 @@ jobs:
   pwa-held-press:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    container: mcr.microsoft.com/playwright:v1.56.0-noble@sha256:35246d87a7c88ea9b771c65d33171b2611b02a8253b4b12ce6f94376c55f99f2
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -76,11 +77,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - name: Install the touch test browser
+      - name: Run the locked touch browser checks
         run: |
-          npm install --prefix "$RUNNER_TEMP/touch" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
-          node "$RUNNER_TEMP/touch/node_modules/playwright-core/cli.js" install --with-deps chromium
-      - run: NODE_PATH="$RUNNER_TEMP/touch/node_modules" node tests/browser-pwa-press.cjs
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
+          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/browser-pwa-press.cjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

@@ -149,7 +149,63 @@ concurrency:
   group: haoduoyu-cloudflare-production
   cancel-in-progress: false
 jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    # The image pins Chromium and its OS dependencies. No browser installation runs on the release runner.
+    container: mcr.microsoft.com/playwright:v1.56.0-noble@sha256:35246d87a7c88ea9b771c65d33171b2611b02a8253b4b12ce6f94376c55f99f2
+    outputs:
+      required: ${{ steps.touch.outputs.required }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Identify the accepted candidate
+        id: touch
+        shell: bash
+        env:
+          TARGET_COMMIT: ${{ inputs.target_commit }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$TARGET_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git cat-file -e "$TARGET_COMMIT^{commit}"
+          if git merge-base --is-ancestor be22121f1ccfdcec74040e013a64d26e73737fcc "$TARGET_COMMIT"; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+          else
+            result=$?
+            test "$result" -eq 1 || exit "$result"
+            echo "required=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check preview configuration
+        if: steps.touch.outputs.required == 'true'
+        shell: bash
+        env:
+          PREVIEW_SUBDOMAIN: ${{ secrets.PWA_PREVIEW_SUBDOMAIN }}
+        run: |
+          if ! [[ "$PREVIEW_SUBDOMAIN" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+            echo "::error::Configure the repository preview subdomain before uploading."
+            exit 1
+          fi
+      - name: Install the locked browser client
+        if: steps.touch.outputs.required == 'true' && inputs.uploaded_version != ''
+        run: npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
+      - name: Check the exact uploaded shell on an isolated runner
+        if: steps.touch.outputs.required == 'true' && inputs.uploaded_version != ''
+        env:
+          TARGET_COMMIT: ${{ inputs.target_commit }}
+          UPLOADED_VERSION: ${{ inputs.uploaded_version }}
+          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ secrets.PWA_PREVIEW_SUBDOMAIN }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/source" "$TARGET_COMMIT"
+          cd "$RUNNER_TEMP/source"
+          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node "$GITHUB_WORKSPACE/tests/browser-pwa-preview.cjs"
   release:
+    needs: preview
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: cloudflare-production
@@ -253,37 +309,12 @@ jobs:
         run: node --test tests/cloudflare-production-restore.test.mjs tests/cloudflare-publish.test.mjs tests/cloudflare-data-trends-release.test.mjs tests/cloudflare-claude-robots-release.test.mjs tests/cloudflare-claude-trends-release.test.mjs tests/cloudflare-claude-notes-drafts-release.test.mjs tests/cloudflare-review-rules-release.test.mjs
       - name: Verify accepted Worker bytes
         run: node .github/scripts/release-policy.mjs artifact
-      - name: Identify releases containing the PWA touch changes
-        id: touch
-        env:
-          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
-        run: |
-          if git merge-base --is-ancestor be22121f1ccfdcec74040e013a64d26e73737fcc "$TARGET_COMMIT"; then
-            if ! [[ "$CLOUDFLARE_WORKERS_SUBDOMAIN" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
-              echo "::error::Configure the Workers subdomain for candidate preview before uploading."
-              exit 1
-            fi
-            echo "required=true" >> "$GITHUB_OUTPUT"
-          else
-            result=$?
-            test "$result" -eq 1 || exit "$result"
-            echo "required=false" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Check touch feedback on the exact uploaded Version URL
-        if: steps.touch.outputs.required == 'true' && inputs.uploaded_version != ''
-        working-directory: source
-        env:
-          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
-        run: |
-          npm install --prefix "$RUNNER_TEMP/touch" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
-          node "$RUNNER_TEMP/touch/node_modules/playwright-core/cli.js" install --with-deps chromium
-          NODE_PATH="$RUNNER_TEMP/touch/node_modules" node ../tests/browser-pwa-preview.cjs
       - name: Publish existing Worker with inherited bindings
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
-          PREPARE_PREVIEW_ONLY: ${{ steps.touch.outputs.required == 'true' && inputs.uploaded_version == '' }}
+          PREPARE_PREVIEW_ONLY: ${{ needs.preview.outputs.required == 'true' && inputs.uploaded_version == '' }}
           WORKER_PATH: source/dist/server/index.js
           EXPECTED_WORKER_SHA256: ${{ steps.release.outputs.worker_sha256 }}
           EXPECTED_WORKER_BYTES: ${{ steps.release.outputs.worker_bytes }}

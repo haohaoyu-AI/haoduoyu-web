@@ -9,14 +9,14 @@ export const reviewAiView = () => ai;
 export function watchReviewAi(listener) { listeners.add(listener); return () => listeners.delete(listener); }
 export function resetReviewAi() { ticket++; ai = {status:'idle', messages:{}}; account = ''; }
 
-export async function loadReviewAi(nextAccount = 'V字', {force = false} = {}) {
+export async function loadReviewAi(nextAccount = 'V字', {force = false, silent = false} = {}) {
   if (!force && account === nextAccount && ['ready','loading'].includes(ai.status)) return;
   account = nextAccount;
   const current = ++ticket, quiet = ai.status === 'ready';
   if (!quiet) { ai = {...ai, status:'loading'}; emit(); }
   try {
     const data = await request('/review/ai?account=' + encodeURIComponent(nextAccount));
-    if (current !== ticket) return;
+    if (current !== ticket || silent && quiet && JSON.stringify(data) === JSON.stringify(ai.data)) return;
     ai = {...ai, status:'ready', data, error:'', ...(ai.dirty ? {} : {draft:structuredClone(data.settings)})};
   } catch (error) {
     if (current !== ticket) return;
