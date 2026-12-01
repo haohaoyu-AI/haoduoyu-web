@@ -40,14 +40,16 @@ async function checkTransparentPress(page) {
       const box = await control.boundingBox();
       await control.evaluate(el => {
         el.addEventListener('pointerdown', () => {
-          window.tintAtContact = getComputedStyle(el,'::after').opacity;
+          const tint = getComputedStyle(el,'::after');
+          const painted = el.hasAttribute('data-touch-pressed') && !['none','normal'].includes(tint.content);
+          window.tintAtContact = painted ? Number(tint.opacity) : 0;
         }, {once:true});
       });
       await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+box.height/2}]});
       const opacity = await page.evaluate(()=>window.tintAtContact);
       const pressed = await shot('pressed');
       await cdp.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
-      assert.equal(opacity,'1',name+' must be tinted in the pointerdown event');
+      assert.equal(opacity,1,name+' must be tinted in the pointerdown event');
       const diff = await pixelDifference(page,idle,pressed);
       assert.ok(diff.mean >= 8 && diff.fractionChanged >= .55, name+' has insufficient visible press: '+JSON.stringify(diff));
       await page.waitForFunction(el => getComputedStyle(el,'::after').opacity === '0', await control.elementHandle());
