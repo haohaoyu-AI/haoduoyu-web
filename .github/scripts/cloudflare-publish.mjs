@@ -402,6 +402,7 @@ export async function publishExistingWorker(config,{request=fetch,timeoutMs=3000
       const uploaded=await api('/versions?bindings_inherit=strict',{method:'POST',body:form});
       check(identifier(uploaded?.id)&&uploaded.id!==config.expectedCurrentVersion,'API_RESPONSE_INVALID');
       uploadedId=uploaded.id;
+      report.upload_confirmed_at=new Date().toISOString();
     }
     report.uploaded_version_id=uploadedId;stage='verify_upload';
     const candidate=await api(`/versions/${uploadedId}`);
@@ -417,6 +418,7 @@ export async function publishExistingWorker(config,{request=fetch,timeoutMs=3000
     check(identifier(deployed?.id),'DEPLOYMENT_RESPONSE_MISMATCH');
     const deployment={id:deployed.id,versionId:uploadedId};
     report.deployment_id=deployment.id;
+    report.deployment_confirmed_at=new Date().toISOString();
     const after=await state(api,uploadedId);
     same(after.active,deployment,'DEPLOYMENT_NOT_CONFIRMED');check(after.latest===uploadedId,'LATEST_VERSION_CHANGED');
     same(after.version,baseline.version);same(after.settings,baseline.settings);same(after.combined,baseline.combined);
