@@ -822,7 +822,15 @@ export const desktopTextRelease=Object.freeze({
   baseline:'ac615f4d-e7ed-42a0-9851-a0cc97dc9ecc',
   bytes:3411732,sha256:'34d19bd662520432077c40fdc4eb5dd2ba8c646aec3ad06710a7207010eb0a84',
   label:'production-desktop-todo-text'});
-const acceptedRelease=commit=>commit===desktopTextRelease.commit?desktopTextRelease:
+// PWA touch feedback (#235), owner-approved release without migrations.
+export const pwaTouchRelease=Object.freeze({
+  commit:'be22121f1ccfdcec74040e013a64d26e73737fcc',
+  tree:'f4e8e4ab4387e106b21d6953cfbda3ce2617d77f',
+  baseline:'9660f638-59e4-4c32-9fbc-693c648d4122',
+  bytes:3547856,sha256:'5350780fdf19dc7865afe2b7a905ecabcb0a0642ce5b1be40c2f42ec9688a3f9',
+  label:'production-pwa-touch'});
+const acceptedRelease=commit=>commit===pwaTouchRelease.commit?pwaTouchRelease:
+  commit===desktopTextRelease.commit?desktopTextRelease:
   commit===ideasSimplifyRelease.commit?ideasSimplifyRelease:
   commit===voicePublicRelease.commit?voicePublicRelease:
   commit===voiceToTextRelease.commit?voiceToTextRelease:
