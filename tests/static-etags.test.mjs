@@ -83,7 +83,9 @@ test('build hashes are reproducible and change only with their own content in an
   }
   const first = await build(), second = await build();
   for (const [name, asset] of Object.entries(first)) {
-    assert.equal(asset.etag, etagFor(Buffer.from(asset.content)));
+    const bytes = Buffer.from(asset.content, asset.encoding || 'utf8');
+    assert.equal(asset.etag, etagFor(bytes));
+    if (asset.type === 'image/png') assert.deepEqual(bytes, await readFile(join(copy, 'public', name)));
     assert.deepEqual(asset, second[name]);
   }
   await writeFile(join(copy, 'public/style.css'), first['style.css'].content + '\n/* Synthetic build variant */\n');

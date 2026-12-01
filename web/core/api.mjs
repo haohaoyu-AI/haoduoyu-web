@@ -5,6 +5,7 @@ import { closeModal } from "../ui/modal.mjs";
 import { assertRequestActive, backgroundRequests, isRequestAbort, pendingGet } from "./requests.mjs";
 import { offlineRequest, captureOfflineRateLimitContext, recordOfflineRateLimit } from "../offline/runtime.mjs";
 import { parseRetryAfter, retryAfterDelay } from "./retry-after.mjs";
+import {beginTouchProgress} from "./touch-feedback.mjs";
 function apiOptions(options) {
   const opts = { credentials: "same-origin", ...options, headers: { Accept: "application/json", ...options.headers || {} } };
   if (opts.body !== undefined) {
@@ -63,7 +64,11 @@ function apiFailure(path, response, payload, epoch, identity, suppressAuthRedire
   if (response.status === 401 && !current) error.staleSession = true;
   return error;
 }
-async function apiNetwork(path, options = {}) {
+function apiNetwork(path, options = {}) {
+  const finish = beginTouchProgress();
+  return readNetwork(path, options).finally(finish);
+}
+async function readNetwork(path, options = {}) {
   const epoch = runtime.sessionEpoch, identity = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
   const { envelope = false, context, suppressAuthRedirect = false, ...requestOptions } = options;

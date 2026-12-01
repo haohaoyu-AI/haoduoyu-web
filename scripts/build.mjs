@@ -26,6 +26,9 @@ const assets={};
 for(const name of ['index.html','app.js','tokens.css','style.css','memos.css','glass.css','workbench.css','review.css','mobile.css','sw-update.css','offline.css','manifest.webmanifest','openapi.json','favicon.svg','robots.txt','llms.txt']) {
   assets[name]={type:types[name.split('.').at(-1)],content:await readFile(resolve(publicRoot,name),'utf8')};
 }
+for (const name of ['icon-192.png', 'icon-512.png']) {
+  assets[name] = {type:'image/png', encoding:'base64', content:(await readFile(resolve(publicRoot,name))).toString('base64')};
+}
 assets['api-docs']={type:types.html,content:await readFile(resolve(publicRoot,'api-docs.html'),'utf8')};
 assets.privacy={type:types.html,content:await readFile(resolve(publicRoot,'privacy.html'),'utf8')};
 const shell=buildServiceWorkerAssets({indexHtml:assets['index.html'].content,
@@ -36,7 +39,7 @@ assets['index.html'].content=shell.indexHtml;assets['sw.js']={type:types.js,cont
 await writeFile(resolve(publicRoot,'index.html'),shell.indexHtml);
 await writeFile(resolve(publicRoot,'sw.js'),shell.swSource);
 for(const asset of Object.values(assets)) {
-  const bytes=Buffer.from(asset.content,'utf8');
+  const bytes=Buffer.from(asset.content,asset.encoding || 'utf8');
   asset.etag='\"'+createHash('sha256').update(bytes).digest('hex')+'\"';
   asset.length=bytes.length;
 }

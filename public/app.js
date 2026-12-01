@@ -1380,12 +1380,12 @@ function localValue(entity, capability) {
   if (!row || !uuidPattern.test(row.id || row.source_id) || !["life", "work"].includes(row.category) || !validDay(row.date) || !Number.isSafeInteger(row.version) || row.version < 1) throw missing2();
   if (!removed(row) && typeof row.text !== "string") throw missing2();
   const evidence2 = entity.label_evidence;
-  const matches2 = evidence2 && evidence2.version === row.version && evidence2.category === row.category && evidence2.date === row.date && evidence2.created_at === row.created_at;
+  const matches3 = evidence2 && evidence2.version === row.version && evidence2.category === row.category && evidence2.date === row.date && evidence2.created_at === row.created_at;
   return {
     id: row.id || row.source_id,
     category: row.category,
     date: row.date,
-    ...awareLabel(row) ? { labels_version: 1, label: row.label } : matches2 ? { labels_version: 1, label: evidence2.label } : {},
+    ...awareLabel(row) ? { labels_version: 1, label: row.label } : matches3 ? { labels_version: 1, label: evidence2.label } : {},
     text: typeof row.text === "string" ? row.text : entity.local?.text ?? entity.api_server?.text ?? "",
     version: row.version,
     deleted: removed(row),
@@ -2806,7 +2806,7 @@ function createContext(options3) {
       clearTimeout(timer);
     }
   }
-  const readNetwork = (scope, path, opts = {}) => {
+  const readNetwork2 = (scope, path, opts = {}) => {
     if (!["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) throw new TypeError("Conflict preparation is read-only");
     return network(scope, path, opts, false);
   };
@@ -2828,7 +2828,7 @@ function createContext(options3) {
     list: list3,
     lease,
     network,
-    readNetwork,
+    readNetwork: readNetwork2,
     canDispatch,
     requireDispatch,
     retryable
@@ -4001,7 +4001,7 @@ function createDailyNotesContext({
       }, delay);
     }
   }
-  const matches2 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted === true : operation2.kind === "restore" ? value.deleted === false : value.deleted === false && value.text === operation2.text);
+  const matches3 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted === true : operation2.kind === "restore" ? value.deleted === false : value.deleted === false && value.text === operation2.text);
   function accepted(item, value, operation2) {
     const keep = operation2.kind === "put" && item.draft !== operation2.text;
     item.writeEpoch++;
@@ -4018,7 +4018,7 @@ function createDailyNotesContext({
     context.disposed = true;
     for (const item of pages.values()) stopTimer(item);
   }
-  Object.assign(context, { page, emit: emit2, stopTimer, adopt, schedule, matches: matches2, accepted, dispose });
+  Object.assign(context, { page, emit: emit2, stopTimer, adopt, schedule, matches: matches3, accepted, dispose });
   return context;
 }
 function createReadingActions(context) {
@@ -4078,7 +4078,7 @@ function createReadingActions(context) {
   return { read: read2, edit };
 }
 function createWritingActions(context) {
-  const { page, emit: emit2, stopTimer, matches: matches2, accepted } = context;
+  const { page, emit: emit2, stopTimer, matches: matches3, accepted } = context;
   const { put, remove, restore, uuid: uuid5 } = context.options;
   async function send(item, operation2) {
     stopTimer(item);
@@ -4097,7 +4097,7 @@ function createWritingActions(context) {
       }) : put(item.date, { text: operation2.text, version: operation2.version, save_id: operation2.saveId }));
       if (context.disposed || item.pending !== operation2) return;
       const value = checkedPage(raw, item.date);
-      if (!matches2(value, operation2)) throw new Error("保存响应需要重新核对。");
+      if (!matches3(value, operation2)) throw new Error("保存响应需要重新核对。");
       accepted(item, value, operation2);
     } catch (error2) {
       if (context.disposed || item.pending !== operation2) return;
@@ -4153,7 +4153,7 @@ function createWritingActions(context) {
   return { save, deletePage, restorePage, retryPending };
 }
 function createResolutionActions(context) {
-  const { page, emit: emit2, stopTimer, adopt, matches: matches2, accepted } = context;
+  const { page, emit: emit2, stopTimer, adopt, matches: matches3, accepted } = context;
   const { load: load2 } = context.options;
   async function reconcile(date2) {
     const item = page(date2), operation2 = item.pending;
@@ -4165,7 +4165,7 @@ function createResolutionActions(context) {
       const value = checkedPage(await load2(date2), date2);
       if (context.disposed || item.pending !== operation2) return;
       item.canEdit = value.can_edit;
-      if (matches2(value, operation2)) accepted(item, value, operation2);
+      if (matches3(value, operation2)) accepted(item, value, operation2);
       else if (value.version > operation2.version) {
         item.remote = value;
         item.pending = null;
@@ -4278,8 +4278,8 @@ function createNoteMutations(context) {
       throw failure2("记录的分类和日期不可更改。");
     const labelMode = context.features.labelsV1 === true;
     const persisted = stored?.label_evidence;
-    const matches2 = persisted && persisted.version === visible3?.version && persisted.category === visible3?.category && persisted.date === visible3?.date && persisted.created_at === visible3?.created_at;
-    const evidence2 = visible3?.labels_version === 1 && Object.hasOwn(visible3, "label") ? visible3 : stored?.api_server?.labels_version === 1 && stored.api_server.version === visible3?.version && stored.api_server.category === visible3?.category && stored.api_server.date === visible3?.date && stored.api_server.created_at === visible3?.created_at ? stored.api_server : matches2 ? persisted : null;
+    const matches3 = persisted && persisted.version === visible3?.version && persisted.category === visible3?.category && persisted.date === visible3?.date && persisted.created_at === visible3?.created_at;
+    const evidence2 = visible3?.labels_version === 1 && Object.hasOwn(visible3, "label") ? visible3 : stored?.api_server?.labels_version === 1 && stored.api_server.version === visible3?.version && stored.api_server.category === visible3?.category && stored.api_server.date === visible3?.date && stored.api_server.created_at === visible3?.created_at ? stored.api_server : matches3 ? persisted : null;
     if (labelMode && visible3 && !evidence2)
       throw failure2("标签尚未核实，请联网读取后再保存，原文已保留。", "OFFLINE_LABEL_UNVERIFIED");
     if (labelMode && visible3 && Object.hasOwn(body4, "label") && body4.label !== evidence2.label)
@@ -5966,6 +5966,91 @@ var init_runtime = __esm({
   }
 });
 
+// web/core/storage.mjs
+var storage;
+var init_storage = __esm({
+  "web/core/storage.mjs"() {
+    storage = { get(key) {
+      try {
+        return localStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    }, set(key, value) {
+      try {
+        localStorage.setItem(key, value);
+      } catch {
+      }
+    } };
+  }
+});
+
+// web/core/touch-feedback.mjs
+function haptic() {
+  if (touchMode() && !reduced() && storage.get(vibrationKey) !== "off") globalThis.navigator?.vibrate?.(12);
+}
+function vibrationSetting() {
+  if (!touchMode()) return "";
+  return `<label><input type="checkbox" id="touch-vibration" ${storage.get(vibrationKey) === "off" ? "" : "checked"}> 触摸时轻震</label>`;
+}
+function setVibration(enabled) {
+  storage.set(vibrationKey, enabled ? "on" : "off");
+}
+function transitionRoute(render, back = false) {
+  if (!touchMode() || reduced() || !document.startViewTransition) return render();
+  currentTransition?.skipTransition();
+  document.documentElement.toggleAttribute("data-route-back", back);
+  const transition = document.startViewTransition(render);
+  currentTransition = transition;
+  transition.finished.finally(() => {
+    if (transition === currentTransition) {
+      currentTransition = null;
+      document.documentElement.removeAttribute("data-route-back");
+    }
+  }).catch(() => {
+  });
+}
+function beginTouchProgress() {
+  if (!touchMode()) return () => {
+  };
+  if (!pendingTouchRequests++) progressTimer = setTimeout(() => document.documentElement.setAttribute("data-touch-loading", ""), 150);
+  return () => {
+    if (--pendingTouchRequests) return;
+    clearTimeout(progressTimer);
+    document.documentElement.removeAttribute("data-touch-loading");
+  };
+}
+async function touchSubmit(event, submit) {
+  if (!touchMode()) return submit(event);
+  const form = event.target;
+  if (submissions.has(form)) {
+    event.preventDefault();
+    return;
+  }
+  submissions.add(form);
+  const button2 = event.submitter;
+  button2?.setAttribute("data-touch-busy", "");
+  haptic();
+  try {
+    await submit(event);
+  } finally {
+    submissions.delete(form);
+    button2?.removeAttribute("data-touch-busy");
+  }
+}
+var matches2, touchMode, reduced, vibrationKey, currentTransition, pendingTouchRequests, progressTimer, submissions;
+var init_touch_feedback = __esm({
+  "web/core/touch-feedback.mjs"() {
+    init_storage();
+    matches2 = (query) => globalThis.window?.matchMedia?.(query)?.matches;
+    touchMode = () => matches2("(pointer: coarse)") || matches2("(display-mode: standalone)");
+    reduced = () => matches2("(prefers-reduced-motion: reduce)");
+    vibrationKey = "haoduoyu.touch.vibration";
+    pendingTouchRequests = 0;
+    submissions = /* @__PURE__ */ new WeakSet();
+  }
+});
+
 // web/core/api.mjs
 var api_exports = {};
 __export(api_exports, {
@@ -6034,7 +6119,11 @@ function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedir
   if (response.status === 401 && !current3) error2.staleSession = true;
   return error2;
 }
-async function apiNetwork(path, options3 = {}) {
+function apiNetwork(path, options3 = {}) {
+  const finish = beginTouchProgress();
+  return readNetwork(path, options3).finally(finish);
+}
+async function readNetwork(path, options3 = {}) {
   const epoch = runtime.sessionEpoch, identity5 = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
   const { envelope: envelope2 = false, context, suppressAuthRedirect = false, ...requestOptions } = options3;
@@ -6081,6 +6170,7 @@ var init_api = __esm({
     init_requests();
     init_runtime();
     init_retry_after();
+    init_touch_feedback();
   }
 });
 
@@ -7430,23 +7520,10 @@ async function addUnscheduledTodoExtra(el3) {
   }
 }
 
-// web/core/storage.mjs
-var storage = { get(key) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}, set(key, value) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-  }
-} };
-
 // web/core/router.mjs
 init_constants();
 init_state();
+init_storage();
 init_daily_notes_state();
 init_todos_state();
 var PAGE_REDIRECTS = Object.freeze({
@@ -10841,7 +10918,7 @@ function createEntryPersistActions(context) {
 function createEntryWritingActions(context) {
   const { category, page, entry, entries, emit: emit2, stopTimer, adopt, schedule } = context;
   const { put, remove, restore, uuid: uuid5, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context.options;
-  const matches2 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted : operation2.kind === "restore" ? !value.deleted : !value.deleted && value.text === operation2.text && (!operation2.labels || [2, 3].includes(value.labels_version) && equalLabels(value.labels, operation2.labels) || value.labels_version === 1 && equalLabels(labelsOf(value), operation2.labels)) && (!operation2.label || value.labels_version === 1 && value.label === operation2.label) && (!operation2.expectedLabel || value.labels_version === 1 && value.label === operation2.expectedLabel));
+  const matches3 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted : operation2.kind === "restore" ? !value.deleted : !value.deleted && value.text === operation2.text && (!operation2.labels || [2, 3].includes(value.labels_version) && equalLabels(value.labels, operation2.labels) || value.labels_version === 1 && equalLabels(labelsOf(value), operation2.labels)) && (!operation2.label || value.labels_version === 1 && value.label === operation2.label) && (!operation2.expectedLabel || value.labels_version === 1 && value.label === operation2.expectedLabel));
   function accepted(item, value, operation2) {
     const preserve = operation2.kind === "put" && item.draft !== operation2.text;
     item.writeEpoch++;
@@ -10856,7 +10933,7 @@ function createEntryWritingActions(context) {
   }
   function acceptedLocal(item, value, operation2) {
     const local = documentValue(value);
-    if (!matches2(local, operation2)) throw new Error("本机保存结果需要重新核对。");
+    if (!matches3(local, operation2)) throw new Error("本机保存结果需要重新核对。");
     const preserve = operation2.kind === "put" && item.draft !== operation2.text;
     item.writeEpoch++;
     adopt(item, value, preserve);
@@ -10888,7 +10965,7 @@ function createEntryWritingActions(context) {
         acceptedLocal(item, value, operation2);
         return;
       }
-      if (!matches2(value, operation2)) throw new Error("保存响应需要重新核对。");
+      if (!matches3(value, operation2)) throw new Error("保存响应需要重新核对。");
       accepted(item, value, operation2);
       return value;
     } catch (error2) {
@@ -10926,10 +11003,10 @@ function createEntryWritingActions(context) {
     if (!item || context.disposed || !item.canEdit || !item.deleted || item.pending || blocked(item)) return;
     return send(item, { kind: "restore", version: persistedVersion(item), saveId: uuid5() });
   }
-  return { matches: matches2, accepted, acceptedLocal, send, save, deleteEntry, restoreEntry };
+  return { matches: matches3, accepted, acceptedLocal, send, save, deleteEntry, restoreEntry };
 }
 function createEntryResolutionActions(context) {
-  const { category, entry, emit: emit2, stopTimer, adopt, matches: matches2, accepted, acceptedLocal } = context;
+  const { category, entry, emit: emit2, stopTimer, adopt, matches: matches3, accepted, acceptedLocal } = context;
   const { load: load2, loadEntry, loadOperation } = context.options;
   async function reconcile(id2) {
     const item = entry(id2), operation2 = item?.pending;
@@ -10965,7 +11042,7 @@ function createEntryResolutionActions(context) {
         throw new Error("保存结果仍由同步队列核实，本机内容已保留。");
       }
       item.canEdit = value.can_edit;
-      if (receipt.found && receipt.content_hash === value.content_hash && receipt.version === value.version && matches2(value, operation2)) {
+      if (receipt.found && receipt.content_hash === value.content_hash && receipt.version === value.version && matches3(value, operation2)) {
         accepted(item, value, operation2);
       } else if (value.version > operation2.version) {
         item.remote = value;
@@ -13866,6 +13943,7 @@ function platformFilter(action, selected, label = "平台") {
 init_constants();
 init_dom();
 init_state();
+init_storage();
 init_daily_notes_state();
 var mediaPages = /* @__PURE__ */ new Set(["review"]);
 function navigationLink(item, mobile = false) {
@@ -14088,8 +14166,9 @@ function setupMobileViewport() {
 }
 
 // web/pages/workbench-settings.mjs
+init_touch_feedback();
 function renderTodoSettings() {
-  return `<section class="card panel todo-settings" aria-label="今日待办设置">${renderTodoPreferences()}</section>`;
+  return `<section class="card panel todo-settings" aria-label="今日待办设置">${renderTodoPreferences()}${vibrationSetting()}</section>`;
 }
 
 // web/core/safe-markdown.mjs
@@ -17612,12 +17691,12 @@ function promptPage(data3, vm2) {
 function playbook(data3, vm2) {
   const books = currentPlaybooks(data3.playbooks, vm2.account);
   const layers = applicableScopes(vm2.account).map((scope) => {
-    const matches2 = books.filter((book) => book.rules.some((rule) => scopeOf(rule.scope ?? book.account) === scope) || scopeOf(book.account) === scope);
-    if (!matches2.length) return "";
-    const layerRules = matches2.flatMap((book) => book.rules.filter((rule) => scopeOf(rule.scope ?? book.account) === scope));
+    const matches3 = books.filter((book) => book.rules.some((rule) => scopeOf(rule.scope ?? book.account) === scope) || scopeOf(book.account) === scope);
+    if (!matches3.length) return "";
+    const layerRules = matches3.flatMap((book) => book.rules.filter((rule) => scopeOf(rule.scope ?? book.account) === scope));
     return `<details class="review-rule-layer" data-rule-scope="${e(scope)}"${scope === scopeOf(vm2.account) ? " open" : ""}>
       <summary class="review-rule-layer-title">${e(scopeLabel(scope))}<span class="review-note"> · ${ruleCountLabel(layerRules)}</span></summary>
-      ${matches2.slice().sort(byLastUpdate).map((book) => renderRuleBook(book, scope)).join("")}</details>`;
+      ${matches3.slice().sort(byLastUpdate).map((book) => renderRuleBook(book, scope)).join("")}</details>`;
   }).join("");
   return layers ? `<div class="review-rule-hierarchy">${layers}</div>` : empty2("暂无生效手册");
 }
@@ -18261,11 +18340,13 @@ init_dom();
 init_format();
 init_session_index_state();
 init_state();
+init_storage();
 init_login();
 init_entry();
 init_voice_input();
 init_modal();
 init_popover();
+init_touch_feedback();
 var reviewHomeHref = "?page=review&account=V%E5%AD%97";
 var PAGE_HEADERS = {
   review: ["内容复盘", "数据表现与爆款方法沉淀"],
@@ -18360,8 +18441,10 @@ function navigate(page, tab) {
   }
   updateRoute(true, { exitReviewArchive: true });
   closeModal();
-  renderShell();
-  window.scrollTo({ top: 0, behavior: "instant" });
+  transitionRoute(() => {
+    renderShell();
+    window.scrollTo({ top: 0, behavior: "instant" });
+  });
 }
 function pageLoading(page) {
   if (page === "review") return renderContentReview();
@@ -18380,7 +18463,7 @@ function setPageBody(html, page) {
   else if (page === "ai-reports") return;
   else replacePageContent(html, true);
 }
-async function renderPage() {
+async function renderPage({ foreground = false } = {}) {
   if (redirectMobileArticlePage()) {
     renderShell();
     return;
@@ -18392,8 +18475,12 @@ async function renderPage() {
   const counter = $("#page-count");
   if (counter) counter.hidden = true;
   const hasTodos = page === "todos";
-  replacePageContent(pageLoading(page));
-  if (hasTodos) loadTodos(context);
+  const finishProgress = beginTouchProgress();
+  if (!foreground) replacePageContent(pageLoading(page));
+  if (hasTodos) {
+    const loading = loadTodos(context);
+    if (foreground) await loading;
+  }
   $("#page-content")?.setAttribute("aria-busy", "true");
   try {
     let html = "";
@@ -18405,7 +18492,7 @@ async function renderPage() {
         await loadDailyNotes();
         break;
       case "ai-reports":
-        await loadAiReports({ resetDate: true });
+        await loadAiReports({ resetDate: !foreground });
         break;
       case "ideas":
         html = await loadIdeas(context);
@@ -18428,7 +18515,7 @@ async function renderPage() {
         }
         break;
     }
-    if (version2 === runtime.renderVersion && state.me) {
+    if (version2 === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
       setPageBody(html, page);
       if (counter?.isConnected) {
         counter.hidden = true;
@@ -18438,7 +18525,38 @@ async function renderPage() {
   } catch (err) {
     if (!isRequestAbort(err) && !err.staleSession && version2 === runtime.renderVersion && state.me) setPageBody(`<div class="card error-panel" role="alert"><span class="empty-icon">${icon("info", 23)}</span><h3>本次数据读取失败</h3><p>${e(err.message)}</p><button class="btn" data-action="refresh">${icon("refresh")}重新加载</button></div>`, page);
   } finally {
+    finishProgress();
     if (version2 === runtime.renderVersion) $("#page-content")?.setAttribute("aria-busy", "false");
+  }
+}
+function editingCurrentPage() {
+  if ($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft()) return true;
+  if (document.activeElement?.matches("input,textarea,select,[contenteditable=true]")) return true;
+  return Array.from(document.querySelectorAll("#main input,#main textarea,#main select,#main [contenteditable=true]")).some((field2) => {
+    if (field2.matches("[contenteditable=true]")) return true;
+    if (field2.type === "checkbox" || field2.type === "radio") return field2.checked !== field2.defaultChecked;
+    if (field2.tagName === "SELECT") return field2.selectedIndex !== Math.max(0, Array.from(field2.options).findIndex((option) => option.defaultSelected));
+    return field2.value !== field2.defaultValue;
+  });
+}
+async function refreshForeground() {
+  if (!window.matchMedia?.("(display-mode: standalone)").matches || document.visibilityState !== "visible" || !state.me) return;
+  if (state.page === "todos" && !["templates", "future"].includes(state.todoPanel)) return;
+  if (editingCurrentPage() || $("#page-content")?.getAttribute("aria-busy") === "true") return;
+  const route2 = location.href, top = window.scrollY, left = window.scrollX;
+  let interacted = false;
+  const interaction = new AbortController();
+  for (const event of ["pointerdown", "wheel", "keydown"]) {
+    window.addEventListener(event, () => {
+      interacted = true;
+    }, { once: true, passive: true, signal: interaction.signal });
+  }
+  try {
+    await renderPage({ foreground: true });
+    if (!interacted && location.href === route2 && document.visibilityState === "visible" && (top !== window.scrollY || left !== window.scrollX))
+      window.scrollTo({ top, left, behavior: "instant" });
+  } finally {
+    interaction.abort();
   }
 }
 async function init({ freshLogin = false } = {}) {
@@ -19512,6 +19630,7 @@ init_modal();
 init_popover();
 init_toast();
 init_daily_notes_state();
+init_touch_feedback();
 async function handleClick(event) {
   closeMobileMenuOutside(event.target);
   closeMediaNavigation(event.target);
@@ -19529,6 +19648,7 @@ async function handleClick(event) {
   }
   if (runtime.activePopover?.node.contains(target) && !["reset-draft", "draft-sort"].includes(target.dataset.action)) closePopover();
   if (target.dataset.nav) {
+    if (target.matches(".mobile-nav-item") && target.dataset.nav !== state.page) haptic();
     event.preventDefault();
     if (target.dataset.notesCategory || target.dataset.notesDate) {
       if (target.dataset.notesCategory) setDailyNotesRouteCategory(target.dataset.notesCategory);
@@ -19547,6 +19667,11 @@ async function handleClick(event) {
 }
 function handleChange(event) {
   const el3 = event.target;
+  if (el3.id === "touch-vibration") {
+    setVibration(el3.checked);
+    return;
+  }
+  if (el3.dataset?.todoId || el3.dataset?.futureTodoId) haptic();
   if (el3.id === "todo-completed-mode") {
     changeTodoCompletedMode(el3.value);
     return;
@@ -19651,18 +19776,19 @@ function handlePopstate() {
   readRoute();
   if (state.me) {
     updateRoute();
-    renderShell();
+    transitionRoute(renderShell, true);
   }
 }
 function registerEvents2() {
   registerTodosClock();
+  document.addEventListener("visibilitychange", refreshForeground);
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);
   document.addEventListener("click", handleClick);
   document.addEventListener("change", handleChange);
   document.addEventListener("toggle", handleToggle, true);
   document.addEventListener("input", handleInput);
   document.addEventListener("keydown", handleKeydown);
-  document.addEventListener("submit", handleFormSubmit);
+  document.addEventListener("submit", (event) => touchSubmit(event, handleFormSubmit));
   window.addEventListener("resize", handleResize);
   window.addEventListener("popstate", handlePopstate);
 }

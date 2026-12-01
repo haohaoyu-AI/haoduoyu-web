@@ -366,7 +366,7 @@ async function handle(request,env,trace) {
     headers['Content-Length']=String(asset.length);
   }
   const content=name==='api-docs'&&env.PUBLIC_BUSINESS_MODE==='1'?publicBusinessDocs(asset.content):asset.content;
-  return new Response(method==='HEAD'?null:content,{headers});
+  return new Response(method==='HEAD'?null:asset.encoding==='base64'?Uint8Array.from(atob(content),c=>c.charCodeAt(0)):content,{headers});
 }
 export default {
   async fetch(request,env) {
