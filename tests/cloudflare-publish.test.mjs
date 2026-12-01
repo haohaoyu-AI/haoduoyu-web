@@ -667,3 +667,18 @@ test('diagnostic metadata cannot collide with a documented type field',async()=>
   assert.equal(exported.value_type,'object');assert.deepEqual(exported.type,{value_type:'string'});
   assert.equal(writes(mock).length,0);privateFree(report);
 });
+
+test('read-only inspection identifies only the immediately following commit-annotated candidate',async()=>{
+  const commit='c'.repeat(40);
+  for(const expected of ['CANDIDATE_VERIFIED','CANDIDATE_COMMIT_MISMATCH','CANDIDATE_NOT_NEXT_VERSION']){
+    const mock=mockCloudflare(),candidate=mock.state.versions.get(NEW);
+    mock.state.latest=NEW;
+    candidate.annotations={'workers/commit_sha':expected==='CANDIDATE_COMMIT_MISMATCH'?'d'.repeat(40):commit};
+    if(expected==='CANDIDATE_NOT_NEXT_VERSION')candidate.number++;
+    const report=await diagnoseExistingWorker({...config,sourceReferenceVersion:NEW,expectedSourceCommit:commit},{request:mock.request});
+    assert.equal(report.code,expected);assert.equal(report.current.active_version_id,OLD);
+    if(expected==='CANDIDATE_VERIFIED')assert.deepEqual(report.candidate,{version_id:NEW,commit,previous_number:1,number:2});
+    else assert.equal(report.candidate,undefined);
+    assert.equal(writes(mock).length,0);privateFree(report);
+  }
+});
