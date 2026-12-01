@@ -6,6 +6,10 @@ on:
         description: Exact current 100% production Worker version UUID to inspect
         required: true
         type: string
+      inspect_preview_settings:
+        description: Read the current Worker preview availability flags (GET only)
+        type: boolean
+        default: false
       source_reference_version:
         description: Optional prior version UUID whose source commit annotation is known
         required: false
@@ -37,6 +41,7 @@ jobs:
       - name: Inspect configuration with GET requests only
         env:
           RELEASE_OPERATION: inspect
+          INSPECT_PREVIEW_SETTINGS: ${{ inputs.inspect_preview_settings }}
           EXPECTED_CURRENT_VERSION: ${{ inputs.expected_current_version }}
           SOURCE_REFERENCE_VERSION: ${{ inputs.source_reference_version }}
           EXPECTED_SOURCE_COMMIT: ${{ inputs.expected_source_commit }}

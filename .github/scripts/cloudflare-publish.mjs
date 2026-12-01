@@ -288,6 +288,11 @@ export async function diagnoseExistingWorker(config,{request=fetch,timeoutMs=300
       check(identifier(config.sourceReferenceVersion)&&/^[0-9a-f]{40}$/.test(config.expectedSourceCommit??''),'INVALID_SOURCE_REFERENCE');
     check(Number.isSafeInteger(timeoutMs)&&timeoutMs>0&&timeoutMs<=60000,'INVALID_TIMEOUT');
     const api=client(config,request,timeoutMs,true),raw=await readState(api,config.expectedCurrentVersion);
+    if(config.inspectPreviewSettings) {
+      const settings=await api('/subdomain');
+      check(typeof settings?.enabled==='boolean'&&typeof settings.previews_enabled==='boolean','PREVIEW_SETTINGS_UNCONFIRMED');
+      report.preview={workers_dev_enabled:settings.enabled,version_urls_enabled:settings.previews_enabled};
+    }
     report.shapes=diagnosticShapes(raw);
     // Only fixed mode enums, counts and equality; no setting contents or hashes.
     report.configuration=diagnosticConfiguration(raw);
@@ -437,7 +442,7 @@ export async function main(env=process.env,{request=fetch,read=readFile,output=c
       // It remains restricted to the same repository, main and manual workflow.
       check(env.GITHUB_REPOSITORY===repository&&env.GITHUB_REF==='refs/heads/main'&&
         env.GITHUB_EVENT_NAME==='workflow_dispatch','INVALID_DIAGNOSTIC_CONTEXT');
-      report=await diagnoseExistingWorker({...target,
+      report=await diagnoseExistingWorker({...target,inspectPreviewSettings:env.INSPECT_PREVIEW_SETTINGS==='true',
         ...(env.SOURCE_REFERENCE_VERSION?{sourceReferenceVersion:env.SOURCE_REFERENCE_VERSION}:{}),
         ...(env.EXPECTED_SOURCE_COMMIT?{expectedSourceCommit:env.EXPECTED_SOURCE_COMMIT}:{})},{request});
     }else {

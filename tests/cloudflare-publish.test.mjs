@@ -495,6 +495,17 @@ test('diagnostics inspect a valid production shape using GET only and never publ
   assert.equal(writes(mock).length,0);assert.equal(mock.state.active,OLD);assert.equal(mock.state.latest,OLD);
   privateFree(report);
 });
+test('preview diagnostic reports only the two hosted flags using GET',async()=>{
+  for(const flag of [true,false,undefined]) {
+    const mock=mockCloudflare(({path})=>path==='/subdomain'?Response.json({
+      success:true,result:{enabled:false,previews_enabled:flag,extra:SENTINEL}
+    }):undefined);
+    const report=await diagnoseExistingWorker({...config,inspectPreviewSettings:true},{request:mock.request});
+    assert.equal(report.code,flag===undefined?'PREVIEW_SETTINGS_UNCONFIRMED':'PREFLIGHT_VALID');
+    assert.deepEqual(report.preview,flag===undefined?undefined:{workers_dev_enabled:false,version_urls_enabled:flag});
+    assert.ok(mock.calls.every(call=>call.method==='GET')); privateFree(report);
+  }
+});
 test('diagnostics identify placement source and empty-list equivalence without exposing values',async()=>{
   const mock=mockCloudflare(({path,state})=>path==='/script-settings'?
     Response.json({success:true,result:{...state.settings,tags:null,tail_consumers:null}}):undefined);

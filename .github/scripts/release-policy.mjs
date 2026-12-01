@@ -830,7 +830,15 @@ export const pwaTouchRelease=Object.freeze({
   uploadedVersion:'322a9b87-59ce-453a-9f3b-58bf11555c19',
   bytes:3547856,sha256:'5350780fdf19dc7865afe2b7a905ecabcb0a0642ce5b1be40c2f42ec9688a3f9',
   label:'production-pwa-touch'});
-const acceptedRelease=commit=>commit===pwaTouchRelease.commit?pwaTouchRelease:
+// PWA held and quick-tap feedback (#240), checked against the restored desktop baseline.
+export const pwaFeedbackRelease=Object.freeze({
+  commit:'b8cfca78af0d5fc25a55df301bb8a93b466877da',
+  tree:'79a719523d1629a1ce01b69bda11c4e81e53ccaf',
+  baseline:'5425446f-f903-419e-ab58-b917a5020a43',
+  bytes:3555525,sha256:'bff74bda21597f2009d1efb7fc538a7087b960d1a253de9d1e62d03b53226375',
+  label:'production-pwa-held-feedback'});
+const acceptedRelease=commit=>commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
+  commit===pwaTouchRelease.commit?pwaTouchRelease:
   commit===desktopTextRelease.commit?desktopTextRelease:
   commit===ideasSimplifyRelease.commit?ideasSimplifyRelease:
   commit===voicePublicRelease.commit?voicePublicRelease:
