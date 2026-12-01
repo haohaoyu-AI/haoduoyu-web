@@ -5967,15 +5967,19 @@ var init_runtime = __esm({
 });
 
 // web/core/foreground-reads.mjs
+async function fingerprint(value) {
+  const bytes = new TextEncoder().encode(JSON.stringify(value));
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).join(",");
+}
 function observePageRead(page, path, options3, stamp4) {
-  if (options3.method && options3.method !== "GET" || !endpoints[page]?.test(path.split("?")[0])) return;
+  if (!globalThis.crypto?.subtle || options3.method && options3.method !== "GET" || !endpoints[page]?.test(path.split("?")[0])) return;
   if (path.includes("&read_revision=")) return;
   if (current?.stamp !== stamp4) current = { stamp: stamp4, reads: /* @__PURE__ */ new Map() };
   const pageReads = current;
   const headers = options3.headers, envelope2 = options3.envelope;
   const key = JSON.stringify([path, headers, Boolean(envelope2)]);
   return (value) => {
-    if (current === pageReads) pageReads.reads.set(key, { path, headers, envelope: envelope2, value: JSON.stringify(value) });
+    if (current === pageReads) pageReads.reads.set(key, { path, headers, envelope: envelope2, digest: fingerprint(value).catch(() => null) });
   };
 }
 async function pageReadsChanged(stamp4, read2, signal) {
@@ -5984,7 +5988,7 @@ async function pageReadsChanged(stamp4, read2, signal) {
     const { path, headers, envelope: envelope2 } = previous;
     try {
       const data3 = await read2(path, { headers, envelope: envelope2, signal, suppressAuthRedirect: true });
-      return previous.value !== JSON.stringify(data3);
+      return await previous.digest !== await fingerprint(data3);
     } catch (error2) {
       if ([401, 403, 404, 409].includes(error2.status)) return true;
       throw error2;
@@ -6128,12 +6132,13 @@ async function touchSubmit(event, submit) {
     button2?.removeAttribute("data-touch-busy");
   }
 }
-var matches2, touchMode, reduced, vibrationKey, pressTargets, currentTransition, pendingTouchRequests, progressTimer, submissions;
+var matches2, touchMode, standaloneTouch, reduced, vibrationKey, pressTargets, currentTransition, pendingTouchRequests, progressTimer, submissions;
 var init_touch_feedback = __esm({
   "web/core/touch-feedback.mjs"() {
     init_storage();
     matches2 = (query) => globalThis.window?.matchMedia?.(query)?.matches;
     touchMode = () => matches2("(pointer: coarse)");
+    standaloneTouch = () => touchMode() && matches2("(display-mode: standalone)");
     reduced = () => matches2("(prefers-reduced-motion: reduce)");
     vibrationKey = "haoduoyu.touch.vibration";
     pressTargets = "button,a[href],summary,[role=tab],[role=button],[role=checkbox],[role=menuitem],input[type=checkbox],[data-nav],.daily-todo-check,.daily-todo-text";
@@ -6147,8 +6152,7 @@ var api_exports = {};
 __export(api_exports, {
   api: () => api,
   apiNetwork: () => apiNetwork,
-  foregroundChanged: () => foregroundChanged,
-  standaloneTouch: () => standaloneTouch
+  foregroundChanged: () => foregroundChanged
 });
 function apiOptions(options3) {
   const opts = { credentials: "same-origin", ...options3, headers: { Accept: "application/json", ...options3.headers || {} } };
@@ -6219,10 +6223,11 @@ function apiNetwork(path, options3 = {}) {
   const finish = options3.context?.silent ? () => {
   } : beginTouchProgress();
   const remember = standaloneTouch() && observePageRead(state.page, path, options3, foregroundStamp());
-  return readNetwork(path, options3).then((value) => {
-    if (remember) remember(value);
+  const reading = readNetwork(path, options3);
+  return (remember ? reading.then((value) => {
+    remember(value);
     return value;
-  }).finally(finish);
+  }) : reading).finally(finish);
 }
 async function readNetwork(path, options3 = {}) {
   const epoch = runtime.sessionEpoch, identity5 = state.me?.id ?? null;
@@ -6262,7 +6267,7 @@ function api(path, options3 = {}) {
     if (state.me && state.me.id === me.id) state.me = me;
   }, active5);
 }
-var foregroundStamp, standaloneTouch;
+var foregroundStamp;
 var init_api = __esm({
   "web/core/api.mjs"() {
     init_session_index_state();
@@ -6275,7 +6280,6 @@ var init_api = __esm({
     init_foreground_reads();
     init_touch_feedback();
     foregroundStamp = () => JSON.stringify([runtime.sessionEpoch, runtime.renderVersion, location.href]);
-    standaloneTouch = () => touchMode() && window.matchMedia("(display-mode: standalone)").matches;
   }
 });
 
@@ -18587,7 +18591,8 @@ async function renderPage({ foreground = false, signal } = {}) {
   const version2 = ++runtime.renderVersion, page = state.page;
   const context2 = beginPageRequests();
   context2.silent = foreground;
-  signal?.addEventListener("abort", () => context2.controller.abort(), { once: true });
+  const abort = () => context2.controller.abort();
+  signal?.addEventListener("abort", abort, { once: true });
   const counter = $("#page-count");
   if (counter) counter.hidden = true;
   const hasTodos = page === "todos";
@@ -18642,6 +18647,7 @@ async function renderPage({ foreground = false, signal } = {}) {
   } catch (err) {
     if (!foreground && !isRequestAbort(err) && !err.staleSession && version2 === runtime.renderVersion && state.me) setPageBody(`<div class="card error-panel" role="alert"><span class="empty-icon">${icon("info", 23)}</span><h3>本次数据读取失败</h3><p>${e(err.message)}</p><button class="btn" data-action="refresh">${icon("refresh")}重新加载</button></div>`, page);
   } finally {
+    signal?.removeEventListener("abort", abort);
     finishProgress();
     if (!foreground && version2 === runtime.renderVersion) $("#page-content")?.setAttribute("aria-busy", "false");
   }

@@ -2,6 +2,7 @@ import {storage} from "./storage.mjs";
 
 const matches = query => globalThis.window?.matchMedia?.(query)?.matches;
 export const touchMode = () => matches("(pointer: coarse)");
+export const standaloneTouch = () => touchMode() && matches("(display-mode: standalone)");
 const reduced = () => matches("(prefers-reduced-motion: reduce)");
 const vibrationKey = "haoduoyu.touch.vibration";
 

@@ -1,5 +1,5 @@
 import { beginPageRequests, isRequestAbort } from "./core/requests.mjs";
-import { api, foregroundChanged, standaloneTouch } from "./core/api.mjs";
+import { api, foregroundChanged } from "./core/api.mjs";
 import { retryUntil } from "./core/retry-after.mjs";
 import { legacyPages, nav, settingsTabs } from "./core/constants.mjs";
 import { $, $$, e, icon } from "./core/dom.mjs";
@@ -32,7 +32,7 @@ const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
 
-import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
+import {beginTouchProgress, standaloneTouch, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
   review: ["内容复盘", "数据表现与爆款方法沉淀"],
   todos: ["每日待办", "今日任务与日程安排"],
@@ -169,7 +169,8 @@ async function renderPage({foreground = false, signal} = {}) {
   const version = ++runtime.renderVersion, page = state.page;
   const context = beginPageRequests();
   context.silent = foreground;
-  signal?.addEventListener("abort", () => context.controller.abort(), {once:true});
+  const abort = () => context.controller.abort();
+  signal?.addEventListener("abort", abort, {once:true});
   const counter = $("#page-count");
   if (counter) counter.hidden = true;
   const hasTodos = page === "todos";
@@ -223,6 +224,7 @@ async function renderPage({foreground = false, signal} = {}) {
       `error-panel" role="alert"><span class="empty-icon">${icon("info", 23)}</span><h3>本次数据读取失败</h3><p>${e(err.message)}</p>` +
       `<button class="btn" data-action="refresh">${icon("refresh")}重新加载</button></div>`, page);
   } finally {
+    signal?.removeEventListener("abort", abort);
     finishProgress();
     if (!foreground && version === runtime.renderVersion) $("#page-content")?.setAttribute("aria-busy", "false");
   }

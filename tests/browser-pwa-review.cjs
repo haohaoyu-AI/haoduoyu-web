@@ -32,36 +32,41 @@ async function checkGestures(page) {
   };
   try {
     const point=await center(nav);
+    await nav.evaluate(el=>el.addEventListener('pointerdown',()=>{
+      window.pressAtContact=getComputedStyle(el).filter;
+    },{once:true}));
     await touch('touchStart',point);
-    assert.equal(await nav.evaluate(el=>getComputedStyle(el).filter),'brightness(0.88)');
+    const pressAtContact=await page.evaluate(()=>window.pressAtContact);
+    assert.equal(pressAtContact,'brightness(0.88)');
     await touch('touchEnd');
     await page.waitForFunction(()=>!document.querySelector('[data-touch-pressed]'));
+    const rows=page.locator('#todo-items .daily-todo-text');
+    const start=await center(rows.nth(3));
+    const initialScroll=await page.evaluate(()=>window.scrollY);
     await page.evaluate(()=>{
-      const list=document.createElement('ul');list.style.cssText='height:170px;overflow:auto;position:fixed;top:100px;left:20px;z-index:100000;background:white';
-      for(let i=0;i<30;i++) { const li=document.createElement('li'); li.className='daily-todo-row';
-        li.innerHTML='<button class="daily-todo-text" style="height:50px">合成待办</button>';list.append(li); }
-      list.id='drag-fixture'; document.body.append(list);
       window.dragPainted=false;
       new MutationObserver(records=>{if(records.length) window.dragPainted=true;})
-        .observe(list,{attributes:true,subtree:true,attributeFilter:['data-touch-pressed']});
+        .observe(document.querySelector('#todo-items'),{attributes:true,subtree:true,attributeFilter:['data-touch-pressed']});
     });
-    const row=page.locator('#drag-fixture button').nth(2),start=await center(row);
     await touch('touchStart',start);
     for (let step=1;step<=12;step++) {
       await page.waitForTimeout(step===1?16:30);
       await touch('touchMove',{x:start.x,y:start.y-8*step});
     }
     await touch('touchEnd');
-    assert.equal(await page.evaluate(()=>window.dragPainted),false);
-    assert.ok(await page.locator('#drag-fixture').evaluate(el=>el.scrollTop)>0);
-    const tap=page.locator('#drag-fixture button').nth(6);
+    const dragPainted=await page.evaluate(()=>window.dragPainted), scrolled=await page.evaluate(()=>window.scrollY)-initialScroll;
+    assert.equal(dragPainted,false);
+    assert.ok(scrolled>0);
+    assert.equal(await page.locator('#todo-items input:checked').count(),0);
+    const tap=rows.nth(6);
     await tap.evaluate(el=>{
       el.addEventListener('pointerup',()=>{window.tapReleaseFilter=getComputedStyle(el).filter;},{once:true});
     });
     await touch('touchStart',await center(tap)); await touch('touchEnd');
-    assert.equal(await page.evaluate(()=>window.tapReleaseFilter),'brightness(0.88)');
+    const tapReleaseFilter=await page.evaluate(()=>window.tapReleaseFilter);
+    assert.equal(tapReleaseFilter,'brightness(0.88)');
     await page.waitForFunction(()=>!document.querySelector('[data-touch-pressed]'));
-    await page.locator('#drag-fixture').evaluate(el=>el.remove());
+    return {pressAtContact,tapReleaseFilter,dragPainted,scrolled};
   } finally {await cdp.detach();}
 }
 async function checkReview(browser,origin) {
@@ -71,22 +76,31 @@ async function checkReview(browser,origin) {
     await p.locator('#page-content[aria-busy=false]').waitFor();
     assert.equal(await p.locator('#touch-vibration').count(),0);
     assert.equal(await p.evaluate(()=>matchMedia('(pointer:coarse)').matches),false);
+    const media=await p.evaluate(()=>[...document.styleSheets].filter(sheet=>sheet.href?.includes('/mobile.css'))
+      .flatMap(sheet=>[...sheet.cssRules]).find(rule=>rule.conditionText && rule.cssText.includes('[data-touch-pressed]'))?.conditionText);
+    assert.equal(media,'(pointer: coarse)');
   } finally {await desktop.close();}
   const context=await installedContext(browser,true);
   try {
     const page=await context.newPage();
-    let ideas=0, changed=false, reminders=0;
+    let ideas=0, changed=false, reminders=0, reminderDate='2026-01-01';
+    await context.route('**/api/v1/todos?*',route=>{
+      const date=new URL(route.request().url()).searchParams.get('date'), timestamp=date+'T01:00:00Z';
+      const items=Array.from({length:35},(_,i)=>({id:'00000000-0000-4000-8000-'+String(i).padStart(12,'0'),
+        date,text:'合成待办 '+i,completed:false,deleted_at:null,version:1,created_at:timestamp,updated_at:timestamp}));
+      return route.fulfill({json:{data:{items,date,today:date,completed_mode:'strike',preferences_version:1}}});
+    });
     await context.route('**/api/v1/ideas',async route=>{
       ideas++;
       return route.fulfill({json:{data:{items:changed ? [{id:'test',text:'更新后的想法',todos:[],status:'idea',date:'2026-01-01'}] : []}}});
     });
     await context.route('**/api/v1/work-reminders?*',async route=>{
       reminders++;
-      return route.fulfill({json:{data:{items:[],date:'2026-01-01'}}});
+      return route.fulfill({json:{data:{items:[],date:reminderDate}}});
     });
     await page.goto(origin+'/?page=todos');
     await page.locator('#page-content[aria-busy=false]').waitFor();
-    await checkGestures(page);
+    const gestures=await checkGestures(page);
     await page.goto(origin+'/?page=settings');
     await page.locator('#touch-vibration').waitFor();
     await page.locator('[data-action=settings-tab][data-tab=ai]:visible').tap();
@@ -119,7 +133,12 @@ async function checkReview(browser,origin) {
     await page.waitForTimeout(300);
     assert.equal(reminders,reads+1);
     assert.ok(await page.evaluate(()=>!window.blinked && window.before && window.before===document.querySelector('#ai-reminder-list').firstElementChild));
-    record('independent-review',{settingsFocus:'ai',quickTaps:'brightness(0.88)',slowDragPressed:false,rapidTrips:4,
+    const oldHeading=await page.locator('#ai-decision-title span').innerText();
+    reminderDate='2026-01-02';
+    await page.evaluate(()=>window.trip(31000));
+    await page.waitForFunction(old=>document.querySelector('#ai-decision-title span')?.textContent!==old,oldHeading);
+    assert.equal(await page.evaluate(()=>window.blinked),false);
+    record('independent-review',{settingsFocus:'ai',...gestures,rapidTrips:4,
       rapidIdeaReads:0,unchangedIdeaReads:1,unchangedNodePreserved:true,changedIdeasAnimated:false,reminderLoadingFlash:false,desktopVibrationSetting:false});
   } finally {await context.close();}
 }

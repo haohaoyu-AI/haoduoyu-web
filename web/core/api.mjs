@@ -6,7 +6,7 @@ import { assertRequestActive, backgroundRequests, isRequestAbort, pendingGet } f
 import { offlineRequest, captureOfflineRateLimitContext, recordOfflineRateLimit } from "../offline/runtime.mjs";
 import { parseRetryAfter, retryAfterDelay } from "./retry-after.mjs";
 import {observePageRead, pageReadsChanged} from "./foreground-reads.mjs";
-import {beginTouchProgress, touchMode} from "./touch-feedback.mjs";
+import {beginTouchProgress, standaloneTouch} from "./touch-feedback.mjs";
 function apiOptions(options) {
   const opts = { credentials: "same-origin", ...options, headers: { Accept: "application/json", ...options.headers || {} } };
   if (opts.body !== undefined) {
@@ -66,17 +66,14 @@ function apiFailure(path, response, payload, epoch, identity, suppressAuthRedire
   return error;
 }
 const foregroundStamp = () => JSON.stringify([runtime.sessionEpoch, runtime.renderVersion, location.href]);
-export const standaloneTouch = () => touchMode() && window.matchMedia("(display-mode: standalone)").matches;
 export function foregroundChanged(signal) {
   return pageReadsChanged(foregroundStamp(), readNetwork, signal);
 }
 function apiNetwork(path, options = {}) {
   const finish = options.context?.silent ? () => {} : beginTouchProgress();
   const remember = standaloneTouch() && observePageRead(state.page, path, options, foregroundStamp());
-  return readNetwork(path, options).then(value => {
-    if (remember) remember(value);
-    return value;
-  }).finally(finish);
+  const reading = readNetwork(path, options);
+  return (remember ? reading.then(value => { remember(value); return value; }) : reading).finally(finish);
 }
 async function readNetwork(path, options = {}) {
   const epoch = runtime.sessionEpoch, identity = state.me?.id ?? null;
