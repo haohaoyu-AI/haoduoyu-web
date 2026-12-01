@@ -174,7 +174,10 @@ async function renderPage({foreground = false} = {}) {
   const hasTodos = page === "todos";
   const finishProgress = beginTouchProgress();
   if (!foreground) replacePageContent(pageLoading(page));
-  if (hasTodos) loadTodos(context);
+  if (hasTodos) {
+    const loading = loadTodos(context);
+    if (foreground) await loading;
+  }
   $("#page-content")?.setAttribute("aria-busy", "true");
   try {
     let html = "";
@@ -229,15 +232,26 @@ function editingCurrentPage() {
   return Array.from(document.querySelectorAll("#main input,#main textarea,#main select,#main [contenteditable=true]")).some(field => {
     if (field.matches("[contenteditable=true]")) return true;
     if (field.type === "checkbox" || field.type === "radio") return field.checked !== field.defaultChecked;
-    if (field.tagName === "SELECT") return Array.from(field.options).some(option => option.selected !== option.defaultSelected);
+    if (field.tagName === "SELECT") return field.selectedIndex !== Math.max(0, Array.from(field.options).findIndex(option => option.defaultSelected));
     return field.value !== field.defaultValue;
   });
 }
-export function refreshForeground() {
+export async function refreshForeground() {
   if (!window.matchMedia?.("(display-mode: standalone)").matches || document.visibilityState !== "visible" || !state.me) return;
   // Todos already has a draft-preserving visibility watcher.
-  if (state.page === "todos" || editingCurrentPage() || $("#page-content")?.getAttribute("aria-busy") === "true") return;
-  void renderPage({foreground:true});
+  if (state.page === "todos" && !["templates","future"].includes(state.todoPanel)) return;
+  if (editingCurrentPage() || $("#page-content")?.getAttribute("aria-busy") === "true") return;
+  const route = location.href, top = window.scrollY, left = window.scrollX;
+  let interacted = false;
+  const interaction = new AbortController();
+  for (const event of ["pointerdown","wheel","keydown"]) {
+    window.addEventListener(event, () => { interacted = true; }, {once:true, passive:true, signal:interaction.signal});
+  }
+  try {
+    await renderPage({foreground:true});
+    if (!interacted && location.href === route && document.visibilityState === "visible" && (top !== window.scrollY || left !== window.scrollX))
+      window.scrollTo({top, left, behavior:"instant"});
+  } finally { interaction.abort(); }
 }
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();

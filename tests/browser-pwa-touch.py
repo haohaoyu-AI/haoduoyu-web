@@ -53,11 +53,14 @@ def capture(browser, devices, variant):
                 "username": credentials("USERNAME"), "password": credentials("PASSWORD")}, headers={"Origin":origin})
             assert result.ok, result.status
             page = ctx.new_page()
+            if mobile:
+                ctx.new_cdp_session(page).send("Emulation.setEmulatedMedia", {"features":[{"name":"display-mode","value":"standalone"}]})
             page.clock.set_fixed_time("2026-10-23T15:59:58Z")
             page.goto(origin + "/?page=todos", wait_until="networkidle")
             expect(page.locator("#todo-text")).to_be_visible()
             page.wait_for_timeout(600)
             if mobile:
+                assert page.evaluate("matchMedia('(display-mode: standalone)').matches")
                 for name in ["ideas", "todos"]:
                     page.locator(".mobile-nav-item[data-nav=" + name + "]").tap()
                     page.wait_for_timeout(650)
@@ -68,6 +71,12 @@ def capture(browser, devices, variant):
                 check.tap()
                 page.wait_for_timeout(800)
                 page.screenshot(path=out / (variant + "-mobile.png"))
+                ctx.grant_permissions(["microphone"], origin=origin)
+                mic = page.locator("#todo-form [data-action=voice-toggle]")
+                mic.tap()
+                expect(mic).to_have_class(re.compile("is-recording"))
+                # Leave the page to cancel. No recording goes to a transcription service.
+                page.locator(".mobile-nav-item[data-nav=ideas]").tap()
             else:
                 page.screenshot(path=out / (variant + "-desktop.png"), animations="disabled")
             video = page.video
@@ -81,7 +90,7 @@ def capture(browser, devices, variant):
 
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch()
+    browser = pw.chromium.launch(args=["--use-fake-device-for-media-stream"])
     for version in ["before", "after"]:
         capture(browser, pw.devices, version)
     browser.close()

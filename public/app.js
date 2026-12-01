@@ -18477,7 +18477,10 @@ async function renderPage({ foreground = false } = {}) {
   const hasTodos = page === "todos";
   const finishProgress = beginTouchProgress();
   if (!foreground) replacePageContent(pageLoading(page));
-  if (hasTodos) loadTodos(context);
+  if (hasTodos) {
+    const loading = loadTodos(context);
+    if (foreground) await loading;
+  }
   $("#page-content")?.setAttribute("aria-busy", "true");
   try {
     let html = "";
@@ -18532,14 +18535,29 @@ function editingCurrentPage() {
   return Array.from(document.querySelectorAll("#main input,#main textarea,#main select,#main [contenteditable=true]")).some((field2) => {
     if (field2.matches("[contenteditable=true]")) return true;
     if (field2.type === "checkbox" || field2.type === "radio") return field2.checked !== field2.defaultChecked;
-    if (field2.tagName === "SELECT") return Array.from(field2.options).some((option) => option.selected !== option.defaultSelected);
+    if (field2.tagName === "SELECT") return field2.selectedIndex !== Math.max(0, Array.from(field2.options).findIndex((option) => option.defaultSelected));
     return field2.value !== field2.defaultValue;
   });
 }
-function refreshForeground() {
+async function refreshForeground() {
   if (!window.matchMedia?.("(display-mode: standalone)").matches || document.visibilityState !== "visible" || !state.me) return;
-  if (state.page === "todos" || editingCurrentPage() || $("#page-content")?.getAttribute("aria-busy") === "true") return;
-  void renderPage({ foreground: true });
+  if (state.page === "todos" && !["templates", "future"].includes(state.todoPanel)) return;
+  if (editingCurrentPage() || $("#page-content")?.getAttribute("aria-busy") === "true") return;
+  const route2 = location.href, top = window.scrollY, left = window.scrollX;
+  let interacted = false;
+  const interaction = new AbortController();
+  for (const event of ["pointerdown", "wheel", "keydown"]) {
+    window.addEventListener(event, () => {
+      interacted = true;
+    }, { once: true, passive: true, signal: interaction.signal });
+  }
+  try {
+    await renderPage({ foreground: true });
+    if (!interacted && location.href === route2 && document.visibilityState === "visible" && (top !== window.scrollY || left !== window.scrollX))
+      window.scrollTo({ top, left, behavior: "instant" });
+  } finally {
+    interaction.abort();
+  }
 }
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
