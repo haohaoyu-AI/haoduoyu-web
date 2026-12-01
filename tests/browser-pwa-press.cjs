@@ -117,6 +117,7 @@ async function run() {
       verifyPressed(await hold(page,nav,label+'-cancel',{cancel:true}));
       await ctx.close();
     }
+    await require('./browser-pwa-preview.cjs').inspectPreview(browser,origin);
   } finally {await browser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});

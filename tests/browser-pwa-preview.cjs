@@ -4,16 +4,17 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {hold,verifyPressed,hash} = require('./pwa-press-probe.cjs');
 
-async function inspect() {
+function candidateOrigin() {
   const id = process.env.UPLOADED_VERSION;
   assert.match(id||'',/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/);
   const subdomain = process.env.CLOUDFLARE_WORKERS_SUBDOMAIN;
   assert.match(subdomain||'',/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/);
-  const origin = 'https://'+id.slice(0,8)+'-haoduoyu-prod.'+subdomain+'.workers.dev';
+  return 'https://'+id.slice(0,8)+'-haoduoyu-prod.'+subdomain+'.workers.dev';
+}
+async function inspectPreview(browser,origin) {
   const expected = /name="haoduoyu-shell-version" content="([a-f0-9]{64})"/.exec(readFileSync('public/index.html','utf8'))[1];
-  const browser = await chromium.launch();
+  const context = await browser.newContext({...devices['Pixel 7'],serviceWorkers:'block',acceptDownloads:false});
   try {
-    const context = await browser.newContext({...devices['Pixel 7'],serviceWorkers:'block',acceptDownloads:false});
     await context.routeWebSocket('**/*',socket=>socket.close());
     await context.route('**/*',async route=>{
       const req=route.request();
@@ -40,7 +41,12 @@ async function inspect() {
     });
     await page.locator('.mobile-nav-item[data-nav=ideas]').tap();await page.locator('.ideas-page').waitFor();
     assert.ok(await page.evaluate(()=>window.previewTransitions>0));
-    console.log('Verified read-only version preview: candidate '+id+', shell '+expected+', held feedback and navigation.');
-  } finally {await browser.close();}
+    console.log('Verified read-only preview '+origin+', shell '+expected+', held feedback and navigation.');
+  } finally {await context.close();}
 }
-inspect().catch(error=>{console.error(error);process.exitCode=1;});
+async function main() {
+  const origin=candidateOrigin(), browser=await chromium.launch();
+  try {await inspectPreview(browser,origin);} finally {await browser.close();}
+}
+module.exports={inspectPreview};
+if (require.main===module) main().catch(error=>{console.error(error);process.exitCode=1;});

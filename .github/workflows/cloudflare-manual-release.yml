@@ -255,8 +255,14 @@ jobs:
         run: node .github/scripts/release-policy.mjs artifact
       - name: Identify releases containing the PWA touch changes
         id: touch
+        env:
+          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
         run: |
           if git merge-base --is-ancestor be22121f1ccfdcec74040e013a64d26e73737fcc "$TARGET_COMMIT"; then
+            if ! [[ "$CLOUDFLARE_WORKERS_SUBDOMAIN" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+              echo "::error::Configure the Workers subdomain for candidate preview before uploading."
+              exit 1
+            fi
             echo "required=true" >> "$GITHUB_OUTPUT"
           else
             result=$?
