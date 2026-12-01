@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const {devices} = require('playwright-core');
 const {record} = require('./pwa-press-probe.cjs');
+const {checkTransparentPress} = require('./pwa-transparent-press.cjs');
 
 async function installedContext(browser, mobile) {
   const context = await browser.newContext({...mobile ? devices['Pixel 7'] : {viewport:{width:1366,height:900}},serviceWorkers:'block'});
@@ -80,7 +81,27 @@ async function checkGestures(page) {
     return {pressAtContact,tapReleaseFilter,releaseDuration,dragPainted,scrolled};
   } finally {await cdp.detach();}
 }
+async function checkDesktopBack(browser,origin) {
+  const page=await browser.newPage({viewport:{width:1366,height:900},serviceWorkers:'block'});
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  try {
+    await page.goto(origin+'/?page=review');
+    await page.locator('#content-review').waitFor();
+    await page.locator('#page-content[aria-busy=false]').waitFor();
+    const reviewUrl=page.url();
+    await page.locator('.nav-item[data-nav=todos]:visible').click();
+    await page.locator('#daily-todos').waitFor();
+    await page.goBack();
+    await page.locator('#content-review').waitFor();
+    await page.locator('#page-content[aria-busy=false]').waitFor();
+    assert.equal(page.url(),reviewUrl);
+    assert.deepEqual(errors,[]);
+    record('desktop-review-back',{route:'review → todos → review',pageErrors:errors});
+  } finally {await page.close();}
+}
 async function checkReview(browser,origin) {
+  await checkDesktopBack(browser,origin);
   const desktop=await installedContext(browser,false);
   try {
     const p=await desktop.newPage(); await p.goto(origin+'/?page=settings');
@@ -111,6 +132,7 @@ async function checkReview(browser,origin) {
     });
     await page.goto(origin+'/?page=todos');
     await page.locator('#page-content[aria-busy=false]').waitFor();
+    await checkTransparentPress(page);
     const gestures=await checkGestures(page);
     await page.goto(origin+'/?page=settings');
     await page.locator('#touch-vibration').waitFor();

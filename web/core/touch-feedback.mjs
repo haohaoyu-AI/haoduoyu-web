@@ -42,7 +42,7 @@ export function registerTouchPress() {
     if (!control || control.matches(":disabled,[aria-disabled=true]")) return;
     const list = Boolean(control.closest(".daily-todo-row,.idea-card,[role=listitem],li"));
     contact = {id:event.pointerId, x:event.clientX, y:event.clientY, control, list, shownAt:null};
-    if (list) showTimer = setTimeout(show, 80);
+    if (list && !control.matches(".todo-row-menu")) showTimer = setTimeout(show, 80);
     else show();
   }, options);
   document.addEventListener("pointermove", event => {

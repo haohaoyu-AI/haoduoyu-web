@@ -364,7 +364,7 @@ function registerEvents() {
   });
   document.addEventListener('keydown', onReviewKeydown);
   window.addEventListener('popstate',() => { if (!root()) return; const next = route(); if (next.account !== vm.account) void loadContentReview(pageContext); 
-    else { syncViewFromRoute(); paintContentReviewPage(); if (!context?.silent) focusBenchmark(vm.benchmark); } });
+    else { syncViewFromRoute(); paintContentReviewPage(); focusBenchmark(vm.benchmark); } });
 }
 
 const ARTICLE_VIEW_KEY = 'haoduoyu-review-article-view';

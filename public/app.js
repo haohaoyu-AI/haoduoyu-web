@@ -173,8 +173,8 @@ function backgroundRequests() {
   }
   return backgroundContext;
 }
-function assertRequestActive(context2, signal) {
-  if (context2.controller.signal.aborted || signal?.aborted) throw requestAbort();
+function assertRequestActive(context, signal) {
+  if (context.controller.signal.aborted || signal?.aborted) throw requestAbort();
 }
 function requestKey(path, options3, envelope2) {
   const settings = {};
@@ -222,13 +222,13 @@ function subscribeRequest(entry, signal) {
     if (contextSignal.aborted || signal?.aborted) abort();
   });
 }
-function pendingGet(path, options3, envelope2, context2, factory) {
-  assertRequestActive(context2, options3.signal);
+function pendingGet(path, options3, envelope2, context, factory) {
+  assertRequestActive(context, options3.signal);
   const key = requestKey(path, options3, envelope2) ?? /* @__PURE__ */ Symbol("unshared request");
-  let entry = context2.pending.get(key);
+  let entry = context.pending.get(key);
   if (!entry) {
-    entry = { key, context: context2, controller: new AbortController(), consumers: /* @__PURE__ */ new Set(), done: false };
-    context2.pending.set(key, entry);
+    entry = { key, context, controller: new AbortController(), consumers: /* @__PURE__ */ new Set(), done: false };
+    context.pending.set(key, entry);
     let pending;
     try {
       pending = factory(entry.controller.signal);
@@ -952,12 +952,12 @@ var init_login = __esm({
 });
 
 // web/ui/modal.mjs
-function openModal(title, body4, { drawer: drawer2 = false, context: context2 = "" } = {}) {
+function openModal(title, body4, { drawer: drawer2 = false, context = "" } = {}) {
   cancelModalRequests();
   closePopover();
   runtime.modalRequestVersion++;
   if (!$("#overlay").contains(document.activeElement)) runtime.lastFocus = document.activeElement;
-  $("#overlay").innerHTML = `<div class="modal-backdrop ${drawer2 ? "drawer-backdrop" : ""}"><section class="modal ${drawer2 ? "drawer" : ""}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><header class="modal-head"><div>${context2}<h2 id="modal-title">${e(title)}</h2></div><button class="icon-button" data-action="close-modal" aria-label="关闭">${icon("close", 20)}</button></header><div class="modal-body">${body4}</div></section></div>`;
+  $("#overlay").innerHTML = `<div class="modal-backdrop ${drawer2 ? "drawer-backdrop" : ""}"><section class="modal ${drawer2 ? "drawer" : ""}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><header class="modal-head"><div>${context}<h2 id="modal-title">${e(title)}</h2></div><button class="icon-button" data-action="close-modal" aria-label="关闭">${icon("close", 20)}</button></header><div class="modal-body">${body4}</div></section></div>`;
   document.body.style.overflow = "hidden";
   requestAnimationFrame(() => {
     const field2 = $("input:not([type=checkbox]),select,textarea,button", $("#overlay"));
@@ -1432,8 +1432,8 @@ function notesContext({ db, getScope, getGeneration = () => 0, now = Date.now, l
   const capabilityKey = (scope) => entityKey(scope, "capability:note-entry");
   return { db, capture, load: load2, capabilityKey, now, labelsV1 };
 }
-function readingMethods(context2) {
-  const { db, capture, load: load2, capabilityKey } = context2;
+function readingMethods(context) {
+  const { db, capture, load: load2, capabilityKey } = context;
   async function capability() {
     const owner2 = capture();
     const record = await db.transaction(["meta"], "readonly", (tx) => tx.get("meta", capabilityKey(owner2.scope)));
@@ -1496,12 +1496,12 @@ function readingMethods(context2) {
   }
   return { read: read2, capability, fence };
 }
-function writingMethods(context2) {
-  const { db, capture, capabilityKey, now } = context2;
+function writingMethods(context) {
+  const { db, capture, capabilityKey, now } = context;
   async function write(path, route2, value, { baseline } = {}) {
     route2 ||= noteReadRoute(path);
     if (!route2) throw missing2();
-    const owner2 = capture(), data3 = checkedResponse(route2, value, context2.labelsV1);
+    const owner2 = capture(), data3 = checkedResponse(route2, value, context.labelsV1);
     const incoming = route2.kind === "note_entry" ? [data3] : data3.entries;
     await db.transaction(["entities", "meta"], "readwrite", async (tx) => {
       owner2.active();
@@ -1545,7 +1545,7 @@ function writingMethods(context2) {
       owner2.active();
     });
     owner2.active();
-    const result = await context2.read(path, route2);
+    const result = await context.read(path, route2);
     owner2.active();
     return result.data;
   }
@@ -1568,10 +1568,10 @@ function writingMethods(context2) {
   return { write, captureAcknowledged };
 }
 function createNotesCache(options3) {
-  const context2 = notesContext(options3);
-  const reading = readingMethods(context2);
-  Object.assign(context2, reading);
-  return { ...reading, ...writingMethods(context2) };
+  const context = notesContext(options3);
+  const reading = readingMethods(context);
+  Object.assign(context, reading);
+  return { ...reading, ...writingMethods(context) };
 }
 var uuidPattern, hashPattern, isObject, fail, missing2, validDay, timestamp, noteEntity, removed, liveOperation;
 var init_notes = __esm({
@@ -2067,11 +2067,11 @@ function contextFor({ conflict, remote, choice, uuid: uuid5 }) {
   };
   return { type, scope, id: id2, local, remote, choice, fresh, reserve };
 }
-function operation(context2, id2, method2, path, body4, value, base = null, deleted2 = false) {
+function operation(context, id2, method2, path, body4, value, base = null, deleted2 = false) {
   const local = { ...value, id: id2, version: (body4.version || 0) + 1, can_edit: true, deleted: deleted2, deleted_at: null };
   return {
-    scope: context2.scope,
-    entity_type: context2.type,
+    scope: context.scope,
+    entity_type: context.type,
     entity_id: id2,
     method: method2,
     path,
@@ -2080,56 +2080,56 @@ function operation(context2, id2, method2, path, body4, value, base = null, dele
     local
   };
 }
-function copyResult(context2, id2, operations) {
+function copyResult(context, id2, operations) {
   return {
     mode: "copy",
     target_id: id2,
     operations,
-    explanation: removed2(context2.local) ? "将删除前的本机内容另存为新记录，原记录保持原状。" : "将本机内容另存为新记录，原记录保持原状。"
+    explanation: removed2(context.local) ? "将删除前的本机内容另存为新记录，原记录保持原状。" : "将本机内容另存为新记录，原记录保持原状。"
   };
 }
-function todoPlan(context2, value) {
-  const { id: id2, remote, local, choice, fresh } = context2, path = "/todos/" + id2;
+function todoPlan(context, value) {
+  const { id: id2, remote, local, choice, fresh } = context, path = "/todos/" + id2;
   if (choice === "use-local" && remote && !removed2(remote) && remote.date === value.date && remote.text === value.text) {
     const method2 = removed2(local) ? "DELETE" : "PATCH";
     const body4 = method2 === "DELETE" ? { date: value.date, version: remote.version } : { completed: value.completed, version: remote.version };
     return {
       mode: "replace",
       target_id: id2,
-      operations: [operation(context2, id2, method2, path, body4, value, remote, method2 === "DELETE")]
+      operations: [operation(context, id2, method2, path, body4, value, remote, method2 === "DELETE")]
     };
   }
   const target = fresh(), created = { ...value, completed: false };
-  const operations = [operation(context2, target, "POST", "/todos", { id: target, date: value.date, text: value.text }, created)];
-  if (value.completed) operations.push(operation(context2, target, "PATCH", "/todos/" + target, { completed: true, version: 1 }, value));
-  return copyResult(context2, target, operations);
+  const operations = [operation(context, target, "POST", "/todos", { id: target, date: value.date, text: value.text }, created)];
+  if (value.completed) operations.push(operation(context, target, "PATCH", "/todos/" + target, { completed: true, version: 1 }, value));
+  return copyResult(context, target, operations);
 }
-function undatedPlan(context2, value) {
-  const { id: id2, remote, local, choice, fresh } = context2, path = "/unscheduled-todos/" + id2;
+function undatedPlan(context, value) {
+  const { id: id2, remote, local, choice, fresh } = context, path = "/unscheduled-todos/" + id2;
   if (choice === "use-local" && remote && !removed2(remote) && remote.text === value.text) {
     const method2 = removed2(local) ? "DELETE" : "PATCH";
     const body4 = method2 === "DELETE" ? { version: remote.version } : { completed: value.completed, version: remote.version };
-    return { mode: "replace", target_id: id2, operations: [operation(context2, id2, method2, path, body4, value, remote, method2 === "DELETE")] };
+    return { mode: "replace", target_id: id2, operations: [operation(context, id2, method2, path, body4, value, remote, method2 === "DELETE")] };
   }
   const target = fresh(), created = { ...value, completed: false };
-  const operations = [operation(context2, target, "POST", "/unscheduled-todos", { id: target, text: value.text }, created)];
-  if (value.completed) operations.push(operation(context2, target, "PATCH", "/unscheduled-todos/" + target, { completed: true, version: 1 }, value));
-  return copyResult(context2, target, operations);
+  const operations = [operation(context, target, "POST", "/unscheduled-todos", { id: target, text: value.text }, created)];
+  if (value.completed) operations.push(operation(context, target, "PATCH", "/unscheduled-todos/" + target, { completed: true, version: 1 }, value));
+  return copyResult(context, target, operations);
 }
-function templatePlan(context2, value) {
-  const { id: id2, remote, local, choice, fresh } = context2;
+function templatePlan(context, value) {
+  const { id: id2, remote, local, choice, fresh } = context;
   if (choice === "use-local" && remote && !removed2(remote)) {
     const method2 = removed2(local) ? "DELETE" : "PATCH", body4 = { version: remote.version };
     if (method2 === "PATCH") body4.text = value.text;
     return { mode: "replace", target_id: id2, operations: [
-      operation(context2, id2, method2, "/todo-templates/" + id2, body4, value, remote, method2 === "DELETE")
+      operation(context, id2, method2, "/todo-templates/" + id2, body4, value, remote, method2 === "DELETE")
     ] };
   }
   const target = fresh();
-  return copyResult(context2, target, [operation(context2, target, "POST", "/todo-templates", { id: target, text: value.text }, value)]);
+  return copyResult(context, target, [operation(context, target, "POST", "/todo-templates", { id: target, text: value.text }, value)]);
 }
-function notePlan(context2, value) {
-  const { id: id2, remote, local, choice, fresh } = context2;
+function notePlan(context, value) {
+  const { id: id2, remote, local, choice, fresh } = context;
   if (choice === "use-local" && remote && !removed2(remote) && remote.category === value.category && remote.date === value.date && (local.labels_version !== 1 || remote.labels_version === 1 && remote.label === (value.label ?? null))) {
     const method2 = removed2(local) ? "DELETE" : "PUT", body5 = { version: remote.version, save_id: fresh() };
     if (method2 === "PUT") {
@@ -2137,41 +2137,41 @@ function notePlan(context2, value) {
       Object.assign(body5, fields4);
     }
     return { mode: "replace", target_id: id2, operations: [
-      operation(context2, id2, method2, "/note-entries/" + id2, body5, value, remote, method2 === "DELETE")
+      operation(context, id2, method2, "/note-entries/" + id2, body5, value, remote, method2 === "DELETE")
     ] };
   }
   const target = fresh(), body4 = { ...value, version: 0, save_id: fresh() };
-  return copyResult(context2, target, [operation(context2, target, "PUT", "/note-entries/" + target, body4, value)]);
+  return copyResult(context, target, [operation(context, target, "PUT", "/note-entries/" + target, body4, value)]);
 }
 function liveMemoGroup(group) {
   return group && uuidPattern3.test(group.id) && revision(group.version) && group.deleted_at === null && !group.deleted && (group.position === void 0 || Number.isSafeInteger(group.position) && group.position >= 0 && group.position <= 1e6);
 }
-function memoOperation(context2, id2, body4, value, base = null) {
-  const kind = context2.type === "memo_note" ? "notes" : "groups";
-  const result = operation(context2, id2, "PUT", "/memos/" + kind + "/" + id2, body4, value, base);
-  if (context2.type === "memo_note") Object.assign(result, { protocol: 2, depends_on: ["memo-group:" + body4.group_id] });
+function memoOperation(context, id2, body4, value, base = null) {
+  const kind = context.type === "memo_note" ? "notes" : "groups";
+  const result = operation(context, id2, "PUT", "/memos/" + kind + "/" + id2, body4, value, base);
+  if (context.type === "memo_note") Object.assign(result, { protocol: 2, depends_on: ["memo-group:" + body4.group_id] });
   return result;
 }
-function memoParentCopy(context2, value, groups) {
+function memoParentCopy(context, value, groups) {
   const live3 = groups.filter(liveMemoGroup).sort((a, b) => (a.position || 0) - (b.position || 0) || a.id.localeCompare(b.id));
   const operations = [];
   let parent = live3[0]?.id.toLowerCase();
   if (!parent) {
-    parent = context2.fresh();
+    parent = context.fresh();
     const groupValue = { title: "本机冲突副本", position: 0 };
-    const groupBody = { ...groupValue, version: 0, save_id: context2.fresh() };
-    operations.push(memoOperation({ ...context2, type: "memo_group" }, parent, groupBody, groupValue));
+    const groupBody = { ...groupValue, version: 0, save_id: context.fresh() };
+    operations.push(memoOperation({ ...context, type: "memo_group" }, parent, groupBody, groupValue));
   }
-  const target = context2.fresh(), local = { ...value, group_id: parent };
-  const body4 = { ...local, version: 0, save_id: context2.fresh() };
-  operations.push(memoOperation(context2, target, body4, local));
+  const target = context.fresh(), local = { ...value, group_id: parent };
+  const body4 = { ...local, version: 0, save_id: context.fresh() };
+  operations.push(memoOperation(context, target, body4, local));
   return {
-    ...copyResult(context2, target, operations),
+    ...copyResult(context, target, operations),
     explanation: "原笔记所在位置已不可用，将本机正文另存为新笔记，原内容保留。"
   };
 }
-function memoPlan(context2, value, groups) {
-  const { id: id2, remote, local, choice, fresh, type } = context2;
+function memoPlan(context, value, groups) {
+  const { id: id2, remote, local, choice, fresh, type } = context;
   if (removed2(local)) return {
     mode: "blocked",
     operations: [],
@@ -2179,27 +2179,27 @@ function memoPlan(context2, value, groups) {
     explanation: "本机保留的是删除意图；备忘录删除需联网确认，原文与冲突仍保留。"
   };
   if (type === "memo_note" && !groups.some((group) => group?.id === value.group_id && liveMemoGroup(group)))
-    return memoParentCopy(context2, value, groups);
+    return memoParentCopy(context, value, groups);
   const replace = choice === "use-local" && remote && !removed2(remote) && (type !== "memo_note" || remote.group_id === value.group_id);
   const target = replace ? id2 : fresh(), body4 = { ...value, version: replace ? remote.version : 0, save_id: fresh() };
-  const operations = [memoOperation(context2, target, body4, value, replace ? remote : null)];
-  return replace ? { mode: "replace", target_id: target, operations } : copyResult(context2, target, operations);
+  const operations = [memoOperation(context, target, body4, value, replace ? remote : null)];
+  return replace ? { mode: "replace", target_id: target, operations } : copyResult(context, target, operations);
 }
 function planConflictResolution({ conflict, remote = null, choice, groups = [], uuid: uuid5 = () => crypto.randomUUID() }) {
-  const context2 = contextFor({ conflict, remote, choice, uuid: uuid5 });
-  if (choice === "use-server") return { mode: "server", target_id: context2.id, operations: [] };
-  if (choice === "use-local" && removed2(context2.local) && (!remote || removed2(remote)))
-    return { mode: "server", target_id: context2.id, operations: [], explanation: "线上已删除，确认删除结果；删除前原文仍保留。" };
+  const context = contextFor({ conflict, remote, choice, uuid: uuid5 });
+  if (choice === "use-server") return { mode: "server", target_id: context.id, operations: [] };
+  if (choice === "use-local" && removed2(context.local) && (!remote || removed2(remote)))
+    return { mode: "server", target_id: context.id, operations: [], explanation: "线上已删除，确认删除结果；删除前原文仍保留。" };
   if (!Array.isArray(groups)) invalid();
-  context2.reserve(groups.map((group) => group?.id));
-  if (context2.type === "note_entry" && context2.local?.labels_version !== 1 && remote?.labels_version === 1 && remote.label !== null)
+  context.reserve(groups.map((group) => group?.id));
+  if (context.type === "note_entry" && context.local?.labels_version !== 1 && remote?.labels_version === 1 && remote.label !== null)
     throw new TypeError("标签尚未核实，请联网读取后重新核对；原文已保留。");
-  const value = content(context2.local, context2.type);
-  if (context2.type === "todo") return todoPlan(context2, value);
-  if (context2.type === "unscheduled_todo") return undatedPlan(context2, value);
-  if (context2.type === "template") return templatePlan(context2, value);
-  if (context2.type === "note_entry") return notePlan(context2, value);
-  return memoPlan(context2, value, groups);
+  const value = content(context.local, context.type);
+  if (context.type === "todo") return todoPlan(context, value);
+  if (context.type === "unscheduled_todo") return undatedPlan(context, value);
+  if (context.type === "template") return templatePlan(context, value);
+  if (context.type === "note_entry") return notePlan(context, value);
+  return memoPlan(context, value, groups);
 }
 var prefixes, uuidPattern3, clientIdPattern, removed2, revision, plain, invalid;
 var init_conflict_plan = __esm({
@@ -2865,15 +2865,15 @@ async function noteCapacity(tx, operation2, old) {
   }
   if (count3 >= 200) throw Object.assign(new Error("本机当日记录已达 200 条，草稿已保留。"), { code: "OFFLINE_CACHE_LIMIT" });
 }
-async function acknowledgeOperation(context2, operation2, remote) {
-  const { db, checkScope, owner: owner2, now } = context2;
-  context2.requireDispatch(operation2);
+async function acknowledgeOperation(context, operation2, remote) {
+  const { db, checkScope, owner: owner2, now } = context;
+  context.requireDispatch(operation2);
   if (operation2.entity_type === "note_entry" && !completeNoteRow(remote)) throw new Error("Incomplete note acknowledgement");
   checkScope(operation2.scope);
   await db.transaction(["entities", "outbox", "conflicts"], "readwrite", async (tx) => {
     checkScope(operation2.scope);
     const current4 = await tx.get("outbox", operation2.key);
-    if (!context2.canDispatch(current4) || current4.claim_owner !== owner2 || !["sending", "unknown"].includes(current4.status)) {
+    if (!context.canDispatch(current4) || current4.claim_owner !== owner2 || !["sending", "unknown"].includes(current4.status)) {
       throw new Error("Offline operation claim changed");
     }
     const key = entityKey(operation2.scope, operation2.entity_id), entity = await tx.get("entities", key);
@@ -2892,13 +2892,13 @@ async function acknowledgeOperation(context2, operation2, remote) {
     await recordResolutionAck(tx, current4, confirmed2, now());
   });
 }
-function storageMethods(context2) {
-  const { db, checkScope, uuid: uuid5, now, owner: owner2 } = context2;
+function storageMethods(context) {
+  const { db, checkScope, uuid: uuid5, now, owner: owner2 } = context;
   async function enqueueInTransaction(tx, input) {
     input.assertActive?.();
     checkScope(input.scope);
     const operation2 = operationFor(input, uuid5, now());
-    context2.requireDispatch(operation2);
+    context.requireDispatch(operation2);
     checkScope(input.scope);
     input.assertActive?.();
     const all = (await tx.getAll("outbox")).filter((value) => value.scope === input.scope);
@@ -2948,27 +2948,27 @@ function storageMethods(context2) {
     return db.transaction(["entities", "outbox", "meta"], "readwrite", (tx) => enqueueInTransaction(tx, input));
   }
   async function update(operation2, fields4, { rateLimitedUntil } = {}) {
-    if (!context2.canDispatch(operation2)) return null;
+    if (!context.canDispatch(operation2)) return null;
     return db.transaction(["outbox", "meta", "conflicts"], "readwrite", async (tx) => {
       const current4 = await tx.get("outbox", operation2.key);
-      const held = await tx.get("meta", context2.leaseKey(operation2.scope));
-      if (!context2.canDispatch(current4) || held?.owner !== owner2 || !["queued", "unknown", "sending"].includes(current4.status)) return null;
+      const held = await tx.get("meta", context.leaseKey(operation2.scope));
+      if (!context.canDispatch(current4) || held?.owner !== owner2 || !["queued", "unknown", "sending"].includes(current4.status)) return null;
       if (!Object.hasOwn(fields4, "claim_owner") && current4.claim_owner !== owner2) return null;
       const result = { ...current4, ...fields4 };
       await tx.put("outbox", result);
       if (Number.isSafeInteger(rateLimitedUntil)) {
-        const key = context2.rateLimitKey(operation2.scope), old = await tx.get("meta", key);
+        const key = context.rateLimitKey(operation2.scope), old = await tx.get("meta", key);
         await tx.put("meta", { key, until: Math.max(Number.isSafeInteger(old?.until) ? old.until : 0, rateLimitedUntil) });
       }
       if (fields4.status) await recordResolutionFailure(tx, result, fields4);
       return result;
     });
   }
-  const acknowledge = (operation2, remote) => acknowledgeOperation(context2, operation2, remote);
+  const acknowledge = (operation2, remote) => acknowledgeOperation(context, operation2, remote);
   return { enqueue, enqueueInTransaction, update, acknowledge };
 }
-function remoteMethods(context2) {
-  const { network } = context2;
+function remoteMethods(context) {
+  const { network } = context;
   async function readRemote(operation2) {
     const scope = operation2.scope, type = operation2.entity_type;
     if (type === "note_entry" || type === "memo_note" || type === "unscheduled_todo") {
@@ -3001,8 +3001,8 @@ function remoteMethods(context2) {
   }
   return { readRemote };
 }
-function receiptMethods(context2) {
-  const { network, readRemote } = context2;
+function receiptMethods(context) {
+  const { network, readRemote } = context;
   async function receiptRead(operation2) {
     const note = operation2.entity_type === "note_entry", scope = operation2.scope;
     const receiptPath = (note ? "/note-entries" : "/memos") + "/operations/" + operation2.save_id;
@@ -3036,8 +3036,8 @@ function receiptMethods(context2) {
   }
   return { receiptRead };
 }
-function processingMethods(context2) {
-  const { receiptRead, readRemote, acknowledge, update, network, conflicts, now, owner: owner2 } = context2;
+function processingMethods(context) {
+  const { receiptRead, readRemote, acknowledge, update, network, conflicts, now, owner: owner2 } = context;
   async function reconcile(operation2) {
     if (!["todo", "template", "unscheduled_todo"].includes(operation2.entity_type)) return receiptRead(operation2);
     const remote = await readRemote(operation2);
@@ -3053,8 +3053,8 @@ function processingMethods(context2) {
   }
   async function fail6(operation2, error2) {
     if ([409, 410, 404].includes(error2.status)) {
-      const current4 = await context2.db.transaction(["outbox"], "readonly", (tx) => tx.get("outbox", operation2.key));
-      if (!context2.canDispatch(current4)) return;
+      const current4 = await context.db.transaction(["outbox"], "readonly", (tx) => tx.get("outbox", operation2.key));
+      if (!context.canDispatch(current4)) return;
       let remote = null;
       try {
         remote = await readRemote(operation2);
@@ -3068,9 +3068,9 @@ function processingMethods(context2) {
     const status = [401, 403].includes(error2.status) ? "paused" : error2.status && error2.status < 500 && error2.status !== 429 ? "blocked" : "unknown";
     const next = error2.status === 429 ? retryUntil(now(), Math.max(delay, retryAfterDelay(error2.retryAfterMs))) : now() + delay;
     if (error2.status === 429) {
-      if (context2.rateLimitScope !== operation2.scope) context2.rateLimitedUntil = 0;
-      context2.rateLimitScope = operation2.scope;
-      context2.rateLimitedUntil = Math.max(context2.rateLimitedUntil || 0, next);
+      if (context.rateLimitScope !== operation2.scope) context.rateLimitedUntil = 0;
+      context.rateLimitScope = operation2.scope;
+      context.rateLimitedUntil = Math.max(context.rateLimitedUntil || 0, next);
     }
     return update(operation2, {
       status,
@@ -3080,12 +3080,12 @@ function processingMethods(context2) {
     }, error2.status === 429 ? { rateLimitedUntil: next } : {});
   }
   async function process(operation2) {
-    if (!context2.canDispatch(operation2)) return;
+    if (!context.canDispatch(operation2)) return;
     try {
       const claimed = await update(operation2, { claim_owner: owner2 });
       if (!claimed) return;
       if (claimed.protocol === 3 || claimed.protocol === 5 && claimed.resolution_id) {
-        const origin = await context2.db.transaction(["conflicts"], "readonly", (tx) => tx.get("conflicts", claimed.origin_conflict));
+        const origin = await context.db.transaction(["conflicts"], "readonly", (tx) => tx.get("conflicts", claimed.origin_conflict));
         if (!origin || origin.scope !== claimed.scope || origin.resolved_at !== null || origin.resolution?.id !== claimed.resolution_id || !origin.resolution.operation_keys.includes(claimed.key))
           throw Object.assign(new Error("本机选择凭据不完整，原请求已保留。"), { status: 422, code: "OFFLINE_DECISION_EVIDENCE_MISSING" });
       }
@@ -3109,10 +3109,10 @@ function processingMethods(context2) {
   }
   return { reconcile, fail: fail6, process };
 }
-async function dependencyState(context2, operation2, rows) {
+async function dependencyState(context, operation2, rows) {
   if (!operation2.depends_on?.length) return "ready";
   if (operation2.depends_on.some((id2) => rows.some((row) => row.entity_id === id2 && active2(row)))) return "pending";
-  return context2.db.transaction(["entities", "outbox"], "readonly", async (tx) => {
+  return context.db.transaction(["entities", "outbox"], "readonly", async (tx) => {
     for (const id2 of operation2.depends_on) {
       const parent = await tx.get("entities", entityKey(operation2.scope, id2));
       if (deleted(parent?.server)) return "deleted";
@@ -3124,26 +3124,26 @@ async function dependencyState(context2, operation2, rows) {
     return "ready";
   });
 }
-async function dependenciesReady(context2, operation2, rows) {
-  const state2 = await dependencyState(context2, operation2, rows);
+async function dependenciesReady(context, operation2, rows) {
+  const state2 = await dependencyState(context, operation2, rows);
   if (state2 === "deleted") {
-    const claimed = await context2.update(operation2, { claim_owner: context2.owner });
+    const claimed = await context.update(operation2, { claim_owner: context.owner });
     if (claimed) {
-      const entity = await context2.db.transaction(["entities"], "readonly", (tx) => tx.get("entities", entityKey(operation2.scope, operation2.entity_id)));
-      await context2.conflicts.record({ operation: claimed, remote: entity?.server || null, reason: "MEMO_GROUP_UNAVAILABLE" });
+      const entity = await context.db.transaction(["entities"], "readonly", (tx) => tx.get("entities", entityKey(operation2.scope, operation2.entity_id)));
+      await context.conflicts.record({ operation: claimed, remote: entity?.server || null, reason: "MEMO_GROUP_UNAVAILABLE" });
     }
   }
   return state2 === "ready";
 }
-function executionMethods(context2) {
-  const { getScope, lease, state: state2, list: list3, checkScope, process, db, leaseKey, owner: owner2, now, retryable, canDispatch, cooldown } = context2;
+function executionMethods(context) {
+  const { getScope, lease, state: state2, list: list3, checkScope, process, db, leaseKey, owner: owner2, now, retryable, canDispatch, cooldown } = context;
   let running = null;
   async function run() {
     const scope = getScope();
     if (!scope) return { phase: "paused", pending: 0 };
-    if (context2.rateLimitScope !== scope) {
-      context2.rateLimitScope = scope;
-      context2.rateLimitedUntil = 0;
+    if (context.rateLimitScope !== scope) {
+      context.rateLimitScope = scope;
+      context.rateLimitedUntil = 0;
     }
     if (!await lease(scope)) return { phase: "busy", pending: (await list3(scope)).length };
     state2.phase = "syncing";
@@ -3152,7 +3152,7 @@ function executionMethods(context2) {
     try {
       for (let count3 = 0; count3 < 1e3; count3++) {
         checkScope(scope);
-        const blockedUntil = Math.max(await cooldown(scope), context2.rateLimitedUntil || 0);
+        const blockedUntil = Math.max(await cooldown(scope), context.rateLimitedUntil || 0);
         if (blockedUntil > now()) {
           state2.rateLimitedUntil = blockedUntil;
           break;
@@ -3160,7 +3160,7 @@ function executionMethods(context2) {
         const rows = await list3(scope);
         let operation2;
         for (const candidate of await retryable(scope)) {
-          if (candidate.next_attempt_at <= now() && await dependenciesReady(context2, candidate, rows)) {
+          if (candidate.next_attempt_at <= now() && await dependenciesReady(context, candidate, rows)) {
             operation2 = candidate;
             break;
           }
@@ -3176,7 +3176,7 @@ function executionMethods(context2) {
     } catch (error2) {
       state2.phase = "paused";
       state2.error = error2.code || "OFFLINE_UNKNOWN";
-      state2.rateLimitedUntil = context2.rateLimitedUntil || 0;
+      state2.rateLimitedUntil = context.rateLimitedUntil || 0;
       return { ...state2 };
     } finally {
       await db.transaction(["meta"], "readwrite", async (tx) => {
@@ -3208,41 +3208,41 @@ function executionMethods(context2) {
   return { run, drain, resume };
 }
 function createOutbox(options3) {
-  const context2 = createContext(options3);
-  Object.assign(context2, storageMethods(context2));
-  Object.assign(context2, remoteMethods(context2));
-  Object.assign(context2, receiptMethods(context2));
-  Object.assign(context2, processingMethods(context2));
-  Object.assign(context2, executionMethods(context2));
-  const preparationReads = remoteMethods({ ...context2, network: context2.readNetwork });
-  const prepare = createConflictPreparation({ readRemote: preparationReads.readRemote, network: context2.readNetwork });
+  const context = createContext(options3);
+  Object.assign(context, storageMethods(context));
+  Object.assign(context, remoteMethods(context));
+  Object.assign(context, receiptMethods(context));
+  Object.assign(context, processingMethods(context));
+  Object.assign(context, executionMethods(context));
+  const preparationReads = remoteMethods({ ...context, network: context.readNetwork });
+  const prepare = createConflictPreparation({ readRemote: preparationReads.readRemote, network: context.readNetwork });
   const decisions = createConflictDecisions({
-    db: context2.db,
-    getScope: context2.getScope,
-    now: context2.now,
-    uuid: context2.uuid,
-    canDispatch: context2.canDispatch,
+    db: context.db,
+    getScope: context.getScope,
+    now: context.now,
+    uuid: context.uuid,
+    canDispatch: context.canDispatch,
     prepare,
     append: async (tx, inputs, { assertActive }) => {
       const result = [];
-      for (const input of inputs) result.push(await context2.enqueueInTransaction(tx, { ...input, assertActive }));
+      for (const input of inputs) result.push(await context.enqueueInTransaction(tx, { ...input, assertActive }));
       return result;
     }
   });
   async function resolve(...args) {
-    const scope = context2.getScope();
+    const scope = context.getScope();
     try {
       return await decisions.resolve(...args);
     } finally {
-      if (scope && context2.state.phase !== "syncing") await context2.db.transaction(["meta"], "readwrite", async (tx) => {
-        const key = context2.leaseKey(scope), held = await tx.get("meta", key);
-        if (held?.owner === context2.owner) await tx.delete("meta", key);
+      if (scope && context.state.phase !== "syncing") await context.db.transaction(["meta"], "readwrite", async (tx) => {
+        const key = context.leaseKey(scope), held = await tx.get("meta", key);
+        if (held?.owner === context.owner) await tx.delete("meta", key);
       }).catch(() => {
       });
     }
   }
-  context2.conflicts.resolve = resolve;
-  const { enqueue, drain, resume, list: list3, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown } = context2;
+  context.conflicts.resolve = resolve;
+  const { enqueue, drain, resume, list: list3, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown } = context;
   return { enqueue, drain, resume, list: list3, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown, resolve };
 }
 var RETRY_DELAYS, STORED_COOLDOWN_MAX_MS, storedPause, prefixes3, uuidPattern4, active2, deleted, ordered, needsUpgrade;
@@ -3714,16 +3714,16 @@ var init_sync = __esm({
 });
 
 // web/offline/window-sync.mjs
-function active3(context2, scope, generation) {
-  if (context2.getScope() !== scope || context2.getGeneration() !== generation)
+function active3(context, scope, generation) {
+  if (context.getScope() !== scope || context.getGeneration() !== generation)
     throw error("OFFLINE_SCOPE_CHANGED", "身份范围已变化，原本机内容和待提交内容已保留。");
 }
-async function acquire(context2, scope, generation, historyDate2) {
-  return context2.db.transaction(["meta", "entities"], "readwrite", async (tx) => {
-    active3(context2, scope, generation);
-    const key = entityKey(scope, "snapshot-window-gate"), old = (await tx.get("meta", key))?.value || {}, time3 = context2.now();
+async function acquire(context, scope, generation, historyDate2) {
+  return context.db.transaction(["meta", "entities"], "readwrite", async (tx) => {
+    active3(context, scope, generation);
+    const key = entityKey(scope, "snapshot-window-gate"), old = (await tx.get("meta", key))?.value || {}, time3 = context.now();
     if (old.retry_at > time3 || old.lease_until > time3 || !historyDate2 && old.next_auto_at > time3) return null;
-    const token = context2.uuid(), gate = {
+    const token = context.uuid(), gate = {
       ...old,
       lease_token: token,
       lease_until: time3 + LEASE_MS,
@@ -3735,8 +3735,8 @@ async function acquire(context2, scope, generation, historyDate2) {
     return { key, token, gate, rows, proofs };
   });
 }
-async function verifiedBatch(context2, value, scope, historyDate2) {
-  const budget2 = budget(SNAPSHOT_PULL_LIMITS, context2.crypto);
+async function verifiedBatch(context, value, scope, historyDate2) {
+  const budget2 = budget(SNAPSHOT_PULL_LIMITS, context.crypto);
   budget2.request();
   budget2.response(value);
   check(value?.batch_format === "haoduoyu-workbench-window-v1");
@@ -3800,13 +3800,13 @@ async function archiveProofs(tx, scope, initial) {
     }
   }
 }
-async function applyBatch(context2, scope, generation, initial, batch, historyDate2) {
-  await context2.db.transaction(["entities", "meta"], "readwrite", async (tx) => {
-    active3(context2, scope, generation);
+async function applyBatch(context, scope, generation, initial, batch, historyDate2) {
+  await context.db.transaction(["entities", "meta"], "readwrite", async (tx) => {
+    active3(context, scope, generation);
     const gate = await tx.get("meta", initial.key);
     if (gate?.value?.lease_token !== initial.token) throw error("OFFLINE_SNAPSHOT_CHANGED", "另一个页面已接手同步，请稍后重试。");
     const { index, coverage, records } = batch, ids = new Set(index.entities.map((row) => row.entity_id));
-    const cached = new Map(initial.rows.map((row) => [row.entity_id, row])), time3 = context2.now();
+    const cached = new Map(initial.rows.map((row) => [row.entity_id, row])), time3 = context.now();
     for (const record of records) {
       const key2 = entityKey(scope, record.entity_id), old = await tx.get("entities", key2);
       await tx.put("entities", { ...serverRow(old, record, time3), key: key2, scope, entity_id: record.entity_id });
@@ -3824,16 +3824,16 @@ async function applyBatch(context2, scope, generation, initial, batch, historyDa
       } });
     }
     await archiveProofs(tx, scope, initial);
-    active3(context2, scope, generation);
+    active3(context, scope, generation);
     const key = entityKey(scope, historyDate2 ? "snapshot-v2-date:" + historyDate2 : "snapshot-v2-window");
     await tx.put("meta", { key, value: { index, coverage, verified_at: time3, partial: true } });
     await tx.put("meta", { key: initial.key, value: { ...gate.value, lease_token: null, lease_until: 0, retry_at: 0, failures: 0 } });
   });
 }
-async function failedAttempt(context2, scope, generation, initial, failure3) {
-  if (context2.getScope() !== scope || context2.getGeneration() !== generation) return;
-  await context2.db.transaction(["meta"], "readwrite", async (tx) => {
-    active3(context2, scope, generation);
+async function failedAttempt(context, scope, generation, initial, failure3) {
+  if (context.getScope() !== scope || context.getGeneration() !== generation) return;
+  await context.db.transaction(["meta"], "readwrite", async (tx) => {
+    active3(context, scope, generation);
     const row = await tx.get("meta", initial.key);
     if (row?.value?.lease_token !== initial.token) return;
     const failures = Math.min(5, (row.value.failures || 0) + 1), delay = Math.max(RETRY_MS * 2 ** (failures - 1), failure3.retryAfterMs || 0);
@@ -3842,26 +3842,26 @@ async function failedAttempt(context2, scope, generation, initial, failure3) {
       lease_token: null,
       lease_until: 0,
       failures,
-      retry_at: Math.max(context2.now() + Math.min(delay, 36e5), failure3.rateLimitedUntil || 0)
+      retry_at: Math.max(context.now() + Math.min(delay, 36e5), failure3.rateLimitedUntil || 0)
     } });
   });
 }
-async function pullWindow(context2, { historyDate: historyDate2 } = {}) {
+async function pullWindow(context, { historyDate: historyDate2 } = {}) {
   if (historyDate2 !== void 0) check(date(historyDate2), "请选择有效的历史日期。");
-  const scope = context2.getScope(), generation = context2.getGeneration();
+  const scope = context.getScope(), generation = context.getGeneration();
   if (!/^[a-f0-9]{64}$/.test(scope || "")) throw error("OFFLINE_SCOPE_REQUIRED", "请先联网核实身份。");
-  const initial = await acquire(context2, scope, generation, historyDate2);
+  const initial = await acquire(context, scope, generation, historyDate2);
   if (!initial) return { status: "throttled", scope, remaining_dates: 0, history_incomplete: true };
   try {
     const path = "/workbench-snapshot?window=" + (historyDate2 ? "date&date=" + historyDate2 : "recent") + "&version=2";
-    const value = await context2.request(path);
-    active3(context2, scope, generation);
-    const batch = await verifiedBatch(context2, value, scope, historyDate2);
-    active3(context2, scope, generation);
-    await applyBatch(context2, scope, generation, initial, batch, historyDate2);
+    const value = await context.request(path);
+    active3(context, scope, generation);
+    const batch = await verifiedBatch(context, value, scope, historyDate2);
+    active3(context, scope, generation);
+    await applyBatch(context, scope, generation, initial, batch, historyDate2);
     return { status: "synced", scope, remaining_dates: 0, history_incomplete: true, coverage: batch.coverage };
   } catch (failure3) {
-    await failedAttempt(context2, scope, generation, initial, failure3).catch(() => {
+    await failedAttempt(context, scope, generation, initial, failure3).catch(() => {
     });
     throw failure3;
   }
@@ -3875,13 +3875,13 @@ function createWindowSnapshotSync({
   crypto: crypto2 = globalThis.crypto,
   uuid: uuid5 = () => globalThis.crypto.randomUUID()
 }) {
-  const context2 = { db, request: request2, getScope, getGeneration, now, crypto: crypto2, uuid: uuid5 };
+  const context = { db, request: request2, getScope, getGeneration, now, crypto: crypto2, uuid: uuid5 };
   let flight = null, selectedDate2;
   return { pull(options3) {
     if (flight && options3?.historyDate !== selectedDate2)
       return Promise.reject(error("OFFLINE_SYNC_BUSY", "正在保存另一份快照，请稍后选择历史日期。"));
     selectedDate2 = options3?.historyDate;
-    if (!flight) flight = pullWindow(context2, options3).finally(() => {
+    if (!flight) flight = pullWindow(context, options3).finally(() => {
       flight = null;
     });
     return flight;
@@ -3950,10 +3950,10 @@ function createDailyNotesContext({
   clearTimer = clearTimeout,
   delay = 700
 }) {
-  const context2 = { pages: /* @__PURE__ */ new Map(), disposed: false, options: { load: load2, put, remove, restore, onSaved, uuid: uuid5 } };
-  const pages = context2.pages;
+  const context = { pages: /* @__PURE__ */ new Map(), disposed: false, options: { load: load2, put, remove, restore, onSaved, uuid: uuid5 } };
+  const pages = context.pages;
   const emit2 = () => {
-    if (!context2.disposed) onChange();
+    if (!context.disposed) onChange();
   };
   const page = (date2) => {
     if (!validDailyNotesDate(date2)) throw new Error("请选择有效日期。");
@@ -3994,10 +3994,10 @@ function createDailyNotesContext({
   };
   function schedule(item) {
     stopTimer(item);
-    if (!context2.disposed && item.canEdit && item.dirty && !item.pending && !item.loading && !item.composing && !["conflict", "unknown", "error", "oversize"].includes(item.phase)) {
+    if (!context.disposed && item.canEdit && item.dirty && !item.pending && !item.loading && !item.composing && !["conflict", "unknown", "error", "oversize"].includes(item.phase)) {
       item.timer = setTimer(() => {
         item.timer = null;
-        void context2.save(item.date);
+        void context.save(item.date);
       }, delay);
     }
   }
@@ -4015,22 +4015,22 @@ function createDailyNotesContext({
     schedule(item);
   }
   function dispose() {
-    context2.disposed = true;
+    context.disposed = true;
     for (const item of pages.values()) stopTimer(item);
   }
-  Object.assign(context2, { page, emit: emit2, stopTimer, adopt, schedule, matches: matches3, accepted, dispose });
-  return context2;
+  Object.assign(context, { page, emit: emit2, stopTimer, adopt, schedule, matches: matches3, accepted, dispose });
+  return context;
 }
-function createReadingActions(context2) {
-  const { page, emit: emit2, stopTimer, adopt, schedule } = context2;
-  const { load: load2 } = context2.options;
+function createReadingActions(context) {
+  const { page, emit: emit2, stopTimer, adopt, schedule } = context;
+  const { load: load2 } = context.options;
   async function read2(date2) {
     const item = page(date2), sequence5 = ++item.sequence, writeEpoch = item.writeEpoch;
     item.loading = true;
     emit2();
     try {
       const value = checkedPage(await load2(date2), date2);
-      if (context2.disposed || sequence5 !== item.sequence) return;
+      if (context.disposed || sequence5 !== item.sequence) return;
       if (item.pending || writeEpoch !== item.writeEpoch) return;
       if (["conflict", "unknown"].includes(item.phase)) {
         item.remote = value;
@@ -4046,12 +4046,12 @@ function createReadingActions(context2) {
         item.error = "";
       }
     } catch (error2) {
-      if (!context2.disposed && sequence5 === item.sequence) {
+      if (!context.disposed && sequence5 === item.sequence) {
         item.error = error2.message;
         if (!["conflict", "unknown"].includes(item.phase)) item.phase = "error";
       }
     } finally {
-      if (!context2.disposed && sequence5 === item.sequence) {
+      if (!context.disposed && sequence5 === item.sequence) {
         item.loading = false;
         emit2();
         schedule(item);
@@ -4060,7 +4060,7 @@ function createReadingActions(context2) {
   }
   function edit(date2, text, { composing = false } = {}) {
     const item = page(date2);
-    if (context2.disposed || !item.canEdit || !item.loaded || ["delete", "restore"].includes(item.pending?.kind)) return;
+    if (context.disposed || !item.canEdit || !item.loaded || ["delete", "restore"].includes(item.pending?.kind)) return;
     item.composing = composing;
     item.draft = text;
     item.dirty = text !== item.serverText;
@@ -4077,9 +4077,9 @@ function createReadingActions(context2) {
   }
   return { read: read2, edit };
 }
-function createWritingActions(context2) {
-  const { page, emit: emit2, stopTimer, matches: matches3, accepted } = context2;
-  const { put, remove, restore, uuid: uuid5 } = context2.options;
+function createWritingActions(context) {
+  const { page, emit: emit2, stopTimer, matches: matches3, accepted } = context;
+  const { put, remove, restore, uuid: uuid5 } = context.options;
   async function send(item, operation2) {
     stopTimer(item);
     item.pending = operation2;
@@ -4095,19 +4095,19 @@ function createWritingActions(context2) {
         version: operation2.version,
         save_id: operation2.saveId
       }) : put(item.date, { text: operation2.text, version: operation2.version, save_id: operation2.saveId }));
-      if (context2.disposed || item.pending !== operation2) return;
+      if (context.disposed || item.pending !== operation2) return;
       const value = checkedPage(raw, item.date);
       if (!matches3(value, operation2)) throw new Error("保存响应需要重新核对。");
       accepted(item, value, operation2);
     } catch (error2) {
-      if (context2.disposed || item.pending !== operation2) return;
+      if (context.disposed || item.pending !== operation2) return;
       if (error2.status === 409) {
         item.pending = null;
         item.phase = "conflict";
         item.dirty = true;
         item.error = "服务器已有新版本，草稿已保留，不会自动覆盖。";
         emit2();
-        await context2.read(item.date);
+        await context.read(item.date);
       } else if (error2.status >= 400 && error2.status < 500) {
         item.pending = null;
         item.phase = "error";
@@ -4118,14 +4118,14 @@ function createWritingActions(context2) {
         item.phase = "unknown";
         item.error = "正在核对保存结果，草稿已保留。";
         emit2();
-        await context2.reconcile(item.date);
+        await context.reconcile(item.date);
       }
     }
   }
   async function save(date2) {
     const item = page(date2);
     stopTimer(item);
-    if (context2.disposed || !item.canEdit || !item.loaded || item.loading || item.pending || ["conflict", "unknown"].includes(item.phase) || !item.dirty) return;
+    if (context.disposed || !item.canEdit || !item.loaded || item.loading || item.pending || ["conflict", "unknown"].includes(item.phase) || !item.dirty) return;
     if (dailyNotesBytes(item.draft) > DAILY_NOTES_MAX_BYTES) {
       item.phase = "oversize";
       item.error = "文字超过 64 KiB，草稿已保留。";
@@ -4136,34 +4136,34 @@ function createWritingActions(context2) {
   }
   async function deletePage(date2) {
     const item = page(date2);
-    if (context2.disposed || !item.canEdit || !item.loaded || item.pending || ["conflict", "unknown"].includes(item.phase) || item.version === 0 || item.deleted) return;
+    if (context.disposed || !item.canEdit || !item.loaded || item.pending || ["conflict", "unknown"].includes(item.phase) || item.version === 0 || item.deleted) return;
     return send(item, { kind: "delete", text: item.draft, version: item.version, saveId: uuid5() });
   }
   async function retryPending(date2) {
     const item = page(date2), operation2 = item.pending;
-    if (context2.disposed || item.phase !== "unknown" || !operation2?.retryReady || operation2.checking || !item.canEdit) return;
+    if (context.disposed || item.phase !== "unknown" || !operation2?.retryReady || operation2.checking || !item.canEdit) return;
     operation2.retryReady = false;
     return send(item, operation2);
   }
   async function restorePage(date2) {
     const item = page(date2);
-    if (context2.disposed || !item.canEdit || !item.loaded || !item.deleted || item.pending || item.dirty || ["conflict", "unknown"].includes(item.phase)) return;
+    if (context.disposed || !item.canEdit || !item.loaded || !item.deleted || item.pending || item.dirty || ["conflict", "unknown"].includes(item.phase)) return;
     return send(item, { kind: "restore", text: "", version: item.version, saveId: uuid5() });
   }
   return { save, deletePage, restorePage, retryPending };
 }
-function createResolutionActions(context2) {
-  const { page, emit: emit2, stopTimer, adopt, matches: matches3, accepted } = context2;
-  const { load: load2 } = context2.options;
+function createResolutionActions(context) {
+  const { page, emit: emit2, stopTimer, adopt, matches: matches3, accepted } = context;
+  const { load: load2 } = context.options;
   async function reconcile(date2) {
     const item = page(date2), operation2 = item.pending;
-    if (context2.disposed || item.phase !== "unknown" || !operation2 || operation2.checking) return;
+    if (context.disposed || item.phase !== "unknown" || !operation2 || operation2.checking) return;
     operation2.checking = true;
     operation2.retryReady = false;
     emit2();
     try {
       const value = checkedPage(await load2(date2), date2);
-      if (context2.disposed || item.pending !== operation2) return;
+      if (context.disposed || item.pending !== operation2) return;
       item.canEdit = value.can_edit;
       if (matches3(value, operation2)) accepted(item, value, operation2);
       else if (value.version > operation2.version) {
@@ -4178,7 +4178,7 @@ function createResolutionActions(context2) {
         item.error = operation2.retryReady ? "已核对服务器尚无新版本。可手动重试原保存，后续草稿仍会保留。" : "保存结果尚未确认，草稿已保留。请再次核对，暂不重复发送。";
       }
     } catch (error2) {
-      if (!context2.disposed && item.pending === operation2) item.error = "核对失败，草稿已保留：" + error2.message;
+      if (!context.disposed && item.pending === operation2) item.error = "核对失败，草稿已保留：" + error2.message;
     } finally {
       operation2.checking = false;
       emit2();
@@ -4202,14 +4202,14 @@ function createResolutionActions(context2) {
     item.phase = item.dirty ? "dirty" : "saved";
     item.error = "";
     emit2();
-    return context2.save(date2);
+    return context.save(date2);
   }
   return { reconcile, useServer, useDraft };
 }
 function createDailyNotesStore(options3) {
-  const context2 = createDailyNotesContext(options3);
-  Object.assign(context2, createReadingActions(context2), createWritingActions(context2), createResolutionActions(context2));
-  const { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose } = context2;
+  const context = createDailyNotesContext(options3);
+  Object.assign(context, createReadingActions(context), createWritingActions(context), createResolutionActions(context));
+  const { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose } = context;
   return { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose };
 }
 var DAILY_NOTES_MAX_BYTES, routeDate, routeCategory, dailyNotesRouteCategory;
@@ -4249,16 +4249,16 @@ function checked(body4, method2, labelsV1) {
   }
   return structuredClone(body4);
 }
-function createNoteMutations(context2) {
+function createNoteMutations(context) {
   async function mutate(path, options3, route2, guard) {
-    const { state: state2, cache: cache2, outbox, now } = context2, owner2 = state2.scope, generation = context2.generation;
+    const { state: state2, cache: cache2, outbox, now } = context, owner2 = state2.scope, generation = context.generation;
     const active5 = () => {
       guard();
-      if (!owner2 || owner2 !== state2.scope || generation !== context2.generation)
+      if (!owner2 || owner2 !== state2.scope || generation !== context.generation)
         throw failure2("身份范围已变化，本次修改未保存。", "OFFLINE_SCOPE_CHANGED");
     };
     active5();
-    const body4 = checked(options3.body, route2.method, context2.features.labelsV1 === true);
+    const body4 = checked(options3.body, route2.method, context.features.labelsV1 === true);
     if (!await cache2.noteCapability()) throw failure2("请先联网核实碎碎念编辑能力。", "OFFLINE_SCOPE_REQUIRED");
     active5();
     const stored = await cache2.entity("note-entry:" + route2.id), visible3 = offlineValue(stored);
@@ -4276,7 +4276,7 @@ function createNoteMutations(context2) {
     if (route2.method === "DELETE" && !visible3) throw failure2("此记录尚未保存在本机。", "OFFLINE_CACHE_MISS");
     if (visible3 && route2.method === "PUT" && (visible3.category !== body4.category || visible3.date !== body4.date))
       throw failure2("记录的分类和日期不可更改。");
-    const labelMode = context2.features.labelsV1 === true;
+    const labelMode = context.features.labelsV1 === true;
     const persisted = stored?.label_evidence;
     const matches3 = persisted && persisted.version === visible3?.version && persisted.category === visible3?.category && persisted.date === visible3?.date && persisted.created_at === visible3?.created_at;
     const evidence2 = visible3?.labels_version === 1 && Object.hasOwn(visible3, "label") ? visible3 : stored?.api_server?.labels_version === 1 && stored.api_server.version === visible3?.version && stored.api_server.category === visible3?.category && stored.api_server.date === visible3?.date && stored.api_server.created_at === visible3?.created_at ? stored.api_server : matches3 ? persisted : null;
@@ -4320,9 +4320,9 @@ function createNoteMutations(context2) {
     active5();
     if (["acked", "archived"].includes(result.operation.status) && result.entity.server?.can_edit !== void 0)
       return result.entity.server;
-    await context2.refresh();
-    context2.broadcast();
-    if (context2.online()) context2.scheduleRetry();
+    await context.refresh();
+    context.broadcast();
+    if (context.online()) context.scheduleRetry();
     return localDocument({ local: result.entity.local, server: stored?.api_server || (stored?.server?.can_edit !== void 0 ? stored.server : null), operation: result.operation });
   }
   return { mutate };
@@ -4783,14 +4783,14 @@ function memoDocument(entity, records, canEdit, index = false) {
   if (!entity.dirty && !operation2 && !conflict) return local;
   return localDocument({ local, server: entity.server || null, operation: operation2, conflict });
 }
-function scoped(context2, assertActive = () => {
+function scoped(context, assertActive = () => {
 }) {
   assertActive();
-  const scope = context2.getScope(), generation = context2.getGeneration();
+  const scope = context.getScope(), generation = context.getGeneration();
   if (!scope) throw fail3("请先联网核实工作台，本机笔记仍保留。", "OFFLINE_SCOPE_REQUIRED");
   return { scope, check() {
     assertActive();
-    if (context2.getScope() !== scope || context2.getGeneration() !== generation)
+    if (context.getScope() !== scope || context.getGeneration() !== generation)
       throw fail3("身份范围已变化，输入内容已保留。", "OFFLINE_SCOPE_CHANGED");
   } };
 }
@@ -4811,11 +4811,11 @@ function checkedInput(raw, kind, createId) {
   }
   return body4;
 }
-function memoReads(context2) {
+function memoReads(context) {
   async function project(path) {
-    const route2 = memoRoute(path), guard = scoped(context2);
+    const route2 = memoRoute(path), guard = scoped(context);
     if (!route2 || route2.kind === "groups") throw fail3("此备忘录尚未缓存。", "OFFLINE_CACHE_MISS");
-    const result = await context2.db.transaction(["entities", "outbox", "conflicts", "meta"], "readonly", async (tx) => {
+    const result = await context.db.transaction(["entities", "outbox", "conflicts", "meta"], "readonly", async (tx) => {
       guard.check();
       const cap = await tx.get("meta", entityKey(guard.scope, "memo-capability"));
       const entities = (await tx.getAll("entities")).filter((row) => row.scope === guard.scope);
@@ -4847,19 +4847,19 @@ function memoReads(context2) {
   }
   return { project };
 }
-function memoCache(context2) {
+function memoCache(context) {
   const serverFence3 = (rows, route2) => JSON.stringify(rows.filter((row) => row.server && row.entity_id.startsWith("memo-") && (route2.kind === "index" || row.entity_id === "memo-note:" + route2.id)).map((row) => [row.entity_id, Object.fromEntries(fields3.map((field2) => [field2, row.server[field2]]))]).sort((a, b) => a[0].localeCompare(b[0])));
   async function fence(path) {
-    const guard = scoped(context2), route2 = memoRoute(path);
-    const rows = await context2.db.transaction(["entities"], "readonly", (tx) => tx.getAll("entities"));
+    const guard = scoped(context), route2 = memoRoute(path);
+    const rows = await context.db.transaction(["entities"], "readonly", (tx) => tx.getAll("entities"));
     guard.check();
     return serverFence3(rows.filter((row) => row.scope === guard.scope), route2);
   }
   async function remember(path, value, { baseline } = {}) {
-    const route2 = memoRoute(path), guard = scoped(context2);
+    const route2 = memoRoute(path), guard = scoped(context);
     if (!route2) return value;
     if (route2.kind === "index" && (!Array.isArray(value?.groups) || !Array.isArray(value.notes) || typeof value.can_edit !== "boolean")) throw fail3("备忘录索引不完整，未覆盖本机内容。");
-    await context2.db.transaction(["entities", "meta"], "readwrite", async (tx) => {
+    await context.db.transaction(["entities", "meta"], "readwrite", async (tx) => {
       guard.check();
       const initial = (await tx.getAll("entities")).filter((row) => row.scope === guard.scope);
       if (baseline !== void 0 && baseline !== serverFence3(initial, route2))
@@ -4885,27 +4885,27 @@ function memoCache(context2) {
         key: entityKey(guard.scope, "memo-capability"),
         can_edit: value.can_edit,
         ...value.draft_scope ? { draft_scope: value.draft_scope } : {},
-        verified_at: context2.now()
+        verified_at: context.now()
       });
       guard.check();
     });
     guard.check();
-    return context2.project(path);
+    return context.project(path);
   }
   return { remember, fence };
 }
-function memoWrites(context2) {
+function memoWrites(context) {
   async function mutate(path, options3, assertActive) {
-    const route2 = memoRoute(path), guard = scoped(context2, assertActive);
+    const route2 = memoRoute(path), guard = scoped(context, assertActive);
     if (!route2 || !["notes", "groups"].includes(route2.kind) || options3.method?.toUpperCase() !== "PUT") {
       throw fail3("备忘录删除和恢复需联网确认。", "OFFLINE_UNSUPPORTED");
     }
-    const body4 = checkedInput(options3.body, route2.kind, context2.uuid);
-    const cap = await context2.db.transaction(["meta"], "readonly", (tx) => tx.get("meta", entityKey(guard.scope, "memo-capability")));
+    const body4 = checkedInput(options3.body, route2.kind, context.uuid);
+    const cap = await context.db.transaction(["meta"], "readonly", (tx) => tx.get("meta", entityKey(guard.scope, "memo-capability")));
     guard.check();
     if (cap?.can_edit !== true) throw fail3("请先联网确认备忘录编辑权限。", "OFFLINE_SCOPE_REQUIRED");
     const key = keyFor(guard.scope, route2.kind, route2.id);
-    const old = await context2.db.transaction(["entities"], "readonly", (tx) => tx.get("entities", key));
+    const old = await context.db.transaction(["entities"], "readonly", (tx) => tx.get("entities", key));
     guard.check();
     const visible3 = offlineValue(old);
     if (visible3?.deleted_at || visible3?.deleted) throw fail3("笔记已删除，请联网核对后恢复。", "OFFLINE_MEMO_DELETED");
@@ -4914,11 +4914,11 @@ function memoWrites(context2) {
       ...body4,
       id: route2.id,
       version: body4.version + 1,
-      created_at: visible3?.created_at || new Date(context2.now()).toISOString(),
-      updated_at: new Date(context2.now()).toISOString(),
+      created_at: visible3?.created_at || new Date(context.now()).toISOString(),
+      updated_at: new Date(context.now()).toISOString(),
       deleted_at: null
     };
-    const result = await context2.outbox.enqueue({
+    const result = await context.outbox.enqueue({
       scope: guard.scope,
       entity_type: route2.kind === "notes" ? "memo_note" : "memo_group",
       entity_id: route2.id,
@@ -4942,9 +4942,9 @@ function memoWrites(context2) {
   return { mutate };
 }
 function createMemoOfflineAdapter(options3) {
-  const context2 = { getGeneration: () => 0, now: Date.now, uuid: () => crypto.randomUUID(), ...options3 };
-  Object.assign(context2, memoReads(context2), memoCache(context2), memoWrites(context2));
-  return { project: context2.project, remember: context2.remember, mutate: context2.mutate, fence: context2.fence };
+  const context = { getGeneration: () => 0, now: Date.now, uuid: () => crypto.randomUUID(), ...options3 };
+  Object.assign(context, memoReads(context), memoCache(context), memoWrites(context));
+  return { project: context.project, remember: context.remember, mutate: context.mutate, fence: context.fence };
 }
 var uuid4, active4, fail3, keyFor, fields3;
 var init_memos = __esm({
@@ -4960,27 +4960,27 @@ var init_memos = __esm({
 });
 
 // web/offline/runtime.mjs
-async function scopeProbe(context2, options3 = {}) {
-  if (!context2.scopeProbe) return identityProbe(context2, SCOPE_INDEX, options3);
+async function scopeProbe(context, options3 = {}) {
+  if (!context.scopeProbe) return identityProbe(context, SCOPE_INDEX, options3);
   try {
-    return await identityProbe(context2, SCOPE_ONLY, options3);
+    return await identityProbe(context, SCOPE_ONLY, options3);
   } catch (error2) {
     if (error2?.status !== 404) throw error2;
-    return identityProbe(context2, SCOPE_INDEX, options3);
+    return identityProbe(context, SCOPE_INDEX, options3);
   }
 }
 function recentScope({ scopeReuseMs, scopeCheckedAt, now, state: state2 }) {
   const age = now() - scopeCheckedAt;
   return Boolean(scopeReuseMs && state2.identity && state2.verifiedScope && state2.verifiedScope === state2.scope && scopeCheckedAt && age >= 0 && age < scopeReuseMs);
 }
-async function identityProbe(context2, path, options3 = {}) {
-  const scope = context2.state.scope, generation = context2.generation;
+async function identityProbe(context, path, options3 = {}) {
+  const scope = context.state.scope, generation = context.generation;
   if (scope) {
-    const deadline = Math.max(context2.cooldownUntil || 0, await context2.outbox.cooldown(scope));
-    if (generation !== context2.generation || scope !== context2.state.scope) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
-    if (deadline > context2.now()) throw Object.assign(
+    const deadline = Math.max(context.cooldownUntil || 0, await context.outbox.cooldown(scope));
+    if (generation !== context.generation || scope !== context.state.scope) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
+    if (deadline > context.now()) throw Object.assign(
       new Error("请求较多，请稍后重试。"),
-      { status: 429, rateLimitedUntil: deadline, retryAfterMs: deadline - context2.now() }
+      { status: 429, rateLimitedUntil: deadline, retryAfterMs: deadline - context.now() }
     );
   }
   const controller = new AbortController(), external2 = options3.signal;
@@ -4995,7 +4995,7 @@ async function identityProbe(context2, path, options3 = {}) {
         controller.abort();
       }, 1e4);
     });
-    return await Promise.race([context2.request(path, { ...options3, signal: controller.signal }), expired]);
+    return await Promise.race([context.request(path, { ...options3, signal: controller.signal }), expired]);
   } finally {
     clearTimeout(timer);
     external2?.removeEventListener("abort", abort);
@@ -5073,11 +5073,11 @@ function runtimeContext(options3) {
   const cache2 = createOfflineCache({
     db,
     getScope: () => state2.scope,
-    getGeneration: () => context2.generation,
+    getGeneration: () => context.generation,
     now,
     labelsV1: features.labelsV1 === true
   });
-  const context2 = {
+  const context = {
     db,
     request: request2,
     now,
@@ -5107,10 +5107,10 @@ function runtimeContext(options3) {
     if (opts?.method && !["GET", "HEAD"].includes(opts.method.toUpperCase()) && !writableRoute(path, opts, features) && !noteMutationRoute(path, opts, features) && !(features.memos && memoRoute(path) && opts.method.toUpperCase() === "PUT"))
       throw fail4("此本机操作需新版页面处理，原内容已保留。", "OFFLINE_UPGRADE_REQUIRED");
     if (!online() || !state2.verifiedScope || state2.verifiedScope !== state2.scope) throw offlineError();
-    const owner2 = state2.scope, generation = context2.generation;
+    const owner2 = state2.scope, generation = context.generation;
     const checkCooldown = async () => {
-      const deadline = Math.max(context2.cooldownUntil || 0, await context2.outbox.cooldown(owner2));
-      if (owner2 !== state2.scope || generation !== context2.generation) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
+      const deadline = Math.max(context.cooldownUntil || 0, await context.outbox.cooldown(owner2));
+      if (owner2 !== state2.scope || generation !== context.generation) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
       if (deadline > now()) throw Object.assign(
         new Error("请求较多，请稍后重试。"),
         { status: 429, rateLimitedUntil: deadline, retryAfterMs: deadline - now() }
@@ -5118,21 +5118,21 @@ function runtimeContext(options3) {
     };
     try {
       await checkCooldown();
-      if (opts?.method && !["GET", "HEAD"].includes(opts.method.toUpperCase())) await context2.verifyScope();
-      if (!state2.verifiedScope || owner2 !== state2.scope || generation !== context2.generation) throw offlineError();
+      if (opts?.method && !["GET", "HEAD"].includes(opts.method.toUpperCase())) await context.verifyScope();
+      if (!state2.verifiedScope || owner2 !== state2.scope || generation !== context.generation) throw offlineError();
       await checkCooldown();
       const labelOpts = features.labelsV1 && path.startsWith("/note-entries") ? { ...opts, headers: { ...opts?.headers, "X-Note-Labels-Version": "1" } } : opts;
       const result = await request2(path, labelOpts);
-      if (owner2 !== state2.scope || generation !== context2.generation) throw fail4("身份范围已变化。", "OFFLINE_SCOPE_CHANGED");
+      if (owner2 !== state2.scope || generation !== context.generation) throw fail4("身份范围已变化。", "OFFLINE_SCOPE_CHANGED");
       return result;
     } catch (error2) {
-      if (owner2 !== state2.scope || generation !== context2.generation)
+      if (owner2 !== state2.scope || generation !== context.generation)
         throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
-      if ([401, 403].includes(error2.status) && generation === context2.generation) await context2.invalidate({ forget: true });
+      if ([401, 403].includes(error2.status) && generation === context.generation) await context.invalidate({ forget: true });
       throw error2;
     }
   };
-  context2.outbox = createOutbox({
+  context.outbox = createOutbox({
     db,
     request: send,
     getScope: () => state2.scope,
@@ -5148,30 +5148,30 @@ function runtimeContext(options3) {
     supportedDependencies: features.memos === true,
     resolutionReceipts: true
   });
-  context2.snapshot = createSnapshotSync({ db, request: send, getScope: () => state2.scope, now, progressive: progressiveSnapshot });
-  context2.snapshotV2 = windowedSnapshot ? createWindowSnapshotSync({
+  context.snapshot = createSnapshotSync({ db, request: send, getScope: () => state2.scope, now, progressive: progressiveSnapshot });
+  context.snapshotV2 = windowedSnapshot ? createWindowSnapshotSync({
     db,
     request: send,
     getScope: () => state2.scope,
-    getGeneration: () => context2.generation,
+    getGeneration: () => context.generation,
     now,
     uuid: uuid5
   }) : features.snapshotV2 === true ? createSnapshotSync({ db, request: send, getScope: () => state2.scope, now, version: 2, progressive: progressiveSnapshot }) : null;
-  context2.memos = createMemoOfflineAdapter({
+  context.memos = createMemoOfflineAdapter({
     db,
     cache: cache2,
-    outbox: context2.outbox,
+    outbox: context.outbox,
     getScope: () => state2.scope,
-    getGeneration: () => context2.generation,
+    getGeneration: () => context.generation,
     now,
     uuid: uuid5
   });
-  return context2;
+  return context;
 }
-async function adoptIdentity(context2, me, index, generation, invalidate) {
-  const { cache: cache2, state: state2, emit: emit2, onIdentity } = context2;
+async function adoptIdentity(context, me, index, generation, invalidate) {
+  const { cache: cache2, state: state2, emit: emit2, onIdentity } = context;
   const identity5 = safeIdentity(me);
-  if (generation !== context2.generation) throw fail4("身份读取已过期。", "OFFLINE_SCOPE_CHANGED");
+  if (generation !== context.generation) throw fail4("身份读取已过期。", "OFFLINE_SCOPE_CHANGED");
   if (!scopePattern.test(index?.scope_id) || index.complete !== true || index.projection !== "current")
     throw fail4("身份范围读取不完整，请联网重试。", "OFFLINE_SCOPE_REQUIRED");
   if (state2.scope && (state2.scope !== index.scope_id || identityFingerprint(state2.identity) !== identityFingerprint(identity5))) {
@@ -5179,34 +5179,34 @@ async function adoptIdentity(context2, me, index, generation, invalidate) {
     throw fail4("当前身份范围已变化，原本机内容与队列已保留，请重新打开页面。", "OFFLINE_SCOPE_CHANGED");
   }
   await cache2.saveIdentity(identity5, index.scope_id);
-  if (generation !== context2.generation || state2.scope && state2.scope !== index.scope_id) {
+  if (generation !== context.generation || state2.scope && state2.scope !== index.scope_id) {
     await invalidate({ forget: true });
     throw fail4("身份核实已过期，原本机数据已保留。", "OFFLINE_SCOPE_CHANGED");
   }
   state2.scope = index.scope_id;
   state2.verifiedScope = index.scope_id;
   state2.identity = identity5;
-  context2.scopeCheckedAt = context2.now();
+  context.scopeCheckedAt = context.now();
   state2.online = true;
   onIdentity(me);
   emit2();
   return me;
 }
-function identityActions(context2) {
-  const { cache: cache2, state: state2, emit: emit2, request: request2, onIdentity } = context2;
+function identityActions(context) {
+  const { cache: cache2, state: state2, emit: emit2, request: request2, onIdentity } = context;
   async function invalidate({ forget = false } = {}) {
-    context2.generation++;
-    context2.scopeCheckedAt = 0;
-    context2.pulledAt = 0;
-    context2.syncNotBefore = 0;
-    context2.readFailures = 0;
-    context2.readPauseUntil = 0;
-    clearTimeout(context2.historyTimer);
-    context2.historyRetry = false;
+    context.generation++;
+    context.scopeCheckedAt = 0;
+    context.pulledAt = 0;
+    context.syncNotBefore = 0;
+    context.readFailures = 0;
+    context.readPauseUntil = 0;
+    clearTimeout(context.historyTimer);
+    context.historyRetry = false;
     state2.historyRemaining = 0;
-    context2.authFlight = null;
-    context2.scopeFlight = null;
-    context2.cooldownUntil = 0;
+    context.authFlight = null;
+    context.scopeFlight = null;
+    context.cooldownUntil = 0;
     state2.scope = null;
     state2.verifiedScope = null;
     state2.identity = null;
@@ -5217,23 +5217,23 @@ function identityActions(context2) {
     if (forget) await cache2.forgetIdentity();
     emit2();
   }
-  const adopt = (me, index, generation) => adoptIdentity(context2, me, index, generation, invalidate);
+  const adopt = (me, index, generation) => adoptIdentity(context, me, index, generation, invalidate);
   async function authenticate(options3 = {}) {
-    const generation = context2.generation;
+    const generation = context.generation;
     let liveIdentity = null;
     try {
-      const me = await identityProbe(context2, "/auth/me", options3);
+      const me = await identityProbe(context, "/auth/me", options3);
       liveIdentity = safeIdentity(me);
       let index;
       try {
-        index = await scopeProbe(context2, { suppressAuthRedirect: true });
+        index = await scopeProbe(context, { suppressAuthRedirect: true });
       } catch (error2) {
         error2.offlineScopeFailure = true;
         throw error2;
       }
       return await adopt(me, index, generation);
     } catch (error2) {
-      if (generation !== context2.generation) throw fail4("身份核实已过期。", "OFFLINE_SCOPE_CHANGED");
+      if (generation !== context.generation) throw fail4("身份核实已过期。", "OFFLINE_SCOPE_CHANGED");
       state2.verifiedScope = null;
       if ([401, 403].includes(error2.status)) {
         await invalidate({ forget: true });
@@ -5241,7 +5241,7 @@ function identityActions(context2) {
       }
       if (!networkFailure(error2)) throw error2;
       const cached = await cache2.readIdentity();
-      if (generation !== context2.generation || !cached?.identity || !scopePattern.test(cached.scope)) throw error2;
+      if (generation !== context.generation || !cached?.identity || !scopePattern.test(cached.scope)) throw error2;
       if (liveIdentity && identityFingerprint(liveIdentity) !== identityFingerprint(cached.identity)) {
         await invalidate({ forget: true });
         throw fail4("当前身份已变化，请联网核实后重新打开。", "OFFLINE_SCOPE_CHANGED");
@@ -5255,55 +5255,55 @@ function identityActions(context2) {
     }
   }
   function verify() {
-    if (!context2.authFlight) {
+    if (!context.authFlight) {
       const flight = authenticate().finally(() => {
-        if (context2.authFlight === flight) context2.authFlight = null;
+        if (context.authFlight === flight) context.authFlight = null;
       });
-      context2.authFlight = flight;
+      context.authFlight = flight;
     }
-    return context2.authFlight;
+    return context.authFlight;
   }
   async function verifyScopeOnce() {
     if (!state2.identity || !state2.verifiedScope) return verify();
-    const generation = context2.generation, owner2 = state2.scope;
+    const generation = context.generation, owner2 = state2.scope;
     try {
-      const index = await scopeProbe(context2);
-      if (generation !== context2.generation || state2.scope !== owner2 || index?.scope_id !== owner2 || index.complete !== true || index.projection !== "current") {
+      const index = await scopeProbe(context);
+      if (generation !== context.generation || state2.scope !== owner2 || index?.scope_id !== owner2 || index.complete !== true || index.projection !== "current") {
         await invalidate({ forget: true });
         throw fail4("身份范围已变化，本机内容与队列已保留。", "OFFLINE_SCOPE_CHANGED");
       }
-      context2.scopeCheckedAt = context2.now();
+      context.scopeCheckedAt = context.now();
       return state2.identity;
     } catch (error2) {
-      if (generation !== context2.generation || state2.scope !== owner2) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
+      if (generation !== context.generation || state2.scope !== owner2) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
       state2.verifiedScope = null;
       if ([401, 403].includes(error2.status)) await invalidate({ forget: true });
       throw error2;
     }
   }
   function verifyScope() {
-    if (recentScope(context2)) return Promise.resolve(state2.identity);
-    if (!context2.scopeFlight) {
+    if (recentScope(context)) return Promise.resolve(state2.identity);
+    if (!context.scopeFlight) {
       const flight = verifyScopeOnce().finally(() => {
-        if (context2.scopeFlight === flight) context2.scopeFlight = null;
+        if (context.scopeFlight === flight) context.scopeFlight = null;
       });
-      context2.scopeFlight = flight;
+      context.scopeFlight = flight;
     }
-    return context2.scopeFlight;
+    return context.scopeFlight;
   }
   return { authenticate, verify, verifyScope, invalidate };
 }
-function stateActions(context2) {
-  const { state: state2, outbox, emit: emit2, online } = context2;
+function stateActions(context) {
+  const { state: state2, outbox, emit: emit2, online } = context;
   async function refresh() {
-    const sequence5 = context2.refreshSequence = (context2.refreshSequence || 0) + 1;
+    const sequence5 = context.refreshSequence = (context.refreshSequence || 0) + 1;
     if (!state2.scope) {
       emit2();
       return { ...state2 };
     }
-    const owner2 = state2.scope, generation = context2.generation;
+    const owner2 = state2.scope, generation = context.generation;
     const [pending, conflicts] = await Promise.all([outbox.list(owner2), outbox.conflicts.list(owner2)]);
-    if (sequence5 !== context2.refreshSequence || owner2 !== state2.scope || generation !== context2.generation) return { ...state2 };
+    if (sequence5 !== context.refreshSequence || owner2 !== state2.scope || generation !== context.generation) return { ...state2 };
     state2.pending = pending.length;
     state2.conflicts = conflicts.length;
     state2.online = online() && state2.online;
@@ -5314,25 +5314,25 @@ function stateActions(context2) {
   }
   async function queue() {
     if (!state2.scope) return { operations: [], conflicts: [] };
-    const owner2 = state2.scope, generation = context2.generation;
+    const owner2 = state2.scope, generation = context.generation;
     const result = { operations: await outbox.list(owner2), conflicts: await outbox.conflicts.list(owner2) };
     result.operations = result.operations.map((row) => outbox.canDispatch(row) ? row : { ...row, needs_upgrade: true });
     result.conflicts = result.conflicts.map((row) => outbox.canDispatch(row.operation) ? row : { ...row, needs_upgrade: true });
-    return owner2 === state2.scope && generation === context2.generation ? result : { operations: [], conflicts: [] };
+    return owner2 === state2.scope && generation === context.generation ? result : { operations: [], conflicts: [] };
   }
   async function resolve(key, choice, options3 = {}) {
     if (!state2.scope) throw fail4("请先核实身份。", "OFFLINE_SCOPE_REQUIRED");
     const conflict = (await outbox.conflicts.list(state2.scope)).find((row) => row.key === key);
     if (conflict && !outbox.canDispatch(conflict.operation)) throw fail4("此本机操作需新版页面处理，原内容已保留。", "OFFLINE_UPGRADE_REQUIRED");
-    const owner2 = state2.scope, generation = context2.generation;
+    const owner2 = state2.scope, generation = context.generation;
     const checkDraft = captureConflictDraftGuard(conflict?.entity_id);
     const active5 = () => {
       if (options3.signal?.aborted) throw new DOMException("请求已取消", "AbortError");
-      if (owner2 !== state2.scope || generation !== context2.generation) throw fail4("身份已变化，原文已保留。", "OFFLINE_SCOPE_CHANGED");
+      if (owner2 !== state2.scope || generation !== context.generation) throw fail4("身份已变化，原文已保留。", "OFFLINE_SCOPE_CHANGED");
       checkDraft();
     };
     active5();
-    await context2.verifyScope();
+    await context.verifyScope();
     active5();
     const result = await outbox.resolve(key, choice, {
       scope: owner2,
@@ -5341,62 +5341,62 @@ function stateActions(context2) {
       copyConfirmed: options3.copyConfirmed
     });
     await refresh();
-    context2.broadcast();
-    if (result.resolution?.state === "queued" && context2.online()) context2.scheduleRetry();
+    context.broadcast();
+    if (result.resolution?.state === "queued" && context.online()) context.scheduleRetry();
     return result;
   }
   return { refresh, queue, resolve };
 }
-function pauseFailedRead(context2, stage, error2) {
-  if (!context2.windowedSnapshot || !["identity", "cache", "snapshot"].includes(stage) || [401, 403].includes(error2.status)) return;
-  context2.readFailures = Math.min(5, (context2.readFailures || 0) + 1);
-  const delay = Math.min(READ_PAUSE_MAX_MS, 6e4 * 2 ** (context2.readFailures - 1));
-  context2.readPauseUntil = Math.max(context2.readPauseUntil || 0, context2.now() + delay, error2.rateLimitedUntil || 0);
+function pauseFailedRead(context, stage, error2) {
+  if (!context.windowedSnapshot || !["identity", "cache", "snapshot"].includes(stage) || [401, 403].includes(error2.status)) return;
+  context.readFailures = Math.min(5, (context.readFailures || 0) + 1);
+  const delay = Math.min(READ_PAUSE_MAX_MS, 6e4 * 2 ** (context.readFailures - 1));
+  context.readPauseUntil = Math.max(context.readPauseUntil || 0, context.now() + delay, error2.rateLimitedUntil || 0);
 }
-async function pauseRefused(context2, stage, error2, owner2, active5) {
-  const { now } = context2;
+async function pauseRefused(context, stage, error2, owner2, active5) {
+  const { now } = context;
   if (error2.status !== 429) return;
   const deadline = Math.min(
     now() + STORED_COOLDOWN_MAX_MS,
     Number.isSafeInteger(error2.rateLimitedUntil) ? error2.rateLimitedUntil : retryUntil(now(), error2.retryAfterMs)
   );
-  if (stage === "snapshot") context2.historyRetry = true;
+  if (stage === "snapshot") context.historyRetry = true;
   if (["cache", "snapshot"].includes(stage)) {
-    context2.readPauseUntil = Math.max(context2.readPauseUntil || 0, deadline);
+    context.readPauseUntil = Math.max(context.readPauseUntil || 0, deadline);
     return;
   }
-  context2.cooldownUntil = Math.max(context2.cooldownUntil || 0, deadline);
+  context.cooldownUntil = Math.max(context.cooldownUntil || 0, deadline);
   if (!owner2) return;
   const assertActive = () => {
     if (!active5()) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
   };
   try {
-    await context2.outbox.setCooldown(owner2, context2.cooldownUntil, assertActive);
+    await context.outbox.setCooldown(owner2, context.cooldownUntil, assertActive);
   } catch {
   }
 }
-async function runSync(context2) {
-  const { state: state2, emit: emit2, outbox, snapshot, now, online } = context2;
+async function runSync(context) {
+  const { state: state2, emit: emit2, outbox, snapshot, now, online } = context;
   if (!online()) {
     state2.verifiedScope = null;
-    return context2.refresh();
+    return context.refresh();
   }
   let stage = "identity";
-  let owner2 = state2.scope, generation = context2.generation;
-  const active5 = () => generation === context2.generation && owner2 === state2.scope;
+  let owner2 = state2.scope, generation = context.generation;
+  const active5 = () => generation === context.generation && owner2 === state2.scope;
   try {
-    if (state2.scope) context2.cooldownUntil = Math.max(context2.cooldownUntil || 0, await outbox.cooldown(state2.scope));
+    if (state2.scope) context.cooldownUntil = Math.max(context.cooldownUntil || 0, await outbox.cooldown(state2.scope));
     if (!active5()) return { ...state2 };
-    if (context2.cooldownUntil > now() || (context2.readPauseUntil || 0) > now()) {
-      context2.scheduleRetry();
-      if (state2.historyRemaining || context2.historyRetry) context2.scheduleHistory();
-      return context2.refresh();
+    if (context.cooldownUntil > now() || (context.readPauseUntil || 0) > now()) {
+      context.scheduleRetry();
+      if (state2.historyRemaining || context.historyRetry) context.scheduleHistory();
+      return context.refresh();
     }
-    if (!recentScope(context2)) await context2.verify();
-    if (generation !== context2.generation || owner2 && owner2 !== state2.scope) return { ...state2 };
-    if (!state2.verifiedScope) return context2.refresh();
+    if (!recentScope(context)) await context.verify();
+    if (generation !== context.generation || owner2 && owner2 !== state2.scope) return { ...state2 };
+    if (!state2.verifiedScope) return context.refresh();
     owner2 = state2.scope;
-    generation = context2.generation;
+    generation = context.generation;
     state2.phase = "syncing";
     emit2();
     stage = "outbox";
@@ -5409,34 +5409,34 @@ async function runSync(context2) {
       { status: 429, rateLimitedUntil: drained.rateLimitedUntil }
     );
     stage = "cache";
-    if (state2.verifiedScope && !((context2.readPauseUntil || 0) > now())) await context2.cache.captureDocuments();
+    if (state2.verifiedScope && !((context.readPauseUntil || 0) > now())) await context.cache.captureDocuments();
     if (!active5()) return { ...state2 };
-    const pulled = now() - context2.pulledAt;
-    if (state2.verifiedScope && !((context2.readPauseUntil || 0) > now()) && !(state2.historyRemaining === 0 && context2.scopeReuseMs && context2.pulledAt && pulled >= 0 && pulled < context2.scopeReuseMs)) {
+    const pulled = now() - context.pulledAt;
+    if (state2.verifiedScope && !((context.readPauseUntil || 0) > now()) && !(state2.historyRemaining === 0 && context.scopeReuseMs && context.pulledAt && pulled >= 0 && pulled < context.scopeReuseMs)) {
       stage = "snapshot";
-      const result = await (context2.snapshotV2 || snapshot).pull({ date: today(now) });
+      const result = await (context.snapshotV2 || snapshot).pull({ date: today(now) });
       if (!active5()) return { ...state2 };
       state2.historyRemaining = result.remaining_dates || 0;
-      if (context2.windowedSnapshot) state2.historyIncomplete = true;
-      context2.historyRetry = false;
-      if (!state2.historyRemaining && (!context2.windowedSnapshot || result.status === "synced")) context2.pulledAt = now();
-      if (context2.lastTodoPath) {
+      if (context.windowedSnapshot) state2.historyIncomplete = true;
+      context.historyRetry = false;
+      if (!state2.historyRemaining && (!context.windowedSnapshot || result.status === "synced")) context.pulledAt = now();
+      if (context.lastTodoPath) {
         stage = "cache";
-        const date2 = offlineReadRoute(context2.lastTodoPath).date;
-        if ((await context2.cache.entities()).some((row) => row.needs_api_refresh && row.server?.date === date2))
-          await context2.call(context2.lastTodoPath);
+        const date2 = offlineReadRoute(context.lastTodoPath).date;
+        if ((await context.cache.entities()).some((row) => row.needs_api_refresh && row.server?.date === date2))
+          await context.call(context.lastTodoPath);
       }
     }
     if (!active5()) return { ...state2 };
-    if (!state2.historyRemaining && (!context2.windowedSnapshot || context2.pulledAt))
-      state2.lastSuccess = context2.windowedSnapshot ? context2.pulledAt : now();
+    if (!state2.historyRemaining && (!context.windowedSnapshot || context.pulledAt))
+      state2.lastSuccess = context.windowedSnapshot ? context.pulledAt : now();
     state2.error = null;
     state2.errorStage = null;
-    context2.readFailures = 0;
+    context.readFailures = 0;
   } catch (error2) {
     if (!active5()) return { ...state2 };
-    pauseFailedRead(context2, stage, error2);
-    await pauseRefused(context2, stage, error2, owner2, active5);
+    pauseFailedRead(context, stage, error2);
+    await pauseRefused(context, stage, error2, owner2, active5);
     if (!active5()) return { ...state2 };
     state2.error = error2.message;
     state2.errorStage = stage;
@@ -5444,61 +5444,61 @@ async function runSync(context2) {
     else if (networkFailure(error2)) state2.online = false;
   }
   state2.phase = "idle";
-  await context2.refresh();
+  await context.refresh();
   if (!active5()) return { ...state2 };
-  context2.broadcast();
-  if (state2.pending && state2.online && !context2.stopped) context2.scheduleRetry();
-  if ((state2.historyRemaining || context2.historyRetry) && state2.online && (!state2.error || Math.max(context2.cooldownUntil || 0, context2.readPauseUntil || 0) > now()))
-    context2.scheduleHistory();
+  context.broadcast();
+  if (state2.pending && state2.online && !context.stopped) context.scheduleRetry();
+  if ((state2.historyRemaining || context.historyRetry) && state2.online && (!state2.error || Math.max(context.cooldownUntil || 0, context.readPauseUntil || 0) > now()))
+    context.scheduleHistory();
   return { ...state2 };
 }
-function syncActions(context2) {
-  const { state: state2, emit: emit2, outbox, snapshot, now, online } = context2;
-  const run = () => runSync(context2);
+function syncActions(context) {
+  const { state: state2, emit: emit2, outbox, snapshot, now, online } = context;
+  const run = () => runSync(context);
   function scheduleHistory() {
-    clearTimeout(context2.historyTimer);
-    if (context2.stopped || context2.windowedSnapshot) return;
-    const owner2 = state2.scope, generation = context2.generation;
-    context2.historyTimer = setTimeout(() => {
-      if (!context2.stopped && owner2 === state2.scope && generation === context2.generation && online()) void sync();
-    }, Math.min(MAX_TIMER_DELAY, Math.max(500, (context2.cooldownUntil || 0) - now(), (context2.readPauseUntil || 0) - now())));
-    context2.historyTimer?.unref?.();
+    clearTimeout(context.historyTimer);
+    if (context.stopped || context.windowedSnapshot) return;
+    const owner2 = state2.scope, generation = context.generation;
+    context.historyTimer = setTimeout(() => {
+      if (!context.stopped && owner2 === state2.scope && generation === context.generation && online()) void sync();
+    }, Math.min(MAX_TIMER_DELAY, Math.max(500, (context.cooldownUntil || 0) - now(), (context.readPauseUntil || 0) - now())));
+    context.historyTimer?.unref?.();
   }
   function sync({ rerun = false } = {}) {
-    if (context2.syncFlight) {
-      if (!context2.windowedSnapshot || rerun) context2.syncAgain = true;
-      return context2.syncFlight;
+    if (context.syncFlight) {
+      if (!context.windowedSnapshot || rerun) context.syncAgain = true;
+      return context.syncFlight;
     }
-    if (context2.windowedSnapshot && !rerun && context2.syncNotBefore > now()) return context2.refresh();
-    if (context2.windowedSnapshot) context2.syncNotBefore = now() + WINDOW_REFRESH_MS;
-    context2.syncFlight = run().finally(() => {
-      context2.syncFlight = null;
-      const again = context2.syncAgain;
-      context2.syncAgain = false;
-      if (again && !context2.stopped) queueMicrotask(() => {
-        if (!context2.stopped && online()) void sync();
+    if (context.windowedSnapshot && !rerun && context.syncNotBefore > now()) return context.refresh();
+    if (context.windowedSnapshot) context.syncNotBefore = now() + WINDOW_REFRESH_MS;
+    context.syncFlight = run().finally(() => {
+      context.syncFlight = null;
+      const again = context.syncAgain;
+      context.syncAgain = false;
+      if (again && !context.stopped) queueMicrotask(() => {
+        if (!context.stopped && online()) void sync();
       });
     });
-    return context2.syncFlight;
+    return context.syncFlight;
   }
   function scheduleRetry() {
-    clearTimeout(context2.timer);
-    const owner2 = state2.scope, generation = context2.generation;
+    clearTimeout(context.timer);
+    const owner2 = state2.scope, generation = context.generation;
     if (!owner2) return;
     outbox.retryable(owner2).then(async (operations) => {
-      if (context2.stopped || state2.scope !== owner2 || context2.generation !== generation) return;
+      if (context.stopped || state2.scope !== owner2 || context.generation !== generation) return;
       if (!operations.length) return;
       const next = Math.min(...operations.map((row) => row.next_attempt_at || 0));
-      const deadline = Math.max(context2.cooldownUntil || 0, context2.readPauseUntil || 0, await outbox.cooldown(owner2));
-      if (context2.stopped || state2.scope !== owner2 || context2.generation !== generation) return;
+      const deadline = Math.max(context.cooldownUntil || 0, context.readPauseUntil || 0, await outbox.cooldown(owner2));
+      if (context.stopped || state2.scope !== owner2 || context.generation !== generation) return;
       const delay = Math.min(MAX_TIMER_DELAY, Math.max(100, next - now(), deadline - now()));
-      clearTimeout(context2.timer);
-      context2.timer = setTimeout(() => {
-        if (!context2.stopped) void sync({ rerun: true });
+      clearTimeout(context.timer);
+      context.timer = setTimeout(() => {
+        if (!context.stopped) void sync({ rerun: true });
       }, delay);
-      context2.timer?.unref?.();
+      context.timer?.unref?.();
     }).catch((error2) => {
-      if (!context2.stopped && state2.scope === owner2 && context2.generation === generation) {
+      if (!context.stopped && state2.scope === owner2 && context.generation === generation) {
         state2.error = error2.message;
         emit2();
       }
@@ -5506,47 +5506,47 @@ function syncActions(context2) {
   }
   return { sync, scheduleRetry, scheduleHistory };
 }
-async function unmanaged(context2, path, options3, guard) {
+async function unmanaged(context, path, options3, guard) {
   try {
     guard();
-    return await context2.request(path, options3);
+    return await context.request(path, options3);
   } catch (error2) {
-    if ([401, 403].includes(error2.status)) await context2.invalidate({ forget: true });
+    if ([401, 403].includes(error2.status)) await context.invalidate({ forget: true });
     throw error2;
   }
 }
-async function mutateMemo(context2, path, options3, guard) {
-  const value = await context2.memos.mutate(path, options3, guard);
+async function mutateMemo(context, path, options3, guard) {
+  const value = await context.memos.mutate(path, options3, guard);
   guard();
-  await context2.refresh();
-  context2.broadcast();
-  if (context2.online()) context2.scheduleRetry();
+  await context.refresh();
+  context.broadcast();
+  if (context.online()) context.scheduleRetry();
   return value;
 }
-async function rememberRead(context2, path, value, baseline, memo) {
-  if (memo) return context2.memos.remember(path, value, { baseline });
+async function rememberRead(context, path, value, baseline, memo) {
+  if (memo) return context.memos.remember(path, value, { baseline });
   try {
-    return await context2.cache.write(path, value, { baseline });
+    return await context.cache.write(path, value, { baseline });
   } catch (error2) {
     if (["OFFLINE_RESPONSE_INVALID", "OFFLINE_SCOPE_CHANGED", "OFFLINE_CACHE_CHANGED"].includes(error2.code)) throw error2;
-    context2.state.error = error2.message;
-    context2.state.errorStage = "cache";
-    context2.emit();
+    context.state.error = error2.message;
+    context.state.errorStage = "cache";
+    context.emit();
     return value;
   }
 }
 function labelRequestOptions(path, options3, features) {
   return features.labelsV1 && path.startsWith("/note-entries") ? { ...options3, headers: { ...options3.headers, "X-Note-Labels-Version": "1" } } : options3;
 }
-async function readCachedOffline(context2, path, guard) {
-  const { state: state2, cache: cache2, features } = context2;
+async function readCachedOffline(context, path, guard) {
+  const { state: state2, cache: cache2, features } = context;
   state2.verifiedScope = null;
   state2.online = false;
   const memo = features.memos && memoRoute(path);
   if (memo) {
-    const value = await context2.memos.project(path);
+    const value = await context.memos.project(path);
     guard();
-    await context2.refresh();
+    await context.refresh();
     return value;
   }
   const cached = await cache2.read(path);
@@ -5554,60 +5554,60 @@ async function readCachedOffline(context2, path, guard) {
   if (kind === "overview") state2.cachedAt = cached.saved_at;
   if (kind === "todo") state2.partial = cached.data.offline_partial === true;
   const data3 = ["legacy", ...!features.notes ? ["note_entries", "note_entry"] : [], "memos", "memo_note"].includes(kind) ? { ...cached.data, can_edit: false, ...Array.isArray(cached.data.entries) ? { entries: cached.data.entries.map((entry) => ({ ...entry, can_edit: false })) } : {} } : cached.data;
-  await context2.refresh();
+  await context.refresh();
   return data3;
 }
-async function offlineDispatch(context2, mutate, path, input = {}, readRetried = false) {
-  const { state: state2, cache: cache2, features } = context2;
+async function offlineDispatch(context, mutate, path, input = {}, readRetried = false) {
+  const { state: state2, cache: cache2, features } = context;
   const { offlineGuard: guard = () => {
   }, requireNetwork = false, ...options3 } = input;
   guard();
   const method2 = (options3.method || "GET").toUpperCase(), route2 = writableRoute(path, options3, features);
   const memo = features.memos && memoRoute(path);
   const noteRoute = noteMutationRoute(path, options3, features);
-  if (noteRoute) return context2.noteMutations.mutate(path, options3, noteRoute, guard);
-  if (path === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context2.authenticate(options3) : context2.verify();
+  if (noteRoute) return context.noteMutations.mutate(path, options3, noteRoute, guard);
+  if (path === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context.authenticate(options3) : context.verify();
   if (["/auth/login", "/auth/logout"].includes(path) && method2 === "POST") {
-    const value = await context2.request(path, labelRequestOptions(path, options3, features));
-    await context2.invalidate({ forget: true });
+    const value = await context.request(path, labelRequestOptions(path, options3, features));
+    await context.invalidate({ forget: true });
     return value;
   }
   if (route2) return mutate(path, options3, route2, guard);
-  if (memo && method2 === "PUT") return mutateMemo(context2, path, options3, guard);
-  if (method2 !== "GET" || !offlineReadRoute(path)) return unmanaged(context2, path, options3, guard);
-  if (offlineReadRoute(path).kind === "todo") context2.lastTodoPath = path;
+  if (memo && method2 === "PUT") return mutateMemo(context, path, options3, guard);
+  if (method2 !== "GET" || !offlineReadRoute(path)) return unmanaged(context, path, options3, guard);
+  if (offlineReadRoute(path).kind === "todo") context.lastTodoPath = path;
   try {
-    if (context2.online() && state2.identity) await context2.verifyScope();
+    if (context.online() && state2.identity) await context.verifyScope();
     guard();
-    const owner2 = state2.scope, generation = context2.generation;
-    const baseline = owner2 ? await (memo ? context2.memos.fence(path) : cache2.fence(path)) : void 0;
+    const owner2 = state2.scope, generation = context.generation;
+    const baseline = owner2 ? await (memo ? context.memos.fence(path) : cache2.fence(path)) : void 0;
     guard();
-    const value = await context2.request(path, labelRequestOptions(path, options3, features));
+    const value = await context.request(path, labelRequestOptions(path, options3, features));
     guard();
-    if (owner2 !== state2.scope || generation !== context2.generation) throw fail4("身份范围已变化，本次读取已取消。", "OFFLINE_SCOPE_CHANGED");
+    if (owner2 !== state2.scope || generation !== context.generation) throw fail4("身份范围已变化，本次读取已取消。", "OFFLINE_SCOPE_CHANGED");
     if (offlineReadRoute(path).kind === "todo") state2.partial = false;
     if (!state2.scope) return value;
-    const projection = await rememberRead(context2, path, value, baseline, memo);
+    const projection = await rememberRead(context, path, value, baseline, memo);
     return requireNetwork ? value : projection;
   } catch (error2) {
     if ([401, 403].includes(error2.status)) {
-      await context2.invalidate({ forget: true });
+      await context.invalidate({ forget: true });
       throw error2;
     }
-    if (error2.code === "OFFLINE_CACHE_CHANGED" && !readRetried) return offlineDispatch(context2, mutate, path, input, true);
+    if (error2.code === "OFFLINE_CACHE_CHANGED" && !readRetried) return offlineDispatch(context, mutate, path, input, true);
     if (requireNetwork || !networkFailure(error2)) throw error2;
-    return readCachedOffline(context2, path, guard);
+    return readCachedOffline(context, path, guard);
   }
 }
-function mutationActions(context2) {
-  const { state: state2, cache: cache2, now, uuid: uuid5, outbox } = context2;
+function mutationActions(context) {
+  const { state: state2, cache: cache2, now, uuid: uuid5, outbox } = context;
   async function mutate(path, options3, route2, guard) {
     guard();
     if (!state2.scope || !state2.identity) throw fail4("请先联网读取此工作台，再保存离线内容。", "OFFLINE_SCOPE_REQUIRED");
-    const owner2 = state2.scope, generation = context2.generation;
+    const owner2 = state2.scope, generation = context.generation;
     const active5 = () => {
       guard();
-      if (owner2 !== state2.scope || generation !== context2.generation)
+      if (owner2 !== state2.scope || generation !== context.generation)
         throw fail4("身份范围已变化，本次修改未保存，输入已保留。", "OFFLINE_SCOPE_CHANGED");
     };
     const body4 = checkedBody(route2, options3, uuid5), id2 = route2.id || body4.id;
@@ -5650,49 +5650,49 @@ function mutationActions(context2) {
       assertActive: active5
     });
     active5();
-    await context2.refresh();
-    context2.broadcast();
-    context2.readPauseUntil = 0;
-    if (context2.online()) context2.scheduleRetry();
+    await context.refresh();
+    context.broadcast();
+    context.readPauseUntil = 0;
+    if (context.online()) context.scheduleRetry();
     return structuredClone(entity.local);
   }
-  const call = (path, input, readRetried) => offlineDispatch(context2, mutate, path, input, readRetried);
+  const call = (path, input, readRetried) => offlineDispatch(context, mutate, path, input, readRetried);
   return { call, mutate };
 }
-function lifecycleActions(context2) {
+function lifecycleActions(context) {
   let stop = () => {
   };
-  const broadcast = () => context2.channel?.postMessage({ type: "changed", scope: context2.state.scope });
+  const broadcast = () => context.channel?.postMessage({ type: "changed", scope: context.state.scope });
   function start({ window: window2 = globalThis.window, document: document2 = globalThis.document, BroadcastChannel = globalThis.BroadcastChannel } = {}) {
     stop();
-    context2.stopped = false;
+    context.stopped = false;
     const sync = () => {
-      if (document2?.visibilityState !== "hidden") void context2.sync();
+      if (document2?.visibilityState !== "hidden") void context.sync();
     };
     const offline = () => {
-      context2.state.verifiedScope = null;
-      void context2.refresh();
+      context.state.verifiedScope = null;
+      void context.refresh();
     };
     window2?.addEventListener("online", sync);
     window2?.addEventListener("focus", sync);
     window2?.addEventListener("haoduoyu:sync-request", sync);
     window2?.addEventListener("offline", offline);
     document2?.addEventListener("visibilitychange", sync);
-    const timer = setInterval(sync, context2.windowedSnapshot ? WINDOW_REFRESH_MS : 3e5);
+    const timer = setInterval(sync, context.windowedSnapshot ? WINDOW_REFRESH_MS : 3e5);
     timer?.unref?.();
     if (BroadcastChannel) {
-      context2.channel = new BroadcastChannel("haoduoyu-offline-status-v1");
-      context2.channel.onmessage = (event) => {
-        if (event.data?.type === "changed" && event.data.scope === context2.state.scope) void context2.refresh();
+      context.channel = new BroadcastChannel("haoduoyu-offline-status-v1");
+      context.channel.onmessage = (event) => {
+        if (event.data?.type === "changed" && event.data.scope === context.state.scope) void context.refresh();
       };
     }
     stop = () => {
-      context2.stopped = true;
-      clearTimeout(context2.timer);
-      clearTimeout(context2.historyTimer);
+      context.stopped = true;
+      clearTimeout(context.timer);
+      clearTimeout(context.historyTimer);
       clearInterval(timer);
-      context2.channel?.close();
-      context2.channel = null;
+      context.channel?.close();
+      context.channel = null;
       window2?.removeEventListener("online", sync);
       window2?.removeEventListener("focus", sync);
       window2?.removeEventListener("haoduoyu:sync-request", sync);
@@ -5703,17 +5703,17 @@ function lifecycleActions(context2) {
     return stop;
   }
   return { start, stop: () => {
-    context2.stopped = true;
-    clearTimeout(context2.historyTimer);
+    context.stopped = true;
+    clearTimeout(context.historyTimer);
     stop();
   }, broadcast };
 }
-async function readTodoMonthSnapshot(context2, month) {
+async function readTodoMonthSnapshot(context, month) {
   if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) || month.startsWith("0000")) return null;
-  if (context2.syncFlight) {
+  if (context.syncFlight) {
     let timer;
     const completed = await Promise.race([
-      context2.syncFlight.then(() => true),
+      context.syncFlight.then(() => true),
       new Promise((resolve) => {
         timer = setTimeout(() => resolve(false), 5e3);
       })
@@ -5721,9 +5721,9 @@ async function readTodoMonthSnapshot(context2, month) {
     clearTimeout(timer);
     if (!completed) return null;
   }
-  const owner2 = context2.state.scope, generation = context2.generation;
-  if (!owner2 || context2.state.verifiedScope !== owner2) return null;
-  const result = await context2.db.transaction(["entities", "meta"], "readonly", async (tx) => {
+  const owner2 = context.state.scope, generation = context.generation;
+  if (!owner2 || context.state.verifiedScope !== owner2) return null;
+  const result = await context.db.transaction(["entities", "meta"], "readonly", async (tx) => {
     let snapshot = await tx.get("meta", entityKey(owner2, "snapshot-v2"));
     const progress = await tx.get("meta", entityKey(owner2, "snapshot-v2-progress"));
     if (progress?.value?.partial && progress.value.index?.scope_id === owner2 && (progress.value.verified_at || 0) >= (snapshot?.value?.verified_at || 0)) {
@@ -5731,7 +5731,7 @@ async function readTodoMonthSnapshot(context2, month) {
       snapshot = progress;
     }
     const index = snapshot?.value?.index, verified = snapshot?.value?.verified_at;
-    if (index?.complete !== true || index.scope_id !== owner2 || !Array.isArray(index.entities) || !Number.isFinite(verified) || verified > context2.now() || context2.now() - verified > 6e4) return null;
+    if (index?.complete !== true || index.scope_id !== owner2 || !Array.isArray(index.entities) || !Number.isFinite(verified) || verified > context.now() || context.now() - verified > 6e4) return null;
     const entities = (await tx.getAll("entities")).filter((row) => row.scope === owner2);
     const byId = new Map(entities.map((row) => [row.entity_id, row]));
     const items = /* @__PURE__ */ new Map();
@@ -5754,15 +5754,15 @@ async function readTodoMonthSnapshot(context2, month) {
     for (const item of items.values()) (days[item.date] ||= []).push(item);
     return { days, verified_at: verified };
   });
-  if (generation !== context2.generation || owner2 !== context2.state.scope || context2.state.verifiedScope !== owner2)
+  if (generation !== context.generation || owner2 !== context.state.scope || context.state.verifiedScope !== owner2)
     throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
   return result;
 }
-async function acceptMovedTodo(context2, { source, todo }, token) {
-  const active5 = () => token && context2.state.scope === token.scope && context2.state.verifiedScope === token.scope && context2.generation === token.generation;
+async function acceptMovedTodo(context, { source, todo }, token) {
+  const active5 = () => token && context.state.scope === token.scope && context.state.verifiedScope === token.scope && context.generation === token.generation;
   if (!active5() || !source?.id || source.id !== todo?.id) return "refresh";
   const ids = ["unscheduled_todo:" + source.id, "todo:" + source.id];
-  return context2.db.transaction(["entities", "outbox", "conflicts", "meta"], "readwrite", async (tx) => {
+  return context.db.transaction(["entities", "outbox", "conflicts", "meta"], "readwrite", async (tx) => {
     if (!active5()) return "refresh";
     const [operations, conflicts] = await Promise.all([tx.getAll("outbox"), tx.getAll("conflicts")]);
     if (operations.some((op) => op.scope === token.scope && ids.includes(op.entity_id) && !["done", "archived"].includes(op.status)) || conflicts.some((conflict) => conflict.scope === token.scope && conflict.resolved_at === null && ids.includes(conflict.operation?.entity_id || conflict.entity_id))) return "pending";
@@ -5788,11 +5788,11 @@ async function acceptMovedTodo(context2, { source, todo }, token) {
     return Array.isArray(day9?.data?.items) ? "saved" : "refresh";
   });
 }
-async function acceptTodoNote(context2, type, row, token) {
-  const active5 = () => token && context2.state.scope === token.scope && context2.state.verifiedScope === token.scope && context2.generation === token.generation;
+async function acceptTodoNote(context, type, row, token) {
+  const active5 = () => token && context.state.scope === token.scope && context.state.verifiedScope === token.scope && context.generation === token.generation;
   if (!active5() || !["todo", "unscheduled_todo"].includes(type) || !row?.id || !Number.isSafeInteger(row.version)) return "refresh";
   const id2 = type + ":" + row.id, key = entityKey(token.scope, id2);
-  const result = await context2.db.transaction(["entities", "outbox", "conflicts"], "readwrite", async (tx) => {
+  const result = await context.db.transaction(["entities", "outbox", "conflicts"], "readwrite", async (tx) => {
     if (!active5()) return "refresh";
     const [operations, conflicts] = await Promise.all([tx.getAll("outbox"), tx.getAll("conflicts")]);
     if (operations.some((op) => op.scope === token.scope && op.entity_id === id2 && !["done", "archived"].includes(op.status)) || conflicts.some((conflict) => conflict.scope === token.scope && conflict.resolved_at === null && (conflict.operation?.entity_id || conflict.entity_id) === id2)) return "pending";
@@ -5808,46 +5808,46 @@ async function acceptTodoNote(context2, type, row, token) {
     return "saved";
   });
   if (result === "saved" && active5()) {
-    await context2.refresh();
-    context2.broadcast();
+    await context.refresh();
+    context.broadcast();
   }
   return result;
 }
-async function todoSettled(context2, type, todoId) {
-  const owner2 = context2.state.scope;
+async function todoSettled(context, type, todoId) {
+  const owner2 = context.state.scope;
   if (!owner2) return true;
   const id2 = type + ":" + todoId;
-  const [pending, conflicts] = await Promise.all([context2.outbox.list(owner2), context2.outbox.conflicts.list(owner2)]);
+  const [pending, conflicts] = await Promise.all([context.outbox.list(owner2), context.outbox.conflicts.list(owner2)]);
   return !pending.some((op) => op.entity_id === id2) && !conflicts.some((row) => (row.operation?.entity_id || row.entity_id) === id2);
 }
 function createOfflineRuntime(options3) {
-  const context2 = runtimeContext(options3);
-  Object.assign(context2, identityActions(context2), stateActions(context2), syncActions(context2), lifecycleActions(context2));
-  Object.assign(context2, mutationActions(context2));
-  context2.noteMutations = createNoteMutations(context2);
-  const drafts = createDraftJournal({ db: context2.db, getScope: () => context2.state.scope, getGeneration: () => context2.generation, now: context2.now });
+  const context = runtimeContext(options3);
+  Object.assign(context, identityActions(context), stateActions(context), syncActions(context), lifecycleActions(context));
+  Object.assign(context, mutationActions(context));
+  context.noteMutations = createNoteMutations(context);
+  const drafts = createDraftJournal({ db: context.db, getScope: () => context.state.scope, getGeneration: () => context.generation, now: context.now });
   function captureRateLimitContext() {
-    const scope = context2.state.scope;
-    return scope && context2.state.verifiedScope === scope ? { scope, generation: context2.generation } : null;
+    const scope = context.state.scope;
+    return scope && context.state.verifiedScope === scope ? { scope, generation: context.generation } : null;
   }
   async function recordRateLimit(token, delay) {
     const active5 = () => {
-      if (!token || context2.generation !== token.generation || context2.state.scope !== token.scope || context2.state.verifiedScope !== token.scope) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
+      if (!token || context.generation !== token.generation || context.state.scope !== token.scope || context.state.verifiedScope !== token.scope) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
     };
     try {
       active5();
-      const deadline = Math.min(context2.now() + STORED_COOLDOWN_MAX_MS, retryUntil(context2.now(), delay));
-      context2.cooldownUntil = Math.max(context2.cooldownUntil || 0, deadline);
-      await context2.outbox.setCooldown(token.scope, context2.cooldownUntil, active5);
+      const deadline = Math.min(context.now() + STORED_COOLDOWN_MAX_MS, retryUntil(context.now(), delay));
+      context.cooldownUntil = Math.max(context.cooldownUntil || 0, deadline);
+      await context.outbox.setCooldown(token.scope, context.cooldownUntil, active5);
       active5();
-      if (!context2.stopped) context2.scheduleRetry();
+      if (!context.stopped) context.scheduleRetry();
     } catch {
     }
   }
   async function callWithRateLimit(path, options4) {
     const token = captureRateLimitContext();
     try {
-      return await context2.call(path, options4);
+      return await context.call(path, options4);
     } catch (error2) {
       if (error2.status === 429) await recordRateLimit(token, error2.retryAfterMs);
       throw error2;
@@ -5855,37 +5855,37 @@ function createOfflineRuntime(options3) {
   }
   return {
     call: callWithRateLimit,
-    sync: context2.sync,
-    start: context2.start,
-    stop: context2.stop,
-    refresh: context2.refresh,
+    sync: context.sync,
+    start: context.start,
+    stop: context.stop,
+    refresh: context.refresh,
     async downloadDate(date2) {
-      if (!context2.windowedSnapshot) throw fail4("请更新页面后下载历史日期。", "OFFLINE_UPGRADE_REQUIRED");
-      await context2.verifyScope();
-      const result = await context2.snapshotV2.pull({ historyDate: date2 });
-      await context2.refresh();
+      if (!context.windowedSnapshot) throw fail4("请更新页面后下载历史日期。", "OFFLINE_UPGRADE_REQUIRED");
+      await context.verifyScope();
+      const result = await context.snapshotV2.pull({ historyDate: date2 });
+      await context.refresh();
       return result;
     },
     captureRateLimitContext,
     recordRateLimit,
-    readMemo: (path) => context2.memos.project(path),
-    readTodoMonthSnapshot: (month) => readTodoMonthSnapshot(context2, month),
+    readMemo: (path) => context.memos.project(path),
+    readTodoMonthSnapshot: (month) => readTodoMonthSnapshot(context, month),
     async findTodo(id2) {
-      const owner2 = context2.state.scope, generation = context2.generation;
+      const owner2 = context.state.scope, generation = context.generation;
       if (!owner2) throw fail4("请先读取工作台数据，原未来待办仍保留。", "OFFLINE_SCOPE_REQUIRED");
-      const entity = await context2.cache.entity("todo:" + id2);
-      if (owner2 !== context2.state.scope || generation !== context2.generation) throw fail4("账号已切换，原未来待办仍保留。", "OFFLINE_SCOPE_CHANGED");
+      const entity = await context.cache.entity("todo:" + id2);
+      if (owner2 !== context.state.scope || generation !== context.generation) throw fail4("账号已切换，原未来待办仍保留。", "OFFLINE_SCOPE_CHANGED");
       return structuredClone(offlineValue(entity) || null);
     },
     // Confirmed server moves are reflected without discarding local edits.
-    acceptMovedTodo: (move, token) => acceptMovedTodo(context2, move, token),
-    acceptTodoNote: (type, row, token) => acceptTodoNote(context2, type, row, token),
-    todoSettled: (type, id2) => todoSettled(context2, type, id2),
-    queue: context2.queue,
-    resolve: context2.resolve,
-    invalidate: context2.invalidate,
-    state: context2.state,
-    localRead: async (path) => (await context2.cache.read(path)).data,
+    acceptMovedTodo: (move, token) => acceptMovedTodo(context, move, token),
+    acceptTodoNote: (type, row, token) => acceptTodoNote(context, type, row, token),
+    todoSettled: (type, id2) => todoSettled(context, type, id2),
+    queue: context.queue,
+    resolve: context.resolve,
+    invalidate: context.invalidate,
+    state: context.state,
+    localRead: async (path) => (await context.cache.read(path)).data,
     retainDrafts: drafts.capture,
     retainedDrafts: drafts.list,
     retainedDraftRecords: drafts.records,
@@ -5895,9 +5895,9 @@ function createOfflineRuntime(options3) {
     discardSelectedDraft: drafts.discardSelected,
     flushDrafts: drafts.flush,
     subscribe(callback) {
-      context2.listeners.add(callback);
-      callback({ ...context2.state });
-      return () => context2.listeners.delete(callback);
+      context.listeners.add(callback);
+      callback({ ...context.state });
+      return () => context.listeners.delete(callback);
     }
   };
 }
@@ -6064,7 +6064,7 @@ function registerTouchPress() {
     if (!control || control.matches(":disabled,[aria-disabled=true]")) return;
     const list3 = Boolean(control.closest(".daily-todo-row,.idea-card,[role=listitem],li"));
     contact = { id: event.pointerId, x: event.clientX, y: event.clientY, control, list: list3, shownAt: null };
-    if (list3) showTimer = setTimeout(show, 80);
+    if (list3 && !control.matches(".todo-row-menu")) showTimer = setTimeout(show, 80);
     else show();
   }, options3);
   document.addEventListener("pointermove", (event) => {
@@ -6245,9 +6245,9 @@ function apiNetwork(path, options3 = {}) {
 async function readNetwork(path, options3 = {}) {
   const epoch = runtime.sessionEpoch, identity5 = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
-  const { envelope: envelope2 = false, context: context2, suppressAuthRedirect = false, ...requestOptions } = options3;
+  const { envelope: envelope2 = false, context, suppressAuthRedirect = false, ...requestOptions } = options3;
   const opts = apiOptions(requestOptions), method2 = (opts.method || "GET").toUpperCase();
-  const scope = method2 === "GET" ? context2 || backgroundRequests() : null;
+  const scope = method2 === "GET" ? context || backgroundRequests() : null;
   const response = scope ? await pendingGet(
     path,
     opts,
@@ -6527,8 +6527,8 @@ async function startSmartTodo(day9, sentence, given) {
         return;
       }
     }
-    const context2 = day9.date === FUTURE_SCOPE ? "future" : "today";
-    const data3 = await api("/todo-parse", { method: "POST", body: { text: sentence, context: context2 } });
+    const context = day9.date === FUTURE_SCOPE ? "future" : "today";
+    const data3 = await api("/todo-parse", { method: "POST", body: { text: sentence, context } });
     if (sequence5 !== smart.sequence) return;
     if (!data3.needs_model) {
       clearSmartTodo();
@@ -8221,10 +8221,10 @@ async function loadTodoMonth(snapshot, controller, expired, deps) {
     for (let start = 0; start < dates.length; start += 5) {
       const batch = dates.slice(start, start + 5).filter((date2) => !snapshot.fresh.has(date2));
       if (!batch.length) continue;
-      const context2 = { controller, pending: /* @__PURE__ */ new Map() };
+      const context = { controller, pending: /* @__PURE__ */ new Map() };
       const results = await Promise.allSettled(batch.map(async (date2) => {
         const revision2 = revisions.get(date2) || 0;
-        const value = await deps.read(date2, context2);
+        const value = await deps.read(date2, context);
         if (!Array.isArray(value?.items)) throw new Error("月记录读取不完整，请重试");
         if (valid3()) {
           if ((snapshot.revisions.get(date2) || 0) === revision2) snapshot.days.set(date2, value.items);
@@ -8679,8 +8679,8 @@ function todoActionContext({ id: id2, date: date2, owner: owner2 = todoOwner() }
   return item ? { day: day9, item, owner: owner2 } : null;
 }
 function canOpenTodoMenu({ id: id2, date: date2, anchor }) {
-  const context2 = todoActionContext({ id: id2, date: date2 });
-  return Boolean(context2 && anchor?.isConnected && !context2.item.deleted_at && !todoBusy(context2.day, id2));
+  const context = todoActionContext({ id: id2, date: date2 });
+  return Boolean(context && anchor?.isConnected && !context.item.deleted_at && !todoBusy(context.day, id2));
 }
 function openTodoMenu({ target, id: id2, date: date2, anchor }) {
   date2 ||= target?.dataset.date;
@@ -8702,9 +8702,9 @@ ${counting}<button data-action="${commonAction}" ${attributes}>${commonLabel}</b
 <button data-action="todo-delete" ${attributes}>删除</button>`, { menu: true, label: "事项操作" });
 }
 async function changeTodoCount(options3, action, target = 0) {
-  const context2 = todoActionContext({ ...options3, owner: options3.owner || todoOwner() });
-  if (!context2 || todoBusy(context2.day, context2.item.id) || context2.day.countWrites?.has(context2.item.id)) return false;
-  const { day: day9, item, owner: owner2 } = context2, note = todoCountChange(item.note, action, target);
+  const context = todoActionContext({ ...options3, owner: options3.owner || todoOwner() });
+  if (!context || todoBusy(context.day, context.item.id) || context.day.countWrites?.has(context.item.id)) return false;
+  const { day: day9, item, owner: owner2 } = context, note = todoCountChange(item.note, action, target);
   if (note === null) return false;
   (day9.countWrites ||= /* @__PURE__ */ new Set()).add(item.id);
   try {
@@ -8722,11 +8722,11 @@ async function changeTodoCount(options3, action, target = 0) {
   }
 }
 function openTodoCount({ id: id2, date: date2, owner: owner2 }) {
-  const context2 = todoActionContext({ id: id2, date: date2, owner: owner2 || todoOwner() });
-  if (!context2) return;
-  const count3 = todoCount(context2.item.note);
-  openModal("设置次数", `<form id="todo-count-form" data-id="${e(id2)}" data-date="${e(date2)}" data-owner="${e(context2.owner)}">
-<p class="muted">${e(context2.item.text)}</p>
+  const context = todoActionContext({ id: id2, date: date2, owner: owner2 || todoOwner() });
+  if (!context) return;
+  const count3 = todoCount(context.item.note);
+  openModal("设置次数", `<form id="todo-count-form" data-id="${e(id2)}" data-date="${e(date2)}" data-owner="${e(context.owner)}">
+<p class="muted">${e(context.item.text)}</p>
 <label class="todo-count-open"><input type="checkbox" name="open" value="1"${count3 && count3.target === null ? " checked" : ""}>
   不限次数，只记做了几次</label>
 <label for="todo-count-target">一共要做几次</label>
@@ -8844,9 +8844,9 @@ function openFutureNote(options3) {
 function openTodoNote(options3) {
   watchTodoNotes();
   if (options3.target?.dataset.future === "1") return openFutureNote(options3);
-  const context2 = todoActionContext({ ...options3, date: options3.date || options3.target?.dataset.date, owner: options3.owner || options3.target?.dataset.owner });
-  if (!context2 || context2.item.deleted_at || todoBusy(context2.day, context2.item.id)) return;
-  const { item, day: day9 } = context2;
+  const context = todoActionContext({ ...options3, date: options3.date || options3.target?.dataset.date, owner: options3.owner || options3.target?.dataset.owner });
+  if (!context || context.item.deleted_at || todoBusy(context.day, context.item.id)) return;
+  const { item, day: day9 } = context;
   const draft = dailyTodoDraft(day9, item.id) || { id: item.id, text: item.note || "", base: item.note || "" };
   day9.noteDrafts.set(item.id, draft);
   day9.noteEdit = draft;
@@ -9024,28 +9024,28 @@ function saveDailyTodoNote(day9, item, owner2) {
 async function commitTodoNote(input, { retry = false } = {}) {
   if (input?.dataset?.future === "1") return commitFutureNote(input);
   if (todoRepainting()) return;
-  const context2 = todoActionContext({ id: input.dataset.id, date: input.dataset.date });
-  if (!context2 || context2.day.noteEdit?.id !== context2.item.id) return;
-  const { day: day9, item, owner: owner2 } = context2;
+  const context = todoActionContext({ id: input.dataset.id, date: input.dataset.date });
+  if (!context || context.day.noteEdit?.id !== context.item.id) return;
+  const { day: day9, item, owner: owner2 } = context;
   rememberNote(input);
   if (day9.noteEdit.error && !retry) return;
   if (await saveDailyTodoNote(day9, item, owner2) && todoSessionActive(owner2)) paintTodos();
 }
 async function submitTodoNote({ form, data: data3 }) {
-  const context2 = todoActionContext({ id: form.dataset.id, date: form.dataset.date, owner: form.dataset.owner });
-  if (!context2) return;
+  const context = todoActionContext({ id: form.dataset.id, date: form.dataset.date, owner: form.dataset.owner });
+  if (!context) return;
   const button2 = form.querySelector("button[type=submit]"), message = form.querySelector(".form-message");
   if (button2.disabled) return;
   button2.disabled = true;
   message.textContent = "";
   try {
-    const saved = await api(`/todos/${encodeURIComponent(context2.item.id)}/note`, {
+    const saved = await api(`/todos/${encodeURIComponent(context.item.id)}/note`, {
       method: "PATCH",
       body: { note: String(data3.note ?? ""), version: Number(form.dataset.version) }
     });
-    if (!todoSessionActive(context2.owner)) return;
-    mergeTodo(context2.day, saved);
-    context2.day.revision++;
+    if (!todoSessionActive(context.owner)) return;
+    mergeTodo(context.day, saved);
+    context.day.revision++;
     closeModal();
     paintTodos();
     await loadTodos();
@@ -9060,8 +9060,8 @@ function textTarget({ id: id2, date: date2, owner: owner2, future }) {
     const view3 = futureTodoView(), item = view3.items.find((row) => row.id === id2 && !row.deleted_at && !row.deleted);
     return item && !view3.pending && !view3.uncertain[id2] ? { item, view: view3 } : null;
   }
-  const context2 = todoActionContext({ id: id2, date: date2, owner: owner2 || todoOwner() });
-  return context2 && !context2.item.deleted_at && !todoBusy(context2.day, id2) ? context2 : null;
+  const context = todoActionContext({ id: id2, date: date2, owner: owner2 || todoOwner() });
+  return context && !context.item.deleted_at && !todoBusy(context.day, id2) ? context : null;
 }
 function openTodoText(options3) {
   const target = textTarget(options3);
@@ -9180,9 +9180,9 @@ async function todoActionFailure(day9, error2, owner2) {
   }
 }
 async function deleteTodo(options3) {
-  const context2 = todoActionContext(options3);
-  if (!context2 || context2.item.deleted_at || todoBusy(context2.day, context2.item.id)) return;
-  const { day: day9, item, owner: owner2 } = context2, ticket2 = { item, phase: "deleting", timer: null };
+  const context = todoActionContext(options3);
+  if (!context || context.item.deleted_at || todoBusy(context.day, context.item.id)) return;
+  const { day: day9, item, owner: owner2 } = context, ticket2 = { item, phase: "deleting", timer: null };
   day9.removals.set(item.id, ticket2);
   day9.error = "";
   day9.notice = "";
@@ -9258,9 +9258,9 @@ function todoTemplateRequest(day9, item) {
   return request2;
 }
 async function changeTodoTemplate(options3, remove = false) {
-  const context2 = todoActionContext(options3);
-  if (!context2 || context2.item.deleted_at || todoBusy(context2.day, context2.item.id)) return;
-  const { day: day9, item, owner: owner2 } = context2;
+  const context = todoActionContext(options3);
+  if (!context || context.item.deleted_at || todoBusy(context.day, context.item.id)) return;
+  const { day: day9, item, owner: owner2 } = context;
   if (remove !== Boolean(item.template_active) || templateState().pending.has(item.template_id)) return;
   day9.templateWrites.add(item.id);
   day9.error = "";
@@ -9333,10 +9333,10 @@ function paintTodoPreferences() {
   const error2 = $("#todo-preferences-error");
   if (error2) error2.textContent = prefs.error;
 }
-async function loadTodoPreferences(context2) {
+async function loadTodoPreferences(context) {
   const prefs = todoPreferences(), owner2 = todoOwner();
   try {
-    const saved = await api("/todo-preferences", { context: context2 });
+    const saved = await api("/todo-preferences", { context });
     if (!todoSessionActive(owner2)) return;
     receiveTodoPreferences(saved.completed_mode, saved.version);
     prefs.error = "";
@@ -9405,7 +9405,7 @@ function monthOwner() {
   return JSON.stringify([todoOwner(), offline?.state.scope || null]);
 }
 var monthLoader = createTodoMonthLoader({
-  read: (date2, context2) => api(`/todos?date=${encodeURIComponent(date2)}`, { context: context2 }),
+  read: (date2, context) => api(`/todos?date=${encodeURIComponent(date2)}`, { context }),
   active: (owner2) => owner2 === monthOwner() && todoSessionActive(todoOwner()),
   async seed(month, owner2, { refresh = false } = {}) {
     const loaded = [];
@@ -9804,10 +9804,10 @@ function paintTodoDom() {
 function todoReadActive(owner2, version2, date2, day9, sequence5) {
   return todoSessionActive(owner2) && version2 === runtime.renderVersion && todoDate() === date2 && day9.sequence === sequence5 && todosVisible();
 }
-async function loadTodos(context2) {
+async function loadTodos(context) {
   if (!todosVisible()) return;
-  if (context2?.controller?.signal) {
-    context2.controller.signal.addEventListener("abort", () => monthLoader.cancel(), { once: true });
+  if (context?.controller?.signal) {
+    context.controller.signal.addEventListener("abort", () => monthLoader.cancel(), { once: true });
   }
   if (state.todoPanel === "future") {
     await loadUnscheduledTodos();
@@ -9821,9 +9821,9 @@ async function loadTodos(context2) {
   day9.error = "";
   paintTodos();
   try {
-    const data3 = await api(`/todos?date=${encodeURIComponent(date2)}`, { context: context2 });
+    const data3 = await api(`/todos?date=${encodeURIComponent(date2)}`, { context });
     if (!todoReadActive(owner2, version2, date2, day9, sequence5) || priorScope && priorScope !== getOfflineRuntime()?.state.scope) return;
-    if (day9.revision !== revision2) return loadTodos(context2);
+    if (day9.revision !== revision2) return loadTodos(context);
     receiveTodoPreferences(data3.completed_mode, data3.preferences_version);
     day9.items = data3.items;
     day9.loaded = true;
@@ -10523,7 +10523,7 @@ function createEntriesContext({
 }) {
   if (!["life", "work"].includes(category)) throw new Error("请选择有效分类。");
   const pages = /* @__PURE__ */ new Map(), entries = /* @__PURE__ */ new Map();
-  const context2 = {
+  const context = {
     category,
     pages,
     entries,
@@ -10532,7 +10532,7 @@ function createEntriesContext({
     options: { load: load2, loadEntry, loadOperation, loadVerified, put, remove, restore, onSaved, discardUnsent, prepareDelete, finishDelete, uuid: uuid5 }
   };
   const emit2 = () => {
-    if (!context2.disposed) onChange();
+    if (!context.disposed) onChange();
   };
   const page = (date2) => {
     if (!validDailyNotesDate(date2)) throw new Error("请选择有效日期。");
@@ -10594,7 +10594,7 @@ function createEntriesContext({
     };
   }
   function adopt(item, value, preserve = false) {
-    if (isLocalDocument(value)) return context2.adoptLocal(item, value, preserve);
+    if (isLocalDocument(value)) return context.adoptLocal(item, value, preserve);
     item.canEdit = value.can_edit;
     item.serverText = value.deleted ? "" : value.text;
     item.version = value.version;
@@ -10621,15 +10621,15 @@ function createEntriesContext({
   }
   function schedule(item) {
     stopTimer(item);
-    if (!manualSave && !item.recoveredBaseline && !context2.disposed && !context2.autosavePaused && item.canEdit && item.dirty && !item.pending && !item.loading && !item.composing && !blocked(item) && !["error", "oversize"].includes(item.phase) && (persistedVersion(item) > 0 || item.draft.trim())) {
+    if (!manualSave && !item.recoveredBaseline && !context.disposed && !context.autosavePaused && item.canEdit && item.dirty && !item.pending && !item.loading && !item.composing && !blocked(item) && !["error", "oversize"].includes(item.phase) && (persistedVersion(item) > 0 || item.draft.trim())) {
       item.timer = setTimer(() => {
         item.timer = null;
-        void context2.save(item.id);
+        void context.save(item.id);
       }, delay);
     }
   }
   function merge(item, value) {
-    if (isLocalDocument(value)) return context2.mergeLocal(item, value);
+    if (isLocalDocument(value)) return context.mergeLocal(item, value);
     if (item.localBacked && !item.localConflict && value.version < item.localVersion) return;
     if (item.localQueued && !item.localConflict && (value.deleted !== item.deleted || !value.deleted && (value.text !== item.durableText || (value.label || "") !== item.label))) {
       item.remote = value;
@@ -10660,14 +10660,14 @@ function createEntriesContext({
     }
   }
   function dispose() {
-    context2.disposed = true;
+    context.disposed = true;
     for (const item of entries.values()) stopTimer(item);
   }
-  Object.assign(context2, { page, entry, emit: emit2, stopTimer, adopt, schedule, merge, makeEntry, dispose });
-  return context2;
+  Object.assign(context, { page, entry, emit: emit2, stopTimer, adopt, schedule, merge, makeEntry, dispose });
+  return context;
 }
-function createEntryLocalActions(context2) {
-  const { adopt, stopTimer } = context2;
+function createEntryLocalActions(context) {
+  const { adopt, stopTimer } = context;
   function adoptLocal(item, value, preserve = false) {
     const { local, server, operation: operation2, conflict } = documentState(value), draft = item.draft;
     if (server && server.version >= item.version) adopt(item, server, true);
@@ -10709,7 +10709,7 @@ function createEntryLocalActions(context2) {
     const { local, operation: operation2, conflict, server } = documentState(value);
     if (local.version < persistedVersion(item) || item.pending) return;
     if (item.localQueued && !operation2 && !conflict) {
-      if (server) context2.merge(item, server);
+      if (server) context.merge(item, server);
       return;
     }
     item.writeEpoch++;
@@ -10717,9 +10717,9 @@ function createEntryLocalActions(context2) {
   }
   return { adoptLocal, mergeLocal };
 }
-function createEntryReadingActions(context2) {
-  const { category, page, entry, entries, emit: emit2, adopt, merge, schedule, makeEntry } = context2;
-  const { load: load2, loadEntry } = context2.options;
+function createEntryReadingActions(context) {
+  const { category, page, entry, entries, emit: emit2, adopt, merge, schedule, makeEntry } = context;
+  const { load: load2, loadEntry } = context.options;
   async function read2(date2, options3 = {}) {
     const current4 = page(date2), sequence5 = ++current4.sequence;
     const epochs = new Map(current4.ids.map((id2) => [id2, entry(id2)?.writeEpoch]));
@@ -10728,7 +10728,7 @@ function createEntryReadingActions(context2) {
     emit2();
     try {
       const value = checkedCollection(await load2(date2, options3), category, date2);
-      if (context2.disposed || sequence5 !== current4.sequence) return;
+      if (context.disposed || sequence5 !== current4.sequence) return;
       current4.canEdit = value.can_edit;
       current4.labelsComplete = [2, 3].includes(value.labels_version);
       const found = /* @__PURE__ */ new Set();
@@ -10751,9 +10751,9 @@ function createEntryReadingActions(context2) {
       current4.loaded = true;
       await Promise.all(current4.ids.filter((id2) => !found.has(id2) && persistedVersion(entry(id2)) > 0 && (entry(id2).dirty || entry(id2).localBacked) && !entry(id2).pending).map((id2) => readOne(id2, options3)));
     } catch (error2) {
-      if (!context2.disposed && sequence5 === current4.sequence) current4.error = error2.message;
+      if (!context.disposed && sequence5 === current4.sequence) current4.error = error2.message;
     } finally {
-      if (!context2.disposed && sequence5 === current4.sequence) {
+      if (!context.disposed && sequence5 === current4.sequence) {
         current4.loading = false;
         emit2();
         for (const id2 of current4.ids) schedule(entry(id2));
@@ -10762,20 +10762,20 @@ function createEntryReadingActions(context2) {
   }
   async function readOne(id2, options3 = {}) {
     const item = entry(id2);
-    if (!item || context2.disposed) return;
+    if (!item || context.disposed) return;
     const sequence5 = ++item.sequence, epoch = item.writeEpoch;
     item.loading = true;
     emit2();
     try {
       const value = checkedEntry(await loadEntry(id2, options3), category, item.date, id2);
-      if (!context2.disposed && sequence5 === item.sequence && !item.pending && epoch === item.writeEpoch) merge(item, value);
+      if (!context.disposed && sequence5 === item.sequence && !item.pending && epoch === item.writeEpoch) merge(item, value);
     } catch (error2) {
-      if (!context2.disposed && sequence5 === item.sequence) {
+      if (!context.disposed && sequence5 === item.sequence) {
         item.error = error2.message;
         if (!blocked(item)) item.phase = "error";
       }
     } finally {
-      if (!context2.disposed && sequence5 === item.sequence) {
+      if (!context.disposed && sequence5 === item.sequence) {
         item.loading = false;
         emit2();
         schedule(item);
@@ -10784,13 +10784,13 @@ function createEntryReadingActions(context2) {
   }
   return { read: read2, readOne };
 }
-function createEntryEditingActions(context2) {
-  const { page, entry, entries, emit: emit2, stopTimer, schedule, makeEntry } = context2;
-  const { uuid: uuid5 } = context2.options;
+function createEntryEditingActions(context) {
+  const { page, entry, entries, emit: emit2, stopTimer, schedule, makeEntry } = context;
+  const { uuid: uuid5 } = context.options;
   function start(date2, { label = "", labels: labels4 = label ? [label] : [] } = {}) {
     const current4 = page(date2);
-    if (!validLabels(labels4, context2.category)) throw new Error("标签无效。");
-    if (context2.disposed || !current4.loaded || !current4.canEdit || date2 !== dailyNotesToday()) return;
+    if (!validLabels(labels4, context.category)) throw new Error("标签无效。");
+    if (context.disposed || !current4.loaded || !current4.canEdit || date2 !== dailyNotesToday()) return;
     const existing = entry(current4.composerId);
     if (existing && persistedVersion(existing) === 0 && !existing.deleted && existing.label === label) return existing;
     const id2 = uuid5();
@@ -10808,7 +10808,7 @@ function createEntryEditingActions(context2) {
   }
   function edit(id2, text, { composing = false } = {}) {
     const item = entry(id2);
-    if (!item || context2.disposed || !item.canEdit || item.deleted || item.discarding || ["delete", "restore"].includes(item.pending?.kind)) return;
+    if (!item || context.disposed || !item.canEdit || item.deleted || item.discarding || ["delete", "restore"].includes(item.pending?.kind)) return;
     item.draft = text;
     item.composing = composing;
     item.dirty = text !== savedText(item) || !equalLabels(item.labels, item.serverLabels);
@@ -10826,7 +10826,7 @@ function createEntryEditingActions(context2) {
   function relabelDraft(id2, labels4 = []) {
     const item = entry(id2);
     if (typeof labels4 === "string") labels4 = labels4 ? [labels4] : [];
-    if (!item || context2.disposed || !item.canEdit || item.deleted || item.discarding || item.pending || (!item.labelKnown || context2.multiLabels && !item.labelComplete) || !validLabels(labels4, context2.category)) return false;
+    if (!item || context.disposed || !item.canEdit || item.deleted || item.discarding || item.pending || (!item.labelKnown || context.multiLabels && !item.labelComplete) || !validLabels(labels4, context.category)) return false;
     item.labels = [...labels4];
     item.label = labels4[0] || "";
     item.dirty = item.draft !== savedText(item) || !equalLabels(item.labels, item.serverLabels);
@@ -10836,10 +10836,10 @@ function createEntryEditingActions(context2) {
   }
   return { start, edit, relabelDraft };
 }
-function createEntryRecoveryActions(context2) {
-  const { category, page, entry, entries, makeEntry, stopTimer, emit: emit2 } = context2;
+function createEntryRecoveryActions(context) {
+  const { category, page, entry, entries, makeEntry, stopTimer, emit: emit2 } = context;
   function restoreDraft(raw) {
-    if (!raw || raw.category !== category || !validDailyNotesDate(raw.date) || !uuidPattern6.test(raw.id) || raw.label && !validNoteLabel(raw.label) || typeof raw.draft !== "string" || raw.draft.length > 262144 || context2.disposed) return;
+    if (!raw || raw.category !== category || !validDailyNotesDate(raw.date) || !uuidPattern6.test(raw.id) || raw.label && !validNoteLabel(raw.label) || typeof raw.draft !== "string" || raw.draft.length > 262144 || context.disposed) return;
     const current4 = page(raw.date);
     let item = entry(raw.id);
     if (item?.deleted || item && (item.pending || item.composing || item.dirty)) return item;
@@ -10898,7 +10898,7 @@ function createEntryRecoveryActions(context2) {
   }
   function dropRestoredDraft(id2, draft) {
     const item = entry(id2);
-    if (!item?.recoveredBaseline || item.draft !== draft || item.composing || item.discarding || item.localQueued || item.pending && !item.pending.uncertain || context2.disposed) return false;
+    if (!item?.recoveredBaseline || item.draft !== draft || item.composing || item.discarding || item.localQueued || item.pending && !item.pending.uncertain || context.disposed) return false;
     stopTimer(item);
     item.writeEpoch++;
     item.recoveredBaseline = null;
@@ -10921,14 +10921,14 @@ function createEntryRecoveryActions(context2) {
   }
   return { restoreDraft, dropRestoredDraft };
 }
-function createEntryPersistActions(context2) {
-  const { category, page, entry, entries, emit: emit2, stopTimer } = context2;
-  const { uuid: uuid5, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context2.options;
+function createEntryPersistActions(context) {
+  const { category, page, entry, entries, emit: emit2, stopTimer } = context;
+  const { uuid: uuid5, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context.options;
   async function save(id2) {
     const item = entry(id2);
     if (!item) return;
     stopTimer(item);
-    if (context2.disposed || !item.canEdit || item.deleted || item.discarding || item.loading || item.pending || blocked(item) || !item.dirty || item.composing) return;
+    if (context.disposed || !item.canEdit || item.deleted || item.discarding || item.loading || item.pending || blocked(item) || !item.dirty || item.composing) return;
     if (item.recoveredBaseline) {
       const snapshot = { draft: item.draft, labels: [...item.labels], epoch: item.writeEpoch, version: persistedVersion(item) };
       item.loading = true;
@@ -10937,7 +10937,7 @@ function createEntryPersistActions(context2) {
       try {
         if (!loadVerified) throw new Error("无法直接核对线上记录");
         const list3 = checkedCollection(await loadVerified(item.date), category, item.date);
-        if (context2.disposed || entry(id2) !== item || item.writeEpoch !== snapshot.epoch || item.draft !== snapshot.draft || !equalLabels(item.labels, snapshot.labels) || item.pending || item.composing || !item.canEdit || item.deleted || item.discarding) return;
+        if (context.disposed || entry(id2) !== item || item.writeEpoch !== snapshot.epoch || item.draft !== snapshot.draft || !equalLabels(item.labels, snapshot.labels) || item.pending || item.composing || !item.canEdit || item.deleted || item.discarding) return;
         if (list3.entries.some(isLocalDocument)) throw new Error("无法确认线上最新状态");
         const same3 = list3.entries.find((value) => value.id === id2);
         if (same3 && same3.text === snapshot.draft && equalLabels(labelsOf(same3), snapshot.labels)) {
@@ -10953,7 +10953,7 @@ function createEntryPersistActions(context2) {
           return;
         }
       } catch {
-        if (!context2.disposed && entry(id2) === item) item.error = "无法核对线上记录，请稍后重试；本机草稿仍保留。";
+        if (!context.disposed && entry(id2) === item) item.error = "无法核对线上记录，请稍后重试；本机草稿仍保留。";
         return;
       } finally {
         item.loading = false;
@@ -10967,7 +10967,7 @@ function createEntryPersistActions(context2) {
       return;
     }
     if (!persistedVersion(item) && !item.draft.trim()) return;
-    if (context2.multiLabels && !item.labelComplete && !equalLabels(item.labels, item.serverLabels)) {
+    if (context.multiLabels && !item.labelComplete && !equalLabels(item.labels, item.serverLabels)) {
       item.phase = "error";
       item.error = "请联网核实完整标签后再保存，草稿已保留。";
       emit2();
@@ -10979,19 +10979,19 @@ function createEntryPersistActions(context2) {
       emit2();
       return;
     }
-    return context2.send(item, {
+    return context.send(item, {
       kind: "put",
       version: persistedVersion(item),
       text: item.draft,
       saveId: uuid5(),
-      ...context2.multiLabels && item.labelComplete && (!persistedVersion(item) || !equalLabels(item.labels, item.serverLabels)) ? { labels: [...item.labels] } : {},
-      ...!context2.multiLabels && !persistedVersion(item) && item.label ? { label: item.label } : {},
-      ...!context2.multiLabels && item.label ? { expectedLabel: item.label } : {}
+      ...context.multiLabels && item.labelComplete && (!persistedVersion(item) || !equalLabels(item.labels, item.serverLabels)) ? { labels: [...item.labels] } : {},
+      ...!context.multiLabels && !persistedVersion(item) && item.label ? { label: item.label } : {},
+      ...!context.multiLabels && item.label ? { expectedLabel: item.label } : {}
     });
   }
   async function deleteEntry(id2) {
     const item = entry(id2);
-    if (!item || context2.disposed || !item.canEdit || item.discarding || item.pending || blocked(item) || item.deleted) return;
+    if (!item || context.disposed || !item.canEdit || item.discarding || item.pending || blocked(item) || item.deleted) return;
     if (!persistedVersion(item)) {
       stopTimer(item);
       item.discarding = true;
@@ -11005,7 +11005,7 @@ function createEntryPersistActions(context2) {
         emit2();
         return;
       }
-      if (context2.disposed || entry(id2) !== item) return;
+      if (context.disposed || entry(id2) !== item) return;
       const current4 = page(item.date);
       current4.ids = current4.ids.filter((value) => value !== id2);
       entries.delete(id2);
@@ -11025,9 +11025,9 @@ function createEntryPersistActions(context2) {
       emit2();
       return;
     }
-    if (context2.disposed || entry(id2) !== item) return;
+    if (context.disposed || entry(id2) !== item) return;
     item.discarding = false;
-    const result = await context2.send(item, { kind: "delete", version: persistedVersion(item), saveId: uuid5() });
+    const result = await context.send(item, { kind: "delete", version: persistedVersion(item), saveId: uuid5() });
     if (result && prepared) {
       try {
         await finishDelete(prepared, result);
@@ -11037,9 +11037,9 @@ function createEntryPersistActions(context2) {
   }
   return { save, deleteEntry };
 }
-function createEntryWritingActions(context2) {
-  const { category, page, entry, entries, emit: emit2, stopTimer, adopt, schedule } = context2;
-  const { put, remove, restore, uuid: uuid5, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context2.options;
+function createEntryWritingActions(context) {
+  const { category, page, entry, entries, emit: emit2, stopTimer, adopt, schedule } = context;
+  const { put, remove, restore, uuid: uuid5, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context.options;
   const matches3 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted : operation2.kind === "restore" ? !value.deleted : !value.deleted && value.text === operation2.text && (!operation2.labels || [2, 3].includes(value.labels_version) && equalLabels(value.labels, operation2.labels) || value.labels_version === 1 && equalLabels(labelsOf(value), operation2.labels)) && (!operation2.label || value.labels_version === 1 && value.label === operation2.label) && (!operation2.expectedLabel || value.labels_version === 1 && value.label === operation2.expectedLabel));
   function accepted(item, value, operation2) {
     const preserve = operation2.kind === "put" && item.draft !== operation2.text;
@@ -11081,7 +11081,7 @@ function createEntryWritingActions(context2) {
         text: operation2.text,
         ...operation2.labels ? { labels: operation2.labels } : operation2.label ? { label: operation2.label } : {}
       }, options3);
-      if (context2.disposed || item.pending !== operation2) return;
+      if (context.disposed || item.pending !== operation2) return;
       const value = checkedEntry(raw, category, item.date, item.id);
       if (isLocalDocument(value)) {
         acceptedLocal(item, value, operation2);
@@ -11091,7 +11091,7 @@ function createEntryWritingActions(context2) {
       accepted(item, value, operation2);
       return value;
     } catch (error2) {
-      if (context2.disposed || item.pending !== operation2) return;
+      if (context.disposed || item.pending !== operation2) return;
       if (localFailure(error2)) {
         item.pending = operation2.uncertain ? operation2 : null;
         item.phase = operation2.uncertain ? "unknown" : "error";
@@ -11102,7 +11102,7 @@ function createEntryWritingActions(context2) {
         item.phase = "conflict";
         item.error = error2.message || "这条记录已有新版本，草稿已保留。";
         emit2();
-        await context2.readOne(item.id);
+        await context.readOne(item.id);
       } else if (error2.status >= 400 && error2.status < 500) {
         item.pending = null;
         item.phase = "error";
@@ -11114,31 +11114,31 @@ function createEntryWritingActions(context2) {
         item.phase = "unknown";
         item.error = "正在核对保存结果，草稿已保留。";
         emit2();
-        await context2.reconcile(item.id);
+        await context.reconcile(item.id);
       }
     }
   }
-  context2.send = send;
-  const { save, deleteEntry } = createEntryPersistActions(context2);
+  context.send = send;
+  const { save, deleteEntry } = createEntryPersistActions(context);
   async function restoreEntry(id2) {
     const item = entry(id2);
-    if (!item || context2.disposed || !item.canEdit || !item.deleted || item.pending || blocked(item)) return;
+    if (!item || context.disposed || !item.canEdit || !item.deleted || item.pending || blocked(item)) return;
     return send(item, { kind: "restore", version: persistedVersion(item), saveId: uuid5() });
   }
   return { matches: matches3, accepted, acceptedLocal, send, save, deleteEntry, restoreEntry };
 }
-function createEntryResolutionActions(context2) {
-  const { category, entry, emit: emit2, stopTimer, adopt, matches: matches3, accepted, acceptedLocal } = context2;
-  const { load: load2, loadEntry, loadOperation } = context2.options;
+function createEntryResolutionActions(context) {
+  const { category, entry, emit: emit2, stopTimer, adopt, matches: matches3, accepted, acceptedLocal } = context;
+  const { load: load2, loadEntry, loadOperation } = context.options;
   async function reconcile(id2) {
     const item = entry(id2), operation2 = item?.pending;
-    if (context2.disposed || item?.phase !== "unknown" || !operation2 || operation2.checking) return;
+    if (context.disposed || item?.phase !== "unknown" || !operation2 || operation2.checking) return;
     operation2.checking = true;
     operation2.retryReady = false;
     emit2();
     try {
       const receipt = await loadOperation(operation2.saveId);
-      if (context2.disposed || item.pending !== operation2) return;
+      if (context.disposed || item.pending !== operation2) return;
       if (!receipt || typeof receipt.found !== "boolean" || receipt.found && (receipt.id !== id2 || receipt.version !== operation2.version + 1 || typeof receipt.content_hash !== "string")) {
         throw new Error("保存凭据不完整。");
       }
@@ -11151,14 +11151,14 @@ function createEntryResolutionActions(context2) {
         value = collection.entries.find((raw) => noteValue(raw).id === id2);
         if (isLocalDocument(value)) throw new Error("原保存结果仍由同步队列核实，本机内容已保留。");
         if (!value) {
-          if (context2.disposed || item.pending !== operation2) return;
+          if (context.disposed || item.pending !== operation2) return;
           item.canEdit = collection.can_edit;
           operation2.retryReady = collection.can_edit;
           item.error = operation2.retryReady ? "服务器尚未收到此保存，可重试；后续草稿已保留。" : "保存尚未确认，草稿已保留。";
           return;
         }
       }
-      if (context2.disposed || item.pending !== operation2) return;
+      if (context.disposed || item.pending !== operation2) return;
       if (isLocalDocument(value)) {
         if (documentState(value).operation?.save_id === operation2.saveId) return acceptedLocal(item, value, operation2);
         throw new Error("保存结果仍由同步队列核实，本机内容已保留。");
@@ -11177,7 +11177,7 @@ function createEntryResolutionActions(context2) {
         item.error = operation2.retryReady ? "服务器尚无新版本，可重试原保存；后续草稿已保留。" : "保存结果尚未确认，草稿已保留，请再次核对。";
       }
     } catch (error2) {
-      if (!context2.disposed && item.pending === operation2) {
+      if (!context.disposed && item.pending === operation2) {
         item.error = "核对失败，草稿已保留：" + error2.message;
         if ([401, 403].includes(error2.status)) item.canEdit = false;
       }
@@ -11188,9 +11188,9 @@ function createEntryResolutionActions(context2) {
   }
   async function retryPending(id2) {
     const item = entry(id2), operation2 = item?.pending;
-    if (context2.disposed || item?.phase !== "unknown" || !item.canEdit || !operation2?.retryReady || operation2.checking) return;
+    if (context.disposed || item?.phase !== "unknown" || !item.canEdit || !operation2?.retryReady || operation2.checking) return;
     operation2.retryReady = false;
-    return context2.send(item, operation2);
+    return context.send(item, operation2);
   }
   function useServer(id2) {
     const item = entry(id2);
@@ -11220,21 +11220,21 @@ function createEntryResolutionActions(context2) {
     item.phase = item.dirty ? "dirty" : "saved";
     item.error = "";
     emit2();
-    return context2.save(id2);
+    return context.save(id2);
   }
   return { reconcile, retryPending, useServer, useDraft };
 }
 function createNoteEntriesStore(options3) {
-  const context2 = createEntriesContext(options3);
-  Object.assign(context2, createEntryLocalActions(context2));
+  const context = createEntriesContext(options3);
+  Object.assign(context, createEntryLocalActions(context));
   Object.assign(
-    context2,
-    createEntryReadingActions(context2),
-    createEntryEditingActions(context2),
-    createEntryWritingActions(context2),
-    createEntryRecoveryActions(context2)
+    context,
+    createEntryReadingActions(context),
+    createEntryEditingActions(context),
+    createEntryWritingActions(context),
+    createEntryRecoveryActions(context)
   );
-  Object.assign(context2, createEntryResolutionActions(context2));
+  Object.assign(context, createEntryResolutionActions(context));
   const {
     category,
     pages,
@@ -11256,12 +11256,12 @@ function createNoteEntriesStore(options3) {
     restoreDraft,
     dropRestoredDraft,
     dispose
-  } = context2;
+  } = context;
   const pauseAutosave = () => {
-    context2.autosavePaused = true;
-    for (const item of entries.values()) context2.stopTimer(item);
+    context.autosavePaused = true;
+    for (const item of entries.values()) context.stopTimer(item);
     return () => {
-      context2.autosavePaused = false;
+      context.autosavePaused = false;
     };
   };
   return {
@@ -12000,10 +12000,10 @@ ${state2.truncated ? `<p class="muted">只显示最新的 ${state2.items.length}
 function paint() {
   replacePageContent(renderIdeas());
 }
-async function loadIdeas(context2) {
+async function loadIdeas(context) {
   view.error = "";
   try {
-    const data3 = await api("/ideas", { context: context2 });
+    const data3 = await api("/ideas", { context });
     Object.assign(view, {
       items: data3.items || [],
       total: data3.total || 0,
@@ -15397,9 +15397,9 @@ async function runFeature(feature, once = {}) {
   ai = { ...ai, busy: "", once: {} };
   await loadReviewAi(account, { force: true });
 }
-async function changeRule(target, context2) {
+async function changeRule(target, context) {
   const id2 = target.dataset.ruleId, status = target.dataset.status;
-  const playbook2 = context2.playbooks().find((item) => String(item.id) === target.dataset.playbookId);
+  const playbook2 = context.playbooks().find((item) => String(item.id) === target.dataset.playbookId);
   if (!playbook2?.content_hash || ai.busy) return;
   ai = { ...ai, busy: "rule:" + id2 };
   say("rules", "");
@@ -15409,19 +15409,19 @@ async function changeRule(target, context2) {
       method: "PATCH",
       body: { account: playbook2.account, playbook_id: playbook2.id, expected_hash: playbook2.content_hash, save_id: crypto.randomUUID(), status }
     });
-    context2.applyPlaybook(saved);
+    context.applyPlaybook(saved);
     say("rules", status === "trial" ? "已进入试验。之后用了这条的文章会自动对比。" : status === "kept" ? "已采纳，记入规则。" : "已放弃这条。");
   } catch (error2) {
     say("rules", error2.status === 409 ? "规则刚刚被更新过，已重新读取，请再点一次。" : error2.message || "没有保存，请重试。", true);
-    if (error2.status === 409) context2.reload?.();
+    if (error2.status === 409) context.reload?.();
   }
   ai = { ...ai, busy: "" };
   emit();
 }
-function reviewAiClick(target, context2 = {}) {
+function reviewAiClick(target, context = {}) {
   const action = target.dataset.aiAction, feature = target.dataset.aiFeature;
   if (action === "reload") {
-    void loadReviewAi(account || context2.account, { force: true });
+    void loadReviewAi(account || context.account, { force: true });
     return true;
   }
   if (action === "options") {
@@ -15435,7 +15435,7 @@ function reviewAiClick(target, context2 = {}) {
     return true;
   }
   if (action === "rule-status") {
-    void changeRule(target, context2);
+    void changeRule(target, context);
     return true;
   }
   return false;
@@ -18101,9 +18101,9 @@ function paintContentReviewPage() {
   for (const child of node3.children) if (child !== dialog?.parentElement && dialog) child.inert = true;
   if (dialog) dialog.querySelector(".review-drawer-close")?.focus({ preventScroll: true });
 }
-async function loadContentReview(context2) {
+async function loadContentReview(context) {
   registerEvents();
-  pageContext2 = context2;
+  pageContext2 = context;
   const [{ apiNetwork: apiNetwork2 }, { state: state2, runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
   const requested = route(), currentIdentity = `${runtime2.sessionEpoch}:${state2.me?.id || ""}:${requested.account}`;
   if (identity4 !== currentIdentity) {
@@ -18113,20 +18113,20 @@ async function loadContentReview(context2) {
     vm.tags = null;
     identity4 = currentIdentity;
   }
-  if (!context2?.silent) {
+  if (!context?.silent) {
     vm = { ...vm, ...requested, archiveAllowed: false, loading: true, error: "" };
     paintContentReviewPage();
   }
   const ticket2 = ++sequence4, epoch = runtime2.sessionEpoch;
   const current4 = () => ticket2 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
-  const read2 = (path) => apiNetwork2(path, context2 ? { context: context2 } : {});
+  const read2 = (path) => apiNetwork2(path, context ? { context } : {});
   try {
     const result = await readContentReviewDataWithRetry(read2, requested.account, current4);
     if (!current4() || !result) return;
     data2 = result;
     syncViewFromRoute();
     paintContentReviewPage();
-    if (!context2?.silent) focusBenchmark(vm.benchmark);
+    if (!context?.silent) focusBenchmark(vm.benchmark);
     void loadReviewAi(requested.account, { force: true });
     void loadArticleTags(read2, requested.account, current4);
   } catch (error2) {
@@ -18394,7 +18394,7 @@ function registerEvents() {
     else {
       syncViewFromRoute();
       paintContentReviewPage();
-      if (!context?.silent) focusBenchmark(vm.benchmark);
+      focusBenchmark(vm.benchmark);
     }
   });
 }
@@ -18602,9 +18602,9 @@ async function renderPage({ foreground = false, signal } = {}) {
     closePopover({ restoreFocus: false });
   }
   const version2 = ++runtime.renderVersion, page = state.page;
-  const context2 = beginPageRequests();
-  context2.silent = foreground;
-  const abort = () => context2.controller.abort();
+  const context = beginPageRequests();
+  context.silent = foreground;
+  const abort = () => context.controller.abort();
   signal?.addEventListener("abort", abort, { once: true });
   const counter = $("#page-count");
   if (counter) counter.hidden = true;
@@ -18613,7 +18613,7 @@ async function renderPage({ foreground = false, signal } = {}) {
   } : beginTouchProgress();
   if (!foreground) replacePageContent(pageLoading(page));
   if (hasTodos) {
-    const loading = loadTodos(context2);
+    const loading = loadTodos(context);
     if (foreground) await loading;
   }
   if (!foreground) $("#page-content")?.setAttribute("aria-busy", "true");
@@ -18630,22 +18630,22 @@ async function renderPage({ foreground = false, signal } = {}) {
         await loadAiReports({ resetDate: !foreground, silent: foreground, signal });
         break;
       case "ideas":
-        html = await loadIdeas(context2);
+        html = await loadIdeas(context);
         break;
       case "review":
-        await loadContentReview(context2);
+        await loadContentReview(context);
         break;
       case "settings":
         if (state.settingsTab === "todo") {
-          await loadTodoPreferences(context2);
+          await loadTodoPreferences(context);
           html = renderTodoSettings();
         } else if (state.settingsTab === "ai") {
-          const keys = state.me?.publicBusiness ? null : await api("/api-keys", { context: context2 });
+          const keys = state.me?.publicBusiness ? null : await api("/api-keys", { context });
           html = `${aiSettingsPage()}${keys ? `<div class="settings-keys-card">${renderKeys(keys)}</div>` : ""}`;
           void loadAiSettings();
         } else if (state.settingsTab === "security") html = renderSecurity();
         else {
-          const [audit, keys] = await Promise.all([api("/audit", { context: context2 }), api("/api-keys", { context: context2 })]);
+          const [audit, keys] = await Promise.all([api("/audit", { context }), api("/api-keys", { context })]);
           html = renderAudit(audit, keys);
         }
         break;

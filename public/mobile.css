@@ -209,6 +209,16 @@
     -webkit-user-select: none;
   }
   [data-touch-pressed], [data-touch-busy] { filter: brightness(.88); }
+  :where(.mobile-nav-item:not(.active), .todo-page-tab[aria-current="false"], .segmented > [aria-pressed="false"],
+         [role="tab"][aria-selected="false"], .todo-row-menu) {
+    position: relative;
+    &::after {
+      content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+      background: color-mix(in srgb, var(--site-accent) 12%, transparent);
+      opacity: 0; transition: opacity 100ms ease-out;
+    }
+    &[data-touch-pressed]::after { opacity: 1; transition-duration: 0s; }
+  }
   :where(.idea-card,.daily-todo-row):has([data-touch-pressed]) { filter: brightness(.96); }
   :where(textarea,input:not([type=checkbox]),[contenteditable=true]) { user-select: text; -webkit-user-select: text; }
   html[data-touch-loading]::after {
