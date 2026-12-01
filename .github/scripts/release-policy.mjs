@@ -819,7 +819,7 @@ export const ideasSimplifyRelease=Object.freeze({
 export const desktopTextRelease=Object.freeze({
   commit:'133d4fef121c10475bf134547751a91aff5c8bbc',
   tree:'0223435e1731bb0dd905d1e92b3d2ea088b48233',
-  baseline:'ac615f4d-e7ed-42a0-9851-a0cc97dc9ecc',
+  baseline:'322a9b87-59ce-453a-9f3b-58bf11555c19',
   bytes:3411732,sha256:'34d19bd662520432077c40fdc4eb5dd2ba8c646aec3ad06710a7207010eb0a84',
   label:'production-desktop-todo-text'});
 // PWA touch feedback (#235), owner-approved release without migrations.
