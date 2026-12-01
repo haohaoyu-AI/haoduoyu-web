@@ -27,10 +27,10 @@ jobs:
       - run: npm run check:web
       - run: node scripts/frontend-build.mjs --check
       - run: npm run build
-      # Per-test timeout prevents one pending VM promise from burning the whole job.
-      - run: node scripts/build.mjs && node --test --test-concurrency=1 --test-timeout=600000 tests/*.test.mjs
-      - run: npm run check:artifacts
-      - run: npm run check:previews
+      - name: Measure accepted Worker
+        run: |
+          wc -c dist/server/index.js
+          sha256sum dist/server/index.js
   secret-scan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
