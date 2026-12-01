@@ -41,3 +41,26 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/gitleaks
+  pwa-preview:
+    if: github.event_name == 'pull_request' && github.head_ref == 'haohaoyu-AI/pwa-mobile-touch-polish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
+      - run: pip install playwright==1.56.0 && python -m playwright install --with-deps chromium
+      - run: python tests/browser-pwa-touch.py
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pwa-touch-preview
+          path: artifacts/pwa-touch/

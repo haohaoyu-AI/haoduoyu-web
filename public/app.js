@@ -229,13 +229,13 @@ function pendingGet(path, options3, envelope2, context, factory) {
   if (!entry) {
     entry = { key, context, controller: new AbortController(), consumers: /* @__PURE__ */ new Set(), done: false };
     context.pending.set(key, entry);
-    let pending;
+    let pending2;
     try {
-      pending = factory(entry.controller.signal);
+      pending2 = factory(entry.controller.signal);
     } catch (error2) {
-      pending = Promise.reject(error2);
+      pending2 = Promise.reject(error2);
     }
-    Promise.resolve(pending).then((value) => settleRequest(entry, null, value), (error2) => settleRequest(entry, error2));
+    Promise.resolve(pending2).then((value) => settleRequest(entry, null, value), (error2) => settleRequest(entry, error2));
   }
   return subscribeRequest(entry, options3.signal);
 }
@@ -1067,7 +1067,7 @@ function idbTransaction(database, names, mode, callback) {
       tx = database.transaction(names, mode);
     }
     const keeper = keepTransactionAlive(tx, names[0]);
-    const timer = setTimeout(() => {
+    const timer2 = setTimeout(() => {
       keeper.stop();
       try {
         tx.abort();
@@ -1076,7 +1076,7 @@ function idbTransaction(database, names, mode, callback) {
     }, 1e4);
     const done3 = () => {
       keeper.stop();
-      clearTimeout(timer);
+      clearTimeout(timer2);
     };
     tx.oncomplete = () => {
       done3();
@@ -1380,12 +1380,12 @@ function localValue(entity, capability) {
   if (!row || !uuidPattern.test(row.id || row.source_id) || !["life", "work"].includes(row.category) || !validDay(row.date) || !Number.isSafeInteger(row.version) || row.version < 1) throw missing2();
   if (!removed(row) && typeof row.text !== "string") throw missing2();
   const evidence2 = entity.label_evidence;
-  const matches2 = evidence2 && evidence2.version === row.version && evidence2.category === row.category && evidence2.date === row.date && evidence2.created_at === row.created_at;
+  const matches3 = evidence2 && evidence2.version === row.version && evidence2.category === row.category && evidence2.date === row.date && evidence2.created_at === row.created_at;
   return {
     id: row.id || row.source_id,
     category: row.category,
     date: row.date,
-    ...awareLabel(row) ? { labels_version: 1, label: row.label } : matches2 ? { labels_version: 1, label: evidence2.label } : {},
+    ...awareLabel(row) ? { labels_version: 1, label: row.label } : matches3 ? { labels_version: 1, label: evidence2.label } : {},
     text: typeof row.text === "string" ? row.text : entity.local?.text ?? entity.api_server?.text ?? "",
     version: row.version,
     deleted: removed(row),
@@ -1409,12 +1409,12 @@ function projectEntity(entity, capability, operations, conflicts) {
       can_edit: capability === true
     };
   }
-  const pending = operations.filter((row) => row.entity_id === entity.entity_id && liveOperation(row)).sort((a, b) => a.seq - b.seq).at(-1);
+  const pending2 = operations.filter((row) => row.entity_id === entity.entity_id && liveOperation(row)).sort((a, b) => a.seq - b.seq).at(-1);
   const conflict = conflicts.find((row) => row.key === entity.conflict && row.resolved_at === null) || conflicts.filter((row) => row.entity_id === entity.entity_id && row.resolved_at === null).at(-1) || null;
   return localDocument({
     local,
     server: entity.dirty ? server : null,
-    operation: entity.dirty ? pending || null : null,
+    operation: entity.dirty ? pending2 || null : null,
     conflict: entity.dirty ? conflict : null
   });
 }
@@ -1874,9 +1874,9 @@ function resolutionParent(rows, operation2) {
 }
 async function outstandingResolution(tx, conflict, acknowledgements = [], completedChild = null) {
   const children = new Set(conflict.resolution.conflict_keys || []), acked = new Set(acknowledgements.map((row) => row.operation_key));
-  const pending = (await tx.getAll("outbox")).some((row) => row.scope === conflict.scope && row.resolution_id === conflict.resolution.id && !["acked", "archived"].includes(row.status) && !acked.has(row.key));
+  const pending2 = (await tx.getAll("outbox")).some((row) => row.scope === conflict.scope && row.resolution_id === conflict.resolution.id && !["acked", "archived"].includes(row.status) && !acked.has(row.key));
   const conflicts = (await tx.getAll("conflicts")).some((row) => row.scope === conflict.scope && row.resolved_at === null && row.key !== completedChild && (row.resolution_parent === conflict.key || children.has(row.key)));
-  return { pending, conflicts };
+  return { pending: pending2, conflicts };
 }
 async function finishParents(tx, conflict, time3) {
   let key = conflict.resolution_parent, completedChild = conflict.key;
@@ -2791,10 +2791,10 @@ function createContext(options3) {
     if (claim && !await lease(scope)) throw new Error("Offline sync lease changed");
     checkScope(scope);
     const controller = new AbortController();
-    let timer;
+    let timer2;
     try {
       const expired = new Promise((_, reject) => {
-        timer = setTimeout(() => {
+        timer2 = setTimeout(() => {
           controller.abort();
           reject(Object.assign(new Error("Offline request outcome is unknown"), { code: "OFFLINE_TIMEOUT" }));
         }, timeout);
@@ -2803,10 +2803,10 @@ function createContext(options3) {
       checkScope(scope);
       return result;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(timer2);
     }
   }
-  const readNetwork = (scope, path, opts = {}) => {
+  const readNetwork2 = (scope, path, opts = {}) => {
     if (!["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) throw new TypeError("Conflict preparation is read-only");
     return network(scope, path, opts, false);
   };
@@ -2828,7 +2828,7 @@ function createContext(options3) {
     list: list3,
     lease,
     network,
-    readNetwork,
+    readNetwork: readNetwork2,
     canDispatch,
     requireDispatch,
     retryable
@@ -3168,10 +3168,10 @@ function executionMethods(context) {
         if (!operation2) break;
         await process(operation2);
       }
-      const pending = await list3(scope);
-      state2.pending = pending.length;
-      state2.unsupported = pending.filter((value) => !canDispatch(value)).length;
-      state2.phase = state2.unsupported ? "upgrade-required" : pending.some((value) => value.status === "conflict") ? "conflict" : pending.length ? "pending" : "synced";
+      const pending2 = await list3(scope);
+      state2.pending = pending2.length;
+      state2.unsupported = pending2.filter((value) => !canDispatch(value)).length;
+      state2.phase = state2.unsupported ? "upgrade-required" : pending2.some((value) => value.status === "conflict") ? "conflict" : pending2.length ? "pending" : "synced";
       return { ...state2 };
     } catch (error2) {
       state2.phase = "paused";
@@ -3421,7 +3421,7 @@ async function applySnapshot({
   progressKey,
   otherKey,
   covered = [],
-  pending = [],
+  pending: pending2 = [],
   complete = true
 }) {
   await db.transaction(["entities", "meta"], "readwrite", async (tx) => {
@@ -3485,7 +3485,7 @@ async function applySnapshot({
     } else {
       await tx.delete("meta", key);
       await tx.delete("meta", otherKey);
-      await tx.put("meta", { key: progressKey, value: { index, verified_at: now(), covered_dates: covered, pending_dates: pending, partial: true } });
+      await tx.put("meta", { key: progressKey, value: { index, verified_at: now(), covered_dates: covered, pending_dates: pending2, partial: true } });
     }
   });
 }
@@ -3649,11 +3649,11 @@ function createSnapshotSync({ db, request: request2, getScope, now = Date.now, c
     };
     window2?.addEventListener?.("online", refresh);
     document2?.addEventListener?.("visibilitychange", refresh);
-    const timer = setInterval2(refresh, 3e5);
+    const timer2 = setInterval2(refresh, 3e5);
     stopTriggers = () => {
       window2?.removeEventListener?.("online", refresh);
       document2?.removeEventListener?.("visibilitychange", refresh);
-      clearInterval2(timer);
+      clearInterval2(timer2);
     };
     refresh();
     return stopTriggers;
@@ -4001,7 +4001,7 @@ function createDailyNotesContext({
       }, delay);
     }
   }
-  const matches2 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted === true : operation2.kind === "restore" ? value.deleted === false : value.deleted === false && value.text === operation2.text);
+  const matches3 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted === true : operation2.kind === "restore" ? value.deleted === false : value.deleted === false && value.text === operation2.text);
   function accepted(item, value, operation2) {
     const keep = operation2.kind === "put" && item.draft !== operation2.text;
     item.writeEpoch++;
@@ -4018,7 +4018,7 @@ function createDailyNotesContext({
     context.disposed = true;
     for (const item of pages.values()) stopTimer(item);
   }
-  Object.assign(context, { page, emit: emit2, stopTimer, adopt, schedule, matches: matches2, accepted, dispose });
+  Object.assign(context, { page, emit: emit2, stopTimer, adopt, schedule, matches: matches3, accepted, dispose });
   return context;
 }
 function createReadingActions(context) {
@@ -4078,7 +4078,7 @@ function createReadingActions(context) {
   return { read: read2, edit };
 }
 function createWritingActions(context) {
-  const { page, emit: emit2, stopTimer, matches: matches2, accepted } = context;
+  const { page, emit: emit2, stopTimer, matches: matches3, accepted } = context;
   const { put, remove, restore, uuid: uuid5 } = context.options;
   async function send(item, operation2) {
     stopTimer(item);
@@ -4097,7 +4097,7 @@ function createWritingActions(context) {
       }) : put(item.date, { text: operation2.text, version: operation2.version, save_id: operation2.saveId }));
       if (context.disposed || item.pending !== operation2) return;
       const value = checkedPage(raw, item.date);
-      if (!matches2(value, operation2)) throw new Error("保存响应需要重新核对。");
+      if (!matches3(value, operation2)) throw new Error("保存响应需要重新核对。");
       accepted(item, value, operation2);
     } catch (error2) {
       if (context.disposed || item.pending !== operation2) return;
@@ -4153,7 +4153,7 @@ function createWritingActions(context) {
   return { save, deletePage, restorePage, retryPending };
 }
 function createResolutionActions(context) {
-  const { page, emit: emit2, stopTimer, adopt, matches: matches2, accepted } = context;
+  const { page, emit: emit2, stopTimer, adopt, matches: matches3, accepted } = context;
   const { load: load2 } = context.options;
   async function reconcile(date2) {
     const item = page(date2), operation2 = item.pending;
@@ -4165,7 +4165,7 @@ function createResolutionActions(context) {
       const value = checkedPage(await load2(date2), date2);
       if (context.disposed || item.pending !== operation2) return;
       item.canEdit = value.can_edit;
-      if (matches2(value, operation2)) accepted(item, value, operation2);
+      if (matches3(value, operation2)) accepted(item, value, operation2);
       else if (value.version > operation2.version) {
         item.remote = value;
         item.pending = null;
@@ -4278,8 +4278,8 @@ function createNoteMutations(context) {
       throw failure2("记录的分类和日期不可更改。");
     const labelMode = context.features.labelsV1 === true;
     const persisted = stored?.label_evidence;
-    const matches2 = persisted && persisted.version === visible3?.version && persisted.category === visible3?.category && persisted.date === visible3?.date && persisted.created_at === visible3?.created_at;
-    const evidence2 = visible3?.labels_version === 1 && Object.hasOwn(visible3, "label") ? visible3 : stored?.api_server?.labels_version === 1 && stored.api_server.version === visible3?.version && stored.api_server.category === visible3?.category && stored.api_server.date === visible3?.date && stored.api_server.created_at === visible3?.created_at ? stored.api_server : matches2 ? persisted : null;
+    const matches3 = persisted && persisted.version === visible3?.version && persisted.category === visible3?.category && persisted.date === visible3?.date && persisted.created_at === visible3?.created_at;
+    const evidence2 = visible3?.labels_version === 1 && Object.hasOwn(visible3, "label") ? visible3 : stored?.api_server?.labels_version === 1 && stored.api_server.version === visible3?.version && stored.api_server.category === visible3?.category && stored.api_server.date === visible3?.date && stored.api_server.created_at === visible3?.created_at ? stored.api_server : matches3 ? persisted : null;
     if (labelMode && visible3 && !evidence2)
       throw failure2("标签尚未核实，请联网读取后再保存，原文已保留。", "OFFLINE_LABEL_UNVERIFIED");
     if (labelMode && visible3 && Object.hasOwn(body4, "label") && body4.label !== evidence2.label)
@@ -4526,11 +4526,11 @@ async function discardUnsentDraft({ db, getScope, getGeneration }, raw) {
     active5();
   });
 }
-async function discardSelectedDraft({ db, getScope, getGeneration, pending }, snapshot) {
+async function discardSelectedDraft({ db, getScope, getGeneration, pending: pending2 }, snapshot) {
   const owner2 = getScope(), generation = getGeneration();
   if (!owner2 || snapshot?.scope !== owner2 || !["legacy", "note_entry"].includes(snapshot?.draft_kind))
     throw new Error("草稿身份范围已变化，请重新查看。");
-  await Promise.all([...pending]);
+  await Promise.all([...pending2]);
   return db.transaction(["meta"], "readwrite", async (tx) => {
     if (owner2 !== getScope() || generation !== getGeneration()) throw new Error("草稿身份范围已变化。");
     const current3 = await tx.get("meta", snapshot.key);
@@ -4542,7 +4542,7 @@ async function discardSelectedDraft({ db, getScope, getGeneration, pending }, sn
   });
 }
 function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.now, draftOwner = crypto.randomUUID() }) {
-  const pending = /* @__PURE__ */ new Set();
+  const pending2 = /* @__PURE__ */ new Set();
   async function write(rows) {
     const owner2 = getScope(), generation = getGeneration();
     if (!owner2) return;
@@ -4582,8 +4582,8 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
   }
   function capture(rows) {
     const work = write(rows);
-    pending.add(work);
-    work.finally(() => pending.delete(work)).catch(() => {
+    pending2.add(work);
+    work.finally(() => pending2.delete(work)).catch(() => {
     });
     return work;
   }
@@ -4596,12 +4596,12 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
   async function list3(kind) {
     return (await records(kind)).map((row) => row.data);
   }
-  const tools = { db, getScope, getGeneration, pending };
+  const tools = { db, getScope, getGeneration, pending: pending2 };
   const purgeVerified = (snapshots, tombstones, stillActive) => purgeVerifiedDrafts(tools, snapshots, tombstones, stillActive);
   const purgeUserDeleted = (raw, snapshots, value, stillActive) => purgeUserDeletedDrafts(tools, raw, snapshots, value, stillActive);
   const discardUnsent = (raw) => discardUnsentDraft(tools, raw);
   const discardSelected = (snapshot) => discardSelectedDraft(tools, snapshot);
-  return { capture, list: list3, records, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, flush: () => Promise.all([...pending]) };
+  return { capture, list: list3, records, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, flush: () => Promise.all([...pending2]) };
 }
 var fields, unresolved, eligible;
 var init_drafts = __esm({
@@ -4987,17 +4987,17 @@ async function identityProbe(context, path, options3 = {}) {
   const abort = () => controller.abort(external2.reason);
   if (external2?.aborted) abort();
   else external2?.addEventListener("abort", abort, { once: true });
-  let timer;
+  let timer2;
   try {
     const expired = new Promise((_, reject) => {
-      timer = setTimeout(() => {
+      timer2 = setTimeout(() => {
         reject(fail4("身份范围核实暂未完成，本机内容已保留。", "OFFLINE_NETWORK"));
         controller.abort();
       }, 1e4);
     });
     return await Promise.race([context.request(path, { ...options3, signal: controller.signal }), expired]);
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer2);
     external2?.removeEventListener("abort", abort);
   }
 }
@@ -5302,13 +5302,13 @@ function stateActions(context) {
       return { ...state2 };
     }
     const owner2 = state2.scope, generation = context.generation;
-    const [pending, conflicts] = await Promise.all([outbox.list(owner2), outbox.conflicts.list(owner2)]);
+    const [pending2, conflicts] = await Promise.all([outbox.list(owner2), outbox.conflicts.list(owner2)]);
     if (sequence5 !== context.refreshSequence || owner2 !== state2.scope || generation !== context.generation) return { ...state2 };
-    state2.pending = pending.length;
+    state2.pending = pending2.length;
     state2.conflicts = conflicts.length;
     state2.online = online() && state2.online;
-    state2.unsupported = pending.filter((row) => !outbox.canDispatch(row)).length;
-    if (state2.phase !== "syncing") state2.phase = state2.unsupported ? "upgrade-required" : conflicts.length ? "conflict" : state2.online ? pending.length ? "pending" : state2.historyRemaining ? "partial" : "synced" : "offline";
+    state2.unsupported = pending2.filter((row) => !outbox.canDispatch(row)).length;
+    if (state2.phase !== "syncing") state2.phase = state2.unsupported ? "upgrade-required" : conflicts.length ? "conflict" : state2.online ? pending2.length ? "pending" : state2.historyRemaining ? "partial" : "synced" : "offline";
     emit2();
     return { ...state2 };
   }
@@ -5678,8 +5678,8 @@ function lifecycleActions(context) {
     window2?.addEventListener("haoduoyu:sync-request", sync);
     window2?.addEventListener("offline", offline);
     document2?.addEventListener("visibilitychange", sync);
-    const timer = setInterval(sync, context.windowedSnapshot ? WINDOW_REFRESH_MS : 3e5);
-    timer?.unref?.();
+    const timer2 = setInterval(sync, context.windowedSnapshot ? WINDOW_REFRESH_MS : 3e5);
+    timer2?.unref?.();
     if (BroadcastChannel) {
       context.channel = new BroadcastChannel("haoduoyu-offline-status-v1");
       context.channel.onmessage = (event) => {
@@ -5690,7 +5690,7 @@ function lifecycleActions(context) {
       context.stopped = true;
       clearTimeout(context.timer);
       clearTimeout(context.historyTimer);
-      clearInterval(timer);
+      clearInterval(timer2);
       context.channel?.close();
       context.channel = null;
       window2?.removeEventListener("online", sync);
@@ -5711,14 +5711,14 @@ function lifecycleActions(context) {
 async function readTodoMonthSnapshot(context, month) {
   if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) || month.startsWith("0000")) return null;
   if (context.syncFlight) {
-    let timer;
+    let timer2;
     const completed = await Promise.race([
       context.syncFlight.then(() => true),
       new Promise((resolve) => {
-        timer = setTimeout(() => resolve(false), 5e3);
+        timer2 = setTimeout(() => resolve(false), 5e3);
       })
     ]);
-    clearTimeout(timer);
+    clearTimeout(timer2);
     if (!completed) return null;
   }
   const owner2 = context.state.scope, generation = context.generation;
@@ -5817,8 +5817,8 @@ async function todoSettled(context, type, todoId) {
   const owner2 = context.state.scope;
   if (!owner2) return true;
   const id2 = type + ":" + todoId;
-  const [pending, conflicts] = await Promise.all([context.outbox.list(owner2), context.outbox.conflicts.list(owner2)]);
-  return !pending.some((op) => op.entity_id === id2) && !conflicts.some((row) => (row.operation?.entity_id || row.entity_id) === id2);
+  const [pending2, conflicts] = await Promise.all([context.outbox.list(owner2), context.outbox.conflicts.list(owner2)]);
+  return !pending2.some((op) => op.entity_id === id2) && !conflicts.some((row) => (row.operation?.entity_id || row.entity_id) === id2);
 }
 function createOfflineRuntime(options3) {
   const context = runtimeContext(options3);
@@ -5966,6 +5966,91 @@ var init_runtime = __esm({
   }
 });
 
+// web/core/storage.mjs
+var storage;
+var init_storage = __esm({
+  "web/core/storage.mjs"() {
+    storage = { get(key) {
+      try {
+        return localStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    }, set(key, value) {
+      try {
+        localStorage.setItem(key, value);
+      } catch {
+      }
+    } };
+  }
+});
+
+// web/core/touch-feedback.mjs
+function haptic() {
+  if (touchMode() && !reduced() && storage.get(vibrationKey) !== "off") globalThis.navigator?.vibrate?.(12);
+}
+function vibrationSetting() {
+  if (!touchMode()) return "";
+  return `<label><input type="checkbox" id="touch-vibration" ${storage.get(vibrationKey) === "off" ? "" : "checked"}> 触摸时轻震</label>`;
+}
+function setVibration(enabled) {
+  storage.set(vibrationKey, enabled ? "on" : "off");
+}
+function transitionRoute(render, back = false) {
+  if (!touchMode() || reduced() || !document.startViewTransition) return render();
+  currentTransition?.skipTransition();
+  document.documentElement.toggleAttribute("data-route-back", back);
+  const transition = document.startViewTransition(render);
+  currentTransition = transition;
+  transition.finished.finally(() => {
+    if (transition === currentTransition) {
+      currentTransition = null;
+      document.documentElement.removeAttribute("data-route-back");
+    }
+  }).catch(() => {
+  });
+}
+function beginTouchProgress() {
+  if (!touchMode()) return () => {
+  };
+  if (!pending++) timer = setTimeout(() => document.documentElement.setAttribute("data-touch-loading", ""), 150);
+  return () => {
+    if (--pending) return;
+    clearTimeout(timer);
+    document.documentElement.removeAttribute("data-touch-loading");
+  };
+}
+async function touchSubmit(event, submit) {
+  if (!touchMode()) return submit(event);
+  const form = event.target;
+  if (submissions.has(form)) {
+    event.preventDefault();
+    return;
+  }
+  submissions.add(form);
+  const button2 = event.submitter;
+  button2?.setAttribute("data-touch-busy", "");
+  haptic();
+  try {
+    await submit(event);
+  } finally {
+    submissions.delete(form);
+    button2?.removeAttribute("data-touch-busy");
+  }
+}
+var matches2, touchMode, reduced, vibrationKey, currentTransition, pending, timer, submissions;
+var init_touch_feedback = __esm({
+  "web/core/touch-feedback.mjs"() {
+    init_storage();
+    matches2 = (query) => globalThis.window?.matchMedia?.(query)?.matches;
+    touchMode = () => matches2("(pointer: coarse)") || matches2("(display-mode: standalone)");
+    reduced = () => matches2("(prefers-reduced-motion: reduce)");
+    vibrationKey = "haoduoyu.touch.vibration";
+    pending = 0;
+    submissions = /* @__PURE__ */ new WeakSet();
+  }
+});
+
 // web/core/api.mjs
 var api_exports = {};
 __export(api_exports, {
@@ -6034,7 +6119,11 @@ function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedir
   if (response.status === 401 && !current3) error2.staleSession = true;
   return error2;
 }
-async function apiNetwork(path, options3 = {}) {
+function apiNetwork(path, options3 = {}) {
+  const finish = beginTouchProgress();
+  return readNetwork(path, options3).finally(finish);
+}
+async function readNetwork(path, options3 = {}) {
   const epoch = runtime.sessionEpoch, identity5 = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
   const { envelope: envelope2 = false, context, suppressAuthRedirect = false, ...requestOptions } = options3;
@@ -6081,22 +6170,23 @@ var init_api = __esm({
     init_requests();
     init_runtime();
     init_retry_after();
+    init_touch_feedback();
   }
 });
 
 // web/pages/todo-note-field.mjs
 init_dom();
-function todoNoteField(item, { pending = false, editing = null, error: error2 = "", date: date2 = "", future = false, hasDraft = false } = {}) {
+function todoNoteField(item, { pending: pending2 = false, editing = null, error: error2 = "", date: date2 = "", future = false, hasDraft = false } = {}) {
   const active5 = editing?.id === item.id;
   const alert = error2 && (active5 || hasDraft) ? `<span class="todo-note-error" role="alert">${e(error2)}</span>` : "";
   const marker = future ? ` data-future="1"` : "";
   if (active5) {
-    const editable = pending ? "false" : "true";
+    const editable = pending2 ? "false" : "true";
     return `<span class="todo-note-hit todo-note-text todo-note-input" data-todo-note-input role="textbox" contenteditable="${editable}" enterkeyhint="done" spellcheck="false" aria-multiline="false" aria-label="备注" data-id="${e(item.id)}" data-date="${e(date2)}"${marker}>${e(editing.text ?? "")}</span>${alert}`;
   }
   const label = hasDraft ? "恢复备注草稿" : item.note ? "编辑备注" : "添加备注";
   const text = hasDraft ? label : item.note ? `<span class="todo-note-text">${e(item.note)}</span>` : "";
-  return `<button class="todo-note-hit${item.note ? "" : " is-empty"}" type="button" data-action="todo-note" data-id="${e(item.id)}" data-date="${e(date2)}"${marker} aria-label="${label}"${pending ? " disabled" : ""}>${text}</button>${alert}`;
+  return `<button class="todo-note-hit${item.note ? "" : " is-empty"}" type="button" data-action="todo-note" data-id="${e(item.id)}" data-date="${e(date2)}"${marker} aria-label="${label}"${pending2 ? " disabled" : ""}>${text}</button>${alert}`;
 }
 
 // shared/todo-period.mjs
@@ -6983,8 +7073,8 @@ async function planFutureMove(row, date2, { checkReady, move, readSource, readDa
   return result.state === "retryable" ? { state: "unknown" } : result;
 }
 function timedNetwork(path, options3 = {}) {
-  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 12e3);
-  return apiNetwork(path, { ...options3, signal: controller.signal }).finally(() => clearTimeout(timer));
+  const controller = new AbortController(), timer2 = setTimeout(() => controller.abort(), 12e3);
+  return apiNetwork(path, { ...options3, signal: controller.signal }).finally(() => clearTimeout(timer2));
 }
 function formatMovedDate(date2) {
   const [, month, day9] = date2.split("-");
@@ -7027,14 +7117,14 @@ async function scheduleUnscheduledTodo(id2, { complete = false } = {}) {
       const queue = await offline.queue();
       guard();
       const ids = ["unscheduled_todo:" + item.id, "todo:" + item.id];
-      const pending = (value) => value.operations.some((op) => ids.includes(op.entity_id)) || value.conflicts.some((conflict) => ids.includes(conflict.entity_id || conflict.operation?.entity_id));
-      if (pending(queue)) throw new Error("该待办有未同步内容，请同步后重试");
+      const pending2 = (value) => value.operations.some((op) => ids.includes(op.entity_id)) || value.conflicts.some((conflict) => ids.includes(conflict.entity_id || conflict.operation?.entity_id));
+      if (pending2(queue)) throw new Error("该待办有未同步内容，请同步后重试");
       const source = await readSource(item.id);
       guard();
       if (!unchanged(item, source)) throw new Error("待办已变化，请刷新后重试");
       const latest2 = await offline.queue();
       guard();
-      if (pending(latest2)) throw new Error("该待办有未同步内容，请同步后重试");
+      if (pending2(latest2)) throw new Error("该待办有未同步内容，请同步后重试");
     }
   };
   try {
@@ -7430,23 +7520,10 @@ async function addUnscheduledTodoExtra(el3) {
   }
 }
 
-// web/core/storage.mjs
-var storage = { get(key) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}, set(key, value) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-  }
-} };
-
 // web/core/router.mjs
 init_constants();
 init_state();
+init_storage();
 init_daily_notes_state();
 init_todos_state();
 var PAGE_REDIRECTS = Object.freeze({
@@ -7965,7 +8042,7 @@ function watchVisibleTodoDay({ window: window2, document: document2, selection, 
       running = false;
     }
   }
-  const timer = window2.setInterval(refresh, 2e4);
+  const timer2 = window2.setInterval(refresh, 2e4);
   window2.addEventListener("focus", refresh);
   window2.addEventListener("online", refresh);
   document2.addEventListener("visibilitychange", refresh);
@@ -7973,7 +8050,7 @@ function watchVisibleTodoDay({ window: window2, document: document2, selection, 
   document2.addEventListener("compositionend", end, true);
   return () => {
     stopped = true;
-    window2.clearInterval(timer);
+    window2.clearInterval(timer2);
     window2.removeEventListener("focus", refresh);
     window2.removeEventListener("online", refresh);
     document2.removeEventListener("visibilitychange", refresh);
@@ -8245,16 +8322,16 @@ function archivedRows(store) {
 <button class="btn text small" data-action="todo-template-restore-archive" data-id="${e(item.id)}"
 ${store.pending.has(item.id) ? "disabled" : ""}>恢复</button></div>`).join("") || "<p>暂无归档</p>";
 }
-function syncTemplateForm(root3, id2, value, pending) {
+function syncTemplateForm(root3, id2, value, pending2) {
   const input = $(id2, root3);
   if (!input) return;
   if (input.value !== value) input.value = value;
-  input.readOnly = pending;
+  input.readOnly = pending2;
   const button2 = $("button[type=submit]", input.form);
   if (button2) {
-    button2.disabled = pending;
+    button2.disabled = pending2;
     button2.textContent = "保存";
-    button2.setAttribute("aria-busy", String(pending));
+    button2.setAttribute("aria-busy", String(pending2));
   }
 }
 function paintTodoTemplates() {
@@ -9380,30 +9457,30 @@ function todoDateControls(date2) {
 <button class="btn" type="button" data-action="todo-next" aria-label="后一天">›</button>
 <button class="btn text" type="button" data-action="todo-today">今天</button></div></div>`;
 }
-function todoCountButton(item, day9, pending) {
+function todoCountButton(item, day9, pending2) {
   const count3 = todoCount(item.note);
   if (!count3 || day9.noteEdit?.id === item.id) return "";
   const full = count3.target !== null && count3.done >= count3.target;
   const so = count3.target === null ? `${count3.done} 次` : `${count3.done}/${count3.target} 次`;
   return `<button class="todo-count-add btn small" type="button" data-action="todo-count-add" data-id="${e(item.id)}" data-date="${e(day9.date)}"
-aria-label="${full ? `已记满 ${count3.target} 次` : `记一次，目前 ${so}`}" ${pending || full ? "disabled" : ""}>${full ? "已满" : "+1"}</button>`;
+aria-label="${full ? `已记满 ${count3.target} 次` : `记一次，目前 ${so}`}" ${pending2 || full ? "disabled" : ""}>${full ? "已满" : "+1"}</button>`;
 }
 function todoRow(item, day9) {
-  const pending = todoBusy(day9, item.id);
+  const pending2 = todoBusy(day9, item.id);
   const completed = day9.updates.has(item.id) ? day9.updates.get(item.id) : item.completed;
   const removal = day9.removals.get(item.id), deleted2 = removal ? removal.phase !== "restoring" : Boolean(item.deleted_at);
   if (deleted2) return "";
   const draft = dailyTodoDraft(day9, item.id), hasDraft = draft && (draft.save || draft.check || draft.text !== draft.base);
   if (completed && !hasDraft && todoCompletedMode() === "hide" && state.todoPanel !== "history") return "";
-  const note = todoNoteField(item, { date: day9.date, pending, editing: day9.noteEdit, error: draft?.error, hasDraft });
+  const note = todoNoteField(item, { date: day9.date, pending: pending2, editing: day9.noteEdit, error: draft?.error, hasDraft });
   const check2 = `todo-check-${e(item.id)}`;
   return `<li class="daily-todo-row${completed ? " is-complete" : ""}" data-id="${e(item.id)}" data-date="${e(day9.date)}">
 <label class="daily-todo-check" for="${check2}"><input id="${check2}" type="checkbox" data-todo-id="${e(item.id)}" data-date="${e(day9.date)}"
-${completed ? "checked" : ""} aria-disabled="${pending}"></label>
+${completed ? "checked" : ""} aria-disabled="${pending2}"></label>
 <div class="daily-todo-main"><label class="daily-todo-text" for="${check2}">${e(item.text)}</label>
-${note}</div>${todoCountButton(item, day9, pending)}
+${note}</div>${todoCountButton(item, day9, pending2)}
 <button class="todo-row-menu icon-button" type="button" data-action="todo-menu" data-id="${e(item.id)}" data-date="${e(day9.date)}"
-aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending ? "disabled" : ""}>⋯</button></li>`;
+aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending2 ? "disabled" : ""}>⋯</button></li>`;
 }
 function todoForm(day9) {
   const label = day9.date === bjtDate() ? "今天想完成什么？" : "这一天的计划";
@@ -9676,12 +9753,12 @@ function showTodoFailure(day9, error2) {
 function setTodoNotice(day9, text) {
   const owner2 = todoOwner(), version2 = ++day9.noticeVersion;
   day9.notice = text;
-  const timer = setTimeout(() => {
+  const timer2 = setTimeout(() => {
     if (!todoSessionActive(owner2) || day9.noticeVersion !== version2) return;
     day9.notice = "";
     if (day9.date === todoDate()) paintTodos();
   }, 2500);
-  timer?.unref?.();
+  timer2?.unref?.();
 }
 async function saveTodo(day9, request2, templateId = "") {
   const owner2 = todoOwner(), submittedDraft = day9.draft;
@@ -10841,7 +10918,7 @@ function createEntryPersistActions(context) {
 function createEntryWritingActions(context) {
   const { category, page, entry, entries, emit: emit2, stopTimer, adopt, schedule } = context;
   const { put, remove, restore, uuid: uuid5, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context.options;
-  const matches2 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted : operation2.kind === "restore" ? !value.deleted : !value.deleted && value.text === operation2.text && (!operation2.labels || [2, 3].includes(value.labels_version) && equalLabels(value.labels, operation2.labels) || value.labels_version === 1 && equalLabels(labelsOf(value), operation2.labels)) && (!operation2.label || value.labels_version === 1 && value.label === operation2.label) && (!operation2.expectedLabel || value.labels_version === 1 && value.label === operation2.expectedLabel));
+  const matches3 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted : operation2.kind === "restore" ? !value.deleted : !value.deleted && value.text === operation2.text && (!operation2.labels || [2, 3].includes(value.labels_version) && equalLabels(value.labels, operation2.labels) || value.labels_version === 1 && equalLabels(labelsOf(value), operation2.labels)) && (!operation2.label || value.labels_version === 1 && value.label === operation2.label) && (!operation2.expectedLabel || value.labels_version === 1 && value.label === operation2.expectedLabel));
   function accepted(item, value, operation2) {
     const preserve = operation2.kind === "put" && item.draft !== operation2.text;
     item.writeEpoch++;
@@ -10856,7 +10933,7 @@ function createEntryWritingActions(context) {
   }
   function acceptedLocal(item, value, operation2) {
     const local = documentValue(value);
-    if (!matches2(local, operation2)) throw new Error("本机保存结果需要重新核对。");
+    if (!matches3(local, operation2)) throw new Error("本机保存结果需要重新核对。");
     const preserve = operation2.kind === "put" && item.draft !== operation2.text;
     item.writeEpoch++;
     adopt(item, value, preserve);
@@ -10888,7 +10965,7 @@ function createEntryWritingActions(context) {
         acceptedLocal(item, value, operation2);
         return;
       }
-      if (!matches2(value, operation2)) throw new Error("保存响应需要重新核对。");
+      if (!matches3(value, operation2)) throw new Error("保存响应需要重新核对。");
       accepted(item, value, operation2);
       return value;
     } catch (error2) {
@@ -10926,10 +11003,10 @@ function createEntryWritingActions(context) {
     if (!item || context.disposed || !item.canEdit || !item.deleted || item.pending || blocked(item)) return;
     return send(item, { kind: "restore", version: persistedVersion(item), saveId: uuid5() });
   }
-  return { matches: matches2, accepted, acceptedLocal, send, save, deleteEntry, restoreEntry };
+  return { matches: matches3, accepted, acceptedLocal, send, save, deleteEntry, restoreEntry };
 }
 function createEntryResolutionActions(context) {
-  const { category, entry, emit: emit2, stopTimer, adopt, matches: matches2, accepted, acceptedLocal } = context;
+  const { category, entry, emit: emit2, stopTimer, adopt, matches: matches3, accepted, acceptedLocal } = context;
   const { load: load2, loadEntry, loadOperation } = context.options;
   async function reconcile(id2) {
     const item = entry(id2), operation2 = item?.pending;
@@ -10965,7 +11042,7 @@ function createEntryResolutionActions(context) {
         throw new Error("保存结果仍由同步队列核实，本机内容已保留。");
       }
       item.canEdit = value.can_edit;
-      if (receipt.found && receipt.content_hash === value.content_hash && receipt.version === value.version && matches2(value, operation2)) {
+      if (receipt.found && receipt.content_hash === value.content_hash && receipt.version === value.version && matches3(value, operation2)) {
         accepted(item, value, operation2);
       } else if (value.version > operation2.version) {
         item.remote = value;
@@ -12346,13 +12423,13 @@ function scheduleSendFeedback(entries, expected) {
   for (const item of entries.entries.values()) {
     if (!item.manualSubmitted || item.phase !== "saved" || item.dirty || item.pending || sendFeedbackTimers.has(item)) continue;
     const attempt = item.manualSubmitted;
-    const timer = setTimeout(() => {
+    const timer2 = setTimeout(() => {
       sendFeedbackTimers.delete(item);
       if (expected !== notesIdentityNow() || item.manualSubmitted !== attempt) return;
       item.manualSubmitted = null;
       paintDailyNotesPage();
     }, 2500);
-    sendFeedbackTimers.set(item, timer);
+    sendFeedbackTimers.set(item, timer2);
   }
 }
 function captureNotesDrafts(legacy2, entries, category) {
@@ -12446,7 +12523,7 @@ async function visibleArchive() {
     const controller = new AbortController(), tombstones = /* @__PURE__ */ new Map();
     const active5 = () => !controller.signal.aborted && identity5 === notesIdentityNow();
     const ids = [...new Set(snapshots.map((row) => row.data?.id).filter((id2) => /^[a-f0-9-]{36}$/i.test(id2 || "")))];
-    let timer, next = 0;
+    let timer2, next = 0;
     await Promise.race([
       Promise.all(Array.from({ length: Math.min(6, ids.length) }, async () => {
         while (active5() && next < ids.length) {
@@ -12461,12 +12538,12 @@ async function visibleArchive() {
         }
       })),
       new Promise((resolve) => {
-        timer = setTimeout(() => {
+        timer2 = setTimeout(() => {
           controller.abort();
           resolve();
         }, 2e3);
       })
-    ]).finally(() => clearTimeout(timer));
+    ]).finally(() => clearTimeout(timer2));
     const rows = uniqueRetainedDrafts(snapshots.map((record) => record.data).filter((row) => !row || !matchesDeletedEntry(row, tombstones.get(row.id))));
     return identity5 === notesIdentityNow() ? rows.map((raw) => ({ raw, record: snapshots.find((record) => record.data === raw) })) : [];
   })();
@@ -13866,6 +13943,7 @@ function platformFilter(action, selected, label = "平台") {
 init_constants();
 init_dom();
 init_state();
+init_storage();
 init_daily_notes_state();
 var mediaPages = /* @__PURE__ */ new Set(["review"]);
 function navigationLink(item, mobile = false) {
@@ -14088,8 +14166,9 @@ function setupMobileViewport() {
 }
 
 // web/pages/workbench-settings.mjs
+init_touch_feedback();
 function renderTodoSettings() {
-  return `<section class="card panel todo-settings" aria-label="今日待办设置">${renderTodoPreferences()}</section>`;
+  return `<section class="card panel todo-settings" aria-label="今日待办设置">${renderTodoPreferences()}${vibrationSetting()}</section>`;
 }
 
 // web/core/safe-markdown.mjs
@@ -15002,7 +15081,7 @@ function weeklySection(vm2) {
 }
 function patternSection(data3, vm2) {
   const ai2 = vm2.ai, gate = unavailable(ai2), rows = enrichArticles(data3, { account: vm2.account });
-  const labels4 = ai2?.data?.titles || {}, stats2 = patternStats(rows, labels4), pending = ai2?.data?.pending?.titles || 0, names = namesOf(data3);
+  const labels4 = ai2?.data?.titles || {}, stats2 = patternStats(rows, labels4), pending2 = ai2?.data?.pending?.titles || 0, names = namesOf(data3);
   const article = (item) => `<li><a class="review-title-button" href="?${e(new URLSearchParams({
     page: "review",
     account: vm2.account,
@@ -15022,17 +15101,17 @@ function patternSection(data3, vm2) {
   const table2 = stats2.length ? `<div class="review-pattern-list">${stats2.map(block).join("")}</div>
     <p class="review-note">每个套路下面的“例”是其中阅读最高的一篇，点开可以看全部文章。只统计有 24 小时数据的文章；少于 3 篇的套路仅供参考。</p>` : '<p class="review-note">还没有归类好的标题。</p>';
   return `<section class="review-ai-block" aria-label="标题套路"><div class="review-ai-head"><h2>标题套路</h2>
-    <span class="review-note">${pending ? `${pending} 篇还没归类` : "全部已归类"}</span></div>
-    ${gate || (pending ? runControls(ai2, "titles", `归类 ${Math.min(pending, 60)} 篇`) : "")}${notice(ai2, "titles")}${table2}</section>`;
+    <span class="review-note">${pending2 ? `${pending2} 篇还没归类` : "全部已归类"}</span></div>
+    ${gate || (pending2 ? runControls(ai2, "titles", `归类 ${Math.min(pending2, 60)} 篇`) : "")}${notice(ai2, "titles")}${table2}</section>`;
 }
 function renderReportReview(data3, vm2) {
   return `<div class="review-weekly-page">${weeklySection(vm2)}</div>`;
 }
 function benchmarkAiBar(vm2) {
-  const ai2 = vm2.ai, gate = unavailable(ai2), pending = ai2?.data?.pending?.benchmarks || 0;
+  const ai2 = vm2.ai, gate = unavailable(ai2), pending2 = ai2?.data?.pending?.benchmarks || 0;
   return `<div class="review-ai-block review-ai-bar"><div class="review-ai-head"><h2>爆文拆解</h2>
-    <span class="review-note">${gate ? "" : pending ? `${pending} 篇还没拆解 · 只根据标题和阅读量` : "全部已拆解 · 只根据标题和阅读量"}</span></div>
-    ${gate || (pending ? runControls(ai2, "benchmarks", `拆解 ${Math.min(pending, 30)} 篇`) : "")}${notice(ai2, "benchmarks")}</div>`;
+    <span class="review-note">${gate ? "" : pending2 ? `${pending2} 篇还没拆解 · 只根据标题和阅读量` : "全部已拆解 · 只根据标题和阅读量"}</span></div>
+    ${gate || (pending2 ? runControls(ai2, "benchmarks", `拆解 ${Math.min(pending2, 30)} 篇`) : "")}${notice(ai2, "benchmarks")}</div>`;
 }
 function renderBenchmarkBreakdown(data3, vm2) {
   const notes = vm2.ai?.data?.benchmarks || {}, accounts = new Map((data3.benchmarkAccounts || []).map((item) => [String(item.id), item.name]));
@@ -16412,10 +16491,10 @@ function renderCockpitMethod(data3, vm2, window2) {
 function renderCockpitTrends(data3, vm2, window2) {
   const now = vm2.now || (/* @__PURE__ */ new Date()).toISOString();
   const result = reviewTrends(data3, { account: vm2.account, range: "custom", from: window2.start, to: window2.end, now });
-  const pending = result.points.filter((point) => point.provisional && (known2(point.reads) || known2(point.ctr))).length;
+  const pending2 = result.points.filter((point) => point.provisional && (known2(point.reads) || known2(point.ctr))).length;
   const held = (result.excluded?.pending || 0) + (result.excluded?.unmatched || 0);
   const shortWindow = result.days <= 14;
-  const note = `按发布日期统计，阅读取发布后约 24 小时的数据。${pending ? `空心点 ${pending} 篇只有发布后不满 24 小时的数据，为暂定。` : ""}${held ? `另有 ${held} 篇待发布或未能对上，不进入阅读和点击率。` : ""}${result.end === day7(now) ? "今天尚未结束。" : ""}${shortWindow ? "缺失不补零；切换到「近30天」可看中位数走势线。" : `缺失不补零；黑线为当天及此前共 7 天中位数，不足 ${result.rolling.min_samples} 篇时断开。`}`;
+  const note = `按发布日期统计，阅读取发布后约 24 小时的数据。${pending2 ? `空心点 ${pending2} 篇只有发布后不满 24 小时的数据，为暂定。` : ""}${held ? `另有 ${held} 篇待发布或未能对上，不进入阅读和点击率。` : ""}${result.end === day7(now) ? "今天尚未结束。" : ""}${shortWindow ? "缺失不补零；切换到「近30天」可看中位数走势线。" : `缺失不补零；黑线为当天及此前共 7 天中位数，不足 ${result.rolling.min_samples} 篇时断开。`}`;
   if (shortWindow) {
     return `<section class="review-trends review-cockpit-trends" aria-label="本期文章表现分析">${legend(result, { showLine: false })}
       ${quadrantFigure(result)}
@@ -16461,8 +16540,8 @@ function renderReviewTrends(data3, vm2) {
     return `<section class="review-trends" aria-label="数据趋势"><div class="review-panel-head"><h2>数据趋势</h2></div>${filters}
       <p role="alert">${e(error2.message)}</p></section>`;
   }
-  const s = result.summary, pending = s.provisional_count + s.unknown_age_count;
-  const note = `按发布日期统计，阅读取发布后约 24 小时的数据。${pending ? `空心点 ${pending} 篇只有发布后不满 24 小时的数据，为暂定。` : ""}${result.end === today2 ? "今天尚未结束。" : ""}${result.kpis.some((tile) => known2(tile.previous)) ? "" : "上一个同样长的周期还没有数据，暂不对比。"}`;
+  const s = result.summary, pending2 = s.provisional_count + s.unknown_age_count;
+  const note = `按发布日期统计，阅读取发布后约 24 小时的数据。${pending2 ? `空心点 ${pending2} 篇只有发布后不满 24 小时的数据，为暂定。` : ""}${result.end === today2 ? "今天尚未结束。" : ""}${result.kpis.some((tile) => known2(tile.previous)) ? "" : "上一个同样长的周期还没有数据，暂不对比。"}`;
   return `<section class="review-trends" aria-label="数据趋势"><div class="review-panel-head"><div><h2>数据趋势</h2>
     <span class="review-note">${e(vm2.account)} · ${result.start} 至 ${result.end}</span></div>${filters}</div>
     ${tiles(result)}${legend(result)}
@@ -17612,12 +17691,12 @@ function promptPage(data3, vm2) {
 function playbook(data3, vm2) {
   const books = currentPlaybooks(data3.playbooks, vm2.account);
   const layers = applicableScopes(vm2.account).map((scope) => {
-    const matches2 = books.filter((book) => book.rules.some((rule) => scopeOf(rule.scope ?? book.account) === scope) || scopeOf(book.account) === scope);
-    if (!matches2.length) return "";
-    const layerRules = matches2.flatMap((book) => book.rules.filter((rule) => scopeOf(rule.scope ?? book.account) === scope));
+    const matches3 = books.filter((book) => book.rules.some((rule) => scopeOf(rule.scope ?? book.account) === scope) || scopeOf(book.account) === scope);
+    if (!matches3.length) return "";
+    const layerRules = matches3.flatMap((book) => book.rules.filter((rule) => scopeOf(rule.scope ?? book.account) === scope));
     return `<details class="review-rule-layer" data-rule-scope="${e(scope)}"${scope === scopeOf(vm2.account) ? " open" : ""}>
       <summary class="review-rule-layer-title">${e(scopeLabel(scope))}<span class="review-note"> · ${ruleCountLabel(layerRules)}</span></summary>
-      ${matches2.slice().sort(byLastUpdate).map((book) => renderRuleBook(book, scope)).join("")}</details>`;
+      ${matches3.slice().sort(byLastUpdate).map((book) => renderRuleBook(book, scope)).join("")}</details>`;
   }).join("");
   return layers ? `<div class="review-rule-hierarchy">${layers}</div>` : empty2("暂无生效手册");
 }
@@ -18261,11 +18340,13 @@ init_dom();
 init_format();
 init_session_index_state();
 init_state();
+init_storage();
 init_login();
 init_entry();
 init_voice_input();
 init_modal();
 init_popover();
+init_touch_feedback();
 var reviewHomeHref = "?page=review&account=V%E5%AD%97";
 var PAGE_HEADERS = {
   review: ["内容复盘", "数据表现与爆款方法沉淀"],
@@ -18360,8 +18441,10 @@ function navigate(page, tab) {
   }
   updateRoute(true, { exitReviewArchive: true });
   closeModal();
-  renderShell();
-  window.scrollTo({ top: 0, behavior: "instant" });
+  transitionRoute(() => {
+    renderShell();
+    window.scrollTo({ top: 0, behavior: "instant" });
+  });
 }
 function pageLoading(page) {
   if (page === "review") return renderContentReview();
@@ -18380,7 +18463,7 @@ function setPageBody(html, page) {
   else if (page === "ai-reports") return;
   else replacePageContent(html, true);
 }
-async function renderPage() {
+async function renderPage({ foreground = false } = {}) {
   if (redirectMobileArticlePage()) {
     renderShell();
     return;
@@ -18392,7 +18475,8 @@ async function renderPage() {
   const counter = $("#page-count");
   if (counter) counter.hidden = true;
   const hasTodos = page === "todos";
-  replacePageContent(pageLoading(page));
+  const finishProgress = beginTouchProgress();
+  if (!foreground) replacePageContent(pageLoading(page));
   if (hasTodos) loadTodos(context);
   $("#page-content")?.setAttribute("aria-busy", "true");
   try {
@@ -18405,7 +18489,7 @@ async function renderPage() {
         await loadDailyNotes();
         break;
       case "ai-reports":
-        await loadAiReports({ resetDate: true });
+        await loadAiReports({ resetDate: !foreground });
         break;
       case "ideas":
         html = await loadIdeas(context);
@@ -18428,7 +18512,7 @@ async function renderPage() {
         }
         break;
     }
-    if (version2 === runtime.renderVersion && state.me) {
+    if (version2 === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
       setPageBody(html, page);
       if (counter?.isConnected) {
         counter.hidden = true;
@@ -18438,8 +18522,24 @@ async function renderPage() {
   } catch (err) {
     if (!isRequestAbort(err) && !err.staleSession && version2 === runtime.renderVersion && state.me) setPageBody(`<div class="card error-panel" role="alert"><span class="empty-icon">${icon("info", 23)}</span><h3>本次数据读取失败</h3><p>${e(err.message)}</p><button class="btn" data-action="refresh">${icon("refresh")}重新加载</button></div>`, page);
   } finally {
+    finishProgress();
     if (version2 === runtime.renderVersion) $("#page-content")?.setAttribute("aria-busy", "false");
   }
+}
+function editingCurrentPage() {
+  if ($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft()) return true;
+  if (document.activeElement?.matches("input,textarea,select,[contenteditable=true]")) return true;
+  return Array.from(document.querySelectorAll("#main input,#main textarea,#main select,#main [contenteditable=true]")).some((field2) => {
+    if (field2.matches("[contenteditable=true]")) return true;
+    if (field2.type === "checkbox" || field2.type === "radio") return field2.checked !== field2.defaultChecked;
+    if (field2.tagName === "SELECT") return Array.from(field2.options).some((option) => option.selected !== option.defaultSelected);
+    return field2.value !== field2.defaultValue;
+  });
+}
+function refreshForeground() {
+  if (!window.matchMedia?.("(display-mode: standalone)").matches || document.visibilityState !== "visible" || !state.me) return;
+  if (state.page === "todos" || editingCurrentPage() || $("#page-content")?.getAttribute("aria-busy") === "true") return;
+  void renderPage({ foreground: true });
 }
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
@@ -18785,23 +18885,23 @@ function historyControls(document2, runtime2, history2, refresh) {
 function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
   let state2 = { ...runtime2.state }, expanded = false, rendering = 0;
   const history2 = { date: "", message: "", busy: false };
-  const pending = /* @__PURE__ */ new Map(), messages = /* @__PURE__ */ new Map(), requests = {
-    busy: (key) => pending.has(key),
+  const pending2 = /* @__PURE__ */ new Map(), messages = /* @__PURE__ */ new Map(), requests = {
+    busy: (key) => pending2.has(key),
     begin(key) {
-      if (pending.has(key)) return null;
+      if (pending2.has(key)) return null;
       const controller = new AbortController();
-      pending.set(key, controller);
+      pending2.set(key, controller);
       return controller;
     },
     end(key, controller) {
-      if (pending.get(key) === controller) pending.delete(key);
+      if (pending2.get(key) === controller) pending2.delete(key);
     },
     message(key, value) {
       if (value !== void 0) messages.set(key, value);
       return messages.get(key) || "";
     },
     cancel() {
-      for (const controller of pending.values()) controller.abort();
+      for (const controller of pending2.values()) controller.abort();
     }
   };
   const root3 = document2.createElement("section");
@@ -19115,7 +19215,7 @@ function mountFloating(pip) {
       if (tab === "notes") void loadFloatingNotes();
     }
   };
-  const timer = setInterval(() => {
+  const timer2 = setInterval(() => {
     if (!active5()) {
       if (alive) pip.close();
       return;
@@ -19140,7 +19240,7 @@ function mountFloating(pip) {
     markFloatingNoteComposing(false);
     const draft = hasFloatingNoteDraft();
     alive = false;
-    clearInterval(timer);
+    clearInterval(timer2);
     stopTodos();
     stopNotes();
     stopRuntime();
@@ -19512,6 +19612,7 @@ init_modal();
 init_popover();
 init_toast();
 init_daily_notes_state();
+init_touch_feedback();
 async function handleClick(event) {
   closeMobileMenuOutside(event.target);
   closeMediaNavigation(event.target);
@@ -19529,6 +19630,7 @@ async function handleClick(event) {
   }
   if (runtime.activePopover?.node.contains(target) && !["reset-draft", "draft-sort"].includes(target.dataset.action)) closePopover();
   if (target.dataset.nav) {
+    if (target.matches(".mobile-nav-item") && target.dataset.nav !== state.page) haptic();
     event.preventDefault();
     if (target.dataset.notesCategory || target.dataset.notesDate) {
       if (target.dataset.notesCategory) setDailyNotesRouteCategory(target.dataset.notesCategory);
@@ -19547,6 +19649,11 @@ async function handleClick(event) {
 }
 function handleChange(event) {
   const el3 = event.target;
+  if (el3.id === "touch-vibration") {
+    setVibration(el3.checked);
+    return;
+  }
+  if (el3.dataset?.todoId || el3.dataset?.futureTodoId) haptic();
   if (el3.id === "todo-completed-mode") {
     changeTodoCompletedMode(el3.value);
     return;
@@ -19651,18 +19758,19 @@ function handlePopstate() {
   readRoute();
   if (state.me) {
     updateRoute();
-    renderShell();
+    transitionRoute(renderShell, true);
   }
 }
 function registerEvents2() {
   registerTodosClock();
+  document.addEventListener("visibilitychange", refreshForeground);
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);
   document.addEventListener("click", handleClick);
   document.addEventListener("change", handleChange);
   document.addEventListener("toggle", handleToggle, true);
   document.addEventListener("input", handleInput);
   document.addEventListener("keydown", handleKeydown);
-  document.addEventListener("submit", handleFormSubmit);
+  document.addEventListener("submit", (event) => touchSubmit(event, handleFormSubmit));
   window.addEventListener("resize", handleResize);
   window.addEventListener("popstate", handlePopstate);
 }
@@ -19670,12 +19778,12 @@ function registerEvents2() {
 // web/offline/sw-client.mjs
 var VERSION = /^[a-f0-9]{64}$/;
 async function beforeRefresh(page) {
-  const pending = [], failures = [];
+  const pending2 = [], failures = [];
   let collecting = true, dispatchError;
   const detail = Object.freeze({
     waitUntil(promise) {
       if (!collecting) throw new Error("REFRESH_WAIT_CLOSED");
-      pending.push(Promise.resolve(promise));
+      pending2.push(Promise.resolve(promise));
     },
     onFailure(callback) {
       if (!collecting || typeof callback !== "function") throw new Error("REFRESH_FAILURE_CALLBACK_INVALID");
@@ -19689,7 +19797,7 @@ async function beforeRefresh(page) {
     dispatchError = error2;
   }
   collecting = false;
-  const results = await Promise.allSettled(pending);
+  const results = await Promise.allSettled(pending2);
   const rejected = results.find((result) => result.status === "rejected");
   if (dispatchError || rejected) {
     const error2 = dispatchError || rejected.reason;

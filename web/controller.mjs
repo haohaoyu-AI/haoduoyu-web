@@ -13,7 +13,7 @@ import { renderAudit, renderKeys, renderSecurity } from "./pages/settings.mjs";
 import { loadTodos, paintTodos, renderTodos } from "./pages/todos.mjs";
 import { loadTodoPreferences } from "./pages/todo-preferences.mjs";
 import { renderDailyNotes } from "./pages/daily-notes.mjs";
-import { loadDailyNotes, paintDailyNotesPage } from "./daily-notes-controller.mjs";
+import { hasFloatingNoteDraft, loadDailyNotes, paintDailyNotesPage } from "./daily-notes-controller.mjs";
 import { skeleton } from "./ui/components.mjs";
 import { replacePageContent, stopPageEntry } from "./ui/entry.mjs";
 import { stopActiveVoiceRecording } from "./core/voice-input.mjs";
@@ -32,6 +32,7 @@ const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
 
+import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
   review: ["内容复盘", "数据表现与爆款方法沉淀"],
   todos: ["每日待办", "今日任务与日程安排"],
@@ -139,8 +140,10 @@ function navigate(page, tab) {
   }
   updateRoute(true, {exitReviewArchive:true});
   closeModal();
-  renderShell();
-  window.scrollTo({ top: 0, behavior: "instant" });
+  transitionRoute(() => {
+    renderShell();
+    window.scrollTo({ top: 0, behavior: "instant" });
+  });
 }
 function pageLoading(page) {
   if (page === "review") return renderContentReview();
@@ -160,7 +163,7 @@ function setPageBody(html, page) {
   else if (page === "ai-reports") return;
   else replacePageContent(html, true);
 }
-async function renderPage() {
+async function renderPage({foreground = false} = {}) {
   if (redirectMobileArticlePage()) { renderShell(); return; }
   stopPageEntry();
   closePopover({ restoreFocus: false });
@@ -169,7 +172,8 @@ async function renderPage() {
   const counter = $("#page-count");
   if (counter) counter.hidden = true;
   const hasTodos = page === "todos";
-  replacePageContent(pageLoading(page));
+  const finishProgress = beginTouchProgress();
+  if (!foreground) replacePageContent(pageLoading(page));
   if (hasTodos) loadTodos(context);
   $("#page-content")?.setAttribute("aria-busy", "true");
   try {
@@ -182,7 +186,7 @@ async function renderPage() {
         await loadDailyNotes();
         break;
       case "ai-reports":
-        await loadAiReports({resetDate:true});
+        await loadAiReports({resetDate:!foreground});
         break;
       case "ideas":
         html = await loadIdeas(context);
@@ -203,7 +207,7 @@ async function renderPage() {
         }
         break;
     }
-    if (version === runtime.renderVersion && state.me) {
+    if (version === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
       setPageBody(html, page);
       if (counter?.isConnected) {
         counter.hidden = true;
@@ -215,8 +219,25 @@ async function renderPage() {
       `error-panel" role="alert"><span class="empty-icon">${icon("info", 23)}</span><h3>本次数据读取失败</h3><p>${e(err.message)}</p>` +
       `<button class="btn" data-action="refresh">${icon("refresh")}重新加载</button></div>`, page);
   } finally {
+    finishProgress();
     if (version === runtime.renderVersion) $("#page-content")?.setAttribute("aria-busy", "false");
   }
+}
+function editingCurrentPage() {
+  if ($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft()) return true;
+  if (document.activeElement?.matches("input,textarea,select,[contenteditable=true]")) return true;
+  return Array.from(document.querySelectorAll("#main input,#main textarea,#main select,#main [contenteditable=true]")).some(field => {
+    if (field.matches("[contenteditable=true]")) return true;
+    if (field.type === "checkbox" || field.type === "radio") return field.checked !== field.defaultChecked;
+    if (field.tagName === "SELECT") return Array.from(field.options).some(option => option.selected !== option.defaultSelected);
+    return field.value !== field.defaultValue;
+  });
+}
+export function refreshForeground() {
+  if (!window.matchMedia?.("(display-mode: standalone)").matches || document.visibilityState !== "visible" || !state.me) return;
+  // Todos already has a draft-preserving visibility watcher.
+  if (state.page === "todos" || editingCurrentPage() || $("#page-content")?.getAttribute("aria-busy") === "true") return;
+  void renderPage({foreground:true});
 }
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();

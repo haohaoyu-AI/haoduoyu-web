@@ -1,7 +1,7 @@
 import {inputUnscheduledTodo,toggleUnscheduledTodo} from "./pages/unscheduled-todos.mjs";
 import {addUnscheduledTodoExtra} from "./pages/unscheduled-todos.mjs";
 import { isRequestAbort } from "./core/requests.mjs";
-import { handleResponsiveLayout, navigate, navigateLink, renderShell } from "./controller.mjs";
+import { handleResponsiveLayout, refreshForeground, navigate, navigateLink, renderShell } from "./controller.mjs";
 import { $, $$ } from "./core/dom.mjs";
 import { readRoute, updateRoute } from "./core/router.mjs";
 import { runtime, state } from "./core/state.mjs";
@@ -18,6 +18,7 @@ import { actions } from "./actions.mjs";
 import { handleFormSubmit } from "./forms.mjs";
 import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from "./core/daily-notes-state.mjs";
 import {closeMediaNavigation} from "./ui/workbench.mjs";
+import {haptic, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
 async function handleClick(event) {
   closeMobileMenuOutside(event.target);
   closeMediaNavigation(event.target);
@@ -35,6 +36,7 @@ async function handleClick(event) {
   }
   if (runtime.activePopover?.node.contains(target) && !["reset-draft", "draft-sort"].includes(target.dataset.action)) closePopover();
   if (target.dataset.nav) {
+    if (target.matches(".mobile-nav-item") && target.dataset.nav !== state.page) haptic();
     event.preventDefault();
     if (target.dataset.notesCategory || target.dataset.notesDate) {
       if (target.dataset.notesCategory) setDailyNotesRouteCategory(target.dataset.notesCategory);
@@ -54,6 +56,8 @@ async function handleClick(event) {
 }
 function handleChange(event) {
   const el = event.target;
+  if (el.id === "touch-vibration") { setVibration(el.checked); return; }
+  if (el.dataset?.todoId || el.dataset?.futureTodoId) haptic();
   if (el.id === "todo-completed-mode") {
     changeTodoCompletedMode(el.value);
     return;
@@ -156,18 +160,19 @@ function handlePopstate() {
   readRoute();
   if (state.me) {
     updateRoute();
-    renderShell();
+    transitionRoute(renderShell, true);
   }
 }
 function registerEvents() {
   registerTodosClock();
+  document.addEventListener("visibilitychange", refreshForeground);
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);
   document.addEventListener("click", handleClick);
   document.addEventListener("change", handleChange);
   document.addEventListener("toggle", handleToggle, true);
   document.addEventListener("input", handleInput);
   document.addEventListener("keydown", handleKeydown);
-  document.addEventListener("submit", handleFormSubmit);
+  document.addEventListener("submit", event => touchSubmit(event, handleFormSubmit));
   window.addEventListener("resize", handleResize);
   window.addEventListener("popstate", handlePopstate);
 }

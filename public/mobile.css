@@ -200,3 +200,30 @@
 #content-review .review-article-library { display:block; }
 #content-review .review-articles-panel .review-panel-head { flex-wrap:wrap; gap:8px; }
 #content-review .review-articles-panel [data-review-action="toggle-fullscreen"] { min-height:44px; }
+
+@media (pointer: coarse), (display-mode: standalone) {
+  html, body { overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+  :where(button,a[href],summary,[role=tab],[role=button],[role=checkbox],input[type=checkbox],[data-nav]) {
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    transition: filter 100ms ease-out;
+  }
+  :where(button,a[href],summary,[role=tab],[role=button],[role=checkbox],input[type=checkbox],[data-nav]):active,
+  [data-touch-busy] { filter: brightness(.88); }
+  :where(textarea,input:not([type=checkbox]),[contenteditable=true]) { user-select: text; -webkit-user-select: text; }
+  html[data-touch-loading]::after {
+    content: ""; position: fixed; inset: 0 0 auto; height: 2px; z-index: 99999;
+    pointer-events: none; background: var(--accent);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 175ms; }
+    ::view-transition-new(root) { animation-name: touch-page-in; }
+    [data-route-back]::view-transition-new(root) { animation-name: touch-page-back; }
+  }
+}
+@media (display-mode: standalone) {
+  html { touch-action: pan-x pan-y; }
+}
+@keyframes touch-page-in { from { opacity: 0; translate: 5px; } }
+@keyframes touch-page-back { from { opacity: 0; translate: -5px; } }
