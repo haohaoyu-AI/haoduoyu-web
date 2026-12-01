@@ -57,7 +57,8 @@ test('manual restore preserves scan, build, byte checks, secret scope and produc
   assert.match(yaml,/workflow_dispatch:/);assert.doesNotMatch(yaml,/^  (?:push|pull_request|workflow_run|schedule):/m);
   assert.match(yaml,/environment: cloudflare-production/);assert.match(yaml,/cancel-in-progress: false/);
   assert.match(yaml,/contents: read/);assert.match(yaml,/actions: read/);assert.match(yaml,/fetch-depth: 0/);
-  assert.equal((yaml.match(/persist-credentials: false/g)||[]).length,2);
+  const productionJob=yaml.split('\n  release:\n')[1];
+  assert.equal((productionJob.match(/persist-credentials: false/g)||[]).length,2);
   const sharedCondition=`if: inputs.target_commit == '${commit}' || inputs.target_commit == '${previousProductionRelease.commit}' || inputs.target_commit == '${openaiReviewRelease.commit}' || inputs.target_commit == '${dataTrendsRelease.commit}' || inputs.target_commit == '${claudeRobotsRelease.commit}' || inputs.target_commit == '${claudeTrendsRelease.commit}' || inputs.target_commit == '${claudeNotesDraftsRelease.commit}' || inputs.target_commit == '${reviewRulesPromptsRelease.commit}'`;
   assert.equal(yaml.split(sharedCondition).length-1,1,'artifact verification remains mandatory for all exact production sources');
   const optionalCondition=sharedCondition.replace('if: ','if: inputs.run_regression_tests && (')+')';

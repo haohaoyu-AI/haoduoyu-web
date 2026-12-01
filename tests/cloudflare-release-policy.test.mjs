@@ -68,7 +68,12 @@ test('deployment workflow is manual, protected, non-cancelling, pinned and conta
   assert.match(yaml,/workflow_dispatch:/);assert.doesNotMatch(yaml,/^  (?:push|pull_request|workflow_run|schedule):/m);
   assert.match(yaml,/environment: cloudflare-production/);assert.match(yaml,/cancel-in-progress: false/);
   assert.match(yaml,/contents: read/);assert.match(yaml,/actions: read/);
-  assert.equal((yaml.match(/persist-credentials: false/g)||[]).length,2);
+  const checkouts=yaml.split(/^      - /m).filter(step=>/^(?:        )?uses: actions\/checkout@/m.test(step));
+  assert.equal(checkouts.length,3,'one isolated preview checkout and two production checkouts');
+  for(const step of checkouts) {
+    assert.match(step,/^(?:        )?uses: actions\/checkout@[a-f0-9]{40}\n/m);
+    assert.match(step,/^          persist-credentials: false$/m);
+  }
   assert.doesNotMatch(yaml,/wrangler (?:login|secret|d1)|migrations apply|secret put|contents: write/);
   assert.ok(yaml.indexOf('Verify accepted Worker bytes')<yaml.indexOf('CLOUDFLARE_API_TOKEN:'));
 });
