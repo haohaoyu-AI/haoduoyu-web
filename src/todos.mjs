@@ -181,6 +181,11 @@ async function updateText(store,actor,id,input,datedOnly) {
   if(current.deleted_at!==null)throw fail(404,'NOT_FOUND','待办不存在');
   if(current.version===input.version+1&&current.text===input.text)
     return {replayed:true,response:json(await linkedItem(store,actor.id,current))};
+  if(datedOnly&&current.version!==input.version) {
+    const error={code:'VERSION_CONFLICT',message:'待办已更新，请刷新后重试',current:{text:current.text,version:current.version}};
+    // Return this read-only result only if mutate() confirms a consistent revision.
+    return {replayed:true,response:Response.json({error},{status:409})};
+  }
   if(current.version!==input.version)throw fail(409,'VERSION_CONFLICT','待办已更新，请刷新后重试');
   const stamp=now();
   store.queue('UPDATE matrix_todos SET text=?,version=version+1,updated_at=? WHERE user_id=? AND id=? AND version=? AND deleted_at IS NULL',input.text,stamp,actor.id,id,input.version);
