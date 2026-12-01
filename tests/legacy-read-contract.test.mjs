@@ -71,7 +71,7 @@ async function emptyClone(rows) {
     return app;
   } catch (error) {await app.mf.dispose();throw error;}
 }
-function normalizedMutation(response, body, name, baseCookie) {
+function normalizedMutation(response, body, name, baseCookie, expectedLoginAge) {
   const result = legacyPublishedArticles(body), headers = [...stylePolicyHeaders(response.headers)];
   const generated = ['new-account', 'new-article', 'new-observation', 'new-key'];
   if (generated.includes(name)) {
@@ -91,7 +91,10 @@ function normalizedMutation(response, body, name, baseCookie) {
     assert.ok(result.data.csrfToken === csrfFor(token), 'real CSRF/session derivation');
     result.data.csrfToken = '<session-derived-csrf>';
     for (const item of headers) if (item[0] === 'set-cookie') {
-      item[1] = cookie.replace(first, first.slice(0, split + 1) + '<ephemeral-session>');
+      const age = /; Max-Age=(\d+)(?=;|$)/.exec(cookie);
+      assert.equal(age?.[1], String(expectedLoginAge));
+      item[1] = cookie.replace(first, first.slice(0, split + 1) + '<ephemeral-session>')
+        .replace(age[0], '; Max-Age=<verified-lifetime>');
     }
   }
   return {status: response.status, headers, body: result};
@@ -231,7 +234,7 @@ test('documented legacy GET and mutation contracts match the pre-phase2 Worker w
             {DB: isolated.db, SITE_ORIGIN: app.origin, MATRIX_BOOTSTRAP_SECRET: isolated.bootstrapSecret});
           const data = await response.json();
           assert.equal(response.status, item.status, item.name + ' expected success status: ' + (data.error?.code || 'none'));
-          responses.push(normalizedMutation(response, data, item.name, session.cookie));
+          responses.push(normalizedMutation(response, data, item.name, session.cookie, (worker === legacy ? 7 : 400) * 86400));
           if (item.name === 'bootstrap') {
             const verified = await worker.fetch(new Request(app.origin + '/api/v1/auth/login',
               {method: 'POST', headers: {'Content-Type': 'application/json', Origin: app.origin},

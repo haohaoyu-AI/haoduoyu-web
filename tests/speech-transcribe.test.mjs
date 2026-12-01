@@ -186,7 +186,7 @@ test('speech transcribe validates configuration, audio MIME type, empty body, an
   );
 });
 
-test('speech transcribe signs RS256 JWT, caches token across calls, and sends Chirp 2 V2 request', async t => {
+test('speech transcribe signs RS256 JWT, caches token across calls, and sends Chirp 3 V2 request', async t => {
   clearSpeechTokenCache();
   const { db, owner, sessionToken, csrfToken } = createDb(t);
   const { publicKeyPem, serviceAccountJson } = createRuntimeServiceAccount();
@@ -237,8 +237,8 @@ test('speech transcribe signs RS256 JWT, caches token across calls, and sends Ch
   const json1 = await res1.json();
   assert.deepEqual(json1.data, {
     text: '今天下午三点，记得整理碎碎念。',
-    model: 'chirp_2',
-    location: 'asia-southeast1',
+    model: 'chirp_3',
+    location: 'eu',
   });
 
   const res2 = await handleSpeechTranscribe(db, new Request(origin + '/speech/transcribe', { method: 'POST', headers, body: audio }), env, origin);
@@ -247,13 +247,13 @@ test('speech transcribe signs RS256 JWT, caches token across calls, and sends Ch
   assert.equal(speechCalls.length, 2);
   assert.equal(
     speechCalls[0].url,
-    'https://asia-southeast1-speech.googleapis.com/v2/projects/synthetic-stt-project/locations/asia-southeast1/recognizers/_:recognize'
+    'https://eu-speech.googleapis.com/v2/projects/synthetic-stt-project/locations/eu/recognizers/_:recognize'
   );
   assert.equal(speechCalls[0].headers.Authorization, 'Bearer synthetic-access-token');
   assert.deepEqual(speechCalls[0].body, {
     config: {
       autoDecodingConfig: {},
-      model: 'chirp_2',
+      model: 'chirp_3',
       languageCodes: ['cmn-Hans-CN'],
       features: { enableAutomaticPunctuation: true },
     },

@@ -25,7 +25,8 @@ test('AI reports route and legacy ai-diagnosis / reminder links canonicalize to 
       globalThis.location=new URL(rawUrl);
       readRoute();updateRoute();
       assert.equal(state.page,'ai-reports');
-      assert.equal(state.aiDailyTab,'reports');
+      assert.equal(state.aiDailyTab,'onepage');
+      assert.equal(globalThis.location.searchParams.get('ai_tab'),'onepage');
       assert.equal(globalThis.location.searchParams.get('page'),'ai-reports');
       assert.equal(globalThis.location.searchParams.has('diagnosis_tab'),false);
       assert.equal(globalThis.location.searchParams.has('openai_run'),false);
