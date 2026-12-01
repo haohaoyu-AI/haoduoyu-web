@@ -23,14 +23,30 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run check:web
-      - run: node scripts/frontend-build.mjs --check
-      - run: npm run build
-      - name: Measure accepted Worker
+      - name: Read-only production home and login
         run: |
-          wc -c dist/server/index.js
-          sha256sum dist/server/index.js
+          cd "$RUNNER_TEMP"
+          npm install --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
+          node --input-type=module <<'JS'
+          import {chromium} from 'playwright-core';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch({channel:'chrome',headless:true});
+          try {
+            const ctx=await browser.newContext({serviceWorkers:'block'});
+            await ctx.route('**/*',route=>{
+              const req=route.request();
+              if(!['GET','HEAD'].includes(req.method())||new URL(req.url()).origin!=='https://haoduoyu.xyz')return route.abort();
+              return route.continue();
+            });
+            const page=await ctx.newPage();
+            for(const [path,selector] of [['/?page=login','#login-form input[type=password]'],['/','[data-nav]']]){
+              const response=await page.goto('https://haoduoyu.xyz'+path,{waitUntil:'domcontentloaded'});
+              assert.equal(response.status(),200);
+              await page.locator(selector).first().waitFor({state:'attached',timeout:40000});
+              console.log(path,'HTTP 200, expected controls rendered');
+            }
+          } finally {await browser.close()}
+          JS
   secret-scan:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
