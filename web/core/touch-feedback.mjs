@@ -10,8 +10,10 @@ const pressTargets = "button,a[href],summary,[role=tab],[role=button],[role=chec
   "input[type=checkbox],[data-nav],.daily-todo-check,.daily-todo-text";
 
 export function registerTouchPress() {
-  let contact, showTimer, releaseTimer;
+  let contact, showTimer, releaseTimer, rebound;
   function clear() {
+    rebound?.cancel();
+    rebound = null;
     clearTimeout(showTimer);
     clearTimeout(releaseTimer);
     contact?.control.removeAttribute("data-touch-pressed");
@@ -20,6 +22,16 @@ export function registerTouchPress() {
   function show() {
     contact.control.setAttribute("data-touch-pressed", "");
     contact.shownAt = performance.now();
+  }
+  function release() {
+    const control = contact.control;
+    clear();
+    if (!reduced() && control.isConnected && !control.hasAttribute("data-touch-busy")) {
+      // Keep the control's existing color and layout transitions, including the settings tabs.
+      const animation = control.animate?.([{filter:"brightness(.88)"}, {filter:"brightness(1)"}], {duration:100, easing:"ease-out"});
+      rebound = animation;
+      if (animation) animation.onfinish = () => { if (rebound === animation) rebound = null; };
+    }
   }
   const options = {capture:true, passive:true};
   document.addEventListener("pointerdown", event => {
@@ -44,8 +56,8 @@ export function registerTouchPress() {
     if (contact.shownAt === null) show();
     contact.id = null; // Implicit capture is released after pointerup.
     const remaining = 100 - (performance.now() - contact.shownAt);
-    if (remaining > 0) releaseTimer = setTimeout(clear, remaining);
-    else clear();
+    if (remaining > 0) releaseTimer = setTimeout(release, remaining);
+    else release();
   }, options);
   for (const type of ["pointercancel","lostpointercapture"]) {
     document.addEventListener(type, event => { if (event.pointerId === contact?.id) clear(); }, options);

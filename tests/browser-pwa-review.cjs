@@ -32,6 +32,15 @@ async function checkGestures(page) {
   };
   try {
     const point=await center(nav);
+    await nav.evaluate(el=>{
+      const observer=new MutationObserver(()=>{
+        if (el.hasAttribute('data-touch-pressed')) return;
+        const effect=el.getAnimations().map(a=>a.effect).find(effect=>effect.getKeyframes().some(frame=>frame.filter));
+        window.releaseDuration=effect?.getTiming().duration;
+        observer.disconnect();
+      });
+      observer.observe(el,{attributes:true,attributeFilter:['data-touch-pressed']});
+    });
     await nav.evaluate(el=>el.addEventListener('pointerdown',()=>{
       window.pressAtContact=getComputedStyle(el).filter;
     },{once:true}));
@@ -40,6 +49,8 @@ async function checkGestures(page) {
     assert.equal(pressAtContact,'brightness(0.88)');
     await touch('touchEnd');
     await page.waitForFunction(()=>!document.querySelector('[data-touch-pressed]'));
+    const releaseDuration=await page.evaluate(()=>window.releaseDuration);
+    assert.equal(releaseDuration,100);
     const rows=page.locator('#todo-items .daily-todo-text');
     const start=await center(rows.nth(3));
     const initialScroll=await page.evaluate(()=>window.scrollY);
@@ -66,7 +77,7 @@ async function checkGestures(page) {
     const tapReleaseFilter=await page.evaluate(()=>window.tapReleaseFilter);
     assert.equal(tapReleaseFilter,'brightness(0.88)');
     await page.waitForFunction(()=>!document.querySelector('[data-touch-pressed]'));
-    return {pressAtContact,tapReleaseFilter,dragPainted,scrolled};
+    return {pressAtContact,tapReleaseFilter,releaseDuration,dragPainted,scrolled};
   } finally {await cdp.detach();}
 }
 async function checkReview(browser,origin) {

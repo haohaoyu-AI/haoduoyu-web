@@ -207,9 +207,8 @@
     touch-action: manipulation;
     user-select: none;
     -webkit-user-select: none;
-    transition: filter 100ms ease-out;
   }
-  [data-touch-pressed], [data-touch-busy] { filter: brightness(.88); transition: none; }
+  [data-touch-pressed], [data-touch-busy] { filter: brightness(.88); }
   :where(.idea-card,.daily-todo-row):has([data-touch-pressed]) { filter: brightness(.96); }
   :where(textarea,input:not([type=checkbox]),[contenteditable=true]) { user-select: text; -webkit-user-select: text; }
   html[data-touch-loading]::after {

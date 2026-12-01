@@ -6031,8 +6031,10 @@ var init_storage = __esm({
 
 // web/core/touch-feedback.mjs
 function registerTouchPress() {
-  let contact, showTimer, releaseTimer;
+  let contact, showTimer, releaseTimer, rebound;
   function clear() {
+    rebound?.cancel();
+    rebound = null;
     clearTimeout(showTimer);
     clearTimeout(releaseTimer);
     contact?.control.removeAttribute("data-touch-pressed");
@@ -6041,6 +6043,17 @@ function registerTouchPress() {
   function show() {
     contact.control.setAttribute("data-touch-pressed", "");
     contact.shownAt = performance.now();
+  }
+  function release() {
+    const control = contact.control;
+    clear();
+    if (!reduced() && control.isConnected && !control.hasAttribute("data-touch-busy")) {
+      const animation = control.animate?.([{ filter: "brightness(.88)" }, { filter: "brightness(1)" }], { duration: 100, easing: "ease-out" });
+      rebound = animation;
+      if (animation) animation.onfinish = () => {
+        if (rebound === animation) rebound = null;
+      };
+    }
   }
   const options3 = { capture: true, passive: true };
   document.addEventListener("pointerdown", (event) => {
@@ -6065,8 +6078,8 @@ function registerTouchPress() {
     if (contact.shownAt === null) show();
     contact.id = null;
     const remaining = 100 - (performance.now() - contact.shownAt);
-    if (remaining > 0) releaseTimer = setTimeout(clear, remaining);
-    else clear();
+    if (remaining > 0) releaseTimer = setTimeout(release, remaining);
+    else release();
   }, options3);
   for (const type of ["pointercancel", "lostpointercapture"]) {
     document.addEventListener(type, (event) => {
