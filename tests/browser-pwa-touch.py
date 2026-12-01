@@ -1,4 +1,5 @@
 """Record both shipped bundles on loopback using separate synthetic fixture databases."""
+import json
 import os
 import re
 import subprocess
@@ -69,12 +70,6 @@ def capture(browser, devices, variant):
                 check.tap()
                 page.wait_for_timeout(800)
                 page.screenshot(path=out / (variant + "-mobile.png"))
-                ctx.grant_permissions(["microphone"], origin=origin)
-                mic = page.locator("#todo-form [data-action=voice-toggle]")
-                mic.tap()
-                expect(mic).to_have_class(re.compile("is-recording"))
-                # Leave the page to cancel. No recording goes to a transcription service.
-                page.locator(".mobile-nav-item[data-nav=ideas]").tap()
             else:
                 page.screenshot(path=out / (variant + "-desktop.png"), animations="disabled")
             video = page.video
@@ -82,13 +77,42 @@ def capture(browser, devices, variant):
             if mobile:
                 video.save_as(out / (variant + ".webm"))
                 video.delete()
+        if variant == "after":
+            ctx = browser.new_context(**devices["Pixel 7"], service_workers="block")
+            ctx.route("**/*", local)
+            ctx.request.post(origin + "/api/v1/auth/login", data={
+                "username": credentials("USERNAME"), "password": credentials("PASSWORD")}, headers={"Origin":origin})
+            page = ctx.new_page()
+            page.goto(origin + "/?page=todos", wait_until="networkidle")
+            ctx.grant_permissions(["microphone"], origin=origin)
+            mic = page.locator("#todo-form [data-action=voice-toggle]")
+            page.evaluate("""() => {
+              window.micResult = {secure:isSecureContext, policy:document.featurePolicy.allowsFeature('microphone')};
+              const media = navigator.mediaDevices;
+              const request = media.getUserMedia.bind(media);
+              media.getUserMedia = async constraints => {
+                try {
+                  const stream = await request(constraints);
+                  micResult.audioTracks = stream.getAudioTracks().length;
+                  return stream;
+                } catch (error) { micResult.error = error.name; throw error; }
+              };
+            }""")
+            mic.tap()
+            try:
+                expect(mic).to_have_class(re.compile("is-recording"), timeout=12000)
+            finally:
+                result = page.evaluate("({...micResult, recording:!!document.querySelector('.is-recording'), message:document.querySelector('#toasts').textContent})")
+                print("Microphone check", result, flush=True)
+                (out / "microphone.json").write_text(json.dumps(result, ensure_ascii=False))
+                ctx.close()
     finally:
         server.terminate()
         server.wait(timeout=30)
 
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(args=["--use-fake-device-for-media-stream"])
+    browser = pw.chromium.launch(args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"])
     for version in ["before", "after"]:
         capture(browser, pw.devices, version)
     browser.close()
