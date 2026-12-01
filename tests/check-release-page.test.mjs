@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkReleasePage, readReleaseNavigation} from '../scripts/check-release-page.mjs';
+import {checkReleasePage, readReleaseNavigation, releaseHtml} from '../scripts/check-release-page.mjs';
 import {createHash} from 'node:crypto';
 import {EventEmitter} from 'node:events';
 
@@ -51,4 +51,21 @@ test('digests come from the three actual main-frame responses, also for an HTTP 
   };
   const report={assets:{}};await assert.rejects(readReleaseNavigation(page,url,report,1000),/css/);
   for(const key of ['html','js','css'])assert.equal(report.assets[key].sha256,expected[key]);
+});
+test('the HTML digest ignores only the Cloudflare analytics tag injected at the edge',async()=>{
+  const source='<!doctype html><body><main></main>\r  </body>\r</html>\r';
+  const served=source.replace('</body>','<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/v8c78df7c" integrity="sha512-x" data-cf-beacon=\'{"token":"t"}\' crossorigin="anonymous"></script>\n</body>');
+  assert.equal(releaseHtml(Buffer.from(served)).toString(),source);
+  const other=source.replace('</body>','<script src="/other.js"></script></body>');
+  assert.equal(releaseHtml(Buffer.from(other)).toString(),other);
+  const page=new EventEmitter(), frame={};page.mainFrame=()=>frame;page.evaluate=async()=>expected.marker;
+  page.goto=async()=>{let doc;
+    for(const [key,path,body] of [['html','',served],['js','app.js','js'],['css','mobile.css','css']]){
+      const response={url:()=>url+path,status:()=>200,fromServiceWorker:()=>false,
+        request:()=>({frame:()=>frame,isNavigationRequest:()=>key==='html'}),body:async()=>Buffer.from(body)};
+      if(key==='html')doc=response;page.emit('response',response);
+    }return doc;};
+  const report={assets:{}};await readReleaseNavigation(page,url,report,1000);
+  assert.equal(report.assets.html.sha256,sha(source));assert.equal(report.assets.html.rawSha256,sha(served));
+  assert.equal(report.assets.js.sha256,expected.js);assert.equal(report.assets.js.rawSha256,expected.js);
 });

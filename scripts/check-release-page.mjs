@@ -2,6 +2,9 @@ import {createHash} from 'node:crypto';
 
 const files = {'/app.js':'js', '/mobile.css':'css'};
 const hash = body => createHash('sha256').update(body).digest('hex');
+// Cloudflare Web Analytics inserts this tag into HTML served to browsers; it is not part of the Worker's bytes.
+const beacon = /<script[^>]*src="https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js[^"]*"[^>]*><\/script>\s*/g;
+export const releaseHtml = body => Buffer.from(Buffer.from(body).toString('utf8').replace(beacon, ''), 'utf8');
 
 export async function readReleaseNavigation(page, url, report, timeout) {
   const replies = new Map(), frame = page.mainFrame();
@@ -27,7 +30,9 @@ export async function readReleaseNavigation(page, url, report, timeout) {
         sha256:null, status:response.status(), fromServiceWorker:response.fromServiceWorker(),
         shell:new URL(response.url()).searchParams.get('__shell')
       };
-      asset.sha256 = hash(await response.body());
+      const body = await response.body();
+      asset.rawSha256 = hash(body);
+      asset.sha256 = key === 'html' ? hash(releaseHtml(body)) : asset.rawSha256;
     }));
     const failure = reads.find(read=>read.status==='rejected');
     if (failure) throw failure.reason;
