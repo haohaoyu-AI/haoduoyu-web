@@ -815,7 +815,15 @@ export const ideasSimplifyRelease=Object.freeze({
   baseline:'649a3a7d-40c6-4128-92da-707981017841',
   bytes:3410931,sha256:'1a44845d049ab25d4b5de4a0ea78ce463c27eaadf4c410c2f0c332e44da47013',
   label:'production-ideas-simplify'});
-const acceptedRelease=commit=>commit===ideasSimplifyRelease.commit?ideasSimplifyRelease:
+// Desktop dated-todo text sync (#231), no migrations.
+export const desktopTextRelease=Object.freeze({
+  commit:'133d4fef121c10475bf134547751a91aff5c8bbc',
+  tree:'0223435e1731bb0dd905d1e92b3d2ea088b48233',
+  baseline:'ac615f4d-e7ed-42a0-9851-a0cc97dc9ecc',
+  bytes:3411732,sha256:'34d19bd662520432077c40fdc4eb5dd2ba8c646aec3ad06710a7207010eb0a84',
+  label:'production-desktop-todo-text'});
+const acceptedRelease=commit=>commit===desktopTextRelease.commit?desktopTextRelease:
+  commit===ideasSimplifyRelease.commit?ideasSimplifyRelease:
   commit===voicePublicRelease.commit?voicePublicRelease:
   commit===voiceToTextRelease.commit?voiceToTextRelease:
   commit===ideaButtonsRelease.commit?ideaButtonsRelease:
