@@ -5,6 +5,36 @@ export const touchMode = () => matches("(pointer: coarse)") || matches("(display
 const reduced = () => matches("(prefers-reduced-motion: reduce)");
 const vibrationKey = "haoduoyu.touch.vibration";
 
+const pressTargets = "button,a[href],summary,[role=tab],[role=button],[role=checkbox],[role=menuitem]," +
+  "input[type=checkbox],[data-nav],.daily-todo-check,.daily-todo-text";
+
+export function registerTouchPress() {
+  let contact;
+  function clear() {
+    contact?.control.removeAttribute("data-touch-pressed");
+    contact = null;
+  }
+  const options = {capture:true, passive:true};
+  document.addEventListener("pointerdown", event => {
+    if (event.pointerType !== "touch") return;
+    clear();
+    if (!touchMode() || !event.isPrimary) return;
+    const control = event.target.closest?.(pressTargets);
+    if (!control || control.matches(":disabled,[aria-disabled=true]")) return;
+    contact = {id:event.pointerId, x:event.clientX, y:event.clientY, control};
+    control.setAttribute("data-touch-pressed", "");
+  }, options);
+  document.addEventListener("pointermove", event => {
+    if (contact && contact.id === event.pointerId && Math.hypot(event.clientX - contact.x, event.clientY - contact.y) > 8) clear();
+  }, options);
+  for (const type of ["pointerup","pointercancel","lostpointercapture"]) {
+    document.addEventListener(type, event => { if (event.pointerId === contact?.id) clear(); }, options);
+  }
+  window.addEventListener("blur", clear);
+  window.addEventListener("pagehide", clear);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) clear(); });
+}
+
 export function haptic() {
   if (touchMode() && !reduced() && storage.get(vibrationKey) !== "off") globalThis.navigator?.vibrate?.(12);
 }

@@ -682,3 +682,11 @@ test('read-only inspection identifies only the immediately following commit-anno
     assert.equal(writes(mock).length,0);privateFree(report);
   }
 });
+
+test('preparing a version preview leaves the original deployment active',async()=>{
+  const mock=mockCloudflare();
+  const report=await publishExistingWorker({...config,preparePreviewOnly:true},{request:mock.request});
+  assert.equal(report.status,'awaiting_preview');assert.equal(report.uploaded_version_id,NEW);
+  assert.equal(mock.state.active,OLD);assert.equal(mock.state.latest,NEW);
+  assert.deepEqual(writes(mock).map(call=>call.path),['/versions?bindings_inherit=strict']);
+});

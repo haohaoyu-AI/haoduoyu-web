@@ -18,7 +18,7 @@ import { actions } from "./actions.mjs";
 import { handleFormSubmit } from "./forms.mjs";
 import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from "./core/daily-notes-state.mjs";
 import {closeMediaNavigation} from "./ui/workbench.mjs";
-import {haptic, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
+import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
 async function handleClick(event) {
   closeMobileMenuOutside(event.target);
   closeMediaNavigation(event.target);
@@ -165,6 +165,7 @@ function handlePopstate() {
 }
 function registerEvents() {
   registerTodosClock();
+  registerTouchPress();
   document.addEventListener("visibilitychange", refreshForeground);
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);
   document.addEventListener("click", handleClick);

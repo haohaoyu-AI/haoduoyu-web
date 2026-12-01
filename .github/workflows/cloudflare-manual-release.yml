@@ -253,11 +253,31 @@ jobs:
         run: node --test tests/cloudflare-production-restore.test.mjs tests/cloudflare-publish.test.mjs tests/cloudflare-data-trends-release.test.mjs tests/cloudflare-claude-robots-release.test.mjs tests/cloudflare-claude-trends-release.test.mjs tests/cloudflare-claude-notes-drafts-release.test.mjs tests/cloudflare-review-rules-release.test.mjs
       - name: Verify accepted Worker bytes
         run: node .github/scripts/release-policy.mjs artifact
+      - name: Identify releases containing the PWA touch changes
+        id: touch
+        run: |
+          if git merge-base --is-ancestor be22121f1ccfdcec74040e013a64d26e73737fcc "$TARGET_COMMIT"; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+          else
+            result=$?
+            test "$result" -eq 1 || exit "$result"
+            echo "required=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check touch feedback on the exact uploaded Version URL
+        if: steps.touch.outputs.required == 'true' && inputs.uploaded_version != ''
+        working-directory: source
+        env:
+          CLOUDFLARE_WORKERS_SUBDOMAIN: ${{ vars.CLOUDFLARE_WORKERS_SUBDOMAIN }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/touch" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
+          node "$RUNNER_TEMP/touch/node_modules/playwright-core/cli.js" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/touch/node_modules" node ../tests/browser-pwa-preview.cjs
       - name: Publish existing Worker with inherited bindings
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+          PREPARE_PREVIEW_ONLY: ${{ steps.touch.outputs.required == 'true' && inputs.uploaded_version == '' }}
           WORKER_PATH: source/dist/server/index.js
           EXPECTED_WORKER_SHA256: ${{ steps.release.outputs.worker_sha256 }}
           EXPECTED_WORKER_BYTES: ${{ steps.release.outputs.worker_bytes }}

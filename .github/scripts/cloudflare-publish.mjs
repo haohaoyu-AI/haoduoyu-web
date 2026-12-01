@@ -403,6 +403,9 @@ export async function publishExistingWorker(config,{request=fetch,timeoutMs=3000
     if(config.uploadedVersionId)check(candidate.annotations?.['workers/commit_sha']===config.targetCommit,'CANDIDATE_COMMIT_MISMATCH');
     same(versionSnapshot(candidate,uploadedId),baseline.version);
     confirmBeforeWrite(await state(api,config.expectedCurrentVersion),baseline,uploadedId);
+    if(config.preparePreviewOnly) {
+      report.status='awaiting_preview';report.code='UPLOAD_VERIFIED';return report;
+    }
     stage='deploy';
     const deployed=await api('/deployments',{method:'POST',body:JSON.stringify({strategy:'percentage',
       versions:[{version_id:uploadedId,percentage:100}]})});
@@ -442,7 +445,7 @@ export async function main(env=process.env,{request=fetch,read=readFile,output=c
       validateRequest(env);
       check(env.WORKER_PATH==='source/dist/server/index.js','INVALID_WORKER_PATH');
       const workerBytes=await read(env.WORKER_PATH);verifyWorker(workerBytes,env.TARGET_COMMIT);
-      report=await publishExistingWorker({...target,workerBytes,
+      report=await publishExistingWorker({...target,workerBytes,preparePreviewOnly:env.PREPARE_PREVIEW_ONLY==='true',
         expectedWorkerSha256:env.EXPECTED_WORKER_SHA256,expectedWorkerBytes:Number(env.EXPECTED_WORKER_BYTES),
         ...(env.UPLOADED_VERSION?{uploadedVersionId:env.UPLOADED_VERSION}:{}),
         targetCommit:env.TARGET_COMMIT},{request});
@@ -451,7 +454,7 @@ export async function main(env=process.env,{request=fetch,read=readFile,output=c
   output(JSON.stringify(report));return report;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
-  main().then(report=>{if(report.status!=='deployed'&&
+  main().then(report=>{if(report.status!=='deployed'&&report.status!=='awaiting_preview'&&
     !(report.status==='diagnosed'&&['PREFLIGHT_VALID','CANDIDATE_VERIFIED'].includes(report.code)))process.exitCode=1;}).catch(()=>{
     console.error('{"status":"blocked","code":"PUBLISH_FAILED"}');process.exitCode=1;
   });

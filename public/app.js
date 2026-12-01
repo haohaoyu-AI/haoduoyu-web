@@ -5986,6 +5986,36 @@ var init_storage = __esm({
 });
 
 // web/core/touch-feedback.mjs
+function registerTouchPress() {
+  let contact;
+  function clear() {
+    contact?.control.removeAttribute("data-touch-pressed");
+    contact = null;
+  }
+  const options3 = { capture: true, passive: true };
+  document.addEventListener("pointerdown", (event) => {
+    if (event.pointerType !== "touch") return;
+    clear();
+    if (!touchMode() || !event.isPrimary) return;
+    const control = event.target.closest?.(pressTargets);
+    if (!control || control.matches(":disabled,[aria-disabled=true]")) return;
+    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, control };
+    control.setAttribute("data-touch-pressed", "");
+  }, options3);
+  document.addEventListener("pointermove", (event) => {
+    if (contact && contact.id === event.pointerId && Math.hypot(event.clientX - contact.x, event.clientY - contact.y) > 8) clear();
+  }, options3);
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    document.addEventListener(type, (event) => {
+      if (event.pointerId === contact?.id) clear();
+    }, options3);
+  }
+  window.addEventListener("blur", clear);
+  window.addEventListener("pagehide", clear);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) clear();
+  });
+}
 function haptic() {
   if (touchMode() && !reduced() && storage.get(vibrationKey) !== "off") globalThis.navigator?.vibrate?.(12);
 }
@@ -6038,7 +6068,7 @@ async function touchSubmit(event, submit) {
     button2?.removeAttribute("data-touch-busy");
   }
 }
-var matches2, touchMode, reduced, vibrationKey, currentTransition, pendingTouchRequests, progressTimer, submissions;
+var matches2, touchMode, reduced, vibrationKey, pressTargets, currentTransition, pendingTouchRequests, progressTimer, submissions;
 var init_touch_feedback = __esm({
   "web/core/touch-feedback.mjs"() {
     init_storage();
@@ -6046,6 +6076,7 @@ var init_touch_feedback = __esm({
     touchMode = () => matches2("(pointer: coarse)") || matches2("(display-mode: standalone)");
     reduced = () => matches2("(prefers-reduced-motion: reduce)");
     vibrationKey = "haoduoyu.touch.vibration";
+    pressTargets = "button,a[href],summary,[role=tab],[role=button],[role=checkbox],[role=menuitem],input[type=checkbox],[data-nav],.daily-todo-check,.daily-todo-text";
     pendingTouchRequests = 0;
     submissions = /* @__PURE__ */ new WeakSet();
   }
@@ -19781,6 +19812,7 @@ function handlePopstate() {
 }
 function registerEvents2() {
   registerTodosClock();
+  registerTouchPress();
   document.addEventListener("visibilitychange", refreshForeground);
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);
   document.addEventListener("click", handleClick);

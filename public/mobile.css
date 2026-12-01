@@ -210,11 +210,11 @@
     transition: filter 100ms ease-out;
   }
   :where(button,a[href],summary,[role=tab],[role=button],[role=checkbox],input[type=checkbox],[data-nav]):active,
-  [data-touch-busy] { filter: brightness(.88); }
+  [data-touch-pressed], [data-touch-busy] { filter: brightness(.88); }
   :where(.daily-todo-text,.daily-todo-check,[role=menuitem]) {
     user-select: none; -webkit-user-select: none; touch-action: manipulation;
   }
-  :where(.idea-card,.daily-todo-row):has(button:active,label:active,input:active) { filter: brightness(.96); }
+  :where(.idea-card,.daily-todo-row):has(button:active,label:active,input:active,[data-touch-pressed]) { filter: brightness(.96); }
   :where(textarea,input:not([type=checkbox]),[contenteditable=true]) { user-select: text; -webkit-user-select: text; }
   html[data-touch-loading]::after {
     content: ""; position: fixed; inset: 0 0 auto; height: 2px; z-index: 99999;
