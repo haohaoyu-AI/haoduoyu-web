@@ -43,3 +43,9 @@ Claude、Grokbot 或其他已获用户授权且已经拥有该仓库访问能力
 浏览器脚本可导入 `scripts/wait-release-shell.mjs`，调用 `await waitForReleaseShell(page, url, {expected, previous, cutoverAt, timeoutMs, onSample})`，直接在返回新标记的这次导航上核对 JS/CSS 和界面。如果两版 HTML 标记相同（例如后端改动），改为核对能区分版本的只读接口特征。
 
 超过时限仍未读到新版，或遇到异常状态码、未知版本、资源或界面验收失败，按本次回滚点立即回滚。首页通常返回 `Cache-Control: no-store`。记录 `CF-Cache-Status`、`Age`、`Cache-Control` 和 `ETag`；仅凭一次旧标记不清缓存。部署状态与浏览器观察均写入发布记录。
+
+### 按页面实际加载的资源验收
+
+对 PWA 执行生产验收时，用 `scripts/check-release-page.mjs` 的 `readReleaseNavigation` 记录每次完整导航的 HTML、app.js、mobile.css 响应体 SHA-256、状态码及版本参数。预期摘要取自已验证的固定构建。保存每次读取和每项断言，失败时也保留该次导航的证据。
+
+`checkReleasePage` 在每份文档上都执行原有功能检查。页面报错、白屏、数据异常、导航或勾选失效、桌面截图变化直接抛错，立即按已登记的版本回滚。轻点底色、长按暗态、过渡、前台刷新等新增反馈用缺失项目列表返回。遇到旧版或混合资产，或新增反馈暂未通过，在同一切流后 180 秒窗口内最多重新导航 3 次。资产全部匹配且各项通过时结束。最终在完整候选资产上仍有功能反馈缺失则回滚；只有旧版或混合资产证据时记为「待确认」，保留流量并报告。
