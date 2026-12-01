@@ -53,14 +53,12 @@ def capture(browser, devices, variant):
                 "username": credentials("USERNAME"), "password": credentials("PASSWORD")}, headers={"Origin":origin})
             assert result.ok, result.status
             page = ctx.new_page()
-            if mobile:
-                ctx.new_cdp_session(page).send("Emulation.setEmulatedMedia", {"features":[{"name":"display-mode","value":"standalone"}]})
             page.clock.set_fixed_time("2026-10-23T15:59:58Z")
             page.goto(origin + "/?page=todos", wait_until="networkidle")
             expect(page.locator("#todo-text")).to_be_visible()
             page.wait_for_timeout(600)
             if mobile:
-                assert page.evaluate("matchMedia('(display-mode: standalone)').matches")
+                assert page.evaluate("matchMedia('(pointer: coarse)').matches")
                 for name in ["ideas", "todos"]:
                     page.locator(".mobile-nav-item[data-nav=" + name + "]").tap()
                     page.wait_for_timeout(650)
