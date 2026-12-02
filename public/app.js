@@ -20119,7 +20119,9 @@ function installDraftCapture(page) {
     if (encoded !== previous) page.chrome.webview.postMessage(["app-edit-state", value]);
     previous = encoded;
   }
-  new page.MutationObserver(publish).observe(page.document, { childList: true, subtree: true });
+  new page.MutationObserver(() => {
+    if (fields4.size) publish();
+  }).observe(page.document, { childList: true, subtree: true });
   page.document.addEventListener("input", (event) => {
     const editor = event.target;
     if (!editor.matches?.("textarea,input[type=text],input:not([type]),[contenteditable=true]") || editor.closest("form:has(input[type=password])")) return;
@@ -20133,6 +20135,16 @@ function installDraftCapture(page) {
 function installDesktopBridge(page) {
   if (page !== page.top || page.location.origin !== "https://haoduoyu.xyz" || page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== "function") return;
   const snapshot = installDraftCapture(page);
+  let changedTimer;
+  function changed2() {
+    if (changedTimer) return;
+    changedTimer = page.setTimeout(() => {
+      changedTimer = 0;
+      page.chrome.webview.postMessage("widget-changed");
+    }, 250);
+  }
+  observeTodoChanges(changed2);
+  observeFloatingNotes(changed2);
   function workspace(expected) {
     const runtime2 = getOfflineRuntime();
     if (!state.me?.publicBusiness || state.me.id !== "public-business") throw new Error("公开工作区尚未就绪");
@@ -20168,7 +20180,14 @@ function installDesktopBridge(page) {
       checkedId(id2);
       workspace();
       await navigate("todos");
-      page.document.querySelector('[data-todo-id="' + id2 + '"]')?.focus();
+      for (let n = 0; n < 30 && state.page === "todos"; n++) {
+        const row = page.document.querySelector('[data-todo-id="' + id2 + '"]');
+        if (row) {
+          row.focus();
+          break;
+        }
+        await new Promise((resolve) => page.setTimeout(resolve, 50));
+      }
     },
     async increment({ id: id2, date: date2, version: version2 }) {
       const row = (await readTodos(date2)).items.find((item) => item.id === checkedId(id2));
