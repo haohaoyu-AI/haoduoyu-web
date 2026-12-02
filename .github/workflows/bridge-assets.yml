@@ -1,5 +1,6 @@
 name: Prepare bridge assets
 on:
+  workflow_dispatch:
   push:
     branches: [codex/desktop-37-bridge]
 permissions:
