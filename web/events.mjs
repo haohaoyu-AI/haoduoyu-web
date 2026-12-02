@@ -1,3 +1,4 @@
+import {chooseSkin} from "./core/skin.mjs";
 import {inputUnscheduledTodo,toggleUnscheduledTodo} from "./pages/unscheduled-todos.mjs";
 import {addUnscheduledTodoExtra} from "./pages/unscheduled-todos.mjs";
 import { isRequestAbort } from "./core/requests.mjs";
@@ -56,6 +57,7 @@ async function handleClick(event) {
 }
 function handleChange(event) {
   const el = event.target;
+  if (el.id === "workbench-skin") { chooseSkin(el.value); return; }
   if (el.id === "touch-vibration") { setVibration(el.checked); return; }
   if (el.dataset?.todoId || el.dataset?.futureTodoId) haptic();
   if (el.id === "todo-completed-mode") {

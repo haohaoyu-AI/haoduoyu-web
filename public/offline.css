@@ -44,7 +44,7 @@
 
 .offline-sync-now {
   padding: 6px 12px; border: 1px solid #228065; border-radius: 8px;
-  background: #fff; color: #17694f; cursor: pointer;
+  background: var(--skin-card, #fff); color: var(--skin-success, #17694f); cursor: pointer;
 }
 .offline-sync-now:disabled { opacity: .6; cursor: wait; }
 .offline-sync-error { color: var(--danger, #bc4949); }

@@ -13,6 +13,25 @@ var __export = (target, all) => {
     __defProp(target, name, { get: all[name], enumerable: true });
 };
 
+// web/core/storage.mjs
+var storage;
+var init_storage = __esm({
+  "web/core/storage.mjs"() {
+    storage = { get(key) {
+      try {
+        return localStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    }, set(key, value) {
+      try {
+        localStorage.setItem(key, value);
+      } catch {
+      }
+    } };
+  }
+});
+
 // web/core/constants.mjs
 var platforms, modeLabels, kindLabels, statusLabels, slotLabels, writerLabels, illustratorLabels, metrics, nav, settingsTabs, legacyPages, defaultFilters, articleColumns, articleStatuses, articleChoices, defaultColumns;
 var init_constants = __esm({
@@ -6010,25 +6029,6 @@ var init_foreground_reads = __esm({
   }
 });
 
-// web/core/storage.mjs
-var storage;
-var init_storage = __esm({
-  "web/core/storage.mjs"() {
-    storage = { get(key) {
-      try {
-        return localStorage.getItem(key);
-      } catch {
-        return null;
-      }
-    }, set(key, value) {
-      try {
-        localStorage.setItem(key, value);
-      } catch {
-      }
-    } };
-  }
-});
-
 // web/core/touch-feedback.mjs
 function registerTouchPress() {
   let contact, showTimer, releaseTimer, rebound;
@@ -6295,6 +6295,49 @@ var init_api = __esm({
     foregroundStamp = () => JSON.stringify([runtime.sessionEpoch, runtime.renderVersion, location.href]);
   }
 });
+
+// web/core/skin.mjs
+init_storage();
+var skinKey = "haoduoyu.skin";
+var skins = { default: "默认", night: "夜航", plain: "白描", journal: "杏笺" };
+var currentSkin = "default";
+function paintSkin(doc, skin) {
+  const root3 = doc?.documentElement;
+  if (!root3?.dataset) return;
+  if (skin === "default") delete root3.dataset.skin;
+  else root3.dataset.skin = skin;
+}
+function applySkin(value) {
+  currentSkin = Object.hasOwn(skins, value) ? value : "default";
+  paintSkin(document, currentSkin);
+  paintSkin(window.documentPictureInPicture?.window?.document, currentSkin);
+  if (!document.documentElement?.dataset) return;
+  const picker = document.querySelector("#workbench-skin");
+  if (picker) picker.value = currentSkin;
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+    meta.dataset.defaultColor ??= meta.content;
+    const color = currentSkin === "default" ? "" : getComputedStyle(document.documentElement).getPropertyValue("--skin-page").trim();
+    meta.content = color || meta.dataset.defaultColor;
+  }
+}
+function startSkin() {
+  applySkin(storage.get(skinKey));
+  window.addEventListener("storage", (event) => {
+    if ((event.key === null || event.key === skinKey) && event.storageArea === window.localStorage) applySkin(storage.get(skinKey));
+  });
+}
+function chooseSkin(value) {
+  if (!Object.hasOwn(skins, value)) return;
+  applySkin(value);
+  storage.set(skinKey, value);
+}
+function skinSetting() {
+  const options3 = Object.entries(skins).map(([id2, label]) => `<option value="${id2}"${currentSkin === id2 ? " selected" : ""}>${label}</option>`).join("");
+  return '<div class="todo-list-options"><label for="workbench-skin">皮肤</label><select class="input" id="workbench-skin">' + options3 + '</select><small class="hint">保存在这台设备上</small></div>';
+}
+function applyFloatingSkin(doc) {
+  paintSkin(doc, currentSkin);
+}
 
 // web/pages/todo-note-field.mjs
 init_dom();
@@ -14290,7 +14333,7 @@ function setupMobileViewport() {
 // web/pages/workbench-settings.mjs
 init_touch_feedback();
 function renderTodoSettings() {
-  return `<section class="card panel todo-settings" aria-label="今日待办设置">${renderTodoPreferences()}${vibrationSetting()}</section>`;
+  return `<section class="card panel todo-settings" aria-label="今日待办设置">${skinSetting()}${renderTodoPreferences()}${vibrationSetting()}</section>`;
 }
 
 // web/core/safe-markdown.mjs
@@ -19166,6 +19209,7 @@ function node2(doc, tag2, text = "", className = "") {
 }
 function makeView(pip) {
   const doc = pip.document;
+  applyFloatingSkin(doc);
   doc.title = "好多鱼桌面便签";
   for (const link of document.querySelectorAll('link[rel="stylesheet"]')) doc.head.append(link.cloneNode());
   doc.body.className = "floating-workbench";
@@ -19816,6 +19860,10 @@ async function handleClick(event) {
 }
 function handleChange(event) {
   const el3 = event.target;
+  if (el3.id === "workbench-skin") {
+    chooseSkin(el3.value);
+    return;
+  }
   if (el3.id === "touch-vibration") {
     setVibration(el3.checked);
     return;
@@ -20084,6 +20132,7 @@ async function startServiceWorker({
 }
 
 // web/main.mjs
+startSkin();
 startOfflineUI();
 registerEvents2();
 startServiceWorker();

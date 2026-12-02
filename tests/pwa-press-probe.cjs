@@ -34,6 +34,9 @@ async function hold(page, nav, label, {cancel = false} = {}) {
     result.held = await sample();
     await nav.screenshot({path:join(output,label + '-held.png')});
     await cdp.send('Input.dispatchTouchEvent', {type:cancel?'touchCancel':'touchEnd', touchPoints:[]});
+    // Chromium can acknowledge the command before the renderer delivers the release event.
+    await page.waitForFunction(type => window.pressEvents.some(([name, trusted]) => name === type && trusted),
+      cancel ? 'touchcancel' : 'touchend', {timeout:2000});
     assert.equal(await nav.getAttribute('data-touch-pressed'),null);
     await nav.evaluate((el,idle) => new Promise((resolve,reject) => {
       const end=performance.now()+1000;
