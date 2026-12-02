@@ -7,7 +7,7 @@ const START = '/* HAODUOYU_SHELL_START */';
 const END = '/* HAODUOYU_SHELL_END */';
 const PLACEHOLDER = '__HAODUOYU_SHELL_VERSION__';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-const allowed = path => shellAssetPaths.includes(path) || /^\/[a-z0-9][a-z0-9._-]{0,99}\.css$/.test(path);
+const allowed = path => shellAssetPaths.includes(path) || path === '/skin-init.js' || /^\/[a-z0-9][a-z0-9._-]{0,99}\.css$/.test(path);
 
 export function canonicalServiceWorkerSource(source) {
   assert.equal(source.split(START).length, 2, 'Exactly one SW configuration start marker is required');
@@ -23,6 +23,12 @@ export function canonicalShellIndex(source, paths = shellAssetPaths) {
     .replace(/^[ \t]*\r?\n/gm, '');
   if (!/<link\b(?=[^>]*\brel=["']manifest["'])/i.test(index))
     index = index.replace(/[ \t]*<\/head>/, '    <link rel="manifest" href="/manifest.webmanifest">\n  </head>');
+  for (const tag of index.match(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi) || []) {
+    const src = /\bsrc=["']([^"']+)/i.exec(tag)[1];
+    const url = new URL(src, 'https://shell.invalid');
+    assert.ok(url.origin === 'https://shell.invalid' && paths.includes(url.pathname),
+      'Every shell script must be in the same offline generation');
+  }
   for (const tag of index.match(/<link\b[^>]*>/gi) || []) {
     if (!/\brel=["']stylesheet["']/i.test(tag)) continue;
     const href = /\bhref=["']([^"']+)["']/i.exec(tag)?.[1];

@@ -9,7 +9,7 @@ import worker from '../dist/server/index.js';
 import {randomUUID} from 'node:crypto';
 import {beijingDay} from '../src/lib/time.mjs';
 
-const root = new URL('../', import.meta.url), paths = [...shellAssetPaths.filter(path => path !== '/'), '/offline.css', '/review.css'];
+const root = new URL('../', import.meta.url), paths = [...shellAssetPaths.filter(path => path !== '/'), '/skin-init.js', '/offline.css', '/review.css'];
 const assets = {};
 for (const path of paths) assets[path] = path === '/app.js' ? await frontendBundle(process.env.SYNTHETIC_FRONTEND_ROOT || fileURLToPath(root)) :
   await readFile(new URL('public' + path, root), 'utf8');

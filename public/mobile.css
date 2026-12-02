@@ -82,7 +82,7 @@
   /* Form fields stay at 16px so iOS does not zoom. Todo notes keep the same .82em italic size while editing. */
   :is(input,textarea,select,[contenteditable="true"]):not(.todo-note-input) { font-size:var(--font-size-16,16px)!important; }
   .todo-note-input,[contenteditable="true"].todo-note-input {
-    font-size:.82em!important; font-style:italic!important; line-height:1.35; color:#067647; caret-color:#067647;
+    font-size:.82em!important; font-style:italic!important; line-height:1.35; color:var(--skin-success, #067647); caret-color:var(--skin-success, #067647);
   }
   input:not([type=checkbox]):not([type=radio]),select { min-height:44px; }
   input,textarea,select { max-width:100%; box-sizing:border-box; }
@@ -177,8 +177,8 @@
   #todo-history .todo-calendar-day-head small { font-size:10px; line-height:14px; white-space:nowrap; min-height:14px; }
   #todo-history .todo-calendar-task, #todo-history .todo-calendar-more { display:none; }
   #todo-history .todo-calendar-day.is-today strong { text-decoration:underline; text-underline-offset:3px; }
-  #todo-history .todo-calendar-day.is-selected { background:var(--accent); color:var(--color-white); }
-  #todo-history .todo-calendar-day.is-selected small { color:var(--color-white); }
+  #todo-history .todo-calendar-day.is-selected { background:var(--accent); color:var(--skin-on-accent, var(--color-white)); }
+  #todo-history .todo-calendar-day.is-selected small { color:var(--skin-on-accent, var(--color-white)); }
   #todo-history .todo-calendar-day:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
   #todo-history .todo-calendar-main::after {
     content:"点选日期，在下方查看当天待办 · 下划线为今天";

@@ -87,3 +87,17 @@ jobs:
         with:
           name: pwa-press-evidence
           path: artifacts/pwa-press/
+      - name: Compare the default skin with the PR base on desktop and phone
+        if: github.event_name == 'pull_request' && github.head_ref == 'haohaoyu-AI/web-skins-mockups'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/browser-skin-pixels.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && github.event_name == 'pull_request' && github.head_ref == 'haohaoyu-AI/web-skins-mockups'
+        with:
+          name: skin-pixel-comparison
+          path: artifacts/skin-pixels/
+          if-no-files-found: error

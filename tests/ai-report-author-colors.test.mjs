@@ -59,8 +59,9 @@ function luminance(hex) {
 
 test('author colors are scoped and meet normal text contrast on existing light surfaces', () => {
   const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  const roles = {gpt:'success', grok:'warning', gemini:'purple', other:'info'};
   const colors = [...classes, 'other'].map(name => {
-    const match = css.match(new RegExp(`\\.ai-report-author--${name} \\{ color:(#[0-9a-f]{6}); \\}`));
+    const match = css.match(new RegExp(`\\.ai-report-author--${name} \\{ color:var\\(--skin-${roles[name]}, (#[0-9a-f]{6})\\); \\}`));
     assert.ok(match, `missing ${name} author color`);
     for (const background of ['#ffffff', '#fffaf7', '#f3efec', '#eee7e2']) {
       const contrast = (luminance(background) + .05) / (luminance(match[1]) + .05);

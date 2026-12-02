@@ -10,6 +10,7 @@ test('phone calendar overrides desktop board width and hides previews and deskto
   assert.match(block,/#todo-history \.todo-calendar-grid \{ min-width:0; width:100%; grid-template-columns:repeat\(7,minmax\(0,1fr\)\)/);
   assert.match(block,/#todo-history \.todo-calendar-day \{\s*min-width:0; min-height:58px/);
   assert.match(block,/#todo-history \.todo-calendar-task, #todo-history \.todo-calendar-more \{ display:none; \}/);
-  assert.match(block,/\.todo-calendar-day\.is-selected \{ background:var\(--accent\); color:var\(--color-white\)/);
+  assert.match(block,/\.todo-calendar-day\.is-selected \{ background:var\(--accent\); color:var\(--skin-on-accent, var\(--color-white\)\)/);
+  assert.match(block,/\.todo-calendar-day\.is-selected small \{ color:var\(--skin-on-accent, var\(--color-white\)\)/);
   assert.match(block,/\.todo-calendar-day\.is-today strong \{ text-decoration:underline/);
 });
