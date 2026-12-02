@@ -1,7 +1,9 @@
+import {startSkin} from "./core/skin.mjs";
 import { registerEvents } from "./events.mjs";
 import { init } from "./controller.mjs";
 import { startServiceWorker } from "./offline/sw-client.mjs";
 import { startOfflineUI } from "./offline/ui.mjs";
+startSkin();
 startOfflineUI();
 registerEvents();
 startServiceWorker();

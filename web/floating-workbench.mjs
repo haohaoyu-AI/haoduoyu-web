@@ -1,3 +1,4 @@
+import {applyFloatingSkin} from "./core/skin.mjs";
 import {bjtDate} from './core/format.mjs';
 import {state} from './core/state.mjs';
 import {todoDay, todoOwner, todoSessionActive} from './core/todos-state.mjs';
@@ -18,6 +19,7 @@ function node(doc, tag, text = '', className = '') {
 }
 function makeView(pip) {
   const doc = pip.document;
+  applyFloatingSkin(doc);
   doc.title = '好多鱼桌面便签';
   for (const link of document.querySelectorAll('link[rel="stylesheet"]')) doc.head.append(link.cloneNode());
   doc.body.className = 'floating-workbench';
