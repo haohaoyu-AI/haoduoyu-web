@@ -313,7 +313,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   .content-review .review-v13-rule-evidence { grid-column:2; grid-row:auto; }
 }
 /* Read-only data trends: headline tiles, two key curves, then collapsed detail. */
-.review-trends { min-width:0; --trend-hit:#c8562a; --trend-flop:#2f6fb0; --trend-middle:#9a948f; --trend-surface:#fbf8f6; }
+.review-trends { min-width:0; --trend-hit:var(--skin-accent, #ab4621); --trend-flop:var(--site-blue); --trend-middle:var(--skin-muted, #69645e); --trend-surface:var(--site-surface-warm); }
 .review-trends h2 { margin:0; }
 .content-review .review-trends .review-panel-head { align-items:flex-end; margin-bottom:var(--space-16); }
 .content-review .review-trends .review-panel-head .review-note { display:block; margin-top:var(--space-4); }
@@ -586,7 +586,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   background:var(--skin-card, rgba(255,253,251,.55)); color:var(--ink);
 }
 .content-review .review-secondary-tabs button[aria-selected="true"] {
-  background:var(--color-white-a-88); border-color:var(--color-white); color:var(--site-accent,var(--accent));
+  background:var(--color-white-a-88); border-color:var(--color-white); color:var(--site-accent-text);
   font-weight:var(--font-weight-heading); box-shadow:var(--shadow-segmented);
 }
 .content-review .review-archive-entry {
@@ -595,7 +595,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   font-size:13px; color:var(--ink-2); text-decoration:none; white-space:nowrap;
 }
 .content-review .review-archive-entry:hover {
-  border-color:var(--site-accent,var(--accent)); color:var(--site-accent,var(--accent));
+  border-color:var(--site-accent-text); color:var(--site-accent-text);
 }
 .content-review .review-secondary-panel { border-radius:20px; }
 
@@ -821,7 +821,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 
 /* Article detail list — unified with Cockpit palette, cards, verdict chips and metric bars */
 #content-review .review-articles-panel {
-  --trend-hit:#c8562a; --trend-flop:#2f6fb0; --trend-middle:#9a948f; --trend-surface:#fbf8f6;
+  --trend-hit:var(--skin-accent, #ab4621); --trend-flop:var(--site-blue); --trend-middle:var(--skin-muted, #69645e); --trend-surface:var(--site-surface-warm);
   padding:0; border:0; border-radius:0; background:transparent;
 }
 #content-review.review-list-fullscreen .review-articles-panel {
@@ -1115,7 +1115,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 
 /* Unified Cockpit & Article-Details polish for Benchmarks, Rules, Prompts, and Benchmark Library */
 #content-review :is(.review-benchmarks-panel,.review-rule-hierarchy,.review-prompt-page,.review-benchmark-library) {
-  --trend-hit:#c8562a; --trend-flop:#2f6fb0; --trend-middle:#9a948f; --trend-surface:#fbf8f6;
+  --trend-hit:var(--skin-accent, #ab4621); --trend-flop:var(--site-blue); --trend-middle:var(--skin-muted, #69645e); --trend-surface:var(--site-surface-warm);
 }
 #content-review .review-sub-kpis {
   display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:16px;

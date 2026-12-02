@@ -24,6 +24,24 @@ async function waitForWorker(page, observe, arg) {
     await page.waitForTimeout(100);
   }
 }
+async function checkDeviceSkins(browser, origin) {
+  const context = await browser.newContext({...devices['Pixel 7'], serviceWorkers:'block'});
+  try {
+    const page = await context.newPage(), peer = await context.newPage();
+    await Promise.all([page,peer].map(tab=>tab.goto(origin+'/?page=settings')));
+    const picker = page.locator('#workbench-skin');
+    await peer.locator('#workbench-skin').waitFor();
+    for (const skin of ['night','plain','journal','default']) {
+      await picker.selectOption(skin);
+      await peer.waitForFunction(id=>document.querySelector('#workbench-skin')?.value===id,skin);
+      await page.reload();
+      assert.equal(await picker.inputValue(),skin);
+      assert.equal(await page.locator('html').getAttribute('data-skin'),skin==='default'?null:skin);
+      const settingsTab = page.locator('[data-action="settings-tab"]').first();
+      verifyPressed(await hold(page,settingsTab,'skin-'+skin,{cancel:true}));
+    }
+  } finally {await context.close();}
+}
 async function run() {
   const original = shell(released), broken = shell(rejected), fixed = shell();
   let current = original, denyApi = false, previewApiRequests = 0;
@@ -119,6 +137,7 @@ async function run() {
       await ctx.close();
     }
     await require('./browser-pwa-review.cjs').checkReview(browser,origin);
+    await checkDeviceSkins(browser,origin);
     denyApi = true;
     await require('./browser-pwa-preview.cjs').inspectPreview(browser,origin);
     assert.equal(previewApiRequests,0,'candidate UI check must not contact business APIs');

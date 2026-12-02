@@ -994,7 +994,7 @@ body.floating-workbench {
   background:var(--skin-selected, linear-gradient(115deg, rgba(255,253,251,.84), rgba(255,241,230,.52)));
   color:var(--ink); box-shadow:var(--shadow-navigation);
 }
-.nav-item.active > svg { color:var(--site-accent-text); }
+.nav-item.active > svg { color:var(--site-accent); }
 :is(.table-scroll,.notes-history,.sidebar .nav-list,.modal-body,.review-benchmark-table-wrap) {
   scrollbar-width:thin; scrollbar-color:rgba(120,98,86,.28) transparent;
 }
