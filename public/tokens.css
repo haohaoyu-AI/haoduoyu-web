@@ -61,8 +61,8 @@
   --color-surface:#fffaf7;
   --color-surface-muted:#f3efec;
   --color-text:#24323f;
-  --color-text-secondary:#515359;
-  --color-text-muted:#55535b;
+  --color-text-secondary:#62646b;
+  --color-text-muted:#737079;
   --color-divider:rgba(81,73,68,.12);
   --color-divider-strong:#b9afa9;
   --color-primary:#a44e38;
@@ -278,9 +278,6 @@
   --shadow-template:0 3px 10px var(--color-shadow-template);
   --color-memo-canvas:#fffdfb;
   --color-memo-title:#54565a;
-  --site-accent-text:var(--skin-accent, #963c1b);
-  --site-accent-fill:var(--skin-accent, #ad4820);
-  --muted:var(--color-text-muted);
   --color-calendar-edge:rgba(255,255,255,.8);
   --color-calendar-surface:rgba(244,239,236,.7);
   --color-calendar-card:rgba(255,255,255,.83);
@@ -458,6 +455,7 @@
 
 /* Existing module aliases consume the same palette in the shell, dialogs and floating window. */
 :root[data-skin] {
+  --skin-label-opacity:1;
   --color-background:var(--skin-canvas);
   --color-base-background:var(--skin-canvas);
   --color-shell:var(--skin-page);

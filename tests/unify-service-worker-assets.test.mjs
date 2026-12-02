@@ -14,7 +14,7 @@ const security=['Content-Security-Policy','X-Content-Type-Options','Referrer-Pol
 test('the committed shell reproduces its exact built version, complete stylesheet set and public bytes',async()=>{
   const index=await read('public/index.html'),sw=await read('public/sw.js');
   const shellAssets=Object.fromEntries(Object.entries(assets).filter(([name])=>name.endsWith('.css')||
-    ['app.js','favicon.svg','manifest.webmanifest'].includes(name)).map(([name,asset])=>['/'+name,asset.content]));
+    ['app.js','skin-init.js','favicon.svg','manifest.webmanifest'].includes(name)).map(([name,asset])=>['/'+name,asset.content]));
   const result=buildServiceWorkerAssets({indexHtml:index,swSource:sw,assets:shellAssets});
   assert.equal(result.indexHtml,index);assert.equal(result.swSource,sw);
   assert.ok(result.config.assets.every(asset=>!asset.url.startsWith('/api/')&&asset.url!=='/sw.js'));
