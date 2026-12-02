@@ -1,0 +1,66 @@
+import {api, apiNetwork} from './core/api.mjs';
+import {state} from './core/state.mjs';
+import {todoCountChange} from './core/todo-count.mjs';
+import {dailyNotesToday} from './core/daily-notes-state.mjs';
+import {dailyNotesTransport} from './daily-notes-controller.mjs';
+import {beforeRefresh} from './offline/sw-client.mjs';
+
+const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+function checkedId(id) {
+  if (!uuid.test(id)) throw new Error('标识无效');
+  return id;
+}
+function day(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('日期无效');
+  return date;
+}
+function notes(category) {
+  if (!['life', 'work'].includes(category)) throw new Error('分类无效');
+  const owner = state.me;
+  return dailyNotesTransport(category, owner, () => {
+    if (!owner?.publicBusiness || state.me?.id !== owner.id || !state.me.publicBusiness) throw new Error('公开工作区尚未就绪');
+  });
+}
+function installDraftCapture(page) {
+  const fields = new Map();
+  const snapshot = () => [...fields.values()];
+  page.document.addEventListener('input', event => {
+    const editor = event.target;
+    if (!editor.matches?.('textarea,input[type=text],input:not([type]),[contenteditable=true]') ||
+        editor.closest('form:has(input[type=password])')) return;
+    const text = editor.value ?? editor.textContent;
+    if (text) fields.set(editor, {page: page.document.title, label: editor.getAttribute('aria-label') || editor.placeholder || '输入', text, journaled: false});
+    else fields.delete(editor);
+    page.chrome.webview.postMessage(['app-edit-state', snapshot()]);
+  }, true);
+  return snapshot;
+}
+export function installDesktopBridge(page) {
+  if (page !== page.top || page.location.origin !== 'https://haoduoyu.xyz' || page.__haoduoyuDesktopVersion !== 1 ||
+      typeof page.chrome?.webview?.postMessage !== 'function') return;
+  const snapshot = installDraftCapture(page);
+  const readTodos = date => api('/todos?date=' + day(date));
+  Object.defineProperty(page, 'haoduoyuDesktop', {value: Object.freeze({
+    version: 1, snapshot,
+    async flushDrafts() {
+      const resume = await beforeRefresh(page);
+      await resume();
+    },
+    readTodos,
+    createTodo: ({id, date, text}) => api('/todos', {method: 'POST', body: {id: checkedId(id), date: day(date), text}}),
+    setCompleted: ({id, completed, version}) => api('/todos/' + checkedId(id), {method: 'PATCH', body: {completed, version}}),
+    async increment({id, date, version}) {
+      const row = (await readTodos(date)).items.find(item => item.id === checkedId(id));
+      const note = row && todoCountChange(row.note, 'add');
+      if (!row || row.version !== version || note == null) throw new Error('待办已变化，请刷新');
+      return api('/todos/' + id + '/note', {method: 'PATCH', body: {note, version}});
+    },
+    readNotes: ({date, category}) => notes(category).noteRead('/note-entries?category=' + category + '&date=' + day(date)),
+    labels: () => apiNetwork('/note-entries/labels', {headers: {'X-Note-Labels-Version': '3', 'X-Note-Labels-Archive': '1'}}),
+    createNote({id, date, category, text, labels}) {
+      if (day(date) !== dailyNotesToday()) throw new Error('往日碎碎念保留在本机');
+      return notes(category).noteWrite('/note-entries/' + checkedId(id),
+        {method: 'PUT', body: {date, category, text, labels, version: 0, save_id: id}});
+    }
+  })});
+}

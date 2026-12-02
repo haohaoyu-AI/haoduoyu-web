@@ -293,7 +293,7 @@ function exportLegacyDraft(item, category) {
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = '原有碎碎念草稿-' + category + '-' + item.date + '.txt';
   anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-function dailyNotesTransport(category, expected, active) {
+export function dailyNotesTransport(category, expected, active) {
   const request = async (path, options) => { active(); const value = await api(path, options); active(); return value; };
   const noteRequest = async (path, options = {}) => {
     active();

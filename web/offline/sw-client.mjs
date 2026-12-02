@@ -1,6 +1,6 @@
 const VERSION = /^[a-f0-9]{64}$/;
 
-async function beforeRefresh(page) {
+export async function beforeRefresh(page) {
   const pending = [], failures = [];
   let collecting = true, dispatchError;
   const detail = Object.freeze({
