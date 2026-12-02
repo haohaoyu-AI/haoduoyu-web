@@ -182,7 +182,7 @@
   display:inline-grid; place-items:center; border:0; border-radius:var(--radius-circle);
   background:transparent; color:var(--skin-accent, #9d605d); font-size:0; box-shadow:none;
 }
-#daily-notes .note-entry-send::before { content:''; width:20px; height:20px; background:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%239d605d'%3E%3Cpath d='M21.8 3.3 17 20.7a1 1 0 0 1-1.6.5l-4.3-3.8-2.3 2.2c-.6.6-1.6.2-1.6-.6v-4.2l9.5-8L5.4 13l-3.1-1.5a1 1 0 0 1 .1-1.8l18-7.6a1 1 0 0 1 1.4 1.2Z'/%3E%3C/svg%3E"); }
+#daily-notes .note-entry-send::before { content:''; width:20px; height:20px; background:currentColor; mask:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%239d605d'%3E%3Cpath d='M21.8 3.3 17 20.7a1 1 0 0 1-1.6.5l-4.3-3.8-2.3 2.2c-.6.6-1.6.2-1.6-.6v-4.2l9.5-8L5.4 13l-3.1-1.5a1 1 0 0 1 .1-1.8l18-7.6a1 1 0 0 1 1.4 1.2Z'/%3E%3C/svg%3E"); }
 #daily-notes .note-entry-send:not(:disabled):hover { background:var(--skin-selected, #ead0ca); }
 #daily-notes .note-entry-send:focus-visible { outline:2px solid #9d605d; outline-offset:2px; }
 .notes-month-panel { margin-top:var(--space-24); padding-top:var(--space-16); border-top:1px solid var(--glass-edge); }
@@ -367,7 +367,7 @@
 #todo-history .todo-calendar-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
 .todo-calendar-navigation, .todo-calendar-views { display: flex; align-items: center; gap: 8px; }
 .todo-calendar-navigation #todo-calendar-month { min-width: 112px; text-align: center; white-space: nowrap; }
-.todo-calendar-views .btn[aria-pressed="true"] { background: var(--accent); color:var(--skin-on-accent,  var(--color-white)); border-color: var(--accent); }
+.todo-calendar-views .btn[aria-pressed="true"] { background: var(--accent); color:var(--skin-on-accent, var(--color-white)); border-color: var(--accent); }
 #todo-history .todo-calendar-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
 #todo-history .todo-calendar-stats span { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 #todo-history .todo-calendar-stats small { color: var(--ink-2); white-space: nowrap; }
@@ -863,7 +863,7 @@ body.floating-workbench {
 #todo-future .todo-future-group { list-style:none; display:flex; align-items:baseline; gap:6px; padding:var(--space-16) 0 var(--space-4);
   font-size:var(--font-size-13, 13px); font-weight:600; color:var(--color-text-secondary); border-bottom:1px solid var(--line); }
 #todo-future .todo-future-group:first-child { padding-top:var(--space-4); }
-.todo-future-count { font-weight:400; font-variant-numeric:tabular-nums; opacity:.7; }
+.todo-future-count { font-weight:400; font-variant-numeric:tabular-nums; opacity:1; }
 .todo-future-more { width:36px; height:36px; flex-shrink:0; font-size:14px; color:var(--color-text-secondary); transition:transform .15s; }
 .is-open > .todo-future-more { transform:rotate(180deg); color:var(--accent); }
 .todo-future-late { display:inline-block; margin-left:8px; font-size:12px; color:var(--color-text-secondary); }
@@ -875,8 +875,8 @@ body.floating-workbench {
 .todo-future-chips { display:flex; flex-wrap:wrap; gap:6px; }
 .todo-future-chips .btn.small { min-height:34px; padding-inline:12px; }
 .todo-future-chips .btn.small.is-on { background:var(--accent); border-color:var(--accent); color:var(--skin-on-accent, #fff); }
-.todo-future-day { opacity:.6; font-variant-numeric:tabular-nums; margin-left:2px; }
-.is-on .todo-future-day { opacity:.85; }
+.todo-future-day { opacity:1; font-variant-numeric:tabular-nums; margin-left:2px; }
+.is-on .todo-future-day { opacity:1; }
 .todo-future-panel .todo-future-schedule { width:100%; }
 .todo-future-panel-foot { display:flex; justify-content:flex-end; gap:4px; border-top:1px dashed var(--line); padding-top:6px; }
 .todo-future-panel-foot .btn.danger { color:var(--skin-danger, #c2410c); }
@@ -901,7 +901,7 @@ body.floating-workbench {
   color:var(--accent); border:1px solid currentColor; vertical-align:2px; }
 /* 截止日 (Claude 修改 2026-11-16): a deadline badge on 未来待办; from three days before, the item also shows on 今日. */
 .todo-future-due { display:inline-block; margin-left:8px; font-size:12px; color:var(--color-text-secondary); font-variant-numeric:tabular-nums; }
-.todo-future-due.is-soon { color:var(--skin-warning, #b45309); font-weight:600; }
+.todo-future-due.is-soon { color:var(--skin-warning, #874209); font-weight:600; }
 .todo-future-due.is-over { color:var(--skin-danger, #b91c1c); }
 .todo-due-items { margin-bottom:var(--space-8, 8px); }
 .todo-due-items[hidden] { display:none; }
@@ -994,7 +994,7 @@ body.floating-workbench {
   background:var(--skin-selected, linear-gradient(115deg, rgba(255,253,251,.84), rgba(255,241,230,.52)));
   color:var(--ink); box-shadow:var(--shadow-navigation);
 }
-.nav-item.active > svg { color:var(--site-accent); }
+.nav-item.active > svg { color:var(--site-accent-text); }
 :is(.table-scroll,.notes-history,.sidebar .nav-list,.modal-body,.review-benchmark-table-wrap) {
   scrollbar-width:thin; scrollbar-color:rgba(120,98,86,.28) transparent;
 }
@@ -1014,7 +1014,7 @@ body.floating-workbench {
   background:var(--skin-card, rgba(255,253,251,.55)); color:var(--ink);
 }
 :is(.segmented:not(.review-view-switch),.page-tabs,#daily-todos .todo-page-tabs,#daily-notes > .segmented,#ai-reports .ai-daily-tabs) > :is(button,.btn):is([aria-pressed="true"],[aria-current="page"]) {
-  background:var(--color-white-a-9); border-color:var(--color-white-a-94); color:var(--site-accent);
+  background:var(--color-white-a-9); border-color:var(--color-white-a-94); color:var(--site-accent-text);
   font-weight:600; box-shadow:var(--shadow-segmented);
 }
 :is(.card,.notes-sheet,.daily-todos-primary) {
@@ -1039,7 +1039,7 @@ body.floating-workbench {
   border-bottom:1px solid var(--color-divider);
 }
 .data-table tbody tr:hover { background:var(--site-surface-warm); }
-.badge.up { background:var(--skin-selected, rgba(200,86,42,.11)); color:var(--site-accent); font-weight:600; }
+.badge.up { background:var(--skin-selected, rgba(200,86,42,.11)); color:var(--site-accent-text); font-weight:600; }
 .modal, .popover { border:1px solid var(--color-divider); background:var(--glass-solid); }
 .modal-head { border-bottom:1px solid var(--color-divider); background:var(--site-surface-warm); }
 .toast { border:1px solid var(--color-divider); border-radius:14px; }
@@ -1057,10 +1057,10 @@ body.floating-workbench {
   transition:background .15s ease, border-color .15s ease, color .15s ease;
 }
 #daily-todos .todo-template-chip:hover:not(:disabled) {
-  background:var(--site-accent-soft); border-color:rgba(200,86,42,.28); color:var(--site-accent);
+  background:var(--site-accent-soft); border-color:rgba(200,86,42,.28); color:var(--site-accent-text);
 }
 #daily-todos .todo-template-chip.is-added {
-  background:var(--skin-selected, rgba(200,86,42,.08)); border-color:rgba(200,86,42,.18); color:var(--site-accent);
+  background:var(--skin-selected, rgba(200,86,42,.08)); border-color:rgba(200,86,42,.18); color:var(--site-accent-text);
 }
 #daily-todos .daily-todo-row {
   border-radius:var(--skin-radius-control, 12px); padding-inline:8px; transition:background .15s ease;
@@ -1070,7 +1070,7 @@ body.floating-workbench {
 #daily-todos .daily-todo-row input[type="checkbox"]:checked { background:var(--site-accent); border-color:var(--site-accent); }
 #daily-todos .todo-count-add {
   border-radius:999px; background:var(--site-surface-warm); border:1px solid var(--color-divider);
-  color:var(--site-accent); font-weight:600;
+  color:var(--site-accent-text); font-weight:600;
 }
 #daily-todos .todo-due-row { border-radius:var(--skin-radius-control, 12px); background:var(--skin-warning-bg, rgba(217,119,6,.07)); }
 #daily-todos .todo-due-row.is-over { background:var(--skin-selected, rgba(200,86,42,.08)); }
@@ -1113,7 +1113,7 @@ body.floating-workbench {
   background:var(--site-accent); border-color:var(--site-accent); color:var(--skin-on-accent, #fff); border-radius:999px; font-weight:600;
 }
 #daily-notes .notes-add-entry {
-  background:var(--site-accent-soft); border:1px solid rgba(200,86,42,.24); color:var(--site-accent);
+  background:var(--site-accent-soft); border:1px solid rgba(200,86,42,.24); color:var(--site-accent-text);
   border-radius:var(--skin-radius-control, 12px); font-weight:600;
 }
 #daily-notes .notes-add-entry:hover:not(:disabled) { background:var(--skin-selected, rgba(200,86,42,.16)); }
@@ -1238,7 +1238,7 @@ body.floating-workbench {
 .ideas-filters button[aria-selected=true]{background:var(--color-white-a-88);border-color:var(--color-white);color:var(--accent);font-weight:var(--font-weight-heading)}
 .ideas-list{display:grid;gap:var(--space-10,10px)}
 .idea-card{display:grid;gap:var(--space-6,6px);min-width:0;padding:var(--space-12,12px) var(--space-16,16px);border:1px solid var(--glass-edge);border-radius:var(--radius-16,16px);background:var(--glass-panel)}
-.idea-card[data-status=dropped]{opacity:.7}
+.idea-card[data-status=dropped]{opacity:1}
 .idea-card-head{display:flex;align-items:baseline;gap:var(--space-12,12px)}
 .idea-card-head time{margin-left:auto;flex:none;font-size:var(--font-size-12,12px);color:var(--ink-3)}
 .idea-title{margin:0;min-width:0;font-size:var(--font-size-15,15px);font-weight:var(--font-weight-semibold,600);line-height:1.5;color:var(--ink)}
@@ -1250,7 +1250,7 @@ body.floating-workbench {
 .idea-todo-mark{color:var(--ink-3)}
 .idea-todo em{margin-left:auto;font-style:normal;font-size:var(--font-size-12,12px);color:var(--ink-3);white-space:nowrap}
 .idea-todo.done .idea-todo-text{color:var(--ink-3)}
-.idea-todo.gone{opacity:.55}
+.idea-todo.gone{opacity:1}
 .idea-card-foot{display:flex;align-items:center;gap:var(--space-8,8px);min-height:32px;margin:0 calc(-1 * var(--space-8,8px)) calc(-1 * var(--space-6,6px))}
 .idea-card-foot .idea-expand{flex:none;padding:0 var(--space-8,8px)}
 .idea-card>*{min-width:0}
@@ -1315,7 +1315,7 @@ body.floating-workbench {
 /* 每周 N 次 (2026-11-24): 本周 1/2 next to the repeat badge; no colored side line. */
 .todo-future-times { display:inline-block; margin-left:8px; font-size:12px; font-variant-numeric:tabular-nums; color:var(--accent); font-weight:600; }
 .todo-future-times.is-full { color:var(--color-text-secondary); font-weight:400; }
-.todo-future-times-row.is-complete .daily-todo-text { text-decoration:line-through; opacity:.6; }
+.todo-future-times-row.is-complete .daily-todo-text { text-decoration:line-through; opacity:1; }
 
 /* One private, date-bound manual diary title beside the daily note controls. */
 #daily-notes .diary-title-card { flex:1 1 276px; min-width:0; max-width:360px; margin:0; }
@@ -1342,14 +1342,14 @@ body.floating-workbench {
   box-shadow:none;
 }
 #daily-todos .daily-todo-form > .btn.voice-btn:hover:not(:disabled) {
-  background:var(--skin-card, #fff); border-color:rgba(200,86,42,.35); color:var(--site-accent);
+  background:var(--skin-card, #fff); border-color:rgba(200,86,42,.35); color:var(--site-accent-text);
 }
 #daily-notes .note-entry-actions .voice-btn {
   padding:0 12px; border-radius:999px; border:1px solid var(--color-divider);
   background:var(--site-surface-warm); color:var(--ink-2); font-size:13px;
 }
 #daily-notes .note-entry-actions .voice-btn:hover:not(:disabled) {
-  background:var(--skin-card, #fff); border-color:rgba(200,86,42,.35); color:var(--site-accent);
+  background:var(--skin-card, #fff); border-color:rgba(200,86,42,.35); color:var(--site-accent-text);
 }
 .voice-btn.is-recording,
 #daily-todos .daily-todo-form > .btn.voice-btn.is-recording,
@@ -1359,7 +1359,7 @@ body.floating-workbench {
 .voice-btn.is-transcribing,
 #daily-todos .daily-todo-form > .btn.voice-btn.is-transcribing,
 #daily-notes .note-entry-actions .voice-btn.is-transcribing {
-  background:var(--site-accent-soft); border-color:rgba(200,86,42,.3); color:var(--site-accent);
+  background:var(--site-accent-soft); border-color:rgba(200,86,42,.3); color:var(--site-accent-text);
 }
 .voice-dot {
   width:8px; height:8px; border-radius:999px; background:var(--skin-danger, #d9412d); flex:none;

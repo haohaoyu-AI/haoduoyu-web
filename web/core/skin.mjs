@@ -15,6 +15,7 @@ function applySkin(value) {
   currentSkin = Object.hasOwn(skins, value) ? value : "default";
   paintSkin(document, currentSkin);
   paintSkin(window.documentPictureInPicture?.window?.document, currentSkin);
+  if (!document.documentElement?.dataset) return;
   const picker = document.querySelector("#workbench-skin");
   if (picker) picker.value = currentSkin;
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
