@@ -399,3 +399,7 @@ eef7af7823ca9af8b09c8290308dfe1576116d68:tests/todo-parse.test.mjs:generic-api-k
 7a5428772ba505364a4e378f502c4a396f21f8eb:tests/note-split-and-label-backfill.test.mjs:generic-api-key:25
 # False positive on branch cursor/optional-draft-sample-4ce5: a SHA-256 asset pin for openapi.json, not a credential (站长 2026-11-30 确认豁免).
 4818537414d9a4d597d77e0d75be6d03c3cba3ad:.ci/public-assets.json:generic-api-key:10
+# PR #252: recomputed SHA-256 of public/tokens.css in each referenced commit.
+10c950b176c4c5e24e1eba182ea510a06966842a:.ci/public-assets.json:generic-api-key:16
+8178af1a1c96354f5faba7813c7ab7aab3bb01f1:.ci/public-assets.json:generic-api-key:16
+85dfa2413380eb32047b73fa23c383af4373ce01:.ci/public-assets.json:generic-api-key:16
