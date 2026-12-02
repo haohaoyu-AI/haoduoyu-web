@@ -20087,6 +20087,8 @@ async function startServiceWorker({
 init_api();
 init_state();
 init_daily_notes_state();
+init_runtime();
+init_todos_state();
 var uuid5 = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 function checkedId(id2) {
   if (!uuid5.test(id2)) throw new Error("标识无效");
@@ -20105,21 +20107,47 @@ function notes(category) {
 }
 function installDraftCapture(page) {
   const fields4 = /* @__PURE__ */ new Map();
-  const snapshot = () => [...fields4.values()];
+  let previous = "[]";
+  function snapshot() {
+    for (const [editor, edit] of fields4) {
+      if (!editor.isConnected || (editor.value ?? editor.textContent) !== edit.text) fields4.delete(editor);
+    }
+    return [...fields4.values()];
+  }
+  function publish() {
+    const value = snapshot(), encoded = JSON.stringify(value);
+    if (encoded !== previous) page.chrome.webview.postMessage(["app-edit-state", value]);
+    previous = encoded;
+  }
+  new page.MutationObserver(publish).observe(page.document, { childList: true, subtree: true });
   page.document.addEventListener("input", (event) => {
     const editor = event.target;
     if (!editor.matches?.("textarea,input[type=text],input:not([type]),[contenteditable=true]") || editor.closest("form:has(input[type=password])")) return;
     const text = editor.value ?? editor.textContent;
     if (text) fields4.set(editor, { page: page.document.title, label: editor.getAttribute("aria-label") || editor.placeholder || "输入", text, journaled: false });
     else fields4.delete(editor);
-    page.chrome.webview.postMessage(["app-edit-state", snapshot()]);
+    publish();
   }, true);
   return snapshot;
 }
 function installDesktopBridge(page) {
   if (page !== page.top || page.location.origin !== "https://haoduoyu.xyz" || page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== "function") return;
   const snapshot = installDraftCapture(page);
-  const readTodos = (date2) => api("/todos?date=" + day9(date2));
+  function workspace(expected) {
+    const runtime2 = getOfflineRuntime();
+    if (!state.me?.publicBusiness || state.me.id !== "public-business") throw new Error("公开工作区尚未就绪");
+    if (expected && (runtime2?.state.scope !== expected || runtime2?.state.verifiedScope !== expected)) throw new Error("旧工作区归属尚未核实");
+  }
+  const readTodos = (date2) => {
+    workspace();
+    return api("/todos?date=" + day9(date2));
+  };
+  async function updateTodo(promise) {
+    const row = await promise;
+    mergeTodo(todoDay(row.date), row);
+    if (state.page === "todos" && !page.document.activeElement?.matches("input,textarea,[contenteditable=true]")) paintTodos();
+    return row;
+  }
   Object.defineProperty(page, "haoduoyuDesktop", { value: Object.freeze({
     version: 1,
     snapshot,
@@ -20128,13 +20156,25 @@ function installDesktopBridge(page) {
       await resume();
     },
     readTodos,
-    createTodo: ({ id: id2, date: date2, text }) => api("/todos", { method: "POST", body: { id: checkedId(id2), date: day9(date2), text } }),
-    setCompleted: ({ id: id2, completed, version: version2 }) => api("/todos/" + checkedId(id2), { method: "PATCH", body: { completed, version: version2 } }),
+    createTodo({ id: id2, date: date2, text, expectedScope }) {
+      workspace(expectedScope);
+      return updateTodo(api("/todos", { method: "POST", body: { id: checkedId(id2), date: day9(date2), text } }));
+    },
+    setCompleted({ id: id2, completed, version: version2, expectedScope }) {
+      workspace(expectedScope);
+      return updateTodo(api("/todos/" + checkedId(id2), { method: "PATCH", body: { completed, version: version2 } }));
+    },
+    async openTodo({ id: id2 }) {
+      checkedId(id2);
+      workspace();
+      await navigate("todos");
+      page.document.querySelector('[data-todo-id="' + id2 + '"]')?.focus();
+    },
     async increment({ id: id2, date: date2, version: version2 }) {
       const row = (await readTodos(date2)).items.find((item) => item.id === checkedId(id2));
       const note = row && todoCountChange(row.note, "add");
       if (!row || row.version !== version2 || note == null) throw new Error("待办已变化，请刷新");
-      return api("/todos/" + id2 + "/note", { method: "PATCH", body: { note, version: version2 } });
+      return updateTodo(api("/todos/" + id2 + "/note", { method: "PATCH", body: { note, version: version2 } }));
     },
     readNotes: ({ date: date2, category }) => notes(category).noteRead("/note-entries?category=" + category + "&date=" + day9(date2)),
     labels: () => apiNetwork("/note-entries/labels", { headers: { "X-Note-Labels-Version": "3", "X-Note-Labels-Archive": "1" } }),
