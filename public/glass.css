@@ -357,7 +357,7 @@ button.badge { min-height:var(--size-control); }
 }
 
 /* Skins keep the same controls, hit areas and touch animation. */
-:root[data-skin] body { background:var(--skin-canvas) var(--skin-wallpaper); }
+:root[data-skin] body { background:var(--skin-canvas); background-image:var(--skin-wallpaper); }
 :root[data-skin] .shell { border-color:var(--skin-line); }
 :root[data-skin] .sidebar, :root[data-skin] .mobile-bar { border-color:var(--skin-line); }
 :root[data-skin] .mobile-bar { background:var(--skin-card); }
