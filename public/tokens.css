@@ -279,6 +279,8 @@
   --color-memo-canvas:#fffdfb;
   --color-memo-title:#54565a;
   --site-accent-text:var(--skin-accent, #963c1b);
+  --site-accent-fill:var(--skin-accent, #ad4820);
+  --muted:var(--color-text-muted);
   --color-calendar-edge:rgba(255,255,255,.8);
   --color-calendar-surface:rgba(244,239,236,.7);
   --color-calendar-card:rgba(255,255,255,.83);
