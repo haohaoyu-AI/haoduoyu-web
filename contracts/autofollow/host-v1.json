@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "origin": "https://haoduoyu.xyz",
+  "releaseRoot": "/app-updates/v1/",
+  "apiVersion": 1,
+  "bridgeVersion": 1,
+  "dataVersion": 1,
+  "requiredHostCapabilities": ["drafts.v1", "widgetData.v1"],
+  "nativeCommands": ["widget.open", "widget.hide", "capture.open", "drafts.snapshot", "drafts.openDirectory", "dictation.start", "dictation.stop", "dictation.cancel", "voice.start", "voice.stop", "voice.cancel", "settings.read", "settings.open", "notification.request", "link.open", "window.theme", "window.zoom", "backup.chooseImport", "backup.chooseExport"],
+  "rules": {
+    "topDocumentOnly": true,
+    "bindSessionToManifest": true,
+    "requireForegroundForRecording": true,
+    "requireNativeRecordingIndicator": true,
+    "requireSystemMicrophonePermission": true,
+    "visibleForegroundUpdate": "manual",
+    "transportProxy": "system",
+    "freshnessClock": "https-response-date",
+    "maxRequestBytes": 8388608,
+    "maxResponseBytes": 33554432,
+    "redirect": "error",
+    "credentials": "omit"
+  },
+  "contentSecurityPolicy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+}

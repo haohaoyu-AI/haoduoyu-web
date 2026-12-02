@@ -27,6 +27,12 @@ jobs:
       - run: npm run check:web
       - run: node scripts/frontend-build.mjs --check
       - run: npm run build
+      - run: python3 tests/autofollow-channel.py
+      - run: python3 scripts/autofollow_package.py dist/autofollow
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: autofollow-candidate
+          path: dist/autofollow/
       # Per-test timeout prevents one pending VM promise from burning the whole job.
       - run: node scripts/build.mjs && node --test --test-concurrency=1 --test-timeout=600000 tests/*.test.mjs
       - run: npm run check:artifacts

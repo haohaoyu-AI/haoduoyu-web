@@ -1,0 +1,37 @@
+{
+  "profiles": {
+    "read": {"headers":{"Accept":"application/json","X-Note-Labels-Version":["1","2","3"]},"requestBytes":0,"responseBytes":33554432},
+    "write": {"headers":{"Accept":"application/json","Content-Type":"application/json","X-Public-Business":"1","Idempotency-Key":{"type":"uuid"},"X-Note-Labels-Version":["1","2","3"],"X-Note-Labels-Archive":["1"]},"required":["Content-Type","X-Public-Business"],"requestBytes":16384,"responseBytes":8388608},
+    "audio": {"headers":{"Accept":"application/json","Content-Type":{"type":"audio-mime"},"X-Public-Business":"1"},"required":["Content-Type","X-Public-Business"],"requestBytes":5242880,"responseBytes":1048576}
+  },
+  "routes": [
+    ["GET","/auth/me","read",[]],
+    ["GET","/accounts","read",[]],
+    ["GET","/todos","read",["date","month"]],
+    ["GET","/unscheduled-todos","read",[]],
+    ["GET","/todo-templates","read",[]],
+    ["GET","/todo-preferences","read",[]],
+    ["GET","/workbench-snapshot/scope","read",[]],
+    ["GET","/workbench-snapshot/index","read",["projection","date","scope_id"]],
+    ["GET","/workbench-snapshot","read",["date","scope_id","cursor","projection","page_size","since"]],
+    ["GET","/daily-notes","read",["date","category"]],
+    ["GET","/daily-scores","read",["date","month"]],
+    ["GET","/note-entries","read",["date","category"]],
+    ["GET","/note-entries/labels","read",[]],
+    ["GET","/note-entries/month","read",["month","category"]],
+    ["PUT","/note-entries/{id:uuid}","write",[]],
+    ["DELETE","/note-entries/{id:uuid}","write",[]],
+    ["POST","/note-entries/{id:uuid}/restore","write",[]],
+    ["POST","/note-suggest","write",[]],
+    ["POST","/speech/transcribe","audio",[]],
+    ["POST","/todos","write",[]],
+    ["PATCH","/todos/{id:uuid}","write",[]],
+    ["PATCH","/todos/{id:uuid}/note","write",[]],
+    ["DELETE","/todos/{id:uuid}","write",[]],
+    ["POST","/todos/{id:uuid}/restore","write",[]],
+    ["POST","/unscheduled-todos","write",[]],
+    ["PATCH","/unscheduled-todos/{id:uuid}","write",[]],
+    ["DELETE","/unscheduled-todos/{id:uuid}","write",[]],
+    ["POST","/unscheduled-todos/{id:uuid}/move","write",[]]
+  ]
+}
