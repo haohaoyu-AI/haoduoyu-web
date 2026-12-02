@@ -113,7 +113,14 @@ try {
         });
         const page = await context.newPage();
         page.setDefaultTimeout(10000);
-        await page.clock.setFixedTime(clock);
+        // Freeze calendar values only. Paint Timing and animation frames must stay native.
+        await page.addInitScript(fixed => {
+          const NativeDate = Date;
+          window.Date = class extends NativeDate {
+            constructor(...args) { super(...(args.length ? args : [fixed])); }
+            static now() { return fixed; }
+          };
+        },clock.getTime());
         async function capture(name) {
           await page.mouse.move(0,0);
           await page.waitForLoadState('networkidle');
@@ -159,8 +166,7 @@ try {
             window.firstSkinFrame = new Promise(resolve => {
               function inspect() {
                 if (!document.body?.firstElementChild) return requestAnimationFrame(inspect);
-                resolve({skin:document.documentElement.dataset.skin,background:getComputedStyle(document.body).backgroundColor,
-                  loading:!!document.querySelector('.initial-loading')});
+                resolve(document.documentElement.dataset.skin);
               }
               requestAnimationFrame(inspect);
             });
@@ -170,7 +176,11 @@ try {
             holdApp=true;
             await page.evaluate(id=>localStorage.setItem('haoduoyu.skin',id),skin);
             await page.reload();
-            const first=await page.evaluate(()=>window.firstSkinFrame);
+            assert.equal(await page.evaluate(()=>window.firstSkinFrame),skin);
+            // A rAF may run while render-blocking CSS downloads. The CSS-only spinner produces first-paint.
+            await page.waitForFunction(()=>performance.getEntriesByName('first-paint').length>0);
+            const first=await page.evaluate(()=>({skin:document.documentElement.dataset.skin,
+              background:getComputedStyle(document.body).backgroundColor,loading:!!document.querySelector('.initial-loading')}));
             assert.deepEqual(first,{skin,background:color,loading:true});
             evidence.firstPaint.push({device,...first});
             holdApp=false;
