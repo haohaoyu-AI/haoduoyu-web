@@ -82,6 +82,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
           NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/browser-pwa-press.cjs
+          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/autofollow-db.cjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

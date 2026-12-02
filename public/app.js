@@ -1105,7 +1105,7 @@ function idbTransaction(database, names, mode, callback) {
 function openOfflineDB({ indexedDB = globalThis.indexedDB, name = "haoduoyu-offline" } = {}) {
   if (!indexedDB) return Promise.reject(new Error("IndexedDB is unavailable; changes have not been saved"));
   return new Promise((resolve, reject) => {
-    const request2 = indexedDB.open(name, 1);
+    const request2 = indexedDB.open(name);
     let blocked2 = false;
     request2.onupgradeneeded = () => {
       for (const store of OFFLINE_STORES) {
@@ -1123,6 +1123,16 @@ function openOfflineDB({ indexedDB = globalThis.indexedDB, name = "haoduoyu-offl
       const database = request2.result;
       if (blocked2) {
         database.close();
+        return;
+      }
+      try {
+        const schema = database.transaction(OFFLINE_STORES, "readonly");
+        for (const name2 of OFFLINE_STORES) {
+          if (schema.objectStore(name2).keyPath !== "key") throw new Error("本机数据库格式不兼容，数据已保留。");
+        }
+      } catch (error2) {
+        database.close();
+        reject(error2);
         return;
       }
       database.onversionchange = () => database.close();
