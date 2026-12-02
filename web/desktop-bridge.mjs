@@ -2,11 +2,11 @@ import {api, apiNetwork} from './core/api.mjs';
 import {state} from './core/state.mjs';
 import {todoCountChange} from './core/todo-count.mjs';
 import {dailyNotesToday} from './core/daily-notes-state.mjs';
-import {dailyNotesTransport} from './daily-notes-controller.mjs';
+import {dailyNotesTransport, observeFloatingNotes} from './daily-notes-controller.mjs';
 import {getOfflineRuntime} from './offline/runtime.mjs';
 import {navigate} from './controller.mjs';
 import {mergeTodo, todoDay} from './core/todos-state.mjs';
-import {paintTodos} from './pages/todos.mjs';
+import {paintTodos, observeTodoChanges} from './pages/todos.mjs';
 import {beforeRefresh} from './offline/sw-client.mjs';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -39,7 +39,7 @@ function installDraftCapture(page) {
     if (encoded !== previous) page.chrome.webview.postMessage(['app-edit-state', value]);
     previous = encoded;
   }
-  new page.MutationObserver(publish).observe(page.document, {childList: true, subtree: true});
+  new page.MutationObserver(() => { if (fields.size) publish(); }).observe(page.document, {childList: true, subtree: true});
   page.document.addEventListener('input', event => {
     const editor = event.target;
     if (!editor.matches?.('textarea,input[type=text],input:not([type]),[contenteditable=true]') ||
@@ -55,6 +55,16 @@ export function installDesktopBridge(page) {
   if (page !== page.top || page.location.origin !== 'https://haoduoyu.xyz' || page.__haoduoyuDesktopVersion !== 1 ||
       typeof page.chrome?.webview?.postMessage !== 'function') return;
   const snapshot = installDraftCapture(page);
+  let changedTimer;
+  function changed() {
+    if (changedTimer) return;
+    changedTimer = page.setTimeout(() => {
+      changedTimer = 0;
+      page.chrome.webview.postMessage('widget-changed');
+    }, 250);
+  }
+  observeTodoChanges(changed);
+  observeFloatingNotes(changed);
   function workspace(expected) {
     const runtime = getOfflineRuntime();
     if (!state.me?.publicBusiness || state.me.id !== 'public-business') throw new Error('公开工作区尚未就绪');
@@ -86,7 +96,11 @@ export function installDesktopBridge(page) {
       checkedId(id);
       workspace();
       await navigate('todos');
-      page.document.querySelector('[data-todo-id="' + id + '"]')?.focus();
+      for (let n = 0; n < 30 && state.page === 'todos'; n++) {
+        const row = page.document.querySelector('[data-todo-id="' + id + '"]');
+        if (row) { row.focus(); break; }
+        await new Promise(resolve => page.setTimeout(resolve, 50));
+      }
     },
     async increment({id, date, version}) {
       const row = (await readTodos(date)).items.find(item => item.id === checkedId(id));
