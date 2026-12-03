@@ -22,7 +22,7 @@ import { closeModal } from "./ui/modal.mjs";
 import { closePopover } from "./ui/popover.mjs";
 import { segmented } from "./ui/segmented.mjs";
 import {mobileNavigation, sidebarNavigation, settingsNavigation, syncWorkbenchNavigation, renderSidebarResizer, setupSidebarResize,
-  syncMobileViewport, setupMobileViewport} from "./ui/workbench.mjs";
+  syncMobileViewport, setupMobileViewport, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {skinSetting} from "./core/skin.mjs";
 import {renderTodoSettings} from "./pages/workbench-settings.mjs";
 import {renderAiReports} from "./pages/ai-reports.mjs";
@@ -98,11 +98,13 @@ href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}
 <button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
   "close")}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div \
 class="sidebar-bottom">${settingsNavigation()}</div>\
-</aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar"><span>好多鱼工作台</span>\
+</aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">\
+<span class="mobile-brand">好多鱼工作台</span><small class="mobile-build-info"></small>\
 <a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" \
 aria-label="设置">${icon("settings", 20)}</a></header>\
 <main id="main" class="content" \
 tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
+  paintMobileBuildInfo();
   syncMenu();
   setupSidebarResize();
   setupMobileViewport();

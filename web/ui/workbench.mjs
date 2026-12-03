@@ -184,3 +184,15 @@ export function setupMobileViewport() {
   document.addEventListener('focusin',syncMobileViewport);
   document.addEventListener('focusout',() => requestAnimationFrame(syncMobileViewport));
 }
+
+export function paintMobileBuildInfo() {
+  const label = document.querySelector('.mobile-build-info');
+  const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
+  if (!label || !meta?.content || !meta.dataset?.beijing) return;
+  const time = meta.dataset.beijing;
+  const app = window.HaoduoyuApp;
+  const version = typeof app?.version === 'string' ? app.version.trim() : '';
+  label.textContent = version ? `App ${version} · 网站 ${time.slice(5)}` : `网站 ${meta.content} · ${time.slice(5)}`;
+  const appTime = typeof app?.buildTime === 'string' ? app.buildTime : '';
+  label.title = `网站第 ${meta.content} 版 · 北京时间 ${time}` + (version && appTime ? ` · App ${version} ${appTime}` : '');
+}

@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { frontendBundle } from './frontend-build.mjs';
 import { cloudflareConfig } from './cloudflare-config.mjs';
 import {articleMigrationTag,validateMigrationSource,labelMigrationTag,validateLabelMigrationSource,labelSetsMigrationTag,validateLabelSetsMigrationSource,labelArchivesMigrationTag,validateLabelArchivesMigrationSource,aiReportsMigrationTag,validateAiReportsMigrationSource} from './migration-contract.mjs';
-import {buildServiceWorkerAssets} from './service-worker-build.mjs';
+import {buildStampedShell} from './service-worker-build.mjs';
 import {reviewMigrationTag,validateReviewMigrationSource,reviewAttributionMigrationTag,validateReviewAttributionMigrationSource,reviewResourcesMigrationTag,validateReviewResourcesMigrationSource,reviewLegacyExtensionsMigrationTag,validateReviewLegacyExtensionsMigrationSource,reviewDraftStatusMigrationTag,validateReviewDraftStatusMigrationSource,reviewArchiveMigrationTag,validateReviewArchiveMigrationSource} from './migration-contract.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
@@ -31,7 +31,7 @@ for (const name of ['icon-192.png', 'icon-512.png']) {
 }
 assets['api-docs']={type:types.html,content:await readFile(resolve(publicRoot,'api-docs.html'),'utf8')};
 assets.privacy={type:types.html,content:await readFile(resolve(publicRoot,'privacy.html'),'utf8')};
-const shell=buildServiceWorkerAssets({indexHtml:assets['index.html'].content,
+const shell=buildStampedShell({indexHtml:assets['index.html'].content,
   swSource:await readFile(resolve(publicRoot,'sw.js'),'utf8'),
   assets:Object.fromEntries(Object.entries(assets).filter(([name])=>name.endsWith('.css')||
     ['app.js','skin-init.js','favicon.svg','manifest.webmanifest'].includes(name)).map(([name,asset])=>['/'+name,asset.content]))});
