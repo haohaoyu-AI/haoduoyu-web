@@ -2,14 +2,13 @@ import {e} from '../core/dom.mjs';
 import {dailyNotesToday} from '../core/daily-notes-state.mjs';
 import {renderSafeMarkdown} from '../core/safe-markdown.mjs';
 import {visibleWorkReminders} from '../core/work-reminders-state.mjs';
-import {decisionCards,decisionCount,decisionHistory,openDecisionCount} from './ai-decisions.mjs';
+import {decisionCards,decisionHistory,openDecisionCount} from './ai-decisions.mjs';
 
 export function renderAiReports() {
-  // 待拍板 sits on top of the page (no tab of its own); below it, 日报 and 周报 switch.
-  // Two cards of the same width: 待拍板, then 汇报 with its 日报 / 周报 switch in the card's own header.
+  // Hide the whole card, including history, until today’s reminders arrive.
   return `<section id="ai-reports" aria-label="AI 日报">
     <div class="ai-board">
-      <section class="ai-panel ai-decision-top" aria-labelledby="ai-decision-title">
+      <section class="ai-panel ai-decision-top" aria-labelledby="ai-decision-title" hidden>
         <p id="ai-reminder-status" role="status"></p><div id="ai-reminder-list"></div>
         <details class="ai-decision-more"><summary data-ai-decision-history>看前 7 天的待拍板</summary>
         <div id="ai-decision-history"></div></details>
@@ -133,18 +132,15 @@ export function paintAiDailyReminders(data, error = '', loading = false) {
   const root = document.querySelector('#ai-reports');
   if (!root) return;
   root.querySelector('#ai-reminder-status').textContent = error || (loading ? '正在读取工作提醒…' : '');
-  const items = visibleWorkReminders(data?.items || []), count = items.length ? decisionCount(items) : 0;
+  const items = visibleWorkReminders(data?.items || []);
   const date = data?.date || dailyNotesToday(), day = date === dailyNotesToday() ? `今天 · ${reportDayTitle(date)}` : reportDayTitle(date);
-  const open = items.length ? openDecisionCount(items) : 0;
-  const box = root.querySelector('#ai-reminder-list');
-  if (loading || error) { box.innerHTML = ''; return; }
-  // Nothing waiting (none today, or Grok has marked every one 已采纳 / 已否决 / 待定): one quiet line.
-  if (!open) {
-    box.innerHTML = `<h2 class="ai-decision-head" id="ai-decision-title">待拍板<span>${e(day)}</span></h2>` +
-      `<p class="ai-decision-done"><span aria-hidden="true">✓</span> ${count ? '今天的都拍完了' : '今天没有要你拍板的事'}</p>`;
-    return;
-  }
-  box.innerHTML = `<h2 class="ai-decision-head" id="ai-decision-title">待拍板 <b>${open}</b><span>${e(day)}</span></h2>` +
+  const open = openDecisionCount(items);
+  const box = root.querySelector('#ai-reminder-list'), card = root.querySelector('.ai-decision-top');
+  // While reading, the card stays as it was, so it never flashes open on an empty day.
+  if (loading) { box.innerHTML = ''; return; }
+  // A failed read still shows, so a missed reminder is not mistaken for an empty day.
+  if (card) card.hidden = !open && !error;
+  box.innerHTML = !open || error ? '' : `<h2 class="ai-decision-head" id="ai-decision-title">待拍板 <b>${open}</b><span>${e(day)}</span></h2>` +
     '<p class="ai-decision-how">看完去和 Grok 说就行；完整内容在下面的日报里。</p>' + decisionCards(items);
 }
 /** Earlier days of 待拍板, loaded only when asked for. */

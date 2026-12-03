@@ -14641,14 +14641,18 @@ function visibleWorkReminders(items = []) {
 
 // web/pages/ai-decisions.mjs
 init_dom();
-var DECISION_HEADING = /待你拍板/;
+var PLAIN_DECISION_HEADING = /^[\p{P}\p{S}\p{M}\d一二三四五六七八九十\s]*(?:今日|今天)?待你拍板(?:事项|的事(?:项|情)?)?(?:\s*[（(][^()（）]+[)）])?[\p{P}\s]*$/u;
 var plain2 = (line) => line.replace(/^[\s#>*_]+|[\s*_:：]+$/g, "").trim();
 var isHeading = (line) => /^#{1,6}\s/.test(line) || /^\s*\*\*[^*]+\*\*\s*[:：]?\s*$/.test(line) || /^\s*[^\s\d-].{0,12}[:：]\s*$/.test(line);
 var ENDS_SECTION = /^\s*(已按你的决定执行|已执行)/;
-var NOTHING = /^(?:今天|今日|目前|暂时|这次)?[，,\s]*(?:没有|无|暂无)(?:需要|要)?(?:你)?(?:拍板|决定)(?:的事|的事情|事项)?[。.！!]*$/;
+var NOTHING = /^(?:今天|今日|目前|暂时|这次)?[，,\s]*(?:没有|无|暂无)(?:需要|要|待)?(?:你)?(?:拍板|决定)(?:的事|的事情|事项)?[。.！!]*$/;
 function decisionsFrom(summary3) {
   const lines = String(summary3 ?? "").split(/\r?\n/);
-  const start = lines.findIndex((line) => DECISION_HEADING.test(line) && (isHeading(line) || plain2(line).length <= 12));
+  const start = lines.findIndex((line) => {
+    if (!line.includes("待你拍板")) return false;
+    const label = plain2(line);
+    return isHeading(line) ? !NOTHING.test(label) : PLAIN_DECISION_HEADING.test(label);
+  });
   if (start < 0) return null;
   const items = [];
   for (const line of lines.slice(start + 1)) {
@@ -14705,7 +14709,7 @@ init_daily_notes_state();
 function renderAiReports() {
   return `<section id="ai-reports" aria-label="AI 日报">
     <div class="ai-board">
-      <section class="ai-panel ai-decision-top" aria-labelledby="ai-decision-title">
+      <section class="ai-panel ai-decision-top" aria-labelledby="ai-decision-title" hidden>
         <p id="ai-reminder-status" role="status"></p><div id="ai-reminder-list"></div>
         <details class="ai-decision-more"><summary data-ai-decision-history>看前 7 天的待拍板</summary>
         <div id="ai-decision-history"></div></details>
@@ -14824,19 +14828,16 @@ function paintAiDailyReminders(data3, error2 = "", loading = false) {
   const root3 = document.querySelector("#ai-reports");
   if (!root3) return;
   root3.querySelector("#ai-reminder-status").textContent = error2 || (loading ? "正在读取工作提醒…" : "");
-  const items = visibleWorkReminders(data3?.items || []), count3 = items.length ? decisionCount(items) : 0;
+  const items = visibleWorkReminders(data3?.items || []);
   const date2 = data3?.date || dailyNotesToday(), day10 = date2 === dailyNotesToday() ? `今天 · ${reportDayTitle(date2)}` : reportDayTitle(date2);
-  const open = items.length ? openDecisionCount(items) : 0;
-  const box = root3.querySelector("#ai-reminder-list");
-  if (loading || error2) {
+  const open = openDecisionCount(items);
+  const box = root3.querySelector("#ai-reminder-list"), card3 = root3.querySelector(".ai-decision-top");
+  if (loading) {
     box.innerHTML = "";
     return;
   }
-  if (!open) {
-    box.innerHTML = `<h2 class="ai-decision-head" id="ai-decision-title">待拍板<span>${e(day10)}</span></h2><p class="ai-decision-done"><span aria-hidden="true">✓</span> ${count3 ? "今天的都拍完了" : "今天没有要你拍板的事"}</p>`;
-    return;
-  }
-  box.innerHTML = `<h2 class="ai-decision-head" id="ai-decision-title">待拍板 <b>${open}</b><span>${e(day10)}</span></h2><p class="ai-decision-how">看完去和 Grok 说就行；完整内容在下面的日报里。</p>` + decisionCards(items);
+  if (card3) card3.hidden = !open && !error2;
+  box.innerHTML = !open || error2 ? "" : `<h2 class="ai-decision-head" id="ai-decision-title">待拍板 <b>${open}</b><span>${e(day10)}</span></h2><p class="ai-decision-how">看完去和 Grok 说就行；完整内容在下面的日报里。</p>` + decisionCards(items);
 }
 function paintDecisionHistory(days, { loading = false, error: error2 = "" } = {}) {
   const box = document.querySelector("#ai-decision-history");

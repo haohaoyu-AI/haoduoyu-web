@@ -4,7 +4,8 @@ import {paintAiDailyReminders, renderAiReports} from '../web/pages/ai-reports.mj
 
 function withReminderDom(t) {
   const previous = globalThis.document;
-  const elements = new Map();
+  // The 待拍板 card starts hidden, as renderAiReports writes it.
+  const elements = new Map([['.ai-decision-top', {hidden: true}]]);
   const root = {querySelector(selector) {
     if (!elements.has(selector)) elements.set(selector, {});
     return elements.get(selector);
@@ -12,6 +13,7 @@ function withReminderDom(t) {
   globalThis.document = {querySelector: () => root};
   t.after(() => { globalThis.document = previous; });
   return {
+    hidden: () => elements.get('.ai-decision-top').hidden,
     html: () => elements.get('#ai-reminder-list')?.innerHTML,
     status: () => elements.get('#ai-reminder-status')?.textContent
   };
@@ -29,7 +31,17 @@ test('the 待拍板 panel renders only the decision items, with bold and lists',
   assert.match(html, /核对原文/);
   assert.match(html, /待拍板 <b>2<\/b>/);
   assert.doesNotMatch(html, /其他段落不显示|已按你的决定执行|\*\*日期字段/);
+  assert.equal(dom.hidden(), false, 'something waits, so the card shows');
 });
+
+for (const heading of ['**待你拍板事项**', '三、待你拍板']) {
+  test(`an open question under ${heading} keeps the decision card visible`, t => {
+    const dom = withReminderDom(t);
+    paintAiDailyReminders({items: [{summary: heading + '\n1. 周报换图吗？'}]});
+    assert.equal(dom.hidden(), false);
+    assert.match(dom.html(), /待拍板 <b>1<\/b>[\s\S]*周报换图吗？/);
+  });
+}
 
 test('decision links and markup use the existing escaped-text Markdown policy', t => {
   const dom = withReminderDom(t);
@@ -48,18 +60,45 @@ test('plain decision text and incomplete markers remain readable', t => {
   assert.equal(dom.status(), '');
 });
 
-test('empty, loading and error reminder states retain their previous behavior', t => {
+test('the card stays folded while loading and on an empty day; a failed read still shows', t => {
   const dom = withReminderDom(t);
   paintAiDailyReminders(null, '', true);
   assert.equal(dom.status(), '正在读取工作提醒…');
   assert.equal(dom.html(), '');
+  assert.equal(dom.hidden(), true, 'no flash of an empty card while reading');
+  paintAiDailyReminders({items: []});
+  assert.equal(dom.status(), '');
+  assert.equal(dom.html(), '');
+  assert.equal(dom.hidden(), true, 'no reminder today: no card, and 汇报 moves up');
   paintAiDailyReminders(null, '读取失败 <原样>');
   assert.equal(dom.status(), '读取失败 <原样>');
   assert.equal(dom.html(), '');
-  paintAiDailyReminders({items: []});
+  assert.equal(dom.hidden(), false, 'a failed read is shown, not mistaken for an empty day');
+});
+
+test('answered questions and a reminder without a 待你拍板 section fold the card; one open question brings it back', t => {
+  const dom = withReminderDom(t);
+  paintAiDailyReminders({items: [{summary: ask('合成：换标题（已采纳）', '合成：改规则 — 待定')}]});
+  assert.equal(dom.hidden(), true, 'every question already answered');
+  assert.equal(dom.html(), '');
+  paintAiDailyReminders({items: [{summary: '合成：另一种写法，没有单列那一节\n- 一条'}]});
+  assert.equal(dom.hidden(), true, 'no 待你拍板 section: the details stay in AI汇报');
+  assert.equal(dom.html(), '');
+  paintAiDailyReminders({items: [{summary: ask('合成：要不要补图')}, {summary: '合成：另一种写法'}]});
+  assert.equal(dom.hidden(), false);
+  // As before: the open question, then the note pointing the other reminder to AI汇报.
+  assert.match(dom.html(), /待拍板 <b>1<\/b>[\s\S]*要不要补图[\s\S]*详细内容在「AI汇报」/);
+});
+
+test('a reload keeps the card as it was until the answer arrives', t => {
+  const dom = withReminderDom(t);
+  paintAiDailyReminders({items: [{summary: ask('合成：要不要补图')}]});
+  paintAiDailyReminders(null, '', true);
+  assert.equal(dom.hidden(), false, 'an open card does not jump away while reading');
+  assert.equal(dom.status(), '正在读取工作提醒…');
+  paintAiDailyReminders({items: [{summary: ask('合成：要不要补图（已采纳）')}]});
+  assert.equal(dom.hidden(), true, 'answered meanwhile: now it folds');
   assert.equal(dom.status(), '');
-  // No reminder today now folds to one quiet line instead of an empty panel.
-  assert.match(dom.html(), /class="ai-decision-done"[\s\S]*今天没有要你拍板的事/);
 });
 
 test('repeated rendering preserves every source field, order and summary bytes', t => {
@@ -90,8 +129,9 @@ test('a 待你拍板 line that only says there is nothing to decide is not count
   const dom = withReminderDom(t);
   paintAiDailyReminders({items: [{summary: '**昨天做了什么**\n- 发文\n**待你拍板**\n1. 今天没有要你拍板的事'}]});
   assert.doesNotMatch(dom.html(), /<b>1<\/b>/);
-  assert.match(dom.html(), /class="ai-decision-done"[\s\S]*今天没有要你拍板的事/);
+  assert.equal(dom.hidden(), true, 'nothing to decide, so the card folds away');
   paintAiDailyReminders({items: [{summary: '**待你拍板**\n1. 今天没有要你拍板的事\n2. 要不要补一张图？'}]});
   assert.match(dom.html(), /待拍板 <b>1<\/b>/);
   assert.match(dom.html(), /要不要补一张图/);
+  assert.equal(dom.hidden(), false);
 });
