@@ -126,9 +126,10 @@ async function checkReview(browser,origin) {
       ideas++;
       return route.fulfill({json:{data:{items:changed ? [{id:'test',text:'更新后的想法',todos:[],status:'idea',date:'2026-01-01'}] : []}}});
     });
+    let reminderItems=[{id:'decision',summary:'**待你拍板**\n1. 周报需要加一张图吗？'}];
     await context.route('**/api/v1/work-reminders?*',async route=>{
       reminders++;
-      return route.fulfill({json:{data:{items:[],date:reminderDate}}});
+      return route.fulfill({json:{data:{items:reminderItems,date:reminderDate}}});
     });
     await page.goto(origin+'/?page=todos');
     await page.locator('#page-content[aria-busy=false]').waitFor();
@@ -170,6 +171,10 @@ async function checkReview(browser,origin) {
     reminderDate='2026-01-02';
     await page.evaluate(()=>window.trip(31000));
     await page.waitForFunction(old=>document.querySelector('#ai-decision-title span')?.textContent!==old,oldHeading);
+    reminderItems=[];
+    await page.evaluate(()=>window.trip(31000));
+    await page.locator('.ai-decision-top').waitFor({state:'hidden'});
+    assert.equal(await page.locator('[data-ai-decision-history]').isVisible(),false);
     assert.equal(await page.evaluate(()=>window.blinked),false);
     record('independent-review',{settingsFocus:'ai',...gestures,rapidTrips:4,
       rapidIdeaReads:0,unchangedIdeaReads:1,unchangedNodePreserved:true,changedIdeasAnimated:false,reminderLoadingFlash:false,desktopVibrationSetting:false});
