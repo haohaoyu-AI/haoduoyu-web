@@ -45,7 +45,10 @@ export function renderDailyNotes() {
     '<label class="notes-label-field"><span class="sr-only">标签</span>' +
     '<select id="notes-history-label" class="input"><option value="">全部标签</option></select></label>' +
     '<label hidden>日期 <select id="notes-history-date" class="input"></select></label>' +
-    '<button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换时间轴排序">↓ 新到旧</button></aside>' +
+    '<button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换记录排序">↓ 新到旧</button>' +
+    '<div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden>' +
+    '<button type="button" data-history-mode="timeline" aria-pressed="true">时间轴</button>' +
+    '<button type="button" data-history-mode="cards" aria-pressed="false">卡片</button></div></aside>' +
     '<div class="notes-calendar-main">' +
     '<section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" ' +
           'class="notes-calendar-summary"></p>' +

@@ -13,6 +13,8 @@ test('only the 待你拍板 items are taken, with wrapped lines kept on their it
   assert.deepEqual(decisionsFrom('## 待你拍板\n- 合成：一件\n## 其他\n- 不算'),['合成：一件']);
   assert.deepEqual(decisionsFrom('**待你拍板**\n\n**数据**\n- 不算'),[],'an empty section means nothing waits');
   assert.equal(decisionsFrom('今天没有待你拍板的事\n- 合成：已发周报'),null);
+  assert.equal(decisionsFrom('**今天没有待你拍板的事**\n- 合成：已发周报'),null);
+  assert.equal(decisionsFrom('提醒里提到了待你拍板\n- 合成：已发周报'),null);
   assert.deepEqual(decisionsFrom('**三、待你拍板（1 件）**\n- 合成：换图？'),['合成：换图？']);
   assert.equal(decisionsFrom('合成：没有这一段\n- 一条'),null);
 });

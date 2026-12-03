@@ -4,18 +4,22 @@ import {visibleWorkReminders} from '../core/work-reminders-state.mjs';
 
 // 待拍板: only the "待你拍板" part of Grok's daily reminder, so the questions waiting for a reply are not buried.
 // Replies still happen in the chat with Grok; this page only shows what is waiting.
-// Formatted headings can include a number, emoji or explanation. A plain mention in prose is not a section.
-const DECISION_HEADING = /(?:^|[^\p{L}])待你拍板(?:$|[^\p{L}]|的事)/u;
+// Plain section labels may be numbered; ordinary sentences mentioning 待你拍板 are not labels.
+const PLAIN_DECISION_HEADING = /^[\p{P}\p{S}\p{M}\d一二三四五六七八九十\s]*(?:今日|今天)?待你拍板(?:事项|的事(?:项|情)?)?(?:\s*[（(][^()（）]+[)）])?[\p{P}\s]*$/u;
 const plain = line => line.replace(/^[\s#>*_]+|[\s*_:：]+$/g, '').trim();
 // A heading is a Markdown heading, a line that is only bold text, or a short line ending in a colon.
 const isHeading = line => /^#{1,6}\s/.test(line) || /^\s*\*\*[^*]+\*\*\s*[:：]?\s*$/.test(line) || /^\s*[^\s\d-].{0,12}[:：]\s*$/.test(line);
 const ENDS_SECTION = /^\s*(已按你的决定执行|已执行)/;
-const NOTHING = /^(?:今天|今日|目前|暂时|这次)?[，,\s]*(?:没有|无|暂无)(?:需要|要)?(?:你)?(?:拍板|决定)(?:的事|的事情|事项)?[。.！!]*$/;
+const NOTHING = /^(?:今天|今日|目前|暂时|这次)?[，,\s]*(?:没有|无|暂无)(?:需要|要|待)?(?:你)?(?:拍板|决定)(?:的事|的事情|事项)?[。.！!]*$/;
 
 /** The "待你拍板" items of one reminder: null when the reminder has no such heading, [] when the heading is empty. */
 export function decisionsFrom(summary) {
   const lines = String(summary ?? '').split(/\r?\n/);
-  const start = lines.findIndex(line => plain(line) === '待你拍板' || isHeading(line) && DECISION_HEADING.test(plain(line)));
+  const start = lines.findIndex(line => {
+    if (!line.includes('待你拍板')) return false;
+    const label = plain(line);
+    return isHeading(line) ? !NOTHING.test(label) : PLAIN_DECISION_HEADING.test(label);
+  });
   if (start < 0) return null;
   const items = [];
   for (const line of lines.slice(start + 1)) {

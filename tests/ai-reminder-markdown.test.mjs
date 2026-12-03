@@ -34,6 +34,15 @@ test('the 待拍板 panel renders only the decision items, with bold and lists',
   assert.equal(dom.hidden(), false, 'something waits, so the card shows');
 });
 
+for (const heading of ['**待你拍板事项**', '三、待你拍板']) {
+  test(`an open question under ${heading} keeps the decision card visible`, t => {
+    const dom = withReminderDom(t);
+    paintAiDailyReminders({items: [{summary: heading + '\n1. 周报换图吗？'}]});
+    assert.equal(dom.hidden(), false);
+    assert.match(dom.html(), /待拍板 <b>1<\/b>[\s\S]*周报换图吗？/);
+  });
+}
+
 test('decision links and markup use the existing escaped-text Markdown policy', t => {
   const dom = withReminderDom(t);
   paintAiDailyReminders({items: [{summary: ask('[资料](https://example.com/a?x=1&y=2)', '[危险](javascript:alert(1))',

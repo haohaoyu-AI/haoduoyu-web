@@ -509,12 +509,12 @@ function animatePageEntry(container) {
   }
 }
 function applyChartStyles(container) {
-  for (const node3 of container.querySelectorAll(".publication-bars i[data-chart-color],.legend-dot[data-chart-color]")) {
-    const color = node3.dataset.chartColor;
-    node3.style.setProperty("--plot-color", /^var\(--p-(?:toutiao|zhihu|wechat|other)\)$/.test(color) ? color : "var(--p-other)");
-    if (node3.hasAttribute("data-chart-height")) {
-      const height = Number(node3.dataset.chartHeight);
-      node3.style.setProperty("--h", Number.isFinite(height) && height >= 0 && height <= 80 ? `${height}px` : "0px");
+  for (const node4 of container.querySelectorAll(".publication-bars i[data-chart-color],.legend-dot[data-chart-color]")) {
+    const color = node4.dataset.chartColor;
+    node4.style.setProperty("--plot-color", /^var\(--p-(?:toutiao|zhihu|wechat|other)\)$/.test(color) ? color : "var(--p-other)");
+    if (node4.hasAttribute("data-chart-height")) {
+      const height = Number(node4.dataset.chartHeight);
+      node4.style.setProperty("--h", Number.isFinite(height) && height >= 0 && height <= 80 ? `${height}px` : "0px");
     }
   }
 }
@@ -535,13 +535,13 @@ var init_entry = __esm({
 
 // web/ui/toast.mjs
 function toast(message, error2 = false) {
-  const node3 = document.createElement("div");
-  node3.className = `toast${error2 ? " error" : ""}`;
-  node3.setAttribute("role", error2 ? "alert" : "status");
-  node3.textContent = message;
-  $("#toasts").append(node3);
+  const node4 = document.createElement("div");
+  node4.className = `toast${error2 ? " error" : ""}`;
+  node4.setAttribute("role", error2 ? "alert" : "status");
+  node4.textContent = message;
+  $("#toasts").append(node4);
   while ($("#toasts").children.length > 3) $("#toasts").firstElementChild.remove();
-  setTimeout(() => node3.remove(), error2 ? 8e3 : 4500);
+  setTimeout(() => node4.remove(), error2 ? 8e3 : 4500);
 }
 var init_toast = __esm({
   "web/ui/toast.mjs"() {
@@ -882,9 +882,9 @@ var init_voice_input = __esm({
 // web/ui/popover.mjs
 function closePopover({ restoreFocus = true } = {}) {
   if (!runtime.activePopover) return;
-  const { node: node3, trigger } = runtime.activePopover;
+  const { node: node4, trigger } = runtime.activePopover;
   runtime.activePopover = null;
-  node3.remove();
+  node4.remove();
   trigger.setAttribute("aria-expanded", "false");
   if (restoreFocus && trigger.isConnected) trigger.focus();
 }
@@ -894,21 +894,21 @@ function popover(trigger, body4, { menu = false, label = "说明" } = {}) {
     return;
   }
   closePopover();
-  const id2 = trigger.getAttribute("aria-controls") || `popover-${++runtime.popoverId}`, node3 = document.createElement("div");
+  const id2 = trigger.getAttribute("aria-controls") || `popover-${++runtime.popoverId}`, node4 = document.createElement("div");
   trigger.setAttribute("aria-controls", id2);
   trigger.setAttribute("aria-expanded", "true");
-  node3.id = id2;
-  node3.className = "popover";
-  node3.setAttribute("role", menu ? "menu" : "dialog");
-  node3.setAttribute("aria-label", label);
-  node3.tabIndex = -1;
-  node3.innerHTML = body4;
-  (trigger.closest("[role=dialog]") || document.body).append(node3);
-  runtime.activePopover = { node: node3, trigger, menu };
-  const anchor = trigger.getBoundingClientRect(), r = node3.getBoundingClientRect();
-  node3.style.left = `var(--popover-left,${Math.max(16, Math.min(anchor.right - r.width, innerWidth - r.width - 16))}px)`;
-  node3.style.top = `var(--popover-top,${Math.max(16, Math.min(anchor.bottom + 8, innerHeight - r.height - 16))}px)`;
-  (node3.querySelector('button,a[href],input:not([type=hidden]),select,[tabindex="0"]') || node3).focus();
+  node4.id = id2;
+  node4.className = "popover";
+  node4.setAttribute("role", menu ? "menu" : "dialog");
+  node4.setAttribute("aria-label", label);
+  node4.tabIndex = -1;
+  node4.innerHTML = body4;
+  (trigger.closest("[role=dialog]") || document.body).append(node4);
+  runtime.activePopover = { node: node4, trigger, menu };
+  const anchor = trigger.getBoundingClientRect(), r = node4.getBoundingClientRect();
+  node4.style.left = `var(--popover-left,${Math.max(16, Math.min(anchor.right - r.width, innerWidth - r.width - 16))}px)`;
+  node4.style.top = `var(--popover-top,${Math.max(16, Math.min(anchor.bottom + 8, innerHeight - r.height - 16))}px)`;
+  (node4.querySelector('button,a[href],input:not([type=hidden]),select,[tabindex="0"]') || node4).focus();
 }
 var init_popover = __esm({
   "web/ui/popover.mjs"() {
@@ -2710,7 +2710,7 @@ function operationFor(input, uuid6, time3) {
   return operation2;
 }
 async function digest(value) {
-  const canonical4 = (node3) => Array.isArray(node3) ? node3.map(canonical4) : node3 && typeof node3 === "object" ? Object.fromEntries(Object.keys(node3).sort().map((key) => [key, canonical4(node3[key])])) : node3;
+  const canonical4 = (node4) => Array.isArray(node4) ? node4.map(canonical4) : node4 && typeof node4 === "object" ? Object.fromEntries(Object.keys(node4).sort().map((key) => [key, canonical4(node4[key])])) : node4;
   const bytes = new TextEncoder().encode(JSON.stringify(canonical4(value)));
   const hash2 = await globalThis.crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(hash2)].map((value2) => value2.toString(16).padStart(2, "0")).join("");
@@ -6493,10 +6493,10 @@ var FUTURE_SCOPE = "future";
 var smart = { sentence: "", date: "", status: "", proposal: null, error: "", busy: false, sequence: 0, rows: null, done: null };
 var hooks = null;
 var el = (tag2, className, text) => {
-  const node3 = document.createElement(tag2);
-  if (className) node3.className = className;
-  if (text !== void 0) node3.textContent = text;
-  return node3;
+  const node4 = document.createElement(tag2);
+  if (className) node4.className = className;
+  if (text !== void 0) node4.textContent = text;
+  return node4;
 };
 var shiftDay = (date2, days) => new Date(Date.parse(date2 + "T00:00:00Z") + days * 864e5).toISOString().slice(0, 10);
 function smartDayLabel(date2, today2 = bjtDate()) {
@@ -6713,11 +6713,11 @@ function paintSmartTodo(root3, day10) {
   } else parts2.push(el("p", "todo-smart-error", `${smart.error}，可以按原文添加。`));
   if (smart.error && smart.status === "ready") parts2.push(el("p", "todo-smart-error", smart.error));
   const actions2 = el("div", "todo-smart-actions"), button2 = (label, className, run) => {
-    const node3 = el("button", className, label);
-    node3.type = "button";
-    node3.disabled = smart.busy;
-    node3.addEventListener("click", run);
-    actions2.append(node3);
+    const node4 = el("button", className, label);
+    node4.type = "button";
+    node4.disabled = smart.busy;
+    node4.addEventListener("click", run);
+    actions2.append(node4);
   };
   const command = smart.proposal?.kind === "command";
   if (smart.status === "done") {
@@ -8518,8 +8518,8 @@ function paintTodoTemplates() {
     "todo-template-status": "",
     "todo-template-archived": archivedRows(store)
   })) {
-    const node3 = $("#" + id2, root3);
-    if (node3 && node3.innerHTML !== html) node3.innerHTML = html;
+    const node4 = $("#" + id2, root3);
+    if (node4 && node4.innerHTML !== html) node4.innerHTML = html;
   }
 }
 function templateReadActive(store, owner2, sequence5, version2, date2) {
@@ -8796,41 +8796,41 @@ async function submitTodoCount({ form, data: data3 }) {
     message.textContent = "没有保存，请重试";
   }
 }
-function readNote(node3) {
-  const raw = node3?.value ?? node3?.textContent;
+function readNote(node4) {
+  const raw = node4?.value ?? node4?.textContent;
   return String(raw ?? "").replace(/\r?\n/g, "").slice(0, 4e3);
 }
-function placeNoteCaret(node3) {
-  if (!node3) return;
-  node3.focus();
+function placeNoteCaret(node4) {
+  if (!node4) return;
+  node4.focus();
   const selection = window.getSelection?.();
-  if (!selection || !node3.isContentEditable) {
-    const end = node3.value?.length || 0;
-    node3.setSelectionRange?.(end, end);
+  if (!selection || !node4.isContentEditable) {
+    const end = node4.value?.length || 0;
+    node4.setSelectionRange?.(end, end);
     return;
   }
   const range2 = document.createRange();
-  range2.selectNodeContents(node3);
+  range2.selectNodeContents(node4);
   range2.collapse(false);
   selection.removeAllRanges();
   selection.addRange(range2);
 }
-function rememberNote(node3) {
-  const text = readNote(node3);
-  const shown2 = node3.isContentEditable ? node3.textContent : node3.value;
+function rememberNote(node4) {
+  const text = readNote(node4);
+  const shown2 = node4.isContentEditable ? node4.textContent : node4.value;
   if (shown2 !== text) {
-    if (node3.isContentEditable) node3.textContent = text;
-    else node3.value = text;
-    placeNoteCaret(node3);
+    if (node4.isContentEditable) node4.textContent = text;
+    else node4.value = text;
+    placeNoteCaret(node4);
   }
-  if (node3.dataset.future === "1") {
+  if (node4.dataset.future === "1") {
     const view3 = futureTodoView();
-    if (view3.noteEdit?.id === node3.dataset.id) view3.noteEdit.text = text;
+    if (view3.noteEdit?.id === node4.dataset.id) view3.noteEdit.text = text;
     return;
   }
-  const day10 = todoDay(node3.dataset.date);
+  const day10 = todoDay(node4.dataset.date);
   const draft = day10.noteEdit;
-  if (draft?.id !== node3.dataset.id || draft.text === text) return;
+  if (draft?.id !== node4.dataset.id || draft.text === text) return;
   draft.text = text;
   draft.error = "";
   if (draft.save) draft.check = true;
@@ -8840,16 +8840,16 @@ function watchTodoNotes() {
   if (watchTodoNotes.ready || typeof document === "undefined") return;
   watchTodoNotes.ready = true;
   document.addEventListener("beforeinput", (event) => {
-    const node3 = event.target;
-    if (!node3?.matches?.("[data-todo-note-input]")) return;
+    const node4 = event.target;
+    if (!node4?.matches?.("[data-todo-note-input]")) return;
     if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
       event.preventDefault();
-      node3.blur();
+      node4.blur();
     }
   });
   document.addEventListener("paste", (event) => {
-    const node3 = event.target?.closest?.("[data-todo-note-input]");
-    if (!node3) return;
+    const node4 = event.target?.closest?.("[data-todo-note-input]");
+    if (!node4) return;
     event.preventDefault();
     const text = (event.clipboardData?.getData("text/plain") || "").replace(/\r?\n/g, "");
     const selection = window.getSelection();
@@ -8858,7 +8858,7 @@ function watchTodoNotes() {
     range2.deleteContents();
     range2.insertNode(document.createTextNode(text));
     range2.collapse(false);
-    node3.dispatchEvent(new Event("input", { bubbles: true }));
+    node4.dispatchEvent(new Event("input", { bubbles: true }));
   });
   document.addEventListener("input", (event) => {
     if (event.target?.matches?.("[data-todo-note-input]")) rememberNote(event.target);
@@ -8869,9 +8869,9 @@ function watchTodoNotes() {
   document.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.target?.matches?.("[data-todo-note-input]")) {
       event.preventDefault();
-      const node3 = event.target;
-      if (node3.dataset.future !== "1") void commitTodoNote(node3, { retry: true });
-      node3.blur();
+      const node4 = event.target;
+      if (node4.dataset.future !== "1") void commitTodoNote(node4, { retry: true });
+      node4.blur();
     }
   });
 }
@@ -9470,9 +9470,9 @@ var monthLoader = createTodoMonthLoader({
   },
   changed(snapshot) {
     if (monthSnapshot !== snapshot || !todosVisible()) return;
-    const node3 = $("#todo-calendar");
-    if (node3) {
-      node3.dataset.month = "";
+    const node4 = $("#todo-calendar");
+    if (node4) {
+      node4.dataset.month = "";
       paintTodoCalendar(todoDay().date);
     }
   }
@@ -9606,9 +9606,9 @@ async function loadTodoMonth2(month) {
   const snapshot = monthLoader.open(month, monthOwner());
   monthSnapshot = snapshot;
   if (todosVisible()) {
-    const node3 = $("#todo-calendar");
-    if (node3) {
-      node3.dataset.month = "";
+    const node4 = $("#todo-calendar");
+    if (node4) {
+      node4.dataset.month = "";
       paintTodoCalendar(todoDay().date);
     }
   }
@@ -9678,8 +9678,8 @@ ${todoCalendar(day10.date)}</div><h3 class="notes-read-title todo-day-title">${e
 function paintTodoPanels(root3) {
   const panel2 = state.todoPanel || "";
   for (const [id2, value] of [["todo-main", ""], ["todo-history", "history"], ["todo-templates", "templates"], ["todo-future", "future"]]) {
-    const node3 = $("#" + id2, root3);
-    if (node3) node3.hidden = id2 === "todo-main" ? ["templates", "future"].includes(panel2) : panel2 !== value;
+    const node4 = $("#" + id2, root3);
+    if (node4) node4.hidden = id2 === "todo-main" ? ["templates", "future"].includes(panel2) : panel2 !== value;
   }
   const dateBar = $("#todo-date-bar", root3);
   if (dateBar) dateBar.hidden = Boolean(panel2);
@@ -9812,8 +9812,8 @@ function paintTodoDom() {
   };
   for (const [id2, html] of Object.entries(parts2)) {
     if (id2 === "todo-items" && keepNote) continue;
-    const node3 = $("#" + id2, root3);
-    if (node3 && node3.innerHTML !== html) node3.innerHTML = html;
+    const node4 = $("#" + id2, root3);
+    if (node4 && node4.innerHTML !== html) node4.innerHTML = html;
   }
   paintTodoCalendar(day10.date);
   const input = $("#todo-text", root3), button2 = $("#todo-form button[type=submit]", root3);
@@ -10252,9 +10252,9 @@ function registerTodosClock() {
         monthSnapshot.loading = false;
         monthSnapshot.error = "身份范围暂未核实，请稍后重试。";
       }
-      const node3 = $("#todo-calendar");
-      if (node3) {
-        node3.dataset.month = "";
+      const node4 = $("#todo-calendar");
+      if (node4) {
+        node4.dataset.month = "";
         paintTodoCalendar(todoDay().date);
       }
       if (ready) void loadTodoMonth2(month);
@@ -10349,9 +10349,9 @@ async function suggestForNote(item, labels4) {
   }
   repaint();
 }
-function paintNoteSuggestion(node3, item) {
+function paintNoteSuggestion(node4, item) {
   const reading = readings.get(item.id);
-  let box = node3.querySelector(":scope > .note-suggest");
+  let box = node4.querySelector(":scope > .note-suggest");
   if (!reading || item.deleted) {
     box?.remove();
     return;
@@ -10360,16 +10360,16 @@ function paintNoteSuggestion(node3, item) {
     box = document.createElement("div");
     box.className = "note-suggest";
     box.setAttribute("role", "status");
-    node3.append(box);
+    node4.append(box);
   }
   const key = JSON.stringify([reading.status, reading.done, reading.error, reading.busy, reading.picked]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const make = (tag2, className, text) => {
-    const node4 = document.createElement(tag2);
-    node4.className = className;
-    if (text) node4.textContent = text;
-    return node4;
+    const node5 = document.createElement(tag2);
+    node5.className = className;
+    if (text) node5.textContent = text;
+    return node5;
   };
   const head = make("p", "note-suggest-head", reading.status === "reading" ? "AI 正在看这条…" : "AI 看了这条");
   if (reading.status !== "reading") {
@@ -11398,7 +11398,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
   const active5 = () => !disposed && root3.isConnected && identityNow() === expected;
   const visibleRows = (date2) => (days.get(date2) || []).filter((item) => !category || item.category === category);
   find("#notes-month-input").value = month;
-  function node3(tag2, text, className = "") {
+  function node4(tag2, text, className = "") {
     const result = doc.createElement(tag2);
     result.textContent = text;
     if (className) result.className = className;
@@ -11409,13 +11409,13 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
     list3.replaceChildren();
     find("#notes-month-day-title").textContent = selected + " · " + rows.length + " 条记录";
     for (const item of rows) {
-      const card3 = node3("article", "", "note-entry note-entry-saved"), head = node3("div", "", "note-entry-head");
-      head.append(node3("span", item.displayLabel + (item.source === "legacy_daily_note" ? " · 原有记录" : "")));
-      const time3 = node3("time", new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(item.updated_at)));
+      const card3 = node4("article", "", "note-entry note-entry-saved"), head = node4("div", "", "note-entry-head");
+      head.append(node4("span", item.displayLabel + (item.source === "legacy_daily_note" ? " · 原有记录" : "")));
+      const time3 = node4("time", new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(item.updated_at)));
       time3.dateTime = item.updated_at;
       head.append(time3);
-      card3.append(head, node3("div", item.text || "这条记录没有文字。", "note-entry-reader"));
-      const open = node3("button", "查看当天", "btn text");
+      card3.append(head, node4("div", item.text || "这条记录没有文字。", "note-entry-reader"));
+      const open = node4("button", "查看当天", "btn text");
       open.type = "button";
       open.addEventListener("click", () => {
         if (active5()) void selectDate(selected, item.category);
@@ -11423,17 +11423,17 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
       card3.append(open);
       list3.append(card3);
     }
-    if (!rows.length) list3.append(node3("p", "这一天没有符合分类的已同步记录。", "notes-empty"));
+    if (!rows.length) list3.append(node4("p", "这一天没有符合分类的已同步记录。", "notes-empty"));
   }
   function paint4() {
     const grid = find("#notes-month-grid");
     grid.replaceChildren();
     for (const date2 of noteMonthWeeks(month).flat()) {
       if (!date2) {
-        grid.append(node3("span", ""));
+        grid.append(node4("span", ""));
         continue;
       }
-      const count3 = visibleRows(date2).length, button2 = node3("button", String(Number(date2.slice(-2))) + (count3 ? " · " + count3 : ""), "btn");
+      const count3 = visibleRows(date2).length, button2 = node4("button", String(Number(date2.slice(-2))) + (count3 ? " · " + count3 : ""), "btn");
       button2.type = "button";
       button2.dataset.notesMonthDate = date2;
       button2.setAttribute("aria-label", date2 + "，" + count3 + " 条记录");
@@ -11521,7 +11521,7 @@ function legacyEditorMarkup() {
 }
 function renderDailyNotes() {
   const category = dailyNotesRouteCategory();
-  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '"><div class="segmented" role="group" aria-label="碎碎念视图"><button type="button" data-notes-view="today" aria-pressed="true">今日碎碎念</button><button type="button" data-notes-view="history" aria-pressed="false">时间轴</button><button type="button" data-notes-view="labels" aria-pressed="false">标签</button></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><label hidden>日期 <select id="notes-history-date" class="input"></select></label><button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换时间轴排序">↓ 新到旧</button></aside><div class="notes-calendar-main"><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label><button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text" type="button" data-notes-action="today">今天</button></div><section id="daily-score" class="daily-score is-open" aria-label="今日打分"><button id="daily-score-chip" class="daily-score-chip" type="button" data-daily-score-toggle aria-expanded="false" hidden></button><span id="daily-score-trend" class="daily-score-trend"></span><div class="daily-score-picker"><span class="daily-score-label" id="daily-score-label">今日打分</span><span class="daily-score-end" aria-hidden="true">很糟</span><div class="daily-score-scale" role="group" aria-label="1 到 10 分，1 很糟，10 很好">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => '<button type="button" data-daily-score="' + score + '" aria-pressed="false">' + score + "</button>").join("") + '</div><span class="daily-score-end" aria-hidden="true">很好</span></div><span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section><form id="diary-title-form" class="diary-title-card" aria-label="日记小标题"><div class="diary-title-fields"><label for="diary-title-input">日记小标题</label><input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="写四五个字，可留空" autocomplete="off" disabled><button class="btn" type="submit" disabled>保存</button></div><button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button><span class="notes-status" role="status" aria-live="polite"></span></form><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" hidden>＋ 写一条</button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="collapse">取消</button></div><div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
+  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '"><div class="segmented" role="group" aria-label="碎碎念视图"><button type="button" data-notes-view="today" aria-pressed="true">今日碎碎念</button><button type="button" data-notes-view="history" aria-pressed="false">时间轴</button><button type="button" data-notes-view="labels" aria-pressed="false">标签</button></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><label hidden>日期 <select id="notes-history-date" class="input"></select></label><button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换记录排序">↓ 新到旧</button><div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden><button type="button" data-history-mode="timeline" aria-pressed="true">时间轴</button><button type="button" data-history-mode="cards" aria-pressed="false">卡片</button></div></aside><div class="notes-calendar-main"><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label><button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text" type="button" data-notes-action="today">今天</button></div><section id="daily-score" class="daily-score is-open" aria-label="今日打分"><button id="daily-score-chip" class="daily-score-chip" type="button" data-daily-score-toggle aria-expanded="false" hidden></button><span id="daily-score-trend" class="daily-score-trend"></span><div class="daily-score-picker"><span class="daily-score-label" id="daily-score-label">今日打分</span><span class="daily-score-end" aria-hidden="true">很糟</span><div class="daily-score-scale" role="group" aria-label="1 到 10 分，1 很糟，10 很好">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => '<button type="button" data-daily-score="' + score + '" aria-pressed="false">' + score + "</button>").join("") + '</div><span class="daily-score-end" aria-hidden="true">很好</span></div><span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section><form id="diary-title-form" class="diary-title-card" aria-label="日记小标题"><div class="diary-title-fields"><label for="diary-title-input">日记小标题</label><input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="写四五个字，可留空" autocomplete="off" disabled><button class="btn" type="submit" disabled>保存</button></div><button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button><span class="notes-status" role="status" aria-live="polite"></span></form><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" hidden>＋ 写一条</button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="collapse">取消</button></div><div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
 }
 var statuses = {
   loading: "",
@@ -11604,46 +11604,46 @@ function entryControlsMarkup() {
 }
 var IDEA_LABEL = "想法池";
 function createEntryElement(item, editing) {
-  const node3 = document.createElement("article");
-  node3.className = "note-entry " + (editing ? "note-entry-editing" : "note-entry-saved");
-  node3.dataset.noteEntry = item.id;
-  node3.dataset.category = item.category;
-  node3.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend>标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() : '<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多：放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button>');
-  return node3;
+  const node4 = document.createElement("article");
+  node4.className = "note-entry " + (editing ? "note-entry-editing" : "note-entry-saved");
+  node4.dataset.noteEntry = item.id;
+  node4.dataset.category = item.category;
+  node4.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend>标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() : '<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多：放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button>');
+  return node4;
 }
-function paintEntrySummary(node3, item) {
-  node3.dataset.category = item.category;
-  node3.querySelector(".note-entry-label").textContent = !item.labelKnown || !item.labelComplete ? "标签待联网核实" : (item.labels || []).join("、");
-  paintTime(node3.querySelector("time"), item.updatedAt);
-  const status = node3.querySelector(".note-entry-status");
+function paintEntrySummary(node4, item) {
+  node4.dataset.category = item.category;
+  node4.querySelector(".note-entry-label").textContent = !item.labelKnown || !item.labelComplete ? "标签待联网核实" : (item.labels || []).join("、");
+  paintTime(node4.querySelector("time"), item.updatedAt);
+  const status = node4.querySelector(".note-entry-status");
   status.textContent = statuses[item.phase] || (item.deleted ? "已删除" : item.version ? "已保存" : "未发送");
   status.dataset.phase = item.phase;
-  const message = node3.querySelector(".note-entry-message");
+  const message = node4.querySelector(".note-entry-message");
   message.textContent = item.error;
   message.hidden = !item.error;
 }
-function paintSavedEntry(node3, item) {
-  paintEntrySummary(node3, item);
-  node3.querySelector(".note-entry-send-feedback").textContent = item.manualSubmitted && !item.dirty && item.phase === "saved" ? "发送成功" : "";
-  const draft = noteDraftNeedsAttention(item), body4 = node3.querySelector(".note-entry-reader");
+function paintSavedEntry(node4, item) {
+  paintEntrySummary(node4, item);
+  node4.querySelector(".note-entry-send-feedback").textContent = item.manualSubmitted && !item.dirty && item.phase === "saved" ? "发送成功" : "";
+  const draft = noteDraftNeedsAttention(item), body4 = node4.querySelector(".note-entry-reader");
   body4.textContent = item.deleted ? "这条记录已删除。" : displayedText(item);
   body4.classList.toggle("note-entry-draft-label", draft);
-  node3.dataset.draft = String(draft);
-  const edit = node3.querySelector('[data-note-entry-action="edit"]');
+  node4.dataset.draft = String(draft);
+  const edit = node4.querySelector('[data-note-entry-action="edit"]');
   edit.hidden = !item.canEdit && !draft;
   edit.textContent = draft ? "继续编辑草稿" : item.deleted ? "查看" : "编辑";
-  const idea = node3.querySelector("[data-note-idea]"), more = node3.querySelector("[data-note-more]");
+  const idea = node4.querySelector("[data-note-idea]"), more = node4.querySelector("[data-note-more]");
   const inPool = (item.labels || []).includes(IDEA_LABEL);
   const ready = item.canEdit && !item.deleted && !draft && item.labelKnown && item.labelComplete && item.version > 0;
   idea.hidden = !inPool || item.deleted;
   more.hidden = !ready;
   more.disabled = Boolean(item.pending) || item.dirty;
   more.dataset.inPool = inPool ? "1" : "";
-  paintNoteSuggestion(node3, item);
+  paintNoteSuggestion(node4, item);
 }
-function paintEntryEditor(node3, item, confirmId, labels4, labelsVerified) {
-  paintEntrySummary(node3, item);
-  const find = (selector) => node3.querySelector(selector), editor = find("textarea");
+function paintEntryEditor(node4, item, confirmId, labels4, labelsVerified) {
+  paintEntrySummary(node4, item);
+  const find = (selector) => node4.querySelector(selector), editor = find("textarea");
   editor.dataset.date = item.date;
   editor.dataset.category = item.category;
   editor.hidden = item.deleted;
@@ -11706,33 +11706,33 @@ function paintActiveEditor(root3, store, active5, legacy2, confirmId, labels4, l
   host.hidden = !item;
   if (item) {
     if (!nodes.has(active5)) nodes.set(active5, createEntryElement(item, true));
-    const node3 = nodes.get(active5);
-    if (host.firstElementChild !== node3) host.replaceChildren(node3);
-    paintEntryEditor(node3, item, confirmId, labels4, labelsVerified);
+    const node4 = nodes.get(active5);
+    if (host.firstElementChild !== node4) host.replaceChildren(node4);
+    paintEntryEditor(node4, item, confirmId, labels4, labelsVerified);
   }
   root3.querySelector("#notes-legacy-card").hidden = active5 !== "legacy";
   paintDailyNotes(root3, legacy2, { compatibility: true, editing: active5 === "legacy" });
 }
 function paintLegacySummary(root3, legacy2, active5) {
-  const node3 = root3.querySelector("#notes-legacy-saved"), draft = retainedLegacy(legacy2);
-  let label = node3.querySelector(".note-entry-label");
+  const node4 = root3.querySelector("#notes-legacy-saved"), draft = retainedLegacy(legacy2);
+  let label = node4.querySelector(".note-entry-label");
   if (!label) {
     label = document.createElement("span");
     label.className = "note-entry-label";
-    node3.querySelector(".note-entry-head").prepend(label);
+    node4.querySelector(".note-entry-head").prepend(label);
   }
   label.textContent = root3.dataset.category === "work" ? "工作" : "生活";
-  node3.hidden = active5 === "legacy" || !(legacy2.version > 0 || draft);
-  paintTime(node3.querySelector("time"), legacy2.updatedAt);
-  node3.querySelector(".note-entry-reader").textContent = draft ? legacy2.draft : legacy2.deleted ? "原有记录已删除。" : legacy2.serverText;
-  node3.querySelector(".note-entry-status").textContent = draft ? statuses[legacy2.phase] || "保留的原有草稿" : "原有记录 · 只读";
-  node3.querySelector(".note-entry-status").dataset.phase = legacy2.phase;
-  node3.querySelector(".note-entry-message").textContent = legacy2.error;
-  node3.querySelector(".note-entry-message").hidden = !legacy2.error;
-  const edit = node3.querySelector('[data-notes-action="edit-legacy"]');
+  node4.hidden = active5 === "legacy" || !(legacy2.version > 0 || draft);
+  paintTime(node4.querySelector("time"), legacy2.updatedAt);
+  node4.querySelector(".note-entry-reader").textContent = draft ? legacy2.draft : legacy2.deleted ? "原有记录已删除。" : legacy2.serverText;
+  node4.querySelector(".note-entry-status").textContent = draft ? statuses[legacy2.phase] || "保留的原有草稿" : "原有记录 · 只读";
+  node4.querySelector(".note-entry-status").dataset.phase = legacy2.phase;
+  node4.querySelector(".note-entry-message").textContent = legacy2.error;
+  node4.querySelector(".note-entry-message").hidden = !legacy2.error;
+  const edit = node4.querySelector('[data-notes-action="edit-legacy"]');
   edit.hidden = false;
   edit.textContent = draft ? "查看保留的原有草稿" : "查看原有记录";
-  node3.querySelector('[data-notes-action="export-legacy"]').hidden = !draft;
+  node4.querySelector('[data-notes-action="export-legacy"]').hidden = !draft;
 }
 function paintRetainedDrafts(root3, current4, drafts) {
   const box = root3.querySelector("#notes-drafts");
@@ -11744,28 +11744,28 @@ function paintRetainedDrafts(root3, current4, drafts) {
   }).join("");
 }
 function paintOtherLegacy(root3, list3, legacy2, category) {
-  let node3 = root3.querySelector("#notes-legacy-other");
-  if (!node3) {
-    node3 = document.createElement("article");
-    node3.id = "notes-legacy-other";
-    node3.className = "note-entry note-entry-saved notes-legacy-saved";
-    node3.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-other-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-other-legacy" hidden>导出保留的原有草稿</button>';
+  let node4 = root3.querySelector("#notes-legacy-other");
+  if (!node4) {
+    node4 = document.createElement("article");
+    node4.id = "notes-legacy-other";
+    node4.className = "note-entry note-entry-saved notes-legacy-saved";
+    node4.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-other-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-other-legacy" hidden>导出保留的原有草稿</button>';
   }
-  list3.append(node3);
+  list3.append(node4);
   const draft = legacy2 && retainedLegacy(legacy2);
-  node3.hidden = !legacy2 || !(legacy2.version > 0 || draft);
+  node4.hidden = !legacy2 || !(legacy2.version > 0 || draft);
   if (!legacy2) return;
-  node3.querySelector(".note-entry-label").textContent = category === "work" ? "工作" : "生活";
-  paintTime(node3.querySelector("time"), legacy2.updatedAt);
-  node3.querySelector(".note-entry-reader").textContent = draft ? legacy2.draft : legacy2.deleted ? "原有记录已删除。" : legacy2.serverText;
-  node3.querySelector(".note-entry-status").textContent = draft ? statuses[legacy2.phase] || "保留的原有草稿" : "原有记录 · 只读";
-  const message = node3.querySelector(".note-entry-message");
+  node4.querySelector(".note-entry-label").textContent = category === "work" ? "工作" : "生活";
+  paintTime(node4.querySelector("time"), legacy2.updatedAt);
+  node4.querySelector(".note-entry-reader").textContent = draft ? legacy2.draft : legacy2.deleted ? "原有记录已删除。" : legacy2.serverText;
+  node4.querySelector(".note-entry-status").textContent = draft ? statuses[legacy2.phase] || "保留的原有草稿" : "原有记录 · 只读";
+  const message = node4.querySelector(".note-entry-message");
   message.textContent = legacy2.error;
   message.hidden = !legacy2.error;
-  const edit = node3.querySelector('[data-notes-action="edit-other-legacy"]');
+  const edit = node4.querySelector('[data-notes-action="edit-other-legacy"]');
   edit.dataset.legacyCategory = category;
   edit.textContent = draft ? "查看保留的原有草稿" : "查看原有记录";
-  const exportButton = node3.querySelector('[data-notes-action="export-other-legacy"]');
+  const exportButton = node4.querySelector('[data-notes-action="export-other-legacy"]');
   exportButton.dataset.legacyCategory = category;
   exportButton.hidden = !draft;
 }
@@ -11791,13 +11791,13 @@ function paintNoteEntries(root3, store, current4, legacy2, {
   const items = current4.ids.map((id2) => store.entry(id2)).filter(Boolean);
   const saved = items.filter((item) => !item.deleted && item.id !== active5 && (item.version > 0 || item.localVersion > 0 || noteDraftNeedsAttention(item)));
   const unpublished2 = find("#notes-unpublished");
-  const nodes = new Map([...list3.children, ...unpublished2.children].filter((node3) => node3.dataset.noteEntry).map((node3) => [node3.dataset.noteEntry, node3])), wanted = new Set(saved.map((item) => item.id));
-  for (const [id2, node3] of nodes) if (!wanted.has(id2)) node3.remove();
+  const nodes = new Map([...list3.children, ...unpublished2.children].filter((node4) => node4.dataset.noteEntry).map((node4) => [node4.dataset.noteEntry, node4])), wanted = new Set(saved.map((item) => item.id));
+  for (const [id2, node4] of nodes) if (!wanted.has(id2)) node4.remove();
   for (const item of saved) {
-    const node3 = nodes.get(item.id) || createEntryElement(item, false);
-    (noteDraftNeedsAttention(item) ? unpublished2 : list3).append(node3);
-    paintSavedEntry(node3, item);
-    node3.dataset.sortTime = item.createdAt || item.localCreatedAt || "";
+    const node4 = nodes.get(item.id) || createEntryElement(item, false);
+    (noteDraftNeedsAttention(item) ? unpublished2 : list3).append(node4);
+    paintSavedEntry(node4, item);
+    node4.dataset.sortTime = item.createdAt || item.localCreatedAt || "";
   }
   paintActiveEditor(root3, store, active5, legacy2, confirmId, labels4, labelsVerified);
   paintLegacySummary(root3, legacy2, active5);
@@ -11892,18 +11892,18 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
   }
   function paint4() {
     if (!visible3()) return;
-    const node3 = root3();
-    if (!node3) return;
+    const node4 = root3();
+    if (!node4) return;
     const value = page(date2()), guest = isGuest(), locked = guest || value.denied;
-    const editor = node3.querySelector(".diary-title-fields"), login = node3.querySelector("[data-diary-title-login]");
-    node3.hidden = guest;
+    const editor = node4.querySelector(".diary-title-fields"), login = node4.querySelector("[data-diary-title-login]");
+    node4.hidden = guest;
     editor.hidden = locked;
     login.hidden = true;
-    const field2 = node3.querySelector("input"), button2 = node3.querySelector("[type=submit]");
+    const field2 = node4.querySelector("input"), button2 = node4.querySelector("[type=submit]");
     if (field2.value !== value.draft) field2.value = value.draft;
     field2.disabled = !value.loaded || value.saving || locked;
     button2.disabled = field2.disabled || value.draft.trim() === value.base;
-    const status = node3.querySelector("[role=status]");
+    const status = node4.querySelector("[role=status]");
     const message = guest ? "" : value.denied ? "仅网站所有者可填写" : value.status || (!value.loaded && value.loading ? "正在读取…" : "");
     if (status.textContent !== message) status.textContent = message;
   }
@@ -12233,10 +12233,10 @@ var STATS = [["bowel", "排便"], ["normal", "正常"], ["loose", "偏稀"], ["h
 var REFRESH_MS = 5 * 6e4;
 var view2 = { data: null, loadedAt: 0, loading: null, busy: "", error: "", contextOpen: false };
 var el2 = (tag2, className, text) => {
-  const node3 = document.createElement(tag2);
-  if (className) node3.className = className;
-  if (text !== void 0) node3.textContent = text;
-  return node3;
+  const node4 = document.createElement(tag2);
+  if (className) node4.className = className;
+  if (text !== void 0) node4.textContent = text;
+  return node4;
 };
 var short = (date2) => `${Number(date2.slice(5, 7))}/${Number(date2.slice(8))}`;
 var time2 = (stamp4) => {
@@ -12377,6 +12377,138 @@ function draw(section) {
   section.replaceChildren(...parts2);
 }
 
+// web/notes-cards.mjs
+init_storage();
+var VIEW_KEY = "haoduoyu.notes.historyView";
+var currentMode;
+var CARD_KINDS = [
+  [/^(?:大小便|大便|小便|排便|排尿|便便)(?:记录)?$/, "weekly"],
+  // 按周数次数：本周几条、每天分布、和上周比
+  [/^(?:重要|重要信息|重要事项|置顶)$/, "pinned"]
+  // 钉住：整段显示，不折叠
+];
+function noteCardKind(label) {
+  return CARD_KINDS.find(([pattern]) => pattern.test(label || ""))?.[1] || "plain";
+}
+function historyModeFor() {
+  return currentMode ?? (storage.get(VIEW_KEY) === "cards" ? "cards" : "timeline");
+}
+function rememberHistoryMode(mode) {
+  if (!["cards", "timeline"].includes(mode)) return;
+  currentMode = mode;
+  storage.set(VIEW_KEY, mode);
+}
+function cardLabels(row) {
+  return row.labels ?? (row.label ? [row.label] : []);
+}
+var WEEKDAY = ["一", "二", "三", "四", "五", "六", "日"];
+var dayMs = 864e5;
+var toDate = (ms) => new Date(ms).toISOString().slice(0, 10);
+function weekStart2(date2) {
+  const ms = Date.parse(date2 + "T12:00:00Z"), offset = (new Date(ms).getUTCDay() + 6) % 7;
+  return toDate(ms - offset * dayMs);
+}
+function weekDates(monday) {
+  const ms = Date.parse(monday + "T12:00:00Z");
+  return Array.from({ length: 7 }, (_, i) => toDate(ms + i * dayMs));
+}
+function weeklyTally(days, shown2, month, knownMonths = /* @__PURE__ */ new Set([month]), today2 = "") {
+  const count3 = (date2) => (days.get(date2) || []).filter(shown2).length;
+  const mondays = [...new Set([...days.keys()].filter((date2) => date2.startsWith(month + "-") && count3(date2)).map(weekStart2))];
+  if (today2.startsWith(month + "-") && !mondays.includes(weekStart2(today2))) mondays.push(weekStart2(today2));
+  return mondays.sort().map((monday) => {
+    const dates = weekDates(monday), perDay = dates.map((date2) => knownMonths.has(date2.slice(0, 7)) || today2 && date2 > today2 ? count3(date2) : null);
+    const previous = weekDates(toDate(Date.parse(monday + "T12:00:00Z") - 7 * dayMs));
+    const previousKnown = previous.every((date2) => knownMonths.has(date2.slice(0, 7)));
+    return {
+      monday,
+      dates,
+      perDay,
+      total: perDay.includes(null) ? null : perDay.reduce((a, b) => a + b, 0),
+      previous: previousKnown ? previous.map(count3).reduce((a, b) => a + b, 0) : null
+    };
+  });
+}
+var node = (tag2, className, text) => {
+  const value = document.createElement(tag2);
+  if (className) value.className = className;
+  if (text !== void 0) value.textContent = text;
+  return value;
+};
+var md = (date2) => `${Number(date2.slice(5, 7))}/${Number(date2.slice(8))}`;
+function noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels4 }) {
+  const card3 = node("button", "notes-card" + (kind === "pinned" ? " is-pinned" : ""));
+  card3.type = "button";
+  card3.dataset.historyOpen = row.date;
+  card3.setAttribute("aria-label", dayTitle2(row.date) + " " + time3(row.updated_at) + "，打开这一天");
+  const head = node("span", "notes-card-head");
+  if (kind === "pinned") head.append(node("span", "notes-card-pin", "📌"));
+  head.append(node("span", "notes-card-date", dayTitle2(row.date)), node("span", "notes-card-time", time3(row.updated_at)));
+  const tags = labels4(row).join(" · ");
+  card3.append(head, node("span", "notes-card-text", row.text));
+  if (tags) card3.append(node("span", "notes-card-foot", tags));
+  return card3;
+}
+function weekCard(week) {
+  const card3 = node("article", "notes-card notes-week-card");
+  const end = week.dates[6], head = node("div", "notes-card-head");
+  head.append(node("span", "notes-card-date", `${md(week.monday)}–${md(end)} 这一周`));
+  const total = node("p", "notes-week-total");
+  total.append(node("b", "", week.total === null ? "—" : String(week.total)), document.createTextNode(week.total === null ? " 跨月记录未读全" : " 次记录"));
+  if (week.previous !== null && week.total !== null) {
+    const diff = week.total - week.previous;
+    total.append(node("span", "notes-week-diff", `上周 ${week.previous} 次 · ${diff === 0 ? "持平" : (diff > 0 ? "多 " : "少 ") + Math.abs(diff) + " 次"}`));
+  }
+  const max = Math.max(1, ...week.perDay), bars = node("div", "notes-week-bars");
+  bars.setAttribute("role", "group");
+  bars.setAttribute("aria-label", "每天条数");
+  week.dates.forEach((date2, i) => {
+    const value = week.perDay[i], cell = node(value ? "button" : "span", "notes-week-day");
+    if (value) {
+      cell.type = "button";
+      cell.dataset.historyOpen = date2;
+    }
+    cell.setAttribute("aria-label", `周${WEEKDAY[i]} ${md(date2)}：${value ?? "未知"} 次`);
+    const bar = node("span", "notes-week-bar");
+    bar.style.setProperty("--h", String(Math.round(value / max * 100)));
+    cell.append(node("span", "notes-week-count", value === null ? "—" : String(value)), bar, node("span", "notes-week-name", WEEKDAY[i]));
+    bars.append(cell);
+  });
+  card3.append(head, total, bars);
+  return card3;
+}
+function paintNoteCards(list3, { label, rows, monthDays, knownMonths, month, today: today2, order, dayTitle: dayTitle2, time: time3, labels: labels4 }) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const row of rows) for (const tag2 of cardLabels(row)) {
+    if (label && tag2 !== label) continue;
+    if (!groups.has(tag2)) groups.set(tag2, []);
+    groups.get(tag2).push(row);
+  }
+  if (label && noteCardKind(label) === "weekly" && !groups.has(label)) groups.set(label, []);
+  const direction = order === "asc" ? 1 : -1;
+  const rank = (tag2) => ["pinned", "weekly", "plain"].indexOf(noteCardKind(tag2));
+  const sections2 = [];
+  for (const tag2 of [...groups.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "zh-CN"))) {
+    const kind = noteCardKind(tag2), section = node("section", "notes-card-group");
+    section.dataset.cardLabel = tag2;
+    const wrap = node("div", "notes-cards notes-cards-" + kind);
+    if (kind === "weekly") {
+      const weeks = weeklyTally(monthDays, (row) => cardLabels(row).includes(tag2), month, knownMonths, today2);
+      if (direction < 0) weeks.reverse();
+      wrap.append(...weeks.map(weekCard));
+    } else {
+      const sorted = groups.get(tag2).sort((a, b) => direction * (a.date.localeCompare(b.date) || String(a.updated_at || "").localeCompare(String(b.updated_at || ""))));
+      wrap.append(...sorted.map((row) => noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels4 })));
+    }
+    if (wrap.childElementCount) {
+      section.append(node("h3", "notes-card-group-title", tag2), wrap);
+      sections2.push(section);
+    }
+  }
+  list3.replaceChildren(...sections2);
+  return rows;
+}
+
 // web/pages/label-backfill.mjs
 init_api();
 var current3 = null, repaint2 = () => {
@@ -12422,17 +12554,17 @@ function paintLabelBackfill(root3) {
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const make = (tag2, className, text) => {
-    const node3 = document.createElement(tag2);
-    if (className) node3.className = className;
-    if (text) node3.textContent = text;
-    return node3;
+    const node4 = document.createElement(tag2);
+    if (className) node4.className = className;
+    if (text) node4.textContent = text;
+    return node4;
   };
   const button2 = (className, text, action, extra = {}) => {
-    const node3 = make("button", className, text);
-    node3.type = "button";
-    node3.dataset.labelBackfill = action;
-    for (const [name, value] of Object.entries(extra)) node3.dataset[name] = value;
-    return node3;
+    const node4 = make("button", className, text);
+    node4.type = "button";
+    node4.dataset.labelBackfill = action;
+    for (const [name, value] of Object.entries(extra)) node4.dataset[name] = value;
+    return node4;
   };
   const head = make("p", "notes-backfill-head");
   const count3 = reading.picked.filter(Boolean).length, added = reading.done.filter(Boolean).length;
@@ -12529,6 +12661,7 @@ init_conflict_draft_guards();
 init_retained_drafts();
 var notesStore, entryStore, notesIdentity = "", notesEventsRegistered = false, notesConfirmDate = "", notesConfirmEntry = "", notesActiveCategory = "", notesRefreshPaused = false, notesDraftError = "", notesDraftRevision = 0;
 var notesView = "today", historyMonth = "", historyDate = "", historyDays = /* @__PURE__ */ new Map(), historySequence = 0;
+var historyNeighbors = /* @__PURE__ */ new Map();
 var scoreByDate = /* @__PURE__ */ new Map(), scoreRecord = { date: "", score: null, version: 0, status: "", saveId: "", pending: null, canEdit: false };
 var historyActiveLoad = null;
 var notesSelectedLabel = "生活", notesLabels = [], notesArchivedLabels = [], notesLabelsVerified = false, notesLabelIntent = null, notesArchiveIntent = null, notesLabelBusy = false, notesLabelMessage = "", notesLabelSequence = 0;
@@ -13068,6 +13201,7 @@ function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = tr
     historyDays = /* @__PURE__ */ new Map();
     historySequence++;
     historyActiveLoad = null;
+    historyNeighbors = /* @__PURE__ */ new Map();
     notesSelectedLabel = "生活";
     notesLabels = [];
     notesArchivedLabels = [];
@@ -13434,7 +13568,7 @@ function dayLine(date2, count3) {
   const score = scoreByDate.get(date2);
   return [dayTitle(date2), count3 ? count3 + " 条" : "", score ? "打分 " + score : ""].filter(Boolean).join(" · ");
 }
-var node = (tag2, className, text) => {
+var node2 = (tag2, className, text) => {
   const value = document.createElement(tag2);
   if (className) value.className = className;
   if (text !== void 0) value.textContent = text;
@@ -13443,58 +13577,126 @@ var node = (tag2, className, text) => {
 var rowLabels = (row) => (row.displayLabels || [row.displayLabel]).filter(Boolean);
 var byTime = (direction) => (a, b) => direction * String(a.updated_at || "").localeCompare(String(b.updated_at || ""));
 function historyCard(row) {
-  const article = node("article", "notes-read-entry");
-  const head = node("div", "notes-read-head");
-  head.append(node("span", "notes-read-time", monthTime(row.updated_at)), node("span", "notes-read-tags", rowLabels(row).join(" · ")));
-  article.append(head, node("div", "notes-read-text", row.text));
+  const article = node2("article", "notes-read-entry");
+  const head = node2("div", "notes-read-head");
+  head.append(node2("span", "notes-read-time", monthTime(row.updated_at)), node2("span", "notes-read-tags", rowLabels(row).join(" · ")));
+  article.append(head, node2("div", "notes-read-text", row.text));
   return article;
 }
 function timelineDay(date2, items) {
-  const button2 = node("button", "notes-tl-day");
+  const button2 = node2("button", "notes-tl-day");
   button2.type = "button";
   button2.dataset.historyOpen = date2;
   button2.setAttribute("aria-label", dayLine(date2, items.length) + "，打开这一天");
-  const when = node("span", "notes-tl-date");
-  when.append(node("span", "notes-tl-num", String(Number(date2.slice(8)))), node("span", "notes-tl-week", dayTitle(date2).split(" ")[1]));
-  const card3 = node("span", "notes-tl-card");
-  card3.append(node("span", "notes-tl-preview", items.map((row) => `${monthTime(row.updated_at)} ${row.text}`).join("\n")));
+  const when = node2("span", "notes-tl-date");
+  when.append(node2("span", "notes-tl-num", String(Number(date2.slice(8)))), node2("span", "notes-tl-week", dayTitle(date2).split(" ")[1]));
+  const card3 = node2("span", "notes-tl-card");
+  card3.append(node2("span", "notes-tl-preview", items.map((row) => `${monthTime(row.updated_at)} ${row.text}`).join("\n")));
   const score = scoreByDate.get(date2), tags = [...new Set(items.flatMap(rowLabels))].join(" · ");
-  card3.append(node("span", "notes-tl-foot", [tags, items.length + " 条", score ? score + "分" : ""].filter(Boolean).join(" · ")));
-  button2.append(when, node("span", "notes-tl-dot"), card3);
+  card3.append(node2("span", "notes-tl-foot", [tags, items.length + " 条", score ? score + "分" : ""].filter(Boolean).join(" · ")));
+  button2.append(when, node2("span", "notes-tl-dot"), card3);
   return button2;
 }
-function paintTimeline(list3, shown2, order, open) {
+function paintTimeline(list3, shown2, order, open, backTo = "时间轴", days = historyDays) {
   const direction = order === "asc" ? 1 : -1;
   if (open) {
-    const rows = (historyDays.get(open) || []).filter(shown2).sort(byTime(1));
-    const back = node("button", "notes-read-back", "← 返回时间轴");
+    const rows = (days.get(open) || []).filter(shown2).sort(byTime(1));
+    const back = node2("button", "notes-read-back", "← 返回" + backTo);
     back.type = "button";
     back.dataset.historyBack = "1";
-    list3.replaceChildren(back, node("h3", "notes-read-title", dayLine(open, rows.length)), ...rows.map(historyCard));
+    list3.replaceChildren(back, node2("h3", "notes-read-title", dayLine(open, rows.length)), ...rows.map(historyCard));
     return rows;
   }
   const groups = [...historyDays.entries()].sort(([a], [b]) => direction * a.localeCompare(b)).map(([date2, items]) => [date2, items.filter(shown2).sort(byTime(1))]).filter(([, items]) => items.length);
-  const wrap = node("div", "notes-tl");
+  const wrap = node2("div", "notes-tl");
   wrap.append(...groups.map(([date2, items]) => timelineDay(date2, items)));
   list3.replaceChildren(wrap);
   return groups.flatMap(([, items]) => items);
 }
+function neighborMonths(month) {
+  const today2 = dailyNotesToday().slice(0, 7);
+  return [shiftNoteMonth(month, -1), shiftNoteMonth(month, 1)].filter((value) => value <= today2);
+}
+async function loadHistoryNeighbors(root3, months) {
+  const cache2 = historyNeighbors;
+  for (const month of months) cache2.set(month, "loading");
+  const results = await Promise.all(months.map(async (month) => {
+    try {
+      const value = await apiNetwork("/note-entries/month?month=" + encodeURIComponent(month), { headers: { "X-Note-Labels-Version": "3" } });
+      return [month, checkedNoteMonth(value, month)];
+    } catch {
+      return [month, null];
+    }
+  }));
+  if (cache2 !== historyNeighbors) return;
+  for (const [month, days] of results) cache2.set(month, days);
+  if (notesVisible() && notesView === "history" && root3.isConnected) paintHistoryRows(root3);
+}
+function paintHistoryCards(root3, list3, label, shown2, order) {
+  const rows = [...historyDays].flatMap(([date2, items]) => items.filter(shown2).map((item) => ({ ...item, date: date2 })));
+  const weekly = noteCardKind(label) === "weekly" || !label && rows.some((row) => cardLabels(row).some((tag2) => noteCardKind(tag2) === "weekly"));
+  const monthDays = new Map(historyDays), knownMonths = /* @__PURE__ */ new Set([historyMonth]);
+  if (weekly) {
+    const months = neighborMonths(historyMonth);
+    const missing4 = months.filter((month) => !historyNeighbors.has(month));
+    if (missing4.length) void loadHistoryNeighbors(root3, missing4);
+    for (const month of months) {
+      const days = historyNeighbors.get(month);
+      if (days === "loading") {
+        list3.replaceChildren(node2("p", "notes-cards-loading", "正在按周汇总…"));
+        return rows;
+      }
+      if (days) {
+        knownMonths.add(month);
+        for (const [date2, items] of days) monthDays.set(date2, items);
+      }
+    }
+  }
+  return paintNoteCards(list3, {
+    label,
+    rows,
+    monthDays,
+    knownMonths,
+    month: historyMonth,
+    today: dailyNotesToday(),
+    order,
+    dayTitle,
+    time: monthTime,
+    labels: cardLabels
+  });
+}
 function paintHistoryRows(root3) {
   const label = root3.querySelector("#notes-history-label").value;
-  paintBodySummary(root3, label);
+  const mode = historyModeFor();
+  paintBodySummary(root3, mode === "timeline" ? label : "");
   historyDate = root3.querySelector("#notes-history-date").value;
   const list3 = root3.querySelector("#notes-history-list");
-  const shown2 = (item) => !label || rowLabels(item).includes(label);
+  const shown2 = (item) => mode === "timeline" ? !label || rowLabels(item).includes(label) : label ? cardLabels(item).includes(label) : cardLabels(item).length > 0;
   const order = root3.dataset.historySort === "asc" ? "asc" : "desc";
   const orderButton = root3.querySelector("[data-history-order]");
   orderButton.dataset.historyOrder = order;
   orderButton.textContent = order === "asc" ? "↑ 旧到新" : "↓ 新到旧";
-  const open = historyDays.has(root3.dataset.historyOpenDay) ? root3.dataset.historyOpenDay : "";
+  const date2 = root3.dataset.historyOpenDay || "";
+  const days = date2.startsWith(historyMonth) ? historyDays : historyNeighbors.get(date2.slice(0, 7));
+  const open = days instanceof Map && days.has(date2) ? date2 : "";
   orderButton.hidden = Boolean(open);
-  const rows = paintTimeline(list3, shown2, order, open);
+  const modeSwitch = root3.querySelector(".notes-mode-switch");
+  if (modeSwitch) {
+    modeSwitch.hidden = Boolean(open);
+    for (const button2 of modeSwitch.querySelectorAll("[data-history-mode]"))
+      button2.setAttribute("aria-pressed", String(button2.dataset.historyMode === mode));
+  }
+  const rows = mode === "cards" && !open ? paintHistoryCards(root3, list3, label, shown2, order) : paintTimeline(
+    list3,
+    mode === "cards" && open ? (item) => cardLabels(item).includes(root3.dataset.openLabel) : shown2,
+    order,
+    open,
+    mode === "cards" ? "卡片" : "时间轴",
+    days
+  );
   const total = [...historyDays.values()].flat().filter(shown2).length;
-  root3.querySelector("#notes-history-summary").textContent = `${Number(historyMonth.slice(5))}月${label ? `「${label}」` : ""}共 ${total} 条`;
-  root3.querySelector("#notes-history-status").textContent = rows.length ? "" : label ? "这个月没有这个标签的记录。" : "这个月还没有记录（未同步的内容在当天页面查看）。";
+  root3.querySelector("#notes-history-summary").textContent = `${Number(historyMonth.slice(5))}月${label ? `「${label}」` : mode === "cards" ? "有标签的记录" : ""}共 ${total} 条`;
+  root3.querySelector("#notes-history-status").textContent = rows.length ? "" : mode === "cards" && !label ? "这个月没有带标签的记录。" : label ? "这个月没有这个标签的记录。" : "这个月还没有记录（未同步的内容在当天页面查看）。";
 }
 function applyHistoryMonth(root3, month, days, chosenDate) {
   const weeks = noteMonthWeeks(month), dates = weeks.flat().filter(Boolean);
@@ -13506,6 +13708,7 @@ function applyHistoryMonth(root3, month, days, chosenDate) {
   if (historyMonth !== month) root3.dataset.historyOpenDay = "";
   historyMonth = month;
   historyDays = days;
+  historyNeighbors = /* @__PURE__ */ new Map();
   root3.dataset.historyLoadedMonth = month;
   root3.querySelector("#notes-history-month").value = month;
   monthOptions(dateSelect, dates, selected, "");
@@ -13601,8 +13804,11 @@ function registerNotesInputEvents() {
       const date2 = root3.querySelector("#notes-history-date"), dates = noteMonthWeeks(historyMonth)[week - 1];
       if (dates && !dates.includes(date2.value)) date2.value = dates.find(Boolean);
       paintHistoryRows(root3);
-    } else if (notesVisible() && event.target.id === "notes-history-label") paintHistoryRows(event.target.closest("#daily-notes"));
-    else if (notesVisible() && event.target.id === "notes-history-month" && validNoteMonth(event.target.value)) void loadHistory(event.target.value);
+    } else if (notesVisible() && event.target.id === "notes-history-label") {
+      const root3 = event.target.closest("#daily-notes");
+      root3.dataset.historyOpenDay = "";
+      paintHistoryRows(root3);
+    } else if (notesVisible() && event.target.id === "notes-history-month" && validNoteMonth(event.target.value)) void loadHistory(event.target.value);
   });
 }
 async function handleEntryAction(target, entries) {
@@ -13643,8 +13849,10 @@ async function handleEntryAction(target, entries) {
   else if (action === "use-draft") await entries.useDraft(id2);
 }
 function historyViewClick(root3, target) {
-  const { historyOpen, historyBack, historyOrder } = target.dataset;
-  if (!historyOpen && !historyBack && !historyOrder) return false;
+  const { historyOpen, historyBack, historyOrder, historyMode } = target.dataset;
+  if (!historyOpen && !historyBack && !historyOrder && !historyMode) return false;
+  if (historyMode) rememberHistoryMode(historyMode);
+  if (historyOpen) root3.dataset.openLabel = target.closest("[data-card-label]")?.dataset.cardLabel || "";
   if (historyOpen || historyBack) root3.dataset.historyOpenDay = historyOpen || "";
   if (historyOrder) root3.dataset.historySort = historyOrder === "asc" ? "desc" : "asc";
   if (historyMonth) paintHistoryRows(root3);
@@ -13654,7 +13862,7 @@ function historyViewClick(root3, target) {
 async function handleNotesClick(event) {
   if (!notesVisible() || notesRefreshPaused) return;
   const root3 = document.querySelector("#daily-notes");
-  const target = event.target.closest("[data-notes-action],[data-notes-date],[data-notes-category],[data-note-entry-action],[data-notes-view],[data-notes-month],[data-history-order],[data-history-open],[data-history-back],[data-daily-score],[data-daily-score-toggle]");
+  const target = event.target.closest("[data-notes-action],[data-notes-date],[data-notes-category],[data-note-entry-action],[data-notes-view],[data-notes-month],[data-history-order],[data-history-mode],[data-history-open],[data-history-back],[data-daily-score],[data-daily-score-toggle]");
   if (target?.matches("[data-daily-score-toggle]")) {
     scoreOpen = !scoreOpen;
     paintDailyScore();
@@ -14433,14 +14641,18 @@ function visibleWorkReminders(items = []) {
 
 // web/pages/ai-decisions.mjs
 init_dom();
-var DECISION_HEADING = /(?:^|[^\p{L}])待你拍板(?:$|[^\p{L}]|的事)/u;
+var PLAIN_DECISION_HEADING = /^[\p{P}\p{S}\p{M}\d一二三四五六七八九十\s]*(?:今日|今天)?待你拍板(?:事项|的事(?:项|情)?)?(?:\s*[（(][^()（）]+[)）])?[\p{P}\s]*$/u;
 var plain2 = (line) => line.replace(/^[\s#>*_]+|[\s*_:：]+$/g, "").trim();
 var isHeading = (line) => /^#{1,6}\s/.test(line) || /^\s*\*\*[^*]+\*\*\s*[:：]?\s*$/.test(line) || /^\s*[^\s\d-].{0,12}[:：]\s*$/.test(line);
 var ENDS_SECTION = /^\s*(已按你的决定执行|已执行)/;
-var NOTHING = /^(?:今天|今日|目前|暂时|这次)?[，,\s]*(?:没有|无|暂无)(?:需要|要)?(?:你)?(?:拍板|决定)(?:的事|的事情|事项)?[。.！!]*$/;
+var NOTHING = /^(?:今天|今日|目前|暂时|这次)?[，,\s]*(?:没有|无|暂无)(?:需要|要|待)?(?:你)?(?:拍板|决定)(?:的事|的事情|事项)?[。.！!]*$/;
 function decisionsFrom(summary3) {
   const lines = String(summary3 ?? "").split(/\r?\n/);
-  const start = lines.findIndex((line) => plain2(line) === "待你拍板" || isHeading(line) && DECISION_HEADING.test(plain2(line)));
+  const start = lines.findIndex((line) => {
+    if (!line.includes("待你拍板")) return false;
+    const label = plain2(line);
+    return isHeading(line) ? !NOTHING.test(label) : PLAIN_DECISION_HEADING.test(label);
+  });
   if (start < 0) return null;
   const items = [];
   for (const line of lines.slice(start + 1)) {
@@ -15524,9 +15736,9 @@ var data = null, sequence2 = 0, registered = false, panelError = false;
 var account2 = () => state.account || "V字";
 var root = () => document.querySelector("#ai-experiments");
 function paint2() {
-  const node3 = root();
-  if (!node3 || state.page !== "ai-reports") return;
-  node3.innerHTML = data ? renderReportReview(data, { account: account2(), ai: reviewAiView() }) : panelError ? '<p role="alert">复盘资料读取失败。 <button type="button" class="btn small" data-retry-review>重试</button></p>' : '<p role="status">正在读取复盘资料…</p>';
+  const node4 = root();
+  if (!node4 || state.page !== "ai-reports") return;
+  node4.innerHTML = data ? renderReportReview(data, { account: account2(), ai: reviewAiView() }) : panelError ? '<p role="alert">复盘资料读取失败。 <button type="button" class="btn small" data-retry-review>重试</button></p>' : '<p role="status">正在读取复盘资料…</p>';
 }
 function register() {
   if (registered) return;
@@ -15862,8 +16074,8 @@ var body3 = (report) => `<div class="review-markdown review-weekly-body">${rende
 function renderWeeklyReview(data3, vm2) {
   const [latest2, ...older] = weeklyReviews(data3.reports, vm2.account);
   if (!latest2) return "";
-  const weekStart2 = currentWeekStart(vm2.now);
-  const isCurrentWeek = weekStart2 && String(latest2.period_end || "") >= weekStart2;
+  const weekStart3 = currentWeekStart(vm2.now);
+  const isCurrentWeek = weekStart3 && String(latest2.period_end || "") >= weekStart3;
   const heading = isCurrentWeek ? "本周复盘" : "上周复盘";
   const pendingBadge = isCurrentWeek ? "" : '<span class="review-weekly-badge">本周周报待周日生成</span>';
   const earlier = older.length ? `<details class="review-weekly-older"><summary>往期周复盘（${older.length} 份）</summary><div class="review-weekly-tl">${older.map((report) => `<details class="review-weekly-week"><summary><span class="review-weekly-date">${e(range(report))}</span><span class="review-weekly-preview">${e(weeklyPreview(report.summary_md))}</span></summary>${body3(report)}</details>`).join("")}</div></details>` : "";
@@ -17920,13 +18132,13 @@ init_state();
 var registered3 = false;
 var visible2 = () => state.page === "settings" && state.settingsTab === "ai";
 function paint3() {
-  const node3 = document.querySelector("#ai-settings");
-  if (!visible2() || !node3) return;
-  const active5 = document.activeElement, focus = node3.contains(active5) && active5.dataset.aiSetting ? [
+  const node4 = document.querySelector("#ai-settings");
+  if (!visible2() || !node4) return;
+  const active5 = document.activeElement, focus = node4.contains(active5) && active5.dataset.aiSetting ? [
     active5.dataset.aiSetting,
     active5.dataset.aiFeature || ""
   ] : null;
-  node3.outerHTML = renderAiSettings(reviewAiView());
+  node4.outerHTML = renderAiSettings(reviewAiView());
   if (focus) document.querySelector(`#ai-settings [data-ai-setting="${focus[0]}"]${focus[1] ? `[data-ai-feature="${focus[1]}"]` : ""}`)?.focus({ preventScroll: true });
 }
 function register2() {
@@ -18081,30 +18293,30 @@ function syncViewFromRoute() {
 }
 function focusBenchmark(id2) {
   if (!id2) return;
-  const node3 = document.getElementById(`review-benchmark-${encodeURIComponent(id2)}`);
-  if (!node3 || !root2()?.contains(node3)) return;
-  node3.scrollIntoView({ block: "start" });
-  node3.focus({ preventScroll: true });
+  const node4 = document.getElementById(`review-benchmark-${encodeURIComponent(id2)}`);
+  if (!node4 || !root2()?.contains(node4)) return;
+  node4.scrollIntoView({ block: "start" });
+  node4.focus({ preventScroll: true });
 }
 var searchTimer;
 var returnFocusId = "", returnScroll = 0;
 function syncReviewFullscreen() {
-  const node3 = root2(), button2 = node3?.querySelector('[data-review-action="toggle-fullscreen"]');
+  const node4 = root2(), button2 = node4?.querySelector('[data-review-action="toggle-fullscreen"]');
   if (!button2) return;
-  const active5 = node3.classList.contains("review-list-fullscreen");
+  const active5 = node4.classList.contains("review-list-fullscreen");
   button2.textContent = active5 ? "退出全屏" : "全屏展示";
   button2.setAttribute("aria-pressed", String(active5));
 }
 async function toggleReviewFullscreen() {
-  const node3 = root2();
-  if (!node3) return;
-  if (node3.classList.contains("review-list-fullscreen")) {
-    node3.classList.remove("review-list-fullscreen");
-    if (document.fullscreenElement === node3) await document.exitFullscreen().catch(() => {
+  const node4 = root2();
+  if (!node4) return;
+  if (node4.classList.contains("review-list-fullscreen")) {
+    node4.classList.remove("review-list-fullscreen");
+    if (document.fullscreenElement === node4) await document.exitFullscreen().catch(() => {
     });
   } else {
-    node3.classList.add("review-list-fullscreen");
-    if (node3.requestFullscreen) await node3.requestFullscreen().catch(() => {
+    node4.classList.add("review-list-fullscreen");
+    if (node4.requestFullscreen) await node4.requestFullscreen().catch(() => {
     });
   }
   syncReviewFullscreen();
@@ -18118,27 +18330,27 @@ var aiContext = () => ({
   }
 });
 function paintContentReviewPage() {
-  const node3 = root2();
-  if (!node3) return;
+  const node4 = root2();
+  if (!node4) return;
   vm.ai = reviewAiView();
   const focused = document.activeElement;
   const aiSelection = focused?.dataset?.aiOnce;
   const search = focused?.matches("[data-review-search]") ? focused : null;
-  const open = new Set([...node3.querySelectorAll("[data-review-keep-open][open]")].map((el3) => el3.dataset.reviewKeepOpen));
-  node3.innerHTML = renderContentReviewContent(data2, vm);
-  for (const details of node3.querySelectorAll("[data-review-keep-open]")) {
+  const open = new Set([...node4.querySelectorAll("[data-review-keep-open][open]")].map((el3) => el3.dataset.reviewKeepOpen));
+  node4.innerHTML = renderContentReviewContent(data2, vm);
+  for (const details of node4.querySelectorAll("[data-review-keep-open]")) {
     details.open = open.has(details.dataset.reviewKeepOpen);
   }
-  if (aiSelection) node3.querySelector(`[data-ai-once="${aiSelection}"]`)?.focus({ preventScroll: true });
-  const nextSearch = search && node3.querySelector("[data-review-search]");
+  if (aiSelection) node4.querySelector(`[data-ai-once="${aiSelection}"]`)?.focus({ preventScroll: true });
+  const nextSearch = search && node4.querySelector("[data-review-search]");
   if (nextSearch) {
     nextSearch.value = search.value;
     nextSearch.focus({ preventScroll: true });
     if (search.selectionStart !== null) nextSearch.setSelectionRange(search.selectionStart, search.selectionEnd, search.selectionDirection);
   }
   syncReviewFullscreen();
-  const dialog = node3.querySelector('[role="dialog"]');
-  for (const child of node3.children) if (child !== dialog?.parentElement && dialog) child.inert = true;
+  const dialog = node4.querySelector('[role="dialog"]');
+  for (const child of node4.children) if (child !== dialog?.parentElement && dialog) child.inert = true;
   if (dialog) dialog.querySelector(".review-drawer-close")?.focus({ preventScroll: true });
 }
 async function loadContentReview(context) {
@@ -18193,8 +18405,8 @@ function closeArticle() {
   vm.article = "";
   writeRoute({ article: "" });
   paintContentReviewPage();
-  const node3 = [...root2()?.querySelectorAll("[data-review-article]") || []].find((el3) => el3.dataset.reviewArticle === returnFocusId);
-  node3?.focus({ preventScroll: true });
+  const node4 = [...root2()?.querySelectorAll("[data-review-article]") || []].find((el3) => el3.dataset.reviewArticle === returnFocusId);
+  node4?.focus({ preventScroll: true });
   window.scrollTo({ top: returnScroll, behavior: "instant" });
 }
 function changeTrend(target) {
@@ -18257,9 +18469,9 @@ function describeTrendPoint(event, leaving) {
   if (target && root2()?.contains(target)) target.textContent = leaving ? target.dataset.default : point.dataset.trendReadout;
 }
 function onReviewClick(event) {
-  const node3 = root2();
+  const node4 = root2();
   const benchmarkLink = event.target.closest?.("a[data-review-benchmark]");
-  if (benchmarkLink && node3?.contains(benchmarkLink)) {
+  if (benchmarkLink && node4?.contains(benchmarkLink)) {
     event.preventDefault();
     vm.article = "";
     vm.secondary = "library";
@@ -18271,7 +18483,7 @@ function onReviewClick(event) {
   }
   if (event.target.closest?.("a")) return;
   const target = event.target.closest?.("button,[data-review-row]");
-  if (!target || !node3?.contains(target)) return;
+  if (!target || !node4?.contains(target)) return;
   if (target.dataset.reviewAction === "toggle-fullscreen") {
     void toggleReviewFullscreen();
     return;
@@ -18282,7 +18494,7 @@ function onReviewClick(event) {
     vm.article = "";
     writeRoute({ view: "overview", section: "attention", article: "" });
     paintContentReviewPage();
-    const history2 = node3.querySelector("#review-health-history");
+    const history2 = node4.querySelector("#review-health-history");
     history2?.scrollIntoView({ behavior: "smooth", block: "start" });
     history2?.focus({ preventScroll: true });
     return;
@@ -18345,9 +18557,9 @@ function onReviewClick(event) {
   }
 }
 function onReviewKeydown(event) {
-  const node3 = root2();
-  if (!node3?.contains(event.target)) return;
-  const dialog = node3.querySelector('[role="dialog"]');
+  const node4 = root2();
+  if (!node4?.contains(event.target)) return;
+  const dialog = node4.querySelector('[role="dialog"]');
   if (dialog) {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -18367,7 +18579,7 @@ function onReviewKeydown(event) {
     }
     return;
   }
-  if (event.key === "Escape" && node3.classList.contains("review-list-fullscreen")) {
+  if (event.key === "Escape" && node4.classList.contains("review-list-fullscreen")) {
     event.preventDefault();
     void toggleReviewFullscreen();
     return;
@@ -18385,7 +18597,7 @@ function onReviewKeydown(event) {
   }
   if (event.target.matches("[data-review-view]") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
     event.preventDefault();
-    const enabled = [...node3.querySelectorAll("[data-review-view]:not([disabled])")];
+    const enabled = [...node4.querySelectorAll("[data-review-view]:not([disabled])")];
     const index = enabled.indexOf(event.target), step = event.key === "ArrowRight" ? 1 : -1;
     const next = event.key === "Home" ? enabled[0] : event.key === "End" ? enabled.at(-1) : enabled[(index + step + enabled.length) % enabled.length];
     if (next) chooseArticleView(next.dataset.reviewView);
@@ -18398,11 +18610,11 @@ function registerEvents() {
     if (root2() && !vm.loading) paintContentReviewPage();
   });
   document.addEventListener("fullscreenchange", () => {
-    const node3 = root2();
-    if (node3?.classList.contains("review-list-fullscreen") && !document.fullscreenElement && node3.dataset.nativeFullscreen === "true") {
-      node3.classList.remove("review-list-fullscreen");
-      node3.dataset.nativeFullscreen = "";
-    } else if (node3 && document.fullscreenElement === node3) node3.dataset.nativeFullscreen = "true";
+    const node4 = root2();
+    if (node4?.classList.contains("review-list-fullscreen") && !document.fullscreenElement && node4.dataset.nativeFullscreen === "true") {
+      node4.classList.remove("review-list-fullscreen");
+      node4.dataset.nativeFullscreen = "";
+    } else if (node4 && document.fullscreenElement === node4) node4.dataset.nativeFullscreen = "true";
     syncReviewFullscreen();
   });
   document.addEventListener("input", onArticleSearch);
@@ -18412,8 +18624,8 @@ function registerEvents() {
   document.addEventListener("mouseout", (event) => describeTrendPoint(event, true));
   document.addEventListener("change", (event) => {
     const target = event.target;
-    const node3 = root2();
-    if (!node3?.contains(target) || vm.loading || vm.error) return;
+    const node4 = root2();
+    if (!node4?.contains(target) || vm.loading || vm.error) return;
     if (reviewAiInput(target)) return;
     if (target.dataset.reviewTrend) {
       changeTrend(target);
@@ -18910,10 +19122,10 @@ function offlineStatusLabel(state2) {
   return "查看同步状态";
 }
 function textNode(document2, tag2, text, className) {
-  const node3 = document2.createElement(tag2);
-  node3.textContent = text;
-  if (className) node3.className = className;
-  return node3;
+  const node4 = document2.createElement(tag2);
+  node4.textContent = text;
+  if (className) node4.className = className;
+  return node4;
 }
 function readable(value) {
   if (!value) return "（线上已不存在）";
@@ -19198,7 +19410,7 @@ init_todos_state();
 init_runtime();
 init_toast();
 var activeWindow = null, opening = false;
-function node2(doc, tag2, text = "", className = "") {
+function node3(doc, tag2, text = "", className = "") {
   const result = doc.createElement(tag2);
   result.textContent = text;
   if (className) result.className = className;
@@ -19210,55 +19422,55 @@ function makeView(pip) {
   doc.title = "好多鱼桌面便签";
   for (const link of document.querySelectorAll('link[rel="stylesheet"]')) doc.head.append(link.cloneNode());
   doc.body.className = "floating-workbench";
-  const main = node2(doc, "main", "", "floating-main");
-  const head = node2(doc, "header", "", "floating-head");
-  head.append(node2(doc, "time", "", "floating-date"));
-  const close = node2(doc, "button", "", "floating-close");
+  const main = node3(doc, "main", "", "floating-main");
+  const head = node3(doc, "header", "", "floating-head");
+  head.append(node3(doc, "time", "", "floating-date"));
+  const close = node3(doc, "button", "", "floating-close");
   close.type = "button";
   close.setAttribute("aria-label", "关闭便签");
   head.append(close);
   close.addEventListener("click", () => pip.close());
-  const tabs = node2(doc, "nav", "", "floating-tabs");
+  const tabs = node3(doc, "nav", "", "floating-tabs");
   tabs.setAttribute("aria-label", "便签内容");
   for (const [id2, text] of [["todos", "今日待办"], ["notes", "今日碎碎念"]]) {
-    const button2 = node2(doc, "button", text);
+    const button2 = node3(doc, "button", text);
     button2.type = "button";
     button2.dataset.tab = id2;
     tabs.append(button2);
   }
-  const offline = node2(doc, "p", "", "floating-offline");
+  const offline = node3(doc, "p", "", "floating-offline");
   offline.setAttribute("role", "status");
-  const todo = node2(doc, "section", "", "floating-panel");
+  const todo = node3(doc, "section", "", "floating-panel");
   todo.dataset.panel = "todos";
-  todo.append(node2(doc, "h2", "⌄  今日待办", "floating-group-title"));
-  const todoMessage = node2(doc, "p", "", "floating-message");
+  todo.append(node3(doc, "h2", "⌄  今日待办", "floating-group-title"));
+  const todoMessage = node3(doc, "p", "", "floating-message");
   todoMessage.setAttribute("role", "alert");
-  const todoList = node2(doc, "ul", "", "floating-list");
+  const todoList = node3(doc, "ul", "", "floating-list");
   todo.append(todoMessage, todoList);
-  const notes2 = node2(doc, "section", "", "floating-panel");
+  const notes2 = node3(doc, "section", "", "floating-panel");
   notes2.dataset.panel = "notes";
   notes2.hidden = true;
-  notes2.append(node2(doc, "h2", "⌄  今日碎碎念", "floating-group-title"));
-  const noteList = node2(doc, "ul", "", "floating-note-list");
-  const newNote = node2(doc, "button", "写一条");
+  notes2.append(node3(doc, "h2", "⌄  今日碎碎念", "floating-group-title"));
+  const noteList = node3(doc, "ul", "", "floating-note-list");
+  const newNote = node3(doc, "button", "写一条");
   newNote.type = "button";
-  const notesInput = node2(doc, "textarea");
+  const notesInput = node3(doc, "textarea");
   notesInput.placeholder = "写下一点想说的话…";
   notesInput.setAttribute("aria-label", "碎碎念内容");
   notesInput.rows = 5;
-  const labels4 = node2(doc, "fieldset", "", "floating-labels");
-  labels4.append(node2(doc, "legend", "标签（可多选）"));
-  const options3 = node2(doc, "div");
+  const labels4 = node3(doc, "fieldset", "", "floating-labels");
+  labels4.append(node3(doc, "legend", "标签（可多选）"));
+  const options3 = node3(doc, "div");
   labels4.append(options3);
-  const noteMessage = node2(doc, "p", "", "floating-message");
+  const noteMessage = node3(doc, "p", "", "floating-message");
   noteMessage.setAttribute("role", "status");
-  const noteActions = node2(doc, "div", "", "floating-actions");
-  const send = node2(doc, "button", "发送");
+  const noteActions = node3(doc, "div", "", "floating-actions");
+  const send = node3(doc, "button", "发送");
   send.type = "button";
-  const check2 = node2(doc, "button", "核对保存结果");
+  const check2 = node3(doc, "button", "核对保存结果");
   check2.type = "button";
   check2.hidden = true;
-  const retry = node2(doc, "button", "重试原保存");
+  const retry = node3(doc, "button", "重试原保存");
   retry.type = "button";
   retry.hidden = true;
   noteActions.append(send, check2, retry);
@@ -19293,18 +19505,18 @@ function paintTodo(view3) {
   for (const item of day10.items) {
     const removal = day10.removals.get(item.id);
     if (item.deleted_at || removal && removal.phase !== "restoring") continue;
-    const li = node2(view3.doc, "li"), label = node2(view3.doc, "label"), check2 = node2(view3.doc, "input");
+    const li = node3(view3.doc, "li"), label = node3(view3.doc, "label"), check2 = node3(view3.doc, "input");
     check2.type = "checkbox";
     check2.dataset.todoId = item.id;
     check2.dataset.date = day10.date;
     check2.checked = day10.updates.has(item.id) ? day10.updates.get(item.id) : Boolean(item.completed);
     check2.disabled = !day10.loaded || todoBusy(day10, item.id);
-    label.append(check2, node2(view3.doc, "span", item.text));
+    label.append(check2, node3(view3.doc, "span", item.text));
     li.append(label);
     if (check2.checked) li.classList.add("is-complete");
     fragment.append(li);
   }
-  if (!day10.items.some((item) => !item.deleted_at) && day10.loaded) fragment.append(node2(view3.doc, "li", "今天还没有待办。", "floating-empty"));
+  if (!day10.items.some((item) => !item.deleted_at) && day10.loaded) fragment.append(node3(view3.doc, "li", "今天还没有待办。", "floating-empty"));
   view3.todoList.replaceChildren(fragment);
 }
 function paintNotes(view3) {
@@ -19313,8 +19525,8 @@ function paintNotes(view3) {
   const text = item?.draft || "";
   const fragment = view3.doc.createDocumentFragment();
   for (const record of snap?.entries || []) {
-    const row = node2(view3.doc, "li");
-    const content2 = record.legacy ? node2(view3.doc, "div") : node2(view3.doc, "button");
+    const row = node3(view3.doc, "li");
+    const content2 = record.legacy ? node3(view3.doc, "div") : node3(view3.doc, "button");
     if (!record.legacy) {
       content2.type = "button";
       content2.dataset.noteId = record.id;
@@ -19326,8 +19538,8 @@ function paintNotes(view3) {
       { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
     ).format(new Date(time3)) : "";
     content2.append(
-      node2(view3.doc, "small", [caption, record.legacy ? "原有记录 · 只读" : record.dirty ? "草稿" : ""].filter(Boolean).join(" · ")),
-      node2(view3.doc, "span", record.dirty ? record.draft : record.draft ?? record.serverText ?? "")
+      node3(view3.doc, "small", [caption, record.legacy ? "原有记录 · 只读" : record.dirty ? "草稿" : ""].filter(Boolean).join(" · ")),
+      node3(view3.doc, "span", record.dirty ? record.draft : record.draft ?? record.serverText ?? "")
     );
     row.append(content2);
     fragment.append(row);
@@ -19344,10 +19556,10 @@ function paintNotes(view3) {
   if (JSON.stringify(current4) !== JSON.stringify(available)) {
     const fragment2 = view3.doc.createDocumentFragment();
     for (const name of available) {
-      const label = node2(view3.doc, "label"), input = node2(view3.doc, "input");
+      const label = node3(view3.doc, "label"), input = node3(view3.doc, "input");
       input.type = "checkbox";
       input.value = name;
-      label.append(input, node2(view3.doc, "span", name));
+      label.append(input, node3(view3.doc, "span", name));
       fragment2.append(label);
     }
     view3.options.replaceChildren(fragment2);
