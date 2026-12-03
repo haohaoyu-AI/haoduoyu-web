@@ -417,9 +417,9 @@ async function saveDraft(db,request,owner,input,env,origin) {
   const title=reviewSpecs.articles.fields.title(input.title);
   const alternate_titles=reviewSpecs.articles.fields.alternate_titles(input.alternate_titles??null);
   if(!alternate_titles)throw fail(400,'VALIDATION_ERROR','草稿必须带 4 条备选标题 alternate_titles');
+  // 待发布可以没有对标。不传或 null 就留空，不补假标题或假链接。传入的 sample_url 仍须是真实链接。
   const sample_title=reviewSpecs.articles.fields.sample_title(input.sample_title??null);
   const sample_url=reviewSpecs.articles.fields.sample_url(input.sample_url??null);
-  if(!sample_title||!sample_url)throw fail(400,'VALIDATION_ERROR','草稿必须带对标原文标题 sample_title 和链接 sample_url');
   const reference_article_id=input.reference_article_id==null?null:reviewSpecs.articles.fields.reference_article_id(input.reference_article_id);
   const suppliedSavedAt=input.draft_saved_at==null?null:reviewSpecs.articles.fields.draft_saved_at(input.draft_saved_at);
   const requestedId=input.id==null?null:input.id;

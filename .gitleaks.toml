@@ -25,3 +25,12 @@ condition = "AND"
 regexTarget = "secret"
 paths = ['''^\.ci/public-assets\.json$''']
 regexes = ['''^07ac57a959eacb5195775cdb8572da56f4fb1a58ef7ae9e717e89d5de7204885$''']
+
+# SHA-256 of public/openapi.json after sample_title and sample_url became optional on pending drafts.
+[[allowlists]]
+description = "Public openapi.json artifact checksum"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^\.ci/public-assets\.json$''']
+regexes = ['''^811b79065b3471b9ca93e35defaad93efb33bb5070e61062cd64afc6e2a04470$''']
