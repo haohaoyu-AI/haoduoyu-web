@@ -17,11 +17,14 @@ regexes = [
   '''^02d875ec592080e3040e94b5032141916a6fecca4da562076855ac7b115c112d$''',
 ]
 
-# SHA-256 of the public tokens.css built for PR #196.
+# Verified SHA-256 of public/tokens.css for PRs #196 and #263.
 [[allowlists]]
 description = "Public tokens.css artifact checksum"
 targetRules = ["generic-api-key"]
 condition = "AND"
 regexTarget = "secret"
 paths = ['''^\.ci/public-assets\.json$''']
-regexes = ['''^07ac57a959eacb5195775cdb8572da56f4fb1a58ef7ae9e717e89d5de7204885$''']
+regexes = [
+  '''^07ac57a959eacb5195775cdb8572da56f4fb1a58ef7ae9e717e89d5de7204885$''',
+  '''^491b4047ed75838071808d83795f779a7aca01346119ff18c8294c5e1ddd5e7b$''',
+]

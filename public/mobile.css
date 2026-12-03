@@ -236,3 +236,26 @@
 }
 @keyframes touch-page-in { from { opacity: 0; translate: 5px; } }
 @keyframes touch-page-back { from { opacity: 0; translate: -5px; } }
+
+/* On phones, keep day navigation together above the day's content. */
+@media (max-width:767px) {
+  #daily-notes .notes-date-controls, #todo-date-bar .daily-todo-dates {
+    display:grid; grid-template-columns:44px minmax(0,1fr) 44px auto;
+    align-items:center; gap:4px; width:100%; min-width:0; box-sizing:border-box;
+    padding:4px; border:1px solid var(--color-divider);
+    border-radius:var(--skin-radius-card,16px); background:var(--site-card-bg);
+  }
+  #daily-notes .notes-date-controls { order:-2; flex:1 0 100%; }
+  #daily-notes .notes-date-label { width:100%; min-width:0; padding:0; }
+  #daily-notes .notes-date-controls .input, #todo-date-bar .daily-todo-dates .input {
+    width:100%; max-width:none; min-width:0; height:44px; min-height:44px;
+    padding-inline:6px; text-align:center; font-size:16px; font-variant-numeric:tabular-nums;
+  }
+  #daily-notes .notes-date-controls > .btn:not(.text), #todo-date-bar .btn:not(.text) {
+    width:44px; min-width:44px; min-height:44px; padding:0; font-size:22px;
+    background:transparent; border:0; box-shadow:none;
+  }
+  #daily-notes .notes-date-controls > .btn.text, #todo-date-bar .btn.text {
+    min-width:48px; min-height:44px; padding-inline:8px; white-space:nowrap; font-size:14px;
+  }
+}
