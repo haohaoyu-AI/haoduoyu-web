@@ -4,7 +4,8 @@ import {visibleWorkReminders} from '../core/work-reminders-state.mjs';
 
 // 待拍板: only the "待你拍板" part of Grok's daily reminder, so the questions waiting for a reply are not buried.
 // Replies still happen in the chat with Grok; this page only shows what is waiting.
-const DECISION_HEADING = /待你拍板/;
+// Formatted headings can include a number, emoji or explanation. A plain mention in prose is not a section.
+const DECISION_HEADING = /(?:^|[^\p{L}])待你拍板(?:$|[^\p{L}]|的事)/u;
 const plain = line => line.replace(/^[\s#>*_]+|[\s*_:：]+$/g, '').trim();
 // A heading is a Markdown heading, a line that is only bold text, or a short line ending in a colon.
 const isHeading = line => /^#{1,6}\s/.test(line) || /^\s*\*\*[^*]+\*\*\s*[:：]?\s*$/.test(line) || /^\s*[^\s\d-].{0,12}[:：]\s*$/.test(line);
@@ -14,7 +15,7 @@ const NOTHING = /^(?:今天|今日|目前|暂时|这次)?[，,\s]*(?:没有|无|
 /** The "待你拍板" items of one reminder: null when the reminder has no such heading, [] when the heading is empty. */
 export function decisionsFrom(summary) {
   const lines = String(summary ?? '').split(/\r?\n/);
-  const start = lines.findIndex(line => DECISION_HEADING.test(line) && (isHeading(line) || plain(line).length <= 12));
+  const start = lines.findIndex(line => plain(line) === '待你拍板' || isHeading(line) && DECISION_HEADING.test(plain(line)));
   if (start < 0) return null;
   const items = [];
   for (const line of lines.slice(start + 1)) {
@@ -29,7 +30,7 @@ export function decisionsFrom(summary) {
   return items;
 }
 
-/** Every visible reminder of one day, reduced to its decisions; a reminder without the heading is shown whole. */
+/** Every visible reminder of one day, reduced to its decisions; null marks a reminder without the section. */
 export function dayDecisions(items = []) {
   return visibleWorkReminders(items).map(row => ({row, decisions: decisionsFrom(row.summary)}));
 }

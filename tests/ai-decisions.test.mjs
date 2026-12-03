@@ -12,6 +12,8 @@ test('only the 待你拍板 items are taken, with wrapped lines kept on their it
   assert.equal(decisionCount([{summary:SAMPLE}]),2);
   assert.deepEqual(decisionsFrom('## 待你拍板\n- 合成：一件\n## 其他\n- 不算'),['合成：一件']);
   assert.deepEqual(decisionsFrom('**待你拍板**\n\n**数据**\n- 不算'),[],'an empty section means nothing waits');
+  assert.equal(decisionsFrom('今天没有待你拍板的事\n- 合成：已发周报'),null);
+  assert.deepEqual(decisionsFrom('**三、待你拍板（1 件）**\n- 合成：换图？'),['合成：换图？']);
   assert.equal(decisionsFrom('合成：没有这一段\n- 一条'),null);
 });
 
@@ -36,7 +38,7 @@ test('statuses Grok writes after a chat reply are shown as a mark, and history i
   assert.match(history,/is-wait/);assert.match(history,/11月13日 · 2 件/);assert.match(history,/11月12日 · 无待拍板/);
 });
 
-test('open decisions leave out the ones Grok has already marked, so a fully answered day folds to one line', async () => {
+test('open decisions leave out the ones Grok has already marked, so a fully answered day folds the card away', async () => {
   const {openDecisionCount, decisionCount} = await import('../web/pages/ai-decisions.mjs');
   const row = summary => [{id:'r', date:'2026-11-22', summary, deleted_at:null}];
   const answered = row('## 待你拍板\n1. 要不要换标题（已采纳）\n2. 周日改规则 — 待定');
