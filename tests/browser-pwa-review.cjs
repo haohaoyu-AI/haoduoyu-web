@@ -173,8 +173,13 @@ async function checkReview(browser,origin) {
     await page.waitForFunction(old=>document.querySelector('#ai-decision-title span')?.textContent!==old,oldHeading);
     reminderItems=[];
     await page.evaluate(()=>window.trip(31000));
-    await page.locator('.ai-decision-top').waitFor({state:'hidden'});
+    const fold = page.locator('.ai-decision-top > summary');
+    await page.getByText('待拍板 · 0', {exact:true}).waitFor();
+    assert.equal(await fold.isVisible(), true);
     assert.equal(await page.locator('[data-ai-decision-history]').isVisible(),false);
+    await fold.focus(); await page.keyboard.press('Enter');
+    await page.getByText('这一天没有待拍板的事项。').waitFor();
+    assert.equal(await page.locator('[data-ai-decision-history]').isVisible(),true);
     assert.equal(await page.evaluate(()=>window.blinked),false);
     record('independent-review',{settingsFocus:'ai',...gestures,rapidTrips:4,
       rapidIdeaReads:0,unchangedIdeaReads:1,unchangedNodePreserved:true,changedIdeasAnimated:false,reminderLoadingFlash:false,desktopVibrationSetting:false});

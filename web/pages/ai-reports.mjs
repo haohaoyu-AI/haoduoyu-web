@@ -5,14 +5,14 @@ import {visibleWorkReminders} from '../core/work-reminders-state.mjs';
 import {decisionCards,decisionHistory,openDecisionCount} from './ai-decisions.mjs';
 
 export function renderAiReports() {
-  // Hide the whole card, including history, until today’s reminders arrive.
   return `<section id="ai-reports" aria-label="AI 日报">
     <div class="ai-board">
-      <section class="ai-panel ai-decision-top" aria-labelledby="ai-decision-title" hidden>
+      <details class="ai-panel ai-decision-top" hidden>
+        <summary><h2 class="ai-decision-head" id="ai-decision-title">待拍板</h2></summary>
         <p id="ai-reminder-status" role="status"></p><div id="ai-reminder-list"></div>
         <details class="ai-decision-more"><summary data-ai-decision-history>看前 7 天的待拍板</summary>
         <div id="ai-decision-history"></div></details>
-      </section>
+      </details>
       <section class="ai-panel ai-report-panel" aria-labelledby="ai-report-panel-title">
       <header class="ai-panel-head"><h2 id="ai-report-panel-title">汇报</h2>
       <div class="page-tabs segmented ai-daily-tabs" role="group" aria-label="汇报类型">
@@ -136,11 +136,15 @@ export function paintAiDailyReminders(data, error = '', loading = false) {
   const date = data?.date || dailyNotesToday(), day = date === dailyNotesToday() ? `今天 · ${reportDayTitle(date)}` : reportDayTitle(date);
   const open = openDecisionCount(items);
   const box = root.querySelector('#ai-reminder-list'), card = root.querySelector('.ai-decision-top');
-  // While reading, the card stays as it was, so it never flashes open on an empty day.
-  if (loading) { box.innerHTML = ''; return; }
-  // A failed read still shows, so a missed reminder is not mistaken for an empty day.
-  if (card) card.hidden = !open && !error;
-  box.innerHTML = !open || error ? '' : `<h2 class="ai-decision-head" id="ai-decision-title">待拍板 <b>${open}</b><span>${e(day)}</span></h2>` +
+  if (loading) return;
+  const mode = error ? 'error' : open ? 'items' : 'empty';
+  // Leave the reader's fold alone on a refresh. New items or a failed read open it.
+  if (mode !== card.dataset.mode) card.open = mode !== 'empty';
+  card.dataset.mode = mode;
+  card.hidden = false;
+  root.querySelector('#ai-decision-title').innerHTML = error ? '待拍板' : open ?
+    `待拍板 <b>${open}</b><span>${e(day)}</span>` : '待拍板 · 0';
+  box.innerHTML = error ? '' : !open ? '<p class="ai-decision-how">这一天没有待拍板的事项。</p>' :
     '<p class="ai-decision-how">看完去和 Grok 说就行；完整内容在下面的日报里。</p>' + decisionCards(items);
 }
 /** Earlier days of 待拍板, loaded only when asked for. */

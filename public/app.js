@@ -14709,11 +14709,12 @@ init_daily_notes_state();
 function renderAiReports() {
   return `<section id="ai-reports" aria-label="AI 日报">
     <div class="ai-board">
-      <section class="ai-panel ai-decision-top" aria-labelledby="ai-decision-title" hidden>
+      <details class="ai-panel ai-decision-top" hidden>
+        <summary><h2 class="ai-decision-head" id="ai-decision-title">待拍板</h2></summary>
         <p id="ai-reminder-status" role="status"></p><div id="ai-reminder-list"></div>
         <details class="ai-decision-more"><summary data-ai-decision-history>看前 7 天的待拍板</summary>
         <div id="ai-decision-history"></div></details>
-      </section>
+      </details>
       <section class="ai-panel ai-report-panel" aria-labelledby="ai-report-panel-title">
       <header class="ai-panel-head"><h2 id="ai-report-panel-title">汇报</h2>
       <div class="page-tabs segmented ai-daily-tabs" role="group" aria-label="汇报类型">
@@ -14832,12 +14833,13 @@ function paintAiDailyReminders(data3, error2 = "", loading = false) {
   const date2 = data3?.date || dailyNotesToday(), day10 = date2 === dailyNotesToday() ? `今天 · ${reportDayTitle(date2)}` : reportDayTitle(date2);
   const open = openDecisionCount(items);
   const box = root3.querySelector("#ai-reminder-list"), card3 = root3.querySelector(".ai-decision-top");
-  if (loading) {
-    box.innerHTML = "";
-    return;
-  }
-  if (card3) card3.hidden = !open && !error2;
-  box.innerHTML = !open || error2 ? "" : `<h2 class="ai-decision-head" id="ai-decision-title">待拍板 <b>${open}</b><span>${e(day10)}</span></h2><p class="ai-decision-how">看完去和 Grok 说就行；完整内容在下面的日报里。</p>` + decisionCards(items);
+  if (loading) return;
+  const mode = error2 ? "error" : open ? "items" : "empty";
+  if (mode !== card3.dataset.mode) card3.open = mode !== "empty";
+  card3.dataset.mode = mode;
+  card3.hidden = false;
+  root3.querySelector("#ai-decision-title").innerHTML = error2 ? "待拍板" : open ? `待拍板 <b>${open}</b><span>${e(day10)}</span>` : "待拍板 · 0";
+  box.innerHTML = error2 ? "" : !open ? '<p class="ai-decision-how">这一天没有待拍板的事项。</p>' : '<p class="ai-decision-how">看完去和 Grok 说就行；完整内容在下面的日报里。</p>' + decisionCards(items);
 }
 function paintDecisionHistory(days, { loading = false, error: error2 = "" } = {}) {
   const box = document.querySelector("#ai-decision-history");

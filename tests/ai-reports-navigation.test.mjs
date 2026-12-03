@@ -22,12 +22,11 @@ test('AI reports are reachable in public and private desktop and mobile navigati
 test('report reading page has no report entry controls and offers date navigation', () => {
   const html = renderAiReports();
   assert.doesNotMatch(html, /<(?:form|textarea)\b/i);
-  // The only fold is the 7-day 待拍板 history; 待拍板 itself sits on top of the page, not in a tab.
-  assert.equal((html.match(/<details\b/g) || []).length, 1);
+  // The decision card and its seven-day history each have a native fold.
+  assert.equal((html.match(/<details\b/g) || []).length, 2);
   assert.match(html, /<details class="ai-decision-more">/);
   assert.ok(html.indexOf('ai-decision-top') < html.indexOf('data-ai-daily-tab'));
-  // 待拍板 starts folded, its 看前 7 天 fold inside it, and shows only when something waits.
-  assert.match(html, /<section class="ai-panel ai-decision-top"[^>]*\shidden>(?:(?!<\/section>)[\s\S])*<details class="ai-decision-more">/);
+  assert.match(html, /<details class="ai-panel ai-decision-top" hidden>\s*<summary>/);
   assert.doesNotMatch(html, /data-ai-daily-tab="reminders"/);
   assert.doesNotMatch(html, /ai-report-(?:form|author|content|message|author-hint)/);
   assert.match(html, /id="ai-report-list-status"/);
@@ -97,7 +96,7 @@ test('report author is emphasized above four escaped, line-separated items', () 
 
 test('AI daily keeps original authors and renders unmatched reports separately', () => {
   const elements = new Map();
-  const root = {querySelector(selector) { if (!elements.has(selector)) elements.set(selector, {}); return elements.get(selector); }};
+  const root = {querySelector(selector) { if (!elements.has(selector)) elements.set(selector, {dataset:{}}); return elements.get(selector); }};
   const previous = globalThis.document; globalThis.document = {querySelector: () => root};
   try {
     const authors = ['Grok Bot-小小鱼', 'Gemini', 'ChatGPT-dot小鱼', '另一位作者'];
