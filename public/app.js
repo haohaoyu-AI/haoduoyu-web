@@ -14539,6 +14539,17 @@ function setupMobileViewport() {
   document.addEventListener("focusin", syncMobileViewport);
   document.addEventListener("focusout", () => requestAnimationFrame(syncMobileViewport));
 }
+function paintMobileBuildInfo() {
+  const label = document.querySelector(".mobile-build-info");
+  const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
+  if (!label || !meta?.content || !meta.dataset?.beijing) return;
+  const time3 = meta.dataset.beijing;
+  const app = window.HaoduoyuApp;
+  const version2 = typeof app?.version === "string" ? app.version.trim() : "";
+  label.textContent = version2 ? `App ${version2} · 网站 ${time3.slice(5)}` : `网站 ${meta.content} · ${time3.slice(5)}`;
+  const appTime = typeof app?.buildTime === "string" ? app.buildTime : "";
+  label.title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
+}
 
 // web/pages/workbench-settings.mjs
 init_touch_feedback();
@@ -18784,7 +18795,8 @@ function renderShell() {
   }
   $("#app").innerHTML = `<div class="shell" data-session="${runtime.sessionEpoch}" data-user="${e(state.me.id)}"><aside id="site-nav" class="sidebar" aria-label="主要导航"><div class="sidebar-brand"><a href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}" class="brand" data-nav="review"><span class="brand-mark">${icon("fish", 27)}</span><span class="brand-title">好多鱼工作台</span></a><button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
     "close"
-  )}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom">${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar"><span>好多鱼工作台</span><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
+  )}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom">${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar"><span class="mobile-brand">好多鱼工作台</span><small class="mobile-build-info"></small><a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
+  paintMobileBuildInfo();
   syncMenu();
   setupSidebarResize();
   setupMobileViewport();
@@ -20194,6 +20206,7 @@ function handlePopstate() {
   }
 }
 function registerEvents2() {
+  window.addEventListener("haoduoyu-app-ready", paintMobileBuildInfo);
   registerTodosClock();
   registerTouchPress();
   document.addEventListener("visibilitychange", refreshForeground);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
 import vm from 'node:vm';
-import {buildServiceWorkerAssets,shellAssetPaths} from '../scripts/service-worker-build.mjs';
+import {buildServiceWorkerAssets,buildStampedShell,shellAssetPaths} from '../scripts/service-worker-build.mjs';
 import {startServiceWorker} from '../web/offline/sw-client.mjs';
 
 const ORIGIN='https://haoduoyu.example';
@@ -81,6 +81,18 @@ test('build hashes every shell byte and canonical SW, with deterministic version
     assets:{...first.assets,'/api/v1/auth/me':'private'}}));
   const missing={...first.assets};delete missing['/mobile.css'];
   assert.throws(()=>buildServiceWorkerAssets({indexHtml:first.indexHtml,swSource:template,assets:missing}));
+});
+
+test('a new web version gets Beijing build time once, even when rebuilt on another day',()=>{
+  const source=fixture();
+  const first=buildStampedShell(source,new Date('2026-12-31T16:05:00Z'));
+  assert.match(first.indexHtml,/name="haoduoyu-web-build" content="1" data-beijing="2027-01-01 00:05"/);
+  const inputs={...first,assets:source.assets};
+  const later=new Date('2027-01-02T03:40:00Z');
+  assert.deepEqual(buildStampedShell(inputs,later),first);
+  const next=buildStampedShell({...inputs,assets:{...source.assets,'/app.js':'changed'}},later);
+  assert.match(next.indexHtml,/name="haoduoyu-web-build" content="2" data-beijing="2027-01-02 11:40"/);
+  assert.notEqual(first.version,next.version);
 });
 
 test('installation activates only after validating the complete generation and never claims pages',async()=>{

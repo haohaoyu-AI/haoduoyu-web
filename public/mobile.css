@@ -259,3 +259,12 @@
     min-width:48px; min-height:44px; padding-inline:8px; white-space:nowrap; font-size:14px;
   }
 }
+
+@media (max-width:767px) {
+  .mobile-bar .mobile-brand { flex:none; }
+  .mobile-bar .mobile-build-info {
+    flex:1; min-width:0; font-size:12px; font-weight:400; line-height:1.35;
+    color:var(--ink-2); font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+  }
+  .mobile-bar .mobile-build-info:empty { display:none; }
+}

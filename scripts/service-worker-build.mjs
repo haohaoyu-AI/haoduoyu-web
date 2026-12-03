@@ -60,3 +60,21 @@ export function buildServiceWorkerAssets({indexHtml, swSource, assets}) {
   const finalWorker = worker.replace(START + ' {} ' + END, START + ' ' + JSON.stringify(config) + ' ' + END);
   return {version, indexHtml: finalIndex, swSource: finalWorker, config};
 }
+
+// Stamp a new frontend generation once. Rebuilding the reviewed checkout must
+// reproduce the same offline hashes and exact Worker bytes at release time.
+export function buildStampedShell(inputs, now = new Date()) {
+  const {indexHtml} = inputs;
+  const stamp = /<meta name="haoduoyu-web-build" content="(\d+)" data-beijing="[^"]*">/;
+  const previous = stamp.exec(indexHtml);
+  const candidate = buildServiceWorkerAssets(inputs);
+  if (previous && candidate.indexHtml === indexHtml && candidate.swSource === inputs.swSource) return candidate;
+
+  const version = Number(previous?.[1] || 0) + 1;
+  const time = new Intl.DateTimeFormat('sv-SE', {
+    timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+  }).format(now);
+  const meta = `<meta name="haoduoyu-web-build" content="${version}" data-beijing="${time}">`;
+  const stamped = previous ? indexHtml.replace(stamp, meta) : indexHtml.replace('</head>', meta + '\n  </head>');
+  return buildServiceWorkerAssets({...inputs, indexHtml:stamped});
+}
