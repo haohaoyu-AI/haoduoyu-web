@@ -12,6 +12,7 @@ import {paintNoteEntries, IDEA_LABEL} from './pages/daily-notes.mjs';
 import {openNoteTodo} from './pages/ideas.mjs';
 import {closePopover, popover} from './ui/popover.mjs';
 import {paintBodySummary} from './body-summary-controller.mjs';
+import {cardLabels, historyModeFor, noteCardKind, paintNoteCards, rememberHistoryMode} from './notes-cards.mjs';
 import {renderLogin} from './pages/login.mjs';
 import {getOfflineRuntime, onOfflineRuntime} from './offline/runtime.mjs';
 import {isLocalDocument} from './offline/document.mjs';
@@ -26,6 +27,8 @@ let notesStore, entryStore, notesIdentity = '', notesEventsRegistered = false,
   notesConfirmDate = '', notesConfirmEntry = '', notesActiveCategory = '', notesRefreshPaused = false,
   notesDraftError = '', notesDraftRevision = 0;
 let notesView = 'today', historyMonth = '', historyDate = '', historyDays = new Map(), historySequence = 0;
+// 相邻月份的记录只给「按周」卡片数跨月的周和上周用，只读、按月缓存。
+let historyNeighbors = new Map();
 let scoreByDate = new Map(), scoreRecord = {date:'', score:null, version:0, status:'', saveId:'', pending:null, canEdit:false};
 let historyActiveLoad = null;
 let notesSelectedLabel = '生活', notesLabels = [], notesArchivedLabels = [], notesLabelsVerified = false,
@@ -407,6 +410,7 @@ function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = tr
     notesStores.clear(); entryStores.clear(); editorViews.clear(); notesIdentity = next;
     notesConfirmDate = ''; notesConfirmEntry = ''; notesRefreshPaused = false; notesDraftError = ''; notesDraftRevision++;
     notesView = 'today'; historyMonth = ''; historyDate = ''; historyDays = new Map(); historySequence++; historyActiveLoad = null;
+    historyNeighbors = new Map();
     notesSelectedLabel = '生活'; notesLabels = []; notesArchivedLabels = []; notesLabelsVerified = false;
     notesLabelIntent = null; notesArchiveIntent = null; notesLabelBusy = false; notesLabelMessage = ''; notesLabelSequence++;
     notesActiveCategory = ''; floatingNoteId = ''; floatingNoteDate = ''; floatingNoteCategory = 'life'; floatingComposingId = '';
@@ -726,11 +730,11 @@ function timelineDay(date, items) {
   card.append(node('span', 'notes-tl-foot', [tags, items.length + ' 条', score ? score + '分' : ''].filter(Boolean).join(' · ')));
   button.append(when, node('span', 'notes-tl-dot'), card); return button;
 }
-function paintTimeline(list, shown, order, open) {
+function paintTimeline(list, shown, order, open, backTo = '时间轴', days = historyDays) {
   const direction = order === 'asc' ? 1 : -1;
   if (open) {
-    const rows = (historyDays.get(open) || []).filter(shown).sort(byTime(1));
-    const back = node('button', 'notes-read-back', '← 返回时间轴'); back.type = 'button'; back.dataset.historyBack = '1';
+    const rows = (days.get(open) || []).filter(shown).sort(byTime(1));
+    const back = node('button', 'notes-read-back', '← 返回' + backTo); back.type = 'button'; back.dataset.historyBack = '1';
     list.replaceChildren(back, node('h3', 'notes-read-title', dayLine(open, rows.length)), ...rows.map(historyCard));
     return rows;
   }
@@ -740,25 +744,77 @@ function paintTimeline(list, shown, order, open) {
   list.replaceChildren(wrap);
   return groups.flatMap(([, items]) => items);
 }
+function neighborMonths(month) {
+  const today = dailyNotesToday().slice(0, 7);
+  return [shiftNoteMonth(month, -1), shiftNoteMonth(month, 1)].filter(value => value <= today);
+}
+async function loadHistoryNeighbors(root, months) {
+  const cache = historyNeighbors;
+  for (const month of months) cache.set(month, 'loading');
+  const results = await Promise.all(months.map(async month => {
+    try {
+      const value = await apiNetwork('/note-entries/month?month=' + encodeURIComponent(month), {headers:{'X-Note-Labels-Version':'3'}});
+      return [month, checkedNoteMonth(value, month)];
+    } catch { return [month, null]; }
+  }));
+  if (cache !== historyNeighbors) return;
+  for (const [month, days] of results) cache.set(month, days);
+  if (notesVisible() && notesView === 'history' && root.isConnected) paintHistoryRows(root);
+}
+function paintHistoryCards(root, list, label, shown, order) {
+  const rows = [...historyDays].flatMap(([date, items]) => items.filter(shown).map(item => ({...item, date})));
+  const weekly = noteCardKind(label) === 'weekly' || (!label && rows.some(row => cardLabels(row).some(tag => noteCardKind(tag) === 'weekly')));
+  const monthDays = new Map(historyDays), knownMonths = new Set([historyMonth]);
+  if (weekly) {
+    const months = neighborMonths(historyMonth);
+    const missing = months.filter(month => !historyNeighbors.has(month));
+    if (missing.length) void loadHistoryNeighbors(root, missing);
+    for (const month of months) {
+      const days = historyNeighbors.get(month);
+      if (days === 'loading') {
+        list.replaceChildren(node('p', 'notes-cards-loading', '正在按周汇总…'));
+        return rows;
+      }
+      if (days) {
+        knownMonths.add(month);
+        for (const [date, items] of days) monthDays.set(date, items);
+      }
+    }
+  }
+  return paintNoteCards(list, {label, rows, monthDays, knownMonths, month: historyMonth, today: dailyNotesToday(), order,
+    dayTitle, time: monthTime, labels: cardLabels});
+}
 function paintHistoryRows(root) {
   const label = root.querySelector('#notes-history-label').value;
-  paintBodySummary(root, label);
+  const mode = historyModeFor();
+  paintBodySummary(root, mode === 'timeline' ? label : '');
   historyDate = root.querySelector('#notes-history-date').value;
   const list = root.querySelector('#notes-history-list');
-  const shown = item => !label || rowLabels(item).includes(label);
+  const shown = item => mode === 'timeline' ? (!label || rowLabels(item).includes(label)) :
+    (label ? cardLabels(item).includes(label) : cardLabels(item).length > 0);
   const order = root.dataset.historySort === 'asc' ? 'asc' : 'desc';
   const orderButton = root.querySelector('[data-history-order]');
   orderButton.dataset.historyOrder = order;
   orderButton.textContent = order === 'asc' ? '↑ 旧到新' : '↓ 新到旧';
-  const open = historyDays.has(root.dataset.historyOpenDay) ? root.dataset.historyOpenDay : '';
+  const date = root.dataset.historyOpenDay || '';
+  const days = date.startsWith(historyMonth) ? historyDays : historyNeighbors.get(date.slice(0, 7));
+  const open = days instanceof Map && days.has(date) ? date : '';
   orderButton.hidden = Boolean(open);
-  const rows = paintTimeline(list, shown, order, open);
+  const modeSwitch = root.querySelector('.notes-mode-switch');
+  if (modeSwitch) {
+    modeSwitch.hidden = Boolean(open);
+    for (const button of modeSwitch.querySelectorAll('[data-history-mode]'))
+      button.setAttribute('aria-pressed', String(button.dataset.historyMode === mode));
+  }
+  const rows = mode === 'cards' && !open ? paintHistoryCards(root, list, label, shown, order) :
+    paintTimeline(list, mode === 'cards' && open ? item => cardLabels(item).includes(root.dataset.openLabel) : shown,
+      order, open, mode === 'cards' ? '卡片' : '时间轴', days);
   const total = [...historyDays.values()].flat().filter(shown).length;
   root.querySelector('#notes-history-summary').textContent =
-    `${Number(historyMonth.slice(5))}月${label ? `「${label}」` : ''}共 ${total} 条`;
+    `${Number(historyMonth.slice(5))}月${label ? `「${label}」` : mode === 'cards' ? '有标签的记录' : ''}共 ${total} 条`;
   // Notes not yet synced live on their own day's page, so an empty answer here says where else to look.
   root.querySelector('#notes-history-status').textContent = rows.length ? '' :
-    label ? '这个月没有这个标签的记录。' : '这个月还没有记录（未同步的内容在当天页面查看）。';
+    mode === 'cards' && !label ? '这个月没有带标签的记录。' : label ? '这个月没有这个标签的记录。' : '这个月还没有记录（未同步的内容在当天页面查看）。';
 }
 function applyHistoryMonth(root, month, days, chosenDate) {
   const weeks = noteMonthWeeks(month), dates = weeks.flat().filter(Boolean);
@@ -770,7 +826,7 @@ function applyHistoryMonth(root, month, days, chosenDate) {
   const selected = (days.get(picked) || []).length || !withNotes.length ? picked :
     withNotes.filter(date => date <= picked).at(-1) || withNotes[0];
   if (historyMonth !== month) root.dataset.historyOpenDay = '';
-  historyMonth = month; historyDays = days;
+  historyMonth = month; historyDays = days; historyNeighbors = new Map();
   root.dataset.historyLoadedMonth = month;
   root.querySelector('#notes-history-month').value = month;
   monthOptions(dateSelect, dates, selected, '');
@@ -852,7 +908,11 @@ function registerNotesInputEvents() {
       const date = root.querySelector('#notes-history-date'), dates = noteMonthWeeks(historyMonth)[week - 1];
       if (dates && !dates.includes(date.value)) date.value = dates.find(Boolean);
       paintHistoryRows(root);
-    } else if (notesVisible() && event.target.id === 'notes-history-label') paintHistoryRows(event.target.closest('#daily-notes'));
+    } else if (notesVisible() && event.target.id === 'notes-history-label') {
+      const root = event.target.closest('#daily-notes');
+      root.dataset.historyOpenDay = '';
+      paintHistoryRows(root);
+    }
     else if (notesVisible() && event.target.id === 'notes-history-month' && validNoteMonth(event.target.value)) void loadHistory(event.target.value);
 
   });
@@ -891,8 +951,10 @@ async function handleEntryAction(target, entries) {
 /** Timeline open/back and sort order. Returns whether the click was one of these. */
 // Page state lives in data-history-sort / data-history-open-day so the root never matches the button selectors below.
 function historyViewClick(root, target) {
-  const {historyOpen, historyBack, historyOrder} = target.dataset;
-  if (!historyOpen && !historyBack && !historyOrder) return false;
+  const {historyOpen, historyBack, historyOrder, historyMode} = target.dataset;
+  if (!historyOpen && !historyBack && !historyOrder && !historyMode) return false;
+  if (historyMode) rememberHistoryMode(historyMode);
+  if (historyOpen) root.dataset.openLabel = target.closest('[data-card-label]')?.dataset.cardLabel || '';
   if (historyOpen || historyBack) root.dataset.historyOpenDay = historyOpen || '';
   if (historyOrder) root.dataset.historySort = historyOrder === 'asc' ? 'desc' : 'asc';
   if (historyMonth) paintHistoryRows(root);
@@ -904,7 +966,7 @@ async function handleNotesClick(event) {
   const root = document.querySelector('#daily-notes');
   const target = event.target.closest('[data-notes-action],[data-notes-date],[data-notes-category],' +
     '[data-note-entry-action],[data-notes-view],[data-notes-month],' +
-    '[data-history-order],[data-history-open],[data-history-back],[data-daily-score],[data-daily-score-toggle]');
+    '[data-history-order],[data-history-mode],[data-history-open],[data-history-back],[data-daily-score],[data-daily-score-toggle]');
   if (target?.matches('[data-daily-score-toggle]')) { scoreOpen = !scoreOpen; paintDailyScore(); return; }
   if (!target || !root?.contains(target)) return;
   event.preventDefault();
