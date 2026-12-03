@@ -29,13 +29,20 @@ async function checkDeviceSkins(browser, origin) {
   try {
     const page = await context.newPage(), peer = await context.newPage();
     await Promise.all([page,peer].map(tab=>tab.goto(origin+'/?page=settings')));
-    const picker = page.locator('#workbench-skin');
-    await peer.locator('#workbench-skin').waitFor();
+    for (const tab of [page,peer]) {
+      assert.equal(await tab.locator('[data-tab="todo"]').getAttribute('aria-pressed'),'true');
+      const firstTab = tab.locator('[data-action="settings-tab"]').first();
+      assert.equal(await firstTab.innerText(),'外观');
+      assert.equal(await tab.locator('.skin-picker').count(),0);
+      await firstTab.click();
+    }
     for (const skin of ['night','plain','journal','default']) {
-      await picker.selectOption(skin);
-      await peer.waitForFunction(id=>document.querySelector('#workbench-skin')?.value===id,skin);
+      const picker = page.locator('input[name="workbench-skin"][value="'+skin+'"]');
+      await picker.check();
+      await peer.waitForFunction(id=>document.querySelector('input[name="workbench-skin"]:checked')?.value===id,skin);
       await page.reload();
-      assert.equal(await picker.inputValue(),skin);
+      await picker.waitFor();
+      assert.equal(await picker.isChecked(),true);
       assert.equal(await page.locator('html').getAttribute('data-skin'),skin==='default'?null:skin);
       const settingsTab = page.locator('[data-action="settings-tab"]').first();
       verifyPressed(await hold(page,settingsTab,'skin-'+skin,{cancel:true}));

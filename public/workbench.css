@@ -1442,3 +1442,22 @@ body.floating-workbench {
 
 #notes-history .notes-card-group-title { font-size:var(--fs-sm); color:var(--ink-2); margin:0 0 8px; }
 #notes-history .notes-card-group + .notes-card-group { margin-top:18px; }
+
+.skin-picker {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,136px),1fr));
+  max-width:760px; gap:10px; margin-block:12px;
+}
+.skin-choice {
+  display:grid; grid-template-columns:1fr auto; align-items:center; gap:10px;
+  min-width:0; padding:10px; border:1px solid var(--color-divider);
+  border-radius:var(--skin-radius-control,12px); background:var(--site-card-bg); color:var(--ink); cursor:pointer;
+}
+.skin-choice:has(:checked) { border-color:var(--site-accent); box-shadow:inset 0 0 0 1px var(--site-accent); }
+.skin-choice input { margin:0; width:18px; height:18px; accent-color:var(--site-accent); }
+.skin-choice:focus-within { outline:2px solid var(--site-accent); outline-offset:2px; }
+.skin-swatch {
+  grid-column:1 / -1; height:30px; border-radius:4px;
+  background:linear-gradient(90deg,var(--skin-canvas) 0 38%,var(--skin-card) 38% 72%,var(--skin-accent) 72%);
+  box-shadow:inset 0 0 0 1px rgb(0 0 0 / 10%);
+}
+.skin-swatch[data-preview="default"] { --skin-canvas:#efd0bc; --skin-card:#fffdfb; --skin-accent:#c8562a; }

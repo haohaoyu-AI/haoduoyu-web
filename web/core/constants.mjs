@@ -14,7 +14,7 @@ const nav = [
   { id: "ai-reports", label: "AI 日报", icon: "calendar" },
   { id: "settings", label: "设置", icon: "settings" }
 ];
-const settingsTabs = { todo: "待办切换", ai: "AI 与授权", security: "安全", log: "操作日志" };
+const settingsTabs = { appearance: "外观", todo: "待办切换", ai: "AI 与授权", security: "安全", log: "操作日志" };
 const legacyPages = { management: "todo", accounts: "todo", keys: "ai", openai: "ai", workspace: "todo" };
 const defaultFilters = () => ({ mode: "", from: "", to: "", sort: "published_at", order: "desc", group: "", platform: "", topic: "",
   data_status: "", status: "published", slot: "", writer: "", has_warnings: "", has_pending_verify: "", series_no_min: "", series_no_max: "" });

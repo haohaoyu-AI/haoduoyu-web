@@ -356,6 +356,7 @@
 
 /* Device skins. The unscoped palette above is the original glass appearance. */
 
+.skin-swatch[data-preview="night"],
 :root[data-skin="night"] {
   --skin-canvas:#0d171c;
   --skin-page:#142228;
@@ -389,6 +390,7 @@
   color-scheme:dark;
 }
 
+.skin-swatch[data-preview="plain"],
 :root[data-skin="plain"] {
   --skin-canvas:#eaeae7;
   --skin-page:#ffffff;
@@ -421,6 +423,7 @@
   --skin-control-line:#70796f;
 }
 
+.skin-swatch[data-preview="journal"],
 :root[data-skin="journal"] {
   --skin-canvas:#d1bd9e;
   --skin-page:#f8eedc;

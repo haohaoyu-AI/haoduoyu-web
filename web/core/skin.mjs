@@ -16,8 +16,10 @@ function applySkin(value) {
   paintSkin(document, currentSkin);
   paintSkin(window.documentPictureInPicture?.window?.document, currentSkin);
   if (!document.documentElement?.dataset) return;
-  const picker = document.querySelector("#workbench-skin");
-  if (picker) picker.value = currentSkin;
+  for (const option of document.querySelectorAll('input[name="workbench-skin"]')) {
+    option.checked = option.value === currentSkin;
+    option.defaultChecked = option.checked;
+  }
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
     meta.dataset.defaultColor ??= meta.content;
     const color = currentSkin === "default" ? "" : getComputedStyle(document.documentElement).getPropertyValue("--skin-page").trim();
@@ -40,9 +42,11 @@ export function chooseSkin(value) {
 
 export function skinSetting() {
   const options = Object.entries(skins).map(([id, label]) =>
-    `<option value="${id}"${currentSkin === id ? " selected" : ""}>${label}</option>`).join("");
-  return '<div class="todo-list-options"><label for="workbench-skin">皮肤</label>' +
-    '<select class="input" id="workbench-skin">' + options + '</select><small class="hint">保存在这台设备上</small></div>';
+    `<label class="skin-choice"><span class="skin-swatch" data-preview="${id}" aria-hidden="true"></span>` +
+    `<span>${label}</span><input type="radio" name="workbench-skin" value="${id}"${currentSkin === id ? " checked" : ""}></label>`).join("");
+  return '<section class="card panel" aria-labelledby="skin-title"><h2 id="skin-title">皮肤</h2>' +
+    '<div class="skin-picker" role="radiogroup" aria-labelledby="skin-title">' + options +
+    '</div><p class="hint">保存在这台设备上</p></section>';
 }
 
 export function applyFloatingSkin(doc) { paintSkin(doc, currentSkin); }

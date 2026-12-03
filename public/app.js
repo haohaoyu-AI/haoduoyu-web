@@ -52,7 +52,7 @@ var init_constants = __esm({
       { id: "ai-reports", label: "AI 日报", icon: "calendar" },
       { id: "settings", label: "设置", icon: "settings" }
     ];
-    settingsTabs = { todo: "待办切换", ai: "AI 与授权", security: "安全", log: "操作日志" };
+    settingsTabs = { appearance: "外观", todo: "待办切换", ai: "AI 与授权", security: "安全", log: "操作日志" };
     legacyPages = { management: "todo", accounts: "todo", keys: "ai", openai: "ai", workspace: "todo" };
     defaultFilters = () => ({
       mode: "",
@@ -6312,8 +6312,10 @@ function applySkin(value) {
   paintSkin(document, currentSkin);
   paintSkin(window.documentPictureInPicture?.window?.document, currentSkin);
   if (!document.documentElement?.dataset) return;
-  const picker = document.querySelector("#workbench-skin");
-  if (picker) picker.value = currentSkin;
+  for (const option of document.querySelectorAll('input[name="workbench-skin"]')) {
+    option.checked = option.value === currentSkin;
+    option.defaultChecked = option.checked;
+  }
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
     meta.dataset.defaultColor ??= meta.content;
     const color = currentSkin === "default" ? "" : getComputedStyle(document.documentElement).getPropertyValue("--skin-page").trim();
@@ -6332,8 +6334,8 @@ function chooseSkin(value) {
   storage.set(skinKey, value);
 }
 function skinSetting() {
-  const options3 = Object.entries(skins).map(([id2, label]) => `<option value="${id2}"${currentSkin === id2 ? " selected" : ""}>${label}</option>`).join("");
-  return '<div class="todo-list-options"><label for="workbench-skin">皮肤</label><select class="input" id="workbench-skin">' + options3 + '</select><small class="hint">保存在这台设备上</small></div>';
+  const options3 = Object.entries(skins).map(([id2, label]) => `<label class="skin-choice"><span class="skin-swatch" data-preview="${id2}" aria-hidden="true"></span><span>${label}</span><input type="radio" name="workbench-skin" value="${id2}"${currentSkin === id2 ? " checked" : ""}></label>`).join("");
+  return '<section class="card panel" aria-labelledby="skin-title"><h2 id="skin-title">皮肤</h2><div class="skin-picker" role="radiogroup" aria-labelledby="skin-title">' + options3 + '</div><p class="hint">保存在这台设备上</p></section>';
 }
 function applyFloatingSkin(doc) {
   paintSkin(doc, currentSkin);
@@ -14541,7 +14543,7 @@ function setupMobileViewport() {
 // web/pages/workbench-settings.mjs
 init_touch_feedback();
 function renderTodoSettings() {
-  return `<section class="card panel todo-settings" aria-label="今日待办设置">${skinSetting()}${renderTodoPreferences()}${vibrationSetting()}</section>`;
+  return `<section class="card panel todo-settings" aria-label="今日待办设置">${renderTodoPreferences()}${vibrationSetting()}</section>`;
 }
 
 // web/core/safe-markdown.mjs
@@ -18737,7 +18739,7 @@ var PAGE_HEADERS = {
   notes: ["碎碎念", "随时记录想法与状态"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
   "ai-reports": ["AI 日报", "一页纸、待拍板、日报和周报"],
-  settings: ["设置", "待办偏好、AI 配置与账号安全"]
+  settings: ["设置", "外观、待办偏好、AI 配置与账号安全"]
 };
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[state.page] || PAGE_HEADERS.review;
@@ -18747,9 +18749,12 @@ function renderPageHeader() {
   const actions2 = account3 ? `<div class="head-actions">${account3}</div>` : "";
   return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions2}`;
 }
+function availableSettingsTabs() {
+  const { appearance, todo, ai: ai2 } = settingsTabs;
+  return state.me?.publicBusiness ? { appearance, todo, ai: ai2 } : settingsTabs;
+}
 function mainContent() {
-  const settingsChoices = state.me?.publicBusiness ? { todo: settingsTabs.todo, ai: settingsTabs.ai } : settingsTabs;
-  const tabs = state.page === "settings" ? segmented("settings-tab", Object.entries(settingsChoices), state.settingsTab, "设置分类", "tab", "page-tabs") : "";
+  const tabs = state.page === "settings" ? segmented("settings-tab", Object.entries(availableSettingsTabs()), state.settingsTab, "设置分类", "tab", "page-tabs") : "";
   return `<div id="page-header" class="page-head">${renderPageHeader()}</div>${tabs}<div id="page-content"></div>` + (state.page === "settings" ? '<section class="card panel settings-offline-card" aria-label="本地待处理"><h2>本地待处理</h2><p class="hint">后台会自动同步；如有冲突，可在这里查看和处理。</p><div id="offline-settings-entry"></div></section>' : "");
 }
 function reuseShell() {
@@ -18768,7 +18773,7 @@ function reuseShell() {
 }
 function renderShell() {
   redirectMobileArticlePage();
-  if (state.page === "settings" && (!Object.hasOwn(settingsTabs, state.settingsTab) || state.me?.publicBusiness && !["todo", "ai"].includes(state.settingsTab)))
+  if (state.page === "settings" && !Object.hasOwn(availableSettingsTabs(), state.settingsTab))
     state.settingsTab = "todo";
   stopActiveVoiceRecording();
   stopPageEntry();
@@ -18890,7 +18895,8 @@ async function renderPage({ foreground = false, signal } = {}) {
         await loadContentReview(context);
         break;
       case "settings":
-        if (state.settingsTab === "todo") {
+        if (state.settingsTab === "appearance") html = skinSetting();
+        else if (state.settingsTab === "todo") {
           await loadTodoPreferences(context);
           html = renderTodoSettings();
         } else if (state.settingsTab === "ai") {
@@ -20071,7 +20077,7 @@ async function handleClick(event) {
 }
 function handleChange(event) {
   const el3 = event.target;
-  if (el3.id === "workbench-skin") {
+  if (el3.name === "workbench-skin" && el3.checked) {
     chooseSkin(el3.value);
     return;
   }

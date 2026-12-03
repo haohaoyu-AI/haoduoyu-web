@@ -57,7 +57,7 @@ async function handleClick(event) {
 }
 function handleChange(event) {
   const el = event.target;
-  if (el.id === "workbench-skin") { chooseSkin(el.value); return; }
+  if (el.name === "workbench-skin" && el.checked) { chooseSkin(el.value); return; }
   if (el.id === "touch-vibration") { setVibration(el.checked); return; }
   if (el.dataset?.todoId || el.dataset?.futureTodoId) haptic();
   if (el.id === "todo-completed-mode") {
