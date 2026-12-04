@@ -125,7 +125,7 @@ export async function loadAiReports({resetDate = false, silent = false, signal} 
     if (current()) paintOnePager(data?.current ? [data.current] : [], {legacy:data?.legacy});
   }).catch(error => {
     if (current()) paintOnePager([], {error:[401,403].includes(error.status) ?
-      '一页纸仅本人可见，请先登录。' : '一页纸暂时读不到，请稍后重试。'});
+      '一页纸暂时读不到，请刷新后重试。' : '一页纸暂时读不到，请稍后重试。'});
   });
   const reminders = api('/work-reminders?date=' + encodeURIComponent(date)).then(data => {
     if (current()) paintAiDailyReminders(data);

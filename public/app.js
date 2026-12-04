@@ -16298,7 +16298,7 @@ async function loadAiReports({ resetDate = false, silent = false, signal } = {})
   const onePage = apiNetwork("/ai-reports/one-page", { suppressAuthRedirect: true }).then((data3) => {
     if (current4()) paintOnePager(data3?.current ? [data3.current] : [], { legacy: data3?.legacy });
   }).catch((error2) => {
-    if (current4()) paintOnePager([], { error: [401, 403].includes(error2.status) ? "一页纸仅本人可见，请先登录。" : "一页纸暂时读不到，请稍后重试。" });
+    if (current4()) paintOnePager([], { error: [401, 403].includes(error2.status) ? "一页纸暂时读不到，请刷新后重试。" : "一页纸暂时读不到，请稍后重试。" });
   });
   const reminders = api("/work-reminders?date=" + encodeURIComponent(date2)).then((data3) => {
     if (current4()) paintAiDailyReminders(data3);
