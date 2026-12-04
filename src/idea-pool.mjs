@@ -35,11 +35,14 @@ async function ideaRows(store,owner,ids=null) {
   return rows.map(row=>({...row,labels:labelsForView(row,labels,3)})).filter(row=>row.labels.includes(IDEA_LABEL));
 }
 
-async function linksFor(store,ideaIds) {
+async function linksFor(store,ideaIds,owner,user,desktop=false) {
   const rows=await inBatches(ideaIds,80,batch=>store.all(
-    'SELECT entity_id,detail_json,created_at FROM audit WHERE action=? AND entity_id IN ('+marks(batch)+') ORDER BY created_at',LINK,...batch));
+    'SELECT actor,entity_id,detail_json,created_at FROM audit WHERE action=? AND entity_id IN ('+marks(batch)+') ORDER BY created_at',LINK,...batch));
   const links=new Map();
   for(const row of rows) {
+    // Desktop links belong to the shared notes/todos owner. Legacy website links retain their existing view.
+    if(row.actor.startsWith('public:')&&(owner!==user||row.actor!=='public:'+user))continue;
+    if(desktop&&row.actor!=='user:'+user&&row.actor!=='public:'+user)continue;
     let detail;try{detail=JSON.parse(row.detail_json);}catch{continue;}
     if(!uuid.test(detail?.todo_id||''))continue;
     const list=links.get(row.entity_id)??[];
@@ -83,7 +86,7 @@ export function ideaPriority(text) {
 async function listIdeas(store,owner,user) {
   const rows=(await ideaRows(store,owner)).sort((a,b)=>b.created_at.localeCompare(a.created_at)||b.id.localeCompare(a.id));
   const truncated=rows.length>MAX_IDEAS,ideas=rows.slice(0,MAX_IDEAS);
-  const links=await linksFor(store,ideas.map(row=>row.id));
+  const links=await linksFor(store,ideas.map(row=>row.id),owner,user);
   const todos=await todosFor(store,user,[...new Set([...links.values()].flat().map(link=>link.todo_id))]);
   const items=ideas.map(row=>{
     const linked=(links.get(row.id)??[]).map(link=>todos.get(link.todo_id)).filter(Boolean);
@@ -92,17 +95,24 @@ async function listIdeas(store,owner,user) {
   return {items,total:rows.length,truncated};
 }
 
-async function linkTodo(db,request,owner,actor,ideaId) {
+async function linkTodo(db,request,owner,actor,ideaId,checkScope) {
   const input=await bodyFor(request);
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>key!=='todo_id')||!uuid.test(input.todo_id||''))
     invalid('请提供 todo_id');
+  if(checkScope&&request.headers.get('Idempotency-Key')!==ideaId+':'+input.todo_id)
+    invalid('关联需要想法和待办组成的固定幂等键');
   return mutate(db,async store=>{
+    if(checkScope) {
+      await checkScope(store,actor);
+      if(owner!==actor.id)throw fail(403,'FORBIDDEN','想法池不在当前公开工作区');
+    }
     const [idea]=await ideaRows(store,owner,[ideaId]);
     if(!idea)throw fail(404,'NOT_FOUND','这条想法不存在，或已不在想法池里');
     const todo=(await todosFor(store,actor.id,[input.todo_id])).get(input.todo_id);
     if(!todo||todo.deleted)throw fail(404,'NOT_FOUND','待办不存在');
-    const links=(await linksFor(store,[ideaId])).get(ideaId)??[];
+    const links=(await linksFor(store,[ideaId],owner,actor.id,Boolean(checkScope))).get(ideaId)??[];
     const view=async()=>{
+      if(checkScope)return {idea_id:ideaId,todo_id:todo.id,linked:true};
       const all=await todosFor(store,actor.id,[...new Set([...links.map(link=>link.todo_id),input.todo_id])]);
       const linked=[...all.values()];
       return {...idea,...ideaStatus(idea.text,linked,idea.updated_at),...ideaPriority(idea.text),todos:linked};
@@ -114,7 +124,7 @@ async function linkTodo(db,request,owner,actor,ideaId) {
   }).then(result=>result.response);
 }
 
-export async function handleIdeas(db,request,route,env,origin) {
+export async function handleIdeas(db,request,route,env,origin,checkScope) {
   const method=request.method,owner=dailyNotesOwner(env);
   if(route==='/ideas/todo-text')return handleIdeaTodoText(db,request,env,origin);
   const link=/^\/ideas\/([^/]+)\/todos$/.exec(route);
@@ -136,7 +146,8 @@ export async function handleIdeas(db,request,route,env,origin) {
   if(link&&method==='POST') {
     if(!uuid.test(link[1]))throw fail(404,'NOT_FOUND','这条想法不存在');
     const actor=await authenticate(storeFor(db),request,'write');requireUser(actor);requireCsrf(request,actor,origin);
-    return linkTodo(db,request,owner,actor,link[1]);
+    if(checkScope&&new URL(request.url).search)invalid('不接受查询参数');
+    return linkTodo(db,request,owner,actor,link[1],checkScope);
   }
   throw fail(404,'NOT_FOUND','接口不存在');
 }
