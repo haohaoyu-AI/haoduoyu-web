@@ -630,37 +630,55 @@ async function readScoreTrend(date, expected = notesIdentityNow()) {
   } catch { /* The trend is decoration; scoring still works without it. */ }
   if (expected === notesIdentityNow() && date === dailyNotesRouteDate()) paintDailyScore();
 }
+const SCORE_WORDS = ['很糟','很糟','不太好','不太好','一般','一般','还不错','不错','很好','超棒'];
+let scoreDraft = null, scoreDraftTimer = 0;
 function paintDailyScore() {
   const root = document.querySelector('#daily-score');
   if (!root) return;
   const date = scoreRecord.date || dailyNotesRouteDate();
   const label = root.querySelector('#daily-score-label');
-  if (label) label.textContent = date === dailyNotesToday() ? '今日打分' : date + ' 打分';
-  const scored = scoreRecord.score != null, open = !scored || scoreOpen || scoreRecord.pending != null;
-  root.classList.toggle('is-open', open);
-  const chip = root.querySelector('#daily-score-chip');
-  if (chip) {
-    chip.hidden = !scored;
-    chip.textContent = (date === dailyNotesToday() ? '今日 ' : date.slice(5) + ' ') + scoreRecord.score + ' 分';
-    chip.setAttribute('aria-expanded', String(open));
-    chip.setAttribute('aria-label', chip.textContent + (scoreRecord.canEdit === false ? '' : '，点击修改'));
-    chip.disabled = scoreRecord.canEdit === false;
+  if (label) label.textContent = date === dailyNotesToday() ? '今日打分' : '当天打分';
+  const shown = scoreDraft ?? scoreRecord.pending ?? scoreRecord.score;
+  root.classList.toggle('is-unscored', shown == null);
+  const number = root.querySelector('#daily-score-number');
+  if (number) number.textContent = shown == null ? '–' : String(shown);
+  const word = root.querySelector('#daily-score-word');
+  if (word) word.textContent = shown == null ? (scoreRecord.canEdit === false ? '未打分' : '拖动打分') : SCORE_WORDS[shown - 1];
+  const range = root.querySelector('#daily-score-range');
+  if (range) {
+    // Never move the thumb under a finger that is still dragging it.
+    if (scoreDraft == null) range.value = String(shown ?? 5);
+    range.disabled = scoreRecord.canEdit === false;
+    range.setAttribute('aria-valuetext', shown == null ? '未打分' : shown + ' 分，' + SCORE_WORDS[shown - 1]);
   }
   const trend = root.querySelector('#daily-score-trend');
-  if (trend) { if (scored) scoreTrend.set(date, scoreRecord.score); trend.innerHTML = scoreTrendSvg(date); }
-  for (const button of root.querySelectorAll('[data-daily-score]')) {
-    button.setAttribute('aria-pressed', String(Number(button.dataset.dailyScore) === scoreRecord.score));
-    button.disabled = scoreRecord.canEdit === false || scoreRecord.pending != null;
-  }
+  if (trend) { if (scoreRecord.score != null) scoreTrend.set(date, scoreRecord.score); trend.innerHTML = scoreTrendSvg(date); }
   const status = root.querySelector('#daily-score-status');
-  if (status) status.textContent = scoreRecord.status === '已保存' ? '' : scoreRecord.status || '';
+  if (status) status.textContent = scoreRecord.status === '已保存' || scoreRecord.status === '保存中…' ? '' : scoreRecord.status || '';
+}
+// Slider: the number follows the thumb at once; the save waits until the thumb rests, one request at a time.
+function dailyScoreInput(range, commit) {
+  const value = Number(range.value);
+  if (!Number.isInteger(value) || scoreRecord.canEdit === false) return;
+  scoreDraft = value; paintDailyScore();
+  if (!commit) return;
+  clearTimeout(scoreDraftTimer);
+  const date = dailyNotesRouteDate();
+  const flush = () => {
+    if (scoreRecord.pending != null) { scoreDraftTimer = setTimeout(flush, 300); return; }
+    const score = scoreDraft; scoreDraft = null;
+    if (score == null || dailyNotesRouteDate() !== date) { paintDailyScore(); return; }
+    if (score === scoreRecord.score && scoreRecord.date === date) { paintDailyScore(); return; }
+    void saveDailyScore(date, score);
+  };
+  scoreDraftTimer = setTimeout(flush, 350);
 }
 async function readDailyScore(date, expected = notesIdentityNow()) {
   try {
     const data = await api('/daily-scores?date=' + encodeURIComponent(date));
     if (expected !== notesIdentityNow() || date !== dailyNotesRouteDate()) return;
     scoreRecord = {date, score:data.score ?? null, version:data.version || 0, status:'', saveId:'', pending:null, canEdit:data.can_edit !== false};
-    scoreOpen = false;
+    scoreOpen = false; clearTimeout(scoreDraftTimer); scoreDraft = null;
     if (data.score != null) scoreByDate.set(date, data.score); else scoreTrend.delete(date);
     void readScoreTrend(date, expected);
   } catch (error) {
@@ -1089,6 +1107,14 @@ function registerDailyNotesEvents() {
   if (notesEventsRegistered) return;
   notesEventsRegistered = true; registerNotesInputEvents();
   document.addEventListener('input',event=>{if(event.target.id==='diary-title-input')diaryTitle.edit(event.target.value);});
+  document.addEventListener('input',event=>{if(event.target.id==='daily-score-range'&&notesVisible())dailyScoreInput(event.target,false);});
+  document.addEventListener('change',event=>{if(event.target.id==='daily-score-range'&&notesVisible())dailyScoreInput(event.target,true);});
+  // 小标题 saves by itself when the field loses focus; Enter still saves at once.
+  document.addEventListener('focusout',event=>{if(event.target.id==='diary-title-input'&&notesVisible())void diaryTitle.save();});
+  document.addEventListener('click',event=>{
+    const field=event.target.id==='notes-date'?event.target:null;
+    if(field&&notesVisible()&&typeof field.showPicker==='function'){try{field.showPicker();}catch{/* the browser opens it itself */}}
+  });
   document.addEventListener('submit',event=>{
     if(event.target.id!=='diary-title-form')return;
     event.preventDefault();void diaryTitle.save();

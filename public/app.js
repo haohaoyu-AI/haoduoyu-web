@@ -11523,7 +11523,7 @@ function legacyEditorMarkup() {
 }
 function renderDailyNotes() {
   const category = dailyNotesRouteCategory();
-  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '"><div class="segmented notes-view-tabs" role="group" aria-label="碎碎念视图"><button type="button" data-notes-view="today" aria-pressed="true">今日碎碎念</button><button type="button" data-notes-view="history" aria-pressed="false">时间轴</button><button type="button" data-notes-view="labels" aria-pressed="false">标签</button></div><div id="notes-pin-shortcuts" class="segmented notes-pin-shortcuts" role="group" aria-label="置顶标签" hidden></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><label hidden>日期 <select id="notes-history-date" class="input"></select></label><button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换记录排序">↓ 新到旧</button><div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden><button type="button" data-history-mode="timeline" aria-pressed="true">时间轴</button><button type="button" data-history-mode="cards" aria-pressed="false">卡片</button></div></aside><div class="notes-calendar-main"><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label><button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text" type="button" data-notes-action="today">今天</button></div><section id="daily-score" class="daily-score is-open" aria-label="今日打分"><button id="daily-score-chip" class="daily-score-chip" type="button" data-daily-score-toggle aria-expanded="false" hidden></button><span id="daily-score-trend" class="daily-score-trend"></span><div class="daily-score-picker"><span class="daily-score-label" id="daily-score-label">今日打分</span><span class="daily-score-end" aria-hidden="true">很糟</span><div class="daily-score-scale" role="group" aria-label="1 到 10 分，1 很糟，10 很好">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => '<button type="button" data-daily-score="' + score + '" aria-pressed="false">' + score + "</button>").join("") + '</div><span class="daily-score-end" aria-hidden="true">很好</span></div><span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section><form id="diary-title-form" class="diary-title-card" aria-label="日记小标题"><div class="diary-title-fields"><label for="diary-title-input">日记小标题</label><input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="写四五个字，可留空" autocomplete="off" disabled><button class="btn" type="submit" disabled>保存</button></div><button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button><span class="notes-status" role="status" aria-live="polite"></span></form><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" hidden>＋ 写一条</button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="collapse">取消</button></div><div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
+  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '"><div class="segmented notes-view-tabs" role="group" aria-label="碎碎念视图"><button type="button" data-notes-view="today" aria-pressed="true">今日碎碎念</button><button type="button" data-notes-view="history" aria-pressed="false">时间轴</button><button type="button" data-notes-view="labels" aria-pressed="false">标签</button></div><div id="notes-pin-shortcuts" class="segmented notes-pin-shortcuts" role="group" aria-label="置顶标签" hidden></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><label hidden>日期 <select id="notes-history-date" class="input"></select></label><button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换记录排序">↓ 新到旧</button><div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden><button type="button" data-history-mode="timeline" aria-pressed="true">时间轴</button><button type="button" data-history-mode="cards" aria-pressed="false">卡片</button></div></aside><div class="notes-calendar-main"><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label><button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar notes-daycard"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><span id="notes-day-title" class="notes-day-title" aria-hidden="true"></span><input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text notes-today-link" type="button" data-notes-action="today">回到今天</button></div><section id="daily-score" class="daily-score" aria-label="今日打分"><div class="daily-score-head"><span class="daily-score-label" id="daily-score-label">今日打分</span><span class="daily-score-value"><b id="daily-score-number">–</b><small>分</small></span><span id="daily-score-word" class="daily-score-word"></span><span id="daily-score-trend" class="daily-score-trend"></span></div><input id="daily-score-range" class="daily-score-range" type="range" min="1" max="10" step="1" value="5" aria-labelledby="daily-score-label" aria-valuetext="未打分"><span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section><form id="diary-title-form" class="diary-title-card" aria-label="日记小标题"><div class="diary-title-fields"><label for="diary-title-input">小标题</label><input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="起个小标题" autocomplete="off" enterkeyhint="done" disabled><button class="btn" type="submit" disabled hidden>保存</button></div><button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button><span class="notes-status" role="status" aria-live="polite"></span></form><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" aria-label="写一条" hidden><span class="notes-add-icon" aria-hidden="true">＋</span><span class="notes-add-text">写一条</span></button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="collapse">取消</button></div><div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
 }
 var statuses = {
   loading: "",
@@ -11771,6 +11771,12 @@ function paintOtherLegacy(root3, list3, legacy2, category) {
   exportButton.dataset.legacyCategory = category;
   exportButton.hidden = !draft;
 }
+var NOTES_WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+function notesDayTitle(date2) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date2 || "")) return "";
+  const label = Number(date2.slice(5, 7)) + "月" + Number(date2.slice(8)) + "日 " + NOTES_WEEKDAYS[(/* @__PURE__ */ new Date(date2 + "T00:00:00Z")).getUTCDay()];
+  return (date2 === dailyNotesToday() ? "今天 · " : "") + (date2.slice(0, 4) === dailyNotesToday().slice(0, 4) ? label : date2.slice(0, 4) + "年" + label);
+}
 function paintNoteEntries(root3, store, current4, legacy2, {
   drafts = [],
   confirmId = "",
@@ -11784,6 +11790,10 @@ function paintNoteEntries(root3, store, current4, legacy2, {
   root3.dataset.date = current4.date;
   const dateInput = find("#notes-date");
   if (dateInput.value !== current4.date) dateInput.value = current4.date;
+  const dayTitle2 = find("#notes-day-title"), isToday = current4.date === dailyNotesToday();
+  if (dayTitle2) dayTitle2.textContent = notesDayTitle(current4.date);
+  const todayLink = find('[data-notes-action="today"]');
+  if (todayLink) todayLink.hidden = isToday;
   find('[data-notes-action="next"]').disabled = current4.date >= dailyNotesToday();
   const canEdit = current4.loaded && current4.canEdit;
   find('[data-notes-action="new"]').hidden = !canEdit;
@@ -11906,7 +11916,7 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
     field2.disabled = !value.loaded || value.saving || locked;
     button2.disabled = field2.disabled || value.draft.trim() === value.base;
     const status = node4.querySelector("[role=status]");
-    const message = guest ? "" : value.denied ? "仅网站所有者可填写" : value.status || (!value.loaded && value.loading ? "正在读取…" : "");
+    const message = guest ? "" : value.denied ? "仅网站所有者可填写" : (value.status === "已保存" ? "" : value.status) || (!value.loaded && value.loading ? "正在读取…" : "");
     if (status.textContent !== message) status.textContent = message;
   }
   const get = (day10) => request2("/diary-titles/" + day10, { suppressAuthRedirect: true });
@@ -13554,33 +13564,60 @@ async function readScoreTrend(date2, expected = notesIdentityNow()) {
   }
   if (expected === notesIdentityNow() && date2 === dailyNotesRouteDate()) paintDailyScore();
 }
+var SCORE_WORDS = ["很糟", "很糟", "不太好", "不太好", "一般", "一般", "还不错", "不错", "很好", "超棒"];
+var scoreDraft = null, scoreDraftTimer = 0;
 function paintDailyScore() {
   const root3 = document.querySelector("#daily-score");
   if (!root3) return;
   const date2 = scoreRecord.date || dailyNotesRouteDate();
   const label = root3.querySelector("#daily-score-label");
-  if (label) label.textContent = date2 === dailyNotesToday() ? "今日打分" : date2 + " 打分";
-  const scored = scoreRecord.score != null, open = !scored || scoreOpen || scoreRecord.pending != null;
-  root3.classList.toggle("is-open", open);
-  const chip = root3.querySelector("#daily-score-chip");
-  if (chip) {
-    chip.hidden = !scored;
-    chip.textContent = (date2 === dailyNotesToday() ? "今日 " : date2.slice(5) + " ") + scoreRecord.score + " 分";
-    chip.setAttribute("aria-expanded", String(open));
-    chip.setAttribute("aria-label", chip.textContent + (scoreRecord.canEdit === false ? "" : "，点击修改"));
-    chip.disabled = scoreRecord.canEdit === false;
+  if (label) label.textContent = date2 === dailyNotesToday() ? "今日打分" : "当天打分";
+  const shown2 = scoreDraft ?? scoreRecord.pending ?? scoreRecord.score;
+  root3.classList.toggle("is-unscored", shown2 == null);
+  const number3 = root3.querySelector("#daily-score-number");
+  if (number3) number3.textContent = shown2 == null ? "–" : String(shown2);
+  const word = root3.querySelector("#daily-score-word");
+  if (word) word.textContent = shown2 == null ? scoreRecord.canEdit === false ? "未打分" : "拖动打分" : SCORE_WORDS[shown2 - 1];
+  const range2 = root3.querySelector("#daily-score-range");
+  if (range2) {
+    if (scoreDraft == null) range2.value = String(shown2 ?? 5);
+    range2.disabled = scoreRecord.canEdit === false;
+    range2.setAttribute("aria-valuetext", shown2 == null ? "未打分" : shown2 + " 分，" + SCORE_WORDS[shown2 - 1]);
   }
   const trend = root3.querySelector("#daily-score-trend");
   if (trend) {
-    if (scored) scoreTrend.set(date2, scoreRecord.score);
+    if (scoreRecord.score != null) scoreTrend.set(date2, scoreRecord.score);
     trend.innerHTML = scoreTrendSvg(date2);
   }
-  for (const button2 of root3.querySelectorAll("[data-daily-score]")) {
-    button2.setAttribute("aria-pressed", String(Number(button2.dataset.dailyScore) === scoreRecord.score));
-    button2.disabled = scoreRecord.canEdit === false || scoreRecord.pending != null;
-  }
   const status = root3.querySelector("#daily-score-status");
-  if (status) status.textContent = scoreRecord.status === "已保存" ? "" : scoreRecord.status || "";
+  if (status) status.textContent = scoreRecord.status === "已保存" || scoreRecord.status === "保存中…" ? "" : scoreRecord.status || "";
+}
+function dailyScoreInput(range2, commit) {
+  const value = Number(range2.value);
+  if (!Number.isInteger(value) || scoreRecord.canEdit === false) return;
+  scoreDraft = value;
+  paintDailyScore();
+  if (!commit) return;
+  clearTimeout(scoreDraftTimer);
+  const date2 = dailyNotesRouteDate();
+  const flush = () => {
+    if (scoreRecord.pending != null) {
+      scoreDraftTimer = setTimeout(flush, 300);
+      return;
+    }
+    const score = scoreDraft;
+    scoreDraft = null;
+    if (score == null || dailyNotesRouteDate() !== date2) {
+      paintDailyScore();
+      return;
+    }
+    if (score === scoreRecord.score && scoreRecord.date === date2) {
+      paintDailyScore();
+      return;
+    }
+    void saveDailyScore(date2, score);
+  };
+  scoreDraftTimer = setTimeout(flush, 350);
 }
 async function readDailyScore(date2, expected = notesIdentityNow()) {
   try {
@@ -13588,6 +13625,8 @@ async function readDailyScore(date2, expected = notesIdentityNow()) {
     if (expected !== notesIdentityNow() || date2 !== dailyNotesRouteDate()) return;
     scoreRecord = { date: date2, score: data3.score ?? null, version: data3.version || 0, status: "", saveId: "", pending: null, canEdit: data3.can_edit !== false };
     scoreOpen = false;
+    clearTimeout(scoreDraftTimer);
+    scoreDraft = null;
     if (data3.score != null) scoreByDate.set(date2, data3.score);
     else scoreTrend.delete(date2);
     void readScoreTrend(date2, expected);
@@ -14100,6 +14139,24 @@ function registerDailyNotesEvents() {
   registerNotesInputEvents();
   document.addEventListener("input", (event) => {
     if (event.target.id === "diary-title-input") diaryTitle.edit(event.target.value);
+  });
+  document.addEventListener("input", (event) => {
+    if (event.target.id === "daily-score-range" && notesVisible()) dailyScoreInput(event.target, false);
+  });
+  document.addEventListener("change", (event) => {
+    if (event.target.id === "daily-score-range" && notesVisible()) dailyScoreInput(event.target, true);
+  });
+  document.addEventListener("focusout", (event) => {
+    if (event.target.id === "diary-title-input" && notesVisible()) void diaryTitle.save();
+  });
+  document.addEventListener("click", (event) => {
+    const field2 = event.target.id === "notes-date" ? event.target : null;
+    if (field2 && notesVisible() && typeof field2.showPicker === "function") {
+      try {
+        field2.showPicker();
+      } catch {
+      }
+    }
   });
   document.addEventListener("submit", (event) => {
     if (event.target.id !== "diary-title-form") return;

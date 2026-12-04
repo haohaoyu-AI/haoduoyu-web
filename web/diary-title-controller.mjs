@@ -64,7 +64,7 @@ export function createDiaryTitleController({identity,date,visible,isGuest,root,o
     field.disabled=!value.loaded||value.saving||locked;
     button.disabled=field.disabled||value.draft.trim()===value.base;
     const status=node.querySelector('[role=status]');
-    const message=guest?'':value.denied?'仅网站所有者可填写':value.status||(!value.loaded&&value.loading?'正在读取…':'');
+    const message=guest?'':value.denied?'仅网站所有者可填写':(value.status==='已保存'?'':value.status)||(!value.loaded&&value.loading?'正在读取…':'');
     if(status.textContent!==message)status.textContent=message;
   }
   const get=day=>request('/diary-titles/'+day,{suppressAuthRedirect:true});

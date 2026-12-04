@@ -268,3 +268,118 @@
   }
   .mobile-bar .mobile-build-info:empty { display:none; }
 }
+
+/* 碎碎念 day card (2026-12-04, Claude): date, score slider and 小标题 share one card; 写一条 floats on phones. */
+#daily-notes .notes-daycard {
+  display:grid; grid-template-columns:auto minmax(220px,1fr) minmax(180px,1fr) auto; align-items:center;
+  gap:12px 24px; padding:14px 20px; margin:0 0 20px; box-sizing:border-box;
+  background:var(--site-card-bg); border:1px solid var(--color-divider);
+  border-radius:var(--skin-radius-card,16px); box-shadow:var(--shadow-metric);
+}
+#daily-notes .notes-daycard > #notes-status { grid-column:1 / -1; }
+#daily-notes .notes-daycard > #notes-status[hidden], #daily-notes .notes-daycard > #notes-status:empty { display:none; }
+#daily-notes .notes-daycard .notes-date-controls {
+  display:flex; flex-wrap:nowrap; align-items:center; gap:2px; position:relative;
+  padding:0; border:0; background:none; width:auto; order:0;
+}
+#daily-notes .notes-daycard .notes-date-controls > .btn:not(.text) {
+  width:36px; min-width:36px; min-height:40px; padding:0; font-size:22px; color:var(--ink-2,inherit);
+  background:transparent; border:0; box-shadow:none;
+}
+#daily-notes .notes-daycard .notes-date-label { position:relative; display:block; width:auto; min-width:0; padding:0; cursor:pointer; }
+#daily-notes .notes-daycard .notes-day-title {
+  display:block; padding:4px 6px; font-size:18px; font-weight:600; white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--ink);
+}
+#daily-notes .notes-daycard .notes-date-label .input {
+  position:absolute; inset:0; width:100%; height:100%; min-height:0; max-width:none; padding:0; margin:0;
+  opacity:0; border:0; cursor:pointer;
+}
+#daily-notes .notes-daycard .notes-today-link {
+  position:absolute; left:50%; top:100%; translate:-50% -2px; min-height:0; min-width:0; padding:0 6px;
+  font-size:12px; color:var(--site-accent); background:none; border:0; white-space:nowrap;
+}
+#daily-notes .notes-daycard .notes-today-link[hidden] { display:none; }
+#daily-notes .notes-daycard #daily-score {
+  display:flex; flex-direction:column; gap:2px; margin:0; padding:0; border:0; background:none; box-shadow:none; min-width:0;
+}
+#daily-notes .daily-score-head { display:flex; align-items:baseline; gap:8px; min-width:0; }
+#daily-notes .daily-score-head .daily-score-label { font-size:12px; font-weight:400; color:var(--ink-3,#8a8079); white-space:nowrap; }
+#daily-notes .daily-score-value { display:inline-flex; align-items:baseline; gap:1px; color:var(--site-accent); }
+#daily-notes .daily-score-value b { font-size:26px; line-height:1; font-weight:600; font-variant-numeric:tabular-nums; }
+#daily-notes .daily-score-value small { font-size:12px; color:var(--ink-3,#8a8079); }
+#daily-notes .daily-score-word { font-size:13px; color:var(--ink-2,#6b625c); white-space:nowrap; }
+#daily-notes .daily-score-head .daily-score-trend { margin-left:auto; display:inline-flex; }
+#daily-notes .daily-score-head .daily-score-trend:empty { display:none; }
+#daily-notes .daily-score-range {
+  width:100%; max-width:260px; height:28px; margin:0; accent-color:var(--site-accent); cursor:pointer; touch-action:pan-y;
+}
+#daily-notes #daily-score.is-unscored .daily-score-range { opacity:.55; }
+#daily-notes #daily-score.is-unscored .daily-score-value { color:var(--ink-3,#8a8079); }
+#daily-notes .daily-score-range:disabled { cursor:default; opacity:.4; }
+#daily-notes .notes-daycard .diary-title-card { flex:none; max-width:none; width:100%; margin:0; }
+#daily-notes .notes-daycard .diary-title-fields { display:flex; flex-direction:column; align-items:stretch; gap:2px; }
+#daily-notes .notes-daycard .diary-title-fields label { font-size:12px; font-weight:400; color:var(--ink-3,#8a8079); }
+#daily-notes .notes-daycard .diary-title-fields .input {
+  width:100%; min-height:36px; height:36px; padding:0 2px; font-size:16px; font-weight:500;
+  background:transparent; border:0; border-bottom:1px dashed transparent; border-radius:0; box-shadow:none;
+}
+#daily-notes .notes-daycard .diary-title-fields .input:hover { border-bottom-color:var(--color-divider); }
+#daily-notes .notes-daycard .diary-title-fields .input:focus { outline:none; border-bottom:1px solid var(--site-accent); }
+#daily-notes .notes-daycard .diary-title-card .notes-status { font-size:12px; margin:2px 0 0; }
+#daily-notes .notes-daycard .notes-entry-toolbar { margin:0; min-height:0; justify-self:end; }
+#daily-notes .notes-daycard .notes-add-entry { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+#daily-notes .notes-daycard .notes-add-entry[hidden] { display:none; }
+#daily-notes .notes-daycard .notes-add-icon { font-weight:600; }
+
+@media (min-width:768px) and (max-width:1023px) {
+  #daily-notes .notes-daycard { grid-template-columns:auto minmax(0,1fr) auto; }
+  #daily-notes .notes-daycard .diary-title-card { grid-column:2 / 4; grid-row:2; }
+  #daily-notes .notes-daycard #daily-score { grid-column:2; grid-row:1; }
+}
+
+@media (max-width:767px) {
+  #daily-notes .notes-daycard {
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:14px 16px; padding:12px 16px 16px; margin:0 0 16px;
+  }
+  #daily-notes .notes-daycard .notes-date-controls {
+    grid-column:1 / -1; display:grid; grid-template-columns:44px minmax(0,1fr) 44px; justify-items:center;
+    padding:0 0 14px; border-bottom:1px solid var(--color-divider); border-radius:0;
+  }
+  #daily-notes .notes-daycard .notes-date-controls > .btn:not(.text) { width:44px; min-width:44px; min-height:44px; }
+  #daily-notes .notes-daycard .notes-day-title { font-size:20px; text-align:center; }
+  #daily-notes .notes-daycard .notes-date-label .input { height:100%; text-align:center; }
+  #daily-notes .notes-daycard .notes-today-link { translate:-50% -12px; font-size:12px; }
+  #daily-notes .notes-daycard #daily-score { grid-column:1; }
+  #daily-notes .notes-daycard .daily-score-range { max-width:none; height:32px; }
+  #daily-notes .notes-daycard .diary-title-card { grid-column:2; align-self:start; border-left:1px solid var(--color-divider); padding-left:14px; box-sizing:border-box; }
+  #daily-notes .daily-score-head { flex-wrap:wrap; gap:2px 6px; }
+  #daily-notes .daily-score-head .daily-score-label { flex:1 0 100%; }
+  #daily-notes .daily-score-head .daily-score-trend { margin-left:0; }
+  #daily-notes .daily-score-head .daily-score-trend svg { width:56px; height:20px; }
+  #daily-notes .notes-daycard .notes-entry-toolbar { position:static; grid-column:1 / -1; }
+  #daily-notes .notes-daycard .notes-entry-toolbar:not(:has(> :not([hidden]))) { display:none; }
+  #daily-notes .notes-daycard .notes-add-entry {
+    position:fixed; z-index:40; right:18px;
+    bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 18px);
+    width:56px; height:56px; min-height:56px; padding:0; justify-content:center; border-radius:50%;
+    background:var(--site-accent); border:0; color:var(--skin-on-accent,#fff);
+    box-shadow:0 6px 18px rgba(120,50,20,.28); font-size:26px;
+  }
+  #daily-notes .notes-daycard .notes-add-entry:hover:not(:disabled) { background:var(--site-accent); }
+  #daily-notes .notes-daycard .notes-add-text { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+}
+#daily-notes #daily-score.is-unscored .daily-score-value { display:none; }
+@media (max-width:767px) {
+  #daily-notes .notes-daycard #daily-score { grid-row:2; }
+  #daily-notes .notes-daycard .diary-title-card { grid-row:2; }
+}
+#daily-notes .notes-daycard #daily-score { align-items:stretch; text-align:left; }
+#daily-notes .notes-daycard .daily-score-head { justify-content:flex-start; }
+#daily-notes .notes-daycard .diary-title-card .notes-status { padding:0; min-height:0; background:none; border:0; box-shadow:none; color:var(--ink-3,#8a8079); }
+@media (max-width:767px) {
+  #daily-notes .notes-daycard .notes-date-controls { grid-template-rows:auto auto; row-gap:0; }
+  #daily-notes .notes-daycard .notes-date-controls > [data-notes-action="previous"] { grid-column:1; grid-row:1; }
+  #daily-notes .notes-daycard .notes-date-label { grid-column:2; grid-row:1; }
+  #daily-notes .notes-daycard .notes-date-controls > [data-notes-action="next"] { grid-column:3; grid-row:1; }
+  #daily-notes .notes-daycard .notes-today-link { position:static; translate:none; grid-column:2; grid-row:2; min-height:24px; }
+}
