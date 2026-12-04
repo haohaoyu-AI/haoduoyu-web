@@ -838,14 +838,7 @@ export const pwaFeedbackRelease=Object.freeze({
   uploadedVersion:'230d6ed6-5908-4dd2-995f-cdf74d626cdc',
   bytes:3555525,sha256:'bff74bda21597f2009d1efb7fc538a7087b960d1a253de9d1e62d03b53226375',
   label:'production-pwa-held-feedback'});
-const daycardSliderRelease=Object.freeze({
-  commit:'8f3e9284554465a3ce0b66d19d56624cff935b24',
-  tree:'a0c578140f04a4c70a29da19791193da21104dcc',
-  baseline:'48e218b8-9d53-44ba-8a66-86a1aa758a46',
-  bytes:3624228,sha256:'da3f9e07d13adc2ab1b0358daa3a218abc7ed1f584c0add12e358e265b0d0f27',
-  label:'production-daycard-slider-285'});
-const acceptedRelease=commit=>commit===daycardSliderRelease.commit?daycardSliderRelease:
-  commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
+const acceptedRelease=commit=>commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
   commit===desktopTextRelease.commit?desktopTextRelease:
   commit===ideasSimplifyRelease.commit?ideasSimplifyRelease:
