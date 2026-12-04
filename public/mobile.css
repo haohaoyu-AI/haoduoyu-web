@@ -554,3 +554,95 @@
 @media (max-width:767px) {
   #daily-todos :is(#todo-future-form, #todo-template-form, #todo-template-edit-form) { padding:6px 8px 6px 16px; }
 }
+
+/* ===== 内容复盘 (batch 2): no cards inside cards — tiles and rows become hairline cells. ===== */
+#main .review-updated-line {
+  display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 10px; margin:2px 0 12px; padding:0;
+  font-size:12px; color:var(--ink-3,#8a8079); border:0; background:none;
+}
+#main .review-updated-line > span { display:inline; padding:0; margin:0; border:0; font-size:12px; }
+#main .review-updated-line time { font-variant-numeric:tabular-nums; color:var(--ink-2,#6b625c); }
+#main .review-updated-line .review-note { display:none; }
+#main .review-secondary-tabs { scrollbar-width:none; }
+#main .review-secondary-tabs::-webkit-scrollbar { display:none; }
+
+#main .review-overview-metrics > .review-filters {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; margin:0 0 12px; padding:0;
+}
+#main .review-overview-metrics > .review-filters > label {
+  display:flex; align-items:center; gap:10px; margin:0; font-size:13px; color:var(--ink-3,#8a8079); flex:none;
+}
+#main .review-overview-metrics > .review-filters select.input {
+  width:auto; min-width:0; min-height:34px; height:34px; padding:0 30px 0 14px; font-size:15px; font-weight:600;
+  border-radius:999px; background-color:transparent; border:1px solid var(--color-divider); box-shadow:none; color:var(--ink);
+}
+#main .review-overview-metrics > .review-filters .review-inline-refresh { min-height:32px; padding:0 4px; font-size:13px; color:var(--site-accent); }
+
+#main .review-overview-metrics > .review-stats {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0; margin:0 0 14px;
+  border-top:1px solid var(--color-divider); border-bottom:1px solid var(--color-divider);
+}
+#main .review-overview-metrics > .review-stats > .review-stat {
+  display:flex; flex-direction:column; gap:4px; margin:0; padding:14px 14px 14px 0; min-height:0;
+  background:none; border:0; border-radius:0; box-shadow:none;
+}
+#main .review-overview-metrics > .review-stats > .review-stat:nth-child(3n+2),
+#main .review-overview-metrics > .review-stats > .review-stat:nth-child(3n) { padding-left:14px; border-left:1px solid var(--color-divider); }
+#main .review-overview-metrics > .review-stats > .review-stat:nth-child(n+4) { border-top:1px solid var(--color-divider); }
+#main .review-overview-metrics > .review-stats > .review-stat > span { font-size:12px; color:var(--ink-3,#8a8079); }
+#main .review-overview-metrics > .review-stats > .review-stat > strong { font-size:24px; line-height:1.15; }
+#main .review-overview-metrics > .review-stats > .review-stat .review-stat-change { font-size:12px; }
+
+/* 本期文章排行 / 散点图: inner boxes lose their own card look; rows split by hairlines. */
+#main .review-overview-metrics :is(.review-trend-figure, .review-cockpit-rank, .review-cockpit-chart) {
+  background:none; border:0; box-shadow:none; border-radius:0; padding-left:0; padding-right:0;
+}
+#main .review-overview-metrics .review-cockpit-rank { border-top:1px solid var(--color-divider); padding-top:14px; margin-top:6px; }
+#main .review-overview-metrics .review-rank-list { display:block; padding:0; margin:0; }
+#main .review-overview-metrics .review-rank-list > .review-rank-item {
+  margin:0; padding:12px 0; background:none; border:0; border-radius:0; box-shadow:none; border-bottom:1px solid var(--color-divider);
+}
+#main .review-overview-metrics .review-rank-list > .review-rank-item:last-child { border-bottom:0; }
+#main .review-overview-metrics .review-rank-list > .review-rank-item:hover { background:var(--color-divider); }
+
+@media (max-width:767px) {
+  #main .review-overview-metrics > .review-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #main .review-overview-metrics > .review-stats > .review-stat { padding:12px 12px 12px 0; }
+  #main .review-overview-metrics > .review-stats > .review-stat:nth-child(3n+2),
+  #main .review-overview-metrics > .review-stats > .review-stat:nth-child(3n) { padding-left:0; border-left:0; }
+  #main .review-overview-metrics > .review-stats > .review-stat:nth-child(even) { padding-left:12px; border-left:1px solid var(--color-divider); }
+  #main .review-overview-metrics > .review-stats > .review-stat:nth-child(n+3) { border-top:1px solid var(--color-divider); }
+  #main .review-overview-metrics > .review-stats > .review-stat > strong { font-size:22px; }
+  #main .review-updated-line .review-section-updated { display:none; }
+  #main .review-secondary-tabs [role="tab"] { padding-left:12px; padding-right:12px; }
+}
+/* 内容复盘 · other tabs: flatten boxes that sit inside the tab's own card. */
+#main #review-secondary-panel :is(.review-article-summary, .review-prompt-summary) {
+  background:none; border:0; box-shadow:none; border-radius:0; padding:10px 0; margin:0 0 8px;
+  border-top:1px solid var(--color-divider); border-bottom:1px solid var(--color-divider);
+}
+#main #review-secondary-panel :is(.review-sub-kpi) {
+  background:none; border:0; box-shadow:none; border-radius:0; margin:0; padding:12px 12px 12px 0;
+}
+#main #review-secondary-panel :has(> .review-sub-kpi) {
+  gap:0; border-top:1px solid var(--color-divider); border-bottom:1px solid var(--color-divider); margin-bottom:14px;
+}
+#main #review-secondary-panel :has(> .review-sub-kpi) > .review-sub-kpi:nth-child(even) { padding-left:12px; border-left:1px solid var(--color-divider); }
+#main #review-secondary-panel :has(> .review-sub-kpi) > .review-sub-kpi:nth-child(n+3) { border-top:1px solid var(--color-divider); }
+#main #review-secondary-panel :is(.review-v13-benchmark-group, .review-prompt-card, .review-v13-rule-group, .review-v13-intro) {
+  background:none; box-shadow:none; border:0; border-radius:0; margin:0; padding-left:0; padding-right:0;
+  border-bottom:1px solid var(--color-divider);
+}
+#main #review-secondary-panel :is(.review-v13-benchmark-group, .review-prompt-card, .review-v13-rule-group):last-child { border-bottom:0; }
+#main #review-secondary-panel :is(.review-v13-rule-group, .review-v13-intro) > summary { background:none; box-shadow:none; border:0; border-radius:0; padding-left:0; }
+#main #review-secondary-panel .review-account-feature {
+  background:none; box-shadow:none; border:0; border-radius:0; margin:0; padding:8px 0;
+}
+#main #review-secondary-panel .review-account-feature + .review-account-feature { margin-top:8px; }
+#main #review-secondary-panel td.review-lib-cell-metrics { background:none; box-shadow:none; border-radius:0; }
+@media (max-width:767px) {
+  #main #review-secondary-panel table tr {
+    background:none; box-shadow:none; border:0; border-radius:0; margin:0; border-bottom:1px solid var(--color-divider);
+  }
+  #main #review-secondary-panel table tr:last-child { border-bottom:0; }
+}
