@@ -208,7 +208,7 @@ test('public report endpoint counts rejected payloads in its write limit',async 
   assert.equal((await handleAiReports(app.db,ownerRequest,'/ai-reports/'+id,env,app.origin)).status,201);
 });
 
-test('one-page is owner-only even in public mode and is never returned as a daily report',async t=>{
+test('one-page is readable without login, writable only by the owner, and never returned as a daily report',async t=>{
   const app=fixture(t),env={DAILY_NOTES_OWNER_ID:app.owner,PUBLIC_BUSINESS_MODE:'1'};
   const session=await app.login(),ownerHeaders={Cookie:session.cookie,Origin:app.origin,'X-CSRF-Token':session.csrfToken};
   const publicHeaders={Origin:app.origin,'X-Public-Business':'1'};
@@ -226,9 +226,10 @@ test('one-page is owner-only even in public mode and is never returned as a dail
     try {const response=await handleAiReports(app.db,request,route,env,app.origin);return {status:response.status,cache:response.headers.get('Cache-Control'),...await response.json()};}
     catch(error) {if(!error.status)throw error;return {status:error.status,code:error.code};}
   }
-  assert.equal((await call('/one-page')).status,401);
+  // 站长 2026-12-04：一页纸公开可读；状态和写入仍只限站长。
+  assert.equal((await call('/one-page')).data.legacy,true);
   assert.equal((await call('/one-page/status')).status,401);
-  assert.equal((await call('/one-page','GET',undefined,{Cookie:'matrix_session='+otherSession})).status,403);
+  assert.equal((await call('/one-page/status','GET',undefined,{Cookie:'matrix_session='+otherSession})).status,403);
   assert.equal((await call('/one-page','GET',undefined,ownerHeaders)).data.legacy,true);
   for(const h of [publicHeaders,ownerHeaders]) {
     assert.deepEqual((await call('','GET',undefined,h)).data.items.map(row=>row.id),[regularId]);
@@ -251,5 +252,5 @@ test('one-page is owner-only even in public mode and is never returned as a dail
   const backup=await exportBackup(app.db,{todoUserId:app.owner});
   assert.ok(!JSON.stringify(backup).includes(body.content),'private Drive mirror must not enter normal website exports');
   assert.deepEqual((await call('')).data.items.map(row=>row.id),[regularId]);
-  assert.equal((await call('/one-page')).status,401);
+  assert.deepEqual((await call('/one-page')).data.current,{author:'一页纸·小鱼',content:body.content,created_at:body.source_modified_at});
 });

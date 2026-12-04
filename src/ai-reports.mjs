@@ -26,7 +26,8 @@ const onePageStatus=row=>row?{source_modified_at:row.source_modified_at,content_
 async function handlePrivateOnePage(db,request,route,owner,origin,initialRevision) {
   const statusRoute=route===onePagePath+'/status';
   if(request.method==='GET')return consistentRead(db,async store=>{
-    await onePageOwner(store,request,owner,origin);
+    // 站长 2026-12-04 决定：一页纸不用登录就能看（公开）；状态和写入仍只限站长。
+    if(statusRoute)await onePageOwner(store,request,owner,origin);
     const row=await store.get(onePageSelect,owner);
     if(statusRoute)return privateJson({current:onePageStatus(row)});
     if(row)return privateJson({current:{author:'一页纸·小鱼',content:row.content,created_at:row.source_modified_at}});
