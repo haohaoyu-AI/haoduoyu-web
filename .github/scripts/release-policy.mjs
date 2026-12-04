@@ -838,7 +838,14 @@ export const pwaFeedbackRelease=Object.freeze({
   uploadedVersion:'230d6ed6-5908-4dd2-995f-cdf74d626cdc',
   bytes:3555525,sha256:'bff74bda21597f2009d1efb7fc538a7087b960d1a253de9d1e62d03b53226375',
   label:'production-pwa-held-feedback'});
-const acceptedRelease=commit=>commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
+const noteLabelTreeRelease=Object.freeze({
+  commit:'f30cd4005f56ab947d0ca5ef290621d244d93740',
+  tree:'86b951536ef81f649158da294bced8a1d3579313',
+  baseline:'f6998b2a-e635-4a52-9010-bedb3bb2396c',
+  bytes:3612836,sha256:'704aabfa5ddcb3facb513ba1863bc3480f10940ae63649f7d435dfac30f1985a',
+  label:'production-note-label-tree-269'});
+const acceptedRelease=commit=>commit===noteLabelTreeRelease.commit?noteLabelTreeRelease:
+  commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
   commit===desktopTextRelease.commit?desktopTextRelease:
   commit===ideasSimplifyRelease.commit?ideasSimplifyRelease:
