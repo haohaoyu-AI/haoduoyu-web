@@ -62,29 +62,30 @@ export function renderDailyNotes() {
     '<p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul>' +
     '<section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section>' +
     '<div id="notes-today">' +
-    '<div class="notes-toolbar"><div class="notes-date-controls">' +
+    // One day card: date on top, then score slider and 小标题 side by side; 写一条 floats on phones.
+    '<div class="notes-toolbar notes-daycard"><div class="notes-date-controls">' +
     '<button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button>' +
     '<label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span>' +
+    '<span id="notes-day-title" class="notes-day-title" aria-hidden="true"></span>' +
     '<input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label>' +
     '<button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button>' +
-    '<button class="btn text" type="button" data-notes-action="today">今天</button></div>' +
-    // Scored days collapse to one chip beside the date; the 1–10 row shows only while choosing.
-    '<section id="daily-score" class="daily-score is-open" aria-label="今日打分">' +
-    '<button id="daily-score-chip" class="daily-score-chip" type="button" data-daily-score-toggle aria-expanded="false" hidden></button>' +
-    '<span id="daily-score-trend" class="daily-score-trend"></span>' +
-    '<div class="daily-score-picker"><span class="daily-score-label" id="daily-score-label">今日打分</span>' +
-    '<span class="daily-score-end" aria-hidden="true">很糟</span>' +
-    '<div class="daily-score-scale" role="group" aria-label="1 到 10 分，1 很糟，10 很好">' +
-    [1,2,3,4,5,6,7,8,9,10].map(score => '<button type="button" data-daily-score="' + score + '" aria-pressed="false">' + score + '</button>').join('') +
-    '</div><span class="daily-score-end" aria-hidden="true">很好</span></div>' +
+    '<button class="btn text notes-today-link" type="button" data-notes-action="today">回到今天</button></div>' +
+    '<section id="daily-score" class="daily-score" aria-label="今日打分">' +
+    '<div class="daily-score-head"><span class="daily-score-label" id="daily-score-label">今日打分</span>' +
+    '<span class="daily-score-value"><b id="daily-score-number">–</b><small>分</small></span>' +
+    '<span id="daily-score-word" class="daily-score-word"></span>' +
+    '<span id="daily-score-trend" class="daily-score-trend"></span></div>' +
+    '<input id="daily-score-range" class="daily-score-range" type="range" min="1" max="10" step="1" value="5" ' +
+      'aria-labelledby="daily-score-label" aria-valuetext="未打分">' +
     '<span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section>' +
     '<form id="diary-title-form" class="diary-title-card" aria-label="日记小标题">' +
-    '<div class="diary-title-fields"><label for="diary-title-input">日记小标题</label>' +
-    '<input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="写四五个字，可留空" autocomplete="off" disabled>' +
-    '<button class="btn" type="submit" disabled>保存</button></div>' +
+    '<div class="diary-title-fields"><label for="diary-title-input">小标题</label>' +
+    '<input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="起个小标题" autocomplete="off" enterkeyhint="done" disabled>' +
+    '<button class="btn" type="submit" disabled hidden>保存</button></div>' +
     '<button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button>' +
     '<span class="notes-status" role="status" aria-live="polite"></span></form>' +
-    '<div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" hidden>＋ 写一条</button>' +
+    '<div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" aria-label="写一条" hidden>' +
+    '<span class="notes-add-icon" aria-hidden="true">＋</span><span class="notes-add-text">写一条</span></button>' +
     '<button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div>' +
     '<span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div>' +
     '<div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div>' +
@@ -339,12 +340,22 @@ function paintOtherLegacy(root, list, legacy, category) {
   exportButton.dataset.legacyCategory = category; exportButton.hidden = !draft;
 }
 
+const NOTES_WEEKDAYS = ['周日','周一','周二','周三','周四','周五','周六'];
+function notesDayTitle(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return '';
+  const label = Number(date.slice(5,7)) + '月' + Number(date.slice(8)) + '日 ' + NOTES_WEEKDAYS[new Date(date + 'T00:00:00Z').getUTCDay()];
+  return (date === dailyNotesToday() ? '今天 · ' : '') + (date.slice(0,4) === dailyNotesToday().slice(0,4) ? label : date.slice(0,4) + '年' + label);
+}
+
 // Saved cards contain plain text; the single active field is kept intact across acknowledgements.
 export function paintNoteEntries(root, store, current, legacy, {drafts = [], confirmId = '', active = '', otherLegacy = null, otherCategory = '', labels = [], 
   labelsVerified = true} = {}) {
   const find = selector => root.querySelector(selector), list = find('#notes-entry-list');
   root.dataset.date = current.date;
   const dateInput = find('#notes-date'); if (dateInput.value !== current.date) dateInput.value = current.date;
+  const dayTitle = find('#notes-day-title'), isToday = current.date === dailyNotesToday();
+  if (dayTitle) dayTitle.textContent = notesDayTitle(current.date);
+  const todayLink = find('[data-notes-action="today"]'); if (todayLink) todayLink.hidden = isToday;
   find('[data-notes-action="next"]').disabled = current.date >= dailyNotesToday();
   const canEdit = current.loaded && current.canEdit;
   find('[data-notes-action="new"]').hidden = !canEdit;
