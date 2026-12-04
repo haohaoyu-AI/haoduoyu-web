@@ -11984,6 +11984,14 @@ function readPins() {
     return DEFAULT_PINS.slice();
   }
 }
+function prunePins(existing) {
+  const pins = readPins(), kept = pins.filter((name) => existing.has(name));
+  if (kept.length === pins.length) return;
+  try {
+    localStorage.setItem(PIN_KEY, JSON.stringify(kept));
+  } catch {
+  }
+}
 function togglePin(name) {
   const pins = readPins();
   let next;
@@ -13336,6 +13344,7 @@ function paintDailyNotesPage() {
   root3.querySelector("#notes-label-status").textContent = notesLabelMessage;
   const archivedNames = new Set(notesArchivedLabels.map((row) => row.name));
   const activeLabels = [.../* @__PURE__ */ new Set(["生活", "工作", ...notesLabels])].filter((name) => !archivedNames.has(name));
+  if (notesLabelsVerified) prunePins(new Set(activeLabels));
   const paintLabels = (selector, names, action, buttonText) => {
     const list3 = root3.querySelector(selector);
     list3.replaceChildren(...names.map((name) => {

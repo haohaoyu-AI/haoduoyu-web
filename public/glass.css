@@ -377,5 +377,8 @@ button.badge { min-height:var(--size-control); }
 :root[data-skin="journal"] .note-entry-saved { border-inline-start:4px solid var(--skin-control-line); }
 :root[data-skin="journal"] .note-entry-editor {
   background-image:repeating-linear-gradient(transparent 0 28px,var(--skin-line) 28px 29px); line-height:29px;
+  /* 横线从文字第一行开始、随文字滚动，落在每行字下面而不是穿过字（Claude，2026-12-04） */
+  background-position:0 var(--space-8); background-attachment:local;
 }
+:root[data-skin="journal"] #daily-notes .note-entry-editor { background-position:0 12px; }
 :root[data-skin="journal"] .brand-mark { border-radius:9px; transform:rotate(-4deg); }

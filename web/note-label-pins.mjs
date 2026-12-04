@@ -21,6 +21,13 @@ export function readPins() {
   } catch { return DEFAULT_PINS.slice(); }
 }
 
+/** 标签被删掉后，置顶里也跟着去掉（只在标签列表已核实时调用）。 */
+export function prunePins(existing) {
+  const pins = readPins(), kept = pins.filter(name => existing.has(name));
+  if (kept.length === pins.length) return;
+  try { localStorage.setItem(PIN_KEY, JSON.stringify(kept)); } catch { /* 存不了就只在这次显示里去掉 */ }
+}
+
 /** 切换置顶；满了或存不了时返回提示文字，成功返回空字符串。 */
 export function togglePin(name) {
   const pins = readPins();
