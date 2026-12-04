@@ -9527,13 +9527,14 @@ function todoCalendar(date2) {
   const currentSnapshot = monthSnapshot.month === month && monthSnapshot.owner === monthOwner();
   const activeDays = [...monthSnapshot.days.values()].filter((items) => items.some((item) => !item.deleted_at)).length;
   const stats2 = !currentSnapshot || monthSnapshot.loading ? `<p class="todo-calendar-loading" role="status">正在读取本月待办…</p>` : monthSnapshot.error ? `<p role="alert">部分日期未加载：${e(monthSnapshot.error)} <button class="btn text small" type="button" data-todo-calendar-retry>重试缺失日期</button></p>` : `<div class="todo-calendar-stats">${[["总任务", all.length], ["已完成", done3], ["未完成", all.length - done3], ["活跃天数", activeDays], ["完成率", `${all.length ? Math.round(done3 / all.length * 100) : 0}%`]].map(([label, value]) => `<span><small>${label}</small><strong>${value}</strong></span>`).join("")}</div>`;
-  return `<aside class="todo-calendar-sidebar"><label for="todo-calendar-month-input">月份</label><input id="todo-calendar-month-input" type="month" class="input" data-todo-calendar-month value="${e(month)}">
-<label for="todo-calendar-week">周日期</label><select id="todo-calendar-week" class="input" data-todo-calendar-week>${weeks.map((week, i) => `<option value="${week[0]}" ${i === weekIndex ? "selected" : ""}>${week[0].slice(5)} — ${week.at(-1).slice(5)}</option>`).join("")}</select>
-<label for="todo-calendar-status">任务状态</label><select id="todo-calendar-status" class="input" data-todo-calendar-status><option value="all" ${calendarStatus === "all" ? "selected" : ""}>全部任务</option><option value="open" ${calendarStatus === "open" ? "selected" : ""}>未完成</option><option value="done" ${calendarStatus === "done" ? "selected" : ""}>已完成</option></select></aside>
-<div class="todo-calendar-main"><div class="todo-calendar-head"><div class="todo-calendar-navigation"><button class="icon-button" type="button" data-action="todo-calendar-prev" aria-label="上一${todosState.calendarView === "week" ? "周" : "月"}" ${month === "0001-01" ? "disabled" : ""}>‹</button><span id="todo-calendar-month" aria-live="polite">${Number(month.slice(0, 4))}年${Number(month.slice(5))}月</span><button class="icon-button" type="button" data-action="todo-calendar-next" aria-label="下一${todosState.calendarView === "week" ? "周" : "月"}" ${month === "9999-12" ? "disabled" : ""}>›</button><button class="btn" type="button" data-action="todo-today">今天</button></div><div class="todo-calendar-views"><button type="button" class="btn" data-todo-calendar-view="week" aria-pressed="${todosState.calendarView === "week"}">周</button><button type="button" class="btn" data-todo-calendar-view="month" aria-pressed="${todosState.calendarView !== "week"}">月</button></div></div>${stats2}
+  const unit = todosState.calendarView === "week" ? "周" : "月";
+  return `<div class="todo-cal-head"><div class="ui-day-head todo-cal-nav"><div role="group" aria-label="切换${unit}"><button class="btn" type="button" data-action="todo-calendar-prev" aria-label="上一${unit}" ${month === "0001-01" ? "disabled" : ""}>‹</button><label class="ui-day-label" for="todo-calendar-month-input"><span id="todo-calendar-month" class="ui-day-title" aria-live="polite">${Number(month.slice(0, 4))}年${Number(month.slice(5))}月</span><input id="todo-calendar-month-input" type="month" class="input" data-todo-calendar-month value="${e(month)}" aria-label="月份"></label><button class="btn" type="button" data-action="todo-calendar-next" aria-label="下一${unit}" ${month === "9999-12" ? "disabled" : ""}>›</button><button class="btn text ui-today-link" type="button" data-action="todo-today" ${date2 === bjtDate() ? "hidden" : ""}>回到今天</button></div></div>
+<div class="todo-cal-tools"><div class="todo-calendar-views" role="group" aria-label="按周或按月看"><button type="button" class="btn" data-todo-calendar-view="week" aria-pressed="${todosState.calendarView === "week"}">周</button><button type="button" class="btn" data-todo-calendar-view="month" aria-pressed="${todosState.calendarView !== "week"}">月</button></div>
+<label for="todo-calendar-status" class="sr-only">任务状态</label><select id="todo-calendar-status" class="input todo-cal-status" data-todo-calendar-status><option value="all" ${calendarStatus === "all" ? "selected" : ""}>全部任务</option><option value="open" ${calendarStatus === "open" ? "selected" : ""}>未完成</option><option value="done" ${calendarStatus === "done" ? "selected" : ""}>已完成</option></select>
+<label for="todo-calendar-week" class="sr-only">周日期</label><select id="todo-calendar-week" class="input todo-cal-week" data-todo-calendar-week ${todosState.calendarView === "week" ? "" : "hidden"}>${weeks.map((week, i) => `<option value="${week[0]}" ${i === weekIndex ? "selected" : ""}>${week[0].slice(5)} — ${week.at(-1).slice(5)}</option>`).join("")}</select></div></div>${stats2}
 <div class="todo-calendar-scroll"><div class="todo-calendar-grid" role="group" aria-labelledby="todo-calendar-month">
 ${["一", "二", "三", "四", "五", "六", "日"].map((day10) => `<span class="todo-calendar-weekday" aria-hidden="true">周${day10}</span>`).join("")}
-${visible3.map((day10) => day10 ? todoCalendarDay(day10, date2) : '<span class="todo-calendar-blank" aria-hidden="true"></span>').join("")}</div></div></div>`;
+${visible3.map((day10) => day10 ? todoCalendarDay(day10, date2) : '<span class="todo-calendar-blank" aria-hidden="true"></span>').join("")}</div></div>`;
 }
 function moveTodoMonth(offset) {
   if (!todosVisible()) return;
@@ -9617,12 +9618,14 @@ async function loadTodoMonth2(month) {
   await snapshot.promise;
 }
 function todoDateControls(date2) {
-  return `<div id="todo-date-bar" ${state.todoPanel ? "hidden" : ""}>
+  const today2 = date2 === bjtDate();
+  return `<div id="todo-date-bar" class="ui-day-head" ${state.todoPanel ? "hidden" : ""}>
 <div class="daily-todo-dates" role="group" aria-label="待办日期">
 <button class="btn" type="button" data-action="todo-prev" aria-label="前一天">‹</button>
-<label for="todo-date" class="sr-only">选择待办日期</label><input class="input" id="todo-date" type="date" value="${e(date2)}">
+<label class="ui-day-label"><span class="sr-only">选择待办日期</span><span class="ui-day-title" aria-hidden="true">${today2 ? "今天 · " : ""}${e(todoDayTitle(date2))}</span>
+<input class="input" id="todo-date" type="date" value="${e(date2)}"></label>
 <button class="btn" type="button" data-action="todo-next" aria-label="后一天">›</button>
-<button class="btn text" type="button" data-action="todo-today">今天</button></div></div>`;
+<button class="btn text ui-today-link" type="button" data-action="todo-today" ${today2 ? "hidden" : ""}>回到今天</button></div></div>`;
 }
 function todoCountButton(item, day10, pending) {
   const count3 = todoCount(item.note);
@@ -9657,7 +9660,7 @@ function todoForm(day10) {
 autocomplete="off" placeholder="${label}" value="${e(day10.draft)}" >
 <button class="btn voice-btn" type="button" data-action="voice-toggle" data-voice-target="todo" aria-label="语音转文字"
 title="点击说话，自动转文字"${canVoice ? "" : " hidden"}${day10.adding ? " disabled" : ""}>${icon("mic", 17)}</button>
-<button class="btn primary" type="submit" ${day10.adding ? "disabled" : ""}>添加</button></form>`;
+<button class="btn primary todo-add-submit" type="submit" ${day10.adding ? "disabled" : ""}>添加</button></form>`;
 }
 function todoCaption(day10) {
   const today2 = day10.date === bjtDate();
@@ -9674,7 +9677,7 @@ ${[["today", "今日"], ["future", "未来待办"], ["history", "日历"], ["tem
 }
 function renderTodoHistory(day10) {
   return `<section id="todo-history" class="todo-view" aria-label="待办日历" ${state.todoPanel === "history" ? "" : "hidden"}>
-<div id="todo-calendar" class="daily-todo-calendar" data-month="${todoCalendarMonth(day10.date)}" data-today="${bjtDate()}">
+<div id="todo-calendar" class="daily-todo-calendar ui-card" data-month="${todoCalendarMonth(day10.date)}" data-today="${bjtDate()}">
 ${todoCalendar(day10.date)}</div><h3 class="notes-read-title todo-day-title">${e(todoDayTitle(day10.date))}</h3></section>`;
 }
 function paintTodoPanels(root3) {
@@ -9744,7 +9747,7 @@ function renderTodos() {
   const day10 = todoDay();
   return `<section id="daily-todos" class="daily-todos daily-todos-primary" data-date="${e(day10.date)}" aria-label="每日计划">
 <div id="todo-heading" class="daily-todo-toolbar">${todoHeading(day10)}</div>
-${renderTodoHistory(day10)}<div id="todo-main" ${["templates", "future"].includes(state.todoPanel) ? "hidden" : ""}>${todoDateControls(day10.date)}<div id="todo-form-top"></div>${state.todoPanel === "history" ? "" : todoForm(day10)}${renderInlineTodoTemplates()}
+${renderTodoHistory(day10)}<div id="todo-main" ${["templates", "future"].includes(state.todoPanel) ? "hidden" : ""}><div class="ui-card todo-daycard">${todoDateControls(day10.date)}<div id="todo-form-top"></div>${state.todoPanel === "history" ? "" : todoForm(day10)}${renderInlineTodoTemplates()}</div>
 <div id="todo-feedback" class="form-message" role="alert">${todoFeedback(day10)}</div>
 <p id="todo-status" class="daily-todo-status" role="status">${todoStatus(day10)}</p>
 <div id="todo-undo" class="todo-undo" role="status">${renderTodoUndo(day10)}</div>
@@ -14150,8 +14153,8 @@ function registerDailyNotesEvents() {
     if (event.target.id === "diary-title-input" && notesVisible()) void diaryTitle.save();
   });
   document.addEventListener("click", (event) => {
-    const field2 = event.target.id === "notes-date" ? event.target : null;
-    if (field2 && notesVisible() && typeof field2.showPicker === "function") {
+    const field2 = event.target.matches?.(".notes-date-label input[type=date], .ui-day-label input[type=date], .ui-day-label input[type=month]") ? event.target : null;
+    if (field2 && typeof field2.showPicker === "function") {
       try {
         field2.showPicker();
       } catch {
