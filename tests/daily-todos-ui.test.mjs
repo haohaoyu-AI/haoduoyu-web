@@ -28,11 +28,12 @@ test('daily todo shortcut shows previous, next and today with the selected date'
   const c=client({search:'?page=todos&date=2026-10-31'});
   c.run("readRoute();paintTodos=()=>{};loadTodos=()=>{}");
   const html=c.run('renderTodos()');
-  assert.match(html, /id="todo-date-bar" >/);
+  assert.match(html, /id="todo-date-bar" class="ui-day-head" >/);
+  assert.match(html, /class="ui-day-title"[^>]*>10月31日 周六</);
   assert.match(html, /id="todo-date" type="date" value="2026-10-31"/);
   assert.match(html, /data-action="todo-prev".*aria-label="前一天"/);
   assert.match(html, /data-action="todo-next".*aria-label="后一天"/);
-  assert.match(html, /data-action="todo-today">今天/);
+  assert.match(html, /data-action="todo-today" >回到今天/);
   c.run('moveTodoDate(1)');
   assert.equal(c.run('todoDate()'),'2026-11-01');
   assert.match(c.run('renderTodos()'),/<form id="todo-form"[^>]*data-date="2026-11-01"/);
@@ -42,7 +43,7 @@ test('daily todo shortcut shows previous, next and today with the selected date'
   assert.equal(c.run('todoDate()'),'2026-10-23');
   for (const panel of ['history','future','templates']) {
     c.run(`state.todoPanel='${panel}'`);
-    assert.match(c.run('renderTodos()'), /id="todo-date-bar" hidden/);
+    assert.match(c.run('renderTodos()'), /id="todo-date-bar" class="ui-day-head" hidden/);
   }
 });
 

@@ -1112,8 +1112,9 @@ function registerDailyNotesEvents() {
   // 小标题 saves by itself when the field loses focus; Enter still saves at once.
   document.addEventListener('focusout',event=>{if(event.target.id==='diary-title-input'&&notesVisible())void diaryTitle.save();});
   document.addEventListener('click',event=>{
-    const field=event.target.id==='notes-date'?event.target:null;
-    if(field&&notesVisible()&&typeof field.showPicker==='function'){try{field.showPicker();}catch{/* the browser opens it itself */}}
+    // Any day header whose date is the title (碎碎念, 待办 …): a tap on the title opens the calendar.
+    const field=event.target.matches?.('.notes-date-label input[type=date], .ui-day-label input[type=date], .ui-day-label input[type=month]')?event.target:null;
+    if(field&&typeof field.showPicker==='function'){try{field.showPicker();}catch{/* the browser opens it itself */}}
   });
   document.addEventListener('submit',event=>{
     if(event.target.id!=='diary-title-form')return;

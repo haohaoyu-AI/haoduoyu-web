@@ -383,3 +383,174 @@
   #daily-notes .notes-daycard .notes-date-controls > [data-notes-action="next"] { grid-column:3; grid-row:1; }
   #daily-notes .notes-daycard .notes-today-link { position:static; translate:none; grid-column:2; grid-row:2; min-height:24px; }
 }
+
+/* ===== Shared look (2026-12-04, Claude): the 碎碎念 day card made reusable for every page. =====
+   #main .ui-card       one card holding things that belong together, split by hairlines
+   #main .ui-day-head   ‹ date-as-title › with a small 回到今天; the hidden date field opens the calendar */
+#main .ui-card {
+  background:var(--site-card-bg); border:1px solid var(--color-divider);
+  border-radius:var(--skin-radius-card,16px); box-shadow:var(--shadow-metric);
+  padding:14px 20px; margin:0 0 20px; box-sizing:border-box;
+}
+#main .ui-card:not(:has(> :not([hidden], :empty))) { display:none; }
+#main .ui-day-head > [role="group"] {
+  display:flex; flex-wrap:nowrap; align-items:center; gap:2px; position:relative;
+  padding:0; margin:0; border:0; background:none; box-shadow:none; width:auto;
+}
+#main .ui-day-head > [role="group"] > .btn:not(.text) {
+  width:36px; min-width:36px; min-height:40px; padding:0; font-size:22px;
+  background:transparent; border:0; box-shadow:none; color:var(--ink-2,inherit);
+}
+#main .ui-day-label { position:relative; display:block; min-width:0; cursor:pointer; }
+#main .ui-day-title { display:block; padding:4px 6px; font-size:18px; font-weight:600; white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--ink); }
+#main .ui-day-label > input[type="date"], #main .ui-day-label > input[type="month"] {
+  position:absolute; inset:0; width:100%; height:100%; min-height:0; max-width:none; padding:0; margin:0;
+  opacity:0; border:0; cursor:pointer;
+}
+#main .ui-day-head .ui-today-link {
+  position:absolute; left:50%; top:100%; translate:-50% -2px; min-height:0; min-width:0; padding:0 6px;
+  font-size:12px; color:var(--site-accent); background:none; border:0; box-shadow:none; white-space:nowrap;
+}
+#main .ui-day-head .ui-today-link[hidden] { display:none; }
+
+/* 每日待办: date and the add box share one card; 常用 chips sit underneath inside it. */
+#daily-todos .todo-daycard {
+  display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:12px 24px;
+}
+#daily-todos .todo-daycard > #todo-date-bar { margin:0; }
+#daily-todos .todo-daycard > #todo-form-top { display:none; }
+#daily-todos .todo-daycard > .daily-todo-form {
+  display:flex; align-items:center; gap:6px; margin:0; padding:0 0 0 18px; border-left:1px solid var(--color-divider);
+}
+#daily-todos .todo-daycard > .daily-todo-form .input {
+  flex:1; min-width:0; height:40px; min-height:40px; padding:0 2px; font-size:16px;
+  background:transparent; border:0; border-bottom:1px solid transparent; border-radius:0; box-shadow:none;
+}
+#daily-todos .todo-daycard > .daily-todo-form .input:focus { outline:none; border-bottom-color:var(--site-accent); }
+#daily-todos .todo-daycard > .daily-todo-form .voice-btn {
+  width:36px; min-width:36px; height:36px; min-height:36px; padding:0; border-radius:50%;
+  background:transparent; border:0; box-shadow:none; color:var(--ink-3,#8a8079);
+}
+#daily-todos .todo-daycard > .daily-todo-form .todo-add-submit {
+  min-height:34px; height:34px; padding:0 14px; border-radius:999px; font-size:14px; box-shadow:none;
+}
+#daily-todos .todo-daycard > .todo-inline-templates {
+  grid-column:1 / -1; margin:0; padding:12px 0 0; border-top:1px solid var(--color-divider);
+}
+#daily-todos .todo-daycard > .todo-inline-templates[hidden] { display:none; }
+
+@media (max-width:767px) {
+  #main .ui-card { padding:12px 16px 14px; margin:0 0 16px; }
+  #main .ui-day-head > [role="group"] {
+    display:grid; grid-template-columns:44px minmax(0,1fr) 44px; grid-template-rows:auto auto; justify-items:center; row-gap:0;
+  }
+  #main .ui-day-head > [role="group"] > .btn:not(.text) { width:44px; min-width:44px; min-height:44px; }
+  #main .ui-day-head > [role="group"] > [data-action$="prev"], #main .ui-day-head > [role="group"] > [data-notes-action="previous"] { grid-column:1; grid-row:1; }
+  #main .ui-day-head .ui-day-label { grid-column:2; grid-row:1; }
+  #main .ui-day-head > [role="group"] > [data-action$="next"], #main .ui-day-head > [role="group"] > [data-notes-action="next"] { grid-column:3; grid-row:1; }
+  #main .ui-day-head .ui-day-title { font-size:20px; text-align:center; }
+  #main .ui-day-head .ui-today-link { position:static; translate:none; grid-column:2; grid-row:2; min-height:24px; }
+  #daily-todos .todo-daycard { grid-template-columns:minmax(0,1fr); gap:12px; }
+  #daily-todos .todo-daycard > #todo-date-bar { padding:0 0 12px; border-bottom:1px solid var(--color-divider); }
+  #daily-todos .todo-daycard > .daily-todo-form { padding:0; border-left:0; }
+  #daily-todos .todo-daycard > .todo-inline-templates {
+    flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; padding-top:12px; margin:0;
+  }
+}
+/* 每日待办: the day's list is one card with hairlines between rows, like the day card above it. */
+#daily-todos #todo-items.daily-todo-items:not(:empty) {
+  background:var(--site-card-bg); border:1px solid var(--color-divider);
+  border-radius:var(--skin-radius-card,16px); box-shadow:var(--shadow-metric); padding:2px 16px; margin:0 0 16px; overflow:hidden;
+}
+#daily-todos #todo-items > li { background:none; border:0; border-radius:0; box-shadow:none; margin:0; border-bottom:1px solid var(--color-divider); }
+#daily-todos #todo-items > li:last-child { border-bottom:0; }
+#daily-todos #todo-items > li::before, #daily-todos #todo-items > li::after { content:none; }
+
+/* 待办 · 日历: month header, 周/月 and filter in one row, totals as one quiet line, calmer day cells. */
+#daily-todos #todo-calendar.ui-card { display:block; padding:14px 20px 16px; }
+#daily-todos .todo-cal-head { display:flex; align-items:center; justify-content:space-between; gap:12px 16px; flex-wrap:wrap; margin:0 0 6px; }
+#daily-todos .todo-cal-tools { display:flex; align-items:center; gap:8px; }
+#daily-todos .todo-cal-tools .todo-calendar-views {
+  display:inline-flex; gap:2px; padding:3px; margin:0; border-radius:999px; background:var(--color-divider);
+}
+#daily-todos .todo-cal-tools .todo-calendar-views .btn {
+  min-height:30px; height:30px; min-width:44px; padding:0 12px; border-radius:999px; border:0; box-shadow:none;
+  background:transparent; color:var(--ink-2,inherit); font-size:14px;
+}
+#daily-todos .todo-cal-tools .todo-calendar-views .btn[aria-pressed="true"] { background:var(--site-card-bg); color:var(--site-accent); font-weight:600; }
+#daily-todos .todo-cal-tools select.input {
+  width:auto; min-height:34px; height:34px; padding:0 28px 0 12px; font-size:14px; border-radius:999px;
+  background-color:transparent; border:1px solid var(--color-divider); box-shadow:none;
+}
+#daily-todos .todo-cal-tools select[hidden] { display:none; }
+#daily-todos #todo-calendar .todo-calendar-stats {
+  display:flex; flex-wrap:wrap; gap:4px 16px; margin:4px 0 12px; padding:0 0 12px; border-bottom:1px solid var(--color-divider);
+}
+#daily-todos #todo-calendar .todo-calendar-stats > span {
+  display:inline-flex; align-items:baseline; gap:4px; flex-direction:row-reverse; padding:0; margin:0; min-height:0;
+  background:none; border:0; box-shadow:none; border-radius:0;
+}
+#daily-todos #todo-calendar .todo-calendar-stats small { font-size:13px; color:var(--ink-3,#8a8079); }
+#daily-todos #todo-calendar .todo-calendar-stats strong { font-size:16px; font-weight:600; color:var(--ink); }
+#daily-todos #todo-calendar .todo-calendar-grid > :is(button, a, div, span):not(.todo-calendar-weekday):not(.todo-calendar-blank) {
+  border-color:transparent; box-shadow:none;
+}
+#daily-todos #todo-calendar .todo-calendar-scroll { margin:0; }
+@media (max-width:767px) {
+  #daily-todos #todo-calendar.ui-card { padding:12px 12px 14px; }
+  #daily-todos .todo-cal-head { flex-direction:column; align-items:stretch; }
+  #daily-todos .todo-cal-nav { padding:0 0 10px; border-bottom:1px solid var(--color-divider); }
+  #daily-todos .todo-cal-tools { justify-content:center; }
+  #daily-todos #todo-calendar .todo-calendar-stats { justify-content:center; gap:4px 12px; }
+}
+#daily-todos #todo-calendar .todo-calendar-stats > span { flex:none; width:auto; min-width:0; }
+#daily-todos #todo-history:not([hidden]) ~ #todo-main .todo-daycard { display:none; }
+#daily-todos .todo-cal-nav .ui-today-link { position:static; translate:none; margin-left:6px; }
+/* 日历里选中某天后的添加框：和今日页一样的卡片样式 */
+#daily-todos #todo-form-bottom + .daily-todo-form {
+  display:flex; align-items:center; gap:6px; padding:8px 12px 8px 20px; margin:0 0 16px;
+  background:var(--site-card-bg); border:1px solid var(--color-divider); border-radius:var(--skin-radius-card,16px); box-shadow:var(--shadow-metric);
+}
+#daily-todos #todo-form-bottom + .daily-todo-form .input {
+  flex:1; min-width:0; height:40px; min-height:40px; padding:0 2px; font-size:16px; background:transparent; border:0; border-radius:0; box-shadow:none;
+}
+#daily-todos #todo-form-bottom + .daily-todo-form .voice-btn {
+  width:36px; min-width:36px; height:36px; min-height:36px; padding:0; border-radius:50%; background:transparent; border:0; box-shadow:none; color:var(--ink-3,#8a8079);
+}
+#daily-todos #todo-form-bottom + .daily-todo-form .todo-add-submit { min-height:34px; height:34px; padding:0 14px; border-radius:999px; font-size:14px; box-shadow:none; }
+@media (max-width:767px) {
+  #daily-todos .todo-cal-nav .ui-today-link { margin-left:0; }
+  #daily-todos #todo-form-bottom + .daily-todo-form { padding:6px 8px 6px 16px; }
+}
+/* 未来待办 / 常用: add box as a card with a borderless field; lists as one card with hairlines. */
+#daily-todos :is(#todo-future-form, #todo-template-form, #todo-template-edit-form) {
+  display:flex; align-items:center; gap:8px; padding:8px 12px 8px 20px; margin:0 0 12px;
+  background:var(--site-card-bg); border:1px solid var(--color-divider); border-radius:var(--skin-radius-card,16px); box-shadow:var(--shadow-metric);
+}
+#daily-todos :is(#todo-future-form, #todo-template-form, #todo-template-edit-form)[hidden] { display:none; }
+#daily-todos :is(#todo-future-form, #todo-template-form, #todo-template-edit-form) input.input {
+  flex:1; min-width:0; height:40px; min-height:40px; padding:0 2px; font-size:16px;
+  background:transparent; border:0; border-radius:0; box-shadow:none; outline:none;
+}
+#daily-todos :is(#todo-future-form, #todo-template-form, #todo-template-edit-form) select.input {
+  width:auto; flex:none; min-height:34px; height:34px; padding:0 26px 0 12px; font-size:14px; border-radius:999px;
+  background-color:transparent; border:1px solid var(--color-divider); box-shadow:none;
+}
+#daily-todos :is(#todo-future-form, #todo-template-form, #todo-template-edit-form) .btn {
+  flex:none; min-height:34px; height:34px; padding:0 14px; border-radius:999px; font-size:14px; box-shadow:none;
+}
+#daily-todos :is(#todo-future-form, #todo-template-form, #todo-template-edit-form) .voice-btn {
+  width:36px; min-width:36px; height:36px; padding:0; border-radius:50%; background:transparent; border:0; color:var(--ink-3,#8a8079);
+}
+#daily-todos #todo-future .todo-future-heard, #daily-todos #todo-future > p { font-size:13px; color:var(--ink-3,#8a8079); }
+#daily-todos :is(#todo-future-items, #todo-template-items):not(:empty) {
+  background:var(--site-card-bg); border:1px solid var(--color-divider); border-radius:var(--skin-radius-card,16px);
+  box-shadow:var(--shadow-metric); padding:2px 16px; margin:0 0 16px; overflow:hidden;
+}
+#daily-todos :is(#todo-future-items, #todo-template-items) > li {
+  background:none; border:0; border-radius:0; box-shadow:none; margin:0; border-bottom:1px solid var(--color-divider);
+}
+#daily-todos :is(#todo-future-items, #todo-template-items) > li:last-child { border-bottom:0; }
+@media (max-width:767px) {
+  #daily-todos :is(#todo-future-form, #todo-template-form, #todo-template-edit-form) { padding:6px 8px 6px 16px; }
+}
