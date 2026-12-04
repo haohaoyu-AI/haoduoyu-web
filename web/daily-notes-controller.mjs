@@ -1,6 +1,6 @@
 import {createDiaryTitleController} from './diary-title-controller.mjs';
 import {api, apiNetwork} from './core/api.mjs';
-import {labelMatches, paintPinShortcuts, pinButton, readPins, togglePin} from './note-label-pins.mjs';
+import {labelMatches, paintPinShortcuts, pinButton, prunePins, readPins, togglePin} from './note-label-pins.mjs';
 import {state, runtime} from './core/state.mjs';
 import {updateRoute} from './core/router.mjs';
 import {renderShell} from './controller.mjs';
@@ -471,6 +471,7 @@ export function paintDailyNotesPage() {
   root.querySelector('#notes-label-status').textContent = notesLabelMessage;
   const archivedNames = new Set(notesArchivedLabels.map(row => row.name));
   const activeLabels = [...new Set(['生活', '工作', ...notesLabels])].filter(name => !archivedNames.has(name));
+  if (notesLabelsVerified) prunePins(new Set(activeLabels));
   const paintLabels = (selector, names, action, buttonText) => {
     const list = root.querySelector(selector);
     list.replaceChildren(...names.map(name => {
