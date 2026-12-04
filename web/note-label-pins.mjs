@@ -1,0 +1,56 @@
+// 置顶标签（Claude，2026-12-04）：钉住的标签变成「今日碎碎念 / 时间轴 / 标签」旁边的按钮，点一下直接看这个标签的记录。
+// 置顶存在本机浏览器里，最多 3 个；从没设置过时默认钉「大小便记录/大便」。
+export const MAX_PINS = 3;
+const PIN_KEY = 'hdy-note-label-pins';
+const DEFAULT_PINS = ['大小便记录/大便'];
+
+export const shortName = name => name.includes('/') ? name.slice(name.lastIndexOf('/') + 1).trim() : name;
+
+/** 选了「大小便记录」，它下面的「大小便记录/大便」等也一起显示。 */
+export function labelMatches(labels, selected) {
+  if (!selected) return true;
+  return labels.some(label => label === selected || label.startsWith(selected + '/'));
+}
+
+export function readPins() {
+  try {
+    const raw = localStorage.getItem(PIN_KEY);
+    if (raw === null) return DEFAULT_PINS.slice();
+    const value = JSON.parse(raw);
+    return Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, MAX_PINS) : [];
+  } catch { return DEFAULT_PINS.slice(); }
+}
+
+/** 切换置顶；满了或存不了时返回提示文字，成功返回空字符串。 */
+export function togglePin(name) {
+  const pins = readPins();
+  let next;
+  if (pins.includes(name)) next = pins.filter(item => item !== name);
+  else if (pins.length >= MAX_PINS) return `最多置顶 ${MAX_PINS} 个，先取消一个再钉。`;
+  else next = [...pins, name];
+  try { localStorage.setItem(PIN_KEY, JSON.stringify(next)); } catch { return '这台设备存不了置顶设置。'; }
+  return '';
+}
+
+export function pinButton(name) {
+  const pins = readPins(), pin = document.createElement('button');
+  pin.type = 'button'; pin.className = 'btn text notes-label-pin';
+  pin.dataset.notesAction = 'pin-label'; pin.dataset.labelName = name;
+  pin.textContent = pins.includes(name) ? '取消置顶' : '📌 置顶';
+  pin.setAttribute('aria-pressed', String(pins.includes(name)));
+  return pin;
+}
+
+/** 视图切换旁边的置顶按钮；active 是时间轴当前筛选的标签（不在时间轴时为空）。 */
+export function paintPinShortcuts(container, active) {
+  if (!container) return;
+  const pins = readPins();
+  container.hidden = !pins.length;
+  container.replaceChildren(...pins.map(name => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.dataset.pinLabel = name; button.title = '看「' + name + '」的记录';
+    button.textContent = '📌 ' + shortName(name);
+    button.setAttribute('aria-pressed', String(active === name));
+    return button;
+  }));
+}
