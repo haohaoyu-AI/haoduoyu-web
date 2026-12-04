@@ -1,4 +1,4 @@
-import {bodyFor,authenticate,digest,stable,fail} from './security.mjs';
+import {bodyFor,authenticate,requireAdmin,requireCsrf,digest,stable,fail} from './security.mjs';
 import {noteEditor,limitNoteWrites} from './public-note-access.mjs';
 import {storeFor,consistentRead,mutate} from './storage.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
@@ -9,6 +9,52 @@ const reportHash=row=>digest(JSON.stringify(stable({id:row.id,author:row.author,
 const tombstoneActor=owner=>'ai-reports-tombstone:'+owner;
 const tombstoneKey=id=>'ai-report-deleted:'+id;
 const REVISE='ai-reports.revise';
+// Reserve the former one-page author prefix. New private text never enters the public report table.
+const legacyOnePage="substr(author,1,3)='一页纸'";
+const onePagePath='/ai-reports/one-page';
+const privateHeaders={'Cache-Control':'private, no-store',Vary:'Cookie'};
+const privateJson=data=>Response.json({data},{headers:privateHeaders});
+async function onePageOwner(store,request,owner,origin,write=false) {
+  const actor=await authenticate(store,request,write?'write':'read');
+  requireAdmin(actor);
+  if(actor.id!==owner)throw fail(403,'FORBIDDEN','只有网站所有者能查看一页纸');
+  if(write)requireCsrf(request,actor,origin);
+  return actor;
+}
+const onePageSelect='SELECT content,source_modified_at,content_hash FROM matrix_private_one_page WHERE user_id=?';
+const onePageStatus=row=>row?{source_modified_at:row.source_modified_at,content_hash:row.content_hash}:null;
+async function handlePrivateOnePage(db,request,route,owner,origin,initialRevision) {
+  const statusRoute=route===onePagePath+'/status';
+  if(request.method==='GET')return consistentRead(db,async store=>{
+    await onePageOwner(store,request,owner,origin);
+    const row=await store.get(onePageSelect,owner);
+    if(statusRoute)return privateJson({current:onePageStatus(row)});
+    if(row)return privateJson({current:{author:'一页纸·小鱼',content:row.content,created_at:row.source_modified_at}});
+    const legacy=await store.get('SELECT author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND '+legacyOnePage+
+      ' ORDER BY created_at DESC,id DESC LIMIT 1',owner);
+    return privateJson({current:legacy??null,legacy:Boolean(legacy)});
+  },initialRevision);
+  if(request.method!=='PUT'||statusRoute)throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
+  await onePageOwner(storeFor(db),request,owner,origin,true);
+  const input=await bodyFor(request);
+  if(Object.keys(input).sort().join(',')!=='content,source_modified_at'||
+    typeof input.source_modified_at!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(input.source_modified_at)||
+    !Number.isFinite(Date.parse(input.source_modified_at))||new Date(input.source_modified_at).toISOString()!==input.source_modified_at)
+    throw fail(400,'VALIDATION_ERROR','需要原文和有效的 Drive 更新时间');
+  const time=input.source_modified_at,content=reportText(input.content,'content'),hash=digest(content);
+  return (await mutate(db,async store=>{
+    const actor=await onePageOwner(store,request,owner,origin,true);
+    const row=await store.get(onePageSelect,owner);
+    if(row?.source_modified_at===time&&row.content_hash===hash)
+      return {replayed:true,response:privateJson({current:onePageStatus(row)})};
+    if(row&&row.source_modified_at>=time)throw fail(409,'VERSION_CONFLICT','Drive 版本没有更新，已保留网站上的一页纸');
+    store.queue('INSERT INTO matrix_private_one_page(user_id,content,source_modified_at,content_hash) VALUES(?,?,?,?)'+
+      ' ON CONFLICT(user_id) DO UPDATE SET content=excluded.content,source_modified_at=excluded.source_modified_at,content_hash=excluded.content_hash'+
+      ' WHERE matrix_private_one_page.source_modified_at<excluded.source_modified_at',owner,content,time,hash);
+    store.expectChange();
+    return {actor,response:privateJson({current:{source_modified_at:time,content_hash:hash}})};
+  })).response;
+}
 export function reportText(value,kind) {
   if(typeof value!=='string'||!value.isWellFormed()||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value))
     throw fail(400,'VALIDATION_ERROR','请填写有效的署名和实际工作内容');
@@ -34,9 +80,13 @@ export async function handleAiReports(db,request,route,env,origin,initialRevisio
     query.has('offset')&&!/^(0|[1-9][0-9]{0,8})$/.test(query.get('offset'))||
     request.method!=='GET'&&query.size)throw fail(400,'VALIDATION_ERROR','查询参数无效');
   const offset=Number(query.get('offset')||0);
+  if(route===onePagePath||route===onePagePath+'/status') {
+    if(query.size)throw fail(400,'VALIDATION_ERROR','查询参数无效');
+    return handlePrivateOnePage(db,request,route,owner,origin,initialRevision);
+  }
   if(route==='/ai-reports'&&request.method==='GET') return consistentRead(db,async store=>{
     await reportActor(store,request,owner,env,origin);
-    const items=await store.all('SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 101 OFFSET ?',owner,offset);
+    const items=await store.all('SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND NOT ('+legacyOnePage+') ORDER BY created_at DESC,id DESC LIMIT 101 OFFSET ?',owner,offset);
     return Response.json({data:{items:items.slice(0,100).map(row=>({...row,content_hash:reportHash(row)})),has_more:items.length>100}});
   },initialRevision);
   const history=/^\/ai-reports\/([a-f0-9-]+)\/revisions$/.exec(route);
@@ -57,7 +107,7 @@ export async function handleAiReports(db,request,route,env,origin,initialRevisio
     return (await mutate(db,async store=>{
       const actor=await reportActor(store,request,owner,env,origin,true);
       const saved=await store.get('SELECT request_hash FROM idempotency WHERE actor=? AND key=?',actor.actor,key);
-      const row=await store.get('SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND id=?',owner,id);
+      const row=await store.get('SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND id=? AND NOT ('+legacyOnePage+')',owner,id);
       if(saved) {
         if(saved.request_hash!==requestHash)throw fail(409,'IDEMPOTENCY_CONFLICT','保存标识已用于不同请求');
         if(row)throw fail(409,'VERSION_CONFLICT','汇报已发生变化，请刷新后核对');
@@ -77,11 +127,12 @@ export async function handleAiReports(db,request,route,env,origin,initialRevisio
   }
   if(Object.keys(input).sort().join(',')!=='author,content')throw fail(400,'VALIDATION_ERROR','汇报字段无效');
   const author=reportText(input.author,'author'),content=reportText(input.content,'content');
+  if(author.startsWith('一页纸'))throw fail(400,'VALIDATION_ERROR','一页纸请用专用入口，不能作为普通汇报发布');
   return (await mutate(db,async store=>{
     const actor=await reportActor(store,request,owner,env,origin,true);
     if(await store.get('SELECT key FROM idempotency WHERE actor=? AND key=?',tombstoneActor(owner),tombstoneKey(id)))
       throw fail(409,'AI_REPORT_DELETED','该汇报已永久删除');
-    const existing=await store.get('SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND id=?',owner,id);
+    const existing=await store.get('SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND id=? AND NOT ('+legacyOnePage+')',owner,id);
     if(existing) {
       if(existing.author!==author||existing.content!==content)throw fail(409,'IDEMPOTENCY_CONFLICT','汇报标识已用于其他内容');
       return {replayed:true,response:Response.json({data:existing})};
@@ -120,10 +171,12 @@ async function reviseReport(db,request,owner,env,origin,id,input) {
     const actor=await reportActor(store,request,owner,env,origin,true);
     const saved=await store.get('SELECT request_hash,response_json FROM idempotency WHERE actor=? AND key=?',actor.actor,key);
     if(saved) {
+      if(await store.get('SELECT id FROM matrix_ai_reports WHERE user_id=? AND id=? AND '+legacyOnePage,owner,id))
+        throw fail(404,'NOT_FOUND','汇报不存在');
       if(saved.request_hash!==requestHash)throw fail(409,'IDEMPOTENCY_CONFLICT','保存标识已用于不同请求');
       return {replayed:true,response:Response.json(JSON.parse(saved.response_json))};
     }
-    const row=await store.get('SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND id=?',owner,id);
+    const row=await store.get('SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND id=? AND NOT ('+legacyOnePage+')',owner,id);
     if(!row)throw fail(404,'NOT_FOUND','汇报不存在');
     if(reportHash(row)!==input.expected_hash)throw fail(409,'VERSION_CONFLICT','汇报已发生变化，请刷新后核对');
     const content=revisedContent(row,input);
@@ -142,7 +195,7 @@ async function reviseReport(db,request,owner,env,origin,id,input) {
 async function readRevisions(db,request,owner,env,origin,id,initialRevision) {
   return consistentRead(db,async store=>{
     await reportActor(store,request,owner,env,origin);
-    const row=await store.get('SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND id=?',owner,id);
+    const row=await store.get('SELECT id,author,content,created_at FROM matrix_ai_reports WHERE user_id=? AND id=? AND NOT ('+legacyOnePage+')',owner,id);
     if(!row)throw fail(404,'NOT_FOUND','汇报不存在');
     const rows=await store.all('SELECT detail_json,created_at FROM audit WHERE entity_id=? AND action=?'+
       ' ORDER BY created_at DESC,rowid DESC LIMIT 100',id,REVISE);

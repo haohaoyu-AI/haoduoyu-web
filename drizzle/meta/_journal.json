@@ -218,6 +218,13 @@
       "when": 1795662000000,
       "tag": "0030_diary_titles",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1796346000000,
+      "tag": "0031_private_one_page",
+      "breakpoints": true
     }
   ]
 }

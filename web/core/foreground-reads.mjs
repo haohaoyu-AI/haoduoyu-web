@@ -2,7 +2,7 @@
 // A stable response leaves the live DOM (including open details and focus) untouched.
 const endpoints = {
   ideas: /^\/ideas$/,
-  "ai-reports": /^\/(ai-reports|work-reminders|review\/(reports|ai))$/,
+  "ai-reports": /^\/(ai-reports(?:\/one-page)?|work-reminders|review\/(reports|ai))$/,
   notes: /^\/(note-entries(?:\/(?:labels|month))?|daily-notes|daily-scores|diary-titles\/[\d-]+)$/,
   review: /^\/review\//,
   todos: /^\/(unscheduled-todos|todo-templates)$/,

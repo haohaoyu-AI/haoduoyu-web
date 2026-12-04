@@ -117,10 +117,15 @@ export async function loadAiReports({resetDate = false, silent = false, signal} 
   if (!silent) { paintAiDailyReminders(null, '', true); selectDailyTab(state.aiDailyTab || 'onepage'); }
   const report = readAllAiReports(api, current).then(items => {
     // 一页纸 has its own tab; the 日报 timeline keeps only the daily work reports.
-    if (current() && items) { paintOnePager(items); allReports = items.filter(row => !isOnePager(row)); paintReports(); }
+    if (current() && items) { allReports = items.filter(row => !isOnePager(row)); paintReports(); }
   }).catch(error => {
-    if (current()) { paintAiReportTimeline([], visibleMonth, {error:error.message || '读取失败，请稍后重试。'});
-      paintOnePager([], {error:error.message || '读取失败，请稍后重试。'}); }
+    if (current()) paintAiReportTimeline([], visibleMonth, {error:error.message || '读取失败，请稍后重试。'});
+  });
+  const onePage = apiNetwork('/ai-reports/one-page', {suppressAuthRedirect:true}).then(data => {
+    if (current()) paintOnePager(data?.current ? [data.current] : [], {legacy:data?.legacy});
+  }).catch(error => {
+    if (current()) paintOnePager([], {error:[401,403].includes(error.status) ?
+      '一页纸仅本人可见，请先登录。' : '一页纸暂时读不到，请稍后重试。'});
   });
   const reminders = api('/work-reminders?date=' + encodeURIComponent(date)).then(data => {
     if (current()) paintAiDailyReminders(data);
@@ -129,7 +134,7 @@ export async function loadAiReports({resetDate = false, silent = false, signal} 
   });
   void loadExperimentsPanel({silent});
   const weekly = silent && state.aiDailyTab === 'weekly' ? loadWeekly({silent}) : null;
-  await Promise.all([report, reminders, weekly]);
+  await Promise.all([report, onePage, reminders, weekly]);
 }
 
 /** The seven days before the shown one, read only on request so opening the page stays one reminder read. */

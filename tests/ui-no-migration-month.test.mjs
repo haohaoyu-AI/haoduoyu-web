@@ -30,16 +30,17 @@ test('month history reads both categories and legacy records on the current sche
     ['foreign','other','life',day,null],['prior','owner','life',priorMonthDay,null]])
     await db.prepare('INSERT INTO matrix_note_entries(user_id,id,category,date,text,version,change_seq,created_at,updated_at,deleted_at) '+
       'VALUES(?,?,?,?,?,1,1,?,?,?)').bind(owner,id,category,entryDate,id,time,time,deleted).run();
+  const schema=async()=>(await db.prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY type,name').all()).results;
+  const schemaBefore=await schema();
   const request=new Request('http://test.invalid/api/v1/note-entries/month?month='+month,{headers:{'X-Note-Labels-Version':'1'}});
   const response=await handleNoteMonth(db,request,'owner'),{data}=await response.json();
   assert.equal(response.status,200);assert.equal(data.labels_version,1);assert.equal(data.days.length,1);
   assert.equal(data.days[0].items.length,4);assert.ok(data.days[0].items.every(item=>item.label===null));
   assert.deepEqual(new Set(data.days[0].items.map(item=>item.source)),new Set(['note_entry','legacy_daily_note']));
   assert.equal(checkedNoteMonth(data,month).get(day).length,4);
-  const names=(await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'matrix_%'").all()).results;
-  assert.equal(names.length,49);
   await assert.rejects(handleNoteMonth(db,new Request(request,{method:'POST'}),'owner'),error=>error.status===405);
   await assert.rejects(handleNoteMonth(db,new Request('http://test.invalid/?month='+month+'&month='+priorMonthDay.slice(0,7)),'owner'),error=>error.status===400);
+  assert.deepEqual(await schema(),schemaBefore,'month history requests must not change the schema');
 });
 
 test('month bounds and UI validation reject incomplete or label-bearing results',()=>{
