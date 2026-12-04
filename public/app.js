@@ -9622,7 +9622,8 @@ function todoDateControls(date2) {
   return `<div id="todo-date-bar" class="ui-day-head" ${state.todoPanel ? "hidden" : ""}>
 <div class="daily-todo-dates" role="group" aria-label="待办日期">
 <button class="btn" type="button" data-action="todo-prev" aria-label="前一天">‹</button>
-<label class="ui-day-label"><span class="sr-only">选择待办日期</span><span class="ui-day-title" aria-hidden="true">${today2 ? "今天 · " : ""}${e(todoDayTitle(date2))}</span>
+<label class="ui-day-label"><span class="sr-only">选择待办日期</span>
+<span class="ui-day-title" aria-hidden="true">${today2 ? "今天 · " : ""}${e(todoDayTitle(date2))}</span>
 <input class="input" id="todo-date" type="date" value="${e(date2)}"></label>
 <button class="btn" type="button" data-action="todo-next" aria-label="后一天">›</button>
 <button class="btn text ui-today-link" type="button" data-action="todo-today" ${today2 ? "hidden" : ""}>回到今天</button></div></div>`;
