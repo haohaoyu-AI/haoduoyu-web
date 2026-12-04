@@ -840,10 +840,10 @@ export const pwaFeedbackRelease=Object.freeze({
   label:'production-pwa-held-feedback'});
 // Owner-approved private one-page release; additive D1 migration checked separately.
 const privateOnePageRelease=Object.freeze({
-  commit:'7fcfa8b1edfa0022b76f2dae79409a17c16508c4',
-  tree:'a3ee34619ae0e04b9f7cd986dd45e185ce852db7',
-    baseline:'5f227ed2-73c2-4a2f-a175-312376273274',
-    bytes:3612427,sha256:'e50eec86bfab2b25557072c5b4413bc0a15ef62e7dd606d8f0dd14c858d75eda',label:'private-one-page'});
+  commit:'32f02980d863b7911ccbc71a87ca93715e7f943d',
+  tree:'1c935149bec56bf4e490e1072e9020896ec7988b',
+    baseline:'2a5eeadc-f4e9-4552-97b4-0a96924fe036',
+    bytes:3612456,sha256:'8cc883bcbbdaf6e1210fc50667a6f52faeb07a2dc0fdc0c099b9efcf017bc7be',label:'public-one-page'});
 const acceptedRelease=commit=>commit===privateOnePageRelease.commit?privateOnePageRelease:
   commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:

@@ -1,6 +1,6 @@
-// Restore the private one-page release (#271) only from the exact approved candidate deployment named by the release receipt.
+// Restore the public one-page release (#279) only from the exact approved candidate deployment named by the release receipt.
 import assert from 'node:assert/strict';
-const source='7fcfa8b1edfa0022b76f2dae79409a17c16508c4', previous='5f227ed2-73c2-4a2f-a175-312376273274', priorDeployment='b6bb9449-2868-4d3e-bdff-98a0ff0fc8ff';
+const source='32f02980d863b7911ccbc71a87ca93715e7f943d', previous='2a5eeadc-f4e9-4552-97b4-0a96924fe036', priorDeployment='424316f8-0b73-4d45-8108-c9c4be799e8a';
 const rejected=process.env.EXPECTED_CURRENT_VERSION, failedDeployment=process.env.EXPECTED_DEPLOYMENT;
 async function restore(){
  const e=process.env;
