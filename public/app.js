@@ -11514,6 +11514,113 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
   };
 }
 
+// web/note-label-tree.mjs
+var LABEL_SEP = "/";
+var MAX_PINS = 3;
+var PIN_KEY = "hdy-note-label-pins";
+var parentOf = (name) => name.includes(LABEL_SEP) ? name.slice(0, name.indexOf(LABEL_SEP)).trim() : "";
+var shortName = (name) => name.includes(LABEL_SEP) ? name.slice(name.indexOf(LABEL_SEP) + 1).trim() : name;
+function labelMatches(labels4, selected) {
+  if (!selected) return true;
+  return labels4.some((label) => label === selected || label.startsWith(selected + LABEL_SEP));
+}
+function groupLabels(names) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const name of names) {
+    const parent = parentOf(name);
+    if (!parent) {
+      if (!groups.has(name)) groups.set(name, []);
+      continue;
+    }
+    if (!groups.has(parent)) groups.set(parent, []);
+    if (!groups.get(parent).includes(name)) groups.get(parent).push(name);
+  }
+  return [...groups].map(([name, children]) => ({ name, children }));
+}
+function readPins() {
+  try {
+    const value = JSON.parse(localStorage.getItem(PIN_KEY) || "[]");
+    return Array.isArray(value) ? value.filter((item) => typeof item === "string").slice(0, MAX_PINS) : [];
+  } catch {
+    return [];
+  }
+}
+function togglePin(name) {
+  const pins = readPins();
+  let next;
+  if (pins.includes(name)) next = pins.filter((item) => item !== name);
+  else if (pins.length >= MAX_PINS) return `最多置顶 ${MAX_PINS} 个，先取消一个再钉。`;
+  else next = [...pins, name];
+  try {
+    localStorage.setItem(PIN_KEY, JSON.stringify(next));
+  } catch {
+    return "这台设备存不了置顶设置。";
+  }
+  return "";
+}
+function chip(text, value, pressed, extra = {}) {
+  const button2 = document.createElement("button");
+  button2.type = "button";
+  button2.className = "notes-label-chip";
+  button2.dataset.labelChip = value;
+  button2.textContent = text;
+  button2.setAttribute("aria-pressed", String(pressed));
+  for (const [key, val] of Object.entries(extra)) button2.dataset[key] = val;
+  return button2;
+}
+function paintLabelChips(container, names, selected, open) {
+  if (!container) return;
+  const pins = readPins();
+  const groups = groupLabels(names);
+  const row = document.createElement("div");
+  row.className = "notes-label-chip-row";
+  row.append(chip("全部", "", !selected));
+  for (const pin of pins) {
+    const node4 = chip("📌 " + shortName(pin), pin, selected === pin);
+    node4.classList.add("is-pinned");
+    node4.title = pin;
+    row.append(node4);
+  }
+  for (const group of groups) {
+    const active5 = selected === group.name || parentOf(selected) === group.name;
+    if (group.children.length) {
+      const node4 = chip(group.name + (open === group.name ? " ▴" : " ▾"), group.name, active5, { labelGroup: group.name });
+      node4.setAttribute("aria-expanded", String(open === group.name));
+      row.append(node4);
+    } else if (!pins.includes(group.name)) row.append(chip(group.name, group.name, active5));
+  }
+  const parts2 = [row];
+  const opened = groups.find((group) => group.name === open && group.children.length);
+  if (opened) {
+    const sub = document.createElement("div");
+    sub.className = "notes-label-chip-sub";
+    sub.append(chip("全部" + opened.name, opened.name, selected === opened.name));
+    for (const child of opened.children) sub.append(chip(shortName(child), child, selected === child));
+    parts2.push(sub);
+  }
+  container.replaceChildren(...parts2);
+}
+function buildLabelOptions(available, itemId) {
+  const box = (value, text) => {
+    const label = document.createElement("label"), input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = value;
+    input.dataset.noteLabel = itemId;
+    label.append(input, document.createTextNode(text));
+    return label;
+  };
+  return groupLabels(available).map((group) => {
+    if (!group.children.length) return box(group.name, group.name);
+    const details = document.createElement("details"), summary3 = document.createElement("summary");
+    details.className = "note-label-group";
+    summary3.textContent = group.name;
+    details.append(summary3);
+    if (available.includes(group.name)) details.append(box(group.name, "只记" + group.name));
+    for (const child of group.children) details.append(box(child, shortName(child)));
+    return details;
+  });
+}
+
 // web/pages/daily-notes.mjs
 init_dom();
 init_state();
@@ -11523,7 +11630,7 @@ function legacyEditorMarkup() {
 }
 function renderDailyNotes() {
   const category = dailyNotesRouteCategory();
-  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '"><div class="segmented" role="group" aria-label="碎碎念视图"><button type="button" data-notes-view="today" aria-pressed="true">今日碎碎念</button><button type="button" data-notes-view="history" aria-pressed="false">时间轴</button><button type="button" data-notes-view="labels" aria-pressed="false">标签</button></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><label hidden>日期 <select id="notes-history-date" class="input"></select></label><button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换记录排序">↓ 新到旧</button><div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden><button type="button" data-history-mode="timeline" aria-pressed="true">时间轴</button><button type="button" data-history-mode="cards" aria-pressed="false">卡片</button></div></aside><div class="notes-calendar-main"><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label><button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text" type="button" data-notes-action="today">今天</button></div><section id="daily-score" class="daily-score is-open" aria-label="今日打分"><button id="daily-score-chip" class="daily-score-chip" type="button" data-daily-score-toggle aria-expanded="false" hidden></button><span id="daily-score-trend" class="daily-score-trend"></span><div class="daily-score-picker"><span class="daily-score-label" id="daily-score-label">今日打分</span><span class="daily-score-end" aria-hidden="true">很糟</span><div class="daily-score-scale" role="group" aria-label="1 到 10 分，1 很糟，10 很好">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => '<button type="button" data-daily-score="' + score + '" aria-pressed="false">' + score + "</button>").join("") + '</div><span class="daily-score-end" aria-hidden="true">很好</span></div><span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section><form id="diary-title-form" class="diary-title-card" aria-label="日记小标题"><div class="diary-title-fields"><label for="diary-title-input">日记小标题</label><input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="写四五个字，可留空" autocomplete="off" disabled><button class="btn" type="submit" disabled>保存</button></div><button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button><span class="notes-status" role="status" aria-live="polite"></span></form><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" hidden>＋ 写一条</button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="collapse">取消</button></div><div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
+  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '"><div class="segmented" role="group" aria-label="碎碎念视图"><button type="button" data-notes-view="today" aria-pressed="true">今日碎碎念</button><button type="button" data-notes-view="history" aria-pressed="false">时间轴</button><button type="button" data-notes-view="labels" aria-pressed="false">标签</button></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><label hidden>日期 <select id="notes-history-date" class="input"></select></label><button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换记录排序">↓ 新到旧</button><div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden><button type="button" data-history-mode="timeline" aria-pressed="true">时间轴</button><button type="button" data-history-mode="cards" aria-pressed="false">卡片</button></div></aside><div class="notes-calendar-main"><div id="notes-label-chips" class="notes-label-chips" role="group" aria-label="按标签筛选"></div><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签（子标签写成 大类/小类）"></label><button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text" type="button" data-notes-action="today">今天</button></div><section id="daily-score" class="daily-score is-open" aria-label="今日打分"><button id="daily-score-chip" class="daily-score-chip" type="button" data-daily-score-toggle aria-expanded="false" hidden></button><span id="daily-score-trend" class="daily-score-trend"></span><div class="daily-score-picker"><span class="daily-score-label" id="daily-score-label">今日打分</span><span class="daily-score-end" aria-hidden="true">很糟</span><div class="daily-score-scale" role="group" aria-label="1 到 10 分，1 很糟，10 很好">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => '<button type="button" data-daily-score="' + score + '" aria-pressed="false">' + score + "</button>").join("") + '</div><span class="daily-score-end" aria-hidden="true">很好</span></div><span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section><form id="diary-title-form" class="diary-title-card" aria-label="日记小标题"><div class="diary-title-fields"><label for="diary-title-input">日记小标题</label><input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="写四五个字，可留空" autocomplete="off" disabled><button class="btn" type="submit" disabled>保存</button></div><button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button><span class="notes-status" role="status" aria-live="polite"></span></form><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" hidden>＋ 写一条</button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="collapse">取消</button></div><div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
 }
 var statuses = {
   loading: "",
@@ -11657,17 +11764,14 @@ function paintEntryEditor(node4, item, confirmId, labels4, labelsVerified) {
   fieldset.disabled = !item.canEdit || !item.labelComplete || !labelsVerified || Boolean(item.pending);
   fieldset.title = item.labelComplete && labelsVerified ? "" : "请联网核实标签状态后再修改。";
   const available = [.../* @__PURE__ */ new Set([...labels4, ...item.labels || []])];
-  if (JSON.stringify([...options3.querySelectorAll("input")].map((input) => input.value)) !== JSON.stringify(available)) {
-    options3.replaceChildren(...available.map((value) => {
-      const label = document.createElement("label"), input = document.createElement("input");
-      input.type = "checkbox";
-      input.value = value;
-      input.dataset.noteLabel = item.id;
-      label.append(input, document.createTextNode(value));
-      return label;
-    }));
+  const optionsKey = JSON.stringify(available);
+  if (options3.dataset.labelsKey !== optionsKey) {
+    options3.replaceChildren(...buildLabelOptions(available, item.id));
+    options3.dataset.labelsKey = optionsKey;
   }
   for (const input of options3.querySelectorAll("input")) input.checked = (item.labels || []).includes(input.value);
+  for (const group of options3.querySelectorAll("details.note-label-group"))
+    if (group.querySelector("input:checked")) group.open = true;
   const reader = find(".note-entry-reader");
   reader.textContent = item.deleted ? "这条记录已删除。" : item.serverText;
   reader.hidden = !item.deleted;
@@ -12309,9 +12413,9 @@ function stats(summary3) {
   for (const [key, name] of STATS) {
     const value = summary3.stats?.[key];
     if (value === null || value === void 0) continue;
-    const chip = el2("span", "body-summary-stat");
-    chip.append(el2("span", "", name), el2("b", "", `${value} 次`));
-    row.append(chip);
+    const chip2 = el2("span", "body-summary-stat");
+    chip2.append(el2("span", "", name), el2("b", "", `${value} 次`));
+    row.append(chip2);
     const before = weeks ? summary3.previous?.[key] : null;
     if (before !== null && before !== void 0) compare3.push(`${name} ${Math.round(before)}`);
   }
@@ -13262,6 +13366,58 @@ function joinNotesErrors(values) {
   const messages = values.filter(Boolean).map(String);
   return messages.map((message, index) => index < messages.length - 1 ? message.replace(/[。；]+$/u, "") : message).join("；");
 }
+function paintLabelList(list3, names) {
+  const action = "delete-label", buttonText = "删除";
+  const parentsOrder = [...new Set(names.map((name) => parentOf(name) || name))];
+  const ordered2 = parentsOrder.flatMap((top) => [...names.filter((name) => name === top), ...names.filter((name) => parentOf(name) === top)]);
+  const pins = readPins();
+  list3.replaceChildren(...ordered2.map((name) => {
+    const item = document.createElement("li"), text = document.createElement("span"), button2 = document.createElement("button");
+    const child = Boolean(parentOf(name));
+    text.textContent = child ? "└ " + shortName(name) : name;
+    text.title = name;
+    if (child) item.className = "notes-label-child";
+    button2.type = "button";
+    button2.className = "btn text";
+    button2.dataset.notesAction = action;
+    button2.dataset.labelName = name;
+    button2.textContent = buttonText;
+    button2.setAttribute("aria-label", buttonText + "标签 " + name);
+    button2.disabled = notesLabelBusy || !notesLabelsVerified;
+    item.append(text);
+    if (name !== "生活" && name !== "工作") {
+      const find = document.createElement("button");
+      find.type = "button";
+      find.className = "btn text notes-label-find";
+      find.dataset.notesAction = "find-label";
+      find.dataset.labelName = name;
+      find.textContent = "找旧的";
+      find.setAttribute("aria-label", "让 AI 找以前该贴「" + name + "」的碎碎念");
+      find.disabled = !notesLabelsVerified;
+      item.append(find);
+    }
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.className = "btn text notes-label-pin";
+    pin.dataset.notesAction = "pin-label";
+    pin.dataset.labelName = name;
+    pin.textContent = pins.includes(name) ? "取消置顶" : "📌 置顶";
+    pin.setAttribute("aria-pressed", String(pins.includes(name)));
+    item.append(pin);
+    if (!child && name !== "生活" && name !== "工作") {
+      const sub = document.createElement("button");
+      sub.type = "button";
+      sub.className = "btn text notes-label-addsub";
+      sub.dataset.notesAction = "add-sub-label";
+      sub.dataset.labelName = name;
+      sub.textContent = "+ 子标签";
+      sub.setAttribute("aria-label", "在「" + name + "」下面加子标签");
+      item.append(sub);
+    }
+    item.append(button2);
+    return item;
+  }));
+}
 function paintDailyNotesPage() {
   for (const callback of floatingNoteObservers) callback();
   paintDailyScore();
@@ -13278,35 +13434,7 @@ function paintDailyNotesPage() {
   root3.querySelector("#notes-label-status").textContent = notesLabelMessage;
   const archivedNames = new Set(notesArchivedLabels.map((row) => row.name));
   const activeLabels = [.../* @__PURE__ */ new Set(["生活", "工作", ...notesLabels])].filter((name) => !archivedNames.has(name));
-  const paintLabels = (selector, names, action, buttonText) => {
-    const list3 = root3.querySelector(selector);
-    list3.replaceChildren(...names.map((name) => {
-      const item = document.createElement("li"), text = document.createElement("span"), button2 = document.createElement("button");
-      text.textContent = name;
-      button2.type = "button";
-      button2.className = "btn text";
-      button2.dataset.notesAction = action;
-      button2.dataset.labelName = name;
-      button2.textContent = buttonText;
-      button2.setAttribute("aria-label", buttonText + "标签 " + name);
-      button2.disabled = notesLabelBusy || !notesLabelsVerified;
-      item.append(text);
-      if (name !== "生活" && name !== "工作") {
-        const find = document.createElement("button");
-        find.type = "button";
-        find.className = "btn text notes-label-find";
-        find.dataset.notesAction = "find-label";
-        find.dataset.labelName = name;
-        find.textContent = "找旧的";
-        find.setAttribute("aria-label", "让 AI 找以前该贴「" + name + "」的碎碎念");
-        find.disabled = !notesLabelsVerified;
-        item.append(find);
-      }
-      item.append(button2);
-      return item;
-    }));
-  };
-  paintLabels("#notes-label-list", activeLabels, "delete-label", "删除");
+  paintLabelList(root3.querySelector("#notes-label-list"), activeLabels);
   paintLabelBackfill(root3);
   root3.querySelector('[data-notes-action="create-label"]').disabled = notesLabelBusy || !notesLabelsVerified;
   const otherCategory = category === "life" ? "work" : "life";
@@ -13495,13 +13623,13 @@ function paintDailyScore() {
   if (label) label.textContent = date2 === dailyNotesToday() ? "今日打分" : date2 + " 打分";
   const scored = scoreRecord.score != null, open = !scored || scoreOpen || scoreRecord.pending != null;
   root3.classList.toggle("is-open", open);
-  const chip = root3.querySelector("#daily-score-chip");
-  if (chip) {
-    chip.hidden = !scored;
-    chip.textContent = (date2 === dailyNotesToday() ? "今日 " : date2.slice(5) + " ") + scoreRecord.score + " 分";
-    chip.setAttribute("aria-expanded", String(open));
-    chip.setAttribute("aria-label", chip.textContent + (scoreRecord.canEdit === false ? "" : "，点击修改"));
-    chip.disabled = scoreRecord.canEdit === false;
+  const chip2 = root3.querySelector("#daily-score-chip");
+  if (chip2) {
+    chip2.hidden = !scored;
+    chip2.textContent = (date2 === dailyNotesToday() ? "今日 " : date2.slice(5) + " ") + scoreRecord.score + " 分";
+    chip2.setAttribute("aria-expanded", String(open));
+    chip2.setAttribute("aria-label", chip2.textContent + (scoreRecord.canEdit === false ? "" : "，点击修改"));
+    chip2.disabled = scoreRecord.canEdit === false;
   }
   const trend = root3.querySelector("#daily-score-trend");
   if (trend) {
@@ -13673,7 +13801,8 @@ function paintHistoryRows(root3) {
   paintBodySummary(root3, mode === "timeline" ? label : "");
   historyDate = root3.querySelector("#notes-history-date").value;
   const list3 = root3.querySelector("#notes-history-list");
-  const shown2 = (item) => mode === "timeline" ? !label || rowLabels(item).includes(label) : label ? cardLabels(item).includes(label) : cardLabels(item).length > 0;
+  const shown2 = (item) => mode === "timeline" ? labelMatches(rowLabels(item), label) : label ? labelMatches(cardLabels(item), label) : cardLabels(item).length > 0;
+  paintLabelChips(root3.querySelector("#notes-label-chips"), historyChipLabels(), label, root3.dataset.labelGroupOpen || "");
   const order = root3.dataset.historySort === "asc" ? "asc" : "desc";
   const orderButton = root3.querySelector("[data-history-order]");
   orderButton.dataset.historyOrder = order;
@@ -13700,6 +13829,23 @@ function paintHistoryRows(root3) {
   root3.querySelector("#notes-history-summary").textContent = `${Number(historyMonth.slice(5))}月${label ? `「${label}」` : mode === "cards" ? "有标签的记录" : ""}共 ${total} 条`;
   root3.querySelector("#notes-history-status").textContent = rows.length ? "" : mode === "cards" && !label ? "这个月没有带标签的记录。" : label ? "这个月没有这个标签的记录。" : "这个月还没有记录（未同步的内容在当天页面查看）。";
 }
+var historyMonthLabels = [];
+function historyChipLabels() {
+  const archived = new Set(notesArchivedLabels.map((row) => row.name));
+  return [.../* @__PURE__ */ new Set(["生活", "工作", ...notesLabels, ...historyMonthLabels])].filter((name) => name && !archived.has(name));
+}
+function setHistoryLabel(root3, value) {
+  const select = root3.querySelector("#notes-history-label");
+  if (value && ![...select.options].some((option) => option.value === value)) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    select.append(option);
+  }
+  select.value = value;
+  root3.dataset.historyOpenDay = "";
+  if (historyMonth) paintHistoryRows(root3);
+}
 function applyHistoryMonth(root3, month, days, chosenDate) {
   const weeks = noteMonthWeeks(month), dates = weeks.flat().filter(Boolean);
   const dateSelect = root3.querySelector("#notes-history-date"), labelSelect = root3.querySelector("#notes-history-label");
@@ -13716,7 +13862,9 @@ function applyHistoryMonth(root3, month, days, chosenDate) {
   monthOptions(dateSelect, dates, selected, "");
   monthOptions(root3.querySelector("#notes-history-week"), ["", ...weeks.map((_, index) => String(index + 1))], "", "全部周次");
   const labels4 = ["", .../* @__PURE__ */ new Set(["生活", "工作", ...[...days.values()].flat().flatMap((row) => row.displayLabels || [row.displayLabel])])];
-  monthOptions(labelSelect, labels4, oldLabel, "全部标签");
+  historyMonthLabels = labels4.filter(Boolean);
+  const parents = historyMonthLabels.map(parentOf).filter(Boolean);
+  monthOptions(labelSelect, [.../* @__PURE__ */ new Set([...labels4, ...parents, ...readPins()])], oldLabel, "全部标签");
   paintHistoryRows(root3);
 }
 async function loadHistory(month = "", chosenDate = "") {
@@ -13861,10 +14009,32 @@ function historyViewClick(root3, target) {
   if (historyOpen || historyBack) root3.querySelector("#notes-history-list")?.scrollIntoView?.({ block: "start" });
   return true;
 }
+function labelChipClick(root3, target) {
+  if (target.dataset.labelChip === void 0) return false;
+  const group = target.dataset.labelGroup;
+  if (group) root3.dataset.labelGroupOpen = root3.dataset.labelGroupOpen === group ? "" : group;
+  else if (!target.closest(".notes-label-chip-sub")) root3.dataset.labelGroupOpen = "";
+  setHistoryLabel(root3, target.dataset.labelChip);
+  return true;
+}
+function labelListAction(root3, action, name) {
+  if (!name || !["pin-label", "add-sub-label"].includes(action)) return false;
+  if (action === "pin-label") {
+    notesLabelMessage = togglePin(name);
+    paintDailyNotesPage();
+    return true;
+  }
+  const input = root3.querySelector("#notes-new-label");
+  input.value = name + LABEL_SEP;
+  input.focus();
+  notesLabelMessage = "在斜杠后面写小类名，再点「添加标签」。";
+  root3.querySelector("#notes-label-status").textContent = notesLabelMessage;
+  return true;
+}
 async function handleNotesClick(event) {
   if (!notesVisible() || notesRefreshPaused) return;
   const root3 = document.querySelector("#daily-notes");
-  const target = event.target.closest("[data-notes-action],[data-notes-date],[data-notes-category],[data-note-entry-action],[data-notes-view],[data-notes-month],[data-history-order],[data-history-mode],[data-history-open],[data-history-back],[data-daily-score],[data-daily-score-toggle]");
+  const target = event.target.closest("[data-notes-action],[data-notes-date],[data-notes-category],[data-note-entry-action],[data-notes-view],[data-notes-month],[data-history-order],[data-history-mode],[data-history-open],[data-history-back],[data-daily-score],[data-daily-score-toggle],[data-label-chip]");
   if (target?.matches("[data-daily-score-toggle]")) {
     scoreOpen = !scoreOpen;
     paintDailyScore();
@@ -13876,6 +14046,7 @@ async function handleNotesClick(event) {
     await saveDailyScore(dailyNotesRouteDate(), Number(target.dataset.dailyScore));
     return;
   }
+  if (labelChipClick(root3, target)) return;
   if (historyViewClick(root3, target)) return;
   if (target.dataset.notesMonth) {
     const month = historyMonth || dailyNotesToday().slice(0, 7);
@@ -13935,6 +14106,7 @@ async function handleNotesClick(event) {
     const item = entries.start(date2);
     if (item) openEditor(item.id);
   } else if (action === "create-label") await createNoteLabel(root3);
+  else if (labelListAction(root3, action, target.dataset.labelName)) return;
   else if (action === "find-label" && target.dataset.labelName) await findOldNotes(target.dataset.labelName);
   else if (action === "delete-label" && confirmLabelDeletion(target.dataset.labelName)) await deleteNoteLabel(target.dataset.labelName);
   else if (action === "edit-legacy") openEditor("legacy");
@@ -17741,14 +17913,14 @@ function renderBenchmarkLibrary(data3 = {}, account3 = "") {
     const state2 = reviewPublishState(article);
     const verdict = verdictOf(article);
     const verdictClass2 = verdict === "爆" ? "hit" : verdict === "扑" ? "flop" : "middle";
-    const chip = state2 === "pending" ? '<span class="review-lib-chip is-pending">待发布</span>' : state2 === "unmatched" ? '<span class="review-lib-chip is-unmatched">未对上</span>' : ["爆", "中", "扑"].includes(verdict) ? `<span class="review-lib-chip ${verdictClass2}">${e(verdict)}</span>` : "";
+    const chip2 = state2 === "pending" ? '<span class="review-lib-chip is-pending">待发布</span>' : state2 === "unmatched" ? '<span class="review-lib-chip is-unmatched">未对上</span>' : ["爆", "中", "扑"].includes(verdict) ? `<span class="review-lib-chip ${verdictClass2}">${e(verdict)}</span>` : "";
     const imitation = state2 === "pending" ? "待发布" : state2 === "unmatched" ? "未能对上" : metricText(latestSnapshot(data3.snapshots, article.id));
     const cells = [
       e(owner2.name || "未命名账号"),
       target ? `<a href="${e(target)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title,
       e(published || "未记录"),
       e(reads3 || "—"),
-      `${chip}${articleLink(article, account3)}`,
+      `${chip2}${articleLink(article, account3)}`,
       e(reviewDateTime2(article.draft_saved_at || article.created_at) || "未记录"),
       e(imitation)
     ];

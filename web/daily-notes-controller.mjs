@@ -1,5 +1,6 @@
 import {createDiaryTitleController} from './diary-title-controller.mjs';
 import {api, apiNetwork} from './core/api.mjs';
+import {labelMatches, paintLabelChips, parentOf, readPins, togglePin, shortName, LABEL_SEP} from './note-label-tree.mjs';
 import {state, runtime} from './core/state.mjs';
 import {updateRoute} from './core/router.mjs';
 import {renderShell} from './controller.mjs';
@@ -454,6 +455,43 @@ export function joinNotesErrors(values) {
   const messages = values.filter(Boolean).map(String);
   return messages.map((message, index) => index < messages.length - 1 ? message.replace(/[。；]+$/u, '') : message).join('；');
 }
+// 标签管理列表：子标签缩进在大类下面；每个标签可置顶，大类可直接加子标签。
+function paintLabelList(list, names) {
+  const action = 'delete-label', buttonText = '删除';
+  // 子标签排在大类后面、缩进显示；只显示「/」后面的短名。
+  const parentsOrder = [...new Set(names.map(name => parentOf(name) || name))];
+  const ordered = parentsOrder.flatMap(top => [...names.filter(name => name === top), ...names.filter(name => parentOf(name) === top)]);
+  const pins = readPins();
+  list.replaceChildren(...ordered.map(name => {
+    const item = document.createElement('li'), text = document.createElement('span'), button = document.createElement('button');
+    const child = Boolean(parentOf(name));
+    text.textContent = child ? '└ ' + shortName(name) : name; text.title = name;
+    if (child) item.className = 'notes-label-child';
+    button.type = 'button'; button.className = 'btn text';
+    button.dataset.notesAction = action; button.dataset.labelName = name; button.textContent = buttonText;
+    button.setAttribute('aria-label', buttonText + '标签 ' + name);
+    button.disabled = notesLabelBusy || !notesLabelsVerified;
+    item.append(text);
+    // 找旧的: AI looks for older 碎碎念 that should carry this label (built-in 生活/工作 are categories, not labels).
+    if (name !== '生活' && name !== '工作') {
+      const find = document.createElement('button');
+      find.type = 'button'; find.className = 'btn text notes-label-find'; find.dataset.notesAction = 'find-label';
+      find.dataset.labelName = name; find.textContent = '找旧的'; find.setAttribute('aria-label', '让 AI 找以前该贴「' + name + '」的碎碎念');
+      find.disabled = !notesLabelsVerified; item.append(find);
+    }
+    const pin = document.createElement('button');
+    pin.type = 'button'; pin.className = 'btn text notes-label-pin'; pin.dataset.notesAction = 'pin-label'; pin.dataset.labelName = name;
+    pin.textContent = pins.includes(name) ? '取消置顶' : '📌 置顶'; pin.setAttribute('aria-pressed', String(pins.includes(name)));
+    item.append(pin);
+    if (!child && name !== '生活' && name !== '工作') {
+      const sub = document.createElement('button');
+      sub.type = 'button'; sub.className = 'btn text notes-label-addsub'; sub.dataset.notesAction = 'add-sub-label';
+      sub.dataset.labelName = name; sub.textContent = '+ 子标签'; sub.setAttribute('aria-label', '在「' + name + '」下面加子标签');
+      item.append(sub);
+    }
+    item.append(button); return item;
+  }));
+}
 export function paintDailyNotesPage() {
   for (const callback of floatingNoteObservers) callback();
   paintDailyScore(); diaryTitle.paint();
@@ -469,26 +507,7 @@ export function paintDailyNotesPage() {
   root.querySelector('#notes-label-status').textContent = notesLabelMessage;
   const archivedNames = new Set(notesArchivedLabels.map(row => row.name));
   const activeLabels = [...new Set(['生活', '工作', ...notesLabels])].filter(name => !archivedNames.has(name));
-  const paintLabels = (selector, names, action, buttonText) => {
-    const list = root.querySelector(selector);
-    list.replaceChildren(...names.map(name => {
-      const item = document.createElement('li'), text = document.createElement('span'), button = document.createElement('button');
-      text.textContent = name; button.type = 'button'; button.className = 'btn text';
-      button.dataset.notesAction = action; button.dataset.labelName = name; button.textContent = buttonText;
-      button.setAttribute('aria-label', buttonText + '标签 ' + name);
-      button.disabled = notesLabelBusy || !notesLabelsVerified;
-      item.append(text);
-      // 找旧的: AI looks for older 碎碎念 that should carry this label (built-in 生活/工作 are categories, not labels).
-      if (name !== '生活' && name !== '工作') {
-        const find = document.createElement('button');
-        find.type = 'button'; find.className = 'btn text notes-label-find'; find.dataset.notesAction = 'find-label';
-        find.dataset.labelName = name; find.textContent = '找旧的'; find.setAttribute('aria-label', '让 AI 找以前该贴「' + name + '」的碎碎念');
-        find.disabled = !notesLabelsVerified; item.append(find);
-      }
-      item.append(button); return item;
-    }));
-  };
-  paintLabels('#notes-label-list', activeLabels, 'delete-label', '删除');
+  paintLabelList(root.querySelector('#notes-label-list'), activeLabels);
   paintLabelBackfill(root);
   root.querySelector('[data-notes-action="create-label"]').disabled = notesLabelBusy || !notesLabelsVerified;
   const otherCategory = category === 'life' ? 'work' : 'life';
@@ -790,8 +809,9 @@ function paintHistoryRows(root) {
   paintBodySummary(root, mode === 'timeline' ? label : '');
   historyDate = root.querySelector('#notes-history-date').value;
   const list = root.querySelector('#notes-history-list');
-  const shown = item => mode === 'timeline' ? (!label || rowLabels(item).includes(label)) :
-    (label ? cardLabels(item).includes(label) : cardLabels(item).length > 0);
+  const shown = item => mode === 'timeline' ? labelMatches(rowLabels(item), label) :
+    (label ? labelMatches(cardLabels(item), label) : cardLabels(item).length > 0);
+  paintLabelChips(root.querySelector('#notes-label-chips'), historyChipLabels(), label, root.dataset.labelGroupOpen || '');
   const order = root.dataset.historySort === 'asc' ? 'asc' : 'desc';
   const orderButton = root.querySelector('[data-history-order]');
   orderButton.dataset.historyOrder = order;
@@ -816,6 +836,20 @@ function paintHistoryRows(root) {
   root.querySelector('#notes-history-status').textContent = rows.length ? '' :
     mode === 'cards' && !label ? '这个月没有带标签的记录。' : label ? '这个月没有这个标签的记录。' : '这个月还没有记录（未同步的内容在当天页面查看）。';
 }
+// 标签条用到的全部标签：本月记录里出现过的 + 已建的（未归档）。
+let historyMonthLabels = [];
+function historyChipLabels() {
+  const archived = new Set(notesArchivedLabels.map(row => row.name));
+  return [...new Set(['生活', '工作', ...notesLabels, ...historyMonthLabels])].filter(name => name && !archived.has(name));
+}
+function setHistoryLabel(root, value) {
+  const select = root.querySelector('#notes-history-label');
+  if (value && ![...select.options].some(option => option.value === value)) {
+    const option = document.createElement('option'); option.value = value; option.textContent = value; select.append(option);
+  }
+  select.value = value; root.dataset.historyOpenDay = '';
+  if (historyMonth) paintHistoryRows(root);
+}
 function applyHistoryMonth(root, month, days, chosenDate) {
   const weeks = noteMonthWeeks(month), dates = weeks.flat().filter(Boolean);
   const dateSelect = root.querySelector('#notes-history-date'), labelSelect = root.querySelector('#notes-history-label');
@@ -832,7 +866,9 @@ function applyHistoryMonth(root, month, days, chosenDate) {
   monthOptions(dateSelect, dates, selected, '');
   monthOptions(root.querySelector('#notes-history-week'), ['', ...weeks.map((_, index) => String(index + 1))], '', '全部周次');
   const labels = ['', ...new Set(['生活','工作', ...[...days.values()].flat().flatMap(row => row.displayLabels || [row.displayLabel])])];
-  monthOptions(labelSelect, labels, oldLabel, '全部标签');
+  historyMonthLabels = labels.filter(Boolean);
+  const parents = historyMonthLabels.map(parentOf).filter(Boolean);
+  monthOptions(labelSelect, [...new Set([...labels, ...parents, ...readPins()])], oldLabel, '全部标签');
   paintHistoryRows(root);
 }
 async function loadHistory(month = '', chosenDate = '') {
@@ -961,16 +997,33 @@ function historyViewClick(root, target) {
   if (historyOpen || historyBack) root.querySelector('#notes-history-list')?.scrollIntoView?.({block:'start'});
   return true;
 }
+function labelChipClick(root, target) {
+  if (target.dataset.labelChip === undefined) return false;
+  const group = target.dataset.labelGroup;
+  if (group) root.dataset.labelGroupOpen = root.dataset.labelGroupOpen === group ? '' : group;
+  else if (!target.closest('.notes-label-chip-sub')) root.dataset.labelGroupOpen = '';
+  setHistoryLabel(root, target.dataset.labelChip); return true;
+}
+function labelListAction(root, action, name) {
+  if (!name || !['pin-label', 'add-sub-label'].includes(action)) return false;
+  if (action === 'pin-label') { notesLabelMessage = togglePin(name); paintDailyNotesPage(); return true; }
+  const input = root.querySelector('#notes-new-label');
+  input.value = name + LABEL_SEP; input.focus();
+  notesLabelMessage = '在斜杠后面写小类名，再点「添加标签」。';
+  root.querySelector('#notes-label-status').textContent = notesLabelMessage; return true;
+}
 async function handleNotesClick(event) {
   if (!notesVisible() || notesRefreshPaused) return;
   const root = document.querySelector('#daily-notes');
   const target = event.target.closest('[data-notes-action],[data-notes-date],[data-notes-category],' +
     '[data-note-entry-action],[data-notes-view],[data-notes-month],' +
-    '[data-history-order],[data-history-mode],[data-history-open],[data-history-back],[data-daily-score],[data-daily-score-toggle]');
+    '[data-history-order],[data-history-mode],[data-history-open],[data-history-back],[data-daily-score],[data-daily-score-toggle],' +
+    '[data-label-chip]');
   if (target?.matches('[data-daily-score-toggle]')) { scoreOpen = !scoreOpen; paintDailyScore(); return; }
   if (!target || !root?.contains(target)) return;
   event.preventDefault();
   if (target.dataset.dailyScore) { await saveDailyScore(dailyNotesRouteDate(), Number(target.dataset.dailyScore)); return; }
+  if (labelChipClick(root, target)) return;
   if (historyViewClick(root, target)) return;
   if (target.dataset.notesMonth) {
     const month = historyMonth || dailyNotesToday().slice(0, 7);
@@ -1016,6 +1069,7 @@ async function handleNotesClick(event) {
   if (action === 'new') {
     const item = entries.start(date); if (item) openEditor(item.id); }
   else if (action === 'create-label') await createNoteLabel(root);
+  else if (labelListAction(root, action, target.dataset.labelName)) return;
   else if (action === 'find-label' && target.dataset.labelName) await findOldNotes(target.dataset.labelName);
   else if (action === 'delete-label' && confirmLabelDeletion(target.dataset.labelName)) await deleteNoteLabel(target.dataset.labelName);
   else if (action === 'edit-legacy') openEditor('legacy');
