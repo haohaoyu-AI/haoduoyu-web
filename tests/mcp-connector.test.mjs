@@ -90,3 +90,29 @@ test('an owner MCP token cannot dispatch archive calls but can still dispatch le
   assert.deepEqual(JSON.parse(allowed.content[0].text), {items: []});
   assert.deepEqual(dispatched, ['/api/v1/review/articles']);
 });
+
+test('one-page connectors can submit and verify metadata, but only the browser can read it',async()=>{
+  const owner='synthetic-owner',token='hdy_'+'b'.repeat(64),requests=[];
+  let permissions=['mcp','owner:'+owner];
+  const db={prepare(){return {bind(){return {async first(){return {id:'key',account_ids_json:'[]',
+    permissions_json:JSON.stringify(permissions)};},async run(){}};}};}};
+  async function call(method,path) {
+    const request=new Request(origin+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+token},
+      body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'api_request',arguments:{method,path}}})});
+    const res=await handleMcp(request,{DAILY_NOTES_OWNER_ID:owner},{origin,db,dispatch:{handle:async request=>{
+      requests.push([request.method,new URL(request.url).pathname]);
+      return Response.json({data:{current:null}});
+    }}});
+    return (await res.json()).result;
+  }
+  assert.equal((await call('GET','/ai-reports/one-page')).isError,true);
+  assert.equal((await call('PATCH','/ai-reports/one-page')).isError,true);
+  assert.equal((await call('GET','/ai-reports/one-page/status')).isError,undefined);
+  assert.equal((await call('PUT','/ai-reports/one-page')).isError,undefined);
+  for(const discarded of [['mcp'],['mcp','owner:other']]) {
+    permissions=discarded;
+    assert.equal((await call('GET','/ai-reports/one-page/status')).isError,true);
+    assert.equal((await call('PUT','/ai-reports/one-page')).isError,true);
+  }
+  assert.deepEqual(requests,[['GET','/api/v1/ai-reports/one-page/status'],['PUT','/api/v1/ai-reports/one-page']]);
+});

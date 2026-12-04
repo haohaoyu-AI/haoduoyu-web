@@ -144,6 +144,7 @@ async function mcp(request,db,origin,dispatch,env) {
   // Tokens from before owners were recorded act for the site's notes owner.
   const owner=key.permissions.find(value=>value.startsWith('owner:'))?.slice(6)||env.DAILY_NOTES_OWNER_ID||null;
   dispatch.owner=ownerDispatch(db,origin,dispatch.handle,owner);
+  dispatch.explicitOwner=key.permissions.includes('owner:'+env.DAILY_NOTES_OWNER_ID);
   if(request.method!=='POST')return new Response(null,{status:405,headers:{Allow:'POST'}});
   let message;try {message=await request.json();} catch {return Response.json({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}},{status:400});}
   const many=Array.isArray(message),replies=[];
@@ -200,6 +201,10 @@ async function callTool(name,args,dispatch) {
     if(!normalized.startsWith('/api/v1/')||BLOCKED.test(normalized.slice('/api/v1'.length)))
       throw new Error('这个接口不对连接器开放：'+path.split('?')[0]);
     if(normalized.startsWith('/api/v1/diary-titles/')&&method!=='GET')throw new Error('日记小标题请由本人在网站手动保存');
+    if(normalized.startsWith('/api/v1/ai-reports/one-page')&&
+      !(dispatch.explicitOwner&&((normalized==='/api/v1/ai-reports/one-page'&&method==='PUT')||
+        (normalized==='/api/v1/ai-reports/one-page/status'&&method==='GET'))))
+      throw new Error('一页纸正文只能由网站所有者登录查看');
     const extra=Object.fromEntries(Object.entries(args.headers||{}).filter(([name])=>HEADERS.includes(name.toLowerCase())).map(([n,v])=>[n,String(v)]));
     if(!dispatch.owner)throw new Error('还不知道网站主人是谁，请重新连接一次');
     return dispatch.owner(path,method,method==='GET'||method==='DELETE'&&!args.body?null:args.body||{},extra);

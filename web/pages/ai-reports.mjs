@@ -221,11 +221,11 @@ export function paintAiReportDayHead(date) {
 export const isOnePager = row => /^一页纸(?:$|[\s·|｜:：（(-])/.test(String(row?.author ?? ''));
 
 /** Only the newest 一页纸 is shown; it replaces the previous one rather than stacking up. */
-export function paintOnePager(items, {loading = false, error = ''} = {}) {
+export function paintOnePager(items, {loading = false, error = '', legacy = false} = {}) {
   const box = document.querySelector('#ai-reports #ai-onepage'), status = document.querySelector('#ai-reports #ai-onepage-status');
   if (!box || !status) return;
   const row = (items || []).filter(isOnePager).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
-  status.textContent = error || (loading ? '正在读取一页纸…' : row ? '' : '还没有一页纸。AI 每天整理一次，写好后这里会自动显示。');
+  status.textContent = error || (loading ? '正在读取一页纸…' : row ? (legacy ? '这是旧版，尚未同步 Drive 新版。' : '') : '还没有从 Drive 同步一页纸。');
   if (!row) { box.innerHTML = ''; return; }
   const when = new Date(row.created_at), writer = String(row.author).replace(/^一页纸[\s·|｜:：（(-]*/, '').replace(/[）)]$/, '');
   const stamp = Number.isFinite(when.getTime()) ? `${dateFormatter.format(when)} ${timeFormatter.format(when)}` : '';

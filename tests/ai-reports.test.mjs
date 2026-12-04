@@ -207,3 +207,49 @@ test('public report endpoint counts rejected payloads in its write limit',async 
   const session=await app.login(),ownerRequest=new Request(app.origin+'/api/v1/ai-reports/'+id,{method:'PUT',headers:{Origin:app.origin,Cookie:session.cookie,'X-CSRF-Token':session.csrfToken,'Content-Type':'application/json'},body:JSON.stringify({author:'owner',content:'session remains available'})});
   assert.equal((await handleAiReports(app.db,ownerRequest,'/ai-reports/'+id,env,app.origin)).status,201);
 });
+
+test('one-page is owner-only even in public mode and is never returned as a daily report',async t=>{
+  const app=fixture(t),env={DAILY_NOTES_OWNER_ID:app.owner,PUBLIC_BUSINESS_MODE:'1'};
+  const session=await app.login(),ownerHeaders={Cookie:session.cookie,Origin:app.origin,'X-CSRF-Token':session.csrfToken};
+  const publicHeaders={Origin:app.origin,'X-Public-Business':'1'};
+  const other=randomUUID(),otherSession=randomBytes(32).toString('hex');
+  await app.db.prepare('INSERT INTO matrix_users(id,username,password_hash,created_at) SELECT ?,?,password_hash,created_at FROM matrix_users WHERE id=?').bind(other,'visitor',app.owner).run();
+  await app.db.prepare('INSERT INTO matrix_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').bind(digest(otherSession),other,new Date(Date.now()+60000).toISOString()).run();
+  const legacyId=randomUUID(),stamp='2026-11-29T06:31:50.195Z';
+  await app.db.prepare('INSERT INTO matrix_ai_reports(user_id,id,author,content,created_at) VALUES(?,?,?,?,?)').bind(app.owner,legacyId,'一页纸·示例','旧版合成样本',stamp).run();
+  const regularId=randomUUID();
+  await app.db.prepare('INSERT INTO matrix_ai_reports(user_id,id,author,content,created_at) VALUES(?,?,?,?,?)').bind(app.owner,regularId,'样例早报','普通汇报',stamp).run();
+  async function call(path='',method='GET',data,headers={}) {
+    const h=new Headers(headers);if(data!==undefined)h.set('Content-Type','application/json');
+    const route='/ai-reports'+path;
+    const request=new Request(app.origin+'/api/v1'+route,{method,headers:h,body:data===undefined?undefined:JSON.stringify(data)});
+    try {const response=await handleAiReports(app.db,request,route,env,app.origin);return {status:response.status,cache:response.headers.get('Cache-Control'),...await response.json()};}
+    catch(error) {if(!error.status)throw error;return {status:error.status,code:error.code};}
+  }
+  assert.equal((await call('/one-page')).status,401);
+  assert.equal((await call('/one-page/status')).status,401);
+  assert.equal((await call('/one-page','GET',undefined,{Cookie:'matrix_session='+otherSession})).status,403);
+  assert.equal((await call('/one-page','GET',undefined,ownerHeaders)).data.legacy,true);
+  for(const h of [publicHeaders,ownerHeaders]) {
+    assert.deepEqual((await call('','GET',undefined,h)).data.items.map(row=>row.id),[regularId]);
+    assert.equal((await call('/'+legacyId+'/revisions','GET',undefined,h)).status,404);
+    assert.equal((await call('/'+randomUUID(),'PUT',{author:'一页纸',content:'合成样本'},h)).status,400);
+  }
+  const body={content:'新版合成样本',source_modified_at:'2026-12-04T01:20:00.000Z'};
+  assert.equal((await call('/one-page','PUT',body,publicHeaders)).status,401);
+  assert.equal((await call('/one-page','PUT',body,{...ownerHeaders,'X-CSRF-Token':'wrong'})).status,403);
+  const first=await call('/one-page','PUT',body,ownerHeaders);
+  assert.equal(first.status,200);
+  assert.equal(first.cache,'private, no-store');
+  assert.deepEqual(first.data.current,{source_modified_at:body.source_modified_at,content_hash:digest(body.content)});
+  assert.deepEqual(await call('/one-page','PUT',body,ownerHeaders),first);
+  assert.equal((await call('/one-page','PUT',{...body,content:'相同时间不同内容'},ownerHeaders)).status,409);
+  assert.equal((await call('/one-page','PUT',{...body,source_modified_at:stamp},ownerHeaders)).status,409);
+  assert.deepEqual((await call('/one-page/status','GET',undefined,ownerHeaders)).data,first.data);
+  assert.deepEqual((await call('/one-page','GET',undefined,ownerHeaders)).data.current,
+    {author:'一页纸·小鱼',content:body.content,created_at:body.source_modified_at});
+  const backup=await exportBackup(app.db,{todoUserId:app.owner});
+  assert.ok(!JSON.stringify(backup).includes(body.content),'private Drive mirror must not enter normal website exports');
+  assert.deepEqual((await call('')).data.items.map(row=>row.id),[regularId]);
+  assert.equal((await call('/one-page')).status,401);
+});

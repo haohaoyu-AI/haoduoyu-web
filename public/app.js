@@ -6020,7 +6020,7 @@ var init_foreground_reads = __esm({
   "web/core/foreground-reads.mjs"() {
     endpoints = {
       ideas: /^\/ideas$/,
-      "ai-reports": /^\/(ai-reports|work-reminders|review\/(reports|ai))$/,
+      "ai-reports": /^\/(ai-reports(?:\/one-page)?|work-reminders|review\/(reports|ai))$/,
       notes: /^\/(note-entries(?:\/(?:labels|month))?|daily-notes|daily-scores|diary-titles\/[\d-]+)$/,
       review: /^\/review\//,
       todos: /^\/(unscheduled-todos|todo-templates)$/,
@@ -14903,11 +14903,11 @@ function paintAiReportDayHead(date2) {
   if (head) head.innerHTML = date2 ? `<button type="button" class="notes-read-back" data-ai-report-back="1">← 返回时间轴</button><h3 class="notes-read-title">${e(reportDayTitle(date2))} 的汇报</h3><p class="notes-read-sub">汇报的是前一天（${e(reportDayTitle(new Date(Date.parse(date2 + "T00:00:00Z") - 864e5).toISOString().slice(0, 10)))}）做的事</p>` : "";
 }
 var isOnePager = (row) => /^一页纸(?:$|[\s·|｜:：（(-])/.test(String(row?.author ?? ""));
-function paintOnePager(items, { loading = false, error: error2 = "" } = {}) {
+function paintOnePager(items, { loading = false, error: error2 = "", legacy: legacy2 = false } = {}) {
   const box = document.querySelector("#ai-reports #ai-onepage"), status = document.querySelector("#ai-reports #ai-onepage-status");
   if (!box || !status) return;
   const row = (items || []).filter(isOnePager).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
-  status.textContent = error2 || (loading ? "正在读取一页纸…" : row ? "" : "还没有一页纸。AI 每天整理一次，写好后这里会自动显示。");
+  status.textContent = error2 || (loading ? "正在读取一页纸…" : row ? legacy2 ? "这是旧版，尚未同步 Drive 新版。" : "" : "还没有从 Drive 同步一页纸。");
   if (!row) {
     box.innerHTML = "";
     return;
@@ -16208,15 +16208,16 @@ async function loadAiReports({ resetDate = false, silent = false, signal } = {})
   }
   const report = readAllAiReports(api, current4).then((items) => {
     if (current4() && items) {
-      paintOnePager(items);
       allReports = items.filter((row) => !isOnePager(row));
       paintReports();
     }
   }).catch((error2) => {
-    if (current4()) {
-      paintAiReportTimeline([], visibleMonth, { error: error2.message || "读取失败，请稍后重试。" });
-      paintOnePager([], { error: error2.message || "读取失败，请稍后重试。" });
-    }
+    if (current4()) paintAiReportTimeline([], visibleMonth, { error: error2.message || "读取失败，请稍后重试。" });
+  });
+  const onePage = apiNetwork("/ai-reports/one-page", { suppressAuthRedirect: true }).then((data3) => {
+    if (current4()) paintOnePager(data3?.current ? [data3.current] : [], { legacy: data3?.legacy });
+  }).catch((error2) => {
+    if (current4()) paintOnePager([], { error: [401, 403].includes(error2.status) ? "一页纸仅本人可见，请先登录。" : "一页纸暂时读不到，请稍后重试。" });
   });
   const reminders = api("/work-reminders?date=" + encodeURIComponent(date2)).then((data3) => {
     if (current4()) paintAiDailyReminders(data3);
@@ -16225,7 +16226,7 @@ async function loadAiReports({ resetDate = false, silent = false, signal } = {})
   });
   void loadExperimentsPanel({ silent });
   const weekly = silent && state.aiDailyTab === "weekly" ? loadWeekly({ silent }) : null;
-  await Promise.all([report, reminders, weekly]);
+  await Promise.all([report, onePage, reminders, weekly]);
 }
 async function loadDecisionHistory(button2) {
   const base = selectedDate || dailyNotesToday(), session = runtime.sessionEpoch;
