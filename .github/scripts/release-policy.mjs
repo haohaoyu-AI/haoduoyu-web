@@ -840,9 +840,10 @@ export const pwaFeedbackRelease=Object.freeze({
   label:'production-pwa-held-feedback'});
 // Owner-approved private one-page release; additive D1 migration checked separately.
 const privateOnePageRelease=Object.freeze({
-  commit:'f3e521479cdb220a57393d64a97f65a0d78f26f5',
-    ci:47262447752,baseline:'cdbcde98-7d8b-41a3-aea4-71611a37fb5e',
-    bytes:3618151,sha256:'49cf041aed0913487fb8856ee3d38c9bec227ed639757bd0fa26fcf40fe5d915',label:'private-one-page'});
+  commit:'7fcfa8b1edfa0022b76f2dae79409a17c16508c4',
+  tree:'a3ee34619ae0e04b9f7cd986dd45e185ce852db7',
+    baseline:'5f227ed2-73c2-4a2f-a175-312376273274',
+    bytes:3612427,sha256:'e50eec86bfab2b25557072c5b4413bc0a15ef62e7dd606d8f0dd14c858d75eda',label:'private-one-page'});
 const acceptedRelease=commit=>commit===privateOnePageRelease.commit?privateOnePageRelease:
   commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
@@ -981,7 +982,7 @@ export function validateRequest(env) {
   return release;
 }
 export async function verifyCI(commit,{request=fetch,token}={}) {
-  const release=commit===privateOnePageRelease.commit?privateOnePageRelease:releases[commit];if(!release)deny('Unknown release.');
+  const release=releases[commit];if(!release)deny('Unknown release.');
   const response=await request(`https://api.github.com/repos/${repository}/actions/runs/${release.ci}`,{
     headers:{Accept:'application/vnd.github+json',...(token?{Authorization:`Bearer ${token}`}:{})},
     redirect:'error',signal:AbortSignal.timeout(30000)});
