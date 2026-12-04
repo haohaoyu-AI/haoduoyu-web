@@ -4,7 +4,6 @@ import {dailyNotesToday, dailyNotesRouteCategory} from '../core/daily-notes-stat
 import {noteDraftNeedsAttention} from '../core/notes-editor-view.mjs';
 import {paintNoteSuggestion} from './note-suggest.mjs';
 import {renderNotesMonthMarkup} from '../notes-month-controller.mjs';
-import {buildLabelOptions} from '../note-label-tree.mjs';
 
 function legacyEditorMarkup() {
   return '<article id="notes-legacy-card" class="note-entry note-entry-editing notes-legacy-card" hidden>' +
@@ -33,10 +32,11 @@ function legacyEditorMarkup() {
 export function renderDailyNotes() {
   const category = dailyNotesRouteCategory();
   return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '">' +
-    '<div class="segmented" role="group" aria-label="碎碎念视图">' +
+    '<div class="segmented notes-view-tabs" role="group" aria-label="碎碎念视图">' +
     '<button type="button" data-notes-view="today" aria-pressed="true">今日碎碎念</button>' +
     '<button type="button" data-notes-view="history" aria-pressed="false">时间轴</button>' +
     '<button type="button" data-notes-view="labels" aria-pressed="false">标签</button></div>' +
+    '<div id="notes-pin-shortcuts" class="segmented notes-pin-shortcuts" role="group" aria-label="置顶标签" hidden></div>' +
     '<section id="notes-history" hidden aria-label="碎碎念时间轴">' +
     '<div class="notes-calendar-layout"><aside class="notes-calendar-filters">' +
     '<div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button>' +
@@ -51,14 +51,13 @@ export function renderDailyNotes() {
     '<button type="button" data-history-mode="timeline" aria-pressed="true">时间轴</button>' +
     '<button type="button" data-history-mode="cards" aria-pressed="false">卡片</button></div></aside>' +
     '<div class="notes-calendar-main">' +
-    '<div id="notes-label-chips" class="notes-label-chips" role="group" aria-label="按标签筛选"></div>' +
     '<section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" ' +
           'class="notes-calendar-summary"></p>' +
     '<p id="notes-history-status" role="status" aria-live="polite"></p>' +
     '<div id="notes-history-list" class="notes-entry-list"></div></div></div></section>' +
     '<section id="notes-labels" hidden aria-label="标签管理">' +
     '<div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" ' +
-      'placeholder="新标签（子标签写成 大类/小类）"></label>' +
+      'placeholder="新标签"></label>' +
     '<button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div>' +
     '<p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul>' +
     '<section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section>' +
@@ -231,14 +230,14 @@ function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
   fieldset.disabled = !item.canEdit || !item.labelComplete || !labelsVerified || Boolean(item.pending);
   fieldset.title = item.labelComplete && labelsVerified ? '' : '请联网核实标签状态后再修改。';
   const available = [...new Set([...labels, ...(item.labels || [])])];
-  const optionsKey = JSON.stringify(available);
-  if (options.dataset.labelsKey !== optionsKey) {
-    options.replaceChildren(...buildLabelOptions(available, item.id));
-    options.dataset.labelsKey = optionsKey;
+  if (JSON.stringify([...options.querySelectorAll('input')].map(input => input.value)) !== JSON.stringify(available)) {
+    options.replaceChildren(...available.map(value => {
+      const label = document.createElement('label'), input = document.createElement('input');
+      input.type = 'checkbox'; input.value = value; input.dataset.noteLabel = item.id;
+      label.append(input, document.createTextNode(value)); return label;
+    }));
   }
   for (const input of options.querySelectorAll('input')) input.checked = (item.labels || []).includes(input.value);
-  for (const group of options.querySelectorAll('details.note-label-group'))
-    if (group.querySelector('input:checked')) group.open = true;
 
   const reader = find('.note-entry-reader'); reader.textContent = item.deleted ? '这条记录已删除。' : item.serverText;
   reader.hidden = !item.deleted;
