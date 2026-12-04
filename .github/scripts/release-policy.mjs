@@ -6,10 +6,6 @@ class PolicyFailure extends Error {}
 const deny=message=>{throw new PolicyFailure(message);};
 export const repository='haohaoyu-AI/haoduoyu-web';
 export const releases=Object.freeze({
-  // Owner-approved private one-page release; additive D1 migration checked separately.
-  'f3e521479cdb220a57393d64a97f65a0d78f26f5':Object.freeze({
-    ci:47262447752,baseline:'cdbcde98-7d8b-41a3-aea4-71611a37fb5e',
-    bytes:3618151,sha256:'49cf041aed0913487fb8856ee3d38c9bec227ed639757bd0fa26fcf40fe5d915',label:'private-one-page'}),
   '947bc782ea70e7808f6e7de523e5977818b292df':Object.freeze({
     ci:40291598628,bytes:1244002,sha256:'3c106a1a3bbd570d72f3784970a09af09caec653ffa9869550649d1144e43de0',label:'round6'}),
   '16ff80ef2d857676d81b7c219110c820de5af72b':Object.freeze({
@@ -842,7 +838,13 @@ export const pwaFeedbackRelease=Object.freeze({
   uploadedVersion:'230d6ed6-5908-4dd2-995f-cdf74d626cdc',
   bytes:3555525,sha256:'bff74bda21597f2009d1efb7fc538a7087b960d1a253de9d1e62d03b53226375',
   label:'production-pwa-held-feedback'});
-const acceptedRelease=commit=>commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
+// Owner-approved private one-page release; additive D1 migration checked separately.
+const privateOnePageRelease=Object.freeze({
+  commit:'f3e521479cdb220a57393d64a97f65a0d78f26f5',
+    ci:47262447752,baseline:'cdbcde98-7d8b-41a3-aea4-71611a37fb5e',
+    bytes:3618151,sha256:'49cf041aed0913487fb8856ee3d38c9bec227ed639757bd0fa26fcf40fe5d915',label:'private-one-page'});
+const acceptedRelease=commit=>commit===privateOnePageRelease.commit?privateOnePageRelease:
+  commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
   commit===desktopTextRelease.commit?desktopTextRelease:
   commit===ideasSimplifyRelease.commit?ideasSimplifyRelease:
@@ -979,7 +981,7 @@ export function validateRequest(env) {
   return release;
 }
 export async function verifyCI(commit,{request=fetch,token}={}) {
-  const release=releases[commit];if(!release)deny('Unknown release.');
+  const release=commit===privateOnePageRelease.commit?privateOnePageRelease:releases[commit];if(!release)deny('Unknown release.');
   const response=await request(`https://api.github.com/repos/${repository}/actions/runs/${release.ci}`,{
     headers:{Accept:'application/vnd.github+json',...(token?{Authorization:`Bearer ${token}`}:{})},
     redirect:'error',signal:AbortSignal.timeout(30000)});
