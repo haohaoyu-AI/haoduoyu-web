@@ -838,7 +838,14 @@ export const pwaFeedbackRelease=Object.freeze({
   uploadedVersion:'230d6ed6-5908-4dd2-995f-cdf74d626cdc',
   bytes:3555525,sha256:'bff74bda21597f2009d1efb7fc538a7087b960d1a253de9d1e62d03b53226375',
   label:'production-pwa-held-feedback'});
-const acceptedRelease=commit=>commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
+// Owner-approved private one-page release; additive D1 migration checked separately.
+const privateOnePageRelease=Object.freeze({
+  commit:'7fcfa8b1edfa0022b76f2dae79409a17c16508c4',
+  tree:'a3ee34619ae0e04b9f7cd986dd45e185ce852db7',
+    baseline:'5f227ed2-73c2-4a2f-a175-312376273274',
+    bytes:3612427,sha256:'e50eec86bfab2b25557072c5b4413bc0a15ef62e7dd606d8f0dd14c858d75eda',label:'private-one-page'});
+const acceptedRelease=commit=>commit===privateOnePageRelease.commit?privateOnePageRelease:
+  commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
   commit===desktopTextRelease.commit?desktopTextRelease:
   commit===ideasSimplifyRelease.commit?ideasSimplifyRelease:

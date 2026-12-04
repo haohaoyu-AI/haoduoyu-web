@@ -9,6 +9,7 @@ on:
         default: 5044ed66af80f9593879453d23c88c3851a06f12
         options:
           # Exact source and Worker bytes verified before registration.
+          - 7fcfa8b1edfa0022b76f2dae79409a17c16508c4
           - b8cfca78af0d5fc25a55df301bb8a93b466877da
           - be22121f1ccfdcec74040e013a64d26e73737fcc
           - 133d4fef121c10475bf134547751a91aff5c8bbc
