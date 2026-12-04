@@ -646,3 +646,57 @@
   }
   #main #review-secondary-panel table tr:last-child { border-bottom:0; }
 }
+
+/* ===== AI 日报 (batch 3): 一页纸 / 日报 / 周报 sit on top like every other page's tabs; the content is the card. ===== */
+#main #ai-reports .ai-report-panel { background:none; border:0; box-shadow:none; padding:0; margin:0; border-radius:0; backdrop-filter:none; -webkit-backdrop-filter:none; }
+#main #ai-reports .ai-report-panel > .ai-panel-head { display:block; padding:0; margin:0 0 16px; border:0; background:none; }
+#main #ai-reports .ai-report-panel > .ai-panel-head > h2 {
+  position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip:rect(0 0 0 0); border:0;
+}
+#main #ai-reports .ai-report-panel > .ai-panel-head > .ai-daily-tabs { display:inline-flex; width:auto; margin:0; }
+#main #ai-reports .ai-report-panel > [data-ai-daily-panel]:not([hidden]) {
+  display:block; background:var(--site-card-bg); border:1px solid var(--color-divider);
+  border-radius:var(--skin-radius-card,16px); box-shadow:var(--shadow-metric); padding:16px 20px; box-sizing:border-box;
+}
+#main #ai-reports .ai-report-panel > [data-ai-daily-panel] :is(.review-panel, .ai-today, .notes-tl-day) { box-shadow:none; }
+@media (max-width:767px) {
+  #main #ai-reports .ai-report-panel > .ai-panel-head > .ai-daily-tabs { display:flex; width:100%; }
+  #main #ai-reports .ai-report-panel > [data-ai-daily-panel]:not([hidden]) { padding:14px 16px; }
+}
+#main #ai-reports [data-ai-daily-panel] :is(.review-weekly-latest, .review-weekly-week, .review-weekly-body) {
+  background:none; border:0; box-shadow:none; border-radius:0; padding-left:0; padding-right:0; margin-left:0; margin-right:0;
+}
+#main #ai-reports [data-ai-daily-panel] .review-weekly-week { border-top:1px solid var(--color-divider); }
+
+/* ===== 碎碎念 · 时间轴 / 标签 (batch 4): month row like the day header; add-label box like other add boxes. ===== */
+#main #daily-notes .notes-calendar-filters {
+  background:var(--site-card-bg); border:1px solid var(--color-divider); border-radius:var(--skin-radius-card,16px);
+  box-shadow:var(--shadow-metric); padding:10px 16px 12px;
+}
+#main #daily-notes .notes-month-row { display:flex; align-items:center; justify-content:center; gap:4px; }
+#main #daily-notes .notes-month-row .notes-month-step {
+  width:40px; min-width:40px; min-height:40px; padding:0; font-size:22px; background:transparent; border:0; box-shadow:none;
+}
+#main #daily-notes .notes-month-field { flex:0 1 auto; min-width:0; }
+#main #daily-notes .notes-month-field input.input {
+  width:auto; min-width:150px; min-height:40px; padding:0 4px; text-align:center; font-size:18px; font-weight:600;
+  background:transparent; border:0; box-shadow:none; color:var(--ink);
+}
+#main #daily-notes .notes-calendar-filters select.input {
+  width:auto; min-height:34px; height:34px; padding:0 28px 0 12px; font-size:14px; border-radius:999px;
+  background-color:transparent; border:1px solid var(--color-divider); box-shadow:none;
+}
+#main #daily-notes .notes-calendar-filters .notes-timeline-order {
+  min-height:34px; padding:0 8px; font-size:13px; background:transparent; border:0; box-shadow:none; color:var(--site-accent);
+}
+#main #daily-notes #notes-labels .notes-categories:has(#notes-new-label) {
+  display:flex; align-items:center; gap:8px; padding:6px 8px 6px 16px; margin:0 0 12px;
+  background:var(--site-card-bg); border:1px solid var(--color-divider); border-radius:var(--skin-radius-card,16px); box-shadow:var(--shadow-metric);
+}
+#main #daily-notes #notes-labels .notes-categories:has(#notes-new-label) > label { flex:1; min-width:0; }
+#main #daily-notes #notes-labels #notes-new-label {
+  width:100%; min-height:40px; height:40px; padding:0 2px; font-size:16px; background:transparent; border:0; border-radius:0; box-shadow:none;
+}
+#main #daily-notes #notes-labels .notes-categories:has(#notes-new-label) .btn {
+  flex:none; min-height:34px; height:34px; padding:0 14px; border-radius:999px; font-size:14px; box-shadow:none;
+}
