@@ -1462,28 +1462,10 @@ body.floating-workbench {
 }
 .skin-swatch[data-preview="default"] { --skin-canvas:#efd0bc; --skin-card:#fffdfb; --skin-accent:#c8562a; }
 
-/* 分层标签 + 置顶标签（Claude，2026-12-04）：时间轴上方一排标签，代替原来的下拉框。 */
-#notes-history .notes-label-field { display:none; }
-.notes-label-chips { margin:0 0 12px; }
-.notes-label-chip-row,.notes-label-chip-sub { display:flex; flex-wrap:wrap; gap:6px; }
-.notes-label-chip-sub { margin-top:6px; padding-left:10px; }
-.notes-label-chip { flex-shrink:0; min-height:30px; padding:4px 12px; border:1px solid var(--line); border-radius:999px; background:transparent;
-  color:var(--muted); font:inherit; font-size:13px; cursor:pointer; white-space:nowrap; }
-.notes-label-chip:hover { color:var(--text); border-color:var(--line-2); }
-.notes-label-chip[aria-pressed="true"] { color:var(--accent); background:var(--accent-weak); border-color:transparent; }
-.notes-label-chip-sub .notes-label-chip { min-height:26px; font-size:12px; }
-#daily-notes #notes-label-list li.notes-label-child { padding-left:30px; }
-#daily-notes #notes-label-list li>span { flex:1; }
-#daily-notes #notes-label-list li .notes-label-find { margin-left:0; margin-right:0; }
-#daily-notes #notes-label-list li { justify-content:flex-start; }
-.note-label-group { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
-.note-label-group>summary { cursor:pointer; list-style:none; color:var(--muted); }
-.note-label-group>summary::after { content:' ▾'; }
-.note-label-group[open]>summary::after { content:' ▴'; }
-.note-label-group>summary::-webkit-details-marker { display:none; }
-.note-label-group>summary::before { content:none; display:none; }
-/* 手机：一行左右滑，不换行，不挤记录列表。 */
-@media (max-width:720px) {
-  .notes-label-chip-row,.notes-label-chip-sub { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; -webkit-overflow-scrolling:touch; }
-  .notes-label-chip-row::-webkit-scrollbar,.notes-label-chip-sub::-webkit-scrollbar { display:none; }
-}
+/* 置顶标签（Claude，2026-12-04）：放在「今日碎碎念 / 时间轴 / 标签」右边，样式跟它一致；窄屏自动换到下一行。 */
+#daily-notes > .notes-view-tabs, #daily-notes > .notes-pin-shortcuts { display:inline-flex; vertical-align:top; }
+#daily-notes > .notes-view-tabs { margin-right:10px; }
+#daily-notes > .notes-pin-shortcuts[hidden] { display:none; }
+#daily-notes > .notes-pin-shortcuts > button { white-space:nowrap; }
+#daily-notes > .segmented.notes-pin-shortcuts { width:fit-content; max-width:100%; }
+#daily-notes > .segmented.notes-pin-shortcuts > button[aria-pressed="true"] { background:var(--color-white-a-88); border-color:var(--color-white); color:var(--accent); font-weight:var(--font-weight-heading); }
