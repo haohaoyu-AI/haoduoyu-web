@@ -865,8 +865,8 @@ body.floating-workbench {
   font-size:var(--font-size-13, 13px); font-weight:600; color:var(--color-text-secondary); border-bottom:1px solid var(--line); }
 #todo-future .todo-future-group:first-child { padding-top:var(--space-4); }
 .todo-future-count { font-weight:400; font-variant-numeric:tabular-nums; opacity:var(--skin-label-opacity, .7); }
-.todo-future-more { width:36px; height:36px; flex-shrink:0; font-size:14px; color:var(--color-text-secondary); transition:transform .15s; }
-.is-open > .todo-future-more { transform:rotate(180deg); color:var(--accent); }
+.todo-future-more { flex-shrink:0; }
+.is-open > .todo-future-more { color:var(--accent); }
 .todo-future-late { display:inline-block; margin-left:8px; font-size:12px; color:var(--color-text-secondary); }
 .todo-future-period { width:auto; flex:0 0 auto; padding-inline:10px; }
 .todo-future-panel { flex:1 0 100%; margin:2px 0 var(--space-12) 32px; padding:10px 12px; border-radius:10px;
