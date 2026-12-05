@@ -12409,6 +12409,12 @@ function registerLongPress(selector, onOpen) {
     if (press) clearTimeout(press.timer);
     press = null;
   };
+  const fire = () => {
+    const value = press;
+    press = null;
+    blockUntil = Date.now() + 800;
+    if (value?.target.isConnected) onOpen(value.target);
+  };
   const handlers = [
     ["pointerdown", (event) => {
       cancel();
@@ -12420,12 +12426,7 @@ function registerLongPress(selector, onOpen) {
         id: event.pointerId,
         x: event.clientX,
         y: event.clientY,
-        timer: setTimeout(() => {
-          const value = press;
-          press = null;
-          blockUntil = Date.now() + 800;
-          if (value?.target.isConnected) onOpen(value.target);
-        }, PRESS_MS)
+        timer: setTimeout(fire, PRESS_MS)
       };
     }],
     ["pointermove", (event) => {
@@ -14379,7 +14380,8 @@ function openUnlabelMenu(article) {
   const escape = (value) => value.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
   const many = rows.length > 1;
   const buttons = rows.map((row) => {
-    const head = many ? `<p class="notes-unlabel-note">${escape(monthTime(row.updated_at) + " " + row.text.slice(0, 24) + (row.text.length > 24 ? "…" : ""))}</p>` : "";
+    const preview = monthTime(row.updated_at) + " " + row.text.slice(0, 24) + (row.text.length > 24 ? "…" : "");
+    const head = many ? `<p class="notes-unlabel-note">${escape(preview)}</p>` : "";
     return head + cardLabels(row).map((name) => `<button type="button" role="menuitem" data-unlabel-name="${escape(name)}" data-unlabel-for="${escape(row.entity_id)}" data-unlabel-date="${escape(date2)}">去掉标签「${escape(name)}」</button>`).join("");
   }).join("");
   if (!buttons) return;

@@ -1301,7 +1301,8 @@ function openUnlabelMenu(article) {
   const escape = value => value.replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
   const many = rows.length > 1;
   const buttons = rows.map(row => {
-    const head = many ? `<p class="notes-unlabel-note">${escape(monthTime(row.updated_at) + ' ' + row.text.slice(0, 24) + (row.text.length > 24 ? '…' : ''))}</p>` : '';
+    const preview = monthTime(row.updated_at) + ' ' + row.text.slice(0, 24) + (row.text.length > 24 ? '…' : '');
+    const head = many ? `<p class="notes-unlabel-note">${escape(preview)}</p>` : '';
     return head + cardLabels(row).map(name => `<button type="button" role="menuitem" data-unlabel-name="${escape(name)}" ` +
       `data-unlabel-for="${escape(row.entity_id)}" data-unlabel-date="${escape(date)}">去掉标签「${escape(name)}」</button>`).join('');
   }).join('');

@@ -5,6 +5,10 @@ const PRESS_MS = 600;
 export function registerLongPress(selector, onOpen) {
   let press = null, blockUntil = 0;
   const cancel = () => { if (press) clearTimeout(press.timer); press = null; };
+  const fire = () => {
+    const value = press; press = null; blockUntil = Date.now() + 800;
+    if (value?.target.isConnected) onOpen(value.target);
+  };
   const handlers = [
     ['pointerdown', event => {
       cancel();
@@ -12,7 +16,7 @@ export function registerLongPress(selector, onOpen) {
       const target = event.target.closest?.(selector);
       if (!target) return;
       press = {target, id: event.pointerId, x: event.clientX, y: event.clientY,
-        timer: setTimeout(() => { const value = press; press = null; blockUntil = Date.now() + 800; if (value?.target.isConnected) onOpen(value.target); }, PRESS_MS)};
+        timer: setTimeout(fire, PRESS_MS)};
     }],
     ['pointermove', event => {
       if (press && press.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel();
