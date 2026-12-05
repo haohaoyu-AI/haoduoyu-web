@@ -12,6 +12,7 @@ import { TODO_COUNT_MAX, todoCount, todoCountChange } from "../core/todo-count.m
 import { refreshOpenTodoTemplates } from "./todo-templates.mjs";
 import { futureRepainting, futureTodoView, paintUnscheduledTodos } from "./unscheduled-todos.mjs";
 import { loadTodos, paintTodos, setTodoNotice, todoRepainting } from "./todos.mjs";
+import { todoFocusMenuItems } from "../focus-controller.mjs";
 function todoBusy(day, id) {
   return day.updates.has(id) || day.noteCompletions.has(id) || day.removals.has(id) || day.templateWrites.has(id);
 }
@@ -39,7 +40,7 @@ function openTodoMenu({ target, id, date, anchor }) {
   const counting = count ? `<button data-action="todo-count-set" ${attributes}>修改次数（${limit}）</button>
 ${count.done ? `<button data-action="todo-count-undo" ${attributes}>撤回一次</button>` : ""}
 <button data-action="todo-count-clear" ${attributes}>取消计次</button>` : `<button data-action="todo-count-set" ${attributes}>设置次数</button>`;
-  popover(trigger, `<button data-action="todo-edit-text" ${attributes}>修改文字</button>
+  popover(trigger, `${todoFocusMenuItems(`${attributes} data-text="${e(item.text)}"`)}<button data-action="todo-edit-text" ${attributes}>修改文字</button>
 ${counting}<button data-action="${commonAction}" ${attributes}>${commonLabel}</button>
 <button data-action="todo-delete" ${attributes}>删除</button>`, { menu: true, label: "事项操作" });
 }

@@ -49,6 +49,11 @@ function applyChartStyles(container) {
       node.style.setProperty("--h", Number.isFinite(height) && height >= 0 && height <= 80 ? `${height}px` : "0px");
     }
   }
+  // 专注统计的柱子和进度条：页面不许内联样式，高度/宽度从 data 属性换成 CSS 变量。
+  for (const node of container.querySelectorAll("[data-focus-pct]")) {
+    const pct = Number(node.dataset.focusPct);
+    node.style.setProperty(node.dataset.focusVar === "w" ? "--w" : "--h", Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) + "%" : "0%");
+  }
 }
 function replacePageContent(html, animate = false) {
   stopPageEntry();

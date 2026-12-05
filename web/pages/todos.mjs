@@ -4,6 +4,7 @@ import { todoNoteField as renderTodoNote } from "./todo-note-field.mjs";
 import { dailyTodoDraft } from "../core/todo-note-drafts.mjs";
 import { todoCount } from "../core/todo-count.mjs";
 import { createTodoDayRefresh } from "../core/todo-live-refresh.mjs";
+import { loadTodoMeta, todoFocusMeta } from "../focus-controller.mjs";
 import { api, apiNetwork } from "../core/api.mjs";
 import { createTodoMonthLoader, todoMonthScopeTransition, todoMonthSeed } from "../core/todo-month.mjs";
 import { getOfflineRuntime, onOfflineRuntime } from "../offline/runtime.mjs";
@@ -227,7 +228,7 @@ function todoRow(item, day) {
 <label class="daily-todo-check" for="${check}"><input id="${check}" type="checkbox" data-todo-id="${e(item.id)}" data-date="${e(day.date)}"
 ${completed ? "checked" : ""} aria-disabled="${pending}"></label>
 <div class="daily-todo-main"><label class="daily-todo-text" for="${check}">${e(item.text)}</label>
-${note}</div>${todoCountButton(item, day, pending)}
+${todoFocusMeta(item.id)}${note}</div>${todoCountButton(item, day, pending)}
 <button class="todo-row-menu icon-button" type="button" data-action="todo-menu" data-id="${e(item.id)}" data-date="${e(day.date)}"
 aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending ? "disabled" : ""}>⋯</button></li>`;
 }
@@ -344,7 +345,7 @@ function todoRepainting() { return repaintingTodos; }
 function paintTodos() {
   repaintingTodos = true;
   try { paintTodoDom(); }
-  finally { repaintingTodos = false; }
+  finally { repaintingTodos = false; loadTodoMeta(); }
 }
 function paintTodoDom() {
   notifyTodoChanges();
