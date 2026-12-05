@@ -1481,4 +1481,6 @@ body.floating-workbench {
 #notes-history .notes-tl-more { max-width:720px; padding:8px 0 24px; text-align:center; font-size:var(--fs-xs); color:var(--ink-3); }
 #notes-history .notes-tl-more p { margin:0 0 6px; }
 #notes-history .notes-read-hint { margin:0 0 6px; font-size:var(--fs-xs); color:var(--ink-3); }
-#notes-history [data-unlabel-id] { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+#notes-history :is([data-unlabel-id],[data-unlabel-ids]) { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+.popover .notes-unlabel-note { margin:8px 12px 2px; font-size:var(--fs-xs); color:var(--ink-3); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:260px; }
+.popover:has([data-unlabel-name]) { max-height:70vh; overflow-y:auto; }

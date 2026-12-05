@@ -13714,7 +13714,12 @@ function timelineDay(date2, items) {
   card3.append(node2("span", "notes-tl-preview", items.map((row) => `${monthTime(row.updated_at)} ${row.text}`).join("\n")));
   const score = scoreByDate.get(date2), tags = [...new Set(items.flatMap(rowLabels))].join(" · ");
   card3.append(node2("span", "notes-tl-foot", [tags, items.length + " 条", score ? score + "分" : ""].filter(Boolean).join(" · ")));
-  if (items.length === 1) markUnlabel(button2, items[0], date2);
+  const editable = items.filter((row) => row.source === "note_entry" && cardLabels(row).length);
+  if (editable.length === 1) markUnlabel(button2, editable[0], date2);
+  else if (editable.length > 1) {
+    button2.dataset.unlabelIds = editable.map((row) => row.entity_id).join(" ");
+    button2.dataset.unlabelDate = date2;
+  }
   button2.append(when, node2("span", "notes-tl-dot"), card3);
   return button2;
 }
@@ -14196,7 +14201,7 @@ function registerDailyNotesSurfaceEvents() {
       void dropHistoryLabel(drop);
     }
   });
-  registerLongPress("#daily-notes [data-unlabel-id]", openUnlabelMenu);
+  registerLongPress("#daily-notes :is([data-unlabel-id],[data-unlabel-ids])", openUnlabelMenu);
   setNoteSuggestRepaint(() => paintDailyNotesPage());
   setLabelBackfillRepaint(() => paintDailyNotesPage());
   document.addEventListener("click", (event) => {
@@ -14368,10 +14373,15 @@ function findHistoryRow(id2, date2) {
   return days instanceof Map ? (days.get(date2) || []).find((row) => row.entity_id === id2) : null;
 }
 function openUnlabelMenu(article) {
-  const { unlabelId: id2, unlabelDate: date2 } = article.dataset, row = findHistoryRow(id2, date2);
-  if (!row || !notesVisible()) return;
+  const { unlabelId, unlabelIds, unlabelDate: date2 } = article.dataset;
+  if (!notesVisible()) return;
+  const rows = (unlabelIds ? unlabelIds.split(" ") : [unlabelId]).map((id2) => findHistoryRow(id2, date2)).filter(Boolean);
   const escape = (value) => value.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
-  const buttons = cardLabels(row).map((name) => `<button type="button" role="menuitem" data-unlabel-name="${escape(name)}" data-unlabel-for="${escape(id2)}" data-unlabel-date="${escape(date2)}">去掉标签「${escape(name)}」</button>`).join("");
+  const many = rows.length > 1;
+  const buttons = rows.map((row) => {
+    const head = many ? `<p class="notes-unlabel-note">${escape(monthTime(row.updated_at) + " " + row.text.slice(0, 24) + (row.text.length > 24 ? "…" : ""))}</p>` : "";
+    return head + cardLabels(row).map((name) => `<button type="button" role="menuitem" data-unlabel-name="${escape(name)}" data-unlabel-for="${escape(row.entity_id)}" data-unlabel-date="${escape(date2)}">去掉标签「${escape(name)}」</button>`).join("");
+  }).join("");
   if (!buttons) return;
   article.tabIndex = -1;
   popover(article, buttons, { menu: true, label: "去掉标签" });
