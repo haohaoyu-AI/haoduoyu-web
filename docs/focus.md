@@ -37,7 +37,7 @@
 
 ## 桌面桥接（`window.haoduoyuDesktop`，网页版本里新增）
 
-`createTodo({id,date,text,tag?,expectedScope})` 返回的行带 `tag`；`setTodoNote({id,note,version,expectedScope})` 返回更新后的行；`setTodoTag({id,tag})`；`todoTags({ids})`；`widgetTags()` → `{tags, available, version}`；`focusCurrent()`；`focusSummary({period,date,label})`；`focusStart({id?,label,todoId,todoText,plannedMinutes,device})`；`focusPause/focusResume({id,version,device})`；`focusFinish({id,version,endAt,device})`；`focusRecord({id,label,todoId,todoText,startedAt,endedAt,focusedSeconds,device})`。
+`createTodo({id,date,text,tag?,expectedScope})` 返回的行带 `tag`（待办建好但标签没存上时 `tag:null` 并多一个 `tag_error`，不会抛错）；`setTodoNote({id,note,version,expectedScope})` 返回更新后的行；`setTodoTag({id,tag})`；`todoTags({ids})`；`widgetTags()` → `{tags, available, version}`；`focusCurrent()`；`focusSummary({period,date,label})`；`focusStart({id?,label,todoId,todoText,plannedMinutes,device})`；`focusPause/focusResume({id,version,device})`；`focusFinish({id,version,endAt,device})`；`focusRecord({id,label,todoId,todoText,startedAt,endedAt,focusedSeconds,device})`。
 
 ## MCP
 
