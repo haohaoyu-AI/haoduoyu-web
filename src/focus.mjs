@@ -32,8 +32,15 @@ export function tagName(value) {
 function optionalTag(value) {
   if(value===undefined||value===null||value==='')return null;
   const name=tagName(value);
-  if(name==='全部')throw fail(400,'VALIDATION_ERROR','「全部」不能作为专注标签');
+  if(name==='全部'||name==='无标签')throw fail(400,'VALIDATION_ERROR','「'+name+'」不能作为专注标签');
   return name;
+}
+/** 待办文字只是显示用的副本：待办本身允许的怪字符（控制符、坏掉的表情）直接去掉，不因此拒绝开始专注。 */
+function todoText(value) {
+  if(value===undefined||value===null||value==='')return null;
+  if(typeof value!=='string')throw fail(400,'VALIDATION_ERROR','待办文字无效');
+  const text=value.toWellFormed().replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,'').trim();
+  return text?[...text].slice(0,500).join(''):null;
 }
 function optionalText(value,max,name) {
   if(value===undefined||value===null||value==='')return null;
@@ -241,7 +248,7 @@ async function handleRead(store,request,route,owner,env,origin,query) {
 
 async function availableTags(store,owner) {
   const labels=await store.all('SELECT name FROM matrix_note_labels WHERE user_id=? AND name NOT IN (SELECT name FROM matrix_note_label_archives WHERE user_id=?) ORDER BY created_at,name LIMIT 200',owner,owner);
-  return [...BUILTIN_TAGS,...labels.map(row=>row.name).filter(name=>!BUILTIN_TAGS.includes(name))];
+  return [...BUILTIN_TAGS,...labels.map(row=>row.name).filter(name=>!BUILTIN_TAGS.includes(name)&&name!=='无标签')];
 }
 export async function widgetSettings(store,owner) {
   const row=await store.get('SELECT tags_json,version,updated_at FROM matrix_widget_settings WHERE user_id=?',owner);
@@ -283,7 +290,7 @@ function startFields(input) {
   if(planned!==undefined&&planned!==null&&(!Number.isInteger(planned)||planned<1||planned>1440))
     throw fail(400,'VALIDATION_ERROR','计划时长需为 1–1440 分钟');
   const todoId=input.todo_id===undefined||input.todo_id===null?null:id(input.todo_id,'待办');
-  return {label:optionalTag(input.label),todo_id:todoId,todo_text:todoId?optionalText(input.todo_text,500,'待办文字'):null,
+  return {label:optionalTag(input.label),todo_id:todoId,todo_text:todoId?todoText(input.todo_text):null,
     planned_seconds:planned?Math.max(60,planned*60):null,device:optionalText(input.device,40,'设备名')};
 }
 const sameStart=(row,value)=>row.label===value.label&&row.todo_id===value.todo_id&&row.planned_seconds===value.planned_seconds;
@@ -324,8 +331,9 @@ function importRecord(input) {
     // 和已有专注真正计时的时段重叠的不收，免得同一段时间算两遍（比如离线时另一台设备也在专注）。
     // 按每段计时比，暂停中的、忘了结束的旧专注不会挡住补交。
     const from=Math.max(start,end-seconds*1000);
-    const nearby=await store.all('SELECT segments_json,planned_seconds FROM matrix_focus_sessions WHERE user_id=? AND deleted_at IS NULL AND started_at<? AND (ended_at IS NULL OR ended_at>?) LIMIT 50',
-      owner,iso(end),iso(from));
+    const nearby=await store.all('SELECT segments_json,planned_seconds FROM matrix_focus_sessions WHERE user_id=? AND deleted_at IS NULL AND started_at<? AND (ended_at IS NULL OR ended_at>?) LIMIT ?',
+      owner,iso(end),iso(from),RANGE_ROWS+1);
+    if(nearby.length>RANGE_ROWS)throw fail(413,'FOCUS_TOO_LARGE','这段时间的专注记录太多，无法核对重叠');
     if(nearby.some(row=>countedSpans(segmentsOf(row),now,row.planned_seconds).some(([a,b])=>a<end&&b>from)))
       throw fail(409,'FOCUS_OVERLAP','这段时间已经有专注记录了');
     const time=iso(now),segments=[[from,end]];
@@ -376,7 +384,7 @@ function editSession(sessionId,input) {
   if(Object.hasOwn(input,'label'))patch.label=optionalTag(input.label);
   if(Object.hasOwn(input,'todo_id')) {
     patch.todo_id=input.todo_id===null?null:id(input.todo_id,'待办');
-    patch.todo_text=patch.todo_id?optionalText(input.todo_text,500,'待办文字'):null;
+    patch.todo_text=patch.todo_id?todoText(input.todo_text):null;
   } else if(Object.hasOwn(input,'todo_text'))throw fail(400,'VALIDATION_ERROR','改待办文字时要一起传 todo_id');
   if(!Object.keys(patch).length)throw fail(400,'VALIDATION_ERROR','没有要改的内容');
   return async(store,owner,now)=>{

@@ -6331,17 +6331,22 @@ var clock = (seconds) => {
   const s = Math.max(0, Math.round(seconds)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), r = s % 60;
   return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(r).padStart(2, "0");
 };
+var capSeconds = (s) => s?.planned_seconds || 86400;
+function liveSeconds() {
+  const s = focus.session;
+  if (s?.status !== "running") return 0;
+  return Math.max(0, Math.min((Date.now() - focus.fetchedAt) / 1e3, capSeconds(s) - s.focused_seconds));
+}
 function elapsed() {
   const s = focus.session;
-  if (!s) return 0;
-  return s.focused_seconds + (s.status === "running" ? (Date.now() - focus.fetchedAt) / 1e3 : 0);
+  return s ? s.focused_seconds + liveSeconds() : 0;
 }
 function remaining() {
   const s = focus.session;
   return s?.planned_seconds ? s.planned_seconds - elapsed() : null;
 }
 function todayTotal() {
-  return focus.todaySeconds + (focus.session?.status === "running" ? (Date.now() - focus.fetchedAt) / 1e3 : 0);
+  return focus.todaySeconds + liveSeconds();
 }
 function onFocusChange(callback) {
   focus.listeners.add(callback);
@@ -6361,10 +6366,13 @@ function accept(current3) {
   focus.loaded = true;
   return true;
 }
+var refreshSeq = 0;
 async function refreshFocus() {
   if (!state.me) return;
+  const seq = ++refreshSeq;
   try {
-    if (!accept(await api("/focus/current"))) return;
+    const current3 = await api("/focus/current");
+    if (seq !== refreshSeq || !accept(current3)) return;
   } catch {
     return;
   }
@@ -6591,7 +6599,8 @@ var metaTimer = 0;
 function loadTodoMeta() {
   clearTimeout(metaTimer);
   metaTimer = setTimeout(async () => {
-    const ids = [...new Set($$("[data-focus-todo]").map((node4) => node4.dataset.focusTodo))].filter((id2) => !focus.todoTotals.has(id2) && !focus.pendingIds.has(id2)).slice(0, 200);
+    const ids = [...new Set($$("[data-focus-todo]").map((node4) => node4.dataset.focusTodo))].filter((id2) => (focus.metaStale || !focus.todoTotals.has(id2)) && !focus.pendingIds.has(id2)).slice(0, 200);
+    focus.metaStale = false;
     if (!ids.length) {
       paintTodoMeta();
       return;
@@ -6626,6 +6635,10 @@ onFocusChange((session) => {
 });
 function forgetTodoTotals() {
   focus.todoTotals.clear();
+  loadTodoMeta();
+}
+function refreshTodoMeta() {
+  focus.metaStale = true;
   loadTodoMeta();
 }
 function todoFocusMenuItems(attributes) {
@@ -15209,7 +15222,8 @@ init_dom();
 init_toast();
 var view3 = { loaded: false, tags: [], available: [], version: 0, saved: "", saving: false, error: "" };
 var dirty = () => JSON.stringify(view3.tags) !== view3.saved;
-async function loadWidgetTags(context) {
+async function loadWidgetTags(context, { force = false } = {}) {
+  if (view3.loaded && dirty() && !force) return true;
   try {
     const data3 = await api("/widget-settings", { context }), good = (list4) => Array.isArray(list4) && list4.every((tag2) => typeof tag2 === "string");
     if (!good(data3?.tags) || !good(data3?.available) || !data3.tags.length) throw new Error("挂件设置读取失败，请稍后再试");
@@ -15290,7 +15304,7 @@ async function saveWidgetTags() {
   } catch (error2) {
     if (error2.code === "VERSION_CONFLICT") {
       const mine = view3.tags;
-      await loadWidgetTags();
+      await loadWidgetTags(void 0, { force: true });
       const kept = mine.filter((tag2) => view3.available.includes(tag2));
       if (kept.length) view3.tags = kept;
       view3.error = "其他设备刚改过，已读出最新设置，请再确认一次";
@@ -19887,6 +19901,7 @@ var foregroundRead;
 async function syncVisiblePage() {
   if (!state.me || foregroundRead) return !foregroundRead;
   void refreshFocus();
+  refreshTodoMeta();
   if (state.page === "settings" && state.settingsTab === "security") return true;
   if (state.page === "todos") {
     const done3 = await syncTodosPage();

@@ -187,3 +187,10 @@ test('a paused or forgotten session does not block offline records outside its c
   const now=Date.now(),later={id:randomUUID(),started_at:new Date(now+1000).toISOString(),ended_at:new Date(now+61000).toISOString(),focused_seconds:60};
   assert.equal((await call('POST','/focus/records',later)).status,200);
 });
+
+test('odd characters in a todo text do not block starting focus; 无标签 is reserved',async t=>{
+  const {call}=await setup(t),sid=randomUUID();
+  assert.equal((await call('POST','/focus/sessions',{id:randomUUID(),label:'无标签'})).status,400);
+  const started=await call('POST','/focus/sessions',{id:sid,todo_id:randomUUID(),todo_text:'写\u0001周报\uD800'});
+  assert.equal(started.status,200);assert.equal(started.data.todo_text,'写周报�');
+});

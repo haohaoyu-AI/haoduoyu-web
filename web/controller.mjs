@@ -33,7 +33,7 @@ import {renderContentReview} from "./pages/content-review.mjs";
 const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
-import {focusChip, refreshFocus, startFocusClock} from "./focus-controller.mjs";
+import {focusChip, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
 import {loadFocusPage, renderFocusPage} from "./pages/focus.mjs";
 import {loadWidgetTags} from "./pages/widget-tags.mjs";
 
@@ -270,7 +270,8 @@ let foregroundRead;
 // the rest re-read quietly, keeping scroll. Resolves false when the person is busy here, so sync waits and retries.
 export async function syncVisiblePage() {
   if (!state.me || foregroundRead) return !foregroundRead;
-  void refreshFocus(); // 网站有变化（可能是别的设备开始或结束了专注），顶栏专注按钮跟着更新
+  // 网站有变化（可能是别的设备开始/结束了专注或改了标签）：顶栏专注按钮和待办上的累计跟着更新。
+  void refreshFocus(); refreshTodoMeta();
   if (state.page === "settings" && state.settingsTab === "security") return true;
   if (state.page === "todos") {
     const done = await syncTodosPage();

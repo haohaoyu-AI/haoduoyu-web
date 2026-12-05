@@ -27,17 +27,22 @@ const clock = seconds => {
   return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(r).padStart(2, "0");
 };
 /** 本次已专注秒数（进行中时按本机时钟往前走）。 */
+const capSeconds = s => s?.planned_seconds || 86400; // 和网站一样：定时的到计划时长为止，不限时的最多 24 小时
+function liveSeconds() {
+  const s = focus.session;
+  if (s?.status !== "running") return 0;
+  return Math.max(0, Math.min((Date.now() - focus.fetchedAt) / 1000, capSeconds(s) - s.focused_seconds));
+}
 function elapsed() {
   const s = focus.session;
-  if (!s) return 0;
-  return s.focused_seconds + (s.status === "running" ? (Date.now() - focus.fetchedAt) / 1000 : 0);
+  return s ? s.focused_seconds + liveSeconds() : 0;
 }
 function remaining() {
   const s = focus.session;
   return s?.planned_seconds ? s.planned_seconds - elapsed() : null;
 }
 function todayTotal() {
-  return focus.todaySeconds + (focus.session?.status === "running" ? (Date.now() - focus.fetchedAt) / 1000 : 0);
+  return focus.todaySeconds + liveSeconds();
 }
 export function onFocusChange(callback) { focus.listeners.add(callback); return () => focus.listeners.delete(callback); }
 function changed() { paintFocusChips(); paintFocusPanel(); for (const callback of focus.listeners) callback(focus.session); }
@@ -50,10 +55,15 @@ function accept(current) {
   return true;
 }
 
+let refreshSeq = 0;
 export async function refreshFocus() {
   if (!state.me) return;
-  try { if (!accept(await api("/focus/current"))) return; }
-  catch { return; }
+  // 好几处会同时刷新（自动同步、轮询、操作之后）：只认最后发出的那一次，旧回复晚到也不会把状态改回去。
+  const seq = ++refreshSeq;
+  try {
+    const current = await api("/focus/current");
+    if (seq !== refreshSeq || !accept(current)) return;
+  } catch { return; }
   changed();
 }
 export function focusChip() {
@@ -267,7 +277,8 @@ export function loadTodoMeta() {
   clearTimeout(metaTimer);
   metaTimer = setTimeout(async () => {
     const ids = [...new Set($$("[data-focus-todo]").map(node => node.dataset.focusTodo))]
-      .filter(id => !focus.todoTotals.has(id) && !focus.pendingIds.has(id)).slice(0, 200);
+      .filter(id => (focus.metaStale || !focus.todoTotals.has(id)) && !focus.pendingIds.has(id)).slice(0, 200);
+    focus.metaStale = false;
     if (!ids.length) { paintTodoMeta(); return; }
     ids.forEach(id => focus.pendingIds.add(id));
     try {
@@ -293,6 +304,8 @@ onFocusChange(session => {
   paintTodoMeta();
 });
 export function forgetTodoTotals() { focus.todoTotals.clear(); loadTodoMeta(); }
+/** 网站有变化（别的设备结束专注、改标签）：画面上的待办重读累计和标签，旧数字先留着不闪。 */
+export function refreshTodoMeta() { focus.metaStale = true; loadTodoMeta(); }
 export function todoFocusMenuItems(attributes) {
   return `<button data-action="todo-focus-start" ${attributes}>开始专注</button><button data-action="todo-tag" ${attributes}>设置标签</button>`;
 }

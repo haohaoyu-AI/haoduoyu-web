@@ -5,7 +5,9 @@ import {toast} from "../ui/toast.mjs";
 
 const view = {loaded: false, tags: [], available: [], version: 0, saved: "", saving: false, error: ""};
 const dirty = () => JSON.stringify(view.tags) !== view.saved;
-export async function loadWidgetTags(context) {
+export async function loadWidgetTags(context, {force = false} = {}) {
+  // 改了还没保存时，自动同步重画设置页不能把这里的勾选和顺序冲掉；保存时版本号会发现别处的改动。
+  if (view.loaded && dirty() && !force) return true;
   try {
     const data = await api("/widget-settings", {context}), good = list => Array.isArray(list) && list.every(tag => typeof tag === "string");
     if (!good(data?.tags) || !good(data?.available) || !data.tags.length) throw new Error("挂件设置读取失败，请稍后再试");
@@ -74,7 +76,7 @@ export async function saveWidgetTags() {
     if (error.code === "VERSION_CONFLICT") {
       // 其他设备刚改过：读出最新版本号，保留这里的勾选（去掉已不存在的标签），提示再点一次保存。
       const mine = view.tags;
-      await loadWidgetTags();
+      await loadWidgetTags(undefined, {force: true});
       const kept = mine.filter(tag => view.available.includes(tag));
       if (kept.length) view.tags = kept;
       view.error = "其他设备刚改过，已读出最新设置，请再确认一次";
