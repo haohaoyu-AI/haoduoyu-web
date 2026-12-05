@@ -267,6 +267,7 @@
     color:var(--ink-2); font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
   }
   .mobile-bar .mobile-build-info:empty { display:none; }
+  .mobile-bar .mobile-bar-meta { display:flex; flex-direction:column; flex:1; min-width:0; }
 }
 
 /* 碎碎念 day card (2026-12-04, Claude): date, score slider and 小标题 share one card; 写一条 floats on phones. */

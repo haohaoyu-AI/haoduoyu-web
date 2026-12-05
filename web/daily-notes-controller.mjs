@@ -1274,6 +1274,10 @@ function floatingNoteEntry(create = false) {
   if (item) { floatingNoteId = item.id; floatingNoteDate = date; }
   return item;
 }
+/** Auto sync: an entry is open for editing (unsaved words are covered by hasFloatingNoteDraft). */
+export function notesSyncBusy() {
+  return notesRefreshPaused || [...document.querySelectorAll('#daily-notes .note-entry-editing')].some(node => !node.closest('[hidden]'));
+}
 export function hasFloatingNoteDraft() {
   return retainedDrafts().some(item => item.dirty || item.pending || item.phase === 'unknown');
 }

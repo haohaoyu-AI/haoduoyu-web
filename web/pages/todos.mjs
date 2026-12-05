@@ -1,9 +1,9 @@
-import { addFutureTodo, loadDueTodos, loadUnscheduledTodos, paintUnscheduledTodos, refreshFutureTodos, renderUnscheduledTodos, setFutureBridge }
-  from "./unscheduled-todos.mjs";
+import { addFutureTodo, futureTodosBusy, loadDueTodos, loadUnscheduledTodos, paintUnscheduledTodos, refreshFutureTodos, renderUnscheduledTodos,
+  setFutureBridge, syncFutureTodos } from "./unscheduled-todos.mjs";
 import { todoNoteField as renderTodoNote } from "./todo-note-field.mjs";
 import { dailyTodoDraft } from "../core/todo-note-drafts.mjs";
 import { todoCount } from "../core/todo-count.mjs";
-import { watchVisibleTodoDay } from "../core/todo-live-refresh.mjs";
+import { createTodoDayRefresh } from "../core/todo-live-refresh.mjs";
 import { api, apiNetwork } from "../core/api.mjs";
 import { createTodoMonthLoader, todoMonthScopeTransition, todoMonthSeed } from "../core/todo-month.mjs";
 import { getOfflineRuntime, onOfflineRuntime } from "../offline/runtime.mjs";
@@ -751,27 +751,44 @@ function scheduleTodoClock() {
   }, Math.max(20, Math.min(60000, midnight - Date.now() + 20)));
   todoClock?.unref?.();
 }
+function todoDaySelection() {
+  if (!state.me || state.page !== "todos" || ["future","templates"].includes(state.todoPanel) ||
+      document.activeElement?.matches?.("[data-todo-note-input]") ||
+      document.querySelector("#overlay > *, .popover")) return null;
+  const day = todoDay(), offline = getOfflineRuntime()?.state;
+  if (document.activeElement?.id === "todo-text" && document.activeElement.value !== day.draft) return null;
+  if (!day.loaded || day.loading || day.noteEdit || todoPending(day) || offline?.pending || offline?.conflicts) return null;
+  return {date:day.date, day, key:JSON.stringify([monthOwner(), runtime.renderVersion, day.date, day.sequence, day.revision])};
+}
+const refreshVisibleDay = createTodoDayRefresh({
+  selection: todoDaySelection,
+  read:date => api("/todos?date=" + encodeURIComponent(date)),
+  apply({date, day}, data) {
+    if (!Array.isArray(data?.items) || JSON.stringify(day.items) === JSON.stringify(data.items)) return;
+    day.items = data.items;
+    monthDayOwners.set(day, {owner:monthOwner(), at:Date.now(), revision:day.revision});
+    if (monthSnapshot.owner === monthOwner() && monthSnapshot.month === date.slice(0, 7)) monthSnapshot.days.set(date, data.items);
+    paintTodos();
+  },
+});
+/** Auto sync: true while 每日待办 is mid-change here (typing, an open menu, a save on its way), so it waits. */
+function todosSyncBusy() {
+  if (!todosVisible() || state.todoPanel === "templates") return false;
+  // A focused empty box is fine to paint around; one with words in it is someone typing.
+  const field = document.activeElement;
+  if (field?.matches?.("input:not([type=checkbox]):not([type=radio]),textarea,[contenteditable=true]") &&
+      (field.value ?? field.textContent)) return true;
+  return futureTodosBusy() || state.todoPanel !== "future" && !todoDaySelection();
+}
+/** Auto sync after another device saved: update the day and 未来待办 in place, keeping drafts and focus.
+ * null means this panel has no in-place update (模板) and the page is re-read instead. */
+async function syncTodosPage() {
+  if (!todosVisible()) return true;
+  if (state.todoPanel === "templates") return null;
+  const results = await Promise.all([syncFutureTodos(), state.todoPanel === "future" ? true : refreshVisibleDay()]);
+  return results.every(Boolean);
+}
 function registerTodosClock() {
-  watchVisibleTodoDay({
-    window, document,
-    selection() {
-      if (!state.me || state.page !== "todos" || ["future","templates"].includes(state.todoPanel) ||
-          document.activeElement?.matches?.("[data-todo-note-input]") ||
-          document.querySelector("#overlay > *, .popover")) return null;
-      const day = todoDay(), offline = getOfflineRuntime()?.state;
-      if (document.activeElement?.id === "todo-text" && document.activeElement.value !== day.draft) return null;
-      if (!day.loaded || day.loading || day.noteEdit || todoPending(day) || offline?.pending || offline?.conflicts) return null;
-      return {date:day.date, day, key:JSON.stringify([monthOwner(), runtime.renderVersion, day.date, day.sequence, day.revision])};
-    },
-    read:date => api("/todos?date=" + encodeURIComponent(date)),
-    apply({date, day}, data) {
-      if (!Array.isArray(data?.items) || JSON.stringify(day.items) === JSON.stringify(data.items)) return;
-      day.items = data.items;
-      monthDayOwners.set(day, {owner:monthOwner(), at:Date.now(), revision:day.revision});
-      if (monthSnapshot.owner === monthOwner() && monthSnapshot.month === date.slice(0, 7)) monthSnapshot.days.set(date, data.items);
-      paintTodos();
-    },
-  });
   onOfflineRuntime(offline => {
     let previousReady;
     offline.subscribe(() => {
@@ -798,6 +815,6 @@ function registerTodosClock() {
 }
 export {
   floatingTodoSupported, inputTodo, loadFloatingToday, loadTodos, moveTodoDate, moveTodoMonth, paintTodos, refreshTodos, todoRepainting,
-  registerTodosClock, renderTodos, retryTodoCreate,
+  registerTodosClock, renderTodos, retryTodoCreate, syncTodosPage, todosSyncBusy,
   observeTodoChanges, selectTodoDate, setTodoNotice, setTodoPanel, submitTodo, submitTodoTemplate, toggleTodo
 };

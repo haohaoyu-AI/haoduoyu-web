@@ -239,6 +239,17 @@ export async function loadDueTodos() {
 export function refreshFutureTodos() {
   current().loaded=false;void loadUnscheduledTodos();void loadDueTodos();
 }
+/** Auto sync: a change here is still on its way, or a note is being written. */
+export function futureTodosBusy() {
+  const v=current();return Boolean(v.pending||v.noteEdit||v.loading||Object.keys(v.uncertain).length);
+}
+/** Auto sync after another device saved: read the list again in place (未来待办, or the due rows on 今日). */
+export async function syncFutureTodos() {
+  if(futureTodosBusy())return false;
+  if(visible())await loadUnscheduledTodos();
+  else {current().loaded=false;await loadDueTodos();}
+  return true;
+}
 export async function loadUnscheduledTodos() {
   if(!visible())return;
   const v=current(),key=v.owner;if(v.loading)return;v.loading=true;v.error='';paintUnscheduledTodos();
