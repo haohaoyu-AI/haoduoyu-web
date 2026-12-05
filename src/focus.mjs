@@ -58,14 +58,16 @@ function queryFor(query,allowed) {
 }
 const iso=ms=>new Date(ms).toISOString();
 const segmentsOf=row=>JSON.parse(row.segments_json);
-function focusedMs(segments,now) {
+// 一次专注最多计多久：定了时长的按计划时长封顶（到点没关也不多算），不限时的最多 24 小时。
+const limitMs=planned=>planned?Math.min(planned*1000,MAX_SESSION_MS):MAX_SESSION_MS;
+function focusedMs(segments,now,planned=null) {
   let total=0;
   for(const [start,end] of segments)total+=Math.max(0,(end??now)-start);
-  return Math.min(total,MAX_SESSION_MS);
+  return Math.min(total,limitMs(planned));
 }
 export function sessionView(row,now=Date.now()) {
   const segments=segmentsOf(row),open=segments.at(-1)?.[1]===null;
-  const focused=focusedMs(segments,now);
+  const focused=focusedMs(segments,now,row.planned_seconds);
   return {id:row.id,status:row.status,label:row.label,todo_id:row.todo_id,todo_text:row.todo_text,
     planned_seconds:row.planned_seconds,started_at:row.started_at,ended_at:row.ended_at,device:row.device,
     focused_seconds:Math.floor(focused/1000),running_since:open?iso(segments.at(-1)[0]):null,
@@ -89,8 +91,8 @@ export function periodRange(period,date) {
   throw fail(400,'VALIDATION_ERROR','period 只能是 day、week 或 month');
 }
 /** 把每段专注按北京时间零点拆开，累计到日期上。 */
-export function splitByDay(segments,now,fromMs,toMs) {
-  const out=new Map();let budget=MAX_SESSION_MS;
+export function splitByDay(segments,now,fromMs,toMs,planned=null) {
+  const out=new Map();let budget=limitMs(planned);
   for(const [start,rawEnd] of segments) {
     let a=start;const end=Math.min(rawEnd??now,start+budget);
     budget-=Math.max(0,end-start);
@@ -141,7 +143,7 @@ export async function focusSummary(store,owner,{period='day',date,label}={},now=
   const rows=await rangeRows(store,owner,fromMs,toMs,label);
   const days=new Map(),labels=new Map(),todos=new Map(),sessions=[];let total=0;
   for(const row of rows) {
-    const parts=splitByDay(segmentsOf(row),now,fromMs,toMs);
+    const parts=splitByDay(segmentsOf(row),now,fromMs,toMs,row.planned_seconds);
     let ms=0;for(const [day,value] of parts){days.set(day,(days.get(day)||0)+value);ms+=value;}
     if(!ms)continue;
     total+=ms;
@@ -182,7 +184,7 @@ async function handleRead(store,request,route,owner,env,origin,query) {
     if(from>to||Date.parse(to)-Date.parse(from)>366*DAY)throw fail(400,'VALIDATION_ERROR','日期范围需在 1–367 天内');
     const label=labelFilter(query),fromMs=dayStart(from),toMs=dayStart(shift(to,1));
     const rows=await rangeRows(store,owner,fromMs,toMs,label),days=new Map(),counts=new Map();
-    for(const row of rows)for(const [day,ms] of splitByDay(segmentsOf(row),now,fromMs,toMs)) {
+    for(const row of rows)for(const [day,ms] of splitByDay(segmentsOf(row),now,fromMs,toMs,row.planned_seconds)) {
       days.set(day,(days.get(day)||0)+ms);counts.set(day,(counts.get(day)||new Set()).add(row.id));
     }
     const out=[];for(let day=from;day<=to;day=shift(day,1))out.push({date:day,seconds:Math.floor((days.get(day)||0)/1000),sessions:counts.get(day)?.size||0});
@@ -195,12 +197,12 @@ async function handleRead(store,request,route,owner,env,origin,query) {
     if(ids&&ids.length>200)throw fail(400,'VALIDATION_ERROR','一次最多查 200 条待办');
     if(ids&&!ids.length)return {todos:[]};
     const rows=await store.all('SELECT '+fields+' FROM matrix_focus_sessions WHERE user_id=? AND deleted_at IS NULL AND todo_id IS NOT NULL'+
-      (ids?' AND todo_id IN ('+ids.map(()=>'?').join(',')+')':'')+' ORDER BY started_at LIMIT ?',owner,...(ids||[]),RANGE_ROWS+1);
+      (ids?' AND todo_id IN (SELECT value FROM json_each(?))':'')+' ORDER BY started_at LIMIT ?',owner,...(ids?[JSON.stringify(ids)]:[]),RANGE_ROWS+1);
     if(rows.length>RANGE_ROWS)throw fail(413,'FOCUS_TOO_LARGE','待办专注记录太多，请用 ids 指定待办');
     const totals=new Map();
     for(const row of rows) {
       const item=totals.get(row.todo_id)||{todo_id:row.todo_id,todo_text:row.todo_text,seconds:0,sessions:0,last_at:null};
-      item.seconds+=Math.floor(focusedMs(segmentsOf(row),now)/1000);item.sessions++;
+      item.seconds+=Math.floor(focusedMs(segmentsOf(row),now,row.planned_seconds)/1000);item.sessions++;
       item.todo_text=row.todo_text||item.todo_text;item.last_at=row.ended_at||iso(now);
       totals.set(row.todo_id,item);
     }
@@ -221,7 +223,7 @@ async function handleRead(store,request,route,owner,env,origin,query) {
     const ids=(query.get('ids')||'').split(',').filter(Boolean).map(value=>id(value,'待办'));
     if(ids.length>200)throw fail(400,'VALIDATION_ERROR','一次最多查 200 条待办');
     if(!ids.length)return {tags:{}};
-    const rows=await store.all('SELECT todo_id,tag FROM matrix_todo_tags WHERE user_id=? AND todo_id IN ('+ids.map(()=>'?').join(',')+')',owner,...ids);
+    const rows=await store.all('SELECT todo_id,tag FROM matrix_todo_tags WHERE user_id=? AND todo_id IN (SELECT value FROM json_each(?))',owner,JSON.stringify(ids));
     return {tags:Object.fromEntries(rows.map(row=>[row.todo_id,row.tag]))};
   }
   throw fail(404,'NOT_FOUND','专注接口不存在');
@@ -309,6 +311,10 @@ function importRecord(input) {
         throw fail(409,'IDEMPOTENCY_CONFLICT','这个专注标识已用于其他记录');
       return {replayed:true,value:sessionView(existing,now)};
     }
+    // 和已有专注时间重叠的不收，免得同一段时间算两遍（比如离线时另一台设备也在专注）。
+    const overlap=await store.get('SELECT id FROM matrix_focus_sessions WHERE user_id=? AND deleted_at IS NULL AND started_at<? AND (ended_at IS NULL OR ended_at>?) LIMIT 1',
+      owner,iso(end),iso(Math.max(start,end-seconds*1000)));
+    if(overlap)throw fail(409,'FOCUS_OVERLAP','这段时间已经有专注记录了');
     const time=iso(now),segments=[[Math.max(start,end-seconds*1000),end]];
     const row={id:sessionId,status:'finished',...value,segments_json:JSON.stringify(segments),started_at:iso(start),ended_at:iso(end),
       version:1,created_at:time,updated_at:time};
@@ -335,7 +341,10 @@ function changeSession(sessionId,action,input) {
     if(action==='pause'||action==='finish'&&open) {
       const last=segments.at(-1);
       // 计划时长到点后才点结束：end_at 可以把结束时间放回到点那一刻（不早于这段开始，不晚于现在）。
-      last[1]=endAt===null?now:Math.min(now,Math.max(last[0],endAt));
+      // 定了时长的，网站自己算到点时刻，结束时间不会晚于它（不靠本机时钟，漏关也不多算）。
+      const before=segments.slice(0,-1).reduce((sum,[a,b])=>sum+Math.max(0,b-a),0);
+      const due=last[0]+Math.max(0,limitMs(row.planned_seconds)-before);
+      last[1]=Math.min(endAt===null?now:Math.min(now,Math.max(last[0],endAt)),due);
     }
     if(action==='resume')segments.push([now,null]);
     const time=iso(now),ended=action==='finish'?iso(segments.at(-1)[1]??now):null;
@@ -355,7 +364,8 @@ function editSession(sessionId,input) {
   if(Object.hasOwn(input,'todo_id')) {
     patch.todo_id=input.todo_id===null?null:id(input.todo_id,'待办');
     patch.todo_text=patch.todo_id?optionalText(input.todo_text,500,'待办文字'):null;
-  }
+  } else if(Object.hasOwn(input,'todo_text'))throw fail(400,'VALIDATION_ERROR','改待办文字时要一起传 todo_id');
+  if(!Object.keys(patch).length)throw fail(400,'VALIDATION_ERROR','没有要改的内容');
   return async(store,owner,now)=>{
     const row=await rowFor(store,owner,sessionId);
     if(!row)throw fail(404,'NOT_FOUND','专注记录不存在');

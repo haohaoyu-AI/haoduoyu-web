@@ -82,7 +82,7 @@ ${data.from <= bjtDate() && bjtDate() <= data.to ? "" :
 <section class="ui-card focus-total"><p class="focus-total-label">${view.label ? e(view.label) + " · " : ""}专注合计</p>
 <p class="focus-total-value">${formatDuration(data.total_seconds)}</p><p class="focus-total-meta"><span>${data.session_count} 次</span>${avg}</p>
 ${bars(data)}</section>
-${data.total_seconds ? `<div class="ui-card focus-lists">${view.label ? "" : list("按标签", data.labels, row => row.label ? e(row.label) : "无标签")}
+${data.session_count ? `<div class="ui-card focus-lists">${view.label ? "" : list("按标签", data.labels, row => row.label ? e(row.label) : "无标签")}
 ${list("按待办", data.todos, row => e(row.todo_text || "（待办）"))}${sessions(data)}</div>` :
   `<p class="muted focus-empty">这段时间还没有专注记录。点右上角「专注」开始一次。</p>`}
 <p class="muted focus-note">家里电脑、公司电脑、手机和网页的专注都会合在一起算，按北京时间切日。</p></div>`;
@@ -97,9 +97,10 @@ export async function loadFocusPage(context) {
   if (view.label) params.set("label", view.label);
   try {
     const [data, settings] = await Promise.all([api("/focus/summary?" + params, {context}),
-      view.tags ? null : api("/widget-settings", {context}).catch(() => null)]);
+      api("/widget-settings", {context}).catch(() => null)]);
     if (ticket !== loadTicket) return renderBody(); // 点得快时，只认最后一次的结果
-    if (settings) view.tags = settings.available.filter(tag => tag !== "全部");
+    // 每次都重读标签，碎碎念里新建的标签不用刷新整页就能筛。
+    if (Array.isArray(settings?.available)) view.tags = settings.available.filter(tag => typeof tag === "string" && tag !== "全部");
     view.data = data; view.error = "";
   } catch (error) {
     if (error.name === "AbortError") throw error;

@@ -6,6 +6,7 @@ import worker from '../dist/server/index.js';
 import {fixture} from './harness.mjs';
 import {FOCUS_DDL} from '../src/focus-schema.mjs';
 import {periodRange,splitByDay} from '../src/focus.mjs';
+import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 
 async function setup(t) {
   const app=await fixture(t),session=await app.login(),owner=(await app.request('/api/v1/auth/me',{session})).data.id;
@@ -130,4 +131,51 @@ test('a production database without 0032 gets only the three new tables on first
   const r=await worker.fetch(new Request(app.origin+'/api/v1/focus/current'),env);
   assert.equal(r.status,200);
   assert.deepEqual((await tables()).filter(name=>!before.includes(name)).sort(),['matrix_focus_sessions','matrix_todo_tags','matrix_widget_settings']);
+});
+
+test('a planned focus left open counts only its planned time, decided by the server clock',async t=>{
+  const {app,owner,call}=await setup(t),sid=randomUUID();
+  await call('GET','/focus/current'); // 建表
+  const t0=Date.now()-30*3600000,stamp=new Date(t0).toISOString();
+  await app.db.prepare('INSERT INTO matrix_focus_sessions(user_id,id,status,label,todo_id,todo_text,planned_seconds,segments_json,started_at,ended_at,device,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(owner,sid,'running',null,null,null,1500,JSON.stringify([[t0,null]]),stamp,null,'网页',1,stamp,stamp).run();
+  const live=(await call('GET','/focus/current')).data.session;
+  assert.equal(live.focused_seconds,1500);assert.equal(live.remaining_seconds,0);
+  const day=new Date(t0+8*3600000).toISOString().slice(0,10);
+  assert.equal((await call('GET','/focus/summary?period=week&date='+day)).data.total_seconds,1500);
+  // 不带 end_at 结束：结束时间放在到点那一刻，不是现在
+  const done=(await call('POST','/focus/sessions/'+sid+'/finish',{version:1})).data;
+  assert.equal(done.focused_seconds,1500);assert.equal(done.ended_at,new Date(t0+1500000).toISOString());
+});
+
+test('offline records that overlap an existing focus are refused; long id lists work',async t=>{
+  const {call}=await setup(t),now=Date.now();
+  const first={id:randomUUID(),started_at:new Date(now-7200000).toISOString(),ended_at:new Date(now-3600000).toISOString(),focused_seconds:3600};
+  assert.equal((await call('POST','/focus/records',first)).status,200);
+  const clash=await call('POST','/focus/records',{...first,id:randomUUID(),started_at:new Date(now-5400000).toISOString(),ended_at:new Date(now-1800000).toISOString()});
+  assert.equal(clash.status,409);assert.equal(clash.error.code,'FOCUS_OVERLAP');
+  const after={...first,id:randomUUID(),started_at:new Date(now-3600000).toISOString(),ended_at:new Date(now-1800000).toISOString(),focused_seconds:1800};
+  assert.equal((await call('POST','/focus/records',after)).status,200);
+  const ids=Array.from({length:150},()=>randomUUID()).join(',');
+  assert.deepEqual((await call('GET','/focus/todos?ids='+ids)).data.todos,[]);
+  assert.deepEqual((await call('GET','/todo-tags?ids='+ids)).data.tags,{});
+  assert.equal((await call('PATCH','/focus/sessions/'+first.id,{version:1,todo_text:'只改文字'})).status,400);
+});
+
+test('backup v21 carries focus records, widget tags and todo tags, and restores them',async t=>{
+  const {app,owner,call}=await setup(t),sid=randomUUID(),todo=randomUUID();
+  assert.equal((await call('POST','/focus/sessions',{id:sid,label:'工作',todo_id:todo,todo_text:'写周报',planned_minutes:25})).status,200);
+  assert.equal((await call('PUT','/widget-settings',{tags:['生活','全部'],version:0})).status,200);
+  assert.equal((await call('PUT','/todo-tags/'+todo,{tag:'工作'})).status,200);
+  const full=await exportBackup(app.db),mine=await exportBackup(app.db,{todoUserId:owner});
+  assert.equal(full.data.format,'haoduoyu-matrix-d1-v21');
+  assert.equal(full.data.tables.focus_sessions[0].id,sid);assert.equal(mine.data.tables.widget_settings[0].tags_json,'["生活","全部"]');
+  assert.deepEqual((await exportBackup(app.db,{todoUserId:randomUUID()})).data.tables.todo_tags,[]);
+  const target=await fixture(t,{bootstrap:false});
+  const result=await restoreIntoEmptyDatabase(target.db,full,{allowEmptyRestore:true});
+  assert.equal(result.counts.focus_sessions,1);assert.equal(result.counts.widget_settings,1);assert.equal(result.counts.todo_tags,1);
+  const bad=structuredClone(full);bad.data.tables.focus_sessions[0].segments_json='{}';
+  const {digest}=await import('../shared/auth.mjs'),{stable}=await import('../src/security.mjs');
+  bad.sha256=digest(JSON.stringify(stable(bad.data)));
+  await assert.rejects(restoreIntoEmptyDatabase((await fixture(t,{bootstrap:false})).db,bad,{allowEmptyRestore:true}),e=>e.code==='INVALID_BACKUP');
 });

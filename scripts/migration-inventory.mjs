@@ -23,12 +23,13 @@ const v18RestoredTables = Object.freeze([...scoreRestoredTables,'review_article_
 const v19RestoredTables = Object.freeze([...v18RestoredTables,
   'review_archive_items','review_archive_refs','review_archive_snapshots','review_archive_events',
   'review_archive_imports','review_archive_import_pages']);
-export const restoredTables=Object.freeze([...v19RestoredTables,'diary_titles']);
+const v20RestoredTables=Object.freeze([...v19RestoredTables,'diary_titles']);
+export const restoredTables=Object.freeze([...v20RestoredTables,'focus_sessions','widget_settings','todo_tags']);
 export const resetTables = Object.freeze(['sessions', 'login_attempts', 'control']);
 const tableSets = new Map([['haoduoyu-matrix-d1-v6', v6RestoredTables], ['haoduoyu-matrix-d1-v7', v7RestoredTables],
   ['haoduoyu-matrix-d1-v8', v8RestoredTables], ['haoduoyu-matrix-d1-v9', v9RestoredTables],
   ['haoduoyu-matrix-d1-v10', v10RestoredTables], ['haoduoyu-matrix-d1-v11', v11RestoredTables],
-  ['haoduoyu-matrix-d1-v12', v12RestoredTables], ['haoduoyu-matrix-d1-v13', v13RestoredTables], ['haoduoyu-matrix-d1-v14', v14RestoredTables], ['haoduoyu-matrix-d1-v15', v14RestoredTables], ['haoduoyu-matrix-d1-v16', v16RestoredTables], ['haoduoyu-matrix-d1-v17', v17RestoredTables], ['haoduoyu-matrix-d1-v18', v18RestoredTables], ['haoduoyu-matrix-d1-v19', v19RestoredTables], ['haoduoyu-matrix-d1-v20', restoredTables]]);
+  ['haoduoyu-matrix-d1-v12', v12RestoredTables], ['haoduoyu-matrix-d1-v13', v13RestoredTables], ['haoduoyu-matrix-d1-v14', v14RestoredTables], ['haoduoyu-matrix-d1-v15', v14RestoredTables], ['haoduoyu-matrix-d1-v16', v16RestoredTables], ['haoduoyu-matrix-d1-v17', v17RestoredTables], ['haoduoyu-matrix-d1-v18', v18RestoredTables], ['haoduoyu-matrix-d1-v19', v19RestoredTables], ['haoduoyu-matrix-d1-v20', v20RestoredTables], ['haoduoyu-matrix-d1-v21', restoredTables]]);
 /** Format-scoped restore inventory; live HEAD may expose later tables via restoredTables. */
 export function restoredTablesForFormat(format) {
   const tables = tableSets.get(format);
@@ -43,7 +44,8 @@ const fail = () => {throw new Error('MIGRATION_INVENTORY_MISMATCH');};
 export async function createSourceInventory(db) {
   return consistentRead(db, async (store, sourceRevision) => {
     const schema = (await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'matrix_%'").all()).results;
-    const restored = schema.some(row => row.name === 'matrix_diary_titles') ? restoredTables :
+    const restored = schema.some(row => row.name === 'matrix_focus_sessions') ? restoredTables :
+      schema.some(row => row.name === 'matrix_diary_titles') ? v20RestoredTables :
       schema.some(row => row.name === 'matrix_review_archive_items') ? v19RestoredTables :
       schema.some(row => row.name === 'matrix_review_article_diagnoses') ? v18RestoredTables :
       schema.some(row => row.name === 'matrix_daily_scores') ? scoreRestoredTables :
@@ -60,9 +62,7 @@ export async function createSourceInventory(db) {
       schema.some(row => row.name === 'matrix_memo_groups') ? v7RestoredTables : v6RestoredTables;
     const tables = [...restored, ...resetTables];
     // The private one-page mirror is a rebuildable cache of Drive, not an exportable backup table.
-    // 专注/挂件设置/待办标签（0032）暂未进入备份格式，迁移盘点时不计。
-    const unexported=['matrix_private_one_page','matrix_focus_sessions','matrix_widget_settings','matrix_todo_tags'];
-    assert.deepEqual(schema.map(row => row.name).filter(name=>!unexported.includes(name)).sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
+    assert.deepEqual(schema.map(row => row.name).filter(name=>name!=='matrix_private_one_page').sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
     const result = {};
     for (const name of tables) {
       const rows = (await db.prepare('SELECT * FROM matrix_' + name).all()).results;

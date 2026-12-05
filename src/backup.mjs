@@ -9,6 +9,7 @@ import {WORK_REMINDER_LIMITS,workReminderId,workReminderSourceKey,workReminderSu
 import {snapshotDate} from './business-snapshot.mjs';
 import {reportText} from './ai-reports.mjs';
 import {RECURRENCES} from '../shared/todo-period.mjs';
+import {ensureFocusSchema} from './focus-schema.mjs';
 
 // Explicit columns/order prevent a supplied backup from injecting identifiers.
 // Sessions and throttle windows are intentionally not restored: restored users
@@ -249,9 +250,17 @@ const v19Columns={...v18Columns,
   unscheduled_todos:[...v18Columns.unscheduled_todos,...Object.keys(missingTodoScheduleFields)],
   ...archiveColumns};
 const diaryBackupFormat='haoduoyu-matrix-d1-v20';
-const columns={...v19Columns,diary_titles:['user_id','date','title','version','created_at','updated_at']};
+const v20Columns={...v19Columns,diary_titles:['user_id','date','title','version','created_at','updated_at']};
+// v21（迁移 0032）：专注记录、挂件标签设置、待办标签。
+const focusBackupFormat='haoduoyu-matrix-d1-v21';
+const focusColumns={
+  focus_sessions:['user_id','id','status','label','todo_id','todo_text','planned_seconds','segments_json','started_at','ended_at','device','version','created_at','updated_at','deleted_at'],
+  widget_settings:['user_id','tags_json','version','updated_at'],
+  todo_tags:['user_id','todo_id','tag','updated_at'],
+};
+const columns={...v20Columns,...focusColumns};
 const privateTables=new Set(['diary_titles','todos','todo_templates','todo_template_links','todo_preferences','daily_notes','daily_work_notes','memo_groups','memo_notes',
-  'note_entries','work_reminders','unscheduled_todos','note_labels','note_entry_labels','note_entry_label_overrides','note_entry_label_sets','note_label_archives','ai_reports',...Object.keys(reviewColumns),...Object.keys(promptColumns),...Object.keys(scoreColumns),...Object.keys(diagnosisColumns),...Object.keys(archiveColumns)]);
+  'note_entries','work_reminders','unscheduled_todos','note_labels','note_entry_labels','note_entry_label_overrides','note_entry_label_sets','note_label_archives','ai_reports',...Object.keys(focusColumns),...Object.keys(reviewColumns),...Object.keys(promptColumns),...Object.keys(scoreColumns),...Object.keys(diagnosisColumns),...Object.keys(archiveColumns)]);
 const backupTable=name=>privateTables.has(name)||name==='account_profiles'?'matrix_'+name:name;
 const v4Columns=Object.fromEntries(Object.entries(v5Columns).filter(([name])=>name!=='daily_notes'));
 const legacyColumns=Object.fromEntries(Object.entries(v5Columns).filter(([name])=>!privateTables.has(name)));
@@ -263,7 +272,7 @@ const versionColumns=new Map([
   ['haoduoyu-matrix-d1-v1',legacyColumns],['haoduoyu-matrix-d1-v2',v2Columns],
   ['haoduoyu-matrix-d1-v3',v3Columns],['haoduoyu-matrix-d1-v4',v4Columns],
   ['haoduoyu-matrix-d1-v5',v5Columns],['haoduoyu-matrix-d1-v6',v6Columns],['haoduoyu-matrix-d1-v7',v7Columns],['haoduoyu-matrix-d1-v8',v8Columns],
-  ['haoduoyu-matrix-d1-v9',v9Columns],['haoduoyu-matrix-d1-v10',v10Columns],['haoduoyu-matrix-d1-v11',v11Columns],['haoduoyu-matrix-d1-v12',v12Columns],['haoduoyu-matrix-d1-v13',v13Columns],['haoduoyu-matrix-d1-v14',v14Columns],['haoduoyu-matrix-d1-v15',v15Columns],['haoduoyu-matrix-d1-v16',v16Columns],['haoduoyu-matrix-d1-v17',v17Columns],['haoduoyu-matrix-d1-v18',v18Columns],[archiveBackupFormat,v19Columns],[diaryBackupFormat,columns],
+  ['haoduoyu-matrix-d1-v9',v9Columns],['haoduoyu-matrix-d1-v10',v10Columns],['haoduoyu-matrix-d1-v11',v11Columns],['haoduoyu-matrix-d1-v12',v12Columns],['haoduoyu-matrix-d1-v13',v13Columns],['haoduoyu-matrix-d1-v14',v14Columns],['haoduoyu-matrix-d1-v15',v15Columns],['haoduoyu-matrix-d1-v16',v16Columns],['haoduoyu-matrix-d1-v17',v17Columns],['haoduoyu-matrix-d1-v18',v18Columns],[archiveBackupFormat,v19Columns],[diaryBackupFormat,v20Columns],[focusBackupFormat,columns],
 ]);
 function validateMemos(tables,sourceRevision) {
   const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -445,11 +454,39 @@ function validateDailyScores(tables) {
     seen.add(key);
   }
 }
+function validateFocus(tables) {
+  const users=new Set(tables.users.map(row=>row.id)),stamp=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
+  const text=(value,max)=>value===null||typeof value==='string'&&value.length>=1&&[...value].length<=max&&value.isWellFormed();
+  const list=(value,check)=>{try{const parsed=JSON.parse(value);return Array.isArray(parsed)&&parsed.every(check);}catch{return false;}};
+  const keys=new Set(),add=key=>{if(keys.has(key))throw Error();keys.add(key);};
+  try {
+    for(const row of tables.focus_sessions) {
+      add(JSON.stringify(['f',row.user_id,row.id]));
+      if(!users.has(row.user_id)||typeof row.id!=='string'||!row.id||!['running','paused','finished'].includes(row.status)||
+        !text(row.label,32)||!(row.todo_id===null||typeof row.todo_id==='string'&&row.todo_id)||!text(row.todo_text,500)||!text(row.device,40)||
+        !(row.planned_seconds===null||Number.isSafeInteger(row.planned_seconds)&&row.planned_seconds>=60&&row.planned_seconds<=86400)||
+        !list(row.segments_json,part=>Array.isArray(part)&&part.length===2&&Number.isSafeInteger(part[0])&&(part[1]===null||Number.isSafeInteger(part[1])))||
+        !stamp(row.started_at)||!(row.ended_at===null||stamp(row.ended_at))||!(row.deleted_at===null||stamp(row.deleted_at))||
+        !Number.isSafeInteger(row.version)||row.version<1||!stamp(row.created_at)||!stamp(row.updated_at))throw Error();
+    }
+    for(const row of tables.widget_settings) {
+      add(JSON.stringify(['w',row.user_id]));
+      if(!users.has(row.user_id)||!list(row.tags_json,tag=>typeof tag==='string'&&text(tag,32))||
+        !Number.isSafeInteger(row.version)||row.version<1||!stamp(row.updated_at))throw Error();
+    }
+    for(const row of tables.todo_tags) {
+      add(JSON.stringify(['t',row.user_id,row.todo_id]));
+      if(!users.has(row.user_id)||typeof row.todo_id!=='string'||!row.todo_id||typeof row.tag!=='string'||!text(row.tag,32)||!stamp(row.updated_at))throw Error();
+    }
+  } catch {throw fail(400,'INVALID_BACKUP','专注或标签数据无效');}
+}
 // The caller must enclose this read in its consistency check.
 export async function exportBackupFromRead(store,sourceRevision,{todoUserId}={}) {
   const hasDiaryTitles=Boolean(await store.get("SELECT name FROM sqlite_schema WHERE type='table' AND name='matrix_diary_titles'"));
+  // 专注三张表是用到时才建的；还没建过就按 v20 导出（那时也没有专注数据）。
+  const hasFocus=hasDiaryTitles&&(await store.all("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('matrix_focus_sessions','matrix_widget_settings','matrix_todo_tags')")).length===3;
   const tables={};
-  for(const [name,fields] of Object.entries(hasDiaryTitles?columns:v19Columns)) {
+  for(const [name,fields] of Object.entries(hasFocus?columns:hasDiaryTitles?v20Columns:v19Columns)) {
     if(name==='idempotency'&&todoUserId!==undefined) {
       const prefix='review-publication:';
       tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE substr(actor,1,?)<>? OR actor=? ORDER BY rowid`,
@@ -460,7 +497,7 @@ export async function exportBackupFromRead(store,sourceRevision,{todoUserId}={})
     tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)}${scoped?' WHERE user_id=?':''} ORDER BY rowid`,
       ...(scoped?[todoUserId]:[]));
   }
-  const data={format:hasDiaryTitles?diaryBackupFormat:archiveBackupFormat,source_revision:sourceRevision,
+  const data={format:hasFocus?focusBackupFormat:hasDiaryTitles?diaryBackupFormat:archiveBackupFormat,source_revision:sourceRevision,
     exported_at:new Date().toISOString(),tables};
   return {data,sha256:digest(JSON.stringify(stable(data)))};
 }
@@ -475,14 +512,14 @@ export async function restoreIntoEmptyDatabase(db,backup,{allowEmptyRestore=fals
   const hasSourceRevision=['haoduoyu-matrix-d1-v5','haoduoyu-matrix-d1-v6','haoduoyu-matrix-d1-v7','haoduoyu-matrix-d1-v8','haoduoyu-matrix-d1-v9','haoduoyu-matrix-d1-v10','haoduoyu-matrix-d1-v11','haoduoyu-matrix-d1-v12','haoduoyu-matrix-d1-v13','haoduoyu-matrix-d1-v14'].includes(backup.data.format);
   const hasTodoTombstones=['haoduoyu-matrix-d1-v4','haoduoyu-matrix-d1-v5','haoduoyu-matrix-d1-v6','haoduoyu-matrix-d1-v7','haoduoyu-matrix-d1-v8','haoduoyu-matrix-d1-v9','haoduoyu-matrix-d1-v10','haoduoyu-matrix-d1-v11','haoduoyu-matrix-d1-v12','haoduoyu-matrix-d1-v13','haoduoyu-matrix-d1-v14'].includes(backup.data.format);
   const hasPipeline=['haoduoyu-matrix-d1-v6','haoduoyu-matrix-d1-v7','haoduoyu-matrix-d1-v8','haoduoyu-matrix-d1-v9','haoduoyu-matrix-d1-v10','haoduoyu-matrix-d1-v11','haoduoyu-matrix-d1-v12','haoduoyu-matrix-d1-v13','haoduoyu-matrix-d1-v14'].includes(backup.data.format);
-  const currentFormat=['haoduoyu-matrix-d1-v15','haoduoyu-matrix-d1-v16','haoduoyu-matrix-d1-v17','haoduoyu-matrix-d1-v18',archiveBackupFormat,diaryBackupFormat].includes(backup.data.format);
+  const currentFormat=['haoduoyu-matrix-d1-v15','haoduoyu-matrix-d1-v16','haoduoyu-matrix-d1-v17','haoduoyu-matrix-d1-v18',archiveBackupFormat,diaryBackupFormat,focusBackupFormat].includes(backup.data.format);
   const sourceRevision=(hasSourceRevision||currentFormat)?backup.data.source_revision:0;
   if((hasSourceRevision||currentFormat)&&(!Number.isSafeInteger(sourceRevision)||sourceRevision<0||sourceRevision>Number.MAX_SAFE_INTEGER-2))
     throw fail(400,'INVALID_BACKUP','备份修订号无效');
   const supplied=backup.data.tables;
   if(!supplied||Object.keys(supplied).sort().join(',')!==Object.keys(expected).sort().join(',')) throw fail(400,'INVALID_BACKUP','备份表不完整');
   const tables={diary_titles:[],todos:[],todo_templates:[],todo_template_links:[],todo_preferences:[],daily_notes:[],daily_work_notes:[],memo_groups:[],memo_notes:[],
-    note_entries:[],work_reminders:[],account_profiles:[],unscheduled_todos:[],note_labels:[],note_entry_labels:[],note_entry_label_overrides:[],note_entry_label_sets:[],note_label_archives:[],ai_reports:[],...Object.fromEntries(Object.keys({...reviewColumns,...archiveColumns}).map(name=>[name,[]])),review_prompt_versions:[],daily_scores:[],review_article_diagnoses:[],...supplied};
+    note_entries:[],work_reminders:[],account_profiles:[],unscheduled_todos:[],note_labels:[],note_entry_labels:[],note_entry_label_overrides:[],note_entry_label_sets:[],note_label_archives:[],ai_reports:[],focus_sessions:[],widget_settings:[],todo_tags:[],...Object.fromEntries(Object.keys({...reviewColumns,...archiveColumns}).map(name=>[name,[]])),review_prompt_versions:[],daily_scores:[],review_article_diagnoses:[],...supplied};
   for(const [name,fields] of Object.entries(expected)) {
     if(!Array.isArray(tables[name])) throw fail(400,'INVALID_BACKUP','备份表格式无效');
     for(const row of tables[name]) {
@@ -514,6 +551,7 @@ export async function restoreIntoEmptyDatabase(db,backup,{allowEmptyRestore=fals
     titleKeys.add(key);
   }
   validateArticleDiagnoses(tables);
+  validateFocus(tables);
   const reportIds=new Set(),reportUsers=new Set(tables.users.map(row=>row.id));
   for(const row of tables.ai_reports) {
     const key=JSON.stringify([row.user_id,row.id]);
@@ -535,7 +573,7 @@ export async function restoreIntoEmptyDatabase(db,backup,{allowEmptyRestore=fals
     tables.todos=tables.todos.map(row=>({...row,note:''}));
     tables.todo_templates=tables.todo_templates.map(row=>({...row,archived_at:null}));
   }
-  if(![archiveBackupFormat,diaryBackupFormat].includes(backup.data.format)) {
+  if(![archiveBackupFormat,diaryBackupFormat,focusBackupFormat].includes(backup.data.format)) {
     tables.review_articles=tables.review_articles.map(row=>({...row,...missingReviewDraftFields}));
     tables.unscheduled_todos=tables.unscheduled_todos.map(row=>({...row,...missingTodoScheduleFields}));
   }
@@ -551,8 +589,15 @@ export async function restoreIntoEmptyDatabase(db,backup,{allowEmptyRestore=fals
   if(tables.todos.some(row=>typeof row.note!=='string'||!row.note.isWellFormed()||row.note.length>4000||/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(row.note)) ||
     tables.todo_templates.some(row=>row.archived_at!==null&&(typeof row.archived_at!=='string'||!Number.isFinite(Date.parse(row.archived_at))||new Date(row.archived_at).toISOString()!==row.archived_at)))
     throw fail(400,'INVALID_BACKUP','待办备注或归档日期无效');
+  // 专注三张表是用到时才建的，目标库里可能还没有：没有就算空，确认为空并占住目标后再建。
+  let focusMissing=false;
   for(const name of Object.keys(columns)) {
-    const count=await statement(db,`SELECT count(*) AS n FROM ${backupTable(name)}`).first();
+    let count;
+    try {count=await statement(db,`SELECT count(*) AS n FROM ${backupTable(name)}`).first();}
+    catch(error) {
+      if(!Object.hasOwn(focusColumns,name)||!/no such table/i.test(String(error?.message)))throw error;
+      focusMissing=true;continue;
+    }
     if(count.n) throw fail(409,'RESTORE_NOT_EMPTY','恢复目标必须为空，禁止覆盖现有数据');
   }
   await ensureControl(db);
@@ -562,6 +607,7 @@ export async function restoreIntoEmptyDatabase(db,backup,{allowEmptyRestore=fals
   // Failed imports stay fenced and must be discarded, not silently resumed.
   const claim=await db.prepare('UPDATE matrix_control SET initialized=2,revision=revision+1 WHERE id=1 AND initialized=0').run();
   if(claim.meta.changes!==1) throw fail(409,'RESTORE_NOT_EMPTY','恢复目标已被其他操作占用');
+  if(focusMissing)await ensureFocusSchema(db);
   for(const [name,fields] of Object.entries(columns)) {
     for(let offset=0;offset<tables[name].length;offset+=20) {
       const rows=tables[name].slice(offset,offset+20);

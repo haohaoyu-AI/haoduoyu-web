@@ -37,7 +37,7 @@ test('private diary title is date scoped, owner-only, manually editable and back
   assert.equal((await call({body:{...body,title:'冲突标题',save_id:randomUUID()}})).status,409);
   const other=await call({route:'/api/v1/diary-titles/2026-10-24'});assert.equal(other.data.title,'');
   assert.equal((await call()).data.title,'窗边听雨');
-  const backup=await exportBackup(app.db,{todoUserId:owner});assert.equal(backup.data.format,'haoduoyu-matrix-d1-v20');
+  const backup=await exportBackup(app.db,{todoUserId:owner});assert.equal(backup.data.format,'haoduoyu-matrix-d1-v21');
   assert.equal(backup.data.tables.diary_titles[0].title,'窗边听雨');
   assert.deepEqual((await exportBackup(app.db,{todoUserId:randomUUID()})).data.tables.diary_titles,[]);
   const target=await fixture(t,{bootstrap:false});

@@ -7,11 +7,16 @@ const view = {loaded: false, tags: [], available: [], version: 0, saved: "", sav
 const dirty = () => JSON.stringify(view.tags) !== view.saved;
 export async function loadWidgetTags(context) {
   try {
-    const data = await api("/widget-settings", {context});
-    Object.assign(view, {loaded: true, tags: data.tags, available: data.available, version: data.version, saved: JSON.stringify(data.tags), error: ""});
+    const data = await api("/widget-settings", {context}), good = list => Array.isArray(list) && list.every(tag => typeof tag === "string");
+    if (!good(data?.tags) || !good(data?.available) || !data.tags.length) throw new Error("挂件设置读取失败，请稍后再试");
+    Object.assign(view, {loaded: true, tags: [...data.tags], available: [...data.available], version: Number(data.version) || 0,
+      saved: JSON.stringify(data.tags), error: ""});
+    return true;
   } catch (error) {
     if (error.name === "AbortError") throw error;
-    view.error = error.message || "挂件设置读取失败";
+    // 读不到就只在这一块提示，不影响设置页其他部分。
+    if (!view.loaded) view.error = error.message || "挂件设置读取失败";
+    return false;
   }
 }
 function rows() {
@@ -66,27 +71,33 @@ export async function saveWidgetTags() {
     Object.assign(view, {tags: data.tags, available: data.available, version: data.version, saved: JSON.stringify(data.tags)});
     toast("挂件标签已保存，挂件下次同步时更新");
   } catch (error) {
-    view.error = error.code === "VERSION_CONFLICT" ? "其他设备刚改过，已读出最新设置，请再确认一次" : error.message || "没有保存，请重试";
-    if (error.code === "VERSION_CONFLICT") { const mine = view.tags; await loadWidgetTags(); view.tags = mine.filter(tag => view.available.includes(tag)); }
+    if (error.code === "VERSION_CONFLICT") {
+      // 其他设备刚改过：读出最新版本号，保留这里的勾选（去掉已不存在的标签），提示再点一次保存。
+      const mine = view.tags;
+      await loadWidgetTags();
+      const kept = mine.filter(tag => view.available.includes(tag));
+      if (kept.length) view.tags = kept;
+      view.error = "其他设备刚改过，已读出最新设置，请再确认一次";
+    } else view.error = error.message || "没有保存，请重试";
   } finally { view.saving = false; repaint(); }
 }
 // 拖动排序：鼠标和手指都用 pointer 事件，拖到哪一行就插到哪一行前面。
 let dragging = null;
-document.addEventListener("pointerdown", event => {
+function startDrag(event) {
   const handle = event.target.closest?.("[data-drag-tag]");
   if (!handle) return;
   dragging = {tag: handle.dataset.dragTag, row: handle.closest(".widget-tag-row")};
   dragging.row.classList.add("is-dragging");
   handle.setPointerCapture?.(event.pointerId);
   event.preventDefault();
-});
-document.addEventListener("pointermove", event => {
+}
+function moveDrag(event) {
   if (!dragging) return;
   const over = document.elementFromPoint(event.clientX, event.clientY)?.closest(".widget-tag-row.is-on");
   if (!over || over === dragging.row) return;
   const box = over.getBoundingClientRect();
   over[event.clientY < box.top + box.height / 2 ? "before" : "after"](dragging.row);
-});
+}
 function endDrag() {
   if (!dragging) return;
   const order = $$(".widget-tag-row.is-on").map(row => row.dataset.tag), tag = dragging.tag;
@@ -94,5 +105,10 @@ function endDrag() {
   if (order.length === view.tags.length) view.tags = order;
   repaint(tag);
 }
-document.addEventListener("pointerup", endDrag);
-document.addEventListener("pointercancel", endDrag);
+// Node 测试里也会导入这个模块，那里没有 document。
+if (typeof document !== "undefined") {
+  document.addEventListener("pointerdown", startDrag);
+  document.addEventListener("pointermove", moveDrag);
+  document.addEventListener("pointerup", endDrag);
+  document.addEventListener("pointercancel", endDrag);
+}
