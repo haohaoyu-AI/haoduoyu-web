@@ -480,13 +480,28 @@ function validateFocus(tables) {
     }
   } catch {throw fail(400,'INVALID_BACKUP','专注或标签数据无效');}
 }
+// v21 把几张很小的表合成一条查询导出：免费版 D1 每次请求最多 50 条查询，v20 已经用满。
+// 长期会变大的 focus_sessions 单独查，避免一条结果超过 D1 单值大小上限。
+const bundledTables=Object.freeze(['todo_preferences','openai_review_config','note_label_archives','diary_titles','widget_settings','todo_tags']);
+async function bundledRows(store,names,set,todoUserId) {
+  const scoped=todoUserId!==undefined;
+  const parts=names.map(name=>`(SELECT json_group_array(json_object(${set[name].map(field=>`'${field}',${field}`).join(',')})) FROM `+
+    `(SELECT ${set[name].join(',')} FROM ${backupTable(name)}${scoped?' WHERE user_id=?':''} ORDER BY rowid)) AS ${name}`);
+  const row=await store.get('SELECT '+parts.join(','),...(scoped?names.map(()=>todoUserId):[]));
+  return Object.fromEntries(names.map(name=>[name,JSON.parse(row[name])]));
+}
 // The caller must enclose this read in its consistency check.
 export async function exportBackupFromRead(store,sourceRevision,{todoUserId}={}) {
-  const hasDiaryTitles=Boolean(await store.get("SELECT name FROM sqlite_schema WHERE type='table' AND name='matrix_diary_titles'"));
+  const present=new Set((await store.all("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('matrix_diary_titles','matrix_focus_sessions','matrix_widget_settings','matrix_todo_tags')")).map(row=>row.name));
+  const hasDiaryTitles=present.has('matrix_diary_titles');
   // 专注三张表是用到时才建的；还没建过就按 v20 导出（那时也没有专注数据）。
-  const hasFocus=hasDiaryTitles&&(await store.all("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('matrix_focus_sessions','matrix_widget_settings','matrix_todo_tags')")).length===3;
+  const hasFocus=hasDiaryTitles&&present.size===4;
+  const set=hasFocus?columns:hasDiaryTitles?v20Columns:v19Columns;
+  const bundled=hasFocus?bundledTables.filter(name=>privateTables.has(name)&&Object.hasOwn(set,name)):[];
+  const found=bundled.length?await bundledRows(store,bundled,set,todoUserId):{};
   const tables={};
-  for(const [name,fields] of Object.entries(hasFocus?columns:hasDiaryTitles?v20Columns:v19Columns)) {
+  for(const [name,fields] of Object.entries(set)) {
+    if(Object.hasOwn(found,name)){tables[name]=found[name];continue;}
     if(name==='idempotency'&&todoUserId!==undefined) {
       const prefix='review-publication:';
       tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE substr(actor,1,?)<>? OR actor=? ORDER BY rowid`,
