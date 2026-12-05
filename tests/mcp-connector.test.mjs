@@ -116,3 +116,19 @@ test('one-page connectors can submit and verify metadata, but only the browser c
   }
   assert.deepEqual(requests,[['GET','/api/v1/ai-reports/one-page/status'],['PUT','/api/v1/ai-reports/one-page']]);
 });
+
+test('focus_summary reads the focus summary as the owner', async () => {
+  const token = 'hdy_' + 'b'.repeat(64), seen = [];
+  const db = {prepare() { return {bind() { return {
+    async first() { return {id: 'k', account_ids_json: '[]', permissions_json: JSON.stringify(['mcp', 'owner:o'])}; },
+    async run() {},
+  }; }}; }};
+  const dispatch = {handle: async request => { seen.push(new URL(request.url).pathname + new URL(request.url).search); return Response.json({data: {total_seconds: 60}}); }};
+  const response = await handleMcp(new Request(origin + '/mcp', {method: 'POST', headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'},
+    body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: 'focus_summary', arguments: {period: 'week', date: '2026-12-05', label: '工作'}}})}),
+  {}, {origin, db, dispatch});
+  const result = (await response.json()).result;
+  assert.equal(result.isError, undefined);
+  assert.match(result.content[0].text, /"total_seconds": 60/);
+  assert.deepEqual(seen, ['/api/v1/focus/summary?period=week&date=2026-12-05&label=%E5%B7%A5%E4%BD%9C']);
+});

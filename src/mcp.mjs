@@ -126,9 +126,11 @@ const TOOLS=[
     inputSchema:{type:'object',properties:{text:{type:'string'},when:{type:'string',enum:['this_week','next_week','this_month','next_month','every_week','every_month','none']},
       due_date:{type:'string',description:'YYYY-MM-DD'}},required:['text']}},
   {name:'list_future_todos',description:'读全部未来待办（含大概时间、重复和截止日）。',inputSchema:{type:'object',properties:{}}},
+  {name:'focus_summary',description:'读专注时间汇总（所有设备合计，北京时间）：period 为 day（默认）、week（周一到周日）或 month；date 为其中任一天；label 只看某个标签（如 工作、生活）。返回总秒数、每天、各标签、各待办和专注记录。',
+    inputSchema:{type:'object',properties:{period:{type:'string',enum:['day','week','month']},date:{type:'string',description:'YYYY-MM-DD'},label:{type:'string'}}}},
   {name:'api_request',description:['以网站主人的身份调用允许连接器访问的 /api/v1 接口。path 写 /api/v1 之后的部分。',
     '常用：/todos?date= · /unscheduled-todos ·（改待办文字：PATCH /todos/{id}/text，body {text,version}，日期和未来待办都适用，id、勾选、备注不变）· /note-entries?date=&category=（写入用 PUT /note-entries/{新uuid}，头 X-Note-Labels-Version: 3）·',
-    '/daily-scores/{date} · /ai-reports · /work-reminders?date= · /review/articles · /review/playbooks · /review/notes · /review/ai ·',
+    '/daily-scores/{date} · /ai-reports · /work-reminders?date= · /focus/current · /focus/summary?period=day|week|month&date=&label= · /review/articles · /review/playbooks · /review/notes · /review/ai ·',
     '/articles · /accounts · /observations · /daily-metrics。不开放：登录、密码、API 凭证、备份恢复、初始化、私有档案。写之前先读一次，带上 version。'].join(''),
     inputSchema:{type:'object',properties:{method:{type:'string',enum:['GET','POST','PUT','PATCH','DELETE']},path:{type:'string'},
       body:{type:'object'},headers:{type:'object',description:'只接受 X-Note-Labels-Version、X-Note-Labels-Archive、Idempotency-Key'}},required:['method','path']}},
@@ -193,6 +195,11 @@ async function callTool(name,args,dispatch) {
     return dispatch(`/unscheduled-todos/${row.id}/period`,'PATCH',{...change,version:row.version});
   }
   if(name==='list_future_todos')return dispatch('/unscheduled-todos','GET');
+  if(name==='focus_summary') {
+    const params=new URLSearchParams({period:['day','week','month'].includes(args.period)?args.period:'day',date:day(args.date)});
+    if(typeof args.label==='string'&&args.label.trim())params.set('label',args.label.trim());
+    return (dispatch.owner||dispatch)('/focus/summary?'+params,'GET',null,{});
+  }
   if(name==='api_request') {
     const method=String(args.method||'GET').toUpperCase(),path=String(args.path||'');
     if(!['GET','POST','PUT','PATCH','DELETE'].includes(method))throw new Error('method 不支持');

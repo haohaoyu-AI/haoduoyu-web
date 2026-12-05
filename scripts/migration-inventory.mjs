@@ -60,7 +60,9 @@ export async function createSourceInventory(db) {
       schema.some(row => row.name === 'matrix_memo_groups') ? v7RestoredTables : v6RestoredTables;
     const tables = [...restored, ...resetTables];
     // The private one-page mirror is a rebuildable cache of Drive, not an exportable backup table.
-    assert.deepEqual(schema.map(row => row.name).filter(name=>name!=='matrix_private_one_page').sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
+    // 专注/挂件设置/待办标签（0032）暂未进入备份格式，迁移盘点时不计。
+    const unexported=['matrix_private_one_page','matrix_focus_sessions','matrix_widget_settings','matrix_todo_tags'];
+    assert.deepEqual(schema.map(row => row.name).filter(name=>!unexported.includes(name)).sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
     const result = {};
     for (const name of tables) {
       const rows = (await db.prepare('SELECT * FROM matrix_' + name).all()).results;
