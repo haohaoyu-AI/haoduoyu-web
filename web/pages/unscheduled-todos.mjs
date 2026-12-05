@@ -42,7 +42,7 @@ export function renderUnscheduledTodos() {
   ADD_CHOICES.map(([key,label])=>`<option value="${key}" ${v.newPeriod===key?'selected':''}>${label}</option>`).join('') + `</select>
 <button class="btn primary" type="submit" ${v.pending?'disabled':''}>添加</button></form>
 <p id="todo-future-heard" class="todo-future-heard" aria-live="polite">${e(heardText(v))}</p>
-<p class="todo-future-help">可以直接说「下周看电影」「每周跑步」「每周两次总结数据」「12月16号之前退订会员」；勾选＝做完了，移到今日；点 ▾ 定日子、改时间或截止日。</p>
+<p class="todo-future-help">可以直接说「下周看电影」「每周跑步」「每周两次总结数据」「12月16号之前退订会员」；勾选＝做完了，移到今日；点 ⋯ 改文字、定日子、改时间或截止日。</p>
 <p id="todo-future-status" class="daily-todo-status" role="status"></p><p id="todo-future-error" class="form-message" role="alert"></p>
 <ul id="todo-future-items" class="daily-todo-items"></ul></section>`;
 }
@@ -66,7 +66,7 @@ function dateField(item,v,off) {
     `aria-label="为 ${e(item.text)} 选择日期" ${off}><button class="btn small" type="button" data-action="todo-future-schedule" data-id="${id}" ` +
     `${v.pending?'disabled':''}>${v.uncertain[item.id]?'核实移动结果':'移至该日期'}</button></div>`;
 }
-/** One ▾ per row opens this panel: a concrete day, a rough time, or delete. */
+/** One ⋯ per row (same as 今日) opens this panel: edit the words, a concrete day, a rough time, or delete. */
 function futurePanel(item,v,off) {
   const id=e(item.id),today=bjtDate(),choices=periodChoices(today),mine=item.period||null;
   const days=futureQuickDates(today).map(([label,date])=>{
@@ -85,6 +85,8 @@ function futurePanel(item,v,off) {
       `aria-pressed="${on}" ${off}>${label}</button>`;
   }).join('');
   return `<div class="todo-future-panel" id="todo-future-panel-${id}">` +
+    `<div class="todo-future-panel-row"><span class="todo-future-panel-label">内容</span><div class="todo-future-chips">` +
+    `<button class="btn small" type="button" data-action="todo-edit-text" data-id="${id}" data-future="1" ${off}>修改文字</button></div></div>` +
     `<div class="todo-future-panel-row"><span class="todo-future-panel-label">定具体日子</span><div class="todo-future-chips">${days}</div></div>` +
     (v.picking[item.id]?dateField(item,v,off):'') +
     `<div class="todo-future-panel-row"><span class="todo-future-panel-label">大概什么时候</span><div class="todo-future-chips">${periods}</div></div>` +
@@ -97,8 +99,6 @@ function futurePanel(item,v,off) {
     (item.due_date?`<button class="btn small text" type="button" data-action="todo-future-due-clear" data-id="${id}" ${off}>去掉</button>`:'') +
     `</div></div>` +
     `<div class="todo-future-panel-foot">` +
-    `<button class="btn small text" type="button" data-action="todo-edit-text" data-id="${id}" ` +
-    `data-future="1" ${off}>修改文字</button>` +
     `<button class="btn small text danger" type="button" data-action="todo-future-delete" ` +
     `data-id="${id}" ${off}>` +
     `删除</button></div></div>`;
@@ -138,8 +138,8 @@ function groupRow(group) {
     `<div class="daily-todo-main"><label class="daily-todo-text" for="${e(check)}">${e(group.text)}</label>` +
     `<span class="todo-future-repeat">${REPEAT_LABEL[group.recurrence]} ${group.times} 次</span>` +
     `<span class="todo-future-times${full?' is-full':''}">${timesLabel(group)}</span></div>` +
-    `<button class="icon-button todo-future-more" type="button" data-action="todo-future-menu" data-id="${e(lead.id)}" ` +
-    `aria-expanded="${open}" aria-controls="todo-future-panel-${e(lead.id)}" aria-label="安排 ${e(group.text)}">▾</button>` +
+    `<button class="todo-row-menu icon-button todo-future-more" type="button" data-action="todo-future-menu" data-id="${e(lead.id)}" ` +
+    `aria-expanded="${open}" aria-controls="todo-future-panel-${e(lead.id)}" aria-label="事项操作：${e(group.text)}">⋯</button>` +
     (open?panel:'') + `</li>`;
 }
 function futureRow(item) {
@@ -155,8 +155,8 @@ function futureRow(item) {
     `<label class="daily-todo-check" for="${e(check)}"><input id="${e(check)}" type="checkbox" data-future-todo-id="${e(item.id)}" ` +
     `${item.completed?'checked':''} ${off}></label>` +
     `<div class="daily-todo-main"><label class="daily-todo-text" for="${e(check)}">${e(item.text)}</label>${badge}${due}${late}${note}</div>` +
-    `<button class="icon-button todo-future-more" type="button" data-action="todo-future-menu" data-id="${e(item.id)}" ` +
-    `aria-expanded="${open}" aria-controls="todo-future-panel-${e(item.id)}" aria-label="安排 ${e(item.text)}">▾</button>` +
+    `<button class="todo-row-menu icon-button todo-future-more" type="button" data-action="todo-future-menu" data-id="${e(item.id)}" ` +
+    `aria-expanded="${open}" aria-controls="todo-future-panel-${e(item.id)}" aria-label="事项操作：${e(item.text)}">⋯</button>` +
     (v.uncertain[item.id]?dateField(item,v,''):open?futurePanel(item,v,off):'') + `</li>`;
 }
 /** The list in groups: 本周, 下周, 本月, 下个月, 不定; empty groups are left out. */
@@ -508,7 +508,7 @@ async function addMeta(id,change,key) {
 function undo(id,key,error) {
   const v=current();if(v.owner!==key||owner()!==key)return;
   v.items=v.items.map(x=>{if(x.id!==id)return x;const {period,recurrence,due_date,...rest}=x;return rest;});
-  v.error=`时间没保存上，这条先放在「不定」，可以点 ▾ 再选一次（${error?.message||'请稍后再试'}）`;paintUnscheduledTodos();
+  v.error=`时间没保存上，这条先放在「不定」，可以点 ⋯ 再选一次（${error?.message||'请稍后再试'}）`;paintUnscheduledTodos();
 }
 async function change(id,method,body) {
   if(!visible())return;const v=current(),key=v.owner,row=v.items.find(x=>x.id===id);if(!row||v.pending)return;
