@@ -15,11 +15,11 @@ test('v17 exact prompt history round trip, user-scoped export and independent al
  await src.db.prepare('INSERT INTO matrix_users VALUES(?,?,?,?)').bind(other,'other','synthetic',stamp).run();
  for(const user of [owner,other])for(const scope of ['global','toutiao','vzi','yujian','wechat'])for(const [version,status] of [[1,'archived'],[2,'active'],[3,'draft']])await insert(src.db,{...prompt(user),scope,version,status});
  const full=await exportBackup(src.db),scoped=await exportBackup(src.db,{todoUserId:owner}),inventory=await createSourceInventory(src.db);
- assert.equal(full.data.format,'haoduoyu-matrix-d1-v20');assert.equal(full.data.tables.review_prompt_versions.length,30);
+ assert.equal(full.data.format,'haoduoyu-matrix-d1-v21');assert.equal(full.data.tables.review_prompt_versions.length,30);
  assert.equal(scoped.data.tables.review_prompt_versions.length,15);assert.ok(scoped.data.tables.review_prompt_versions.every(row=>row.user_id===owner));
  assert.equal(inventory.tables.review_prompt_versions.count,30);assert.throws(()=>verifyBackupInventory(scoped,inventory),/MIGRATION_INVENTORY_MISMATCH/);
  const target=await fixture(t,{bootstrap:false});await restoreIntoEmptyDatabase(target.db,full,{allowEmptyRestore:true});
- assert.deepEqual(await verifyRestoredInventory(target.db,full,inventory),{verified:true,restored_tables:46,reset_tables:3});
+ assert.deepEqual(await verifyRestoredInventory(target.db,full,inventory),{verified:true,restored_tables:49,reset_tables:3});
  assert.deepEqual((await exportBackup(target.db)).data.tables,full.data.tables);
 });
 test('exact v16 restores into the current schema with an empty prompt table and preserves review history',async t=>{
@@ -31,7 +31,7 @@ test('exact v16 restores into the current schema with an empty prompt table and 
  const inventory=await createSourceInventory(src.db);
  const {applyLocalSchemaMigrations}=await import('../scripts/migration-contract.mjs');await applyLocalSchemaMigrations(src.db);
  const data=stripEmptyReviewArchive((await exportBackup(src.db)).data);
- for(const name of ['review_prompt_versions','daily_scores','review_article_diagnoses','diary_titles']) {
+ for(const name of ['review_prompt_versions','daily_scores','review_article_diagnoses','diary_titles','focus_sessions','widget_settings','todo_tags']) {
   assert.deepEqual(data.tables[name],[],'historical fixture cannot hide newer data: '+name);
   delete data.tables[name];
  }

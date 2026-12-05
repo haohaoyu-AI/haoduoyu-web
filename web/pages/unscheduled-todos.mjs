@@ -1,3 +1,4 @@
+import {loadTodoMeta, todoFocusMeta} from "../focus-controller.mjs";
 import {api,apiNetwork} from '../core/api.mjs';
 import {$,e} from '../core/dom.mjs';
 import {runtime,state} from '../core/state.mjs';
@@ -86,7 +87,9 @@ function futurePanel(item,v,off) {
   }).join('');
   return `<div class="todo-future-panel" id="todo-future-panel-${id}">` +
     `<div class="todo-future-panel-row"><span class="todo-future-panel-label">内容</span><div class="todo-future-chips">` +
-    `<button class="btn small" type="button" data-action="todo-edit-text" data-id="${id}" data-future="1" ${off}>修改文字</button></div></div>` +
+    `<button class="btn small" type="button" data-action="todo-edit-text" data-id="${id}" data-future="1" ${off}>修改文字</button>` +
+    `<button class="btn small" type="button" data-action="todo-focus-start" data-id="${id}" data-text="${e(item.text)}" ${off}>开始专注</button>` +
+    `<button class="btn small" type="button" data-action="todo-tag" data-id="${id}" data-text="${e(item.text)}" ${off}>设置标签</button></div></div>` +
     `<div class="todo-future-panel-row"><span class="todo-future-panel-label">定具体日子</span><div class="todo-future-chips">${days}</div></div>` +
     (v.picking[item.id]?dateField(item,v,off):'') +
     `<div class="todo-future-panel-row"><span class="todo-future-panel-label">大概什么时候</span><div class="todo-future-chips">${periods}</div></div>` +
@@ -154,7 +157,8 @@ function futureRow(item) {
   return `<li class="daily-todo-row${item.completed?' is-complete':''}${open?' is-open':''}">` +
     `<label class="daily-todo-check" for="${e(check)}"><input id="${e(check)}" type="checkbox" data-future-todo-id="${e(item.id)}" ` +
     `${item.completed?'checked':''} ${off}></label>` +
-    `<div class="daily-todo-main"><label class="daily-todo-text" for="${e(check)}">${e(item.text)}</label>${badge}${due}${late}${note}</div>` +
+    `<div class="daily-todo-main"><label class="daily-todo-text" for="${e(check)}">${e(item.text)}</label>${badge}${due}${late}` +
+    `${todoFocusMeta(item.id)}${note}</div>` +
     `<button class="todo-row-menu icon-button todo-future-more" type="button" data-action="todo-future-menu" data-id="${e(item.id)}" ` +
     `aria-expanded="${open}" aria-controls="todo-future-panel-${e(item.id)}" aria-label="事项操作：${e(item.text)}">⋯</button>` +
     (v.uncertain[item.id]?dateField(item,v,''):open?futurePanel(item,v,off):'') + `</li>`;
@@ -183,7 +187,7 @@ export function collapseTimes(rows,today=bjtDate()) {
 export function paintUnscheduledTodos() {
   paintingFuture=true;
   try { paintFutureList(); paintDueList(); }
-  finally { paintingFuture=false; }
+  finally { paintingFuture=false; loadTodoMeta(); }
 }
 function paintFutureList() {
   const v=current(),root=$('#todo-future');if(!root)return;

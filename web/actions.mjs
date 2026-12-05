@@ -22,6 +22,14 @@ import { closeModal, openModal } from "./ui/modal.mjs";
 import { popover } from "./ui/popover.mjs";
 import { toast } from "./ui/toast.mjs";
 import { toggleVoiceInput } from "./core/voice-input.mjs";
+import {finishFocus, openFocusPanel, openTodoTag, pauseFocus, pickFocusOption, pickTodoTag, resumeFocus, startFocus,
+  startTodoFocus} from "./focus-controller.mjs";
+import {deleteFocusSession, reloadFocusPage, setFocusLabel, setFocusPeriod, shiftFocusPeriod} from "./pages/focus.mjs";
+import {moveWidgetTag, saveWidgetTags, toggleWidgetTag} from "./pages/widget-tags.mjs";
+function todoTextFor(target) {
+  const row = target.closest?.(".daily-todo-row") || document.querySelector(`[data-id="${CSS.escape(target.dataset.id)}"]`)?.closest(".daily-todo-row");
+  return target.dataset.text || row?.querySelector(".daily-todo-text")?.textContent?.trim() || "";
+}
 
 function actionCloseModal({}) {
   closeModal();
@@ -135,7 +143,25 @@ const actions = {
   "new-key": actionNewKey,
   "revoke-key": actionRevokeKey,
   "copy-token": actionCopyToken,
-  "voice-toggle": ({ target }) => toggleVoiceInput(target)
+  "voice-toggle": ({ target }) => toggleVoiceInput(target),
+  "focus-open": () => openFocusPanel(),
+  "focus-pick": pickFocusOption,
+  "focus-start": () => startFocus(),
+  "focus-pause": () => pauseFocus(),
+  "focus-resume": () => resumeFocus(),
+  "focus-finish": () => finishFocus(),
+  "focus-stats": () => { closeModal(); return navigate("focus"); },
+  "focus-period": ({ target }) => setFocusPeriod(target.dataset.period),
+  "focus-label": ({ target }) => setFocusLabel(target.dataset.value),
+  "focus-shift": ({ target }) => shiftFocusPeriod(Number(target.dataset.step)),
+  "focus-reload": () => reloadFocusPage(),
+  "focus-delete": deleteFocusSession,
+  "todo-focus-start": ({ target, id }) => startTodoFocus({ id, text: todoTextFor(target) }),
+  "todo-tag": ({ target, id }) => openTodoTag({ id, text: todoTextFor(target) }),
+  "todo-tag-pick": pickTodoTag,
+  "widget-tag-toggle": toggleWidgetTag,
+  "widget-tag-move": moveWidgetTag,
+  "widget-tags-save": () => saveWidgetTags()
 };
 export {
   actions

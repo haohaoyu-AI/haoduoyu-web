@@ -8,6 +8,7 @@ import {navigate} from './controller.mjs';
 import {mergeTodo, todoDay} from './core/todos-state.mjs';
 import {paintTodos, observeTodoChanges} from './pages/todos.mjs';
 import {beforeRefresh} from './offline/sw-client.mjs';
+import {refreshFocus, rememberTodoTag, todoTagOf} from './focus-controller.mjs';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 function checkedId(id) {
@@ -51,6 +52,83 @@ function installDraftCapture(page) {
   }, true);
   return snapshot;
 }
+/** 网站给桌面端的新增桥接：待办标签、备注、挂件标签、专注。 */
+function bridgeExtras(workspace, updateTodo) {
+  async function tagged(row, tag) {
+    if (tag !== undefined) return {...row, tag};
+    let known = todoTagOf(row.id);
+    // 本页没缓存这条待办的标签时，去网站读一次，不要回一个错的 null。
+    if (known === null) known = (await api('/todo-tags?ids=' + checkedId(row.id)).catch(() => null))?.tags?.[row.id] ?? null;
+    return {...row, tag: known};
+  }
+  async function saveTag(id, tag) {
+    const saved = await api('/todo-tags/' + checkedId(id), {method: 'PUT', body: {tag: tag || null}});
+    rememberTodoTag(id, saved.tag);
+    return saved.tag;
+  }
+  async function focusWrite(path, body) {
+    const row = await api('/focus' + path, {method: 'POST', body});
+    void refreshFocus();
+    return row;
+  }
+  const focusId = id => '/sessions/' + checkedId(id);
+  return {
+    async createTodo({id, date, text, tag, expectedScope}) {
+      workspace(expectedScope);
+      const row = await updateTodo(api('/todos', {method: 'POST', body: {id: checkedId(id), date: day(date), text}}));
+      if (!tag) return {...row, tag: null};
+      // 待办已经建好了：标签没存上也照样返回这一行，另附 tag_error，免得桌面端以为没建成又重建。
+      try { return {...row, tag: await saveTag(row.id, tag)}; }
+      catch (error) { return {...row, tag: null, tag_error: error?.message || '标签没有保存'}; }
+    },
+    async setTodoNote({id, note, version, expectedScope}) {
+      workspace(expectedScope);
+      return tagged(await updateTodo(api('/todos/' + checkedId(id) + '/note', {method: 'PATCH', body: {note, version}})));
+    },
+    async setTodoTag({id, tag}) {
+      workspace();
+      return {todo_id: id, tag: await saveTag(id, tag)};
+    },
+    todoTags({ids}) {
+      workspace();
+      return api('/todo-tags?ids=' + ids.map(checkedId).join(','));
+    },
+    async widgetTags() {
+      workspace();
+      const settings = await api('/widget-settings');
+      return {tags: settings.tags, available: settings.available, version: settings.version};
+    },
+    focusCurrent() { workspace(); return api('/focus/current'); },
+    focusSummary({period = 'day', date, label} = {}) {
+      workspace();
+      const query = new URLSearchParams({period});
+      if (date) query.set('date', day(date));
+      if (label) query.set('label', label);
+      return api('/focus/summary?' + query);
+    },
+    focusStart({id = crypto.randomUUID(), label, todoId, todoText, plannedMinutes, device = '桌面端'} = {}) {
+      workspace();
+      const body = {id: checkedId(id), device};
+      if (label) body.label = label;
+      if (todoId) { body.todo_id = checkedId(todoId); body.todo_text = todoText; }
+      if (plannedMinutes) body.planned_minutes = plannedMinutes;
+      return focusWrite('/sessions', body);
+    },
+    focusPause({id, version, device = '桌面端'}) { workspace(); return focusWrite(focusId(id) + '/pause', {version, device}); },
+    focusResume({id, version, device = '桌面端'}) { workspace(); return focusWrite(focusId(id) + '/resume', {version, device}); },
+    focusFinish({id, version, endAt, device = '桌面端'}) {
+      workspace();
+      return focusWrite(focusId(id) + '/finish', {version, device, ...(endAt ? {end_at: endAt} : {})});
+    },
+    focusRecord({id, label, todoId, todoText, startedAt, endedAt, focusedSeconds, device = '桌面端'}) {
+      workspace();
+      const body = {id: checkedId(id), started_at: startedAt, ended_at: endedAt, focused_seconds: focusedSeconds, device};
+      if (label) body.label = label;
+      if (todoId) { body.todo_id = checkedId(todoId); body.todo_text = todoText; }
+      return focusWrite('/records', body);
+    },
+  };
+}
 export function installDesktopBridge(page) {
   if (page !== page.top || page.location.origin !== 'https://haoduoyu.xyz' || page.__haoduoyuDesktopVersion !== 1 ||
       typeof page.chrome?.webview?.postMessage !== 'function') return;
@@ -84,10 +162,7 @@ export function installDesktopBridge(page) {
       await resume();
     },
     readTodos,
-    createTodo({id, date, text, expectedScope}) {
-      workspace(expectedScope);
-      return updateTodo(api('/todos', {method: 'POST', body: {id: checkedId(id), date: day(date), text}}));
-    },
+    ...bridgeExtras(workspace, updateTodo),
     setCompleted({id, completed, version, expectedScope}) {
       workspace(expectedScope);
       return updateTodo(api('/todos/' + checkedId(id), {method: 'PATCH', body: {completed, version}}));

@@ -33,11 +33,15 @@ import {renderContentReview} from "./pages/content-review.mjs";
 const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
+import {focusChip, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
+import {loadFocusPage, renderFocusPage} from "./pages/focus.mjs";
+import {loadWidgetTags} from "./pages/widget-tags.mjs";
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
   review: ["内容复盘", "数据表现与爆款方法沉淀"],
   todos: ["每日待办", "今日任务与日程安排"],
+  focus: ["专注", "所有设备的专注时间合在一起看"],
   notes: ["碎碎念", "随时记录想法与状态"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
   "ai-reports": ["AI 日报", "一页纸、待拍板、日报和周报"],
@@ -51,7 +55,7 @@ function renderPageHeader() {
   const account = ["review", "ai-reports"].includes(state.page)
     ? `<span class="page-account-pill"><span aria-label="当前账号">${e(name)}</span></span>` : "";
   // No login button anywhere: the owner signs in only by opening ?page=login directly.
-  const actions = account ? `<div class="head-actions">${account}</div>` : "";
+  const actions = `<div class="head-actions">${account}${focusChip()}</div>`;
   return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
 }
 function availableSettingsTabs() {
@@ -101,7 +105,7 @@ href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}
 class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div>\
 </aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">\
 <span class="mobile-brand">好多鱼工作台</span><span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
-<small class="sync-status"></small></span>\
+<small class="sync-status"></small></span>${focusChip()}\
 <a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" \
 aria-label="设置">${icon("settings", 20)}</a></header>\
 <main id="main" class="content" \
@@ -160,6 +164,7 @@ function pageLoading(page) {
   if (page === "notes") return renderDailyNotes();
   if (page === "ai-reports") return renderAiReports();
   if (page === "ideas") return renderIdeas();
+  if (page === "focus") return renderFocusPage();
   return skeleton();
 }
 function setPageBody(html, page, animate = true) {
@@ -206,12 +211,17 @@ async function renderPage({foreground = false, signal} = {}) {
       case "ideas":
         html = await loadIdeas(context);
         break;
+      case "focus":
+        html = await loadFocusPage(context);
+        break;
       case "review":
         await loadContentReview(context);
         break;
       case "settings":
         if (state.settingsTab === "appearance") html = skinSetting();
-        else if (state.settingsTab === "todo") { await loadTodoPreferences(context); html = renderTodoSettings(); }
+        else if (state.settingsTab === "todo") {
+          await Promise.all([loadTodoPreferences(context), loadWidgetTags(context)]); html = renderTodoSettings();
+        }
         else if (state.settingsTab === "ai") {
           const keys = state.me?.publicBusiness ? null : await api("/api-keys", { context });
           html = `${aiSettingsPage()}${keys ? `<div class="settings-keys-card">${renderKeys(keys)}</div>` : ""}`;
@@ -260,6 +270,8 @@ let foregroundRead;
 // the rest re-read quietly, keeping scroll. Resolves false when the person is busy here, so sync waits and retries.
 export async function syncVisiblePage() {
   if (!state.me || foregroundRead) return !foregroundRead;
+  // 网站有变化（可能是别的设备开始/结束了专注或改了标签）：顶栏专注按钮和待办上的累计跟着更新。
+  void refreshFocus(); refreshTodoMeta();
   if (state.page === "settings" && state.settingsTab === "security") return true;
   if (state.page === "todos") {
     const done = await syncTodosPage();
@@ -327,6 +339,7 @@ async function init({ freshLogin = false } = {}) {
     renderShell();
     // Auto sync takes its first change number now, alongside the page's own first reads.
     window.dispatchEvent(new Event("haoduoyu:session-ready"));
+    startFocusClock();
   } catch (err) {
     if (initEpoch !== runtime.sessionEpoch || err.staleSession || isRequestAbort(err)) return;
     if (err.status === 401 && !err.offlineScopeFailure) renderLogin();

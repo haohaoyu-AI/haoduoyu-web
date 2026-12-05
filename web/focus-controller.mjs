@@ -1,0 +1,336 @@
+// 专注：顶栏按钮、专注面板、跨设备接力。专注记录存在网站上（/api/v1/focus/...），
+// 哪台设备开始的都一样，别的设备能看到、暂停、继续或结束。时间以服务器为准。
+import {api} from "./core/api.mjs";
+import {$, $$, e, icon} from "./core/dom.mjs";
+import {state} from "./core/state.mjs";
+import {storage} from "./core/storage.mjs";
+import {openModal, closeModal} from "./ui/modal.mjs";
+import {toast} from "./ui/toast.mjs";
+
+const focus = {session: null, todaySeconds: 0, fetchedAt: 0, loaded: false, busy: false, tags: null, tagsAt: 0, message: "", todoTotals: new Map(),
+  todoTags: new Map(), pendingIds: new Set(), finishing: false, listeners: new Set()};
+const DURATIONS = [15, 25, 45, 60, 90, 0];
+const deviceName = () => {
+  const ua = navigator.userAgent || "";
+  if (window.__haoduoyuDesktopVersion || window.chrome?.webview) return "桌面端";
+  if (/Android/i.test(ua)) return "安卓手机";
+  if (/iPhone|iPad/i.test(ua)) return "苹果手机";
+  return "网页";
+};
+export function formatDuration(seconds, {short = false} = {}) {
+  const s = Math.max(0, Math.floor(seconds || 0)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  if (short) return h ? `${h}时${m ? m + "分" : ""}` : m ? `${m}分` : s ? "不到1分" : "0分";
+  return h ? `${h} 小时 ${m} 分` : `${m} 分钟`;
+}
+const clock = seconds => {
+  const s = Math.max(0, Math.round(seconds)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), r = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(r).padStart(2, "0");
+};
+/** 本次已专注秒数（进行中时按本机时钟往前走）。 */
+const capSeconds = s => s?.planned_seconds || 86400; // 和网站一样：定时的到计划时长为止，不限时的最多 24 小时
+function liveSeconds() {
+  const s = focus.session;
+  if (s?.status !== "running") return 0;
+  return Math.max(0, Math.min((Date.now() - focus.fetchedAt) / 1000, capSeconds(s) - s.focused_seconds));
+}
+function elapsed() {
+  const s = focus.session;
+  return s ? s.focused_seconds + liveSeconds() : 0;
+}
+function remaining() {
+  const s = focus.session;
+  return s?.planned_seconds ? s.planned_seconds - elapsed() : null;
+}
+function todayTotal() {
+  return focus.todaySeconds + liveSeconds();
+}
+export function onFocusChange(callback) { focus.listeners.add(callback); return () => focus.listeners.delete(callback); }
+function changed() { paintFocusChips(); paintFocusPanel(); for (const callback of focus.listeners) callback(focus.session); }
+// 计时只用「这次读到的秒数 + 本机读完后过了多久」，不用本机的绝对时间，所以本机时钟偏了也不影响。
+function accept(current) {
+  const session = current?.session;
+  if (session !== null && (typeof session !== "object" || typeof session?.id !== "string" || !Number.isFinite(session.focused_seconds))) return false;
+  focus.session = session; focus.todaySeconds = Number.isFinite(current.today?.total_seconds) ? current.today.total_seconds : focus.todaySeconds;
+  focus.fetchedAt = Date.now(); focus.loaded = true;
+  return true;
+}
+
+let refreshSeq = 0;
+export async function refreshFocus() {
+  if (!state.me) return;
+  // 好几处会同时刷新（自动同步、轮询、操作之后）：只认最后发出的那一次，旧回复晚到也不会把状态改回去。
+  const seq = ++refreshSeq;
+  try {
+    const current = await api("/focus/current");
+    if (seq !== refreshSeq || !accept(current)) return;
+  } catch { return; }
+  changed();
+}
+export function focusChip() {
+  return `<button class="focus-chip" type="button" data-action="focus-open" aria-haspopup="dialog">${chipInner()}</button>`;
+}
+function chipInner() {
+  const s = focus.session;
+  if (!s) return `${icon("timer", 16)}<span class="focus-chip-text">专注${focus.loaded && focus.todaySeconds >= 60 ?
+    `<small> · 今天 ${formatDuration(todayTotal(), {short: true})}</small>` : ""}</span>`;
+  const left = remaining(), paused = s.status === "paused";
+  const time = left !== null ? clock(Math.max(0, left)) : clock(elapsed());
+  return `${icon("timer", 16)}<span class="focus-chip-text"><span class="focus-chip-label">${paused ? "已暂停" : "专注中"} </span><b>${time}</b></span>`;
+}
+function paintFocusChips() {
+  for (const chip of $$(".focus-chip")) {
+    chip.innerHTML = chipInner();
+    chip.classList.toggle("is-running", focus.session?.status === "running");
+    chip.classList.toggle("is-paused", focus.session?.status === "paused");
+    chip.setAttribute("aria-label", focus.session ? `专注${focus.session.status === "paused" ? "已暂停" : "进行中"}，打开专注面板` : "开始专注");
+  }
+}
+
+// ---- 面板 ----
+let draft = {label: null, minutes: 25, todo: null};
+function lastMinutes() {
+  const raw = storage.get("haoduoyu.focus.minutes"), value = Number(raw);
+  return raw !== null && raw !== "" && DURATIONS.includes(value) ? value : 25;
+}
+async function focusTags() {
+  // 五分钟内用缓存；碎碎念里新建的标签过一会儿就能选到。读失败不缓存，下次再试。
+  if (focus.tags && Date.now() - focus.tagsAt < 300000) return focus.tags;
+  try {
+    const available = (await api("/widget-settings"))?.available;
+    if (Array.isArray(available)) { focus.tags = available.filter(tag => typeof tag === "string" && tag !== "全部"); focus.tagsAt = Date.now(); }
+  } catch { /* 用上次的或默认的 */ }
+  return focus.tags || ["工作", "生活"];
+}
+export async function openFocusPanel({todo = null, label} = {}) {
+  draft = {label: label !== undefined ? label : todo ? focus.todoTags.get(todo.id) ?? null : storage.get("haoduoyu.focus.label") || null,
+    minutes: lastMinutes(), todo};
+  focus.message = "";
+  openModal("专注", `<div id="focus-panel" class="focus-panel" aria-live="polite"></div>`);
+  paintFocusPanel();
+  const [tags] = await Promise.all([focusTags(), refreshFocus()]);
+  // 记住的标签在碎碎念里删掉或归档了，就不再默认选它。
+  if (draft.label && !tags.includes(draft.label)) draft.label = null;
+  paintFocusPanel();
+}
+function chips(name, options, selected) {
+  return options.map(([value, label]) => `<button class="btn small${value === selected ? " is-on" : ""}" type="button" data-action="focus-pick" ` +
+    `data-field="${name}" data-value="${e(value ?? "")}" aria-pressed="${value === selected}">${e(label)}</button>`).join("");
+}
+function paintFocusPanel() {
+  const root = $("#focus-panel");
+  if (!root) return;
+  const s = focus.session, busy = focus.busy ? "disabled" : "";
+  if (s) {
+    const left = remaining(), paused = s.status === "paused", over = left !== null && left <= 0;
+    const big = left !== null ? clock(Math.max(0, left)) : clock(elapsed());
+    root.innerHTML = `<div class="focus-now${paused ? " is-paused" : ""}">
+<p class="focus-now-state">${over ? "时间到了" : paused ? "已暂停" : "专注中"}${s.label ? ` · <span class="focus-tag">${e(s.label)}</span>` : ""}</p>
+<p class="focus-now-clock" data-focus-clock>${big}</p>
+<p class="focus-now-meta">${left !== null ? `计划 ${formatDuration(s.planned_seconds)} · ` : ""}已专注 <span data-focus-elapsed>${
+  formatDuration(elapsed())}</span></p>
+${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}</p>` : ""}
+<p class="muted focus-now-device">开始于 ${e(beijingTime(s.started_at))}${s.device ? `，最近在${e(s.device)}上操作` : ""}。任何设备都能接着操作</p>
+<div class="focus-actions">${paused ? `<button class="btn primary" type="button" data-action="focus-resume" ${busy}>继续</button>` :
+  `<button class="btn" type="button" data-action="focus-pause" ${busy}>暂停</button>`}
+<button class="btn${paused ? "" : " primary"}" type="button" data-action="focus-finish" ${busy}>结束</button></div>
+<p class="form-message" role="alert">${e(focus.message)}</p>
+<p class="focus-foot"><button class="btn text" type="button" data-action="focus-stats">查看专注统计 ›</button></p></div>`;
+    return;
+  }
+  const tags = focus.tags || ["工作", "生活"];
+  root.innerHTML = `<div class="focus-start">
+${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.text)}${
+  draft.todo.seconds ? `<small>已累计 ${formatDuration(draft.todo.seconds)}</small>` : ""}</p>` : ""}
+<div class="focus-field"><span class="focus-field-label">时长</span><div class="focus-chips">
+${chips("minutes", DURATIONS.map(n => [String(n), n ? n + " 分钟" : "不限时"]), String(draft.minutes))}</div></div>
+<div class="focus-field"><span class="focus-field-label">标签</span><div class="focus-chips">
+${chips("label", [["", "不选"], ...tags.map(tag => [tag, tag])], draft.label ?? "")}</div></div>
+<div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy}>${icon("timer", 17)}开始专注</button></div>
+<p class="form-message" role="alert">${e(focus.message)}</p>
+<p class="muted focus-today">今天已专注 ${formatDuration(todayTotal())}（所有设备合计）</p>
+<p class="focus-foot"><button class="btn text" type="button" data-action="focus-stats">查看专注统计 ›</button></p></div>`;
+}
+function beijingTime(stamp) {
+  const d = new Date(Date.parse(stamp) + 8 * 3600000);
+  return `${d.getUTCMonth() + 1}月${d.getUTCDate()}日 ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+}
+export function pickFocusOption({target}) {
+  const {field, value} = target.dataset;
+  if (field === "minutes") { draft.minutes = Number(value); storage.set("haoduoyu.focus.minutes", value); }
+  if (field === "label") { draft.label = value || null; if (!draft.todo) storage.set("haoduoyu.focus.label", value); }
+  paintFocusPanel();
+}
+// 提示记在状态里，面板重画后还在，不会一闪就没。
+function panelMessage(text) {
+  focus.message = text || "";
+  const node = $("#focus-panel .form-message");
+  if (node) node.textContent = focus.message; else if (text) toast(text, true);
+}
+
+async function write(path, body, method = "POST") {
+  if (focus.busy) return null;
+  focus.busy = true; paintFocusPanel();
+  try {
+    const row = await api(path, {method, body});
+    focus.message = "";
+    return row;
+  } catch (error) {
+    if (error.code === "VERSION_CONFLICT" || error.code === "FOCUS_ACTIVE" || error.code === "FOCUS_FINISHED") {
+      await refreshFocus();
+      panelMessage(error.code === "FOCUS_ACTIVE" ? "另一台设备已经开始了专注，可以在这里接着操作。" : "专注在其他设备上有变化，已刷新。");
+    } else panelMessage(error.message || "没有保存，请重试");
+    return null;
+  } finally { focus.busy = false; paintFocusPanel(); } // 失败（断网）时按钮也要恢复可点
+}
+export async function startFocus() {
+  const body = {id: crypto.randomUUID(), device: deviceName()};
+  if (draft.minutes) body.planned_minutes = draft.minutes;
+  if (draft.label) body.label = draft.label;
+  if (draft.todo) { body.todo_id = draft.todo.id; body.todo_text = draft.todo.text.slice(0, 500); }
+  const row = await write("/focus/sessions", body);
+  if (row) await refreshFocus();
+  else changed();
+}
+async function act(action, extra = {}) {
+  const s = focus.session;
+  if (!s) return;
+  const row = await write(`/focus/sessions/${s.id}/${action}`, {version: s.version, device: deviceName(), ...extra});
+  if (row && action === "finish") toast(`专注结束，本次 ${formatDuration(row.focused_seconds)}`);
+  await refreshFocus();
+}
+export const pauseFocus = () => act("pause");
+export const resumeFocus = () => act("resume");
+export const finishFocus = () => act("finish");
+
+// 到点：在开着的页面上自动结束，结束时间放回到点那一刻。
+async function finishOnTime() {
+  const s = focus.session;
+  if (!s || s.status !== "running" || focus.finishing || focus.busy) return;
+  const left = remaining();
+  if (left === null || left > 0) return;
+  // 失败（断网、限流）后同一次专注一分钟内不再重试，免得每秒都发请求。
+  if (focus.finishFailed?.id === s.id && Date.now() - focus.finishFailed.at < 60000) return;
+  focus.finishing = true;
+  try {
+    // 不带 end_at：网站按计划时长算出到点时刻，不看本机时钟。
+    const body = {version: s.version, device: deviceName()};
+    const row = await api(`/focus/sessions/${s.id}/finish`, {method: "POST", body}).catch(() => null);
+    if (row) {
+      toast(`专注时间到，本次 ${formatDuration(row.focused_seconds)}`);
+      try { navigator.vibrate?.([200, 100, 200]); } catch {}
+    } else focus.finishFailed = {id: s.id, at: Date.now()};
+    await refreshFocus();
+  } finally { focus.finishing = false; }
+}
+
+let ticking = 0, polling = 0;
+function tick() {
+  if (!focus.session) return;
+  paintFocusChips();
+  const clockNode = $("#focus-panel [data-focus-clock]");
+  if (clockNode) {
+    const left = remaining();
+    clockNode.textContent = left !== null ? clock(Math.max(0, left)) : clock(elapsed());
+    const elapsedNode = $("#focus-panel [data-focus-elapsed]");
+    if (elapsedNode) elapsedNode.textContent = formatDuration(elapsed());
+  }
+  void finishOnTime();
+}
+/** 启动后常驻：每秒走表；页面可见时每 30 秒（有进行中的专注）或 2 分钟和网站对一次。 */
+export function startFocusClock() {
+  if (ticking) return;
+  ticking = window.setInterval(tick, 1000);
+  let last = 0;
+  const poll = () => {
+    if (document.visibilityState !== "visible" || !state.me) return;
+    const gap = focus.session ? 30000 : 120000;
+    if (Date.now() - last < gap) return;
+    last = Date.now(); void refreshFocus();
+  };
+  polling = window.setInterval(poll, 5000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { last = 0; poll(); } });
+  // 页面先画完、启动时的请求都发完，再读专注状态。
+  setTimeout(poll, 1500);
+}
+export function focusSnapshot() { return {session: focus.session, today_seconds: Math.floor(todayTotal())}; }
+
+// ---- 待办上的专注时间和标签 ----
+export function todoFocusMeta(id) {
+  const seconds = focus.todoTotals.get(id), tag = focus.todoTags.get(id);
+  const live = focus.session?.todo_id === id;
+  return `<span class="todo-focus-meta" data-focus-todo="${e(id)}">${metaInner(tag, seconds, live)}</span>`;
+}
+function metaInner(tag, seconds, live) {
+  return (tag ? `<span class="focus-tag">${e(tag)}</span>` : "") +
+    (seconds || live ? `<span class="todo-focus-time${live ? " is-live" : ""}" title="这条待办累计专注">${icon("timer", 13)}` +
+      `${seconds ? formatDuration(seconds, {short: true}) : ""}${live ? (seconds ? " · " : "") + "专注中" : ""}</span>` : "");
+}
+function paintTodoMeta() {
+  for (const node of $$("[data-focus-todo]")) {
+    const id = node.dataset.focusTodo;
+    node.innerHTML = metaInner(focus.todoTags.get(id), focus.todoTotals.get(id), focus.session?.todo_id === id);
+  }
+}
+let metaTimer = 0;
+/** 待办列表画完后调用：补读还没读过的待办的累计专注和标签。 */
+export function loadTodoMeta() {
+  clearTimeout(metaTimer);
+  metaTimer = setTimeout(async () => {
+    const ids = [...new Set($$("[data-focus-todo]").map(node => node.dataset.focusTodo))]
+      .filter(id => (focus.metaStale || !focus.todoTotals.has(id)) && !focus.pendingIds.has(id)).slice(0, 200);
+    focus.metaStale = false;
+    if (!ids.length) { paintTodoMeta(); return; }
+    ids.forEach(id => focus.pendingIds.add(id));
+    try {
+      const [totals, tags] = await Promise.all([api("/focus/todos?ids=" + ids.join(",")), api("/todo-tags?ids=" + ids.join(","))]);
+      for (const id of ids) { focus.todoTotals.set(id, 0); focus.todoTags.delete(id); }
+      for (const row of Array.isArray(totals?.todos) ? totals.todos : []) if (Number.isFinite(row?.seconds)) focus.todoTotals.set(row.todo_id, row.seconds);
+      const tagMap = tags?.tags && typeof tags.tags === "object" ? tags.tags : {};
+      for (const [id, tag] of Object.entries(tagMap)) if (typeof tag === "string") focus.todoTags.set(id, tag);
+    } catch (error) {
+      // 4xx（没权限、参数不对）重试也没用：记成已读，免得每次重画都再请求。断网等情况下次再试。
+      if (error?.status >= 400 && error.status < 500) for (const id of ids) focus.todoTotals.set(id, 0);
+    }
+    finally { ids.forEach(id => focus.pendingIds.delete(id)); }
+    paintTodoMeta();
+  }, 60);
+}
+// 进行中的专注换了或结束了（本机、别的设备、统计页删除都算），重读相关待办的累计时间。
+let liveTodo = null;
+onFocusChange(session => {
+  const current = session?.todo_id ?? null;
+  if (liveTodo && liveTodo !== current) { focus.todoTotals.delete(liveTodo); loadTodoMeta(); }
+  liveTodo = current;
+  paintTodoMeta();
+});
+export function forgetTodoTotals() { focus.todoTotals.clear(); loadTodoMeta(); }
+/** 网站有变化（别的设备结束专注、改标签）：画面上的待办重读累计和标签，旧数字先留着不闪。 */
+export function refreshTodoMeta() { focus.metaStale = true; loadTodoMeta(); }
+export function todoFocusMenuItems(attributes) {
+  return `<button data-action="todo-focus-start" ${attributes}>开始专注</button><button data-action="todo-tag" ${attributes}>设置标签</button>`;
+}
+export function startTodoFocus({id, text}) {
+  if (!id || !text) return;
+  if (focus.session) { void openFocusPanel(); return; }
+  void openFocusPanel({todo: {id, text, seconds: focus.todoTotals.get(id) || 0}});
+}
+export async function openTodoTag({id, text}) {
+  const tags = await focusTags(), current = focus.todoTags.get(id) ?? "";
+  openModal("设置标签", `<div id="todo-tag-panel" data-id="${e(id)}"><p class="muted">${e(text || "")}</p>
+<div class="focus-chips">${[["", "不设标签"], ...tags.map(tag => [tag, tag])].map(([value, label]) =>
+  `<button class="btn small${value === current ? " is-on" : ""}" type="button" data-action="todo-tag-pick" data-id="${e(id)}" ` +
+  `data-value="${e(value)}" aria-pressed="${value === current}">${e(label)}</button>`).join("")}</div>
+<p class="muted">标签和碎碎念用同一套；新标签请先在碎碎念里建。开始专注时会自动带上这个标签。</p><p class="form-message" role="alert"></p></div>`);
+}
+export async function pickTodoTag({target}) {
+  const id = target.dataset.id, tag = target.dataset.value || null;
+  try {
+    const saved = await api("/todo-tags/" + encodeURIComponent(id), {method: "PUT", body: {tag}});
+    if (typeof saved?.tag === "string") focus.todoTags.set(id, saved.tag); else focus.todoTags.delete(id);
+    closeModal(); paintTodoMeta();
+  } catch (error) {
+    const node = $("#todo-tag-panel .form-message"); if (node) node.textContent = error.message || "没有保存，请重试";
+  }
+}
+export function rememberTodoTag(id, tag) { if (tag) focus.todoTags.set(id, tag); else focus.todoTags.delete(id); paintTodoMeta(); }
+export function todoTagOf(id) { return focus.todoTags.get(id) ?? null; }
