@@ -289,6 +289,12 @@ async function handle(request,env,trace) {
     const access=await publicBusinessAccess(db,request,route,env,origin);
     const state=await db.prepare('SELECT initialized,revision FROM matrix_control WHERE id=1').first();
     if(state?.initialized!==1) throw fail(503,'SETUP_REQUIRED',state?.initialized===2?'数据库恢复未完成，服务保持隔离':'请先完成管理员初始化');
+    // Change marker for the pages' auto sync. Every save advances this one global number in the same batch,
+    // so an unchanged number means nothing to re-read. Costs the single control-row read above.
+    if(route==='/sync-marker'&&method==='GET') {
+      if(env.PUBLIC_BUSINESS_MODE!=='1') await authenticate(storeFor(db),request);
+      return json({revision:state.revision});
+    }
     if(route==='/daily-notes'||route.startsWith('/daily-notes/'))
       return handleDailyNotes(db,request,route,env,origin,state.revision);
     if(route==='/daily-scores'||route.startsWith('/daily-scores/'))

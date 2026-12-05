@@ -2,7 +2,8 @@ import {chooseSkin} from "./core/skin.mjs";
 import {inputUnscheduledTodo,toggleUnscheduledTodo} from "./pages/unscheduled-todos.mjs";
 import {addUnscheduledTodoExtra} from "./pages/unscheduled-todos.mjs";
 import { isRequestAbort } from "./core/requests.mjs";
-import { handleResponsiveLayout, refreshForeground, navigate, navigateLink, renderShell } from "./controller.mjs";
+import { handleResponsiveLayout, navigate, navigateLink, renderShell } from "./controller.mjs";
+import { startAutoSync } from "./auto-sync-controller.mjs";
 import { $, $$ } from "./core/dom.mjs";
 import { readRoute, updateRoute } from "./core/router.mjs";
 import { runtime, state } from "./core/state.mjs";
@@ -169,7 +170,7 @@ function registerEvents() {
   window.addEventListener("haoduoyu-app-ready", paintMobileBuildInfo);
   registerTodosClock();
   registerTouchPress();
-  document.addEventListener("visibilitychange", refreshForeground);
+  startAutoSync();
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);
   document.addEventListener("click", handleClick);
   document.addEventListener("change", handleChange);

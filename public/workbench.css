@@ -1469,3 +1469,9 @@ body.floating-workbench {
 #daily-notes > .notes-pin-shortcuts > button { white-space:nowrap; }
 #daily-notes > .segmented.notes-pin-shortcuts { width:fit-content; max-width:100%; }
 #daily-notes > .segmented.notes-pin-shortcuts > button[aria-pressed="true"] { background:var(--color-white-a-88); border-color:var(--color-white); color:var(--accent); font-weight:var(--font-weight-heading); }
+/* Auto sync status (2026-12-05, Claude): one quiet line, never a popup. */
+.sync-status { display:block; min-width:0; color:var(--ink-2); font-size:12px; font-weight:400; line-height:1.35;
+  font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.sync-status:empty { display:none; }
+.sync-status.is-offline { color:var(--danger); }
+.sidebar-bottom > .sync-status { padding:0 var(--space-14,14px) var(--space-6,6px); }

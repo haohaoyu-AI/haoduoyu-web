@@ -1,5 +1,5 @@
 import { beginPageRequests, isRequestAbort } from "./core/requests.mjs";
-import { api, foregroundChanged } from "./core/api.mjs";
+import { api } from "./core/api.mjs";
 import { retryUntil } from "./core/retry-after.mjs";
 import { legacyPages, nav, settingsTabs } from "./core/constants.mjs";
 import { $, $$, e, icon } from "./core/dom.mjs";
@@ -10,10 +10,10 @@ import { runtime, state } from "./core/state.mjs";
 import { storage } from "./core/storage.mjs";
 import { renderLogin, renderInitializationError, sessionStarted } from "./pages/login.mjs";
 import { renderAudit, renderKeys, renderSecurity } from "./pages/settings.mjs";
-import { loadTodos, paintTodos, renderTodos } from "./pages/todos.mjs";
+import { loadTodos, paintTodos, renderTodos, syncTodosPage, todosSyncBusy } from "./pages/todos.mjs";
 import { loadTodoPreferences } from "./pages/todo-preferences.mjs";
 import { renderDailyNotes } from "./pages/daily-notes.mjs";
-import { hasFloatingNoteDraft, loadDailyNotes, paintDailyNotesPage } from "./daily-notes-controller.mjs";
+import { hasFloatingNoteDraft, loadDailyNotes, notesSyncBusy, paintDailyNotesPage } from "./daily-notes-controller.mjs";
 import { skeleton } from "./ui/components.mjs";
 import { replacePageContent, stopPageEntry } from "./ui/entry.mjs";
 import { stopActiveVoiceRecording } from "./core/voice-input.mjs";
@@ -24,6 +24,7 @@ import { segmented } from "./ui/segmented.mjs";
 import {mobileNavigation, sidebarNavigation, settingsNavigation, syncWorkbenchNavigation, renderSidebarResizer, setupSidebarResize,
   syncMobileViewport, setupMobileViewport, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {skinSetting} from "./core/skin.mjs";
+import {paintSyncStatus} from "./ui/sync-status.mjs";
 import {renderTodoSettings} from "./pages/workbench-settings.mjs";
 import {renderAiReports} from "./pages/ai-reports.mjs";
 import {loadAiReports} from "./ai-reports-controller.mjs";
@@ -33,7 +34,7 @@ const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
 
-import {beginTouchProgress, standaloneTouch, transitionRoute} from "./core/touch-feedback.mjs";
+import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
   review: ["内容复盘", "数据表现与爆款方法沉淀"],
   todos: ["每日待办", "今日任务与日程安排"],
@@ -97,14 +98,16 @@ href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}
 <span class="brand-mark">${icon("fish", 27)}</span><span class="brand-title">好多鱼工作台</span></a>\
 <button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
   "close")}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div \
-class="sidebar-bottom">${settingsNavigation()}</div>\
+class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div>\
 </aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">\
-<span class="mobile-brand">好多鱼工作台</span><small class="mobile-build-info"></small>\
+<span class="mobile-brand">好多鱼工作台</span><span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
+<small class="sync-status"></small></span>\
 <a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" \
 aria-label="设置">${icon("settings", 20)}</a></header>\
 <main id="main" class="content" \
 tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
+  paintSyncStatus();
   syncMenu();
   setupSidebarResize();
   setupMobileViewport();
@@ -187,6 +190,7 @@ async function renderPage({foreground = false, signal} = {}) {
     if (foreground) await loading;
   }
   if (!foreground) $("#page-content")?.setAttribute("aria-busy", "true");
+  let painted = false;
   try {
     let html = "";
     switch (page) {
@@ -220,6 +224,7 @@ async function renderPage({foreground = false, signal} = {}) {
         break;
     }
     if (!signal?.aborted && version === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {
+      painted = true;
       setPageBody(html, page, !foreground);
       if (counter?.isConnected) {
         counter.hidden = true;
@@ -227,7 +232,9 @@ async function renderPage({foreground = false, signal} = {}) {
       }
     }
   } catch (err) {
-    if (!foreground && !isRequestAbort(err) && !err.staleSession && version === runtime.renderVersion && state.me) setPageBody(`<div class="card ` +
+    // Auto sync keeps the last good view on a failed quiet read and shows "离线，稍后重试" instead.
+    if (foreground) throw err;
+    if (!isRequestAbort(err) && !err.staleSession && version === runtime.renderVersion && state.me) setPageBody(`<div class="card ` +
       `error-panel" role="alert"><span class="empty-icon">${icon("info", 23)}</span><h3>本次数据读取失败</h3><p>${e(err.message)}</p>` +
       `<button class="btn" data-action="refresh">${icon("refresh")}重新加载</button></div>`, page);
   } finally {
@@ -235,48 +242,58 @@ async function renderPage({foreground = false, signal} = {}) {
     finishProgress();
     if (!foreground && version === runtime.renderVersion) $("#page-content")?.setAttribute("aria-busy", "false");
   }
+  return painted;
 }
 function editingCurrentPage() {
   if ($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft()) return true;
-  if (document.activeElement?.matches("input,textarea,select,[contenteditable=true]")) return true;
-  return Array.from(document.querySelectorAll("#main input,#main textarea,#main select,#main [contenteditable=true]")).some(field => {
-    if (field.matches("[contenteditable=true]")) return true;
-    if (field.type === "checkbox" || field.type === "radio") return field.checked !== field.defaultChecked;
-    if (field.tagName === "SELECT") return field.selectedIndex !== Math.max(0, Array.from(field.options).findIndex(option => option.defaultSelected));
-    return field.value !== field.defaultValue;
-  });
+  // Focus in a box or picker means someone is typing or choosing right now.
+  if (document.activeElement?.matches(`input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=button]):not([type=submit]),
+    textarea,select,[contenteditable=true]`)) return true;
+  // 碎碎念 keeps its own drafts (小标题, entries) and knows which entry is open; its date pickers are not drafts.
+  if (state.page === "notes") return notesSyncBusy();
+  // Elsewhere: words typed into a visible box and not sent yet.
+  return Array.from(document.querySelectorAll("#main textarea,#main input:is([type=text],[type=search],:not([type]))")).some(field =>
+    field.offsetParent !== null && field.value !== field.defaultValue);
 }
-let hiddenSince = null, foregroundRead;
-export async function refreshForeground() {
-  if (!standaloneTouch() || !state.me) return;
-  if (document.visibilityState !== "visible") {
-    hiddenSince = Date.now();
-    foregroundRead?.abort();
-    return;
+let foregroundRead;
+// Auto sync (web/core/auto-sync.mjs) calls this after another device saved. Pages update in place where they can;
+// the rest re-read quietly, keeping scroll. Resolves false when the person is busy here, so sync waits and retries.
+export async function syncVisiblePage() {
+  if (!state.me || foregroundRead) return !foregroundRead;
+  if (state.page === "settings" && state.settingsTab === "security") return true;
+  if (state.page === "todos") {
+    const done = await syncTodosPage();
+    if (done !== null) return done;
   }
-  const away = hiddenSince === null ? 0 : Date.now() - hiddenSince;
-  hiddenSince = null;
-  if (away < 30000 || foregroundRead) return;
-  // The main todo view already reconciles changed rows in place.
-  if (state.page === "todos" && !["templates","future"].includes(state.todoPanel)) return;
-  if (state.page === "settings" && state.settingsTab === "security") return;
-  if (editingCurrentPage() || $("#page-content")?.getAttribute("aria-busy") === "true") return;
-  const route = location.href, version = runtime.renderVersion, epoch = runtime.sessionEpoch;
+  if (syncBusy() || $("#page-content")?.getAttribute("aria-busy") === "true") return false;
+  const route = location.href, epoch = runtime.sessionEpoch;
   const top = window.scrollY, left = window.scrollX;
   const interaction = new AbortController();
   foregroundRead = interaction;
+  // A tap or key during the quiet read means the person is acting: drop this read and try again later.
   for (const event of ["pointerdown","wheel","keydown"]) {
     window.addEventListener(event, () => interaction.abort(), {once:true, passive:true, signal:interaction.signal});
   }
   try {
-    if (!await foregroundChanged(interaction.signal) || interaction.signal.aborted || location.href !== route ||
-        version !== runtime.renderVersion || epoch !== runtime.sessionEpoch || !state.me || editingCurrentPage()) return;
-    await renderPage({foreground:true, signal:interaction.signal});
-    if (!interaction.signal.aborted && location.href === route && document.visibilityState === "visible" &&
-        (top !== window.scrollY || left !== window.scrollX)) window.scrollTo({top, left, behavior:"instant"});
-  } catch {
-    // Keep the last successful view when a background revalidation is offline or interrupted.
+    let painted;
+    try { painted = await renderPage({foreground:true, signal:interaction.signal}); }
+    catch (error) { if (isRequestAbort(error) || interaction.signal.aborted) return false; throw error; }
+    // Moved to another page or signed out: that page read fresh data itself.
+    if (location.href !== route || epoch !== runtime.sessionEpoch) return true;
+    // Someone started typing or tapped while the read was out: the page was left as it was, so try again later.
+    if (!painted || interaction.signal.aborted) return false;
+    if (document.visibilityState === "visible" && (top !== window.scrollY || left !== window.scrollX))
+      window.scrollTo({top, left, behavior:"instant"});
+    return true;
   } finally { interaction.abort(); foregroundRead = null; }
+}
+// Typing, an open menu or dialog, or a half-written draft: never repaint under it.
+export function syncBusy() {
+  if (state.page === "todos") return todosSyncBusy() || editingOutsideTodos();
+  return editingCurrentPage();
+}
+function editingOutsideTodos() {
+  return Boolean($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft());
 }
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
@@ -308,6 +325,8 @@ async function init({ freshLogin = false } = {}) {
     }
     updateRoute();
     renderShell();
+    // Auto sync takes its first change number now, alongside the page's own first reads.
+    window.dispatchEvent(new Event("haoduoyu:session-ready"));
   } catch (err) {
     if (initEpoch !== runtime.sessionEpoch || err.staleSession || isRequestAbort(err)) return;
     if (err.status === 401 && !err.offlineScopeFailure) renderLogin();

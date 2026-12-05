@@ -115,7 +115,11 @@ async function checkReview(browser,origin) {
   const context=await installedContext(browser,true);
   try {
     const page=await context.newPage();
-    let ideas=0, changed=false, reminders=0, reminderDate='2026-01-01';
+    let ideas=0, changed=false, reminders=0, reminderDate='2026-01-01', revision=1, markers=0;
+    // Auto sync asks this one number first; pages are re-read only after it moves (another device saved).
+    await context.route('**/api/v1/sync-marker',route=>{markers++;return route.fulfill({json:{data:{revision}}});});
+    // Returns closer than 5 s to the previous check count as the same return.
+    const settle=()=>page.waitForTimeout(5500);
     await context.route('**/api/v1/todos?*',route=>{
       const date=new URL(route.request().url()).searchParams.get('date'), timestamp=date+'T01:00:00Z';
       const items=Array.from({length:35},(_,i)=>({id:'00000000-0000-4000-8000-'+String(i).padStart(12,'0'),
@@ -147,11 +151,13 @@ async function checkReview(browser,origin) {
       for(let i=0;i<4;i++) window.trip(1000);
     });
     await page.waitForTimeout(150);assert.equal(ideas,first);
-    await page.evaluate(()=>window.trip(31000)); await page.waitForTimeout(250);
-    assert.equal(ideas,first+1);
+    await settle(); const asked=markers;
+    await page.evaluate(()=>window.trip(31000)); await page.waitForTimeout(400);
+    assert.equal(markers,asked+1,'a return asks the change number once');
+    assert.equal(ideas,first,'nothing changed elsewhere: no page re-read');
     assert.ok(await page.evaluate(()=>window.before===document.querySelector('.ideas-page')));
-    changed=true;
-    await page.evaluate(()=>window.trip(31000));
+    changed=true; revision++;
+    await settle(); await page.evaluate(()=>window.trip(31000));
     await page.getByText('更新后的想法',{exact:true}).waitFor();
     assert.equal(await page.locator('.ideas-page.entry-ready').count(),0);
     await page.goto(origin+'/?page=ai-reports');
@@ -164,15 +170,15 @@ async function checkReview(browser,origin) {
         .observe(document.querySelector('#ai-reminder-status'),{childList:true,subtree:true});
       window.trip(31000);
     });
-    await page.waitForTimeout(300);
-    assert.equal(reminders,reads+1);
+    await page.waitForTimeout(400);
+    assert.equal(reminders,reads,'unchanged number: AI 日报 is not re-read');
     assert.ok(await page.evaluate(()=>!window.blinked && window.before && window.before===document.querySelector('#ai-reminder-list').firstElementChild));
     const oldHeading=await page.locator('#ai-decision-title span').innerText();
-    reminderDate='2026-01-02';
-    await page.evaluate(()=>window.trip(31000));
+    reminderDate='2026-01-02'; revision++;
+    await settle(); await page.evaluate(()=>window.trip(31000));
     await page.waitForFunction(old=>document.querySelector('#ai-decision-title span')?.textContent!==old,oldHeading);
-    reminderItems=[];
-    await page.evaluate(()=>window.trip(31000));
+    reminderItems=[]; revision++;
+    await settle(); await page.evaluate(()=>window.trip(31000));
     const fold = page.locator('.ai-decision-top > summary');
     await page.getByText('待拍板 · 0', {exact:true}).waitFor();
     assert.equal(await fold.isVisible(), true);
@@ -182,7 +188,7 @@ async function checkReview(browser,origin) {
     assert.equal(await page.locator('[data-ai-decision-history]').isVisible(),true);
     assert.equal(await page.evaluate(()=>window.blinked),false);
     record('independent-review',{settingsFocus:'ai',...gestures,rapidTrips:4,
-      rapidIdeaReads:0,unchangedIdeaReads:1,unchangedNodePreserved:true,changedIdeasAnimated:false,reminderLoadingFlash:false,desktopVibrationSetting:false});
+      rapidIdeaReads:0,unchangedIdeaReads:0,unchangedNodePreserved:true,changedIdeasAnimated:false,reminderLoadingFlash:false,desktopVibrationSetting:false});
   } finally {await context.close();}
 }
 module.exports={checkReview};

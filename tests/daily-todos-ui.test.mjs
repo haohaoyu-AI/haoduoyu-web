@@ -222,7 +222,11 @@ function client({search = '', now = '2026-10-23T08:00:00Z', mobile = false, draf
     window: {
       navigator: {onLine: true},
       setInterval: setIntervalTimer, clearInterval: id => intervals.delete(id),
-      addEventListener: (name, handler) => windowEvents.set(name, handler), scrollTo() {},
+      // Several modules listen to the same window event (e.g. focus: today's date check and auto sync); keep them all.
+      addEventListener: (name, handler) => {
+        const previous = windowEvents.get(name);
+        windowEvents.set(name, previous ? (...args) => { previous(...args); return handler(...args); } : handler);
+      }, scrollTo() {},
       matchMedia: query => ({matches: mobile && query === '(max-width:760px)'}),
     },
     setTimeout: setTimer, clearTimeout: id => timers.delete(id),
@@ -248,7 +252,8 @@ function client({search = '', now = '2026-10-23T08:00:00Z', mobile = false, draf
   run("state.me={id:'synthetic-todo-user',username:'Synthetic user',csrfToken:'synthetic-csrf'};state.page='todos'");
   return {
     run, nodes, events, windowEvents, location, timers,
-    refreshTimer() {return [...intervals.values()].find(timer => timer.delay === 20000).callback();},
+    // Auto sync calls this once another device saved (the old 20 s poll is gone).
+    refreshTimer() {return run('refreshVisibleDay()');},
     setNow(value) {currentTime = Date.parse(value);},
     put(name, value) {context[name] = value;},
     async dispatch(name, event) {for (const handler of events.get(name) || []) await handler(event);},
