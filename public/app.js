@@ -12401,6 +12401,63 @@ function draw(section) {
   section.replaceChildren(...parts2);
 }
 
+// web/notes-long-press.mjs
+var PRESS_MS = 600;
+function registerLongPress(selector, onOpen) {
+  let press = null, blockUntil = 0;
+  const cancel = () => {
+    if (press) clearTimeout(press.timer);
+    press = null;
+  };
+  const handlers = [
+    ["pointerdown", (event) => {
+      cancel();
+      if (event.pointerType === "mouse" || event.isPrimary === false) return;
+      const target = event.target.closest?.(selector);
+      if (!target) return;
+      press = {
+        target,
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        timer: setTimeout(() => {
+          const value = press;
+          press = null;
+          blockUntil = Date.now() + 800;
+          if (value?.target.isConnected) onOpen(value.target);
+        }, PRESS_MS)
+      };
+    }],
+    ["pointermove", (event) => {
+      if (press && press.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel();
+    }],
+    ["pointerup", cancel],
+    ["pointercancel", cancel],
+    ["scroll", cancel],
+    // 长按后手指抬起会触发一次 click，别让它把刚弹出的菜单关掉。
+    ["click", (event) => {
+      if (Date.now() < blockUntil && event.target.closest?.(selector)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }],
+    ["contextmenu", (event) => {
+      const target = event.target.closest?.(selector);
+      if (!target) return;
+      event.preventDefault();
+      cancel();
+      if (Date.now() < blockUntil) return;
+      blockUntil = Date.now() + 800;
+      onOpen(target);
+    }]
+  ];
+  for (const [name, handler] of handlers) document.addEventListener(name, handler, { capture: true, passive: !["click", "contextmenu"].includes(name) });
+  return () => {
+    cancel();
+    for (const [name, handler] of handlers) document.removeEventListener(name, handler, { capture: true });
+  };
+}
+
 // web/notes-cards.mjs
 init_storage();
 var VIEW_KEY = "haoduoyu.notes.historyView";
@@ -12460,7 +12517,7 @@ var node = (tag2, className, text) => {
   return value;
 };
 var md = (date2) => `${Number(date2.slice(5, 7))}/${Number(date2.slice(8))}`;
-function noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels4 }) {
+function noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels4, mark }) {
   const card3 = node("button", "notes-card" + (kind === "pinned" ? " is-pinned" : ""));
   card3.type = "button";
   card3.dataset.historyOpen = row.date;
@@ -12471,6 +12528,7 @@ function noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels4
   const tags = labels4(row).join(" · ");
   card3.append(head, node("span", "notes-card-text", row.text));
   if (tags) card3.append(node("span", "notes-card-foot", tags));
+  mark?.(card3, row, row.date);
   return card3;
 }
 function weekCard(week) {
@@ -12501,7 +12559,7 @@ function weekCard(week) {
   card3.append(head, total, bars);
   return card3;
 }
-function paintNoteCards(list3, { label, rows, monthDays, knownMonths, month, today: today2, order, dayTitle: dayTitle2, time: time3, labels: labels4 }) {
+function paintNoteCards(list3, { label, rows, monthDays, knownMonths, month, today: today2, order, dayTitle: dayTitle2, time: time3, labels: labels4, mark }) {
   const groups = /* @__PURE__ */ new Map();
   for (const row of rows) for (const tag2 of cardLabels(row)) {
     if (label && tag2 !== label) continue;
@@ -12522,7 +12580,7 @@ function paintNoteCards(list3, { label, rows, monthDays, knownMonths, month, tod
       wrap.append(...weeks.map(weekCard));
     } else {
       const sorted = groups.get(tag2).sort((a, b) => direction * (a.date.localeCompare(b.date) || String(a.updated_at || "").localeCompare(String(b.updated_at || ""))));
-      wrap.append(...sorted.map((row) => noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels4 })));
+      wrap.append(...sorted.map((row) => noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels4, mark })));
     }
     if (wrap.childElementCount) {
       section.append(node("h3", "notes-card-group-title", tag2), wrap);
@@ -12686,6 +12744,7 @@ init_retained_drafts();
 var notesStore, entryStore, notesIdentity = "", notesEventsRegistered = false, notesConfirmDate = "", notesConfirmEntry = "", notesActiveCategory = "", notesRefreshPaused = false, notesDraftError = "", notesDraftRevision = 0;
 var notesView = "today", historyMonth = "", historyDate = "", historyDays = /* @__PURE__ */ new Map(), historySequence = 0;
 var historyNeighbors = /* @__PURE__ */ new Map();
+var historyOlder = /* @__PURE__ */ new Map(), historyOlderState = { loading: "", empty: 0, done: false, error: "" }, historyOlderObserver = null;
 var scoreByDate = /* @__PURE__ */ new Map(), scoreRecord = { date: "", score: null, version: 0, status: "", saveId: "", pending: null, canEdit: false };
 var historyActiveLoad = null;
 var notesSelectedLabel = "生活", notesLabels = [], notesArchivedLabels = [], notesLabelsVerified = false, notesLabelIntent = null, notesArchiveIntent = null, notesLabelBusy = false, notesLabelMessage = "", notesLabelSequence = 0;
@@ -13631,8 +13690,14 @@ var node2 = (tag2, className, text) => {
 };
 var rowLabels = (row) => (row.displayLabels || [row.displayLabel]).filter(Boolean);
 var byTime = (direction) => (a, b) => direction * String(a.updated_at || "").localeCompare(String(b.updated_at || ""));
-function historyCard(row) {
+function markUnlabel(element, row, date2) {
+  if (row.source !== "note_entry" || !cardLabels(row).length) return;
+  element.dataset.unlabelId = row.entity_id;
+  element.dataset.unlabelDate = date2;
+}
+function historyCard(row, date2) {
   const article = node2("article", "notes-read-entry");
+  markUnlabel(article, row, date2);
   const head = node2("div", "notes-read-head");
   head.append(node2("span", "notes-read-time", monthTime(row.updated_at)), node2("span", "notes-read-tags", rowLabels(row).join(" · ")));
   article.append(head, node2("div", "notes-read-text", row.text));
@@ -13649,24 +13714,99 @@ function timelineDay(date2, items) {
   card3.append(node2("span", "notes-tl-preview", items.map((row) => `${monthTime(row.updated_at)} ${row.text}`).join("\n")));
   const score = scoreByDate.get(date2), tags = [...new Set(items.flatMap(rowLabels))].join(" · ");
   card3.append(node2("span", "notes-tl-foot", [tags, items.length + " 条", score ? score + "分" : ""].filter(Boolean).join(" · ")));
+  if (items.length === 1) markUnlabel(button2, items[0], date2);
   button2.append(when, node2("span", "notes-tl-dot"), card3);
   return button2;
 }
-function paintTimeline(list3, shown2, order, open, backTo = "时间轴", days = historyDays) {
+function paintTimeline(list3, shown2, order, open, backTo = "时间轴", days = historyDays, more = false) {
   const direction = order === "asc" ? 1 : -1;
+  historyOlderObserver?.disconnect();
+  historyOlderObserver = null;
   if (open) {
     const rows = (days.get(open) || []).filter(shown2).sort(byTime(1));
     const back = node2("button", "notes-read-back", "← 返回" + backTo);
     back.type = "button";
     back.dataset.historyBack = "1";
-    list3.replaceChildren(back, node2("h3", "notes-read-title", dayLine(open, rows.length)), ...rows.map(historyCard));
+    const hint2 = rows.some((row) => row.source === "note_entry" && cardLabels(row).length) ? [node2("p", "notes-read-hint", "标签加错了？长按那一条（电脑上右键）可以去掉标签。")] : [];
+    list3.replaceChildren(back, node2("h3", "notes-read-title", dayLine(open, rows.length)), ...hint2, ...rows.map((row) => historyCard(row, open)));
     return rows;
   }
-  const groups = [...historyDays.entries()].sort(([a], [b]) => direction * a.localeCompare(b)).map(([date2, items]) => [date2, items.filter(shown2).sort(byTime(1))]).filter(([, items]) => items.length);
-  const wrap = node2("div", "notes-tl");
-  wrap.append(...groups.map(([date2, items]) => timelineDay(date2, items)));
-  list3.replaceChildren(wrap);
-  return groups.flatMap(([, items]) => items);
+  const sources = [[historyMonth, historyDays], ...more ? historyOlder : []];
+  const wrap = node2("div", "notes-tl"), shownRows = [];
+  for (const [month, monthDays] of sources) {
+    const groups = [...monthDays.entries()].sort(([a], [b]) => direction * a.localeCompare(b)).map(([date2, items]) => [date2, items.filter(shown2).sort(byTime(1))]).filter(([, items]) => items.length);
+    if (!groups.length) continue;
+    if (more) wrap.append(node2("h3", "notes-tl-month", `${Number(month.slice(0, 4))}年${Number(month.slice(5))}月`));
+    wrap.append(...groups.map(([date2, items]) => timelineDay(date2, items)));
+    shownRows.push(...groups.flatMap(([, items]) => items));
+  }
+  list3.replaceChildren(wrap, ...more ? [olderFooter(list3)] : []);
+  return shownRows;
+}
+function olderFooter(list3) {
+  const foot = node2("div", "notes-tl-more"), state2 = historyOlderState;
+  const last2 = [...historyOlder.keys()].at(-1) || historyMonth;
+  if (state2.done) {
+    foot.append(node2("p", "", "更早没有记录了。"));
+    return foot;
+  }
+  if (state2.loading) {
+    foot.append(node2("p", "", `正在读 ${Number(state2.loading.slice(5))}月…`));
+    return foot;
+  }
+  if (state2.error) foot.append(node2("p", "", state2.error));
+  let next = "";
+  try {
+    next = shiftNoteMonth(last2, -1);
+  } catch {
+    foot.append(node2("p", "", "更早没有记录了。"));
+    return foot;
+  }
+  const button2 = node2("button", "btn text", `看 ${Number(next.slice(0, 4))}年${Number(next.slice(5))}月`);
+  button2.type = "button";
+  button2.dataset.historyOlder = "1";
+  foot.append(button2);
+  if (!state2.error && typeof IntersectionObserver === "function") {
+    historyOlderObserver = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void loadOlderMonth(list3.closest("#daily-notes"));
+    }, { rootMargin: "600px 0px" });
+    historyOlderObserver.observe(foot);
+  }
+  return foot;
+}
+async function loadOlderMonth(root3) {
+  const state2 = historyOlderState;
+  if (!root3 || state2.loading || state2.done) return;
+  let target;
+  try {
+    target = shiftNoteMonth([...historyOlder.keys()].at(-1) || historyMonth, -1);
+  } catch {
+    state2.done = true;
+    return;
+  }
+  const base = historyMonth, older = historyOlder, expected = notesIdentityNow();
+  const same3 = () => base === historyMonth && older === historyOlder && expected === notesIdentityNow();
+  state2.loading = target;
+  state2.error = "";
+  if (notesVisible() && notesView === "history") paintHistoryRows(root3);
+  try {
+    const value = await apiNetwork("/note-entries/month?month=" + encodeURIComponent(target), { headers: { "X-Note-Labels-Version": "3" } });
+    const days = checkedNoteMonth(value, target);
+    try {
+      const scored = await api("/daily-scores?month=" + encodeURIComponent(target));
+      if (same3() && scored?.month === target && Array.isArray(scored.items)) for (const item of scored.items) scoreByDate.set(item.date, item.score);
+    } catch {
+    }
+    if (!same3()) return;
+    older.set(target, days);
+    state2.empty = [...days.values()].some((items) => items.length) ? 0 : state2.empty + 1;
+    if (state2.empty >= 12) state2.done = true;
+  } catch (error2) {
+    if (same3()) state2.error = `${Number(target.slice(5))}月读取失败：` + (error2.message || "请联网重试。");
+  } finally {
+    if (same3()) state2.loading = "";
+    if (same3() && notesVisible() && notesView === "history" && root3.isConnected) paintHistoryRows(root3);
+  }
 }
 function neighborMonths(month) {
   const today2 = dailyNotesToday().slice(0, 7);
@@ -13717,7 +13857,8 @@ function paintHistoryCards(root3, list3, label, shown2, order) {
     order,
     dayTitle,
     time: monthTime,
-    labels: cardLabels
+    labels: cardLabels,
+    mark: markUnlabel
   });
 }
 function paintHistoryRows(root3) {
@@ -13732,7 +13873,7 @@ function paintHistoryRows(root3) {
   orderButton.dataset.historyOrder = order;
   orderButton.textContent = order === "asc" ? "↑ 旧到新" : "↓ 新到旧";
   const date2 = root3.dataset.historyOpenDay || "";
-  const days = date2.startsWith(historyMonth) ? historyDays : historyNeighbors.get(date2.slice(0, 7));
+  const days = date2.startsWith(historyMonth) ? historyDays : historyOlder.get(date2.slice(0, 7)) || historyNeighbors.get(date2.slice(0, 7));
   const open = days instanceof Map && days.has(date2) ? date2 : "";
   orderButton.hidden = Boolean(open);
   const modeSwitch = root3.querySelector(".notes-mode-switch");
@@ -13741,17 +13882,22 @@ function paintHistoryRows(root3) {
     for (const button2 of modeSwitch.querySelectorAll("[data-history-mode]"))
       button2.setAttribute("aria-pressed", String(button2.dataset.historyMode === mode));
   }
+  const more = mode === "timeline" && !open && order === "desc";
   const rows = mode === "cards" && !open ? paintHistoryCards(root3, list3, label, shown2, order) : paintTimeline(
     list3,
     mode === "cards" && open ? (item) => cardLabels(item).includes(root3.dataset.openLabel) : shown2,
     order,
     open,
     mode === "cards" ? "卡片" : "时间轴",
-    days
+    days,
+    more
   );
-  const total = [...historyDays.values()].flat().filter(shown2).length;
-  root3.querySelector("#notes-history-summary").textContent = `${Number(historyMonth.slice(5))}月${label ? `「${label}」` : mode === "cards" ? "有标签的记录" : ""}共 ${total} 条`;
-  root3.querySelector("#notes-history-status").textContent = rows.length ? "" : mode === "cards" && !label ? "这个月没有带标签的记录。" : label ? "这个月没有这个标签的记录。" : "这个月还没有记录（未同步的内容在当天页面查看）。";
+  const loaded = more ? [historyDays, ...historyOlder.values()] : [historyDays];
+  const total = loaded.flatMap((map) => [...map.values()].flat()).filter(shown2).length;
+  const lastMonth = more ? [...historyOlder.keys()].at(-1) : "";
+  const span = lastMonth ? `${Number(lastMonth.slice(5))}月–${Number(historyMonth.slice(5))}月` : `${Number(historyMonth.slice(5))}月`;
+  root3.querySelector("#notes-history-summary").textContent = `${span}${label ? `「${label}」` : mode === "cards" ? "有标签的记录" : ""}共 ${total} 条`;
+  root3.querySelector("#notes-history-status").textContent = rows.length || more && !historyOlderState.done ? "" : mode === "cards" && !label ? "这个月没有带标签的记录。" : label ? "这个月没有这个标签的记录。" : "这个月还没有记录（未同步的内容在当天页面查看）。";
 }
 function applyHistoryMonth(root3, month, days, chosenDate) {
   const weeks = noteMonthWeeks(month), dates = weeks.flat().filter(Boolean);
@@ -13760,7 +13906,11 @@ function applyHistoryMonth(root3, month, days, chosenDate) {
   const picked = dates.includes(chosenDate) ? chosenDate : dates.includes(oldDate) ? oldDate : dates[0];
   const withNotes = dates.filter((date2) => (days.get(date2) || []).length);
   const selected = (days.get(picked) || []).length || !withNotes.length ? picked : withNotes.filter((date2) => date2 <= picked).at(-1) || withNotes[0];
-  if (historyMonth !== month) root3.dataset.historyOpenDay = "";
+  if (historyMonth !== month) {
+    root3.dataset.historyOpenDay = "";
+    historyOlder = /* @__PURE__ */ new Map();
+    historyOlderState = { loading: "", empty: 0, done: false, error: "" };
+  }
   historyMonth = month;
   historyDays = days;
   historyNeighbors = /* @__PURE__ */ new Map();
@@ -13792,7 +13942,7 @@ async function loadHistory(month = "", chosenDate = "") {
     try {
       const scored = await api("/daily-scores?month=" + encodeURIComponent(target));
       if (active5() && scored?.month === target && Array.isArray(scored.items))
-        scoreByDate = new Map(scored.items.map((item) => [item.date, item.score]));
+        for (const item of scored.items) scoreByDate.set(item.date, item.score);
     } catch {
     }
     if (!active5()) return;
@@ -13909,10 +14059,13 @@ function historyViewClick(root3, target) {
   if (!historyOpen && !historyBack && !historyOrder && !historyMode) return false;
   if (historyMode) rememberHistoryMode(historyMode);
   if (historyOpen) root3.dataset.openLabel = target.closest("[data-card-label]")?.dataset.cardLabel || "";
+  const previousDay = /^\d{4}-\d{2}-\d{2}$/.test(root3.dataset.historyOpenDay || "") ? root3.dataset.historyOpenDay : "";
   if (historyOpen || historyBack) root3.dataset.historyOpenDay = historyOpen || "";
   if (historyOrder) root3.dataset.historySort = historyOrder === "asc" ? "desc" : "asc";
   if (historyMonth) paintHistoryRows(root3);
-  if (historyOpen || historyBack) root3.querySelector("#notes-history-list")?.scrollIntoView?.({ block: "start" });
+  const day10 = historyBack && previousDay ? root3.querySelector(`#notes-history-list [data-history-open="${previousDay}"]`) : null;
+  if (day10) day10.scrollIntoView?.({ block: "center" });
+  else if (historyOpen || historyBack) root3.querySelector("#notes-history-list")?.scrollIntoView?.({ block: "start" });
   return true;
 }
 async function openPinnedLabel(root3, name) {
@@ -14028,6 +14181,22 @@ function registerDailyNotesSurfaceEvents() {
   document.addEventListener("click", (event) => {
     void handleNotesClick(event);
   });
+  document.addEventListener("click", (event) => {
+    const older = event.target.closest("[data-history-older]");
+    if (older && older.closest("#daily-notes")) {
+      event.preventDefault();
+      historyOlderState.error = "";
+      void loadOlderMonth(older.closest("#daily-notes"));
+      return;
+    }
+    const drop = event.target.closest("[data-unlabel-name]");
+    if (drop) {
+      event.preventDefault();
+      closePopover({ restoreFocus: false });
+      void dropHistoryLabel(drop);
+    }
+  });
+  registerLongPress("#daily-notes [data-unlabel-id]", openUnlabelMenu);
   setNoteSuggestRepaint(() => paintDailyNotesPage());
   setLabelBackfillRepaint(() => paintDailyNotesPage());
   document.addEventListener("click", (event) => {
@@ -14192,6 +14361,49 @@ async function addLabelToOldNote(row, label) {
   if (!store.relabelDraft(row.id, [.../* @__PURE__ */ new Set([...item.labels || [], label])])) return false;
   await store.save(row.id);
   return !item.dirty && ["saved", "queued", "cached"].includes(item.phase);
+}
+function findHistoryRow(id2, date2) {
+  const month = date2.slice(0, 7);
+  const days = month === historyMonth ? historyDays : historyOlder.get(month) || historyNeighbors.get(month);
+  return days instanceof Map ? (days.get(date2) || []).find((row) => row.entity_id === id2) : null;
+}
+function openUnlabelMenu(article) {
+  const { unlabelId: id2, unlabelDate: date2 } = article.dataset, row = findHistoryRow(id2, date2);
+  if (!row || !notesVisible()) return;
+  const escape = (value) => value.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+  const buttons = cardLabels(row).map((name) => `<button type="button" role="menuitem" data-unlabel-name="${escape(name)}" data-unlabel-for="${escape(id2)}" data-unlabel-date="${escape(date2)}">去掉标签「${escape(name)}」</button>`).join("");
+  if (!buttons) return;
+  article.tabIndex = -1;
+  popover(article, buttons, { menu: true, label: "去掉标签" });
+}
+async function dropHistoryLabel(button2) {
+  const { unlabelName: label, unlabelFor: id2, unlabelDate: date2 } = button2.dataset;
+  const root3 = document.querySelector("#daily-notes"), row = findHistoryRow(id2, date2);
+  if (!root3 || !row) return;
+  const status = root3.querySelector("#notes-history-status");
+  status.textContent = `正在去掉「${label}」…`;
+  const error2 = await removeLabelFromOldNote({ id: id2.replace(/^note-entry:/, ""), category: row.category, date: date2 }, label);
+  if (error2) {
+    status.textContent = error2;
+    return;
+  }
+  row.labels = cardLabels(row).filter((name) => name !== label);
+  row.displayLabels = row.labels;
+  row.displayLabel = row.labels.join("、");
+  if (notesVisible() && notesView === "history") paintHistoryRows(root3);
+  status.textContent = `已去掉「${label}」。`;
+}
+async function removeLabelFromOldNote(row, label) {
+  const store = entryStores.get(row.category);
+  if (!store || !notesLabelsVerified) return "标签还没读好，请稍等几秒再试。";
+  if (!store.entry(row.id)) await store.read(row.date);
+  const item = store.entry(row.id);
+  if (!item || item.deleted) return "找不到这条记录，请刷新后再试。";
+  const labels4 = (item.labels || []).filter((name) => name !== label);
+  if (labels4.length === (item.labels || []).length) return "";
+  if (!store.relabelDraft(row.id, labels4)) return "现在改不了标签，请联网后再试。";
+  await store.save(row.id);
+  return !item.dirty && ["saved", "queued", "cached"].includes(item.phase) ? "" : item.error || "没改成功，请稍后再试。";
 }
 async function putInIdeaPool(target) {
   const id2 = target.dataset.noteId || target.closest("[data-note-entry]")?.dataset.noteEntry;

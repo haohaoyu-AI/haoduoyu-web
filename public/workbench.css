@@ -1475,3 +1475,10 @@ body.floating-workbench {
 .sync-status:empty { display:none; }
 .sync-status.is-offline { color:var(--danger); }
 .sidebar-bottom > .sync-status { padding:0 var(--space-14,14px) var(--space-6,6px); }
+/* 时间轴一直往下划：月份分隔和底部「更早」 */
+#notes-history .notes-tl-month { margin:18px 0 10px 4px; font-family:Georgia,"Songti SC","Noto Serif SC",serif; font-size:var(--fs-md, 17px); font-weight:600; color:var(--ink-2, var(--ink)); }
+#notes-history .notes-tl-month:first-child { margin-top:0; }
+#notes-history .notes-tl-more { max-width:720px; padding:8px 0 24px; text-align:center; font-size:var(--fs-xs); color:var(--ink-3); }
+#notes-history .notes-tl-more p { margin:0 0 6px; }
+#notes-history .notes-read-hint { margin:0 0 6px; font-size:var(--fs-xs); color:var(--ink-3); }
+#notes-history [data-unlabel-id] { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
