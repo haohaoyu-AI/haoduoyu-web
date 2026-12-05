@@ -101,7 +101,8 @@ for(const [idx,entry] of journal.entries.entries()) {
   for(const statement of sql.split('--> statement-breakpoint').map(s=>s.trim()).filter(Boolean)) {
     if(idx===3&&['ALTER TABLE `matrix_todos` ADD `deleted_at` text;',
       'ALTER TABLE `matrix_todo_template_links` ADD `created_with_todo` integer DEFAULT 1 NOT NULL;'].includes(statement)) continue;
-    assert.match(statement,/^CREATE (?:TABLE|(?:UNIQUE )?INDEX)\s+`matrix_/,'Only matrix schema belongs in this database');
+    assert.match(statement,idx>=32?/^CREATE (?:TABLE|(?:UNIQUE )?INDEX) IF NOT EXISTS\s+`matrix_/:/^CREATE (?:TABLE|(?:UNIQUE )?INDEX)\s+`matrix_/,
+      'Only matrix schema belongs in this database');
     assert.ok(!/\b(?:INSERT|DELETE|DROP|UPDATE|ALTER)\b/i.test(statement.replace(/ON (?:UPDATE|DELETE) (?:no action|cascade)/gi,'')),
       'Migrations contain no business rows or destructive changes');
     if(statement.startsWith('CREATE TABLE')) tables++;

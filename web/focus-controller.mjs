@@ -169,10 +169,7 @@ async function act(action, extra = {}) {
   const s = focus.session;
   if (!s) return;
   const row = await write(`/focus/sessions/${s.id}/${action}`, {version: s.version, device: deviceName(), ...extra});
-  if (row && action === "finish") {
-    toast(`专注结束，本次 ${formatDuration(row.focused_seconds)}`);
-    if (row.todo_id) focus.todoTotals.delete(row.todo_id);
-  }
+  if (row && action === "finish") toast(`专注结束，本次 ${formatDuration(row.focused_seconds)}`);
   await refreshFocus();
 }
 export const pauseFocus = () => act("pause");
@@ -185,6 +182,8 @@ async function finishOnTime() {
   if (!s || s.status !== "running" || focus.finishing || focus.busy) return;
   const left = remaining();
   if (left === null || left > 0) return;
+  // 失败（断网、限流）后同一次专注一分钟内不再重试，免得每秒都发请求。
+  if (focus.finishFailed?.id === s.id && Date.now() - focus.finishFailed.at < 60000) return;
   focus.finishing = true;
   try {
     const endAt = new Date(Date.now() + left * 1000).toISOString();
@@ -193,8 +192,7 @@ async function finishOnTime() {
     if (row) {
       toast(`专注时间到，本次 ${formatDuration(row.focused_seconds)}`);
       try { navigator.vibrate?.([200, 100, 200]); } catch {}
-      if (row.todo_id) focus.todoTotals.delete(row.todo_id);
-    }
+    } else focus.finishFailed = {id: s.id, at: Date.now()};
     await refreshFocus();
   } finally { focus.finishing = false; }
 }
@@ -265,7 +263,15 @@ export function loadTodoMeta() {
     paintTodoMeta();
   }, 60);
 }
-onFocusChange(() => paintTodoMeta());
+// 进行中的专注换了或结束了（本机、别的设备、统计页删除都算），重读相关待办的累计时间。
+let liveTodo = null;
+onFocusChange(session => {
+  const current = session?.todo_id ?? null;
+  if (liveTodo && liveTodo !== current) { focus.todoTotals.delete(liveTodo); loadTodoMeta(); }
+  liveTodo = current;
+  paintTodoMeta();
+});
+export function forgetTodoTotals() { focus.todoTotals.clear(); loadTodoMeta(); }
 export function todoFocusMenuItems(attributes) {
   return `<button data-action="todo-focus-start" ${attributes}>开始专注</button><button data-action="todo-tag" ${attributes}>设置标签</button>`;
 }

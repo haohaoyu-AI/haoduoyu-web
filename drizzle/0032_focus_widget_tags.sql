@@ -1,4 +1,4 @@
-CREATE TABLE `matrix_focus_sessions` (
+CREATE TABLE IF NOT EXISTS `matrix_focus_sessions` (
   `user_id` text NOT NULL REFERENCES `matrix_users`(`id`) ON DELETE cascade,
   `id` text NOT NULL,
   `status` text NOT NULL CHECK (`status` IN ('running','paused','finished')),
@@ -17,18 +17,18 @@ CREATE TABLE `matrix_focus_sessions` (
   PRIMARY KEY(`user_id`, `id`)
 );
 --> statement-breakpoint
-CREATE INDEX `matrix_focus_session_start` ON `matrix_focus_sessions` (`user_id`,`started_at`);
+CREATE INDEX IF NOT EXISTS `matrix_focus_session_start` ON `matrix_focus_sessions` (`user_id`,`started_at`);
 --> statement-breakpoint
-CREATE INDEX `matrix_focus_session_todo` ON `matrix_focus_sessions` (`user_id`,`todo_id`);
+CREATE INDEX IF NOT EXISTS `matrix_focus_session_todo` ON `matrix_focus_sessions` (`user_id`,`todo_id`);
 --> statement-breakpoint
-CREATE TABLE `matrix_widget_settings` (
+CREATE TABLE IF NOT EXISTS `matrix_widget_settings` (
   `user_id` text PRIMARY KEY NOT NULL REFERENCES `matrix_users`(`id`) ON DELETE cascade,
   `tags_json` text NOT NULL CHECK (json_valid(`tags_json`) AND json_type(`tags_json`) = 'array'),
   `version` integer NOT NULL CHECK (`version` >= 1),
   `updated_at` text NOT NULL
 );
 --> statement-breakpoint
-CREATE TABLE `matrix_todo_tags` (
+CREATE TABLE IF NOT EXISTS `matrix_todo_tags` (
   `user_id` text NOT NULL REFERENCES `matrix_users`(`id`) ON DELETE cascade,
   `todo_id` text NOT NULL,
   `tag` text NOT NULL CHECK (length(`tag`) BETWEEN 1 AND 32),

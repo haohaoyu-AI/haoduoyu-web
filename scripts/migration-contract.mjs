@@ -228,7 +228,9 @@ export async function applyLocalSchemaMigrations(db,{through=Infinity}={}) {
         if(entry.tag===reviewArchiveMigrationTag||entry.tag===reviewDraftStatusMigrationTag||entry.tag===reviewPromptVersionsMigrationTag||entry.tag===labelMigrationTag||entry.tag===labelSetsMigrationTag||entry.tag===reviewAttributionMigrationTag||entry.tag===reviewResourcesMigrationTag||entry.tag===reviewLegacyExtensionsMigrationTag)continue;
         if(entry.idx===3&&['ALTER TABLE `matrix_todos` ADD `deleted_at` text;',
           'ALTER TABLE `matrix_todo_template_links` ADD `created_with_todo` integer DEFAULT 1 NOT NULL;'].includes(statement))continue;
-        assert.match(statement,/^CREATE (?:TABLE|(?:UNIQUE )?INDEX)\s+`matrix_/,'Unreviewed legacy migration statement');
+        // 0032 起新表用 IF NOT EXISTS：Worker 可能已先建好，再执行迁移不报错。
+        assert.match(statement,entry.idx>=32?/^CREATE (?:TABLE|(?:UNIQUE )?INDEX) IF NOT EXISTS\s+`matrix_/:/^CREATE (?:TABLE|(?:UNIQUE )?INDEX)\s+`matrix_/,
+          'Unreviewed legacy migration statement');
         assert.ok(!/\b(?:INSERT|DELETE|DROP|UPDATE|ALTER)\b/i.test(statement.replace(/ON (?:UPDATE|DELETE) (?:no action|cascade)/gi,'')),
           'Unreviewed legacy mutation');
       }

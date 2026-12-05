@@ -1,7 +1,8 @@
 // 专注记录、挂件标签设置、待办标签的三张新表（迁移 0032）。
 // 生产 D1 不经发布流程执行迁移，所以 Worker 第一次用到这些接口时，用同样的 DDL 补建
 // （只有 CREATE ... IF NOT EXISTS，只碰这三张新表，不改旧表、不写数据）。
-// drizzle/0032_focus_widget_tags.sql 必须与这里逐条一致（去掉 IF NOT EXISTS），测试会核对。
+// drizzle/0032_focus_widget_tags.sql 与这里逐条一致（都带 IF NOT EXISTS），测试会核对；
+// 所以先被 Worker 建好后，再按常规流程执行 0032 也不会报错。
 export const FOCUS_SCHEMA=Object.freeze([
   'CREATE TABLE `matrix_focus_sessions` (\n'+
   '  `user_id` text NOT NULL REFERENCES `matrix_users`(`id`) ON DELETE cascade,\n'+
@@ -38,7 +39,8 @@ export const FOCUS_SCHEMA=Object.freeze([
   ');',
 ]);
 export const FOCUS_TABLES=Object.freeze(['matrix_focus_sessions','matrix_widget_settings','matrix_todo_tags']);
-const ensureSql=FOCUS_SCHEMA.map(sql=>sql.replace(/^CREATE (TABLE|INDEX) /,'CREATE $1 IF NOT EXISTS '));
+export const FOCUS_DDL=Object.freeze(FOCUS_SCHEMA.map(sql=>sql.replace(/^CREATE (TABLE|INDEX) /,'CREATE $1 IF NOT EXISTS ')));
+const ensureSql=FOCUS_DDL;
 const ready=new WeakMap();
 /** 每个 isolate 对每个数据库只核对一次；失败时下次请求再试。 */
 export function ensureFocusSchema(db) {

@@ -5,7 +5,7 @@ import {bjtDate} from "../core/format.mjs";
 import {state} from "../core/state.mjs";
 import {replacePageContent} from "../ui/entry.mjs";
 import {toast} from "../ui/toast.mjs";
-import {formatDuration, onFocusChange, refreshFocus} from "../focus-controller.mjs";
+import {forgetTodoTotals, formatDuration, onFocusChange, refreshFocus} from "../focus-controller.mjs";
 
 const view = {period: "day", date: "", label: "", data: null, tags: null, error: ""};
 const PERIODS = [["day", "今天"], ["week", "本周"], ["month", "本月"]];
@@ -89,22 +89,30 @@ ${list("按待办", data.todos, row => e(row.todo_text || "（待办）"))}${ses
 }
 export function renderFocusPage() { return renderBody(); }
 function paint() { if (state.page === "focus" && $("#page-content")) replacePageContent(renderBody(), false); }
+let loadTicket = 0;
 export async function loadFocusPage(context) {
   if (!view.date) view.date = bjtDate();
+  const ticket = ++loadTicket;
   const params = new URLSearchParams({period: view.period, date: view.date});
   if (view.label) params.set("label", view.label);
   try {
     const [data, settings] = await Promise.all([api("/focus/summary?" + params, {context}),
       view.tags ? null : api("/widget-settings", {context}).catch(() => null)]);
+    if (ticket !== loadTicket) return renderBody(); // 点得快时，只认最后一次的结果
     if (settings) view.tags = settings.available.filter(tag => tag !== "全部");
     view.data = data; view.error = "";
   } catch (error) {
     if (error.name === "AbortError") throw error;
-    view.error = error.message; view.data = null;
+    if (ticket === loadTicket) { view.error = error.message; view.data = null; }
   }
   return renderBody();
 }
-async function reload() { view.data = null; paint(); await loadFocusPage(); paint(); }
+async function reload() {
+  view.data = null; paint();
+  const ticket = loadTicket + 1;
+  await loadFocusPage();
+  if (ticket === loadTicket) paint();
+}
 export function setFocusPeriod(period) { view.period = period; view.date = bjtDate(); return reload(); }
 export function setFocusLabel(label) { view.label = label; return reload(); }
 export function shiftFocusPeriod(step) { view.date = step ? shiftPeriod(step) : bjtDate(); return reload(); }
@@ -113,7 +121,7 @@ export async function deleteFocusSession({target}) {
   if (!confirm("删除这条专注记录？删除后不再计入统计。")) return;
   try {
     await api("/focus/sessions/" + encodeURIComponent(target.dataset.id), {method: "DELETE", body: {version: Number(target.dataset.version)}});
-    toast("已删除");
+    toast("已删除"); forgetTodoTotals();
   } catch (error) { toast(error.message || "没有删掉，请重试", true); }
   await refreshFocus(); await reload();
 }

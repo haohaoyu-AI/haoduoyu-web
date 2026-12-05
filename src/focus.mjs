@@ -110,7 +110,8 @@ async function ownerReady(store,owner) {
 }
 async function reader(store,request,owner,env,origin) {
   const actor=await noteEditor(store,request,owner,env,'notes',origin);
-  if(!actor)throw fail(401,'UNAUTHORIZED','请先登录');
+  // 403 而不是 401：前端把 401 当作登录失效，会把其他登录身份踢出去。
+  if(!actor)throw fail(403,'FORBIDDEN','专注记录只对网站主人开放');
   return actor;
 }
 async function activeRow(store,owner) {

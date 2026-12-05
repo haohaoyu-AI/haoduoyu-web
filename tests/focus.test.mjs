@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import worker from '../dist/server/index.js';
 import {fixture} from './harness.mjs';
-import {FOCUS_SCHEMA} from '../src/focus-schema.mjs';
+import {FOCUS_DDL} from '../src/focus-schema.mjs';
 import {periodRange,splitByDay} from '../src/focus.mjs';
 
 async function setup(t) {
@@ -21,7 +21,7 @@ async function setup(t) {
 
 test('migration 0032 matches the lazily created schema',async()=>{
   const sql=await readFile(new URL('../drizzle/0032_focus_widget_tags.sql',import.meta.url),'utf8');
-  assert.deepEqual(sql.split('--> statement-breakpoint').map(s=>s.trim()),FOCUS_SCHEMA.map(s=>s.trim()));
+  assert.deepEqual(sql.split('--> statement-breakpoint').map(s=>s.trim()),FOCUS_DDL.map(s=>s.trim()));
 });
 
 test('Beijing day split and period ranges',()=>{
@@ -37,7 +37,7 @@ test('focus sessions relay across devices and add up by day, label and todo',asy
   const {call}=await setup(t);
   const empty=await call('GET','/focus/current');
   assert.equal(empty.status,200);assert.equal(empty.data.session,null);assert.equal(empty.data.today.total_seconds,0);
-  assert.equal((await call('GET','/focus/current',undefined,{mode:'0'})).status,401);
+  assert.equal((await call('GET','/focus/current',undefined,{mode:'0'})).status,403);
   const todo=randomUUID(),sid=randomUUID();
   const body={id:sid,label:'工作',todo_id:todo,todo_text:'写周报',planned_minutes:25,device:'家里电脑'};
   assert.equal((await call('POST','/focus/sessions',body,{origin:'https://other.example'})).status,403);
