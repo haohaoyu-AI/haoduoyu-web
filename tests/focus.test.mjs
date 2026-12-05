@@ -179,3 +179,11 @@ test('backup v21 carries focus records, widget tags and todo tags, and restores 
   bad.sha256=digest(JSON.stringify(stable(bad.data)));
   await assert.rejects(restoreIntoEmptyDatabase((await fixture(t,{bootstrap:false})).db,bad,{allowEmptyRestore:true}),e=>e.code==='INVALID_BACKUP');
 });
+
+test('a paused or forgotten session does not block offline records outside its counted time',async t=>{
+  const {call}=await setup(t),sid=randomUUID();
+  assert.equal((await call('POST','/focus/sessions',{id:sid})).status,200);
+  assert.equal((await call('POST','/focus/sessions/'+sid+'/pause',{version:1})).status,200);
+  const now=Date.now(),later={id:randomUUID(),started_at:new Date(now+1000).toISOString(),ended_at:new Date(now+61000).toISOString(),focused_seconds:60};
+  assert.equal((await call('POST','/focus/records',later)).status,200);
+});

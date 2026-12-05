@@ -97,7 +97,9 @@ export async function openFocusPanel({todo = null, label} = {}) {
   focus.message = "";
   openModal("专注", `<div id="focus-panel" class="focus-panel" aria-live="polite"></div>`);
   paintFocusPanel();
-  await Promise.all([focusTags(), refreshFocus()]);
+  const [tags] = await Promise.all([focusTags(), refreshFocus()]);
+  // 记住的标签在碎碎念里删掉或归档了，就不再默认选它。
+  if (draft.label && !tags.includes(draft.label)) draft.label = null;
   paintFocusPanel();
 }
 function chips(name, options, selected) {
@@ -168,7 +170,7 @@ async function write(path, body, method = "POST") {
       panelMessage(error.code === "FOCUS_ACTIVE" ? "另一台设备已经开始了专注，可以在这里接着操作。" : "专注在其他设备上有变化，已刷新。");
     } else panelMessage(error.message || "没有保存，请重试");
     return null;
-  } finally { focus.busy = false; }
+  } finally { focus.busy = false; paintFocusPanel(); } // 失败（断网）时按钮也要恢复可点
 }
 export async function startFocus() {
   const body = {id: crypto.randomUUID(), device: deviceName()};
@@ -274,7 +276,10 @@ export function loadTodoMeta() {
       for (const row of Array.isArray(totals?.todos) ? totals.todos : []) if (Number.isFinite(row?.seconds)) focus.todoTotals.set(row.todo_id, row.seconds);
       const tagMap = tags?.tags && typeof tags.tags === "object" ? tags.tags : {};
       for (const [id, tag] of Object.entries(tagMap)) if (typeof tag === "string") focus.todoTags.set(id, tag);
-    } catch { /* 读不到就先不显示 */ }
+    } catch (error) {
+      // 4xx（没权限、参数不对）重试也没用：记成已读，免得每次重画都再请求。断网等情况下次再试。
+      if (error?.status >= 400 && error.status < 500) for (const id of ids) focus.todoTotals.set(id, 0);
+    }
     finally { ids.forEach(id => focus.pendingIds.delete(id)); }
     paintTodoMeta();
   }, 60);
@@ -302,7 +307,7 @@ export async function openTodoTag({id, text}) {
 <div class="focus-chips">${[["", "不设标签"], ...tags.map(tag => [tag, tag])].map(([value, label]) =>
   `<button class="btn small${value === current ? " is-on" : ""}" type="button" data-action="todo-tag-pick" data-id="${e(id)}" ` +
   `data-value="${e(value)}" aria-pressed="${value === current}">${e(label)}</button>`).join("")}</div>
-<p class="muted">标签和碎碎念用同一套；新标签请先在碎碎念里建。开始专注时会自动带上这个标签。</p><p class="form-message" role="alert">${e(focus.message)}</p></div>`);
+<p class="muted">标签和碎碎念用同一套；新标签请先在碎碎念里建。开始专注时会自动带上这个标签。</p><p class="form-message" role="alert"></p></div>`);
 }
 export async function pickTodoTag({target}) {
   const id = target.dataset.id, tag = target.dataset.value || null;

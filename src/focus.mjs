@@ -60,6 +60,16 @@ const iso=ms=>new Date(ms).toISOString();
 const segmentsOf=row=>JSON.parse(row.segments_json);
 // 一次专注最多计多久：定了时长的按计划时长封顶（到点没关也不多算），不限时的最多 24 小时。
 const limitMs=planned=>planned?Math.min(planned*1000,MAX_SESSION_MS):MAX_SESSION_MS;
+/** 实际计入的时段（进行中的按现在算，超过封顶的部分不算）。 */
+function countedSpans(segments,now,planned=null) {
+  const out=[];let budget=limitMs(planned);
+  for(const [start,rawEnd] of segments) {
+    if(budget<=0)break;
+    const end=Math.min(rawEnd??now,start+budget);
+    if(end>start){out.push([start,end]);budget-=end-start;}
+  }
+  return out;
+}
 function focusedMs(segments,now,planned=null) {
   let total=0;
   for(const [start,end] of segments)total+=Math.max(0,(end??now)-start);
@@ -311,11 +321,14 @@ function importRecord(input) {
         throw fail(409,'IDEMPOTENCY_CONFLICT','这个专注标识已用于其他记录');
       return {replayed:true,value:sessionView(existing,now)};
     }
-    // 和已有专注时间重叠的不收，免得同一段时间算两遍（比如离线时另一台设备也在专注）。
-    const overlap=await store.get('SELECT id FROM matrix_focus_sessions WHERE user_id=? AND deleted_at IS NULL AND started_at<? AND (ended_at IS NULL OR ended_at>?) LIMIT 1',
-      owner,iso(end),iso(Math.max(start,end-seconds*1000)));
-    if(overlap)throw fail(409,'FOCUS_OVERLAP','这段时间已经有专注记录了');
-    const time=iso(now),segments=[[Math.max(start,end-seconds*1000),end]];
+    // 和已有专注真正计时的时段重叠的不收，免得同一段时间算两遍（比如离线时另一台设备也在专注）。
+    // 按每段计时比，暂停中的、忘了结束的旧专注不会挡住补交。
+    const from=Math.max(start,end-seconds*1000);
+    const nearby=await store.all('SELECT segments_json,planned_seconds FROM matrix_focus_sessions WHERE user_id=? AND deleted_at IS NULL AND started_at<? AND (ended_at IS NULL OR ended_at>?) LIMIT 50',
+      owner,iso(end),iso(from));
+    if(nearby.some(row=>countedSpans(segmentsOf(row),now,row.planned_seconds).some(([a,b])=>a<end&&b>from)))
+      throw fail(409,'FOCUS_OVERLAP','这段时间已经有专注记录了');
+    const time=iso(now),segments=[[from,end]];
     const row={id:sessionId,status:'finished',...value,segments_json:JSON.stringify(segments),started_at:iso(start),ended_at:iso(end),
       version:1,created_at:time,updated_at:time};
     store.queue('INSERT INTO matrix_focus_sessions(user_id,id,status,label,todo_id,todo_text,planned_seconds,segments_json,started_at,ended_at,device,version,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)',

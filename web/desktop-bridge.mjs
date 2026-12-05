@@ -54,7 +54,13 @@ function installDraftCapture(page) {
 }
 /** 网站给桌面端的新增桥接：待办标签、备注、挂件标签、专注。 */
 function bridgeExtras(workspace, updateTodo) {
-  const tagged = (row, tag) => ({...row, tag: tag ?? todoTagOf(row.id)});
+  async function tagged(row, tag) {
+    if (tag !== undefined) return {...row, tag};
+    let known = todoTagOf(row.id);
+    // 本页没缓存这条待办的标签时，去网站读一次，不要回一个错的 null。
+    if (known === null) known = (await api('/todo-tags?ids=' + checkedId(row.id)).catch(() => null))?.tags?.[row.id] ?? null;
+    return {...row, tag: known};
+  }
   async function saveTag(id, tag) {
     const saved = await api('/todo-tags/' + checkedId(id), {method: 'PUT', body: {tag: tag || null}});
     rememberTodoTag(id, saved.tag);
@@ -70,7 +76,10 @@ function bridgeExtras(workspace, updateTodo) {
     async createTodo({id, date, text, tag, expectedScope}) {
       workspace(expectedScope);
       const row = await updateTodo(api('/todos', {method: 'POST', body: {id: checkedId(id), date: day(date), text}}));
-      return tagged(row, tag ? await saveTag(row.id, tag) : null);
+      if (!tag) return {...row, tag: null};
+      // 待办已经建好了：标签没存上也照样返回这一行，另附 tag_error，免得桌面端以为没建成又重建。
+      try { return {...row, tag: await saveTag(row.id, tag)}; }
+      catch (error) { return {...row, tag: null, tag_error: error?.message || '标签没有保存'}; }
     },
     async setTodoNote({id, note, version, expectedScope}) {
       workspace(expectedScope);

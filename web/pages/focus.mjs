@@ -7,7 +7,7 @@ import {replacePageContent} from "../ui/entry.mjs";
 import {toast} from "../ui/toast.mjs";
 import {forgetTodoTotals, formatDuration, onFocusChange, refreshFocus} from "../focus-controller.mjs";
 
-const view = {period: "day", date: "", label: "", data: null, tags: null, error: ""};
+const view = {period: "day", date: "", label: "", data: null, tags: null, error: "", moved: false};
 const PERIODS = [["day", "今天"], ["week", "本周"], ["month", "本月"]];
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 const shiftDay = (day, n) => new Date(Date.parse(day + "T00:00:00Z") + n * 86400000).toISOString().slice(0, 10);
@@ -91,7 +91,8 @@ export function renderFocusPage() { return renderBody(); }
 function paint() { if (state.page === "focus" && $("#page-content")) replacePageContent(renderBody(), false); }
 let loadTicket = 0;
 export async function loadFocusPage(context) {
-  if (!view.date) view.date = bjtDate();
+  // 进页面时回到当前（过了零点也不会停在昨天）；用户自己翻到别的日子才保留。
+  if (!view.date || context && !view.moved) view.date = bjtDate();
   const ticket = ++loadTicket;
   const params = new URLSearchParams({period: view.period, date: view.date});
   if (view.label) params.set("label", view.label);
@@ -114,9 +115,9 @@ async function reload() {
   await loadFocusPage();
   if (ticket === loadTicket) paint();
 }
-export function setFocusPeriod(period) { view.period = period; view.date = bjtDate(); return reload(); }
+export function setFocusPeriod(period) { view.period = period; view.date = bjtDate(); view.moved = false; return reload(); }
 export function setFocusLabel(label) { view.label = label; return reload(); }
-export function shiftFocusPeriod(step) { view.date = step ? shiftPeriod(step) : bjtDate(); return reload(); }
+export function shiftFocusPeriod(step) { view.date = step ? shiftPeriod(step) : bjtDate(); view.moved = Boolean(step); return reload(); }
 export const reloadFocusPage = reload;
 export async function deleteFocusSession({target}) {
   if (!confirm("删除这条专注记录？删除后不再计入统计。")) return;
