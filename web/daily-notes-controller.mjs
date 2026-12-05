@@ -13,6 +13,7 @@ import {paintNoteEntries, IDEA_LABEL} from './pages/daily-notes.mjs';
 import {openNoteTodo} from './pages/ideas.mjs';
 import {closePopover, popover} from './ui/popover.mjs';
 import {paintBodySummary} from './body-summary-controller.mjs';
+import {registerLongPress} from './notes-long-press.mjs';
 import {cardLabels, historyModeFor, noteCardKind, paintNoteCards, rememberHistoryMode} from './notes-cards.mjs';
 import {renderLogin} from './pages/login.mjs';
 import {getOfflineRuntime, onOfflineRuntime} from './offline/runtime.mjs';
@@ -30,6 +31,8 @@ let notesStore, entryStore, notesIdentity = '', notesEventsRegistered = false,
 let notesView = 'today', historyMonth = '', historyDate = '', historyDays = new Map(), historySequence = 0;
 // 相邻月份的记录只给「按周」卡片数跨月的周和上周用，只读、按月缓存。
 let historyNeighbors = new Map();
+// 时间轴往下划时接着读的更早月份（新到旧）。month → days，按读到的顺序。
+let historyOlder = new Map(), historyOlderState = {loading:'', empty:0, done:false, error:''}, historyOlderObserver = null;
 let scoreByDate = new Map(), scoreRecord = {date:'', score:null, version:0, status:'', saveId:'', pending:null, canEdit:false};
 let historyActiveLoad = null;
 let notesSelectedLabel = '生活', notesLabels = [], notesArchivedLabels = [], notesLabelsVerified = false,
@@ -733,8 +736,14 @@ const node = (tag, className, text) => {
 const rowLabels = row => (row.displayLabels || [row.displayLabel]).filter(Boolean);
 const byTime = direction => (a, b) => direction * String(a.updated_at || '').localeCompare(String(b.updated_at || ''));
 /** Reading view of one note: the time in small type above the text, no box (as in a paper diary). */
-function historyCard(row) {
+// 新版碎碎念可以长按去掉标签；旧的逐日记录只读。
+function markUnlabel(element, row, date) {
+  if (row.source !== 'note_entry' || !cardLabels(row).length) return;
+  element.dataset.unlabelId = row.entity_id; element.dataset.unlabelDate = date;
+}
+function historyCard(row, date) {
   const article = node('article', 'notes-read-entry');
+  markUnlabel(article, row, date);
   const head = node('div', 'notes-read-head');
   head.append(node('span', 'notes-read-time', monthTime(row.updated_at)), node('span', 'notes-read-tags', rowLabels(row).join(' · ')));
   article.append(head, node('div', 'notes-read-text', row.text)); return article;
@@ -749,21 +758,82 @@ function timelineDay(date, items) {
   card.append(node('span', 'notes-tl-preview', items.map(row => `${monthTime(row.updated_at)} ${row.text}`).join('\n')));
   const score = scoreByDate.get(date), tags = [...new Set(items.flatMap(rowLabels))].join(' · ');
   card.append(node('span', 'notes-tl-foot', [tags, items.length + ' 条', score ? score + '分' : ''].filter(Boolean).join(' · ')));
-  button.append(when, node('span', 'notes-tl-dot'), card); return button;
+  // 时间轴上长按这一天：一条就直接列标签，几条就每条分开列。
+  const editable = items.filter(row => row.source === 'note_entry' && cardLabels(row).length);
+  if (editable.length === 1) markUnlabel(button, editable[0], date);
+  else if (editable.length > 1) { button.dataset.unlabelIds = editable.map(row => row.entity_id).join(' '); button.dataset.unlabelDate = date; }
+    button.append(when, node('span', 'notes-tl-dot'), card); return button;
 }
-function paintTimeline(list, shown, order, open, backTo = '时间轴', days = historyDays) {
+function paintTimeline(list, shown, order, open, backTo = '时间轴', days = historyDays, more = false) {
   const direction = order === 'asc' ? 1 : -1;
+  historyOlderObserver?.disconnect(); historyOlderObserver = null;
   if (open) {
     const rows = (days.get(open) || []).filter(shown).sort(byTime(1));
     const back = node('button', 'notes-read-back', '← 返回' + backTo); back.type = 'button'; back.dataset.historyBack = '1';
-    list.replaceChildren(back, node('h3', 'notes-read-title', dayLine(open, rows.length)), ...rows.map(historyCard));
+    const hint = rows.some(row => row.source === 'note_entry' && cardLabels(row).length) ?
+      [node('p', 'notes-read-hint', '标签加错了？长按那一条（电脑上右键）可以去掉标签。')] : [];
+    list.replaceChildren(back, node('h3', 'notes-read-title', dayLine(open, rows.length)), ...hint, ...rows.map(row => historyCard(row, open)));
     return rows;
   }
-  const groups = [...historyDays.entries()].sort(([a], [b]) => direction * a.localeCompare(b))
-    .map(([date, items]) => [date, items.filter(shown).sort(byTime(1))]).filter(([, items]) => items.length);
-  const wrap = node('div', 'notes-tl'); wrap.append(...groups.map(([date, items]) => timelineDay(date, items)));
-  list.replaceChildren(wrap);
-  return groups.flatMap(([, items]) => items);
+  const sources = [[historyMonth, historyDays], ...(more ? historyOlder : [])];
+  const wrap = node('div', 'notes-tl'), shownRows = [];
+  for (const [month, monthDays] of sources) {
+    const groups = [...monthDays.entries()].sort(([a], [b]) => direction * a.localeCompare(b))
+      .map(([date, items]) => [date, items.filter(shown).sort(byTime(1))]).filter(([, items]) => items.length);
+    if (!groups.length) continue;
+    if (more) wrap.append(node('h3', 'notes-tl-month', `${Number(month.slice(0, 4))}年${Number(month.slice(5))}月`));
+    wrap.append(...groups.map(([date, items]) => timelineDay(date, items)));
+    shownRows.push(...groups.flatMap(([, items]) => items));
+  }
+  list.replaceChildren(wrap, ...(more ? [olderFooter(list)] : []));
+  return shownRows;
+}
+/** 时间轴底部：划到这里自动读上一个月；读不到时给一个按钮重试。 */
+function olderFooter(list) {
+  const foot = node('div', 'notes-tl-more'), state = historyOlderState;
+  const last = [...historyOlder.keys()].at(-1) || historyMonth;
+  if (state.done) { foot.append(node('p', '', '更早没有记录了。')); return foot; }
+  if (state.loading) { foot.append(node('p', '', `正在读 ${Number(state.loading.slice(5))}月…`)); return foot; }
+  if (state.error) foot.append(node('p', '', state.error));
+  let next = '';
+  try { next = shiftNoteMonth(last, -1); } catch { foot.append(node('p', '', '更早没有记录了。')); return foot; }
+  const button = node('button', 'btn text', `看 ${Number(next.slice(0, 4))}年${Number(next.slice(5))}月`);
+  button.type = 'button'; button.dataset.historyOlder = '1'; foot.append(button);
+  if (!state.error && typeof IntersectionObserver === 'function') {
+    historyOlderObserver = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) void loadOlderMonth(list.closest('#daily-notes'));
+    }, {rootMargin: '600px 0px'});
+    historyOlderObserver.observe(foot);
+  }
+  return foot;
+}
+async function loadOlderMonth(root) {
+  const state = historyOlderState;
+  if (!root || state.loading || state.done) return;
+  let target;
+  try { target = shiftNoteMonth([...historyOlder.keys()].at(-1) || historyMonth, -1); } catch { state.done = true; return; }
+  const base = historyMonth, older = historyOlder, expected = notesIdentityNow();
+  const same = () => base === historyMonth && older === historyOlder && expected === notesIdentityNow();
+  state.loading = target; state.error = '';
+  if (notesVisible() && notesView === 'history') paintHistoryRows(root);
+  try {
+    const value = await apiNetwork('/note-entries/month?month=' + encodeURIComponent(target), {headers:{'X-Note-Labels-Version':'3'}});
+    const days = checkedNoteMonth(value, target);
+    try {
+      const scored = await api('/daily-scores?month=' + encodeURIComponent(target));
+      if (same() && scored?.month === target && Array.isArray(scored.items)) for (const item of scored.items) scoreByDate.set(item.date, item.score);
+    } catch { /* 分数读不到也照样显示碎碎念。 */ }
+    if (!same()) return;
+    older.set(target, days);
+    state.empty = [...days.values()].some(items => items.length) ? 0 : state.empty + 1;
+    // 连着一年都没有记录，就当到头了。
+    if (state.empty >= 12) state.done = true;
+  } catch (error) {
+    if (same()) state.error = `${Number(target.slice(5))}月读取失败：` + (error.message || '请联网重试。');
+  } finally {
+    if (same()) state.loading = '';
+    if (same() && notesVisible() && notesView === 'history' && root.isConnected) paintHistoryRows(root);
+  }
 }
 function neighborMonths(month) {
   const today = dailyNotesToday().slice(0, 7);
@@ -803,7 +873,7 @@ function paintHistoryCards(root, list, label, shown, order) {
     }
   }
   return paintNoteCards(list, {label, rows, monthDays, knownMonths, month: historyMonth, today: dailyNotesToday(), order,
-    dayTitle, time: monthTime, labels: cardLabels});
+    dayTitle, time: monthTime, labels: cardLabels, mark: markUnlabel});
 }
 function paintHistoryRows(root) {
   const label = root.querySelector('#notes-history-label').value;
@@ -818,7 +888,7 @@ function paintHistoryRows(root) {
   orderButton.dataset.historyOrder = order;
   orderButton.textContent = order === 'asc' ? '↑ 旧到新' : '↓ 新到旧';
   const date = root.dataset.historyOpenDay || '';
-  const days = date.startsWith(historyMonth) ? historyDays : historyNeighbors.get(date.slice(0, 7));
+  const days = date.startsWith(historyMonth) ? historyDays : historyOlder.get(date.slice(0, 7)) || historyNeighbors.get(date.slice(0, 7));
   const open = days instanceof Map && days.has(date) ? date : '';
   orderButton.hidden = Boolean(open);
   const modeSwitch = root.querySelector('.notes-mode-switch');
@@ -827,14 +897,19 @@ function paintHistoryRows(root) {
     for (const button of modeSwitch.querySelectorAll('[data-history-mode]'))
       button.setAttribute('aria-pressed', String(button.dataset.historyMode === mode));
   }
+  // 时间轴「新到旧」时不分月份，一直往下划到更早的月份。
+  const more = mode === 'timeline' && !open && order === 'desc';
   const rows = mode === 'cards' && !open ? paintHistoryCards(root, list, label, shown, order) :
     paintTimeline(list, mode === 'cards' && open ? item => cardLabels(item).includes(root.dataset.openLabel) : shown,
-      order, open, mode === 'cards' ? '卡片' : '时间轴', days);
-  const total = [...historyDays.values()].flat().filter(shown).length;
+      order, open, mode === 'cards' ? '卡片' : '时间轴', days, more);
+  const loaded = more ? [historyDays, ...historyOlder.values()] : [historyDays];
+  const total = loaded.flatMap(map => [...map.values()].flat()).filter(shown).length;
+  const lastMonth = more ? [...historyOlder.keys()].at(-1) : '';
+  const span = lastMonth ? `${Number(lastMonth.slice(5))}月–${Number(historyMonth.slice(5))}月` : `${Number(historyMonth.slice(5))}月`;
   root.querySelector('#notes-history-summary').textContent =
-    `${Number(historyMonth.slice(5))}月${label ? `「${label}」` : mode === 'cards' ? '有标签的记录' : ''}共 ${total} 条`;
+    `${span}${label ? `「${label}」` : mode === 'cards' ? '有标签的记录' : ''}共 ${total} 条`;
   // Notes not yet synced live on their own day's page, so an empty answer here says where else to look.
-  root.querySelector('#notes-history-status').textContent = rows.length ? '' :
+  root.querySelector('#notes-history-status').textContent = rows.length || more && !historyOlderState.done ? '' :
     mode === 'cards' && !label ? '这个月没有带标签的记录。' : label ? '这个月没有这个标签的记录。' : '这个月还没有记录（未同步的内容在当天页面查看）。';
 }
 function applyHistoryMonth(root, month, days, chosenDate) {
@@ -846,7 +921,9 @@ function applyHistoryMonth(root, month, days, chosenDate) {
   const withNotes = dates.filter(date => (days.get(date) || []).length);
   const selected = (days.get(picked) || []).length || !withNotes.length ? picked :
     withNotes.filter(date => date <= picked).at(-1) || withNotes[0];
-  if (historyMonth !== month) root.dataset.historyOpenDay = '';
+  if (historyMonth !== month) {
+    root.dataset.historyOpenDay = ''; historyOlder = new Map(); historyOlderState = {loading:'', empty:0, done:false, error:''};
+  }
   historyMonth = month; historyDays = days; historyNeighbors = new Map();
   root.dataset.historyLoadedMonth = month;
   root.querySelector('#notes-history-month').value = month;
@@ -871,7 +948,7 @@ async function loadHistory(month = '', chosenDate = '') {
     try {
       const scored = await api('/daily-scores?month=' + encodeURIComponent(target));
       if (active() && scored?.month === target && Array.isArray(scored.items))
-        scoreByDate = new Map(scored.items.map(item => [item.date, item.score]));
+        for (const item of scored.items) scoreByDate.set(item.date, item.score);
     } catch { /* 月份分数缺失时仍显示碎碎念。 */ }
     if (!active()) return;
     applyHistoryMonth(root, target, days, historyActiveLoad.chosenDate || historyDate || dailyNotesRouteDate());
@@ -976,10 +1053,14 @@ function historyViewClick(root, target) {
   if (!historyOpen && !historyBack && !historyOrder && !historyMode) return false;
   if (historyMode) rememberHistoryMode(historyMode);
   if (historyOpen) root.dataset.openLabel = target.closest('[data-card-label]')?.dataset.cardLabel || '';
+  const previousDay = /^\d{4}-\d{2}-\d{2}$/.test(root.dataset.historyOpenDay || '') ? root.dataset.historyOpenDay : '';
   if (historyOpen || historyBack) root.dataset.historyOpenDay = historyOpen || '';
   if (historyOrder) root.dataset.historySort = historyOrder === 'asc' ? 'desc' : 'asc';
   if (historyMonth) paintHistoryRows(root);
-  if (historyOpen || historyBack) root.querySelector('#notes-history-list')?.scrollIntoView?.({block:'start'});
+  // 返回时回到刚才打开的那一天，不用从头再划。
+  const day = historyBack && previousDay ? root.querySelector(`#notes-history-list [data-history-open="${previousDay}"]`) : null;
+  if (day) day.scrollIntoView?.({block:'center'});
+  else if (historyOpen || historyBack) root.querySelector('#notes-history-list')?.scrollIntoView?.({block:'start'});
   return true;
 }
 // 点置顶按钮：切到时间轴，只看这个标签。
@@ -1062,6 +1143,15 @@ async function handleNotesClick(event) {
 }
 function registerDailyNotesSurfaceEvents() {
   document.addEventListener('click', event => { void handleNotesClick(event); });
+  document.addEventListener('click', event => {
+    const older = event.target.closest('[data-history-older]');
+    if (older && older.closest('#daily-notes')) {
+      event.preventDefault(); historyOlderState.error = ''; void loadOlderMonth(older.closest('#daily-notes')); return;
+    }
+    const drop = event.target.closest('[data-unlabel-name]');
+    if (drop) { event.preventDefault(); closePopover({restoreFocus:false}); void dropHistoryLabel(drop); }
+  });
+  registerLongPress('#daily-notes :is([data-unlabel-id],[data-unlabel-ids])', openUnlabelMenu);
   setNoteSuggestRepaint(() => paintDailyNotesPage());
   setLabelBackfillRepaint(() => paintDailyNotesPage());
   document.addEventListener('click', event => {
@@ -1197,6 +1287,54 @@ async function addLabelToOldNote(row, label) {
   if (!store.relabelDraft(row.id, [...new Set([...(item.labels || []), label])])) return false;
   await store.save(row.id);
   return !item.dirty && ['saved', 'queued', 'cached'].includes(item.phase);
+}
+// 长按阅读页里的一条：列出它的标签，点哪个就去掉哪个。
+function findHistoryRow(id, date) {
+  const month = date.slice(0, 7);
+  const days = month === historyMonth ? historyDays : historyOlder.get(month) || historyNeighbors.get(month);
+  return days instanceof Map ? (days.get(date) || []).find(row => row.entity_id === id) : null;
+}
+function openUnlabelMenu(article) {
+  const {unlabelId, unlabelIds, unlabelDate: date} = article.dataset;
+  if (!notesVisible()) return;
+  const rows = (unlabelIds ? unlabelIds.split(' ') : [unlabelId]).map(id => findHistoryRow(id, date)).filter(Boolean);
+  const escape = value => value.replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+  const many = rows.length > 1;
+  const buttons = rows.map(row => {
+    const preview = monthTime(row.updated_at) + ' ' + row.text.slice(0, 24) + (row.text.length > 24 ? '…' : '');
+    const head = many ? `<p class="notes-unlabel-note">${escape(preview)}</p>` : '';
+    return head + cardLabels(row).map(name => `<button type="button" role="menuitem" data-unlabel-name="${escape(name)}" ` +
+      `data-unlabel-for="${escape(row.entity_id)}" data-unlabel-date="${escape(date)}">去掉标签「${escape(name)}」</button>`).join('');
+  }).join('');
+  if (!buttons) return;
+  article.tabIndex = -1;
+  popover(article, buttons, {menu: true, label: '去掉标签'});
+}
+async function dropHistoryLabel(button) {
+  const {unlabelName: label, unlabelFor: id, unlabelDate: date} = button.dataset;
+  const root = document.querySelector('#daily-notes'), row = findHistoryRow(id, date);
+  if (!root || !row) return;
+  const status = root.querySelector('#notes-history-status');
+  status.textContent = `正在去掉「${label}」…`;
+  const error = await removeLabelFromOldNote({id: id.replace(/^note-entry:/, ''), category: row.category, date}, label);
+  if (error) { status.textContent = error; return; }
+  // 本地这份月记录也跟着改，周统计和时间轴马上变。
+  row.labels = cardLabels(row).filter(name => name !== label);
+  row.displayLabels = row.labels; row.displayLabel = row.labels.join('、');
+  if (notesVisible() && notesView === 'history') paintHistoryRows(root);
+  status.textContent = `已去掉「${label}」。`;
+}
+async function removeLabelFromOldNote(row, label) {
+  const store = entryStores.get(row.category);
+  if (!store || !notesLabelsVerified) return '标签还没读好，请稍等几秒再试。';
+  if (!store.entry(row.id)) await store.read(row.date);
+  const item = store.entry(row.id);
+  if (!item || item.deleted) return '找不到这条记录，请刷新后再试。';
+  const labels = (item.labels || []).filter(name => name !== label);
+  if (labels.length === (item.labels || []).length) return '';
+  if (!store.relabelDraft(row.id, labels)) return '现在改不了标签，请联网后再试。';
+  await store.save(row.id);
+  return !item.dirty && ['saved', 'queued', 'cached'].includes(item.phase) ? '' : item.error || '没改成功，请稍后再试。';
 }
 async function putInIdeaPool(target) {
   const id = target.dataset.noteId || target.closest('[data-note-entry]')?.dataset.noteEntry;

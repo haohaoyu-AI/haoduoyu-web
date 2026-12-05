@@ -64,7 +64,7 @@ const node = (tag, className, text) => {
 const md = date => `${Number(date.slice(5, 7))}/${Number(date.slice(8))}`;
 
 /** 一条碎碎念一张卡；点卡片打开那一天（和时间轴同一个阅读页）。 */
-function noteCard(row, {kind, dayTitle, time, labels}) {
+function noteCard(row, {kind, dayTitle, time, labels, mark}) {
   const card = node('button', 'notes-card' + (kind === 'pinned' ? ' is-pinned' : ''));
   card.type = 'button'; card.dataset.historyOpen = row.date;
   card.setAttribute('aria-label', dayTitle(row.date) + ' ' + time(row.updated_at) + '，打开这一天');
@@ -74,6 +74,7 @@ function noteCard(row, {kind, dayTitle, time, labels}) {
   const tags = labels(row).join(' · ');
   card.append(head, node('span', 'notes-card-text', row.text));
   if (tags) card.append(node('span', 'notes-card-foot', tags));
+  mark?.(card, row, row.date);
   return card;
 }
 function weekCard(week) {
@@ -104,7 +105,7 @@ function weekCard(week) {
  * 画卡片。rows 是本月已筛选的条目（带 date）；monthDays 用来数周（可含相邻月份）。
  * 返回画出来的条目，供「共几条 / 空」提示用。
  */
-export function paintNoteCards(list, {label, rows, monthDays, knownMonths, month, today, order, dayTitle, time, labels}) {
+export function paintNoteCards(list, {label, rows, monthDays, knownMonths, month, today, order, dayTitle, time, labels, mark}) {
   const groups = new Map();
   for (const row of rows) for (const tag of cardLabels(row)) {
     if (label && tag !== label) continue;
@@ -126,7 +127,7 @@ export function paintNoteCards(list, {label, rows, monthDays, knownMonths, month
     } else {
       const sorted = groups.get(tag).sort((a, b) => direction * (a.date.localeCompare(b.date) ||
         String(a.updated_at || '').localeCompare(String(b.updated_at || ''))));
-      wrap.append(...sorted.map(row => noteCard(row, {kind, dayTitle, time, labels})));
+      wrap.append(...sorted.map(row => noteCard(row, {kind, dayTitle, time, labels, mark})));
     }
     if (wrap.childElementCount) {
       section.append(node('h3', 'notes-card-group-title', tag), wrap);
