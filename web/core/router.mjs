@@ -11,7 +11,9 @@ const PAGE_REDIRECTS = Object.freeze({
   reviews: "review",
   reminders: "ai-reports",
   "ai-diagnosis": "ai-reports",
-  memos: "notes"
+  memos: "notes",
+  // 专注不再单独占一页：旧链接 ?page=focus 打开待办，并直接弹出顶栏的专注面板。
+  focus: "todos"
 });
 const ROUTE_MANAGED_PARAMS = Object.freeze([
   "date", "notes_category", "memo_view", "period", "article_scope", "q",
@@ -69,6 +71,7 @@ function readRoute() {
   const raw = params.get("page");
   const isLegacySettings = Object.hasOwn(legacyPages, raw);
   const mapped = mobilePage(raw);
+  state.focusPanelFromRoute = raw === "focus";
   state.page = isLegacySettings ? "settings" : nav.some((n) => n.id === mapped) ? mapped : "review";
   const legacyWeekly = state.page === "review" && (params.get("review_section") === "weekly" || params.get("review_view") === "weekly");
   if (legacyWeekly) state.page = "ai-reports";

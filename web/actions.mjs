@@ -22,9 +22,8 @@ import { closeModal, openModal } from "./ui/modal.mjs";
 import { popover } from "./ui/popover.mjs";
 import { toast } from "./ui/toast.mjs";
 import { toggleVoiceInput } from "./core/voice-input.mjs";
-import {finishFocus, openFocusPanel, openTodoTag, pauseFocus, pickFocusOption, pickTodoTag, resumeFocus, startFocus,
+import {finishFocus, openFocusPanel, openTodoTag, pauseFocus, pickFocusOption, pickTodoTag, resumeFocus, setFocusStatsPeriod, startFocus,
   startTodoFocus} from "./focus-controller.mjs";
-import {deleteFocusSession, reloadFocusPage, setFocusLabel, setFocusPeriod, shiftFocusPeriod} from "./pages/focus.mjs";
 import {moveWidgetTag, saveWidgetTags, toggleWidgetTag} from "./pages/widget-tags.mjs";
 function todoTextFor(target) {
   const row = target.closest?.(".daily-todo-row") || document.querySelector(`[data-id="${CSS.escape(target.dataset.id)}"]`)?.closest(".daily-todo-row");
@@ -150,12 +149,7 @@ const actions = {
   "focus-pause": () => pauseFocus(),
   "focus-resume": () => resumeFocus(),
   "focus-finish": () => finishFocus(),
-  "focus-stats": () => { closeModal(); return navigate("focus"); },
-  "focus-period": ({ target }) => setFocusPeriod(target.dataset.period),
-  "focus-label": ({ target }) => setFocusLabel(target.dataset.value),
-  "focus-shift": ({ target }) => shiftFocusPeriod(Number(target.dataset.step)),
-  "focus-reload": () => reloadFocusPage(),
-  "focus-delete": deleteFocusSession,
+  "focus-stats-period": ({ target }) => setFocusStatsPeriod(target.dataset.period),
   "todo-focus-start": ({ target, id }) => startTodoFocus({ id, text: todoTextFor(target) }),
   "todo-tag": ({ target, id }) => openTodoTag({ id, text: todoTextFor(target) }),
   "todo-tag-pick": pickTodoTag,

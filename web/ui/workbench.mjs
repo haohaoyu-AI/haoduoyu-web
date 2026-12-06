@@ -30,8 +30,7 @@ export function sidebarNavigation() {
 }
 export function settingsNavigation() { return navigationLink(nav.find(item => item.id === 'settings')); }
 export function mobileNavigation() {
-  // 专注在手机上从顶栏进入，底栏保持五个。
-  const items = nav.filter(item => item.id !== 'settings' && item.id !== 'focus')
+  const items = nav.filter(item => item.id !== 'settings')
     .map(item => item.id === 'review' ? mediaNavigation(true) : navigationLink(item, true));
   return `<nav class="mobile-nav workbench-navigation" aria-label="切换模块">${items.join('')}</nav>`;
 }

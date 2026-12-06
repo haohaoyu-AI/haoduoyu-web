@@ -9,7 +9,6 @@ const metrics = { reads: "阅读", impressions: "展现", likes: "点赞", comme
 const nav = [
   { id: "review", label: "内容复盘", icon: "chart" },
   { id: "todos", label: "每日待办", icon: "check" },
-  { id: "focus", label: "专注", icon: "timer" },
   { id: "notes", label: "碎碎念", icon: "edit" },
   { id: "ideas", label: "想法池", icon: "bulb" },
   { id: "ai-reports", label: "AI 日报", icon: "calendar" },
