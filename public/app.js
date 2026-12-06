@@ -16472,7 +16472,7 @@ var AI_FEATURES_SHOWN = [
 var MODELS_NOTE = "模型列表来自你的 API 账号。每个功能都可以选 OpenAI 或 Gemini 的模型。强度只对支持推理强度的模型有效，不支持时会自动忽略。";
 var GEMINI_MISSING = "服务器还没有放 Gemini 密钥，所以列表里只有 OpenAI 模型。放好后刷新这一页，Gemini 模型就会出现。";
 var providerOf = (id2) => /^gemini-/i.test(id2) ? "Gemini · " : "OpenAI · ";
-var SMALL_MODEL = /mini|nano|lite|flash|small/i;
+var SMALL_MODEL = /(?:^|[-_.])mini|nano|lite|flash|small/i;
 var AI_EFFORT_LABELS = [["", "模型默认"], ["low", "低"], ["medium", "中"], ["high", "高"]];
 var known = (value) => value !== null && value !== void 0 && Number.isFinite(value);
 var reads = (value) => !known(value) ? "—" : value >= 1e4 ? `${(value / 1e4).toFixed(1)} 万` : Math.round(value).toLocaleString("zh-CN");

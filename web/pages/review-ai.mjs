@@ -16,7 +16,8 @@ const MODELS_NOTE = '模型列表来自你的 API 账号。每个功能都可以
 const GEMINI_MISSING = '服务器还没有放 Gemini 密钥，所以列表里只有 OpenAI 模型。放好后刷新这一页，Gemini 模型就会出现。';
 const providerOf = id => /^gemini-/i.test(id) ? 'Gemini · ' : 'OpenAI · ';
 /** Small, fast models suit short jobs such as reading one to-do sentence. */
-const SMALL_MODEL = /mini|nano|lite|flash|small/i;
+// "gemini" itself contains "mini"; only a separate mini part counts.
+const SMALL_MODEL = /(?:^|[-_.])mini|nano|lite|flash|small/i;
 export const AI_EFFORT_LABELS = [['','模型默认'],['low','低'],['medium','中'],['high','高']];
 const known = value => value !== null && value !== undefined && Number.isFinite(value);
 const reads = value => !known(value) ? '—' : value >= 10000 ? `${(value / 10000).toFixed(1)} 万` : Math.round(value).toLocaleString('zh-CN');
