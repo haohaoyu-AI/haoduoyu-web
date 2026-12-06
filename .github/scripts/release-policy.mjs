@@ -839,11 +839,11 @@ export const pwaFeedbackRelease=Object.freeze({
   bytes:3555525,sha256:'bff74bda21597f2009d1efb7fc538a7087b960d1a253de9d1e62d03b53226375',
   label:'production-pwa-held-feedback'});
 const focusSimplifyRelease=Object.freeze({
-  commit:'a7f8120343ac945f1e177331e6b2c3480d18d451',
-  tree:'1d93c97d0126fc515b01a01d707e93e1829bab85',
-  baseline:'f090b86a-a92c-4362-b077-6344cc079954',
-  bytes:3743011,sha256:'f5a2fc45390955fee92d54b3ce64aa0dbde7cab097570813652a76e584b6aab9',
-  label:'production-focus-simplify-304'});
+  commit:'0034ac4ed564490e6d92a98656bdffc1667b9643',
+  tree:'cadec8e74097a56ffe6c6e9b4ff1ef00758bfaf4',
+  baseline:'7eb97348-d06d-45be-9016-9c9d8981eb07',
+  bytes:3743014,sha256:'8d11e80462abbccb67faa66fad5672e794a676ba8e6d59f47f8344772c91ef07',
+  label:'production-focus-bars-306'});
 const acceptedRelease=commit=>commit===focusSimplifyRelease.commit?focusSimplifyRelease:
   commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
