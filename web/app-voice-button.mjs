@@ -1,0 +1,238 @@
+import { state } from './core/state.mjs';
+import { setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
+import { navigate } from './controller.mjs';
+import { editFloatingNote, loadFloatingNotes, newFloatingNote, sendFloatingNote } from './daily-notes-controller.mjs';
+import { haptic } from './core/touch-feedback.mjs';
+import { toast } from './ui/toast.mjs';
+import { pickVoiceMimeType } from './core/voice-input.mjs';
+
+// App 说话大按钮 (2026-12-06, Claude). Only inside the Android App (window.HaoduoyuApp); web and desktop never show it.
+// Hold to speak: the words appear on screen while speaking (OpenAI live transcription through /speech/realtime).
+// Let go: the text is saved as one 生活碎碎念, then the 碎碎念 page opens, where "AI 看了这条" asks whether it should
+// also become a 待办 or go into 想法池. Nothing goes anywhere else without a tap. Slide up while holding to cancel.
+// If the live connection fails, the same recording is sent to /speech/transcribe once instead (text appears at the end).
+
+const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6000;
+let voiceSession = null, voiceMounted = false;
+
+export function appVoiceAvailable() {
+  return typeof window !== 'undefined' && typeof window.HaoduoyuApp?.version === 'string';
+}
+
+function voiceAuthHeaders() {
+  const isPublic = Boolean(state.me?.publicBusiness), csrf = state.me?.csrfToken;
+  if (isPublic) return { 'X-Public-Business': '1' };
+  return csrf ? { 'X-CSRF-Token': csrf } : null;
+}
+
+function voiceEl(tag, className, text = '') {
+  const node = document.createElement(tag); node.className = className; if (text) node.textContent = text; return node;
+}
+
+function voiceOverlay() {
+  let box = document.getElementById('app-voice-overlay');
+  if (box) return box;
+  box = voiceEl('div', 'app-voice-overlay'); box.id = 'app-voice-overlay'; box.hidden = true;
+  box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite');
+  box.append(voiceEl('p', 'app-voice-state'), voiceEl('p', 'app-voice-text'), voiceEl('p', 'app-voice-hint', '松手保存 · 上滑取消'));
+  document.body.append(box);
+  return box;
+}
+
+function voicePaint() {
+  const box = voiceOverlay(), button = document.getElementById('app-voice-button');
+  if (!voiceSession) { box.hidden = true; button?.classList.remove('is-recording', 'is-cancel'); return; }
+  box.hidden = false;
+  const text = voiceSession.text();
+  box.querySelector('.app-voice-state').textContent = voiceSession.cancelling ? '松手取消' :
+    voiceSession.saving ? '正在保存…' : voiceSession.live ? '正在听…' : voiceSession.failedLive ? '正在录音（说完再出字）' : '正在连接…';
+  box.querySelector('.app-voice-text').textContent = text || (voiceSession.saving ? '' : '请说话');
+  box.querySelector('.app-voice-hint').hidden = voiceSession.saving;
+  box.classList.toggle('is-cancel', voiceSession.cancelling);
+  button?.classList.toggle('is-recording', !voiceSession.saving);
+  button?.classList.toggle('is-cancel', voiceSession.cancelling);
+}
+
+function voiceStopAll(s) {
+  try { if (s.recorder && s.recorder.state !== 'inactive') s.recorder.stop(); } catch {}
+  try { s.channel?.close(); } catch {}
+  try { s.peer?.close(); } catch {}
+  try { s.stream?.getTracks().forEach(track => track.stop()); } catch {}
+  clearTimeout(s.limit);
+}
+
+function voiceCreateSession() {
+  const s = {
+    startedAt: Date.now(), order: [], parts: new Map(), finals: new Map(), chunks: [], live: false, failedLive: false,
+    cancelling: false, saving: false, done: false, waiters: [],
+    text() { return s.order.map(id => s.finals.get(id) ?? s.parts.get(id) ?? '').join('').trim(); },
+  };
+  return s;
+}
+
+function voiceOnEvent(s, raw) {
+  let event; try { event = JSON.parse(raw); } catch { return; }
+  const id = event.item_id;
+  if (id && !s.order.includes(id) && /input_audio/.test(event.type || '')) s.order.push(id);
+  if (event.type === 'conversation.item.input_audio_transcription.delta' && id) {
+    s.parts.set(id, (s.parts.get(id) || '') + (event.delta || ''));
+  } else if (event.type === 'conversation.item.input_audio_transcription.completed' && id) {
+    s.finals.set(id, event.transcript || '');
+  } else if (event.type === 'conversation.item.input_audio_transcription.failed' && id) {
+    s.finals.set(id, s.parts.get(id) || '');
+  } else return;
+  if (voiceSession === s) voicePaint();
+  s.waiters.splice(0).forEach(resolve => resolve());
+}
+
+async function voiceConnectLive(s, headers) {
+  const peer = new RTCPeerConnection();
+  s.peer = peer;
+  peer.addTrack(s.stream.getAudioTracks()[0], s.stream);
+  const channel = peer.createDataChannel('oai-events');
+  s.channel = channel;
+  channel.addEventListener('message', event => voiceOnEvent(s, event.data));
+  const opened = new Promise((resolve, reject) => {
+    channel.addEventListener('open', resolve, { once: true });
+    setTimeout(() => reject(new Error('timeout')), 10000);
+  });
+  const offer = await peer.createOffer();
+  await peer.setLocalDescription(offer);
+  const res = await fetch('/api/v1/speech/realtime', {
+    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/sdp', ...headers }, body: offer.sdp,
+  });
+  if (!res.ok) throw new Error('realtime ' + res.status);
+  await peer.setRemoteDescription({ type: 'answer', sdp: await res.text() });
+  await opened;
+  if (s.done) return;
+  s.live = true; voicePaint();
+}
+
+async function voiceStart(event) {
+  if (voiceSession || !appVoiceAvailable()) return;
+  const headers = voiceAuthHeaders();
+  if (!state.me || !headers) { toast('请刷新页面后再试。', true); return; }
+  if (!navigator.mediaDevices?.getUserMedia) { toast('这台手机暂不支持录音。', true); return; }
+  const s = voiceCreateSession(); voiceSession = s;
+  s.pointerY = event.clientY; s.pointerId = event.pointerId;
+  haptic(); voicePaint();
+  try {
+    s.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch {
+    voiceSession = null; voicePaint();
+    toast('没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。', true); return;
+  }
+  if (s.done) { voiceStopAll(s); return; }
+  // A local recording runs alongside, so a failed live connection can still be transcribed once at the end.
+  try {
+    const mimeType = pickVoiceMimeType();
+    s.recorder = new MediaRecorder(s.stream, mimeType ? { mimeType } : undefined);
+    s.recorder.addEventListener('dataavailable', e => { if (e.data?.size) s.chunks.push(e.data); });
+    s.recorder.start(1000);
+  } catch {}
+  s.limit = setTimeout(() => { if (voiceSession === s) void voiceFinish(false); }, VOICE_MAX_MS);
+  voiceConnectLive(s, headers).catch(() => { if (!s.done) { s.failedLive = true; if (voiceSession === s) voicePaint(); } });
+}
+
+function voiceWaitForFinals(s) {
+  return new Promise(resolve => {
+    const deadline = setTimeout(resolve, VOICE_FINAL_WAIT_MS);
+    const check = () => {
+      if (s.order.length && s.order.every(id => s.finals.has(id))) { clearTimeout(deadline); resolve(); }
+      else s.waiters.push(check);
+    };
+    check();
+  });
+}
+
+async function voiceTranscribeRecording(s) {
+  if (s.recorder && s.recorder.state !== 'inactive') {
+    await new Promise(resolve => { s.recorder.addEventListener('stop', resolve, { once: true }); s.recorder.stop(); });
+  }
+  if (!s.chunks.length) return '';
+  const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
+  const res = await fetch('/api/v1/speech/transcribe', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { Accept: 'application/json', 'Content-Type': blob.type, ...(voiceAuthHeaders() || {}) }, body: blob,
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(payload?.error?.message || '语音识别失败，请稍后重试。');
+  return String(payload?.data?.text ?? payload?.text ?? '').trim();
+}
+
+async function voiceFinish(cancel) {
+  const s = voiceSession;
+  if (!s || s.done) return;
+  s.done = true;
+  const tooShort = Date.now() - s.startedAt < VOICE_MIN_MS;
+  if (cancel || tooShort || !s.stream) {
+    voiceStopAll(s); voiceSession = null; voicePaint();
+    if (tooShort && !cancel) toast('按住说话，说完再松手。');
+    return;
+  }
+  s.saving = true; voicePaint();
+  let text = '';
+  try {
+    if (s.live && s.channel?.readyState === 'open') {
+      s.channel.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+      await voiceWaitForFinals(s);
+      text = s.text();
+    }
+    if (!text) text = await voiceTranscribeRecording(s);
+  } catch (error) {
+    voiceStopAll(s); voiceSession = null; voicePaint();
+    toast(error?.message || '语音识别失败，请稍后重试。', true); return;
+  }
+  voiceStopAll(s);
+  if (!text) { voiceSession = null; voicePaint(); toast('没有听清，请再说一次。', true); return; }
+  try {
+    await loadFloatingNotes();
+    newFloatingNote(); editFloatingNote(text); await sendFloatingNote();
+  } catch {
+    voiceSession = null; voicePaint();
+    toast('没存进去，请复制这段话再试：' + text, true); return;
+  }
+  voiceSession = null; voicePaint(); haptic();
+  setDailyNotesRouteDate('');
+  if (state.page !== 'notes') await navigate('notes');
+  toast('已存进碎碎念');
+}
+
+function voiceOnMove(event) {
+  const s = voiceSession;
+  if (!s || s.done || event.pointerId !== s.pointerId) return;
+  const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
+  if (cancelling !== s.cancelling) { s.cancelling = cancelling; voicePaint(); }
+}
+function voiceOnUp(event) {
+  const s = voiceSession;
+  if (!s || s.done || event.pointerId !== s.pointerId) return;
+  void voiceFinish(s.cancelling || event.type === 'pointercancel');
+}
+
+export function mountAppVoiceButton() {
+  if (voiceMounted || !appVoiceAvailable() || typeof document === 'undefined') return;
+  voiceMounted = true;
+  const button = voiceEl('button', 'app-voice-button');
+  button.id = 'app-voice-button'; button.type = 'button';
+  button.setAttribute('aria-label', '按住说话，松手存进碎碎念');
+  button.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" '
+    + 'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/>'
+    + '<path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
+  button.addEventListener('pointerdown', event => {
+    event.preventDefault();
+    try { button.setPointerCapture(event.pointerId); } catch {}
+    void voiceStart(event);
+  });
+  button.addEventListener('pointermove', voiceOnMove);
+  button.addEventListener('pointerup', voiceOnUp);
+  button.addEventListener('pointercancel', voiceOnUp);
+  button.addEventListener('contextmenu', event => event.preventDefault());
+  document.body.append(button);
+  document.documentElement.classList.add('has-app-voice');
+}
+
+export function registerAppVoiceButton() {
+  mountAppVoiceButton();
+  window.addEventListener('haoduoyu-app-ready', mountAppVoiceButton);
+}

@@ -10705,6 +10705,7 @@ function createNotesEditorView() {
 // web/pages/note-suggest.mjs
 init_api();
 init_format();
+var IDEA_LABEL = "想法池";
 var readings = /* @__PURE__ */ new Map();
 var repaint = () => {
 };
@@ -10720,14 +10721,15 @@ function whenLabel(todo, today2 = bjtDate()) {
 async function suggestForNote(item, labels4) {
   const text = String(item?.serverText ?? item?.draft ?? "").trim(), key = `${item?.id}:${item?.version}`;
   if (!item?.id || [...text].length < 4 || readings.get(item.id)?.key === key) return;
-  const reading = { key, status: "reading", todo: null, todos: [], picked: [], labels: [], done: {}, error: "" };
+  const reading = { key, status: "reading", todo: null, todos: [], picked: [], labels: [], idea: "", done: {}, error: "" };
   readings.set(item.id, reading);
   repaint();
   try {
     const data3 = await api("/note-suggest", { method: "POST", body: { text, labels: labels4, current: item.labels || [] } });
     if (readings.get(item.id) !== reading) return;
     const todos = Array.isArray(data3.todos) ? data3.todos.filter((todo) => todo?.text) : data3.todo ? [data3.todo] : [];
-    if (!data3.needs_model || !todos.length && !data3.labels?.length) {
+    const idea = typeof data3.idea === "string" && !(item.labels || []).includes(IDEA_LABEL) ? data3.idea.trim() : "";
+    if (!data3.needs_model || !todos.length && !data3.labels?.length && !idea) {
       readings.delete(item.id);
       repaint();
       return;
@@ -10737,7 +10739,8 @@ async function suggestForNote(item, labels4) {
       todo: todos.length === 1 ? todos[0] : null,
       todos: todos.length > 1 ? todos : [],
       picked: todos.map(() => true),
-      labels: data3.labels || []
+      labels: data3.labels || [],
+      idea
     });
   } catch {
     readings.delete(item.id);
@@ -10757,7 +10760,8 @@ function paintNoteSuggestion(node4, item) {
     box.setAttribute("role", "status");
     node4.append(box);
   }
-  const key = JSON.stringify([reading.status, reading.done, reading.error, reading.busy, reading.picked]);
+  const inPool = (item.labels || []).includes(IDEA_LABEL);
+  const key = JSON.stringify([reading.status, reading.done, reading.error, reading.busy, reading.picked, inPool]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const make = (tag2, className, text) => {
@@ -10835,9 +10839,30 @@ function paintNoteSuggestion(node4, item) {
       parts2.push(head2, list3);
     }
     if (reading.labels.length) row("标签", reading.labels.join("、"), "", "labels", "贴上", reading.done.labels ? "✓ 已贴上" : "");
+    if (reading.idea) parts2.push(ideaRow(reading, item, inPool));
     if (reading.error) parts2.push(make("p", "note-suggest-error", reading.error));
   }
   box.replaceChildren(...parts2);
+}
+function ideaRow(reading, item, inPool) {
+  const make = (tag2, className, text) => {
+    const node4 = document.createElement(tag2);
+    node4.className = className;
+    node4.textContent = text;
+    return node4;
+  };
+  const line = make("div", "note-suggest-item", "");
+  line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading.idea));
+  if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
+  else {
+    const button2 = make("button", "note-suggest-btn", "放进想法池");
+    button2.type = "button";
+    button2.disabled = Boolean(reading.busy);
+    button2.dataset.noteIdea = "add";
+    button2.dataset.noteId = item.id;
+    line.append(button2);
+  }
+  return line;
 }
 async function addTodo(todo) {
   if (FUTURE[todo.when] || todo.when === "deadline") await addFutureTodo(todo);
@@ -11997,7 +12022,7 @@ function paintDailyNotes(root3, item, { compatibility = false, editing = false }
 function entryControlsMarkup() {
   return '<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions"><button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button><button class="btn text voice-btn" type="button" data-action="voice-toggle" data-voice-target="note" aria-label="语音转文字" title="点击说话，自动转文字">' + icon("mic", 16) + '<span>语音</span></button><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button><button class="btn text" type="button" data-note-entry-action="delete">删除</button></div><div class="note-entry-confirm notes-confirm" hidden><p>删除这条记录？</p><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn" type="button" data-note-entry-action="confirm-delete">确认删除</button></div><div class="note-entry-resolution notes-resolution" hidden><button class="btn" type="button" data-note-entry-action="check">核对保存结果</button><button class="btn" type="button" data-note-entry-action="retry" hidden>重试原保存</button><div class="note-entry-conflict" hidden><p>服务器上的文字：</p><pre></pre><button class="btn" type="button" data-note-entry-action="use-server">采用服务器内容</button><button class="btn" type="button" data-note-entry-action="use-draft">用此草稿保存</button></div></div>';
 }
-var IDEA_LABEL = "想法池";
+var IDEA_LABEL2 = "想法池";
 function createEntryElement(item, editing) {
   const node4 = document.createElement("article");
   node4.className = "note-entry " + (editing ? "note-entry-editing" : "note-entry-saved");
@@ -12028,7 +12053,7 @@ function paintSavedEntry(node4, item) {
   edit.hidden = !item.canEdit && !draft2;
   edit.textContent = draft2 ? "继续编辑草稿" : item.deleted ? "查看" : "编辑";
   const idea = node4.querySelector("[data-note-idea]"), more = node4.querySelector("[data-note-more]");
-  const inPool = (item.labels || []).includes(IDEA_LABEL);
+  const inPool = (item.labels || []).includes(IDEA_LABEL2);
   const ready = item.canEdit && !item.deleted && !draft2 && item.labelKnown && item.labelComplete && item.version > 0;
   idea.hidden = !inPool || item.deleted;
   more.hidden = !ready;
@@ -14867,7 +14892,7 @@ async function putInIdeaPool(target) {
   const id2 = target.dataset.noteId || target.closest("[data-note-entry]")?.dataset.noteEntry;
   const [store, item] = [...entryStores.values()].map((source) => [source, source.entry(id2)]).find(([, row]) => row) || [];
   if (!store || !item || target.disabled) return;
-  const labels4 = [.../* @__PURE__ */ new Set([...item.labels || [], IDEA_LABEL])];
+  const labels4 = [.../* @__PURE__ */ new Set([...item.labels || [], IDEA_LABEL2])];
   target.disabled = true;
   if (!notesLabelsVerified || !store.relabelDraft(id2, labels4)) {
     item.error = "现在放不进想法池：请联网后再试，或点「编辑」手动勾选「想法池」标签。";
@@ -15313,7 +15338,8 @@ function paintMobileBuildInfo() {
   const time3 = meta.dataset.beijing;
   const app = window.HaoduoyuApp;
   const version2 = typeof app?.version === "string" ? app.version.trim() : "";
-  label.textContent = version2 ? `App ${version2} · 网站 ${time3.slice(5)}` : `网站 ${meta.content} · ${time3.slice(5)}`;
+  document.documentElement.classList.toggle("in-haoduoyu-app", Boolean(version2));
+  label.textContent = version2 ? `${version2} · ${time3.slice(5)}` : `网站 ${meta.content} · ${time3.slice(5)}`;
   const appTime = typeof app?.buildTime === "string" ? app.buildTime : "";
   label.title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
 }
@@ -21193,6 +21219,314 @@ async function handleFormSubmit(event) {
   }
 }
 
+// web/app-voice-button.mjs
+init_state();
+init_daily_notes_state();
+init_touch_feedback();
+init_toast();
+init_voice_input();
+var VOICE_MAX_MS = 12e4, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6e3;
+var voiceSession = null, voiceMounted = false;
+function appVoiceAvailable() {
+  return typeof window !== "undefined" && typeof window.HaoduoyuApp?.version === "string";
+}
+function voiceAuthHeaders() {
+  const isPublic = Boolean(state.me?.publicBusiness), csrf = state.me?.csrfToken;
+  if (isPublic) return { "X-Public-Business": "1" };
+  return csrf ? { "X-CSRF-Token": csrf } : null;
+}
+function voiceEl(tag2, className, text = "") {
+  const node4 = document.createElement(tag2);
+  node4.className = className;
+  if (text) node4.textContent = text;
+  return node4;
+}
+function voiceOverlay() {
+  let box = document.getElementById("app-voice-overlay");
+  if (box) return box;
+  box = voiceEl("div", "app-voice-overlay");
+  box.id = "app-voice-overlay";
+  box.hidden = true;
+  box.setAttribute("role", "status");
+  box.setAttribute("aria-live", "polite");
+  box.append(voiceEl("p", "app-voice-state"), voiceEl("p", "app-voice-text"), voiceEl("p", "app-voice-hint", "松手保存 · 上滑取消"));
+  document.body.append(box);
+  return box;
+}
+function voicePaint() {
+  const box = voiceOverlay(), button2 = document.getElementById("app-voice-button");
+  if (!voiceSession) {
+    box.hidden = true;
+    button2?.classList.remove("is-recording", "is-cancel");
+    return;
+  }
+  box.hidden = false;
+  const text = voiceSession.text();
+  box.querySelector(".app-voice-state").textContent = voiceSession.cancelling ? "松手取消" : voiceSession.saving ? "正在保存…" : voiceSession.live ? "正在听…" : voiceSession.failedLive ? "正在录音（说完再出字）" : "正在连接…";
+  box.querySelector(".app-voice-text").textContent = text || (voiceSession.saving ? "" : "请说话");
+  box.querySelector(".app-voice-hint").hidden = voiceSession.saving;
+  box.classList.toggle("is-cancel", voiceSession.cancelling);
+  button2?.classList.toggle("is-recording", !voiceSession.saving);
+  button2?.classList.toggle("is-cancel", voiceSession.cancelling);
+}
+function voiceStopAll(s) {
+  try {
+    if (s.recorder && s.recorder.state !== "inactive") s.recorder.stop();
+  } catch {
+  }
+  try {
+    s.channel?.close();
+  } catch {
+  }
+  try {
+    s.peer?.close();
+  } catch {
+  }
+  try {
+    s.stream?.getTracks().forEach((track) => track.stop());
+  } catch {
+  }
+  clearTimeout(s.limit);
+}
+function voiceCreateSession() {
+  const s = {
+    startedAt: Date.now(),
+    order: [],
+    parts: /* @__PURE__ */ new Map(),
+    finals: /* @__PURE__ */ new Map(),
+    chunks: [],
+    live: false,
+    failedLive: false,
+    cancelling: false,
+    saving: false,
+    done: false,
+    waiters: [],
+    text() {
+      return s.order.map((id2) => s.finals.get(id2) ?? s.parts.get(id2) ?? "").join("").trim();
+    }
+  };
+  return s;
+}
+function voiceOnEvent(s, raw) {
+  let event;
+  try {
+    event = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  const id2 = event.item_id;
+  if (id2 && !s.order.includes(id2) && /input_audio/.test(event.type || "")) s.order.push(id2);
+  if (event.type === "conversation.item.input_audio_transcription.delta" && id2) {
+    s.parts.set(id2, (s.parts.get(id2) || "") + (event.delta || ""));
+  } else if (event.type === "conversation.item.input_audio_transcription.completed" && id2) {
+    s.finals.set(id2, event.transcript || "");
+  } else if (event.type === "conversation.item.input_audio_transcription.failed" && id2) {
+    s.finals.set(id2, s.parts.get(id2) || "");
+  } else return;
+  if (voiceSession === s) voicePaint();
+  s.waiters.splice(0).forEach((resolve) => resolve());
+}
+async function voiceConnectLive(s, headers) {
+  const peer = new RTCPeerConnection();
+  s.peer = peer;
+  peer.addTrack(s.stream.getAudioTracks()[0], s.stream);
+  const channel = peer.createDataChannel("oai-events");
+  s.channel = channel;
+  channel.addEventListener("message", (event) => voiceOnEvent(s, event.data));
+  const opened = new Promise((resolve, reject) => {
+    channel.addEventListener("open", resolve, { once: true });
+    setTimeout(() => reject(new Error("timeout")), 1e4);
+  });
+  const offer = await peer.createOffer();
+  await peer.setLocalDescription(offer);
+  const res = await fetch("/api/v1/speech/realtime", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/sdp", ...headers },
+    body: offer.sdp
+  });
+  if (!res.ok) throw new Error("realtime " + res.status);
+  await peer.setRemoteDescription({ type: "answer", sdp: await res.text() });
+  await opened;
+  if (s.done) return;
+  s.live = true;
+  voicePaint();
+}
+async function voiceStart(event) {
+  if (voiceSession || !appVoiceAvailable()) return;
+  const headers = voiceAuthHeaders();
+  if (!state.me || !headers) {
+    toast("请刷新页面后再试。", true);
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    toast("这台手机暂不支持录音。", true);
+    return;
+  }
+  const s = voiceCreateSession();
+  voiceSession = s;
+  s.pointerY = event.clientY;
+  s.pointerId = event.pointerId;
+  haptic();
+  voicePaint();
+  try {
+    s.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch {
+    voiceSession = null;
+    voicePaint();
+    toast("没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。", true);
+    return;
+  }
+  if (s.done) {
+    voiceStopAll(s);
+    return;
+  }
+  try {
+    const mimeType = pickVoiceMimeType();
+    s.recorder = new MediaRecorder(s.stream, mimeType ? { mimeType } : void 0);
+    s.recorder.addEventListener("dataavailable", (e2) => {
+      if (e2.data?.size) s.chunks.push(e2.data);
+    });
+    s.recorder.start(1e3);
+  } catch {
+  }
+  s.limit = setTimeout(() => {
+    if (voiceSession === s) void voiceFinish(false);
+  }, VOICE_MAX_MS);
+  voiceConnectLive(s, headers).catch(() => {
+    if (!s.done) {
+      s.failedLive = true;
+      if (voiceSession === s) voicePaint();
+    }
+  });
+}
+function voiceWaitForFinals(s) {
+  return new Promise((resolve) => {
+    const deadline = setTimeout(resolve, VOICE_FINAL_WAIT_MS);
+    const check2 = () => {
+      if (s.order.length && s.order.every((id2) => s.finals.has(id2))) {
+        clearTimeout(deadline);
+        resolve();
+      } else s.waiters.push(check2);
+    };
+    check2();
+  });
+}
+async function voiceTranscribeRecording(s) {
+  if (s.recorder && s.recorder.state !== "inactive") {
+    await new Promise((resolve) => {
+      s.recorder.addEventListener("stop", resolve, { once: true });
+      s.recorder.stop();
+    });
+  }
+  if (!s.chunks.length) return "";
+  const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" });
+  const res = await fetch("/api/v1/speech/transcribe", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { Accept: "application/json", "Content-Type": blob.type, ...voiceAuthHeaders() || {} },
+    body: blob
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(payload?.error?.message || "语音识别失败，请稍后重试。");
+  return String(payload?.data?.text ?? payload?.text ?? "").trim();
+}
+async function voiceFinish(cancel) {
+  const s = voiceSession;
+  if (!s || s.done) return;
+  s.done = true;
+  const tooShort = Date.now() - s.startedAt < VOICE_MIN_MS;
+  if (cancel || tooShort || !s.stream) {
+    voiceStopAll(s);
+    voiceSession = null;
+    voicePaint();
+    if (tooShort && !cancel) toast("按住说话，说完再松手。");
+    return;
+  }
+  s.saving = true;
+  voicePaint();
+  let text = "";
+  try {
+    if (s.live && s.channel?.readyState === "open") {
+      s.channel.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+      await voiceWaitForFinals(s);
+      text = s.text();
+    }
+    if (!text) text = await voiceTranscribeRecording(s);
+  } catch (error2) {
+    voiceStopAll(s);
+    voiceSession = null;
+    voicePaint();
+    toast(error2?.message || "语音识别失败，请稍后重试。", true);
+    return;
+  }
+  voiceStopAll(s);
+  if (!text) {
+    voiceSession = null;
+    voicePaint();
+    toast("没有听清，请再说一次。", true);
+    return;
+  }
+  try {
+    await loadFloatingNotes();
+    newFloatingNote();
+    editFloatingNote(text);
+    await sendFloatingNote();
+  } catch {
+    voiceSession = null;
+    voicePaint();
+    toast("没存进去，请复制这段话再试：" + text, true);
+    return;
+  }
+  voiceSession = null;
+  voicePaint();
+  haptic();
+  setDailyNotesRouteDate("");
+  if (state.page !== "notes") await navigate("notes");
+  toast("已存进碎碎念");
+}
+function voiceOnMove(event) {
+  const s = voiceSession;
+  if (!s || s.done || event.pointerId !== s.pointerId) return;
+  const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
+  if (cancelling !== s.cancelling) {
+    s.cancelling = cancelling;
+    voicePaint();
+  }
+}
+function voiceOnUp(event) {
+  const s = voiceSession;
+  if (!s || s.done || event.pointerId !== s.pointerId) return;
+  void voiceFinish(s.cancelling || event.type === "pointercancel");
+}
+function mountAppVoiceButton() {
+  if (voiceMounted || !appVoiceAvailable() || typeof document === "undefined") return;
+  voiceMounted = true;
+  const button2 = voiceEl("button", "app-voice-button");
+  button2.id = "app-voice-button";
+  button2.type = "button";
+  button2.setAttribute("aria-label", "按住说话，松手存进碎碎念");
+  button2.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
+  button2.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    try {
+      button2.setPointerCapture(event.pointerId);
+    } catch {
+    }
+    void voiceStart(event);
+  });
+  button2.addEventListener("pointermove", voiceOnMove);
+  button2.addEventListener("pointerup", voiceOnUp);
+  button2.addEventListener("pointercancel", voiceOnUp);
+  button2.addEventListener("contextmenu", (event) => event.preventDefault());
+  document.body.append(button2);
+  document.documentElement.classList.add("has-app-voice");
+}
+function registerAppVoiceButton() {
+  mountAppVoiceButton();
+  window.addEventListener("haoduoyu-app-ready", mountAppVoiceButton);
+}
+
 // web/events.mjs
 init_requests();
 init_dom();
@@ -21357,6 +21691,7 @@ function handlePopstate() {
 }
 function registerEvents2() {
   window.addEventListener("haoduoyu-app-ready", paintMobileBuildInfo);
+  registerAppVoiceButton();
   registerTodosClock();
   registerTouchPress();
   startAutoSync();

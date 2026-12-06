@@ -3,6 +3,8 @@ import { bjtDate } from "../core/format.mjs";
 import { addFutureTodo } from "./unscheduled-todos.mjs";
 import { smartDayLabel } from "./todo-smart.mjs";
 
+const IDEA_LABEL = "想法池";
+
 // "AI 读碎碎念": after a 碎碎念 is sent it is read once; under it the page may offer a to-do it states or implies
 // ("要不要约小黑见个面？") and suggested labels. Nothing is added or labelled until the person taps it.
 const readings = new Map();
@@ -20,16 +22,18 @@ export async function suggestForNote(item, labels) {
   const text = String(item?.serverText ?? item?.draft ?? "").trim(), key = `${item?.id}:${item?.version}`;
   // Very short notes are skipped; labels do not determine whether a note is eligible for reading.
   if (!item?.id || [...text].length < 4 || readings.get(item.id)?.key === key) return;
-  const reading = { key, status: "reading", todo: null, todos: [], picked: [], labels: [], done: {}, error: "" };
+  const reading = { key, status: "reading", todo: null, todos: [], picked: [], labels: [], idea: "", done: {}, error: "" };
   readings.set(item.id, reading); repaint();
   try {
     const data = await api("/note-suggest", { method: "POST", body: { text, labels, current: item.labels || [] } });
     if (readings.get(item.id) !== reading) return;
     // A long paragraph can name several to-dos (todos); older replies carry only todo.
     const todos = Array.isArray(data.todos) ? data.todos.filter(todo => todo?.text) : data.todo ? [data.todo] : [];
-    if (!data.needs_model || !todos.length && !data.labels?.length) { readings.delete(item.id); repaint(); return; }
+    // idea (2026-12-06): a passing 点子 can go into 想法池; offered only when the note is not already there.
+    const idea = typeof data.idea === "string" && !(item.labels || []).includes(IDEA_LABEL) ? data.idea.trim() : "";
+    if (!data.needs_model || !todos.length && !data.labels?.length && !idea) { readings.delete(item.id); repaint(); return; }
     Object.assign(reading, { status: "ready", todo: todos.length === 1 ? todos[0] : null, todos: todos.length > 1 ? todos : [],
-      picked: todos.map(() => true), labels: data.labels || [] });
+      picked: todos.map(() => true), labels: data.labels || [], idea });
   } catch { readings.delete(item.id); }
   repaint();
 }
@@ -40,7 +44,8 @@ export function paintNoteSuggestion(node, item) {
   let box = node.querySelector(":scope > .note-suggest");
   if (!reading || item.deleted) { box?.remove(); return; }
   if (!box) { box = document.createElement("div"); box.className = "note-suggest"; box.setAttribute("role", "status"); node.append(box); }
-  const key = JSON.stringify([reading.status, reading.done, reading.error, reading.busy, reading.picked]);
+  const inPool = (item.labels || []).includes(IDEA_LABEL);
+  const key = JSON.stringify([reading.status, reading.done, reading.error, reading.busy, reading.picked, inPool]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const make = (tag, className, text) => {
@@ -102,9 +107,23 @@ export function paintNoteSuggestion(node, item) {
       parts.push(head, list);
     }
     if (reading.labels.length) row("标签", reading.labels.join("、"), "", "labels", "贴上", reading.done.labels ? "✓ 已贴上" : "");
+    if (reading.idea) parts.push(ideaRow(reading, item, inPool));
     if (reading.error) parts.push(make("p", "note-suggest-error", reading.error));
   }
   box.replaceChildren(...parts);
+}
+
+// 想法 row: uses the note menu's own 「放进想法池」 action, so the note just gains the 想法池 label after the tap.
+function ideaRow(reading, item, inPool) {
+  const make = (tag, className, text) => { const node = document.createElement(tag); node.className = className; node.textContent = text; return node; };
+  const line = make("div", "note-suggest-item", "");
+  line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading.idea));
+  if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
+  else {
+    const button = make("button", "note-suggest-btn", "放进想法池"); button.type = "button"; button.disabled = Boolean(reading.busy);
+    button.dataset.noteIdea = "add"; button.dataset.noteId = item.id; line.append(button);
+  }
+  return line;
 }
 
 async function addTodo(todo) {
