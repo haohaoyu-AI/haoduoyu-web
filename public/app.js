@@ -16434,12 +16434,14 @@ var AI_FEATURE_LABELS = {
   benchmarks: "爆文拆解",
   diagnosis: "单篇文章分析",
   body: "大小便周小结",
-  todo: "一句话加待办"
+  todo: "一句话加待办",
+  recording: "录音整理"
 };
 var AI_FEATURES_SHOWN = [
   ["body", "每周把碎碎念里的大小便记录整理成一段小结。"],
   ["todo", "把“明天下午取快递”这样的一句话拆成日期和事项，确认后才添加。"],
-  ["diagnosis", "内容复盘里，对单篇文章做一次分析。"]
+  ["diagnosis", "内容复盘里，对单篇文章做一次分析。"],
+  ["recording", "桌面端录音选「OpenAI」时：先用 OpenAI 转成文字，再用这里选的模型整理要点。"]
 ];
 var SMALL_MODEL = /mini|nano|lite|flash|small/i;
 var AI_EFFORT_LABELS = [["", "模型默认"], ["low", "低"], ["medium", "中"], ["high", "高"]];
@@ -16616,7 +16618,7 @@ function renderAiSettings(ai2) {
     const list3 = [.../* @__PURE__ */ new Set([...value && value !== "off" ? [value] : [], ...models])];
     const off = feature === "todo" ? `<option value="off"${value === "off" ? " selected" : ""}>关闭（按原文添加）</option>` : "";
     return `<select class="input" data-ai-setting="model" data-ai-feature="${feature}" aria-label="${AI_FEATURE_LABELS[feature]}的模型">
-      <option value="">服务器默认${data3.default_model ? `（${e(data3.default_model)}）` : ""}</option>${list3.map((id2) => `<option value="${e(id2)}"${id2 === value ? " selected" : ""}>${e(id2)}</option>`).join("")}${off}</select>`;
+      <option value="">服务器默认${data3.default_model ? `（${e(data3.default_model)}）` : ""}</option>${list3.map((id2) => `<option value="${e(id2)}"${id2 === value ? " selected" : ""}>${/^gemini-/i.test(id2) ? "Gemini · " : "OpenAI · "}${e(id2)}</option>`).join("")}${off}</select>`;
   };
   const effortSelect = (feature, value) => `<select class="input" data-ai-setting="effort" data-ai-feature="${feature}"
     aria-label="${AI_FEATURE_LABELS[feature]}的强度">
@@ -16646,7 +16648,8 @@ function renderAiSettings(ai2) {
     <p class="ai-default-model">默认模型：<b>${e(data3.default_model || "未设置")}</b><span class="muted">没单独选的功能都用它；它在服务器后台设置。</span></p>
     <div class="ai-settings-table-wrap"><table class="ai-settings-table"><thead><tr><th>功能</th><th>模型</th><th>强度</th></tr></thead>
     <tbody>${rows2}</tbody></table></div>
-    <p class="muted">${ai2.modelsError ? e(ai2.modelsError) : models.length ? "模型列表来自你的 API 账号。强度只对支持推理强度的模型有效，不支持时会自动忽略。" : "正在读取模型列表…"}</p>
+    <p class="muted">${ai2.modelsError ? e(ai2.modelsError) : models.length ? "模型列表来自你的 API 账号。每个功能都可以选 OpenAI 或 Gemini 的模型。强度只对支持推理强度的模型有效，不支持时会自动忽略。" : "正在读取模型列表…"}</p>
+    ${data3.gemini_configured ? "" : '<p class="muted">服务器还没有放 Gemini 密钥，所以列表里只有 OpenAI 模型。放好后刷新这一页，Gemini 模型就会出现。</p>'}
     <label class="ai-settings-limit">每日最多调用次数<input class="input" type="number" min="0" max="200" step="1" inputmode="numeric"
       data-ai-setting="daily_limit" value="${draft2.daily_limit}"></label>
     <p class="muted">今天已用 ${data3.usage.used} / ${data3.usage.limit} 次。到上限后当天不再调用；单篇文章分析另有每天 20 篇的上限。</p>
@@ -16654,7 +16657,7 @@ function renderAiSettings(ai2) {
     <span role="${message?.error ? "alert" : "status"}" class="${message?.error ? "ai-run-failed" : "muted"}">${e(message?.text || (ai2.dirty ? "有未保存的修改" : ""))}</span></div></form>
     <h2>最近运行</h2>${runs ? `<div class="ai-settings-table-wrap"><table
       class="ai-runs-table"><thead><tr><th>时间</th><th>功能</th><th>模型</th><th>结果</th><th>输入 / 输出 token</th></tr></thead><tbody>${runs}</tbody></table></div>
-    <p class="muted">这里显示 token 用量；折合金额请以 OpenAI 后台账单为准。</p>` : '<p class="muted">最近三天没有运行记录。</p>'}</section>`;
+    <p class="muted">这里显示 token 用量；折合金额请以 OpenAI 或 Google 后台账单为准。</p>` : '<p class="muted">最近三天没有运行记录。</p>'}</section>`;
 }
 
 // web/review-ai-controller.mjs
@@ -21605,6 +21608,24 @@ function bridgeExtras(workspace, updateTodo) {
       workspace();
       const settings = await api("/widget-settings");
       return { tags: settings.tags, available: settings.available, version: settings.version };
+    },
+    /** 桌面端录音选 OpenAI 时，把一段 MP3（base64）交给网站转写和整理；失败时返回 {error, status}，不抛出，方便桌面端显示原因。 */
+    async processRecording({ audio }) {
+      workspace();
+      if (typeof audio !== "string" || !audio || audio.length > 17 * 1024 * 1024) return { error: "录音片段无效", status: 400 };
+      const bytes = Uint8Array.from(atob(audio), (char) => char.charCodeAt(0));
+      const headers = { Accept: "application/json", "Content-Type": "audio/mpeg" };
+      if (state.me?.csrfToken) headers["X-CSRF-Token"] = state.me.csrfToken;
+      if (state.me?.publicBusiness) headers["X-Public-Business"] = "1";
+      let response;
+      try {
+        response = await fetch("/api/v1/recording/process", { method: "POST", credentials: "same-origin", headers, body: bytes });
+      } catch {
+        return { error: "暂时连不上网站，请检查网络", status: 0 };
+      }
+      const payload = await response.json().catch(() => null);
+      if (!response.ok) return { error: payload?.error?.message || "网站没有完成录音整理（HTTP " + response.status + "）", status: response.status, code: payload?.error?.code || null };
+      return payload?.data ?? { error: "网站返回内容无法读取", status: response.status };
     },
     focusCurrent() {
       workspace();
