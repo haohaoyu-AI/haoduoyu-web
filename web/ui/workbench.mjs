@@ -193,7 +193,9 @@ export function paintMobileBuildInfo() {
   const time = meta.dataset.beijing;
   const app = window.HaoduoyuApp;
   const version = typeof app?.version === 'string' ? app.version.trim() : '';
-  label.textContent = version ? `App ${version} · 网站 ${time.slice(5)}` : `网站 ${meta.content} · ${time.slice(5)}`;
+  // In the App (2026-12-06): only the version and the date/time; the sync line beside it shows only when offline.
+  document.documentElement.classList.toggle('in-haoduoyu-app', Boolean(version));
+  label.textContent = version ? `${version} · ${time.slice(5)}` : `网站 ${meta.content} · ${time.slice(5)}`;
   const appTime = typeof app?.buildTime === 'string' ? app.buildTime : '';
   label.title = `网站第 ${meta.content} 版 · 北京时间 ${time}` + (version && appTime ? ` · App ${version} ${appTime}` : '');
 }
