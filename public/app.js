@@ -10839,23 +10839,30 @@ function paintNoteSuggestion(node4, item) {
       parts2.push(head2, list3);
     }
     if (reading.labels.length) row("标签", reading.labels.join("、"), "", "labels", "贴上", reading.done.labels ? "✓ 已贴上" : "");
-    if (reading.idea) {
-      const line = make("div", "note-suggest-item");
-      line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading.idea));
-      if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
-      else {
-        const button2 = make("button", "note-suggest-btn", "放进想法池");
-        button2.type = "button";
-        button2.disabled = Boolean(reading.busy);
-        button2.dataset.noteIdea = "add";
-        button2.dataset.noteId = item.id;
-        line.append(button2);
-      }
-      parts2.push(line);
-    }
+    if (reading.idea) parts2.push(ideaRow(reading, item, inPool));
     if (reading.error) parts2.push(make("p", "note-suggest-error", reading.error));
   }
   box.replaceChildren(...parts2);
+}
+function ideaRow(reading, item, inPool) {
+  const make = (tag2, className, text) => {
+    const node4 = document.createElement(tag2);
+    node4.className = className;
+    node4.textContent = text;
+    return node4;
+  };
+  const line = make("div", "note-suggest-item", "");
+  line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading.idea));
+  if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
+  else {
+    const button2 = make("button", "note-suggest-btn", "放进想法池");
+    button2.type = "button";
+    button2.disabled = Boolean(reading.busy);
+    button2.dataset.noteIdea = "add";
+    button2.dataset.noteId = item.id;
+    line.append(button2);
+  }
+  return line;
 }
 async function addTodo(todo) {
   if (FUTURE[todo.when] || todo.when === "deadline") await addFutureTodo(todo);

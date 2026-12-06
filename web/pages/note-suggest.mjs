@@ -107,20 +107,23 @@ export function paintNoteSuggestion(node, item) {
       parts.push(head, list);
     }
     if (reading.labels.length) row("标签", reading.labels.join("、"), "", "labels", "贴上", reading.done.labels ? "✓ 已贴上" : "");
-    if (reading.idea) {
-      // Uses the note menu's own 「放进想法池」 action, so the note just gains the 想法池 label after the tap.
-      const line = make("div", "note-suggest-item");
-      line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading.idea));
-      if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
-      else {
-        const button = make("button", "note-suggest-btn", "放进想法池"); button.type = "button"; button.disabled = Boolean(reading.busy);
-        button.dataset.noteIdea = "add"; button.dataset.noteId = item.id; line.append(button);
-      }
-      parts.push(line);
-    }
+    if (reading.idea) parts.push(ideaRow(reading, item, inPool));
     if (reading.error) parts.push(make("p", "note-suggest-error", reading.error));
   }
   box.replaceChildren(...parts);
+}
+
+// 想法 row: uses the note menu's own 「放进想法池」 action, so the note just gains the 想法池 label after the tap.
+function ideaRow(reading, item, inPool) {
+  const make = (tag, className, text) => { const node = document.createElement(tag); node.className = className; node.textContent = text; return node; };
+  const line = make("div", "note-suggest-item", "");
+  line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading.idea));
+  if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
+  else {
+    const button = make("button", "note-suggest-btn", "放进想法池"); button.type = "button"; button.disabled = Boolean(reading.busy);
+    button.dataset.noteIdea = "add"; button.dataset.noteId = item.id; line.append(button);
+  }
+  return line;
 }
 
 async function addTodo(todo) {
