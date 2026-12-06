@@ -42,6 +42,7 @@ import {handleAiReports} from './ai-reports.mjs';
 import {handleContentReview} from './content-review.mjs';
 import {handleOpenaiReview} from './openai-review.mjs';
 import {handleSpeechTranscribe} from './speech-transcribe.mjs';
+import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 
 const prefix='/api/v1';
 const revalidatedStatic=new Set(['/app.js','/style.css','/memos.css','/favicon.svg','/openapi.json','/sw.js']);
@@ -306,6 +307,8 @@ async function handle(request,env,trace) {
       return handleNoteEntries(db,request,route,env,origin,state.revision);
     if(route==='/speech/transcribe')
       return handleSpeechTranscribe(db,request,env,origin);
+    if(route===RECORDING_ROUTE)
+      return handleRecordingProcess(db,request,env,origin);
     if(route==='/ai-reports'||route.startsWith('/ai-reports/'))
       return handleAiReports(db,request,route,env,origin,state.revision);
     if(route==='/openai-review'||route.startsWith('/openai-review/'))
