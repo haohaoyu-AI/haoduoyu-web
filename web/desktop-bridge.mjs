@@ -52,6 +52,24 @@ function installDraftCapture(page) {
   }, true);
   return snapshot;
 }
+/** 桌面端录音选 OpenAI 时，把一段 MP3（base64）交给网站转写和整理；失败时返回 {error, status}，方便桌面端显示原因。 */
+async function processRecording({audio}) {
+  if (typeof audio !== 'string' || !audio || audio.length > 17 * 1024 * 1024) return {error: '录音片段无效', status: 400};
+  const bytes = Uint8Array.from(atob(audio), char => char.charCodeAt(0));
+  const headers = {Accept: 'application/json', 'Content-Type': 'audio/mpeg'};
+  if (state.me?.csrfToken) headers['X-CSRF-Token'] = state.me.csrfToken;
+  if (state.me?.publicBusiness) headers['X-Public-Business'] = '1';
+  let response;
+  try {
+    response = await fetch('/api/v1/recording/process', {method: 'POST', credentials: 'same-origin', headers, body: bytes});
+  } catch { return {error: '暂时连不上网站，请检查网络', status: 0}; }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = payload?.error?.message || '网站没有完成录音整理（HTTP ' + response.status + '）';
+    return {error, status: response.status, code: payload?.error?.code || null};
+  }
+  return payload?.data ?? {error: '网站返回内容无法读取', status: response.status};
+}
 /** 网站给桌面端的新增桥接：待办标签、备注、挂件标签、专注。 */
 function bridgeExtras(workspace, updateTodo) {
   async function tagged(row, tag) {
@@ -98,6 +116,7 @@ function bridgeExtras(workspace, updateTodo) {
       const settings = await api('/widget-settings');
       return {tags: settings.tags, available: settings.available, version: settings.version};
     },
+    processRecording: input => { workspace(); return processRecording(input); },
     focusCurrent() { workspace(); return api('/focus/current'); },
     focusSummary({period = 'day', date, label} = {}) {
       workspace();
