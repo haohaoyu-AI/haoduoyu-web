@@ -47,7 +47,6 @@ var init_constants = __esm({
     nav = [
       { id: "review", label: "内容复盘", icon: "chart" },
       { id: "todos", label: "每日待办", icon: "check" },
-      { id: "focus", label: "专注", icon: "timer" },
       { id: "notes", label: "碎碎念", icon: "edit" },
       { id: "ideas", label: "想法池", icon: "bulb" },
       { id: "ai-reports", label: "AI 日报", icon: "calendar" },
@@ -120,6 +119,7 @@ var init_state = __esm({
     init_constants();
     state = {
       me: null,
+      focusPanelFromRoute: false,
       savedViews: [],
       accounts: [],
       accountProfiles: [],
@@ -2014,8 +2014,8 @@ function createConflictStore({ db, now = Date.now, canDispatch = () => true }) {
       return conflict;
     });
   }
-  const list4 = (scope) => db.transaction(["conflicts"], "readonly", async (tx) => (await tx.getAll("conflicts")).filter((value) => value.scope === scope && value.resolved_at === null));
-  return { record, list: list4 };
+  const list3 = (scope) => db.transaction(["conflicts"], "readonly", async (tx) => (await tx.getAll("conflicts")).filter((value) => value.scope === scope && value.resolved_at === null));
+  return { record, list: list3 };
 }
 var init_conflict = __esm({
   "web/offline/conflict.mjs"() {
@@ -2778,7 +2778,7 @@ function createContext(options3) {
   const checkScope = (scope) => {
     if (getScope() !== scope) throw Object.assign(new Error("Offline identity changed"), { code: "OFFLINE_SCOPE_CHANGED" });
   };
-  const list4 = (scope) => db.transaction(["outbox"], "readonly", async (tx) => ordered((await tx.getAll("outbox")).filter((value) => value.scope === scope && active2(value))));
+  const list3 = (scope) => db.transaction(["outbox"], "readonly", async (tx) => ordered((await tx.getAll("outbox")).filter((value) => value.scope === scope && active2(value))));
   const cooldown = async (scope) => {
     checkScope(scope);
     const item = await db.transaction(["meta"], "readonly", (tx) => tx.get("meta", rateLimitKey(scope)));
@@ -2802,7 +2802,7 @@ function createContext(options3) {
       return value;
     });
   };
-  const retryable = (scope) => retryableOperations({ db, list: list4, canDispatch }, scope);
+  const retryable = (scope) => retryableOperations({ db, list: list3, canDispatch }, scope);
   async function lease(scope) {
     checkScope(scope);
     return db.transaction(["meta"], "readwrite", async (tx) => {
@@ -2851,7 +2851,7 @@ function createContext(options3) {
     cooldown,
     setCooldown,
     checkScope,
-    list: list4,
+    list: list3,
     lease,
     network,
     readNetwork: readNetwork2,
@@ -2860,8 +2860,8 @@ function createContext(options3) {
     retryable
   };
 }
-async function retryableOperations({ db, list: list4, canDispatch }, scope) {
-  const rows2 = await list4(scope), first = /* @__PURE__ */ new Map(), ready = [];
+async function retryableOperations({ db, list: list3, canDispatch }, scope) {
+  const rows2 = await list3(scope), first = /* @__PURE__ */ new Map(), ready = [];
   for (const row of rows2) if (!first.has(row.entity_id)) first.set(row.entity_id, row);
   for (const row of first.values()) {
     if (!canDispatch(row) || !["queued", "unknown", "sending"].includes(row.status)) continue;
@@ -3162,7 +3162,7 @@ async function dependenciesReady(context, operation2, rows2) {
   return state2 === "ready";
 }
 function executionMethods(context) {
-  const { getScope, lease, state: state2, list: list4, checkScope, process, db, leaseKey, owner: owner2, now, retryable, canDispatch, cooldown } = context;
+  const { getScope, lease, state: state2, list: list3, checkScope, process, db, leaseKey, owner: owner2, now, retryable, canDispatch, cooldown } = context;
   let running = null;
   async function run() {
     const scope = getScope();
@@ -3171,7 +3171,7 @@ function executionMethods(context) {
       context.rateLimitScope = scope;
       context.rateLimitedUntil = 0;
     }
-    if (!await lease(scope)) return { phase: "busy", pending: (await list4(scope)).length };
+    if (!await lease(scope)) return { phase: "busy", pending: (await list3(scope)).length };
     state2.phase = "syncing";
     state2.error = null;
     state2.rateLimitedUntil = 0;
@@ -3183,7 +3183,7 @@ function executionMethods(context) {
           state2.rateLimitedUntil = blockedUntil;
           break;
         }
-        const rows2 = await list4(scope);
+        const rows2 = await list3(scope);
         let operation2;
         for (const candidate of await retryable(scope)) {
           if (candidate.next_attempt_at <= now() && await dependenciesReady(context, candidate, rows2)) {
@@ -3194,7 +3194,7 @@ function executionMethods(context) {
         if (!operation2) break;
         await process(operation2);
       }
-      const pending = await list4(scope);
+      const pending = await list3(scope);
       state2.pending = pending.length;
       state2.unsupported = pending.filter((value) => !canDispatch(value)).length;
       state2.phase = state2.unsupported ? "upgrade-required" : pending.some((value) => value.status === "conflict") ? "conflict" : pending.length ? "pending" : "synced";
@@ -3268,8 +3268,8 @@ function createOutbox(options3) {
     }
   }
   context.conflicts.resolve = resolve;
-  const { enqueue, drain, resume, list: list4, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown } = context;
-  return { enqueue, drain, resume, list: list4, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown, resolve };
+  const { enqueue, drain, resume, list: list3, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown } = context;
+  return { enqueue, drain, resume, list: list3, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown, resolve };
 }
 var RETRY_DELAYS, STORED_COOLDOWN_MAX_MS, storedPause, prefixes3, uuidPattern4, active2, deleted, ordered, needsUpgrade;
 var init_outbox = __esm({
@@ -4619,7 +4619,7 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
     const rows2 = await db.transaction(["meta"], "readonly", async (tx) => (await tx.getAll("meta")).filter((row) => row.scope === owner2 && row.draft_kind === kind).sort((a, b) => b.saved_at - a.saved_at));
     return owner2 === getScope() && generation === getGeneration() ? rows2 : [];
   }
-  async function list4(kind) {
+  async function list3(kind) {
     return (await records(kind)).map((row) => row.data);
   }
   const tools = { db, getScope, getGeneration, pending };
@@ -4627,7 +4627,7 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
   const purgeUserDeleted = (raw, snapshots, value, stillActive) => purgeUserDeletedDrafts(tools, raw, snapshots, value, stillActive);
   const discardUnsent = (raw) => discardUnsentDraft(tools, raw);
   const discardSelected = (snapshot) => discardSelectedDraft(tools, snapshot);
-  return { capture, list: list4, records, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, flush: () => Promise.all([...pending]) };
+  return { capture, list: list3, records, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, flush: () => Promise.all([...pending]) };
 }
 var fields, unresolved, eligible;
 var init_drafts = __esm({
@@ -6025,9 +6025,9 @@ function registerTouchPress() {
     if (!touchMode() || !event.isPrimary) return;
     const control = event.target.closest?.(pressTargets);
     if (!control || control.matches(":disabled,[aria-disabled=true]")) return;
-    const list4 = Boolean(control.closest(".daily-todo-row,.idea-card,[role=listitem],li"));
-    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, control, list: list4, shownAt: null };
-    if (list4 && !control.matches(".todo-row-menu")) showTimer = setTimeout(show, 80);
+    const list3 = Boolean(control.closest(".daily-todo-row,.idea-card,[role=listitem],li"));
+    contact = { id: event.pointerId, x: event.clientX, y: event.clientY, control, list: list3, shownAt: null };
+    if (list3 && !control.matches(".todo-row-menu")) showTimer = setTimeout(show, 80);
     else show();
   }, options3);
   document.addEventListener("pointermove", (event) => {
@@ -6295,6 +6295,7 @@ function applyFloatingSkin(doc) {
 // web/focus-controller.mjs
 init_api();
 init_dom();
+init_format();
 init_state();
 init_storage();
 init_modal();
@@ -6312,7 +6313,8 @@ var focus = {
   todoTags: /* @__PURE__ */ new Map(),
   pendingIds: /* @__PURE__ */ new Set(),
   finishing: false,
-  listeners: /* @__PURE__ */ new Set()
+  listeners: /* @__PURE__ */ new Set(),
+  stats: { period: "week", data: null, error: false, seq: 0 }
 };
 var DURATIONS = [15, 25, 45, 60, 90, 0];
 var deviceName = () => {
@@ -6396,7 +6398,7 @@ function paintFocusChips() {
     chip.setAttribute("aria-label", focus.session ? `专注${focus.session.status === "paused" ? "已暂停" : "进行中"}，打开专注面板` : "开始专注");
   }
 }
-var draft = { label: null, minutes: 25, todo: null };
+var draft = { minutes: 25, todo: null };
 function lastMinutes() {
   const raw = storage.get("haoduoyu.focus.minutes"), value = Number(raw);
   return raw !== null && raw !== "" && DURATIONS.includes(value) ? value : 25;
@@ -6413,18 +6415,12 @@ async function focusTags() {
   }
   return focus.tags || ["工作", "生活"];
 }
-async function openFocusPanel({ todo = null, label } = {}) {
-  draft = {
-    label: label !== void 0 ? label : todo ? focus.todoTags.get(todo.id) ?? null : storage.get("haoduoyu.focus.label") || null,
-    minutes: lastMinutes(),
-    todo
-  };
+async function openFocusPanel({ todo = null } = {}) {
+  draft = { minutes: lastMinutes(), todo };
   focus.message = "";
-  openModal("专注", `<div id="focus-panel" class="focus-panel" aria-live="polite"></div>`);
+  openModal("专注", `<div id="focus-panel" class="focus-panel"></div>`);
   paintFocusPanel();
-  const [tags] = await Promise.all([focusTags(), refreshFocus()]);
-  if (draft.label && !tags.includes(draft.label)) draft.label = null;
-  paintFocusPanel();
+  await Promise.all([refreshFocus(), loadFocusStats()]);
 }
 function chips(name, options3, selected) {
   return options3.map(([value, label]) => `<button class="btn small${value === selected ? " is-on" : ""}" type="button" data-action="focus-pick" data-field="${name}" data-value="${e(value ?? "")}" aria-pressed="${value === selected}">${e(label)}</button>`).join("");
@@ -6437,28 +6433,81 @@ function paintFocusPanel() {
     const left = remaining(), paused = s.status === "paused", over = left !== null && left <= 0;
     const big = left !== null ? clock(Math.max(0, left)) : clock(elapsed());
     root3.innerHTML = `<div class="focus-now${paused ? " is-paused" : ""}">
-<p class="focus-now-state">${over ? "时间到了" : paused ? "已暂停" : "专注中"}${s.label ? ` · <span class="focus-tag">${e(s.label)}</span>` : ""}</p>
+<p class="focus-now-state" aria-live="polite">${over ? "时间到了" : paused ? "已暂停" : "专注中"}</p>
 <p class="focus-now-clock" data-focus-clock>${big}</p>
 <p class="focus-now-meta">${left !== null ? `计划 ${formatDuration(s.planned_seconds)} · ` : ""}已专注 <span data-focus-elapsed>${formatDuration(elapsed())}</span></p>
 ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}</p>` : ""}
 <p class="muted focus-now-device">开始于 ${e(beijingTime(s.started_at))}${s.device ? `，最近在${e(s.device)}上操作` : ""}。任何设备都能接着操作</p>
 <div class="focus-actions">${paused ? `<button class="btn primary" type="button" data-action="focus-resume" ${busy2}>继续</button>` : `<button class="btn" type="button" data-action="focus-pause" ${busy2}>暂停</button>`}
 <button class="btn${paused ? "" : " primary"}" type="button" data-action="focus-finish" ${busy2}>结束</button></div>
-<p class="form-message" role="alert">${e(focus.message)}</p>
-<p class="focus-foot"><button class="btn text" type="button" data-action="focus-stats">查看专注统计 ›</button></p></div>`;
+<p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
+    applyBarHeights(root3);
     return;
   }
-  const tags = focus.tags || ["工作", "生活"];
   root3.innerHTML = `<div class="focus-start">
 ${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.text)}${draft.todo.seconds ? `<small>已累计 ${formatDuration(draft.todo.seconds)}</small>` : ""}</p>` : ""}
 <div class="focus-field"><span class="focus-field-label">时长</span><div class="focus-chips">
 ${chips("minutes", DURATIONS.map((n) => [String(n), n ? n + " 分钟" : "不限时"]), String(draft.minutes))}</div></div>
-<div class="focus-field"><span class="focus-field-label">标签</span><div class="focus-chips">
-${chips("label", [["", "不选"], ...tags.map((tag2) => [tag2, tag2])], draft.label ?? "")}</div></div>
 <div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy2}>${icon("timer", 17)}开始专注</button></div>
-<p class="form-message" role="alert">${e(focus.message)}</p>
-<p class="muted focus-today">今天已专注 ${formatDuration(todayTotal())}（所有设备合计）</p>
-<p class="focus-foot"><button class="btn text" type="button" data-action="focus-stats">查看专注统计 ›</button></p></div>`;
+<p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
+  applyBarHeights(root3);
+}
+var WEEK = ["一", "二", "三", "四", "五", "六", "日"];
+function statsBlock() {
+  const { period, data: data3, error: error2 } = focus.stats;
+  const tabs = [["week", "本周"], ["month", "本月"]].map(([value, label]) => `<button class="btn small${value === period ? " is-on" : ""}" type="button" data-action="focus-stats-period" data-period="${value}" aria-pressed="${value === period}">${label}</button>`).join("");
+  const ready = data3 && data3.period === period;
+  const body4 = ready ? `<p class="focus-stats-sum">${period === "week" ? "本周" : "本月"}合计 <b>${e(formatDuration(data3.total_seconds))}</b></p>${bars(data3)}` : `<p class="muted focus-stats-sum">${error2 ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>`;
+  return `<section class="focus-stats" aria-label="专注统计"><p class="focus-stats-label">今天合计</p>
+<p class="focus-stats-today" data-focus-today>${e(formatDuration(todayTotal()))}</p>
+<div class="focus-chips focus-stats-tabs" role="group" aria-label="统计范围">${tabs}</div>${body4}
+<p class="muted focus-stats-note">所有设备合在一起算，按北京时间切日。</p></section>`;
+}
+function bars(data3) {
+  const days = Array.isArray(data3.days) ? data3.days : [];
+  if (!days.length) return "";
+  const max = Math.max(...days.map((day10) => day10.seconds), 1), today2 = bjtDate();
+  const cells = days.map((day10) => {
+    const name = data3.period === "week" ? WEEK[((/* @__PURE__ */ new Date(day10.date + "T00:00:00Z")).getUTCDay() + 6) % 7] : String(+day10.date.slice(8, 10));
+    return `<div class="focus-bar${day10.date === today2 ? " is-today" : ""}" title="${e(day10.date)} ${e(formatDuration(day10.seconds))}"><span class="focus-bar-fill" data-focus-pct="${Math.round(day10.seconds / max * 100)}"></span><small>${e(name)}</small></div>`;
+  }).join("");
+  return `<div class="focus-bars is-${data3.period}" role="img" aria-label="每天专注时长">${cells}</div>`;
+}
+function applyBarHeights(root3) {
+  for (const node4 of root3.querySelectorAll("[data-focus-pct]")) {
+    const pct2 = Number(node4.dataset.focusPct);
+    node4.style.setProperty("--h", Number.isFinite(pct2) ? Math.min(100, Math.max(0, pct2)) + "%" : "0%");
+  }
+}
+async function loadFocusStats() {
+  if (!state.me || !$("#focus-panel")) return;
+  const stats2 = focus.stats, seq = ++stats2.seq, period = stats2.period;
+  try {
+    const data3 = await api("/focus/summary?" + new URLSearchParams({ period, date: bjtDate() }));
+    if (seq !== stats2.seq) return;
+    stats2.data = { ...data3, period };
+    stats2.error = false;
+  } catch {
+    if (seq === stats2.seq) stats2.error = true;
+  }
+  paintFocusPanel();
+}
+var statsKey = "";
+onFocusChange((session) => {
+  const key = session ? session.id + ":" + session.status : "";
+  if (key !== statsKey && $("#focus-panel")) void loadFocusStats();
+  statsKey = key;
+});
+function openFocusFromRoute() {
+  if (!state.focusPanelFromRoute) return;
+  state.focusPanelFromRoute = false;
+  if (state.me) void openFocusPanel();
+}
+function setFocusStatsPeriod(period) {
+  if (period !== "week" && period !== "month") return;
+  focus.stats.period = period;
+  paintFocusPanel();
+  return loadFocusStats();
 }
 function beijingTime(stamp4) {
   const d = new Date(Date.parse(stamp4) + 8 * 36e5);
@@ -6469,10 +6518,6 @@ function pickFocusOption({ target }) {
   if (field2 === "minutes") {
     draft.minutes = Number(value);
     storage.set("haoduoyu.focus.minutes", value);
-  }
-  if (field2 === "label") {
-    draft.label = value || null;
-    if (!draft.todo) storage.set("haoduoyu.focus.label", value);
   }
   paintFocusPanel();
 }
@@ -6504,7 +6549,6 @@ async function write(path, body4, method2 = "POST") {
 async function startFocus() {
   const body4 = { id: crypto.randomUUID(), device: deviceName() };
   if (draft.minutes) body4.planned_minutes = draft.minutes;
-  if (draft.label) body4.label = draft.label;
   if (draft.todo) {
     body4.todo_id = draft.todo.id;
     body4.todo_text = draft.todo.text.slice(0, 500);
@@ -6549,6 +6593,8 @@ var ticking = 0, polling = 0;
 function tick() {
   if (!focus.session) return;
   paintFocusChips();
+  const todayNode = $("#focus-panel [data-focus-today]");
+  if (todayNode) todayNode.textContent = formatDuration(todayTotal());
   const clockNode = $("#focus-panel [data-focus-clock]");
   if (clockNode) {
     const left = remaining();
@@ -6656,7 +6702,7 @@ async function openTodoTag({ id: id2, text }) {
   const tags = await focusTags(), current3 = focus.todoTags.get(id2) ?? "";
   openModal("设置标签", `<div id="todo-tag-panel" data-id="${e(id2)}"><p class="muted">${e(text || "")}</p>
 <div class="focus-chips">${[["", "不设标签"], ...tags.map((tag2) => [tag2, tag2])].map(([value, label]) => `<button class="btn small${value === current3 ? " is-on" : ""}" type="button" data-action="todo-tag-pick" data-id="${e(id2)}" data-value="${e(value)}" aria-pressed="${value === current3}">${e(label)}</button>`).join("")}</div>
-<p class="muted">标签和碎碎念用同一套；新标签请先在碎碎念里建。开始专注时会自动带上这个标签。</p><p class="form-message" role="alert"></p></div>`);
+<p class="muted">标签和碎碎念用同一套；新标签请先在碎碎念里建。</p><p class="form-message" role="alert"></p></div>`);
 }
 async function pickTodoTag({ target }) {
   const id2 = target.dataset.id, tag2 = target.dataset.value || null;
@@ -7319,7 +7365,7 @@ function futureQuickDates(today2 = bjtDate()) {
   return [["今天", today2], ["明天", shiftDay2(today2, 1)], third];
 }
 var GROUP_LABEL = Object.fromEntries(PERIOD_GROUPS);
-var WEEK = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+var WEEK2 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 function dateField(item, v, off) {
   const id2 = e(item.id);
   return `<div class="todo-future-schedule"><input class="input" type="date" data-future-date-id="${id2}" value="${e(v.dates[item.id] || "")}" aria-label="为 ${e(item.text)} 选择日期" ${off}><button class="btn small" type="button" data-action="todo-future-schedule" data-id="${id2}" ${v.pending ? "disabled" : ""}>${v.uncertain[item.id] ? "核实移动结果" : "移至该日期"}</button></div>`;
@@ -7327,7 +7373,7 @@ function dateField(item, v, off) {
 function futurePanel(item, v, off) {
   const id2 = e(item.id), today2 = bjtDate(), choices = periodChoices(today2), mine = item.period || null;
   const days = futureQuickDates(today2).map(([label, date2]) => {
-    const name = label === "周末" ? WEEK[6] : label;
+    const name = label === "周末" ? WEEK2[6] : label;
     return `<button class="btn small" type="button" data-action="todo-future-quick" data-id="${id2}" data-date="${date2}" aria-label="把 ${e(item.text)} 移到${name}（${shortDay(date2)}）" ${off}>${name} <span class="todo-future-day">${shortDay(date2)}</span></button>`;
   }).join("") + `<button class="btn small text" type="button" data-action="todo-future-pick" data-id="${id2}" ${off}>选日期…</button>`;
   const repeats = [["", "不重复"], ["week", "每周"], ["month", "每月"]].map(([value, label]) => {
@@ -7411,7 +7457,7 @@ function paintFutureList() {
   const v = current(), root3 = $("#todo-future");
   if (!root3) return;
   root3.hidden = !visible();
-  const input = $("#todo-future-text", root3), button2 = $("#todo-future-form button", root3), status = $("#todo-future-status", root3), error2 = $("#todo-future-error", root3), list4 = $("#todo-future-items", root3);
+  const input = $("#todo-future-text", root3), button2 = $("#todo-future-form button", root3), status = $("#todo-future-status", root3), error2 = $("#todo-future-error", root3), list3 = $("#todo-future-items", root3);
   if (input && document.activeElement !== input && input.value !== v.draft) input.value = v.draft;
   if (button2) button2.disabled = v.pending;
   if (status) status.textContent = v.notice || (v.loading && !v.loaded ? "" : v.loaded && v.items.length === 0 ? "还没有未来待办。" : "");
@@ -7419,15 +7465,15 @@ function paintFutureList() {
   const live3 = document.activeElement;
   const keep = live3?.matches?.('[data-todo-note-input][data-future="1"]') && live3.isConnected && v.noteEdit?.id === live3.dataset.id;
   const rows2 = collapseTimes(v.items.filter((x) => !x.deleted_at && !x.deleted)), groups = futureGroups(rows2), only = groups.length === 1 && groups[0][0] === "none";
-  if (list4 && !keep) list4.innerHTML = groups.map(([key, items]) => (only ? "" : `<li class="todo-future-group" role="presentation">${GROUP_LABEL[key]}<span class="todo-future-count">${items.length}</span></li>`) + items.map(futureRow).join("")).join("");
+  if (list3 && !keep) list3.innerHTML = groups.map(([key, items]) => (only ? "" : `<li class="todo-future-group" role="presentation">${GROUP_LABEL[key]}<span class="todo-future-count">${items.length}</span></li>`) + items.map(futureRow).join("")).join("");
   paintSmartTodo(root3, { date: FUTURE_SCOPE });
 }
 function dueTodos(items, today2 = bjtDate()) {
   return items.filter((x) => !x.deleted_at && !x.deleted && !x.completed && dueSoon(x.due_date, today2)).sort((a, b) => a.due_date < b.due_date ? -1 : 1);
 }
 function paintDueList() {
-  const list4 = $("#todo-due");
-  if (!list4) return;
+  const list3 = $("#todo-due");
+  if (!list3) return;
   const v = current(), today2 = bjtDate(), show = !state.todoPanel && (!state.todoDate || state.todoDate === today2);
   const due = show ? dueTodos(v.items, today2) : [], dueIds = new Set(due.map((x) => x.id));
   const nudges = show ? repeatGroups(v.items, today2).filter((group) => needsNudge(group, today2) && !group.open.some((x) => dueIds.has(x.id))) : [];
@@ -7438,8 +7484,8 @@ function paintDueList() {
     const lead = group.open[0], check2 = `due-check-${lead.id}`, busy2 = v.pending || v.uncertain[lead.id];
     return `<li class="daily-todo-row todo-due-row todo-due-times"><label class="daily-todo-check" for="${e(check2)}"><input id="${e(check2)}" type="checkbox" data-future-todo-id="${e(lead.id)}" ${busy2 ? "disabled" : ""} aria-label="${e(group.text)} 做了一次"></label><div class="daily-todo-main"><label class="daily-todo-text" for="${e(check2)}">${e(group.text)}</label><span class="todo-future-due is-soon">${leftLabel(group)}${group.times > 1 ? `（${group.done.length}/${group.times}）` : ""}</span></div></li>`;
   }).join("");
-  if (list4.innerHTML !== html) list4.innerHTML = html;
-  list4.hidden = !html;
+  if (list3.innerHTML !== html) list3.innerHTML = html;
+  list3.hidden = !html;
 }
 async function loadDueTodos() {
   if (!onTodos() || state.todoPanel || state.todoDate && state.todoDate !== bjtDate()) return;
@@ -8053,7 +8099,9 @@ var PAGE_REDIRECTS = Object.freeze({
   reviews: "review",
   reminders: "ai-reports",
   "ai-diagnosis": "ai-reports",
-  memos: "notes"
+  memos: "notes",
+  // 专注不再单独占一页：旧链接 ?page=focus 打开待办，并直接弹出顶栏的专注面板。
+  focus: "todos"
 });
 var ROUTE_MANAGED_PARAMS = Object.freeze([
   "date",
@@ -8132,6 +8180,7 @@ function readRoute() {
   const raw = params.get("page");
   const isLegacySettings = Object.hasOwn(legacyPages, raw);
   const mapped = mobilePage(raw);
+  state.focusPanelFromRoute = raw === "focus";
   state.page = isLegacySettings ? "settings" : nav.some((n) => n.id === mapped) ? mapped : "review";
   const legacyWeekly = state.page === "review" && (params.get("review_section") === "weekly" || params.get("review_view") === "weekly");
   if (legacyWeekly) state.page = "ai-reports";
@@ -9154,8 +9203,8 @@ function rememberNote(node4) {
     placeNoteCaret(node4);
   }
   if (node4.dataset.future === "1") {
-    const view5 = futureTodoView();
-    if (view5.noteEdit?.id === node4.dataset.id) view5.noteEdit.text = text;
+    const view4 = futureTodoView();
+    if (view4.noteEdit?.id === node4.dataset.id) view4.noteEdit.text = text;
     return;
   }
   const day10 = todoDay(node4.dataset.date);
@@ -9206,11 +9255,11 @@ function watchTodoNotes() {
   });
 }
 function openFutureNote(options3) {
-  const view5 = futureTodoView(), id2 = options3.id || options3.target?.dataset.id;
-  const item = view5.items.find((row) => row.id === id2 && !row.deleted_at && !row.deleted);
-  if (!item || view5.pending || view5.uncertain[id2]) return;
-  view5.noteEdit = { id: item.id, text: item.note || "", base: item.note || "" };
-  view5.noteError = "";
+  const view4 = futureTodoView(), id2 = options3.id || options3.target?.dataset.id;
+  const item = view4.items.find((row) => row.id === id2 && !row.deleted_at && !row.deleted);
+  if (!item || view4.pending || view4.uncertain[id2]) return;
+  view4.noteEdit = { id: item.id, text: item.note || "", base: item.note || "" };
+  view4.noteError = "";
   paintUnscheduledTodos();
   placeNoteCaret(document.querySelector(`#todo-future [data-todo-note-input][data-id="${CSS.escape(item.id)}"]`));
 }
@@ -9298,22 +9347,22 @@ var elsewhereMessage = (note) => note ? `这条备注刚在别处改成了「${n
 var noteFailure = (error2) => error2.status === 404 ? "这项待办可能仍在同步，请稍后重试；备注内容已保留。" : noteConflict(error2) ? "这项待办正在别处更新，备注还没存上，内容已保留。稍后点空白再存一次。" : error2.message || "保存失败，请重试";
 async function commitFutureNote(input) {
   if (futureRepainting()) return;
-  const view5 = futureTodoView(), item = view5.items.find((row) => row.id === input.dataset.id);
-  if (!item || view5.noteEdit?.id !== item.id || view5.noteEdit.committing) return;
+  const view4 = futureTodoView(), item = view4.items.find((row) => row.id === input.dataset.id);
+  if (!item || view4.noteEdit?.id !== item.id || view4.noteEdit.committing) return;
   const text = readNote(input);
   if (text === (item.note || "")) {
-    view5.noteEdit = null;
-    view5.noteError = "";
+    view4.noteEdit = null;
+    view4.noteError = "";
     paintUnscheduledTodos();
     return;
   }
-  view5.noteEdit.committing = true;
-  view5.noteEdit.text = text;
+  view4.noteEdit.committing = true;
+  view4.noteEdit.text = text;
   try {
     const saved = await saveNoteFresh({
       id: item.id,
       text,
-      base: view5.noteEdit.base ?? (item.note || ""),
+      base: view4.noteEdit.base ?? (item.note || ""),
       version: item.version,
       type: "unscheduled_todo",
       latest: async () => (await api("/unscheduled-todos"))?.items?.find((row) => row.id === item.id)
@@ -9321,26 +9370,26 @@ async function commitFutureNote(input) {
     if (saved.changedElsewhere) {
       Object.assign(item, saved.fresh);
       if (!saved.fresh.note) delete item.note;
-      if (view5.noteEdit?.id === item.id) {
-        view5.noteEdit.committing = false;
-        view5.noteEdit.base = saved.fresh.note || "";
+      if (view4.noteEdit?.id === item.id) {
+        view4.noteEdit.committing = false;
+        view4.noteEdit.base = saved.fresh.note || "";
       }
-      view5.noteError = elsewhereMessage(saved.fresh.note);
+      view4.noteError = elsewhereMessage(saved.fresh.note);
     } else {
       Object.assign(item, saved);
       if (!saved.note) delete item.note;
-      if (view5.noteEdit?.id === item.id) view5.noteEdit = null;
-      view5.noteError = "";
+      if (view4.noteEdit?.id === item.id) view4.noteEdit = null;
+      view4.noteError = "";
     }
   } catch (error2) {
     if (isRequestAbort(error2)) return;
-    if (view5.noteEdit?.id === item.id) {
-      view5.noteEdit.committing = false;
-      view5.noteError = noteFailure(error2);
+    if (view4.noteEdit?.id === item.id) {
+      view4.noteEdit.committing = false;
+      view4.noteError = noteFailure(error2);
     }
   }
   paintUnscheduledTodos();
-  if (view5.noteEdit?.id === item.id) document.querySelector(`#todo-future [data-todo-note-input][data-id="${CSS.escape(item.id)}"]`)?.focus();
+  if (view4.noteEdit?.id === item.id) document.querySelector(`#todo-future [data-todo-note-input][data-id="${CSS.escape(item.id)}"]`)?.focus();
 }
 function finishDailyTodoNote(day10, draft2) {
   if (day10.noteEdit === draft2) day10.noteEdit = null;
@@ -9430,8 +9479,8 @@ async function submitTodoNote({ form, data: data3 }) {
 }
 function textTarget({ id: id2, date: date2, owner: owner2, future }) {
   if (future === "1") {
-    const view5 = futureTodoView(), item = view5.items.find((row) => row.id === id2 && !row.deleted_at && !row.deleted);
-    return item && !view5.pending && !view5.uncertain[id2] ? { item, view: view5 } : null;
+    const view4 = futureTodoView(), item = view4.items.find((row) => row.id === id2 && !row.deleted_at && !row.deleted);
+    return item && !view4.pending && !view4.uncertain[id2] ? { item, view: view4 } : null;
   }
   const context = todoActionContext({ id: id2, date: date2, owner: owner2 || todoOwner() });
   return context && !context.item.deleted_at && !todoBusy(context.day, id2) ? context : null;
@@ -10628,26 +10677,26 @@ function createNotesEditorView() {
     return views.get(key);
   };
   function activate(category, date2, key) {
-    const view5 = page(category, date2);
-    view5.active = key;
-    view5.revision++;
-    view5.collapseRequested = false;
-    view5.explicit = false;
-    return view5;
+    const view4 = page(category, date2);
+    view4.active = key;
+    view4.revision++;
+    view4.collapseRequested = false;
+    view4.explicit = false;
+    return view4;
   }
   function requestCollapse(category, date2, key, revision2, { explicit = false } = {}) {
-    const view5 = page(category, date2);
-    if (view5.active !== key || view5.revision !== revision2) return;
-    view5.collapseRequested = true;
-    view5.explicit = explicit;
+    const view4 = page(category, date2);
+    if (view4.active !== key || view4.revision !== revision2) return;
+    view4.collapseRequested = true;
+    view4.explicit = explicit;
   }
   function sync(category, date2, items, legacy2, { focused = false, composing = false } = {}) {
-    const view5 = page(category, date2), item = view5.active === "legacy" ? legacy2 : items.find((value) => value.id === view5.active);
-    if (view5.active && !item) activate(category, date2, "");
-    else if (view5.collapseRequested && (noteEditorCanCollapse(item) || view5.explicit && item && !item.pending) && !composing && (!focused || view5.explicit)) {
+    const view4 = page(category, date2), item = view4.active === "legacy" ? legacy2 : items.find((value) => value.id === view4.active);
+    if (view4.active && !item) activate(category, date2, "");
+    else if (view4.collapseRequested && (noteEditorCanCollapse(item) || view4.explicit && item && !item.pending) && !composing && (!focused || view4.explicit)) {
       activate(category, date2, "");
     }
-    return view5;
+    return view4;
   }
   const clear = () => views.clear();
   return { page, activate, requestCollapse, sync, clear };
@@ -10750,7 +10799,7 @@ function paintNoteSuggestion(node4, item) {
       row(reading.todo.inferred ? "灵感" : "待办", text, when, "todo", "加到待办", reading.done.todo ? `✓ 已加到 ${reading.done.todo}` : "");
     }
     if (reading.todos.length) {
-      const list4 = make("div", "note-suggest-list");
+      const list3 = make("div", "note-suggest-list");
       reading.todos.forEach((todo, index) => {
         const line = make("div", "note-suggest-item note-suggest-pick");
         const on = reading.picked[index] !== false, added = reading.done.todos?.[index];
@@ -10769,7 +10818,7 @@ function paintNoteSuggestion(node4, item) {
         const body4 = make("span", "note-suggest-text", todo.text);
         body4.append(make("em", "", whenLabel(todo)));
         line.append(body4);
-        list4.append(line);
+        list3.append(line);
       });
       const head2 = make("div", "note-suggest-item");
       head2.append(make("span", "note-suggest-tag", "待办"), make("span", "note-suggest-text", `这段话里有 ${reading.todos.length} 件事`));
@@ -10783,7 +10832,7 @@ function paintNoteSuggestion(node4, item) {
         button2.dataset.noteSuggestId = item.id;
         head2.append(button2);
       }
-      parts2.push(head2, list4);
+      parts2.push(head2, list3);
     }
     if (reading.labels.length) row("标签", reading.labels.join("、"), "", "labels", "贴上", reading.done.labels ? "✓ 已贴上" : "");
     if (reading.error) parts2.push(make("p", "note-suggest-error", reading.error));
@@ -11325,19 +11374,19 @@ function createEntryPersistActions(context) {
       emit2();
       try {
         if (!loadVerified) throw new Error("无法直接核对线上记录");
-        const list4 = checkedCollection(await loadVerified(item.date), category, item.date);
+        const list3 = checkedCollection(await loadVerified(item.date), category, item.date);
         if (context.disposed || entry(id2) !== item || item.writeEpoch !== snapshot.epoch || item.draft !== snapshot.draft || !equalLabels(item.labels, snapshot.labels) || item.pending || item.composing || !item.canEdit || item.deleted || item.discarding) return;
-        if (list4.entries.some(isLocalDocument)) throw new Error("无法确认线上最新状态");
-        const same3 = list4.entries.find((value) => value.id === id2);
+        if (list3.entries.some(isLocalDocument)) throw new Error("无法确认线上最新状态");
+        const same3 = list3.entries.find((value) => value.id === id2);
         if (same3 && same3.text === snapshot.draft && equalLabels(labelsOf(same3), snapshot.labels)) {
           item.error = "线上已有这条记录，无需重复发送；本机草稿仍保留。";
           return;
         }
-        if (list4.entries.some((value) => value.id !== id2 && value.text === snapshot.draft)) {
+        if (list3.entries.some((value) => value.id !== id2 && value.text === snapshot.draft)) {
           item.error = "线上有内容相同的其他记录，请先核对；本机草稿仍保留。";
           return;
         }
-        if (!list4.can_edit || same3 && (same3.version !== item.recoveredBaseline.version || !item.recoveredBaseline.contentHash || same3.content_hash !== item.recoveredBaseline.contentHash) || !same3 && snapshot.version !== 0) {
+        if (!list3.can_edit || same3 && (same3.version !== item.recoveredBaseline.version || !item.recoveredBaseline.contentHash || same3.content_hash !== item.recoveredBaseline.contentHash) || !same3 && snapshot.version !== 0) {
           item.error = "线上状态发生变化，请先核对；本机草稿仍保留。";
           return;
         }
@@ -11751,8 +11800,8 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
     return result;
   }
   function paintHistory() {
-    const rows2 = visibleRows(selected), list4 = find("#notes-month-history");
-    list4.replaceChildren();
+    const rows2 = visibleRows(selected), list3 = find("#notes-month-history");
+    list3.replaceChildren();
     find("#notes-month-day-title").textContent = selected + " · " + rows2.length + " 条记录";
     for (const item of rows2) {
       const card3 = node4("article", "", "note-entry note-entry-saved"), head = node4("div", "", "note-entry-head");
@@ -11767,11 +11816,11 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
         if (active5()) void selectDate(selected, item.category);
       });
       card3.append(open);
-      list4.append(card3);
+      list3.append(card3);
     }
-    if (!rows2.length) list4.append(node4("p", "这一天没有符合分类的已同步记录。", "notes-empty"));
+    if (!rows2.length) list3.append(node4("p", "这一天没有符合分类的已同步记录。", "notes-empty"));
   }
-  function paint5() {
+  function paint4() {
     const grid = find("#notes-month-grid");
     grid.replaceChildren();
     for (const date2 of noteMonthWeeks(month).flat()) {
@@ -11805,7 +11854,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
       loaded = target;
       if (!selected.startsWith(target + "-")) selected = [...days.keys()][0] || target + "-01";
       find("#notes-month-status").textContent = "仅展示已同步记录；待同步草稿请在原日期查看。";
-      paint5();
+      paint4();
     } catch (error2) {
       if (!active5() || current3 !== sequence5) return;
       find("#notes-month-status").textContent = error2.message || "月记录读取失败，请重试。";
@@ -11825,7 +11874,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
       void load2();
     } else if (event.target.id === "notes-month-category") {
       category = event.target.value;
-      if (loaded === month) paint5();
+      if (loaded === month) paint4();
     }
   }
   function click(event) {
@@ -11843,7 +11892,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
       }
     } else if (target.dataset.notesMonthDate) {
       selected = target.dataset.notesMonthDate;
-      paint5();
+      paint4();
     } else void load2(true);
   }
   panel2.addEventListener("toggle", toggle);
@@ -12089,7 +12138,7 @@ function paintRetainedDrafts(root3, current3, drafts) {
     return '<button class="btn text" type="button" data-notes-draft-category="' + e(category) + '" data-notes-date="' + e(date2) + '">' + (category === "work" ? "工作 " : "生活 ") + e(date2) + "</button>";
   }).join("");
 }
-function paintOtherLegacy(root3, list4, legacy2, category) {
+function paintOtherLegacy(root3, list3, legacy2, category) {
   let node4 = root3.querySelector("#notes-legacy-other");
   if (!node4) {
     node4 = document.createElement("article");
@@ -12097,7 +12146,7 @@ function paintOtherLegacy(root3, list4, legacy2, category) {
     node4.className = "note-entry note-entry-saved notes-legacy-saved";
     node4.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-other-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-other-legacy" hidden>导出保留的原有草稿</button>';
   }
-  list4.append(node4);
+  list3.append(node4);
   const draft2 = legacy2 && retainedLegacy(legacy2);
   node4.hidden = !legacy2 || !(legacy2.version > 0 || draft2);
   if (!legacy2) return;
@@ -12130,7 +12179,7 @@ function paintNoteEntries(root3, store, current3, legacy2, {
   labels: labels4 = [],
   labelsVerified = true
 } = {}) {
-  const find = (selector) => root3.querySelector(selector), list4 = find("#notes-entry-list");
+  const find = (selector) => root3.querySelector(selector), list3 = find("#notes-entry-list");
   root3.dataset.date = current3.date;
   const dateInput = find("#notes-date");
   if (dateInput.value !== current3.date) dateInput.value = current3.date;
@@ -12147,19 +12196,19 @@ function paintNoteEntries(root3, store, current3, legacy2, {
   const items = current3.ids.map((id2) => store.entry(id2)).filter(Boolean);
   const saved = items.filter((item) => !item.deleted && item.id !== active5 && (item.version > 0 || item.localVersion > 0 || noteDraftNeedsAttention(item)));
   const unpublished2 = find("#notes-unpublished");
-  const nodes = new Map([...list4.children, ...unpublished2.children].filter((node4) => node4.dataset.noteEntry).map((node4) => [node4.dataset.noteEntry, node4])), wanted = new Set(saved.map((item) => item.id));
+  const nodes = new Map([...list3.children, ...unpublished2.children].filter((node4) => node4.dataset.noteEntry).map((node4) => [node4.dataset.noteEntry, node4])), wanted = new Set(saved.map((item) => item.id));
   for (const [id2, node4] of nodes) if (!wanted.has(id2)) node4.remove();
   for (const item of saved) {
     const node4 = nodes.get(item.id) || createEntryElement(item, false);
-    (noteDraftNeedsAttention(item) ? unpublished2 : list4).append(node4);
+    (noteDraftNeedsAttention(item) ? unpublished2 : list3).append(node4);
     paintSavedEntry(node4, item);
     node4.dataset.sortTime = item.createdAt || item.localCreatedAt || "";
   }
   paintActiveEditor(root3, store, active5, legacy2, confirmId, labels4, labelsVerified);
   paintLegacySummary(root3, legacy2, active5);
-  (retainedLegacy(legacy2) ? unpublished2 : list4).append(root3.querySelector("#notes-legacy-saved"));
+  (retainedLegacy(legacy2) ? unpublished2 : list3).append(root3.querySelector("#notes-legacy-saved"));
   root3.querySelector("#notes-legacy-saved").dataset.sortTime = legacy2.updatedAt || "";
-  paintOtherLegacy(root3, list4, otherLegacy, otherCategory);
+  paintOtherLegacy(root3, list3, otherLegacy, otherCategory);
   root3.querySelector("#notes-legacy-other").dataset.sortTime = otherLegacy?.updatedAt || "";
   if (otherLegacy && retainedLegacy(otherLegacy)) unpublished2.append(root3.querySelector("#notes-legacy-other"));
   const composer = find("#notes-composer"), activeItem = active5 === "legacy" ? legacy2 : store.entry(active5);
@@ -12169,8 +12218,8 @@ function paintNoteEntries(root3, store, current3, legacy2, {
   unpublished2.hidden = Boolean(activeItem);
   find('[data-notes-action="new"]').hidden = !canEdit || current3.date !== dailyNotesToday() || Boolean(activeItem);
   find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending || activeItem?.composing);
-  const ordered2 = [...list4.children].sort((a, b) => String(a.dataset.sortTime || "").localeCompare(String(b.dataset.sortTime || "")));
-  list4.append(...ordered2);
+  const ordered2 = [...list3.children].sort((a, b) => String(a.dataset.sortTime || "").localeCompare(String(b.dataset.sortTime || "")));
+  list3.append(...ordered2);
   find("#notes-entry-empty").hidden = !(current3.allLoaded ?? current3.loaded) || Boolean(activeItem) || saved.length > 0 || legacy2.version > 0 || noteDraftNeedsAttention(legacy2) || Boolean(otherLegacy && (otherLegacy.version > 0 || noteDraftNeedsAttention(otherLegacy)));
   const unresolved2 = items.some(noteDraftNeedsAttention) || noteDraftNeedsAttention(legacy2);
   const status = find("#notes-status");
@@ -12246,7 +12295,7 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
     if (!pages.has(day10)) pages.set(day10, { base: "", draft: "", version: 0, loaded: false, loading: false, saving: false, attempt: null, status: "", denied: false });
     return pages.get(day10);
   }
-  function paint5() {
+  function paint4() {
     if (!visible3()) return;
     const node4 = root3();
     if (!node4) return;
@@ -12275,11 +12324,11 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
   async function load2(day10) {
     const p = page(day10), who = owner2;
     if (isGuest() || p.loading || p.saving) {
-      paint5();
+      paint4();
       return;
     }
     p.loading = true;
-    paint5();
+    paint4();
     try {
       const data3 = checked3(await get(day10), day10);
       if (active5(who, day10, p)) {
@@ -12301,7 +12350,7 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
     } finally {
       if (active5(who, day10, p)) {
         p.loading = false;
-        paint5();
+        paint4();
       }
     }
   }
@@ -12310,13 +12359,13 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
     if (!p.loaded || p.saving || isGuest()) return;
     p.draft = value;
     if (p.status === "已保存") p.status = "";
-    paint5();
+    paint4();
   }
-  const session = { date: date2, page, owner: () => owner2, visible: visible3, isGuest, paint: paint5, active: active5, get, adopt, request: request2, uuid: uuid6 };
+  const session = { date: date2, page, owner: () => owner2, visible: visible3, isGuest, paint: paint4, active: active5, get, adopt, request: request2, uuid: uuid6 };
   async function save() {
     await saveDiaryTitle(session);
   }
-  return { paint: paint5, load: load2, edit, save, login: onLogin };
+  return { paint: paint4, load: load2, edit, save, login: onLogin };
 }
 
 // web/note-label-pins.mjs
@@ -12746,9 +12795,9 @@ function body2(summary3) {
   }
   nodes.push(el2("p", "body-summary-headline", summary3.headline), ...stats(summary3));
   for (const part of summary3.sections || []) {
-    const block = el2("div", "body-summary-section"), list4 = el2("ul");
-    list4.append(...part.points.map((point) => el2("li", "", point)));
-    block.append(el2("h4", "", part.title), list4);
+    const block = el2("div", "body-summary-section"), list3 = el2("ul");
+    list3.append(...part.points.map((point) => el2("li", "", point)));
+    block.append(el2("h4", "", part.title), list3);
     nodes.push(block);
   }
   return nodes;
@@ -12957,7 +13006,7 @@ function weekCard(week) {
   card3.append(head, total, bars2);
   return card3;
 }
-function paintNoteCards(list4, { label, rows: rows2, monthDays, knownMonths, month, today: today2, order, dayTitle: dayTitle2, time: time3, labels: labels4, mark }) {
+function paintNoteCards(list3, { label, rows: rows2, monthDays, knownMonths, month, today: today2, order, dayTitle: dayTitle2, time: time3, labels: labels4, mark }) {
   const groups = /* @__PURE__ */ new Map();
   for (const row of rows2) for (const tag2 of cardLabels(row)) {
     if (label && tag2 !== label) continue;
@@ -12985,7 +13034,7 @@ function paintNoteCards(list4, { label, rows: rows2, monthDays, knownMonths, mon
       sections2.push(section);
     }
   }
-  list4.replaceChildren(...sections2);
+  list3.replaceChildren(...sections2);
   return rows2;
 }
 
@@ -13068,7 +13117,7 @@ function paintLabelBackfill(root3) {
   }
   const parts2 = [head];
   if (reading.status === "ready") {
-    const list4 = make("ul", "notes-backfill-list");
+    const list3 = make("ul", "notes-backfill-list");
     reading.items.forEach((item, index) => {
       const line = make("li");
       if (reading.done[index] === true) line.append(make("span", "note-suggest-done", "✓"));
@@ -13083,9 +13132,9 @@ function paintLabelBackfill(root3) {
       const body4 = make("span", "note-suggest-text", short2(item.text));
       body4.prepend(make("small", "", `${day5(item.date)} · ${item.category === "work" ? "工作" : "生活"}`));
       line.append(body4);
-      list4.append(line);
+      list3.append(line);
     });
-    parts2.push(list4);
+    parts2.push(list3);
   }
   if (reading.status === "ready" && reading.message) parts2.push(make("p", "note-suggest-error", reading.message));
   box.replaceChildren(...parts2);
@@ -13760,8 +13809,8 @@ function paintDailyNotesPage() {
   const activeLabels = [.../* @__PURE__ */ new Set(["生活", "工作", ...notesLabels])].filter((name) => !archivedNames.has(name));
   if (notesLabelsVerified) prunePins(new Set(activeLabels));
   const paintLabels = (selector, names, action, buttonText) => {
-    const list4 = root3.querySelector(selector);
-    list4.replaceChildren(...names.map((name) => {
+    const list3 = root3.querySelector(selector);
+    list3.replaceChildren(...names.map((name) => {
       const item = document.createElement("li"), text = document.createElement("span"), button2 = document.createElement("button");
       text.textContent = name;
       button2.type = "button";
@@ -13810,7 +13859,7 @@ function paintDailyNotesPage() {
     const first = mixedStore.entry(a), second = mixedStore.entry(b);
     return String(first?.createdAt || first?.localCreatedAt || "").localeCompare(String(second?.createdAt || second?.localCreatedAt || "")) || a.localeCompare(b);
   });
-  const host = root3.querySelector("#notes-composer"), view5 = editorViews.page(category, date2), active5 = view5.active;
+  const host = root3.querySelector("#notes-composer"), view4 = editorViews.page(category, date2), active5 = view4.active;
   const field2 = active5 === "legacy" ? root3.querySelector("#notes-editor") : host.querySelector('[data-note-entry-editor="' + active5 + '"]');
   const selected = editorViews.sync(
     category,
@@ -14121,7 +14170,7 @@ function timelineDay(date2, items) {
   button2.append(when, node2("span", "notes-tl-dot"), card3);
   return button2;
 }
-function paintTimeline(list4, shown2, order, open, backTo = "时间轴", days = historyDays, more = false) {
+function paintTimeline(list3, shown2, order, open, backTo = "时间轴", days = historyDays, more = false) {
   const direction = order === "asc" ? 1 : -1;
   historyOlderObserver?.disconnect();
   historyOlderObserver = null;
@@ -14131,7 +14180,7 @@ function paintTimeline(list4, shown2, order, open, backTo = "时间轴", days = 
     back.type = "button";
     back.dataset.historyBack = "1";
     const hint2 = rows2.some((row) => row.source === "note_entry" && cardLabels(row).length) ? [node2("p", "notes-read-hint", "标签加错了？长按那一条（电脑上右键）可以去掉标签。")] : [];
-    list4.replaceChildren(back, node2("h3", "notes-read-title", dayLine(open, rows2.length)), ...hint2, ...rows2.map((row) => historyCard(row, open)));
+    list3.replaceChildren(back, node2("h3", "notes-read-title", dayLine(open, rows2.length)), ...hint2, ...rows2.map((row) => historyCard(row, open)));
     return rows2;
   }
   const sources = [[historyMonth, historyDays], ...more ? historyOlder : []];
@@ -14143,10 +14192,10 @@ function paintTimeline(list4, shown2, order, open, backTo = "时间轴", days = 
     wrap.append(...groups.map(([date2, items]) => timelineDay(date2, items)));
     shownRows.push(...groups.flatMap(([, items]) => items));
   }
-  list4.replaceChildren(wrap, ...more ? [olderFooter(list4)] : []);
+  list3.replaceChildren(wrap, ...more ? [olderFooter(list3)] : []);
   return shownRows;
 }
-function olderFooter(list4) {
+function olderFooter(list3) {
   const foot = node2("div", "notes-tl-more"), state2 = historyOlderState;
   const last2 = [...historyOlder.keys()].at(-1) || historyMonth;
   if (state2.done) {
@@ -14171,7 +14220,7 @@ function olderFooter(list4) {
   foot.append(button2);
   if (!state2.error && typeof IntersectionObserver === "function") {
     historyOlderObserver = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) void loadOlderMonth(list4.closest("#daily-notes"));
+      if (entries.some((entry) => entry.isIntersecting)) void loadOlderMonth(list3.closest("#daily-notes"));
     }, { rootMargin: "600px 0px" });
     historyOlderObserver.observe(foot);
   }
@@ -14230,7 +14279,7 @@ async function loadHistoryNeighbors(root3, months) {
   for (const [month, days] of results) cache2.set(month, days);
   if (notesVisible() && notesView === "history" && root3.isConnected) paintHistoryRows(root3);
 }
-function paintHistoryCards(root3, list4, label, shown2, order) {
+function paintHistoryCards(root3, list3, label, shown2, order) {
   const rows2 = [...historyDays].flatMap(([date2, items]) => items.filter(shown2).map((item) => ({ ...item, date: date2 })));
   const weekly = noteCardKind(label) === "weekly" || !label && rows2.some((row) => cardLabels(row).some((tag2) => noteCardKind(tag2) === "weekly"));
   const monthDays = new Map(historyDays), knownMonths = /* @__PURE__ */ new Set([historyMonth]);
@@ -14241,7 +14290,7 @@ function paintHistoryCards(root3, list4, label, shown2, order) {
     for (const month of months) {
       const days = historyNeighbors.get(month);
       if (days === "loading") {
-        list4.replaceChildren(node2("p", "notes-cards-loading", "正在按周汇总…"));
+        list3.replaceChildren(node2("p", "notes-cards-loading", "正在按周汇总…"));
         return rows2;
       }
       if (days) {
@@ -14250,7 +14299,7 @@ function paintHistoryCards(root3, list4, label, shown2, order) {
       }
     }
   }
-  return paintNoteCards(list4, {
+  return paintNoteCards(list3, {
     label,
     rows: rows2,
     monthDays,
@@ -14269,7 +14318,7 @@ function paintHistoryRows(root3) {
   const mode = historyModeFor();
   paintBodySummary(root3, mode === "timeline" ? label : "");
   historyDate = root3.querySelector("#notes-history-date").value;
-  const list4 = root3.querySelector("#notes-history-list");
+  const list3 = root3.querySelector("#notes-history-list");
   const shown2 = (item) => mode === "timeline" ? labelMatches(rowLabels(item), label) : label ? labelMatches(cardLabels(item), label) : cardLabels(item).length > 0;
   const order = root3.dataset.historySort === "asc" ? "asc" : "desc";
   const orderButton = root3.querySelector("[data-history-order]");
@@ -14286,8 +14335,8 @@ function paintHistoryRows(root3) {
       button2.setAttribute("aria-pressed", String(button2.dataset.historyMode === mode));
   }
   const more = mode === "timeline" && !open && order === "desc";
-  const rows2 = mode === "cards" && !open ? paintHistoryCards(root3, list4, label, shown2, order) : paintTimeline(
-    list4,
+  const rows2 = mode === "cards" && !open ? paintHistoryCards(root3, list3, label, shown2, order) : paintTimeline(
+    list3,
     mode === "cards" && open ? (item) => cardLabels(item).includes(root3.dataset.openLabel) : shown2,
     order,
     open,
@@ -14444,10 +14493,10 @@ async function handleEntryAction(target, entries) {
     notesConfirmEntry = "";
     paintDailyNotesPage();
   } else if (action === "confirm-delete") {
-    const view5 = editorViews.page(item.category, item.date), revision2 = view5.revision;
+    const view4 = editorViews.page(item.category, item.date), revision2 = view4.revision;
     notesConfirmEntry = "";
     await entries.deleteEntry(id2);
-    if ((!entries.entry(id2) || entries.entry(id2).deleted && !entries.entry(id2).pending) && view5.active === id2 && view5.revision === revision2)
+    if ((!entries.entry(id2) || entries.entry(id2).deleted && !entries.entry(id2).pending) && view4.active === id2 && view4.revision === revision2)
       editorViews.activate(item.category, item.date, "");
     paintDailyNotesPage();
   } else if (action === "check") {
@@ -15064,7 +15113,7 @@ function settingsNavigation() {
   return navigationLink(nav.find((item) => item.id === "settings"));
 }
 function mobileNavigation() {
-  const items = nav.filter((item) => item.id !== "settings" && item.id !== "focus").map((item) => item.id === "review" ? mediaNavigation(true) : navigationLink(item, true));
+  const items = nav.filter((item) => item.id !== "settings").map((item) => item.id === "review" ? mediaNavigation(true) : navigationLink(item, true));
   return `<nav class="mobile-nav workbench-navigation" aria-label="切换模块">${items.join("")}</nav>`;
 }
 function mobileSettingsMenu() {
@@ -15449,7 +15498,7 @@ var dirty = () => JSON.stringify(view3.tags) !== view3.saved;
 async function loadWidgetTags(context, { force = false } = {}) {
   if (view3.loaded && dirty() && !force) return true;
   try {
-    const data3 = await api("/widget-settings", { context }), good = (list4) => Array.isArray(list4) && list4.every((tag2) => typeof tag2 === "string");
+    const data3 = await api("/widget-settings", { context }), good = (list3) => Array.isArray(list3) && list3.every((tag2) => typeof tag2 === "string");
     if (!good(data3?.tags) || !good(data3?.available) || !data3.tags.length) throw new Error("挂件设置读取失败，请稍后再试");
     Object.assign(view3, {
       loaded: true,
@@ -15607,7 +15656,7 @@ function inline(value) {
 }
 function renderSafeMarkdown(value) {
   const lines = String(value ?? "").replace(/\r\n?/g, "\n").split("\n");
-  let out = "", list4 = "", paragraph = [], code = false;
+  let out = "", list3 = "", paragraph = [], code = false;
   const flushParagraph = () => {
     if (paragraph.length) {
       out += "<p>" + paragraph.map(inline).join("<br>") + "</p>";
@@ -15615,9 +15664,9 @@ function renderSafeMarkdown(value) {
     }
   };
   const closeList = () => {
-    if (list4) {
-      out += `</${list4}>`;
-      list4 = "";
+    if (list3) {
+      out += `</${list3}>`;
+      list3 = "";
     }
   };
   for (const line of lines) {
@@ -15636,9 +15685,9 @@ function renderSafeMarkdown(value) {
     if (item) {
       flushParagraph();
       const type = item[2] ? "ol" : "ul";
-      if (list4 !== type) {
+      if (list3 !== type) {
         closeList();
-        list4 = type;
+        list3 = type;
         out += type === "ol" ? `<ol start="${Number(item[2])}">` : "<ul>";
       }
       out += `<li>${inline(item[3])}</li>`;
@@ -15724,10 +15773,10 @@ var dayBody = (items) => {
 function decisionCards(items = []) {
   return `<article class="card field-spaced ai-decision-card">${dayBody(items)}</article>`;
 }
-var WEEK2 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+var WEEK3 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 function decisionHistory(days = []) {
   const rows2 = days.filter((day10) => visibleWorkReminders(day10.items).length).map((day10) => {
-    const count3 = decisionCount(day10.items), week = WEEK2[(/* @__PURE__ */ new Date(day10.date + "T00:00:00Z")).getUTCDay()];
+    const count3 = decisionCount(day10.items), week = WEEK3[(/* @__PURE__ */ new Date(day10.date + "T00:00:00Z")).getUTCDay()];
     return `<div class="notes-tl-day ai-decision-day"><span class="notes-tl-date"><span class="notes-tl-num">${Number(day10.date.slice(8))}</span><span class="notes-tl-week">${week}</span></span><span class="notes-tl-dot"></span><div class="notes-tl-card">${dayBody(day10.items)}<span class="notes-tl-foot">${Number(day10.date.slice(5, 7))}月${Number(day10.date.slice(8))}日 · ${count3 ? `${count3} 件` : "无待拍板"}</span></div></div>`;
   });
   return rows2.length ? `<div class="notes-tl">${rows2.join("")}</div>` : '<p class="muted">前 7 天没有提醒。</p>';
@@ -15897,22 +15946,22 @@ function paintAiReportTimeline(items, month, { loading = false, error: error2 = 
   if (head) head.innerHTML = "";
   const today2 = dailyNotesToday(), pinned = days.get(today2) || [];
   days.delete(today2);
-  const rows2 = [...days.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([date2, list4]) => {
-    const preview2 = list4.map((row) => `${reportGroup(row.author)}：${reportPreview(reportContent(row.content).body)}`).join("\n");
-    const authors = [...new Set(list4.map((row) => reportGroup(row.author)))].join(" · ");
-    const covered = [...new Set(list4.map(reportDay))].sort().map(shortDay2).join("、");
-    return `<button type="button" class="notes-tl-day" data-ai-report-open="${date2}" aria-label="${e(reportDayTitle(date2))}的汇报，打开"><span class="notes-tl-date"><span class="notes-tl-num">${Number(date2.slice(8))}</span><span class="notes-tl-week">${reportDayTitle(date2).split(" ")[1]}</span></span><span class="notes-tl-dot"></span><span class="notes-tl-card"><span class="notes-tl-preview">${e(preview2)}</span><span class="notes-tl-foot">汇报 ${e(covered)} · ${e(authors)} · ${list4.length} 份</span></span></button>`;
+  const rows2 = [...days.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([date2, list3]) => {
+    const preview2 = list3.map((row) => `${reportGroup(row.author)}：${reportPreview(reportContent(row.content).body)}`).join("\n");
+    const authors = [...new Set(list3.map((row) => reportGroup(row.author)))].join(" · ");
+    const covered = [...new Set(list3.map(reportDay))].sort().map(shortDay2).join("、");
+    return `<button type="button" class="notes-tl-day" data-ai-report-open="${date2}" aria-label="${e(reportDayTitle(date2))}的汇报，打开"><span class="notes-tl-date"><span class="notes-tl-num">${Number(date2.slice(8))}</span><span class="notes-tl-week">${reportDayTitle(date2).split(" ")[1]}</span></span><span class="notes-tl-dot"></span><span class="notes-tl-card"><span class="notes-tl-preview">${e(preview2)}</span><span class="notes-tl-foot">汇报 ${e(covered)} · ${e(authors)} · ${list3.length} 份</span></span></button>`;
   });
   const top = month === today2.slice(0, 7) ? todayReports(today2, pinned) : "";
   root3.querySelector("#ai-report-list").innerHTML = loading || error2 ? "" : top + (rows2.length ? `${top ? '<h3 class="ai-today-more">更早</h3>' : ""}<div class="notes-tl">${rows2.join("")}</div>` : "");
   if (!loading && !error2 && top) root3.querySelector("#ai-report-list-status").textContent = "";
 }
-function todayReports(today2, list4) {
+function todayReports(today2, list3) {
   const yesterday = new Date(Date.parse(today2 + "T00:00:00Z") - 864e5).toISOString().slice(0, 10);
   const head = `<h3 class="ai-today-title">今天 · ${e(reportDayTitle(today2))}</h3><p class="notes-read-sub">汇报的是昨天（${e(reportDayTitle(yesterday))}）做的事</p>`;
-  if (!list4.length) return `<section class="ai-today">${head}<p class="muted">今天的汇报还没到。</p></section>`;
+  if (!list3.length) return `<section class="ai-today">${head}<p class="muted">今天的汇报还没到。</p></section>`;
   const order = ["Grok bot", "Gemini", "GPT", "其他作者"];
-  const sorted = [...list4].sort((a, b) => order.indexOf(reportGroup(a.author)) - order.indexOf(reportGroup(b.author)) || String(a.created_at).localeCompare(String(b.created_at)));
+  const sorted = [...list3].sort((a, b) => order.indexOf(reportGroup(a.author)) - order.indexOf(reportGroup(b.author)) || String(a.created_at).localeCompare(String(b.created_at)));
   return `<section class="ai-today">${head}${sorted.map((row) => `<article class="ai-today-report"><p><strong class="${reportAuthorClass(row.author)}">${e(String(row.author ?? ""))}：</strong></p><div class="ai-report-markdown">${renderSafeMarkdown(reportContent(row.content).body)}</div></article>`).join("")}</section>`;
 }
 function paintAiReportDayHead(date2) {
@@ -16340,12 +16389,12 @@ function inline2(value, depth = 0) {
 }
 function renderReviewMarkdown(value) {
   const lines = String(value || "").replace(/\r\n?/g, "\n").split("\n");
-  let list4 = false, code = false, out = "";
+  let list3 = false, code = false, out = "";
   for (const line of lines) {
     if (/^\s*```/.test(line)) {
-      if (list4) {
+      if (list3) {
         out += "</ul>";
-        list4 = false;
+        list3 = false;
       }
       out += code ? "</code></pre>" : "<pre><code>";
       code = !code;
@@ -16357,16 +16406,16 @@ function renderReviewMarkdown(value) {
     }
     const item = line.match(/^\s*[-*]\s+(.+)$/);
     if (item) {
-      if (!list4) {
+      if (!list3) {
         out += "<ul>";
-        list4 = true;
+        list3 = true;
       }
       out += `<li>${inline2(item[1])}</li>`;
       continue;
     }
-    if (list4) {
+    if (list3) {
       out += "</ul>";
-      list4 = false;
+      list3 = false;
     }
     const heading = line.match(/^(#{1,4})\s+(.+)$/);
     if (heading) {
@@ -16374,7 +16423,7 @@ function renderReviewMarkdown(value) {
       out += `<h${h}>${inline2(heading[2])}</h${h}>`;
     } else if (line.trim()) out += /^>\s?/.test(line) ? `<blockquote>${inline2(line.replace(/^>\s?/, ""))}</blockquote>` : `<p>${inline2(line)}</p>`;
   }
-  return out + (list4 ? "</ul>" : "") + (code ? "</code></pre>" : "");
+  return out + (list3 ? "</ul>" : "") + (code ? "</code></pre>" : "");
 }
 
 // web/pages/review-ai.mjs
@@ -16531,14 +16580,14 @@ function renderBenchmarkBreakdown(data3, vm2) {
       return "";
     }
   };
-  const list4 = items.map((item) => {
+  const list3 = items.map((item) => {
     const url = safe(item.url), title = e(item.title || "未命名文章");
     return `<li class="review-breakdown-item"><div class="review-breakdown-title">${url ? `<a href="${e(url)}" target="_blank"
       rel="noopener noreferrer">${title}</a>` : title}
       <span class="review-note">${e(accounts.get(String(item.benchmark_account_id)) || "")} · 阅读 ${e(reads(item.reads))}${used.has(String(item.id)) ? " · 已仿写" : ""}</span></div>
       ${benchmarkAiNote(vm2, item.id)}</li>`;
   }).join("");
-  return `${benchmarkAiBar(vm2)}${list4 ? `<ul class="review-breakdown-list">${list4}</ul>` : ""}`;
+  return `${benchmarkAiBar(vm2)}${list3 ? `<ul class="review-breakdown-list">${list3}</ul>` : ""}`;
 }
 function benchmarkAiNote(vm2, id2) {
   const note = vm2.ai?.data?.benchmarks?.[id2];
@@ -16564,10 +16613,10 @@ function renderAiSettings(ai2) {
   )}</section>`;
   const data3 = ai2.data, draft2 = ai2.draft || data3.settings, models = ai2.models || [];
   const modelSelect = (feature, value) => {
-    const list4 = [.../* @__PURE__ */ new Set([...value && value !== "off" ? [value] : [], ...models])];
+    const list3 = [.../* @__PURE__ */ new Set([...value && value !== "off" ? [value] : [], ...models])];
     const off = feature === "todo" ? `<option value="off"${value === "off" ? " selected" : ""}>关闭（按原文添加）</option>` : "";
     return `<select class="input" data-ai-setting="model" data-ai-feature="${feature}" aria-label="${AI_FEATURE_LABELS[feature]}的模型">
-      <option value="">服务器默认${data3.default_model ? `（${e(data3.default_model)}）` : ""}</option>${list4.map((id2) => `<option value="${e(id2)}"${id2 === value ? " selected" : ""}>${e(id2)}</option>`).join("")}${off}</select>`;
+      <option value="">服务器默认${data3.default_model ? `（${e(data3.default_model)}）` : ""}</option>${list3.map((id2) => `<option value="${e(id2)}"${id2 === value ? " selected" : ""}>${e(id2)}</option>`).join("")}${off}</select>`;
   };
   const effortSelect = (feature, value) => `<select class="input" data-ai-setting="effort" data-ai-feature="${feature}"
     aria-label="${AI_FEATURE_LABELS[feature]}的强度">
@@ -17450,9 +17499,9 @@ function curveSection(points) {
   ].filter(Boolean).join('<span aria-hidden="true">·</span>');
   return `<div class="review-traffic-block"><h4>读者在哪里走的</h4><svg class="review-retention" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="读者流失曲线"><line x1="50" y1="0" x2="50" y2="100" class="review-retention-mid"/><path d="${path}" class="review-retention-line"/></svg><div class="review-retention-axis"><span>开头</span><span>一半</span><span>结尾</span></div><p class="review-traffic-facts">${facts}</p></div>`;
 }
-function sourcesSection(list4) {
-  if (!list4.length) return "";
-  const top = list4.slice(0, 4);
+function sourcesSection(list3) {
+  if (!list3.length) return "";
+  const top = list3.slice(0, 4);
   return `<div class="review-traffic-block"><h4>展现从哪来</h4><ul class="review-source-list">${top.map(([name, rate3]) => `<li><span class="review-source-name">${e(name)}</span><svg class="review-source-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect class="review-source-track" width="100" height="6" rx="3"/><rect class="review-source-fill" width="${Math.max(1, rate3).toFixed(1)}" height="6" rx="3"/></svg><b>${rate3.toFixed(1)}%</b></li>`).join("")}</ul></div>`;
 }
 function shareOf(map, pick) {
@@ -18348,10 +18397,10 @@ function availableDimensions(tags, rows2) {
   return articlePatternDimensions(tags).map((dimension) => rows2.some((row) => patternValue(tags, row.id, dimension)) ? dimension : "");
 }
 var middle = (values) => {
-  const list4 = values.filter(Number.isFinite).sort((a, b) => a - b);
-  const center = Math.floor(list4.length / 2);
-  if (!list4.length) return null;
-  return list4.length % 2 ? list4[center] : (list4[center - 1] + list4[center]) / 2;
+  const list3 = values.filter(Number.isFinite).sort((a, b) => a - b);
+  const center = Math.floor(list3.length / 2);
+  if (!list3.length) return null;
+  return list3.length % 2 ? list3[center] : (list3[center - 1] + list3[center]) / 2;
 };
 function metricSnapshot(observation, key) {
   if (!LATEST_METRICS.has(key) || finiteNumber2(observation?.snapshot?.[key]) !== null) return observation?.snapshot;
@@ -18411,7 +18460,7 @@ function articlePatternGroups(rows2, tags, dimension, observations) {
   const grouped = groupBy(rows2, (row) => displayPattern(kind, rawNames.get(row)) || "未分类");
   const listed = new Set(PATTERN_ORDER[kind] || []);
   const entries = [...listed].map((name) => patternGroupEntry(name, grouped.get(name) || [], rawNames, kind, observations));
-  const rest = [...grouped.entries()].filter(([name, list4]) => !listed.has(name) && list4.length).map(([name, list4]) => patternGroupEntry(name, list4, rawNames, kind, observations)).sort(byPerformance);
+  const rest = [...grouped.entries()].filter(([name, list3]) => !listed.has(name) && list3.length).map(([name, list3]) => patternGroupEntry(name, list3, rawNames, kind, observations)).sort(byPerformance);
   return [...entries, ...rest];
 }
 function articleWeekGroups(rows2, observations) {
@@ -18615,7 +18664,7 @@ function renderArticleList(rows2, vm2, snapshots, flagged, tag2) {
   const maxReads = Math.max(10, ...ordered2.map((row) => metricValue(observations.get(row.id), "reads") ?? 0));
   const maxLog = Math.log10(maxReads);
   const stats2 = summary2(ordered2, observations);
-  const lines = (list4) => list4.map((row) => rowHtml(row, observations.get(row.id), vm2.tags, dimensions, maxLog, cols, stats2)).join("");
+  const lines = (list3) => list3.map((row) => rowHtml(row, observations.get(row.id), vm2.tags, dimensions, maxLog, cols, stats2)).join("");
   const headers = columnHeaders(filters.sort, cols);
   const note = '<p class="review-latest-note">「卡在哪」和当前筛选里所有文章的中位数比：点击率不到七成标「点击低」（看标题封面），完读率不到八成标「完读低」（看正文），展现量不到一半标「展现少」（平台没怎么推）。鼠标停在标签上看原因。</p><p class="review-latest-note">* 头条 24 小时数据常常还没有完读率和阅读时长，缺的时候取最近一次采集（鼠标停在数字上看是发布后几小时）；其余指标都是发布后 24 小时。</p>';
   const head = summaryStrip(stats2, ordered2.length, density);
@@ -19287,11 +19336,11 @@ async function readContentReviewDataWithRetry(read2, selectedAccount, current3 =
 function reviewRoute(href, defaultAccount = vm.account) {
   const p = new URL(href).searchParams, legacy2 = p.get("review_view");
   const requested = p.get("tab") || (legacy2 === "playbooks" ? "playbook" : legacy2);
-  const view5 = REVIEW_VIEWS.some(([id2]) => id2 === requested) ? requested : "overview";
+  const view4 = REVIEW_VIEWS.some(([id2]) => id2 === requested) ? requested : "overview";
   const section = p.get("review_section");
   const benchmark = p.get("review_benchmark") || "";
   const listed = REVIEW_SECTIONS.some(([id2]) => id2 === section) ? section : "";
-  const secondary = benchmark ? "library" : listed || (section === "trends" ? "cockpit" : "") || (section === "review" || section === "playbook" || view5 === "playbook" ? "rules" : view5 === "articles" ? "articles" : "cockpit");
+  const secondary = benchmark ? "library" : listed || (section === "trends" ? "cockpit" : "") || (section === "review" || section === "playbook" || view4 === "playbook" ? "rules" : view4 === "articles" ? "articles" : "cockpit");
   const trendRange = p.get("review_trend_range");
   const trends = {
     range: ["7d", "30d", "custom"].includes(trendRange) ? trendRange : "30d",
@@ -19300,7 +19349,7 @@ function reviewRoute(href, defaultAccount = vm.account) {
   };
   return {
     account: p.get("account")?.trim() || defaultAccount,
-    view: view5,
+    view: view4,
     secondary,
     trends,
     week: p.get("review_week") === "last" ? "last" : "this",
@@ -19745,155 +19794,6 @@ function onArticleSearch(event) {
   }, 200);
 }
 
-// web/pages/focus.mjs
-init_api();
-init_dom();
-init_format();
-init_state();
-init_entry();
-init_toast();
-var view4 = { period: "day", date: "", label: "", data: null, tags: null, error: "", moved: false };
-var PERIODS = [["day", "今天"], ["week", "本周"], ["month", "本月"]];
-var WEEK3 = ["一", "二", "三", "四", "五", "六", "日"];
-var shiftDay5 = (day10, n) => new Date(Date.parse(day10 + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
-function shiftPeriod(n) {
-  const date2 = view4.date || bjtDate();
-  if (view4.period === "day") return shiftDay5(date2, n);
-  if (view4.period === "week") return shiftDay5(date2, 7 * n);
-  const d = new Date(Date.UTC(+date2.slice(0, 4), +date2.slice(5, 7) - 1 + n, 1));
-  return d.toISOString().slice(0, 10);
-}
-function rangeTitle(data3) {
-  const today2 = bjtDate(), md3 = (day10) => `${+day10.slice(5, 7)}月${+day10.slice(8, 10)}日`;
-  if (view4.period === "day") return data3.from === today2 ? `今天 · ${md3(data3.from)}` : md3(data3.from);
-  if (view4.period === "week") return `${md3(data3.from)} – ${md3(data3.to)}${data3.from <= today2 && today2 <= data3.to ? "（本周）" : ""}`;
-  return `${data3.from.slice(0, 4)}年${+data3.from.slice(5, 7)}月${data3.from <= today2 && today2 <= data3.to ? "（本月）" : ""}`;
-}
-function periodName() {
-  return view4.period === "day" ? "今天" : view4.period === "week" ? "本周" : "本月";
-}
-var clockTime = (stamp4) => {
-  const d = new Date(Date.parse(stamp4) + 8 * 36e5);
-  return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
-};
-var md2 = (stamp4) => {
-  const d = new Date(Date.parse(stamp4) + 8 * 36e5);
-  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
-};
-function bars(data3) {
-  if (view4.period === "day") return "";
-  const max = Math.max(...data3.days.map((day10) => day10.seconds), 1), today2 = bjtDate();
-  const cells = data3.days.map((day10) => {
-    const weekday2 = WEEK3[((/* @__PURE__ */ new Date(day10.date + "T00:00:00Z")).getUTCDay() + 6) % 7];
-    const name = view4.period === "week" ? weekday2 : String(+day10.date.slice(8, 10));
-    const h = Math.round(day10.seconds / max * 100);
-    return `<div class="focus-bar${day10.date === today2 ? " is-today" : ""}" title="${e(day10.date)} ${e(formatDuration(day10.seconds))}"><span class="focus-bar-fill" data-focus-pct="${h}"></span><small>${e(name)}</small></div>`;
-  }).join("");
-  return `<div class="focus-bars is-${view4.period}" role="img" aria-label="每天专注时长">${cells}</div>`;
-}
-function list3(title, rows2, name) {
-  if (!rows2.length) return "";
-  const max = Math.max(...rows2.map((row) => row.seconds), 1);
-  return `<section class="focus-list"><h3>${title}</h3><ul>${rows2.map((row) => `<li><span class="focus-list-name">${name(row)}</span><span class="focus-list-track"><span data-focus-var="w" data-focus-pct="${Math.round(row.seconds / max * 100)}"></span></span><span class="focus-list-time">${formatDuration(row.seconds, { short: true })}</span></li>`).join("")}</ul></section>`;
-}
-function sessions(data3) {
-  if (!data3.sessions.length) return "";
-  const rows2 = data3.sessions.slice(0, 50).map((row) => `<li class="focus-session${row.status !== "finished" ? " is-live" : ""}"><span class="focus-session-time">${view4.period === "day" ? "" : md2(row.started_at) + " "}${clockTime(row.started_at)}${row.ended_at ? "–" + clockTime(row.ended_at) : row.status === "paused" ? " 暂停中" : " 进行中"}</span><span class="focus-session-main">${row.todo_text ? e(row.todo_text) : "专注"}${row.label ? ` <span class="focus-tag">${e(row.label)}</span>` : ""}${row.device ? `<small>${e(row.device)}</small>` : ""}</span><span class="focus-session-len">${formatDuration(row.seconds_in_range, { short: true })}</span>` + (row.status === "finished" ? `<button class="icon-button focus-session-delete" type="button" data-action="focus-delete" data-id="${e(row.id)}" data-version="${row.version}" aria-label="删除这条专注记录">${icon("close", 15)}</button>` : "") + `</li>`).join("");
-  return `<section class="focus-list"><h3>专注记录</h3><ul class="focus-sessions">${rows2}</ul></section>`;
-}
-function renderBody() {
-  const data3 = view4.data;
-  const tabs = PERIODS.map(([value, label]) => `<button class="btn todo-page-tab" type="button" data-action="focus-period" data-period="${value}" aria-current="${view4.period === value ? "page" : "false"}">${label}</button>`).join("");
-  const tags = ["", ...view4.tags || []].map((tag2) => `<button class="btn small${view4.label === tag2 ? " is-on" : ""}" type="button" data-action="focus-label" data-value="${e(tag2)}" aria-pressed="${view4.label === tag2}">${tag2 ? e(tag2) : "全部"}</button>`).join("");
-  if (view4.error && !data3) return `<div class="card error-panel" role="alert"><h3>专注统计读取失败</h3><p>${e(view4.error)}</p><button class="btn" data-action="focus-reload">${icon("refresh")}重新加载</button></div>`;
-  if (!data3) return `<div class="focus-page"><nav class="todo-page-tabs" aria-label="统计范围">${tabs}</nav><p class="muted">正在读取…</p></div>`;
-  const avg = view4.period === "day" ? "" : `<span>日均 ${formatDuration(data3.total_seconds / data3.days.length, { short: true })}</span>`;
-  return `<div class="focus-page"><nav class="todo-page-tabs" aria-label="统计范围">${tabs}</nav>
-<div class="ui-day-head"><div role="group" aria-label="切换时间">
-<button class="btn" type="button" data-action="focus-shift" data-step="-1" aria-label="上一段">‹</button>
-<span class="ui-day-title">${e(rangeTitle(data3))}</span><button class="btn" type="button" data-action="focus-shift" data-step="1" aria-label="下一段">›</button>
-${data3.from <= bjtDate() && bjtDate() <= data3.to ? "" : `<button class="btn text ui-today-link" type="button" data-action="focus-shift" data-step="0">回到${periodName()}</button>`}</div></div>
-<div class="focus-label-filter" role="group" aria-label="按标签筛选">${tags}</div>
-<section class="ui-card focus-total"><p class="focus-total-label">${view4.label ? e(view4.label) + " · " : ""}专注合计</p>
-<p class="focus-total-value">${formatDuration(data3.total_seconds)}</p><p class="focus-total-meta"><span>${data3.session_count} 次</span>${avg}</p>
-${bars(data3)}</section>
-${data3.session_count ? `<div class="ui-card focus-lists">${view4.label ? "" : list3("按标签", data3.labels, (row) => row.label ? e(row.label) : "无标签")}
-${list3("按待办", data3.todos, (row) => e(row.todo_text || "（待办）"))}${sessions(data3)}</div>` : `<p class="muted focus-empty">这段时间还没有专注记录。点右上角「专注」开始一次。</p>`}
-<p class="muted focus-note">家里电脑、公司电脑、手机和网页的专注都会合在一起算，按北京时间切日。</p></div>`;
-}
-function renderFocusPage() {
-  return renderBody();
-}
-function paint4() {
-  if (state.page === "focus" && $("#page-content")) replacePageContent(renderBody(), false);
-}
-var loadTicket = 0;
-async function loadFocusPage(context) {
-  if (!view4.date || context && !view4.moved) view4.date = bjtDate();
-  const ticket2 = ++loadTicket;
-  const params = new URLSearchParams({ period: view4.period, date: view4.date });
-  if (view4.label) params.set("label", view4.label);
-  try {
-    const [data3, settings] = await Promise.all([
-      api("/focus/summary?" + params, { context }),
-      api("/widget-settings", { context }).catch(() => null)
-    ]);
-    if (ticket2 !== loadTicket) return renderBody();
-    if (Array.isArray(settings?.available)) view4.tags = settings.available.filter((tag2) => typeof tag2 === "string" && tag2 !== "全部");
-    view4.data = data3;
-    view4.error = "";
-  } catch (error2) {
-    if (error2.name === "AbortError") throw error2;
-    if (ticket2 === loadTicket) {
-      view4.error = error2.message;
-      view4.data = null;
-    }
-  }
-  return renderBody();
-}
-async function reload() {
-  view4.data = null;
-  paint4();
-  const ticket2 = loadTicket + 1;
-  await loadFocusPage();
-  if (ticket2 === loadTicket) paint4();
-}
-function setFocusPeriod(period) {
-  view4.period = period;
-  view4.date = bjtDate();
-  view4.moved = false;
-  return reload();
-}
-function setFocusLabel(label) {
-  view4.label = label;
-  return reload();
-}
-function shiftFocusPeriod(step) {
-  view4.date = step ? shiftPeriod(step) : bjtDate();
-  view4.moved = Boolean(step);
-  return reload();
-}
-var reloadFocusPage = reload;
-async function deleteFocusSession({ target }) {
-  if (!confirm("删除这条专注记录？删除后不再计入统计。")) return;
-  try {
-    await api("/focus/sessions/" + encodeURIComponent(target.dataset.id), { method: "DELETE", body: { version: Number(target.dataset.version) } });
-    toast("已删除");
-    forgetTodoTotals();
-  } catch (error2) {
-    toast(error2.message || "没有删掉，请重试", true);
-  }
-  await refreshFocus();
-  await reload();
-}
-var lastId = null, lastStatus = null;
-onFocusChange((session) => {
-  const id2 = session?.id ?? null, status = session?.status ?? null;
-  if (state.page === "focus" && (id2 !== lastId || status !== lastStatus) && view4.data) void reload();
-  lastId = id2;
-  lastStatus = status;
-});
-
 // web/controller.mjs
 init_requests();
 init_api();
@@ -19914,7 +19814,6 @@ var reviewHomeHref = "?page=review&account=V%E5%AD%97";
 var PAGE_HEADERS = {
   review: ["内容复盘", "数据表现与爆款方法沉淀"],
   todos: ["每日待办", "今日任务与日程安排"],
-  focus: ["专注", "所有设备的专注时间合在一起看"],
   notes: ["碎碎念", "随时记录想法与状态"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
   "ai-reports": ["AI 日报", "一页纸、待拍板、日报和周报"],
@@ -20021,7 +19920,6 @@ function pageLoading(page) {
   if (page === "notes") return renderDailyNotes();
   if (page === "ai-reports") return renderAiReports();
   if (page === "ideas") return renderIdeas();
-  if (page === "focus") return renderFocusPage();
   return skeleton();
 }
 function setPageBody(html, page, animate = true) {
@@ -20073,9 +19971,6 @@ async function renderPage({ foreground = false, signal } = {}) {
         break;
       case "ideas":
         html = await loadIdeas(context);
-        break;
-      case "focus":
-        html = await loadFocusPage(context);
         break;
       case "review":
         await loadContentReview(context);
@@ -20199,6 +20094,7 @@ async function init({ freshLogin = false } = {}) {
     renderShell();
     window.dispatchEvent(new Event("haoduoyu:session-ready"));
     startFocusClock();
+    openFocusFromRoute();
   } catch (err) {
     if (initEpoch !== runtime.sessionEpoch || err.staleSession || isRequestAbort(err)) return;
     if (err.status === 401 && !err.offlineScopeFailure) renderLogin();
@@ -20753,36 +20649,36 @@ function makeView(pip) {
     retry
   };
 }
-function paintTodo(view5) {
+function paintTodo(view4) {
   const day10 = todoDay(bjtDate());
-  view5.head.querySelector("time").textContent = day10.date;
-  view5.todoMessage.textContent = day10.error || (!day10.loaded && day10.loading ? "正在读取待办…" : "");
-  const fragment = view5.doc.createDocumentFragment();
+  view4.head.querySelector("time").textContent = day10.date;
+  view4.todoMessage.textContent = day10.error || (!day10.loaded && day10.loading ? "正在读取待办…" : "");
+  const fragment = view4.doc.createDocumentFragment();
   for (const item of day10.items) {
     const removal = day10.removals.get(item.id);
     if (item.deleted_at || removal && removal.phase !== "restoring") continue;
-    const li = node3(view5.doc, "li"), label = node3(view5.doc, "label"), check2 = node3(view5.doc, "input");
+    const li = node3(view4.doc, "li"), label = node3(view4.doc, "label"), check2 = node3(view4.doc, "input");
     check2.type = "checkbox";
     check2.dataset.todoId = item.id;
     check2.dataset.date = day10.date;
     check2.checked = day10.updates.has(item.id) ? day10.updates.get(item.id) : Boolean(item.completed);
     check2.disabled = !day10.loaded || todoBusy(day10, item.id);
-    label.append(check2, node3(view5.doc, "span", item.text));
+    label.append(check2, node3(view4.doc, "span", item.text));
     li.append(label);
     if (check2.checked) li.classList.add("is-complete");
     fragment.append(li);
   }
-  if (!day10.items.some((item) => !item.deleted_at) && day10.loaded) fragment.append(node3(view5.doc, "li", "今天还没有待办。", "floating-empty"));
-  view5.todoList.replaceChildren(fragment);
+  if (!day10.items.some((item) => !item.deleted_at) && day10.loaded) fragment.append(node3(view4.doc, "li", "今天还没有待办。", "floating-empty"));
+  view4.todoList.replaceChildren(fragment);
 }
-function paintNotes(view5) {
+function paintNotes(view4) {
   const snap = floatingNotesSnapshot(), item = snap?.item, page = snap?.page;
   const previousDate = Boolean(item && item.date !== snap?.date);
   const text = item?.draft || "";
-  const fragment = view5.doc.createDocumentFragment();
+  const fragment = view4.doc.createDocumentFragment();
   for (const record of snap?.entries || []) {
-    const row = node3(view5.doc, "li");
-    const content2 = record.legacy ? node3(view5.doc, "div") : node3(view5.doc, "button");
+    const row = node3(view4.doc, "li");
+    const content2 = record.legacy ? node3(view4.doc, "div") : node3(view4.doc, "button");
     if (!record.legacy) {
       content2.type = "button";
       content2.dataset.noteId = record.id;
@@ -20794,49 +20690,49 @@ function paintNotes(view5) {
       { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
     ).format(new Date(time3)) : "";
     content2.append(
-      node3(view5.doc, "small", [caption, record.legacy ? "原有记录 · 只读" : record.dirty ? "草稿" : ""].filter(Boolean).join(" · ")),
-      node3(view5.doc, "span", record.dirty ? record.draft : record.draft ?? record.serverText ?? "")
+      node3(view4.doc, "small", [caption, record.legacy ? "原有记录 · 只读" : record.dirty ? "草稿" : ""].filter(Boolean).join(" · ")),
+      node3(view4.doc, "span", record.dirty ? record.draft : record.draft ?? record.serverText ?? "")
     );
     row.append(content2);
     fragment.append(row);
   }
-  view5.noteList.replaceChildren(fragment);
-  view5.newNote.disabled = !page?.loaded || !page.canEdit;
-  if ((view5.doc.activeElement !== view5.notesInput || !view5.doc.hasFocus()) && view5.notesInput.value !== text)
-    view5.notesInput.value = text;
-  view5.notesInput.disabled = !page?.loaded || !page.canEdit || item?.canEdit === false;
-  view5.notesInput.readOnly = Boolean(view5.frozen);
-  view5.labels.disabled = Boolean(view5.frozen) || !snap?.labelsVerified || !page?.canEdit || Boolean(item?.pending) || item?.labelComplete === false;
-  const current3 = [...view5.options.querySelectorAll("input")].map((input) => input.value);
+  view4.noteList.replaceChildren(fragment);
+  view4.newNote.disabled = !page?.loaded || !page.canEdit;
+  if ((view4.doc.activeElement !== view4.notesInput || !view4.doc.hasFocus()) && view4.notesInput.value !== text)
+    view4.notesInput.value = text;
+  view4.notesInput.disabled = !page?.loaded || !page.canEdit || item?.canEdit === false;
+  view4.notesInput.readOnly = Boolean(view4.frozen);
+  view4.labels.disabled = Boolean(view4.frozen) || !snap?.labelsVerified || !page?.canEdit || Boolean(item?.pending) || item?.labelComplete === false;
+  const current3 = [...view4.options.querySelectorAll("input")].map((input) => input.value);
   const available = [.../* @__PURE__ */ new Set([...snap?.labels || [], ...item?.labels || []])];
   if (JSON.stringify(current3) !== JSON.stringify(available)) {
-    const fragment2 = view5.doc.createDocumentFragment();
+    const fragment2 = view4.doc.createDocumentFragment();
     for (const name of available) {
-      const label = node3(view5.doc, "label"), input = node3(view5.doc, "input");
+      const label = node3(view4.doc, "label"), input = node3(view4.doc, "input");
       input.type = "checkbox";
       input.value = name;
-      label.append(input, node3(view5.doc, "span", name));
+      label.append(input, node3(view4.doc, "span", name));
       fragment2.append(label);
     }
-    view5.options.replaceChildren(fragment2);
+    view4.options.replaceChildren(fragment2);
   }
-  for (const input of view5.options.querySelectorAll("input")) input.checked = Boolean(item?.labels?.includes(input.value));
+  for (const input of view4.options.querySelectorAll("input")) input.checked = Boolean(item?.labels?.includes(input.value));
   const blocked2 = item?.pending || item?.composing || ["unknown", "conflict", "oversize"].includes(item?.phase);
-  view5.send.disabled = Boolean(view5.frozen) || !item?.dirty || Boolean(blocked2) || !item.canEdit || previousDate;
-  view5.check.hidden = item?.phase !== "unknown";
-  view5.check.disabled = Boolean(view5.frozen || item?.pending?.checking);
-  view5.retry.hidden = item?.phase !== "unknown" || !item?.pending?.retryReady;
-  view5.retry.disabled = Boolean(view5.frozen);
-  view5.newNote.disabled ||= Boolean(view5.frozen);
-  view5.noteMessage.textContent = item?.error || snap?.error || page?.error || snap?.draftError || snap?.labelError || (previousDate ? `此草稿属于 ${item.date}，请在原日期处理；点击“写一条”可继续今日记录。` : !page?.loaded ? "正在读取碎碎念…" : !page.canEdit ? "当前身份为只读。" : item?.phase === "queued" ? "已存本机，待同步。" : "");
+  view4.send.disabled = Boolean(view4.frozen) || !item?.dirty || Boolean(blocked2) || !item.canEdit || previousDate;
+  view4.check.hidden = item?.phase !== "unknown";
+  view4.check.disabled = Boolean(view4.frozen || item?.pending?.checking);
+  view4.retry.hidden = item?.phase !== "unknown" || !item?.pending?.retryReady;
+  view4.retry.disabled = Boolean(view4.frozen);
+  view4.newNote.disabled ||= Boolean(view4.frozen);
+  view4.noteMessage.textContent = item?.error || snap?.error || page?.error || snap?.draftError || snap?.labelError || (previousDate ? `此草稿属于 ${item.date}，请在原日期处理；点击“写一条”可继续今日记录。` : !page?.loaded ? "正在读取碎碎念…" : !page.canEdit ? "当前身份为只读。" : item?.phase === "queued" ? "已存本机，待同步。" : "");
 }
-function bindOfflineStatus(view5, active5) {
+function bindOfflineStatus(view4, active5) {
   let unsubscribe = () => {
   };
   const stop = onOfflineRuntime((runtime2) => {
     unsubscribe();
     unsubscribe = runtime2.subscribe((value) => {
-      if (active5()) view5.offline.textContent = [
+      if (active5()) view4.offline.textContent = [
         offlineStatusLabel(value),
         value.partial ? "仅显示本机已保存事项，完整列表需联网读取。" : ""
       ].filter(Boolean).join(" ");
@@ -20848,17 +20744,17 @@ function bindOfflineStatus(view5, active5) {
   };
 }
 function mountFloating(pip) {
-  const view5 = makeView(pip), owner2 = todoOwner();
+  const view4 = makeView(pip), owner2 = todoOwner();
   let alive = true, tab = "todos", notesLoaded = false, composing = false, date2 = bjtDate();
   const active5 = () => alive && !pip.closed && todoSessionActive(owner2);
-  const paint5 = () => {
+  const paint4 = () => {
     if (active5()) {
-      paintTodo(view5);
-      if (tab === "notes") paintNotes(view5);
+      paintTodo(view4);
+      if (tab === "notes") paintNotes(view4);
     }
   };
-  const stopTodos = observeTodoChanges(paint5), stopNotes = observeFloatingNotes(paint5);
-  const stopRuntime = bindOfflineStatus(view5, active5);
+  const stopTodos = observeTodoChanges(paint4), stopNotes = observeFloatingNotes(paint4);
+  const stopRuntime = bindOfflineStatus(view4, active5);
   const beforeUnload = (event) => {
     if (active5() && hasFloatingNoteDraft()) {
       event.preventDefault();
@@ -20872,12 +20768,12 @@ function mountFloating(pip) {
       return;
     }
     const current3 = floatingNotesSnapshot()?.item;
-    if (tab === "notes" && view5.notesInput.value !== (current3?.draft || "")) editFloatingNote(view5.notesInput.value);
-    view5.frozen = true;
-    paint5();
+    if (tab === "notes" && view4.notesInput.value !== (current3?.draft || "")) editFloatingNote(view4.notesInput.value);
+    view4.frozen = true;
+    paint4();
     event.detail.onFailure?.(() => {
-      view5.frozen = false;
-      if (active5()) paint5();
+      view4.frozen = false;
+      if (active5()) paint4();
     });
   };
   const reset = () => {
@@ -20908,7 +20804,7 @@ function mountFloating(pip) {
   function cleanup() {
     if (!alive) return;
     if (composing && todoSessionActive(owner2)) {
-      editFloatingNote(view5.notesInput.value, false);
+      editFloatingNote(view4.notesInput.value, false);
       composing = false;
     }
     markFloatingNoteComposing(false);
@@ -20925,56 +20821,56 @@ function mountFloating(pip) {
     if (activeWindow === pip) activeWindow = null;
     if (draft2 && todoSessionActive(owner2)) toast("未发送内容仍在当前页面，请确认保存后再关闭主页面。");
   }
-  view5.tabs.addEventListener("click", (event) => {
+  view4.tabs.addEventListener("click", (event) => {
     const button2 = event.target.closest("button[data-tab]");
     if (!button2) return;
     tab = button2.dataset.tab;
-    view5.todo.hidden = tab !== "todos";
-    view5.notes.hidden = tab !== "notes";
-    for (const control of view5.tabs.querySelectorAll("button")) control.setAttribute("aria-pressed", String(control === button2));
+    view4.todo.hidden = tab !== "todos";
+    view4.notes.hidden = tab !== "notes";
+    for (const control of view4.tabs.querySelectorAll("button")) control.setAttribute("aria-pressed", String(control === button2));
     if (tab === "notes" && !notesLoaded) {
       notesLoaded = true;
       void loadFloatingNotes();
     }
-    paint5();
+    paint4();
   });
-  view5.todoList.addEventListener("change", (event) => {
+  view4.todoList.addEventListener("change", (event) => {
     const input = event.target;
     if (input.dataset.todoId) void toggleTodo(input, { floating: true });
   });
-  view5.newNote.addEventListener("click", () => {
+  view4.newNote.addEventListener("click", () => {
     newFloatingNote();
-    paint5();
-    view5.notesInput.focus();
+    paint4();
+    view4.notesInput.focus();
   });
-  view5.noteList.addEventListener("click", (event) => {
+  view4.noteList.addEventListener("click", (event) => {
     const button2 = event.target.closest("[data-note-id]");
     if (button2) selectFloatingNote(button2.dataset.noteId, button2.dataset.category);
   });
-  view5.notesInput.addEventListener("compositionstart", () => {
+  view4.notesInput.addEventListener("compositionstart", () => {
     composing = true;
     markFloatingNoteComposing(true);
   });
-  view5.notesInput.addEventListener("input", (event) => {
-    editFloatingNote(view5.notesInput.value, composing || event.isComposing);
+  view4.notesInput.addEventListener("input", (event) => {
+    editFloatingNote(view4.notesInput.value, composing || event.isComposing);
     if (composing || event.isComposing) markFloatingNoteComposing(true);
   });
-  view5.notesInput.addEventListener("compositionend", () => {
+  view4.notesInput.addEventListener("compositionend", () => {
     composing = false;
-    editFloatingNote(view5.notesInput.value);
+    editFloatingNote(view4.notesInput.value);
     markFloatingNoteComposing(false);
   });
-  view5.options.addEventListener("change", () => {
-    labelFloatingNote([...view5.options.querySelectorAll("input:checked")].map((input) => input.value));
-    paint5();
+  view4.options.addEventListener("change", () => {
+    labelFloatingNote([...view4.options.querySelectorAll("input:checked")].map((input) => input.value));
+    paint4();
   });
-  view5.send.addEventListener("click", () => {
+  view4.send.addEventListener("click", () => {
     void sendFloatingNote();
   });
-  view5.check.addEventListener("click", () => {
+  view4.check.addEventListener("click", () => {
     void checkFloatingNote();
   });
-  view5.retry.addEventListener("click", () => {
+  view4.retry.addEventListener("click", () => {
     void checkFloatingNote(true);
   });
   window.addEventListener("beforeunload", beforeUnload);
@@ -20982,8 +20878,8 @@ function mountFloating(pip) {
   window.addEventListener("haoduoyu-todos-reset", reset);
   pip.addEventListener("focus", focus2);
   pip.addEventListener("pagehide", cleanup, { once: true });
-  view5.tabs.querySelector('[data-tab="todos"]').setAttribute("aria-pressed", "true");
-  paint5();
+  view4.tabs.querySelector('[data-tab="todos"]').setAttribute("aria-pressed", "true");
+  paint4();
   void loadFloatingToday();
 }
 async function openFloatingWorkbench() {
@@ -21153,15 +21049,7 @@ var actions = {
   "focus-pause": () => pauseFocus(),
   "focus-resume": () => resumeFocus(),
   "focus-finish": () => finishFocus(),
-  "focus-stats": () => {
-    closeModal();
-    return navigate("focus");
-  },
-  "focus-period": ({ target }) => setFocusPeriod(target.dataset.period),
-  "focus-label": ({ target }) => setFocusLabel(target.dataset.value),
-  "focus-shift": ({ target }) => shiftFocusPeriod(Number(target.dataset.step)),
-  "focus-reload": () => reloadFocusPage(),
-  "focus-delete": deleteFocusSession,
+  "focus-stats-period": ({ target }) => setFocusStatsPeriod(target.dataset.period),
   "todo-focus-start": ({ target, id: id2 }) => startTodoFocus({ id: id2, text: todoTextFor2(target) }),
   "todo-tag": ({ target, id: id2 }) => openTodoTag({ id: id2, text: todoTextFor2(target) }),
   "todo-tag-pick": pickTodoTag,
@@ -21464,6 +21352,7 @@ function handlePopstate() {
   if (state.me) {
     updateRoute();
     transitionRoute(renderShell, true);
+    openFocusFromRoute();
   }
 }
 function registerEvents2() {
@@ -21552,7 +21441,7 @@ async function startServiceWorker({
   function announce() {
     if (VERSION.test(version2)) serviceWorker.controller?.postMessage({ type: "HAODUOYU_SHELL_CLIENT_VERSION", version: version2 });
   }
-  function reload2() {
+  function reload() {
     if (!optedIn || reloaded) return;
     reloaded = true;
     page.location.reload();
@@ -21574,9 +21463,9 @@ async function startServiceWorker({
       if (update.state !== "activated") update.postMessage({ type: "HAODUOYU_SHELL_ACTIVATE" });
       optedIn = true;
       listen(update, "statechange", () => {
-        if (update.state === "activated") reload2();
+        if (update.state === "activated") reload();
       });
-      if (update.state === "activated") reload2();
+      if (update.state === "activated") reload();
       return true;
     }));
     document2.body.append(button2);
@@ -21589,7 +21478,7 @@ async function startServiceWorker({
     });
   }
   listen(serviceWorker, "controllerchange", () => {
-    if (optedIn) reload2();
+    if (optedIn) reload();
     else announce();
   });
   listen(page, "haoduoyu:native-online", (event) => {

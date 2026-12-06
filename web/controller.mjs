@@ -33,15 +33,13 @@ import {renderContentReview} from "./pages/content-review.mjs";
 const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
-import {focusChip, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
-import {loadFocusPage, renderFocusPage} from "./pages/focus.mjs";
+import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
 import {loadWidgetTags} from "./pages/widget-tags.mjs";
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
   review: ["内容复盘", "数据表现与爆款方法沉淀"],
   todos: ["每日待办", "今日任务与日程安排"],
-  focus: ["专注", "所有设备的专注时间合在一起看"],
   notes: ["碎碎念", "随时记录想法与状态"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
   "ai-reports": ["AI 日报", "一页纸、待拍板、日报和周报"],
@@ -164,7 +162,6 @@ function pageLoading(page) {
   if (page === "notes") return renderDailyNotes();
   if (page === "ai-reports") return renderAiReports();
   if (page === "ideas") return renderIdeas();
-  if (page === "focus") return renderFocusPage();
   return skeleton();
 }
 function setPageBody(html, page, animate = true) {
@@ -210,9 +207,6 @@ async function renderPage({foreground = false, signal} = {}) {
         break;
       case "ideas":
         html = await loadIdeas(context);
-        break;
-      case "focus":
-        html = await loadFocusPage(context);
         break;
       case "review":
         await loadContentReview(context);
@@ -340,6 +334,7 @@ async function init({ freshLogin = false } = {}) {
     // Auto sync takes its first change number now, alongside the page's own first reads.
     window.dispatchEvent(new Event("haoduoyu:session-ready"));
     startFocusClock();
+    openFocusFromRoute();
   } catch (err) {
     if (initEpoch !== runtime.sessionEpoch || err.staleSession || isRequestAbort(err)) return;
     if (err.status === 401 && !err.offlineScopeFailure) renderLogin();

@@ -17,6 +17,7 @@ import { closeModal } from "./ui/modal.mjs";
 import { closePopover } from "./ui/popover.mjs";
 import { toast } from "./ui/toast.mjs";
 import { actions } from "./actions.mjs";
+import { openFocusFromRoute } from "./focus-controller.mjs";
 import { handleFormSubmit } from "./forms.mjs";
 import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from "./core/daily-notes-state.mjs";
 import {closeMediaNavigation, paintMobileBuildInfo} from "./ui/workbench.mjs";
@@ -164,6 +165,7 @@ function handlePopstate() {
   if (state.me) {
     updateRoute();
     transitionRoute(renderShell, true);
+    openFocusFromRoute();
   }
 }
 function registerEvents() {
