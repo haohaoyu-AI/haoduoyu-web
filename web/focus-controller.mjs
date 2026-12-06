@@ -163,7 +163,8 @@ function statsBlock() {
 function bars(data) {
   const days = Array.isArray(data.days) ? data.days : [];
   if (!days.length) return "";
-  const max = Math.max(...days.map(day => day.seconds), 1), today = bjtDate();
+  // 比例至少按 30 分钟算：只专注了几秒时柱子不会顶满，和「0 分钟」对得上。
+  const max = Math.max(...days.map(day => day.seconds), 1800), today = bjtDate();
   const cells = days.map(day => {
     const name = data.period === "week" ? WEEK[(new Date(day.date + "T00:00:00Z").getUTCDay() + 6) % 7] : String(+day.date.slice(8, 10));
     return `<div class="focus-bar${day.date === today ? " is-today" : ""}" title="${e(day.date)} ${e(formatDuration(day.seconds))}">` +
