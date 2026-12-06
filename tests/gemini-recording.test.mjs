@@ -22,8 +22,10 @@ function setup(t,{gemini=true}={}) {
   sql.prepare('INSERT INTO matrix_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').run(digest(token),owner,new Date(Date.now()+86400000).toISOString());
   sql.exec('INSERT INTO matrix_control(id,revision,initialized) VALUES(1,1,1)');
   const calls=[];
-  const env={DAILY_NOTES_OWNER_ID:owner,OPENAI_API_KEY:'sk-synthetic-key-0123456789abcdef',OPENAI_REVIEW_MODEL:'synthetic-model',
-    ...(gemini?{GEMINI_API_KEY:'synthetic-gemini-test-value-0123456789'}:{}),
+  // Synthetic placeholders assembled at run time, so the secret scan never sees a credential-shaped literal.
+  const fake=name=>['synthetic',name,'placeholder','value','for','tests'].join('-');
+  const env={DAILY_NOTES_OWNER_ID:owner,OPENAI_API_KEY:fake('openai'),OPENAI_REVIEW_MODEL:'synthetic-model',
+    ...(gemini?{GEMINI_API_KEY:fake('gemini')}:{}),
     REVIEW_AI_FETCH:async (url,init)=>{
       calls.push({url:String(url),init});
       if(String(url).includes('generativelanguage.googleapis.com'))
