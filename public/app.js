@@ -6466,7 +6466,7 @@ function statsBlock() {
 function bars(data3) {
   const days = Array.isArray(data3.days) ? data3.days : [];
   if (!days.length) return "";
-  const max = Math.max(...days.map((day10) => day10.seconds), 1), today2 = bjtDate();
+  const max = Math.max(...days.map((day10) => day10.seconds), 1800), today2 = bjtDate();
   const cells = days.map((day10) => {
     const name = data3.period === "week" ? WEEK[((/* @__PURE__ */ new Date(day10.date + "T00:00:00Z")).getUTCDay() + 6) % 7] : String(+day10.date.slice(8, 10));
     return `<div class="focus-bar${day10.date === today2 ? " is-today" : ""}" title="${e(day10.date)} ${e(formatDuration(day10.seconds))}"><span class="focus-bar-fill" data-focus-pct="${Math.round(day10.seconds / max * 100)}"></span><small>${e(name)}</small></div>`;
