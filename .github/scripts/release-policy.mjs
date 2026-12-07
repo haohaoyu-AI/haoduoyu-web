@@ -839,11 +839,11 @@ export const pwaFeedbackRelease=Object.freeze({
   bytes:3555525,sha256:'bff74bda21597f2009d1efb7fc538a7087b960d1a253de9d1e62d03b53226375',
   label:'production-pwa-held-feedback'});
 const appVoiceRelease=Object.freeze({
-  commit:'8eb9ba81984bbd8c093dba8dcf136f576744167f',
-  tree:'4e4c79e88ad06ca4a2c0c15a2d7f9c2ff2a2c9ee',
-  baseline:'34a33df7-15bb-4e3d-92ae-a342673d5b66',
-  bytes:3761831,sha256:'b9dc615f93b2a4bca6ec6d47030099befdd49eb75e78f0ae0ff4b4a4fca0419a',
-  label:'production-app-voice-309'});
+  commit:'6b0b2a9b69b1c24c40fac2e0fecd4bb6bc484c42',
+  tree:'ff0fdbfb5ca787a24a345ba9fc9879ad15d0cb58',
+  baseline:'359d8ce7-76b8-4af3-b146-4e29a3af9205',
+  bytes:3761929,sha256:'ab9fe2c72d4c1756f75965028ae99fbb2b5000897034e5857f3f09d9f73049f1',
+  label:'production-app-version-316'});
 const acceptedRelease=commit=>commit===appVoiceRelease.commit?appVoiceRelease:
   commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
