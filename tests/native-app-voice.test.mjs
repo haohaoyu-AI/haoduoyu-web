@@ -24,7 +24,7 @@ async function voiceFixture(native) {
   window.HaoduoyuApp = native ? { version: '5.2.5', nativeRecord: true } : { version: '5.2.4' };
   run(`state.me = { id: 'owner', csrfToken: 'test' }; state.page = 'notes'; voicePaint = () => {};
     haptic = vibrate; toast = msg => notices.push(msg); loadFloatingNotes = newFloatingNote = sendFloatingNote = () => {};
-    paintNativeUploads = () => {};
+    const originalPaintNativeUploads = paintNativeUploads; paintNativeUploads = () => {};
     saveRecordedNote = (id, text) => saved.push(text);
     nativeRecordStorage = async (method, value) => {
       if (method === 'list') return [...disk.values()].filter(row => row.owner === value);
@@ -133,4 +133,29 @@ test('background delivery, failed upload and reload retain the audio until a con
   assert.deepEqual(f.saved, ['合成测试']);
   assert.equal(f.uploads.length, 1);
   assert.equal(f.disk.get(id).blob, undefined);
+});
+
+test('native progress covers handoff, duration threshold and a single retry action', async () => {
+  const f = await voiceFixture(true);
+  await f.start();
+  await f.signal('started');
+  await f.run('voiceSession.recordingAt -= 700; voiceFinish(false)');
+  const { id } = f.messages.at(-1);
+  assert.equal(f.run(`recordings.get('${id}').awaitingAudio`), true);
+  const panel = f.run(`const voiceTestPanel = { children: [], append(el) { this.children.push(el); }, replaceChildren() { this.children = []; } };
+    document.getElementById = () => voiceTestPanel; document.createElement = () => ({});
+    originalPaintNativeUploads(); voiceTestPanel`);
+  assert.equal(panel.hidden, false);
+  assert.equal(panel.children[0].textContent, '正在保存录音…');
+  await f.signal('error', { code: 'io' });
+  f.run("originalPaintNativeUploads()");
+  assert.equal(panel.hidden, true);
+  for (const [ms, expected] of [[55000, '说完一两秒后出字'], [55001, '录音较长，转文字要稍等一会儿']]) {
+    f.run(`recordings.set('clip', { id:'clip', owner:voiceOwner(), blob:new Blob(), duration:${ms} }); originalPaintNativeUploads()`);
+    assert.equal(panel.children[0].textContent, expected);
+  }
+  f.run("nativeFailures.set('clip', '录音没传上去，请检查网络后重试。'); originalPaintNativeUploads()");
+  assert.equal(panel.children.map(el => el.textContent).join('').split('没传上去').length, 2);
+  assert.equal(panel.children[1].textContent, '点这里重试');
+  assert.match(panel.children[1].className, /primary/);
 });

@@ -21275,6 +21275,7 @@ var VOICE_MAX_MS = 12e4, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_F
 var VOICE_LIVE_LATE_MS = 300;
 var VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1e3, VOICE_BITS = 32e3;
 var recordings = /* @__PURE__ */ new Map(), nativeBusy = /* @__PURE__ */ new Set(), nativeFailures = /* @__PURE__ */ new Map();
+var SHORT_RECORDING_MS = 55e3;
 var shortMessage = "说得太短了，请再试一次。";
 var voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : "";
 var voiceSession = null, voiceMounted = false;
@@ -21337,7 +21338,9 @@ function voicePaint() {
   const clockStart = voiceSession.nativeId ? voiceSession.recordingAt : voiceSession.startedAt;
   clock3.textContent = tap ? "● " + voiceClock(clockStart ? Date.now() - clockStart : 0) : "";
   box.querySelector(".app-voice-hint").textContent = tap ? "再点一下麦克风保存" : "松手保存 · 上滑取消";
-  if (voiceSession.nativeId && ready) box.querySelector(".app-voice-hint").textContent += " · 说完一两秒后出字";
+  if (voiceSession.nativeId && ready) {
+    box.querySelector(".app-voice-hint").textContent += " · " + transcriptionHint(Date.now() - voiceSession.recordingAt);
+  }
   box.querySelector(".app-voice-hint").hidden = voiceSession.saving;
   box.querySelector(".app-voice-cancel").hidden = !tap;
   box.classList.toggle("is-tap", tap);
@@ -21457,9 +21460,12 @@ function cancelNative(s, message) {
   sendNativeRecord(s.nativeId, "cancel");
   toast(message);
 }
+function transcriptionHint(duration3) {
+  return Number.isFinite(duration3) && duration3 <= SHORT_RECORDING_MS ? "说完一两秒后出字" : "录音较长，转文字要稍等一会儿";
+}
 function paintNativeUploads() {
   const owner2 = voiceOwner();
-  const rows2 = [...recordings.values()].filter((row) => row.owner === owner2 && row.blob);
+  const rows2 = [...recordings.values()].filter((row) => row.owner === owner2 && (row.awaitingAudio || row.blob));
   const failed = rows2.find((row) => nativeFailures.has(row.id));
   let panel2 = document.getElementById("app-voice-uploads");
   if (!panel2 && !rows2.length) return;
@@ -21471,13 +21477,18 @@ function paintNativeUploads() {
   }
   panel2.hidden = !!voiceSession || !rows2.length;
   panel2.replaceChildren();
+  if (panel2.hidden) return;
+  if (rows2.some((row) => row.awaitingAudio)) {
+    panel2.append(voiceEl("p", "app-voice-state", "正在保存录音…"));
+    return;
+  }
   if (!failed) {
-    panel2.append(voiceEl("p", "app-voice-state", "说完一两秒后出字"));
+    panel2.append(voiceEl("p", "app-voice-state", transcriptionHint(rows2.at(-1).duration)));
     return;
   }
   const message = nativeFailures.get(failed.id);
   if (message) panel2.append(voiceEl("p", "app-voice-state", message));
-  const retry = voiceEl("button", "btn text", "没传上去，点这里重试");
+  const retry = voiceEl("button", "btn primary app-voice-retry", "点这里重试");
   retry.type = "button";
   retry.onclick = () => void processNative(failed.id);
   panel2.append(retry);
@@ -21494,6 +21505,7 @@ async function processNative(id2, event) {
   try {
     row = recordings.get(id2) || await nativeRecordStorage("get", id2).catch(() => null);
     if (!row) return;
+    delete row.awaitingAudio;
     if (row.saved) {
       sendNativeRecord(id2, "ack");
       return;
@@ -21558,6 +21570,9 @@ async function onNativeRecord(event) {
   if (event.event === "started" && s && !s.recordingAt) {
     clearTimeout(s.limit);
     s.recordingAt = Date.now();
+    s.limit = setTimeout(() => {
+      if (voiceSession === s) voicePaint();
+    }, SHORT_RECORDING_MS + 1);
     haptic();
     voicePaint();
   } else if (event.event === "error" || event.event === "canceled") {
@@ -21565,6 +21580,7 @@ async function onNativeRecord(event) {
     if (recordings.get(event.id)?.blob || recordings.get(event.id)?.saved) return;
     if (s) nativeRelease(s);
     forgetNative(event.id);
+    paintNativeUploads();
     const messages = { short: shortMessage, permission: "请在手机设置里允许好多鱼使用麦克风，再试一次。", busy: "已经有一段录音了，请稍后再试。" };
     toast(event.event === "canceled" ? "录音已取消" : messages[event.code] || "录音失败，请再试一次。", event.event === "error");
   }
@@ -21678,6 +21694,7 @@ async function voiceFinish(cancel) {
     if (cancel || !s.recordingAt || Date.now() - s.recordingAt < VOICE_MIN_MS) {
       cancelNative(s, cancel ? "录音已取消" : s.recordingAt ? shortMessage : "麦克风还没准备好，请再按一次。");
     } else {
+      recordings.get(s.nativeId).awaitingAudio = true;
       nativeRelease(s);
       sendNativeRecord(s.nativeId, "stop");
     }
