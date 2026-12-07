@@ -732,6 +732,8 @@ html[data-mobile-keyboard="true"] .app-voice-button { display:none; }
 .app-voice-overlay .app-voice-hint { margin-top:10px; font-size:12px; color:var(--ink-2); }
 .app-voice-overlay.is-cancel { border-color:var(--color-danger,#c0392b); }
 .app-voice-overlay.is-cancel .app-voice-state { color:var(--color-danger,#c0392b); }
+/* 2026-12-07: until the microphone really records, the button stays dimmed and the overlay says 准备麦克风… */
+.app-voice-button.is-recording:not(.is-ready) { opacity:.72; }
 /* Tap mode (2026-12-07): tap once to record with a clock, tap again to save. */
 .app-voice-button.is-tap { transform:translateX(-50%); background:var(--color-danger,#c0392b); animation:app-voice-pulse 1.6s ease-in-out infinite; }
 @keyframes app-voice-pulse { 0%,100% { box-shadow:0 0 0 0 rgba(192,57,43,.35); } 50% { box-shadow:0 0 0 12px rgba(192,57,43,0); } }
