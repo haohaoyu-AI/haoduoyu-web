@@ -21233,6 +21233,7 @@ init_touch_feedback();
 init_toast();
 init_voice_input();
 var VOICE_MAX_MS = 12e4, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6e3;
+var VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1e3, VOICE_BITS = 32e3;
 var voiceSession = null, voiceMounted = false;
 function appVoiceAvailable() {
   return typeof window !== "undefined" && typeof window.HaoduoyuApp?.version === "string";
@@ -21256,7 +21257,19 @@ function voiceOverlay() {
   box.hidden = true;
   box.setAttribute("role", "status");
   box.setAttribute("aria-live", "polite");
-  box.append(voiceEl("p", "app-voice-state"), voiceEl("p", "app-voice-text"), voiceEl("p", "app-voice-hint", "松手保存 · 上滑取消"));
+  const cancel = voiceEl("button", "btn text app-voice-cancel", "取消");
+  cancel.type = "button";
+  cancel.hidden = true;
+  cancel.addEventListener("click", () => {
+    if (voiceSession?.tap) void voiceFinish(true);
+  });
+  box.append(
+    voiceEl("p", "app-voice-clock"),
+    voiceEl("p", "app-voice-state"),
+    voiceEl("p", "app-voice-text"),
+    voiceEl("p", "app-voice-hint", "松手保存 · 上滑取消"),
+    cancel
+  );
   document.body.append(box);
   return box;
 }
@@ -21264,17 +21277,30 @@ function voicePaint() {
   const box = voiceOverlay(), button2 = document.getElementById("app-voice-button");
   if (!voiceSession) {
     box.hidden = true;
-    button2?.classList.remove("is-recording", "is-cancel");
+    button2?.classList.remove("is-recording", "is-cancel", "is-tap");
+    button2?.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
     return;
   }
   box.hidden = false;
   const text = voiceSession.text();
   box.querySelector(".app-voice-state").textContent = voiceSession.cancelling ? "松手取消" : voiceSession.saving ? "正在保存…" : voiceSession.live ? "正在听…" : voiceSession.failedLive ? "正在录音（说完再出字）" : "正在连接…";
   box.querySelector(".app-voice-text").textContent = text || (voiceSession.saving ? "" : "请说话");
+  const tap = voiceSession.tap && !voiceSession.saving, clock3 = box.querySelector(".app-voice-clock");
+  clock3.hidden = !tap;
+  clock3.textContent = tap ? "● " + voiceClock(Date.now() - voiceSession.startedAt) : "";
+  box.querySelector(".app-voice-hint").textContent = tap ? "再点一下麦克风保存" : "松手保存 · 上滑取消";
   box.querySelector(".app-voice-hint").hidden = voiceSession.saving;
+  box.querySelector(".app-voice-cancel").hidden = !tap;
+  box.classList.toggle("is-tap", tap);
   box.classList.toggle("is-cancel", voiceSession.cancelling);
   button2?.classList.toggle("is-recording", !voiceSession.saving);
   button2?.classList.toggle("is-cancel", voiceSession.cancelling);
+  button2?.classList.toggle("is-tap", tap);
+  button2?.setAttribute("aria-label", tap ? "点一下保存录音" : "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
+}
+function voiceClock(ms) {
+  const total = Math.max(0, Math.floor(ms / 1e3)), m = Math.floor(total / 60), sec = total % 60;
+  return String(m).padStart(2, "0") + ":" + String(sec).padStart(2, "0");
 }
 function voiceStopAll(s) {
   try {
@@ -21294,6 +21320,7 @@ function voiceStopAll(s) {
   } catch {
   }
   clearTimeout(s.limit);
+  clearInterval(s.tick);
 }
 function voiceCreateSession() {
   const s = {
@@ -21379,6 +21406,7 @@ async function voiceStart(event) {
   try {
     s.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch {
+    clearInterval(s.tick);
     voiceSession = null;
     voicePaint();
     toast("没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。", true);
@@ -21390,16 +21418,14 @@ async function voiceStart(event) {
   }
   try {
     const mimeType = pickVoiceMimeType();
-    s.recorder = new MediaRecorder(s.stream, mimeType ? { mimeType } : void 0);
+    s.recorder = new MediaRecorder(s.stream, { audioBitsPerSecond: VOICE_BITS, ...mimeType ? { mimeType } : {} });
     s.recorder.addEventListener("dataavailable", (e2) => {
       if (e2.data?.size) s.chunks.push(e2.data);
     });
     s.recorder.start(1e3);
   } catch {
   }
-  s.limit = setTimeout(() => {
-    if (voiceSession === s) void voiceFinish(false);
-  }, VOICE_MAX_MS);
+  voiceArmLimit(s);
   voiceConnectLive(s, headers).catch(() => {
     if (!s.done) {
       s.failedLive = true;
@@ -21447,7 +21473,7 @@ async function voiceFinish(cancel) {
     voiceStopAll(s);
     voiceSession = null;
     voicePaint();
-    if (tooShort && !cancel) toast("按住说话，说完再松手。");
+    if (tooShort && !cancel) toast("说得太短了，请再试一次。");
     return;
   }
   s.saving = true;
@@ -21494,17 +21520,44 @@ async function voiceFinish(cancel) {
 }
 function voiceOnMove(event) {
   const s = voiceSession;
-  if (!s || s.done || event.pointerId !== s.pointerId) return;
+  if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
   if (cancelling !== s.cancelling) {
     s.cancelling = cancelling;
     voicePaint();
   }
 }
+function voiceIsTap(heldMs, cancelling, type) {
+  return type === "pointerup" && !cancelling && heldMs < VOICE_TAP_MS;
+}
+function voiceArmLimit(s) {
+  clearTimeout(s.limit);
+  s.limit = setTimeout(() => {
+    if (voiceSession !== s) return;
+    if (s.tap) toast("已录满 10 分钟，先存下这一段。");
+    void voiceFinish(false);
+  }, s.tap ? VOICE_TAP_MAX_MS : VOICE_MAX_MS);
+}
+function voiceEnterTap(s) {
+  s.tap = true;
+  s.cancelling = false;
+  if (s.stream) voiceArmLimit(s);
+  s.tick = setInterval(() => {
+    if (voiceSession === s) voicePaint();
+  }, 1e3);
+  voicePaint();
+}
 function voiceOnUp(event) {
   const s = voiceSession;
-  if (!s || s.done || event.pointerId !== s.pointerId) return;
+  if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
+  if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) {
+    voiceEnterTap(s);
+    return;
+  }
   void voiceFinish(s.cancelling || event.type === "pointercancel");
+}
+function voiceOnHidden() {
+  if (document.visibilityState === "hidden" && voiceSession?.tap && !voiceSession.done) void voiceFinish(false);
 }
 function mountAppVoiceButton() {
   if (voiceMounted || !appVoiceAvailable() || typeof document === "undefined") return;
@@ -21512,10 +21565,15 @@ function mountAppVoiceButton() {
   const button2 = voiceEl("button", "app-voice-button");
   button2.id = "app-voice-button";
   button2.type = "button";
-  button2.setAttribute("aria-label", "按住说话，松手存进碎碎念");
+  button2.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
   button2.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
   button2.addEventListener("pointerdown", (event) => {
     event.preventDefault();
+    if (voiceSession?.tap && !voiceSession.done) {
+      haptic();
+      void voiceFinish(false);
+      return;
+    }
     try {
       button2.setPointerCapture(event.pointerId);
     } catch {
@@ -21527,6 +21585,7 @@ function mountAppVoiceButton() {
   button2.addEventListener("pointercancel", voiceOnUp);
   button2.addEventListener("contextmenu", (event) => event.preventDefault());
   document.body.append(button2);
+  document.addEventListener("visibilitychange", voiceOnHidden);
   document.documentElement.classList.add("has-app-voice");
 }
 function registerAppVoiceButton() {
