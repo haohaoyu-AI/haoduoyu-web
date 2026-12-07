@@ -144,7 +144,7 @@ async function getAccessToken(sa, fetchFn) {
   return tokenData.access_token;
 }
 
-async function readAudioBytes(request) {
+async function readAudioBytes(request, limit) {
   const reader = request.body?.getReader?.();
   if (!reader) throw fail(400, 'EMPTY_AUDIO', '未收到有效录音内容');
   const chunks = [];
@@ -155,9 +155,9 @@ async function readAudioBytes(request) {
       if (done) break;
       const chunk = Buffer.from(value);
       total += chunk.byteLength;
-      if (total > MAX_AUDIO_BYTES) {
+      if (total > limit) {
         await reader.cancel().catch(() => {});
-        throw fail(413, 'AUDIO_TOO_LARGE', '录音文件过大，请控制在 55 秒以内');
+        throw fail(413, 'AUDIO_TOO_LARGE', '录音太大了，请分段录');
       }
       if (chunk.byteLength) chunks.push(chunk);
     }
@@ -201,7 +201,7 @@ export async function handleSpeechTranscribe(db, request, env, origin) {
     throw fail(415, 'UNSUPPORTED_AUDIO_TYPE', '请上传有效的音频格式');
   }
 
-  const audioBytes = await readAudioBytes(request);
+  const audioBytes = await readAudioBytes(request, contentType === 'audio/mp4' ? 12 * 1024 * 1024 : MAX_AUDIO_BYTES);
   const fetchFn = typeof env?.SPEECH_FETCH === 'function' ? env.SPEECH_FETCH : fetch;
   // New native clients report the recorder duration. Legacy clients keep their existing provider.
   const duration = request.headers.get('X-Audio-Duration-Ms');

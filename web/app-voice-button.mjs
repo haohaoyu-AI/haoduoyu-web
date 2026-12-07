@@ -1,7 +1,8 @@
 import { state } from './core/state.mjs';
-import { setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
+import { nativeRecordStorage } from './core/native-record-storage.mjs';
+import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
 import { navigate } from './controller.mjs';
-import { editFloatingNote, loadFloatingNotes, newFloatingNote, sendFloatingNote } from './daily-notes-controller.mjs';
+import { saveRecordedNote, editFloatingNote, loadFloatingNotes, newFloatingNote, sendFloatingNote } from './daily-notes-controller.mjs';
 import { haptic } from './core/touch-feedback.mjs';
 import { toast } from './ui/toast.mjs';
 import { pickVoiceMimeType } from './core/voice-input.mjs';
@@ -17,6 +18,9 @@ import { pickVoiceMimeType } from './core/voice-input.mjs';
 const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6000;
 const VOICE_LIVE_LATE_MS = 300; // live text missing more than this much of the start → use the full local recording
 const VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1000, VOICE_BITS = 32000;
+const recordings = new Map(), nativeBusy = new Set(), nativeFailures = new Map();
+const shortMessage = '说得太短了，请再试一次。';
+const voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : '';
 let voiceSession = null, voiceMounted = false;
 
 export function appVoiceAvailable() {
@@ -48,6 +52,7 @@ function voiceOverlay() {
 }
 
 function voicePaint() {
+  if (window.HaoduoyuApp?.nativeRecord) paintNativeUploads();
   const box = voiceOverlay(), button = document.getElementById('app-voice-button');
   if (!voiceSession) {
     box.hidden = true; button?.classList.remove('is-recording', 'is-cancel', 'is-tap', 'is-ready');
@@ -59,7 +64,7 @@ function voicePaint() {
   // 2026-12-07: speech is kept from the moment the microphone records, so 「请说话」 shows only then (with a buzz).
   const ready = !!voiceSession.recordingAt;
   box.querySelector('.app-voice-state').textContent = voiceSession.cancelling ? '松手取消' :
-    voiceSession.saving && voiceSession.nativeId ? '说完一两秒后出字' : voiceSession.saving ? '正在保存…' : !ready ? '准备麦克风…' : voiceSession.live ? '正在听…' : '正在录音…';
+    voiceSession.saving ? '正在保存…' : !ready ? '准备麦克风…' : voiceSession.live ? '正在听…' : '正在录音…';
   box.querySelector('.app-voice-text').textContent = text || (voiceSession.saving ? '' : ready ? '请说话' : '');
   box.classList.toggle('is-ready', ready);
   button?.classList.toggle('is-ready', ready);
@@ -140,54 +145,132 @@ async function voiceConnectLive(s, headers) {
   s.live = true; s.liveAt = Date.now(); voicePaint();
 }
 
-function sendNativeRecord(s, action) {
-  const detail = { type: 'native-record', action, id: s.nativeId };
+function sendNativeRecord(id, action) {
+  const detail = { type: 'native-record', action, id };
   if (action === 'start') detail.maxMs = VOICE_TAP_MAX_MS;
   window.dispatchEvent(new CustomEvent('haoduoyu:native-record', { detail }));
 }
 
-function nativeReset(s, message, error = false) {
+function nativeRelease(s) {
   voiceStopAll(s);
-  voiceSession = null;
+  if (voiceSession === s) voiceSession = null;
   voicePaint();
-  toast(message, error);
+}
+
+function forgetNative(id) {
+  recordings.delete(id);
+  void nativeRecordStorage('delete', id).catch(() => {});
+}
+
+function cancelNative(s, message) {
+  forgetNative(s.nativeId);
+  nativeRelease(s);
+  sendNativeRecord(s.nativeId, 'cancel');
+  toast(message);
+}
+
+function paintNativeUploads() {
+  const owner = voiceOwner();
+  const rows = [...recordings.values()].filter(row => row.owner === owner && row.blob);
+  const failed = rows.find(row => nativeFailures.has(row.id));
+  let panel = document.getElementById('app-voice-uploads');
+  if (!panel && !rows.length) return;
+  if (!panel) {
+    panel = voiceEl('div', 'app-voice-overlay');
+    panel.id = 'app-voice-uploads';
+    panel.setAttribute('role', 'status');
+    document.body.append(panel);
+  }
+  panel.hidden = !!voiceSession || !rows.length;
+  panel.replaceChildren();
+  if (!failed) { panel.append(voiceEl('p', 'app-voice-state', '说完一两秒后出字')); return; }
+  const message = nativeFailures.get(failed.id);
+  if (message) panel.append(voiceEl('p', 'app-voice-state', message));
+  const retry = voiceEl('button', 'btn text', '没传上去，点这里重试');
+  retry.type = 'button';
+  retry.onclick = () => void processNative(failed.id);
+  panel.append(retry);
+}
+
+async function persistNative(row) {
+  recordings.set(row.id, row);
+  // Android retains its copy until ack even when browser storage is full.
+  await nativeRecordStorage('put', row).catch(() => {});
+}
+
+async function processNative(id, event) {
+  if (nativeBusy.has(id)) return;
+  nativeBusy.add(id);
+  let row;
+  try {
+    row = recordings.get(id) || await nativeRecordStorage('get', id).catch(() => null);
+    if (!row) return;
+    if (row.saved) { sendNativeRecord(id, 'ack'); return; }
+    if (!row.blob && event?.base64) {
+      const decoded = atob(event.base64), bytes = new Uint8Array(decoded.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
+      row.blob = new Blob([bytes], { type: 'audio/mp4' });
+      row.duration = Number.isFinite(event.durationMs) && event.durationMs > 0 ? event.durationMs : 'unknown';
+      await persistNative(row);
+    }
+    if (!row.blob || !row.owner || document.hidden || row.owner !== voiceOwner()) return;
+    nativeFailures.delete(id);
+    paintNativeUploads();
+    if (!row.text) {
+      row.text = await voiceUpload(row.blob, { 'X-Audio-Duration-Ms': String(row.duration) });
+      if (!row.text) throw new Error('没有听清录音内容。');
+      await persistNative(row);
+    }
+    if (document.hidden || row.owner !== voiceOwner()) return;
+    if (!row.date) { row.date = dailyNotesToday(); await persistNative(row); }
+    if (document.hidden || row.owner !== voiceOwner()) return;
+    await saveRecordedNote(row.id, row.text, row.date);
+    await persistNative({ id, owner: row.owner, saved: true });
+    sendNativeRecord(id, 'ack');
+    haptic();
+    toast('已存进碎碎念');
+    setDailyNotesRouteDate('');
+    if (state.page !== 'notes') await navigate('notes');
+  } catch (error) {
+    if (row?.blob && !recordings.get(id)?.saved) {
+      if (error.code === 'NOTES_TODAY_ONLY') { delete row.date; await persistNative(row); }
+      nativeFailures.set(id, /[㐀-鿿]/u.test(error.message) ? error.message : '录音还在，可以稍后再试。');
+    } else if (!row?.blob) toast('录音读取失败，请返回 App 再试一次。', true);
+  } finally {
+    nativeBusy.delete(id);
+    paintNativeUploads();
+  }
+}
+
+async function resumeNative() {
+  const owner = voiceOwner();
+  if (!owner || document.hidden) return;
+  const stored = await nativeRecordStorage('list', owner).catch(() => []);
+  if (owner !== voiceOwner()) return;
+  for (const row of stored) if (row.blob && !recordings.has(row.id)) recordings.set(row.id, row);
+  for (const row of recordings.values()) if (row.owner === owner && row.blob) await processNative(row.id);
+  paintNativeUploads();
 }
 
 async function onNativeRecord(event) {
-  const s = voiceSession;
-  if (!s?.nativeId || s.nativeId !== event?.id || s.received) return;
-  if (event.event === 'started') {
-    if (s.done || s.recordingAt) return;
+  if (!event?.id) return;
+  const s = voiceSession?.nativeId === event.id ? voiceSession : null;
+  if (event.event === 'finished') {
+    if (s) nativeRelease(s);
+    return processNative(event.id, event);
+  }
+  if (event.event === 'started' && s && !s.recordingAt) {
+    clearTimeout(s.limit);
     s.recordingAt = Date.now();
     haptic();
     voicePaint();
-  } else if (event.event === 'error') {
-    const messages = {
-      permission: '请在手机设置里允许好多鱼使用麦克风，再试一次。',
-      busy: '已经有一段录音了，请稍后再试。',
-    };
-    nativeReset(s, messages[event.code] || '录音失败，请再试一次。', true);
-  } else if (event.event === 'canceled' || (event.event === 'finished' && s.discard)) {
-    nativeReset(s, '录音已取消');
-  } else if (event.event === 'finished') {
-    s.received = true;
-    s.done = true;
-    s.saving = true;
-    s.cancelling = false;
-    voiceStopAll(s);
-    voicePaint();
-    let text;
-    try {
-      if (!event.base64) throw new Error('没有收到录音，请再试一次。');
-      const bytes = Uint8Array.from(atob(event.base64), char => char.charCodeAt(0));
-      const blob = new Blob([bytes], { type: 'audio/mp4' });
-      const duration = Number.isFinite(event.durationMs) && event.durationMs > 0 ? event.durationMs : 'unknown';
-      text = await voiceUpload(blob, { 'X-Audio-Duration-Ms': String(duration) });
-    } catch (error) {
-      nativeReset(s, error instanceof DOMException ? '录音读取失败，请再试一次。' : error.message, true);
-      return;
-    }
-    await voiceSaveText(text);
+  } else if (event.event === 'error' || event.event === 'canceled') {
+    if (!s && !recordings.has(event.id)) return;
+    if (recordings.get(event.id)?.blob || recordings.get(event.id)?.saved) return;
+    if (s) nativeRelease(s);
+    forgetNative(event.id);
+    const messages = { short: shortMessage, permission: '请在手机设置里允许好多鱼使用麦克风，再试一次。', busy: '已经有一段录音了，请稍后再试。' };
+    toast(event.event === 'canceled' ? '录音已取消' : messages[event.code] || '录音失败，请再试一次。', event.event === 'error');
   }
 }
 
@@ -203,7 +286,10 @@ async function voiceStart(event) {
     s.nativeId = crypto.randomUUID();
     window.__haoduoyuNativeRecord = onNativeRecord;
     voicePaint();
-    sendNativeRecord(s, 'start');
+    const row = { id: s.nativeId, owner: voiceOwner() };
+    void persistNative(row);
+    s.limit = setTimeout(() => cancelNative(s, '麦克风还没准备好，请再按一次。'), 2000);
+    sendNativeRecord(s.nativeId, 'start');
     return;
   }
   haptic(); voicePaint();
@@ -253,9 +339,12 @@ async function voiceUpload(blob, extraHeaders = {}) {
   const res = await fetch('/api/v1/speech/transcribe', {
     method: 'POST', credentials: 'same-origin',
     headers: { Accept: 'application/json', 'Content-Type': blob.type, ...extraHeaders, ...(voiceAuthHeaders() || {}) }, body: blob,
-  });
+  }).catch(() => { throw new Error('录音没传上去，请检查网络后重试。'); });
   const payload = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(payload?.error?.message || '语音识别失败，请稍后重试。');
+  if (!res.ok) {
+    const reason = payload?.error?.message;
+    throw new Error(typeof reason === 'string' && /[㐀-鿿]/u.test(reason) ? reason : '语音识别失败，请稍后重试。');
+  }
   return String(payload?.data?.text ?? payload?.text ?? '').trim();
 }
 
@@ -264,11 +353,12 @@ async function voiceFinish(cancel) {
   if (!s || s.done) return;
   s.done = true;
   if (s.nativeId) {
-    s.discard = cancel || !s.recordingAt;
-    s.saving = !s.discard;
-    clearInterval(s.tick);
-    voicePaint();
-    sendNativeRecord(s, s.discard ? 'cancel' : 'stop');
+    if (cancel || !s.recordingAt || Date.now() - s.recordingAt < VOICE_MIN_MS) {
+      cancelNative(s, cancel ? '录音已取消' : s.recordingAt ? shortMessage : '麦克风还没准备好，请再按一次。');
+    } else {
+      nativeRelease(s);
+      sendNativeRecord(s.nativeId, 'stop');
+    }
     return;
   }
   const tooShort = Date.now() - s.startedAt < VOICE_MIN_MS;
@@ -360,6 +450,12 @@ function voiceOnHidden() {
 export function mountAppVoiceButton() {
   if (voiceMounted || !appVoiceAvailable() || typeof document === 'undefined') return;
   voiceMounted = true;
+  if (window.HaoduoyuApp?.nativeRecord === true) {
+    window.__haoduoyuNativeRecord = onNativeRecord;
+    window.addEventListener('haoduoyu:session-ready', resumeNative);
+    document.addEventListener('visibilitychange', resumeNative);
+    void resumeNative();
+  }
   const button = voiceEl('button', 'app-voice-button');
   button.id = 'app-voice-button'; button.type = 'button';
   button.setAttribute('aria-label', '按住说话，或点一下开始录音、再点一下保存，存进碎碎念');

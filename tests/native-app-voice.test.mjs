@@ -4,29 +4,36 @@ import vm from 'node:vm';
 import { frontendSource } from './frontend-client.mjs';
 
 async function voiceFixture(native) {
+  const disk = new Map(), timers = new Map();
   const messages = [], uploads = [], saved = [], notices = [];
   let micRequests = 0, vibrations = 0;
   const window = new EventTarget();
   window.addEventListener('haoduoyu:native-record', event => messages.push(structuredClone(event.detail)));
   const context = vm.createContext({
     window, document: { addEventListener() {} }, location: { href: 'http://localhost/' },
-    setTimeout() {}, crypto, Blob, atob, CustomEvent, DOMException, URLSearchParams, URL, clearInterval, clearTimeout,
+    setTimeout(fn, ms) { timers.set(ms, fn); return ms; }, crypto, Blob, atob, CustomEvent, DOMException, URLSearchParams, URL, clearInterval, clearTimeout,
     navigator: { mediaDevices: { getUserMedia: async () => { micRequests++; throw Error('fixture'); } } },
     fetch: async (url, init) => {
       uploads.push({ url, init });
       return Response.json({ data: { text: '合成测试' } });
     },
-    saved, notices, vibrate: () => vibrations++,
+    disk, saved, notices, vibrate: () => vibrations++,
   });
   const run = code => vm.runInContext(code, context);
   run(await frontendSource());
   window.HaoduoyuApp = native ? { version: '5.2.5', nativeRecord: true } : { version: '5.2.4' };
-  run(`state.me = { csrfToken: 'test' }; state.page = 'notes'; voicePaint = () => {};
+  run(`state.me = { id: 'owner', csrfToken: 'test' }; state.page = 'notes'; voicePaint = () => {};
     haptic = vibrate; toast = msg => notices.push(msg); loadFloatingNotes = newFloatingNote = sendFloatingNote = () => {};
-    editFloatingNote = text => saved.push(text);`);
+    paintNativeUploads = () => {};
+    saveRecordedNote = (id, text) => saved.push(text);
+    nativeRecordStorage = async (method, value) => {
+      if (method === 'list') return [...disk.values()].filter(row => row.owner === value);
+      if (method === 'put') return disk.set(value.id, {...value});
+      return disk[method](value);
+    };`);
   const start = () => run('voiceStart({clientY: 250, pointerId: 1})');
   const signal = (event, data = {}) => window.__haoduoyuNativeRecord({ id: messages.at(-1).id, event, ...data });
-  return { run, start, signal, messages, uploads, saved, notices, mic: () => micRequests, buzz: () => vibrations };
+  return { run, start, signal, disk, timers, messages, uploads, saved, notices, mic: () => micRequests, buzz: () => vibrations };
 }
 
 test('native recording starts on callback and uploads the finished m4a once with session auth', async () => {
@@ -40,12 +47,14 @@ test('native recording starts on callback and uploads the finished m4a once with
   assert.equal(f.buzz(), 0);
   await f.signal('started');
   assert.equal(f.buzz(), 1);
-  await f.run('voiceFinish(false)');
+  await f.run('voiceSession.recordingAt -= 700; voiceFinish(false)');
   assert.deepEqual(f.messages[1], { type: 'native-record', id, action: 'stop' });
   await f.signal('finished', { base64: 'AQID', durationMs: 600000, reason: 'stop' });
   await f.signal('finished', { base64: 'AQID' });
   assert.deepEqual(f.saved, ['合成测试']);
   assert.equal(f.uploads.length, 1);
+  assert.deepEqual(f.messages.at(-1), { type: 'native-record', id, action: 'ack' });
+  assert.deepEqual(Object.keys(f.disk.get(id)).sort(), ['id', 'owner', 'saved']);
   const { url, init } = f.uploads[0];
   assert.equal(url, '/api/v1/speech/transcribe');
   assert.equal(init.headers['X-CSRF-Token'], 'test');
@@ -74,4 +83,54 @@ test('old App requests the browser microphone without sending native messages', 
   await f.start();
   assert.equal(f.mic(), 1);
   assert.deepEqual(f.messages, []);
+});
+
+test('unanswered start releases the button after two seconds and cancels even a late start', async () => {
+  const f = await voiceFixture(true);
+  await f.start();
+  f.timers.get(2000)();
+  assert.equal(f.messages.at(-1).action, 'cancel');
+  assert.match(f.notices.at(-1), /再按一次/);
+  await f.signal('started');
+  assert.equal(f.run('voiceSession'), null);
+  await f.start();
+  assert.equal(f.messages.at(-1).action, 'start');
+});
+
+test('release within 600 ms of started and Android short error both show a short recording hint', async () => {
+  const f = await voiceFixture(true);
+  await f.start();
+  await f.signal('started');
+  await f.run('voiceFinish(false)');
+  assert.equal(f.messages.at(-1).action, 'cancel');
+  assert.match(f.notices.at(-1), /说得太短/);
+  await f.start();
+  await f.signal('error', { code: 'short' });
+  assert.match(f.notices.at(-1), /说得太短/);
+  assert.equal(f.run('voiceSession'), null);
+});
+
+test('background delivery, failed upload and reload retain the audio until a confirmed note save', async () => {
+  const f = await voiceFixture(true);
+  await f.start();
+  const { id } = f.messages[0];
+  await f.signal('started');
+  f.run('document.hidden = true');
+  await f.signal('finished', { base64: 'AQID', reason: 'background' });
+  assert.equal(f.uploads.length, 0);
+  assert.equal(f.disk.get(id).blob.size, 3);
+  f.run("recordings.clear(); document.hidden = false; const okFetch = fetch; fetch = async () => { throw Error('Failed to fetch'); }");
+  await f.run('resumeNative()');
+  assert.match(f.run('[...nativeFailures.values()][0]'), /检查网络/);
+  assert.equal(f.messages.some(e => e.action === 'ack'), false);
+  f.run("fetch = okFetch; const saveOK = saveRecordedNote; saveRecordedNote = () => { throw Error('保存失败'); }");
+  await f.run('resumeNative()');
+  assert.equal(f.messages.some(e => e.action === 'ack'), false);
+  assert.equal(f.disk.get(id).text, '合成测试');
+  f.run('recordings.clear(); saveRecordedNote = saveOK');
+  await Promise.all([f.run('resumeNative()'), f.signal('finished', { base64: 'AQID' })]);
+  assert.equal(f.messages.at(-1).action, 'ack');
+  assert.deepEqual(f.saved, ['合成测试']);
+  assert.equal(f.uploads.length, 1);
+  assert.equal(f.disk.get(id).blob, undefined);
 });

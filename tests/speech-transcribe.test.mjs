@@ -186,6 +186,25 @@ test('speech transcribe validates configuration, audio MIME type, empty body, an
   );
 });
 
+test('long mp4 accepts 12 MiB and rejects one byte more with a Chinese size hint', async t => {
+  const { db, owner, sessionToken, csrfToken } = createDb(t);
+  const origin = 'http://localhost';
+  const env = { DAILY_NOTES_OWNER_ID: owner, OPENAI_API_KEY: 'synthetic-transcription-key',
+    SPEECH_FETCH: async (_url, { body }) => {
+      assert.equal(body.get('file').size, 12 * 1024 * 1024);
+      return Response.json({ text: '长录音' });
+    } };
+  const request = size => new Request(origin + '/speech/transcribe', {
+    method: 'POST', body: new Uint8Array(size), headers: {
+      Origin: origin, Cookie: `matrix_session=${sessionToken}`, 'X-CSRF-Token': csrfToken,
+      'Content-Type': 'audio/mp4', 'X-Audio-Duration-Ms': '600000',
+    },
+  });
+  assert.equal((await handleSpeechTranscribe(db, request(12 * 1024 * 1024), env, origin)).status, 200);
+  await assert.rejects(handleSpeechTranscribe(db, request(12 * 1024 * 1024 + 1), env, origin),
+    err => err.status === 413 && err.message === '录音太大了，请分段录');
+});
+
 test('speech transcribe signs RS256 JWT, caches token across calls, and sends Chirp 3 V2 request', async t => {
   clearSpeechTokenCache();
   const { db, owner, sessionToken, csrfToken } = createDb(t);
