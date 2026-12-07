@@ -1,6 +1,6 @@
-// Restore #316 only from the exact approved candidate deployment named by the release receipt.
+// Restore #312 only from the exact approved candidate deployment named by the release receipt.
 import assert from 'node:assert/strict';
-const source='6b0b2a9b69b1c24c40fac2e0fecd4bb6bc484c42', previous='359d8ce7-76b8-4af3-b146-4e29a3af9205', priorDeployment='d6715aed-ea31-471b-aeae-2679fbc08f83';
+const source='3916cabe24f16cfbca4bd77ef811ad8c5a04e9a0', previous='007c32c3-d473-48d9-8d32-976477b3f1ca', priorDeployment='c65face5-ba3e-4aab-87df-c94ae15b1279';
 const rejected=process.env.EXPECTED_CURRENT_VERSION, failedDeployment=process.env.EXPECTED_DEPLOYMENT;
 async function restore(){
  const e=process.env;
