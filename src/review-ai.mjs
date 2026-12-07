@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {bodyFor,fail} from './security.mjs';
 import {storeFor,statement} from './storage.mjs';
 import {openaiReviewSettings} from './openai-review.mjs';
+import {askGemini,geminiModels,geminiSettings,isGeminiModel} from './gemini-ai.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {day,enrichArticles,median} from '../shared/review-analytics.mjs';
 import {reviewView} from './content-review-validation.mjs';
@@ -12,7 +13,7 @@ import {experiments,namedPattern,patternStats,ruleNames,weeklyPeriod,RULE_STATUS
 // AI output lives in the audit log under fixed entity ids. It never rewrites articles, snapshots,
 // rules or benchmark records, so no schema change is needed and bot-owned data keeps its hashes.
 const base='/review/ai';
-export const REVIEW_AI_FEATURES=['weekly','titles','benchmarks','diagnosis','body','todo'];
+export const REVIEW_AI_FEATURES=['weekly','titles','benchmarks','diagnosis','body','todo','recording'];
 const EFFORTS=['','low','medium','high'];
 const modelPattern=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 const json=(data,status=200)=>Response.json({data},{status,headers:{'Cache-Control':'no-store'}});
@@ -52,7 +53,9 @@ export async function reviewAiChoice(db,owner,env,feature,override={}) {
   const settings=await reviewAiSettings(db,owner),server=openaiReviewSettings(env),saved=settings.features[feature];
   if(override.model!==undefined&&override.model!==''&&(typeof override.model!=='string'||!modelPattern.test(override.model)))invalid('模型无效');
   if(override.effort!==undefined&&!EFFORTS.includes(override.effort))invalid('强度无效');
-  return {key:server.key,model:override.model||saved.model||server.model,effort:override.effort??saved.effort,settings};
+  const model=override.model||saved.model||server.model;
+  // gemini-* models use the server's Gemini key; all others keep the OpenAI key.
+  return {key:isGeminiModel(model)?geminiSettings(env).key:server.key,provider:isGeminiModel(model)?'gemini':'openai',model,effort:override.effort??saved.effort,settings};
 }
 async function usage(db,owner,settings,now=Date.now()) {
   const date=beijingDay(now),rows=await events(db,owner,entity.runs(date),400);
@@ -72,6 +75,7 @@ function outputText(data) {
 }
 /** One Responses API call. A 400 with an effort set is retried once without it: the request was rejected, nothing was generated. */
 export async function askOpenAi({env,key,model,effort,system,user,maxTokens,timeoutMs=150000}) {
+  if(isGeminiModel(model))return askGemini({env,key,model,effort,system,user,maxTokens,timeoutMs});
   const provider=typeof env.REVIEW_AI_FETCH==='function'?env.REVIEW_AI_FETCH:fetch;
   let headers;
   try{headers=new Headers({Authorization:'Bearer '+key,'Content-Type':'application/json'});}
@@ -107,6 +111,7 @@ export async function askOpenAi({env,key,model,effort,system,user,maxTokens,time
 export {run as runReviewAi};
 async function run(db,owner,env,feature,override,call) {
   const choice=await reviewAiChoice(db,owner,env,feature,override);
+  if(choice.provider==='gemini'&&!choice.key)throw fail(503,'GEMINI_NOT_CONFIGURED','服务器还没有配置 Gemini 密钥，未调用 API；可先换回 OpenAI 模型');
   if(!choice.key||!choice.model)throw fail(503,'OPENAI_REVIEW_NOT_CONFIGURED','服务器尚未配置有效 API 密钥和模型，未调用 API');
   const spent=await usage(db,owner,choice.settings);
   if(spent.used>=spent.limit)throw fail(429,'REVIEW_AI_LIMIT','今天的 AI 调用次数已到上限（'+spent.limit+' 次），可在设置里调整');
@@ -228,7 +233,7 @@ async function state(db,owner,env,account,accountData) {
   const unlabelled=data.articles.filter(row=>!row.title_pattern&&!labels[row.id]).length;
   const library=await benchmarkArticles(db,owner,account);
   const published=enrichArticles(data,{account}).filter(row=>reviewPublishState(row)==='published');
-  return {account,configured:Boolean(server.key&&server.model),default_model:server.model,settings,usage:await usage(db,owner,settings),runs,
+  return {account,configured:Boolean(server.key&&server.model),gemini_configured:Boolean(geminiSettings(env).key),default_model:server.model,settings,usage:await usage(db,owner,settings),runs,
     weekly:weekly.slice(0,8),titles:labels,patterns:patternStats(published,labels),benchmarks:notes,
     candidates:await proposedRules(db,owner,await currentBooks(db,owner)),
     pending:{titles:unlabelled,benchmarks:library.filter(row=>!notes[row.id]).length,weekly:seen.has(period.start)?null:period}};
@@ -280,8 +285,11 @@ async function breakdownBenchmarks(db,owner,env,account,input) {
   return {done:Object.keys(found).length,remaining:Math.max(0,library.filter(row=>!notes[row.id]).length-Object.keys(found).length)};
 }
 async function models(env) {
-  const server=openaiReviewSettings(env);
-  if(!server.key)throw fail(503,'OPENAI_REVIEW_NOT_CONFIGURED','服务器尚未配置 API 密钥');
+  const server=openaiReviewSettings(env),gemini=await geminiModels(env);
+  if(!server.key){
+    if(gemini.length)return {models:gemini,default_model:server.model};
+    throw fail(503,'OPENAI_REVIEW_NOT_CONFIGURED','服务器尚未配置 API 密钥');
+  }
   const provider=typeof env.REVIEW_AI_FETCH==='function'?env.REVIEW_AI_FETCH:fetch,controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
   try {
     const response=await provider('https://api.openai.com/v1/models',{headers:new Headers({Authorization:'Bearer '+server.key}),redirect:'manual',signal:controller.signal});
@@ -290,7 +298,7 @@ async function models(env) {
     // Text-generation families only; the account's own list decides what exists.
     const ids=(Array.isArray(data?.data)?data.data:[]).map(item=>item?.id).filter(id=>typeof id==='string'&&modelPattern.test(id)&&/^(gpt-|o\d|chatgpt-)/.test(id)&&
       !/(audio|realtime|tts|transcribe|image|embedding|moderation|search|instruct|codex)/.test(id));
-    return {models:[...new Set(ids)].sort((a,b)=>b.localeCompare(a,undefined,{numeric:true})).slice(0,80),default_model:server.model};
+    return {models:[...[...new Set(ids)].sort((a,b)=>b.localeCompare(a,undefined,{numeric:true})).slice(0,80),...gemini],default_model:server.model};
   } catch(error){if(error?.status)throw error;throw fail(504,'REVIEW_AI_TIMEOUT','读取模型列表超时');}
   finally{clearTimeout(timer);}
 }
