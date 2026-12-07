@@ -6,18 +6,17 @@ import {activeProduction} from '../.github/scripts/cloudflare-publish.mjs';
 
 const yaml=readFileSync(new URL('../.github/workflows/cloudflare-auto-release.yml',import.meta.url),'utf8');
 
-test('auto release only follows a green Foundation CI push on main and shares the production lock',()=>{
-  assert.match(yaml,/workflow_run:\n {4}workflows: \['Foundation CI'\]\n {4}types: \[completed\]\n {4}branches: \[main\]/);
-  assert.match(yaml,/conclusion == 'success' && github\.event\.workflow_run\.event == 'push'/);
+test('auto release runs on a push to main, only for a merged PR whose Foundation CI passed, under the production lock',()=>{
+  assert.match(yaml,/on:\n {2}push:\n {4}branches: \[main\]/);
+  assert.match(yaml,/commits\/\$TARGET_COMMIT\/pulls/);
+  assert.match(yaml,/event=pull_request/);assert.match(yaml,/select\(\.name=="Foundation CI"\)/);
   assert.match(yaml,/group: haoduoyu-cloudflare-production\n {2}cancel-in-progress: false/);
   assert.match(yaml,/environment: cloudflare-production/);
   assert.match(yaml,/uses: \.\/\.github\/actions\/gitleaks/);
   assert.doesNotMatch(yaml,/wrangler (?:deploy|d1)|migrations apply/);
-  const ok={GITHUB_REPOSITORY:'haohaoyu-AI/haoduoyu-web',GITHUB_EVENT_NAME:'workflow_run',RUN_EVENT:'push',RUN_BRANCH:'main',
-    RUN_CONCLUSION:'success',TARGET_COMMIT:'a'.repeat(40)};
+  const ok={GITHUB_REPOSITORY:'haohaoyu-AI/haoduoyu-web',GITHUB_EVENT_NAME:'push',GITHUB_REF:'refs/heads/main',TARGET_COMMIT:'a'.repeat(40)};
   assert.doesNotThrow(()=>checkContext(ok));
-  for(const change of [{RUN_EVENT:'pull_request'},{RUN_BRANCH:'feature'},{RUN_CONCLUSION:'failure'},{GITHUB_REPOSITORY:'fork/web'},
-    {GITHUB_EVENT_NAME:'workflow_dispatch'},{TARGET_COMMIT:'main'}])
+  for(const change of [{GITHUB_REF:'refs/heads/feature'},{GITHUB_REPOSITORY:'fork/web'},{GITHUB_EVENT_NAME:'workflow_dispatch'},{TARGET_COMMIT:'main'}])
     assert.throws(()=>checkContext({...ok,...change}));
 });
 

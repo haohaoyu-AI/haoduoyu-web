@@ -10,7 +10,7 @@
 ## 改网站的规矩
 - 代码放在分支上开 PR，不直接改 `main`。
 - 先给站长看改动清单和预览截图，站长明确说「可以上线」才发布。
-- **合并即上线**（2026-12-07 站长确认）：站长说「可以上线」后合并进 main；main 的 Foundation CI 全绿后，`cloudflare-auto-release.yml` 自动发布到正式网站，所以「合并」就等于「上线」。涉及数据库迁移（`drizzle/`）或 Worker 配置（`wrangler.*`）的改动不会自动发，仍走 Manual Cloudflare production release；回滚也走手动发布。
+- **合并即上线**（2026-12-07 站长确认）：站长说「可以上线」后合并进 main（只合并 Foundation CI 全绿的 PR）；`cloudflare-auto-release.yml` 在合并后立刻发布到正式网站，不等 main 重跑测试，没经过全绿 PR 的提交不会自动发，所以「合并」就等于「上线」。涉及数据库迁移（`drizzle/`）或 Worker 配置（`wrangler.*`）的改动不会自动发，仍走 Manual Cloudflare production release；回滚也走手动发布。
 - 不动现有数据和统计。
 - 不改现有写入接口（包括 AI 用的 API）的调用方式，只能新增。
 - 删数据前先备份；不确定有没有别人在用的东西，先保留。
