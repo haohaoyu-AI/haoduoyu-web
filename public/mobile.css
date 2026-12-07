@@ -723,6 +723,7 @@ html[data-mobile-keyboard="true"] .app-voice-button { display:none; }
   max-height:45vh; overflow:auto; box-sizing:border-box; padding:16px 18px; margin:0;
   background:var(--site-card-bg,#fff); color:var(--ink); border:1px solid var(--color-divider);
   border-radius:var(--skin-radius-card,16px); box-shadow:0 10px 30px rgba(40,20,10,.22);
+  -webkit-backdrop-filter:blur(24px) saturate(1.2); backdrop-filter:blur(24px) saturate(1.2);
 }
 .app-voice-overlay[hidden] { display:none; }
 .app-voice-overlay p { margin:0; }
@@ -731,6 +732,13 @@ html[data-mobile-keyboard="true"] .app-voice-button { display:none; }
 .app-voice-overlay .app-voice-hint { margin-top:10px; font-size:12px; color:var(--ink-2); }
 .app-voice-overlay.is-cancel { border-color:var(--color-danger,#c0392b); }
 .app-voice-overlay.is-cancel .app-voice-state { color:var(--color-danger,#c0392b); }
+/* Tap mode (2026-12-07): tap once to record with a clock, tap again to save. */
+.app-voice-button.is-tap { transform:translateX(-50%); background:var(--color-danger,#c0392b); animation:app-voice-pulse 1.6s ease-in-out infinite; }
+@keyframes app-voice-pulse { 0%,100% { box-shadow:0 0 0 0 rgba(192,57,43,.35); } 50% { box-shadow:0 0 0 12px rgba(192,57,43,0); } }
+@media (prefers-reduced-motion: reduce) { .app-voice-button.is-tap { animation:none; } }
+.app-voice-overlay .app-voice-clock { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--color-danger,#c0392b); margin-bottom:4px; }
+.app-voice-overlay .app-voice-clock[hidden], .app-voice-overlay .app-voice-cancel[hidden] { display:none; }
+.app-voice-overlay .app-voice-cancel { margin-top:8px; padding-left:0; }
 @media (max-width:767px) {
   /* Room under the last card so the 说话 button never sits on top of it. */
   html.has-app-voice #main.content { padding-bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 110px); }

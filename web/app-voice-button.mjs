@@ -11,8 +11,11 @@ import { pickVoiceMimeType } from './core/voice-input.mjs';
 // Let go: the text is saved as one 生活碎碎念, then the 碎碎念 page opens, where "AI 看了这条" asks whether it should
 // also become a 待办 or go into 想法池. Nothing goes anywhere else without a tap. Slide up while holding to cancel.
 // If the live connection fails, the same recording is sent to /speech/transcribe once instead (text appears at the end).
+// Tap mode (2026-12-07, Claude): a quick tap (shorter than VOICE_TAP_MS) keeps recording with a running clock instead;
+// tap the button again to save, or 取消 on the overlay to drop it. Up to VOICE_TAP_MAX_MS; leaving the App saves what was said.
 
 const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6000;
+const VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1000, VOICE_BITS = 32000;
 let voiceSession = null, voiceMounted = false;
 
 export function appVoiceAvailable() {
@@ -34,23 +37,44 @@ function voiceOverlay() {
   if (box) return box;
   box = voiceEl('div', 'app-voice-overlay'); box.id = 'app-voice-overlay'; box.hidden = true;
   box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite');
-  box.append(voiceEl('p', 'app-voice-state'), voiceEl('p', 'app-voice-text'), voiceEl('p', 'app-voice-hint', '松手保存 · 上滑取消'));
+  const cancel = voiceEl('button', 'btn text app-voice-cancel', '取消');
+  cancel.type = 'button'; cancel.hidden = true;
+  cancel.addEventListener('click', () => { if (voiceSession?.tap) void voiceFinish(true); });
+  box.append(voiceEl('p', 'app-voice-clock'), voiceEl('p', 'app-voice-state'), voiceEl('p', 'app-voice-text'),
+    voiceEl('p', 'app-voice-hint', '松手保存 · 上滑取消'), cancel);
   document.body.append(box);
   return box;
 }
 
 function voicePaint() {
   const box = voiceOverlay(), button = document.getElementById('app-voice-button');
-  if (!voiceSession) { box.hidden = true; button?.classList.remove('is-recording', 'is-cancel'); return; }
+  if (!voiceSession) {
+    box.hidden = true; button?.classList.remove('is-recording', 'is-cancel', 'is-tap');
+    button?.setAttribute('aria-label', '按住说话，或点一下开始录音、再点一下保存，存进碎碎念');
+    return;
+  }
   box.hidden = false;
   const text = voiceSession.text();
   box.querySelector('.app-voice-state').textContent = voiceSession.cancelling ? '松手取消' :
     voiceSession.saving ? '正在保存…' : voiceSession.live ? '正在听…' : voiceSession.failedLive ? '正在录音（说完再出字）' : '正在连接…';
   box.querySelector('.app-voice-text').textContent = text || (voiceSession.saving ? '' : '请说话');
+  const tap = voiceSession.tap && !voiceSession.saving, clock = box.querySelector('.app-voice-clock');
+  clock.hidden = !tap;
+  clock.textContent = tap ? '● ' + voiceClock(Date.now() - voiceSession.startedAt) : '';
+  box.querySelector('.app-voice-hint').textContent = tap ? '再点一下麦克风保存' : '松手保存 · 上滑取消';
   box.querySelector('.app-voice-hint').hidden = voiceSession.saving;
+  box.querySelector('.app-voice-cancel').hidden = !tap;
+  box.classList.toggle('is-tap', tap);
   box.classList.toggle('is-cancel', voiceSession.cancelling);
   button?.classList.toggle('is-recording', !voiceSession.saving);
   button?.classList.toggle('is-cancel', voiceSession.cancelling);
+  button?.classList.toggle('is-tap', tap);
+  button?.setAttribute('aria-label', tap ? '点一下保存录音' : '按住说话，或点一下开始录音、再点一下保存，存进碎碎念');
+}
+
+export function voiceClock(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(total / 60), sec = total % 60;
+  return String(m).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
 }
 
 function voiceStopAll(s) {
@@ -59,6 +83,7 @@ function voiceStopAll(s) {
   try { s.peer?.close(); } catch {}
   try { s.stream?.getTracks().forEach(track => track.stop()); } catch {}
   clearTimeout(s.limit);
+  clearInterval(s.tick);
 }
 
 function voiceCreateSession() {
@@ -119,18 +144,18 @@ async function voiceStart(event) {
   try {
     s.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch {
-    voiceSession = null; voicePaint();
+    clearInterval(s.tick); voiceSession = null; voicePaint();
     toast('没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。', true); return;
   }
   if (s.done) { voiceStopAll(s); return; }
   // A local recording runs alongside, so a failed live connection can still be transcribed once at the end.
   try {
     const mimeType = pickVoiceMimeType();
-    s.recorder = new MediaRecorder(s.stream, mimeType ? { mimeType } : undefined);
+    s.recorder = new MediaRecorder(s.stream, { audioBitsPerSecond: VOICE_BITS, ...(mimeType ? { mimeType } : {}) });
     s.recorder.addEventListener('dataavailable', e => { if (e.data?.size) s.chunks.push(e.data); });
     s.recorder.start(1000);
   } catch {}
-  s.limit = setTimeout(() => { if (voiceSession === s) void voiceFinish(false); }, VOICE_MAX_MS);
+  voiceArmLimit(s);
   voiceConnectLive(s, headers).catch(() => { if (!s.done) { s.failedLive = true; if (voiceSession === s) voicePaint(); } });
 }
 
@@ -167,7 +192,7 @@ async function voiceFinish(cancel) {
   const tooShort = Date.now() - s.startedAt < VOICE_MIN_MS;
   if (cancel || tooShort || !s.stream) {
     voiceStopAll(s); voiceSession = null; voicePaint();
-    if (tooShort && !cancel) toast('按住说话，说完再松手。');
+    if (tooShort && !cancel) toast('说得太短了，请再试一次。');
     return;
   }
   s.saving = true; voicePaint();
@@ -200,14 +225,37 @@ async function voiceFinish(cancel) {
 
 function voiceOnMove(event) {
   const s = voiceSession;
-  if (!s || s.done || event.pointerId !== s.pointerId) return;
+  if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
   if (cancelling !== s.cancelling) { s.cancelling = cancelling; voicePaint(); }
 }
+// A quick tap (released before VOICE_TAP_MS without sliding up) switches to tap mode: keep recording with a clock.
+export function voiceIsTap(heldMs, cancelling, type) {
+  return type === 'pointerup' && !cancelling && heldMs < VOICE_TAP_MS;
+}
+function voiceArmLimit(s) {
+  clearTimeout(s.limit);
+  s.limit = setTimeout(() => {
+    if (voiceSession !== s) return;
+    if (s.tap) toast('已录满 10 分钟，先存下这一段。');
+    void voiceFinish(false);
+  }, s.tap ? VOICE_TAP_MAX_MS : VOICE_MAX_MS);
+}
+function voiceEnterTap(s) {
+  s.tap = true; s.cancelling = false;
+  if (s.stream) voiceArmLimit(s); // otherwise voiceStart arms it once the microphone is ready
+  s.tick = setInterval(() => { if (voiceSession === s) voicePaint(); }, 1000);
+  voicePaint();
+}
 function voiceOnUp(event) {
   const s = voiceSession;
-  if (!s || s.done || event.pointerId !== s.pointerId) return;
+  if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
+  if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) { voiceEnterTap(s); return; }
   void voiceFinish(s.cancelling || event.type === 'pointercancel');
+}
+function voiceOnHidden() {
+  // Leaving the App stops the microphone; keep what was already said.
+  if (document.visibilityState === 'hidden' && voiceSession?.tap && !voiceSession.done) void voiceFinish(false);
 }
 
 export function mountAppVoiceButton() {
@@ -215,12 +263,13 @@ export function mountAppVoiceButton() {
   voiceMounted = true;
   const button = voiceEl('button', 'app-voice-button');
   button.id = 'app-voice-button'; button.type = 'button';
-  button.setAttribute('aria-label', '按住说话，松手存进碎碎念');
+  button.setAttribute('aria-label', '按住说话，或点一下开始录音、再点一下保存，存进碎碎念');
   button.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" '
     + 'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/>'
     + '<path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
   button.addEventListener('pointerdown', event => {
     event.preventDefault();
+    if (voiceSession?.tap && !voiceSession.done) { haptic(); void voiceFinish(false); return; }
     try { button.setPointerCapture(event.pointerId); } catch {}
     void voiceStart(event);
   });
@@ -229,6 +278,7 @@ export function mountAppVoiceButton() {
   button.addEventListener('pointercancel', voiceOnUp);
   button.addEventListener('contextmenu', event => event.preventDefault());
   document.body.append(button);
+  document.addEventListener('visibilitychange', voiceOnHidden);
   document.documentElement.classList.add('has-app-voice');
 }
 
