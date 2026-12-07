@@ -1,4 +1,4 @@
-// 合并即上线（Claude，2026-12-07，站长确认）：main 上 Foundation CI 全绿的提交自动发布到 haoduoyu-prod。
+// 合并即上线（Claude，2026-12-07，站长确认）：从全绿 PR 合并进 main 的提交立刻发布到 haoduoyu-prod。
 // 和手动发布用同一个发布器：读当前线上版本、上传、核对绑定与设置不变、100% 切换、再读回确认。
 // 换掉的只有「逐个登记提交」这一步；数据库迁移或 Worker 配置有变化时一律不自动发，仍走手动发布。
 import {createHash} from 'node:crypto';
@@ -15,8 +15,8 @@ export function manualOnlyChanges(files) {return files.filter(file=>MANUAL_ONLY.
 
 export function checkContext(env) {
   if(env.GITHUB_REPOSITORY!==REPOSITORY)throw new Error('Auto release only runs in '+REPOSITORY);
-  if(env.GITHUB_EVENT_NAME!=='workflow_run'||env.RUN_EVENT!=='push'||env.RUN_BRANCH!=='main'||env.RUN_CONCLUSION!=='success')
-    throw new Error('Auto release needs a successful Foundation CI run for a push to main');
+  if(env.GITHUB_EVENT_NAME!=='push'||env.GITHUB_REF!=='refs/heads/main')
+    throw new Error('Auto release only runs for a push to main');
   if(!/^[0-9a-f]{40}$/.test(env.TARGET_COMMIT||''))throw new Error('Invalid target commit');
 }
 

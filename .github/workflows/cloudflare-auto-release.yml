@@ -1,27 +1,23 @@
 name: Cloudflare auto release
-# 合并即上线：main 上 Foundation CI 全绿后，自动把这个提交发布到正式网站。
-# 数据库迁移或 Worker 配置有变化时跳过，留给 Manual Cloudflare production release。
+# 合并即上线：PR 在合并前已跑完 Foundation CI 且全绿，合并进 main 后立刻发布，不再等 main 重跑一遍。
+# 没有经过绿色 PR 的提交不发；数据库迁移或 Worker 配置有变化时跳过，留给 Manual Cloudflare production release。
 on:
-  workflow_run:
-    workflows: ['Foundation CI']
-    types: [completed]
+  push:
     branches: [main]
 permissions:
   contents: read
+  actions: read
+  pull-requests: read
 concurrency:
   group: haoduoyu-cloudflare-production
   cancel-in-progress: false
 jobs:
   release:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: cloudflare-production
     env:
-      TARGET_COMMIT: ${{ github.event.workflow_run.head_sha }}
-      RUN_EVENT: ${{ github.event.workflow_run.event }}
-      RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
-      RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      TARGET_COMMIT: ${{ github.sha }}
     steps:
       - name: Checkout release controls
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -47,11 +43,25 @@ jobs:
           else
             echo "current=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Require a merged pull request whose Foundation CI passed
+        if: steps.latest.outputs.current == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GH_REPO/commits/$TARGET_COMMIT/pulls" --jq '[.[]|select(.merged_at!=null and .base.ref=="main")][0].head.sha // ""')
+          if [ -z "$head" ]; then echo "::error::这个提交不是从 PR 合并来的，不自动上线；请走手动发布。"; exit 1; fi
+          ok=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$head&event=pull_request&per_page=20" \
+            --jq '[.workflow_runs[]|select(.name=="Foundation CI")]|sort_by(.created_at)|last|.conclusion // ""')
+          if [ "$ok" != success ]; then echo "::error::PR 最后一次 Foundation CI 不是全绿（$ok），不自动上线。"; exit 1; fi
+          echo "PR 头 $head 的 Foundation CI 全绿。"
       - name: Checkout target source
         if: steps.latest.outputs.current == 'true'
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.sha }}
           path: source
           fetch-depth: 0
           persist-credentials: false
