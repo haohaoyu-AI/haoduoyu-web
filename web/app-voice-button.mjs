@@ -15,6 +15,7 @@ import { pickVoiceMimeType } from './core/voice-input.mjs';
 // tap the button again to save, or 取消 on the overlay to drop it. Up to VOICE_TAP_MAX_MS; leaving the App saves what was said.
 
 const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6000;
+const VOICE_LIVE_LATE_MS = 300; // live text missing more than this much of the start → use the full local recording
 const VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1000, VOICE_BITS = 32000;
 let voiceSession = null, voiceMounted = false;
 
@@ -49,15 +50,19 @@ function voiceOverlay() {
 function voicePaint() {
   const box = voiceOverlay(), button = document.getElementById('app-voice-button');
   if (!voiceSession) {
-    box.hidden = true; button?.classList.remove('is-recording', 'is-cancel', 'is-tap');
+    box.hidden = true; button?.classList.remove('is-recording', 'is-cancel', 'is-tap', 'is-ready');
     button?.setAttribute('aria-label', '按住说话，或点一下开始录音、再点一下保存，存进碎碎念');
     return;
   }
   box.hidden = false;
   const text = voiceSession.text();
+  // 2026-12-07: speech is kept from the moment the microphone records, so 「请说话」 shows only then (with a buzz).
+  const ready = !!voiceSession.recordingAt;
   box.querySelector('.app-voice-state').textContent = voiceSession.cancelling ? '松手取消' :
-    voiceSession.saving ? '正在保存…' : voiceSession.live ? '正在听…' : voiceSession.failedLive ? '正在录音（说完再出字）' : '正在连接…';
-  box.querySelector('.app-voice-text').textContent = text || (voiceSession.saving ? '' : '请说话');
+    voiceSession.saving ? '正在保存…' : !ready ? '准备麦克风…' : voiceSession.live ? '正在听…' : '正在录音…';
+  box.querySelector('.app-voice-text').textContent = text || (voiceSession.saving ? '' : ready ? '请说话' : '');
+  box.classList.toggle('is-ready', ready);
+  button?.classList.toggle('is-ready', ready);
   const tap = voiceSession.tap && !voiceSession.saving, clock = box.querySelector('.app-voice-clock');
   clock.hidden = !tap;
   clock.textContent = tap ? '● ' + voiceClock(Date.now() - voiceSession.startedAt) : '';
@@ -130,7 +135,7 @@ async function voiceConnectLive(s, headers) {
   await peer.setRemoteDescription({ type: 'answer', sdp: await res.text() });
   await opened;
   if (s.done) return;
-  s.live = true; voicePaint();
+  s.live = true; s.liveAt = Date.now(); voicePaint();
 }
 
 async function voiceStart(event) {
@@ -154,7 +159,11 @@ async function voiceStart(event) {
     s.recorder = new MediaRecorder(s.stream, { audioBitsPerSecond: VOICE_BITS, ...(mimeType ? { mimeType } : {}) });
     s.recorder.addEventListener('dataavailable', e => { if (e.data?.size) s.chunks.push(e.data); });
     s.recorder.start(1000);
+    s.recordingAt = Date.now();
+    haptic(); // 「可以说了」
   } catch {}
+  if (!s.recordingAt) s.recordingAt = Date.now();
+  voicePaint();
   voiceArmLimit(s);
   voiceConnectLive(s, headers).catch(() => { if (!s.done) { s.failedLive = true; if (voiceSession === s) voicePaint(); } });
 }
@@ -198,12 +207,19 @@ async function voiceFinish(cancel) {
   s.saving = true; voicePaint();
   let text = '';
   try {
+    let liveText = '';
     if (s.live && s.channel?.readyState === 'open') {
       s.channel.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
       await voiceWaitForFinals(s);
-      text = s.text();
+      liveText = s.text();
     }
-    if (!text) text = await voiceTranscribeRecording(s);
+    // The live connection hears only what is said after it connects; the local recording has everything.
+    const fromRecording = voiceUseRecording(s);
+    if (fromRecording) {
+      try { text = await voiceTranscribeRecording(s); } catch (error) { if (!liveText) throw error; }
+    }
+    if (!text) text = liveText;
+    if (!text && !fromRecording) text = await voiceTranscribeRecording(s);
   } catch (error) {
     voiceStopAll(s); voiceSession = null; voicePaint();
     toast(error?.message || '语音识别失败，请稍后重试。', true); return;
@@ -228,6 +244,12 @@ function voiceOnMove(event) {
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
   if (cancelling !== s.cancelling) { s.cancelling = cancelling; voicePaint(); }
+}
+/** True when the local recording began clearly before live text did, so the first words would be missing from it. */
+export function voiceUseRecording(s) {
+  if (!s.recorder || !s.recordingAt) return false;
+  if (!s.live || !s.liveAt) return true;
+  return s.liveAt - s.recordingAt > VOICE_LIVE_LATE_MS;
 }
 // A quick tap (released before VOICE_TAP_MS without sliding up) switches to tap mode: keep recording with a clock.
 export function voiceIsTap(heldMs, cancelling, type) {

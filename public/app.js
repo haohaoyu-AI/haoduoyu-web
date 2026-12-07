@@ -21233,6 +21233,7 @@ init_touch_feedback();
 init_toast();
 init_voice_input();
 var VOICE_MAX_MS = 12e4, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6e3;
+var VOICE_LIVE_LATE_MS = 300;
 var VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1e3, VOICE_BITS = 32e3;
 var voiceSession = null, voiceMounted = false;
 function appVoiceAvailable() {
@@ -21277,14 +21278,17 @@ function voicePaint() {
   const box = voiceOverlay(), button2 = document.getElementById("app-voice-button");
   if (!voiceSession) {
     box.hidden = true;
-    button2?.classList.remove("is-recording", "is-cancel", "is-tap");
+    button2?.classList.remove("is-recording", "is-cancel", "is-tap", "is-ready");
     button2?.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
     return;
   }
   box.hidden = false;
   const text = voiceSession.text();
-  box.querySelector(".app-voice-state").textContent = voiceSession.cancelling ? "松手取消" : voiceSession.saving ? "正在保存…" : voiceSession.live ? "正在听…" : voiceSession.failedLive ? "正在录音（说完再出字）" : "正在连接…";
-  box.querySelector(".app-voice-text").textContent = text || (voiceSession.saving ? "" : "请说话");
+  const ready = !!voiceSession.recordingAt;
+  box.querySelector(".app-voice-state").textContent = voiceSession.cancelling ? "松手取消" : voiceSession.saving ? "正在保存…" : !ready ? "准备麦克风…" : voiceSession.live ? "正在听…" : "正在录音…";
+  box.querySelector(".app-voice-text").textContent = text || (voiceSession.saving ? "" : ready ? "请说话" : "");
+  box.classList.toggle("is-ready", ready);
+  button2?.classList.toggle("is-ready", ready);
   const tap = voiceSession.tap && !voiceSession.saving, clock3 = box.querySelector(".app-voice-clock");
   clock3.hidden = !tap;
   clock3.textContent = tap ? "● " + voiceClock(Date.now() - voiceSession.startedAt) : "";
@@ -21384,6 +21388,7 @@ async function voiceConnectLive(s, headers) {
   await opened;
   if (s.done) return;
   s.live = true;
+  s.liveAt = Date.now();
   voicePaint();
 }
 async function voiceStart(event) {
@@ -21423,8 +21428,12 @@ async function voiceStart(event) {
       if (e2.data?.size) s.chunks.push(e2.data);
     });
     s.recorder.start(1e3);
+    s.recordingAt = Date.now();
+    haptic();
   } catch {
   }
+  if (!s.recordingAt) s.recordingAt = Date.now();
+  voicePaint();
   voiceArmLimit(s);
   voiceConnectLive(s, headers).catch(() => {
     if (!s.done) {
@@ -21480,12 +21489,22 @@ async function voiceFinish(cancel) {
   voicePaint();
   let text = "";
   try {
+    let liveText = "";
     if (s.live && s.channel?.readyState === "open") {
       s.channel.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
       await voiceWaitForFinals(s);
-      text = s.text();
+      liveText = s.text();
     }
-    if (!text) text = await voiceTranscribeRecording(s);
+    const fromRecording = voiceUseRecording(s);
+    if (fromRecording) {
+      try {
+        text = await voiceTranscribeRecording(s);
+      } catch (error2) {
+        if (!liveText) throw error2;
+      }
+    }
+    if (!text) text = liveText;
+    if (!text && !fromRecording) text = await voiceTranscribeRecording(s);
   } catch (error2) {
     voiceStopAll(s);
     voiceSession = null;
@@ -21526,6 +21545,11 @@ function voiceOnMove(event) {
     s.cancelling = cancelling;
     voicePaint();
   }
+}
+function voiceUseRecording(s) {
+  if (!s.recorder || !s.recordingAt) return false;
+  if (!s.live || !s.liveAt) return true;
+  return s.liveAt - s.recordingAt > VOICE_LIVE_LATE_MS;
 }
 function voiceIsTap(heldMs, cancelling, type) {
   return type === "pointerup" && !cancelling && heldMs < VOICE_TAP_MS;
