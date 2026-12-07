@@ -839,8 +839,8 @@ export const pwaFeedbackRelease=Object.freeze({
   bytes:3555525,sha256:'bff74bda21597f2009d1efb7fc538a7087b960d1a253de9d1e62d03b53226375',
   label:'production-pwa-held-feedback'});
 const appVoiceRelease=Object.freeze({
-  commit:'f2a10da5ad7ac14635eccef67e91bea733d80ef3',
-  tree:'bfe75bdb72d6e8f030699a4ea9944f918b4aa500',
+  commit:'8eb9ba81984bbd8c093dba8dcf136f576744167f',
+  tree:'4e4c79e88ad06ca4a2c0c15a2d7f9c2ff2a2c9ee',
   baseline:'34a33df7-15bb-4e3d-92ae-a342673d5b66',
   bytes:3761831,sha256:'b9dc615f93b2a4bca6ec6d47030099befdd49eb75e78f0ae0ff4b4a4fca0419a',
   label:'production-app-voice-309'});
