@@ -406,3 +406,5 @@ eef7af7823ca9af8b09c8290308dfe1576116d68:tests/todo-parse.test.mjs:generic-api-k
 70787b4a29f858b9173c48eaf2c42978f23fcb5b:.ci/public-assets.json:generic-api-key:16
 204c2681252bc2ebced0b1638bfcab7455a22ad3:.ci/public-assets.json:generic-api-key:16
 6dc9f25dcf207d1f39fb79c479b949aa4539c039:.ci/public-assets.json:generic-api-key:16
+55015384703b9a1da3c650ab13fd84b5f7891331:tests/gemini-recording.test.mjs:generic-api-key:25
+cb0ef23fffd9b779e885ceb51329ce2c488c02ae:tests/gemini-recording.test.mjs:generic-api-key:25
