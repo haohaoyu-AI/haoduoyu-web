@@ -15338,8 +15338,9 @@ function paintMobileBuildInfo() {
   const time3 = meta.dataset.beijing;
   const app = window.HaoduoyuApp;
   const version2 = typeof app?.version === "string" ? app.version.trim() : "";
+  const shortVersion = version2.match(/^\d+(?:\.\d+)+/)?.[0] || version2.split(/\s/)[0];
   document.documentElement.classList.toggle("in-haoduoyu-app", Boolean(version2));
-  label.textContent = version2 ? `${version2} · ${time3.slice(5)}` : `网站 ${meta.content} · ${time3.slice(5)}`;
+  label.textContent = version2 ? `${shortVersion} · ${time3.slice(5)}` : `网站 ${meta.content} · ${time3.slice(5)}`;
   const appTime = typeof app?.buildTime === "string" ? app.buildTime : "";
   label.title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
 }
