@@ -280,6 +280,17 @@ function diagnosticConfiguration(raw) {
     combined_mode:object(placement)&&Object.keys(placement).length===0?'empty':mode(placement?.mode)},
     setting_lists:settingLists};
 }
+/** Read-only: the active production version, the newest uploaded version and the commit annotated on the active one. */
+export async function activeProduction(config,{request=fetch,timeoutMs=30000}={}) {
+  check(/^[0-9a-f]{32}$/i.test(config.accountId??'')&&config.workerName==='haoduoyu-prod','INVALID_TARGET');
+  check(typeof config.token==='string'&&/^[\x21-\x7e]{1,1024}$/.test(config.token),'INVALID_TOKEN');
+  const api=client(config,request,timeoutMs,true);
+  const [deployments,versions]=await Promise.all([api('/deployments?per_page=1'),api('/versions?page=1&per_page=1')]);
+  const active=activeDeployment(deployments),latest=latestVersion(versions);
+  const version=await api(`/versions/${active.versionId}`);
+  const commit=version?.annotations?.['workers/commit_sha'];
+  return {versionId:active.versionId,latest,commit:typeof commit==='string'&&/^[0-9a-f]{40}$/.test(commit)?commit:null};
+}
 export async function diagnoseExistingWorker(config,{request=fetch,timeoutMs=30000}={}) {
   const report={status:'blocked',code:'PREFLIGHT_FAILED'};
   try {

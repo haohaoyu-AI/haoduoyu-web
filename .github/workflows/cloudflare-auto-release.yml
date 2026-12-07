@@ -1,0 +1,76 @@
+name: Cloudflare auto release
+# 合并即上线：main 上 Foundation CI 全绿后，自动把这个提交发布到正式网站。
+# 数据库迁移或 Worker 配置有变化时跳过，留给 Manual Cloudflare production release。
+on:
+  workflow_run:
+    workflows: ['Foundation CI']
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: haoduoyu-cloudflare-production
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: cloudflare-production
+    env:
+      TARGET_COMMIT: ${{ github.event.workflow_run.head_sha }}
+      RUN_EVENT: ${{ github.event.workflow_run.event }}
+      RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+    steps:
+      - name: Checkout release controls
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Scan all fetched history before using production credentials
+        uses: ./.github/actions/gitleaks
+      - name: Skip superseded commits
+        id: latest
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          head=$(git rev-parse HEAD)
+          if [ "$head" != "$TARGET_COMMIT" ]; then
+            echo "main 已前进到 $head；由它的 CI 完成后再发布。"
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Checkout target source
+        if: steps.latest.outputs.current == 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install locked build dependencies
+        if: steps.latest.outputs.current == 'true'
+        working-directory: source
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build Worker without migrations or deployment
+        if: steps.latest.outputs.current == 'true'
+        working-directory: source
+        run: npm run build
+      - name: Verify committed frontend artifacts
+        if: steps.latest.outputs.current == 'true'
+        working-directory: source
+        run: npm run check:artifacts
+      - name: Publish to production
+        if: steps.latest.outputs.current == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+        run: node .github/scripts/cloudflare-auto-publish.mjs
