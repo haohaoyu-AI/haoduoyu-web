@@ -59,14 +59,16 @@ function voicePaint() {
   // 2026-12-07: speech is kept from the moment the microphone records, so 「请说话」 shows only then (with a buzz).
   const ready = !!voiceSession.recordingAt;
   box.querySelector('.app-voice-state').textContent = voiceSession.cancelling ? '松手取消' :
-    voiceSession.saving ? '正在保存…' : !ready ? '准备麦克风…' : voiceSession.live ? '正在听…' : '正在录音…';
+    voiceSession.saving && voiceSession.nativeId ? '说完一两秒后出字' : voiceSession.saving ? '正在保存…' : !ready ? '准备麦克风…' : voiceSession.live ? '正在听…' : '正在录音…';
   box.querySelector('.app-voice-text').textContent = text || (voiceSession.saving ? '' : ready ? '请说话' : '');
   box.classList.toggle('is-ready', ready);
   button?.classList.toggle('is-ready', ready);
   const tap = voiceSession.tap && !voiceSession.saving, clock = box.querySelector('.app-voice-clock');
   clock.hidden = !tap;
-  clock.textContent = tap ? '● ' + voiceClock(Date.now() - voiceSession.startedAt) : '';
+  const clockStart = voiceSession.nativeId ? voiceSession.recordingAt : voiceSession.startedAt;
+  clock.textContent = tap ? '● ' + voiceClock(clockStart ? Date.now() - clockStart : 0) : '';
   box.querySelector('.app-voice-hint').textContent = tap ? '再点一下麦克风保存' : '松手保存 · 上滑取消';
+  if (voiceSession.nativeId && ready) box.querySelector('.app-voice-hint').textContent += ' · 说完一两秒后出字';
   box.querySelector('.app-voice-hint').hidden = voiceSession.saving;
   box.querySelector('.app-voice-cancel').hidden = !tap;
   box.classList.toggle('is-tap', tap);
@@ -138,13 +140,72 @@ async function voiceConnectLive(s, headers) {
   s.live = true; s.liveAt = Date.now(); voicePaint();
 }
 
+function sendNativeRecord(s, action) {
+  const detail = { type: 'native-record', action, id: s.nativeId };
+  if (action === 'start') detail.maxMs = VOICE_TAP_MAX_MS;
+  window.dispatchEvent(new CustomEvent('haoduoyu:native-record', { detail }));
+}
+
+function nativeReset(s, message, error = false) {
+  voiceStopAll(s);
+  voiceSession = null;
+  voicePaint();
+  toast(message, error);
+}
+
+async function onNativeRecord(event) {
+  const s = voiceSession;
+  if (!s?.nativeId || s.nativeId !== event?.id || s.received) return;
+  if (event.event === 'started') {
+    if (s.done || s.recordingAt) return;
+    s.recordingAt = Date.now();
+    haptic();
+    voicePaint();
+  } else if (event.event === 'error') {
+    const messages = {
+      permission: '请在手机设置里允许好多鱼使用麦克风，再试一次。',
+      busy: '已经有一段录音了，请稍后再试。',
+    };
+    nativeReset(s, messages[event.code] || '录音失败，请再试一次。', true);
+  } else if (event.event === 'canceled' || (event.event === 'finished' && s.discard)) {
+    nativeReset(s, '录音已取消');
+  } else if (event.event === 'finished') {
+    s.received = true;
+    s.done = true;
+    s.saving = true;
+    s.cancelling = false;
+    voiceStopAll(s);
+    voicePaint();
+    let text;
+    try {
+      if (!event.base64) throw new Error('没有收到录音，请再试一次。');
+      const bytes = Uint8Array.from(atob(event.base64), char => char.charCodeAt(0));
+      const blob = new Blob([bytes], { type: 'audio/mp4' });
+      const duration = Number.isFinite(event.durationMs) && event.durationMs > 0 ? event.durationMs : 'unknown';
+      text = await voiceUpload(blob, { 'X-Audio-Duration-Ms': String(duration) });
+    } catch (error) {
+      nativeReset(s, error instanceof DOMException ? '录音读取失败，请再试一次。' : error.message, true);
+      return;
+    }
+    await voiceSaveText(text);
+  }
+}
+
 async function voiceStart(event) {
   if (voiceSession || !appVoiceAvailable()) return;
   const headers = voiceAuthHeaders();
   if (!state.me || !headers) { toast('请刷新页面后再试。', true); return; }
-  if (!navigator.mediaDevices?.getUserMedia) { toast('这台手机暂不支持录音。', true); return; }
+  const native = window.HaoduoyuApp?.nativeRecord === true;
+  if (!native && !navigator.mediaDevices?.getUserMedia) { toast('这台手机暂不支持录音。', true); return; }
   const s = voiceCreateSession(); voiceSession = s;
   s.pointerY = event.clientY; s.pointerId = event.pointerId;
+  if (native) {
+    s.nativeId = crypto.randomUUID();
+    window.__haoduoyuNativeRecord = onNativeRecord;
+    voicePaint();
+    sendNativeRecord(s, 'start');
+    return;
+  }
   haptic(); voicePaint();
   try {
     s.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
@@ -185,9 +246,13 @@ async function voiceTranscribeRecording(s) {
   }
   if (!s.chunks.length) return '';
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
+  return voiceUpload(blob);
+}
+
+async function voiceUpload(blob, extraHeaders = {}) {
   const res = await fetch('/api/v1/speech/transcribe', {
     method: 'POST', credentials: 'same-origin',
-    headers: { Accept: 'application/json', 'Content-Type': blob.type, ...(voiceAuthHeaders() || {}) }, body: blob,
+    headers: { Accept: 'application/json', 'Content-Type': blob.type, ...extraHeaders, ...(voiceAuthHeaders() || {}) }, body: blob,
   });
   const payload = await res.json().catch(() => null);
   if (!res.ok) throw new Error(payload?.error?.message || '语音识别失败，请稍后重试。');
@@ -198,6 +263,14 @@ async function voiceFinish(cancel) {
   const s = voiceSession;
   if (!s || s.done) return;
   s.done = true;
+  if (s.nativeId) {
+    s.discard = cancel || !s.recordingAt;
+    s.saving = !s.discard;
+    clearInterval(s.tick);
+    voicePaint();
+    sendNativeRecord(s, s.discard ? 'cancel' : 'stop');
+    return;
+  }
   const tooShort = Date.now() - s.startedAt < VOICE_MIN_MS;
   if (cancel || tooShort || !s.stream) {
     voiceStopAll(s); voiceSession = null; voicePaint();
@@ -225,6 +298,10 @@ async function voiceFinish(cancel) {
     toast(error?.message || '语音识别失败，请稍后重试。', true); return;
   }
   voiceStopAll(s);
+  await voiceSaveText(text);
+}
+
+async function voiceSaveText(text) {
   if (!text) { voiceSession = null; voicePaint(); toast('没有听清，请再说一次。', true); return; }
   try {
     await loadFloatingNotes();
@@ -277,7 +354,7 @@ function voiceOnUp(event) {
 }
 function voiceOnHidden() {
   // Leaving the App stops the microphone; keep what was already said.
-  if (document.visibilityState === 'hidden' && voiceSession?.tap && !voiceSession.done) void voiceFinish(false);
+  if (document.visibilityState === 'hidden' && !voiceSession?.nativeId && voiceSession?.tap && !voiceSession.done) void voiceFinish(false);
 }
 
 export function mountAppVoiceButton() {
@@ -291,7 +368,7 @@ export function mountAppVoiceButton() {
     + '<path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
   button.addEventListener('pointerdown', event => {
     event.preventDefault();
-    if (voiceSession?.tap && !voiceSession.done) { haptic(); void voiceFinish(false); return; }
+    if (voiceSession?.tap && !voiceSession.done) { if (!voiceSession.nativeId) haptic(); void voiceFinish(false); return; }
     try { button.setPointerCapture(event.pointerId); } catch {}
     void voiceStart(event);
   });
