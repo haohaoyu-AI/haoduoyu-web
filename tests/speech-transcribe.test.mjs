@@ -186,6 +186,25 @@ test('speech transcribe validates configuration, audio MIME type, empty body, an
   );
 });
 
+test('long mp4 accepts 12 MiB and rejects one byte more with a Chinese size hint', async t => {
+  const { db, owner, sessionToken, csrfToken } = createDb(t);
+  const origin = 'http://localhost';
+  const env = { DAILY_NOTES_OWNER_ID: owner, OPENAI_API_KEY: 'synthetic-transcription-key',
+    SPEECH_FETCH: async (_url, { body }) => {
+      assert.equal(body.get('file').size, 12 * 1024 * 1024);
+      return Response.json({ text: '长录音' });
+    } };
+  const request = size => new Request(origin + '/speech/transcribe', {
+    method: 'POST', body: new Uint8Array(size), headers: {
+      Origin: origin, Cookie: `matrix_session=${sessionToken}`, 'X-CSRF-Token': csrfToken,
+      'Content-Type': 'audio/mp4', 'X-Audio-Duration-Ms': '600000',
+    },
+  });
+  assert.equal((await handleSpeechTranscribe(db, request(12 * 1024 * 1024), env, origin)).status, 200);
+  await assert.rejects(handleSpeechTranscribe(db, request(12 * 1024 * 1024 + 1), env, origin),
+    err => err.status === 413 && err.message === '录音太大了，请分段录');
+});
+
 test('speech transcribe signs RS256 JWT, caches token across calls, and sends Chirp 3 V2 request', async t => {
   clearSpeechTokenCache();
   const { db, owner, sessionToken, csrfToken } = createDb(t);
@@ -241,7 +260,7 @@ test('speech transcribe signs RS256 JWT, caches token across calls, and sends Ch
     location: 'eu',
   });
 
-  const res2 = await handleSpeechTranscribe(db, new Request(origin + '/speech/transcribe', { method: 'POST', headers, body: audio }), env, origin);
+  const res2 = await handleSpeechTranscribe(db, new Request(origin + '/speech/transcribe', { method: 'POST', headers: { ...headers, 'Content-Type': 'audio/mp4', 'X-Audio-Duration-Ms': '55000' }, body: audio }), env, origin);
   assert.equal(res2.status, 200);
   assert.equal(tokenCalls.length, 1, 'OAuth access token should be cached across consecutive requests');
   assert.equal(speechCalls.length, 2);
@@ -259,6 +278,33 @@ test('speech transcribe signs RS256 JWT, caches token across calls, and sends Ch
     },
     content: audio.toString('base64'),
   });
+});
+
+test('long and unknown-duration native m4a use file transcription with the existing key', async t => {
+  const { db, owner, sessionToken, csrfToken } = createDb(t);
+  const origin = 'http://localhost';
+  const env = {
+    DAILY_NOTES_OWNER_ID: owner, OPENAI_API_KEY: 'synthetic-transcription-key',
+    SPEECH_FETCH: async (url, init) => {
+      assert.equal(url, 'https://api.openai.com/v1/audio/transcriptions');
+      assert.equal(init.headers.Authorization, 'Bearer synthetic-transcription-key');
+      assert.equal(init.body.get('file').name, 'recording.m4a');
+      assert.equal(await init.body.get('file').text(), 'synthetic audio');
+      return Response.json({ text: '长录音' });
+    },
+  };
+  const request = duration => new Request(origin + '/speech/transcribe', {
+    method: 'POST', body: 'synthetic audio', headers: {
+      Origin: origin, Cookie: `matrix_session=${sessionToken}`, 'X-CSRF-Token': csrfToken,
+      'Content-Type': 'audio/mp4', 'X-Audio-Duration-Ms': duration,
+    },
+  });
+  for (const duration of ['55001', '600000', 'unknown']) {
+    const response = await handleSpeechTranscribe(db, request(duration), env, origin);
+    assert.equal((await response.json()).data.text, '长录音');
+  }
+  await assert.rejects(handleSpeechTranscribe(db, request('600000'), { ...env, OPENAI_API_KEY: '' }, origin),
+    /长录音转文字尚未开通/);
 });
 
 test('speech transcribe maps upstream errors and clears cached token on 403', async t => {

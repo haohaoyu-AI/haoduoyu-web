@@ -1,3 +1,4 @@
+import { openaiReviewSettings } from './openai-review.mjs';
 import { fail } from './security.mjs';
 import { storeFor } from './storage.mjs';
 import { noteEditor } from './public-note-access.mjs';
@@ -143,7 +144,7 @@ async function getAccessToken(sa, fetchFn) {
   return tokenData.access_token;
 }
 
-async function readAudioBytes(request) {
+async function readAudioBytes(request, limit) {
   const reader = request.body?.getReader?.();
   if (!reader) throw fail(400, 'EMPTY_AUDIO', '未收到有效录音内容');
   const chunks = [];
@@ -154,9 +155,9 @@ async function readAudioBytes(request) {
       if (done) break;
       const chunk = Buffer.from(value);
       total += chunk.byteLength;
-      if (total > MAX_AUDIO_BYTES) {
+      if (total > limit) {
         await reader.cancel().catch(() => {});
-        throw fail(413, 'AUDIO_TOO_LARGE', '录音文件过大，请控制在 55 秒以内');
+        throw fail(413, 'AUDIO_TOO_LARGE', '录音太大了，请分段录');
       }
       if (chunk.byteLength) chunks.push(chunk);
     }
@@ -165,6 +166,25 @@ async function readAudioBytes(request) {
   }
   if (!total) throw fail(400, 'EMPTY_AUDIO', '未收到有效录音内容');
   return Buffer.concat(chunks);
+}
+
+async function transcribeLongRecording(audio, key, fetchFn) {
+  if (!key) throw fail(503, 'SPEECH_NOT_CONFIGURED', '长录音转文字尚未开通，请联系站长。');
+  const form = new FormData();
+  const model = 'gpt-4o-transcribe';
+  form.set('model', model);
+  form.set('language', 'zh');
+  form.set('file', new Blob([audio], { type: 'audio/mp4' }), 'recording.m4a');
+  const response = await fetchWithTimeout(fetchFn, 'https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: form,
+  }, 180000);
+  if (!response.ok) {
+    await response.body?.cancel?.().catch(() => {});
+    throw fail(502, 'SPEECH_UPSTREAM_ERROR', '长录音识别失败，请稍后再试。');
+  }
+  const result = await response.json().catch(() => null);
+  if (typeof result?.text !== 'string') throw fail(502, 'SPEECH_UPSTREAM_ERROR', '长录音识别结果无法读取。');
+  return Response.json({ data: { text: result.text.trim(), model } }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 /** Handles POST /api/v1/speech/transcribe for the owner session, or anyone when the site runs in public (no-login) mode. */
@@ -176,16 +196,21 @@ export async function handleSpeechTranscribe(db, request, env, origin) {
   const actor = await noteEditor(storeFor(db), request, dailyNotesOwner(env), env, 'speech', origin, { write: true });
   if (!actor) throw fail(401, 'UNAUTHORIZED', '请先登录');
 
-  const sa = parseServiceAccount(env?.GCP_SPEECH_SERVICE_ACCOUNT);
-  if (!sa) throw fail(503, 'SPEECH_NOT_CONFIGURED', '语音转文字服务尚未配置密钥');
-
   const contentType = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (!AUDIO_TYPE_PATTERN.test(contentType)) {
     throw fail(415, 'UNSUPPORTED_AUDIO_TYPE', '请上传有效的音频格式');
   }
 
-  const audioBytes = await readAudioBytes(request);
+  const audioBytes = await readAudioBytes(request, contentType === 'audio/mp4' ? 12 * 1024 * 1024 : MAX_AUDIO_BYTES);
   const fetchFn = typeof env?.SPEECH_FETCH === 'function' ? env.SPEECH_FETCH : fetch;
+  // New native clients report the recorder duration. Legacy clients keep their existing provider.
+  const duration = request.headers.get('X-Audio-Duration-Ms');
+  if (contentType === 'audio/mp4' && duration !== null && !(Number(duration) > 0 && Number(duration) <= 55000)) {
+    return transcribeLongRecording(audioBytes, openaiReviewSettings(env).key, fetchFn);
+  }
+  const sa = parseServiceAccount(env?.GCP_SPEECH_SERVICE_ACCOUNT);
+  if (!sa) throw fail(503, 'SPEECH_NOT_CONFIGURED', '语音转文字服务尚未配置密钥');
+
   const location = typeof env?.GCP_SPEECH_LOCATION === 'string' && /^[a-z0-9-]+$/.test(env.GCP_SPEECH_LOCATION.trim())
     ? env.GCP_SPEECH_LOCATION.trim()
     : DEFAULT_LOCATION;

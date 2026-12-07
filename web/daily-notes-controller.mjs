@@ -1441,6 +1441,14 @@ export function labelFloatingNote(labels) {
   if (!item || !notesLabelsVerified) return false;
   return entryStores.get(item.category).relabelDraft(item.id, labels);
 }
+// A replay after a lost response uses the same entry ID and save receipt.
+export async function saveRecordedNote(id, text, date) {
+  const saved = await apiNetwork('/note-entries/' + encodeURIComponent(id), { method: 'PUT',
+    headers: { 'X-Note-Labels-Version': '3' }, body: { category: 'life', date, text, labels: [], version: 0, save_id: id } });
+  if (saved?.id !== id || saved?.text !== text || !(saved?.version >= 1)) throw new Error('碎碎念还没存好。');
+  void loadFloatingNotes().then(() => suggestForNote({ ...saved, serverText: text }, notesLabels)).catch(() => {});
+}
+
 export async function sendFloatingNote() {
   const item = floatingNoteEntry(false), store = item && entryStores.get(item.category);
   if (!item || !store || item.date !== dailyNotesToday()) return;
