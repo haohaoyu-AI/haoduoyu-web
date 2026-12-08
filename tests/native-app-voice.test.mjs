@@ -161,7 +161,7 @@ test('native progress covers handoff, duration threshold and a single retry acti
   assert.match(panel.children[1].className, /primary/);
 });
 
-async function streamFixture({rejectOffer = false, suspended = false, holdAttach = false} = {}) {
+async function streamFixture({rejectOffer = false, suspended = false, holdAttach = false, liveReply = null, signalStarted = true} = {}) {
   const f = await voiceFixture('stream');
   f.run(`let processor, channel, remoteTrack, contextsClosed = 0, fileFetch = fetch;
     const liveRequests = [];
@@ -204,15 +204,29 @@ async function streamFixture({rejectOffer = false, suspended = false, holdAttach
     fetch = async (url, init) => {
       if (url !== '/api/v1/speech/realtime') return fileFetch(url, init);
       liveRequests.push(url);
-      return {ok:true, text: async () => 'answer'};
+      const reply = ${JSON.stringify(liveReply)};
+      if (reply) return {ok:false, status:reply.status, headers:{get: () => null}, json: async () => reply.body};
+      return {ok:true, headers:{get: name => name === 'X-Haoduoyu-Speech-Session' ? 'full' : null}, text: async () => 'answer'};
     };
     const timerStub = setTimeout;
     setTimeout = (fn, ms) => ms === 150 ? queueMicrotask(fn) : timerStub(fn, ms);`);
   if (rejectOffer) f.run("fetch = (url, init) => url.endsWith('/realtime') ? Promise.reject(Error('offline')) : fileFetch(url, init)");
   await f.start();
-  await f.signal('started');
+  await new Promise(resolve => setImmediate(resolve));
+  if (signalStarted) await f.signal('started');
   await new Promise(resolve => setImmediate(resolve));
   return f;
+}
+
+function paintBox(f) {
+  // Copied out of the vm realm so deepStrictEqual compares plain values.
+  return {...f.run(`{
+    const nodes = {}, box = {classList:{toggle() {}}, querySelector(name) {return nodes[name] ??= {};}};
+    voiceOverlay = () => box; document.getElementById = () => null;
+    originalVoicePaint();
+    ({state: nodes['.app-voice-state'].textContent, text: nodes['.app-voice-text'].textContent,
+      hintHidden: nodes['.app-voice-hint'].hidden});
+  }`)};
 }
 
 test('5.2.6 streams native PCM through the live peer, displays deltas and saves a complete final once', async () => {
@@ -230,7 +244,7 @@ test('5.2.6 streams native PCM through the live peer, displays deltas and saves 
   assert.deepEqual([...samples.slice(0, 2)], [-1, 0.5]);
   assert.equal(f.run("emitCaption('delta',{delta:'边说边出字'}); voiceSession.text()"), '边说边出字');
   await f.run('voiceSession.recordingAt -= 1000; voiceFinish(false)');
-  await f.signal('finished', {base64:'AQID', durationMs:3000, totalSamples:16000, chunks:10});
+  await f.signal('finished', {base64:'AQID', durationMs:1000, totalSamples:16000, chunks:10});
   assert.deepEqual(f.saved, ['最终文字']);
   assert.equal(f.uploads.length, 0);
   assert.equal(f.messages.at(-1).action, 'ack');
@@ -273,12 +287,13 @@ test('suspended Web Audio never shows listening and falls back after one second 
   const f = await streamFixture({suspended:true});
   assert.equal(f.run('resumeCalls'), 1);
   assert.equal(f.run('voiceSession.connected'), true);
-  assert.equal(stateLabel(f), '正在录音…');
+  assert.equal(stateLabel(f), '请说话，松手保存 · 上滑取消');
   f.timers.get(1000)();
-  assert.equal(stateLabel(f), '正在录音，录完再出字');
+  assert.equal(stateLabel(f), '字幕没连上（A2），松手保存并转成文字');
   f.run("testContext.changeState('running')");
   assert.equal(f.run('voiceSession.live'), false);
-  assert.deepEqual(f.messages.map(m => m.action), ['start']);
+  // Android keeps the whole recording and only stops its caption microphone.
+  assert.deepEqual(f.messages.map(m => m.action), ['start', 'stream-off']);
   await f.signal('finished', {base64:'AQID', durationMs:1000});
   assert.deepEqual(f.saved, ['合成测试']);
   assert.equal(f.messages.at(-1).action, 'ack');
@@ -287,15 +302,15 @@ test('suspended Web Audio never shows listening and falls back after one second 
 test('the live offer starts while the worklet loads and listening waits for both audio and peer', async () => {
   const f = await streamFixture({suspended:true, holdAttach:true});
   assert.equal(f.run('liveRequests.length'), 1);
-  assert.equal(stateLabel(f), '正在录音…');
+  assert.equal(stateLabel(f), '请说话，松手保存 · 上滑取消');
   f.run("testContext.changeState('running')");
   assert.equal(f.timers.has(1000), false);
-  assert.equal(stateLabel(f), '正在录音…');
+  assert.equal(stateLabel(f), '请说话，松手保存 · 上滑取消');
   f.run('attachNow()');
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(stateLabel(f), '正在听…');
+  assert.equal(stateLabel(f), '正在听，松手保存 · 上滑取消');
   f.run("testContext.changeState('suspended')");
-  assert.equal(stateLabel(f), '正在录音，录完再出字');
+  assert.equal(stateLabel(f), '字幕没连上（A5），松手保存并转成文字');
   await f.run('voiceFinish(true)');
 });
 
@@ -349,4 +364,131 @@ test('old finished events tolerate a 300 ms cold start and 350 ppm drift but rej
   assert.equal(await pcm.complete({durationMs:600010}), true);
   assert.equal(await pcm.complete({durationMs:600100}), false);
   await f.run('voiceFinish(true)');
+});
+
+test('the box keeps one hint sentence; the line below shows only the words heard', async () => {
+  const f = await streamFixture();
+  let box = paintBox(f);
+  assert.deepEqual(box, {state:'正在听，松手保存 · 上滑取消', text:'', hintHidden:true});
+  f.run("emitCaption('delta',{delta:'今天下午'})");
+  box = paintBox(f);
+  assert.deepEqual(box, {state:'正在听，松手保存 · 上滑取消', text:'今天下午', hintHidden:true});
+  f.run('voiceSession.tap = true');
+  assert.equal(paintBox(f).state, '正在听，再点一下保存');
+  await f.run('voiceFinish(true)');
+  // App 5.2.5, or Android 8 and 9: the whole recording only.
+  const g = await voiceFixture(true);
+  await g.start();
+  assert.deepEqual(paintBox(g), {state:'准备麦克风…', text:'', hintHidden:true});
+  await g.signal('started');
+  assert.deepEqual(paintBox(g), {state:'正在录音，松手保存并转成文字', text:'', hintHidden:true});
+  g.run('voiceSession.tap = true');
+  assert.equal(paintBox(g).state, '正在录音，再点一下保存并转成文字');
+});
+
+test('holding repaints without ever marking the box or the button as tap mode', async () => {
+  const f = await streamFixture();
+  const classes = f.run(`{
+    const list = () => { const on = new Set(); return {on, remove(...names) { names.forEach(n => on.delete(n)); },
+      toggle(name, force) { if (force === undefined ? !on.has(name) : force) on.add(name); else on.delete(name); }}; };
+    const boxClasses = list(), buttonClasses = list(), nodes = {};
+    const box = {classList:boxClasses, querySelector(name) {return nodes[name] ??= {};}};
+    const button = {classList:buttonClasses, setAttribute() {}};
+    voiceOverlay = () => box; document.getElementById = id => id === 'app-voice-button' ? button : null;
+    originalVoicePaint();
+    emitCaption('delta', {delta:'今天'});
+    originalVoicePaint();
+    originalVoicePaint();
+    JSON.stringify({box:[...boxClasses.on].sort(), button:[...buttonClasses.on].sort()});
+  }`);
+  assert.deepEqual(JSON.parse(classes), {box:['is-ready'], button:['is-ready', 'is-recording']});
+  await f.run('voiceFinish(true)');
+});
+
+test('the live connection starts at button-down, before Android answers', async () => {
+  const f = await streamFixture({signalStarted:false});
+  assert.equal(f.run('liveRequests.length'), 1);
+  assert.equal(f.run('voiceSession.connected'), true);
+  assert.equal(paintBox(f).state, '准备麦克风…');
+  await f.signal('started');
+  assert.equal(f.run('liveRequests.length'), 1);
+  assert.equal(paintBox(f).state, '正在听，松手保存 · 上滑取消');
+  assert.equal(f.run('window.__haoduoyuVoiceLive.outcome'), 'connected');
+  assert.equal(f.run('window.__haoduoyuVoiceLive.session'), 'full');
+  await f.run('voiceFinish(true)');
+});
+
+test('a failed handshake names the server reason code, or the HTTP status without one', async () => {
+  for (const [reply, code] of [
+    [{status:502, body:{error:{code:'SPEECH_UPSTREAM_FAILED', reason:'S400', stage:'secret', upstream:{status:400, code:'invalid_value'}}}}, 'S400'],
+    [{status:503, body:{error:{code:'SPEECH_NOT_CONFIGURED'}}}, 'H503'],
+    [{status:502, body:{error:{reason:'<b>x</b>'}}}, 'H502'],
+  ]) {
+    const f = await streamFixture({liveReply:reply});
+    assert.equal(paintBox(f).state, `字幕没连上（${code}），松手保存并转成文字`);
+    f.run('voiceSession.tap = true');
+    assert.equal(paintBox(f).state, `字幕没连上（${code}），再点一下保存并转成文字`);
+    const note = f.run('window.__haoduoyuVoiceLive');
+    assert.equal(note.outcome, 'failed');
+    assert.equal(note.reason, code);
+    assert.equal(note.detail.status, reply.status);
+    assert.deepEqual(f.messages.map(m => m.action), ['start', 'stream-off']);
+    await f.signal('finished', {base64:'AQID', durationMs:1000});
+    assert.deepEqual(f.saved, ['合成测试']);
+    assert.equal(f.messages.at(-1).action, 'ack');
+  }
+});
+
+test('captions that fail before Android answers tell it to skip the caption microphone', async () => {
+  const f = await streamFixture({rejectOffer:true, signalStarted:false});
+  assert.equal(f.run('voiceSession.liveReason'), 'N1');
+  assert.deepEqual(f.messages.map(m => m.action), ['start']);
+  await f.signal('started');
+  assert.deepEqual(f.messages.map(m => m.action), ['start', 'stream-off']);
+  assert.equal(paintBox(f).state, '字幕没连上（N1），松手保存并转成文字');
+  await f.run('voiceFinish(true)');
+});
+
+test('an App caption-microphone error keeps recording, names it in the hint and transcribes the whole file', async () => {
+  const f = await streamFixture();
+  f.run("emitCaption('delta',{delta:'只收到开头'})");
+  await f.signal('stream-error', {code:'M3'});
+  assert.equal(f.run('voiceSession.failedLive && !!voiceSession.recordingAt'), true);
+  assert.equal(paintBox(f).state, '字幕没连上（M3），松手保存并转成文字');
+  assert.equal(paintBox(f).text, '只收到开头');
+  assert.deepEqual(f.messages.map(m => m.action), ['start', 'stream-off']);
+  await f.signal('stream-error', {code:'<script>'});
+  assert.equal(f.run('window.__haoduoyuVoiceLive.reason'), 'M3');
+  await f.run('voiceSession.recordingAt -= 1000; voiceFinish(false)');
+  await f.signal('finished', {base64:'AQID', durationMs:1000, totalSamples:1600, chunks:1, streamInterrupted:true});
+  assert.deepEqual(f.saved, ['合成测试']);
+  assert.equal(f.uploads[0].url, '/api/v1/speech/transcribe');
+  assert.equal(f.messages.at(-1).action, 'ack');
+});
+
+test('live text is replaced by the whole recording when the caption microphone began over half a second late', async () => {
+  for (const [durationMs, expected] of [[1600, '合成测试'], [1500, '最终文字']]) {
+    const f = await streamFixture();
+    await nativeBlocks(f, 10);
+    f.run("processor.onaudioprocess({outputBuffer:{getChannelData:()=>new Float32Array(16000)}})");
+    await f.signal('finished', {base64:'AQID', durationMs, totalSamples:16000, chunks:10});
+    assert.deepEqual(f.saved, [expected], String(durationMs));
+  }
+});
+
+test('an empty whole-recording transcript keeps the words already shown live instead of 没有听清', async () => {
+  const f = await streamFixture();
+  f.run("emitCaption('delta',{delta:'今天下午去公园'})");
+  f.run("fileFetch = async () => ({ok:true, json: async () => ({data:{text:''}})})");
+  f.run("channel.dispatchEvent(new Event('close'))");
+  assert.equal(f.run('voiceSession.liveReason'), 'D2');
+  await f.signal('finished', {base64:'AQID', durationMs:1000});
+  assert.deepEqual(f.saved, ['今天下午去公园']);
+  assert.equal(f.messages.at(-1).action, 'ack');
+  const g = await streamFixture();
+  g.run("fileFetch = async () => ({ok:true, json: async () => ({data:{text:''}})})");
+  g.run("channel.dispatchEvent(new Event('close'))");
+  await g.signal('finished', {base64:'AQID', durationMs:1000});
+  assert.deepEqual(g.saved, []);
+  assert.equal(g.run("[...nativeFailures.values()][0]"), '没有听清录音内容。');
 });
