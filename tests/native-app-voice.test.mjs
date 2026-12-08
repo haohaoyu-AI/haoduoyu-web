@@ -706,6 +706,26 @@ test('start with the switch off: empty recordings are let go with an ack, real o
   assert.ok(!f.messages.some(m => m.action !== 'ack'), 'nothing but acks reaches the App recorder');
 });
 
+test('a 200 answer that is not this site\'s (a Wi-Fi sign-in page) keeps the recording: only a real empty transcript lets one go', async () => {
+  const f = await voiceFixture('stream', {nativeSwitch:false});
+  f.run(`let portal = true;
+    disk.set('r-portal', {id:'r-portal', owner:voiceOwner(), blob:new Blob(['speech'], {type:'audio/mp4'}), duration:4000});
+    fetch = async () => portal ? new Response('<html><body>请先登录 Wi-Fi</body></html>', {status:200, headers:{'Content-Type':'text/html'}})
+      : Response.json({data:{text:''}});`);
+  mountPage(f);
+  await until(() => f.run('nativeFailures.has("r-portal") && nativeBusy.size === 0'), 'the start-up pass');
+  assert.deepEqual(plain(f.run('[...nativeFailures]')), [['r-portal', '语音识别失败，请稍后重试。']]);
+  assert.ok(f.disk.get('r-portal').blob, 'the audio stays for 点这里重试');
+  assert.deepEqual(f.messages, [], 'no ack: the App keeps its copy too');
+  assert.deepEqual(f.infos, []);
+  // Unit level: answers without a text field fail; the site's own empty transcript is simply empty.
+  for (const reply of ['new Response("<html></html>", {status:200})', 'Response.json({data:{}})', 'Response.json({data:{text:null}})']) {
+    await assert.rejects(f.run(`fetch = async () => ${reply}; voiceUpload(new Blob(['x'], {type:'audio/webm'}))`),
+      {message:'语音识别失败，请稍后重试。'}, reply);
+  }
+  assert.equal(await f.run(`fetch = async () => Response.json({data:{text:'  '}}); voiceUpload(new Blob(['x'], {type:'audio/webm'}))`), '');
+});
+
 test('App replays with the switch off: saved or closed ones are only confirmed, empty ones let go, real ones saved', async () => {
   const f = await voiceFixture('stream', {nativeSwitch:false});
   f.run(`let replyText = ''; const replayUploads = [];

@@ -617,7 +617,11 @@ async function voiceUpload(blob, extraHeaders = {}) {
     const reason = payload?.error?.message;
     throw new Error(typeof reason === 'string' && /[㐀-鿿]/u.test(reason) ? reason : '语音识别失败，请稍后重试。');
   }
-  return String(payload?.data?.text ?? payload?.text ?? '').trim();
+  // 2026-12-08: only this site's own answer can say "nothing heard". Any other page answering 200 (a Wi-Fi sign-in page,
+  // a gateway) is a failure, so a recording kept for retry is never let go as empty.
+  const text = payload?.data?.text ?? payload?.text;
+  if (typeof text !== 'string') throw new Error('语音识别失败，请稍后重试。');
+  return text.trim();
 }
 
 async function voiceFinish(cancel) {
