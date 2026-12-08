@@ -13,7 +13,7 @@ import { openaiReviewSettings } from './openai-review.mjs';
 // /v1/realtime/calls with that key. Sending the session and offer together, as before, is documented only for
 // conversation sessions, and production answered every phone with 502. Both keys stay on the server.
 // A failure answers 502 with a short reason the app shows in its one-line hint: S = key step, C = call step, followed
-// by OpenAI's HTTP status (0 = no answer, 1 = unreadable answer). Only OpenAI's short error identifiers are passed on.
+// by OpenAI's HTTP status (0 = no answer, 1 = unreadable answer). Diagnostics include only a bounded, sanitized error excerpt.
 const MAX_SDP_BYTES = 20000;
 const REQUEST_TIMEOUT_MS = 9000; // the app gives the whole connection 10 seconds
 const DEFAULT_MODEL = 'gpt-live-transcribe';
@@ -41,14 +41,29 @@ async function readSdp(request) {
 
 const identifier = (value, pattern) => typeof value === 'string' && pattern.test(value) && !/sk-|ek_|bearer/i.test(value) ? value : undefined;
 
-/** OpenAI's own short error identifiers only; never its message, which can quote parts of a key. */
-async function upstreamDetail(response) {
+// Drop whole lines containing credentials or SDP, including values echoed without their field names.
+function errorExcerpt(text, credential, sdp) {
+  const privateValues = new Set([credential]);
+  for (const match of sdp.matchAll(/(?:ice-(?:pwd|ufrag):|fingerprint:\S+\s+)([^\s]+)/gi)) privateValues.add(match[1]);
+  const values = [...privateValues].filter(Boolean);
+  const sensitive = /(?:sk-|ek_|bearer\s|authorization\s*[:=]|(?:api[_ -]?key|client[_ -]?secret|access[_ -]?token|password|credential)\s*["']?\s*[:=]|(?:^|[^a-z0-9_])[vosiuepcbtrzkam]=|\b(?:ice-pwd|ice-ufrag|candidate|fingerprint):)/i;
+  return text.replace(/\\r\\n|\\[rn]/g, '\n').split(/[\r\n]+/).map(line => {
+    if (sensitive.test(line) || values.some(value => line.includes(value))) return '[redacted]';
+    return line.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  }).filter(Boolean).join(' ').slice(0, 500);
+}
+
+async function upstreamDetail(response, credential, sdp = '') {
   const detail = { status: response.status };
-  const requestId = identifier(response.headers?.get?.('x-request-id'), /^req_[A-Za-z0-9]{1,64}$/);
-  if (requestId) detail.request_id = requestId;
-  let body = null;
-  try { body = JSON.parse(await response.text()); } catch { /* Not JSON: the status is enough. */ }
+  const requestId = identifier(response.headers?.get?.('x-request-id'), /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+  if (requestId && !requestId.includes(credential)) detail.request_id = requestId;
+  const text = await response.text().catch(() => '');
+  let body;
+  try { body = JSON.parse(text); } catch { /* Some upstream failures return plain text. */ }
   const error = body && typeof body === 'object' ? body.error : null;
+  // Only select a message from JSON. Other fields could contain a key or session details.
+  const message = body === undefined ? text : typeof body === 'string' ? body : error?.message ?? (typeof error === 'string' ? error : body?.message);
+  if (typeof message === 'string' && message.trim()) detail.body = errorExcerpt(message, credential, sdp);
   for (const [field, pattern] of [['type', /^[a-z0-9_.]{1,64}$/], ['code', /^[a-z0-9_.]{1,64}$/],
     ['param', /^[A-Za-z0-9_.[\]]{1,120}$/]]) {
     const value = identifier(error?.[field], pattern);
@@ -77,7 +92,7 @@ async function createClientSecret(fetchFn, key, env, signal) {
       if (typeof value === 'string' && /^[\x21-\x7e]{8,2048}$/.test(value)) return { value, minimal };
       return { failure: { reason: 'S1', stage: 'secret', upstream: { status: response.status } } };
     }
-    failure = { reason: 'S' + response.status, stage: 'secret', upstream: await upstreamDetail(response) };
+    failure = { reason: 'S' + response.status, stage: 'secret', upstream: await upstreamDetail(response, key) };
     // Only a rejected session description is worth one retry with the documented minimum.
     if (response.status !== 400) break;
   }
@@ -89,7 +104,7 @@ async function connectCall(fetchFn, secret, sdp, signal) {
     method: 'POST', signal, headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/sdp' }, body: sdp,
   });
   if (!response) return { failure: { reason: 'C0', stage: 'call', upstream: { status: 0 } } };
-  if (!response.ok) return { failure: { reason: 'C' + response.status, stage: 'call', upstream: await upstreamDetail(response) } };
+  if (!response.ok) return { failure: { reason: 'C' + response.status, stage: 'call', upstream: await upstreamDetail(response, secret, sdp) } };
   const answer = await response.text().catch(() => '');
   if (!answer.startsWith('v=0')) return { failure: { reason: 'C1', stage: 'call', upstream: { status: response.status } } };
   return { answer };

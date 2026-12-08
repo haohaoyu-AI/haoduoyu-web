@@ -135,16 +135,16 @@ test('speech realtime: a rejected session description is retried once with the d
   assert.deepEqual(JSON.parse(calls[1].init.body), { session: realtimeTranscriptionSession({}, { minimal: true }) });
 });
 
-test('speech realtime: failures name the step and OpenAI status, never upstream text or keys', async t => {
+test('speech realtime: failures name the step and OpenAI status, with a sanitized excerpt', async t => {
   const rejected = { error: { type: 'invalid_request_error', code: 'invalid_value', param: 'session.audio.input.transcription.languages[0]',
     message: 'Incorrect API key provided: sk-synthetic-xxxx' } };
   const cases = [
     { name: 'key step rejected twice', respond: () => Response.json(rejected, { status: 400, headers: { 'x-request-id': 'req_abc123' } }),
       reason: 'S400', stage: 'secret', calls: 2,
-      detail: { status: 400, request_id: 'req_abc123', type: 'invalid_request_error', code: 'invalid_value',
+      detail: { status: 400, body: '[redacted]', request_id: 'req_abc123', type: 'invalid_request_error', code: 'invalid_value',
         param: 'session.audio.input.transcription.languages[0]' } },
     { name: 'key step unauthorized is not retried', respond: () => new Response('nope', { status: 401 }),
-      reason: 'S401', stage: 'secret', calls: 1, detail: { status: 401 } },
+      reason: 'S401', stage: 'secret', calls: 1, detail: { status: 401, body: 'nope' } },
     { name: 'key step unreachable', respond: () => { throw new TypeError('network'); }, reason: 'S0', stage: 'secret', calls: 1,
       detail: { status: 0 } },
     { name: 'key step without a key', respond: () => Response.json({ value: '' }), reason: 'S1', stage: 'secret', calls: 1,
@@ -152,7 +152,7 @@ test('speech realtime: failures name the step and OpenAI status, never upstream 
     { name: 'call step forbidden', respond: (url) => url === SECRETS_URL ? twoStep(url) :
       Response.json({ error: { type: 'invalid_request_error', code: 'unsupported_country_region_territory', message: 'x' } }, { status: 403 }),
       reason: 'C403', stage: 'call', calls: 2,
-      detail: { status: 403, type: 'invalid_request_error', code: 'unsupported_country_region_territory' } },
+      detail: { status: 403, body: 'x', type: 'invalid_request_error', code: 'unsupported_country_region_territory' } },
     { name: 'call step answers without SDP', respond: (url) => url === SECRETS_URL ? twoStep(url) : new Response('<html>', { status: 200 }),
       reason: 'C1', stage: 'call', calls: 2, detail: { status: 200 } },
     { name: 'call step unreachable', respond: (url) => { if (url === SECRETS_URL) return twoStep(url); throw new TypeError('reset'); },
@@ -174,4 +174,17 @@ test('speech realtime: failures name the step and OpenAI status, never upstream 
     assert.ok(Number.isInteger(error.elapsed_ms) && error.elapsed_ms >= 0, item.name);
     assert.equal(calls.length, item.calls, item.name);
   }
+});
+
+test('speech realtime: error excerpt removes SDP and secrets before clipping', async t => {
+  const message = ['Call failed.', 'Authorization: Bearer private', OFFER, SECRET, 'a=ice-pwd:privateIce',
+    'echo privateIce', 'more '.repeat(120)].join('\n');
+  const { post } = realtimeEnv(t, url => url === SECRETS_URL ? twoStep(url) :
+    new Response(message, { status: 500, headers: { 'x-request-id': 'cf-abc:123' } }));
+  const response = await post({ 'X-Public-Business': '1' }, OFFER + 'a=ice-pwd:privateIce\r\n');
+  const { upstream } = (await response.json()).error;
+  assert.equal(upstream.request_id, 'cf-abc:123');
+  assert.equal(upstream.body.length, 500);
+  assert.match(upstream.body, /^Call failed\. /);
+  assert.doesNotMatch(upstream.body, /Bearer|private|ek_|v=0|127\.0\.0\.1/);
 });
