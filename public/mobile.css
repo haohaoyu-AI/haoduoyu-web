@@ -746,3 +746,49 @@ html[data-mobile-keyboard="true"] .app-voice-button { display:none; }
   /* Room under the last card so the 说话 button never sits on top of it. */
   html.has-app-voice #main.content { padding-bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 110px); }
 }
+
+/* ===== 2026-12-08 Claude：回到今天、碎碎念编辑框整理 =====
+   回到今天：不再是日期下面的橙色小字，改成紧挨着 › 的小圆角按钮，所有皮肤通用。 */
+#main #daily-notes .notes-daycard .notes-today-link,
+#main .ui-day-head .ui-today-link {
+  position:static; translate:none; align-self:center; margin-left:6px;
+  min-height:26px; min-width:0; padding:0 10px; border-radius:999px;
+  font-size:12px; line-height:24px; font-weight:500; white-space:nowrap;
+  color:var(--ink-2,#6b5d55); background:transparent; border:1px solid var(--color-divider); box-shadow:none;
+}
+#main #daily-notes .notes-daycard .notes-today-link:hover,
+#main .ui-day-head .ui-today-link:hover { color:var(--site-accent); border-color:currentColor; background:transparent; }
+#main #daily-notes .notes-daycard .notes-today-link[hidden],
+#main .ui-day-head .ui-today-link[hidden] { display:none; }
+@media (max-width:767px) {
+  #main #daily-notes .notes-daycard .notes-today-link,
+  #main .ui-day-head .ui-today-link { grid-column:2; grid-row:2; justify-self:center; margin:4px 0 0; height:26px; min-height:26px; }
+  #daily-todos .todo-cal-nav .ui-today-link { margin-left:0; }
+}
+
+/* 碎碎念编辑框：「取消」和「未发送」并到同一行；写字区去掉拖拽角；发送放到右下角。 */
+#daily-notes #notes-composer { position:relative; }
+#daily-notes #notes-composer > .notes-composer-heading {
+  position:absolute; top:var(--notes-composer-pad,24px); right:var(--notes-composer-pad,24px);
+  z-index:1; height:28px; margin:0;
+}
+#daily-notes #notes-composer > .notes-composer-heading .btn { min-height:28px; height:28px; padding:0 10px; font-size:13px; }
+#daily-notes #notes-composer .note-entry-editing > .note-entry-head {
+  min-height:28px; align-items:center; margin:0 0 6px; padding-right:64px; gap:8px; font-size:13px;
+}
+#daily-notes #notes-composer .note-entry-editing .note-entry-label:empty::before { content:'写一条'; font-weight:600; color:var(--ink,inherit); font-size:15px; }
+#daily-notes #notes-composer .note-entry-editing .note-entry-status { margin-left:auto; color:var(--ink-3,#8a8079); font-size:12px; }
+#daily-notes #notes-composer .note-entry-editor { resize:none; }
+#daily-notes #notes-composer .note-entry-labels { padding:0; margin-top:14px; }
+#daily-notes #notes-composer .note-entry-label-options { padding-top:0; }
+#daily-notes #notes-composer .note-entry-labels > legend { padding:0; margin-bottom:6px; font-size:12px; color:var(--ink-3,#8a8079); }
+#daily-notes #notes-composer .note-entry-actions { align-items:center; gap:8px; margin-top:14px; }
+#daily-notes #notes-composer .note-entry-actions > .note-entry-send { order:9; margin-left:auto; }
+#daily-notes #notes-composer .note-entry-actions > .note-entry-send-feedback { order:8; }
+#daily-notes #notes-composer .note-entry-actions > [data-note-entry-action="delete"] { color:var(--ink-3,#8a8079); padding-inline:4px; }
+/* 手帐皮肤：横线只画在写字区里，不在文字上面多出一条；底线由横线代替。 */
+:root[data-skin="journal"] #daily-notes #notes-composer .note-entry-editor {
+  background-clip:content-box; background-origin:content-box; background-position:0 0;
+  border-bottom:0; padding:4px 0 6px; min-height:126px;
+}
+@media (max-width:767px) { #daily-notes #notes-composer { --notes-composer-pad:18px; } }

@@ -1,4 +1,4 @@
-import {e, icon} from '../core/dom.mjs';
+import {e} from '../core/dom.mjs';
 import {state} from '../core/state.mjs';
 import {dailyNotesToday, dailyNotesRouteCategory} from '../core/daily-notes-state.mjs';
 import {noteDraftNeedsAttention} from '../core/notes-editor-view.mjs';
@@ -160,8 +160,6 @@ export function paintDailyNotes(root, item, {compatibility = false, editing = fa
 function entryControlsMarkup() {
   return '<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions">' +
     '<button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button>' +
-    '<button class="btn text voice-btn" type="button" data-action="voice-toggle" data-voice-target="note" aria-label="语音转文字" title="点击说话，自动转文字">' +
-      icon('mic', 16) + '<span>语音</span></button>' +
     '<span class="note-entry-send-feedback" role="status" aria-live="polite"></span>' +
     '<button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button>' +
     '<button class="btn text" type="button" data-note-entry-action="delete">删除</button></div>' +
