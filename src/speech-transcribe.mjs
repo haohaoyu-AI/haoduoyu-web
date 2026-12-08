@@ -11,6 +11,9 @@ const DEFAULT_LOCATION = 'eu';
 const DEFAULT_MODEL = 'chirp_3';
 const DEFAULT_TOKEN_URI = 'https://oauth2.googleapis.com/token';
 const AUDIO_TYPE_PATTERN = /^audio\/[a-z0-9.+-]+$/;
+// OpenAI reads the format from the file name. Recordings over 55 seconds come from the App: its own m4a (#325) and,
+// since 2026-12-08, the page's webm/opus recording when the App records through the website again.
+const LONG_AUDIO_FILES = Object.freeze({ 'audio/mp4': 'recording.m4a', 'audio/webm': 'recording.webm', 'audio/ogg': 'recording.ogg' });
 
 const tokenCache = new Map();
 
@@ -168,13 +171,13 @@ async function readAudioBytes(request, limit) {
   return Buffer.concat(chunks);
 }
 
-async function transcribeLongRecording(audio, key, fetchFn) {
+async function transcribeLongRecording(audio, contentType, key, fetchFn) {
   if (!key) throw fail(503, 'SPEECH_NOT_CONFIGURED', '长录音转文字尚未开通，请联系站长。');
   const form = new FormData();
   const model = 'gpt-4o-transcribe';
   form.set('model', model);
   form.set('language', 'zh');
-  form.set('file', new Blob([audio], { type: 'audio/mp4' }), 'recording.m4a');
+  form.set('file', new Blob([audio], { type: contentType }), LONG_AUDIO_FILES[contentType]);
   const response = await fetchWithTimeout(fetchFn, 'https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: form,
   }, 180000);
@@ -203,10 +206,11 @@ export async function handleSpeechTranscribe(db, request, env, origin) {
 
   const audioBytes = await readAudioBytes(request, contentType === 'audio/mp4' ? 12 * 1024 * 1024 : MAX_AUDIO_BYTES);
   const fetchFn = typeof env?.SPEECH_FETCH === 'function' ? env.SPEECH_FETCH : fetch;
-  // New native clients report the recorder duration. Legacy clients keep their existing provider.
+  // The App reports the recording's duration (native m4a, and its web recording since 2026-12-08); Google's synchronous
+  // recognition stops at one minute, so longer ones go to file transcription. Legacy clients keep their existing provider.
   const duration = request.headers.get('X-Audio-Duration-Ms');
-  if (contentType === 'audio/mp4' && duration !== null && !(Number(duration) > 0 && Number(duration) <= 55000)) {
-    return transcribeLongRecording(audioBytes, openaiReviewSettings(env).key, fetchFn);
+  if (LONG_AUDIO_FILES[contentType] && duration !== null && !(Number(duration) > 0 && Number(duration) <= 55000)) {
+    return transcribeLongRecording(audioBytes, contentType, openaiReviewSettings(env).key, fetchFn);
   }
   const sa = parseServiceAccount(env?.GCP_SPEECH_SERVICE_ACCOUNT);
   if (!sa) throw fail(503, 'SPEECH_NOT_CONFIGURED', '语音转文字服务尚未配置密钥');

@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { frontendSource } from './frontend-client.mjs';
 
-async function voiceFixture(native) {
+// The App's own recorder is switched off on the website (NATIVE_RECORDING_ENABLED, 2026-12-08). These tests keep the
+// dormant native path working for the day it is switched back on: nativeSwitch stands in for that switch.
+async function voiceFixture(native, {nativeSwitch = true} = {}) {
   const disk = new Map(), timers = new Map();
-  const messages = [], uploads = [], saved = [], notices = [];
+  const messages = [], uploads = [], saved = [], notices = [], infos = [];
   let micRequests = 0, vibrations = 0;
   const window = new EventTarget();
   window.addEventListener('haoduoyu:native-record', event => messages.push(structuredClone(event.detail)));
@@ -19,10 +21,12 @@ async function voiceFixture(native) {
       return Response.json({ data: { text: '合成测试' } });
     },
     EventTarget, Event, queueMicrotask, AbortController, disk, saved, notices, vibrate: () => vibrations++,
+    Response, console: { info: (...parts) => infos.push(parts.join(' ')), log() {}, warn() {}, error() {} },
   });
   const run = code => vm.runInContext(code, context);
   run(await frontendSource());
   window.HaoduoyuApp = native === 'stream' ? { version: '5.2.6', nativeRecord: true, nativeRecordStream: true } : native ? { version: '5.2.5', nativeRecord: true } : { version: '5.2.4' };
+  if (nativeSwitch) run('hasNativeRecording = nativeBridge;');
   run(`state.me = { id: 'owner', csrfToken: 'test' }; state.page = 'notes'; const originalVoicePaint = voicePaint; voicePaint = () => {};
     haptic = vibrate; toast = msg => notices.push(msg); loadFloatingNotes = newFloatingNote = sendFloatingNote = () => {};
     const originalPaintNativeUploads = paintNativeUploads; paintNativeUploads = () => {};
@@ -34,7 +38,7 @@ async function voiceFixture(native) {
     };`);
   const start = () => run('voiceStart({clientY: 250, pointerId: 1})');
   const signal = (event, data = {}) => window.__haoduoyuNativeRecord({ id: messages.at(-1).id, event, ...data });
-  return { run, start, signal, disk, timers, messages, uploads, saved, notices, mic: () => micRequests, buzz: () => vibrations };
+  return { run, start, signal, disk, timers, messages, uploads, saved, notices, infos, mic: () => micRequests, buzz: () => vibrations };
 }
 
 test('native recording starts on callback and uploads the finished m4a once with session auth', async () => {
@@ -143,7 +147,7 @@ test('native progress covers handoff, duration threshold and a single retry acti
   await f.run('voiceSession.recordingAt -= 700; voiceFinish(false)');
   const { id } = f.messages.at(-1);
   assert.equal(f.run(`recordings.get('${id}').awaitingAudio`), true);
-  const panel = f.run(`const voiceTestPanel = { children: [], append(el) { this.children.push(el); }, replaceChildren() { this.children = []; } };
+  const panel = f.run(`const voiceTestPanel = { children: [], append(...els) { this.children.push(...els); }, replaceChildren() { this.children = []; } };
     document.getElementById = () => voiceTestPanel; document.createElement = () => ({});
     originalPaintNativeUploads(); voiceTestPanel`);
   assert.equal(panel.hidden, false);
@@ -159,6 +163,8 @@ test('native progress covers handoff, duration threshold and a single retry acti
   assert.equal(panel.children.map(el => el.textContent).join('').split('没传上去').length, 2);
   assert.equal(panel.children[1].textContent, '点这里重试');
   assert.match(panel.children[1].className, /primary/);
+  assert.equal(panel.children[2].textContent, '关闭');
+  assert.match(panel.children[2].className, /app-voice-dismiss/);
 });
 
 async function streamFixture({rejectOffer = false, suspended = false, holdAttach = false, liveReply = null, signalStarted = true} = {}) {
@@ -188,18 +194,23 @@ async function streamFixture({rejectOffer = false, suspended = false, holdAttach
         channel = new EventTarget();
         channel.readyState = 'open'; channel.close = () => { channel.readyState = 'closed'; };
         channel.send = raw => {
-          if (JSON.parse(raw).type === 'input_audio_buffer.commit')
-            emitCaption('completed', {transcript:'最终文字'});
+          if (JSON.parse(raw).type !== 'input_audio_buffer.commit') return;
+          // As OpenAI does: the commit is answered with input_audio_buffer.committed, then the item's transcript.
+          emitServer({type:'input_audio_buffer.committed', item_id:'turn-1'});
+          emitCaption('completed', {transcript:'最终文字'});
         };
         return channel;
       }
       async createOffer() { return {sdp:'test sdp'}; }
       async setLocalDescription() {} async setRemoteDescription() {} close() {}
     };
-    function emitCaption(suffix, fields) {
+    function emitServer(fields) {
       const e = new Event('message');
-      e.data = JSON.stringify({type:'conversation.item.input_audio_transcription.'+suffix,item_id:'turn-1',...fields});
+      e.data = JSON.stringify(fields);
       channel.dispatchEvent(e);
+    }
+    function emitCaption(suffix, fields) {
+      emitServer({type:'conversation.item.input_audio_transcription.'+suffix,item_id:'turn-1',...fields});
     }
     fetch = async (url, init) => {
       if (url !== '/api/v1/speech/realtime') return fileFetch(url, init);
@@ -476,7 +487,7 @@ test('live text is replaced by the whole recording when the caption microphone b
   }
 });
 
-test('an empty whole-recording transcript keeps the words already shown live instead of 没有听清', async () => {
+test('an empty whole-recording transcript keeps the words already shown live instead of 没有听清, and an empty one is let go', async () => {
   const f = await streamFixture();
   f.run("emitCaption('delta',{delta:'今天下午去公园'})");
   f.run("fileFetch = async () => ({ok:true, json: async () => ({data:{text:''}})})");
@@ -490,5 +501,255 @@ test('an empty whole-recording transcript keeps the words already shown live ins
   g.run("channel.dispatchEvent(new Event('close'))");
   await g.signal('finished', {base64:'AQID', durationMs:1000});
   assert.deepEqual(g.saved, []);
-  assert.equal(g.run("[...nativeFailures.values()][0]"), '没有听清录音内容。');
+  // 2026-12-08: no 「没有听清录音内容。」 card that comes back on every start; a toast, an ack and a small receipt.
+  assert.equal(g.run('nativeFailures.size'), 0);
+  assert.equal(g.notices.at(-1), '没有听清，请再说一次。');
+  const {id, action} = g.messages.at(-1);
+  assert.equal(action, 'ack');
+  assert.deepEqual({...g.disk.get(id)}, {id, owner:'["owner",false]', dismissed:true});
+});
+
+// ===== 2026-12-08 (Claude): website switch off — the App records on the page again, and old App recordings are settled =====
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+async function until(check, label) {
+  for (let i = 0; i < 400; i++) { if (check()) return; await tick(); }
+  assert.fail('timed out waiting for ' + label);
+}
+const plain = value => JSON.parse(JSON.stringify(value ?? null)); // copies values out of the vm realm
+
+function mountPage(f) {
+  f.run(`document.createElement = () => ({ setAttribute() {}, addEventListener() {}, classList: { add() {}, remove() {}, toggle() {} } });
+    document.body = { append() {} }; document.documentElement = { classList: { add() {} } };
+    mountAppVoiceButton();`);
+}
+
+async function webFixture({liveOnTime = true, transcript = '整段录音的文字'} = {}) {
+  const f = await voiceFixture('stream', {nativeSwitch:false});
+  f.run(`let channel, recorderOptions, webMics = 0, onCommit = null;
+    const sentToOpenAI = [], webUploads = [], micTrack = { stop() {} };
+    navigator.mediaDevices.getUserMedia = async () => { webMics++; return { getAudioTracks: () => [micTrack], getTracks: () => [micTrack] }; };
+    globalThis.MediaRecorder = class extends EventTarget {
+      static isTypeSupported(type) { return type === 'audio/webm;codecs=opus'; }
+      constructor(stream, options) { super(); recorderOptions = options; this.mimeType = options.mimeType; this.state = 'inactive'; }
+      start() { this.state = 'recording'; }
+      stop() {
+        if (this.state === 'inactive') return;
+        this.state = 'inactive';
+        const data = new Event('dataavailable'); data.data = new Blob(['webm-opus-bytes'], {type:this.mimeType});
+        this.dispatchEvent(data); this.dispatchEvent(new Event('stop'));
+      }
+    };
+    globalThis.RTCPeerConnection = class extends EventTarget {
+      addTrack() {}
+      createDataChannel() {
+        channel = new EventTarget(); channel.readyState = 'open';
+        channel.close = () => { channel.readyState = 'closed'; };
+        channel.send = raw => { const event = JSON.parse(raw); sentToOpenAI.push(event); if (event.type === 'input_audio_buffer.commit') onCommit?.(event); };
+        return channel;
+      }
+      async createOffer() { return {sdp:'v=0 offer'}; }
+      async setLocalDescription() {} async setRemoteDescription() {} close() {}
+    };
+    function server(fields) { const e = new Event('message'); e.data = JSON.stringify(fields); channel.dispatchEvent(e); }
+    const started = id => server({type:'input_audio_buffer.speech_started', item_id:id});
+    const committed = id => server({type:'input_audio_buffer.committed', item_id:id});
+    const words = (id, delta) => server({type:'conversation.item.input_audio_transcription.delta', item_id:id, delta});
+    const finalText = (id, transcript) => server({type:'conversation.item.input_audio_transcription.completed', item_id:id, transcript});
+    const emptyCommit = event => server({type:'error', event_id:'event_9', error:{type:'invalid_request_error',
+      code:'input_audio_buffer_commit_empty', message:'Error committing input audio buffer: buffer too small.', event_id:event.event_id}});
+    fetch = async (url, init) => {
+      if (url === '/api/v1/speech/realtime') return new Response('v=0 answer', {status:201});
+      webUploads.push({url, headers:init.headers, type:init.body.type});
+      return Response.json({data:{text:${JSON.stringify(transcript)}}});
+    };
+    editFloatingNote = text => saved.push(text);`);
+  await f.run('voiceStart({clientY:250, pointerId:1})');
+  await tick();
+  // The captions connected right after the microphone opened, or late (then the whole recording is transcribed).
+  f.run(`voiceSession.startedAt -= 5000; voiceSession.recordingAt -= 4000;
+    voiceSession.liveAt = voiceSession.recordingAt + ${liveOnTime ? 100 : 2000};`);
+  return f;
+}
+
+test('website switch off: App 5.2.6/5.2.7 record on the page (getUserMedia + live captions), never with the App recorder', async () => {
+  const f = await webFixture();
+  assert.equal(f.run('NATIVE_RECORDING_ENABLED'), false);
+  assert.equal(f.run('webMics'), 1);
+  assert.deepEqual(f.messages, [], 'no start command reaches the App recorder');
+  assert.equal(f.run('voiceSession.live === true && !voiceSession.nativeId && !voiceSession.streamRequested'), true);
+  assert.equal(f.run('recorderOptions.mimeType'), 'audio/webm;codecs=opus');
+  await f.run('voiceFinish(true)');
+  assert.equal(f.run('voiceSession'), null);
+});
+
+test('pauses split one recording into items: each keeps its words in speaking order, none replaces another', async () => {
+  const f = await webFixture();
+  const seen = () => f.run('voiceSession.text()');
+  f.run(`started('a'); committed('a'); words('a', '今天')`);
+  assert.equal(seen(), '今天');
+  f.run(`started('b'); words('a', '天气很好，')`);
+  assert.equal(seen(), '今天天气很好，');
+  f.run(`committed('b'); words('b', '我们去')`);
+  assert.equal(seen(), '今天天气很好，我们去');
+  f.run(`finalText('a', '今天天气很好。'); words('b', '公园吧')`);
+  assert.equal(seen(), '今天天气很好。我们去公园吧');
+  // Release while b is still being transcribed and a third sentence has begun; this commit gives the audio a new id.
+  f.run(`started('c'); onCommit = () => { committed('c2'); words('c2', '顺便买菜'); }`);
+  const finishing = f.run('voiceFinish(false)');
+  await tick();
+  assert.deepEqual(f.saved, [], 'waits for b and for the item its own commit created');
+  f.run(`finalText('b', '我们去公园吧。'); finalText('c2', '顺便买菜。')`);
+  await finishing;
+  assert.deepEqual(f.saved, ['今天天气很好。我们去公园吧。顺便买菜。']);
+  assert.equal(f.run('webUploads.length'), 0, 'captions on time: their words are saved');
+  assert.deepEqual(plain(f.run('sentToOpenAI')), [{type:'input_audio_buffer.commit', event_id:'haoduoyu_release_commit'}]);
+  assert.equal(f.notices.at(-1), '已存进碎碎念');
+});
+
+test('a release commit refused as input_audio_buffer_commit_empty keeps the words, saves at once and reports nothing', async () => {
+  const f = await webFixture();
+  f.run(`committed('a'); finalText('a', '第一句。'); committed('b'); words('b', '第二'); finalText('b', '第二句。'); onCommit = emptyCommit`);
+  await f.run('voiceFinish(false)');
+  assert.deepEqual(f.saved, ['第一句。第二句。']);
+  assert.deepEqual(f.notices, ['已存进碎碎念']);
+  assert.equal(f.run('webUploads.length'), 0);
+  // Unit level: the refusal answers the commit and changes nothing else.
+  const state = plain(f.run(`{
+    const s = voiceCreateSession(), say = e => voiceOnEvent(s, JSON.stringify(e));
+    say({type:'input_audio_buffer.committed', item_id:'x'});
+    say({type:'conversation.item.input_audio_transcription.completed', item_id:'x', transcript:'说过的话。'});
+    s.commitSent = true;
+    const before = voiceSettled(s);
+    say({type:'error', error:{code:'input_audio_buffer_commit_empty', event_id:COMMIT_EVENT_ID}});
+    ({before, after: voiceSettled(s), text: s.text(), failed: s.failedLive, live: s.live});
+  }`));
+  assert.deepEqual(state, {before:false, after:true, text:'说过的话。', failed:false, live:false});
+  // Other errors are no answer to the commit: keep waiting (up to six seconds), keep the words.
+  assert.equal(f.run(`{
+    const s = voiceCreateSession(), say = e => voiceOnEvent(s, JSON.stringify(e));
+    s.commitSent = true; say({type:'error', error:{code:'rate_limit_exceeded'}}); voiceSettled(s);
+  }`), false);
+});
+
+test('a pause that committed everything just before release does not end the wait early: the last words still count', async () => {
+  const f = await webFixture();
+  f.run(`committed('a'); finalText('a', '第一句。'); onCommit = () => committed('b')`);
+  const finishing = f.run('voiceFinish(false)');
+  await tick();
+  assert.deepEqual(f.saved, [], 'its own commit created b');
+  f.run(`words('b', '第二句'); finalText('b', '第二句。')`);
+  await finishing;
+  assert.deepEqual(f.saved, ['第一句。第二句。']);
+});
+
+test('late captions: the whole webm recording is transcribed and reports its length (over 55 s goes to file transcription)', async () => {
+  const f = await webFixture({liveOnTime:false});
+  f.run(`voiceSession.recordingAt -= 66000; committed('a'); finalText('a', '只听到后半句。'); onCommit = emptyCommit`);
+  await f.run('voiceFinish(false)');
+  assert.deepEqual(f.saved, ['整段录音的文字']);
+  const upload = f.run('webUploads[0]');
+  assert.equal(upload.url, '/api/v1/speech/transcribe');
+  assert.equal(upload.type, 'audio/webm;codecs=opus');
+  assert.ok(Number(upload.headers['X-Audio-Duration-Ms']) >= 70000, upload.headers['X-Audio-Duration-Ms']);
+  assert.equal(upload.headers['X-CSRF-Token'], 'test');
+});
+
+function stuckRecordings(f) {
+  // What the owner's phone holds after 5.2.6/5.2.7: rows with audio, a saved receipt, and someone else's row.
+  f.run(`const uploadsSeen = [];
+    for (const [id, body] of [['r-empty', 'silence'], ['r-zero', ''], ['r-speech', 'speech'], ['r-offline', 'offline'], ['r-server', 'server']])
+      disk.set(id, {id, owner:voiceOwner(), blob:new Blob(body ? [body] : [], {type:'audio/mp4'}), duration:4000});
+    disk.set('r-saved', {id:'r-saved', owner:voiceOwner(), saved:true});
+    disk.set('r-other', {id:'r-other', owner:'["someone",false]', blob:new Blob(['speech'], {type:'audio/mp4'}), duration:4000});
+    fetch = async (url, init) => {
+      const body = await init.body.text();
+      uploadsSeen.push(body);
+      if (body === 'offline') throw new TypeError('Failed to fetch');
+      if (body === 'server') return Response.json({error:{code:'SPEECH_UPSTREAM_ERROR', message:'语音识别服务暂时不可用（HTTP 503）'}}, {status:502});
+      return Response.json({data:{text: body === 'speech' ? '下午三点开会' : ''}});
+    };`);
+}
+
+test('start with the switch off: empty recordings are let go with an ack, real ones saved, trouble kept with 重试 and 关闭', async () => {
+  const f = await voiceFixture('stream', {nativeSwitch:false});
+  stuckRecordings(f);
+  mountPage(f);
+  assert.equal(f.run('typeof window.__haoduoyuNativeRecord'), 'function', 'the App receiver stays, so the App stops asking every second');
+  await until(() => f.infos.length === 1, 'the start-up pass');
+  assert.deepEqual(f.infos, ['[好多鱼录音] 自动清理了 2 段没有内容的旧录音']);
+  assert.deepEqual(plain(f.run('uploadsSeen')), ['silence', 'speech', 'offline', 'server'], 'a zero-byte file is not even sent');
+  assert.deepEqual(f.saved, ['下午三点开会']);
+  assert.deepEqual(f.messages.map(m => m.action + ' ' + m.id), ['ack r-empty', 'ack r-zero', 'ack r-speech']);
+  const owner = f.run('voiceOwner()');
+  assert.deepEqual(plain(f.disk.get('r-empty')), {id:'r-empty', owner, dismissed:true});
+  assert.deepEqual(plain(f.disk.get('r-zero')), {id:'r-zero', owner, dismissed:true});
+  assert.deepEqual(plain(f.disk.get('r-speech')), {id:'r-speech', owner, saved:true});
+  for (const id of ['r-offline', 'r-server', 'r-other']) assert.ok(f.disk.get(id).blob, id + ' keeps its audio');
+  assert.deepEqual(plain(f.run('[...nativeFailures]')), [['r-offline', '录音没传上去，请检查网络后重试。'],
+    ['r-server', '语音识别服务暂时不可用（HTTP 503）']]);
+  assert.ok(!f.notices.some(text => /没有听清/.test(text)), f.notices.join(' / '));
+  // The card for kept recordings has 点这里重试 and 关闭; 关闭 lets each one go for good.
+  const panel = f.run(`const startPanel = { children: [], append(...els) { this.children.push(...els); }, replaceChildren() { this.children = []; } };
+    document.getElementById = () => startPanel; document.createElement = () => ({});
+    paintNativeUploads = originalPaintNativeUploads; paintNativeUploads(); startPanel`);
+  assert.equal(panel.hidden, false);
+  assert.deepEqual([...panel.children].map(el => el.textContent), ['录音没传上去，请检查网络后重试。', '点这里重试', '关闭']);
+  panel.children[2].onclick();
+  assert.deepEqual(f.messages.at(-1), {type:'native-record', action:'ack', id:'r-offline'});
+  assert.deepEqual(plain(f.disk.get('r-offline')), {id:'r-offline', owner, dismissed:true});
+  assert.deepEqual([...panel.children].map(el => el.textContent), ['语音识别服务暂时不可用（HTTP 503）', '点这里重试', '关闭']);
+  panel.children[2].onclick();
+  assert.equal(f.messages.at(-1).id, 'r-server');
+  assert.equal(panel.hidden, true, 'no card is left');
+  assert.equal(f.run('nativeFailures.size'), 0);
+  assert.ok(!f.messages.some(m => m.action !== 'ack'), 'nothing but acks reaches the App recorder');
+});
+
+test('App replays with the switch off: saved or closed ones are only confirmed, empty ones let go, real ones saved', async () => {
+  const f = await voiceFixture('stream', {nativeSwitch:false});
+  f.run(`let replyText = ''; const replayUploads = [];
+    for (const row of [{id:'r-saved', saved:true}, {id:'r-closed', dismissed:true}, {id:'r-silent'}, {id:'r-words'}])
+      disk.set(row.id, {...row, owner:voiceOwner()});
+    fetch = async url => { replayUploads.push(url); return Response.json({data:{text:replyText}}); };`);
+  mountPage(f);
+  await until(() => f.run('nativeBusy.size === 0'), 'the start-up pass');
+  const replay = id => f.run(`window.__haoduoyuNativeRecord({id:'${id}', event:'finished', mime:'audio/mp4', durationMs:4000, base64:'AQID'})`);
+  await replay('r-saved');
+  await replay('r-closed');
+  assert.equal(f.run('replayUploads.length'), 0, 'confirmed again without another upload');
+  assert.deepEqual(f.messages.map(m => m.action + ' ' + m.id), ['ack r-saved', 'ack r-closed']);
+  await replay('r-silent');
+  assert.equal(f.run('replayUploads.length'), 1);
+  assert.deepEqual(f.messages.at(-1), {type:'native-record', action:'ack', id:'r-silent'});
+  assert.equal(f.disk.get('r-silent').dismissed, true);
+  assert.deepEqual(f.infos, ['[好多鱼录音] 自动清理了 App 交回的 1 段没有内容的旧录音']);
+  assert.equal(f.run('nativeFailures.size'), 0);
+  assert.ok(!f.notices.some(text => /没有听清/.test(text)), 'a replay never shows 没有听清');
+  f.run(`replyText = '记得给妈妈打电话'`);
+  await replay('r-words');
+  assert.deepEqual(f.saved, ['记得给妈妈打电话']);
+  assert.deepEqual(f.messages.at(-1), {type:'native-record', action:'ack', id:'r-words'});
+  // One the page never knew stays with the App (no owner to save it for); the App drops it within 24 hours.
+  await replay('r-unknown');
+  assert.equal(f.messages.some(m => m.id === 'r-unknown'), false);
+  assert.equal(f.run('replayUploads.length'), 2);
+});
+
+test('native path (switched back on): a refused release commit keeps the live words instead of closing the captions', async () => {
+  const f = await streamFixture();
+  await nativeBlocks(f, 10);
+  f.run(`processor.onaudioprocess({outputBuffer:{getChannelData:()=>new Float32Array(16000)}});
+    emitServer({type:'input_audio_buffer.committed', item_id:'turn-1'});
+    emitCaption('delta', {delta:'先说一句'}); emitCaption('completed', {transcript:'先说一句。'});
+    channel.send = raw => {
+      const event = JSON.parse(raw);
+      if (event.type === 'input_audio_buffer.commit')
+        emitServer({type:'error', error:{type:'invalid_request_error', code:'input_audio_buffer_commit_empty', event_id:event.event_id}});
+    };`);
+  await f.signal('finished', {base64:'AQID', durationMs:1000, totalSamples:16000, chunks:10});
+  assert.deepEqual(f.saved, ['先说一句。']);
+  assert.equal(f.uploads.length, 0, 'no whole-recording upload needed');
+  assert.equal(f.run('window.__haoduoyuVoiceLive.outcome'), 'connected', 'not a caption failure');
+  assert.equal(f.messages.at(-1).action, 'ack');
 });
