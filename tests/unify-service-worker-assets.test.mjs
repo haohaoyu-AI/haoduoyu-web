@@ -14,7 +14,7 @@ const security=['Content-Security-Policy','X-Content-Type-Options','Referrer-Pol
 test('the committed shell reproduces its exact built version, complete stylesheet set and public bytes',async()=>{
   const index=await read('public/index.html'),sw=await read('public/sw.js');
   const shellAssets=Object.fromEntries(Object.entries(assets).filter(([name])=>name.endsWith('.css')||
-    ['app.js','skin-init.js','favicon.svg','manifest.webmanifest'].includes(name)).map(([name,asset])=>['/'+name,asset.content]));
+    ['app.js','native-record-pcm.js','skin-init.js','favicon.svg','manifest.webmanifest'].includes(name)).map(([name,asset])=>['/'+name,asset.content]));
   const result=buildServiceWorkerAssets({indexHtml:index,swSource:sw,assets:shellAssets});
   assert.equal(result.indexHtml,index);assert.equal(result.swSource,sw);
   assert.ok(result.config.assets.every(asset=>!asset.url.startsWith('/api/')&&asset.url!=='/sw.js'));
@@ -31,6 +31,7 @@ test('the committed shell reproduces its exact built version, complete styleshee
   for(const entry of result.config.assets) {
     const response=await request(entry.url+'?__shell='+result.version);
     assert.equal(response.status,200);
+    if(entry.url==='/native-record-pcm.js') assert.equal(response.headers.get('Cache-Control'),'private, max-age=300');
     const bytes=Buffer.from(await response.arrayBuffer());
     assert.equal(createHash('sha256').update(bytes).digest('hex'),entry.sha256,entry.url);
     assert.deepEqual(bytes,Buffer.from(await read('public/'+(entry.url==='/'?'index.html':entry.url.slice(1)))));

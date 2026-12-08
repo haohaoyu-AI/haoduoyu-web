@@ -23,7 +23,7 @@ const standalone=target==='cloudflare'?cloudflareConfig(runtime,process.env):nul
 await writeFile(resolve(publicRoot,'app.js'),await frontendBundle(root));
 const types={html:'text/html; charset=utf-8',js:'text/javascript; charset=utf-8',css:'text/css; charset=utf-8',json:'application/json; charset=utf-8',svg:'image/svg+xml',txt:'text/plain; charset=utf-8',webmanifest:'application/manifest+json; charset=utf-8'};
 const assets={};
-for(const name of ['index.html','app.js','skin-init.js','tokens.css','style.css','memos.css','glass.css','workbench.css','review.css','mobile.css','sw-update.css','offline.css','manifest.webmanifest','openapi.json','favicon.svg','robots.txt','llms.txt']) {
+for(const name of ['index.html','app.js','native-record-pcm.js','skin-init.js','tokens.css','style.css','memos.css','glass.css','workbench.css','review.css','mobile.css','sw-update.css','offline.css','manifest.webmanifest','openapi.json','favicon.svg','robots.txt','llms.txt']) {
   assets[name]={type:types[name.split('.').at(-1)],content:await readFile(resolve(publicRoot,name),'utf8')};
 }
 for (const name of ['icon-192.png', 'icon-512.png']) {
@@ -34,7 +34,7 @@ assets.privacy={type:types.html,content:await readFile(resolve(publicRoot,'priva
 const shell=buildStampedShell({indexHtml:assets['index.html'].content,
   swSource:await readFile(resolve(publicRoot,'sw.js'),'utf8'),
   assets:Object.fromEntries(Object.entries(assets).filter(([name])=>name.endsWith('.css')||
-    ['app.js','skin-init.js','favicon.svg','manifest.webmanifest'].includes(name)).map(([name,asset])=>['/'+name,asset.content]))});
+    ['app.js','native-record-pcm.js','skin-init.js','favicon.svg','manifest.webmanifest'].includes(name)).map(([name,asset])=>['/'+name,asset.content]))});
 assets['index.html'].content=shell.indexHtml;assets['sw.js']={type:types.js,content:shell.swSource};
 await writeFile(resolve(publicRoot,'index.html'),shell.indexHtml);
 await writeFile(resolve(publicRoot,'sw.js'),shell.swSource);

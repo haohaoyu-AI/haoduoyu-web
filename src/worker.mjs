@@ -371,6 +371,9 @@ async function handle(request,env,trace) {
   const headers={'Content-Type':asset.type};
   if(path==='/privacy') headers['Content-Security-Policy']=
     "default-src 'none'; style-src 'sha256-8RZbiHNaP8XqLnrokddX8kl8VwvLDiyuu79NFXk6DzE='; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+  // New AudioContexts also reuse the versioned worklet before the service worker takes control.
+  if(path==='/native-record-pcm.js' && /^[a-f0-9]{64}$/.test(url.searchParams.get('__shell') || ''))
+    headers['Cache-Control']='private, max-age=300';
   if(path==='/sw.js')headers['Service-Worker-Allowed']='/';
   if(revalidatedStatic.has(path)) {
     headers['Cache-Control']='no-cache';headers.ETag=asset.etag;

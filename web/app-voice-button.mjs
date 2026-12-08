@@ -1,4 +1,5 @@
 import { state } from './core/state.mjs';
+import { nativePcmStream } from './core/native-record-pcm.mjs';
 import { nativeRecordStorage } from './core/native-record-storage.mjs';
 import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
 import { navigate } from './controller.mjs';
@@ -18,6 +19,7 @@ import { pickVoiceMimeType } from './core/voice-input.mjs';
 const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6000;
 const VOICE_LIVE_LATE_MS = 300; // live text missing more than this much of the start → use the full local recording
 const VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1000, VOICE_BITS = 32000;
+const nativeStreams = new Map();
 const recordings = new Map(), nativeBusy = new Set(), nativeFailures = new Map();
 const SHORT_RECORDING_MS = 55000;
 const shortMessage = '说得太短了，请再试一次。';
@@ -26,6 +28,10 @@ let voiceSession = null, voiceMounted = false;
 
 export function appVoiceAvailable() {
   return typeof window !== 'undefined' && typeof window.HaoduoyuApp?.version === 'string';
+}
+
+function hasNativeRecording() {
+  return window.HaoduoyuApp?.nativeRecord === true || window.HaoduoyuApp?.nativeRecordStream === true;
 }
 
 function voiceAuthHeaders() {
@@ -53,7 +59,7 @@ function voiceOverlay() {
 }
 
 function voicePaint() {
-  if (window.HaoduoyuApp?.nativeRecord) paintNativeUploads();
+  if (hasNativeRecording()) paintNativeUploads();
   const box = voiceOverlay(), button = document.getElementById('app-voice-button');
   if (!voiceSession) {
     box.hidden = true; button?.classList.remove('is-recording', 'is-cancel', 'is-tap', 'is-ready');
@@ -65,7 +71,8 @@ function voicePaint() {
   // 2026-12-07: speech is kept from the moment the microphone records, so 「请说话」 shows only then (with a buzz).
   const ready = !!voiceSession.recordingAt;
   box.querySelector('.app-voice-state').textContent = voiceSession.cancelling ? '松手取消' :
-    voiceSession.saving ? '正在保存…' : !ready ? '准备麦克风…' : voiceSession.live ? '正在听…' : '正在录音…';
+    voiceSession.saving ? '正在保存…' : !ready ? '准备麦克风…' : voiceSession.live ? '正在听…' :
+    voiceSession.streamRequested && voiceSession.failedLive ? '正在录音，录完再出字' : '正在录音…';
   box.querySelector('.app-voice-text').textContent = text || (voiceSession.saving ? '' : ready ? '请说话' : '');
   box.classList.toggle('is-ready', ready);
   button?.classList.toggle('is-ready', ready);
@@ -74,7 +81,7 @@ function voicePaint() {
   const clockStart = voiceSession.nativeId ? voiceSession.recordingAt : voiceSession.startedAt;
   clock.textContent = tap ? '● ' + voiceClock(clockStart ? Date.now() - clockStart : 0) : '';
   box.querySelector('.app-voice-hint').textContent = tap ? '再点一下麦克风保存' : '松手保存 · 上滑取消';
-  if (voiceSession.nativeId && ready) {
+  if (voiceSession.nativeId && ready && (!voiceSession.streamRequested || voiceSession.failedLive)) {
     box.querySelector('.app-voice-hint').textContent += ' · ' + transcriptionHint(Date.now() - voiceSession.recordingAt);
   }
   box.querySelector('.app-voice-hint').hidden = voiceSession.saving;
@@ -112,12 +119,16 @@ function voiceCreateSession() {
 
 function voiceOnEvent(s, raw) {
   let event; try { event = JSON.parse(raw); } catch { return; }
+  if (s.streamRequested && ['error', 'conversation.item.input_audio_transcription.failed'].includes(event.type)) {
+    closeNativeStream(s); return;
+  }
   const id = event.item_id;
   if (id && !s.order.includes(id) && /input_audio/.test(event.type || '')) s.order.push(id);
   if (event.type === 'conversation.item.input_audio_transcription.delta' && id) {
     s.parts.set(id, (s.parts.get(id) || '') + (event.delta || ''));
   } else if (event.type === 'conversation.item.input_audio_transcription.completed' && id) {
     s.finals.set(id, event.transcript || '');
+    if (s.finalNative && s.order.every(item => s.finals.has(item))) s.finalNative(s.text());
   } else if (event.type === 'conversation.item.input_audio_transcription.failed' && id) {
     s.finals.set(id, s.parts.get(id) || '');
   } else return;
@@ -132,30 +143,110 @@ async function voiceConnectLive(s, headers) {
   const channel = peer.createDataChannel('oai-events');
   s.channel = channel;
   channel.addEventListener('message', event => voiceOnEvent(s, event.data));
-  const opened = new Promise((resolve, reject) => {
-    channel.addEventListener('open', resolve, { once: true });
-    setTimeout(() => reject(new Error('timeout')), 10000);
-  });
+  if (s.streamRequested) {
+    channel.addEventListener('close', () => closeNativeStream(s));
+    channel.addEventListener('error', () => closeNativeStream(s));
+    peer.addEventListener('connectionstatechange', () => {
+      if (['failed', 'disconnected', 'closed'].includes(peer.connectionState)) closeNativeStream(s);
+    });
+  }
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
   const res = await fetch('/api/v1/speech/realtime', {
     method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/sdp', ...headers }, body: offer.sdp,
+    signal: s.liveAbort?.signal,
   });
   if (!res.ok) throw new Error('realtime ' + res.status);
   await peer.setRemoteDescription({ type: 'answer', sdp: await res.text() });
-  await opened;
-  if (s.done) return;
+  if (channel.readyState !== 'open') await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), 10000);
+    channel.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+  if (s.streamRequested || s.done || s.failedLive) return;
   s.live = true; s.liveAt = Date.now(); voicePaint();
 }
 
-function sendNativeRecord(id, action) {
+function sendNativeRecord(id, action, stream = false) {
   const detail = { type: 'native-record', action, id };
   if (action === 'start') detail.maxMs = VOICE_TAP_MAX_MS;
+  if (stream) detail.stream = true;
   window.dispatchEvent(new CustomEvent('haoduoyu:native-record', { detail }));
 }
 
+function closeNativeStream(s) {
+  if (nativeStreams.get(s.nativeId) !== s) return;
+  nativeStreams.delete(s.nativeId);
+  clearTimeout(s.streamTimeout);
+  clearTimeout(s.contextTimer);
+  s.failedLive = true;
+  s.live = false;
+  s.finalNative?.('');
+  s.liveAbort?.abort();
+  s.channel?.close();
+  s.peer?.close();
+  s.pcm?.close();
+  if (voiceSession === s) voicePaint();
+}
+
+function syncNativePlayback(s) {
+  if (nativeStreams.get(s.nativeId) !== s) return;
+  if (!s.pcm.running) {
+    if (s.live) { closeNativeStream(s); return; }
+    s.contextTimer ??= setTimeout(() => {
+      if (!s.pcm.running) closeNativeStream(s);
+    }, 1000);
+    return;
+  }
+  clearTimeout(s.contextTimer);
+  s.contextTimer = null;
+  if (s.connected && !s.done && !s.live) {
+    s.pcm.play();
+    s.live = true;
+    voicePaint();
+  }
+}
+
+function prepareNativeStream(s) {
+  if (s.pcm || nativeStreams.get(s.nativeId) !== s) return;
+  try {
+    s.pcm = nativePcmStream(() => syncNativePlayback(s));
+    s.pcm.resume();
+    syncNativePlayback(s);
+  } catch { closeNativeStream(s); }
+}
+
+async function startNativeLive(s) {
+  prepareNativeStream(s);
+  if (!s.pcm || s.failedLive) return;
+  s.liveAbort = new AbortController();
+  const deadline = setTimeout(() => closeNativeStream(s), 10000);
+  try {
+    s.stream = s.pcm.stream;
+    await Promise.all([s.pcm.attach(), voiceConnectLive(s, voiceAuthHeaders())]);
+    s.connected = true;
+    syncNativePlayback(s);
+  } catch { closeNativeStream(s); } finally { clearTimeout(deadline); }
+}
+
+async function finishNativeLive(s, event) {
+  try {
+    if (!s.live || event.streamInterrupted === true || document.hidden || !await s.pcm.complete(event)) return '';
+    // Let the last rendered audio packet reach the peer before committing the turn.
+    await new Promise(resolve => setTimeout(resolve, 150));
+    if (s.channel.readyState !== 'open' || s.failedLive || document.hidden) return '';
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => resolve(''), VOICE_FINAL_WAIT_MS);
+      s.finalNative = text => { clearTimeout(timer); resolve(text); };
+      try { s.channel.send(JSON.stringify({type:'input_audio_buffer.commit'})); }
+      catch (error) { clearTimeout(timer); reject(error); }
+    });
+  } catch { return ''; }
+  finally { if (s) closeNativeStream(s); }
+}
+
 function nativeRelease(s) {
-  voiceStopAll(s);
+  clearTimeout(s.limit);
+  clearInterval(s.tick);
   if (voiceSession === s) voiceSession = null;
   voicePaint();
 }
@@ -166,6 +257,7 @@ function forgetNative(id) {
 }
 
 function cancelNative(s, message) {
+  closeNativeStream(s);
   forgetNative(s.nativeId);
   nativeRelease(s);
   sendNativeRecord(s.nativeId, 'cancel');
@@ -207,7 +299,7 @@ async function persistNative(row) {
   await nativeRecordStorage('put', row).catch(() => {});
 }
 
-async function processNative(id, event) {
+async function processNative(id, event, liveText) {
   if (nativeBusy.has(id)) return;
   nativeBusy.add(id);
   let row;
@@ -222,6 +314,10 @@ async function processNative(id, event) {
       row.blob = new Blob([bytes], { type: 'audio/mp4' });
       row.duration = Number.isFinite(event.durationMs) && event.durationMs > 0 ? event.durationMs : 'unknown';
       await persistNative(row);
+      if (liveText) {
+        row.text = await liveText;
+        if (row.text) await persistNative(row);
+      }
     }
     if (!row.blob || !row.owner || document.hidden || row.owner !== voiceOwner()) return;
     nativeFailures.delete(id);
@@ -265,9 +361,18 @@ async function resumeNative() {
 async function onNativeRecord(event) {
   if (!event?.id) return;
   const s = voiceSession?.nativeId === event.id ? voiceSession : null;
+  const active = nativeStreams.get(event.id);
+  if (event.event === 'chunk') {
+    if (active?.recordingAt && !active.finishing) {
+      try { active.pcm.push(event); } catch { closeNativeStream(active); }
+    }
+    return;
+  }
   if (event.event === 'finished') {
-    if (s) nativeRelease(s);
-    return processNative(event.id, event);
+    if (active?.finishing) return;
+    if (active) { active.finishing = true; clearTimeout(active.streamTimeout); }
+    if (s) { s.done = true; nativeRelease(s); }
+    return processNative(event.id, event, active && finishNativeLive(active, event));
   }
   if (event.event === 'started' && s && !s.recordingAt) {
     clearTimeout(s.limit);
@@ -275,7 +380,9 @@ async function onNativeRecord(event) {
     s.limit = setTimeout(() => { if (voiceSession === s) voicePaint(); }, SHORT_RECORDING_MS + 1);
     haptic();
     voicePaint();
+    if (active) void startNativeLive(active);
   } else if (event.event === 'error' || event.event === 'canceled') {
+    if (active) closeNativeStream(active);
     if (!s && !recordings.has(event.id)) return;
     if (recordings.get(event.id)?.blob || recordings.get(event.id)?.saved) return;
     if (s) nativeRelease(s);
@@ -290,7 +397,7 @@ async function voiceStart(event) {
   if (voiceSession || !appVoiceAvailable()) return;
   const headers = voiceAuthHeaders();
   if (!state.me || !headers) { toast('请刷新页面后再试。', true); return; }
-  const native = window.HaoduoyuApp?.nativeRecord === true;
+  const native = hasNativeRecording();
   if (!native && !navigator.mediaDevices?.getUserMedia) { toast('这台手机暂不支持录音。', true); return; }
   const s = voiceCreateSession(); voiceSession = s;
   s.pointerY = event.clientY; s.pointerId = event.pointerId;
@@ -301,7 +408,11 @@ async function voiceStart(event) {
     const row = { id: s.nativeId, owner: voiceOwner() };
     void persistNative(row);
     s.limit = setTimeout(() => cancelNative(s, '麦克风还没准备好，请再按一次。'), 2000);
-    sendNativeRecord(s.nativeId, 'start');
+    s.streamRequested = window.HaoduoyuApp.nativeRecordStream === true;
+    if (s.streamRequested) nativeStreams.set(s.nativeId, s);
+    sendNativeRecord(s.nativeId, 'start', s.streamRequested);
+    // Unlock Web Audio during the gesture, after Android has received the microphone command.
+    if (s.streamRequested) prepareNativeStream(s);
     return;
   }
   haptic(); voicePaint();
@@ -369,6 +480,10 @@ async function voiceFinish(cancel) {
       cancelNative(s, cancel ? '录音已取消' : s.recordingAt ? shortMessage : '麦克风还没准备好，请再按一次。');
     } else {
       recordings.get(s.nativeId).awaitingAudio = true;
+      if (nativeStreams.has(s.nativeId)) {
+        if (s.live && s.pcm.canDrain) s.streamTimeout = setTimeout(() => closeNativeStream(s), 10000);
+        else closeNativeStream(s);
+      }
       nativeRelease(s);
       sendNativeRecord(s.nativeId, 'stop');
     }
@@ -445,17 +560,19 @@ function voiceArmLimit(s) {
 }
 function voiceEnterTap(s) {
   s.tap = true; s.cancelling = false;
-  if (s.stream) voiceArmLimit(s); // otherwise voiceStart arms it once the microphone is ready
+  if (s.stream && !s.nativeId) voiceArmLimit(s); // otherwise voiceStart arms it once the microphone is ready
   s.tick = setInterval(() => { if (voiceSession === s) voicePaint(); }, 1000);
   voicePaint();
 }
 function voiceOnUp(event) {
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
+  s.pcm?.resume();
   if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) { voiceEnterTap(s); return; }
   void voiceFinish(s.cancelling || event.type === 'pointercancel');
 }
 function voiceOnHidden() {
+  if (document.hidden) for (const stream of nativeStreams.values()) closeNativeStream(stream);
   // Leaving the App stops the microphone; keep what was already said.
   if (document.visibilityState === 'hidden' && !voiceSession?.nativeId && voiceSession?.tap && !voiceSession.done) void voiceFinish(false);
 }
@@ -463,7 +580,7 @@ function voiceOnHidden() {
 export function mountAppVoiceButton() {
   if (voiceMounted || !appVoiceAvailable() || typeof document === 'undefined') return;
   voiceMounted = true;
-  if (window.HaoduoyuApp?.nativeRecord === true) {
+  if (hasNativeRecording()) {
     window.__haoduoyuNativeRecord = onNativeRecord;
     window.addEventListener('haoduoyu:session-ready', resumeNative);
     document.addEventListener('visibilitychange', resumeNative);
