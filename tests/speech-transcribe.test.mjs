@@ -307,6 +307,52 @@ test('long and unknown-duration native m4a use file transcription with the exist
     /长录音转文字尚未开通/);
 });
 
+// 2026-12-08: App 5.2.5–5.2.7 record through the page again (webm/opus from MediaRecorder). The page now reports the
+// duration too, so a recording over 55 seconds reaches file transcription instead of Google's one-minute limit.
+test('long App web recordings (webm/opus) use file transcription too; 55 s or less and old clients keep Google', async t => {
+  clearSpeechTokenCache();
+  const { db, owner, sessionToken, csrfToken } = createDb(t);
+  const { serviceAccountJson } = createRuntimeServiceAccount();
+  const origin = 'http://localhost';
+  const openai = [], google = [];
+  const env = {
+    DAILY_NOTES_OWNER_ID: owner, OPENAI_API_KEY: 'synthetic-transcription-key', GCP_SPEECH_SERVICE_ACCOUNT: serviceAccountJson,
+    SPEECH_FETCH: async (url, init) => {
+      if (url === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'synthetic-access-token', expires_in: 3600 });
+      if (url.startsWith('https://eu-speech.googleapis.com/')) {
+        google.push(JSON.parse(init.body).content);
+        return Response.json({ results: [{ alternatives: [{ transcript: '短录音' }] }] });
+      }
+      assert.equal(url, 'https://api.openai.com/v1/audio/transcriptions');
+      assert.equal(init.headers.Authorization, 'Bearer synthetic-transcription-key');
+      const file = init.body.get('file');
+      openai.push({ name: file.name, type: file.type, model: init.body.get('model'), language: init.body.get('language'),
+        bytes: await file.text() });
+      return Response.json({ text: '两分钟的碎碎念' });
+    },
+  };
+  const request = (type, duration) => new Request(origin + '/speech/transcribe', {
+    method: 'POST', body: 'synthetic webm audio', headers: {
+      Origin: origin, Cookie: `matrix_session=${sessionToken}`, 'X-CSRF-Token': csrfToken, 'Content-Type': type,
+      ...(duration === undefined ? {} : { 'X-Audio-Duration-Ms': duration }),
+    },
+  });
+  for (const [type, duration] of [['audio/webm;codecs=opus', '55001'], ['audio/webm', '120000'], ['audio/webm;codecs=opus', '600000']]) {
+    const response = await handleSpeechTranscribe(db, request(type, duration), env, origin);
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).data, { text: '两分钟的碎碎念', model: 'gpt-4o-transcribe' });
+  }
+  assert.deepEqual(openai, Array(3).fill({ name: 'recording.webm', type: 'audio/webm', model: 'gpt-4o-transcribe', language: 'zh',
+    bytes: 'synthetic webm audio' }));
+  // Up to 55 seconds, and the small voice inputs that send no duration, stay with Google's recognizer.
+  for (const duration of ['55000', '3000', undefined]) {
+    const response = await handleSpeechTranscribe(db, request('audio/webm;codecs=opus', duration), env, origin);
+    assert.equal((await response.json()).data.text, '短录音');
+  }
+  assert.equal(google.length, 3);
+  assert.equal(openai.length, 3);
+});
+
 test('speech transcribe maps upstream errors and clears cached token on 403', async t => {
   clearSpeechTokenCache();
   const { db, owner, sessionToken, csrfToken } = createDb(t);

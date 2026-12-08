@@ -727,6 +727,7 @@ html[data-mobile-keyboard="true"] .app-voice-button { display:none; }
 }
 .app-voice-overlay[hidden] { display:none; }
 .app-voice-overlay .app-voice-retry { margin-top:10px; min-height:44px; }
+.app-voice-overlay .app-voice-dismiss { margin-top:10px; margin-left:8px; min-height:44px; } /* 2026-12-08: every card can be closed */
 .app-voice-overlay p { margin:0; }
 .app-voice-overlay .app-voice-state { font-size:13px; color:var(--ink-2); }
 .app-voice-overlay .app-voice-text { margin-top:8px; font-size:18px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }

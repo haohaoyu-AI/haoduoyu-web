@@ -26,6 +26,14 @@ const SHORT_RECORDING_MS = 55000;
 // more than this much later, the live text may miss the first words, so the whole recording is transcribed instead.
 const NATIVE_LIVE_LATE_MS = 500, LIVE_CONNECT_MS = 10000, LIVE_DIAGNOSTICS_KEY = 'haoduoyu:voice-live';
 const shortMessage = '说得太短了，请再试一次。';
+// 网站侧开关 (2026-12-08, Claude). App 5.2.5–5.2.7 can record with the phone's own recorder, but on the owner's phone that
+// left a 「没有听清录音内容。 / 点这里重试」 card coming back on every start. Off: every App version records on this page
+// again (getUserMedia, live captions, the whole recording as fallback), as App 5.2.4 and the Edge PWA do. The App's
+// native code stays unused; switching it back on takes only a website release, no new APK.
+const NATIVE_RECORDING_ENABLED = false;
+// The commit sent on release carries this id, so OpenAI's answer to it can be told apart from other errors.
+const COMMIT_EVENT_ID = 'haoduoyu_release_commit';
+const recovering = new Set(); // recordings the App handed back on its own, retried without the progress line
 const voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : '';
 let voiceSession = null, voiceMounted = false;
 
@@ -33,8 +41,13 @@ export function appVoiceAvailable() {
   return typeof window !== 'undefined' && typeof window.HaoduoyuApp?.version === 'string';
 }
 
-function hasNativeRecording() {
+/** App 5.2.5 and later: it can record by itself and hands back recordings it still holds, until the page confirms them. */
+function nativeBridge() {
   return window.HaoduoyuApp?.nativeRecord === true || window.HaoduoyuApp?.nativeRecordStream === true;
+}
+
+function hasNativeRecording() {
+  return NATIVE_RECORDING_ENABLED && nativeBridge();
 }
 
 function voiceAuthHeaders() {
@@ -62,7 +75,7 @@ function voiceOverlay() {
 }
 
 function voicePaint() {
-  if (hasNativeRecording()) paintNativeUploads();
+  if (nativeBridge()) paintNativeUploads();
   const box = voiceOverlay(), button = document.getElementById('app-voice-button');
   if (!voiceSession) {
     box.hidden = true; button?.classList.remove('is-recording', 'is-cancel', 'is-tap', 'is-ready');
@@ -128,34 +141,63 @@ function voiceStopAll(s) {
 
 function voiceCreateSession() {
   const s = {
-    startedAt: Date.now(), order: [], parts: new Map(), finals: new Map(), chunks: [], live: false, failedLive: false,
-    cancelling: false, saving: false, done: false, waiters: [],
+    startedAt: Date.now(), order: [], parts: new Map(), finals: new Map(), committed: new Set(), chunks: [],
+    live: false, failedLive: false, cancelling: false, saving: false, done: false, waiters: [],
     text() { return s.order.map(id => s.finals.get(id) ?? s.parts.get(id) ?? '').join('').trim(); },
   };
   return s;
 }
 
+/** OpenAI refused the commit sent on release, normally because a pause had just committed everything already. */
+function voiceCommitRefused(event) {
+  return event.type === 'error' && (event.error?.code === 'input_audio_buffer_commit_empty'
+    || event.error?.event_id === COMMIT_EVENT_ID);
+}
+
+/** The release is fully transcribed: OpenAI answered its commit and every committed item has its final text. */
+export function voiceSettled(s) {
+  return Boolean(s.commitAnswered) && [...s.committed].every(id => s.finals.has(id));
+}
+
+// 2026-12-08 (Claude): gpt-4o-mini-transcribe with server_vad (#330) commits each pause by itself, so one recording
+// becomes several items. Each keeps its own text under its item id and they join in speaking order, so a later
+// sentence never replaces an earlier one. After release, the page waits for the answer to its own commit (a new item,
+// or input_audio_buffer_commit_empty when a pause had just committed everything), then for every committed item.
+// Items only announced by speech_started are not waited for: a commit during speech may give the audio a new id.
 function voiceOnEvent(s, raw) {
   let event; try { event = JSON.parse(raw); } catch { return; }
-  if (s.streamRequested && ['error', 'conversation.item.input_audio_transcription.failed'].includes(event.type)) {
+  const refused = voiceCommitRefused(event);
+  if (s.streamRequested && !refused && ['error', 'conversation.item.input_audio_transcription.failed'].includes(event.type)) {
     const code = event.error?.code;
     if (typeof code === 'string' && /^[a-z0-9_.]{1,64}$/.test(code)) s.liveDetail = { ...s.liveDetail, peerError: code };
     closeNativeStream(s, event.type === 'error' ? 'E1' : 'E2'); return;
   }
-  const id = event.item_id;
-  if (id && !s.order.includes(id) && /input_audio/.test(event.type || '')) s.order.push(id);
-  if (event.type === 'conversation.item.input_audio_transcription.delta' && id) {
+  const id = event.item_id, type = event.type || '';
+  if (id && !s.order.includes(id) && /input_audio/.test(type)) s.order.push(id);
+  // After the release commit, input_audio_buffer.committed answers it (or, should that event be missed, the first
+  // transcript event of an item not seen before).
+  if (s.commitSent && (type === 'input_audio_buffer.committed'
+    || id && !s.committed.has(id) && /^conversation\.item\.input_audio_transcription\./.test(type))) s.commitAnswered = true;
+  if (type === 'input_audio_buffer.committed' && id) {
+    s.committed.add(id);
+  } else if (type === 'conversation.item.input_audio_transcription.delta' && id) {
+    s.committed.add(id);
     s.parts.set(id, (s.parts.get(id) || '') + (event.delta || ''));
-  } else if (event.type === 'conversation.item.input_audio_transcription.completed' && id) {
+  } else if (type === 'conversation.item.input_audio_transcription.completed' && id) {
+    s.committed.add(id);
     s.finals.set(id, event.transcript || '');
-    if (s.finalNative && s.order.every(item => s.finals.has(item))) s.finalNative(s.text());
-  } else if (event.type === 'conversation.item.input_audio_transcription.failed' && id) {
+  } else if (type === 'conversation.item.input_audio_transcription.failed' && id) {
+    s.committed.add(id);
     s.finals.set(id, s.parts.get(id) || '');
+  } else if (refused && s.commitSent) {
+    // Not a failure: the words already heard stay, and nothing more is coming for this commit.
+    s.commitAnswered = true;
   } else return;
   // Words already shown stay with the recording, in case the whole-recording transcription hears nothing.
   const row = s.nativeId && recordings.get(s.nativeId);
   if (row && !row.saved) row.draft = s.text();
   if (voiceSession === s) voicePaint();
+  if (s.finalNative && voiceSettled(s)) s.finalNative(s.text());
   s.waiters.splice(0).forEach(resolve => resolve());
 }
 
@@ -286,7 +328,8 @@ async function finishNativeLive(s, event) {
     return await new Promise((resolve, reject) => {
       const timer = setTimeout(() => resolve(''), VOICE_FINAL_WAIT_MS);
       s.finalNative = text => { clearTimeout(timer); resolve(text); };
-      try { s.channel.send(JSON.stringify({type:'input_audio_buffer.commit'})); }
+      s.commitSent = true;
+      try { s.channel.send(JSON.stringify({type:'input_audio_buffer.commit', event_id:COMMIT_EVENT_ID})); }
       catch (error) { clearTimeout(timer); reject(error); }
     });
   } catch { return ''; }
@@ -317,9 +360,24 @@ function transcriptionHint(duration) {
   return Number.isFinite(duration) && duration <= SHORT_RECORDING_MS ? '说完一两秒后出字' : '录音较长，转文字要稍等一会儿';
 }
 
+/**
+ * Done with a recording that will not become a note: it was empty, or the person closed its card (2026-12-08, Claude).
+ * The audio goes; a small receipt stays, as for a saved one, so an App replay of it is only confirmed. The App deletes
+ * its own copy on the ack and stops handing it back.
+ */
+function dismissNative(id, owner) {
+  nativeFailures.delete(id);
+  recovering.delete(id);
+  recordings.delete(id);
+  void nativeRecordStorage('put', { id, owner, dismissed: true }).catch(() => {});
+  sendNativeRecord(id, 'ack');
+}
+
 function paintNativeUploads() {
   const owner = voiceOwner();
-  const rows = [...recordings.values()].filter(row => row.owner === owner && (row.awaitingAudio || row.blob));
+  // Recordings the App hands back by itself are retried out of sight; only a real problem shows their card.
+  const rows = [...recordings.values()].filter(row => row.owner === owner && (row.awaitingAudio || row.blob)
+    && (!recovering.has(row.id) || nativeFailures.has(row.id)));
   const failed = rows.find(row => nativeFailures.has(row.id));
   let panel = document.getElementById('app-voice-uploads');
   if (!panel && !rows.length) return;
@@ -339,7 +397,11 @@ function paintNativeUploads() {
   const retry = voiceEl('button', 'btn primary app-voice-retry', '点这里重试');
   retry.type = 'button';
   retry.onclick = () => void processNative(failed.id);
-  panel.append(retry);
+  // 2026-12-08: every card can be closed. 关闭 lets this recording go for good, on the page and in the App.
+  const close = voiceEl('button', 'btn text app-voice-dismiss', '关闭');
+  close.type = 'button';
+  close.onclick = () => { dismissNative(failed.id, failed.owner); paintNativeUploads(); };
+  panel.append(retry, close);
 }
 
 async function persistNative(row) {
@@ -348,16 +410,22 @@ async function persistNative(row) {
   await nativeRecordStorage('put', row).catch(() => {});
 }
 
-async function processNative(id, event, liveText) {
+// A recording arrives fresh (the person just let go on this page) or recovered: at start, on return to the App, or
+// when the App hands back one it still holds. 2026-12-08 (Claude): one that is empty (no bytes, or transcribed as
+// nothing) is let go at once, with a toast only when fresh, so 「没有听清录音内容。」 can no longer come back on every
+// start. Network or server trouble keeps the recording; its card offers 点这里重试 and 关闭.
+// Answers 'saved' or 'cleared' when the recording is done with.
+async function processNative(id, event, liveText, recover = false) {
   if (nativeBusy.has(id)) return;
   nativeBusy.add(id);
+  if (recover) recovering.add(id); else recovering.delete(id);
   let row;
   try {
     row = recordings.get(id) || await nativeRecordStorage('get', id).catch(() => null);
     if (!row) return;
     delete row.awaitingAudio;
-    if (row.saved) { sendNativeRecord(id, 'ack'); return; }
-    if (!row.blob && event?.base64) {
+    if (row.saved || row.dismissed) { sendNativeRecord(id, 'ack'); return; }
+    if (!row.blob && typeof event?.base64 === 'string') {
       const decoded = atob(event.base64), bytes = new Uint8Array(decoded.length);
       for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
       row.blob = new Blob([bytes], { type: 'audio/mp4' });
@@ -372,8 +440,13 @@ async function processNative(id, event, liveText) {
     nativeFailures.delete(id);
     paintNativeUploads();
     if (!row.text) {
-      row.text = await voiceUpload(row.blob, { 'X-Audio-Duration-Ms': String(row.duration) }) || row.draft || '';
-      if (!row.text) throw new Error('没有听清录音内容。');
+      const heard = row.blob.size ? await voiceUpload(row.blob, { 'X-Audio-Duration-Ms': String(row.duration) }) : '';
+      row.text = heard || row.draft || '';
+      if (!row.text) {
+        dismissNative(id, row.owner);
+        if (!recover) toast('没有听清，请再说一次。', true);
+        return 'cleared';
+      }
       await persistNative(row);
     }
     if (document.hidden || row.owner !== voiceOwner()) return;
@@ -381,15 +454,21 @@ async function processNative(id, event, liveText) {
     if (document.hidden || row.owner !== voiceOwner()) return;
     await saveRecordedNote(row.id, row.text, row.date);
     await persistNative({ id, owner: row.owner, saved: true });
+    recovering.delete(id);
     sendNativeRecord(id, 'ack');
     haptic();
     toast('已存进碎碎念');
     setDailyNotesRouteDate('');
     if (state.page !== 'notes') await navigate('notes');
+    return 'saved';
   } catch (error) {
     if (row?.blob && !recordings.get(id)?.saved) {
       if (error.code === 'NOTES_TODAY_ONLY') { delete row.date; await persistNative(row); }
       nativeFailures.set(id, /[㐀-鿿]/u.test(error.message) ? error.message : '录音还在，可以稍后再试。');
+    } else if (row && !row.blob && recover) {
+      // The App handed back audio that cannot be read: nothing to keep.
+      dismissNative(id, row.owner);
+      return 'cleared';
     } else if (!row?.blob) toast('录音读取失败，请返回 App 再试一次。', true);
   } finally {
     nativeBusy.delete(id);
@@ -403,7 +482,11 @@ async function resumeNative() {
   const stored = await nativeRecordStorage('list', owner).catch(() => []);
   if (owner !== voiceOwner()) return;
   for (const row of stored) if (row.blob && !recordings.has(row.id)) recordings.set(row.id, row);
-  for (const row of recordings.values()) if (row.owner === owner && row.blob) await processNative(row.id);
+  let cleared = 0;
+  for (const row of [...recordings.values()]) {
+    if (row.owner === owner && row.blob && await processNative(row.id, undefined, undefined, true) === 'cleared') cleared++;
+  }
+  if (cleared) console.info(`[好多鱼录音] 自动清理了 ${cleared} 段没有内容的旧录音`);
   paintNativeUploads();
 }
 
@@ -424,8 +507,12 @@ async function onNativeRecord(event) {
   if (event.event === 'finished') {
     if (active?.finishing) return;
     if (active) { active.finishing = true; clearTimeout(active.streamTimeout); }
+    // Anything but the recording this page just ended is the App handing back one it still holds.
+    const fresh = Boolean(s || recordings.get(event.id)?.awaitingAudio);
     if (s) { s.done = true; nativeRelease(s); }
-    return processNative(event.id, event, active && finishNativeLive(active, event));
+    const result = await processNative(event.id, event, active && finishNativeLive(active, event), !fresh);
+    if (result === 'cleared' && !fresh) console.info('[好多鱼录音] 自动清理了 App 交回的 1 段没有内容的旧录音');
+    return result;
   }
   if (event.event === 'started' && s && !s.recordingAt) {
     clearTimeout(s.limit);
@@ -502,7 +589,7 @@ function voiceWaitForFinals(s) {
   return new Promise(resolve => {
     const deadline = setTimeout(resolve, VOICE_FINAL_WAIT_MS);
     const check = () => {
-      if (s.order.length && s.order.every(id => s.finals.has(id))) { clearTimeout(deadline); resolve(); }
+      if (voiceSettled(s)) { clearTimeout(deadline); resolve(); }
       else s.waiters.push(check);
     };
     check();
@@ -515,7 +602,9 @@ async function voiceTranscribeRecording(s) {
   }
   if (!s.chunks.length) return '';
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
-  return voiceUpload(blob);
+  // 2026-12-08: the length lets the server send recordings over 55 seconds to file transcription (Google's limit is one minute).
+  const durationMs = Math.max(1, Date.now() - (s.recordingAt || s.startedAt));
+  return voiceUpload(blob, { 'X-Audio-Duration-Ms': String(durationMs) });
 }
 
 async function voiceUpload(blob, extraHeaders = {}) {
@@ -528,7 +617,11 @@ async function voiceUpload(blob, extraHeaders = {}) {
     const reason = payload?.error?.message;
     throw new Error(typeof reason === 'string' && /[㐀-鿿]/u.test(reason) ? reason : '语音识别失败，请稍后重试。');
   }
-  return String(payload?.data?.text ?? payload?.text ?? '').trim();
+  // 2026-12-08: only this site's own answer can say "nothing heard". Any other page answering 200 (a Wi-Fi sign-in page,
+  // a gateway) is a failure, so a recording kept for retry is never let go as empty.
+  const text = payload?.data?.text ?? payload?.text;
+  if (typeof text !== 'string') throw new Error('语音识别失败，请稍后重试。');
+  return text.trim();
 }
 
 async function voiceFinish(cancel) {
@@ -560,7 +653,8 @@ async function voiceFinish(cancel) {
   try {
     let liveText = '';
     if (s.live && s.channel?.readyState === 'open') {
-      s.channel.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+      s.commitSent = true;
+      s.channel.send(JSON.stringify({ type: 'input_audio_buffer.commit', event_id: COMMIT_EVENT_ID }));
       await voiceWaitForFinals(s);
       liveText = s.text();
     }
@@ -640,7 +734,9 @@ function voiceOnHidden() {
 export function mountAppVoiceButton() {
   if (voiceMounted || !appVoiceAvailable() || typeof document === 'undefined') return;
   voiceMounted = true;
-  if (hasNativeRecording()) {
+  // Kept while native recording is off: the App asks for this receiver every second while it still holds recordings,
+  // and hands each one over once it exists. Each is then saved, or let go when empty, and confirmed with an ack.
+  if (nativeBridge()) {
     window.__haoduoyuNativeRecord = onNativeRecord;
     window.addEventListener('haoduoyu:session-ready', resumeNative);
     document.addEventListener('visibilitychange', resumeNative);
