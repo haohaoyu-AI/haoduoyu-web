@@ -24,7 +24,7 @@ export const aiKeyPanel=()=>`<section class="ai-settings" id="ai-key-settings">$
 function paint(){const node=document.querySelector('#ai-key-settings');if(node)node.innerHTML=contents();}
 function update(data){keys=data.keys;serverDefault=data.serverDefaultOpenAi;loaded=true;paint();}
 export async function loadKeyList(){try{update(await apiNetwork('/ai-keys'));}catch(error){message=error.message;paint();}}
-async function save(route,body){
+async function saveAiKey(route,body){
   if(busy)return;
   busy=true;
   try{const data=await apiNetwork('/ai-keys/'+route,{method:'POST',body});message='已保存';update(data);void settingsChanged();}
@@ -40,8 +40,8 @@ export function registerKeySettings(onChanged){
     if(event.target.id!=='ai-key-form')return;
     event.preventDefault();
     const fields=Object.fromEntries(new FormData(event.target));
-    if(event.target.dataset.replace)void save('replace',{id:event.target.dataset.replace,key:fields.key});
-    else void save('import',{keys:[fields]});
+    if(event.target.dataset.replace)void saveAiKey('replace',{id:event.target.dataset.replace,key:fields.key});
+    else void saveAiKey('import',{keys:[fields]});
   });
   document.addEventListener('click',event=>{
     const target=event.target.closest?.('[data-key-action]');
@@ -55,7 +55,7 @@ export function registerKeySettings(onChanged){
       form.elements.type.value=row.type;form.elements.note.value=row.note;
       form.querySelector('button').textContent='保存替换';form.elements.key.focus();
     }else if(action==='delete'){
-      if(confirm('删除这把 AI 钥匙？'))void save('delete',{id});
-    }else void save('move',{id,direction:action==='up'?-1:1});
+      if(confirm('删除这把 AI 钥匙？'))void saveAiKey('delete',{id});
+    }else void saveAiKey('move',{id,direction:action==='up'?-1:1});
   });
 }

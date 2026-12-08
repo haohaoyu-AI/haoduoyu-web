@@ -4149,7 +4149,7 @@ function createWritingActions(context) {
       }
     }
   }
-  async function save2(date2) {
+  async function save(date2) {
     const item = page(date2);
     stopTimer(item);
     if (context.disposed || !item.canEdit || !item.loaded || item.loading || item.pending || ["conflict", "unknown"].includes(item.phase) || !item.dirty) return;
@@ -4177,7 +4177,7 @@ function createWritingActions(context) {
     if (context.disposed || !item.canEdit || !item.loaded || !item.deleted || item.pending || item.dirty || ["conflict", "unknown"].includes(item.phase)) return;
     return send(item, { kind: "restore", text: "", version: item.version, saveId: uuid6() });
   }
-  return { save: save2, deletePage, restorePage, retryPending };
+  return { save, deletePage, restorePage, retryPending };
 }
 function createResolutionActions(context) {
   const { page, emit: emit2, stopTimer, adopt, matches: matches3, accepted } = context;
@@ -4236,8 +4236,8 @@ function createResolutionActions(context) {
 function createDailyNotesStore(options3) {
   const context = createDailyNotesContext(options3);
   Object.assign(context, createReadingActions(context), createWritingActions(context), createResolutionActions(context));
-  const { page, pages, read: read2, edit, save: save2, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose } = context;
-  return { page, pages, read: read2, edit, save: save2, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose };
+  const { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose } = context;
+  return { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose };
 }
 var DAILY_NOTES_MAX_BYTES, routeDate, routeCategory, dailyNotesRouteCategory;
 var init_daily_notes_state = __esm({
@@ -11389,7 +11389,7 @@ function createEntryRecoveryActions(context) {
 function createEntryPersistActions(context) {
   const { category, page, entry, entries, emit: emit2, stopTimer } = context;
   const { uuid: uuid6, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context.options;
-  async function save2(id2) {
+  async function save(id2) {
     const item = entry(id2);
     if (!item) return;
     stopTimer(item);
@@ -11500,7 +11500,7 @@ function createEntryPersistActions(context) {
       }
     }
   }
-  return { save: save2, deleteEntry };
+  return { save, deleteEntry };
 }
 function createEntryWritingActions(context) {
   const { category, page, entry, entries, emit: emit2, stopTimer, adopt, schedule } = context;
@@ -11584,13 +11584,13 @@ function createEntryWritingActions(context) {
     }
   }
   context.send = send;
-  const { save: save2, deleteEntry } = createEntryPersistActions(context);
+  const { save, deleteEntry } = createEntryPersistActions(context);
   async function restoreEntry(id2) {
     const item = entry(id2);
     if (!item || context.disposed || !item.canEdit || !item.deleted || item.pending || blocked(item)) return;
     return send(item, { kind: "restore", version: persistedVersion(item), saveId: uuid6() });
   }
-  return { matches: matches3, accepted, acceptedLocal, send, save: save2, deleteEntry, restoreEntry };
+  return { matches: matches3, accepted, acceptedLocal, send, save, deleteEntry, restoreEntry };
 }
 function createEntryResolutionActions(context) {
   const { category, entry, emit: emit2, stopTimer, adopt, matches: matches3, accepted, acceptedLocal } = context;
@@ -11711,7 +11711,7 @@ function createNoteEntriesStore(options3) {
     readOne,
     edit,
     relabelDraft,
-    save: save2,
+    save,
     deleteEntry,
     restoreEntry,
     reconcile,
@@ -11740,7 +11740,7 @@ function createNoteEntriesStore(options3) {
     readOne,
     edit,
     relabelDraft,
-    save: save2,
+    save,
     deleteEntry,
     restoreEntry,
     reconcile,
@@ -12093,12 +12093,12 @@ function paintEntryEditor(node4, item, confirmId, labels4, labelsVerified) {
   reader.hidden = !item.deleted;
   find(".note-entry-actions").hidden = !item.canEdit;
   const busy3 = Boolean(item.pending) || ["conflict", "unknown"].includes(item.phase);
-  const save2 = find('[data-note-entry-action="save"]');
-  save2.hidden = item.deleted || !item.canEdit;
+  const save = find('[data-note-entry-action="save"]');
+  save.hidden = item.deleted || !item.canEdit;
   const sendLabel = item.pending ? "发送中…" : item.phase === "error" ? "重试发送" : "发送";
-  save2.setAttribute("aria-label", sendLabel);
-  save2.setAttribute("title", sendLabel);
-  save2.disabled = busy3 || !item.dirty || item.composing || item.phase === "oversize";
+  save.setAttribute("aria-label", sendLabel);
+  save.setAttribute("title", sendLabel);
+  save.disabled = busy3 || !item.dirty || item.composing || item.phase === "oversize";
   const voice = find('[data-action="voice-toggle"]');
   if (voice) {
     voice.hidden = item.deleted || !item.canEdit || !state.me;
@@ -12389,10 +12389,10 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
     paint5();
   }
   const session = { date: date2, page, owner: () => owner2, visible: visible3, isGuest, paint: paint5, active: active5, get, adopt, request: request2, uuid: uuid6 };
-  async function save2() {
+  async function save() {
     await saveDiaryTitle(session);
   }
-  return { paint: paint5, load: load2, edit, save: save2, login: onLogin };
+  return { paint: paint5, load: load2, edit, save, login: onLogin };
 }
 
 // web/note-label-pins.mjs
@@ -12845,11 +12845,11 @@ function contextEditor(section) {
   area.rows = 3;
   area.value = view2.data?.context || "";
   area.placeholder = "写给 AI 的背景：长期情况、你的习惯说法等。只用于生成小结。";
-  const save2 = el2("button", "btn text", view2.busy === "context" ? "保存中…" : "保存说明");
-  save2.type = "button";
-  save2.disabled = Boolean(view2.busy);
-  save2.addEventListener("click", () => saveContext(section, area.value));
-  details.append(el2("summary", "", "背景说明"), area, save2);
+  const save = el2("button", "btn text", view2.busy === "context" ? "保存中…" : "保存说明");
+  save.type = "button";
+  save.disabled = Boolean(view2.busy);
+  save.addEventListener("click", () => saveContext(section, area.value));
+  details.append(el2("summary", "", "背景说明"), area, save);
   return details;
 }
 function draw(section) {
@@ -16488,7 +16488,7 @@ var AI_FEATURES_SHOWN = [
   ["recording", "桌面录音先转成文字，再按钥匙顺序整理要点。"]
 ];
 var MODELS_NOTE = "模型列表来自你的 API 账号。每个功能都可以选 OpenAI 或 Gemini 的模型。强度只对支持推理强度的模型有效，不支持时会自动忽略。";
-var GEMINI_MISSING = "需要 Gemini 时，在 AI 钥匙里添加一把，再刷新模型列表。";
+var GEMINI_MISSING = "还没有放 Gemini 密钥。可以在 AI 钥匙里添加一把。";
 var providerOf = (id2) => /^gemini-/i.test(id2) ? "Gemini · " : "OpenAI · ";
 var SMALL_MODEL = /(?:^|[-_.])mini|nano|lite|flash|small/i;
 var AI_EFFORT_LABELS = [["", "模型默认"], ["low", "低"], ["medium", "中"], ["high", "高"]];
@@ -19300,7 +19300,7 @@ async function loadKeyList() {
     paint3();
   }
 }
-async function save(route2, body4) {
+async function saveAiKey(route2, body4) {
   if (busy2) return;
   busy2 = true;
   try {
@@ -19325,8 +19325,8 @@ function registerKeySettings(onChanged) {
     if (event.target.id !== "ai-key-form") return;
     event.preventDefault();
     const fields4 = Object.fromEntries(new FormData(event.target));
-    if (event.target.dataset.replace) void save("replace", { id: event.target.dataset.replace, key: fields4.key });
-    else void save("import", { keys: [fields4] });
+    if (event.target.dataset.replace) void saveAiKey("replace", { id: event.target.dataset.replace, key: fields4.key });
+    else void saveAiKey("import", { keys: [fields4] });
   });
   document.addEventListener("click", (event) => {
     const target = event.target.closest?.("[data-key-action]");
@@ -19342,8 +19342,8 @@ function registerKeySettings(onChanged) {
       form.querySelector("button").textContent = "保存替换";
       form.elements.key.focus();
     } else if (action === "delete") {
-      if (confirm("删除这把 AI 钥匙？")) void save("delete", { id: id2 });
-    } else void save("move", { id: id2, direction: action === "up" ? -1 : 1 });
+      if (confirm("删除这把 AI 钥匙？")) void saveAiKey("delete", { id: id2 });
+    } else void saveAiKey("move", { id: id2, direction: action === "up" ? -1 : 1 });
   });
 }
 

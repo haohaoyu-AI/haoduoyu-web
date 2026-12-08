@@ -13,7 +13,7 @@ export const AI_FEATURES_SHOWN = [
   ['recording', '桌面录音先转成文字，再按钥匙顺序整理要点。'],
 ];
 const MODELS_NOTE = '模型列表来自你的 API 账号。每个功能都可以选 OpenAI 或 Gemini 的模型。强度只对支持推理强度的模型有效，不支持时会自动忽略。';
-const GEMINI_MISSING = '需要 Gemini 时，在 AI 钥匙里添加一把，再刷新模型列表。';
+const GEMINI_MISSING = '还没有放 Gemini 密钥。可以在 AI 钥匙里添加一把。';
 const providerOf = id => /^gemini-/i.test(id) ? 'Gemini · ' : 'OpenAI · ';
 /** Small, fast models suit short jobs such as reading one to-do sentence. */
 // "gemini" itself contains "mini"; only a separate mini part counts.

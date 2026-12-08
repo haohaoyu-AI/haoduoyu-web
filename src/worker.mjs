@@ -285,6 +285,7 @@ async function handle(request,env,trace) {
   // No app handlers are registered for dispatch-owned sign-in/callback routes.
   if(path.startsWith(prefix+'/')) {
     if(!env.DB) throw fail(503,'CONFIGURATION','D1 绑定未配置');
+    env={...env,onAiFallback:provider=>{trace.fallbackProvider=provider;}};
     const origin=originFor(env),db=env.DB,route=path.slice(prefix.length);
     if(route==='/bootstrap'&&method==='POST') {await ensureControl(db);return bootstrap(db,request,env,origin);}
     if(route==='/snapshot'||route==='/snapshot/index')return handleSnapshot(db,request,route,env);
@@ -391,8 +392,7 @@ export default {
   async fetch(request,env) {
     const trace=requestTrace(request.method);
     let response,caughtError,didThrow=false;
-    let fallbackProvider;
-    try {response=await handle(request,{...env,onAiFallback:provider=>{fallbackProvider=provider;}},trace);} catch(error) {
+    try {response=await handle(request,env,trace);} catch(error) {
       caughtError=error;didThrow=true;
       try {
         const duplicate=/UNIQUE constraint failed/.test(String(error));
@@ -407,7 +407,7 @@ export default {
       }
     }
     response=withRequestId(response,trace);
-    if(response.ok&&fallbackProvider)response.headers.set('X-AI-Fallback',fallbackProvider);
+    if(response.ok&&trace.fallbackProvider)response.headers.set('X-AI-Fallback',trace.fallbackProvider);
     if(!response.headers.has('Cache-Control')) response.headers.set('Cache-Control','no-store');
     for(const [key,value] of Object.entries({
       'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',
