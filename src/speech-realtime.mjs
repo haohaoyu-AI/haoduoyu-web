@@ -16,7 +16,7 @@ import { openaiReviewSettings } from './openai-review.mjs';
 // by OpenAI's HTTP status (0 = no answer, 1 = unreadable answer). Diagnostics include only a bounded, sanitized error excerpt.
 const MAX_SDP_BYTES = 20000;
 const REQUEST_TIMEOUT_MS = 9000; // the app gives the whole connection 10 seconds
-const DEFAULT_MODEL = 'gpt-live-transcribe';
+const DEFAULT_MODEL = 'gpt-4o-mini-transcribe';
 const SECRETS_URL = 'https://api.openai.com/v1/realtime/client_secrets';
 const CALLS_URL = 'https://api.openai.com/v1/realtime/calls';
 const UPSTREAM_MESSAGE = '实时转写暂时连不上，请稍后再试';
@@ -26,6 +26,11 @@ export function realtimeTranscriptionSession(env = {}, { minimal = false } = {})
   const model = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(configured) ? configured : DEFAULT_MODEL;
   // The documented minimum, used once if OpenAI rejects the fuller description below.
   if (minimal) return { type: 'transcription', audio: { input: { transcription: { model } } } };
+  // 4o transcribes committed turns. Commit on pauses so captions can arrive before the user stops recording.
+  if (model === DEFAULT_MODEL) {
+    return { type: 'transcription', audio: { input: { transcription: { model, language: 'zh' },
+      turn_detection: { type: 'server_vad' } } } };
+  }
   // gpt-live-transcribe takes the plural languages list (zh-cn is a documented code) and no server VAD:
   // the app commits the audio itself when the recording ends.
   return { type: 'transcription', audio: { input: { transcription: { model, languages: ['zh-cn'] }, turn_detection: null } } };

@@ -64,15 +64,18 @@ const SECRET = 'ek_synthetic_' + 'y'.repeat(20);
 const SECRETS_URL = 'https://api.openai.com/v1/realtime/client_secrets';
 const CALLS_URL = 'https://api.openai.com/v1/realtime/calls';
 
-test('speech realtime: session is transcription-only, Chinese, gpt-live-transcribe by default', () => {
+test('speech realtime: session is transcription-only, Chinese, 4o mini transcribes pauses by default', () => {
   const session = realtimeTranscriptionSession({});
   assert.equal(session.type, 'transcription');
-  assert.deepEqual(session.audio.input.transcription, { model: 'gpt-live-transcribe', languages: ['zh-cn'] });
-  assert.equal(session.audio.input.turn_detection, null);
-  assert.equal(realtimeTranscriptionSession({ OPENAI_REALTIME_TRANSCRIBE_MODEL: 'bad model!' }).audio.input.transcription.model, 'gpt-live-transcribe');
+  assert.deepEqual(session.audio.input.transcription, { model: 'gpt-4o-mini-transcribe', language: 'zh' });
+  assert.deepEqual(session.audio.input.turn_detection, { type: 'server_vad' });
+  const live = realtimeTranscriptionSession({ OPENAI_REALTIME_TRANSCRIBE_MODEL: 'gpt-live-transcribe' });
+  assert.deepEqual(live.audio.input.transcription, { model: 'gpt-live-transcribe', languages: ['zh-cn'] });
+  assert.equal(live.audio.input.turn_detection, null);
+  assert.equal(realtimeTranscriptionSession({ OPENAI_REALTIME_TRANSCRIBE_MODEL: 'bad model!' }).audio.input.transcription.model, 'gpt-4o-mini-transcribe');
   // The documented minimum used for one retry: model only.
   assert.deepEqual(realtimeTranscriptionSession({}, { minimal: true }),
-    { type: 'transcription', audio: { input: { transcription: { model: 'gpt-live-transcribe' } } } });
+    { type: 'transcription', audio: { input: { transcription: { model: 'gpt-4o-mini-transcribe' } } } });
 });
 
 function realtimeEnv(t, upstream) {
