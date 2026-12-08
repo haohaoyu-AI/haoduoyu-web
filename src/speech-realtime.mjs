@@ -5,19 +5,30 @@ import { dailyNotesOwner } from './daily-notes.mjs';
 import { openaiReviewSettings } from './openai-review.mjs';
 
 // App 说话大按钮 (2026-12-06, Claude): live speech-to-text while the person is still speaking.
-// The phone sends its WebRTC offer here; the server forwards it to OpenAI with the server's own API key, so the key
-// never reaches the phone. The answer comes back and audio then flows phone → OpenAI directly; transcript deltas
-// arrive on the "oai-events" data channel. Nothing is saved here: the app saves the final text as a 碎碎念 itself.
+// The phone sends its WebRTC offer here and gets OpenAI's answer back; audio then flows phone → OpenAI directly and
+// transcript events arrive on the "oai-events" data channel. Nothing is saved here: the app saves the final text itself.
+//
+// 2026-12-08 (Claude, App 5.2.7): OpenAI documents WebRTC transcription as two steps. The server first creates a
+// short-lived key bound to a transcription session (/v1/realtime/client_secrets), then posts the phone's offer to
+// /v1/realtime/calls with that key. Sending the session and offer together, as before, is documented only for
+// conversation sessions, and production answered every phone with 502. Both keys stay on the server.
+// A failure answers 502 with a short reason the app shows in its one-line hint: S = key step, C = call step, followed
+// by OpenAI's HTTP status (0 = no answer, 1 = unreadable answer). Only OpenAI's short error identifiers are passed on.
 const MAX_SDP_BYTES = 20000;
-const REQUEST_TIMEOUT_MS = 15000;
+const REQUEST_TIMEOUT_MS = 9000; // the app gives the whole connection 10 seconds
 const DEFAULT_MODEL = 'gpt-live-transcribe';
+const SECRETS_URL = 'https://api.openai.com/v1/realtime/client_secrets';
 const CALLS_URL = 'https://api.openai.com/v1/realtime/calls';
+const UPSTREAM_MESSAGE = '实时转写暂时连不上，请稍后再试';
 
-export function realtimeTranscriptionSession(env = {}) {
+export function realtimeTranscriptionSession(env = {}, { minimal = false } = {}) {
   const configured = typeof env.OPENAI_REALTIME_TRANSCRIBE_MODEL === 'string' ? env.OPENAI_REALTIME_TRANSCRIBE_MODEL.trim() : '';
   const model = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(configured) ? configured : DEFAULT_MODEL;
-  // gpt-live-transcribe takes the plural languages list and no server VAD: the app commits when the button is let go.
-  return { type: 'transcription', audio: { input: { transcription: { model, languages: ['zh'] } } } };
+  // The documented minimum, used once if OpenAI rejects the fuller description below.
+  if (minimal) return { type: 'transcription', audio: { input: { transcription: { model } } } };
+  // gpt-live-transcribe takes the plural languages list (zh-cn is a documented code) and no server VAD:
+  // the app commits the audio itself when the recording ends.
+  return { type: 'transcription', audio: { input: { transcription: { model, languages: ['zh-cn'] }, turn_detection: null } } };
 }
 
 async function readSdp(request) {
@@ -26,6 +37,70 @@ async function readSdp(request) {
     throw fail(400, 'VALIDATION_ERROR', '无效的语音连接请求');
   }
   return text;
+}
+
+const identifier = (value, pattern) => typeof value === 'string' && pattern.test(value) && !/sk-|ek_|bearer/i.test(value) ? value : undefined;
+
+/** OpenAI's own short error identifiers only; never its message, which can quote parts of a key. */
+async function upstreamDetail(response) {
+  const detail = { status: response.status };
+  const requestId = identifier(response.headers?.get?.('x-request-id'), /^req_[A-Za-z0-9]{1,64}$/);
+  if (requestId) detail.request_id = requestId;
+  let body = null;
+  try { body = JSON.parse(await response.text()); } catch { /* Not JSON: the status is enough. */ }
+  const error = body && typeof body === 'object' ? body.error : null;
+  for (const [field, pattern] of [['type', /^[a-z0-9_.]{1,64}$/], ['code', /^[a-z0-9_.]{1,64}$/],
+    ['param', /^[A-Za-z0-9_.[\]]{1,120}$/]]) {
+    const value = identifier(error?.[field], pattern);
+    if (value) detail[field] = value;
+  }
+  return detail;
+}
+
+async function send(fetchFn, url, init) {
+  try { return await fetchFn(url, { ...init, redirect: 'manual' }); }
+  catch { return null; }
+}
+
+async function createClientSecret(fetchFn, key, env, signal) {
+  let failure;
+  for (const minimal of [false, true]) {
+    const response = await send(fetchFn, SECRETS_URL, {
+      method: 'POST', signal,
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session: realtimeTranscriptionSession(env, { minimal }) }),
+    });
+    if (!response) return { failure: { reason: 'S0', stage: 'secret', upstream: { status: 0 } } };
+    if (response.ok) {
+      const data = await response.json().catch(() => null);
+      const value = typeof data?.value === 'string' ? data.value : data?.client_secret?.value;
+      if (typeof value === 'string' && /^[\x21-\x7e]{8,2048}$/.test(value)) return { value, minimal };
+      return { failure: { reason: 'S1', stage: 'secret', upstream: { status: response.status } } };
+    }
+    failure = { reason: 'S' + response.status, stage: 'secret', upstream: await upstreamDetail(response) };
+    // Only a rejected session description is worth one retry with the documented minimum.
+    if (response.status !== 400) break;
+  }
+  return { failure };
+}
+
+async function connectCall(fetchFn, secret, sdp, signal) {
+  const response = await send(fetchFn, CALLS_URL, {
+    method: 'POST', signal, headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/sdp' }, body: sdp,
+  });
+  if (!response) return { failure: { reason: 'C0', stage: 'call', upstream: { status: 0 } } };
+  if (!response.ok) return { failure: { reason: 'C' + response.status, stage: 'call', upstream: await upstreamDetail(response) } };
+  const answer = await response.text().catch(() => '');
+  if (!answer.startsWith('v=0')) return { failure: { reason: 'C1', stage: 'call', upstream: { status: response.status } } };
+  return { answer };
+}
+
+function upstreamFailure(failure, startedAt) {
+  const elapsed_ms = Date.now() - startedAt;
+  // One structured line for the Worker log, made of the same short fields the app receives.
+  try { console.warn(JSON.stringify({ event: 'speech_realtime_upstream', ...failure, elapsed_ms })); } catch { /* Logging is optional. */ }
+  return Response.json({ error: { code: 'SPEECH_UPSTREAM_FAILED', message: UPSTREAM_MESSAGE, ...failure, elapsed_ms } },
+    { status: 502, headers: { 'Cache-Control': 'no-store' } });
 }
 
 /** POST /speech/realtime (body: SDP offer) → SDP answer from OpenAI. */
@@ -41,27 +116,18 @@ export async function handleSpeechRealtime(db, request, env, origin) {
   if (!key) throw fail(503, 'SPEECH_NOT_CONFIGURED', '实时转写尚未配置 OpenAI 密钥');
   const sdp = await readSdp(request);
 
-  const form = new FormData();
-  form.set('sdp', sdp);
-  form.set('session', JSON.stringify(realtimeTranscriptionSession(env)));
   const fetchFn = typeof env?.SPEECH_FETCH === 'function' ? env.SPEECH_FETCH : fetch;
+  const startedAt = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-  let upstream;
   try {
-    upstream = await fetchFn(CALLS_URL, {
-      method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, signal: controller.signal,
-    });
-  } catch {
-    throw fail(502, 'SPEECH_UPSTREAM_FAILED', '实时转写暂时连不上，请稍后再试');
+    const secret = await createClientSecret(fetchFn, key, env, controller.signal);
+    if (secret.failure) return upstreamFailure(secret.failure, startedAt);
+    const call = await connectCall(fetchFn, secret.value, sdp, controller.signal);
+    if (call.failure) return upstreamFailure(call.failure, startedAt);
+    return new Response(call.answer, { status: 201, headers: { 'Content-Type': 'application/sdp', 'Cache-Control': 'no-store',
+      'X-Haoduoyu-Speech-Session': secret.minimal ? 'minimal' : 'full' } });
   } finally {
     clearTimeout(timer);
   }
-  if (!upstream.ok) {
-    await upstream.body?.cancel?.().catch(() => {});
-    throw fail(502, 'SPEECH_UPSTREAM_FAILED', '实时转写暂时连不上，请稍后再试');
-  }
-  const answer = await upstream.text();
-  if (!answer.startsWith('v=0')) throw fail(502, 'SPEECH_UPSTREAM_FAILED', '实时转写暂时连不上，请稍后再试');
-  return new Response(answer, { status: 201, headers: { 'Content-Type': 'application/sdp', 'Cache-Control': 'no-store' } });
 }

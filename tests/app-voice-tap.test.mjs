@@ -21,7 +21,7 @@ test('App 录音按钮：计时显示分:秒', () => {
 test('App 录音按钮：点按模式有取消按钮、计时和再点保存的提示', async () => {
   const source = await readFile(new URL('../web/app-voice-button.mjs', import.meta.url), 'utf8');
   assert.match(source, /'取消'/);
-  assert.match(source, /再点一下麦克风保存/);
+  assert.match(source, /再点一下保存/);
   assert.match(source, /VOICE_TAP_MAX_MS = 10 \* 60 \* 1000/);
   const css = await readFile(new URL('../public/mobile.css', import.meta.url), 'utf8');
   assert.match(css, /\.app-voice-button\.is-tap/);

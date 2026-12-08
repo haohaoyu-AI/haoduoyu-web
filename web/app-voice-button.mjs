@@ -22,6 +22,9 @@ const VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1000, VOICE_BITS = 32000;
 const nativeStreams = new Map();
 const recordings = new Map(), nativeBusy = new Set(), nativeFailures = new Map();
 const SHORT_RECORDING_MS = 55000;
+// 2026-12-08 (Claude, App 5.2.7): the App's caption microphone starts just after the whole recording. If it began
+// more than this much later, the live text may miss the first words, so the whole recording is transcribed instead.
+const NATIVE_LIVE_LATE_MS = 500, LIVE_CONNECT_MS = 10000, LIVE_DIAGNOSTICS_KEY = 'haoduoyu:voice-live';
 const shortMessage = '说得太短了，请再试一次。';
 const voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : '';
 let voiceSession = null, voiceMounted = false;
@@ -67,24 +70,18 @@ function voicePaint() {
     return;
   }
   box.hidden = false;
-  const text = voiceSession.text();
   // 2026-12-07: speech is kept from the moment the microphone records, so 「请说话」 shows only then (with a buzz).
   const ready = !!voiceSession.recordingAt;
-  box.querySelector('.app-voice-state').textContent = voiceSession.cancelling ? '松手取消' :
-    voiceSession.saving ? '正在保存…' : !ready ? '准备麦克风…' : voiceSession.live ? '正在听…' :
-    voiceSession.streamRequested && voiceSession.failedLive ? '正在录音，录完再出字' : '正在录音…';
-  box.querySelector('.app-voice-text').textContent = text || (voiceSession.saving ? '' : ready ? '请说话' : '');
   box.classList.toggle('is-ready', ready);
   button?.classList.toggle('is-ready', ready);
   const tap = voiceSession.tap && !voiceSession.saving, clock = box.querySelector('.app-voice-clock');
   clock.hidden = !tap;
   const clockStart = voiceSession.nativeId ? voiceSession.recordingAt : voiceSession.startedAt;
   clock.textContent = tap ? '● ' + voiceClock(clockStart ? Date.now() - clockStart : 0) : '';
-  box.querySelector('.app-voice-hint').textContent = tap ? '再点一下麦克风保存' : '松手保存 · 上滑取消';
-  if (voiceSession.nativeId && ready && (!voiceSession.streamRequested || voiceSession.failedLive)) {
-    box.querySelector('.app-voice-hint').textContent += ' · ' + transcriptionHint(Date.now() - voiceSession.recordingAt);
-  }
-  box.querySelector('.app-voice-hint').hidden = voiceSession.saving;
+  // 2026-12-08 (Claude): one hint sentence only; the line below it holds nothing but the words heard so far.
+  box.querySelector('.app-voice-state').textContent = voiceHint(voiceSession, ready, tap);
+  box.querySelector('.app-voice-text').textContent = voiceSession.text();
+  box.querySelector('.app-voice-hint').hidden = true;
   box.querySelector('.app-voice-cancel').hidden = !tap;
   box.classList.toggle('is-tap', tap);
   box.classList.toggle('is-cancel', voiceSession.cancelling);
@@ -93,6 +90,26 @@ function voicePaint() {
   button?.classList.toggle('is-tap', tap);
   button?.setAttribute('aria-label', tap ? '点一下保存录音' : '按住说话，或点一下开始录音、再点一下保存，存进碎碎念');
 }
+
+/** The single hint line. A failed live connection names its reason code so a screenshot is enough to diagnose it. */
+export function voiceHint(s, ready, tap) {
+  if (s.cancelling) return '松手取消';
+  if (s.saving) return '正在保存…';
+  if (!ready) return '准备麦克风…';
+  if (s.failedLive && s.liveReason) return `字幕没连上（${s.liveReason}），${tap ? '再点一下保存' : '松手保存'}并转成文字`;
+  if (s.failedLive || (s.nativeId && !s.streamRequested)) return `正在录音，${tap ? '再点一下保存' : '松手保存'}并转成文字`;
+  return (s.live ? '正在听，' : '请说话，') + (tap ? '再点一下保存' : '松手保存 · 上滑取消');
+}
+
+/** The last live-caption attempt, for chrome://inspect: reason code, step and timings only, never words. */
+function noteLive(s, outcome) {
+  const info = { at: new Date().toISOString(), outcome, reason: s.liveReason || null, session: s.liveSession || null,
+    connectMs: s.liveConnectMs ?? null, detail: s.liveDetail || null, app: window.HaoduoyuApp?.version || null };
+  window.__haoduoyuVoiceLive = info;
+  try { localStorage.setItem(LIVE_DIAGNOSTICS_KEY, JSON.stringify(info)); } catch { /* Diagnostics are optional. */ }
+}
+
+const liveFailure = reason => Object.assign(new Error('live ' + reason), { reason });
 
 export function voiceClock(ms) {
   const total = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(total / 60), sec = total % 60;
@@ -120,7 +137,9 @@ function voiceCreateSession() {
 function voiceOnEvent(s, raw) {
   let event; try { event = JSON.parse(raw); } catch { return; }
   if (s.streamRequested && ['error', 'conversation.item.input_audio_transcription.failed'].includes(event.type)) {
-    closeNativeStream(s); return;
+    const code = event.error?.code;
+    if (typeof code === 'string' && /^[a-z0-9_.]{1,64}$/.test(code)) s.liveDetail = { ...s.liveDetail, peerError: code };
+    closeNativeStream(s, event.type === 'error' ? 'E1' : 'E2'); return;
   }
   const id = event.item_id;
   if (id && !s.order.includes(id) && /input_audio/.test(event.type || '')) s.order.push(id);
@@ -132,11 +151,18 @@ function voiceOnEvent(s, raw) {
   } else if (event.type === 'conversation.item.input_audio_transcription.failed' && id) {
     s.finals.set(id, s.parts.get(id) || '');
   } else return;
+  // Words already shown stay with the recording, in case the whole-recording transcription hears nothing.
+  const row = s.nativeId && recordings.get(s.nativeId);
+  if (row && !row.saved) row.draft = s.text();
   if (voiceSession === s) voicePaint();
   s.waiters.splice(0).forEach(resolve => resolve());
 }
 
+// Reason codes (2026-12-08, Claude): H = this site answered an error without detail, S/C = the site could not reach OpenAI
+// (key step / call step, with OpenAI's status), N = no answer from the site, R = unusable answer, D = data channel,
+// P = peer connection, E = OpenAI error event, A = Web Audio on the phone, M = the App's caption microphone, T = timeout.
 async function voiceConnectLive(s, headers) {
+  const begun = Date.now();
   const peer = new RTCPeerConnection();
   s.peer = peer;
   peer.addTrack(s.stream.getAudioTracks()[0], s.stream);
@@ -144,26 +170,36 @@ async function voiceConnectLive(s, headers) {
   s.channel = channel;
   channel.addEventListener('message', event => voiceOnEvent(s, event.data));
   if (s.streamRequested) {
-    channel.addEventListener('close', () => closeNativeStream(s));
-    channel.addEventListener('error', () => closeNativeStream(s));
+    channel.addEventListener('close', () => closeNativeStream(s, 'D2'));
+    channel.addEventListener('error', () => closeNativeStream(s, 'D2'));
     peer.addEventListener('connectionstatechange', () => {
-      if (['failed', 'disconnected', 'closed'].includes(peer.connectionState)) closeNativeStream(s);
+      if (['failed', 'disconnected', 'closed'].includes(peer.connectionState)) closeNativeStream(s, 'P1');
     });
   }
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
-  const res = await fetch('/api/v1/speech/realtime', {
-    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/sdp', ...headers }, body: offer.sdp,
-    signal: s.liveAbort?.signal,
-  });
-  if (!res.ok) throw new Error('realtime ' + res.status);
-  await peer.setRemoteDescription({ type: 'answer', sdp: await res.text() });
+  let res;
+  try {
+    res = await fetch('/api/v1/speech/realtime', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/sdp', ...headers }, body: offer.sdp,
+      signal: s.liveAbort?.signal,
+    });
+  } catch { throw liveFailure(s.liveAbort?.signal?.aborted ? 'T1' : 'N1'); }
+  s.liveSession = res.headers?.get?.('X-Haoduoyu-Speech-Session') || '';
+  if (!res.ok) {
+    const error = (await res.json?.().catch(() => null))?.error;
+    s.liveDetail = { status: res.status, stage: error?.stage, upstream: error?.upstream };
+    throw liveFailure(/^[A-Z][0-9]{1,3}$/.test(error?.reason || '') ? error.reason : 'H' + res.status);
+  }
+  try { await peer.setRemoteDescription({ type: 'answer', sdp: await res.text() }); }
+  catch { throw liveFailure('R1'); }
   if (channel.readyState !== 'open') await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timeout')), 10000);
+    const timer = setTimeout(() => reject(liveFailure('D1')), 10000);
     channel.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
   });
+  s.liveConnectMs = Date.now() - begun;
   if (s.streamRequested || s.done || s.failedLive) return;
-  s.live = true; s.liveAt = Date.now(); voicePaint();
+  s.live = true; s.liveAt = Date.now(); noteLive(s, 'connected'); voicePaint();
 }
 
 function sendNativeRecord(id, action, stream = false) {
@@ -173,11 +209,18 @@ function sendNativeRecord(id, action, stream = false) {
   window.dispatchEvent(new CustomEvent('haoduoyu:native-record', { detail }));
 }
 
-function closeNativeStream(s) {
+function closeNativeStream(s, reason = '') {
   if (nativeStreams.get(s.nativeId) !== s) return;
   nativeStreams.delete(s.nativeId);
   clearTimeout(s.streamTimeout);
   clearTimeout(s.contextTimer);
+  clearTimeout(s.liveDeadline);
+  if (reason && !s.finishing && !s.done) {
+    // Shown in the hint while recording goes on; the App stops its caption microphone and keeps the whole recording.
+    s.liveReason = reason;
+    noteLive(s, 'failed');
+    if (s.recordingAt) sendNativeRecord(s.nativeId, 'stream-off');
+  }
   s.failedLive = true;
   s.live = false;
   s.finalNative?.('');
@@ -191,9 +234,9 @@ function closeNativeStream(s) {
 function syncNativePlayback(s) {
   if (nativeStreams.get(s.nativeId) !== s) return;
   if (!s.pcm.running) {
-    if (s.live) { closeNativeStream(s); return; }
+    if (s.live) { closeNativeStream(s, 'A5'); return; }
     s.contextTimer ??= setTimeout(() => {
-      if (!s.pcm.running) closeNativeStream(s);
+      if (!s.pcm.running) closeNativeStream(s, 'A2');
     }, 1000);
     return;
   }
@@ -202,6 +245,7 @@ function syncNativePlayback(s) {
   if (s.connected && !s.done && !s.live) {
     s.pcm.play();
     s.live = true;
+    noteLive(s, 'connected');
     voicePaint();
   }
 }
@@ -212,25 +256,29 @@ function prepareNativeStream(s) {
     s.pcm = nativePcmStream(() => syncNativePlayback(s));
     s.pcm.resume();
     syncNativePlayback(s);
-  } catch { closeNativeStream(s); }
+  } catch { closeNativeStream(s, 'A1'); }
 }
 
 async function startNativeLive(s) {
   prepareNativeStream(s);
-  if (!s.pcm || s.failedLive) return;
+  if (!s.pcm || s.failedLive || s.liveAbort) return;
   s.liveAbort = new AbortController();
-  const deadline = setTimeout(() => closeNativeStream(s), 10000);
+  s.liveDeadline = setTimeout(() => closeNativeStream(s, 'T1'), LIVE_CONNECT_MS);
   try {
     s.stream = s.pcm.stream;
-    await Promise.all([s.pcm.attach(), voiceConnectLive(s, voiceAuthHeaders())]);
+    await Promise.all([s.pcm.attach().catch(() => { throw liveFailure('A3'); }), voiceConnectLive(s, voiceAuthHeaders())]);
     s.connected = true;
     syncNativePlayback(s);
-  } catch { closeNativeStream(s); } finally { clearTimeout(deadline); }
+  } catch (error) { closeNativeStream(s, error?.reason || 'N1'); } finally { clearTimeout(s.liveDeadline); }
+}
+
+function liveStartedLate({durationMs, totalSamples}) {
+  return Number.isFinite(durationMs) && Number.isFinite(totalSamples) && durationMs - totalSamples / 16 > NATIVE_LIVE_LATE_MS;
 }
 
 async function finishNativeLive(s, event) {
   try {
-    if (!s.live || event.streamInterrupted === true || document.hidden || !await s.pcm.complete(event)) return '';
+    if (!s.live || event.streamInterrupted === true || liveStartedLate(event) || document.hidden || !await s.pcm.complete(event)) return '';
     // Let the last rendered audio packet reach the peer before committing the turn.
     await new Promise(resolve => setTimeout(resolve, 150));
     if (s.channel.readyState !== 'open' || s.failedLive || document.hidden) return '';
@@ -323,7 +371,7 @@ async function processNative(id, event, liveText) {
     nativeFailures.delete(id);
     paintNativeUploads();
     if (!row.text) {
-      row.text = await voiceUpload(row.blob, { 'X-Audio-Duration-Ms': String(row.duration) });
+      row.text = await voiceUpload(row.blob, { 'X-Audio-Duration-Ms': String(row.duration) }) || row.draft || '';
       if (!row.text) throw new Error('没有听清录音内容。');
       await persistNative(row);
     }
@@ -364,8 +412,12 @@ async function onNativeRecord(event) {
   const active = nativeStreams.get(event.id);
   if (event.event === 'chunk') {
     if (active?.recordingAt && !active.finishing) {
-      try { active.pcm.push(event); } catch { closeNativeStream(active); }
+      try { active.pcm.push(event); } catch { closeNativeStream(active, 'A4'); }
     }
+    return;
+  }
+  if (event.event === 'stream-error') {
+    if (active) closeNativeStream(active, /^M[0-9]$/.test(event.code || '') ? event.code : 'M9');
     return;
   }
   if (event.event === 'finished') {
@@ -381,6 +433,8 @@ async function onNativeRecord(event) {
     haptic();
     voicePaint();
     if (active) void startNativeLive(active);
+    // Captions already failed before Android answered: let it skip the caption microphone.
+    else if (s.streamRequested) sendNativeRecord(s.nativeId, 'stream-off');
   } else if (event.event === 'error' || event.event === 'canceled') {
     if (active) closeNativeStream(active);
     if (!s && !recordings.has(event.id)) return;
@@ -411,8 +465,9 @@ async function voiceStart(event) {
     s.streamRequested = window.HaoduoyuApp.nativeRecordStream === true;
     if (s.streamRequested) nativeStreams.set(s.nativeId, s);
     sendNativeRecord(s.nativeId, 'start', s.streamRequested);
-    // Unlock Web Audio during the gesture, after Android has received the microphone command.
-    if (s.streamRequested) prepareNativeStream(s);
+    // Unlock Web Audio during the gesture, after Android has received the microphone command, and connect the
+    // live captions right away: the App queues its audio until the connection is up.
+    if (s.streamRequested) void startNativeLive(s);
     return;
   }
   haptic(); voicePaint();
@@ -435,7 +490,11 @@ async function voiceStart(event) {
   if (!s.recordingAt) s.recordingAt = Date.now();
   voicePaint();
   voiceArmLimit(s);
-  voiceConnectLive(s, headers).catch(() => { if (!s.done) { s.failedLive = true; if (voiceSession === s) voicePaint(); } });
+  voiceConnectLive(s, headers).catch(error => {
+    if (s.done) return;
+    s.failedLive = true; s.liveReason = error?.reason || 'N1'; noteLive(s, 'failed');
+    if (voiceSession === s) voicePaint();
+  });
 }
 
 function voiceWaitForFinals(s) {
@@ -572,7 +631,7 @@ function voiceOnUp(event) {
   void voiceFinish(s.cancelling || event.type === 'pointercancel');
 }
 function voiceOnHidden() {
-  if (document.hidden) for (const stream of nativeStreams.values()) closeNativeStream(stream);
+  if (document.hidden) for (const stream of nativeStreams.values()) closeNativeStream(stream, 'V1');
   // Leaving the App stops the microphone; keep what was already said.
   if (document.visibilityState === 'hidden' && !voiceSession?.nativeId && voiceSession?.tap && !voiceSession.done) void voiceFinish(false);
 }
