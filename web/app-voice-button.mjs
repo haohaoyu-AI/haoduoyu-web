@@ -71,7 +71,8 @@ function voicePaint() {
   // 2026-12-07: speech is kept from the moment the microphone records, so 「请说话」 shows only then (with a buzz).
   const ready = !!voiceSession.recordingAt;
   box.querySelector('.app-voice-state').textContent = voiceSession.cancelling ? '松手取消' :
-    voiceSession.saving ? '正在保存…' : !ready ? '准备麦克风…' : voiceSession.live ? '正在听…' : '正在录音…';
+    voiceSession.saving ? '正在保存…' : !ready ? '准备麦克风…' : voiceSession.live ? '正在听…' :
+    voiceSession.streamRequested && voiceSession.failedLive ? '正在录音，录完再出字' : '正在录音…';
   box.querySelector('.app-voice-text').textContent = text || (voiceSession.saving ? '' : ready ? '请说话' : '');
   box.classList.toggle('is-ready', ready);
   button?.classList.toggle('is-ready', ready);
@@ -161,8 +162,7 @@ async function voiceConnectLive(s, headers) {
     const timer = setTimeout(() => reject(new Error('timeout')), 10000);
     channel.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
   });
-  if (s.done || s.failedLive) return;
-  s.pcm?.play();
+  if (s.streamRequested || s.done || s.failedLive) return;
   s.live = true; s.liveAt = Date.now(); voicePaint();
 }
 
@@ -177,6 +177,7 @@ function closeNativeStream(s) {
   if (nativeStreams.get(s.nativeId) !== s) return;
   nativeStreams.delete(s.nativeId);
   clearTimeout(s.streamTimeout);
+  clearTimeout(s.contextTimer);
   s.failedLive = true;
   s.live = false;
   s.finalNative?.('');
@@ -187,27 +188,49 @@ function closeNativeStream(s) {
   if (voiceSession === s) voicePaint();
 }
 
+function syncNativePlayback(s) {
+  if (nativeStreams.get(s.nativeId) !== s) return;
+  if (!s.pcm.running) {
+    if (s.live) { closeNativeStream(s); return; }
+    s.contextTimer ??= setTimeout(() => {
+      if (!s.pcm.running) closeNativeStream(s);
+    }, 1000);
+    return;
+  }
+  clearTimeout(s.contextTimer);
+  s.contextTimer = null;
+  if (s.connected && !s.done && !s.live) {
+    s.pcm.play();
+    s.live = true;
+    voicePaint();
+  }
+}
+
 function prepareNativeStream(s) {
   if (s.pcm || nativeStreams.get(s.nativeId) !== s) return;
-  try { s.pcm = nativePcmStream(); s.pcm.resume(); } catch { closeNativeStream(s); }
+  try {
+    s.pcm = nativePcmStream(() => syncNativePlayback(s));
+    s.pcm.resume();
+    syncNativePlayback(s);
+  } catch { closeNativeStream(s); }
 }
 
 async function startNativeLive(s) {
   prepareNativeStream(s);
-  if (!s.pcm) return;
+  if (!s.pcm || s.failedLive) return;
   s.liveAbort = new AbortController();
   const deadline = setTimeout(() => closeNativeStream(s), 10000);
   try {
-    await s.pcm.attach();
-    if (s.done || s.failedLive) return;
     s.stream = s.pcm.stream;
-    await voiceConnectLive(s, voiceAuthHeaders());
+    await Promise.all([s.pcm.attach(), voiceConnectLive(s, voiceAuthHeaders())]);
+    s.connected = true;
+    syncNativePlayback(s);
   } catch { closeNativeStream(s); } finally { clearTimeout(deadline); }
 }
 
-async function finishNativeLive(s, duration) {
+async function finishNativeLive(s, event) {
   try {
-    if (!s?.live || document.hidden || !await s.pcm.complete(duration)) return '';
+    if (!s.live || event.streamInterrupted === true || document.hidden || !await s.pcm.complete(event)) return '';
     // Let the last rendered audio packet reach the peer before committing the turn.
     await new Promise(resolve => setTimeout(resolve, 150));
     if (s.channel.readyState !== 'open' || s.failedLive || document.hidden) return '';
@@ -349,7 +372,7 @@ async function onNativeRecord(event) {
     if (active?.finishing) return;
     if (active) { active.finishing = true; clearTimeout(active.streamTimeout); }
     if (s) { s.done = true; nativeRelease(s); }
-    return processNative(event.id, event, active && finishNativeLive(active, event.durationMs));
+    return processNative(event.id, event, active && finishNativeLive(active, event));
   }
   if (event.event === 'started' && s && !s.recordingAt) {
     clearTimeout(s.limit);
@@ -457,7 +480,10 @@ async function voiceFinish(cancel) {
       cancelNative(s, cancel ? '录音已取消' : s.recordingAt ? shortMessage : '麦克风还没准备好，请再按一次。');
     } else {
       recordings.get(s.nativeId).awaitingAudio = true;
-      if (nativeStreams.has(s.nativeId)) s.streamTimeout = setTimeout(() => closeNativeStream(s), 10000);
+      if (nativeStreams.has(s.nativeId)) {
+        if (s.live && s.pcm.canDrain) s.streamTimeout = setTimeout(() => closeNativeStream(s), 10000);
+        else closeNativeStream(s);
+      }
       nativeRelease(s);
       sendNativeRecord(s.nativeId, 'stop');
     }

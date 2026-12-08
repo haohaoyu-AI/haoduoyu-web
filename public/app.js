@@ -21275,8 +21275,17 @@ if (typeof registerProcessor === "function") {
 
 // web/core/native-record-pcm.mjs
 var RATE = 16e3;
-function nativePcmStream() {
+var MAX_DRAIN_MS = 1500;
+function matchesFinishedAudio({ totalSamples, chunks, durationMs }, samples, receivedChunks) {
+  if (totalSamples !== void 0 && totalSamples !== samples) return false;
+  if (chunks !== void 0 && chunks !== receivedChunks) return false;
+  if (totalSamples !== void 0 && chunks !== void 0) return true;
+  const toleranceMs = 300 + durationMs * 350 / 1e6 + 1;
+  return Number.isFinite(durationMs) && durationMs > 0 && Math.abs(samples / RATE * 1e3 - durationMs) <= toleranceMs;
+}
+function nativePcmStream(onStateChange) {
   const context = new AudioContext({ sampleRate: RATE });
+  context.onstatechange = onStateChange;
   const destination = context.createMediaStreamDestination();
   destination.channelCount = 1;
   let node4, write2, ready = false, closed = false, nextSeq = 0, samples = 0, rendered = 0, drain;
@@ -21290,6 +21299,15 @@ function nativePcmStream() {
   }
   return {
     stream: destination.stream,
+    get running() {
+      return context.state === "running";
+    },
+    get backlogMs() {
+      return (samples - rendered) * 1e3 / RATE;
+    },
+    get canDrain() {
+      return this.running && this.backlogMs <= MAX_DRAIN_MS;
+    },
     resume() {
       if (context.state === "suspended") void context.resume().catch(() => {
       });
@@ -21297,7 +21315,9 @@ function nativePcmStream() {
     async attach() {
       if (context.audioWorklet) {
         try {
-          await context.audioWorklet.addModule("/native-record-pcm.js");
+          const version2 = document.querySelector('meta[name="haoduoyu-shell-version"]')?.content;
+          const worklet = "/native-record-pcm.js" + (version2 ? "?__shell=" + encodeURIComponent(version2) : "");
+          await context.audioWorklet.addModule(worklet);
           if (closed) return;
           node4 = new AudioWorkletNode(context, "haoduoyu-native-pcm", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
           node4.port.onmessage = ({ data: data3 }) => consumed(data3);
@@ -21334,10 +21354,10 @@ function nativePcmStream() {
       pending.push(block);
       flush();
     },
-    async complete(duration3) {
-      if (!ready || closed || !samples || !Number.isFinite(duration3) || Math.abs(samples / RATE * 1e3 - duration3) > 200) return false;
+    async complete(event) {
+      if (!ready || closed || !samples || !this.canDrain || !matchesFinishedAudio(event, samples, nextSeq)) return false;
       if (rendered < samples) await new Promise((resolve) => {
-        const timer = setTimeout(resolve, 2e3);
+        const timer = setTimeout(resolve, Math.ceil(this.backlogMs) + 100);
         drain = () => {
           clearTimeout(timer);
           resolve();
@@ -21348,6 +21368,7 @@ function nativePcmStream() {
     close() {
       if (closed) return;
       closed = true;
+      context.onstatechange = null;
       pending.length = 0;
       drain?.();
       node4?.disconnect();
@@ -21456,7 +21477,7 @@ function voicePaint() {
   box.hidden = false;
   const text = voiceSession.text();
   const ready = !!voiceSession.recordingAt;
-  box.querySelector(".app-voice-state").textContent = voiceSession.cancelling ? "松手取消" : voiceSession.saving ? "正在保存…" : !ready ? "准备麦克风…" : voiceSession.live ? "正在听…" : "正在录音…";
+  box.querySelector(".app-voice-state").textContent = voiceSession.cancelling ? "松手取消" : voiceSession.saving ? "正在保存…" : !ready ? "准备麦克风…" : voiceSession.live ? "正在听…" : voiceSession.streamRequested && voiceSession.failedLive ? "正在录音，录完再出字" : "正在录音…";
   box.querySelector(".app-voice-text").textContent = text || (voiceSession.saving ? "" : ready ? "请说话" : "");
   box.classList.toggle("is-ready", ready);
   button2?.classList.toggle("is-ready", ready);
@@ -21576,8 +21597,7 @@ async function voiceConnectLive(s, headers) {
       resolve();
     }, { once: true });
   });
-  if (s.done || s.failedLive) return;
-  s.pcm?.play();
+  if (s.streamRequested || s.done || s.failedLive) return;
   s.live = true;
   s.liveAt = Date.now();
   voicePaint();
@@ -21592,6 +21612,7 @@ function closeNativeStream(s) {
   if (nativeStreams.get(s.nativeId) !== s) return;
   nativeStreams.delete(s.nativeId);
   clearTimeout(s.streamTimeout);
+  clearTimeout(s.contextTimer);
   s.failedLive = true;
   s.live = false;
   s.finalNative?.("");
@@ -21601,34 +21622,55 @@ function closeNativeStream(s) {
   s.pcm?.close();
   if (voiceSession === s) voicePaint();
 }
+function syncNativePlayback(s) {
+  if (nativeStreams.get(s.nativeId) !== s) return;
+  if (!s.pcm.running) {
+    if (s.live) {
+      closeNativeStream(s);
+      return;
+    }
+    s.contextTimer ??= setTimeout(() => {
+      if (!s.pcm.running) closeNativeStream(s);
+    }, 1e3);
+    return;
+  }
+  clearTimeout(s.contextTimer);
+  s.contextTimer = null;
+  if (s.connected && !s.done && !s.live) {
+    s.pcm.play();
+    s.live = true;
+    voicePaint();
+  }
+}
 function prepareNativeStream(s) {
   if (s.pcm || nativeStreams.get(s.nativeId) !== s) return;
   try {
-    s.pcm = nativePcmStream();
+    s.pcm = nativePcmStream(() => syncNativePlayback(s));
     s.pcm.resume();
+    syncNativePlayback(s);
   } catch {
     closeNativeStream(s);
   }
 }
 async function startNativeLive(s) {
   prepareNativeStream(s);
-  if (!s.pcm) return;
+  if (!s.pcm || s.failedLive) return;
   s.liveAbort = new AbortController();
   const deadline = setTimeout(() => closeNativeStream(s), 1e4);
   try {
-    await s.pcm.attach();
-    if (s.done || s.failedLive) return;
     s.stream = s.pcm.stream;
-    await voiceConnectLive(s, voiceAuthHeaders());
+    await Promise.all([s.pcm.attach(), voiceConnectLive(s, voiceAuthHeaders())]);
+    s.connected = true;
+    syncNativePlayback(s);
   } catch {
     closeNativeStream(s);
   } finally {
     clearTimeout(deadline);
   }
 }
-async function finishNativeLive(s, duration3) {
+async function finishNativeLive(s, event) {
   try {
-    if (!s?.live || document.hidden || !await s.pcm.complete(duration3)) return "";
+    if (!s.live || event.streamInterrupted === true || document.hidden || !await s.pcm.complete(event)) return "";
     await new Promise((resolve) => setTimeout(resolve, 150));
     if (s.channel.readyState !== "open" || s.failedLive || document.hidden) return "";
     return await new Promise((resolve, reject) => {
@@ -21796,7 +21838,7 @@ async function onNativeRecord(event) {
       s.done = true;
       nativeRelease(s);
     }
-    return processNative(event.id, event, active5 && finishNativeLive(active5, event.durationMs));
+    return processNative(event.id, event, active5 && finishNativeLive(active5, event));
   }
   if (event.event === "started" && s && !s.recordingAt) {
     clearTimeout(s.limit);
@@ -21931,7 +21973,10 @@ async function voiceFinish(cancel) {
       cancelNative(s, cancel ? "录音已取消" : s.recordingAt ? shortMessage : "麦克风还没准备好，请再按一次。");
     } else {
       recordings.get(s.nativeId).awaitingAudio = true;
-      if (nativeStreams.has(s.nativeId)) s.streamTimeout = setTimeout(() => closeNativeStream(s), 1e4);
+      if (nativeStreams.has(s.nativeId)) {
+        if (s.live && s.pcm.canDrain) s.streamTimeout = setTimeout(() => closeNativeStream(s), 1e4);
+        else closeNativeStream(s);
+      }
       nativeRelease(s);
       sendNativeRecord(s.nativeId, "stop");
     }

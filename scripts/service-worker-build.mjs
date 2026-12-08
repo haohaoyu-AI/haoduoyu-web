@@ -7,7 +7,7 @@ const START = '/* HAODUOYU_SHELL_START */';
 const END = '/* HAODUOYU_SHELL_END */';
 const PLACEHOLDER = '__HAODUOYU_SHELL_VERSION__';
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-const allowed = path => shellAssetPaths.includes(path) || path === '/skin-init.js' || /^\/[a-z0-9][a-z0-9._-]{0,99}\.css$/.test(path);
+const allowed = path => shellAssetPaths.includes(path) || path === '/skin-init.js' || path === '/native-record-pcm.js' || /^\/[a-z0-9][a-z0-9._-]{0,99}\.css$/.test(path);
 
 export function canonicalServiceWorkerSource(source) {
   assert.equal(source.split(START).length, 2, 'Exactly one SW configuration start marker is required');

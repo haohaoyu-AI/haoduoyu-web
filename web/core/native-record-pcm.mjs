@@ -1,9 +1,20 @@
 import { NativePcmQueue } from '../../public/native-record-pcm.js';
 
 const RATE = 16000;
+const MAX_DRAIN_MS = 1500;
 
-export function nativePcmStream() {
+function matchesFinishedAudio({totalSamples, chunks, durationMs}, samples, receivedChunks) {
+  if (totalSamples !== undefined && totalSamples !== samples) return false;
+  if (chunks !== undefined && chunks !== receivedChunks) return false;
+  if (totalSamples !== undefined && chunks !== undefined) return true;
+  // Older bridges measure wall time, including cold start and device clock drift.
+  const toleranceMs = 300 + durationMs * 350 / 1e6 + 1; // allow millisecond rounding
+  return Number.isFinite(durationMs) && durationMs > 0 && Math.abs(samples / RATE * 1000 - durationMs) <= toleranceMs;
+}
+
+export function nativePcmStream(onStateChange) {
   const context = new AudioContext({ sampleRate: RATE });
+  context.onstatechange = onStateChange;
   const destination = context.createMediaStreamDestination();
   destination.channelCount = 1;
   let node, write, ready = false, closed = false, nextSeq = 0, samples = 0, rendered = 0, drain;
@@ -17,11 +28,16 @@ export function nativePcmStream() {
   }
   return {
     stream: destination.stream,
+    get running() { return context.state === 'running'; },
+    get backlogMs() { return (samples - rendered) * 1000 / RATE; },
+    get canDrain() { return this.running && this.backlogMs <= MAX_DRAIN_MS; },
     resume() { if (context.state === 'suspended') void context.resume().catch(() => {}); },
     async attach() {
       if (context.audioWorklet) {
         try {
-          await context.audioWorklet.addModule('/native-record-pcm.js');
+          const version = document.querySelector('meta[name="haoduoyu-shell-version"]')?.content;
+          const worklet = '/native-record-pcm.js' + (version ? '?__shell=' + encodeURIComponent(version) : '');
+          await context.audioWorklet.addModule(worklet);
           if (closed) return;
           node = new AudioWorkletNode(context, 'haoduoyu-native-pcm', {numberOfInputs:0, numberOfOutputs:1, outputChannelCount:[1]});
           node.port.onmessage = ({data}) => consumed(data);
@@ -54,10 +70,10 @@ export function nativePcmStream() {
       pending.push(block);
       flush();
     },
-    async complete(duration) {
-      if (!ready || closed || !samples || !Number.isFinite(duration) || Math.abs(samples / RATE * 1000 - duration) > 200) return false;
+    async complete(event) {
+      if (!ready || closed || !samples || !this.canDrain || !matchesFinishedAudio(event, samples, nextSeq)) return false;
       if (rendered < samples) await new Promise(resolve => {
-        const timer = setTimeout(resolve, 2000);
+        const timer = setTimeout(resolve, Math.ceil(this.backlogMs) + 100);
         drain = () => { clearTimeout(timer); resolve(); };
       });
       return !closed && rendered === samples;
@@ -65,6 +81,7 @@ export function nativePcmStream() {
     close() {
       if (closed) return;
       closed = true;
+      context.onstatechange = null;
       pending.length = 0;
       drain?.();
       node?.disconnect();

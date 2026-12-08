@@ -34,7 +34,7 @@ assets.privacy={type:types.html,content:await readFile(resolve(publicRoot,'priva
 const shell=buildStampedShell({indexHtml:assets['index.html'].content,
   swSource:await readFile(resolve(publicRoot,'sw.js'),'utf8'),
   assets:Object.fromEntries(Object.entries(assets).filter(([name])=>name.endsWith('.css')||
-    ['app.js','skin-init.js','favicon.svg','manifest.webmanifest'].includes(name)).map(([name,asset])=>['/'+name,asset.content]))});
+    ['app.js','native-record-pcm.js','skin-init.js','favicon.svg','manifest.webmanifest'].includes(name)).map(([name,asset])=>['/'+name,asset.content]))});
 assets['index.html'].content=shell.indexHtml;assets['sw.js']={type:types.js,content:shell.swSource};
 await writeFile(resolve(publicRoot,'index.html'),shell.indexHtml);
 await writeFile(resolve(publicRoot,'sw.js'),shell.swSource);

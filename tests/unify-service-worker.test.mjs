@@ -311,3 +311,11 @@ test('only the protocol-one native bridge forwards a sync request; old events an
   assert.equal(requests.length,1);
   assert.equal(await startServiceWorker({navigator:{},window:browser.window,document:browser.document}),null);
 });
+
+test('repeated recording worklet loads reuse the installed shell bytes without a network request', async () => {
+  const path = '/native-record-pcm.js', built = fixture('PCM', {[path]:'worklet bytes'});
+  const runtime = await installed(built);
+  const afterInstall = runtime.requests.length;
+  for (let i = 0; i < 2; i++) assert.equal(await (await fetched(runtime, path)).text(), 'worklet bytes');
+  assert.equal(runtime.requests.length, afterInstall);
+});

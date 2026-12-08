@@ -10,8 +10,9 @@ async function voiceFixture(native) {
   const window = new EventTarget();
   window.addEventListener('haoduoyu:native-record', event => messages.push(structuredClone(event.detail)));
   const context = vm.createContext({
-    window, document: { addEventListener() {} }, location: { href: 'http://localhost/' },
-    setTimeout(fn, ms) { timers.set(ms, fn); return ms; }, crypto, Blob, atob, CustomEvent, DOMException, URLSearchParams, URL, clearInterval, clearTimeout,
+    window, document: { addEventListener() {}, querySelector() { return null; } }, location: { href: 'http://localhost/' },
+    setTimeout(fn, ms) { timers.set(ms, fn); return {fn, ms}; },
+    clearTimeout(timer) { if (timer && timers.get(timer.ms) === timer.fn) timers.delete(timer.ms); }, crypto, Blob, atob, CustomEvent, DOMException, URLSearchParams, URL, clearInterval,
     navigator: { mediaDevices: { getUserMedia: async () => { micRequests++; throw Error('fixture'); } } },
     fetch: async (url, init) => {
       uploads.push({ url, init });
@@ -22,7 +23,7 @@ async function voiceFixture(native) {
   const run = code => vm.runInContext(code, context);
   run(await frontendSource());
   window.HaoduoyuApp = native === 'stream' ? { version: '5.2.6', nativeRecord: true, nativeRecordStream: true } : native ? { version: '5.2.5', nativeRecord: true } : { version: '5.2.4' };
-  run(`state.me = { id: 'owner', csrfToken: 'test' }; state.page = 'notes'; voicePaint = () => {};
+  run(`state.me = { id: 'owner', csrfToken: 'test' }; state.page = 'notes'; const originalVoicePaint = voicePaint; voicePaint = () => {};
     haptic = vibrate; toast = msg => notices.push(msg); loadFloatingNotes = newFloatingNote = sendFloatingNote = () => {};
     const originalPaintNativeUploads = paintNativeUploads; paintNativeUploads = () => {};
     saveRecordedNote = (id, text) => saved.push(text);
@@ -160,12 +161,20 @@ test('native progress covers handoff, duration threshold and a single retry acti
   assert.match(panel.children[1].className, /primary/);
 });
 
-async function streamFixture(rejectOffer = false) {
+async function streamFixture({rejectOffer = false, suspended = false, holdAttach = false} = {}) {
   const f = await voiceFixture('stream');
   f.run(`let processor, channel, remoteTrack, contextsClosed = 0, fileFetch = fetch;
     const liveRequests = [];
+    let testContext, resumeCalls = 0, attachNow;
     globalThis.AudioContext = class {
-      constructor(options) { if (options.sampleRate !== 16000) throw Error('bad rate'); }
+      constructor(options) {
+        if (options.sampleRate !== 16000) throw Error('bad rate');
+        testContext = this;
+        this.state = ${suspended} ? 'suspended' : 'running';
+        if (${holdAttach}) this.audioWorklet = { addModule: () => new Promise(resolve => { attachNow = resolve; }) };
+      }
+      async resume() { resumeCalls++; }
+      changeState(state) { this.state = state; this.onstatechange?.(); }
       createMediaStreamDestination() {
         const track = {stop() {}};
         return {stream: {getAudioTracks: () => [track], getTracks: () => [track]}};
@@ -221,7 +230,7 @@ test('5.2.6 streams native PCM through the live peer, displays deltas and saves 
   assert.deepEqual([...samples.slice(0, 2)], [-1, 0.5]);
   assert.equal(f.run("emitCaption('delta',{delta:'边说边出字'}); voiceSession.text()"), '边说边出字');
   await f.run('voiceSession.recordingAt -= 1000; voiceFinish(false)');
-  await f.signal('finished', {base64:'AQID', durationMs:1000});
+  await f.signal('finished', {base64:'AQID', durationMs:3000, totalSamples:16000, chunks:10});
   assert.deepEqual(f.saved, ['最终文字']);
   assert.equal(f.uploads.length, 0);
   assert.equal(f.messages.at(-1).action, 'ack');
@@ -243,11 +252,101 @@ test('native live disconnection or a missing PCM chunk keeps the full m4a for tr
 });
 
 test('a rejected realtime offer leaves native recording running and saves through the file endpoint', async () => {
-  const f = await streamFixture(true);
+  const f = await streamFixture({rejectOffer:true});
   assert.equal(f.run('voiceSession.failedLive && !!voiceSession.recordingAt'), true);
   assert.equal(f.mic(), 0);
   await f.signal('finished', {base64:'AQID', durationMs:4200});
   assert.deepEqual(f.saved, ['合成测试']);
   assert.equal(f.uploads[0].url, '/api/v1/speech/transcribe');
   assert.equal(f.messages.at(-1).action, 'ack');
+});
+
+function stateLabel(f) {
+  return f.run(`{
+    const nodes = {}, box = {classList:{toggle() {}}, querySelector(name) {return nodes[name] ??= {};}};
+    voiceOverlay = () => box; document.getElementById = () => null;
+    originalVoicePaint(); nodes['.app-voice-state'].textContent;
+  }`);
+}
+
+test('suspended Web Audio never shows listening and falls back after one second without canceling capture', async () => {
+  const f = await streamFixture({suspended:true});
+  assert.equal(f.run('resumeCalls'), 1);
+  assert.equal(f.run('voiceSession.connected'), true);
+  assert.equal(stateLabel(f), '正在录音…');
+  f.timers.get(1000)();
+  assert.equal(stateLabel(f), '正在录音，录完再出字');
+  f.run("testContext.changeState('running')");
+  assert.equal(f.run('voiceSession.live'), false);
+  assert.deepEqual(f.messages.map(m => m.action), ['start']);
+  await f.signal('finished', {base64:'AQID', durationMs:1000});
+  assert.deepEqual(f.saved, ['合成测试']);
+  assert.equal(f.messages.at(-1).action, 'ack');
+});
+
+test('the live offer starts while the worklet loads and listening waits for both audio and peer', async () => {
+  const f = await streamFixture({suspended:true, holdAttach:true});
+  assert.equal(f.run('liveRequests.length'), 1);
+  assert.equal(stateLabel(f), '正在录音…');
+  f.run("testContext.changeState('running')");
+  assert.equal(f.timers.has(1000), false);
+  assert.equal(stateLabel(f), '正在录音…');
+  f.run('attachNow()');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stateLabel(f), '正在听…');
+  f.run("testContext.changeState('suspended')");
+  assert.equal(stateLabel(f), '正在录音，录完再出字');
+  await f.run('voiceFinish(true)');
+});
+
+async function nativeBlocks(f, count) {
+  const pcm16 = Buffer.alloc(3200).toString('base64');
+  for (let seq = 0; seq < count; seq++) await f.signal('chunk', {seq, sampleRate:16000, pcm16});
+}
+
+test('more than 1.5 seconds of queued audio releases realtime on button-up and uses the full file', async () => {
+  const f = await streamFixture();
+  await nativeBlocks(f, 16);
+  await f.run('voiceSession.recordingAt -= 1600; voiceFinish(false)');
+  assert.equal(f.run('contextsClosed'), 1);
+  await f.signal('finished', {base64:'AQID', durationMs:1600, totalSamples:25600, chunks:16});
+  assert.deepEqual(f.saved, ['合成测试']);
+  assert.equal(f.messages.at(-1).action, 'ack');
+});
+
+test('small backlog uses its own estimated drain time plus a render margin', async () => {
+  const f = await streamFixture();
+  await nativeBlocks(f, 2);
+  const finishing = f.signal('finished', {base64:'AQID', totalSamples:3200, chunks:2});
+  assert.ok(f.timers.has(300));
+  f.timers.get(300)();
+  await finishing;
+  assert.deepEqual(f.saved, ['合成测试']);
+});
+
+test('interrupted flag or a single missing sample or block rejects the live transcript', async () => {
+  for (const fields of [{totalSamples:16001}, {chunks:11}, {streamInterrupted:true}]) {
+    const f = await streamFixture();
+    await nativeBlocks(f, 10);
+    f.run("processor.onaudioprocess({outputBuffer:{getChannelData:()=>new Float32Array(16000)}}); emitCaption('delta',{delta:'开头'})");
+    await f.signal('finished', {base64:'AQID', durationMs:1000, totalSamples:16000, chunks:10, ...fields});
+    assert.deepEqual(f.saved, ['合成测试']);
+    assert.equal(f.uploads.length, 1);
+    assert.equal(f.messages.at(-1).action, 'ack');
+  }
+});
+
+test('old finished events tolerate a 300 ms cold start and 350 ppm drift but reject a missing tail', async () => {
+  const f = await streamFixture();
+  const pcm = f.run('voiceSession.pcm');
+  const block = Buffer.alloc(16000).toString('base64');
+  const output = f.run('new Float32Array(8000)');
+  const processor = f.run('processor');
+  for (let seq = 0; seq < 1199; seq++) {
+    pcm.push({seq, sampleRate:16000, pcm16:block});
+    processor.onaudioprocess({outputBuffer:{getChannelData:()=>output}});
+  }
+  assert.equal(await pcm.complete({durationMs:600010}), true);
+  assert.equal(await pcm.complete({durationMs:600100}), false);
+  await f.run('voiceFinish(true)');
 });
