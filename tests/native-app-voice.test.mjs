@@ -386,6 +386,25 @@ test('the box keeps one hint sentence; the line below shows only the words heard
   assert.equal(paintBox(g).state, '正在录音，再点一下保存并转成文字');
 });
 
+test('holding repaints without ever marking the box or the button as tap mode', async () => {
+  const f = await streamFixture();
+  const classes = f.run(`{
+    const list = () => { const on = new Set(); return {on, remove(...names) { names.forEach(n => on.delete(n)); },
+      toggle(name, force) { if (force === undefined ? !on.has(name) : force) on.add(name); else on.delete(name); }}; };
+    const boxClasses = list(), buttonClasses = list(), nodes = {};
+    const box = {classList:boxClasses, querySelector(name) {return nodes[name] ??= {};}};
+    const button = {classList:buttonClasses, setAttribute() {}};
+    voiceOverlay = () => box; document.getElementById = id => id === 'app-voice-button' ? button : null;
+    originalVoicePaint();
+    emitCaption('delta', {delta:'今天'});
+    originalVoicePaint();
+    originalVoicePaint();
+    JSON.stringify({box:[...boxClasses.on].sort(), button:[...buttonClasses.on].sort()});
+  }`);
+  assert.deepEqual(JSON.parse(classes), {box:['is-ready'], button:['is-ready', 'is-recording']});
+  await f.run('voiceFinish(true)');
+});
+
 test('the live connection starts at button-down, before Android answers', async () => {
   const f = await streamFixture({signalStarted:false});
   assert.equal(f.run('liveRequests.length'), 1);

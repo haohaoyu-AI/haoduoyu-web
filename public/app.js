@@ -21481,7 +21481,7 @@ function voicePaint() {
   const ready = !!voiceSession.recordingAt;
   box.classList.toggle("is-ready", ready);
   button2?.classList.toggle("is-ready", ready);
-  const tap = voiceSession.tap && !voiceSession.saving, clock3 = box.querySelector(".app-voice-clock");
+  const tap = Boolean(voiceSession.tap && !voiceSession.saving), clock3 = box.querySelector(".app-voice-clock");
   clock3.hidden = !tap;
   const clockStart = voiceSession.nativeId ? voiceSession.recordingAt : voiceSession.startedAt;
   clock3.textContent = tap ? "● " + voiceClock(clockStart ? Date.now() - clockStart : 0) : "";

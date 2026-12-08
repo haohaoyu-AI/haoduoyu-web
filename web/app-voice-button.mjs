@@ -74,7 +74,8 @@ function voicePaint() {
   const ready = !!voiceSession.recordingAt;
   box.classList.toggle('is-ready', ready);
   button?.classList.toggle('is-ready', ready);
-  const tap = voiceSession.tap && !voiceSession.saving, clock = box.querySelector('.app-voice-clock');
+  // A real boolean: classList.toggle(name, undefined) flips the class on every repaint (the button flickered red while held).
+  const tap = Boolean(voiceSession.tap && !voiceSession.saving), clock = box.querySelector('.app-voice-clock');
   clock.hidden = !tap;
   const clockStart = voiceSession.nativeId ? voiceSession.recordingAt : voiceSession.startedAt;
   clock.textContent = tap ? '● ' + voiceClock(clockStart ? Date.now() - clockStart : 0) : '';
