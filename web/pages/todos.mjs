@@ -8,7 +8,7 @@ import { loadTodoMeta, todoFocusMeta } from "../focus-controller.mjs";
 import { api, apiNetwork } from "../core/api.mjs";
 import { createTodoMonthLoader, todoMonthScopeTransition, todoMonthSeed } from "../core/todo-month.mjs";
 import { getOfflineRuntime, onOfflineRuntime } from "../offline/runtime.mjs";
-import { $, e, icon } from "../core/dom.mjs";
+import { $, e } from "../core/dom.mjs";
 import { bjtDate } from "../core/format.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { updateRoute } from "../core/router.mjs";
@@ -234,12 +234,9 @@ aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending ?
 }
 function todoForm(day) {
   const label = day.date === bjtDate() ? "今天想完成什么？" : "这一天的计划";
-  const canVoice = Boolean(state.me);
   return `<form id="todo-form" class="daily-todo-form" data-date="${e(day.date)}" aria-label="添加 ${e(day.date)} 的计划">
 <label for="todo-text" class="sr-only">${label}</label><input id="todo-text" class="input" name="text" maxlength="500" required
 autocomplete="off" placeholder="${label}" value="${e(day.draft)}" >
-<button class="btn voice-btn" type="button" data-action="voice-toggle" data-voice-target="todo" aria-label="语音转文字"
-title="点击说话，自动转文字"${canVoice ? "" : " hidden"}${day.adding ? " disabled" : ""}>${icon("mic", 17)}</button>
 <button class="btn primary todo-add-submit" type="submit" ${day.adding ? "disabled" : ""}>添加</button></form>`;
 }
 function todoCaption(day) {

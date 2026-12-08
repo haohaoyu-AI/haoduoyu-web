@@ -1,8 +1,13 @@
 // 置顶标签（Claude，2026-12-04）：钉住的标签变成「今日碎碎念 / 时间轴 / 标签」旁边的按钮，点一下直接看这个标签的记录。
-// 置顶存在本机浏览器里，最多 3 个；从没设置过时默认钉「大小便记录/大便」。
+// 置顶存在本机浏览器里，最多 3 个；从没设置过时默认钉「大便统计」（旧名「大小便记录/大便」）。
+// 2026-12-08 Claude：站长在 A 设备上钉好，换到 B 设备（公司/家里电脑、手机 App）就没了，
+// 因为每台设备各存各的；而旧默认标签已不存在，会被清掉。先把默认改成站长实际在用的「大便统计」，
+// 任何设备第一次打开都会自动钉上；跨设备同步置顶需要后台存储，另做。
 export const MAX_PINS = 3;
-const PIN_KEY = 'hdy-note-label-pins';
-const DEFAULT_PINS = ['大小便记录/大便'];
+const PIN_KEY = 'hdy-note-label-pins-v2';
+// 旧版本的记录：很多设备上已被清成空列表（旧默认标签不存在），所以空的旧记录不再算数，改用新默认。
+const OLD_PIN_KEY = 'hdy-note-label-pins';
+const DEFAULT_PINS = ['大便统计'];
 
 export const shortName = name => name.includes('/') ? name.slice(name.lastIndexOf('/') + 1).trim() : name;
 
@@ -14,8 +19,12 @@ export function labelMatches(labels, selected) {
 
 export function readPins() {
   try {
-    const raw = localStorage.getItem(PIN_KEY);
-    if (raw === null) return DEFAULT_PINS.slice();
+    let raw = localStorage.getItem(PIN_KEY);
+    if (raw === null) {
+      const old = JSON.parse(localStorage.getItem(OLD_PIN_KEY) || 'null');
+      if (!Array.isArray(old) || !old.some(item => typeof item === 'string')) return DEFAULT_PINS.slice();
+      raw = JSON.stringify(old);
+    }
     const value = JSON.parse(raw);
     return Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, MAX_PINS) : [];
   } catch { return DEFAULT_PINS.slice(); }

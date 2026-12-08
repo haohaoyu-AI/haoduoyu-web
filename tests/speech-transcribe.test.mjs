@@ -340,7 +340,7 @@ test('speech transcribe maps upstream errors and clears cached token on 403', as
   await assert.rejects(handleSpeechTranscribe(db, makeReq(), env, origin), err => err.status === 400 && err.code === 'SPEECH_AUDIO_REJECTED');
 });
 
-test('worker Permissions-Policy allows microphone=(self) and frontend renders voice buttons cleanly', async () => {
+test('worker Permissions-Policy allows microphone=(self); the small 待办/碎碎念 voice buttons are gone (App 大按钮代替)', async () => {
   const res = await worker.fetch(new Request('http://localhost/'), {});
   assert.equal(res.headers.get('Permissions-Policy'), 'camera=(), microphone=(self), geolocation=()');
   await res.text();
@@ -355,19 +355,12 @@ test('worker Permissions-Policy allows microphone=(self) and frontend renders vo
     setTimeout, clearTimeout, requestAnimationFrame() {},
   });
   new vm.Script(source).runInContext(context);
+  // 2026-12-08 站长：手机 App 已有语音大按钮，待办和碎碎念里的小喇叭删掉。
   vm.runInContext(`state.me = { id: 'u1', username: 'owner', csrfToken: 't1' };`, context);
-
-  const todoHtml = vm.runInContext('renderTodos()', context);
-  assert.match(todoHtml, /data-action="voice-toggle"[^>]*data-voice-target="todo"/);
-  assert.doesNotMatch(todoHtml, /data-action="voice-toggle"[^>]*\bhidden\b/);
-
+  assert.doesNotMatch(vm.runInContext('renderTodos()', context), /data-action="voice-toggle"/);
   vm.runInContext(`state.me = { id: 'public-business', username: '公开编辑', publicBusiness: true };`, context);
-  const publicTodoHtml = vm.runInContext('renderTodos()', context);
-  assert.match(publicTodoHtml, /data-action="voice-toggle"[^>]*data-voice-target="todo"/);
-  assert.doesNotMatch(publicTodoHtml, /data-action="voice-toggle"[^>]*\bhidden\b/);
-
-  const notesControls = vm.runInContext('entryControlsMarkup()', context);
-  assert.match(notesControls, /data-action="voice-toggle"[^>]*data-voice-target="note"/);
+  assert.doesNotMatch(vm.runInContext('renderTodos()', context), /data-action="voice-toggle"/);
+  assert.doesNotMatch(vm.runInContext('entryControlsMarkup()', context), /data-action="voice-toggle"/);
 });
 
 test('insertVoiceText handles cursor, ASCII spacing, todo trailing period, maxlength, and pickVoiceMimeType order', () => {

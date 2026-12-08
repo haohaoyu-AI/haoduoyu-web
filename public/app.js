@@ -10032,12 +10032,9 @@ aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending ?
 }
 function todoForm(day10) {
   const label = day10.date === bjtDate() ? "今天想完成什么？" : "这一天的计划";
-  const canVoice = Boolean(state.me);
   return `<form id="todo-form" class="daily-todo-form" data-date="${e(day10.date)}" aria-label="添加 ${e(day10.date)} 的计划">
 <label for="todo-text" class="sr-only">${label}</label><input id="todo-text" class="input" name="text" maxlength="500" required
 autocomplete="off" placeholder="${label}" value="${e(day10.draft)}" >
-<button class="btn voice-btn" type="button" data-action="voice-toggle" data-voice-target="todo" aria-label="语音转文字"
-title="点击说话，自动转文字"${canVoice ? "" : " hidden"}${day10.adding ? " disabled" : ""}>${icon("mic", 17)}</button>
 <button class="btn primary todo-add-submit" type="submit" ${day10.adding ? "disabled" : ""}>添加</button></form>`;
 }
 function todoCaption(day10) {
@@ -12020,7 +12017,7 @@ function paintDailyNotes(root3, item, { compatibility = false, editing = false }
   if (compatibility) paintTime(find("#notes-legacy-time"), item.updatedAt);
 }
 function entryControlsMarkup() {
-  return '<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions"><button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button><button class="btn text voice-btn" type="button" data-action="voice-toggle" data-voice-target="note" aria-label="语音转文字" title="点击说话，自动转文字">' + icon("mic", 16) + '<span>语音</span></button><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button><button class="btn text" type="button" data-note-entry-action="delete">删除</button></div><div class="note-entry-confirm notes-confirm" hidden><p>删除这条记录？</p><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn" type="button" data-note-entry-action="confirm-delete">确认删除</button></div><div class="note-entry-resolution notes-resolution" hidden><button class="btn" type="button" data-note-entry-action="check">核对保存结果</button><button class="btn" type="button" data-note-entry-action="retry" hidden>重试原保存</button><div class="note-entry-conflict" hidden><p>服务器上的文字：</p><pre></pre><button class="btn" type="button" data-note-entry-action="use-server">采用服务器内容</button><button class="btn" type="button" data-note-entry-action="use-draft">用此草稿保存</button></div></div>';
+  return '<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions"><button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button><button class="btn text" type="button" data-note-entry-action="delete">删除</button></div><div class="note-entry-confirm notes-confirm" hidden><p>删除这条记录？</p><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn" type="button" data-note-entry-action="confirm-delete">确认删除</button></div><div class="note-entry-resolution notes-resolution" hidden><button class="btn" type="button" data-note-entry-action="check">核对保存结果</button><button class="btn" type="button" data-note-entry-action="retry" hidden>重试原保存</button><div class="note-entry-conflict" hidden><p>服务器上的文字：</p><pre></pre><button class="btn" type="button" data-note-entry-action="use-server">采用服务器内容</button><button class="btn" type="button" data-note-entry-action="use-draft">用此草稿保存</button></div></div>';
 }
 var IDEA_LABEL2 = "想法池";
 function createEntryElement(item, editing) {
@@ -12395,8 +12392,9 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
 
 // web/note-label-pins.mjs
 var MAX_PINS = 3;
-var PIN_KEY = "hdy-note-label-pins";
-var DEFAULT_PINS = ["大小便记录/大便"];
+var PIN_KEY = "hdy-note-label-pins-v2";
+var OLD_PIN_KEY = "hdy-note-label-pins";
+var DEFAULT_PINS = ["大便统计"];
 var shortName = (name) => name.includes("/") ? name.slice(name.lastIndexOf("/") + 1).trim() : name;
 function labelMatches(labels4, selected) {
   if (!selected) return true;
@@ -12404,8 +12402,12 @@ function labelMatches(labels4, selected) {
 }
 function readPins() {
   try {
-    const raw = localStorage.getItem(PIN_KEY);
-    if (raw === null) return DEFAULT_PINS.slice();
+    let raw = localStorage.getItem(PIN_KEY);
+    if (raw === null) {
+      const old = JSON.parse(localStorage.getItem(OLD_PIN_KEY) || "null");
+      if (!Array.isArray(old) || !old.some((item) => typeof item === "string")) return DEFAULT_PINS.slice();
+      raw = JSON.stringify(old);
+    }
     const value = JSON.parse(raw);
     return Array.isArray(value) ? value.filter((item) => typeof item === "string").slice(0, MAX_PINS) : [];
   } catch {
