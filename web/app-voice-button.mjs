@@ -625,7 +625,7 @@ async function voiceUpload(blob, extraHeaders = {}) {
   // a gateway) is a failure, so a recording kept for retry is never let go as empty.
   const text = payload?.data?.text ?? payload?.text;
   if (typeof text !== 'string') throw new Error('语音识别失败，请稍后重试。');
-  if(payload?.data?.notice)toast(payload.data.notice);
+  if(payload?.data?.notice)toast(payload.data.notice,false,true);
   return text.trim();
 }
 

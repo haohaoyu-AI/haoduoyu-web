@@ -69,7 +69,8 @@ var init_dom = __esm({
 });
 
 // web/ui/toast.mjs
-function toast(message2, error2 = false) {
+function toast(message2, error2 = false, once = false) {
+  if (once && Array.from($("#toasts").children).some((node5) => node5.textContent === message2)) return;
   const node4 = document.createElement("div");
   node4.className = `toast${error2 ? " error" : ""}`;
   node4.setAttribute("role", error2 ? "alert" : "status");
@@ -6157,7 +6158,7 @@ async function apiTransport(path, opts) {
   }
   const fallback = response.headers?.get?.("X-AI-Fallback");
   if (response.ok && ["openai", "gemini", "compatible"].includes(fallback))
-    toast("已改用 " + { openai: "OpenAI", gemini: "Gemini", compatible: "OpenAI 兼容" }[fallback]);
+    toast("已改用 " + { openai: "OpenAI", gemini: "Gemini", compatible: "OpenAI 兼容" }[fallback], false, true);
   let text;
   try {
     text = await response.text();
@@ -22188,7 +22189,7 @@ async function voiceUpload(blob, extraHeaders = {}) {
   }
   const text = payload?.data?.text ?? payload?.text;
   if (typeof text !== "string") throw new Error("语音识别失败，请稍后重试。");
-  if (payload?.data?.notice) toast(payload.data.notice);
+  if (payload?.data?.notice) toast(payload.data.notice, false, true);
   return text.trim();
 }
 async function voiceFinish(cancel) {

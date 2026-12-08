@@ -35,7 +35,7 @@ async function apiTransport(path, opts) {
   }
   const fallback=response.headers?.get?.('X-AI-Fallback');
   if(response.ok && ['openai','gemini','compatible'].includes(fallback))
-    toast('已改用 '+{openai:'OpenAI',gemini:'Gemini',compatible:'OpenAI 兼容'}[fallback]);
+    toast('已改用 '+{openai:'OpenAI',gemini:'Gemini',compatible:'OpenAI 兼容'}[fallback], false, true);
   let text;
   try {
     text = await response.text();
