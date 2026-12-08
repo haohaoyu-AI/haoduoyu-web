@@ -1,3 +1,5 @@
+import {availableKeys} from './ai-keys.mjs';
+import {reviewTransport} from './review-key-transport.mjs';
 import {authenticate,requireAdmin,requireCsrf,requireOrigin,bodyFor,fail} from './security.mjs';
 import {storeFor,consistentRead,mutate} from './storage.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
@@ -134,6 +136,12 @@ async function finish(db,owner,id,changes,actorName,diagnostics=[]) {
 // Dependencies are injectable in native tests only, never from user JSON or env.
 export async function handleOpenaiReview(db,request,route,env,origin,initialRevision,{request:providerRequest=fetch,clock=Date.now}={}) {
   const owner=dailyNotesOwner(env),settings=openaiReviewSettings(env),method=request.method,q=new URL(request.url).searchParams;
+  const keys=await availableKeys(db,env);
+  if(keys.length>1||keys[0]&&!keys[0].id.startsWith('env-')||keys[0]?.type==='gemini'){
+    settings.key=keys[0].key;settings.keyFormatInvalid=false;
+    settings.model??=env.OPENAI_REVIEW_MODEL||'gpt-4o-mini';
+    providerRequest=reviewTransport(db,env,providerRequest);
+  }
   if(isOpenAiConnectivityRoute(route))return handleOpenAiConnectivity({db,request,route,owner,settings,
     models:supportedModels(settings),providerRequest,clock,
     authorize:(store,write)=>reviewActor(store,request,owner,env,origin,write)});

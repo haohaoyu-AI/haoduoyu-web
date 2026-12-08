@@ -77,7 +77,7 @@ export async function handleTodoParse(db,request,env,origin) {
   const time=Date.now(),today=beijingDay(time);
   const user=`今天：${today}（星期${WEEKDAYS[new Date(today+'T00:00:00Z').getUTCDay()]}）\n句子：${sentence}`;
   void context; // the page decides where a sentence without any time goes
-  const result=await runReviewAi(db,owner,env,'todo',{},choice=>askOpenAi({env,key:choice.key,model:choice.model,
+  const result=await runReviewAi(db,owner,env,'todo',{},choice=>askOpenAi({env,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,
     effort:choice.effort,system:SYSTEM,user,maxTokens:choice.effort?3000:400,timeoutMs:30000}));
   return Response.json({data:{needs_model:true,...parse(result.text,today),model:result.model}});
 }

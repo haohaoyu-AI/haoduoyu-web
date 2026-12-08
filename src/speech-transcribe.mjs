@@ -1,4 +1,4 @@
-import { openaiReviewSettings } from './openai-review.mjs';
+import {transcribeAudio} from './ai-transcribe.mjs';
 import { fail } from './security.mjs';
 import { storeFor } from './storage.mjs';
 import { noteEditor } from './public-note-access.mjs';
@@ -171,25 +171,6 @@ async function readAudioBytes(request, limit) {
   return Buffer.concat(chunks);
 }
 
-async function transcribeLongRecording(audio, contentType, key, fetchFn) {
-  if (!key) throw fail(503, 'SPEECH_NOT_CONFIGURED', '长录音转文字尚未开通，请联系站长。');
-  const form = new FormData();
-  const model = 'gpt-4o-transcribe';
-  form.set('model', model);
-  form.set('language', 'zh');
-  form.set('file', new Blob([audio], { type: contentType }), LONG_AUDIO_FILES[contentType]);
-  const response = await fetchWithTimeout(fetchFn, 'https://api.openai.com/v1/audio/transcriptions', {
-    method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: form,
-  }, 180000);
-  if (!response.ok) {
-    await response.body?.cancel?.().catch(() => {});
-    throw fail(502, 'SPEECH_UPSTREAM_ERROR', '长录音识别失败，请稍后再试。');
-  }
-  const result = await response.json().catch(() => null);
-  if (typeof result?.text !== 'string') throw fail(502, 'SPEECH_UPSTREAM_ERROR', '长录音识别结果无法读取。');
-  return Response.json({ data: { text: result.text.trim(), model } }, { headers: { 'Cache-Control': 'no-store' } });
-}
-
 /** Handles POST /api/v1/speech/transcribe for the owner session, or anyone when the site runs in public (no-login) mode. */
 export async function handleSpeechTranscribe(db, request, env, origin) {
   if (request.method !== 'POST') throw fail(404, 'NOT_FOUND', '接口不存在');
@@ -210,7 +191,8 @@ export async function handleSpeechTranscribe(db, request, env, origin) {
   // recognition stops at one minute, so longer ones go to file transcription. Legacy clients keep their existing provider.
   const duration = request.headers.get('X-Audio-Duration-Ms');
   if (LONG_AUDIO_FILES[contentType] && duration !== null && !(Number(duration) > 0 && Number(duration) <= 55000)) {
-    return transcribeLongRecording(audioBytes, contentType, openaiReviewSettings(env).key, fetchFn);
+    const data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn);
+    return Response.json({data},{headers:{'Cache-Control':'no-store'}});
   }
   const sa = parseServiceAccount(env?.GCP_SPEECH_SERVICE_ACCOUNT);
   if (!sa) throw fail(503, 'SPEECH_NOT_CONFIGURED', '语音转文字服务尚未配置密钥');

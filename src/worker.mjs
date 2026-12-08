@@ -1,3 +1,4 @@
+import {handleAiKeys} from './ai-keys.mjs';
 import {readArticleReconciliation} from './article-reconciliation.mjs';
 import {MCP_PATHS,handleMcp,internalDispatch} from './mcp.mjs';
 import { randomUUID,randomBytes } from 'node:crypto';
@@ -310,6 +311,7 @@ async function handle(request,env,trace) {
       return handleSpeechTranscribe(db,request,env,origin);
     if(route==='/speech/realtime')
       return handleSpeechRealtime(db,request,env,origin);
+    if(route==='/ai-keys'||route.startsWith('/ai-keys/'))return handleAiKeys(db,request,route,env,origin);
     if(route===RECORDING_ROUTE)
       return handleRecordingProcess(db,request,env,origin);
     if(route==='/ai-reports'||route.startsWith('/ai-reports/'))
@@ -389,7 +391,8 @@ export default {
   async fetch(request,env) {
     const trace=requestTrace(request.method);
     let response,caughtError,didThrow=false;
-    try {response=await handle(request,env,trace);} catch(error) {
+    let fallbackProvider;
+    try {response=await handle(request,{...env,onAiFallback:provider=>{fallbackProvider=provider;}},trace);} catch(error) {
       caughtError=error;didThrow=true;
       try {
         const duplicate=/UNIQUE constraint failed/.test(String(error));
@@ -404,6 +407,7 @@ export default {
       }
     }
     response=withRequestId(response,trace);
+    if(response.ok&&fallbackProvider)response.headers.set('X-AI-Fallback',fallbackProvider);
     if(!response.headers.has('Cache-Control')) response.headers.set('Cache-Control','no-store');
     for(const [key,value] of Object.entries({
       'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',

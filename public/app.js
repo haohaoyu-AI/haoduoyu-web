@@ -32,6 +32,58 @@ var init_storage = __esm({
   }
 });
 
+// web/core/dom.mjs
+var $, $$, e, icons, icon;
+var init_dom = __esm({
+  "web/core/dom.mjs"() {
+    $ = (q, root3 = document) => root3.querySelector(q);
+    $$ = (q, root3 = document) => [...root3.querySelectorAll(q)];
+    e = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    icons = {
+      fish: '<path d="M18 8c-4-5-10-4-14 4 4 8 10 9 14 4l5 4V4z"/><circle cx="9" cy="11" r=".8" fill="currentColor" stroke="none"/>',
+      grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+      articles: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+      chart: '<path d="M4 3v17h17M8 15l4-5 4 2 5-7"/>',
+      settings: '<path d="m9 3-1 3-3 1-2 3 2 2v3l-1 2 3 3 3-1 2 2 3-1 1-3 3-1 2-3-2-2V9l1-2-3-3-3 1-2-2z"/><circle cx="12" cy="12" r="3"/>',
+      plus: '<path d="M12 5v14M5 12h14"/>',
+      check: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/>',
+      calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-14 4h3m4 0h3"/>',
+      arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
+      search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',
+      close: '<path d="m6 6 12 12M6 18 18 6"/>',
+      logout: '<path d="M9 4H4v16h5m5-12 4 4-4 4m-6-4h14"/>',
+      info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/>',
+      download: '<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>',
+      edit: '<path d="m15 4 5 5M4 20l5-1L21 7a3.5 3.5 0 0 0-5-5L4 14z"/>',
+      link: '<path d="m9 15 6-6m-8 3-3 3a4 4 0 0 0 6 6l4-4m-4-10 4-4a4 4 0 0 1 6 6l-3 3"/>',
+      menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+      refresh: '<path d="M20 7a8 8 0 1 0 0 10M20 3v5h-5"/>',
+      copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',
+      key: '<circle cx="8" cy="8" r="5"/><path d="m12 12 9 9m-3-3 3-3m-6 0 3-3"/>',
+      bulb: '<path d="M9 18h6m-5 3h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.6 1 2.5h6c0-.9.2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
+      timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6m-3 0v3"/>',
+      mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/>'
+    };
+    icon = (name, size = 17) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.articles}</svg>`;
+  }
+});
+
+// web/ui/toast.mjs
+function toast(message2, error2 = false) {
+  const node4 = document.createElement("div");
+  node4.className = `toast${error2 ? " error" : ""}`;
+  node4.setAttribute("role", error2 ? "alert" : "status");
+  node4.textContent = message2;
+  $("#toasts").append(node4);
+  while ($("#toasts").children.length > 3) $("#toasts").firstElementChild.remove();
+  setTimeout(() => node4.remove(), error2 ? 8e3 : 4500);
+}
+var init_toast = __esm({
+  "web/ui/toast.mjs"() {
+    init_dom();
+  }
+});
+
 // web/core/constants.mjs
 var platforms, modeLabels, kindLabels, statusLabels, slotLabels, writerLabels, illustratorLabels, metrics, nav, settingsTabs, legacyPages, defaultFilters, articleColumns, articleStatuses, articleChoices, defaultColumns;
 var init_constants = __esm({
@@ -434,42 +486,6 @@ var init_session_index_state = __esm({
   }
 });
 
-// web/core/dom.mjs
-var $, $$, e, icons, icon;
-var init_dom = __esm({
-  "web/core/dom.mjs"() {
-    $ = (q, root3 = document) => root3.querySelector(q);
-    $$ = (q, root3 = document) => [...root3.querySelectorAll(q)];
-    e = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-    icons = {
-      fish: '<path d="M18 8c-4-5-10-4-14 4 4 8 10 9 14 4l5 4V4z"/><circle cx="9" cy="11" r=".8" fill="currentColor" stroke="none"/>',
-      grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
-      articles: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
-      chart: '<path d="M4 3v17h17M8 15l4-5 4 2 5-7"/>',
-      settings: '<path d="m9 3-1 3-3 1-2 3 2 2v3l-1 2 3 3 3-1 2 2 3-1 1-3 3-1 2-3-2-2V9l1-2-3-3-3 1-2-2z"/><circle cx="12" cy="12" r="3"/>',
-      plus: '<path d="M12 5v14M5 12h14"/>',
-      check: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/>',
-      calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-14 4h3m4 0h3"/>',
-      arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
-      search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',
-      close: '<path d="m6 6 12 12M6 18 18 6"/>',
-      logout: '<path d="M9 4H4v16h5m5-12 4 4-4 4m-6-4h14"/>',
-      info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/>',
-      download: '<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>',
-      edit: '<path d="m15 4 5 5M4 20l5-1L21 7a3.5 3.5 0 0 0-5-5L4 14z"/>',
-      link: '<path d="m9 15 6-6m-8 3-3 3a4 4 0 0 0 6 6l4-4m-4-10 4-4a4 4 0 0 1 6 6l-3 3"/>',
-      menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
-      refresh: '<path d="M20 7a8 8 0 1 0 0 10M20 3v5h-5"/>',
-      copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',
-      key: '<circle cx="8" cy="8" r="5"/><path d="m12 12 9 9m-3-3 3-3m-6 0 3-3"/>',
-      bulb: '<path d="M9 18h6m-5 3h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.6 1 2.5h6c0-.9.2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
-      timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6m-3 0v3"/>',
-      mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/>'
-    };
-    icon = (name, size = 17) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.articles}</svg>`;
-  }
-});
-
 // web/ui/entry.mjs
 function stopPageEntry() {
   try {
@@ -540,22 +556,6 @@ var init_entry = __esm({
   }
 });
 
-// web/ui/toast.mjs
-function toast(message, error2 = false) {
-  const node4 = document.createElement("div");
-  node4.className = `toast${error2 ? " error" : ""}`;
-  node4.setAttribute("role", error2 ? "alert" : "status");
-  node4.textContent = message;
-  $("#toasts").append(node4);
-  while ($("#toasts").children.length > 3) $("#toasts").firstElementChild.remove();
-  setTimeout(() => node4.remove(), error2 ? 8e3 : 4500);
-}
-var init_toast = __esm({
-  "web/ui/toast.mjs"() {
-    init_dom();
-  }
-});
-
 // web/core/voice-input.mjs
 function formatElapsed(ms) {
   const sec = Math.max(0, Math.min(55, Math.floor(ms / 1e3)));
@@ -604,37 +604,37 @@ function stopTracks(stream) {
   }
 }
 function restoreButton(session) {
-  const { button: button2 } = session;
-  if (!button2) return;
-  button2.classList.remove("is-recording", "is-transcribing");
-  button2.removeAttribute("aria-pressed");
-  button2.disabled = false;
-  if (button2.dataset.voiceIdleHtml !== void 0) {
-    button2.innerHTML = button2.dataset.voiceIdleHtml;
-    delete button2.dataset.voiceIdleHtml;
+  const { button: button3 } = session;
+  if (!button3) return;
+  button3.classList.remove("is-recording", "is-transcribing");
+  button3.removeAttribute("aria-pressed");
+  button3.disabled = false;
+  if (button3.dataset.voiceIdleHtml !== void 0) {
+    button3.innerHTML = button3.dataset.voiceIdleHtml;
+    delete button3.dataset.voiceIdleHtml;
   }
-  button2.setAttribute("aria-label", "语音转文字");
-  button2.title = "点击说话，自动转文字";
+  button3.setAttribute("aria-label", "语音转文字");
+  button3.title = "点击说话，自动转文字";
 }
 function paintRecordingButton(session) {
-  const { button: button2, startedAt, targetType } = session;
-  if (!button2?.isConnected) return;
+  const { button: button3, startedAt, targetType } = session;
+  if (!button3?.isConnected) return;
   const time3 = formatElapsed(Date.now() - startedAt);
-  button2.classList.add("is-recording");
-  button2.classList.remove("is-transcribing");
-  button2.setAttribute("aria-pressed", "true");
-  button2.setAttribute("aria-label", `停止录音（${time3}）`);
-  button2.title = "点击停止录音并转文字";
-  button2.innerHTML = `<span class="voice-dot" aria-hidden="true"></span><span>${targetType === "todo" ? time3 : `停止 ${time3}`}</span>`;
+  button3.classList.add("is-recording");
+  button3.classList.remove("is-transcribing");
+  button3.setAttribute("aria-pressed", "true");
+  button3.setAttribute("aria-label", `停止录音（${time3}）`);
+  button3.title = "点击停止录音并转文字";
+  button3.innerHTML = `<span class="voice-dot" aria-hidden="true"></span><span>${targetType === "todo" ? time3 : `停止 ${time3}`}</span>`;
 }
 function paintTranscribingButton(session) {
-  const { button: button2, targetType } = session;
-  if (!button2?.isConnected) return;
-  button2.classList.remove("is-recording");
-  button2.classList.add("is-transcribing");
-  button2.disabled = true;
-  button2.setAttribute("aria-label", "正在识别语音");
-  button2.innerHTML = `<span>${targetType === "todo" ? "识别中" : "识别中…"}</span>`;
+  const { button: button3, targetType } = session;
+  if (!button3?.isConnected) return;
+  button3.classList.remove("is-recording");
+  button3.classList.add("is-transcribing");
+  button3.disabled = true;
+  button3.setAttribute("aria-label", "正在识别语音");
+  button3.innerHTML = `<span>${targetType === "todo" ? "识别中" : "识别中…"}</span>`;
 }
 function clearTimers(session) {
   if (session.timerId) {
@@ -646,9 +646,9 @@ function clearTimers(session) {
     session.maxTimerId = null;
   }
 }
-function resolveVoiceTarget(button2, targetType) {
+function resolveVoiceTarget(button3, targetType) {
   if (targetType === "todo") return $("#todo-text");
-  return button2?.closest?.(".note-entry")?.querySelector?.("textarea[data-note-entry-editor]") || $("textarea[data-note-entry-editor]");
+  return button3?.closest?.(".note-entry")?.querySelector?.("textarea[data-note-entry-editor]") || $("textarea[data-note-entry-editor]");
 }
 function stopActiveVoiceRecording() {
   const session = activeSession;
@@ -808,14 +808,14 @@ function bindRecorderSession(session) {
     toast("无法开始录音，请重试。", true);
   }
 }
-async function toggleVoiceInput(button2) {
-  if (!button2) return;
+async function toggleVoiceInput(button3) {
+  if (!button3) return;
   if (!state.me || !state.me.publicBusiness && !state.me.csrfToken) {
     toast("请刷新页面后再试。", true);
     return;
   }
   if (activeSession) {
-    if (activeSession.button === button2) {
+    if (activeSession.button === button3) {
       if (!activeSession.transcribing) finishRecording(activeSession);
       return;
     }
@@ -825,8 +825,8 @@ async function toggleVoiceInput(button2) {
     toast("当前浏览器不支持录音功能，请升级浏览器或在 HTTPS 下使用。", true);
     return;
   }
-  const targetType = button2.dataset.voiceTarget === "todo" ? "todo" : "note";
-  const targetEl = resolveVoiceTarget(button2, targetType);
+  const targetType = button3.dataset.voiceTarget === "todo" ? "todo" : "note";
+  const targetEl = resolveVoiceTarget(button3, targetType);
   if (!targetEl || targetEl.disabled || targetEl.readOnly) {
     toast("请先打开输入框再开始语音输入。", true);
     return;
@@ -848,7 +848,7 @@ async function toggleVoiceInput(button2) {
     return;
   }
   const session = {
-    button: button2,
+    button: button3,
     targetType,
     targetEl,
     selectionStart: Number.isInteger(targetEl.selectionStart) ? targetEl.selectionStart : null,
@@ -864,7 +864,7 @@ async function toggleVoiceInput(button2) {
     transcribing: false,
     cancelled: false
   };
-  button2.dataset.voiceIdleHtml = button2.innerHTML;
+  button3.dataset.voiceIdleHtml = button3.innerHTML;
   activeSession = session;
   paintRecordingButton(session);
   bindRecorderSession(session);
@@ -955,13 +955,13 @@ function sessionStarted() {
   } catch {
   }
 }
-function renderInitializationError(message, onRetry, { status } = {}) {
+function renderInitializationError(message2, onRetry, { status } = {}) {
   stopPageEntry();
   closePopover({ restoreFocus: false });
   runtime.modalRequestVersion++;
   runtime.renderVersion++;
   const explanation = status === 429 ? "请求较多，请稍后重试。" : "未能完成连接或读取，请检查网络后重试。";
-  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card" role="alert"><div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">工作台暂时无法打开</h1></div><p>${explanation}</p><p>${e(message || "请稍后重试。")}</p><button id="init-retry" class="btn primary" type="button">重新连接</button></section></main>`;
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card" role="alert"><div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">工作台暂时无法打开</h1></div><p>${explanation}</p><p>${e(message2 || "请稍后重试。")}</p><button id="init-retry" class="btn primary" type="button">重新连接</button></section></main>`;
   $("#init-retry")?.addEventListener("click", onRetry);
 }
 var SESSION_RETRY;
@@ -1608,7 +1608,7 @@ var init_notes = __esm({
     uuidPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
     hashPattern = /^[a-f0-9]{64}$/;
     isObject = (value) => value && typeof value === "object" && !Array.isArray(value);
-    fail = (message, code) => Object.assign(new Error(message), { code });
+    fail = (message2, code) => Object.assign(new Error(message2), { code });
     missing2 = () => fail("此记录尚未完整保存在本机，请联网读取一次。", "OFFLINE_CACHE_MISS");
     validDay = (value) => typeof value === "string" && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value + "T00:00:00Z")) && (/* @__PURE__ */ new Date(value + "T00:00:00Z")).toISOString().slice(0, 10) === value;
     timestamp = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
@@ -1960,8 +1960,8 @@ async function recordResolutionConflict(tx, operation2, child) {
   if (!operation2.resolution_id) return child;
   const parent = resolutionParent(await tx.getAll("conflicts"), operation2);
   if (!parent || parent.resolved_at !== null) return child;
-  const keys = [.../* @__PURE__ */ new Set([...parent.resolution.conflict_keys || [], child.key])];
-  await tx.put("conflicts", { ...parent, resolution: { ...parent.resolution, state: "conflict", conflict_keys: keys } });
+  const keys2 = [.../* @__PURE__ */ new Set([...parent.resolution.conflict_keys || [], child.key])];
+  await tx.put("conflicts", { ...parent, resolution: { ...parent.resolution, state: "conflict", conflict_keys: keys2 } });
   return { ...child, resolution_parent: parent.key };
 }
 async function recordResolutionFailure(tx, operation2, fields4) {
@@ -2311,7 +2311,7 @@ function createConflictDecisions({
       return result;
     });
   }
-  async function review(captured, scope, active5, remote, message, extra = {}) {
+  async function review(captured, scope, active5, remote, message2, extra = {}) {
     return transaction(captured, scope, active5, async (tx) => {
       const history2 = [...captured.conflict.remote_history || []];
       if (!history2.some((value) => stable(value) === stable(currentRemote(captured.conflict))))
@@ -2322,7 +2322,7 @@ function createConflictDecisions({
         review_local: captured.entity.local,
         review_remote: remote,
         needs_recompare: true,
-        resolution_message: message,
+        resolution_message: message2,
         ...extra
       };
       await tx.put("conflicts", next);
@@ -2450,7 +2450,7 @@ var init_conflict_decisions = __esm({
     own = (value, key) => Object.hasOwn(value, key);
     currentLocal = (row) => own(row, "review_local") ? row.review_local : row.local;
     currentRemote = (row) => own(row, "review_remote") ? row.review_remote : row.remote;
-    failure = (message, code = "OFFLINE_CONFLICT_CHANGED") => Object.assign(new Error(message), { code });
+    failure = (message2, code = "OFFLINE_CONFLICT_CHANGED") => Object.assign(new Error(message2), { code });
     canonical = (value) => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])) : value;
     stable = (value) => JSON.stringify(canonical(value));
   }
@@ -2626,7 +2626,7 @@ function canonicalRoute(operation2) {
   return (method2 === "PUT" || type === "note_entry" && method2 === "DELETE") && path === base + "/" + id2;
 }
 function dispatchCapabilities(options3) {
-  const types2 = new Set(options3.enabledTypes || Object.keys(prefixes3));
+  const types3 = new Set(options3.enabledTypes || Object.keys(prefixes3));
   const protocols = new Set(options3.supportedProtocols || [1, 2, 3]);
   const memoDependencies = (operation2) => options3.supportedDependencies === true && operation2.entity_type === "memo_note" && operation2.method === "PUT" && uuidPattern4.test(operation2.body?.group_id) && Array.isArray(operation2.depends_on) && operation2.depends_on.length === 1 && operation2.depends_on[0] === "memo-group:" + operation2.body.group_id;
   const decision = (operation2) => {
@@ -2641,7 +2641,7 @@ function dispatchCapabilities(options3) {
   const canDispatch = (operation2) => {
     const legacySafe = operation2?.entity_type !== "note_entry" || !Object.hasOwn(operation2?.body || {}, "label");
     const protocol = operation2?.protocol === void 0 ? 1 : operation2.protocol;
-    return Boolean(operation2 && Object.hasOwn(prefixes3, operation2.entity_type) && types2.has(operation2.entity_type) && Number.isSafeInteger(protocol) && protocols.has(protocol) && canonicalRoute(operation2) && (protocol === 1 && legacySafe && operation2.entity_type !== "unscheduled_todo" && !Object.hasOwn(operation2, "depends_on") || protocol === 2 && memoDependencies(operation2) || protocol === 3 && legacySafe && decision(operation2) || protocol === 4 && operation2.entity_type === "unscheduled_todo" && !Object.hasOwn(operation2, "depends_on") || protocol === 5 && operation2.entity_type === "note_entry" && !Object.hasOwn(operation2, "depends_on") && (!operation2.resolution_id || decision(operation2))));
+    return Boolean(operation2 && Object.hasOwn(prefixes3, operation2.entity_type) && types3.has(operation2.entity_type) && Number.isSafeInteger(protocol) && protocols.has(protocol) && canonicalRoute(operation2) && (protocol === 1 && legacySafe && operation2.entity_type !== "unscheduled_todo" && !Object.hasOwn(operation2, "depends_on") || protocol === 2 && memoDependencies(operation2) || protocol === 3 && legacySafe && decision(operation2) || protocol === 4 && operation2.entity_type === "unscheduled_todo" && !Object.hasOwn(operation2, "depends_on") || protocol === 5 && operation2.entity_type === "note_entry" && !Object.hasOwn(operation2, "depends_on") && (!operation2.resolution_id || decision(operation2))));
   };
   const requireDispatch = (operation2) => {
     if (!canDispatch(operation2)) throw needsUpgrade();
@@ -2731,8 +2731,8 @@ function desired(operation2, remote) {
   if (!remote || remote.id !== operation2.source_id) return false;
   if (operation2.method === "DELETE") return deleted(remote);
   if (deleted(remote)) return false;
-  const keys = operation2.entity_type === "todo" ? operation2.path.endsWith("/restore") ? ["date"] : operation2.method === "POST" ? ["date", "text", ...operation2.body.template_id ? ["template_id"] : []] : ["completed"] : operation2.entity_type === "template" ? ["text"] : Object.keys(operation2.body).filter((key) => !["version", "save_id"].includes(key));
-  return keys.every((key) => remote[key] === operation2.body[key]);
+  const keys2 = operation2.entity_type === "todo" ? operation2.path.endsWith("/restore") ? ["date"] : operation2.method === "POST" ? ["date", "text", ...operation2.body.template_id ? ["template_id"] : []] : ["completed"] : operation2.entity_type === "template" ? ["text"] : Object.keys(operation2.body).filter((key) => !["version", "save_id"].includes(key));
+  return keys2.every((key) => remote[key] === operation2.body[key]);
 }
 function expectedFields(operation2, remote) {
   const base = operation2.base;
@@ -2973,7 +2973,7 @@ function storageMethods(context) {
   async function enqueue(input) {
     return db.transaction(["entities", "outbox", "meta"], "readwrite", (tx) => enqueueInTransaction(tx, input));
   }
-  async function update(operation2, fields4, { rateLimitedUntil } = {}) {
+  async function update2(operation2, fields4, { rateLimitedUntil } = {}) {
     if (!context.canDispatch(operation2)) return null;
     return db.transaction(["outbox", "meta", "conflicts"], "readwrite", async (tx) => {
       const current3 = await tx.get("outbox", operation2.key);
@@ -2991,7 +2991,7 @@ function storageMethods(context) {
     });
   }
   const acknowledge = (operation2, remote) => acknowledgeOperation(context, operation2, remote);
-  return { enqueue, enqueueInTransaction, update, acknowledge };
+  return { enqueue, enqueueInTransaction, update: update2, acknowledge };
 }
 function remoteMethods(context) {
   const { network } = context;
@@ -3063,7 +3063,7 @@ function receiptMethods(context) {
   return { receiptRead };
 }
 function processingMethods(context) {
-  const { receiptRead, readRemote, acknowledge, update, network, conflicts, now, owner: owner2 } = context;
+  const { receiptRead, readRemote, acknowledge, update: update2, network, conflicts, now, owner: owner2 } = context;
   async function reconcile(operation2) {
     if (!["todo", "template", "unscheduled_todo"].includes(operation2.entity_type)) return receiptRead(operation2);
     const remote = await readRemote(operation2);
@@ -3098,7 +3098,7 @@ function processingMethods(context) {
       context.rateLimitScope = operation2.scope;
       context.rateLimitedUntil = Math.max(context.rateLimitedUntil || 0, next);
     }
-    return update(operation2, {
+    return update2(operation2, {
       status,
       attempts,
       next_attempt_at: next,
@@ -3108,7 +3108,7 @@ function processingMethods(context) {
   async function process(operation2) {
     if (!context.canDispatch(operation2)) return;
     try {
-      const claimed = await update(operation2, { claim_owner: owner2 });
+      const claimed = await update2(operation2, { claim_owner: owner2 });
       if (!claimed) return;
       if (claimed.protocol === 3 || claimed.protocol === 5 && claimed.resolution_id) {
         const origin = await context.db.transaction(["conflicts"], "readonly", (tx) => tx.get("conflicts", claimed.origin_conflict));
@@ -3124,7 +3124,7 @@ function processingMethods(context) {
           reason: deleted(checked4.remote) ? "deleted" : "version"
         });
       }
-      const sending = await update(claimed, { status: "sending" });
+      const sending = await update2(claimed, { status: "sending" });
       if (!sending) return;
       const remote = await network(operation2.scope, operation2.path, { method: operation2.method, body: operation2.body });
       if (!validAcknowledgement(operation2, remote)) throw new Error("Invalid offline write acknowledgement");
@@ -3300,11 +3300,11 @@ var init_outbox = __esm({
 });
 
 // web/offline/sync.mjs
-function fail2(code, message, status) {
-  throw Object.assign(new Error(message), { code, ...status ? { status } : {} });
+function fail2(code, message2, status) {
+  throw Object.assign(new Error(message2), { code, ...status ? { status } : {} });
 }
-function requireValue(condition, message = "工作台快照内容不完整，未覆盖本地数据。") {
-  if (!condition) fail2("OFFLINE_SNAPSHOT_INVALID", message);
+function requireValue(condition, message2 = "工作台快照内容不完整，未覆盖本地数据。") {
+  if (!condition) fail2("OFFLINE_SNAPSHOT_INVALID", message2);
 }
 function day3(value) {
   requireValue(typeof value === "string" && datePattern.test(value));
@@ -3922,9 +3922,9 @@ var init_window_sync = __esm({
     RETRY_MS = 5 * 60 * 1e3, LEASE_MS = 12e4;
     legacy = ["snapshot", "snapshot-v2", "snapshot-progress", "snapshot-v2-progress"];
     same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    error = (code, message) => Object.assign(new Error(message), { code });
-    check = (condition, message = "近期离线快照不完整，原本机内容已保留。") => {
-      if (!condition) throw error("OFFLINE_SNAPSHOT_INVALID", message);
+    error = (code, message2) => Object.assign(new Error(message2), { code });
+    check = (condition, message2 = "近期离线快照不完整，原本机内容已保留。") => {
+      if (!condition) throw error("OFFLINE_SNAPSHOT_INVALID", message2);
     };
     date = (value) => typeof value === "string" && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value + "T00:00:00Z")) && (/* @__PURE__ */ new Date(value + "T00:00:00Z")).toISOString().slice(0, 10) === value;
     inside = (value, coverage) => typeof value === "string" && value >= coverage.from && value <= coverage.to;
@@ -4148,7 +4148,7 @@ function createWritingActions(context) {
       }
     }
   }
-  async function save(date2) {
+  async function save2(date2) {
     const item = page(date2);
     stopTimer(item);
     if (context.disposed || !item.canEdit || !item.loaded || item.loading || item.pending || ["conflict", "unknown"].includes(item.phase) || !item.dirty) return;
@@ -4176,7 +4176,7 @@ function createWritingActions(context) {
     if (context.disposed || !item.canEdit || !item.loaded || !item.deleted || item.pending || item.dirty || ["conflict", "unknown"].includes(item.phase)) return;
     return send(item, { kind: "restore", text: "", version: item.version, saveId: uuid6() });
   }
-  return { save, deletePage, restorePage, retryPending };
+  return { save: save2, deletePage, restorePage, retryPending };
 }
 function createResolutionActions(context) {
   const { page, emit: emit2, stopTimer, adopt, matches: matches3, accepted } = context;
@@ -4235,8 +4235,8 @@ function createResolutionActions(context) {
 function createDailyNotesStore(options3) {
   const context = createDailyNotesContext(options3);
   Object.assign(context, createReadingActions(context), createWritingActions(context), createResolutionActions(context));
-  const { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose } = context;
-  return { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose };
+  const { page, pages, read: read2, edit, save: save2, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose } = context;
+  return { page, pages, read: read2, edit, save: save2, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose };
 }
 var DAILY_NOTES_MAX_BYTES, routeDate, routeCategory, dailyNotesRouteCategory;
 var init_daily_notes_state = __esm({
@@ -4360,7 +4360,7 @@ var init_note_mutations = __esm({
     init_db();
     init_document();
     uuid2 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-    failure2 = (message, code = "OFFLINE_INVALID_MUTATION") => Object.assign(new Error(message), { code, localNotSaved: true });
+    failure2 = (message2, code = "OFFLINE_INVALID_MUTATION") => Object.assign(new Error(message2), { code, localNotSaved: true });
   }
 });
 
@@ -4979,7 +4979,7 @@ var init_memos = __esm({
     init_document();
     uuid4 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
     active4 = (value) => !["archived", "acked"].includes(value.status);
-    fail3 = (message, code = "OFFLINE_MEMO_INVALID") => Object.assign(new Error(message), { code });
+    fail3 = (message2, code = "OFFLINE_MEMO_INVALID") => Object.assign(new Error(message2), { code });
     keyFor = (scope, kind, id2) => entityKey(scope, (kind === "notes" ? "memo-note:" : "memo-group:") + id2);
     fields3 = ["id", "title", "position", "version", "change_seq", "created_at", "updated_at", "deleted_at", "group_id", "body"];
   }
@@ -5792,15 +5792,15 @@ async function acceptMovedTodo(context, { source, todo }, token) {
     if (!active5()) return "refresh";
     const [operations, conflicts] = await Promise.all([tx.getAll("outbox"), tx.getAll("conflicts")]);
     if (operations.some((op) => op.scope === token.scope && ids.includes(op.entity_id) && !["done", "archived"].includes(op.status)) || conflicts.some((conflict) => conflict.scope === token.scope && conflict.resolved_at === null && ids.includes(conflict.operation?.entity_id || conflict.entity_id))) return "pending";
-    const keys = ids.map((id2) => entityKey(token.scope, id2));
-    const old = await Promise.all(keys.map((key) => tx.get("entities", key)));
+    const keys2 = ids.map((id2) => entityKey(token.scope, id2));
+    const old = await Promise.all(keys2.map((key) => tx.get("entities", key)));
     if (!active5()) return "refresh";
     if (old.some((entity) => entity?.dirty)) return "pending";
     if (old.some((entity, i) => entity?.server?.version > [source, todo][i].version)) return "refresh";
     for (const [i, row] of [source, todo].entries()) {
       await tx.put("entities", {
         ...old[i],
-        key: keys[i],
+        key: keys2[i],
         scope: token.scope,
         entity_id: ids[i],
         server: structuredClone(row),
@@ -5983,7 +5983,7 @@ var init_runtime = __esm({
     scopePattern = /^[a-f0-9]{64}$/;
     uuidPattern5 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
     networkFailure = (error2) => error2?.code === "NETWORK_UNAVAILABLE" || error2?.code === "OFFLINE_NETWORK";
-    fail4 = (message, code) => Object.assign(new Error(message), { code });
+    fail4 = (message2, code) => Object.assign(new Error(message2), { code });
     today = (now) => new Date(now() + 8 * 36e5).toISOString().slice(0, 10);
     offlineError = () => fail4("当前离线，此操作需联网；输入内容已保留。", "OFFLINE_NETWORK");
     SCOPE_INDEX = "/workbench-snapshot/index", SCOPE_ONLY = "/workbench-snapshot/scope";
@@ -6098,14 +6098,14 @@ async function touchSubmit(event, submit) {
     return;
   }
   submissions.add(form);
-  const button2 = event.submitter;
-  button2?.setAttribute("data-touch-busy", "");
+  const button3 = event.submitter;
+  button3?.setAttribute("data-touch-busy", "");
   haptic();
   try {
     await submit(event);
   } finally {
     submissions.delete(form);
-    button2?.removeAttribute("data-touch-busy");
+    button3?.removeAttribute("data-touch-busy");
   }
 }
 var matches2, touchMode, standaloneTouch, reduced, vibrationKey, pressTargets, currentTransition, pendingTouchRequests, progressTimer, submissions;
@@ -6155,6 +6155,9 @@ async function apiTransport(path, opts) {
     if (["/auth/login", "/auth/logout", "/auth/password"].includes(path)) resetSessionIndexes();
     else clearArticleIndexes();
   }
+  const fallback = response.headers?.get?.("X-AI-Fallback");
+  if (response.ok && ["openai", "gemini", "compatible"].includes(fallback))
+    toast("已改用 " + { openai: "OpenAI", gemini: "Gemini", compatible: "OpenAI 兼容" }[fallback]);
   let text;
   try {
     text = await response.text();
@@ -6178,8 +6181,8 @@ function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedir
     closeModal();
     sessionEnded();
   }
-  const message = ownerOnly ? "这个操作只有网站所有者能用。" : payload.error?.message || (response.status === 409 ? "记录已更新，请刷新后重新编辑。" : "操作失败，请稍后重试。");
-  const error2 = new Error(message);
+  const message2 = ownerOnly ? "这个操作只有网站所有者能用。" : payload.error?.message || (response.status === 409 ? "记录已更新，请刷新后重新编辑。" : "操作失败，请稍后重试。");
+  const error2 = new Error(message2);
   error2.status = response.status;
   error2.code = payload.error?.code;
   if (error2.code === "OPENAI_REVIEW_IN_FLIGHT" && typeof payload.error?.run_id === "string") error2.run_id = payload.error.run_id;
@@ -6236,6 +6239,7 @@ function api(path, options3 = {}) {
 }
 var init_api = __esm({
   "web/core/api.mjs"() {
+    init_toast();
     init_session_index_state();
     init_state();
     init_login();
@@ -6428,7 +6432,7 @@ function chips(name, options3, selected) {
 function paintFocusPanel() {
   const root3 = $("#focus-panel");
   if (!root3) return;
-  const s = focus.session, busy2 = focus.busy ? "disabled" : "";
+  const s = focus.session, busy3 = focus.busy ? "disabled" : "";
   if (s) {
     const left = remaining(), paused = s.status === "paused", over = left !== null && left <= 0;
     const big = left !== null ? clock(Math.max(0, left)) : clock(elapsed());
@@ -6438,8 +6442,8 @@ function paintFocusPanel() {
 <p class="focus-now-meta">${left !== null ? `计划 ${formatDuration(s.planned_seconds)} · ` : ""}已专注 <span data-focus-elapsed>${formatDuration(elapsed())}</span></p>
 ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}</p>` : ""}
 <p class="muted focus-now-device">开始于 ${e(beijingTime(s.started_at))}${s.device ? `，最近在${e(s.device)}上操作` : ""}。任何设备都能接着操作</p>
-<div class="focus-actions">${paused ? `<button class="btn primary" type="button" data-action="focus-resume" ${busy2}>继续</button>` : `<button class="btn" type="button" data-action="focus-pause" ${busy2}>暂停</button>`}
-<button class="btn${paused ? "" : " primary"}" type="button" data-action="focus-finish" ${busy2}>结束</button></div>
+<div class="focus-actions">${paused ? `<button class="btn primary" type="button" data-action="focus-resume" ${busy3}>继续</button>` : `<button class="btn" type="button" data-action="focus-pause" ${busy3}>暂停</button>`}
+<button class="btn${paused ? "" : " primary"}" type="button" data-action="focus-finish" ${busy3}>结束</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
     applyBarHeights(root3);
     return;
@@ -6448,7 +6452,7 @@ ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}
 ${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.text)}${draft.todo.seconds ? `<small>已累计 ${formatDuration(draft.todo.seconds)}</small>` : ""}</p>` : ""}
 <div class="focus-field"><span class="focus-field-label">时长</span><div class="focus-chips">
 ${chips("minutes", DURATIONS.map((n) => [String(n), n ? n + " 分钟" : "不限时"]), String(draft.minutes))}</div></div>
-<div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy2}>${icon("timer", 17)}开始专注</button></div>
+<div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy3}>${icon("timer", 17)}开始专注</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
   applyBarHeights(root3);
 }
@@ -7099,7 +7103,7 @@ function paintSmartTodo(root3, day10) {
     if (tip) parts2.push(el("p", "todo-smart-hint", tip));
   } else parts2.push(el("p", "todo-smart-error", `${smart.error}，可以按原文添加。`));
   if (smart.error && smart.status === "ready") parts2.push(el("p", "todo-smart-error", smart.error));
-  const actions2 = el("div", "todo-smart-actions"), button2 = (label, className, run) => {
+  const actions2 = el("div", "todo-smart-actions"), button3 = (label, className, run) => {
     const node4 = el("button", className, label);
     node4.type = "button";
     node4.disabled = smart.busy;
@@ -7108,8 +7112,8 @@ function paintSmartTodo(root3, day10) {
   };
   const command = smart.proposal?.kind === "command";
   if (smart.status === "done") {
-    if (smart.done?.undo) button2(smart.busy ? "正在撤销…" : "撤销", "btn text", () => void undoCommand());
-    button2("关闭", "btn text", () => {
+    if (smart.done?.undo) button3(smart.busy ? "正在撤销…" : "撤销", "btn text", () => void undoCommand());
+    button3("关闭", "btn text", () => {
       clearSmartTodo();
       hooks?.repaint();
     });
@@ -7117,9 +7121,9 @@ function paintSmartTodo(root3, day10) {
     row.replaceChildren(...parts2);
     return;
   }
-  if (smart.status === "ready") button2(smart.busy ? command ? "正在处理…" : "正在添加…" : "确认", "btn primary", () => void confirmSmartTodo(day10));
-  if (smart.status !== "reading") button2("按原文添加", "btn text", () => void plainSmartTodo(day10));
-  button2("取消", "btn text", () => {
+  if (smart.status === "ready") button3(smart.busy ? command ? "正在处理…" : "正在添加…" : "确认", "btn primary", () => void confirmSmartTodo(day10));
+  if (smart.status !== "reading") button3("按原文添加", "btn text", () => void plainSmartTodo(day10));
+  button3("取消", "btn text", () => {
     clearSmartTodo();
     hooks?.repaint();
   });
@@ -7407,15 +7411,15 @@ function timesRow(item, times, off) {
   return `<div class="todo-future-panel-row"><span class="todo-future-panel-label">${span}做几次（日子不固定，做一次勾一次）</span><div class="todo-future-chips">${chips2}</div></div>`;
 }
 function groupRow(group) {
-  const v = current(), lead = group.open[0] || group.copies[0], busy2 = v.pending || group.copies.some((x) => v.uncertain[x.id]), off = busy2 ? "disabled" : "";
+  const v = current(), lead = group.open[0] || group.copies[0], busy3 = v.pending || group.copies.some((x) => v.uncertain[x.id]), off = busy3 ? "disabled" : "";
   const full = !group.open.length, check2 = `future-check-${lead.id}`, open = v.open === lead.id;
   const panel2 = `<div class="todo-future-panel" id="todo-future-panel-${e(lead.id)}">${timesRow(lead, group.times, off)}<div class="todo-future-panel-foot"><button class="btn small text danger" type="button" data-action="todo-future-delete-all" data-id="${e(lead.id)}" ${off}>删除</button></div></div>`;
   return `<li class="daily-todo-row todo-future-times-row${full ? " is-complete" : ""}${open ? " is-open" : ""}"><label class="daily-todo-check" for="${e(check2)}"><input id="${e(check2)}" type="checkbox" ${full ? `data-future-extra-id="${e(lead.id)}" ${off} aria-label="${e(group.text)} 又做了一次（已做够）"` : `data-future-todo-id="${e(lead.id)}" ${off} aria-label="${e(group.text)} 做了一次"`}></label><div class="daily-todo-main"><label class="daily-todo-text" for="${e(check2)}">${e(group.text)}</label><span class="todo-future-repeat">${REPEAT_LABEL[group.recurrence]} ${group.times} 次</span><span class="todo-future-times${full ? " is-full" : ""}">${timesLabel(group)}</span></div><button class="todo-row-menu icon-button todo-future-more" type="button" data-action="todo-future-menu" data-id="${e(lead.id)}" aria-expanded="${open}" aria-controls="todo-future-panel-${e(lead.id)}" aria-label="事项操作：${e(group.text)}">⋯</button>` + (open ? panel2 : "") + `</li>`;
 }
 function futureRow(item) {
   if (item.group) return groupRow(item.group);
-  const v = current(), busy2 = v.pending || v.uncertain[item.id], off = busy2 ? "disabled" : "", check2 = `future-check-${item.id}`, open = v.open === item.id;
-  const note = todoNoteField(item, { pending: busy2, editing: v.noteEdit, error: v.noteError, future: true });
+  const v = current(), busy3 = v.pending || v.uncertain[item.id], off = busy3 ? "disabled" : "", check2 = `future-check-${item.id}`, open = v.open === item.id;
+  const note = todoNoteField(item, { pending: busy3, editing: v.noteEdit, error: v.noteError, future: true });
   const badge = item.recurrence ? `<span class="todo-future-repeat">${REPEAT_LABEL[item.recurrence] || ""}</span>` : "";
   const today2 = bjtDate(), due = item.due_date ? `<span class="todo-future-due${dueSoon(item.due_date, today2) ? " is-soon" : ""}${daysUntil(item.due_date, today2) < 0 ? " is-over" : ""}">${dueLabel(item.due_date, today2)}</span>` : "";
   const late = !item.recurrence && !item.due_date && periodPast(item.period, today2) ? `<span class="todo-future-late">${item.period.includes("W") ? "上周" : "上个月"}没做完</span>` : "";
@@ -7457,9 +7461,9 @@ function paintFutureList() {
   const v = current(), root3 = $("#todo-future");
   if (!root3) return;
   root3.hidden = !visible();
-  const input = $("#todo-future-text", root3), button2 = $("#todo-future-form button", root3), status = $("#todo-future-status", root3), error2 = $("#todo-future-error", root3), list3 = $("#todo-future-items", root3);
+  const input = $("#todo-future-text", root3), button3 = $("#todo-future-form button", root3), status = $("#todo-future-status", root3), error2 = $("#todo-future-error", root3), list3 = $("#todo-future-items", root3);
   if (input && document.activeElement !== input && input.value !== v.draft) input.value = v.draft;
-  if (button2) button2.disabled = v.pending;
+  if (button3) button3.disabled = v.pending;
   if (status) status.textContent = v.notice || (v.loading && !v.loaded ? "" : v.loaded && v.items.length === 0 ? "还没有未来待办。" : "");
   if (error2) error2.textContent = v.error;
   const live3 = document.activeElement;
@@ -7478,11 +7482,11 @@ function paintDueList() {
   const due = show ? dueTodos(v.items, today2) : [], dueIds = new Set(due.map((x) => x.id));
   const nudges = show ? repeatGroups(v.items, today2).filter((group) => needsNudge(group, today2) && !group.open.some((x) => dueIds.has(x.id))) : [];
   const html = due.map((item) => {
-    const check2 = `due-check-${item.id}`, busy2 = v.pending || v.uncertain[item.id], over = daysUntil(item.due_date, today2) < 0;
-    return `<li class="daily-todo-row todo-due-row${over ? " is-over" : ""}"><label class="daily-todo-check" for="${e(check2)}"><input id="${e(check2)}" type="checkbox" data-future-todo-id="${e(item.id)}" ${busy2 ? "disabled" : ""}></label><div class="daily-todo-main"><label class="daily-todo-text" for="${e(check2)}">${e(item.text)}</label><span class="todo-future-due is-soon${over ? " is-over" : ""}">${dueLabel(item.due_date, today2)}</span></div></li>`;
+    const check2 = `due-check-${item.id}`, busy3 = v.pending || v.uncertain[item.id], over = daysUntil(item.due_date, today2) < 0;
+    return `<li class="daily-todo-row todo-due-row${over ? " is-over" : ""}"><label class="daily-todo-check" for="${e(check2)}"><input id="${e(check2)}" type="checkbox" data-future-todo-id="${e(item.id)}" ${busy3 ? "disabled" : ""}></label><div class="daily-todo-main"><label class="daily-todo-text" for="${e(check2)}">${e(item.text)}</label><span class="todo-future-due is-soon${over ? " is-over" : ""}">${dueLabel(item.due_date, today2)}</span></div></li>`;
   }).join("") + nudges.map((group) => {
-    const lead = group.open[0], check2 = `due-check-${lead.id}`, busy2 = v.pending || v.uncertain[lead.id];
-    return `<li class="daily-todo-row todo-due-row todo-due-times"><label class="daily-todo-check" for="${e(check2)}"><input id="${e(check2)}" type="checkbox" data-future-todo-id="${e(lead.id)}" ${busy2 ? "disabled" : ""} aria-label="${e(group.text)} 做了一次"></label><div class="daily-todo-main"><label class="daily-todo-text" for="${e(check2)}">${e(group.text)}</label><span class="todo-future-due is-soon">${leftLabel(group)}${group.times > 1 ? `（${group.done.length}/${group.times}）` : ""}</span></div></li>`;
+    const lead = group.open[0], check2 = `due-check-${lead.id}`, busy3 = v.pending || v.uncertain[lead.id];
+    return `<li class="daily-todo-row todo-due-row todo-due-times"><label class="daily-todo-check" for="${e(check2)}"><input id="${e(check2)}" type="checkbox" data-future-todo-id="${e(lead.id)}" ${busy3 ? "disabled" : ""} aria-label="${e(group.text)} 做了一次"></label><div class="daily-todo-main"><label class="daily-todo-text" for="${e(check2)}">${e(group.text)}</label><span class="todo-future-due is-soon">${leftLabel(group)}${group.times > 1 ? `（${group.done.length}/${group.times}）` : ""}</span></div></li>`;
   }).join("");
   if (list3.innerHTML !== html) list3.innerHTML = html;
   list3.hidden = !html;
@@ -7752,7 +7756,7 @@ function setFutureBridge(given) {
   bridge = given;
 }
 var FUTURE_DAY = { date: FUTURE_SCOPE };
-var done = (v, typed, message) => {
+var done = (v, typed, message2) => {
   if (v.draft.trim() === typed) {
     v.draft = "";
     v.newPeriod = "none";
@@ -7761,9 +7765,9 @@ var done = (v, typed, message) => {
   }
   const input = $("#todo-future-text");
   if (input && input.value.trim() === typed) input.value = "";
-  if (message) {
-    v.notice = message;
-    toast(message);
+  if (message2) {
+    v.notice = message2;
+    toast(message2);
   }
 };
 var futureHooks = {
@@ -8318,12 +8322,12 @@ function renderSnapshot(row) {
 }
 
 // src/lib/errors.mjs
-function fail5(status, code, message) {
-  throw Object.assign(new Error(message), { status, code });
+function fail5(status, code, message2) {
+  throw Object.assign(new Error(message2), { status, code });
 }
 
 // src/account-profiles.mjs
-var invalid3 = (message) => fail5(400, "VALIDATION_ERROR", message);
+var invalid3 = (message2) => fail5(400, "VALIDATION_ERROR", message2);
 var unsupported = () => invalid3("请粘贴今日头条、知乎或微信公众号的公开主页链接，文章和后台链接不能作为账号主页");
 function normalizeAccountProfile(value, expectedPlatform) {
   if (typeof value !== "string" || !value.trim() || value.length > 2048 || /[\u0000-\u001f\u007f\\]/.test(value) || /\s/.test(value.trim())) {
@@ -8397,9 +8401,9 @@ function renderAccounts() {
     a.platform
   )}${e(a.name)}</span><div class="cell-sub">${e(platforms[a.platform] || a.platform)}</div>${profileLink(a)}</td><td><span class="badge ${a.active ? "up" : ""}">${a.active ? "使用中" : "已停用"}</span></td><td>${e(time(a.created_at))}</td><td><button class="btn small" data-action="edit-account" data-id="${e(a.id)}">${icon("edit", 13)}编辑</button></td></tr>`).join("")}</tbody></table></div>` : empty("暂无账号")}</section>`;
 }
-function renderKeys(keys) {
+function renderKeys(keys2) {
   const head = `<div class="section-heading"><div><h2>AI 接入凭证</h2><p class="hint">供自动化工具按账号范围读取或录入数据；凭据创建后仅显示一次。</p></div><div class="head-actions"><a href="/api-docs" class="btn small" target="_blank" rel="noopener noreferrer">${icon("link", 14)}接入文档</a><button type="button" class="btn primary small" data-action="new-key">${icon("plus", 14)}创建凭证</button></div></div>`;
-  return `<section class="card">${head}${keys.length ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>凭证名称</th><th>账号范围</th><th>权限</th><th>最近使用</th><th>状态</th><th></th></tr></thead><tbody>` + keys.map((k) => {
+  return `<section class="card">${head}${keys2.length ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>凭证名称</th><th>账号范围</th><th>权限</th><th>最近使用</th><th>状态</th><th></th></tr></thead><tbody>` + keys2.map((k) => {
     let ids = k.account_ids || k.account_ids_json || [], permissions = k.permissions || k.permissions_json || [];
     if (typeof ids === "string") {
       try {
@@ -8461,9 +8465,9 @@ function renderSecurity() {
   const logoutSection = state.me && !state.me.publicBusiness ? `<div class="detail-section security-logout"><h3>工作台会话</h3><p class="hint">退出当前账号登录状态。</p><button class="btn" type="button" data-action="logout">${icon("logout", 14)}退出登录</button></div>` : "";
   return `<section class="card panel security-panel"><h2>登录与安全</h2><p class="muted security-context">当前登录：${e(state.me.username)}</p><form id="password-form"><div class="form-field"><label for="current-password">当前密码</label><input class="input" type="password" id="current-password" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="new-password">新密码</label><input class="input" type="password" id="new-password" name="newPassword" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位</span></div><div class="form-field field-spaced"><label for="confirm-password">再次输入新密码</label><input class="input" type="password" id="confirm-password" name="confirmPassword" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">更新密码</button></div></form><div class="detail-section"><h3>数据导出</h3><a class="btn" href="/api/v1/export" download>${icon("download", 14)}导出发布记录 CSV</a></div>${logoutSection}</section>`;
 }
-function renderAudit(audit, keys = []) {
+function renderAudit(audit, keys2 = []) {
   const actors = [...new Set(audit.map((r) => r.actor))], groups = [];
-  const actor = (value) => state.me?.id && value === "user:" + state.me.id ? "我" : keys.find((k) => value === "key:" + k.id)?.name || `${String(
+  const actor = (value) => state.me?.id && value === "user:" + state.me.id ? "我" : keys2.find((k) => value === "key:" + k.id)?.name || `${String(
     value
   ).startsWith("user:") ? "用户" : String(value).startsWith("key:") ? "未识别凭据" : "未知来源"} ${num(actors.indexOf(value) + 1)}`;
   for (const row of audit) {
@@ -8609,7 +8613,7 @@ function todoMonthScopeTransition(snapshotOwner, nextOwner, previousReady, ready
   if (previousReady === ready) return "none";
   return ready ? "resume" : "pause";
 }
-function todoMonthSeed(month, snapshot, loaded) {
+function todoMonthSeed(month, snapshot, loaded2) {
   const days = {};
   if (snapshot?.days) {
     const last2 = /* @__PURE__ */ new Date(`${month}-01T00:00:00Z`);
@@ -8620,7 +8624,7 @@ function todoMonthSeed(month, snapshot, loaded) {
       days[date2] = snapshot.days[date2] || [];
     }
   }
-  for (const day10 of loaded) {
+  for (const day10 of loaded2) {
     if (!snapshot?.days || day10.pending || day10.readAt > snapshot.verified_at) days[day10.date] = day10.items;
   }
   return days;
@@ -8740,7 +8744,7 @@ function createTodoMonthLoader({ read: read2, seed, active: active5, changed: ch
     }
     return snapshot;
   }
-  function update(nextOwner, date2, items) {
+  function update2(nextOwner, date2, items) {
     if (owner2 !== nextOwner || !Array.isArray(items)) return false;
     const snapshot = months.get(date2.slice(0, 7));
     if (!snapshot || JSON.stringify(snapshot.days.get(date2)) === JSON.stringify(items)) return false;
@@ -8748,7 +8752,7 @@ function createTodoMonthLoader({ read: read2, seed, active: active5, changed: ch
     snapshot.revisions.set(date2, (snapshot.revisions.get(date2) || 0) + 1);
     return true;
   }
-  return { open, update, cancel: () => cancel(current3) };
+  return { open, update: update2, cancel: () => cancel(current3) };
 }
 
 // web/core/todo-templates-state.mjs
@@ -8871,11 +8875,11 @@ function syncTemplateForm(root3, id2, value, pending) {
   if (!input) return;
   if (input.value !== value) input.value = value;
   input.readOnly = pending;
-  const button2 = $("button[type=submit]", input.form);
-  if (button2) {
-    button2.disabled = pending;
-    button2.textContent = "保存";
-    button2.setAttribute("aria-busy", String(pending));
+  const button3 = $("button[type=submit]", input.form);
+  if (button3) {
+    button3.disabled = pending;
+    button3.textContent = "保存";
+    button3.setAttribute("aria-busy", String(pending));
   }
 }
 function paintTodoTemplates() {
@@ -9160,19 +9164,19 @@ function openTodoCount({ id: id2, date: date2, owner: owner2 }) {
 }
 async function submitTodoCount({ form, data: data3 }) {
   const target = data3.open ? null : Number(data3.target);
-  const message = form.querySelector(".form-message"), button2 = form.querySelector("button[type=submit]");
+  const message2 = form.querySelector(".form-message"), button3 = form.querySelector("button[type=submit]");
   if (target !== null && (!Number.isInteger(target) || target < 1 || target > TODO_COUNT_MAX)) {
-    message.textContent = `请填 1 到 ${TODO_COUNT_MAX} 之间的整数，或勾选“不限次数”`;
+    message2.textContent = `请填 1 到 ${TODO_COUNT_MAX} 之间的整数，或勾选“不限次数”`;
     return;
   }
-  if (button2.disabled) return;
-  button2.disabled = true;
-  message.textContent = "";
+  if (button3.disabled) return;
+  button3.disabled = true;
+  message2.textContent = "";
   const saved = await changeTodoCount({ id: form.dataset.id, date: form.dataset.date, owner: form.dataset.owner }, "set", target);
   if (saved) closeModal();
   else {
-    button2.disabled = false;
-    message.textContent = "没有保存，请重试";
+    button3.disabled = false;
+    message2.textContent = "没有保存，请重试";
   }
 }
 function readNote(node4) {
@@ -9456,10 +9460,10 @@ async function commitTodoNote(input, { retry = false } = {}) {
 async function submitTodoNote({ form, data: data3 }) {
   const context = todoActionContext({ id: form.dataset.id, date: form.dataset.date, owner: form.dataset.owner });
   if (!context) return;
-  const button2 = form.querySelector("button[type=submit]"), message = form.querySelector(".form-message");
-  if (button2.disabled) return;
-  button2.disabled = true;
-  message.textContent = "";
+  const button3 = form.querySelector("button[type=submit]"), message2 = form.querySelector(".form-message");
+  if (button3.disabled) return;
+  button3.disabled = true;
+  message2.textContent = "";
   try {
     const saved = await api(`/todos/${encodeURIComponent(context.item.id)}/note`, {
       method: "PATCH",
@@ -9472,9 +9476,9 @@ async function submitTodoNote({ form, data: data3 }) {
     paintTodos();
     await loadTodos();
   } catch (error2) {
-    message.textContent = error2.status === 404 ? "这项待办可能仍在同步，请稍后重试；备注内容已保留。" : error2.message || "保存失败，请重试";
+    message2.textContent = error2.status === 404 ? "这项待办可能仍在同步，请稍后重试；备注内容已保留。" : error2.message || "保存失败，请重试";
   } finally {
-    button2.disabled = false;
+    button3.disabled = false;
   }
 }
 function textTarget({ id: id2, date: date2, owner: owner2, future }) {
@@ -9523,25 +9527,25 @@ async function sendText({ id: id2, text, base, type, latest: latest2, active: ac
 }
 async function submitTodoText({ form, data: data3 }) {
   const options3 = { ...form.dataset }, target = textTarget(options3);
-  const message = form.querySelector(".form-message"), button2 = form.querySelector("button[type=submit]");
+  const message2 = form.querySelector(".form-message"), button3 = form.querySelector("button[type=submit]");
   const text = String(data3.text ?? "").replace(/\r?\n/g, " ").trim();
   if (!target) {
-    message.textContent = "这项待办暂时不能修改，请稍后再试。";
+    message2.textContent = "这项待办暂时不能修改，请稍后再试。";
     return;
   }
   if (!text || text.length > 500) {
-    message.textContent = "待办内容需要 1 至 500 个字";
+    message2.textContent = "待办内容需要 1 至 500 个字";
     return;
   }
-  if (button2.disabled) return;
+  if (button3.disabled) return;
   const { item } = target, future = options3.future === "1", base = form.dataset.base;
   if (text === item.text) {
     closeModal();
     return;
   }
   const owner2 = target.owner, active5 = () => future || todoSessionActive(owner2);
-  button2.disabled = true;
-  message.textContent = "";
+  button3.disabled = true;
+  message2.textContent = "";
   try {
     const saved = await sendText({
       id: item.id,
@@ -9564,16 +9568,16 @@ async function submitTodoText({ form, data: data3 }) {
     }
     if (saved.changedElsewhere) {
       form.dataset.base = row.text;
-      message.textContent = `这项待办刚在别处改成了「${row.text}」。你写的还在框里，再点保存会用你的版本。`;
+      message2.textContent = `这项待办刚在别处改成了「${row.text}」。你写的还在框里，再点保存会用你的版本。`;
       return;
     }
     await rememberSavedNote(future ? "unscheduled_todo" : "todo", row);
     closeModal();
   } catch (error2) {
     if (isRequestAbort(error2)) return;
-    message.textContent = error2.status === 404 ? "这项待办可能仍在同步，请稍后重试；你写的内容已保留。" : noteConflict(error2) ? "这项待办正在别处更新，还没存上，内容已保留。稍后再点保存。" : error2.message || "保存失败，请重试";
+    message2.textContent = error2.status === 404 ? "这项待办可能仍在同步，请稍后重试；你写的内容已保留。" : noteConflict(error2) ? "这项待办正在别处更新，还没存上，内容已保留。稍后再点保存。" : error2.message || "保存失败，请重试";
   } finally {
-    button2.disabled = false;
+    button3.disabled = false;
   }
 }
 function renderTodoUndo(day10) {
@@ -9830,22 +9834,22 @@ var monthLoader = createTodoMonthLoader({
   read: (date2, context) => api(`/todos?date=${encodeURIComponent(date2)}`, { context }),
   active: (owner2) => owner2 === monthOwner() && todoSessionActive(todoOwner()),
   async seed(month, owner2, { refresh = false } = {}) {
-    const loaded = [];
+    const loaded2 = [];
     if (todosState.owner === todoOwner()) for (const [date2, day10] of todosState.days) {
       const stamp4 = monthDayOwners.get(day10);
       if (date2.startsWith(month + "-") && day10.loaded && stamp4?.owner === owner2 && (!refresh || todoPending(day10))) {
-        loaded.push({ date: date2, items: monthDayItems(day10), readAt: stamp4.at, pending: todoPending(day10) });
+        loaded2.push({ date: date2, items: monthDayItems(day10), readAt: stamp4.at, pending: todoPending(day10) });
       }
     }
     const offline = getOfflineRuntime(), scope = offline?.state.scope;
-    if (!scope || offline.state.verifiedScope !== scope) return todoMonthSeed(month, null, loaded);
+    if (!scope || offline.state.verifiedScope !== scope) return todoMonthSeed(month, null, loaded2);
     let snapshot = null;
     try {
       snapshot = await offline.readTodoMonthSnapshot?.(month);
     } catch {
     }
     if (owner2 !== monthOwner() || !todoSessionActive(todoOwner()) || offline.state.scope !== scope || offline.state.verifiedScope !== scope) return {};
-    return todoMonthSeed(month, snapshot, loaded);
+    return todoMonthSeed(month, snapshot, loaded2);
   },
   changed(snapshot) {
     if (monthSnapshot !== snapshot || !todosVisible()) return;
@@ -9878,13 +9882,13 @@ function todoCalendarDay(date2, selected) {
   const today2 = date2 === bjtDate(), active5 = date2 === selected;
   const items = (monthSnapshot.month === date2.slice(0, 7) && monthSnapshot.owner === monthOwner() ? monthSnapshot.days.get(date2) || [] : []).filter((item) => !item.deleted_at);
   const shown2 = items.filter((item) => calendarStatus === "all" || Boolean(item.completed) === (calendarStatus === "done"));
-  const loaded = monthSnapshot.owner === monthOwner() && monthSnapshot.month === date2.slice(0, 7) && monthSnapshot.days.has(date2);
+  const loaded2 = monthSnapshot.owner === monthOwner() && monthSnapshot.month === date2.slice(0, 7) && monthSnapshot.days.has(date2);
   const done3 = items.filter((item) => item.completed).length;
   const tone = !items.length ? " is-blank" : done3 === items.length ? " is-all-done" : "";
   const content2 = shown2.slice(0, 4).map((item) => `<span class="todo-calendar-task${item.completed ? " is-complete" : ""}">${item.completed ? "✓" : "○"} ${e(item.text)}</span>`).join("");
   const more = shown2.length > 4 ? `<span class="todo-calendar-more">还有 ${shown2.length - 4} 项</span>` : "";
-  const count3 = loaded && items.length ? `${done3}/${items.length}` : "";
-  return `<button class="todo-calendar-day${active5 ? " is-selected" : ""}${today2 ? " is-today" : ""}${loaded ? tone : ""}" type="button"
+  const count3 = loaded2 && items.length ? `${done3}/${items.length}` : "";
+  return `<button class="todo-calendar-day${active5 ? " is-selected" : ""}${today2 ? " is-today" : ""}${loaded2 ? tone : ""}" type="button"
 data-action="todo-calendar-date" data-date="${e(date2)}" aria-label="${e(date2)}${count3 ? `，完成 ${count3}` : ""}" aria-pressed="${active5}"
 ${today2 ? 'aria-current="date"' : ""}><span class="todo-calendar-day-head"><strong>${Number(date2.slice(-2))}</strong><small>${count3}</small></span>${content2}${more}</button>`;
 }
@@ -9948,9 +9952,9 @@ function paintTodoCalendar(date2) {
         void loadTodoMonth2(todoCalendarMonth(todoDay().date));
         return;
       }
-      const button2 = event.target.closest("[data-todo-calendar-view]");
-      if (!button2) return;
-      todosState.calendarView = button2.dataset.todoCalendarView;
+      const button3 = event.target.closest("[data-todo-calendar-view]");
+      if (!button3) return;
+      todosState.calendarView = button3.dataset.todoCalendarView;
       calendar.dataset.month = "";
       paintTodoCalendar(todoDay().date);
     });
@@ -10063,8 +10067,8 @@ function paintTodoPanels(root3) {
   }
   const dateBar = $("#todo-date-bar", root3);
   if (dateBar) dateBar.hidden = Boolean(panel2);
-  root3?.querySelectorAll('[data-action="todo-panel"]').forEach((button2) => {
-    button2.setAttribute("aria-current", button2.dataset.panel === panel2 ? "page" : "false");
+  root3?.querySelectorAll('[data-action="todo-panel"]').forEach((button3) => {
+    button3.setAttribute("aria-current", button3.dataset.panel === panel2 ? "page" : "false");
   });
 }
 async function setTodoPanel(panel2) {
@@ -10091,9 +10095,9 @@ function todoStatus(day10) {
   return day10.loading && !day10.loaded ? "" : day10.notice;
 }
 function paintTodoSaving(root3, day10) {
-  const busy2 = todoPending(day10);
-  root3.setAttribute("aria-busy", String(busy2));
-  if (!busy2) {
+  const busy3 = todoPending(day10);
+  root3.setAttribute("aria-busy", String(busy3));
+  if (!busy3) {
     clearTimeout(savingTimers.get(day10));
     savingTimers.delete(day10);
     savingTimes.delete(day10);
@@ -10197,7 +10201,7 @@ function paintTodoDom() {
     if (node4 && node4.innerHTML !== html) node4.innerHTML = html;
   }
   paintTodoCalendar(day10.date);
-  const input = $("#todo-text", root3), button2 = $("#todo-form button[type=submit]", root3);
+  const input = $("#todo-text", root3), button3 = $("#todo-form button[type=submit]", root3);
   const prompt = day10.date === bjtDate() ? "今天想完成什么？" : "这一天的计划", label = $('label[for="todo-text"]', root3);
   if (input && input.value !== day10.draft) input.value = day10.draft;
   if (input) {
@@ -10205,10 +10209,10 @@ function paintTodoDom() {
     input.placeholder = prompt;
   }
   if (label) label.textContent = prompt;
-  if (button2) {
-    button2.disabled = day10.adding;
-    button2.textContent = "添加";
-    button2.setAttribute("aria-busy", String(day10.adding));
+  if (button3) {
+    button3.disabled = day10.adding;
+    button3.textContent = "添加";
+    button3.setAttribute("aria-busy", String(day10.adding));
   }
   const voice = $("#todo-form [data-action=voice-toggle]", root3);
   if (voice) {
@@ -10784,12 +10788,12 @@ function paintNoteSuggestion(node4, item) {
     line.append(make("span", "note-suggest-tag", tag2), body4);
     if (done3) line.append(make("span", "note-suggest-done", done3));
     else {
-      const button2 = make("button", "note-suggest-btn", label);
-      button2.type = "button";
-      button2.disabled = Boolean(reading.busy);
-      button2.dataset.noteSuggest = action;
-      button2.dataset.noteSuggestId = item.id;
-      line.append(button2);
+      const button3 = make("button", "note-suggest-btn", label);
+      button3.type = "button";
+      button3.disabled = Boolean(reading.busy);
+      button3.dataset.noteSuggest = action;
+      button3.dataset.noteSuggestId = item.id;
+      line.append(button3);
     }
     parts2.push(line);
   };
@@ -10826,12 +10830,12 @@ function paintNoteSuggestion(node4, item) {
       const count3 = reading.picked.filter(Boolean).length;
       if (reading.done.todos) head2.append(make("span", "note-suggest-done", `✓ 已加 ${Object.keys(reading.done.todos).length} 件`));
       else {
-        const button2 = make("button", "note-suggest-btn", count3 ? `加 ${count3} 件到待办` : "先勾要哪几件");
-        button2.type = "button";
-        button2.disabled = Boolean(reading.busy) || !count3;
-        button2.dataset.noteSuggest = "todos";
-        button2.dataset.noteSuggestId = item.id;
-        head2.append(button2);
+        const button3 = make("button", "note-suggest-btn", count3 ? `加 ${count3} 件到待办` : "先勾要哪几件");
+        button3.type = "button";
+        button3.disabled = Boolean(reading.busy) || !count3;
+        button3.dataset.noteSuggest = "todos";
+        button3.dataset.noteSuggestId = item.id;
+        head2.append(button3);
       }
       parts2.push(head2, list3);
     }
@@ -10852,12 +10856,12 @@ function ideaRow(reading, item, inPool) {
   line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading.idea));
   if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
   else {
-    const button2 = make("button", "note-suggest-btn", "放进想法池");
-    button2.type = "button";
-    button2.disabled = Boolean(reading.busy);
-    button2.dataset.noteIdea = "add";
-    button2.dataset.noteId = item.id;
-    line.append(button2);
+    const button3 = make("button", "note-suggest-btn", "放进想法池");
+    button3.type = "button";
+    button3.disabled = Boolean(reading.busy);
+    button3.dataset.noteIdea = "add";
+    button3.dataset.noteId = item.id;
+    line.append(button3);
   }
   return line;
 }
@@ -11384,7 +11388,7 @@ function createEntryRecoveryActions(context) {
 function createEntryPersistActions(context) {
   const { category, page, entry, entries, emit: emit2, stopTimer } = context;
   const { uuid: uuid6, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context.options;
-  async function save(id2) {
+  async function save2(id2) {
     const item = entry(id2);
     if (!item) return;
     stopTimer(item);
@@ -11495,7 +11499,7 @@ function createEntryPersistActions(context) {
       }
     }
   }
-  return { save, deleteEntry };
+  return { save: save2, deleteEntry };
 }
 function createEntryWritingActions(context) {
   const { category, page, entry, entries, emit: emit2, stopTimer, adopt, schedule } = context;
@@ -11579,13 +11583,13 @@ function createEntryWritingActions(context) {
     }
   }
   context.send = send;
-  const { save, deleteEntry } = createEntryPersistActions(context);
+  const { save: save2, deleteEntry } = createEntryPersistActions(context);
   async function restoreEntry(id2) {
     const item = entry(id2);
     if (!item || context.disposed || !item.canEdit || !item.deleted || item.pending || blocked(item)) return;
     return send(item, { kind: "restore", version: persistedVersion(item), saveId: uuid6() });
   }
-  return { matches: matches3, accepted, acceptedLocal, send, save, deleteEntry, restoreEntry };
+  return { matches: matches3, accepted, acceptedLocal, send, save: save2, deleteEntry, restoreEntry };
 }
 function createEntryResolutionActions(context) {
   const { category, entry, emit: emit2, stopTimer, adopt, matches: matches3, accepted, acceptedLocal } = context;
@@ -11706,7 +11710,7 @@ function createNoteEntriesStore(options3) {
     readOne,
     edit,
     relabelDraft,
-    save,
+    save: save2,
     deleteEntry,
     restoreEntry,
     reconcile,
@@ -11735,7 +11739,7 @@ function createNoteEntriesStore(options3) {
     readOne,
     edit,
     relabelDraft,
-    save,
+    save: save2,
     deleteEntry,
     restoreEntry,
     reconcile,
@@ -11811,7 +11815,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
   };
   const find = (selector) => panel2.querySelector(selector), doc = root3.ownerDocument;
   const identityNow = typeof identity5 === "function" ? identity5 : () => identity5, expected = identityNow();
-  let disposed = false, sequence5 = 0, days = /* @__PURE__ */ new Map(), loaded = "", selected = dailyNotesToday(), month = selected.slice(0, 7), category = "";
+  let disposed = false, sequence5 = 0, days = /* @__PURE__ */ new Map(), loaded2 = "", selected = dailyNotesToday(), month = selected.slice(0, 7), category = "";
   const active5 = () => !disposed && root3.isConnected && identityNow() === expected;
   const visibleRows = (date2) => (days.get(date2) || []).filter((item) => !category || item.category === category);
   find("#notes-month-input").value = month;
@@ -11842,7 +11846,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
     }
     if (!rows2.length) list3.append(node4("p", "这一天没有符合分类的已同步记录。", "notes-empty"));
   }
-  function paint4() {
+  function paint5() {
     const grid = find("#notes-month-grid");
     grid.replaceChildren();
     for (const date2 of noteMonthWeeks(month).flat()) {
@@ -11850,20 +11854,20 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
         grid.append(node4("span", ""));
         continue;
       }
-      const count3 = visibleRows(date2).length, button2 = node4("button", String(Number(date2.slice(-2))) + (count3 ? " · " + count3 : ""), "btn");
-      button2.type = "button";
-      button2.dataset.notesMonthDate = date2;
-      button2.setAttribute("aria-label", date2 + "，" + count3 + " 条记录");
-      button2.setAttribute("aria-pressed", String(date2 === selected));
-      button2.classList.toggle("has-records", count3 > 0);
-      grid.append(button2);
+      const count3 = visibleRows(date2).length, button3 = node4("button", String(Number(date2.slice(-2))) + (count3 ? " · " + count3 : ""), "btn");
+      button3.type = "button";
+      button3.dataset.notesMonthDate = date2;
+      button3.setAttribute("aria-label", date2 + "，" + count3 + " 条记录");
+      button3.setAttribute("aria-pressed", String(date2 === selected));
+      button3.classList.toggle("has-records", count3 > 0);
+      grid.append(button3);
     }
     paintHistory();
   }
   async function load2(force = false) {
-    if (!active5() || !panel2.open || !validNoteMonth(month) || !force && loaded === month) return;
+    if (!active5() || !panel2.open || !validNoteMonth(month) || !force && loaded2 === month) return;
     const current3 = ++sequence5, target = month;
-    loaded = "";
+    loaded2 = "";
     days = /* @__PURE__ */ new Map();
     find("#notes-month-grid").replaceChildren();
     find("#notes-month-history").replaceChildren();
@@ -11873,10 +11877,10 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
       const data3 = await request2("/note-entries/month?month=" + target);
       if (!active5() || current3 !== sequence5 || target !== month) return;
       days = checkedNoteMonth(data3, target);
-      loaded = target;
+      loaded2 = target;
       if (!selected.startsWith(target + "-")) selected = [...days.keys()][0] || target + "-01";
       find("#notes-month-status").textContent = "仅展示已同步记录；待同步草稿请在原日期查看。";
-      paint4();
+      paint5();
     } catch (error2) {
       if (!active5() || current3 !== sequence5) return;
       find("#notes-month-status").textContent = error2.message || "月记录读取失败，请重试。";
@@ -11896,7 +11900,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
       void load2();
     } else if (event.target.id === "notes-month-category") {
       category = event.target.value;
-      if (loaded === month) paint4();
+      if (loaded2 === month) paint5();
     }
   }
   function click(event) {
@@ -11914,7 +11918,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
       }
     } else if (target.dataset.notesMonthDate) {
       selected = target.dataset.notesMonthDate;
-      paint4();
+      paint5();
     } else void load2(true);
   }
   panel2.addEventListener("toggle", toggle);
@@ -12004,9 +12008,9 @@ function paintDailyNotes(root3, item, { compatibility = false, editing = false }
   find("#notes-detail").textContent = retained ? "原有草稿已保留，仅供查看与导出，不会自动上传。" : "原有逐日记录，只读保留。";
   find("#notes-write-actions").hidden = true;
   for (const action of ["save", "restore", "delete", "retry", "use-server", "use-draft", "confirm-delete"]) {
-    const button2 = find('[data-notes-action="' + action + '"]');
-    button2.hidden = true;
-    button2.disabled = true;
+    const button3 = find('[data-notes-action="' + action + '"]');
+    button3.hidden = true;
+    button3.disabled = true;
   }
   find('#notes-legacy-card [data-notes-action="export-legacy"]').hidden = !retained;
   find("#notes-delete-confirm").hidden = true;
@@ -12035,9 +12039,9 @@ function paintEntrySummary(node4, item) {
   const status = node4.querySelector(".note-entry-status");
   status.textContent = statuses[item.phase] || (item.deleted ? "已删除" : item.version ? "已保存" : "未发送");
   status.dataset.phase = item.phase;
-  const message = node4.querySelector(".note-entry-message");
-  message.textContent = item.error;
-  message.hidden = !item.error;
+  const message2 = node4.querySelector(".note-entry-message");
+  message2.textContent = item.error;
+  message2.hidden = !item.error;
 }
 function paintSavedEntry(node4, item) {
   paintEntrySummary(node4, item);
@@ -12087,26 +12091,26 @@ function paintEntryEditor(node4, item, confirmId, labels4, labelsVerified) {
   reader.textContent = item.deleted ? "这条记录已删除。" : item.serverText;
   reader.hidden = !item.deleted;
   find(".note-entry-actions").hidden = !item.canEdit;
-  const busy2 = Boolean(item.pending) || ["conflict", "unknown"].includes(item.phase);
-  const save = find('[data-note-entry-action="save"]');
-  save.hidden = item.deleted || !item.canEdit;
+  const busy3 = Boolean(item.pending) || ["conflict", "unknown"].includes(item.phase);
+  const save2 = find('[data-note-entry-action="save"]');
+  save2.hidden = item.deleted || !item.canEdit;
   const sendLabel = item.pending ? "发送中…" : item.phase === "error" ? "重试发送" : "发送";
-  save.setAttribute("aria-label", sendLabel);
-  save.setAttribute("title", sendLabel);
-  save.disabled = busy2 || !item.dirty || item.composing || item.phase === "oversize";
+  save2.setAttribute("aria-label", sendLabel);
+  save2.setAttribute("title", sendLabel);
+  save2.disabled = busy3 || !item.dirty || item.composing || item.phase === "oversize";
   const voice = find('[data-action="voice-toggle"]');
   if (voice) {
     voice.hidden = item.deleted || !item.canEdit || !state.me;
     if (!voice.classList?.contains?.("is-recording") && !voice.classList?.contains?.("is-transcribing")) {
-      voice.disabled = busy2 || !item.canEdit;
+      voice.disabled = busy3 || !item.canEdit;
     }
   }
   const feedback = find(".note-entry-send-feedback");
   feedback.textContent = item.pending ? "发送中…" : !item.manualSubmitted || item.dirty ? "" : item.phase === "queued" ? "已存本机，待同步" : item.phase === "saved" ? "发送成功" : "";
   find('[data-note-entry-action="delete"]').hidden = item.deleted;
-  find('[data-note-entry-action="delete"]').disabled = busy2;
+  find('[data-note-entry-action="delete"]').disabled = busy3;
   find('[data-note-entry-action="restore"]').hidden = !item.deleted;
-  find('[data-note-entry-action="restore"]').disabled = busy2;
+  find('[data-note-entry-action="restore"]').disabled = busy3;
   find(".note-entry-confirm").hidden = confirmId !== item.id;
   find(".note-entry-resolution").hidden = !["unknown", "conflict"].includes(item.phase) && item.phase !== "error";
   find('[data-note-entry-action="check"]').disabled = item.loading || Boolean(item.pending?.checking);
@@ -12176,9 +12180,9 @@ function paintOtherLegacy(root3, list3, legacy2, category) {
   paintTime(node4.querySelector("time"), legacy2.updatedAt);
   node4.querySelector(".note-entry-reader").textContent = draft2 ? legacy2.draft : legacy2.deleted ? "原有记录已删除。" : legacy2.serverText;
   node4.querySelector(".note-entry-status").textContent = draft2 ? statuses[legacy2.phase] || "保留的原有草稿" : "原有记录 · 只读";
-  const message = node4.querySelector(".note-entry-message");
-  message.textContent = legacy2.error;
-  message.hidden = !legacy2.error;
+  const message2 = node4.querySelector(".note-entry-message");
+  message2.textContent = legacy2.error;
+  message2.hidden = !legacy2.error;
   const edit = node4.querySelector('[data-notes-action="edit-other-legacy"]');
   edit.dataset.legacyCategory = category;
   edit.textContent = draft2 ? "查看保留的原有草稿" : "查看原有记录";
@@ -12317,7 +12321,7 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
     if (!pages.has(day10)) pages.set(day10, { base: "", draft: "", version: 0, loaded: false, loading: false, saving: false, attempt: null, status: "", denied: false });
     return pages.get(day10);
   }
-  function paint4() {
+  function paint5() {
     if (!visible3()) return;
     const node4 = root3();
     if (!node4) return;
@@ -12326,13 +12330,13 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
     node4.hidden = guest;
     editor.hidden = locked;
     login.hidden = true;
-    const field2 = node4.querySelector("input"), button2 = node4.querySelector("[type=submit]");
+    const field2 = node4.querySelector("input"), button3 = node4.querySelector("[type=submit]");
     if (field2.value !== value.draft) field2.value = value.draft;
     field2.disabled = !value.loaded || value.saving || locked;
-    button2.disabled = field2.disabled || value.draft.trim() === value.base;
+    button3.disabled = field2.disabled || value.draft.trim() === value.base;
     const status = node4.querySelector("[role=status]");
-    const message = guest ? "" : value.denied ? "仅网站所有者可填写" : (value.status === "已保存" ? "" : value.status) || (!value.loaded && value.loading ? "正在读取…" : "");
-    if (status.textContent !== message) status.textContent = message;
+    const message2 = guest ? "" : value.denied ? "仅网站所有者可填写" : (value.status === "已保存" ? "" : value.status) || (!value.loaded && value.loading ? "正在读取…" : "");
+    if (status.textContent !== message2) status.textContent = message2;
   }
   const get = (day10) => request2("/diary-titles/" + day10, { suppressAuthRedirect: true });
   const active5 = (who, day10, p) => identity5() === who && owner2 === who && pages.get(day10) === p;
@@ -12346,11 +12350,11 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
   async function load2(day10) {
     const p = page(day10), who = owner2;
     if (isGuest() || p.loading || p.saving) {
-      paint4();
+      paint5();
       return;
     }
     p.loading = true;
-    paint4();
+    paint5();
     try {
       const data3 = checked3(await get(day10), day10);
       if (active5(who, day10, p)) {
@@ -12372,7 +12376,7 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
     } finally {
       if (active5(who, day10, p)) {
         p.loading = false;
-        paint4();
+        paint5();
       }
     }
   }
@@ -12381,13 +12385,13 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
     if (!p.loaded || p.saving || isGuest()) return;
     p.draft = value;
     if (p.status === "已保存") p.status = "";
-    paint4();
+    paint5();
   }
-  const session = { date: date2, page, owner: () => owner2, visible: visible3, isGuest, paint: paint4, active: active5, get, adopt, request: request2, uuid: uuid6 };
-  async function save() {
+  const session = { date: date2, page, owner: () => owner2, visible: visible3, isGuest, paint: paint5, active: active5, get, adopt, request: request2, uuid: uuid6 };
+  async function save2() {
     await saveDiaryTitle(session);
   }
-  return { paint: paint4, load: load2, edit, save, login: onLogin };
+  return { paint: paint5, load: load2, edit, save: save2, login: onLogin };
 }
 
 // web/note-label-pins.mjs
@@ -12450,13 +12454,13 @@ function paintPinShortcuts(container, active5) {
   const pins = readPins();
   container.hidden = !pins.length;
   container.replaceChildren(...pins.map((name) => {
-    const button2 = document.createElement("button");
-    button2.type = "button";
-    button2.dataset.pinLabel = name;
-    button2.title = "看「" + name + "」的记录";
-    button2.textContent = "📌 " + shortName(name);
-    button2.setAttribute("aria-pressed", String(active5 === name));
-    return button2;
+    const button3 = document.createElement("button");
+    button3.type = "button";
+    button3.dataset.pinLabel = name;
+    button3.title = "看「" + name + "」的记录";
+    button3.textContent = "📌 " + shortName(name);
+    button3.setAttribute("aria-pressed", String(active5 === name));
+    return button3;
   }));
 }
 
@@ -12495,9 +12499,9 @@ function todoLine(todo) {
   return `<li class="idea-todo${todo.completed ? " done" : ""}${todo.deleted ? " gone" : ""}"><span class="idea-todo-mark" aria-hidden="true">${todo.deleted ? "×" : todo.completed ? "✓" : "○"}</span><span class="idea-todo-text">${e(todo.text)}</span><em>${todo.deleted ? "已删除" : e(when)}</em></li>`;
 }
 function cardActions(item, readOnly) {
-  const id2 = e(item.id), busy2 = marking.has(item.id) ? " disabled" : "";
+  const id2 = e(item.id), busy3 = marking.has(item.id) ? " disabled" : "";
   const todo = !readOnly && !SINK[item.status] ? `<button class="btn small text idea-todo-btn" type="button" data-action="idea-todo" data-id="${id2}">转成待办</button>` : "";
-  return todo + `<button class="btn small text idea-more" type="button" data-action="idea-more" data-id="${id2}"${busy2} aria-label="更多：已落地、不做了、在碎碎念里看" aria-haspopup="menu">⋯</button>`;
+  return todo + `<button class="btn small text idea-more" type="button" data-action="idea-more" data-id="${id2}"${busy3} aria-label="更多：已落地、不做了、在碎碎念里看" aria-haspopup="menu">⋯</button>`;
 }
 function ideaMenu(item) {
   const id2 = e(item.id);
@@ -12679,20 +12683,20 @@ function openNoteTodo(text) {
   void condense("", text);
 }
 async function submitIdeaTodo({ form, data: data3 }) {
-  const id2 = form.dataset.id, message = form.querySelector(".form-message"), button2 = form.querySelector("button[type=submit]");
+  const id2 = form.dataset.id, message2 = form.querySelector(".form-message"), button3 = form.querySelector("button[type=submit]");
   const text = String(data3.text ?? "").replace(/\r?\n/g, " ").trim();
   const date2 = data3.when === "pick" ? data3.date : data3.when;
   if (!text || text.length > 500) {
-    message.textContent = "待办内容需要 1 至 500 个字";
+    message2.textContent = "待办内容需要 1 至 500 个字";
     return;
   }
   if (date2 !== "future" && !/^\d{4}-\d{2}-\d{2}$/.test(date2 || "")) {
-    message.textContent = "请选一个日子";
+    message2.textContent = "请选一个日子";
     return;
   }
-  if (button2.disabled) return;
-  button2.disabled = true;
-  message.textContent = "";
+  if (button3.disabled) return;
+  button3.disabled = true;
+  message2.textContent = "";
   let todo = null;
   try {
     todo = date2 === "future" ? await api("/unscheduled-todos", { method: "POST", body: { id: crypto.randomUUID(), text } }) : await api("/todos", { method: "POST", body: { id: crypto.randomUUID(), date: date2, text } });
@@ -12717,9 +12721,9 @@ async function submitIdeaTodo({ form, data: data3 }) {
     paint();
     toast(date2 === "future" ? "已转成未来待办" : `已加到${smartDayLabel(date2, bjtDate())}的待办`);
   } catch (error2) {
-    message.textContent = todo ? "待办已经建好了，但没能和这条想法连上。请稍后在想法池里刷新看看。" : error2?.message || "没转成，请稍后再试。";
+    message2.textContent = todo ? "待办已经建好了，但没能和这条想法连上。请稍后在想法池里刷新看看。" : error2?.message || "没转成，请稍后再试。";
   } finally {
-    button2.disabled = false;
+    button3.disabled = false;
   }
 }
 
@@ -12840,11 +12844,11 @@ function contextEditor(section) {
   area.rows = 3;
   area.value = view2.data?.context || "";
   area.placeholder = "写给 AI 的背景：长期情况、你的习惯说法等。只用于生成小结。";
-  const save = el2("button", "btn text", view2.busy === "context" ? "保存中…" : "保存说明");
-  save.type = "button";
-  save.disabled = Boolean(view2.busy);
-  save.addEventListener("click", () => saveContext(section, area.value));
-  details.append(el2("summary", "", "背景说明"), area, save);
+  const save2 = el2("button", "btn text", view2.busy === "context" ? "保存中…" : "保存说明");
+  save2.type = "button";
+  save2.disabled = Boolean(view2.busy);
+  save2.addEventListener("click", () => saveContext(section, area.value));
+  details.append(el2("summary", "", "背景说明"), area, save2);
   return details;
 }
 function draw(section) {
@@ -13115,7 +13119,7 @@ function paintLabelBackfill(root3) {
     if (text) node4.textContent = text;
     return node4;
   };
-  const button2 = (className, text, action, extra = {}) => {
+  const button3 = (className, text, action, extra = {}) => {
     const node4 = make("button", className, text);
     node4.type = "button";
     node4.dataset.labelBackfill = action;
@@ -13133,12 +13137,12 @@ function paintLabelBackfill(root3) {
   }[reading.status];
   head.append(make("span", "", title));
   if (reading.status === "ready" && !added) {
-    const apply = button2("note-suggest-btn", count3 ? `贴上 ${count3} 条` : "先勾要哪几条", "apply");
+    const apply = button3("note-suggest-btn", count3 ? `贴上 ${count3} 条` : "先勾要哪几条", "apply");
     apply.disabled = reading.busy || !count3;
     head.append(apply);
   }
   if (reading.status !== "reading") {
-    const close = button2("note-suggest-close", "×", "close");
+    const close = button3("note-suggest-close", "×", "close");
     close.setAttribute("aria-label", "关闭");
     head.append(close);
   }
@@ -13150,7 +13154,7 @@ function paintLabelBackfill(root3) {
       if (reading.done[index] === true) line.append(make("span", "note-suggest-done", "✓"));
       else {
         const on = reading.picked[index] !== false;
-        const pick = button2("note-suggest-check", on ? "☑" : "☐", "pick", { labelBackfillIndex: String(index) });
+        const pick = button3("note-suggest-check", on ? "☑" : "☐", "pick", { labelBackfillIndex: String(index) });
         pick.disabled = reading.busy || added > 0;
         pick.setAttribute("aria-pressed", String(on));
         pick.setAttribute("aria-label", (on ? "不贴 " : "贴 ") + short2(item.text));
@@ -13421,13 +13425,13 @@ function groupArchiveRecords(records) {
   return [...groups.values()];
 }
 function archiveButton(text, onClick, className = "btn text") {
-  const button2 = document.createElement("button");
-  button2.type = "button";
-  button2.className = className;
-  button2.textContent = text;
-  button2.disabled = archiveBusy;
-  button2.addEventListener("click", onClick);
-  return button2;
+  const button3 = document.createElement("button");
+  button3.type = "button";
+  button3.className = className;
+  button3.textContent = text;
+  button3.disabled = archiveBusy;
+  button3.addEventListener("click", onClick);
+  return button3;
 }
 function archiveConfirmRow(key, question, expected) {
   const row = document.createElement("div"), text = document.createElement("span");
@@ -13815,7 +13819,7 @@ function retainedDrafts() {
 }
 function joinNotesErrors(values) {
   const messages = values.filter(Boolean).map(String);
-  return messages.map((message, index) => index < messages.length - 1 ? message.replace(/[。；]+$/u, "") : message).join("；");
+  return messages.map((message2, index) => index < messages.length - 1 ? message2.replace(/[。；]+$/u, "") : message2).join("；");
 }
 function paintDailyNotesPage() {
   for (const callback of floatingNoteObservers) callback();
@@ -13827,8 +13831,8 @@ function paintDailyNotesPage() {
   root3.querySelector("#notes-today").hidden = notesView !== "today";
   root3.querySelector("#notes-history").hidden = notesView !== "history";
   root3.querySelector("#notes-labels").hidden = notesView !== "labels";
-  for (const button2 of root3.querySelectorAll("[data-notes-view]"))
-    button2.setAttribute("aria-pressed", String(button2.dataset.notesView === notesView));
+  for (const button3 of root3.querySelectorAll("[data-notes-view]"))
+    button3.setAttribute("aria-pressed", String(button3.dataset.notesView === notesView));
   paintPinShortcuts(root3.querySelector("#notes-pin-shortcuts"), notesView === "history" ? root3.querySelector("#notes-history-label").value : "");
   const date2 = dailyNotesRouteDate(), category = dailyNotesRouteCategory(), legacy2 = notesStore.page(date2), current3 = entryStore.page(date2);
   root3.querySelector("#notes-label-status").textContent = notesLabelMessage;
@@ -13838,15 +13842,15 @@ function paintDailyNotesPage() {
   const paintLabels = (selector, names, action, buttonText) => {
     const list3 = root3.querySelector(selector);
     list3.replaceChildren(...names.map((name) => {
-      const item = document.createElement("li"), text = document.createElement("span"), button2 = document.createElement("button");
+      const item = document.createElement("li"), text = document.createElement("span"), button3 = document.createElement("button");
       text.textContent = name;
-      button2.type = "button";
-      button2.className = "btn text";
-      button2.dataset.notesAction = action;
-      button2.dataset.labelName = name;
-      button2.textContent = buttonText;
-      button2.setAttribute("aria-label", buttonText + "标签 " + name);
-      button2.disabled = notesLabelBusy || !notesLabelsVerified;
+      button3.type = "button";
+      button3.className = "btn text";
+      button3.dataset.notesAction = action;
+      button3.dataset.labelName = name;
+      button3.textContent = buttonText;
+      button3.setAttribute("aria-label", buttonText + "标签 " + name);
+      button3.disabled = notesLabelBusy || !notesLabelsVerified;
       item.append(text);
       if (name !== "生活" && name !== "工作") {
         const find = document.createElement("button");
@@ -13859,7 +13863,7 @@ function paintDailyNotesPage() {
         find.disabled = !notesLabelsVerified;
         item.append(find);
       }
-      item.append(pinButton(name), button2);
+      item.append(pinButton(name), button3);
       return item;
     }));
   };
@@ -13903,15 +13907,15 @@ function paintDailyNotesPage() {
     { drafts: retainedDrafts(), confirmId: notesConfirmEntry, active: selected.active, otherLegacy, otherCategory, labels: activeLabels, labelsVerified: notesLabelsVerified }
   );
   if (notesDraftError) {
-    const message = root3.querySelector("#notes-entry-message");
-    message.textContent = notesDraftError;
-    message.hidden = false;
+    const message2 = root3.querySelector("#notes-entry-message");
+    message2.textContent = notesDraftError;
+    message2.hidden = false;
   }
   if (mixed.ids.some((id2) => mixedStore.entry(id2)?.category === "life" && !mixedStore.entry(id2)?.labelKnown)) {
-    const message = root3.querySelector("#notes-entry-message");
-    if (message.hidden) {
-      message.textContent = "部分记录标签尚未核实，请联网读取后查看。";
-      message.hidden = false;
+    const message2 = root3.querySelector("#notes-entry-message");
+    if (message2.hidden) {
+      message2.textContent = "部分记录标签尚未核实，请联网读取后查看。";
+      message2.hidden = false;
     }
   }
   root3.querySelector("#notes-delete-confirm").hidden = true;
@@ -14178,10 +14182,10 @@ function historyCard(row, date2) {
   return article;
 }
 function timelineDay(date2, items) {
-  const button2 = node2("button", "notes-tl-day");
-  button2.type = "button";
-  button2.dataset.historyOpen = date2;
-  button2.setAttribute("aria-label", dayLine(date2, items.length) + "，打开这一天");
+  const button3 = node2("button", "notes-tl-day");
+  button3.type = "button";
+  button3.dataset.historyOpen = date2;
+  button3.setAttribute("aria-label", dayLine(date2, items.length) + "，打开这一天");
   const when = node2("span", "notes-tl-date");
   when.append(node2("span", "notes-tl-num", String(Number(date2.slice(8)))), node2("span", "notes-tl-week", dayTitle(date2).split(" ")[1]));
   const card3 = node2("span", "notes-tl-card");
@@ -14189,13 +14193,13 @@ function timelineDay(date2, items) {
   const score = scoreByDate.get(date2), tags = [...new Set(items.flatMap(rowLabels))].join(" · ");
   card3.append(node2("span", "notes-tl-foot", [tags, items.length + " 条", score ? score + "分" : ""].filter(Boolean).join(" · ")));
   const editable = items.filter((row) => row.source === "note_entry" && cardLabels(row).length);
-  if (editable.length === 1) markUnlabel(button2, editable[0], date2);
+  if (editable.length === 1) markUnlabel(button3, editable[0], date2);
   else if (editable.length > 1) {
-    button2.dataset.unlabelIds = editable.map((row) => row.entity_id).join(" ");
-    button2.dataset.unlabelDate = date2;
+    button3.dataset.unlabelIds = editable.map((row) => row.entity_id).join(" ");
+    button3.dataset.unlabelDate = date2;
   }
-  button2.append(when, node2("span", "notes-tl-dot"), card3);
-  return button2;
+  button3.append(when, node2("span", "notes-tl-dot"), card3);
+  return button3;
 }
 function paintTimeline(list3, shown2, order, open, backTo = "时间轴", days = historyDays, more = false) {
   const direction = order === "asc" ? 1 : -1;
@@ -14241,10 +14245,10 @@ function olderFooter(list3) {
     foot.append(node2("p", "", "更早没有记录了。"));
     return foot;
   }
-  const button2 = node2("button", "btn text", `看 ${Number(next.slice(0, 4))}年${Number(next.slice(5))}月`);
-  button2.type = "button";
-  button2.dataset.historyOlder = "1";
-  foot.append(button2);
+  const button3 = node2("button", "btn text", `看 ${Number(next.slice(0, 4))}年${Number(next.slice(5))}月`);
+  button3.type = "button";
+  button3.dataset.historyOlder = "1";
+  foot.append(button3);
   if (!state2.error && typeof IntersectionObserver === "function") {
     historyOlderObserver = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) void loadOlderMonth(list3.closest("#daily-notes"));
@@ -14358,8 +14362,8 @@ function paintHistoryRows(root3) {
   const modeSwitch = root3.querySelector(".notes-mode-switch");
   if (modeSwitch) {
     modeSwitch.hidden = Boolean(open);
-    for (const button2 of modeSwitch.querySelectorAll("[data-history-mode]"))
-      button2.setAttribute("aria-pressed", String(button2.dataset.historyMode === mode));
+    for (const button3 of modeSwitch.querySelectorAll("[data-history-mode]"))
+      button3.setAttribute("aria-pressed", String(button3.dataset.historyMode === mode));
   }
   const more = mode === "timeline" && !open && order === "desc";
   const rows2 = mode === "cards" && !open ? paintHistoryCards(root3, list3, label, shown2, order) : paintTimeline(
@@ -14371,8 +14375,8 @@ function paintHistoryRows(root3) {
     days,
     more
   );
-  const loaded = more ? [historyDays, ...historyOlder.values()] : [historyDays];
-  const total = loaded.flatMap((map) => [...map.values()].flat()).filter(shown2).length;
+  const loaded2 = more ? [historyDays, ...historyOlder.values()] : [historyDays];
+  const total = loaded2.flatMap((map) => [...map.values()].flat()).filter(shown2).length;
   const lastMonth = more ? [...historyOlder.keys()].at(-1) : "";
   const span = lastMonth ? `${Number(lastMonth.slice(5))}月–${Number(historyMonth.slice(5))}月` : `${Number(historyMonth.slice(5))}月`;
   root3.querySelector("#notes-history-summary").textContent = `${span}${label ? `「${label}」` : mode === "cards" ? "有标签的记录" : ""}共 ${total} 条`;
@@ -14861,8 +14865,8 @@ function openUnlabelMenu(article) {
   article.tabIndex = -1;
   popover(article, buttons, { menu: true, label: "去掉标签" });
 }
-async function dropHistoryLabel(button2) {
-  const { unlabelName: label, unlabelFor: id2, unlabelDate: date2 } = button2.dataset;
+async function dropHistoryLabel(button3) {
+  const { unlabelName: label, unlabelFor: id2, unlabelDate: date2 } = button3.dataset;
   const root3 = document.querySelector("#daily-notes"), row = findHistoryRow(id2, date2);
   if (!root3 || !row) return;
   const status = root3.querySelector("#notes-history-status");
@@ -16480,10 +16484,10 @@ var AI_FEATURES_SHOWN = [
   ["body", "每周把碎碎念里的大小便记录整理成一段小结。"],
   ["todo", "把“明天下午取快递”这样的一句话拆成日期和事项，确认后才添加。"],
   ["diagnosis", "内容复盘里，对单篇文章做一次分析。"],
-  ["recording", "桌面端录音选「OpenAI」时：先用 OpenAI 转成文字，再用这里选的模型整理要点。"]
+  ["recording", "桌面录音先转成文字，再按钥匙顺序整理要点。"]
 ];
 var MODELS_NOTE = "模型列表来自你的 API 账号。每个功能都可以选 OpenAI 或 Gemini 的模型。强度只对支持推理强度的模型有效，不支持时会自动忽略。";
-var GEMINI_MISSING = "服务器还没有放 Gemini 密钥，所以列表里只有 OpenAI 模型。放好后刷新这一页，Gemini 模型就会出现。";
+var GEMINI_MISSING = "需要 Gemini 时，在 AI 钥匙里添加一把，再刷新模型列表。";
 var providerOf = (id2) => /^gemini-/i.test(id2) ? "Gemini · " : "OpenAI · ";
 var SMALL_MODEL = /(?:^|[-_.])mini|nano|lite|flash|small/i;
 var AI_EFFORT_LABELS = [["", "模型默认"], ["low", "低"], ["medium", "中"], ["high", "高"]];
@@ -16522,8 +16526,8 @@ function runControls(ai2, feature, label) {
     ${onceOptions(ai2, feature)}</div>`;
 }
 function notice(ai2, feature) {
-  const message = ai2?.messages?.[feature];
-  return message ? `<p class="review-ai-message${message.error ? " is-error" : ""}" role="${message.error ? "alert" : "status"}">${e(message.text)}</p>` : "";
+  const message2 = ai2?.messages?.[feature];
+  return message2 ? `<p class="review-ai-message${message2.error ? " is-error" : ""}" role="${message2.error ? "alert" : "status"}">${e(message2.text)}</p>` : "";
 }
 function unavailable(ai2) {
   if (!ai2 || ai2.status === "loading") return '<p class="review-note" role="status">正在读取 AI 结果…</p>';
@@ -16557,13 +16561,13 @@ function renderExperiments(data3, vm2, { compact: compact2 = false } = {}) {
   const rules2 = experiments(data3.playbooks, rows2, { explicit: ai2?.data?.candidates || {} });
   const waiting = rules2.filter((rule) => rule.status === "candidate").slice(0, 8), running = rules2.filter((rule) => rule.status === "trial");
   if (compact2 && !waiting.length && !running.length) return "";
-  const message = ai2?.messages?.rules;
+  const message2 = ai2?.messages?.rules;
   const group = (title, hint2, items, none) => `<div class="review-exp-group"><h3>${title} <small>${items.length} 条</small></h3>${items.length ? `<p class="review-note">${hint2}</p><div class="review-exp-list">${items.map((rule) => ruleCard(
     rule,
     ai2
   )).join("")}</div>` : `<p class="review-note">${none}</p>`}</div>`;
   return `<section class="review-exp" aria-label="小改试验"><div class="review-exp-head"><h2>小改试验</h2></div>
-    ${message ? `<p class="review-ai-message${message.error ? " is-error" : ""}" role="${message.error ? "alert" : "status"}">${e(message.text)}</p>` : ""}
+    ${message2 ? `<p class="review-ai-message${message2.error ? " is-error" : ""}" role="${message2.error ? "alert" : "status"}">${e(message2.text)}</p>` : ""}
     ${group("待你确认", "同意后进入试验；之后的文章标明用了它，数据会自动对比。", waiting, ai2?.status === "ready" ? "没有新的小改建议。" : "正在读取…")}
     ${group("进行中的试验", `每条攒够 ${running[0]?.live.needed ?? 6} 篇有数据的文章再下结论；阅读取发布后约 24 小时。`, running, "没有进行中的试验。")}</section>`;
 }
@@ -16683,7 +16687,7 @@ function renderAiSettings(ai2) {
   const runs = (data3.runs || []).map((run) => `<tr><td>${e(time3(run.started_at))}</td><td>${e(AI_FEATURE_LABELS[run.feature] || run.feature)}</td><td>${e(run.model || "")}${run.effort ? " · " + e(run.effort) : ""}</td>
     <td class="${run.status === "failed" ? "ai-run-failed" : ""}">${status[run.status] || run.status}${run.effort_ignored ? "（该模型不支持强度，已忽略）" : ""}${run.message ? "：" + e(run.message) : ""}</td>
     <td>${known(run.input_tokens) ? `${run.input_tokens} / ${run.output_tokens ?? "—"}` : "—"}</td></tr>`).join("");
-  const message = ai2.messages?.settings;
+  const message2 = ai2.messages?.settings;
   return `<section id="ai-settings" class="ai-settings" aria-label="AI 设置">
     ${data3.configured ? "" : '<p role="alert">服务器还没有配置 API 密钥和默认模型。密钥只保存在服务器后台，不会出现在网页里。</p>'}
     <form id="ai-settings-form"><h2>每个功能用哪个模型</h2>
@@ -16696,7 +16700,7 @@ function renderAiSettings(ai2) {
       data-ai-setting="daily_limit" value="${draft2.daily_limit}"></label>
     <p class="muted">今天已用 ${data3.usage.used} / ${data3.usage.limit} 次。到上限后当天不再调用；单篇文章分析另有每天 20 篇的上限。</p>
     <div class="form-actions"><button class="btn primary" type="submit"${ai2.busy === "settings" || !ai2.dirty ? " disabled" : ""}>${ai2.busy === "settings" ? "正在保存…" : "保存"}</button>
-    <span role="${message?.error ? "alert" : "status"}" class="${message?.error ? "ai-run-failed" : "muted"}">${e(message?.text || (ai2.dirty ? "有未保存的修改" : ""))}</span></div></form>
+    <span role="${message2?.error ? "alert" : "status"}" class="${message2?.error ? "ai-run-failed" : "muted"}">${e(message2?.text || (ai2.dirty ? "有未保存的修改" : ""))}</span></div></form>
     <h2>最近运行</h2>${runs ? `<div class="ai-settings-table-wrap"><table
       class="ai-runs-table"><thead><tr><th>时间</th><th>功能</th><th>模型</th><th>结果</th><th>输入 / 输出 token</th></tr></thead><tbody>${runs}</tbody></table></div>
     <p class="muted">这里显示 token 用量；折合金额请以 OpenAI 或 Google 后台账单为准。</p>` : '<p class="muted">最近三天没有运行记录。</p>'}</section>`;
@@ -17222,8 +17226,8 @@ function selectDailyTab(name) {
   const root3 = document.querySelector("#ai-reports");
   if (!root3) return;
   root3.dataset.aiTab = name;
-  for (const button2 of root3.querySelectorAll("[data-ai-daily-tab]"))
-    button2.setAttribute("aria-pressed", String(button2.dataset.aiDailyTab === name));
+  for (const button3 of root3.querySelectorAll("[data-ai-daily-tab]"))
+    button3.setAttribute("aria-pressed", String(button3.dataset.aiDailyTab === name));
   for (const panel2 of root3.querySelectorAll("[data-ai-daily-panel]"))
     panel2.hidden = panel2.dataset.aiDailyPanel !== name;
   if (name === "weekly") void loadWeekly();
@@ -17339,18 +17343,18 @@ async function loadAiReports({ resetDate = false, silent = false, signal } = {})
   const weekly = silent && state.aiDailyTab === "weekly" ? loadWeekly({ silent }) : null;
   await Promise.all([report, onePage, reminders, weekly]);
 }
-async function loadDecisionHistory(button2) {
+async function loadDecisionHistory(button3) {
   const base = selectedDate || dailyNotesToday(), session = runtime.sessionEpoch;
   const dates = Array.from({ length: 7 }, (_, index) => new Date(Date.parse(base + "T00:00:00Z") - (index + 1) * 864e5).toISOString().slice(0, 10));
-  if (button2.dataset.loaded === "1" || button2.closest("details")?.open) return;
-  button2.dataset.loaded = "1";
+  if (button3.dataset.loaded === "1" || button3.closest("details")?.open) return;
+  button3.dataset.loaded = "1";
   paintDecisionHistory([], { loading: true });
   try {
     const days = await Promise.all(dates.map((date2) => api("/work-reminders?date=" + encodeURIComponent(date2)).then((data3) => ({ date: date2, items: data3.items || [] }))));
     if (session === runtime.sessionEpoch) paintDecisionHistory(days);
   } catch (error2) {
     if (session === runtime.sessionEpoch) {
-      delete button2.dataset.loaded;
+      delete button3.dataset.loaded;
       paintDecisionHistory([], { error: error2.message || "读取失败，请稍后再试" });
     }
   }
@@ -19254,11 +19258,99 @@ function renderContentReviewContent(data3, vm2) {
   return `<div class="review-body"${vm2.article ? " inert" : ""}>${body4}</div>${drawer(data3, rows2, vm2)}`;
 }
 
+// web/ai-key-settings.mjs
+init_api();
+init_dom();
+var types2 = { openai: "OpenAI", gemini: "Gemini", compatible: "OpenAI 兼容" };
+var settingsChanged = () => {
+};
+var keys = [], serverDefault = false, loaded = false, message = "", busy2 = false;
+var button2 = (label, action, id2, disabled = false) => `<button type="button" class="btn small" data-key-action="${action}" data-id="${e(id2)}" ${disabled ? "disabled" : ""}>${label}</button>`;
+function contents() {
+  const rows2 = keys.map((k, i) => `<li><strong>${e(types2[k.type])}</strong> · ${e(k.note)} <small>•••• ${e(k.last4)}</small>
+    <div>${button2("上移", "up", k.id, i === 0)} ${button2("下移", "down", k.id, i === keys.length - 1)}
+    ${button2("替换", "replace", k.id)} ${button2("删除", "delete", k.id)}</div></li>`).join("");
+  return `<h2>AI 钥匙</h2><p class="muted">按列表顺序使用，额度不足时自动换下一把。</p>
+    ${rows2 ? `<ol>${rows2}</ol>` : loaded ? `<p>${serverDefault ? "正在使用服务器内置 OpenAI 钥匙" : "还没有添加钥匙"}</p>` : ""}
+    <form id="ai-key-form" autocomplete="off"><label>类型<select class="input" name="type">
+    ${Object.entries(types2).map(([id2, name]) => `<option value="${id2}">${name}</option>`).join("")}</select></label>
+    <label>备注<input class="input" name="note" maxlength="80" placeholder="例如：录音备用"></label>
+    <div data-compatible hidden><label>接口地址<input class="input" type="url" name="baseUrl" placeholder="https://api.deepseek.com/v1"></label>
+    <label>模型名<input class="input" name="model"></label></div>
+    <label>钥匙<input class="input" type="password" name="key" autocomplete="new-password" required></label>
+    <button class="btn primary">添加钥匙</button></form><small role="status">${e(message)}</small>`;
+}
+var aiKeyPanel = () => `<section class="ai-settings" id="ai-key-settings">${contents()}</section>`;
+function paint3() {
+  const node4 = document.querySelector("#ai-key-settings");
+  if (node4) node4.innerHTML = contents();
+}
+function update(data3) {
+  keys = data3.keys;
+  serverDefault = data3.serverDefaultOpenAi;
+  loaded = true;
+  paint3();
+}
+async function loadKeyList() {
+  try {
+    update(await apiNetwork("/ai-keys"));
+  } catch (error2) {
+    message = error2.message;
+    paint3();
+  }
+}
+async function save(route2, body4) {
+  if (busy2) return;
+  busy2 = true;
+  try {
+    const data3 = await apiNetwork("/ai-keys/" + route2, { method: "POST", body: body4 });
+    message = "已保存";
+    update(data3);
+    void settingsChanged();
+  } catch (error2) {
+    message = error2.message;
+    const status = document.querySelector("#ai-key-settings [role=status]");
+    if (status) status.textContent = message;
+  } finally {
+    busy2 = false;
+  }
+}
+function registerKeySettings(onChanged) {
+  settingsChanged = onChanged;
+  document.addEventListener("change", (event) => {
+    if (event.target.matches("#ai-key-form select")) event.target.form.querySelector("[data-compatible]").hidden = event.target.value !== "compatible";
+  });
+  document.addEventListener("submit", (event) => {
+    if (event.target.id !== "ai-key-form") return;
+    event.preventDefault();
+    const fields4 = Object.fromEntries(new FormData(event.target));
+    if (event.target.dataset.replace) void save("replace", { id: event.target.dataset.replace, key: fields4.key });
+    else void save("import", { keys: [fields4] });
+  });
+  document.addEventListener("click", (event) => {
+    const target = event.target.closest?.("[data-key-action]");
+    if (!target) return;
+    const { keyAction: action, id: id2 } = target.dataset;
+    if (action === "replace") {
+      const form = document.querySelector("#ai-key-form");
+      form.dataset.replace = id2;
+      for (const name of ["type", "note", "baseUrl", "model"]) form.elements[name].disabled = true;
+      const row = keys.find((k) => k.id === id2);
+      form.elements.type.value = row.type;
+      form.elements.note.value = row.note;
+      form.querySelector("button").textContent = "保存替换";
+      form.elements.key.focus();
+    } else if (action === "delete") {
+      if (confirm("删除这把 AI 钥匙？")) void save("delete", { id: id2 });
+    } else void save("move", { id: id2, direction: action === "up" ? -1 : 1 });
+  });
+}
+
 // web/ai-settings-controller.mjs
 init_state();
 var registered3 = false;
 var visible2 = () => state.page === "settings" && state.settingsTab === "ai";
-function paint3() {
+function paint4() {
   const node4 = document.querySelector("#ai-settings");
   if (!visible2() || !node4) return;
   const active5 = document.activeElement, focus2 = node4.contains(active5) && active5.dataset.aiSetting ? [
@@ -19271,9 +19363,10 @@ function paint3() {
 function register2() {
   if (registered3) return;
   registered3 = true;
-  watchReviewAi(paint3);
+  registerKeySettings(refreshModels);
+  watchReviewAi(paint4);
   document.addEventListener("change", (event) => {
-    if (visible2() && event.target.closest?.("#ai-settings") && reviewAiInput(event.target)) paint3();
+    if (visible2() && event.target.closest?.("#ai-settings") && reviewAiInput(event.target)) paint4();
   });
   document.addEventListener("submit", (event) => {
     if (event.target.id !== "ai-settings-form") return;
@@ -19287,10 +19380,14 @@ function register2() {
 }
 function aiSettingsPage() {
   register2();
-  return renderAiSettings(reviewAiView().status === "idle" ? { status: "loading" } : reviewAiView());
+  return aiKeyPanel() + renderAiSettings(reviewAiView().status === "idle" ? { status: "loading" } : reviewAiView());
 }
 async function loadAiSettings() {
   register2();
+  void loadKeyList();
+  await refreshModels();
+}
+async function refreshModels() {
   await loadReviewAi(state.account || "V字", { force: true });
   if (reviewAiView().data?.configured) void loadReviewAiModels();
 }
@@ -19315,8 +19412,8 @@ var vm = {
   error: ""
 };
 var root2 = () => typeof document === "undefined" ? null : document.querySelector("#content-review");
-function staleRead(message = "复盘资料在读取时发生变化，请重新读取。") {
-  return Object.assign(new Error(message), { code: "READ_REVISION_CHANGED" });
+function staleRead(message2 = "复盘资料在读取时发生变化，请重新读取。") {
+  return Object.assign(new Error(message2), { code: "READ_REVISION_CHANGED" });
 }
 var REVIEW_PAGE_AHEAD = 3;
 async function readReviewCollection(read2, resource, selectedAccount, current3 = () => true) {
@@ -19428,11 +19525,11 @@ function focusBenchmark(id2) {
 var searchTimer;
 var returnFocusId = "", returnScroll = 0;
 function syncReviewFullscreen() {
-  const node4 = root2(), button2 = node4?.querySelector('[data-review-action="toggle-fullscreen"]');
-  if (!button2) return;
+  const node4 = root2(), button3 = node4?.querySelector('[data-review-action="toggle-fullscreen"]');
+  if (!button3) return;
   const active5 = node4.classList.contains("review-list-fullscreen");
-  button2.textContent = active5 ? "退出全屏" : "全屏展示";
-  button2.setAttribute("aria-pressed", String(active5));
+  button3.textContent = active5 ? "退出全屏" : "全屏展示";
+  button3.setAttribute("aria-pressed", String(active5));
 }
 async function toggleReviewFullscreen() {
   const node4 = root2();
@@ -19563,9 +19660,9 @@ async function reviewWrite(path, options3) {
   const { apiNetwork: apiNetwork2 } = await Promise.resolve().then(() => (init_api(), api_exports));
   return apiNetwork2(path, options3 || {});
 }
-async function copyPromptText(button2, text) {
-  const status = button2.closest(".review-prompt-card")?.querySelector("[data-prompt-copy-status]");
-  button2.disabled = true;
+async function copyPromptText(button3, text) {
+  const status = button3.closest(".review-prompt-card")?.querySelector("[data-prompt-copy-status]");
+  button3.disabled = true;
   if (status) status.textContent = "正在复制…";
   try {
     if (!navigator.clipboard?.writeText) throw new Error("当前浏览器不支持剪贴板，请从页面上的全文手动复制。");
@@ -19574,20 +19671,20 @@ async function copyPromptText(button2, text) {
   } catch (error2) {
     if (status?.isConnected) status.textContent = error2.message || "复制失败，请从页面上的全文手动复制。";
   } finally {
-    if (button2.isConnected) button2.disabled = false;
+    if (button3.isConnected) button3.disabled = false;
   }
 }
-async function copyPromptButton(button2) {
-  const status = button2.closest(".review-prompt-card, .review-current-prompt")?.querySelector("[data-prompt-copy-status]");
-  button2.disabled = true;
+async function copyPromptButton(button3) {
+  const status = button3.closest(".review-prompt-card, .review-current-prompt")?.querySelector("[data-prompt-copy-status]");
+  button3.disabled = true;
   if (status) status.textContent = "正在复制…";
   try {
-    await copyReviewPrompt(data2.prompts, vm.account, button2.dataset.promptId);
+    await copyReviewPrompt(data2.prompts, vm.account, button3.dataset.promptId);
     if (status?.isConnected) status.textContent = "已复制完整提示词。";
   } catch (error2) {
     if (status?.isConnected) status.textContent = error2.message;
   } finally {
-    if (button2.isConnected) button2.disabled = false;
+    if (button3.isConnected) button3.disabled = false;
   }
 }
 function describeTrendPoint(event, leaving) {
@@ -20026,13 +20123,13 @@ async function renderPage({ foreground = false, signal } = {}) {
           await Promise.all([loadTodoPreferences(context), loadWidgetTags(context)]);
           html = renderTodoSettings();
         } else if (state.settingsTab === "ai") {
-          const keys = state.me?.publicBusiness ? null : await api("/api-keys", { context });
-          html = `${aiSettingsPage()}${keys ? `<div class="settings-keys-card">${renderKeys(keys)}</div>` : ""}`;
+          const keys2 = state.me?.publicBusiness ? null : await api("/api-keys", { context });
+          html = `${aiSettingsPage()}${keys2 ? `<div class="settings-keys-card">${renderKeys(keys2)}</div>` : ""}`;
           void loadAiSettings();
         } else if (state.settingsTab === "security") html = renderSecurity();
         else {
-          const [audit, keys] = await Promise.all([api("/audit", { context }), api("/api-keys", { context })]);
-          html = renderAudit(audit, keys);
+          const [audit, keys2] = await Promise.all([api("/audit", { context }), api("/api-keys", { context })]);
+          html = renderAudit(audit, keys2);
         }
         break;
     }
@@ -20346,10 +20443,10 @@ function conflictActions(document2, conflict, runtime2, refresh, requests) {
   actions2.className = "offline-conflict-actions";
   const localLabel = conflictLocalChoiceLabel(conflict);
   for (const [choice, label] of [["use-local", localLabel], ["use-server", "用线上"], ["keep-both", "两份都留"]]) {
-    const button2 = textNode(document2, "button", label, "btn text");
-    button2.type = "button";
-    button2.disabled = requests.busy(conflict.key);
-    button2.addEventListener("click", async () => {
+    const button3 = textNode(document2, "button", label, "btn text");
+    button3.type = "button";
+    button3.disabled = requests.busy(conflict.key);
+    button3.addEventListener("click", async () => {
       const controller = requests.begin(conflict.key);
       if (!controller) return;
       for (const control of actions2.children) control.disabled = true;
@@ -20372,7 +20469,7 @@ function conflictActions(document2, conflict, runtime2, refresh, requests) {
         await refresh();
       }
     });
-    actions2.append(button2);
+    actions2.append(button3);
   }
   return actions2;
 }
@@ -20476,7 +20573,7 @@ function historyControls(document2, runtime2, history2, refresh) {
   const download = textNode(document2, "button", "保存这一天供离线查看", "btn text");
   download.type = "button";
   download.disabled = history2.busy;
-  const message = textNode(document2, "p", history2.message);
+  const message2 = textNode(document2, "p", history2.message);
   download.addEventListener("click", async () => {
     if (!input.value || history2.busy) return;
     history2.date = input.value;
@@ -20493,7 +20590,7 @@ function historyControls(document2, runtime2, history2, refresh) {
       await refresh();
     }
   });
-  root3.append(input, download, message);
+  root3.append(input, download, message2);
   return root3;
 }
 function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
@@ -20521,16 +20618,16 @@ function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
   const root3 = document2.createElement("section");
   root3.className = "offline-settings-panel";
   root3.setAttribute("aria-label", "本地待处理");
-  const button2 = textNode(document2, "button", "", "btn text offline-settings-toggle");
-  button2.type = "button";
-  button2.setAttribute("aria-controls", "offline-queue");
-  button2.setAttribute("aria-expanded", "false");
+  const button3 = textNode(document2, "button", "", "btn text offline-settings-toggle");
+  button3.type = "button";
+  button3.setAttribute("aria-controls", "offline-queue");
+  button3.setAttribute("aria-expanded", "false");
   const panel2 = document2.createElement("section");
   panel2.id = "offline-queue";
   panel2.className = "offline-queue";
   panel2.setAttribute("aria-label", "本机待同步内容与冲突");
   panel2.hidden = true;
-  root3.append(button2, panel2);
+  root3.append(button3, panel2);
   async function refreshQueue() {
     if (!expanded) return;
     const sequence5 = ++rendering, queue = await runtime2.queue();
@@ -20556,14 +20653,14 @@ function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
     else if (!host && root3.isConnected) root3.remove();
     const label = state2.conflicts ? `查看待处理项（${state2.conflicts} 项冲突）` : state2.pending ? `查看待处理项（${state2.pending} 项）` : "查看待处理项";
     root3.hidden = !state2.identity;
-    if (button2.textContent !== label) button2.textContent = label;
+    if (button3.textContent !== label) button3.textContent = label;
     root3.dataset.phase = state2.conflicts ? "conflict" : state2.phase;
     pageAnnotation(document2, state2);
   }
-  button2.addEventListener("click", () => {
+  button3.addEventListener("click", () => {
     expanded = !expanded;
     panel2.hidden = !expanded;
-    button2.setAttribute("aria-expanded", String(expanded));
+    button3.setAttribute("aria-expanded", String(expanded));
     if (!expanded) requests.cancel();
     if (expanded) void refreshQueue();
   });
@@ -20630,10 +20727,10 @@ function makeView(pip) {
   const tabs = node3(doc, "nav", "", "floating-tabs");
   tabs.setAttribute("aria-label", "便签内容");
   for (const [id2, text] of [["todos", "今日待办"], ["notes", "今日碎碎念"]]) {
-    const button2 = node3(doc, "button", text);
-    button2.type = "button";
-    button2.dataset.tab = id2;
-    tabs.append(button2);
+    const button3 = node3(doc, "button", text);
+    button3.type = "button";
+    button3.dataset.tab = id2;
+    tabs.append(button3);
   }
   const offline = node3(doc, "p", "", "floating-offline");
   offline.setAttribute("role", "status");
@@ -20792,13 +20889,13 @@ function mountFloating(pip) {
   const view4 = makeView(pip), owner2 = todoOwner();
   let alive = true, tab = "todos", notesLoaded = false, composing = false, date2 = bjtDate();
   const active5 = () => alive && !pip.closed && todoSessionActive(owner2);
-  const paint4 = () => {
+  const paint5 = () => {
     if (active5()) {
       paintTodo(view4);
       if (tab === "notes") paintNotes(view4);
     }
   };
-  const stopTodos = observeTodoChanges(paint4), stopNotes = observeFloatingNotes(paint4);
+  const stopTodos = observeTodoChanges(paint5), stopNotes = observeFloatingNotes(paint5);
   const stopRuntime = bindOfflineStatus(view4, active5);
   const beforeUnload = (event) => {
     if (active5() && hasFloatingNoteDraft()) {
@@ -20815,10 +20912,10 @@ function mountFloating(pip) {
     const current3 = floatingNotesSnapshot()?.item;
     if (tab === "notes" && view4.notesInput.value !== (current3?.draft || "")) editFloatingNote(view4.notesInput.value);
     view4.frozen = true;
-    paint4();
+    paint5();
     event.detail.onFailure?.(() => {
       view4.frozen = false;
-      if (active5()) paint4();
+      if (active5()) paint5();
     });
   };
   const reset = () => {
@@ -20867,17 +20964,17 @@ function mountFloating(pip) {
     if (draft2 && todoSessionActive(owner2)) toast("未发送内容仍在当前页面，请确认保存后再关闭主页面。");
   }
   view4.tabs.addEventListener("click", (event) => {
-    const button2 = event.target.closest("button[data-tab]");
-    if (!button2) return;
-    tab = button2.dataset.tab;
+    const button3 = event.target.closest("button[data-tab]");
+    if (!button3) return;
+    tab = button3.dataset.tab;
     view4.todo.hidden = tab !== "todos";
     view4.notes.hidden = tab !== "notes";
-    for (const control of view4.tabs.querySelectorAll("button")) control.setAttribute("aria-pressed", String(control === button2));
+    for (const control of view4.tabs.querySelectorAll("button")) control.setAttribute("aria-pressed", String(control === button3));
     if (tab === "notes" && !notesLoaded) {
       notesLoaded = true;
       void loadFloatingNotes();
     }
-    paint4();
+    paint5();
   });
   view4.todoList.addEventListener("change", (event) => {
     const input = event.target;
@@ -20885,12 +20982,12 @@ function mountFloating(pip) {
   });
   view4.newNote.addEventListener("click", () => {
     newFloatingNote();
-    paint4();
+    paint5();
     view4.notesInput.focus();
   });
   view4.noteList.addEventListener("click", (event) => {
-    const button2 = event.target.closest("[data-note-id]");
-    if (button2) selectFloatingNote(button2.dataset.noteId, button2.dataset.category);
+    const button3 = event.target.closest("[data-note-id]");
+    if (button3) selectFloatingNote(button3.dataset.noteId, button3.dataset.category);
   });
   view4.notesInput.addEventListener("compositionstart", () => {
     composing = true;
@@ -20907,7 +21004,7 @@ function mountFloating(pip) {
   });
   view4.options.addEventListener("change", () => {
     labelFloatingNote([...view4.options.querySelectorAll("input:checked")].map((input) => input.value));
-    paint4();
+    paint5();
   });
   view4.send.addEventListener("click", () => {
     void sendFloatingNote();
@@ -20924,7 +21021,7 @@ function mountFloating(pip) {
   pip.addEventListener("focus", focus2);
   pip.addEventListener("pagehide", cleanup, { once: true });
   view4.tabs.querySelector('[data-tab="todos"]').setAttribute("aria-pressed", "true");
-  paint4();
+  paint5();
   void loadFloatingToday();
 }
 async function openFloatingWorkbench() {
@@ -21220,21 +21317,21 @@ async function handleFormSubmit(event) {
   }
   if (!form.matches("#login-form,#key-form,#password-form,#revoke-form")) return;
   event.preventDefault();
-  const button2 = $("button[type=submit]", form), message = $(".form-message", form), values = new FormData(form), data3 = Object.fromEntries(
+  const button3 = $("button[type=submit]", form), message2 = $(".form-message", form), values = new FormData(form), data3 = Object.fromEntries(
     values
   );
-  if (button2?.disabled) return;
-  if (message) message.textContent = "";
-  if (button2) button2.disabled = true;
+  if (button3?.disabled) return;
+  if (message2) message2.textContent = "";
+  if (button3) button3.disabled = true;
   try {
     const handler = forms[form.id];
     if (handler) await handler({ form, data: data3, values });
   } catch (err) {
     if (err.staleSession || isRequestAbort(err)) return;
-    if (message && message.isConnected) message.textContent = err.message;
+    if (message2 && message2.isConnected) message2.textContent = err.message;
     else toast(err.message, true);
   } finally {
-    if (button2?.isConnected) button2.disabled = false;
+    if (button3?.isConnected) button3.disabled = false;
   }
 }
 
@@ -21476,17 +21573,17 @@ function voiceOverlay() {
 }
 function voicePaint() {
   if (nativeBridge()) paintNativeUploads();
-  const box = voiceOverlay(), button2 = document.getElementById("app-voice-button");
+  const box = voiceOverlay(), button3 = document.getElementById("app-voice-button");
   if (!voiceSession) {
     box.hidden = true;
-    button2?.classList.remove("is-recording", "is-cancel", "is-tap", "is-ready");
-    button2?.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
+    button3?.classList.remove("is-recording", "is-cancel", "is-tap", "is-ready");
+    button3?.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
     return;
   }
   box.hidden = false;
   const ready = !!voiceSession.recordingAt;
   box.classList.toggle("is-ready", ready);
-  button2?.classList.toggle("is-ready", ready);
+  button3?.classList.toggle("is-ready", ready);
   const tap = Boolean(voiceSession.tap && !voiceSession.saving), clock3 = box.querySelector(".app-voice-clock");
   clock3.hidden = !tap;
   const clockStart = voiceSession.nativeId ? voiceSession.recordingAt : voiceSession.startedAt;
@@ -21497,16 +21594,17 @@ function voicePaint() {
   box.querySelector(".app-voice-cancel").hidden = !tap;
   box.classList.toggle("is-tap", tap);
   box.classList.toggle("is-cancel", voiceSession.cancelling);
-  button2?.classList.toggle("is-recording", !voiceSession.saving);
-  button2?.classList.toggle("is-cancel", voiceSession.cancelling);
-  button2?.classList.toggle("is-tap", tap);
-  button2?.setAttribute("aria-label", tap ? "点一下保存录音" : "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
+  button3?.classList.toggle("is-recording", !voiceSession.saving);
+  button3?.classList.toggle("is-cancel", voiceSession.cancelling);
+  button3?.classList.toggle("is-tap", tap);
+  button3?.setAttribute("aria-label", tap ? "点一下保存录音" : "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
 }
 function voiceHint(s, ready, tap) {
   if (s.cancelling) return "松手取消";
   if (s.saving) return "正在保存…";
   if (!ready) return "准备麦克风…";
-  if (s.failedLive && s.liveReason) return `字幕没连上（${s.liveReason}），${tap ? "再点一下保存" : "松手保存"}并转成文字`;
+  if (s.failedLive && s.nativeId && s.liveReason) return `字幕没连上（${s.liveReason}），${tap ? "再点一下保存" : "松手保存"}并转成文字`;
+  if (s.failedLive) return "正在录音，录完出字";
   if (s.failedLive || s.nativeId && !s.streamRequested) return `正在录音，${tap ? "再点一下保存" : "松手保存"}并转成文字`;
   return (s.live ? "正在听，" : "请说话，") + (tap ? "再点一下保存" : "松手保存 · 上滑取消");
 }
@@ -21585,6 +21683,13 @@ function voiceOnEvent(s, raw) {
     return;
   }
   const refused = voiceCommitRefused(event);
+  if (!s.streamRequested && !refused && ["error", "conversation.item.input_audio_transcription.failed"].includes(event.type)) {
+    s.failedLive = true;
+    s.live = false;
+    s.liveReason = "E1";
+    voicePaint();
+    return;
+  }
   if (s.streamRequested && !refused && ["error", "conversation.item.input_audio_transcription.failed"].includes(event.type)) {
     const code = event.error?.code;
     if (typeof code === "string" && /^[a-z0-9_.]{1,64}$/.test(code)) s.liveDetail = { ...s.liveDetail, peerError: code };
@@ -21782,12 +21887,12 @@ function forgetNative(id2) {
   void nativeRecordStorage("delete", id2).catch(() => {
   });
 }
-function cancelNative(s, message) {
+function cancelNative(s, message2) {
   closeNativeStream(s);
   forgetNative(s.nativeId);
   nativeRelease(s);
   sendNativeRecord(s.nativeId, "cancel");
-  toast(message);
+  toast(message2);
 }
 function transcriptionHint(duration3) {
   return Number.isFinite(duration3) && duration3 <= SHORT_RECORDING_MS ? "说完一两秒后出字" : "录音较长，转文字要稍等一会儿";
@@ -21823,8 +21928,8 @@ function paintNativeUploads() {
     panel2.append(voiceEl("p", "app-voice-state", transcriptionHint(rows2.at(-1).duration)));
     return;
   }
-  const message = nativeFailures.get(failed.id);
-  if (message) panel2.append(voiceEl("p", "app-voice-state", message));
+  const message2 = nativeFailures.get(failed.id);
+  if (message2) panel2.append(voiceEl("p", "app-voice-state", message2));
   const retry = voiceEl("button", "btn primary app-voice-retry", "点这里重试");
   retry.type = "button";
   retry.onclick = () => void processNative(failed.id);
@@ -22083,6 +22188,7 @@ async function voiceUpload(blob, extraHeaders = {}) {
   }
   const text = payload?.data?.text ?? payload?.text;
   if (typeof text !== "string") throw new Error("语音识别失败，请稍后重试。");
+  if (payload?.data?.notice) toast(payload.data.notice);
   return text.trim();
 }
 async function voiceFinish(cancel) {
@@ -22224,12 +22330,12 @@ function mountAppVoiceButton() {
     document.addEventListener("visibilitychange", resumeNative);
     void resumeNative();
   }
-  const button2 = voiceEl("button", "app-voice-button");
-  button2.id = "app-voice-button";
-  button2.type = "button";
-  button2.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
-  button2.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
-  button2.addEventListener("pointerdown", (event) => {
+  const button3 = voiceEl("button", "app-voice-button");
+  button3.id = "app-voice-button";
+  button3.type = "button";
+  button3.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
+  button3.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
+  button3.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     if (voiceSession?.tap && !voiceSession.done) {
       if (!voiceSession.nativeId) haptic();
@@ -22237,16 +22343,16 @@ function mountAppVoiceButton() {
       return;
     }
     try {
-      button2.setPointerCapture(event.pointerId);
+      button3.setPointerCapture(event.pointerId);
     } catch {
     }
     void voiceStart(event);
   });
-  button2.addEventListener("pointermove", voiceOnMove);
-  button2.addEventListener("pointerup", voiceOnUp);
-  button2.addEventListener("pointercancel", voiceOnUp);
-  button2.addEventListener("contextmenu", (event) => event.preventDefault());
-  document.body.append(button2);
+  button3.addEventListener("pointermove", voiceOnMove);
+  button3.addEventListener("pointerup", voiceOnUp);
+  button3.addEventListener("pointercancel", voiceOnUp);
+  button3.addEventListener("contextmenu", (event) => event.preventDefault());
+  document.body.append(button3);
   document.addEventListener("visibilitychange", voiceOnHidden);
   document.documentElement.classList.add("has-app-voice");
 }
@@ -22465,12 +22571,12 @@ async function beforeRefresh(page) {
   }
   return fail6;
 }
-function updateAction(page, button2, activate) {
+function updateAction(page, button3, activate) {
   let preparing = false, activated = false;
   return async () => {
     if (preparing || activated) return;
     preparing = true;
-    button2.disabled = true;
+    button3.disabled = true;
     let onFailure;
     try {
       onFailure = await beforeRefresh(page);
@@ -22478,11 +22584,11 @@ function updateAction(page, button2, activate) {
       if (!activated) throw new Error("REFRESH_ACTIVATION_UNAVAILABLE");
     } catch (error2) {
       if (onFailure) await onFailure(error2);
-      button2.textContent = onFailure ? "更新失败，点此重试" : "草稿保存失败，点此重试";
-      button2.setAttribute("aria-label", button2.textContent);
+      button3.textContent = onFailure ? "更新失败，点此重试" : "草稿保存失败，点此重试";
+      button3.setAttribute("aria-label", button3.textContent);
     } finally {
       preparing = false;
-      if (!activated) button2.disabled = false;
+      if (!activated) button3.disabled = false;
     }
   };
 }
@@ -22496,7 +22602,7 @@ async function startServiceWorker({
   const serviceWorker = browser.serviceWorker;
   const version2 = document2.querySelector('meta[name="haoduoyu-shell-version"]')?.content;
   const cleanups = [];
-  let registration, button2, optedIn = false, reloaded = false, destroyed = false;
+  let registration, button3, optedIn = false, reloaded = false, destroyed = false;
   function listen(target, type, callback) {
     target.addEventListener(type, callback);
     cleanups.push(() => target.removeEventListener(type, callback));
@@ -22511,27 +22617,27 @@ async function startServiceWorker({
   }
   function notice2() {
     const waiting = registration?.waiting, previousActive = registration?.active;
-    if (!waiting || !registration.active || button2) return;
-    button2 = document2.createElement("button");
-    button2.type = "button";
-    button2.className = "sw-update-notice";
-    button2.textContent = "有新版本";
-    button2.setAttribute("aria-label", "有新版本，点此更新");
-    button2.setAttribute("aria-live", "polite");
-    listen(button2, "click", updateAction(page, button2, () => {
+    if (!waiting || !registration.active || button3) return;
+    button3 = document2.createElement("button");
+    button3.type = "button";
+    button3.className = "sw-update-notice";
+    button3.textContent = "有新版本";
+    button3.setAttribute("aria-label", "有新版本，点此更新");
+    button3.setAttribute("aria-live", "polite");
+    listen(button3, "click", updateAction(page, button3, () => {
       const active5 = registration.active;
       const newerActive = active5 !== previousActive && ["activating", "activated"].includes(active5?.state) ? active5 : null;
-      const update = registration.waiting || newerActive || (waiting.state === "activated" ? waiting : null);
-      if (destroyed || !update || update.state === "redundant") return false;
-      if (update.state !== "activated") update.postMessage({ type: "HAODUOYU_SHELL_ACTIVATE" });
+      const update2 = registration.waiting || newerActive || (waiting.state === "activated" ? waiting : null);
+      if (destroyed || !update2 || update2.state === "redundant") return false;
+      if (update2.state !== "activated") update2.postMessage({ type: "HAODUOYU_SHELL_ACTIVATE" });
       optedIn = true;
-      listen(update, "statechange", () => {
-        if (update.state === "activated") reload();
+      listen(update2, "statechange", () => {
+        if (update2.state === "activated") reload();
       });
-      if (update.state === "activated") reload();
+      if (update2.state === "activated") reload();
       return true;
     }));
-    document2.body.append(button2);
+    document2.body.append(button3);
   }
   function watchInstall() {
     const installing = registration.installing;
@@ -22566,7 +22672,7 @@ async function startServiceWorker({
     return { registration, destroy() {
       destroyed = true;
       for (const remove of cleanups) remove();
-      button2?.remove();
+      button3?.remove();
     } };
   } catch {
     for (const remove of cleanups) remove();

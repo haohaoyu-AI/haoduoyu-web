@@ -2,7 +2,7 @@ import { fail } from './security.mjs';
 import { storeFor } from './storage.mjs';
 import { noteEditor } from './public-note-access.mjs';
 import { dailyNotesOwner } from './daily-notes.mjs';
-import { openaiReviewSettings } from './openai-review.mjs';
+import {withKeys} from './ai-keys.mjs';
 
 // App 说话大按钮 (2026-12-06, Claude): live speech-to-text while the person is still speaking.
 // The phone sends its WebRTC offer here and gets OpenAI's answer back; audio then flows phone → OpenAI directly and
@@ -132,21 +132,31 @@ export async function handleSpeechRealtime(db, request, env, origin) {
   if (!actor) throw fail(401, 'UNAUTHORIZED', '请先登录');
   const contentType = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   if (contentType !== 'application/sdp') throw fail(415, 'UNSUPPORTED_MEDIA_TYPE', '请发送语音连接请求');
-  const { key } = openaiReviewSettings(env);
-  if (!key) throw fail(503, 'SPEECH_NOT_CONFIGURED', '实时转写尚未配置 OpenAI 密钥');
   const sdp = await readSdp(request);
 
   const fetchFn = typeof env?.SPEECH_FETCH === 'function' ? env.SPEECH_FETCH : fetch;
   const startedAt = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  let lastFailure;
   try {
-    const secret = await createClientSecret(fetchFn, key, env, controller.signal);
-    if (secret.failure) return upstreamFailure(secret.failure, startedAt);
-    const call = await connectCall(fetchFn, secret.value, sdp, controller.signal);
-    if (call.failure) return upstreamFailure(call.failure, startedAt);
-    return new Response(call.answer, { status: 201, headers: { 'Content-Type': 'application/sdp', 'Cache-Control': 'no-store',
-      'X-Haoduoyu-Speech-Session': secret.minimal ? 'minimal' : 'full' } });
+    const {response}=await withKeys(db,env,'realtime',async ({key})=>{
+      const secret=await createClientSecret(fetchFn,key,env,controller.signal);
+      const call=secret.failure?secret:await connectCall(fetchFn,secret.value,sdp,controller.signal);
+      if(call.failure){
+        lastFailure=call.failure;
+        const {status,code,type}=call.failure.upstream;
+        if(status===429||status===402||status>=500||/insufficient_quota|credit_balance_exhausted/.test([type,code].join(' ')))
+          throw Object.assign(new Error('实时字幕暂不可用'),{aiRetry:true});
+        return {response:upstreamFailure(call.failure,startedAt)};
+      }
+      return {response:new Response(call.answer,{status:201,headers:{'Content-Type':'application/sdp','Cache-Control':'no-store',
+        'X-Haoduoyu-Speech-Session':secret.minimal?'minimal':'full'}})};
+    });
+    return response;
+  } catch(error){
+    if(lastFailure && error.code==='AI_KEYS_UNAVAILABLE')return upstreamFailure(lastFailure,startedAt);
+    throw error;
   } finally {
     clearTimeout(timer);
   }

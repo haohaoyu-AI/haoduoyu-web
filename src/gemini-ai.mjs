@@ -1,3 +1,4 @@
+import {checkedFetch} from './ai-keys.mjs';
 import {fail} from './security.mjs';
 
 // Gemini models share the per-feature AI settings with OpenAI: a model id starting with "gemini-"
@@ -27,7 +28,7 @@ export async function askGemini({env, key, model, effort, system, user, maxToken
       generationConfig: {maxOutputTokens: maxTokens, ...(withEffort ? {thinkingConfig: {thinkingLevel: effort}} : {})},
     });
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);
-    return fetcher(env)(GEMINI_BASE + encodeURIComponent(model) + ':generateContent',
+    return checkedFetch(fetcher(env),GEMINI_BASE + encodeURIComponent(model) + ':generateContent',
       {method: 'POST', headers, body, redirect: 'manual', signal: controller.signal}).finally(() => clearTimeout(timer));
   };
   let response, effortIgnored = false;
@@ -35,7 +36,7 @@ export async function askGemini({env, key, model, effort, system, user, maxToken
     response = await send(Boolean(effort));
     if (response.status === 400 && effort) { await response.body?.cancel?.().catch(() => {}); response = await send(false); effortIgnored = true; }
   } catch (error) {
-    if (error?.status) throw error;
+    if (error?.status||error?.aiRetry) throw error;
     throw fail(504, 'REVIEW_AI_TIMEOUT', '等待模型超时或连接中断，没有保存结果');
   }
   if (!response.ok) {

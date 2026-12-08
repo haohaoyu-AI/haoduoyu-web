@@ -1,3 +1,4 @@
+import {toast} from '../ui/toast.mjs';
 import { clearArticleIndexes, resetSessionIndexes } from "./session-index-state.mjs";
 import { runtime, state } from "./state.mjs";
 import { sessionEnded } from "../pages/login.mjs";
@@ -32,6 +33,9 @@ async function apiTransport(path, opts) {
     if (["/auth/login", "/auth/logout", "/auth/password"].includes(path)) resetSessionIndexes();
     else clearArticleIndexes();
   }
+  const fallback=response.headers?.get?.('X-AI-Fallback');
+  if(response.ok && ['openai','gemini','compatible'].includes(fallback))
+    toast('已改用 '+{openai:'OpenAI',gemini:'Gemini',compatible:'OpenAI 兼容'}[fallback]);
   let text;
   try {
     text = await response.text();

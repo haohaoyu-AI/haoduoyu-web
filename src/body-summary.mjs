@@ -97,7 +97,7 @@ async function generate(db,owner,env,week,context) {
     comparable ? `前 ${LOOKBACK_WEEKS} 周记录（${from} 起，只用于比较；其中完整记录的周：${recorded.map(start => start + ' 起').join('、')}，` +
       `previous 只按这 ${recorded.length} 周平均）：` : `更早的记录还不满 ${MIN_COMPARE_WEEKS} 个整周，不够比较：previous 必须为 null，不要写“和之前比”这一节。` +
       `下面的更早记录只用来判断哪些情况是第一次出现：`,...(earlier.length ? earlier.map(line) : ['（没有）'])].join('\n');
-  const result = await runReviewAi(db,owner,env,'body',{},choice => askOpenAi({env,key:choice.key,model:choice.model,effort:choice.effort,
+  const result = await runReviewAi(db,owner,env,'body',{},choice => askOpenAi({env,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,
     system:SYSTEM,user,maxTokens:choice.effort ? 8000 : 2500}));
   const summary = parse(result.text);
   if (!comparable) { summary.previous = null; summary.sections = summary.sections.filter(section => !/之前/.test(section.title)); }
