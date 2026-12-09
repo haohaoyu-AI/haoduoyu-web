@@ -797,8 +797,6 @@ async function voiceStart(event) {
   const native = hasNativeRecording();
   if (!native && !navigator.mediaDevices?.getUserMedia) { toast('这台手机暂不支持录音。', true); return; }
   const s = voiceCreateSession(); voiceSession = s;
-  // 录音库把开麦推迟到点按阈值之后。时长从真正按下算，松手才和现在的按住说话一样。
-  if (Number.isFinite(event?.pressedAt)) s.startedAt = event.pressedAt;
   s.pointerY = event.clientY; s.pointerId = event.pointerId;
   if (native) {
     s.nativeId = crypto.randomUUID();
@@ -1079,16 +1077,26 @@ function voiceArmLibraryPress(event) {
   voiceClearLibraryPress();
   const press = { pointerId: event.pointerId, at: Date.now(), y: event.clientY, cancelling: false };
   libraryPress = press;
+  // 麦已经按 #335 开了。到点只认定这次是按住；没到点就切后台时，这个定时器必须清掉。
   press.timer = setTimeout(() => {
-    if (libraryPress !== press || press.cancelling) return;
-    libraryPress = null;
-    void voiceStart({ clientY: press.y, pointerId: press.pointerId, pressedAt: press.at });
+    if (libraryPress === press) libraryPress = null;
   }, VOICE_TAP_MS);
+}
+function voiceDropUncommittedPress() {
+  const press = libraryPress;
+  if (!press) return;
+  voiceClearLibraryPress();
+  const s = voiceSession;
+  if (!s || s.done || s.tap || s.pointerId !== press.pointerId) return;
+  s.done = true;
+  voiceStopAll(s);
+  if (voiceSession === s) voiceSession = null;
+  voicePaint();
+  if (!document.hidden) voiceScheduleWarm();
 }
 function voiceOnMove(event) {
   if (libraryPress && event.pointerId === libraryPress.pointerId) {
     libraryPress.cancelling = libraryPress.y - event.clientY > VOICE_CANCEL_DISTANCE;
-    return;
   }
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
@@ -1124,23 +1132,21 @@ function voiceEnterTap(s) {
   voicePaint();
 }
 function voiceOnUp(event) {
-  if (libraryPress && event.pointerId === libraryPress.pointerId) {
-    const press = libraryPress;
-    const tap = event.type === 'pointerup' && !press.cancelling && Date.now() - press.at < VOICE_TAP_MS;
-    voiceClearLibraryPress();
-    if (tap) recordingLibraryHooks().openSheet();
-    return;
-  }
+  const press = libraryPress && event.pointerId === libraryPress.pointerId ? libraryPress : null;
+  if (press) voiceClearLibraryPress();
   const s = voiceSession;
-  if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
-  s.pcm?.resume();
-  if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type) && state.recordingLibrary) {
-    // 开关开着时，点按在确认之前不会拿麦克风。这里只处理按住已经开始之后的松开。
-    s.done = true; voiceStopAll(s); voiceSession = null; voicePaint();
-    voiceScheduleWarm();
+  const libraryTap = state.recordingLibrary && event.type === 'pointerup'
+    && !(press?.cancelling || s?.cancelling) && Date.now() - (s?.startedAt || press?.at || 0) < VOICE_TAP_MS;
+  if (libraryTap) {
+    if (s && !s.done && !s.tap && event.pointerId === s.pointerId) {
+      s.done = true; voiceStopAll(s); voiceSession = null; voicePaint();
+      voiceScheduleWarm();
+    }
     recordingLibraryHooks().openSheet();
     return;
   }
+  if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
+  s.pcm?.resume();
   if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) { voiceEnterTap(s); return; }
   void voiceFinish(s.cancelling || event.type === 'pointercancel');
 }
@@ -1168,6 +1174,7 @@ function voiceWatchButton(button) {
 }
 
 function voiceOnHidden() {
+  if (document.hidden) voiceDropUncommittedPress();
   if (document.hidden) {
     for (const stream of nativeStreams.values()) closeNativeStream(stream, 'V1');
     voiceCancelWarm();
@@ -1180,7 +1187,7 @@ function voiceOnHidden() {
   if (document.visibilityState === 'hidden' && !voiceSession?.nativeId && voiceSession?.tap && !voiceSession.done) void voiceFinish(false);
 }
 
-function voiceOnPageHide() { voiceCancelWarm(); }
+function voiceOnPageHide() { voiceDropUncommittedPress(); voiceCancelWarm(); }
 
 function voiceOnPageShow() {
   if (document.hidden) return;
@@ -1209,7 +1216,7 @@ export function mountAppVoiceButton() {
     event.preventDefault();
     if (voiceSession?.tap && !voiceSession.done) { if (!voiceSession.nativeId) haptic(); void voiceFinish(false); return; }
     try { button.setPointerCapture(event.pointerId); } catch {}
-    if (state.recordingLibrary && !hasNativeRecording()) { voiceArmLibraryPress(event); return; }
+    if (state.recordingLibrary && !hasNativeRecording()) voiceArmLibraryPress(event);
     void voiceStart(event);
   });
   button.addEventListener('pointermove', voiceOnMove);

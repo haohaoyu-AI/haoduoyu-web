@@ -438,22 +438,37 @@ function placedMs(audio, detail) {
   const at = audio && Number.isFinite(audio.currentTime) ? audio.currentTime * 1000 : 0;
   return (seg?.start_ms || 0) + at;
 }
+let playbackWait = null;
 function armPlayback(audio, detail, ms) {
   const seg = segmentAt(detail, ms);
   if (!audio || !seg) return;
   const offset = Math.max(0, (ms - (seg.start_ms || 0)) / 1000);
-  if (audio.dataset.seq !== String(seg.seq)) {
-    audio.dataset.seq = String(seg.seq);
+  const seq = String(seg.seq);
+  const switching = audio.dataset.seq !== seq;
+  if (switching) {
+    audio.dataset.seq = seq;
+    audio.defaultPlaybackRate = ui.speed;
+    audio.playbackRate = ui.speed;
     audio.src = segmentSrc(detail, seg.seq);
   }
   const place = () => {
+    if (audio.dataset.seq !== seq) return;
+    audio.defaultPlaybackRate = ui.speed;
+    audio.playbackRate = ui.speed;
     if (Math.abs((audio.currentTime || 0) - offset) > 0.2) audio.currentTime = offset;
   };
-  if (audio.readyState >= 1) place();
-  else audio.addEventListener('loadedmetadata', place, { once: true });
+  if (playbackWait) audio.removeEventListener('loadedmetadata', playbackWait);
+  playbackWait = null;
+  // 刚改 src 时 readyState 还是上一段的，不能同步跳。等新段的元数据，倍速也不会被重置掉。
+  if (!switching && audio.readyState >= 1) place();
+  else {
+    playbackWait = place;
+    audio.addEventListener('loadedmetadata', place);
+  }
 }
 function wirePlayer(node) {
   if (!node) return;
+  node.defaultPlaybackRate = ui.speed;
   node.playbackRate = ui.speed;
   const bump = () => { ui.playing = !node.paused; paintPlayerTime(); };
   node.addEventListener('timeupdate', bump);
@@ -525,8 +540,13 @@ async function refresh(append) {
   } catch (error) {
     if (mine !== ticket) return;
     ui.loaded = true;
+    const locals = await localCards().catch(() => []);
+    if (!append && locals.length) {
+      const today = dailyNotesToday();
+      ui.days = [{ day: today, label: '今天 · ' + monthDay(today) + ' ' + weekday(today), items: locals }];
+    }
     paintList();
-    if (libraryRoot() && !libraryRoot().hidden) toast(error?.message || '录音库没读出来', true);
+    if (!locals.length && libraryRoot() && !libraryRoot().hidden) toast(error?.message || '录音库没读出来', true);
   }
 }
 function mergeDays(current, extra) {
@@ -1089,6 +1109,7 @@ async function localCards() {
       started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: dailyNotesToday(),
       status: 'failed', status_label: '还没传上去', preview: row.text || '', audio_store: 'none', audio_bytes: 0,
       drive_state: 'none', segment_count: 0, version: 0, localOnly: Boolean(row.localOnly),
+      localPending: !row.localOnly,
     });
   }
   return [...byId.values()];
@@ -1207,7 +1228,7 @@ function cycleSpeed() {
   const index = SPEEDS.indexOf(ui.speed);
   ui.speed = SPEEDS[(index + 1) % SPEEDS.length];
   const audio = audioNode();
-  if (audio) audio.playbackRate = ui.speed;
+  if (audio) { audio.defaultPlaybackRate = ui.speed; audio.playbackRate = ui.speed; }
   paintPlayerTime();
 }
 async function copyDetail() {

@@ -85,3 +85,77 @@ test('offline reupload posts finish only after every segment is stored', async (
   ]);
   assert.equal(app.rows.size, 0);
 });
+
+test('switching playback segments waits for the new file and keeps the speed', async () => {
+  const app = await client();
+  const seen = app.run(`(() => {
+    init_recording_library();
+    ui.speed = 1.5;
+    const audio = {
+      dataset: { seq: '1' }, readyState: 1, currentTime: 12, playbackRate: 1, defaultPlaybackRate: 1,
+      src: '/api/v1/recordings/rec/segments/1/audio', listeners: {},
+      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+      removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(item => item !== fn); },
+    };
+    const detail = { id: 'rec', segments: [{ seq: 1, start_ms: 0 }, { seq: 2, start_ms: 300000 }] };
+    armPlayback(audio, detail, 400000);
+    const stale = (audio.listeners.loadedmetadata || [])[0];
+    const afterSwitch = { src: audio.src, seq: audio.dataset.seq, currentTime: audio.currentTime, waiting: (audio.listeners.loadedmetadata || []).length, defaultPlaybackRate: audio.defaultPlaybackRate };
+    audio.playbackRate = audio.defaultPlaybackRate;
+    for (const fn of [...(audio.listeners.loadedmetadata || [])]) fn();
+    const afterMeta = { currentTime: audio.currentTime, playbackRate: audio.playbackRate };
+    audio.currentTime = 0;
+    armPlayback(audio, detail, 310000);
+    const same = audio.currentTime;
+    armPlayback(audio, detail, 0);
+    audio.currentTime = 3;
+    stale();
+    const staleTime = audio.currentTime;
+    document.getElementById = id => id === 'rl-audio' ? audio : null;
+    document.querySelector = () => null;
+    cycleSpeed();
+    return { afterSwitch, afterMeta, same, staleTime, speed: ui.speed, playbackRate: audio.playbackRate, defaultPlaybackRate: audio.defaultPlaybackRate };
+  })()`);
+  assert.equal(seen.afterSwitch.src, '/api/v1/recordings/rec/segments/2/audio');
+  assert.equal(seen.afterSwitch.seq, '2');
+  assert.equal(seen.afterSwitch.currentTime, 12, 'the old segment is not seeked when the source changes');
+  assert.equal(seen.afterSwitch.waiting, 1);
+  assert.equal(seen.afterSwitch.defaultPlaybackRate, 1.5);
+  assert.equal(seen.afterMeta.currentTime, 100);
+  assert.equal(seen.afterMeta.playbackRate, 1.5);
+  assert.equal(seen.same, 10, 'a seek inside the current segment can move immediately');
+  assert.equal(seen.staleTime, 3, 'a listener from the previous segment does not move the new one');
+  assert.equal(seen.speed, 2);
+  assert.equal(seen.playbackRate, 2);
+  assert.equal(seen.defaultPlaybackRate, 2);
+});
+
+test('a fully offline list still shows recordings that have not uploaded', async () => {
+  const app = await client();
+  const blob = new Blob(['webm'], { type: 'audio/webm' });
+  app.rows.set('rec:1', { id: 'rec:1', recordingId: 'rec', seq: 1, blob, startMs: 0, durationMs: 1000, localOnly: false, text: '没传上去的一句' });
+  app.shared.failUpload = true;
+  const html = await app.run(`(() => {
+    init_recording_library();
+    api = async () => { throw new Error('offline'); };
+    const list = { innerHTML: '' };
+    const root = {
+      hidden: true,
+      classList: { toggle() {} },
+      querySelectorAll() { return []; },
+      querySelector(sel) {
+        if (sel === '.rl-list') return list;
+        if (sel === '.rl-pane') return { innerHTML: '' };
+        return null;
+      },
+    };
+    document.querySelector = sel => sel === '#notes-recordings' ? root : null;
+    document.querySelectorAll = () => [];
+    window.matchMedia = () => ({ matches: false });
+    return refresh(false).then(() => list.innerHTML);
+  })()`);
+  assert.match(html, /还没传上去/);
+  assert.equal(app.run('ui.days[0].items[0].id'), 'rec');
+  assert.equal(app.run('ui.days[0].items[0].localPending'), true);
+  assert.equal(app.rows.has('rec:1'), true, 'the failed upload stays on the device');
+});

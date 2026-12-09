@@ -336,3 +336,39 @@ test('recording tables are created on first use and the flag query does not crea
   assert.equal(created.status,200);
   assert.deepEqual(await names(),['matrix_recording_segments','matrix_recordings']);
 });
+
+test('manual transcription retry still works after automatic attempts are used up',async t=>{
+  const app=await fixture(t),session=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  const ai=fakeAi(),audio=audioDb();
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,
+    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key'};
+  async function call(path,{method='GET',json,raw,headers={},csrf=false}={}) {
+    const h={...headers,Cookie:session.cookie};
+    if(method!=='GET'||csrf)h['X-CSRF-Token']=session.csrfToken;
+    if(method!=='GET')h.Origin=app.origin;
+    if(json!==undefined)h['Content-Type']='application/json';
+    const response=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,headers:h,body:json!==undefined?JSON.stringify(json):raw}),env);
+    const bytes=Buffer.from(await response.arrayBuffer());
+    const type=response.headers.get('content-type')||'';
+    const parsed=type.includes('json')?JSON.parse(bytes.toString('utf8')):null;
+    return {status:response.status,data:parsed?.data,error:parsed?.error};
+  }
+  const id=randomUUID(),started=Date.now();
+  assert.equal((await call('/recordings',{method:'POST',json:{id,mode:'note',source:'web',started_at:started}})).status,200);
+  const put=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.alloc(80,7),headers:{'Content-Type':'audio/webm'}});
+  assert.equal(put.data.status,'done');
+  await app.db.prepare("UPDATE matrix_recording_segments SET status='failed',attempts=3,transcript=NULL,error='没转成' WHERE recording_id=?").bind(id).run();
+  await app.db.prepare("UPDATE matrix_recordings SET status='failed',error='有一段没转成文字',transcript=NULL,updated_at=? WHERE id=?").bind(Date.now()-20*60*1000,id).run();
+  const listed=await call('/recordings',{csrf:true});
+  const item=listed.data.days.flatMap(day=>day.items).find(row=>row.id===id);
+  assert.equal(item.status,'failed');
+  assert.equal((await app.db.prepare('SELECT attempts,status FROM matrix_recording_segments WHERE recording_id=?').bind(id).first()).attempts,3);
+  const retried=await call('/recordings/'+id+'/retry',{method:'POST'});
+  assert.equal(retried.status,200);
+  assert.equal(retried.data.status,'done');
+  assert.match(retried.data.transcript,/绿萝/);
+  const after=await app.db.prepare('SELECT attempts,status FROM matrix_recording_segments WHERE recording_id=?').bind(id).first();
+  assert.equal(after.attempts,1);
+  assert.equal(after.status,'done');
+});

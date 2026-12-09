@@ -244,9 +244,13 @@ async function finishRecording(db,request,env,origin,owner,row) {
 function changed(result) {
   return Number(result?.meta?.changes)===1;
 }
-async function claimSegment(db,recordingId,seq) {
+async function claimSegment(db,recordingId,seq,{manual=false}={}) {
   const now=Date.now();
-  const result=await db.prepare("UPDATE matrix_recording_segments SET attempts=attempts+1,status='transcribing',error=NULL,updated_at=? WHERE recording_id=? AND seq=? AND status='failed' AND attempts<3").bind(now,recordingId,seq).run();
+  // 自动重试到 3 次就停。手动重试把次数重置成 1，换好钥匙后还能再转，也不会被自动次数卡死。
+  const sql=manual
+    ?"UPDATE matrix_recording_segments SET attempts=1,status='transcribing',error=NULL,updated_at=? WHERE recording_id=? AND seq=? AND status='failed'"
+    :"UPDATE matrix_recording_segments SET attempts=attempts+1,status='transcribing',error=NULL,updated_at=? WHERE recording_id=? AND seq=? AND status='failed' AND attempts<3";
+  const result=await db.prepare(sql).bind(now,recordingId,seq).run();
   return changed(result);
 }
 async function retryRecording(db,request,env,origin,owner,row,{one=false}={}) {
@@ -270,7 +274,7 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false}={}) {
   if(queue.length)limitRecordingWrites(owner);
   let anyFailed=false,lastError='';
   for(const seg of queue) {
-    if(!await claimSegment(db,row.id,seg.seq))continue;
+    if(!await claimSegment(db,row.id,seg.seq,{manual:!one}))continue;
     const bytes=seg.audio_key?await audio.get(seg.audio_key):new Uint8Array();
     const type=row.audio_type||'audio/webm';
     let transcript='',model='',error='';

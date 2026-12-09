@@ -13066,18 +13066,31 @@ function armPlayback(audio, detail, ms) {
   const seg = segmentAt(detail, ms);
   if (!audio || !seg) return;
   const offset = Math.max(0, (ms - (seg.start_ms || 0)) / 1e3);
-  if (audio.dataset.seq !== String(seg.seq)) {
-    audio.dataset.seq = String(seg.seq);
+  const seq = String(seg.seq);
+  const switching = audio.dataset.seq !== seq;
+  if (switching) {
+    audio.dataset.seq = seq;
+    audio.defaultPlaybackRate = ui.speed;
+    audio.playbackRate = ui.speed;
     audio.src = segmentSrc(detail, seg.seq);
   }
   const place = () => {
+    if (audio.dataset.seq !== seq) return;
+    audio.defaultPlaybackRate = ui.speed;
+    audio.playbackRate = ui.speed;
     if (Math.abs((audio.currentTime || 0) - offset) > 0.2) audio.currentTime = offset;
   };
-  if (audio.readyState >= 1) place();
-  else audio.addEventListener("loadedmetadata", place, { once: true });
+  if (playbackWait) audio.removeEventListener("loadedmetadata", playbackWait);
+  playbackWait = null;
+  if (!switching && audio.readyState >= 1) place();
+  else {
+    playbackWait = place;
+    audio.addEventListener("loadedmetadata", place);
+  }
 }
 function wirePlayer(node4) {
   if (!node4) return;
+  node4.defaultPlaybackRate = ui.speed;
   node4.playbackRate = ui.speed;
   const bump = () => {
     ui.playing = !node4.paused;
@@ -13159,8 +13172,13 @@ async function refresh(append) {
   } catch (error2) {
     if (mine !== ticket) return;
     ui.loaded = true;
+    const locals = await localCards().catch(() => []);
+    if (!append && locals.length) {
+      const today2 = dailyNotesToday();
+      ui.days = [{ day: today2, label: "今天 · " + monthDay(today2) + " " + weekday(today2), items: locals }];
+    }
     paintList();
-    if (libraryRoot() && !libraryRoot().hidden) toast(error2?.message || "录音库没读出来", true);
+    if (!locals.length && libraryRoot() && !libraryRoot().hidden) toast(error2?.message || "录音库没读出来", true);
   }
 }
 function mergeDays(current3, extra) {
@@ -13840,7 +13858,8 @@ async function localCards() {
       drive_state: "none",
       segment_count: 0,
       version: 0,
-      localOnly: Boolean(row.localOnly)
+      localOnly: Boolean(row.localOnly),
+      localPending: !row.localOnly
     });
   }
   return [...byId.values()];
@@ -14059,7 +14078,10 @@ function cycleSpeed() {
   const index = SPEEDS.indexOf(ui.speed);
   ui.speed = SPEEDS[(index + 1) % SPEEDS.length];
   const audio = audioNode();
-  if (audio) audio.playbackRate = ui.speed;
+  if (audio) {
+    audio.defaultPlaybackRate = ui.speed;
+    audio.playbackRate = ui.speed;
+  }
   paintPlayerTime();
 }
 async function copyDetail() {
@@ -14119,7 +14141,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, settling;
+var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, settling, playbackWait;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_api();
@@ -14178,6 +14200,7 @@ var init_recording_library = __esm({
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
     draft2 = null, rec = null, pendingDelete = null;
     settling = /* @__PURE__ */ new Set();
+    playbackWait = null;
   }
 });
 
@@ -24564,7 +24587,6 @@ async function voiceStart(event) {
   }
   const s = voiceCreateSession();
   voiceSession = s;
-  if (Number.isFinite(event?.pressedAt)) s.startedAt = event.pressedAt;
   s.pointerY = event.clientY;
   s.pointerId = event.pointerId;
   if (native) {
@@ -24884,15 +24906,24 @@ function voiceArmLibraryPress(event) {
   const press = { pointerId: event.pointerId, at: Date.now(), y: event.clientY, cancelling: false };
   libraryPress = press;
   press.timer = setTimeout(() => {
-    if (libraryPress !== press || press.cancelling) return;
-    libraryPress = null;
-    void voiceStart({ clientY: press.y, pointerId: press.pointerId, pressedAt: press.at });
+    if (libraryPress === press) libraryPress = null;
   }, VOICE_TAP_MS);
+}
+function voiceDropUncommittedPress() {
+  const press = libraryPress;
+  if (!press) return;
+  voiceClearLibraryPress();
+  const s = voiceSession;
+  if (!s || s.done || s.tap || s.pointerId !== press.pointerId) return;
+  s.done = true;
+  voiceStopAll(s);
+  if (voiceSession === s) voiceSession = null;
+  voicePaint();
+  if (!document.hidden) voiceScheduleWarm();
 }
 function voiceOnMove(event) {
   if (libraryPress && event.pointerId === libraryPress.pointerId) {
     libraryPress.cancelling = libraryPress.y - event.clientY > VOICE_CANCEL_DISTANCE;
-    return;
   }
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
@@ -24929,25 +24960,23 @@ function voiceEnterTap(s) {
   voicePaint();
 }
 function voiceOnUp(event) {
-  if (libraryPress && event.pointerId === libraryPress.pointerId) {
-    const press = libraryPress;
-    const tap = event.type === "pointerup" && !press.cancelling && Date.now() - press.at < VOICE_TAP_MS;
-    voiceClearLibraryPress();
-    if (tap) recordingLibraryHooks().openSheet();
-    return;
-  }
+  const press = libraryPress && event.pointerId === libraryPress.pointerId ? libraryPress : null;
+  if (press) voiceClearLibraryPress();
   const s = voiceSession;
-  if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
-  s.pcm?.resume();
-  if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type) && state.recordingLibrary) {
-    s.done = true;
-    voiceStopAll(s);
-    voiceSession = null;
-    voicePaint();
-    voiceScheduleWarm();
+  const libraryTap = state.recordingLibrary && event.type === "pointerup" && !(press?.cancelling || s?.cancelling) && Date.now() - (s?.startedAt || press?.at || 0) < VOICE_TAP_MS;
+  if (libraryTap) {
+    if (s && !s.done && !s.tap && event.pointerId === s.pointerId) {
+      s.done = true;
+      voiceStopAll(s);
+      voiceSession = null;
+      voicePaint();
+      voiceScheduleWarm();
+    }
     recordingLibraryHooks().openSheet();
     return;
   }
+  if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
+  s.pcm?.resume();
   if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) {
     voiceEnterTap(s);
     return;
@@ -24982,6 +25011,7 @@ function voiceWatchButton(button3) {
   }
 }
 function voiceOnHidden() {
+  if (document.hidden) voiceDropUncommittedPress();
   if (document.hidden) {
     for (const stream of nativeStreams.values()) closeNativeStream(stream, "V1");
     voiceCancelWarm();
@@ -24993,6 +25023,7 @@ function voiceOnHidden() {
   if (document.visibilityState === "hidden" && !voiceSession?.nativeId && voiceSession?.tap && !voiceSession.done) void voiceFinish(false);
 }
 function voiceOnPageHide() {
+  voiceDropUncommittedPress();
   voiceCancelWarm();
 }
 function voiceOnPageShow() {
@@ -25025,10 +25056,7 @@ function mountAppVoiceButton() {
       button3.setPointerCapture(event.pointerId);
     } catch {
     }
-    if (state.recordingLibrary && !hasNativeRecording()) {
-      voiceArmLibraryPress(event);
-      return;
-    }
+    if (state.recordingLibrary && !hasNativeRecording()) voiceArmLibraryPress(event);
     void voiceStart(event);
   });
   button3.addEventListener("pointermove", voiceOnMove);
