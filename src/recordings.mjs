@@ -17,6 +17,16 @@ const DAY_MS=86_400_000,KEEP_MS=30*DAY_MS,NOTE_AUDIO_MS=7*DAY_MS,RETRY_GAP_MS=10
 const LIMITS={note:10*60*1000,diary:30*60*1000,long:60*60*1000};
 const MODES=new Set(['note','diary','long']),SOURCES=new Set(['web','app','desktop']);
 const json=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
+// 计数仍走公开笔记的同一套限额。错误码和文案在这里改，不改被钉住的那个文件。
+export function limitRecordingWrites(owner,time) {
+  try {limitNoteWrites(owner,'recordings',time);}
+  catch(error) {
+    if(error.status!==429)throw error;
+    error.code='RECORDINGS_RATE_LIMIT';
+    error.message='转写过于频繁，请稍后再试';
+    throw error;
+  }
+}
 const shiftDay=(day,n)=>new Date(Date.parse(day+'T00:00:00Z')+n*DAY_MS).toISOString().slice(0,10);
 const WEEK=['周日','周一','周二','周三','周四','周五','周六'];
 export function monthDay(day) {
@@ -142,7 +152,7 @@ async function putSegment(db,request,env,origin,owner,row,seq) {
   const durationMs=Number.isSafeInteger(duration)&&duration>0?duration:SEGMENT_MS;
   if((row.duration_ms||0)>LIMITS[row.mode]||startMs>LIMITS[row.mode])throw fail(400,'TOO_LONG','这段录音超过了这个模式的时长');
   const skip=row.mode==='note'&&Boolean(row.transcript);
-  if(!skip)limitNoteWrites(owner,'recordings');
+  if(!skip)limitRecordingWrites(owner);
   const audio=await requireAudioStore(env);
   const used=await audio.bytesUsed();
   if(row.mode==='long'&&used+bytes.byteLength>cacheCeiling(env))throw fail(409,'AUDIO_CACHE_FULL','临时音频已经快满了，先等旧录音搬走再录长的');
@@ -257,7 +267,7 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false}={}) {
   const audio=audioStoreFor(env);
   if(!audio)throw fail(503,'AUDIO_STORE_UNAVAILABLE','临时音频库还没接上，这段先留在设备里');
   const queue=one?failed.slice(0,1):failed;
-  if(queue.length)limitNoteWrites(owner,'recordings');
+  if(queue.length)limitRecordingWrites(owner);
   let anyFailed=false,lastError='';
   for(const seg of queue) {
     if(!await claimSegment(db,row.id,seg.seq))continue;

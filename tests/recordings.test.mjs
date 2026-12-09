@@ -7,8 +7,7 @@ import worker from '../dist/server/index.js';
 import {fixture} from './harness.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {RECORDING_DDL} from '../src/recording-schema.mjs';
-import {limitNoteWrites} from '../src/public-note-access.mjs';
-import {dayGroupLabel,monthDay,recordingStatusLabel} from '../src/recordings.mjs';
+import {dayGroupLabel,limitRecordingWrites,monthDay,recordingStatusLabel} from '../src/recordings.mjs';
 import {formatStamp,parseOrganized,stampTranscript} from '../src/recording-organize.mjs';
 import {beijingDay} from '../src/lib/time.mjs';
 
@@ -102,8 +101,8 @@ test('recording stamps, labels and organized outline stay inside the transcript'
 
 test('recording transcription rate limit counts attempts without asking for a login',()=>{
   const owner='rate-limit-owner';
-  for(let i=0;i<60;i++)limitNoteWrites(owner,'recordings',1_700_000_000_000);
-  assert.throws(()=>limitNoteWrites(owner,'recordings',1_700_000_000_000),error=>error.status===429&&error.code==='RECORDINGS_RATE_LIMIT');
+  for(let i=0;i<60;i++)limitRecordingWrites(owner,1_700_000_000_000);
+  assert.throws(()=>limitRecordingWrites(owner,1_700_000_000_000),error=>error.status===429&&error.code==='RECORDINGS_RATE_LIMIT'&&error.message==='转写过于频繁，请稍后再试');
 });
 
 test('migration 0033 matches the runtime recording DDL',async()=>{
