@@ -4,7 +4,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { csrfFor, digest } from '../src/security.mjs';
-import { realtimeTranscriptionSession } from '../src/speech-realtime.mjs';
+import { realtimeTranscriptionSession, REALTIME_TRANSCRIBE_PROMPT } from '../src/speech-realtime.mjs';
 import worker from '../dist/server/index.js';
 
 function createDb(t) {
@@ -67,7 +67,8 @@ const CALLS_URL = 'https://api.openai.com/v1/realtime/calls';
 test('speech realtime: session is transcription-only, Chinese, 4o mini transcribes pauses by default', () => {
   const session = realtimeTranscriptionSession({});
   assert.equal(session.type, 'transcription');
-  assert.deepEqual(session.audio.input.transcription, { model: 'gpt-4o-mini-transcribe', language: 'zh' });
+  assert.deepEqual(session.audio.input.transcription,
+    { model: 'gpt-4o-mini-transcribe', language: 'zh', prompt: REALTIME_TRANSCRIBE_PROMPT });
   assert.deepEqual(session.audio.input.turn_detection, { type: 'server_vad' });
   const live = realtimeTranscriptionSession({ OPENAI_REALTIME_TRANSCRIBE_MODEL: 'gpt-live-transcribe' });
   assert.deepEqual(live.audio.input.transcription, { model: 'gpt-live-transcribe', languages: ['zh-cn'] });
@@ -93,6 +94,18 @@ const twoStep = (url) => url === SECRETS_URL
   ? Response.json({ value: SECRET, expires_at: 1767225600, session: { type: 'transcription' } })
   : new Response(ANSWER, { status: 201, headers: { 'Content-Type': 'application/sdp' } });
 
+test('speech realtime: captions ask for simplified Chinese, in simplified characters, without changing the retry minimum', () => {
+  // 2026-12-09: language 'zh' alone gave traditional characters (天氣, 一個小時) in 7 of 24 caption pieces on production.
+  assert.match(REALTIME_TRANSCRIBE_PROMPT, /简体中文/);
+  assert.match(REALTIME_TRANSCRIBE_PROMPT, /简体字/);
+  assert.doesNotMatch(REALTIME_TRANSCRIBE_PROMPT, /[體門個時會說話這們還開關後鐘園問麼樣經沒別氣]/, 'written in simplified characters itself');
+  assert.ok(REALTIME_TRANSCRIBE_PROMPT.length <= 80, 'short enough not to crowd out the audio context');
+  assert.equal(realtimeTranscriptionSession({}).audio.input.transcription.language, 'zh', 'ISO-639-1 code kept as before');
+  // gpt-live-transcribe keeps its own zh-cn languages list; the one retry stays at the documented minimum (model only).
+  assert.equal('prompt' in realtimeTranscriptionSession({ OPENAI_REALTIME_TRANSCRIBE_MODEL: 'gpt-live-transcribe' }).audio.input.transcription, false);
+  assert.equal('prompt' in realtimeTranscriptionSession({}, { minimal: true }).audio.input.transcription, false);
+});
+
 test('speech realtime: creates a transcription key, then connects the offer with it; checks access like transcribe', async t => {
   const { calls, post, sessionToken, csrfToken } = realtimeEnv(t, twoStep);
 
@@ -115,6 +128,8 @@ test('speech realtime: creates a transcription key, then connects the offer with
   assert.equal(calls[0].init.headers.Authorization, `Bearer ${KEY}`);
   assert.equal(calls[0].init.headers['Content-Type'], 'application/json');
   assert.deepEqual(JSON.parse(calls[0].init.body), { session: realtimeTranscriptionSession({}) });
+  assert.equal(JSON.parse(calls[0].init.body).session.audio.input.transcription.prompt, REALTIME_TRANSCRIBE_PROMPT,
+    'the simplified-Chinese prompt reaches OpenAI with the session');
   assert.equal(calls[1].url, CALLS_URL);
   // The server key never goes to the call step; only the short-lived transcription key does.
   assert.equal(calls[1].init.headers.Authorization, `Bearer ${SECRET}`);

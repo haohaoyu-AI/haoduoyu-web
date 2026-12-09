@@ -20,6 +20,11 @@ const DEFAULT_MODEL = 'gpt-4o-mini-transcribe';
 const SECRETS_URL = 'https://api.openai.com/v1/realtime/client_secrets';
 const CALLS_URL = 'https://api.openai.com/v1/realtime/calls';
 const UPSTREAM_MESSAGE = '实时转写暂时连不上，请稍后再试';
+// 2026-12-09 (Claude): with language 'zh' alone, gpt-4o-mini-transcribe wrote 7 of 24 caption pieces in traditional
+// characters on production (天氣, 一個小時) and misheard two words (浇水 → 交, 她 → 他). The 4o models take free text
+// here: it asks for simplified characters and says what is being dictated. It reaches the captions and, when they
+// connected on time, the saved text; recordings transcribed as a whole file are unaffected.
+export const REALTIME_TRANSCRIBE_PROMPT = '简体中文普通话口述记录（待办、提醒、生活碎碎念）。请用简体字和中文标点，按原话转写。';
 
 export function realtimeTranscriptionSession(env = {}, { minimal = false } = {}) {
   const configured = typeof env.OPENAI_REALTIME_TRANSCRIBE_MODEL === 'string' ? env.OPENAI_REALTIME_TRANSCRIBE_MODEL.trim() : '';
@@ -28,7 +33,7 @@ export function realtimeTranscriptionSession(env = {}, { minimal = false } = {})
   if (minimal) return { type: 'transcription', audio: { input: { transcription: { model } } } };
   // 4o transcribes committed turns. Commit on pauses so captions can arrive before the user stops recording.
   if (model === DEFAULT_MODEL) {
-    return { type: 'transcription', audio: { input: { transcription: { model, language: 'zh' },
+    return { type: 'transcription', audio: { input: { transcription: { model, language: 'zh', prompt: REALTIME_TRANSCRIBE_PROMPT },
       turn_detection: { type: 'server_vad' } } } };
   }
   // gpt-live-transcribe takes the plural languages list (zh-cn is a documented code) and no server VAD:

@@ -607,6 +607,30 @@ test('pauses split one recording into items: each keeps its words in speaking or
   assert.equal(f.notices.at(-1), '已存进碎碎念');
 });
 
+test('long captions keep the newest words in view; repaints without new words leave the scroll alone', async () => {
+  // 2026-12-09: the box is at most 45vh tall; on a 67-second recording the newest words slipped below its edge.
+  const f = await webFixture();
+  f.run(`globalThis.scrollBox = (() => { const nodes = {}; return { nodes, scrollTop: 0, classList: { toggle() {} },
+      querySelector(name) { return nodes[name] ??= {}; },
+      get scrollHeight() { return 120 + 30 * String(nodes['.app-voice-text'].textContent || '').length; } }; })();
+    voiceOverlay = () => scrollBox; document.getElementById = () => null;`);
+  const paint = () => JSON.parse(f.run(`originalVoicePaint();
+    JSON.stringify({ top: scrollBox.scrollTop, height: scrollBox.scrollHeight, text: scrollBox.nodes['.app-voice-text'].textContent })`));
+  f.run(`started('a'); committed('a'); words('a', '今天上午先把周报写完')`);
+  let box = paint();
+  assert.equal(box.text, '今天上午先把周报写完');
+  assert.equal(box.top, box.height, 'new words: the box shows its end');
+  // Someone in tap mode scrolls up to reread; the clock repaints every second without new words.
+  f.run('scrollBox.scrollTop = 0');
+  assert.equal(paint().top, 0, 'no new words: the position stays where the reader left it');
+  assert.equal(paint().top, 0);
+  f.run(`words('a', '，然后整理一下这个月的账单。'); started('b'); committed('b'); words('b', '中午和同事一起吃饭')`);
+  box = paint();
+  assert.equal(box.text, '今天上午先把周报写完，然后整理一下这个月的账单。中午和同事一起吃饭', 'words still join in order');
+  assert.equal(box.top, box.height, 'the next words bring the end back into view');
+  await f.run('voiceFinish(true)');
+});
+
 test('a release commit refused as input_audio_buffer_commit_empty keeps the words, saves at once and reports nothing', async () => {
   const f = await webFixture();
   f.run(`committed('a'); finalText('a', '第一句。'); committed('b'); words('b', '第二'); finalText('b', '第二句。'); onCommit = emptyCommit`);
