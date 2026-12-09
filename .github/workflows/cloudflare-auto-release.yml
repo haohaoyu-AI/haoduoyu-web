@@ -77,9 +77,14 @@ jobs:
         if: steps.latest.outputs.current == 'true'
         working-directory: source
         run: npm run check:artifacts
+      - name: Install release CLI
+        if: steps.latest.outputs.current == 'true'
+        run: npm install --prefix "$RUNNER_TEMP/release-cli" --ignore-scripts --no-audit --no-fund wrangler@4.172.1
       - name: Publish to production
         if: steps.latest.outputs.current == 'true'
         env:
+          AI_KEYS_ENCRYPTION_SECRET: ${{ secrets.AI_KEYS_ENCRYPTION_SECRET }}
+          WRANGLER_BIN: ${{ runner.temp }}/release-cli/node_modules/.bin/wrangler
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}

@@ -289,7 +289,9 @@ export async function activeProduction(config,{request=fetch,timeoutMs=30000}={}
   const active=activeDeployment(deployments),latest=latestVersion(versions);
   const version=await api(`/versions/${active.versionId}`);
   const commit=version?.annotations?.['workers/commit_sha'];
-  return {versionId:active.versionId,latest,commit:typeof commit==='string'&&/^[0-9a-f]{40}$/.test(commit)?commit:null};
+  const hasEncryptionSecret=bindingsSnapshot(version.resources.bindings).some(binding=>
+    binding.name==='AI_KEYS_ENCRYPTION_SECRET'&&binding.type==='secret_text');
+  return {versionId:active.versionId,latest,hasEncryptionSecret,commit:typeof commit==='string'&&/^[0-9a-f]{40}$/.test(commit)?commit:null};
 }
 export async function diagnoseExistingWorker(config,{request=fetch,timeoutMs=30000}={}) {
   const report={status:'blocked',code:'PREFLIGHT_FAILED'};

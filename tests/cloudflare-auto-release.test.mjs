@@ -32,10 +32,10 @@ test('reading the live version is read-only and returns the annotated commit',as
     methods.push(init.method||'GET');
     const path=new URL(url).pathname;
     const result=path.endsWith('/deployments')?{deployments:[{id:'99999999-2222-4333-8444-555555555555',strategy:'percentage',versions:[{version_id:id,percentage:100}]}]}
-      :path.endsWith('/versions')?{items:[{id}]}:{id,annotations:{'workers/commit_sha':'b'.repeat(40)}};
+      :path.endsWith('/versions')?{items:[{id}]}:{id,resources:{bindings:[{name:'AI_KEYS_ENCRYPTION_SECRET',type:'secret_text'}]},annotations:{'workers/commit_sha':'b'.repeat(40)}};
     return new Response(JSON.stringify({success:true,result}),{headers:{'Content-Type':'application/json'}});
   };
   const live=await activeProduction({accountId:'a'.repeat(32),workerName:'haoduoyu-prod',token:'synthetic-placeholder'},{request});
-  assert.deepEqual(live,{versionId:id,latest:id,commit:'b'.repeat(40)});
+  assert.deepEqual(live,{versionId:id,latest:id,hasEncryptionSecret:true,commit:'b'.repeat(40)});
   assert.deepEqual([...new Set(methods)],['GET']);
 });
