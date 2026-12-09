@@ -17,6 +17,8 @@ import { pickVoiceMimeType } from './core/voice-input.mjs';
 // tap the button again to save, or 取消 on the overlay to drop it. Up to VOICE_TAP_MAX_MS; leaving the App saves what was said.
 
 const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6000;
+// A long take is transcribed again after release. Give that request 90 seconds, then keep the captions.
+const VOICE_RETRANSCRIBE_TIMEOUT_MS = 90000;
 const VOICE_LIVE_LATE_MS = 300; // live text missing more than this much of the start → use the full local recording
 const VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1000, VOICE_BITS = 32000;
 const nativeStreams = new Map();
@@ -155,11 +157,27 @@ export function voiceClock(ms) {
 
 function voiceStopAll(s) {
   try { if (s.recorder && s.recorder.state !== 'inactive') s.recorder.stop(); } catch {}
+  voiceStopCapture(s);
+}
+
+/** Stop the microphone and the live connection. The local recording's chunks stay put. */
+function voiceStopCapture(s) {
+  s.captureClosed = true;
   try { s.channel?.close(); } catch {}
   try { s.peer?.close(); } catch {}
   try { s.stream?.getTracks().forEach(track => track.stop()); } catch {}
   clearTimeout(s.limit);
   clearInterval(s.tick);
+}
+
+/** Begin stopping the local recorder and resolve when its last chunk has arrived. */
+function voiceStopRecorder(s) {
+  const recorder = s.recorder;
+  if (!recorder || recorder.state === 'inactive') return Promise.resolve();
+  return new Promise(resolve => {
+    recorder.addEventListener('stop', resolve, { once: true });
+    try { recorder.stop(); } catch { resolve(); }
+  });
 }
 
 function voiceCreateSession() {
@@ -188,6 +206,7 @@ export function voiceSettled(s) {
 // or input_audio_buffer_commit_empty when a pause had just committed everything), then for every committed item.
 // Items only announced by speech_started are not waited for: a commit during speech may give the audio a new id.
 function voiceOnEvent(s, raw) {
+  if (s.captureClosed) return;
   let event; try { event = JSON.parse(raw); } catch { return; }
   const refused = voiceCommitRefused(event);
   if (!s.streamRequested && !refused && ['error','conversation.item.input_audio_transcription.failed'].includes(event.type)) {
@@ -908,22 +927,31 @@ function voiceWaitForFinals(s) {
   });
 }
 
-async function voiceTranscribeRecording(s) {
-  if (s.recorder && s.recorder.state !== 'inactive') {
-    await new Promise(resolve => { s.recorder.addEventListener('stop', resolve, { once: true }); s.recorder.stop(); });
-  }
+async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) {
+  if (s.recorder && s.recorder.state !== 'inactive') await voiceStopRecorder(s);
   if (!s.chunks.length) return '';
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
   // 2026-12-08: the length lets the server send recordings over 55 seconds to file transcription (Google's limit is one minute).
-  const durationMs = Math.max(1, Date.now() - (s.recordingAt || s.startedAt));
-  return voiceUpload(blob, { 'X-Audio-Duration-Ms': String(durationMs) });
+  // endedAt is the moment the finger went up, so the few seconds spent waiting for the last caption are not counted.
+  const durationMs = Math.max(1, endedAt - (s.recordingAt || s.startedAt));
+  return voiceUpload(blob, { 'X-Audio-Duration-Ms': String(durationMs) }, timeoutMs);
 }
 
-async function voiceUpload(blob, extraHeaders = {}) {
-  const res = await fetch('/api/v1/speech/transcribe', {
-    method: 'POST', credentials: 'same-origin',
-    headers: { Accept: 'application/json', 'Content-Type': blob.type, ...extraHeaders, ...(voiceAuthHeaders() || {}) }, body: blob,
-  }).catch(() => { throw new Error('录音没传上去，请检查网络后重试。'); });
+async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
+  const controller = timeoutMs > 0 ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let res;
+  try {
+    res = await fetch('/api/v1/speech/transcribe', {
+      method: 'POST', credentials: 'same-origin', signal: controller?.signal,
+      headers: { Accept: 'application/json', 'Content-Type': blob.type, ...extraHeaders, ...(voiceAuthHeaders() || {}) }, body: blob,
+    });
+  } catch (error) {
+    if (controller?.signal.aborted || error?.name === 'AbortError') throw new Error('语音识别超时，请稍后重试。');
+    throw new Error('录音没传上去，请检查网络后重试。');
+  } finally {
+    clearTimeout(timer);
+  }
   const payload = await res.json().catch(() => null);
   if (!res.ok) {
     const reason = payload?.error?.message;
@@ -963,22 +991,39 @@ async function voiceFinish(cancel) {
     return;
   }
   s.saving = true; voicePaint();
+  // Press-to-release length. Waiting for the last caption must not push a 53-second take over 55 seconds.
+  const endedAt = Date.now();
+  const recorderStopped = voiceStopRecorder(s);
   let text = '';
   try {
-    let liveText = '';
+    let liveText = s.text();
     if (s.live && s.channel?.readyState === 'open') {
-      s.commitSent = true;
-      s.channel.send(JSON.stringify({ type: 'input_audio_buffer.commit', event_id: COMMIT_EVENT_ID }));
-      await voiceWaitForFinals(s);
-      liveText = s.text();
+      try {
+        s.commitSent = true;
+        s.channel.send(JSON.stringify({ type: 'input_audio_buffer.commit', event_id: COMMIT_EVENT_ID }));
+        await voiceWaitForFinals(s);
+        liveText = s.text();
+      } catch {
+        // The channel died as the finger came up. Keep the words already on screen and transcribe the file.
+        s.live = false;
+        liveText = s.text() || liveText;
+      }
     }
-    // The live connection hears only what is said after it connects; the local recording has everything.
-    const fromRecording = voiceUseRecording(s);
+    // Captions miss the opening when they start late. Past 55 seconds they are also the less accurate copy,
+    // so the whole recording is transcribed again. A failed or timed-out pass keeps the captions.
+    const fromRecording = voiceUseRecording(s, endedAt);
     if (fromRecording) {
-      try { text = await voiceTranscribeRecording(s); } catch (error) { if (!liveText) throw error; }
+      await recorderStopped;
+      voiceStopCapture(s);
+      try {
+        text = await voiceTranscribeRecording(s, endedAt, liveText ? VOICE_RETRANSCRIBE_TIMEOUT_MS : 0);
+      } catch (error) { if (!liveText) throw error; }
     }
     if (!text) text = liveText;
-    if (!text && !fromRecording) text = await voiceTranscribeRecording(s);
+    if (!text && !fromRecording) {
+      await recorderStopped;
+      text = await voiceTranscribeRecording(s, endedAt);
+    }
   } catch (error) {
     voiceStopAll(s); voiceSession = null; voicePaint();
     toast(error?.message || '语音识别失败，请稍后重试。', true);
@@ -1015,9 +1060,13 @@ function voiceOnMove(event) {
   const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
   if (cancelling !== s.cancelling) { s.cancelling = cancelling; voicePaint(); }
 }
-/** True when the local recording began clearly before live text did, so the first words would be missing from it. */
-export function voiceUseRecording(s) {
+/** True when the saved words should come from a fresh pass over the local recording.
+ *  That is when captions started late, or the take ran past 55 seconds. A preconnected take starts
+ *  captions with the microphone, so a shorter one keeps that text. The server sends a longer take
+ *  through the AI key list (OpenAI, then Gemini). */
+export function voiceUseRecording(s, now = Date.now()) {
   if (!s.recorder || !s.recordingAt) return false;
+  if (now - s.recordingAt > SHORT_RECORDING_MS) return true;
   if (!s.live || !s.liveAt) return true;
   return s.liveAt - s.recordingAt > VOICE_LIVE_LATE_MS;
 }
