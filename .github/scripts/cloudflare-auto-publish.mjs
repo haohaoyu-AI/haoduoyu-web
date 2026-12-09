@@ -39,7 +39,20 @@ async function main(env=process.env) {
     }
   }else throw new Error('The live version carries no commit annotation; release by hand once to set a baseline.');
   const workerBytes=await readFile('source/dist/server/index.js');
-  const report=await publishExistingWorker({...target,expectedCurrentVersion:live.versionId,workerBytes,
+  let expectedCurrentVersion=live.versionId;
+  if(env.AI_KEYS_ENCRYPTION_SECRET&&!live.hasEncryptionSecret) {
+    const current=await activeProduction(target);
+    if(current.versionId!==live.versionId||current.latest!==live.versionId)throw new Error('Production changed before secret setup.');
+    // Wrangler deploys a version when adding a secret. Use that version as the publish baseline.
+    execFileSync(env.WRANGLER_BIN,['secret','put','AI_KEYS_ENCRYPTION_SECRET','--name',target.workerName],{
+      cwd:env.RUNNER_TEMP,input:env.AI_KEYS_ENCRYPTION_SECRET,stdio:['pipe','ignore','ignore'],
+      env:{PATH:env.PATH,HOME:env.HOME,CLOUDFLARE_API_TOKEN:target.token,CLOUDFLARE_ACCOUNT_ID:target.accountId,
+        CI:'true',WRANGLER_SEND_METRICS:'false'}});
+    const configured=await activeProduction(target);
+    if(!configured.hasEncryptionSecret||configured.versionId!==configured.latest)throw new Error('Worker secret setup could not be verified.');
+    expectedCurrentVersion=configured.versionId;
+  }
+  const report=await publishExistingWorker({...target,expectedCurrentVersion,workerBytes,
     expectedWorkerSha256:createHash('sha256').update(workerBytes).digest('hex'),expectedWorkerBytes:workerBytes.length,
     targetCommit:env.TARGET_COMMIT});
   console.log(JSON.stringify(report));
