@@ -21590,11 +21590,13 @@ function voicePaint() {
   const clockStart = voiceSession.nativeId ? voiceSession.recordingAt : voiceSession.startedAt;
   clock3.textContent = tap ? "● " + voiceClock(clockStart ? Date.now() - clockStart : 0) : "";
   box.querySelector(".app-voice-state").textContent = voiceHint(voiceSession, ready, tap);
-  box.querySelector(".app-voice-text").textContent = voiceSession.text();
+  const textLine = box.querySelector(".app-voice-text"), words = voiceSession.text(), newWords = textLine.textContent !== words;
+  textLine.textContent = words;
   box.querySelector(".app-voice-hint").hidden = true;
   box.querySelector(".app-voice-cancel").hidden = !tap;
   box.classList.toggle("is-tap", tap);
   box.classList.toggle("is-cancel", voiceSession.cancelling);
+  if (newWords) box.scrollTop = box.scrollHeight;
   button3?.classList.toggle("is-recording", !voiceSession.saving);
   button3?.classList.toggle("is-cancel", voiceSession.cancelling);
   button3?.classList.toggle("is-tap", tap);

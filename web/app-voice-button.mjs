@@ -94,11 +94,16 @@ function voicePaint() {
   clock.textContent = tap ? '● ' + voiceClock(clockStart ? Date.now() - clockStart : 0) : '';
   // 2026-12-08 (Claude): one hint sentence only; the line below it holds nothing but the words heard so far.
   box.querySelector('.app-voice-state').textContent = voiceHint(voiceSession, ready, tap);
-  box.querySelector('.app-voice-text').textContent = voiceSession.text();
+  // 2026-12-09 (Claude): the box is at most 45vh tall and scrolls; on a long recording the newest words slipped below
+  // its edge after about 50 seconds. Whenever the words change, show the end. Repaints without new words (the tap
+  // clock, every second) leave the position alone, so someone who scrolled up to reread is not pulled back down.
+  const textLine = box.querySelector('.app-voice-text'), words = voiceSession.text(), newWords = textLine.textContent !== words;
+  textLine.textContent = words;
   box.querySelector('.app-voice-hint').hidden = true;
   box.querySelector('.app-voice-cancel').hidden = !tap;
   box.classList.toggle('is-tap', tap);
   box.classList.toggle('is-cancel', voiceSession.cancelling);
+  if (newWords) box.scrollTop = box.scrollHeight;
   button?.classList.toggle('is-recording', !voiceSession.saving);
   button?.classList.toggle('is-cancel', voiceSession.cancelling);
   button?.classList.toggle('is-tap', tap);
