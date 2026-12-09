@@ -1,0 +1,347 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { frontendSource } from './frontend-client.mjs';
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+async function until(check, label) {
+  for (let i = 0; i < 400; i++) { if (check()) return; await tick(); }
+  assert.fail('timed out waiting for ' + label);
+}
+
+async function preconnectFixture({ flag = true, failFirst = false, bridge = false, holdOpen = false, statusReason = '' } = {}) {
+  const timers = new Map();
+  const shared = { buzzes: 0, nativeBuzz: 0, mics: 0, stops: 0, recorders: 0, posts: [], sent: [], added: [], peers: [], notices: [], failFirst };
+  const window = new EventTarget();
+  const document = {
+    hidden: false, visibilityState: 'visible', addEventListener() {},
+    documentElement: { classList: { add() {} } },
+  };
+  const context = vm.createContext({
+    window, document, location: { href: 'http://localhost/' },
+    setTimeout(fn, ms) { timers.set(ms, fn); return { fn, ms }; },
+    clearTimeout(timer) { if (timer && timers.get(timer.ms) === timer.fn) timers.delete(timer.ms); },
+    clearInterval() {}, crypto, Blob, CustomEvent, EventTarget, Event, queueMicrotask, AbortController,
+    URL, URLSearchParams, Response, shared,
+    navigator: {},
+    console: { info() {}, log() {}, warn() {}, error() {} },
+  });
+  const run = code => vm.runInContext(code, context);
+  run(await frontendSource());
+  window.HaoduoyuApp = { version: '5.2.7' };
+  if (bridge) window.HaoduoyuApp.vibrate = () => { shared.nativeBuzz++; };
+  run(`state.me = { id: 'owner', csrfToken: 'test' }; state.page = 'notes';
+    globalThis.originalVoicePaint = voicePaint; voicePaint = () => {};
+    haptic = () => { shared.buzzes++; };
+    toast = msg => shared.notices.push(msg);
+    loadFloatingNotes = newFloatingNote = sendFloatingNote = () => {};
+    const nodes = {};
+    document.createElement = () => ({ classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}, append() {} });
+    document.body = { append(node) { if (node.id) nodes[node.id] = node; } };
+    document.getElementById = id => nodes[id] || null;
+    navigator.mediaDevices = { getUserMedia: async () => {
+      shared.mics++;
+      if (shared.rejectMic) throw new Error('denied');
+      const track = { kind: 'audio', readyState: 'live', stop() { track.readyState = 'ended'; shared.stops++; } };
+      const stream = { getAudioTracks: () => [track], getTracks: () => [track] };
+      shared.mic = track; shared.micStream = stream;
+      return stream;
+    } };
+    globalThis.IntersectionObserver = class {
+      constructor(cb) { shared.observer = { cb }; }
+      observe() {}
+    };
+    window.AudioContext = globalThis.AudioContext = class {
+      constructor() { shared.contexts = (shared.contexts || 0) + 1; }
+      createMediaStreamDestination() {
+        const track = { kind: 'audio', readyState: 'live', enabled: true, stop() { track.readyState = 'ended'; } };
+        return { stream: { getAudioTracks: () => [track], getTracks: () => [track] } };
+      }
+      close() { this.closed = true; shared.contextCloses = (shared.contextCloses || 0) + 1; }
+    };
+    globalThis.MediaRecorder = class extends EventTarget {
+      static isTypeSupported() { return true; }
+      constructor() { super(); shared.recorders++; this.state = 'inactive'; this.mimeType = 'audio/webm'; }
+      start() { this.state = 'recording'; }
+      stop() { this.state = 'inactive'; this.dispatchEvent(new Event('stop')); }
+      addEventListener(...args) { super.addEventListener(...args); }
+    };
+    globalThis.RTCPeerConnection = class extends EventTarget {
+      constructor() {
+        super();
+        this.connectionState = 'connected';
+        this.senders = [];
+        shared.peers.push(this);
+      }
+      addTrack(track) {
+        shared.added.push(track);
+        const sender = { track, async replaceTrack(next) { this.track = next; } };
+        this.senders.push(sender);
+        return sender;
+      }
+      getSenders() { return this.senders; }
+      createDataChannel() {
+        const channel = new EventTarget();
+        channel.readyState = shared.holdOpen ? 'connecting' : 'open';
+        channel.close = () => {
+          channel.readyState = 'closed';
+          shared.channelCloses = (shared.channelCloses || 0) + 1;
+          channel.dispatchEvent(new Event('close'));
+        };
+        channel.send = raw => { shared.sent.push(JSON.parse(raw)); };
+        this.channel = channel;
+        if (shared.holdOpen) shared.openChannel = () => {
+          if (channel.readyState === 'closed') return;
+          channel.readyState = 'open';
+          channel.dispatchEvent(new Event('open'));
+        };
+        return channel;
+      }
+      async createOffer() { return { sdp: 'v=0 offer' }; }
+      async setLocalDescription() {}
+      async setRemoteDescription() {}
+      close() { this.connectionState = 'closed'; this.dispatchEvent(new Event('connectionstatechange')); }
+    };
+    fetch = async (url, init) => {
+      if (url !== '/api/v1/speech/realtime') return Response.json({ data: { text: '' } });
+      shared.posts.push(String(init && init.body || ''));
+      if (shared.statusReason || (shared.failFirst && shared.posts.length === 1)) {
+        const reason = shared.statusReason || 'S0';
+        if (!shared.statusReason) shared.failFirst = false;
+        return new Response(JSON.stringify({ error: { reason } }), { status: 502, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('v=0 answer', { status: 201, headers: { 'X-Haoduoyu-Speech-Session': 'full' } });
+    };`);
+  shared.holdOpen = holdOpen;
+  shared.statusReason = statusReason;
+  if (!flag) run('VOICE_PRECONNECT_ENABLED = false');
+  run('mountAppVoiceButton()');
+  return { run, timers, shared, window, document };
+}
+
+function painted(f) {
+  return f.run(`(() => {
+    const nodes = {};
+    const box = { classList: { toggle() {} }, querySelector(name) { return nodes[name] ??= {}; } };
+    const prevOverlay = voiceOverlay, prevGet = document.getElementById;
+    voiceOverlay = () => box;
+    document.getElementById = () => null;
+    originalVoicePaint();
+    voiceOverlay = prevOverlay;
+    document.getElementById = prevGet;
+    return (nodes['.app-voice-state'].textContent || '') + '|' + (nodes['.app-voice-text'].textContent || '');
+  })()`);
+}
+
+test('预连成功：按下直接用现成连接，马上开始收音，空闲不送音频', async () => {
+  const f = await preconnectFixture();
+  await until(() => f.shared.posts.length === 1 && f.run('voiceWarm && voiceWarm.holder.ready'), 'warm connection');
+  assert.equal(f.shared.mics, 0, 'an idle preconnect does not open the microphone');
+  assert.equal(f.shared.recorders, 0, 'nothing is recorded while the connection sits idle');
+  assert.equal(f.shared.sent.length, 0, 'no commit and no audio events are sent while idle');
+  assert.equal(f.shared.mic, undefined);
+  assert.equal(f.shared.peers[0].getSenders()[0].track, null, 'the silent handshake track is removed, so idle sends no audio');
+  assert.match(f.shared.posts[0], /^v=0/);
+  await f.run('voiceStart({clientY: 80, pointerId: 1})');
+  const delay = f.run('voiceSession.recordingAt - voiceSession.startedAt');
+  assert.ok(delay >= 0 && delay < 500, 'press to capture was ' + delay + 'ms');
+  assert.equal(f.shared.posts.length, 1, 'the press does not open a second realtime connection');
+  assert.equal(f.shared.mics, 1, 'the microphone opens when the button is pressed');
+  assert.equal(f.shared.recorders, 1);
+  assert.equal(f.shared.peers[0].getSenders()[0].track, f.shared.mic);
+  assert.equal(f.shared.buzzes, 1, 'one vibration when capture actually starts');
+  assert.equal(painted(f), '可以说了|');
+  f.run(`voiceSession.channel.dispatchEvent(Object.assign(new Event('message'), { data: JSON.stringify({
+    type: 'conversation.item.input_audio_transcription.delta', item_id: 't1', delta: '今天下午去公园' }) }))`);
+  assert.equal(painted(f), '可以说了|今天下午去公园');
+  assert.equal(f.shared.notices.length, 0);
+  assert.equal(f.shared.peers[0].channel.readyState, 'open');
+});
+
+test('预连时手机有震动桥就用它，不再走页面的 vibrate', async () => {
+  const f = await preconnectFixture({ bridge: true });
+  await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm'), 'warm connection');
+  await f.run('voiceStart({clientY: 80, pointerId: 1})');
+  assert.equal(f.shared.nativeBuzz, 1);
+  assert.equal(f.shared.buzzes, 0);
+  assert.equal(painted(f).split('|')[0], '可以说了');
+});
+
+test('预连失败或连接已经断开：按下照旧现建，不报错', async () => {
+  const failed = await preconnectFixture({ failFirst: true });
+  await until(() => failed.shared.posts.length === 1 && failed.run('voiceWarming === false && !voiceWarm'), 'failed warm settled');
+  assert.deepEqual(failed.shared.notices, []);
+  await failed.run('voiceStart({clientY: 80, pointerId: 1})');
+  await until(() => failed.shared.posts.length === 2 && failed.run('!!(voiceSession && voiceSession.live)'), 'fresh connection after a failed warm');
+  assert.equal(failed.shared.posts.length, 2, 'the press opens its own connection');
+  assert.equal(failed.run('voiceSession.live'), true);
+  assert.equal(painted(failed).split('|')[0], '可以说了');
+  assert.deepEqual(failed.shared.notices, []);
+
+  const expired = await preconnectFixture();
+  await until(() => expired.shared.posts.length === 1 && expired.run('!!voiceWarm'), 'warm connection');
+  expired.run('voiceWarm.channel.readyState = "closed"');
+  await expired.run('voiceStart({clientY: 80, pointerId: 1})');
+  await until(() => expired.shared.posts.length === 2 && expired.run('!!(voiceSession && voiceSession.live)'), 'fresh connection after an expired warm');
+  assert.equal(expired.shared.posts.length, 2);
+  assert.equal(expired.run('voiceSession.live'), true);
+  assert.equal(painted(expired).split('|')[0], '可以说了');
+  assert.deepEqual(expired.shared.notices, []);
+  assert.equal(expired.run('voiceSession.recordingAt - voiceSession.startedAt < 500'), true);
+});
+
+test('开关关掉：不预连，提示和按下后才建连接都和现在一样', async () => {
+  const f = await preconnectFixture({ flag: false });
+  await tick(); await tick(); await tick();
+  assert.equal(f.shared.posts.length, 0);
+  assert.equal(f.shared.mics, 0);
+  assert.equal(f.run('VOICE_PRECONNECT_ENABLED'), false);
+  await f.run('voiceStart({clientY: 80, pointerId: 1})');
+  await until(() => f.run('!!(voiceSession && voiceSession.live)'), 'the press builds the live connection');
+  assert.equal(f.shared.posts.length, 1, 'the connection is created on the press');
+  assert.equal(f.shared.mics, 1);
+  assert.equal(painted(f), '正在听，松手保存 · 上滑取消|');
+  assert.equal(f.shared.buzzes, 2, 'the press still vibrates when it starts and again when the microphone opens');
+  assert.equal(f.run(`voiceHint({cancelling:false, saving:false, failedLive:false, nativeId:'native', streamRequested:true, live:true}, true, false)`),
+    '正在听，松手保存 · 上滑取消');
+});
+
+test('空闲两分钟没按就断开，不继续送音频；回到前台才再连', async () => {
+  const f = await preconnectFixture();
+  await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm'), 'warm connection');
+  const idleMs = [...f.timers.keys()].find(ms => ms >= 100000);
+  assert.equal(typeof f.timers.get(idleMs), 'function');
+  f.timers.get(idleMs)();
+  assert.equal(f.run('voiceWarm'), null);
+  assert.equal(f.run('voiceWarmHold'), true);
+  assert.equal(f.shared.peers[0].connectionState, 'closed');
+  assert.equal(f.shared.mics, 0, 'idle disconnect still never opened the microphone');
+  assert.equal(f.shared.sent.length, 0);
+  assert.equal(f.shared.recorders, 0);
+  f.run('voiceScheduleWarm()');
+  await tick(); await tick();
+  assert.equal(f.shared.posts.length, 1, 'while the page stays open, an idle disconnect does not reconnect by itself');
+  f.document.hidden = true;
+  f.run('voiceOnHidden()');
+  f.document.hidden = false;
+  f.document.visibilityState = 'visible';
+  f.run('voiceOnHidden()');
+  await until(() => f.shared.posts.length === 2, 'reconnect after returning to the foreground');
+  assert.equal(f.run('voiceWarmHold'), false);
+  assert.equal(f.shared.recorders, 0, 'the new connection is still idle');
+  assert.equal(f.shared.mics, 0);
+});
+
+test('预连还在等数据通道时被取消：连接和音频上下文马上关掉，不会叠第二条', async () => {
+  const hidden = await preconnectFixture({ holdOpen: true });
+  await until(() => hidden.shared.posts.length === 1 && hidden.shared.peers.length === 1, 'handshake waiting for the channel');
+  assert.equal(hidden.run('voiceWarming'), true);
+  assert.equal(hidden.run('voiceWarm'), null);
+  assert.equal(hidden.shared.mics, 0);
+  hidden.document.hidden = true;
+  hidden.run('voiceOnHidden()');
+  assert.equal(hidden.shared.peers[0].connectionState, 'closed');
+  assert.equal(hidden.shared.peers[0].channel.readyState, 'closed');
+  assert.ok(hidden.shared.contextCloses >= 1, 'the silent AudioContext is closed');
+  await until(() => hidden.run('voiceWarming === false'), 'the cancelled preconnect finished');
+  assert.equal(hidden.shared.peers.length, 1, 'no second connection is opened while cancelling');
+  assert.equal(hidden.shared.posts.length, 1);
+
+  const covered = await preconnectFixture({ holdOpen: true });
+  await until(() => covered.shared.posts.length === 1 && covered.shared.observer, 'observer installed');
+  covered.shared.observer.cb([{ isIntersecting: false, intersectionRatio: 0 }]);
+  assert.equal(covered.shared.peers[0].connectionState, 'closed');
+  assert.ok(covered.shared.contextCloses >= 1);
+  await until(() => covered.run('voiceWarming === false'), 'hidden button cancelled the preconnect');
+  assert.equal(covered.shared.peers.length, 1);
+
+  const pressed = await preconnectFixture({ holdOpen: true });
+  await until(() => pressed.shared.posts.length === 1, 'handshake waiting before the press');
+  pressed.shared.holdOpen = false;
+  await pressed.run('voiceStart({clientY: 80, pointerId: 1})');
+  await until(() => pressed.shared.posts.length === 2 && pressed.run('!!(voiceSession && voiceSession.live)'), 'fresh captions after cancelling an in-flight preconnect');
+  assert.equal(pressed.shared.peers[0].connectionState, 'closed');
+  assert.equal(pressed.shared.mics, 1, 'the press opens the microphone once');
+  assert.equal(pressed.shared.peers.filter(peer => peer.connectionState !== 'closed').length, 1);
+  assert.equal(painted(pressed).split('|')[0], '可以说了');
+});
+
+test('空闲连接自己断了不会马上重连，补一次失败就停；报错会立刻放开', async () => {
+  const dropped = await preconnectFixture();
+  await until(() => dropped.shared.posts.length === 1 && dropped.run('!!voiceWarm'), 'warm connection');
+  dropped.run(`voiceWarm.peer.connectionState = 'disconnected'; voiceWarm.peer.dispatchEvent(new Event('connectionstatechange'))`);
+  await tick(); await tick();
+  assert.equal(dropped.run('voiceWarm'), null);
+  assert.equal(dropped.shared.posts.length, 1, 'a dead idle connection does not reconnect immediately');
+  assert.equal(typeof dropped.timers.get(15000), 'function');
+  dropped.timers.get(15000)();
+  await until(() => dropped.shared.posts.length === 2 && dropped.run('!!voiceWarm'), 'one delayed retry');
+  dropped.run(`voiceWarm.peer.connectionState = 'failed'; voiceWarm.peer.dispatchEvent(new Event('connectionstatechange'))`);
+  await tick(); await tick();
+  assert.equal(dropped.run('voiceWarm'), null);
+  assert.equal(dropped.run('voiceWarmPaused'), true);
+  assert.equal(dropped.shared.posts.length, 2, 'the retry budget is one, then it waits');
+  dropped.timers.get(15000)?.();
+  await tick(); await tick();
+  assert.equal(dropped.shared.posts.length, 2);
+  dropped.run('voiceScheduleWarm()');
+  await tick();
+  assert.equal(dropped.shared.posts.length, 2, 'staying on the page does not start another preconnect');
+
+  const errored = await preconnectFixture();
+  await until(() => errored.shared.posts.length === 1 && errored.run('!!voiceWarm'), 'warm connection');
+  errored.run(`voiceWarm.channel.dispatchEvent(Object.assign(new Event('message'), { data: JSON.stringify({ type: 'error', error: { code: 'server_error' } }) }))`);
+  assert.equal(errored.run('voiceWarm'), null, 'an OpenAI error releases the idle connection immediately');
+  await tick(); await tick();
+  assert.equal(errored.shared.posts.length, 1);
+
+  const limited = await preconnectFixture({ statusReason: 'S429' });
+  await until(() => limited.shared.posts.length === 1 && limited.run('voiceWarming === false'), 'rate limited warm settled');
+  assert.equal(limited.run('voiceWarm'), null);
+  assert.equal(limited.run('voiceWarmPaused'), true);
+  assert.equal(limited.timers.has(15000), false);
+  assert.equal(limited.shared.posts.length, 1, 'a rate-limited preconnect does not retry and hammer the key');
+});
+
+test('预连挂不上时只开一次麦，清掉失败状态后再现建，字幕仍连得上', async () => {
+  const denied = await preconnectFixture();
+  await until(() => denied.shared.posts.length === 1 && denied.run('!!voiceWarm'), 'warm connection');
+  denied.shared.rejectMic = true;
+  await denied.run('voiceStart({clientY: 80, pointerId: 1})');
+  assert.equal(denied.shared.mics, 1, 'a denied microphone is requested once');
+  assert.equal(denied.shared.posts.length, 1, 'permission failure does not open another realtime connection');
+  assert.equal(denied.run('voiceSession'), null);
+  assert.match(denied.shared.notices.at(-1), /麦克风/);
+
+  const replaced = await preconnectFixture();
+  await until(() => replaced.shared.posts.length === 1 && replaced.run('!!voiceWarm'), 'warm connection');
+  replaced.run(`voiceWarm.peer.getSenders()[0].replaceTrack = async () => { throw new Error('replace'); }`);
+  await replaced.run('voiceStart({clientY: 80, pointerId: 1})');
+  await until(() => replaced.shared.posts.length === 2 && replaced.run('!!(voiceSession && voiceSession.live)'), 'fresh connection after replaceTrack fails');
+  assert.equal(replaced.shared.mics, 1, 'the microphone opened for the warm attach is reused');
+  assert.equal(replaced.run('voiceSession.failedLive'), false);
+  assert.equal(replaced.run('voiceSession.live'), true);
+  assert.equal(painted(replaced).split('|')[0], '可以说了');
+  assert.deepEqual(replaced.shared.notices, []);
+
+  const tainted = await preconnectFixture();
+  await until(() => tainted.shared.posts.length === 1 && tainted.run('!!voiceWarm'), 'warm connection');
+  tainted.run(`voiceWarm.peer.getSenders()[0].replaceTrack = async function(next) {
+    this.track = next;
+    voiceSession.failedLive = true;
+    voiceSession.liveReason = 'E1';
+  }`);
+  await tainted.run('voiceStart({clientY: 80, pointerId: 1})');
+  await until(() => tainted.shared.posts.length === 2 && tainted.run('!!(voiceSession && voiceSession.live)'), 'fresh connection after a warm error');
+  assert.equal(tainted.shared.mics, 1);
+  assert.equal(tainted.run('voiceSession.failedLive'), false);
+  assert.equal(tainted.run('voiceSession.liveReason'), undefined);
+  assert.equal(painted(tainted).split('|')[0], '可以说了');
+});
+
+test('点一下继续录音时，「可以说了」仍带着再点一下保存', async () => {
+  const f = await preconnectFixture();
+  assert.equal(f.run(`voiceHint({cancelling:false, saving:false, failedLive:false, live:true}, true, false)`), '可以说了');
+  assert.equal(f.run(`voiceHint({cancelling:false, saving:false, failedLive:false, live:true}, true, true)`), '可以说了，再点一下保存');
+  assert.match(f.run(`voiceHint({cancelling:false, saving:false, failedLive:false, live:false}, true, true)`), /再点一下保存/);
+});

@@ -21524,10 +21524,15 @@ var SHORT_RECORDING_MS = 55e3;
 var NATIVE_LIVE_LATE_MS = 500, LIVE_CONNECT_MS = 1e4, LIVE_DIAGNOSTICS_KEY = "haoduoyu:voice-live";
 var shortMessage = "说得太短了，请再试一次。";
 var NATIVE_RECORDING_ENABLED = false;
+var VOICE_PRECONNECT_ENABLED = true;
+var VOICE_WARM_IDLE_MS = 2 * 60 * 1e3, VOICE_WARM_RETRY_MS = 15e3, VOICE_WARM_RETRY_MAX = 1, VOICE_WARM_NEAR_PX = 160;
 var COMMIT_EVENT_ID = "haoduoyu_release_commit";
 var recovering = /* @__PURE__ */ new Set();
 var voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : "";
 var voiceSession = null, voiceMounted = false;
+var voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
+var voiceWarmHold = false, voiceWarmPaused = false, voiceWarmAgain = false, voiceWarmDeadline = 0, voiceWarmFlight = null;
+var voiceButtonOnScreen = true;
 function appVoiceAvailable() {
   return typeof window !== "undefined" && typeof window.HaoduoyuApp?.version === "string";
 }
@@ -21536,6 +21541,9 @@ function nativeBridge() {
 }
 function hasNativeRecording() {
   return NATIVE_RECORDING_ENABLED && nativeBridge();
+}
+function voicePreconnectOn() {
+  return VOICE_PRECONNECT_ENABLED && !hasNativeRecording() && appVoiceAvailable();
 }
 function voiceAuthHeaders() {
   const isPublic = Boolean(state.me?.publicBusiness), csrf = state.me?.csrfToken;
@@ -21608,7 +21616,8 @@ function voiceHint(s, ready, tap) {
   if (!ready) return "准备麦克风…";
   if (s.failedLive && s.nativeId && s.liveReason) return `字幕没连上（${s.liveReason}），${tap ? "再点一下保存" : "松手保存"}并转成文字`;
   if (s.failedLive) return "正在录音，录完出字";
-  if (s.failedLive || s.nativeId && !s.streamRequested) return `正在录音，${tap ? "再点一下保存" : "松手保存"}并转成文字`;
+  if (s.nativeId && !s.streamRequested) return `正在录音，${tap ? "再点一下保存" : "松手保存"}并转成文字`;
+  if (VOICE_PRECONNECT_ENABLED && !s.nativeId) return tap ? "可以说了，再点一下保存" : "可以说了";
   return (s.live ? "正在听，" : "请说话，") + (tap ? "再点一下保存" : "松手保存 · 上滑取消");
 }
 function noteLive(s, outcome) {
@@ -21722,14 +21731,274 @@ function voiceOnEvent(s, raw) {
   if (s.finalNative && voiceSettled(s)) s.finalNative(s.text());
   s.waiters.splice(0).forEach((resolve) => resolve());
 }
+function voiceListeningBuzz() {
+  const hosts = [window.HaoduoyuApp, window.HaoduoyuNative, window.Android];
+  for (const host of hosts) {
+    const bridge2 = host?.vibrate || host?.haptic;
+    if (typeof bridge2 !== "function") continue;
+    try {
+      bridge2.call(host);
+      return;
+    } catch {
+    }
+  }
+  haptic();
+}
+function voiceSilentStream() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (typeof Ctx !== "function") return null;
+  let ctx, stream, track;
+  try {
+    ctx = new Ctx();
+    stream = ctx.createMediaStreamDestination().stream;
+    track = stream.getAudioTracks()[0];
+  } catch {
+    try {
+      ctx?.close();
+    } catch {
+    }
+    return null;
+  }
+  if (!track) {
+    try {
+      ctx.close();
+    } catch {
+    }
+    return null;
+  }
+  try {
+    track.enabled = false;
+  } catch {
+  }
+  return { stream, close() {
+    try {
+      track.stop();
+    } catch {
+    }
+    try {
+      ctx.close();
+    } catch {
+    }
+  } };
+}
+function voiceButtonVisible() {
+  try {
+    return Boolean(document.getElementById("app-voice-button")) && voiceButtonOnScreen !== false;
+  } catch {
+    return false;
+  }
+}
+function voiceCloseFlight(flight) {
+  if (!flight) return;
+  try {
+    flight.abort?.abort();
+  } catch {
+  }
+  try {
+    flight.holder?.channel?.close();
+  } catch {
+  }
+  try {
+    flight.holder?.peer?.close();
+  } catch {
+  }
+  try {
+    flight.silent?.close();
+  } catch {
+  }
+}
+function voiceCloseWarm(w) {
+  if (!w) return;
+  clearTimeout(w.idleTimer);
+  try {
+    w.holder?.liveAbort?.abort();
+  } catch {
+  }
+  try {
+    w.channel?.close();
+  } catch {
+  }
+  try {
+    w.peer?.close();
+  } catch {
+  }
+  try {
+    w.closeSilent?.();
+  } catch {
+  }
+}
+function voiceDropWarm(reason) {
+  const w = voiceWarm;
+  if (!w) return;
+  voiceWarm = null;
+  voiceCloseWarm(w);
+  if (reason === "idle") voiceWarmHold = true;
+}
+function voiceCancelWarm() {
+  voiceWarmGen += 1;
+  voiceWarmAgain = false;
+  const w = voiceWarm;
+  const flight = voiceWarmFlight;
+  voiceWarm = null;
+  voiceWarmFlight = null;
+  voiceCloseWarm(w);
+  voiceCloseFlight(flight);
+}
+function voiceTakeWarm() {
+  const w = voiceWarm;
+  voiceWarm = null;
+  clearTimeout(w?.idleTimer);
+  return w;
+}
+function voiceWarmReady() {
+  const w = voiceWarm;
+  if (!w?.holder?.ready || w.holder.failedLive || w.channel?.readyState !== "open") return false;
+  const connection = w.peer?.connectionState;
+  if (connection && ["failed", "disconnected", "closed"].includes(connection)) return false;
+  if (Date.now() - w.readyAt >= VOICE_WARM_IDLE_MS) return false;
+  return true;
+}
+function voiceAllowWarm() {
+  voiceWarmHold = false;
+  voiceWarmPaused = false;
+  voiceWarmTries = 0;
+  voiceWarmDeadline = 0;
+}
+function voiceScheduleWarm() {
+  if (!voicePreconnectOn() || voiceSession || voiceWarmHold || voiceWarmPaused) return;
+  if (typeof document !== "undefined" && document.hidden) return;
+  if (!voiceButtonVisible() || !voiceAuthHeaders()) return;
+  if (voiceWarmDeadline && Date.now() >= voiceWarmDeadline) {
+    voiceWarmHold = true;
+    return;
+  }
+  if (voiceWarm || voiceWarming) {
+    if (voiceWarming) voiceWarmAgain = true;
+    return;
+  }
+  voiceWarmAgain = false;
+  void voiceWarmUp();
+}
+function voicePlanWarmRetry() {
+  if (voiceWarmTries >= VOICE_WARM_RETRY_MAX || voiceWarmPaused) {
+    voiceWarmPaused = true;
+    return;
+  }
+  voiceWarmTries += 1;
+  setTimeout(() => {
+    if (voiceWarmPaused || voiceWarmHold || voiceSession || document.hidden || !voiceButtonVisible()) return;
+    voiceScheduleWarm();
+  }, VOICE_WARM_RETRY_MS);
+}
+function voiceRateLimited(error2) {
+  return /^[SCH](429|402|5\d\d)$/.test(String(error2?.reason || ""));
+}
+function voiceArmWarmIdle(w) {
+  if (!voiceWarmDeadline) voiceWarmDeadline = Date.now() + VOICE_WARM_IDLE_MS;
+  w.readyAt = voiceWarmDeadline - VOICE_WARM_IDLE_MS;
+  const left = voiceWarmDeadline - Date.now();
+  if (left <= 0) {
+    voiceDropWarm("idle");
+    return;
+  }
+  w.idleTimer = setTimeout(() => {
+    if (voiceWarm === w) voiceDropWarm("idle");
+  }, left);
+  const lose = () => {
+    if (voiceWarm !== w) return;
+    voiceDropWarm("dead");
+    voicePlanWarmRetry();
+  };
+  w.peer.addEventListener("connectionstatechange", () => {
+    if (["failed", "disconnected", "closed"].includes(w.peer.connectionState)) lose();
+  });
+  w.channel.addEventListener("close", lose);
+}
+function voiceNoteWarmEvent(s, raw) {
+  let event;
+  try {
+    event = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (!["error", "conversation.item.input_audio_transcription.failed"].includes(event.type)) return;
+  s.failedLive = true;
+  if (voiceWarm?.holder !== s) return;
+  voiceDropWarm("dead");
+  voicePlanWarmRetry();
+}
+async function voiceDetachSender(peer, track) {
+  const senders = typeof peer.getSenders === "function" ? peer.getSenders() : [];
+  const sender = senders.find((item) => item.track === track);
+  if (!sender || typeof sender.replaceTrack !== "function") throw liveFailure("P1");
+  await sender.replaceTrack(null);
+  try {
+    track.stop();
+  } catch {
+  }
+}
+async function voiceWarmUp() {
+  if (voiceWarm || voiceWarming || !voicePreconnectOn()) return;
+  voiceWarming = true;
+  const gen = ++voiceWarmGen;
+  const flight = { abort: new AbortController(), holder: null, silent: null };
+  voiceWarmFlight = flight;
+  const alive = () => gen === voiceWarmGen && voicePreconnectOn() && !document.hidden && !voiceSession && voiceButtonVisible();
+  try {
+    const silent = voiceSilentStream();
+    flight.silent = silent;
+    if (!silent) throw liveFailure("A1");
+    if (!alive()) return;
+    const holder = voiceCreateSession();
+    flight.holder = holder;
+    holder.preconnect = true;
+    holder.stream = silent.stream;
+    holder.liveAbort = flight.abort;
+    const headers = voiceAuthHeaders();
+    if (!headers) throw liveFailure("N1");
+    await voiceConnectLive(holder, headers);
+    try {
+      silent.close();
+    } catch {
+    }
+    flight.silent = null;
+    if (!alive() || !holder.ready || holder.failedLive || holder.channel?.readyState !== "open") throw liveFailure("P1");
+    voiceWarm = { peer: holder.peer, channel: holder.channel, holder, closeSilent: null };
+    if (voiceWarmFlight === flight) voiceWarmFlight = null;
+    voiceArmWarmIdle(voiceWarm);
+  } catch (error2) {
+    if (alive() && voiceRateLimited(error2)) voiceWarmPaused = true;
+    else if (alive()) voicePlanWarmRetry();
+  } finally {
+    if (voiceWarmFlight === flight) {
+      voiceCloseFlight(flight);
+      voiceWarmFlight = null;
+    }
+    voiceWarming = false;
+    if (voiceWarmAgain) {
+      voiceWarmAgain = false;
+      voiceScheduleWarm();
+    }
+  }
+}
+function voiceMicConstraints() {
+  return { audio: { echoCancellation: true, noiseSuppression: true } };
+}
 async function voiceConnectLive(s, headers) {
   const begun = Date.now();
   const peer = new RTCPeerConnection();
   s.peer = peer;
-  peer.addTrack(s.stream.getAudioTracks()[0], s.stream);
+  const audioTrack = s.stream.getAudioTracks()[0];
+  peer.addTrack(audioTrack, s.stream);
   const channel = peer.createDataChannel("oai-events");
   s.channel = channel;
-  channel.addEventListener("message", (event) => voiceOnEvent(s, event.data));
+  channel.addEventListener("message", (event) => {
+    if (s.preconnect && !s.adopted) {
+      voiceNoteWarmEvent(s, event.data);
+      return;
+    }
+    voiceOnEvent(s.adopted || s, event.data);
+  });
   if (s.streamRequested) {
     channel.addEventListener("close", () => closeNativeStream(s, "D2"));
     channel.addEventListener("error", () => closeNativeStream(s, "D2"));
@@ -21751,6 +22020,7 @@ async function voiceConnectLive(s, headers) {
   } catch {
     throw liveFailure(s.liveAbort?.signal?.aborted ? "T1" : "N1");
   }
+  if (s.liveAbort?.signal?.aborted) throw liveFailure("T1");
   s.liveSession = res.headers?.get?.("X-Haoduoyu-Speech-Session") || "";
   if (!res.ok) {
     const error2 = (await res.json?.().catch(() => null))?.error;
@@ -21760,21 +22030,42 @@ async function voiceConnectLive(s, headers) {
   try {
     await peer.setRemoteDescription({ type: "answer", sdp: await res.text() });
   } catch {
-    throw liveFailure("R1");
+    throw liveFailure(s.liveAbort?.signal?.aborted ? "T1" : "R1");
   }
-  if (channel.readyState !== "open") await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(liveFailure("D1")), 1e4);
-    channel.addEventListener("open", () => {
-      clearTimeout(timer);
-      resolve();
-    }, { once: true });
-  });
+  if (s.liveAbort?.signal?.aborted) throw liveFailure("T1");
+  if (channel.readyState !== "open") await voiceWaitChannel(channel, s.liveAbort?.signal);
   s.liveConnectMs = Date.now() - begun;
+  if (s.preconnect) {
+    await voiceDetachSender(peer, audioTrack);
+    s.ready = true;
+    return;
+  }
   if (s.streamRequested || s.done || s.failedLive) return;
   s.live = true;
   s.liveAt = Date.now();
   noteLive(s, "connected");
   voicePaint();
+}
+function voiceWaitChannel(channel, signal) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (error2) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      if (error2) reject(error2);
+      else resolve();
+    };
+    const onAbort = () => finish(liveFailure("T1"));
+    const timer = setTimeout(() => finish(liveFailure("D1")), 1e4);
+    if (signal?.aborted) {
+      finish(liveFailure("T1"));
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+    channel.addEventListener("open", () => finish(), { once: true });
+  });
 }
 function sendNativeRecord(id2, action, stream = false) {
   const detail = { type: "native-record", action, id: id2 };
@@ -22114,33 +22405,132 @@ async function voiceStart(event) {
     if (s.streamRequested) void startNativeLive(s);
     return;
   }
-  haptic();
-  voicePaint();
+  if (voicePreconnectOn()) voiceAllowWarm();
+  else haptic();
+  const warmReady = voicePreconnectOn() && voiceWarmReady();
+  if (warmReady) {
+    try {
+      s.stream = await navigator.mediaDevices.getUserMedia(voiceMicConstraints());
+    } catch {
+      voiceFailMic(s);
+      return;
+    }
+    if (s.done || voiceSession !== s) {
+      voiceStopAll(s);
+      return;
+    }
+    if (await voiceUseWarm(s)) return;
+    if (voiceSession !== s) return;
+  } else if (voicePreconnectOn()) voiceCancelWarm();
+  if (!s.recordingAt) voicePaint();
+  await voiceBeginFresh(s, headers);
+}
+function voiceFailMic(s) {
   try {
-    s.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    s.stream?.getTracks?.().forEach((track) => track.stop());
   } catch {
-    clearInterval(s.tick);
-    voiceSession = null;
-    voicePaint();
-    toast("没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。", true);
-    return;
   }
-  if (s.done) {
-    voiceStopAll(s);
-    return;
-  }
+  clearInterval(s.tick);
+  if (voiceSession === s) voiceSession = null;
+  voicePaint();
+  toast("没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。", true);
+  voiceScheduleWarm();
+}
+function voiceClearLive(s) {
+  s.peer = null;
+  s.channel = null;
+  s.recorder = null;
+  s.recordingAt = 0;
+  s.live = false;
+  s.liveAt = 0;
+  s.failedLive = false;
+  s.liveReason = void 0;
+  s.liveDetail = void 0;
+  s.liveSession = "";
+  s.liveConnectMs = void 0;
+}
+function voiceLiveStillOpen(s) {
+  if (s.failedLive || s.channel?.readyState !== "open") return false;
+  const connection = s.peer?.connectionState;
+  return !connection || !["failed", "disconnected", "closed"].includes(connection);
+}
+function voiceArmRecorder(s) {
   try {
     const mimeType = pickVoiceMimeType();
-    s.recorder = new MediaRecorder(s.stream, { audioBitsPerSecond: VOICE_BITS, ...mimeType ? { mimeType } : {} });
-    s.recorder.addEventListener("dataavailable", (e2) => {
-      if (e2.data?.size) s.chunks.push(e2.data);
+    const options3 = { audioBitsPerSecond: VOICE_BITS, ...mimeType ? { mimeType } : {} };
+    s.recorder = new MediaRecorder(s.stream, options3);
+    s.recorder.addEventListener("dataavailable", (event) => {
+      if (event.data?.size) s.chunks.push(event.data);
     });
     s.recorder.start(1e3);
     s.recordingAt = Date.now();
-    haptic();
+    if (voicePreconnectOn()) voiceListeningBuzz();
+    else haptic();
   } catch {
   }
   if (!s.recordingAt) s.recordingAt = Date.now();
+}
+async function voiceAttachMic(s) {
+  const live3 = s.stream?.getAudioTracks?.().find((track) => track.readyState === "live");
+  if (!live3) throw liveFailure("P1");
+  if (s.done || voiceSession !== s) return;
+  const sender = s.peer?.getSenders?.().find((item) => !item.track || item.track.kind === "audio");
+  if (!sender?.replaceTrack) throw liveFailure("P1");
+  await sender.replaceTrack(live3);
+}
+async function voiceUseWarm(s) {
+  if (!voiceWarmReady()) {
+    voiceCancelWarm();
+    return false;
+  }
+  const w = voiceTakeWarm();
+  try {
+    s.peer = w.peer;
+    s.channel = w.channel;
+    s.liveConnectMs = w.holder.liveConnectMs;
+    s.liveSession = w.holder.liveSession || "";
+    w.holder.adopted = s;
+    await voiceAttachMic(s);
+    if (s.done || voiceSession !== s) {
+      voiceStopAll(s);
+      return true;
+    }
+    if (!voiceLiveStillOpen(s)) throw liveFailure("P1");
+    voiceArmRecorder(s);
+    s.live = true;
+    s.liveAt = s.recordingAt;
+    noteLive(s, "connected");
+    voiceArmLimit(s);
+    if (voiceSession === s) voicePaint();
+    return true;
+  } catch {
+    if (w?.holder) w.holder.adopted = null;
+    try {
+      w?.channel?.close();
+    } catch {
+    }
+    try {
+      w?.peer?.close();
+    } catch {
+    }
+    voiceClearLive(s);
+    return false;
+  }
+}
+async function voiceBeginFresh(s, headers) {
+  if (!s.stream) {
+    try {
+      s.stream = await navigator.mediaDevices.getUserMedia(voiceMicConstraints());
+    } catch {
+      voiceFailMic(s);
+      return;
+    }
+  }
+  if (s.done || voiceSession !== s) {
+    voiceStopAll(s);
+    return;
+  }
+  voiceArmRecorder(s);
   voicePaint();
   voiceArmLimit(s);
   voiceConnectLive(s, headers).catch((error2) => {
@@ -22218,6 +22608,7 @@ async function voiceFinish(cancel) {
     voiceSession = null;
     voicePaint();
     if (tooShort && !cancel) toast("说得太短了，请再试一次。");
+    voiceScheduleWarm();
     return;
   }
   s.saving = true;
@@ -22246,6 +22637,7 @@ async function voiceFinish(cancel) {
     voiceSession = null;
     voicePaint();
     toast(error2?.message || "语音识别失败，请稍后重试。", true);
+    voiceScheduleWarm();
     return;
   }
   voiceStopAll(s);
@@ -22256,6 +22648,7 @@ async function voiceSaveText(text) {
     voiceSession = null;
     voicePaint();
     toast("没有听清，请再说一次。", true);
+    voiceScheduleWarm();
     return;
   }
   try {
@@ -22267,6 +22660,7 @@ async function voiceSaveText(text) {
     voiceSession = null;
     voicePaint();
     toast("没存进去，请复制这段话再试：" + text, true);
+    voiceScheduleWarm();
     return;
   }
   voiceSession = null;
@@ -22275,6 +22669,7 @@ async function voiceSaveText(text) {
   setDailyNotesRouteDate("");
   if (state.page !== "notes") await navigate("notes");
   toast("已存进碎碎念");
+  voiceScheduleWarm();
 }
 function voiceOnMove(event) {
   const s = voiceSession;
@@ -22320,9 +22715,51 @@ function voiceOnUp(event) {
   }
   void voiceFinish(s.cancelling || event.type === "pointercancel");
 }
+function voiceNearButton(event) {
+  if (!voiceWarmHold || voiceWarmPaused || voiceWarm || voiceSession || !voicePreconnectOn()) return;
+  const button3 = document.getElementById?.("app-voice-button");
+  if (!button3?.getBoundingClientRect) return;
+  const rect = button3.getBoundingClientRect();
+  const dx = event.clientX - (rect.left + rect.width / 2);
+  const dy = event.clientY - (rect.top + rect.height / 2);
+  if (Math.hypot(dx, dy) > VOICE_WARM_NEAR_PX) return;
+  voiceWarmHold = false;
+  voiceScheduleWarm();
+}
+function voiceWatchButton(button3) {
+  if (typeof IntersectionObserver !== "function") return;
+  const observer = new IntersectionObserver((entries) => {
+    const was = voiceButtonOnScreen;
+    voiceButtonOnScreen = entries.some((entry) => entry.isIntersecting && entry.intersectionRatio > 0);
+    if (voiceButtonOnScreen && !was) {
+      voiceWarmHold = false;
+      voiceScheduleWarm();
+    } else if (!voiceButtonOnScreen && was) voiceCancelWarm();
+  });
+  try {
+    observer.observe(button3);
+  } catch {
+    voiceButtonOnScreen = true;
+  }
+}
 function voiceOnHidden() {
-  if (document.hidden) for (const stream of nativeStreams.values()) closeNativeStream(stream, "V1");
+  if (document.hidden) {
+    for (const stream of nativeStreams.values()) closeNativeStream(stream, "V1");
+    voiceCancelWarm();
+    voiceAllowWarm();
+  } else {
+    voiceAllowWarm();
+    voiceScheduleWarm();
+  }
   if (document.visibilityState === "hidden" && !voiceSession?.nativeId && voiceSession?.tap && !voiceSession.done) void voiceFinish(false);
+}
+function voiceOnPageHide() {
+  voiceCancelWarm();
+}
+function voiceOnPageShow() {
+  if (document.hidden) return;
+  voiceAllowWarm();
+  voiceScheduleWarm();
 }
 function mountAppVoiceButton() {
   if (voiceMounted || !appVoiceAvailable() || typeof document === "undefined") return;
@@ -22356,8 +22793,17 @@ function mountAppVoiceButton() {
   button3.addEventListener("pointercancel", voiceOnUp);
   button3.addEventListener("contextmenu", (event) => event.preventDefault());
   document.body.append(button3);
+  voiceWatchButton(button3);
   document.addEventListener("visibilitychange", voiceOnHidden);
+  if (voicePreconnectOn()) document.addEventListener("pointermove", voiceNearButton);
+  window.addEventListener("pagehide", voiceOnPageHide);
+  window.addEventListener("pageshow", voiceOnPageShow);
+  window.addEventListener("haoduoyu:session-ready", () => {
+    voiceAllowWarm();
+    voiceScheduleWarm();
+  });
   document.documentElement.classList.add("has-app-voice");
+  voiceScheduleWarm();
 }
 function registerAppVoiceButton() {
   mountAppVoiceButton();
