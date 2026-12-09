@@ -1,3 +1,4 @@
+import {handleAiKeys} from './ai-keys.mjs';
 import {readArticleReconciliation} from './article-reconciliation.mjs';
 import {MCP_PATHS,handleMcp,internalDispatch} from './mcp.mjs';
 import { randomUUID,randomBytes } from 'node:crypto';
@@ -284,6 +285,7 @@ async function handle(request,env,trace) {
   // No app handlers are registered for dispatch-owned sign-in/callback routes.
   if(path.startsWith(prefix+'/')) {
     if(!env.DB) throw fail(503,'CONFIGURATION','D1 绑定未配置');
+    env={...env,onAiFallback:provider=>{trace.fallbackProvider=provider;}};
     const origin=originFor(env),db=env.DB,route=path.slice(prefix.length);
     if(route==='/bootstrap'&&method==='POST') {await ensureControl(db);return bootstrap(db,request,env,origin);}
     if(route==='/snapshot'||route==='/snapshot/index')return handleSnapshot(db,request,route,env);
@@ -310,6 +312,7 @@ async function handle(request,env,trace) {
       return handleSpeechTranscribe(db,request,env,origin);
     if(route==='/speech/realtime')
       return handleSpeechRealtime(db,request,env,origin);
+    if(route==='/ai-keys'||route.startsWith('/ai-keys/'))return handleAiKeys(db,request,route,env,origin);
     if(route===RECORDING_ROUTE)
       return handleRecordingProcess(db,request,env,origin);
     if(route==='/ai-reports'||route.startsWith('/ai-reports/'))
@@ -404,6 +407,7 @@ export default {
       }
     }
     response=withRequestId(response,trace);
+    if(response.ok&&trace.fallbackProvider)response.headers.set('X-AI-Fallback',trace.fallbackProvider);
     if(!response.headers.has('Cache-Control')) response.headers.set('Cache-Control','no-store');
     for(const [key,value] of Object.entries({
       'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer',

@@ -1,3 +1,4 @@
+import {withKeys,checkedFetch,availableKeys} from './ai-keys.mjs';
 import {randomUUID} from 'node:crypto';
 import {bodyFor,fail} from './security.mjs';
 import {storeFor,statement} from './storage.mjs';
@@ -53,9 +54,12 @@ export async function reviewAiChoice(db,owner,env,feature,override={}) {
   const settings=await reviewAiSettings(db,owner),server=openaiReviewSettings(env),saved=settings.features[feature];
   if(override.model!==undefined&&override.model!==''&&(typeof override.model!=='string'||!modelPattern.test(override.model)))invalid('模型无效');
   if(override.effort!==undefined&&!EFFORTS.includes(override.effort))invalid('强度无效');
-  const model=override.model||saved.model||server.model;
-  // gemini-* models use the server's Gemini key; all others keep the OpenAI key.
-  return {key:isGeminiModel(model)?geminiSettings(env).key:server.key,provider:isGeminiModel(model)?'gemini':'openai',model,effort:override.effort??saved.effort,settings};
+  const model=override.model||saved.model||server.model||'gpt-4o-mini';
+  const preferred=isGeminiModel(model)?'gemini':'openai';
+  const keys=await availableKeys(db,env,preferred);
+  const first=preferred==='gemini'&&keys.every(k=>k.id.startsWith('env-'))?keys.find(k=>k.type==='gemini'):keys[0];
+  return {key:first?.key,provider:first?.type||preferred,model,preferred,effort:override.effort??saved.effort,settings};
+
 }
 async function usage(db,owner,settings,now=Date.now()) {
   const date=beijingDay(now),rows=await events(db,owner,entity.runs(date),400);
@@ -74,7 +78,14 @@ function outputText(data) {
     .filter(item=>item?.type==='output_text').map(item=>typeof item.text==='string'?item.text:'').join('').trim();
 }
 /** One Responses API call. A 400 with an effort set is retried once without it: the request was rejected, nothing was generated. */
-export async function askOpenAi({env,key,model,effort,system,user,maxTokens,timeoutMs=150000}) {
+export async function askOpenAi({env,key,model,effort,system,user,maxTokens,baseUrl,timeoutMs=150000}) {
+  if(baseUrl){
+    const response=await checkedFetch(env.REVIEW_AI_FETCH||fetch,baseUrl+'/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+      signal:AbortSignal.timeout(timeoutMs),body:JSON.stringify({model,messages:[{role:'system',content:system},{role:'user',content:user}],max_tokens:maxTokens})});
+    const data=response.ok?await response.json():null,text=data?.choices?.[0]?.message?.content;
+    if(typeof text!=='string'||!text.trim()||text.includes(key))throw fail(502,'REVIEW_AI_FAILED','兼容服务没有返回可用内容');
+    return {text:text.trim(),input_tokens:data.usage?.prompt_tokens,output_tokens:data.usage?.completion_tokens};
+  }
   if(isGeminiModel(model))return askGemini({env,key,model,effort,system,user,maxTokens,timeoutMs});
   const provider=typeof env.REVIEW_AI_FETCH==='function'?env.REVIEW_AI_FETCH:fetch;
   let headers;
@@ -84,7 +95,7 @@ export async function askOpenAi({env,key,model,effort,system,user,maxTokens,time
     const body=JSON.stringify({model,store:false,max_output_tokens:maxTokens,...(withEffort?{reasoning:{effort}}:{}),
       input:[{role:'system',content:system},{role:'user',content:user}]});
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
-    try{return await provider('https://api.openai.com/v1/responses',{method:'POST',headers,body,redirect:'manual',signal:controller.signal});}
+    try{return await checkedFetch(provider,'https://api.openai.com/v1/responses',{method:'POST',headers,body,redirect:'manual',signal:controller.signal});}
     finally{clearTimeout(timer);}
   };
   let response,effortIgnored=false;
@@ -92,7 +103,7 @@ export async function askOpenAi({env,key,model,effort,system,user,maxTokens,time
     response=await send(Boolean(effort));
     if(response.status===400&&effort){await response.body?.cancel?.().catch(()=>{});response=await send(false);effortIgnored=true;}
   } catch(error) {
-    if(error?.status)throw error;
+    if(error?.status||error?.aiRetry)throw error;
     throw fail(504,'REVIEW_AI_TIMEOUT','等待模型超时或连接中断，没有保存结果');
   }
   if(!response.ok) {
@@ -108,6 +119,11 @@ export async function askOpenAi({env,key,model,effort,system,user,maxTokens,time
   return {text,effortIgnored,input_tokens:Number(data.usage?.input_tokens)||null,output_tokens:Number(data.usage?.output_tokens)||null};
 }
 /** Wrap one model call with the daily limit and a start/finish pair in the run log. */
+export function modelFor(entry,requested,env){
+  if(entry.type==='compatible')return entry.model;
+  if(entry.type==='gemini')return isGeminiModel(requested)?requested:env.GEMINI_FLASH_MODEL||'gemini-3.1-flash-lite';
+  return requested&&!isGeminiModel(requested)?requested:env.OPENAI_REVIEW_MODEL||'gpt-4o-mini';
+}
 export {run as runReviewAi};
 async function run(db,owner,env,feature,override,call) {
   const choice=await reviewAiChoice(db,owner,env,feature,override);
@@ -118,10 +134,13 @@ async function run(db,owner,env,feature,override,call) {
   const id=randomUUID(),started=Date.now(),log=entity.runs(spent.date),common={id,feature,model:choice.model,effort:choice.effort};
   await record(db,owner,'run',log,{...common,phase:'started'});
   try {
-    const result=await call(choice);
+    const result=await withKeys(db,env,'text',async entry=>{
+      const model=modelFor(entry,choice.model,env);
+      return {...await call({...choice,...entry,model}),model};
+    },choice.preferred);
     await record(db,owner,'run',log,{...common,phase:'finished',status:'succeeded',elapsed_ms:Date.now()-started,
       input_tokens:result.input_tokens,output_tokens:result.output_tokens,effort_ignored:result.effortIgnored});
-    return {...result,model:choice.model,effort:result.effortIgnored?'':choice.effort};
+    return {...result,model:result.model,effort:result.effortIgnored?'':choice.effort};
   } catch(error) {
     await record(db,owner,'run',log,{...common,phase:'finished',status:'failed',elapsed_ms:Date.now()-started,
       message:error?.status?String(error.message).slice(0,200):'内部错误'}).catch(()=>{});
@@ -233,7 +252,8 @@ async function state(db,owner,env,account,accountData) {
   const unlabelled=data.articles.filter(row=>!row.title_pattern&&!labels[row.id]).length;
   const library=await benchmarkArticles(db,owner,account);
   const published=enrichArticles(data,{account}).filter(row=>reviewPublishState(row)==='published');
-  return {account,configured:Boolean(server.key&&server.model),gemini_configured:Boolean(geminiSettings(env).key),default_model:server.model,settings,usage:await usage(db,owner,settings),runs,
+  const keys=await availableKeys(db,env);
+  return {account,configured:Boolean(keys.length),gemini_configured:keys.some(k=>k.type==='gemini'),default_model:server.model,settings,usage:await usage(db,owner,settings),runs,
     weekly:weekly.slice(0,8),titles:labels,patterns:patternStats(published,labels),benchmarks:notes,
     candidates:await proposedRules(db,owner,await currentBooks(db,owner)),
     pending:{titles:unlabelled,benchmarks:library.filter(row=>!notes[row.id]).length,weekly:seen.has(period.start)?null:period}};
@@ -284,7 +304,9 @@ async function breakdownBenchmarks(db,owner,env,account,input) {
   await record(db,owner,'benchmarks',entity.benchmarks(account),{items:found,model:result.model});
   return {done:Object.keys(found).length,remaining:Math.max(0,library.filter(row=>!notes[row.id]).length-Object.keys(found).length)};
 }
-async function models(env) {
+async function models(db,env) {
+  const keys=await availableKeys(db,env);
+  if(keys.some(k=>!k.id.startsWith("env-")))return {models:[...new Set(keys.map(k=>modelFor(k,"",env)))],default_model:modelFor(keys[0],"",env)};
   const server=openaiReviewSettings(env),gemini=await geminiModels(env);
   if(!server.key){
     if(gemini.length)return {models:gemini,default_model:server.model};
@@ -299,7 +321,7 @@ async function models(env) {
     const ids=(Array.isArray(data?.data)?data.data:[]).map(item=>item?.id).filter(id=>typeof id==='string'&&modelPattern.test(id)&&/^(gpt-|o\d|chatgpt-)/.test(id)&&
       !/(audio|realtime|tts|transcribe|image|embedding|moderation|search|instruct|codex)/.test(id));
     return {models:[...[...new Set(ids)].sort((a,b)=>b.localeCompare(a,undefined,{numeric:true})).slice(0,80),...gemini],default_model:server.model};
-  } catch(error){if(error?.status)throw error;throw fail(504,'REVIEW_AI_TIMEOUT','读取模型列表超时');}
+  } catch(error){if(error?.status||error?.aiRetry)throw error;throw fail(504,'REVIEW_AI_TIMEOUT','读取模型列表超时');}
   finally{clearTimeout(timer);}
 }
 /* Article pattern tags: free dimensions ("标题套路", "文章套路", later "文风套路") filled by the bot, one value per article.
@@ -357,7 +379,7 @@ export async function handleReviewAi({db,request,route,env,origin,owner,actorFor
     await actorFor(store,request,owner,env,origin);
     return json(await state(db,owner,env,accountOf(url.searchParams.get('account')||'V字'),accountData));
   }
-  if(route===base+'/models'&&method==='GET'&&!url.search){await actorFor(store,request,owner,env,origin);return json(await models(env));}
+  if(route===base+'/models'&&method==='GET'&&!url.search){await actorFor(store,request,owner,env,origin);return json(await models(db,env));}
   const action=/^\/review\/ai\/(settings|weekly|titles|benchmarks)$/.exec(route)?.[1];
   if(!action||url.search||method!==(action==='settings'?'PUT':'POST'))throw fail(404,'NOT_FOUND','AI 接口不存在');
   const actor=await actorFor(store,request,owner,env,origin,true);writeLimit(actor,owner);

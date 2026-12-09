@@ -110,7 +110,8 @@ export function voiceHint(s, ready, tap) {
   if (s.cancelling) return '松手取消';
   if (s.saving) return '正在保存…';
   if (!ready) return '准备麦克风…';
-  if (s.failedLive && s.liveReason) return `字幕没连上（${s.liveReason}），${tap ? '再点一下保存' : '松手保存'}并转成文字`;
+  if (s.failedLive && s.nativeId && s.liveReason) return `字幕没连上（${s.liveReason}），${tap ? '再点一下保存' : '松手保存'}并转成文字`;
+  if (s.failedLive) return '正在录音，录完出字';
   if (s.failedLive || (s.nativeId && !s.streamRequested)) return `正在录音，${tap ? '再点一下保存' : '松手保存'}并转成文字`;
   return (s.live ? '正在听，' : '请说话，') + (tap ? '再点一下保存' : '松手保存 · 上滑取消');
 }
@@ -167,6 +168,9 @@ export function voiceSettled(s) {
 function voiceOnEvent(s, raw) {
   let event; try { event = JSON.parse(raw); } catch { return; }
   const refused = voiceCommitRefused(event);
+  if (!s.streamRequested && !refused && ['error','conversation.item.input_audio_transcription.failed'].includes(event.type)) {
+    s.failedLive=true;s.live=false;s.liveReason='E1';voicePaint();return;
+  }
   if (s.streamRequested && !refused && ['error', 'conversation.item.input_audio_transcription.failed'].includes(event.type)) {
     const code = event.error?.code;
     if (typeof code === 'string' && /^[a-z0-9_.]{1,64}$/.test(code)) s.liveDetail = { ...s.liveDetail, peerError: code };
@@ -621,6 +625,7 @@ async function voiceUpload(blob, extraHeaders = {}) {
   // a gateway) is a failure, so a recording kept for retry is never let go as empty.
   const text = payload?.data?.text ?? payload?.text;
   if (typeof text !== 'string') throw new Error('语音识别失败，请稍后重试。');
+  if(payload?.data?.notice)toast(payload.data.notice,false,true);
   return text.trim();
 }
 

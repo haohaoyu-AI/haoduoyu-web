@@ -1,3 +1,4 @@
+import {aiKeyPanel,loadKeyList,registerKeySettings} from './ai-key-settings.mjs';
 import {state} from './core/state.mjs';
 import {renderAiSettings} from './pages/review-ai.mjs';
 import {loadReviewAi, loadReviewAiModels, reviewAiClick, reviewAiInput, reviewAiView, saveReviewAiSettings, watchReviewAi} from './review-ai-controller.mjs';
@@ -16,7 +17,7 @@ function paint() {
 }
 function register() {
   if (registered) return;
-  registered = true;
+  registered = true; registerKeySettings(refreshModels);
   watchReviewAi(paint);
   document.addEventListener('change', event => { if (visible() && event.target.closest?.('#ai-settings') && reviewAiInput(event.target)) paint(); });
   document.addEventListener('submit', event => { if (event.target.id !== 'ai-settings-form') return; event.preventDefault();
@@ -26,9 +27,13 @@ function register() {
     if (target && visible()) reviewAiClick(target, {account:state.account || 'V字'});
   });
 }
-export function aiSettingsPage() { register(); return renderAiSettings(reviewAiView().status === 'idle' ? {status:'loading'} : reviewAiView()); }
+export function aiSettingsPage() { register(); return aiKeyPanel()+renderAiSettings(reviewAiView().status === 'idle' ? {status:'loading'} : reviewAiView()); }
 export async function loadAiSettings() {
   register();
+  void loadKeyList();
+  await refreshModels();
+}
+async function refreshModels() {
   await loadReviewAi(state.account || 'V字', {force:true});
   if (reviewAiView().data?.configured) void loadReviewAiModels();
 }

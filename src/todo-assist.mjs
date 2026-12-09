@@ -29,7 +29,7 @@ export async function modelOff(db,env) {
   const owner=dailyNotesOwner(env);
   return {owner,off:(await reviewAiChoice(db,owner,env,'todo')).model===TODO_PARSE_OFF};
 }
-export const ask=(db,owner,env,system,user,maxTokens=500)=>runReviewAi(db,owner,env,'todo',{},choice=>askOpenAi({env,key:choice.key,model:choice.model,
+export const ask=(db,owner,env,system,user,maxTokens=500)=>runReviewAi(db,owner,env,'todo',{},choice=>askOpenAi({env,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,
   effort:choice.effort,system,user,maxTokens:choice.effort?Math.max(3000,maxTokens*3):maxTokens,timeoutMs:30000}));
 export const todayLine=today=>`今天：${today}（星期${WEEKDAYS[new Date(today+'T00:00:00Z').getUTCDay()]}）`;
 

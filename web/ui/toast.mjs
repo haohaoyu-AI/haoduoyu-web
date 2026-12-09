@@ -1,5 +1,6 @@
 import { $ } from "../core/dom.mjs";
-function toast(message, error = false) {
+function toast(message, error = false, once = false) {
+  if (once && Array.from($("#toasts").children).some(node => node.textContent === message)) return;
   const node = document.createElement("div");
   node.className = `toast${error ? " error" : ""}`;
   node.setAttribute("role", error ? "alert" : "status");

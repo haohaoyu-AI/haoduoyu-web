@@ -10,10 +10,10 @@ export const AI_FEATURES_SHOWN = [
   ['body', '每周把碎碎念里的大小便记录整理成一段小结。'],
   ['todo', '把“明天下午取快递”这样的一句话拆成日期和事项，确认后才添加。'],
   ['diagnosis', '内容复盘里，对单篇文章做一次分析。'],
-  ['recording', '桌面端录音选「OpenAI」时：先用 OpenAI 转成文字，再用这里选的模型整理要点。'],
+  ['recording', '桌面录音先转成文字，再按钥匙顺序整理要点。'],
 ];
 const MODELS_NOTE = '模型列表来自你的 API 账号。每个功能都可以选 OpenAI 或 Gemini 的模型。强度只对支持推理强度的模型有效，不支持时会自动忽略。';
-const GEMINI_MISSING = '服务器还没有放 Gemini 密钥，所以列表里只有 OpenAI 模型。放好后刷新这一页，Gemini 模型就会出现。';
+const GEMINI_MISSING = '还没有放 Gemini 密钥。可以在 AI 钥匙里添加一把。';
 const providerOf = id => /^gemini-/i.test(id) ? 'Gemini · ' : 'OpenAI · ';
 /** Small, fast models suit short jobs such as reading one to-do sentence. */
 // "gemini" itself contains "mini"; only a separate mini part counts.

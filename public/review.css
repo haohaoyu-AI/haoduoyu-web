@@ -529,6 +529,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .review-ai-note { display:flex; flex-wrap:wrap; gap:4px 16px; margin-top:8px; font-size:13px; line-height:1.5; }
 .review-ai-note b { margin-right:6px; color:var(--color-text-muted); font-weight:400; font-size:12px; }
 /* Settings → AI. */
+#ai-key-settings { margin-bottom:20px; }
 .ai-settings h2 { margin:20px 0 10px; font-size:17px; }
 .ai-settings h2:first-of-type { margin-top:0; }
 .ai-settings-table,.ai-runs-table { width:100%; border-collapse:collapse; font-size:14px; }

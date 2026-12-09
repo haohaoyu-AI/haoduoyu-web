@@ -36,6 +36,8 @@ test('Beijing day split and period ranges',()=>{
 
 test('focus sessions relay across devices and add up by day, label and todo',async t=>{
   const {call}=await setup(t);
+  // The offline hour below belongs entirely to one Beijing day.
+  t.mock.timers.enable({apis:['Date'],now:new Date('2026-12-08T04:00:00Z')});
   const empty=await call('GET','/focus/current');
   assert.equal(empty.status,200);assert.equal(empty.data.session,null);assert.equal(empty.data.today.total_seconds,0);
   assert.equal((await call('GET','/focus/current',undefined,{mode:'0'})).status,403);
@@ -53,6 +55,7 @@ test('focus sessions relay across devices and add up by day, label and todo',asy
   // 公司电脑看到进行中的专注，暂停、继续
   const current=(await call('GET','/focus/current')).data.session;
   assert.equal(current.id,sid);assert.equal(current.device,'家里电脑');
+  t.mock.timers.tick(1000);
   const paused=await call('POST','/focus/sessions/'+sid+'/pause',{version:1,device:'公司电脑'});
   assert.equal(paused.data.status,'paused');assert.equal(paused.data.device,'公司电脑');assert.equal(paused.data.running_since,null);
   assert.equal((await call('POST','/focus/sessions/'+sid+'/pause',{version:1})).data.version,2); // 重发

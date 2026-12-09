@@ -75,8 +75,94 @@ test('the desktop recording piece is transcribed with OpenAI and summarised with
   assert.equal(calls[0].init.headers.Authorization,'Bearer '+env.OPENAI_API_KEY);
   assert.match(calls[1].url,/\/v1\/responses$/);
   assert.match(JSON.parse(calls[1].init.body).input[1].content,/样片/);
-  await assert.rejects(handleRecordingProcess(db,new Request(origin+'/recording/process',{method:'POST',headers:{...headers,'Content-Type':'audio/wav'},body:audio}),env,origin),
+  await assert.rejects(handleRecordingProcess(db,new Request(origin+'/recording/process',{method:'POST',headers:{...headers,'Content-Type':'text/plain'},body:audio}),env,origin),
     error=>error.code==='UNSUPPORTED_AUDIO_TYPE');
   await assert.rejects(handleRecordingProcess(db,new Request(origin+'/recording/process',{method:'POST',headers:{Origin:'https://evil.example','Content-Type':'audio/mpeg'},body:audio}),env,origin),
     error=>error.status===401||error.status===403);
+});
+
+import {handleAiKeys,availableKeys,withKeys,checkedFetch} from '../src/ai-keys.mjs';
+test('batch import is atomic, encrypted and idempotent; list, movement and desktop processing share the selected keys',async t=>{
+  const {db,env,origin,headers}=setup(t);
+  env.AI_KEYS_ENCRYPTION_SECRET=randomBytes(32).toString('hex');
+  const make=(type,note)=>({type,note,key:randomBytes(24).toString('hex')});
+  const openai=make('openai','第一把'),gemini=make('gemini','备用');
+  const post=(action,body)=>handleAiKeys(db,new Request(origin+'/ai-keys/'+action,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify(body)}),'/ai-keys/'+action,env,origin);
+  await assert.rejects(post('import',{keys:[gemini,{...openai,type:'compatible',baseUrl:'https://example.invalid/v1',model:'m'}]}),/HTTPS/);
+  assert.ok((await availableKeys(db,env)).every(k=>k.id.startsWith('env-')));
+  const batch={keys:[gemini,openai]};
+  await post('import',batch);
+  const data=(await (await post('import',batch)).json()).data;
+  assert.deepEqual(data.keys.map(k=>k.last4),[openai.key.slice(-4),gemini.key.slice(-4)]);
+  assert.doesNotMatch(JSON.stringify(data),new RegExp(openai.key+'|'+gemini.key));
+  const row=await db.prepare("SELECT detail_json FROM matrix_audit WHERE id='ai-credential-list-v1'").first();
+  assert.doesNotMatch(row.detail_json,new RegExp(openai.key+'|'+gemini.key));
+  const moved=(await (await post('move',{id:data.keys[1].id,direction:-1})).json()).data;
+  assert.equal(moved.keys[0].type,'gemini');
+  await post('move',{id:data.keys[0].id,direction:-1});
+  const calls=[];
+  env.REVIEW_AI_FETCH=async(url,init)=>{
+    calls.push(url);
+    if(url.includes('openai.com'))return Response.json({error:{code:'credit_balance_exhausted'}},{status:400});
+    const body=JSON.parse(init.body),parts=body.contents[0].parts;
+    if(parts[1])assert.match(parts[0].text,/56:00/);
+    return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:parts[1]?'56:00 准备发样片。':'发样片'}]}}]});
+  };
+  const response=await handleRecordingProcess(db,new Request(origin+'/recording/process',{method:'POST',headers:{...headers,'Content-Type':'audio/wav',
+    'X-Recording-Start-Minute':'56'},body:new Uint8Array([1,2])}),env,origin);
+  const result=(await response.json()).data;
+  assert.equal(result.notice,'已改用 Gemini');assert.equal(result.transcript,'56:00 准备发样片。');assert.equal(result.analysis,'发样片');
+  assert.equal(calls.filter(url=>url.includes('openai.com')).length,1);
+});
+
+test('audio skips compatible keys; quota, HTTP failures and expiry drive the shared cooldown',async t=>{
+  const {db,env}=setup(t);
+  for(const [status,code] of [[400,'insufficient_quota'],[403,'RESOURCE_EXHAUSTED'],[429,''],[502,''],[402,'']]){
+    await db.prepare("DELETE FROM matrix_audit WHERE action='ai-keys.cooldown'").run();
+    const seen=[];
+    const invoke=()=>withKeys(db,env,'audio',async k=>{
+      seen.push(k.type);
+      await checkedFetch(async()=>k.type==='openai'?Response.json({error:{code}},{status}):Response.json({}),'https://mock.invalid',{});
+      return {text:'成功'};
+    });
+    assert.equal((await invoke()).notice,'已改用 Gemini');
+    await invoke();assert.deepEqual(seen,['openai','gemini','gemini']);
+    await db.prepare("UPDATE matrix_audit SET created_at=? WHERE action='ai-keys.cooldown'").bind(new Date(Date.now()-1800001).toISOString()).run();
+    await invoke();assert.deepEqual(seen.slice(-2),['openai','gemini']);
+    await assert.rejects(withKeys(db,env,'audio',()=>checkedFetch(async()=>new Response(null,{status:503}),'https://mock.invalid',{})),/额度不足或服务暂时不可用/);
+  }
+});
+
+test('a text-only compatible key is skipped for audio and never receives another provider credential',async t=>{
+  const {db,env,origin,headers}=setup(t);
+  env.AI_KEYS_ENCRYPTION_SECRET=randomBytes(32).toString('hex');
+  const compatible={type:'compatible',key:randomBytes(28).toString('hex'),baseUrl:'https://api.deepseek.com/v1',model:'deepseek-chat'};
+  const gemini={type:'gemini',key:randomBytes(27).toString('hex')};
+  const post=(action,body)=>handleAiKeys(db,new Request(origin+'/ai-keys/'+action,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    body:JSON.stringify(body)}),'/ai-keys/'+action,env,origin);
+  const items=(await (await post('import',{keys:[gemini,compatible]})).json()).data.keys;
+  await post('move',{id:items[1].id,direction:-1});
+  const read=await handleAiKeys(db,new Request(origin+'/ai-keys',{headers}),'/ai-keys',env,origin);
+  const listing=await read.json();
+  assert.deepEqual(listing.data.keys.map(k=>Object.keys(k).sort()),Array(2).fill(['id','last4','note','type']));
+  const calls=[];
+  env.REVIEW_AI_FETCH=async(url,init)=>{
+    calls.push(url);
+    if(url.includes('googleapis.com')){
+      assert.equal(init.headers['x-goog-api-key'],gemini.key);
+      return Response.json({candidates:[{finishReason:'STOP',content:{parts:[{text:'发样片。'}]}}]});
+    }
+    assert.equal(url,compatible.baseUrl+'/chat/completions');assert.equal(init.headers.Authorization,'Bearer '+compatible.key);
+    assert.equal(JSON.parse(init.body).model,compatible.model);
+    return Response.json({choices:[{message:{content:'准备样片'}}]});
+  };
+  const res=await handleRecordingProcess(db,new Request(origin+'/recording/process',{method:'POST',headers:{...headers,'Content-Type':'audio/webm'},
+    body:new Uint8Array([1,2])}),env,origin);
+  assert.equal((await res.json()).data.analysis,'准备样片');assert.equal(calls.length,2);
+  const original=listing.data.keys[0].id;
+  const next=(await (await post('replace',{id:original,key:randomBytes(20).toString('hex')})).json()).data.keys;
+  assert.notEqual(next[0].id,original);
+  const left=(await (await post('delete',{id:next[0].id})).json()).data.keys;
+  assert.equal(left.length,1);
 });
