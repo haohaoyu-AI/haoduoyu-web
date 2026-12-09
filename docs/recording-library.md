@@ -2,7 +2,7 @@
 
 开关 `RECORDING_LIBRARY=1` 才打开。默认关。关着的时候只有 `GET /api/v1/recordings/enabled` 返回 `{enabled:false}`，其余 `/recordings` 和 `/recording-sync` 都是 404。这个开关不放进 `/auth/me`。
 
-入口只在碎碎念页加第四个标签「录音」。其他页面、导航、底栏不动。手机 App 里点一下说话大按钮会弹出模式（随手记 / 日记 / 长录音）；按住仍是现在的随手记，包括预连。没有大按钮的网页，在录音库里点「录一段」。
+入口只在碎碎念页加第四个标签「录音」。其他页面、导航、底栏不动。手机 App 里点一下说话大按钮会弹出模式（随手记 / 日记 / 长录音），这一下不开麦克风，也不拆掉已经备好的实时连接。按住超过点按的那一下之后，仍是现在的随手记，包括预连。没有大按钮的网页，在录音库里点「录一段」。
 
 随手记仍按原来的路径写进当天碎碎念，同时在录音库留一条。日记按开录的北京时间算哪一天，可以改成昨天。长录音每 5 分钟存一段、传一段、转一段，网页最长 60 分钟，录完做一句话、要点、带时间点的提纲和金句。提纲上的时间是按每段字数估的，可能差几十秒。这次不改美国那台服务器，只把那边要用的接口留好。
 
@@ -32,7 +32,7 @@ DROP TABLE IF EXISTS matrix_recordings;
 
 ## 备份
 
-有这两张表时，备份格式是 `haoduoyu-matrix-d1-v22`（51 张恢复表，50 条查询）。还没建表时仍是 v21。分段没有用户列，按所属录音圈定后单独查询。恢复时先写录音，再写分段。目标库缺表时，先确认是空的，再补建。
+有这两张表时，备份格式是 `haoduoyu-matrix-d1-v22`（51 张恢复表，48 条查询，给免费版 50 条上限留余量）。还没建表时仍是 v21。分段没有用户列，按所属录音圈定后单独查询。恢复时先写录音，再写分段。目标库缺表时，先确认是空的，再补建。
 
 ## 留给美国服务器的归档接口
 
@@ -40,7 +40,7 @@ DROP TABLE IF EXISTS matrix_recordings;
 
 - `GET /api/v1/recording-sync/pending`：待搬的日记和长录音。每条有模式、算进哪天，以及四件套文字（目录、转写、AI 整理、本条说明）。随手记不在里面。
 - `GET /api/v1/recording-sync/diary/{YYYY-MM-DD}`：这一天已转好的日记录音文字。搬进 Drive 之后仍然返回文字。
-- `GET /api/v1/recording-sync/{id}/audio`：缓存里的音频。确认搬走之后是 404 `AUDIO_ARCHIVED`。
-- `POST /api/v1/recording-sync/{id}/archived`，正文是 `{drive_path, sha256}`。`sha256` 是各段拼起来的音频。成功后记下路径，删掉缓存，`audio_store` 改为 `drive`。
+- `GET /api/v1/recording-sync/{id}/segments/{seq}/audio`：某一段缓存音频。每一段本身就是完整可播的文件，不能把多段字节接成一个文件。只有一段时，`GET /api/v1/recording-sync/{id}/audio` 仍返回这一段；多段返回 409 `AUDIO_SEGMENTED`。确认搬走之后是 404 `AUDIO_ARCHIVED`。
+- `POST /api/v1/recording-sync/{id}/archived`。多段用 `{drive_path, segments:[{seq, sha256}]}`，校验和按段算。只有一段时，旧的 `{drive_path, sha256}` 仍可用。先把路径记进数据库，再删缓存。同一条路径再确认一次会把没删干净的缓存补掉。
 
 GET 签名覆盖方法和目标地址。POST 再绑内容摘要。列表里没有音频字节。

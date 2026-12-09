@@ -1,7 +1,7 @@
 // 录音库。开关 RECORDING_LIBRARY=1 才挂上这些接口（/recordings/enabled 除外）。
 // 音频不进这张表，走 recording-audio 那一层。随手记若已经带了转写，这里不再转第二次。
 import {createHash} from 'node:crypto';
-import {noteEditor} from './public-note-access.mjs';
+import {limitNoteWrites,noteEditor} from './public-note-access.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {audioFiles,transcribeAudio} from './ai-transcribe.mjs';
 import {askOpenAi,runReviewAi} from './review-ai.mjs';
@@ -141,6 +141,8 @@ async function putSegment(db,request,env,origin,owner,row,seq) {
   const startMs=Number.isSafeInteger(start)&&start>=0?start:(seq-1)*SEGMENT_MS;
   const durationMs=Number.isSafeInteger(duration)&&duration>0?duration:SEGMENT_MS;
   if((row.duration_ms||0)>LIMITS[row.mode]||startMs>LIMITS[row.mode])throw fail(400,'TOO_LONG','这段录音超过了这个模式的时长');
+  const skip=row.mode==='note'&&Boolean(row.transcript);
+  if(!skip)limitNoteWrites(owner,'recordings');
   const audio=await requireAudioStore(env);
   const used=await audio.bytesUsed();
   if(row.mode==='long'&&used+bytes.byteLength>cacheCeiling(env))throw fail(409,'AUDIO_CACHE_FULL','临时音频已经快满了，先等旧录音搬走再录长的');
@@ -151,21 +153,24 @@ async function putSegment(db,request,env,origin,owner,row,seq) {
       row.id,seq,startMs,durationMs,key,bytes.byteLength,'transcribing',now);
     refreshAudioBytes(store,row.id,owner,now,",status='transcribing',audio_store='buffer',audio_type=?",[type]);
   });
-  const skip=row.mode==='note'&&row.transcript;
   let transcript='',model='',error='';
-  if(skip)transcript=stampTranscript([{transcript:row.transcript,start_ms:startMs,duration_ms:durationMs}]);
+  if(skip)transcript=row.transcript;
   else {
+    // 先占住这一次尝试。请求在模型返回前断开时，次数也已经加上，不会无限重转。
+    await db.prepare('UPDATE matrix_recording_segments SET attempts=attempts+1,updated_at=? WHERE recording_id=? AND seq=?').bind(Date.now(),row.id,seq).run();
     try {
-      const result=await transcribeAudio(db,env,new Blob([bytes],{type}),env.REVIEW_AI_FETCH||fetch,Math.floor(startMs/60000));
-      transcript=result.text?stampTranscript([{transcript:result.text,start_ms:startMs,duration_ms:durationMs}]):'';
+      const minute=row.mode==='long'?Math.floor(startMs/60000):undefined;
+      const result=await transcribeAudio(db,env,new Blob([bytes],{type}),env.REVIEW_AI_FETCH||fetch,minute);
+      const text=typeof result.text==='string'?result.text:'';
+      transcript=text&&row.mode==='long'?stampTranscript([{transcript:text,start_ms:startMs,duration_ms:durationMs}]):text;
       model=result.model||'';
       if(!transcript)error='没有转出文字';
     } catch(caught) {error=caught?.status?caught.message:'转写失败';}
   }
   const status=transcript?'done':'failed';
   await writeRow(db,request,env,origin,async store=>{
-    store.queue('UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,attempts=attempts+?,updated_at=? WHERE recording_id=? AND seq=?',
-      status,transcript||null,model||null,error||null,skip?0:1,Date.now(),row.id,seq);
+    store.queue('UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,updated_at=? WHERE recording_id=? AND seq=?',
+      status,transcript||null,model||null,error||null,Date.now(),row.id,seq);
     const failed=!transcript;
     const recordingStatus=row.mode==='long'?(failed?'failed':'transcribing'):(failed?'failed':'done');
     const joined=recordingStatus==='done'?[...(await segmentsOf(db,row.id)).filter(seg=>seg.seq!==seq).map(seg=>seg.transcript).filter(Boolean),transcript].join('\n'):null;
@@ -192,6 +197,7 @@ async function organize(db,env,owner,row) {
 async function finishRecording(db,request,env,origin,owner,row) {
   if(request.headers.get('content-length')&&request.headers.get('content-length')!=='0')throw fail(400,'VALIDATION_ERROR','结束录音不需要正文');
   if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
+  if(row.status==='done')return load(db,owner,row.id);
   const segments=await segmentsOf(db,row.id);
   if((row.duration_ms||0)>LIMITS[row.mode])throw fail(400,'TOO_LONG','这段录音超过了这个模式的时长');
   const heard=segments.reduce((sum,seg)=>Math.max(sum,(seg.start_ms||0)+(seg.duration_ms||0)),row.duration_ms||0);
@@ -225,7 +231,15 @@ async function finishRecording(db,request,env,origin,owner,row) {
   });
   return load(db,owner,row.id);
 }
-async function retryRecording(db,request,env,origin,owner,row) {
+function changed(result) {
+  return Number(result?.meta?.changes)===1;
+}
+async function claimSegment(db,recordingId,seq) {
+  const now=Date.now();
+  const result=await db.prepare("UPDATE matrix_recording_segments SET attempts=attempts+1,status='transcribing',error=NULL,updated_at=? WHERE recording_id=? AND seq=? AND status='failed' AND attempts<3").bind(now,recordingId,seq).run();
+  return changed(result);
+}
+async function retryRecording(db,request,env,origin,owner,row,{one=false}={}) {
   if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
   const segments=await segmentsOf(db,row.id);
   const failed=segments.filter(seg=>seg.status!=='done');
@@ -242,21 +256,28 @@ async function retryRecording(db,request,env,origin,owner,row) {
   if(!failed.length)throw fail(409,'NOT_FAILED','这条录音没有要重试的部分');
   const audio=audioStoreFor(env);
   if(!audio)throw fail(503,'AUDIO_STORE_UNAVAILABLE','临时音频库还没接上，这段先留在设备里');
+  const queue=one?failed.slice(0,1):failed;
+  if(queue.length)limitNoteWrites(owner,'recordings');
   let anyFailed=false,lastError='';
-  for(const seg of failed) {
+  for(const seg of queue) {
+    if(!await claimSegment(db,row.id,seg.seq))continue;
     const bytes=seg.audio_key?await audio.get(seg.audio_key):new Uint8Array();
-    if(!bytes.byteLength){anyFailed=true;lastError='音频还没传上来';continue;}
     const type=row.audio_type||'audio/webm';
     let transcript='',model='',error='';
-    try {
-      const result=await transcribeAudio(db,env,new Blob([bytes],{type}),env.REVIEW_AI_FETCH||fetch,Math.floor((seg.start_ms||0)/60000));
-      transcript=result.text?stampTranscript([{transcript:result.text,start_ms:seg.start_ms||0,duration_ms:seg.duration_ms||0}]):'';
-      model=result.model||'';
-      if(!transcript)error='没有转出文字';
-    } catch(caught) {error=caught?.status?caught.message:'转写失败';}
+    if(!bytes.byteLength)error='音频还没传上来';
+    else {
+      try {
+        const minute=row.mode==='long'?Math.floor((seg.start_ms||0)/60000):undefined;
+        const result=await transcribeAudio(db,env,new Blob([bytes],{type}),env.REVIEW_AI_FETCH||fetch,minute);
+        const text=typeof result.text==='string'?result.text:'';
+        transcript=text&&row.mode==='long'?stampTranscript([{transcript:text,start_ms:seg.start_ms||0,duration_ms:seg.duration_ms||0}]):text;
+        model=result.model||'';
+        if(!transcript)error='没有转出文字';
+      } catch(caught) {error=caught?.status?caught.message:'转写失败';}
+    }
     if(!transcript){anyFailed=true;lastError=error;}
     await writeRow(db,request,env,origin,store=>{
-      store.queue('UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,attempts=attempts+1,updated_at=? WHERE recording_id=? AND seq=?',
+      store.queue('UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,updated_at=? WHERE recording_id=? AND seq=?',
         transcript?'done':'failed',transcript||null,model||null,error||null,Date.now(),row.id,seg.seq);
       store.expectChange();
     });
@@ -265,33 +286,47 @@ async function retryRecording(db,request,env,origin,owner,row) {
   const transcript=latest.map(seg=>seg.transcript).filter(Boolean).join('\n');
   const status=anyFailed||latest.some(seg=>seg.status!=='done')?'failed':row.mode==='long'?'transcribing':'done';
   await writeRow(db,request,env,origin,store=>{
-    store.queue('UPDATE matrix_recordings SET status=?,error=?,transcript=?,attempts=attempts+1,updated_at=? WHERE id=? AND user_id=?',
+    store.queue('UPDATE matrix_recordings SET status=?,error=?,transcript=?,updated_at=? WHERE id=? AND user_id=?',
       status,anyFailed?lastError:null,transcript||null,Date.now(),row.id,owner);
     store.expectChange();
   });
   if(status==='transcribing')return finishRecording(db,request,env,origin,owner,(await load(db,owner,row.id)).row);
   return load(db,owner,row.id);
 }
+async function dropAudio(env,id) {
+  const audio=audioStoreFor(env);
+  if(!audio)return true;
+  try {await audio.removePrefix(id+':');return true;}
+  catch {return false;}
+}
 async function purgeOld(db,env,owner) {
   const cutoff=Date.now()-KEEP_MS;
-  const rows=(await db.prepare('SELECT id FROM matrix_recordings WHERE user_id=? AND deleted_at IS NOT NULL AND deleted_at<?').bind(owner,cutoff).all()).results;
-  if(!rows.length)return;
-  const audio=audioStoreFor(env);
+  const rows=(await db.prepare('SELECT id FROM matrix_recordings WHERE user_id=? AND deleted_at IS NOT NULL AND deleted_at<? ORDER BY deleted_at LIMIT 10').bind(owner,cutoff).all()).results;
   for(const row of rows) {
-    if(audio)await audio.removePrefix(row.id+':').catch(()=>{});
-    await db.prepare('DELETE FROM matrix_recording_segments WHERE recording_id=?').bind(row.id).run();
-    await db.prepare('DELETE FROM matrix_recordings WHERE id=? AND user_id=?').bind(row.id,owner).run();
+    if(!await dropAudio(env,row.id))continue;
+    try {
+      await mutate(db,async store=>{
+        store.queue('DELETE FROM matrix_recording_segments WHERE recording_id=?',row.id);
+        store.queue('DELETE FROM matrix_recordings WHERE id=? AND user_id=? AND deleted_at IS NOT NULL',row.id,owner);
+        store.expectChange();
+        return {actor:null,response:null};
+      });
+    } catch {/* 下一轮再删 */}
   }
 }
 async function expireNoteAudio(db,env,owner) {
   const cutoff=Date.now()-NOTE_AUDIO_MS;
-  const rows=(await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND mode='note' AND audio_store IN ('buffer','r2') AND started_at<?").bind(owner,cutoff).all()).results;
-  if(!rows.length)return;
-  const audio=audioStoreFor(env);
+  const rows=(await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND mode='note' AND audio_store IN ('buffer','r2') AND started_at<? ORDER BY started_at LIMIT 10").bind(owner,cutoff).all()).results;
   const now=Date.now();
   for(const row of rows) {
-    if(audio)await audio.removePrefix(row.id+':').catch(()=>{});
-    await db.prepare("UPDATE matrix_recordings SET audio_store='none',audio_bytes=0,audio_type=NULL,updated_at=? WHERE id=? AND user_id=? AND mode='note'").bind(now,row.id,owner).run();
+    if(!await dropAudio(env,row.id))continue;
+    try {
+      await mutate(db,async store=>{
+        store.queue("UPDATE matrix_recordings SET audio_store='none',audio_bytes=0,audio_type=NULL,updated_at=? WHERE id=? AND user_id=? AND mode='note' AND audio_store IN ('buffer','r2')",now,row.id,owner);
+        store.expectChange();
+        return {actor:null,response:null};
+      });
+    } catch {/* 音频还在，不能标成已经删掉 */}
   }
 }
 async function listRecordings(db,request,env,origin,owner) {
@@ -307,15 +342,17 @@ async function listRecordings(db,request,env,origin,owner) {
   if(before&&!/^\d{4}-\d{2}-\d{2}$/.test(before))throw fail(400,'VALIDATION_ERROR','翻页日期无效');
   // 自动重试必须发生在列表查询之前，否则这次响应还是旧的失败状态。
   // 只有带了 CSRF 或公开写入头才转写：普通跨站 GET 不能拿着 cookie 去花钥匙的钱。
+  const staleAt=Date.now()-RETRY_GAP_MS;
+  await db.prepare("UPDATE matrix_recording_segments SET status='failed',error='转写没有完成',updated_at=? WHERE status='transcribing' AND updated_at<? AND recording_id IN (SELECT id FROM matrix_recordings WHERE user_id=?)").bind(Date.now(),staleAt,owner).run();
   const sideEffect=request.headers.get('x-csrf-token')||request.headers.get('x-public-business')==='1';
   if(sideEffect) {
-    const due=await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND status='failed' AND attempts<3 AND updated_at<? ORDER BY updated_at LIMIT 1").bind(owner,Date.now()-RETRY_GAP_MS).first();
+    const due=await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND status='failed' AND updated_at<? AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed' AND attempts<3) ORDER BY updated_at LIMIT 1").bind(owner,staleAt).first();
     if(due) {
       // 同源 GET 通常不带 Origin。自定义头已经挡住跨站请求，缺 Origin 时补上站点来源，校验才过得去。
       const headers=new Headers(request.headers);
       if(!headers.get('origin'))headers.set('origin',origin);
       const retryReq=new Request(request.url,{method:request.method,headers});
-      try {await retryRecording(db,retryReq,env,origin,owner,(await load(db,owner,due.id)).row);} catch {/* 列表照样返回，下一轮再试 */}
+      try {await retryRecording(db,retryReq,env,origin,owner,(await load(db,owner,due.id)).row,{one:true});} catch {/* 列表照样返回，下一轮再试 */}
     }
   }
   const today=beijingDay(Date.now());
@@ -397,22 +434,32 @@ function rangeResponse(bytes,type,header) {
   const slice=bytes.subarray(start,end+1);
   return new Response(slice,{status:206,headers:{...headers,'Content-Length':String(slice.byteLength),'Content-Range':'bytes '+start+'-'+end+'/'+total}});
 }
-async function audioResponse(db,env,row,header) {
-  if(row.audio_store==='drive')throw fail(404,'AUDIO_ARCHIVED','音频已经搬到 Drive');
-  if(!row.audio_store||row.audio_store==='none')throw fail(404,'AUDIO_MISSING','音频还没传上来');
+async function storedSegments(env,segments) {
   const audio=await requireAudioStore(env);
-  const segments=await segmentsOf(db,row.id);
-  const parts=[];
+  const found=[];
   for(const seg of segments) {
     if(!seg.audio_key)continue;
     const bytes=await audio.get(seg.audio_key);
-    if(bytes.byteLength)parts.push(bytes);
+    if(bytes.byteLength)found.push({seg,bytes});
   }
-  const total=parts.reduce((sum,part)=>sum+part.byteLength,0);
-  if(!total)throw fail(404,'AUDIO_MISSING','音频还没传上来');
-  const bytes=new Uint8Array(total);let offset=0;
-  for(const part of parts){bytes.set(part,offset);offset+=part.byteLength;}
-  return rangeResponse(bytes,row.audio_type||'application/octet-stream',header);
+  return found;
+}
+async function segmentAudioResponse(db,env,row,seq,header) {
+  if(row.audio_store==='drive')throw fail(404,'AUDIO_ARCHIVED','音频已经搬到 Drive');
+  if(!row.audio_store||row.audio_store==='none')throw fail(404,'AUDIO_MISSING','音频还没传上来');
+  const seg=(await segmentsOf(db,row.id)).find(item=>item.seq===seq);
+  const found=seg?await storedSegments(env,[seg]):[];
+  if(!found.length)throw fail(404,'AUDIO_MISSING','音频还没传上来');
+  return rangeResponse(found[0].bytes,row.audio_type||'application/octet-stream',header);
+}
+async function audioResponse(db,env,row,header) {
+  if(row.audio_store==='drive')throw fail(404,'AUDIO_ARCHIVED','音频已经搬到 Drive');
+  if(!row.audio_store||row.audio_store==='none')throw fail(404,'AUDIO_MISSING','音频还没传上来');
+  const found=await storedSegments(env,await segmentsOf(db,row.id));
+  if(!found.length)throw fail(404,'AUDIO_MISSING','音频还没传上来');
+  // 每一段都是完整的 WebM/MP4。拼字节会做出多段文件头，播放到第一段就断。
+  if(found.length!==1)throw fail(409,'AUDIO_SEGMENTED','这段录音有多段，请按段读取');
+  return rangeResponse(found[0].bytes,row.audio_type||'application/octet-stream',header);
 }
 const ARCHIVE_KEYS=Object.freeze({
   'haoduoyu-archive-vm-20261126':new Uint8Array([
@@ -473,8 +520,17 @@ async function verifySync(db,request,env,origin,route,{post=false,raw=null}={}) 
   if(batch?.[1]?.meta?.changes!==1)throw fail(409,'REPLAY_DETECTED','请求签名已使用，请生成新 nonce 重试');
 }
 function bundleTitle(row) {
-  const cleaned=String(row.title||'').replace(/[\\/:*?"<>|\u0000-\u001f]/g,' ').replace(/\s+/g,' ').trim();
+  const cleaned=String(row.title||'').replace(/\.\.+/g,'.').replace(/[\\/:*?"<>|\u0000-\u001f]/g,' ').replace(/\s+/g,' ').trim().replace(/^\.+|\.+$/g,'').trim();
   return [...cleaned].slice(0,40).join('')||(row.mode==='long'?'长录音':'日记');
+}
+function audioExt(type) {
+  const name=audioFiles[type]||'recording.webm';
+  const dot=name.lastIndexOf('.');
+  return dot<0?'.webm':name.slice(dot);
+}
+function audioName(type,seq,count) {
+  const ext=audioExt(type);
+  return count>1?'音频-'+String(seq).padStart(2,'0')+ext:'音频'+ext;
 }
 function bundleDir(row) {
   const month=String(row.business_day||'0000-00').slice(0,7);
@@ -488,12 +544,18 @@ function organizedOf(row) {
     return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:null;
   } catch {return null;}
 }
-function syncItem(row) {
+function syncItem(row,segments=[]) {
   const organized=organizedOf(row);
-  const audioName=row.audio_type==='audio/mp4'?'音频.mp4':'音频.webm';
+  const mine=segments.filter(seg=>seg.recording_id===row.id);
+  const count=mine.length;
+  const named=mine.map(seg=>({seq:seg.seq,start_ms:seg.start_ms||0,duration_ms:seg.duration_ms||0,bytes:Number(seg.bytes)||0,filename:audioName(row.audio_type,seg.seq,count)}));
+  const single=audioName(row.audio_type,named[0]?.seq||1,count>1?count:1);
   const transcript=row.transcript||'';
   const organizeMd=organizedMarkdown(organized);
   const bytes=text=>new TextEncoder().encode(text).byteLength;
+  const audioFilesList=named.length
+    ?named.map(seg=>({path:seg.filename,sha256:null,size:seg.bytes,role:'audio'}))
+    :[{path:single,sha256:null,size:Number(row.audio_bytes)||0,role:'audio'}];
   const description={
     note_id:row.id,
     note_type:row.mode==='diary'?'audio':'local_audio',
@@ -502,7 +564,7 @@ function syncItem(row) {
     transcript_complete:Boolean(String(transcript).trim()),
     content_complete:row.mode!=='long'||Boolean(organized),
     files:[
-      {path:audioName,sha256:null,size:Number(row.audio_bytes)||0,role:'audio'},
+      ...audioFilesList,
       {path:'语音转文字.md',sha256:null,size:bytes(transcript),role:'transcript'},
       {path:'AI整理.md',sha256:null,size:bytes(organizeMd),role:'ai'},
       {path:'本条说明.md',sha256:null,size:null,role:'sidecar'},
@@ -514,17 +576,65 @@ function syncItem(row) {
     duration_ms:Number(row.duration_ms)||0,audio_bytes:Number(row.audio_bytes)||0,audio_type:row.audio_type||null,
     drive_state:row.drive_state||'none',drive_path:row.drive_path||null,started_at:row.started_at,
     transcript,organized,
-    bundle:{dir:bundleDir(row),audio:audioName,transcript_md:transcript,organize_md:organizeMd,description},
+    bundle:{dir:bundleDir(row),audio:count>1?null:single,segments:named,transcript_md:transcript,organize_md:organizeMd,description},
   };
+}
+function hashList(body) {
+  if(body.segments==null)return null;
+  if(!Array.isArray(body.segments)||body.segments.length<1||body.segments.length>24)throw fail(400,'VALIDATION_ERROR','分段校验和无效');
+  const seen=new Set();
+  for(const item of body.segments) {
+    if(!item||typeof item!=='object'||Array.isArray(item)||!Number.isInteger(item.seq)||item.seq<1||seen.has(item.seq))
+      throw fail(400,'VALIDATION_ERROR','分段校验和无效');
+    if(typeof item.sha256!=='string'||!/^[a-f0-9]{64}$/.test(item.sha256))throw fail(400,'VALIDATION_ERROR','音频校验和无效');
+    seen.add(item.seq);
+  }
+  return body.segments;
+}
+async function markArchived(db,owner,id,drivePath) {
+  await mutate(db,async store=>{
+    store.queue("UPDATE matrix_recordings SET drive_state='done',drive_path=?,audio_store='drive',updated_at=? WHERE id=? AND user_id=? AND status='done' AND deleted_at IS NULL",
+      drivePath,Date.now(),id,owner);
+    store.expectChange();
+    return {actor:null,response:null};
+  });
+}
+async function confirmArchived(db,env,owner,row,body) {
+  const path=body.drive_path;
+  if(typeof path!=='string'||path.length<1||path.length>300||/[\u0000-\u001f]/.test(path)||path.includes('..'))
+    throw fail(400,'VALIDATION_ERROR','Drive 路径无效');
+  if(row.drive_state==='done'&&row.drive_path===path) {
+    if(!await dropAudio(env,row.id))throw fail(500,'AUDIO_CLEANUP_FAILED','归档已记下，缓存还没删干净，请再确认一次');
+    return json({id:row.id,drive_state:'done',drive_path:path,audio_store:'drive'});
+  }
+  if(row.drive_state==='done')throw fail(409,'DRIVE_PATH_CONFLICT','这条录音已经记过另一条 Drive 路径');
+  if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
+  if(row.status!=='done')throw fail(409,'NOT_READY','还没整理完，不能确认归档');
+  const listed=hashList(body);
+  if(!listed&&(typeof body.sha256!=='string'||!/^[a-f0-9]{64}$/.test(body.sha256)))throw fail(400,'VALIDATION_ERROR','音频校验和无效');
+  const found=await storedSegments(env,await segmentsOf(db,row.id));
+  if(!found.length)throw fail(409,'AUDIO_MISSING','缓存里已经没有这段音频');
+  const hashes=found.map(item=>({seq:item.seg.seq,sha256:createHash('sha256').update(item.bytes).digest('hex')}));
+  if(listed) {
+    const got=new Map(listed.map(item=>[item.seq,item.sha256]));
+    if(listed.length!==hashes.length||hashes.some(item=>got.get(item.seq)!==item.sha256))
+      throw fail(409,'AUDIO_HASH_MISMATCH','音频校验和与缓存不一致');
+  } else if(hashes.length!==1||hashes[0].sha256!==body.sha256) {
+    throw hashes.length>1?fail(409,'AUDIO_SEGMENTED','多段录音要按段提交校验和'):fail(409,'AUDIO_HASH_MISMATCH','音频校验和与缓存不一致');
+  }
+  await markArchived(db,owner,row.id,path);
+  if(!await dropAudio(env,row.id))throw fail(500,'AUDIO_CLEANUP_FAILED','归档已记下，缓存还没删干净，请再确认一次');
+  return json({id:row.id,drive_state:'done',drive_path:path,audio_store:'drive'});
 }
 async function handleSync(db,request,route,env,origin) {
   const owner=dailyNotesOwner(env);
   const pending=route==='/recording-sync/pending'&&request.method==='GET';
   const diary=/^\/recording-sync\/diary\/(\d{4}-\d{2}-\d{2})$/.exec(route);
+  const syncAudio=/^\/recording-sync\/([0-9a-f-]{36})\/segments\/(\d+)\/audio$/i.exec(route);
   const audio=/^\/recording-sync\/([0-9a-f-]{36})\/audio$/i.exec(route);
   const archived=/^\/recording-sync\/([0-9a-f-]{36})\/archived$/i.exec(route);
-  if(!pending&&!diary&&!audio&&!archived)throw fail(404,'NOT_FOUND','归档接口不存在');
-  if((pending||diary||audio)&&request.method!=='GET'||archived&&request.method!=='POST')throw fail(404,'NOT_FOUND','归档接口不存在');
+  if(!pending&&!diary&&!audio&&!syncAudio&&!archived)throw fail(404,'NOT_FOUND','归档接口不存在');
+  if((pending||diary||audio||syncAudio)&&request.method!=='GET'||archived&&request.method!=='POST')throw fail(404,'NOT_FOUND','归档接口不存在');
   let raw=null;
   if(archived)raw=await readBytes(request,8192);
   await verifySync(db,request,env,origin,route,{post:Boolean(archived),raw});
@@ -536,34 +646,18 @@ async function handleSync(db,request,route,env,origin) {
       ?`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode IN ('diary','long') AND status='done' AND drive_state IN ('pending','failed') ORDER BY started_at`
       :`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode='diary' AND business_day=? AND status='done' ORDER BY started_at`;
     const rows=(await db.prepare(sql).bind(...(pending?[owner]:[owner,diary[1]])).all()).results;
-    return json({items:rows.map(syncItem)});
+    const ids=rows.map(item=>item.id);
+    const segs=ids.length?(await db.prepare('SELECT recording_id,seq,start_ms,duration_ms,bytes FROM matrix_recording_segments WHERE recording_id IN ('+ids.map(()=>'?').join(',')+') ORDER BY seq').bind(...ids).all()).results:[];
+    return json({items:rows.map(item=>syncItem(item,segs))});
   }
-  const {row}=await load(db,owner,(audio||archived)[1]);
+  const {row}=await load(db,owner,(syncAudio||audio||archived)[1]);
   if(row.mode==='note')throw fail(404,'NOT_FOUND','随手记不进 Drive');
+  if(syncAudio)return segmentAudioResponse(db,env,row,Number(syncAudio[2]),request.headers.get('range'));
   if(audio)return audioResponse(db,env,row,request.headers.get('range'));
   let body;
   try {body=JSON.parse(new TextDecoder().decode(raw));} catch {throw fail(400,'VALIDATION_ERROR','归档回执无法读取');}
-  keysOf(body,['drive_path','sha256']);
-  if(typeof body.drive_path!=='string'||body.drive_path.length<1||body.drive_path.length>300||/[\u0000-\u001f]/.test(body.drive_path)||body.drive_path.includes('..'))
-    throw fail(400,'VALIDATION_ERROR','Drive 路径无效');
-  if(typeof body.sha256!=='string'||!/^[a-f0-9]{64}$/.test(body.sha256))throw fail(400,'VALIDATION_ERROR','音频校验和无效');
-  const bytes=await (async()=>{
-    const store=await requireAudioStore(env);
-    const segments=await segmentsOf(db,row.id);
-    const parts=[];
-    for(const seg of segments)if(seg.audio_key)parts.push(await store.get(seg.audio_key));
-    const total=parts.reduce((sum,part)=>sum+part.byteLength,0);
-    const out=new Uint8Array(total);let offset=0;
-    for(const part of parts){out.set(part,offset);offset+=part.byteLength;}
-    return out;
-  })();
-  if(!bytes.byteLength)throw fail(409,'AUDIO_MISSING','缓存里已经没有这段音频');
-  const hash=createHash('sha256').update(bytes).digest('hex');
-  if(hash!==body.sha256)throw fail(409,'AUDIO_HASH_MISMATCH','音频校验和与缓存不一致');
-  const store=await requireAudioStore(env);
-  await store.removePrefix(row.id+':');
-  await db.prepare("UPDATE matrix_recordings SET drive_state='done',drive_path=?,audio_store='drive',updated_at=? WHERE id=? AND user_id=?").bind(body.drive_path,Date.now(),row.id,owner).run();
-  return json({id:row.id,drive_state:'done',drive_path:body.drive_path,audio_store:'drive'});
+  keysOf(body,['drive_path','sha256','segments']);
+  return confirmArchived(db,env,owner,row,body);
 }
 export async function handleRecordings(db,request,route,env,origin) {
   if(route.startsWith('/recording-sync'))return handleSync(db,request,route,env,origin);
@@ -572,12 +666,17 @@ export async function handleRecordings(db,request,route,env,origin) {
   if(route==='/recordings'&&request.method==='GET')return listRecordings(db,request,env,origin,owner);
   if(route==='/recordings'&&request.method==='POST')return createRecording(db,request,env,origin,owner);
   const one=/^\/recordings\/([0-9a-f-]{36})$/i.exec(route);
+  const segmentAudio=/^\/recordings\/([0-9a-f-]{36})\/segments\/(\d+)\/audio$/i.exec(route);
   const segment=/^\/recordings\/([0-9a-f-]{36})\/segments\/(\d+)$/i.exec(route);
   const action=/^\/recordings\/([0-9a-f-]{36})\/(finish|retry|restore|audio)$/i.exec(route);
-  const id=(one||segment||action)?.[1];
+  const id=(one||segmentAudio||segment||action)?.[1];
   if(!id)throw fail(404,'NOT_FOUND','录音接口不存在');
   if(new URL(request.url).search&&!(one&&request.method==='GET'))throw fail(400,'VALIDATION_ERROR','不接受查询参数');
   const loaded=await load(db,owner,id);
+  if(segmentAudio) {
+    if(request.method!=='GET')throw fail(404,'NOT_FOUND','录音接口不存在');
+    return segmentAudioResponse(db,env,loaded.row,Number(segmentAudio[2]),request.headers.get('range'));
+  }
   if(segment) {
     if(request.method!=='PUT')throw fail(404,'NOT_FOUND','录音接口不存在');
     const saved=await putSegment(db,request,env,origin,owner,loaded.row,Number(segment[2]));

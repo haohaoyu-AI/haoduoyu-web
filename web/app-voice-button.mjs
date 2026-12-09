@@ -22,6 +22,7 @@ const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOI
 const VOICE_RETRANSCRIBE_TIMEOUT_MS = 90000;
 const VOICE_LIVE_LATE_MS = 300; // live text missing more than this much of the start → use the full local recording
 const VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1000, VOICE_BITS = 32000;
+let libraryPress = null;
 const nativeStreams = new Map();
 const recordings = new Map(), nativeBusy = new Set(), nativeFailures = new Map();
 const SHORT_RECORDING_MS = 55000;
@@ -796,6 +797,8 @@ async function voiceStart(event) {
   const native = hasNativeRecording();
   if (!native && !navigator.mediaDevices?.getUserMedia) { toast('这台手机暂不支持录音。', true); return; }
   const s = voiceCreateSession(); voiceSession = s;
+  // 录音库把开麦推迟到点按阈值之后。时长从真正按下算，松手才和现在的按住说话一样。
+  if (Number.isFinite(event?.pressedAt)) s.startedAt = event.pressedAt;
   s.pointerY = event.clientY; s.pointerId = event.pointerId;
   if (native) {
     s.nativeId = crypto.randomUUID();
@@ -1034,9 +1037,10 @@ async function voiceFinish(cancel) {
     voiceScheduleWarm();
     return;
   }
+  if (state.recordingLibrary) await recorderStopped;
   const held = state.recordingLibrary && s.chunks?.length ? {
     blob: new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' }),
-    startedAt: s.startedAt, durationMs: Math.max(0, Date.now() - s.startedAt),
+    startedAt: s.recordingAt || s.startedAt, durationMs: Math.max(0, endedAt - (s.recordingAt || s.startedAt)),
   } : null;
   voiceStopAll(s);
   await voiceSaveText(text, held);
@@ -1066,7 +1070,26 @@ async function voiceSaveText(text, held = null) {
   voiceScheduleWarm();
 }
 
+function voiceClearLibraryPress() {
+  if (!libraryPress) return;
+  clearTimeout(libraryPress.timer);
+  libraryPress = null;
+}
+function voiceArmLibraryPress(event) {
+  voiceClearLibraryPress();
+  const press = { pointerId: event.pointerId, at: Date.now(), y: event.clientY, cancelling: false };
+  libraryPress = press;
+  press.timer = setTimeout(() => {
+    if (libraryPress !== press || press.cancelling) return;
+    libraryPress = null;
+    void voiceStart({ clientY: press.y, pointerId: press.pointerId, pressedAt: press.at });
+  }, VOICE_TAP_MS);
+}
 function voiceOnMove(event) {
+  if (libraryPress && event.pointerId === libraryPress.pointerId) {
+    libraryPress.cancelling = libraryPress.y - event.clientY > VOICE_CANCEL_DISTANCE;
+    return;
+  }
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
@@ -1101,12 +1124,20 @@ function voiceEnterTap(s) {
   voicePaint();
 }
 function voiceOnUp(event) {
+  if (libraryPress && event.pointerId === libraryPress.pointerId) {
+    const press = libraryPress;
+    const tap = event.type === 'pointerup' && !press.cancelling && Date.now() - press.at < VOICE_TAP_MS;
+    voiceClearLibraryPress();
+    if (tap) recordingLibraryHooks().openSheet();
+    return;
+  }
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   s.pcm?.resume();
   if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type) && state.recordingLibrary) {
-    // 按住要和现在完全一样，所以按下时已经开始拿麦克风。点一下只是很快取消这次，再打开模式面板。
+    // 开关开着时，点按在确认之前不会拿麦克风。这里只处理按住已经开始之后的松开。
     s.done = true; voiceStopAll(s); voiceSession = null; voicePaint();
+    voiceScheduleWarm();
     recordingLibraryHooks().openSheet();
     return;
   }
@@ -1178,6 +1209,7 @@ export function mountAppVoiceButton() {
     event.preventDefault();
     if (voiceSession?.tap && !voiceSession.done) { if (!voiceSession.nativeId) haptic(); void voiceFinish(false); return; }
     try { button.setPointerCapture(event.pointerId); } catch {}
+    if (state.recordingLibrary && !hasNativeRecording()) { voiceArmLibraryPress(event); return; }
     void voiceStart(event);
   });
   button.addEventListener('pointermove', voiceOnMove);

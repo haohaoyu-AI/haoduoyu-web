@@ -19,10 +19,12 @@ function ensure(db) {
   return ready.get(db);
 }
 function asBytes(value) {
+  // 线上 D1 读 BLOB 经常给普通数组，不是 Uint8Array。漏掉这一支就会读出 0 字节。
   if(value==null)return new Uint8Array();
   if(value instanceof Uint8Array)return value;
   if(value instanceof ArrayBuffer)return new Uint8Array(value);
   if(ArrayBuffer.isView(value))return new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
+  if(Array.isArray(value))return Uint8Array.from(value);
   return new Uint8Array();
 }
 export function cacheCeiling(env) {
@@ -37,9 +39,8 @@ export function audioStoreFor(env) {
     async put(key,bytes) {
       await ensure(db);
       const data=asBytes(bytes);
-      await db.prepare('DELETE FROM recording_audio WHERE audio_key=?').bind(key).run();
-      if(!data.byteLength)return 0;
-      const batch=[];
+      // 删除和写入放在同一次 batch 里。分开执行时，插入失败会把原来的音频先删掉。
+      const batch=[db.prepare('DELETE FROM recording_audio WHERE audio_key=?').bind(key)];
       for(let part=0,offset=0;offset<data.byteLength;part++,offset+=AUDIO_CHUNK_BYTES) {
         batch.push(db.prepare('INSERT INTO recording_audio(audio_key,part,bytes) VALUES(?,?,?)').bind(key,part,data.subarray(offset,offset+AUDIO_CHUNK_BYTES)));
       }

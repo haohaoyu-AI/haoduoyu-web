@@ -360,27 +360,15 @@ function paintPane() {
     <div class="rl-actions">
       ${detail.transcript ? `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
         ui.tab === 'text' || detail.mode !== 'long' ? '复制全文' : '复制整理'}</button>` : ''}
-      ${detail.mode === 'long' && detail.status === 'done' && ui.tab === 'ai'
-        ? `<button class="btn" type="button" data-rl-action="reorganize" data-id="${esc(detail.id)}">${
-          icon('retry', 16)}重新整理</button>` : ''}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon('down', 16)}下载音频</button>` : ''}
       <button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>`
         : failed ? '' : `<button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除</button>`}
     </div>
   </section>
-  ${audio ? `<audio id="rl-audio" preload="metadata" src="/api/v1/recordings/${esc(detail.id)}/audio"></audio>` : ''}`;
+  ${audio ? '<audio id="rl-audio" preload="none"></audio>' : ''}`;
   applyRecordingMetrics(pane);
-  const node = pane.querySelector('#rl-audio');
-  if (node) {
-    node.playbackRate = ui.speed;
-    const bump = () => { ui.playing = !node.paused; paintPlayerTime(); };
-    node.addEventListener('timeupdate', bump);
-    node.addEventListener('loadedmetadata', bump);
-    node.addEventListener('play', bump);
-    node.addEventListener('pause', bump);
-    node.addEventListener('ended', bump);
-  }
+  wirePlayer(pane.querySelector('#rl-audio'));
   applyDetailChrome();
 }
 function playerHtml(detail) {
@@ -435,6 +423,52 @@ function linkTimes(text) {
   return esc(text).replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]/g, (_all, at) =>
     `<button type="button" class="rl-time" data-rl-action="outline" data-at="${at}">${at}</button>`);
 }
+function segmentSrc(detail, seq) {
+  return '/api/v1/recordings/' + detail.id + '/segments/' + seq + '/audio';
+}
+function segmentAt(detail, ms) {
+  const list = detail?.segments || [];
+  let chosen = list[0] || null;
+  for (const seg of list) if ((seg.start_ms || 0) <= ms) chosen = seg;
+  return chosen;
+}
+function placedMs(audio, detail) {
+  const seq = Number(audio?.dataset?.seq || 0);
+  const seg = (detail?.segments || []).find(item => item.seq === seq);
+  const at = audio && Number.isFinite(audio.currentTime) ? audio.currentTime * 1000 : 0;
+  return (seg?.start_ms || 0) + at;
+}
+function armPlayback(audio, detail, ms) {
+  const seg = segmentAt(detail, ms);
+  if (!audio || !seg) return;
+  const offset = Math.max(0, (ms - (seg.start_ms || 0)) / 1000);
+  if (audio.dataset.seq !== String(seg.seq)) {
+    audio.dataset.seq = String(seg.seq);
+    audio.src = segmentSrc(detail, seg.seq);
+  }
+  const place = () => {
+    if (Math.abs((audio.currentTime || 0) - offset) > 0.2) audio.currentTime = offset;
+  };
+  if (audio.readyState >= 1) place();
+  else audio.addEventListener('loadedmetadata', place, { once: true });
+}
+function wirePlayer(node) {
+  if (!node) return;
+  node.playbackRate = ui.speed;
+  const bump = () => { ui.playing = !node.paused; paintPlayerTime(); };
+  node.addEventListener('timeupdate', bump);
+  node.addEventListener('loadedmetadata', bump);
+  node.addEventListener('play', bump);
+  node.addEventListener('pause', bump);
+  node.addEventListener('ended', () => {
+    const list = ui.detail?.segments || [];
+    const index = list.findIndex(seg => String(seg.seq) === node.dataset.seq);
+    const next = list[index + 1];
+    if (!next) { ui.playing = false; paintPlayerTime(); return; }
+    armPlayback(node, ui.detail, next.start_ms || 0);
+    void node.play().catch(() => {});
+  });
+}
 function paintPlayerTime() {
   const audio = document.getElementById('rl-audio');
   const read = document.querySelector('#notes-recordings .rl-time-read');
@@ -444,8 +478,8 @@ function paintPlayerTime() {
   if (speed) speed.textContent = ui.speed + '×';
   if (play) play.innerHTML = icon(ui.playing ? 'pause' : 'play', 22);
   if (!read || !bar) return;
-  const current = audio && Number.isFinite(audio.currentTime) ? audio.currentTime * 1000 : 0;
-  const duration = audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : (ui.detail?.duration_ms || 0);
+  const current = audio ? placedMs(audio, ui.detail) : 0;
+  const duration = ui.detail?.duration_ms || 0;
   read.textContent = playerClock(current) + ' / ' + playerClock(duration);
   const ratio = duration ? Math.min(1, current / duration) : 0;
   const fill = bar.querySelector('i'), knob = bar.querySelector('b');
@@ -477,8 +511,12 @@ async function refresh(append) {
       const today = dailyNotesToday();
       const group = incoming.find(day => day.day === today) || { day: today, label: '今天 · ' + monthDay(today) + ' ' + weekday(today), items: [] };
       if (!incoming.includes(group)) incoming.unshift(group);
-      const known = new Set(incoming.flatMap(day => day.items.map(item => item.id)));
-      group.items.unshift(...locals.filter(item => !known.has(item.id)));
+      const known = new Map(incoming.flatMap(day => day.items.map(item => [item.id, item])));
+      for (const local of locals) {
+        const found = known.get(local.id);
+        if (!found) group.items.unshift(local);
+        else { found.status_label = '还没传上去'; found.localPending = true; }
+      }
     }
     ui.days = append ? mergeDays(ui.days, incoming) : incoming;
     setDot(ui.failed > 0);
@@ -548,6 +586,13 @@ async function settleReadyNotes() {
 }
 async function retryItem(id) {
   if (busy) return;
+  const item = findItem(id);
+  if (item?.localOnly || item?.localPending) {
+    await flushOutbox().catch(() => {});
+    await refresh(false);
+    toast('正在补传');
+    return;
+  }
   busy = true;
   try {
     let saved = await api('/recordings/' + id + '/retry', { method: 'POST' });
@@ -562,6 +607,15 @@ async function retryItem(id) {
 }
 async function removeItem(item) {
   try {
+    await outboxDeleteRecording(item.id);
+    if (item.localOnly || !item.version) {
+      if (ui.selected === item.id) { ui.selected = ''; ui.detail = null; paneKey = ''; }
+      pendingDelete = null;
+      closeDialog();
+      toast('已从这台设备拿掉');
+      await refresh(false);
+      return;
+    }
     await api('/recordings/' + item.id, { method: 'DELETE', body: { version: item.version } });
     if (ui.selected === item.id) { ui.selected = ''; ui.detail = null; paneKey = ''; }
     pendingDelete = null;
@@ -682,7 +736,7 @@ async function startRecording() {
   const { mime, contentType } = pickMime();
   rec = {
     mode: chosen.mode, title: clip(chosen.title, 40), day: chosen.day, startedAt: Date.now(),
-    stream, mime, contentType, seq: 0, savedMs: 0, pausedTotal: 0, pausedAt: 0, stopped: false, id: '',
+    stream, mime, contentType, seq: 0, savedMs: 0, pausedTotal: 0, pausedAt: 0, stopped: false, id: '', uploads: [],
   };
   closeSheet();
   paintOverlay();
@@ -702,21 +756,47 @@ async function startRecording() {
     rec.wake = wake;
     beginSlice(rec);
     rec.tick = setInterval(() => { if (rec) paintClock(); }, 1000);
-    rec.limit = setTimeout(() => { void stopRecording(); }, LIMITS[rec.mode]);
+    armLimit(rec);
   } catch (error) {
     toast(error?.message || '没能开始', true);
     await stopRecording(true);
   }
 }
+function sliceSpan(session, end = Date.now()) {
+  const openPause = session.pausedAt ? end - session.pausedAt : 0;
+  const duration = Math.max(1, end - session.segStart - (session.segPaused || 0) - openPause);
+  const start = Math.max(0, session.segStart - session.startedAt - (session.pausedBeforeSeg || 0));
+  return { start, duration };
+}
+function armLimit(session) {
+  clearTimeout(session.limit);
+  if (session.pausedAt || session.stopped) return;
+  const left = Math.max(0, LIMITS[session.mode] - elapsed(session));
+  session.limit = setTimeout(() => { void stopRecording(); }, left);
+}
+function armRotate(session) {
+  clearTimeout(session.rotate);
+  if (session.mode !== 'long' || session.pausedAt || session.stopped) return;
+  const recorded = Date.now() - session.segStart - (session.segPaused || 0);
+  session.rotate = setTimeout(() => { void rotateSlice(session); }, Math.max(0, SEGMENT_MS - recorded));
+}
+function trackUpload(session, job) {
+  const tracked = Promise.resolve(job).finally(() => {
+    session.uploads = (session.uploads || []).filter(item => item !== tracked);
+  });
+  (session.uploads || (session.uploads = [])).push(tracked);
+  return tracked;
+}
 function beginSlice(session) {
   session.chunks = [];
   session.segStart = Date.now();
+  session.segPaused = 0;
+  session.pausedBeforeSeg = session.pausedTotal || 0;
   const recorder = new MediaRecorder(session.stream, session.mime ? { mimeType: session.mime } : undefined);
   recorder.addEventListener('dataavailable', event => { if (event.data?.size) session.chunks.push(event.data); });
   recorder.start();
   session.recorder = recorder;
-  clearTimeout(session.rotate);
-  if (session.mode === 'long') session.rotate = setTimeout(() => { void rotateSlice(session); }, SEGMENT_MS);
+  armRotate(session);
   paintClock();
 }
 async function stopRecorder(session) {
@@ -731,12 +811,14 @@ async function stopRecorder(session) {
 async function rotateSlice(session) {
   if (rec !== session || session.stopped || session.pausedAt) return;
   const blob = await stopRecorder(session);
-  const duration = Date.now() - session.segStart;
-  const start = session.segStart - session.startedAt - session.pausedTotal;
+  const timing = sliceSpan(session);
   const seq = ++session.seq;
-  session.savedMs += duration;
+  session.savedMs += timing.duration;
   if (rec === session) beginSlice(session);
-  if (blob.size) void uploadOrKeep(session, seq, blob, Math.max(0, start), duration).catch(error => toast(error?.message || '这段先留在设备里', true));
+  if (!blob.size) return;
+  const job = uploadOrKeep(session, seq, blob, timing.start, timing.duration)
+    .catch(error => { toast(error?.message || '这段先留在设备里', true); throw error; });
+  trackUpload(session, job);
 }
 function elapsed(session) {
   return (session.pausedAt || Date.now()) - session.startedAt - session.pausedTotal;
@@ -796,13 +878,17 @@ async function togglePause() {
   const session = rec;
   if (!session?.recorder) return;
   if (session.pausedAt) {
-    session.pausedTotal += Date.now() - session.pausedAt;
+    const paused = Date.now() - session.pausedAt;
+    session.pausedTotal += paused;
+    session.segPaused = (session.segPaused || 0) + paused;
     session.pausedAt = 0;
     try { session.recorder.resume(); } catch { /* 有的浏览器没有暂停 */ }
-    if (session.mode === 'long') session.rotate = setTimeout(() => { void rotateSlice(session); }, SEGMENT_MS);
+    armRotate(session);
+    armLimit(session);
   } else {
     session.pausedAt = Date.now();
     clearTimeout(session.rotate);
+    clearTimeout(session.limit);
     try { session.recorder.pause(); } catch { /* 继续录也没关系 */ }
   }
   paintClock();
@@ -826,20 +912,32 @@ async function stopRecording(failed = false) {
   document.getElementById('rl-rec-layer')?.remove();
   rec = null;
   if (failed) return;
-  const duration = Math.max(1, Date.now() - session.segStart);
-  const start = Math.max(0, session.segStart - session.startedAt - session.pausedTotal);
+  const timing = sliceSpan(session);
   try {
-    if (session.mode === 'note') await finishLibraryNote(session, blob, Math.max(1, elapsed(session)));
-    else if (blob.size) {
-      const seq = ++session.seq;
-      await uploadOrKeep(session, seq, blob, start, duration);
-      if (session.id) await api('/recordings/' + session.id + '/finish', { method: 'POST' });
-    } else if (session.id) await api('/recordings/' + session.id + '/finish', { method: 'POST' });
-    toast(session.mode === 'note' ? '已存进碎碎念' : session.mode === 'long' ? '正在整理' : '已存进录音库');
+    if (session.mode === 'note') {
+      await finishLibraryNote(session, blob, Math.max(1, elapsed(session)));
+      toast('已存进碎碎念');
+    } else {
+      const finished = await finishUploaded(session, blob, timing);
+      toast(finished ? (session.mode === 'long' ? '正在整理' : '已存进录音库') : '联网后会补传并整理');
+    }
   } catch (error) {
+    if (session.id) await rememberFinish(session.id);
     toast(error?.message || '结尾没存好，音频还在这台设备上', true);
   }
   void refresh(false);
+}
+async function finishUploaded(session, blob, timing) {
+  if (session.id) await rememberFinish(session.id);
+  await Promise.allSettled(session.uploads || []);
+  if (blob.size) {
+    const seq = ++session.seq;
+    await uploadOrKeep(session, seq, blob, timing.start, timing.duration);
+  }
+  if (!session.id || await hasPendingSegment(session.id)) return false;
+  await api('/recordings/' + session.id + '/finish', { method: 'POST' });
+  await outboxDelete(session.id + ':finish');
+  return true;
 }
 async function finishLibraryNote(session, blob, durationMs) {
   let text = '';
@@ -970,18 +1068,35 @@ async function outboxAll() {
   db.close();
   return rows;
 }
+async function rememberFinish(recordingId) {
+  await outboxPut({ id: recordingId + ':finish', recordingId, finish: true, localOnly: false });
+}
+async function hasPendingSegment(recordingId) {
+  const rows = await outboxAll().catch(() => []);
+  return rows.some(row => row.recordingId === recordingId && !row.finish);
+}
+async function outboxDeleteRecording(recordingId) {
+  const rows = await outboxAll().catch(() => []);
+  for (const row of rows) if (row.recordingId === recordingId) await outboxDelete(row.id);
+}
 async function localCards() {
   const rows = await outboxAll().catch(() => []);
-  return rows.filter(row => row.localOnly).map(row => ({
-    id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), title: row.title || '',
-    started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: dailyNotesToday(),
-    status: 'failed', status_label: '还没传上去', preview: row.text || '', audio_store: 'none', audio_bytes: 0,
-    drive_state: 'none', segment_count: 0, version: 0, localOnly: true,
-  }));
+  const byId = new Map();
+  for (const row of rows) {
+    if (row.finish || byId.has(row.recordingId)) continue;
+    byId.set(row.recordingId, {
+      id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), title: row.title || '',
+      started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: dailyNotesToday(),
+      status: 'failed', status_label: '还没传上去', preview: row.text || '', audio_store: 'none', audio_bytes: 0,
+      drive_state: 'none', segment_count: 0, version: 0, localOnly: Boolean(row.localOnly),
+    });
+  }
+  return [...byId.values()];
 }
 async function flushOutbox() {
   const rows = await outboxAll().catch(() => []);
   for (const row of rows) {
+    if (row.finish) continue;
     try {
       if (row.localOnly) {
         const body = {
@@ -990,12 +1105,25 @@ async function flushOutbox() {
         };
         if (row.text) body.transcript = row.text;
         if (row.noteId) body.note_entry_id = row.noteId;
+        if (row.mode === 'diary' && row.businessDay) {
+          body.business_day = row.businessDay;
+          body.day_basis = 'manual';
+        }
         await api('/recordings', { method: 'POST', body });
         row.localOnly = false;
       }
       await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1);
       await outboxDelete(row.id);
     } catch { /* 下次打开再传 */ }
+  }
+  const left = await outboxAll().catch(() => []);
+  const pending = new Set(left.filter(row => !row.finish).map(row => row.recordingId));
+  for (const row of left) {
+    if (!row.finish || pending.has(row.recordingId)) continue;
+    try {
+      await api('/recordings/' + row.recordingId + '/finish', { method: 'POST' });
+      await outboxDelete(row.id);
+    } catch { /* 下次再结束 */ }
   }
 }
 
@@ -1050,30 +1178,30 @@ function audioNode() {
 function togglePlay() {
   const audio = audioNode();
   if (!audio) { toast(ui.detail?.audio_store === 'drive' ? '音频已经搬到 Drive' : '这段音频还没在库里', true); return; }
-  if (audio.paused) void audio.play().catch(() => toast('播放没有开始', true));
-  else audio.pause();
+  if (!audio.paused) { audio.pause(); return; }
+  if (!audio.dataset.seq) armPlayback(audio, ui.detail, 0);
+  void audio.play().catch(() => toast('播放没有开始', true));
 }
 function seekBy(seconds) {
   const audio = audioNode();
-  if (!audio) return;
-  audio.currentTime = Math.max(0, (audio.currentTime || 0) + seconds);
-  paintPlayerTime();
+  if (!audio || !ui.detail) return;
+  seekTo(Math.max(0, placedMs(audio, ui.detail) / 1000 + seconds));
 }
 function seekTo(seconds) {
   const audio = audioNode();
-  if (!audio) return;
-  audio.currentTime = Math.max(0, seconds);
+  if (!audio || !ui.detail) return;
+  armPlayback(audio, ui.detail, Math.max(0, seconds) * 1000);
   void audio.play().catch(() => {});
   paintPlayerTime();
 }
 function seekBar(target, event) {
   const audio = audioNode();
   const bar = target.closest('.rl-bar');
-  if (!audio || !bar || !audio.duration) return;
+  const duration = ui.detail?.duration_ms || 0;
+  if (!audio || !bar || !duration) return;
   const rect = bar.getBoundingClientRect();
   const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-  audio.currentTime = ratio * audio.duration;
-  paintPlayerTime();
+  seekTo(ratio * duration / 1000);
 }
 function cycleSpeed() {
   const index = SPEEDS.indexOf(ui.speed);
@@ -1095,12 +1223,19 @@ function downloadAudio() {
     toast('音频已经不在临时库里', true);
     return;
   }
-  const link = document.createElement('a');
-  link.href = '/api/v1/recordings/' + detail.id + '/audio';
-  link.download = (itemTitle(detail) || '录音') + (detail.audio_type === 'audio/mp4' ? '.m4a' : '.webm');
-  document.body.append(link);
-  link.click();
-  link.remove();
+  const segments = detail.segments?.length ? detail.segments : [{ seq: 0 }];
+  const ext = detail.audio_type === 'audio/mp4' ? '.m4a' : detail.audio_type === 'audio/mpeg' ? '.mp3' : '.webm';
+  for (const seg of segments) {
+    const link = document.createElement('a');
+    const many = segments.length > 1;
+    link.href = seg.seq
+      ? '/api/v1/recordings/' + detail.id + '/segments/' + seg.seq + '/audio'
+      : '/api/v1/recordings/' + detail.id + '/audio';
+    link.download = (itemTitle(detail) || '录音') + (many ? '-' + String(seg.seq).padStart(2, '0') : '') + ext;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
 }
 async function rename(id) {
   const detail = ui.detail?.id === id ? ui.detail : findItem(id);

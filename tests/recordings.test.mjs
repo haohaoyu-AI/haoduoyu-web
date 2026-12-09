@@ -7,6 +7,7 @@ import worker from '../dist/server/index.js';
 import {fixture} from './harness.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {RECORDING_DDL} from '../src/recording-schema.mjs';
+import {limitNoteWrites} from '../src/public-note-access.mjs';
 import {dayGroupLabel,monthDay,recordingStatusLabel} from '../src/recordings.mjs';
 import {formatStamp,parseOrganized,stampTranscript} from '../src/recording-organize.mjs';
 import {beijingDay} from '../src/lib/time.mjs';
@@ -99,6 +100,12 @@ test('recording stamps, labels and organized outline stay inside the transcript'
   assert.deepEqual(parsed.outline.map(item=>item.at),['00:00']);
 });
 
+test('recording transcription rate limit counts attempts without asking for a login',()=>{
+  const owner='rate-limit-owner';
+  for(let i=0;i<60;i++)limitNoteWrites(owner,'recordings',1_700_000_000_000);
+  assert.throws(()=>limitNoteWrites(owner,'recordings',1_700_000_000_000),error=>error.status===429&&error.code==='RECORDINGS_RATE_LIMIT');
+});
+
 test('migration 0033 matches the runtime recording DDL',async()=>{
   const sql=await readFile(new URL('../drizzle/0033_recordings.sql',import.meta.url),'utf8');
   assert.deepEqual(sql.split('--> statement-breakpoint').map(part=>part.trim()).filter(Boolean),[...RECORDING_DDL]);
@@ -167,6 +174,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   const diaryAudio=Buffer.alloc(80,7);
   const diarySeg=await call('/recordings/'+diaryId+'/segments/1',{method:'PUT',raw:diaryAudio,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'}});
   assert.equal(diarySeg.data.status,'done');assert.match(diarySeg.data.transcript,/绿萝/);
+  assert.doesNotMatch(diarySeg.data.transcript,/\[\d{1,3}:\d{2}\]/);
   assert.equal(diarySeg.data.status_label,'明早 6 点整理进 '+monthDay(yesterday)+' 日记');
 
   const longId=randomUUID(),lecture=Buffer.alloc(1200,9);
@@ -184,6 +192,9 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal(ranged.headers.get('content-range'),'bytes 0-9/'+lecture.length);
   assert.equal(ranged.bytes.length,10);
   assert.equal(ranged.headers.get('accept-ranges'),'bytes');
+  const rangedPart=await call('/recordings/'+longId+'/segments/1/audio',{headers:{Range:'bytes=0-9'}});
+  assert.equal(rangedPart.status,206);
+  assert.equal(rangedPart.bytes.compare(ranged.bytes),0);
 
   const pending=await call('/recording-sync/pending',{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/pending'})});
   assert.equal(pending.status,200);
@@ -196,6 +207,9 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.match(packed.bundle.organize_md,/要点/);
   assert.equal(packed.bundle.description.note_type,'local_audio');
   assert.equal(packed.bundle.audio,'音频.webm');
+  assert.equal(packed.bundle.segments.length,1);
+  assert.equal(packed.bundle.segments[0].filename,'音频.webm');
+  assert.equal(packed.bundle.segments[0].bytes,lecture.length);
   assert.ok(!pending.data.items.some(item=>item.id===noteId));
   const diarySync=await call('/recording-sync/diary/'+yesterday,{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/diary/'+yesterday})});
   const diaryItem=diarySync.data.items.find(item=>item.id===diaryId);
@@ -223,6 +237,46 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.match(kept.transcript,/绿萝/);
   assert.equal(kept.drive_state,'done');
   assert.equal((await call('/recordings/'+diaryId+'/audio')).error.code,'AUDIO_ARCHIVED');
+  const diaryAgain=await call('/recording-sync/'+diaryId+'/archived',{method:'POST',auth:false,origin:false,raw:diaryBody,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:diaryArchivedPath,method:'POST',raw:diaryBody})});
+  assert.equal(diaryAgain.status,200);
+  assert.equal(diaryAgain.data.drive_state,'done');
+
+  const oddId=randomUUID();
+  assert.equal((await call('/recordings',{method:'POST',json:{id:oddId,mode:'diary',source:'web',started_at:started,title:'../秘密..课'}})).status,200);
+  const oddAudio=Buffer.from('odd-title-audio');
+  assert.equal((await call('/recordings/'+oddId+'/segments/1',{method:'PUT',raw:oddAudio,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'4000'}})).status,200);
+  const oddPending=await call('/recording-sync/pending',{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/pending'})});
+  const oddItem=oddPending.data.items.find(item=>item.id===oddId);
+  assert.ok(oddItem);
+  assert.doesNotMatch(oddItem.bundle.dir,/\.\./);
+  const oddBody=Buffer.from(JSON.stringify({drive_path:oddItem.bundle.dir,sha256:createHash('sha256').update(oddAudio).digest('hex')}));
+  const oddPath='/api/v1/recording-sync/'+oddId+'/archived';
+  const oddArchived=await call('/recording-sync/'+oddId+'/archived',{method:'POST',auth:false,origin:false,raw:oddBody,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:oddPath,method:'POST',raw:oddBody})});
+  assert.equal(oddArchived.status,200);
+
+  const multiId=randomUUID(),first=Buffer.from('webm-part-one'),second=Buffer.from('webm-part-two');
+  assert.equal((await call('/recordings',{method:'POST',json:{id:multiId,mode:'long',source:'web',started_at:started-1000}})).status,200);
+  assert.equal((await call('/recordings/'+multiId+'/segments/1',{method:'PUT',raw:first,headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'300000'}})).status,200);
+  assert.equal((await call('/recordings/'+multiId+'/segments/2',{method:'PUT',raw:second,headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':'300000','X-Segment-Duration-Ms':'120000'}})).status,200);
+  const joined=await call('/recordings/'+multiId+'/audio');
+  assert.equal(joined.status,409);assert.equal(joined.error.code,'AUDIO_SEGMENTED');
+  const left=await call('/recordings/'+multiId+'/segments/1/audio');
+  const right=await call('/recordings/'+multiId+'/segments/2/audio');
+  assert.equal(left.status,200);assert.equal(left.bytes.compare(first),0);
+  assert.equal(right.bytes.compare(second),0);
+  assert.equal((await call('/recordings/'+multiId+'/finish',{method:'POST'})).data.status,'done');
+  const badJoin=Buffer.from(JSON.stringify({drive_path:'好多鱼录音/02-长录音/多段',sha256:createHash('sha256').update(Buffer.concat([first,second])).digest('hex')}));
+  const multiPath='/api/v1/recording-sync/'+multiId+'/archived';
+  const rejected=await call('/recording-sync/'+multiId+'/archived',{method:'POST',auth:false,origin:false,raw:badJoin,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:multiPath,method:'POST',raw:badJoin})});
+  assert.equal(rejected.status,409);assert.equal(rejected.error.code,'AUDIO_SEGMENTED');
+  const goodBody=Buffer.from(JSON.stringify({drive_path:'好多鱼录音/02-长录音/多段',segments:[{seq:1,sha256:createHash('sha256').update(first).digest('hex')},{seq:2,sha256:createHash('sha256').update(second).digest('hex')}]}));
+  const accepted=await call('/recording-sync/'+multiId+'/archived',{method:'POST',auth:false,origin:false,raw:goodBody,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:multiPath,method:'POST',raw:goodBody})});
+  assert.equal(accepted.status,200);assert.equal(accepted.data.audio_store,'drive');
+
+  const pubId=randomUUID();
+  const pub=await call('/recordings',{method:'POST',auth:false,headers:{'X-Public-Business':'1'},json:{id:pubId,mode:'note',source:'web',started_at:started,transcript:'公开模式也能记'}},{PUBLIC_BUSINESS_MODE:'1'});
+  assert.equal(pub.status,200);
+  assert.notEqual(pub.error?.code,'UNAUTHORIZED');
 
   const beforeCache=ai.calls.length;
   const crowded=randomUUID();

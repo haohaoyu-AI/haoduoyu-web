@@ -511,8 +511,9 @@ function validateRecordings(tables) {
 }
 // v21 把几张很小的表合成一条查询导出：免费版 D1 每次请求最多 50 条查询，v20 已经用满。
 // 长期会变大的 focus_sessions 单独查，避免一条结果超过 D1 单值大小上限。
-// v21 整次备份 48 条。v22 再单独查录音和分段（分段没有 user_id，按所属录音圈定），正好 50 条。音频不在这份备份里。
-const bundledTables=Object.freeze(['todo_preferences','openai_review_config','note_label_archives','diary_titles','widget_settings','todo_tags']);
+// 每日分数和标签名也并进这一条，给失败重试留余量。v21 整次备份 46 条。
+// v22 再单独查录音和分段（分段没有 user_id，按所属录音圈定），48 条，不再顶满 50。音频不在这份备份里。
+const bundledTables=Object.freeze(['todo_preferences','openai_review_config','note_label_archives','diary_titles','widget_settings','todo_tags','daily_scores','note_labels']);
 async function bundledRows(store,names,set,todoUserId) {
   const scoped=todoUserId!==undefined;
   const parts=names.map(name=>`(SELECT json_group_array(json_object(${set[name].map(field=>`'${field}',${field}`).join(',')})) FROM `+

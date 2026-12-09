@@ -41,6 +41,20 @@ test('network failure never masquerades as login; retry rechecks identity and ac
   assert.deepEqual(calls,['/auth/me','/auth/me','/recordings/enabled','/accounts']);assert.equal(shell,1);assert.equal(login,0);
 });
 
+test('a hanging recordings flag does not block the first shell',async()=>{
+  const app=client();let shell=0;
+  app.context.fakeApi=async path=>{
+    if(path==='/recordings/enabled')await new Promise(()=>{});
+    return path==='/auth/me'?{id:'public',username:'public',publicBusiness:true}:[];
+  };
+  app.context.fakeLogin=()=>{};
+  app.context.fakeShell=()=>shell++;
+  app.run('api=fakeApi;renderLogin=fakeLogin;renderShell=fakeShell;renderInitializationError=()=>{}');
+  await app.run('init()');
+  assert.equal(shell,1);
+  assert.equal(app.run('state.recordingLibrary'),false);
+});
+
 test('retry screen escapes an error message and wires the actual retry control',()=>{
   const app=client();let clicked=0;app.context.retryCallback=()=>clicked++;
   app.run('stopPageEntry=()=>{};closePopover=()=>{};renderInitializationError("<img src=x onerror=alert(1)>",retryCallback)');
