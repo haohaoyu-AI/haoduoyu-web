@@ -1,0 +1,254 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {createHash,generateKeyPairSync,randomBytes,randomUUID,sign} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import worker from '../dist/server/index.js';
+import {fixture} from './harness.mjs';
+import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
+import {RECORDING_DDL} from '../src/recording-schema.mjs';
+import {dayGroupLabel,monthDay,recordingStatusLabel} from '../src/recordings.mjs';
+import {formatStamp,parseOrganized,stampTranscript} from '../src/recording-organize.mjs';
+import {beijingDay} from '../src/lib/time.mjs';
+
+const DAY=86_400_000;
+const shiftDay=(day,n)=>new Date(Date.parse(day+'T00:00:00Z')+n*DAY).toISOString().slice(0,10);
+
+function audioDb() {
+  const db=new DatabaseSync(':memory:');
+  const bindable=sql=>{
+    const stmt=db.prepare(sql);
+    const bound=params=>({
+      bind(...args){return bound(args.map(value=>value instanceof Uint8Array?Buffer.from(value):value));},
+      async run(){const info=stmt.run(...(params||[]));return {meta:{changes:Number(info.changes??0)}};},
+      async first(){return stmt.get(...(params||[]))??null;},
+      async all(){return {results:stmt.all(...(params||[]))};},
+    });
+    return bound([]);
+  };
+  return {prepare:bindable,batch:statements=>Promise.all(statements.map(statement=>statement.run()))};
+}
+
+function fakeAi() {
+  const calls=[];
+  let tiny=0;
+  const fetch=async(url,init)=>{
+    calls.push(String(url));
+    if(String(url).includes('/audio/transcriptions')) {
+      const file=init.body.get('file');
+      const size=(await file.arrayBuffer()).byteLength;
+      if(size<=3) {
+        tiny+=1;
+        if(tiny<=2) return new Response(JSON.stringify({error:{message:'tiny'}}),{status:400,headers:{'Content-Type':'application/json'}});
+        return Response.json({text:'第二次转写成功。'});
+      }
+      if(size>=1000) return Response.json({text:'[00:00] 开场。[06:40] 供给。[24:15] 需求。[51:30] 货币。[1:22:05] 政策。[1:47:50] 小结。'});
+      return Response.json({text:'阳台的绿萝该浇水了。'});
+    }
+    if(String(url).includes('/v1/responses')) {
+      return Response.json({status:'completed',usage:{input_tokens:12,output_tokens:30},output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
+        title:'宏观经济学 第 7 讲',one_line:'供给、需求和货币放在一节课里讲完。',
+        points:['供给决定产量','需求决定价格'],
+        outline:[{at:'00:00',text:'开场'},{at:'06:40',text:'供给'},{at:'99:99',text:'这段时间不在转写里'}],
+        quotes:['价格是信号，不是目标。'],
+      })}]}]});
+    }
+    return new Response('unexpected',{status:500});
+  };
+  return {fetch,calls};
+}
+
+function ed25519Keypair() {
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+  return {privateKey,pubB64:publicKey.export({type:'spki',format:'der'}).subarray(-32).toString('base64')};
+}
+function signRecording({privateKey,keyid,origin,path,method='GET',raw=null,created,expires,nonce=randomBytes(16).toString('base64url')}) {
+  const now=Math.floor(Date.now()/1000);
+  const c=created??now,e=expires??(c+60);
+  const post=method==='POST';
+  const covered=post?'"@method" "@target-uri" "content-digest"':'"@method" "@target-uri"';
+  const sigParams=`(${covered});created=${c};expires=${e};nonce="${nonce}";keyid="${keyid}";alg="ed25519";tag="recording-sync-v1"`;
+  const digest=raw==null?null:'sha-256=:'+Buffer.from(createHash('sha256').update(raw).digest()).toString('base64')+':';
+  const lines=['"@method": '+method,'"@target-uri": '+origin+path];
+  if(post)lines.push('"content-digest": '+digest);
+  lines.push('"@signature-params": '+sigParams);
+  const sigB64=sign(null,Buffer.from(lines.join('\n'),'utf8'),privateKey).toString('base64');
+  const headers={'Signature-Input':'recording='+sigParams,'Signature':'recording=:'+sigB64+':'};
+  if(digest)headers['Content-Digest']=digest;
+  return headers;
+}
+
+test('recording stamps, labels and organized outline stay inside the transcript',()=>{
+  assert.equal(formatStamp(0),'00:00');
+  assert.equal(formatStamp(400000),'06:40');
+  assert.equal(formatStamp(4925000),'1:22:05');
+  assert.equal(monthDay('2026-12-09'),'12月9日');
+  assert.equal(dayGroupLabel('2026-12-09','2026-12-09'),'今天 · 12月9日 周三');
+  assert.equal(dayGroupLabel('2026-12-08','2026-12-09'),'昨天 · 12月8日 周二');
+  assert.equal(recordingStatusLabel({status:'recording',mode:'long'}),'正在录');
+  assert.equal(recordingStatusLabel({status:'transcribing',mode:'long'},4),'正在转文字 4 段');
+  assert.equal(recordingStatusLabel({status:'failed',mode:'note',audio_bytes:3,audio_store:'buffer'}),'没转成文字，音频已存好');
+  assert.equal(recordingStatusLabel({status:'failed',mode:'note',audio_bytes:0,audio_store:'none'}),'还没传上去');
+  assert.equal(recordingStatusLabel({status:'done',mode:'note',note_entry_id:'x'}),'已存进碎碎念');
+  assert.equal(recordingStatusLabel({status:'done',mode:'diary',business_day:'2026-12-09',drive_state:'pending'}),'明早 6 点整理进 12月9日 日记');
+  assert.equal(recordingStatusLabel({status:'done',mode:'diary',business_day:'2026-12-08',drive_state:'done'}),'已进 12月8日 日记');
+  assert.equal(recordingStatusLabel({status:'done',mode:'long'}),'AI 整理好了');
+  const stamped=stampTranscript([{transcript:'第一句。第二句。',start_ms:0,duration_ms:60000}]);
+  assert.match(stamped,/^\[00:00\] 第一句。/);
+  const parsed=parseOrganized(JSON.stringify({title:'课',one_line:'一句',points:['甲'],outline:[{at:'00:00',text:'开场'},{at:'99:99',text:'丢掉'}],quotes:['金句']}),stamped+'\n[00:00] 另有标记');
+  assert.deepEqual(parsed.outline.map(item=>item.at),['00:00']);
+});
+
+test('migration 0033 matches the runtime recording DDL',async()=>{
+  const sql=await readFile(new URL('../drizzle/0033_recordings.sql',import.meta.url),'utf8');
+  assert.deepEqual(sql.split('--> statement-breakpoint').map(part=>part.trim()).filter(Boolean),[...RECORDING_DDL]);
+});
+
+test('recording library flag, audio, retry, archive and backup',async t=>{
+  const app=await fixture(t),session=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  const off=await app.request('/api/v1/recordings/enabled',{session});
+  assert.deepEqual(off.data,{enabled:false});
+  assert.equal((await app.request('/api/v1/recordings',{session})).status,404);
+  assert.equal((await app.request('/api/v1/auth/me',{session})).data.recordingLibrary,undefined);
+  const ai=fakeAi(),audio=audioDb(),kp=ed25519Keypair();
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,
+    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
+  async function call(path,{method='GET',json,raw,headers={},auth=true,csrf=false,origin=true}={},extra) {
+    const h={...headers};
+    if(auth)h.Cookie=session.cookie;
+    if(auth&&(method!=='GET'||csrf))h['X-CSRF-Token']=session.csrfToken;
+    if(origin&&method!=='GET')h.Origin=app.origin;
+    if(json!==undefined)h['Content-Type']='application/json';
+    const response=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,headers:h,body:json!==undefined?JSON.stringify(json):raw}),extra?{...env,...extra}:env);
+    const bytes=Buffer.from(await response.arrayBuffer());
+    const type=response.headers.get('content-type')||'';
+    const parsed=type.includes('json')?JSON.parse(bytes.toString('utf8')):null;
+    return {status:response.status,headers:response.headers,bytes,data:parsed?.data,error:parsed?.error};
+  }
+  assert.deepEqual((await call('/recordings/enabled')).data,{enabled:true});
+  assert.equal((await call('/recordings',{auth:false})).status,401);
+  assert.equal((await call('/recordings',{headers:{Authorization:'Bearer not-a-real-key'}})).status,403);
+
+  const started=Date.now(),today=beijingDay(started),yesterday=shiftDay(today,-1);
+  const noteId=randomUUID(),entryId=randomUUID();
+  const noteBody={id:noteId,mode:'note',source:'app',started_at:started,duration_ms:42000,transcript:'下午三点去楼下取快递。',note_entry_id:entryId};
+  const created=await call('/recordings',{method:'POST',json:noteBody});
+  assert.equal(created.status,200);
+  assert.equal(created.data.status,'done');
+  assert.equal(created.data.drive_state,'none');
+  assert.equal(created.data.note_entry_id,entryId);
+  assert.equal(created.data.version,1);
+  assert.equal(ai.calls.length,0);
+  const again=await call('/recordings',{method:'POST',json:noteBody});
+  assert.equal(again.status,200);assert.equal(again.data.id,noteId);
+  assert.equal((await call('/recordings',{method:'POST',json:{...noteBody,started_at:started-1000}})).error.code,'IDEMPOTENCY_CONFLICT');
+  const segment=await call('/recordings/'+noteId+'/segments/1',{method:'PUT',raw:Buffer.from('webm-note'),headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'42000'}});
+  assert.equal(segment.status,200);assert.equal(segment.data.status,'done');assert.equal(ai.calls.length,0);
+
+  const manual=await call('/recordings',{method:'POST',json:{id:randomUUID(),mode:'diary',source:'web',started_at:started,day_basis:'manual'}});
+  assert.equal(manual.data.business_day,yesterday);assert.equal(manual.data.day_basis,'manual');assert.equal(manual.data.drive_state,'pending');
+  const picked=await call('/recordings',{method:'POST',json:{id:randomUUID(),mode:'diary',source:'app',started_at:started,business_day:yesterday,day_basis:'manual'}});
+  assert.equal(picked.data.business_day,yesterday);
+  assert.equal((await call('/recordings',{method:'POST',json:{id:randomUUID(),mode:'diary',source:'web',started_at:started,business_day:shiftDay(today,-2)}})).status,400);
+
+  const failedId=randomUUID(),otherFailed=randomUUID();
+  assert.equal((await call('/recordings',{method:'POST',json:{id:failedId,mode:'note',source:'web',started_at:started}})).status,200);
+  assert.equal((await call('/recordings',{method:'POST',json:{id:otherFailed,mode:'note',source:'web',started_at:started-1000}})).status,200);
+  const failed=await call('/recordings/'+failedId+'/segments/1',{method:'PUT',raw:Buffer.from([1,2,3]),headers:{'Content-Type':'audio/webm'}});
+  assert.equal(failed.data.status,'failed');assert.match(failed.data.status_label,/没转成文字/);
+  const other=await call('/recordings/'+otherFailed+'/segments/1',{method:'PUT',raw:Buffer.from([4,5,6]),headers:{'Content-Type':'audio/webm'}});
+  assert.equal(other.data.status,'failed');
+  const retried=await call('/recordings/'+failedId+'/retry',{method:'POST'});
+  assert.equal(retried.status,200);assert.equal(retried.data.status,'done');assert.match(retried.data.transcript,/第二次转写成功/);
+
+  const diaryId=randomUUID();
+  assert.equal((await call('/recordings',{method:'POST',json:{id:diaryId,mode:'diary',source:'app',started_at:started-3600_000,business_day:yesterday,day_basis:'manual'}})).status,200);
+  const diaryAudio=Buffer.alloc(80,7);
+  const diarySeg=await call('/recordings/'+diaryId+'/segments/1',{method:'PUT',raw:diaryAudio,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'}});
+  assert.equal(diarySeg.data.status,'done');assert.match(diarySeg.data.transcript,/绿萝/);
+  assert.equal(diarySeg.data.status_label,'明早 6 点整理进 '+monthDay(yesterday)+' 日记');
+
+  const longId=randomUUID(),lecture=Buffer.alloc(1200,9);
+  assert.equal((await call('/recordings',{method:'POST',json:{id:longId,mode:'long',source:'desktop',started_at:started-7200_000,duration_ms:0}})).data.status,'recording');
+  const saved=await call('/recordings/'+longId+'/segments/1',{method:'PUT',raw:lecture,headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'300000'}});
+  assert.equal(saved.data.status,'transcribing');assert.match(saved.data.status_label,/正在转文字 1 段/);
+  const finished=await call('/recordings/'+longId+'/finish',{method:'POST'});
+  assert.equal(finished.status,200);assert.equal(finished.data.status,'done');
+  assert.equal(finished.data.title,'宏观经济学 第 7 讲');
+  assert.equal(finished.data.duration_ms,300000);
+  assert.deepEqual(finished.data.organized.outline.map(item=>item.at),['00:00','06:40']);
+  assert.equal(finished.data.organized.quotes[0],'价格是信号，不是目标。');
+  const ranged=await call('/recordings/'+longId+'/audio',{headers:{Range:'bytes=0-9'}});
+  assert.equal(ranged.status,206);
+  assert.equal(ranged.headers.get('content-range'),'bytes 0-9/'+lecture.length);
+  assert.equal(ranged.bytes.length,10);
+  assert.equal(ranged.headers.get('accept-ranges'),'bytes');
+
+  const pending=await call('/recording-sync/pending',{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/pending'})});
+  assert.equal(pending.status,200);
+  assert.ok(pending.data.items.some(item=>item.id===longId));
+  assert.ok(!pending.data.items.some(item=>item.id===noteId));
+  const diarySync=await call('/recording-sync/diary/'+yesterday,{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/diary/'+yesterday})});
+  assert.ok(diarySync.data.items.some(item=>item.id===diaryId));
+  const archivedBody=Buffer.from(JSON.stringify({drive_path:'好多鱼录音 / 02-长录音 / 2026-12',sha256:createHash('sha256').update(lecture).digest('hex')}));
+  const archivedPath='/api/v1/recording-sync/'+longId+'/archived';
+  const archivedHeaders=signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:archivedPath,method:'POST',raw:archivedBody});
+  const archived=await call('/recording-sync/'+longId+'/archived',{method:'POST',auth:false,origin:false,raw:archivedBody,headers:archivedHeaders});
+  assert.equal(archived.status,200);assert.equal(archived.data.audio_store,'drive');assert.equal(archived.data.drive_state,'done');
+  const missing=await call('/recordings/'+longId+'/audio');
+  assert.equal(missing.status,404);assert.equal(missing.error.code,'AUDIO_ARCHIVED');
+  const replay=await call('/recording-sync/'+longId+'/archived',{method:'POST',auth:false,origin:false,raw:archivedBody,headers:archivedHeaders});
+  assert.equal(replay.status,409);assert.equal(replay.error.code,'REPLAY_DETECTED');
+
+  const beforeCache=ai.calls.length;
+  const crowded=randomUUID();
+  assert.equal((await call('/recordings',{method:'POST',json:{id:crowded,mode:'long',source:'web',started_at:started}})).status,200);
+  const full=await call('/recordings/'+crowded+'/segments/1',{method:'PUT',raw:Buffer.alloc(20,1),headers:{'Content-Type':'audio/webm'}},{RECORDING_AUDIO_CACHE_BYTES:'10'});
+  assert.equal(full.status,409);assert.equal(full.error.code,'AUDIO_CACHE_FULL');
+  assert.equal(ai.calls.length,beforeCache);
+
+  const removed=await call('/recordings/'+noteId,{method:'DELETE',json:{version:1}});
+  assert.equal(removed.status,200);assert.ok(removed.data.deleted_at);assert.match(removed.data.status_label,/30 天内能找回/);
+  const restored=await call('/recordings/'+noteId+'/restore',{method:'POST'});
+  assert.equal(restored.status,200);assert.equal(restored.data.deleted_at,null);assert.equal(restored.data.version,3);
+
+  await app.db.prepare('UPDATE matrix_recordings SET updated_at=? WHERE id=?').bind(Date.now()-11*60*1000,otherFailed).run();
+  const listed=await call('/recordings',{csrf:true,origin:false});
+  assert.equal(listed.status,200);
+  const recovered=listed.data.days.flatMap(day=>day.items).find(item=>item.id===otherFailed);
+  assert.equal(recovered.status,'done');
+  assert.ok(listed.data.failed_count>=0);
+  const staleId=randomUUID(),staleAt=Date.now()-31*DAY;
+  await app.db.prepare('INSERT INTO matrix_recordings(id,user_id,mode,source,status,business_day,started_at,deleted_at,version,created_at,updated_at,drive_state,audio_store,day_basis) VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?,?)')
+    .bind(staleId,owner,'note','web','done','2020-01-01',Date.UTC(2020,0,1),staleAt,staleAt,staleAt,'none','none','recording').run();
+  await call('/recordings',{csrf:true,origin:false});
+  assert.equal(await app.db.prepare('SELECT id FROM matrix_recordings WHERE id=?').bind(staleId).first(),null);
+
+  const backup=await exportBackup(app.db,{todoUserId:owner});
+  assert.equal(backup.data.format,'haoduoyu-matrix-d1-v22');
+  assert.equal(backup.data.tables.recordings.find(row=>row.id===longId).drive_state,'done');
+  assert.ok(backup.data.tables.recording_segments.some(row=>row.recording_id===diaryId&&row.seq===1));
+  const target=await fixture(t,{bootstrap:false});
+  await restoreIntoEmptyDatabase(target.db,backup,{allowEmptyRestore:true});
+  assert.equal((await target.db.prepare('SELECT title FROM matrix_recordings WHERE id=?').bind(longId).first()).title,'宏观经济学 第 7 讲');
+  assert.equal((await target.db.prepare('SELECT count(*) AS n FROM matrix_recording_segments WHERE recording_id=?').bind(diaryId).first()).n,1);
+});
+
+test('recording tables are created on first use and the flag query does not create them',async t=>{
+  const app=await fixture(t,{migrationCount:33}),session=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  const names=async()=>(await app.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'matrix_recording%' ORDER BY name").all()).results.map(row=>row.name);
+  assert.deepEqual(await names(),[]);
+  assert.equal((await app.request('/api/v1/recordings',{session})).status,404);
+  assert.deepEqual(await names(),[]);
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',OPENAI_API_KEY:'synthetic-transcription-key'};
+  const enabled=await worker.fetch(new Request(app.origin+'/api/v1/recordings/enabled'),env);
+  assert.equal(enabled.status,200);
+  assert.deepEqual(await enabled.json(),{data:{enabled:true}});
+  assert.deepEqual(await names(),[]);
+  const created=await worker.fetch(new Request(app.origin+'/api/v1/recordings',{method:'POST',headers:{Cookie:session.cookie,'X-CSRF-Token':session.csrfToken,Origin:app.origin,'Content-Type':'application/json'},
+    body:JSON.stringify({id:randomUUID(),mode:'note',source:'web',started_at:Date.now(),transcript:'只建表。'})}),env);
+  assert.equal(created.status,200);
+  assert.deepEqual(await names(),['matrix_recording_segments','matrix_recordings']);
+});

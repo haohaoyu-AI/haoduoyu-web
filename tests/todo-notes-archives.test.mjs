@@ -42,7 +42,7 @@ test('notes and archived templates preserve history, protect versions, and appea
   assert.equal(window.data.todos.find(row=>row.source_id===todo.id).note,'未完成：等待回复');
   assert.equal((await req('/todos','POST',{id:randomUUID(),date:'2026-11-06',text:template.text,template_id:template.id})).status,404);
   const backup=await exportBackup(app.db);
-  assert.equal(backup.data.format,'haoduoyu-matrix-d1-v21');
+  assert.equal(backup.data.format,'haoduoyu-matrix-d1-v22');
   assert.equal(backup.data.tables.todos[0].note,'未完成：等待回复');
   assert.ok(backup.data.tables.todo_templates[0].archived_at);
   const target=await fixture(t,{bootstrap:false});
@@ -53,7 +53,7 @@ test('notes and archived templates preserve history, protect versions, and appea
   const old=structuredClone(backup.data); old.format='haoduoyu-matrix-d1-v14';
   // Only verified-empty collections introduced after v14 may be omitted.
   for(const name of Object.keys(old.tables).filter(name=>name.startsWith('review_')||name.startsWith('openai_review_')||
-    ['daily_scores','diary_titles','focus_sessions','widget_settings','todo_tags'].includes(name))) {
+    ['daily_scores','diary_titles','focus_sessions','widget_settings','todo_tags','recordings','recording_segments'].includes(name))) {
     assert.deepEqual(old.tables[name],[],'legacy fixture cannot hide records: '+name);
     delete old.tables[name];
   }

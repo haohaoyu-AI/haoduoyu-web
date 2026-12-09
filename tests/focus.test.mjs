@@ -171,7 +171,7 @@ test('backup v21 carries focus records, widget tags and todo tags, and restores 
   assert.equal((await call('PUT','/widget-settings',{tags:['生活','全部'],version:0})).status,200);
   assert.equal((await call('PUT','/todo-tags/'+todo,{tag:'工作'})).status,200);
   const full=await exportBackup(app.db),mine=await exportBackup(app.db,{todoUserId:owner});
-  assert.equal(full.data.format,'haoduoyu-matrix-d1-v21');
+  assert.equal(full.data.format,'haoduoyu-matrix-d1-v22');
   assert.equal(full.data.tables.focus_sessions[0].id,sid);assert.equal(mine.data.tables.widget_settings[0].tags_json,'["生活","全部"]');
   assert.deepEqual((await exportBackup(app.db,{todoUserId:randomUUID()})).data.tables.todo_tags,[]);
   const target=await fixture(t,{bootstrap:false});

@@ -3,7 +3,8 @@ import { nativePcmStream } from './core/native-record-pcm.mjs';
 import { nativeRecordStorage } from './core/native-record-storage.mjs';
 import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
 import { navigate } from './controller.mjs';
-import { saveRecordedNote, editFloatingNote, loadFloatingNotes, newFloatingNote, sendFloatingNote } from './daily-notes-controller.mjs';
+import { saveRecordedNote, editFloatingNote, loadFloatingNotes, newFloatingNote, sendFloatingNote, floatingNotesSnapshot } from './daily-notes-controller.mjs';
+import { recordingLibraryHooks } from './recording-hooks.mjs';
 import { haptic } from './core/touch-feedback.mjs';
 import { toast } from './ui/toast.mjs';
 import { pickVoiceMimeType } from './core/voice-input.mjs';
@@ -811,8 +812,11 @@ async function voiceStart(event) {
 function voiceFailMic(s) {
   try { s.stream?.getTracks?.().forEach(track => track.stop()); } catch { /* already stopped */ }
   clearInterval(s.tick);
+  const cancelled = s.done;
   if (voiceSession === s) voiceSession = null;
   voicePaint();
+  // 点一下打开模式面板时，这次按压会先拿到麦克风再立刻取消。取消了就不要再报权限错误。
+  if (cancelled) return;
   toast('没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。', true);
   voiceScheduleWarm();
 }
@@ -985,17 +989,25 @@ async function voiceFinish(cancel) {
     voiceScheduleWarm();
     return;
   }
+  const held = state.recordingLibrary && s.chunks?.length ? {
+    blob: new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' }),
+    startedAt: s.startedAt, durationMs: Math.max(0, Date.now() - s.startedAt),
+  } : null;
   voiceStopAll(s);
-  await voiceSaveText(text);
+  await voiceSaveText(text, held);
 }
 
-async function voiceSaveText(text) {
+async function voiceSaveText(text, held = null) {
   if (!text) {
     voiceSession = null; voicePaint(); toast('没有听清，请再说一次。', true); voiceScheduleWarm(); return;
   }
   try {
     await loadFloatingNotes();
-    newFloatingNote(); editFloatingNote(text); await sendFloatingNote();
+    newFloatingNote(); editFloatingNote(text);
+    const snap = floatingNotesSnapshot();
+    const noteId = snap?.item?.id || '';
+    await sendFloatingNote();
+    if (held && noteId) void recordingLibraryHooks().archiveHeld({ ...held, text, noteId }).catch(() => {});
   } catch {
     voiceSession = null; voicePaint();
     toast('没存进去，请复制这段话再试：' + text, true);
@@ -1043,6 +1055,12 @@ function voiceOnUp(event) {
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   s.pcm?.resume();
+  if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type) && state.recordingLibrary) {
+    // 按住要和现在完全一样，所以按下时已经开始拿麦克风。点一下只是很快取消这次，再打开模式面板。
+    s.done = true; voiceStopAll(s); voiceSession = null; voicePaint();
+    recordingLibraryHooks().openSheet();
+    return;
+  }
   if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) { voiceEnterTap(s); return; }
   void voiceFinish(s.cancelling || event.type === 'pointercancel');
 }

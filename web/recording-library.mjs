@@ -1,0 +1,1126 @@
+// 录音库页面。开关关掉时不插入标签。按住大按钮仍走原来的碎碎念，这里只补一条库记录。
+import { api } from './core/api.mjs';
+import { state } from './core/state.mjs';
+import { dailyNotesToday } from './core/daily-notes-state.mjs';
+import { toast } from './ui/toast.mjs';
+import { registerRecordingLibrary } from './recording-hooks.mjs';
+
+const MODE_KEY = 'haoduoyu:recording-mode';
+const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const LIMITS = { note: 10 * 60 * 1000, diary: 30 * 60 * 1000, long: 60 * 60 * 1000 };
+const SEGMENT_MS = 5 * 60 * 1000;
+const SPEEDS = [1, 1.25, 1.5, 2];
+const WAVE = [10, 18, 30, 44, 26, 52, 38, 22, 46, 60, 34, 20, 40, 28, 14, 24, 36, 18, 10];
+const ICONS = {
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+  diary: '<path d="M6 3.5h10.5A1.5 1.5 0 0 1 18 5v15.5H7.5A1.5 1.5 0 0 1 6 19z"/><path d="M6 17h12M9.5 7.5h5M9.5 11h5"/>',
+  long: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16v4M7 8.5h6M7 11.5h4"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  alert: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.4v.1"/>',
+  play: '<path d="M8.5 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
+  pause: '<path d="M8.5 5.5v13M15.5 5.5v13"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/>',
+  back: '<path d="M14.5 5l-7 7 7 7"/>',
+  chev: '<path d="M9.5 5l7 7-7 7"/>',
+  retry: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/>',
+  trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/>',
+  cloud: '<path d="M7.5 18.5h9a4 4 0 0 0 .6-7.95A5.8 5.8 0 0 0 6 10a4.25 4.25 0 0 0 1.5 8.5z"/>',
+  copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
+  down: '<path d="M12 4.5v10.5M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  hand: '<path d="M9 11.5V5.8a1.6 1.6 0 0 1 3.2 0v5.2m0-1.2a1.6 1.6 0 0 1 3.2 0V12'
+    + 'm0-.6a1.6 1.6 0 0 1 3.2 0v3.4a6.2 6.2 0 0 1-6.2 6.2h-.8a6.2 6.2 0 0 1-5-2.6'
+    + 'l-2.3-3.3a1.6 1.6 0 0 1 2.6-1.9L9 15"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
+};
+const MODES = {
+  note: ['随手记', 'mic', '最长 10 分钟', '转成文字，存进今天的碎碎念'],
+  diary: ['日记', 'diary', '最长 30 分钟', '转成文字，第二天早上整理进那天的日记'],
+  long: ['长录音', 'long', '网页最长 60 分钟', '上课、讲座：录完 AI 整理要点、提纲、金句，存一份到 Drive'],
+};
+
+const ui = {
+  filter: 'all', query: '', deleted: false, days: [], failed: 0, more: false, before: '',
+  loaded: false, selected: '', detail: null, tab: 'ai', speed: 1, playing: false,
+};
+let installed = false, badgeStarted = false, ticket = 0, paneKey = '', searchTimer = 0, busy = false;
+let draft = null, rec = null, pendingDelete = null;
+const settling = new Set();
+
+function icon(name, size = 18, width = 2) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" `
+    + `stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+}
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+function clip(text, max) {
+  return [...String(text || '').trim()].slice(0, max).join('');
+}
+function wide() {
+  return window.matchMedia('(min-width: 900px)').matches;
+}
+function sourceNow() {
+  return typeof window.HaoduoyuApp?.version === 'string' ? 'app' : 'web';
+}
+function sourceLabel(source, detail) {
+  const name = source === 'app' ? '手机 App' : source === 'desktop' ? '桌面端' : '电脑网页';
+  return detail ? name + '录的' : name;
+}
+function shiftDay(day, n) {
+  return new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+}
+function monthDay(day) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || '');
+  return match ? Number(match[2]) + '月' + Number(match[3]) + '日' : '';
+}
+function weekday(day) {
+  return WEEK[new Date(day + 'T00:00:00Z').getUTCDay()] || '';
+}
+function clock(ms) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(ms));
+  const hour = String(Number(parts.find(part => part.type === 'hour')?.value || 0));
+  const minute = parts.find(part => part.type === 'minute')?.value || '00';
+  return hour + ':' + minute;
+}
+function recClock(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(part => String(part).padStart(2, '0')).join(':');
+}
+function playerClock(ms) {
+  const seconds = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60, s = seconds % 60;
+  if (h) return h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  return m + ':' + String(s).padStart(2, '0');
+}
+function formatDuration(ms) {
+  const seconds = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  const h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60, s = seconds % 60;
+  if (h) return h + '小时' + (m ? m + '分' : '');
+  if (m && s) return m + '分' + String(s).padStart(2, '0') + '秒';
+  if (m) return m + '分';
+  return s + '秒';
+}
+function stampToSeconds(at) {
+  const parts = String(at || '').split(':').map(Number);
+  if (!parts.length || parts.some(part => !Number.isFinite(part))) return 0;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return parts[0] * 60 + parts[1];
+}
+function savedMode() {
+  try {
+    const value = localStorage.getItem(MODE_KEY);
+    return value === 'diary' || value === 'long' ? value : 'note';
+  } catch { return 'note'; }
+}
+function rememberMode(mode) {
+  try { localStorage.setItem(MODE_KEY, mode); } catch { /* 记不住就下次仍用随手记 */ }
+}
+function authHeaders() {
+  if (state.me?.publicBusiness) return { 'X-Public-Business': '1' };
+  return state.me?.csrfToken ? { 'X-CSRF-Token': state.me.csrfToken } : {};
+}
+function contentTypeOf(blob) {
+  return String(blob?.type || '').startsWith('audio/mp4') ? 'audio/mp4' : 'audio/webm';
+}
+function libraryRoot() {
+  return document.querySelector('#notes-recordings');
+}
+function allItems() {
+  return ui.days.flatMap(day => day.items || []);
+}
+function findItem(id) {
+  return allItems().find(item => item.id === id) || null;
+}
+function itemTitle(item) {
+  if (item.title) return item.title;
+  if (item.mode === 'note' && item.status === 'failed') return '随手记（还没转成文字）';
+  if (item.mode === 'diary') return monthDay(item.business_day) + ' 的日记';
+  if (item.mode === 'note') return item.preview || '随手记';
+  return '长录音';
+}
+function tagsFor(item, detail = false) {
+  const label = item.status_label || '';
+  const bad = item.status === 'failed' || label.includes('没转') || label.includes('还没传');
+  const wait = !bad && (item.status === 'recording' || item.status === 'transcribing' || item.status === 'organizing' || label.startsWith('明早'));
+  const tags = [];
+  if (label) {
+    let text = label;
+    if (detail && item.mode === 'long' && item.status === 'done') text = 'AI 整理好了（要点 · 提纲 · 金句）';
+    tags.push([bad ? 'bad' : wait ? 'wait' : 'ok', bad ? 'alert' : wait ? 'clock' : 'check', text]);
+  }
+  if (item.drive_state === 'done' && item.mode === 'long') {
+    const path = detail && item.drive_path ? '已存 Drive：' + item.drive_path : '已存 Drive';
+    tags.push(['ok', 'cloud', path]);
+  }
+  return tags;
+}
+function tagHtml(tags) {
+  return tags.map(([kind, name, text]) => `<span class="rl-tag ${kind}">${icon(name, 13, 2.4)}${esc(text)}</span>`).join('');
+}
+function modeChip(mode) {
+  const [name, mark] = MODES[mode] || MODES.note;
+  return `<span class="rl-mode ${esc(mode)}">${icon(mark, 13, 2.3)}${esc(name)}</span>`;
+}
+function setDot(on) {
+  document.querySelectorAll('[data-notes-view="recordings"] .rl-new-dot').forEach(dot => dot.classList.toggle('is-on', on));
+}
+function applyDetailChrome() {
+  const header = document.querySelector('#page-header');
+  const root = libraryRoot();
+  const open = Boolean(root && !root.hidden && !wide() && ui.selected && ui.detail);
+  root?.classList.toggle('is-detail', open);
+  root?.classList.toggle('is-wide', wide());
+  if (open) header?.setAttribute('data-rl-detail', '');
+  else header?.removeAttribute('data-rl-detail');
+}
+
+function ensureTab(root) {
+  if (!root) return;
+  const tabs = root.querySelector(':scope > .notes-view-tabs');
+  if (!tabs) return;
+  let button = tabs.querySelector('[data-notes-view="recordings"]');
+  let section = root.querySelector('#notes-recordings');
+  if (!state.recordingLibrary) {
+    button?.remove();
+    section?.remove();
+    return;
+  }
+  if (!button) {
+    button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.notesView = 'recordings';
+    button.setAttribute('aria-pressed', 'false');
+    button.append('录音');
+    const dot = document.createElement('span');
+    dot.className = 'rl-new-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    button.append(dot);
+    tabs.append(button);
+  }
+  if (!section) {
+    section = document.createElement('section');
+    section.id = 'notes-recordings';
+    section.hidden = true;
+    section.setAttribute('aria-label', '录音库');
+    root.append(section);
+  }
+  if (!badgeStarted) {
+    badgeStarted = true;
+    void refresh(false);
+  }
+}
+function render(root) {
+  const section = root?.querySelector?.('#notes-recordings');
+  if (!section || !state.recordingLibrary) return;
+  if (section.dataset.rlReady !== '1') {
+    section.dataset.rlReady = '1';
+    paintShell(section);
+    paintList();
+    if (!badgeStarted) {
+      badgeStarted = true;
+      void refresh(false);
+    }
+  }
+  applyDetailChrome();
+}
+function clearHeader() {
+  document.querySelector('#page-header')?.removeAttribute('data-rl-detail');
+  libraryRoot()?.classList.remove('is-detail');
+}
+
+function paintShell(section) {
+  section.classList.toggle('is-wide', wide());
+  section.innerHTML = `<div class="rl-lib">
+    <div class="rl-toolbar">
+      <div class="rl-filters" role="group" aria-label="按种类筛选">
+        <button type="button" class="rl-chip" data-rl-action="filter" data-mode="all" aria-pressed="true">全部 <small>0</small></button>
+        <button type="button" class="rl-chip" data-rl-action="filter" data-mode="note" aria-pressed="false">随手记</button>
+        <button type="button" class="rl-chip" data-rl-action="filter" data-mode="diary" aria-pressed="false">日记</button>
+        <button type="button" class="rl-chip" data-rl-action="filter" data-mode="long" aria-pressed="false">长录音</button>
+      </div>
+      <input class="input rl-search" placeholder="搜标题和原文" aria-label="搜标题和原文" value="${esc(ui.query)}">
+      <button class="btn primary rl-new" type="button" data-rl-action="record">${icon('plus', 16, 2.4)}录一段</button>
+    </div>
+    <div class="rl-body"><div class="rl-list"></div><div class="rl-pane"></div></div>
+    <p class="rl-foot"></p>
+    <p class="rl-quiet"></p>
+  </div>`;
+  section.querySelector('.rl-search').addEventListener('input', event => {
+    ui.query = event.target.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { ui.before = ''; void refresh(false); }, 300);
+  });
+}
+function metricPercent(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0;
+}
+function applyRecordingMetrics(root) {
+  if (!root?.querySelectorAll) return;
+  for (const node of root.querySelectorAll('[data-rl-pct]')) {
+    node.style.setProperty('--w', metricPercent(node.dataset.rlPct) + '%');
+  }
+  for (const node of root.querySelectorAll('[data-rl-h]')) {
+    const n = Number(node.dataset.rlH);
+    node.style.setProperty('--h', Number.isFinite(n) && n >= 0 && n <= 80 ? n + 'px' : '0px');
+  }
+}
+function paintList() {
+  const root = libraryRoot();
+  const list = root?.querySelector('.rl-list');
+  if (!list) return;
+  root.classList.toggle('is-wide', wide());
+  const items = allItems();
+  const counts = items.length;
+  const total = root.querySelector('.rl-chip[data-mode="all"] small');
+  if (total) total.textContent = String(counts);
+  root.querySelectorAll('.rl-chip[data-mode]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.mode === ui.filter));
+  });
+  const desktop = wide();
+  if (!ui.loaded) {
+    list.innerHTML = '<p class="rl-note">正在读取录音库…</p>';
+  } else if (!items.length) {
+    list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。点「录一段」，或在手机上点一下大按钮。'}</p>`;
+  } else {
+    list.innerHTML = ui.days.map(day => {
+      const visible = (day.items || []).filter(item => ui.filter === 'all' || item.mode === ui.filter);
+      if (!visible.length) return '';
+      return `<div class="rl-day">${esc(day.label || day.day)}</div>` + visible.map(item => cardHtml(item, desktop)).join('');
+    }).join('');
+    applyRecordingMetrics(list);
+  }
+  const foot = root.querySelector('.rl-foot');
+  if (foot) {
+    foot.innerHTML = ui.deleted ? '' : `只显示最近 30 天${ui.more ? ' · <button type="button" class="btn text" data-rl-action="more">更早的往下翻</button>' : ' · 更早的往下翻'}`;
+  }
+  const quiet = root.querySelector('.rl-quiet');
+  if (quiet) {
+    quiet.innerHTML = `<button type="button" class="btn text" data-rl-action="deleted">${ui.deleted ? '返回录音库' : '最近删除'}</button>`;
+  }
+  paintPane();
+}
+function cardHtml(item, desktop) {
+  const selected = desktop && item.id === ui.selected;
+  const failed = item.status === 'failed';
+  const progress = item.status === 'transcribing' || item.status === 'recording'
+    ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
+  return `<article class="rl-item${failed ? ' is-failed' : ''}${selected ? ' is-selected' : ''}"
+    data-rl-action="open" data-id="${esc(item.id)}">
+    <div class="rl-item-top">${modeChip(item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span>
+      <span class="rl-dur">${esc(formatDuration(item.duration_ms))}</span></div>
+    <div class="rl-meta">${esc(clock(item.started_at))} · ${esc(sourceLabel(item.source))}
+    </div>
+    ${item.preview && !desktop ? `<div class="rl-preview">${esc(item.preview)}</div>` : ''}
+    ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ''}
+    <div class="rl-status">${tagHtml(tagsFor(item))}</div>
+    ${failed && !desktop && !item.deleted_at ? `<div class="rl-actions">
+      <button class="btn" type="button" data-rl-action="retry" data-id="${esc(item.id)}">${icon('retry', 16)}重试</button>
+      <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(item.id)}">${icon('trash', 16)}删除</button></div>` : ''}
+    ${item.deleted_at ? `<div class="rl-actions"><button class="btn" type="button" data-rl-action="restore" data-id="${esc(item.id)}">找回</button></div>` : ''}
+  </article>`;
+}
+function paintPane() {
+  const pane = libraryRoot()?.querySelector('.rl-pane');
+  if (!pane) return;
+  const detail = ui.detail && ui.detail.id === ui.selected ? ui.detail : null;
+  const key = [detail?.id || '', ui.tab, detail?.version || '', detail?.status || '', wide() ? 'w' : 'm'].join(':');
+  if (!detail) {
+    paneKey = key;
+    pane.innerHTML = wide() ? '<p class="rl-note">点左边一条录音，在这里看。</p>' : '';
+    applyDetailChrome();
+    return;
+  }
+  if (key === paneKey && pane.querySelector('.rl-detail')) {
+    paintPlayerTime();
+    applyDetailChrome();
+    return;
+  }
+  paneKey = key;
+  const when = `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock(detail.started_at)}`;
+  const audio = detail.audio_store === 'buffer' || detail.audio_store === 'r2';
+  const failed = detail.status === 'failed';
+  pane.innerHTML = `<section class="rl-detail">
+    ${wide() ? '' : `<button type="button" class="rl-back" data-rl-action="back">${icon('back', 18)}录音</button>`}
+    <div class="rl-item-top">${modeChip(detail.mode)}</div>
+    <h2>${esc(itemTitle(detail))}</h2>
+    <div class="rl-detail-meta"><span>${esc(when)}</span><span>·</span>
+      <span>${esc(formatDuration(detail.duration_ms))}</span><span>·</span>
+      <span>${esc(sourceLabel(detail.source, true))}</span></div>
+    <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
+    ${playerHtml(detail)}
+    ${failed ? failHtml(detail) : ''}
+    ${!failed && detail.mode === 'long' ? tabsHtml(detail) : ''}
+    ${!failed && detail.mode !== 'long' && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail.transcript)}</p></div>` : ''}
+    <div class="rl-actions">
+      ${detail.transcript ? `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
+        ui.tab === 'text' || detail.mode !== 'long' ? '复制全文' : '复制整理'}</button>` : ''}
+      ${detail.mode === 'long' && detail.status === 'done' && ui.tab === 'ai'
+        ? `<button class="btn" type="button" data-rl-action="reorganize" data-id="${esc(detail.id)}">${
+          icon('retry', 16)}重新整理</button>` : ''}
+      ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon('down', 16)}下载音频</button>` : ''}
+      <button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
+      ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>`
+        : failed ? '' : `<button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除</button>`}
+    </div>
+  </section>
+  ${audio ? `<audio id="rl-audio" preload="metadata" src="/api/v1/recordings/${esc(detail.id)}/audio"></audio>` : ''}`;
+  applyRecordingMetrics(pane);
+  const node = pane.querySelector('#rl-audio');
+  if (node) {
+    node.playbackRate = ui.speed;
+    const bump = () => { ui.playing = !node.paused; paintPlayerTime(); };
+    node.addEventListener('timeupdate', bump);
+    node.addEventListener('loadedmetadata', bump);
+    node.addEventListener('play', bump);
+    node.addEventListener('pause', bump);
+    node.addEventListener('ended', bump);
+  }
+  applyDetailChrome();
+}
+function playerHtml(detail) {
+  const total = playerClock(detail.duration_ms);
+  return `<div class="rl-player"><button type="button" class="rl-play" data-rl-action="play" aria-label="播放">${icon('play', 22)}</button>
+    <div class="rl-bar" data-rl-action="seek" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <i data-rl-pct="0"></i><b data-rl-pct="0"></b></div>
+    <div class="rl-player-row"><span class="rl-time-read">0:00 / ${esc(total)}</span>
+      <button type="button" data-rl-action="skip" data-delta="-15">−15秒</button>
+      <button type="button" data-rl-action="skip" data-delta="15">+15秒</button>
+      <button type="button" class="rl-speed" data-rl-action="speed">${ui.speed}×</button></div></div>`;
+}
+function failHtml(detail) {
+  const tries = Number(detail.attempts) || 0;
+  return `<div class="rl-fail-box"><b>${icon('alert', 16, 2.4)} 这条没转成文字</b>
+    <p>${esc(detail.error || '转写没有完成')}。<br>音频还在，不会丢。点「重试」会再转一次${detail.mode === 'note' ? '，转好后照常存进碎碎念' : ''}。</p>
+    <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon('retry', 16)}重试转文字</button>
+      <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除这条</button></div></div>
+    <p class="rl-note">${tries > 1 ? '已经试过 ' + tries + ' 次。' : ''}不想要了可以直接删除，30 天内还能在「最近删除」里找回。</p>`;
+}
+function tabsHtml(detail) {
+  const organized = detail.organized;
+  const ai = organized ? `<div class="rl-sec"><h3>一句话</h3><p class="rl-one">${esc(organized.one_line || '')}</p></div>
+    ${organized.points?.length ? `<div class="rl-sec"><h3>要点</h3><ol class="rl-points">
+      ${organized.points.map(point => `<li>${esc(point)}</li>`).join('')}</ol></div>` : ''}
+    ${organized.outline?.length ? `<div class="rl-sec"><h3>提纲<small>时间是估算的，点一下跳过去听</small></h3>
+      <ul class="rl-outline">${organized.outline.map(item => {
+        const at = esc(item.at);
+        return `<li><button type="button" class="rl-time" data-rl-action="outline" data-at="${at}">${at}</button>${esc(item.text)}</li>`;
+      }).join('')}</ul></div>` : ''}
+    ${organized.quotes?.length ? `<div class="rl-sec"><h3>金句</h3>
+      ${organized.quotes.map(quote => `<p class="rl-quote">${esc(quote)}</p>`).join('')}</div>` : ''}`
+    : `<p class="rl-note">${detail.status === 'organizing' ? '正在整理。' : '录完才会整理。'}</p>`;
+  const text = `<div class="rl-transcript"><p class="rl-note">每 5 分钟一段。段里的时间点是按字数估的，前后差几十秒；点时间就从那里开始播。</p>
+    ${transcriptBody(detail)}</div>`;
+  return `<div class="segmented rl-tabs">
+    <button type="button" data-rl-action="tab" data-tab="ai" aria-pressed="${ui.tab === 'ai'}">AI 整理</button>
+    <button type="button" data-rl-action="tab" data-tab="text" aria-pressed="${ui.tab === 'text'}">原文</button></div>
+    ${ui.tab === 'text' ? text : ai}`;
+}
+function transcriptBody(detail) {
+  const segments = (detail.segments || []).filter(seg => seg.transcript);
+  if (segments.length) {
+    return segments.map(seg => {
+      const end = (seg.start_ms || 0) + (seg.duration_ms || 0);
+      return `<div class="rl-seg">第 ${seg.seq} 段 · ${esc(playerClock(seg.start_ms))}–${esc(playerClock(end))}</div><p>${linkTimes(seg.transcript)}</p>`;
+    }).join('');
+  }
+  return detail.transcript ? `<p>${linkTimes(detail.transcript)}</p>` : '<p class="rl-note">还没有原文。</p>';
+}
+function linkTimes(text) {
+  return esc(text).replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]/g, (_all, at) =>
+    `<button type="button" class="rl-time" data-rl-action="outline" data-at="${at}">${at}</button>`);
+}
+function paintPlayerTime() {
+  const audio = document.getElementById('rl-audio');
+  const read = document.querySelector('#notes-recordings .rl-time-read');
+  const bar = document.querySelector('#notes-recordings .rl-bar');
+  const speed = document.querySelector('#notes-recordings .rl-speed');
+  const play = document.querySelector('#notes-recordings .rl-play');
+  if (speed) speed.textContent = ui.speed + '×';
+  if (play) play.innerHTML = icon(ui.playing ? 'pause' : 'play', 22);
+  if (!read || !bar) return;
+  const current = audio && Number.isFinite(audio.currentTime) ? audio.currentTime * 1000 : 0;
+  const duration = audio && Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration * 1000 : (ui.detail?.duration_ms || 0);
+  read.textContent = playerClock(current) + ' / ' + playerClock(duration);
+  const ratio = duration ? Math.min(1, current / duration) : 0;
+  const fill = bar.querySelector('i'), knob = bar.querySelector('b');
+  const width = metricPercent(ratio * 100) + '%';
+  if (fill) fill.style.setProperty('--w', width);
+  if (knob) knob.style.setProperty('--w', width);
+  bar.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+}
+
+async function refresh(append) {
+  const mine = ++ticket;
+  try {
+    await flushOutbox();
+    if (mine !== ticket) return;
+    const params = new URLSearchParams();
+    if (ui.deleted) params.set('deleted', '1');
+    const q = ui.query.trim();
+    if (q) params.set('q', q);
+    if (append && ui.before) params.set('before', ui.before);
+    const data = await api('/recordings' + (params.toString() ? '?' + params : ''), { headers: authHeaders() });
+    if (mine !== ticket) return;
+    ui.loaded = true;
+    ui.failed = Number(data.failed_count) || 0;
+    ui.more = Boolean(data.more);
+    ui.before = data.before || ui.before;
+    const locals = await localCards();
+    const incoming = data.days || [];
+    if (!append && locals.length) {
+      const today = dailyNotesToday();
+      const group = incoming.find(day => day.day === today) || { day: today, label: '今天 · ' + monthDay(today) + ' ' + weekday(today), items: [] };
+      if (!incoming.includes(group)) incoming.unshift(group);
+      const known = new Set(incoming.flatMap(day => day.items.map(item => item.id)));
+      group.items.unshift(...locals.filter(item => !known.has(item.id)));
+    }
+    ui.days = append ? mergeDays(ui.days, incoming) : incoming;
+    setDot(ui.failed > 0);
+    paintList();
+    void settleReadyNotes();
+  } catch (error) {
+    if (mine !== ticket) return;
+    ui.loaded = true;
+    paintList();
+    if (libraryRoot() && !libraryRoot().hidden) toast(error?.message || '录音库没读出来', true);
+  }
+}
+function mergeDays(current, extra) {
+  const days = current.map(day => ({ ...day, items: [...day.items] }));
+  for (const day of extra) {
+    const found = days.find(item => item.day === day.day);
+    if (!found) days.push(day);
+    else {
+      const ids = new Set(found.items.map(item => item.id));
+      found.items.push(...day.items.filter(item => !ids.has(item.id)));
+    }
+  }
+  return days;
+}
+async function openItem(id) {
+  ui.selected = id;
+  ui.tab = 'ai';
+  paneKey = '';
+  const local = findItem(id);
+  paintList();
+  if (local?.localOnly) {
+    ui.detail = local;
+    paintPane();
+    return;
+  }
+  try {
+    ui.detail = await api('/recordings/' + id, { headers: authHeaders() });
+    ui.detail = await maybeAttachNote(ui.detail);
+    paintPane();
+  } catch (error) {
+    toast(error?.message || '没有打开这条录音', true);
+  }
+}
+async function maybeAttachNote(item) {
+  if (!item || item.mode !== 'note' || item.status !== 'done' || item.note_entry_id || !item.transcript || settling.has(item.id)) return item;
+  settling.add(item.id);
+  try {
+    const today = dailyNotesToday();
+    const prefix = item.business_day !== today ? monthDay(item.business_day) + ' ' + clock(item.started_at) + ' 的录音\n' : '';
+    const text = (prefix + item.transcript).trim();
+    const noteId = crypto.randomUUID();
+    const notes = await import('./daily-notes-controller.mjs');
+    await notes.saveRecordedNote(noteId, text, today);
+    return await api('/recordings/' + item.id, { method: 'PATCH', body: { version: item.version, note_entry_id: noteId } });
+  } catch {
+    return item;
+  } finally { settling.delete(item.id); }
+}
+async function settleReadyNotes() {
+  for (const item of allItems()) {
+    if (item.mode === 'note' && item.status === 'done' && !item.note_entry_id && !settling.has(item.id)) {
+      const detail = await api('/recordings/' + item.id, { headers: authHeaders() }).catch(() => null);
+      const saved = await maybeAttachNote(detail);
+      if (saved?.note_entry_id && ui.detail?.id === saved.id) { ui.detail = saved; paneKey = ''; paintPane(); }
+    }
+  }
+}
+async function retryItem(id) {
+  if (busy) return;
+  busy = true;
+  try {
+    let saved = await api('/recordings/' + id + '/retry', { method: 'POST' });
+    saved = await maybeAttachNote(saved);
+    if (ui.detail?.id === id) { ui.detail = saved; paneKey = ''; }
+    toast(saved.status === 'failed' ? (saved.error || '还是没转成文字') : '转好了');
+    await refresh(false);
+    if (ui.selected === id) paintPane();
+  } catch (error) {
+    toast(error?.message || '重试没有完成', true);
+  } finally { busy = false; }
+}
+async function removeItem(item) {
+  try {
+    await api('/recordings/' + item.id, { method: 'DELETE', body: { version: item.version } });
+    if (ui.selected === item.id) { ui.selected = ''; ui.detail = null; paneKey = ''; }
+    pendingDelete = null;
+    closeDialog();
+    toast('已放进最近删除');
+    await refresh(false);
+  } catch (error) { toast(error?.message || '没有删掉', true); }
+}
+function askDelete(id) {
+  const item = (ui.detail?.id === id ? ui.detail : null) || findItem(id);
+  if (!item) return;
+  pendingDelete = item;
+  let layer = document.getElementById('rl-dialog-layer');
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.id = 'rl-dialog-layer';
+    document.body.append(layer);
+  }
+  layer.innerHTML = `<div class="rl-backdrop" data-rl-action="cancel"></div><div class="rl-dialog" role="dialog" aria-modal="true">
+    <h3>删除这条录音？</h3>
+    <p>「${esc(itemTitle(item))}」，${esc(clock(item.started_at))} 录的，${esc(formatDuration(item.duration_ms))}。<br>音频会放进「最近删除」，<b>30 天内能找回</b>，之后才真正删掉。</p>
+    <div class="rl-actions"><button class="btn" type="button" data-rl-action="cancel">先不删</button>
+      <button class="btn rl-solid-danger" type="button" data-rl-action="confirm-delete">${icon('trash', 16)}删除</button></div></div>`;
+}
+function closeDialog() {
+  pendingDelete = null;
+  document.getElementById('rl-dialog-layer')?.remove();
+}
+
+function modeCard(mode, on, desktop) {
+  const [name, mark, cap, desc] = MODES[mode];
+  const extra = !desktop && on && mode === 'diary' ? `<span class="rl-mode-extra">${dayPick()}</span>`
+    : !desktop && on && mode === 'long' ? `<span class="rl-mode-extra">${nameField()}</span>` : '';
+  return `<div class="rl-mode-card${on ? ' is-on' : ''}" role="button" tabindex="0" data-rl-action="pick-mode" data-mode="${mode}">
+    <span class="rl-mode-icon ${mode}">${icon(mark, 22)}</span>
+    <span class="rl-mode-name">${name}${on ? `<span class="rl-check">${icon('check', 13, 3)}</span>` : ''}</span>
+    <span class="rl-mode-cap">${cap}</span>
+    <span class="rl-mode-desc">${desc}</span>${extra}</div>`;
+}
+function dayPick() {
+  const today = dailyNotesToday(), yesterday = shiftDay(today, -1);
+  return `<span>算进哪天的日记</span>
+    <span class="rl-pick"><button type="button" class="rl-chip" data-rl-action="pick-day" data-day="today"
+      aria-pressed="${draft?.day !== 'yesterday'}">今天 ${esc(monthDay(today))}</button>
+      <button type="button" class="rl-chip" data-rl-action="pick-day" data-day="yesterday"
+      aria-pressed="${draft?.day === 'yesterday'}">昨天 ${esc(monthDay(yesterday))}</button></span>
+    <span class="rl-note">默认按开始录的时间（北京时间）。凌晨补昨天的日记，点「昨天」就行。</span>`;
+}
+function nameField() {
+  return `<label for="rl-title">名字（可不填，录完 AI 会起）</label>
+    <input class="input" id="rl-title" maxlength="40" value="${esc(draft?.title || '')}" placeholder="例如：宏观经济学 第 7 讲">
+    <span class="rl-note">录到哪传到哪：每 5 分钟存一段，断网也只丢最后几分钟。网页录音时屏幕要亮着、别切走。</span>`;
+}
+function openSheet() {
+  if (!state.recordingLibrary || rec) return;
+  closeSheet();
+  draft = { mode: savedMode(), day: 'today', title: '' };
+  paintSheet();
+}
+function readDraft() {
+  const title = document.querySelector('#rl-title');
+  if (title && draft) draft.title = title.value;
+}
+function paintSheet() {
+  readDraft();
+  const desktop = wide();
+  let layer = document.getElementById('rl-sheet-layer');
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.id = 'rl-sheet-layer';
+    document.body.append(layer);
+  }
+  const cards = ['note', 'diary', 'long'].map(mode => modeCard(mode, mode === draft.mode, desktop)).join('');
+  const startName = draft.mode === 'note' ? '随手记' : draft.mode === 'diary' ? '录日记' : '长录音';
+  layer.innerHTML = desktop ? `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-modal" role="dialog" aria-modal="true">
+      <div class="rl-sheet-head"><h2>录一段</h2><button type="button" class="rl-x" data-rl-action="close-sheet" aria-label="关闭">${icon('x', 18)}</button></div>
+      <div class="rl-mode-row">${cards}</div>
+      ${draft.mode === 'diary' || draft.mode === 'long' ? `<div class="rl-modal-extra">
+        <div class="rl-field">${draft.mode === 'diary' ? dayPick() : nameField()}</div>
+        <label>麦克风<select class="input" aria-label="麦克风"><option>默认麦克风</option></select>
+        </label></div>` : ''}
+      <div class="rl-modal-foot"><span class="rl-note">${draft.mode === 'long' ? '电脑网页每 5 分钟存一段；更长的课用桌面端（第 2 步），不限 60 分钟。' : '点一下大按钮会弹出这个面板。按住不放仍是随手记。'}</span>
+        <button class="btn" type="button" data-rl-action="close-sheet">取消</button>
+        <button class="btn primary" type="button" data-rl-action="start">${icon('mic', 18)}开始录音</button></div>
+    </div>` : `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-sheet" role="dialog" aria-modal="true">
+      <div class="rl-grab"></div>
+      <div class="rl-sheet-head"><h2>录一段</h2><button type="button" class="rl-link" data-rl-action="open-library">录音库${icon('chev', 16, 2.4)}</button></div>
+      ${cards}
+      <div class="rl-start"><button class="rl-start-btn" type="button" data-rl-action="start" aria-label="开始录音">${icon('mic', 32, 2)}</button>
+        <span class="rl-start-label">点一下开始${startName}</span></div>
+      <div class="rl-hint">${icon('hand', 16, 1.8)}按住大按钮不放 = 直接随手记，和现在一样</div>
+    </div>`;
+}
+function closeSheet() {
+  draft = null;
+  document.getElementById('rl-sheet-layer')?.remove();
+}
+async function openLibrary() {
+  closeSheet();
+  const { navigate } = await import('./controller.mjs');
+  if (state.page !== 'notes') await navigate('notes');
+  document.querySelector('#daily-notes [data-notes-view="recordings"]')?.click();
+}
+
+function pickMime() {
+  const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'];
+  const mime = types.find(type => window.MediaRecorder?.isTypeSupported?.(type)) || '';
+  return { mime, contentType: mime.startsWith('audio/mp4') ? 'audio/mp4' : 'audio/webm' };
+}
+async function startRecording() {
+  if (rec || !draft) return;
+  readDraft();
+  const chosen = { ...draft };
+  rememberMode(chosen.mode);
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch { toast('没拿到麦克风权限，请允许后再录。', true); return; }
+  const { mime, contentType } = pickMime();
+  rec = {
+    mode: chosen.mode, title: clip(chosen.title, 40), day: chosen.day, startedAt: Date.now(),
+    stream, mime, contentType, seq: 0, savedMs: 0, pausedTotal: 0, pausedAt: 0, stopped: false, id: '',
+  };
+  closeSheet();
+  paintOverlay();
+  try {
+    if (rec.mode !== 'note') {
+      const body = { id: crypto.randomUUID(), mode: rec.mode, source: sourceNow(), started_at: rec.startedAt, duration_ms: 0 };
+      if (rec.title) body.title = rec.title;
+      if (rec.mode === 'diary' && rec.day === 'yesterday') {
+        body.business_day = shiftDay(dailyNotesToday(), -1);
+        body.day_basis = 'manual';
+      }
+      const created = await api('/recordings', { method: 'POST', body });
+      rec.id = created.id;
+    }
+    let wake = null;
+    try { wake = await navigator.wakeLock?.request?.('screen'); } catch { wake = null; }
+    rec.wake = wake;
+    beginSlice(rec);
+    rec.tick = setInterval(() => { if (rec) paintClock(); }, 1000);
+    rec.limit = setTimeout(() => { void stopRecording(); }, LIMITS[rec.mode]);
+  } catch (error) {
+    toast(error?.message || '没能开始', true);
+    await stopRecording(true);
+  }
+}
+function beginSlice(session) {
+  session.chunks = [];
+  session.segStart = Date.now();
+  const recorder = new MediaRecorder(session.stream, session.mime ? { mimeType: session.mime } : undefined);
+  recorder.addEventListener('dataavailable', event => { if (event.data?.size) session.chunks.push(event.data); });
+  recorder.start();
+  session.recorder = recorder;
+  clearTimeout(session.rotate);
+  if (session.mode === 'long') session.rotate = setTimeout(() => { void rotateSlice(session); }, SEGMENT_MS);
+  paintClock();
+}
+async function stopRecorder(session) {
+  const recorder = session.recorder;
+  if (!recorder || recorder.state === 'inactive') return new Blob(session.chunks, { type: session.contentType });
+  await new Promise(resolve => {
+    recorder.addEventListener('stop', resolve, { once: true });
+    try { recorder.stop(); } catch { resolve(); }
+  });
+  return new Blob(session.chunks, { type: session.contentType });
+}
+async function rotateSlice(session) {
+  if (rec !== session || session.stopped || session.pausedAt) return;
+  const blob = await stopRecorder(session);
+  const duration = Date.now() - session.segStart;
+  const start = session.segStart - session.startedAt - session.pausedTotal;
+  const seq = ++session.seq;
+  session.savedMs += duration;
+  if (rec === session) beginSlice(session);
+  if (blob.size) void uploadOrKeep(session, seq, blob, Math.max(0, start), duration).catch(error => toast(error?.message || '这段先留在设备里', true));
+}
+function elapsed(session) {
+  return (session.pausedAt || Date.now()) - session.startedAt - session.pausedTotal;
+}
+function paintOverlay() {
+  if (!rec) return;
+  let layer = document.getElementById('rl-rec-layer');
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.id = 'rl-rec-layer';
+    document.body.append(layer);
+  }
+  const bars = WAVE.map(height => `<i data-rl-h="${height}"></i>`).join('');
+  const slots = rec.mode === 'long' ? 12 : 1;
+  layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
+    <div class="rl-grab"></div>
+    <div class="rl-rec-head">${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>
+      <button class="btn text" type="button" data-rl-action="collapse">收起</button></div>
+    <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
+    <div class="rl-wave">${bars}</div>
+    <div class="rl-segs"><div class="rl-segs-row">${Array.from({ length: slots }, () => '<i></i>').join('')}</div><p></p></div>
+    ${rec.mode === 'long' ? '<p class="rl-rec-tip">网页录音时请保持屏幕亮着、别切到别的应用。更长的课等桌面端或新版 App 来录，可以锁屏。</p>' : ''}
+    <div class="rl-rec-btns"><button type="button" class="rl-round" data-rl-action="pause"><span>${icon('pause', 26, 2.6)}</span>暂停</button>
+      <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>${rec.mode === 'long' ? '结束并整理' : '结束'}</button></div>
+  </div>`;
+  applyRecordingMetrics(layer);
+  paintClock();
+}
+function paintClock() {
+  const session = rec;
+  const layer = document.getElementById('rl-rec-layer');
+  if (!session || !layer) return;
+  const ms = Math.max(0, elapsed(session));
+  const clockNode = layer.querySelector('.rl-clock-num');
+  const small = layer.querySelector('.rl-clock small');
+  if (clockNode) clockNode.textContent = recClock(ms);
+  const cap = LIMITS[session.mode];
+  const left = Math.max(0, cap - ms);
+  const capLabel = session.mode === 'long' ? '网页最长 60 分钟'
+    : session.mode === 'diary' ? '最长 30 分钟' : '最长 10 分钟';
+  if (small) small.textContent = capLabel + ' · 还能录 ' + formatDuration(left);
+  const cells = [...layer.querySelectorAll('.rl-segs-row i')];
+  const done = session.seq;
+  cells.forEach((cell, index) => {
+    cell.className = index < done ? 'done' : index === done && !session.stopped ? 'now' : '';
+  });
+  const line = layer.querySelector('.rl-segs p');
+  if (line) {
+    line.innerHTML = done
+      ? `<b>已安全存好 ${done} 段（${esc(formatDuration(session.savedMs))}）</b>，下一段还在录。`
+      : '还没存下第一段';
+  }
+  const pause = layer.querySelector('[data-rl-action="pause"]');
+  if (pause) pause.lastChild.textContent = session.pausedAt ? '继续' : '暂停';
+}
+async function togglePause() {
+  const session = rec;
+  if (!session?.recorder) return;
+  if (session.pausedAt) {
+    session.pausedTotal += Date.now() - session.pausedAt;
+    session.pausedAt = 0;
+    try { session.recorder.resume(); } catch { /* 有的浏览器没有暂停 */ }
+    if (session.mode === 'long') session.rotate = setTimeout(() => { void rotateSlice(session); }, SEGMENT_MS);
+  } else {
+    session.pausedAt = Date.now();
+    clearTimeout(session.rotate);
+    try { session.recorder.pause(); } catch { /* 继续录也没关系 */ }
+  }
+  paintClock();
+}
+async function stopRecording(failed = false) {
+  const session = rec;
+  if (!session) return;
+  if (session.stopped && failed) {
+    session.stream?.getTracks?.().forEach(track => track.stop());
+    document.getElementById('rl-rec-layer')?.remove();
+    rec = null;
+    return;
+  }
+  session.stopped = true;
+  clearTimeout(session.rotate);
+  clearTimeout(session.limit);
+  clearInterval(session.tick);
+  const blob = await stopRecorder(session).catch(() => new Blob());
+  session.stream?.getTracks?.().forEach(track => track.stop());
+  try { await session.wake?.release?.(); } catch { /* 锁已经没了 */ }
+  document.getElementById('rl-rec-layer')?.remove();
+  rec = null;
+  if (failed) return;
+  const duration = Math.max(1, Date.now() - session.segStart);
+  const start = Math.max(0, session.segStart - session.startedAt - session.pausedTotal);
+  try {
+    if (session.mode === 'note') await finishNote(session, blob, Math.max(1, elapsed(session)));
+    else if (blob.size) {
+      const seq = ++session.seq;
+      await uploadOrKeep(session, seq, blob, start, duration);
+      if (session.id) await api('/recordings/' + session.id + '/finish', { method: 'POST' });
+    } else if (session.id) await api('/recordings/' + session.id + '/finish', { method: 'POST' });
+    toast(session.mode === 'note' ? '已存进碎碎念' : session.mode === 'long' ? '正在整理' : '已存进录音库');
+  } catch (error) {
+    toast(error?.message || '结尾没存好，音频还在这台设备上', true);
+  }
+  void refresh(false);
+}
+async function finishNote(session, blob, durationMs) {
+  let text = '';
+  try { text = await transcribeBlob(blob, durationMs); } catch { text = ''; }
+  let noteId = '';
+  if (text) {
+    try {
+      const notes = await import('./daily-notes-controller.mjs');
+      await notes.loadFloatingNotes();
+      notes.newFloatingNote();
+      notes.editFloatingNote(text);
+      noteId = notes.floatingNotesSnapshot()?.item?.id || '';
+      if (noteId) await notes.sendFloatingNote();
+    } catch { noteId = ''; }
+  }
+  const id = crypto.randomUUID();
+  const body = {
+    id, mode: 'note', source: sourceNow(), started_at: session.startedAt,
+    duration_ms: durationMs, title: clip(text || '随手记', 40),
+  };
+  if (text) body.transcript = text;
+  if (noteId) body.note_entry_id = noteId;
+  try { await api('/recordings', { method: 'POST', body }); }
+  catch (error) {
+    if (blob.size) await outboxPut({
+      id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs, mode: 'note', title: body.title,
+      startedAt: session.startedAt, text, noteId, localOnly: true,
+    });
+    throw error;
+  }
+  if (blob.size) await uploadOrKeep({ id, mode: 'note', title: body.title, startedAt: session.startedAt }, 1, blob, 0, durationMs);
+}
+async function transcribeBlob(blob, durationMs) {
+  const res = await fetch('/api/v1/speech/transcribe', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { Accept: 'application/json', 'Content-Type': contentTypeOf(blob), 'X-Audio-Duration-Ms': String(Math.max(1, durationMs)), ...authHeaders() },
+    body: blob,
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(payload?.error?.message || '语音识别失败');
+  const text = payload?.data?.text ?? payload?.text;
+  return typeof text === 'string' ? text.trim() : '';
+}
+async function uploadSegment(id, seq, blob, startMs, durationMs) {
+  const res = await fetch('/api/v1/recordings/' + id + '/segments/' + seq, {
+    method: 'PUT', credentials: 'same-origin',
+    headers: {
+      Accept: 'application/json', 'Content-Type': contentTypeOf(blob),
+      'X-Segment-Start-Ms': String(Math.max(0, Math.round(startMs))),
+      'X-Segment-Duration-Ms': String(Math.max(1, Math.round(durationMs))),
+      ...authHeaders(),
+    },
+    body: blob,
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw Object.assign(new Error(payload?.error?.message || '这段没传上去'), { code: payload?.error?.code });
+  return payload?.data;
+}
+async function uploadOrKeep(session, seq, blob, startMs, durationMs) {
+  if (!session.id) throw new Error('录音还没建档');
+  try {
+    await uploadSegment(session.id, seq, blob, startMs, durationMs);
+    await outboxDelete(session.id + ':' + seq);
+  } catch (error) {
+    await outboxPut({
+      id: session.id + ':' + seq, recordingId: session.id, seq, blob, startMs, durationMs,
+      mode: session.mode, title: session.title || '', startedAt: session.startedAt, localOnly: false,
+    });
+    if (error?.code !== 'AUDIO_CACHE_FULL') throw error;
+    toast(error.message, true);
+  }
+}
+async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
+  if (!state.recordingLibrary || !blob || !text || !noteId) return;
+  const id = crypto.randomUUID();
+  const body = {
+    id, mode: 'note', source: sourceNow(), started_at: startedAt || Date.now(),
+    duration_ms: durationMs || 0, title: clip(text, 40), transcript: text, note_entry_id: noteId,
+  };
+  try {
+    await api('/recordings', { method: 'POST', body });
+    await uploadOrKeep({ id, mode: 'note', title: body.title, startedAt: body.started_at }, 1, blob, 0, body.duration_ms || 1);
+  } catch {
+    await outboxPut({
+      id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs: body.duration_ms || 1,
+      mode: 'note', title: body.title, startedAt: body.started_at, text, noteId, localOnly: true,
+    });
+  }
+  void refresh(false);
+}
+
+function outbox() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('haoduoyu-recording-outbox', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('pending', { keyPath: 'id' });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+async function outboxPut(row) {
+  const db = await outbox();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('pending', 'readwrite');
+    tx.objectStore('pending').put(row);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+async function outboxDelete(id) {
+  const db = await outbox();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('pending', 'readwrite');
+    tx.objectStore('pending').delete(id);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+async function outboxAll() {
+  const db = await outbox();
+  const rows = await new Promise((resolve, reject) => {
+    const tx = db.transaction('pending', 'readonly');
+    const request = tx.objectStore('pending').getAll();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error);
+  });
+  db.close();
+  return rows;
+}
+async function localCards() {
+  const rows = await outboxAll().catch(() => []);
+  return rows.filter(row => row.localOnly).map(row => ({
+    id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), title: row.title || '',
+    started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: dailyNotesToday(),
+    status: 'failed', status_label: '还没传上去', preview: row.text || '', audio_store: 'none', audio_bytes: 0,
+    drive_state: 'none', segment_count: 0, version: 0, localOnly: true,
+  }));
+}
+async function flushOutbox() {
+  const rows = await outboxAll().catch(() => []);
+  for (const row of rows) {
+    try {
+      if (row.localOnly) {
+        const body = {
+          id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), started_at: row.startedAt,
+          duration_ms: row.durationMs || 0, title: row.title || null,
+        };
+        if (row.text) body.transcript = row.text;
+        if (row.noteId) body.note_entry_id = row.noteId;
+        await api('/recordings', { method: 'POST', body });
+        row.localOnly = false;
+      }
+      await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1);
+      await outboxDelete(row.id);
+    } catch { /* 下次打开再传 */ }
+  }
+}
+
+function onClick(event) {
+  const target = event.target.closest?.('[data-rl-action]');
+  if (!target) return;
+  if (target.dataset.rlAction === 'pick-mode' && event.target.closest('input, textarea, select')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const action = target.dataset.rlAction;
+  const id = target.dataset.id || ui.selected;
+  if (action === 'filter') { ui.filter = target.dataset.mode || 'all'; paintList(); return; }
+  if (action === 'record' || action === 'open-sheet') { openSheet(); return; }
+  if (action === 'close-sheet' || action === 'cancel') { closeSheet(); closeDialog(); return; }
+  if (action === 'pick-mode') {
+    readDraft();
+    draft.mode = target.dataset.mode;
+    rememberMode(draft.mode);
+    paintSheet();
+    return;
+  }
+  if (action === 'pick-day') { if (draft) draft.day = target.dataset.day === 'yesterday' ? 'yesterday' : 'today'; paintSheet(); return; }
+  if (action === 'start') { void startRecording(); return; }
+  if (action === 'open-library') { void openLibrary(); return; }
+  if (action === 'pause') { void togglePause(); return; }
+  if (action === 'stop') { void stopRecording(); return; }
+  if (action === 'collapse') { document.querySelector('#rl-rec-layer .rl-rec')?.classList.toggle('is-collapsed'); return; }
+  if (action === 'open') { void openItem(target.dataset.id); return; }
+  if (action === 'back') { ui.selected = ''; ui.detail = null; paneKey = ''; paintList(); return; }
+  if (action === 'tab') { ui.tab = target.dataset.tab === 'text' ? 'text' : 'ai'; paneKey = ''; paintPane(); return; }
+  if (action === 'retry' || action === 'reorganize') { void retryItem(id); return; }
+  if (action === 'delete') { askDelete(id); return; }
+  if (action === 'confirm-delete' && pendingDelete) { void removeItem(pendingDelete); return; }
+  if (action === 'restore') {
+    void api('/recordings/' + id + '/restore', { method: 'POST' }).then(() => refresh(false)).catch(error => toast(error.message, true));
+    return;
+  }
+  if (action === 'more') { void refresh(true); return; }
+  if (action === 'deleted') { ui.deleted = !ui.deleted; ui.before = ''; ui.selected = ''; ui.detail = null; paneKey = ''; void refresh(false); return; }
+  if (action === 'play') { togglePlay(); return; }
+  if (action === 'skip') { seekBy(Number(target.dataset.delta) || 0); return; }
+  if (action === 'speed') { cycleSpeed(); return; }
+  if (action === 'seek') { seekBar(target, event); return; }
+  if (action === 'outline') { seekTo(stampToSeconds(target.dataset.at)); return; }
+  if (action === 'copy') { void copyDetail(); return; }
+  if (action === 'download') { downloadAudio(); return; }
+  if (action === 'rename') { void rename(id); return; }
+}
+function audioNode() {
+  return document.getElementById('rl-audio');
+}
+function togglePlay() {
+  const audio = audioNode();
+  if (!audio) { toast(ui.detail?.audio_store === 'drive' ? '音频已经搬到 Drive' : '这段音频还没在库里', true); return; }
+  if (audio.paused) void audio.play().catch(() => toast('播放没有开始', true));
+  else audio.pause();
+}
+function seekBy(seconds) {
+  const audio = audioNode();
+  if (!audio) return;
+  audio.currentTime = Math.max(0, (audio.currentTime || 0) + seconds);
+  paintPlayerTime();
+}
+function seekTo(seconds) {
+  const audio = audioNode();
+  if (!audio) return;
+  audio.currentTime = Math.max(0, seconds);
+  void audio.play().catch(() => {});
+  paintPlayerTime();
+}
+function seekBar(target, event) {
+  const audio = audioNode();
+  const bar = target.closest('.rl-bar');
+  if (!audio || !bar || !audio.duration) return;
+  const rect = bar.getBoundingClientRect();
+  const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
+  audio.currentTime = ratio * audio.duration;
+  paintPlayerTime();
+}
+function cycleSpeed() {
+  const index = SPEEDS.indexOf(ui.speed);
+  ui.speed = SPEEDS[(index + 1) % SPEEDS.length];
+  const audio = audioNode();
+  if (audio) audio.playbackRate = ui.speed;
+  paintPlayerTime();
+}
+async function copyDetail() {
+  const detail = ui.detail;
+  if (!detail) return;
+  const text = ui.tab === 'text' || detail.mode !== 'long' ? (detail.transcript || '') : (detail.markdown || detail.transcript || '');
+  try { await navigator.clipboard.writeText(text); toast('已复制'); }
+  catch { toast('没有复制成功', true); }
+}
+function downloadAudio() {
+  const detail = ui.detail;
+  if (!detail || (detail.audio_store !== 'buffer' && detail.audio_store !== 'r2')) {
+    toast('音频已经不在临时库里', true);
+    return;
+  }
+  const link = document.createElement('a');
+  link.href = '/api/v1/recordings/' + detail.id + '/audio';
+  link.download = (itemTitle(detail) || '录音') + (detail.audio_type === 'audio/mp4' ? '.m4a' : '.webm');
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
+async function rename(id) {
+  const detail = ui.detail?.id === id ? ui.detail : findItem(id);
+  if (!detail) return;
+  const title = window.prompt('改个名字', itemTitle(detail));
+  if (title == null) return;
+  try {
+    const saved = await api('/recordings/' + id, { method: 'PATCH', body: { version: detail.version, title: clip(title, 40) } });
+    if (ui.detail?.id === id) { ui.detail = saved; paneKey = ''; }
+    await refresh(false);
+  } catch (error) { toast(error?.message || '没改成', true); }
+}
+
+export function install() {
+  registerRecordingLibrary({ openSheet, archiveHeld, ensureTab, render, clearHeader });
+  if (installed || typeof document === 'undefined') return;
+  installed = true;
+  document.addEventListener('click', onClick);
+  window.addEventListener('online', () => { if (state.recordingLibrary) void refresh(false); });
+  window.addEventListener('resize', applyDetailChrome);
+  const root = document.querySelector('#daily-notes');
+  if (root && state.recordingLibrary) ensureTab(root);
+}

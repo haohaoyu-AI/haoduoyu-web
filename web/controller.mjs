@@ -315,6 +315,10 @@ async function init({ freshLogin = false } = {}) {
     const me = await api("/auth/me");
     if (initEpoch !== runtime.sessionEpoch) return;
     state.me = me;
+    try {
+      const flag = await api('/recordings/enabled');
+      state.recordingLibrary = flag?.enabled === true;
+    } catch { state.recordingLibrary = false; }
     sessionStarted();
     if (me.publicBusiness && new URLSearchParams(location.search).get("page") === "login") {
       renderLogin();

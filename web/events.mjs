@@ -22,6 +22,7 @@ import { handleFormSubmit } from "./forms.mjs";
 import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from "./core/daily-notes-state.mjs";
 import {closeMediaNavigation, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {registerAppVoiceButton} from "./app-voice-button.mjs";
+import {installRecordingLibrary} from "./recording-hooks.mjs";
 import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
 async function handleClick(event) {
   closeMobileMenuOutside(event.target);
@@ -171,6 +172,7 @@ function handlePopstate() {
 }
 function registerEvents() {
   window.addEventListener("haoduoyu-app-ready", paintMobileBuildInfo);
+  installRecordingLibrary();
   registerAppVoiceButton();
   registerTodosClock();
   registerTouchPress();

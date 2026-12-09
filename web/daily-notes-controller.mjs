@@ -2,6 +2,7 @@ import {createDiaryTitleController} from './diary-title-controller.mjs';
 import {api, apiNetwork} from './core/api.mjs';
 import {labelMatches, paintPinShortcuts, pinButton, prunePins, readPins, togglePin} from './note-label-pins.mjs';
 import {state, runtime} from './core/state.mjs';
+import {recordingLibraryHooks} from './recording-hooks.mjs';
 import {updateRoute} from './core/router.mjs';
 import {renderShell} from './controller.mjs';
 import {createDailyNotesStore, dailyNotesRouteDate, dailyNotesToday,
@@ -458,17 +459,30 @@ export function joinNotesErrors(values) {
   const messages = values.filter(Boolean).map(String);
   return messages.map((message, index) => index < messages.length - 1 ? message.replace(/[。；]+$/u, '') : message).join('；');
 }
+function paintNotesLibrary(root) {
+  recordingLibraryHooks().ensureTab(root);
+  if (!root?.querySelector('#notes-today')) return;
+  const libraryOn = notesView === 'recordings';
+  root.querySelector('#notes-today').hidden = notesView !== 'today';
+  root.querySelector('#notes-history').hidden = notesView !== 'history';
+  root.querySelector('#notes-labels').hidden = notesView !== 'labels';
+  const library = root.querySelector('#notes-recordings');
+  if (library) library.hidden = !libraryOn;
+  for (const button of root.querySelectorAll('[data-notes-view]'))
+    button.setAttribute('aria-pressed', String(button.dataset.notesView === notesView));
+  if (libraryOn) recordingLibraryHooks().render(root);
+  else recordingLibraryHooks().clearHeader();
+}
 export function paintDailyNotesPage() {
   for (const callback of floatingNoteObservers) callback();
+  const earlyRoot = document.querySelector('#daily-notes');
+  if (notesView === 'recordings' && !state.recordingLibrary) notesView = 'today';
+  recordingLibraryHooks().ensureTab(earlyRoot);
   paintDailyScore(); diaryTitle.paint();
   if (!notesVisible() || notesRefreshPaused) return;
   const root = document.querySelector('#daily-notes');
   if (!root || !notesStore || !entryStore) return;
-  root.querySelector('#notes-today').hidden = notesView !== 'today';
-  root.querySelector('#notes-history').hidden = notesView !== 'history';
-  root.querySelector('#notes-labels').hidden = notesView !== 'labels';
-  for (const button of root.querySelectorAll('[data-notes-view]'))
-    button.setAttribute('aria-pressed', String(button.dataset.notesView === notesView));
+  paintNotesLibrary(root);
   paintPinShortcuts(root.querySelector('#notes-pin-shortcuts'), notesView === 'history' ? root.querySelector('#notes-history-label').value : '');
   const date = dailyNotesRouteDate(), category = dailyNotesRouteCategory(), legacy = notesStore.page(date), current = entryStore.page(date);
   root.querySelector('#notes-label-status').textContent = notesLabelMessage;
@@ -1088,6 +1102,11 @@ async function handleNotesClick(event) {
     await loadHistory(shiftNoteMonth(month, target.dataset.notesMonth === 'prev' ? -1 : 1)); return;
   }
   if (target.dataset.pinLabel) { await openPinnedLabel(root, target.dataset.pinLabel); return; }
+  if (target.dataset.notesView === 'recordings') {
+    if (!state.recordingLibrary) return;
+    notesView = 'recordings'; historySequence++;
+    paintDailyNotesPage(); return;
+  }
   if (target.dataset.notesView) {
     notesView = ['history', 'labels'].includes(target.dataset.notesView) ? target.dataset.notesView : 'today'; historySequence++;
     paintDailyNotesPage(); if (notesView === 'history') await loadHistory();
