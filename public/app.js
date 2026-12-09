@@ -13506,7 +13506,7 @@ async function stopRecording(failed = false) {
   const duration3 = Math.max(1, Date.now() - session.segStart);
   const start = Math.max(0, session.segStart - session.startedAt - session.pausedTotal);
   try {
-    if (session.mode === "note") await finishNote(session, blob, Math.max(1, elapsed2(session)));
+    if (session.mode === "note") await finishLibraryNote(session, blob, Math.max(1, elapsed2(session)));
     else if (blob.size) {
       const seq = ++session.seq;
       await uploadOrKeep(session, seq, blob, start, duration3);
@@ -13518,7 +13518,7 @@ async function stopRecording(failed = false) {
   }
   void refresh(false);
 }
-async function finishNote(session, blob, durationMs) {
+async function finishLibraryNote(session, blob, durationMs) {
   let text = "";
   try {
     text = await transcribeBlob(blob, durationMs);

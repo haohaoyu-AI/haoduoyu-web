@@ -38,7 +38,7 @@ test('network failure never masquerades as login; retry rechecks identity and ac
   await app.run('init()');
   assert.equal(login,0);assert.equal(shown,'network down');assert.equal(typeof retry,'function');assert.equal(shell,0);
   fail=false;retry();await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(calls,['/auth/me','/auth/me','/accounts']);assert.equal(shell,1);assert.equal(login,0);
+  assert.deepEqual(calls,['/auth/me','/auth/me','/recordings/enabled','/accounts']);assert.equal(shell,1);assert.equal(login,0);
 });
 
 test('retry screen escapes an error message and wires the actual retry control',()=>{
@@ -72,6 +72,7 @@ test('a public identity with an unauthorized scope probe shows retry, not login;
       return Response.json({data:{scope_id:'a'.repeat(64),complete:true,projection:'current'}});
     }
     if(path==='/api/v1/accounts')return Response.json({data:[]});
+    if(path==='/api/v1/recordings/enabled')return Response.json({data:{enabled:false}});
     throw new Error('unexpected request '+path);
   };
   app.context.fakeLogin=()=>login++;app.context.fakeShell=()=>shell++;
@@ -86,7 +87,7 @@ test('a public identity with an unauthorized scope probe shows retry, not login;
   for(let i=0;i<20&&shell===0;i++)await new Promise(resolve=>setTimeout(resolve,5));
   assert.equal(shell,1);assert.equal(login,0);assert.equal(offline.state.verifiedScope,'a'.repeat(64));
   assert.deepEqual(calls,['/api/v1/auth/me','/api/v1/workbench-snapshot/scope',
-    '/api/v1/auth/me','/api/v1/workbench-snapshot/scope','/api/v1/workbench-snapshot/scope','/api/v1/accounts']);
+    '/api/v1/auth/me','/api/v1/workbench-snapshot/scope','/api/v1/recordings/enabled','/api/v1/workbench-snapshot/scope','/api/v1/accounts']);
 });
 
 test('a genuine auth/me 401 invokes the login boundary through the real transport',async t=>{
