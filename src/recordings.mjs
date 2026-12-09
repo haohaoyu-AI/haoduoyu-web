@@ -13,7 +13,7 @@ import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mj
 import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from './recording-organize.mjs';
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-const DAY_MS=86_400_000,KEEP_MS=30*DAY_MS,RETRY_GAP_MS=10*60*1000,SEGMENT_MS=5*60*1000,MAX_SEGMENT=12*1024*1024;
+const DAY_MS=86_400_000,KEEP_MS=30*DAY_MS,NOTE_AUDIO_MS=7*DAY_MS,RETRY_GAP_MS=10*60*1000,SEGMENT_MS=5*60*1000,MAX_SEGMENT=12*1024*1024;
 const LIMITS={note:10*60*1000,diary:30*60*1000,long:60*60*1000};
 const MODES=new Set(['note','diary','long']),SOURCES=new Set(['web','app','desktop']);
 const json=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
@@ -283,8 +283,20 @@ async function purgeOld(db,env,owner) {
     await db.prepare('DELETE FROM matrix_recordings WHERE id=? AND user_id=?').bind(row.id,owner).run();
   }
 }
+async function expireNoteAudio(db,env,owner) {
+  const cutoff=Date.now()-NOTE_AUDIO_MS;
+  const rows=(await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND mode='note' AND audio_store IN ('buffer','r2') AND started_at<?").bind(owner,cutoff).all()).results;
+  if(!rows.length)return;
+  const audio=audioStoreFor(env);
+  const now=Date.now();
+  for(const row of rows) {
+    if(audio)await audio.removePrefix(row.id+':').catch(()=>{});
+    await db.prepare("UPDATE matrix_recordings SET audio_store='none',audio_bytes=0,audio_type=NULL,updated_at=? WHERE id=? AND user_id=? AND mode='note'").bind(now,row.id,owner).run();
+  }
+}
 async function listRecordings(db,request,env,origin,owner) {
   await purgeOld(db,env,owner);
+  await expireNoteAudio(db,env,owner);
   const url=new URL(request.url);
   const mode=url.searchParams.get('mode')||'';
   const q=(url.searchParams.get('q')||'').trim();
@@ -387,6 +399,7 @@ function rangeResponse(bytes,type,header) {
 }
 async function audioResponse(db,env,row,header) {
   if(row.audio_store==='drive')throw fail(404,'AUDIO_ARCHIVED','音频已经搬到 Drive');
+  if(!row.audio_store||row.audio_store==='none')throw fail(404,'AUDIO_MISSING','音频还没传上来');
   const audio=await requireAudioStore(env);
   const segments=await segmentsOf(db,row.id);
   const parts=[];
@@ -459,6 +472,51 @@ async function verifySync(db,request,env,origin,route,{post=false,raw=null}={}) 
   } catch {throw fail(503,'REPLAY_STORE_UNAVAILABLE','鉴权防重放状态暂时不可用');}
   if(batch?.[1]?.meta?.changes!==1)throw fail(409,'REPLAY_DETECTED','请求签名已使用，请生成新 nonce 重试');
 }
+function bundleTitle(row) {
+  const cleaned=String(row.title||'').replace(/[\\/:*?"<>|\u0000-\u001f]/g,' ').replace(/\s+/g,' ').trim();
+  return [...cleaned].slice(0,40).join('')||(row.mode==='long'?'长录音':'日记');
+}
+function bundleDir(row) {
+  const month=String(row.business_day||'0000-00').slice(0,7);
+  const folder=row.mode==='long'?'02-长录音':'01-语音速记';
+  return '好多鱼录音/'+folder+'/'+month+'/'+row.business_day+'_'+bundleTitle(row)+'_'+String(row.id||'').slice(-6);
+}
+function organizedOf(row) {
+  if(!row.organized)return null;
+  try {
+    const parsed=JSON.parse(row.organized);
+    return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:null;
+  } catch {return null;}
+}
+function syncItem(row) {
+  const organized=organizedOf(row);
+  const audioName=row.audio_type==='audio/mp4'?'音频.mp4':'音频.webm';
+  const transcript=row.transcript||'';
+  const organizeMd=organizedMarkdown(organized);
+  const bytes=text=>new TextEncoder().encode(text).byteLength;
+  const description={
+    note_id:row.id,
+    note_type:row.mode==='diary'?'audio':'local_audio',
+    classification:row.mode==='long'?'02-长录音':'01-语音速记',
+    created_at:new Date(Number(row.started_at)||0).toISOString(),
+    transcript_complete:Boolean(String(transcript).trim()),
+    content_complete:row.mode!=='long'||Boolean(organized),
+    files:[
+      {path:audioName,sha256:null,size:Number(row.audio_bytes)||0,role:'audio'},
+      {path:'语音转文字.md',sha256:null,size:bytes(transcript),role:'transcript'},
+      {path:'AI整理.md',sha256:null,size:bytes(organizeMd),role:'ai'},
+      {path:'本条说明.md',sha256:null,size:null,role:'sidecar'},
+    ],
+    mode:row.mode,business_day:row.business_day,day_basis:row.day_basis||null,source:row.source,title:row.title||'',duration_ms:Number(row.duration_ms)||0,
+  };
+  return {
+    id:row.id,mode:row.mode,source:row.source,business_day:row.business_day,day_basis:row.day_basis||null,title:row.title||'',
+    duration_ms:Number(row.duration_ms)||0,audio_bytes:Number(row.audio_bytes)||0,audio_type:row.audio_type||null,
+    drive_state:row.drive_state||'none',drive_path:row.drive_path||null,started_at:row.started_at,
+    transcript,organized,
+    bundle:{dir:bundleDir(row),audio:audioName,transcript_md:transcript,organize_md:organizeMd,description},
+  };
+}
 async function handleSync(db,request,route,env,origin) {
   const owner=dailyNotesOwner(env);
   const pending=route==='/recording-sync/pending'&&request.method==='GET';
@@ -470,12 +528,15 @@ async function handleSync(db,request,route,env,origin) {
   let raw=null;
   if(archived)raw=await readBytes(request,8192);
   await verifySync(db,request,env,origin,route,{post:Boolean(archived),raw});
+  await ensureRecordingSchema(db);
+  await expireNoteAudio(db,env,owner);
   if(pending||diary) {
+    const columns='id,mode,source,business_day,day_basis,title,duration_ms,audio_bytes,audio_type,drive_state,drive_path,started_at,transcript,organized';
     const sql=pending
-      ?"SELECT id,mode,business_day,title,duration_ms,audio_bytes,drive_state,started_at FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode IN ('diary','long') AND status='done' AND drive_state IN ('pending','failed') ORDER BY started_at"
-      :"SELECT id,mode,business_day,title,duration_ms,audio_bytes,drive_state,started_at,transcript FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode='diary' AND business_day=? AND status='done' ORDER BY started_at";
+      ?`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode IN ('diary','long') AND status='done' AND drive_state IN ('pending','failed') ORDER BY started_at`
+      :`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode='diary' AND business_day=? AND status='done' ORDER BY started_at`;
     const rows=(await db.prepare(sql).bind(...(pending?[owner]:[owner,diary[1]])).all()).results;
-    return json({items:rows});
+    return json({items:rows.map(syncItem)});
   }
   const {row}=await load(db,owner,(audio||archived)[1]);
   if(row.mode==='note')throw fail(404,'NOT_FOUND','随手记不进 Drive');

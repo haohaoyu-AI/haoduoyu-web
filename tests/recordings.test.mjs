@@ -187,10 +187,24 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
 
   const pending=await call('/recording-sync/pending',{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/pending'})});
   assert.equal(pending.status,200);
-  assert.ok(pending.data.items.some(item=>item.id===longId));
+  const packed=pending.data.items.find(item=>item.id===longId);
+  assert.ok(packed);
+  assert.equal(packed.mode,'long');
+  assert.equal(packed.bundle.description.business_day,packed.business_day);
+  assert.match(packed.bundle.dir,/^好多鱼录音\/02-长录音\//);
+  assert.ok(packed.bundle.transcript_md);
+  assert.match(packed.bundle.organize_md,/要点/);
+  assert.equal(packed.bundle.description.note_type,'local_audio');
+  assert.equal(packed.bundle.audio,'音频.webm');
   assert.ok(!pending.data.items.some(item=>item.id===noteId));
   const diarySync=await call('/recording-sync/diary/'+yesterday,{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/diary/'+yesterday})});
-  assert.ok(diarySync.data.items.some(item=>item.id===diaryId));
+  const diaryItem=diarySync.data.items.find(item=>item.id===diaryId);
+  assert.ok(diaryItem);
+  assert.equal(diaryItem.mode,'diary');
+  assert.equal(diaryItem.business_day,yesterday);
+  assert.match(diaryItem.transcript,/绿萝/);
+  assert.match(diaryItem.bundle.transcript_md,/绿萝/);
+  assert.equal(diaryItem.bundle.description.note_type,'audio');
   const archivedBody=Buffer.from(JSON.stringify({drive_path:'好多鱼录音 / 02-长录音 / 2026-12',sha256:createHash('sha256').update(lecture).digest('hex')}));
   const archivedPath='/api/v1/recording-sync/'+longId+'/archived';
   const archivedHeaders=signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:archivedPath,method:'POST',raw:archivedBody});
@@ -200,6 +214,15 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal(missing.status,404);assert.equal(missing.error.code,'AUDIO_ARCHIVED');
   const replay=await call('/recording-sync/'+longId+'/archived',{method:'POST',auth:false,origin:false,raw:archivedBody,headers:archivedHeaders});
   assert.equal(replay.status,409);assert.equal(replay.error.code,'REPLAY_DETECTED');
+  const diaryBody=Buffer.from(JSON.stringify({drive_path:'好多鱼录音/01-语音速记/已测',sha256:createHash('sha256').update(diaryAudio).digest('hex')}));
+  const diaryArchivedPath='/api/v1/recording-sync/'+diaryId+'/archived';
+  const diaryArchived=await call('/recording-sync/'+diaryId+'/archived',{method:'POST',auth:false,origin:false,raw:diaryBody,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:diaryArchivedPath,method:'POST',raw:diaryBody})});
+  assert.equal(diaryArchived.status,200);
+  const diaryAfter=await call('/recording-sync/diary/'+yesterday,{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/diary/'+yesterday})});
+  const kept=diaryAfter.data.items.find(item=>item.id===diaryId);
+  assert.match(kept.transcript,/绿萝/);
+  assert.equal(kept.drive_state,'done');
+  assert.equal((await call('/recordings/'+diaryId+'/audio')).error.code,'AUDIO_ARCHIVED');
 
   const beforeCache=ai.calls.length;
   const crowded=randomUUID();
@@ -212,6 +235,14 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal(removed.status,200);assert.ok(removed.data.deleted_at);assert.match(removed.data.status_label,/30 天内能找回/);
   const restored=await call('/recordings/'+noteId+'/restore',{method:'POST'});
   assert.equal(restored.status,200);assert.equal(restored.data.deleted_at,null);assert.equal(restored.data.version,3);
+  await app.db.prepare('UPDATE matrix_recordings SET started_at=? WHERE id=?').bind(Date.now()-8*DAY,noteId).run();
+  await call('/recording-sync/pending',{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/pending'})});
+  const expired=await call('/recordings/'+noteId);
+  assert.equal(expired.data.audio_store,'none');
+  assert.match(expired.data.transcript,/取快递/);
+  const gone=await call('/recordings/'+noteId+'/audio');
+  assert.equal(gone.status,404);assert.equal(gone.error.code,'AUDIO_MISSING');
+  assert.equal(Number((await audio.prepare('SELECT count(*) AS n FROM recording_audio WHERE audio_key LIKE ?').bind(noteId+':%').first()).n),0);
 
   await app.db.prepare('UPDATE matrix_recordings SET updated_at=? WHERE id=?').bind(Date.now()-11*60*1000,otherFailed).run();
   const listed=await call('/recordings',{csrf:true,origin:false});
