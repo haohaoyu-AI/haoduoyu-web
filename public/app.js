@@ -21516,6 +21516,7 @@ init_touch_feedback();
 init_toast();
 init_voice_input();
 var VOICE_MAX_MS = 12e4, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6e3;
+var VOICE_RETRANSCRIBE_TIMEOUT_MS = 9e4;
 var VOICE_LIVE_LATE_MS = 300;
 var VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1e3, VOICE_BITS = 32e3;
 var nativeStreams = /* @__PURE__ */ new Map();
@@ -21646,6 +21647,10 @@ function voiceStopAll(s) {
     if (s.recorder && s.recorder.state !== "inactive") s.recorder.stop();
   } catch {
   }
+  voiceStopCapture(s);
+}
+function voiceStopCapture(s) {
+  s.captureClosed = true;
   try {
     s.channel?.close();
   } catch {
@@ -21660,6 +21665,18 @@ function voiceStopAll(s) {
   }
   clearTimeout(s.limit);
   clearInterval(s.tick);
+}
+function voiceStopRecorder(s) {
+  const recorder = s.recorder;
+  if (!recorder || recorder.state === "inactive") return Promise.resolve();
+  return new Promise((resolve) => {
+    recorder.addEventListener("stop", resolve, { once: true });
+    try {
+      recorder.stop();
+    } catch {
+      resolve();
+    }
+  });
 }
 function voiceCreateSession() {
   const s = {
@@ -21688,6 +21705,7 @@ function voiceSettled(s) {
   return Boolean(s.commitAnswered) && [...s.committed].every((id2) => s.finals.has(id2));
 }
 function voiceOnEvent(s, raw) {
+  if (s.captureClosed) return;
   let event;
   try {
     event = JSON.parse(raw);
@@ -22553,27 +22571,31 @@ function voiceWaitForFinals(s) {
     check2();
   });
 }
-async function voiceTranscribeRecording(s) {
-  if (s.recorder && s.recorder.state !== "inactive") {
-    await new Promise((resolve) => {
-      s.recorder.addEventListener("stop", resolve, { once: true });
-      s.recorder.stop();
-    });
-  }
+async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) {
+  if (s.recorder && s.recorder.state !== "inactive") await voiceStopRecorder(s);
   if (!s.chunks.length) return "";
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" });
-  const durationMs = Math.max(1, Date.now() - (s.recordingAt || s.startedAt));
-  return voiceUpload(blob, { "X-Audio-Duration-Ms": String(durationMs) });
+  const durationMs = Math.max(1, endedAt - (s.recordingAt || s.startedAt));
+  return voiceUpload(blob, { "X-Audio-Duration-Ms": String(durationMs) }, timeoutMs);
 }
-async function voiceUpload(blob, extraHeaders = {}) {
-  const res = await fetch("/api/v1/speech/transcribe", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { Accept: "application/json", "Content-Type": blob.type, ...extraHeaders, ...voiceAuthHeaders() || {} },
-    body: blob
-  }).catch(() => {
+async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
+  const controller = timeoutMs > 0 ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  let res;
+  try {
+    res = await fetch("/api/v1/speech/transcribe", {
+      method: "POST",
+      credentials: "same-origin",
+      signal: controller?.signal,
+      headers: { Accept: "application/json", "Content-Type": blob.type, ...extraHeaders, ...voiceAuthHeaders() || {} },
+      body: blob
+    });
+  } catch (error2) {
+    if (controller?.signal.aborted || error2?.name === "AbortError") throw new Error("语音识别超时，请稍后重试。");
     throw new Error("录音没传上去，请检查网络后重试。");
-  });
+  } finally {
+    clearTimeout(timer);
+  }
   const payload = await res.json().catch(() => null);
   if (!res.ok) {
     const reason = payload?.error?.message;
@@ -22613,25 +22635,37 @@ async function voiceFinish(cancel) {
   }
   s.saving = true;
   voicePaint();
+  const endedAt = Date.now();
+  const recorderStopped = voiceStopRecorder(s);
   let text = "";
   try {
-    let liveText = "";
+    let liveText = s.text();
     if (s.live && s.channel?.readyState === "open") {
-      s.commitSent = true;
-      s.channel.send(JSON.stringify({ type: "input_audio_buffer.commit", event_id: COMMIT_EVENT_ID }));
-      await voiceWaitForFinals(s);
-      liveText = s.text();
-    }
-    const fromRecording = voiceUseRecording(s);
-    if (fromRecording) {
       try {
-        text = await voiceTranscribeRecording(s);
+        s.commitSent = true;
+        s.channel.send(JSON.stringify({ type: "input_audio_buffer.commit", event_id: COMMIT_EVENT_ID }));
+        await voiceWaitForFinals(s);
+        liveText = s.text();
+      } catch {
+        s.live = false;
+        liveText = s.text() || liveText;
+      }
+    }
+    const fromRecording = voiceUseRecording(s, endedAt);
+    if (fromRecording) {
+      await recorderStopped;
+      voiceStopCapture(s);
+      try {
+        text = await voiceTranscribeRecording(s, endedAt, liveText ? VOICE_RETRANSCRIBE_TIMEOUT_MS : 0);
       } catch (error2) {
         if (!liveText) throw error2;
       }
     }
     if (!text) text = liveText;
-    if (!text && !fromRecording) text = await voiceTranscribeRecording(s);
+    if (!text && !fromRecording) {
+      await recorderStopped;
+      text = await voiceTranscribeRecording(s, endedAt);
+    }
   } catch (error2) {
     voiceStopAll(s);
     voiceSession = null;

@@ -710,6 +710,99 @@ test('preconnected captions past 55s are replaced by the whole recording; a fail
   assert.deepEqual(empty.saved, ['字幕还在。']);
 });
 
+test('a long retranscription that never answers is aborted and the captions are saved', async () => {
+  const f = await webFixture({liveOnTime:true});
+  f.run(`voiceSession.recordingAt -= 62000; voiceSession.liveAt = voiceSession.recordingAt;
+    committed('a'); finalText('a', '超时前的字幕。'); onCommit = emptyCommit;
+    fetch = (url, init) => {
+      if (url === '/api/v1/speech/realtime') return Promise.resolve(new Response('v=0 answer', {status:201}));
+      webUploads.push({url, signal:init.signal});
+      return new Promise((resolve, reject) => {
+        const fail = () => reject(Object.assign(new Error('The operation was aborted'), {name:'AbortError'}));
+        if (init.signal?.aborted) { fail(); return; }
+        init.signal?.addEventListener('abort', fail);
+      });
+    };`);
+  const finishing = f.run('voiceFinish(false)');
+  await tick();
+  assert.deepEqual(f.saved, [], 'the overlay stays on 正在保存 until the upload times out');
+  const timeoutMs = f.run('VOICE_RETRANSCRIBE_TIMEOUT_MS');
+  assert.ok(timeoutMs >= 60000 && timeoutMs <= 90000, timeoutMs);
+  assert.equal(typeof f.timers.get(timeoutMs), 'function');
+  f.timers.get(timeoutMs)();
+  await finishing;
+  assert.deepEqual(f.saved, ['超时前的字幕。']);
+  assert.equal(f.run('webUploads[0].signal.aborted'), true);
+  assert.equal(f.notices.at(-1), '已存进碎碎念');
+});
+
+test('captions survive a dropped live connection or a commit that throws, even when the file pass fails', async () => {
+  const dropped = await webFixture({liveOnTime:true});
+  dropped.run(`voiceSession.recordingAt -= 62000; voiceSession.liveAt = voiceSession.recordingAt;
+    committed('a'); finalText('a', '断线前的字幕。');
+    voiceSession.live = false; voiceSession.channel.readyState = 'closed';
+    fetch = async (url, init) => {
+      if (url === '/api/v1/speech/realtime') return new Response('v=0 answer', {status:201});
+      webUploads.push({url, headers:init.headers});
+      return Response.json({error:{message:'语音识别失败，请稍后重试。'}}, {status:502});
+    };`);
+  await dropped.run('voiceFinish(false)');
+  assert.deepEqual(dropped.saved, ['断线前的字幕。']);
+  assert.equal(dropped.run('webUploads.length'), 1, 'the file is still sent once');
+  assert.equal(dropped.notices.at(-1), '已存进碎碎念');
+
+  const thrown = await webFixture({liveOnTime:true});
+  thrown.run(`voiceSession.recordingAt -= 62000; voiceSession.liveAt = voiceSession.recordingAt;
+    committed('a'); finalText('a', '松手时的字幕。');
+    voiceSession.channel.send = () => { throw new Error('channel gone'); };
+    fetch = async (url, init) => {
+      if (url === '/api/v1/speech/realtime') return new Response('v=0 answer', {status:201});
+      webUploads.push({url, headers:init.headers});
+      return Response.json({error:{message:'语音识别失败，请稍后重试。'}}, {status:502});
+    };`);
+  await thrown.run('voiceFinish(false)');
+  assert.deepEqual(thrown.saved, ['松手时的字幕。']);
+  assert.equal(thrown.run('webUploads.length'), 1, 'a failed commit still sends the file');
+  assert.equal(thrown.notices.at(-1), '已存进碎碎念');
+});
+
+test('53 seconds stays on the captions when the last-word wait runs past 55, and a long pass has already hung up', async () => {
+  const f = await webFixture({liveOnTime:true});
+  f.run(`let skew = 0; const realNow = Date.now.bind(Date); Date.now = () => realNow() + skew;
+    voiceSession.recordingAt = Date.now() - 53000; voiceSession.startedAt = voiceSession.recordingAt;
+    voiceSession.liveAt = voiceSession.recordingAt;
+    committed('a'); finalText('a', '五十三秒的字幕。');
+    onCommit = () => { skew += 4000; };`);
+  const finishing = f.run('voiceFinish(false)');
+  await tick();
+  assert.equal(f.run('Date.now() - voiceSession.recordingAt > 55000'), true, 'the wait itself has crossed 55 seconds');
+  assert.deepEqual(f.saved, []);
+  f.run(`committed('a')`);
+  await finishing;
+  assert.deepEqual(f.saved, ['五十三秒的字幕。']);
+  assert.equal(f.run('webUploads.length'), 0, 'release length, not the wait, decides');
+
+  const hung = await webFixture({liveOnTime:true, transcript:'整段更准的文字'});
+  hung.run(`voiceSession.recordingAt -= 62000; voiceSession.liveAt = voiceSession.recordingAt;
+    committed('a'); finalText('a', '字幕略差一点。'); onCommit = emptyCommit;
+    micTrack.stop = function() { this.stopped = true; this.readyState = 'ended'; };
+    voiceSession.peer.close = function() { this.closed = true; };
+    fetch = async (url, init) => {
+      if (url === '/api/v1/speech/realtime') return new Response('v=0 answer', {status:201});
+      const before = voiceSession.text();
+      voiceSession.channel.dispatchEvent(Object.assign(new Event('message'), { data: JSON.stringify({
+        type:'conversation.item.input_audio_transcription.delta', item_id:'a', delta:'不该再出现' }) }));
+      webUploads.push({url, headers:init.headers, release:{
+        channel:voiceSession.channel.readyState, peer:voiceSession.peer.closed === true, mic:micTrack.stopped,
+        grew:voiceSession.text() !== before }});
+      return Response.json({data:{text:'整段更准的文字'}});
+    };`);
+  await hung.run('voiceFinish(false)');
+  assert.deepEqual(hung.saved, ['整段更准的文字']);
+  assert.deepEqual(JSON.parse(hung.run('JSON.stringify(webUploads[0].release)')), {channel:'closed', peer:true, mic:true, grew:false});
+  assert.ok(Number(hung.run('webUploads[0].headers["X-Audio-Duration-Ms"]')) > 55000);
+});
+
 function stuckRecordings(f) {
   // What the owner's phone holds after 5.2.6/5.2.7: rows with audio, a saved receipt, and someone else's row.
   f.run(`const uploadsSeen = [];
