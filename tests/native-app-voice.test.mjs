@@ -679,6 +679,37 @@ test('late captions: the whole webm recording is transcribed and reports its len
   assert.equal(upload.headers['X-CSRF-Token'], 'test');
 });
 
+test('preconnected captions past 55s are replaced by the whole recording; a failed pass keeps the captions', async () => {
+  const f = await webFixture({liveOnTime:true, transcript:'整段更准的文字'});
+  // Captions began with the microphone, the way a warmed connection does. The take is still past 55 seconds.
+  f.run(`voiceSession.recordingAt -= 62000; voiceSession.liveAt = voiceSession.recordingAt;
+    committed('a'); finalText('a', '字幕略差一点。'); onCommit = emptyCommit`);
+  await f.run('voiceFinish(false)');
+  assert.deepEqual(f.saved, ['整段更准的文字']);
+  const upload = f.run('webUploads[0]');
+  assert.equal(upload.url, '/api/v1/speech/transcribe');
+  assert.ok(Number(upload.headers['X-Audio-Duration-Ms']) > 55000, upload.headers['X-Audio-Duration-Ms']);
+
+  const failed = await webFixture({liveOnTime:true});
+  failed.run(`voiceSession.recordingAt -= 62000; voiceSession.liveAt = voiceSession.recordingAt;
+    committed('a'); finalText('a', '字幕保底。'); onCommit = emptyCommit;
+    fetch = async (url, init) => {
+      if (url === '/api/v1/speech/realtime') return new Response('v=0 answer', {status:201});
+      webUploads.push({url, headers:init.headers, type:init.body && init.body.type});
+      return Response.json({error:{message:'语音识别失败，请稍后重试。'}}, {status:502});
+    };`);
+  await failed.run('voiceFinish(false)');
+  assert.deepEqual(failed.saved, ['字幕保底。']);
+  assert.equal(failed.notices.at(-1), '已存进碎碎念');
+  assert.equal(failed.run('webUploads.length'), 1);
+
+  const empty = await webFixture({liveOnTime:true, transcript:''});
+  empty.run(`voiceSession.recordingAt -= 62000; voiceSession.liveAt = voiceSession.recordingAt;
+    committed('a'); finalText('a', '字幕还在。'); onCommit = emptyCommit`);
+  await empty.run('voiceFinish(false)');
+  assert.deepEqual(empty.saved, ['字幕还在。']);
+});
+
 function stuckRecordings(f) {
   // What the owner's phone holds after 5.2.6/5.2.7: rows with audio, a saved receipt, and someone else's row.
   f.run(`const uploadsSeen = [];

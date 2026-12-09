@@ -22680,8 +22680,9 @@ function voiceOnMove(event) {
     voicePaint();
   }
 }
-function voiceUseRecording(s) {
+function voiceUseRecording(s, now = Date.now()) {
   if (!s.recorder || !s.recordingAt) return false;
+  if (now - s.recordingAt > SHORT_RECORDING_MS) return true;
   if (!s.live || !s.liveAt) return true;
   return s.liveAt - s.recordingAt > VOICE_LIVE_LATE_MS;
 }

@@ -972,7 +972,8 @@ async function voiceFinish(cancel) {
       await voiceWaitForFinals(s);
       liveText = s.text();
     }
-    // The live connection hears only what is said after it connects; the local recording has everything.
+    // Captions miss the opening when they start late. Past 55 seconds they are also the less accurate copy,
+    // so the whole recording is transcribed again. A failed pass keeps the captions.
     const fromRecording = voiceUseRecording(s);
     if (fromRecording) {
       try { text = await voiceTranscribeRecording(s); } catch (error) { if (!liveText) throw error; }
@@ -1015,9 +1016,13 @@ function voiceOnMove(event) {
   const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
   if (cancelling !== s.cancelling) { s.cancelling = cancelling; voicePaint(); }
 }
-/** True when the local recording began clearly before live text did, so the first words would be missing from it. */
-export function voiceUseRecording(s) {
+/** True when the saved words should come from a fresh pass over the local recording.
+ *  That is when captions started late, or the take ran past 55 seconds. A preconnected take starts
+ *  captions with the microphone, so a shorter one keeps that text. The server sends a longer take
+ *  through the AI key list (OpenAI, then Gemini). */
+export function voiceUseRecording(s, now = Date.now()) {
   if (!s.recorder || !s.recordingAt) return false;
+  if (now - s.recordingAt > SHORT_RECORDING_MS) return true;
   if (!s.live || !s.liveAt) return true;
   return s.liveAt - s.recordingAt > VOICE_LIVE_LATE_MS;
 }
