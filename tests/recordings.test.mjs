@@ -7,7 +7,7 @@ import worker from '../dist/server/index.js';
 import {fixture} from './harness.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {RECORDING_DDL} from '../src/recording-schema.mjs';
-import {dayGroupLabel,limitRecordingWrites,monthDay,recordingStatusLabel} from '../src/recordings.mjs';
+import {dayGroupLabel,desktopOrganized,limitRecordingWrites,monthDay,recordingStatusLabel} from '../src/recordings.mjs';
 import {formatStamp,parseOrganized,stampTranscript} from '../src/recording-organize.mjs';
 import {beijingDay} from '../src/lib/time.mjs';
 
@@ -371,4 +371,120 @@ test('manual transcription retry still works after automatic attempts are used u
   const after=await app.db.prepare('SELECT attempts,status FROM matrix_recording_segments WHERE recording_id=?').bind(id).first();
   assert.equal(after.attempts,1);
   assert.equal(after.status,'done');
+});
+
+test('desktop reports recordings it already archived to Drive, and the US server does not move them again',async t=>{
+  const app=await fixture(t),session=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  const ai=fakeAi(),audio=audioDb(),kp=ed25519Keypair();
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,PUBLIC_BUSINESS_MODE:'1',
+    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
+  // 桌面端和调用 /recording/process 时一样：公开工作区的业务头，没有 cookie。
+  async function desk(path,{method='GET',json}={},extra) {
+    const headers={'X-Public-Business':'1'};
+    if(method!=='GET')headers.Origin=app.origin;
+    if(json!==undefined)headers['Content-Type']='application/json';
+    const response=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,headers,body:json!==undefined?JSON.stringify(json):undefined}),extra?{...env,...extra}:env);
+    const parsed=await response.json().catch(()=>null);
+    return {status:response.status,data:parsed?.data,error:parsed?.error};
+  }
+  async function sync(path) {
+    const response=await worker.fetch(new Request(app.origin+'/api/v1'+path,{headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1'+path})}),env);
+    return (await response.json()).data;
+  }
+  const started=Date.now()-120_000,today=beijingDay(started),yesterday=shiftDay(today,-1);
+  const diaryId=randomUUID(),longId=randomUUID(),noteId=randomUUID(),entryId=randomUUID();
+  const diary={id:diaryId,mode:'diary',source:'desktop',started_at:started,duration_ms:95_000,business_day:yesterday,day_basis:'manual',
+    title:'晚上跑步',transcript:'今天跑了五公里，膝盖有点酸。',organize_md:'晚上跑步\n\n今天跑了五公里，膝盖有点酸。',
+    drive_path:'好多鱼录音/01-语音速记/2026-12/2026-12-10_录音073000_123456'};
+  const reported=await desk('/recordings',{method:'POST',json:diary});
+  assert.equal(reported.status,200);
+  assert.equal(reported.data.status,'done');
+  assert.equal(reported.data.source,'desktop');
+  assert.equal(reported.data.drive_state,'done');
+  assert.equal(reported.data.drive_path,diary.drive_path);
+  assert.equal(reported.data.audio_store,'drive');
+  assert.equal(reported.data.business_day,yesterday);
+  assert.equal(reported.data.day_basis,'manual');
+  assert.equal(reported.data.transcript,diary.transcript);
+  assert.equal(reported.data.markdown,diary.organize_md);
+  assert.equal(reported.data.status_label,'明早 6 点整理进 '+monthDay(yesterday)+' 日记');
+  const again=await desk('/recordings',{method:'POST',json:diary});
+  assert.equal(again.status,200);assert.equal(again.data.id,diaryId);assert.equal(again.data.version,1);
+
+  // 缓存满了也照收：桌面端的音频在 Drive 里，不占临时音频库。
+  const long={id:longId,mode:'long',source:'desktop',started_at:started-3_600_000,duration_ms:3_000_000,title:'读书会 第 3 期',
+    transcript:'【0:00 起】\n开场介绍。\n\n【8:00 起】\n讨论第三章。',
+    organize_md:'# 读书会要点\n\n第一段讲了**供给**。\n\n第二段讲需求。\n\n第二份标题\n\n第三段讲货币。',
+    drive_path:'好多鱼录音/02-长录音/2026-12/2026-12-10_录音063000_654321'};
+  const longReported=await desk('/recordings',{method:'POST',json:long},{RECORDING_AUDIO_CACHE_BYTES:'0'});
+  assert.equal(longReported.status,200);
+  assert.equal(longReported.data.status,'done');
+  assert.equal(longReported.data.title,'读书会 第 3 期');
+  assert.equal(longReported.data.status_label,'AI 整理好了');
+  assert.equal(longReported.data.organized.one_line,'第一段讲了供给。');
+  assert.deepEqual(longReported.data.organized.points,['第二段讲需求。','第二份标题','第三段讲货币。']);
+  assert.equal(longReported.data.markdown,long.organize_md);
+
+  const note={id:noteId,mode:'note',source:'desktop',started_at:started-60_000,duration_ms:30_000,transcript:'下午三点去楼下取快递。',
+    note_entry_id:entryId,organize_md:'取快递\n\n下午三点去楼下取快递。',drive_path:'好多鱼录音/01-语音速记/2026-12/2026-12-10_录音071000_111111'};
+  const noted=await desk('/recordings',{method:'POST',json:note});
+  assert.equal(noted.status,200);
+  assert.equal(noted.data.status_label,'已存进碎碎念');
+  assert.equal(noted.data.note_entry_id,entryId);
+  assert.equal(noted.data.drive_state,'done');
+  assert.equal(noted.data.title,'取快递');
+  assert.equal(ai.calls.length,0);
+  const audioTable=await audio.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name='recording_audio'").first();
+  assert.ok(!audioTable||Number((await audio.prepare('SELECT count(*) AS n FROM recording_audio').first()).n)===0);
+
+  const pending=await sync('/recording-sync/pending');
+  assert.ok(!pending.items.some(item=>[diaryId,longId,noteId].includes(item.id)));
+  const diaryDay=await sync('/recording-sync/diary/'+yesterday);
+  const fromDesktop=diaryDay.items.find(item=>item.id===diaryId);
+  assert.ok(fromDesktop);
+  assert.equal(fromDesktop.transcript,diary.transcript);
+  assert.equal(fromDesktop.drive_state,'done');
+  assert.equal(fromDesktop.drive_path,diary.drive_path);
+  assert.equal(fromDesktop.source,'desktop');
+  assert.equal(fromDesktop.bundle.description.transcript_complete,true);
+  assert.ok(!diaryDay.items.some(item=>item.id===longId));
+
+  const listed=await desk('/recordings');
+  const items=listed.data.days.flatMap(day=>day.items);
+  for(const id of [diaryId,longId,noteId])assert.ok(items.some(item=>item.id===id));
+
+  const bad=async(body,code='VALIDATION_ERROR')=>{
+    const result=await desk('/recordings',{method:'POST',json:{id:randomUUID(),mode:'diary',source:'desktop',started_at:started,...body}});
+    assert.equal(result.status,400,JSON.stringify(body));
+    assert.equal(result.error.code,code);
+  };
+  await bad({source:'web',transcript:'网页不能报已归档',drive_path:'好多鱼录音/01-语音速记/x'});
+  await bad({source:'app',organize_md:'手机也不能'});
+  await bad({transcript:'只有文字没有 Drive 目录'});
+  await bad({drive_path:'好多鱼录音/01-语音速记/x'});
+  await bad({transcript:'目录不能往上跳',drive_path:'好多鱼录音/../别处'});
+  await bad({transcript:'太长',drive_path:'好多鱼录音/01-语音速记/x',duration_ms:31*60_000},'TOO_LONG');
+
+  const removed=await desk('/recordings/'+diaryId,{method:'DELETE',json:{version:1}});
+  assert.equal(removed.status,200);assert.ok(removed.data.deleted_at);
+  assert.ok(!(await sync('/recording-sync/diary/'+yesterday)).items.some(item=>item.id===diaryId));
+  const restored=await desk('/recordings/'+diaryId+'/restore',{method:'POST'});
+  assert.equal(restored.status,200);
+  assert.ok((await sync('/recording-sync/diary/'+yesterday)).items.some(item=>item.id===diaryId));
+});
+
+test('a desktop diary is only labelled as in the diary after the next morning run',()=>{
+  const row={status:'done',mode:'diary',source:'desktop',business_day:'2026-12-08',drive_state:'done',created_at:Date.parse('2026-12-08T21:00:00+08:00')};
+  assert.equal(recordingStatusLabel(row,0,Date.parse('2026-12-09T06:00:00+08:00')),'明早 6 点整理进 12月8日 日记');
+  assert.equal(recordingStatusLabel(row,0,Date.parse('2026-12-09T06:20:00+08:00')),'已进 12月8日 日记');
+  const late={...row,created_at:Date.parse('2026-12-09T10:00:00+08:00')};
+  assert.equal(recordingStatusLabel(late,0,Date.parse('2026-12-09T10:30:00+08:00')),'明早 6 点整理进 12月8日 日记');
+  assert.equal(recordingStatusLabel(late,0,Date.parse('2026-12-09T11:05:00+08:00')),'已进 12月8日 日记');
+  assert.equal(recordingStatusLabel({...row,source:'web',drive_state:'pending'},0,Date.parse('2026-12-20T00:00:00+08:00')),'明早 6 点整理进 12月8日 日记');
+  const organized=desktopOrganized('# 周末计划\n\n带孩子去公园。\n顺便买菜。\n\n- 周一交方案',null);
+  assert.equal(organized.title,'周末计划');
+  assert.equal(organized.one_line,'带孩子去公园。 顺便买菜。');
+  assert.deepEqual(organized.points,['周一交方案']);
+  assert.equal(desktopOrganized('',null),null);
 });
