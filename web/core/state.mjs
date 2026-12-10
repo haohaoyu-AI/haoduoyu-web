@@ -1,5 +1,6 @@
 import { defaultColumns, defaultFilters } from "./constants.mjs";
-const state = { me: null, focusPanelFromRoute: false, savedViews: [], accounts: [], accountProfiles: [], page: "review", settingsTab: "todo", account: "V字",
+const state = { me: null, recordingLibrary: false, focusPanelFromRoute: false,
+  savedViews: [], accounts: [], accountProfiles: [], page: "review", settingsTab: "todo", account: "V字",
 overviewPeriod: "yesterday",
 trendOpen: false, attentionExpanded: false, reviewTab: "observations", reviewArticles: [], articles: [], articleOverviewMode: "published",
   columns: new Set(defaultColumns), filters: defaultFilters(),

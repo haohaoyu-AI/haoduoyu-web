@@ -1,0 +1,79 @@
+// 临时音频层。现在用另一份独立的 D1（绑定 RECORDING_AUDIO），按块存放。
+// 以后换成 R2 只改这一层：put / get / remove / bytesUsed 的调用方不变。
+// 这份库不进网站备份，也没有写进 drizzle 日志（日志里的 SQL 会在主库上整份执行）。
+import {fail} from './security.mjs';
+
+export const AUDIO_CHUNK_BYTES=1_900_000;
+export const AUDIO_CACHE_BYTES=400*1024*1024;
+export const AUDIO_DDL=Object.freeze([
+  'CREATE TABLE IF NOT EXISTS `recording_audio` (\n'+
+  '  `audio_key` text NOT NULL,\n'+
+  '  `part` integer NOT NULL,\n'+
+  '  `bytes` blob NOT NULL,\n'+
+  '  PRIMARY KEY(`audio_key`, `part`)\n'+
+  ');',
+]);
+const ready=new WeakMap();
+function ensure(db) {
+  if(!ready.has(db))ready.set(db,db.batch(AUDIO_DDL.map(sql=>db.prepare(sql))).catch(error=>{ready.delete(db);throw error;}));
+  return ready.get(db);
+}
+function asBytes(value) {
+  // 线上 D1 读 BLOB 经常给普通数组，不是 Uint8Array。漏掉这一支就会读出 0 字节。
+  if(value==null)return new Uint8Array();
+  if(value instanceof Uint8Array)return value;
+  if(value instanceof ArrayBuffer)return new Uint8Array(value);
+  if(ArrayBuffer.isView(value))return new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
+  if(Array.isArray(value))return Uint8Array.from(value);
+  return new Uint8Array();
+}
+export function cacheCeiling(env) {
+  const raw=Number(env?.RECORDING_AUDIO_CACHE_BYTES);
+  return Number.isSafeInteger(raw)&&raw>=0?raw:AUDIO_CACHE_BYTES;
+}
+/** 没有绑定就返回 null。调用方据此回 503，不在这里要求 R2。 */
+export function audioStoreFor(env) {
+  const db=env?.RECORDING_AUDIO;
+  if(!db||typeof db.prepare!=='function')return null;
+  return {
+    async put(key,bytes) {
+      await ensure(db);
+      const data=asBytes(bytes);
+      // 删除和写入放在同一次 batch 里。分开执行时，插入失败会把原来的音频先删掉。
+      const batch=[db.prepare('DELETE FROM recording_audio WHERE audio_key=?').bind(key)];
+      for(let part=0,offset=0;offset<data.byteLength;part++,offset+=AUDIO_CHUNK_BYTES) {
+        batch.push(db.prepare('INSERT INTO recording_audio(audio_key,part,bytes) VALUES(?,?,?)').bind(key,part,data.subarray(offset,offset+AUDIO_CHUNK_BYTES)));
+      }
+      await db.batch(batch);
+      return data.byteLength;
+    },
+    async get(key) {
+      await ensure(db);
+      const rows=(await db.prepare('SELECT bytes FROM recording_audio WHERE audio_key=? ORDER BY part').bind(key).all()).results||[];
+      const parts=rows.map(row=>asBytes(row.bytes));
+      const total=parts.reduce((sum,part)=>sum+part.byteLength,0);
+      const out=new Uint8Array(total);
+      let offset=0;
+      for(const part of parts){out.set(part,offset);offset+=part.byteLength;}
+      return out;
+    },
+    async remove(key) {
+      await ensure(db);
+      await db.prepare('DELETE FROM recording_audio WHERE audio_key=?').bind(key).run();
+    },
+    async removePrefix(prefix) {
+      await ensure(db);
+      await db.prepare('DELETE FROM recording_audio WHERE audio_key LIKE ? ESCAPE ?').bind(prefix.replace(/[\\%_]/g,ch=>'\\'+ch)+'%','\\').run();
+    },
+    async bytesUsed() {
+      await ensure(db);
+      const row=await db.prepare('SELECT coalesce(sum(length(bytes)),0) AS n FROM recording_audio').first();
+      return Number(row?.n)||0;
+    },
+  };
+}
+export async function requireAudioStore(env) {
+  const store=audioStoreFor(env);
+  if(!store)throw fail(503,'AUDIO_STORE_UNAVAILABLE','临时音频库还没接上，这段先留在设备里');
+  return store;
+}

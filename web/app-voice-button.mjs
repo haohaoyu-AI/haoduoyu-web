@@ -3,7 +3,8 @@ import { nativePcmStream } from './core/native-record-pcm.mjs';
 import { nativeRecordStorage } from './core/native-record-storage.mjs';
 import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
 import { navigate } from './controller.mjs';
-import { saveRecordedNote, editFloatingNote, loadFloatingNotes, newFloatingNote, sendFloatingNote } from './daily-notes-controller.mjs';
+import { saveRecordedNote, editFloatingNote, loadFloatingNotes, newFloatingNote, sendFloatingNote, floatingNotesSnapshot } from './daily-notes-controller.mjs';
+import { recordingLibraryHooks } from './recording-hooks.mjs';
 import { haptic } from './core/touch-feedback.mjs';
 import { toast } from './ui/toast.mjs';
 import { pickVoiceMimeType } from './core/voice-input.mjs';
@@ -21,6 +22,7 @@ const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOI
 const VOICE_RETRANSCRIBE_TIMEOUT_MS = 90000;
 const VOICE_LIVE_LATE_MS = 300; // live text missing more than this much of the start → use the full local recording
 const VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1000, VOICE_BITS = 32000;
+let libraryPress = null;
 const nativeStreams = new Map();
 const recordings = new Map(), nativeBusy = new Set(), nativeFailures = new Map();
 const SHORT_RECORDING_MS = 55000;
@@ -830,8 +832,11 @@ async function voiceStart(event) {
 function voiceFailMic(s) {
   try { s.stream?.getTracks?.().forEach(track => track.stop()); } catch { /* already stopped */ }
   clearInterval(s.tick);
+  const cancelled = s.done;
   if (voiceSession === s) voiceSession = null;
   voicePaint();
+  // 点一下打开模式面板时，这次按压会先拿到麦克风再立刻取消。取消了就不要再报权限错误。
+  if (cancelled) return;
   toast('没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。', true);
   voiceScheduleWarm();
 }
@@ -1030,17 +1035,26 @@ async function voiceFinish(cancel) {
     voiceScheduleWarm();
     return;
   }
+  if (state.recordingLibrary) await recorderStopped;
+  const held = state.recordingLibrary && s.chunks?.length ? {
+    blob: new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' }),
+    startedAt: s.recordingAt || s.startedAt, durationMs: Math.max(0, endedAt - (s.recordingAt || s.startedAt)),
+  } : null;
   voiceStopAll(s);
-  await voiceSaveText(text);
+  await voiceSaveText(text, held);
 }
 
-async function voiceSaveText(text) {
+async function voiceSaveText(text, held = null) {
   if (!text) {
     voiceSession = null; voicePaint(); toast('没有听清，请再说一次。', true); voiceScheduleWarm(); return;
   }
   try {
     await loadFloatingNotes();
-    newFloatingNote(); editFloatingNote(text); await sendFloatingNote();
+    newFloatingNote(); editFloatingNote(text);
+    const snap = floatingNotesSnapshot();
+    const noteId = snap?.item?.id || '';
+    await sendFloatingNote();
+    if (held && noteId) void recordingLibraryHooks().archiveHeld({ ...held, text, noteId }).catch(() => {});
   } catch {
     voiceSession = null; voicePaint();
     toast('没存进去，请复制这段话再试：' + text, true);
@@ -1054,7 +1068,36 @@ async function voiceSaveText(text) {
   voiceScheduleWarm();
 }
 
+function voiceClearLibraryPress() {
+  if (!libraryPress) return;
+  clearTimeout(libraryPress.timer);
+  libraryPress = null;
+}
+function voiceArmLibraryPress(event) {
+  voiceClearLibraryPress();
+  const press = { pointerId: event.pointerId, at: Date.now(), y: event.clientY, cancelling: false };
+  libraryPress = press;
+  // 麦已经按 #335 开了。到点只认定这次是按住；没到点就切后台时，这个定时器必须清掉。
+  press.timer = setTimeout(() => {
+    if (libraryPress === press) libraryPress = null;
+  }, VOICE_TAP_MS);
+}
+function voiceDropUncommittedPress() {
+  const press = libraryPress;
+  if (!press) return;
+  voiceClearLibraryPress();
+  const s = voiceSession;
+  if (!s || s.done || s.tap || s.pointerId !== press.pointerId) return;
+  s.done = true;
+  voiceStopAll(s);
+  if (voiceSession === s) voiceSession = null;
+  voicePaint();
+  if (!document.hidden) voiceScheduleWarm();
+}
 function voiceOnMove(event) {
+  if (libraryPress && event.pointerId === libraryPress.pointerId) {
+    libraryPress.cancelling = libraryPress.y - event.clientY > VOICE_CANCEL_DISTANCE;
+  }
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
@@ -1089,7 +1132,19 @@ function voiceEnterTap(s) {
   voicePaint();
 }
 function voiceOnUp(event) {
+  const press = libraryPress && event.pointerId === libraryPress.pointerId ? libraryPress : null;
+  if (press) voiceClearLibraryPress();
   const s = voiceSession;
+  const libraryTap = state.recordingLibrary && event.type === 'pointerup'
+    && !(press?.cancelling || s?.cancelling) && Date.now() - (s?.startedAt || press?.at || 0) < VOICE_TAP_MS;
+  if (libraryTap) {
+    if (s && !s.done && !s.tap && event.pointerId === s.pointerId) {
+      s.done = true; voiceStopAll(s); voiceSession = null; voicePaint();
+      voiceScheduleWarm();
+    }
+    recordingLibraryHooks().openSheet();
+    return;
+  }
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   s.pcm?.resume();
   if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) { voiceEnterTap(s); return; }
@@ -1119,6 +1174,7 @@ function voiceWatchButton(button) {
 }
 
 function voiceOnHidden() {
+  if (document.hidden) voiceDropUncommittedPress();
   if (document.hidden) {
     for (const stream of nativeStreams.values()) closeNativeStream(stream, 'V1');
     voiceCancelWarm();
@@ -1131,7 +1187,7 @@ function voiceOnHidden() {
   if (document.visibilityState === 'hidden' && !voiceSession?.nativeId && voiceSession?.tap && !voiceSession.done) void voiceFinish(false);
 }
 
-function voiceOnPageHide() { voiceCancelWarm(); }
+function voiceOnPageHide() { voiceDropUncommittedPress(); voiceCancelWarm(); }
 
 function voiceOnPageShow() {
   if (document.hidden) return;
@@ -1160,6 +1216,7 @@ export function mountAppVoiceButton() {
     event.preventDefault();
     if (voiceSession?.tap && !voiceSession.done) { if (!voiceSession.nativeId) haptic(); void voiceFinish(false); return; }
     try { button.setPointerCapture(event.pointerId); } catch {}
+    if (state.recordingLibrary && !hasNativeRecording()) voiceArmLibraryPress(event);
     void voiceStart(event);
   });
   button.addEventListener('pointermove', voiceOnMove);

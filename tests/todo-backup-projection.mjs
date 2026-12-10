@@ -7,9 +7,16 @@ import {ARTICLE_PIPELINE_FIELDS,LEGACY_ARTICLE_PIPELINE_DEFAULTS} from '../src/a
 // and the exact empty private tables on these historical paired fixtures.
 export function legacyBackupEnvelope(value) {
   const result=structuredClone(value),backup=result.data;
-  if(!['haoduoyu-matrix-d1-v2','haoduoyu-matrix-d1-v3','haoduoyu-matrix-d1-v4','haoduoyu-matrix-d1-v5','haoduoyu-matrix-d1-v6','haoduoyu-matrix-d1-v7','haoduoyu-matrix-d1-v8','haoduoyu-matrix-d1-v9','haoduoyu-matrix-d1-v10','haoduoyu-matrix-d1-v11','haoduoyu-matrix-d1-v12','haoduoyu-matrix-d1-v13','haoduoyu-matrix-d1-v14','haoduoyu-matrix-d1-v15','haoduoyu-matrix-d1-v16','haoduoyu-matrix-d1-v17','haoduoyu-matrix-d1-v18','haoduoyu-matrix-d1-v19','haoduoyu-matrix-d1-v20','haoduoyu-matrix-d1-v21'].includes(backup?.data?.format)) return result;
+  if(!['haoduoyu-matrix-d1-v2','haoduoyu-matrix-d1-v3','haoduoyu-matrix-d1-v4','haoduoyu-matrix-d1-v5','haoduoyu-matrix-d1-v6','haoduoyu-matrix-d1-v7','haoduoyu-matrix-d1-v8','haoduoyu-matrix-d1-v9','haoduoyu-matrix-d1-v10','haoduoyu-matrix-d1-v11','haoduoyu-matrix-d1-v12','haoduoyu-matrix-d1-v13','haoduoyu-matrix-d1-v14','haoduoyu-matrix-d1-v15','haoduoyu-matrix-d1-v16','haoduoyu-matrix-d1-v17','haoduoyu-matrix-d1-v18','haoduoyu-matrix-d1-v19','haoduoyu-matrix-d1-v20','haoduoyu-matrix-d1-v21','haoduoyu-matrix-d1-v22'].includes(backup?.data?.format)) return result;
   const checksum=data=>createHash('sha256').update(JSON.stringify(stable(data))).digest('hex');
   assert.equal(backup.sha256,checksum(backup.data));
+  if(backup.data.format==='haoduoyu-matrix-d1-v22') {
+    for(const name of ['recordings','recording_segments']) {
+      assert.deepEqual(backup.data.tables[name],[],'legacy projection cannot hide recordings');
+      delete backup.data.tables[name];
+    }
+    backup.data.format='haoduoyu-matrix-d1-v21';
+  }
   if(backup.data.format==='haoduoyu-matrix-d1-v21') {
     for(const name of ['focus_sessions','widget_settings','todo_tags']) {
       assert.deepEqual(backup.data.tables[name],[],'legacy projection cannot hide focus data');
@@ -130,7 +137,7 @@ function stripDefaultTodoSchedule(data) {
 // Historical fixtures may remove only empty newer review collections. Never hide
 // real history merely to make an old-format restore assertion pass.
 function stripEmptyDiaryTitles(data) {
-  for(const name of ['focus_sessions','widget_settings','todo_tags']) {
+  for(const name of ['recordings','recording_segments','focus_sessions','widget_settings','todo_tags']) {
     if(!Object.hasOwn(data.tables,name))continue;
     assert.deepEqual(data.tables[name],[],'historical projection cannot hide focus data: '+name);
     delete data.tables[name];

@@ -24,12 +24,13 @@ const v19RestoredTables = Object.freeze([...v18RestoredTables,
   'review_archive_items','review_archive_refs','review_archive_snapshots','review_archive_events',
   'review_archive_imports','review_archive_import_pages']);
 const v20RestoredTables=Object.freeze([...v19RestoredTables,'diary_titles']);
-export const restoredTables=Object.freeze([...v20RestoredTables,'focus_sessions','widget_settings','todo_tags']);
+export const v21RestoredTables=Object.freeze([...v20RestoredTables,'focus_sessions','widget_settings','todo_tags']);
+export const restoredTables=Object.freeze([...v21RestoredTables,'recordings','recording_segments']);
 export const resetTables = Object.freeze(['sessions', 'login_attempts', 'control']);
 const tableSets = new Map([['haoduoyu-matrix-d1-v6', v6RestoredTables], ['haoduoyu-matrix-d1-v7', v7RestoredTables],
   ['haoduoyu-matrix-d1-v8', v8RestoredTables], ['haoduoyu-matrix-d1-v9', v9RestoredTables],
   ['haoduoyu-matrix-d1-v10', v10RestoredTables], ['haoduoyu-matrix-d1-v11', v11RestoredTables],
-  ['haoduoyu-matrix-d1-v12', v12RestoredTables], ['haoduoyu-matrix-d1-v13', v13RestoredTables], ['haoduoyu-matrix-d1-v14', v14RestoredTables], ['haoduoyu-matrix-d1-v15', v14RestoredTables], ['haoduoyu-matrix-d1-v16', v16RestoredTables], ['haoduoyu-matrix-d1-v17', v17RestoredTables], ['haoduoyu-matrix-d1-v18', v18RestoredTables], ['haoduoyu-matrix-d1-v19', v19RestoredTables], ['haoduoyu-matrix-d1-v20', v20RestoredTables], ['haoduoyu-matrix-d1-v21', restoredTables]]);
+  ['haoduoyu-matrix-d1-v12', v12RestoredTables], ['haoduoyu-matrix-d1-v13', v13RestoredTables], ['haoduoyu-matrix-d1-v14', v14RestoredTables], ['haoduoyu-matrix-d1-v15', v14RestoredTables], ['haoduoyu-matrix-d1-v16', v16RestoredTables], ['haoduoyu-matrix-d1-v17', v17RestoredTables], ['haoduoyu-matrix-d1-v18', v18RestoredTables], ['haoduoyu-matrix-d1-v19', v19RestoredTables], ['haoduoyu-matrix-d1-v20', v20RestoredTables], ['haoduoyu-matrix-d1-v21', v21RestoredTables], ['haoduoyu-matrix-d1-v22', restoredTables]]);
 /** Format-scoped restore inventory; live HEAD may expose later tables via restoredTables. */
 export function restoredTablesForFormat(format) {
   const tables = tableSets.get(format);
@@ -44,7 +45,8 @@ const fail = () => {throw new Error('MIGRATION_INVENTORY_MISMATCH');};
 export async function createSourceInventory(db) {
   return consistentRead(db, async (store, sourceRevision) => {
     const schema = (await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'matrix_%'").all()).results;
-    const restored = schema.some(row => row.name === 'matrix_focus_sessions') ? restoredTables :
+    const restored = schema.some(row => row.name === 'matrix_recordings') && schema.some(row => row.name === 'matrix_recording_segments') ? restoredTables :
+      schema.some(row => row.name === 'matrix_focus_sessions') ? v21RestoredTables :
       schema.some(row => row.name === 'matrix_diary_titles') ? v20RestoredTables :
       schema.some(row => row.name === 'matrix_review_archive_items') ? v19RestoredTables :
       schema.some(row => row.name === 'matrix_review_article_diagnoses') ? v18RestoredTables :

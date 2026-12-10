@@ -1,0 +1,161 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {frontendSource} from './frontend-client.mjs';
+
+function memoryDb() {
+  const rows = new Map();
+  const indexedDB = {
+    open() {
+      const request = { result: null, onsuccess: null, onerror: null, onupgradeneeded: null };
+      const db = {
+        close() {},
+        createObjectStore() {},
+        transaction() {
+          const tx = {
+            oncomplete: null,
+            onerror: null,
+            objectStore() {
+              return {
+                put(row) { rows.set(row.id, row); },
+                delete(id) { rows.delete(id); },
+                getAll() {
+                  const req = { result: [...rows.values()], onsuccess: null, onerror: null };
+                  queueMicrotask(() => req.onsuccess && req.onsuccess());
+                  return req;
+                },
+              };
+            },
+          };
+          queueMicrotask(() => tx.oncomplete && tx.oncomplete());
+          return tx;
+        },
+      };
+      request.result = db;
+      queueMicrotask(() => {
+        request.onupgradeneeded && request.onupgradeneeded();
+        request.onsuccess && request.onsuccess();
+      });
+      return request;
+    },
+  };
+  return { rows, indexedDB };
+}
+
+async function client() {
+  const store = memoryDb();
+  const shared = { calls: [] };
+  const context = vm.createContext({
+    window: new EventTarget(), document: { hidden: false, visibilityState: 'visible', addEventListener() {}, documentElement: { classList: { add() {} } } },
+    location: { href: 'http://localhost/' },
+    setTimeout(fn) { return { fn }; }, clearTimeout() {}, clearInterval() {},
+    crypto, Blob, CustomEvent, EventTarget, Event, queueMicrotask, AbortController,
+    URL, URLSearchParams, Response, Headers, structuredClone, indexedDB: store.indexedDB, shared,
+    navigator: {}, console: { info() {}, log() {}, warn() {}, error() {} },
+  });
+  vm.runInContext(await frontendSource(), context);
+  const run = code => vm.runInContext(code, context);
+  run(`state.me = { id: 'owner', csrfToken: 'test' };
+    api = async (path, options) => { shared.calls.push({ path, method: options && options.method || 'GET' }); return { id: 'rec' }; };
+    fetch = async (url, init) => {
+      shared.calls.push({ path: String(url), method: init && init.method || 'GET' });
+      if (shared.failUpload) return Response.json({ error: { message: 'offline' } }, { status: 502 });
+      return Response.json({ data: { status: 'done' } });
+    };`);
+  return { run, shared, rows: store.rows };
+}
+
+test('offline reupload posts finish only after every segment is stored', async () => {
+  const app = await client();
+  const blob = new Blob(['webm'], { type: 'audio/webm' });
+  app.rows.set('rec:1', { id: 'rec:1', recordingId: 'rec', seq: 1, blob, startMs: 0, durationMs: 1000, localOnly: false });
+  app.rows.set('rec:finish', { id: 'rec:finish', recordingId: 'rec', finish: true, localOnly: false });
+  app.shared.failUpload = true;
+  await app.run('flushOutbox()');
+  assert.deepEqual(app.shared.calls.map(call => call.path), ['/api/v1/recordings/rec/segments/1']);
+  assert.equal(app.rows.has('rec:finish'), true, 'a failed segment keeps the finish marker');
+  assert.equal(app.rows.has('rec:1'), true);
+
+  app.shared.calls.length = 0;
+  app.shared.failUpload = false;
+  await app.run('flushOutbox()');
+  assert.deepEqual(app.shared.calls.map(call => call.method + ' ' + call.path), [
+    'PUT /api/v1/recordings/rec/segments/1',
+    'POST /recordings/rec/finish',
+  ]);
+  assert.equal(app.rows.size, 0);
+});
+
+test('switching playback segments waits for the new file and keeps the speed', async () => {
+  const app = await client();
+  const seen = app.run(`(() => {
+    init_recording_library();
+    ui.speed = 1.5;
+    const audio = {
+      dataset: { seq: '1' }, readyState: 1, currentTime: 12, playbackRate: 1, defaultPlaybackRate: 1,
+      src: '/api/v1/recordings/rec/segments/1/audio', listeners: {},
+      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+      removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(item => item !== fn); },
+    };
+    const detail = { id: 'rec', segments: [{ seq: 1, start_ms: 0 }, { seq: 2, start_ms: 300000 }] };
+    armPlayback(audio, detail, 400000);
+    const stale = (audio.listeners.loadedmetadata || [])[0];
+    const afterSwitch = { src: audio.src, seq: audio.dataset.seq, currentTime: audio.currentTime, waiting: (audio.listeners.loadedmetadata || []).length, defaultPlaybackRate: audio.defaultPlaybackRate };
+    audio.playbackRate = audio.defaultPlaybackRate;
+    for (const fn of [...(audio.listeners.loadedmetadata || [])]) fn();
+    const afterMeta = { currentTime: audio.currentTime, playbackRate: audio.playbackRate };
+    audio.currentTime = 0;
+    armPlayback(audio, detail, 310000);
+    const same = audio.currentTime;
+    armPlayback(audio, detail, 0);
+    audio.currentTime = 3;
+    stale();
+    const staleTime = audio.currentTime;
+    document.getElementById = id => id === 'rl-audio' ? audio : null;
+    document.querySelector = () => null;
+    cycleSpeed();
+    return { afterSwitch, afterMeta, same, staleTime, speed: ui.speed, playbackRate: audio.playbackRate, defaultPlaybackRate: audio.defaultPlaybackRate };
+  })()`);
+  assert.equal(seen.afterSwitch.src, '/api/v1/recordings/rec/segments/2/audio');
+  assert.equal(seen.afterSwitch.seq, '2');
+  assert.equal(seen.afterSwitch.currentTime, 12, 'the old segment is not seeked when the source changes');
+  assert.equal(seen.afterSwitch.waiting, 1);
+  assert.equal(seen.afterSwitch.defaultPlaybackRate, 1.5);
+  assert.equal(seen.afterMeta.currentTime, 100);
+  assert.equal(seen.afterMeta.playbackRate, 1.5);
+  assert.equal(seen.same, 10, 'a seek inside the current segment can move immediately');
+  assert.equal(seen.staleTime, 3, 'a listener from the previous segment does not move the new one');
+  assert.equal(seen.speed, 2);
+  assert.equal(seen.playbackRate, 2);
+  assert.equal(seen.defaultPlaybackRate, 2);
+});
+
+test('a fully offline list still shows recordings that have not uploaded', async () => {
+  const app = await client();
+  const blob = new Blob(['webm'], { type: 'audio/webm' });
+  app.rows.set('rec:1', { id: 'rec:1', recordingId: 'rec', seq: 1, blob, startMs: 0, durationMs: 1000, localOnly: false, text: '没传上去的一句' });
+  app.shared.failUpload = true;
+  const html = await app.run(`(() => {
+    init_recording_library();
+    api = async () => { throw new Error('offline'); };
+    const list = { innerHTML: '' };
+    const root = {
+      hidden: true,
+      classList: { toggle() {} },
+      querySelectorAll() { return []; },
+      querySelector(sel) {
+        if (sel === '.rl-list') return list;
+        if (sel === '.rl-pane') return { innerHTML: '' };
+        return null;
+      },
+    };
+    document.querySelector = sel => sel === '#notes-recordings' ? root : null;
+    document.querySelectorAll = () => [];
+    window.matchMedia = () => ({ matches: false });
+    return refresh(false).then(() => list.innerHTML);
+  })()`);
+  assert.match(html, /还没传上去/);
+  assert.equal(app.run('ui.days[0].items[0].id'), 'rec');
+  assert.equal(app.run('ui.days[0].items[0].localPending'), true);
+  assert.equal(app.rows.has('rec:1'), true, 'the failed upload stays on the device');
+});

@@ -36,7 +36,11 @@ async function preconnectFixture({ flag = true, failFirst = false, bridge = fals
     toast = msg => shared.notices.push(msg);
     loadFloatingNotes = newFloatingNote = sendFloatingNote = () => {};
     const nodes = {};
-    document.createElement = () => ({ classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, addEventListener() {}, append() {} });
+    document.createElement = () => ({
+      classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, append() {}, listeners: {},
+      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+      setPointerCapture() {},
+    });
     document.body = { append(node) { if (node.id) nodes[node.id] = node; } };
     document.getElementById = id => nodes[id] || null;
     navigator.mediaDevices = { getUserMedia: async () => {
@@ -345,3 +349,104 @@ test('点一下继续录音时，「可以说了」仍带着再点一下保存',
   assert.equal(f.run(`voiceHint({cancelling:false, saving:false, failedLive:false, live:true}, true, true)`), '可以说了，再点一下保存');
   assert.match(f.run(`voiceHint({cancelling:false, saving:false, failedLive:false, live:false}, true, true)`), /再点一下保存/);
 });
+
+function pressButton(f, type, { pointerId = 7, clientY = 400 } = {}) {
+  f.run(`(() => {
+    const button = document.getElementById('app-voice-button');
+    const event = { type: ${JSON.stringify(type)}, pointerId: ${pointerId}, clientY: ${clientY}, clientX: 40, preventDefault() {} };
+    for (const fn of button.listeners[event.type] || []) fn(event);
+  })()`);
+}
+
+function armLibrary(f) {
+  f.run(`state.recordingLibrary = true;
+    recordingLibraryHooks().openSheet = () => { shared.opened = (shared.opened || 0) + 1; };
+    sendFloatingNote = async () => { shared.saved = (shared.saved || 0) + 1; };`);
+}
+
+test('录音库开着时，按下马上开麦，松手不到 400 毫秒丢掉并打开模式', async () => {
+  const f = await preconnectFixture();
+  await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm'), 'warm connection');
+  armLibrary(f);
+  pressButton(f, 'pointerdown');
+  await until(() => f.shared.mics === 1 && f.shared.recorders === 1
+    && f.shared.peers[0].getSenders()[0].track === f.shared.mic, 'press opens the microphone on the warm connection');
+  assert.equal(f.timers.has(400), true, 'the tap timer is armed but does not gate the microphone');
+  assert.equal(f.shared.posts.length, 1, 'the press reuses the warm connection');
+  pressButton(f, 'pointerup');
+  assert.equal(f.shared.opened, 1, 'releasing before 400ms opens the library sheet');
+  assert.equal(f.run('voiceSession'), null);
+  assert.ok(f.shared.stops >= 1, 'the discarded take stops the microphone');
+  assert.equal(f.shared.saved || 0, 0, 'a quick release does not save');
+  assert.equal(f.shared.notices.some(msg => String(msg).includes('说得太短了')), false);
+  await until(() => f.shared.posts.length === 2, 'discard reconnects the warm path');
+  assert.equal(f.shared.mics, 1, 'reconnecting does not open the microphone again');
+
+  const slide = await preconnectFixture();
+  await until(() => slide.shared.posts.length === 1 && slide.run('!!voiceWarm'), 'warm connection');
+  armLibrary(slide);
+  pressButton(slide, 'pointerdown', { pointerId: 3, clientY: 400 });
+  await until(() => slide.shared.mics === 1, 'slide press opens the microphone');
+  pressButton(slide, 'pointermove', { pointerId: 3, clientY: 300 });
+  pressButton(slide, 'pointerup', { pointerId: 3, clientY: 300 });
+  await tick();
+  assert.equal(slide.shared.mics, 1);
+  assert.ok(slide.shared.stops >= 1);
+  assert.equal(slide.shared.opened || 0, 0, 'sliding up cancels without the sheet');
+  assert.equal(slide.run('voiceSession'), null);
+  assert.equal(slide.shared.saved || 0, 0);
+  assert.equal(slide.shared.notices.some(msg => String(msg).includes('说得太短了')), false);
+
+  const hidden = await preconnectFixture();
+  await until(() => hidden.shared.posts.length === 1 && hidden.run('!!voiceWarm'), 'warm connection');
+  armLibrary(hidden);
+  pressButton(hidden, 'pointerdown', { pointerId: 9 });
+  await until(() => hidden.shared.mics === 1, 'background press opens the microphone');
+  const pending = hidden.timers.get(400);
+  assert.equal(typeof pending, 'function');
+  hidden.document.hidden = true;
+  hidden.document.visibilityState = 'hidden';
+  hidden.run('voiceOnHidden()');
+  assert.equal(hidden.timers.has(400), false, 'leaving the page clears the uncommitted timer');
+  assert.equal(hidden.run('voiceSession'), null);
+  assert.equal(hidden.shared.opened || 0, 0);
+  pending();
+  assert.equal(hidden.run('voiceSession'), null);
+  assert.equal(hidden.shared.opened || 0, 0, 'the cleared timer does not open the microphone or the sheet');
+
+  const page = await preconnectFixture();
+  await until(() => page.shared.posts.length === 1 && page.run('!!voiceWarm'), 'warm connection');
+  armLibrary(page);
+  pressButton(page, 'pointerdown', { pointerId: 11 });
+  await until(() => page.shared.mics === 1, 'pagehide press opens the microphone');
+  assert.equal(typeof page.timers.get(400), 'function');
+  page.run('voiceOnPageHide()');
+  assert.equal(page.timers.has(400), false);
+  assert.equal(page.run('voiceSession'), null);
+  assert.equal(page.shared.opened || 0, 0);
+
+  const stay = await preconnectFixture();
+  await until(() => stay.shared.posts.length === 1 && stay.run('!!voiceWarm'), 'warm connection');
+  armLibrary(stay);
+  pressButton(stay, 'pointerdown', { pointerId: 12 });
+  await until(() => stay.shared.recorders === 1, 'a committed hold is already recording');
+  stay.timers.get(400)();
+  assert.equal(stay.run('libraryPress'), null);
+  stay.document.hidden = true;
+  stay.document.visibilityState = 'hidden';
+  stay.run('voiceOnHidden()');
+  assert.equal(stay.run('!!(voiceSession && !voiceSession.done)'), true, 'a hold past 400ms keeps recording in the background');
+  assert.equal(stay.shared.opened || 0, 0);
+});
+
+test('录音库关着时，按下马上开麦，和现在的按住说话一样', async () => {
+  const f = await preconnectFixture();
+  await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm'), 'warm connection');
+  f.run('state.recordingLibrary = false');
+  pressButton(f, 'pointerdown', { pointerId: 4 });
+  await until(() => f.shared.mics === 1, 'flag off starts the microphone on pointerdown');
+  assert.equal(f.shared.posts.length, 1, 'the press still reuses the warm connection');
+  assert.equal(f.run('!!voiceSession'), true);
+  assert.equal(f.timers.has(400), false, 'the library delay is not armed when the flag is off');
+});
+

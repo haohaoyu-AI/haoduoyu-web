@@ -301,6 +301,17 @@ export function syncBusy() {
 function editingOutsideTodos() {
   return Boolean($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft());
 }
+function loadRecordingFlag(initEpoch) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 800);
+  api('/recordings/enabled', { signal: controller.signal }).then(flag => {
+    if (initEpoch !== runtime.sessionEpoch) return;
+    state.recordingLibrary = flag?.enabled === true;
+    if (state.page === 'notes') paintDailyNotesPage();
+  }).catch(() => {
+    if (initEpoch === runtime.sessionEpoch) state.recordingLibrary = false;
+  }).finally(() => clearTimeout(timer));
+}
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
   const initEpoch = runtime.sessionEpoch;
@@ -315,6 +326,8 @@ async function init({ freshLogin = false } = {}) {
     const me = await api("/auth/me");
     if (initEpoch !== runtime.sessionEpoch) return;
     state.me = me;
+    // 开关查询不挡住首屏。超时或失败都保持关闭，晚到了再补上录音标签。
+    loadRecordingFlag(initEpoch);
     sessionStarted();
     if (me.publicBusiness && new URLSearchParams(location.search).get("page") === "login") {
       renderLogin();
