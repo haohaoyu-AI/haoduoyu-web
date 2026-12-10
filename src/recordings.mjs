@@ -40,7 +40,14 @@ export function dayGroupLabel(day,today) {
   if(day===shiftDay(today,-1))return '昨天 · '+md+' '+week;
   return md+' '+week;
 }
-export function recordingStatusLabel(row,segmentCount=0) {
+// 桌面端报来的日记一开始就存好了 Drive（drive_state 是 done），不能拿它当「已进日记」。
+// 第二天 06:13 生成日记之后才算进了；06:13 以后才补的「昨天」，等每小时那一轮（约一小时）。
+function desktopDiaryIn(row,now) {
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(row.business_day||''))return false;
+  const generated=Date.parse(shiftDay(row.business_day,1)+'T06:13:00+08:00');
+  return Number.isFinite(generated)&&now>=Math.max(generated,(Number(row.created_at)||0)+3600_000);
+}
+export function recordingStatusLabel(row,segmentCount=0,now=Date.now()) {
   if(row.deleted_at)return '在最近删除里，30 天内能找回';
   if(row.status==='recording')return '正在录';
   if(row.status==='organizing')return '正在整理';
@@ -48,7 +55,8 @@ export function recordingStatusLabel(row,segmentCount=0) {
   if(row.mode==='note'&&row.status==='done')return row.note_entry_id?'已存进碎碎念':'已转成文字';
   if(row.mode==='diary'&&row.status==='done'){
     const day=monthDay(row.business_day);
-    return row.drive_state==='done'?'已进 '+day+' 日记':'明早 6 点整理进 '+day+' 日记';
+    const inDiary=row.source==='desktop'?desktopDiaryIn(row,now):row.drive_state==='done';
+    return inDiary?'已进 '+day+' 日记':'明早 6 点整理进 '+day+' 日记';
   }
   if(row.mode==='long'&&(row.status==='transcribing'||row.status==='recording'))return '正在转文字 '+segmentCount+' 段';
   if(row.mode==='long'&&row.status==='done')return 'AI 整理好了';
@@ -63,6 +71,45 @@ function text(value,max,empty) {
 function keysOf(input,allowed) {
   if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(key=>!allowed.includes(key)))
     throw fail(400,'VALIDATION_ERROR','请求里有不能识别的字段');
+}
+function drivePathOf(path) {
+  if(typeof path!=='string'||path.length<1||path.length>300||/[\u0000-\u001f]/.test(path)||path.includes('..'))
+    throw fail(400,'VALIDATION_ERROR','Drive 路径无效');
+  return path;
+}
+const clipText=(value,max)=>[...value].length>max?[...value].slice(0,max).join(''):value;
+// 桌面端的 AI 整理是 Markdown：第一行是标题，下面按段落写（长的每 8 分钟一份，接在一起）。
+// 录音库网页显示「一句话 · 要点」，这里拆成同样的字段；原文整份放在 markdown 里，复制和归档用它。
+export function desktopOrganized(markdown,title) {
+  if(!markdown)return null;
+  const blocks=markdown.split(/\n[ \t]*\n/).map(block=>block.split('\n').map(line=>line.replace(/\*\*|__/g,'').replace(/^[#>*\-\s]+|[*\s]+$/g,'')).filter(Boolean).join(' ')).filter(Boolean);
+  const heading=clipText(blocks[0]||'',40);
+  const paragraphs=blocks.slice(1);
+  return {
+    title:title||heading,
+    one_line:clipText(paragraphs[0]||heading,120),
+    points:paragraphs.slice(1,13).map(item=>clipText(item,200)),
+    outline:[],quotes:[],
+    markdown,
+  };
+}
+function markdownOf(organized) {
+  return typeof organized?.markdown==='string'?organized.markdown:organizedMarkdown(organized);
+}
+// 桌面端自己转写、整理，四件套写进 Drive 以后才来报。带了 drive_path 就直接记成已归档：
+// 不进待搬列表，不碰临时音频，也不再花钥匙的钱。不带这几个字段时，桌面端仍可以走分段上传那一套。
+function desktopReport(input,source) {
+  const extra=input.organize_md!=null||input.drive_path!=null;
+  if(source!=='desktop') {
+    if(extra)throw fail(400,'VALIDATION_ERROR','只有桌面端能报已经存进 Drive 的录音');
+    return null;
+  }
+  if(!extra&&(input.mode==='note'||input.transcript==null||input.transcript===''))return null;
+  const transcript=text(input.transcript,200000,true);
+  if(!transcript)throw fail(400,'VALIDATION_ERROR','桌面端要带上转写全文');
+  const drivePath=drivePathOf(input.drive_path);
+  const markdown=input.organize_md==null?null:text(input.organize_md,60000,true);
+  return {transcript,drivePath,markdown};
 }
 async function editor(db,request,env,origin,write) {
   const owner=dailyNotesOwner(env);
@@ -89,7 +136,7 @@ function view(row,segments,detail) {
     preview:String(row.transcript||'').replace(/\s+/g,' ').slice(0,80),
   };
   if(!detail)return item;
-  return {...item,transcript:row.transcript||'',organized,markdown:organizedMarkdown(organized),
+  return {...item,transcript:row.transcript||'',organized,markdown:markdownOf(organized),
     segments:segments.map(seg=>({seq:seg.seq,start_ms:seg.start_ms||0,duration_ms:seg.duration_ms||0,status:seg.status,transcript:seg.transcript||'',error:seg.error||''}))};
 }
 async function load(db,owner,id) {
@@ -399,7 +446,7 @@ async function listRecordings(db,request,env,origin,owner) {
 }
 async function createRecording(db,request,env,origin,owner) {
   const input=await bodyFor(request);
-  keysOf(input,['id','mode','source','started_at','duration_ms','business_day','day_basis','title','transcript','note_entry_id']);
+  keysOf(input,['id','mode','source','started_at','duration_ms','business_day','day_basis','title','transcript','note_entry_id','organize_md','drive_path']);
   if(typeof input.id!=='string'||!uuid.test(input.id)||!MODES.has(input.mode))throw fail(400,'VALIDATION_ERROR','请提供有效的录音编号和模式');
   const source=input.source||'web';
   if(!SOURCES.has(source))throw fail(400,'VALIDATION_ERROR','请提供有效的来源');
@@ -408,9 +455,10 @@ async function createRecording(db,request,env,origin,owner) {
   const duration=input.duration_ms==null?0:input.duration_ms;
   if(!Number.isSafeInteger(duration)||duration<0||duration>LIMITS[input.mode])throw fail(400,'TOO_LONG','这段录音超过了这个模式的时长');
   const {day,basis}=dayChoice(input.started_at,input.business_day||null,input.day_basis||null);
-  const title=text(input.title,40,true);
-  const transcript=input.mode==='note'?text(input.transcript,200000,true):null;
-  if(input.mode!=='note'&&input.transcript)throw fail(400,'VALIDATION_ERROR','只有随手记可以自带转写');
+  const report=desktopReport(input,source);
+  const named=text(input.title,40,true);
+  const transcript=report?report.transcript:input.mode==='note'?text(input.transcript,200000,true):null;
+  if(!report&&input.mode!=='note'&&input.transcript)throw fail(400,'VALIDATION_ERROR','只有随手记可以自带转写');
   const noteId=input.note_entry_id||null;
   if(noteId&&(input.mode!=='note'||!uuid.test(noteId)))throw fail(400,'VALIDATION_ERROR','碎碎念编号无效');
   const existing=await db.prepare('SELECT * FROM matrix_recordings WHERE id=?').bind(input.id).first();
@@ -419,16 +467,20 @@ async function createRecording(db,request,env,origin,owner) {
     if(existing.mode!==input.mode||existing.started_at!==input.started_at)throw fail(409,'IDEMPOTENCY_CONFLICT','这条录音已经存在，内容不一致');
     return json(view(existing,await segmentsOf(db,existing.id),true));
   }
-  if(input.mode==='long') {
+  // 桌面端报来的长录音音频在 Drive 里，不占临时音频库，缓存满了也照收。
+  if(input.mode==='long'&&!report) {
     const audio=audioStoreFor(env);
     if(audio&&await audio.bytesUsed()>=cacheCeiling(env))throw fail(409,'AUDIO_CACHE_FULL','临时音频已经快满了，先等旧录音搬走再录长的');
   }
+  const organized=report?desktopOrganized(report.markdown,named):null;
+  const title=named||organized?.title||null;
   const now=Date.now();
   const status=transcript?'done':'recording';
-  const drive=input.mode==='note'?'none':'pending';
+  const drive=report?'done':input.mode==='note'?'none':'pending';
   await writeRow(db,request,env,origin,store=>{
-    store.queue('INSERT INTO matrix_recordings(id,user_id,mode,source,title,started_at,duration_ms,business_day,day_basis,status,error,attempts,transcript,organized,note_entry_id,audio_store,audio_type,audio_bytes,drive_state,drive_path,version,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL,0,?,NULL,?,\'none\',NULL,0,?,NULL,1,?,?,NULL)',
-      input.id,owner,input.mode,source,title,input.started_at,duration,day,basis,status,transcript,noteId,drive,now,now);
+    store.queue('INSERT INTO matrix_recordings(id,user_id,mode,source,title,started_at,duration_ms,business_day,day_basis,status,error,attempts,transcript,organized,note_entry_id,audio_store,audio_type,audio_bytes,drive_state,drive_path,version,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL,0,?,?,?,?,?,0,?,?,1,?,?,NULL)',
+      input.id,owner,input.mode,source,title,input.started_at,duration,day,basis,status,transcript,organized?JSON.stringify(organized):null,noteId,
+      report?'drive':'none',report?'audio/mpeg':null,drive,report?report.drivePath:null,now,now);
     store.expectChange();
   });
   return json(view((await load(db,owner,input.id)).row,[],true));
@@ -565,7 +617,7 @@ function syncItem(row,segments=[]) {
   const named=mine.map(seg=>({seq:seg.seq,start_ms:seg.start_ms||0,duration_ms:seg.duration_ms||0,bytes:Number(seg.bytes)||0,filename:audioName(row.audio_type,seg.seq,count)}));
   const single=audioName(row.audio_type,named[0]?.seq||1,count>1?count:1);
   const transcript=row.transcript||'';
-  const organizeMd=organizedMarkdown(organized);
+  const organizeMd=markdownOf(organized);
   const bytes=text=>new TextEncoder().encode(text).byteLength;
   const audioFilesList=named.length
     ?named.map(seg=>({path:seg.filename,sha256:null,size:seg.bytes,role:'audio'}))
@@ -614,9 +666,7 @@ async function markArchived(db,owner,id,drivePath) {
   });
 }
 async function confirmArchived(db,env,owner,row,body) {
-  const path=body.drive_path;
-  if(typeof path!=='string'||path.length<1||path.length>300||/[\u0000-\u001f]/.test(path)||path.includes('..'))
-    throw fail(400,'VALIDATION_ERROR','Drive 路径无效');
+  const path=drivePathOf(body.drive_path);
   if(row.drive_state==='done'&&row.drive_path===path) {
     if(!await dropAudio(env,row.id))throw fail(500,'AUDIO_CLEANUP_FAILED','归档已记下，缓存还没删干净，请再确认一次');
     return json({id:row.id,drive_state:'done',drive_path:path,audio_store:'drive'});
