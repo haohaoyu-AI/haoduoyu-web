@@ -3,6 +3,10 @@ import {fail} from './security.mjs';
 
 export const audioFiles={'audio/mpeg':'recording.mp3','audio/mp4':'recording.m4a','audio/webm':'recording.webm','audio/ogg':'recording.ogg','audio/wav':'recording.wav'};
 
+const recordingInstructions='只转写实际听到的人说的话，保留短句和轻声。没有人说话时返回空文本，不写声音描述。';
+const timeInstructions='请按分:秒标注时间，整段起点为 ';
+const outputInstructions='只返回转写正文。';
+
 // 转写服务曾把整句或前半句提示词当成原话。忽略时间码、标点和少量错字，但保留短应答。
 function promptEcho(text,instructions) {
   const normalize=value=>value.replace(/\d{1,3}[:：]\d{2}(?:[:：]\d{2})?/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
@@ -15,9 +19,12 @@ function promptEcho(text,instructions) {
   }
   return true;
 }
+export function cleanRecordingTranscript(text) {
+  return promptEcho(text,recordingInstructions+timeInstructions+outputInstructions)?'':text.trim();
+}
 export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordingType}={}) {
-  const instructions=(recordingType?'只转写实际听到的人说的话，保留短句和轻声。没有人说话时返回空文本，不写声音描述。':'中文语音速记，按原话顺序转写，保留应答、否定、自我纠正和数字，听不清标注。')+
-    (startMinute===undefined?'':'请按分:秒标注时间，整段起点为 '+startMinute+':00。')+'只返回转写正文。';
+  const instructions=(recordingType?recordingInstructions:'中文语音速记，按原话顺序转写，保留应答、否定、自我纠正和数字，听不清标注。')+
+    (startMinute===undefined?'':timeInstructions+startMinute+':00。')+outputInstructions;
   return withKeys(db,env,'audio',async ({type,key})=>{
     const init={method:'POST',signal:AbortSignal.timeout(180000)};
     let model,response,text;
@@ -53,6 +60,6 @@ export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordin
       }
     }
     if(typeof text!=='string'||text.includes(key))throw fail(502,'SPEECH_UPSTREAM_ERROR','长录音识别失败，请稍后再试。');
-    return {text:promptEcho(text,instructions)?'':text.trim(),model};
+    return {text:!recordingType&&promptEcho(text,instructions)?'':text.trim(),model};
   },'openai',recordingType?1:2);
 }

@@ -103,10 +103,12 @@ test('the level check keeps a short audible passage inside a quiet recording', a
     const blob = new Blob(['test input']);
     const quiet = await recordingLevel(blob);
     samples.fill(0.015, 72000, 72800);
-    return [quiet, await recordingLevel(blob)];
+    return [quiet, await recordingLevel(blob), await recordingActivity(blob)];
   })()`);
   assert.ok(levels[0] < 0.002);
   assert.ok(levels[1] > 0.002);
+  assert.equal(levels[2].voicedMs, 100);
+  assert.equal(levels[2].endMs, 9100);
 });
 
 test('silent note skips speech recognition and keeps its measured level through offline replay', async () => {
@@ -123,6 +125,15 @@ test('silent note skips speech recognition and keeps its measured level through 
   await app.run('flushOutbox()');
   assert.equal(app.shared.calls.at(-1).level, '0');
   assert.equal(app.rows.size, 0);
+});
+
+test('电脑断网结束时，原声入本地队列后才提示中文自动补传', async () => {
+  const app = await client();
+  app.run("init_recording_library(); fetch = async () => {throw new TypeError('Failed to fetch')};");
+  const blob = new Blob(['original']);
+  await assert.rejects(app.run("uploadOrKeep({id:'rec',mode:'diary',startedAt:1},1,new Blob(['original']),0,8000,0.01)"),
+    /录音已留在这台设备上，联网后会自动补传/);
+  assert.equal(await app.rows.get('rec:1').blob.text(), await blob.text());
 });
 
 async function recordingClient(mode) {

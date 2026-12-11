@@ -1,7 +1,8 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
 import { RECORDING_PART_BYTES } from '../shared/recording-level.mjs';
-import { monitorRecording, recordingLevel } from './recording-level.mjs';
+import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
 import { api } from './core/api.mjs';
+import { isRequestAbort } from './core/requests.mjs';
 import { state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast } from './ui/toast.mjs';
@@ -147,7 +148,7 @@ function itemTitle(item) {
 function tagsFor(item, detail = false) {
   const label = item.status_label || '';
   const bad = item.status === 'failed' || label.includes('没转') || label.includes('还没传');
-  const wait = !bad && (item.status === 'recording' || item.status === 'transcribing' || item.status === 'organizing' || label.startsWith('明早'));
+  const wait = !bad && (item.status === 'recording' || item.status === 'transcribing' || item.status === 'organizing' || label.startsWith('已存好，之后'));
   const tags = [];
   if (label) {
     let text = label;
@@ -346,7 +347,7 @@ function paintPane() {
   const when = `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock(detail.started_at)}`;
   const audio = detail.audio_store === 'buffer' || detail.audio_store === 'r2';
   const failed = detail.status === 'failed';
-  const confirmLabel = detail.confirmation === 'save-note' ? '存进碎碎念' : '确实有内容';
+  const confirmLabel = detail.confirmation === 'save-note' ? '存进碎碎念' : detail.confirmation === 'partial' ? '确实就这些' : '确实有内容';
   pane.innerHTML = `<section class="rl-detail">
     ${wide() ? '' : `<button type="button" class="rl-back" data-rl-action="back">${icon('back', 18)}录音</button>`}
     <div class="rl-item-top">${modeChip(detail.mode)}</div>
@@ -358,6 +359,7 @@ function paintPane() {
     ${playerHtml(detail)}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(detail.status_label)}</b><p>${linkTimes(detail.transcript || '')}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
+      ${detail.confirmation === 'partial' ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ''}
       </div>` : failed ? failHtml(detail) : ''}
     ${!failed && detail.mode === 'long' ? tabsHtml(detail) : ''}
     ${!failed && detail.mode !== 'long' && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail.transcript)}</p></div>` : ''}
@@ -943,7 +945,8 @@ async function stopRecording(failed = false) {
     }
   } catch (error) {
     if (session.id) await rememberFinish(session.id);
-    toast(error?.message || '结尾没存好，音频还在这台设备上', true);
+    const message = error?.code === 'NETWORK_UNAVAILABLE' && session.id ? '录音已存好，联网后会继续整理。' : error?.message;
+    toast(message || '结尾没存好，音频还在这台设备上', true);
   }
   void refresh(false);
 }
@@ -989,13 +992,24 @@ async function finishLibraryNote(session, blob, durationMs, level) {
       id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs, mode: 'note', title: body.title,
       startedAt: session.startedAt, text, level, noSpeech, localOnly: true,
     });
-    throw error;
+    throw savedOffline(error);
   }
   const saved = await uploadOrKeep({ id, mode: 'note', title: body.title, startedAt: session.startedAt }, 1, blob, 0, durationMs, level, noSpeech);
   return saved;
 }
+async function recordingFetch(url, options) {
+  try { return await fetch(url, options); }
+  catch (error) {
+    if (isRequestAbort(error)) throw error;
+    throw Object.assign(new Error('暂时无法连接网站'), { code: 'NETWORK_UNAVAILABLE' });
+  }
+}
+function savedOffline(error) {
+  if (error?.code === 'NETWORK_UNAVAILABLE') return new Error('录音已留在这台设备上，联网后会自动补传。');
+  return error;
+}
 async function transcribeBlob(blob, durationMs) {
-  const res = await fetch('/api/v1/speech/transcribe', {
+  const res = await recordingFetch('/api/v1/speech/transcribe', {
     method: 'POST', credentials: 'same-origin',
     headers: { Accept: 'application/json', 'Content-Type': contentTypeOf(blob), 'X-Audio-Duration-Ms': String(Math.max(1, durationMs)), ...authHeaders() },
     body: blob,
@@ -1006,8 +1020,10 @@ async function transcribeBlob(blob, durationMs) {
   if (typeof text !== 'string') throw new Error('语音识别结果无法读取');
   return text.trim();
 }
-async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech) {
-  if (level === null) level = await recordingLevel(blob).catch(() => undefined);
+async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech, mode) {
+  const activity = mode === 'diary' && durationMs <= 55000 ? await recordingActivity(blob).catch(() => null) : null;
+  if (activity) level = Math.max(level || 0, activity.peak);
+  else if (level === null) level = await recordingLevel(blob).catch(() => undefined);
   const url = '/api/v1/recordings/' + id + '/segments/' + seq;
   const staged = blob.size > RECORDING_PART_BYTES;
   if (staged) {
@@ -1016,7 +1032,7 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
     const headers = { ...authHeaders(), 'Content-Type': contentTypeOf(blob), 'X-Audio-Sha256': hash, 'X-Audio-Bytes': String(blob.size),
       'X-Segment-Start-Ms': String(startMs), 'X-Segment-Duration-Ms': String(durationMs) };
     for (let at = 0; at < blob.size; at += RECORDING_PART_BYTES) {
-      const response = await fetch(url + '/parts/' + at / RECORDING_PART_BYTES,
+      const response = await recordingFetch(url + '/parts/' + at / RECORDING_PART_BYTES,
         { method: 'PUT', credentials: 'same-origin', headers, body: blob.slice(at, at + RECORDING_PART_BYTES) });
       if (!response.ok) {
         const failure = await response.json().catch(() => null);
@@ -1024,13 +1040,14 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
       }
     }
   }
-  const res = await fetch(url, {
+  const res = await recordingFetch(url, {
     method: 'PUT', credentials: 'same-origin',
     headers: {
       Accept: 'application/json', 'Content-Type': contentTypeOf(blob),
       'X-Recording-Continues': '1',
       ...(staged ? { 'X-Audio-Staged': '1' } : {}),
       ...(noSpeech ? { 'X-Segment-Speech-Result': 'empty' } : {}),
+      ...(activity ? { 'X-Segment-Voiced-Ms': String(activity.voicedMs), 'X-Segment-Voice-End-Ms': String(activity.endMs) } : {}),
       ...(level !== undefined ? { 'X-Segment-Max-Rms': String(level) } : {}),
       'X-Segment-Start-Ms': String(Math.max(0, Math.round(startMs))),
       'X-Segment-Duration-Ms': String(Math.max(1, Math.round(durationMs))),
@@ -1046,7 +1063,7 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
 async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSpeech) {
   if (!session.id) throw new Error('录音还没建档');
   try {
-    const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech);
+    const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech, session.mode);
     await outboxDelete(session.id + ':' + seq);
     return saved;
   } catch (error) {
@@ -1054,7 +1071,7 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
       id: session.id + ':' + seq, recordingId: session.id, seq, blob, startMs, durationMs, level, noSpeech,
       mode: session.mode, title: session.title || '', startedAt: session.startedAt, localOnly: false,
     });
-    if (error?.code !== 'AUDIO_CACHE_FULL') throw error;
+    if (error?.code !== 'AUDIO_CACHE_FULL') throw savedOffline(error);
     toast(error.message, true);
   }
 }
@@ -1163,7 +1180,7 @@ async function flushOutbox() {
       }
       // 旧待传段没有测量值，补传时直接读取保存的音频。已关联碎碎念的按住录音只需归档。
       const level = row.level ?? (row.noteId ? undefined : null);
-      await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech);
+      await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode);
       await outboxDelete(row.id);
     } catch { /* 下次打开再传 */ }
   }

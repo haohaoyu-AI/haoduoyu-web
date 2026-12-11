@@ -30,17 +30,25 @@ export function monitorRecording(recorder) {
   };
 }
 
-export async function recordingLevel(blob) {
+export async function recordingActivity(blob) {
   const Decoder = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   const decoder = new Decoder(1, 1, 8000);
   const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
   const windowSize = Math.round(audio.sampleRate * 0.05);
-  let peak = 0;
-  for (let channel = 0; channel < audio.numberOfChannels; channel++) {
-    const samples = audio.getChannelData(channel);
-    for (let i = 0; i < samples.length; i += windowSize) {
-      peak = Math.max(peak, rmsOf(samples, i, Math.min(i + windowSize, samples.length)));
+  const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+  let peak = 0, voicedMs = 0, endMs = 0;
+  for (let i = 0; i < channels[0].length; i += windowSize) {
+    const end = Math.min(i + windowSize, channels[0].length);
+    const rms = Math.max(...channels.map(samples => rmsOf(samples, i, end)));
+    peak = Math.max(peak, rms);
+    if (rms >= 0.0056) {
+      voicedMs += (end - i) * 1000 / audio.sampleRate;
+      endMs = end * 1000 / audio.sampleRate;
     }
   }
-  return peak;
+  return { peak, voicedMs: Math.round(voicedMs), endMs: Math.round(endMs) };
+}
+
+export async function recordingLevel(blob) {
+  return (await recordingActivity(blob)).peak;
 }
