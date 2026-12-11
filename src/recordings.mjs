@@ -313,9 +313,13 @@ async function transcribeRecordingSegment(db,env,row,seg,bytes,type) {
   const minute=row.mode==='long'?Math.floor(seg.start_ms/60000):undefined;
   return transcribeAudio(db,env,bytes,env.REVIEW_AI_FETCH||fetch,minute,{recordingType:type});
 }
-function incompleteDiary(transcript,activity,endMs) {
-  if(!activity||activity.voicedMs<4000)return false;
-  return speechCharacters(transcript,150)*1000 < 1.5*activity.voicedMs ||
+function incompleteDiary(transcript,activity,endMs,duration) {
+  if(duration>55000)return false;
+  const characters=speechCharacters(transcript,150);
+  // 旧页面缺少窗内音量。十多秒只剩开头几个字时请本人确认，保留一两个字的简短应答。
+  if(!activity)return duration>=12000&&characters>=3&&characters<=10&&characters*1000<duration;
+  if(activity.voicedMs<4000)return false;
+  return characters*1000 < 1.5*activity.voicedMs ||
     Number.isFinite(endMs)&&endMs>0&&activity.endMs-endMs>2500;
 }
 
@@ -345,7 +349,7 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
     if(transcript&&!row.note_entry_id)transcript=cleanRecordingTranscript(transcript);
     if(transcript&&row.mode==='long')transcript=stampTranscript([{...seg,transcript}]);
     if(!speechCharacters(transcript,1)){transcript='';error=NO_SPEECH;}
-    if(transcript&&row.mode==='diary'&&incompleteDiary(transcript,activity,endMs))error=PARTIAL;
+    if(transcript&&row.mode==='diary'&&incompleteDiary(transcript,activity,endMs,seg.duration_ms))error=PARTIAL;
   } catch(caught) {error=caught?.status?caught.message:'转写失败，请重试';}
   // 重试超时或返回空时，已有的待确认原文仍可回听、重试或确认。
   if(seg.error===PARTIAL&&!transcript){transcript=seg.transcript;model=seg.model;error=PARTIAL;}

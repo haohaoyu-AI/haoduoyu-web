@@ -262,6 +262,18 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     }
   });
 
+  await t.test('旧页面缺有声时长时，十多秒仅剩开头的日记待确认，两字应答照常保留',async()=>{
+    for(const [words,status] of [['对我做了介绍。','failed'],['谢谢。','done']]){
+      const id=randomUUID(),path='/recordings/'+id;
+      await call('/recordings',{method:'POST',json:{id,mode:'diary',started_at:started}});
+      await call(path+'/segments/1',{method:'PUT',raw:Buffer.from('old client'),headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'16800'}},
+        {REVIEW_AI_FETCH:async()=>Response.json({text:words})});
+      const result=(await call(path+'/finish',{method:'POST'})).data;
+      assert.equal(result.status,status);assert.equal(result.transcript,words);
+      assert.equal(result.error,status==='failed'?'可能没转全':'');
+    }
+  });
+
   await t.test('短日记用整段 Google 结果核对末词：正常判空不重复转写，报错才用文件识别',async()=>{
     const privateKey=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'});
     const configured=JSON.stringify({project_id:'proof',client_email:'diary-test@proof',private_key:privateKey});
