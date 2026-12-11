@@ -595,7 +595,10 @@ async function createRecording(db,request,env,origin,owner) {
       report?'drive':'none',report?'audio/mpeg':null,drive,report?report.drivePath:null,now,now);
     store.expectChange();
   });
-  return json(view((await load(db,owner,input.id)).row,[],true));
+  return json(view({id:input.id,mode:input.mode,source,title,started_at:input.started_at,duration_ms:duration,
+    business_day:day,day_basis:basis,status,transcript,note_entry_id:noteId,organized:organized?JSON.stringify(organized):null,
+    audio_store:report?'drive':'none',audio_type:report?'audio/mpeg':null,drive_state:drive,drive_path:report?.drivePath,
+    version:1,created_at:now,updated_at:now},[],true));
 }
 function rangeResponse(bytes,type,header) {
   const total=bytes.byteLength;

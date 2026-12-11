@@ -461,7 +461,8 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal(listed.status,200);
   const recovered=listed.data.days.flatMap(day=>day.items).find(item=>item.id===otherFailed);
   assert.equal(recovered.status,'failed','opening a list on another device never writes a note');
-  assert.equal((await call('/recordings/'+otherFailed+'/retry',{method:'POST'})).data.note_entry_id,otherFailed);
+  assert.equal((await call('/recordings/'+otherFailed+'/retry',{method:'POST'})).data.confirmation,'save-note');
+  assert.equal((await call('/recordings/'+otherFailed+'/confirm',{method:'POST'})).data.note_entry_id,otherFailed);
   assert.ok(listed.data.failed_count>=0);
   const staleId=randomUUID(),staleAt=Date.now()-31*DAY;
   await app.db.prepare('INSERT INTO matrix_recordings(id,user_id,mode,source,status,business_day,started_at,deleted_at,version,created_at,updated_at,drive_state,audio_store,day_basis) VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?,?)')
