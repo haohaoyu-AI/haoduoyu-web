@@ -56,9 +56,12 @@ async function client() {
   vm.runInContext(await frontendSource(), context);
   const run = code => vm.runInContext(code, context);
   run(`state.me = { id: 'owner', csrfToken: 'test' };
+    window.OfflineAudioContext = class { async decodeAudioData() {
+      return { sampleRate: 8000, numberOfChannels: 1, getChannelData: () => new Float32Array(8000) };
+    } };
     api = async (path, options) => { shared.calls.push({ path, method: options && options.method || 'GET' }); return { id: 'rec' }; };
     fetch = async (url, init) => {
-      shared.calls.push({ path: String(url), method: init && init.method || 'GET' });
+      shared.calls.push({ path: String(url), level: init.headers['X-Segment-Max-Rms'], method: init && init.method || 'GET' });
       if (shared.failUpload) return Response.json({ error: { message: 'offline' } }, { status: 502 });
       return Response.json({ data: { status: 'done' } });
     };`);
@@ -83,6 +86,23 @@ test('offline reupload posts finish only after every segment is stored', async (
     'PUT /api/v1/recordings/rec/segments/1',
     'POST /recordings/rec/finish',
   ]);
+  assert.equal(app.shared.calls.find(call => call.method === 'PUT').level, '0');
+  assert.equal(app.rows.size, 0);
+});
+
+test('silent note skips speech recognition and keeps its measured level through offline replay', async () => {
+  const app = await client();
+  app.shared.failUpload = true;
+  await assert.rejects(app.run(`(async () => {
+    init_recording_library();
+    await finishLibraryNote({startedAt: Date.now()}, new Blob(['audio'], {type:'audio/webm'}), 8000, 0);
+  })()`));
+  const [row] = app.rows.values();
+  assert.equal(row.level, 0);
+  assert.deepEqual(app.shared.calls.map(call => call.path), ['/recordings', '/api/v1/recordings/' + row.recordingId + '/segments/1']);
+  app.shared.failUpload = false;
+  await app.run('flushOutbox()');
+  assert.equal(app.shared.calls.at(-1).level, '0');
   assert.equal(app.rows.size, 0);
 });
 

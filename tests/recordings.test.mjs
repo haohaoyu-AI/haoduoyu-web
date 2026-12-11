@@ -152,6 +152,50 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   const segment=await call('/recordings/'+noteId+'/segments/1',{method:'PUT',raw:Buffer.from('webm-note'),headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'42000'}});
   assert.equal(segment.status,200);assert.equal(segment.data.status,'done');assert.equal(ai.calls.length,0);
 
+  await t.test('silent note, diary and long recordings stay empty on finish, retry and deletion',async()=>{
+    const before=ai.calls.length;
+    for(const mode of ['note','diary','long']) {
+      const id=randomUUID(),path='/recordings/'+id;
+      await call('/recordings',{method:'POST',json:{id,mode,started_at:started}});
+      const audio=Buffer.from('retained-audio');
+      const put={method:'PUT',raw:audio,headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.0004','X-Segment-Duration-Ms':'8000'}};
+      const segment=await call(path+'/segments/1',put);
+      assert.equal(segment.status,200);
+      assert.equal(segment.data.segments[0].transcript,'');
+      for(const action of ['finish','retry','finish']) {
+        const {data}=await call(path+'/'+action,{method:'POST'});
+        assert.equal(data.status,'failed');
+        assert.equal(data.status_label,'没听到说话');
+        assert.equal(data.transcript,'');
+        assert.equal(data.note_entry_id,null);
+      }
+      assert.deepEqual((await call(path+'/audio')).bytes,audio);
+      if(mode==='diary') {
+        const syncPath='/recording-sync/diary/'+today;
+        const sync=await call(syncPath,{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1'+syncPath})});
+        assert.ok(!sync.data.items.some(item=>item.id===id));
+      }
+      const removed=await call(path,{method:'DELETE',json:{version:1}});
+      assert.ok(removed.data.deleted_at);
+      assert.equal((await call(path+'/retry',{method:'POST'})).error.code,'DELETED');
+    }
+    assert.equal(ai.calls.length,before,'silence never goes to transcription or organization');
+  });
+
+  await t.test('a silent middle segment preserves speech on both sides and playback timing',async()=>{
+    const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
+    await call('/recordings',{method:'POST',json:{id,mode:'long',started_at:started}});
+    for(const [index,rms] of [0.02,0,0.004].entries()) {
+      await call(path+'/segments/'+(index+1),{method:'PUT',raw:Buffer.from('speech-or-silence'),
+        headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':String(rms),'X-Segment-Start-Ms':String(index*300000),'X-Segment-Duration-Ms':'300000'}});
+    }
+    const {data}=await call(path+'/finish',{method:'POST'});
+    assert.equal(data.status_label,'AI 整理好了');
+    assert.equal(data.segments[1].transcript,'');
+    assert.equal(data.duration_ms,900000);
+    assert.match(data.transcript,/^\[00:00\] 阳台.*\n\[10:00\] 阳台/);
+    assert.equal(ai.calls.length,before+3);
+  });
   const manual=await call('/recordings',{method:'POST',json:{id:randomUUID(),mode:'diary',source:'web',started_at:started,day_basis:'manual'}});
   assert.equal(manual.data.business_day,yesterday);assert.equal(manual.data.day_basis,'manual');assert.equal(manual.data.drive_state,'pending');
   const picked=await call('/recordings',{method:'POST',json:{id:randomUUID(),mode:'diary',source:'app',started_at:started,business_day:yesterday,day_basis:'manual'}});
