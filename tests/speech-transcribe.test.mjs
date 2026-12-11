@@ -288,6 +288,7 @@ test('long and unknown-duration native m4a use file transcription with the exist
     SPEECH_FETCH: async (url, init) => {
       assert.equal(url, 'https://api.openai.com/v1/audio/transcriptions');
       assert.equal(init.headers.Authorization, 'Bearer synthetic-transcription-key');
+      assert.equal(init.body.has('prompt'), false);
       assert.equal(init.body.get('file').name, 'recording.m4a');
       assert.equal(await init.body.get('file').text(), 'synthetic audio');
       return Response.json({ text: '长录音' });
