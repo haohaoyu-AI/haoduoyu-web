@@ -205,7 +205,8 @@ async function putSegment(db,request,env,origin,owner,row,seq) {
   const rms=Number(level);
   if(level!==null&&(!level.trim()||!Number.isFinite(rms)||rms<0||rms>1))
     throw fail(400,'VALIDATION_ERROR','分段音量无效');
-  const silent=level!==null&&rms<SILENCE_RMS;
+  const noSpeech=row.mode==='note'&&request.headers.get('x-segment-speech-result')==='empty';
+  const silent=noSpeech||level!==null&&rms<SILENCE_RMS;
   if(!silent&&!skip)limitRecordingWrites(owner);
   const audio=await requireAudioStore(env);
   const used=await audio.bytesUsed();

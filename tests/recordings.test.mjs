@@ -182,6 +182,25 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(ai.calls.length,before,'silence never goes to transcription or organization');
   });
 
+  await t.test('短录音识别判空后保留原声且不自动转写',async()=>{
+    const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
+    await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started}});
+    const raw=Buffer.from('tap-or-quiet-speech'),headers={'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.004','X-Segment-Duration-Ms':'8000'};
+    const upload=await call(path+'/segments/1',{method:'PUT',raw,headers:{...headers,'X-Segment-Speech-Result':'empty'}});
+    assert.equal(upload.data.status,'failed');
+    assert.equal(upload.data.error,'没听到说话');
+    assert.equal(upload.data.transcript,'');
+    assert.equal(upload.data.note_entry_id,null);
+    assert.deepEqual((await call(path+'/audio')).bytes,raw);
+    await call('/recordings',{csrf:true});
+    assert.equal(ai.calls.length,before);
+    // 主人点击重试，浏览器重新测量并主动上传同一段，允许找回漏听的话。
+    const retried=await call(path+'/segments/1',{method:'PUT',raw,headers});
+    assert.equal(retried.data.status,'done');
+    assert.match(retried.data.transcript,/绿萝/);
+    assert.equal(ai.calls.length,before+1);
+  });
+
   await t.test('a silent middle segment preserves speech on both sides and playback timing',async()=>{
     const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
     await call('/recordings',{method:'POST',json:{id,mode:'long',started_at:started}});

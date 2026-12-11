@@ -59,9 +59,11 @@ async function client() {
     window.OfflineAudioContext = class { async decodeAudioData() {
       return { sampleRate: 8000, numberOfChannels: 1, getChannelData: () => new Float32Array(8000) };
     } };
-    api = async (path, options) => { shared.calls.push({ path, method: options && options.method || 'GET' }); return { id: 'rec' }; };
+    api = async (path, options) => { shared.calls.push({ path, body: options?.body, method: options && options.method || 'GET' }); return { id: 'rec' }; };
     fetch = async (url, init) => {
-      shared.calls.push({ path: String(url), level: init.headers['X-Segment-Max-Rms'], method: init && init.method || 'GET' });
+      shared.calls.push({ path: String(url), level: init.headers['X-Segment-Max-Rms'], speech: init.headers['X-Segment-Speech-Result'],
+        bytes: init.body && await init.body.text(), method: init && init.method || 'GET' });
+      if (url.endsWith('/speech/transcribe')) return Response.json(shared.speechResponse || {data:{text:'测试'}});
       if (shared.failUpload) return Response.json({ error: { message: 'offline' } }, { status: 502 });
       return Response.json({ data: { status: 'done' } });
     };`);
@@ -121,6 +123,82 @@ test('silent note skips speech recognition and keeps its measured level through 
   await app.run('flushOutbox()');
   assert.equal(app.shared.calls.at(-1).level, '0');
   assert.equal(app.rows.size, 0);
+});
+
+async function recordingClient(mode) {
+  const app = await client();
+  app.shared.mode = mode;
+  app.run(`init_recording_library();
+    toast = () => {}; refresh = async () => {};
+    document.getElementById = () => null;
+    monitorRecording = () => () => 0.004;
+    MediaRecorder = class extends EventTarget {
+      start() {
+        if (shared.disconnected) throw new Error('麦克风断开');
+        this.state = 'recording';
+      }
+      disconnect() {
+        shared.disconnected = true;
+        this.state = 'inactive';
+      }
+      deliverFinalAudio() {
+        this.dispatchEvent(Object.assign(new Event('dataavailable'), { data: new Blob(['utterance']) }));
+        this.dispatchEvent(new Event('stop'));
+      }
+    };
+    rec = { mode: shared.mode, id: shared.mode === 'note' ? '' : 'rec', startedAt: Date.now(),
+      seq: 0, savedMs: 0, pausedTotal: 0, contentType: 'audio/webm', stream: { getTracks: () => [] } };
+    beginSlice(rec);
+    rec.recorder.disconnect();`);
+  return app;
+}
+
+test('麦克风断开后结束仍保存最后一段', async () => {
+  for (const mode of ['note', 'diary', 'long']) {
+    const app = await recordingClient(mode);
+    const stopping = app.run('stopRecording()');
+    await Promise.resolve();
+    app.run('rec.recorder.deliverFinalAudio()');
+    await stopping;
+    assert.equal(app.run('rec'), null, mode);
+    assert.deepEqual(app.shared.calls.filter(call => call.method === 'PUT').map(call => call.bytes), ['utterance'], mode);
+    if (mode !== 'note') assert.equal(app.shared.calls.at(-1).path, '/recordings/rec/finish', mode);
+  }
+});
+
+test('切段时麦克风断开仍只上传一次并结束', async () => {
+  const app = await recordingClient('long');
+  app.run('rec.recorder.deliverFinalAudio(); rec.rotate.fn()');
+  await app.run('rec.rotating.catch(() => {})');
+  // 等定时器错误触发的保存完成。在此期间再按结束也不能传两次。
+  await app.run('stopRecording()');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(app.run('rec'), null);
+  assert.deepEqual(app.shared.calls.map(call => call.path), ['/api/v1/recordings/rec/segments/1', '/recordings/rec/finish']);
+  assert.equal(app.shared.calls[0].bytes, 'utterance');
+});
+
+test('Google 判空在补传后仍保留，轻声识别出的文字照常保存', async () => {
+  const app = await client();
+  const finish = `finishLibraryNote({startedAt: Date.now()}, new Blob(['audio'], {type:'audio/webm'}), 8000, 0.004)`;
+  app.run('init_recording_library()');
+  app.shared.speechResponse = { data: { text: '' } };
+  app.shared.failUpload = true;
+  await assert.rejects(app.run(finish));
+  assert.equal(app.rows.values().next().value.noSpeech, true);
+  app.shared.failUpload = false;
+  await app.run('flushOutbox()');
+  for (const upload of app.shared.calls.filter(call => call.method === 'PUT')) {
+    assert.equal(upload.level, '0.004');
+    assert.equal(upload.speech, 'empty');
+  }
+  for (const [response,expected] of [[{data:{text:'轻声记一句'}},'轻声记一句'], [{},undefined]]) {
+    app.shared.calls.length = 0;
+    app.shared.speechResponse = response;
+    await app.run(finish);
+    assert.equal(app.shared.calls.find(call => call.path === '/recordings').body.transcript, expected);
+    assert.equal(app.shared.calls.at(-1).speech, undefined, '只有识别成功且无文字才标记为没听到说话');
+  }
 });
 
 test('switching playback segments waits for the new file and keeps the speed', async () => {
