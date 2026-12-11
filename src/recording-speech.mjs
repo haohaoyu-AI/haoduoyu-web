@@ -1,6 +1,4 @@
 // 保存原始分段，较长的文件只为识别临时拆包。每个窗口都是可独立解码的音频。
-import {Input,BufferSource,WEBM,MP4,OGG,MP3,WAVE,EncodedPacketSink,Output,BufferTarget,
-  EncodedAudioPacketSource,WebMOutputFormat,Mp4OutputFormat,Mp3OutputFormat,WavOutputFormat} from 'mediabunny';
 import {recognizeGoogleSpeech} from './speech-transcribe.mjs';
 import {fail} from './security.mjs';
 import {NO_SPEECH} from '../shared/recording-level.mjs';
@@ -11,17 +9,20 @@ const MAX_WINDOW_SECONDS=48;
 const MAX_REQUEST_BYTES=7_000_000;
 const MIN_CONFIDENCE=0.75;
 
-function mediaInput(bytes) {
+async function mediaInput(bytes) {
+  const {Input,BufferSource,WEBM,MP4,OGG,MP3,WAVE}=await import('mediabunny');
   return new Input({source:new BufferSource(bytes),formats:[WEBM,MP4,OGG,MP3,WAVE]});
 }
 async function longerThanSync(bytes) {
-  const input=mediaInput(bytes);
+  const input=await mediaInput(bytes);
   try {return await (await input.getPrimaryAudioTrack())?.computeDuration()>55;}
   catch {return false;} // 旧客户端的时长可能只是估计，交给识别端验证封装。
   finally {input.dispose();}
 }
 async function* recognitionWindows(bytes) {
-  const input=mediaInput(bytes);
+  const {EncodedPacketSink,Output,BufferTarget,EncodedAudioPacketSource,
+    WebMOutputFormat,Mp4OutputFormat,Mp3OutputFormat,WavOutputFormat}=await import('mediabunny');
+  const input=await mediaInput(bytes);
   try {
     const track=await input.getPrimaryAudioTrack();
     const codec=await track?.getCodec();
@@ -32,7 +33,7 @@ async function* recognitionWindows(bytes) {
     for await(const packet of new EncodedPacketSink(track).packets()) {
       if(output&&(packet.timestamp-start>=MAX_WINDOW_SECONDS||size+packet.data.length>MAX_REQUEST_BYTES)) {
         await output.finalize();
-        yield Buffer.from(output.target.buffer);
+        yield {bytes:Buffer.from(output.target.buffer),startMs:Math.max(0,Math.round(start*1000))};
         output=null;
       }
       if(!output) {
@@ -48,7 +49,7 @@ async function* recognitionWindows(bytes) {
     }
     if(!output)throw Error('missing packets');
     await output.finalize();
-    yield Buffer.from(output.target.buffer);
+    yield {bytes:Buffer.from(output.target.buffer),startMs:Math.max(0,Math.round(start*1000))};
   } finally {input.dispose();}
 }
 
@@ -67,7 +68,7 @@ function agrees(first,second) {
 }
 async function alternatives(env,bytes,model,confidence) {
   const {data}=await recognizeGoogleSpeech(bytes,env,env.SPEECH_FETCH||fetch,{
-    model,features:confidence?{enableWordConfidence:true}:{},splitLong:true,
+    model,features:confidence?{enableWordConfidence:true,enableWordTimeOffsets:true}:{},splitLong:true,
   });
   if(!data||typeof data!=='object'||(!Array.isArray(data.results)&&!data.metadata))
     throw fail(502,'SPEECH_UPSTREAM_ERROR','语音识别返回结果无法解析');
@@ -80,7 +81,7 @@ async function alternatives(env,bytes,model,confidence) {
   }
   return items;
 }
-async function recognizeWindow(env,bytes) {
+async function recognizeWindow(env,bytes,offset=0) {
   const audio=Buffer.from(bytes);
   const items=await alternatives(env,audio,'long',true);
   const confirmed=await alternatives(env,audio,'chirp_3',false);
@@ -89,20 +90,28 @@ async function recognizeWindow(env,bytes) {
   if(items.some(item=>!Number.isFinite(item.confidence)||item.confidence<MIN_CONFIDENCE))return uncertain;
   const transcript=items.map(item=>item.transcript.trim()).join('');
   if(!agrees(transcript,confirmed.map(item=>item.transcript).join('')))return uncertain;
-  return {model:provider+':speech',transcript};
+  const toMs=value=>Math.round(parseFloat(value)*1000)||0;
+  const passages=items.filter(item=>item.words?.length).map(item=>{
+    const start=toMs(item.words[0].startOffset),end=toMs(item.words.at(-1).endOffset);
+    return {transcript:item.transcript,start_ms:offset+start,duration_ms:Math.max(0,end-start)};
+  });
+  return {model:provider+':speech',transcript,passages:passages.length===items.length?passages:[]};
 }
 
-export async function assessRecordingSpeech(env,bytes,durationMs,renew) {
-  if(bytes.length<=MAX_REQUEST_BYTES&&!(durationMs>55000&&await longerThanSync(bytes))) {
+export async function assessRecordingSpeech(env,bytes,renew) {
+  if(bytes.length<=MAX_REQUEST_BYTES&&!await longerThanSync(bytes)) {
     try {return await recognizeWindow(env,bytes);}
     catch(error) {if(error.code!=='SPEECH_NEEDS_SPLIT')throw error;}
   }
-  const texts=[];
+  const texts=[],passages=[];
   for await(const window of recognitionWindows(bytes)) {
     await renew();
-    const result=await recognizeWindow(env,window);
+    const result=await recognizeWindow(env,window.bytes,window.startMs);
     if(result.error===UNCLEAR)return result;
-    if(result.transcript)texts.push(result.transcript);
+    if(result.transcript) {
+      texts.push(result.transcript);
+      passages.push(...(result.passages.length?result.passages:[{transcript:result.transcript,start_ms:window.startMs,duration_ms:0}]));
+    }
   }
-  return texts.length?{model:provider+':speech',transcript:texts.join('')}:{model:provider+':empty',error:NO_SPEECH};
+  return texts.length?{model:provider+':speech',transcript:texts.join(''),passages}:{model:provider+':empty',error:NO_SPEECH};
 }

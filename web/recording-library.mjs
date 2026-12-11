@@ -966,7 +966,7 @@ async function finishLibraryNote(session, blob, durationMs, level) {
   return uploadOrKeep({ id, mode: 'note', title: body.title, startedAt: session.startedAt }, 1, blob, 0, durationMs, level);
 }
 async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech) {
-  if (level === null) level = await recordingLevel(blob);
+  if (level === null) level = await recordingLevel(blob).catch(() => undefined);
   const res = await fetch('/api/v1/recordings/' + id + '/segments/' + seq, {
     method: 'PUT', credentials: 'same-origin',
     headers: {
@@ -981,7 +981,8 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
   });
   const payload = await res.json().catch(() => null);
   if (!res.ok) throw Object.assign(new Error(payload?.error?.message || '这段没传上去'), { code: payload?.error?.code });
-  return payload?.data;
+  if (!payload?.data?.status) throw new Error('服务器未确认收到音频，已保留原声');
+  return payload.data;
 }
 async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSpeech) {
   if (!session.id) throw new Error('录音还没建档');

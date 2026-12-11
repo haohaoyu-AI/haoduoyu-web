@@ -240,7 +240,7 @@ export async function recognizeGoogleSpeech(audioBytes,env,fetchFn,options={}) {
   if (!upstream.ok) {
     if (options.splitLong && upstream.status === 400) {
       const reason = await upstream.json().catch(() => null);
-      if (/duration|too long|longer than|synchronous.*limit|payload size/i.test(reason?.error?.message || ''))
+      if (/duration|too long|longer than|synchronous.*limit|maximum of 60 seconds|payload size/i.test(reason?.error?.message || ''))
         throw fail(400, 'SPEECH_NEEDS_SPLIT', '需要分段识别');
     } else await upstream.body?.cancel?.().catch(() => {});
     const status = upstream.status;

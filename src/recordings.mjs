@@ -251,13 +251,16 @@ async function settleSegment(db,env,owner,row,seg,bytes,known=null) {
     try {
       if(!bytes?.length)throw fail(409,'AUDIO_MISSING','音频还没传上来');
       limitRecordingWrites(owner);
-      result=await assessRecordingSpeech(env,bytes,seg.duration_ms,()=>db.prepare(
+      result=await assessRecordingSpeech(env,bytes,()=>db.prepare(
         "UPDATE matrix_recording_segments SET updated_at=? WHERE recording_id=? AND seq=? AND status='transcribing' AND attempts=?"
       ).bind(Date.now(),row.id,seg.seq,seg.claimedAttempts).run());
     } catch(error) {result={error:error?.status?error.message:'语音识别失败，请重试'};}
   }
   let transcript=result.transcript||null;
-  if(transcript&&row.mode==='long')transcript=stampTranscript([{...seg,transcript}]);
+  if(transcript&&row.mode==='long') {
+    const passages=result.passages?.length?result.passages.map(part=>({...part,start_ms:seg.start_ms+part.start_ms})):[{...seg,transcript}];
+    transcript=stampTranscript(passages);
+  }
   const status=transcript||result.error===NO_SPEECH?'done':'failed';
   await db.prepare(`UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,updated_at=?
     WHERE recording_id=? AND seq=? AND status='transcribing' AND attempts=?`)
