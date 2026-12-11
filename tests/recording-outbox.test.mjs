@@ -201,6 +201,19 @@ test('Google 判空在补传后仍保留，轻声识别出的文字照常保存'
   }
 });
 
+test('offline audio still uploads when the browser cannot measure volume; an invalid receipt retains the original', async () => {
+  const app = await client();
+  app.run("init_recording_library(); window.OfflineAudioContext = undefined; const realFetch = fetch; fetch = async () => new Response('<html>login</html>');");
+  const blob = new Blob(['original'], {type:'audio/webm'});
+  app.rows.set('rec:1', {id:'rec:1', recordingId:'rec', mode:'note', seq:1, blob, localOnly:false});
+  await app.run('flushOutbox()');
+  assert.equal(await app.rows.get('rec:1').blob.text(), 'original');
+  app.run('fetch = realFetch');
+  await app.run('flushOutbox()');
+  assert.equal(app.rows.size, 0);
+  assert.equal(app.shared.calls.at(-1).bytes, 'original');
+});
+
 test('switching playback segments waits for the new file and keeps the speed', async () => {
   const app = await client();
   const seen = app.run(`(() => {

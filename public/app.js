@@ -12666,11 +12666,13 @@ var init_note_label_pins = __esm({
 });
 
 // shared/recording-level.mjs
-var SILENCE_RMS, NO_SPEECH;
+var SILENCE_RMS, NO_SPEECH, DIGITAL_SILENCE_RMS, RECORDING_PART_BYTES;
 var init_recording_level = __esm({
   "shared/recording-level.mjs"() {
     SILENCE_RMS = 2e-3;
     NO_SPEECH = "没听到说话";
+    DIGITAL_SILENCE_RMS = 1e-5;
+    RECORDING_PART_BYTES = 64 * 1024;
   }
 });
 
@@ -13005,7 +13007,7 @@ function cardHtml(item, desktop) {
     ${item.preview && !desktop ? `<div class="rl-preview">${esc(item.preview)}</div>` : ""}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ""}
     <div class="rl-status">${tagHtml(tagsFor(item))}</div>
-    ${failed && !desktop && !item.deleted_at ? `<div class="rl-actions">
+    ${failed && !item.confirmation && !desktop && !item.deleted_at ? `<div class="rl-actions">
       <button class="btn" type="button" data-rl-action="retry" data-id="${esc(item.id)}">${icon2("retry", 16)}重试</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(item.id)}">${icon2("trash", 16)}删除</button></div>` : ""}
     ${item.deleted_at ? `<div class="rl-actions"><button class="btn" type="button" data-rl-action="restore" data-id="${esc(item.id)}">找回</button></div>` : ""}
@@ -13031,6 +13033,7 @@ function paintPane() {
   const when = `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock2(detail.started_at)}`;
   const audio = detail.audio_store === "buffer" || detail.audio_store === "r2";
   const failed = detail.status === "failed";
+  const confirmLabel = detail.confirmation === "save-note" ? "存进碎碎念" : "确实有内容";
   pane.innerHTML = `<section class="rl-detail">
     ${wide() ? "" : `<button type="button" class="rl-back" data-rl-action="back">${icon2("back", 18)}录音</button>`}
     <div class="rl-item-top">${modeChip(detail.mode)}</div>
@@ -13040,14 +13043,17 @@ function paintPane() {
       <span>${esc(sourceLabel(detail.source, true))}</span></div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
     ${playerHtml(detail)}
-    ${failed ? failHtml(detail) : ""}
+    ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(detail.status_label)}</b><p>${linkTimes(detail.transcript || "")}</p>
+      <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
+      </div>` : failed ? failHtml(detail) : ""}
     ${!failed && detail.mode === "long" ? tabsHtml(detail) : ""}
     ${!failed && detail.mode !== "long" && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail.transcript)}</p></div>` : ""}
     <div class="rl-actions">
       ${detail.transcript ? `<button class="btn" type="button" data-rl-action="copy">${icon2("copy", 16)}${ui.tab === "text" || detail.mode !== "long" ? "复制全文" : "复制整理"}</button>` : ""}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon2("down", 16)}下载音频</button>` : ""}
       <button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
-      ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>` : failed ? "" : `<button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除</button>`}
+      ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>` : failed && !detail.confirmation ? "" : `<button class="btn text rl-danger" type="button"
+          data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除</button>`}
     </div>
   </section>
   ${audio ? '<audio id="rl-audio" preload="none"></audio>' : ""}`;
@@ -13067,9 +13073,9 @@ function playerHtml(detail) {
 }
 function failHtml(detail) {
   const tries = Number(detail.attempts) || 0;
-  const retryHint = detail.error === NO_SPEECH ? "会重新检查音量，有声音就再转一次" : "会再转一次";
+  const hint2 = detail.mode === "note" ? "可以回听原声。重试出的文字需要你确认后才存进碎碎念。" : "已保留原声，可以回听。";
   return `<div class="rl-fail-box"><b>${icon2("alert", 16, 2.4)} 这条没转成文字</b>
-    <p>${esc(detail.error || "转写没有完成")}。<br>音频还在。点「重试」${retryHint}${detail.mode === "note" ? "，转好后存进碎碎念" : ""}。</p>
+    <p>${esc(detail.error || "转写没有完成")}。<br>${hint2}</p>
     <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon2("retry", 16)}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除这条</button></div></div>
     <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}不想要了可以直接删除，30 天内还能在「最近删除」里找回。</p>`;
@@ -13227,7 +13233,6 @@ async function refresh(append) {
     ui.days = append ? mergeDays(ui.days, incoming) : incoming;
     setDot(ui.failed > 0);
     paintList();
-    void settleReadyNotes();
   } catch (error2) {
     if (mine !== ticket) return;
     ui.loaded = true;
@@ -13265,40 +13270,9 @@ async function openItem(id2) {
   }
   try {
     ui.detail = await api("/recordings/" + id2, { headers: authHeaders() });
-    ui.detail = await maybeAttachNote(ui.detail);
     paintPane();
   } catch (error2) {
     toast(error2?.message || "没有打开这条录音", true);
-  }
-}
-async function maybeAttachNote(item) {
-  if (!item || item.deleted_at || item.mode !== "note" || item.status !== "done" || item.note_entry_id || !item.transcript || settling.has(item.id)) return item;
-  settling.add(item.id);
-  try {
-    const today2 = dailyNotesToday();
-    const prefix = item.business_day !== today2 ? monthDay(item.business_day) + " " + clock2(item.started_at) + " 的录音\n" : "";
-    const text = (prefix + item.transcript).trim();
-    const noteId = item.id;
-    const notes2 = await Promise.resolve().then(() => (init_daily_notes_controller(), daily_notes_controller_exports));
-    await notes2.saveRecordedNote(noteId, text, today2);
-    return await api("/recordings/" + item.id, { method: "PATCH", body: { version: item.version, note_entry_id: noteId } });
-  } catch {
-    return item;
-  } finally {
-    settling.delete(item.id);
-  }
-}
-async function settleReadyNotes() {
-  for (const item of allItems()) {
-    if (!item.deleted_at && item.mode === "note" && item.status === "done" && !item.note_entry_id && !settling.has(item.id)) {
-      const detail = await api("/recordings/" + item.id, { headers: authHeaders() }).catch(() => null);
-      const saved = await maybeAttachNote(detail);
-      if (saved?.note_entry_id && ui.detail?.id === saved.id) {
-        ui.detail = saved;
-        paneKey = "";
-        paintPane();
-      }
-    }
   }
 }
 async function retryItem(id2) {
@@ -13313,24 +13287,17 @@ async function retryItem(id2) {
   }
   busy = true;
   try {
-    if (item?.error === NO_SPEECH) {
-      const detail = await api("/recordings/" + id2, { headers: authHeaders() });
-      for (const seg of detail.segments.filter((seg2) => seg2.error === NO_SPEECH)) {
-        const response = await fetch("/api/v1/recordings/" + id2 + "/segments/" + seg.seq + "/audio", { headers: authHeaders() });
-        if (!response.ok) throw new Error("没能读取这段音频");
-        const blob = await response.blob();
-        const level = await recordingLevel(blob);
-        if (level >= SILENCE_RMS) await uploadSegment(id2, seg.seq, blob, seg.start_ms, seg.duration_ms, level);
-      }
+    const detail = await api("/recordings/" + id2, { headers: authHeaders() });
+    const failed = detail.segments.filter((seg) => seg.status === "failed");
+    let saved;
+    for (const seq of failed.length ? failed.map((seg) => "/" + seg.seq) : [""]) {
+      saved = await api("/recordings/" + id2 + "/retry" + seq, { method: "POST" });
     }
-    const action = item?.error === NO_SPEECH ? "finish" : "retry";
-    let saved = await api("/recordings/" + id2 + "/" + action, { method: "POST" });
-    saved = await maybeAttachNote(saved);
     if (ui.detail?.id === id2) {
       ui.detail = saved;
       paneKey = "";
     }
-    toast(saved.status === "failed" ? saved.error || "还是没转成文字" : "转好了");
+    toast(saved.status === "failed" ? saved.error || "还是没转成文字" : "转好了", saved.status === "failed");
     await refresh(false);
     if (ui.selected === id2) paintPane();
   } catch (error2) {
@@ -13529,7 +13496,8 @@ function sliceSpan(session, end = session.segEnd || Date.now()) {
   const openPause = session.pausedAt ? Math.max(0, end - session.pausedAt) : 0;
   const duration3 = Math.max(1, end - session.segStart - (session.segPaused || 0) - openPause);
   const start = Math.max(0, session.segStart - session.startedAt - (session.pausedBeforeSeg || 0));
-  return { start, duration: duration3 };
+  const boundedStart = Math.min(start, LIMITS[session.mode] - 1);
+  return { start: boundedStart, duration: Math.min(duration3, LIMITS[session.mode] - boundedStart) };
 }
 function armLimit(session) {
   clearTimeout(session.limit);
@@ -13541,7 +13509,7 @@ function armLimit(session) {
 }
 function armRotate(session) {
   clearTimeout(session.rotate);
-  if (session.mode !== "long" || session.pausedAt || session.stopped) return;
+  if (session.mode === "note" || session.pausedAt || session.stopped) return;
   const recorded = Date.now() - session.segStart - (session.segPaused || 0);
   session.rotate = setTimeout(() => {
     session.rotating = rotateSlice(session);
@@ -13559,7 +13527,9 @@ function trackUpload(session, job) {
 }
 function beginSlice(session) {
   const chunks = [];
-  const recorder = new MediaRecorder(session.stream, session.mime ? { mimeType: session.mime } : void 0);
+  const options3 = session.mime ? { mimeType: session.mime } : {};
+  if (session.mode !== "note") options3.audioBitsPerSecond = 16e3;
+  const recorder = new MediaRecorder(session.stream, options3);
   recorder.addEventListener("dataavailable", (event) => {
     if (event.data?.size) chunks.push(event.data);
   });
@@ -13729,16 +13699,23 @@ async function finishUploaded(session, blob, timing, level) {
   if (!session.id) return false;
   await rememberFinish(session.id);
   if (await hasPendingSegment(session.id)) return false;
-  const saved = await api("/recordings/" + session.id + "/finish", { method: "POST" });
-  await outboxDelete(session.id + ":finish");
+  const saved = await finishOnServer(session.id);
+  if (saved?.status !== "organizing") await outboxDelete(session.id + ":finish");
   return saved;
+}
+async function finishOnServer(id2) {
+  const path = "/recordings/" + id2 + "/finish";
+  const finish = (preference) => api(path, { method: "POST", headers: { Prefer: preference } });
+  const saved = await finish("respond-async");
+  return saved?.status === "organizing" ? finish("return=minimal") : saved;
 }
 async function finishLibraryNote(session, blob, durationMs, level) {
   if (!blob.size) throw new Error("没有录到音频");
   let text = "", noSpeech = false;
   try {
-    level ??= await recordingLevel(blob);
-    if (level >= SILENCE_RMS) {
+    level ??= await recordingLevel(blob).catch(() => void 0);
+    if (level === 0) noSpeech = true;
+    else if (durationMs <= 55e3) {
       text = await transcribeBlob(blob, durationMs);
       noSpeech = text === "";
     }
@@ -13775,7 +13752,7 @@ async function finishLibraryNote(session, blob, durationMs, level) {
     throw error2;
   }
   const saved = await uploadOrKeep({ id: id2, mode: "note", title: body4.title, startedAt: session.startedAt }, 1, blob, 0, durationMs, level, noSpeech);
-  return noSpeech ? saved : maybeAttachNote(saved);
+  return saved;
 }
 async function transcribeBlob(blob, durationMs) {
   const res = await fetch("/api/v1/speech/transcribe", {
@@ -13791,13 +13768,39 @@ async function transcribeBlob(blob, durationMs) {
   return text.trim();
 }
 async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeech) {
-  if (level === null) level = await recordingLevel(blob);
-  const res = await fetch("/api/v1/recordings/" + id2 + "/segments/" + seq, {
+  if (level === null) level = await recordingLevel(blob).catch(() => void 0);
+  const url = "/api/v1/recordings/" + id2 + "/segments/" + seq;
+  const staged = blob.size > RECORDING_PART_BYTES;
+  if (staged) {
+    const digest2 = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
+    const hash2 = Array.from(digest2, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const headers = {
+      ...authHeaders(),
+      "Content-Type": contentTypeOf(blob),
+      "X-Audio-Sha256": hash2,
+      "X-Audio-Bytes": String(blob.size),
+      "X-Segment-Start-Ms": String(startMs),
+      "X-Segment-Duration-Ms": String(durationMs)
+    };
+    for (let at = 0; at < blob.size; at += RECORDING_PART_BYTES) {
+      const response = await fetch(
+        url + "/parts/" + at / RECORDING_PART_BYTES,
+        { method: "PUT", credentials: "same-origin", headers, body: blob.slice(at, at + RECORDING_PART_BYTES) }
+      );
+      if (!response.ok) {
+        const failure3 = await response.json().catch(() => null);
+        throw Object.assign(new Error(failure3?.error?.message || "原声分块没传上去"), { code: failure3?.error?.code });
+      }
+    }
+  }
+  const res = await fetch(url, {
     method: "PUT",
     credentials: "same-origin",
     headers: {
       Accept: "application/json",
       "Content-Type": contentTypeOf(blob),
+      "X-Recording-Continues": "1",
+      ...staged ? { "X-Audio-Staged": "1" } : {},
       ...noSpeech ? { "X-Segment-Speech-Result": "empty" } : {},
       ...level !== void 0 ? { "X-Segment-Max-Rms": String(level) } : {},
       "X-Segment-Start-Ms": String(Math.max(0, Math.round(startMs))),
@@ -13808,7 +13811,8 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
   });
   const payload = await res.json().catch(() => null);
   if (!res.ok) throw Object.assign(new Error(payload?.error?.message || "这段没传上去"), { code: payload?.error?.code });
-  return payload?.data;
+  if (!payload?.data?.status) throw new Error("服务器未确认收到音频，已保留原声");
+  return payload.data;
 }
 async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSpeech) {
   if (!session.id) throw new Error("录音还没建档");
@@ -13980,8 +13984,8 @@ async function flushOutbox() {
   for (const row of left) {
     if (!row.finish || pending.has(row.recordingId)) continue;
     try {
-      await api("/recordings/" + row.recordingId + "/finish", { method: "POST" });
-      await outboxDelete(row.id);
+      const saved = await finishOnServer(row.recordingId);
+      if (saved?.status !== "organizing") await outboxDelete(row.id);
     } catch {
     }
   }
@@ -14055,6 +14059,22 @@ function onClick(event) {
     ui.tab = target.dataset.tab === "text" ? "text" : "ai";
     paneKey = "";
     paintPane();
+    return;
+  }
+  if (action === "confirm-content") {
+    if (busy) return;
+    busy = true;
+    void api("/recordings/" + id2 + "/confirm", { method: "POST" }).then(async (saved) => {
+      if (ui.detail?.id === id2) {
+        ui.detail = saved;
+        paneKey = "";
+        paintPane();
+      }
+      toast(saved.status_label, saved.status === "failed");
+      await refresh(false);
+    }).catch((error2) => toast(error2.message, true)).finally(() => {
+      busy = false;
+    });
     return;
   }
   if (action === "retry" || action === "reorganize") {
@@ -14224,7 +14244,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, settling, playbackWait;
+var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, playbackWait;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_level();
@@ -14284,7 +14304,6 @@ var init_recording_library = __esm({
     };
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
     draft2 = null, rec = null, pendingDelete = null;
-    settling = /* @__PURE__ */ new Set();
     playbackWait = null;
   }
 });
@@ -15092,27 +15111,6 @@ var init_label_backfill = __esm({
 });
 
 // web/daily-notes-controller.mjs
-var daily_notes_controller_exports = {};
-__export(daily_notes_controller_exports, {
-  checkFloatingNote: () => checkFloatingNote,
-  dailyNotesTransport: () => dailyNotesTransport,
-  editFloatingNote: () => editFloatingNote,
-  floatingNotesSnapshot: () => floatingNotesSnapshot,
-  hasFloatingNoteDraft: () => hasFloatingNoteDraft,
-  joinNotesErrors: () => joinNotesErrors,
-  labelFloatingNote: () => labelFloatingNote,
-  loadDailyNotes: () => loadDailyNotes,
-  loadFloatingNotes: () => loadFloatingNotes,
-  markFloatingNoteComposing: () => markFloatingNoteComposing,
-  newFloatingNote: () => newFloatingNote,
-  notesSyncBusy: () => notesSyncBusy,
-  observeFloatingNotes: () => observeFloatingNotes,
-  paintDailyNotesPage: () => paintDailyNotesPage,
-  saveRecordedNote: () => saveRecordedNote,
-  selectFloatingNote: () => selectFloatingNote,
-  selectedFloatingEntry: () => selectedFloatingEntry,
-  sendFloatingNote: () => sendFloatingNote
-});
 function observeFloatingNotes(callback) {
   floatingNoteObservers.add(callback);
   return () => floatingNoteObservers.delete(callback);

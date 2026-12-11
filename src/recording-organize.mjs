@@ -46,13 +46,13 @@ export function parseOrganized(raw,transcript) {
   let data;
   try {data=JSON.parse(text.slice(start,end+1));} catch {return null;}
   if(!data||typeof data!=='object'||Array.isArray(data))return null;
-  const known=stampsIn(transcript);
+  const source=String(transcript||'');
   const outline=[];
   for(const item of Array.isArray(data.outline)?data.outline:[]) {
     const at=clip(String(item?.at??item?.time??'').replace(/^\[|\]$/g,''),12);
     const line=clip(item?.text,200);
     if(!at||!line)continue;
-    if(!known.has(at)&&!String(transcript||'').includes(at))continue;
+    if(!source.includes(at))continue;
     outline.push({at,text:line});
   }
   return {

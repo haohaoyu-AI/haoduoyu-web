@@ -101,15 +101,18 @@ export async function checkedFetch(fetcher,url,init) {
   if(await retryable(response)){await response.body?.cancel().catch(()=>{});throw Object.assign(new Error('服务额度不足或暂时不可用'),{aiRetry:true});}
   return response;
 }
-export async function withKeys(db,env,capability,call,preferred='openai') {
+export async function withKeys(db,env,capability,call,preferred='openai',maxAttempts=2) {
   const keys=(await availableKeys(db,env,preferred)).filter(k=>capability==='text'||(capability==='audio'?k.type!=='compatible':k.type==='openai'));
   if(!keys.length)throw fail(503,'SPEECH_NOT_CONFIGURED',capability==='audio'?'长录音转文字尚未开通，请在设置中添加 AI 钥匙':'请先在设置中添加支持此功能的 AI 钥匙');
   let attempts=0;
   const store=storeFor(db);
+  // 录音只试一把可用钥匙。一次查出冷却记录，避免配置较多钥匙时挨个读库。
+  const cutoff=new Date(Date.now()-1800000).toISOString();
+  const cooling=maxAttempts===1?new Set((await store.all(
+    "SELECT id FROM audit WHERE id>='ai-cooldown:' AND id<'ai-cooldown;' AND created_at>?",cutoff)).map(row=>row.id)):null;
   for(const [index,k] of keys.entries()){
     const cooldown='ai-cooldown:'+k.id;
-    const row=await store.get('SELECT created_at FROM audit WHERE id=?',cooldown);
-    if(Date.now()-Date.parse(row?.created_at)<1800000)continue;
+    if(cooling?cooling.has(cooldown):Date.now()-Date.parse((await store.get('SELECT created_at FROM audit WHERE id=?',cooldown))?.created_at)<1800000)continue;
     if(k.type==='compatible')endpoint(k.baseUrl,env);
     try {
       const value=await call(k);
@@ -118,7 +121,7 @@ export async function withKeys(db,env,capability,call,preferred='openai') {
     }catch(error){
       if(!error.aiRetry)throw error;
       await db.prepare('INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at').bind(cooldown,'ai-settings','ai-keys.cooldown',cooldown,'{}',new Date().toISOString()).run();
-      if(++attempts===2)break;
+      if(++attempts>=maxAttempts)break;
     }
   }
   throw fail(503,'AI_KEYS_UNAVAILABLE','可用的 AI 钥匙额度不足或服务暂时不可用，请稍后重试或在设置中更换钥匙');
