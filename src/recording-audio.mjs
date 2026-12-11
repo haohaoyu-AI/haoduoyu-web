@@ -44,8 +44,16 @@ export function audioStoreFor(env) {
       const data=asBytes(bytes);
       // 删除和写入放在同一次 batch 里。分开执行时，插入失败会把原来的音频先删掉。
       const batch=[db.prepare('DELETE FROM recording_audio WHERE audio_key=?').bind(key)];
-      for(let part=0,offset=0;offset<data.byteLength;part++,offset+=AUDIO_CHUNK_BYTES) {
-        batch.push(db.prepare('INSERT INTO recording_audio(audio_key,part,bytes) VALUES(?,?,unhex(?))').bind(key,part,Buffer.from(data.buffer,data.byteOffset+offset,Math.min(AUDIO_CHUNK_BYTES,data.length-offset)).toString('hex')));
+      // 完整上传和断点上传共用块边界。两个版本的页面同时补传也不会在尾部多拼一段。
+      const perStatement=Math.floor(AUDIO_CHUNK_BYTES/RECORDING_PART_BYTES);
+      for(let first=0;first*RECORDING_PART_BYTES<data.length;first+=perStatement) {
+        const args=[],values=[];
+        for(let part=first;part<first+perStatement&&part*RECORDING_PART_BYTES<data.length;part++) {
+          const offset=part*RECORDING_PART_BYTES,length=Math.min(RECORDING_PART_BYTES,data.length-offset);
+          args.push(key,part,Buffer.from(data.buffer,data.byteOffset+offset,length).toString('hex'));
+          values.push('(?,?,unhex(?))');
+        }
+        batch.push(db.prepare('INSERT INTO recording_audio(audio_key,part,bytes) VALUES '+values.join(',')).bind(...args));
       }
       await db.batch(batch);
       return data.byteLength;

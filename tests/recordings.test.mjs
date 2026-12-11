@@ -7,6 +7,7 @@ import worker from '../dist/server/index.js';
 import {fixture} from './harness.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {RECORDING_DDL} from '../src/recording-schema.mjs';
+import {audioStoreFor} from '../src/recording-audio.mjs';
 import {dayGroupLabel,desktopOrganized,limitRecordingWrites,monthDay,recordingStatusLabel} from '../src/recordings.mjs';
 import {formatStamp,parseOrganized,stampTranscript} from '../src/recording-organize.mjs';
 import {beijingDay} from '../src/lib/time.mjs';
@@ -104,6 +105,16 @@ test('recording transcription rate limit counts attempts without asking for a lo
   const owner='rate-limit-owner';
   for(let i=0;i<60;i++)limitRecordingWrites(owner,1_700_000_000_000);
   assert.throws(()=>limitRecordingWrites(owner,1_700_000_000_000),error=>error.status===429&&error.code==='RECORDINGS_RATE_LIMIT'&&error.message==='转写过于频繁，请稍后再试');
+});
+
+test('旧页面整段补传与新版分块交错时，回听仍是同一份原声',async()=>{
+  const store=audioStoreFor({RECORDING_AUDIO:audioDb()}),raw=randomBytes(190000);
+  await store.putPart('recording',0,raw.subarray(0,65536));
+  await store.put('recording',raw);
+  await store.putPart('recording',1,raw.subarray(65536,131072));
+  await store.putPart('recording',2,raw.subarray(131072));
+  assert.deepEqual(Buffer.from(await store.get('recording',raw.length)),raw);
+  assert.equal(await store.partsMatch('recording',raw),true);
 });
 
 test('migration 0033 matches the runtime recording DDL',async()=>{
