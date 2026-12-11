@@ -337,8 +337,10 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish) {
         try {noteId=await attachRecordedNote(store,owner,{...row,note_entry_id:noteId},transcript,now);}
         catch(error) {if(!error.status)throw error;status='failed';reason=error.message;}
       }
-      store.queue('UPDATE matrix_recordings SET status=?,error=?,transcript=?,note_entry_id=?,duration_ms=?,updated_at=? WHERE id=? AND user_id=?',
-        status,reason,status==='done'?transcript:null,noteId,heard,now,row.id,owner);
+      const automaticTitle=status==='done'&&row.mode==='note'?clipText(transcript,40):null;
+      store.queue(`UPDATE matrix_recordings SET status=?,error=?,transcript=?,note_entry_id=?,duration_ms=?,updated_at=?,
+        title=CASE WHEN coalesce(title,'') IN ('','随手记') THEN coalesce(?,title) ELSE title END WHERE id=? AND user_id=?`,
+        status,reason,status==='done'?transcript:null,noteId,heard,now,automaticTitle,row.id,owner);
       store.expectChange();
     });
     return load(db,owner,row.id);
@@ -504,7 +506,8 @@ async function createRecording(db,request,env,origin,owner) {
     if(audio&&await audio.bytesUsed()>=cacheCeiling(env))throw fail(409,'AUDIO_CACHE_FULL','临时音频已经快满了，先等旧录音搬走再录长的');
   }
   const organized=report?desktopOrganized(report.markdown,named):null;
-  const title=named||organized?.title||null;
+  const oldAutomaticTitle=input.mode==='note'&&!noteId&&typeof input.transcript==='string'&&named===clipText(input.transcript.trim(),40);
+  const title=oldAutomaticTitle?null:named||organized?.title||null;
   const now=Date.now();
   const status=transcript?'done':'recording';
   const drive=report?'done':input.mode==='note'?'none':'pending';

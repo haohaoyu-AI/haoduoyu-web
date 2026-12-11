@@ -224,12 +224,13 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   await t.test('one verified recording creates exactly one note across retries and devices',async()=>{
     const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('quiet words');
     const headers={'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.0001'};
-    const created=await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,transcript:'未确认'}});
+    const created=await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,title:'未确认',transcript:'未确认'}});
     assert.equal(created.data.status,'recording');
+    assert.equal(created.data.title,'');
     const before=ai.calls.length;
     for(let i=0;i<2;i++)assert.equal((await call(path+'/segments/1',{method:'PUT',raw,headers})).data.note_entry_id,id);
     for(const route of [path+'/retry',path+'/finish'])assert.equal((await call(route,{method:'POST'})).data.note_entry_id,id);
-    await call('/recordings');await call(path);
+    await call('/recordings');assert.equal((await call(path)).data.title,'阳台的绿萝该浇水了。');
     const notes=(await app.db.prepare('SELECT text,version FROM matrix_note_entries WHERE id=?').bind(id).all()).results;
     assert.deepEqual(notes,[{text:'阳台的绿萝该浇水了。',version:1}]);
     assert.equal(ai.calls.length,before+1);
