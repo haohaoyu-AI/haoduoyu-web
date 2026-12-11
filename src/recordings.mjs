@@ -447,7 +447,7 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   if(!error&&!pending&&!confirm) {
     if(row.mode==='note') {
       const fileText=segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note');
-      const noiseLabel=/^[（(【\[]?(?:咳嗽声?|咳咳|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim());
+      const noiseLabel=/^[（(【\[]?(?:咳嗽声?|咳{2,}|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim());
       if(fileText||noiseLabel)error=SAVE_NOTE;
     }
     if(unconfirmedOutro(segments,transcript))error=row.mode==='note'?SAVE_NOTE:SPARSE;

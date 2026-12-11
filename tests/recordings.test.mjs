@@ -372,11 +372,15 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(ai.calls.length,before+1);
     assert.deepEqual((await call(path+'/audio')).bytes,bytes);
   });
-  await t.test('Google 只听到咳嗽的名字时保留文字，让主人确认',async()=>{
-    const id=randomUUID(),before=ai.calls.length;
-    await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,transcript:'咳嗽。'}});
-    const {data}=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.from('cough'),headers:{'Content-Type':'audio/webm'}});
-    assert.equal(data.confirmation,'save-note');assert.equal(data.note_entry_id,null);assert.equal(data.transcript,'咳嗽。');
+  await t.test('Google 只听到咳嗽声或连续的咳时留待确认，说到咳嗽的整句照常保存',async()=>{
+    const before=ai.calls.length;
+    for(const [words,confirm] of [['咳嗽。',true],['咳咳咳',true],['今天咳嗽已经好了。',false]]) {
+      const id=randomUUID();
+      await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,transcript:words}});
+      const {data}=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.from('cough'),headers:{'Content-Type':'audio/webm'}});
+      assert.equal(data.confirmation,confirm?'save-note':null);
+      assert.equal(data.note_entry_id,confirm?null:id);assert.equal(data.transcript,words);
+    }
     assert.equal(ai.calls.length,before);
   });
   await t.test('quiet Google words are used directly without a second model',async()=>{
