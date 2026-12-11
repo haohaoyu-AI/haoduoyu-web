@@ -279,6 +279,19 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal((await call(path+'/confirm',{method:'POST'})).data.status,'done');
     assert.equal(await listed(),true);assert.equal(ai.calls.length,before+1);
   });
+  await t.test('长录音结束时先保存原文，断网后继续只整理一次',async()=>{
+    const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
+    await call('/recordings',{method:'POST',json:{id,mode:'long',started_at:started}});
+    await call(path+'/segments/1',{method:'PUT',raw:Buffer.from('speech'),headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'}});
+    const finish=prefer=>call(path+'/finish',{method:'POST',headers:{Prefer:prefer}});
+    assert.equal((await finish('respond-async')).data.status,'organizing');
+    assert.equal((await finish('respond-async')).data.status,'organizing');
+    assert.match((await call(path)).data.transcript,/绿萝/);
+    assert.equal(ai.calls.length,before+1);
+    assert.equal((await finish('return=minimal')).data.status_label,'AI 整理好了');
+    assert.equal((await finish('return=minimal')).data.status,'done');
+    assert.equal(ai.calls.length,before+2);
+  });
   await t.test('a silent middle segment preserves speech on both sides and playback timing',async()=>{
     const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
     await call('/recordings',{method:'POST',json:{id,mode:'long',started_at:started}});
@@ -408,7 +421,8 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   const right=await call('/recordings/'+multiId+'/segments/2/audio');
   assert.equal(left.status,200);assert.equal(left.bytes.compare(first),0);
   assert.equal(right.bytes.compare(second),0);
-  assert.equal((await call('/recordings/'+multiId+'/finish',{method:'POST'})).data.status,'done');
+  assert.equal((await call('/recordings/'+multiId+'/finish',{method:'POST'})).data.confirmation,'content');
+  assert.equal((await call('/recordings/'+multiId+'/confirm',{method:'POST'})).data.status,'done');
   const badJoin=Buffer.from(JSON.stringify({drive_path:'好多鱼录音/02-长录音/多段',sha256:createHash('sha256').update(Buffer.concat([first,second])).digest('hex')}));
   const multiPath='/api/v1/recording-sync/'+multiId+'/archived';
   const rejected=await call('/recording-sync/'+multiId+'/archived',{method:'POST',auth:false,origin:false,raw:badJoin,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:multiPath,method:'POST',raw:badJoin})});

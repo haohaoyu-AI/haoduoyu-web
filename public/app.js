@@ -13699,9 +13699,15 @@ async function finishUploaded(session, blob, timing, level) {
   if (!session.id) return false;
   await rememberFinish(session.id);
   if (await hasPendingSegment(session.id)) return false;
-  const saved = await api("/recordings/" + session.id + "/finish", { method: "POST" });
-  await outboxDelete(session.id + ":finish");
+  const saved = await finishOnServer(session.id);
+  if (saved?.status !== "organizing") await outboxDelete(session.id + ":finish");
   return saved;
+}
+async function finishOnServer(id2) {
+  const path = "/recordings/" + id2 + "/finish";
+  const finish = (preference) => api(path, { method: "POST", headers: { Prefer: preference } });
+  const saved = await finish("respond-async");
+  return saved?.status === "organizing" ? finish("return=minimal") : saved;
 }
 async function finishLibraryNote(session, blob, durationMs, level) {
   if (!blob.size) throw new Error("没有录到音频");
@@ -13793,6 +13799,7 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
     headers: {
       Accept: "application/json",
       "Content-Type": contentTypeOf(blob),
+      "X-Recording-Continues": "1",
       ...staged ? { "X-Audio-Staged": "1" } : {},
       ...noSpeech ? { "X-Segment-Speech-Result": "empty" } : {},
       ...level !== void 0 ? { "X-Segment-Max-Rms": String(level) } : {},
@@ -13977,8 +13984,8 @@ async function flushOutbox() {
   for (const row of left) {
     if (!row.finish || pending.has(row.recordingId)) continue;
     try {
-      await api("/recordings/" + row.recordingId + "/finish", { method: "POST" });
-      await outboxDelete(row.id);
+      const saved = await finishOnServer(row.recordingId);
+      if (saved?.status !== "organizing") await outboxDelete(row.id);
     } catch {
     }
   }
