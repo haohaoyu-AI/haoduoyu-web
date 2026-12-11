@@ -306,6 +306,7 @@ async function putSegment(db,request,env,origin,owner,row,seq,existing) {
 async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googleEmpty=false,silent=false}={}) {
   let transcript='',model=null,error=null;
   try {
+    if(typeof bytes==='function')bytes=await bytes();
     if(!bytes?.length)throw fail(409,'AUDIO_MISSING','音频还没传上来');
     if(!manual&&row.mode==='note'&&row.transcript&&!googleEmpty) {
       transcript=row.transcript;model=row.note_entry_id?'linked-note':'google';
@@ -447,10 +448,10 @@ async function claimSegment(db,id,seq,{initial=false,manual=false,empty=false}={
     .bind(Date.now(),id,seq,initial?'recording':empty?'done':'failed',manual||initial?1:0,empty?1:0,NO_SPEECH).first();
   return result?.attempts;
 }
-async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=null}={}) {
+async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=null,segments}={}) {
   if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
   if(row.status==='done'||[SAVE_NOTE,SPARSE].includes(row.error))return load(db,owner,row.id);
-  const segments=await segmentsOf(db,row.id);
+  segments??=await segmentsOf(db,row.id);
   // 一次请求最多重转一段。网页逐段推进，补传和打开列表不会消耗已完成段的次数。
   const seg=segments.find(item=>(seq===null||item.seq===seq)&&(item.status==='failed'||
     !one&&row.mode==='note'&&item.status==='done'&&item.error===NO_SPEECH));
@@ -458,10 +459,11 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=nul
     const claim=await claimSegment(db,row.id,seg.seq,{manual:!one,empty:seg.status==='done'});
     if(claim) {
       const audio=await requireAudioStore(env);
-      await settleSegment(db,env,owner,row,{...seg,claimedAttempts:claim},await audio.get(seg.audio_key),row.audio_type,{manual:!one});
-    }
+      const settled=await settleSegment(db,env,owner,row,{...seg,claimedAttempts:claim},()=>audio.get(seg.audio_key,seg.bytes),row.audio_type,{manual:!one});
+      Object.assign(seg,settled,{attempts:claim});
+    } else return load(db,owner,row.id);
   }
-  return summarizeSegments(db,request,env,origin,owner,(await load(db,owner,row.id)).row,true);
+  return summarizeSegments(db,request,env,origin,owner,row,true,{segments});
 }
 async function dropAudio(env,id) {
   const audio=audioStoreFor(env);
@@ -620,7 +622,7 @@ async function storedSegments(env,segments) {
   const found=[];
   for(const seg of segments) {
     if(!seg.audio_key)continue;
-    const bytes=await audio.get(seg.audio_key);
+    const bytes=await audio.get(seg.audio_key,seg.bytes);
     if(bytes.byteLength)found.push({seg,bytes});
   }
   return found;
@@ -882,7 +884,7 @@ export async function handleRecordings(db,request,route,env,origin) {
   }
   if(action?.[2]==='retry'&&request.method==='POST') {
     if(loaded.row.status==='done')return json(view(loaded.row,loaded.segments,true));
-    const saved=await retryRecording(db,request,env,origin,owner,loaded.row,{seq:action[3]?Number(action[3]):null});
+    const saved=await retryRecording(db,request,env,origin,owner,loaded.row,{seq:action[3]?Number(action[3]):null,segments:loaded.segments});
     return json(view(saved.row,saved.segments,true));
   }
   if(action?.[2]==='confirm'&&request.method==='POST') {

@@ -63,8 +63,13 @@ export function audioStoreFor(env) {
       return results.length===Math.ceil(bytes.length/RECORDING_PART_BYTES)&&results.every(({part,hash},i)=>
         part===i&&createHash('sha512').update(bytes.subarray(i*RECORDING_PART_BYTES,(i+1)*RECORDING_PART_BYTES)).digest('hex')===hash.toLowerCase());
     },
-    async get(key) {
+    async get(key,size) {
       await ensure(db);
+      if(size>0&&size<=AUDIO_CHUNK_BYTES) {
+        // 由 SQLite 拼出一份字符串，避免重试时在 JS 中再复制一遍所有原声块。
+        const row=await db.prepare("SELECT group_concat(hex(bytes),'') AS data FROM (SELECT bytes FROM recording_audio WHERE audio_key=? ORDER BY part)").bind(key).first();
+        return Buffer.from(row?.data||'','hex');
+      }
       // 旧库可能有 1.9 MB 的块，仍按原来的 BLOB 方式读取。新块使用较省 CPU 的字符串传输。
       const rows=(await db.prepare('SELECT CASE WHEN length(bytes)<=900000 THEN hex(bytes) ELSE bytes END AS bytes FROM recording_audio WHERE audio_key=? ORDER BY part').bind(key).all()).results||[];
       const parts=rows.map(row=>typeof row.bytes==='string'?Buffer.from(row.bytes,'hex'):asBytes(row.bytes));
