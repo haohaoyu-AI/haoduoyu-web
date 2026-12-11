@@ -838,7 +838,16 @@ export const pwaFeedbackRelease=Object.freeze({
   uploadedVersion:'230d6ed6-5908-4dd2-995f-cdf74d626cdc',
   bytes:3555525,sha256:'bff74bda21597f2009d1efb7fc538a7087b960d1a253de9d1e62d03b53226375',
   label:'production-pwa-held-feedback'});
-const acceptedRelease=commit=>commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
+// 录音库 #337/#338（开关 RECORDING_LIBRARY 保持关）。0033 迁移和 RECORDING_AUDIO 绑定已在发布前单独完成，
+// 基线 09aad175 = 原线上代码 cba3788 + RECORDING_AUDIO 绑定；这次发布按名继承全部绑定。
+const recordingLibraryRelease=Object.freeze({
+  commit:'b7a27aaecfb2e07686616c7de024eed9eba8723c',
+  tree:'69ca24ce0e4634340152b561a84ce2181065c877',
+  baseline:'09aad175-a082-49c0-befc-505646259f5e',
+  bytes:4028667,sha256:'2f34408e4220fdca69e146f2cbe869c13558577a3c9ad236aae65eca5618b305',
+  label:'production-recording-library-337'});
+const acceptedRelease=commit=>commit===recordingLibraryRelease.commit?recordingLibraryRelease:
+  commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
   commit===desktopTextRelease.commit?desktopTextRelease:
   commit===ideasSimplifyRelease.commit?ideasSimplifyRelease:
