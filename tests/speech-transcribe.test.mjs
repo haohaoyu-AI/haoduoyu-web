@@ -283,14 +283,17 @@ test('speech transcribe signs RS256 JWT, caches token across calls, and sends Ch
 test('long and unknown-duration native m4a use file transcription with the existing key', async t => {
   const { db, owner, sessionToken, csrfToken } = createDb(t);
   const origin = 'http://localhost';
+  const prompt = '中文语音速记，按原话顺序转写，保留应答、否定、自我纠正和数字，听不清标注。';
+  let upstreamText = '长录音';
   const env = {
     DAILY_NOTES_OWNER_ID: owner, OPENAI_API_KEY: 'synthetic-transcription-key',
     SPEECH_FETCH: async (url, init) => {
       assert.equal(url, 'https://api.openai.com/v1/audio/transcriptions');
       assert.equal(init.headers.Authorization, 'Bearer synthetic-transcription-key');
+      assert.equal(init.body.get('prompt'), prompt);
       assert.equal(init.body.get('file').name, 'recording.m4a');
       assert.equal(await init.body.get('file').text(), 'synthetic audio');
-      return Response.json({ text: '长录音' });
+      return Response.json({ text: upstreamText });
     },
   };
   const request = duration => new Request(origin + '/speech/transcribe', {
@@ -303,6 +306,9 @@ test('long and unknown-duration native m4a use file transcription with the exist
     const response = await handleSpeechTranscribe(db, request(duration), env, origin);
     assert.equal((await response.json()).data.text, '长录音');
   }
+  upstreamText = prompt;
+  const echo = await handleSpeechTranscribe(db, request('600000'), env, origin);
+  assert.equal((await echo.json()).data.text, '');
   await assert.rejects(handleSpeechTranscribe(db, request('600000'), { ...env, OPENAI_API_KEY: '' }, origin),
     /长录音转文字尚未开通/);
 });

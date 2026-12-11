@@ -1,11 +1,12 @@
 // 录音库。开关 RECORDING_LIBRARY=1 才挂上这些接口（/recordings/enabled 除外）。
 // 音频不进这张表，走 recording-audio 那一层。随手记若已经带了转写，这里不再转第二次。
-import {DIGITAL_SILENCE_RMS,NO_SPEECH,RECORDING_PART_BYTES} from '../shared/recording-level.mjs';
+import {NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-level.mjs';
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
 import {createHash} from 'node:crypto';
 import {limitNoteWrites,noteEditor} from './public-note-access.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
-import {audioFiles,transcribeAudio} from './ai-transcribe.mjs';
+import {recognizeGoogleAudio} from './speech-transcribe.mjs';
+import {audioFiles,cleanRecordingTranscript,transcribeAudio} from './ai-transcribe.mjs';
 import {askOpenAi,runReviewAi} from './review-ai.mjs';
 import {bodyFor,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
@@ -17,7 +18,7 @@ import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from '
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const DAY_MS=86_400_000,KEEP_MS=30*DAY_MS,NOTE_AUDIO_MS=7*DAY_MS,RETRY_GAP_MS=10*60*1000,SEGMENT_MS=5*60*1000,MAX_SEGMENT=12*1024*1024;
 const LIMITS={note:10*60*1000,diary:30*60*1000,long:60*60*1000};
-const SAVE_NOTE='点「存进碎碎念」后保存', SPARSE='可能没录到说话', READY='等待整理';
+const SAVE_NOTE='点「存进碎碎念」后保存', SPARSE='可能没录到说话', PARTIAL='可能没转全', READY='等待整理';
 const MODES=new Set(['note','diary','long']),SOURCES=new Set(['web','app','desktop']);
 const json=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
 // 计数仍走公开笔记的同一套限额。错误码和文案在这里改，不改被钉住的那个文件。
@@ -43,24 +44,16 @@ export function dayGroupLabel(day,today) {
   if(day===shiftDay(today,-1))return '昨天 · '+md+' '+week;
   return md+' '+week;
 }
-// 桌面端报来的日记一开始就存好了 Drive（drive_state 是 done），不能拿它当「已进日记」。
-// 第二天 06:13 生成日记之后才算进了；06:13 以后才补的「昨天」，等每小时那一轮（约一小时）。
-function desktopDiaryIn(row,now) {
-  if(!/^\d{4}-\d{2}-\d{2}$/.test(row.business_day||''))return false;
-  const generated=Date.parse(shiftDay(row.business_day,1)+'T06:13:00+08:00');
-  return Number.isFinite(generated)&&now>=Math.max(generated,(Number(row.created_at)||0)+3600_000);
-}
-export function recordingStatusLabel(row,segmentCount=0,now=Date.now()) {
+export function recordingStatusLabel(row,segmentCount=0) {
   if(row.deleted_at)return '在最近删除里，30 天内能找回';
   if(row.status==='recording')return '正在录';
   if(row.status==='organizing')return '正在整理';
-  if(row.status==='failed'&&[NO_SPEECH,SPARSE,SAVE_NOTE].includes(row.error))return row.error;
+  if(row.status==='failed'&&[NO_SPEECH,SPARSE,PARTIAL,SAVE_NOTE].includes(row.error))return row.error;
   if(row.status==='failed')return row.audio_bytes>0||row.audio_store==='buffer'||row.audio_store==='drive'?'没转成文字，音频已存好':'还没传上去';
   if(row.mode==='note'&&row.status==='done')return row.note_entry_id?'已存进碎碎念':'已转成文字';
   if(row.mode==='diary'&&row.status==='done'){
     const day=monthDay(row.business_day);
-    const inDiary=row.source==='desktop'?desktopDiaryIn(row,now):row.drive_state==='done';
-    return inDiary?'已进 '+day+' 日记':'明早 6 点整理进 '+day+' 日记';
+    return '已存好，之后整理进 '+day+' 日记';
   }
   if(row.mode==='long'&&(row.status==='transcribing'||row.status==='recording'))return '正在转文字 '+segmentCount+' 段';
   if(row.mode==='long'&&row.status==='done')return 'AI 整理好了';
@@ -135,7 +128,7 @@ function view(row,segments,detail) {
   const item={
     id:row.id,mode:row.mode,source:row.source,title:row.title||'',started_at:row.started_at,duration_ms:row.duration_ms||0,
     business_day:row.business_day,day_basis:row.day_basis,status:row.status,error:row.error||'',attempts:row.attempts||0,
-    confirmation:row.error===SAVE_NOTE?'save-note':row.error===SPARSE?'content':null,
+    confirmation:row.error===SAVE_NOTE?'save-note':row.error===SPARSE?'content':row.error===PARTIAL?'partial':null,
     note_entry_id:row.note_entry_id||null,audio_store:row.audio_store||'none',audio_type:row.audio_type||null,
     audio_bytes:row.audio_bytes||0,drive_state:row.drive_state||'none',drive_path:row.drive_path||null,
     version:row.version,created_at:row.created_at,updated_at:row.updated_at,deleted_at:row.deleted_at,
@@ -255,6 +248,7 @@ async function putSegment(db,request,env,origin,owner,row,seq,existing) {
   if(staged&&!existing)throw fail(409,'AUDIO_INCOMPLETE','原声分块还没传齐');
   const bytes=await readBytes(request,MAX_SEGMENT);
   const {startMs,durationMs}=segmentTiming(request,row,seq);
+  const activity=row.mode==='diary'&&durationMs<=55000?diaryActivity(request,durationMs):null;
   const level=request.headers.get('x-segment-max-rms');
   const rms=Number(level);
   if(level!==null&&(!level.trim()||!Number.isFinite(rms)||rms<0||rms>1))throw fail(400,'VALIDATION_ERROR','分段音量无效');
@@ -288,7 +282,7 @@ async function putSegment(db,request,env,origin,owner,row,seq,existing) {
     if(claim) {
       seg.claimedAttempts=claim;
       const settled=await settleSegment(db,env,owner,row,seg,bytes,type,{
-        googleEmpty:request.headers.get('x-segment-speech-result')==='empty',silent:level!==null&&(row.mode==='note'?rms===0:rms<=DIGITAL_SILENCE_RMS),
+        activity,googleEmpty:request.headers.get('x-segment-speech-result')==='empty',silent:level!==null&&rms<SILENCE_RMS,
       });
       if(staged&&row.mode!=='note')return {row,segments:[{...seg,...settled}]};
     }
@@ -302,9 +296,36 @@ async function putSegment(db,request,env,origin,owner,row,seq,existing) {
   return summarizeSegments(db,request,env,origin,owner,saved.row,false,{segments:saved.segments});
 }
 
+// 有声音的总时长用于核对字数，最后有声音的位置用于核对 Google 的末词时间。
+function diaryActivity(request,duration) {
+  const voiced=request.headers.get('x-segment-voiced-ms'),end=request.headers.get('x-segment-voice-end-ms');
+  if(voiced===null||end===null)return null;
+  const voicedMs=Number(voiced),endMs=Number(end);
+  if(![voicedMs,endMs].every(Number.isSafeInteger)||voicedMs<0||endMs<voicedMs||endMs>duration+1000)
+    throw fail(400,'VALIDATION_ERROR','分段有声时长无效');
+  return {voicedMs,endMs};
+}
+async function transcribeRecordingSegment(db,env,row,seg,bytes,type) {
+  if(row.mode==='diary'&&seg.duration_ms<=55000&&bytes.length<=5*1024*1024&&env.GCP_SPEECH_SERVICE_ACCOUNT) {
+    try {return await recognizeGoogleAudio(bytes,env,env.SPEECH_FETCH||fetch,{wordTimes:true});}
+    catch { /* Google 不可用时，整份原声再交给原有的文件识别。 */ }
+  }
+  const minute=row.mode==='long'?Math.floor(seg.start_ms/60000):undefined;
+  return transcribeAudio(db,env,bytes,env.REVIEW_AI_FETCH||fetch,minute,{recordingType:type});
+}
+function incompleteDiary(transcript,activity,endMs,duration) {
+  if(duration>55000)return false;
+  const characters=speechCharacters(transcript,150);
+  // 旧页面缺少窗内音量。十多秒只剩开头几个字时请本人确认，保留一两个字的简短应答。
+  if(!activity)return duration>=12000&&characters>=3&&characters<=10&&characters*1000<duration;
+  if(activity.voicedMs<4000)return false;
+  return characters*1000 < 1.5*activity.voicedMs ||
+    Number.isFinite(endMs)&&endMs>0&&activity.endMs-endMs>2500;
+}
+
 // 所有上传、补传和重试都先占住分段。Google 已有原话或明确判空时不用再转。
-async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googleEmpty=false,silent=false}={}) {
-  let transcript='',model=null,error=null;
+async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googleEmpty=false,silent=false,activity=null}={}) {
+  let transcript='',model=null,error=null,endMs=null;
   try {
     if(typeof bytes==='function')bytes=await bytes();
     if(!bytes?.length)throw fail(409,'AUDIO_MISSING','音频还没传上来');
@@ -314,13 +335,24 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
       error=NO_SPEECH;model=googleEmpty?'google:empty':'silence';
     } else {
       limitRecordingWrites(owner);
-      const minute=row.mode==='long'?Math.floor(seg.start_ms/60000):undefined;
-      const result=await transcribeAudio(db,env,bytes,env.REVIEW_AI_FETCH||fetch,minute,{recordingType:type});
-      transcript=result.text;model=result.model;
-      if(!speechCharacters(transcript,1)) {transcript='';error=NO_SPEECH;}
-      if(transcript&&row.mode==='long')transcript=stampTranscript([{...seg,transcript}]);
+      if(row.mode==='diary'&&seg.duration_ms<=55000) {
+        const audio=await requireAudioStore(env),key=seg.audio_key+':activity';
+        if(activity)await audio.put(key,new TextEncoder().encode(JSON.stringify(activity)));
+        else if(seg.claimedAttempts>1) {
+          const saved=await audio.get(key);
+          if(saved.length)activity=JSON.parse(new TextDecoder().decode(saved));
+        }
+      }
+      const result=await transcribeRecordingSegment(db,env,row,seg,bytes,type);
+      transcript=result.text;model=result.model;endMs=result.endMs;
     }
+    if(transcript&&!row.note_entry_id)transcript=cleanRecordingTranscript(transcript);
+    if(transcript&&row.mode==='long')transcript=stampTranscript([{...seg,transcript}]);
+    if(!speechCharacters(transcript,1)){transcript='';error=NO_SPEECH;}
+    if(transcript&&row.mode==='diary'&&incompleteDiary(transcript,activity,endMs,seg.duration_ms))error=PARTIAL;
   } catch(caught) {error=caught?.status?caught.message:'转写失败，请重试';}
+  // 重试超时或返回空时，已有的待确认原文仍可回听、重试或确认。
+  if(seg.error===PARTIAL&&!transcript){transcript=seg.transcript;model=seg.model;error=PARTIAL;}
   // 手动重试出的文字只作预览；旧页面看到的录音状态也不是 done。
   if(manual&&row.mode==='note')model='manual:'+(model||'retry');
   await db.prepare(`UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,updated_at=?
@@ -333,6 +365,12 @@ function speechCharacters(value,limit=41) {
   const tokens=/\[\d{1,3}:\d{2}(?::\d{2})?\]|^\s*\d{1,3}[:：]\d{2}(?::\d{2})?\s*$|([\p{L}\p{N}])/gmu;
   for(const match of (value||'').matchAll(tokens))if(match[1]&&++count>=limit)break;
   return count;
+}
+// 仅文件模型返回整句常见片尾词时留给本人确认，保留真实原声和文字。
+function unconfirmedOutro(segments,transcript) {
+  if(transcript.length>100||!segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note'&&!seg.model?.startsWith('chirp')))return false;
+  const words=transcript.replace(/\[\d{1,3}:\d{2}(?::\d{2})?\]/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
+  return /^(?:谢谢观看|请不吝点赞订阅(?:转发打赏支持明镜与点点栏目)?|字幕由.{1,32}提供)$/u.test(words);
 }
 function sparseRecording(transcript,duration) {
   const chars=speechCharacters(transcript);
@@ -389,7 +427,9 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   let error=failed?.error||(!pending&&!transcript?NO_SPEECH:null);
   if(!error&&!pending&&!confirm) {
     if(row.mode==='note'&&(segments.some(seg=>seg.model?.startsWith('manual:'))||/^[（(【\[]?(?:咳嗽声?|咳咳|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim())))error=SAVE_NOTE;
-    if(row.mode!=='note'&&sparseRecording(transcript,heard))error=SPARSE;
+    if(unconfirmedOutro(segments,transcript))error=row.mode==='note'?SAVE_NOTE:SPARSE;
+    if(segments.some(seg=>seg.error===PARTIAL))error=PARTIAL;
+    else if(row.mode!=='note'&&sparseRecording(transcript,heard))error=SPARSE;
   }
   if(row.mode!=='long'||!finish||error||pending) {
     await writeRow(db,request,env,origin,async store=>{
@@ -442,10 +482,10 @@ async function afterFinish(db,request,owner,id,segments) {
   const row=await db.prepare('SELECT '+columns+' FROM matrix_recordings WHERE id=? AND user_id=?').bind(id,owner).first();
   return {row,segments};
 }
-async function claimSegment(db,id,seq,{initial=false,manual=false,empty=false}={}) {
+async function claimSegment(db,id,seq,{initial=false,manual=false,doneError=null}={}) {
   const result=await db.prepare(`UPDATE matrix_recording_segments SET attempts=attempts+1,status='transcribing',updated_at=?
     WHERE recording_id=? AND seq=? AND status=? AND (? OR attempts<3) AND (?=0 OR error=?) RETURNING attempts`)
-    .bind(Date.now(),id,seq,initial?'recording':empty?'done':'failed',manual||initial?1:0,empty?1:0,NO_SPEECH).first();
+    .bind(Date.now(),id,seq,initial?'recording':doneError?'done':'failed',manual||initial?1:0,doneError?1:0,doneError).first();
   return result?.attempts;
 }
 async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=null,segments}={}) {
@@ -454,9 +494,9 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=nul
   segments??=await segmentsOf(db,row.id);
   // 一次请求最多重转一段。网页逐段推进，补传和打开列表不会消耗已完成段的次数。
   const seg=segments.find(item=>(seq===null||item.seq===seq)&&(item.status==='failed'||
-    !one&&row.mode==='note'&&item.status==='done'&&item.error===NO_SPEECH));
+    !one&&item.status==='done'&&(item.error===PARTIAL||row.mode==='note'&&item.error===NO_SPEECH)));
   if(seg) {
-    const claim=await claimSegment(db,row.id,seg.seq,{manual:!one,empty:seg.status==='done'});
+    const claim=await claimSegment(db,row.id,seg.seq,{manual:!one,doneError:seg.status==='done'?seg.error:null});
     if(claim) {
       const audio=await requireAudioStore(env);
       const settled=await settleSegment(db,env,owner,row,{...seg,claimedAttempts:claim},()=>audio.get(seg.audio_key,seg.bytes),row.audio_type,{manual:!one});
@@ -892,7 +932,7 @@ export async function handleRecordings(db,request,route,env,origin) {
     if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
     const legacy=row.mode==='note'&&row.status==='done'&&!row.note_entry_id&&row.transcript;
     if(row.status==='done'&&!legacy)return json(view(row,loaded.segments,true));
-    if(!legacy&&![SAVE_NOTE,SPARSE].includes(row.error))throw fail(409,'NOT_READY','这条录音没有待确认的文字');
+    if(!legacy&&![SAVE_NOTE,SPARSE,PARTIAL].includes(row.error))throw fail(409,'NOT_READY','这条录音没有待确认的文字');
     const saved=await summarizeSegments(db,request,env,origin,owner,row,true,{confirm:true});
     return json(view(saved.row,saved.segments,true));
   }

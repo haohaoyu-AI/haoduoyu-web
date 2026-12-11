@@ -92,13 +92,26 @@ test('recording stamps, labels and organized outline stay inside the transcript'
   assert.equal(recordingStatusLabel({status:'failed',mode:'note',audio_bytes:3,audio_store:'buffer'}),'没转成文字，音频已存好');
   assert.equal(recordingStatusLabel({status:'failed',mode:'note',audio_bytes:0,audio_store:'none'}),'还没传上去');
   assert.equal(recordingStatusLabel({status:'done',mode:'note',note_entry_id:'x'}),'已存进碎碎念');
-  assert.equal(recordingStatusLabel({status:'done',mode:'diary',business_day:'2026-12-09',drive_state:'pending'}),'明早 6 点整理进 12月9日 日记');
-  assert.equal(recordingStatusLabel({status:'done',mode:'diary',business_day:'2026-12-08',drive_state:'done'}),'已进 12月8日 日记');
+  assert.equal(recordingStatusLabel({status:'done',mode:'diary',business_day:'2026-12-09',drive_state:'pending'}),'已存好，之后整理进 12月9日 日记');
+  assert.equal(recordingStatusLabel({status:'done',mode:'diary',business_day:'2026-12-08',drive_state:'done'}),'已存好，之后整理进 12月8日 日记');
   assert.equal(recordingStatusLabel({status:'done',mode:'long'}),'AI 整理好了');
   const stamped=stampTranscript([{transcript:'第一句。第二句。',start_ms:0,duration_ms:60000}]);
   assert.match(stamped,/^\[00:00\] 第一句。/);
   const parsed=parseOrganized(JSON.stringify({title:'课',one_line:'一句',points:['甲'],outline:[{at:'00:00',text:'开场'},{at:'99:99',text:'丢掉'}],quotes:['金句']}),stamped+'\n[00:00] 另有标记');
   assert.deepEqual(parsed.outline.map(item=>item.at),['00:00']);
+});
+
+test('长录音去掉句首裸时间，并给无句号的长段补上跳转点',()=>{
+  const stamp=transcript=>stampTranscript([{transcript,start_ms:0,duration_ms:300000}]);
+  assert.equal(stamp('0:00 你好。0:09 再见。'),'[00:00] 你好。\n[02:30] 再见。');
+  assert.equal(stamp('[00:00] 0:00\n[00:12] 0:09 只要明天 12:30 来开会。'),'[00:12] 只要明天 12:30 来开会。');
+  assert.equal(stamp('[00:00] 0:00'),'');
+  for(const text of [('了'.repeat(21)+'，').repeat(45),'好'.repeat(1000)]) {
+    const lines=stamp(text).split('\n');
+    assert.ok(lines.length>=12);
+    assert.equal(lines.map(line=>line.replace(/^\[.*?\] /,'')).join(''),text);
+    assert.ok(lines.every(line=>/^\[\d{2}:\d{2}\] .{1,80}$/u.test(line)));
+  }
 });
 
 test('recording transcription rate limit counts attempts without asking for a login',()=>{
@@ -164,13 +177,13 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   const segment=await call('/recordings/'+noteId+'/segments/1',{method:'PUT',raw:Buffer.from('webm-note'),headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'42000'}});
   assert.equal(segment.status,200);assert.equal(segment.data.status,'done');assert.equal(ai.calls.length,0);
 
-  await t.test('silent note, diary and long recordings stay empty on finish, retry and deletion',async()=>{
+  await t.test('8 秒有底噪的静音在三种模式都保留原声、没有转写，也不进日记',async()=>{
     const before=ai.calls.length;
     for(const mode of ['note','diary','long']) {
       const id=randomUUID(),path='/recordings/'+id;
       await call('/recordings',{method:'POST',json:{id,mode,started_at:started}});
       const audio=Buffer.from('retained-audio');
-      const put={method:'PUT',raw:audio,headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0','X-Segment-Duration-Ms':'8000'}};
+      const put={method:'PUT',raw:audio,headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.0011','X-Segment-Duration-Ms':'8000'}};
       const segment=await call(path+'/segments/1',put);
       assert.equal(segment.status,200);
       assert.equal(segment.data.segments[0].transcript,'');
@@ -194,6 +207,123 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(ai.calls.length,before,'silence never needs a provider');
   });
 
+  await t.test('日记转写不发 prompt，旧提示词回显或近似复述均不进日记，真实短句照常保留',async()=>{
+    for(const [reply,expected] of [
+      ['只转写实际听到的人说的话，保留短句和轻声。',''],
+      ['只转写实际听到的人说的话。',''],
+      ['[00:00] 只转写实际听见的人说的话。',''],
+      ['谢谢','谢谢'],
+      ['我想保留短句和轻声，明天录给你听。','我想保留短句和轻声，明天录给你听。'],
+    ]) {
+      const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('test audio');
+      const opts={method:'PUT',raw,headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.002','X-Segment-Duration-Ms':'8000'}};
+      await call('/recordings',{method:'POST',json:{id,mode:'diary',started_at:started}});
+      let calls=0;
+      await call(path+'/segments/1',opts,{REVIEW_AI_FETCH:async(_url,init)=>{
+        calls++;
+        const form=await new Response(init.body,{headers:init.headers}).formData();
+        assert.equal(form.has('prompt'),false);
+        return Response.json({text:reply});
+      }});
+      const {data}=await call(path+'/finish',{method:'POST'});
+      assert.equal(calls,1);
+      assert.equal(data.transcript,expected);
+      assert.equal(data.status,expected?'done':'failed');
+      if(!expected)assert.equal(data.error,'没听到说话');
+      const route='/recording-sync/diary/'+today;
+      const listed=await call(route,{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1'+route})});
+      assert.equal(listed.data.items.some(item=>item.id===id),Boolean(expected));
+    }
+  });
+
+  await t.test('短日记漏转时保留原声和文字，重试或确认前不进日记',async()=>{
+    for(const confirm of [true,false]){
+      const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('complete speech file');
+      await call('/recordings',{method:'POST',json:{id,mode:'diary',started_at:started}});
+      let answer='只有开头',calls=0;
+      const upstream={REVIEW_AI_FETCH:async()=>{calls++;return Response.json({text:answer});}};
+      await call(path+'/segments/1',{method:'PUT',raw,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'15000',
+        'X-Segment-Voiced-Ms':'11500','X-Segment-Voice-End-Ms':'14000'}},upstream);
+      const item=(await call(path+'/finish',{method:'POST'})).data;
+      assert.equal(item.error,'可能没转全');assert.equal(item.confirmation,'partial');assert.equal(item.transcript,answer);
+      assert.deepEqual((await call(path+'/audio')).bytes,raw);
+      const route='/recording-sync/diary/'+today;
+      const listed=async()=>(await call(route,{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1'+route})})).data.items.some(r=>r.id===id);
+      assert.equal(await listed(),false);
+      if(confirm)assert.equal((await call(path+'/confirm',{method:'POST'})).data.status,'done');
+      else{
+        answer='';const empty=(await call(path+'/retry',{method:'POST'},upstream)).data;
+        assert.equal(empty.transcript,item.transcript);assert.equal(empty.error,'可能没转全');
+        answer='这是第一句话。这是第二句话。末尾第三句话也完整保住了。';
+        const complete=(await call(path+'/retry',{method:'POST'},upstream)).data;
+        assert.equal(complete.status,'done');assert.equal(complete.transcript,answer);
+      }
+      assert.equal(await listed(),true);assert.equal(calls,confirm?1:3);
+    }
+  });
+
+  await t.test('旧页面缺有声时长时，十多秒仅剩开头的日记待确认，两字应答照常保留',async()=>{
+    for(const [words,status] of [['对我做了介绍。','failed'],['谢谢。','done']]){
+      const id=randomUUID(),path='/recordings/'+id;
+      await call('/recordings',{method:'POST',json:{id,mode:'diary',started_at:started}});
+      await call(path+'/segments/1',{method:'PUT',raw:Buffer.from('old client'),headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'16800'}},
+        {REVIEW_AI_FETCH:async()=>Response.json({text:words})});
+      const result=(await call(path+'/finish',{method:'POST'})).data;
+      assert.equal(result.status,status);assert.equal(result.transcript,words);
+      assert.equal(result.error,status==='failed'?'可能没转全':'');
+    }
+  });
+
+  await t.test('短日记用整段 Google 结果核对末词：正常判空不重复转写，报错才用文件识别',async()=>{
+    const privateKey=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'});
+    const configured=JSON.stringify({project_id:'proof',client_email:'diary-test@proof',private_key:privateKey});
+    for(const outcome of ['tail','empty','error']){
+      const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('all of the spoken recording');
+      await call('/recordings',{method:'POST',json:{id,mode:'diary',started_at:started}});
+      let google=0,files=0;
+      const opts={GCP_SPEECH_SERVICE_ACCOUNT:configured,SPEECH_FETCH:async(url,init)=>{
+        if(url.endsWith('/token'))return Response.json({access_token:'local-google',expires_in:3600});
+        google++;
+        const body=JSON.parse(init.body);
+        assert.equal(body.config.features.enableWordTimeOffsets,true);
+        assert.deepEqual(Buffer.from(body.content,'base64'),raw);
+        if(outcome==='error')return new Response(null,{status:503});
+        return Response.json({results:outcome==='empty'?[]:[{alternatives:[{transcript:'第一段说了很多个字，但是漏掉了结尾。',words:[{endOffset:'4.2s'}]}]}]});
+      },REVIEW_AI_FETCH:async()=>{files++;return Response.json({text:'这是完整讲述并且含有末尾句子的一段日记。'});}};
+      await call(path+'/segments/1',{method:'PUT',raw,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'15000',
+        'X-Segment-Voiced-Ms':'7000','X-Segment-Voice-End-Ms':'14000'}},opts);
+      const data=(await call(path+'/finish',{method:'POST'})).data;
+      assert.equal(data.error,{tail:'可能没转全',empty:'没听到说话',error:''}[outcome]);
+      assert.equal(google,1);assert.equal(files,outcome==='error'?1:0);
+    }
+  });
+
+  await t.test('长随手记和断网补传的随手记遇到旧提示词不会写碎碎念',async()=>{
+    for(const duration of [62000,12000]){
+      const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('stored note'),opts={method:'PUT',raw,
+        headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':String(duration)}};
+      await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started}});
+      let calls=0;
+      const upstream={REVIEW_AI_FETCH:async()=>{calls++;return Response.json({text:'只转写实际听到的人说的话。'});}};
+      for(let i=0;i<2;i++)assert.equal((await call(path+'/segments/1',opts,upstream)).data.error,'没听到说话');
+      assert.equal((await call(path+'/finish',{method:'POST'})).data.transcript,'');
+      assert.equal(calls,1);
+      assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_note_entries WHERE id=?').bind(id).first()).n,0);
+    }
+  });
+
+  await t.test('文件模型孤立的片尾词留待确认，不把普通的谢谢挡住',async()=>{
+    for(const [mode,words] of [['note','谢谢观看。'],['diary','字幕由某人提供。'],['long','请不吝点赞订阅。']]){
+      const id=randomUUID(),path='/recordings/'+id;
+      await call('/recordings',{method:'POST',json:{id,mode,started_at:started}});
+      await call(path+'/segments/1',{method:'PUT',raw:Buffer.from('outro fixture'),headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'}},
+        {REVIEW_AI_FETCH:async()=>Response.json({text:words})});
+      const item=(await call(path+'/finish',{method:'POST'})).data;
+      assert.equal(item.status,'failed');assert.ok(item.transcript.includes(words));
+      assert.equal(item.confirmation,mode==='note'?'save-note':'content');assert.equal(item.note_entry_id,null);
+    }
+  });
+
   await t.test('短录音识别判空后保留原声且不自动转写',async()=>{
     const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
     await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started}});
@@ -208,6 +338,10 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(ai.calls.length,before);
     const retried=await call(path+'/segments/1',{method:'PUT',raw,headers});
     assert.equal(retried.data.status,'failed');
+    const echo=await call(path+'/retry',{method:'POST'},{REVIEW_AI_FETCH:async()=>Response.json({text:'只转写实际听到的人说的话。'})});
+    assert.equal(echo.data.error,'没听到说话');
+    assert.equal(echo.data.transcript,'');
+    assert.equal(echo.data.note_entry_id,null);
     const preview=(await call(path+'/retry',{method:'POST'})).data;
     assert.equal(preview.note_entry_id,null);assert.equal(preview.confirmation,'save-note');assert.equal(preview.status,'failed');
     assert.match(preview.transcript,/绿萝/);
@@ -253,7 +387,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   });
   await t.test('one verified recording creates exactly one note across retries and devices',async()=>{
     const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('quiet words');
-    const headers={'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.0001'};
+    const headers={'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.002'};
     const created=await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,title:'随手记'}});
     assert.equal(created.data.status,'recording');
     assert.equal(created.data.title,'随手记');
@@ -306,8 +440,8 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   await t.test('a silent middle segment preserves speech on both sides and playback timing',async()=>{
     const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
     await call('/recordings',{method:'POST',json:{id,mode:'long',started_at:started}});
-    for(const [index,rms] of [0.02,0,0.004].entries()) {
-      await call(path+'/segments/'+(index+1),{method:'PUT',raw:Buffer.from(rms?'speech':'ambient'),
+    for(const [index,rms] of [0.02,0.001,0.004].entries()) {
+      await call(path+'/segments/'+(index+1),{method:'PUT',raw:Buffer.from(index===1?'ambient':'speech'),
         headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':String(rms),'X-Segment-Start-Ms':String(index*300000),'X-Segment-Duration-Ms':'300000'}});
     }
     assert.equal((await call(path+'/finish',{method:'POST'})).data.confirmation,'content');
@@ -341,7 +475,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   const diarySeg=await call('/recordings/'+diaryId+'/finish',{method:'POST'});
   assert.equal(diarySeg.data.status,'done');assert.match(diarySeg.data.transcript,/绿萝/);
   assert.doesNotMatch(diarySeg.data.transcript,/\[\d{1,3}:\d{2}\]/);
-  assert.equal(diarySeg.data.status_label,'明早 6 点整理进 '+monthDay(yesterday)+' 日记');
+  assert.equal(diarySeg.data.status_label,'已存好，之后整理进 '+monthDay(yesterday)+' 日记');
 
   const longId=randomUUID(),lecture=Buffer.alloc(1200,9);
   assert.equal((await call('/recordings',{method:'POST',json:{id:longId,mode:'long',source:'desktop',started_at:started-7200_000,duration_ms:0}})).data.status,'recording');
@@ -580,7 +714,7 @@ test('desktop reports recordings it already archived to Drive, and the US server
   assert.equal(reported.data.day_basis,'manual');
   assert.equal(reported.data.transcript,diary.transcript);
   assert.equal(reported.data.markdown,diary.organize_md);
-  assert.equal(reported.data.status_label,'明早 6 点整理进 '+monthDay(yesterday)+' 日记');
+  assert.equal(reported.data.status_label,'已存好，之后整理进 '+monthDay(yesterday)+' 日记');
   const again=await desk('/recordings',{method:'POST',json:diary});
   assert.equal(again.status,200);assert.equal(again.data.id,diaryId);assert.equal(again.data.version,1);
 
@@ -646,14 +780,14 @@ test('desktop reports recordings it already archived to Drive, and the US server
   assert.ok((await sync('/recording-sync/diary/'+yesterday)).items.some(item=>item.id===diaryId));
 });
 
-test('a desktop diary is only labelled as in the diary after the next morning run',()=>{
+test('日记只显示已存好，不根据归档或时间推断已经进了日记',()=>{
   const row={status:'done',mode:'diary',source:'desktop',business_day:'2026-12-08',drive_state:'done',created_at:Date.parse('2026-12-08T21:00:00+08:00')};
-  assert.equal(recordingStatusLabel(row,0,Date.parse('2026-12-09T06:00:00+08:00')),'明早 6 点整理进 12月8日 日记');
-  assert.equal(recordingStatusLabel(row,0,Date.parse('2026-12-09T06:20:00+08:00')),'已进 12月8日 日记');
+  assert.equal(recordingStatusLabel(row,0,Date.parse('2026-12-09T06:00:00+08:00')),'已存好，之后整理进 12月8日 日记');
+  assert.equal(recordingStatusLabel(row,0,Date.parse('2026-12-09T06:20:00+08:00')),'已存好，之后整理进 12月8日 日记');
   const late={...row,created_at:Date.parse('2026-12-09T10:00:00+08:00')};
-  assert.equal(recordingStatusLabel(late,0,Date.parse('2026-12-09T10:30:00+08:00')),'明早 6 点整理进 12月8日 日记');
-  assert.equal(recordingStatusLabel(late,0,Date.parse('2026-12-09T11:05:00+08:00')),'已进 12月8日 日记');
-  assert.equal(recordingStatusLabel({...row,source:'web',drive_state:'pending'},0,Date.parse('2026-12-20T00:00:00+08:00')),'明早 6 点整理进 12月8日 日记');
+  assert.equal(recordingStatusLabel(late,0,Date.parse('2026-12-09T10:30:00+08:00')),'已存好，之后整理进 12月8日 日记');
+  assert.equal(recordingStatusLabel(late,0,Date.parse('2026-12-09T11:05:00+08:00')),'已存好，之后整理进 12月8日 日记');
+  assert.equal(recordingStatusLabel({...row,source:'web',drive_state:'pending'},0,Date.parse('2026-12-20T00:00:00+08:00')),'已存好，之后整理进 12月8日 日记');
   const organized=desktopOrganized('# 周末计划\n\n带孩子去公园。\n顺便买菜。\n\n- 周一交方案',null);
   assert.equal(organized.title,'周末计划');
   assert.equal(organized.one_line,'带孩子去公园。 顺便买菜。');

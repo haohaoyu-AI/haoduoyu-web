@@ -9,20 +9,48 @@ export function formatStamp(ms) {
   if(h)return h+':'+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
   return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');
 }
+function transcriptPhrases(text,limit) {
+  const phrases=[];
+  for(const sentence of text.split(/(?<=[。！？；\n])/u)) {
+    const chars=Array.from(sentence.trim());
+    for(let i=0;i<chars.length;) {
+      let end=Math.min(i+limit,chars.length);
+      if(end<chars.length) {
+        const pause=chars.slice(i+Math.floor(limit/3),end).join('').match(/[,，、\s][^,，、\s]*$/u);
+        if(pause)end-=Array.from(pause[0]).length-1;
+      }
+      const phrase=chars.slice(i,end).join('').trim();
+      if(phrase)phrases.push(phrase);
+      i=end;
+    }
+  }
+  return phrases;
+}
 export function stampTranscript(segments) {
   const lines=[];
   for(const seg of segments) {
-    const text=String(seg?.transcript||'').trim();
-    if(!text)continue;
-    if(STAMP.test(text)) {STAMP.lastIndex=0;lines.push(text);continue;}
-    STAMP.lastIndex=0;
-    const sentences=text.split(/(?<=[。！？；\n])/u).map(item=>item.trim()).filter(Boolean);
-    const total=[...text].length||1;
-    const start=Number(seg.start_ms)||0,duration=Number(seg.duration_ms)||0;
-    let used=0;
-    for(const sentence of sentences) {
-      lines.push('['+formatStamp(start+Math.round(duration*(used/total)))+'] '+sentence);
-      used+=[...sentence].length;
+    // 裸的分秒出现在行首、句首或已有时间码后才去掉，保留「约在 12:30 开会」这类原话。
+    const text=String(seg?.transcript||'').replace(/(^|[。！？；\n]|\[\d{1,3}:\d{2}(?::\d{2})?\])[ \t]*\d{1,3}[:：]\d{2}(?:[:：]\d{2})?(?=\s|[。！？；，,]|$)[ \t]*/gu,'$1');
+    const sections=[];
+    for(const part of text.split(/(?=\[\d{1,3}:\d{2}(?::\d{2})?\])/u)) {
+      const anchor=part.match(/^\[(\d{1,3}:\d{2}(?::\d{2})?)\]/u);
+      const content=part.slice(anchor?.[0].length||0).trim();
+      if(!/[\p{L}\p{N}]/u.test(content))continue;
+      const at=anchor?anchor[1].split(':').reduce((seconds,n)=>seconds*60+Number(n),0)*1000:null;
+      sections.push({at,content});
+    }
+    for(const [i,section] of sections.entries()) {
+      const start=section.at??(Number(seg.start_ms)||0);
+      const end=sections[i+1]?.at??((Number(seg.start_ms)||0)+(Number(seg.duration_ms)||0));
+      const minutes=Math.max(1,Math.ceil((end-start)/60000));
+      const limit=Math.max(24,Math.min(80,Math.ceil(section.content.length/minutes)));
+      const phrases=transcriptPhrases(section.content,limit);
+      const total=phrases.reduce((sum,line)=>sum+line.length,0);
+      let used=0;
+      for(const phrase of phrases) {
+        lines.push('['+formatStamp(start+Math.max(0,end-start)*used/total)+'] '+phrase);
+        used+=phrase.length;
+      }
     }
   }
   return lines.join('\n');

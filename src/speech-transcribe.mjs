@@ -194,6 +194,11 @@ export async function handleSpeechTranscribe(db, request, env, origin) {
     const data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn);
     return Response.json({data},{headers:{'Cache-Control':'no-store'}});
   }
+  const {text,model,location}=await recognizeGoogleAudio(audioBytes,env,fetchFn);
+  return Response.json({data:{text,model,location}},{headers:{'Cache-Control':'no-store'}});
+}
+
+export async function recognizeGoogleAudio(audioBytes,env,fetchFn,{wordTimes=false}={}) {
   const sa = parseServiceAccount(env?.GCP_SPEECH_SERVICE_ACCOUNT);
   if (!sa) throw fail(503, 'SPEECH_NOT_CONFIGURED', '语音转文字服务尚未配置密钥');
 
@@ -217,9 +222,9 @@ export async function handleSpeechTranscribe(db, request, env, origin) {
         autoDecodingConfig: {},
         model,
         languageCodes: ['cmn-Hans-CN'],
-        features: { enableAutomaticPunctuation: true },
+        features: { enableAutomaticPunctuation: true, ...(wordTimes?{enableWordTimeOffsets:true}:{}) },
       },
-      content: audioBytes.toString('base64'),
+      content: Buffer.from(audioBytes.buffer,audioBytes.byteOffset,audioBytes.byteLength).toString('base64'),
     }),
   });
 
@@ -250,8 +255,7 @@ export async function handleSpeechTranscribe(db, request, env, origin) {
     .join('')
     .trim();
 
-  return Response.json(
-    { data: { text, model, location } },
-    { status: 200, headers: { 'Cache-Control': 'no-store' } }
-  );
+  const lastWord=data?.results?.at(-1)?.alternatives?.[0]?.words?.at(-1);
+  const endMs=Math.round(parseFloat(lastWord?.endOffset)*1000);
+  return {text,model,location,endMs:Number.isFinite(endMs)?endMs:null};
 }

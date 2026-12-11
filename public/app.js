@@ -12666,12 +12666,11 @@ var init_note_label_pins = __esm({
 });
 
 // shared/recording-level.mjs
-var SILENCE_RMS, NO_SPEECH, DIGITAL_SILENCE_RMS, RECORDING_PART_BYTES;
+var SILENCE_RMS, NO_SPEECH, RECORDING_PART_BYTES;
 var init_recording_level = __esm({
   "shared/recording-level.mjs"() {
     SILENCE_RMS = 2e-3;
     NO_SPEECH = "没听到说话";
-    DIGITAL_SILENCE_RMS = 1e-5;
     RECORDING_PART_BYTES = 64 * 1024;
   }
 });
@@ -12705,19 +12704,26 @@ function monitorRecording(recorder) {
     return peak >= SILENCE_RMS ? peak : null;
   };
 }
-async function recordingLevel(blob) {
+async function recordingActivity(blob) {
   const Decoder = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   const decoder = new Decoder(1, 1, 8e3);
   const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
   const windowSize = Math.round(audio.sampleRate * 0.05);
-  let peak = 0;
-  for (let channel = 0; channel < audio.numberOfChannels; channel++) {
-    const samples = audio.getChannelData(channel);
-    for (let i = 0; i < samples.length; i += windowSize) {
-      peak = Math.max(peak, rmsOf(samples, i, Math.min(i + windowSize, samples.length)));
+  const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+  let peak = 0, voicedMs = 0, endMs = 0;
+  for (let i = 0; i < channels[0].length; i += windowSize) {
+    const end = Math.min(i + windowSize, channels[0].length);
+    const rms = Math.max(...channels.map((samples) => rmsOf(samples, i, end)));
+    peak = Math.max(peak, rms);
+    if (rms >= 56e-4) {
+      voicedMs += (end - i) * 1e3 / audio.sampleRate;
+      endMs = end * 1e3 / audio.sampleRate;
     }
   }
-  return peak;
+  return { peak, voicedMs: Math.round(voicedMs), endMs: Math.round(endMs) };
+}
+async function recordingLevel(blob) {
+  return (await recordingActivity(blob)).peak;
 }
 var init_recording_level2 = __esm({
   "web/recording-level.mjs"() {
@@ -12834,7 +12840,7 @@ function itemTitle(item) {
 function tagsFor(item, detail = false) {
   const label = item.status_label || "";
   const bad = item.status === "failed" || label.includes("没转") || label.includes("还没传");
-  const wait = !bad && (item.status === "recording" || item.status === "transcribing" || item.status === "organizing" || label.startsWith("明早"));
+  const wait = !bad && (item.status === "recording" || item.status === "transcribing" || item.status === "organizing" || label.startsWith("已存好，之后"));
   const tags = [];
   if (label) {
     let text = label;
@@ -13033,7 +13039,7 @@ function paintPane() {
   const when = `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock2(detail.started_at)}`;
   const audio = detail.audio_store === "buffer" || detail.audio_store === "r2";
   const failed = detail.status === "failed";
-  const confirmLabel = detail.confirmation === "save-note" ? "存进碎碎念" : "确实有内容";
+  const confirmLabel = detail.confirmation === "save-note" ? "存进碎碎念" : detail.confirmation === "partial" ? "确实就这些" : "确实有内容";
   pane.innerHTML = `<section class="rl-detail">
     ${wide() ? "" : `<button type="button" class="rl-back" data-rl-action="back">${icon2("back", 18)}录音</button>`}
     <div class="rl-item-top">${modeChip(detail.mode)}</div>
@@ -13045,6 +13051,7 @@ function paintPane() {
     ${playerHtml(detail)}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(detail.status_label)}</b><p>${linkTimes(detail.transcript || "")}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
+      ${detail.confirmation === "partial" ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ""}
       </div>` : failed ? failHtml(detail) : ""}
     ${!failed && detail.mode === "long" ? tabsHtml(detail) : ""}
     ${!failed && detail.mode !== "long" && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail.transcript)}</p></div>` : ""}
@@ -13686,7 +13693,8 @@ async function stopRecording(failed = false) {
     }
   } catch (error2) {
     if (session.id) await rememberFinish(session.id);
-    toast(error2?.message || "结尾没存好，音频还在这台设备上", true);
+    const message2 = error2?.code === "NETWORK_UNAVAILABLE" && session.id ? "录音已存好，联网后会继续整理。" : error2?.message;
+    toast(message2 || "结尾没存好，音频还在这台设备上", true);
   }
   void refresh(false);
 }
@@ -13749,13 +13757,25 @@ async function finishLibraryNote(session, blob, durationMs, level) {
       noSpeech,
       localOnly: true
     });
-    throw error2;
+    throw savedOffline(error2);
   }
   const saved = await uploadOrKeep({ id: id2, mode: "note", title: body4.title, startedAt: session.startedAt }, 1, blob, 0, durationMs, level, noSpeech);
   return saved;
 }
+async function recordingFetch(url, options3) {
+  try {
+    return await fetch(url, options3);
+  } catch (error2) {
+    if (isRequestAbort(error2)) throw error2;
+    throw Object.assign(new Error("暂时无法连接网站"), { code: "NETWORK_UNAVAILABLE" });
+  }
+}
+function savedOffline(error2) {
+  if (error2?.code === "NETWORK_UNAVAILABLE") return new Error("录音已留在这台设备上，联网后会自动补传。");
+  return error2;
+}
 async function transcribeBlob(blob, durationMs) {
-  const res = await fetch("/api/v1/speech/transcribe", {
+  const res = await recordingFetch("/api/v1/speech/transcribe", {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json", "Content-Type": contentTypeOf(blob), "X-Audio-Duration-Ms": String(Math.max(1, durationMs)), ...authHeaders() },
@@ -13767,8 +13787,10 @@ async function transcribeBlob(blob, durationMs) {
   if (typeof text !== "string") throw new Error("语音识别结果无法读取");
   return text.trim();
 }
-async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeech) {
-  if (level === null) level = await recordingLevel(blob).catch(() => void 0);
+async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeech, mode) {
+  const activity = mode === "diary" && durationMs <= 55e3 ? await recordingActivity(blob).catch(() => null) : null;
+  if (activity) level = Math.max(level || 0, activity.peak);
+  else if (level === null) level = await recordingLevel(blob).catch(() => void 0);
   const url = "/api/v1/recordings/" + id2 + "/segments/" + seq;
   const staged = blob.size > RECORDING_PART_BYTES;
   if (staged) {
@@ -13783,7 +13805,7 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
       "X-Segment-Duration-Ms": String(durationMs)
     };
     for (let at = 0; at < blob.size; at += RECORDING_PART_BYTES) {
-      const response = await fetch(
+      const response = await recordingFetch(
         url + "/parts/" + at / RECORDING_PART_BYTES,
         { method: "PUT", credentials: "same-origin", headers, body: blob.slice(at, at + RECORDING_PART_BYTES) }
       );
@@ -13793,7 +13815,7 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
       }
     }
   }
-  const res = await fetch(url, {
+  const res = await recordingFetch(url, {
     method: "PUT",
     credentials: "same-origin",
     headers: {
@@ -13802,6 +13824,7 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
       "X-Recording-Continues": "1",
       ...staged ? { "X-Audio-Staged": "1" } : {},
       ...noSpeech ? { "X-Segment-Speech-Result": "empty" } : {},
+      ...activity ? { "X-Segment-Voiced-Ms": String(activity.voicedMs), "X-Segment-Voice-End-Ms": String(activity.endMs) } : {},
       ...level !== void 0 ? { "X-Segment-Max-Rms": String(level) } : {},
       "X-Segment-Start-Ms": String(Math.max(0, Math.round(startMs))),
       "X-Segment-Duration-Ms": String(Math.max(1, Math.round(durationMs))),
@@ -13817,7 +13840,7 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
 async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSpeech) {
   if (!session.id) throw new Error("录音还没建档");
   try {
-    const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech);
+    const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech, session.mode);
     await outboxDelete(session.id + ":" + seq);
     return saved;
   } catch (error2) {
@@ -13835,7 +13858,7 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
       startedAt: session.startedAt,
       localOnly: false
     });
-    if (error2?.code !== "AUDIO_CACHE_FULL") throw error2;
+    if (error2?.code !== "AUDIO_CACHE_FULL") throw savedOffline(error2);
     toast(error2.message, true);
   }
 }
@@ -13974,7 +13997,7 @@ async function flushOutbox() {
         row.localOnly = false;
       }
       const level = row.level ?? (row.noteId ? void 0 : null);
-      await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech);
+      await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode);
       await outboxDelete(row.id);
     } catch {
     }
@@ -14250,6 +14273,7 @@ var init_recording_library = __esm({
     init_recording_level();
     init_recording_level2();
     init_api();
+    init_requests();
     init_state();
     init_daily_notes_state();
     init_toast();
