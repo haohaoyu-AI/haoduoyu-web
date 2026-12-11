@@ -5,53 +5,8 @@ import {NO_SPEECH} from '../shared/recording-level.mjs';
 
 export const UNCLEAR='没听清，点重试';
 const provider='google-long';
-const MAX_WINDOW_SECONDS=48;
 const MAX_REQUEST_BYTES=7_000_000;
 const MIN_CONFIDENCE=0.75;
-
-async function mediaInput(bytes) {
-  const {Input,BufferSource,WEBM,MP4,OGG,MP3,WAVE}=await import('mediabunny');
-  return new Input({source:new BufferSource(bytes),formats:[WEBM,MP4,OGG,MP3,WAVE]});
-}
-async function longerThanSync(bytes) {
-  const input=await mediaInput(bytes);
-  try {return await (await input.getPrimaryAudioTrack())?.computeDuration()>55;}
-  catch {return false;} // 旧客户端的时长可能只是估计，交给识别端验证封装。
-  finally {input.dispose();}
-}
-async function* recognitionWindows(bytes) {
-  const {EncodedPacketSink,Output,BufferTarget,EncodedAudioPacketSource,
-    WebMOutputFormat,Mp4OutputFormat,Mp3OutputFormat,WavOutputFormat}=await import('mediabunny');
-  const input=await mediaInput(bytes);
-  try {
-    const track=await input.getPrimaryAudioTrack();
-    const codec=await track?.getCodec();
-    const decoderConfig=await track?.getDecoderConfig();
-    if(!decoderConfig)throw Error('missing audio');
-    const Format=codec==='opus'||codec==='vorbis'?WebMOutputFormat:codec==='aac'?Mp4OutputFormat:codec==='mp3'?Mp3OutputFormat:WavOutputFormat;
-    let output,source,start=0,size=0;
-    for await(const packet of new EncodedPacketSink(track).packets()) {
-      if(output&&(packet.timestamp-start>=MAX_WINDOW_SECONDS||size+packet.data.length>MAX_REQUEST_BYTES)) {
-        await output.finalize();
-        yield {bytes:Buffer.from(output.target.buffer),startMs:Math.max(0,Math.round(start*1000))};
-        output=null;
-      }
-      if(!output) {
-        start=packet.timestamp;
-        size=0;
-        output=new Output({format:new Format(),target:new BufferTarget()});
-        source=new EncodedAudioPacketSource(codec);
-        output.addAudioTrack(source);
-        await output.start();
-      }
-      await source.add(packet.clone({timestamp:packet.timestamp-start}),size===0?{decoderConfig}:undefined);
-      size+=packet.data.length;
-    }
-    if(!output)throw Error('missing packets');
-    await output.finalize();
-    yield {bytes:Buffer.from(output.target.buffer),startMs:Math.max(0,Math.round(start*1000))};
-  } finally {input.dispose();}
-}
 
 // 两个声学模型在同一段音频上互证。重复、很短和很轻都不是拒收条件。
 function comparable(text) {return Array.from(text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,''));}
@@ -99,12 +54,13 @@ async function recognizeWindow(env,bytes,offset=0) {
 }
 
 export async function assessRecordingSpeech(env,bytes,renew) {
+  const {longerThanSync,recognitionWindows}=await import('./recording-media.mjs');
   if(bytes.length<=MAX_REQUEST_BYTES&&!await longerThanSync(bytes)) {
     try {return await recognizeWindow(env,bytes);}
     catch(error) {if(error.code!=='SPEECH_NEEDS_SPLIT')throw error;}
   }
   const texts=[],passages=[];
-  for await(const window of recognitionWindows(bytes)) {
+  for await(const window of recognitionWindows(bytes,MAX_REQUEST_BYTES)) {
     await renew();
     const result=await recognizeWindow(env,window.bytes,window.startMs);
     if(result.error===UNCLEAR)return result;
