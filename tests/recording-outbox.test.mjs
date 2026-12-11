@@ -90,6 +90,23 @@ test('offline reupload posts finish only after every segment is stored', async (
   assert.equal(app.rows.size, 0);
 });
 
+test('the level check keeps a short audible passage inside a quiet recording', async () => {
+  const app = await client();
+  const levels = await app.run(`(async () => {
+    init_recording_library();
+    const samples = new Float32Array(80000).fill(0.0002);
+    window.OfflineAudioContext = class {
+      async decodeAudioData() { return { sampleRate: 8000, numberOfChannels: 1, getChannelData: () => samples }; }
+    };
+    const blob = new Blob(['test input']);
+    const quiet = await recordingLevel(blob);
+    samples.fill(0.015, 72000, 72800);
+    return [quiet, await recordingLevel(blob)];
+  })()`);
+  assert.ok(levels[0] < 0.002);
+  assert.ok(levels[1] > 0.002);
+});
+
 test('silent note skips speech recognition and keeps its measured level through offline replay', async () => {
   const app = await client();
   app.shared.failUpload = true;
