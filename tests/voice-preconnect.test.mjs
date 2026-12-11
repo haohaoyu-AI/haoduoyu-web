@@ -450,3 +450,22 @@ test('录音库关着时，按下马上开麦，和现在的按住说话一样',
   assert.equal(f.timers.has(400), false, 'the library delay is not armed when the flag is off');
 });
 
+
+test('录音库开启时网页按住说话只提交原声，字幕不能写入碎碎念', async () => {
+  const f = await preconnectFixture();
+  await until(() => f.run('!!voiceWarm'), 'warm connection');
+  armLibrary(f);
+  f.run(`recordingLibraryHooks().saveHeld = async blob => {
+    shared.held = blob.size;
+    return { status: 'failed', status_label: '没听到说话' };
+  };`);
+  pressButton(f, 'pointerdown');
+  await until(() => f.shared.recorders === 1, 'recording started');
+  f.timers.get(400)();
+  f.run(`voiceSession.startedAt -= 2000; voiceSession.recordingAt -= 2000;
+    voiceSession.chunks.push(new Blob(['tap'])); voiceSession.text = () => '听不清。';`);
+  await f.run('voiceFinish(false)');
+  assert.ok(f.shared.held >= 3);
+  assert.equal(f.shared.saved || 0, 0);
+  assert.ok(f.shared.notices.includes('没听到说话'));
+});

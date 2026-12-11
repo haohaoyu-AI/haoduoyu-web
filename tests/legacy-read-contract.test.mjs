@@ -1,3 +1,4 @@
+import {archivedRecordingLock} from './recording-dependency-projection.mjs';
 import {traceJSON} from './request-trace-projection.mjs';
 import {legacyPublishedArticles} from './article-pipeline-projection.mjs';
 import {dashboardHeaders} from './dashboard-deprecation-projection.mjs';
@@ -30,7 +31,7 @@ async function legacyWorker(t) {
     'd4f0dad1f92af8a86d184cf544d4593f2942afa9:scripts/build.mjs'], {cwd: root});
   assert.deepEqual(await readFile(join(directory, 'scripts/build.mjs')), approvedBuild);
   assert.deepEqual(await readFile(join(directory, 'package-lock.json')),
-    await readFile(join(root, 'package-lock.json')));
+    archivedRecordingLock(await readFile(join(root, 'package-lock.json'))));
   await symlink(join(root, 'node_modules'), join(directory, 'node_modules'), 'dir');
   execFileSync(process.execPath, [join(directory, 'scripts/build.mjs')], {cwd: directory, maxBuffer: 1024 * 1024});
   return (await import(pathToFileURL(join(directory, 'dist/server/index.js')).href)).default;

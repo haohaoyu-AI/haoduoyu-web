@@ -12726,7 +12726,8 @@ var init_recording_level2 = __esm({
 // web/recording-library.mjs
 var recording_library_exports = {};
 __export(recording_library_exports, {
-  install: () => install
+  install: () => install,
+  saveHeld: () => saveHeld
 });
 function icon2(name, size = 18, width = 2) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -13067,9 +13068,9 @@ function playerHtml(detail) {
 }
 function failHtml(detail) {
   const tries = Number(detail.attempts) || 0;
-  const retryHint = detail.error === NO_SPEECH ? "会重新检查音量，有声音就再转一次" : "会再转一次";
+  const hint2 = detail.error === NO_SPEECH ? "已保留原声，可以回听。" : "已保留原声，可以重试。";
   return `<div class="rl-fail-box"><b>${icon2("alert", 16, 2.4)} 这条没转成文字</b>
-    <p>${esc(detail.error || "转写没有完成")}。<br>音频还在。点「重试」${retryHint}${detail.mode === "note" ? "，转好后存进碎碎念" : ""}。</p>
+    <p>${esc(detail.error || "转写没有完成")}。<br>${hint2}</p>
     <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon2("retry", 16)}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除这条</button></div></div>
     <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}不想要了可以直接删除，30 天内还能在「最近删除」里找回。</p>`;
@@ -13227,7 +13228,6 @@ async function refresh(append) {
     ui.days = append ? mergeDays(ui.days, incoming) : incoming;
     setDot(ui.failed > 0);
     paintList();
-    void settleReadyNotes();
   } catch (error2) {
     if (mine !== ticket) return;
     ui.loaded = true;
@@ -13265,40 +13265,9 @@ async function openItem(id2) {
   }
   try {
     ui.detail = await api("/recordings/" + id2, { headers: authHeaders() });
-    ui.detail = await maybeAttachNote(ui.detail);
     paintPane();
   } catch (error2) {
     toast(error2?.message || "没有打开这条录音", true);
-  }
-}
-async function maybeAttachNote(item) {
-  if (!item || item.deleted_at || item.mode !== "note" || item.status !== "done" || item.note_entry_id || !item.transcript || settling.has(item.id)) return item;
-  settling.add(item.id);
-  try {
-    const today2 = dailyNotesToday();
-    const prefix = item.business_day !== today2 ? monthDay(item.business_day) + " " + clock2(item.started_at) + " 的录音\n" : "";
-    const text = (prefix + item.transcript).trim();
-    const noteId = item.id;
-    const notes2 = await Promise.resolve().then(() => (init_daily_notes_controller(), daily_notes_controller_exports));
-    await notes2.saveRecordedNote(noteId, text, today2);
-    return await api("/recordings/" + item.id, { method: "PATCH", body: { version: item.version, note_entry_id: noteId } });
-  } catch {
-    return item;
-  } finally {
-    settling.delete(item.id);
-  }
-}
-async function settleReadyNotes() {
-  for (const item of allItems()) {
-    if (!item.deleted_at && item.mode === "note" && item.status === "done" && !item.note_entry_id && !settling.has(item.id)) {
-      const detail = await api("/recordings/" + item.id, { headers: authHeaders() }).catch(() => null);
-      const saved = await maybeAttachNote(detail);
-      if (saved?.note_entry_id && ui.detail?.id === saved.id) {
-        ui.detail = saved;
-        paneKey = "";
-        paintPane();
-      }
-    }
   }
 }
 async function retryItem(id2) {
@@ -13313,24 +13282,12 @@ async function retryItem(id2) {
   }
   busy = true;
   try {
-    if (item?.error === NO_SPEECH) {
-      const detail = await api("/recordings/" + id2, { headers: authHeaders() });
-      for (const seg of detail.segments.filter((seg2) => seg2.error === NO_SPEECH)) {
-        const response = await fetch("/api/v1/recordings/" + id2 + "/segments/" + seg.seq + "/audio", { headers: authHeaders() });
-        if (!response.ok) throw new Error("没能读取这段音频");
-        const blob = await response.blob();
-        const level = await recordingLevel(blob);
-        if (level >= SILENCE_RMS) await uploadSegment(id2, seg.seq, blob, seg.start_ms, seg.duration_ms, level);
-      }
-    }
-    const action = item?.error === NO_SPEECH ? "finish" : "retry";
-    let saved = await api("/recordings/" + id2 + "/" + action, { method: "POST" });
-    saved = await maybeAttachNote(saved);
+    const saved = await api("/recordings/" + id2 + "/retry", { method: "POST" });
     if (ui.detail?.id === id2) {
       ui.detail = saved;
       paneKey = "";
     }
-    toast(saved.status === "failed" ? saved.error || "还是没转成文字" : "转好了");
+    toast(saved.status === "failed" ? saved.error || "还是没转成文字" : "转好了", saved.status === "failed");
     await refresh(false);
     if (ui.selected === id2) paintPane();
   } catch (error2) {
@@ -13735,25 +13692,15 @@ async function finishUploaded(session, blob, timing, level) {
 }
 async function finishLibraryNote(session, blob, durationMs, level) {
   if (!blob.size) throw new Error("没有录到音频");
-  let text = "", noSpeech = false;
-  try {
-    level ??= await recordingLevel(blob);
-    if (level >= SILENCE_RMS) {
-      text = await transcribeBlob(blob, durationMs);
-      noSpeech = text === "";
-    }
-  } catch {
-  }
-  const id2 = crypto.randomUUID();
+  const id2 = session.id || crypto.randomUUID();
   const body4 = {
     id: id2,
     mode: "note",
     source: sourceNow(),
     started_at: session.startedAt,
     duration_ms: durationMs,
-    title: clip(text || "随手记", 40)
+    title: session.title || "随手记"
   };
-  if (text) body4.transcript = text;
   try {
     await api("/recordings", { method: "POST", body: body4 });
   } catch (error2) {
@@ -13767,28 +13714,12 @@ async function finishLibraryNote(session, blob, durationMs, level) {
       mode: "note",
       title: body4.title,
       startedAt: session.startedAt,
-      text,
       level,
-      noSpeech,
       localOnly: true
     });
     throw error2;
   }
-  const saved = await uploadOrKeep({ id: id2, mode: "note", title: body4.title, startedAt: session.startedAt }, 1, blob, 0, durationMs, level, noSpeech);
-  return noSpeech ? saved : maybeAttachNote(saved);
-}
-async function transcribeBlob(blob, durationMs) {
-  const res = await fetch("/api/v1/speech/transcribe", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { Accept: "application/json", "Content-Type": contentTypeOf(blob), "X-Audio-Duration-Ms": String(Math.max(1, durationMs)), ...authHeaders() },
-    body: blob
-  });
-  const payload = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(payload?.error?.message || "语音识别失败");
-  const text = payload?.data?.text ?? payload?.text;
-  if (typeof text !== "string") throw new Error("语音识别结果无法读取");
-  return text.trim();
+  return uploadOrKeep({ id: id2, mode: "note", title: body4.title, startedAt: session.startedAt }, 1, blob, 0, durationMs, level);
 }
 async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeech) {
   if (level === null) level = await recordingLevel(blob);
@@ -13835,39 +13766,10 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
     toast(error2.message, true);
   }
 }
-async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
-  if (!state.recordingLibrary || !blob || !text || !noteId) return;
-  const id2 = crypto.randomUUID();
-  const body4 = {
-    id: id2,
-    mode: "note",
-    source: sourceNow(),
-    started_at: startedAt || Date.now(),
-    duration_ms: durationMs || 0,
-    title: clip(text, 40),
-    transcript: text,
-    note_entry_id: noteId
-  };
-  try {
-    await api("/recordings", { method: "POST", body: body4 });
-    await uploadOrKeep({ id: id2, mode: "note", title: body4.title, startedAt: body4.started_at }, 1, blob, 0, body4.duration_ms || 1);
-  } catch {
-    await outboxPut({
-      id: id2 + ":1",
-      recordingId: id2,
-      seq: 1,
-      blob,
-      startMs: 0,
-      durationMs: body4.duration_ms || 1,
-      mode: "note",
-      title: body4.title,
-      startedAt: body4.started_at,
-      text,
-      noteId,
-      localOnly: true
-    });
-  }
+async function saveHeld(blob, startedAt, durationMs, id2) {
+  const saved = await finishLibraryNote({ startedAt, id: id2 }, blob, durationMs);
   void refresh(false);
+  return saved;
 }
 function outbox() {
   return new Promise((resolve, reject) => {
@@ -14213,7 +14115,7 @@ async function rename(id2) {
   }
 }
 function install() {
-  registerRecordingLibrary({ openSheet, archiveHeld, ensureTab, render, clearHeader });
+  registerRecordingLibrary({ openSheet, ensureTab, render, clearHeader });
   if (installed || typeof document === "undefined") return;
   installed = true;
   document.addEventListener("click", onClick);
@@ -14224,7 +14126,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, settling, playbackWait;
+var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, playbackWait;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_level();
@@ -14284,7 +14186,6 @@ var init_recording_library = __esm({
     };
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
     draft2 = null, rec = null, pendingDelete = null;
-    settling = /* @__PURE__ */ new Set();
     playbackWait = null;
   }
 });
@@ -14307,7 +14208,8 @@ var init_recording_hooks = __esm({
     hooks2 = {
       openSheet() {
       },
-      archiveHeld() {
+      saveHeld(...args) {
+        return Promise.resolve().then(() => (init_recording_library(), recording_library_exports)).then((module) => module.saveHeld(...args));
       },
       ensureTab() {
       },
@@ -15092,27 +14994,6 @@ var init_label_backfill = __esm({
 });
 
 // web/daily-notes-controller.mjs
-var daily_notes_controller_exports = {};
-__export(daily_notes_controller_exports, {
-  checkFloatingNote: () => checkFloatingNote,
-  dailyNotesTransport: () => dailyNotesTransport,
-  editFloatingNote: () => editFloatingNote,
-  floatingNotesSnapshot: () => floatingNotesSnapshot,
-  hasFloatingNoteDraft: () => hasFloatingNoteDraft,
-  joinNotesErrors: () => joinNotesErrors,
-  labelFloatingNote: () => labelFloatingNote,
-  loadDailyNotes: () => loadDailyNotes,
-  loadFloatingNotes: () => loadFloatingNotes,
-  markFloatingNoteComposing: () => markFloatingNoteComposing,
-  newFloatingNote: () => newFloatingNote,
-  notesSyncBusy: () => notesSyncBusy,
-  observeFloatingNotes: () => observeFloatingNotes,
-  paintDailyNotesPage: () => paintDailyNotesPage,
-  saveRecordedNote: () => saveRecordedNote,
-  selectFloatingNote: () => selectFloatingNote,
-  selectedFloatingEntry: () => selectedFloatingEntry,
-  sendFloatingNote: () => sendFloatingNote
-});
 function observeFloatingNotes(callback) {
   floatingNoteObservers.add(callback);
   return () => floatingNoteObservers.delete(callback);
@@ -24550,6 +24431,15 @@ async function processNative(id2, event, liveText, recover = false) {
     if (!row.blob || !row.owner || document.hidden || row.owner !== voiceOwner()) return;
     nativeFailures.delete(id2);
     paintNativeUploads();
+    if (row.libraryStartedAt && state.recordingLibrary) {
+      const duration3 = Number(row.duration) || 1;
+      const result = await recordingLibraryHooks().saveHeld(row.blob, row.libraryStartedAt, duration3, row.id);
+      await persistNative({ id: id2, owner: row.owner, saved: true });
+      recovering.delete(id2);
+      sendNativeRecord(id2, "ack");
+      toast(result.status_label, result.status === "failed");
+      return "saved";
+    }
     if (!row.text) {
       const heard = row.blob.size ? await voiceUpload(row.blob, { "X-Audio-Duration-Ms": String(row.duration) }) : "";
       row.text = heard || row.draft || "";
@@ -24679,6 +24569,7 @@ async function voiceStart(event) {
     window.__haoduoyuNativeRecord = onNativeRecord;
     voicePaint();
     const row = { id: s.nativeId, owner: voiceOwner() };
+    if (state.recordingLibrary) row.libraryStartedAt = s.startedAt;
     void persistNative(row);
     s.limit = setTimeout(() => cancelNative(s, "麦克风还没准备好，请再按一次。"), 2e3);
     s.streamRequested = window.HaoduoyuApp.nativeRecordStream === true;
@@ -24872,6 +24763,26 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   if (payload?.data?.notice) toast(payload.data.notice, false, true);
   return text.trim();
 }
+async function finishHeldNote(s, endedAt, recorderStopped) {
+  await recorderStopped;
+  const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" });
+  voiceStopAll(s);
+  try {
+    const start = s.recordingAt || s.startedAt;
+    const result = await recordingLibraryHooks().saveHeld(blob, start, Math.max(1, endedAt - start));
+    toast(result.status_label, result.status === "failed");
+    if (result.note_entry_id) {
+      setDailyNotesRouteDate("");
+      if (state.page !== "notes") await navigate("notes");
+      await loadFloatingNotes();
+    }
+  } catch (error2) {
+    toast(error2?.message || "音频已留在这台设备上", true);
+  }
+  voiceSession = null;
+  voicePaint();
+  voiceScheduleWarm();
+}
 async function voiceFinish(cancel) {
   const s = voiceSession;
   if (!s || s.done) return;
@@ -24903,6 +24814,7 @@ async function voiceFinish(cancel) {
   voicePaint();
   const endedAt = Date.now();
   const recorderStopped = voiceStopRecorder(s);
+  if (state.recordingLibrary) return finishHeldNote(s, endedAt, recorderStopped);
   let text = "";
   try {
     let liveText = s.text();
@@ -24940,16 +24852,10 @@ async function voiceFinish(cancel) {
     voiceScheduleWarm();
     return;
   }
-  if (state.recordingLibrary) await recorderStopped;
-  const held = state.recordingLibrary && s.chunks?.length ? {
-    blob: new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" }),
-    startedAt: s.recordingAt || s.startedAt,
-    durationMs: Math.max(0, endedAt - (s.recordingAt || s.startedAt))
-  } : null;
   voiceStopAll(s);
-  await voiceSaveText(text, held);
+  await voiceSaveText(text);
 }
-async function voiceSaveText(text, held = null) {
+async function voiceSaveText(text) {
   if (!text) {
     voiceSession = null;
     voicePaint();
@@ -24961,11 +24867,7 @@ async function voiceSaveText(text, held = null) {
     await loadFloatingNotes();
     newFloatingNote();
     editFloatingNote(text);
-    const snap = floatingNotesSnapshot();
-    const noteId = snap?.item?.id || "";
     await sendFloatingNote();
-    if (held && noteId) void recordingLibraryHooks().archiveHeld({ ...held, text, noteId }).catch(() => {
-    });
   } catch {
     voiceSession = null;
     voicePaint();
