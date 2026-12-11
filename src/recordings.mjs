@@ -364,7 +364,7 @@ function speechCharacters(value,limit=41) {
 }
 // 仅文件模型返回整句常见片尾词时留给本人确认，保留真实原声和文字。
 function unconfirmedOutro(segments,transcript) {
-  if(!segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note'&&!seg.model?.startsWith('chirp')))return false;
+  if(transcript.length>100||!segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note'&&!seg.model?.startsWith('chirp')))return false;
   const words=transcript.replace(/\[\d{1,3}:\d{2}(?::\d{2})?\]/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
   return /^(?:谢谢观看|请不吝点赞订阅(?:转发打赏支持明镜与点点栏目)?|字幕由.{1,32}提供)$/u.test(words);
 }
