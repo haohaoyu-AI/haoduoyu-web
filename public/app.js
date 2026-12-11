@@ -12666,12 +12666,11 @@ var init_note_label_pins = __esm({
 });
 
 // shared/recording-level.mjs
-var SILENCE_RMS, NO_SPEECH, DIGITAL_SILENCE_RMS, RECORDING_PART_BYTES;
+var SILENCE_RMS, NO_SPEECH, RECORDING_PART_BYTES;
 var init_recording_level = __esm({
   "shared/recording-level.mjs"() {
     SILENCE_RMS = 2e-3;
     NO_SPEECH = "没听到说话";
-    DIGITAL_SILENCE_RMS = 1e-5;
     RECORDING_PART_BYTES = 64 * 1024;
   }
 });

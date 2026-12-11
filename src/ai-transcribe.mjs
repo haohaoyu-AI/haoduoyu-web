@@ -2,9 +2,22 @@ import {withKeys,checkedFetch} from './ai-keys.mjs';
 import {fail} from './security.mjs';
 
 export const audioFiles={'audio/mpeg':'recording.mp3','audio/mp4':'recording.m4a','audio/webm':'recording.webm','audio/ogg':'recording.ogg','audio/wav':'recording.wav'};
+
+// 转写服务曾把整句或前半句提示词当成原话。忽略时间码、标点和少量错字，但保留短应答。
+function promptEcho(text,instructions) {
+  const normalize=value=>value.replace(/\d{1,3}[:：]\d{2}(?:[:：]\d{2})?/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
+  const words=normalize(text);
+  if(words.length<6)return false;
+  const source=normalize(instructions);
+  let misses=0;
+  for(let i=1;i<words.length;i++) {
+    if(!source.includes(words.slice(i-1,i+1))&&++misses>(words.length-1)*0.2)return false;
+  }
+  return true;
+}
 export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordingType}={}) {
-  const prompt=(recordingType?'只转写实际听到的人说的话，保留短句和轻声。没有人说话时返回空文本，不写声音描述。':'中文语音速记，按原话顺序转写，保留应答、否定、自我纠正和数字，听不清标注。')+
-    (startMinute===undefined?'':'请按分:秒标注时间，整段起点为 '+startMinute+':00。');
+  const instructions=(recordingType?'只转写实际听到的人说的话，保留短句和轻声。没有人说话时返回空文本，不写声音描述。':'中文语音速记，按原话顺序转写，保留应答、否定、自我纠正和数字，听不清标注。')+
+    (startMinute===undefined?'':'请按分:秒标注时间，整段起点为 '+startMinute+':00。')+'只返回转写正文。';
   return withKeys(db,env,'audio',async ({type,key})=>{
     const init={method:'POST',signal:AbortSignal.timeout(180000)};
     let model,response,text;
@@ -15,7 +28,7 @@ export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordin
         // 直接发送已校验的字节，避免再复制整段音频。
         const boundary='recording-'+crypto.randomUUID(), line='--'+boundary+'\r\nContent-Disposition: form-data; name="';
         const field=(name,value)=>line+name+'"\r\n\r\n'+value+'\r\n';
-        const prefix=field('model',model)+field('language','zh')+field('prompt',prompt)+line+'file"; filename="'+audioFiles[recordingType]+'"\r\nContent-Type: '+recordingType+'\r\n\r\n';
+        const prefix=field('model',model)+field('language','zh')+line+'file"; filename="'+audioFiles[recordingType]+'"\r\nContent-Type: '+recordingType+'\r\n\r\n';
         body=new ReadableStream({start(controller) {
           const encode=new TextEncoder();
           controller.enqueue(encode.encode(prefix));
@@ -25,14 +38,14 @@ export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordin
         }});
         headers['Content-Type']='multipart/form-data; boundary='+boundary;
       } else {
-        body=new FormData();body.set('file',audio,audioFiles[audio.type]);body.set('model',model);body.set('language','zh');body.set('prompt',prompt);
+        body=new FormData();body.set('file',audio,audioFiles[audio.type]);body.set('model',model);body.set('language','zh');
       }
       response=await checkedFetch(fetcher,'https://api.openai.com/v1/audio/transcriptions',{...init,headers,body});
       if(response.ok)text=(await response.json()).text;
     }else{
       model=env.GEMINI_FLASH_MODEL||'gemini-3.1-flash-lite';
       response=await checkedFetch(fetcher,'https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',
-        {...init,headers:{'x-goog-api-key':key,'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:prompt+'只返回转写正文。'},
+        {...init,headers:{'x-goog-api-key':key,'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:instructions},
           {inline_data:{mime_type:recordingType||audio.type,data:(recordingType?Buffer.from(audio.buffer,audio.byteOffset,audio.byteLength):Buffer.from(await audio.arrayBuffer())).toString('base64')}}]}],generationConfig:{maxOutputTokens:8192}})});
       if(response.ok){
         const first=(await response.json()).candidates?.[0];
@@ -40,6 +53,6 @@ export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordin
       }
     }
     if(typeof text!=='string'||text.includes(key))throw fail(502,'SPEECH_UPSTREAM_ERROR','长录音识别失败，请稍后再试。');
-    return {text:text.trim(),model};
+    return {text:promptEcho(text,instructions)?'':text.trim(),model};
   },'openai',recordingType?1:2);
 }

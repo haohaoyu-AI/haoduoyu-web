@@ -1,6 +1,6 @@
 // 录音库。开关 RECORDING_LIBRARY=1 才挂上这些接口（/recordings/enabled 除外）。
 // 音频不进这张表，走 recording-audio 那一层。随手记若已经带了转写，这里不再转第二次。
-import {DIGITAL_SILENCE_RMS,NO_SPEECH,RECORDING_PART_BYTES} from '../shared/recording-level.mjs';
+import {NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-level.mjs';
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
 import {createHash} from 'node:crypto';
 import {limitNoteWrites,noteEditor} from './public-note-access.mjs';
@@ -288,7 +288,7 @@ async function putSegment(db,request,env,origin,owner,row,seq,existing) {
     if(claim) {
       seg.claimedAttempts=claim;
       const settled=await settleSegment(db,env,owner,row,seg,bytes,type,{
-        googleEmpty:request.headers.get('x-segment-speech-result')==='empty',silent:level!==null&&(row.mode==='note'?rms===0:rms<=DIGITAL_SILENCE_RMS),
+        googleEmpty:request.headers.get('x-segment-speech-result')==='empty',silent:level!==null&&rms<SILENCE_RMS,
       });
       if(staged&&row.mode!=='note')return {row,segments:[{...seg,...settled}]};
     }

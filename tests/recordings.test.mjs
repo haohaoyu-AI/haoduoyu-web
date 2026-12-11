@@ -164,13 +164,13 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   const segment=await call('/recordings/'+noteId+'/segments/1',{method:'PUT',raw:Buffer.from('webm-note'),headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'42000'}});
   assert.equal(segment.status,200);assert.equal(segment.data.status,'done');assert.equal(ai.calls.length,0);
 
-  await t.test('silent note, diary and long recordings stay empty on finish, retry and deletion',async()=>{
+  await t.test('8 秒有底噪的静音在三种模式都保留原声、没有转写，也不进日记',async()=>{
     const before=ai.calls.length;
     for(const mode of ['note','diary','long']) {
       const id=randomUUID(),path='/recordings/'+id;
       await call('/recordings',{method:'POST',json:{id,mode,started_at:started}});
       const audio=Buffer.from('retained-audio');
-      const put={method:'PUT',raw:audio,headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0','X-Segment-Duration-Ms':'8000'}};
+      const put={method:'PUT',raw:audio,headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.0011','X-Segment-Duration-Ms':'8000'}};
       const segment=await call(path+'/segments/1',put);
       assert.equal(segment.status,200);
       assert.equal(segment.data.segments[0].transcript,'');
@@ -194,6 +194,35 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(ai.calls.length,before,'silence never needs a provider');
   });
 
+  await t.test('日记转写不发 prompt，旧提示词回显或近似复述均不进日记，真实短句照常保留',async()=>{
+    for(const [reply,expected] of [
+      ['只转写实际听到的人说的话，保留短句和轻声。',''],
+      ['只转写实际听到的人说的话。',''],
+      ['[00:00] 只转写实际听见的人说的话。',''],
+      ['谢谢','谢谢'],
+      ['我想保留短句和轻声，明天录给你听。','我想保留短句和轻声，明天录给你听。'],
+    ]) {
+      const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('test audio');
+      const opts={method:'PUT',raw,headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.002','X-Segment-Duration-Ms':'8000'}};
+      await call('/recordings',{method:'POST',json:{id,mode:'diary',started_at:started}});
+      let calls=0;
+      await call(path+'/segments/1',opts,{REVIEW_AI_FETCH:async(_url,init)=>{
+        calls++;
+        const form=await new Response(init.body,{headers:init.headers}).formData();
+        assert.equal(form.has('prompt'),false);
+        return Response.json({text:reply});
+      }});
+      const {data}=await call(path+'/finish',{method:'POST'});
+      assert.equal(calls,1);
+      assert.equal(data.transcript,expected);
+      assert.equal(data.status,expected?'done':'failed');
+      if(!expected)assert.equal(data.error,'没听到说话');
+      const route='/recording-sync/diary/'+today;
+      const listed=await call(route,{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1'+route})});
+      assert.equal(listed.data.items.some(item=>item.id===id),Boolean(expected));
+    }
+  });
+
   await t.test('短录音识别判空后保留原声且不自动转写',async()=>{
     const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
     await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started}});
@@ -208,6 +237,10 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(ai.calls.length,before);
     const retried=await call(path+'/segments/1',{method:'PUT',raw,headers});
     assert.equal(retried.data.status,'failed');
+    const echo=await call(path+'/retry',{method:'POST'},{REVIEW_AI_FETCH:async()=>Response.json({text:'只转写实际听到的人说的话。'})});
+    assert.equal(echo.data.error,'没听到说话');
+    assert.equal(echo.data.transcript,'');
+    assert.equal(echo.data.note_entry_id,null);
     const preview=(await call(path+'/retry',{method:'POST'})).data;
     assert.equal(preview.note_entry_id,null);assert.equal(preview.confirmation,'save-note');assert.equal(preview.status,'failed');
     assert.match(preview.transcript,/绿萝/);
@@ -253,7 +286,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   });
   await t.test('one verified recording creates exactly one note across retries and devices',async()=>{
     const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('quiet words');
-    const headers={'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.0001'};
+    const headers={'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.002'};
     const created=await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,title:'随手记'}});
     assert.equal(created.data.status,'recording');
     assert.equal(created.data.title,'随手记');
@@ -306,8 +339,8 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   await t.test('a silent middle segment preserves speech on both sides and playback timing',async()=>{
     const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
     await call('/recordings',{method:'POST',json:{id,mode:'long',started_at:started}});
-    for(const [index,rms] of [0.02,0,0.004].entries()) {
-      await call(path+'/segments/'+(index+1),{method:'PUT',raw:Buffer.from(rms?'speech':'ambient'),
+    for(const [index,rms] of [0.02,0.001,0.004].entries()) {
+      await call(path+'/segments/'+(index+1),{method:'PUT',raw:Buffer.from(index===1?'ambient':'speech'),
         headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':String(rms),'X-Segment-Start-Ms':String(index*300000),'X-Segment-Duration-Ms':'300000'}});
     }
     assert.equal((await call(path+'/finish',{method:'POST'})).data.confirmation,'content');
