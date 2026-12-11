@@ -228,7 +228,19 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(created.data.status,'recording');
     assert.equal(created.data.title,'');
     const before=ai.calls.length;
-    for(let i=0;i<2;i++)assert.equal((await call(path+'/segments/1',{method:'PUT',raw,headers})).data.note_entry_id,id);
+    const entered=Promise.withResolvers(),release=Promise.withResolvers();
+    const opts={method:'PUT',raw,headers};
+    const first=call(path+'/segments/1',opts,{SPEECH_FETCH:async(url,init)=>{
+      if(url.includes(':recognize')){entered.resolve();await release.promise;}
+      return ai.fetch(url,init);
+    }});
+    await entered.promise;
+    try {
+      assert.equal((await call(path+'/segments/1',opts)).error.code,'SEGMENT_BUSY');
+      assert.equal((await call(path+'/retry',{method:'POST'})).data.note_entry_id,null);
+    } finally {release.resolve();}
+    assert.equal((await first).data.note_entry_id,id);
+    assert.equal((await call(path+'/segments/1',opts)).data.note_entry_id,id);
     for(const route of [path+'/retry',path+'/finish'])assert.equal((await call(route,{method:'POST'})).data.note_entry_id,id);
     await call('/recordings');assert.equal((await call(path)).data.title,'阳台的绿萝该浇水了。');
     const notes=(await app.db.prepare('SELECT text,version FROM matrix_note_entries WHERE id=?').bind(id).all()).results;

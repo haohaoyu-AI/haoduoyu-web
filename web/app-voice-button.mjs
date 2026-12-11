@@ -694,7 +694,8 @@ async function processNative(id, event, liveText, recover = false) {
     if (!row.blob || !row.owner || document.hidden || row.owner !== voiceOwner()) return;
     nativeFailures.delete(id);
     paintNativeUploads();
-    if (row.libraryStartedAt && state.recordingLibrary) {
+    if (row.libraryStartedAt) {
+      if (!state.recordingLibrary) return;
       const duration = Number(row.duration) || 1;
       const result = await recordingLibraryHooks().saveHeld(row.blob, row.libraryStartedAt, duration, row.id);
       await persistNative({ id, owner: row.owner, saved: true });

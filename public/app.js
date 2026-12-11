@@ -24432,7 +24432,8 @@ async function processNative(id2, event, liveText, recover = false) {
     if (!row.blob || !row.owner || document.hidden || row.owner !== voiceOwner()) return;
     nativeFailures.delete(id2);
     paintNativeUploads();
-    if (row.libraryStartedAt && state.recordingLibrary) {
+    if (row.libraryStartedAt) {
+      if (!state.recordingLibrary) return;
       const duration3 = Number(row.duration) || 1;
       const result = await recordingLibraryHooks().saveHeld(row.blob, row.libraryStartedAt, duration3, row.id);
       await persistNative({ id: id2, owner: row.owner, saved: true });

@@ -933,7 +933,12 @@ test('录音库开启时原生按住说话只提交原声并沿用同一录音�
   const { id } = f.messages[0];
   await f.signal('started');
   await f.run('voiceSession.recordingAt -= 900; voiceFinish(false)');
+  f.run('state.recordingLibrary = false');
   await f.signal('finished', { base64: 'AQID', durationMs: 900 });
+  assert.equal(f.uploads.length, 0, 'disabling the library must never send its pending file to the old transcriber');
+  assert.ok(f.disk.get(id).blob);
+  f.run('state.recordingLibrary = true');
+  await f.run('resumeNative()');
   await f.signal('finished', { base64: 'AQID', durationMs: 900 });
   assert.deepEqual(JSON.parse(JSON.stringify(f.saved)), [{ size: 3, id, duration: 900 }]);
   assert.equal(f.uploads.length, 0);
