@@ -362,6 +362,12 @@ function speechCharacters(value,limit=41) {
   for(const match of (value||'').matchAll(tokens))if(match[1]&&++count>=limit)break;
   return count;
 }
+// 仅文件模型返回整句常见片尾词时留给本人确认，保留真实原声和文字。
+function unconfirmedOutro(segments,transcript) {
+  if(!segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note'&&!seg.model?.startsWith('chirp')))return false;
+  const words=transcript.replace(/\[\d{1,3}:\d{2}(?::\d{2})?\]/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
+  return /^(?:谢谢观看|请不吝点赞订阅(?:转发打赏支持明镜与点点栏目)?|字幕由.{1,32}提供)$/u.test(words);
+}
 function sparseRecording(transcript,duration) {
   const chars=speechCharacters(transcript);
   return duration>=60_000&&chars>0&&chars<=40&&chars*60_000<8*duration;
@@ -417,6 +423,7 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   let error=failed?.error||(!pending&&!transcript?NO_SPEECH:null);
   if(!error&&!pending&&!confirm) {
     if(row.mode==='note'&&(segments.some(seg=>seg.model?.startsWith('manual:'))||/^[（(【\[]?(?:咳嗽声?|咳咳|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim())))error=SAVE_NOTE;
+    if(unconfirmedOutro(segments,transcript))error=row.mode==='note'?SAVE_NOTE:SPARSE;
     if(segments.some(seg=>seg.error===PARTIAL))error=PARTIAL;
     else if(row.mode!=='note'&&sparseRecording(transcript,heard))error=SPARSE;
   }

@@ -300,6 +300,18 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     }
   });
 
+  await t.test('文件模型孤立的片尾词留待确认，不把普通的谢谢挡住',async()=>{
+    for(const [mode,words] of [['note','谢谢观看。'],['diary','字幕由某人提供。'],['long','请不吝点赞订阅。']]){
+      const id=randomUUID(),path='/recordings/'+id;
+      await call('/recordings',{method:'POST',json:{id,mode,started_at:started}});
+      await call(path+'/segments/1',{method:'PUT',raw:Buffer.from('outro fixture'),headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'}},
+        {REVIEW_AI_FETCH:async()=>Response.json({text:words})});
+      const item=(await call(path+'/finish',{method:'POST'})).data;
+      assert.equal(item.status,'failed');assert.ok(item.transcript.includes(words));
+      assert.equal(item.confirmation,mode==='note'?'save-note':'content');assert.equal(item.note_entry_id,null);
+    }
+  });
+
   await t.test('短录音识别判空后保留原声且不自动转写',async()=>{
     const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
     await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started}});
