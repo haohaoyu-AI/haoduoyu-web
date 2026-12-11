@@ -24,7 +24,7 @@ export function cleanRecordingTranscript(text) {
 }
 export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordingType}={}) {
   const instructions=(recordingType?recordingInstructions:'中文语音速记，按原话顺序转写，保留应答、否定、自我纠正和数字，听不清标注。')+
-    (startMinute===undefined?'':timeInstructions+startMinute+':00。')+outputInstructions;
+    (startMinute===undefined?'':timeInstructions+startMinute+':00。');
   return withKeys(db,env,'audio',async ({type,key})=>{
     const init={method:'POST',signal:AbortSignal.timeout(180000)};
     let model,response,text;
@@ -46,13 +46,14 @@ export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordin
         headers['Content-Type']='multipart/form-data; boundary='+boundary;
       } else {
         body=new FormData();body.set('file',audio,audioFiles[audio.type]);body.set('model',model);body.set('language','zh');
+        body.set('prompt',instructions);
       }
       response=await checkedFetch(fetcher,'https://api.openai.com/v1/audio/transcriptions',{...init,headers,body});
       if(response.ok)text=(await response.json()).text;
     }else{
       model=env.GEMINI_FLASH_MODEL||'gemini-3.1-flash-lite';
       response=await checkedFetch(fetcher,'https://generativelanguage.googleapis.com/v1beta/models/'+encodeURIComponent(model)+':generateContent',
-        {...init,headers:{'x-goog-api-key':key,'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:instructions},
+        {...init,headers:{'x-goog-api-key':key,'Content-Type':'application/json'},body:JSON.stringify({contents:[{parts:[{text:instructions+outputInstructions},
           {inline_data:{mime_type:recordingType||audio.type,data:(recordingType?Buffer.from(audio.buffer,audio.byteOffset,audio.byteLength):Buffer.from(await audio.arrayBuffer())).toString('base64')}}]}],generationConfig:{maxOutputTokens:8192}})});
       if(response.ok){
         const first=(await response.json()).candidates?.[0];
@@ -60,6 +61,6 @@ export async function transcribeAudio(db,env,audio,fetcher,startMinute,{recordin
       }
     }
     if(typeof text!=='string'||text.includes(key))throw fail(502,'SPEECH_UPSTREAM_ERROR','长录音识别失败，请稍后再试。');
-    return {text:!recordingType&&promptEcho(text,instructions)?'':text.trim(),model};
+    return {text:!recordingType&&promptEcho(text,instructions+outputInstructions)?'':text.trim(),model};
   },'openai',recordingType?1:2);
 }

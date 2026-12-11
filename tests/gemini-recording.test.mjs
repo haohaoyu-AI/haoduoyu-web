@@ -66,13 +66,14 @@ test('choosing Gemini without a server Gemini key is refused before any call',as
 test('the desktop recording piece is transcribed with OpenAI and summarised with the 录音整理 model',async t=>{
   const {db,env,origin,headers,calls}=setup(t);
   const audio=new Uint8Array([0xff,0xfb,0x50,0xc4,1,2,3,4]);
-  const response=await handleRecordingProcess(db,new Request(origin+'/recording/process',{method:'POST',headers:{...headers,'Content-Type':'audio/mpeg'},body:audio}),env,origin);
+  const response=await handleRecordingProcess(db,new Request(origin+'/recording/process',{method:'POST',headers:{...headers,'Content-Type':'audio/mpeg','X-Recording-Start-Minute':'8'},body:audio}),env,origin);
   const data=(await response.json()).data;
   assert.equal(data.transcript,'明天上午把样片发给编辑。');
   assert.match(data.analysis,/发样片/);
   assert.equal(data.model,'synthetic-model');
   assert.match(calls[0].url,/\/v1\/audio\/transcriptions$/);
   assert.equal(calls[0].init.headers.Authorization,'Bearer '+env.OPENAI_API_KEY);
+  assert.equal(calls[0].init.body.get('prompt'),'中文语音速记，按原话顺序转写，保留应答、否定、自我纠正和数字，听不清标注。请按分:秒标注时间，整段起点为 8:00。');
   assert.match(calls[1].url,/\/v1\/responses$/);
   assert.match(JSON.parse(calls[1].init.body).input[1].content,/样片/);
   await assert.rejects(handleRecordingProcess(db,new Request(origin+'/recording/process',{method:'POST',headers:{...headers,'Content-Type':'text/plain'},body:audio}),env,origin),
