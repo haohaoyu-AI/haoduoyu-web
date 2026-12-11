@@ -24,8 +24,5 @@
     "miniflare": "4.20260730.0",
     "drizzle-orm": "0.44.7",
     "drizzle-kit": "0.31.5"
-  },
-  "dependencies": {
-    "mediabunny": "1.66.7"
   }
 }

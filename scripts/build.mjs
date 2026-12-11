@@ -113,8 +113,7 @@ assert.equal(relative(root,dist),'dist','Build output must remain inside this pr
 const output=target==='platform'?dist:resolve(dist,'cloudflare');
 const entry=target==='platform'?resolve(output,'server/index.js'):resolve(output,'index.js');
 await rm(output,{recursive:true,force:true});await mkdir(dirname(entry),{recursive:true});
-// Keep dependency paths identical when an isolated checkout shares node_modules.
-await build({entryPoints:[resolve(root,'src/worker.mjs')],bundle:true,preserveSymlinks:true,format:'esm',platform:'neutral',external:['node:*'],target:'es2022',outfile:entry});
+await build({entryPoints:[resolve(root,'src/worker.mjs')],bundle:true,format:'esm',platform:'neutral',external:['node:*'],target:'es2022',outfile:entry});
 if(target==='platform') {
   await mkdir(resolve(output,'.openai'),{recursive:true});
   await cp(resolve(root,'.openai/hosting.json'),resolve(output,'.openai/hosting.json'));

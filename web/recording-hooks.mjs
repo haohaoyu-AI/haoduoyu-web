@@ -1,7 +1,7 @@
 // 碎碎念页和说话按钮只经过这一层，避免和录音库互相引用。
 const hooks = {
   openSheet() {},
-  saveHeld(...args) { return import('./recording-library.mjs').then(module => module.saveHeld(...args)); },
+  archiveHeld() {},
   ensureTab() {},
   render() {},
   clearHeader() {},

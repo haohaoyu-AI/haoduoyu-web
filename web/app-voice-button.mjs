@@ -3,7 +3,7 @@ import { nativePcmStream } from './core/native-record-pcm.mjs';
 import { nativeRecordStorage } from './core/native-record-storage.mjs';
 import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
 import { navigate } from './controller.mjs';
-import { saveRecordedNote, editFloatingNote, loadFloatingNotes, newFloatingNote, sendFloatingNote } from './daily-notes-controller.mjs';
+import { saveRecordedNote, editFloatingNote, loadFloatingNotes, newFloatingNote, sendFloatingNote, floatingNotesSnapshot } from './daily-notes-controller.mjs';
 import { recordingLibraryHooks } from './recording-hooks.mjs';
 import { haptic } from './core/touch-feedback.mjs';
 import { toast } from './ui/toast.mjs';
@@ -694,16 +694,6 @@ async function processNative(id, event, liveText, recover = false) {
     if (!row.blob || !row.owner || document.hidden || row.owner !== voiceOwner()) return;
     nativeFailures.delete(id);
     paintNativeUploads();
-    if (row.libraryStartedAt) {
-      if (!state.recordingLibrary) return;
-      const duration = Number(row.duration) || 1;
-      const result = await recordingLibraryHooks().saveHeld(row.blob, row.libraryStartedAt, duration, row.id);
-      await persistNative({ id, owner: row.owner, saved: true });
-      recovering.delete(id);
-      sendNativeRecord(id, 'ack');
-      toast(result.status_label, result.status === 'failed');
-      return 'saved';
-    }
     if (!row.text) {
       const heard = row.blob.size ? await voiceUpload(row.blob, { 'X-Audio-Duration-Ms': String(row.duration) }) : '';
       row.text = heard || row.draft || '';
@@ -813,7 +803,6 @@ async function voiceStart(event) {
     window.__haoduoyuNativeRecord = onNativeRecord;
     voicePaint();
     const row = { id: s.nativeId, owner: voiceOwner() };
-    if (state.recordingLibrary) row.libraryStartedAt = s.startedAt;
     void persistNative(row);
     s.limit = setTimeout(() => cancelNative(s, '麦克风还没准备好，请再按一次。'), 2000);
     s.streamRequested = window.HaoduoyuApp.nativeRecordStream === true;
@@ -981,23 +970,6 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   return text.trim();
 }
 
-async function finishHeldNote(s, endedAt, recorderStopped) {
-  await recorderStopped;
-  const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
-  voiceStopAll(s);
-  try {
-    const start = s.recordingAt || s.startedAt;
-    const result = await recordingLibraryHooks().saveHeld(blob, start, Math.max(1, endedAt - start));
-    toast(result.status_label, result.status === 'failed');
-    if (result.note_entry_id) {
-      setDailyNotesRouteDate('');
-      if (state.page !== 'notes') await navigate('notes');
-      await loadFloatingNotes();
-    }
-  } catch (error) { toast(error?.message || '音频已留在这台设备上', true); }
-  voiceSession = null; voicePaint(); voiceScheduleWarm();
-}
-
 async function voiceFinish(cancel) {
   const s = voiceSession;
   if (!s || s.done) return;
@@ -1027,7 +999,6 @@ async function voiceFinish(cancel) {
   // Press-to-release length. Waiting for the last caption must not push a 53-second take over 55 seconds.
   const endedAt = Date.now();
   const recorderStopped = voiceStopRecorder(s);
-  if (state.recordingLibrary) return finishHeldNote(s, endedAt, recorderStopped);
   let text = '';
   try {
     let liveText = s.text();
@@ -1064,18 +1035,26 @@ async function voiceFinish(cancel) {
     voiceScheduleWarm();
     return;
   }
+  if (state.recordingLibrary) await recorderStopped;
+  const held = state.recordingLibrary && s.chunks?.length ? {
+    blob: new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' }),
+    startedAt: s.recordingAt || s.startedAt, durationMs: Math.max(0, endedAt - (s.recordingAt || s.startedAt)),
+  } : null;
   voiceStopAll(s);
-  await voiceSaveText(text);
+  await voiceSaveText(text, held);
 }
 
-async function voiceSaveText(text) {
+async function voiceSaveText(text, held = null) {
   if (!text) {
     voiceSession = null; voicePaint(); toast('没有听清，请再说一次。', true); voiceScheduleWarm(); return;
   }
   try {
     await loadFloatingNotes();
     newFloatingNote(); editFloatingNote(text);
+    const snap = floatingNotesSnapshot();
+    const noteId = snap?.item?.id || '';
     await sendFloatingNote();
+    if (held && noteId) void recordingLibraryHooks().archiveHeld({ ...held, text, noteId }).catch(() => {});
   } catch {
     voiceSession = null; voicePaint();
     toast('没存进去，请复制这段话再试：' + text, true);

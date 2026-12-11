@@ -1,4 +1,3 @@
-import {archivedRecordingLock} from './recording-dependency-projection.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -135,7 +134,7 @@ async function archivedWorker(t, ref) {
     {cwd: root, maxBuffer: 10 * 1024 * 1024});
   execFileSync('tar', ['-x', '-C', dir], {input: archive});
   const archivedLock = await readFile(join(dir, 'package-lock.json'));
-  assert.ok(archivedLock.equals(archivedRecordingLock(await readFile(new URL('package-lock.json', root)))),
+  assert.ok(archivedLock.equals(await readFile(new URL('package-lock.json', root))),
     'the archived build uses the current locked dependencies');
   await symlink(join(fileURLToPath(root), 'node_modules'), join(dir, 'node_modules'), 'dir');
   execFileSync(process.execPath, [join(dir, 'scripts/build.mjs')], {cwd: dir});

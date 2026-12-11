@@ -104,8 +104,7 @@ test('current reviewed Worker matches a fresh isolated deterministic build indep
     await cp(join(root,path),join(copy,path),{recursive:true});
   await symlink(join(root,'node_modules'),join(copy,'node_modules'),'dir');
   execFileSync(process.execPath,['scripts/build.mjs'],{cwd:copy,timeout:60000,env:{PATH:process.env.PATH},stdio:'pipe'});
-  const isolatedWorker=await readFile(join(copy,'dist/server/index.js'));
-  assert.ok(isolatedWorker.equals(await readFile(join(root,'dist/server/index.js'))),
+  assert.deepEqual(await readFile(join(copy,'dist/server/index.js')),await readFile(join(root,'dist/server/index.js')),
     'the current artifact is checked independently from all historical release pins');
   assert.equal(await readFile(join(copy,'public/app.js'),'utf8'),read('public/app.js'),'independent build matches the actual reviewed JavaScript bundle');
 });

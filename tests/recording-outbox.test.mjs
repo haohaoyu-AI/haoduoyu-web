@@ -178,19 +178,27 @@ test('切段时麦克风断开仍只上传一次并结束', async () => {
   assert.equal(app.shared.calls[0].bytes, 'utterance');
 });
 
-test('online and offline notes send only original audio to the recording endpoint', async () => {
+test('Google 判空在补传后仍保留，轻声识别出的文字照常保存', async () => {
   const app = await client();
+  const finish = `finishLibraryNote({startedAt: Date.now()}, new Blob(['audio'], {type:'audio/webm'}), 8000, 0.004)`;
   app.run('init_recording_library()');
-  const finish = "finishLibraryNote({startedAt: Date.now()}, new Blob(['audio'], {type:'audio/webm'}), 8000, 0.004)";
+  app.shared.speechResponse = { data: { text: '' } };
   app.shared.failUpload = true;
   await assert.rejects(app.run(finish));
+  assert.equal(app.rows.values().next().value.noSpeech, true);
   app.shared.failUpload = false;
   await app.run('flushOutbox()');
-  await app.run(finish);
-  assert.ok(app.shared.calls.every(call => !call.path.includes('speech/transcribe') && !call.path.includes('note-entries')));
-  const uploads = app.shared.calls.filter(call => call.method === 'PUT');
-  assert.deepEqual(uploads.map(call => call.bytes), ['audio', 'audio', 'audio']);
-  assert.equal(uploads[0].path, uploads[1].path);
+  for (const upload of app.shared.calls.filter(call => call.method === 'PUT')) {
+    assert.equal(upload.level, '0.004');
+    assert.equal(upload.speech, 'empty');
+  }
+  for (const [response,expected] of [[{data:{text:'轻声记一句'}},'轻声记一句'], [{},undefined]]) {
+    app.shared.calls.length = 0;
+    app.shared.speechResponse = response;
+    await app.run(finish);
+    assert.equal(app.shared.calls.find(call => call.path === '/recordings').body.transcript, expected);
+    assert.equal(app.shared.calls.at(-1).speech, undefined, '只有识别成功且无文字才标记为没听到说话');
+  }
 });
 
 test('offline audio still uploads when the browser cannot measure volume; an invalid receipt retains the original', async () => {

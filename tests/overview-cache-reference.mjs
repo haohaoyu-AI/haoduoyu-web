@@ -1,4 +1,3 @@
-import {archivedRecordingLock} from './recording-dependency-projection.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
@@ -15,7 +14,7 @@ export async function referenceWorker(t, baseline = CACHE_BASELINE) {
   const archive = execFileSync('git', ['archive', '--format=tar', baseline], {cwd: root, maxBuffer: 10 * 1024 * 1024});
   execFileSync('tar', ['-x', '-C', directory], {input: archive});
   // No new historical build code or dependencies are executed here.
-  assert.deepEqual(await readFile(join(directory, 'package-lock.json')), archivedRecordingLock(await readFile(join(root, 'package-lock.json'))));
+  assert.deepEqual(await readFile(join(directory, 'package-lock.json')), await readFile(join(root, 'package-lock.json')));
   // Phase 4a adds a frontend step to the current build. Historical workers
   // must still execute exactly the previously reviewed standalone build.
   const historicalBuild = await readFile(join(directory, 'scripts/build.mjs'));

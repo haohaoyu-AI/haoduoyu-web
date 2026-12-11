@@ -1,9 +1,12 @@
 // 临时音频层。现在用另一份独立的 D1（绑定 RECORDING_AUDIO），按块存放。
 // 以后换成 R2 只改这一层：put / get / remove / bytesUsed 的调用方不变。
 // 这份库不进网站备份，也没有写进 drizzle 日志（日志里的 SQL 会在主库上整份执行）。
+import {createHash} from 'node:crypto';
+import {RECORDING_PART_BYTES} from '../shared/recording-level.mjs';
 import {fail} from './security.mjs';
 
-export const AUDIO_CHUNK_BYTES=1_900_000;
+// 十六进制参数由原生 Buffer 编码，避免 D1 把每个字节扩成一个 JSON 数字。
+export const AUDIO_CHUNK_BYTES=900_000;
 export const AUDIO_CACHE_BYTES=400*1024*1024;
 export const AUDIO_DDL=Object.freeze([
   'CREATE TABLE IF NOT EXISTS `recording_audio` (\n'+
@@ -42,15 +45,29 @@ export function audioStoreFor(env) {
       // 删除和写入放在同一次 batch 里。分开执行时，插入失败会把原来的音频先删掉。
       const batch=[db.prepare('DELETE FROM recording_audio WHERE audio_key=?').bind(key)];
       for(let part=0,offset=0;offset<data.byteLength;part++,offset+=AUDIO_CHUNK_BYTES) {
-        batch.push(db.prepare('INSERT INTO recording_audio(audio_key,part,bytes) VALUES(?,?,?)').bind(key,part,data.subarray(offset,offset+AUDIO_CHUNK_BYTES)));
+        batch.push(db.prepare('INSERT INTO recording_audio(audio_key,part,bytes) VALUES(?,?,unhex(?))').bind(key,part,Buffer.from(data.buffer,data.byteOffset+offset,Math.min(AUDIO_CHUNK_BYTES,data.length-offset)).toString('hex')));
       }
       await db.batch(batch);
       return data.byteLength;
     },
+    async putPart(key,index,bytes) {
+      await ensure(db);
+      const part=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+      const hash=createHash('sha512').update(part).digest('hex');
+      await db.prepare(`INSERT INTO recording_audio(audio_key,part,bytes) VALUES(?,?,unhex(?)),(?,?,unhex(?))
+        ON CONFLICT(audio_key,part) DO NOTHING`).bind(key,index,part.toString('hex'),key+':checks',index,hash).run();
+    },
+    async partsMatch(key,bytes) {
+      await ensure(db);
+      const {results}=await db.prepare('SELECT part,hex(bytes) AS hash FROM recording_audio WHERE audio_key=? ORDER BY part').bind(key+':checks').all();
+      return results.length===Math.ceil(bytes.length/RECORDING_PART_BYTES)&&results.every(({part,hash},i)=>
+        part===i&&createHash('sha512').update(bytes.subarray(i*RECORDING_PART_BYTES,(i+1)*RECORDING_PART_BYTES)).digest('hex')===hash.toLowerCase());
+    },
     async get(key) {
       await ensure(db);
-      const rows=(await db.prepare('SELECT bytes FROM recording_audio WHERE audio_key=? ORDER BY part').bind(key).all()).results||[];
-      const parts=rows.map(row=>asBytes(row.bytes));
+      // 旧库可能有 1.9 MB 的块，仍按原来的 BLOB 方式读取。新块使用较省 CPU 的字符串传输。
+      const rows=(await db.prepare('SELECT CASE WHEN length(bytes)<=900000 THEN hex(bytes) ELSE bytes END AS bytes FROM recording_audio WHERE audio_key=? ORDER BY part').bind(key).all()).results||[];
+      const parts=rows.map(row=>typeof row.bytes==='string'?Buffer.from(row.bytes,'hex'):asBytes(row.bytes));
       const total=parts.reduce((sum,part)=>sum+part.byteLength,0);
       const out=new Uint8Array(total);
       let offset=0;

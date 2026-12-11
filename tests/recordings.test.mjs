@@ -33,19 +33,19 @@ function fakeAi() {
   const calls=[];
   let tiny=0;
   const fetch=async(url,init)=>{
-    if(String(url).endsWith('/token'))return Response.json({access_token:'synthetic-token',expires_in:3600});
-    if(String(url).includes(':recognize')) {
-      const body=JSON.parse(init.body),bytes=Buffer.from(body.content,'base64');
-      const primary=body.config.model==='long';
-      if(primary)calls.push('recognize');
-      if(bytes.length<=3&&primary&&++tiny<=2)return new Response('unavailable',{status:503});
-      const raw=bytes.toString();
-      if(['retained-audio','tap-or-quiet-speech','ambient'].includes(raw))return Response.json({metadata:{totalBilledDuration:'5s'}});
-      const transcript=bytes.length<=3?'第二次转写成功。':bytes.length>=1000?
-        '[00:00] 开场。[06:40] 供给。[24:15] 需求。[51:30] 货币。[1:22:05] 政策。[1:47:50] 小结。':'阳台的绿萝该浇水了。';
-      return Response.json({results:[{alternatives:[{transcript,confidence:raw==='unclear'?0.4:0.96}]}]});
-    }
     calls.push(String(url));
+    if(String(url).includes('/audio/transcriptions')) {
+      const form=init.body instanceof FormData?init.body:await new Response(init.body,{headers:init.headers}).formData();
+      const file=form.get('file');
+      const size=(await file.arrayBuffer()).byteLength;
+      if(size<=3) {
+        tiny+=1;
+        if(tiny<=2) return new Response(JSON.stringify({error:{message:'tiny'}}),{status:400,headers:{'Content-Type':'application/json'}});
+        return Response.json({text:'第二次转写成功。'});
+      }
+      if(size>=1000) return Response.json({text:'[00:00] 开场。[06:40] 供给。[24:15] 需求。[51:30] 货币。[1:22:05] 政策。[1:47:50] 小结。'});
+      return Response.json({text:'阳台的绿萝该浇水了。'});
+    }
     if(String(url).includes('/v1/responses')) {
       return Response.json({status:'completed',usage:{input_tokens:12,output_tokens:30},output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
         title:'宏观经济学 第 7 讲',one_line:'供给、需求和货币放在一节课里讲完。',
@@ -56,9 +56,7 @@ function fakeAi() {
     }
     return new Response('unexpected',{status:500});
   };
-  const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048});
-  const credential=JSON.stringify({client_email:'mock@example.test',project_id:'test',private_key:privateKey.export({format:'pem',type:'pkcs8'})});
-  return {fetch,calls,speech:{SPEECH_FETCH:fetch,GCP_SPEECH_SERVICE_ACCOUNT:credential}};
+  return {fetch,calls};
 }
 
 function ed25519Keypair() {
@@ -122,7 +120,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal((await app.request('/api/v1/auth/me',{session})).data.recordingLibrary,undefined);
   const ai=fakeAi(),audio=audioDb(),kp=ed25519Keypair();
   const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,
-    ...ai.speech,REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
+    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
   async function call(path,{method='GET',json,raw,headers={},auth=true,csrf=false,origin=true}={},extra) {
     const h={...headers};
     if(auth)h.Cookie=session.cookie;
@@ -161,11 +159,11 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
       const id=randomUUID(),path='/recordings/'+id;
       await call('/recordings',{method:'POST',json:{id,mode,started_at:started}});
       const audio=Buffer.from('retained-audio');
-      const put={method:'PUT',raw:audio,headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.0004','X-Segment-Duration-Ms':'8000'}};
+      const put={method:'PUT',raw:audio,headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0','X-Segment-Duration-Ms':'8000'}};
       const segment=await call(path+'/segments/1',put);
       assert.equal(segment.status,200);
       assert.equal(segment.data.segments[0].transcript,'');
-      for(const action of ['finish','retry','finish']) {
+      for(const action of mode==='note'?['finish']:['finish','retry','finish']) {
         const {data}=await call(path+'/'+action,{method:'POST'});
         assert.equal(data.status,'failed');
         assert.equal(data.status_label,'没听到说话');
@@ -182,7 +180,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
       assert.ok(removed.data.deleted_at);
       assert.equal((await call(path+'/retry',{method:'POST'})).error.code,'DELETED');
     }
-    assert.equal(ai.calls.length,before+3,'each original is assessed once and never organized');
+    assert.equal(ai.calls.length,before,'silence never needs a provider');
   });
 
   await t.test('短录音识别判空后保留原声且不自动转写',async()=>{
@@ -199,39 +197,60 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(ai.calls.length,before);
     const retried=await call(path+'/segments/1',{method:'PUT',raw,headers});
     assert.equal(retried.data.status,'failed');
-    assert.equal((await call(path+'/retry',{method:'POST'})).data.note_entry_id,null);
-    assert.equal(ai.calls.length,before);
+    const preview=(await call(path+'/retry',{method:'POST'})).data;
+    assert.equal(preview.note_entry_id,null);assert.equal(preview.confirmation,'save-note');assert.equal(preview.status,'failed');
+    assert.match(preview.transcript,/绿萝/);
+    for(const action of ['finish','retry'])assert.equal((await call(path+'/'+action,{method:'POST'})).data.confirmation,'save-note');
+    await call('/recordings',{csrf:true});
+    assert.equal((await app.db.prepare('SELECT COUNT(*) AS n FROM matrix_note_entries WHERE id=?').bind(id).first()).n,0);
+    for(let i=0;i<2;i++)assert.equal((await call(path+'/confirm',{method:'POST'})).data.note_entry_id,id);
+    assert.equal((await app.db.prepare('SELECT version FROM matrix_note_entries WHERE id=?').bind(id).first()).version,1);
+    assert.equal(ai.calls.length,before+1);
     const replaced=await call(path+'/segments/1',{method:'PUT',raw:Buffer.from('different'),headers});
     assert.equal(replaced.error.code,'SEGMENT_CONFLICT');
   });
 
-  await t.test('uncertain speech keeps audio and only an explicit retry can reassess it',async()=>{
-    const id=randomUUID(),path='/recordings/'+id;
+  await t.test('断线补传的原声分块要全部匹配，只转写一次',async()=>{
+    const id=randomUUID(),path='/recordings/'+id+'/segments/1',bytes=randomBytes(70000),before=ai.calls.length;
     await call('/recordings',{method:'POST',json:{id,mode:'diary',started_at:started}});
-    const raw=Buffer.from('unclear'),headers={'Content-Type':'audio/webm'};
-    const before=ai.calls.length;
-    const put=await call(path+'/segments/1',{method:'PUT',raw,headers});
-    assert.equal(put.data.error,'没听清，点重试');
-    await call(path+'/segments/1',{method:'PUT',raw,headers});
-    await app.db.prepare('UPDATE matrix_recordings SET updated_at=? WHERE id=?').bind(started-3600000,id).run();
-    await call('/recordings',{csrf:true});
+    const headers={'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000','X-Audio-Bytes':String(bytes.length),
+      'X-Audio-Sha256':createHash('sha256').update(bytes).digest('hex')};
+    const part=(index,data)=>call(path+'/parts/'+index,{method:'PUT',raw:data,headers});
+    const finish=raw=>call(path,{method:'PUT',raw,headers:{...headers,'X-Audio-Staged':'1'}});
+    assert.equal((await part(0,bytes.subarray(0,65536))).status,200);
+    assert.equal((await finish(bytes)).error.code,'AUDIO_INCOMPLETE');
+    assert.equal((await part(0,bytes.subarray(0,65536))).status,200);
+    assert.equal((await part(1,bytes.subarray(65536))).status,200);
+    assert.equal((await finish(Buffer.alloc(bytes.length))).error.code,'AUDIO_INCOMPLETE');
+    assert.equal((await finish(bytes)).status,200);
+    assert.equal((await finish(bytes)).status,200);
     assert.equal(ai.calls.length,before+1);
-    assert.equal((await call(path+'/retry',{method:'POST'})).data.transcript,'');
-    assert.equal(ai.calls.length,before+2);
-    assert.deepEqual((await call(path+'/audio')).bytes,raw);
+    assert.deepEqual((await call(path+'/audio')).bytes,bytes);
   });
-
+  await t.test('Google 只听到咳嗽的名字时保留文字，让主人确认',async()=>{
+    const id=randomUUID(),before=ai.calls.length;
+    await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,transcript:'咳嗽。'}});
+    const {data}=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.from('cough'),headers:{'Content-Type':'audio/webm'}});
+    assert.equal(data.confirmation,'save-note');assert.equal(data.note_entry_id,null);assert.equal(data.transcript,'咳嗽。');
+    assert.equal(ai.calls.length,before);
+  });
+  await t.test('quiet Google words are used directly without a second model',async()=>{
+    const id=randomUUID(),before=ai.calls.length;
+    await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,transcript:'谢谢'}});
+    const {data}=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.from('soft'),headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.00001'}});
+    assert.equal(data.note_entry_id,id);assert.equal(data.transcript,'谢谢');assert.equal(ai.calls.length,before);
+  });
   await t.test('one verified recording creates exactly one note across retries and devices',async()=>{
     const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('quiet words');
     const headers={'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.0001'};
-    const created=await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,title:'未确认',transcript:'未确认'}});
+    const created=await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,title:'随手记'}});
     assert.equal(created.data.status,'recording');
-    assert.equal(created.data.title,'');
+    assert.equal(created.data.title,'随手记');
     const before=ai.calls.length;
     const entered=Promise.withResolvers(),release=Promise.withResolvers();
     const opts={method:'PUT',raw,headers};
-    const first=call(path+'/segments/1',opts,{SPEECH_FETCH:async(url,init)=>{
-      if(url.includes(':recognize')){entered.resolve();await release.promise;}
+    const first=call(path+'/segments/1',opts,{REVIEW_AI_FETCH:async(url,init)=>{
+      if(url.includes('/audio/transcriptions')){entered.resolve();await release.promise;}
       return ai.fetch(url,init);
     }});
     await entered.promise;
@@ -247,17 +266,18 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.deepEqual(notes,[{text:'阳台的绿萝该浇水了。',version:1}]);
     assert.equal(ai.calls.length,before+1);
   });
-  await t.test('legacy unverified text in an unfinished long recording cannot enter organization',async()=>{
-    const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('ambient');
-    await call('/recordings',{method:'POST',json:{id,mode:'long',started_at:started}});
-    await call(path+'/segments/1',{method:'PUT',raw,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'9000'}});
-    await app.db.prepare("UPDATE matrix_recording_segments SET model='gpt-4o-transcribe',transcript='十一、十二。',error=NULL WHERE recording_id=?").bind(id).run();
-    const before=ai.calls.length;
-    const result=await call(path+'/finish',{method:'POST'});
-    assert.equal(result.data.error,'没听到说话');
-    assert.equal(result.data.transcript,'');
-    assert.equal(result.data.organized,null);
-    assert.equal(ai.calls.length,before+1);
+  await t.test('sparse diary stays out of sync until confirmed without retranscribing',async()=>{
+    const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
+    await call('/recordings',{method:'POST',json:{id,mode:'diary',started_at:started}});
+    await call(path+'/segments/1',{method:'PUT',raw:Buffer.from('noise'),headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'300000'}});
+    const finish=(await call(path+'/finish',{method:'POST'})).data;
+    assert.equal(finish.confirmation,'content');assert.match(finish.transcript,/绿萝/);
+    const route='/recording-sync/diary/'+today;
+    const listed=async()=>(await call(route,{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1'+route})})).data.items.some(item=>item.id===id);
+    assert.equal(await listed(),false);
+    assert.equal((await call(path+'/retry',{method:'POST'})).data.confirmation,'content');
+    assert.equal((await call(path+'/confirm',{method:'POST'})).data.status,'done');
+    assert.equal(await listed(),true);assert.equal(ai.calls.length,before+1);
   });
   await t.test('a silent middle segment preserves speech on both sides and playback timing',async()=>{
     const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
@@ -266,12 +286,13 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
       await call(path+'/segments/'+(index+1),{method:'PUT',raw:Buffer.from(rms?'speech':'ambient'),
         headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':String(rms),'X-Segment-Start-Ms':String(index*300000),'X-Segment-Duration-Ms':'300000'}});
     }
-    const {data}=await call(path+'/finish',{method:'POST'});
+    assert.equal((await call(path+'/finish',{method:'POST'})).data.confirmation,'content');
+    const {data}=await call(path+'/confirm',{method:'POST'});
     assert.equal(data.status_label,'AI 整理好了');
     assert.equal(data.segments[1].transcript,'');
     assert.equal(data.duration_ms,900000);
     assert.match(data.transcript,/^\[00:00\] 阳台.*\n\[10:00\] 阳台/);
-    assert.equal(ai.calls.length,before+4);
+    assert.equal(ai.calls.length,before+3);
   });
   const manual=await call('/recordings',{method:'POST',json:{id:randomUUID(),mode:'diary',source:'web',started_at:started,day_basis:'manual'}});
   assert.equal(manual.data.business_day,yesterday);assert.equal(manual.data.day_basis,'manual');assert.equal(manual.data.drive_state,'pending');
@@ -287,12 +308,13 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   const other=await call('/recordings/'+otherFailed+'/segments/1',{method:'PUT',raw:Buffer.from([4,5,6]),headers:{'Content-Type':'audio/webm'}});
   assert.equal(other.data.status,'failed');
   const retried=await call('/recordings/'+failedId+'/retry',{method:'POST'});
-  assert.equal(retried.status,200);assert.equal(retried.data.status,'done');assert.match(retried.data.transcript,/第二次转写成功/);
+  assert.equal(retried.status,200);assert.equal(retried.data.confirmation,'save-note');assert.match(retried.data.transcript,/第二次转写成功/);
 
   const diaryId=randomUUID();
   assert.equal((await call('/recordings',{method:'POST',json:{id:diaryId,mode:'diary',source:'app',started_at:started-3600_000,business_day:yesterday,day_basis:'manual'}})).status,200);
   const diaryAudio=Buffer.alloc(80,7);
-  const diarySeg=await call('/recordings/'+diaryId+'/segments/1',{method:'PUT',raw:diaryAudio,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'}});
+  await call('/recordings/'+diaryId+'/segments/1',{method:'PUT',raw:diaryAudio,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'}});
+  const diarySeg=await call('/recordings/'+diaryId+'/finish',{method:'POST'});
   assert.equal(diarySeg.data.status,'done');assert.match(diarySeg.data.transcript,/绿萝/);
   assert.doesNotMatch(diarySeg.data.transcript,/\[\d{1,3}:\d{2}\]/);
   assert.equal(diarySeg.data.status_label,'明早 6 点整理进 '+monthDay(yesterday)+' 日记');
@@ -301,7 +323,9 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal((await call('/recordings',{method:'POST',json:{id:longId,mode:'long',source:'desktop',started_at:started-7200_000,duration_ms:0}})).data.status,'recording');
   const saved=await call('/recordings/'+longId+'/segments/1',{method:'PUT',raw:lecture,headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'300000'}});
   assert.equal(saved.data.status,'transcribing');assert.match(saved.data.status_label,/正在转文字 1 段/);
-  const finished=await call('/recordings/'+longId+'/finish',{method:'POST'});
+  const check=await call('/recordings/'+longId+'/finish',{method:'POST'});
+  assert.equal(check.data.confirmation,'content');
+  const finished=await call('/recordings/'+longId+'/confirm',{method:'POST'});
   assert.equal(finished.status,200);assert.equal(finished.data.status,'done');
   assert.equal(finished.data.title,'宏观经济学 第 7 讲');
   assert.equal(finished.data.duration_ms,300000);
@@ -464,7 +488,7 @@ test('manual transcription retry still works after automatic attempts are used u
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
   const ai=fakeAi(),audio=audioDb();
   const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,
-    ...ai.speech,REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key'};
+    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key'};
   async function call(path,{method='GET',json,raw,headers={},csrf=false}={}) {
     const h={...headers,Cookie:session.cookie};
     if(method!=='GET'||csrf)h['X-CSRF-Token']=session.csrfToken;
@@ -488,7 +512,7 @@ test('manual transcription retry still works after automatic attempts are used u
   assert.equal((await app.db.prepare('SELECT attempts,status FROM matrix_recording_segments WHERE recording_id=?').bind(id).first()).attempts,3);
   const retried=await call('/recordings/'+id+'/retry',{method:'POST'});
   assert.equal(retried.status,200);
-  assert.equal(retried.data.status,'done');
+  assert.equal(retried.data.confirmation,'save-note');
   assert.match(retried.data.transcript,/绿萝/);
   const after=await app.db.prepare('SELECT attempts,status FROM matrix_recording_segments WHERE recording_id=?').bind(id).first();
   assert.equal(after.attempts,4);
@@ -500,7 +524,7 @@ test('desktop reports recordings it already archived to Drive, and the US server
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
   const ai=fakeAi(),audio=audioDb(),kp=ed25519Keypair();
   const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,PUBLIC_BUSINESS_MODE:'1',
-    ...ai.speech,REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
+    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
   // 桌面端和调用 /recording/process 时一样：公开工作区的业务头，没有 cookie。
   async function desk(path,{method='GET',json}={},extra) {
     const headers={'X-Public-Business':'1'};

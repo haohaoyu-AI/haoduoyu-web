@@ -1,4 +1,3 @@
-import {archivedRecordingLock} from './recording-dependency-projection.mjs';
 // Isolated synthetic fixture. Product source, the original harness and build
 // output stay untouched. Both views run the real bundle inside Workerd.
 import assert from 'node:assert/strict';
@@ -47,7 +46,7 @@ function historicalAssets() {
 }
 async function baselineBundle() {
   if (historicalBundle) return historicalBundle;
-  assert.deepEqual(historical('package-lock.json'), archivedRecordingLock(await readFile(new URL('../package-lock.json', import.meta.url))));
+  assert.deepEqual(historical('package-lock.json'), await readFile(new URL('../package-lock.json', import.meta.url)));
   historicalBundle = build({
     entryPoints: ['src/worker.mjs'], bundle: true, write: false, format: 'esm',
     platform: 'neutral', target: 'es2022', external: ['node:*'],

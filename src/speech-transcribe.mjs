@@ -194,29 +194,15 @@ export async function handleSpeechTranscribe(db, request, env, origin) {
     const data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn);
     return Response.json({data},{headers:{'Cache-Control':'no-store'}});
   }
-  const {data, model, location} = await recognizeGoogleSpeech(audioBytes,env,fetchFn);
-  const text = (Array.isArray(data?.results) ? data.results : [])
-    .map(item => (typeof item?.alternatives?.[0]?.transcript === 'string' ? item.alternatives[0].transcript : ''))
-    .join('')
-    .trim();
-
-  return Response.json(
-    { data: { text, model, location } },
-    { status: 200, headers: { 'Cache-Control': 'no-store' } }
-  );
-}
-
-// 同一套 Google 凭据和错误处理也服务于录音库。录音库需要读置信度，普通按住说话沿用自己的配置。
-export async function recognizeGoogleSpeech(audioBytes,env,fetchFn,options={}) {
   const sa = parseServiceAccount(env?.GCP_SPEECH_SERVICE_ACCOUNT);
   if (!sa) throw fail(503, 'SPEECH_NOT_CONFIGURED', '语音转文字服务尚未配置密钥');
 
   const location = typeof env?.GCP_SPEECH_LOCATION === 'string' && /^[a-z0-9-]+$/.test(env.GCP_SPEECH_LOCATION.trim())
     ? env.GCP_SPEECH_LOCATION.trim()
     : DEFAULT_LOCATION;
-  const model = options.model || (typeof env?.GCP_SPEECH_MODEL === 'string' && /^[a-z0-9_-]+$/.test(env.GCP_SPEECH_MODEL.trim())
+  const model = typeof env?.GCP_SPEECH_MODEL === 'string' && /^[a-z0-9_-]+$/.test(env.GCP_SPEECH_MODEL.trim())
     ? env.GCP_SPEECH_MODEL.trim()
-    : DEFAULT_MODEL);
+    : DEFAULT_MODEL;
 
   const token = await getAccessToken(sa, fetchFn);
   const endpoint = `https://${location}-speech.googleapis.com/v2/projects/${encodeURIComponent(sa.project_id)}/locations/${encodeURIComponent(location)}/recognizers/_:recognize`;
@@ -231,18 +217,14 @@ export async function recognizeGoogleSpeech(audioBytes,env,fetchFn,options={}) {
         autoDecodingConfig: {},
         model,
         languageCodes: ['cmn-Hans-CN'],
-        features: { enableAutomaticPunctuation: true, ...options.features },
+        features: { enableAutomaticPunctuation: true },
       },
       content: audioBytes.toString('base64'),
     }),
-  },options.splitLong ? 65000 : REQUEST_TIMEOUT_MS);
+  });
 
   if (!upstream.ok) {
-    if (options.splitLong && upstream.status === 400) {
-      const reason = await upstream.json().catch(() => null);
-      if (/duration|too long|longer than|synchronous.*limit|maximum of 60 seconds|payload size/i.test(reason?.error?.message || ''))
-        throw fail(400, 'SPEECH_NEEDS_SPLIT', '需要分段识别');
-    } else await upstream.body?.cancel?.().catch(() => {});
+    await upstream.body?.cancel?.().catch(() => {});
     const status = upstream.status;
     if (status === 401 || status === 403) {
       tokenCache.delete(`${sa.client_email}:${sa.private_key_id}`);
@@ -263,5 +245,13 @@ export async function recognizeGoogleSpeech(audioBytes,env,fetchFn,options={}) {
   } catch {
     throw fail(502, 'SPEECH_UPSTREAM_ERROR', '语音识别返回结果无法解析');
   }
-  return {data,model,location};
+  const text = (Array.isArray(data?.results) ? data.results : [])
+    .map(item => (typeof item?.alternatives?.[0]?.transcript === 'string' ? item.alternatives[0].transcript : ''))
+    .join('')
+    .trim();
+
+  return Response.json(
+    { data: { text, model, location } },
+    { status: 200, headers: { 'Cache-Control': 'no-store' } }
+  );
 }
