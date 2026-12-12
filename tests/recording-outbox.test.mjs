@@ -2,45 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {frontendSource} from './frontend-client.mjs';
-
-function memoryDb() {
-  const rows = new Map(), memory = { rows, full: false };
-  const indexedDB = {
-    open() {
-      const request = { result: null, onsuccess: null, onerror: null, onupgradeneeded: null };
-      const db = {
-        close() {},
-        createObjectStore() {},
-        transaction() {
-          const tx = {
-            oncomplete: null,
-            onerror: null,
-            objectStore() {
-              return {
-                put(row) { if (memory.full) tx.failed = true; else rows.set(row.id, { ...row }); },
-                delete(id) { rows.delete(id); },
-                getAll() {
-                  const req = { result: [...rows.values()], onsuccess: null, onerror: null };
-                  queueMicrotask(() => req.onsuccess && req.onsuccess());
-                  return req;
-                },
-              };
-            },
-          };
-          queueMicrotask(() => tx.failed ? tx.onabort?.() : tx.oncomplete?.());
-          return tx;
-        },
-      };
-      request.result = db;
-      queueMicrotask(() => {
-        request.onupgradeneeded && request.onupgradeneeded();
-        request.onsuccess && request.onsuccess();
-      });
-      return request;
-    },
-  };
-  return Object.assign(memory, { indexedDB });
-}
+import {memoryDb} from './memory-outbox.mjs';
 
 async function client(store = memoryDb()) {
   const shared = { calls: [] };
@@ -377,8 +339,7 @@ test('没出字幕又断网，再点一下后原声留在本机；联网后只�
     assert.equal(store.rows.size, 1, '还断着网就继续留着');
     const reopened = await voiceClient(store);
     reopened.shared.offline = false;
-    await reopened.run('flushOutbox()');
-    await reopened.run('flushOutbox()');
+    await reopened.run('Promise.all([flushOutbox(), flushOutbox()])');
     assert.deepEqual(reopened.paths(), ['POST /recordings', 'PUT /api/v1/recordings/ID/segments/1']);
     assert.equal(reopened.shared.calls[0].body.id, row.recordingId);
     assert.equal(reopened.shared.calls[1].bytes, '原声');
@@ -386,7 +347,7 @@ test('没出字幕又断网，再点一下后原声留在本机；联网后只�
   }
 });
 
-test('等转写时页面被关掉，重开后补传原声；已有文字的只归档到原来那条碎碎念', async () => {
+test('等转写时页面还在处理，不抢着补传；被关掉后重开再补', async () => {
   const waiting = memoryDb(), first = await voiceClient(waiting);
   first.run('fetch = () => new Promise(() => {}); void voiceFinish(false)');
   await new Promise(resolve => setImmediate(resolve));
@@ -395,20 +356,11 @@ test('等转写时页面被关掉，重开后补传原声；已有文字的只�
   await first.run('flushOutbox()');
   assert.deepEqual(first.paths(), [], '这一页还在处理，不抢着补传');
   assert.equal((await first.run('localCards()')).length, 0);
-
-  const store = memoryDb(), app = await voiceClient(store, { text: '合成字幕' });
-  app.run(`saveVoiceNote = async (text, held) => { await recordingLibraryHooks().linkVoice(held.id, text, 'note-1'); return 'draft'; }`);
-  await app.run('voiceFinish(false)');
-  app.shared.offline = false;
-  await app.run('flushOutbox()');
-  assert.deepEqual(app.paths(), [], '文字还没确认，先不归档');
-  const reopened = await voiceClient(store);
+  const reopened = await voiceClient(waiting);
   reopened.shared.offline = false;
   await reopened.run('flushOutbox()');
   assert.deepEqual(reopened.paths(), ['POST /recordings', 'PUT /api/v1/recordings/ID/segments/1']);
-  const { note_entry_id: noteId, transcript } = reopened.shared.calls[0].body;
-  assert.deepEqual([noteId, transcript], ['note-1', '合成字幕'], '带着原来那条的编号，不会另写一条');
-  assert.equal(store.rows.size, 0);
+  assert.equal(waiting.rows.size, 0);
 });
 
 test('服务器听不出文字：点一下录的留着原声，按住说话仍不留；本机存不下时不卡住', async () => {
@@ -454,4 +406,13 @@ test('录满 10 分钟自动停，定时器晚了也按 10 分钟上报；到点
   app.run(`take(); voiceSession.recordingAt = Date.now() - 300; const waits = [], timer = setTimeout;
     setTimeout = (fn, ms) => { waits.push(ms); return timer(fn, ms); }; voiceArmLimit(voiceSession); shared.wait = waits[0]; setTimeout = timer;`);
   assert.ok(app.shared.wait <= 599700, '从开麦算起，不重新等足十分钟');
+});
+
+test('开关还没问到时录的也留下，明确关着才不留', async () => {
+  for (const [flag, kept] of [[null, 1], [true, 1], [false, 0]]) {
+    const store = memoryDb(), app = await voiceClient(store);
+    app.run(`state.recordingLibrary = ${flag}`);
+    await app.run('voiceFinish(false)');
+    assert.equal(store.rows.size, kept, String(flag));
+  }
 });

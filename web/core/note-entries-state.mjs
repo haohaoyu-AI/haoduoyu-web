@@ -245,13 +245,13 @@ function createEntryReadingActions(context) {
 function createEntryEditingActions(context) {
   const {page, entry, entries, emit, stopTimer, schedule, makeEntry} = context;
   const {uuid} = context.options;
-  function start(date, {label = '', labels = label ? [label] : [], transcript = ''} = {}) {
+  function start(date, {label = '', labels = label ? [label] : [], transcript = '', id: given = ''} = {}) {
     const current = page(date);
     if (!validLabels(labels, context.category)) throw new Error('标签无效。');
     if (context.disposed || !transcript && (!current.loaded || !current.canEdit) || date !== dailyNotesToday()) return;
     const existing = entry(current.composerId);
     if (!transcript && existing && persistedVersion(existing) === 0 && !existing.deleted && existing.label === label) return existing;
-    const id = uuid();
+    const id = given || uuid();
     if (!uuidPattern.test(id) || entries.has(id)) throw new Error('暂时无法新建记录，请重试。');
     const item = makeEntry(id, date, current.canEdit);
     item.labels = [...labels]; item.label = item.labels[0] || ''; item.labelKnown = true; item.labelComplete = true;

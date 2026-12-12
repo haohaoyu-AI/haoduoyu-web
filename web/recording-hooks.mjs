@@ -9,6 +9,7 @@ const hooks = {
   holdVoice() {},
   linkVoice() {},
   releaseVoice() {},
+  flushVoices() {},
   ensureTab() {},
   render() {},
   clearHeader() {},

@@ -52,12 +52,13 @@ test('a hanging recordings flag does not block the first shell',async()=>{
   app.run('api=fakeApi;renderLogin=fakeLogin;renderShell=fakeShell;renderInitializationError=()=>{}');
   await app.run('init()');
   assert.equal(shell,1);
-  assert.equal(app.run('state.recordingLibrary'),false);
+  assert.equal(app.run('state.recordingLibrary'),null,'还没问到，录好的原声先留着');
 });
 
 test('没问到录音库开关时记成未知，联网后再问一次；明确关着才算关',async()=>{
   for(const enabled of [true,false]) {
     const app=client(),online=[];let offline=true,asked=0;
+    app.context.sent=[];await app.run('installRecordingLibrary()');app.run('recordingLibraryHooks().flushVoices=()=>sent.push(1)');
     app.context.window.addEventListener=(name,handler)=>{if(name==='online')online.push(handler);};
     app.context.fakeApi=async path=>{
       if(path==='/recordings/enabled'){asked++;if(offline)throw new Error('断网');return {enabled};}
@@ -69,6 +70,7 @@ test('没问到录音库开关时记成未知，联网后再问一次；明确�
     offline=false;for(const handler of online)handler();
     await new Promise(resolve=>setImmediate(resolve));
     assert.equal(asked,2);assert.equal(app.run('state.recordingLibrary'),enabled);
+    assert.equal(app.context.sent.length,enabled?1:0,'不在碎碎念页，问到开着也马上补传');
   }
 });
 

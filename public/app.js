@@ -11638,13 +11638,13 @@ function createEntryReadingActions(context) {
 function createEntryEditingActions(context) {
   const { page, entry, entries, emit: emit2, stopTimer, schedule, makeEntry } = context;
   const { uuid: uuid6 } = context.options;
-  function start(date2, { label = "", labels: labels4 = label ? [label] : [], transcript = "" } = {}) {
+  function start(date2, { label = "", labels: labels4 = label ? [label] : [], transcript = "", id: given = "" } = {}) {
     const current3 = page(date2);
     if (!validLabels(labels4, context.category)) throw new Error("标签无效。");
     if (context.disposed || !transcript && (!current3.loaded || !current3.canEdit) || date2 !== dailyNotesToday()) return;
     const existing = entry(current3.composerId);
     if (!transcript && existing && persistedVersion(existing) === 0 && !existing.deleted && existing.label === label) return existing;
-    const id2 = uuid6();
+    const id2 = given || uuid6();
     if (!uuidPattern6.test(id2) || entries.has(id2)) throw new Error("暂时无法新建记录，请重试。");
     const item = makeEntry(id2, date2, current3.canEdit);
     item.labels = [...labels4];
@@ -14171,26 +14171,30 @@ async function holdVoice({ blob, startedAt, durationMs }) {
     return "";
   }
 }
-async function linkVoice(id2, text, noteId) {
+async function linkVoice(id2, text) {
   const row = heldVoices.get(id2);
   if (!row) return;
-  Object.assign(row, { text, noteId, title: heldTitle(text) });
   try {
-    await outboxPut(row);
+    await outboxPut({ ...row, text, title: heldTitle(text), noteId: id2, waiting: true });
+    heldVoices.delete(id2);
   } catch {
-    await outboxDelete(row.id).catch(() => {
-    });
   }
 }
 async function releaseVoice(id2, patch) {
   const row = heldVoices.get(id2);
-  if (!row) return;
-  if (!patch) await outboxDelete(row.id).catch(() => {
+  if (!patch) await outboxDelete(id2 + ":1").catch(() => {
   });
-  else if (patch.noSpeech) await outboxPut(Object.assign(row, patch)).catch(() => {
+  else if (row && patch.noSpeech) await outboxPut({ ...row, ...patch }).catch(() => {
   });
   heldVoices.delete(id2);
   if (patch && state.recordingLibrary) void refresh(false);
+}
+async function heldNoteSaved(row) {
+  const note = await apiNetwork("/note-entries/" + row.noteId, { headers: { "X-Note-Labels-Version": "3" } });
+  if (note?.id !== row.noteId) throw new Error("碎碎念没读出来");
+  if (!note.deleted && note.text === row.text) return true;
+  await outboxDelete(row.id);
+  return false;
 }
 async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId } = {}) {
   const owner2 = voiceOwner();
@@ -14301,7 +14305,7 @@ async function localCards() {
       duration_ms: row.durationMs || 0,
       business_day: dailyNotesToday(),
       status: "failed",
-      status_label: "还没传上去",
+      status_label: row.waiting ? "等碎碎念存好再归档" : "还没传上去",
       preview: row.text || "",
       audio_store: "none",
       audio_bytes: 0,
@@ -14314,11 +14318,16 @@ async function localCards() {
   }
   return [...byId.values()];
 }
-async function flushOutbox() {
+function flushOutbox() {
+  flushing = flushing.then(sendOutbox, sendOutbox);
+  return flushing;
+}
+async function sendOutbox() {
   const rows2 = await outboxAll().catch(() => []);
   for (const row of rows2) {
     if (row.finish || row.owner && row.owner !== voiceOwner()) continue;
     try {
+      if (row.waiting && !await heldNoteSaved(row)) continue;
       if (row.localOnly) {
         const body4 = {
           id: row.recordingId,
@@ -14597,7 +14606,7 @@ async function rename(id2) {
   }
 }
 function install() {
-  registerRecordingLibrary({ openSheet, archiveHeld, holdVoice, linkVoice, releaseVoice, ensureTab, render, clearHeader });
+  registerRecordingLibrary({ openSheet, archiveHeld, holdVoice, linkVoice, releaseVoice, flushVoices: flushOutbox, ensureTab, render, clearHeader });
   if (installed || typeof document === "undefined") return;
   installed = true;
   document.addEventListener("click", onClick);
@@ -14608,7 +14617,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, libraryOwner, draft2, rec, pendingDelete, playbackWait, heldVoices, heldTitle;
+var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, libraryOwner, draft2, rec, pendingDelete, playbackWait, heldVoices, heldTitle, flushing;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_level();
@@ -14673,6 +14682,7 @@ var init_recording_library = __esm({
     playbackWait = null;
     heldVoices = /* @__PURE__ */ new Map();
     heldTitle = (text) => clip(text || "随手记", 40);
+    flushing = Promise.resolve();
   }
 });
 
@@ -14703,6 +14713,8 @@ var init_recording_hooks = __esm({
       linkVoice() {
       },
       releaseVoice() {
+      },
+      flushVoices() {
       },
       ensureTab() {
       },
@@ -16007,6 +16019,7 @@ function openCategoryNotes(category, expected) {
       await offline.discardUnsentNoteDraft({ kind: "note_entry", category, ...Object.fromEntries(
         draftFields.filter((key) => item[key] !== void 0).map((key) => [key, item[key]])
       ) });
+      await recordingLibraryHooks().releaseVoice(item.id, null);
     },
     onChange: changed3,
     onSaved: (date2, confirmed2, proof) => {
@@ -17331,7 +17344,7 @@ function labelFloatingNote(labels4) {
 function confirmVoiceNote(item, operation2) {
   const voice = voiceDrafts.get(item);
   voiceDrafts.delete(item);
-  if (item.deleted && voice?.held?.id) void recordingLibraryHooks().releaseVoice(voice.held.id, null);
+  if (voice?.held?.id && (item.deleted || item.serverText !== voice.text)) void recordingLibraryHooks().releaseVoice(voice.held.id, null);
   if (item.deleted || operation2.kind !== "put") {
     unarchivedVoiceEdits.delete(item);
     return;
@@ -17355,11 +17368,11 @@ async function saveVoiceNote(text, held, expected, warning) {
   registerDailyNotesEvents();
   ensureDailyNotesStore();
   const legacy2 = ensureDailyNotesStore("life", false), store = entryStores.get("life"), date2 = dailyNotesToday();
-  const item = store.start(date2, { transcript: text });
+  const item = store.start(date2, { transcript: text, id: held?.id });
   if (!item) throw new Error("语音草稿暂不可用。");
   const voice = { text, held, warning, confirmed: false };
   voiceDrafts.set(item, voice);
-  if (held?.id) await recordingLibraryHooks().linkVoice(held.id, text, item.id);
+  if (held?.id) await recordingLibraryHooks().linkVoice(held.id, text);
   if (!hydrationReady.has(store)) await captureNotesDrafts(legacy2, store, "life", item)?.catch(() => {
   });
   if (expected !== notesIdentityNow()) return;
@@ -22907,15 +22920,16 @@ function editingOutsideTodos() {
   return Boolean($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft());
 }
 function loadRecordingFlag(initEpoch) {
+  if (state.recordingLibrary !== true) state.recordingLibrary = null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 800);
+  const timer = setTimeout(() => controller.abort(), 1e4);
   api("/recordings/enabled", { signal: controller.signal }).then((flag) => {
     if (initEpoch !== runtime.sessionEpoch) return;
     state.recordingLibrary = flag?.enabled === true;
     if (state.page === "notes") paintDailyNotesPage();
+    else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
   }).catch(() => {
     if (initEpoch !== runtime.sessionEpoch) return;
-    state.recordingLibrary = null;
     window.addEventListener("online", () => {
       if (initEpoch === runtime.sessionEpoch && state.recordingLibrary === null) loadRecordingFlag(initEpoch);
     }, { once: true });
@@ -23010,6 +23024,7 @@ var init_controller = __esm({
     init_review_controller();
     init_focus_controller();
     init_widget_tags();
+    init_recording_hooks();
     init_touch_feedback();
     reviewHomeHref = "?page=review&account=V%E5%AD%97";
     PAGE_HEADERS = {

@@ -459,6 +459,7 @@ function openCategoryNotes(category, expected) {
       if (expected !== notesIdentityNow()) throw new Error('身份已变化');
       await offline.discardUnsentNoteDraft({kind:'note_entry', category, ...Object.fromEntries(
         draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]]))});
+      await recordingLibraryHooks().releaseVoice(item.id, null);
     },
     onChange: changed, onSaved: (date, confirmed, proof) => {
       if (expected !== notesIdentityNow()) return;
@@ -1547,7 +1548,8 @@ export function labelFloatingNote(labels) {
 function confirmVoiceNote(item, operation) {
   const voice = voiceDrafts.get(item);
   voiceDrafts.delete(item);
-  if (item.deleted && voice?.held?.id) void recordingLibraryHooks().releaseVoice(voice.held.id, null);
+  // 删了，或改过字才存上：本机留的原文和原声一起作废，重开后也不会再传。
+  if (voice?.held?.id && (item.deleted || item.serverText !== voice.text)) void recordingLibraryHooks().releaseVoice(voice.held.id, null);
   if (item.deleted || operation.kind !== 'put') { unarchivedVoiceEdits.delete(item); return; }
   if (voice && item.version === 1) {
     voice.warning?.abort();
@@ -1568,12 +1570,11 @@ export async function saveVoiceNote(text, held, expected, warning) {
   if (!state.me || expected !== notesIdentityNow()) return;
   registerDailyNotesEvents(); ensureDailyNotesStore();
   const legacy = ensureDailyNotesStore('life', false), store = entryStores.get('life'), date = dailyNotesToday();
-  const item = store.start(date, {transcript:text});
+  const item = store.start(date, {transcript:text, id:held?.id});
   if (!item) throw new Error('语音草稿暂不可用。');
   const voice = {text, held, warning, confirmed:false};
   voiceDrafts.set(item, voice);
-  // 本机那份原声先记下这条的编号和文字。页面中途被关掉，补传时只归档，不会再写出第二条碎碎念。
-  if (held?.id) await recordingLibraryHooks().linkVoice(held.id, text, item.id);
+  if (held?.id) await recordingLibraryHooks().linkVoice(held.id, text);
   // This UUID is new. Journal only this entry before any list request, even on a cold page.
   if (!hydrationReady.has(store)) await captureNotesDrafts(legacy, store, 'life', item)?.catch(() => {});
   if (expected !== notesIdentityNow()) return;

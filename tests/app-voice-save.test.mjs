@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {frontendSource} from './frontend-client.mjs';
+import {memoryDb} from './memory-outbox.mjs';
 
 // Exercise the bundled voice button, controller, transport and real note entry store together.
 async function fixture(mode = 'ok', drafts = new Map()) {
@@ -15,7 +16,7 @@ async function fixture(mode = 'ok', drafts = new Map()) {
   const context = vm.createContext({
     window: new EventTarget(), document,
     location: {href:'http://localhost/'}, setTimeout() {}, clearTimeout() {}, EventTarget, Event, AbortController, DOMException,
-    URLSearchParams, URL, crypto, Blob, structuredClone, TextEncoder, calls
+    URLSearchParams, URL, crypto, Blob, Response, structuredClone, TextEncoder, calls
   });
   const run = code => vm.runInContext(code, context);
   run(await frontendSource());
@@ -80,7 +81,7 @@ async function fixture(mode = 'ok', drafts = new Map()) {
     const checkNote = () => handleEntryAction({dataset:{noteEntryAction:'check'},
       closest:()=>({dataset:{noteEntry:firstNote().id}})}, lifeNotes());
   `);
-  return {run, calls, nodes, finish: () => run('finishNote()')};
+  return {run, calls, nodes, context, finish: () => run('finishNote()')};
 }
 
 for (const mode of ['readFail', 'readonly', 'writeFail', 'unknown', 'wrong', 'queue']) {
@@ -157,19 +158,111 @@ test('录音库写好的那条，重读后马上在今日列表里，并请 AI �
   assert.equal(calls.writes.length, 0);
 });
 
-test('本机留着的原声先记下这条的编号再发文字；没确认就删掉这条时一起拿掉', async () => {
-  const {run, calls} = await fixture('unknown');
-  calls.steps = [];
-  run(`Object.assign(recordingLibraryHooks(), {
-      linkVoice: async (id, text, noteId) => { calls.steps.push([id, text, noteId, calls.writes.length]); },
-      releaseVoice: async (id, patch) => { calls.steps.push([id, patch]); }});`);
-  await run("voiceSaveText('合成终稿', {id:'voice-1', blob:new Blob(['test'])})");
-  assert.equal(calls.writes.length, 1);
-  assert.deepEqual([...calls.steps[0]], ['voice-1', '合成终稿', calls.writes[0].id, 0], '编号在第一次写入之前就记好');
-  assert.equal(calls.steps.length, 1);
-  run("confirmVoiceNote(Object.assign(firstNote(), {deleted:true}), {kind:'delete'})");
-  assert.deepEqual([...calls.steps[1]], ['voice-1', null]);
-  assert.equal(calls.audio.length, 0);
+// 真的录音留存、碎碎念保存、删除和补传，只有网络和本机数据库是假的。
+async function keptFixture(mode, store, drafts = new Map()) {
+  const f = await fixture(mode, drafts);
+  f.context.indexedDB = store.indexedDB;
+  Object.assign(f.calls, {sent: [], remote: store.note});
+  f.run(`refresh = async () => {}; navigate = async () => {}; install(); state.me.csrfToken = 'test';
+    const offlineNow = getOfflineRuntime;
+    getOfflineRuntime = () => ({...offlineNow(), flushDrafts: async () => {}, confirmRecoveredPut: async () => {},
+      discardUnsentNoteDraft: async row => { calls.drafts.delete(row.id); }});
+    const noteApi = api;
+    api = apiNetwork = async (path, options) => {
+      if (path !== '/recordings') return noteApi(path, options);
+      calls.sent.push(['建档', options.body.note_entry_id, options.body.transcript]);
+      return {id:options.body.id};
+    };
+    fetch = async (url, init) => {
+      if (calls.offline) throw new TypeError('Failed to fetch');
+      calls.sent.push(['原声', await init.body.text()]);
+      return Response.json({data:{status:'done'}});
+    };
+    const speak = async () => {
+      const held = {blob:new Blob(['原声'], {type:'audio/webm'}), startedAt:Date.now(), durationMs:8000};
+      held.id = await recordingLibraryHooks().holdVoice(held);
+      calls.heldId = held.id;
+      if (calls.fullAfterHold) calls.store.full = true;
+      await voiceSaveText('合成终稿', held);
+    };`);
+  f.calls.store = store;
+  return f;
+}
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+
+test('删掉没发出的语音草稿，本机原声一起作废，重开后不上传', async () => {
+  for (const reopenFirst of [false, true]) {
+    const store = memoryDb(), drafts = new Map();
+    let f = await keptFixture('readFail', store, drafts);
+    await f.run('speak()');
+    assert.equal(store.rows.size, 1);
+    if (reopenFirst) {
+      f = await keptFixture('ok', store, drafts);
+      await f.run('loadFloatingNotes()');
+      await f.run('flushOutbox()');
+      assert.equal(store.rows.size, 1, '文字还没发出去，原声接着留着，也不上传');
+      assert.deepEqual(f.calls.sent, []);
+    }
+    f.calls.mode = 'ok';
+    await f.run('checkNote()');
+    await f.run('lifeNotes().deleteEntry(firstNote().id)');
+    assert.equal(f.run('lifeNotes().entries.size'), 0);
+    assert.equal(drafts.size, 0);
+    assert.equal(store.rows.size, 0);
+    const reopened = await keptFixture('ok', store, drafts);
+    await reopened.run('flushOutbox()');
+    assert.deepEqual(reopened.calls.sent, []);
+  }
+});
+
+test('改过字再发，或存好后又删了，重开都不上传原来的文字和原声', async () => {
+  const store = memoryDb(), f = await keptFixture('readFail', store);
+  await f.run('speak()');
+  f.calls.mode = 'ok';
+  await f.run('checkNote()');
+  f.run("lifeNotes().edit(firstNote().id, '改字终稿')");
+  await f.run('lifeNotes().save(firstNote().id)');
+  await settle();
+  assert.match(f.calls.notices.join(''), /原声未归档/);
+  assert.equal(store.rows.size, 0);
+  for (const change of [{text:'改字终稿'}, {deleted:true}]) {
+    const kept = memoryDb(), first = await keptFixture('unknown', kept);
+    await first.run('speak()');
+    kept.note = {id:first.calls.heldId, text:'合成终稿', version:2, ...change};
+    const reopened = await keptFixture('ok', kept);
+    await reopened.run('flushOutbox()');
+    assert.deepEqual(reopened.calls.sent, []);
+    assert.equal(kept.rows.size, 0);
+  }
+});
+
+test('文字按原样存好了但页面被关掉，重开后归档到原来那条', async () => {
+  const store = memoryDb(), first = await keptFixture('unknown', store);
+  await first.run('speak()');
+  assert.equal(first.calls.writes[0].id, first.calls.heldId, '原声和碎碎念是同一个编号');
+  store.note = {id:first.calls.heldId, text:'合成终稿', version:1, deleted:false};
+  const reopened = await keptFixture('ok', store);
+  await reopened.run('flushOutbox()');
+  assert.deepEqual(reopened.calls.sent.map(row => [...row]), [['建档', first.calls.heldId, '合成终稿'], ['原声', '原声']]);
+  assert.equal(reopened.calls.writes.length, 0);
+  assert.equal(store.rows.size, 0);
+});
+
+test('第二次写本机失败，原来那份还在；重开后用同一个编号补传', async () => {
+  const store = memoryDb(), first = await keptFixture('unknown', store);
+  first.calls.fullAfterHold = true;
+  await first.run('speak()');
+  assert.equal(store.rows.size, 1, '唯一一份没有被删掉');
+  assert.match(first.calls.notices.join(''), /保存未确认/);
+  store.full = false;
+  const reopened = await keptFixture('ok', store);
+  reopened.run(`const listed = api; api = async (path, options) => {
+    if (path === '/recordings') calls.recordingId = options.body.id;
+    return listed(path, options);
+  };`);
+  await reopened.run('flushOutbox()');
+  assert.deepEqual(reopened.calls.sent.map(row => [...row]), [['建档', undefined, undefined], ['原声', '原声']]);
+  assert.equal(reopened.calls.recordingId, first.calls.writes[0].id, '服务器按这个编号认出同一条，不会另写');
 });
 
 test('写入后断网，核对原保存凭据和正文，确认后只归档一次', async () => {

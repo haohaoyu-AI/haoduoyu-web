@@ -1,7 +1,7 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
 import { RECORDING_PART_BYTES } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
-import { api } from './core/api.mjs';
+import { api, apiNetwork } from './core/api.mjs';
 import { isRequestAbort } from './core/requests.mjs';
 import { state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
@@ -1092,7 +1092,8 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
     toast(error.message, true);
   }
 }
-// 大按钮刚录好的原声，本机先留一份。还在转文字或等碎碎念确认的先不补传，页面被关掉后，下次打开再补。
+// 大按钮刚录好的原声，本机先留一份，编号就是那条碎碎念的编号，怎么补传都不会另写一条。
+// 这里只记还在转文字的，先不补传。页面被关掉后，下次打开再补。
 const heldVoices = new Map();
 const heldTitle = text => clip(text || '随手记', 40);
 async function holdVoice({ blob, startedAt, durationMs }) {
@@ -1105,21 +1106,30 @@ async function holdVoice({ blob, startedAt, durationMs }) {
   try { await outboxPut(row); return id; }
   catch { heldVoices.delete(id); return ''; }
 }
-async function linkVoice(id, text, noteId) {
+/** 有文字了：等那条碎碎念存好再归档。这一步没写进去也不动原来那份。 */
+async function linkVoice(id, text) {
   const row = heldVoices.get(id);
   if (!row) return;
-  Object.assign(row, { text, noteId, title: heldTitle(text) });
-  // 编号没记上就撤掉本机这份，免得补传时另写一条。页面里的原声还在，确认后照常归档。
-  try { await outboxPut(row); } catch { await outboxDelete(row.id).catch(() => {}); }
+  try {
+    await outboxPut({ ...row, text, title: heldTitle(text), noteId: id, waiting: true });
+    heldVoices.delete(id);
+  } catch { /* 原来那份还在，页面里照常等确认 */ }
 }
 /** patch 为空表示不要这份原声了，否则放行补传。 */
 async function releaseVoice(id, patch) {
   const row = heldVoices.get(id);
-  if (!row) return;
-  if (!patch) await outboxDelete(row.id).catch(() => {});
-  else if (patch.noSpeech) await outboxPut(Object.assign(row, patch)).catch(() => {});
+  if (!patch) await outboxDelete(id + ':1').catch(() => {});
+  else if (row && patch.noSpeech) await outboxPut({ ...row, ...patch }).catch(() => {});
   heldVoices.delete(id);
   if (patch && state.recordingLibrary) void refresh(false);
+}
+/** 有字的原声只在那条碎碎念按原文存好后才归档。删了或改过字就作废；还没发出去（404）或没问到就接着留着。 */
+async function heldNoteSaved(row) {
+  const note = await apiNetwork('/note-entries/' + row.noteId, { headers: { 'X-Note-Labels-Version': '3' } });
+  if (note?.id !== row.noteId) throw new Error('碎碎念没读出来');
+  if (!note.deleted && note.text === row.text) return true;
+  await outboxDelete(row.id);
+  return false;
 }
 async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId } = {}) {
   const owner = voiceOwner();
@@ -1205,18 +1215,25 @@ async function localCards() {
     byId.set(row.recordingId, {
       id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), title: row.title || '',
       started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: dailyNotesToday(),
-      status: 'failed', status_label: '还没传上去', preview: row.text || '', audio_store: 'none', audio_bytes: 0,
+      status: 'failed', status_label: row.waiting ? '等碎碎念存好再归档' : '还没传上去', preview: row.text || '', audio_store: 'none', audio_bytes: 0,
       drive_state: 'none', segment_count: 0, version: 0, localOnly: Boolean(row.localOnly),
       localPending: !row.localOnly,
     });
   }
   return [...byId.values()];
 }
-async function flushOutbox() {
+// 几处同时要补传时排队，后一次只会看到前一次没传完的，同一段不重复发。
+let flushing = Promise.resolve();
+function flushOutbox() {
+  flushing = flushing.then(sendOutbox, sendOutbox);
+  return flushing;
+}
+async function sendOutbox() {
   const rows = await outboxAll().catch(() => []);
   for (const row of rows) {
     if (row.finish || row.owner && row.owner !== voiceOwner()) continue;
     try {
+      if (row.waiting && !await heldNoteSaved(row)) continue;
       if (row.localOnly) {
         const body = {
           id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), started_at: row.startedAt,
@@ -1381,7 +1398,7 @@ async function rename(id) {
 }
 
 export function install() {
-  registerRecordingLibrary({ openSheet, archiveHeld, holdVoice, linkVoice, releaseVoice, ensureTab, render, clearHeader });
+  registerRecordingLibrary({ openSheet, archiveHeld, holdVoice, linkVoice, releaseVoice, flushVoices: flushOutbox, ensureTab, render, clearHeader });
   if (installed || typeof document === 'undefined') return;
   installed = true;
   document.addEventListener('click', onClick);
