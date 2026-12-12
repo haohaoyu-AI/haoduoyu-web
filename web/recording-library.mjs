@@ -6,7 +6,7 @@ import { isRequestAbort } from './core/requests.mjs';
 import { archiveCategory, archiveRows, audioPosition, audioSource, canPlay, learnDuration,
   recordingGroups, recordingMessage, resolveRecording, resolveRecordingAudio, sourceOf, transcriptMs } from './drive-recordings.mjs';
 import { previewMs, wireSeek } from './audio-seek.mjs';
-import { state } from './core/state.mjs';
+import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
 import { registerRecordingLibrary } from './recording-hooks.mjs';
@@ -56,7 +56,7 @@ const ui = {
 };
 let installed = false, badgeStarted = false, ticket = 0, paneKey = '', searchTimer = 0, busy = false;
 let draft = null, rec = null, pendingDelete = null;
-let detailController = null;
+let detailController = null, renameSignal = null;
 
 function icon(name, size = 18, width = 2) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" `
@@ -237,6 +237,11 @@ function ensureTab(root) {
 function render(root) {
   const section = root?.querySelector?.('#notes-recordings');
   if (!section || !state.recordingLibrary) return;
+  // 切标签只会隐藏详情。改名期间离开过，回来不能沿用旧标题和旧播放地址。
+  if (ui.detail && renameSignal?.aborted && renameSignal === detailController?.signal) {
+    clearSelection();
+    paintList();
+  }
   // 手机可能用上次的许可先打开录音库，日记开关随后才到。
   if (section.dataset.rlDiary !== String(state.diaryPage)) {
     delete section.dataset.rlReady;
@@ -342,7 +347,7 @@ function groupHtml(groups, desktop) {
     return heading + items.filter(item => !fold || expanded || item.mode !== 'note').map(item => cardHtml(item,desktop)).join('');
   }).join('');
 }
-function paintList() {
+function paintList(withDetail = true) {
   const root = libraryRoot();
   const list = root?.querySelector('.rl-list');
   if (!list) return;
@@ -383,7 +388,7 @@ function paintList() {
   if (quiet) {
     quiet.innerHTML = `<button type="button" class="btn text" data-rl-action="deleted">${ui.deleted ? '返回录音库' : '最近删除'}</button>`;
   }
-  paintPane();
+  if (withDetail) paintPane();
 }
 function recordingMeta(item) {
   if (!item.category) return clock(item.started_at) + ' · ' + sourceLabel(item.source);
@@ -1484,17 +1489,49 @@ async function rename(id) {
   if (!detail || detail.id !== id || detail.readOnly || id.startsWith('archive:')) return;
   const title = window.prompt('改个名字', itemTitle(detail));
   if (title == null) return;
+  const {sessionEpoch} = runtime, user = state.me?.id, publicMode = state.me?.publicBusiness;
+  const sameUser = () => runtime.sessionEpoch === sessionEpoch && state.me?.id === user && state.me?.publicBusiness === publicMode;
+  const {query, deleted} = ui, version = detail.version, deletedAt = detail.deleted_at ?? null;
   const {current, options} = beginDetailRequest(id);
+  renameSignal = options.signal;
+  const stillHere = () => {
+    if (current()) return true;
+    // 离开整个页面时不会触发切标签的 clearHeader，只标记本次详情已失效。
+    if (detailController?.signal === options.signal) detailController.abort();
+    return false;
+  };
+  const unconfirmed = '没能确认改名是否成功，请刷新录音库后核对。';
+  let saved, failure;
   try {
-    const saved = await api('/recordings/' + id, { method: 'PATCH', body: { version: detail.version, title: clip(title, 40) } });
-    if (!current()) return;
-    const next = state.diaryPage ? await resolveRecordingAudio(saved, options) : saved;
-    if (!current()) return;
-    displayDetail(next);
-    await refresh(false, () => current(next));
+    saved = await api('/recordings/' + id, { method: 'PATCH', body: { version, title: clip(title, 40) } });
   } catch (error) {
-    if (current() && !isRequestAbort(error)) toast(error?.message || '没改成', true);
+    failure = isRequestAbort(error) ? unconfirmed : error?.message;
   }
+  if (!sameUser()) return;
+  const here = stillHere();
+  if (saved?.id !== id || typeof saved.title !== 'string' || !Number.isSafeInteger(saved.version) || saved.version <= version) {
+    if (here) renameSignal = null;
+    toast(failure || unconfirmed, true);
+    return;
+  }
+  // 改名回执属于列表。即使已返回或切条，也只替换这一行的名字和版本，不重画详情。
+  const matchingRow = () => {
+    if (ui.query !== query || ui.deleted !== deleted || (saved.deleted_at ?? null) !== deletedAt) return;
+    const row = allItems().find(item => item.id === id);
+    if (row && row.version <= saved.version && (row.deleted_at ?? null) === deletedAt) return row;
+  };
+  const row = matchingRow();
+  if (!row) return;
+  if (row.version < saved.version) {
+    Object.assign(row, { title: saved.title, version: saved.version });
+    paintList(false);
+  }
+  if (!here || row.title !== saved.title) return;
+  const next = state.diaryPage ? await resolveRecordingAudio(saved, options) : saved;
+  if (!sameUser() || !stillHere() || matchingRow()?.title !== saved.title) return;
+  renameSignal = null;
+  displayDetail(next);
+  await refresh(false, () => sameUser() && current(next) && matchingRow()?.title === saved.title);
 }
 
 export function install() {

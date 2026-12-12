@@ -14013,6 +14013,10 @@ function ensureTab(root3) {
 function render(root3) {
   const section = root3?.querySelector?.("#notes-recordings");
   if (!section || !state.recordingLibrary) return;
+  if (ui.detail && renameSignal?.aborted && renameSignal === detailController?.signal) {
+    clearSelection();
+    paintList();
+  }
   if (section.dataset.rlDiary !== String(state.diaryPage)) {
     delete section.dataset.rlReady;
     section.dataset.rlDiary = String(state.diaryPage);
@@ -14117,7 +14121,7 @@ function groupHtml(groups, desktop) {
     return heading2 + items.filter((item) => !fold || expanded || item.mode !== "note").map((item) => cardHtml(item, desktop)).join("");
   }).join("");
 }
-function paintList() {
+function paintList(withDetail = true) {
   const root3 = libraryRoot();
   const list3 = root3?.querySelector(".rl-list");
   if (!list3) return;
@@ -14156,7 +14160,7 @@ function paintList() {
   if (quiet) {
     quiet.innerHTML = `<button type="button" class="btn text" data-rl-action="deleted">${ui.deleted ? "返回录音库" : "最近删除"}</button>`;
   }
-  paintPane();
+  if (withDetail) paintPane();
 }
 function recordingMeta(item) {
   if (!item.category) return clock2(item.started_at) + " · " + sourceLabel(item.source);
@@ -15479,17 +15483,47 @@ async function rename(id2) {
   if (!detail || detail.id !== id2 || detail.readOnly || id2.startsWith("archive:")) return;
   const title = window.prompt("改个名字", itemTitle(detail));
   if (title == null) return;
+  const { sessionEpoch } = runtime, user = state.me?.id, publicMode = state.me?.publicBusiness;
+  const sameUser = () => runtime.sessionEpoch === sessionEpoch && state.me?.id === user && state.me?.publicBusiness === publicMode;
+  const { query, deleted: deleted2 } = ui, version2 = detail.version, deletedAt = detail.deleted_at ?? null;
   const { current: current4, options: options3 } = beginDetailRequest(id2);
+  renameSignal = options3.signal;
+  const stillHere = () => {
+    if (current4()) return true;
+    if (detailController?.signal === options3.signal) detailController.abort();
+    return false;
+  };
+  const unconfirmed = "没能确认改名是否成功，请刷新录音库后核对。";
+  let saved, failure3;
   try {
-    const saved = await api("/recordings/" + id2, { method: "PATCH", body: { version: detail.version, title: clip(title, 40) } });
-    if (!current4()) return;
-    const next = state.diaryPage ? await resolveRecordingAudio(saved, options3) : saved;
-    if (!current4()) return;
-    displayDetail(next);
-    await refresh(false, () => current4(next));
+    saved = await api("/recordings/" + id2, { method: "PATCH", body: { version: version2, title: clip(title, 40) } });
   } catch (error2) {
-    if (current4() && !isRequestAbort(error2)) toast2(error2?.message || "没改成", true);
+    failure3 = isRequestAbort(error2) ? unconfirmed : error2?.message;
   }
+  if (!sameUser()) return;
+  const here = stillHere();
+  if (saved?.id !== id2 || typeof saved.title !== "string" || !Number.isSafeInteger(saved.version) || saved.version <= version2) {
+    if (here) renameSignal = null;
+    toast2(failure3 || unconfirmed, true);
+    return;
+  }
+  const matchingRow = () => {
+    if (ui.query !== query || ui.deleted !== deleted2 || (saved.deleted_at ?? null) !== deletedAt) return;
+    const row2 = allItems().find((item) => item.id === id2);
+    if (row2 && row2.version <= saved.version && (row2.deleted_at ?? null) === deletedAt) return row2;
+  };
+  const row = matchingRow();
+  if (!row) return;
+  if (row.version < saved.version) {
+    Object.assign(row, { title: saved.title, version: saved.version });
+    paintList(false);
+  }
+  if (!here || row.title !== saved.title) return;
+  const next = state.diaryPage ? await resolveRecordingAudio(saved, options3) : saved;
+  if (!sameUser() || !stillHere() || matchingRow()?.title !== saved.title) return;
+  renameSignal = null;
+  displayDetail(next);
+  await refresh(false, () => sameUser() && current4(next) && matchingRow()?.title === saved.title);
 }
 function install() {
   registerRecordingLibrary({ openSheet, startDiary, archiveHeld, ensureTab, render, clearHeader });
@@ -15503,7 +15537,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, detailController, playbackWait, starting;
+var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, detailController, renameSignal, playbackWait, starting;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_level();
@@ -15572,7 +15606,7 @@ var init_recording_library = __esm({
     };
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
     draft2 = null, rec = null, pendingDelete = null;
-    detailController = null;
+    detailController = null, renameSignal = null;
     playbackWait = /* @__PURE__ */ new WeakMap();
     starting = false;
   }

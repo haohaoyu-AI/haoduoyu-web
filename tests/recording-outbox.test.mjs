@@ -510,6 +510,118 @@ test('改名写入返回前已离开就不再查原声，纯归档只读且无�
   assert.equal(shared.requests.length,1);
 });
 
+async function waitToRename(diaryPage=false) {
+  const app=await renameFixture();
+  app.shared.diaryPage=diaryPage;
+  app.run(`state.diaryPage=shared.diaryPage;state.recordingLibrary=true;ui.loaded=true;
+    if(!state.diaryPage){ui.archive=[];show({...site,audio_store:'buffer'})}
+    const titleList={innerHTML:''},titleQuery=playRoot.querySelector;
+    playRoot.querySelector=q=>q==='.rl-list'?titleList:titleQuery(q); playRoot.querySelectorAll=()=>[];
+    playRoot.dataset.rlDiary=String(state.diaryPage);
+    const returnToLibrary=()=>{state.page='notes';playRoot.hidden=false;render(document)};
+    const receipts=[],readRecording=api;
+    api=(path,options)=>options?.method==='PATCH'?new Promise((resolve,reject)=>{
+      receipts.push({resolve,reject,title:options.body.title,version:options.body.version});
+    }):readRecording(path,options);
+    const acknowledge=(i=0,overrides={})=>receipts[i].resolve({...site,title:receipts[i].title,
+      version:receipts[i].version+1,...overrides});
+    paintList();`);
+  return app;
+}
+
+test('日记开关开或关，改名后马上返回、切条或切标签，列表收到确认才改，详情不倒退',async()=>{
+  for(const enabled of [false,true])for(const move of ['clearSelection();paintList()', "openItem('other')", 'clearHeader()']){
+    const {run,shared}=await waitToRename(enabled);
+    const pending=run("rename('site')");
+    await run(move);
+    const before=run('pane.innerHTML');
+    assert.match(run('titleList.innerHTML'),/合成录音/);
+    run("acknowledge(0,{drive_path:'不能带回的目录',segments:[]})");await pending;
+    assert.equal(run('ui.days[0].items[0].title'),'改后的标题');
+    assert.equal(run('ui.days[0].items[0].version'),2);
+    assert.equal(run('ui.days[0].items[0].drive_path'),'合成目录');
+    assert.match(run('titleList.innerHTML'),/改后的标题/);
+    assert.equal(run('pane.innerHTML'),before);
+    assert.deepEqual(shared.requests.map(r=>r[1]),move.includes('other')?['/recordings/other']:[]);
+    assert.deepEqual(shared.calls,[]);
+  }
+});
+
+test('改名期间切标签或离页后再回来，旧详情不能直接回听，重新点开按当前许可播放',async()=>{
+  for(const leave of ["playRoot.hidden=true;clearHeader()", "state.page='review'"]){
+    const {run,shared}=await waitToRename(true);
+    assert.match(run('pane.innerHTML'),/rl-player/);
+    const pending=run("rename('site')");
+    run(leave+';grants=[];acknowledge()');await pending;
+    run('returnToLibrary()');
+    assert.equal(run('ui.selected'),'');
+    assert.doesNotMatch(run('pane.innerHTML'),/rl-player|下载音频|合成录音/);
+    assert.match(run('titleList.innerHTML'),/改后的标题/);
+    assert.deepEqual(shared.requests,[]);
+    await run("openItem('site')");
+    assert.match(run('pane.innerHTML'),/暂无原声/);
+    assert.doesNotMatch(run('pane.innerHTML'),/rl-player|下载音频/);
+    assert.equal(shared.requests.length,2);
+    assert.deepEqual(shared.calls,[]);
+  }
+});
+
+test('较旧的改名确认晚到，不覆盖更新的名字、搜索结果或最近删除状态',async()=>{
+  const {run}=await waitToRename();
+  const first=run("rename('site')");
+  const second=run(`show({...site,version:2});window.prompt=()=>'较新的标题';rename('site')`);
+  run('clearSelection();acknowledge(1)');await second;
+  run('acknowledge()');await first;
+  assert.equal(run('ui.days[0].items[0].version'),3);
+  assert.equal(run('ui.days[0].items[0].title'),'较新的标题');
+  assert.match(run('titleList.innerHTML'),/较新的标题/);
+  for(const change of [
+    "ui.query='新搜索';ui.days=[{day:row.date,items:[{...site,title:'新搜索结果'}]}]",
+    "ui.deleted=true;ui.days[0].items[0].deleted_at=123", 'ui.days[0].items[0].deleted_at=123', 'ui.days=[]'
+  ]){
+    const app=await waitToRename();
+    const pending=app.run("rename('site')");
+    app.run(change+';paintList()');
+    const snapshot=()=>app.run('JSON.stringify([ui.query,ui.deleted,ui.days,titleList.innerHTML,pane.innerHTML])');
+    const before=snapshot();
+    app.run('acknowledge()');await pending;
+    assert.equal(snapshot(),before,change);
+    assert.deepEqual(app.shared.requests,[]);
+  }
+});
+
+test('改名失败离开页面仍能看到原提示，没有有效回执时不显示新名',async()=>{
+  for(const enabled of [false,true]){
+    for(const answer of ["receipts[0].reject(new Error('名字太长，请缩短'))","receipts[0].resolve(null)",
+      "receipts[0].reject(Object.assign(new Error('请求已取消'),{name:'AbortError'}))",
+      "acknowledge(0,{id:'other'})","acknowledge(0,{version:1})"]){
+      const {run,shared}=await waitToRename(enabled);
+      const pending=run("rename('site')");
+      run("state.page='review';"+answer);await pending;
+      assert.equal(shared.notices.length,1);
+      assert.match(shared.notices[0],answer.includes('名字太长')?/名字太长，请缩短/:/确认.*改名/);
+      assert.equal(run('ui.days[0].items[0].version'),1);
+      assert.doesNotMatch(run('titleList.innerHTML'),/改后的标题/);
+      run('returnToLibrary()');
+      assert.doesNotMatch(run('pane.innerHTML'),/rl-player|下载音频/);
+      assert.deepEqual(shared.requests,[]);
+    }
+  }
+});
+
+test('改名回执和报错不带到另一个用户或重新登录的会话',async()=>{
+  for(const change of ["state.me={id:'other'}",'runtime.sessionEpoch++','state.me.publicBusiness=true']){
+    for(const answer of ['acknowledge()', "receipts[0].reject(new Error('上一位的提示'))"]){
+      const {run,shared}=await waitToRename(true);
+      const pending=run("rename('site')");
+      run(change+';'+answer);await pending;
+      assert.equal(run('ui.days[0].items[0].version'),1);
+      assert.doesNotMatch(run('titleList.innerHTML+pane.innerHTML'),/改后的标题/);
+      assert.deepEqual(shared.notices,[]);
+      assert.deepEqual(shared.requests,[]);
+    }
+  }
+});
 
 test('好多鱼和得到大脑纯归档均顺播可用文件，时长补齐前不跨段，播完可按实际进度回跳',async()=>{
   for (const source of ['haoduoyu','dedao']) {
