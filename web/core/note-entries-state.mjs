@@ -184,6 +184,11 @@ function createEntryReadingActions(context) {
     try {
       const value = checkedCollection(await load(date, options), category, date);
       if (context.disposed || sequence !== current.sequence) return;
+      // Local drafts can predate the first successful read. Follow the list's edit permission.
+      if (!current.loaded || current.canEdit !== value.can_edit) for (const id of current.ids) {
+        const item = entry(id);
+        if (item?.dirty && !persistedVersion(item) && !item.pending) item.canEdit = value.can_edit;
+      }
       current.canEdit = value.can_edit; current.labelsComplete = [2,3].includes(value.labels_version);
       const found = new Set();
       for (const raw of value.entries) {
@@ -239,17 +244,20 @@ function createEntryReadingActions(context) {
 function createEntryEditingActions(context) {
   const {page, entry, entries, emit, stopTimer, schedule, makeEntry} = context;
   const {uuid} = context.options;
-  function start(date, {label = '', labels = label ? [label] : []} = {}) {
+  function start(date, {label = '', labels = label ? [label] : [], transcript = ''} = {}) {
     const current = page(date);
     if (!validLabels(labels, context.category)) throw new Error('标签无效。');
-    if (context.disposed || !current.loaded || !current.canEdit || date !== dailyNotesToday()) return;
+    if (context.disposed || !transcript && (!current.loaded || !current.canEdit) || date !== dailyNotesToday()) return;
     const existing = entry(current.composerId);
-    if (existing && persistedVersion(existing) === 0 && !existing.deleted && existing.label === label) return existing;
+    if (!transcript && existing && persistedVersion(existing) === 0 && !existing.deleted && existing.label === label) return existing;
     const id = uuid();
     if (!uuidPattern.test(id) || entries.has(id)) throw new Error('暂时无法新建记录，请重试。');
     const item = makeEntry(id, date, current.canEdit);
     item.labels = [...labels]; item.label = item.labels[0] || ''; item.labelKnown = true; item.labelComplete = true;
-    entries.set(id, item); current.ids.push(id); current.composerId = id; emit(); return item;
+    // The microphone owns a separate draft, even while the manual composer is open.
+    if (transcript) Object.assign(item, {draft: transcript, dirty: true, phase: 'dirty'});
+    else current.composerId = id;
+    entries.set(id, item); current.ids.push(id); emit(); return item;
   }
   function edit(id, text, {composing = false} = {}) {
     const item = entry(id);
@@ -432,7 +440,7 @@ function createEntryWritingActions(context) {
   function accepted(item, value, operation) {
     const preserve = operation.kind === 'put' && item.draft !== operation.text;
     item.writeEpoch++; adopt(item, value, preserve); item.remote = null; item.pending = null;
-    item.phase = item.dirty ? 'dirty' : 'saved'; item.error = ''; emit(); onSaved(item.date); schedule(item);
+    item.phase = item.dirty ? 'dirty' : 'saved'; item.error = ''; emit(); onSaved(item.date, item); schedule(item);
   }
   function acceptedLocal(item, value, operation) {
     const local = documentValue(value);

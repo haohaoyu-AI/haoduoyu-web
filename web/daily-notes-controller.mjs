@@ -3,6 +3,7 @@ import {api, apiNetwork} from './core/api.mjs';
 import {labelMatches, paintPinShortcuts, pinButton, prunePins, readPins, togglePin} from './note-label-pins.mjs';
 import {state, runtime} from './core/state.mjs';
 import {recordingLibraryHooks} from './recording-hooks.mjs';
+import {toast} from './ui/toast.mjs';
 import {updateRoute} from './core/router.mjs';
 import {renderShell} from './controller.mjs';
 import {createDailyNotesStore, dailyNotesRouteDate, dailyNotesToday,
@@ -44,7 +45,7 @@ let floatingNoteId = '', floatingNoteDate = '', floatingNoteCategory = 'life', f
 export function observeFloatingNotes(callback) {
   floatingNoteObservers.add(callback); return () => floatingNoteObservers.delete(callback);
 }
-const notesIdentityNow = () => JSON.stringify([runtime.sessionEpoch, state.me?.id || '',
+export const notesIdentityNow = () => JSON.stringify([runtime.sessionEpoch, state.me?.id || '',
   state.me?.publicBusiness === true, getOfflineRuntime()?.state.scope || '']);
 const notesVisible = () => state.page === 'notes' && notesIdentity === notesIdentityNow();
 const diaryTitle = createDiaryTitleController({identity:notesIdentityNow,date:dailyNotesRouteDate,
@@ -60,6 +61,7 @@ const entryDraftRevision = createDraftRevisionTracker();
 const legacyRecoveryGuard = createLegacyRecoveryGuard();
 const entryRecoveryGuard = createEntryRecoveryGuard(draftFields);
 const sendFeedbackTimers = new WeakMap();
+const voiceDrafts = new WeakMap();
 function scheduleSendFeedback(entries, expected) {
   for (const item of entries.entries.values()) {
     if (!item.manualSubmitted || item.phase !== 'saved' || item.dirty || item.pending || sendFeedbackTimers.has(item)) continue;
@@ -72,11 +74,12 @@ function scheduleSendFeedback(entries, expected) {
     sendFeedbackTimers.set(item, timer);
   }
 }
-function captureNotesDrafts(legacy, entries, category) {
+function captureNotesDrafts(legacy, entries, category, fresh = null) {
   const offline = getOfflineRuntime();
-  if (!offline || !hydrationReady.has(entries) || entryIdentities.get(entries) !== notesIdentityNow()) return;
+  if (!offline || !fresh && !hydrationReady.has(entries) || entryIdentities.get(entries) !== notesIdentityNow()) return;
   const rows = [];
   for (const [kind, values] of [['legacy', legacy.pages.values()], ['note_entry', entries.entries.values()]]) for (const item of values) {
+    if (fresh && item !== fresh) continue;
     if (item.discarding || kind === 'legacy' && legacyRecoveryGuard.unchanged(item)) continue;
     // A recovered snapshot remains available even after its explicit save succeeds.
     if (kind === 'note_entry' && item.recoveredBaseline && !noteDraftNeedsAttention(item)) continue;
@@ -308,6 +311,7 @@ export function dailyNotesTransport(category, expected, active) {
     if (options.method && options.method !== 'GET') {
       const date = options.body?.date || dailyNotesRouteDate();
       await noteRequest('/note-entries?category=' + category + '&date=' + encodeURIComponent(date));
+      active();
     }
     const value = await apiNetwork(path, {...options, headers: {...options.headers, 'X-Note-Labels-Version':'3'}}); active();
     if (value?.labels_version !== 3) throw Object.assign(new Error('服务器尚不支持多标签，草稿已保留。'),
@@ -374,7 +378,11 @@ function openCategoryNotes(category, expected) {
     loadVerified: date => noteRequest('/note-entries?category=' + category + '&date=' + encodeURIComponent(date)),
     loadEntry: id => noteRead('/note-entries/' + encodeURIComponent(id)),
     loadOperation: id => noteRequest('/note-entries/operations/' + encodeURIComponent(id)),
-    put: (id, body, options) => noteWrite('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body}),
+    put: (id, body, options) => {
+      // Losing a v3 PUT response must keep the original save_id for receipt verification.
+      const write = voiceDrafts.has(entries.entry(id)) ? noteRequest : noteWrite;
+      return write('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body});
+    },
     remove: (id, body, options) => noteWrite('/note-entries/' + encodeURIComponent(id), {...options, method: 'DELETE', body}),
     restore: (id, body, options) => noteRequest('/note-entries/' + encodeURIComponent(id) + '/restore', {...options, method: 'POST', body}),
     prepareDelete: async item => {
@@ -403,7 +411,11 @@ function openCategoryNotes(category, expected) {
       await offline.discardUnsentNoteDraft({kind:'note_entry', category, ...Object.fromEntries(
         draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]]))});
     },
-    onChange: changed, onSaved: () => { changed(); scheduleArchiveRefresh(expected, true); }
+    onChange: changed, onSaved: (date, confirmed) => {
+      if (expected !== notesIdentityNow()) return;
+      if (confirmed) confirmVoiceNote(confirmed);
+      changed(); scheduleArchiveRefresh(expected, true);
+    }
   });
   stores.entries = entries;
   return stores;
@@ -1055,7 +1067,17 @@ async function handleEntryAction(target, entries) {
       editorViews.activate(item.category, item.date, '');
     paintDailyNotesPage();
   }
-  else if (action === 'check') { if (item.phase === 'unknown') await entries.reconcile(id); else await entries.readOne(id); }
+  else if (action === 'check') {
+    if (item.phase === 'unknown') await entries.reconcile(id);
+    else if (!item.version && !item.localVersion && (!item.canEdit || entries.page(item.date).error)) {
+      await readMixedNotes(item.date);
+      if (item.canEdit && !entries.page(item.date).error && item.phase === 'error') {
+        item.error = '已重新读取，请核对文字后发送。';
+        paintDailyNotesPage();
+      }
+    }
+    else await entries.readOne(id);
+  }
   else if (action === 'retry') await entries.retryPending(id);
   else if (action === 'use-server') entries.useServer(id);
   else if (action === 'use-draft') await entries.useDraft(id);
@@ -1460,6 +1482,59 @@ export function labelFloatingNote(labels) {
   if (!item || !notesLabelsVerified) return false;
   return entryStores.get(item.category).relabelDraft(item.id, labels);
 }
+// The store calls this only for verified server results, including a later receipt check or retry.
+function confirmVoiceNote(item) {
+  const voice = voiceDrafts.get(item);
+  if (!voice) return;
+  voiceDrafts.delete(item);
+  if (item.deleted || item.version !== 1) return;
+  voice.warning?.abort();
+  if (item.serverText !== voice.text) {
+    if (voice.held?.blob?.size && item.phase === 'saved' && !item.dirty && !item.pending && !item.composing)
+      toast('修改后的文字已保存，原声未归档。');
+    return;
+  }
+  voice.confirmed = true;
+  if (voice.held) void Promise.resolve(recordingLibraryHooks().archiveHeld({...voice.held, text:voice.text, noteId:item.id})).catch(() => {});
+  void suggestForNote(item, notesLabels);
+}
+
+export async function saveVoiceNote(text, held, expected, warning) {
+  if (!state.me || expected !== notesIdentityNow()) return;
+  registerDailyNotesEvents(); ensureDailyNotesStore();
+  const legacy = ensureDailyNotesStore('life', false), store = entryStores.get('life'), date = dailyNotesToday();
+  const item = store.start(date, {transcript:text});
+  if (!item) throw new Error('语音草稿暂不可用。');
+  const voice = {text, held, warning, confirmed:false};
+  voiceDrafts.set(item, voice);
+  // This UUID is new. Journal only this entry before any list request, even on a cold page.
+  if (!hydrationReady.has(store)) await captureNotesDrafts(legacy, store, 'life', item)?.catch(() => {});
+  if (expected !== notesIdentityNow()) return;
+  void readNoteLabels();
+  try { await readMixedNotes(date); }
+  catch {
+    if (expected !== notesIdentityNow()) return;
+    notesDraftError = '本机草稿暂不可用，请保持页面打开，先复制原文。';
+    paintDailyNotesPage();
+    return 'draft';
+  }
+  if (expected !== notesIdentityNow() || store.entry(item.id) !== item) return;
+  if (item.draft !== text || item.labels.length || item.pending || item.version || item.localVersion) return 'draft';
+  const page = store.page(date);
+  if (page.error || !page.loaded || !page.canEdit || notesRefreshPaused) {
+    item.phase = 'error';
+    item.error = '文字未发送。请联网核对后再发送。';
+    paintDailyNotesPage();
+    return 'draft';
+  }
+  item.manualSubmitted = Symbol('note-send');
+  await store.save(item.id);
+  if (expected !== notesIdentityNow()) return;
+  if (item.dirty || item.pending || item.deleted) return 'draft';
+  if (item.localBacked) return item.localQueued ? 'queued' : 'cached';
+  return voice.confirmed && item.phase === 'saved' ? 'saved' : 'draft';
+}
+
 // A replay after a lost response uses the same entry ID and save receipt.
 export async function saveRecordedNote(id, text, date) {
   const saved = await apiNetwork('/note-entries/' + encodeURIComponent(id), { method: 'PUT',

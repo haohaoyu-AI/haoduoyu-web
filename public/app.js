@@ -119,7 +119,8 @@ var init_dom = __esm({
 });
 
 // web/ui/toast.mjs
-function toast(message2, error2 = false, once = false) {
+function toast(message2, error2 = false, once = false, signal) {
+  if (signal?.aborted) return;
   if (once && Array.from($("#toasts").children).some((node5) => node5.textContent === message2)) return;
   const node4 = document.createElement("div");
   node4.className = `toast${error2 ? " error" : ""}`;
@@ -127,7 +128,12 @@ function toast(message2, error2 = false, once = false) {
   node4.textContent = message2;
   $("#toasts").append(node4);
   while ($("#toasts").children.length > 3) $("#toasts").firstElementChild.remove();
-  setTimeout(() => node4.remove(), error2 ? 8e3 : 4500);
+  const dismiss = () => {
+    node4.remove();
+    signal?.removeEventListener("abort", dismiss);
+  };
+  signal?.addEventListener("abort", dismiss, { once: true });
+  setTimeout(dismiss, error2 ? 8e3 : 4500);
 }
 var init_toast = __esm({
   "web/ui/toast.mjs"() {
@@ -11347,6 +11353,10 @@ function createEntryReadingActions(context) {
     try {
       const value = checkedCollection(await load2(date2, options3), category, date2);
       if (context.disposed || sequence5 !== current3.sequence) return;
+      if (!current3.loaded || current3.canEdit !== value.can_edit) for (const id2 of current3.ids) {
+        const item = entry(id2);
+        if (item?.dirty && !persistedVersion(item) && !item.pending) item.canEdit = value.can_edit;
+      }
       current3.canEdit = value.can_edit;
       current3.labelsComplete = [2, 3].includes(value.labels_version);
       const found = /* @__PURE__ */ new Set();
@@ -11405,12 +11415,12 @@ function createEntryReadingActions(context) {
 function createEntryEditingActions(context) {
   const { page, entry, entries, emit: emit2, stopTimer, schedule, makeEntry } = context;
   const { uuid: uuid6 } = context.options;
-  function start(date2, { label = "", labels: labels4 = label ? [label] : [] } = {}) {
+  function start(date2, { label = "", labels: labels4 = label ? [label] : [], transcript = "" } = {}) {
     const current3 = page(date2);
     if (!validLabels(labels4, context.category)) throw new Error("标签无效。");
-    if (context.disposed || !current3.loaded || !current3.canEdit || date2 !== dailyNotesToday()) return;
+    if (context.disposed || !transcript && (!current3.loaded || !current3.canEdit) || date2 !== dailyNotesToday()) return;
     const existing = entry(current3.composerId);
-    if (existing && persistedVersion(existing) === 0 && !existing.deleted && existing.label === label) return existing;
+    if (!transcript && existing && persistedVersion(existing) === 0 && !existing.deleted && existing.label === label) return existing;
     const id2 = uuid6();
     if (!uuidPattern6.test(id2) || entries.has(id2)) throw new Error("暂时无法新建记录，请重试。");
     const item = makeEntry(id2, date2, current3.canEdit);
@@ -11418,9 +11428,10 @@ function createEntryEditingActions(context) {
     item.label = item.labels[0] || "";
     item.labelKnown = true;
     item.labelComplete = true;
+    if (transcript) Object.assign(item, { draft: transcript, dirty: true, phase: "dirty" });
+    else current3.composerId = id2;
     entries.set(id2, item);
     current3.ids.push(id2);
-    current3.composerId = id2;
     emit2();
     return item;
   }
@@ -11668,7 +11679,7 @@ function createEntryWritingActions(context) {
     item.phase = item.dirty ? "dirty" : "saved";
     item.error = "";
     emit2();
-    onSaved(item.date);
+    onSaved(item.date, item);
     schedule(item);
   }
   function acceptedLocal(item, value, operation2) {
@@ -12876,6 +12887,15 @@ function applyDetailChrome() {
 }
 function ensureTab(root3) {
   if (!root3) return;
+  if (libraryOwner !== voiceOwner()) {
+    libraryOwner = voiceOwner();
+    ticket++;
+    badgeStarted = false;
+    ui.days = [];
+    ui.loaded = false;
+    ui.selected = "";
+    ui.detail = null;
+  }
   const tabs = root3.querySelector(":scope > .notes-view-tabs");
   if (!tabs) return;
   let button3 = tabs.querySelector('[data-notes-view="recordings"]');
@@ -13224,6 +13244,7 @@ async function refresh(append) {
     ui.more = Boolean(data3.more);
     ui.before = data3.before || ui.before;
     const locals = await localCards();
+    if (mine !== ticket) return;
     const incoming = data3.days || [];
     if (!append && locals.length) {
       const today2 = dailyNotesToday();
@@ -13246,6 +13267,7 @@ async function refresh(append) {
     if (mine !== ticket) return;
     ui.loaded = true;
     const locals = await localCards().catch(() => []);
+    if (mine !== ticket) return;
     if (!append && locals.length) {
       const today2 = dailyNotesToday();
       ui.days = [{ day: today2, label: "今天 · " + monthDay(today2) + " " + weekday(today2), items: locals }];
@@ -13789,7 +13811,10 @@ async function transcribeBlob(blob, durationMs) {
   if (typeof text !== "string") throw new Error("语音识别结果无法读取");
   return text.trim();
 }
-async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeech, mode) {
+async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeech, mode, owner2) {
+  const checkOwner = () => {
+    if (owner2 && owner2 !== voiceOwner()) throw new DOMException("账号已切换", "AbortError");
+  };
   const activity = mode === "diary" && durationMs <= 55e3 ? await recordingActivity(blob).catch(() => null) : null;
   if (activity) level = Math.max(level || 0, activity.peak);
   else if (level === null) level = await recordingLevel(blob).catch(() => void 0);
@@ -13807,6 +13832,7 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
       "X-Segment-Duration-Ms": String(durationMs)
     };
     for (let at = 0; at < blob.size; at += RECORDING_PART_BYTES) {
+      checkOwner();
       const response = await recordingFetch(
         url + "/parts/" + at / RECORDING_PART_BYTES,
         { method: "PUT", credentials: "same-origin", headers, body: blob.slice(at, at + RECORDING_PART_BYTES) }
@@ -13817,6 +13843,7 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
       }
     }
   }
+  checkOwner();
   const res = await recordingFetch(url, {
     method: "PUT",
     credentials: "same-origin",
@@ -13842,7 +13869,7 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
 async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSpeech) {
   if (!session.id) throw new Error("录音还没建档");
   try {
-    const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech, session.mode);
+    const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech, session.mode, session.owner);
     await outboxDelete(session.id + ":" + seq);
     return saved;
   } catch (error2) {
@@ -13855,6 +13882,7 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
       durationMs,
       level,
       noSpeech,
+      ...session.owner ? { owner: session.owner } : {},
       mode: session.mode,
       title: session.title || "",
       startedAt: session.startedAt,
@@ -13865,7 +13893,8 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
   }
 }
 async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
-  if (!state.recordingLibrary || !blob || !text || !noteId) return;
+  const owner2 = voiceOwner();
+  if (!owner2 || !state.recordingLibrary || !blob || !text || !noteId) return;
   const id2 = crypto.randomUUID();
   const body4 = {
     id: id2,
@@ -13879,24 +13908,30 @@ async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
   };
   try {
     await api("/recordings", { method: "POST", body: body4 });
-    await uploadOrKeep({ id: id2, mode: "note", title: body4.title, startedAt: body4.started_at }, 1, blob, 0, body4.duration_ms || 1);
+    await uploadOrKeep({ id: id2, owner: owner2, mode: "note", title: body4.title, startedAt: body4.started_at }, 1, blob, 0, body4.duration_ms || 1);
   } catch {
-    await outboxPut({
-      id: id2 + ":1",
-      recordingId: id2,
-      seq: 1,
-      blob,
-      startMs: 0,
-      durationMs: body4.duration_ms || 1,
-      mode: "note",
-      title: body4.title,
-      startedAt: body4.started_at,
-      text,
-      noteId,
-      localOnly: true
-    });
+    try {
+      await outboxPut({
+        id: id2 + ":1",
+        recordingId: id2,
+        seq: 1,
+        blob,
+        startMs: 0,
+        durationMs: body4.duration_ms || 1,
+        mode: "note",
+        title: body4.title,
+        startedAt: body4.started_at,
+        text,
+        noteId,
+        owner: owner2,
+        localOnly: true
+      });
+      if (owner2 === voiceOwner()) toast("原声待补传，请稍后在录音里查看。");
+    } catch {
+      if (owner2 === voiceOwner()) toast("原声没能归档，请检查本机存储空间。", true);
+    }
   }
-  void refresh(false);
+  if (owner2 === voiceOwner()) void refresh(false);
 }
 function outbox() {
   return new Promise((resolve, reject) => {
@@ -13935,7 +13970,7 @@ async function outboxAll() {
     request2.onerror = () => reject(request2.error);
   });
   db.close();
-  return rows2;
+  return rows2.filter((row) => !row.owner || row.owner === voiceOwner());
 }
 async function rememberFinish(recordingId) {
   await outboxPut({ id: recordingId + ":finish", recordingId, finish: true, localOnly: false });
@@ -13978,7 +14013,7 @@ async function localCards() {
 async function flushOutbox() {
   const rows2 = await outboxAll().catch(() => []);
   for (const row of rows2) {
-    if (row.finish) continue;
+    if (row.finish || row.owner && row.owner !== voiceOwner()) continue;
     try {
       if (row.localOnly) {
         const body4 = {
@@ -13999,7 +14034,7 @@ async function flushOutbox() {
         row.localOnly = false;
       }
       const level = row.level ?? (row.noteId ? void 0 : null);
-      await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode);
+      await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner);
       await outboxDelete(row.id);
     } catch {
     }
@@ -14269,7 +14304,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, playbackWait;
+var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, libraryOwner, draft2, rec, pendingDelete, playbackWait;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_level();
@@ -14329,6 +14364,7 @@ var init_recording_library = __esm({
       playing: false
     };
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
+    libraryOwner = "";
     draft2 = null, rec = null, pendingDelete = null;
     playbackWait = null;
   }
@@ -14346,9 +14382,11 @@ function installRecordingLibrary() {
   });
   return loading;
 }
-var hooks2, loading;
+var voiceOwner, hooks2, loading;
 var init_recording_hooks = __esm({
   "web/recording-hooks.mjs"() {
+    init_state();
+    voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : "";
     hooks2 = {
       openSheet() {
       },
@@ -15154,11 +15192,12 @@ function scheduleSendFeedback(entries, expected) {
     sendFeedbackTimers.set(item, timer);
   }
 }
-function captureNotesDrafts(legacy2, entries, category) {
+function captureNotesDrafts(legacy2, entries, category, fresh = null) {
   const offline = getOfflineRuntime();
-  if (!offline || !hydrationReady.has(entries) || entryIdentities.get(entries) !== notesIdentityNow()) return;
+  if (!offline || !fresh && !hydrationReady.has(entries) || entryIdentities.get(entries) !== notesIdentityNow()) return;
   const rows2 = [];
   for (const [kind, values] of [["legacy", legacy2.pages.values()], ["note_entry", entries.entries.values()]]) for (const item of values) {
+    if (fresh && item !== fresh) continue;
     if (item.discarding || kind === "legacy" && legacyRecoveryGuard.unchanged(item)) continue;
     if (kind === "note_entry" && item.recoveredBaseline && !noteDraftNeedsAttention(item)) continue;
     const recoveryProof = kind === "note_entry" ? entryRecoveryGuard.proof(item) : null;
@@ -15475,6 +15514,7 @@ function dailyNotesTransport(category, expected, active5) {
     if (options3.method && options3.method !== "GET") {
       const date2 = options3.body?.date || dailyNotesRouteDate();
       await noteRequest("/note-entries?category=" + category + "&date=" + encodeURIComponent(date2));
+      active5();
     }
     const value = await apiNetwork(path, { ...options3, headers: { ...options3.headers, "X-Note-Labels-Version": "3" } });
     active5();
@@ -15563,7 +15603,10 @@ function openCategoryNotes(category, expected) {
     loadVerified: (date2) => noteRequest("/note-entries?category=" + category + "&date=" + encodeURIComponent(date2)),
     loadEntry: (id2) => noteRead("/note-entries/" + encodeURIComponent(id2)),
     loadOperation: (id2) => noteRequest("/note-entries/operations/" + encodeURIComponent(id2)),
-    put: (id2, body4, options3) => noteWrite("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "PUT", body: body4 }),
+    put: (id2, body4, options3) => {
+      const write2 = voiceDrafts.has(entries.entry(id2)) ? noteRequest : noteWrite;
+      return write2("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "PUT", body: body4 });
+    },
     remove: (id2, body4, options3) => noteWrite("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "DELETE", body: body4 }),
     restore: (id2, body4, options3) => noteRequest("/note-entries/" + encodeURIComponent(id2) + "/restore", { ...options3, method: "POST", body: body4 }),
     prepareDelete: async (item) => {
@@ -15595,7 +15638,9 @@ function openCategoryNotes(category, expected) {
       ) });
     },
     onChange: changed3,
-    onSaved: () => {
+    onSaved: (date2, confirmed2) => {
+      if (expected !== notesIdentityNow()) return;
+      if (confirmed2) confirmVoiceNote(confirmed2);
       changed3();
       scheduleArchiveRefresh(expected, true);
     }
@@ -16392,7 +16437,13 @@ async function handleEntryAction(target, entries) {
     paintDailyNotesPage();
   } else if (action === "check") {
     if (item.phase === "unknown") await entries.reconcile(id2);
-    else await entries.readOne(id2);
+    else if (!item.version && !item.localVersion && (!item.canEdit || entries.page(item.date).error)) {
+      await readMixedNotes(item.date);
+      if (item.canEdit && !entries.page(item.date).error && item.phase === "error") {
+        item.error = "已重新读取，请核对文字后发送。";
+        paintDailyNotesPage();
+      }
+    } else await entries.readOne(id2);
   } else if (action === "retry") await entries.retryPending(id2);
   else if (action === "use-server") entries.useServer(id2);
   else if (action === "use-draft") await entries.useDraft(id2);
@@ -16891,6 +16942,59 @@ function labelFloatingNote(labels4) {
   if (!item || !notesLabelsVerified) return false;
   return entryStores.get(item.category).relabelDraft(item.id, labels4);
 }
+function confirmVoiceNote(item) {
+  const voice = voiceDrafts.get(item);
+  if (!voice) return;
+  voiceDrafts.delete(item);
+  if (item.deleted || item.version !== 1) return;
+  voice.warning?.abort();
+  if (item.serverText !== voice.text) {
+    if (voice.held?.blob?.size && item.phase === "saved" && !item.dirty && !item.pending && !item.composing)
+      toast("修改后的文字已保存，原声未归档。");
+    return;
+  }
+  voice.confirmed = true;
+  if (voice.held) void Promise.resolve(recordingLibraryHooks().archiveHeld({ ...voice.held, text: voice.text, noteId: item.id })).catch(() => {
+  });
+  void suggestForNote(item, notesLabels);
+}
+async function saveVoiceNote(text, held, expected, warning) {
+  if (!state.me || expected !== notesIdentityNow()) return;
+  registerDailyNotesEvents();
+  ensureDailyNotesStore();
+  const legacy2 = ensureDailyNotesStore("life", false), store = entryStores.get("life"), date2 = dailyNotesToday();
+  const item = store.start(date2, { transcript: text });
+  if (!item) throw new Error("语音草稿暂不可用。");
+  const voice = { text, held, warning, confirmed: false };
+  voiceDrafts.set(item, voice);
+  if (!hydrationReady.has(store)) await captureNotesDrafts(legacy2, store, "life", item)?.catch(() => {
+  });
+  if (expected !== notesIdentityNow()) return;
+  void readNoteLabels();
+  try {
+    await readMixedNotes(date2);
+  } catch {
+    if (expected !== notesIdentityNow()) return;
+    notesDraftError = "本机草稿暂不可用，请保持页面打开，先复制原文。";
+    paintDailyNotesPage();
+    return "draft";
+  }
+  if (expected !== notesIdentityNow() || store.entry(item.id) !== item) return;
+  if (item.draft !== text || item.labels.length || item.pending || item.version || item.localVersion) return "draft";
+  const page = store.page(date2);
+  if (page.error || !page.loaded || !page.canEdit || notesRefreshPaused) {
+    item.phase = "error";
+    item.error = "文字未发送。请联网核对后再发送。";
+    paintDailyNotesPage();
+    return "draft";
+  }
+  item.manualSubmitted = /* @__PURE__ */ Symbol("note-send");
+  await store.save(item.id);
+  if (expected !== notesIdentityNow()) return;
+  if (item.dirty || item.pending || item.deleted) return "draft";
+  if (item.localBacked) return item.localQueued ? "queued" : "cached";
+  return voice.confirmed && item.phase === "saved" ? "saved" : "draft";
+}
 async function saveRecordedNote(id2, text, date2) {
   const saved = await apiNetwork("/note-entries/" + encodeURIComponent(id2), {
     method: "PUT",
@@ -16922,7 +17026,7 @@ async function checkFloatingNote(retry = false) {
   else if (item.phase === "unknown") await store.reconcile(item.id);
   paintDailyNotesPage();
 }
-var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, scoreRecord, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, diaryTitle, draftFields, hydratedDrafts, hydrationReady, entryIdentities, entryDraftRevision, legacyRecoveryGuard, entryRecoveryGuard, sendFeedbackTimers, visibleArchiveFlight, visibleArchiveSequence, visibleArchiveTimer, archiveConfirm, archiveMessage, archiveBusy, archiveGroupKey, scoreTrend, scoreTrendMonths, scoreOpen, scoreDayBefore, SCORE_WORDS, scoreDraft, scoreDraftTimer, WEEKDAYS2, node2, rowLabels, byTime, findNote;
+var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, scoreRecord, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, diaryTitle, draftFields, hydratedDrafts, hydrationReady, entryIdentities, entryDraftRevision, legacyRecoveryGuard, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, visibleArchiveFlight, visibleArchiveSequence, visibleArchiveTimer, archiveConfirm, archiveMessage, archiveBusy, archiveGroupKey, scoreTrend, scoreTrendMonths, scoreOpen, scoreDayBefore, SCORE_WORDS, scoreDraft, scoreDraftTimer, WEEKDAYS2, node2, rowLabels, byTime, findNote;
 var init_daily_notes_controller = __esm({
   "web/daily-notes-controller.mjs"() {
     init_diary_title_controller();
@@ -16930,6 +17034,7 @@ var init_daily_notes_controller = __esm({
     init_note_label_pins();
     init_state();
     init_recording_hooks();
+    init_toast();
     init_router();
     init_controller();
     init_daily_notes_state();
@@ -17004,6 +17109,7 @@ var init_daily_notes_controller = __esm({
     legacyRecoveryGuard = createLegacyRecoveryGuard();
     entryRecoveryGuard = createEntryRecoveryGuard(draftFields);
     sendFeedbackTimers = /* @__PURE__ */ new WeakMap();
+    voiceDrafts = /* @__PURE__ */ new WeakMap();
     visibleArchiveFlight = null, visibleArchiveSequence = 0;
     archiveConfirm = "", archiveMessage = "", archiveBusy = false;
     archiveGroupKey = ({ draft_kind: kind, data: data3 }) => JSON.stringify([kind, data3?.kind, data3?.category, data3?.date, data3?.draft]);
@@ -23817,7 +23923,6 @@ var VOICE_PRECONNECT_ENABLED = true;
 var VOICE_WARM_IDLE_MS = 2 * 60 * 1e3, VOICE_WARM_RETRY_MS = 15e3, VOICE_WARM_RETRY_MAX = 1, VOICE_WARM_NEAR_PX = 160;
 var COMMIT_EVENT_ID = "haoduoyu_release_commit";
 var recovering = /* @__PURE__ */ new Set();
-var voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : "";
 var voiceSession = null, voiceMounted = false;
 var voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
 var voiceWarmHold = false, voiceWarmPaused = false, voiceWarmAgain = false, voiceWarmDeadline = 0, voiceWarmFlight = null;
@@ -23872,7 +23977,7 @@ function voiceOverlay() {
 function voicePaint() {
   if (nativeBridge()) paintNativeUploads();
   const box = voiceOverlay(), button3 = document.getElementById("app-voice-button");
-  if (!voiceSession) {
+  if (!voiceSession || voiceSession.identity !== notesIdentityNow()) {
     box.hidden = true;
     button3?.classList.remove("is-recording", "is-cancel", "is-tap", "is-ready");
     button3?.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
@@ -23968,6 +24073,7 @@ function voiceStopRecorder(s) {
 }
 function voiceCreateSession() {
   const s = {
+    identity: notesIdentityNow(),
     startedAt: Date.now(),
     order: [],
     parts: /* @__PURE__ */ new Map(),
@@ -24863,7 +24969,7 @@ function voiceWaitForFinals(s) {
 }
 async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) {
   if (s.recorder && s.recorder.state !== "inactive") await voiceStopRecorder(s);
-  if (!s.chunks.length) return "";
+  if (!s.chunks.length || s.identity !== notesIdentityNow()) return "";
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" });
   const durationMs = Math.max(1, endedAt - (s.recordingAt || s.startedAt));
   return voiceUpload(blob, { "X-Audio-Duration-Ms": String(durationMs) }, timeoutMs);
@@ -24974,36 +25080,43 @@ async function voiceFinish(cancel) {
   await voiceSaveText(text, held);
 }
 async function voiceSaveText(text, held = null) {
-  if (!text) {
-    voiceSession = null;
-    voicePaint();
-    toast("没有听清，请再说一次。", true);
-    voiceScheduleWarm();
-    return;
-  }
+  const session = voiceSession, active5 = () => session?.identity === notesIdentityNow();
   try {
-    await loadFloatingNotes();
-    newFloatingNote();
-    editFloatingNote(text);
-    const snap = floatingNotesSnapshot();
-    const noteId = snap?.item?.id || "";
-    await sendFloatingNote();
-    if (held && noteId) void recordingLibraryHooks().archiveHeld({ ...held, text, noteId }).catch(() => {
-    });
-  } catch {
-    voiceSession = null;
+    if (!active5()) {
+      toast("登录状态已变化，本次录音未保存。", true);
+      return;
+    }
+    if (!text) {
+      toast("没有听清，请再说一次。", true);
+      return;
+    }
+    const warning = new AbortController();
+    let result;
+    try {
+      result = await saveVoiceNote(text, held, session.identity, warning);
+    } catch {
+      if (active5()) toast("保存未确认，请先复制原文：" + text, true, false, warning.signal);
+      return;
+    }
+    if (!active5()) return;
+    try {
+      setDailyNotesRouteDate("");
+      if (state.page !== "notes") await navigate("notes");
+    } catch {
+      if (active5()) toast("未能打开碎碎念，请手动进入。", true);
+    }
+    if (!active5()) return;
+    if (result === "saved") {
+      haptic();
+      toast(held ? "文字已存进碎碎念" : "已存进碎碎念");
+    } else if (result === "queued") toast("已存本机，待同步");
+    else if (result === "cached") toast("仅在本机缓存，请联网核对。");
+    else toast("保存未确认，请在今日碎碎念里查看草稿并核对。", true, false, warning.signal);
+  } finally {
+    if (voiceSession === session) voiceSession = null;
     voicePaint();
-    toast("没存进去，请复制这段话再试：" + text, true);
     voiceScheduleWarm();
-    return;
   }
-  voiceSession = null;
-  voicePaint();
-  haptic();
-  setDailyNotesRouteDate("");
-  if (state.page !== "notes") await navigate("notes");
-  toast("已存进碎碎念");
-  voiceScheduleWarm();
 }
 function voiceClearLibraryPress() {
   if (!libraryPress) return;

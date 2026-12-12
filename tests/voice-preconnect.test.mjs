@@ -361,7 +361,7 @@ function pressButton(f, type, { pointerId = 7, clientY = 400 } = {}) {
 function armLibrary(f) {
   f.run(`state.recordingLibrary = true;
     recordingLibraryHooks().openSheet = () => { shared.opened = (shared.opened || 0) + 1; };
-    sendFloatingNote = async () => { shared.saved = (shared.saved || 0) + 1; };`);
+    saveVoiceNote = async () => { shared.saved = (shared.saved || 0) + 1; return 'saved'; };`);
 }
 
 test('录音库开着时，按下马上开麦，松手不到 400 毫秒丢掉并打开模式', async () => {

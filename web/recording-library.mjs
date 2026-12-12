@@ -6,7 +6,7 @@ import { isRequestAbort } from './core/requests.mjs';
 import { state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast } from './ui/toast.mjs';
-import { registerRecordingLibrary } from './recording-hooks.mjs';
+import { registerRecordingLibrary, voiceOwner } from './recording-hooks.mjs';
 
 const MODE_KEY = 'haoduoyu:recording-mode';
 const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -49,6 +49,7 @@ const ui = {
   loaded: false, selected: '', detail: null, tab: 'ai', speed: 1, playing: false,
 };
 let installed = false, badgeStarted = false, ticket = 0, paneKey = '', searchTimer = 0, busy = false;
+let libraryOwner = '';
 let draft = null, rec = null, pendingDelete = null;
 
 function icon(name, size = 18, width = 2) {
@@ -185,6 +186,10 @@ function applyDetailChrome() {
 
 function ensureTab(root) {
   if (!root) return;
+  if (libraryOwner !== voiceOwner()) {
+    libraryOwner = voiceOwner(); ticket++; badgeStarted = false;
+    ui.days = []; ui.loaded = false; ui.selected = ''; ui.detail = null;
+  }
   const tabs = root.querySelector(':scope > .notes-view-tabs');
   if (!tabs) return;
   let button = tabs.querySelector('[data-notes-view="recordings"]');
@@ -531,6 +536,7 @@ async function refresh(append) {
     ui.more = Boolean(data.more);
     ui.before = data.before || ui.before;
     const locals = await localCards();
+    if (mine !== ticket) return;
     const incoming = data.days || [];
     if (!append && locals.length) {
       const today = dailyNotesToday();
@@ -550,6 +556,7 @@ async function refresh(append) {
     if (mine !== ticket) return;
     ui.loaded = true;
     const locals = await localCards().catch(() => []);
+    if (mine !== ticket) return;
     if (!append && locals.length) {
       const today = dailyNotesToday();
       ui.days = [{ day: today, label: '今天 · ' + monthDay(today) + ' ' + weekday(today), items: locals }];
@@ -1022,7 +1029,8 @@ async function transcribeBlob(blob, durationMs) {
   if (typeof text !== 'string') throw new Error('语音识别结果无法读取');
   return text.trim();
 }
-async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech, mode) {
+async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech, mode, owner) {
+  const checkOwner = () => { if (owner && owner !== voiceOwner()) throw new DOMException('账号已切换', 'AbortError'); };
   const activity = mode === 'diary' && durationMs <= 55000 ? await recordingActivity(blob).catch(() => null) : null;
   if (activity) level = Math.max(level || 0, activity.peak);
   else if (level === null) level = await recordingLevel(blob).catch(() => undefined);
@@ -1034,6 +1042,7 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
     const headers = { ...authHeaders(), 'Content-Type': contentTypeOf(blob), 'X-Audio-Sha256': hash, 'X-Audio-Bytes': String(blob.size),
       'X-Segment-Start-Ms': String(startMs), 'X-Segment-Duration-Ms': String(durationMs) };
     for (let at = 0; at < blob.size; at += RECORDING_PART_BYTES) {
+      checkOwner();
       const response = await recordingFetch(url + '/parts/' + at / RECORDING_PART_BYTES,
         { method: 'PUT', credentials: 'same-origin', headers, body: blob.slice(at, at + RECORDING_PART_BYTES) });
       if (!response.ok) {
@@ -1042,6 +1051,7 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
       }
     }
   }
+  checkOwner();
   const res = await recordingFetch(url, {
     method: 'PUT', credentials: 'same-origin',
     headers: {
@@ -1065,12 +1075,13 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
 async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSpeech) {
   if (!session.id) throw new Error('录音还没建档');
   try {
-    const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech, session.mode);
+    const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech, session.mode, session.owner);
     await outboxDelete(session.id + ':' + seq);
     return saved;
   } catch (error) {
     await outboxPut({
       id: session.id + ':' + seq, recordingId: session.id, seq, blob, startMs, durationMs, level, noSpeech,
+      ...(session.owner ? {owner: session.owner} : {}),
       mode: session.mode, title: session.title || '', startedAt: session.startedAt, localOnly: false,
     });
     if (error?.code !== 'AUDIO_CACHE_FULL') throw savedOffline(error);
@@ -1078,7 +1089,8 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
   }
 }
 async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
-  if (!state.recordingLibrary || !blob || !text || !noteId) return;
+  const owner = voiceOwner();
+  if (!owner || !state.recordingLibrary || !blob || !text || !noteId) return;
   const id = crypto.randomUUID();
   const body = {
     id, mode: 'note', source: sourceNow(), started_at: startedAt || Date.now(),
@@ -1086,14 +1098,19 @@ async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
   };
   try {
     await api('/recordings', { method: 'POST', body });
-    await uploadOrKeep({ id, mode: 'note', title: body.title, startedAt: body.started_at }, 1, blob, 0, body.duration_ms || 1);
+    await uploadOrKeep({ id, owner, mode: 'note', title: body.title, startedAt: body.started_at }, 1, blob, 0, body.duration_ms || 1);
   } catch {
-    await outboxPut({
-      id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs: body.duration_ms || 1,
-      mode: 'note', title: body.title, startedAt: body.started_at, text, noteId, localOnly: true,
-    });
+    try {
+      await outboxPut({
+        id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs: body.duration_ms || 1,
+        mode: 'note', title: body.title, startedAt: body.started_at, text, noteId, owner, localOnly: true,
+      });
+      if (owner === voiceOwner()) toast('原声待补传，请稍后在录音里查看。');
+    } catch {
+      if (owner === voiceOwner()) toast('原声没能归档，请检查本机存储空间。', true);
+    }
   }
-  void refresh(false);
+  if (owner === voiceOwner()) void refresh(false);
 }
 
 function outbox() {
@@ -1133,7 +1150,7 @@ async function outboxAll() {
     request.onerror = () => reject(request.error);
   });
   db.close();
-  return rows;
+  return rows.filter(row => !row.owner || row.owner === voiceOwner());
 }
 async function rememberFinish(recordingId) {
   await outboxPut({ id: recordingId + ':finish', recordingId, finish: true, localOnly: false });
@@ -1164,7 +1181,7 @@ async function localCards() {
 async function flushOutbox() {
   const rows = await outboxAll().catch(() => []);
   for (const row of rows) {
-    if (row.finish) continue;
+    if (row.finish || row.owner && row.owner !== voiceOwner()) continue;
     try {
       if (row.localOnly) {
         const body = {
@@ -1182,7 +1199,7 @@ async function flushOutbox() {
       }
       // 旧待传段没有测量值，补传时直接读取保存的音频。已关联碎碎念的按住录音只需归档。
       const level = row.level ?? (row.noteId ? undefined : null);
-      await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode);
+      await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner);
       await outboxDelete(row.id);
     } catch { /* 下次打开再传 */ }
   }

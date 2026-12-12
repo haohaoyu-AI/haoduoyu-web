@@ -3,8 +3,8 @@ import { nativePcmStream } from './core/native-record-pcm.mjs';
 import { nativeRecordStorage } from './core/native-record-storage.mjs';
 import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
 import { navigate } from './controller.mjs';
-import { saveRecordedNote, editFloatingNote, loadFloatingNotes, newFloatingNote, sendFloatingNote, floatingNotesSnapshot } from './daily-notes-controller.mjs';
-import { recordingLibraryHooks } from './recording-hooks.mjs';
+import { notesIdentityNow, saveRecordedNote, saveVoiceNote } from './daily-notes-controller.mjs';
+import { recordingLibraryHooks, voiceOwner } from './recording-hooks.mjs';
 import { haptic } from './core/touch-feedback.mjs';
 import { toast } from './ui/toast.mjs';
 import { pickVoiceMimeType } from './core/voice-input.mjs';
@@ -46,7 +46,6 @@ const VOICE_WARM_IDLE_MS = 2 * 60 * 1000, VOICE_WARM_RETRY_MS = 15000, VOICE_WAR
 // The commit sent on release carries this id, so OpenAI's answer to it can be told apart from other errors.
 const COMMIT_EVENT_ID = 'haoduoyu_release_commit';
 const recovering = new Set(); // recordings the App handed back on its own, retried without the progress line
-const voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : '';
 let voiceSession = null, voiceMounted = false;
 let voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
 let voiceWarmHold = false, voiceWarmPaused = false, voiceWarmAgain = false, voiceWarmDeadline = 0, voiceWarmFlight = null;
@@ -96,7 +95,7 @@ function voiceOverlay() {
 function voicePaint() {
   if (nativeBridge()) paintNativeUploads();
   const box = voiceOverlay(), button = document.getElementById('app-voice-button');
-  if (!voiceSession) {
+  if (!voiceSession || voiceSession.identity !== notesIdentityNow()) {
     box.hidden = true; button?.classList.remove('is-recording', 'is-cancel', 'is-tap', 'is-ready');
     button?.setAttribute('aria-label', '按住说话，或点一下开始录音、再点一下保存，存进碎碎念');
     return;
@@ -184,6 +183,7 @@ function voiceStopRecorder(s) {
 
 function voiceCreateSession() {
   const s = {
+    identity: notesIdentityNow(),
     startedAt: Date.now(), order: [], parts: new Map(), finals: new Map(), committed: new Set(), chunks: [],
     live: false, failedLive: false, cancelling: false, saving: false, done: false, waiters: [],
     text() { return s.order.map(id => s.finals.get(id) ?? s.parts.get(id) ?? '').join('').trim(); },
@@ -934,7 +934,7 @@ function voiceWaitForFinals(s) {
 
 async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) {
   if (s.recorder && s.recorder.state !== 'inactive') await voiceStopRecorder(s);
-  if (!s.chunks.length) return '';
+  if (!s.chunks.length || s.identity !== notesIdentityNow()) return '';
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
   // 2026-12-08: the length lets the server send recordings over 55 seconds to file transcription (Google's limit is one minute).
   // endedAt is the moment the finger went up, so the few seconds spent waiting for the last caption are not counted.
@@ -1045,27 +1045,34 @@ async function voiceFinish(cancel) {
 }
 
 async function voiceSaveText(text, held = null) {
-  if (!text) {
-    voiceSession = null; voicePaint(); toast('没有听清，请再说一次。', true); voiceScheduleWarm(); return;
-  }
+  const session = voiceSession, active = () => session?.identity === notesIdentityNow();
   try {
-    await loadFloatingNotes();
-    newFloatingNote(); editFloatingNote(text);
-    const snap = floatingNotesSnapshot();
-    const noteId = snap?.item?.id || '';
-    await sendFloatingNote();
-    if (held && noteId) void recordingLibraryHooks().archiveHeld({ ...held, text, noteId }).catch(() => {});
-  } catch {
-    voiceSession = null; voicePaint();
-    toast('没存进去，请复制这段话再试：' + text, true);
-    voiceScheduleWarm();
-    return;
+    if (!active()) { toast('登录状态已变化，本次录音未保存。', true); return; }
+    if (!text) { toast('没有听清，请再说一次。', true); return; }
+    // A receipt can arrive before navigation finishes or while this entry's warning is still visible.
+    const warning = new AbortController();
+    let result;
+    try { result = await saveVoiceNote(text, held, session.identity, warning); }
+    catch {
+      if (active()) toast('保存未确认，请先复制原文：' + text, true, false, warning.signal);
+      return;
+    }
+    if (!active()) return;
+    try {
+      setDailyNotesRouteDate('');
+      if (state.page !== 'notes') await navigate('notes');
+    } catch {
+      if (active()) toast('未能打开碎碎念，请手动进入。', true);
+    }
+    if (!active()) return;
+    if (result === 'saved') { haptic(); toast(held ? '文字已存进碎碎念' : '已存进碎碎念'); }
+    else if (result === 'queued') toast('已存本机，待同步');
+    else if (result === 'cached') toast('仅在本机缓存，请联网核对。');
+    else toast('保存未确认，请在今日碎碎念里查看草稿并核对。', true, false, warning.signal);
+  } finally {
+    if (voiceSession === session) voiceSession = null;
+    voicePaint(); voiceScheduleWarm();
   }
-  voiceSession = null; voicePaint(); haptic();
-  setDailyNotesRouteDate('');
-  if (state.page !== 'notes') await navigate('notes');
-  toast('已存进碎碎念');
-  voiceScheduleWarm();
 }
 
 function voiceClearLibraryPress() {

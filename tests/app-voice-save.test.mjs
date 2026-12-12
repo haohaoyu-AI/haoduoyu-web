@@ -1,0 +1,278 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {frontendSource} from './frontend-client.mjs';
+
+// Exercise the bundled voice button, controller, transport and real note entry store together.
+async function fixture(mode = 'ok', drafts = new Map()) {
+  const nodes = [];
+  const calls = {mode, writes: [], receipts: [], audio: [], drafts, get notices() { return nodes.map(node => node.textContent); }};
+  const toasts = {children:nodes, append(node) { nodes.push(node); }, get firstElementChild() { return nodes[0]; }};
+  const document = {
+    addEventListener() {}, querySelector(selector) { return selector === '#toasts' ? toasts : null; },
+    createElement() { return {setAttribute() {}, remove() { const i = nodes.indexOf(this); if (i >= 0) nodes.splice(i, 1); }}; }
+  };
+  const context = vm.createContext({
+    window: new EventTarget(), document,
+    location: {href:'http://localhost/'}, setTimeout() {}, clearTimeout() {}, EventTarget, Event, AbortController, DOMException,
+    URLSearchParams, URL, crypto, Blob, structuredClone, TextEncoder, calls
+  });
+  const run = code => vm.runInContext(code, context);
+  run(await frontendSource());
+  await run('installRecordingLibrary()');
+  run(`
+    state.me = {id:'one', publicBusiness:true}; state.page = 'notes'; state.recordingLibrary = true;
+    voicePaint = voiceScheduleWarm = haptic = paintDailyNotesPage = registerDailyNotesEvents = () => {};
+    readNoteLabels = readDailyScore = diaryTitle.load = suggestForNote = async () => {};
+    recordingLibraryHooks().archiveHeld = async row => calls.audio.push(row);
+    getOfflineRuntime = () => ({
+      state: {scope:state.me.id},
+      async retainDrafts(rows) {
+        for (const row of rows) if (row.kind === 'note_entry') {
+          if (row.dirty || row.pending) calls.drafts.set(row.id, structuredClone(row));
+          else calls.drafts.delete(row.id);
+        }
+      },
+      async retainedDraftRecords() { return [...calls.drafts.values()].map(data => ({data})); },
+      async retainedDrafts() { return []; }
+    });
+    voiceSession = voiceCreateSession();
+    const fixtureUnavailable = () => { throw Object.assign(Error('服务暂不可用'), {status:503}); };
+    api = apiNetwork = async (path, options = {}) => {
+      const {pathname, searchParams} = new URL(path, location.href);
+      const date = searchParams.get('date'), category = searchParams.get('category') || 'life';
+      if (pathname === '/daily-notes') return {category, date, version:0, text:'', deleted:false, can_edit:false};
+      if (pathname === '/note-entries') {
+        if (calls.mode === 'readFail') fixtureUnavailable();
+        return {category, date, entries:[], can_edit:calls.mode !== 'readonly', labels_version:3};
+      }
+      const id = pathname.split('/').at(-1);
+      if (pathname.includes('/operations/')) {
+        calls.receipts.push(id);
+        if (calls.mode === 'unknown' || calls.mode === 'late') fixtureUnavailable();
+        if (calls.mode === 'switchReceipt') state.me.id = 'two';
+        return {labels_version:3, found:!!calls.remote, ...calls.remote};
+      }
+      if (options.method !== 'PUT') {
+        if (calls.remote) return calls.remote;
+        throw Object.assign(Error('尚无记录'), {status:404});
+      }
+      const body = structuredClone(options.body);
+      calls.writes.push(structuredClone({id, ...body}));
+      const stamp = new Date().toISOString();
+      const saved = {id, ...body, version:1, deleted:false, can_edit:true, created_at:stamp, updated_at:stamp,
+        content_hash:'synthetic', labels_version:3};
+      if (calls.mode === 'lost' || calls.mode === 'late') {
+        calls.remote = saved;
+        throw Object.assign(Error('断网'), {code:'NETWORK_UNAVAILABLE'});
+      }
+      if (calls.mode === 'switch') state.me = {id:'two', publicBusiness:true};
+      if (calls.mode === 'unknown' || calls.mode === 'writeFail') fixtureUnavailable();
+      if (calls.mode === 'wrong') return {...saved, text:'其他文字'};
+      if (calls.mode === 'queue') return localDocument({local:saved, operation:{save_id:body.save_id}});
+      return saved;
+    };
+    const finishNote = () => voiceSaveText('合成终稿', {blob:new Blob(['test'])});
+    const lifeNotes = () => entryStores.get('life');
+    const firstNote = () => [...lifeNotes().entries.values()][0];
+    const checkNote = () => handleEntryAction({dataset:{noteEntryAction:'check'},
+      closest:()=>({dataset:{noteEntry:firstNote().id}})}, lifeNotes());
+  `);
+  return {run, calls, nodes, finish: () => run('finishNote()')};
+}
+
+for (const mode of ['readFail', 'readonly', 'writeFail', 'unknown', 'wrong', 'queue']) {
+  test('语音终稿未确认不报成功、不关联原声 · ' + mode, async () => {
+    const {calls, finish, run} = await fixture(mode);
+    await finish();
+    assert.ok(!calls.notices.some(message => message.includes('已存进碎碎念')));
+    assert.equal(calls.audio.length, 0);
+    assert.equal(calls.writes.length, ['readFail', 'readonly'].includes(mode) ? 0 : 1);
+    const item = run('firstNote()');
+    assert.equal(item.draft, '合成终稿');
+    if (mode === 'queue') return assert.match(calls.notices.at(-1), /待同步/);
+    assert.equal(calls.drafts.get(item.id).draft, '合成终稿');
+    if (mode === 'readFail') {
+      calls.mode = 'ok';
+      await run('checkNote()');
+      await run('lifeNotes().save(firstNote().id)');
+      assert.equal(calls.writes[0].id, item.id);
+      assert.equal(item.phase, 'saved');
+      assert.deepEqual(calls.notices, []);
+    }
+    if (mode === 'writeFail' || mode === 'unknown') {
+      assert.equal(calls.receipts[0], calls.writes[0].save_id);
+      assert.equal(calls.drafts.get(item.id).pending.saveId, calls.writes[0].save_id);
+      calls.mode = 'ok';
+      await run('lifeNotes().reconcile(firstNote().id)');
+      await run('lifeNotes().retryPending(firstNote().id)');
+      assert.deepEqual(calls.writes, [calls.writes[0], calls.writes[0]]);
+      assert.equal(item.phase, 'saved');
+      assert.equal(calls.audio.length, 1);
+      assert.equal(calls.audio[0].noteId, item.id);
+      assert.deepEqual(calls.notices, []);
+    }
+  });
+}
+
+test('语音终稿独立保存，不占用手工草稿和标签', async () => {
+  const {run, calls, finish} = await fixture();
+  await run('loadFloatingNotes()');
+  const manual = run(`newFloatingNote(); editFloatingNote('手工草稿');
+    const manual = floatingNotesSnapshot().item; lifeNotes().relabelDraft(manual.id, ['合成标签']); manual`);
+  await finish();
+  assert.equal(calls.writes.length, 1);
+  const [write] = calls.writes;
+  assert.notEqual(write.id, manual.id);
+  assert.equal(write.text, '合成终稿');
+  assert.equal(write.labels.length, 0);
+  assert.equal(run('floatingNotesSnapshot().item.id'), manual.id);
+  assert.equal(manual.draft, '手工草稿');
+  assert.equal(manual.labels[0], '合成标签');
+  assert.equal(manual.dirty, true);
+  assert.equal(calls.audio.length, 1);
+  assert.equal(calls.audio[0].noteId, write.id);
+  assert.deepEqual(calls.notices, ['文字已存进碎碎念']);
+});
+
+test('写入后断网，核对原保存凭据和正文，确认后只归档一次', async () => {
+  const {calls, finish} = await fixture('lost');
+  await finish();
+  assert.equal(calls.writes.length, 1);
+  assert.deepEqual(calls.receipts, [calls.writes[0].save_id]);
+  assert.deepEqual(calls.notices, ['文字已存进碎碎念']);
+  assert.equal(calls.audio.length, 1);
+});
+
+test('录音中切换账号不代发，写入中切换不归档、不提示新账号', async () => {
+  const before = await fixture();
+  before.run("state.me.id = 'two'");
+  await before.finish();
+  assert.equal(before.calls.writes.length, 0);
+  assert.equal(before.calls.audio.length, 0);
+  assert.doesNotMatch(before.calls.notices.join(''), /合成终稿|已存进/);
+  const during = await fixture('switch');
+  await during.finish();
+  assert.equal(during.calls.audio.length, 0);
+  assert.equal(during.calls.notices.length, 0);
+});
+
+test('两个相同错误和原声通知共存，只撤已确认那一条', async () => {
+  const {run, calls, nodes, finish} = await fixture('writeFail');
+  await finish();
+  run('voiceSession = voiceCreateSession()');
+  await finish();
+  assert.equal(run("toast('原声待补传', true, true)"), undefined);
+  assert.equal(run("toast('原声待补传', true, true)"), undefined);
+  const [first, second, audio] = nodes;
+  assert.match(first.textContent, /保存未确认/);
+  assert.equal(first.textContent, second.textContent);
+  calls.mode = 'ok';
+  await run('lifeNotes().retryPending(firstNote().id)');
+  assert.equal(nodes.length, 2);
+  assert.equal(nodes[0], second);
+  assert.equal(nodes[1], audio);
+  assert.equal(calls.audio[0].noteId, calls.writes[0].id);
+});
+
+test('首次读取失败，改字后发送只撤这条警告，有原声才提示未归档', async () => {
+  for (const withAudio of [true, false]) {
+    const {run, calls, nodes, finish} = await fixture('readFail');
+    if (withAudio) await finish();
+    else await run("voiceSaveText('合成终稿')");
+    const [warning] = nodes;
+    run("toast(calls.notices[0], true); toast('原声待补传')");
+    const [, other, audio] = nodes;
+    calls.mode = 'ok';
+    await run('checkNote()');
+    run("lifeNotes().edit(firstNote().id, '改字终稿')");
+    assert.equal(nodes[0], warning);
+    await run('lifeNotes().save(firstNote().id)');
+    assert.equal(calls.writes.length, 1);
+    assert.equal(calls.writes[0].id, run('firstNote().id'));
+    assert.equal(calls.writes[0].text, '改字终稿');
+    assert.equal(calls.audio.length, 0);
+    assert.equal(nodes[0], other);
+    assert.equal(nodes[1], audio);
+    assert.deepEqual(calls.notices.slice(2), withAudio ? ['修改后的文字已保存，原声未归档。'] : []);
+  }
+});
+
+test('改字后的回执未核实、已换号或还在编辑，不提示修订成功或归档原声', async () => {
+  for (const mode of ['switchReceipt', 'editing', 'ok']) {
+    const {run, calls, finish} = await fixture('readFail');
+    await finish();
+    calls.mode = 'late';
+    await run('checkNote()');
+    await run("lifeNotes().edit(firstNote().id, '改字终稿'); lifeNotes().save(firstNote().id)");
+    const [warning] = calls.notices;
+    assert.match(warning, /保存未确认/);
+    assert.equal(calls.notices.length, 1);
+    if (mode === 'editing') run("lifeNotes().edit(firstNote().id, '又改了一次')");
+    calls.mode = mode;
+    await run('checkNote()');
+    assert.equal(calls.writes.length, 1);
+    assert.equal(calls.audio.length, 0);
+    if (mode === 'ok') assert.deepEqual(calls.notices, ['修改后的文字已保存，原声未归档。']);
+    else assert.deepEqual(calls.notices, mode === 'switchReceipt' ? [warning] : []);
+  }
+});
+
+test('晚回执在核对或跳页中确认，不再显示未确认，不重复写入', async () => {
+  for (const duringNavigation of [false, true]) {
+    const {run, calls, finish} = await fixture('late');
+    if (duringNavigation) run(`state.page = 'review'; navigate = async () => {
+      calls.mode = 'ok'; await lifeNotes().reconcile(firstNote().id);
+    }`);
+    await finish();
+    if (!duringNavigation) {
+      assert.match(calls.notices[0], /保存未确认/);
+      calls.mode = 'ok';
+      await run('lifeNotes().reconcile(firstNote().id)');
+    }
+    assert.equal(calls.writes.length, 1);
+    assert.equal(calls.audio.length, 1);
+    assert.doesNotMatch(calls.notices.join(''), /未确认/);
+  }
+});
+
+test('录音中身份范围消失只给通用提醒，跨账号晚回执不报成功', async () => {
+  const f = await fixture();
+  f.run('getOfflineRuntime = () => ({state:{scope:null}})');
+  await f.finish();
+  assert.match(f.calls.notices[0], /未保存/);
+  assert.doesNotMatch(f.calls.notices.join(''), /合成终稿/);
+  assert.equal(f.calls.writes.length + f.calls.audio.length + f.calls.drafts.size, 0);
+  const late = await fixture('late');
+  await late.finish();
+  late.calls.mode = 'switchReceipt';
+  await late.run('lifeNotes().reconcile(firstNote().id)');
+  assert.equal(late.calls.audio.length, 0);
+  assert.doesNotMatch(late.calls.notices.join(''), /已存进|合成终稿/);
+});
+
+test('文字已确认时跳页异常单独提示，不改报保存失败', async () => {
+  const {run, calls, finish} = await fixture();
+  run("state.page = 'review'; navigate = async () => { throw Error('跳页失败'); }");
+  await finish();
+  assert.equal(calls.writes.length, 1);
+  assert.equal(calls.audio.length, 1);
+  assert.match(calls.notices.join(''), /文字已存进碎碎念/);
+  assert.match(calls.notices.join(''), /打开碎碎念/);
+  assert.doesNotMatch(calls.notices.join(''), /未确认|合成终稿/);
+});
+
+test('未确认时刷新只恢复文字和凭据，联网后核对再发，不关联别的录音', async () => {
+  const first = await fixture('unknown');
+  await first.finish();
+  const {run, calls} = await fixture('ok', first.calls.drafts);
+  await run('loadFloatingNotes()');
+  assert.equal(run('firstNote().draft'), '合成终稿');
+  await run('lifeNotes().retryPending(firstNote().id)');
+  assert.equal(calls.writes.length, 0);
+  await run('lifeNotes().reconcile(firstNote().id)');
+  await run('lifeNotes().retryPending(firstNote().id)');
+  assert.deepEqual(calls.writes, first.calls.writes);
+  assert.equal(run('firstNote().phase'), 'saved');
+  assert.equal(calls.audio.length, 0);
+});
