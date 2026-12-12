@@ -351,7 +351,7 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
     }
     if(transcript&&!row.note_entry_id)transcript=cleanRecordingTranscript(transcript);
     if(!speechCharacters(transcript,1)){transcript='';error=NO_SPEECH;}
-    else if(!row.note_entry_id&&!hasChineseSpeech(transcript)) {
+    else if(!row.note_entry_id&&!(row.mode==='note'&&model==='google')&&!hasChineseSpeech(transcript)) {
       transcript='';
       error=row.mode==='diary'?SPARSE:NO_SPEECH;
     } else if(row.mode==='long')transcript=stampTranscript([{...seg,transcript}]);
@@ -449,7 +449,7 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
     if(row.mode==='note') {
       const fileText=segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note');
       const noiseLabel=/^[（(【\[]?(?:咳嗽声?|咳{2,}|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim());
-      if(fileText||noiseLabel)error=SAVE_NOTE;
+      if(fileText||noiseLabel||!hasChineseSpeech(transcript))error=SAVE_NOTE;
     }
     if(unconfirmedOutro(segments,transcript))error=row.mode==='note'?SAVE_NOTE:SPARSE;
     if(segments.some(seg=>seg.error===PARTIAL))error=PARTIAL;
@@ -552,13 +552,21 @@ async function purgeOld(db,env,owner) {
 }
 async function expireNoteAudio(db,env,owner) {
   const cutoff=Date.now()-NOTE_AUDIO_MS;
-  const rows=(await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND mode='note' AND audio_store IN ('buffer','r2') AND started_at<? ORDER BY started_at LIMIT 10").bind(owner,cutoff).all()).results;
+  // 客户端可以自带碎碎念编号。清原声前核对文字确实已存，或已有 Drive 归档回执。
+  const archived="drive_state='done' AND trim(drive_path)<>''";
+  const eligible=`user_id=? AND mode='note' AND audio_store IN ('buffer','r2') AND started_at<?
+    AND ((${archived}) OR (status='done' AND note_entry_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM matrix_note_entries n WHERE n.user_id=matrix_recordings.user_id
+        AND n.id=matrix_recordings.note_entry_id AND n.deleted_at IS NULL AND trim(n.text)<>''
+    )))`;
+  const rows=(await db.prepare(`SELECT id FROM matrix_recordings WHERE ${eligible} ORDER BY started_at LIMIT 10`).bind(owner,cutoff).all()).results;
   const now=Date.now();
   for(const row of rows) {
     if(!await dropAudio(env,row.id))continue;
     try {
       await mutate(db,async store=>{
-        store.queue("UPDATE matrix_recordings SET audio_store='none',audio_bytes=0,audio_type=NULL,updated_at=? WHERE id=? AND user_id=? AND mode='note' AND audio_store IN ('buffer','r2')",now,row.id,owner);
+        store.queue(`UPDATE matrix_recordings SET audio_store=CASE WHEN ${archived} THEN 'drive' ELSE 'none' END,
+          audio_bytes=0,audio_type=NULL,updated_at=? WHERE id=? AND ${eligible}`,now,row.id,owner,cutoff);
         store.expectChange();
         return {actor:null,response:null};
       });
