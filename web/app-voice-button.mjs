@@ -1047,19 +1047,28 @@ async function voiceFinish(cancel) {
 async function voiceSaveText(text, held = null) {
   const session = voiceSession, active = () => session?.identity === notesIdentityNow();
   try {
-    if (!active()) return;
+    if (!active()) { toast('登录状态已变化，本次录音未保存。', true); return; }
     if (!text) { toast('没有听清，请再说一次。', true); return; }
-    const result = await saveVoiceNote(text, held, session.identity);
+    // A receipt can arrive before navigation finishes or while this entry's warning is still visible.
+    const warning = new AbortController();
+    let result;
+    try { result = await saveVoiceNote(text, held, session.identity, warning); }
+    catch {
+      if (active()) toast('保存未确认，请先复制原文：' + text, true, false, warning.signal);
+      return;
+    }
     if (!active()) return;
-    setDailyNotesRouteDate('');
-    if (state.page !== 'notes') await navigate('notes');
+    try {
+      setDailyNotesRouteDate('');
+      if (state.page !== 'notes') await navigate('notes');
+    } catch {
+      if (active()) toast('未能打开碎碎念，请手动进入。', true);
+    }
     if (!active()) return;
     if (result === 'saved') { haptic(); toast(held ? '文字已存进碎碎念' : '已存进碎碎念'); }
     else if (result === 'queued') toast('已存本机，待同步');
     else if (result === 'cached') toast('仅在本机缓存，请联网核对。');
-    else toast('保存未确认，请在今日碎碎念里查看草稿并核对。', true);
-  } catch {
-    if (active()) toast('保存未确认，请先复制原文：' + text, true);
+    else toast('保存未确认，请在今日碎碎念里查看草稿并核对。', true, false, warning.signal);
   } finally {
     if (voiceSession === session) voiceSession = null;
     voicePaint(); voiceScheduleWarm();

@@ -119,7 +119,8 @@ var init_dom = __esm({
 });
 
 // web/ui/toast.mjs
-function toast(message2, error2 = false, once = false) {
+function toast(message2, error2 = false, once = false, signal) {
+  if (signal?.aborted) return;
   if (once && Array.from($("#toasts").children).some((node5) => node5.textContent === message2)) return;
   const node4 = document.createElement("div");
   node4.className = `toast${error2 ? " error" : ""}`;
@@ -127,7 +128,12 @@ function toast(message2, error2 = false, once = false) {
   node4.textContent = message2;
   $("#toasts").append(node4);
   while ($("#toasts").children.length > 3) $("#toasts").firstElementChild.remove();
-  setTimeout(() => node4.remove(), error2 ? 8e3 : 4500);
+  const dismiss = () => {
+    node4.remove();
+    signal?.removeEventListener("abort", dismiss);
+  };
+  signal?.addEventListener("abort", dismiss, { once: true });
+  setTimeout(dismiss, error2 ? 8e3 : 4500);
 }
 var init_toast = __esm({
   "web/ui/toast.mjs"() {
@@ -16942,18 +16948,19 @@ function confirmVoiceNote(item) {
   voiceDrafts.delete(item);
   if (item.deleted || item.version !== 1 || item.serverText !== voice.text) return;
   voice.confirmed = true;
+  voice.warning?.abort();
   if (voice.held) void Promise.resolve(recordingLibraryHooks().archiveHeld({ ...voice.held, text: voice.text, noteId: item.id })).catch(() => {
   });
   void suggestForNote(item, notesLabels);
 }
-async function saveVoiceNote(text, held, expected) {
+async function saveVoiceNote(text, held, expected, warning) {
   if (!state.me || expected !== notesIdentityNow()) return;
   registerDailyNotesEvents();
   ensureDailyNotesStore();
   const legacy2 = ensureDailyNotesStore("life", false), store = entryStores.get("life"), date2 = dailyNotesToday();
   const item = store.start(date2, { transcript: text });
   if (!item) throw new Error("语音草稿暂不可用。");
-  const voice = { text, held, confirmed: false };
+  const voice = { text, held, warning, confirmed: false };
   voiceDrafts.set(item, voice);
   if (!hydrationReady.has(store)) await captureNotesDrafts(legacy2, store, "life", item)?.catch(() => {
   });
@@ -25069,24 +25076,36 @@ async function voiceFinish(cancel) {
 async function voiceSaveText(text, held = null) {
   const session = voiceSession, active5 = () => session?.identity === notesIdentityNow();
   try {
-    if (!active5()) return;
+    if (!active5()) {
+      toast("登录状态已变化，本次录音未保存。", true);
+      return;
+    }
     if (!text) {
       toast("没有听清，请再说一次。", true);
       return;
     }
-    const result = await saveVoiceNote(text, held, session.identity);
+    const warning = new AbortController();
+    let result;
+    try {
+      result = await saveVoiceNote(text, held, session.identity, warning);
+    } catch {
+      if (active5()) toast("保存未确认，请先复制原文：" + text, true, false, warning.signal);
+      return;
+    }
     if (!active5()) return;
-    setDailyNotesRouteDate("");
-    if (state.page !== "notes") await navigate("notes");
+    try {
+      setDailyNotesRouteDate("");
+      if (state.page !== "notes") await navigate("notes");
+    } catch {
+      if (active5()) toast("未能打开碎碎念，请手动进入。", true);
+    }
     if (!active5()) return;
     if (result === "saved") {
       haptic();
       toast(held ? "文字已存进碎碎念" : "已存进碎碎念");
     } else if (result === "queued") toast("已存本机，待同步");
     else if (result === "cached") toast("仅在本机缓存，请联网核对。");
-    else toast("保存未确认，请在今日碎碎念里查看草稿并核对。", true);
-  } catch {
-    if (active5()) toast("保存未确认，请先复制原文：" + text, true);
+    else toast("保存未确认，请在今日碎碎念里查看草稿并核对。", true, false, warning.signal);
   } finally {
     if (voiceSession === session) voiceSession = null;
     voicePaint();

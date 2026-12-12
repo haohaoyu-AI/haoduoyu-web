@@ -1488,17 +1488,18 @@ function confirmVoiceNote(item) {
   voiceDrafts.delete(item);
   if (item.deleted || item.version !== 1 || item.serverText !== voice.text) return;
   voice.confirmed = true;
+  voice.warning?.abort();
   if (voice.held) void Promise.resolve(recordingLibraryHooks().archiveHeld({...voice.held, text:voice.text, noteId:item.id})).catch(() => {});
   void suggestForNote(item, notesLabels);
 }
 
-export async function saveVoiceNote(text, held, expected) {
+export async function saveVoiceNote(text, held, expected, warning) {
   if (!state.me || expected !== notesIdentityNow()) return;
   registerDailyNotesEvents(); ensureDailyNotesStore();
   const legacy = ensureDailyNotesStore('life', false), store = entryStores.get('life'), date = dailyNotesToday();
   const item = store.start(date, {transcript:text});
   if (!item) throw new Error('语音草稿暂不可用。');
-  const voice = {text, held, confirmed:false};
+  const voice = {text, held, warning, confirmed:false};
   voiceDrafts.set(item, voice);
   // This UUID is new. Journal only this entry before any list request, even on a cold page.
   if (!hydrationReady.has(store)) await captureNotesDrafts(legacy, store, 'life', item)?.catch(() => {});
