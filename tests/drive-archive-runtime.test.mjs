@@ -4,11 +4,14 @@ import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {randomBytes} from 'node:crypto';
 import {Miniflare} from 'miniflare';
+import {roots} from '../shared/drive-archive.mjs';
 
 test('workerd 真实请求经授权、目录核验、下载跳转和范围转发，禁止带凭证跳到其他域',async t=>{
   const runtime=JSON.parse(await readFile(new URL('../runtime.json',import.meta.url),'utf8'));
-  const origin='http://localhost',path='/api/v1/drive-archive/recordings/r1/audio/0';
-  const hosts=['a1','r1','month','category','root'],names=['音频.mp3','模拟','2024-01','01-语音速记'];
+  const playId='01234567-89ab-4cde-9123-000000000001';
+  const origin='http://localhost',path='/api/v1/drive-archive/recordings/r1/audio/'+playId;
+  const hosts=['a1','r1','month','category','root'],names=['音频.mp3','模拟','2024-01','01-语音速记',roots.dedao];
+  const approvedSha256='a'.repeat(64);
   let mode='direct',downloads=0,leaked=false;
   const mf=new Miniflare({modules:true,cf:false,scriptPath:fileURLToPath(new URL('../dist/server/index.js',import.meta.url)),
     modulesRoot:fileURLToPath(new URL('../dist/server/',import.meta.url)),d1Databases:['DB'],host:'127.0.0.1',port:0,
@@ -26,7 +29,8 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
         assert.equal(auth,'Bearer temporary');
         if(!url.searchParams.has('alt')) {
           const i=hosts.indexOf(url.pathname.split('/').at(-1));
-          return Response.json({name:names[i],mimeType:i?'application/vnd.google-apps.folder':'audio/mpeg',parents:[hosts[i+1]]});
+          return Response.json({name:names[i],mimeType:i?'application/vnd.google-apps.folder':'audio/mpeg',parents:[hosts[i+1]],
+            trashed:false,version:'1',capabilities:{canDownload:true},sha256Checksum:approvedSha256});
         }
         if(mode!=='direct')return Response.redirect(mode==='redirect'?'https://media.googleusercontent.com/sample':
           'https://untrusted.invalid/never',302);
@@ -45,7 +49,7 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
   const sql=await readFile(new URL('../drizzle/0034_drive_archive.sql',import.meta.url),'utf8');
   await db.batch(sql.split('--> statement-breakpoint').map(stmt=>db.prepare(stmt.trim())));
   await db.prepare("INSERT INTO matrix_drive_archive(id,kind,source,title,drive_path,audio_json,fingerprint) VALUES('r1','recording','dedao','','得到大脑备份/01-语音速记/2024-01/模拟',?,'test')").bind(
-    JSON.stringify([{id:'a1',name:names[0]}])).run();
+    JSON.stringify([{id:'a1',name:names[0],state:'approved',md5:'a'.repeat(32),playId,approvedSha256}])).run();
   const get=range=>mf.dispatchFetch(origin+path,{headers:range?{Range:range}:{}});
   const all=await get();
   assert.equal(all.status,200);

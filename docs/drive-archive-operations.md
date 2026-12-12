@@ -1,77 +1,93 @@
-# Drive 日记与旧录音接入说明
+# Drive 日记与录音归档操作说明
 
-[一页方案](drive-archive.md) · 本次只交付网站数据接口、同步脚本和说明。以下步骤留给获准上线后的部署人员。未配置时接口关闭。
+[一页方案](drive-archive.md) · **默认关闭。** 建表、发布、试算、公开文字、核准原声和启用定时各自需要批准。只安装程序时，到核对文件为止。日记页开关不能保护归档接口。
 
-## 发布、试跑和启用
+| 时点 | 访客能看到什么 |
+| --- | --- |
+| 公开模式关闭，或未设有效同步密钥 | 归档接口返回 404 |
+| 公开模式开启且同步密钥有效 | 已公开的条目立即可读。首次正式导入从第一批成功写入起就能看到原文、条目编号和路径 |
+| 某段已核准且该来源的播放配置齐全 | 列表和详情才给出该段的播放地址。原声留在 Drive，每次请求重新核权 |
 
-1. **先保存回退点。** 核对批准的代码版本、现有 Worker 版本、生产 DB 绑定、剩余容量和当日用量。保存数据库备份并核验可读。新表和索引只需执行一次 [0034_drive_archive.sql](../drizzle/0034_drive_archive.sql)，通过 Cloudflare D1 控制台在目标 DB 按顺序执行两条 CREATE，核对表名和索引，确认有 visibility 列。若隔离库用过本 PR 的旧草案，CREATE 不会补列，先备份后另建空测试库核对。无需重放旧迁移。这个 PR 含数据库变更，走 Manual Cloudflare production release，发布工作流不会替你迁移。
-2. **配置 Worker。** 沿用公开站的 `PUBLIC_BUSINESS_MODE=1`。用密码管理器生成 32 个随机字节的十六进制字符串，在 Worker 新增加密 Secret `DRIVE_ARCHIVE_SYNC_TOKEN`，同步机保管同一份。未设置或短于 32 字符时归档目录和同步接口返回 404。设置后访客无需登录即可看、搜和听。导入前确认目录内所有内容都打算公开，包括原文中的注释、文件路径和附件引用。
-3. **配置播放。** 另设 Worker Secret `DRIVE_ARCHIVE_AUDIO`，值为 JSON 对象。字符串字段 `dedao`、`haoduoyu` 分别是两个录音根文件夹网址末尾的 ID，`client_id`、`client_secret`、`refresh_token` 来自单独的 [Google OAuth 离线授权](https://developers.google.com/identity/protocols/oauth2/web-server)。启用 Drive API，仅申请 [drive.readonly](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)。它能读取授权账号可访问的全部文件，优先用已仅能读两个录音目录的账号，不把现有归档机的读写凭证交给网站。不要改 Drive 分享权限。未配置时文字可读、音频返回 503。Worker 每次核对音频名称、类型、条目目录和逐级父目录，直到匹配配置的根 ID，文件移走就停止转发。客户端只能传条目 ID 和段号。
-4. **准备同步机。** 在美国服务器归档用户下准备 Node.js 24、rclone、ffprobe（ffmpeg 包），确保 PATH 可见。用有只读权限的 `gdrive:` 远端，核对 `Obsidian知识库/日记`、`得到大脑备份`、`好多鱼录音` 三处。把下列四个文件按相对路径放进 `~/opt/drive-archive/`，不依赖 npm 包。
+## 先核对版本、备份与身份
 
-   - `scripts/drive-archive-sync.mjs`
-   - `scripts/drive-archive-files.mjs`
-   - `scripts/drive-archive-review.mjs`
-   - `shared/drive-archive.mjs`
+1. 记录获准的站点、读端和同步程序版本，核对 Worker、目标数据库、容量和用量。备份并验证可恢复，另存归档表及私有核对资料。首次仅执行一次 [0034_drive_archive.sql](../drizzle/0034_drive_archive.sql) 的两条建表和建索引语句，核对 `visibility`、`audio_json` 和索引。已有表须核对结构，`IF NOT EXISTS` 不会补列。协议 2 沿用该表。数据库变更走手动发布，发布流程不负责迁移。
+2. 停旧任务，确认相关进程已退出且锁空闲。网站核对 `src/drive-archive.mjs`、`src/drive-archive-audio.mjs` 及共用文件。同步程序从**同一提交**完整打包 `scripts/drive-archive-sync.mjs`、`scripts/drive-archive-files.mjs`、`scripts/drive-archive-review.mjs` 和 `shared/drive-archive.mjs`。核验整包、四个文件、配套 Node.js 24、ffprobe、许可和安装清单的摘要与权限。新版本单独安装，保留旧版本，禁止就地替换脚本或复用旧音频批次。
+3. 同步机只用获准的独立只读 `gdrive:`，按 `shared/drive-archive.mjs` 的 `roots` 核实三个来源。跳过快捷方式。网站播放另用获准的独立只读身份，权限限获准的录音根目录，范围仅 `drive.readonly`。不得使用个人账号、归档写入身份或把同步机配置交给网站。不新增共享、不扩大权限。身份或范围无法确认就停。
+4. 网站沿用 `PUBLIC_BUSINESS_MODE=1`。批准开放归档后才设置加密的 `DRIVE_ARCHIVE_SYNC_TOKEN`，至少 32 字符，建议用 32 个随机字节生成。同步机通过受限环境传入同一密钥和 `DRIVE_ARCHIVE_ORIGIN`（仅 HTTPS 源，无尾斜杠）。密钥也能核准原声，严禁交给页面、搬运任务、日志或命令行。试算无需此密钥。
+5. 播放默认不设 `DRIVE_ARCHIVE_AUDIO`。批准后只在 Worker 加密配置 JSON 字符串，按下表选择一种身份，不混用。未配置、必填项缺失或来源无根时，该来源的 `audio` 为空，仍在库内的有效旧地址返回 503，不访问上游。列表和详情只做本地检查，实际签名、令牌、目录和下载权限在取流时验证。配置齐全并不保证上游授权有效。
 
-5. **运行。** 归档用户在 `~/.config/drive-archive.env` 写两行安全的 shell 变量赋值，权限 600，设 `DRIVE_ARCHIVE_ORIGIN=https://haoduoyu.xyz` 和 `DRIVE_ARCHIVE_SYNC_TOKEN`。不要放入仓库、日志或命令行参数。先在隔离环境用合成数据验证，再按批准范围导入。下面三条脚本命令分别运行，核对上一步再继续。
+| 身份 | 必填项 |
+| --- | --- |
+| 独立服务账号 | `type` 为 `service_account`，本人的 `client_email`、PKCS#8 `private_key`、两个不同的根目录 ID `dedao` 与 `haoduoyu`。`private_key_id` 可选。不使用代用户授权 |
+| 已批准的独立 OAuth 只读身份 | `client_id`、`client_secret`、`refresh_token` 以及该来源对应的根目录 ID。兼容单来源，另一来源不自动开启 |
 
-```sh
-cd ~/opt/drive-archive
-umask 077
-set -a
-. ~/.config/drive-archive.env
-set +a
-# 首次试算，只读 Drive，不访问网站
-flock -n .sync.lock node scripts/drive-archive-sync.mjs import
-# 确认后首次写入，重复运行会核对全部文件，相同版本跳过写入
-flock -n .sync.lock node scripts/drive-archive-sync.mjs import --apply
-# 增量试算，只读网站清单与 Drive，重新核对待确认内容，已放行且未变的条目直接跳过
-flock -n .sync.lock node scripts/drive-archive-sync.mjs daily
-```
+## 私有执行目录与首次试算
 
-6. **定时。** 待首次核对无误，在同一归档用户下新建独立定时任务，排在原有两个归档任务之后。若服务器使用 UTC，下面的 crontab 每天北京时间 06:30 执行。设置好该用户的 PATH 和失败通知，原有归档任务不用改。
-
-```cron
-30 22 * * * cd "$HOME/opt/drive-archive" && umask 077 && set -a && . "$HOME/.config/drive-archive.env" && set +a && flock -n .sync.lock node scripts/drive-archive-sync.mjs daily --apply
-```
-
-**录音搬完即补索引。** 等每小时搬运录音的任务启用后，建议在它成功完成后调用下面这条命令（使用上面的工作目录、环境和同一把锁）。hourly 只查「好多鱼录音」的变化，每日任务仍负责三个来源和丢失核对。不要把同步密钥传入搬运程序。原声已清、索引还没推完或某次失败时会有短暂空档，下一轮 hourly 或 daily 会补。这里不更改原有搬运或清缓存逻辑。
+- 预检主机、运行用户、磁盘、系统库和工具版本。核对 `rclone lsjson/copy/copyto/cat`、`--drive-skip-shortcuts`、`--files-from-raw -`、`--no-traverse`、`--count`、`--transfers`、`--retries`、`--low-level-retries`。先用合成文件在隔离目录实测只取指定一项，并确认 ffprobe 可经 `/proc/self/fd/3` 读已解除目录链接的探测文件。
+- 只用本人私有的 `$HOME/drive-archive-runtime`。先对照已核准的版本目录、相对链接 `current`、属主及权限，拒绝额外文件、残缺版本和忙锁。目录和可执行工具 0700，普通文件和锁 0600。新旧版本的锁可能不同，切换期间禁止并跑。
+- 每次先查上轮残留，再在家目录下新建带时间和随机后缀的独立空目录，权限 0700。核对真实位置、属主、无链接，向程序和子进程传入绝对 `TMPDIR`，以 `os.tmpdir()` 和实际建空文件确认。避开安装目录、长期状态和共享临时区。
+- 下列为运行约定，须由已核对的入口逐次执行。`APPROVED_RELEASE` 是独立核验过的物理路径，不能从当前链接自行推定。先进入实际目录，始终用**相对脚本路径**和同一把锁。经 `current` 传绝对脚本名可能退出 0 却未执行。
 
 ```sh
-flock -w 300 .sync.lock node scripts/drive-archive-sync.mjs hourly --apply
+run_drive_archive() (
+  set -eu
+  umask 077
+  cd -P "$HOME/drive-archive-runtime/current" || exit 1
+  test "$PWD" = "${APPROVED_RELEASE:?}" || exit 1
+  export PATH="$HOME/drive-archive-runtime/current/bin:/usr/bin:/bin"
+  export TMPDIR="${ARCHIVE_TMPDIR:?}"
+  if [ "$#" -eq 1 ] && [ "$1" = import ]; then
+    exec /usr/bin/env -i HOME="$HOME" PATH="$PATH" TMPDIR="$TMPDIR" \
+      /usr/bin/flock -n .sync.lock node scripts/drive-archive-sync.mjs import
+  fi
+  /usr/bin/flock -n .sync.lock node scripts/drive-archive-sync.mjs "$@"
+)
 ```
 
-## 公开前核对、撤下和重新放行
+**首次只读试算**需另获授权。用干净环境和独立只读配置，不传站点密钥，不带 `--apply`，仅调用 `run_drive_archive import`。先取得独立可信的当次清单，逐源核准快照时间、筛选规则、基准数和已核变化。逐项检查以下结果，外层核对程序全部通过才可报 PASS。
 
-- 只收日记根目录内按完整年月日命名的 Markdown、年度日记目录中的 Markdown，以及日期待核目录内按完整年月日命名的 Markdown。跳过其他资料目录、待合并副本和隐藏文件。没有可靠日期的年度日记仍进入待核。
-- 「反思」默认不导入。主人同意后才可在 Worker 和同步机同时设置 `DRIVE_ARCHIVE_INCLUDE_REFLECTIONS=1`，只收这个目录直接存放的 Markdown，仍做内容检查，缺日期进待核。启用时先配 Worker 再配同步机。关闭 Worker 开关即停止展示该目录，关闭同步机开关并完成 daily 后，旧副本也会隐藏。
-- 对将公开的路径、标题、正文、转写和整理稿检查常见密码标志、证件号、银行卡号和接口密钥。命中时整条略过，已有副本会在本轮成功结束时隐藏。同步机和网站各检查一次。导入时保留敏感词筛查。证件号单独识别带出生日期的 18 位号码，银行卡号核对开头、长度和校验位。跳过归档校验码和常见图片链接的参数名。未放行的录音不下载原声量时长。这是启发式检查，不检查音频内容，不能保证发现所有隐私。
-- 试算也会更新本机 `~/.local/state/haoduoyu-drive-archive/` 中的 `obsidian-review.json`、`dedao-review.json` 和 `haoduoyu-review.json`。目录权限 700、文件权限 600。待确认清单只列路径和命中类型，单独的版本文件只存摘要。不要把这些文件放进 Git、Drive 或公开日志。脚本只记录条数。主人核对原件并明确同意后，才可放行所核对的那一版。先锁定任务，核对当前清单顺序，序号从 1 开始。更改内容或路径后旧放行自动失效，仍可疑的条目会再次列入清单。
+- 原命令退出 0。`obsidian` 按日记篇数，`dedao` 与 `haoduoyu` 按录音条目数。每个来源恰好一行，`total` 均大于 0 且分别等于对应可信数，`checked == total`、`written == 0`。末行必须是 `{ withdrawals: 0, apply: false }`。无输出、分布不符、来源缺失或重复、变化未解释、残留未查清都要停。
+- `pending` 是日期待核，`missingDuration` 是未知时长，`review` 是疑似敏感内容。只报告汇总，私下复核异常。试算会重写本机清单，避开正在人工复核的时段。日记按原文读取，日期不足保留待核。没有可靠分数时返回 `null`，`score_label` 为 `?`。
+- 试算正文走管道，缺时长时可能读取整段媒体。正式导入仍需临时暂存文字并可能下载音频，预留足够空间。完成后只对确认仍属本轮且已空的目录执行 `rmdir`。中断时先确认子进程退出、锁空闲，再核对现场。保留异常残留，禁止按名称批量清理。
 
-```sh
-# 仅示范命令格式，序号须替换成主人确认的项目
-flock -n .sync.lock node scripts/drive-archive-sync.mjs approve obsidian "$REVIEW_NUMBER"
-flock -n .sync.lock node scripts/drive-archive-sync.mjs daily --apply
-# id 是目录接口返回的单篇日记或录音条目编号
-flock -n .sync.lock node scripts/drive-archive-sync.mjs withdraw "$ENTRY_ID" --apply
-# 只有再次获准时才解除手动撤下，下一轮重新检查后再公开
-flock -n .sync.lock node scripts/drive-archive-sync.mjs release "$ENTRY_ID" --apply
-```
+## 文字导入、撤下与日常同步
 
-完整 import 或 daily 成功读完三处清单才会自动隐藏缺失条目。撤下只影响归档目录、搜索、月统计、详情和原声地址，不删除数据库或 Drive 的内容，也不会删除原有录音库和碎碎念中的独立来源。手工撤下按 Drive ID 持续生效，换了 ID 的副本要另行检查。对自动隐藏的条目，原文件回到范围后会重新扫描。试算只报告预计撤下数。并发时按上一版指纹核对，冲突后重跑。
+只读试算通过后，逐项核对公开范围，包括正文、注释、标题、附件引用、路径、编号、转写和整理。内容检查能识别部分凭据和号码，不能保证发现所有隐私，也不检查原声。默认跳过非日记目录、隐藏文件和待合并副本。根目录和日期待核目录只收完整日期命名的 Markdown，年度日记目录也可收缺日期的日记。反思目录默认排除，仅在明确获准后先在网站再在同步机设置 `DRIVE_ARCHIVE_INCLUDE_REFLECTIONS=1`。关掉网站端即可停止展示，再关闭同步机端并完成全源核对。
 
-## 怎么核对和恢复
+| 单独获准的动作 | 执行方式与边界 |
+| --- | --- |
+| 放行命中内容 | `run_drive_archive approve obsidian "$REVIEW_NUMBER"` 只允许已核对的该版文字，替换来源和从 1 起的清单序号。路径或内容变更后须重审。未放行项跳过，已有副本在成功核对后隐藏 |
+| 正式导入 | `run_drive_archive import --apply` **第一批写入即公开文字**。相同版本跳过，普通导入不会核准原声 |
+| 三源增量 | `run_drive_archive daily` 先核预计变化和撤下数，再单独批准 `run_drive_archive daily --apply`。完成全源核对后自动隐藏移出范围或已缺失的条目，回到范围后会重查 |
+| 录音增量 | `run_drive_archive hourly` 只检查 `haoduoyu`。批准后在每次搬运成功后执行 `run_drive_archive hourly --apply`。不做全源丢失核对 |
+| 手动撤下整条 | `run_drive_archive withdraw "$ENTRY_ID" --apply` 按条目 ID 持续撤下，列表、搜索、月统计、详情与播放均不再提供。不同 ID 的副本须另查 |
+| 解除撤下 | `run_drive_archive release "$ENTRY_ID" --apply` 先置隐藏，待后续重新扫描。原声仍需核对授权状态 |
 
-- 三个来源各有一行统计。total 是目标条目数，checked 是本次读过正文的条目数，pending 和 missingDuration 只统计这批中的待核日期和未知时长，review 是待确认数，written 是实际写入数。即便只改路径或保留原修改时间，文件 MD5 或路径变化也会触发更新。解析规则变更时增加脚本内指纹版本。无本地进度文件，直接与网站对账。
-- 脚本只使用 rclone lsjson 以及从 Drive 到本机新临时目录的 copy、copyto，跳过快捷方式和 versions。录音以文件夹为单位，按说明里的业务日、文件夹日期依次取值，明确待核优先。音频没有说明时长时，逐个临时下载并用 ffprobe 读取，首次可能要传约 570 MB 到同步机。预留文字加最大单条音频的临时空间。正常结束或报错都会清理，机器意外重启后注意检查临时目录。文字校验 MD5 和 UTF-8，不裁剪或重排。
-- 非零退出要查看。退出 1 常见于校验失败、凭证失效、超出大小或写入冲突。修复后重跑 daily 即可，已提交的批次不会再写。仍在的录音文件夹内某份文字被移走则该字段会随副本更新为空。改名请保留原文件或目录 ID。没有按日期去重，同一天可有多条。
-- 验收时对照一条有分数的日记、一条日期待核记录、两种来源录音和中文搜索。对详情里的 audio URL 请求 `Range: bytes=0-1023`，核对 206 与 Content-Range。播放受 Google 可用性、授权及流量限制影响，首次请求还需检查目录。正文按不可信 Markdown 处理，后续页面须禁用原始 HTML 或做安全过滤。
-- **回退**　停掉新增定时任务，关闭 DIARY_PAGE，移除这两个 Worker Secret 关闭归档接口，通过手动发布恢复之前的 Worker，保留新增表即可。若明确要移除表，先另存并核验 D1 备份、确认没有只留在网站上的资料，再人工执行 `DROP TABLE IF EXISTS matrix_drive_archive;`（连带移除该索引）。恢复时重建表并从 Drive 重导。旧业务备份格式未变，恢复业务库不会自动带回此副本。
+`daily` 与 `hourly` 即使试算也要读取网站。定时须在人工验收后另行启用，共用上述入口与锁。全源任务排在早晨归档成功后，避免重叠。锁忙、非零退出、清单变化异常和空输出都须报告。先核对已写部分，再决定重跑。
 
-## 给页面和同步机的接口
+`$HOME/.local/state/haoduoyu-drive-archive` 在项目之外，仅运行用户可读写。`<来源>-review.json` 只列路径与命中类型，版本摘要另存。`audio-plan.json` 包含私有路径、编号和摘要。均不得上传、打印或写入仓库。
 
-统一前缀 `/api/v1/drive-archive`，成功返回 `{data: ...}`。以下为合成示例。
+## 原声须逐段核准
+
+**制单前先核准动作和范围，提交前再逐段确认本轮清单。** 首次优先点名一条。条数限制按录音条目计，一条可能包含多段。任一段未获准，整单不提交。省略范围或指定 `all` 会覆盖全部符合条件的条目，未经整批授权不得运行。以下各行是独立选择，不能顺序照跑。
+
+| 目的 | 单独制单 |
+| --- | --- |
+| 核准待核段 | `run_drive_archive audio-plan audio-approve "ids:$ENTRY_ID"`。已确认来源时也可限 `dedao:1` 或 `haoduoyu:1` |
+| 撤回已批段 | `run_drive_archive audio-plan audio-revoke "ids:$ENTRY_ID"`。撤回不下载原声，文字和条目路径仍公开 |
+| 重新核准暂停段 | `run_drive_archive audio-plan audio-reauthorize "ids:$ENTRY_ID"`。必须点名，普通核准不会解除暂停 |
+
+1. 制单只处理当前可见且匹配的条目。优先使用清单的 SHA-256。只有核准所选段缺此摘要时，才按需读该段并核对长度、MD5、SHA-256 和版本。首次全选可能读完全部音频。第一份有效站点清单会使旧单失效，早于此步失败仍可能留旧单。
+2. 仅使用本轮成功生成并经复核的单。核对动作、来源、条目、段名、数量、大小和摘要。获准后单独执行 `run_drive_archive audio-apply "$BATCH_SHA256" --apply`，摘要取本轮 `batch`。空单可能成功退出但没有任何写入。核对 `written` 和最终状态。冲突或中断须先对账，再重新制单和确认。
+3. 待核、暂停、缺失的段均无链接。新增或换版需重新核准，普通同步不能解除撤回。核准后用实际返回的地址请求单段 `Range: bytes=0-1023`，核对 206 和 `Content-Range`。Worker 逐级检查父目录与根、文件名、下载许可和 SHA-256，在转发前复查文件版本与站内授权。撤回后列表和详情去掉链接，旧地址 404，已下载或已缓冲的内容无法收回。
+
+## 接口与版本互拒
+
+统一前缀 `/api/v1/drive-archive`，成功响应包装为 `{data: ...}`。同步机每次请求都带 `Authorization: Bearer <同步密钥>`。版本头不能替代身份验证。
+
+- 先 `GET /sync`，要求 `data.audioProtocol` 为数字 `2`。每页最多 500 条，返回 `id`、`fingerprint`、`visibility`，有 `next` 就传 `after` 续取。`GET /sync?media=1` 仅供核对音频，每页最多 20 条。
+- 新客户端只写 `POST /sync/v2`，带 `X-Archive-Audio-Version: 2`。兼容入口 `POST /sync` 也执行相同检查。令牌不符返回 401，已授权但缺版本头或版本不符返回 409，拒绝发生在读取正文前。旧工具不能写入，旧站缺协议号时新工具不发写请求。握手后站点退版遇 404 也要停，禁止降级重试。
+- 普通写入提交 JSON 对象的 `items`，每请求最多 20 条、256 KiB。共用字段为 `id, kind, source, date, title, drive_path, fingerprint, previous`。首次 `previous` 为 `null`，以后取上次指纹。日记另传 `weekday, score, body`，分数限 0 到 10、至多一位小数。录音另传 `category, duration_ms, transcript, organized, audio`。每段含 `{id, name, md5}`，无原声传空数组。同步缺 MD5 会被拒绝，授权由独立动作管理。构造见 [materialize](../scripts/drive-archive-files.mjs)。每请求独立提交，跨请求可能部分成功。
 
 | 方法和路径 | 结果 |
 | --- | --- |
@@ -83,9 +99,7 @@ flock -n .sync.lock node scripts/drive-archive-sync.mjs release "$ENTRY_ID" --ap
 | GET /recordings?month=2020-01&q=海风 | 该月录音，搜索标题、转写和 AI 整理 |
 | GET /diaries?pending=1&q=海风 | 日期待核的日记，搜索标题和正文 |
 | GET /diaries/{id} 或 /recordings/{id} | 详情含 drive_path、body 或 transcript、organized、audio |
-| GET /recordings/{id}/audio/0 | 第一段音频，支持单个字节范围，按 audio 数组顺序播放 |
-| GET /sync?after={id} | 仅同步机，每次最多 500 个 id 和 fingerprint，首轮省略 after，按 next 继续 |
-| POST /sync | 仅同步机，JSON 对象 items 数组，一批最多 20 条、256 KiB，整批提交，返回 written |
+| GET /recordings/{id}/audio/{playId} | 只使用本条目 `audio` 返回的 `{name,url}` 中的同源 `url`，按数组顺序播放，禁止拼接数字序号或保留旧链接 |
 
 两个目录的搜索项都返回命中句 snippet 和命中字段 match_field（title、body、transcript 或 organized），长句截取匹配点附近的文字，非搜索时两者为 null。摘要在正文开头 1280 字中取可读部分，最多 90 字加省略号。命中句来自原文，可能包含 Markdown 标记。务必按文本显示，例如 textContent，禁止作为 HTML 插入。date 只接受完整有效日期，和年月、待核互斥。
 
@@ -93,8 +107,13 @@ flock -n .sync.lock node scripts/drive-archive-sync.mjs release "$ENTRY_ID" --ap
 
 两个目录均支持 year、month、pending、q、limit（默认 50，最多 100）、offset。pending=1 与年月互斥。不带日期条件时包含待核。q 最长 120 个 UTF-16 单元，按原文连续匹配，英文 ASCII 忽略大小写，百分号和下划线只匹配自身。返回 items 和 next，下一页传 offset=next，null 表示结束。目录含 id、kind、source、date（待核为 null）、weekday、title、score、category、duration_ms、audio_count。
 
-同步机两个请求都带 `Authorization: Bearer <同步密钥>`。每条公共字段为 id（日记文件或录音目录的 Drive ID）、kind、source、date（YYYY-MM-DD 或 null）、title、drive_path（从上述根目录名开始）、fingerprint（64 位小写十六进制）、previous（首次 null，以后取上次指纹）。日记 kind=diary、source=obsidian，另传 weekday、score、body。分数只收 0 到 10，最多一位小数。拿不准的分数仍用 null 兼容页面，score_label 返回 ?，不计入均分。录音 kind=recording、source=dedao 或 haoduoyu，另传 category、duration_ms、transcript、organized 和 audio（每项为 id、name）。空缺字段传 null，音频缺失传空数组。实际构造见 [materialize](../scripts/drive-archive-files.mjs)。旧指纹冲突返回 409，请重新拉清单。
+公开的 `id` 是日记文件或录音目录编号，用于详情和播放路由。`drive_path` 可能含可识别的名称。需隐藏时须先为读写两端约定稳定代号和去重依据。段文件 ID、校验值、审批信息和令牌不属于公开字段。
 
+## 撤销与回退
+
+先停任务，核查进程、锁、两端版本、已提交批次与可恢复副本。紧急停播可移除播放配置，关闭全部归档可移除同步密钥。需要撤销授权时在受控条件下使用协议 2 对账和撤回。关闭开关不会擦除授权记录，再次配置前须重新核对。整条撤下不影响独立录音库和其他原始来源。
+
+手动回退 Worker 前关闭相关开关，旧站不得带播放配置运行。不要让旧工具写新表。按已核验的安装回退流程撤下运行入口，保留版本目录、清单与锁。撤链接不会恢复数据库或撤销已发授权。优先保留新增表，业务备份不含归档副本及 `audio_json` 的核准状态。需恢复时先保持关闭，核对单独备份、撤下记录和最新意愿，再重建或重新核准，防止恢复出已撤回的链接。
 
 ## 日记页保存和早晨归档
 
@@ -104,7 +123,7 @@ flock -n .sync.lock node scripts/drive-archive-sync.mjs release "$ENTRY_ID" --ap
 - PUT /api/v1/recordings/{id}/transcript 提交 {transcript,version,save_id}，返回更新后的录音详情。限当天已完成且尚未归档的日记录音。保留原声和每段原始识别结果。转写仍需非空。两种文字都不自动改字。公开保存允许提到证件、银行卡、密码这些词，识别疑似真实凭据时拒收并说明类型，不回显号码或密钥。次日从 Drive 导入仍按更严格的词语规则重新核对。
 - save_id 用 UUID。相同请求重试不重复写，过时版本和复用编号提交不同内容返回 409。保留输入后重新加载核对。打字稿按账号和日期保留最新版，每次覆盖或清空都在独立回执里留下上一版。公开接口不返回旧稿。
 - 原签名 GET /api/v1/recording-sync/diary/{日期} 仍返回 items，录音的 transcript 和 bundle.transcript_md 都是修订后的全文。当天有非空打字稿时另加 input，含 date、text、version、updated_at。清空后和只含空白时省略 input。录音待搬清单不混入打字稿。
-- 在隔离副本上应用 [早晨归档补丁](../scripts/diary-morning.patch)。目标是已含 recording_sync.py、recording_diary.py 的归档候选版本，在副本根目录用 `patch --dry-run --fuzz=0 -p1 < /path/to/diary-morning.patch` 检查，再去掉 --dry-run 应用。先备份，重新走该归档程序的校验、打包、验收和回退流程，不能在旧签名包上直接替换文件。补丁使用原签名请求，将打字稿作为独立来源放进当日网站文字区，无录音也能写。按天和来源去重，已入库后再变更时转人工核对，不覆盖手改。旧版本会忽略 input，故先更新归档程序再启用日记页。
+- 早晨归档程序须单独验收。先在隔离环境确认无录音也能归档、修订转写生效、清空和重跑正确。旧版会忽略 input，确认获准的归档程序已兼容后才可另行开启日记页。
 
 ## 从备份取回打字稿
 
