@@ -429,7 +429,7 @@ function paintPane() {
     <div class="rl-actions">
       ${detail.transcript || detail.markdown ? `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
         ui.tab === 'text' || detail.mode !== 'long' ? '复制全文' : '复制整理'}</button>` : ''}
-      ${audio && !detail.driveAudio ? `<button class="btn text" type="button" data-rl-action="download">${icon('down', 16)}下载音频</button>` : ''}
+      ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon('down', 16)}下载音频</button>` : ''}
       ${detail.readOnly ? '' : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>`
         : failed && !detail.confirmation ? '' : `<button class="btn text rl-danger" type="button"
@@ -531,7 +531,7 @@ function armPlayback(audio, detail, ms) {
 function wirePlayer(node) {
   if (!node) return;
   node.addEventListener('error',() => {
-    if (node.isConnected) toast('原声暂时无法播放，请稍后重试',true,true);
+    if (node.isConnected) toast('暂时无法播放，可以下载音频后换播放器试试',true,true);
   });
   node.defaultPlaybackRate = ui.speed;
   node.playbackRate = ui.speed;
@@ -1361,7 +1361,9 @@ function togglePlay() {
   if (!audio.paused) { audio.pause(); return; }
   if (audio.error) delete audio.dataset.seq;
   if (!audio.dataset.seq || audio.ended) armPlayback(audio, ui.detail, 0);
-  void audio.play().catch(() => toast('原声暂时无法播放，请稍后重试',true,true));
+  void audio.play().catch(error => {
+    if (error.name !== 'AbortError' && audio.isConnected) toast('暂时无法播放，可以下载音频后换播放器试试',true,true);
+  });
 }
 function seekBy(seconds) {
   const audio = audioNode();
@@ -1404,7 +1406,7 @@ async function copyDetail() {
 }
 function downloadAudio() {
   const detail = ui.detail;
-  if (!detail || (detail.audio_store !== 'buffer' && detail.audio_store !== 'r2')) {
+  if (!detail || (!detail.driveAudio && detail.audio_store !== 'buffer' && detail.audio_store !== 'r2')) {
     toast('音频已经不在临时库里', true);
     return;
   }
@@ -1413,10 +1415,9 @@ function downloadAudio() {
   for (const seg of segments) {
     const link = document.createElement('a');
     const many = segments.length > 1;
-    link.href = seg.seq
-      ? '/api/v1/recordings/' + detail.id + '/segments/' + seg.seq + '/audio'
-      : '/api/v1/recordings/' + detail.id + '/audio';
-    link.download = (itemTitle(detail) || '录音') + (many ? '-' + recClock(seg.start_ms).replaceAll(':','-') : '') + ext;
+    link.href = seg.seq ? audioSource(detail,seg) : '/api/v1/recordings/' + detail.id + '/audio';
+    const at = many && !detail.unknownTiming ? '-' + recClock(seg.start_ms).replaceAll(':','-') : '';
+    link.download = (itemTitle(detail) || '录音') + at + (detail.driveAudio ? seg.extension : ext);
     document.body.append(link);
     link.click();
     link.remove();

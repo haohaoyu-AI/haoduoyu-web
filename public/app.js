@@ -12757,7 +12757,8 @@ function withAudio(detail, row) {
     start_ms: 0,
     ...timing[i],
     seq: i + 1,
-    url: file.url
+    url: file.url,
+    extension: file.name?.match(/\.(mp3|m4a|mp4|webm|ogg|wav|aac|opus)$/i)?.[0] || ""
   }));
   return { ...detail, segments, driveAudio: true, unknownTiming: files.length > 1 && !timing.length };
 }
@@ -13212,6 +13213,11 @@ function editField(view4, kind, voice) {
     <button type="button" class="btn primary">保存</button></div>`);
   const root3 = $(".dj-editor"), button3 = $("button", root3), input = $(".input", root3), error2 = $('[role="alert"]', root3);
   input.focus();
+  if (kind === "type" && !record) {
+    error2.textContent = "暂时无法保存，写好的文字请先复制保留。";
+    button3.disabled = true;
+    return;
+  }
   let attempt;
   button3.onclick = async () => {
     const text = field2 === "score" ? Number(input.value) : input.value.trim();
@@ -13222,7 +13228,7 @@ function editField(view4, kind, voice) {
     input.disabled = button3.disabled = true;
     try {
       if (record?.can_edit === false) throw new Error("这天不能再修改了");
-      if (!record && kind !== "type") throw new Error("没有读到原来的内容，请刷新后再试");
+      if (!record) throw new Error("没有读到原来的内容，请刷新后再试");
       if (attempt?.[field2] !== text) attempt = { [field2]: text, version: record?.version ?? 0, save_id: crypto.randomUUID() };
       const saved = await api(path, { method: "PUT", body: attempt });
       if (saved?.[field2] !== text) throw new Error("没有收到保存确认，请再试一次");
@@ -13231,7 +13237,8 @@ function editField(view4, kind, voice) {
       toast("已保存");
       await showDay(view4, date2);
     } catch (err) {
-      error2.textContent = err.status === 404 ? "保存功能还没开通，文字还在这里，请先复制保留。" : "未确认保存。" + err.message;
+      const unavailable2 = ["type", "transcript"].includes(kind) && [401, 403, 404, 405].includes(err.status);
+      error2.textContent = unavailable2 ? "暂时无法保存，写好的文字请先复制保留。" : "未确认保存。" + err.message;
     } finally {
       input.disabled = button3.disabled = false;
     }
@@ -13247,7 +13254,7 @@ function playDiary(view4, button3, event) {
   }
   const bar = $(".rl-bar", button3), total = item.duration_ms;
   const prior = $(".dj-audio.is-on", view4.root);
-  if (prior === button3 && !bar.contains(event.target)) {
+  if (prior === button3 && !audio.error && !bar.contains(event.target)) {
     if (!audio.paused) audio.pause();
     else void audio.play().catch(() => toast("没有开始播放，请重试", true));
     return;
@@ -13283,7 +13290,8 @@ function playDiary(view4, button3, event) {
     audio.src = audioSource(item, list3[index]);
     audio.currentTime = offset;
     void audio.play().catch((err) => {
-      if (err.name !== "AbortError") toast("原声暂时无法播放，请稍后重试", true);
+      if (err.name !== "AbortError" && audio.isConnected)
+        toast(item.driveAudio ? "暂时无法播放，可到录音库下载原声再听" : "原声暂时无法播放，请稍后重试", true, true);
     });
   }
   audio.ontimeupdate = paintTime2;
@@ -13764,7 +13772,7 @@ function paintPane() {
     ${!failed && detail.mode !== "long" && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail.transcript)}</p></div>` : ""}
     <div class="rl-actions">
       ${detail.transcript || detail.markdown ? `<button class="btn" type="button" data-rl-action="copy">${icon2("copy", 16)}${ui.tab === "text" || detail.mode !== "long" ? "复制全文" : "复制整理"}</button>` : ""}
-      ${audio && !detail.driveAudio ? `<button class="btn text" type="button" data-rl-action="download">${icon2("down", 16)}下载音频</button>` : ""}
+      ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon2("down", 16)}下载音频</button>` : ""}
       ${detail.readOnly ? "" : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>` : failed && !detail.confirmation ? "" : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除</button>`}`}
@@ -13860,7 +13868,7 @@ function armPlayback(audio, detail, ms) {
 function wirePlayer(node4) {
   if (!node4) return;
   node4.addEventListener("error", () => {
-    if (node4.isConnected) toast2("原声暂时无法播放，请稍后重试", true, true);
+    if (node4.isConnected) toast2("暂时无法播放，可以下载音频后换播放器试试", true, true);
   });
   node4.defaultPlaybackRate = ui.speed;
   node4.playbackRate = ui.speed;
@@ -14923,7 +14931,9 @@ function togglePlay() {
   }
   if (audio.error) delete audio.dataset.seq;
   if (!audio.dataset.seq || audio.ended) armPlayback(audio, ui.detail, 0);
-  void audio.play().catch(() => toast2("原声暂时无法播放，请稍后重试", true, true));
+  void audio.play().catch((error2) => {
+    if (error2.name !== "AbortError" && audio.isConnected) toast2("暂时无法播放，可以下载音频后换播放器试试", true, true);
+  });
 }
 function seekBy(seconds) {
   const audio = audioNode();
@@ -14974,7 +14984,7 @@ async function copyDetail() {
 }
 function downloadAudio() {
   const detail = ui.detail;
-  if (!detail || detail.audio_store !== "buffer" && detail.audio_store !== "r2") {
+  if (!detail || !detail.driveAudio && detail.audio_store !== "buffer" && detail.audio_store !== "r2") {
     toast2("音频已经不在临时库里", true);
     return;
   }
@@ -14983,8 +14993,9 @@ function downloadAudio() {
   for (const seg of segments) {
     const link = document.createElement("a");
     const many = segments.length > 1;
-    link.href = seg.seq ? "/api/v1/recordings/" + detail.id + "/segments/" + seg.seq + "/audio" : "/api/v1/recordings/" + detail.id + "/audio";
-    link.download = (itemTitle(detail) || "录音") + (many ? "-" + recClock(seg.start_ms).replaceAll(":", "-") : "") + ext;
+    link.href = seg.seq ? audioSource(detail, seg) : "/api/v1/recordings/" + detail.id + "/audio";
+    const at = many && !detail.unknownTiming ? "-" + recClock(seg.start_ms).replaceAll(":", "-") : "";
+    link.download = (itemTitle(detail) || "录音") + at + (detail.driveAudio ? seg.extension : ext);
     document.body.append(link);
     link.click();
     link.remove();

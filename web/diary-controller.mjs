@@ -174,6 +174,12 @@ function editField(view,kind,voice) {
     <button type="button" class="btn primary">保存</button></div>`);
   const root = $('.dj-editor'), button = $('button',root), input = $('.input',root), error = $('[role="alert"]',root);
   input.focus();
+  // 打字稿没读到时没有可比对的版本，不能把空白当成一篇新稿覆盖。
+  if (kind === 'type' && !record) {
+    error.textContent = '暂时无法保存，写好的文字请先复制保留。';
+    button.disabled = true;
+    return;
+  }
   let attempt;
   button.onclick = async () => {
     const text = field === 'score' ? Number(input.value) : input.value.trim();
@@ -181,7 +187,7 @@ function editField(view,kind,voice) {
     input.disabled = button.disabled = true;
     try {
       if (record?.can_edit === false) throw new Error('这天不能再修改了');
-      if (!record && kind !== 'type') throw new Error('没有读到原来的内容，请刷新后再试');
+      if (!record) throw new Error('没有读到原来的内容，请刷新后再试');
       if (attempt?.[field] !== text) attempt = {[field]:text,version:record?.version ?? 0,save_id:crypto.randomUUID()};
       const saved = await api(path,{method:'PUT',body:attempt});
       if (saved?.[field] !== text) throw new Error('没有收到保存确认，请再试一次');
@@ -190,7 +196,8 @@ function editField(view,kind,voice) {
       toast('已保存');
       await showDay(view,date);
     } catch (err) {
-      error.textContent = err.status === 404 ? '保存功能还没开通，文字还在这里，请先复制保留。' : '未确认保存。' + err.message;
+      const unavailable = ['type','transcript'].includes(kind) && [401,403,404,405].includes(err.status);
+      error.textContent = unavailable ? '暂时无法保存，写好的文字请先复制保留。' : '未确认保存。' + err.message;
     } finally { input.disabled = button.disabled = false; }
   };
 }
@@ -205,7 +212,7 @@ function playDiary(view,button,event) {
   }
   const bar = $('.rl-bar',button), total = item.duration_ms;
   const prior = $('.dj-audio.is-on',view.root);
-  if (prior === button && !bar.contains(event.target)) {
+  if (prior === button && !audio.error && !bar.contains(event.target)) {
     if (!audio.paused) audio.pause();
     else void audio.play().catch(() => toast('没有开始播放，请重试',true));
     return;
@@ -240,7 +247,10 @@ function playDiary(view,button,event) {
   function play(offset) {
     audio.src = audioSource(item,list[index]);
     audio.currentTime = offset;
-    void audio.play().catch(err => { if (err.name !== 'AbortError') toast('原声暂时无法播放，请稍后重试',true); });
+    void audio.play().catch(err => {
+      if (err.name !== 'AbortError' && audio.isConnected)
+        toast(item.driveAudio ? '暂时无法播放，可到录音库下载原声再听' : '原声暂时无法播放，请稍后重试',true,true);
+    });
   }
   audio.ontimeupdate = paintTime;
   audio.onplay = audio.onpause = paintState;

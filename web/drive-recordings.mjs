@@ -71,7 +71,8 @@ export function withAudio(detail, row) {
       files.some((file, i) => file.url !== '/api/v1' + archivePath + '/' + row.id + '/audio/' + i)) return detail;
   const timing = detail.segments?.length === files.length ? detail.segments : [];
   const segments = files.map((file,i) => ({
-    start_ms:0, ...timing[i], seq:i+1, url:file.url
+    start_ms:0, ...timing[i], seq:i+1, url:file.url,
+    extension:file.name?.match(/\.(mp3|m4a|mp4|webm|ogg|wav|aac|opus)$/i)?.[0] || ''
   }));
   return {...detail, segments, driveAudio:true, unknownTiming:files.length > 1 && !timing.length};
 }

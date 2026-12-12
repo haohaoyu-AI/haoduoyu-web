@@ -67,10 +67,11 @@ test('目录跨来源去重，保留同名不同路径，网站近期未归档�
 
 test('只允许当前条目的同站归档地址，按原时间连续回听，不回退到已移走的地址',()=>{
   const detail={id:'site',audio_store:'drive',segments:[{seq:1,start_ms:0},{seq:2,start_ms:5000}]};
-  const audio=[0,1].map(n=>({url:'/api/v1/drive-archive/recordings/test/audio/'+n}));
+  const audio=[0,1].map(n=>({name:'音频.m4a',url:'/api/v1/drive-archive/recordings/test/audio/'+n}));
   const row=withAudio(detail,{id:'test',audio});
   assert.equal(audioSource(row,row.segments[1]),audio[1].url);
   assert.equal(row.segments[1].start_ms,5000);
+  assert.equal(row.segments[1].extension,'.m4a');
   assert.equal(audioSource(detail,detail.segments[0]),'');
   assert.equal(withAudio(detail,{id:'test',audio:[{url:'https://invalid.example'}]}),detail);
   assert.equal(audioSource({...detail,audio_store:'buffer'},detail.segments[0]),'/api/v1/recordings/site/segments/1/audio');

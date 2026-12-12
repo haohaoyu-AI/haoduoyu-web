@@ -1879,6 +1879,7 @@ button.rl-time { text-align:left; }
 .dj-links a { text-decoration:none; }
 .dj-card, .dj-tl, .dj-results, .dj, .dj-editor { grid-template-columns:minmax(0,1fr); }
 .dj-editor { display:grid; gap:12px; }
+body:has(#overlay .dj-editor, #overlay .dj-results) #app-voice-button { display:none; }
 .dj-editor textarea { height:auto; min-height:180px; resize:vertical; }
 .dj-editor .form-message:empty { display:none; }
 .dj :is(button, a):focus-visible { outline:2px solid var(--site-accent); outline-offset:2px; }
