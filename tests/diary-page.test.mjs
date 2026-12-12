@@ -6,9 +6,9 @@ import {mobileNavigation,sidebarNavigation} from '../web/ui/workbench.mjs';
 import {markedIdeaText,renderIdeas} from '../web/pages/ideas.mjs';
 import {renderDailyNotes} from '../web/pages/daily-notes.mjs';
 import {diaryMonths,diaryDay,diarySearch} from '../web/pages/diary.mjs';
-import {recentCards,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
-import {archiveCard,audioPosition,audioSource,canPlay,combineRecordings,learnDuration,
-  recordingGroups,recordingMessage,transcriptMs,withAudio} from '../web/drive-recordings.mjs';
+import {dayData,recentCards,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
+import {archiveCard,archiveRows,audioPosition,audioSource,canPlay,combineRecordings,learnDuration,
+  recordingGroups,recordingMessage,resolveRecordingAudio,transcriptMs,withAudio} from '../web/drive-recordings.mjs';
 
 const today='2026-12-12',date='2026-12-11';
 test('旧日期未建日记也能查看本机草稿，无草稿或今天不加入口',()=>{
@@ -112,8 +112,9 @@ test('日期待核、同日多篇、缺分和 0 分、查找高亮和转义',()=
   assert.match(months,/2 篇 · 平均 0.0 分/);
 });
 
-test('目录跨来源去重，保留同名不同路径，网站近期未归档的录音仍能打开',()=>{
-  const live={id:'website',business_day:date,mode:'diary',drive_path:'好多鱼录音/甲',audio_store:'drive'};
+test('只按已核实的目录编号合卡，按来源、类型和日期分组',()=>{
+  const live={id:'website',business_day:date,mode:'diary',source:'web',drive_path:'好多鱼录音/甲',audio_store:'drive',
+    archive_id:'archive',status:'done',drive_state:'done'};
   const old={id:'archive',source:'haoduoyu',date,category:'01-语音速记',drive_path:live.drive_path,audio:[]};
   const rows=[archiveCard(old),archiveCard({...old,id:'other',drive_path:'得到大脑备份/甲',source:'dedao',category:'02-课堂录音'})];
   const days=[{day:date,items:[live]}];
@@ -121,17 +122,18 @@ test('目录跨来源去重，保留同名不同路径，网站近期未归档�
   assert.equal(recordingGroups(days,rows,'dedao','long')[0].items[0].id,'archive:other');
   assert.deepEqual(recordingGroups(days,rows,'dedao','diary'),[]);
   const combined=recordingGroups(days,rows,'haoduoyu','diary')[0].items;
-  assert.equal(combined[0].archiveId,'archive');
+  assert.equal(combined[0].archive_id,'archive');
   assert.equal(recentCards([],combined,today)[0].recordings,1);
   assert.equal(recentCards([{date},{date}],combined,today).length,2);
   assert.equal(recordingMessage('正在转文字 4 段'),'正在转文字');
 });
 
-const detail={id:'site',audio_store:'drive',duration_ms:23000,transcript:'原文保留',status:'done',segments:[
+const detail={id:'site',audio_store:'drive',mode:'diary',source:'app',archive_id:'test',drive_state:'done',duration_ms:23000,transcript:'原文保留',status:'done',segments:[
   {seq:1,start_ms:0,duration_ms:5000},{seq:2,start_ms:5000,duration_ms:7000},{seq:3,start_ms:12000,duration_ms:11000}]};
 const prefix='/api/v1/drive-archive/recordings/test/audio/';
 const files=[1,2,3].map(n=>({name:'音频-0'+n+'.m4a',url:prefix+'11111111-1111-4111-9111-11111111111'+n}));
-const playable=audio=>withAudio(detail,{id:'test',audio});
+const voiceFolder={id:'test',source:'haoduoyu',category:'01-语音速记'};
+const playable=audio=>withAudio(detail,{...voiceFolder,audio});
 const dayWith=(...recordings)=>diaryDay({date,today},{entries:[],recordings,warnings:[]});
 
 test('同条目已核准的地址重排后仍指向原声，网站临时库和 R2 旧地址仍有效',()=>{
@@ -201,7 +203,7 @@ test('缺首段或中段时按可播时间跳转，原文时间落在空缺里�
 
 test('只有归档总时长时先顺播，单文件、多文件都等可播时长实测后再定位',()=>{
   for (const audio of [[files[2]],[files[0],files[2]]]) {
-    const row={id:'test',duration_ms:23000,audio};
+    const row={id:'test',source:'dedao',duration_ms:23000,audio};
     const item=withAudio(archiveCard(row),row);
     assert.equal(item.duration_ms,null);
     assert.equal(item.unknownTiming,true);
@@ -227,4 +229,106 @@ test('还没进 Drive 的当天录音和打字也能查，归档后不多放一�
   assert.match(todayHit(data,today,'散步').snippet,/海边/);
   assert.equal(todayHit(data,today,'下雨'),null);
   assert.equal(todayHit({...data,entries:[{date:today}]},today,'小船'),null);
+});
+
+const shared={drive_path:'好多鱼录音/合成',title:'同名'};
+const right={...detail,...shared,business_day:date};
+const folder={...voiceFolder,...shared,date,audio:files};
+// 只数真正发出去的请求。没准备的地址直接报错，免得漏看多余的查询。
+function serve(t,answers) {
+  const before=globalThis.fetch,seen=[];
+  t.after(()=>{globalThis.fetch=before;});
+  globalThis.fetch=async url=>{
+    const path=decodeURIComponent(String(url)).replace('/api/v1','');
+    seen.push(path);
+    const key=Object.keys(answers).find(name=>path===name||name.endsWith('?')&&path.startsWith(name));
+    assert.ok(key,'没想到会请求 '+path);
+    const value=answers[key];
+    return value==null?Response.json({error:{code:'NOT_FOUND',message:'没有'}},{status:404}):Response.json({data:value});
+  };
+  return seen;
+}
+
+test('同名同路径不代表同一条，换序、移动目录、旧缓存都不借声或吞归档',async()=>{
+  const old={...right,id:'other',archive_id:undefined,archiveId:'test',archiveAudio:folder,driveAudio:true,
+    segments:[{seq:1,url:files[0].url}]};
+  const archive=[archiveCard(folder),archiveCard({...folder,id:'different'})];
+  for(const rows of [[old,right],[right,old]])for(const catalog of [archive,archive.slice().reverse()]) {
+    const together=combineRecordings(rows,catalog);
+    assert.equal(together.length,3);
+    assert.equal(together.find(row=>row.id===right.id).archive_id,'test');
+    const wrong=together.find(row=>row.id===old.id);
+    assert.equal(wrong.archive_id,undefined);
+    assert.equal(wrong.archiveAudio,undefined);
+    assert.equal(canPlay(wrong),false);
+    assert.equal(canPlay(await resolveRecordingAudio(old,{},wrong)),false);
+    assert.equal(together.at(-1).id,'archive:different');
+  }
+  assert.equal(combineRecordings([old],archive).length,3,'旧服务没给编号时两边分开');
+  assert.equal(combineRecordings([],[...archive]).length,2);
+  assert.equal(combineRecordings([right],[archiveCard({...folder,drive_path:'移动后'})]).length,1);
+  // 两条抢同一目录、目录重复、来源或类型对不上，都分开放。
+  for(const [live,folders] of [
+    [[right,{...right,id:'other'}],archive],[[right,right],archive],[[right],[archive[0],archive[0]]],
+    [[right],[archiveCard({...folder,source:'dedao'})]],[[right],[archiveCard({...folder,category:'02-长录音'})]]
+  ]) {
+    const separate=combineRecordings(live,folders);
+    assert.equal(separate.length,live.length+folders.length);
+    assert.equal(separate[0].archive_id,undefined);
+  }
+});
+
+test('原声只认网站这次回执里的编号，列表还没更新不影响，前后冲突或回执缺项就不放',async()=>{
+  const folders=new Map([['test',folder]]);
+  const heard=async(now,before)=>canPlay(await resolveRecordingAudio(now,{},before,folders));
+  for(const before of [right,undefined,{...right,archive_id:undefined},{...right,audio_store:'buffer',drive_state:'pending'}])
+    assert.equal(await heard(right,before),true);
+  assert.equal(await heard(right,{...right,archive_id:'another'}),false);
+  for(const change of [{archive_id:null},{archive_id:'../test'},{source:null},{mode:'long'},{deleted_at:1},
+    {drive_state:'pending'},{status:'failed'},{localOnly:true},{mode:'note'}])
+    assert.equal(await heard({...right,...change},right),false,JSON.stringify(change));
+  // 编号对，但拿到的目录不是它、换了来源或类型，也不放。
+  for(const change of [{id:'different'},{source:'dedao'},{category:'02-长录音'},{kind:'diary'}]) {
+    const other=new Map([['test',{...folder,...change}]]);
+    assert.equal(canPlay(await resolveRecordingAudio(right,{},right,other)),false,JSON.stringify(change));
+  }
+});
+
+test('桌面端随手记还没点确认时，归档里的原声照样能先回听',async()=>{
+  const note={...right,mode:'note',source:'desktop',status:'failed',confirmation:'save-note'};
+  const [card,...rest]=combineRecordings([note],[archiveCard(folder)]);
+  assert.equal(rest.length,0);
+  assert.equal(card.archive_id,'test');
+  assert.equal(canPlay(await resolveRecordingAudio(note,{},card,new Map([['test',folder]]))),true);
+});
+
+test('翻页时目录刚好变动，同一编号只留一张，不影响和网站录音合在一起',async t=>{
+  const {drive_path,...row}={...folder,audio:[]};
+  const seen=serve(t,{'/drive-archive/recordings?offset=0&limit=100':{items:[row],next:100},
+    '/drive-archive/recordings?offset=100&limit=100':{items:[{...row,audio:files},{...row,id:'next'}],next:null}});
+  const rows=await archiveRows({});
+  assert.deepEqual(rows.map(item=>item.archiveId),['test','next']);
+  assert.equal(rows[0].audio.length,3,'留最后读到的');
+  assert.equal(seen.length,2);
+  assert.equal(combineRecordings([right],rows).length,2);
+});
+
+test('日记页：当天目录已有的不重复查，改过日期的只补查那一条，也不在原来那天多冒一张卡',async t=>{
+  const moved={...right,id:'moved',archive_id:'elsewhere',business_day:date,title:'补记'};
+  const home='2026-12-10',away={...folder,id:'elsewhere',date:home,
+    audio:files.map(file=>({...file,url:file.url.replace('/test/','/elsewhere/')}))};
+  const seen=serve(t,{
+    '/drive-archive/diaries?':{items:[],next:null},'/note-entries?':{entries:[]},
+    '/recordings?':{days:[{day:date,items:[right,moved]}]},
+    ['/drive-archive/recordings?date='+date+'&category=01-语音速记&offset=0&limit=100']:{items:[folder],next:null},
+    ['/drive-archive/recordings?date='+home+'&category=01-语音速记&offset=0&limit=100']:{items:[away],next:null},
+    '/recordings/site':right,'/recordings/moved':moved,'/drive-archive/recordings/elsewhere':away,
+  });
+  const {signal}=new AbortController();
+  const day=await dayData({date,today},signal);
+  assert.deepEqual(day.recordings.map(row=>[row.id,canPlay(row)]),[['site',true],['moved',true]]);
+  assert.match(audioSource(day.recordings[1],day.recordings[1].segments[0]),/\/elsewhere\/audio\//);
+  assert.deepEqual(seen.filter(path=>/^\/drive-archive\/recordings\/\w/.test(path)),['/drive-archive/recordings/elsewhere']);
+  assert.deepEqual(day.warnings,[]);
+  assert.deepEqual((await dayData({date:home,today},signal)).recordings,[]);
 });

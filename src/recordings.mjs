@@ -13,7 +13,7 @@ import {bodyFor,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {ensureRecordingSchema} from './recording-schema.mjs';
-import {confirmRecording,markRecording,mayBeArchived,preventRecordingReplay} from './recording-links.mjs';
+import {confirmRecording,markRecording,mayBeArchived,preventRecordingReplay,visibleRecordingFolders} from './recording-links.mjs';
 import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mjs';
 import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from './recording-organize.mjs';
 
@@ -124,7 +124,7 @@ async function segmentsOf(db,id) {
 }
 const appLecture=row=>row.source==='app'&&row.mode==='long';
 const protectedDelete=row=>row.deleted_at&&(mayBeArchived(row)||appLecture(row));
-function view(row,segments,detail) {
+function view(row,segments,detail,folders) {
   if(protectedDelete(row))return {
     id:row.id,mode:row.mode,source:row.source,business_day:row.business_day,started_at:row.started_at,
     deleted_at:row.deleted_at,version:row.version,status:row.status,status_label:recordingStatusLabel(row,0),
@@ -143,9 +143,20 @@ function view(row,segments,detail) {
     status_label:recordingStatusLabel(row,segments.length),segment_count:segments.length,
     preview:String(row.transcript||'').replace(/\s+/g,' ').slice(0,80),
   };
+  if(folders?.has(row.id))item.archive_id=folders.get(row.id);
   if(!detail)return item;
   return {...item,transcript:row.transcript||'',organized,markdown:markdownOf(organized),
     segments:segments.map(seg=>({seq:seg.seq,start_ms:seg.start_ms||0,duration_ms:seg.duration_ms||0,status:seg.status,transcript:seg.transcript||'',error:seg.error||''}))};
+}
+// 给已归档的录音附上归档目录编号。原生录课按 drive_path 验收，不需要它，也不为它多查。
+async function recordingFolders(db,request,owner,rows,env) {
+  if(request.headers.get('x-recording-client')==='android-v1')return;
+  // 归档这一查失败时只是少一个编号，站内内容照样给，已提交的改名或找回也不报成失败。
+  try{return await visibleRecordingFolders(storeFor(db),owner,rows,env);}
+  catch{return undefined;}
+}
+async function linkedDetail(db,request,owner,env,{row,segments}) {
+  return json(view(row,segments,true,await recordingFolders(db,request,owner,[row],env)));
 }
 async function load(db,owner,id,seq) {
   const [recording,segments]=await db.batch([
@@ -631,11 +642,12 @@ async function listRecordings(db,request,env,origin,owner) {
   if(q){sql+=" AND (ifnull(title,'') LIKE ? ESCAPE '\\' OR ifnull(transcript,'') LIKE ? ESCAPE '\\')";args.push(like,like);}
   sql+=' ORDER BY business_day DESC, started_at DESC LIMIT 1000';
   const rows=(await db.prepare(sql).bind(...args).all()).results;
+  const folders=await recordingFolders(db,request,owner,rows,env);
   const days=[];
   for(const row of rows) {
     let group=days.find(item=>item.day===row.business_day);
     if(!group){group={day:row.business_day,label:dayGroupLabel(row.business_day,today),items:[]};days.push(group);}
-    group.items.push(view(row,Array.from({length:row.segment_count}),false));
+    group.items.push(view(row,Array.from({length:row.segment_count}),false,folders));
   }
   const failed=(await db.prepare("SELECT count(*) AS n FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND status='failed'").bind(owner).first()).n;
   const more=!deleted&&(await db.prepare('SELECT id FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND business_day<? LIMIT 1').bind(owner,start).first());
@@ -1007,9 +1019,9 @@ export async function handleRecordings(db,request,route,env,origin) {
       markRecording(store,loaded.row,false);
     });
     const saved=await load(db,owner,id);
-    return json(view(saved.row,saved.segments,true));
+    return linkedDetail(db,request,owner,env,saved);
   }
-  if(one&&request.method==='GET')return json(view(loaded.row,loaded.segments,true));
+  if(one&&request.method==='GET')return linkedDetail(db,request,owner,env,loaded);
   if(one&&request.method==='PATCH') {
     const input=await bodyFor(request);
     keysOf(input,['version','title','business_day','note_entry_id']);
@@ -1029,7 +1041,7 @@ export async function handleRecordings(db,request,route,env,origin) {
       store.expectChange();
     });
     const saved=await load(db,owner,id);
-    return json(view(saved.row,saved.segments,true));
+    return linkedDetail(db,request,owner,env,saved);
   }
   if(one&&request.method==='DELETE') {
     const input=await bodyFor(request);

@@ -3,7 +3,7 @@ import { RECORDING_PART_BYTES } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
 import { api } from './core/api.mjs';
 import { isRequestAbort } from './core/requests.mjs';
-import { archiveCategory, archiveRows, audioPosition, audioSource, canPlay, learnDuration,
+import { archiveCategory, archiveRows, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
   recordingGroups, recordingMessage, resolveRecording, resolveRecordingAudio, sourceOf, transcriptMs } from './drive-recordings.mjs';
 import { previewMs, wireSeek } from './audio-seek.mjs';
 import { runtime, state } from './core/state.mjs';
@@ -51,12 +51,29 @@ const MODES = {
 };
 
 const ui = {
-  archive: [], archiveError: false, source:'all', expanded: new Set(), filter: 'all', query: '', deleted: false, days: [], failed: 0, more: false, before: '',
+  archive: [], archiveError: false, readError: false, source:'all',
+  expanded: new Set(), filter: 'all', query: '', deleted: false, days: [], failed: 0, more: false, before: '',
   loaded: false, selected: '', detail: null, tab: 'ai', speed: 1, playing: false,
 };
 let installed = false, badgeStarted = false, ticket = 0, paneKey = '', searchTimer = 0, busy = false;
 let draft = null, rec = null, pendingDelete = null;
-let detailController = null, renameSignal = null;
+let detailController = null, renameSignal = null, libraryOwner;
+const recordingOwner = () => JSON.stringify([runtime.sessionEpoch,state.me?.id,state.me?.publicBusiness]);
+function checkLibraryOwner() {
+  const owner = recordingOwner();
+  if (libraryOwner != null && owner !== libraryOwner) {
+    ++ticket;
+    clearTimeout(searchTimer);
+    clearSelection();
+    if (pendingDelete) closeDialog();
+    Object.assign(ui,{days:[], archive:[], archiveError:false, query:'', deleted:false, loaded:false, more:false, before:'', failed:0});
+    const root = libraryRoot();
+    if (root) { delete root.dataset.rlReady; root.innerHTML = ''; }
+    badgeStarted = false;
+  }
+  libraryOwner = owner;
+  return owner;
+}
 
 function icon(name, size = 18, width = 2) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" `
@@ -201,6 +218,7 @@ function applyDetailChrome() {
 
 function ensureTab(root) {
   if (!root) return;
+  checkLibraryOwner();
   const tabs = root.querySelector(':scope > .notes-view-tabs');
   if (!tabs) return;
   let button = tabs.querySelector('[data-notes-view="recordings"]');
@@ -235,6 +253,7 @@ function ensureTab(root) {
   }
 }
 function render(root) {
+  checkLibraryOwner();
   const section = root?.querySelector?.('#notes-recordings');
   if (!section || !state.recordingLibrary) return;
   // 切标签只会隐藏详情。改名期间离开过，回来不能沿用旧标题和旧播放地址。
@@ -244,6 +263,7 @@ function render(root) {
   }
   // 手机可能用上次的许可先打开录音库，日记开关随后才到。
   if (section.dataset.rlDiary !== String(state.diaryPage)) {
+    if (!state.diaryPage) { clearSelection(); ui.archive = []; }
     delete section.dataset.rlReady;
     section.dataset.rlDiary = String(state.diaryPage);
   }
@@ -300,6 +320,7 @@ function paintShell(section) {
     paintList();
   });
   section.querySelector('.rl-search').addEventListener('input', event => {
+    ++ticket;
     ui.query = event.target.value;
     if (state.diaryPage) clearSelection();
     clearTimeout(searchTimer);
@@ -320,8 +341,20 @@ function applyRecordingMetrics(root) {
     node.style.setProperty('--h', Number.isFinite(n) && n >= 0 && n <= 80 ? n + 'px' : '0px');
   }
 }
+function stopPlayer() {
+  const node = document.getElementById?.('rl-audio');
+  if (!node) return;
+  if (playbackWait.has(node)) node.removeEventListener('loadedmetadata', playbackWait.get(node));
+  playbackWait.delete(node);
+  node.pause?.();
+  if (node.dataset) delete node.dataset.seq;
+  node.removeAttribute?.('src');
+  node.load?.();
+  ui.playing = false;
+}
 function clearSelection() {
   detailController?.abort();
+  stopPlayer();
   ui.selected = '';
   ui.detail = null;
   paneKey = '';
@@ -363,6 +396,8 @@ function paintList(withDetail = true) {
   const groups = visibleGroups();
   if (!ui.loaded) {
     list.innerHTML = '<p class="rl-note">正在读取录音库…</p>';
+  } else if (ui.deleted && ui.readError) {
+    list.innerHTML = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
   } else if (state.diaryPage && !ui.deleted) {
     list.innerHTML = groupHtml(groups,desktop) || '<p class="rl-note">没有找到这样的录音。</p>';
     if (ui.archiveError) list.innerHTML += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
@@ -394,7 +429,17 @@ function recordingMeta(item) {
   if (!item.category) return clock(item.started_at) + ' · ' + sourceLabel(item.source);
   return [monthDay(item.business_day), archiveCategory(item), sourceOf(item)].filter(Boolean).join(' · ');
 }
+// 老缓存中也可能有已删除的标题和正文，受保护的行永远只给找回入口。
+function protectedDelete(item) {
+  return item?.deleted_at && (item.title == null || item.audio_store === 'drive' || item.drive_state === 'done' ||
+    (item.source === 'app' && item.mode === 'long') ||
+    (item.status === 'done' && ['diary','long'].includes(item.mode) && ['pending','failed'].includes(item.drive_state)));
+}
 function cardHtml(item, desktop) {
+  if (protectedDelete(item)) return `<article class="rl-item">
+    <div class="rl-item-top">${modeChip(item.mode)}<span class="rl-meta">${esc(monthDay(item.business_day))} ${esc(clock(item.started_at))}</span></div>
+    <div class="rl-actions"><button class="btn" type="button" data-rl-action="restore" data-id="${esc(item.id)}">找回</button></div>
+  </article>`;
   const selected = desktop && item.id === ui.selected;
   const failed = item.status === 'failed';
   const progress = item.status === 'transcribing' || item.status === 'recording'
@@ -421,7 +466,8 @@ function paintPane() {
   const key = [detail?.id || '', ui.tab, detail?.version || '', detail?.status || '', wide() ? 'w' : 'm'].join(':');
   if (!detail) {
     paneKey = key;
-    pane.innerHTML = wide() ? '<p class="rl-note">点左边一条录音，在这里看。</p>' : '';
+    const closed = ui.deleted && allItems().every(protectedDelete);
+    pane.innerHTML = wide() && !closed ? '<p class="rl-note">点左边一条录音，在这里看。</p>' : '';
     applyDetailChrome();
     return;
   }
@@ -482,7 +528,8 @@ function failHtml(detail) {
     <p>${esc(recordingMessage(detail.error) || '转写没有完成')}。<br>${hint}</p>
     <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon('retry', 16)}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除这条</button></div></div>
-    <p class="rl-note">${tries > 1 ? '已经试过 ' + tries + ' 次。' : ''}不想要了可以直接删除，30 天内还能在「最近删除」里找回。</p>`;
+    <p class="rl-note">${tries > 1 ? '已经试过 ' + tries + ' 次。' : ''}${onDevice(detail) ? '不想要了可以从本机移除，移除后找不回。'
+      : '不想要了可以直接删除，30 天内还能在「最近删除」里找回。'}</p>`;
 }
 function tabsHtml(detail) {
   const organized = detail.organized;
@@ -609,8 +656,8 @@ function paintPlayerTime() {
 }
 
 async function refresh(append, active) {
-  const mine = ++ticket;
-  const stale = () => mine !== ticket || (active && !active());
+  const owner = checkLibraryOwner(), mine = ++ticket, diaryPage = state.diaryPage, deleted = ui.deleted;
+  const stale = () => mine !== ticket || owner !== recordingOwner() || diaryPage !== state.diaryPage || deleted !== ui.deleted || (active && !active());
   try {
     await flushOutbox();
     if (stale()) return;
@@ -621,21 +668,23 @@ async function refresh(append, active) {
     if (append && ui.before) params.set('before', ui.before);
     const catalog = state.diaryPage && !ui.deleted && !append && libraryRoot()?.dataset.rlReady === '1';
     const [data, archive] = await Promise.all([
-      api('/recordings' + (params.toString() ? '?' + params : ''), { headers: authHeaders() }),
+      api('/recordings' + (params.toString() ? '?' + params : ''), { headers: authHeaders(), cache:'no-store' }),
       catalog ? archiveRows(q ? {q} : {}).catch(() => null) : undefined
     ]);
+    if (stale()) return;
+    const locals = await localCards();
     if (stale()) return;
     if (catalog) {
       ui.archive = archive || [];
       ui.archiveError = !archive;
     }
     ui.loaded = true;
+    ui.readError = false;
     ui.failed = Number(data.failed_count) || 0;
     ui.more = Boolean(data.more);
     ui.before = data.before || ui.before;
-    const locals = await localCards();
-    if (stale()) return;
     const incoming = data.days || [];
+    if (deleted && q) for (const group of incoming) group.items = group.items.filter(item => !protectedDelete(item));
     if (!append && locals.length && !ui.deleted && !q) {
       const today = dailyNotesToday();
       const group = incoming.find(day => day.day === today) || { day: today, label: '今天 · ' + monthDay(today) + ' ' + weekday(today), items: [] };
@@ -653,9 +702,10 @@ async function refresh(append, active) {
   } catch (error) {
     if (stale()) return;
     ui.loaded = true;
+    ui.readError = !ui.days.length;
     const locals = await localCards().catch(() => []);
     if (stale()) return;
-    if (!append && locals.length) {
+    if (!append && !deleted && !ui.query && locals.length) {
       const today = dailyNotesToday();
       ui.days = [{ day: today, label: '今天 · ' + monthDay(today) + ' ' + weekday(today), items: locals }];
     }
@@ -680,17 +730,25 @@ function beginDetailRequest(id) {
   detailController?.abort();
   detailController = new AbortController();
   const {signal} = detailController;
-  const root = libraryRoot(), detail = ui.detail, {page, diaryPage, recordingLibrary} = state;
-  const current = (expected = detail) => !signal.aborted && ui.selected === id && ui.detail === expected && state.page === page &&
-    state.diaryPage === diaryPage && state.recordingLibrary === recordingLibrary && root === libraryRoot() && !root?.hidden && root?.isConnected !== false;
+  const owner = recordingOwner(), root = libraryRoot(), detail = ui.detail, {page, diaryPage, recordingLibrary} = state;
+  const current = (expected = detail) => !signal.aborted && owner === recordingOwner() && ui.selected === id && ui.detail === expected &&
+    state.page === page && state.diaryPage === diaryPage && state.recordingLibrary === recordingLibrary &&
+    root === libraryRoot() && !root?.hidden && root?.isConnected !== false;
   return {current, options:{headers:authHeaders(), signal}};
 }
 function displayDetail(detail) {
+  if (ui.detail && ui.detail !== detail) stopPlayer();
   ui.detail = detail;
   paneKey = '';
   if (detail.audio_store === 'drive' && state.diaryPage) {
-    const cached = ui.archive.find(row => detail.archiveId ? row.archiveId === detail.archiveId :
-      detail.drive_path && row.drive_path === detail.drive_path);
+    const id = detail.readOnly ? detail.archiveId : linkedFolder(detail);
+    const site = !detail.readOnly && allItems().find(row => row.id === detail.id);
+    const previous = linkedFolder(site);
+    const cached = ui.archive.find(row => row.archiveId === (previous || id));
+    if (previous && previous !== id) {
+      delete site.archive_id;
+      paintList(false);
+    }
     if (cached?.audio.length && !canPlay(detail)) {
       Object.assign(cached,{audio:[],audio_count:0,status_label:'暂无原声'});
       paintList();
@@ -699,12 +757,14 @@ function displayDetail(detail) {
   paintPane();
 }
 async function openItem(id) {
+  const local = findItem(id);
+  if (protectedDelete(local) || (id.startsWith('archive:') && (!state.diaryPage || !local?.readOnly))) return;
+  stopPlayer();
   ui.selected = id;
   ui.detail = null;
   ui.tab = 'ai';
   paneKey = '';
   const {current, options} = beginDetailRequest(id);
-  const local = findItem(id);
   paintList();
   if (local?.localOnly) {
     ui.detail = local;
@@ -713,9 +773,9 @@ async function openItem(id) {
   }
   try {
     // 录音库列表可能早已打开，进入详情时重新取可播范围。
-    const detail = state.diaryPage && local ? await resolveRecording({...local,archiveAudio:null},options)
+    const detail = state.diaryPage && local && !local.deleted_at ? await resolveRecording(local,options)
       : await api('/recordings/' + id, options);
-    if (!current()) return;
+    if (!current() || detail.id !== id || protectedDelete(detail)) return;
     if (detail.readOnly && !detail.markdown) ui.tab = 'text';
     displayDetail(detail);
   } catch (error) {
@@ -747,40 +807,76 @@ async function retryItem(id) {
     toast(error?.message || '重试没有完成', true);
   } finally { busy = false; }
 }
-async function removeItem(item) {
+const onDevice = item => item.localOnly || (item.localPending && item.version === 0);
+function removeFromView(item, version) {
+  const folder = linkedFolder(item);
+  const newer = row => row?.id === item.id && row.version > version;
+  if (newer(ui.detail) || allItems().some(newer)) return;
+  // 先作废删除前发出的请求。即使刷新很慢，也不能继续播旧地址，或把原卡片补回来。
+  ++ticket;
+  const selected = ui.selected === item.id || (folder && ui.selected === 'archive:' + folder);
+  if (selected) clearSelection();
+  ui.days = ui.days.map(day => ({...day, items:day.items.filter(row => row.id !== item.id)})).filter(day => day.items.length);
+  if (folder) ui.archive = ui.archive.filter(row => row.archiveId !== folder);
+  paintList(selected);
+}
+async function removeItem(request) {
+  const {item,owner} = request;
+  if (request.saving || item.readOnly || item.id.startsWith('archive:')) return;
+  if (owner !== recordingOwner()) { if (pendingDelete === request) closeDialog(); return; }
+  request.saving = true;
+  const local = onDevice(item);
   try {
-    await outboxDeleteRecording(item.id);
-    if (item.localOnly || !item.version) {
-      if (ui.selected === item.id) { ui.selected = ''; ui.detail = null; paneKey = ''; }
-      pendingDelete = null;
-      closeDialog();
-      toast('已从这台设备拿掉');
-      await refresh(false);
-      return;
+    let version = item.version;
+    if (local) await outboxDeleteRecording(item.id);
+    else {
+      const saved = await api('/recordings/' + item.id, {method:'DELETE', body:{version}});
+      if (saved?.id !== item.id || !Number.isSafeInteger(saved.version) || !(saved.version > version) ||
+          !Number.isSafeInteger(saved.deleted_at) || saved.deleted_at <= 0) throw new Error('没能确认删除，请刷新后核对。');
+      version = saved.version;
     }
-    await api('/recordings/' + item.id, { method: 'DELETE', body: { version: item.version } });
-    if (ui.selected === item.id) { ui.selected = ''; ui.detail = null; paneKey = ''; }
-    pendingDelete = null;
-    closeDialog();
-    toast('已放进最近删除');
+    if (owner !== recordingOwner()) return;
+    removeFromView(item,version);
+    if (pendingDelete === request) closeDialog();
+    toast(local ? '已从这台设备拿掉' : '已放进最近删除');
+    if (!local) await outboxDeleteRecording(item.id).catch(() => {
+      if (owner === recordingOwner()) toast('网站已删除，本机待上传的录音未能移除',true);
+    });
+    if (owner === recordingOwner()) await refresh(false);
+  } catch (error) {
+    if (owner === recordingOwner()) toast(local ? '没有从本机移除，录音还在这台设备上' : error?.message || '没有删掉',true);
+  } finally { request.saving = false; }
+}
+async function restoreItem(id) {
+  const item = findItem(id), owner = recordingOwner();
+  if (!item?.deleted_at || item.readOnly || id.startsWith('archive:')) return;
+  try {
+    const saved = await api('/recordings/' + id + '/restore', {method:'POST'});
+    if (owner !== recordingOwner()) return;
+    if (saved?.id !== id || saved.deleted_at !== null || !Number.isSafeInteger(saved.version) ||
+        !(saved.version > item.version)) throw new Error('没能确认找回，请刷新后核对。');
+    if (ui.deleted) removeFromView(item,saved.version);
     await refresh(false);
-  } catch (error) { toast(error?.message || '没有删掉', true); }
+  } catch (error) { if (owner === recordingOwner()) toast(error?.message || '没有找回',true); }
 }
 function askDelete(id) {
   const item = (ui.detail?.id === id ? ui.detail : null) || findItem(id);
-  if (!item || item.readOnly || id.startsWith('archive:')) return;
-  pendingDelete = item;
+  if (!item || item.deleted_at || item.readOnly || id.startsWith('archive:')) return;
+  pendingDelete = {item:{...item},owner:recordingOwner()};
   let layer = document.getElementById('rl-dialog-layer');
   if (!layer) {
     layer = document.createElement('div');
     layer.id = 'rl-dialog-layer';
     document.body.append(layer);
   }
+  const local = onDevice(item);
+  const hint = local ? '只移除这台设备上待上传的录音，移除后找不回。' : '音频会放进「最近删除」，<b>30 天内能找回</b>，之后才真正删掉。'
+    + '关联的归档文字和原声也会在网站隐藏，Drive 原件不动，找回后按当时的许可显示。';
   layer.innerHTML = `<div class="rl-backdrop" data-rl-action="cancel"></div><div class="rl-dialog" role="dialog" aria-modal="true">
-    <h3>删除这条录音？</h3>
-    <p>「${esc(itemTitle(item))}」，${esc(clock(item.started_at))} 录的${durationSuffix(item.duration_ms,'，')}。<br>音频会放进「最近删除」，<b>30 天内能找回</b>，之后才真正删掉。</p>
-    <div class="rl-actions"><button class="btn" type="button" data-rl-action="cancel">先不删</button>
-      <button class="btn rl-solid-danger" type="button" data-rl-action="confirm-delete">${icon('trash', 16)}删除</button></div></div>`;
+    <h3>${local ? '从本机移除这条录音？' : '删除这条录音？'}</h3>
+    <p>「${esc(itemTitle(item))}」，${esc(clock(item.started_at))} 录的${durationSuffix(item.duration_ms,'，')}。<br>${hint}</p>
+    <div class="rl-actions"><button class="btn" type="button" data-rl-action="cancel">${local ? '取消' : '先不删'}</button>
+      <button class="btn rl-solid-danger" type="button" data-rl-action="confirm-delete">${icon('trash', 16)}${local ? '移除' : '删除'}</button></div></div>`;
 }
 function closeDialog() {
   pendingDelete = null;
@@ -1296,7 +1392,7 @@ async function hasPendingSegment(recordingId) {
   return rows.some(row => row.recordingId === recordingId && !row.finish);
 }
 async function outboxDeleteRecording(recordingId) {
-  const rows = await outboxAll().catch(() => []);
+  const rows = await outboxAll();
   for (const row of rows) if (row.recordingId === recordingId) await outboxDelete(row.id);
 }
 async function localCards() {
@@ -1402,12 +1498,16 @@ function onClick(event) {
   if (action === 'retry' || action === 'reorganize') { void retryItem(id); return; }
   if (action === 'delete') { askDelete(id); return; }
   if (action === 'confirm-delete' && pendingDelete) { void removeItem(pendingDelete); return; }
-  if (action === 'restore') {
-    void api('/recordings/' + id + '/restore', { method: 'POST' }).then(() => refresh(false)).catch(error => toast(error.message, true));
+  if (action === 'restore') { void restoreItem(id); return; }
+  if (action === 'more') { void refresh(true); return; }
+  if (action === 'deleted') {
+    // 两边的内容不混着显示，等读到了再画。
+    Object.assign(ui,{deleted:!ui.deleted,before:'',days:[],archive:[],loaded:false,readError:false,more:false});
+    clearSelection();
+    paintList();
+    void refresh(false);
     return;
   }
-  if (action === 'more') { void refresh(true); return; }
-  if (action === 'deleted') { ui.deleted = !ui.deleted; ui.before = ''; clearSelection(); void refresh(false); return; }
   if (action === 'play') { togglePlay(); return; }
   if (action === 'skip') { seekBy(Number(target.dataset.delta) || 0); return; }
   if (action === 'speed') { cycleSpeed(); return; }
@@ -1489,8 +1589,8 @@ async function rename(id) {
   if (!detail || detail.id !== id || detail.readOnly || id.startsWith('archive:')) return;
   const title = window.prompt('改个名字', itemTitle(detail));
   if (title == null) return;
-  const {sessionEpoch} = runtime, user = state.me?.id, publicMode = state.me?.publicBusiness;
-  const sameUser = () => runtime.sessionEpoch === sessionEpoch && state.me?.id === user && state.me?.publicBusiness === publicMode;
+  const owner = recordingOwner();
+  const sameUser = () => owner === recordingOwner();
   const {query, deleted} = ui, version = detail.version, deletedAt = detail.deleted_at ?? null;
   const {current, options} = beginDetailRequest(id);
   renameSignal = options.signal;
@@ -1528,7 +1628,7 @@ async function rename(id) {
     paintList(false);
   }
   if (!here || row.title !== saved.title) return;
-  const next = state.diaryPage ? await resolveRecordingAudio(saved, options) : saved;
+  const next = state.diaryPage ? await resolveRecordingAudio(saved, options, detail) : saved;
   if (!sameUser() || !stillHere() || matchingRow()?.title !== saved.title) return;
   renameSignal = null;
   displayDetail(next);

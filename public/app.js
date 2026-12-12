@@ -12690,10 +12690,20 @@ var init_note_label_pins = __esm({
 });
 
 // web/drive-recordings.mjs
+function linkedFolder(row) {
+  const finished = row?.status === "done" || row?.confirmation === "save-note";
+  if (finished && typeof row.id === "string" && row.id && !row.id.startsWith("archive:") && !row.readOnly && !row.deleted_at && !row.localOnly && ["app", "desktop", "web"].includes(row.source) && (["diary", "long"].includes(row.mode) || row.mode === "note" && row.source === "desktop") && row.drive_state === "done" && row.audio_store === "drive" && folderId(row.archive_id)) return row.archive_id;
+}
+function paired(site, folder) {
+  return folder?.source === "haoduoyu" && (folder.kind == null || folder.kind === "recording") && folder.category === (site.mode === "long" ? "02-长录音" : voiceCategory);
+}
+function approvedUrl(id2, url) {
+  const prefix = "/api/v1" + archivePath + "/" + id2 + "/audio/";
+  return folderId(id2) && typeof url === "string" && url.startsWith(prefix) && playId.test(url.slice(prefix.length));
+}
 function playableFiles(row) {
-  if (!Array.isArray(row?.audio) || typeof row.id !== "string" || !/^[\w-]+$/.test(row.id)) return [];
-  const prefix = "/api/v1" + archivePath + "/" + row.id + "/audio/";
-  const files = row.audio.filter((file) => typeof file?.url === "string" && file.url.startsWith(prefix) && playId.test(file.url.slice(prefix.length)));
+  if (!Array.isArray(row?.audio)) return [];
+  const files = row.audio.filter((file) => approvedUrl(row.id, file?.url));
   return new Set(files.map((file) => file.url)).size === files.length ? files : [];
 }
 function archiveCard(row) {
@@ -12704,6 +12714,7 @@ function archiveCard(row) {
     mode,
     id: "archive:" + row.id,
     archiveId: row.id,
+    readOnly: true,
     business_day: row.date,
     status: "done",
     audio_store: "drive",
@@ -12716,27 +12727,38 @@ function archiveCard(row) {
   };
 }
 async function archiveRows(filters, signal) {
-  const rows2 = [];
+  const rows2 = /* @__PURE__ */ new Map();
   let offset = 0;
   do {
     const params = new URLSearchParams({ ...filters, offset, limit: 100 });
-    const page = await api(archivePath + "?" + params, { signal });
-    rows2.push(...page.items.map(archiveCard));
+    const page = await api(archivePath + "?" + params, { signal, cache: "no-store" });
+    for (const row of page.items) rows2.set(row.id, archiveCard(row));
     if (!(page.next > offset)) break;
     offset = page.next;
   } while (!signal?.aborted);
-  return rows2;
+  return [...rows2.values()];
+}
+function uniqueBy(rows2, key) {
+  const map = /* @__PURE__ */ new Map();
+  for (const row of rows2) {
+    const id2 = key(row);
+    if (id2) map.set(id2, map.has(id2) ? null : row);
+  }
+  return map;
 }
 function combineRecordings(live3, archive) {
-  const paths = new Map(archive.map((row) => [row.drive_path, row]));
-  const items = live3.map((item) => {
-    if (item.audio_store === "drive") item = { ...item, duration_ms: null };
-    const match = item.drive_path && paths.get(item.drive_path);
-    if (!match) return item;
-    paths.delete(item.drive_path);
-    return { ...item, archiveAudio: match.audio, archiveId: match.archiveId };
+  const claims = uniqueBy(live3, linkedFolder), originals = uniqueBy(live3, (row) => row.id);
+  const folders = uniqueBy(archive, (row) => row.archiveId), merged = /* @__PURE__ */ new Set();
+  const items = live3.map((row) => {
+    if (row.audio_store !== "drive") return row;
+    const { archiveAudio, archiveId, driveAudio, segments, ...item } = row;
+    item.duration_ms = null;
+    const id2 = linkedFolder(row), folder = folders.get(id2);
+    if (!id2 || !originals.get(row.id) || !claims.get(id2) || folder === null || folder && (!standalone(folder) || !paired(row, folder))) delete item.archive_id;
+    else if (folder) merged.add(folder);
+    return item;
   });
-  return [...items, ...paths.values()];
+  return [...items, ...archive.filter((row) => !merged.has(row))];
 }
 function recordingGroups(days, archive, source, mode) {
   const groups = /* @__PURE__ */ new Map();
@@ -12750,22 +12772,29 @@ function recordingGroups(days, archive, source, mode) {
   }
   return [...groups.values()].sort((a, b) => b.day.localeCompare(a.day));
 }
-async function resolveRecording(item, options3 = {}) {
+async function resolveRecording(item, options3 = {}, dayFolders) {
   if (item.id.startsWith("archive:")) {
-    const row = await api(archivePath + "/" + encodeURIComponent(item.archiveId), options3);
+    if (!standalone(item)) throw new Error("这条归档暂时无法查看");
+    const row = await api(archivePath + "/" + encodeURIComponent(item.archiveId), { ...options3, cache: "no-store" });
+    if (row?.id !== item.archiveId || row.source !== item.source) throw new Error("这条归档已更新，请重新打开");
     return withAudio({ ...archiveCard(row), markdown: row.organized, organized: null, readOnly: true }, row);
   }
-  const detail = await api("/recordings/" + encodeURIComponent(item.id), options3);
-  return resolveRecordingAudio(detail, options3, item);
+  const detail = await api("/recordings/" + encodeURIComponent(item.id), { ...options3, cache: "no-store" });
+  if (detail?.id !== item.id) throw new Error("这条录音已更新，请重新打开");
+  if (detail.deleted_at) throw new Error("这条录音在最近删除里");
+  return resolveRecordingAudio(detail, options3, item, dayFolders);
 }
-async function resolveRecordingAudio(detail, options3, item = {}) {
+async function resolveRecordingAudio(detail, options3, before, dayFolders) {
   if (detail.audio_store !== "drive") return detail;
-  if (!detail.drive_path) return withAudio(detail, null);
-  const match = item.archiveAudio && item.drive_path === detail.drive_path ? { id: item.archiveId, audio: item.archiveAudio } : (await api(archivePath + "?" + new URLSearchParams({ drive_path: detail.drive_path }), options3).catch(() => null))?.items.find((row) => row.drive_path === detail.drive_path);
-  return withAudio(detail, match);
+  const id2 = linkedFolder(detail), previous = linkedFolder(before);
+  if (!id2 || previous && previous !== id2) return withAudio(detail, null);
+  const folder = dayFolders?.get(id2) || await api(archivePath + "/" + encodeURIComponent(id2), { ...options3, cache: "no-store" }).catch(() => null);
+  return withAudio(detail, folder);
 }
 function withAudio(detail, row) {
-  const files = detail.archiveId && row?.id !== detail.archiveId ? [] : playableFiles(row);
+  const pure = standalone(detail);
+  const valid3 = pure ? row?.id === detail.archiveId && row.source === detail.source : linkedFolder(detail) && row?.id === detail.archive_id && paired(detail, row);
+  const files = valid3 ? playableFiles(row) : [];
   const original = detail.segments || [];
   const numbers = files.map((file) => Number(/^音频-(\d+)\./.exec(file.name)?.[1]));
   const segments = files.map((file, i) => {
@@ -12782,7 +12811,7 @@ function withAudio(detail, row) {
     };
   });
   const result = { ...detail, segments, driveAudio: !!segments.length };
-  if (detail.archiveId) {
+  if (pure) {
     result.audio = files;
     result.audio_count = files.length;
     result.status_label = files.length ? "能听" : "暂无原声";
@@ -12811,8 +12840,8 @@ function transcriptMs(detail, ms) {
   return part ? part.start_ms + ms - part.sourceStart : null;
 }
 function audioSource(detail, segment) {
-  if (!segment) return "";
-  if (detail.driveAudio) return segment.url || "";
+  if (!segment || detail?.deleted_at && (detail.driveAudio || detail.audio_store === "drive")) return "";
+  if (detail.driveAudio) return approvedUrl(standalone(detail) ? detail.archiveId : linkedFolder(detail), segment.url) ? segment.url : "";
   if (detail.audio_store != null && !["buffer", "r2"].includes(detail.audio_store)) return "";
   if (!Number.isSafeInteger(segment.seq) || segment.seq < 1) return "";
   return "/api/v1/recordings/" + encodeURIComponent(detail.id) + "/segments/" + segment.seq + "/audio";
@@ -12824,7 +12853,7 @@ function audioPosition(item, ms) {
   const index = Math.max(0, item.segments.findLastIndex((seg) => seg.start_ms <= target));
   return { index, offset: Math.max(0, target - (item.segments[index].start_ms || 0)) / 1e3 };
 }
-var archivePath, voiceCategory, sourceOf, archiveCategory, playId, canPlay, recordingMessage;
+var archivePath, voiceCategory, sourceOf, archiveCategory, playId, folderId, standalone, canPlay, recordingMessage;
 var init_drive_recordings = __esm({
   "web/drive-recordings.mjs"() {
     init_api();
@@ -12833,6 +12862,8 @@ var init_drive_recordings = __esm({
     sourceOf = (item) => item.source === "dedao" ? "得到大脑" : "好多鱼";
     archiveCategory = (item) => item.category?.replace(/^\d+-/, "") || "录音";
     playId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+    folderId = (value) => typeof value === "string" && /^[\w-]{1,180}$/.test(value);
+    standalone = (row) => folderId(row?.archiveId) && row.id === "archive:" + row.archiveId && ["haoduoyu", "dedao"].includes(row.source);
     canPlay = (item) => !!audioSource(item, item?.segments?.[0]);
     recordingMessage = (value) => String(value || "").replace(/正在转文字\s*\d+\s*段/g, "正在转文字").replace(/第\s*\d+\s*段|分段|这一?段(?:录音)?/g, "录音");
   }
@@ -12932,10 +12963,11 @@ async function dayData({ date: date2, today: today2, id: id2 }, signal) {
     current4 ? optional(api("/daily-scores?date=" + date2, { signal }), null) : null,
     current4 ? optional(api(inputPath(date2), { signal }), null, "打字稿没读出来") : null
   ]);
-  const pending = combineRecordings(live3.filter((item) => item.business_day === date2), archive.filter((item) => item.business_day === date2));
+  const dayFolders = new Map(archive.map((row) => [row.archiveId, { ...row, id: row.archiveId }]));
+  const pending = combineRecordings(live3, archive).filter((item) => item.business_day === date2);
   const recordings2 = await Promise.all(pending.map((item) => {
     if (item.id.startsWith("archive:")) return withAudio(item, { ...item, id: item.archiveId });
-    return optional(resolveRecording(item, { signal }), item, "有录音详情没读出来");
+    return optional(resolveRecording(item, { signal }, dayFolders), item, "有录音详情没读出来");
   }));
   let cards = [];
   if (recent) {
@@ -13921,6 +13953,24 @@ var recording_library_exports = {};
 __export(recording_library_exports, {
   install: () => install
 });
+function checkLibraryOwner() {
+  const owner2 = recordingOwner();
+  if (libraryOwner != null && owner2 !== libraryOwner) {
+    ++ticket;
+    clearTimeout(searchTimer);
+    clearSelection();
+    if (pendingDelete) closeDialog();
+    Object.assign(ui, { days: [], archive: [], archiveError: false, query: "", deleted: false, loaded: false, more: false, before: "", failed: 0 });
+    const root3 = libraryRoot();
+    if (root3) {
+      delete root3.dataset.rlReady;
+      root3.innerHTML = "";
+    }
+    badgeStarted = false;
+  }
+  libraryOwner = owner2;
+  return owner2;
+}
 function icon2(name, size = 18, width = 2) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 }
@@ -14067,6 +14117,7 @@ function applyDetailChrome() {
 }
 function ensureTab(root3) {
   if (!root3) return;
+  checkLibraryOwner();
   const tabs = root3.querySelector(":scope > .notes-view-tabs");
   if (!tabs) return;
   let button3 = tabs.querySelector('[data-notes-view="recordings"]');
@@ -14101,6 +14152,7 @@ function ensureTab(root3) {
   }
 }
 function render(root3) {
+  checkLibraryOwner();
   const section = root3?.querySelector?.("#notes-recordings");
   if (!section || !state.recordingLibrary) return;
   if (ui.detail && renameSignal?.aborted && renameSignal === detailController?.signal) {
@@ -14108,6 +14160,10 @@ function render(root3) {
     paintList();
   }
   if (section.dataset.rlDiary !== String(state.diaryPage)) {
+    if (!state.diaryPage) {
+      clearSelection();
+      ui.archive = [];
+    }
     delete section.dataset.rlReady;
     section.dataset.rlDiary = String(state.diaryPage);
   }
@@ -14161,6 +14217,7 @@ function paintShell(section) {
     paintList();
   });
   section.querySelector(".rl-search").addEventListener("input", (event) => {
+    ++ticket;
     ui.query = event.target.value;
     if (state.diaryPage) clearSelection();
     clearTimeout(searchTimer);
@@ -14184,8 +14241,20 @@ function applyRecordingMetrics(root3) {
     node4.style.setProperty("--h", Number.isFinite(n) && n >= 0 && n <= 80 ? n + "px" : "0px");
   }
 }
+function stopPlayer() {
+  const node4 = document.getElementById?.("rl-audio");
+  if (!node4) return;
+  if (playbackWait.has(node4)) node4.removeEventListener("loadedmetadata", playbackWait.get(node4));
+  playbackWait.delete(node4);
+  node4.pause?.();
+  if (node4.dataset) delete node4.dataset.seq;
+  node4.removeAttribute?.("src");
+  node4.load?.();
+  ui.playing = false;
+}
 function clearSelection() {
   detailController?.abort();
+  stopPlayer();
   ui.selected = "";
   ui.detail = null;
   paneKey = "";
@@ -14227,6 +14296,8 @@ function paintList(withDetail = true) {
   const groups = visibleGroups();
   if (!ui.loaded) {
     list3.innerHTML = '<p class="rl-note">正在读取录音库…</p>';
+  } else if (ui.deleted && ui.readError) {
+    list3.innerHTML = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
   } else if (state.diaryPage && !ui.deleted) {
     list3.innerHTML = groupHtml(groups, desktop) || '<p class="rl-note">没有找到这样的录音。</p>';
     if (ui.archiveError) list3.innerHTML += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
@@ -14256,7 +14327,14 @@ function recordingMeta(item) {
   if (!item.category) return clock2(item.started_at) + " · " + sourceLabel(item.source);
   return [monthDay(item.business_day), archiveCategory(item), sourceOf(item)].filter(Boolean).join(" · ");
 }
+function protectedDelete(item) {
+  return item?.deleted_at && (item.title == null || item.audio_store === "drive" || item.drive_state === "done" || item.source === "app" && item.mode === "long" || item.status === "done" && ["diary", "long"].includes(item.mode) && ["pending", "failed"].includes(item.drive_state));
+}
 function cardHtml(item, desktop) {
+  if (protectedDelete(item)) return `<article class="rl-item">
+    <div class="rl-item-top">${modeChip(item.mode)}<span class="rl-meta">${esc(monthDay(item.business_day))} ${esc(clock2(item.started_at))}</span></div>
+    <div class="rl-actions"><button class="btn" type="button" data-rl-action="restore" data-id="${esc(item.id)}">找回</button></div>
+  </article>`;
   const selected = desktop && item.id === ui.selected;
   const failed = item.status === "failed";
   const progress = item.status === "transcribing" || item.status === "recording" ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
@@ -14282,7 +14360,8 @@ function paintPane() {
   const key = [detail?.id || "", ui.tab, detail?.version || "", detail?.status || "", wide() ? "w" : "m"].join(":");
   if (!detail) {
     paneKey = key;
-    pane.innerHTML = wide() ? '<p class="rl-note">点左边一条录音，在这里看。</p>' : "";
+    const closed = ui.deleted && allItems().every(protectedDelete);
+    pane.innerHTML = wide() && !closed ? '<p class="rl-note">点左边一条录音，在这里看。</p>' : "";
     applyDetailChrome();
     return;
   }
@@ -14341,7 +14420,7 @@ function failHtml(detail) {
     <p>${esc(recordingMessage(detail.error) || "转写没有完成")}。<br>${hint2}</p>
     <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon2("retry", 16)}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除这条</button></div></div>
-    <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}不想要了可以直接删除，30 天内还能在「最近删除」里找回。</p>`;
+    <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}${onDevice(detail) ? "不想要了可以从本机移除，移除后找不回。" : "不想要了可以直接删除，30 天内还能在「最近删除」里找回。"}</p>`;
 }
 function tabsHtml(detail) {
   const organized = detail.organized;
@@ -14470,8 +14549,8 @@ function paintPlayerTime() {
   bar.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
 }
 async function refresh(append, active6) {
-  const mine = ++ticket;
-  const stale = () => mine !== ticket || active6 && !active6();
+  const owner2 = checkLibraryOwner(), mine = ++ticket, diaryPage = state.diaryPage, deleted2 = ui.deleted;
+  const stale = () => mine !== ticket || owner2 !== recordingOwner() || diaryPage !== state.diaryPage || deleted2 !== ui.deleted || active6 && !active6();
   try {
     await flushOutbox();
     if (stale()) return;
@@ -14482,21 +14561,23 @@ async function refresh(append, active6) {
     if (append && ui.before) params.set("before", ui.before);
     const catalog = state.diaryPage && !ui.deleted && !append && libraryRoot()?.dataset.rlReady === "1";
     const [data3, archive] = await Promise.all([
-      api("/recordings" + (params.toString() ? "?" + params : ""), { headers: authHeaders() }),
+      api("/recordings" + (params.toString() ? "?" + params : ""), { headers: authHeaders(), cache: "no-store" }),
       catalog ? archiveRows(q ? { q } : {}).catch(() => null) : void 0
     ]);
+    if (stale()) return;
+    const locals = await localCards();
     if (stale()) return;
     if (catalog) {
       ui.archive = archive || [];
       ui.archiveError = !archive;
     }
     ui.loaded = true;
+    ui.readError = false;
     ui.failed = Number(data3.failed_count) || 0;
     ui.more = Boolean(data3.more);
     ui.before = data3.before || ui.before;
-    const locals = await localCards();
-    if (stale()) return;
     const incoming = data3.days || [];
+    if (deleted2 && q) for (const group of incoming) group.items = group.items.filter((item) => !protectedDelete(item));
     if (!append && locals.length && !ui.deleted && !q) {
       const today2 = dailyNotesToday();
       const group = incoming.find((day10) => day10.day === today2) || { day: today2, label: "今天 · " + monthDay(today2) + " " + weekday(today2), items: [] };
@@ -14517,9 +14598,10 @@ async function refresh(append, active6) {
   } catch (error2) {
     if (stale()) return;
     ui.loaded = true;
+    ui.readError = !ui.days.length;
     const locals = await localCards().catch(() => []);
     if (stale()) return;
-    if (!append && locals.length) {
+    if (!append && !deleted2 && !ui.query && locals.length) {
       const today2 = dailyNotesToday();
       ui.days = [{ day: today2, label: "今天 · " + monthDay(today2) + " " + weekday(today2), items: locals }];
     }
@@ -14543,15 +14625,23 @@ function beginDetailRequest(id2) {
   detailController?.abort();
   detailController = new AbortController();
   const { signal } = detailController;
-  const root3 = libraryRoot(), detail = ui.detail, { page, diaryPage, recordingLibrary } = state;
-  const current4 = (expected = detail) => !signal.aborted && ui.selected === id2 && ui.detail === expected && state.page === page && state.diaryPage === diaryPage && state.recordingLibrary === recordingLibrary && root3 === libraryRoot() && !root3?.hidden && root3?.isConnected !== false;
+  const owner2 = recordingOwner(), root3 = libraryRoot(), detail = ui.detail, { page, diaryPage, recordingLibrary } = state;
+  const current4 = (expected = detail) => !signal.aborted && owner2 === recordingOwner() && ui.selected === id2 && ui.detail === expected && state.page === page && state.diaryPage === diaryPage && state.recordingLibrary === recordingLibrary && root3 === libraryRoot() && !root3?.hidden && root3?.isConnected !== false;
   return { current: current4, options: { headers: authHeaders(), signal } };
 }
 function displayDetail(detail) {
+  if (ui.detail && ui.detail !== detail) stopPlayer();
   ui.detail = detail;
   paneKey = "";
   if (detail.audio_store === "drive" && state.diaryPage) {
-    const cached = ui.archive.find((row) => detail.archiveId ? row.archiveId === detail.archiveId : detail.drive_path && row.drive_path === detail.drive_path);
+    const id2 = detail.readOnly ? detail.archiveId : linkedFolder(detail);
+    const site = !detail.readOnly && allItems().find((row) => row.id === detail.id);
+    const previous = linkedFolder(site);
+    const cached = ui.archive.find((row) => row.archiveId === (previous || id2));
+    if (previous && previous !== id2) {
+      delete site.archive_id;
+      paintList(false);
+    }
     if (cached?.audio.length && !canPlay(detail)) {
       Object.assign(cached, { audio: [], audio_count: 0, status_label: "暂无原声" });
       paintList();
@@ -14560,12 +14650,14 @@ function displayDetail(detail) {
   paintPane();
 }
 async function openItem(id2) {
+  const local = findItem(id2);
+  if (protectedDelete(local) || id2.startsWith("archive:") && (!state.diaryPage || !local?.readOnly)) return;
+  stopPlayer();
   ui.selected = id2;
   ui.detail = null;
   ui.tab = "ai";
   paneKey = "";
   const { current: current4, options: options3 } = beginDetailRequest(id2);
-  const local = findItem(id2);
   paintList();
   if (local?.localOnly) {
     ui.detail = local;
@@ -14573,8 +14665,8 @@ async function openItem(id2) {
     return;
   }
   try {
-    const detail = state.diaryPage && local ? await resolveRecording({ ...local, archiveAudio: null }, options3) : await api("/recordings/" + id2, options3);
-    if (!current4()) return;
+    const detail = state.diaryPage && local && !local.deleted_at ? await resolveRecording(local, options3) : await api("/recordings/" + id2, options3);
+    if (!current4() || detail.id !== id2 || protectedDelete(detail)) return;
     if (detail.readOnly && !detail.markdown) ui.tab = "text";
     displayDetail(detail);
   } catch (error2) {
@@ -14612,50 +14704,78 @@ async function retryItem(id2) {
     busy = false;
   }
 }
-async function removeItem(item) {
+function removeFromView(item, version2) {
+  const folder = linkedFolder(item);
+  const newer = (row) => row?.id === item.id && row.version > version2;
+  if (newer(ui.detail) || allItems().some(newer)) return;
+  ++ticket;
+  const selected = ui.selected === item.id || folder && ui.selected === "archive:" + folder;
+  if (selected) clearSelection();
+  ui.days = ui.days.map((day10) => ({ ...day10, items: day10.items.filter((row) => row.id !== item.id) })).filter((day10) => day10.items.length);
+  if (folder) ui.archive = ui.archive.filter((row) => row.archiveId !== folder);
+  paintList(selected);
+}
+async function removeItem(request2) {
+  const { item, owner: owner2 } = request2;
+  if (request2.saving || item.readOnly || item.id.startsWith("archive:")) return;
+  if (owner2 !== recordingOwner()) {
+    if (pendingDelete === request2) closeDialog();
+    return;
+  }
+  request2.saving = true;
+  const local = onDevice(item);
   try {
-    await outboxDeleteRecording(item.id);
-    if (item.localOnly || !item.version) {
-      if (ui.selected === item.id) {
-        ui.selected = "";
-        ui.detail = null;
-        paneKey = "";
-      }
-      pendingDelete = null;
-      closeDialog();
-      toast2("已从这台设备拿掉");
-      await refresh(false);
-      return;
+    let version2 = item.version;
+    if (local) await outboxDeleteRecording(item.id);
+    else {
+      const saved = await api("/recordings/" + item.id, { method: "DELETE", body: { version: version2 } });
+      if (saved?.id !== item.id || !Number.isSafeInteger(saved.version) || !(saved.version > version2) || !Number.isSafeInteger(saved.deleted_at) || saved.deleted_at <= 0) throw new Error("没能确认删除，请刷新后核对。");
+      version2 = saved.version;
     }
-    await api("/recordings/" + item.id, { method: "DELETE", body: { version: item.version } });
-    if (ui.selected === item.id) {
-      ui.selected = "";
-      ui.detail = null;
-      paneKey = "";
-    }
-    pendingDelete = null;
-    closeDialog();
-    toast2("已放进最近删除");
+    if (owner2 !== recordingOwner()) return;
+    removeFromView(item, version2);
+    if (pendingDelete === request2) closeDialog();
+    toast2(local ? "已从这台设备拿掉" : "已放进最近删除");
+    if (!local) await outboxDeleteRecording(item.id).catch(() => {
+      if (owner2 === recordingOwner()) toast2("网站已删除，本机待上传的录音未能移除", true);
+    });
+    if (owner2 === recordingOwner()) await refresh(false);
+  } catch (error2) {
+    if (owner2 === recordingOwner()) toast2(local ? "没有从本机移除，录音还在这台设备上" : error2?.message || "没有删掉", true);
+  } finally {
+    request2.saving = false;
+  }
+}
+async function restoreItem(id2) {
+  const item = findItem(id2), owner2 = recordingOwner();
+  if (!item?.deleted_at || item.readOnly || id2.startsWith("archive:")) return;
+  try {
+    const saved = await api("/recordings/" + id2 + "/restore", { method: "POST" });
+    if (owner2 !== recordingOwner()) return;
+    if (saved?.id !== id2 || saved.deleted_at !== null || !Number.isSafeInteger(saved.version) || !(saved.version > item.version)) throw new Error("没能确认找回，请刷新后核对。");
+    if (ui.deleted) removeFromView(item, saved.version);
     await refresh(false);
   } catch (error2) {
-    toast2(error2?.message || "没有删掉", true);
+    if (owner2 === recordingOwner()) toast2(error2?.message || "没有找回", true);
   }
 }
 function askDelete(id2) {
   const item = (ui.detail?.id === id2 ? ui.detail : null) || findItem(id2);
-  if (!item || item.readOnly || id2.startsWith("archive:")) return;
-  pendingDelete = item;
+  if (!item || item.deleted_at || item.readOnly || id2.startsWith("archive:")) return;
+  pendingDelete = { item: { ...item }, owner: recordingOwner() };
   let layer = document.getElementById("rl-dialog-layer");
   if (!layer) {
     layer = document.createElement("div");
     layer.id = "rl-dialog-layer";
     document.body.append(layer);
   }
+  const local = onDevice(item);
+  const hint2 = local ? "只移除这台设备上待上传的录音，移除后找不回。" : "音频会放进「最近删除」，<b>30 天内能找回</b>，之后才真正删掉。关联的归档文字和原声也会在网站隐藏，Drive 原件不动，找回后按当时的许可显示。";
   layer.innerHTML = `<div class="rl-backdrop" data-rl-action="cancel"></div><div class="rl-dialog" role="dialog" aria-modal="true">
-    <h3>删除这条录音？</h3>
-    <p>「${esc(itemTitle(item))}」，${esc(clock2(item.started_at))} 录的${durationSuffix(item.duration_ms, "，")}。<br>音频会放进「最近删除」，<b>30 天内能找回</b>，之后才真正删掉。</p>
-    <div class="rl-actions"><button class="btn" type="button" data-rl-action="cancel">先不删</button>
-      <button class="btn rl-solid-danger" type="button" data-rl-action="confirm-delete">${icon2("trash", 16)}删除</button></div></div>`;
+    <h3>${local ? "从本机移除这条录音？" : "删除这条录音？"}</h3>
+    <p>「${esc(itemTitle(item))}」，${esc(clock2(item.started_at))} 录的${durationSuffix(item.duration_ms, "，")}。<br>${hint2}</p>
+    <div class="rl-actions"><button class="btn" type="button" data-rl-action="cancel">${local ? "取消" : "先不删"}</button>
+      <button class="btn rl-solid-danger" type="button" data-rl-action="confirm-delete">${icon2("trash", 16)}${local ? "移除" : "删除"}</button></div></div>`;
 }
 function closeDialog() {
   pendingDelete = null;
@@ -15260,7 +15380,7 @@ async function hasPendingSegment(recordingId) {
   return rows2.some((row) => row.recordingId === recordingId && !row.finish);
 }
 async function outboxDeleteRecording(recordingId) {
-  const rows2 = await outboxAll().catch(() => []);
+  const rows2 = await outboxAll();
   for (const row of rows2) if (row.recordingId === recordingId) await outboxDelete(row.id);
 }
 async function localCards() {
@@ -15440,7 +15560,7 @@ function onClick(event) {
     return;
   }
   if (action === "restore") {
-    void api("/recordings/" + id2 + "/restore", { method: "POST" }).then(() => refresh(false)).catch((error2) => toast2(error2.message, true));
+    void restoreItem(id2);
     return;
   }
   if (action === "more") {
@@ -15448,9 +15568,9 @@ function onClick(event) {
     return;
   }
   if (action === "deleted") {
-    ui.deleted = !ui.deleted;
-    ui.before = "";
+    Object.assign(ui, { deleted: !ui.deleted, before: "", days: [], archive: [], loaded: false, readError: false, more: false });
     clearSelection();
+    paintList();
     void refresh(false);
     return;
   }
@@ -15573,8 +15693,8 @@ async function rename(id2) {
   if (!detail || detail.id !== id2 || detail.readOnly || id2.startsWith("archive:")) return;
   const title = window.prompt("改个名字", itemTitle(detail));
   if (title == null) return;
-  const { sessionEpoch } = runtime, user = state.me?.id, publicMode = state.me?.publicBusiness;
-  const sameUser = () => runtime.sessionEpoch === sessionEpoch && state.me?.id === user && state.me?.publicBusiness === publicMode;
+  const owner2 = recordingOwner();
+  const sameUser = () => owner2 === recordingOwner();
   const { query, deleted: deleted2 } = ui, version2 = detail.version, deletedAt = detail.deleted_at ?? null;
   const { current: current4, options: options3 } = beginDetailRequest(id2);
   renameSignal = options3.signal;
@@ -15609,7 +15729,7 @@ async function rename(id2) {
     paintList(false);
   }
   if (!here || row.title !== saved.title) return;
-  const next = state.diaryPage ? await resolveRecordingAudio(saved, options3) : saved;
+  const next = state.diaryPage ? await resolveRecordingAudio(saved, options3, detail) : saved;
   if (!sameUser() || !stillHere() || matchingRow()?.title !== saved.title) return;
   renameSignal = null;
   displayDetail(next);
@@ -15627,7 +15747,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, detailController, renameSignal, playbackWait, starting;
+var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, detailController, renameSignal, libraryOwner, recordingOwner, playbackWait, onDevice, starting;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_level();
@@ -15678,6 +15798,7 @@ var init_recording_library = __esm({
     ui = {
       archive: [],
       archiveError: false,
+      readError: false,
       source: "all",
       expanded: /* @__PURE__ */ new Set(),
       filter: "all",
@@ -15697,7 +15818,9 @@ var init_recording_library = __esm({
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
     draft2 = null, rec = null, pendingDelete = null;
     detailController = null, renameSignal = null;
+    recordingOwner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id, state.me?.publicBusiness]);
     playbackWait = /* @__PURE__ */ new WeakMap();
+    onDevice = (item) => item.localOnly || item.localPending && item.version === 0;
     starting = false;
   }
 });

@@ -104,10 +104,12 @@ export async function dayData({date, today, id}, signal) {
     current ? optional(api('/daily-scores?date=' + date, {signal}), null) : null,
     current ? optional(api(inputPath(date), {signal}), null, '打字稿没读出来') : null
   ]);
-  const pending = combineRecordings(live.filter(item => item.business_day === date), archive.filter(item => item.business_day === date));
+  // 这次刚读到的目录已带当前许可，不再逐条查。改过日期的录音，归档仍在原来那天，缺的才单独按编号查。
+  const dayFolders = new Map(archive.map(row => [row.archiveId,{...row,id:row.archiveId}]));
+  const pending = combineRecordings(live, archive).filter(item => item.business_day === date);
   const recordings = await Promise.all(pending.map(item => {
     if (item.id.startsWith('archive:')) return withAudio(item, {...item,id:item.archiveId});
-    return optional(resolveRecording(item, {signal}), item, '有录音详情没读出来');
+    return optional(resolveRecording(item, {signal}, dayFolders), item, '有录音详情没读出来');
   }));
   let cards = [];
   if (recent) {

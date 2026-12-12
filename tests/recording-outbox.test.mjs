@@ -360,7 +360,7 @@ async function playback(source) {
 
 test('录音库没链接时只有文字，重开按新范围显示，缺失处无链接，旧时间换算后跳到正确原声',async()=>{
   const {run,shared}=await playback('haoduoyu');
-  const empty=run(`const liveMock={...archiveCard(row),id:'site',category:null,mode:'long',started_at:1,drive_path:'合成路径',
+  const empty=run(`const liveMock={...archiveCard(row),id:'site',readOnly:false,archive_id:row.id,source:'app',category:null,mode:'long',started_at:1,drive_path:'合成路径',
       status_label:'已完成',segments:[{seq:1,start_ms:0,duration_ms:5000},{seq:2,start_ms:5000,duration_ms:7000},
         {seq:3,start_ms:12000,duration_ms:11000}]};
     show(withAudio(liveMock,{...row,audio:[]}))`);
@@ -379,7 +379,7 @@ test('录音库没链接时只有文字，重开按新范围显示，缺失处�
   assert.equal(run('media.currentTime'),3);
   const revoked=await run(`state.diaryPage=true;ui.days=[{day:row.date,items:[liveMock]}];
     ui.archive=[archiveCard({...row,drive_path:liveMock.drive_path})];
-    api=async path=>path==='/recordings/site'?liveMock:{items:[{...row,drive_path:liveMock.drive_path,audio:[]}]};
+    api=async path=>path==='/recordings/site'?liveMock:{...row,audio:[]};
     openItem('site').then(()=>pane.innerHTML)`);
   assert.match(revoked,/暂无原声/);
   assert.doesNotMatch(revoked,/rl-player|rl-audio|同步|下载音频/);
@@ -416,7 +416,7 @@ async function renameFixture() {
   client.run(`state.diaryPage=true; state.page='notes';
     playRoot.dataset={rlReady:'1'}; playRoot.classList.remove=()=>{};
     const site={id:'site',mode:'long',source:'app',title:'合成录音',version:1,status:'done',started_at:1,
-      audio_store:'drive',drive_path:'合成目录',segments:[{seq:1,start_ms:0,duration_ms:5000},{seq:3,start_ms:12000,duration_ms:11000}]};
+      audio_store:'drive',drive_state:'done',archive_id:row.id,drive_path:'合成目录',segments:[{seq:1,start_ms:0,duration_ms:5000},{seq:3,start_ms:12000,duration_ms:11000}]};
     const initial={...row,drive_path:site.drive_path};
     ui.days=[{day:row.date,items:[site]}]; ui.archive=[archiveCard(initial)];
     show(withAudio(site,initial)); window.prompt=()=> '改后的标题';
@@ -431,8 +431,8 @@ async function renameFixture() {
       if(path==='/recordings/site')return saved;
       if(path==='/recordings/other')return {...site,id:'other',title:'另一条录音',audio_store:'none'};
       if(path==='/recordings')return {days:[{day:row.date,items:[saved]}]};
-      if(path.startsWith('/drive-archive/recordings?drive_path=')){
-        const result=catalog(grants);
+      if(path==='/drive-archive/recordings/'+row.id){
+        const result={...initial,audio:grants};
         if(shared.delayRead){
           shared.delayRead=false;
           return new Promise(done=>{later=()=>done(result)});
@@ -458,7 +458,7 @@ test('关联归档的录音改名后只播重新核准的原声，撤回后不�
   assert.equal(run('ui.tab'),'text');
   assert.equal(run('ui.detail.duration_ms'),11000);
   assert.equal(run('ui.detail.version'),2);
-  assert.equal(shared.requests[1][1],'/drive-archive/recordings?drive_path='+encodeURIComponent('合成目录'));
+  assert.equal(shared.requests[1][1],'/drive-archive/recordings/haoduoyu');
   run('togglePlay()');
   assert.deepEqual(shared.calls,[run('grants[0].url')]);
   await run(`grants=[];rename('site')`);
@@ -598,7 +598,7 @@ test('搜索结果或日期范围外的录音连改两次，详情用新名字�
       const originalRenameApi=api;
       api=(path,options)=>{
         if(path.split('?')[0]==='/recordings')return Promise.resolve({days:[]});
-        if(path.startsWith('/drive-archive/recordings?')&&!path.includes('drive_path='))return Promise.resolve({items:[]});
+        if(path.startsWith('/drive-archive/recordings?'))return Promise.resolve({items:[]});
         return originalRenameApi(path,options);
       }`);
     for (const [i,title] of ['改后的标题','第二次改名'].entries()) {
@@ -819,4 +819,194 @@ test('a fully offline list still shows recordings that have not uploaded', async
   assert.equal(app.run('ui.days[0].items[0].id'), 'rec');
   assert.equal(app.run('ui.days[0].items[0].localPending'), true);
   assert.equal(app.rows.has('rec:1'), true, 'the failed upload stays on the device');
+});
+
+async function deleteFixture(enabled=true) {
+  const app=await waitToRename(enabled);
+  app.shared.ops=[];
+  app.run(`const dialog={remove(){shared.closed=true}};
+    document.getElementById=id=>id==='rl-dialog-layer'?dialog:media;
+    media.removeAttribute=key=>{if(key==='src')media.src=''};
+    let finishDelete, finishList, finishRead;
+    const oldApi=api;
+    const deletedRow={id:site.id,mode:'long',source:'app',started_at:1,deleted_at:9,version:2,
+      business_day:row.date,title:'旧标题',preview:'旧正文',duration_ms:0,status:'done',drive_state:'done'};
+    const asDeleted=()=>{clearSelection();ui.deleted=true;ui.days=[{day:row.date,items:[deletedRow]}];paintList()};
+    api=async(path,opt={})=>{
+      shared.ops.push([opt.method||'GET',path]);
+      if(opt.method==='DELETE')return new Promise((yes,no)=>{
+        finishDelete=(error,result=deletedRow)=>error?no(new Error(error)):yes(result);
+      });
+      if(path==='/recordings/site/restore')return {...site,version:3,deleted_at:null};
+      if(path.startsWith('/recordings?deleted'))return {days:[{day:row.date,items:[deletedRow]}]};
+      if(path==='/recordings')return shared.waitList?new Promise(yes=>{finishList=()=>yes({days:[]})}):{days:[]};
+      if(path.startsWith('/drive-archive/recordings?'))return {items:[]};
+      if(path==='/drive-archive/recordings/'+row.id && shared.waitRead)
+        return new Promise(yes=>{finishRead=()=>yes(initial)});
+      return oldApi(path,opt);
+    };
+    const removeNow=()=>{askDelete('site');return removeItem(pendingDelete)};`);
+  return app;
+}
+
+test('网站删除等有效回执，刷新还在路上就停播、清卡，迟到详情不能复活',async()=>{
+  for(const enabled of [false,true]){
+    const {run,shared}=await deleteFixture(enabled);
+    shared.waitList=true;
+    run('togglePlay()');
+    const pending=run('removeNow()');
+    assert.match(run('dialog.innerHTML'),/最近删除.*30 天内能找回.*归档文字和原声.*隐藏.*Drive 原件不动.*当时的许可/);
+    assert.equal(run('media.paused'),false);
+    assert.equal(run('ui.days.length'),1);
+    run('finishDelete()');
+    await new Promise(setImmediate);
+    assert.equal(run('typeof finishList'),'function');
+    assert.equal(run('media.paused && !media.src && !ui.playing && !ui.selected && !ui.detail'),true);
+    assert.equal(run('ui.days.length+ui.archive.length'),0);
+    assert.doesNotMatch(run('pane.innerHTML+titleList.innerHTML'),/合成录音|rl-player/);
+    run('finishList()');await pending;
+    assert.equal(shared.ops.some(([,path])=>path.startsWith('/drive-archive')),enabled);
+    assert.deepEqual(shared.notices,['已放进最近删除']);
+  }
+  const {run,shared}=await deleteFixture();
+  shared.waitRead=true;
+  const pending=run('removeNow()');
+  const read=run("openItem('site')");
+  await new Promise(setImmediate);
+  run('finishDelete()');await pending;
+  run('finishRead()');await read;
+  assert.equal(run('ui.detail'),null);
+  assert.doesNotMatch(run('pane.innerHTML'),/rl-player/);
+});
+
+test('网站删除失败不假删，换号不串回执，切条不关新详情，本机移除与单独归档不触发网站删除',async()=>{
+  for(const action of ["finishDelete('网站没有确认')","finishDelete(null,{...deletedRow,id:'wrong'})",
+    "finishDelete(null,{...site,version:2})","finishDelete(null,{...deletedRow,version:1})"]){
+    const {run,shared}=await deleteFixture();
+    const pending=run('togglePlay();removeNow()');
+    run(action);await pending;
+    assert.equal(run('ui.days.length===1 && ui.selected==="site" && !media.paused'),true);
+    assert.match(shared.notices[0],/没有确认|没能确认/);
+    assert.equal(shared.ops.length,1);
+  }
+  for(const response of ['finishDelete()', "finishDelete('旧账号错误')"]){
+    const {run,shared}=await deleteFixture();
+    const pending=run('removeNow()');
+    run("state.me={id:'other'};ui.days=[{items:[{...site,title:'新账号'}]}];"+response);await pending;
+    assert.equal(run('ui.days[0].items[0].title'),'新账号');
+    assert.deepEqual(shared.notices,[]);
+    assert.equal(shared.ops.length,1);
+  }
+  const {run,shared}=await deleteFixture();
+  const pending=run('removeNow()');
+  await run("openItem('other')");
+  run('finishDelete()');await pending;
+  assert.match(run('pane.innerHTML'),/另一条录音/);
+  run("show({...site,localOnly:true,version:0});askDelete('site')");
+  assert.match(run('dialog.innerHTML'),/从本机移除[\s\S]*移除后找不回/);
+  assert.doesNotMatch(run('dialog.innerHTML'),/归档|30 天|Drive|找回/);
+  // 没传上去的录音只在这台设备，详情里也不能说 30 天内还能找回。已经在网站的照旧。
+  run("show({...site,localOnly:true,version:0,status:'failed',segments:undefined})");
+  assert.match(run('pane.innerHTML'),/从本机移除，移除后找不回/);
+  assert.doesNotMatch(run('pane.innerHTML'),/30 天|最近删除/);
+  run("show({...site,status:'failed'})");
+  assert.match(run('pane.innerHTML'),/30 天内还能在「最近删除」里找回/);
+  run("show({...site,localOnly:true,version:0});askDelete('site')");
+  await run('removeItem(pendingDelete)');
+  await run("show(archiveCard(initial));askDelete(ui.selected);restoreItem(ui.selected)");
+  assert.equal(run('pendingDelete'),null);
+  assert.equal(shared.ops.filter(([method])=>method!=='GET').length,1);
+});
+
+test('最近删除只保留受保护项的日期、时间、类型和找回，旧响应也不能搜索、打开或播放',async()=>{
+  for(const enabled of [false,true]){
+    const {run,shared}=await deleteFixture(enabled);
+    run('asDeleted()');
+    for(const patch of ['{}',"{source:'web',mode:'diary',drive_state:'pending'}",
+      "{source:'web',mode:'diary',drive_state:'failed'}","{drive_state:'none'}","{title:undefined,source:'desktop',drive_state:undefined}"]){
+      const html=run('cardHtml({...deletedRow,...'+patch+'},false)');
+      assert.match(html,/12月11日.*8:00/);
+      assert.match(html,/data-rl-action="restore"/);
+      assert.doesNotMatch(html,/旧标题|旧正文|0秒|data-rl-action="(?:open|play|delete|rename)"|暂无原声/);
+    }
+    await run("openItem('site')");
+    assert.equal(shared.ops.length,0);
+    await run("ui.query='旧标题';refresh(false)");
+    assert.doesNotMatch(run('titleList.innerHTML'),/找回|旧标题|旧正文/);
+    await run("ui.query='';asDeleted();restoreItem('site')");
+    assert.equal(JSON.stringify(shared.ops.filter(([method])=>method!=='GET')),'[["POST","/recordings/site/restore"]]');
+    assert.equal(run('ui.detail'),null);
+    assert.deepEqual(shared.notices,[]);
+  }
+});
+
+test('从本机移除没成功就留着并说清楚，网站已删但本机没清掉另外提醒',async()=>{
+  const {run,shared}=await deleteFixture();
+  run(`outboxAll=async()=>{throw new Error('The operation failed')};
+    ui.days=[{day:row.date,items:[{...site,id:'held',localOnly:true,version:0}]}];show(ui.days[0].items[0])`);
+  await run("askDelete('held');removeItem(pendingDelete)");
+  assert.equal(run("ui.days[0].items[0].id+'/'+ui.selected"),'held/held');
+  assert.equal(shared.ops.length,0,'本机移除不碰网站');
+  assert.deepEqual(shared.notices,['没有从本机移除，录音还在这台设备上']);
+  const pending=run('ui.days=[{day:row.date,items:[site]}];show(withAudio(site,initial));removeNow()');
+  run('finishDelete()');await pending;
+  assert.equal(run('ui.days.length'),0);
+  assert.deepEqual(shared.notices.slice(1),['已放进最近删除','网站已删除，本机待上传的录音未能移除']);
+});
+
+test('最近删除里一条都打不开时不提示点左边，有能打开的才提示',async()=>{
+  const {run}=await deleteFixture();
+  run('asDeleted()');
+  assert.equal(run('pane.innerHTML'),'');
+  run("ui.days[0].items.push({...site,id:'web-note',mode:'note',source:'web',audio_store:'buffer',drive_state:'none',deleted_at:9});paintList()");
+  assert.match(run('pane.innerHTML'),/点左边一条录音/);
+  assert.match(run('titleList.innerHTML'),/data-rl-action="open"\s+data-id="web-note"/);
+});
+
+test('列表早于归档完成，点开按网站新回执照样能听；回执没给编号就不放，列表也拆开',async()=>{
+  const {run}=await renameFixture();
+  run(`const early={...site};delete early.archive_id;clearSelection();
+    ui.days=[{day:row.date,items:[early]}];ui.archive=[]`);
+  await run("openItem('site')");
+  assert.match(run('pane.innerHTML'),/rl-player/);
+  run(`clearSelection();ui.days=[{day:row.date,items:[site]}];ui.archive=[archiveCard(initial)];
+    saved={...site};delete saved.archive_id;
+    const cards=()=>visibleGroups().flatMap(day=>day.items).length`);
+  assert.equal(run('cards()'),1);
+  await run("openItem('site')");
+  assert.match(run('pane.innerHTML'),/暂无原声/);
+  assert.doesNotMatch(run('pane.innerHTML'),/rl-player/);
+  assert.equal(run('cards()'),2);
+});
+
+test('换账号后不留上一位的列表、搜索词、正在放的录音和删除确认',async()=>{
+  for(const change of ["state.me={id:'other'}",'runtime.sessionEpoch++']){
+    const {run,shared}=await deleteFixture();
+    run(`const notesRoot={querySelector:q=>q==='#notes-recordings'?playRoot:null};
+      paintShell=()=>{};refresh=async()=>{};render(notesRoot);
+      show(withAudio(site,initial));togglePlay();ui.query='旧词';askDelete('site')`);
+    assert.equal(run('media.paused'),false);
+    run(change+';render(notesRoot)');
+    assert.equal(run('media.paused && !media.src'),true);
+    assert.equal(run('ui.days.length+ui.archive.length'),0);
+    assert.equal(run("ui.query+ui.selected+(ui.detail?'有':'')+(pendingDelete?'有':'')"),'');
+    assert.equal(shared.closed,true);
+    assert.doesNotMatch(run('titleList.innerHTML+pane.innerHTML'),/合成录音|rl-player/);
+  }
+});
+
+test('最近删除没读出来时给重试，不说成空的；重试读到了再列出来',async()=>{
+  const {run}=await deleteFixture();
+  run(`const answer=api;let offline=true;
+    api=async(path,opt)=>{if(offline&&path.startsWith('/recordings?deleted'))throw new Error('暂时无法连接网站');return answer(path,opt)};
+    const press=action=>onClick({target:{closest:()=>({dataset:{rlAction:action}})},preventDefault(){},stopPropagation(){}});
+    press('deleted')`);
+  assert.doesNotMatch(run('titleList.innerHTML'),/合成录音/,'切过去就不再显示没删的录音');
+  await new Promise(setImmediate);
+  assert.match(run('titleList.innerHTML'),/最近删除没读出来/);
+  assert.doesNotMatch(run('titleList.innerHTML'),/空的/);
+  run("offline=false;press('reload')");
+  await new Promise(setImmediate);
+  assert.match(run('titleList.innerHTML'),/data-rl-action="restore"/);
+  assert.doesNotMatch(run('titleList.innerHTML'),/没读出来/);
 });
