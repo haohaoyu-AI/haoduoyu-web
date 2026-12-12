@@ -12,13 +12,14 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
   const origin='http://localhost',path='/api/v1/drive-archive/recordings/r1/audio/'+playId;
   const hosts=['a1','r1','month','category','root'],names=['音频.mp3','模拟','2024-01','01-语音速记',roots.dedao];
   const approvedSha256='a'.repeat(64);
-  let mode='direct',downloads=0,leaked=false;
-  const mf=new Miniflare({modules:true,cf:false,scriptPath:fileURLToPath(new URL('../dist/server/index.js',import.meta.url)),
+  let mode='direct',downloads=0,leaked=false,upstream=0;
+  const options={modules:true,cf:false,scriptPath:fileURLToPath(new URL('../dist/server/index.js',import.meta.url)),
     modulesRoot:fileURLToPath(new URL('../dist/server/',import.meta.url)),d1Databases:['DB'],host:'127.0.0.1',port:0,
     compatibilityDate:runtime.compatibility_date,compatibilityFlags:runtime.compatibility_flags,bindings:{
       SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex'),
       DRIVE_ARCHIVE_AUDIO:JSON.stringify({client_id:'client',client_secret:'test',refresh_token:'test',dedao:'root'}),
     },outboundService:async req=>{
+      upstream++;
       const url=new URL(req.url),auth=req.headers.get('authorization');
       if(url.hostname==='oauth2.googleapis.com') {
         assert.equal(req.method,'POST');
@@ -41,7 +42,8 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
         case 'bytes=5-':return new Response(null,{status:416,headers:{'Content-Range':'bytes */3'}});
         default:return new Response('abc');
       }
-    }});
+    }};
+  const mf=new Miniflare(options);
   t.after(()=>mf.dispose());
   const db=await mf.getD1Database('DB');
   await db.prepare('CREATE TABLE matrix_control(id INTEGER,initialized INTEGER,revision INTEGER)').run();
@@ -51,6 +53,17 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
   await db.prepare("INSERT INTO matrix_drive_archive(id,kind,source,title,drive_path,audio_json,fingerprint) VALUES('r1','recording','dedao','','得到大脑备份/01-语音速记/2024-01/模拟',?,'test')").bind(
     JSON.stringify([{id:'a1',name:names[0],state:'approved',md5:'a'.repeat(32),playId,approvedSha256}])).run();
   const get=range=>mf.dispatchFetch(origin+path,{headers:range?{Range:range}:{}});
+  // 即使库里已有核准的段，默认仍关读。授权回读可以核对同一条记录。
+  const base=origin+'/api/v1/drive-archive/';
+  assert.equal((await mf.dispatchFetch(base+'recordings')).status,404);
+  assert.equal((await get('bytes=1-2')).status,404);
+  const review=await mf.dispatchFetch(base+'sync?media=1',{
+    headers:{Authorization:'Bearer '+options.bindings.DRIVE_ARCHIVE_SYNC_TOKEN},
+  });
+  assert.equal(review.status,200);
+  assert.equal((await review.json()).data.items[0].audio[0].state,'approved');
+  assert.equal(upstream,0);
+  await mf.setOptions({...options,bindings:{...options.bindings,DRIVE_ARCHIVE_PUBLIC_READ:'1'}});
   const all=await get();
   assert.equal(all.status,200);
   assert.equal(await all.text(),'abc');

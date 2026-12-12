@@ -72,10 +72,35 @@ test('录音不读旧版本，支持多个分段和缺文件，明确待核优�
   assert.deepEqual([second.date,second.duration_ms,second.audio],[null,null,[]]);
 });
 
+test('归档关读先于存储，只有原同步入口可用',async()=>{
+  const base='https://synthetic.invalid/api/v1/drive-archive/',token=randomBytes(32).toString('hex');
+  let dbReads=0;
+  const env={PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token,get DB(){dbReads++;return undefined;}};
+  const media='recordings/r1/audio/01234567-89ab-4cde-9123-000000000001';
+  async function closed(url,init) {
+    const res=await worker.fetch(new Request(url,init),env);
+    assert.equal(res.status,404);
+    assert.equal(res.headers.get('Cache-Control'),'no-store');
+  }
+  await closed(base.slice(0,-1));
+  for(const path of ['','diaries','diaries/months?year=2024','diaries?q=x','diaries/d1',
+    'recordings','recordings?q=x','recordings/r1',media,'sync/v2','sync/']) {
+    for(const init of [{},{headers:{Range:'bytes=0-1'}},{method:'HEAD'},{headers:{Authorization:'Bearer '+token}}])
+      await closed(base+path,init);
+  }
+  await closed(base+'sync',{method:'HEAD'});
+  for(const value of ['0','true','1 ',1,true]) {
+    env.DRIVE_ARCHIVE_PUBLIC_READ=value;
+    await closed(base+'diaries/d1');
+    await closed(base+media);
+  }
+  assert.equal(dbReads,0);
+});
+
 test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权和冲突保护',async t=>{
   const {db}=await fixture(t);
   const origin='https://synthetic.invalid',token=randomBytes(32).toString('hex');
-  const env={DB:db,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
+  const env={DB:db,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
   const send=(url,init,settings=env)=>worker.fetch(new Request(url,init),settings);
   const base=origin+'/api/v1/drive-archive/';
   const get=async path=>(await (await send(base+path)).json()).data;
@@ -94,7 +119,25 @@ test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权�
   assert.equal((await send(base+'diaries',{}, {...env,DRIVE_ARCHIVE_SYNC_TOKEN:''})).status,404);
   await run('import',false);
   assert.deepEqual((await get('diaries')).items,[]);
+  delete env.DRIVE_ARCHIVE_PUBLIC_READ;
   await run('import',true);
+  assert.equal((await send(base+'diaries/d1')).status,404);
+  assert.equal((await send(base+'sync',{}, {...env,DRIVE_ARCHIVE_SYNC_TOKEN:undefined})).status,404);
+  const headers={Authorization:'Bearer '+token};
+  for(const path of ['sync','sync/v2']) {
+    assert.equal((await send(base+path,{method:'POST'})).status,401);
+    assert.equal((await send(base+path,{method:'POST',headers})).status,409);
+  }
+  for(const path of ['sync','sync?media=1']) {
+    assert.equal((await send(base+path)).status,401);
+    const res=await send(base+path,{headers});
+    assert.equal(res.status,200);
+    const {data}=await res.json();
+    assert.equal(data.audioProtocol,2);
+    assert.deepEqual(data.items.map(row=>row.id),path==='sync'?['d1','d2','r1']:['r1']);
+    assert.ok(data.items.every(row=>!('body' in row||'transcript' in row||'organized' in row)));
+  }
+  env.DRIVE_ARCHIVE_PUBLIC_READ='1';
   const old=await materialize(inventory('obsidian',rows.obsidian)[0],null,read);
   const post=item=>api(null,JSON.stringify({items:[item]}));
   assert.equal((await post(old)).written,0);
@@ -325,7 +368,7 @@ test('录音先查文字，未放行不探测原声，已放行且未改动不�
 test('反思目录默认排除，双方启用后可同步，关掉网站开关立即停止展示',async t=>{
   const {db}=await fixture(t);
   const origin='https://synthetic.invalid',token=randomBytes(32).toString('hex');
-  const env={DB:db,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
+  const env={DB:db,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
   const send=(url,init)=>worker.fetch(new Request(url,init),env);
   const api=apiClient(origin,token,send);
   const rows=[file('thought','反思/2020年4月9日 四 练习 8.md','仿真随想'),
