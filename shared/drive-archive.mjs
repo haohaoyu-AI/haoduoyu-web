@@ -57,7 +57,8 @@ export const archiveRisks=item=>sensitiveTypes(item.drive_path,item.title,item.b
 // 当天公开保存只检查像凭据的值，允许叙述换证、补卡和忘记密码等日常经历。
 export function inputRisks(value) {
   const text=normalize(value),numbers=text.replace(checksum,' '),types=[];
-  if(/(?:密\s*[码碼]|口令|密钥|\b(?:password|passwd|pwd|passcode)\b)[^\n]{0,24}?(?<![a-z0-9])(?=[a-z0-9@#!_.$%*-]*\d)[a-z0-9@#!_.$%*-]{4,}/i.test(text))
+  // 先排除没有数字的文字。每个标志只向后找 24 个字符，候选值最多检查前 41 位。
+  if(/\d/.test(text)&&/(?:密\s*[码碼]|口令|密钥|\b(?:password|passwd|pwd|passcode)\b)(?=[^\n]{0,64}\d)[^\n]{0,24}?(?<![a-z0-9])(?=[a-z0-9@#!_.$%*-]{0,40}\d)[a-z0-9@#!_.$%*-]{4}/i.test(text))
     types.push('密码');
   if(idDigits.test(numbers))types.push('证件号码');
   if(hasCard(numbers))types.push('银行卡号');
