@@ -541,8 +541,11 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   const retried=await call('/recordings/'+failedId+'/retry',{method:'POST'});
   assert.equal(retried.status,200);assert.equal(retried.data.confirmation,'save-note');assert.match(retried.data.transcript,/第二次转写成功/);
 
-  const diaryId=randomUUID();
-  assert.equal((await call('/recordings',{method:'POST',json:{id:diaryId,mode:'diary',source:'app',started_at:started-3600_000,business_day:yesterday,day_basis:'manual'}})).status,200);
+  // 早一小时开录，但不早过今天北京时间 0 点：北京时间 0~1 点跑测试时，减一小时会落到昨天，
+  // 「昨天」就成了开录当天（day_basis 应为 recording），再手动标 manual 会被正确地拒绝。
+  const diaryId=randomUUID(),diaryStarted=Math.max(started-3600_000,Date.parse(today+'T00:00:00+08:00'));
+  assert.equal(beijingDay(diaryStarted),today);
+  assert.equal((await call('/recordings',{method:'POST',json:{id:diaryId,mode:'diary',source:'app',started_at:diaryStarted,business_day:yesterday,day_basis:'manual'}})).status,200);
   const diaryAudio=Buffer.alloc(80,7);
   await call('/recordings/'+diaryId+'/segments/1',{method:'PUT',raw:diaryAudio,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'}});
   const diarySeg=await call('/recordings/'+diaryId+'/finish',{method:'POST'});
