@@ -16946,9 +16946,14 @@ function confirmVoiceNote(item) {
   const voice = voiceDrafts.get(item);
   if (!voice) return;
   voiceDrafts.delete(item);
-  if (item.deleted || item.version !== 1 || item.serverText !== voice.text) return;
-  voice.confirmed = true;
+  if (item.deleted || item.version !== 1) return;
   voice.warning?.abort();
+  if (item.serverText !== voice.text) {
+    if (voice.held?.blob?.size && item.phase === "saved" && !item.dirty && !item.pending && !item.composing)
+      toast("修改后的文字已保存，原声未归档。");
+    return;
+  }
+  voice.confirmed = true;
   if (voice.held) void Promise.resolve(recordingLibraryHooks().archiveHeld({ ...voice.held, text: voice.text, noteId: item.id })).catch(() => {
   });
   void suggestForNote(item, notesLabels);
@@ -17029,6 +17034,7 @@ var init_daily_notes_controller = __esm({
     init_note_label_pins();
     init_state();
     init_recording_hooks();
+    init_toast();
     init_router();
     init_controller();
     init_daily_notes_state();

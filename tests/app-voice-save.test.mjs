@@ -75,6 +75,8 @@ async function fixture(mode = 'ok', drafts = new Map()) {
     const finishNote = () => voiceSaveText('合成终稿', {blob:new Blob(['test'])});
     const lifeNotes = () => entryStores.get('life');
     const firstNote = () => [...lifeNotes().entries.values()][0];
+    const checkNote = () => handleEntryAction({dataset:{noteEntryAction:'check'},
+      closest:()=>({dataset:{noteEntry:firstNote().id}})}, lifeNotes());
   `);
   return {run, calls, nodes, finish: () => run('finishNote()')};
 }
@@ -92,7 +94,7 @@ for (const mode of ['readFail', 'readonly', 'writeFail', 'unknown', 'wrong', 'qu
     assert.equal(calls.drafts.get(item.id).draft, '合成终稿');
     if (mode === 'readFail') {
       calls.mode = 'ok';
-      await run("handleEntryAction({dataset:{noteEntryAction:'check'}, closest:()=>({dataset:{noteEntry:firstNote().id}})}, lifeNotes())");
+      await run('checkNote()');
       await run('lifeNotes().save(firstNote().id)');
       assert.equal(calls.writes[0].id, item.id);
       assert.equal(item.phase, 'saved');
@@ -171,6 +173,49 @@ test('两个相同错误和原声通知共存，只撤已确认那一条', async
   assert.equal(nodes[0], second);
   assert.equal(nodes[1], audio);
   assert.equal(calls.audio[0].noteId, calls.writes[0].id);
+});
+
+test('首次读取失败，改字后发送只撤这条警告，有原声才提示未归档', async () => {
+  for (const withAudio of [true, false]) {
+    const {run, calls, nodes, finish} = await fixture('readFail');
+    if (withAudio) await finish();
+    else await run("voiceSaveText('合成终稿')");
+    const [warning] = nodes;
+    run("toast(calls.notices[0], true); toast('原声待补传')");
+    const [, other, audio] = nodes;
+    calls.mode = 'ok';
+    await run('checkNote()');
+    run("lifeNotes().edit(firstNote().id, '改字终稿')");
+    assert.equal(nodes[0], warning);
+    await run('lifeNotes().save(firstNote().id)');
+    assert.equal(calls.writes.length, 1);
+    assert.equal(calls.writes[0].id, run('firstNote().id'));
+    assert.equal(calls.writes[0].text, '改字终稿');
+    assert.equal(calls.audio.length, 0);
+    assert.equal(nodes[0], other);
+    assert.equal(nodes[1], audio);
+    assert.deepEqual(calls.notices.slice(2), withAudio ? ['修改后的文字已保存，原声未归档。'] : []);
+  }
+});
+
+test('改字后的回执未核实、已换号或还在编辑，不提示修订成功或归档原声', async () => {
+  for (const mode of ['switchReceipt', 'editing', 'ok']) {
+    const {run, calls, finish} = await fixture('readFail');
+    await finish();
+    calls.mode = 'late';
+    await run('checkNote()');
+    await run("lifeNotes().edit(firstNote().id, '改字终稿'); lifeNotes().save(firstNote().id)");
+    const [warning] = calls.notices;
+    assert.match(warning, /保存未确认/);
+    assert.equal(calls.notices.length, 1);
+    if (mode === 'editing') run("lifeNotes().edit(firstNote().id, '又改了一次')");
+    calls.mode = mode;
+    await run('checkNote()');
+    assert.equal(calls.writes.length, 1);
+    assert.equal(calls.audio.length, 0);
+    if (mode === 'ok') assert.deepEqual(calls.notices, ['修改后的文字已保存，原声未归档。']);
+    else assert.deepEqual(calls.notices, mode === 'switchReceipt' ? [warning] : []);
+  }
 });
 
 test('晚回执在核对或跳页中确认，不再显示未确认，不重复写入', async () => {
