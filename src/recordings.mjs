@@ -2,6 +2,7 @@
 // 音频不进这张表，走 recording-audio 那一层。随手记若已经带了转写，这里不再转第二次。
 import {NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-level.mjs';
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
+import {diaryInput,handleDiaryInput} from './diary-inputs.mjs';
 import {createHash} from 'node:crypto';
 import {limitNoteWrites,noteEditor} from './public-note-access.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
@@ -893,13 +894,13 @@ async function handleSync(db,request,route,env,origin) {
       ?`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode IN ('diary','long') AND status='done' AND drive_state IN ('pending','failed') ORDER BY started_at,id`
       :`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode='diary' AND business_day=? AND status='done' ORDER BY started_at,id`;
     const rows=(await db.prepare(sql).bind(...(pending?[owner]:[owner,diary[1]])).all()).results;
-    if(!rows.length)return json({items:[]});
     // 搬运端用整份清单核对回执。编号只占一个参数，避免触发 D1 的 100 个参数上限。
     const ids=rows.map(item=>item.id);
     const {results:segs}=await db.prepare(`SELECT recording_id,seq,start_ms,duration_ms,bytes FROM matrix_recording_segments
       WHERE recording_id IN (SELECT value FROM json_each(?)) ORDER BY recording_id,seq`).bind(JSON.stringify(ids)).all();
     const byRecording=Map.groupBy(segs,seg=>seg.recording_id);
-    return json({items:rows.map(item=>syncItem(item,byRecording.get(item.id)))});
+    const input=diary?await diaryInput(storeFor(db),owner,diary[1]):null;
+    return json({items:rows.map(item=>syncItem(item,byRecording.get(item.id))),...(input?.text.trim()?{input}:{})});
   }
   const {row}=await load(db,owner,(syncAudio||audio||archived)[1]);
   if(row.mode==='note')throw fail(404,'NOT_FOUND','随手记不进 Drive');
@@ -913,6 +914,7 @@ async function handleSync(db,request,route,env,origin) {
 export async function handleRecordings(db,request,route,env,origin) {
   if(route.startsWith('/recording-sync'))return handleSync(db,request,route,env,origin);
   await ensureRecordingSchema(db);
+  if(route.endsWith('/transcript'))return handleDiaryInput(db,request,route,env,origin,view);
   const {owner}=await editor(db,request,env,origin,!['GET','HEAD'].includes(request.method));
   if(route==='/recordings'&&request.method==='GET')return listRecordings(db,request,env,origin,owner);
   if(route==='/recordings'&&request.method==='POST')return createRecording(db,request,env,origin,owner);
