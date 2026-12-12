@@ -77,6 +77,52 @@ test('随手记有文字待保存时显示待确认，保留自定义标题和�
   assert.equal(app.run("itemTitle({ mode: 'note', status: 'failed' })"), '随手记（还没转成文字）');
 });
 
+test('开始录课交给手机后提前返回，两节课都能开始，日记开关不影响第二次', async () => {
+  for (const diaryPage of [false,true]) {
+    const {run,shared} = await client();
+    run(`init_recording_library();
+      Object.assign(state,{recordingLibrary:true,diaryPage:${diaryPage},lectureScope:'phone'});
+      document.getElementById = document.querySelector = () => null;
+      paintSheet = () => {};
+      savedMode = () => 'long';
+      setTimeout = fn => fn();
+      if (typeof hasLectureBridge === 'function') {
+        hasLectureBridge = () => true;
+        lectureCommand = action => shared.calls.push(action);
+      }`);
+    // 独立日记分支还没有手机桥，模拟其在选好模式后的提前返回。合入长录音后直接走真实分支。
+    if (!run("typeof hasLectureBridge === 'function'")) {
+      const code = run('startRecording.toString()').replace(/rememberMode\(\w+\.mode\);/,
+        "$& shared.calls.push('start'); return;");
+      assert.match(code,/shared.calls.push/);
+      run(code);
+    }
+    for (let n=1;n<=2;n++) {
+      await run('openSheet(); startRecording()');
+      assert.equal(run('starting'),false,'手机接管后不能占着网页麦克风的启动锁');
+      // 手机还会发 snapshot 核对状态，只数真正送给录音机的开始命令。
+      assert.equal(shared.calls.filter(action => action === 'start').length,n);
+      run('closeSheet()');
+    }
+  }
+});
+
+test('已有录音库等到日记开关后重画，筛选时不漏掉只在手机上的录音', async () => {
+  const {run,shared} = await client();
+  run(`init_recording_library();
+    state.recordingLibrary = true;
+    const section = {dataset:{}}, notesRoot = {querySelector:() => section};
+    paintShell = () => shared.calls.push(state.diaryPage);
+    paintList = applyDetailChrome = refresh = () => {};
+    libraryDays = () => [{day:'2026-12-12',items:[{id:'only-phone',mode:'long',source:'app',business_day:'2026-12-12'}]}];
+    render(notesRoot); render(notesRoot);`);
+  assert.equal(run("visibleGroups()[0].items[0].id"),'only-phone');
+  run("state.diaryPage = true; render(notesRoot); render(notesRoot); ui.filter = 'long';");
+  assert.equal(run("visibleGroups()[0].items[0].id"),'only-phone');
+  assert.deepEqual(shared.calls,[false,true]);
+  assert.equal(run("ui.source = 'dedao'; visibleGroups().length"),0);
+});
+
 test('offline reupload posts finish only after every segment is stored', async () => {
   const app = await client();
   const blob = new Blob(['webm'], { type: 'audio/webm' });
@@ -274,6 +320,475 @@ test('switching playback segments waits for the new file and keeps the speed', a
   assert.equal(seen.speed, 2);
   assert.equal(seen.playbackRate, 2);
   assert.equal(seen.defaultPlaybackRate, 2);
+});
+
+// 复用打包后的读端和实际事件处理器。媒体替身只记地址，不发出任何请求。
+async function playback(source) {
+  const {run,shared}=await client();
+  shared.source=source;
+  shared.notices=[];
+  run(`init_recording_library(); init_diary_controller();
+    const archiveId=shared.source, prefix='/api/v1/drive-archive/recordings/'+archiveId+'/audio/';
+    const files=[1,3].map(n=>({name:'音频-0'+n+'.m4a',url:prefix+'11111111-1111-4111-9111-11111111111'+n}));
+    const row={id:archiveId,source:shared.source,date:'2026-12-11',category:'02-长录音',title:'合成录音',
+      duration_ms:23000,transcript:'[0:06] 文字甲 [0:13] 文字乙',audio:files};
+    const media=Object.assign(new EventTarget(),{isConnected:true,dataset:{},paused:true,currentTime:0,
+      pause(){this.paused=true},async play(){this.paused=false;shared.calls.push(this.src)}});
+    const meter=Object.assign(new EventTarget(),{setAttribute(k,v){this[k]=v},getAttribute(k){return this[k]},querySelector(){},
+      style:{setProperty(k,v){this[k]=v}},contains:n=>n===meter,setPointerCapture(id){this.pointer=id},
+      hasPointerCapture(id){return this.pointer===id},releasePointerCapture(){this.pointer=null},
+      clientWidth:100,getBoundingClientRect(){return {left:0,width:this.clientWidth}},closest:()=>meter});
+    const display={dataset:{},textContent:''};
+    const pane={querySelector:q=>q==='#rl-audio' && pane.innerHTML.includes('id="rl-audio"') ? media : null};
+    const playRoot={classList:{toggle(){}},querySelector:q=>q==='.rl-pane'?pane:q==='audio'?media:q==='.dj-audio.is-on'?playRoot.active:null};
+    const diaryView={data:{recordings:[]},root:playRoot};
+    const diaryButton=idx=>Object.assign(new EventTarget(),{dataset:{index:String(idx)},classList:{
+      add(){playRoot.active=diaryButtons[idx]},remove(){playRoot.active=null}},setAttribute(){},
+      querySelector:q=>({'.rl-bar':meter,em:display,b:{textContent:'录音'},small:{},i:{}})[q]});
+    const diaryButtons=[diaryButton(0),diaryButton(1)];
+    const clickDiary=(i,x)=>playDiary(diaryView,diaryButtons[i],{target:x==null?diaryButtons[i]:meter,clientX:x});
+    const messages={children:[],append(node){shared.notices.push(node.textContent)}};
+    document.createElement=()=>({setAttribute(){}});
+    window.matchMedia=()=>({matches:true});
+    document.querySelectorAll=()=>[];
+    document.getElementById=()=>media;
+    document.querySelector=q=>({'#notes-recordings':playRoot,'#notes-recordings .rl-time-read':display,'#notes-recordings .rl-bar':meter,'#toasts':messages})[q];
+    const show=detail=>{ui.detail=detail;ui.selected=detail.id;ui.tab='text';paneKey='';paintPane();return pane.innerHTML};
+    const fire=type=>{media['on'+type]?.();media.dispatchEvent(new Event(type))};`);
+  return {run,shared};
+}
+
+test('录音库没链接时只有文字，重开按新范围显示，缺失处无链接，旧时间换算后跳到正确原声',async()=>{
+  const {run,shared}=await playback('haoduoyu');
+  const empty=run(`const liveMock={...archiveCard(row),id:'site',category:null,mode:'long',started_at:1,drive_path:'合成路径',
+      status_label:'已完成',segments:[{seq:1,start_ms:0,duration_ms:5000},{seq:2,start_ms:5000,duration_ms:7000},
+        {seq:3,start_ms:12000,duration_ms:11000}]};
+    show(withAudio(liveMock,{...row,audio:[]}))`);
+  assert.match(empty,/暂无原声/);
+  assert.match(empty,/文字甲/);
+  assert.doesNotMatch(empty,/rl-player|rl-audio|同步|回听|下载音频|data-rl-action="outline"/);
+  const html=run('show(withAudio(liveMock,row))');
+  assert.equal(html.match(/data-rl-action="outline"/g).length,1);
+  assert.match(html,/data-offset="6000">0:13/);
+  assert.match(html,/0:00 \/ 0:16/);
+  run(`onClick({target:{closest:()=>({dataset:{rlAction:'outline',offset:'6000'}})},preventDefault(){},stopPropagation(){}});
+    fire('loadedmetadata')`);
+  assert.equal(shared.calls[0],run('files[1].url'));
+  assert.equal(run('media.currentTime'),1);
+  run(`seekBar(meter,{clientX:50});fire('loadedmetadata')`);
+  assert.equal(run('media.currentTime'),3);
+  const revoked=await run(`state.diaryPage=true;ui.days=[{day:row.date,items:[liveMock]}];
+    ui.archive=[archiveCard({...row,drive_path:liveMock.drive_path})];
+    api=async path=>path==='/recordings/site'?liveMock:{items:[{...row,drive_path:liveMock.drive_path,audio:[]}]};
+    openItem('site').then(()=>pane.innerHTML)`);
+  assert.match(revoked,/暂无原声/);
+  assert.doesNotMatch(revoked,/rl-player|rl-audio|同步|下载音频/);
+  assert.equal(run('ui.archive[0].status_label'),'暂无原声');
+});
+
+test('录音详情和删除提示只显示已知的时长，电脑录音和已清原声的随手记仍保留时长',async()=>{
+  const {run,shared}=await playback('haoduoyu');
+  run(`const dialog={remove(){}};
+    document.getElementById=id=>id==='rl-dialog-layer'?dialog:media;
+    const inspectDuration=(mode,ms)=>{
+      const detail=show({id:'site',mode,title:'合成录音',started_at:1,duration_ms:ms,status:'done',
+        source:mode==='long'?'desktop':'app',audio_store:mode==='long'?'drive':'none',segments:[]});
+      askDelete('site'); const prompt=dialog.innerHTML; closeDialog();
+      return {detail,prompt};
+    };`);
+  for (const mode of ['long','note']) {
+    const {detail,prompt}=run(`inspectDuration('${mode}',125000)`);
+    assert.match(detail,/rl-detail-meta[^>]*>[^<]*2分05秒/);
+    assert.match(prompt,/录的，2分05秒。/);
+    assert.doesNotMatch(detail,/rl-player|下载音频/);
+  }
+  for (const value of ['null','undefined','0']) {
+    const {detail,prompt}=run(`inspectDuration('long',${value})`);
+    assert.match(prompt,/录的。/);
+    assert.doesNotMatch(prompt+detail,/0秒|，。/);
+  }
+  assert.deepEqual(shared.calls,[]);
+});
+
+async function renameFixture() {
+  const client=await playback('haoduoyu');
+  client.shared.requests=[];
+  client.run(`state.diaryPage=true; state.page='notes';
+    playRoot.dataset={rlReady:'1'}; playRoot.classList.remove=()=>{};
+    const site={id:'site',mode:'long',source:'app',title:'合成录音',version:1,status:'done',started_at:1,
+      audio_store:'drive',drive_path:'合成目录',segments:[{seq:1,start_ms:0,duration_ms:5000},{seq:3,start_ms:12000,duration_ms:11000}]};
+    const initial={...row,drive_path:site.drive_path};
+    ui.days=[{day:row.date,items:[site]}]; ui.archive=[archiveCard(initial)];
+    show(withAudio(site,initial)); window.prompt=()=> '改后的标题';
+    let saved=site,grants=files,later;
+    const catalog=audio=>({items:[{...initial,audio}]});
+    api=async(path,options={})=>{
+      shared.requests.push([options.method||'GET',path]);
+      if(options.method==='PATCH'){
+        saved={...saved,title:options.body.title,version:options.body.version+1};
+        return shared.delayPatch?new Promise(done=>{later=()=>done(saved)}):saved;
+      }
+      if(path==='/recordings/site')return saved;
+      if(path==='/recordings/other')return {...site,id:'other',title:'另一条录音',audio_store:'none'};
+      if(path==='/recordings')return {days:[{day:row.date,items:[saved]}]};
+      if(path.startsWith('/drive-archive/recordings?drive_path=')){
+        const result=catalog(grants);
+        if(shared.delayRead){
+          shared.delayRead=false;
+          return new Promise(done=>{later=()=>done(result)});
+        }
+        return result;
+      }
+      if(path.startsWith('/drive-archive/recordings?offset=')){
+        const result=catalog(grants);
+        if(shared.delayList)return new Promise(done=>{later=()=>done(result)});
+        return result;
+      }
+      throw new Error('unexpected request');
+    };`);
+  return client;
+}
+
+test('关联归档的录音改名后只播重新核准的原声，撤回后不从旧列表补回',async()=>{
+  const {run,shared}=await renameFixture();
+  await run(`grants=[{...files[1],url:prefix+'22222222-2222-4222-9222-222222222222'}]; rename('site')`);
+  assert.match(run('pane.innerHTML'),/改后的标题/);
+  assert.match(run('pane.innerHTML'),/rl-player/);
+  assert.doesNotMatch(run('pane.innerHTML'),/暂无原声/);
+  assert.equal(run('ui.tab'),'text');
+  assert.equal(run('ui.detail.duration_ms'),11000);
+  assert.equal(run('ui.detail.version'),2);
+  assert.equal(shared.requests[1][1],'/drive-archive/recordings?drive_path='+encodeURIComponent('合成目录'));
+  run('togglePlay()');
+  assert.deepEqual(shared.calls,[run('grants[0].url')]);
+  await run(`grants=[];rename('site')`);
+  assert.match(run('pane.innerHTML'),/暂无原声/);
+  assert.doesNotMatch(run('pane.innerHTML'),/rl-player|下载音频/);
+  assert.equal(run('ui.detail.segments.length+ui.archive[0].audio.length'),0);
+  assert.equal(shared.requests.filter(([m])=>m==='PATCH').length,2);
+});
+
+test('改名回查迟到不能覆盖重新打开后撤回的原声、其他录音或离开的页面',async()=>{
+  for(const move of ["openItem('site')","openItem('other')","clearHeader()","state.page='review'","clearSelection()"]){
+    const {run,shared}=await renameFixture();
+    shared.delayRead=true;
+    const pending=run("rename('site')");
+    await new Promise(setImmediate);
+    assert.equal(run('typeof later'),'function','改名后必须发出独立的授权查询');
+    await run('grants=[];'+move);
+    const before=run('ui.detail');
+    run('later()');await pending;
+    assert.equal(run('ui.detail'),before,move);
+    if(move==="openItem('site')") {
+      assert.match(run('pane.innerHTML'),/暂无原声/);
+      assert.equal(run('ui.archive[0].audio.length'),0);
+    }
+    if(move==="openItem('other')")assert.match(run('pane.innerHTML'),/另一条录音/);
+    assert.deepEqual(shared.notices,[]);
+  }
+  const {run,shared}=await renameFixture();
+  shared.delayList=true;
+  const pending=run("rename('site')");
+  await new Promise(setImmediate);
+  assert.equal(run('typeof later'),'function');
+  await run("grants=[];openItem('site')");
+  run('later()');await pending;
+  assert.equal(run('ui.archive[0].audio.length'),0,'改名后的旧列表不能把已撤回的链接写回');
+  assert.match(run('pane.innerHTML'),/暂无原声/);
+});
+
+test('改名写入返回前已离开就不再查原声，纯归档只读且无改名或删除动作',async()=>{
+  const {run,shared}=await renameFixture();
+  shared.delayPatch=true;
+  const pending=run("rename('site')");
+  run("clearSelection();later()");await pending;
+  assert.equal(shared.requests.length,1);
+  const html=run('show(withAudio({...archiveCard(initial),readOnly:true},initial))');
+  assert.doesNotMatch(html,/data-rl-action="(?:rename|delete)"/);
+  await run('askDelete(ui.selected);rename(ui.selected)');
+  assert.equal(run('pendingDelete'),null);
+  assert.equal(shared.requests.length,1);
+});
+
+async function waitToRename(diaryPage=false) {
+  const app=await renameFixture();
+  app.shared.diaryPage=diaryPage;
+  app.run(`state.diaryPage=shared.diaryPage;state.recordingLibrary=true;ui.loaded=true;
+    if(!state.diaryPage){ui.archive=[];show({...site,audio_store:'buffer'})}
+    const titleList={innerHTML:''},titleQuery=playRoot.querySelector;
+    playRoot.querySelector=q=>q==='.rl-list'?titleList:titleQuery(q); playRoot.querySelectorAll=()=>[];
+    playRoot.dataset.rlDiary=String(state.diaryPage);
+    const returnToLibrary=()=>{state.page='notes';playRoot.hidden=false;render(document)};
+    const receipts=[],readRecording=api;
+    api=(path,options)=>options?.method==='PATCH'?new Promise((resolve,reject)=>{
+      receipts.push({resolve,reject,title:options.body.title,version:options.body.version});
+    }):readRecording(path,options);
+    const acknowledge=(i=0,overrides={})=>receipts[i].resolve({...site,title:receipts[i].title,
+      version:receipts[i].version+1,...overrides});
+    paintList();`);
+  return app;
+}
+
+test('日记开关开或关，改名后马上返回、切条或切标签，列表收到确认才改，详情不倒退',async()=>{
+  for(const enabled of [false,true])for(const move of ['clearSelection();paintList()', "openItem('other')", 'clearHeader()']){
+    const {run,shared}=await waitToRename(enabled);
+    const pending=run("rename('site')");
+    await run(move);
+    const before=run('pane.innerHTML');
+    assert.match(run('titleList.innerHTML'),/合成录音/);
+    run("acknowledge(0,{drive_path:'不能带回的目录',segments:[]})");await pending;
+    assert.equal(run('ui.days[0].items[0].title'),'改后的标题');
+    assert.equal(run('ui.days[0].items[0].version'),2);
+    assert.equal(run('ui.days[0].items[0].drive_path'),'合成目录');
+    assert.match(run('titleList.innerHTML'),/改后的标题/);
+    assert.equal(run('pane.innerHTML'),before);
+    assert.deepEqual(shared.requests.map(r=>r[1]),move.includes('other')?['/recordings/other']:[]);
+    assert.deepEqual(shared.calls,[]);
+  }
+});
+
+test('改名期间切标签或离页后再回来，旧详情不能直接回听，重新点开按当前许可播放',async()=>{
+  for(const leave of ["playRoot.hidden=true;clearHeader()", "state.page='review'"]){
+    const {run,shared}=await waitToRename(true);
+    assert.match(run('pane.innerHTML'),/rl-player/);
+    const pending=run("rename('site')");
+    run(leave+';grants=[];acknowledge()');await pending;
+    run('returnToLibrary()');
+    assert.equal(run('ui.selected'),'');
+    assert.doesNotMatch(run('pane.innerHTML'),/rl-player|下载音频|合成录音/);
+    assert.match(run('titleList.innerHTML'),/改后的标题/);
+    assert.deepEqual(shared.requests,[]);
+    await run("openItem('site')");
+    assert.match(run('pane.innerHTML'),/暂无原声/);
+    assert.doesNotMatch(run('pane.innerHTML'),/rl-player|下载音频/);
+    assert.equal(shared.requests.length,2);
+    assert.deepEqual(shared.calls,[]);
+  }
+});
+
+test('较旧的改名确认晚到，不覆盖更新的名字、搜索结果或最近删除状态',async()=>{
+  const {run}=await waitToRename();
+  const first=run("rename('site')");
+  const second=run(`show({...site,version:2});window.prompt=()=>'较新的标题';rename('site')`);
+  run('clearSelection();acknowledge(1)');await second;
+  run('acknowledge()');await first;
+  assert.equal(run('ui.days[0].items[0].version'),3);
+  assert.equal(run('ui.days[0].items[0].title'),'较新的标题');
+  assert.match(run('titleList.innerHTML'),/较新的标题/);
+  for(const change of [
+    "ui.query='新搜索';ui.days=[{day:row.date,items:[{...site,title:'新搜索结果'}]}]",
+    "ui.deleted=true;ui.days[0].items[0].deleted_at=123", 'ui.days[0].items[0].deleted_at=123'
+  ]){
+    const app=await waitToRename();
+    const pending=app.run("rename('site')");
+    app.run(change+';paintList()');
+    const snapshot=()=>app.run('JSON.stringify([ui.query,ui.deleted,ui.days,titleList.innerHTML,pane.innerHTML])');
+    const before=snapshot();
+    app.run('acknowledge()');await pending;
+    assert.equal(snapshot(),before,change);
+    assert.deepEqual(app.shared.requests,[]);
+  }
+});
+
+test('搜索结果或日期范围外的录音连改两次，详情用新名字和版本，列表不添回旧条目',async()=>{
+  for (const enabled of [false,true]) for (const query of ['合成','']) {
+    const {run,shared}=await waitToRename(enabled);
+    shared.query=query;
+    run(`ui.query=shared.query;
+      const originalRenameApi=api;
+      api=(path,options)=>{
+        if(path.split('?')[0]==='/recordings')return Promise.resolve({days:[]});
+        if(path.startsWith('/drive-archive/recordings?')&&!path.includes('drive_path='))return Promise.resolve({items:[]});
+        return originalRenameApi(path,options);
+      }`);
+    for (const [i,title] of ['改后的标题','第二次改名'].entries()) {
+      shared.title=title;
+      const pending=run("window.prompt=()=>shared.title;rename('site')");
+      assert.equal(run(`receipts[${i}].version`),i+1);
+      run(`acknowledge(${i})`);await pending;
+      assert.equal(run('ui.detail.title'),title);
+      assert.equal(run('ui.detail.version'),i+2);
+      assert.ok(run('pane.innerHTML').includes(title));
+      assert.equal(run('ui.days.length'),0);
+      assert.doesNotMatch(run('titleList.innerHTML'),/rl-item/);
+      assert.equal(run('ui.query'),query);
+    }
+    assert.deepEqual(shared.notices,[]);
+    assert.deepEqual(shared.calls,[]);
+  }
+});
+
+test('改名失败离开页面仍能看到原提示，没有有效回执时不显示新名',async()=>{
+  for(const enabled of [false,true]){
+    for(const answer of ["receipts[0].reject(new Error('名字太长，请缩短'))","receipts[0].resolve(null)",
+      "receipts[0].reject(Object.assign(new Error('请求已取消'),{name:'AbortError'}))",
+      "acknowledge(0,{id:'other'})","acknowledge(0,{version:1})"]){
+      const {run,shared}=await waitToRename(enabled);
+      const pending=run("rename('site')");
+      run("state.page='review';"+answer);await pending;
+      assert.equal(shared.notices.length,1);
+      assert.match(shared.notices[0],answer.includes('名字太长')?/名字太长，请缩短/:/确认.*改名/);
+      assert.equal(run('ui.days[0].items[0].version'),1);
+      assert.doesNotMatch(run('titleList.innerHTML'),/改后的标题/);
+      run('returnToLibrary()');
+      assert.doesNotMatch(run('pane.innerHTML'),/rl-player|下载音频/);
+      assert.deepEqual(shared.requests,[]);
+    }
+  }
+});
+
+test('改名回执和报错不带到另一个用户或重新登录的会话',async()=>{
+  for(const change of ["state.me={id:'other'}",'runtime.sessionEpoch++','state.me.publicBusiness=true']){
+    for(const answer of ['acknowledge()', "receipts[0].reject(new Error('上一位的提示'))"]){
+      const {run,shared}=await waitToRename(true);
+      const pending=run("rename('site')");
+      run(change+';'+answer);await pending;
+      assert.equal(run('ui.days[0].items[0].version'),1);
+      assert.doesNotMatch(run('titleList.innerHTML+pane.innerHTML'),/改后的标题/);
+      assert.deepEqual(shared.notices,[]);
+      assert.deepEqual(shared.requests,[]);
+    }
+  }
+});
+
+test('好多鱼和得到大脑纯归档均顺播可用文件，时长补齐前不跨段，播完可按实际进度回跳',async()=>{
+  for (const source of ['haoduoyu','dedao']) {
+    const {run,shared}=await playback(source);
+    const html=run(`show(withAudio({...archiveCard(row),readOnly:true},row))`);
+    assert.doesNotMatch(html,/0:23|23秒|0:00 \/ 0:00|data-rl-action="outline"/);
+    run(`togglePlay();media.duration=5;fire('loadedmetadata');seekBy(15);seekBar(meter,{clientX:80})`);
+    assert.equal(run("meter['aria-disabled']"),'true');
+    assert.deepEqual(shared.calls,[run('files[0].url')]);
+    run(`media.currentTime=5;fire('ended');media.duration=Infinity;media.currentTime=0;fire('loadedmetadata');
+      media.currentTime=11;fire('ended')`);
+    assert.deepEqual(shared.calls,[run('files[0].url'),run('files[1].url')]);
+    assert.equal(run('display.textContent'),'0:16 / 0:16');
+    assert.equal(run("meter['aria-disabled']"),'false');
+    run(`seekBar(meter,{clientX:25});fire('loadedmetadata')`);
+    assert.equal(shared.calls.at(-1),run('files[0].url'));
+    assert.equal(run('media.currentTime'),4);
+  }
+});
+
+test('日记首段缺失时从余下原声开头顺播，未知总长点击不重播，拖动按可播时间定位',async()=>{
+  const {run,shared}=await playback('dedao');
+  run(`files[0].name='音频-02.m4a';
+    state.page='diary';diaryView.data.recordings=[withAudio(archiveCard(row),row)];
+    clickDiary(0);media.duration=7;media.onloadedmetadata();clickDiary(0,50)`);
+  assert.deepEqual(shared.calls,[run('files[0].url')]);
+  run(`media.currentTime=7;media.onended();media.duration=11;media.onloadedmetadata()`);
+  assert.deepEqual(shared.calls,[run('files[0].url'),run('files[1].url')]);
+  assert.equal(run('display.textContent'),'0:07 / 0:18');
+  run('clickDiary(0,50)');
+  assert.equal(run('media.currentTime'),2);
+  assert.equal(shared.calls.at(-1),run('files[1].url'));
+});
+
+async function seekFixture(diary,single=false) {
+  const app=await playback('haoduoyu');
+  Object.assign(app.shared,{diary,single,loads:[],seeks:[]});
+  app.run(`state.page=shared.diary?'diary':'notes';
+    const probeItem=withAudio({...archiveCard(row),segments:[
+      {seq:1,start_ms:0,duration_ms:2000},{seq:2,start_ms:2000,duration_ms:3000},
+      {seq:3,start_ms:5000,duration_ms:4000}]},{...row,audio:shared.single?files.slice(1):files});
+    Object.defineProperties(media,{
+      src:{get(){return this.path},set(path){shared.loads.push(path);this.path=path;this.readyState=0;this.error=null;this.at=0;this.paused=true}},
+      currentTime:{get(){return this.at||0},set(at){this.at=at;shared.seeks.push(at)}}
+    });
+    const probeReady=()=>{media.readyState=4;fire('loadedmetadata');fire('timeupdate')};
+    const probePress=()=>shared.diary?clickDiary(0):togglePlay();
+    const probeEvent=(type,x=0,y=0,extra={})=>{
+      const event=Object.assign(new Event(type,{cancelable:true}),{pointerId:7,pointerType:'touch',isPrimary:true,button:0,
+        clientX:x,clientY:y,detail:1,...extra});
+      const target=shared.diary && type==='keydown'?diaryButtons[0]:meter;
+      target.dispatchEvent(event);
+      if(type==='click' && !event.defaultPrevented) shared.diary?clickDiary(0,x):seekBar(meter,event);
+      return event.defaultPrevented;
+    };
+    const probeKey=key=>probeEvent('keydown',0,0,{key});
+    const probeDrag=(from,to)=>{probeEvent('pointerdown',from);probeEvent('pointermove',to);probeEvent('pointerup',to)};
+    if(shared.diary)diaryView.data.recordings=[probeItem,{...probeItem,title:'另一条'}];else show(probeItem);
+    probePress();probeReady();
+    media.currentTime=shared.single?(shared.diary?1.097:1.130):(shared.diary?0.539:0.575);
+    probePress();shared.seeks.length=0;`);
+  return app;
+}
+
+for (const diary of [true,false]) {
+  const where=diary?'日记':'录音库';
+  test(where+'拖动圆点跳过缺段，预览不取流，松手只定位一次并保留暂停',async()=>{
+    const {run,shared}=await seekFixture(diary);
+    run(`probeEvent('pointerdown',9);probeEvent('pointermove',80);fire('timeupdate')`);
+    assert.equal(run('display.textContent'),'0:04 / 0:06');
+    assert.equal(shared.loads.length,1);
+    assert.equal(run('media.currentTime'),diary?0.539:0.575);
+    run(`probeEvent('pointerup',80);probeEvent('click',80);probeReady()`);
+    assert.deepEqual(shared.loads,[run('files[0].url'),run('files[1].url')]);
+    assert.deepEqual(shared.seeks,[2.8]);
+    assert.equal(run('media.paused'),true);
+    run(`probeEvent('pointerdown',50);probeEvent('pointerup',50);probeEvent('click',50)`);
+    assert.equal(run('media.currentTime'),1);
+    assert.equal(run('media.paused'),true);
+    run(`probePress();probeDrag(50,20);probeReady()`);
+    assert.equal(run('media.src'),run('files[0].url'));
+    assert.equal(run('media.currentTime'),1.2);
+    assert.equal(run('media.paused'),false);
+  });
+  test(where+'单段复现圆点横拖，取消、丢失捕获、竖滑和禁用态不跳，键盘不拦截播放',async()=>{
+    const {run,shared}=await seekFixture(diary,true);
+    // 原走查中日记圆点从 168 到 286，录音库从 170 到 295。
+    run(`meter.clientWidth=shared.diary?242:260;
+      meter.getBoundingClientRect=()=>({left:shared.diary?102:97,width:meter.clientWidth});
+      probeDrag(shared.diary?168:170,shared.diary?286:295);probeReady()`);
+    const current=run('media.currentTime');
+    assert.ok(Math.abs(current-3.04)<0.01);
+    assert.equal(run('media.paused'),true);
+    assert.equal(shared.loads.length,1);
+    assert.match(run('meter.style.touchAction'),/pan-y/);
+    for (const kind of ['pointercancel','lostpointercapture']) {
+      run(`probeEvent('pointerdown',240);probeEvent('pointermove',130);probeEvent('${kind}',130);
+        probeEvent('pointerup',130);probeEvent('click',130)`);
+      assert.equal(run('media.currentTime'),current);
+    }
+    assert.equal(run(`probeEvent('pointerdown',210);probeEvent('pointermove',212,35)`),false);
+    run(`probeEvent('pointerup',212,35);probeEvent('click',212);
+      probeEvent('pointerdown',210);probeEvent('pointermove',150);probeKey('Escape');probeEvent('pointerup',150);probeEvent('click',150)`);
+    assert.equal(run('media.currentTime'),current);
+    run(`probeItem.duration_ms=null;probeItem.unknownTiming=true;probeDrag(240,125);probeKey('Home');probeEvent('click',125)`);
+    assert.equal(run('media.currentTime'),current);
+    run(`probeItem.duration_ms=4000;probeItem.unknownTiming=false;probeKey('Home');probeKey('ArrowRight')`);
+    assert.equal(run('media.currentTime'),1);
+    assert.equal(run('media.paused'),true);
+    assert.equal(run("probeKey('Enter')"),false);
+    assert.equal(run("probeKey(' ')"),false);
+    assert.equal(shared.loads.length,1);
+  });
+}
+
+test('日记首播成功后同文件续传出错只提示一次，重试、换条、切走忽略迟到的回调',async()=>{
+  const {run,shared}=await seekFixture(true);
+  run(`probePress();fire('playing');media.currentTime=1.073;media.error={code:2};
+    const oldFail=media.onerror,oldEnd=media.onended;fire('error');fire('error')`);
+  assert.deepEqual(shared.notices,['原声暂时无法播放，请稍后重试']);
+  assert.equal(run('media.paused'),true);
+  run(`probePress();probeReady();media.error={code:2};oldFail();oldEnd();media.error=null;
+    const lateFail=media.onerror;clickDiary(1);media.error={code:2};lateFail();
+    state.page='notes';fire('error');fire('ended');media.isConnected=false;state.page='diary';fire('error')`);
+  assert.equal(shared.notices.length,1);
+  assert.deepEqual(shared.loads,Array(3).fill(run('files[0].url')));
+});
+
+test('日记换条后前一次 play 拒绝不串入，当前失败与媒体报错只提示一次',async()=>{
+  const {run,shared}=await seekFixture(true);
+  await run(`(async()=>{
+    const rejected=[];
+    media.play=()=>new Promise((_,reject)=>rejected.push(reject));
+    probePress();clickDiary(1);rejected[0](new Error('迟到'));await Promise.resolve();
+    shared.before=shared.notices.length;
+    media.error={code:2};fire('error');rejected[1](new Error('失败'));await Promise.resolve();
+  })()`);
+  assert.equal(shared.before,0);
+  assert.deepEqual(shared.notices,['原声暂时无法播放，请稍后重试']);
 });
 
 test('a fully offline list still shows recordings that have not uploaded', async () => {

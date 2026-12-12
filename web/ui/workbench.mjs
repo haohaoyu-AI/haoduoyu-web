@@ -1,13 +1,14 @@
-import {nav} from '../core/constants.mjs';
+import {nav, diaryNav} from '../core/constants.mjs';
 import {e, icon} from '../core/dom.mjs';
 import {state} from '../core/state.mjs';
 import {storage} from '../core/storage.mjs';
 import {dailyNotesRouteCategory} from '../core/daily-notes-state.mjs';
-import {isMobileLayout} from '../core/router.mjs';
+import {isMobileLayout, activeNavigation} from '../core/router.mjs';
 
 const mediaPages = new Set(['review']);
 function navigationLink(item, mobile = false) {
-  const selected = item.id === state.page && (!item.category || item.category === dailyNotesRouteCategory());
+  if (state.diaryPage && item.id === 'ideas') item = diaryNav;
+  const selected = item.id === activeNavigation() && (!item.category || item.category === dailyNotesRouteCategory());
   const query = item.id === 'settings' ? '&amp;tab=workspace' : item.id === 'review' ?
     '&amp;account=' + encodeURIComponent(item.account || state.account || 'V字') :
     item.category ? '&amp;notes_category=' + item.category : '';

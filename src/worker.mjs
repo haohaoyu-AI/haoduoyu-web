@@ -328,7 +328,10 @@ async function handle(request,env,trace) {
     if(route===RECORDING_ROUTE)
       return handleRecordingProcess(db,request,env,origin);
     // 录音库开关默认关。这个查询永远有答案，不进 /auth/me（离线身份会把多出来的字段剥掉）。
-    if(route==='/recordings/enabled'&&method==='GET'&&!url.search) return json({enabled:env.RECORDING_LIBRARY==='1'});
+    if(route==='/recordings/enabled'&&method==='GET'&&!url.search) {
+      const enabled=env.RECORDING_LIBRARY==='1';
+      return json({enabled,...(enabled&&env.PUBLIC_BUSINESS_MODE==='1'&&env.DIARY_PAGE==='1'?{diaryPage:true}:{})});
+    }
     if((route==='/recordings'||route.startsWith('/recordings/')||route.startsWith('/recording-sync'))&&env.RECORDING_LIBRARY!=='1')
       throw fail(404,'NOT_FOUND','接口不存在');
     if(route==='/recordings'||route.startsWith('/recordings/')||route.startsWith('/recording-sync'))

@@ -1,5 +1,7 @@
 // 想法池: every 碎碎念 labelled 想法池 on one page. An idea becomes one or more 待办 here (转成待办);
 // once every linked 待办 is done it shows as 已落地. The ideas themselves stay ordinary 碎碎念.
+import { state as site } from "../core/state.mjs";
+import { notesTabs } from "./daily-notes.mjs";
 import { api } from "../core/api.mjs";
 import { e } from "../core/dom.mjs";
 import { bjtDate } from "../core/format.mjs";
@@ -85,6 +87,9 @@ ${item.todos.length ? `<ul class="idea-todos" aria-label="关联的待办">${ite
 </article>`;
 }
 export function renderIdeas(state = view) {
+  return (site.diaryPage ? notesTabs('ideas') : '') + ideasContent(state);
+}
+function ideasContent(state) {
   if (!state.loaded && !state.error) return '<section class="ideas-page" aria-busy="true"><p class="muted">正在读取想法池…</p></section>';
   if (state.error) return `<section class="ideas-page"><p class="form-message" role="alert">${e(state.error)}</p>
 <button class="btn" type="button" data-action="ideas-reload">重新读取</button></section>`;

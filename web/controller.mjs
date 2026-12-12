@@ -1,10 +1,10 @@
 import { beginPageRequests, isRequestAbort } from "./core/requests.mjs";
 import { api } from "./core/api.mjs";
 import { retryUntil } from "./core/retry-after.mjs";
-import { legacyPages, nav, settingsTabs } from "./core/constants.mjs";
+import { legacyPages, settingsTabs } from "./core/constants.mjs";
 import { $, $$, e, icon } from "./core/dom.mjs";
 import { num } from "./core/format.mjs";
-import { readRoute, updateRoute, mobilePage } from "./core/router.mjs";
+import { readRoute, updateRoute, mobilePage, activeNavigation, availablePage } from "./core/router.mjs";
 import { resetSessionIndexes } from "./core/session-index-state.mjs";
 import { runtime, state } from "./core/state.mjs";
 import { storage } from "./core/storage.mjs";
@@ -12,8 +12,9 @@ import { renderLogin, renderInitializationError, sessionStarted } from "./pages/
 import { renderAudit, renderKeys, renderSecurity } from "./pages/settings.mjs";
 import { loadTodos, paintTodos, renderTodos, syncTodosPage, todosSyncBusy } from "./pages/todos.mjs";
 import { loadTodoPreferences } from "./pages/todo-preferences.mjs";
-import { renderDailyNotes } from "./pages/daily-notes.mjs";
+import { renderDailyNotes, notesTabs } from "./pages/daily-notes.mjs";
 import { hasFloatingNoteDraft, loadDailyNotes, notesSyncBusy, paintDailyNotesPage } from "./daily-notes-controller.mjs";
+import { diaryShell, mountDiary, refreshDiary } from "./diary-controller.mjs";
 import { skeleton } from "./ui/components.mjs";
 import { replacePageContent, stopPageEntry } from "./ui/entry.mjs";
 import { stopActiveVoiceRecording } from "./core/voice-input.mjs";
@@ -41,12 +42,13 @@ const PAGE_HEADERS = {
   review: ["内容复盘", "数据表现与爆款方法沉淀"],
   todos: ["每日待办", "今日任务与日程安排"],
   notes: ["碎碎念", "随时记录想法与状态"],
+  diary: ["日记", "一天一篇，说出来就行"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
   "ai-reports": ["AI 日报", "一页纸、待拍板、日报和周报"],
   settings: ["设置", "外观、待办偏好、AI 配置与账号安全"]
 };
 function renderPageHeader() {
-  const [defaultTitle, defaultSub] = PAGE_HEADERS[state.page] || PAGE_HEADERS.review;
+  const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
   const title = defaultTitle, subtitle = defaultSub;
   // One pill for the account and, on 内容复盘 for the owner, the 档案 entry (or the way back from it).
   const name = state.account || "V字";
@@ -74,7 +76,7 @@ function reuseShell() {
   if (!main || shell?.dataset.session !== String(runtime.sessionEpoch) || shell.dataset.user !== state.me?.id) return false;
   setMenu(false);
   for (const link of $$(".nav-item,.mobile-nav-item", shell)) {
-    const current = link.dataset.nav === state.page;
+    const current = link.dataset.nav === activeNavigation();
     link.classList.toggle("active", current);
     if (current) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -142,7 +144,7 @@ function navigate(page, tab) {
   page = mobilePage(page);
   const legacy = Object.hasOwn(legacyPages, page) ? legacyPages[page] : null;
   if (legacy) page = "settings";
-  if (!nav.some((n) => n.id === page)) return;
+  if (!availablePage(page)) return;
   state.page = page;
   if (page === "todos") { state.todoDate = ""; state.todoPanel = ""; }
   if (page === "settings") {
@@ -161,6 +163,7 @@ function pageLoading(page) {
   if (page === "todos") return renderTodos();
   if (page === "notes") return renderDailyNotes();
   if (page === "ai-reports") return renderAiReports();
+  if (page === "diary") return diaryShell();
   if (page === "ideas") return renderIdeas();
   return skeleton();
 }
@@ -171,7 +174,7 @@ function setPageBody(html, page, animate = true) {
   }
   else if (page === "todos") paintTodos();
   else if (page === "notes") paintDailyNotesPage();
-  else if (page === "ai-reports") return;
+  else if (page === "ai-reports" || page === "diary") return;
   else replacePageContent(html, animate);
 }
 async function renderPage({foreground = false, signal} = {}) {
@@ -204,6 +207,9 @@ async function renderPage({foreground = false, signal} = {}) {
         break;
       case "ai-reports":
         await loadAiReports({resetDate:!foreground, silent:foreground, signal});
+        break;
+      case "diary":
+        if (!foreground) await mountDiary(context.controller.signal);
         break;
       case "ideas":
         html = await loadIdeas(context);
@@ -272,6 +278,7 @@ export async function syncVisiblePage() {
     if (done !== null) return done;
   }
   if (syncBusy() || $("#page-content")?.getAttribute("aria-busy") === "true") return false;
+  if (state.page === "diary") return refreshDiary();
   const route = location.href, epoch = runtime.sessionEpoch;
   const top = window.scrollY, left = window.scrollX;
   const interaction = new AbortController();
@@ -303,13 +310,30 @@ function editingOutsideTodos() {
 }
 function loadRecordingFlag(initEpoch) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 800);
-  api('/recordings/enabled', { signal: controller.signal }).then(flag => {
+  const timer = setTimeout(() => controller.abort(), 4000);
+  state.diaryPage = false;
+  state.recordingLibrary = false;
+  return api('/recordings/enabled', { signal: controller.signal }).then(flag => {
     if (initEpoch !== runtime.sessionEpoch) return;
     state.recordingLibrary = flag?.enabled === true;
+    state.diaryPage = state.recordingLibrary && flag?.diaryPage === true;
+    // 开关可能比首屏晚回来，只更新导航和标签，保留正在输入的文字。
+    if (state.diaryPage && $('.shell')) {
+      $('.nav-list').innerHTML = sidebarNavigation();
+      $('.mobile-nav').outerHTML = mobileNavigation();
+      const tabs = $('#daily-notes > .notes-view-tabs');
+      if (tabs) tabs.outerHTML = notesTabs();
+      if (state.page === 'ideas') {
+        $('#page-header').innerHTML = renderPageHeader();
+        if (!$('.ideas-tabs')) $('.ideas-page')?.insertAdjacentHTML('beforebegin', notesTabs('ideas'));
+      }
+    }
     if (state.page === 'notes') paintDailyNotesPage();
   }).catch(() => {
-    if (initEpoch === runtime.sessionEpoch) state.recordingLibrary = false;
+    if (initEpoch === runtime.sessionEpoch) {
+      state.diaryPage = false;
+      state.recordingLibrary = false;
+    }
   }).finally(() => clearTimeout(timer));
 }
 async function init({ freshLogin = false } = {}) {
@@ -327,13 +351,14 @@ async function init({ freshLogin = false } = {}) {
     if (initEpoch !== runtime.sessionEpoch) return;
     state.me = me;
     // 开关查询不挡住首屏。超时或失败都保持关闭，晚到了再补上录音标签。
-    loadRecordingFlag(initEpoch);
+    const flags = loadRecordingFlag(initEpoch);
     sessionStarted();
     if (me.publicBusiness && new URLSearchParams(location.search).get("page") === "login") {
       renderLogin();
       return;
     }
     const accounts = await api("/accounts");
+    if (new URLSearchParams(location.search).get("page") === "diary") await flags;
     if (initEpoch !== runtime.sessionEpoch) return;
     state.accounts = accounts.sort((a, b) => ["toutiao", "zhihu", "wechat", "other"].indexOf(a.platform) - ["toutiao", "zhihu", "wechat",
        "other"].indexOf(b.platform));
