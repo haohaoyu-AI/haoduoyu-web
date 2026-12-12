@@ -89,7 +89,8 @@ function captureNotesDrafts(legacy, entries, category, fresh = null) {
     if (kind === 'note_entry' && item.recoveredBaseline && !noteDraftNeedsAttention(item) &&
         (!following || !item.deleted && item.recoverySavedVersion !== item.version)) continue;
     const recoveryProof=kind === 'note_entry' ? entryRecoveryGuard.proof(item) : null;
-    const source = kind === 'note_entry' && item.recoveredBaseline && !following && !recoveryProof && item.dirty && !item.pending &&
+    const source = kind === 'note_entry' && item.recoveredBaseline && !following && !recoveryProof && item.dirty &&
+      (!item.pending || item.phase === 'unknown' && item.pending.kind === 'put') &&
       entryRecoveryGuard.source(item);
     rows.push({kind, category, following, ...Object.fromEntries(draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]])),
       ...(source ? {recoverySource:{actor:localDraftActor(offline), source}} : {}),

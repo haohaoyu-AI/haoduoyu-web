@@ -102,7 +102,7 @@ async function cacheFollowup(db, owner, rows, actor, value, active) {
       if (!active() || old?.dirty || old?.conflict || old?.remote_missing ||
           Math.max(old?.server?.version || 0, old?.api_server?.version || 0) >= value.version) return;
       await tx.put('entities', {...old, key, scope:owner, entity_id, server:value, api_server:value,
-        remote_missing:false, snapshot_hash:null, window_exclusion:null});
+        followup_put:{version:value.version, hash:value.content_hash}, remote_missing:false, snapshot_hash:null, window_exclusion:null});
       if (!active()) throw new Error('草稿身份范围已变化。');
     });
     return;
@@ -132,6 +132,15 @@ async function confirmPut({db, getScope, getGeneration, pending, draftOwner}, re
     confirmation.source_stamp = await sourceStamp(actor, proof.source);
     const ancestors = await verifiedAncestors(actor, proof.source, rows);
     if (ancestors.length) confirmation.ancestor_stamps = ancestors;
+  } else {
+    // A lost response can be checked on another page. Only follow a link
+    // from the exact submitted snapshot that matched this receipt.
+    const submitted = snapshots.find(row => row.recovered_from);
+    if (submitted) {
+      const [source, ...ancestors] = await verifiedAncestors(actor, submitted, rows);
+      if (source) confirmation.source_stamp = source;
+      if (ancestors.length) confirmation.ancestor_stamps = ancestors;
+    }
   }
   const stamps = await Promise.all(snapshots.map(row => putStamp(actor, row, confirmation)));
   if (!active()) return;
@@ -152,20 +161,33 @@ const eligible = row => row.kind === 'note_entry' && Array.isArray(row.labels) &
 
 // Each edited, still-unsent copy may refer to the exact snapshot it came from.
 // Neither this link nor a shared entry id is evidence of a successful save.
-function handwritten(record) {
+const uncertainPut = row => row.phase === 'unknown' && row.pending?.kind === 'put' && row.pending.uncertain === true &&
+  saveIdPattern.test(row.pending.saveId) && typeof row.pending.text === 'string' && Array.isArray(row.labels) &&
+  Number.isSafeInteger(row.pending.version) && row.pending.version >= 0 &&
+  (row.version === row.pending.version || row.version === row.pending.version + 1);
+const pendingContinuation = row => uncertainPut(row) && row.draft !== row.pending.text;
+function handwritten(record, submitted = false) {
   const row = record?.data;
   return row && record.draft_kind === 'note_entry' && !record.confirmed_put && saveIdPattern.test(record.write_id) &&
     record.key === entityKey(record.scope, 'draft:note_entry:' + row.id + ':' + record.draft_owner) &&
-    eligible(row) && row.dirty === true && !row.localBacked && !row.deleted && row.localVersion === row.version &&
-    row.labelKnown === true && ['dirty', 'error', 'oversize'].includes(row.phase);
+    row.dirty === true && !row.localBacked && !row.localQueued && !row.remote && !row.deleted && row.localVersion === row.version &&
+    row.labelKnown === true && (eligible(row) && ['dirty', 'error', 'oversize'].includes(row.phase) ||
+      uncertainPut(row) && (submitted || row.draft !== row.pending.text));
 }
 function follows(child, parent) {
   const next = child.data, previous = parent?.data;
-  return child.scope === parent?.scope && child.key !== parent.key && handwritten(child) && handwritten(parent) &&
-    next.id === previous.id && next.category === previous.category && next.date === previous.date &&
-    next.recoveredBaseline?.version === next.version && next.recoveredBaseline.contentHash === next.contentHash &&
-    (next.version > previous.version || next.version === previous.version &&
-      next.contentHash === previous.contentHash && next.serverText === previous.serverText);
+  if (child.scope !== parent?.scope || child.key === parent.key || !handwritten(parent) || !handwritten(child, true) ||
+      next.id !== previous.id || next.category !== previous.category || next.date !== previous.date) return false;
+  // Before reconciliation both edits must refer to the same pending PUT.
+  // After it, require the same verified baseline as for ordinary handwriting.
+  if (next.version < previous.version || next.version === previous.version &&
+      (next.contentHash !== previous.contentHash || next.serverText !== previous.serverText)) return false;
+  if (next.pending) {
+    if (!pendingContinuation(previous)) return false;
+    if (samePendingOperation(next.pending, previous.pending)) return pendingContinuation(next);
+    if (next.pending.version !== next.version || next.pending.version <= previous.pending.version) return false;
+  }
+  return next.recoveredBaseline?.version === next.version && next.recoveredBaseline.contentHash === next.contentHash;
 }
 const linkStamp = (actor, child, parent) =>
   digest(JSON.stringify(['recovered_from', actor, child.scope, child.key, child.write_id, child.data, parent]));
@@ -218,8 +240,7 @@ async function recoveryCandidates(rows, keep, actor) {
     if (!data || data.localBacked || data.localQueued || data.deleted || data.remote || !Number.isSafeInteger(saved_at)) return true;
     // A continuation may have been closed before its original PUT was
     // reconciled. Only an exact source fingerprint can retire that copy.
-    const continuation = data.phase === 'unknown' && data.pending?.kind === 'put' && data.pending.uncertain &&
-      data.draft !== data.pending.text;
+    const continuation = pendingContinuation(data);
     if (!continuation && !eligible(data)) return true;
     const links = sources.get(key(data));
     if (links && data.labelKnown === true && data.localVersion === data.version) {

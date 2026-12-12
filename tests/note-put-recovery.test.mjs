@@ -3,6 +3,9 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import {createHash, randomUUID} from 'node:crypto';
 import {createMemoryDB} from '../web/offline/db.mjs';
+import {createWindowSnapshotSync} from '../web/offline/window-sync.mjs';
+import {projectWorkbenchSnapshot} from '../src/workbench-snapshot.mjs';
+import {snapshotBudget} from '../src/snapshot-budget.mjs';
 import {createNotesCache} from '../web/offline/notes.mjs';
 import {createDraftJournal} from '../web/offline/drafts.mjs';
 import {dailyNotesToday} from '../web/core/daily-notes-state.mjs';
@@ -1178,7 +1181,7 @@ function reopenDisconnected(db, cache) {
   }, cache);
 }
 
-test('待核对时续写后先关页，重开核对成功再写完发送，不能再冒中间稿', async () => {
+for (const step of ['直接写完', '核对前再关页', '核对后再关页', '最后一笔丢回执', '最后一笔丢回执重开核对']) test('待核对时续写后先关页，重开核对成功再写完发送，不能再冒中间稿 · ' + step, async () => {
   const db = createMemoryDB(), {row, proof:{value, receipt}} = sample(['甲']), id = JSON.stringify(row.id);
   const source = journal(db, 'original', scope, () => 10);
   await source.capture([row]);
@@ -1190,11 +1193,28 @@ test('待核对时续写后先关页，重开核对成功再写完发送，不�
   page = await reopen(db, server.request);
   assert.equal(page(item + '.draft'), '中间稿');
   assert.equal(page(item + '.phase'), 'unknown');
+  const closeAgain = async () => {
+    page(`recoveredStore().edit(${id}, '中间稿续写')`);
+    await page('offline.flushDrafts()');
+    page = await reopen(db, server.request);
+    assert.equal(page(item + '.draft'), '中间稿续写');
+  };
+  if (step === '核对前再关页') await closeAgain();
   await page(`recoveredStore().reconcile(${id})`);
   assert.equal(page(item + '.phase'), 'dirty');
+  if (step === '核对后再关页') await closeAgain();
   page(`recoveredStore().edit(${id}, '最后发出的字')`);
+  if (step.includes('丢回执')) server.duringPut = async () => { receipt.found = null; };
   await page(`recoveredStore().save(${id})`);
   await page('offline.flushDrafts()');
+  if (step.includes('丢回执')) {
+    assert.equal(page(item + '.phase'), 'unknown');
+    if (step.endsWith('重开核对')) page = await reopen(db, server.request);
+    const {version, content_hash, change_seq} = server.current;
+    Object.assign(receipt, {found:true, version, content_hash, change_seq, save_id:server.puts[0].save_id});
+    await page(`recoveredStore().reconcile(${id})`);
+    await page('offline.flushDrafts()');
+  }
   assert.equal(server.puts.length, 1);
   assert.deepEqual((await source.records('note_entry')).find(r => r.key === middle.key), middle);
   await reopenedTwice(db, server, id, '最后发出的字');
@@ -1242,4 +1262,54 @@ test('找回稿的后续回执不能覆盖其他账号、本机队列、冲突�
     await source.confirmPut(proof, actor, active);
     assert.deepEqual(await read(), [current]);
   }
+});
+
+function recentNotesBatch(notes) {
+  const data = {todos:[], work_notes:[], work_reminders:[], memo_groups:[], memos:[], unscheduled_todos:[], note_labels:[]};
+  data.life_notes = notes.map(({id, text, version, change_seq}) => {
+    const row = {entity_id:'note-entry:' + id, entity_type:'life_note', source:'note_entry', source_id:id, category:'life',
+      date, text, version, change_seq, created_at:stamp, updated_at:stamp, deleted_at:null};
+    return {...row, content_hash:createHash('sha256').update(JSON.stringify(row, Object.keys(row).sort())).digest('hex')};
+  }).sort((a, b) => a.entity_id.localeCompare(b.entity_id));
+  const from = new Date(Date.parse(date) - 59 * 86400000).toISOString().slice(0, 10);
+  const index = projectWorkbenchSnapshot(data, {scope_id:scope, generated_at:stamp, version:2}, snapshotBudget());
+  return {batch_format:'haoduoyu-workbench-window-v1', coverage:{from, to:date}, index, data};
+}
+
+for (const firstInSnapshot of [false, true]) test('另一窗口更新近期快照后，离线仍显示当天全部笔记和第二版 · ' +
+    (firstInSnapshot ? '快照里有第一版' : '快照里还没有这条'), async () => {
+  const {db, run, item, value, edit, send, server} = await recoveredHandwriting();
+  const path = '/note-entries?category=life&date=' + date;
+  const other = ['别的笔记一', '别的笔记二'].map(text => revision(sample().proof.value, text));
+  const cache = createNotesCache({db, getScope:() => scope, now:() => 10});
+  await cache.write(path, null, {date, category:'life', can_edit:true, entries:other});
+  let time = 1000000;
+  const sync = createWindowSnapshotSync({db, getScope:() => scope, now:() => time,
+    request:async () => recentNotesBatch(server.current ? [...other, server.current] : other)});
+  if (!firstInSnapshot) assert.equal((await sync.pull()).status, 'synced');
+  edit(run, value.text);
+  await send(run);
+  await run('offline.flushDrafts()');
+  if (firstInSnapshot) assert.equal((await sync.pull()).status, 'synced');
+  edit(run, '第二版');
+  await send(run);
+  await run('offline.flushDrafts()');
+  const page = await reopenDisconnected(db, cache);
+  assert.equal(page(`recoveredStore().page('${date}').error`), '');
+  assert.equal(page(item + '.draft'), '第二版');
+  assert.equal(page(item + '.pending'), null);
+  for (const note of other) assert.equal(page(`recoveredStore().entry('${note.id}').draft`), note.text);
+  assert.equal(server.puts.length, 2);
+
+  // A newer API row cannot borrow the old confirmation. A subsequent
+  // valid snapshot excluding the note must still return its two neighbors.
+  if (!firstInSnapshot) {
+    const newer = revision(server.current, '来自另一端');
+    await cache.write('/note-entries/' + newer.id, null, newer);
+    await assert.rejects(cache.read(path), {code:'OFFLINE_CACHE_MISS'});
+  }
+  time += 1000000;
+  server.current = null;
+  assert.equal((await sync.pull()).status, 'synced');
+  assert.deepEqual((await cache.read(path)).data.entries.map(r => r.id).sort(), other.map(r => r.id).sort());
 });
