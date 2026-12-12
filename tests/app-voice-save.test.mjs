@@ -265,6 +265,62 @@ test('第二次写本机失败，原来那份还在；重开后用同一个编�
   assert.equal(reopened.calls.recordingId, first.calls.writes[0].id, '服务器按这个编号认出同一条，不会另写');
 });
 
+for (const failed of ['建档', '原声']) {
+  test('文字存好但' + failed + '没传上，删掉这条碎碎念后重开不再上传；没删的照常补传', async () => {
+    for (const remove of ['当页删', '在别处删', '不删']) {
+      const store = memoryDb(), f = await keptFixture('ok', store);
+      f.calls.failed = failed;
+      f.run(`const saving = api, sending = fetch;
+        api = async (path, options) => {
+          if (path === '/recordings' && calls.failed === '建档') fixtureUnavailable();
+          return saving(path, options);
+        };
+        fetch = async (...args) => {
+          if (calls.failed) return Response.json({error:{message:'暂不可用'}}, {status:503});
+          return sending(...args);
+        };`);
+      await f.run('speak()');
+      await settle();
+      assert.equal(f.run('firstNote().phase'), 'saved');
+      assert.equal(store.rows.size, 1, '没归档成功的先留着');
+      store.note = {id:f.calls.heldId, text:'合成终稿', version:1, deleted:remove === '在别处删'};
+      if (remove === '当页删') {
+        f.run(`const oldTransport = apiNetwork, oldOffline = getOfflineRuntime;
+          apiNetwork = async (path, options) => options?.method === 'DELETE'
+            ? {...firstNote(), text:firstNote().serverText, version:2, deleted:true, can_edit:true, label:null, labels_version:3,
+               created_at:firstNote().createdAt, updated_at:firstNote().updatedAt, content_hash:'deleted'} : oldTransport(path, options);
+          getOfflineRuntime = () => ({...oldOffline(), purgeUserDeletedNoteDrafts:async()=>{}})`);
+        await f.run('lifeNotes().deleteEntry(firstNote().id)');
+        await settle();
+        assert.equal(f.run('firstNote().deleted'), true);
+        assert.equal(store.rows.size, 0, '本机那份跟着作废');
+      }
+      const reopened = await keptFixture('ok', store);
+      await reopened.run('flushOutbox()');
+      assert.deepEqual(reopened.calls.sent.map(row => row[0]), remove === '不删' ? ['建档', '原声'] : [], remove);
+      assert.equal(store.rows.size, 0);
+    }
+  });
+}
+
+test('在录音库删掉待传的原声后，同一页按原文发出草稿，只存文字不再上传', async () => {
+  const store = memoryDb(), f = await keptFixture('readFail', store);
+  await f.run('speak()');
+  f.calls.mode = 'ok';
+  await f.run('checkNote()');
+  const card = f.run('localCards()');
+  assert.equal((await card)[0].status_label, '等碎碎念存好再归档');
+  f.run('document.getElementById = () => null; document.querySelector = selector => selector === "#toasts" ? {append() {}, children:[]} : null;');
+  await f.run('localCards().then(rows => removeItem(rows[0]))');
+  assert.equal(store.rows.size, 0);
+  await f.run('lifeNotes().save(firstNote().id)');
+  await settle();
+  assert.equal(f.calls.writes.length, 1);
+  assert.equal(f.run('firstNote().phase'), 'saved');
+  assert.deepEqual(f.calls.sent, []);
+  assert.equal(store.rows.size, 0);
+});
+
 test('写入后断网，核对原保存凭据和正文，确认后只归档一次', async () => {
   const {calls, finish} = await fixture('lost');
   await finish();

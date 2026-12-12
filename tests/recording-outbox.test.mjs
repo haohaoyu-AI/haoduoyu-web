@@ -292,6 +292,7 @@ test('按住说话的原声归档中切换账号，不展示或补传给新账�
   const app = await client();
   await app.run(`init_recording_library(); state.recordingLibrary = true; refresh = async () => {};
     const sendBeforeSwitch = api;
+    apiNetwork = async () => ({id:'note', text:'合成终稿', deleted:false});
     api = async () => { state.me.id = 'other'; };
     archiveHeld({blob:new Blob(['test']), startedAt:1, durationMs:1000, text:'合成终稿', noteId:'note'})`);
   assert.equal(app.rows.size, 1);

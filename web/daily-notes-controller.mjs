@@ -1549,7 +1549,7 @@ function confirmVoiceNote(item, operation) {
   const voice = voiceDrafts.get(item);
   voiceDrafts.delete(item);
   // 删了，或改过字才存上：本机留的原文和原声一起作废，重开后也不会再传。
-  if (voice?.held?.id && (item.deleted || item.serverText !== voice.text)) void recordingLibraryHooks().releaseVoice(voice.held.id, null);
+  if (item.deleted || voice?.held?.id && item.serverText !== voice.text) void recordingLibraryHooks().releaseVoice(item.id, null);
   if (item.deleted || operation.kind !== 'put') { unarchivedVoiceEdits.delete(item); return; }
   if (voice && item.version === 1) {
     voice.warning?.abort();

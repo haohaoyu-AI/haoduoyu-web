@@ -13587,6 +13587,7 @@ async function retryItem(id2) {
   }
 }
 async function removeItem(item) {
+  droppedVoices.add(item.id);
   try {
     await outboxDeleteRecording(item.id);
     if (item.localOnly || !item.version) {
@@ -14182,9 +14183,11 @@ async function linkVoice(id2, text) {
 }
 async function releaseVoice(id2, patch) {
   const row = heldVoices.get(id2);
-  if (!patch) await outboxDelete(id2 + ":1").catch(() => {
-  });
-  else if (row && patch.noSpeech) await outboxPut({ ...row, ...patch }).catch(() => {
+  if (!patch) {
+    droppedVoices.add(id2);
+    await outboxDelete(id2 + ":1").catch(() => {
+    });
+  } else if (row && patch.noSpeech) await outboxPut({ ...row, ...patch }).catch(() => {
   });
   heldVoices.delete(id2);
   if (patch && state.recordingLibrary) void refresh(false);
@@ -14198,7 +14201,7 @@ async function heldNoteSaved(row) {
 }
 async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId } = {}) {
   const owner2 = voiceOwner();
-  if (!owner2 || !state.recordingLibrary || !blob || !text || !noteId) {
+  if (!owner2 || !state.recordingLibrary || !blob || !text || !noteId || droppedVoices.has(heldId)) {
     heldVoices.delete(heldId);
     return;
   }
@@ -14215,9 +14218,11 @@ async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, note
   };
   try {
     await api("/recordings", { method: "POST", body: body4 });
-    await uploadOrKeep({ id: id2, owner: owner2, mode: "note", title: body4.title, startedAt: body4.started_at }, 1, blob, 0, body4.duration_ms || 1);
-  } catch {
+    await uploadSegment(id2, 1, blob, 0, body4.duration_ms || 1, void 0, void 0, "note", owner2);
+    await outboxDelete(id2 + ":1");
+  } catch (error2) {
     try {
+      if (droppedVoices.has(id2)) return;
       await outboxPut({
         id: id2 + ":1",
         recordingId: id2,
@@ -14233,7 +14238,10 @@ async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, note
         owner: owner2,
         localOnly: true
       });
-      if (owner2 === voiceOwner()) toast("原声待补传，请稍后在录音里查看。");
+      if (owner2 === voiceOwner()) {
+        const full = error2?.code === "AUDIO_CACHE_FULL";
+        toast(full ? error2.message : "原声待补传，请稍后在录音里查看。", full);
+      }
     } catch {
       if (owner2 === voiceOwner()) toast("原声没能归档，请检查本机存储空间。", true);
     }
@@ -14327,7 +14335,7 @@ async function sendOutbox() {
   for (const row of rows2) {
     if (row.finish || row.owner && row.owner !== voiceOwner()) continue;
     try {
-      if (row.waiting && !await heldNoteSaved(row)) continue;
+      if (row.noteId && !await heldNoteSaved(row) || droppedVoices.has(row.recordingId)) continue;
       if (row.localOnly) {
         const body4 = {
           id: row.recordingId,
@@ -14617,7 +14625,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, libraryOwner, draft2, rec, pendingDelete, playbackWait, heldVoices, heldTitle, flushing;
+var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, libraryOwner, draft2, rec, pendingDelete, playbackWait, heldVoices, droppedVoices, heldTitle, flushing;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_level();
@@ -14681,6 +14689,7 @@ var init_recording_library = __esm({
     draft2 = null, rec = null, pendingDelete = null;
     playbackWait = null;
     heldVoices = /* @__PURE__ */ new Map();
+    droppedVoices = /* @__PURE__ */ new Set();
     heldTitle = (text) => clip(text || "随手记", 40);
     flushing = Promise.resolve();
   }
@@ -17344,7 +17353,7 @@ function labelFloatingNote(labels4) {
 function confirmVoiceNote(item, operation2) {
   const voice = voiceDrafts.get(item);
   voiceDrafts.delete(item);
-  if (voice?.held?.id && (item.deleted || item.serverText !== voice.text)) void recordingLibraryHooks().releaseVoice(voice.held.id, null);
+  if (item.deleted || voice?.held?.id && item.serverText !== voice.text) void recordingLibraryHooks().releaseVoice(item.id, null);
   if (item.deleted || operation2.kind !== "put") {
     unarchivedVoiceEdits.delete(item);
     return;

@@ -621,6 +621,7 @@ async function retryItem(id) {
   } finally { busy = false; }
 }
 async function removeItem(item) {
+  droppedVoices.add(item.id);
   try {
     await outboxDeleteRecording(item.id);
     if (item.localOnly || !item.version) {
@@ -1095,6 +1096,8 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
 // 大按钮刚录好的原声，本机先留一份，编号就是那条碎碎念的编号，怎么补传都不会另写一条。
 // 这里只记还在转文字的，先不补传。页面被关掉后，下次打开再补。
 const heldVoices = new Map();
+// 本人在这一页删掉的。页面里还拿着的那份音频也不能再传。
+const droppedVoices = new Set();
 const heldTitle = text => clip(text || '随手记', 40);
 async function holdVoice({ blob, startedAt, durationMs }) {
   const owner = voiceOwner();
@@ -1118,7 +1121,7 @@ async function linkVoice(id, text) {
 /** patch 为空表示不要这份原声了，否则放行补传。 */
 async function releaseVoice(id, patch) {
   const row = heldVoices.get(id);
-  if (!patch) await outboxDelete(id + ':1').catch(() => {});
+  if (!patch) { droppedVoices.add(id); await outboxDelete(id + ':1').catch(() => {}); }
   else if (row && patch.noSpeech) await outboxPut({ ...row, ...patch }).catch(() => {});
   heldVoices.delete(id);
   if (patch && state.recordingLibrary) void refresh(false);
@@ -1133,7 +1136,7 @@ async function heldNoteSaved(row) {
 }
 async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId } = {}) {
   const owner = voiceOwner();
-  if (!owner || !state.recordingLibrary || !blob || !text || !noteId) { heldVoices.delete(heldId); return; }
+  if (!owner || !state.recordingLibrary || !blob || !text || !noteId || droppedVoices.has(heldId)) { heldVoices.delete(heldId); return; }
   const id = heldId || crypto.randomUUID();
   const body = {
     id, mode: 'note', source: sourceNow(), started_at: startedAt || Date.now(),
@@ -1141,14 +1144,19 @@ async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, note
   };
   try {
     await api('/recordings', { method: 'POST', body });
-    await uploadOrKeep({ id, owner, mode: 'note', title: body.title, startedAt: body.started_at }, 1, blob, 0, body.duration_ms || 1);
-  } catch {
+    await uploadSegment(id, 1, blob, 0, body.duration_ms || 1, undefined, undefined, 'note', owner);
+    await outboxDelete(id + ':1');
+  } catch (error) {
     try {
+      if (droppedVoices.has(id)) return;
       await outboxPut({
         id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs: body.duration_ms || 1,
         mode: 'note', title: body.title, startedAt: body.started_at, text, noteId, owner, localOnly: true,
       });
-      if (owner === voiceOwner()) toast('原声待补传，请稍后在录音里查看。');
+      if (owner === voiceOwner()) {
+        const full = error?.code === 'AUDIO_CACHE_FULL';
+        toast(full ? error.message : '原声待补传，请稍后在录音里查看。', full);
+      }
     } catch {
       if (owner === voiceOwner()) toast('原声没能归档，请检查本机存储空间。', true);
     }
@@ -1233,7 +1241,8 @@ async function sendOutbox() {
   for (const row of rows) {
     if (row.finish || row.owner && row.owner !== voiceOwner()) continue;
     try {
-      if (row.waiting && !await heldNoteSaved(row)) continue;
+      // 带着碎碎念编号的都先核对那一条，存的时候没归档成功的也一样。
+      if (row.noteId && !await heldNoteSaved(row) || droppedVoices.has(row.recordingId)) continue;
       if (row.localOnly) {
         const body = {
           id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), started_at: row.startedAt,
