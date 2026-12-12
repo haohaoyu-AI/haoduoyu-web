@@ -136,8 +136,12 @@ function contentTypeOf(blob) {
 function libraryRoot() {
   return document.querySelector('#notes-recordings');
 }
+// 列表、计数和筛选共用同一份分组，手机端可在这里加入尚未上传的录音。
+function libraryDays() {
+  return ui.days;
+}
 function allItems() {
-  return ui.days.flatMap(day => day.items || []);
+  return libraryDays().flatMap(day => day.items || []);
 }
 function findItem(id) {
   return visibleGroups().flatMap(day => day.items).find(item => item.id === id)
@@ -227,6 +231,11 @@ function ensureTab(root) {
 function render(root) {
   const section = root?.querySelector?.('#notes-recordings');
   if (!section || !state.recordingLibrary) return;
+  // 手机可能用上次的许可先打开录音库，日记开关随后才到。
+  if (section.dataset.rlDiary !== String(state.diaryPage)) {
+    delete section.dataset.rlReady;
+    section.dataset.rlDiary = String(state.diaryPage);
+  }
   if (section.dataset.rlReady !== '1') {
     section.dataset.rlReady = '1';
     paintShell(section);
@@ -305,8 +314,9 @@ function clearSelection() {
   paneKey = '';
 }
 function visibleGroups() {
-  if (!state.diaryPage || ui.deleted) return ui.days;
-  return recordingGroups(ui.days, ui.archive, ui.source, ui.filter);
+  const days = libraryDays();
+  if (!state.diaryPage || ui.deleted) return days;
+  return recordingGroups(days, ui.archive, ui.source, ui.filter);
 }
 function groupHtml(groups, desktop) {
   let lastMonth = '';
@@ -347,7 +357,7 @@ function paintList() {
   } else if (!items.length) {
     list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。点「录音」，或在手机上点一下大按钮。'}</p>`;
   } else {
-    list.innerHTML = ui.days.map(day => {
+    list.innerHTML = groups.map(day => {
       const visible = (day.items || []).filter(item => ui.filter === 'all' || item.mode === ui.filter);
       if (!visible.length) return '';
       return `<div class="rl-day">${esc(day.label || day.day)}</div>` + visible.map(item => cardHtml(item, desktop)).join('');
@@ -758,6 +768,7 @@ function nameField() {
 let starting = false;
 function startDiary() {
   if (!state.diaryPage || rec || starting) return;
+  if (state.lectureActive) return openSheet();
   draft = {mode:'diary',day:'today',title:''};
   return startRecording();
 }
@@ -827,12 +838,15 @@ function pickMime() {
 }
 async function startRecording() {
   if (rec || !draft || starting) return;
-  starting = true;
   readDraft();
   const chosen = { ...draft };
   rememberMode(chosen.mode);
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  // 只在等待网页麦克风时占用。交给手机录课会提前返回，不应锁住下一次开始。
+  try {
+    starting = true;
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  }
   catch { toast('没拿到麦克风权限，请允许后再录。', true); return; }
   finally { starting = false; }
   const { mime, contentType } = pickMime();

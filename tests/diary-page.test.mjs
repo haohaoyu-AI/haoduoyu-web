@@ -6,10 +6,59 @@ import {mobileNavigation,sidebarNavigation} from '../web/ui/workbench.mjs';
 import {markedIdeaText,renderIdeas} from '../web/pages/ideas.mjs';
 import {renderDailyNotes} from '../web/pages/daily-notes.mjs';
 import {diaryMonths,diaryDay,diarySearch} from '../web/pages/diary.mjs';
-import {recentCards,todayHit} from '../web/diary-data.mjs';
+import {recentCards,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
 import {archiveCard,audioSource,combineRecordings,recordingGroups,recordingMessage,withAudio} from '../web/drive-recordings.mjs';
 
 const today='2026-12-12',date='2026-12-11';
+test('归档块、时间、重复标题和旧 PDF 只整理显示，保留原文及链接',()=>{
+  const title='仿真小岛',id='simulated',hash='a'.repeat(64);
+  const original=`---\ncssclasses:\n  - synced-diary\n---\n# 2026年12月11日 星期五 · 8分 · ${title}
+<!-- diary-import checked=2026-12-11T12:00:00.000Z -->
+## 当天碎碎念
+<!-- diary-block ${hash} -->
+**07:50**
+<!-- diary-source {"id":"test\\u002d1","time":"2026","labels":[]} -->
+
+- 早晨去了**海边**。<img src=x>
+<!-- /diary-block ${hash} -->`;
+  const entry={id,title,date,body:original};
+  const legacy={id:'old',title:'在路上.note.pdf',date,body:'# 在路上.note.pdf\n\n经过山谷。\n![[目录/在路上.note.pdf]]\n[原件](../originals/在路上.note)'};
+  const html=diaryDay({date,today},{entries:[entry,legacy],recordings:[],warnings:[]});
+  assert.doesNotMatch(html,/diary-block|diary-source|import checked|synced-diary|\.note|目录|原件|\*\*|<img|2026年12月11日/);
+  for (const label of [title,'在路上','经过山谷','当天碎碎念','07:50','早晨去了海边','&lt;img']) assert.equal(html.split(label).length,2);
+  assert.equal(entry.body,original);
+  assert.match(html,/drive.google.com\/file\/d\/simulated\/view/);
+  const hit=diarySearch({query:'海边'},{items:[{...entry,snippet:'- **海边**',match_field:'body'}]});
+  assert.match(hit,/<mark>海边<\/mark>/);
+  assert.doesNotMatch(hit,/\*\*/);
+});
+
+test('没转全的原话在当天和归档之后都可核对，失败可重试，确认后标记消失且不重复',async()=>{
+  const item={id:'test-voice',transcript:'仿真开头',status:'failed',confirmation:'partial',segments:[{seq:1,error:'可能没转全'}]};
+  const entries=[{id:'old',date,body:'归档里的其他文字'}];
+  const render=(record,day=date,rows=entries)=>diaryDay({today,date:day},{entries:rows,recordings:[record],warnings:[]});
+  for (const html of [render(item,today,[]),render(item)]) {
+    assert.match(html,/仿真开头/);
+    assert.match(html,/可能没转全/);
+    assert.match(html,/确实就这些/);
+    assert.match(html,/重试转文字/);
+  }
+  const empty=render({...item,transcript:'',confirmation:null,status_label:'没听到说话'});
+  assert.match(empty,/没听到说话/);
+  assert.match(empty,/重试转文字/);
+  assert.doesNotMatch(empty,/确实就这些/);
+  const sparse=render({...item,transcript:'',confirmation:'content'});
+  assert.match(sparse,/可能没录到说话/);
+  assert.match(sparse,/只保留原声/);
+  const calls=[],saved={...item,status:'done',confirmation:null};
+  const request=(path,opts)=>{calls.push([path,opts?.method]);return opts?saved:item;};
+  const done=await reviewDiaryVoice(item,true,request);
+  assert.doesNotMatch(render(done),/确实就这些|可能没转全/);
+  assert.match(render(done),/仿真开头/);
+  assert.equal(render(done,date,[{...entries[0],body:'- 仿真开头'}]).split('仿真开头').length,2);
+  await reviewDiaryVoice(item,false,request);
+  assert.deepEqual(calls,[['/recordings/test-voice/confirm','POST'],['/recordings/test-voice',undefined],['/recordings/test-voice/retry/1','POST']]);
+});
 test('新开关默认关，开后手机和电脑都可以从原位置进入日记，旧想法池链接仍高亮碎碎念', t=>{
   const old={...state};
   t.after(()=>Object.assign(state,old));

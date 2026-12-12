@@ -5,8 +5,8 @@ import {state} from './core/state.mjs';
 import {openModal, closeModal} from './ui/modal.mjs';
 import {toast} from './ui/toast.mjs';
 import {recordingLibraryHooks} from './recording-hooks.mjs';
-import {dayData, diaryList, monthData, inputPath, todayHit} from './diary-data.mjs';
-import {audioSource} from './drive-recordings.mjs';
+import {dayData, diaryList, monthData, inputPath, todayHit,reviewDiaryVoice} from './diary-data.mjs';
+import {audioSource,recordingMessage} from './drive-recordings.mjs';
 import {diaryEditorBody,editableVoice,wireDiaryEditor} from './diary-editor.mjs';
 import {diaryDay, diaryMonths, diarySearch, audioTime} from './pages/diary.mjs';
 export {diaryShell} from './pages/diary.mjs';
@@ -118,6 +118,26 @@ export function refreshDiary() {
   if (current.date === current.today && current.today !== dailyNotesToday()) return showDay(current,dailyNotesToday());
   return paint(current,{quiet:true});
 }
+async function reviewVoice(view,target,confirm) {
+  const item = view.data.recordings[Number(target.dataset.index)];
+  if (!item || view.reviewing) return;
+  view.reviewing = true;
+  const buttons = target.parentElement.querySelectorAll('button');
+  buttons.forEach(node => { node.disabled = true; });
+  const caption = target.textContent;
+  target.textContent = confirm ? '正在确认…' : '正在转文字…';
+  const date = view.date;
+  try {
+    const saved = await reviewDiaryVoice(item,confirm);
+    const ok = saved.status === 'done';
+    toast(ok ? (confirm ? '已确认' : '转好了') : recordingMessage(saved.status_label) || '暂时没转好，请稍后重试',!ok);
+    if (active(view) && view.mode === 'day' && view.date === date) await paint(view);
+  } finally {
+    view.reviewing = false;
+    buttons.forEach(node => { node.disabled = false; });
+    target.textContent = caption;
+  }
+}
 async function diaryAction(view,target,event) {
   const {dj, date, id, value} = target.dataset;
   if (dj === 'day') return showDay(view,date,id);
@@ -127,6 +147,7 @@ async function diaryAction(view,target,event) {
     return recordingLibraryHooks().startDiary();
   }
   if (dj === 'play') return playDiary(view,target,event);
+  if (dj === 'confirm' || dj === 'transcribe') return reviewVoice(view,target,dj === 'confirm');
   if (dj === 'more') {
     target.disabled = true;
     await paint(view,{append:true});
@@ -174,11 +195,10 @@ function editField(view,kind,voice) {
   openModal(label,diaryEditorBody(editor,field,date));
   const root = $('.dj-editor');
   if ($('textarea',root)) $('textarea',root).value = value;
-  wireDiaryEditor({root,field,path,record,request:api,onSaved:message => {
-    if (!active(view)) return;
-    closeModal();
+  wireDiaryEditor({root,field,path,record,request:api,owner:state.me?.id,onFailed:message => toast(message,true),onSaved:message => {
+    if (root.isConnected) closeModal();
     toast(message);
-    return showDay(view,date);
+    if (active(view) && view.mode === 'day' && view.date === date) return refreshDiary();
   }});
 }
 

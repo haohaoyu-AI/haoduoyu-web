@@ -5,6 +5,23 @@ const diaries = '/drive-archive/diaries';
 export const shiftDate = (date, days) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0,10);
 export const inputPath = date => '/diary-inputs/' + date;
 
+export async function reviewDiaryVoice(item,confirm,request=api) {
+  const path = '/recordings/' + encodeURIComponent(item.id);
+  if (confirm) return request(path + '/confirm',{method:'POST'});
+  let detail = await request(path);
+  if (detail.status !== 'failed') return detail;
+  const parts = detail.segments.filter(part => part.status === 'failed' ||
+    ['可能没转全','没听到说话','可能没录到说话'].includes(part.error));
+  // 整条录音字数太少时，单次识别本身可能没有报错。
+  const targets = parts.length ? parts : detail.confirmation === 'content' ? detail.segments : [];
+  if (!targets.length) return request(path + '/retry',{method:'POST'});
+  for (const part of targets) {
+    detail = await request(path + '/retry/' + part.seq,{method:'POST'});
+    if (detail.status === 'done') break;
+  }
+  return detail;
+}
+
 export async function diaryList(params, signal) {
   return api(diaries + '?' + new URLSearchParams({limit:50, ...params}), {signal});
 }
@@ -85,7 +102,7 @@ export async function dayData({date, today, id}, signal) {
     optional(noteCount(date, signal), null),
     current ? optional(api('/diary-titles/' + date, {signal}), null) : null,
     current ? optional(api('/daily-scores?date=' + date, {signal}), null) : null,
-    current ? optional(api(inputPath(date), {signal}), null) : null
+    current ? optional(api(inputPath(date), {signal}), null, '打字稿没读出来') : null
   ]);
   const pending = combineRecordings(live.filter(item => item.business_day === date), archive.filter(item => item.business_day === date));
   const recordings = await Promise.all(pending.map(item => {

@@ -359,6 +359,9 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
   } catch(caught) {error=caught?.status?caught.message:'转写失败，请重试';}
   // 重试超时或返回空时，已有的待确认原文仍可回听、重试或确认。
   if(seg.error===PARTIAL&&!transcript){transcript=seg.transcript;model=seg.model;error=PARTIAL;}
+  if(manual&&row.mode==='diary'&&row.error===SPARSE&&!transcript) {
+    transcript=seg.transcript;model=seg.model;error=seg.error;
+  }
   // 手动重试出的文字只作预览；旧页面看到的录音状态也不是 done。
   if(manual&&row.mode==='note')model='manual:'+(model||'retry');
   const status=transcript||error===NO_SPEECH||error===SPARSE?'done':'failed';
@@ -506,21 +509,24 @@ async function afterFinish(db,request,owner,id,segments) {
   const row=await db.prepare('SELECT '+columns+' FROM matrix_recordings WHERE id=? AND user_id=?').bind(id,owner).first();
   return {row,segments};
 }
-async function claimSegment(db,id,seq,{initial=false,manual=false,doneError=null}={}) {
+async function claimSegment(db,id,seq,{initial=false,manual=false,doneError=null,done=false}={}) {
   const result=await db.prepare(`UPDATE matrix_recording_segments SET attempts=attempts+1,status='transcribing',updated_at=?
-    WHERE recording_id=? AND seq=? AND status=? AND (? OR attempts<3) AND (?=0 OR error=?) RETURNING attempts`)
-    .bind(Date.now(),id,seq,initial?'recording':doneError?'done':'failed',manual||initial?1:0,doneError?1:0,doneError).first();
+    WHERE recording_id=? AND seq=? AND status=? AND (? OR attempts<3) AND (?=0 OR error IS ?) RETURNING attempts`)
+    .bind(Date.now(),id,seq,initial?'recording':done?'done':'failed',manual||initial?1:0,done?1:0,doneError).first();
   return result?.attempts;
 }
 async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=null,segments}={}) {
   if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
-  if(row.status==='done'||[SAVE_NOTE,SPARSE].includes(row.error))return load(db,owner,row.id);
+  // 仅日记页点选原声重试时，允许重新识别「没听到说话」和文字过少的录音。自动补传仍跳过。
+  const diaryRetry=!one&&seq!==null&&row.mode==='diary'&&row.status==='failed'&&env.DIARY_PAGE==='1'&&env.PUBLIC_BUSINESS_MODE==='1';
+  if(row.status==='done'||row.error===SAVE_NOTE||row.error===SPARSE&&!diaryRetry)return load(db,owner,row.id);
   segments??=await segmentsOf(db,row.id);
   // 一次请求最多重转一段。网页逐段推进，补传和打开列表不会消耗已完成段的次数。
   const seg=segments.find(item=>(seq===null||item.seq===seq)&&(item.status==='failed'||
-    !one&&item.status==='done'&&(item.error===PARTIAL||row.mode==='note'&&item.error===NO_SPEECH)));
+    !one&&item.status==='done'&&(item.error===PARTIAL||row.mode==='note'&&item.error===NO_SPEECH||
+      diaryRetry&&(row.error===SPARSE||item.error===NO_SPEECH))));
   if(seg) {
-    const claim=await claimSegment(db,row.id,seg.seq,{manual:!one,doneError:seg.status==='done'?seg.error:null});
+    const claim=await claimSegment(db,row.id,seg.seq,{manual:!one,done:seg.status==='done',doneError:seg.error});
     if(claim) {
       const audio=await requireAudioStore(env);
       const settled=await settleSegment(db,env,owner,row,{...seg,claimedAttempts:claim},()=>audio.get(seg.audio_key,seg.bytes),row.audio_type,{manual:!one});

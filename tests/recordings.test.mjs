@@ -722,6 +722,34 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   await restoreIntoEmptyDatabase(target.db,backup,{allowEmptyRestore:true});
   assert.equal((await target.db.prepare('SELECT title FROM matrix_recordings WHERE id=?').bind(longId).first()).title,'宏观经济学 第 7 讲');
   assert.equal((await target.db.prepare('SELECT count(*) AS n FROM matrix_recording_segments WHERE recording_id=?').bind(diaryId).first()).n,1);
+
+  await t.test('日记点重试能重转空白与稀疏识别，未打开日记时保持旧行为，失败不丢原声和已有文字',async()=>{
+    for(const first of ['','words only','原话很短']) {
+      const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('simulated diary');
+      let answer=first,calls=0;
+      const upstream={REVIEW_AI_FETCH:async()=>{calls++;return Response.json({text:answer});}};
+      await call('/recordings',{method:'POST',json:{id,mode:'diary',started_at:started}});
+      await call(path+'/segments/1',{method:'PUT',raw,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'62000'}},upstream);
+      const prior=(await call(path+'/finish',{method:'POST'})).data;
+      assert.equal(prior.status,'failed');
+      const retry=()=>call(path+'/retry/1',{method:'POST'},upstream);
+      assert.equal((await retry()).data.status,'failed');
+      assert.equal(calls,1);
+      Object.assign(upstream,{DIARY_PAGE:'1',PUBLIC_BUSINESS_MODE:'1'});
+      answer='';
+      const empty=await retry();
+      assert.equal(empty.data.status,'failed');
+      assert.equal(empty.data.transcript,prior.transcript);
+      assert.equal(calls,2);
+      answer='这次完整听到了虚构的故事，沿着小河，燕子飞回屋檐底下。';
+      const saved=(await retry()).data;
+      assert.equal(saved.status,'done');
+      assert.equal(saved.transcript,answer);
+      assert.equal(saved.confirmation,null);
+      assert.equal(calls,3);
+      assert.deepEqual((await call(path+'/audio')).bytes,raw);
+    }
+  });
 });
 
 test('30 天内有 200 条录音时能打开列表和搜索 101 条结果，分段数仍然准确',async t=>{

@@ -22,7 +22,7 @@ function file(id,path,text) {
 }
 const read=f=>f.bytes;
 const dir='01-语音速记/2020-01/2020-01-03_海浪_000001';
-const raw='\uFEFF# 测试\r\n  第一行\r\n海风  \n\n';
+const raw='\uFEFF# 测试\r\n  第一行\r\n海风  \n\n![[旧资料/春游.note.pdf]]\n[原件](../originals/春游.note)\n';
 const sidecar=info=>'# 本条说明\n\n```json\n'+JSON.stringify(info)+'\n```\n';
 
 test('0034 建表和归档副本内容均不改变 v22 备份表清单与校验规则',async t=>{

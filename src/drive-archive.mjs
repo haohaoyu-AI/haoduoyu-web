@@ -118,6 +118,7 @@ function playable(id,files) {
 function diarySummary(text) {
   const visible=text.replace(/^\uFEFF/,'').replace(/^---[ \t]*\r?\n[\s\S]*?(?:\n---(?:\r?\n|$)|$)/,'')
     .replace(/<!--[\s\S]*?(?:-->|$)/g,'').replace(/^#{1,6}[ \t]+.*$/gm,'')
+    .replace(/!\[\[[^\]\n]*(?:\]\]|$)/g,'').replace(/^[ \t]*\[原件\]\([^\n]*\)[ \t]*$/gm,'')
     .replace(/!?(?:\[([^\]\n]*)\]\([^\n)]*\))/g,'$1').replace(/!?\[\[([^\]\n]+)\]\]/g,(_,s)=>s.split('|').at(-1)).replace(/[*_`]/g,'')
     .replace(/\s+/g,' ').trim();
   const chars=Array.from(visible);

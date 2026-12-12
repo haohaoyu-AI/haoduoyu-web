@@ -77,6 +77,51 @@ test('随手记有文字待保存时显示待确认，保留自定义标题和�
   assert.equal(app.run("itemTitle({ mode: 'note', status: 'failed' })"), '随手记（还没转成文字）');
 });
 
+test('开始录课交给手机后提前返回，两节课都能开始，日记开关不影响第二次', async () => {
+  for (const diaryPage of [false,true]) {
+    const {run,shared} = await client();
+    run(`init_recording_library();
+      Object.assign(state,{recordingLibrary:true,diaryPage:${diaryPage},lectureScope:'phone'});
+      document.getElementById = document.querySelector = () => null;
+      paintSheet = () => {};
+      savedMode = () => 'long';
+      setTimeout = fn => fn();
+      if (typeof hasLectureBridge === 'function') {
+        hasLectureBridge = () => true;
+        lectureCommand = action => shared.calls.push(action);
+      }`);
+    // 独立日记分支还没有手机桥，模拟其在选好模式后的提前返回。合入长录音后直接走真实分支。
+    if (!run("typeof hasLectureBridge === 'function'")) {
+      const code = run('startRecording.toString()').replace(/rememberMode\(\w+\.mode\);/,
+        "$& shared.calls.push('start'); return;");
+      assert.match(code,/shared.calls.push/);
+      run(code);
+    }
+    for (let n=1;n<=2;n++) {
+      await run('openSheet(); startRecording()');
+      assert.equal(run('starting'),false,'手机接管后不能占着网页麦克风的启动锁');
+      assert.deepEqual(shared.calls,Array(n).fill('start'));
+      run('closeSheet()');
+    }
+  }
+});
+
+test('已有录音库等到日记开关后重画，筛选时不漏掉只在手机上的录音', async () => {
+  const {run,shared} = await client();
+  run(`init_recording_library();
+    state.recordingLibrary = true;
+    const section = {dataset:{}}, notesRoot = {querySelector:() => section};
+    paintShell = () => shared.calls.push(state.diaryPage);
+    paintList = applyDetailChrome = refresh = () => {};
+    libraryDays = () => [{day:'2026-12-12',items:[{id:'only-phone',mode:'long',source:'app',business_day:'2026-12-12'}]}];
+    render(notesRoot); render(notesRoot);`);
+  assert.equal(run("visibleGroups()[0].items[0].id"),'only-phone');
+  run("state.diaryPage = true; render(notesRoot); render(notesRoot); ui.filter = 'long';");
+  assert.equal(run("visibleGroups()[0].items[0].id"),'only-phone');
+  assert.deepEqual(shared.calls,[false,true]);
+  assert.equal(run("ui.source = 'dedao'; visibleGroups().length"),0);
+});
+
 test('offline reupload posts finish only after every segment is stored', async () => {
   const app = await client();
   const blob = new Blob(['webm'], { type: 'audio/webm' });

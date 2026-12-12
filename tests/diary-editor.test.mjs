@@ -6,14 +6,14 @@ const day = '2026-12-12', typed = '/diary-inputs/' + day, voice = '/recordings/t
 const fail = (code,message = '操作未完成',status = 409) => Object.assign(new Error(message),{code,status});
 
 // 用和编辑框相同的事件处理器检查请求、回执和冲突后的输入，不读取真实日记。
-function editor(field,record,answer) {
+function editor(field,record,answer,options={}) {
   const calls = [], saved = [], input = {value:record?.[field] ?? '',focus() {}}, error = {scrollIntoView() {}};
   const button = {}, latest = {}, keep = {}, use = {};
   const panel = {hidden:true,querySelector:key => ({'.dj-latest':latest,'[data-keep]':keep,'[data-use]':use})[key]};
   const nodes = {'.input':input,'.primary':button,'[role="alert"]':error,'.dj-conflict':panel};
   const root = {querySelector:key => nodes[key],isConnected:true};
   const path = field === 'transcript' ? voice + '/transcript' : typed;
-  wireDiaryEditor({root,field,record,path,onSaved:value => saved.push(value),request:async (url,opts) => {
+  wireDiaryEditor({root,field,record,path,onSaved:value => saved.push(value),...options,request:async (url,opts) => {
     calls.push({url,...opts});
     return answer ? answer(url,opts) : {[field]:opts.body[field],version:opts.body.version + 1};
   }});
@@ -22,8 +22,74 @@ function editor(field,record,answer) {
     input.oninput?.();
     await button.onclick?.();
   }
-  return {calls,saved,input,error,button,panel,latest,keep,use,submit};
+  return {root,calls,saved,input,error,button,panel,latest,keep,use,submit};
 }
+
+function browser(t) {
+  const rows = new Map();
+  for (const name of ['localStorage','sessionStorage']) {
+    const before = Object.getOwnPropertyDescriptor(globalThis,name);
+    const data = new Map();
+    Object.defineProperty(globalThis,name,{configurable:true,value:{
+      setItem:(k,v) => data.set(k,v),getItem:k => data.get(k) ?? null,removeItem:k => data.delete(k)
+    }});
+    t.after(() => before ? Object.defineProperty(globalThis,name,before) : delete globalThis[name]);
+    rows.set(name,data);
+  }
+  return rows;
+}
+
+test('打字稿和转写关框后分别恢复，原版本过期先比较，确认保存后才清本机草稿',async t => {
+  const storage = browser(t);
+  const owner = '仿真窗口',record = {text:'原打字稿',transcript:'原话',version:2,status:'done'};
+  for (const field of ['text','transcript']) {
+    const ui = editor(field,record,null,{owner});
+    ui.input.value = '未保存的' + field;
+    ui.input.oninput();
+    ui.root.isConnected = false;
+    assert.equal(editor(field,record,null,{owner:'其他账号'}).input.value,record[field]);
+  }
+  for (const field of ['text','transcript']) {
+    const ui = editor(field,{...record,[field]:'别处已保存',version:3},null,{owner});
+    assert.equal(ui.input.value,'未保存的' + field);
+    assert.equal(ui.panel.hidden,false);
+    assert.equal(ui.latest.textContent,'别处已保存');
+    assert.equal(ui.calls.length,0);
+    ui.keep.onclick();
+    await ui.button.onclick();
+    assert.equal(ui.calls[0].body.version,3);
+    assert.equal(ui.calls[0].body[field],'未保存的' + field);
+  }
+  for (const data of storage.values()) assert.equal(data.size,0);
+});
+
+test('保存途中关闭，迟到的成功不删新草稿，失败会提示，空稿也能恢复',async t => {
+  const storage = browser(t);
+  const notices = [],opts = {owner:'仿真慢网',onFailed:msg => notices.push(msg)};
+  const record = {text:'草稿原文',version:2};
+  let resolve;
+  const ui = editor('text',record,() => new Promise(done => {resolve=done;}),opts);
+  const pending = ui.submit('关闭前');
+  ui.root.isConnected = false;
+  const next = editor('text',record,null,opts);
+  assert.equal(next.input.value,'关闭前');
+  next.input.value = '关闭后又输入';
+  next.input.oninput();
+  resolve({text:'关闭前',version:3});
+  await pending;
+  for (const data of storage.values()) assert.equal(JSON.parse([...data.values()][0]).value,'关闭后又输入');
+  const failed = editor('text',record,async () => { throw fail('NETWORK_UNAVAILABLE'); },opts);
+  assert.equal(failed.input.value,'关闭后又输入');
+  const rejected = failed.submit('');
+  failed.root.isConnected = false;
+  await rejected;
+  assert.match(notices[0],/草稿/);
+  const retry = editor('text',record,null,opts);
+  assert.equal(retry.input.value,'');
+  await retry.button.onclick();
+  assert.equal(retry.calls[0].body.save_id,failed.calls[0].body.save_id);
+  for (const data of storage.values()) assert.equal(data.size,0);
+});
 
 test('已有打字稿可清空，新空稿、未读取的稿件和空转写不发请求，标题仍可清空',async () => {
   for (const field of ['text','title']) {
@@ -110,6 +176,7 @@ test('上限、已过日期和新版读取失败都不会清掉输入，网络�
     assert.equal(ui.panel.hidden,true);
     assert.equal(ui.calls.length,code === 'VERSION_CONFLICT' ? 2 : 1);
     assert.ok(ui.error.textContent);
+    if (code === 'DIARY_LIMIT') assert.match(ui.error.textContent,/还能清空一次/);
     assert.deepEqual(ui.saved,[]);
   }
   const ui = editor('text',{text:'旧稿',version:1},() => {

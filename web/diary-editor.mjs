@@ -1,6 +1,7 @@
 import {$,e} from './core/dom.mjs';
+import {diaryDraft} from './diary-drafts.mjs';
 
-const recoveryGuide = 'https://github.com/haohaoyu-AI/haoduoyu-web/blob/7204bbe1a7d2500a86c2de9b47621e454aa78f6c/docs/drive-archive-operations.md';
+const recoveryGuide = 'https://github.com/haohaoyu-AI/haoduoyu-web/blob/493d27a627409bf11f92bf5f3c3d0caf20a97f47/docs/drive-archive-operations.md';
 export function diaryEditorBody(editor,field,date) {
   // 公开接口只返回今天的最新版。旧稿由站长在本机取出，页面不接收备份。
   const recovery = field !== 'text' ? '' : `<details class="dj-recovery"><summary>找回旧稿</summary>
@@ -15,22 +16,21 @@ export function diaryEditorBody(editor,field,date) {
 }
 export const editableVoice = row => row.transcript && row.status === 'done' && row.audio_store !== 'drive' && row.drive_state !== 'done';
 
-function saveProblem(err) {
+function saveProblem(err,record) {
   if (err.code === 'PRIVATE_TEXT') {
     // 只显示类型，避免把疑似凭据再写进提示。
     const types = ['密码','证件号码','银行卡号','接口密钥'].filter(type => err.message.includes(type));
     return '没保存。日记会公开，文字里可能有' + (types.join('、') || '私人信息') + '。请删掉或用星号遮住后再保存。';
   }
-  if (err.code === 'DIARY_LIMIT') return '今天已保存 200 版，不能再保存了。请先复制保留这次的文字。';
+  if (err.code === 'DIARY_LIMIT') return '今天已保存 200 版。' + (record.text ? '还能清空一次现稿。' : '') + '请先复制保留这次的文字。';
   if (err.code === 'DIARY_TOO_LARGE' || err.status === 413) return '文字太长，没保存。请先复制保留原稿，再缩短文字。';
   if (err.code === 'DIARY_CLOSED') return '没保存。' + err.message;
   if ([401,403,404,405].includes(err.status)) return '暂时无法保存，写好的文字请先复制保留。';
   return '未确认保存。' + err.message;
 }
 
-async function compareLatest({root,field,path,request}, choose) {
+function compareLatest({root,field},choose,latest) {
   const error = $('[role="alert"]',root);
-  const latest = await request(path.replace(/\/transcript$/, '')).catch(() => null);
   if (!root.isConnected) return;
   if (!Number.isSafeInteger(latest?.version) || typeof latest[field] !== 'string') {
     error.textContent = '文字已在别处更新，暂时读不到新版。请先复制保留输入，再刷新核对。';
@@ -42,6 +42,7 @@ async function compareLatest({root,field,path,request}, choose) {
   }
   error.textContent = '文字已在别处更新，这次没保存。你的输入还在上面，请先核对再选择。';
   const panel = $('.dj-conflict',root);
+  $('.primary',root).hidden = $('.primary',root).disabled = true;
   $('.dj-latest',panel).textContent = latest[field] || '（已清空）';
   panel.hidden = false;
   $('[data-keep]',panel).onclick = () => choose(latest,false);
@@ -50,19 +51,26 @@ async function compareLatest({root,field,path,request}, choose) {
 }
 
 export function wireDiaryEditor(options) {
-  const {root,field,path,request,onSaved} = options;
+  const {root,field,path,request,onSaved,owner,onFailed} = options;
   let record = options.record, attempt;
   const writing = field === 'text' || field === 'transcript';
   const input = $('.input',root), button = $('.primary',root), error = $('[role="alert"]',root), panel = $('.dj-conflict',root);
-  input.focus();
-  if (!record) {
-    error.textContent = '暂时无法保存，写好的文字请先复制保留。';
-    button.disabled = true;
-    return;
+  const draft = writing && owner ? diaryDraft(owner,path) : null;
+  let row = draft?.load();
+  if (row) {
+    input.value = row.value;
+    error.textContent = '已找回这台设备上的草稿，还没保存到网站。';
   }
-  const clearing = () => field === 'text' && record.text && !input.value.trim();
+  input.focus();
+  const clearing = () => field === 'text' && record?.text && !input.value.trim();
   function updateLabel() {
     button.textContent = clearing() ? '清空打字稿' : '保存';
+  }
+  function remember() {
+    if (!draft) return;
+    row = {id:crypto.randomUUID(),value:input.value,version:record?.version ?? null};
+    if (!panel.hidden) row.version = null;
+    if (!draft.write(row)) error.textContent = '设备无法保留草稿，刷新或离开网站前请先复制文字。';
   }
   function choose(latest,useLatest) {
     record = latest;
@@ -71,11 +79,18 @@ export function wireDiaryEditor(options) {
     panel.hidden = true;
     button.hidden = button.disabled = false;
     error.textContent = '';
+    remember();
     updateLabel();
     input.focus();
   }
-  input.oninput = updateLabel;
+  input.oninput = () => { updateLabel(); remember(); };
   updateLabel();
+  if (!record) {
+    error.textContent = '暂时无法保存，写好的文字请先复制保留。';
+    button.disabled = true;
+    return;
+  }
+  if (row && row.version !== record.version) compareLatest(options,choose,record);
   button.onclick = async () => {
     if (button.disabled || !panel.hidden) return;
     const trimmed = input.value.trim();
@@ -85,14 +100,20 @@ export function wireDiaryEditor(options) {
     error.textContent = '';
     try {
       if (record.can_edit === false) throw new Error('这天不能再修改了');
-      if (attempt?.[field] !== value) attempt = {[field]:value,version:record.version,save_id:crypto.randomUUID()};
+      if (draft && row?.value !== input.value) remember();
+      if (attempt?.[field] !== value) attempt = {[field]:value,version:record.version,save_id:row?.id || crypto.randomUUID()};
+      const draftId = row?.id;
       const saved = await request(path,{method:'PUT',body:attempt});
       if (saved?.[field] !== value || (writing && saved.version !== record.version + 1))
         throw new Error('没有收到保存确认，请再试一次');
-      if (root.isConnected) await onSaved(clearing() ? '已清空打字稿' : '已保存');
+      draft?.acknowledge(draftId);
+      if (writing || root.isConnected) await onSaved(clearing() ? '已清空打字稿' : '已保存');
     } catch (err) {
-      if (writing && ['VERSION_CONFLICT','IDEMPOTENCY_CONFLICT'].includes(err.code)) await compareLatest(options,choose);
-      else error.textContent = writing ? saveProblem(err) : '未确认保存。' + err.message;
+      if (writing && ['VERSION_CONFLICT','IDEMPOTENCY_CONFLICT'].includes(err.code)) {
+        const latest = await request(path.replace(/\/transcript$/, '')).catch(() => null);
+        compareLatest(options,choose,latest);
+      } else error.textContent = writing ? saveProblem(err,record) : '未确认保存。' + err.message;
+      if (writing && !root.isConnected) onFailed?.('日记还没确认保存，重新打开编辑框可核对草稿。');
     } finally {
       input.disabled = false;
       button.hidden = button.disabled = !panel.hidden;
