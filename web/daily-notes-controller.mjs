@@ -86,7 +86,10 @@ function captureNotesDrafts(legacy, entries, category, fresh = null) {
     // A recovered snapshot remains available even after its explicit save succeeds.
     if (kind === 'note_entry' && item.recoveredBaseline && !noteDraftNeedsAttention(item)) continue;
     const recoveryProof=kind === 'note_entry' ? entryRecoveryGuard.proof(item) : null;
+    const source = kind === 'note_entry' && item.recoveredBaseline && !recoveryProof && item.dirty && !item.pending &&
+      entryRecoveryGuard.source(item);
     rows.push({kind, category, ...Object.fromEntries(draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]])),
+      ...(source ? {recoverySource:{actor:localDraftActor(offline), source}} : {}),
       ...(recoveryProof ? {recoveryProof} : {})});
   }
   return offline.retainDrafts(rows);
@@ -141,10 +144,16 @@ function scheduleArchiveRefresh(expected, force = false) {
     await showRetainedArchive();
   }, 300);
 }
-function verifiedDraftActor(offline) {
+// Going offline clears verifiedScope. A same-scope backup may still record its
+// source, but confirming a PUT or skipping recovery requires live verification.
+function localDraftActor(offline) {
   const {scope, verifiedScope, identity} = offline.state;
-  return scope && scope === verifiedScope && identity?.id && state.me?.id && identityFingerprint(identity) === identityFingerprint(state.me)
-    ? identityFingerprint(identity) : '';
+  if (!scope || verifiedScope && verifiedScope !== scope || !identity?.id || !state.me?.id) return '';
+  const actor = identityFingerprint(identity);
+  return actor === identityFingerprint(state.me) ? actor : '';
+}
+function verifiedDraftActor(offline) {
+  return offline.state.verifiedScope ? localDraftActor(offline) : '';
 }
 async function visibleArchive() {
   const identity = notesIdentityNow(), revision = notesDraftRevision;
@@ -420,9 +429,12 @@ function openCategoryNotes(category, expected) {
     },
     onChange: changed, onSaved: (date, confirmed, proof) => {
       if (expected !== notesIdentityNow()) return;
-      if (confirmed?.recoveredBaseline && proof?.operation.kind === 'put' && proof.operation.uncertain) {
+      if (confirmed?.recoveredBaseline && proof?.operation.kind === 'put') {
         const offline = getOfflineRuntime(), actor = offline && verifiedDraftActor(offline);
-        if (actor) void offline.confirmRecoveredPut(proof, actor,
+        const source = entryRecoveryGuard.source(confirmed);
+        const advanced = confirmed.recoveredBaseline.version === proof.value.version &&
+          confirmed.recoveredBaseline.contentHash === proof.value.content_hash;
+        if (actor && (proof.operation.uncertain || source && advanced)) void offline.confirmRecoveredPut({...proof, source}, actor,
           () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)).catch(() => {});
       }
       if (confirmed) confirmVoiceNote(confirmed, proof.operation);

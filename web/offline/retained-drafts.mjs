@@ -81,11 +81,14 @@ export function createEntryRecoveryGuard(fields) {
   return {
     remember(item,record) {
       if(item&&typeof record?.key==='string'&&typeof record?.write_id==='string')
-        restored.set(item,{signature:signature(item),key:record.key,write_id:record.write_id});
+        restored.set(item,{signature:signature(item),record:structuredClone(record)});
     },
+    // A later explicit send can supersede this exact source even after edits.
+    // Only an unchanged draft may still use proof() to skip a backup.
+    source(item) { return restored.get(item)?.record; },
     proof(item) {
       const saved=restored.get(item);
-      return saved&&saved.signature===signature(item)?{key:saved.key,write_id:saved.write_id}:null;
+      return saved&&saved.signature===signature(item)?{key:saved.record.key,write_id:saved.record.write_id}:null;
     }
   };
 }
