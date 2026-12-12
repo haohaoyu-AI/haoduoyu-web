@@ -652,25 +652,21 @@ async function listRecordings(db,request,env,origin,owner) {
   const end=before?shiftDay(before,-1):today;
   const start=shiftDay(end,-29);
   const like='%'+q.replace(/[\\%_]/g,ch=>'\\'+ch)+'%';
-  let sql='SELECT * FROM matrix_recordings WHERE user_id=?';
+  // 按录音编号直接统计分段，避免把全部编号传进同一条查询。
+  let sql=`SELECT r.*,(SELECT count(*) FROM matrix_recording_segments WHERE recording_id=r.id) AS segment_count
+    FROM matrix_recordings r WHERE user_id=?`;
   const args=[owner];
   if(deleted){sql+=' AND deleted_at IS NOT NULL AND deleted_at>=?';args.push(Date.now()-KEEP_MS);}
   else {sql+=' AND deleted_at IS NULL AND business_day>=? AND business_day<=?';args.push(start,end);}
   if(mode){sql+=' AND mode=?';args.push(mode);}
   if(q){sql+=" AND (ifnull(title,'') LIKE ? ESCAPE '\\' OR ifnull(transcript,'') LIKE ? ESCAPE '\\')";args.push(like,like);}
-  sql+=' ORDER BY business_day DESC, started_at DESC LIMIT 200';
+  sql+=' ORDER BY business_day DESC, started_at DESC LIMIT 1000';
   const rows=(await db.prepare(sql).bind(...args).all()).results;
-  const counts=new Map();
-  if(rows.length) {
-    const marks=rows.map(()=>'?').join(',');
-    for(const seg of (await db.prepare('SELECT recording_id,count(*) AS n FROM matrix_recording_segments WHERE recording_id IN ('+marks+') GROUP BY recording_id').bind(...rows.map(row=>row.id)).all()).results)
-      counts.set(seg.recording_id,seg.n);
-  }
   const days=[];
   for(const row of rows) {
     let group=days.find(item=>item.day===row.business_day);
     if(!group){group={day:row.business_day,label:dayGroupLabel(row.business_day,today),items:[]};days.push(group);}
-    group.items.push(view(row,Array.from({length:counts.get(row.id)||0}),false));
+    group.items.push(view(row,Array.from({length:row.segment_count}),false));
   }
   const failed=(await db.prepare("SELECT count(*) AS n FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND status='failed'").bind(owner).first()).n;
   const more=!deleted&&(await db.prepare('SELECT id FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND business_day<? LIMIT 1').bind(owner,start).first());

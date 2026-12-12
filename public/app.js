@@ -12983,7 +12983,9 @@ function findItem(id2) {
 }
 function itemTitle(item) {
   if (item.title) return item.title;
-  if (item.mode === "note" && item.status === "failed") return "随手记（还没转成文字）";
+  if (item.mode === "note" && item.status === "failed") {
+    return item.confirmation === "save-note" ? "随手记（待确认）" : "随手记（还没转成文字）";
+  }
   if (item.mode === "diary") return monthDay(item.business_day) + " 的日记";
   if (item.mode === "note") return item.preview || "随手记";
   return "长录音";
