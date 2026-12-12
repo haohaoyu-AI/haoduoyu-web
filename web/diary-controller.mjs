@@ -7,6 +7,7 @@ import {toast} from './ui/toast.mjs';
 import {recordingLibraryHooks} from './recording-hooks.mjs';
 import {dayData, diaryList, monthData, inputPath, todayHit} from './diary-data.mjs';
 import {audioSource} from './drive-recordings.mjs';
+import {diaryEditorBody,editableVoice,wireDiaryEditor} from './diary-editor.mjs';
 import {diaryDay, diaryMonths, diarySearch, audioTime} from './pages/diary.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
@@ -147,7 +148,7 @@ async function diaryAction(view,target,event) {
     if (!await showDay(view,dailyNotesToday())) return;
   }
   if (dj === 'edit') {
-    const voices = view.data.recordings.filter(row => row.transcript && row.status === 'done' && row.audio_store !== 'drive');
+    const voices = view.data.recordings.filter(editableVoice);
     if (!voices.length) return editField(view,'type');
     openModal('改文字', `<div class="dj-results"><button class="dj-btn">打字写</button>
       ${voices.map(item => `<button class="dj-hit">${e(item.transcript.slice(0,45))}</button>`).join('')}</div>`);
@@ -169,37 +170,16 @@ function editField(view,kind,voice) {
     <option value="">没打分</option>${Array.from({length:10},(_,i) =>
     `<option value="${i+1}"${value === i+1 ? ' selected' : ''}>${i+1} 分</option>`).join('')}</select>`
     : field === 'title' ? `<input class="input" aria-label="小标题" maxlength="40" value="${e(value)}">`
-    : `<textarea class="input" rows="9" aria-label="${label}">${e(value)}</textarea>`;
-  openModal(label,`<div class="dj-editor">${editor}<p class="form-message" role="alert"></p>
-    <button type="button" class="btn primary">保存</button></div>`);
-  const root = $('.dj-editor'), button = $('button',root), input = $('.input',root), error = $('[role="alert"]',root);
-  input.focus();
-  // 打字稿没读到时没有可比对的版本，不能把空白当成一篇新稿覆盖。
-  if (kind === 'type' && !record) {
-    error.textContent = '暂时无法保存，写好的文字请先复制保留。';
-    button.disabled = true;
-    return;
-  }
-  let attempt;
-  button.onclick = async () => {
-    const text = field === 'score' ? Number(input.value) : input.value.trim();
-    if (!text && field !== 'title') { error.textContent = '请先填写内容'; return; }
-    input.disabled = button.disabled = true;
-    try {
-      if (record?.can_edit === false) throw new Error('这天不能再修改了');
-      if (!record) throw new Error('没有读到原来的内容，请刷新后再试');
-      if (attempt?.[field] !== text) attempt = {[field]:text,version:record?.version ?? 0,save_id:crypto.randomUUID()};
-      const saved = await api(path,{method:'PUT',body:attempt});
-      if (saved?.[field] !== text) throw new Error('没有收到保存确认，请再试一次');
-      if (!root.isConnected || !active(view)) return;
-      closeModal();
-      toast('已保存');
-      await showDay(view,date);
-    } catch (err) {
-      const unavailable = ['type','transcript'].includes(kind) && [401,403,404,405].includes(err.status);
-      error.textContent = unavailable ? '暂时无法保存，写好的文字请先复制保留。' : '未确认保存。' + err.message;
-    } finally { input.disabled = button.disabled = false; }
-  };
+    : `<textarea class="input" rows="9" aria-label="${label}"></textarea>`;
+  openModal(label,diaryEditorBody(editor,field,date));
+  const root = $('.dj-editor');
+  if ($('textarea',root)) $('textarea',root).value = value;
+  wireDiaryEditor({root,field,path,record,request:api,onSaved:message => {
+    if (!active(view)) return;
+    closeModal();
+    toast(message);
+    return showDay(view,date);
+  }});
 }
 
 function playDiary(view,button,event) {

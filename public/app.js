@@ -12883,6 +12883,111 @@ var init_diary_data = __esm({
   }
 });
 
+// web/diary-editor.mjs
+function diaryEditorBody(editor, field2, date2) {
+  const recovery = field2 !== "text" ? "" : `<details class="dj-recovery"><summary>找回旧稿</summary>
+    <p>站长可以用本人的业务备份，在自己电脑上按 ${e(date2)} 找回旧稿。请勿上传备份。</p>
+    <p>核对后，把需要的文字粘贴到上面。点保存后，日记会公开。</p>
+    <a href="${recoveryGuide}#从备份取回打字稿" target="_blank" rel="noopener noreferrer">查看找回步骤</a></details>`;
+  return `<div class="dj-editor">${editor}<p class="form-message" role="alert"></p>
+    <button type="button" class="btn primary">保存</button>
+    <div class="dj-conflict" hidden><strong>网站最新版</strong><div class="dj-latest" tabindex="0"></div>
+      <button type="button" class="btn" data-keep>保留我的文字</button>
+      <button type="button" class="btn" data-use>改用网站版本</button></div>${recovery}</div>`;
+}
+function saveProblem(err) {
+  if (err.code === "PRIVATE_TEXT") {
+    const types3 = ["密码", "证件号码", "银行卡号", "接口密钥"].filter((type) => err.message.includes(type));
+    return "没保存。日记会公开，文字里可能有" + (types3.join("、") || "私人信息") + "。请删掉或用星号遮住后再保存。";
+  }
+  if (err.code === "DIARY_LIMIT") return "今天已保存 200 版，不能再保存了。请先复制保留这次的文字。";
+  if (err.code === "DIARY_TOO_LARGE" || err.status === 413) return "文字太长，没保存。请先复制保留原稿，再缩短文字。";
+  if (err.code === "DIARY_CLOSED") return "没保存。" + err.message;
+  if ([401, 403, 404, 405].includes(err.status)) return "暂时无法保存，写好的文字请先复制保留。";
+  return "未确认保存。" + err.message;
+}
+async function compareLatest({ root: root3, field: field2, path, request: request2 }, choose2) {
+  const error2 = $('[role="alert"]', root3);
+  const latest2 = await request2(path.replace(/\/transcript$/, "")).catch(() => null);
+  if (!root3.isConnected) return;
+  if (!Number.isSafeInteger(latest2?.version) || typeof latest2[field2] !== "string") {
+    error2.textContent = "文字已在别处更新，暂时读不到新版。请先复制保留输入，再刷新核对。";
+    return;
+  }
+  if (field2 === "transcript" && !editableVoice(latest2)) {
+    error2.textContent = "录音还没完成或已经归档，不能再改转写。请复制保留你的文字。";
+    return;
+  }
+  error2.textContent = "文字已在别处更新，这次没保存。你的输入还在上面，请先核对再选择。";
+  const panel2 = $(".dj-conflict", root3);
+  $(".dj-latest", panel2).textContent = latest2[field2] || "（已清空）";
+  panel2.hidden = false;
+  $("[data-keep]", panel2).onclick = () => choose2(latest2, false);
+  $("[data-use]", panel2).onclick = () => choose2(latest2, true);
+  error2.scrollIntoView({ block: "nearest" });
+}
+function wireDiaryEditor(options3) {
+  const { root: root3, field: field2, path, request: request2, onSaved } = options3;
+  let record = options3.record, attempt;
+  const writing = field2 === "text" || field2 === "transcript";
+  const input = $(".input", root3), button3 = $(".primary", root3), error2 = $('[role="alert"]', root3), panel2 = $(".dj-conflict", root3);
+  input.focus();
+  if (!record) {
+    error2.textContent = "暂时无法保存，写好的文字请先复制保留。";
+    button3.disabled = true;
+    return;
+  }
+  const clearing = () => field2 === "text" && record.text && !input.value.trim();
+  function updateLabel() {
+    button3.textContent = clearing() ? "清空打字稿" : "保存";
+  }
+  function choose2(latest2, useLatest) {
+    record = latest2;
+    attempt = null;
+    if (useLatest) input.value = latest2[field2];
+    panel2.hidden = true;
+    button3.hidden = button3.disabled = false;
+    error2.textContent = "";
+    updateLabel();
+    input.focus();
+  }
+  input.oninput = updateLabel;
+  updateLabel();
+  button3.onclick = async () => {
+    if (button3.disabled || !panel2.hidden) return;
+    const trimmed = input.value.trim();
+    if (!trimmed && field2 !== "title" && !clearing()) {
+      error2.textContent = "请先填写内容";
+      return;
+    }
+    const value = field2 === "score" ? Number(trimmed) : writing && trimmed ? input.value : trimmed;
+    input.disabled = button3.disabled = true;
+    error2.textContent = "";
+    try {
+      if (record.can_edit === false) throw new Error("这天不能再修改了");
+      if (attempt?.[field2] !== value) attempt = { [field2]: value, version: record.version, save_id: crypto.randomUUID() };
+      const saved = await request2(path, { method: "PUT", body: attempt });
+      if (saved?.[field2] !== value || writing && saved.version !== record.version + 1)
+        throw new Error("没有收到保存确认，请再试一次");
+      if (root3.isConnected) await onSaved(clearing() ? "已清空打字稿" : "已保存");
+    } catch (err) {
+      if (writing && ["VERSION_CONFLICT", "IDEMPOTENCY_CONFLICT"].includes(err.code)) await compareLatest(options3, choose2);
+      else error2.textContent = writing ? saveProblem(err) : "未确认保存。" + err.message;
+    } finally {
+      input.disabled = false;
+      button3.hidden = button3.disabled = !panel2.hidden;
+    }
+  };
+}
+var recoveryGuide, editableVoice;
+var init_diary_editor = __esm({
+  "web/diary-editor.mjs"() {
+    init_dom();
+    recoveryGuide = "https://github.com/haohaoyu-AI/haoduoyu-web/blob/7204bbe1a7d2500a86c2de9b47621e454aa78f6c/docs/drive-archive-operations.md";
+    editableVoice = (row) => row.transcript && row.status === "done" && row.audio_store !== "drive" && row.drive_state !== "done";
+  }
+});
+
 // web/pages/diary.mjs
 function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记">
@@ -13189,7 +13294,7 @@ async function diaryAction(view4, target, event) {
     if (!await showDay(view4, dailyNotesToday())) return;
   }
   if (dj === "edit") {
-    const voices = view4.data.recordings.filter((row) => row.transcript && row.status === "done" && row.audio_store !== "drive");
+    const voices = view4.data.recordings.filter(editableVoice);
     if (!voices.length) return editField(view4, "type");
     openModal("改文字", `<div class="dj-results"><button class="dj-btn">打字写</button>
       ${voices.map((item) => `<button class="dj-hit">${e(item.transcript.slice(0, 45))}</button>`).join("")}</div>`);
@@ -13208,41 +13313,16 @@ function editField(view4, kind, voice) {
   }[kind];
   const value = record?.[field2] ?? "";
   const editor = field2 === "score" ? `<select class="input" aria-label="今日打分">
-    <option value="">没打分</option>${Array.from({ length: 10 }, (_, i) => `<option value="${i + 1}"${value === i + 1 ? " selected" : ""}>${i + 1} 分</option>`).join("")}</select>` : field2 === "title" ? `<input class="input" aria-label="小标题" maxlength="40" value="${e(value)}">` : `<textarea class="input" rows="9" aria-label="${label}">${e(value)}</textarea>`;
-  openModal(label, `<div class="dj-editor">${editor}<p class="form-message" role="alert"></p>
-    <button type="button" class="btn primary">保存</button></div>`);
-  const root3 = $(".dj-editor"), button3 = $("button", root3), input = $(".input", root3), error2 = $('[role="alert"]', root3);
-  input.focus();
-  if (kind === "type" && !record) {
-    error2.textContent = "暂时无法保存，写好的文字请先复制保留。";
-    button3.disabled = true;
-    return;
-  }
-  let attempt;
-  button3.onclick = async () => {
-    const text = field2 === "score" ? Number(input.value) : input.value.trim();
-    if (!text && field2 !== "title") {
-      error2.textContent = "请先填写内容";
-      return;
-    }
-    input.disabled = button3.disabled = true;
-    try {
-      if (record?.can_edit === false) throw new Error("这天不能再修改了");
-      if (!record) throw new Error("没有读到原来的内容，请刷新后再试");
-      if (attempt?.[field2] !== text) attempt = { [field2]: text, version: record?.version ?? 0, save_id: crypto.randomUUID() };
-      const saved = await api(path, { method: "PUT", body: attempt });
-      if (saved?.[field2] !== text) throw new Error("没有收到保存确认，请再试一次");
-      if (!root3.isConnected || !active5(view4)) return;
-      closeModal();
-      toast("已保存");
-      await showDay(view4, date2);
-    } catch (err) {
-      const unavailable2 = ["type", "transcript"].includes(kind) && [401, 403, 404, 405].includes(err.status);
-      error2.textContent = unavailable2 ? "暂时无法保存，写好的文字请先复制保留。" : "未确认保存。" + err.message;
-    } finally {
-      input.disabled = button3.disabled = false;
-    }
-  };
+    <option value="">没打分</option>${Array.from({ length: 10 }, (_, i) => `<option value="${i + 1}"${value === i + 1 ? " selected" : ""}>${i + 1} 分</option>`).join("")}</select>` : field2 === "title" ? `<input class="input" aria-label="小标题" maxlength="40" value="${e(value)}">` : `<textarea class="input" rows="9" aria-label="${label}"></textarea>`;
+  openModal(label, diaryEditorBody(editor, field2, date2));
+  const root3 = $(".dj-editor");
+  if ($("textarea", root3)) $("textarea", root3).value = value;
+  wireDiaryEditor({ root: root3, field: field2, path, record, request: api, onSaved: (message2) => {
+    if (!active5(view4)) return;
+    closeModal();
+    toast(message2);
+    return showDay(view4, date2);
+  } });
 }
 function playDiary(view4, button3, event) {
   const item = view4.data.recordings[Number(button3.dataset.index)];
@@ -13323,6 +13403,7 @@ var init_diary_controller = __esm({
     init_recording_hooks();
     init_diary_data();
     init_drive_recordings();
+    init_diary_editor();
     init_diary();
     init_diary();
   }
