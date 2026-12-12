@@ -35,6 +35,7 @@ import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
 import {loadWidgetTags} from "./pages/widget-tags.mjs";
+import {recordingLibraryHooks} from "./recording-hooks.mjs";
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
@@ -302,14 +303,20 @@ function editingOutsideTodos() {
   return Boolean($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft());
 }
 function loadRecordingFlag(initEpoch) {
+  // 没问到之前按能录处理，录好的原声先留本机。慢网多等一会儿，反正不挡首屏。
+  if (state.recordingLibrary !== true) state.recordingLibrary = null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 800);
+  const timer = setTimeout(() => controller.abort(), 10000);
   api('/recordings/enabled', { signal: controller.signal }).then(flag => {
     if (initEpoch !== runtime.sessionEpoch) return;
     state.recordingLibrary = flag?.enabled === true;
     if (state.page === 'notes') paintDailyNotesPage();
+    else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
   }).catch(() => {
-    if (initEpoch === runtime.sessionEpoch) state.recordingLibrary = false;
+    if (initEpoch !== runtime.sessionEpoch) return;
+    window.addEventListener('online', () => {
+      if (initEpoch === runtime.sessionEpoch && state.recordingLibrary === null) loadRecordingFlag(initEpoch);
+    }, { once: true });
   }).finally(() => clearTimeout(timer));
 }
 async function init({ freshLogin = false } = {}) {
@@ -326,7 +333,7 @@ async function init({ freshLogin = false } = {}) {
     const me = await api("/auth/me");
     if (initEpoch !== runtime.sessionEpoch) return;
     state.me = me;
-    // 开关查询不挡住首屏。超时或失败都保持关闭，晚到了再补上录音标签。
+    // 开关查询不挡住首屏。晚到了再补上录音标签，失败了等联网再问。
     loadRecordingFlag(initEpoch);
     sessionStarted();
     if (me.publicBusiness && new URLSearchParams(location.search).get("page") === "login") {
