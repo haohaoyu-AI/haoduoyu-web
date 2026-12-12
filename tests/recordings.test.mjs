@@ -451,13 +451,26 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     }
   });
 
-  await t.test('汉字占三分之一也有效：Google 随手记保留短句；日记和长录音跳过外语段',async()=>{
-    for(const words of ['好','用GitHub Actions','API修好了','今天一起 review 了 GitHub 的 PR。','Привет, как дела?']) {
+  await t.test('Google 随手记汉字很少时留字待确认，不能自动写碎碎念',async()=>{
+    for(const words of ['买 iPhone 17 Pro Max','看Game of Thrones','看看 The Lord of the Rings','Привет, как дела?','This is a test.']) {
       const id=randomUUID(),path='/recordings/'+id;
       await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,transcript:words}});
       const {data}=await call(path+'/segments/1',{method:'PUT',raw:Buffer.from('google speech'),headers:{'Content-Type':'audio/webm'}});
-      const valid=words!=='Привет, как дела?';
-      assert.equal(data.transcript,valid?words:'');assert.equal(data.note_entry_id,valid?id:null);
+      assert.equal(data.transcript,words);assert.equal(data.confirmation,'save-note');assert.equal(data.note_entry_id,null);
+      assert.equal(await app.db.prepare('SELECT id FROM matrix_note_entries WHERE id=?').bind(id).first(),null);
+      if(words.includes('iPhone')) {
+        assert.equal((await call(path+'/confirm',{method:'POST'})).data.note_entry_id,id);
+        assert.equal((await app.db.prepare('SELECT text FROM matrix_note_entries WHERE id=?').bind(id).first()).text,words);
+      }
+    }
+  });
+
+  await t.test('汉字占三分之一也有效：Google 随手记保留短句；日记和长录音跳过外语段',async()=>{
+    for(const words of ['好','用GitHub Actions','API修好了','今天一起 review 了 GitHub 的 PR。']) {
+      const id=randomUUID(),path='/recordings/'+id;
+      await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,transcript:words}});
+      const {data}=await call(path+'/segments/1',{method:'PUT',raw:Buffer.from('google speech'),headers:{'Content-Type':'audio/webm'}});
+      assert.equal(data.transcript,words);assert.equal(data.note_entry_id,id);
     }
     for(const mode of ['diary','long']) {
       const id=randomUUID(),path='/recordings/'+id,words='上午开会讨论了 GitHub Actions，下午和同事一起 review 了新的 PR。';
@@ -558,7 +571,8 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal(rangedPart.status,206);
   assert.equal(rangedPart.bytes.compare(ranged.bytes),0);
 
-  const pending=await call('/recording-sync/pending',{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/pending'})});
+  const syncPending=()=>call('/recording-sync/pending',{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/pending'})});
+  const pending=await syncPending();
   assert.equal(pending.status,200);
   const packed=pending.data.items.find(item=>item.id===longId);
   assert.ok(packed);
@@ -652,8 +666,33 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal(removed.status,200);assert.ok(removed.data.deleted_at);assert.match(removed.data.status_label,/30 天内能找回/);
   const restored=await call('/recordings/'+noteId+'/restore',{method:'POST'});
   assert.equal(restored.status,200);assert.equal(restored.data.deleted_at,null);assert.equal(restored.data.version,3);
-  await app.db.prepare('UPDATE matrix_recordings SET started_at=? WHERE id=?').bind(Date.now()-8*DAY,noteId).run();
-  await call('/recording-sync/pending',{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1/recording-sync/pending'})});
+  await t.test('随手记超过 7 天，未转写、待确认或碎碎念编号无对应文字时仍能回听',async()=>{
+    await app.db.prepare('UPDATE matrix_recordings SET started_at=? WHERE id IN (?,?,?)').bind(started-40*DAY,failedId,otherFailed,noteId).run();
+    assert.equal((await syncPending()).status,200);
+    assert.equal((await call('/recordings')).status,200);
+    for(const [id,bytes] of [[failedId,[1,2,3]],[otherFailed,[4,5,6]],[noteId,'webm-note']]) {
+      assert.equal((await call('/recordings/'+id)).data.audio_store,'buffer');
+      assert.deepEqual((await call('/recordings/'+id+'/audio')).bytes,Buffer.from(bytes));
+    }
+    assert.equal((await call('/recordings/'+failedId+'/confirm',{method:'POST'})).data.note_entry_id,failedId);
+    await call('/recordings');
+    assert.equal((await call('/recordings/'+failedId+'/audio')).error.code,'AUDIO_MISSING');
+  });
+  await t.test('随手记仅有 Drive 路径不清原声，核验完成后才清缓存',async()=>{
+    const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('note for drive');
+    await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started-8*DAY}});
+    await call(path+'/segments/1',{method:'PUT',raw,headers:{'Content-Type':'audio/webm','X-Segment-Speech-Result':'empty'}});
+    // 网站随手记目前不走搬运队列，模拟缓存仍在时的归档状态。
+    await app.db.prepare("UPDATE matrix_recordings SET drive_state='pending',drive_path='好多鱼录音/随手记' WHERE id=?").bind(id).run();
+    await syncPending();
+    assert.deepEqual((await call(path+'/audio')).bytes,raw);
+    await app.db.prepare("UPDATE matrix_recordings SET drive_state='done' WHERE id=?").bind(id).run();
+    await syncPending();
+    assert.equal((await call(path)).data.audio_store,'drive');
+    assert.equal((await audio.prepare('SELECT count(*) AS n FROM recording_audio WHERE audio_key LIKE ?').bind(id+':%').first()).n,0);
+  });
+  assert.equal((await call('/note-entries/'+entryId,{method:'PUT',json:{category:'life',date:today,text:noteBody.transcript,version:0,save_id:randomUUID()}})).status,200);
+  await syncPending();
   const expired=await call('/recordings/'+noteId);
   assert.equal(expired.data.audio_store,'none');
   assert.match(expired.data.transcript,/取快递/);
