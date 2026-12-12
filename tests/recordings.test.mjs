@@ -747,6 +747,22 @@ test('30 天内有 200 条录音时能打开列表和搜索 101 条结果，分�
   }
 });
 
+test('30 天内有 1000 条录音时，第 200 条以后的录音也按顺序列出',async t=>{
+  const app=await fixture(t),session=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1'};
+  const now=Date.now();
+  await app.db.prepare(`WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<1000)
+    INSERT INTO matrix_recordings(id,user_id,mode,source,status,business_day,started_at,title)
+    SELECT printf('00000000-0000-4000-8000-%012d',i),?,'note','web','done',?,?-i,'随手记'||i FROM numbers`)
+    .bind(owner,beijingDay(now),now).run();
+  const response=await worker.fetch(new Request(app.origin+'/api/v1/recordings',{headers:{Cookie:session.cookie}}),env);
+  assert.equal(response.status,200);
+  const items=(await response.json()).data.days.flatMap(day=>day.items);
+  assert.equal(items.length,1000);
+  assert.deepEqual(items.map(item=>item.title),Array.from({length:1000},(_,i)=>'随手记'+(i+1)));
+});
+
 test('recording tables are created on first use and the flag query does not create them',async t=>{
   const app=await fixture(t,{migrationCount:33}),session=await app.login();
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;

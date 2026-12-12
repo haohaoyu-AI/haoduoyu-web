@@ -604,7 +604,7 @@ async function listRecordings(db,request,env,origin,owner) {
   const end=before?shiftDay(before,-1):today;
   const start=shiftDay(end,-29);
   const like='%'+q.replace(/[\\%_]/g,ch=>'\\'+ch)+'%';
-  // 按录音编号直接统计分段，避免把最多 200 个编号传进同一条查询。
+  // 按录音编号直接统计分段，避免把全部编号传进同一条查询。
   let sql=`SELECT r.*,(SELECT count(*) FROM matrix_recording_segments WHERE recording_id=r.id) AS segment_count
     FROM matrix_recordings r WHERE user_id=?`;
   const args=[owner];
@@ -612,7 +612,7 @@ async function listRecordings(db,request,env,origin,owner) {
   else {sql+=' AND deleted_at IS NULL AND business_day>=? AND business_day<=?';args.push(start,end);}
   if(mode){sql+=' AND mode=?';args.push(mode);}
   if(q){sql+=" AND (ifnull(title,'') LIKE ? ESCAPE '\\' OR ifnull(transcript,'') LIKE ? ESCAPE '\\')";args.push(like,like);}
-  sql+=' ORDER BY business_day DESC, started_at DESC LIMIT 200';
+  sql+=' ORDER BY business_day DESC, started_at DESC LIMIT 1000';
   const rows=(await db.prepare(sql).bind(...args).all()).results;
   const days=[];
   for(const row of rows) {
