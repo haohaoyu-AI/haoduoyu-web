@@ -508,6 +508,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(ai.calls.length,before+1);
     assert.equal((await finish('return=minimal')).data.status_label,'AI 整理好了');
     assert.equal((await finish('return=minimal')).data.status,'done');
+    assert.equal((await call(path)).data.attempts,0);
     assert.equal(ai.calls.length,before+2);
   });
   await t.test('a silent middle segment preserves speech on both sides and playback timing',async()=>{
@@ -982,7 +983,7 @@ test('日记只显示已存好，不根据归档或时间推断已经进了日�
   assert.equal(desktopOrganized('',null),null);
 });
 
-test('Android lecture keeps one ID, verifies the final manifest and never falls through to paid keys',async t=>{
+async function lectureFixture(t) {
   const app=await fixture(t),session=await app.login();
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
   const ai=fakeAi(),audio=audioDb(),kp=ed25519Keypair();
@@ -995,6 +996,11 @@ test('Android lecture keeps one ID, verifies the final manifest and never falls 
     const res=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,body,headers:{...auth,...headers}}),env);
     return {status:res.status,...await res.json()};
   };
+  return {app,owner,env,ai,call};
+}
+
+test('Android lecture keeps one ID, verifies the final manifest and never falls through to paid keys',async t=>{
+  const {app,owner,env,ai,call}=await lectureFixture(t);
   const flag=await call('/recordings/enabled','GET',undefined,{'X-Recording-Client':'android-v1'});
   assert.equal(flag.data.lecture.max_ms,10800000);
   assert.equal(flag.data.lecture.max_files,64);
@@ -1064,6 +1070,157 @@ test('Android lecture keeps one ID, verifies the final manifest and never falls 
   const target=await fixture(t,{bootstrap:false});
   await restoreIntoEmptyDatabase(target.db,backup,{allowEmptyRestore:true});
   assert.equal((await target.db.prepare('SELECT final_count FROM matrix_recording_lectures WHERE recording_id=?').bind(id).first()).final_count,36);
+});
+
+// Put the real retry and signed archive routes on a controllable clock. Only the model is stubbed.
+async function retryLecture(t,words) {
+  const {call,env,ai}=await lectureFixture(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const id=randomUUID(),path='/recordings/'+id,files=[];
+  const f={
+    speech:[],prompts:[],
+    transcribe:seq=>words[seq-1]===null?{error:{status:429}}:{text:words[seq-1]},
+    summarize:()=>({response:{one_line:'最新整理'}}),
+    finish:prefer=>call(path+'/finish','POST',undefined,{Prefer:prefer,'X-Recording-Files':String(words.length)}),
+    retry:(seq='')=>call(path+'/retry'+(seq?'/'+seq:''),'POST'),
+    detail:async()=>(await call(path)).data,
+    list:()=>call('/recordings'),
+    pending:async()=>(await call('/recording-sync/pending')).data.items,
+    archive:()=>call('/recording-sync/'+id+'/archived','POST',Buffer.from(JSON.stringify({
+      drive_path:'好多鱼录音/02-长录音/合成课程',segments:files,
+    }))),
+  };
+  env.RECORDING_AI_HARD_FREE='1';
+  env.RECORDING_FREE_AI={run(model,input){
+    if(input.audio) {
+      const seq=Buffer.from(input.audio,'base64')[0];
+      f.speech.push(seq);
+      return f.transcribe(seq);
+    }
+    const text=input.messages.at(-1).content;
+    f.prompts.push(text);
+    return f.summarize(text);
+  }};
+  t.after(()=>assert.deepEqual(ai.calls,[]));
+  const body={id,source:'app',mode:'long',native_lecture:true,started_at:Date.now()};
+  assert.equal((await call('/recordings','POST',JSON.stringify(body),{'Content-Type':'application/json'})).status,200);
+  for(let seq=1;seq<=words.length;seq++) {
+    const raw=Buffer.from([seq,2,3,4]),sha256=createHash('sha256').update(raw).digest('hex');
+    const put=await call(path+'/segments/'+seq,'PUT',raw,{'Content-Type':'audio/mp4',
+      'X-Segment-Start-Ms':String((seq-1)*10000),'X-Segment-Duration-Ms':'10000',
+      'X-Audio-Bytes':String(raw.length),'X-Audio-Sha256':sha256});
+    assert.equal(put.status,200,JSON.stringify(put.error));
+    files.push({seq,sha256});
+  }
+  return f;
+}
+
+function delayedModel() {
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  return {
+    run(){entered.resolve();return release.promise;},
+    wait:task=>Promise.race([entered.promise,task.then(r=>assert.fail('模型没有收到请求 '+JSON.stringify(r.error)))]),
+    resolve:release.resolve,
+  };
+}
+
+test('原生长课补转末尾后中断，重试按最新全文整理归档，迟到的成功和失败均无效',async t=>{
+  const f=await retryLecture(t,['开头谈供给','中间谈需求',null]);
+  assert.equal((await f.finish('respond-async')).data.status,'failed');
+  assert.doesNotMatch((await f.detail()).transcript,/最后作业/);
+  f.transcribe=()=>({text:'最后作业'});
+  const first=delayedModel(),second=delayedModel();
+  f.summarize=first.run;
+  const old=f.retry(3);
+  await first.wait(old);
+  const detail=await f.detail(),full=detail.segments.map(s=>s.transcript).join('\n');
+  assert.match(full,/开头谈供给[\s\S]*中间谈需求[\s\S]*最后作业/);
+  assert.equal(detail.transcript,full);
+  assert.deepEqual(await f.pending(),[]);
+  t.mock.timers.tick(600000);
+  assert.equal((await f.finish('return=minimal')).data.status,'organizing');
+  assert.equal(f.prompts.length,1);
+  t.mock.timers.tick(1000);
+  f.summarize=second.run;
+  const takeover=f.finish('return=minimal');
+  await second.wait(takeover);
+  first.resolve({response:{one_line:'迟到的旧整理'}});
+  assert.equal((await old).data.status,'organizing');
+  assert.deepEqual(await f.pending(),[]);
+  t.mock.timers.tick(601000);
+  f.summarize=text=>({response:{one_line:text.includes('最后作业')?'包含最后作业':'漏了末尾'}});
+  assert.equal((await f.finish('return=minimal')).data.status,'done');
+  second.resolve({error:{status:429}});
+  assert.equal((await takeover).data.status,'done');
+  assert.deepEqual(f.speech,[1,2,3,3]);
+  assert.deepEqual(f.prompts,[full,full,full]);
+  assert.equal((await f.detail()).attempts,3);
+  const pending=await f.pending();
+  assert.equal(pending.length,1);
+  assert.equal(pending[0].transcript,full);
+  assert.equal(pending[0].bundle.transcript_md,full);
+  assert.match(pending[0].bundle.organize_md,/包含最后作业/);
+  assert.deepEqual(pending[0].bundle.segments.map(s=>s.seq),[1,2,3]);
+  assert.equal((await f.archive()).status,200);
+  assert.deepEqual(await f.pending(),[]);
+});
+
+test('原生长课补转卡住超过十分钟才可接手，迟到转写不能进入整理',async t=>{
+  const f=await retryLecture(t,['开场',null]);
+  assert.equal((await f.finish('respond-async')).data.status,'failed');
+  const delayed=delayedModel();
+  f.transcribe=delayed.run;
+  const old=f.retry(2);
+  await delayed.wait(old);
+  t.mock.timers.tick(600000);
+  assert.equal((await f.retry()).error.code,'AUDIO_INCOMPLETE');
+  t.mock.timers.tick(1000);
+  f.transcribe=()=>({text:'新结尾'});
+  f.summarize=()=>({error:{status:429}});
+  assert.equal((await f.retry()).data.status,'failed');
+  assert.match(f.prompts[0],/新结尾/);
+  f.summarize=()=>({response:{one_line:'恢复整理'}});
+  delayed.resolve({text:'过期的旧结尾'});
+  assert.equal((await old).data.status,'failed');
+  assert.equal(f.prompts.length,1);
+  assert.deepEqual(await f.pending(),[]);
+  const done=(await f.retry()).data;
+  assert.equal(done.status,'done');
+  assert.match(done.transcript,/新结尾/);
+  assert.deepEqual(f.prompts,[done.transcript,done.transcript]);
+  assert.deepEqual(f.speech,[1,2,2,2]);
+});
+
+test('原生长课跳过已确认静音，自动转写最多三次，指定重试仍可用，截断稿不归档',async t=>{
+  const f=await retryLecture(t,['开场','',null]);
+  assert.equal((await f.finish('respond-async')).data.status,'failed');
+  assert.equal((await f.retry()).data.status,'failed');
+  for(let i=0;i<2;i++) {
+    t.mock.timers.tick(601000);
+    assert.equal((await f.list()).status,200);
+  }
+  assert.deepEqual(f.speech,[1,2,3,3,3]);
+  f.transcribe=seq=>({text:seq===2?'课间提问':'最后作业'});
+  f.summarize=()=>({error:{status:429}});
+  assert.equal((await f.retry(3)).data.status,'failed');
+  f.summarize=()=>({response:{one_line:'不完整'},finish_reason:'length'});
+  assert.equal((await f.retry()).data.status,'failed');
+  assert.deepEqual(f.speech,[1,2,3,3,3,3]);
+  assert.deepEqual(await f.pending(),[]);
+  f.summarize=()=>({response:{one_line:'完整'}});
+  const done=(await f.retry(2)).data;
+  assert.equal(done.status,'done');
+  assert.match(done.transcript,/课间提问[\s\S]*最后作业/);
+  assert.equal(f.prompts.at(-1),done.transcript);
+  assert.deepEqual(f.speech,[1,2,3,3,3,3,2]);
+});
+
+test('原生长课整课没有文字时仍可手动重转',async t=>{
+  const f=await retryLecture(t,['']);
+  assert.equal((await f.finish('respond-async')).data.status,'failed');
+  f.transcribe=()=>({text:'重新听到的正文'});
+  assert.equal((await f.retry()).data.status,'done');
+  assert.deepEqual(f.speech,[1,1]);
 });
 
 test('暂停多次仍核对全课时长与顺序，保留旧客户端上限',async()=>{

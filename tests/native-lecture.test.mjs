@@ -37,6 +37,22 @@ test('a very long line is split without breaking Unicode or dropping the tail',a
   assert.match(calls.at(-1),/结尾作业/);
 });
 
+test('原生长课中间小结要求简短，任何一批截断都不能当作整理成功',async()=>{
+  const source='开头'+'课'.repeat(40000)+'结尾作业';
+  const calls=[];
+  const result=organizeLecture(env(async(model,input)=>{
+    calls.push(input);
+    return {choices:[{message:{content:JSON.stringify(summary)},finish_reason:calls.length===2?'length':'stop'}]};
+  }),source);
+  await assert.rejects(result,{message:LECTURE_SUMMARY_RETRY});
+  assert.equal(calls.length,2);
+  for(const input of calls) {
+    assert.equal(input.max_completion_tokens,1400);
+    assert.match(input.messages[0].content,/40字.*4条.*6条.*36字.*原时间.*末尾.*空数组/);
+  }
+  assert.equal(calls.map(input=>input.messages.at(-1).content).join(''),source);
+});
+
 test('only the dedicated free binding is called, and only with a verified cap',async()=>{
   let calls=0;
   const run=async()=>{calls++;throw Error('unexpected invocation');};
@@ -55,7 +71,8 @@ test('quota failures keep originals, while invalid inputs and truncated summarie
     await assert.rejects(transcribeLecture(e,Buffer.alloc(32)),{message:FREE_WAIT});
   }
   for(const response of [{error:{code:400}},{choices:[{message:{content:'{}'}}]},
-    {choices:[{message:{content:JSON.stringify(summary)},finish_reason:'length'}]},{response:'invalid'}]) {
+    {choices:[{message:{content:JSON.stringify(summary)},finish_reason:'length'}]},
+    {response:summary,finish_reason:'length'},{response:'invalid'}]) {
     await assert.rejects(organizeLecture(env(async()=>response),'记录'),{message:LECTURE_SUMMARY_RETRY});
   }
   await assert.rejects(transcribeLecture(env(async()=>{throw Error('bad format');}),Buffer.alloc(128)),

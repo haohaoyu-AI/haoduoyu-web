@@ -322,6 +322,7 @@ async function putSegment(db,request,env,origin,owner,row,seq,existing) {
       const settled=await settleSegment(db,env,owner,row,seg,bytes,type,{
         activity,googleEmpty:request.headers.get('x-segment-speech-result')==='empty',silent:level!==null&&rms<SILENCE_RMS,
       });
+      if(!settled)return load(db,owner,row.id);
       if(staged&&row.mode!=='note')return {row,segments:[{...seg,...settled}]};
     }
   }
@@ -400,9 +401,11 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
   // 手动重试出的文字只作预览；旧页面看到的录音状态也不是 done。
   if(manual&&row.mode==='note')model='manual:'+(model||'retry');
   const status=transcript||error===NO_SPEECH||error===SPARSE?'done':'failed';
-  await db.prepare(`UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,updated_at=?
+  const saved=await db.prepare(`UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,updated_at=?
     WHERE recording_id=? AND seq=? AND status='transcribing' AND attempts=?`)
     .bind(status,transcript||null,model,error,Date.now(),row.id,seg.seq,seg.claimedAttempts).run();
+  // 旧转写结果没有写进分段时，也不能把它传给整课整理。
+  if(row.lecture&&saved.meta.changes===0)return null;
   return {status,transcript,model,error};
 }
 // 一个汉字或一个外语单词算一份。至少一个汉字，且占三分之一；不计数字、标点和时间戳。
@@ -529,19 +532,27 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   return finishLong(db,request,env,origin,owner,row,segments,transcript,heard,false);
 }
 async function finishLong(db,request,env,origin,owner,row,segments,transcript,heard,prepared) {
-  const claim=await db.prepare(`UPDATE matrix_recordings SET status='organizing',error=NULL,updated_at=? WHERE id=? AND user_id=? AND deleted_at IS NULL
-    AND status<>'done' AND (status<>'organizing' OR error=? OR updated_at<?) RETURNING id`).bind(Date.now(),row.id,owner,READY,Date.now()-RETRY_GAP_MS).first();
+  // 补转最后一段会从 /retry 直接整理。先把本次完整原文和处理次数一起写入，断开后 /finish 才能接着用。
+  const snapshot=row.lecture&&!prepared;
+  const claim=await db.prepare(`UPDATE matrix_recordings SET status='organizing',error=NULL,updated_at=?
+    ${snapshot?',transcript=?':''}${row.lecture?',attempts=coalesce(attempts,0)+1':''}
+    WHERE id=? AND user_id=? AND deleted_at IS NULL
+    AND status<>'done' AND (status<>'organizing' OR error=? OR updated_at<?) RETURNING attempts`)
+    .bind(Date.now(),...(snapshot?[transcript]:[]),row.id,owner,READY,Date.now()-RETRY_GAP_MS).first();
   if(!claim)return afterFinish(db,request,owner,row.id,segments);
   const result=await organize(db,env,owner,transcript,row.lecture);
   await writeRow(db,request,env,origin,store=>{
-    if(!result.ok)store.queue("UPDATE matrix_recordings SET status='failed',error=?,duration_ms=?,updated_at=? WHERE id=? AND user_id=?",result.error,heard,Date.now(),row.id,owner);
+    // 超过等待期可能已有新请求接手。旧请求迟到时只读当前结果，不覆盖它。
+    const guard=row.lecture?" AND status='organizing' AND deleted_at IS NULL AND attempts=?":'';
+    const target=row.lecture?[row.id,owner,claim.attempts]:[row.id,owner];
+    if(!result.ok)store.queue("UPDATE matrix_recordings SET status='failed',error=?,duration_ms=?,updated_at=? WHERE id=? AND user_id=?"+guard,result.error,heard,Date.now(),...target);
     else {
-      const params=prepared?[]:[transcript];
-      store.queue(`UPDATE matrix_recordings SET status='done',error=NULL,${prepared?'':'transcript=?,'}organized=?,duration_ms=?,
-        title=CASE WHEN title IS NULL OR title='' THEN ? ELSE title END,updated_at=? WHERE id=? AND user_id=?`,
-        ...params,JSON.stringify(result.parsed),heard,result.parsed.title||null,Date.now(),row.id,owner);
+      const params=prepared||snapshot?[]:[transcript];
+      store.queue(`UPDATE matrix_recordings SET status='done',error=NULL,${params.length?'transcript=?,':''}organized=?,duration_ms=?,
+        title=CASE WHEN title IS NULL OR title='' THEN ? ELSE title END,updated_at=? WHERE id=? AND user_id=?`+guard,
+        ...params,JSON.stringify(result.parsed),heard,result.parsed.title||null,Date.now(),...target);
     }
-    store.expectChange();
+    if(!row.lecture)store.expectChange();
   });
   return afterFinish(db,request,owner,row.id,segments);
 }
@@ -563,14 +574,24 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=nul
   if(row.status==='done'||[SAVE_NOTE,SPARSE].includes(row.error))return load(db,owner,row.id);
   segments??=await segmentsOf(db,row.id);
   if(row.lecture&&!row.final_count)throw fail(409,'AUDIO_INCOMPLETE','请先在手机上结束录音');
+  // 手机后台重试不一定会打开列表。只回收本课已超时的转写，迟到写入仍按分段次数隔离。
+  const staleAt=Date.now()-RETRY_GAP_MS;
+  if(row.lecture&&segments.some(seg=>seg.status==='transcribing'&&seg.updated_at<staleAt)) {
+    await db.prepare("UPDATE matrix_recording_segments SET status='failed',error='转写没有完成',updated_at=? WHERE recording_id=? AND status='transcribing' AND updated_at<?")
+      .bind(Date.now(),row.id,staleAt).run();
+    segments=await segmentsOf(db,row.id);
+  }
+  // 整理重试无需再次识别课间静音。保留指定分段和整课无字时的手动重转。
+  const retrySilence=row.mode==='note'||row.lecture&&(seq!==null||row.error===NO_SPEECH&&!row.transcript);
   // 一次请求最多重转一段。网页逐段推进，补传和打开列表不会消耗已完成段的次数。
   const seg=segments.find(item=>(seq===null||item.seq===seq)&&(item.status==='failed'||
-    !one&&item.status==='done'&&(item.error===PARTIAL||(row.mode==='note'||row.lecture)&&item.error===NO_SPEECH)));
+    !one&&item.status==='done'&&(item.error===PARTIAL||retrySilence&&item.error===NO_SPEECH)));
   if(seg) {
     const claim=await claimSegment(db,row.id,seg.seq,{manual:!one,doneError:seg.status==='done'?seg.error:null});
     if(claim) {
       const audio=await requireAudioStore(env);
       const settled=await settleSegment(db,env,owner,row,{...seg,claimedAttempts:claim},()=>audio.get(seg.audio_key,seg.bytes),row.audio_type,{manual:!one});
+      if(!settled)return load(db,owner,row.id);
       Object.assign(seg,settled,{attempts:claim});
     } else return load(db,owner,row.id);
   }

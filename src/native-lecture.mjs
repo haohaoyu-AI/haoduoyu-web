@@ -77,7 +77,7 @@ function batches(source) {
 
 async function lectureSummary(env,source,partial) {
   const result=await freeRun(env,'@cf/zai-org/glm-4.7-flash',{
-    messages:[{role:'system',content:ORGANIZE_SYSTEM+(partial?'请保留这一部分的重要事实和带时间的提纲，供全课整理。':'请覆盖整堂课，包括最后的内容。')},
+    messages:[{role:'system',content:ORGANIZE_SYSTEM+(partial?'只总结本批，供全课整理。one_line 最多40字，points 最多4条，outline 最多6条，逐条不超过36字，保留原时间和末尾要点。quotes 用空数组。务必写完 JSON。':'请覆盖整堂课，包括最后的内容。')},
       {role:'user',content:source}],
     max_completion_tokens:partial?1400:4000,chat_template_kwargs:{enable_thinking:false},
     response_format:{type:'json_object'},temperature:0.2,
@@ -87,7 +87,7 @@ async function lectureSummary(env,source,partial) {
   const choice=result.choices?.[0];
   const content=choice?.message?.content??result.response;
   const parsed=parseOrganized(typeof content==='string'?content:JSON.stringify(content),source);
-  if(choice?.finish_reason==='length'||!parsed||!(parsed.one_line||parsed.points.length||parsed.outline.length))
+  if(choice?.finish_reason==='length'||result.finish_reason==='length'||!parsed||!(parsed.one_line||parsed.points.length||parsed.outline.length))
     throw fail(503,'LECTURE_MODEL_ERROR',LECTURE_SUMMARY_RETRY);
   return parsed;
 }
