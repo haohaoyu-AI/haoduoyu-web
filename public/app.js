@@ -4571,6 +4571,29 @@ function directSource({ source, operation: operation2, value, receipt }, owner2)
   const row = source?.data;
   return receipt === null && source?.scope === owner2 && source.draft_kind === "note_entry" && saveIdPattern.test(source.write_id) && source.key === entityKey(owner2, "draft:note_entry:" + value.id + ":" + source.draft_owner) && row?.kind === "note_entry" && row.id === value.id && row.date === value.date && row.category === value.category && Number.isSafeInteger(row.version) && row.version >= 0 && row.version <= operation2.version;
 }
+async function cacheFollowup(db, owner2, rows2, actor, value, active5) {
+  for (const row of rows2) {
+    if (row.data?.id !== value.id || row.data.category !== value.category || row.data.date !== value.date || !row.confirmed_put || row.data.pending?.version + 1 >= value.version || await needsRecovery(row, actor)) continue;
+    const entity_id = "note-entry:" + value.id, key = entityKey(owner2, entity_id);
+    await db.transaction(["entities"], "readwrite", async (tx) => {
+      const old = await tx.get("entities", key);
+      if (!active5() || old?.dirty || old?.conflict || old?.remote_missing || Math.max(old?.server?.version || 0, old?.api_server?.version || 0) >= value.version) return;
+      await tx.put("entities", {
+        ...old,
+        key,
+        scope: owner2,
+        entity_id,
+        server: value,
+        api_server: value,
+        remote_missing: false,
+        snapshot_hash: null,
+        window_exclusion: null
+      });
+      if (!active5()) throw new Error("草稿身份范围已变化。");
+    });
+    return;
+  }
+}
 async function confirmPut({ db, getScope, getGeneration, pending, draftOwner }, records, proof, actor, stillActive) {
   const owner2 = getScope(), generation = getGeneration();
   const active5 = () => owner2 === getScope() && generation === getGeneration() && stillActive();
@@ -4578,8 +4601,13 @@ async function confirmPut({ db, getScope, getGeneration, pending, draftOwner }, 
   await Promise.all([...pending]);
   if (!active5() || !await verifiedPut(proof) || !active5()) return;
   const direct = proof.operation.uncertain !== true;
-  if (direct && !directSource(proof, owner2)) return;
   const rows2 = await records("note_entry");
+  if (!proof.cacheOnly && direct && !directSource(proof, owner2)) return;
+  if (proof.value.version > 1 && active5()) {
+    await cacheFollowup(db, owner2, rows2, actor, proof.value, active5).catch(() => {
+    });
+  }
+  if (proof.cacheOnly) return;
   const snapshots = rows2.filter((row) => row.scope === owner2 && matchesConfirmedPut(row, proof) && (!direct || row.draft_owner === draftOwner && row.key === entityKey(owner2, "draft:note_entry:" + proof.value.id + ":" + draftOwner) && row.data.phase === "saving" && !row.data.pending.uncertain && !row.data.remote && row.data.version === proof.operation.version && row.data.recoveredBaseline?.version === row.data.version));
   if (!active5() || !snapshots.length) return;
   const confirmation = { hash: proof.value.content_hash };
@@ -4641,7 +4669,9 @@ async function recoveryCandidates(rows2, keep, actor) {
   const visible3 = await Promise.all(rows2.map(async (row, index) => {
     const { data: data3, saved_at } = row;
     if (!keep[index]) return false;
-    if (!data3 || !eligible(data3) || data3.localBacked || data3.deleted || !Number.isSafeInteger(saved_at)) return true;
+    if (!data3 || data3.localBacked || data3.localQueued || data3.deleted || data3.remote || !Number.isSafeInteger(saved_at)) return true;
+    const continuation = data3.phase === "unknown" && data3.pending?.kind === "put" && data3.pending.uncertain && data3.draft !== data3.pending.text;
+    if (!continuation && !eligible(data3)) return true;
     const links = sources.get(key(data3));
     if (links && data3.labelKnown === true && data3.localVersion === data3.version) {
       try {
@@ -4650,6 +4680,7 @@ async function recoveryCandidates(rows2, keep, actor) {
         return true;
       }
     }
+    if (continuation) return true;
     const saved = confirmed2.get(key(data3));
     return !saved || saved_at >= saved.saved_at || data3.version > saved.version;
   }));
@@ -4822,12 +4853,12 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
     });
     return track(work);
   }
-  async function records(kind, recoveryActor = "") {
+  async function records(kind, recoveryActor = "", covered = null) {
     const owner2 = getScope(), generation = getGeneration();
     if (!owner2) return [];
     const rows2 = await db.transaction(["meta"], "readonly", async (tx) => (await tx.getAll("meta")).filter((row) => row.scope === owner2 && row.draft_kind === kind).sort((a, b) => b.saved_at - a.saved_at));
     if (recoveryActor && kind === "note_entry") {
-      const keep = await Promise.all(rows2.map((row) => needsRecovery(row, recoveryActor)));
+      const keep = await Promise.all(rows2.map((row) => covered && !covered(row) || needsRecovery(row, recoveryActor)));
       const candidates = await recoveryCandidates(rows2, keep, recoveryActor);
       return owner2 === getScope() && generation === getGeneration() ? candidates : [];
     }
@@ -15482,13 +15513,21 @@ async function recheckRecoveredScope(expected) {
   await offline.verifyDraftScope();
   if (expected !== notesIdentityNow() || !verifiedDraftActor(offline)) throw new Error("请先核对当前身份。");
 }
+function coveredByLocalEntry({ data: row, confirmed_put }) {
+  const item = entryStores.get(row?.category)?.entry(row.id);
+  if (!item || item.date !== row.date || item.localBacked || item.deleted) return false;
+  const version2 = row.pending?.version + 1;
+  return item.version > version2 || item.version === version2 && item.contentHash === confirmed_put?.hash;
+}
 async function visibleArchive() {
   const identity5 = notesIdentityNow(), revision2 = notesDraftRevision;
   if (visibleArchiveFlight?.identity === identity5 && visibleArchiveFlight.revision === revision2) return visibleArchiveFlight.promise;
   const promise = (async () => {
     const offline = getOfflineRuntime();
     if (!offline) return [];
-    const snapshots = await offline.retainedDraftRecords("note_entry", verifiedDraftActor(offline));
+    const cached = !offline.state.verifiedScope && offline.state.online === false;
+    const actor = cached ? localDraftActor(offline) : verifiedDraftActor(offline);
+    const snapshots = await offline.retainedDraftRecords("note_entry", actor, cached ? coveredByLocalEntry : null);
     const controller = new AbortController(), tombstones = /* @__PURE__ */ new Map();
     const active5 = () => !controller.signal.aborted && identity5 === notesIdentityNow();
     const ids = [...new Set(snapshots.map((row) => row.data?.id).filter((id2) => /^[a-f0-9-]{36}$/i.test(id2 || "")))];
@@ -15857,14 +15896,15 @@ function openCategoryNotes(category, expected) {
     onChange: changed3,
     onSaved: (date2, confirmed2, proof) => {
       if (expected !== notesIdentityNow()) return;
-      if (confirmed2?.recoveredBaseline && proof?.operation.kind === "put") {
+      if (confirmed2 && proof?.operation.kind === "put" && (confirmed2.recoveredBaseline || proof.value.version > 1)) {
         const offline = getOfflineRuntime(), actor = offline && verifiedDraftActor(offline);
         const source = entryRecoveryGuard.source(confirmed2);
-        const advanced = confirmed2.recoveredBaseline.version === proof.value.version && confirmed2.recoveredBaseline.contentHash === proof.value.content_hash;
-        if (actor && (proof.operation.uncertain || source && advanced)) {
+        const advanced = confirmed2.recoveredBaseline?.version === proof.value.version && confirmed2.recoveredBaseline.contentHash === proof.value.content_hash;
+        const cacheOnly = !confirmed2.recoveredBaseline;
+        if (actor && (cacheOnly || proof.operation.uncertain || source && advanced)) {
           advanceConfirmedDraft(confirmed2, proof, advanced);
           void offline.confirmRecoveredPut(
-            { ...proof, source },
+            { ...proof, source, cacheOnly },
             actor,
             () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)
           ).catch(() => {
