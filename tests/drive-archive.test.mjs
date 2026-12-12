@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes,createHash} from 'node:crypto';
+import worker from '../dist/server/index.js';
+import {fixture} from './harness.mjs';
+import {apiClient,synchronize} from '../scripts/drive-archive-sync.mjs';
+import {inventory,materialize} from '../scripts/drive-archive-files.mjs';
+import {playArchiveAudio} from '../src/drive-archive-audio.mjs';
+
+const folder=(ID,Path)=>({Path,Name:Path.split('/').at(-1),ID,IsDir:true});
+function file(id,path,text) {
+  const bytes=Buffer.from(text);
+  return {...folder(id,path),IsDir:false,bytes,Size:bytes.length,Hashes:{md5:createHash('md5').update(bytes).digest('hex')}};
+}
+const read=f=>f.bytes;
+const dir='01-语音速记/2020-01/2020-01-03_海浪_000001';
+const raw='\uFEFF# 测试\r\n  第一行\r\n海风  \n\n';
+const sidecar=info=>'# 本条说明\n\n```json\n'+JSON.stringify(info)+'\n```\n';
+
+test('按文件名和年目录读日期，保留原文，不用导入时间、月份或错误日期补日',async()=>{
+  const rows=[
+    file('d1','16年日记/2月29日 周一 风筝 7.5.md',raw),
+    file('d2','2020年1月2日 四 雨 ？.md',''),
+    file('d3','2021年2月29日 星期一 雪 5.md',''),
+    file('d4','日期待核/2022年2月2日 三 晴 5.md',''),
+    file('d5','一段文字.md','---\nimported_on: 2024-01-01\n---'),
+    file('d6','17年日记/6.4 测试.md',''),
+  ];
+  const items=await Promise.all(inventory('obsidian',rows).map(e=>materialize(e,null,read)));
+  assert.deepEqual(items.map(x=>x.date),['2016-02-29','2020-01-02',null,null,null,'2017-06-04']);
+  assert.deepEqual(items.slice(0,2).map(x=>[x.title,x.weekday,x.score]),[['风筝','星期一',7.5],['雨','星期四',null]]);
+  assert.equal(items[0].body,raw);
+  assert.throws(()=>inventory('obsidian',[rows[0],rows[0]]),/重复/);
+  await assert.rejects(materialize(inventory('obsidian',rows)[0],null,()=>Buffer.from('abc')),/变化/);
+});
+
+test('录音不读旧版本，支持多个分段和缺文件，明确待核优先于上传时间',async()=>{
+  const unknown='日期待核/未定';
+  const rows=[folder('entry',dir),file('a2',dir+'/音频-02.webm','2'),file('a1',dir+'/音频-01.webm','1'),
+    file('side',dir+'/本条说明.md',sidecar({business_day:'2020-01-01',title:'海边',duration_ms:1234})),
+    file('old',dir+'/versions/1/语音转文字.md','忽略'),folder('pending',unknown),
+    file('unsure',unknown+'/本条说明.md',sidecar({created_at:'2020-01-01'}))];
+  const [first,second]=await Promise.all(inventory('haoduoyu',rows).map(e=>materialize(e,null,read)));
+  assert.deepEqual(first.audio.map(f=>f.id),['a1','a2']);
+  assert.deepEqual([first.date,first.title,first.duration_ms,first.transcript],['2020-01-01','海边',1234,null]);
+  assert.deepEqual([second.date,second.duration_ms,second.audio],[null,null,[]]);
+});
+
+test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权和冲突保护',async t=>{
+  const {db}=await fixture(t);
+  const origin='https://synthetic.invalid',token=randomBytes(32).toString('hex');
+  const env={DB:db,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
+  const send=(url,init,settings=env)=>worker.fetch(new Request(url,init),settings);
+  const base=origin+'/api/v1/drive-archive/';
+  const get=async path=>(await (await send(base+path)).json()).data;
+  const api=apiClient(origin,token,send);
+  const rows={
+    obsidian:[file('d1','2016年2月29日 星期一 蓝天 7.5.md',raw),file('d2','随笔.md','未定')],
+    dedao:[folder('r1',dir),file('mp3',dir+'/音频.mp3','fake'),file('trans',dir+'/语音转文字.md','100%_水珠'),
+      file('ai',dir+'/AI整理.md','蒸发\n')],
+    haoduoyu:[],
+  };
+  let reads=0;
+  const run=(mode,apply)=>synchronize({mode,apply,api,scanSource:source=>rows[source],
+    stage:async(source,entries,visit)=>visit(f=>{reads++;return read(f);},()=>456),log:()=>{}});
+  assert.equal((await send(base+'sync')).status,401);
+  assert.equal((await send(base+'sync',{method:'POST'})).status,401);
+  assert.equal((await send(base+'diaries',{}, {...env,DRIVE_ARCHIVE_SYNC_TOKEN:''})).status,404);
+  await run('import',false);
+  assert.deepEqual((await get('diaries')).items,[]);
+  await run('import',true);
+  const old=await materialize(inventory('obsidian',rows.obsidian)[0],null,read);
+  const post=item=>api(null,JSON.stringify({items:[item]}));
+  assert.equal((await post(old)).written,0);
+  assert.equal((await get('diaries/d1')).body,raw);
+  assert.equal((await get('diaries?pending=1')).items[0].id,'d2');
+  assert.equal((await get('diaries?limit=1')).next,1);
+  assert.equal((await get('diaries?limit=1&offset=1')).items[0].id,'d2');
+  assert.equal((await get('diaries?year=2016&q=海风')).items[0].body,undefined);
+  assert.equal((await get('diaries?month=2016-02&q=蓝天')).items.length,1);
+  assert.equal((await get('diaries?month=2016-03')).items.length,0);
+  assert.equal((await send(base+'diaries?month=2016-13')).status,400);
+  assert.equal((await send(base+'diaries?pending=1&year=2016')).status,400);
+  assert.equal((await get('recordings?month=2020-01&q=蒸发')).items.length,1);
+  assert.equal((await get('recordings?q=%25_')).items.length,1);
+  assert.equal((await get('recordings?q=_水%25')).items.length,0);
+  const rec=await get('recordings/r1');
+  assert.deepEqual([rec.source,rec.duration_ms,rec.title,rec.organized],['dedao',456,'海浪','蒸发\n']);
+  assert.equal((await send(origin+rec.audio[0].url)).status,503);
+  assert.equal((await send(base+'recordings/r1/audio/9')).status,404);
+  reads=0;
+  await run('daily',true);
+  assert.equal(reads,0);
+  rows.obsidian=[file('d1','2016年2月29日 一 晴 8.md','改后')];
+  assert.deepEqual(await run('daily',true),['d2']);
+  assert.equal(reads,1);
+  assert.equal((await get('diaries/d1')).body,'改后');
+  assert.equal((await get('diaries')).items.length,2);
+  await assert.rejects(post(old),/409/);
+  await assert.rejects(post({...old,date:'2023-02-29'}),/400/);
+  assert.equal((await get('diaries/d1')).score,8);
+});
+
+test('音频转发核对实际父目录、限定单段范围，不转发 Drive 凭证和响应 cookie',async()=>{
+  const row={id:'r1',source:'dedao',drive_path:'得到大脑备份/'+dir};
+  const config={dedao:'root',client_id:'client',client_secret:'secret',refresh_token:'refresh'};
+  const file={id:'a1',name:'音频.mp3'};
+  const names=[file.name,...dir.split('/').reverse()],ids=['a1','r1','month','category','root'];
+  let media=0;
+  const send=async(url,options)=>{
+    if(url.endsWith('/token'))return Response.json({access_token:'temporary'});
+    assert.equal(options.headers.authorization,'Bearer temporary');
+    if(url.endsWith('?alt=media')) {
+      media++;
+      assert.equal(options.headers.Range,'bytes=1-2');
+      return new Response('bc',{status:206,headers:{'content-range':'bytes 1-2/3','set-cookie':'ignore'}});
+    }
+    const i=ids.indexOf(new URL(url).pathname.split('/').at(-1));
+    return Response.json({name:names[i],mimeType:i?'application/vnd.google-apps.folder':'audio/mpeg',parents:[ids[i+1]]});
+  };
+  const play=range=>playArchiveAudio(new Request('https://synthetic.invalid',{headers:{Range:range}}),
+    {DRIVE_ARCHIVE_AUDIO:JSON.stringify(config)},row,file,send);
+  const response=await play('bytes=1-2');
+  assert.equal(response.status,206);
+  assert.equal(response.headers.get('content-range'),'bytes 1-2/3');
+  assert.equal(response.headers.has('set-cookie'),false);
+  assert.equal(await response.text(),'bc');
+  config.dedao='elsewhere';
+  await assert.rejects(play('bytes=1-2'),{status:404});
+  await assert.rejects(play('bytes=1-2,4-5'),{status:416});
+  assert.equal(media,1);
+});

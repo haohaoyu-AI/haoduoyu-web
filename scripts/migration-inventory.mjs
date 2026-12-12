@@ -63,8 +63,8 @@ export async function createSourceInventory(db) {
       schema.some(row => row.name === 'matrix_daily_work_notes') ? v8RestoredTables :
       schema.some(row => row.name === 'matrix_memo_groups') ? v7RestoredTables : v6RestoredTables;
     const tables = [...restored, ...resetTables];
-    // The private one-page mirror is a rebuildable cache of Drive, not an exportable backup table.
-    assert.deepEqual(schema.map(row => row.name).filter(name=>name!=='matrix_private_one_page').sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
+    // These two caches can be rebuilt from Drive and stay outside business backups.
+    assert.deepEqual(schema.map(row => row.name).filter(name=>name!=='matrix_private_one_page'&&name!=='matrix_drive_archive').sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
     const result = {};
     for (const name of tables) {
       const rows = (await db.prepare('SELECT * FROM matrix_' + name).all()).results;

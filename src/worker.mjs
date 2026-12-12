@@ -45,6 +45,7 @@ import {handleOpenaiReview} from './openai-review.mjs';
 import {handleSpeechTranscribe} from './speech-transcribe.mjs';
 import {handleSpeechRealtime} from './speech-realtime.mjs';
 import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
+import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings} from './recordings.mjs';
 
 const prefix='/api/v1';
@@ -301,6 +302,7 @@ async function handle(request,env,trace) {
       if(env.PUBLIC_BUSINESS_MODE!=='1') await authenticate(storeFor(db),request);
       return json({revision:state.revision});
     }
+    if(route.startsWith('/drive-archive/'))return handleDriveArchive(db,request,route,env);
     if(route==='/daily-notes'||route.startsWith('/daily-notes/'))
       return handleDailyNotes(db,request,route,env,origin,state.revision);
     if(route==='/daily-scores'||route.startsWith('/daily-scores/'))
