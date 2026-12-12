@@ -32,7 +32,7 @@ function signature(privateKey,url) {
   return {'Signature-Input':'recording='+params,Signature:'recording=:'+value+':'};
 }
 
-test('日记打字、修订转写、签名归档和 v22 备份恢复',async t=>{
+async function diaryFixture(t) {
   const {db,origin}=await fixture(t);
   const {id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
   const {publicKey,privateKey}=generateKeyPairSync('ed25519');
@@ -45,6 +45,32 @@ test('日记打字、修订转写、签名归档和 v22 备份恢复',async t=>{
     const response=await worker.fetch(new Request(base+path,{method:input?'PUT':'GET',headers,body:JSON.stringify(input)}),settings);
     return {status:response.status,...await response.json()};
   };
+  const signed=async route=>{
+    const result=await call(route,undefined,env,signature(privateKey,base+route));
+    assert.equal(result.status,200);
+    return result.data;
+  };
+  return {db,owner,env,day,path,sync,write,call,signed};
+}
+
+test('没有录音时当日日记仍归档打字稿，清空后不再返回旧稿',async t=>{
+  const {day,path,sync,call,signed}=await diaryFixture(t);
+  assert.deepEqual(await signed(sync),{items:[]});
+  const text='  只有打字稿。\r\n第二行。\n';
+  assert.equal((await call(path,{version:0,text,save_id:randomUUID()})).status,200);
+  const daily=await signed(sync);
+  assert.deepEqual(daily.items,[]);
+  assert.equal(daily.input?.text,text);
+  assert.equal(daily.input.date,day);
+  assert.equal(daily.input.version,1);
+  assert.ok(Date.parse(daily.input.updated_at));
+  assert.deepEqual(await signed('recording-sync/pending'),{items:[]});
+  assert.equal((await call(path,{version:1,text:'',save_id:randomUUID()})).status,200);
+  assert.deepEqual(await signed(sync),{items:[]});
+});
+
+test('日记打字、修订转写、签名归档和 v22 备份恢复',async t=>{
+  const {db,owner,env,day,path,sync,write,call,signed}=await diaryFixture(t);
   assert.equal((await call(path,undefined,{...env,DIARY_PAGE:'0'})).status,404);
   assert.deepEqual((await call(path)).data,{date:day,text:'',version:0});
   const input={version:0,text:'  合成日记\r\n保留第二行。\n',save_id:randomUUID()};
@@ -82,8 +108,8 @@ test('日记打字、修订转写、签名归档和 v22 备份恢复',async t=>{
   assert.deepEqual((await call(speech,voice)).data,saved.data);
   assert.equal((await call(speech,{...voice,save_id:randomUUID()})).status,409);
   assert.equal((await call(sync)).status,401);
-  const signed=async route=>(await call(route,undefined,env,signature(privateKey,base+route))).data;
   const daily=await signed(sync);
+  assert.deepEqual(daily.items.map(item=>item.id),[id]);
   assert.equal(daily.input.text,edit.text);
   assert.equal(daily.input.date,day);
   assert.equal(daily.input.version,2);
