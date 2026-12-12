@@ -32,7 +32,8 @@ async function reopen(db, request) {
   const drafts = journal(db, randomUUID());
   const offline = {state:{scope, verifiedScope:scope, identity:{id:'one', publicBusiness:true}},
     retainDrafts:drafts.capture, retainedDraftRecords:drafts.records, retainedDrafts:drafts.list,
-    confirmRecoveredPut:drafts.confirmPut, discardSelectedDraft:drafts.discardSelected, flushDrafts:drafts.flush};
+    confirmRecoveredPut:drafts.confirmPut, purgeUserDeletedNoteDrafts:drafts.purgeUserDeleted,
+    discardSelectedDraft:drafts.discardSelected, flushDrafts:drafts.flush};
   const document = {addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }};
   const context = vm.createContext({offline, syntheticRequest:request, document, window:new EventTarget(), location:{href:'http://localhost/'},
     setTimeout() {}, clearTimeout() {}, EventTarget, Event, AbortController, DOMException, URLSearchParams, URL, crypto, Blob, structuredClone, TextEncoder});
@@ -314,14 +315,20 @@ async function recoveredHandwriting({unchanged = false, existing = false} = {}) 
   } : {})};
   await source.capture([original]);
   const [snapshot] = await source.records('note_entry');
-  const server = {current:existing ? value : null, puts:[]};
+  const server = {current:existing ? value : null, puts:[], deletes:[]};
   async function request(path, options = {}) {
     const {pathname, searchParams} = new URL(path, 'http://localhost/');
     const category = searchParams.get('category') || 'life';
     if (pathname === '/daily-notes') return {date, category, version:0, text:'', can_edit:false, deleted:false};
     if (pathname === '/note-entries') return {date, category, labels_version:3, can_edit:true,
-      entries:server.current && category === 'life' ? [server.current] : []};
+      entries:server.current && !server.current.deleted && category === 'life' ? [server.current] : []};
     assert.equal(pathname, '/note-entries/' + row.id);
+    if (options.method === 'DELETE') {
+      assert.equal(options.body.version, server.current.version);
+      server.deletes.push(structuredClone(options.body));
+      server.current = revision({...server.current, deleted:true, deleted_at:stamp}, server.current.text);
+      if (server.loseDelete) throw Object.assign(Error(), {status:503});
+    }
     if (options.method === 'PUT') {
       const body = options.body;
       assert.equal(body.version, server.current?.version || 0);
@@ -408,7 +415,16 @@ test('直接发送期间继续写，最新手稿仍自动找回，不把它当�
     assert.equal(page(item + '.draft'), '尚未发出的续写');
     assert.equal(page('syncBusy()'), true);
   }
-  assert.ok((await source.records('note_entry')).every(r => !r.confirmed_put));
+  const copies = await source.records('note_entry'), confirmed = copies.filter(r => r.confirmed_put);
+  assert.equal(confirmed.length, 1);
+  assert.equal(confirmed[0].data.draft, value.text);
+  assert.equal(confirmed[0].data.pending.saveId, server.puts[0].save_id);
+  assert.equal(confirmed[0].confirmed_put.hash, server.current.content_hash);
+  const latest = copies.filter(r => r.data.draft === '尚未发出的续写');
+  assert.equal(latest.length, 1);
+  assert.equal(latest[0].confirmed_put, undefined);
+  assert.deepEqual(await source.records('note_entry', actor), latest);
+  assert.equal(copies.find(r => r.draft_owner === 'original').confirmed_put, undefined);
   assert.equal(server.puts.length, 1);
 });
 
@@ -762,4 +778,300 @@ test('中间那份从本机备份里删掉后，更早的半稿也不再冒出�
   const middle = (await source.records('note_entry')).find(record => record.data.draft === '半稿加一句');
   await source.discardSelected(middle);
   await firstReopenShowsSentText(page);
+});
+
+async function sentRecoveredNote() {
+  const page = await recoveredHandwriting();
+  page.edit(page.run, page.value.text);
+  await page.send(page.run);
+  await page.run('offline.flushDrafts()');
+  assert.deepEqual(await page.source.records('note_entry', actor), []);
+  return page;
+}
+
+test('已核实的找回稿显示另一端新版后，接着写沿用已看到的版本和标签', async () => {
+  const page = await sentRecoveredNote(), {server, run, edit, send, item} = page;
+  server.current = revision(server.current, '另一端的字', ['新标签']);
+  await run('readMixedNotes(' + JSON.stringify(date) + ')');
+  assert.equal(run(item + '.draft'), '另一端的字');
+  edit(run, '接着写完');
+  await send(run);
+  await run('offline.flushDrafts()');
+  assert.equal(run(item + '.error'), '');
+  assert.deepEqual(server.puts.map(p => p.version), [0, 2]);
+  assert.equal(server.current.text, '接着写完');
+  assert.deepEqual(server.current.labels, ['新标签']);
+  await firstReopenShowsSentText(page);
+});
+
+test('旧页未看见的新版本不能被续写覆盖，未发稿保留', async () => {
+  const {server, run, edit, send, item, source} = await sentRecoveredNote();
+  server.current = revision(server.current, '另一端的字');
+  edit(run, '本页未发');
+  await send(run);
+  await run('offline.flushDrafts()');
+  assert.match(run(item + '.error'), /线上状态发生变化/);
+  assert.equal(server.puts.length, 1);
+  assert.equal(server.current.text, '另一端的字');
+  assert.deepEqual((await source.records('note_entry', actor)).map(r => r.data.draft), ['本页未发']);
+});
+
+test('找回稿发出后同页改字再撤回，保留手动备份，重开两次都没有误改的字', async () => {
+  const page = await sentRecoveredNote(), {run, edit, source, server} = page;
+  const archive = await source.records('note_entry');
+  edit(run, '误改');
+  await run('offline.flushDrafts()');
+  assert.deepEqual((await source.records('note_entry', actor)).map(r => r.data.draft), ['误改']);
+  edit(run, server.current.text);
+  await run('offline.flushDrafts()');
+  assert.deepEqual(await source.records('note_entry', actor), []);
+  assert.deepEqual(await source.records('note_entry'), archive);
+  await firstReopenShowsSentText(page);
+  assert.equal(server.puts.length, 1);
+});
+
+for (const failure of [false, true]) test('找回稿发出后同页删除 · ' + (failure ? '回执丢失仍可核对' : '已确认不再待核对'), async () => {
+  const {run, source, server, visit, original} = await sentRecoveredNote();
+  const archive = await source.records('note_entry');
+  server.loseDelete = failure;
+  await run('recoveredStore().deleteEntry(' + JSON.stringify(original.id) + ')');
+  await run('offline.flushDrafts()');
+  assert.equal(server.current.deleted, true);
+  assert.equal(server.deletes.length, 1);
+  const pending = await source.records('note_entry', actor);
+  if (failure) {
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].data.pending.kind, 'delete');
+    assert.equal(pending[0].data.pending.saveId, server.deletes[0].save_id);
+  } else {
+    assert.deepEqual(pending, []);
+    assert.deepEqual(await source.records('note_entry'), archive);
+    for (let i = 0; i < 2; i++) {
+      const next = await visit();
+      assert.equal(next('syncBusy()'), false);
+      assert.equal(next('recoveredStore().entry(' + JSON.stringify(original.id) + ')?.draft'), undefined);
+    }
+  }
+  assert.equal(server.puts.length, 1);
+  assert.equal(server.deletes.length, 1);
+});
+
+test('已发后原页紧接着改回，不等异步归档，也不能清掉另一窗口的新字', async () => {
+  const {run, server, value, edit, send, source, db, original, snapshot} = await recoveredHandwriting();
+  edit(run, value.text);
+  await send(run);
+  edit(run, '误改');
+  edit(run, value.text);
+  const other = journal(db, 'other-tab');
+  await other.capture([{...original, draft:'另一页还在写'}]);
+  await run('offline.flushDrafts()');
+  const remaining = await source.records('note_entry', actor);
+  assert.deepEqual(remaining.map(r => r.data.draft), ['另一页还在写']);
+  assert.deepEqual((await source.records('note_entry')).find(r => r.key === snapshot.key), snapshot);
+  assert.equal(server.puts.length, 1);
+});
+
+test('同页收到第二端新字后第三端又改了，必须重新核对，不能用刚看到的版本强写', async () => {
+  const {server, run, edit, send, item, source} = await sentRecoveredNote();
+  server.current = revision(server.current, '第二端');
+  await run('readMixedNotes(' + JSON.stringify(date) + ')');
+  assert.equal(run(item + '.draft'), '第二端');
+  edit(run, '本页还在改');
+  server.current = revision(server.current, '第三端');
+  await send(run);
+  await run('offline.flushDrafts()');
+  assert.equal(server.puts.length, 1);
+  assert.equal(server.current.text, '第三端');
+  assert.match(run(item + '.error'), /线上状态发生变化/);
+  assert.deepEqual((await source.records('note_entry', actor)).map(r => r.data.draft), ['本页还在改']);
+});
+
+test('找回稿发出后另一次保存拿到错误摘要，不应抹掉待核实的内容', async () => {
+  const {server, run, edit, send, source} = await sentRecoveredNote();
+  server.response = value => ({...value, content_hash:'0'.repeat(64)});
+  edit(run, '还需核对');
+  await send(run);
+  await run('offline.flushDrafts()');
+  const pending = await source.records('note_entry', actor);
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].data.pending.saveId, server.puts[1].save_id);
+  assert.equal(pending[0].data.draft, '还需核对');
+  assert.equal(pending[0].confirmed_put, undefined);
+});
+
+test('后续改标签再改回只清掉本次本机草稿，原始找回稿仍能导出', async () => {
+  const page = await sentRecoveredNote(), {run, server, source, original} = page;
+  const archive = await source.records('note_entry');
+  const label = labels => run('recoveredStore().relabelDraft(' + JSON.stringify(original.id) + ',' + JSON.stringify(labels) + ')');
+  label(['出行']);
+  await run('offline.flushDrafts()');
+  assert.equal((await source.records('note_entry', actor)).length, 1);
+  label(server.current.labels);
+  await run('offline.flushDrafts()');
+  assert.deepEqual(await source.records('note_entry', actor), []);
+  assert.deepEqual(await source.records('note_entry'), archive);
+  await firstReopenShowsSentText(page);
+});
+
+for (const after of ['还原','删除','重发','请求中还原','写入失败','失去回执']) {
+  test('找回稿首笔发出后回信前继续编辑 · ' + after, async () => {
+    const page = await recoveredHandwriting(), {source, server, edit, send, run, value, visit, item, snapshot, original} = page;
+    const next = '回信之前写的新字';
+    edit(run, value.text);
+    server.duringPut = async () => {
+      edit(run, next);
+      await run('offline.flushDrafts()');
+      if (after === '请求中还原') edit(run, value.text);
+      if (after === '写入失败' || after === '失去回执') throw Object.assign(Error(), {status:after === '写入失败' ? 400 : 503});
+    };
+    await send(run);
+    server.duringPut = null;
+    if (after === '还原') edit(run, value.text);
+    if (after === '重发') await send(run);
+    if (after === '删除') await run('recoveredStore().deleteEntry(' + JSON.stringify(original.id) + ')');
+    await run('offline.flushDrafts()');
+    const all = await source.records('note_entry'), pending = await source.records('note_entry', actor);
+    assert.deepEqual(all.find(r => r.key === snapshot.key), snapshot);
+    assert.equal(server.puts.length, after === '重发' ? 2 : 1);
+    if (after === '写入失败' || after === '失去回执') {
+      assert.equal(server.current, null);
+      assert.ok(all.every(r => !r.confirmed_put));
+      assert.equal(pending.filter(r => r.data.draft === next).length, 1);
+      assert.equal(pending.some(r => r.data.draft === value.text), false);
+      assert.equal((await visit())(item + '.draft'), next);
+    } else {
+      assert.deepEqual(pending, []);
+      assert.equal(server.current.text, after === '重发' ? next : value.text);
+      for (let i = 0; i < 2; i++) {
+        const reopened = await visit();
+        if (after === '删除') assert.equal(!!reopened(item), false);
+        else assert.equal(reopened(item + '.draft'), server.current.text);
+        assert.equal(reopened('syncBusy()'), false);
+      }
+    }
+  });
+}
+
+// 页面断过网：断网事件清空 verifiedScope；离上次同步不到 15 分钟时，恢复联网不会重新核实。
+const notRechecked = run => run('offline.state.verifiedScope = null');
+const recheckedLater = run => run('offline.state.verifiedScope = offline.state.scope');
+
+test('断网恢复后第一次发出，同页再改再发，重开两次都显示第二次的字', async () => {
+  const {run, edit, send, server, visit, item, value} = await recoveredHandwriting();
+  notRechecked(run);
+  edit(run, value.text);
+  await send(run);
+  await run('offline.flushDrafts()');
+  recheckedLater(run);
+  edit(run, '第二次的新字');
+  await send(run);
+  await run('offline.flushDrafts()');
+  assert.equal(server.puts.length, 2);
+  assert.equal(server.current.text, '第二次的新字');
+  for (let i = 0; i < 2; i++) {
+    const page = await visit();
+    assert.equal(page(item + '.draft'), '第二次的新字');
+    assert.equal(page('syncBusy()'), false);
+  }
+});
+
+test('断网恢复后连发两次都没重新核实，重开可以待核对，但要显示第二次的字', async () => {
+  const {run, edit, send, server, visit, item, value} = await recoveredHandwriting();
+  notRechecked(run);
+  edit(run, value.text);
+  await send(run);
+  edit(run, '第二次的新字');
+  await send(run);
+  await run('offline.flushDrafts()');
+  assert.equal(server.current.text, '第二次的新字');
+  const page = await visit();
+  assert.equal(page(item + '.draft'), '第二次的新字');
+});
+
+test('断网恢复后第一次发出，同页改了没发，下一页发出后再重开，不能冒出第一次的旧字', async () => {
+  const {run, edit, send, server, visit, item, value} = await recoveredHandwriting();
+  notRechecked(run);
+  edit(run, value.text);
+  await send(run);
+  await run('offline.flushDrafts()');
+  edit(run, '留到下一页再发');
+  await run('offline.flushDrafts()');
+  const next = await visit();
+  assert.equal(next(item + '.draft'), '留到下一页再发');
+  await send(next);
+  await next('offline.flushDrafts()');
+  assert.equal(server.current.text, '留到下一页再发');
+  for (let i = 0; i < 2; i++) {
+    const page = await visit();
+    assert.equal(page(item + '.draft'), '留到下一页再发');
+    assert.equal(page('syncBusy()'), false);
+  }
+});
+
+for (const check of ['同账号','换范围','换账号','核实失败']) {
+  test('找回稿提交前只在断网丢失身份核实时复核 · ' + check, async () => {
+    const {server, run, edit, send, value, source, item, snapshot} = await recoveredHandwriting();
+    notRechecked(run);
+    run(`offline.probes = 0; offline.verifyDraftScope = async () => {
+      offline.probes++;
+      ${check === '核实失败' ? "throw Error('unavailable')" : ''}
+      ${check === '换范围' ? "offline.state.scope = 'b'.repeat(64)" : ''}
+      ${check === '换账号' ? "offline.state.identity = {id:'two', publicBusiness:true}" : ''}
+      offline.state.verifiedScope = offline.state.scope;
+    }`);
+    edit(run, value.text);
+    await send(run);
+    await run('offline.flushDrafts()');
+    assert.equal(run('offline.probes'), 1);
+    if (check === '同账号') {
+      assert.deepEqual(await source.records('note_entry', actor), []);
+      assert.equal(server.puts.length, 1);
+      edit(run, '同页第二笔'); await send(run);
+      assert.equal(run('offline.probes'), 1);
+      assert.equal(server.puts.length, 2);
+    } else {
+      assert.equal(server.puts.length, 0);
+      assert.equal(run(item + '.draft'), value.text);
+      assert.ok((await source.records('note_entry')).every(r => !r.confirmed_put));
+    }
+    assert.deepEqual((await source.records('note_entry')).find(r => r.key === snapshot.key), snapshot);
+  });
+}
+
+test('已核实的第一笔保留证明，第二笔丢失身份不会覆盖第一笔备份', async () => {
+  const {run, source, send, edit, server, item, visit} = await sentRecoveredNote();
+  const first = (await source.records('note_entry')).find(r => r.confirmed_put);
+  notRechecked(run);
+  edit(run, '第二笔暂未重新核实'); await send(run);
+  await run('offline.flushDrafts()');
+  assert.equal(server.current.text, '第二笔暂未重新核实');
+  assert.deepEqual((await source.records('note_entry')).find(r => r.key === first.key), first);
+  assert.equal((await source.records('note_entry', actor)).length, 1);
+  assert.equal((await visit())(item + '.draft'), '第二笔暂未重新核实');
+});
+
+test('浮窗编辑框收到新版本要同步可见内容和光标，输入法合成时不重绘', async () => {
+  const {run} = await sentRecoveredNote();
+  run(`const floatingInput = {value:'旧版', ownerDocument:{}, selectionStart:1, selectionEnd:2, selectionDirection:'backward', scrollTop:40,
+    setSelectionRange(a,b,c){ this.selected = [a,b,c]; }};
+    floatingInput.ownerDocument.activeElement = floatingInput;
+    reflectNoteText(floatingInput, '其他设备的新版', true);`);
+  assert.equal(run('floatingInput.value'), '旧版');
+  run("reflectNoteText(floatingInput, '其他设备的新版', false)");
+  assert.equal(run('floatingInput.value'), '其他设备的新版');
+  assert.deepEqual([...run('floatingInput.selected')], [1,2,'backward']);
+});
+
+test('输入法刚开始合成，新版到达也不能用旧字覆盖它', async () => {
+  const {run, item, source, original, server, send} = await sentRecoveredNote();
+  const selection = JSON.stringify(original.id);
+  run('recoveredStore().edit(' + selection + ',' + item + '.draft,{composing:true})');
+  server.current = revision(server.current, '其他设备的新版');
+  await run('readMixedNotes(' + JSON.stringify(date) + ')');
+  run('recoveredStore().edit(' + selection + ', "输入法里的字")');
+  await send(run); await run('offline.flushDrafts()');
+  assert.equal(server.puts.length, 1);
+  assert.equal(server.current.text, '其他设备的新版');
+  assert.equal(run(item+'.draft'), '输入法里的字');
+  assert.ok((await source.records('note_entry', actor)).some(r => r.data.draft === '输入法里的字'));
 });

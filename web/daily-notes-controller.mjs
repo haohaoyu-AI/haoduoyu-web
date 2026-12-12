@@ -83,12 +83,15 @@ function captureNotesDrafts(legacy, entries, category, fresh = null) {
   for (const [kind, values] of [['legacy', legacy.pages.values()], ['note_entry', entries.entries.values()]]) for (const item of values) {
     if (fresh && item !== fresh) continue;
     if (item.discarding || kind === 'legacy' && legacyRecoveryGuard.unchanged(item)) continue;
-    // A recovered snapshot remains available even after its explicit save succeeds.
-    if (kind === 'note_entry' && item.recoveredBaseline && !noteDraftNeedsAttention(item)) continue;
+    // Keep the verified save and its sources intact. Later edits use this
+    // window's other slot so a clean revert or confirmed delete can clear it.
+    const following = kind === 'note_entry' && item.recoverySavedVersion > 0;
+    if (kind === 'note_entry' && item.recoveredBaseline && !noteDraftNeedsAttention(item) &&
+        (!following || !item.deleted && item.recoverySavedVersion !== item.version)) continue;
     const recoveryProof=kind === 'note_entry' ? entryRecoveryGuard.proof(item) : null;
-    const source = kind === 'note_entry' && item.recoveredBaseline && !recoveryProof && item.dirty && !item.pending &&
+    const source = kind === 'note_entry' && item.recoveredBaseline && !following && !recoveryProof && item.dirty && !item.pending &&
       entryRecoveryGuard.source(item);
-    rows.push({kind, category, ...Object.fromEntries(draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]])),
+    rows.push({kind, category, following, ...Object.fromEntries(draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]])),
       ...(source ? {recoverySource:{actor:localDraftActor(offline), source}} : {}),
       ...(recoveryProof ? {recoveryProof} : {})});
   }
@@ -154,6 +157,14 @@ function localDraftActor(offline) {
 }
 function verifiedDraftActor(offline) {
   return offline.state.verifiedScope ? localDraftActor(offline) : '';
+}
+// Reconnecting within the snapshot refresh interval can leave the scope
+// unverified. Only the explicit send of a recovered entry needs this check.
+async function recheckRecoveredScope(expected) {
+  const offline = getOfflineRuntime();
+  if (!offline?.state.scope || offline.state.verifiedScope || !offline.verifyDraftScope) return;
+  await offline.verifyDraftScope();
+  if (expected !== notesIdentityNow() || !verifiedDraftActor(offline)) throw new Error('请先核对当前身份。');
 }
 async function visibleArchive() {
   const identity = notesIdentityNow(), revision = notesDraftRevision;
@@ -391,7 +402,10 @@ function openCategoryNotes(category, expected) {
   stores.legacy = legacy;
   const entries = createNoteEntriesStore({category, manualSave: true, multiLabels: true,
     load: date => noteRead('/note-entries?category=' + category + '&date=' + encodeURIComponent(date)),
-    loadVerified: date => noteRequest('/note-entries?category=' + category + '&date=' + encodeURIComponent(date)),
+    loadVerified: async date => {
+      await recheckRecoveredScope(expected);
+      return noteRequest('/note-entries?category=' + category + '&date=' + encodeURIComponent(date));
+    },
     loadEntry: id => noteRead('/note-entries/' + encodeURIComponent(id)),
     loadOperation: id => noteRequest('/note-entries/operations/' + encodeURIComponent(id)),
     put: (id, body, options) => {
@@ -434,8 +448,11 @@ function openCategoryNotes(category, expected) {
         const source = entryRecoveryGuard.source(confirmed);
         const advanced = confirmed.recoveredBaseline.version === proof.value.version &&
           confirmed.recoveredBaseline.contentHash === proof.value.content_hash;
-        if (actor && (proof.operation.uncertain || source && advanced)) void offline.confirmRecoveredPut({...proof, source}, actor,
-          () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)).catch(() => {});
+        if (actor && (proof.operation.uncertain || source && advanced)) {
+          if (proof.recoveryVerified && advanced) confirmed.recoverySavedVersion = proof.value.version;
+          void offline.confirmRecoveredPut({...proof, source}, actor,
+            () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)).catch(() => {});
+        }
       }
       if (confirmed) confirmVoiceNote(confirmed, proof.operation);
       changed(); scheduleArchiveRefresh(expected, true);

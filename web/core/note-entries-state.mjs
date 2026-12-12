@@ -130,11 +130,11 @@ function createEntriesContext({category, load, loadEntry, loadOperation, put, re
     item.writeEpoch++;
     item.canEdit = value.can_edit;
     if (blocked(item)) item.remote = value;
-    else if (item.dirty && value.version !== item.version) {
+    else if ((item.dirty || item.composing) && value.version !== item.version) {
       item.remote = value; item.phase = 'conflict';
       item.error = '这条记录已有新版本，草稿已保留，请核对。'; stopTimer(item);
     } else {
-      adopt(item, value, item.dirty); item.phase = item.dirty ? 'dirty' : 'saved'; item.error = '';
+      acceptVisibleEntry(item, value, adopt);
     }
   }
   function dispose() { context.disposed = true; for (const item of entries.values()) stopTimer(item); }
@@ -284,6 +284,27 @@ function createEntryEditingActions(context) {
   return {start, edit, relabelDraft};
 }
 
+function acceptVisibleEntry(item, value, adopt) {
+  const follow = followsRecoveredSave(item, value);
+  adopt(item, value, item.dirty);
+  item.phase = item.dirty ? 'dirty' : 'saved'; item.error = '';
+  if (follow) {
+    item.recoveredBaseline = recoveryBaseline(item);
+    item.recoverySavedVersion = item.version;
+  }
+}
+
+// Only a clean, already acknowledged note follows an incoming version shown
+// in the editor. Saving still rechecks that exact version and hash online.
+function followsRecoveredSave(item, value) {
+  const base = item.recoveredBaseline;
+  return item.recoverySavedVersion > 0 && item.recoverySavedVersion === item.version && base &&
+    base.version === item.version && base.contentHash === item.contentHash &&
+    !item.dirty && !item.composing && !item.pending && !item.remote && !item.discarding && !item.localBacked &&
+    !item.deleted && !value.deleted && value.can_edit && item.createdAt === value.created_at &&
+    value.version > item.version && value.labels_version === 3 && /^[a-f0-9]{64}$/i.test(value.content_hash);
+}
+
 function recoveryBaseline(raw) {
   return {version: raw.version ?? null, serverText: raw.serverText ?? null,
     contentHash: raw.contentHash ?? null, createdAt: raw.createdAt ?? null, updatedAt: raw.updatedAt ?? null,
@@ -311,6 +332,7 @@ function createEntryRecoveryActions(context) {
     stopTimer(item); item.writeEpoch++; item.draft = raw.draft;
     if (validLabels(raw.labels, category)) { item.labels = [...raw.labels]; item.label = item.labels[0] || ''; }
     item.dirty = item.draft !== savedText(item) || !equalLabels(item.labels, item.serverLabels);
+    item.recoverySavedVersion = 0;
     item.recoveredBaseline = raw.recoveredBaseline || recoveryBaseline(raw);
     if (raw.pending && !pendingDurable) {
       const operation = raw.pending;
@@ -452,8 +474,13 @@ function createEntryWritingActions(context) {
     const preserve = operation.kind === 'put' && item.draft !== operation.text;
     item.writeEpoch++; adopt(item, value, preserve); item.remote = null; item.pending = null;
     if (advance) item.recoveredBaseline = recoveryBaseline(item);
-    item.phase = item.dirty ? 'dirty' : 'saved'; item.error = ''; emit();
-    onSaved(item.date, item, {operation, value, receipt}); schedule(item);
+    item.phase = item.dirty ? 'dirty' : 'saved'; item.error = '';
+    // The controller must check its current identity before a recovered
+    // acknowledgement can move subsequent edits into a different slot.
+    if (!advance) emit();
+    onSaved(item.date, item, {operation, value, receipt, recoveryVerified:Boolean(advance)});
+    if (advance) emit();
+    schedule(item);
   }
   function acceptedLocal(item, value, operation) {
     const local = documentValue(value);
