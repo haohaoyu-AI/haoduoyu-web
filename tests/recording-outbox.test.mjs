@@ -100,7 +100,8 @@ test('开始录课交给手机后提前返回，两节课都能开始，日记�
     for (let n=1;n<=2;n++) {
       await run('openSheet(); startRecording()');
       assert.equal(run('starting'),false,'手机接管后不能占着网页麦克风的启动锁');
-      assert.deepEqual(shared.calls,Array(n).fill('start'));
+      // 手机还会发 snapshot 核对状态，只数真正送给录音机的开始命令。
+      assert.equal(shared.calls.filter(action => action === 'start').length,n);
       run('closeSheet()');
     }
   }
