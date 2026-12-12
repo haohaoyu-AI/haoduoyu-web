@@ -6,8 +6,10 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
-import {roots,batchSize,audioName} from '../shared/drive-archive.mjs';
+import {roots,batchSize,audioName,archiveRisks,driveId} from '../shared/drive-archive.mjs';
 import {inventory,materialize} from './drive-archive-files.mjs';
+
+import {localReview} from './drive-archive-review.mjs';
 
 const run=promisify(execFile);
 const remote=source=>'gdrive:'+roots[source];
@@ -67,24 +69,31 @@ export function apiClient(origin,token,send=fetch) {
   };
 }
 
-export async function synchronize({mode,apply,api,scanSource=scan,stage=localFiles,log=console.log}) {
+export async function synchronize({mode,apply,api,scanSource=scan,stage=localFiles,log=console.log,review}) {
   if(!['import','daily','hourly'].includes(mode))throw new Error('请指定 import、daily 或 hourly');
   const previous=new Map(),seen=new Set();
   if(apply||mode!=='import') {
     let after=null;
     do {
       const page=await api(after);
-      for(const {id,fingerprint} of page.items)previous.set(id,fingerprint);
+      for(const row of page.items)previous.set(row.id,row);
       after=page.next;
     } while(after);
   }
+  // 只有清单完整、文件核对成功后，才能判断旧条目是否已离开同步范围。
+  const withheld=new Set();
   for(const source of mode==='hourly'?['haoduoyu']:Object.keys(roots)) {
     const all=inventory(source,await scanSource(source));
     for(const item of all) {
       if(seen.has(item.id))throw new Error('Drive 编号重复');
       seen.add(item.id);
     }
-    const entries=all.filter(item=>mode==='import'||previous.get(item.id)!==item.fingerprint);
+    const pending=[];
+    const entries=all.filter(item=>{
+      const row=previous.get(item.id);
+      if(row?.visibility==='withdrawn')return false;
+      return mode==='import'||row?.visibility==='hidden'||row?.fingerprint!==item.fingerprint;
+    });
     const report={source,total:all.length,checked:entries.length,pending:0,missingDuration:0,written:0};
     if(entries.length)await stage(source,entries,async(read,probe)=>{
       let batch=[];
@@ -93,7 +102,18 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=localFil
         batch=[];
       }
       for(const entry of entries) {
-        const item=await materialize(entry,previous.get(entry.id)??null,read,probe);
+        const item=await materialize(entry,previous.get(entry.id)?.fingerprint??null,read,probe);
+        const types=archiveRisks(item);
+        if(types.length) {
+          if(!review?.approved.has(entry.fingerprint)) {
+            pending.push({path:item.drive_path,types,fingerprint:entry.fingerprint});
+            withheld.add(entry.id);
+            continue;
+          }
+          // 区分放行版和普通版。以后再同步时复核放行名单，取消放行也能撤下。
+          item.approved=true;
+          item.fingerprint=createHash('sha256').update('approved:'+entry.fingerprint).digest('hex');
+        }
         if(!item.date)report.pending++;
         if(item.duration_ms===null)report.missingDuration++;
         if(Buffer.byteLength(encode([item]))>maxBody)throw new Error('单条超过 256 KiB，未截断');
@@ -102,30 +122,49 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=localFil
       }
       await flush();
     });
-    log(report);
+    if(review)await review.save(source,pending);
+    log({...report,review:pending.length});
   }
   // 每小时只补好多鱼录音，全部来源的缺失核对留给 daily。
-  const missing=mode==='hourly'?[]:[...previous.keys()].filter(id=>!seen.has(id));
-  log({missing:missing.length,apply});
+  const missing=[...previous.keys()].filter(id=>previous.get(id).visibility==='public'&&
+    (withheld.has(id)||mode!=='hourly'&&!seen.has(id)));
+  if(apply)for(let start=0;start<missing.length;start+=batchSize) {
+    const items=missing.slice(start,start+batchSize).map(id=>({id,previous:previous.get(id).fingerprint}));
+    await api(null,JSON.stringify({action:'hide',items}));
+  }
+  log({withdrawals:missing.length,apply});
   return missing;
 }
 
+async function main([mode,arg,confirm,...extra]) {
+  const api=()=>apiClient(process.env.DRIVE_ARCHIVE_ORIGIN,process.env.DRIVE_ARCHIVE_SYNC_TOKEN);
+  if(extra.length)throw new Error('usage');
+  if(mode==='approve'&&Object.hasOwn(roots,arg)&&/^[1-9]\d*$/.test(confirm)) {
+    await (await localReview()).approve(arg,Number(confirm));
+    return;
+  }
+  if(['withdraw','release'].includes(mode)&&arg&&driveId.test(arg)&&confirm==='--apply') {
+    const result=await api()(null,JSON.stringify({action:mode,id:arg}));
+    console.log({action:mode,written:result.written});
+    return;
+  }
+  if(!['import','daily','hourly'].includes(mode)||arg!==undefined&&arg!=='--apply'||confirm!==undefined)
+    throw new Error('usage');
+  const apply=arg==='--apply',client=apply||mode!=='import'?api():null;
+  delete process.env.DRIVE_ARCHIVE_SYNC_TOKEN;
+  await synchronize({mode,apply,api:client,review:await localReview()});
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const [mode,flag,...extra]=process.argv.slice(2);
-  if(!['import','daily','hourly'].includes(mode)||flag!==undefined&&flag!=='--apply'||extra.length) {
-    console.error('node scripts/drive-archive-sync.mjs import|daily|hourly [--apply]');
-    process.exitCode=2;
-  } else {
-    const apply=flag==='--apply';
-    try {
-      const api=apply||mode!=='import'?apiClient(process.env.DRIVE_ARCHIVE_ORIGIN,process.env.DRIVE_ARCHIVE_SYNC_TOKEN):null;
-      delete process.env.DRIVE_ARCHIVE_SYNC_TOKEN;
-      const missing=await synchronize({mode,apply,api});
-      if(missing.length)process.exitCode=3;
-    } catch(error) {
+  try {await main(process.argv.slice(2));}
+  catch(error) {
+    if(error.message==='usage') {
+      console.error('import|daily|hourly [--apply] 或 withdraw|release ID --apply 或 approve 来源 清单序号');
+      process.exitCode=2;
+    } else {
       // 子进程的报错可能带文件名或正文，日志只输出已知的固定消息。
-      console.error(/^同步接口 HTTP \d+$|^单条超过 |^文件已变化|^缺少 HTTPS/.test(error.message)?
-        error.message:'同步未完成，请检查 Drive 清单、文件校验和及依赖，修复后重跑。');
+      console.error(/^同步接口 HTTP \d+$|^单条超过 |^文件已变化|^缺少 HTTPS|^清单目录/.test(error.message)?
+        error.message:'同步未完成，请检查本机清单、Drive 文件校验及依赖，修复后重跑。');
       process.exitCode=1;
     }
   }

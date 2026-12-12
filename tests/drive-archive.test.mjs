@@ -2,6 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,createHash} from 'node:crypto';
 import worker from '../dist/server/index.js';
+import {mkdtemp,readFile,stat,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {localReview} from '../scripts/drive-archive-review.mjs';
+import {sensitiveTypes} from '../shared/drive-archive.mjs';
 import {fixture} from './harness.mjs';
 import {apiClient,synchronize} from '../scripts/drive-archive-sync.mjs';
 import {inventory,materialize} from '../scripts/drive-archive-files.mjs';
@@ -23,7 +28,7 @@ test('按文件名和年目录读日期，保留原文，不用导入时间、�
     file('d2','2020年1月2日 四 雨 ？.md',''),
     file('d3','2021年2月29日 星期一 雪 5.md',''),
     file('d4','日期待核/2022年2月2日 三 晴 5.md',''),
-    file('d5','一段文字.md','---\nimported_on: 2024-01-01\n---'),
+    file('d5','17年日记/一段文字.md','---\nimported_on: 2024-01-01\n---'),
     file('d6','17年日记/6.4 测试.md',''),
   ];
   const items=await Promise.all(inventory('obsidian',rows).map(e=>materialize(e,null,read)));
@@ -55,7 +60,7 @@ test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权�
   const get=async path=>(await (await send(base+path)).json()).data;
   const api=apiClient(origin,token,send);
   const rows={
-    obsidian:[file('d1','2016年2月29日 星期一 蓝天 7.5.md',raw),file('d2','随笔.md','未定')],
+    obsidian:[file('d1','2016年2月29日 星期一 蓝天 7.5.md',raw),file('d2','17年日记/随笔.md','未定')],
     dedao:[folder('r1',dir),file('mp3',dir+'/音频.mp3','fake'),file('trans',dir+'/语音转文字.md','100%_水珠'),
       file('ai',dir+'/AI整理.md','蒸发\n')],
     haoduoyu:[],
@@ -112,7 +117,8 @@ test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权�
   assert.deepEqual(await run('daily',true),['d2']);
   assert.equal(reads,1);
   assert.equal((await get('diaries/d1')).body,'改后');
-  assert.equal((await get('diaries')).items.length,2);
+  assert.equal((await get('diaries')).items.length,1);
+  assert.equal((await send(base+'diaries/d2')).status,404);
   await assert.rejects(post(old),/409/);
   await assert.rejects(post({...old,date:'2023-02-29'}),/400/);
   assert.equal((await get('diaries/d1')).score,8);
@@ -132,6 +138,60 @@ test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权�
   assert.equal(late.snippet,'今天在学 SQLite。');
   assert.equal((await get('diaries?date=2016-02-29')).items.length,2);
   assert.equal((await get('diaries/months?year=2016')).months[1].count,2);
+  const withdraw=(id,action='withdraw')=>api(null,JSON.stringify({action,id}));
+  await withdraw('d1');
+  await withdraw('r1');
+  rows.obsidian[0]=file('d1','2016年2月29日 一 再改 7.md','隐藏后重写');
+  await run('import',true);
+  assert.equal((await get('diaries/months?year=2016')).total,1);
+  assert.equal((await get('diaries?q=再改')).items.length,0);
+  assert.equal((await send(base+'diaries/d1')).status,404);
+  assert.equal((await send(origin+rec.audio[0].url)).status,404);
+  assert.equal((await get('recordings?drive_path='+encodeURIComponent(rec.drive_path))).items.length,0);
+  await withdraw('d1','release');
+  assert.equal((await send(base+'diaries/d1')).status,404);
+  await run('daily',true);
+  assert.equal((await get('diaries/d1')).body,'隐藏后重写');
+
+  const privateDir=await mkdtemp(join(tmpdir(),'drive-review-'));
+  t.after(()=>rm(privateDir,{recursive:true,force:true}));
+  const review=await localReview(privateDir);
+  const guarded=()=>synchronize({mode:'daily',apply:true,api,review,scanSource:source=>rows[source],
+    stage:async(source,entries,visit)=>visit(read,()=>123),log:()=>{}});
+  const secret='模拟密码：'+'不应被上传';
+  rows.obsidian[0]=file('d1','2016年2月29日 一 演示 7.md',secret);
+  await guarded();
+  assert.equal((await send(base+'diaries/d1')).status,404);
+  assert.equal((await db.prepare('SELECT body FROM matrix_drive_archive WHERE id=?').bind('d1').first()).body,'隐藏后重写');
+  const pathReview=join(privateDir,'obsidian-review.json');
+  const list=await readFile(pathReview,'utf8');
+  assert.equal((await stat(pathReview)).mode&0o777,0o600);
+  assert.ok(!list.includes('不应被上传'));
+  assert.deepEqual(JSON.parse(list),[{path:'Obsidian知识库/日记/'+rows.obsidian[0].Path,types:['疑似密码']}]);
+  await review.approve('obsidian',1);
+  await guarded();
+  assert.equal((await get('diaries/d1')).body,secret);
+  rows.obsidian[0]=file('d1',rows.obsidian[0].Path,secret+'更新');
+  await guarded();
+  assert.equal((await send(base+'diaries/d1')).status,404);
+  await assert.rejects(post({...old,score:12}),/400/);
+  await assert.rejects(post({...old,score:4.99}),/400/);
+  await assert.rejects(post({...old,body:secret}),/400/);
+  await assert.rejects(post({...old,drive_path:'Obsidian知识库/日记/其他/单页.md'}),/400/);
+  const paths=rows.obsidian;
+  rows.obsidian=[];
+  await assert.rejects(synchronize({mode:'daily',apply:true,api,
+    scanSource:source=>{if(source==='dedao')throw new Error('incomplete');return rows[source];},
+    log:()=>{}}),/incomplete/);
+  assert.equal((await get('diaries/d3')).body,body);
+  assert.equal((await get('diaries/d3')).score_label,'?');
+  await db.prepare('DELETE FROM matrix_drive_archive WHERE id=?').bind('r1').run();
+  await run('import',true);
+  assert.equal((await send(base+'recordings/r1')).status,404);
+  await withdraw('r1','release');
+  await run('daily',true);
+  assert.equal((await send(base+'recordings/r1')).status,200);
+  rows.obsidian=paths;
 });
 
 test('音频转发核对实际父目录、限定单段范围，不转发 Drive 凭证和响应 cookie',async()=>{
@@ -173,4 +233,19 @@ test('音频转发核对实际父目录、限定单段范围，不转发 Drive �
   await assert.rejects(play('bytes=1-2'),{status:404});
   await assert.rejects(play('bytes=1-2,4-5'),{status:416});
   assert.equal(media,5);
+});
+
+test('目录白名单、未知分数和私人资料预检',async()=>{
+  for(const path of ['其他/2020年1月1日.md','文档.md','副本/测试.md','19年日记/待合并_甲.md',
+    '待合并_2024年1月1日.md','20年日记/其他/笔记.md'])
+    assert.equal(inventory('obsidian',[file('x',path,'')]).length,0);
+  for(const [suffix,score] of [['0',0],['10.0',10],['9.5',9.5],['37.5',null],['10.1',null],['3.14',null],['24',null]]) {
+    const [entry]=inventory('obsidian',[file('x','2020年1月2日 四 示例 '+suffix+'.md','')]);
+    const item=await materialize(entry,null,read);
+    assert.equal(item.score,score);
+    assert.equal(item.title,score===null?'示例 '+suffix:'示例');
+  }
+  for(const [sample,type] of [['密 码','密码'],['pWd:example','密码'],['ＳＫ－'+'x'.repeat(12),'接口密钥'],
+    ['0'.repeat(17)+'X','证件号'],['0000 0000 0000 0000','银行卡号']])
+    assert.ok(sensitiveTypes(sample).includes('疑似'+type));
 });

@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {roots,driveId,audioName,safePath,recordingFolder,validDate,weekday} from '../shared/drive-archive.mjs';
+import {roots,driveId,audioName,safePath,diaryPath,recordingFolder,validDate,weekday} from '../shared/drive-archive.mjs';
 
 const textFiles=new Set(['语音转文字.md','AI整理.md','本条说明.md']);
 const hash=(data,algo='sha256')=>createHash(algo).update(data).digest('hex');
@@ -18,7 +18,7 @@ function diaryFields(path,body) {
   let title=name.slice(match?.[0].length??0).trim();
   const day=match&&/^(?:星期|周)?([一二三四五六日天])(?=\s|$)/.exec(title);
   if(day)title=title.slice(day[0].length).trim();
-  const score=match&&/(?:^|\s)(\d+(?:\.\d+)?|[？?])分?$/.exec(title);
+  const score=match&&/(?:^|\s)((?:[0-9](?:\.\d)?|10(?:\.0)?)|[？?])分?$/.exec(title);
   if(score)title=title.slice(0,score.index).trimEnd();
   if(!validDate(date)||path.split('/').includes('日期待核'))date=null;
   return {kind:'diary',body,date,weekday:day?'星期'+day[1]:weekday(date),title,
@@ -69,7 +69,7 @@ export function inventory(source,rows) {
     const path=file.Path,folder=path.slice(0,path.lastIndexOf('/'));
     if(path.split('/').includes('versions'))continue;
     if(diary) {
-      if(file.IsDir||!path.toLowerCase().endsWith('.md'))continue;
+      if(file.IsDir||!diaryPath(path))continue;
     } else if(file.IsDir) {
       if(!recordingFolder(path))continue;
     } else if(!recordingFolder(folder)||!(textFiles.has(file.Name)||audioName.test(file.Name)))continue;
@@ -87,7 +87,7 @@ export function inventory(source,rows) {
     files.sort((a,b)=>a.Name.localeCompare(b.Name,'en',{numeric:true}));
     const id=diary?files[0].ID:folders.get(path);
     if(!id)throw new Error('录音目录没有编号');
-    const fingerprint=hash(JSON.stringify([1,source,path,files.map(f=>[f.Name,f.ID,md5(f)])]));
+    const fingerprint=hash(JSON.stringify([diary?2:1,source,path,files.map(f=>[f.Name,f.ID,md5(f)])]));
     items.push({source,path,id,files,fingerprint});
   }
   return items;
