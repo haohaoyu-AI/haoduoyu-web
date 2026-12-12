@@ -2,7 +2,7 @@ import {e, icon} from '../core/dom.mjs';
 import {shiftDate} from '../diary-data.mjs';
 import {diaryHeading,diaryText} from '../diary-text.mjs';
 import {editableVoice} from '../diary-editor.mjs';
-import {recordingMessage, sourceOf} from '../drive-recordings.mjs';
+import {canPlay, recordingMessage, sourceOf} from '../drive-recordings.mjs';
 
 const scoreWords = ['很糟','很糟','不太好','不太好','一般','一般','还不错','不错','很好','超棒'];
 const week = date => '周' + '日一二三四五六'[new Date(date).getUTCDay()];
@@ -85,6 +85,8 @@ function audioRow(item, index, now) {
   const source = {app:'手机 App', web:'网页', desktop:'桌面端'}[item.source] || sourceOf(item);
   const meta = [time, source].filter(Boolean).join(' · ');
   const name = item.title || (now && !index ? '刚才说的' : time || '日记录音');
+  if (!canPlay(item)) return `<button class="dj-audio" disabled>
+    <i>${icon('mic',20)}</i><b>${e(name)}</b><em>暂无原声</em><small>${e(meta)}</small></button>`;
   const duration = item.duration_ms ? audioTime(item.duration_ms) : '';
   return `<button class="dj-audio" data-dj="play" data-index="${index}" aria-label="播放 ${e(name)}">
     <i>${icon('play',20)}</i><b>${e(name)}</b><em>${duration}</em><small>${e(meta)}</small>
@@ -99,7 +101,7 @@ function spokenText(item,index,entries,now) {
     const warning = partial ? '可能没转全' : confirmation ? '可能没录到说话' : label || '没转成文字';
     const action = confirmation && item.segments ? `<button class="dj-btn" data-dj="confirm" data-index="${index}">
       ${partial || transcript ? '确实就这些' : '只保留原声'}</button>` : '';
-    return `<div class="dj-body">${body(transcript || item.preview)}<p role="status"><b>${e(warning)}</b>，暂未写入日记。请先回听。</p>
+    return `<div class="dj-body">${body(transcript || item.preview)}<p role="status"><b>${e(warning)}</b>，暂未写入日记。${canPlay(item) ? '请先回听。' : ''}</p>
       <div class="dj-links">${action}<button class="dj-btn" data-dj="transcribe" data-index="${index}">重试转文字</button></div></div>`;
   }
   if (status === 'transcribing' || status === 'recording') return body(label || '正在转成文字…');
@@ -114,8 +116,8 @@ function dayContent(data, date, now) {
   const {entries, recordings, input, count} = data;
   const voices = recordings.map((item,i) => spokenText(item,i,entries,now)).reverse().join('');
   const entryText = entries.map(item => archiveEntry(item) + (entries.length > 1 ? driveLink(item) : '')).join('');
-  const audio = recordings.length ? `<div class="dj-sec">${now ? '今天' : '这天'}的录音<small>点一下就能听</small></div>
-    ${recordings.map((item,i) => audioRow(item,i,now)).join('')}<audio preload="none"></audio>` : '';
+  const audio = recordings.length ? `<div class="dj-sec">${now ? '今天' : '这天'}的录音<small>${recordings.every(canPlay) ? '点一下就能听' : ''}</small></div>
+    ${recordings.map((item,i) => audioRow(item,i,now)).join('')}${recordings.some(canPlay) ? '<audio preload="none"></audio>' : ''}` : '';
   const pastLinks = (date ? notesLink(date,count,false) : '') + (entries.length === 1 ? driveLink(entries[0]) : '');
   const actions = `<button class="dj-btn" data-dj="voice">${icon('mic')}接着说</button>
     <button class="dj-btn" data-dj="edit">${icon('edit',15)}${!input?.text && !recordings.some(editableVoice) ? '打字写' : '改文字'}</button>`;

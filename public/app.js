@@ -12690,8 +12690,15 @@ var init_note_label_pins = __esm({
 });
 
 // web/drive-recordings.mjs
+function playableFiles(row) {
+  if (!Array.isArray(row?.audio) || typeof row.id !== "string" || !/^[\w-]+$/.test(row.id)) return [];
+  const prefix = "/api/v1" + archivePath + "/" + row.id + "/audio/";
+  const files = row.audio.filter((file) => typeof file?.url === "string" && file.url.startsWith(prefix) && playId.test(file.url.slice(prefix.length)));
+  return new Set(files.map((file) => file.url)).size === files.length ? files : [];
+}
 function archiveCard(row) {
   const mode = row.category === voiceCategory ? "diary" : /^0[23]-/.test(row.category) ? "long" : "other";
+  const audio = playableFiles(row);
   return {
     ...row,
     mode,
@@ -12702,7 +12709,10 @@ function archiveCard(row) {
     audio_store: "drive",
     preview: row.snippet,
     drive_state: "done",
-    status_label: row.audio?.length ? "能听" : "暂无原声"
+    audio,
+    audio_count: audio.length,
+    duration_ms: null,
+    status_label: audio.length ? "能听" : "暂无原声"
   };
 }
 async function archiveRows(filters, signal) {
@@ -12720,6 +12730,7 @@ async function archiveRows(filters, signal) {
 function combineRecordings(live3, archive) {
   const paths = new Map(archive.map((row) => [row.drive_path, row]));
   const items = live3.map((item) => {
+    if (item.audio_store === "drive") item = { ...item, duration_ms: null };
     const match = item.drive_path && paths.get(item.drive_path);
     if (!match) return item;
     paths.delete(item.drive_path);
@@ -12745,29 +12756,72 @@ async function resolveRecording(item, options3 = {}) {
     return withAudio({ ...archiveCard(row), markdown: row.organized, organized: null, readOnly: true }, row);
   }
   const detail = await api("/recordings/" + encodeURIComponent(item.id), options3);
-  if (detail.audio_store !== "drive" || !detail.drive_path) return detail;
-  const match = item.archiveAudio?.length && item.drive_path === detail.drive_path ? { id: item.archiveId, audio: item.archiveAudio } : (await api(archivePath + "?" + new URLSearchParams({ drive_path: detail.drive_path }), options3).catch(() => null))?.items.find((row) => row.drive_path === detail.drive_path);
-  return match ? withAudio(detail, match) : detail;
+  if (detail.audio_store !== "drive") return detail;
+  if (!detail.drive_path) return withAudio(detail, null);
+  const match = item.archiveAudio && item.drive_path === detail.drive_path ? { id: item.archiveId, audio: item.archiveAudio } : (await api(archivePath + "?" + new URLSearchParams({ drive_path: detail.drive_path }), options3).catch(() => null))?.items.find((row) => row.drive_path === detail.drive_path);
+  return withAudio(detail, match);
 }
 function withAudio(detail, row) {
-  const files = row.audio || [];
-  if (!files.length || !/^[\w-]+$/.test(row.id) || files.some((file, i) => file.url !== "/api/v1" + archivePath + "/" + row.id + "/audio/" + i)) return detail;
-  const timing = detail.segments?.length === files.length ? detail.segments : [];
-  const segments = files.map((file, i) => ({
-    start_ms: 0,
-    ...timing[i],
-    seq: i + 1,
-    url: file.url,
-    extension: file.name?.match(/\.(mp3|m4a|mp4|webm|ogg|wav|aac|opus)$/i)?.[0] || ""
-  }));
-  return { ...detail, segments, driveAudio: true, unknownTiming: files.length > 1 && !timing.length };
+  const files = detail.archiveId && row?.id !== detail.archiveId ? [] : playableFiles(row);
+  const original = detail.segments || [];
+  const numbers = files.map((file) => Number(/^音频-(\d+)\./.exec(file.name)?.[1]));
+  const segments = files.map((file, i) => {
+    const name = String(file.name || "");
+    const seq = numbers[i];
+    const part = files.length === 1 && original.length === 1 && /^音频\./.test(name) ? original[0] : seq > 0 && numbers.indexOf(seq) === numbers.lastIndexOf(seq) ? original.find((seg) => seg.seq === seq) : null;
+    const timed = Number.isSafeInteger(part?.duration_ms) && part.duration_ms > 0;
+    return {
+      seq: i + 1,
+      url: file.url,
+      sourceStart: timed ? part.start_ms : null,
+      duration_ms: timed ? part.duration_ms : null,
+      extension: name.match(/\.(mp3|m4a|mp4|webm|ogg|wav|aac|opus)$/i)?.[0] || ""
+    };
+  });
+  const result = { ...detail, segments, driveAudio: !!segments.length };
+  if (detail.archiveId) {
+    result.audio = files;
+    result.audio_count = files.length;
+    result.status_label = files.length ? "能听" : "暂无原声";
+  }
+  placeAudio(result);
+  return result;
+}
+function placeAudio(detail) {
+  let total = 0;
+  for (const part of detail.segments) {
+    part.start_ms = total;
+    total += part.duration_ms || 0;
+  }
+  detail.unknownTiming = detail.segments.some((part) => !part.duration_ms);
+  detail.duration_ms = !detail.unknownTiming && total > 0 ? total : null;
+}
+function learnDuration(detail, part, seconds) {
+  if (!detail?.driveAudio || !part || part.duration_ms || !Number.isFinite(seconds) || seconds <= 0) return;
+  part.duration_ms = Math.round(seconds * 1e3);
+  placeAudio(detail);
+}
+function transcriptMs(detail, ms) {
+  if (!canPlay(detail) || detail.unknownTiming) return null;
+  if (!detail.driveAudio) return ms;
+  const part = detail.segments.find((seg) => Number.isFinite(seg.sourceStart) && seg.sourceStart <= ms && ms < seg.sourceStart + seg.duration_ms);
+  return part ? part.start_ms + ms - part.sourceStart : null;
 }
 function audioSource(detail, segment) {
-  if (detail.driveAudio) return segment.url;
+  if (!segment) return "";
+  if (detail.driveAudio) return segment.url || "";
   if (detail.audio_store != null && !["buffer", "r2"].includes(detail.audio_store)) return "";
+  if (!Number.isSafeInteger(segment.seq) || segment.seq < 1) return "";
   return "/api/v1/recordings/" + encodeURIComponent(detail.id) + "/segments/" + segment.seq + "/audio";
 }
-var archivePath, voiceCategory, sourceOf, archiveCategory, recordingMessage;
+function audioPosition(item, ms) {
+  if (!canPlay(item)) return null;
+  if (item.unknownTiming) return { index: 0, offset: 0 };
+  const target = Math.max(0, Math.min(ms, item.duration_ms || ms));
+  const index = Math.max(0, item.segments.findLastIndex((seg) => seg.start_ms <= target));
+  return { index, offset: Math.max(0, target - (item.segments[index].start_ms || 0)) / 1e3 };
+}
+var archivePath, voiceCategory, sourceOf, archiveCategory, playId, canPlay, recordingMessage;
 var init_drive_recordings = __esm({
   "web/drive-recordings.mjs"() {
     init_api();
@@ -12775,6 +12829,8 @@ var init_drive_recordings = __esm({
     voiceCategory = "01-语音速记";
     sourceOf = (item) => item.source === "dedao" ? "得到大脑" : "好多鱼";
     archiveCategory = (item) => item.category?.replace(/^\d+-/, "") || "录音";
+    playId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+    canPlay = (item) => !!audioSource(item, item?.segments?.[0]);
     recordingMessage = (value) => String(value || "").replace(/正在转文字\s*\d+\s*段/g, "正在转文字").replace(/第\s*\d+\s*段|分段|这一?段(?:录音)?/g, "录音");
   }
 });
@@ -12894,6 +12950,89 @@ var init_diary_data = __esm({
     diaries = "/drive-archive/diaries";
     shiftDate = (date2, days) => new Date(Date.parse(date2) + days * 864e5).toISOString().slice(0, 10);
     inputPath = (date2) => "/diary-inputs/" + date2;
+  }
+});
+
+// web/audio-seek.mjs
+function wireSeek(bar, { keys: keys2 = bar, duration: duration3, position, paused, paint: paint6, seek }) {
+  const listeners2 = new AbortController();
+  const { signal } = listeners2;
+  let press, blockClick = false;
+  bar.style.touchAction = "pan-y pinch-zoom";
+  bar.style.userSelect = "none";
+  function finish(cancel) {
+    if (!press) return;
+    const { id: id2, wasPaused } = press;
+    const ms = previews.get(bar);
+    press = null;
+    previews.delete(bar);
+    window.removeEventListener("blur", abort);
+    if (bar.hasPointerCapture?.(id2)) bar.releasePointerCapture(id2);
+    if (cancel || ms != null) blockClick = true;
+    if (ms == null) return;
+    if (!cancel && duration3()) seek(ms, wasPaused);
+    else paint6();
+  }
+  const abort = () => finish(true);
+  function move(event) {
+    if (!press || event.pointerId !== press.id) return;
+    const dx = Math.abs(event.clientX - press.x), dy = Math.abs(event.clientY - press.y);
+    if (!previews.has(bar)) {
+      if (Math.max(dx, dy) < 5) return;
+      if (dy >= dx) return abort();
+    }
+    const length = duration3(), { left, width } = bar.getBoundingClientRect();
+    if (!length || !width) return abort();
+    previews.set(bar, Math.min(1, Math.max(0, (event.clientX - left) / width)) * length);
+    paint6();
+  }
+  bar.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    blockClick = false;
+    if (!duration3()) return;
+    try {
+      bar.setPointerCapture(event.pointerId);
+    } catch {
+      return;
+    }
+    press = { id: event.pointerId, x: event.clientX, y: event.clientY, wasPaused: paused() };
+    window.addEventListener("blur", abort, { signal });
+  }, { signal });
+  bar.addEventListener("pointermove", move, { signal });
+  bar.addEventListener("pointerup", (event) => {
+    if (event.pointerId !== press?.id) return;
+    move(event);
+    finish(false);
+  }, { signal });
+  for (const type of ["pointercancel", "lostpointercapture"]) bar.addEventListener(type, (event) => {
+    if (event.pointerId === press?.id) abort();
+  }, { signal });
+  bar.addEventListener("click", (event) => {
+    if (!blockClick || !event.detail && !event.pointerType) return;
+    blockClick = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }, { signal, capture: true });
+  keys2.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") return abort();
+    const length = duration3();
+    if (press || !length || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const at = position(), step = Math.min(5e3, Math.max(1e3, length / 20));
+    const to = { Home: 0, End: length, ArrowLeft: at - step, ArrowDown: at - step, ArrowRight: at + step, ArrowUp: at + step };
+    if (!Object.hasOwn(to, event.key)) return;
+    event.preventDefault();
+    seek(Math.min(length, Math.max(0, to[event.key])), paused());
+  }, { signal });
+  return () => {
+    abort();
+    listeners2.abort();
+  };
+}
+var previews, previewMs;
+var init_audio_seek = __esm({
+  "web/audio-seek.mjs"() {
+    previews = /* @__PURE__ */ new WeakMap();
+    previewMs = (bar) => previews.get(bar);
   }
 });
 
@@ -13162,6 +13301,8 @@ function audioRow(item, index, now) {
   const source = { app: "手机 App", web: "网页", desktop: "桌面端" }[item.source] || sourceOf(item);
   const meta = [time3, source].filter(Boolean).join(" · ");
   const name = item.title || (now && !index ? "刚才说的" : time3 || "日记录音");
+  if (!canPlay(item)) return `<button class="dj-audio" disabled>
+    <i>${icon("mic", 20)}</i><b>${e(name)}</b><em>暂无原声</em><small>${e(meta)}</small></button>`;
   const duration3 = item.duration_ms ? audioTime(item.duration_ms) : "";
   return `<button class="dj-audio" data-dj="play" data-index="${index}" aria-label="播放 ${e(name)}">
     <i>${icon("play", 20)}</i><b>${e(name)}</b><em>${duration3}</em><small>${e(meta)}</small>
@@ -13176,7 +13317,7 @@ function spokenText(item, index, entries, now) {
     const warning = partial ? "可能没转全" : confirmation ? "可能没录到说话" : label || "没转成文字";
     const action = confirmation && item.segments ? `<button class="dj-btn" data-dj="confirm" data-index="${index}">
       ${partial || transcript ? "确实就这些" : "只保留原声"}</button>` : "";
-    return `<div class="dj-body">${body2(transcript || item.preview)}<p role="status"><b>${e(warning)}</b>，暂未写入日记。请先回听。</p>
+    return `<div class="dj-body">${body2(transcript || item.preview)}<p role="status"><b>${e(warning)}</b>，暂未写入日记。${canPlay(item) ? "请先回听。" : ""}</p>
       <div class="dj-links">${action}<button class="dj-btn" data-dj="transcribe" data-index="${index}">重试转文字</button></div></div>`;
   }
   if (status === "transcribing" || status === "recording") return body2(label || "正在转成文字…");
@@ -13189,8 +13330,8 @@ function dayContent(data3, date2, now) {
   const { entries, recordings: recordings2, input, count: count3 } = data3;
   const voices = recordings2.map((item, i) => spokenText(item, i, entries, now)).reverse().join("");
   const entryText = entries.map((item) => archiveEntry(item) + (entries.length > 1 ? driveLink(item) : "")).join("");
-  const audio = recordings2.length ? `<div class="dj-sec">${now ? "今天" : "这天"}的录音<small>点一下就能听</small></div>
-    ${recordings2.map((item, i) => audioRow(item, i, now)).join("")}<audio preload="none"></audio>` : "";
+  const audio = recordings2.length ? `<div class="dj-sec">${now ? "今天" : "这天"}的录音<small>${recordings2.every(canPlay) ? "点一下就能听" : ""}</small></div>
+    ${recordings2.map((item, i) => audioRow(item, i, now)).join("")}${recordings2.some(canPlay) ? '<audio preload="none"></audio>' : ""}` : "";
   const pastLinks = (date2 ? notesLink(date2, count3, false) : "") + (entries.length === 1 ? driveLink(entries[0]) : "");
   const actions2 = `<button class="dj-btn" data-dj="voice">${icon("mic")}接着说</button>
     <button class="dj-btn" data-dj="edit">${icon("edit", 15)}${!input?.text && !recordings2.some(editableVoice) ? "打字写" : "改文字"}</button>`;
@@ -13302,6 +13443,7 @@ async function paint(view4, { quiet = false, append = false } = {}) {
   const { results } = view4;
   if (!quiet) {
     tools(view4);
+    view4.player?.dispose();
     $("audio", results)?.pause();
     if (!append) {
       results.innerHTML = '<p class="muted">正在读日记…</p>';
@@ -13311,6 +13453,7 @@ async function paint(view4, { quiet = false, append = false } = {}) {
   try {
     const data3 = await readView(view4, append, signal);
     if (signal.aborted || !active5(view4) || quiet && playing(view4)) return false;
+    if (quiet) view4.player?.dispose();
     const render2 = { day: diaryDay, months: diaryMonths, search: diarySearch }[view4.mode];
     view4.data = data3;
     if (view4.mode === "day" && view4.date === view4.today) view4.todayData = data3;
@@ -13346,12 +13489,14 @@ function searchDiary(view4) {
   }
   view4.mode = "search";
   tools(view4);
+  view4.player?.dispose();
   view4.results.innerHTML = "";
   view4.timer = setTimeout(() => {
     if (active5(view4)) void paint(view4);
   }, 300);
 }
 function mountDiary() {
+  current2?.player?.dispose();
   current2?.request?.abort();
   clearTimeout(current2?.timer);
   const root3 = $("#diary"), today2 = dailyNotesToday();
@@ -13479,18 +13624,25 @@ function editField(view4, kind, voice) {
 function playDiary(view4, button3, event) {
   const item = view4.data.recordings[Number(button3.dataset.index)];
   const audio = $("audio", view4.root);
-  const list3 = item.segments;
-  if (!list3?.length || !audioSource(item, list3[0])) {
-    toast(item.audio_store === "drive" ? "原声还在同步，请稍后再试" : "暂时没有原声", true);
+  if (!audio || !canPlay(item)) {
+    toast("暂无原声", true);
     return;
   }
-  const bar = $(".rl-bar", button3), total = item.duration_ms;
+  const list3 = item.segments, bar = $(".rl-bar", button3);
+  const seeking = bar.contains(event.target);
   const prior = $(".dj-audio.is-on", view4.root);
-  if (prior === button3 && !audio.error && !bar.contains(event.target)) {
-    if (!audio.paused) audio.pause();
-    else void audio.play().catch(() => toast("没有开始播放，请重试", true));
+  if (seeking) {
+    if (prior !== button3 || !item.duration_ms || item.unknownTiming || !bar.clientWidth) return;
+    const ratio = (event.clientX - bar.getBoundingClientRect().left) / bar.clientWidth;
+    view4.player?.seek(ratio * item.duration_ms, audio.paused);
     return;
   }
+  if (prior === button3 && view4.player && !view4.player.failed && !audio.error) {
+    if (audio.paused) view4.player.resume();
+    else audio.pause();
+    return;
+  }
+  view4.player?.dispose();
   audio.pause();
   if (prior && prior !== button3) {
     prior.classList.remove("is-on");
@@ -13505,12 +13657,15 @@ function playDiary(view4, button3, event) {
   const time3 = $("em", button3);
   time3.dataset.length ??= time3.textContent;
   bar.hidden = false;
-  const progress = bar.contains(event.target) && !item.unknownTiming ? (event.clientX - bar.getBoundingClientRect().left) / bar.clientWidth : 0;
-  const target = Math.max(0, progress * total);
-  let index = item.unknownTiming ? 0 : Math.max(0, list3.findLastIndex((seg) => seg.start_ms <= target));
-  let start = list3[index].start_ms;
+  let index = -1, attempt = 0;
+  const player = view4.player = { seek };
+  const present = () => view4.player === player && audio.isConnected && state.page === "diary" && $("audio", view4.root) === audio;
+  const duration3 = () => present() && !item.unknownTiming && !player.failed ? item.duration_ms : 0;
+  const position = () => (list3[index].start_ms || 0) + audio.currentTime * 1e3;
   function paintTime2() {
-    const ms = start + audio.currentTime * 1e3, length = total || audio.duration * 1e3;
+    const ms = previewMs(bar) ?? position(), length = item.duration_ms;
+    if (length) time3.dataset.length = audioTime(length);
+    bar.setAttribute("aria-disabled", String(!duration3()));
     time3.textContent = audioTime(ms) + (length && Number.isFinite(length) ? " / " + audioTime(length) : "");
     bar.style.setProperty("--w", (length ? Math.min(100, ms / length * 100) : 0) + "%");
   }
@@ -13518,30 +13673,70 @@ function playDiary(view4, button3, event) {
     $("i", button3).innerHTML = icon(audio.paused ? "play" : "pause", 20);
     button3.setAttribute("aria-label", (audio.paused ? "播放 " : "暂停 ") + $("b", button3).textContent);
   }
-  function play(offset) {
-    audio.src = audioSource(item, list3[index]);
-    audio.currentTime = offset;
-    void audio.play().catch((err) => {
-      if (err.name !== "AbortError" && audio.isConnected)
-        toast(item.driveAudio ? "暂时无法播放，可到录音库下载原声再听" : "原声暂时无法播放，请稍后重试", true, true);
-    });
+  function seek(ms, paused) {
+    if (!duration3()) return;
+    const target = audioPosition(item, ms);
+    play(target.index, target.offset, paused);
   }
-  audio.ontimeupdate = paintTime2;
-  audio.onplay = audio.onpause = paintState;
-  audio.onended = () => {
-    if (++index < list3.length) {
-      start = item.unknownTiming ? start + audio.currentTime * 1e3 : list3[index].start_ms;
-      play(0);
-    } else {
+  function play(next, offset, paused = false) {
+    const switching = index !== next;
+    index = next;
+    const ticket3 = ++attempt;
+    const valid3 = () => ticket3 === attempt && present() && !player.failed;
+    function failure3(error2) {
+      if (!valid3() || error2?.name === "AbortError") return;
+      player.failed = true;
+      audio.pause();
+      paintState();
+      paintTime2();
+      toast("原声暂时无法播放，请稍后重试", true, true);
+    }
+    audio.onerror = () => {
+      if (audio.error) failure3();
+    };
+    player.resume = () => {
+      void audio.play().catch(failure3);
+    };
+    audio.ontimeupdate = () => {
+      if (valid3()) paintTime2();
+    };
+    audio.onplay = audio.onpause = () => {
+      if (valid3()) paintState();
+    };
+    audio.onloadedmetadata = () => {
+      if (!valid3()) return;
+      learnDuration(item, list3[index], audio.duration);
+      paintTime2();
+    };
+    audio.onended = () => {
+      if (!valid3()) return;
+      learnDuration(item, list3[index], audio.currentTime);
+      if (index + 1 < list3.length) return play(index + 1, 0);
+      player.dispose();
       button3.classList.remove("is-on");
       $("small", button3).hidden = false;
       bar.hidden = true;
-      time3.textContent = time3.dataset.length;
-      audio.ontimeupdate = null;
+      time3.textContent = item.duration_ms ? audioTime(item.duration_ms) : time3.dataset.length;
       paintState();
+    };
+    if (switching) {
+      if (paused) audio.preload = "metadata";
+      audio.src = audioSource(item, list3[index]);
     }
+    audio.currentTime = offset;
+    if (!paused && (switching || audio.paused)) player.resume();
+    paintTime2();
+    paintState();
+  }
+  const unbind = wireSeek(bar, { keys: button3, duration: duration3, position, paused: () => audio.paused, paint: paintTime2, seek });
+  player.dispose = () => {
+    view4.player = null;
+    unbind();
+    audio.onerror = audio.onended = audio.ontimeupdate = audio.onloadedmetadata = null;
+    audio.onplay = audio.onpause = null;
+    if (!audio.paused) audio.pause();
   };
-  play((target - start) / 1e3);
+  play(0, 0);
 }
 var current2, pendingDay;
 var init_diary_controller = __esm({
@@ -13555,6 +13750,7 @@ var init_diary_controller = __esm({
     init_recording_hooks();
     init_diary_data();
     init_drive_recordings();
+    init_audio_seek();
     init_diary_editor();
     init_diary();
     init_diary();
@@ -13995,7 +14191,7 @@ function paintPane() {
   }
   paneKey = key;
   const when = detail.category ? recordingMeta(detail) : `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock2(detail.started_at)}`;
-  const audio = detail.driveAudio || detail.audio_store === "buffer" || detail.audio_store === "r2";
+  const audio = canPlay(detail);
   const failed = detail.status === "failed";
   const confirmLabel = detail.confirmation === "save-note" ? "存进碎碎念" : detail.confirmation === "partial" ? "确实就这些" : "确实有内容";
   pane.innerHTML = `<section class="rl-detail">
@@ -14003,16 +14199,16 @@ function paintPane() {
     <div class="rl-item-top">${modeChip(detail.mode)}</div>
     <h2>${esc(itemTitle(detail))}</h2>
     <div class="rl-detail-meta">${esc(when)}
-      ${detail.duration_ms == null ? "" : " · " + esc(formatDuration2(detail.duration_ms))}
+      ${!audio || detail.duration_ms == null ? "" : " · " + esc(formatDuration2(detail.duration_ms))}
       ${detail.category ? "" : " · " + esc(sourceLabel(detail.source, true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
-    ${audio ? playerHtml(detail) : '<p class="rl-note">' + (detail.audio_store === "drive" ? detail.readOnly ? "暂无原声" : "原声还在同步，稍后再试" : "暂时没有原声") + "</p>"}
-    ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail.transcript || "")}</p>
+    ${audio ? playerHtml(detail) : '<p class="rl-note">暂无原声</p>'}
+    ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail)}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === "partial" ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ""}
       </div>` : failed ? failHtml(detail) : ""}
     ${!failed && detail.mode === "long" ? tabsHtml(detail) : ""}
-    ${!failed && detail.mode !== "long" && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail.transcript)}</p></div>` : ""}
+    ${!failed && detail.mode !== "long" && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ""}
     <div class="rl-actions">
       ${detail.transcript || detail.markdown ? `<button class="btn" type="button" data-rl-action="copy">${icon2("copy", 16)}${ui.tab === "text" || detail.mode !== "long" ? "复制全文" : "复制整理"}</button>` : ""}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon2("down", 16)}下载音频</button>` : ""}
@@ -14027,18 +14223,18 @@ function paintPane() {
   applyDetailChrome();
 }
 function playerHtml(detail) {
-  const total = playerClock(detail.duration_ms);
+  const total = detail.duration_ms ? " / " + playerClock(detail.duration_ms) : "";
   return `<div class="rl-player"><button type="button" class="rl-play" data-rl-action="play" aria-label="播放">${icon2("play", 22)}</button>
-    <div class="rl-bar" data-rl-action="seek" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <div class="rl-bar" data-rl-action="seek" role="slider" aria-label="播放进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
       <i data-rl-pct="0"></i><b data-rl-pct="0"></b></div>
-    <div class="rl-player-row"><span class="rl-time-read">0:00 / ${esc(total)}</span>
+    <div class="rl-player-row"><span class="rl-time-read">0:00${esc(total)}</span>
       <button type="button" data-rl-action="skip" data-delta="-15">−15秒</button>
       <button type="button" data-rl-action="skip" data-delta="15">+15秒</button>
       <button type="button" class="rl-speed" data-rl-action="speed">${ui.speed}×</button></div></div>`;
 }
 function failHtml(detail) {
   const tries = Number(detail.attempts) || 0;
-  const hint2 = detail.mode === "note" ? "可以回听原声。重试出的文字需要你确认后才存进碎碎念。" : "已保留原声，可以回听。";
+  const hint2 = !canPlay(detail) ? "" : detail.mode === "note" ? "可以回听原声。重试出的文字需要你确认后才存进碎碎念。" : "已保留原声，可以回听。";
   return `<div class="rl-fail-box"><b>${icon2("alert", 16, 2.4)} 这条没转成文字</b>
     <p>${esc(recordingMessage(detail.error) || "转写没有完成")}。<br>${hint2}</p>
     <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon2("retry", 16)}重试转文字</button>
@@ -14047,17 +14243,15 @@ function failHtml(detail) {
 }
 function tabsHtml(detail) {
   const organized = detail.organized;
+  const hint2 = canPlay(detail) && !detail.unknownTiming && (!detail.driveAudio || detail.segments.some((seg) => Number.isFinite(seg.sourceStart))) ? "时间是估算的，点带链接的时间回听" : "";
   const ai2 = detail.readOnly ? `<div class="rl-transcript">${esc(detail.markdown || "没有整理稿")}</div>` : organized ? `<div class="rl-sec"><h3>一句话</h3><p class="rl-one">${esc(organized.one_line || "")}</p></div>
     ${organized.points?.length ? `<div class="rl-sec"><h3>要点</h3><ol class="rl-points">
       ${organized.points.map((point) => `<li>${esc(point)}</li>`).join("")}</ol></div>` : ""}
-    ${organized.outline?.length ? `<div class="rl-sec"><h3>提纲<small>时间是估算的，点一下跳过去听</small></h3>
-      <ul class="rl-outline">${organized.outline.map((item) => {
-    const at = esc(item.at);
-    return `<li><button type="button" class="rl-time" data-rl-action="outline" data-at="${at}">${at}</button>${esc(item.text)}</li>`;
-  }).join("")}</ul></div>` : ""}
+    ${organized.outline?.length ? `<div class="rl-sec"><h3>提纲<small>${hint2}</small></h3>
+      <ul class="rl-outline">${organized.outline.map((item) => `<li>${timeLink(detail, item.at)}${esc(item.text)}</li>`).join("")}</ul></div>` : ""}
     ${organized.quotes?.length ? `<div class="rl-sec"><h3>金句</h3>
       ${organized.quotes.map((quote) => `<p class="rl-quote">${esc(quote)}</p>`).join("")}</div>` : ""}` : `<p class="rl-note">${detail.status === "organizing" ? "正在整理。" : "录完才会整理。"}</p>`;
-  const text = `<div class="rl-transcript"><p class="rl-note">时间是估算的，点一下就从那里开始播。</p>
+  const text = `<div class="rl-transcript"><p class="rl-note">${hint2}</p>
     ${transcriptBody(detail)}</div>`;
   return `<div class="segmented rl-tabs">
     <button type="button" data-rl-action="tab" data-tab="ai" aria-pressed="${ui.tab === "ai"}">AI 整理</button>
@@ -14065,16 +14259,14 @@ function tabsHtml(detail) {
     ${ui.tab === "text" ? text : ai2}`;
 }
 function transcriptBody(detail) {
-  return detail.transcript ? `<p>${linkTimes(detail.transcript)}</p>` : '<p class="rl-note">还没有原文。</p>';
+  return detail.transcript ? `<p>${linkTimes(detail)}</p>` : '<p class="rl-note">还没有原文。</p>';
 }
-function linkTimes(text) {
-  return esc(text).replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]/g, (_all, at) => `<button type="button" class="rl-time" data-rl-action="outline" data-at="${at}">${at}</button>`);
+function linkTimes(detail) {
+  return esc(detail.transcript).replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]/g, (_all, at) => timeLink(detail, at));
 }
-function segmentAt(detail, ms) {
-  const list3 = detail?.segments || [];
-  let chosen = list3[0] || null;
-  for (const seg of list3) if ((seg.start_ms || 0) <= ms) chosen = seg;
-  return chosen;
+function timeLink(detail, at) {
+  const ms = /^\d{1,3}:[0-5]\d(?::[0-5]\d)?$/.test(at) ? transcriptMs(detail, stampToSeconds(at) * 1e3) : null;
+  return ms == null ? `<span class="rl-time">${esc(at)}</span>` : `<button type="button" class="rl-time" data-rl-action="outline" data-offset="${ms}">${esc(at)}</button>`;
 }
 function placedMs(audio, detail) {
   const seq = Number(audio?.dataset?.seq || 0);
@@ -14082,36 +14274,46 @@ function placedMs(audio, detail) {
   const at = audio && Number.isFinite(audio.currentTime) ? audio.currentTime * 1e3 : 0;
   return (seg?.start_ms || 0) + at;
 }
-function armPlayback(audio, detail, ms) {
-  const seg = detail.unknownTiming ? detail.segments[0] : segmentAt(detail, ms);
-  if (!audio || !seg) return;
-  const offset = Math.max(0, (ms - (seg.start_ms || 0)) / 1e3);
+function armPlayback(audio, detail, ms, nextIndex) {
+  if (!audio || !canPlay(detail)) return;
+  const { index, offset } = nextIndex == null ? audioPosition(detail, ms) : { index: nextIndex, offset: 0 };
+  const seg = detail.segments[index];
+  if (!seg) return;
   const seq = String(seg.seq);
   const switching = audio.dataset.seq !== seq;
   if (switching) {
     audio.dataset.seq = seq;
+    if (audio.paused) audio.preload = "metadata";
     audio.defaultPlaybackRate = ui.speed;
     audio.playbackRate = ui.speed;
     audio.src = audioSource(detail, seg);
   }
   const place = () => {
-    if (audio.dataset.seq !== seq) return;
+    if (audio.dataset.seq !== seq || playbackWait.get(audio) !== place || audio.isConnected === false) return;
+    playbackWait.delete(audio);
     audio.defaultPlaybackRate = ui.speed;
     audio.playbackRate = ui.speed;
-    if (Math.abs((audio.currentTime || 0) - offset) > 0.2) audio.currentTime = offset;
+    if (Math.abs((audio.currentTime || 0) - offset) > 1e-3) audio.currentTime = offset;
   };
-  if (playbackWait) audio.removeEventListener("loadedmetadata", playbackWait);
-  playbackWait = null;
+  if (playbackWait.has(audio)) audio.removeEventListener("loadedmetadata", playbackWait.get(audio));
+  playbackWait.set(audio, place);
   if (!switching && audio.readyState >= 1) place();
-  else {
-    playbackWait = place;
-    audio.addEventListener("loadedmetadata", place);
-  }
+  else audio.addEventListener("loadedmetadata", place, { once: true });
 }
 function wirePlayer(node4) {
   if (!node4) return;
+  const detail = ui.detail;
+  const bar = document.querySelector("#notes-recordings .rl-bar");
+  if (bar) wireSeek(bar, {
+    duration: () => node4.isConnected && ui.detail === detail && !detail.unknownTiming && !node4.error ? detail.duration_ms : 0,
+    position: () => placedMs(node4, detail),
+    paused: () => node4.paused,
+    paint: paintPlayerTime,
+    seek: (ms, paused) => seekTo(ms / 1e3, paused)
+  });
+  const index = () => detail.segments.findIndex((seg) => String(seg.seq) === node4.dataset.seq);
   node4.addEventListener("error", () => {
-    if (node4.isConnected) toast2("暂时无法播放，可以下载音频后换播放器试试", true, true);
+    if (node4.isConnected) toast2("原声暂时无法播放，请稍后重试", true, true);
   });
   node4.defaultPlaybackRate = ui.speed;
   node4.playbackRate = ui.speed;
@@ -14120,26 +14322,26 @@ function wirePlayer(node4) {
     paintPlayerTime();
   };
   node4.addEventListener("timeupdate", bump);
-  node4.addEventListener("loadedmetadata", bump);
+  node4.addEventListener("loadedmetadata", () => {
+    learnDuration(detail, detail.segments[index()], node4.duration);
+    bump();
+  });
   node4.addEventListener("play", bump);
   node4.addEventListener("pause", bump);
   node4.addEventListener("ended", () => {
-    const list3 = ui.detail?.segments || [];
-    const index = list3.findIndex((seg) => String(seg.seq) === node4.dataset.seq);
-    const next = list3[index + 1];
-    if (!next) {
+    const current4 = index();
+    if (ui.detail !== detail || current4 < 0 || !node4.isConnected) return;
+    learnDuration(detail, detail.segments[current4], node4.currentTime);
+    if (!detail.segments[current4 + 1]) {
       ui.playing = false;
       paintPlayerTime();
       return;
     }
-    if (ui.detail.unknownTiming) {
-      next.start_ms = placedMs(node4, ui.detail);
-      node4.dataset.seq = String(next.seq);
-      node4.src = audioSource(ui.detail, next);
-    } else armPlayback(node4, ui.detail, next.start_ms || 0);
+    armPlayback(node4, detail, 0, current4 + 1);
     void node4.play().catch(() => {
     });
   });
+  bump();
 }
 function paintPlayerTime() {
   const audio = document.getElementById("rl-audio");
@@ -14150,9 +14352,14 @@ function paintPlayerTime() {
   if (speed) speed.textContent = ui.speed + "×";
   if (play) play.innerHTML = icon2(ui.playing ? "pause" : "play", 22);
   if (!read2 || !bar) return;
-  const current4 = audio ? placedMs(audio, ui.detail) : 0;
+  const current4 = previewMs(bar) ?? (audio ? placedMs(audio, ui.detail) : 0);
   const duration3 = ui.detail?.duration_ms || 0;
-  read2.textContent = playerClock(current4) + " / " + playerClock(duration3);
+  read2.textContent = playerClock(current4) + (duration3 ? " / " + playerClock(duration3) : "");
+  if (bar.getAttribute("aria-disabled") !== String(!duration3)) {
+    bar.setAttribute("aria-disabled", String(!duration3));
+    bar.tabIndex = duration3 ? 0 : -1;
+    for (const button3 of document.querySelectorAll('#notes-recordings [data-rl-action="skip"]')) button3.disabled = !duration3;
+  }
   const ratio = duration3 ? Math.min(1, current4 / duration3) : 0;
   const fill = bar.querySelector("i"), knob = bar.querySelector("b");
   const width = metricPercent(ratio * 100) + "%";
@@ -14231,6 +14438,7 @@ function mergeDays(current4, extra) {
 }
 async function openItem(id2) {
   ui.selected = id2;
+  ui.detail = null;
   ui.tab = "ai";
   paneKey = "";
   const local = findItem(id2);
@@ -14241,10 +14449,15 @@ async function openItem(id2) {
     return;
   }
   try {
-    const detail = state.diaryPage && local ? await resolveRecording(local, { headers: authHeaders() }) : await api("/recordings/" + id2, { headers: authHeaders() });
+    const detail = state.diaryPage && local ? await resolveRecording({ ...local, archiveAudio: null }, { headers: authHeaders() }) : await api("/recordings/" + id2, { headers: authHeaders() });
     if (ui.selected !== id2) return;
     if (detail.readOnly && !detail.markdown) ui.tab = "text";
     ui.detail = detail;
+    const cached = local?.archiveId && ui.archive.find((row) => row.archiveId === local.archiveId);
+    if (cached?.audio.length && detail.audio_store === "drive" && !canPlay(detail)) {
+      Object.assign(cached, { audio: [], audio_count: 0, status_label: "暂无原声" });
+      paintList();
+    }
     paintPane();
   } catch (error2) {
     toast2(error2?.message || "没有打开这条录音", true);
@@ -15144,7 +15357,7 @@ function onClick(event) {
     return;
   }
   if (action === "outline") {
-    seekTo(stampToSeconds(target.dataset.at));
+    seekTo(Number(target.dataset.offset) / 1e3);
     return;
   }
   if (action === "copy") {
@@ -15165,8 +15378,8 @@ function audioNode() {
 }
 function togglePlay() {
   const audio = audioNode();
-  if (!audio) {
-    toast2(ui.detail?.audio_store === "drive" ? "音频已经搬到 Drive" : "原声还没在库里", true);
+  if (!audio || !canPlay(ui.detail)) {
+    toast2("暂无原声", true);
     return;
   }
   if (!audio.paused) {
@@ -15176,7 +15389,7 @@ function togglePlay() {
   if (audio.error) delete audio.dataset.seq;
   if (!audio.dataset.seq || audio.ended) armPlayback(audio, ui.detail, 0);
   void audio.play().catch((error2) => {
-    if (error2.name !== "AbortError" && audio.isConnected) toast2("暂时无法播放，可以下载音频后换播放器试试", true, true);
+    if (error2.name !== "AbortError" && audio.isConnected) toast2("原声暂时无法播放，请稍后重试", true, true);
   });
 }
 function seekBy(seconds) {
@@ -15184,15 +15397,11 @@ function seekBy(seconds) {
   if (!audio || !ui.detail) return;
   seekTo(Math.max(0, placedMs(audio, ui.detail) / 1e3 + seconds));
 }
-function seekTo(seconds) {
+function seekTo(seconds, paused = false) {
   const audio = audioNode();
-  if (!audio || !ui.detail) return;
-  if (ui.detail.unknownTiming) {
-    audio.currentTime = Math.max(0, seconds - (ui.detail.segments[Number(audio.dataset.seq || 1) - 1].start_ms || 0));
-    return;
-  }
-  armPlayback(audio, ui.detail, Math.max(0, seconds) * 1e3);
-  void audio.play().catch(() => {
+  if (!audio || !canPlay(ui.detail) || ui.detail.unknownTiming || !Number.isFinite(seconds)) return;
+  armPlayback(audio, ui.detail, seconds * 1e3);
+  if (!paused) void audio.play().catch(() => {
   });
   paintPlayerTime();
 }
@@ -15203,7 +15412,7 @@ function seekBar(target, event) {
   if (!audio || !bar || !duration3) return;
   const rect = bar.getBoundingClientRect();
   const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-  seekTo(ratio * duration3 / 1e3);
+  seekTo(ratio * duration3 / 1e3, audio.paused && !!audio.dataset.seq);
 }
 function cycleSpeed() {
   const index = SPEEDS.indexOf(ui.speed);
@@ -15228,16 +15437,16 @@ async function copyDetail() {
 }
 function downloadAudio() {
   const detail = ui.detail;
-  if (!detail || !detail.driveAudio && detail.audio_store !== "buffer" && detail.audio_store !== "r2") {
-    toast2("音频已经不在临时库里", true);
+  if (!canPlay(detail)) {
+    toast2("暂无原声", true);
     return;
   }
-  const segments = detail.segments?.length ? detail.segments : [{ seq: 0 }];
+  const segments = detail.segments;
   const ext = detail.audio_type === "audio/mp4" ? ".m4a" : detail.audio_type === "audio/mpeg" ? ".mp3" : ".webm";
   for (const seg of segments) {
     const link = document.createElement("a");
     const many = segments.length > 1;
-    link.href = seg.seq ? audioSource(detail, seg) : "/api/v1/recordings/" + detail.id + "/audio";
+    link.href = audioSource(detail, seg);
     const at = many && !detail.unknownTiming ? "-" + recClock(seg.start_ms).replaceAll(":", "-") : "";
     link.download = (itemTitle(detail) || "录音") + at + (detail.driveAudio ? seg.extension : ext);
     document.body.append(link);
@@ -15281,6 +15490,7 @@ var init_recording_library = __esm({
     init_api();
     init_requests();
     init_drive_recordings();
+    init_audio_seek();
     init_state();
     init_daily_notes_state();
     init_toast();
@@ -15341,7 +15551,7 @@ var init_recording_library = __esm({
     };
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
     draft2 = null, rec = null, pendingDelete = null;
-    playbackWait = null;
+    playbackWait = /* @__PURE__ */ new WeakMap();
     starting = false;
   }
 });

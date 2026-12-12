@@ -6,7 +6,8 @@ import {openModal, closeModal} from './ui/modal.mjs';
 import {toast} from './ui/toast.mjs';
 import {recordingLibraryHooks} from './recording-hooks.mjs';
 import {dayData, diaryList, monthData, inputPath, todayHit,reviewDiaryVoice} from './diary-data.mjs';
-import {audioSource,recordingMessage} from './drive-recordings.mjs';
+import {audioPosition,audioSource,canPlay,learnDuration,recordingMessage} from './drive-recordings.mjs';
+import {previewMs,wireSeek} from './audio-seek.mjs';
 import {diaryEditorBody,editableVoice,wireDiaryEditor} from './diary-editor.mjs';
 import {diaryDay, diaryMonths, diarySearch, audioTime} from './pages/diary.mjs';
 export {diaryShell} from './pages/diary.mjs';
@@ -44,6 +45,7 @@ async function paint(view, {quiet=false, append=false} = {}) {
   const {results} = view;
   if (!quiet) {
     tools(view);
+    view.player?.dispose();
     $('audio',results)?.pause();
     if (!append) {
       results.innerHTML = '<p class="muted">正在读日记…</p>';
@@ -53,6 +55,7 @@ async function paint(view, {quiet=false, append=false} = {}) {
   try {
     const data = await readView(view,append,signal);
     if (signal.aborted || !active(view) || (quiet && playing(view))) return false;
+    if (quiet) view.player?.dispose();
     const render = {day:diaryDay, months:diaryMonths, search:diarySearch}[view.mode];
     view.data = data;
     if (view.mode === 'day' && view.date === view.today) view.todayData = data;
@@ -82,10 +85,12 @@ function searchDiary(view) {
   if (!view.query) { void showDay(view,dailyNotesToday()); return; }
   view.mode = 'search';
   tools(view);
+  view.player?.dispose();
   view.results.innerHTML = '';
   view.timer = setTimeout(() => { if (active(view)) void paint(view); },300);
 }
 export function mountDiary() {
+  current?.player?.dispose();
   current?.request?.abort();
   clearTimeout(current?.timer);
   const root = $('#diary'), today = dailyNotesToday();
@@ -210,40 +215,36 @@ function editField(view,kind,voice) {
 }
 
 function playDiary(view,button,event) {
-  const item = view.data.recordings[Number(button.dataset.index)];
-  const audio = $('audio',view.root);
-  const list = item.segments;
-  if (!list?.length || !audioSource(item,list[0])) {
-    toast(item.audio_store === 'drive' ? '原声还在同步，请稍后再试' : '暂时没有原声',true);
+  const item = view.data.recordings[Number(button.dataset.index)]; const audio = $('audio',view.root);
+  if (!audio || !canPlay(item)) { toast('暂无原声',true); return; }
+  const list = item.segments, bar = $('.rl-bar',button);
+  const seeking = bar.contains(event.target); const prior = $('.dj-audio.is-on',view.root);
+  if (seeking) {
+    if (prior !== button || !item.duration_ms || item.unknownTiming || !bar.clientWidth) return;
+    const ratio = (event.clientX-bar.getBoundingClientRect().left)/bar.clientWidth;
+    view.player?.seek(ratio*item.duration_ms,audio.paused); return;
+  }
+  if (prior === button && view.player && !view.player.failed && !audio.error) {
+    if (audio.paused) view.player.resume(); else audio.pause();
     return;
   }
-  const bar = $('.rl-bar',button), total = item.duration_ms;
-  const prior = $('.dj-audio.is-on',view.root);
-  if (prior === button && !audio.error && !bar.contains(event.target)) {
-    if (!audio.paused) audio.pause();
-    else void audio.play().catch(() => toast('没有开始播放，请重试',true));
-    return;
-  }
-  audio.pause();
+  view.player?.dispose(); audio.pause();
   if (prior && prior !== button) {
-    prior.classList.remove('is-on');
-    $('i',prior).innerHTML = icon('play',20);
+    prior.classList.remove('is-on'); $('i',prior).innerHTML = icon('play',20);
     prior.setAttribute('aria-label','播放 ' + $('b',prior).textContent);
-    $('small',prior).hidden = false;
-    $('.rl-bar',prior).hidden = true;
+    $('small',prior).hidden = false; $('.rl-bar',prior).hidden = true;
     $('em',prior).textContent = $('em',prior).dataset.length;
   }
-  button.classList.add('is-on');
-  $('small',button).hidden = true;
-  const time = $('em',button);
-  time.dataset.length ??= time.textContent;
-  bar.hidden = false;
-  const progress = bar.contains(event.target) && !item.unknownTiming ? (event.clientX-bar.getBoundingClientRect().left)/bar.clientWidth : 0;
-  const target = Math.max(0,progress * total);
-  let index = item.unknownTiming ? 0 : Math.max(0,list.findLastIndex(seg => seg.start_ms <= target));
-  let start = list[index].start_ms;
+  button.classList.add('is-on'); $('small',button).hidden = true;
+  const time = $('em',button); time.dataset.length ??= time.textContent; bar.hidden = false;
+  let index = -1, attempt = 0; const player = view.player = {seek};
+  const present = () => view.player === player && audio.isConnected && state.page === 'diary' && $('audio',view.root) === audio;
+  const duration = () => present() && !item.unknownTiming && !player.failed ? item.duration_ms : 0;
+  const position = () => (list[index].start_ms || 0) + audio.currentTime*1000;
   function paintTime() {
-    const ms = start + audio.currentTime*1000, length = total || audio.duration*1000;
+    const ms = previewMs(bar) ?? position(), length = item.duration_ms;
+    if (length) time.dataset.length = audioTime(length);
+    bar.setAttribute('aria-disabled',String(!duration()));
     time.textContent = audioTime(ms) + (length && Number.isFinite(length) ? ' / ' + audioTime(length) : '');
     bar.style.setProperty('--w', (length ? Math.min(100,ms/length*100) : 0) + '%');
   }
@@ -251,28 +252,45 @@ function playDiary(view,button,event) {
     $('i',button).innerHTML = icon(audio.paused ? 'play' : 'pause',20);
     button.setAttribute('aria-label',(audio.paused ? '播放 ' : '暂停 ') + $('b',button).textContent);
   }
-  function play(offset) {
-    audio.src = audioSource(item,list[index]);
-    audio.currentTime = offset;
-    void audio.play().catch(err => {
-      if (err.name !== 'AbortError' && audio.isConnected)
-        toast(item.driveAudio ? '暂时无法播放，可到录音库下载原声再听' : '原声暂时无法播放，请稍后重试',true,true);
-    });
+  function seek(ms,paused) {
+    if (!duration()) return;
+    const target = audioPosition(item,ms); play(target.index,target.offset,paused);
   }
-  audio.ontimeupdate = paintTime;
-  audio.onplay = audio.onpause = paintState;
-  audio.onended = () => {
-    if (++index < list.length) {
-      start = item.unknownTiming ? start + audio.currentTime*1000 : list[index].start_ms;
-      play(0);
-    } else {
-      button.classList.remove('is-on');
-      $('small',button).hidden = false;
-      bar.hidden = true;
-      time.textContent = time.dataset.length;
-      audio.ontimeupdate = null;
-      paintState();
+  function play(next,offset,paused = false) {
+    const switching = index !== next; index = next;
+    const ticket = ++attempt; const valid = () => ticket === attempt && present() && !player.failed;
+    function failure(error) {
+      if (!valid() || error?.name === 'AbortError') return;
+      player.failed = true; audio.pause(); paintState(); paintTime();
+      toast('原声暂时无法播放，请稍后重试',true,true);
     }
+    // play() 成功后，同一个文件后续的 Range 也可能失败。只处理当前播放尝试一次。
+    audio.onerror = () => { if (audio.error) failure(); };
+    player.resume = () => { void audio.play().catch(failure); };
+    audio.ontimeupdate = () => { if (valid()) paintTime(); };
+    audio.onplay = audio.onpause = () => { if (valid()) paintState(); };
+    audio.onloadedmetadata = () => { if (!valid()) return; learnDuration(item,list[index],audio.duration); paintTime(); };
+    audio.onended = () => {
+      if (!valid()) return;
+      learnDuration(item,list[index],audio.currentTime);
+      if (index+1 < list.length) return play(index+1,0);
+      player.dispose(); button.classList.remove('is-on');
+      $('small',button).hidden = false; bar.hidden = true;
+      time.textContent = item.duration_ms ? audioTime(item.duration_ms) : time.dataset.length; paintState();
+    };
+    if (switching) {
+      if (paused) audio.preload = 'metadata';
+      audio.src = audioSource(item,list[index]);
+    }
+    audio.currentTime = offset;
+    if (!paused && (switching || audio.paused)) player.resume();
+    paintTime(); paintState();
+  }
+  const unbind = wireSeek(bar,{keys:button,duration,position,paused:() => audio.paused,paint:paintTime,seek});
+  player.dispose = () => {
+    view.player = null; unbind();
+    audio.onerror = audio.onended = audio.ontimeupdate = audio.onloadedmetadata = null;
+    audio.onplay = audio.onpause = null; if (!audio.paused) audio.pause();
   };
-  play((target-start)/1000);
+  play(0,0);
 }
