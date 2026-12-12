@@ -23816,6 +23816,67 @@ async function handleFormSubmit(event) {
   }
 }
 
+// web/phone-preview.mjs
+function startPhonePreview(stream, show) {
+  if (!window.HaoduoyuApp?.localPreview || !window.HaoduoyuVoicePort?.postMessage) return;
+  let context, source, processor, timeout, id2;
+  function send(action, pcm) {
+    window.HaoduoyuVoicePort.postMessage(JSON.stringify({ type: "preview", id: id2, action, pcm }));
+  }
+  function stop() {
+    if (!id2) return;
+    clearTimeout(timeout);
+    try {
+      send("stop");
+    } catch {
+    }
+    id2 = "";
+    if (processor) processor.onaudioprocess = null;
+    try {
+      processor?.disconnect();
+      source?.disconnect();
+      void context?.close().catch(() => {
+      });
+    } catch {
+    }
+    if (window.__haoduoyuPreview === receive) delete window.__haoduoyuPreview;
+  }
+  function receive(result) {
+    if (!id2 || result.id !== id2) return;
+    if (result.text) show(result.text);
+    if (result.end) stop();
+  }
+  try {
+    id2 = crypto.randomUUID();
+    context = new AudioContext({ sampleRate: 16e3 });
+    if (context.sampleRate !== 16e3) {
+      stop();
+      return;
+    }
+    source = context.createMediaStreamSource(stream);
+    processor = context.createScriptProcessor(2048, 1, 1);
+    processor.onaudioprocess = (event) => {
+      if (!id2) return;
+      try {
+        const samples = event.inputBuffer.getChannelData(0);
+        const pcm = new Int16Array(samples.length);
+        for (let i = 0; i < samples.length; i++) pcm[i] = Math.max(-32768, Math.min(32767, samples[i] * 32768));
+        send("audio", btoa(String.fromCharCode(...new Uint8Array(pcm.buffer))));
+      } catch {
+        stop();
+      }
+    };
+    window.__haoduoyuPreview = receive;
+    send("start");
+    source.connect(processor);
+    processor.connect(context.destination);
+    timeout = setTimeout(stop, 15e3);
+    return stop;
+  } catch {
+    stop();
+  }
+}
+
 // public/native-record-pcm.js
 var NativePcmQueue = class {
   blocks = [];
@@ -24083,7 +24144,9 @@ function voicePaint() {
   const clockStart = voiceSession.nativeId ? voiceSession.recordingAt : voiceSession.startedAt;
   clock4.textContent = tap ? "● " + voiceClock(clockStart ? Date.now() - clockStart : 0) : "";
   box.querySelector(".app-voice-state").textContent = voiceHint(voiceSession, ready, tap);
-  const textLine = box.querySelector(".app-voice-text"), words = voiceSession.text(), newWords = textLine.textContent !== words;
+  const textLine = box.querySelector(".app-voice-text"), words = voiceSession.text() || voiceSession.preview || "";
+  const newWords = textLine.textContent !== words;
+  if (voiceSession.text()) stopPhonePreview(voiceSession);
   textLine.textContent = words;
   box.querySelector(".app-voice-hint").hidden = true;
   box.querySelector(".app-voice-cancel").hidden = !tap;
@@ -24133,7 +24196,13 @@ function voiceStopAll(s) {
   }
   voiceStopCapture(s);
 }
+function stopPhonePreview(s) {
+  s.preview = "";
+  s.stopPreview?.();
+  s.stopPreview = null;
+}
 function voiceStopCapture(s) {
+  stopPhonePreview(s);
   s.captureClosed = true;
   try {
     s.channel?.close();
@@ -24977,6 +25046,13 @@ function voiceArmRecorder(s) {
   } catch {
   }
   if (!s.recordingAt) s.recordingAt = Date.now();
+  if (window.HaoduoyuApp?.localPreview && !s.stopPreview && !s.done) {
+    s.stopPreview = startPhonePreview(s.stream, (text) => {
+      if (voiceSession !== s || s.done || s.text()) return;
+      s.preview = text;
+      voicePaint();
+    });
+  }
 }
 async function voiceAttachMic(s) {
   const live3 = s.stream?.getAudioTracks?.().find((track) => track.readyState === "live");
@@ -25097,6 +25173,7 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   return text.trim();
 }
 async function voiceFinish(cancel) {
+  if (voiceSession) stopPhonePreview(voiceSession);
   const s = voiceSession;
   if (!s || s.done) return;
   s.done = true;
