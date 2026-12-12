@@ -450,3 +450,19 @@ test('录音库关着时，按下马上开麦，和现在的按住说话一样',
   assert.equal(f.timers.has(400), false, 'the library delay is not armed when the flag is off');
 });
 
+
+test('点大麦克风松手时不能顺带点中新弹出的开始按钮，第二次按下和键盘仍可用', async () => {
+  const {guardPanelTap} = await import('../web/native-lecture.mjs');
+  const layer = new EventTarget();
+  guardPanelTap(layer);
+  let started = 0;
+  layer.addEventListener('click', () => started++);
+  const click = detail => layer.dispatchEvent(new CustomEvent('click', {detail, cancelable:true}));
+  assert.equal(click(1),false);
+  assert.equal(started,0);
+  assert.equal(click(0),true);
+  assert.equal(started,1);
+  layer.dispatchEvent(new Event('pointerdown'));
+  assert.equal(click(1),true);
+  assert.equal(started,2);
+});

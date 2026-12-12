@@ -1,3 +1,4 @@
+import { startPhonePreview } from './phone-preview.mjs';
 import { state } from './core/state.mjs';
 import { nativePcmStream } from './core/native-record-pcm.mjs';
 import { nativeRecordStorage } from './core/native-record-storage.mjs';
@@ -66,7 +67,7 @@ function hasNativeRecording() {
 }
 
 function voicePreconnectOn() {
-  return VOICE_PRECONNECT_ENABLED && !hasNativeRecording() && appVoiceAvailable();
+  return !state.lectureActive && VOICE_PRECONNECT_ENABLED && !hasNativeRecording() && appVoiceAvailable();
 }
 
 function voiceAuthHeaders() {
@@ -116,7 +117,9 @@ function voicePaint() {
   // 2026-12-09 (Claude): the box is at most 45vh tall and scrolls; on a long recording the newest words slipped below
   // its edge after about 50 seconds. Whenever the words change, show the end. Repaints without new words (the tap
   // clock, every second) leave the position alone, so someone who scrolled up to reread is not pulled back down.
-  const textLine = box.querySelector('.app-voice-text'), words = voiceSession.text(), newWords = textLine.textContent !== words;
+  const textLine = box.querySelector('.app-voice-text'), words = voiceSession.text() || voiceSession.preview || '';
+  const newWords = textLine.textContent !== words;
+  if (voiceSession.text()) stopPhonePreview(voiceSession);
   textLine.textContent = words;
   box.querySelector('.app-voice-hint').hidden = true;
   box.querySelector('.app-voice-cancel').hidden = !tap;
@@ -163,7 +166,13 @@ function voiceStopAll(s) {
 }
 
 /** Stop the microphone and the live connection. The local recording's chunks stay put. */
+function stopPhonePreview(s) {
+  s.preview = '';
+  s.stopPreview?.();
+  s.stopPreview = null;
+}
 function voiceStopCapture(s) {
+  stopPhonePreview(s);
   s.captureClosed = true;
   try { s.channel?.close(); } catch {}
   try { s.peer?.close(); } catch {}
@@ -792,6 +801,7 @@ async function onNativeRecord(event) {
 
 async function voiceStart(event) {
   if (voiceSession || !appVoiceAvailable()) return;
+  if (state.lectureActive) { recordingLibraryHooks().openSheet(); return; }
   const headers = voiceAuthHeaders();
   if (!state.me || !headers) { toast('请刷新页面后再试。', true); return; }
   const native = hasNativeRecording();
@@ -865,6 +875,13 @@ function voiceArmRecorder(s) {
     else haptic();
   } catch { /* a missing recorder still keeps the live captions */ }
   if (!s.recordingAt) s.recordingAt = Date.now();
+  if (window.HaoduoyuApp?.localPreview && !s.stopPreview && !s.done) {
+    s.stopPreview = startPhonePreview(s.stream, text => {
+      if (voiceSession !== s || s.done || s.text()) return;
+      s.preview = text;
+      voicePaint();
+    });
+  }
 }
 
 async function voiceAttachMic(s) {
@@ -971,6 +988,7 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
 }
 
 async function voiceFinish(cancel) {
+  if (voiceSession) stopPhonePreview(voiceSession);
   const s = voiceSession;
   if (!s || s.done) return;
   s.done = true;
@@ -1227,6 +1245,7 @@ export function mountAppVoiceButton() {
   voiceWatchButton(button);
   document.addEventListener('visibilitychange', voiceOnHidden);
   if (voicePreconnectOn()) document.addEventListener('pointermove', voiceNearButton);
+  window.addEventListener('haoduoyu:lecture-change', () => state.lectureActive ? voiceCancelWarm() : voiceScheduleWarm());
   window.addEventListener('pagehide', voiceOnPageHide);
   window.addEventListener('pageshow', voiceOnPageShow);
   window.addEventListener('haoduoyu:session-ready', () => { voiceAllowWarm(); voiceScheduleWarm(); });

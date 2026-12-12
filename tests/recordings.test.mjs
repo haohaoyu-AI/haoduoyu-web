@@ -8,6 +8,7 @@ import {fixture} from './harness.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {RECORDING_DDL} from '../src/recording-schema.mjs';
 import {audioStoreFor} from '../src/recording-audio.mjs';
+import {FREE_WAIT,LECTURE_TRANSCRIBE_RETRY} from '../src/native-lecture.mjs';
 import {dayGroupLabel,desktopOrganized,limitRecordingWrites,monthDay,recordingStatusLabel} from '../src/recordings.mjs';
 import {formatStamp,parseOrganized,stampTranscript} from '../src/recording-organize.mjs';
 import {beijingDay} from '../src/lib/time.mjs';
@@ -88,7 +89,7 @@ test('recording stamps, labels and organized outline stay inside the transcript'
   assert.equal(dayGroupLabel('2026-12-09','2026-12-09'),'今天 · 12月9日 周三');
   assert.equal(dayGroupLabel('2026-12-08','2026-12-09'),'昨天 · 12月8日 周二');
   assert.equal(recordingStatusLabel({status:'recording',mode:'long'}),'正在录');
-  assert.equal(recordingStatusLabel({status:'transcribing',mode:'long'},4),'正在转文字 4 段');
+  assert.equal(recordingStatusLabel({status:'transcribing',mode:'long'},4),'正在转文字');
   assert.equal(recordingStatusLabel({status:'failed',mode:'note',audio_bytes:3,audio_store:'buffer'}),'没转成文字，音频已存好');
   assert.equal(recordingStatusLabel({status:'failed',mode:'note',audio_bytes:0,audio_store:'none'}),'还没传上去');
   assert.equal(recordingStatusLabel({status:'done',mode:'note',note_entry_id:'x'}),'已存进碎碎念');
@@ -508,6 +509,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(ai.calls.length,before+1);
     assert.equal((await finish('return=minimal')).data.status_label,'AI 整理好了');
     assert.equal((await finish('return=minimal')).data.status,'done');
+    assert.equal((await call(path)).data.attempts,0);
     assert.equal(ai.calls.length,before+2);
   });
   await t.test('a silent middle segment preserves speech on both sides and playback timing',async()=>{
@@ -553,7 +555,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   const longId=randomUUID(),lecture=Buffer.alloc(1200,9);
   assert.equal((await call('/recordings',{method:'POST',json:{id:longId,mode:'long',source:'desktop',started_at:started-7200_000,duration_ms:0}})).data.status,'recording');
   const saved=await call('/recordings/'+longId+'/segments/1',{method:'PUT',raw:lecture,headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'300000'}});
-  assert.equal(saved.data.status,'transcribing');assert.match(saved.data.status_label,/正在转文字 1 段/);
+  assert.equal(saved.data.status,'transcribing');assert.match(saved.data.status_label,/正在转文字/);
   const check=await call('/recordings/'+longId+'/finish',{method:'POST'});
   assert.equal(check.data.confirmation,'content');
   const finished=await call('/recordings/'+longId+'/confirm',{method:'POST'});
@@ -827,7 +829,7 @@ test('recording tables are created on first use and the flag query does not crea
   const created=await worker.fetch(new Request(app.origin+'/api/v1/recordings',{method:'POST',headers:{Cookie:session.cookie,'X-CSRF-Token':session.csrfToken,Origin:app.origin,'Content-Type':'application/json'},
     body:JSON.stringify({id:randomUUID(),mode:'note',source:'web',started_at:Date.now(),transcript:'只建表。'})}),env);
   assert.equal(created.status,200);
-  assert.deepEqual(await names(),['matrix_recording_segments','matrix_recordings']);
+  assert.deepEqual(await names(),['matrix_recording_lectures','matrix_recording_segments','matrix_recordings']);
 });
 
 test('manual transcription retry still works after automatic attempts are used up',async t=>{
@@ -980,4 +982,317 @@ test('日记只显示已存好，不根据归档或时间推断已经进了日�
   assert.equal(organized.one_line,'带孩子去公园。 顺便买菜。');
   assert.deepEqual(organized.points,['周一交方案']);
   assert.equal(desktopOrganized('',null),null);
+});
+
+async function lectureFixture(t) {
+  const app=await fixture(t),session=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  const ai=fakeAi(),audio=audioDb(),kp=ed25519Keypair();
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,
+    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
+  const call=async(path,method='GET',body,headers={})=>{
+    const signed=path.startsWith('/recording-sync');
+    const auth=signed?signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1'+path,method,raw:body})
+      :{Cookie:session.cookie,'X-CSRF-Token':session.csrfToken,Origin:app.origin};
+    const res=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,body,headers:{...auth,...headers}}),env);
+    return {status:res.status,...await res.json()};
+  };
+  return {app,owner,env,ai,call};
+}
+
+test('Android lecture keeps one ID, verifies the final manifest and never falls through to paid keys',async t=>{
+  const {app,owner,env,ai,call}=await lectureFixture(t);
+  const flag=await call('/recordings/enabled','GET',undefined,{'X-Recording-Client':'android-v1'});
+  assert.equal(flag.data.lecture.max_ms,10800000);
+  assert.equal(flag.data.lecture.max_files,64);
+  env.ANDROID_LONG_RECORDING='0';
+  assert.deepEqual((await call('/recordings/enabled','GET',undefined,{'X-Recording-Client':'android-v1'})).data,{enabled:true,lecture:null});
+  delete env.ANDROID_LONG_RECORDING;
+  const id=randomUUID(),base='/recordings/'+id,started_at=Date.now();
+  const create=(native_lecture,minutes,key=randomUUID())=>call('/recordings','POST',
+    JSON.stringify({id:key,mode:'long',source:'app',native_lecture,started_at,duration_ms:minutes*60000}),{'content-type':'application/json'});
+  for(const [native,minutes,status] of [[false,60,200],[false,61,400],[true,180,200],[true,181,400]])assert.equal((await create(native,minutes)).status,status);
+  assert.equal((await create(true,0,id)).status,200);
+  const summaryInputs=[],speechInputs=[];
+  const raw=Buffer.alloc(68000,1),sha256=createHash('sha256').update(raw).digest('hex');
+  const files=[];
+  const headers={'content-type':'audio/mp4','X-Audio-Sha256':sha256,'X-Audio-Bytes':String(raw.length),'X-Segment-Duration-Ms':'300000'};
+  for(let seq=1;seq<=36;seq++) {
+    const url=base+'/segments/'+seq;
+    headers['X-Segment-Start-Ms']=String((seq-1)*300000);
+    for(const i of [0,1])assert.equal((await call(url+'/parts/'+i,'PUT',raw.subarray(i*65536,(i+1)*65536),headers)).status,200);
+    const put=bytes=>call(url,'PUT',bytes,{...headers,'X-Audio-Staged':'1'});
+    if(seq===1)assert.equal((await put(Buffer.alloc(raw.length,2))).status,409);
+    const uploaded=await put(raw);
+    assert.equal(uploaded.status,200,JSON.stringify(uploaded.error));
+    if(seq===1) {
+      assert.match(uploaded.data.segments[0].error,/免费/);
+      assert.equal((await put(raw)).status,200);
+      assert.equal((await call(base+'/retry','POST')).status,409);
+      env.RECORDING_AI_HARD_FREE='1';
+      env.RECORDING_FREE_AI={run:async(model,input)=>{
+        if(model==='@cf/openai/whisper-large-v3-turbo') {
+          speechInputs.push(input.audio.length);
+          return {text:'课堂练习，先把经济学原理写下来。'.repeat(130)};
+        }
+        assert.equal(model,'@cf/zai-org/glm-4.7-flash');
+        const source=input.messages.at(-1).content;
+        assert.ok(Buffer.byteLength(source)<=116000);
+        summaryInputs.push(source);
+        const marks=['00:00','1:30:00','2:55:00'].filter(mark=>source.includes('['+mark+']'));
+        const content=JSON.stringify({title:'课堂练习',one_line:'经济学原理',outline:marks.map(at=>({at,text:'课堂要点'}))});
+        return {choices:[{message:{content},finish_reason:'stop'}]};
+      }};
+    }
+    files.push({seq,sha256});
+  }
+  assert.equal((await call(base+'/segments/65','PUT',raw,headers)).status,400);
+  assert.equal((await call(base+'/finish','POST',undefined,{'X-Recording-Files':'37'})).status,409);
+  assert.equal((await call(base+'/finish','POST',undefined,{'X-Recording-Files':'36'})).data.status,'failed');
+  const result=await call(base+'/retry/1','POST');
+  assert.equal(result.data.status,'done');
+  assert.equal(result.data.duration_ms,10800000);
+  assert.equal(speechInputs.length,36);
+  assert.ok(summaryInputs.length>=3);
+  assert.equal(result.data.organized.one_line,'经济学原理');
+  assert.deepEqual(result.data.organized.outline.map(x=>x.at),['00:00','1:30:00','2:55:00']);
+  assert.equal(summaryInputs.slice(0,-1).join(''),result.data.transcript);
+  assert.ok(result.data.transcript.length>60000);
+  assert.equal(ai.calls.length,0);
+  const receipt=segments=>call('/recording-sync/'+id+'/archived','POST',Buffer.from(JSON.stringify({segments,drive_path:'好多鱼录音/02-长录音/课堂练习'})));
+  assert.equal((await receipt(files.slice(1))).status,409);
+  assert.equal((await receipt([...files.slice(0,-1),{seq:36,sha256:'0'.repeat(64)}])).status,409);
+  assert.ok(await audioStoreFor(env).bytesUsed()>0);
+  assert.equal((await receipt(files)).status,200);
+  assert.equal((await receipt(files)).status,200);
+  assert.equal(await audioStoreFor(env).bytesUsed(),0);
+  const backup=await exportBackup(app.db,{todoUserId:owner});
+  assert.equal(backup.data.format,'haoduoyu-matrix-d1-v23');
+  const target=await fixture(t,{bootstrap:false});
+  await restoreIntoEmptyDatabase(target.db,backup,{allowEmptyRestore:true});
+  assert.equal((await target.db.prepare('SELECT final_count FROM matrix_recording_lectures WHERE recording_id=?').bind(id).first()).final_count,36);
+});
+
+// Put the real retry and signed archive routes on a controllable clock. Only the model is stubbed.
+async function retryLecture(t,words) {
+  const {call,env,ai}=await lectureFixture(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const id=randomUUID(),path='/recordings/'+id,files=[];
+  const f={
+    call,env,speech:[],prompts:[],
+    transcribe:seq=>words[seq-1]===null?{error:{status:429}}:{text:words[seq-1]},
+    summarize:()=>({response:{one_line:'最新整理'}}),
+    finish:prefer=>call(path+'/finish','POST',undefined,{Prefer:prefer,'X-Recording-Files':String(words.length)}),
+    retry:(seq='')=>call(path+'/retry'+(seq?'/'+seq:''),'POST'),
+    detail:async()=>(await call(path)).data,
+    list:()=>call('/recordings'),
+    pending:async()=>(await call('/recording-sync/pending')).data.items,
+    archive:()=>call('/recording-sync/'+id+'/archived','POST',Buffer.from(JSON.stringify({
+      drive_path:'好多鱼录音/02-长录音/合成课程',segments:files,
+    }))),
+  };
+  env.RECORDING_AI_HARD_FREE='1';
+  env.RECORDING_FREE_AI={run(model,input){
+    if(input.audio) {
+      const seq=Buffer.from(input.audio,'base64')[0];
+      f.speech.push(seq);
+      return f.transcribe(seq);
+    }
+    const text=input.messages.at(-1).content;
+    f.prompts.push(text);
+    return f.summarize(text);
+  }};
+  t.after(()=>assert.deepEqual(ai.calls,[]));
+  const body={id,source:'app',mode:'long',native_lecture:true,started_at:Date.now()};
+  assert.equal((await call('/recordings','POST',JSON.stringify(body),{'Content-Type':'application/json'})).status,200);
+  for(let seq=1;seq<=words.length;seq++) {
+    const raw=Buffer.from([seq,2,3,4]),sha256=createHash('sha256').update(raw).digest('hex');
+    const put=await call(path+'/segments/'+seq,'PUT',raw,{'Content-Type':'audio/mp4',
+      'X-Segment-Start-Ms':String((seq-1)*10000),'X-Segment-Duration-Ms':'10000',
+      'X-Audio-Bytes':String(raw.length),'X-Audio-Sha256':sha256});
+    assert.equal(put.status,200,JSON.stringify(put.error));
+    files.push({seq,sha256});
+  }
+  return f;
+}
+
+function delayedModel() {
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  return {
+    run(){entered.resolve();return release.promise;},
+    wait:task=>Promise.race([entered.promise,task.then(r=>assert.fail('模型没有收到请求 '+JSON.stringify(r.error)))]),
+    resolve:release.resolve,
+  };
+}
+
+test('原生长课补转末尾后中断，重试按最新全文整理归档，迟到的成功和失败均无效',async t=>{
+  const f=await retryLecture(t,['开头谈供给','中间谈需求',null]);
+  assert.equal((await f.finish('respond-async')).data.status,'failed');
+  assert.doesNotMatch((await f.detail()).transcript,/最后作业/);
+  f.transcribe=()=>({text:'最后作业'});
+  const first=delayedModel(),second=delayedModel();
+  f.summarize=first.run;
+  const old=f.retry(3);
+  await first.wait(old);
+  const detail=await f.detail(),full=detail.segments.map(s=>s.transcript).join('\n');
+  assert.match(full,/开头谈供给[\s\S]*中间谈需求[\s\S]*最后作业/);
+  assert.equal(detail.transcript,full);
+  assert.deepEqual(await f.pending(),[]);
+  t.mock.timers.tick(600000);
+  assert.equal((await f.finish('return=minimal')).data.status,'organizing');
+  assert.equal(f.prompts.length,1);
+  t.mock.timers.tick(1000);
+  f.summarize=second.run;
+  const takeover=f.finish('return=minimal');
+  await second.wait(takeover);
+  first.resolve({response:{one_line:'迟到的旧整理'}});
+  assert.equal((await old).data.status,'organizing');
+  assert.deepEqual(await f.pending(),[]);
+  t.mock.timers.tick(601000);
+  f.summarize=text=>({response:{one_line:text.includes('最后作业')?'包含最后作业':'漏了末尾'}});
+  assert.equal((await f.finish('return=minimal')).data.status,'done');
+  second.resolve({error:{status:429}});
+  assert.equal((await takeover).data.status,'done');
+  assert.deepEqual(f.speech,[1,2,3,3]);
+  assert.deepEqual(f.prompts,[full,full,full]);
+  assert.equal((await f.detail()).attempts,3);
+  const pending=await f.pending();
+  assert.equal(pending.length,1);
+  assert.equal(pending[0].transcript,full);
+  assert.equal(pending[0].bundle.transcript_md,full);
+  assert.match(pending[0].bundle.organize_md,/包含最后作业/);
+  assert.deepEqual(pending[0].bundle.segments.map(s=>s.seq),[1,2,3]);
+  assert.equal((await f.archive()).status,200);
+  assert.deepEqual(await f.pending(),[]);
+});
+
+test('原生长课补转卡住超过十分钟才可接手，迟到转写不能进入整理',async t=>{
+  const f=await retryLecture(t,['开场',null]);
+  assert.equal((await f.finish('respond-async')).data.status,'failed');
+  const delayed=delayedModel();
+  f.transcribe=delayed.run;
+  const old=f.retry(2);
+  await delayed.wait(old);
+  t.mock.timers.tick(600000);
+  assert.equal((await f.retry()).error.code,'AUDIO_INCOMPLETE');
+  t.mock.timers.tick(1000);
+  f.transcribe=()=>({text:'新结尾'});
+  f.summarize=()=>({error:{status:429}});
+  assert.equal((await f.retry()).data.status,'failed');
+  assert.match(f.prompts[0],/新结尾/);
+  f.summarize=()=>({response:{one_line:'恢复整理'}});
+  delayed.resolve({text:'过期的旧结尾'});
+  assert.equal((await old).data.status,'failed');
+  assert.equal(f.prompts.length,1);
+  assert.deepEqual(await f.pending(),[]);
+  const done=(await f.retry()).data;
+  assert.equal(done.status,'done');
+  assert.match(done.transcript,/新结尾/);
+  assert.deepEqual(f.prompts,[done.transcript,done.transcript]);
+  assert.deepEqual(f.speech,[1,2,2,2]);
+});
+
+test('原生长课跳过已确认静音，自动转写最多三次，指定重试仍可用，截断稿不归档',async t=>{
+  const f=await retryLecture(t,['开场','',null]);
+  assert.equal((await f.finish('respond-async')).data.status,'failed');
+  assert.equal((await f.retry()).data.status,'failed');
+  for(let i=0;i<2;i++) {
+    t.mock.timers.tick(601000);
+    assert.equal((await f.list()).status,200);
+  }
+  assert.deepEqual(f.speech,[1,2,3,3,3]);
+  f.transcribe=seq=>({text:seq===2?'课间提问':'最后作业'});
+  f.summarize=()=>({error:{status:429}});
+  assert.equal((await f.retry(3)).data.status,'failed');
+  f.summarize=()=>({response:{one_line:'不完整'},finish_reason:'length'});
+  assert.equal((await f.retry()).data.status,'failed');
+  assert.deepEqual(f.speech,[1,2,3,3,3,3]);
+  assert.deepEqual(await f.pending(),[]);
+  f.summarize=()=>({response:{one_line:'完整'}});
+  const done=(await f.retry(2)).data;
+  assert.equal(done.status,'done');
+  assert.match(done.transcript,/课间提问[\s\S]*最后作业/);
+  assert.equal(f.prompts.at(-1),done.transcript);
+  assert.deepEqual(f.speech,[1,2,3,3,3,3,2]);
+});
+
+test('长课手机离线且首份已试满三次，日记和网页长录音仍按原顺序自动补转',async t=>{
+  const f=await retryLecture(t,[null,null]);
+  assert.equal((await f.finish('respond-async')).data.error,FREE_WAIT);
+  for(let i=0;i<2;i++) {t.mock.timers.tick(601000);await f.list();}
+  assert.deepEqual(f.speech,[1,2,1,1]);
+  // 普通录音的模拟接口对前两份短音频报错，随后恢复。
+  const web=fakeAi(),paths=[];
+  f.env.REVIEW_AI_FETCH=web.fetch;
+  for(const mode of ['diary','long']) {
+    t.mock.timers.tick(1000);
+    const id=randomUUID(),path='/recordings/'+id;
+    paths.push(path);
+    await f.call('/recordings','POST',JSON.stringify({id,mode,source:'web',started_at:Date.now()}),{'Content-Type':'application/json'});
+    await f.call(path+'/segments/1','PUT',Buffer.from([1,2,3]),{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'});
+    assert.equal((await f.call(path+'/finish','POST')).data.status,'failed');
+    // 模拟网页的一次补转中断，列表回收时仍应给出普通失败原因。
+    if(mode==='long')await f.env.DB.prepare("UPDATE matrix_recording_segments SET status='transcribing',error=NULL WHERE recording_id=?").bind(id).run();
+  }
+  t.mock.timers.tick(601000);
+  const status=async path=>(await f.call(path)).data.status;
+  await f.list();
+  assert.equal(await status(paths[0]),'done');
+  const waiting=(await f.call(paths[1])).data;
+  assert.equal(waiting.status,'failed');
+  assert.equal(waiting.segments[0].error,'转写没有完成');
+  f.env.RECORDING_AI_HARD_FREE='0';
+  await f.list();
+  assert.equal(await status(paths[1]),'done');
+  assert.equal((await f.detail()).error,FREE_WAIT);
+  assert.deepEqual(f.speech,[1,2,1,1]);
+});
+
+test('超时课堂转写由手机或列表回收后仍能免费补转，普通失败不冒充额度不足',async t=>{
+  const f=await retryLecture(t,[null,null,null,null]);
+  assert.equal((await f.finish('respond-async')).data.error,FREE_WAIT);
+  for(const [seq,openList] of [[1,false],[3,true]]) {
+    const delayed=delayedModel();
+    f.transcribe=delayed.run;
+    const old=f.retry(seq);
+    await delayed.wait(old);
+    t.mock.timers.tick(601000);
+    // 第二次先只读打开列表，模拟手机重试前已由另一端回收超时转写。
+    if(openList)assert.equal((await f.call('/recordings','GET',undefined,{'X-CSRF-Token':''})).status,200);
+    const success=i=>({text:'课堂练习'+i});
+    f.transcribe=success;
+    const recovered=(await f.retry(seq+1)).data;
+    delayed.resolve({text:'迟到的旧文字'});
+    await old;
+    assert.equal(recovered.segments[seq-1].error,FREE_WAIT);
+    assert.equal(recovered.error,FREE_WAIT);
+    assert.equal(recovered.confirmation,null);
+    f.transcribe=()=>({error:{status:400}});
+    assert.equal((await f.retry(seq)).data.error,LECTURE_TRANSCRIBE_RETRY);
+    f.transcribe=success;
+    await f.retry(seq);
+  }
+  assert.equal((await f.detail()).status,'done');
+});
+
+test('原生长课整课没有文字时仍可手动重转',async t=>{
+  const f=await retryLecture(t,['']);
+  assert.equal((await f.finish('respond-async')).data.status,'failed');
+  f.transcribe=()=>({text:'重新听到的正文'});
+  assert.equal((await f.retry()).data.status,'done');
+  assert.deepEqual(f.speech,[1,1]);
+});
+
+test('暂停多次仍核对全课时长与顺序，保留旧客户端上限',async()=>{
+  const {checkLectureFiles,fileLimit}=await import('../src/native-lecture.mjs');
+  const row={lecture:'one'};
+  assert.equal(fileLimit({source:'app',mode:'long'}),24);
+  assert.equal(fileLimit(row),64);
+  for(const n of [24,25,36,64,65]) {
+    const files=Array.from({length:n},(_,i)=>({seq:i+1,status:'done',duration_ms:150000,start_ms:150000*i}));
+    if(n===65)assert.throws(()=>checkLectureFiles(row,files,n));
+    else checkLectureFiles(row,files,n);
+    files[1].start_ms--;
+    assert.throws(()=>checkLectureFiles(row,files,n));
+  }
 });

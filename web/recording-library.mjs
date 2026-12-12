@@ -1,4 +1,5 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
+import { lectureCommand, hasLectureBridge, guardPanelTap } from './native-lecture.mjs';
 import { RECORDING_PART_BYTES } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
 import { api } from './core/api.mjs';
@@ -132,8 +133,94 @@ function contentTypeOf(blob) {
 function libraryRoot() {
   return document.querySelector('#notes-recordings');
 }
+let lecture = null, phoneRows = [], phoneTimer, openingLecture = false;
+function phoneRow(id) { return phoneRows.find(row => row.id === id); }
+function libraryDays() {
+  if (!phoneRows.length || ui.deleted) return ui.days;
+  const days = ui.days.map(day => ({ ...day, items: day.items.slice() }));
+  for (const row of phoneRows) {
+    const day = days.find(group => group.items.some(item => item.id === row.id));
+    if (day && row.site && !row.deleting && !row.problem) continue;
+    if (!day && ui.query && !row.title.includes(ui.query.trim())) continue;
+    const group = day || days.find(item => item.day === row.business_day);
+    const card = { ...row, mode: 'long', source: 'app', phone: true };
+    if (day) day.items[day.items.findIndex(item => item.id === row.id)] = card;
+    else if (group) group.items.unshift(card);
+    else days.push({ day: row.business_day, label: monthDay(row.business_day) + ' ' + weekday(row.business_day), items: [card] });
+  }
+  return days.sort((a, b) => b.day.localeCompare(a.day));
+}
+function receiveLecture(snapshot) {
+  if (snapshot.account !== state.me?.id || snapshot.scope !== state.lectureScope) return;
+  if (snapshot.message) toast(snapshot.message, true);
+  const before = lecture, oldRows = phoneRows;
+  phoneRows = snapshot.rows || [];
+  lecture = phoneRows.find(row => row.active);
+  state.lectureActive = !!lecture;
+  if (!!before !== !!lecture) window.dispatchEvent(new Event('haoduoyu:lecture-change'));
+  clearTimeout(phoneTimer);
+  if (phoneRows.length && !document.hidden) {
+    phoneTimer = setTimeout(() => lectureCommand('snapshot'), lecture ? 600 : 4000);
+  }
+  if (lecture) {
+    closeSheet();
+    if (!before || snapshot.open || !document.getElementById('rl-rec-layer')) paintLecture();
+    updateLecture();
+  } else if (before) {
+    document.getElementById('rl-rec-layer')?.remove();
+    if (state.recordingLibrary) void openLibrary().then(() => refresh(false));
+  }
+  if (JSON.stringify(oldRows) !== JSON.stringify(phoneRows)) {
+    if (oldRows.some(row => !phoneRow(row.id) || (phoneRow(row.id).site &&
+      (!row.site || row.status_label !== phoneRow(row.id).status_label)))) {
+      if (ui.detail && phoneRow(ui.detail.id)?.site) void openItem(ui.detail.id);
+      void refresh(false);
+    } else paintList();
+  }
+}
+function paintLecture() {
+  let layer = document.getElementById('rl-rec-layer');
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.id = 'rl-rec-layer';
+    guardPanelTap(layer);
+    document.body.append(layer);
+  }
+  layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
+    <div class="rl-grab"></div>
+    <div class="rl-rec-head">${modeChip('long')}<span class="rl-title">${esc(lecture.title || '长录音')}</span>
+      <button class="btn text" type="button" data-rl-action="collapse">收起</button></div>
+    <div class="rl-clock"><span class="rl-clock-num"></span><small></small></div>
+    <div class="rl-wave">${WAVE.map(height => `<i data-rl-h="${height}"></i>`).join('')}</div>
+    <div class="rl-segs"><div class="rl-progress"><i data-rl-pct="0"></i></div><p></p></div>
+    <p class="rl-rec-tip"></p>
+    <div class="rl-rec-btns"><button type="button" class="rl-round" data-rl-action="pause"></button>
+      <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>结束并整理</button></div>
+  </div>`;
+  updateLecture();
+}
+function updateLecture() {
+  const root = document.getElementById('rl-rec-layer');
+  const { paused, duration_ms: ms, saved, uploaded, tip } = lecture;
+  root.querySelector('.rl-clock-num').textContent = recClock(ms);
+  root.querySelector('.rl-clock small').textContent = paused ? '已暂停' : '正在录音';
+  root.querySelector('.rl-progress i').dataset.rlPct = String(Math.round(ms / 108000));
+  root.querySelectorAll('.rl-wave i').forEach((el, i) => { el.dataset.rlH = paused ? '3' : WAVE[i]; });
+  applyRecordingMetrics(root);
+  const offline = navigator.onLine === false;
+  root.querySelector('.rl-segs p').textContent = (saved ? '手机已存 ' + playerClock(saved) : '正在保存到手机')
+    + (uploaded ? ' · 已上传 ' + playerClock(uploaded) : offline ? ' · 联网后自动上传' : '');
+  root.querySelector('.rl-rec-tip').textContent = tip || (paused ? '休息结束后点继续，仍是同一堂课。'
+    : offline ? '现在没网，可以继续录。' : '可以锁屏或切到课件，点录音通知就能回来。');
+  const button = root.querySelector('[data-rl-action="pause"]');
+  if (button.dataset.paused !== String(paused)) {
+    button.dataset.paused = String(paused);
+    button.innerHTML = paused ? `<span>${icon('play', 26)}</span>继续` : `<span>${icon('pause', 26)}</span>暂停`;
+  }
+}
+
 function allItems() {
-  return ui.days.flatMap(day => day.items || []);
+  return libraryDays().flatMap(day => day.items || []);
 }
 function findItem(id) {
   return allItems().find(item => item.id === id) || null;
@@ -157,6 +244,7 @@ function tagsFor(item, detail = false) {
     if (detail && item.mode === 'long' && item.status === 'done') text = 'AI 整理好了（要点 · 提纲 · 金句）';
     tags.push([bad ? 'bad' : wait ? 'wait' : 'ok', bad ? 'alert' : wait ? 'clock' : 'check', text]);
   }
+  if (item.mode === 'long' && item.status === 'done' && item.drive_state === 'pending') tags.push(['wait', 'cloud', '等待存入 Drive']);
   if (item.drive_state === 'done' && item.mode === 'long') {
     const path = detail && item.drive_path ? '已存 Drive：' + item.drive_path : '已存 Drive';
     tags.push(['ok', 'cloud', path]);
@@ -287,12 +375,12 @@ function paintList() {
     button.setAttribute('aria-pressed', String(button.dataset.mode === ui.filter));
   });
   const desktop = wide();
-  if (!ui.loaded) {
+  if (!ui.loaded && !phoneRows.length) {
     list.innerHTML = '<p class="rl-note">正在读取录音库…</p>';
   } else if (!items.length) {
     list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。点「录一段」，或在手机上点一下大按钮。'}</p>`;
   } else {
-    list.innerHTML = ui.days.map(day => {
+    list.innerHTML = libraryDays().map(day => {
       const visible = (day.items || []).filter(item => ui.filter === 'all' || item.mode === ui.filter);
       if (!visible.length) return '';
       return `<div class="rl-day">${esc(day.label || day.day)}</div>` + visible.map(item => cardHtml(item, desktop)).join('');
@@ -312,7 +400,7 @@ function paintList() {
 function cardHtml(item, desktop) {
   const selected = desktop && item.id === ui.selected;
   const failed = item.status === 'failed';
-  const progress = item.status === 'transcribing' || item.status === 'recording'
+  const progress = item.mode !== 'long' && (item.status === 'transcribing' || item.status === 'recording')
     ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
   return `<article class="rl-item${failed ? ' is-failed' : ''}${selected ? ' is-selected' : ''}"
     data-rl-action="open" data-id="${esc(item.id)}">
@@ -323,7 +411,8 @@ function cardHtml(item, desktop) {
     ${item.preview && !desktop ? `<div class="rl-preview">${esc(item.preview)}</div>` : ''}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ''}
     <div class="rl-status">${tagHtml(tagsFor(item))}</div>
-    ${failed && !item.confirmation && !desktop && !item.deleted_at ? `<div class="rl-actions">
+    ${(failed || (item.phone && !item.active && !item.deleting)) && !item.confirmation && (!desktop || item.phone)
+      && !item.deleted_at ? `<div class="rl-actions">
       <button class="btn" type="button" data-rl-action="retry" data-id="${esc(item.id)}">${icon('retry', 16)}重试</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(item.id)}">${icon('trash', 16)}删除</button></div>` : ''}
     ${item.deleted_at ? `<div class="rl-actions"><button class="btn" type="button" data-rl-action="restore" data-id="${esc(item.id)}">找回</button></div>` : ''}
@@ -412,7 +501,7 @@ function tabsHtml(detail) {
     ${organized.quotes?.length ? `<div class="rl-sec"><h3>金句</h3>
       ${organized.quotes.map(quote => `<p class="rl-quote">${esc(quote)}</p>`).join('')}</div>` : ''}`
     : `<p class="rl-note">${detail.status === 'organizing' ? '正在整理。' : '录完才会整理。'}</p>`;
-  const text = `<div class="rl-transcript"><p class="rl-note">每 5 分钟一段。段里的时间点是按字数估的，前后差几十秒；点时间就从那里开始播。</p>
+  const text = `<div class="rl-transcript"><p class="rl-note">时间点是按字数估的，前后差几十秒；点时间就从那里开始播。</p>
     ${transcriptBody(detail)}</div>`;
   return `<div class="segmented rl-tabs">
     <button type="button" data-rl-action="tab" data-tab="ai" aria-pressed="${ui.tab === 'ai'}">AI 整理</button>
@@ -424,7 +513,7 @@ function transcriptBody(detail) {
   if (segments.length) {
     return segments.map(seg => {
       const end = (seg.start_ms || 0) + (seg.duration_ms || 0);
-      return `<div class="rl-seg">第 ${seg.seq} 段 · ${esc(playerClock(seg.start_ms))}–${esc(playerClock(end))}</div><p>${linkTimes(seg.transcript)}</p>`;
+      return `<div class="rl-seg">${esc(playerClock(seg.start_ms))}–${esc(playerClock(end))}</div><p>${linkTimes(seg.transcript)}</p>`;
     }).join('');
   }
   return detail.transcript ? `<p>${linkTimes(detail.transcript)}</p>` : '<p class="rl-note">还没有原文。</p>';
@@ -571,6 +660,8 @@ function mergeDays(current, extra) {
   return days;
 }
 async function openItem(id) {
+  if (phoneRow(id)?.active) { paintLecture(); return; }
+  if (findItem(id)?.phone && !phoneRow(id)?.site) { toast(phoneRow(id).status_label); return; }
   ui.selected = id;
   ui.tab = 'ai';
   paneKey = '';
@@ -589,6 +680,7 @@ async function openItem(id) {
   }
 }
 async function retryItem(id) {
+  if (phoneRow(id)) { lectureCommand('retry', { id }); toast('正在重试'); return; }
   if (busy) return;
   const item = findItem(id);
   if (item?.localOnly || item?.localPending) {
@@ -614,6 +706,11 @@ async function retryItem(id) {
   } finally { busy = false; }
 }
 async function removeItem(item) {
+  if (phoneRow(item.id)) {
+    lectureCommand('delete', { id: item.id, version: item.version || 0 });
+    ui.selected = ''; ui.detail = null; paneKey = ''; closeDialog(); paintList();
+    return;
+  }
   try {
     await outboxDeleteRecording(item.id);
     if (item.localOnly || !item.version) {
@@ -644,7 +741,10 @@ function askDelete(id) {
   }
   layer.innerHTML = `<div class="rl-backdrop" data-rl-action="cancel"></div><div class="rl-dialog" role="dialog" aria-modal="true">
     <h3>删除这条录音？</h3>
-    <p>「${esc(itemTitle(item))}」，${esc(clock(item.started_at))} 录的，${esc(formatDuration(item.duration_ms))}。<br>音频会放进「最近删除」，<b>30 天内能找回</b>，之后才真正删掉。</p>
+    <p>「${esc(itemTitle(item))}」，${esc(clock(item.started_at))} 录的，${esc(formatDuration(item.duration_ms))}。<br>
+      ${phoneRow(id) ?
+         (phoneRow(id).created ? '手机原声会删除，网站已收到的内容会在最近删除里保留 30 天。' : '手机原声删除后不能找回。')
+        : '音频会放进「最近删除」，<b>30 天内能找回</b>，之后才真正删掉。'}</p>
     <div class="rl-actions"><button class="btn" type="button" data-rl-action="cancel">先不删</button>
       <button class="btn rl-solid-danger" type="button" data-rl-action="confirm-delete">${icon('trash', 16)}删除</button></div></div>`;
 }
@@ -660,7 +760,7 @@ function modeCard(mode, on, desktop) {
   return `<div class="rl-mode-card${on ? ' is-on' : ''}" role="button" tabindex="0" data-rl-action="pick-mode" data-mode="${mode}">
     <span class="rl-mode-icon ${mode}">${icon(mark, 22)}</span>
     <span class="rl-mode-name">${name}${on ? `<span class="rl-check">${icon('check', 13, 3)}</span>` : ''}</span>
-    <span class="rl-mode-cap">${cap}</span>
+    <span class="rl-mode-cap">${mode === 'long' && state.lectureScope ? '最长 3 小时' : cap}</span>
     <span class="rl-mode-desc">${desc}</span>${extra}</div>`;
 }
 function dayPick() {
@@ -675,9 +775,10 @@ function dayPick() {
 function nameField() {
   return `<label for="rl-title">名字（可不填，录完 AI 会起）</label>
     <input class="input" id="rl-title" maxlength="40" value="${esc(draft?.title || '')}" placeholder="例如：宏观经济学 第 7 讲">
-    <span class="rl-note">录到哪传到哪：每 5 分钟存一段，断网也只丢最后几分钟。网页录音时屏幕要亮着、别切走。</span>`;
+    <span class="rl-note">${state.lectureScope ? '可以锁屏。没网先存手机，有免费额度时再整理。请允许通知，方便返回录音。' : '网页录音时屏幕要亮着、别切走。'}</span>`;
 }
 function openSheet() {
+  if (lecture) { paintLecture(); return; }
   if (!state.recordingLibrary || rec) return;
   closeSheet();
   draft = { mode: savedMode(), day: 'today', title: '' };
@@ -694,6 +795,7 @@ function paintSheet() {
   if (!layer) {
     layer = document.createElement('div');
     layer.id = 'rl-sheet-layer';
+    guardPanelTap(layer);
     document.body.append(layer);
   }
   const cards = ['note', 'diary', 'long'].map(mode => modeCard(mode, mode === draft.mode, desktop)).join('');
@@ -705,7 +807,8 @@ function paintSheet() {
         <div class="rl-field">${draft.mode === 'diary' ? dayPick() : nameField()}</div>
         <label>麦克风<select class="input" aria-label="麦克风"><option>默认麦克风</option></select>
         </label></div>` : ''}
-      <div class="rl-modal-foot"><span class="rl-note">${draft.mode === 'long' ? '电脑网页每 5 分钟存一段；更长的课用桌面端（第 2 步），不限 60 分钟。' : '点一下大按钮会弹出这个面板。按住不放仍是随手记。'}</span>
+      <div class="rl-modal-foot"><span class="rl-note">${draft.mode === 'long' ? (state.lectureScope ? '可以锁屏录音。' : '网页最长 60 分钟。')
+        : '点一下大按钮会弹出这个面板。按住不放仍是随手记。'}</span>
         <button class="btn" type="button" data-rl-action="close-sheet">取消</button>
         <button class="btn primary" type="button" data-rl-action="start">${icon('mic', 18)}开始录音</button></div>
     </div>` : `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-sheet" role="dialog" aria-modal="true">
@@ -738,6 +841,14 @@ async function startRecording() {
   readDraft();
   const chosen = { ...draft };
   rememberMode(chosen.mode);
+  if (chosen.mode === 'long' && state.lectureScope && hasLectureBridge()) {
+    if (!openingLecture) {
+      openingLecture = true;
+      lectureCommand('start', { title: clip(chosen.title, 40), id: crypto.randomUUID() });
+      setTimeout(() => { openingLecture = false; }, 1200);
+    }
+    return;
+  }
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch { toast('没拿到麦克风权限，请允许后再录。', true); return; }
@@ -859,14 +970,13 @@ function paintOverlay() {
     document.body.append(layer);
   }
   const bars = WAVE.map(height => `<i data-rl-h="${height}"></i>`).join('');
-  const slots = rec.mode === 'long' ? 12 : 1;
   layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
     <div class="rl-grab"></div>
     <div class="rl-rec-head">${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>
       <button class="btn text" type="button" data-rl-action="collapse">收起</button></div>
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
     <div class="rl-wave">${bars}</div>
-    <div class="rl-segs"><div class="rl-segs-row">${Array.from({ length: slots }, () => '<i></i>').join('')}</div><p></p></div>
+    <div class="rl-segs"><div class="rl-progress"><i data-rl-pct="0"></i></div><p></p></div>
     ${rec.mode === 'long' ? '<p class="rl-rec-tip">网页录音时请保持屏幕亮着、别切到别的应用。更长的课等桌面端或新版 App 来录，可以锁屏。</p>' : ''}
     <div class="rl-rec-btns"><button type="button" class="rl-round" data-rl-action="pause"><span>${icon('pause', 26, 2.6)}</span>暂停</button>
       <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>${rec.mode === 'long' ? '结束并整理' : '结束'}</button></div>
@@ -887,16 +997,14 @@ function paintClock() {
   const capLabel = session.mode === 'long' ? '网页最长 60 分钟'
     : session.mode === 'diary' ? '最长 30 分钟' : '最长 10 分钟';
   if (small) small.textContent = capLabel + ' · 还能录 ' + formatDuration(left);
-  const cells = [...layer.querySelectorAll('.rl-segs-row i')];
+  const progress = layer.querySelector('.rl-progress i');
+  if (progress) progress.style.setProperty('--w', metricPercent(100 * ms / cap) + '%');
   const done = session.seq;
-  cells.forEach((cell, index) => {
-    cell.className = index < done ? 'done' : index === done && !session.stopped ? 'now' : '';
-  });
   const line = layer.querySelector('.rl-segs p');
   if (line) {
     line.innerHTML = done
-      ? `<b>已安全存好 ${done} 段（${esc(formatDuration(session.savedMs))}）</b>，下一段还在录。`
-      : '还没存下第一段';
+      ? `<b>已保存 ${esc(formatDuration(session.savedMs))}</b>，正在继续录音。`
+      : '正在录音';
   }
   const pause = layer.querySelector('[data-rl-action="pause"]');
   if (pause) pause.lastChild.textContent = session.pausedAt ? '继续' : '暂停';
@@ -1218,9 +1326,16 @@ function onClick(event) {
   if (action === 'pick-day') { if (draft) draft.day = target.dataset.day === 'yesterday' ? 'yesterday' : 'today'; paintSheet(); return; }
   if (action === 'start') { void startRecording(); return; }
   if (action === 'open-library') { void openLibrary(); return; }
+  if (lecture && ['pause', 'stop'].includes(action)) {
+    lectureCommand(action === 'stop' ? 'finish' : lecture.paused ? 'resume' : 'pause', { id: lecture.id });
+    return;
+  }
   if (action === 'pause') { void togglePause(); return; }
   if (action === 'stop') { void stopRecording(); return; }
-  if (action === 'collapse') { document.querySelector('#rl-rec-layer .rl-rec')?.classList.toggle('is-collapsed'); return; }
+  if (action === 'collapse') {
+    const collapsed = document.querySelector('#rl-rec-layer .rl-rec')?.classList.toggle('is-collapsed');
+    target.textContent = collapsed ? '展开' : '收起'; return;
+  }
   if (action === 'open') { void openItem(target.dataset.id); return; }
   if (action === 'back') { ui.selected = ''; ui.detail = null; paneKey = ''; paintList(); return; }
   if (action === 'tab') { ui.tab = target.dataset.tab === 'text' ? 'text' : 'ai'; paneKey = ''; paintPane(); return; }
@@ -1333,6 +1448,17 @@ export function install() {
   registerRecordingLibrary({ openSheet, archiveHeld, ensureTab, render, clearHeader });
   if (installed || typeof document === 'undefined') return;
   installed = true;
+  if (hasLectureBridge()) {
+    window.__haoduoyuLecture = receiveLecture;
+    window.addEventListener('haoduoyu:lecture-reset', () => {
+      clearTimeout(phoneTimer);
+      if (lecture) document.getElementById('rl-rec-layer')?.remove();
+      state.lectureActive = false; lecture = null; phoneRows = []; ui.days = []; ui.detail = null;
+      closeSheet(); closeDialog();
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) lectureCommand('snapshot'); });
+    if (state.lectureScope) lectureCommand('snapshot');
+  }
   document.addEventListener('click', onClick);
   window.addEventListener('online', () => { if (state.recordingLibrary) void refresh(false); });
   window.addEventListener('resize', applyDetailChrome);

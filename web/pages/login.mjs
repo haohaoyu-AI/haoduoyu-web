@@ -1,3 +1,4 @@
+import { unbindLecture } from '../native-lecture.mjs';
 import { $, e, icon } from "../core/dom.mjs";
 import { resetSessionIndexes } from "../core/session-index-state.mjs";
 import { runtime } from "../core/state.mjs";
@@ -5,6 +6,7 @@ import { stopPageEntry } from "../ui/entry.mjs";
 import { stopActiveVoiceRecording } from "../core/voice-input.mjs";
 import { closePopover } from "../ui/popover.mjs";
 function renderLogin() {
+  unbindLecture();
   resetSessionIndexes();
   stopActiveVoiceRecording();
   stopPageEntry();
@@ -23,6 +25,7 @@ autocomplete="current-password" required></div><p class="form-message" role="ale
 // instead of showing the login box. Only if that does not work (the site requires a login) is the login box shown.
 const SESSION_RETRY = "haoduoyu.sessionEnded";
 function sessionEnded() {
+  unbindLecture();
   let tried = false;
   try { tried = sessionStorage.getItem(SESSION_RETRY) === "1"; sessionStorage.setItem(SESSION_RETRY, "1"); } catch {}
   if (!tried && typeof location !== "undefined" && typeof location.reload === "function") { location.reload(); return; }
