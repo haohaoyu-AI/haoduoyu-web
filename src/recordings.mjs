@@ -298,6 +298,12 @@ async function putSegment(db,request,env,origin,owner,row,seq,existing) {
     const old=seg.audio_key===row.id+':'+seq?await audio.get(seg.audio_key):null;
     if(!old||!Buffer.from(old).equals(bytes))throw fail(409,'SEGMENT_CONFLICT','同一分段已经保存了另一份音频');
   }
+  if(row.lecture&&seg.status==='transcribing'&&seg.updated_at<Date.now()-RETRY_GAP_MS) {
+    // The verified upload survived even if the model call was interrupted.
+    await db.prepare(`UPDATE matrix_recording_segments SET status='failed',error=?,updated_at=?
+      WHERE recording_id=? AND seq=? AND status='transcribing' AND updated_at=?`)
+      .bind(FREE_WAIT,Date.now(),row.id,seq,seg.updated_at).run();
+  }
   if(row.lecture&&seg.bytes!==bytes.length)throw fail(409,'SEGMENT_CONFLICT','录音长度不一致');
   if(seg.status==='recording') {
     if(staged) {
@@ -457,7 +463,7 @@ async function finishRecording(db,request,env,origin,owner,loaded) {
   if(request.headers.get('content-length')&&request.headers.get('content-length')!=='0')throw fail(400,'VALIDATION_ERROR','结束录音不需要正文');
   if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
   if(row.lecture) {
-    const count=row.final_count??Number(request.headers.get('x-recording-files'));
+    const count=request.headers.has('x-recording-files')?Number(request.headers.get('x-recording-files')):row.final_count;
     checkLectureFiles(row,segments,count);
     await db.prepare('UPDATE matrix_recording_lectures SET final_count=? WHERE recording_id=? AND final_count IS NULL').bind(count,row.id).run();
     row.final_count=count;
@@ -558,7 +564,7 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=nul
   if(row.lecture&&!row.final_count)throw fail(409,'AUDIO_INCOMPLETE','请先在手机上结束录音');
   // 一次请求最多重转一段。网页逐段推进，补传和打开列表不会消耗已完成段的次数。
   const seg=segments.find(item=>(seq===null||item.seq===seq)&&(item.status==='failed'||
-    !one&&item.status==='done'&&(item.error===PARTIAL||row.mode==='note'&&item.error===NO_SPEECH)));
+    !one&&item.status==='done'&&(item.error===PARTIAL||(row.mode==='note'||row.lecture)&&item.error===NO_SPEECH)));
   if(seg) {
     const claim=await claimSegment(db,row.id,seg.seq,{manual:!one,doneError:seg.status==='done'?seg.error:null});
     if(claim) {
@@ -910,6 +916,8 @@ async function confirmArchived(db,env,owner,row,body) {
     // A native file can leave 'recording' only after the whole body matches the
     // key's SHA-256 and the stored block hashes. Check sizes without decoding audio.
     checkLectureFiles(row,segments,row.final_count);
+    if(segments.reduce((total,seg)=>total+seg.bytes,0)!==row.audio_bytes)
+      throw fail(409,'AUDIO_MISSING','原声大小不一致');
     const inventory=await (await requireAudioStore(env)).inventory(row.id);
     for(const seg of segments) {
       const meta=inventory.get(seg.audio_key),hash=seg.audio_key?.split(':')[2];

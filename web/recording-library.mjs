@@ -140,7 +140,7 @@ function libraryDays() {
   const days = ui.days.map(day => ({ ...day, items: day.items.slice() }));
   for (const row of phoneRows) {
     const day = days.find(group => group.items.some(item => item.id === row.id));
-    if (day && row.site && !row.deleting) continue;
+    if (day && row.site && !row.deleting && !row.problem) continue;
     if (!day && ui.query && !row.title.includes(ui.query.trim())) continue;
     const group = day || days.find(item => item.day === row.business_day);
     const card = { ...row, mode: 'long', source: 'app', phone: true };
@@ -168,10 +168,12 @@ function receiveLecture(snapshot) {
     updateLecture();
   } else if (before) {
     document.getElementById('rl-rec-layer')?.remove();
-    if (state.recordingLibrary) void openLibrary();
+    if (state.recordingLibrary) void openLibrary().then(() => refresh(false));
   }
   if (JSON.stringify(oldRows) !== JSON.stringify(phoneRows)) {
-    if (oldRows.some(row => !phoneRow(row.id) || (!row.site && phoneRow(row.id)?.site))) {
+    if (oldRows.some(row => !phoneRow(row.id) || (phoneRow(row.id).site &&
+      (!row.site || row.status_label !== phoneRow(row.id).status_label)))) {
+      if (ui.detail && phoneRow(ui.detail.id)?.site) void openItem(ui.detail.id);
       void refresh(false);
     } else paintList();
   }
@@ -675,7 +677,7 @@ async function openItem(id) {
   }
 }
 async function retryItem(id) {
-  if (phoneRow(id)) { lectureCommand('retry', { id }); return; }
+  if (phoneRow(id)) { lectureCommand('retry', { id }); toast('正在重试'); return; }
   if (busy) return;
   const item = findItem(id);
   if (item?.localOnly || item?.localPending) {
@@ -964,14 +966,13 @@ function paintOverlay() {
     document.body.append(layer);
   }
   const bars = WAVE.map(height => `<i data-rl-h="${height}"></i>`).join('');
-  const slots = 1;
   layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
     <div class="rl-grab"></div>
     <div class="rl-rec-head">${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>
       <button class="btn text" type="button" data-rl-action="collapse">收起</button></div>
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
     <div class="rl-wave">${bars}</div>
-    <div class="rl-segs"><div class="rl-segs-row">${Array.from({ length: slots }, () => '<i></i>').join('')}</div><p></p></div>
+    <div class="rl-segs"><div class="rl-progress"><i data-rl-pct="0"></i></div><p></p></div>
     ${rec.mode === 'long' ? '<p class="rl-rec-tip">网页录音时请保持屏幕亮着、别切到别的应用。更长的课等桌面端或新版 App 来录，可以锁屏。</p>' : ''}
     <div class="rl-rec-btns"><button type="button" class="rl-round" data-rl-action="pause"><span>${icon('pause', 26, 2.6)}</span>暂停</button>
       <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>${rec.mode === 'long' ? '结束并整理' : '结束'}</button></div>
@@ -992,11 +993,9 @@ function paintClock() {
   const capLabel = session.mode === 'long' ? '网页最长 60 分钟'
     : session.mode === 'diary' ? '最长 30 分钟' : '最长 10 分钟';
   if (small) small.textContent = capLabel + ' · 还能录 ' + formatDuration(left);
-  const cells = [...layer.querySelectorAll('.rl-segs-row i')];
+  const progress = layer.querySelector('.rl-progress i');
+  if (progress) progress.style.setProperty('--w', metricPercent(100 * ms / cap) + '%');
   const done = session.seq;
-  cells.forEach((cell, index) => {
-    cell.className = index < done ? 'done' : index === done && !session.stopped ? 'now' : '';
-  });
   const line = layer.querySelector('.rl-segs p');
   if (line) {
     line.innerHTML = done

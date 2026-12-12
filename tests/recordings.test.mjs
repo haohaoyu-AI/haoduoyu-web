@@ -918,3 +918,17 @@ test('Android lecture keeps one ID, verifies the final manifest and never falls 
   await restoreIntoEmptyDatabase(target.db,backup,{allowEmptyRestore:true});
   assert.equal((await target.db.prepare('SELECT final_count FROM matrix_recording_lectures WHERE recording_id=?').bind(id).first()).final_count,36);
 });
+
+test('暂停多次仍核对全课时长与顺序，保留旧客户端上限',async()=>{
+  const {checkLectureFiles,fileLimit}=await import('../src/native-lecture.mjs');
+  const row={lecture:'one'};
+  assert.equal(fileLimit({source:'app',mode:'long'}),24);
+  assert.equal(fileLimit(row),64);
+  for(const n of [24,25,36,64,65]) {
+    const files=Array.from({length:n},(_,i)=>({seq:i+1,status:'done',duration_ms:150000,start_ms:150000*i}));
+    if(n===65)assert.throws(()=>checkLectureFiles(row,files,n));
+    else checkLectureFiles(row,files,n);
+    files[1].start_ms--;
+    assert.throws(()=>checkLectureFiles(row,files,n));
+  }
+});
