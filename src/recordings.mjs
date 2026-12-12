@@ -329,7 +329,9 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
   try {
     if(typeof bytes==='function')bytes=await bytes();
     if(!bytes?.length)throw fail(409,'AUDIO_MISSING','音频还没传上来');
-    if(!manual&&row.mode==='note'&&row.transcript&&!googleEmpty) {
+    // 只有新随手记自带的首段原文来自实时识别。重试或后续段不能重用已经汇总的文字。
+    if(!manual&&row.mode==='note'&&seg.seq===1&&row.transcript&&!googleEmpty&&
+      (row.note_entry_id||row.status==='recording'&&seg.claimedAttempts===1)) {
       transcript=row.transcript;model=row.note_entry_id?'linked-note':'google';
     } else if(!manual&&(silent||row.mode==='note'&&googleEmpty)) {
       error=NO_SPEECH;model=googleEmpty?'google:empty':'silence';
@@ -347,18 +349,30 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
       transcript=result.text;model=result.model;endMs=result.endMs;
     }
     if(transcript&&!row.note_entry_id)transcript=cleanRecordingTranscript(transcript);
-    if(transcript&&row.mode==='long')transcript=stampTranscript([{...seg,transcript}]);
     if(!speechCharacters(transcript,1)){transcript='';error=NO_SPEECH;}
+    else if(!row.note_entry_id&&!hasChineseSpeech(transcript)) {
+      transcript='';
+      error=row.mode==='diary'?SPARSE:NO_SPEECH;
+    } else if(row.mode==='long')transcript=stampTranscript([{...seg,transcript}]);
     if(transcript&&row.mode==='diary'&&incompleteDiary(transcript,activity,endMs,seg.duration_ms))error=PARTIAL;
   } catch(caught) {error=caught?.status?caught.message:'转写失败，请重试';}
   // 重试超时或返回空时，已有的待确认原文仍可回听、重试或确认。
   if(seg.error===PARTIAL&&!transcript){transcript=seg.transcript;model=seg.model;error=PARTIAL;}
   // 手动重试出的文字只作预览；旧页面看到的录音状态也不是 done。
   if(manual&&row.mode==='note')model='manual:'+(model||'retry');
+  const status=transcript||error===NO_SPEECH||error===SPARSE?'done':'failed';
   await db.prepare(`UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,updated_at=?
     WHERE recording_id=? AND seq=? AND status='transcribing' AND attempts=?`)
-    .bind(transcript||error===NO_SPEECH?'done':'failed',transcript||null,model,error,Date.now(),row.id,seg.seq,seg.claimedAttempts).run();
-  return {status:transcript||error===NO_SPEECH?'done':'failed',transcript,model,error};
+    .bind(status,transcript||null,model,error,Date.now(),row.id,seg.seq,seg.claimedAttempts).run();
+  return {status,transcript,model,error};
+}
+// 一个汉字或一个外语单词算一份。至少一个汉字，且占三分之一；不计数字、标点和时间戳。
+function hasChineseSpeech(text) {
+  const han=/\p{Script=Han}/gu;
+  const chinese=text.match(han)?.length||0;
+  if(!chinese)return false;
+  const foreign=text.replace(han,' ').match(/\p{L}[\p{L}\p{M}]*/gu)?.length||0;
+  return chinese*2>=foreign;
 }
 function speechCharacters(value,limit=41) {
   let count=0;
@@ -424,9 +438,18 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   const transcript=segments.filter(seg=>seg.status==='done').map(seg=>seg.transcript).filter(Boolean).join('\n')||(confirm?row.transcript||'':'');
   const pending=segments.some(seg=>['recording','transcribing'].includes(seg.status));
   const failed=segments.find(seg=>seg.status==='failed');
-  let error=failed?.error||(!pending&&!transcript?NO_SPEECH:null);
+  let error=failed?.error||null;
+  if(!error&&!pending&&!transcript) {
+    // 外语段已经去掉。本人听过并确认时，日记只接收保留下来的原声。
+    if(row.mode==='diary'&&segments.some(seg=>seg.error===SPARSE))error=confirm?null:SPARSE;
+    else error=NO_SPEECH;
+  }
   if(!error&&!pending&&!confirm) {
-    if(row.mode==='note'&&(segments.some(seg=>seg.model?.startsWith('manual:'))||/^[（(【\[]?(?:咳嗽声?|咳咳|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim())))error=SAVE_NOTE;
+    if(row.mode==='note') {
+      const fileText=segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note');
+      const noiseLabel=/^[（(【\[]?(?:咳嗽声?|咳{2,}|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim());
+      if(fileText||noiseLabel)error=SAVE_NOTE;
+    }
     if(unconfirmedOutro(segments,transcript))error=row.mode==='note'?SAVE_NOTE:SPARSE;
     if(segments.some(seg=>seg.error===PARTIAL))error=PARTIAL;
     else if(row.mode!=='note'&&sparseRecording(transcript,heard))error=SPARSE;

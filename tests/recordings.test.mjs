@@ -372,11 +372,15 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(ai.calls.length,before+1);
     assert.deepEqual((await call(path+'/audio')).bytes,bytes);
   });
-  await t.test('Google 只听到咳嗽的名字时保留文字，让主人确认',async()=>{
-    const id=randomUUID(),before=ai.calls.length;
-    await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,transcript:'咳嗽。'}});
-    const {data}=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.from('cough'),headers:{'Content-Type':'audio/webm'}});
-    assert.equal(data.confirmation,'save-note');assert.equal(data.note_entry_id,null);assert.equal(data.transcript,'咳嗽。');
+  await t.test('Google 只听到咳嗽声或连续的咳时留待确认，说到咳嗽的整句照常保存',async()=>{
+    const before=ai.calls.length;
+    for(const [words,confirm] of [['咳嗽。',true],['咳咳咳',true],['今天咳嗽已经好了。',false]]) {
+      const id=randomUUID();
+      await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,transcript:words}});
+      const {data}=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.from('cough'),headers:{'Content-Type':'audio/webm'}});
+      assert.equal(data.confirmation,confirm?'save-note':null);
+      assert.equal(data.note_entry_id,confirm?null:id);assert.equal(data.transcript,words);
+    }
     assert.equal(ai.calls.length,before);
   });
   await t.test('quiet Google words are used directly without a second model',async()=>{
@@ -385,7 +389,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     const {data}=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.from('soft'),headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.00001'}});
     assert.equal(data.note_entry_id,id);assert.equal(data.transcript,'谢谢');assert.equal(ai.calls.length,before);
   });
-  await t.test('one verified recording creates exactly one note across retries and devices',async()=>{
+  await t.test('文件转出的中文随手记只预览，补传和其他设备不补写，反复确认只写一次',async()=>{
     const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('quiet words');
     const headers={'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.002'};
     const created=await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,title:'随手记'}});
@@ -403,13 +407,69 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
       assert.equal((await call(path+'/segments/1',opts)).error.code,'SEGMENT_BUSY');
       assert.equal((await call(path+'/retry',{method:'POST'})).data.note_entry_id,null);
     } finally {release.resolve();}
-    assert.equal((await first).data.note_entry_id,id);
-    assert.equal((await call(path+'/segments/1',opts)).data.note_entry_id,id);
-    for(const route of [path+'/retry',path+'/finish'])assert.equal((await call(route,{method:'POST'})).data.note_entry_id,id);
+    assert.equal((await first).data.confirmation,'save-note');
+    assert.equal((await call(path+'/segments/1',opts)).data.note_entry_id,null);
+    for(const route of [path+'/retry',path+'/finish'])assert.equal((await call(route,{method:'POST'})).data.confirmation,'save-note');
+    await call('/recordings',{csrf:true});
+    assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_note_entries WHERE id=?').bind(id).first()).n,0);
+    for(let i=0;i<2;i++)assert.equal((await call(path+'/confirm',{method:'POST'})).data.note_entry_id,id);
     await call('/recordings');assert.equal((await call(path)).data.title,'阳台的绿萝该浇水了。');
     const notes=(await app.db.prepare('SELECT text,version FROM matrix_note_entries WHERE id=?').bind(id).all()).results;
     assert.deepEqual(notes,[{text:'阳台的绿萝该浇水了。',version:1}]);
     assert.equal(ai.calls.length,before+1);
+  });
+  await t.test('断网咳嗽随手记补传和手动重试均丢弃外语，保留原声',async()=>{
+    const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('offline cough');
+    const replies=['This is a test.','Büyük bir gelişme.','Вечерело.','अबाज सुनाई दिया।','[00:00] 是 The data has been processed.','Hi, how are you?'];
+    let calls=0;
+    const upstream={REVIEW_AI_FETCH:async()=>Response.json({text:replies[calls++]})};
+    await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started}});
+    for(let i=0;i<replies.length;i++) {
+      const {data}=i===0?await call(path+'/segments/1',{method:'PUT',raw,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'12000','X-Segment-Max-Rms':'0.03'}},upstream):
+        await call(path+'/retry',{method:'POST'},upstream);
+      assert.equal(data.status_label,'没听到说话');assert.equal(data.transcript,'');assert.equal(data.confirmation,null);
+      assert.equal((await call(path+'/confirm',{method:'POST'})).error.code,'NOT_READY');
+    }
+    assert.equal(calls,replies.length);assert.deepEqual((await call(path+'/audio')).bytes,raw);
+    assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_note_entries WHERE id=?').bind(id).first()).n,0);
+  });
+
+  await t.test('62 秒咳嗽日记丢弃整段外语，确认前日记同步读不到，确认只保留原声',async()=>{
+    for(const reply of ['on the guitar','The data has been processed.']) {
+      const id=randomUUID(),path='/recordings/'+id,raw=Buffer.from('62s cough');
+      await call('/recordings',{method:'POST',json:{id,mode:'diary',started_at:started}});
+      let calls=0;
+      await call(path+'/segments/1',{method:'PUT',raw,headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'62000','X-Segment-Max-Rms':'0.03'}},
+        {REVIEW_AI_FETCH:async()=>{calls++;return Response.json({text:reply});}});
+      const item=(await call(path+'/finish',{method:'POST'})).data;
+      assert.equal(item.error,'可能没录到说话');assert.equal(item.confirmation,'content');assert.equal(item.transcript,'');
+      const route='/recording-sync/diary/'+today;
+      const synced=async()=>(await call(route,{auth:false,headers:signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1'+route})})).data.items.find(row=>row.id===id);
+      assert.equal(await synced(),undefined);
+      assert.equal((await call(path+'/confirm',{method:'POST'})).data.status,'done');
+      assert.equal((await synced()).transcript,'');assert.deepEqual((await call(path+'/audio')).bytes,raw);assert.equal(calls,1);
+    }
+  });
+
+  await t.test('汉字占三分之一也有效：Google 随手记保留短句；日记和长录音跳过外语段',async()=>{
+    for(const words of ['好','用GitHub Actions','API修好了','今天一起 review 了 GitHub 的 PR。','Привет, как дела?']) {
+      const id=randomUUID(),path='/recordings/'+id;
+      await call('/recordings',{method:'POST',json:{id,mode:'note',started_at:started,transcript:words}});
+      const {data}=await call(path+'/segments/1',{method:'PUT',raw:Buffer.from('google speech'),headers:{'Content-Type':'audio/webm'}});
+      const valid=words!=='Привет, как дела?';
+      assert.equal(data.transcript,valid?words:'');assert.equal(data.note_entry_id,valid?id:null);
+    }
+    for(const mode of ['diary','long']) {
+      const id=randomUUID(),path='/recordings/'+id,words='上午开会讨论了 GitHub Actions，下午和同事一起 review 了新的 PR。';
+      await call('/recordings',{method:'POST',json:{id,mode,started_at:started}});
+      for(const [i,reply] of ['on the guitar',words].entries()) {
+        await call(path+'/segments/'+(i+1),{method:'PUT',raw:Buffer.from('stored segment'),headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':String(62000*i),'X-Segment-Duration-Ms':'62000','X-Recording-Continues':'1'}},
+          {REVIEW_AI_FETCH:async()=>Response.json({text:reply})});
+      }
+      const {data}=await call(path+'/finish',{method:'POST'});
+      assert.equal(data.status,'done');assert.equal(data.segments[0].transcript,'');
+      assert.equal(data.transcript.replace(/\[\d+:\d+\]|\s/gu,''),words.replace(/\s/gu,''));
+    }
   });
   await t.test('sparse diary stays out of sync until confirmed without retranscribing',async()=>{
     const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
@@ -663,7 +723,7 @@ test('manual transcription retry still works after automatic attempts are used u
   const id=randomUUID(),started=Date.now();
   assert.equal((await call('/recordings',{method:'POST',json:{id,mode:'note',source:'web',started_at:started}})).status,200);
   const put=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.alloc(80,7),headers:{'Content-Type':'audio/webm'}});
-  assert.equal(put.data.status,'done');
+  assert.equal(put.data.confirmation,'save-note');
   await app.db.prepare("UPDATE matrix_recording_segments SET status='failed',attempts=3,transcript=NULL,error='没转成' WHERE recording_id=?").bind(id).run();
   await app.db.prepare("UPDATE matrix_recordings SET status='failed',error='有一段没转成文字',transcript=NULL,updated_at=? WHERE id=?").bind(Date.now()-20*60*1000,id).run();
   const listed=await call('/recordings',{csrf:true});
