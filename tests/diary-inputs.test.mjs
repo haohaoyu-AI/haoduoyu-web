@@ -12,6 +12,17 @@ import {fixture} from './harness.mjs';
 import {beijingDay} from '../src/lib/time.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {diaryVersions} from '../scripts/diary-input-recover.mjs';
+import {inputRisks} from '../shared/drive-archive.mjs';
+
+test('长段重复文字的检查有界，仍能识别窗口内的数字和前后分开的凭据',()=>{
+  const sample='pwd.'.repeat(16383);
+  const start=performance.now();
+  assert.deepEqual(inputRisks(sample),[]);
+  assert.deepEqual(inputRisks('1\n'+sample),[]);
+  assert.ok(performance.now()-start<2000,'64 KiB 的重复文字检查过慢');
+  assert.deepEqual(inputRisks(sample+'\n密码：A001'),['密码']);
+  assert.deepEqual(inputRisks('口令'+' '.repeat(24)+'z'.repeat(40)+'7'),['密码']);
+});
 
 function signature(privateKey,url) {
   const now=Math.floor(Date.now()/1000),nonce=randomBytes(16).toString('base64url');
@@ -124,8 +135,8 @@ test('日记打字、修订转写、签名归档和 v22 备份恢复',async t=>{
   assert.equal((await signed(sync)).input.text,input.text);
 });
 
-test('打字稿按 UTF-8 字节和当天实际版本计限，重试不挤占名额',async t=>{
-  const {db,origin}=await fixture(t);
+test('打字稿达到 200 版后可清空一次，旧稿仍在，重试不挤占名额',async t=>{
+  const {db,origin,login}=await fixture(t);
   const {id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
   const env={DB:db,SITE_ORIGIN:origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',PUBLIC_BUSINESS_MODE:'1',DIARY_PAGE:'1'};
   const day=beijingDay(Date.now()),url=origin+'/api/v1/diary-inputs/'+day;
@@ -146,4 +157,20 @@ test('打字稿按 UTF-8 字节和当天实际版本计限，重试不挤占名�
   assert.deepEqual(versions.map(r=>r.version),[199,200]);
   assert.equal(versions[0].text,limit.text);
   assert.equal(versions[1].text,last.text);
+  const clear={text:'',version:200,save_id:randomUUID()};
+  assert.equal((await save({...clear,version:199})).status,409);
+  assert.equal((await save({...clear,text:' '})).status,409);
+  const session=await login();
+  const ownerClear=()=>worker.fetch(new Request(url,{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json',
+    Cookie:session.cookie,'X-CSRF-Token':session.csrfToken},body:JSON.stringify(clear)}),env);
+  const cleared=await ownerClear();
+  assert.equal(cleared.status,200);
+  assert.deepEqual((await cleared.json()).data,{date:day,text:'',version:201});
+  assert.equal((await ownerClear()).status,200);
+  assert.equal((await save({...clear,version:201,save_id:randomUUID()})).status,409);
+  assert.equal((await save({...last,version:201,save_id:randomUUID()})).status,409);
+  const after=diaryVersions(await exportBackup(db),day);
+  assert.deepEqual(after.slice(0,2),versions);
+  assert.equal(after.length,3);
+  assert.equal(after[2].text,'');
 });

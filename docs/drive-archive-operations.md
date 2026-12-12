@@ -100,7 +100,7 @@ flock -n .sync.lock node scripts/drive-archive-sync.mjs release "$ENTRY_ID" --ap
 
 三个开关 `PUBLIC_BUSINESS_MODE=1`、`RECORDING_LIBRARY=1`、`DIARY_PAGE=1` 都打开后，新保存接口才可用。沿用同源公开写入（Origin 和 X-Public-Business），已有登录会话仍核对本人身份与 CSRF。网站仍然公开，任何能打开页面的访客也能提交修改。按页面约定只编辑北京时间的今天，往日只从归档读取。
 
-- GET /api/v1/diary-inputs/{日期} 取今天的打字稿，data 为 {date,text,version}，未写时空串、版本 0。PUT 同地址提交 {text,version,save_id}。传空字符串可清空，照常核对版本并留存清空前的原稿。页面需允许打字稿提交空字符串。每版最多 64 KiB（UTF-8 字节），每天最多 200 版，超出分别返回 413、409。
+- GET /api/v1/diary-inputs/{日期} 取今天的打字稿，data 为 {date,text,version}，未写时空串、版本 0。PUT 同地址提交 {text,version,save_id}。传空字符串可清空，照常核对版本并留存清空前的原稿。页面需允许打字稿提交空字符串。每版最多 64 KiB（UTF-8 字节），每天最多 200 版，超出分别返回 413、409。第 200 版有内容时仍能用最新版本号提交一次空字符串，得到第 201 版空稿。旧稿全部保留，当天不能再追加版本。同一个保存编号仍可安全重试。
 - PUT /api/v1/recordings/{id}/transcript 提交 {transcript,version,save_id}，返回更新后的录音详情。限当天已完成且尚未归档的日记录音。保留原声和每段原始识别结果。转写仍需非空。两种文字都不自动改字。公开保存允许提到证件、银行卡、密码这些词，识别疑似真实凭据时拒收并说明类型，不回显号码或密钥。次日从 Drive 导入仍按更严格的词语规则重新核对。
 - save_id 用 UUID。相同请求重试不重复写，过时版本和复用编号提交不同内容返回 409。保留输入后重新加载核对。打字稿按账号和日期保留最新版，每次覆盖或清空都在独立回执里留下上一版。公开接口不返回旧稿。
 - 原签名 GET /api/v1/recording-sync/diary/{日期} 仍返回 items，录音的 transcript 和 bundle.transcript_md 都是修订后的全文。当天有非空打字稿时另加 input，含 date、text、version、updated_at。清空后和只含空白时省略 input。录音待搬清单不混入打字稿。
@@ -108,7 +108,7 @@ flock -n .sync.lock node scripts/drive-archive-sync.mjs release "$ENTRY_ID" --ap
 
 ## 从备份取回打字稿
 
-用站长账号导出的最新业务备份，在有本仓库代码的本机用 Node.js 24 运行。以下命令只读本地备份，核对校验和后按日期找稿，不访问网站或 Drive，也不改数据库。备份和取出的原稿应保存在私有目录。
+用站长账号导出的最新业务备份，在有本仓库代码的本机用 Node.js 24 运行。以下命令只读本地备份，核对校验和后按日期找稿，不访问网站或 Drive，也不改数据库。备份和取出的原稿应保存在私有目录。每日备份若为 .json.gz，先在本机私有目录设置 `umask 077`，使用 `gunzip -k "$BACKUP_GZ"` 保留压缩原件，再将 BACKUP_FILE 设为解压出的 .json 路径。
 
 ```sh
 # 查看目标日期的版本号和保存时间，不打印正文

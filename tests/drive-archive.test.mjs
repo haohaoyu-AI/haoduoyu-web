@@ -7,7 +7,10 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {localReview} from '../scripts/drive-archive-review.mjs';
 import {sensitiveTypes,inputRisks} from '../shared/drive-archive.mjs';
-import {fixture} from './harness.mjs';
+import {fixture,applyFixtureMigrations} from './harness.mjs';
+import {exportBackup} from '../src/backup.mjs';
+import {stable} from '../src/security.mjs';
+import {restoredTablesForFormat} from '../scripts/migration-inventory.mjs';
 import {apiClient,synchronize} from '../scripts/drive-archive-sync.mjs';
 import {inventory,materialize} from '../scripts/drive-archive-files.mjs';
 import {playArchiveAudio} from '../src/drive-archive-audio.mjs';
@@ -21,6 +24,24 @@ const read=f=>f.bytes;
 const dir='01-语音速记/2020-01/2020-01-03_海浪_000001';
 const raw='\uFEFF# 测试\r\n  第一行\r\n海风  \n\n';
 const sidecar=info=>'# 本条说明\n\n```json\n'+JSON.stringify(info)+'\n```\n';
+
+test('0034 建表和归档副本内容均不改变 v22 备份表清单与校验规则',async t=>{
+  const {db}=await fixture(t,{migrationCount:34});
+  const {id:todoUserId}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
+  const before=await exportBackup(db,{todoUserId});
+  assert.equal(before.data.format,'haoduoyu-matrix-d1-v22');
+  assert.deepEqual(Object.keys(before.data.tables).sort(),[...restoredTablesForFormat(before.data.format)].sort());
+  assert.equal(await db.prepare("SELECT name FROM sqlite_schema WHERE name='matrix_drive_archive'").first(),null);
+  await applyFixtureMigrations(db);
+  await db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,title,body,drive_path,audio_json,fingerprint)
+    VALUES('d1','diary','obsidian','仿真标题','仿真内容','仿真目录','[]','demo')`).run();
+  const after=await exportBackup(db,{todoUserId});
+  assert.deepEqual(after.data,{...before.data,exported_at:after.data.exported_at});
+  for(const {data,sha256} of [before,after]) {
+    assert.equal(Object.hasOwn(data.tables,'drive_archive'),false);
+    assert.equal(sha256,createHash('sha256').update(JSON.stringify(stable(data))).digest('hex'));
+  }
+});
 
 test('按文件名和年目录读日期，保留原文，不用导入时间、月份或错误日期补日',async()=>{
   const rows=[
