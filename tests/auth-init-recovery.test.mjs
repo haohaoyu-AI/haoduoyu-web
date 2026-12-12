@@ -168,3 +168,80 @@ test('a scope authorization failure does not erase queued offline work',async t=
   assert.equal(login,0);assert.equal(offline.state.verifiedScope,null);assert.equal(queued.length,1);
   assert.equal(queued[0].body.text,'Synthetic retained work');
 });
+
+function lectureClient() {
+  const app=client(),cache=new Map(),events=new Map(),jobs=new Map(),posted=[];
+  const flag={enabled:true,lecture:{scope:'11111111-2222-3333-4444-555555555555',max_ms:10800000,max_files:64,public:false}};
+  const key='haoduoyu:lecture:original';
+  app.context.navigator={onLine:true};
+  Object.assign(app.context.window,{
+    HaoduoyuApp:{nativeLecture:true},HaoduoyuVoicePort:{postMessage:raw=>{const msg=JSON.parse(raw);if(msg.type==='lecture'&&msg.action!=='snapshot')posted.push(msg);}},
+    addEventListener:(name,fn)=>events.set(name,fn),removeEventListener:(name,fn)=>{if(events.get(name)===fn)events.delete(name);},
+    dispatchEvent(){}});
+  Object.assign(app.context,{Event,setTimeout:(fn,ms)=>{jobs.set(ms,fn);return ms;},clearTimeout:ms=>jobs.delete(ms),
+    localStorage:{getItem:k=>cache.get(k),setItem:(k,v)=>cache.set(k,v),removeItem:k=>cache.delete(k)}});
+  app.run("state.me={id:'original'};state.page='todos'");
+  const probe=fn=>{app.context.transport=fn;app.run('api=transport;loadRecordingFlag(runtime.sessionEpoch)');};
+  cache.set(key,JSON.stringify(flag.lecture));
+  return {app,cache,key,events,jobs,posted,flag,probe};
+}
+const settleProbe=()=>new Promise(resolve=>setImmediate(resolve));
+test('Android immediately restores the current grant and keeps it across a five-second timeout with Wi-Fi up',async()=>{
+  const {app,cache,key,events,jobs,posted,flag,probe}=lectureClient();
+  let count=0;
+  probe(async(path,{signal})=>{
+    if(++count>1)return flag;
+    return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new DOMException('timeout','AbortError'))));
+  });
+  assert.equal(app.run('state.lectureScope'),flag.lecture.scope);
+  assert.equal(posted.at(-1).offline,true);
+  jobs.get(5000)();
+  await settleProbe();
+  assert.ok(cache.has(key));assert.equal(app.run('state.recordingLibrary'),true);
+  assert.equal(app.run('state.lectureScope'),flag.lecture.scope);
+  assert.ok(events.has('online'));
+  jobs.get(10000)();
+  await settleProbe();
+  assert.equal(count,2);assert.equal(posted.at(-1).offline,false);assert.ok(!events.has('online'));
+});
+test('Android can reopen offline, then verifies the same grant on reconnection',async()=>{
+  const {app,posted,flag,probe,events,jobs}=lectureClient();
+  app.context.navigator.onLine=false;
+  probe(async()=>{if(!app.context.navigator.onLine)throw Error('unreachable');return flag;});
+  await settleProbe();
+  assert.equal(app.run('state.lectureScope'),flag.lecture.scope);
+  assert.equal(posted.at(-1).offline,true);assert.equal(jobs.size,0);
+  app.context.navigator.onLine=true;await events.get('online')();
+  assert.equal(posted.at(-1).offline,false);assert.equal(posted.at(-1).scope,flag.lecture.scope);
+});
+test('unreachable and malformed responses retain grants, explicit off and access denial revoke them',async()=>{
+  const {app,key,cache,posted,flag,probe}=lectureClient();
+  for(const value of [null,{}, {enabled:true},{enabled:true,lecture:{}},429,500,'network']) {
+    probe(async()=>{if(typeof value!=='object')throw Object.assign(Error(),{status:value});return value;});
+    await settleProbe();
+    assert.ok(cache.has(key));assert.equal(app.run('state.lectureScope'),flag.lecture.scope);
+    assert.equal(app.run('state.recordingLibrary'),true);
+  }
+  for(const value of [{enabled:false},{enabled:true,lecture:null},401,403]) {
+    cache.set(key,JSON.stringify(flag.lecture));
+    probe(async()=>{if(typeof value==='number')throw Object.assign(Error(),{status:value});return value;});
+    await settleProbe();
+    assert.ok(!cache.has(key));assert.equal(app.run('state.lectureScope'),'');
+    assert.equal(app.run('state.recordingLibrary'),value.enabled===true);
+  }
+  assert.equal(posted.at(-1).action,'logout');
+});
+test('offline grants never move across accounts or public/private mode, late replies cannot bind a different account',async()=>{
+  const {app,key,flag,probe,cache}=lectureClient();
+  let answer;
+  probe(()=>new Promise(resolve=>{answer=resolve;}));
+  app.run("state.me={id:'other'}");answer(flag);await settleProbe();
+  assert.ok(!cache.has('haoduoyu:lecture:other'));
+  for(const me of [{id:'other'},{id:'original',publicBusiness:true}]) {
+    app.context.me=me;app.run('state.me=me');
+    probe(async()=>{throw Error('offline');});await settleProbe();
+    assert.equal(app.run('state.lectureScope'),'');
+  }
+  app.run("state.me={id:'original'};bindLecture(null,true);state.me=null;unbindLecture()");
+  assert.ok(!cache.has(key));
+});

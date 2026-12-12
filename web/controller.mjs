@@ -1,4 +1,4 @@
-import { bindLecture, hasLectureBridge } from './native-lecture.mjs';
+import { bindLecture, unbindLecture, hasLectureBridge } from './native-lecture.mjs';
 import { beginPageRequests, isRequestAbort } from "./core/requests.mjs";
 import { api } from "./core/api.mjs";
 import { retryUntil } from "./core/retry-after.mjs";
@@ -302,21 +302,54 @@ export function syncBusy() {
 function editingOutsideTodos() {
   return Boolean($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft());
 }
+let cancelRecordingProbe;
 function loadRecordingFlag(initEpoch) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), hasLectureBridge() ? 5000 : 800);
-  api('/recordings/enabled', { signal: controller.signal, headers: hasLectureBridge() ? { 'X-Recording-Client': 'android-v1' } : {} }).then(flag => {
-    if (initEpoch !== runtime.sessionEpoch) return;
-    state.recordingLibrary = flag?.enabled === true;
-    bindLecture(flag);
-    if (state.page === 'notes') paintDailyNotesPage();
-  }).catch(() => {
-    if (initEpoch === runtime.sessionEpoch) {
-      state.recordingLibrary = false;
-      bindLecture(null, typeof navigator !== 'undefined' && navigator.onLine === false);
-      if (state.recordingLibrary && state.page === 'notes') paintDailyNotesPage();
+  cancelRecordingProbe?.();
+  const native = hasLectureBridge(), id = state.me?.id;
+  const active = () => initEpoch === runtime.sessionEpoch && id === state.me?.id;
+  let pending, retryTimer, retryMs = 10000, stopped = false;
+  const clearRetry = () => {
+    clearTimeout(retryTimer);
+    if (native) window.removeEventListener('online', probe);
+  };
+  cancelRecordingProbe = () => { stopped = true; clearRetry(); pending?.abort(); };
+  state.recordingLibrary = false;
+  // A working Wi-Fi connection does not imply the site is reachable. Bind the last
+  // verified account immediately, even while the request is still waiting on a proxy.
+  if (native) bindLecture(null, true);
+  async function probe() {
+    clearRetry();
+    if (stopped || !active() || pending) return;
+    const controller = pending = new AbortController();
+    const timer = setTimeout(() => controller.abort(), native ? 5000 : 800);
+    try {
+      const flag = await api('/recordings/enabled', { signal: controller.signal,
+        headers: native ? { 'X-Recording-Client': 'android-v1' } : {} });
+      if (stopped || !active() || controller.signal.aborted) return;
+      if (native && typeof flag?.enabled !== 'boolean') throw new Error('录音开关暂不可用');
+      state.recordingLibrary = flag?.enabled === true;
+      if (bindLecture(flag) === false) throw new Error('暂未收到手机录音开关');
+      if (state.page === 'notes') paintDailyNotesPage();
+    } catch (error) {
+      if (stopped || !active() || !native) return;
+      if (error?.status === 401 || error?.status === 403) {
+        unbindLecture();
+        if (state.page === 'notes') paintDailyNotesPage();
+        return;
+      }
+      // A timeout, DNS failure, rate limit or malformed response cannot revoke a grant.
+      // Retry on reconnection, or with backoff if Android keeps reporting "online".
+      window.addEventListener('online', probe, { once: true });
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        retryTimer = setTimeout(probe, Math.max(retryMs, error?.retryAfterMs || 0));
+        retryMs = Math.min(300000, retryMs * 2);
+      }
+    } finally {
+      clearTimeout(timer);
+      pending = null;
     }
-  }).finally(() => clearTimeout(timer));
+  }
+  void probe();
 }
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
@@ -332,7 +365,7 @@ async function init({ freshLogin = false } = {}) {
     const me = await api("/auth/me");
     if (initEpoch !== runtime.sessionEpoch) return;
     state.me = me;
-    // 开关查询不挡住首屏。超时或失败都保持关闭，晚到了再补上录音标签。
+    // 开关查询不挡住首屏。手机用本账号上次核准的录音权限，后台重新核对。
     loadRecordingFlag(initEpoch);
     sessionStarted();
     if (me.publicBusiness && new URLSearchParams(location.search).get("page") === "login") {

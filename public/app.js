@@ -547,17 +547,20 @@ function lectureCommand(action, fields4 = {}) {
   window.HaoduoyuVoicePort.postMessage(JSON.stringify({ type: "lecture", action, ...fields4 }));
 }
 function bindLecture(flag, offline = false) {
-  state.lectureScope = "";
   if (!hasLectureBridge() || !state.me?.id) return;
   const key = "haoduoyu:lecture:" + state.me.id;
+  lastLectureKey = key;
   let cap = flag?.lecture;
+  const valid3 = (grant) => grant?.max_ms === 108e5 && grant.max_files === 64 && grant.public === !!state.me.publicBusiness && typeof grant.scope === "string" && !!grant.scope;
+  if (!offline && flag?.enabled === true && cap !== null && !valid3(cap)) return false;
+  state.lectureScope = "";
   try {
     if (offline) cap = JSON.parse(localStorage.getItem(key) || "null");
-    else if (flag?.enabled && cap) localStorage.setItem(key, JSON.stringify(cap));
-    else localStorage.removeItem(key);
+    else if (flag?.enabled === true && valid3(cap)) localStorage.setItem(key, JSON.stringify(cap));
+    else if (flag?.enabled === false || flag?.lecture === null) localStorage.removeItem(key);
   } catch {
   }
-  if (cap?.max_ms === 108e5 && cap?.max_files === 64 && cap.public === !!state.me.publicBusiness && cap.scope) {
+  if (valid3(cap) && (offline || flag?.enabled === true)) {
     state.lectureScope = cap.scope;
     state.recordingLibrary = true;
   }
@@ -565,12 +568,14 @@ function bindLecture(flag, offline = false) {
 }
 function unbindLecture() {
   if (!hasLectureBridge()) return;
-  if (state.me?.id) {
+  const key = state.me?.id ? "haoduoyu:lecture:" + state.me.id : lastLectureKey;
+  if (key) {
     try {
-      localStorage.removeItem("haoduoyu:lecture:" + state.me.id);
+      localStorage.removeItem(key);
     } catch {
     }
   }
+  lastLectureKey = void 0;
   state.lectureScope = "";
   state.recordingLibrary = false;
   lectureCommand("logout");
@@ -589,6 +594,7 @@ function guardPanelTap(panel2) {
     { capture: true, once: true }
   );
 }
+var lastLectureKey;
 var init_native_lecture = __esm({
   "web/native-lecture.mjs"() {
     init_state();
@@ -22603,20 +22609,54 @@ function editingOutsideTodos() {
   return Boolean($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft());
 }
 function loadRecordingFlag(initEpoch) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), hasLectureBridge() ? 5e3 : 800);
-  api("/recordings/enabled", { signal: controller.signal, headers: hasLectureBridge() ? { "X-Recording-Client": "android-v1" } : {} }).then((flag) => {
-    if (initEpoch !== runtime.sessionEpoch) return;
-    state.recordingLibrary = flag?.enabled === true;
-    bindLecture(flag);
-    if (state.page === "notes") paintDailyNotesPage();
-  }).catch(() => {
-    if (initEpoch === runtime.sessionEpoch) {
-      state.recordingLibrary = false;
-      bindLecture(null, typeof navigator !== "undefined" && navigator.onLine === false);
-      if (state.recordingLibrary && state.page === "notes") paintDailyNotesPage();
+  cancelRecordingProbe?.();
+  const native = hasLectureBridge(), id2 = state.me?.id;
+  const active5 = () => initEpoch === runtime.sessionEpoch && id2 === state.me?.id;
+  let pending, retryTimer, retryMs = 1e4, stopped = false;
+  const clearRetry = () => {
+    clearTimeout(retryTimer);
+    if (native) window.removeEventListener("online", probe);
+  };
+  cancelRecordingProbe = () => {
+    stopped = true;
+    clearRetry();
+    pending?.abort();
+  };
+  state.recordingLibrary = false;
+  if (native) bindLecture(null, true);
+  async function probe() {
+    clearRetry();
+    if (stopped || !active5() || pending) return;
+    const controller = pending = new AbortController();
+    const timer = setTimeout(() => controller.abort(), native ? 5e3 : 800);
+    try {
+      const flag = await api("/recordings/enabled", {
+        signal: controller.signal,
+        headers: native ? { "X-Recording-Client": "android-v1" } : {}
+      });
+      if (stopped || !active5() || controller.signal.aborted) return;
+      if (native && typeof flag?.enabled !== "boolean") throw new Error("录音开关暂不可用");
+      state.recordingLibrary = flag?.enabled === true;
+      if (bindLecture(flag) === false) throw new Error("暂未收到手机录音开关");
+      if (state.page === "notes") paintDailyNotesPage();
+    } catch (error2) {
+      if (stopped || !active5() || !native) return;
+      if (error2?.status === 401 || error2?.status === 403) {
+        unbindLecture();
+        if (state.page === "notes") paintDailyNotesPage();
+        return;
+      }
+      window.addEventListener("online", probe, { once: true });
+      if (typeof navigator === "undefined" || navigator.onLine !== false) {
+        retryTimer = setTimeout(probe, Math.max(retryMs, error2?.retryAfterMs || 0));
+        retryMs = Math.min(3e5, retryMs * 2);
+      }
+    } finally {
+      clearTimeout(timer);
+      pending = null;
     }
-  }).finally(() => clearTimeout(timer));
+  }
+  void probe();
 }
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
@@ -22669,7 +22709,7 @@ async function init({ freshLogin = false } = {}) {
     }
   }
 }
-var reviewHomeHref, PAGE_HEADERS, foregroundRead;
+var reviewHomeHref, PAGE_HEADERS, foregroundRead, cancelRecordingProbe;
 var init_controller = __esm({
   "web/controller.mjs"() {
     init_native_lecture();
