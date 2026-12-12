@@ -19,6 +19,7 @@ import { toast } from "./ui/toast.mjs";
 import { actions } from "./actions.mjs";
 import { openFocusFromRoute } from "./focus-controller.mjs";
 import { handleFormSubmit } from "./forms.mjs";
+import {selectNotesView} from "./daily-notes-controller.mjs";
 import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from "./core/daily-notes-state.mjs";
 import {closeMediaNavigation, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {registerAppVoiceButton} from "./app-voice-button.mjs";
@@ -43,6 +44,8 @@ async function handleClick(event) {
   if (target.dataset.nav) {
     if (target.matches(".mobile-nav-item") && target.dataset.nav !== state.page) haptic();
     event.preventDefault();
+    if (state.diaryPage && target.dataset.nav === "notes" && (target.dataset.notesDate || state.page === "ideas"))
+      selectNotesView(target.dataset.notesView);
     if (target.dataset.notesCategory || target.dataset.notesDate) {
       if (target.dataset.notesCategory) setDailyNotesRouteCategory(target.dataset.notesCategory);
       if (target.dataset.notesDate) setDailyNotesRouteDate(target.dataset.notesDate);

@@ -1102,6 +1102,7 @@ async function handleNotesClick(event) {
     await loadHistory(shiftNoteMonth(month, target.dataset.notesMonth === 'prev' ? -1 : 1)); return;
   }
   if (target.dataset.pinLabel) { await openPinnedLabel(root, target.dataset.pinLabel); return; }
+  if (target.dataset.notesView === 'ideas') return;
   if (target.dataset.notesView === 'recordings') {
     if (!state.recordingLibrary) return;
     notesView = 'recordings'; historySequence++;
@@ -1368,6 +1369,11 @@ async function putInIdeaPool(target) {
   await store.save(id);
   if (item.phase !== 'saved' && item.phase !== 'queued' && item.phase !== 'cached') item.error ||= '没放进去，请点「编辑」手动勾选「想法池」标签。';
   paintDailyNotesPage();
+}
+export function selectNotesView(view) {
+  ensureDailyNotesStore();
+  notesView = ['history', 'labels', 'recordings'].includes(view) ? view : 'today';
+  historySequence++;
 }
 export async function loadDailyNotes() {
   registerDailyNotesEvents(); setDailyNotesRouteDate(dailyNotesRouteDate());
