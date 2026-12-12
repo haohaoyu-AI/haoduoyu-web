@@ -459,7 +459,6 @@ function openCategoryNotes(category, expected) {
       if (expected !== notesIdentityNow()) throw new Error('身份已变化');
       await offline.discardUnsentNoteDraft({kind:'note_entry', category, ...Object.fromEntries(
         draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]]))});
-      await recordingLibraryHooks().releaseVoice(item.id, null);
     },
     onChange: changed, onSaved: (date, confirmed, proof) => {
       if (expected !== notesIdentityNow()) return;
@@ -1548,8 +1547,6 @@ export function labelFloatingNote(labels) {
 function confirmVoiceNote(item, operation) {
   const voice = voiceDrafts.get(item);
   voiceDrafts.delete(item);
-  // 删了，或改过字才存上：本机留的原文和原声一起作废，重开后也不会再传。
-  if (item.deleted || voice?.held?.id && item.serverText !== voice.text) void recordingLibraryHooks().releaseVoice(item.id, null);
   if (item.deleted || operation.kind !== 'put') { unarchivedVoiceEdits.delete(item); return; }
   if (voice && item.version === 1) {
     voice.warning?.abort();
@@ -1570,11 +1567,10 @@ export async function saveVoiceNote(text, held, expected, warning) {
   if (!state.me || expected !== notesIdentityNow()) return;
   registerDailyNotesEvents(); ensureDailyNotesStore();
   const legacy = ensureDailyNotesStore('life', false), store = entryStores.get('life'), date = dailyNotesToday();
-  const item = store.start(date, {transcript:text, id:held?.id});
+  const item = store.start(date, {transcript:text});
   if (!item) throw new Error('语音草稿暂不可用。');
   const voice = {text, held, warning, confirmed:false};
   voiceDrafts.set(item, voice);
-  if (held?.id) await recordingLibraryHooks().linkVoice(held.id, text);
   // This UUID is new. Journal only this entry before any list request, even on a cold page.
   if (!hydrationReady.has(store)) await captureNotesDrafts(legacy, store, 'life', item)?.catch(() => {});
   if (expected !== notesIdentityNow()) return;
@@ -1609,15 +1605,6 @@ export async function saveRecordedNote(id, text, date) {
     headers: { 'X-Note-Labels-Version': '3' }, body: { category: 'life', date, text, labels: [], version: 0, save_id: id } });
   if (saved?.id !== id || saved?.text !== text || !(saved?.version >= 1)) throw new Error('碎碎念还没存好。');
   void loadFloatingNotes().then(() => suggestForNote({ ...saved, serverText: text }, notesLabels)).catch(() => {});
-}
-
-/** 录音库刚把一条随手记写进碎碎念：页面马上重读，再像语音碎碎念一样请 AI 看一眼。 */
-export async function showRecordedNote(id) {
-  const expected = notesIdentityNow();
-  await loadFloatingNotes();
-  if (expected !== notesIdentityNow()) return;
-  const item = entryStores.get('life')?.entry(id);
-  if (item) void suggestForNote(item, notesLabels);
 }
 
 export async function sendFloatingNote() {

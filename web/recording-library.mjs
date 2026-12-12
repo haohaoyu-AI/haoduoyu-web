@@ -1,7 +1,7 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
 import { RECORDING_PART_BYTES } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
-import { api, apiNetwork } from './core/api.mjs';
+import { api } from './core/api.mjs';
 import { isRequestAbort } from './core/requests.mjs';
 import { state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
@@ -621,7 +621,6 @@ async function retryItem(id) {
   } finally { busy = false; }
 }
 async function removeItem(item) {
-  droppedVoices.add(item.id);
   try {
     await outboxDeleteRecording(item.id);
     if (item.localOnly || !item.version) {
@@ -713,7 +712,7 @@ function paintSheet() {
         <div class="rl-field">${draft.mode === 'diary' ? dayPick() : nameField()}</div>
         <label>麦克风<select class="input" aria-label="麦克风"><option>默认麦克风</option></select>
         </label></div>` : ''}
-      <div class="rl-modal-foot"><span class="rl-note">${draft.mode === 'long' ? '电脑网页每 5 分钟存一段；更长的课用桌面端（第 2 步），不限 60 分钟。' : '想边说边出字：在 App 的碎碎念点一下大按钮。'}</span>
+      <div class="rl-modal-foot"><span class="rl-note">${draft.mode === 'long' ? '电脑网页每 5 分钟存一段；更长的课用桌面端（第 2 步），不限 60 分钟。' : '点一下大按钮会弹出这个面板。按住不放仍是随手记。'}</span>
         <button class="btn" type="button" data-rl-action="close-sheet">取消</button>
         <button class="btn primary" type="button" data-rl-action="start">${icon('mic', 18)}开始录音</button></div>
     </div>` : `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-sheet" role="dialog" aria-modal="true">
@@ -722,7 +721,7 @@ function paintSheet() {
       ${cards}
       <div class="rl-start"><button class="rl-start-btn" type="button" data-rl-action="start" aria-label="开始录音">${icon('mic', 32, 2)}</button>
         <span class="rl-start-label">点一下开始${startName}</span></div>
-      <div class="rl-hint">${icon('hand', 16, 1.8)}想边说边出字：在 App 碎碎念点一下大按钮</div>
+      <div class="rl-hint">${icon('hand', 16, 1.8)}按住大按钮不放 = 直接随手记，和现在一样</div>
     </div>`;
 }
 function closeSheet() {
@@ -949,10 +948,6 @@ async function stopRecording(failed = false) {
     if (session.mode === 'note') {
       const saved = await finishLibraryNote(session, blob, timing.duration, level);
       toast(saved?.status_label || '已存进录音库', saved?.status === 'failed');
-      // 手机上马上让碎碎念页重读，不等一分钟一次的自动同步。电脑宽度的网页保持原来的节奏。
-      if (saved?.note_entry_id && (sourceNow() === 'app' || !wide())) {
-        void import('./daily-notes-controller.mjs').then(mod => mod.showRecordedNote(saved.note_entry_id)).catch(() => {});
-      }
     } else {
       const finished = await finishUploaded(session, blob, timing, level);
       toast(finished?.status_label || '联网后会补传并整理', finished?.status === 'failed');
@@ -1093,75 +1088,28 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
     toast(error.message, true);
   }
 }
-// 大按钮刚录好的原声，本机先留一份，编号就是那条碎碎念的编号，怎么补传都不会另写一条。
-// 这里只记还在转文字的，先不补传。页面被关掉后，下次打开再补。
-const heldVoices = new Map();
-// 本人在这一页删掉的。页面里还拿着的那份音频也不能再传。
-const droppedVoices = new Set();
-const heldTitle = text => clip(text || '随手记', 40);
-async function holdVoice({ blob, startedAt, durationMs }) {
+async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
   const owner = voiceOwner();
-  if (!owner || !blob?.size) return '';
+  if (!owner || !state.recordingLibrary || !blob || !text || !noteId) return;
   const id = crypto.randomUUID();
-  const row = { id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs, mode: 'note', title: heldTitle(),
-    startedAt, owner, localOnly: true };
-  heldVoices.set(id, row);
-  try { await outboxPut(row); return id; }
-  catch { heldVoices.delete(id); return ''; }
-}
-/** 有文字了：等那条碎碎念存好再归档。这一步没写进去也不动原来那份。 */
-async function linkVoice(id, text) {
-  const row = heldVoices.get(id);
-  if (!row) return;
-  try {
-    await outboxPut({ ...row, text, title: heldTitle(text), noteId: id, waiting: true });
-    heldVoices.delete(id);
-  } catch { /* 原来那份还在，页面里照常等确认 */ }
-}
-/** patch 为空表示不要这份原声了，否则放行补传。 */
-async function releaseVoice(id, patch) {
-  const row = heldVoices.get(id);
-  if (!patch) { droppedVoices.add(id); await outboxDelete(id + ':1').catch(() => {}); }
-  else if (row && patch.noSpeech) await outboxPut({ ...row, ...patch }).catch(() => {});
-  heldVoices.delete(id);
-  if (patch && state.recordingLibrary) void refresh(false);
-}
-/** 有字的原声只在那条碎碎念按原文存好后才归档。删了或改过字就作废；还没发出去（404）或没问到就接着留着。 */
-async function heldNoteSaved(row) {
-  const note = await apiNetwork('/note-entries/' + row.noteId, { headers: { 'X-Note-Labels-Version': '3' } });
-  if (note?.id !== row.noteId) throw new Error('碎碎念没读出来');
-  if (!note.deleted && note.text === row.text) return true;
-  await outboxDelete(row.id);
-  return false;
-}
-async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId } = {}) {
-  const owner = voiceOwner();
-  if (!owner || !state.recordingLibrary || !blob || !text || !noteId || droppedVoices.has(heldId)) { heldVoices.delete(heldId); return; }
-  const id = heldId || crypto.randomUUID();
   const body = {
     id, mode: 'note', source: sourceNow(), started_at: startedAt || Date.now(),
     duration_ms: durationMs || 0, title: clip(text, 40), transcript: text, note_entry_id: noteId,
   };
   try {
     await api('/recordings', { method: 'POST', body });
-    await uploadSegment(id, 1, blob, 0, body.duration_ms || 1, undefined, undefined, 'note', owner);
-    await outboxDelete(id + ':1');
-  } catch (error) {
+    await uploadOrKeep({ id, owner, mode: 'note', title: body.title, startedAt: body.started_at }, 1, blob, 0, body.duration_ms || 1);
+  } catch {
     try {
-      if (droppedVoices.has(id)) return;
       await outboxPut({
         id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs: body.duration_ms || 1,
         mode: 'note', title: body.title, startedAt: body.started_at, text, noteId, owner, localOnly: true,
       });
-      if (owner === voiceOwner()) {
-        const full = error?.code === 'AUDIO_CACHE_FULL';
-        toast(full ? error.message : '原声待补传，请稍后在录音里查看。', full);
-      }
+      if (owner === voiceOwner()) toast('原声待补传，请稍后在录音里查看。');
     } catch {
       if (owner === voiceOwner()) toast('原声没能归档，请检查本机存储空间。', true);
     }
   }
-  heldVoices.delete(id);
   if (owner === voiceOwner()) void refresh(false);
 }
 
@@ -1179,7 +1127,7 @@ async function outboxPut(row) {
     const tx = db.transaction('pending', 'readwrite');
     tx.objectStore('pending').put(row);
     tx.oncomplete = resolve;
-    tx.onerror = tx.onabort = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error);
   });
   db.close();
 }
@@ -1202,7 +1150,7 @@ async function outboxAll() {
     request.onerror = () => reject(request.error);
   });
   db.close();
-  return rows.filter(row => !heldVoices.has(row.recordingId) && (!row.owner || row.owner === voiceOwner()));
+  return rows.filter(row => !row.owner || row.owner === voiceOwner());
 }
 async function rememberFinish(recordingId) {
   await outboxPut({ id: recordingId + ':finish', recordingId, finish: true, localOnly: false });
@@ -1223,26 +1171,18 @@ async function localCards() {
     byId.set(row.recordingId, {
       id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), title: row.title || '',
       started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: dailyNotesToday(),
-      status: 'failed', status_label: row.waiting ? '等碎碎念存好再归档' : '还没传上去', preview: row.text || '', audio_store: 'none', audio_bytes: 0,
+      status: 'failed', status_label: '还没传上去', preview: row.text || '', audio_store: 'none', audio_bytes: 0,
       drive_state: 'none', segment_count: 0, version: 0, localOnly: Boolean(row.localOnly),
       localPending: !row.localOnly,
     });
   }
   return [...byId.values()];
 }
-// 几处同时要补传时排队，后一次只会看到前一次没传完的，同一段不重复发。
-let flushing = Promise.resolve();
-function flushOutbox() {
-  flushing = flushing.then(sendOutbox, sendOutbox);
-  return flushing;
-}
-async function sendOutbox() {
+async function flushOutbox() {
   const rows = await outboxAll().catch(() => []);
   for (const row of rows) {
     if (row.finish || row.owner && row.owner !== voiceOwner()) continue;
     try {
-      // 带着碎碎念编号的都先核对那一条，存的时候没归档成功的也一样。
-      if (row.noteId && !await heldNoteSaved(row) || droppedVoices.has(row.recordingId)) continue;
       if (row.localOnly) {
         const body = {
           id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), started_at: row.startedAt,
@@ -1407,7 +1347,7 @@ async function rename(id) {
 }
 
 export function install() {
-  registerRecordingLibrary({ openSheet, archiveHeld, holdVoice, linkVoice, releaseVoice, flushVoices: flushOutbox, ensureTab, render, clearHeader });
+  registerRecordingLibrary({ openSheet, archiveHeld, ensureTab, render, clearHeader });
   if (installed || typeof document === 'undefined') return;
   installed = true;
   document.addEventListener('click', onClick);

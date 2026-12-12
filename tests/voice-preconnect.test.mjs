@@ -21,7 +21,7 @@ async function preconnectFixture({ flag = true, failFirst = false, bridge = fals
     window, document, location: { href: 'http://localhost/' },
     setTimeout(fn, ms) { timers.set(ms, fn); return { fn, ms }; },
     clearTimeout(timer) { if (timer && timers.get(timer.ms) === timer.fn) timers.delete(timer.ms); },
-    setInterval() {}, clearInterval() {}, crypto, Blob, CustomEvent, EventTarget, Event, queueMicrotask, AbortController,
+    clearInterval() {}, crypto, Blob, CustomEvent, EventTarget, Event, queueMicrotask, AbortController,
     URL, URLSearchParams, Response, shared,
     navigator: {},
     console: { info() {}, log() {}, warn() {}, error() {} },
@@ -364,34 +364,24 @@ function armLibrary(f) {
     saveVoiceNote = async () => { shared.saved = (shared.saved || 0) + 1; return 'saved'; };`);
 }
 
-test('录音库开着时，点一下就开始录、边说边出字，再点一下存好并带上原声', async () => {
+test('录音库开着时，按下马上开麦，松手不到 400 毫秒丢掉并打开模式', async () => {
   const f = await preconnectFixture();
   await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm'), 'warm connection');
   armLibrary(f);
-  f.run(`saveVoiceNote = async (text, held) => { shared.note = { text, held }; return 'saved'; };`);
   pressButton(f, 'pointerdown');
   await until(() => f.shared.mics === 1 && f.shared.recorders === 1
     && f.shared.peers[0].getSenders()[0].track === f.shared.mic, 'press opens the microphone on the warm connection');
+  assert.equal(f.timers.has(400), true, 'the tap timer is armed but does not gate the microphone');
   assert.equal(f.shared.posts.length, 1, 'the press reuses the warm connection');
   pressButton(f, 'pointerup');
-  assert.equal(f.shared.opened || 0, 0, 'a tap does not open the mode sheet');
-  assert.equal(f.run('!!(voiceSession?.tap && !voiceSession.done)'), true, 'a tap keeps recording');
-  assert.equal(f.shared.stops, 0, 'the microphone stays on');
-  const say = event => f.shared.peers[0].channel.dispatchEvent(
-    Object.assign(new Event('message'), { data: JSON.stringify({ item_id: 'one', ...event }) }));
-  say({ type: 'conversation.item.input_audio_transcription.delta', delta: '合成字幕' });
-  assert.equal(f.run('voiceSession.text()'), '合成字幕', 'words appear while recording');
-  f.run('voiceSession.startedAt -= 2000; voiceSession.chunks.push(new Blob(["audio"]))');
-  pressButton(f, 'pointerdown', { pointerId: 8 });
-  say({ type: 'input_audio_buffer.committed' });
-  say({ type: 'conversation.item.input_audio_transcription.completed', transcript: '合成字幕。' });
-  await until(() => f.shared.note && f.run('!voiceSession'), 'the second tap saves');
-  assert.equal(f.shared.note.text, '合成字幕。');
-  assert.equal(f.shared.note.held.blob.size, 5, 'the sound still goes to the library');
-  assert.equal(f.shared.mics, 1);
-});
+  assert.equal(f.shared.opened, 1, 'releasing before 400ms opens the library sheet');
+  assert.equal(f.run('voiceSession'), null);
+  assert.ok(f.shared.stops >= 1, 'the discarded take stops the microphone');
+  assert.equal(f.shared.saved || 0, 0, 'a quick release does not save');
+  assert.equal(f.shared.notices.some(msg => String(msg).includes('说得太短了')), false);
+  await until(() => f.shared.posts.length === 2, 'discard reconnects the warm path');
+  assert.equal(f.shared.mics, 1, 'reconnecting does not open the microphone again');
 
-test('录音库开着时，上滑取消、切后台和按住说话都不变', async () => {
   const slide = await preconnectFixture();
   await until(() => slide.shared.posts.length === 1 && slide.run('!!voiceWarm'), 'warm connection');
   armLibrary(slide);
