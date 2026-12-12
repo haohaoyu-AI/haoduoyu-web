@@ -34,16 +34,17 @@ test('两个写入口先鉴权和核协议，错误版本不读取正文或访�
 });
 
 test('新工具先识别网站，站点中途退版不重试旧写入口',async()=>{
-  for(const v of [undefined,2]) {
+  for(const [v,recordingLinks,links] of [[undefined],[1,true,[]],[2,undefined,[]],[2,false,[]],[2,true],[2,true,[]]]) {
+    const ready=v===2&&recordingLinks===true&&Array.isArray(links);
     const calls=[];
     const api=apiClient(origin,token,async(url,init)=>{
       assert.equal(init.headers['X-Archive-Audio-Version'],'2');
       calls.push([init.method,url.pathname]);
-      if(init.method==='GET')return Response.json({data:{items:[],audioProtocol:v}});
+      if(init.method==='GET')return Response.json({data:{items:[],next:null,links,audioProtocol:v,recordingLinks}});
       return Response.json({error:{code:'NOT_FOUND'}},{status:404});
     });
-    await assert.rejects(api(null,JSON.stringify({action:'withdraw',id:'r001'})),v?/404/:/统一升级/);
-    assert.deepEqual(calls,[['GET','/api/v1/drive-archive/sync'],...(v?[['POST','/api/v1/drive-archive/sync/v2']]:[])]);
+    await assert.rejects(api(null,JSON.stringify({action:'withdraw',id:'r001'})),ready?/404/:/统一升级/);
+    assert.deepEqual(calls,[['GET','/api/v1/drive-archive/sync'],...(ready?[['POST','/api/v1/drive-archive/sync/v2']]:[])]);
   }
 });
 

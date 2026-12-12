@@ -7,14 +7,18 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {roots,batchSize,audioName,archiveRisks,driveId,safePath} from '../shared/drive-archive.mjs';
-import {inventory,materialize,measureDuration} from './drive-archive-files.mjs';
+import {inventory,materialize,measureDuration,DescriptionError} from './drive-archive-files.mjs';
 import {localReview} from './drive-archive-review.mjs';
 
 const run=promisify(execFile);
 const remote=source=>'gdrive:'+roots[source];
 const maxBody=256*1024;
 const encode=items=>JSON.stringify({items});
-const approvedHash=fingerprint=>createHash('sha256').update('approved:'+fingerprint).digest('hex');
+const digest=value=>createHash('sha256').update(value).digest('hex');
+const approvedHash=fingerprint=>digest('approved:'+fingerprint);
+class LinkConflict extends Error {
+  constructor(index,wait){super('录音归属待核');this.index=index;this.wait=wait;}
+}
 
 async function rclone(args) {
   const result=await run('rclone',[...args,'--drive-skip-shortcuts'],{maxBuffer:32*1024*1024});
@@ -137,54 +141,147 @@ export function apiClient(origin,token,send=fetch) {
     const response=await send(url,{method:body?'POST':'GET',body,redirect:'error',signal:AbortSignal.timeout(60000),
       headers:{authorization:'Bearer '+token,'content-type':'application/json','X-Archive-Audio-Version':'2'}});
     if(!response.ok) {
-      if(response.status===409&&(await response.json().catch(()=>null))?.error?.code==='AUDIO_SYNC_UPGRADE')
-        throw new Error('同步接口 HTTP 409，请统一升级归档工具并核对音频 MD5');
+      if(response.status===409) {
+        const failure=await response.json().catch(()=>null);
+        if(failure?.error?.code==='AUDIO_SYNC_UPGRADE')
+          throw new Error('同步接口 HTTP 409，请统一升级归档工具并核对音频 MD5');
+        // 只接受本站指明的当前普通批次、单条位置和原子零写证明。裸 409、旧站和其他动作一律停。
+        if(typeof body==='string'&&failure?.error?.code==='ARCHIVE_LINK_CONFLICT'&&
+          failure.atomic===true&&failure.written===0&&typeof failure.wait==='boolean'&&failure.batch===digest(body)&&
+          Number.isSafeInteger(failure.index)&&failure.index>=0) {
+          const {items,action}=JSON.parse(body);
+          if(action===undefined&&Array.isArray(items)&&items[failure.index]?.kind==='recording')
+            throw new LinkConflict(failure.index,failure.wait);
+        }
+      }
       throw new Error('同步接口 HTTP '+response.status);
     }
     const {data}=await response.json();
-    if(!body&&data?.audioProtocol!==2)throw new Error('请统一升级归档网站和同步工具');
-    if(!body)ready=true;
-    if(body?!Number.isInteger(data?.written):!Array.isArray(data?.items))throw new Error('归档响应无效');
+    if(!body&&(data?.audioProtocol!==2||!media&&(data.recordingLinks!==true||!Array.isArray(data.links))))
+      throw new Error('请统一升级归档网站和同步工具');
+    if(body?!Number.isInteger(data?.written)||data.written<0:!Array.isArray(data?.items))
+      throw new Error('归档响应无效');
+    if(!body&&!media) {
+      if(!(data.next===null||typeof data.next==='string'&&driveId.test(data.next)&&data.next!==after)||
+        data.items.some(row=>typeof row?.id!=='string'||!driveId.test(row.id)||
+          typeof row.fingerprint!=='string'||!/^[a-f0-9]{64}$/.test(row.fingerprint)||
+          !['public','hidden','withdrawn'].includes(row.visibility)))
+        throw new Error('归档响应无效');
+      const ids=new Set(data.items.map(row=>row.id));
+      for(const link of data.links)if(!Array.isArray(link)||link.length!==3||!ids.delete(link[0])||
+        typeof link[1]!=='string'||!/^[a-f0-9]{64}$/.test(link[1])||![200,202,410].includes(link[2]))
+        throw new Error('归档关联依据无效');
+      ready=true;
+    }
     return data;
   };
 }
 
-export async function synchronize({mode,apply,api,scanSource=scan,stage=apply?localFiles:dryFiles,log=console.log,review,includeReflections=false}) {
+export async function synchronize({mode,apply,api,scanSource=scan,stage=apply?localFiles:dryFiles,log=console.log,review,includeReflections=false,exportVersions}) {
   if(!['import','daily','hourly'].includes(mode))throw new Error('请指定 import、daily 或 hourly');
-  const previous=new Map(),seen=new Set();
+  if(exportVersions&&apply)throw new Error('仅试算可另存核对依据');
+  const previous=new Map(),links=new Map(),seen=new Set();
   if(apply||mode!=='import') {
     let after=null;
     do {
       const page=await api(after);
       for(const row of page.items)previous.set(row.id,row);
+      for(const [id,hash,status] of page.links??[])links.set(id,{hash,status});
       after=page.next;
     } while(after);
   }
-  // 只有清单完整、文件核对成功后，才能判断旧条目是否已离开同步范围。
-  const withheld=new Set();
+  const {ambiguous=new Set(),conflicts:old=new Set()}=await review?.readLinks?.()??{};
+  const withheld=new Set(),conflicts=new Set(),versions=new Map();
+  const folderKey=id=>digest('folder:'+id);
+  let waiting=0;
+  async function persist() {
+    if(!apply)return;
+    if(!review?.saveLinks)throw new Error('录音归属冲突，缺少本机待核账');
+    await review.saveLinks(ambiguous,conflicts);
+  }
   for(const source of mode==='hourly'?['haoduoyu']:Object.keys(roots)) {
     const all=inventory(source,await scanSource(source),includeReflections);
     for(const item of all) {
       if(seen.has(item.id))throw new Error('Drive 编号重复');
       seen.add(item.id);
     }
-    const pending=[];
-    const entries=all.filter(item=>{
-      const row=previous.get(item.id);
+    const pending=[],local=source==='haoduoyu';
+    const same=entry=>{
+      const row=previous.get(entry.id);
+      return row?.visibility==='public'&&(row.fingerprint===entry.fingerprint||
+        review?.approved.has(entry.fingerprint)&&row.fingerprint===approvedHash(entry.fingerprint));
+    };
+    const entries=all.filter(entry=>{
+      const row=previous.get(entry.id);
       if(row?.visibility==='withdrawn')return false;
-      if(row?.visibility==='public'&&review?.approved.has(item.fingerprint)&&row.fingerprint===approvedHash(item.fingerprint))
-        return false;
-      return mode==='import'||row?.visibility==='hidden'||row?.fingerprint!==item.fingerprint;
+      if(local&&(!links.has(entry.id)||links.get(entry.id).status===202))return true;
+      return !same(entry)||mode==='import'&&row.fingerprint===entry.fingerprint;
     });
-    const report={source,total:all.length,checked:entries.length,pending:0,missingDuration:0,written:0};
-    if(entries.length)await stage(source,entries,async(read,probe)=>{
+    const report={source,total:all.length,checked:entries.length,pending:0,missingDuration:0,written:0,waiting:0,conflicts:0};
+    // 先核完整清单，再分批发送。只缓存已核摘要的同一份说明，避免两次读取拿到不同版本。
+    const sidecars=local?all.map(entry=>({...entry,files:entry.files.filter(f=>f.Name==='本条说明.md')})):[];
+    const selected=new Set(entries.map(entry=>entry.id));
+    const inputs=entries.concat(sidecars.filter(entry=>!selected.has(entry.id)&&entry.files.length));
+    function hold(id) {
+      withheld.add(id);
+      conflicts.add(folderKey(id));
+      report.conflicts++;
+    }
+    if(inputs.length||sidecars.length)await stage(source,inputs,async(read,probe)=>{
+      const cached=new Map(),claims=new Map(),unique=new Set(),duplicates=new Set(),proven=new Set();
+      const load=async file=>{
+        if(file.Name!=='本条说明.md')return read(file);
+        if(!cached.has(file))cached.set(file,await read(file));
+        return cached.get(file);
+      };
+      for(const entry of sidecars) {
+        let site;
+        try{site=(await materialize(entry,null,load)).site_recording;}
+        catch(error){if(!(error instanceof DescriptionError))throw error;}
+        if(!site){hold(entry.id);continue;}
+        const key=digest('recording:'+site.id.toLowerCase());
+        const matches=links.get(entry.id)?.hash===digest(JSON.stringify([site.id,site.mode,site.source]));
+        claims.set(entry.id,{key,matches});
+        if(matches)proven.add(key);
+        if(unique.has(key))duplicates.add(key);
+        unique.add(key);
+      }
+      const before=ambiguous.size;
+      for(const entry of sidecars) {
+        const claim=claims.get(entry.id);
+        if(!claim)continue;
+        const {key,matches}=claim;
+        // 仅已有双向配对且版本、路径、文件摘要与文字许可未变的原件可保留。其余重号不能抢绑。
+        if(duplicates.has(key)&&(!matches||!same(entry)))hold(entry.id);
+        else if(!matches&&(ambiguous.has(key)||ambiguous.has(folderKey(entry.id))))hold(entry.id);
+      }
+      for(const key of duplicates)if(!proven.has(key))ambiguous.add(key);
+      // 未确权的重号在首次提交前落账；单个目录消失、顺序变化或进程中断都不能把它变成原件。
+      if(ambiguous.size!==before)await persist();
       let batch=[];
       async function flush() {
-        if(apply&&batch.length)report.written+=(await api(null,encode(batch))).written;
+        while(apply&&batch.length) {
+          try {report.written+=(await api(null,encode(batch))).written;break;}
+          catch(error) {
+            if(!(error instanceof LinkConflict))throw error;
+            const [item]=batch.splice(error.index,1);
+            if(error.wait){
+              report.waiting++;waiting++;
+              // 未验收已经由实时读取条件挡住。原件未变时不撤销已有许可。
+              if(previous.get(item.id)?.fingerprint!==item.fingerprint)withheld.add(item.id);
+            }else hold(item.id);
+          }
+        }
         batch=[];
       }
       for(const entry of entries) {
-        const item=await materialize(entry,previous.get(entry.id)?.fingerprint??null,read);
+        if(withheld.has(entry.id))continue;
+        let item;
+        try{item=await materialize(entry,previous.get(entry.id)?.fingerprint??null,load);}
+        catch(error){
+          if(!(error instanceof DescriptionError))throw error;
+          hold(entry.id);continue;
+        }
         const types=archiveRisks(item);
         if(types.length) {
           if(!review?.approved.has(entry.fingerprint)) {
@@ -192,7 +289,6 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=apply?lo
             withheld.add(entry.id);
             continue;
           }
-          // 区分放行版和普通版。以后再同步时复核放行名单，取消放行也能撤下。
           item.approved=true;
           item.fingerprint=approvedHash(entry.fingerprint);
         }
@@ -205,7 +301,8 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=apply?lo
       }
       await flush();
     });
-    if(review)await review.save(source,pending);
+    if(apply&&review)await review.save(source,pending);
+    if(exportVersions)versions.set(source,pending.map(({path,fingerprint})=>[digest(path),fingerprint]));
     log({...report,review:pending.length});
   }
   // 每小时只补好多鱼录音，全部来源的缺失核对留给 daily。
@@ -216,6 +313,9 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=apply?lo
     await api(null,JSON.stringify({action:'hide',items}));
   }
   log({withdrawals:missing.length,apply});
+  if(conflicts.size||old.size)await persist();
+  if(conflicts.size||waiting)throw new Error('录音归属待核 '+conflicts.size+'，等待验收 '+waiting+'，请复核本轮结果');
+  for(const [source,pairs] of versions)await exportVersions(source,pairs);
   return missing;
 }
 
@@ -303,6 +403,10 @@ export async function planAudio({api,review,action,scope='all',scanSource=scan})
       if(!['dedao','haoduoyu'].includes(row.source)||!Array.isArray(row.audio)||
         typeof row.version!=='string'||!row.version)throw new Error('请核对归档接口版本');
       if(targeted?!targeted.has(row.id):match[1]!=='all'&&row.source!==match[1])continue;
+      if(grant&&row.source==='haoduoyu'){
+        if(!Array.isArray(page.eligible))throw new Error('请统一升级归档网站和同步工具');
+        if(!page.eligible.includes(row.id))continue;
+      }
       held+=row.audio.filter(file=>file.state==='held').length;
       const wanted=row.audio.filter(file=>file.state===expected);
       if(!wanted.length)continue;
@@ -397,7 +501,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
       process.exitCode=2;
     } else {
       // 子进程的报错可能带文件名或正文，日志只输出已知的固定消息。
-      console.error(/^同步接口 HTTP \d+($|，请统一升级)|^请统一升级|^请核对指定录音|^单条超过 |^文件已变化|^缺少 HTTPS|^清单目录|^缺少音频 SHA-256|^请重新核对音频批次/.test(error.message)?
+      console.error(/^录音归属待核 \d+，等待验收 \d+，请复核本轮结果$|^同步接口 HTTP \d+($|，请统一升级)|^请统一升级|^请核对指定录音|^单条超过 |^文件已变化|^缺少 HTTPS|^清单目录|^缺少音频 SHA-256|^请重新核对音频批次/.test(error.message)?
         error.message:'同步未完成，请检查本机清单、Drive 文件校验及依赖，修复后重跑。');
       process.exitCode=1;
     }

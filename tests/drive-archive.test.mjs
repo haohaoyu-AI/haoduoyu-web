@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes,createHash} from 'node:crypto';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import worker from '../dist/server/index.js';
 import {mkdtemp,readFile,stat,rm} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -41,6 +41,134 @@ test('0034 建表和归档副本内容均不改变 v22 备份表清单与校验�
     assert.equal(Object.hasOwn(data.tables,'drive_archive'),false);
     assert.equal(sha256,createHash('sha256').update(JSON.stringify(stable(data))).digest('hex'));
   }
+});
+
+const sha256=value=>createHash('sha256').update(value).digest('hex');
+const siteOrigin='https://synthetic.invalid';
+function linkedSite(db,owner) {
+  const token=randomBytes(32).toString('hex');
+  const env={DB:db,SITE_ORIGIN:siteOrigin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',
+    PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
+  const send=(url,init)=>worker.fetch(new Request(new URL(url,siteOrigin),init),env);
+  return {send,env,api:apiClient(siteOrigin,token,send)};
+}
+async function original(db,owner,key,state='done') {
+  const id=randomUUID(),path=dir+'_'+key;
+  await db.prepare("INSERT INTO matrix_recordings(id,user_id,mode,source,status,drive_state) VALUES(?,?,'diary','web','done',?)")
+    .bind(id,owner,state).run();
+  return {id,files:[folder(key,path),file(key+'audio',path+'/音频.mp3','demo'),
+    file(key+'text',path+'/语音转文字.md','模拟转写'),file(key+'info',path+'/本条说明.md',
+      sidecar({note_id:id,mode:'diary',source:'web',note_type:'audio',classification:'01-语音速记',duration_ms:123}))]};
+}
+
+test('按归属导出只含本人的两种录音回执，全量导出仍保留两人的完整回执',async t=>{
+  const {db,request}=await fixture(t);
+  const first=(await db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id,second=randomUUID();
+  await db.prepare('INSERT INTO matrix_users(id,username,password_hash,created_at) SELECT ?,?,password_hash,created_at FROM matrix_users WHERE id=?')
+    .bind(second,'synthetic-second',first).run();
+  const users=[];
+  for(const [owner,key] of [[first,'folderA'],[second,'folderB']]) {
+    const {api}=linkedSite(db,owner),{id,files}=await original(db,owner,key);
+    const [entry]=inventory('haoduoyu',files);
+    await api(null,JSON.stringify({items:[await materialize(entry,null,read)]}));
+    const token=randomBytes(32).toString('hex');
+    await db.prepare('INSERT INTO matrix_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
+      .bind(sha256(token),owner,new Date(Date.now()+3600000).toISOString()).run();
+    users.push({key,id,session:{cookie:'matrix_session='+token}});
+  }
+  const receipts=(await db.prepare('SELECT actor,key,request_hash,response_json,status,created_at FROM matrix_idempotency ORDER BY rowid').all()).results;
+  const linked=rows=>rows.filter(row=>['recording-archive-site','recording-archive-folder'].includes(row.actor));
+  assert.equal(linked(receipts).length,4);
+  assert.deepEqual((await exportBackup(db)).data.tables.idempotency,receipts);
+  for(const {id,key,session} of users) {
+    const result=await request('/api/v1/backup',{session});
+    assert.equal(result.status,200);
+    const {recordings,idempotency}=result.data.data.tables;
+    assert.deepEqual(recordings.map(row=>row.id),[id]);
+    const expected=receipts.filter(row=>row.actor==='recording-archive-site'&&row.key===sha256('recording:'+id)||
+      row.actor==='recording-archive-folder'&&row.key===key);
+    assert.equal(expected.length,2);
+    assert.deepEqual(linked(idempotency),expected);
+  }
+});
+
+test('混批只跳过等待验收的录音，本轮报错，下轮补齐；找回待验和缺原行均不可展示或核准',async t=>{
+  const {db}=await fixture(t);
+  const {id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
+  const {send,env,api}=linkedSite(db,owner);
+  const ready=await original(db,owner,'ready'),waiting=await original(db,owner,'waiting','pending');
+  const rows=[...ready.files,...waiting.files],reports=[],batches=[];
+  const run=()=>synchronize({mode:'hourly',apply:true,scanSource:()=>rows,
+    stage:async(source,entries,visit)=>visit(read,()=>123),log:row=>{if(row.source)reports.push(row);},
+    api:(after,body)=>{
+      if(body)batches.push(JSON.parse(body).items.map(item=>item.id));
+      return api(after,body);
+    }});
+  const recorded='/api/v1/drive-archive/recordings';
+  const visible=async()=>((await (await send(recorded+'?q=模拟转写')).json()).data.items.map(row=>row.id)).sort();
+  const setDrive=state=>db.prepare('UPDATE matrix_recordings SET drive_state=? WHERE id=?').bind(state,waiting.id).run();
+  await assert.rejects(run(),{message:'录音归属待核 0，等待验收 1，请复核本轮结果'});
+  assert.deepEqual(batches,[['ready','waiting'],['ready']]);
+  assert.deepEqual(await visible(),['ready']);
+  await setDrive('done');
+  await run();
+  await run();
+  assert.deepEqual(reports.map(r=>[r.written,r.waiting,r.conflicts]),[[1,1,0],[1,0,0],[0,0,0]]);
+  assert.deepEqual(await visible(),['ready','waiting']);
+  const review=async(action,key)=>{
+    const {id,version,audio}=(await api(null,null,true)).items.find(row=>row.id===key);
+    return api(null,JSON.stringify({action,items:[{id,version,audio:audio.map(({id,md5})=>({id,md5,sha256:sha256('demo')}))}]}));
+  };
+  env.DRIVE_ARCHIVE_AUDIO=JSON.stringify({haoduoyu:'root',client_id:'offline',client_secret:'synthetic',refresh_token:'synthetic'});
+  await review('audio-approve','waiting');
+  const detail=recorded+'/waiting';
+  const oldUrl=(await (await send(detail)).json()).data.audio[0].url;
+  delete env.DRIVE_ARCHIVE_AUDIO;
+  await setDrive('pending');
+  const headers={Origin:siteOrigin,'X-Public-Business':'1','Content-Type':'application/json'};
+  const path='/api/v1/recordings/'+waiting.id;
+  assert.equal((await send(path,{method:'DELETE',headers,body:JSON.stringify({version:0})})).status,200);
+  assert.equal((await send(oldUrl)).status,404);
+  assert.equal((await send(path+'/restore',{method:'POST',headers})).status,200);
+  // 即使原行后来显示已搬完，未由验收入口解除的 202 也不能被绕过。
+  await setDrive('done');
+  const state=await db.prepare("SELECT status FROM matrix_idempotency WHERE actor='recording-archive-site' AND key=?")
+    .bind(sha256('recording:'+waiting.id)).first();
+  assert.equal(state.status,202);
+  await db.prepare('DELETE FROM matrix_recordings WHERE id=?').bind(ready.id).run();
+  assert.deepEqual(await visible(),[]);
+  for(const url of [oldUrl,detail,recorded+'/ready'])assert.equal((await send(url)).status,404);
+  assert.deepEqual((await api(null,null,true)).eligible,[]);
+  assert.equal((await review('audio-revoke','waiting')).written,1);
+  await assert.rejects(review('audio-reauthorize','waiting'),/HTTP 404/);
+  await assert.rejects(review('audio-approve','ready'),/HTTP 404/);
+});
+
+test('归属冲突缺少当前批次的原子零写证明时不能拆批重试',async()=>{
+  const body=JSON.stringify({items:[{kind:'recording',id:'one'},{kind:'recording',id:'two'}]});
+  for(const invalid of [{atomic:false},{written:1},{batch:sha256('other')},{index:2},{wait:1}]) {
+    const api=apiClient(siteOrigin,randomBytes(32).toString('hex'),async(url,init)=>init.body?
+      Response.json({error:{code:'ARCHIVE_LINK_CONFLICT'},atomic:true,written:0,batch:sha256(body),index:1,wait:true,...invalid},{status:409}):
+      Response.json({data:{audioProtocol:2,recordingLinks:true,links:[],items:[],next:null}}));
+    await assert.rejects(api(null,body),{message:'同步接口 HTTP 409'});
+  }
+});
+
+test('试算默认不落清单，显式导出只交付同轮待核版本摘要',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'trial-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const state=join(dir,'state'),review=await localReview(state);
+  const path='2032年1月1日 测试 8.md',rows=[file('trial',path,'模拟密码')];
+  const options={mode:'import',apply:false,review,log:()=>{},scanSource:source=>source==='obsidian'?rows:[],
+    stage:async(source,entries,visit)=>visit(read)};
+  await synchronize(options);
+  await assert.rejects(stat(state),{code:'ENOENT'});
+  const exported={},exportVersions=(source,pairs)=>{exported[source]=pairs;};
+  await synchronize({...options,exportVersions});
+  const [entry]=inventory('obsidian',rows);
+  assert.deepEqual(exported,{obsidian:[[sha256(roots.obsidian+'/'+path),entry.fingerprint]],dedao:[],haoduoyu:[]});
+  await assert.rejects(stat(state),{code:'ENOENT'});
+  await assert.rejects(synchronize({...options,exportVersions,apply:true}),/仅试算/);
 });
 
 test('按文件名和年目录读日期，保留原文，不用导入时间、月份或错误日期补日',async()=>{
@@ -190,11 +318,26 @@ test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权�
   const body='---\nsource_file: hidden\n---\n# 第二篇\n<!-- hidden -->\n**晨光**。'+
     '海'.repeat(1500)+'。今天在学 SQLite。明天再看。';
   rows.obsidian.push(file('d3',day,body));
-  rows.haoduoyu.push(folder('r2',dir),file('w1',dir+'/音频-01.webm','fake'));
+  const siteId='00000000-0000-4000-8000-000000000002';
+  env.DAILY_NOTES_OWNER_ID=(await db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
+  await db.prepare("INSERT INTO matrix_recordings(id,user_id,mode,source,status,drive_state) VALUES(?,?,'diary','web','done','done')")
+    .bind(siteId,env.DAILY_NOTES_OWNER_ID).run();
+  rows.haoduoyu.push(folder('r2',dir),file('w1',dir+'/音频-01.webm','fake'),file('info2',dir+'/本条说明.md',
+    sidecar({note_id:siteId,mode:'diary',source:'web',note_type:'audio',classification:'01-语音速记'})));
   assert.deepEqual(await run('hourly',true),[]);
   const path='好多鱼录音/'+dir;
   const found=(await get('recordings?drive_path='+encodeURIComponent(path))).items;
   assert.deepEqual(found.map(r=>[r.id,r.audio,r.audio_count]),[['r2',[],0]]);
+  assert.ok(!JSON.stringify(found).includes(siteId));
+  env.RECORDING_LIBRARY='1';
+  const site=origin+'/api/v1/recordings/'+siteId;
+  const write={Origin:origin,'X-Public-Business':'1','Content-Type':'application/json'};
+  assert.equal((await send(site,{method:'DELETE',headers:write,body:JSON.stringify({version:0})})).status,200);
+  assert.equal((await send(base+'recordings/r2')).status,404);
+  assert.deepEqual((await get('recordings?source=haoduoyu')).items,[]);
+  assert.equal((await get('recordings/r1')).source,'dedao');
+  assert.equal((await send(site+'/restore',{method:'POST',headers:write})).status,200);
+  assert.equal((await get('recordings/r2')).source,'haoduoyu');
   assert.equal((await get('diaries/months?year=2016')).total,1);
   await run('daily',true);
   const late=(await get('diaries?q=sqlite')).items[0];

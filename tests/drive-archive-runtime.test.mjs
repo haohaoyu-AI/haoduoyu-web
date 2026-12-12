@@ -48,6 +48,7 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
   const db=await mf.getD1Database('DB');
   await db.prepare('CREATE TABLE matrix_control(id INTEGER,initialized INTEGER,revision INTEGER)').run();
   await db.prepare('INSERT INTO matrix_control VALUES(1,1,0)').run();
+  await db.prepare('CREATE TABLE matrix_idempotency(actor TEXT,key TEXT,request_hash TEXT,response_json TEXT,status INTEGER,created_at TEXT,PRIMARY KEY(actor,key))').run();
   const sql=await readFile(new URL('../drizzle/0034_drive_archive.sql',import.meta.url),'utf8');
   await db.batch(sql.split('--> statement-breakpoint').map(stmt=>db.prepare(stmt.trim())));
   await db.prepare("INSERT INTO matrix_drive_archive(id,kind,source,title,drive_path,audio_json,fingerprint) VALUES('r1','recording','dedao','','得到大脑备份/01-语音速记/2024-01/模拟',?,'test')").bind(
