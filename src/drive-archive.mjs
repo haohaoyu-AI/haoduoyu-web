@@ -13,7 +13,7 @@ function check(condition) {
 function notFound() {
   throw fail(404,'NOT_FOUND','归档不存在');
 }
-function validate(item) {
+function validate(item,includeReflections) {
   check(item&&validId(item.id)&&validHash(item.fingerprint)&&(item.previous===null||validHash(item.previous)));
   check(item.date===null||validDate(item.date));
   check(typeof item.title==='string'&&item.title.length<=2000&&safePath(item.drive_path));
@@ -22,7 +22,7 @@ function validate(item) {
   check(!relative.split('/').includes('日期待核')||item.date===null);
   check(item.approved===true||!archiveRisks(item).length);
   if(item.source==='obsidian') {
-    check(item.kind==='diary'&&diaryPath(relative)&&typeof item.body==='string');
+    check(item.kind==='diary'&&diaryPath(relative,includeReflections)&&typeof item.body==='string');
     check(item.score===null||Number.isFinite(item.score)&&item.score>=0&&item.score<=10&&Number.isInteger(item.score*10));
     check(item.weekday===null||/^星期[日天一二三四五六]$/.test(item.weekday));
     return;
@@ -41,7 +41,7 @@ const upsert=`INSERT INTO matrix_drive_archive(id,${columns.join(',')}) VALUES(?
 // 手动撤下也随业务备份保存一个只有编号和状态的回执，重建 Drive 副本时仍能生效。
 const withdrawalActor='drive-archive-withdrawal';
 
-async function sync(db,request,token,params) {
+async function sync(db,request,token,params,includeReflections) {
   if(!equalSecret(request.headers.get('authorization'),'Bearer '+token))
     throw fail(401,'UNAUTHORIZED','归档写入凭证无效');
   if(request.method==='GET') {
@@ -74,7 +74,7 @@ async function sync(db,request,token,params) {
   check(action===undefined||action==='hide');
   check(Array.isArray(items)&&items.length>0&&items.length<=batchSize);
   if(action==='hide')items.forEach(row=>check(validId(row?.id)&&validHash(row.previous)));
-  else items.forEach(validate);
+  else items.forEach(item=>validate(item,includeReflections));
   const ids=items.map(item=>item.id);
   check(new Set(ids).size===items.length);
   const result=await mutate(db,async store=>{
@@ -135,10 +135,10 @@ function sentence(text,q) {
   return (before+text.slice(start,end)+after).trim();
 }
 
-async function diaryMonths(store,year) {
+async function diaryMonths(store,year,visible) {
   check(year!==null&&/^\d{4}$/.test(year));
   const rows=await store.all(`SELECT substr(date,1,7) AS month,count(*) AS count FROM matrix_drive_archive
-    WHERE visibility='public' AND kind='diary' AND date BETWEEN ? AND ? GROUP BY substr(date,1,7)`,year+'-01-01',year+'-12-31');
+    WHERE ${visible} AND kind='diary' AND date BETWEEN ? AND ? GROUP BY substr(date,1,7)`,year+'-01-01',year+'-12-31');
   const counts=new Map(rows.map(row=>[row.month,row.count]));
   const months=Array.from({length:12},(_,i)=>{
     const month=year+'-'+String(i+1).padStart(2,'0');
@@ -147,8 +147,8 @@ async function diaryMonths(store,year) {
   return json({year,months,total:rows.reduce((sum,row)=>sum+row.count,0)});
 }
 
-async function list(store,kind,params) {
-  const filters=["visibility='public'",'kind=?'],args=[kind];
+async function list(store,kind,params,visible) {
+  const filters=[visible,'kind=?'],args=[kind];
   const year=params.get('year'),month=params.get('month'),pending=params.get('pending'),q=params.get('q');
   const limit=Number(params.get('limit')??50),offset=Number(params.get('offset')??0);
   check(Number.isInteger(limit)&&limit>=1&&limit<=100&&Number.isSafeInteger(offset)&&offset>=0);
@@ -204,16 +204,20 @@ export async function handleDriveArchive(db,request,route,env) {
   const token=env.DRIVE_ARCHIVE_SYNC_TOKEN;
   if(env.PUBLIC_BUSINESS_MODE!=='1'||typeof token!=='string'||token.length<32)notFound();
   const params=new URL(request.url).searchParams;
-  if(route==='/drive-archive/sync')return sync(db,request,token,params);
+  const includeReflections=env.DRIVE_ARCHIVE_INCLUDE_REFLECTIONS==='1';
+  if(route==='/drive-archive/sync')return sync(db,request,token,params,includeReflections);
   const match=/^\/drive-archive\/(diaries|recordings)(?:\/([\w-]+)(?:\/audio\/(\d+))?)?$/.exec(route);
   if(!match||request.method!=='GET')notFound();
   const [,collection,id,part]=match,kind=collection==='diaries'?'diary':'recording';
   const store=storeFor(db);
-  if(!id)return list(store,kind,params);
-  if(kind==='diary'&&id==='months'&&part===undefined)return diaryMonths(store,params.get('year'));
+  // 在下一轮全量核对前，网站关掉开关也要立即停止展示。
+  const visible=kind==='diary'&&!includeReflections
+    ?"visibility='public' AND instr(drive_path,'/反思/')=0":"visibility='public'";
+  if(!id)return list(store,kind,params,visible);
+  if(kind==='diary'&&id==='months'&&part===undefined)return diaryMonths(store,params.get('year'),visible);
   check(validId(id));
   const fields=part===undefined?summary+',drive_path,body,transcript,organized,audio_json':'id,drive_path,source,audio_json';
-  const row=await store.get(`SELECT ${fields} FROM matrix_drive_archive WHERE visibility='public' AND kind=? AND id=?`,kind,id);
+  const row=await store.get(`SELECT ${fields} FROM matrix_drive_archive WHERE ${visible} AND kind=? AND id=?`,kind,id);
   if(!row)notFound();
   const {audio_json,...detail}=row,audio=JSON.parse(audio_json);
   if(part!==undefined) {

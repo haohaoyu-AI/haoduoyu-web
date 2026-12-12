@@ -6,7 +6,7 @@ import {mkdtemp,readFile,stat,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {localReview} from '../scripts/drive-archive-review.mjs';
-import {sensitiveTypes} from '../shared/drive-archive.mjs';
+import {sensitiveTypes,inputRisks} from '../shared/drive-archive.mjs';
 import {fixture} from './harness.mjs';
 import {apiClient,synchronize} from '../scripts/drive-archive-sync.mjs';
 import {inventory,materialize} from '../scripts/drive-archive-files.mjs';
@@ -246,6 +246,87 @@ test('目录白名单、未知分数和私人资料预检',async()=>{
     assert.equal(item.title,score===null?'示例 '+suffix:'示例');
   }
   for(const [sample,type] of [['密 码','密码'],['pWd:example','密码'],['ＳＫ－'+'x'.repeat(12),'接口密钥'],
-    ['0'.repeat(17)+'X','证件号'],['0000 0000 0000 0000','银行卡号']])
+    ['11010519491231002X','证件号'],['4111 1111 1111 1111','银行卡号']])
     assert.ok(sensitiveTypes(sample).includes('疑似'+type));
+});
+
+test('归档编号、校验码和图片参数可通过，导入和公开保存的检查范围不同',()=>{
+  const checksum='a'.repeat(25)+'12345678901234'+'b'.repeat(25);
+  for(const sample of ['1'+'9'.repeat(18),'<!-- diary-block '+checksum+' -->',
+    'a'.repeat(20)+'4111111111111111'+'f'.repeat(28),'https://images.invalid/?OSSAccessKeyId=sample',
+    '4111 1111 1111 1112','今天的校验码是 '+'0'.repeat(18)]) {
+    assert.deepEqual(sensitiveTypes(sample),[]);
+    assert.deepEqual(inputRisks(sample),[]);
+  }
+  for(const text of ['去办了银行卡','身份证终于到了','忘了手机密码','正在学习 API Key 的用法']) {
+    assert.ok(sensitiveTypes(text).length);
+    assert.deepEqual(inputRisks(text),[]);
+  }
+  for(const text of ['密 码：a123b','pwd=1234','110105 1949 1231 002x','４１１１-１１１１-１１１１-１１１１',
+    'sk-'+'z'.repeat(10),'access_token=demo12345678']) {
+    assert.ok(sensitiveTypes(text).length);
+    assert.ok(inputRisks(text).length);
+  }
+});
+
+test('录音先查文字，未放行不探测原声，已放行且未改动不重复读',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'audio-review-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const review=await localReview(root);
+  const rows=[folder('audio',dir),file('sound',dir+'/音频.mp3','fake'),file('txt',dir+'/语音转文字.md','今天要补办银行卡')];
+  let remote=null,reads=0,probes=0;
+  const api=async(after,body)=>{
+    if(!body)return {items:remote?[remote]:[],next:null};
+    const {items,action}=JSON.parse(body);
+    if(action==='hide')remote.visibility='hidden';
+    else remote={...items[0],visibility:'public'};
+    return {written:1};
+  };
+  const run=mode=>synchronize({mode,apply:true,review,api,scanSource:source=>source==='dedao'?rows:[],
+    stage:async(source,entries,visit)=>visit(f=>{reads++;return read(f);},()=>{probes++;return 123;}),log:()=>{}});
+  await run('import');
+  assert.deepEqual([remote,reads,probes],[null,1,0]);
+  await review.approve('dedao',1);
+  await run('daily');
+  assert.deepEqual([remote.duration_ms,reads,probes],[123,2,1]);
+  await run('daily');
+  await run('import');
+  assert.deepEqual([reads,probes],[2,1]);
+  review.approved.clear();
+  await run('daily');
+  assert.deepEqual([remote.visibility,reads,probes],['hidden',3,1]);
+  rows[2]=file('txt',dir+'/语音转文字.md','改过的模拟文字');
+  await run('daily');
+  assert.deepEqual([remote.visibility,reads,probes],['public',4,2]);
+});
+
+test('反思目录默认排除，双方启用后可同步，关掉网站开关立即停止展示',async t=>{
+  const {db}=await fixture(t);
+  const origin='https://synthetic.invalid',token=randomBytes(32).toString('hex');
+  const env={DB:db,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
+  const send=(url,init)=>worker.fetch(new Request(url,init),env);
+  const api=apiClient(origin,token,send);
+  const rows=[file('thought','反思/2020年4月9日 四 练习 8.md','仿真随想'),
+    file('unknown','反思/随想.md','没有日期'),file('skip','反思/其他/2020年4月9日.md','忽略')];
+  assert.deepEqual(inventory('obsidian',rows),[]);
+  assert.deepEqual(inventory('obsidian',rows,true).map(item=>item.id),['thought','unknown']);
+  const run=includeReflections=>synchronize({mode:'daily',apply:true,api,includeReflections,
+    scanSource:source=>source==='obsidian'?rows:[],stage:async(source,entries,visit)=>visit(read),log:()=>{}});
+  const get=path=>send(origin+'/api/v1/drive-archive/diaries'+path);
+  const data=async path=>(await (await get(path)).json()).data;
+  await assert.rejects(run(true),/400/);
+  env.DRIVE_ARCHIVE_INCLUDE_REFLECTIONS='1';
+  await run();
+  assert.equal((await data('')).items.length,0);
+  await run(true);
+  assert.equal((await data('/thought')).body,'仿真随想');
+  assert.equal((await data('?pending=1')).items[0].id,'unknown');
+  assert.equal((await data('/months?year=2020')).total,1);
+  delete env.DRIVE_ARCHIVE_INCLUDE_REFLECTIONS;
+  assert.equal((await get('/thought')).status,404);
+  assert.equal((await data('?q=随想')).items.length,0);
+  assert.equal((await data('/months?year=2020')).total,0);
+  await run(false);
+  env.DRIVE_ARCHIVE_INCLUDE_REFLECTIONS='1';
+  assert.equal((await data('')).items.length,0);
 });

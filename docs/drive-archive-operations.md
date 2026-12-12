@@ -26,7 +26,7 @@ set +a
 flock -n .sync.lock node scripts/drive-archive-sync.mjs import
 # 确认后首次写入，重复运行会核对全部文件，相同版本跳过写入
 flock -n .sync.lock node scripts/drive-archive-sync.mjs import --apply
-# 增量试算，只读网站清单与 Drive，已放行和待确认内容会重新检查
+# 增量试算，只读网站清单与 Drive，重新核对待确认内容，已放行且未变的条目直接跳过
 flock -n .sync.lock node scripts/drive-archive-sync.mjs daily
 ```
 
@@ -45,7 +45,8 @@ flock -w 300 .sync.lock node scripts/drive-archive-sync.mjs hourly --apply
 ## 公开前核对、撤下和重新放行
 
 - 只收日记根目录内按完整年月日命名的 Markdown、年度日记目录中的 Markdown，以及日期待核目录内按完整年月日命名的 Markdown。跳过其他资料目录、待合并副本和隐藏文件。没有可靠日期的年度日记仍进入待核。
-- 对将公开的路径、标题、正文、转写和整理稿检查常见密码标志、证件号、银行卡号和接口密钥。命中时整条略过，已有副本会在本轮成功结束时隐藏。同步机和网站各检查一次。这是启发式检查，不检查音频内容，不能保证发现所有隐私。
+- 「反思」默认不导入。主人同意后才可在 Worker 和同步机同时设置 `DRIVE_ARCHIVE_INCLUDE_REFLECTIONS=1`，只收这个目录直接存放的 Markdown，仍做内容检查，缺日期进待核。启用时先配 Worker 再配同步机。关闭 Worker 开关即停止展示该目录，关闭同步机开关并完成 daily 后，旧副本也会隐藏。
+- 对将公开的路径、标题、正文、转写和整理稿检查常见密码标志、证件号、银行卡号和接口密钥。命中时整条略过，已有副本会在本轮成功结束时隐藏。同步机和网站各检查一次。导入时保留敏感词筛查。证件号单独识别带出生日期的 18 位号码，银行卡号核对开头、长度和校验位。跳过归档校验码和常见图片链接的参数名。未放行的录音不下载原声量时长。这是启发式检查，不检查音频内容，不能保证发现所有隐私。
 - 试算也会更新本机 `~/.local/state/haoduoyu-drive-archive/` 中的 `obsidian-review.json`、`dedao-review.json` 和 `haoduoyu-review.json`。目录权限 700、文件权限 600。待确认清单只列路径和命中类型，单独的版本文件只存摘要。不要把这些文件放进 Git、Drive 或公开日志。脚本只记录条数。主人核对原件并明确同意后，才可放行所核对的那一版。先锁定任务，核对当前清单顺序，序号从 1 开始。更改内容或路径后旧放行自动失效，仍可疑的条目会再次列入清单。
 
 ```sh
@@ -99,8 +100,21 @@ flock -n .sync.lock node scripts/drive-archive-sync.mjs release "$ENTRY_ID" --ap
 
 三个开关 `PUBLIC_BUSINESS_MODE=1`、`RECORDING_LIBRARY=1`、`DIARY_PAGE=1` 都打开后，新保存接口才可用。沿用同源公开写入（Origin 和 X-Public-Business），已有登录会话仍核对本人身份与 CSRF。网站仍然公开，任何能打开页面的访客也能提交修改。按页面约定只编辑北京时间的今天，往日只从归档读取。
 
-- GET /api/v1/diary-inputs/{日期} 取今天的打字稿，data 为 {date,text,version}，未写时空串、版本 0。PUT 同地址提交 {text,version,save_id}。
-- PUT /api/v1/recordings/{id}/transcript 提交 {transcript,version,save_id}，返回更新后的录音详情。限当天已完成且尚未归档的日记录音。保留原声和每段原始识别结果。两种文字都不自动改字，含疑似敏感内容时拒绝公开保存。
-- save_id 用 UUID。相同请求重试不重复写，过时版本和复用编号提交不同内容返回 409。保留输入后重新加载核对。打字稿按归属账号和日期保留最后一次保存回执，后续重试按摘要核对。
-- 原签名 GET /api/v1/recording-sync/diary/{日期} 仍返回 items，录音的 transcript 和 bundle.transcript_md 都是修订后的全文。当天有打字稿时另加 input，含 date、text、version、updated_at。录音待搬清单不混入打字稿。
+- GET /api/v1/diary-inputs/{日期} 取今天的打字稿，data 为 {date,text,version}，未写时空串、版本 0。PUT 同地址提交 {text,version,save_id}。传空字符串可清空，照常核对版本并留存清空前的原稿。页面需允许打字稿提交空字符串。每版最多 64 KiB（UTF-8 字节），每天最多 200 版，超出分别返回 413、409。
+- PUT /api/v1/recordings/{id}/transcript 提交 {transcript,version,save_id}，返回更新后的录音详情。限当天已完成且尚未归档的日记录音。保留原声和每段原始识别结果。转写仍需非空。两种文字都不自动改字。公开保存允许提到证件、银行卡、密码这些词，识别疑似真实凭据时拒收并说明类型，不回显号码或密钥。次日从 Drive 导入仍按更严格的词语规则重新核对。
+- save_id 用 UUID。相同请求重试不重复写，过时版本和复用编号提交不同内容返回 409。保留输入后重新加载核对。打字稿按账号和日期保留最新版，每次覆盖或清空都在独立回执里留下上一版。公开接口不返回旧稿。
+- 原签名 GET /api/v1/recording-sync/diary/{日期} 仍返回 items，录音的 transcript 和 bundle.transcript_md 都是修订后的全文。当天有非空打字稿时另加 input，含 date、text、version、updated_at。清空后和只含空白时省略 input。录音待搬清单不混入打字稿。
 - 在隔离副本上应用 [早晨归档补丁](../scripts/diary-morning.patch)。目标是已含 recording_sync.py、recording_diary.py 的归档候选版本，在副本根目录用 `patch --dry-run --fuzz=0 -p1 < /path/to/diary-morning.patch` 检查，再去掉 --dry-run 应用。先备份，重新走该归档程序的校验、打包、验收和回退流程，不能在旧签名包上直接替换文件。补丁使用原签名请求，将打字稿作为独立来源放进当日网站文字区，无录音也能写。按天和来源去重，已入库后再变更时转人工核对，不覆盖手改。旧版本会忽略 input，故先更新归档程序再启用日记页。
+
+## 从备份取回打字稿
+
+用站长账号导出的最新业务备份，在有本仓库代码的本机用 Node.js 24 运行。以下命令只读本地备份，核对校验和后按日期找稿，不访问网站或 Drive，也不改数据库。备份和取出的原稿应保存在私有目录。
+
+```sh
+# 查看目标日期的版本号和保存时间，不打印正文
+node scripts/diary-input-recover.mjs "$BACKUP_FILE" "$DAY"
+# DAY 用 YYYY-MM-DD，VERSION 为要取回的版本号
+node scripts/diary-input-recover.mjs "$BACKUP_FILE" "$DAY" "$VERSION"
+```
+
+第二条命令会在用户主目录下新建仅本人可读的目录，单独写出原文并提示路径。核对后，今天的稿件可用当天最新版本重新保存，历史稿件留给主人核对。脚本不会自动覆盖当前内容。备份中没有的版本无法取回。旧稿也会增加备份体积，若每天都达到上限，单日正文最多约 12.5 MiB，另有 JSON 和数据库开销。

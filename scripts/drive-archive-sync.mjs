@@ -7,14 +7,14 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {roots,batchSize,audioName,archiveRisks,driveId} from '../shared/drive-archive.mjs';
-import {inventory,materialize} from './drive-archive-files.mjs';
-
+import {inventory,materialize,measureDuration} from './drive-archive-files.mjs';
 import {localReview} from './drive-archive-review.mjs';
 
 const run=promisify(execFile);
 const remote=source=>'gdrive:'+roots[source];
 const maxBody=256*1024;
 const encode=items=>JSON.stringify({items});
+const approvedHash=fingerprint=>createHash('sha256').update('approved:'+fingerprint).digest('hex');
 
 async function rclone(args) {
   const result=await run('rclone',[...args,'--drive-skip-shortcuts'],{maxBuffer:32*1024*1024});
@@ -69,7 +69,7 @@ export function apiClient(origin,token,send=fetch) {
   };
 }
 
-export async function synchronize({mode,apply,api,scanSource=scan,stage=localFiles,log=console.log,review}) {
+export async function synchronize({mode,apply,api,scanSource=scan,stage=localFiles,log=console.log,review,includeReflections=false}) {
   if(!['import','daily','hourly'].includes(mode))throw new Error('请指定 import、daily 或 hourly');
   const previous=new Map(),seen=new Set();
   if(apply||mode!=='import') {
@@ -83,7 +83,7 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=localFil
   // 只有清单完整、文件核对成功后，才能判断旧条目是否已离开同步范围。
   const withheld=new Set();
   for(const source of mode==='hourly'?['haoduoyu']:Object.keys(roots)) {
-    const all=inventory(source,await scanSource(source));
+    const all=inventory(source,await scanSource(source),includeReflections);
     for(const item of all) {
       if(seen.has(item.id))throw new Error('Drive 编号重复');
       seen.add(item.id);
@@ -92,6 +92,8 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=localFil
     const entries=all.filter(item=>{
       const row=previous.get(item.id);
       if(row?.visibility==='withdrawn')return false;
+      if(row?.visibility==='public'&&review?.approved.has(item.fingerprint)&&row.fingerprint===approvedHash(item.fingerprint))
+        return false;
       return mode==='import'||row?.visibility==='hidden'||row?.fingerprint!==item.fingerprint;
     });
     const report={source,total:all.length,checked:entries.length,pending:0,missingDuration:0,written:0};
@@ -102,7 +104,7 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=localFil
         batch=[];
       }
       for(const entry of entries) {
-        const item=await materialize(entry,previous.get(entry.id)?.fingerprint??null,read,probe);
+        const item=await materialize(entry,previous.get(entry.id)?.fingerprint??null,read);
         const types=archiveRisks(item);
         if(types.length) {
           if(!review?.approved.has(entry.fingerprint)) {
@@ -112,8 +114,9 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=localFil
           }
           // 区分放行版和普通版。以后再同步时复核放行名单，取消放行也能撤下。
           item.approved=true;
-          item.fingerprint=createHash('sha256').update('approved:'+entry.fingerprint).digest('hex');
+          item.fingerprint=approvedHash(entry.fingerprint);
         }
+        if(item.duration_ms===null)item.duration_ms=await measureDuration(entry.files,probe);
         if(!item.date)report.pending++;
         if(item.duration_ms===null)report.missingDuration++;
         if(Buffer.byteLength(encode([item]))>maxBody)throw new Error('单条超过 256 KiB，未截断');
@@ -152,7 +155,8 @@ async function main([mode,arg,confirm,...extra]) {
     throw new Error('usage');
   const apply=arg==='--apply',client=apply||mode!=='import'?api():null;
   delete process.env.DRIVE_ARCHIVE_SYNC_TOKEN;
-  await synchronize({mode,apply,api:client,review:await localReview()});
+  await synchronize({mode,apply,api:client,review:await localReview(),
+    includeReflections:process.env.DRIVE_ARCHIVE_INCLUDE_REFLECTIONS==='1'});
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {

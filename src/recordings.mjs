@@ -902,7 +902,7 @@ async function handleSync(db,request,route,env,origin) {
     const ids=rows.map(item=>item.id);
     const segs=ids.length?(await db.prepare('SELECT recording_id,seq,start_ms,duration_ms,bytes FROM matrix_recording_segments WHERE recording_id IN ('+ids.map(()=>'?').join(',')+') ORDER BY seq').bind(...ids).all()).results:[];
     const input=diary?await diaryInput(storeFor(db),owner,diary[1]):null;
-    return json({items:rows.map(item=>syncItem(item,segs)),...(input?{input}:{})});
+    return json({items:rows.map(item=>syncItem(item,segs)),...(input?.text.trim()?{input}:{})});
   }
   const {row}=await load(db,owner,(syncAudio||audio||archived)[1]);
   if(row.mode==='note')throw fail(404,'NOT_FOUND','随手记不进 Drive');

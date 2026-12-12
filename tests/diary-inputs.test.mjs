@@ -1,10 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,generateKeyPairSync,randomBytes,sign} from 'node:crypto';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {mkdtemp,readFile,writeFile,stat,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {fileURLToPath} from 'node:url';
 import worker from '../dist/server/index.js';
 import {fixture} from './harness.mjs';
 import {beijingDay} from '../src/lib/time.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
+import {diaryVersions} from '../scripts/diary-input-recover.mjs';
 
 function signature(privateKey,url) {
   const now=Math.floor(Date.now()/1000),nonce=randomBytes(16).toString('base64url');
@@ -32,12 +39,19 @@ test('日记打字、修订转写、签名归档和 v22 备份恢复',async t=>{
   const input={version:0,text:'  合成日记\r\n保留第二行。\n',save_id:randomUUID()};
   assert.equal((await call(path,input,env,{})).status,403);
   assert.equal((await call(path,input,env,{...write,Origin:'https://foreign.invalid'})).status,403);
-  assert.equal((await call(path,{...input,text:'模拟密码：请勿保存'})).status,400);
+  for(const [text,type] of [['模拟密码：a123b','密码'],['11010519491231002X','证件号码'],
+    ['4111 1111 1111 1111','银行卡号'],['sk-'+'x'.repeat(12),'接口密钥']]) {
+    const result=await call(path,{...input,text});
+    assert.equal(result.status,400);
+    assert.equal(result.error.code,'PRIVATE_TEXT');
+    assert.ok(result.error.message.includes(type));
+    assert.ok(!result.error.message.includes(text));
+  }
   const first=await call(path,input);
   assert.deepEqual(first.data,{date:day,text:input.text,version:1});
   assert.deepEqual((await call(path,input)).data,first.data);
   assert.equal((await call(path,{...input,text:'使用同一保存标识'})).status,409);
-  const edit={text:'新稿的第一行。\n第二行。',version:1,save_id:randomUUID()};
+  const edit={text:'把银行卡收好，明天去领身份证。\n想起来要换密码。',version:1,save_id:randomUUID()};
   assert.deepEqual((await call(path,edit)).data,{date:day,text:edit.text,version:2});
   assert.equal((await call(path,input)).status,409);
   assert.equal((await call(path,{...input,save_id:randomUUID()})).status,409);
@@ -46,8 +60,10 @@ test('日记打字、修订转写、签名归档和 v22 备份恢复',async t=>{
   const id=randomUUID(),speech='recordings/'+id+'/transcript',now=Date.now();
   await db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,status,business_day,started_at,transcript,version,created_at,updated_at,drive_state,audio_store,day_basis)
     VALUES(?,?,'diary','web','done',?,?,'语音初稿',2,?,?,'pending','buffer','recording')`).bind(id,owner,day,now,now,now).run();
-  const voice={save_id:randomUUID(),version:2,transcript:'校对过的仿真转写。'};
+  const voice={save_id:randomUUID(),version:2,transcript:'校对过的仿真转写，刚刚想起了密码。'};
   assert.equal((await call(speech,voice,env,{})).status,403);
+  assert.equal((await call(speech,{...voice,transcript:''})).status,400);
+  assert.equal((await call(speech,{...voice,transcript:'pwd = demo987'})).status,400);
   const saved=await call(speech,voice);
   assert.equal(saved.data.version,3);
   assert.deepEqual(saved.data.segments,[]);
@@ -61,6 +77,7 @@ test('日记打字、修订转写、签名归档和 v22 备份恢复',async t=>{
   assert.equal(daily.input.date,day);
   assert.equal(daily.input.version,2);
   assert.ok(Date.parse(daily.input.updated_at));
+  assert.equal(daily.input.previous,undefined);
   assert.equal(daily.items[0].transcript,voice.transcript);
   assert.equal(daily.items[0].bundle.transcript_md,voice.transcript);
   assert.equal((await signed('recording-sync/pending')).input,undefined);
@@ -70,9 +87,63 @@ test('日记打字、修订转写、签名归档和 v22 备份恢复',async t=>{
 
   const backup=await exportBackup(db,{todoUserId:owner});
   assert.equal(backup.data.format,'haoduoyu-matrix-d1-v22');
+  assert.deepEqual(diaryVersions(backup,day).map(r=>r.text),[input.text,edit.text]);
   const other=await exportBackup(db,{todoUserId:randomUUID()});
   assert.equal(other.data.tables.idempotency.some(r=>r.actor==='diary-input:'+owner),false);
   const target=await fixture(t,{bootstrap:false});
   await restoreIntoEmptyDatabase(target.db,backup,{allowEmptyRestore:true});
   assert.equal((await call(path,undefined,{...env,DB:target.db})).data.text,edit.text);
+  assert.deepEqual(diaryVersions(await exportBackup(target.db),day).map(r=>r.text),[input.text,edit.text]);
+
+  const clear={text:'',version:2,save_id:randomUUID()};
+  assert.deepEqual((await call(path,clear)).data,{date:day,text:'',version:3});
+  assert.deepEqual((await call(path,clear)).data,(await call(path)).data);
+  assert.equal((await call(path,edit)).status,409);
+  const cleared=await signed(sync);
+  assert.equal(Object.hasOwn(cleared,'input'),false);
+  assert.equal(cleared.items[0].transcript,voice.transcript);
+  assert.equal((await call(path,{...clear,version:3,save_id:randomUUID(),text:' \r\n'})).status,200);
+  assert.equal(Object.hasOwn(await signed(sync),'input'),false);
+  const latest=await exportBackup(db,{todoUserId:owner});
+  assert.deepEqual(diaryVersions({data:latest},day).map(r=>r.text),[input.text,edit.text,'',' \r\n']);
+  assert.throws(()=>diaryVersions({...latest,sha256:'broken'},day),/校验/);
+  const home=await mkdtemp(join(tmpdir(),'recover-diary-'));
+  t.after(()=>rm(home,{recursive:true,force:true}));
+  const file=join(home,'backup.json');
+  await writeFile(file,JSON.stringify({data:latest}),{mode:0o600});
+  const cli=fileURLToPath(new URL('../scripts/diary-input-recover.mjs',import.meta.url));
+  const recover=(...args)=>promisify(execFile)(process.execPath,[cli,file,day,...args],{env:{...process.env,HOME:home}});
+  assert.ok(!(await recover()).stdout.includes('合成日记'));
+  const {stdout}=await recover('1');
+  const pathRecovered=stdout.trim().split(' ').at(-1);
+  assert.ok(pathRecovered.startsWith(home+'/'));
+  assert.equal((await stat(pathRecovered)).mode&0o777,0o600);
+  assert.equal(await readFile(pathRecovered,'utf8'),input.text);
+  const restore={text:input.text,version:4,save_id:randomUUID()};
+  assert.equal((await call(path,restore)).data.text,input.text);
+  assert.equal((await signed(sync)).input.text,input.text);
+});
+
+test('打字稿按 UTF-8 字节和当天实际版本计限，重试不挤占名额',async t=>{
+  const {db,origin}=await fixture(t);
+  const {id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
+  const env={DB:db,SITE_ORIGIN:origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',PUBLIC_BUSINESS_MODE:'1',DIARY_PAGE:'1'};
+  const day=beijingDay(Date.now()),url=origin+'/api/v1/diary-inputs/'+day;
+  const headers={Origin:origin,'X-Public-Business':'1','Content-Type':'application/json'};
+  const save=body=>worker.fetch(new Request(url,{method:'PUT',headers,body:JSON.stringify(body)}),env);
+  const limit={text:'字'.repeat(21845)+'a',version:0,save_id:randomUUID()};
+  assert.equal((await save({...limit,text:limit.text+'b'})).status,413);
+  assert.equal((await save(limit)).status,200);
+  await db.prepare("UPDATE matrix_idempotency SET response_json=json_set(response_json,'$.version',199) WHERE actor=? AND key=?")
+    .bind('diary-input:'+owner,day).run();
+  const last={text:'最后一版',version:199,save_id:randomUUID()};
+  assert.equal((await save(last)).status,200);
+  assert.equal((await save(last)).status,200);
+  const extra=await save({text:'额外内容',version:200,save_id:randomUUID()});
+  assert.equal(extra.status,409);
+  assert.equal((await extra.json()).error.code,'DIARY_LIMIT');
+  const versions=diaryVersions(await exportBackup(db),day);
+  assert.deepEqual(versions.map(r=>r.version),[199,200]);
+  assert.equal(versions[0].text,limit.text);
+  assert.equal(versions[1].text,last.text);
 });
