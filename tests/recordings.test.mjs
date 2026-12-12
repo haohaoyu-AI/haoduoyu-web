@@ -8,6 +8,7 @@ import {fixture} from './harness.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {RECORDING_DDL} from '../src/recording-schema.mjs';
 import {audioStoreFor} from '../src/recording-audio.mjs';
+import {FREE_WAIT,LECTURE_TRANSCRIBE_RETRY} from '../src/native-lecture.mjs';
 import {dayGroupLabel,desktopOrganized,limitRecordingWrites,monthDay,recordingStatusLabel} from '../src/recordings.mjs';
 import {formatStamp,parseOrganized,stampTranscript} from '../src/recording-organize.mjs';
 import {beijingDay} from '../src/lib/time.mjs';
@@ -1078,7 +1079,7 @@ async function retryLecture(t,words) {
   t.mock.timers.enable({apis:['Date'],now:Date.now()});
   const id=randomUUID(),path='/recordings/'+id,files=[];
   const f={
-    speech:[],prompts:[],
+    call,env,speech:[],prompts:[],
     transcribe:seq=>words[seq-1]===null?{error:{status:429}}:{text:words[seq-1]},
     summarize:()=>({response:{one_line:'最新整理'}}),
     finish:prefer=>call(path+'/finish','POST',undefined,{Prefer:prefer,'X-Recording-Files':String(words.length)}),
@@ -1213,6 +1214,65 @@ test('原生长课跳过已确认静音，自动转写最多三次，指定重�
   assert.match(done.transcript,/课间提问[\s\S]*最后作业/);
   assert.equal(f.prompts.at(-1),done.transcript);
   assert.deepEqual(f.speech,[1,2,3,3,3,3,2]);
+});
+
+test('长课手机离线且首份已试满三次，日记和网页长录音仍按原顺序自动补转',async t=>{
+  const f=await retryLecture(t,[null,null]);
+  assert.equal((await f.finish('respond-async')).data.error,FREE_WAIT);
+  for(let i=0;i<2;i++) {t.mock.timers.tick(601000);await f.list();}
+  assert.deepEqual(f.speech,[1,2,1,1]);
+  // 普通录音的模拟接口对前两份短音频报错，随后恢复。
+  const web=fakeAi(),paths=[];
+  f.env.REVIEW_AI_FETCH=web.fetch;
+  for(const mode of ['diary','long']) {
+    t.mock.timers.tick(1000);
+    const id=randomUUID(),path='/recordings/'+id;
+    paths.push(path);
+    await f.call('/recordings','POST',JSON.stringify({id,mode,source:'web',started_at:Date.now()}),{'Content-Type':'application/json'});
+    await f.call(path+'/segments/1','PUT',Buffer.from([1,2,3]),{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'});
+    assert.equal((await f.call(path+'/finish','POST')).data.status,'failed');
+    // 模拟网页的一次补转中断，列表回收时仍应给出普通失败原因。
+    if(mode==='long')await f.env.DB.prepare("UPDATE matrix_recording_segments SET status='transcribing',error=NULL WHERE recording_id=?").bind(id).run();
+  }
+  t.mock.timers.tick(601000);
+  const status=async path=>(await f.call(path)).data.status;
+  await f.list();
+  assert.equal(await status(paths[0]),'done');
+  const waiting=(await f.call(paths[1])).data;
+  assert.equal(waiting.status,'failed');
+  assert.equal(waiting.segments[0].error,'转写没有完成');
+  f.env.RECORDING_AI_HARD_FREE='0';
+  await f.list();
+  assert.equal(await status(paths[1]),'done');
+  assert.equal((await f.detail()).error,FREE_WAIT);
+  assert.deepEqual(f.speech,[1,2,1,1]);
+});
+
+test('超时课堂转写由手机或列表回收后仍能免费补转，普通失败不冒充额度不足',async t=>{
+  const f=await retryLecture(t,[null,null,null,null]);
+  assert.equal((await f.finish('respond-async')).data.error,FREE_WAIT);
+  for(const [seq,openList] of [[1,false],[3,true]]) {
+    const delayed=delayedModel();
+    f.transcribe=delayed.run;
+    const old=f.retry(seq);
+    await delayed.wait(old);
+    t.mock.timers.tick(601000);
+    // 第二次先只读打开列表，模拟手机重试前已由另一端回收超时转写。
+    if(openList)assert.equal((await f.call('/recordings','GET',undefined,{'X-CSRF-Token':''})).status,200);
+    const success=i=>({text:'课堂练习'+i});
+    f.transcribe=success;
+    const recovered=(await f.retry(seq+1)).data;
+    delayed.resolve({text:'迟到的旧文字'});
+    await old;
+    assert.equal(recovered.segments[seq-1].error,FREE_WAIT);
+    assert.equal(recovered.error,FREE_WAIT);
+    assert.equal(recovered.confirmation,null);
+    f.transcribe=()=>({error:{status:400}});
+    assert.equal((await f.retry(seq)).data.error,LECTURE_TRANSCRIBE_RETRY);
+    f.transcribe=success;
+    await f.retry(seq);
+  }
+  assert.equal((await f.detail()).status,'done');
 });
 
 test('原生长课整课没有文字时仍可手动重转',async t=>{
