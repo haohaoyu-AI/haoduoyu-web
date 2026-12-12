@@ -1755,6 +1755,7 @@ button.rl-time { text-align:left; }
 .dj-search:focus-within { border-color:var(--site-accent); background:var(--color-surface); box-shadow:0 0 0 3px var(--site-accent-soft); }
 .dj-btn { flex:none; display:inline-flex; align-items:center; justify-content:center; gap:6px; height:44px; padding:0 14px; border-radius:14px;
   border:1px solid var(--color-input-border); background:var(--color-white-a-74); color:var(--color-text); font-size:15px; white-space:nowrap; }
+.dj-results > [data-dj="retry"] { white-space:normal; height:auto; min-height:44px; padding-block:8px; overflow-wrap:anywhere; }
 .dj-btn.is-on { border-color:var(--site-accent); color:var(--site-accent-deep,#a44420); background:var(--color-surface); font-weight:600; box-shadow:0 0 0 3px var(--site-accent-soft); }
 .dj-btn.plain { border:0; background:none; padding:0 4px; color:var(--site-accent-deep,#a44420); }
 
