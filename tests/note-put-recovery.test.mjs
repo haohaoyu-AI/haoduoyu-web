@@ -1075,3 +1075,95 @@ test('输入法刚开始合成，新版到达也不能用旧字覆盖它', async
   assert.equal(run(item+'.draft'), '输入法里的字');
   assert.ok((await source.records('note_entry', actor)).some(r => r.data.draft === '输入法里的字'));
 });
+
+function lostReceiptServer(value, receipt, stored) {
+  const server = {current:stored ? value : null, puts:[], duringPut:null};
+  server.request = async (path, options = {}) => {
+    const {pathname, searchParams} = new URL(path, 'http://localhost/');
+    const category = searchParams.get('category') || 'life';
+    if (pathname === '/daily-notes') return {date, category, version:0, text:'', can_edit:false, deleted:false};
+    if (pathname === '/note-entries') return {date, category, labels_version:3, can_edit:true,
+      entries:server.current && category === 'life' ? [server.current] : []};
+    if (pathname.includes('/operations/')) return server.current ? receipt : {found:false, labels_version:3};
+    if (options.method === 'PUT') {
+      server.puts.push(structuredClone(options.body));
+      server.current = server.current ? revision(server.current, options.body.text) : value;
+      if (server.duringPut) {
+        const body = server.duringPut;
+        server.duringPut = null;
+        await body();
+        throw Object.assign(Error(), {status:503});
+      }
+      return server.current;
+    }
+    if (!server.current) throw Object.assign(Error(), {status:404});
+    return server.current;
+  };
+  return server;
+}
+
+async function reopenedTwice(db, server, id, last) {
+  const item = `recoveredStore().entry(${id})`, puts = server.puts.length;
+  for (let i = 0; i < 2; i++) {
+    const page = await reopen(db, server.request);
+    assert.equal(page(item + '.draft'), last);
+    assert.equal(page(item + '.phase'), 'saved');
+    assert.equal(page('syncBusy()'), false);
+    assert.equal(server.puts.length, puts);
+  }
+}
+
+// The uncertain PUT and the subsequent edit can share a local draft slot.
+for (const stored of [true, false]) for (const finish of ['原样发出','写完发出','关页重开后写完发出']) {
+  test('没收到回执时又接着写，' + (stored ? '核对到回执' : '用原保存号重试') + '后' + finish + '，重开两次都是最后的字', async () => {
+    const db = createMemoryDB(), {row, proof:{value, receipt}} = sample(['甲']), id = JSON.stringify(row.id);
+    await journal(db, 'original', scope, () => 10).capture([row]);
+    const server = lostReceiptServer(value, receipt, stored), item = `recoveredStore().entry(${id})`;
+    let page = await reopen(db, server.request);
+    const edit = text => page(`recoveredStore().edit(${id}, ${JSON.stringify(text)})`);
+    assert.equal(page(item + '.phase'), 'unknown');
+    edit('中间写的乙');
+    await page('offline.flushDrafts()');
+    await page(`recoveredStore().reconcile(${id})`);
+    if (!stored) await page(`recoveredStore().retryPending(${id})`);
+    await page('offline.flushDrafts()');
+    assert.equal(server.current.text, value.text);
+    assert.equal(page(item + '.phase'), 'dirty');
+    assert.equal(page(item + '.draft'), '中间写的乙');
+    if (finish === '关页重开后写完发出') page = await reopen(db, server.request);
+    const last = finish === '原样发出' ? '中间写的乙' : '最后发出的丙';
+    if (finish !== '原样发出') edit(last);
+    await page('offline.flushDrafts()');
+    await page(`recoveredStore().save(${id})`);
+    await page('offline.flushDrafts()');
+    assert.equal(server.current.text, last);
+    assert.equal(server.puts.length, stored ? 1 : 2);
+    assert.equal(page('syncBusy()'), false);
+    await reopenedTwice(db, server, id, last);
+  });
+}
+
+// The response can fail after submission while the writer is still typing.
+test('找回稿第一笔回了 503 但已存下，途中又写了字，自动核对成功后写完再发，重开两次都是最后的字', async () => {
+  const db = createMemoryDB(), {row, proof:{value, receipt}} = sample(['甲']), id = JSON.stringify(row.id);
+  await journal(db, 'original', scope, () => 10).capture([{...row, draft:'半稿', pending:null, phase:'dirty'}]);
+  const server = lostReceiptServer(value, receipt, false), item = `recoveredStore().entry(${id})`;
+  const page = await reopen(db, server.request);
+  const edit = text => page(`recoveredStore().edit(${id}, ${JSON.stringify(text)})`);
+  assert.equal(page(item + '.draft'), '半稿');
+  edit(value.text);
+  server.duringPut = async () => { edit('途中写的乙'); await page('offline.flushDrafts()'); };
+  await page(`recoveredStore().save(${id})`);
+  await page('offline.flushDrafts()');
+  assert.equal(server.current.text, value.text);
+  assert.equal(page(item + '.phase'), 'dirty');
+  assert.equal(page(item + '.draft'), '途中写的乙');
+  edit('最后发出的丙');
+  await page('offline.flushDrafts()');
+  await page(`recoveredStore().save(${id})`);
+  await page('offline.flushDrafts()');
+  assert.equal(server.puts.length, 2);
+  assert.equal(server.current.text, '最后发出的丙');
+  assert.equal(page('syncBusy()'), false);
+  await reopenedTwice(db, server, id, '最后发出的丙');
+});

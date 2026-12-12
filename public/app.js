@@ -15779,6 +15779,11 @@ function publishNotesChange(expected, category, stores) {
   scheduleArchiveRefresh(expected);
   return saved;
 }
+function advanceConfirmedDraft(item, proof, advanced) {
+  if (!proof.recoveryVerified || !advanced) return;
+  if (proof.operation.uncertain && item.dirty && !item.recoverySavedVersion) return;
+  item.recoverySavedVersion = proof.value.version;
+}
 function openCategoryNotes(category, expected) {
   const stores = {};
   const active5 = () => {
@@ -15857,7 +15862,7 @@ function openCategoryNotes(category, expected) {
         const source = entryRecoveryGuard.source(confirmed2);
         const advanced = confirmed2.recoveredBaseline.version === proof.value.version && confirmed2.recoveredBaseline.contentHash === proof.value.content_hash;
         if (actor && (proof.operation.uncertain || source && advanced)) {
-          if (proof.recoveryVerified && advanced) confirmed2.recoverySavedVersion = proof.value.version;
+          advanceConfirmedDraft(confirmed2, proof, advanced);
           void offline.confirmRecoveredPut(
             { ...proof, source },
             actor,

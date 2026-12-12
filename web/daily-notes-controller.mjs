@@ -383,6 +383,14 @@ function publishNotesChange(expected, category, stores) {
   scheduleArchiveRefresh(expected);
   return saved;
 }
+function advanceConfirmedDraft(item, proof, advanced) {
+  if (!proof.recoveryVerified || !advanced) return;
+  // Pending reconciliation stores newer text in the primary draft. Keep
+  // editing that draft until its text is saved. A previous confirmation
+  // must stay separate even when a later response is lost.
+  if (proof.operation.uncertain && item.dirty && !item.recoverySavedVersion) return;
+  item.recoverySavedVersion = proof.value.version;
+}
 function openCategoryNotes(category, expected) {
   const stores = {};
   const active = () => {
@@ -449,7 +457,7 @@ function openCategoryNotes(category, expected) {
         const advanced = confirmed.recoveredBaseline.version === proof.value.version &&
           confirmed.recoveredBaseline.contentHash === proof.value.content_hash;
         if (actor && (proof.operation.uncertain || source && advanced)) {
-          if (proof.recoveryVerified && advanced) confirmed.recoverySavedVersion = proof.value.version;
+          advanceConfirmedDraft(confirmed, proof, advanced);
           void offline.confirmRecoveredPut({...proof, source}, actor,
             () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)).catch(() => {});
         }
