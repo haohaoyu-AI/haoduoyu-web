@@ -309,7 +309,12 @@ function loadRecordingFlag(initEpoch) {
     state.recordingLibrary = flag?.enabled === true;
     if (state.page === 'notes') paintDailyNotesPage();
   }).catch(() => {
-    if (initEpoch === runtime.sessionEpoch) state.recordingLibrary = false;
+    if (initEpoch !== runtime.sessionEpoch) return;
+    // 没问到不等于关着。录好的原声先留本机，联网后再问一次。
+    state.recordingLibrary = null;
+    window.addEventListener('online', () => {
+      if (initEpoch === runtime.sessionEpoch && state.recordingLibrary === null) loadRecordingFlag(initEpoch);
+    }, { once: true });
   }).finally(() => clearTimeout(timer));
 }
 async function init({ freshLogin = false } = {}) {

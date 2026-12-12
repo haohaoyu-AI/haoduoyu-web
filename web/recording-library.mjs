@@ -1092,10 +1092,39 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
     toast(error.message, true);
   }
 }
-async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
+// 大按钮刚录好的原声，本机先留一份。还在转文字或等碎碎念确认的先不补传，页面被关掉后，下次打开再补。
+const heldVoices = new Map();
+const heldTitle = text => clip(text || '随手记', 40);
+async function holdVoice({ blob, startedAt, durationMs }) {
   const owner = voiceOwner();
-  if (!owner || !state.recordingLibrary || !blob || !text || !noteId) return;
+  if (!owner || !blob?.size) return '';
   const id = crypto.randomUUID();
+  const row = { id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs, mode: 'note', title: heldTitle(),
+    startedAt, owner, localOnly: true };
+  heldVoices.set(id, row);
+  try { await outboxPut(row); return id; }
+  catch { heldVoices.delete(id); return ''; }
+}
+async function linkVoice(id, text, noteId) {
+  const row = heldVoices.get(id);
+  if (!row) return;
+  Object.assign(row, { text, noteId, title: heldTitle(text) });
+  // 编号没记上就撤掉本机这份，免得补传时另写一条。页面里的原声还在，确认后照常归档。
+  try { await outboxPut(row); } catch { await outboxDelete(row.id).catch(() => {}); }
+}
+/** patch 为空表示不要这份原声了，否则放行补传。 */
+async function releaseVoice(id, patch) {
+  const row = heldVoices.get(id);
+  if (!row) return;
+  if (!patch) await outboxDelete(row.id).catch(() => {});
+  else if (patch.noSpeech) await outboxPut(Object.assign(row, patch)).catch(() => {});
+  heldVoices.delete(id);
+  if (patch && state.recordingLibrary) void refresh(false);
+}
+async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId } = {}) {
+  const owner = voiceOwner();
+  if (!owner || !state.recordingLibrary || !blob || !text || !noteId) { heldVoices.delete(heldId); return; }
+  const id = heldId || crypto.randomUUID();
   const body = {
     id, mode: 'note', source: sourceNow(), started_at: startedAt || Date.now(),
     duration_ms: durationMs || 0, title: clip(text, 40), transcript: text, note_entry_id: noteId,
@@ -1114,6 +1143,7 @@ async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
       if (owner === voiceOwner()) toast('原声没能归档，请检查本机存储空间。', true);
     }
   }
+  heldVoices.delete(id);
   if (owner === voiceOwner()) void refresh(false);
 }
 
@@ -1131,7 +1161,7 @@ async function outboxPut(row) {
     const tx = db.transaction('pending', 'readwrite');
     tx.objectStore('pending').put(row);
     tx.oncomplete = resolve;
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = tx.onabort = () => reject(tx.error);
   });
   db.close();
 }
@@ -1154,7 +1184,7 @@ async function outboxAll() {
     request.onerror = () => reject(request.error);
   });
   db.close();
-  return rows.filter(row => !row.owner || row.owner === voiceOwner());
+  return rows.filter(row => !heldVoices.has(row.recordingId) && (!row.owner || row.owner === voiceOwner()));
 }
 async function rememberFinish(recordingId) {
   await outboxPut({ id: recordingId + ':finish', recordingId, finish: true, localOnly: false });
@@ -1351,7 +1381,7 @@ async function rename(id) {
 }
 
 export function install() {
-  registerRecordingLibrary({ openSheet, archiveHeld, ensureTab, render, clearHeader });
+  registerRecordingLibrary({ openSheet, archiveHeld, holdVoice, linkVoice, releaseVoice, ensureTab, render, clearHeader });
   if (installed || typeof document === 'undefined') return;
   installed = true;
   document.addEventListener('click', onClick);

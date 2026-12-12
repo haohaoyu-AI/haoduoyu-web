@@ -55,6 +55,23 @@ test('a hanging recordings flag does not block the first shell',async()=>{
   assert.equal(app.run('state.recordingLibrary'),false);
 });
 
+test('没问到录音库开关时记成未知，联网后再问一次；明确关着才算关',async()=>{
+  for(const enabled of [true,false]) {
+    const app=client(),online=[];let offline=true,asked=0;
+    app.context.window.addEventListener=(name,handler)=>{if(name==='online')online.push(handler);};
+    app.context.fakeApi=async path=>{
+      if(path==='/recordings/enabled'){asked++;if(offline)throw new Error('断网');return {enabled};}
+      return path==='/auth/me'?{id:'public',username:'public',publicBusiness:true}:[];
+    };
+    app.run('api=fakeApi;renderLogin=renderShell=renderInitializationError=()=>{}');
+    await app.run('init()');
+    assert.equal(app.run('state.recordingLibrary'),null);
+    offline=false;for(const handler of online)handler();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(asked,2);assert.equal(app.run('state.recordingLibrary'),enabled);
+  }
+});
+
 test('retry screen escapes an error message and wires the actual retry control',()=>{
   const app=client();let clicked=0;app.context.retryCallback=()=>clicked++;
   app.run('stopPageEntry=()=>{};closePopover=()=>{};renderInitializationError("<img src=x onerror=alert(1)>",retryCallback)');

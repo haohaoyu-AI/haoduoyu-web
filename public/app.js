@@ -14145,10 +14145,60 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
     toast(error2.message, true);
   }
 }
-async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
+async function holdVoice({ blob, startedAt, durationMs }) {
   const owner2 = voiceOwner();
-  if (!owner2 || !state.recordingLibrary || !blob || !text || !noteId) return;
+  if (!owner2 || !blob?.size) return "";
   const id2 = crypto.randomUUID();
+  const row = {
+    id: id2 + ":1",
+    recordingId: id2,
+    seq: 1,
+    blob,
+    startMs: 0,
+    durationMs,
+    mode: "note",
+    title: heldTitle(),
+    startedAt,
+    owner: owner2,
+    localOnly: true
+  };
+  heldVoices.set(id2, row);
+  try {
+    await outboxPut(row);
+    return id2;
+  } catch {
+    heldVoices.delete(id2);
+    return "";
+  }
+}
+async function linkVoice(id2, text, noteId) {
+  const row = heldVoices.get(id2);
+  if (!row) return;
+  Object.assign(row, { text, noteId, title: heldTitle(text) });
+  try {
+    await outboxPut(row);
+  } catch {
+    await outboxDelete(row.id).catch(() => {
+    });
+  }
+}
+async function releaseVoice(id2, patch) {
+  const row = heldVoices.get(id2);
+  if (!row) return;
+  if (!patch) await outboxDelete(row.id).catch(() => {
+  });
+  else if (patch.noSpeech) await outboxPut(Object.assign(row, patch)).catch(() => {
+  });
+  heldVoices.delete(id2);
+  if (patch && state.recordingLibrary) void refresh(false);
+}
+async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId } = {}) {
+  const owner2 = voiceOwner();
+  if (!owner2 || !state.recordingLibrary || !blob || !text || !noteId) {
+    heldVoices.delete(heldId);
+    return;
+  }
+  const id2 = heldId || crypto.randomUUID();
   const body4 = {
     id: id2,
     mode: "note",
@@ -14184,6 +14234,7 @@ async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
       if (owner2 === voiceOwner()) toast("原声没能归档，请检查本机存储空间。", true);
     }
   }
+  heldVoices.delete(id2);
   if (owner2 === voiceOwner()) void refresh(false);
 }
 function outbox() {
@@ -14200,7 +14251,7 @@ async function outboxPut(row) {
     const tx = db.transaction("pending", "readwrite");
     tx.objectStore("pending").put(row);
     tx.oncomplete = resolve;
-    tx.onerror = () => reject(tx.error);
+    tx.onerror = tx.onabort = () => reject(tx.error);
   });
   db.close();
 }
@@ -14223,7 +14274,7 @@ async function outboxAll() {
     request2.onerror = () => reject(request2.error);
   });
   db.close();
-  return rows2.filter((row) => !row.owner || row.owner === voiceOwner());
+  return rows2.filter((row) => !heldVoices.has(row.recordingId) && (!row.owner || row.owner === voiceOwner()));
 }
 async function rememberFinish(recordingId) {
   await outboxPut({ id: recordingId + ":finish", recordingId, finish: true, localOnly: false });
@@ -14546,7 +14597,7 @@ async function rename(id2) {
   }
 }
 function install() {
-  registerRecordingLibrary({ openSheet, archiveHeld, ensureTab, render, clearHeader });
+  registerRecordingLibrary({ openSheet, archiveHeld, holdVoice, linkVoice, releaseVoice, ensureTab, render, clearHeader });
   if (installed || typeof document === "undefined") return;
   installed = true;
   document.addEventListener("click", onClick);
@@ -14557,7 +14608,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, libraryOwner, draft2, rec, pendingDelete, playbackWait;
+var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, libraryOwner, draft2, rec, pendingDelete, playbackWait, heldVoices, heldTitle;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_level();
@@ -14620,6 +14671,8 @@ var init_recording_library = __esm({
     libraryOwner = "";
     draft2 = null, rec = null, pendingDelete = null;
     playbackWait = null;
+    heldVoices = /* @__PURE__ */ new Map();
+    heldTitle = (text) => clip(text || "随手记", 40);
   }
 });
 
@@ -14644,6 +14697,12 @@ var init_recording_hooks = __esm({
       openSheet() {
       },
       archiveHeld() {
+      },
+      holdVoice() {
+      },
+      linkVoice() {
+      },
+      releaseVoice() {
       },
       ensureTab() {
       },
@@ -17272,6 +17331,7 @@ function labelFloatingNote(labels4) {
 function confirmVoiceNote(item, operation2) {
   const voice = voiceDrafts.get(item);
   voiceDrafts.delete(item);
+  if (item.deleted && voice?.held?.id) void recordingLibraryHooks().releaseVoice(voice.held.id, null);
   if (item.deleted || operation2.kind !== "put") {
     unarchivedVoiceEdits.delete(item);
     return;
@@ -17299,6 +17359,7 @@ async function saveVoiceNote(text, held, expected, warning) {
   if (!item) throw new Error("语音草稿暂不可用。");
   const voice = { text, held, warning, confirmed: false };
   voiceDrafts.set(item, voice);
+  if (held?.id) await recordingLibraryHooks().linkVoice(held.id, text, item.id);
   if (!hydrationReady.has(store)) await captureNotesDrafts(legacy2, store, "life", item)?.catch(() => {
   });
   if (expected !== notesIdentityNow()) return;
@@ -22853,7 +22914,11 @@ function loadRecordingFlag(initEpoch) {
     state.recordingLibrary = flag?.enabled === true;
     if (state.page === "notes") paintDailyNotesPage();
   }).catch(() => {
-    if (initEpoch === runtime.sessionEpoch) state.recordingLibrary = false;
+    if (initEpoch !== runtime.sessionEpoch) return;
+    state.recordingLibrary = null;
+    window.addEventListener("online", () => {
+      if (initEpoch === runtime.sessionEpoch && state.recordingLibrary === null) loadRecordingFlag(initEpoch);
+    }, { once: true });
   }).finally(() => clearTimeout(timer));
 }
 async function init({ freshLogin = false } = {}) {
@@ -25321,12 +25386,30 @@ function voiceWaitForFinals(s) {
     check2();
   });
 }
+var voiceDuration = (s, endedAt) => Math.min(VOICE_TAP_MAX_MS, Math.max(1, endedAt - (s.recordingAt || s.startedAt)));
+async function voiceHoldAudio(s, endedAt, recorderStopped) {
+  if (state.recordingLibrary === false) return null;
+  await recorderStopped;
+  if (!s.chunks?.length || s.identity !== notesIdentityNow()) return null;
+  const held = {
+    blob: new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" }),
+    startedAt: s.recordingAt || s.startedAt,
+    durationMs: voiceDuration(s, endedAt)
+  };
+  held.id = await recordingLibraryHooks().holdVoice(held);
+  return held;
+}
+async function voiceKeepWithoutText(s, held, failed) {
+  if (!held?.id) return false;
+  const keep = failed || s.tap;
+  await recordingLibraryHooks().releaseVoice(held.id, keep ? { noSpeech: !failed } : null);
+  return keep;
+}
 async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) {
   if (s.recorder && s.recorder.state !== "inactive") await voiceStopRecorder(s);
   if (!s.chunks.length || s.identity !== notesIdentityNow()) return "";
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" });
-  const durationMs = Math.max(1, endedAt - (s.recordingAt || s.startedAt));
-  return voiceUpload(blob, { "X-Audio-Duration-Ms": String(durationMs) }, timeoutMs);
+  return voiceUpload(blob, { "X-Audio-Duration-Ms": String(voiceDuration(s, endedAt)) }, timeoutMs);
 }
 async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   const controller = timeoutMs > 0 ? new AbortController() : null;
@@ -25387,6 +25470,7 @@ async function voiceFinish(cancel) {
   voicePaint();
   const endedAt = Date.now();
   const recorderStopped = voiceStopRecorder(s);
+  const holding = voiceHoldAudio(s, endedAt, recorderStopped);
   let text = "";
   try {
     let liveText = s.text();
@@ -25417,20 +25501,23 @@ async function voiceFinish(cancel) {
       text = await voiceTranscribeRecording(s, endedAt);
     }
   } catch (error2) {
+    const kept = await voiceKeepWithoutText(s, await holding, true);
     voiceStopAll(s);
     voiceSession = null;
     voicePaint();
-    toast(error2?.message || "语音识别失败，请稍后重试。", true);
+    toast(kept ? "没转成文字。原声已留在这台设备上，联网后自动补传，到「录音」里看。" : error2?.message || "语音识别失败，请稍后重试。", true);
     voiceScheduleWarm();
     return;
   }
-  if (state.recordingLibrary) await recorderStopped;
-  const held = state.recordingLibrary && s.chunks?.length ? {
-    blob: new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" }),
-    startedAt: s.recordingAt || s.startedAt,
-    durationMs: Math.max(0, endedAt - (s.recordingAt || s.startedAt))
-  } : null;
+  const held = await holding;
   voiceStopAll(s);
+  if (!text && s.identity === notesIdentityNow() && await voiceKeepWithoutText(s, held, false)) {
+    voiceSession = null;
+    voicePaint();
+    voiceScheduleWarm();
+    toast("没有听清。原声已留在「录音」里，可以回听。", true);
+    return;
+  }
   await voiceSaveText(text, held);
 }
 async function voiceSaveText(text, held = null) {
@@ -25517,11 +25604,12 @@ function voiceIsTap(heldMs, cancelling, type) {
 }
 function voiceArmLimit(s) {
   clearTimeout(s.limit);
+  const left = s.tap ? Math.max(0, VOICE_TAP_MAX_MS - (Date.now() - (s.recordingAt || s.startedAt))) : VOICE_MAX_MS;
   s.limit = setTimeout(() => {
     if (voiceSession !== s) return;
     if (s.tap) toast("已录满 10 分钟，先存下这一段。");
     void voiceFinish(false);
-  }, s.tap ? VOICE_TAP_MAX_MS : VOICE_MAX_MS);
+  }, left);
 }
 function voiceEnterTap(s) {
   s.tap = true;

@@ -157,6 +157,21 @@ test('录音库写好的那条，重读后马上在今日列表里，并请 AI �
   assert.equal(calls.writes.length, 0);
 });
 
+test('本机留着的原声先记下这条的编号再发文字；没确认就删掉这条时一起拿掉', async () => {
+  const {run, calls} = await fixture('unknown');
+  calls.steps = [];
+  run(`Object.assign(recordingLibraryHooks(), {
+      linkVoice: async (id, text, noteId) => { calls.steps.push([id, text, noteId, calls.writes.length]); },
+      releaseVoice: async (id, patch) => { calls.steps.push([id, patch]); }});`);
+  await run("voiceSaveText('合成终稿', {id:'voice-1', blob:new Blob(['test'])})");
+  assert.equal(calls.writes.length, 1);
+  assert.deepEqual([...calls.steps[0]], ['voice-1', '合成终稿', calls.writes[0].id, 0], '编号在第一次写入之前就记好');
+  assert.equal(calls.steps.length, 1);
+  run("confirmVoiceNote(Object.assign(firstNote(), {deleted:true}), {kind:'delete'})");
+  assert.deepEqual([...calls.steps[1]], ['voice-1', null]);
+  assert.equal(calls.audio.length, 0);
+});
+
 test('写入后断网，核对原保存凭据和正文，确认后只归档一次', async () => {
   const {calls, finish} = await fixture('lost');
   await finish();

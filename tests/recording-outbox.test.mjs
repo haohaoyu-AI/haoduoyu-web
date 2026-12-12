@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {frontendSource} from './frontend-client.mjs';
 
 function memoryDb() {
-  const rows = new Map();
+  const rows = new Map(), memory = { rows, full: false };
   const indexedDB = {
     open() {
       const request = { result: null, onsuccess: null, onerror: null, onupgradeneeded: null };
@@ -17,7 +17,7 @@ function memoryDb() {
             onerror: null,
             objectStore() {
               return {
-                put(row) { rows.set(row.id, row); },
+                put(row) { if (memory.full) tx.failed = true; else rows.set(row.id, { ...row }); },
                 delete(id) { rows.delete(id); },
                 getAll() {
                   const req = { result: [...rows.values()], onsuccess: null, onerror: null };
@@ -27,7 +27,7 @@ function memoryDb() {
               };
             },
           };
-          queueMicrotask(() => tx.oncomplete && tx.oncomplete());
+          queueMicrotask(() => tx.failed ? tx.onabort?.() : tx.oncomplete?.());
           return tx;
         },
       };
@@ -39,11 +39,10 @@ function memoryDb() {
       return request;
     },
   };
-  return { rows, indexedDB };
+  return Object.assign(memory, { indexedDB });
 }
 
-async function client() {
-  const store = memoryDb();
+async function client(store = memoryDb()) {
   const shared = { calls: [] };
   const context = vm.createContext({
     window: new EventTarget(), document: { hidden: false, visibilityState: 'visible', addEventListener() {}, documentElement: { classList: { add() {} } } },
@@ -341,4 +340,118 @@ test('按住说话的原声归档中切换账号，不展示或补传给新账�
   assert.equal(app.shared.calls[0].body.note_entry_id, 'note');
   assert.equal(app.shared.calls[1].bytes, 'test');
   assert.equal(app.rows.size, 0);
+});
+
+// 大按钮录完那一下：真正的收尾、留存、碎碎念保存和补传，只有网络、麦克风和时钟是假的。
+async function voiceClient(store, { text = '', tap = true, ageMs = 8000 } = {}) {
+  const app = await client(store);
+  Object.assign(app.shared, { text, tap, ageMs, notices: [], offline: true });
+  app.run(`document.querySelector = () => null; init_daily_notes_controller(); init_recording_library(); install(); state.recordingLibrary = true;
+    voicePaint = voiceScheduleWarm = haptic = () => {}; refresh = async () => {}; navigate = async () => {};
+    toast = message => { shared.notices.push(message); };
+    const online = fetch, onlineApi = api;
+    fetch = async (...args) => { if (shared.offline) throw new TypeError('Failed to fetch'); return online(...args); };
+    api = async (...args) => { if (shared.offline) throw Object.assign(new Error('断网'), { code: 'NETWORK_UNAVAILABLE' }); return onlineApi(...args); };
+    const take = () => {
+      voiceSession = voiceCreateSession();
+      Object.assign(voiceSession, { tap: shared.tap, stream: { getTracks: () => [] }, chunks: [new Blob(['原声'], { type: 'audio/webm' })],
+        startedAt: Date.now() - shared.ageMs, recordingAt: Date.now() - shared.ageMs });
+      if (shared.text) { voiceSession.order.push('one'); voiceSession.finals.set('one', shared.text); }
+    };
+    take();`);
+  app.paths = () => app.shared.calls.map(call => call.method + ' ' + call.path.replace(/[0-9a-f-]{36}/g, 'ID'));
+  return app;
+}
+
+test('没出字幕又断网，再点一下后原声留在本机；联网后只补传一次，重开也不重复', async () => {
+  for (const tap of [true, false]) {
+    const store = memoryDb(), app = await voiceClient(store, { tap });
+    await app.run('voiceFinish(false)');
+    assert.equal(app.run('voiceSession'), null);
+    assert.equal(store.rows.size, 1, '原声没有随会话一起清掉');
+    const [row] = store.rows.values();
+    assert.equal(await row.blob.text(), '原声');
+    assert.equal(row.noteId, undefined);
+    assert.match(app.shared.notices.join(''), /原声已留在这台设备上/);
+    await app.run('flushOutbox()');
+    assert.equal(store.rows.size, 1, '还断着网就继续留着');
+    const reopened = await voiceClient(store);
+    reopened.shared.offline = false;
+    await reopened.run('flushOutbox()');
+    await reopened.run('flushOutbox()');
+    assert.deepEqual(reopened.paths(), ['POST /recordings', 'PUT /api/v1/recordings/ID/segments/1']);
+    assert.equal(reopened.shared.calls[0].body.id, row.recordingId);
+    assert.equal(reopened.shared.calls[1].bytes, '原声');
+    assert.equal(store.rows.size, 0);
+  }
+});
+
+test('等转写时页面被关掉，重开后补传原声；已有文字的只归档到原来那条碎碎念', async () => {
+  const waiting = memoryDb(), first = await voiceClient(waiting);
+  first.run('fetch = () => new Promise(() => {}); void voiceFinish(false)');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(waiting.rows.size, 1, '等网络之前就留好了');
+  first.shared.offline = false;
+  await first.run('flushOutbox()');
+  assert.deepEqual(first.paths(), [], '这一页还在处理，不抢着补传');
+  assert.equal((await first.run('localCards()')).length, 0);
+
+  const store = memoryDb(), app = await voiceClient(store, { text: '合成字幕' });
+  app.run(`saveVoiceNote = async (text, held) => { await recordingLibraryHooks().linkVoice(held.id, text, 'note-1'); return 'draft'; }`);
+  await app.run('voiceFinish(false)');
+  app.shared.offline = false;
+  await app.run('flushOutbox()');
+  assert.deepEqual(app.paths(), [], '文字还没确认，先不归档');
+  const reopened = await voiceClient(store);
+  reopened.shared.offline = false;
+  await reopened.run('flushOutbox()');
+  assert.deepEqual(reopened.paths(), ['POST /recordings', 'PUT /api/v1/recordings/ID/segments/1']);
+  const { note_entry_id: noteId, transcript } = reopened.shared.calls[0].body;
+  assert.deepEqual([noteId, transcript], ['note-1', '合成字幕'], '带着原来那条的编号，不会另写一条');
+  assert.equal(store.rows.size, 0);
+});
+
+test('服务器听不出文字：点一下录的留着原声，按住说话仍不留；本机存不下时不卡住', async () => {
+  for (const tap of [true, false]) {
+    const store = memoryDb(), app = await voiceClient(store, { tap });
+    app.shared.offline = false;
+    app.shared.speechResponse = { data: { text: '' } };
+    await app.run('voiceFinish(false)');
+    assert.equal(app.run('voiceSession'), null);
+    assert.match(app.shared.notices.join(''), /没有听清/);
+    assert.equal(store.rows.size, tap ? 1 : 0);
+    if (tap) assert.equal([...store.rows.values()][0].noSpeech, true);
+  }
+  const store = memoryDb(), app = await voiceClient(store);
+  store.full = true;
+  await app.run('voiceFinish(false)');
+  assert.equal(app.run('voiceSession'), null);
+  assert.deepEqual(app.shared.notices, ['录音没传上去，请检查网络后重试。']);
+});
+
+test('录满 10 分钟自动停，定时器晚了也按 10 分钟上报；到点同时手点只存一次', async () => {
+  const store = memoryDb(), app = await voiceClient(store, { text: '合成字幕', ageMs: 600120 });
+  app.shared.offline = false;
+  app.shared.saved = [];
+  app.run(`saveVoiceNote = async (text, held) => {
+      shared.saved.push(held.durationMs);
+      await recordingLibraryHooks().archiveHeld({ ...held, text, noteId: 'note-1' });
+      return 'saved';
+    };
+    voiceSession.recorder = { state: 'inactive', mimeType: 'audio/webm' };
+    const sendAudio = fetch;
+    fetch = async (url, init) => { if (url.endsWith('/transcribe')) shared.sentMs = init.headers['X-Audio-Duration-Ms']; return sendAudio(url, init); };
+    voiceArmLimit(voiceSession);`);
+  const ending = app.run('voiceSession.limit.fn(); voiceFinish(false)');
+  await ending;
+  for (let i = 0; i < 50 && app.run('!!voiceSession'); i++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(app.shared.saved, [600000]);
+  assert.equal(app.shared.sentMs, '600000');
+  assert.equal(app.shared.calls.find(call => call.path === '/recordings').body.duration_ms, 600000);
+  assert.equal(app.shared.calls.filter(call => call.path === '/recordings').length, 1);
+  assert.equal(store.rows.size, 0);
+
+  app.run(`take(); voiceSession.recordingAt = Date.now() - 300; const waits = [], timer = setTimeout;
+    setTimeout = (fn, ms) => { waits.push(ms); return timer(fn, ms); }; voiceArmLimit(voiceSession); shared.wait = waits[0]; setTimeout = timer;`);
+  assert.ok(app.shared.wait <= 599700, '从开麦算起，不重新等足十分钟');
 });

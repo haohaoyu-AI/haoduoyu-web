@@ -934,14 +934,38 @@ function voiceWaitForFinals(s) {
   });
 }
 
+// 到点自动停时，定时器和停麦都可能晚一点点。时长不能超过服务器收随手记的上限，不然原声建不了档。
+const voiceDuration = (s, endedAt) => Math.min(VOICE_TAP_MAX_MS, Math.max(1, endedAt - (s.recordingAt || s.startedAt)));
+
+/** 最后一块音频一到就先在这台设备留一份，再等字幕、转写和碎碎念确认。录音库明确关着时不留。 */
+async function voiceHoldAudio(s, endedAt, recorderStopped) {
+  if (state.recordingLibrary === false) return null;
+  await recorderStopped;
+  if (!s.chunks?.length || s.identity !== notesIdentityNow()) return null;
+  const held = {
+    blob: new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' }),
+    startedAt: s.recordingAt || s.startedAt, durationMs: voiceDuration(s, endedAt),
+  };
+  held.id = await recordingLibraryHooks().holdVoice(held);
+  return held;
+}
+
+/** 没拿到文字时怎么处理留下的那份。返回真表示原声还在，稍后补传。 */
+async function voiceKeepWithoutText(s, held, failed) {
+  if (!held?.id) return false;
+  // 按住说话听不清，仍和原来一样不留。点一下录的（可能很长）留着原声，可以回听和重试。
+  const keep = failed || s.tap;
+  await recordingLibraryHooks().releaseVoice(held.id, keep ? { noSpeech: !failed } : null);
+  return keep;
+}
+
 async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) {
   if (s.recorder && s.recorder.state !== 'inactive') await voiceStopRecorder(s);
   if (!s.chunks.length || s.identity !== notesIdentityNow()) return '';
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
   // 2026-12-08: the length lets the server send recordings over 55 seconds to file transcription (Google's limit is one minute).
   // endedAt is the moment the finger went up, so the few seconds spent waiting for the last caption are not counted.
-  const durationMs = Math.max(1, endedAt - (s.recordingAt || s.startedAt));
-  return voiceUpload(blob, { 'X-Audio-Duration-Ms': String(durationMs) }, timeoutMs);
+  return voiceUpload(blob, { 'X-Audio-Duration-Ms': String(voiceDuration(s, endedAt)) }, timeoutMs);
 }
 
 async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
@@ -1001,6 +1025,7 @@ async function voiceFinish(cancel) {
   // Press-to-release length. Waiting for the last caption must not push a 53-second take over 55 seconds.
   const endedAt = Date.now();
   const recorderStopped = voiceStopRecorder(s);
+  const holding = voiceHoldAudio(s, endedAt, recorderStopped);
   let text = '';
   try {
     let liveText = s.text();
@@ -1032,17 +1057,19 @@ async function voiceFinish(cancel) {
       text = await voiceTranscribeRecording(s, endedAt);
     }
   } catch (error) {
+    const kept = await voiceKeepWithoutText(s, await holding, true);
     voiceStopAll(s); voiceSession = null; voicePaint();
-    toast(error?.message || '语音识别失败，请稍后重试。', true);
+    toast(kept ? '没转成文字。原声已留在这台设备上，联网后自动补传，到「录音」里看。' : error?.message || '语音识别失败，请稍后重试。', true);
     voiceScheduleWarm();
     return;
   }
-  if (state.recordingLibrary) await recorderStopped;
-  const held = state.recordingLibrary && s.chunks?.length ? {
-    blob: new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' }),
-    startedAt: s.recordingAt || s.startedAt, durationMs: Math.max(0, endedAt - (s.recordingAt || s.startedAt)),
-  } : null;
+  const held = await holding;
   voiceStopAll(s);
+  if (!text && s.identity === notesIdentityNow() && await voiceKeepWithoutText(s, held, false)) {
+    voiceSession = null; voicePaint(); voiceScheduleWarm();
+    toast('没有听清。原声已留在「录音」里，可以回听。', true);
+    return;
+  }
   await voiceSaveText(text, held);
 }
 
@@ -1125,11 +1152,13 @@ export function voiceIsTap(heldMs, cancelling, type) {
 }
 function voiceArmLimit(s) {
   clearTimeout(s.limit);
+  // 点按从开麦算起录满 10 分钟，按下到松手那一小段也算在内。
+  const left = s.tap ? Math.max(0, VOICE_TAP_MAX_MS - (Date.now() - (s.recordingAt || s.startedAt))) : VOICE_MAX_MS;
   s.limit = setTimeout(() => {
     if (voiceSession !== s) return;
     if (s.tap) toast('已录满 10 分钟，先存下这一段。');
     void voiceFinish(false);
-  }, s.tap ? VOICE_TAP_MAX_MS : VOICE_MAX_MS);
+  }, left);
 }
 function voiceEnterTap(s) {
   s.tap = true; s.cancelling = false;

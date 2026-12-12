@@ -1547,6 +1547,7 @@ export function labelFloatingNote(labels) {
 function confirmVoiceNote(item, operation) {
   const voice = voiceDrafts.get(item);
   voiceDrafts.delete(item);
+  if (item.deleted && voice?.held?.id) void recordingLibraryHooks().releaseVoice(voice.held.id, null);
   if (item.deleted || operation.kind !== 'put') { unarchivedVoiceEdits.delete(item); return; }
   if (voice && item.version === 1) {
     voice.warning?.abort();
@@ -1571,6 +1572,8 @@ export async function saveVoiceNote(text, held, expected, warning) {
   if (!item) throw new Error('语音草稿暂不可用。');
   const voice = {text, held, warning, confirmed:false};
   voiceDrafts.set(item, voice);
+  // 本机那份原声先记下这条的编号和文字。页面中途被关掉，补传时只归档，不会再写出第二条碎碎念。
+  if (held?.id) await recordingLibraryHooks().linkVoice(held.id, text, item.id);
   // This UUID is new. Journal only this entry before any list request, even on a cold page.
   if (!hydrationReady.has(store)) await captureNotesDrafts(legacy, store, 'life', item)?.catch(() => {});
   if (expected !== notesIdentityNow()) return;
