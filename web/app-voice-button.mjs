@@ -66,7 +66,7 @@ function hasNativeRecording() {
 }
 
 function voicePreconnectOn() {
-  return VOICE_PRECONNECT_ENABLED && !hasNativeRecording() && appVoiceAvailable();
+  return !state.lectureActive && VOICE_PRECONNECT_ENABLED && !hasNativeRecording() && appVoiceAvailable();
 }
 
 function voiceAuthHeaders() {
@@ -792,6 +792,7 @@ async function onNativeRecord(event) {
 
 async function voiceStart(event) {
   if (voiceSession || !appVoiceAvailable()) return;
+  if (state.lectureActive) { recordingLibraryHooks().openSheet(); return; }
   const headers = voiceAuthHeaders();
   if (!state.me || !headers) { toast('请刷新页面后再试。', true); return; }
   const native = hasNativeRecording();
@@ -1227,6 +1228,7 @@ export function mountAppVoiceButton() {
   voiceWatchButton(button);
   document.addEventListener('visibilitychange', voiceOnHidden);
   if (voicePreconnectOn()) document.addEventListener('pointermove', voiceNearButton);
+  window.addEventListener('haoduoyu:lecture-change', () => state.lectureActive ? voiceCancelWarm() : voiceScheduleWarm());
   window.addEventListener('pagehide', voiceOnPageHide);
   window.addEventListener('pageshow', voiceOnPageShow);
   window.addEventListener('haoduoyu:session-ready', () => { voiceAllowWarm(); voiceScheduleWarm(); });

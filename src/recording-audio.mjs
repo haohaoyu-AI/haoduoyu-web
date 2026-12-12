@@ -71,6 +71,12 @@ export function audioStoreFor(env) {
       return results.length===Math.ceil(bytes.length/RECORDING_PART_BYTES)&&results.every(({part,hash},i)=>
         part===i&&createHash('sha512').update(bytes.subarray(i*RECORDING_PART_BYTES,(i+1)*RECORDING_PART_BYTES)).digest('hex')===hash.toLowerCase());
     },
+    async inventory(id) {
+      await ensure(db);
+      const rows=await db.prepare(`SELECT audio_key,sum(length(bytes)) AS size,count(*) AS n,min(part) AS first,max(part) AS last
+        FROM recording_audio WHERE audio_key>=? AND audio_key<? GROUP BY audio_key`).bind(id+':',id+';').all();
+      return new Map(rows.results.map(row=>[row.audio_key,row]));
+    },
     async get(key,size) {
       await ensure(db);
       if(size>0&&size<=AUDIO_CHUNK_BYTES) {

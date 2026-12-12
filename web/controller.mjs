@@ -1,3 +1,4 @@
+import { bindLecture, hasLectureBridge } from './native-lecture.mjs';
 import { beginPageRequests, isRequestAbort } from "./core/requests.mjs";
 import { api } from "./core/api.mjs";
 import { retryUntil } from "./core/retry-after.mjs";
@@ -303,13 +304,18 @@ function editingOutsideTodos() {
 }
 function loadRecordingFlag(initEpoch) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 800);
-  api('/recordings/enabled', { signal: controller.signal }).then(flag => {
+  const timer = setTimeout(() => controller.abort(), hasLectureBridge() ? 5000 : 800);
+  api('/recordings/enabled', { signal: controller.signal, headers: hasLectureBridge() ? { 'X-Recording-Client': 'android-v1' } : {} }).then(flag => {
     if (initEpoch !== runtime.sessionEpoch) return;
     state.recordingLibrary = flag?.enabled === true;
+    bindLecture(flag);
     if (state.page === 'notes') paintDailyNotesPage();
   }).catch(() => {
-    if (initEpoch === runtime.sessionEpoch) state.recordingLibrary = false;
+    if (initEpoch === runtime.sessionEpoch) {
+      state.recordingLibrary = false;
+      bindLecture(null, typeof navigator !== 'undefined' && navigator.onLine === false);
+      if (state.recordingLibrary && state.page === 'notes') paintDailyNotesPage();
+    }
   }).finally(() => clearTimeout(timer));
 }
 async function init({ freshLogin = false } = {}) {

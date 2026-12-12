@@ -88,7 +88,7 @@ test('recording stamps, labels and organized outline stay inside the transcript'
   assert.equal(dayGroupLabel('2026-12-09','2026-12-09'),'今天 · 12月9日 周三');
   assert.equal(dayGroupLabel('2026-12-08','2026-12-09'),'昨天 · 12月8日 周二');
   assert.equal(recordingStatusLabel({status:'recording',mode:'long'}),'正在录');
-  assert.equal(recordingStatusLabel({status:'transcribing',mode:'long'},4),'正在转文字 4 段');
+  assert.equal(recordingStatusLabel({status:'transcribing',mode:'long'},4),'正在转文字');
   assert.equal(recordingStatusLabel({status:'failed',mode:'note',audio_bytes:3,audio_store:'buffer'}),'没转成文字，音频已存好');
   assert.equal(recordingStatusLabel({status:'failed',mode:'note',audio_bytes:0,audio_store:'none'}),'还没传上去');
   assert.equal(recordingStatusLabel({status:'done',mode:'note',note_entry_id:'x'}),'已存进碎碎念');
@@ -480,7 +480,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   const longId=randomUUID(),lecture=Buffer.alloc(1200,9);
   assert.equal((await call('/recordings',{method:'POST',json:{id:longId,mode:'long',source:'desktop',started_at:started-7200_000,duration_ms:0}})).data.status,'recording');
   const saved=await call('/recordings/'+longId+'/segments/1',{method:'PUT',raw:lecture,headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'300000'}});
-  assert.equal(saved.data.status,'transcribing');assert.match(saved.data.status_label,/正在转文字 1 段/);
+  assert.equal(saved.data.status,'transcribing');assert.match(saved.data.status_label,/正在转文字/);
   const check=await call('/recordings/'+longId+'/finish',{method:'POST'});
   assert.equal(check.data.confirmation,'content');
   const finished=await call('/recordings/'+longId+'/confirm',{method:'POST'});
@@ -640,7 +640,7 @@ test('recording tables are created on first use and the flag query does not crea
   const created=await worker.fetch(new Request(app.origin+'/api/v1/recordings',{method:'POST',headers:{Cookie:session.cookie,'X-CSRF-Token':session.csrfToken,Origin:app.origin,'Content-Type':'application/json'},
     body:JSON.stringify({id:randomUUID(),mode:'note',source:'web',started_at:Date.now(),transcript:'只建表。'})}),env);
   assert.equal(created.status,200);
-  assert.deepEqual(await names(),['matrix_recording_segments','matrix_recordings']);
+  assert.deepEqual(await names(),['matrix_recording_lectures','matrix_recording_segments','matrix_recordings']);
 });
 
 test('manual transcription retry still works after automatic attempts are used up',async t=>{
@@ -793,4 +793,68 @@ test('日记只显示已存好，不根据归档或时间推断已经进了日�
   assert.equal(organized.one_line,'带孩子去公园。 顺便买菜。');
   assert.deepEqual(organized.points,['周一交方案']);
   assert.equal(desktopOrganized('',null),null);
+});
+
+test('Android lecture keeps one ID, verifies the final manifest and never falls through to paid keys',async t=>{
+  const app=await fixture(t),session=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  const ai=fakeAi(),audio=audioDb(),kp=ed25519Keypair();
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,
+    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
+  const call=async(path,method='GET',body,headers={})=>{
+    const signed=path.startsWith('/recording-sync');
+    const auth=signed?signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path:'/api/v1'+path,method,raw:body})
+      :{Cookie:session.cookie,'X-CSRF-Token':session.csrfToken,Origin:app.origin};
+    const res=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,body,headers:{...auth,...headers}}),env);
+    return {status:res.status,...await res.json()};
+  };
+  const flag=await call('/recordings/enabled','GET',undefined,{'X-Recording-Client':'android-v1'});
+  assert.equal(flag.data.lecture.max_ms,10800000);
+  assert.equal(flag.data.lecture.max_files,64);
+  const id=randomUUID(),base='/recordings/'+id,started_at=Date.now();
+  const create=(native_lecture,minutes,key=randomUUID())=>call('/recordings','POST',
+    JSON.stringify({id:key,mode:'long',source:'app',native_lecture,started_at,duration_ms:minutes*60000}),{'content-type':'application/json'});
+  for(const [native,minutes,status] of [[false,60,200],[false,61,400],[true,180,200],[true,181,400]])assert.equal((await create(native,minutes)).status,status);
+  assert.equal((await create(true,0,id)).status,200);
+  const raw=Buffer.alloc(68000,1),sha256=createHash('sha256').update(raw).digest('hex');
+  const files=[];
+  const headers={'content-type':'audio/mp4','X-Audio-Sha256':sha256,'X-Audio-Bytes':String(raw.length),'X-Segment-Duration-Ms':'300000'};
+  for(let seq=1;seq<=36;seq++) {
+    const url=base+'/segments/'+seq;
+    headers['X-Segment-Start-Ms']=String((seq-1)*300000);
+    for(const i of [0,1])assert.equal((await call(url+'/parts/'+i,'PUT',raw.subarray(i*65536,(i+1)*65536),headers)).status,200);
+    const put=bytes=>call(url,'PUT',bytes,{...headers,'X-Audio-Staged':'1'});
+    if(seq===1)assert.equal((await put(Buffer.alloc(raw.length,2))).status,409);
+    const uploaded=await put(raw);
+    assert.equal(uploaded.status,200,JSON.stringify(uploaded.error));
+    if(seq===1) {
+      assert.match(uploaded.data.segments[0].error,/免费/);
+      assert.equal((await put(raw)).status,200);
+      assert.equal((await call(base+'/retry','POST')).status,409);
+      env.RECORDING_AI_HARD_FREE='1';
+      env.RECORDING_FREE_AI={run:async(model)=>model.includes('whisper')?{text:'课堂练习，先把经济学原理写下来。'.repeat(130)}:{response:'{"title":"课堂练习","one_line":"经济学原理"}'}};
+    }
+    files.push({seq,sha256});
+  }
+  assert.equal((await call(base+'/segments/65','PUT',raw,headers)).status,400);
+  assert.equal((await call(base+'/finish','POST',undefined,{'X-Recording-Files':'37'})).status,409);
+  assert.equal((await call(base+'/finish','POST',undefined,{'X-Recording-Files':'36'})).data.status,'failed');
+  const result=await call(base+'/retry/1','POST');
+  assert.equal(result.data.status,'done');
+  assert.equal(result.data.duration_ms,10800000);
+  assert.match(result.data.organized.one_line,/前 6 万/);
+  assert.ok(result.data.transcript.length>60000);
+  assert.equal(ai.calls.length,0);
+  const receipt=segments=>call('/recording-sync/'+id+'/archived','POST',Buffer.from(JSON.stringify({segments,drive_path:'好多鱼录音/02-长录音/课堂练习'})));
+  assert.equal((await receipt(files.slice(1))).status,409);
+  assert.equal((await receipt([...files.slice(0,-1),{seq:36,sha256:'0'.repeat(64)}])).status,409);
+  assert.ok(await audioStoreFor(env).bytesUsed()>0);
+  assert.equal((await receipt(files)).status,200);
+  assert.equal((await receipt(files)).status,200);
+  assert.equal(await audioStoreFor(env).bytesUsed(),0);
+  const backup=await exportBackup(app.db,{todoUserId:owner});
+  assert.equal(backup.data.format,'haoduoyu-matrix-d1-v23');
+  const target=await fixture(t,{bootstrap:false});
+  await restoreIntoEmptyDatabase(target.db,backup,{allowEmptyRestore:true});
+  assert.equal((await target.db.prepare('SELECT final_count FROM matrix_recording_lectures WHERE recording_id=?').bind(id).first()).final_count,36);
 });

@@ -266,11 +266,13 @@ const recordingColumns={
   recordings:['id','user_id','mode','source','title','started_at','duration_ms','business_day','day_basis','status','error','attempts','transcript','organized','note_entry_id','audio_store','audio_type','audio_bytes','drive_state','drive_path','version','created_at','updated_at','deleted_at'],
   recording_segments:['recording_id','seq','start_ms','duration_ms','audio_key','bytes','status','transcript','model','attempts','error','updated_at'],
 };
-const columns={...v21Columns,...recordingColumns};
+const v22Columns={...v21Columns,...recordingColumns};
+const lectureBackupFormat='haoduoyu-matrix-d1-v23';
+const columns={...v22Columns,recording_lectures:['recording_id','final_count']};
 const privateTables=new Set(['diary_titles','todos','todo_templates','todo_template_links','todo_preferences','daily_notes','daily_work_notes','memo_groups','memo_notes',
   'note_entries','work_reminders','unscheduled_todos','note_labels','note_entry_labels','note_entry_label_overrides','note_entry_label_sets','note_label_archives','ai_reports','recordings',...Object.keys(focusColumns),...Object.keys(reviewColumns),...Object.keys(promptColumns),...Object.keys(scoreColumns),...Object.keys(diagnosisColumns),...Object.keys(archiveColumns)]);
 // 分段没有 user_id，不能放进 privateTables，否则会按不存在的列去圈定。表名仍要带 matrix_ 前缀。
-const backupTable=name=>name==='recording_segments'||privateTables.has(name)||name==='account_profiles'?'matrix_'+name:name;
+const backupTable=name=>name==='recording_segments'||name==='recording_lectures'||privateTables.has(name)||name==='account_profiles'?'matrix_'+name:name;
 const v4Columns=Object.fromEntries(Object.entries(v5Columns).filter(([name])=>name!=='daily_notes'));
 const legacyColumns=Object.fromEntries(Object.entries(v5Columns).filter(([name])=>!privateTables.has(name)));
 const v3Columns=Object.fromEntries(Object.entries(v4Columns).filter(([name])=>name!=='todo_preferences')
@@ -281,7 +283,7 @@ const versionColumns=new Map([
   ['haoduoyu-matrix-d1-v1',legacyColumns],['haoduoyu-matrix-d1-v2',v2Columns],
   ['haoduoyu-matrix-d1-v3',v3Columns],['haoduoyu-matrix-d1-v4',v4Columns],
   ['haoduoyu-matrix-d1-v5',v5Columns],['haoduoyu-matrix-d1-v6',v6Columns],['haoduoyu-matrix-d1-v7',v7Columns],['haoduoyu-matrix-d1-v8',v8Columns],
-  ['haoduoyu-matrix-d1-v9',v9Columns],['haoduoyu-matrix-d1-v10',v10Columns],['haoduoyu-matrix-d1-v11',v11Columns],['haoduoyu-matrix-d1-v12',v12Columns],['haoduoyu-matrix-d1-v13',v13Columns],['haoduoyu-matrix-d1-v14',v14Columns],['haoduoyu-matrix-d1-v15',v15Columns],['haoduoyu-matrix-d1-v16',v16Columns],['haoduoyu-matrix-d1-v17',v17Columns],['haoduoyu-matrix-d1-v18',v18Columns],[archiveBackupFormat,v19Columns],[diaryBackupFormat,v20Columns],[focusBackupFormat,v21Columns],[recordingBackupFormat,columns],
+  ['haoduoyu-matrix-d1-v9',v9Columns],['haoduoyu-matrix-d1-v10',v10Columns],['haoduoyu-matrix-d1-v11',v11Columns],['haoduoyu-matrix-d1-v12',v12Columns],['haoduoyu-matrix-d1-v13',v13Columns],['haoduoyu-matrix-d1-v14',v14Columns],['haoduoyu-matrix-d1-v15',v15Columns],['haoduoyu-matrix-d1-v16',v16Columns],['haoduoyu-matrix-d1-v17',v17Columns],['haoduoyu-matrix-d1-v18',v18Columns],[archiveBackupFormat,v19Columns],[diaryBackupFormat,v20Columns],[focusBackupFormat,v21Columns],[recordingBackupFormat,v22Columns],[lectureBackupFormat,columns],
 ]);
 function validateMemos(tables,sourceRevision) {
   const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -501,6 +503,13 @@ function validateRecordings(tables) {
         !one(row.drive_state,new Set(['none','pending','done','failed']))||!Number.isSafeInteger(row.version)||row.version<0)throw Error();
       ids.add(row.id);
     }
+    const lectures=new Set();
+    for(const row of tables.recording_lectures||[]) {
+      if(!ids.has(row.recording_id)||lectures.has(row.recording_id)||
+        !tables.recordings.some(r=>r.id===row.recording_id&&r.mode==='long'&&r.source==='app')||
+        row.final_count!==null&&(!Number.isInteger(row.final_count)||row.final_count<1||row.final_count>64))throw Error();
+      lectures.add(row.recording_id);
+    }
     for(const row of tables.recording_segments||[]) {
       const key=row.recording_id+':'+row.seq;
       if(!ids.has(row.recording_id)||!Number.isSafeInteger(row.seq)||row.seq<1||segs.has(key)||
@@ -523,12 +532,12 @@ async function bundledRows(store,names,set,todoUserId) {
 }
 // The caller must enclose this read in its consistency check.
 export async function exportBackupFromRead(store,sourceRevision,{todoUserId}={}) {
-  const present=new Set((await store.all("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('matrix_diary_titles','matrix_focus_sessions','matrix_widget_settings','matrix_todo_tags','matrix_recordings','matrix_recording_segments')")).map(row=>row.name));
+  const present=new Set((await store.all("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('matrix_diary_titles','matrix_focus_sessions','matrix_widget_settings','matrix_todo_tags','matrix_recordings','matrix_recording_segments','matrix_recording_lectures')")).map(row=>row.name));
   const hasDiaryTitles=present.has('matrix_diary_titles');
   // 专注三张表、录音两张表都是用到时才建的。缺任何一张就按上一版导出，不能用「凑满几张」来判断。
   const hasFocus=hasDiaryTitles&&present.has('matrix_focus_sessions')&&present.has('matrix_widget_settings')&&present.has('matrix_todo_tags');
   const hasRecordings=hasFocus&&present.has('matrix_recordings')&&present.has('matrix_recording_segments');
-  const set=hasRecordings?columns:hasFocus?v21Columns:hasDiaryTitles?v20Columns:v19Columns;
+  const set=hasRecordings?(present.has('matrix_recording_lectures')?columns:v22Columns):hasFocus?v21Columns:hasDiaryTitles?v20Columns:v19Columns;
   const bundled=hasFocus?bundledTables.filter(name=>privateTables.has(name)&&Object.hasOwn(set,name)):[];
   const found=bundled.length?await bundledRows(store,bundled,set,todoUserId):{};
   const tables={};
@@ -540,8 +549,8 @@ export async function exportBackupFromRead(store,sourceRevision,{todoUserId}={})
         prefix.length,prefix,prefix+todoUserId);
       continue;
     }
-    if(name==='recording_segments') {
-      tables[name]=await store.all(`SELECT ${fields.join(',')} FROM matrix_recording_segments`+
+    if(name==='recording_segments'||name==='recording_lectures') {
+      tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)}`+
         (todoUserId!==undefined?' WHERE recording_id IN (SELECT id FROM matrix_recordings WHERE user_id=?)':'')+' ORDER BY rowid',
         ...(todoUserId!==undefined?[todoUserId]:[]));
       continue;
@@ -550,7 +559,8 @@ export async function exportBackupFromRead(store,sourceRevision,{todoUserId}={})
     tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)}${scoped?' WHERE user_id=?':''} ORDER BY rowid`,
       ...(scoped?[todoUserId]:[]));
   }
-  const data={format:hasRecordings?recordingBackupFormat:hasFocus?focusBackupFormat:hasDiaryTitles?diaryBackupFormat:archiveBackupFormat,source_revision:sourceRevision,
+  if(!tables.recording_lectures?.length)delete tables.recording_lectures;
+  const data={format:tables.recording_lectures?lectureBackupFormat:hasRecordings?recordingBackupFormat:hasFocus?focusBackupFormat:hasDiaryTitles?diaryBackupFormat:archiveBackupFormat,source_revision:sourceRevision,
     exported_at:new Date().toISOString(),tables};
   return {data,sha256:digest(JSON.stringify(stable(data)))};
 }
@@ -565,14 +575,14 @@ export async function restoreIntoEmptyDatabase(db,backup,{allowEmptyRestore=fals
   const hasSourceRevision=['haoduoyu-matrix-d1-v5','haoduoyu-matrix-d1-v6','haoduoyu-matrix-d1-v7','haoduoyu-matrix-d1-v8','haoduoyu-matrix-d1-v9','haoduoyu-matrix-d1-v10','haoduoyu-matrix-d1-v11','haoduoyu-matrix-d1-v12','haoduoyu-matrix-d1-v13','haoduoyu-matrix-d1-v14'].includes(backup.data.format);
   const hasTodoTombstones=['haoduoyu-matrix-d1-v4','haoduoyu-matrix-d1-v5','haoduoyu-matrix-d1-v6','haoduoyu-matrix-d1-v7','haoduoyu-matrix-d1-v8','haoduoyu-matrix-d1-v9','haoduoyu-matrix-d1-v10','haoduoyu-matrix-d1-v11','haoduoyu-matrix-d1-v12','haoduoyu-matrix-d1-v13','haoduoyu-matrix-d1-v14'].includes(backup.data.format);
   const hasPipeline=['haoduoyu-matrix-d1-v6','haoduoyu-matrix-d1-v7','haoduoyu-matrix-d1-v8','haoduoyu-matrix-d1-v9','haoduoyu-matrix-d1-v10','haoduoyu-matrix-d1-v11','haoduoyu-matrix-d1-v12','haoduoyu-matrix-d1-v13','haoduoyu-matrix-d1-v14'].includes(backup.data.format);
-  const currentFormat=['haoduoyu-matrix-d1-v15','haoduoyu-matrix-d1-v16','haoduoyu-matrix-d1-v17','haoduoyu-matrix-d1-v18',archiveBackupFormat,diaryBackupFormat,focusBackupFormat,recordingBackupFormat].includes(backup.data.format);
+  const currentFormat=['haoduoyu-matrix-d1-v15','haoduoyu-matrix-d1-v16','haoduoyu-matrix-d1-v17','haoduoyu-matrix-d1-v18',archiveBackupFormat,diaryBackupFormat,focusBackupFormat,recordingBackupFormat,lectureBackupFormat].includes(backup.data.format);
   const sourceRevision=(hasSourceRevision||currentFormat)?backup.data.source_revision:0;
   if((hasSourceRevision||currentFormat)&&(!Number.isSafeInteger(sourceRevision)||sourceRevision<0||sourceRevision>Number.MAX_SAFE_INTEGER-2))
     throw fail(400,'INVALID_BACKUP','备份修订号无效');
   const supplied=backup.data.tables;
   if(!supplied||Object.keys(supplied).sort().join(',')!==Object.keys(expected).sort().join(',')) throw fail(400,'INVALID_BACKUP','备份表不完整');
   const tables={diary_titles:[],todos:[],todo_templates:[],todo_template_links:[],todo_preferences:[],daily_notes:[],daily_work_notes:[],memo_groups:[],memo_notes:[],
-    note_entries:[],work_reminders:[],account_profiles:[],unscheduled_todos:[],note_labels:[],note_entry_labels:[],note_entry_label_overrides:[],note_entry_label_sets:[],note_label_archives:[],ai_reports:[],focus_sessions:[],widget_settings:[],todo_tags:[],recordings:[],recording_segments:[],...Object.fromEntries(Object.keys({...reviewColumns,...archiveColumns}).map(name=>[name,[]])),review_prompt_versions:[],daily_scores:[],review_article_diagnoses:[],...supplied};
+    note_entries:[],work_reminders:[],account_profiles:[],unscheduled_todos:[],note_labels:[],note_entry_labels:[],note_entry_label_overrides:[],note_entry_label_sets:[],note_label_archives:[],ai_reports:[],focus_sessions:[],widget_settings:[],todo_tags:[],recordings:[],recording_segments:[],recording_lectures:[],...Object.fromEntries(Object.keys({...reviewColumns,...archiveColumns}).map(name=>[name,[]])),review_prompt_versions:[],daily_scores:[],review_article_diagnoses:[],...supplied};
   for(const [name,fields] of Object.entries(expected)) {
     if(!Array.isArray(tables[name])) throw fail(400,'INVALID_BACKUP','备份表格式无效');
     for(const row of tables[name]) {
@@ -627,7 +637,7 @@ export async function restoreIntoEmptyDatabase(db,backup,{allowEmptyRestore=fals
     tables.todos=tables.todos.map(row=>({...row,note:''}));
     tables.todo_templates=tables.todo_templates.map(row=>({...row,archived_at:null}));
   }
-  if(![archiveBackupFormat,diaryBackupFormat,focusBackupFormat,recordingBackupFormat].includes(backup.data.format)) {
+  if(![archiveBackupFormat,diaryBackupFormat,focusBackupFormat,recordingBackupFormat,lectureBackupFormat].includes(backup.data.format)) {
     tables.review_articles=tables.review_articles.map(row=>({...row,...missingReviewDraftFields}));
     tables.unscheduled_todos=tables.unscheduled_todos.map(row=>({...row,...missingTodoScheduleFields}));
   }
@@ -649,7 +659,7 @@ export async function restoreIntoEmptyDatabase(db,backup,{allowEmptyRestore=fals
     let count;
     try {count=await statement(db,`SELECT count(*) AS n FROM ${backupTable(name)}`).first();}
     catch(error) {
-      const optional=Object.hasOwn(focusColumns,name)||Object.hasOwn(recordingColumns,name);
+      const optional=name==='recording_lectures'||Object.hasOwn(focusColumns,name)||Object.hasOwn(recordingColumns,name);
       if(!optional||!/no such table/i.test(String(error?.message)))throw error;
       if(Object.hasOwn(focusColumns,name))focusMissing=true;else recordingMissing=true;
       continue;
