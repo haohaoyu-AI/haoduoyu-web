@@ -1,4 +1,5 @@
 import {DAILY_NOTES_MAX_BYTES, dailyNotesBytes, validDailyNotesDate, dailyNotesToday} from './daily-notes-state.mjs';
+import {verifiedPut} from '../offline/drafts.mjs';
 import {documentState, documentValue, isLocalDocument} from '../offline/document.mjs';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -283,6 +284,12 @@ function createEntryEditingActions(context) {
   return {start, edit, relabelDraft};
 }
 
+function recoveryBaseline(raw) {
+  return {version: raw.version ?? null, serverText: raw.serverText ?? null,
+    contentHash: raw.contentHash ?? null, createdAt: raw.createdAt ?? null, updatedAt: raw.updatedAt ?? null,
+    localVersion: raw.localVersion ?? null, durableText: raw.durableText ?? null};
+}
+
 function createEntryRecoveryActions(context) {
   const {category, page, entry, entries, makeEntry, stopTimer, emit} = context;
   function restoreDraft(raw) {
@@ -301,11 +308,10 @@ function createEntryRecoveryActions(context) {
       item.label = item.labels[0] || ''; item.labelKnown = raw.labelKnown === true; item.labelComplete = current.labelsComplete === true;
     }
     if (!current.ids.includes(item.id)) current.ids.push(item.id);
-    stopTimer(item); item.writeEpoch++; item.draft = raw.draft; if (validLabels(raw.labels, category)) item.labels = [...raw.labels];
+    stopTimer(item); item.writeEpoch++; item.draft = raw.draft;
+    if (validLabels(raw.labels, category)) { item.labels = [...raw.labels]; item.label = item.labels[0] || ''; }
     item.dirty = item.draft !== savedText(item) || !equalLabels(item.labels, item.serverLabels);
-    item.recoveredBaseline = raw.recoveredBaseline || {version: raw.version ?? null, serverText: raw.serverText ?? null,
-      contentHash: raw.contentHash ?? null, createdAt: raw.createdAt ?? null, updatedAt: raw.updatedAt ?? null,
-      localVersion: raw.localVersion ?? null, durableText: raw.durableText ?? null};
+    item.recoveredBaseline = raw.recoveredBaseline || recoveryBaseline(raw);
     if (raw.pending && !pendingDurable) {
       const operation = raw.pending;
       const valid = ['put', 'delete', 'restore'].includes(operation.kind) && uuidPattern.test(operation.saveId) &&
@@ -437,10 +443,17 @@ function createEntryWritingActions(context) {
         value.labels_version === 1 && equalLabels(labelsOf(value), operation.labels)) &&
       (!operation.label || value.labels_version === 1 && value.label === operation.label) &&
       (!operation.expectedLabel || value.labels_version === 1 && value.label === operation.expectedLabel));
-  function accepted(item, value, operation) {
+  async function accepted(item, value, operation, receipt = null) {
+    // Keep the recovered entry manual. Only advance its next online comparison
+    // after verifying the exact result, without mutating the archived baseline.
+    const advance = item.recoveredBaseline && operation.kind === 'put' && item.labelComplete &&
+      equalLabels(item.labels, labelsOf(value)) && await verifiedPut({operation, value, receipt}).catch(() => false);
+    if (context.disposed || item.pending !== operation) return;
     const preserve = operation.kind === 'put' && item.draft !== operation.text;
     item.writeEpoch++; adopt(item, value, preserve); item.remote = null; item.pending = null;
-    item.phase = item.dirty ? 'dirty' : 'saved'; item.error = ''; emit(); onSaved(item.date, item); schedule(item);
+    if (advance) item.recoveredBaseline = recoveryBaseline(item);
+    item.phase = item.dirty ? 'dirty' : 'saved'; item.error = ''; emit();
+    onSaved(item.date, item, {operation, value, receipt}); schedule(item);
   }
   function acceptedLocal(item, value, operation) {
     const local = documentValue(value);
@@ -461,7 +474,7 @@ function createEntryWritingActions(context) {
       const value = checkedEntry(raw, category, item.date, item.id);
       if (isLocalDocument(value)) { acceptedLocal(item, value, operation); return; }
       if (!matches(value, operation)) throw new Error('保存响应需要重新核对。');
-      accepted(item, value, operation); return value;
+      await accepted(item, value, operation); return value;
     } catch (error) {
       if (context.disposed || item.pending !== operation) return;
       if (localFailure(error)) {
@@ -525,7 +538,7 @@ function createEntryResolutionActions(context) {
       }
       item.canEdit = value.can_edit;
       if (receipt.found && receipt.content_hash === value.content_hash && receipt.version === value.version && matches(value, operation)) {
-        accepted(item, value, operation);
+        await accepted(item, value, operation, receipt);
       } else if (value.version > operation.version) {
         item.remote = value; item.pending = null; item.phase = 'conflict';
         item.error = '服务器已有更新，草稿已保留，请核对后选择。';

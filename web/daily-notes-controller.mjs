@@ -19,6 +19,7 @@ import {registerLongPress} from './notes-long-press.mjs';
 import {cardLabels, historyModeFor, noteCardKind, paintNoteCards, rememberHistoryMode} from './notes-cards.mjs';
 import {renderLogin} from './pages/login.mjs';
 import {getOfflineRuntime, onOfflineRuntime} from './offline/runtime.mjs';
+import {identityFingerprint} from './offline/cache.mjs';
 import {isLocalDocument} from './offline/document.mjs';
 import {registerConflictDraftGuard, createNoteConflictDraftGuard} from './offline/conflict-draft-guards.mjs';
 import {actOnNoteSuggestion, setNoteSuggestRepaint, suggestForNote} from './pages/note-suggest.mjs';
@@ -62,6 +63,7 @@ const legacyRecoveryGuard = createLegacyRecoveryGuard();
 const entryRecoveryGuard = createEntryRecoveryGuard(draftFields);
 const sendFeedbackTimers = new WeakMap();
 const voiceDrafts = new WeakMap();
+const unarchivedVoiceEdits = new WeakSet();
 function scheduleSendFeedback(entries, expected) {
   for (const item of entries.entries.values()) {
     if (!item.manualSubmitted || item.phase !== 'saved' || item.dirty || item.pending || sendFeedbackTimers.has(item)) continue;
@@ -139,13 +141,18 @@ function scheduleArchiveRefresh(expected, force = false) {
     await showRetainedArchive();
   }, 300);
 }
+function verifiedDraftActor(offline) {
+  const {scope, verifiedScope, identity} = offline.state;
+  return scope && scope === verifiedScope && identity?.id && state.me?.id && identityFingerprint(identity) === identityFingerprint(state.me)
+    ? identityFingerprint(identity) : '';
+}
 async function visibleArchive() {
   const identity = notesIdentityNow(), revision = notesDraftRevision;
   if (visibleArchiveFlight?.identity === identity && visibleArchiveFlight.revision === revision) return visibleArchiveFlight.promise;
   const promise = (async () => {
     const offline = getOfflineRuntime();
     if (!offline) return [];
-    const snapshots = await offline.retainedDraftRecords('note_entry');
+    const snapshots = await offline.retainedDraftRecords('note_entry', verifiedDraftActor(offline));
     const controller = new AbortController(), tombstones = new Map();
     const active = () => !controller.signal.aborted && identity === notesIdentityNow();
     const ids = [...new Set(snapshots.map(row => row.data?.id).filter(id => /^[a-f0-9-]{36}$/i.test(id || '')))];
@@ -411,9 +418,14 @@ function openCategoryNotes(category, expected) {
       await offline.discardUnsentNoteDraft({kind:'note_entry', category, ...Object.fromEntries(
         draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]]))});
     },
-    onChange: changed, onSaved: (date, confirmed) => {
+    onChange: changed, onSaved: (date, confirmed, proof) => {
       if (expected !== notesIdentityNow()) return;
-      if (confirmed) confirmVoiceNote(confirmed);
+      if (confirmed?.recoveredBaseline && proof?.operation.kind === 'put' && proof.operation.uncertain) {
+        const offline = getOfflineRuntime(), actor = offline && verifiedDraftActor(offline);
+        if (actor) void offline.confirmRecoveredPut(proof, actor,
+          () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)).catch(() => {});
+      }
+      if (confirmed) confirmVoiceNote(confirmed, proof.operation);
       changed(); scheduleArchiveRefresh(expected, true);
     }
   });
@@ -1483,20 +1495,23 @@ export function labelFloatingNote(labels) {
   return entryStores.get(item.category).relabelDraft(item.id, labels);
 }
 // The store calls this only for verified server results, including a later receipt check or retry.
-function confirmVoiceNote(item) {
+function confirmVoiceNote(item, operation) {
   const voice = voiceDrafts.get(item);
-  if (!voice) return;
   voiceDrafts.delete(item);
-  if (item.deleted || item.version !== 1) return;
-  voice.warning?.abort();
-  if (item.serverText !== voice.text) {
-    if (voice.held?.blob?.size && item.phase === 'saved' && !item.dirty && !item.pending && !item.composing)
-      toast('修改后的文字已保存，原声未归档。');
-    return;
+  if (item.deleted || operation.kind !== 'put') { unarchivedVoiceEdits.delete(item); return; }
+  if (voice && item.version === 1) {
+    voice.warning?.abort();
+    if (item.serverText === voice.text) {
+      voice.confirmed = true;
+      if (voice.held) void Promise.resolve(recordingLibraryHooks().archiveHeld({...voice.held, text:voice.text, noteId:item.id})).catch(() => {});
+      void suggestForNote(item, notesLabels);
+      return;
+    }
+    // Keep only the need to notify. Further edits use the ordinary note transport.
+    if (voice.held?.blob?.size) unarchivedVoiceEdits.add(item);
   }
-  voice.confirmed = true;
-  if (voice.held) void Promise.resolve(recordingLibraryHooks().archiveHeld({...voice.held, text:voice.text, noteId:item.id})).catch(() => {});
-  void suggestForNote(item, notesLabels);
+  if (item.phase === 'saved' && !item.dirty && !item.pending && !item.composing && unarchivedVoiceEdits.delete(item))
+    toast('修改后的文字已保存，原声未归档。');
 }
 
 export async function saveVoiceNote(text, held, expected, warning) {

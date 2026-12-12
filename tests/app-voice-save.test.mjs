@@ -49,7 +49,7 @@ async function fixture(mode = 'ok', drafts = new Map()) {
       const id = pathname.split('/').at(-1);
       if (pathname.includes('/operations/')) {
         calls.receipts.push(id);
-        if (calls.mode === 'unknown' || calls.mode === 'late') fixtureUnavailable();
+        if (calls.mode === 'unknown' || calls.mode === 'late' || calls.mode === 'late503') fixtureUnavailable();
         if (calls.mode === 'switchReceipt') state.me.id = 'two';
         return {labels_version:3, found:!!calls.remote, ...calls.remote};
       }
@@ -60,8 +60,10 @@ async function fixture(mode = 'ok', drafts = new Map()) {
       const body = structuredClone(options.body);
       calls.writes.push(structuredClone({id, ...body}));
       const stamp = new Date().toISOString();
-      const saved = {id, ...body, version:1, deleted:false, can_edit:true, created_at:stamp, updated_at:stamp,
+      calls.duringPut?.(body);
+      const saved = {id, labels:[], ...body, version:body.version + 1, deleted:false, can_edit:true, created_at:stamp, updated_at:stamp,
         content_hash:'synthetic', labels_version:3};
+      if (calls.mode === 'late503') { calls.remote = saved; fixtureUnavailable(); }
       if (calls.mode === 'lost' || calls.mode === 'late') {
         calls.remote = saved;
         throw Object.assign(Error('断网'), {code:'NETWORK_UNAVAILABLE'});
@@ -276,3 +278,55 @@ test('未确认时刷新只恢复文字和凭据，联网后核对再发，不�
   assert.equal(run('firstNote().phase'), 'saved');
   assert.equal(calls.audio.length, 0);
 });
+
+for (const scenario of ['直接成功','首笔晚回执','晚回执','又改一次','保存失败','无原声','切换账号','删除']) {
+  test('语音改字发出后继续编辑，最终保存才提示一次未归档 · ' + scenario, async () => {
+    const {run, calls, finish} = await fixture('readFail');
+    if (scenario === '无原声') await run("voiceSaveText('合成终稿')");
+    else await finish();
+    calls.mode = 'ok';
+    await run('checkNote()');
+    run("lifeNotes().edit(firstNote().id, '改一')");
+    calls.duringPut = body => {
+      if (!body.version) run("lifeNotes().edit(firstNote().id, '改二')");
+      else if (scenario === '又改一次' && body.version === 1) run("lifeNotes().edit(firstNote().id, '改三')");
+    };
+    const send = () => run('lifeNotes().save(firstNote().id)');
+    if (scenario === '首笔晚回执') calls.mode = 'late503';
+    await send();
+    if (scenario === '首笔晚回执') {
+      calls.mode = 'ok';
+      await run('checkNote()');
+    }
+    assert.equal(run('firstNote().dirty'), true);
+    assert.deepEqual(calls.notices, []);
+    if (scenario === '切换账号') calls.mode = 'switch';
+    if (scenario === '保存失败') calls.mode = 'unknown';
+    if (scenario === '晚回执') calls.mode = 'late503';
+    if (scenario === '删除') {
+      run(`const oldTransport = apiNetwork;
+        apiNetwork = async (path, options) => options?.method === 'DELETE'
+          ? {...firstNote(), text:firstNote().serverText, version:2, deleted:true, can_edit:true, label:null, labels_version:3,
+             created_at:firstNote().createdAt, updated_at:firstNote().updatedAt, content_hash:'deleted'} : oldTransport(path, options);
+        const oldOffline = getOfflineRuntime();
+        getOfflineRuntime = () => ({...oldOffline, flushDrafts:async()=>{}, purgeUserDeletedNoteDrafts:async()=>{}})`);
+      await run('lifeNotes().deleteEntry(firstNote().id)');
+      assert.equal(run('firstNote().deleted'), true);
+    } else await send();
+    if (scenario === '晚回执' || scenario === '又改一次') {
+      assert.deepEqual(calls.notices, []);
+      calls.mode = 'ok';
+      if (scenario === '晚回执') await run('checkNote()');
+      else await send();
+    }
+    const notified = ['直接成功','首笔晚回执','晚回执','又改一次'].includes(scenario);
+    assert.deepEqual(calls.notices, notified ? ['修改后的文字已保存，原声未归档。'] : []);
+    assert.equal(calls.writes.length, scenario === '又改一次' ? 3 : scenario === '删除' ? 1 : 2);
+    if (notified) {
+      run("lifeNotes().edit(firstNote().id, '普通改字')");
+      await send();
+      assert.deepEqual(calls.notices, ['修改后的文字已保存，原声未归档。']);
+    }
+    assert.equal(calls.audio.length, 0);
+  });
+}
