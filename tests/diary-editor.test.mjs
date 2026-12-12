@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {diaryEditorBody, editableVoice, wireDiaryEditor} from '../web/diary-editor.mjs';
+import {diaryEditorBody, editableVoice, wireDiaryEditor,wireDraftReader} from '../web/diary-editor.mjs';
+import {diaryDraft,diaryDraftOwner} from '../web/diary-drafts.mjs';
 
 const day = '2026-12-12', typed = '/diary-inputs/' + day, voice = '/recordings/test';
 const fail = (code,message = '操作未完成',status = 409) => Object.assign(new Error(message),{code,status});
@@ -38,6 +39,62 @@ function browser(t) {
   }
   return rows;
 }
+
+test('本机打字草稿按账号、访问身份、数据范围和日期隔离，不读旧的无范围记录',t=>{
+  const stores=browser(t);
+  const identity={id:'仿真甲',publicBusiness:true},scope='a'.repeat(64);
+  const owner=diaryDraftOwner(identity,{identity,scope});
+  const store=diaryDraft(owner,typed);
+  const legacy={id:'旧草稿',value:'没有范围的内容',version:1};
+  for(const data of stores.values())data.set('haoduoyu:diary-draft:'+JSON.stringify([identity.id,typed]),JSON.stringify(legacy));
+  assert.equal(store.load(),undefined);
+  const ui=editor('text',{text:'',version:0},null,{owner});
+  ui.input.value='留在本机的仿真草稿';ui.input.oninput();ui.root.isConnected=false;
+  assert.equal(store.load().value,ui.input.value);
+  const other={id:'仿真乙',publicBusiness:true},privateUser={id:identity.id};
+  for (const [me,range] of [[other,scope],[privateUser,scope],[identity,'b'.repeat(64)]]) {
+    const another=diaryDraftOwner(me,{identity:me,scope:range});
+    assert.equal(diaryDraft(another,typed).load(),undefined);
+  }
+  assert.equal(diaryDraftOwner(identity,{identity:other,scope}),null);
+  assert.equal(diaryDraftOwner(identity,{identity:privateUser,scope}),null);
+  assert.equal(diaryDraftOwner(identity,{identity,scope:null}),null);
+  assert.equal(diaryDraft(owner,'/diary-inputs/2026-12-13').load(),undefined);
+  assert.equal(diaryDraft(owner,voice+'/transcript').load(),undefined);
+  assert.equal(ui.calls.length,0);
+});
+
+test('本机旧稿只复制原文，身份变化或换了草稿后旧按钮及原生复制均失效',async t=>{
+  const copies=[],row={value:'  <合成文字>\n第二行  ',id:'仿真草稿'};
+  const original=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  const clipboard={writeText:async value=>{copies.push(value);}};
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{clipboard}});
+  t.after(()=>original?Object.defineProperty(globalThis,'navigator',original):delete globalThis.navigator);
+  const input={select(){this.selected=true}},button={},status={};
+  const root={isConnected:true,querySelector:key=>({textarea:input,button,'[role="status"]':status})[key]};
+  let current=row,closed=0;
+  const open=()=>wireDraftReader({root,row,read:()=>current,close:()=>closed++});
+  open();
+  assert.equal(input.value,row.value);
+  await button.onclick();
+  assert.deepEqual(copies,[row.value]);
+  assert.equal(status.textContent,'已复制');
+  clipboard.writeText=async()=>{throw new Error('模拟禁止剪贴板')};
+  await button.onclick();
+  assert.equal(input.selected,true);
+  assert.match(status.textContent,/手动复制/);
+  clipboard.writeText=async value=>copies.push(value);
+  for (const invalid of [undefined,{...row,id:'别的版本'}]) {
+    current=row;open();current=invalid;
+    let blocked=false;
+    input.oncopy({preventDefault(){blocked=true;}});
+    assert.ok(blocked);
+    assert.equal(input.value,'');
+    await button.onclick();
+  }
+  assert.ok(closed>0);
+  assert.deepEqual(copies,[row.value]);
+});
 
 test('打字稿和转写关框后分别恢复，原版本过期先比较，确认保存后才清本机草稿',async t => {
   const storage = browser(t);

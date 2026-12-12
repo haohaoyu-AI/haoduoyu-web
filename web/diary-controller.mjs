@@ -1,20 +1,50 @@
 import {api} from './core/api.mjs';
 import {$, e, icon} from './core/dom.mjs';
-import {dailyNotesToday} from './core/daily-notes-state.mjs';
-import {state} from './core/state.mjs';
+import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
+import {runtime,state} from './core/state.mjs';
+import {beginModalRequests} from './core/requests.mjs';
+import {getOfflineRuntime} from './offline/runtime.mjs';
 import {openModal, closeModal} from './ui/modal.mjs';
 import {toast} from './ui/toast.mjs';
 import {recordingLibraryHooks} from './recording-hooks.mjs';
 import {dayData, diaryList, monthData, inputPath, todayHit,reviewDiaryVoice} from './diary-data.mjs';
 import {audioPosition,audioSource,canPlay,learnDuration,recordingMessage} from './drive-recordings.mjs';
 import {previewMs,wireSeek} from './audio-seek.mjs';
-import {diaryEditorBody,editableVoice,wireDiaryEditor} from './diary-editor.mjs';
+import {diaryDraft,diaryDraftOwner} from './diary-drafts.mjs';
+import {diaryEditorBody,editableVoice,wireDiaryEditor,wireDraftReader} from './diary-editor.mjs';
 import {diaryDay, diaryMonths, diarySearch, audioTime} from './pages/diary.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay;
 function active(view) {
   return view === current && state.page === 'diary' && view.root.isConnected;
+}
+const draftOwner = () => diaryDraftOwner(state.me,getOfflineRuntime()?.state);
+function sameOwner(view) {
+  return view.owner && state.diaryPage && view.epoch === runtime.sessionEpoch && view.owner === draftOwner();
+}
+function pastDraft(view,date) {
+  if (!active(view) || !sameOwner(view) || view.mode !== 'day' || view.date !== date ||
+      !validDailyNotesDate(date) || date >= dailyNotesToday()) return;
+  const row = diaryDraft(view.owner,inputPath(date)).load();
+  if (row?.value.trim()) return row;
+}
+function viewDraft(view,target) {
+  const date = view.date;
+  const read = () => pastDraft(view,date);
+  const row = read();
+  if (!row) { target.remove(); return; }
+  openModal(date + ' · 本机草稿',`<div class="dj-editor" data-draft-reader>
+    <textarea class="input" rows="9" aria-label="本机草稿" readonly></textarea>
+    <button type="button" class="btn primary">复制草稿</button><p class="form-message" role="status"></p></div>`);
+  const root = $('[data-draft-reader]');
+  const {signal} = beginModalRequests().controller;
+  view.reader = root;
+  wireDraftReader({root,row,read,close:closeModal});
+  signal.addEventListener('abort',() => {
+    $('textarea',root).value = '';
+    view.reader = null;
+  },{once:true});
 }
 function tools(view) {
   const search = view.mode === 'search', months = view.mode === 'months';
@@ -58,7 +88,10 @@ async function paint(view, {quiet=false, append=false} = {}) {
     if (quiet) view.player?.dispose();
     const render = {day:diaryDay, months:diaryMonths, search:diarySearch}[view.mode];
     view.data = data;
-    if (view.mode === 'day' && view.date === view.today) view.todayData = data;
+    if (view.mode === 'day') {
+      if (view.date === view.today) view.todayData = data;
+      else data.hasDraft = Boolean(pastDraft(view,view.date));
+    }
     results.innerHTML = render(view,data);
     if (view.id && data.entries?.length > 1) {
       const target = [...results.querySelectorAll('[data-entry]')].find(node => node.dataset.entry === view.id);
@@ -89,13 +122,22 @@ function searchDiary(view) {
   view.results.innerHTML = '';
   view.timer = setTimeout(() => { if (active(view)) void paint(view); },300);
 }
-export function mountDiary() {
+export function mountDiary(signal) {
   current?.player?.dispose();
   current?.request?.abort();
   clearTimeout(current?.timer);
   const root = $('#diary'), today = dailyNotesToday();
-  const view = {root, field:$('input',root), results:$('.dj-results',root), today, year:today.slice(0,4), month:today.slice(0,7)};
+  const view = {root, field:$('input',root), results:$('.dj-results',root), today, year:today.slice(0,4), month:today.slice(0,7),
+    owner:draftOwner(),epoch:runtime.sessionEpoch};
   current = view;
+  if (view.owner) {
+    const dismiss = () => {
+      $('[data-dj="draft"]',root)?.remove();
+      if (view.reader?.isConnected) closeModal();
+    };
+    const unsubscribe = getOfflineRuntime().subscribe(() => { if (!sameOwner(view)) dismiss(); });
+    signal.addEventListener('abort',() => { unsubscribe(); dismiss(); },{once:true});
+  }
   view.field.addEventListener('input',event => { if (!event.isComposing) searchDiary(view); });
   view.field.addEventListener('compositionend',() => searchDiary(view));
   root.addEventListener('click',event => {
@@ -146,6 +188,7 @@ async function reviewVoice(view,target,confirm) {
 async function diaryAction(view,target,event) {
   const {dj, date, id, value} = target.dataset;
   if (dj === 'day') return showDay(view,date,id);
+  if (dj === 'draft') return viewDraft(view,target);
   if (dj === 'today' || dj === 'cancel') return showDay(view,dailyNotesToday());
   if (dj === 'voice') {
     $('audio',view.root)?.pause();
@@ -200,7 +243,8 @@ function editField(view,kind,voice) {
   openModal(label,diaryEditorBody(editor,field,date));
   const root = $('.dj-editor');
   if ($('textarea',root)) $('textarea',root).value = value;
-  wireDiaryEditor({root,field,path,record,request:api,owner:state.me?.id,onFailed:message => toast(message,true),onSaved:(message,saved) => {
+  const owner = field === 'text' ? (sameOwner(view) ? view.owner : null) : state.me?.id;
+  wireDiaryEditor({root,field,path,record,request:api,owner,onFailed:message => toast(message,true),onSaved:(message,saved) => {
     if (root.isConnected) closeModal();
     toast(message);
     if (!active(view) || view.mode !== 'day' || view.date !== date) return;

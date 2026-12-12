@@ -1881,6 +1881,10 @@ button.rl-time { text-align:left; }
 .dj-card, .dj-tl, .dj-results, .dj, .dj-editor { grid-template-columns:minmax(0,1fr); }
 .dj-editor { display:grid; gap:12px; }
 body:has(#overlay .dj-editor, #overlay .dj-results) #app-voice-button { display:none; }
+@media (max-width:767px) {
+  /* 旧日记已有顶部录音入口。按住和录音时仍由原按钮接收松手、取消和停止。 */
+  body:has(#diary .dj-ctabar) #app-voice-button:not(.is-recording, :active) { display:none; }
+}
 .dj-editor textarea { height:auto; min-height:180px; resize:vertical; }
 .dj-editor .form-message:empty, .dj-editor [hidden] { display:none !important; }
 .dj-recovery { font-size:14px; color:var(--color-text-secondary); line-height:1.6; }

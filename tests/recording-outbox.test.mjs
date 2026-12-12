@@ -577,7 +577,7 @@ test('较旧的改名确认晚到，不覆盖更新的名字、搜索结果或�
   assert.match(run('titleList.innerHTML'),/较新的标题/);
   for(const change of [
     "ui.query='新搜索';ui.days=[{day:row.date,items:[{...site,title:'新搜索结果'}]}]",
-    "ui.deleted=true;ui.days[0].items[0].deleted_at=123", 'ui.days[0].items[0].deleted_at=123', 'ui.days=[]'
+    "ui.deleted=true;ui.days[0].items[0].deleted_at=123", 'ui.days[0].items[0].deleted_at=123'
   ]){
     const app=await waitToRename();
     const pending=app.run("rename('site')");
@@ -587,6 +587,34 @@ test('较旧的改名确认晚到，不覆盖更新的名字、搜索结果或�
     app.run('acknowledge()');await pending;
     assert.equal(snapshot(),before,change);
     assert.deepEqual(app.shared.requests,[]);
+  }
+});
+
+test('搜索结果或日期范围外的录音连改两次，详情用新名字和版本，列表不添回旧条目',async()=>{
+  for (const enabled of [false,true]) for (const query of ['合成','']) {
+    const {run,shared}=await waitToRename(enabled);
+    shared.query=query;
+    run(`ui.query=shared.query;
+      const originalRenameApi=api;
+      api=(path,options)=>{
+        if(path.split('?')[0]==='/recordings')return Promise.resolve({days:[]});
+        if(path.startsWith('/drive-archive/recordings?')&&!path.includes('drive_path='))return Promise.resolve({items:[]});
+        return originalRenameApi(path,options);
+      }`);
+    for (const [i,title] of ['改后的标题','第二次改名'].entries()) {
+      shared.title=title;
+      const pending=run("window.prompt=()=>shared.title;rename('site')");
+      assert.equal(run(`receipts[${i}].version`),i+1);
+      run(`acknowledge(${i})`);await pending;
+      assert.equal(run('ui.detail.title'),title);
+      assert.equal(run('ui.detail.version'),i+2);
+      assert.ok(run('pane.innerHTML').includes(title));
+      assert.equal(run('ui.days.length'),0);
+      assert.doesNotMatch(run('titleList.innerHTML'),/rl-item/);
+      assert.equal(run('ui.query'),query);
+    }
+    assert.deepEqual(shared.notices,[]);
+    assert.deepEqual(shared.calls,[]);
   }
 });
 

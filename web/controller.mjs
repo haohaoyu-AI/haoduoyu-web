@@ -209,7 +209,7 @@ async function renderPage({foreground = false, signal} = {}) {
         await loadAiReports({resetDate:!foreground, silent:foreground, signal});
         break;
       case "diary":
-        if (!foreground) await mountDiary();
+        if (!foreground) await mountDiary(context.controller.signal);
         break;
       case "ideas":
         html = await loadIdeas(context);

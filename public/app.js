@@ -4626,7 +4626,7 @@ async function discardSelectedDraft({ db, getScope, getGeneration, pending }, sn
     return true;
   });
 }
-function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.now, draftOwner = crypto.randomUUID() }) {
+function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.now, draftOwner: draftOwner2 = crypto.randomUUID() }) {
   const pending = /* @__PURE__ */ new Set();
   async function write2(rows2) {
     const owner2 = getScope(), generation = getGeneration();
@@ -4641,7 +4641,7 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
       active6();
       for (const [index, row] of clean.entries()) {
         const identity5 = row.kind === "legacy" ? row.category + ":" + row.date : row.id;
-        const key = entityKey(owner2, "draft:" + row.kind + ":" + identity5 + ":" + draftOwner);
+        const key = entityKey(owner2, "draft:" + row.kind + ":" + identity5 + ":" + draftOwner2);
         const recovered = rows2[index].recoveryProof;
         if (row.kind === "note_entry" && unresolved(row) && recovered && typeof recovered.key === "string" && typeof recovered.write_id === "string") {
           const source = await tx.get("meta", recovered.key), original = source?.data;
@@ -4653,7 +4653,7 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
           key,
           scope: owner2,
           draft_kind: row.kind,
-          draft_owner: draftOwner,
+          draft_owner: draftOwner2,
           data: row,
           saved_at: now(),
           write_id: crypto.randomUUID()
@@ -13040,6 +13040,10 @@ var init_audio_seek = __esm({
 });
 
 // web/diary-drafts.mjs
+function diaryDraftOwner(me, local) {
+  if (!me?.id || !local?.scope || local.identity?.id !== me.id || local.identity.publicBusiness === true !== (me.publicBusiness === true)) return null;
+  return JSON.stringify([me.id, me.publicBusiness === true, local.scope]);
+}
 function diaryDraft(owner2, path) {
   const key = "haoduoyu:diary-draft:" + JSON.stringify([owner2, path]);
   function read2(store) {
@@ -13095,6 +13099,30 @@ function diaryEditorBody(editor, field2, date2) {
       <button type="button" class="btn" data-keep>保留我的文字</button>
       <button type="button" class="btn" data-use>改用网站版本</button></div>${recovery}</div>`;
 }
+function wireDraftReader({ root: root3, row, read: read2, close }) {
+  const input = $("textarea", root3), button3 = $("button", root3), status = $('[role="status"]', root3);
+  input.value = row.value;
+  function valid3(event) {
+    const latest2 = root3.isConnected && read2();
+    if (latest2?.id === row.id && latest2.value === row.value) return true;
+    event?.preventDefault();
+    input.value = "";
+    if (root3.isConnected) close();
+    return false;
+  }
+  input.oncopy = input.oncut = input.ondragstart = input.onfocus = valid3;
+  button3.onclick = async () => {
+    if (!valid3()) return;
+    try {
+      await navigator.clipboard.writeText(row.value);
+      if (valid3()) status.textContent = "已复制";
+    } catch {
+      if (!valid3()) return;
+      input.select();
+      status.textContent = "请选中文字后手动复制。";
+    }
+  };
+}
 function saveProblem(err, record) {
   if (err.code === "PRIVATE_TEXT") {
     const types3 = ["密码", "证件号码", "银行卡号", "接口密钥"].filter((type) => err.message.includes(type));
@@ -13143,7 +13171,10 @@ function wireDiaryEditor(options3) {
     button3.textContent = clearing() ? "清空打字稿" : "保存";
   }
   function remember() {
-    if (!draft3) return;
+    if (!draft3) {
+      if (writing && owner2 === null) error2.textContent = "暂时无法在这台设备上保留草稿，请先复制文字。";
+      return;
+    }
     row = { id: crypto.randomUUID(), value: input.value, version: record?.version ?? null };
     if (!panel2.hidden) row.version = null;
     if (!draft3.write(row)) error2.textContent = "设备无法保留草稿，刷新或离开网站前请先复制文字。";
@@ -13335,7 +13366,7 @@ function dayContent(data3, date2, now) {
   const entryText = entries.map((item) => archiveEntry(item) + (entries.length > 1 ? driveLink(item) : "")).join("");
   const audio = recordings2.length ? `<div class="dj-sec">${now ? "今天" : "这天"}的录音<small>${recordings2.every(canPlay) ? "点一下就能听" : ""}</small></div>
     ${recordings2.map((item, i) => audioRow(item, i, now)).join("")}${recordings2.some(canPlay) ? '<audio preload="none"></audio>' : ""}` : "";
-  const pastLinks = (date2 ? notesLink(date2, count3, false) : "") + (entries.length === 1 ? driveLink(entries[0]) : "");
+  const pastLinks = (date2 ? notesLink(date2, count3, false) : "") + (entries.length === 1 ? driveLink(entries[0]) : "") + (data3.hasDraft ? '<button class="dj-btn" data-dj="draft">查看本机草稿</button>' : "");
   const actions2 = `<button class="dj-btn" data-dj="voice">${icon("mic")}接着说</button>
     <button class="dj-btn" data-dj="edit">${icon("edit", 15)}${!input?.text && !recordings2.some(editableVoice) ? "打字写" : "改文字"}</button>`;
   return (now ? todayInfo(data3) : "") + entryText + body2(input?.text) + voices + (!entryText && !voices && !input?.text && !data3.warnings.length ? '<p class="muted">这天还没有日记。</p>' : "") + audio + `<div class="dj-links">${now ? actions2 : pastLinks}</div>`;
@@ -13417,6 +13448,34 @@ __export(diary_controller_exports, {
 function active5(view4) {
   return view4 === current2 && state.page === "diary" && view4.root.isConnected;
 }
+function sameOwner(view4) {
+  return view4.owner && state.diaryPage && view4.epoch === runtime.sessionEpoch && view4.owner === draftOwner();
+}
+function pastDraft(view4, date2) {
+  if (!active5(view4) || !sameOwner(view4) || view4.mode !== "day" || view4.date !== date2 || !validDailyNotesDate(date2) || date2 >= dailyNotesToday()) return;
+  const row = diaryDraft(view4.owner, inputPath(date2)).load();
+  if (row?.value.trim()) return row;
+}
+function viewDraft(view4, target) {
+  const date2 = view4.date;
+  const read2 = () => pastDraft(view4, date2);
+  const row = read2();
+  if (!row) {
+    target.remove();
+    return;
+  }
+  openModal(date2 + " · 本机草稿", `<div class="dj-editor" data-draft-reader>
+    <textarea class="input" rows="9" aria-label="本机草稿" readonly></textarea>
+    <button type="button" class="btn primary">复制草稿</button><p class="form-message" role="status"></p></div>`);
+  const root3 = $("[data-draft-reader]");
+  const { signal } = beginModalRequests().controller;
+  view4.reader = root3;
+  wireDraftReader({ root: root3, row, read: read2, close: closeModal });
+  signal.addEventListener("abort", () => {
+    $("textarea", root3).value = "";
+    view4.reader = null;
+  }, { once: true });
+}
 function tools(view4) {
   const search = view4.mode === "search", months = view4.mode === "months";
   const toggle = $('[data-dj="months"]', view4.root);
@@ -13459,7 +13518,10 @@ async function paint(view4, { quiet = false, append = false } = {}) {
     if (quiet) view4.player?.dispose();
     const render2 = { day: diaryDay, months: diaryMonths, search: diarySearch }[view4.mode];
     view4.data = data3;
-    if (view4.mode === "day" && view4.date === view4.today) view4.todayData = data3;
+    if (view4.mode === "day") {
+      if (view4.date === view4.today) view4.todayData = data3;
+      else data3.hasDraft = Boolean(pastDraft(view4, view4.date));
+    }
     results.innerHTML = render2(view4, data3);
     if (view4.id && data3.entries?.length > 1) {
       const target = [...results.querySelectorAll("[data-entry]")].find((node4) => node4.dataset.entry === view4.id);
@@ -13498,13 +13560,35 @@ function searchDiary(view4) {
     if (active5(view4)) void paint(view4);
   }, 300);
 }
-function mountDiary() {
+function mountDiary(signal) {
   current2?.player?.dispose();
   current2?.request?.abort();
   clearTimeout(current2?.timer);
   const root3 = $("#diary"), today2 = dailyNotesToday();
-  const view4 = { root: root3, field: $("input", root3), results: $(".dj-results", root3), today: today2, year: today2.slice(0, 4), month: today2.slice(0, 7) };
+  const view4 = {
+    root: root3,
+    field: $("input", root3),
+    results: $(".dj-results", root3),
+    today: today2,
+    year: today2.slice(0, 4),
+    month: today2.slice(0, 7),
+    owner: draftOwner(),
+    epoch: runtime.sessionEpoch
+  };
   current2 = view4;
+  if (view4.owner) {
+    const dismiss = () => {
+      $('[data-dj="draft"]', root3)?.remove();
+      if (view4.reader?.isConnected) closeModal();
+    };
+    const unsubscribe = getOfflineRuntime().subscribe(() => {
+      if (!sameOwner(view4)) dismiss();
+    });
+    signal.addEventListener("abort", () => {
+      unsubscribe();
+      dismiss();
+    }, { once: true });
+  }
   view4.field.addEventListener("input", (event) => {
     if (!event.isComposing) searchDiary(view4);
   });
@@ -13561,6 +13645,7 @@ async function reviewVoice(view4, target, confirm2) {
 async function diaryAction(view4, target, event) {
   const { dj, date: date2, id: id2, value } = target.dataset;
   if (dj === "day") return showDay(view4, date2, id2);
+  if (dj === "draft") return viewDraft(view4, target);
   if (dj === "today" || dj === "cancel") return showDay(view4, dailyNotesToday());
   if (dj === "voice") {
     $("audio", view4.root)?.pause();
@@ -13612,7 +13697,8 @@ function editField(view4, kind, voice) {
   openModal(label, diaryEditorBody(editor, field2, date2));
   const root3 = $(".dj-editor");
   if ($("textarea", root3)) $("textarea", root3).value = value;
-  wireDiaryEditor({ root: root3, field: field2, path, record, request: api, owner: state.me?.id, onFailed: (message2) => toast(message2, true), onSaved: (message2, saved) => {
+  const owner2 = field2 === "text" ? sameOwner(view4) ? view4.owner : null : state.me?.id;
+  wireDiaryEditor({ root: root3, field: field2, path, record, request: api, owner: owner2, onFailed: (message2) => toast(message2, true), onSaved: (message2, saved) => {
     if (root3.isConnected) closeModal();
     toast(message2);
     if (!active5(view4) || view4.mode !== "day" || view4.date !== date2) return;
@@ -13741,22 +13827,26 @@ function playDiary(view4, button3, event) {
   };
   play(0, 0);
 }
-var current2, pendingDay;
+var current2, pendingDay, draftOwner;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
     init_api();
     init_dom();
     init_daily_notes_state();
     init_state();
+    init_requests();
+    init_runtime();
     init_modal();
     init_toast();
     init_recording_hooks();
     init_diary_data();
     init_drive_recordings();
     init_audio_seek();
+    init_diary_drafts();
     init_diary_editor();
     init_diary();
     init_diary();
+    draftOwner = () => diaryDraftOwner(state.me, getOfflineRuntime()?.state);
   }
 });
 
@@ -15509,8 +15599,8 @@ async function rename(id2) {
   }
   const matchingRow = () => {
     if (ui.query !== query || ui.deleted !== deleted2 || (saved.deleted_at ?? null) !== deletedAt) return;
-    const row2 = allItems().find((item) => item.id === id2);
-    if (row2 && row2.version <= saved.version && (row2.deleted_at ?? null) === deletedAt) return row2;
+    const row2 = allItems().find((item) => item.id === id2) ?? saved;
+    if (row2.version <= saved.version && (row2.deleted_at ?? null) === deletedAt) return row2;
   };
   const row = matchingRow();
   if (!row) return;
@@ -23603,7 +23693,7 @@ async function renderPage({ foreground = false, signal } = {}) {
         await loadAiReports({ resetDate: !foreground, silent: foreground, signal });
         break;
       case "diary":
-        if (!foreground) await mountDiary();
+        if (!foreground) await mountDiary(context.controller.signal);
         break;
       case "ideas":
         html = await loadIdeas(context);

@@ -1,6 +1,13 @@
 // 草稿只在本机保留。当前窗口优先读自己的版本，重新打开 App 时再读这台设备上最近写的版本。
 const volatileDrafts = new Map();
 
+// 同一设备可能切换账号、公开访问身份或数据范围。没有范围的旧记录保留原样，不猜归属。
+export function diaryDraftOwner(me, local) {
+  if (!me?.id || !local?.scope || local.identity?.id !== me.id ||
+      (local.identity.publicBusiness === true) !== (me.publicBusiness === true)) return null;
+  return JSON.stringify([me.id,me.publicBusiness === true,local.scope]);
+}
+
 export function diaryDraft(owner,path) {
   const key = 'haoduoyu:diary-draft:' + JSON.stringify([owner,path]);
   function read(store) {

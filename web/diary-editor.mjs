@@ -16,6 +16,32 @@ export function diaryEditorBody(editor,field,date) {
 }
 export const editableVoice = row => row.transcript && row.status === 'done' && row.audio_store !== 'drive' && row.drive_state !== 'done';
 
+// 旧日期只读本机草稿，不连接编辑框的保存、恢复和清空流程。
+export function wireDraftReader({root,row,read,close}) {
+  const input = $('textarea',root), button = $('button',root), status = $('[role="status"]',root);
+  input.value = row.value;
+  function valid(event) {
+    const latest = root.isConnected && read();
+    if (latest?.id === row.id && latest.value === row.value) return true;
+    event?.preventDefault();
+    input.value = '';
+    if (root.isConnected) close();
+    return false;
+  }
+  input.oncopy = input.oncut = input.ondragstart = input.onfocus = valid;
+  button.onclick = async () => {
+    if (!valid()) return;
+    try {
+      await navigator.clipboard.writeText(row.value);
+      if (valid()) status.textContent = '已复制';
+    } catch {
+      if (!valid()) return;
+      input.select();
+      status.textContent = '请选中文字后手动复制。';
+    }
+  };
+}
+
 function saveProblem(err,record) {
   if (err.code === 'PRIVATE_TEXT') {
     // 只显示类型，避免把疑似凭据再写进提示。
@@ -67,7 +93,10 @@ export function wireDiaryEditor(options) {
     button.textContent = clearing() ? '清空打字稿' : '保存';
   }
   function remember() {
-    if (!draft) return;
+    if (!draft) {
+      if (writing && owner === null) error.textContent = '暂时无法在这台设备上保留草稿，请先复制文字。';
+      return;
+    }
     row = {id:crypto.randomUUID(),value:input.value,version:record?.version ?? null};
     if (!panel.hidden) row.version = null;
     if (!draft.write(row)) error.textContent = '设备无法保留草稿，刷新或离开网站前请先复制文字。';

@@ -118,7 +118,8 @@ function dayContent(data, date, now) {
   const entryText = entries.map(item => archiveEntry(item) + (entries.length > 1 ? driveLink(item) : '')).join('');
   const audio = recordings.length ? `<div class="dj-sec">${now ? '今天' : '这天'}的录音<small>${recordings.every(canPlay) ? '点一下就能听' : ''}</small></div>
     ${recordings.map((item,i) => audioRow(item,i,now)).join('')}${recordings.some(canPlay) ? '<audio preload="none"></audio>' : ''}` : '';
-  const pastLinks = (date ? notesLink(date,count,false) : '') + (entries.length === 1 ? driveLink(entries[0]) : '');
+  const pastLinks = (date ? notesLink(date,count,false) : '') + (entries.length === 1 ? driveLink(entries[0]) : '') +
+    (data.hasDraft ? '<button class="dj-btn" data-dj="draft">查看本机草稿</button>' : '');
   const actions = `<button class="dj-btn" data-dj="voice">${icon('mic')}接着说</button>
     <button class="dj-btn" data-dj="edit">${icon('edit',15)}${!input?.text && !recordings.some(editableVoice) ? '打字写' : '改文字'}</button>`;
   return (now ? todayInfo(data) : '') + entryText + body(input?.text) + voices +

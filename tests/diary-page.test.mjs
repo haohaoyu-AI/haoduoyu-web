@@ -11,6 +11,18 @@ import {archiveCard,audioPosition,audioSource,canPlay,combineRecordings,learnDur
   recordingGroups,recordingMessage,transcriptMs,withAudio} from '../web/drive-recordings.mjs';
 
 const today='2026-12-12',date='2026-12-11';
+test('旧日期未建日记也能查看本机草稿，无草稿或今天不加入口',()=>{
+  const empty={entries:[],recordings:[],warnings:[]};
+  const old=diaryDay({date,today},{...empty,hasDraft:true});
+  assert.match(old,/这天还没有日记/);
+  assert.match(old,/data-dj="draft">查看本机草稿/);
+  assert.doesNotMatch(diaryDay({date,today},empty),/本机草稿/);
+  const now=diaryDay({date:today,today},{...empty,hasDraft:true});
+  assert.doesNotMatch(now,/本机草稿/);
+  assert.match(now,/用语音写今天的日记/);
+  assert.match(now,new RegExp('data-date="'+date+'" aria-label="前一天"'));
+});
+
 test('归档块、时间、重复标题和旧 PDF 只整理显示，保留原文及链接',()=>{
   const title='仿真小岛',id='simulated',hash='a'.repeat(64);
   const original=`---\ncssclasses:\n  - synced-diary\n---\n# 2026年12月11日 星期五 · 8分 · ${title}

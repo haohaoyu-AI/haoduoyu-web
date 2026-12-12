@@ -1517,8 +1517,9 @@ async function rename(id) {
   // 改名回执属于列表。即使已返回或切条，也只替换这一行的名字和版本，不重画详情。
   const matchingRow = () => {
     if (ui.query !== query || ui.deleted !== deleted || (saved.deleted_at ?? null) !== deletedAt) return;
-    const row = allItems().find(item => item.id === id);
-    if (row && row.version <= saved.version && (row.deleted_at ?? null) === deletedAt) return row;
+    // 搜索或翻页后详情可能仍在，列表没有这一行就只核对回执，不把它插回列表。
+    const row = allItems().find(item => item.id === id) ?? saved;
+    if (row.version <= saved.version && (row.deleted_at ?? null) === deletedAt) return row;
   };
   const row = matchingRow();
   if (!row) return;
