@@ -305,3 +305,19 @@ test('a fully offline list still shows recordings that have not uploaded', async
   assert.equal(app.run('ui.days[0].items[0].localPending'), true);
   assert.equal(app.rows.has('rec:1'), true, 'the failed upload stays on the device');
 });
+
+test('按住说话的原声归档中切换账号，不展示或补传给新账号', async () => {
+  const app = await client();
+  await app.run(`init_recording_library(); state.recordingLibrary = true; refresh = async () => {};
+    const sendBeforeSwitch = api;
+    api = async () => { state.me.id = 'other'; };
+    archiveHeld({blob:new Blob(['test']), startedAt:1, durationMs:1000, text:'合成终稿', noteId:'note'})`);
+  assert.equal(app.rows.size, 1);
+  assert.equal((await app.run('localCards()')).length, 0);
+  await app.run('api = sendBeforeSwitch; flushOutbox()');
+  assert.equal(app.shared.calls.length, 0);
+  await app.run("state.me.id = 'owner'; flushOutbox()");
+  assert.equal(app.shared.calls[0].body.note_entry_id, 'note');
+  assert.equal(app.shared.calls[1].bytes, 'test');
+  assert.equal(app.rows.size, 0);
+});
