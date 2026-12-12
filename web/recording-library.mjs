@@ -4,7 +4,7 @@ import { monitorRecording, recordingActivity, recordingLevel } from './recording
 import { api } from './core/api.mjs';
 import { isRequestAbort } from './core/requests.mjs';
 import { archiveCategory, archiveRows, audioPosition, audioSource, canPlay, learnDuration,
-  recordingGroups, recordingMessage, resolveRecording, sourceOf, transcriptMs } from './drive-recordings.mjs';
+  recordingGroups, recordingMessage, resolveRecording, resolveRecordingAudio, sourceOf, transcriptMs } from './drive-recordings.mjs';
 import { previewMs, wireSeek } from './audio-seek.mjs';
 import { state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
@@ -56,6 +56,7 @@ const ui = {
 };
 let installed = false, badgeStarted = false, ticket = 0, paneKey = '', searchTimer = 0, busy = false;
 let draft = null, rec = null, pendingDelete = null;
+let detailController = null;
 
 function icon(name, size = 18, width = 2) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" `
@@ -112,6 +113,9 @@ function formatDuration(ms) {
   if (m && s) return m + '分' + String(s).padStart(2, '0') + '秒';
   if (m) return m + '分';
   return s + '秒';
+}
+function durationSuffix(ms, separator) {
+  return Number.isFinite(ms) && ms > 0 ? separator + esc(formatDuration(ms)) : '';
 }
 function stampToSeconds(at) {
   const parts = String(at || '').split(':').map(Number);
@@ -250,6 +254,7 @@ function render(root) {
   applyDetailChrome();
 }
 function clearHeader() {
+  detailController?.abort();
   document.querySelector('#page-header')?.removeAttribute('data-rl-detail');
   libraryRoot()?.classList.remove('is-detail');
 }
@@ -311,6 +316,7 @@ function applyRecordingMetrics(root) {
   }
 }
 function clearSelection() {
+  detailController?.abort();
   ui.selected = '';
   ui.detail = null;
   paneKey = '';
@@ -429,7 +435,7 @@ function paintPane() {
     <div class="rl-item-top">${modeChip(detail.mode)}</div>
     <h2>${esc(itemTitle(detail))}</h2>
     <div class="rl-detail-meta">${esc(when)}
-      ${!audio || detail.duration_ms == null ? '' : ' · ' + esc(formatDuration(detail.duration_ms))}
+      ${durationSuffix(detail.duration_ms, ' · ')}
       ${detail.category ? '' : ' · ' + esc(sourceLabel(detail.source,true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
     ${audio ? playerHtml(detail) : '<p class="rl-note">暂无原声</p>'}
@@ -597,11 +603,12 @@ function paintPlayerTime() {
   bar.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
 }
 
-async function refresh(append) {
+async function refresh(append, active) {
   const mine = ++ticket;
+  const stale = () => mine !== ticket || (active && !active());
   try {
     await flushOutbox();
-    if (mine !== ticket) return;
+    if (stale()) return;
     const params = new URLSearchParams();
     if (ui.deleted) params.set('deleted', '1');
     const q = ui.query.trim();
@@ -612,7 +619,7 @@ async function refresh(append) {
       api('/recordings' + (params.toString() ? '?' + params : ''), { headers: authHeaders() }),
       catalog ? archiveRows(q ? {q} : {}).catch(() => null) : undefined
     ]);
-    if (mine !== ticket) return;
+    if (stale()) return;
     if (catalog) {
       ui.archive = archive || [];
       ui.archiveError = !archive;
@@ -622,7 +629,7 @@ async function refresh(append) {
     ui.more = Boolean(data.more);
     ui.before = data.before || ui.before;
     const locals = await localCards();
-    if (mine !== ticket) return;
+    if (stale()) return;
     const incoming = data.days || [];
     if (!append && locals.length && !ui.deleted && !q) {
       const today = dailyNotesToday();
@@ -639,10 +646,10 @@ async function refresh(append) {
     setDot(ui.failed > 0);
     paintList();
   } catch (error) {
-    if (mine !== ticket) return;
+    if (stale()) return;
     ui.loaded = true;
     const locals = await localCards().catch(() => []);
-    if (mine !== ticket) return;
+    if (stale()) return;
     if (!append && locals.length) {
       const today = dailyNotesToday();
       ui.days = [{ day: today, label: '今天 · ' + monthDay(today) + ' ' + weekday(today), items: locals }];
@@ -663,11 +670,35 @@ function mergeDays(current, extra) {
   }
   return days;
 }
+// 重新打开同一条也要作废上次的查询，不能让迟到的授权结果恢复已撤回的链接。
+function beginDetailRequest(id) {
+  detailController?.abort();
+  detailController = new AbortController();
+  const {signal} = detailController;
+  const root = libraryRoot(), detail = ui.detail, {page, diaryPage, recordingLibrary} = state;
+  const current = (expected = detail) => !signal.aborted && ui.selected === id && ui.detail === expected && state.page === page &&
+    state.diaryPage === diaryPage && state.recordingLibrary === recordingLibrary && root === libraryRoot() && !root?.hidden && root?.isConnected !== false;
+  return {current, options:{headers:authHeaders(), signal}};
+}
+function displayDetail(detail) {
+  ui.detail = detail;
+  paneKey = '';
+  if (detail.audio_store === 'drive' && state.diaryPage) {
+    const cached = ui.archive.find(row => detail.archiveId ? row.archiveId === detail.archiveId :
+      detail.drive_path && row.drive_path === detail.drive_path);
+    if (cached?.audio.length && !canPlay(detail)) {
+      Object.assign(cached,{audio:[],audio_count:0,status_label:'暂无原声'});
+      paintList();
+    }
+  }
+  paintPane();
+}
 async function openItem(id) {
   ui.selected = id;
   ui.detail = null;
   ui.tab = 'ai';
   paneKey = '';
+  const {current, options} = beginDetailRequest(id);
   const local = findItem(id);
   paintList();
   if (local?.localOnly) {
@@ -677,19 +708,13 @@ async function openItem(id) {
   }
   try {
     // 录音库列表可能早已打开，进入详情时重新取可播范围。
-    const detail = state.diaryPage && local ? await resolveRecording({...local,archiveAudio:null},{headers:authHeaders()})
-      : await api('/recordings/' + id, { headers: authHeaders() });
-    if (ui.selected !== id) return;
+    const detail = state.diaryPage && local ? await resolveRecording({...local,archiveAudio:null},options)
+      : await api('/recordings/' + id, options);
+    if (!current()) return;
     if (detail.readOnly && !detail.markdown) ui.tab = 'text';
-    ui.detail = detail;
-    const cached = local?.archiveId && ui.archive.find(row => row.archiveId === local.archiveId);
-    if (cached?.audio.length && detail.audio_store === 'drive' && !canPlay(detail)) {
-      Object.assign(cached,{audio:[],audio_count:0,status_label:'暂无原声'});
-      paintList();
-    }
-    paintPane();
+    displayDetail(detail);
   } catch (error) {
-    toast(error?.message || '没有打开这条录音', true);
+    if (current() && !isRequestAbort(error)) toast(error?.message || '没有打开这条录音', true);
   }
 }
 async function retryItem(id) {
@@ -738,7 +763,7 @@ async function removeItem(item) {
 }
 function askDelete(id) {
   const item = (ui.detail?.id === id ? ui.detail : null) || findItem(id);
-  if (!item) return;
+  if (!item || item.readOnly || id.startsWith('archive:')) return;
   pendingDelete = item;
   let layer = document.getElementById('rl-dialog-layer');
   if (!layer) {
@@ -748,7 +773,7 @@ function askDelete(id) {
   }
   layer.innerHTML = `<div class="rl-backdrop" data-rl-action="cancel"></div><div class="rl-dialog" role="dialog" aria-modal="true">
     <h3>删除这条录音？</h3>
-    <p>「${esc(itemTitle(item))}」，${esc(clock(item.started_at))} 录的，${esc(formatDuration(item.duration_ms))}。<br>音频会放进「最近删除」，<b>30 天内能找回</b>，之后才真正删掉。</p>
+    <p>「${esc(itemTitle(item))}」，${esc(clock(item.started_at))} 录的${durationSuffix(item.duration_ms,'，')}。<br>音频会放进「最近删除」，<b>30 天内能找回</b>，之后才真正删掉。</p>
     <div class="rl-actions"><button class="btn" type="button" data-rl-action="cancel">先不删</button>
       <button class="btn rl-solid-danger" type="button" data-rl-action="confirm-delete">${icon('trash', 16)}删除</button></div></div>`;
 }
@@ -1357,7 +1382,7 @@ function onClick(event) {
   if (action === 'stop') { void stopRecording(); return; }
   if (action === 'collapse') { document.querySelector('#rl-rec-layer .rl-rec')?.classList.toggle('is-collapsed'); return; }
   if (action === 'open') { void openItem(target.dataset.id); return; }
-  if (action === 'back') { ui.selected = ''; ui.detail = null; paneKey = ''; paintList(); return; }
+  if (action === 'back') { clearSelection(); paintList(); return; }
   if (action === 'tab') { ui.tab = target.dataset.tab === 'text' ? 'text' : 'ai'; paneKey = ''; paintPane(); return; }
   if (action === 'confirm-content') {
     if (busy) return;
@@ -1377,7 +1402,7 @@ function onClick(event) {
     return;
   }
   if (action === 'more') { void refresh(true); return; }
-  if (action === 'deleted') { ui.deleted = !ui.deleted; ui.before = ''; ui.selected = ''; ui.detail = null; paneKey = ''; void refresh(false); return; }
+  if (action === 'deleted') { ui.deleted = !ui.deleted; ui.before = ''; clearSelection(); void refresh(false); return; }
   if (action === 'play') { togglePlay(); return; }
   if (action === 'skip') { seekBy(Number(target.dataset.delta) || 0); return; }
   if (action === 'speed') { cycleSpeed(); return; }
@@ -1455,15 +1480,21 @@ function downloadAudio() {
   }
 }
 async function rename(id) {
-  const detail = ui.detail?.id === id ? ui.detail : findItem(id);
-  if (!detail) return;
+  const detail = ui.detail;
+  if (!detail || detail.id !== id || detail.readOnly || id.startsWith('archive:')) return;
   const title = window.prompt('改个名字', itemTitle(detail));
   if (title == null) return;
+  const {current, options} = beginDetailRequest(id);
   try {
     const saved = await api('/recordings/' + id, { method: 'PATCH', body: { version: detail.version, title: clip(title, 40) } });
-    if (ui.detail?.id === id) { ui.detail = saved; paneKey = ''; }
-    await refresh(false);
-  } catch (error) { toast(error?.message || '没改成', true); }
+    if (!current()) return;
+    const next = state.diaryPage ? await resolveRecordingAudio(saved, options) : saved;
+    if (!current()) return;
+    displayDetail(next);
+    await refresh(false, () => current(next));
+  } catch (error) {
+    if (current() && !isRequestAbort(error)) toast(error?.message || '没改成', true);
+  }
 }
 
 export function install() {

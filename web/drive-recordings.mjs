@@ -71,6 +71,11 @@ export async function resolveRecording(item, options = {}) {
     return withAudio({...archiveCard(row), markdown:row.organized, organized:null, readOnly:true}, row);
   }
   const detail = await api('/recordings/' + encodeURIComponent(item.id), options);
+  return resolveRecordingAudio(detail, options, item);
+}
+
+// 改名返回的详情只有网站的录音信息，必须按当前目录重新查核准的原声。
+export async function resolveRecordingAudio(detail, options, item = {}) {
   if (detail.audio_store !== 'drive') return detail;
   if (!detail.drive_path) return withAudio(detail, null);
   const match = item.archiveAudio && item.drive_path === detail.drive_path

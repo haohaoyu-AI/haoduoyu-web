@@ -386,6 +386,131 @@ test('录音库没链接时只有文字，重开按新范围显示，缺失处�
   assert.equal(run('ui.archive[0].status_label'),'暂无原声');
 });
 
+test('录音详情和删除提示只显示已知的时长，电脑录音和已清原声的随手记仍保留时长',async()=>{
+  const {run,shared}=await playback('haoduoyu');
+  run(`const dialog={remove(){}};
+    document.getElementById=id=>id==='rl-dialog-layer'?dialog:media;
+    const inspectDuration=(mode,ms)=>{
+      const detail=show({id:'site',mode,title:'合成录音',started_at:1,duration_ms:ms,status:'done',
+        source:mode==='long'?'desktop':'app',audio_store:mode==='long'?'drive':'none',segments:[]});
+      askDelete('site'); const prompt=dialog.innerHTML; closeDialog();
+      return {detail,prompt};
+    };`);
+  for (const mode of ['long','note']) {
+    const {detail,prompt}=run(`inspectDuration('${mode}',125000)`);
+    assert.match(detail,/rl-detail-meta[^>]*>[^<]*2分05秒/);
+    assert.match(prompt,/录的，2分05秒。/);
+    assert.doesNotMatch(detail,/rl-player|下载音频/);
+  }
+  for (const value of ['null','undefined','0']) {
+    const {detail,prompt}=run(`inspectDuration('long',${value})`);
+    assert.match(prompt,/录的。/);
+    assert.doesNotMatch(prompt+detail,/0秒|，。/);
+  }
+  assert.deepEqual(shared.calls,[]);
+});
+
+async function renameFixture() {
+  const client=await playback('haoduoyu');
+  client.shared.requests=[];
+  client.run(`state.diaryPage=true; state.page='notes';
+    playRoot.dataset={rlReady:'1'}; playRoot.classList.remove=()=>{};
+    const site={id:'site',mode:'long',source:'app',title:'合成录音',version:1,status:'done',started_at:1,
+      audio_store:'drive',drive_path:'合成目录',segments:[{seq:1,start_ms:0,duration_ms:5000},{seq:3,start_ms:12000,duration_ms:11000}]};
+    const initial={...row,drive_path:site.drive_path};
+    ui.days=[{day:row.date,items:[site]}]; ui.archive=[archiveCard(initial)];
+    show(withAudio(site,initial)); window.prompt=()=> '改后的标题';
+    let saved=site,grants=files,later;
+    const catalog=audio=>({items:[{...initial,audio}]});
+    api=async(path,options={})=>{
+      shared.requests.push([options.method||'GET',path]);
+      if(options.method==='PATCH'){
+        saved={...saved,title:options.body.title,version:options.body.version+1};
+        return shared.delayPatch?new Promise(done=>{later=()=>done(saved)}):saved;
+      }
+      if(path==='/recordings/site')return saved;
+      if(path==='/recordings/other')return {...site,id:'other',title:'另一条录音',audio_store:'none'};
+      if(path==='/recordings')return {days:[{day:row.date,items:[saved]}]};
+      if(path.startsWith('/drive-archive/recordings?drive_path=')){
+        const result=catalog(grants);
+        if(shared.delayRead){
+          shared.delayRead=false;
+          return new Promise(done=>{later=()=>done(result)});
+        }
+        return result;
+      }
+      if(path.startsWith('/drive-archive/recordings?offset=')){
+        const result=catalog(grants);
+        if(shared.delayList)return new Promise(done=>{later=()=>done(result)});
+        return result;
+      }
+      throw new Error('unexpected request');
+    };`);
+  return client;
+}
+
+test('关联归档的录音改名后只播重新核准的原声，撤回后不从旧列表补回',async()=>{
+  const {run,shared}=await renameFixture();
+  await run(`grants=[{...files[1],url:prefix+'22222222-2222-4222-9222-222222222222'}]; rename('site')`);
+  assert.match(run('pane.innerHTML'),/改后的标题/);
+  assert.match(run('pane.innerHTML'),/rl-player/);
+  assert.doesNotMatch(run('pane.innerHTML'),/暂无原声/);
+  assert.equal(run('ui.tab'),'text');
+  assert.equal(run('ui.detail.duration_ms'),11000);
+  assert.equal(run('ui.detail.version'),2);
+  assert.equal(shared.requests[1][1],'/drive-archive/recordings?drive_path='+encodeURIComponent('合成目录'));
+  run('togglePlay()');
+  assert.deepEqual(shared.calls,[run('grants[0].url')]);
+  await run(`grants=[];rename('site')`);
+  assert.match(run('pane.innerHTML'),/暂无原声/);
+  assert.doesNotMatch(run('pane.innerHTML'),/rl-player|下载音频/);
+  assert.equal(run('ui.detail.segments.length+ui.archive[0].audio.length'),0);
+  assert.equal(shared.requests.filter(([m])=>m==='PATCH').length,2);
+});
+
+test('改名回查迟到不能覆盖重新打开后撤回的原声、其他录音或离开的页面',async()=>{
+  for(const move of ["openItem('site')","openItem('other')","clearHeader()","state.page='review'","clearSelection()"]){
+    const {run,shared}=await renameFixture();
+    shared.delayRead=true;
+    const pending=run("rename('site')");
+    await new Promise(setImmediate);
+    assert.equal(run('typeof later'),'function','改名后必须发出独立的授权查询');
+    await run('grants=[];'+move);
+    const before=run('ui.detail');
+    run('later()');await pending;
+    assert.equal(run('ui.detail'),before,move);
+    if(move==="openItem('site')") {
+      assert.match(run('pane.innerHTML'),/暂无原声/);
+      assert.equal(run('ui.archive[0].audio.length'),0);
+    }
+    if(move==="openItem('other')")assert.match(run('pane.innerHTML'),/另一条录音/);
+    assert.deepEqual(shared.notices,[]);
+  }
+  const {run,shared}=await renameFixture();
+  shared.delayList=true;
+  const pending=run("rename('site')");
+  await new Promise(setImmediate);
+  assert.equal(run('typeof later'),'function');
+  await run("grants=[];openItem('site')");
+  run('later()');await pending;
+  assert.equal(run('ui.archive[0].audio.length'),0,'改名后的旧列表不能把已撤回的链接写回');
+  assert.match(run('pane.innerHTML'),/暂无原声/);
+});
+
+test('改名写入返回前已离开就不再查原声，纯归档只读且无改名或删除动作',async()=>{
+  const {run,shared}=await renameFixture();
+  shared.delayPatch=true;
+  const pending=run("rename('site')");
+  run("clearSelection();later()");await pending;
+  assert.equal(shared.requests.length,1);
+  const html=run('show(withAudio({...archiveCard(initial),readOnly:true},initial))');
+  assert.doesNotMatch(html,/data-rl-action="(?:rename|delete)"/);
+  await run('askDelete(ui.selected);rename(ui.selected)');
+  assert.equal(run('pendingDelete'),null);
+  assert.equal(shared.requests.length,1);
+});
+
+
 test('好多鱼和得到大脑纯归档均顺播可用文件，时长补齐前不跨段，播完可按实际进度回跳',async()=>{
   for (const source of ['haoduoyu','dedao']) {
     const {run,shared}=await playback(source);
