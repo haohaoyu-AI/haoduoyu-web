@@ -1,7 +1,7 @@
 // Only the opt-in Android protocol gets the higher limits and the free-only model path.
 // Keep this marker across retries from old pages, which send no Android headers.
 import {fail} from './security.mjs';
-import {ORGANIZE_SYSTEM} from './recording-organize.mjs';
+import {ORGANIZE_SYSTEM,parseOrganized} from './recording-organize.mjs';
 
 export const LECTURE_MS=180*60000, LECTURE_FILES=64;
 export const FREE_WAIT='原声已保留，等待免费额度';
@@ -28,24 +28,81 @@ export function checkLectureFiles(row,segments,count) {
 
 // Dedicated Workers AI binding, enabled ONLY on a verified hard-capped Free account.
 // No use of the site's paid key list on failure, including manual and automatic retries.
-async function freeRun(env,model,input) {
-  if(env.RECORDING_AI_HARD_FREE==='1'&&env.RECORDING_FREE_AI?.run) {
-    try {
-      const result=await env.RECORDING_FREE_AI.run(model,input);
-      if(result&&!result.error)return result;
-    } catch { /* Rate limits and provider errors leave the original in storage. */ }
+export const LECTURE_TRANSCRIBE_RETRY='原声已保留，转文字未完成，请稍后重试';
+export const LECTURE_SUMMARY_RETRY='原文已保留，整理未完成，请稍后重试';
+
+async function freeRun(env,model,input,retry) {
+  if(env.RECORDING_AI_HARD_FREE!=='1'||typeof env.RECORDING_FREE_AI?.run!=='function')
+    throw fail(429,'FREE_WAIT',FREE_WAIT);
+  try {
+    const result=await env.RECORDING_FREE_AI.run(model,input);
+    if(result&&!result.error)return result;
+    throw result?.error;
+  } catch(error) {
+    // Do not keep reporting a permanent input/format failure as a depleted allowance.
+    if(Number(error?.status)===429||[3036,3040].includes(Number(error?.code))||
+      /\b(3036|3040|429)\b|free allocation|rate limit/i.test(error?.message||String(error)))
+      throw fail(429,'FREE_WAIT',FREE_WAIT);
+    throw fail(503,'LECTURE_MODEL_ERROR',retry);
   }
-  throw fail(429,'FREE_WAIT',FREE_WAIT);
 }
+
 export async function transcribeLecture(env,bytes) {
   const model='@cf/openai/whisper-large-v3-turbo';
-  const result=await freeRun(env,model,{audio:Buffer.from(bytes).toString('base64'),language:'zh',vad_filter:true});
-  if(typeof result.text!=='string')throw fail(503,'FREE_WAIT',FREE_WAIT);
+  const result=await freeRun(env,model,{audio:Buffer.from(bytes).toString('base64'),language:'zh',vad_filter:true},LECTURE_TRANSCRIBE_RETRY);
+  if(typeof result.text!=='string')throw fail(503,'LECTURE_MODEL_ERROR',LECTURE_TRANSCRIBE_RETRY);
   return {text:result.text,model};
 }
+
+// GLM-4.7-Flash has 131072 tokens of context. Bound input by UTF-8 BYTES, even for
+// English or unusual Unicode. Reserve the rest for chat framing, instructions and output.
+// The normal source is already one short, timestamped phrase per line.
+const INPUT_BYTES=116000;
+function batches(source) {
+  if(Buffer.byteLength(source)<=INPUT_BYTES)return [source];
+  const groups=[];
+  let current='',size=0;
+  function add(unit) {
+    const bytes=Buffer.byteLength(unit);
+    if(size+bytes>INPUT_BYTES) {groups.push(current);current='';size=0;}
+    current+=unit;size+=bytes;
+  }
+  for(const line of source.split(/(?<=\n)/u)) {
+    if(Buffer.byteLength(line)>INPUT_BYTES) {for(const char of line)add(char);}
+    else add(line);
+  }
+  if(current)groups.push(current);
+  return groups;
+}
+
+async function lectureSummary(env,source,partial) {
+  const result=await freeRun(env,'@cf/zai-org/glm-4.7-flash',{
+    messages:[{role:'system',content:ORGANIZE_SYSTEM+(partial?'请保留这一部分的重要事实和带时间的提纲，供全课整理。':'请覆盖整堂课，包括最后的内容。')},
+      {role:'user',content:source}],
+    max_completion_tokens:partial?1400:4000,chat_template_kwargs:{enable_thinking:false},
+    response_format:{type:'json_object'},temperature:0.2,
+  },LECTURE_SUMMARY_RETRY);
+  // Workers AI serves this model using the chat completions schema. Some bindings also
+  // return a direct response, or an already decoded JSON object when JSON mode is used.
+  const choice=result.choices?.[0];
+  const content=choice?.message?.content??result.response;
+  const parsed=parseOrganized(typeof content==='string'?content:JSON.stringify(content),source);
+  if(choice?.finish_reason==='length'||!parsed||!(parsed.one_line||parsed.points.length||parsed.outline.length))
+    throw fail(503,'LECTURE_MODEL_ERROR',LECTURE_SUMMARY_RETRY);
+  return parsed;
+}
+
 export async function organizeLecture(env,source) {
-  const result=await freeRun(env,'@cf/meta/llama-3.3-70b-instruct-fp8-fast',{
-    messages:[{role:'system',content:ORGANIZE_SYSTEM},{role:'user',content:source}],max_tokens:4000,
-  });
-  return {text:result.response};
+  let groups=batches(source);
+  while(groups.length>1) {
+    const notes=[];
+    for(const group of groups) {
+      const part=await lectureSummary(env,group,true);
+      // Only feed bounded, validated fields to the next level. Keep original times for seeking.
+      notes.push([part.title,part.one_line,...part.points,...part.outline.map(o=>'['+o.at+'] '+o.text),...part.quotes].join('\n'));
+    }
+    groups=batches(notes.join('\n\n'));
+  }
+  // The authoritative transcript is never replaced by these intermediate notes.
+  return {text:JSON.stringify(await lectureSummary(env,groups[0],false))};
 }

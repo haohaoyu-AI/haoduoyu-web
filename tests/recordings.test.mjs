@@ -910,11 +910,15 @@ test('Android lecture keeps one ID, verifies the final manifest and never falls 
   const flag=await call('/recordings/enabled','GET',undefined,{'X-Recording-Client':'android-v1'});
   assert.equal(flag.data.lecture.max_ms,10800000);
   assert.equal(flag.data.lecture.max_files,64);
+  env.ANDROID_LONG_RECORDING='0';
+  assert.deepEqual((await call('/recordings/enabled','GET',undefined,{'X-Recording-Client':'android-v1'})).data,{enabled:true,lecture:null});
+  delete env.ANDROID_LONG_RECORDING;
   const id=randomUUID(),base='/recordings/'+id,started_at=Date.now();
   const create=(native_lecture,minutes,key=randomUUID())=>call('/recordings','POST',
     JSON.stringify({id:key,mode:'long',source:'app',native_lecture,started_at,duration_ms:minutes*60000}),{'content-type':'application/json'});
   for(const [native,minutes,status] of [[false,60,200],[false,61,400],[true,180,200],[true,181,400]])assert.equal((await create(native,minutes)).status,status);
   assert.equal((await create(true,0,id)).status,200);
+  const summaryInputs=[],speechInputs=[];
   const raw=Buffer.alloc(68000,1),sha256=createHash('sha256').update(raw).digest('hex');
   const files=[];
   const headers={'content-type':'audio/mp4','X-Audio-Sha256':sha256,'X-Audio-Bytes':String(raw.length),'X-Segment-Duration-Ms':'300000'};
@@ -931,7 +935,19 @@ test('Android lecture keeps one ID, verifies the final manifest and never falls 
       assert.equal((await put(raw)).status,200);
       assert.equal((await call(base+'/retry','POST')).status,409);
       env.RECORDING_AI_HARD_FREE='1';
-      env.RECORDING_FREE_AI={run:async(model)=>model.includes('whisper')?{text:'课堂练习，先把经济学原理写下来。'.repeat(130)}:{response:'{"title":"课堂练习","one_line":"经济学原理"}'}};
+      env.RECORDING_FREE_AI={run:async(model,input)=>{
+        if(model==='@cf/openai/whisper-large-v3-turbo') {
+          speechInputs.push(input.audio.length);
+          return {text:'课堂练习，先把经济学原理写下来。'.repeat(130)};
+        }
+        assert.equal(model,'@cf/zai-org/glm-4.7-flash');
+        const source=input.messages.at(-1).content;
+        assert.ok(Buffer.byteLength(source)<=116000);
+        summaryInputs.push(source);
+        const marks=['00:00','1:30:00','2:55:00'].filter(mark=>source.includes('['+mark+']'));
+        const content=JSON.stringify({title:'课堂练习',one_line:'经济学原理',outline:marks.map(at=>({at,text:'课堂要点'}))});
+        return {choices:[{message:{content},finish_reason:'stop'}]};
+      }};
     }
     files.push({seq,sha256});
   }
@@ -941,7 +957,11 @@ test('Android lecture keeps one ID, verifies the final manifest and never falls 
   const result=await call(base+'/retry/1','POST');
   assert.equal(result.data.status,'done');
   assert.equal(result.data.duration_ms,10800000);
-  assert.match(result.data.organized.one_line,/前 6 万/);
+  assert.equal(speechInputs.length,36);
+  assert.ok(summaryInputs.length>=3);
+  assert.equal(result.data.organized.one_line,'经济学原理');
+  assert.deepEqual(result.data.organized.outline.map(x=>x.at),['00:00','1:30:00','2:55:00']);
+  assert.equal(summaryInputs.slice(0,-1).join(''),result.data.transcript);
   assert.ok(result.data.transcript.length>60000);
   assert.equal(ai.calls.length,0);
   const receipt=segments=>call('/recording-sync/'+id+'/archived','POST',Buffer.from(JSON.stringify({segments,drive_path:'好多鱼录音/02-长录音/课堂练习'})));

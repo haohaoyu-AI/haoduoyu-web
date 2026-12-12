@@ -4,7 +4,7 @@ import {NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-le
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
 import {createHash} from 'node:crypto';
 import {LECTURE_MS,LECTURE_FILES,FREE_WAIT,lectureCapable,lectureJoin,lectureColumns,fileLimit,
-  checkLectureFiles,transcribeLecture,organizeLecture} from './native-lecture.mjs';
+  checkLectureFiles,transcribeLecture,organizeLecture,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY} from './native-lecture.mjs';
 import {limitNoteWrites,noteEditor,noteDraftScope} from './public-note-access.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {recognizeGoogleAudio} from './speech-transcribe.mjs';
@@ -50,7 +50,7 @@ export function recordingStatusLabel(row,segmentCount=0) {
   if(row.deleted_at)return '在最近删除里，30 天内能找回';
   if(row.status==='recording')return '正在录';
   if(row.status==='organizing')return '正在整理';
-  if(row.status==='failed'&&row.error===FREE_WAIT)return FREE_WAIT;
+  if(row.status==='failed'&&[FREE_WAIT,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY].includes(row.error))return row.error;
   if(row.status==='failed'&&[NO_SPEECH,SPARSE,PARTIAL,SAVE_NOTE].includes(row.error))return row.error;
   if(row.status==='failed')return row.audio_bytes>0||row.audio_store==='buffer'||row.audio_store==='drive'?'没转成文字，音频已存好':'还没传上去';
   if(row.mode==='note'&&row.status==='done')return row.note_entry_id?'已存进碎碎念':'已转成文字';
@@ -122,7 +122,8 @@ async function editor(db,request,env,origin,write) {
 }
 export async function recordingFlag(db,request,env,origin) {
   const flag={enabled:env.RECORDING_LIBRARY==='1'};
-  if(lectureCapable(env)&&request.headers.get('x-recording-client')==='android-v1') {
+  if(request.headers.get('x-recording-client')==='android-v1') {
+    if(!lectureCapable(env))return json({...flag,lecture:null});
     const {owner,actor}=await editor(db,request,env,origin,false);
     flag.lecture={max_ms:LECTURE_MS,max_files:LECTURE_FILES,scope:noteDraftScope(owner),public:actor.kind==='public'};
   }
@@ -448,11 +449,11 @@ async function attachRecordedNote(store,owner,row,transcript,now) {
 async function organize(db,env,owner,transcript,lecture) {
   if(!transcript)return {ok:false,error:'没有文字可以整理'};
   try {
-    const result=lecture?await organizeLecture(env,transcript.slice(0,60000)):await runReviewAi(db,owner,env,'recording',{},choice=>askOpenAi({env,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,
+    const result=lecture?await organizeLecture(env,transcript):await runReviewAi(db,owner,env,'recording',{},choice=>askOpenAi({env,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,
       system:ORGANIZE_SYSTEM,user:transcript.slice(0,60000),maxTokens:4000}));
     const parsed=parseOrganized(result.text,transcript);
     if(!parsed)return {ok:false,error:'整理结果无法读取'};
-    if(transcript.length>60000)parsed.one_line='仅整理了前 6 万字符，完整内容请看原文。'+parsed.one_line;
+    if(!lecture&&transcript.length>60000)parsed.one_line='仅整理了前 6 万字符，完整内容请看原文。'+parsed.one_line;
     return {ok:true,parsed,transcript};
   } catch(caught) {
     return {ok:false,error:caught?.status?caught.message:'整理没有完成'};
