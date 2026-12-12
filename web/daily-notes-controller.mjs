@@ -420,9 +420,12 @@ function openCategoryNotes(category, expected) {
     },
     onChange: changed, onSaved: (date, confirmed, proof) => {
       if (expected !== notesIdentityNow()) return;
-      if (confirmed?.recoveredBaseline && proof?.operation.kind === 'put' && proof.operation.uncertain) {
+      if (confirmed?.recoveredBaseline && proof?.operation.kind === 'put') {
         const offline = getOfflineRuntime(), actor = offline && verifiedDraftActor(offline);
-        if (actor) void offline.confirmRecoveredPut(proof, actor,
+        const source = entryRecoveryGuard.source(confirmed);
+        const advanced = confirmed.recoveredBaseline.version === proof.value.version &&
+          confirmed.recoveredBaseline.contentHash === proof.value.content_hash;
+        if (actor && (proof.operation.uncertain || source && advanced)) void offline.confirmRecoveredPut({...proof, source}, actor,
           () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)).catch(() => {});
       }
       if (confirmed) confirmVoiceNote(confirmed, proof.operation);

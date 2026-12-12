@@ -303,3 +303,156 @@ for (const scenario of ['同页继续写','核对中改字','另一端已更新'
   assert.deepEqual(original.data, row);
   assert.equal(Boolean(original.confirmed_put), scenario !== '过时回执');
 });
+
+async function recoveredHandwriting({unchanged = false, existing = false} = {}) {
+  const db = createMemoryDB(), {row, proof:{value}} = sample(['生活','甲']);
+  const draft = unchanged ? value.text : '半稿';
+  const source = journal(db, 'original', scope, () => 10);
+  const original = {...row, draft, phase:'dirty', pending:null, ...(existing ? {
+    version:value.version, localVersion:value.version, serverText:value.text, contentHash:value.content_hash,
+    createdAt:value.created_at, updatedAt:value.updated_at, durableText:value.text
+  } : {})};
+  await source.capture([original]);
+  const [snapshot] = await source.records('note_entry');
+  const server = {current:existing ? value : null, puts:[]};
+  async function request(path, options = {}) {
+    const {pathname, searchParams} = new URL(path, 'http://localhost/');
+    const category = searchParams.get('category') || 'life';
+    if (pathname === '/daily-notes') return {date, category, version:0, text:'', can_edit:false, deleted:false};
+    if (pathname === '/note-entries') return {date, category, labels_version:3, can_edit:true,
+      entries:server.current && category === 'life' ? [server.current] : []};
+    assert.equal(pathname, '/note-entries/' + row.id);
+    if (options.method === 'PUT') {
+      const body = options.body;
+      assert.equal(body.version, server.current?.version || 0);
+      server.puts.push(structuredClone(body));
+      await server.duringPut?.();
+      server.current = server.current ? revision(server.current, body.text, body.labels) : value;
+      assert.equal(server.current.text, body.text);
+      if (server.response) return server.response(server.current);
+    }
+    if (!server.current) throw Object.assign(Error(), {status:404});
+    return server.current;
+  }
+  const visit = () => reopen(db, request), run = await visit(), id = JSON.stringify(row.id);
+  const item = 'recoveredStore().entry(' + id + ')';
+  assert.equal(run(item + '.draft'), original.draft);
+  const edit = (page, text) => page('recoveredStore().edit(' + id + ',' + JSON.stringify(text) + ')');
+  const send = page => page('recoveredStore().save(' + id + ')');
+  return {db, original, source, snapshot, server, run, visit, item, edit, send, value};
+}
+
+for (const scenario of ['原样发出','补完后本机再改','补完后另一端改','补完后同页改','已有条目继续改']) {
+  test('找回手稿直接发送，晚到的旧备份不能盖住连续两次重开 · ' + scenario, async t => {
+    const existing = scenario === '已有条目继续改', unchanged = scenario === '原样发出';
+    const {source, snapshot, server, run, visit, item, edit, send, value} = await recoveredHandwriting({unchanged, existing});
+    if (!unchanged) edit(run, existing ? '改好的原条目' : value.text);
+    await run('offline.flushDrafts()');
+    // Stall the final preflight backup's digest until after the server returns.
+    const gate = Promise.withResolvers(), digest = crypto.subtle.digest.bind(crypto.subtle);
+    let stalled = 0;
+    t.mock.method(crypto.subtle, 'digest', async (algorithm, bytes) => {
+      if (new TextDecoder().decode(bytes).startsWith('["' + value.id + '"')) {
+        stalled++;
+        await gate.promise;
+      }
+      return digest(algorithm, bytes);
+    });
+    try { await send(run); } finally { gate.resolve(); }
+    await run('offline.flushDrafts()');
+    assert.ok(stalled > 0);
+    assert.equal(server.puts.length, 1);
+    assert.equal(run('syncBusy()'), false);
+    const all = await source.records('note_entry');
+    assert.equal(all.length, 2);
+    assert.deepEqual(all.find(r => r.key === snapshot.key), snapshot);
+    const sent = all.find(r => r.confirmed_put);
+    assert.equal(sent.data.pending.saveId, server.puts[0].save_id);
+    assert.equal(sent.data.draft, server.current.text);
+    assert.match(sent.confirmed_put.source_stamp, /^[a-f0-9]{64}$/);
+    assert.deepEqual(await source.records('note_entry', actor), []);
+    assert.deepEqual(await source.records('note_entry', '["other",true]'), all);
+    assert.deepEqual(await source.records('note_entry', '["one",false]'), all);
+    assert.deepEqual(await run('archivedDrafts()').then(rows => structuredClone(rows)), all.map(r => r.data));
+
+    const second = '另一版文字';
+    if (scenario === '补完后本机再改' || scenario === '补完后同页改') {
+      const page = scenario === '补完后本机再改' ? await visit() : run;
+      assert.equal(page(item + '.phase'), 'saved');
+      edit(page, second);
+      await send(page);
+      await page('offline.flushDrafts()');
+      assert.deepEqual(server.puts.map(p => p.version), [0,1]);
+    } else server.current = revision(server.current, second, ['新标签']);
+    const count = server.puts.length;
+    for (let i = 0; i < 2; i++) {
+      const page = await visit();
+      assert.equal(page(item + '.phase'), 'saved');
+      assert.equal(page(item + '.draft'), second);
+      assert.deepEqual([...page(item + '.labels')], server.current.labels);
+      assert.equal(page('syncBusy()'), false);
+      assert.equal(server.puts.length, count);
+      assert.deepEqual((await source.records('note_entry')).find(r => r.key === snapshot.key), snapshot);
+    }
+  });
+}
+
+test('直接发送期间继续写，最新手稿仍自动找回，不把它当成刚发出的文字', async () => {
+  const {run, edit, send, server, value, visit, item, source} = await recoveredHandwriting();
+  edit(run, value.text);
+  server.duringPut = () => edit(run, '尚未发出的续写');
+  await send(run);
+  await run('offline.flushDrafts()');
+  assert.equal(server.current.text, value.text);
+  for (const page of [run, await visit(), await visit()]) {
+    assert.equal(page(item + '.draft'), '尚未发出的续写');
+    assert.equal(page('syncBusy()'), true);
+  }
+  assert.ok((await source.records('note_entry')).every(r => !r.confirmed_put));
+  assert.equal(server.puts.length, 1);
+});
+
+test('直接发送只关联当初找回的那一份，其他窗口和改过又改回的来源仍可恢复', async () => {
+  const {db, source, original, snapshot, run, send, server} = await recoveredHandwriting({unchanged:true});
+  server.duringPut = async () => {
+    for (const [name, time] of [['early', 1], ['same', 10], ['late', 20]])
+      await journal(db, name, scope, () => time).capture([{...original, draft:name}]);
+  };
+  await send(run);
+  await run('offline.flushDrafts()');
+  const names = async () => (await source.records('note_entry', actor)).map(r => r.draft_owner).sort();
+  assert.deepEqual(await names(), ['early','late','same']);
+  await source.discardSelected(snapshot);
+  assert.deepEqual(await names(), ['early','late','same']);
+  await source.capture([original]);
+  assert.deepEqual(await names(), ['early','late','original','same']);
+  const sent = (await source.records('note_entry')).find(r => r.confirmed_put);
+  const {source_stamp, ...legacy} = sent.confirmed_put;
+  for (const changed of [{...legacy, source_stamp:'0'.repeat(64)}, legacy]) {
+    await db.transaction(['meta'], 'readwrite', tx => tx.put('meta', {...sent, confirmed_put:changed}));
+    assert.equal((await names()).length, 5);
+  }
+});
+
+test('发送期间来源被改写，原页确认不能让另一页的新字消失', async () => {
+  const {run, visit, source, original, server, item, send} = await recoveredHandwriting({unchanged:true});
+  server.duringPut = () => source.capture([{...original, draft:'另一个窗口的新字'}]);
+  await send(run);
+  await run('offline.flushDrafts()');
+  const next = await visit();
+  assert.equal(next(item + '.draft'), '另一个窗口的新字');
+  assert.equal(next('syncBusy()'), true);
+  assert.equal(server.puts.length, 1);
+});
+
+test('未核准的直接响应不产生来源证明，只有列表命中也不能推断已发', async () => {
+  for (const change of [{content_hash:'0'.repeat(64)}, {save_id:randomUUID()}, {can_edit:false}, {change_seq:0}]) {
+    const {run, send, server, source} = await recoveredHandwriting({unchanged:true});
+    server.response = value => ({...value, ...change});
+    await send(run);
+    await run('offline.flushDrafts()');
+    assert.equal(server.puts.length, 1);
+    assert.equal((await source.records('note_entry', actor)).length, 2);
+    assert.ok((await source.records('note_entry')).every(r => !r.confirmed_put));
+  }
+});
