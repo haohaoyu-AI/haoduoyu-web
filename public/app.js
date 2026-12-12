@@ -3403,8 +3403,8 @@ function budget(limits, crypto2) {
       hashBytes += input.byteLength;
       if (hashBytes > limits.maxHashBytes) fail2("OFFLINE_SNAPSHOT_LIMIT", "本次完整快照哈希预算不足，未覆盖本地数据。", 413);
       if (!crypto2?.subtle) fail2("OFFLINE_CRYPTO_UNAVAILABLE", "无法核实快照哈希，未覆盖本地数据。");
-      const digest2 = await crypto2.subtle.digest("SHA-256", input);
-      return [...new Uint8Array(digest2)].map((value2) => value2.toString(16).padStart(2, "0")).join("");
+      const digest3 = await crypto2.subtle.digest("SHA-256", input);
+      return [...new Uint8Array(digest3)].map((value2) => value2.toString(16).padStart(2, "0")).join("");
     }
   };
 }
@@ -4529,10 +4529,47 @@ function safeDraft(row) {
   if (!row || !["legacy", "note_entry"].includes(row.kind) || !["life", "work"].includes(row.category) || !/^\d{4}-\d{2}-\d{2}$/.test(row.date) || typeof row.draft !== "string" || row.draft.length > 262144 || row.kind === "note_entry" && !/^[a-f0-9-]{36}$/i.test(row.id)) throw new Error("本机草稿字段无效。");
   return Object.fromEntries(fields.filter((key) => row[key] !== void 0).map((key) => [key, structuredClone(row[key])]));
 }
-async function noteDigest(row) {
-  const value = JSON.stringify([row.id, row.category, row.date, row.draft, [...row.labels].sort()]);
+async function digest2(value) {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+async function verifiedPut({ operation: operation2, value, receipt }) {
+  if (operation2?.kind !== "put" || operation2.uncertain !== true || !saveIdPattern.test(operation2.saveId) || !isNoteApiRow(value) || !value.can_edit || value.deleted || value.labels_version !== 3 || value.version !== operation2.version + 1 || value.text !== operation2.text || value.change_seq < 1 || value.save_id !== void 0 && value.save_id !== operation2.saveId || operation2.labels !== void 0 && !sameLabels(value.labels, operation2.labels)) return false;
+  if (receipt !== null && (receipt?.found !== true || receipt.id !== value.id || receipt.version !== value.version || receipt.deleted_at !== null || receipt.change_seq !== value.change_seq || receipt.content_hash !== value.content_hash || receipt.save_id !== void 0 && receipt.save_id !== operation2.saveId || receipt.labels_version !== 3 || !sameLabels(receipt.labels, value.labels))) return false;
+  const fields4 = ["category", "change_seq", "created_at", "date", "deleted_at", "id", "text", "updated_at", "version"];
+  return value.content_hash === await digest2(JSON.stringify(Object.fromEntries(fields4.map((key) => [key, value[key]]))));
+}
+function matchesConfirmedPut({ data: row, write_id }, { operation: operation2, value }) {
+  if (!write_id || row?.kind !== "note_entry" || row.id !== value.id || row.category !== value.category || row.date !== value.date || row.draft !== value.text || row.labelKnown !== true || !sameLabels(row.labels, value.labels) || row.label !== "" && !row.labels.includes(row.label) || row.deleted || row.remote || row.localBacked || row.localQueued || row.localVersion !== row.version || !["saving", "unknown"].includes(row.phase) || !samePendingOperation(row.pending, operation2)) return false;
+  return row.version === operation2.version || row.version === value.version && row.contentHash === value.content_hash && row.serverText === value.text && row.recoveredBaseline?.version === operation2.version;
+}
+async function needsRecovery(row, actor) {
+  const proof = row.confirmed_put;
+  if (!proof || !/^[a-f0-9]{64}$/.test(proof.hash)) return true;
+  try {
+    return proof.stamp !== await putStamp(actor, row, proof.hash);
+  } catch {
+    return true;
+  }
+}
+async function confirmPut({ db, getScope, getGeneration, pending }, records, proof, actor, stillActive) {
+  const owner2 = getScope(), generation = getGeneration();
+  const active5 = () => owner2 === getScope() && generation === getGeneration() && stillActive();
+  if (!owner2 || !actor || !active5()) return;
+  await Promise.all([...pending]);
+  if (!active5() || !await verifiedPut(proof) || !active5()) return;
+  const snapshots = (await records("note_entry")).filter((row) => row.scope === owner2 && matchesConfirmedPut(row, proof));
+  const hash2 = proof.value.content_hash;
+  const stamps = await Promise.all(snapshots.map((row) => putStamp(actor, row, hash2)));
+  if (!active5() || !snapshots.length) return;
+  await db.transaction(["meta"], "readwrite", async (tx) => {
+    for (const [index, snapshot] of snapshots.entries()) {
+      const current3 = await tx.get("meta", snapshot.key);
+      if (JSON.stringify(current3) !== JSON.stringify(snapshot)) continue;
+      await tx.put("meta", { ...current3, confirmed_put: { hash: hash2, stamp: stamps[index] } });
+    }
+    if (!active5()) throw new Error("草稿身份范围已变化。");
+  });
 }
 async function purgeVerifiedDrafts({ db, getScope, getGeneration }, snapshots, tombstones, stillActive = () => true) {
   const owner2 = getScope(), generation = getGeneration();
@@ -4550,11 +4587,11 @@ async function purgeVerifiedDrafts({ db, getScope, getGeneration }, snapshots, t
   active5();
   await db.transaction(["meta"], "readwrite", async (tx) => {
     active5();
-    for (const { snapshot, value, digest: digest2 } of candidates) {
+    for (const { snapshot, value, digest: digest3 } of candidates) {
       active5();
       const current3 = await tx.get("meta", snapshot.key);
       if (!current3 || current3.scope !== owner2 || current3.draft_kind !== "note_entry" || JSON.stringify(current3) !== JSON.stringify(snapshot) || !matchesDeletedEntry(current3.data, value)) continue;
-      const key = entityKey(owner2, "deleted-note-proof:" + digest2);
+      const key = entityKey(owner2, "deleted-note-proof:" + digest3);
       const previous = await tx.get("meta", key);
       await tx.put("meta", { key, scope: owner2, version: Math.max(previous?.version || 0, value.version) });
       await tx.delete("meta", current3.key);
@@ -4566,7 +4603,7 @@ async function purgeUserDeletedDrafts({ db, getScope, getGeneration }, raw, snap
   const owner2 = getScope(), generation = getGeneration(), target = safeDraft(raw);
   const evidenceRow = { ...target, draft: value?.text, labels: value?.labels };
   if (!owner2 || !eligible(target) || !matchesDeletedEntry(evidenceRow, value) || value.version !== target.version + 1) return;
-  const digest2 = await noteDigest(target);
+  const digest3 = await noteDigest(target);
   const active5 = () => {
     if (owner2 !== getScope() || generation !== getGeneration() || !stillActive()) throw new Error("Draft cleanup was cancelled");
   };
@@ -4583,7 +4620,7 @@ async function purgeUserDeletedDrafts({ db, getScope, getGeneration }, raw, snap
       }
     }
     if (removed4) {
-      const key = entityKey(owner2, "deleted-note-proof:" + digest2), previous = await tx.get("meta", key);
+      const key = entityKey(owner2, "deleted-note-proof:" + digest3), previous = await tx.get("meta", key);
       await tx.put("meta", { key, scope: owner2, version: Math.max(previous?.version || 0, value.version) });
     }
     active5();
@@ -4593,7 +4630,7 @@ async function discardUnsentDraft({ db, getScope, getGeneration }, raw) {
   const owner2 = getScope(), generation = getGeneration(), row = safeDraft(raw);
   if (!owner2 || !eligible(row) || row.version !== 0 || (row.localVersion || 0) !== 0)
     throw new Error("本机草稿状态需要重新核对，内容已保留。");
-  const digest2 = await noteDigest(row);
+  const digest3 = await noteDigest(row);
   const active5 = () => {
     if (owner2 !== getScope() || generation !== getGeneration()) throw new Error("草稿身份范围已变化。");
   };
@@ -4604,7 +4641,7 @@ async function discardUnsentDraft({ db, getScope, getGeneration }, raw) {
       if (stored.scope !== owner2 || stored.draft_kind !== "note_entry" || !data3 || !eligible(data3) || data3.version !== 0 || (data3.localVersion || 0) !== 0 || data3.id !== row.id || data3.category !== row.category || data3.date !== row.date || data3.draft !== row.draft || JSON.stringify([...data3.labels].sort()) !== JSON.stringify([...row.labels].sort())) continue;
       await tx.delete("meta", stored.key);
     }
-    const key = entityKey(owner2, "deleted-note-proof:" + digest2);
+    const key = entityKey(owner2, "deleted-note-proof:" + digest3);
     const previous = await tx.get("meta", key);
     await tx.put("meta", { key, scope: owner2, version: Math.max(previous?.version || 0, 1) });
     active5();
@@ -4664,17 +4701,21 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
       active5();
     });
   }
-  function capture(rows2) {
-    const work = write2(rows2);
+  function track(work) {
     pending.add(work);
     work.finally(() => pending.delete(work)).catch(() => {
     });
     return work;
   }
-  async function records(kind) {
+  const capture = (rows2) => track(write2(rows2));
+  async function records(kind, recoveryActor = "") {
     const owner2 = getScope(), generation = getGeneration();
     if (!owner2) return [];
     const rows2 = await db.transaction(["meta"], "readonly", async (tx) => (await tx.getAll("meta")).filter((row) => row.scope === owner2 && row.draft_kind === kind).sort((a, b) => b.saved_at - a.saved_at));
+    if (recoveryActor && kind === "note_entry") {
+      const keep = await Promise.all(rows2.map((row) => needsRecovery(row, recoveryActor)));
+      return owner2 === getScope() && generation === getGeneration() ? rows2.filter((_, index) => keep[index]) : [];
+    }
     return owner2 === getScope() && generation === getGeneration() ? rows2 : [];
   }
   async function list3(kind) {
@@ -4685,12 +4726,14 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
   const purgeUserDeleted = (raw, snapshots, value, stillActive) => purgeUserDeletedDrafts(tools, raw, snapshots, value, stillActive);
   const discardUnsent = (raw) => discardUnsentDraft(tools, raw);
   const discardSelected = (snapshot) => discardSelectedDraft(tools, snapshot);
-  return { capture, list: list3, records, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, flush: () => Promise.all([...pending]) };
+  const confirm2 = (proof, actor, stillActive) => track(confirmPut(tools, records, proof, actor, stillActive));
+  return { capture, list: list3, records, confirmPut: confirm2, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, flush: () => Promise.all([...pending]) };
 }
-var fields, unresolved, eligible;
+var fields, unresolved, noteDigest, saveIdPattern, sameLabels, putStamp, eligible;
 var init_drafts = __esm({
   "web/offline/drafts.mjs"() {
     init_db();
+    init_notes();
     init_retained_drafts();
     fields = [
       "kind",
@@ -4718,6 +4761,10 @@ var init_drafts = __esm({
       "recoveredBaseline"
     ];
     unresolved = (row) => row.dirty || row.pending || ["unknown", "conflict", "error", "oversize"].includes(row.phase);
+    noteDigest = (row) => digest2(JSON.stringify([row.id, row.category, row.date, row.draft, [...row.labels].sort()]));
+    saveIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    sameLabels = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+    putStamp = (actor, row, hash2) => digest2(JSON.stringify([actor, row.scope, row.key, row.write_id, row.data, hash2]));
     eligible = (row) => row.kind === "note_entry" && Array.isArray(row.labels) && Number.isSafeInteger(row.version) && row.version >= 0 && !row.pending && !row.remote && !row.localQueued && (!Number.isSafeInteger(row.localVersion) || row.localVersion <= row.version) && row.labelKnown !== false && !["unknown", "conflict"].includes(row.phase);
   }
 });
@@ -5977,6 +6024,7 @@ function createOfflineRuntime(options3) {
     purgeUserDeletedNoteDrafts: drafts.purgeUserDeleted,
     discardUnsentNoteDraft: drafts.discardUnsent,
     discardSelectedDraft: drafts.discardSelected,
+    confirmRecoveredPut: drafts.confirmPut,
     flushDrafts: drafts.flush,
     subscribe(callback) {
       context.listeners.add(callback);
@@ -11670,7 +11718,7 @@ function createEntryWritingActions(context) {
   const { category, page, entry, entries, emit: emit2, stopTimer, adopt, schedule } = context;
   const { put, remove, restore, uuid: uuid6, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context.options;
   const matches3 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted : operation2.kind === "restore" ? !value.deleted : !value.deleted && value.text === operation2.text && (!operation2.labels || [2, 3].includes(value.labels_version) && equalLabels(value.labels, operation2.labels) || value.labels_version === 1 && equalLabels(labelsOf(value), operation2.labels)) && (!operation2.label || value.labels_version === 1 && value.label === operation2.label) && (!operation2.expectedLabel || value.labels_version === 1 && value.label === operation2.expectedLabel));
-  function accepted(item, value, operation2) {
+  function accepted(item, value, operation2, receipt = null) {
     const preserve = operation2.kind === "put" && item.draft !== operation2.text;
     item.writeEpoch++;
     adopt(item, value, preserve);
@@ -11679,7 +11727,7 @@ function createEntryWritingActions(context) {
     item.phase = item.dirty ? "dirty" : "saved";
     item.error = "";
     emit2();
-    onSaved(item.date, item);
+    onSaved(item.date, item, { operation: operation2, value, receipt });
     schedule(item);
   }
   function acceptedLocal(item, value, operation2) {
@@ -11794,7 +11842,7 @@ function createEntryResolutionActions(context) {
       }
       item.canEdit = value.can_edit;
       if (receipt.found && receipt.content_hash === value.content_hash && receipt.version === value.version && matches3(value, operation2)) {
-        accepted(item, value, operation2);
+        accepted(item, value, operation2, receipt);
       } else if (value.version > operation2.version) {
         item.remote = value;
         item.pending = null;
@@ -13821,8 +13869,8 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
   const url = "/api/v1/recordings/" + id2 + "/segments/" + seq;
   const staged = blob.size > RECORDING_PART_BYTES;
   if (staged) {
-    const digest2 = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
-    const hash2 = Array.from(digest2, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const digest3 = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
+    const hash2 = Array.from(digest3, (byte) => byte.toString(16).padStart(2, "0")).join("");
     const headers = {
       ...authHeaders(),
       "Content-Type": contentTypeOf(blob),
@@ -15273,13 +15321,17 @@ function scheduleArchiveRefresh(expected, force = false) {
     await showRetainedArchive();
   }, 300);
 }
+function verifiedDraftActor(offline) {
+  const { scope, verifiedScope, identity: identity5 } = offline.state;
+  return scope && scope === verifiedScope && identity5?.id && state.me?.id && identityFingerprint(identity5) === identityFingerprint(state.me) ? identityFingerprint(identity5) : "";
+}
 async function visibleArchive() {
   const identity5 = notesIdentityNow(), revision2 = notesDraftRevision;
   if (visibleArchiveFlight?.identity === identity5 && visibleArchiveFlight.revision === revision2) return visibleArchiveFlight.promise;
   const promise = (async () => {
     const offline = getOfflineRuntime();
     if (!offline) return [];
-    const snapshots = await offline.retainedDraftRecords("note_entry");
+    const snapshots = await offline.retainedDraftRecords("note_entry", verifiedDraftActor(offline));
     const controller = new AbortController(), tombstones = /* @__PURE__ */ new Map();
     const active5 = () => !controller.signal.aborted && identity5 === notesIdentityNow();
     const ids = [...new Set(snapshots.map((row) => row.data?.id).filter((id2) => /^[a-f0-9-]{36}$/i.test(id2 || "")))];
@@ -15638,8 +15690,17 @@ function openCategoryNotes(category, expected) {
       ) });
     },
     onChange: changed3,
-    onSaved: (date2, confirmed2) => {
+    onSaved: (date2, confirmed2, proof) => {
       if (expected !== notesIdentityNow()) return;
+      if (confirmed2?.recoveredBaseline && proof?.operation.kind === "put" && proof.operation.uncertain) {
+        const offline = getOfflineRuntime(), actor = offline && verifiedDraftActor(offline);
+        if (actor) void offline.confirmRecoveredPut(
+          proof,
+          actor,
+          () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)
+        ).catch(() => {
+        });
+      }
       if (confirmed2) confirmVoiceNote(confirmed2);
       changed3();
       scheduleArchiveRefresh(expected, true);
@@ -17049,6 +17110,7 @@ var init_daily_notes_controller = __esm({
     init_notes_cards();
     init_login();
     init_runtime();
+    init_cache();
     init_document();
     init_conflict_draft_guards();
     init_note_suggest();

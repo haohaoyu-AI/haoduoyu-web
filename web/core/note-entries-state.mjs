@@ -437,10 +437,11 @@ function createEntryWritingActions(context) {
         value.labels_version === 1 && equalLabels(labelsOf(value), operation.labels)) &&
       (!operation.label || value.labels_version === 1 && value.label === operation.label) &&
       (!operation.expectedLabel || value.labels_version === 1 && value.label === operation.expectedLabel));
-  function accepted(item, value, operation) {
+  function accepted(item, value, operation, receipt = null) {
     const preserve = operation.kind === 'put' && item.draft !== operation.text;
     item.writeEpoch++; adopt(item, value, preserve); item.remote = null; item.pending = null;
-    item.phase = item.dirty ? 'dirty' : 'saved'; item.error = ''; emit(); onSaved(item.date, item); schedule(item);
+    item.phase = item.dirty ? 'dirty' : 'saved'; item.error = ''; emit();
+    onSaved(item.date, item, {operation, value, receipt}); schedule(item);
   }
   function acceptedLocal(item, value, operation) {
     const local = documentValue(value);
@@ -525,7 +526,7 @@ function createEntryResolutionActions(context) {
       }
       item.canEdit = value.can_edit;
       if (receipt.found && receipt.content_hash === value.content_hash && receipt.version === value.version && matches(value, operation)) {
-        accepted(item, value, operation);
+        accepted(item, value, operation, receipt);
       } else if (value.version > operation.version) {
         item.remote = value; item.pending = null; item.phase = 'conflict';
         item.error = '服务器已有更新，草稿已保留，请核对后选择。';
