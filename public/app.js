@@ -4762,30 +4762,13 @@ async function prepareDraft(raw, owner2, draftOwner) {
   }
   return { snapshot, recovered, deletionHash: eligible(row) ? await noteDigest(row) : null };
 }
-function separateEdit(row) {
-  return row.following || row.kind === "note_entry" && row.recoveredBaseline && row.phase === "saving" && row.pending?.kind === "put" && !row.pending.uncertain && row.draft !== row.pending.text;
-}
-async function clearPendingFork(tx, snapshot, draftOwner, followingOwner) {
-  const { key, data: row, scope } = snapshot;
-  if (!followingOwner || snapshot.draft_owner !== draftOwner || row.kind !== "note_entry" || !row.recoveredBaseline) return;
-  const forkKey = entityKey(scope, "draft:note_entry:" + row.id + ":" + followingOwner);
-  const fork = await tx.get("meta", forkKey);
-  if (fork?.data?.phase !== "saving" || fork.data.pending?.kind !== "put" || fork.confirmed_put) return;
-  const saved = await tx.get("meta", key);
-  if (saved?.data?.phase === "saving" && !saved.confirmed_put && samePendingOperation(saved.data.pending, fork.data.pending)) await tx.delete("meta", forkKey);
-}
 function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.now, draftOwner = crypto.randomUUID() }) {
   const pending = /* @__PURE__ */ new Set();
-  let followingOwner;
   let writes = Promise.resolve();
   async function write2(rows2, previous) {
     const owner2 = getScope(), generation = getGeneration();
     if (!owner2) return;
-    const prepared = await Promise.all(rows2.map((row) => prepareDraft(
-      row,
-      owner2,
-      separateEdit(row) ? followingOwner ??= crypto.randomUUID() : draftOwner
-    )));
+    const prepared = await Promise.all(rows2.map((row) => prepareDraft(row, owner2, draftOwner)));
     await previous;
     const active5 = () => {
       if (owner2 !== getScope() || generation !== getGeneration())
@@ -4801,7 +4784,6 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
         }
         const proof = deletionHash && await tx.get("meta", entityKey(owner2, "deleted-note-proof:" + deletionHash));
         if (proof && row.version < proof.version) continue;
-        await clearPendingFork(tx, snapshot, draftOwner, followingOwner);
         if (unresolved(row)) await tx.put("meta", { ...snapshot, saved_at: now() });
         else if (row.kind === "note_entry") {
           await tx.delete("meta", key);
@@ -6143,7 +6125,6 @@ function createOfflineRuntime(options3) {
     discardSelectedDraft: drafts.discardSelected,
     confirmRecoveredPut: drafts.confirmPut,
     flushDrafts: drafts.flush,
-    verifyDraftScope: context.verifyScope,
     subscribe(callback) {
       context.listeners.add(callback);
       callback({ ...context.state });
@@ -11438,13 +11419,15 @@ function createEntriesContext({
     item.writeEpoch++;
     item.canEdit = value.can_edit;
     if (blocked(item)) item.remote = value;
-    else if ((item.dirty || item.composing) && value.version !== item.version) {
+    else if (item.dirty && value.version !== item.version) {
       item.remote = value;
       item.phase = "conflict";
       item.error = "这条记录已有新版本，草稿已保留，请核对。";
       stopTimer(item);
     } else {
-      acceptVisibleEntry(item, value, adopt);
+      adopt(item, value, item.dirty);
+      item.phase = item.dirty ? "dirty" : "saved";
+      item.error = "";
     }
   }
   function dispose() {
@@ -11629,20 +11612,6 @@ function createEntryEditingActions(context) {
   }
   return { start, edit, relabelDraft };
 }
-function acceptVisibleEntry(item, value, adopt) {
-  const follow = followsRecoveredSave(item, value);
-  adopt(item, value, item.dirty);
-  item.phase = item.dirty ? "dirty" : "saved";
-  item.error = "";
-  if (follow) {
-    item.recoveredBaseline = recoveryBaseline(item);
-    item.recoverySavedVersion = item.version;
-  }
-}
-function followsRecoveredSave(item, value) {
-  const base = item.recoveredBaseline;
-  return item.recoverySavedVersion > 0 && item.recoverySavedVersion === item.version && base && base.version === item.version && base.contentHash === item.contentHash && !item.dirty && !item.composing && !item.pending && !item.remote && !item.discarding && !item.localBacked && !item.deleted && !value.deleted && value.can_edit && item.createdAt === value.created_at && value.version > item.version && value.labels_version === 3 && /^[a-f0-9]{64}$/i.test(value.content_hash);
-}
 function recoveryBaseline(raw) {
   return {
     version: raw.version ?? null,
@@ -11682,7 +11651,6 @@ function createEntryRecoveryActions(context) {
       item.label = item.labels[0] || "";
     }
     item.dirty = item.draft !== savedText(item) || !equalLabels(item.labels, item.serverLabels);
-    item.recoverySavedVersion = 0;
     item.recoveredBaseline = raw.recoveredBaseline || recoveryBaseline(raw);
     if (raw.pending && !pendingDurable) {
       const operation2 = raw.pending;
@@ -11866,9 +11834,8 @@ function createEntryWritingActions(context) {
     if (advance) item.recoveredBaseline = recoveryBaseline(item);
     item.phase = item.dirty ? "dirty" : "saved";
     item.error = "";
-    if (!advance) emit2();
-    onSaved(item.date, item, { operation: operation2, value, receipt, recoveryVerified: Boolean(advance) });
-    if (advance) emit2();
+    emit2();
+    onSaved(item.date, item, { operation: operation2, value, receipt });
     schedule(item);
   }
   function acceptedLocal(item, value, operation2) {
@@ -15389,14 +15356,12 @@ function captureNotesDrafts(legacy2, entries, category, fresh = null) {
   for (const [kind, values] of [["legacy", legacy2.pages.values()], ["note_entry", entries.entries.values()]]) for (const item of values) {
     if (fresh && item !== fresh) continue;
     if (item.discarding || kind === "legacy" && legacyRecoveryGuard.unchanged(item)) continue;
-    const following = kind === "note_entry" && item.recoverySavedVersion > 0;
-    if (kind === "note_entry" && item.recoveredBaseline && !noteDraftNeedsAttention(item) && (!following || !item.deleted && item.recoverySavedVersion !== item.version)) continue;
+    if (kind === "note_entry" && item.recoveredBaseline && !noteDraftNeedsAttention(item)) continue;
     const recoveryProof = kind === "note_entry" ? entryRecoveryGuard.proof(item) : null;
-    const source = kind === "note_entry" && item.recoveredBaseline && !following && !recoveryProof && item.dirty && !item.pending && entryRecoveryGuard.source(item);
+    const source = kind === "note_entry" && item.recoveredBaseline && !recoveryProof && item.dirty && !item.pending && entryRecoveryGuard.source(item);
     rows2.push({
       kind,
       category,
-      following,
       ...Object.fromEntries(draftFields.filter((key) => item[key] !== void 0).map((key) => [key, item[key]])),
       ...source ? { recoverySource: { actor: localDraftActor(offline), source } } : {},
       ...recoveryProof ? { recoveryProof } : {}
@@ -15475,12 +15440,6 @@ function localDraftActor(offline) {
 }
 function verifiedDraftActor(offline) {
   return offline.state.verifiedScope ? localDraftActor(offline) : "";
-}
-async function recheckRecoveredScope(expected) {
-  const offline = getOfflineRuntime();
-  if (!offline?.state.scope || offline.state.verifiedScope || !offline.verifyDraftScope) return;
-  await offline.verifyDraftScope();
-  if (expected !== notesIdentityNow() || !verifiedDraftActor(offline)) throw new Error("请先核对当前身份。");
 }
 async function visibleArchive() {
   const identity5 = notesIdentityNow(), revision2 = notesDraftRevision;
@@ -15779,11 +15738,6 @@ function publishNotesChange(expected, category, stores) {
   scheduleArchiveRefresh(expected);
   return saved;
 }
-function advanceConfirmedDraft(item, proof, advanced) {
-  if (!proof.recoveryVerified || !advanced) return;
-  if (proof.operation.uncertain && item.dirty && !item.recoverySavedVersion) return;
-  item.recoverySavedVersion = proof.value.version;
-}
 function openCategoryNotes(category, expected) {
   const stores = {};
   const active5 = () => {
@@ -15814,10 +15768,7 @@ function openCategoryNotes(category, expected) {
     manualSave: true,
     multiLabels: true,
     load: (date2) => noteRead("/note-entries?category=" + category + "&date=" + encodeURIComponent(date2)),
-    loadVerified: async (date2) => {
-      await recheckRecoveredScope(expected);
-      return noteRequest("/note-entries?category=" + category + "&date=" + encodeURIComponent(date2));
-    },
+    loadVerified: (date2) => noteRequest("/note-entries?category=" + category + "&date=" + encodeURIComponent(date2)),
     loadEntry: (id2) => noteRead("/note-entries/" + encodeURIComponent(id2)),
     loadOperation: (id2) => noteRequest("/note-entries/operations/" + encodeURIComponent(id2)),
     put: (id2, body4, options3) => {
@@ -15861,15 +15812,12 @@ function openCategoryNotes(category, expected) {
         const offline = getOfflineRuntime(), actor = offline && verifiedDraftActor(offline);
         const source = entryRecoveryGuard.source(confirmed2);
         const advanced = confirmed2.recoveredBaseline.version === proof.value.version && confirmed2.recoveredBaseline.contentHash === proof.value.content_hash;
-        if (actor && (proof.operation.uncertain || source && advanced)) {
-          advanceConfirmedDraft(confirmed2, proof, advanced);
-          void offline.confirmRecoveredPut(
-            { ...proof, source },
-            actor,
-            () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)
-          ).catch(() => {
-          });
-        }
+        if (actor && (proof.operation.uncertain || source && advanced)) void offline.confirmRecoveredPut(
+          { ...proof, source },
+          actor,
+          () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)
+        ).catch(() => {
+        });
       }
       if (confirmed2) confirmVoiceNote(confirmed2, proof.operation);
       changed3();
@@ -23423,17 +23371,7 @@ function paintTodo(view4) {
   if (!day10.items.some((item) => !item.deleted_at) && day10.loaded) fragment.append(node3(view4.doc, "li", "今天还没有待办。", "floating-empty"));
   view4.todoList.replaceChildren(fragment);
 }
-function reflectNoteText(input, text, composing) {
-  if (composing || input.value === text) return;
-  const active5 = input.ownerDocument.activeElement === input;
-  const start = input.selectionStart, end = input.selectionEnd, direction = input.selectionDirection, scroll = input.scrollTop;
-  input.value = text;
-  if (active5) {
-    input.setSelectionRange(Math.min(start, text.length), Math.min(end, text.length), direction);
-    input.scrollTop = scroll;
-  }
-}
-function paintNotes(view4, composing) {
+function paintNotes(view4) {
   const snap = floatingNotesSnapshot(), item = snap?.item, page = snap?.page;
   const previousDate = Boolean(item && item.date !== snap?.date);
   const text = item?.draft || "";
@@ -23460,7 +23398,8 @@ function paintNotes(view4, composing) {
   }
   view4.noteList.replaceChildren(fragment);
   view4.newNote.disabled = !page?.loaded || !page.canEdit;
-  reflectNoteText(view4.notesInput, text, composing);
+  if ((view4.doc.activeElement !== view4.notesInput || !view4.doc.hasFocus()) && view4.notesInput.value !== text)
+    view4.notesInput.value = text;
   view4.notesInput.disabled = !page?.loaded || !page.canEdit || item?.canEdit === false;
   view4.notesInput.readOnly = Boolean(view4.frozen);
   view4.labels.disabled = Boolean(view4.frozen) || !snap?.labelsVerified || !page?.canEdit || Boolean(item?.pending) || item?.labelComplete === false;
@@ -23504,10 +23443,6 @@ function bindOfflineStatus(view4, active5) {
     unsubscribe();
   };
 }
-function beginNoteComposition(input) {
-  if (floatingNotesSnapshot()?.item) editFloatingNote(input.value, true);
-  markFloatingNoteComposing(true);
-}
 function mountFloating(pip) {
   const view4 = makeView(pip), owner2 = todoOwner();
   let alive = true, tab = "todos", notesLoaded = false, composing = false, date2 = bjtDate();
@@ -23515,7 +23450,7 @@ function mountFloating(pip) {
   const paint5 = () => {
     if (active5()) {
       paintTodo(view4);
-      if (tab === "notes") paintNotes(view4, composing);
+      if (tab === "notes") paintNotes(view4);
     }
   };
   const stopTodos = observeTodoChanges(paint5), stopNotes = observeFloatingNotes(paint5);
@@ -23614,7 +23549,7 @@ function mountFloating(pip) {
   });
   view4.notesInput.addEventListener("compositionstart", () => {
     composing = true;
-    beginNoteComposition(view4.notesInput);
+    markFloatingNoteComposing(true);
   });
   view4.notesInput.addEventListener("input", (event) => {
     editFloatingNote(view4.notesInput.value, composing || event.isComposing);
