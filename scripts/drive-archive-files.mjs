@@ -51,7 +51,7 @@ async function recordingFields(path,files,load) {
   const duration=Number.isSafeInteger(info.duration_ms)&&info.duration_ms>=0?info.duration_ms:null;
   return {kind:'recording',date,title,category:parts[0],duration_ms:duration,
     transcript:text['语音转文字.md']??null,organized:text['AI整理.md']??null,
-    audio:audio.map(file=>({id:file.ID,name:file.Name}))};
+    audio:audio.map(file=>({id:file.ID,name:file.Name,md5:md5(file)}))};
 }
 
 // 先查文字、再量时长，待确认的录音不下载原声。

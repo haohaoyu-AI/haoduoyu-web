@@ -29,6 +29,17 @@ export async function localReview(dir=join(homedir(),'.local/state/haoduoyu-driv
   const approved=new Set(await read('approved',[]));
   return {
     approved,
+    // 另一次制单开始时先使旧摘要失效。失败或中断后不得误交上次的授权。
+    async invalidateAudio() {await write('audio-plan',null);},
+    async saveAudio(plan) {
+      await write('audio-plan',plan);
+      return digest(JSON.stringify(plan));
+    },
+    async readAudio(batch) {
+      const plan=await read('audio-plan',null);
+      if(!plan||digest(JSON.stringify(plan))!==batch)throw new Error('请重新核对音频批次');
+      return plan;
+    },
     async save(source,entries) {
       const list=entries.map(({path,types})=>({path,types}));
       const versions=entries.map(({path,fingerprint})=>[digest(path),fingerprint]);

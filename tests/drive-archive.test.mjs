@@ -6,7 +6,7 @@ import {mkdtemp,readFile,stat,rm} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {localReview} from '../scripts/drive-archive-review.mjs';
-import {sensitiveTypes,inputRisks} from '../shared/drive-archive.mjs';
+import {roots,sensitiveTypes,inputRisks} from '../shared/drive-archive.mjs';
 import {fixture,applyFixtureMigrations} from './harness.mjs';
 import {exportBackup} from '../src/backup.mjs';
 import {stable} from '../src/security.mjs';
@@ -129,7 +129,7 @@ test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权�
   const match=(await get('recordings?date=2020-01-03&category=01-语音速记&source=dedao&q=蒸发')).items[0];
   assert.deepEqual([match.snippet,match.match_field],['蒸发','organized']);
   assert.equal((await get('recordings?source=haoduoyu')).items.length,0);
-  assert.equal((await send(origin+rec.audio[0].url)).status,503);
+  assert.deepEqual(rec.audio,[]);
   assert.equal((await send(base+'recordings/r1/audio/9')).status,404);
   reads=0;
   await run('daily',true);
@@ -151,7 +151,7 @@ test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权�
   assert.deepEqual(await run('hourly',true),[]);
   const path='好多鱼录音/'+dir;
   const found=(await get('recordings?drive_path='+encodeURIComponent(path))).items;
-  assert.deepEqual(found.map(r=>[r.id,r.audio[0].url]),[['r2','/api/v1/drive-archive/recordings/r2/audio/0']]);
+  assert.deepEqual(found.map(r=>[r.id,r.audio,r.audio_count]),[['r2',[],0]]);
   assert.equal((await get('diaries/months?year=2016')).total,1);
   await run('daily',true);
   const late=(await get('diaries?q=sqlite')).items[0];
@@ -167,7 +167,7 @@ test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权�
   assert.equal((await get('diaries/months?year=2016')).total,1);
   assert.equal((await get('diaries?q=再改')).items.length,0);
   assert.equal((await send(base+'diaries/d1')).status,404);
-  assert.equal((await send(origin+rec.audio[0].url)).status,404);
+  assert.equal((await send(base+'recordings/r1/audio/0')).status,404);
   assert.equal((await get('recordings?drive_path='+encodeURIComponent(rec.drive_path))).items.length,0);
   await withdraw('d1','release');
   assert.equal((await send(base+'diaries/d1')).status,404);
@@ -218,8 +218,8 @@ test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权�
 test('音频转发核对实际父目录、限定单段范围，不转发 Drive 凭证和响应 cookie',async()=>{
   const row={id:'r1',source:'dedao',drive_path:'得到大脑备份/'+dir};
   const config={dedao:'root',client_id:'client',client_secret:'secret',refresh_token:'refresh'};
-  const file={id:'a1',name:'音频.mp3'};
-  const names=[file.name,...dir.split('/').reverse()],ids=['a1','r1','month','category','root'];
+  const file={id:'a1',name:'音频.mp3',approvedSha256:'a'.repeat(64)};
+  const names=[file.name,...dir.split('/').reverse(),roots.dedao],ids=['a1','r1','month','category','root'];
   let media=0,mime='audio/mpeg';
   const send=async(url,options)=>{
     if(url.endsWith('/token'))return Response.json({access_token:'temporary'});
@@ -230,7 +230,8 @@ test('音频转发核对实际父目录、限定单段范围，不转发 Drive �
       return new Response('bc',{status:206,headers:{'content-range':'bytes 1-2/3','set-cookie':'ignore'}});
     }
     const i=ids.indexOf(new URL(url).pathname.split('/').at(-1));
-    return Response.json({name:names[i],mimeType:i?'application/vnd.google-apps.folder':mime,parents:[ids[i+1]]});
+    return Response.json({name:names[i],mimeType:i?'application/vnd.google-apps.folder':mime,parents:[ids[i+1]],
+      trashed:false,version:'1',capabilities:{canDownload:true},sha256Checksum:'a'.repeat(64)});
   };
   const play=range=>playArchiveAudio(new Request('https://synthetic.invalid',{headers:{Range:range}}),
     {DRIVE_ARCHIVE_AUDIO:JSON.stringify(config)},row,file,send);

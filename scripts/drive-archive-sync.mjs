@@ -1,12 +1,12 @@
-import {execFile} from 'node:child_process';
+import {execFile,spawn} from 'node:child_process';
 import {createReadStream} from 'node:fs';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {promisify} from 'node:util';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm,open,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
-import {roots,batchSize,audioName,archiveRisks,driveId} from '../shared/drive-archive.mjs';
+import {roots,batchSize,audioName,archiveRisks,driveId,safePath} from '../shared/drive-archive.mjs';
 import {inventory,materialize,measureDuration} from './drive-archive-files.mjs';
 import {localReview} from './drive-archive-review.mjs';
 
@@ -21,8 +21,77 @@ async function rclone(args) {
   return result.stdout;
 }
 
-async function scan(source) {
-  return JSON.parse(await rclone(['lsjson',remote(source),'--recursive','--fast-list','--hash','--hash-type','md5']));
+async function scan(source,withSha256=false) {
+  // 制单只要该后端原生支持的摘要。旧版 Drive 后端只提供 MD5。
+  return JSON.parse(await rclone(['lsjson',remote(source),'--recursive','--fast-list','--hash',
+    ...(withSha256?[]:['--hash-type','md5'])]));
+}
+
+const changed=()=>new Error('文件已变化，请重新同步');
+
+// 一次只给 rclone 一个已核相对路径。路径经 stdin 传递，原文只走管道，不进参数或日志。
+async function streamFile(source,file,consume) {
+  const size=file.Size;
+  if(!Object.hasOwn(roots,source)||!safePath(file.Path)||file.Path.split('/').at(-1)!==file.Name||
+    !Number.isSafeInteger(size)||size<0||size>=Number.MAX_SAFE_INTEGER)throw changed();
+  if(!size) {
+    if(file.Hashes.md5.toLowerCase()!==createHash('md5').digest('hex'))throw changed();
+    return createHash('sha256').digest('hex');
+  }
+  const child=spawn('rclone',['cat',remote(source),'--files-from-raw','-','--no-traverse',
+    '--count',String(size+1),'--retries','1','--low-level-retries','1','--transfers','1','--drive-skip-shortcuts'],
+    {stdio:['pipe','pipe','ignore']});
+  let failed=false;
+  const fail=()=>{failed=true;};
+  child.once('error',fail);
+  child.stdin.once('error',fail);
+  const closed=new Promise(resolve=>child.once('close',resolve));
+  child.stdin.end(file.Path+'\n');
+  const md5=createHash('md5'),sha=createHash('sha256');
+  let length=0;
+  try {
+    for await(const chunk of child.stdout) {
+      length+=chunk.length;
+      if(length>size)throw changed();
+      md5.update(chunk);
+      sha.update(chunk);
+      if(consume)await consume(chunk);
+    }
+    if(await closed!==0||failed||length!==size||md5.digest('hex')!==file.Hashes.md5.toLowerCase())
+      throw changed();
+    return sha.digest('hex');
+  } finally {
+    if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+    await closed;
+  }
+}
+
+// 试算不做批量落盘。逐篇读取，探测时长所需的可定位文件在写入首字节前就解除目录链接。
+async function dryFiles(source,entries,visit) {
+  const read=async file=>{
+    const chunks=[];
+    await streamFile(source,file,chunk=>{chunks.push(chunk);});
+    return Buffer.concat(chunks);
+  };
+  const probe=async file=>{
+    if(file.Size===0)return null;
+    const path=join(tmpdir(),'drive-archive-'+randomUUID());
+    const handle=await open(path,'wx+',0o600);
+    try {
+      await unlink(path);
+      await streamFile(source,file,chunk=>handle.writeFile(chunk));
+      const child=spawn('ffprobe',['-v','error','-protocol_whitelist','file','-show_entries','format=duration',
+        '-of','default=noprint_wrappers=1:nokey=1','/proc/self/fd/3'],
+        {stdio:['ignore','pipe','ignore',handle.fd],timeout:60000,killSignal:'SIGKILL'});
+      let output='';
+      child.stdout.setEncoding('utf8').on('data',s=>{output+=s;});
+      const code=await new Promise((resolve,reject)=>child.once('error',reject).once('close',resolve));
+      if(code!==0)throw changed();
+      const seconds=Number.parseFloat(output);
+      return Number.isFinite(seconds)&&seconds>=0?Math.round(seconds*1000):null;
+    } finally {await handle.close();}
+  };
+  await visit(read,probe);
 }
 
 async function localFiles(source,entries,visit) {
@@ -57,19 +126,30 @@ async function localFiles(source,entries,visit) {
 export function apiClient(origin,token,send=fetch) {
   if(!origin||new URL(origin).origin!==origin||!origin.startsWith('https://')||!(token?.length>=32))
     throw new Error('缺少 HTTPS 站点或同步密钥');
-  return async (after,body)=>{
-    const url=new URL('/api/v1/drive-archive/sync',origin);
+  let ready=false;
+  return async function request(after,body,media=false) {
+    // 直接应用批次也先识别服务端，旧 Worker 会丢弃私有字段。
+    if(body&&!ready)await request(null);
+    // 若握手之后站点突然退版，旧站没有此写路由。不能回落到旧 POST。
+    const url=new URL(body?'/api/v1/drive-archive/sync/v2':'/api/v1/drive-archive/sync',origin);
     if(after)url.searchParams.set('after',after);
+    if(media)url.searchParams.set('media','1');
     const response=await send(url,{method:body?'POST':'GET',body,redirect:'error',signal:AbortSignal.timeout(60000),
-      headers:{authorization:'Bearer '+token,'content-type':'application/json'}});
-    if(!response.ok)throw new Error('同步接口 HTTP '+response.status);
+      headers:{authorization:'Bearer '+token,'content-type':'application/json','X-Archive-Audio-Version':'2'}});
+    if(!response.ok) {
+      if(response.status===409&&(await response.json().catch(()=>null))?.error?.code==='AUDIO_SYNC_UPGRADE')
+        throw new Error('同步接口 HTTP 409，请统一升级归档工具并核对音频 MD5');
+      throw new Error('同步接口 HTTP '+response.status);
+    }
     const {data}=await response.json();
+    if(!body&&data?.audioProtocol!==2)throw new Error('请统一升级归档网站和同步工具');
+    if(!body)ready=true;
     if(body?!Number.isInteger(data?.written):!Array.isArray(data?.items))throw new Error('归档响应无效');
     return data;
   };
 }
 
-export async function synchronize({mode,apply,api,scanSource=scan,stage=localFiles,log=console.log,review,includeReflections=false}) {
+export async function synchronize({mode,apply,api,scanSource=scan,stage=apply?localFiles:dryFiles,log=console.log,review,includeReflections=false}) {
   if(!['import','daily','hourly'].includes(mode))throw new Error('请指定 import、daily 或 hourly');
   const previous=new Map(),seen=new Set();
   if(apply||mode!=='import') {
@@ -139,9 +219,157 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=localFil
   return missing;
 }
 
+async function audioInventory(source,scanSource) {
+  const entries=inventory(source,await scanSource(source,true));
+  const index=new Map(entries.map(entry=>[entry.id,entry]));
+  if(index.size!==entries.length)throw changed();
+  return index;
+}
+
+function matchedRecording(row,index) {
+  const entry=index.get(row.id);
+  if(!entry||entry.source!==row.source||roots[row.source]+'/'+entry.path!==row.drive_path||
+    ![entry.fingerprint,approvedHash(entry.fingerprint)].includes(row.fingerprint))throw changed();
+  return entry;
+}
+
+function matchedFile(entry,part) {
+  const files=entry.files.filter(f=>f.ID===part.id);
+  const file=files[0];
+  if(files.length!==1||file.Name!==part.name||!audioName.test(file.Name)||file.Path!==entry.path+'/'+file.Name||
+    !Number.isSafeInteger(file.Size)||file.Size<=0||file.IsDir||part.md5&&part.md5!==file.Hashes.md5.toLowerCase())
+    throw changed();
+  return file;
+}
+
+function listedSha(file) {
+  const sha=file.Hashes.sha256;
+  if(sha===undefined||sha==='')return null;
+  if(typeof sha!=='string'||!/^[a-f0-9]{64}$/i.test(sha))throw changed();
+  return sha.toLowerCase();
+}
+
+// Drive 的 rclone 清单未必有原生版本号。缺 SHA 时至少需要可核对的修改时间、长度及 MD5。
+// 此处核对清单快照，网站仍独立验证 Google 的真实 version、父目录和 sha256Checksum。
+function snapshot(file) {
+  if(typeof file.ModTime!=='string'||file.ModTime.startsWith('0001-01-01')||!Number.isFinite(Date.parse(file.ModTime)))
+    throw new Error('缺少音频 SHA-256 或版本依据，未核准任何文件');
+  return JSON.stringify([file.ID,file.Path,file.Size,file.ModTime,file.Version,file.Metadata?.version,
+    file.Hashes.md5.toLowerCase()]);
+}
+
+async function checkStreams(api,scanSource,streams) {
+  if(!streams.length)return;
+  const sources=new Map(),expected=new Map();
+  // 每个实际取流的来源只复列一次元数据，不再读取媒体。
+  for(const {row,part,version,sha256} of streams) {
+    if(!sources.has(row.source))sources.set(row.source,await audioInventory(row.source,scanSource));
+    const file=matchedFile(matchedRecording(row,sources.get(row.source)),part);
+    const listed=listedSha(file);
+    if(snapshot(file)!==version||listed&&listed!==sha256)throw changed();
+    expected.set(row.id,row);
+  }
+  // 审核版本是站点给出的版本号。制单期间被撤回、隐藏、换版或移动时整批拒绝。
+  let after=null;
+  do {
+    const page=await api(after,null,true);
+    for(const current of page.items) {
+      const row=expected.get(current.id);
+      if(!row)continue;
+      if(current.source!==row.source||current.drive_path!==row.drive_path||
+        current.fingerprint!==row.fingerprint||current.version!==row.version)throw changed();
+      expected.delete(current.id);
+    }
+    after=page.next;
+  } while(after&&expected.size);
+  if(expected.size)throw changed();
+}
+
+// 独立批次只选当前可见、已同步的文件。普通 daily/hourly 不执行授权，也不读取核准清单。
+export async function planAudio({api,review,action,scope='all',scanSource=scan}) {
+  const match=/^(dedao|haoduoyu|all)(?::([1-9]\d?))?$/.exec(scope);
+  const targeted=scope.startsWith('ids:')?new Set(scope.slice(4).split(',')):null;
+  if(!['audio-approve','audio-revoke','audio-reauthorize'].includes(action)||
+    (targeted?![...targeted].every(id=>driveId.test(id)):!match)||
+    (action==='audio-reauthorize'&&!targeted))throw new Error('usage');
+  const limit=match?.[2]?Number(match[2]):Infinity;
+  const grant=action!=='audio-revoke',items=[],sources=new Map(),selected=[],streams=[];
+  const expected=action==='audio-approve'?'pending':grant?'held':'approved';
+  let after=null,segments=0,held=0;
+  do {
+    const page=await api(after,null,true);
+    if(!after)await review.invalidateAudio();
+    for(const row of page.items) {
+      if(!['dedao','haoduoyu'].includes(row.source)||!Array.isArray(row.audio)||
+        typeof row.version!=='string'||!row.version)throw new Error('请核对归档接口版本');
+      if(targeted?!targeted.has(row.id):match[1]!=='all'&&row.source!==match[1])continue;
+      held+=row.audio.filter(file=>file.state==='held').length;
+      const wanted=row.audio.filter(file=>file.state===expected);
+      if(!wanted.length)continue;
+      selected.push({row,wanted});
+      if(selected.length===limit)break;
+    }
+    after=selected.length===limit?null:page.next;
+  } while(after);
+  if(targeted&&selected.length!==targeted.size)throw new Error('请核对指定录音及授权状态');
+  if(new Set(selected.map(({row})=>row.id)).size!==selected.length)throw changed();
+  const seen=new Set();
+  for(const {row,wanted} of selected) {
+    const audio=[];
+    if(grant) {
+      if(!sources.has(row.source))sources.set(row.source,await audioInventory(row.source,scanSource));
+      const entry=matchedRecording(row,sources.get(row.source));
+      for(const part of wanted) {
+        if(seen.has(part.id))throw changed();
+        seen.add(part.id);
+        const file=matchedFile(entry,part);
+        let sha256=listedSha(file);
+        if(!sha256) {
+          const version=snapshot(file);
+          sha256=await streamFile(row.source,file);
+          streams.push({row,part,version,sha256});
+        }
+        audio.push({id:part.id,name:part.name,size:file.Size,md5:file.Hashes.md5.toLowerCase(),sha256});
+      }
+    } else {
+      for(const {id,name} of wanted)audio.push({id,name});
+    }
+    segments+=audio.length;
+    items.push({id:row.id,version:row.version,path:row.drive_path,audio});
+  }
+  await checkStreams(api,scanSource,streams);
+  const batch=await review.saveAudio({action,items});
+  return {action,recordings:items.length,segments,held,batch};
+}
+
+export async function applyAudio({api,review,batch}) {
+  const {action,items}=await review.readAudio(batch);
+  if(!['audio-approve','audio-revoke','audio-reauthorize'].includes(action))throw new Error('usage');
+  let written=0,group=[];
+  const body=rows=>JSON.stringify({action,items:rows});
+  async function flush() {
+    if(group.length)written+=(await api(null,body(group))).written;
+    group=[];
+  }
+  for(const {id,version,audio} of items) {
+    const item={id,version,audio:audio.map(({id,md5,sha256})=>({id,md5,sha256}))};
+    if(group.length===batchSize||Buffer.byteLength(body([...group,item]))>maxBody)await flush();
+    group.push(item);
+  }
+  await flush();
+  return {action,written};
+}
+
 async function main([mode,arg,confirm,...extra]) {
   const api=()=>apiClient(process.env.DRIVE_ARCHIVE_ORIGIN,process.env.DRIVE_ARCHIVE_SYNC_TOKEN);
   if(extra.length)throw new Error('usage');
+  if(mode==='audio-plan'||mode==='audio-apply'&&confirm==='--apply'&&/^[a-f0-9]{64}$/.test(arg)) {
+    const client=api();
+    delete process.env.DRIVE_ARCHIVE_SYNC_TOKEN;
+    const opts={api:client,review:await localReview()};
+    console.log(mode==='audio-plan'?await planAudio({...opts,action:arg,scope:confirm}):await applyAudio({...opts,batch:arg}));
+    return;
+  }
   if(mode==='approve'&&Object.hasOwn(roots,arg)&&/^[1-9]\d*$/.test(confirm)) {
     await (await localReview()).approve(arg,Number(confirm));
     return;
@@ -164,10 +392,12 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   catch(error) {
     if(error.message==='usage') {
       console.error('import|daily|hourly [--apply] 或 withdraw|release ID --apply 或 approve 来源 清单序号');
+      console.error('audio-plan audio-approve|audio-revoke [dedao|haoduoyu|all][:条数] 或 audio-apply 批次摘要 --apply');
+      console.error('audio-plan audio-reauthorize ids:录音编号[,录音编号...] 只处理指定条目内暂停的音频');
       process.exitCode=2;
     } else {
       // 子进程的报错可能带文件名或正文，日志只输出已知的固定消息。
-      console.error(/^同步接口 HTTP \d+$|^单条超过 |^文件已变化|^缺少 HTTPS|^清单目录/.test(error.message)?
+      console.error(/^同步接口 HTTP \d+($|，请统一升级)|^请统一升级|^请核对指定录音|^单条超过 |^文件已变化|^缺少 HTTPS|^清单目录|^缺少音频 SHA-256|^请重新核对音频批次/.test(error.message)?
         error.message:'同步未完成，请检查本机清单、Drive 文件校验及依赖，修复后重跑。');
       process.exitCode=1;
     }
