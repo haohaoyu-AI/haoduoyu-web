@@ -752,6 +752,7 @@ export function createOfflineRuntime(options) {
     purgeVerifiedNoteDrafts: drafts.purgeVerified, purgeUserDeletedNoteDrafts: drafts.purgeUserDeleted,
     discardUnsentNoteDraft: drafts.discardUnsent, discardSelectedDraft: drafts.discardSelected,
     confirmRecoveredPut: drafts.confirmPut, flushDrafts: drafts.flush,
+    verifyDraftScope: context.verifyScope,
     subscribe(callback) { context.listeners.add(callback); callback({...context.state}); return () => context.listeners.delete(callback); }};
 }
 

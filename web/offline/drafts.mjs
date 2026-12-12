@@ -315,13 +315,36 @@ async function prepareDraft(raw, owner, draftOwner) {
   }
   return {snapshot, recovered, deletionHash:eligible(row) ? await noteDigest(row) : null};
 }
+// Keep the submitted snapshot exact while the user types new text.
+// Its receipt can only confirm the submitted text.
+function separateEdit(row) {
+  return row.following || row.kind === 'note_entry' && row.recoveredBaseline && row.phase === 'saving' &&
+    row.pending?.kind === 'put' && !row.pending.uncertain && row.draft !== row.pending.text;
+}
+// A failed first PUT, lost response, or revert while saving returns to the
+// primary slot. Replace only this tab's current in-flight edit and only in
+// the same transaction that writes its successor.
+async function clearPendingFork(tx, snapshot, draftOwner, followingOwner) {
+  const {key, data:row, scope} = snapshot;
+  if (!followingOwner || snapshot.draft_owner !== draftOwner || row.kind !== 'note_entry' || !row.recoveredBaseline) return;
+  const forkKey = entityKey(scope, 'draft:note_entry:' + row.id + ':' + followingOwner);
+  const fork = await tx.get('meta', forkKey);
+  if (fork?.data?.phase !== 'saving' || fork.data.pending?.kind !== 'put' || fork.confirmed_put) return;
+  const saved = await tx.get('meta', key);
+  if (saved?.data?.phase === 'saving' && !saved.confirmed_put &&
+      samePendingOperation(saved.data.pending, fork.data.pending)) await tx.delete('meta', forkKey);
+}
 export function createDraftJournal({db, getScope, getGeneration = () => 0, now = Date.now, draftOwner = crypto.randomUUID()}) {
   const pending = new Set();
+  // The confirmed PUT retains the proof for the original recovered drafts.
+  // Use a separate, tab-local key for subsequent edits to that same note.
+  let followingOwner;
   let writes = Promise.resolve();
   async function write(rows, previous) {
     const owner = getScope(), generation = getGeneration();
     if (!owner) return;
-    const prepared = await Promise.all(rows.map(row => prepareDraft(row, owner, draftOwner)));
+    const prepared = await Promise.all(rows.map(row => prepareDraft(row, owner,
+      separateEdit(row) ? (followingOwner ??= crypto.randomUUID()) : draftOwner)));
     await previous;
     const active = () => {
       if (owner !== getScope() || generation !== getGeneration())
@@ -344,6 +367,7 @@ export function createDraftJournal({db, getScope, getGeneration = () => 0, now =
         }
         const proof = deletionHash && await tx.get('meta', entityKey(owner, 'deleted-note-proof:' + deletionHash));
         if (proof && row.version < proof.version) continue;
+        await clearPendingFork(tx, snapshot, draftOwner, followingOwner);
         if (unresolved(row)) await tx.put('meta', {...snapshot, saved_at:now()});
         else if (row.kind === 'note_entry') {
           await tx.delete('meta', key);
