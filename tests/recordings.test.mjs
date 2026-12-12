@@ -724,6 +724,55 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal((await target.db.prepare('SELECT count(*) AS n FROM matrix_recording_segments WHERE recording_id=?').bind(diaryId).first()).n,1);
 });
 
+test('Drive 待搬清单和当日日记超过 100 条仍一次取全，归档失败重试不漏不重',async t=>{
+  const app=await fixture(t),session=await app.login(),kp=ed25519Keypair();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',
+    RECORDING_AUDIO:audioDb(),DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
+  async function sync(route,body,status=200) {
+    const path='/api/v1/recording-sync/'+route,method=body?'POST':'GET',raw=body?Buffer.from(JSON.stringify(body)):undefined;
+    const headers=signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path,method,raw});
+    const response=await worker.fetch(new Request(app.origin+path,{method,headers,body:raw}),env);
+    assert.equal(response.status,status,route);
+    return response.json();
+  }
+  const day='2026-12-10',start=Date.parse(day+'T00:00:00Z');
+  const ids=Array.from({length:205},(_,i)=>'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'));
+  await app.db.prepare(`WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM numbers WHERE i<205)
+    INSERT INTO matrix_recordings(id,user_id,mode,source,status,business_day,started_at,drive_state,audio_store,audio_type,audio_bytes)
+    SELECT printf('00000000-0000-4000-8000-%012d',i),?,CASE WHEN i=201 THEN 'long' ELSE 'diary' END,
+      'app','transcribing',?,?+i,CASE WHEN i=101 THEN 'failed' ELSE 'pending' END,'buffer','audio/webm',
+      CASE WHEN i=201 THEN i+7 ELSE i END FROM numbers`)
+    .bind(owner,day,start).run();
+  await app.db.prepare(`INSERT INTO matrix_recording_segments(recording_id,seq,bytes,audio_key,status)
+    SELECT id,2,7,id||':2','done' FROM matrix_recordings WHERE mode='long'
+    UNION ALL SELECT id,1,started_at-?,id||':1','done' FROM matrix_recordings`).bind(start).run();
+  const list=async(route='pending')=>(await sync(route)).data.items;
+  let items;
+  for(const n of [100,101,205]) {
+    await app.db.prepare("UPDATE matrix_recordings SET status='done' WHERE started_at<=?").bind(start+n).run();
+    items=await list();
+    assert.deepEqual(items.map(item=>item.id),ids.slice(0,n));
+    assert.deepEqual(items.map(item=>item.bundle.segments[0].bytes),items.map((_,i)=>i+1));
+  }
+  assert.deepEqual(items[200].bundle.segments.map(s=>[s.seq,s.bytes]),[[1,201],[2,7]]);
+  assert.deepEqual(await list(),items);
+  for(const item of [items[99],items[100]]) {
+    const audio=Buffer.alloc(item.audio_bytes,1),path=item.id+'/archived';
+    await audioStoreFor(env).put(item.id+':1',audio);
+    const receipt={drive_path:item.bundle.dir,segments:[{seq:1,sha256:createHash('sha256').update(audio).digest('hex')}]};
+    if(item===items[100]) {
+      const bad=await sync(path,{drive_path:item.bundle.dir,sha256:'0'.repeat(64)},409);
+      assert.equal(bad.error.code,'AUDIO_HASH_MISMATCH');
+      assert.deepEqual(await list(),items.filter(r=>r.id!==items[99].id));
+    }
+    await sync(path,receipt);
+    await sync(path,receipt);
+  }
+  assert.deepEqual((await list()).map(r=>r.id),ids.filter(id=>id!==items[99].id&&id!==items[100].id));
+  assert.deepEqual((await list('diary/'+day)).map(r=>r.id),ids.filter(id=>id!==items[200].id));
+});
+
 test('30 天内有 200 条录音时能打开列表和搜索 101 条结果，分段数仍然准确',async t=>{
   const app=await fixture(t),session=await app.login();
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;

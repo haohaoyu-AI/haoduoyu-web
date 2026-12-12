@@ -849,9 +849,8 @@ function organizedOf(row) {
 }
 function syncItem(row,segments=[]) {
   const organized=organizedOf(row);
-  const mine=segments.filter(seg=>seg.recording_id===row.id);
-  const count=mine.length;
-  const named=mine.map(seg=>({seq:seg.seq,start_ms:seg.start_ms||0,duration_ms:seg.duration_ms||0,bytes:Number(seg.bytes)||0,filename:audioName(row.audio_type,seg.seq,count)}));
+  const count=segments.length;
+  const named=segments.map(seg=>({seq:seg.seq,start_ms:seg.start_ms||0,duration_ms:seg.duration_ms||0,bytes:Number(seg.bytes)||0,filename:audioName(row.audio_type,seg.seq,count)}));
   const single=audioName(row.audio_type,named[0]?.seq||1,count>1?count:1);
   const transcript=row.transcript||'';
   const organizeMd=markdownOf(organized);
@@ -959,12 +958,16 @@ async function handleSync(db,request,route,env,origin) {
   if(pending||diary) {
     const columns='id,mode,source,business_day,day_basis,title,duration_ms,audio_bytes,audio_type,drive_state,drive_path,started_at,transcript,organized';
     const sql=pending
-      ?`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode IN ('diary','long') AND status='done' AND drive_state IN ('pending','failed') ORDER BY started_at`
-      :`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode='diary' AND business_day=? AND status='done' ORDER BY started_at`;
+      ?`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode IN ('diary','long') AND status='done' AND drive_state IN ('pending','failed') ORDER BY started_at,id`
+      :`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode='diary' AND business_day=? AND status='done' ORDER BY started_at,id`;
     const rows=(await db.prepare(sql).bind(...(pending?[owner]:[owner,diary[1]])).all()).results;
+    if(!rows.length)return json({items:[]});
+    // 搬运端用整份清单核对回执。编号只占一个参数，避免触发 D1 的 100 个参数上限。
     const ids=rows.map(item=>item.id);
-    const segs=ids.length?(await db.prepare('SELECT recording_id,seq,start_ms,duration_ms,bytes FROM matrix_recording_segments WHERE recording_id IN ('+ids.map(()=>'?').join(',')+') ORDER BY seq').bind(...ids).all()).results:[];
-    return json({items:rows.map(item=>syncItem(item,segs))});
+    const {results:segs}=await db.prepare(`SELECT recording_id,seq,start_ms,duration_ms,bytes FROM matrix_recording_segments
+      WHERE recording_id IN (SELECT value FROM json_each(?)) ORDER BY recording_id,seq`).bind(JSON.stringify(ids)).all();
+    const byRecording=Map.groupBy(segs,seg=>seg.recording_id);
+    return json({items:rows.map(item=>syncItem(item,byRecording.get(item.id)))});
   }
   const {row}=await load(db,owner,(syncAudio||audio||archived)[1]);
   if(row.mode==='note')throw fail(404,'NOT_FOUND','随手记不进 Drive');
