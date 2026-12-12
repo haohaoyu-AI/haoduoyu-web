@@ -2,6 +2,7 @@ import {bodyFor,equalSecret,fail,digest} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
 import {roots,driveId,audioName,batchSize,validDate,weekday,safePath,diaryPath,archiveRisks,recordingFolder} from '../shared/drive-archive.mjs';
 import {audioConfigs,playArchiveAudio} from './drive-archive-audio.mjs';
+import {linkRecordings,recordingVisible,recordingIndex} from './recording-links.mjs';
 
 const json=data=>Response.json({data});
 const validId=id=>typeof id==='string'&&driveId.test(id);
@@ -22,6 +23,13 @@ function validate(item,includeReflections) {
   const relative=item.drive_path.slice(roots[item.source].length+1);
   check(!relative.split('/').includes('日期待核')||item.date===null);
   check(item.approved===true||!archiveRisks(item).length);
+  if(item.site_recording!==undefined) {
+    const site=item.site_recording;
+    check(item.source==='haoduoyu'&&item.kind==='recording'&&site&&typeof site.id==='string'&&
+      /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(site.id)&&
+      ['web','app','desktop'].includes(site.source)&&['diary','long','note'].includes(site.mode)&&
+      (site.mode!=='note'||site.source==='desktop')&&item.category===(site.mode==='long'?'02-长录音':'01-语音速记'));
+  }
   if(item.source==='obsidian') {
     check(item.kind==='diary'&&diaryPath(relative,includeReflections)&&typeof item.body==='string');
     check(item.score===null||Number.isFinite(item.score)&&item.score>=0&&item.score<=10&&Number.isInteger(item.score*10));
@@ -71,26 +79,30 @@ function syncedAudio(item,row,known) {
   return packAudio(files);
 }
 
-async function audioPlan(db,after) {
-  const rows=await storeFor(db).all(`SELECT id,source,drive_path,fingerprint,audio_json FROM matrix_drive_archive
-    WHERE kind='recording' AND visibility='public' AND id>? ORDER BY id LIMIT ?`,after,batchSize);
-  const items=rows.map(({audio_json,...row})=>{
+async function audioPlan(db,after,env) {
+  const {where,args}=recordingVisible('matrix_drive_archive',env);
+  const rows=await storeFor(db).all(`SELECT id,source,drive_path,fingerprint,audio_json,${where} AS eligible FROM matrix_drive_archive
+    WHERE kind='recording' AND visibility='public' AND id>? ORDER BY id LIMIT ?`,...args,after,batchSize);
+  const eligible=[];
+  const items=rows.map(({audio_json,eligible:allowed,...row})=>{
+    if(allowed)eligible.push(row.id);
     const files=JSON.parse(audio_json);
     return {...row,version:files[0]?.reviewVersion??row.fingerprint,
       audio:files.filter(file=>file.state!=='missing').map(file=>({id:file.id,name:file.name,md5:file.md5,state:audioState(file)}))};
   });
-  return json({audioProtocol:2,items,next:items.length===batchSize?items.at(-1).id:null});
+  return json({audioProtocol:2,eligible,items,next:items.length===batchSize?items.at(-1).id:null});
 }
 
-async function reviewAudio(db,items,action) {
+async function reviewAudio(db,items,action,env) {
   const grant=action!=='audio-revoke';
   const expected=action==='audio-approve'?'pending':grant?'held':'approved';
   check(Array.isArray(items)&&items.length>0&&items.length<=batchSize);
   const ids=items.map(item=>item?.id);
   check(ids.every(validId)&&new Set(ids).size===ids.length);
   const result=await mutate(db,async store=>{
+    const {where,args}=grant?recordingVisible('matrix_drive_archive',env):{where:'1',args:[]};
     const rows=await store.all(`SELECT id,fingerprint,audio_json FROM matrix_drive_archive
-      WHERE kind='recording' AND visibility='public' AND id IN (${ids.map(()=>'?').join(',')})`,...ids);
+      WHERE kind='recording' AND visibility='public' AND ${where} AND id IN (${ids.map(()=>'?').join(',')})`,...args,...ids);
     let written=0;
     for(const item of items) {
       const row=rows.find(row=>row.id===item.id);
@@ -133,15 +145,15 @@ const upsert=`INSERT INTO matrix_drive_archive(id,${columns.join(',')}) VALUES(?
 // 手动撤下也随业务备份保存一个只有编号和状态的回执，重建 Drive 副本时仍能生效。
 const withdrawalActor='drive-archive-withdrawal';
 
-async function sync(db,request,token,params,includeReflections) {
+async function sync(db,request,token,params,includeReflections,env) {
   if(!equalSecret(request.headers.get('authorization'),'Bearer '+token))
     throw fail(401,'UNAUTHORIZED','归档写入凭证无效');
   if(request.method==='GET') {
     const after=params.get('after')??'';
     check(!after||validId(after));
-    if(params.get('media')==='1')return audioPlan(db,after);
-    const items=await storeFor(db).all('SELECT id,fingerprint,visibility FROM matrix_drive_archive WHERE id>? ORDER BY id LIMIT 500',after);
-    return json({audioProtocol:2,items,next:items.length===500?items.at(-1).id:null});
+    if(params.get('media')==='1')return audioPlan(db,after,env);
+    const {items,links}=await recordingIndex(storeFor(db),after,env);
+    return json({audioProtocol:2,recordingLinks:true,items,links,next:items.length===500?items.at(-1).id:null});
   }
   if(request.method!=='POST')notFound();
   // 先核协议再读正文。日记、单条撤下/解除和每种批次共用这道检查。
@@ -152,7 +164,7 @@ async function sync(db,request,token,params,includeReflections) {
   if(Array.isArray(items)&&items.some(item=>item?.kind==='recording'&&
     Array.isArray(item.audio)&&item.audio.some(f=>!validMd5(f?.md5))))
     throw fail(409,'AUDIO_SYNC_UPGRADE','请统一升级归档同步工具并提供音频版本依据');
-  if(mediaAction)return reviewAudio(db,items,action);
+  if(mediaAction)return reviewAudio(db,items,action,env);
   if(action==='withdraw'||action==='release') {
     check(validId(id)&&items===undefined);
     // 手工撤下不会被下一轮同步覆盖。解除后先重新扫描，绝不直接把旧内容设为公开。
@@ -196,6 +208,16 @@ async function sync(db,request,token,params,includeReflections) {
     const withdrawn=await store.all(`SELECT key FROM idempotency WHERE actor=? AND response_json='true'
       AND key IN (${ids.map(()=>'?').join(',')})`,withdrawalActor,...ids);
     const blocked=new Set(withdrawn.map(row=>row.key));
+    const entries=action?[]:items.filter(item=>!blocked.has(item.id)&&current.get(item.id)?.visibility!=='withdrawn');
+    for(const item of entries) {
+      const row=current.get(item.id);
+      check(!row||row.kind===item.kind);
+      if((row?.fingerprint??null)!==item.previous&&!(row?.visibility==='public'&&row.fingerprint===item.fingerprint))
+        throw fail(409,'ARCHIVE_CHANGED','归档已有更新，请重新同步');
+    }
+    const {added:linked,conflict,wait=false}=await linkRecordings(store,entries,current,env);
+    // 仅此分支可以出具零写证明。mutate 的 replayed 分支复核 revision 后直接返回，不调用 commit。
+    if(conflict)return {replayed:true,conflict:items.indexOf(conflict),wait};
     let written=0;
     for(const item of items) {
       const row=current.get(item.id),before=row?.fingerprint??null;
@@ -207,9 +229,10 @@ async function sync(db,request,token,params,includeReflections) {
         written++;
         continue;
       }
-      check(!row||row.kind===item.kind);
-      if(row?.visibility==='public'&&before===item.fingerprint)continue;
-      if(before!==item.previous)throw fail(409,'ARCHIVE_CHANGED','归档已有更新，请重新同步');
+      if(row?.visibility==='public'&&before===item.fingerprint) {
+        if(linked.has(item.id))written++; // 只补关联，不能重写原音频许可。
+        continue;
+      }
       const diary=item.kind==='diary';
       store.queue(upsert,item.id,item.kind,item.source,item.date,diary?item.weekday??weekday(item.date):weekday(item.date),
         item.title,diary?item.score:null,diary?item.body:null,diary?null:item.category,diary?null:item.duration_ms,
@@ -218,6 +241,10 @@ async function sync(db,request,token,params,includeReflections) {
     }
     return {written,replayed:written===0};
   });
+  if(result.conflict!==undefined)return Response.json({
+    error:{code:'ARCHIVE_LINK_CONFLICT',message:'录音归属未核实，请复核'},
+    atomic:true,written:0,index:result.conflict,wait:result.wait,batch:digest(JSON.stringify({items})),
+  },{status:409});
   return json({written:result.written});
 }
 
@@ -261,8 +288,8 @@ async function diaryMonths(store,year,visible) {
   return json({year,months,total:rows.reduce((sum,row)=>sum+row.count,0)});
 }
 
-async function list(store,kind,params,visible,players) {
-  const filters=[visible,'kind=?'],args=[kind];
+async function list(store,kind,params,visible,players,access) {
+  const filters=[visible,'kind=?'],args=[...access,kind];
   const year=params.get('year'),month=params.get('month'),pending=params.get('pending'),q=params.get('q');
   const limit=Number(params.get('limit')??50),offset=Number(params.get('offset')??0);
   check(Number.isInteger(limit)&&limit>=1&&limit<=100&&Number.isSafeInteger(offset)&&offset>=0);
@@ -321,15 +348,18 @@ export async function handleDriveArchive(db,request,route,env) {
   const params=new URL(request.url).searchParams;
   const includeReflections=env.DRIVE_ARCHIVE_INCLUDE_REFLECTIONS==='1';
   if(route==='/drive-archive/sync'||route==='/drive-archive/sync/v2'&&request.method==='POST')
-    return sync(db,request,token,params,includeReflections);
+    return sync(db,request,token,params,includeReflections,env);
   const match=/^\/drive-archive\/(diaries|recordings)(?:\/([\w-]+)(?:\/audio\/([a-f0-9-]{36}))?)?$/.exec(route);
   if(!match||request.method!=='GET')notFound();
   const [,collection,id,part]=match,kind=collection==='diaries'?'diary':'recording';
   const store=storeFor(db);
   // 在下一轮全量核对前，网站关掉开关也要立即停止展示。
-  const visible=kind==='diary'&&!includeReflections
+  const access=recordingVisible('matrix_drive_archive',env);
+  const visible=kind==='recording'?"visibility='public' AND "+access.where:
+    !includeReflections
     ?"visibility='public' AND instr(drive_path,'/反思/')=0":"visibility='public'";
-  if(!id)return list(store,kind,params,visible,kind==='recording'?audioConfigs(env):null);
+  const ownerArgs=kind==='recording'?access.args:[];
+  if(!id)return list(store,kind,params,visible,kind==='recording'?audioConfigs(env):null,ownerArgs);
   if(kind==='diary'&&id==='months'&&part===undefined)return diaryMonths(store,params.get('year'),visible);
   check(validId(id));
   if(part!==undefined) {
@@ -337,8 +367,8 @@ export async function handleDriveArchive(db,request,route,env) {
     // 按本次核准的随机编号取段，旧序号及撤回前的链接一律失效。
     const lookup=`SELECT a.id,a.drive_path,a.source,f.value AS segment
       FROM matrix_drive_archive a,json_each(a.audio_json) f WHERE a.id=? AND a.kind='recording'
-      AND a.visibility='public' AND json_extract(f.value,'$.playId')=?`;
-    const row=await store.get(lookup,id,part);
+      AND a.visibility='public' AND ${recordingVisible('a',env).where} AND json_extract(f.value,'$.playId')=?`;
+    const row=await store.get(lookup,id,...ownerArgs,part);
     if(!row?.segment)notFound();
     const file=JSON.parse(row.segment);
     if(audioState(file)!=='approved')notFound();
@@ -346,7 +376,7 @@ export async function handleDriveArchive(db,request,route,env) {
     if(!response.ok)return response;
     try {
       // 若取流时站内刚撤回或换段，首字节也不能发出。
-      if((await store.get(lookup,id,part))?.segment!==row.segment)notFound();
+      if((await store.get(lookup,id,...ownerArgs,part))?.segment!==row.segment)notFound();
       return response;
     } catch(error) {
       await response.body?.cancel();
@@ -354,7 +384,7 @@ export async function handleDriveArchive(db,request,route,env) {
     }
   }
   const row=await store.get(`SELECT ${summary},drive_path,body,transcript,organized,audio_json
-    FROM matrix_drive_archive WHERE ${visible} AND kind=? AND id=?`,kind,id);
+    FROM matrix_drive_archive WHERE ${visible} AND kind=? AND id=?`,...ownerArgs,kind,id);
   if(!row)notFound();
   const {audio_json,...detail}=row,audio=JSON.parse(audio_json);
   const enabled=kind==='recording'&&audioConfigs(env).has(row.source);

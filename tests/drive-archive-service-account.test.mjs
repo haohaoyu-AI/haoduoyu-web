@@ -10,6 +10,16 @@ import {playArchiveAudio} from '../src/drive-archive-audio.mjs';
 import {handleDriveArchive} from '../src/drive-archive.mjs';
 import {roots} from '../shared/drive-archive.mjs';
 
+const receiptTable='CREATE TABLE matrix_idempotency(actor TEXT,key TEXT,request_hash TEXT,response_json TEXT,status INTEGER,created_at TEXT,PRIMARY KEY(actor,key))';
+const owner='00000000-0000-4000-8000-000000000001',original='00000000-0000-4000-8000-000000000002';
+const allowRecording=id=>{
+  const key=sha('recording:'+original),proof=sha(JSON.stringify([owner,key,'diary','web']));
+  return ['CREATE TABLE matrix_recordings(id TEXT PRIMARY KEY,user_id TEXT,mode TEXT,source TEXT,status TEXT,drive_state TEXT,deleted_at INTEGER)',
+    `INSERT INTO matrix_recordings VALUES('${original}','${owner}','diary','web','done','done',NULL)`,
+    `INSERT INTO matrix_idempotency VALUES
+      ('recording-archive-folder','${id}','${key}','{"id":"${original}"}',200,''),
+      ('recording-archive-site','${key}','${proof}','"${id}"',200,'')`];
+};
 const email='player@fixture-'+randomBytes(6).toString('hex')+'.iam.gserviceaccount.com';
 const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
 const pem=privateKey.export({format:'pem',type:'pkcs8'}).toString();
@@ -39,6 +49,7 @@ test('按来源检查列表、详情与旧链接，缺配置不发链接也不�
   const sql=new DatabaseSync(':memory:');
   t.after(()=>sql.close());
   sql.exec(await readFile(new URL('../drizzle/0034_drive_archive.sql',import.meta.url),'utf8'));
+  sql.exec(receiptTable);for(const stmt of allowRecording('r1'))sql.exec(stmt);
   const db={prepare:statement=>({bind:(...args)=>({
     first:()=>sql.prepare(statement).get(...args),all:()=>({results:sql.prepare(statement).all(...args)}),
   })})};
@@ -50,7 +61,7 @@ test('按来源检查列表、详情与旧链接，缺配置不发链接也不�
       .run(row.id,source,row.drive_path,JSON.stringify(files));
     return {row,file};
   });
-  const env={PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex')};
+  const env={PUBLIC_BUSINESS_MODE:'1',DAILY_NOTES_OWNER_ID:owner,DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex')};
   const oauth={client_id:'client',client_secret:'synthetic',refresh_token:'synthetic'};
   const read=async(id='')=>{
     const route='/drive-archive/recordings'+(id?'/'+id:'');
@@ -156,13 +167,13 @@ test('workerd 两根独立、逐段放行、签名、Range、越界和撤权',as
   };
   const mf=new Miniflare({cf:false,host:'127.0.0.1',port:0,modules:true,script:outputFiles[0].text,
     d1Databases:['DB'],d1Persist:false,compatibilityDate:runtime.compatibility_date,compatibilityFlags:runtime.compatibility_flags,
-    bindings:{PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_SYNC_TOKEN:sync,DRIVE_ARCHIVE_AUDIO:audio},
+    bindings:{PUBLIC_BUSINESS_MODE:'1',DAILY_NOTES_OWNER_ID:owner,DRIVE_ARCHIVE_SYNC_TOKEN:sync,DRIVE_ARCHIVE_AUDIO:audio},
     handleRuntimeStdio:(...pipes)=>pipes.forEach(pipe=>pipe.on('data',chunk=>{stdio+=chunk.toString();})),
     outboundService:async req=>{try{return await fake(req);}catch{bad=true;return new Response(null,{status:502});}}});
   t.after(async()=>{await mf.dispose();assert.ok(clean(stdio),'运行时日志不得出现秘密');});
   const db=await mf.getD1Database('DB');
   const sql=await readFile(new URL('../drizzle/0034_drive_archive.sql',import.meta.url),'utf8');
-  await db.batch(sql.split('--> statement-breakpoint').map(stmt=>db.prepare(stmt.trim())));
+  await db.batch([receiptTable,...allowRecording('r2'),...sql.split('--> statement-breakpoint')].map(stmt=>db.prepare(stmt.trim())));
   const playId=n=>'01234567-89ab-4cde-9123-00000000000'+n;
   for(const [n,source] of [[1,'dedao'],[2,'haoduoyu']]){
     const files=[{id:'a'+n,name:'音频.mp3',state:'approved',md5:'a'.repeat(32),playId:playId(n),approvedSha256:sha(n===1?'abc':'xyz')},{id:'unknown',name:'音频-02.mp3'}];

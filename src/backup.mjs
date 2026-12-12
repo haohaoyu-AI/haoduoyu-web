@@ -11,6 +11,7 @@ import {reportText} from './ai-reports.mjs';
 import {RECURRENCES} from '../shared/todo-period.mjs';
 import {ensureFocusSchema} from './focus-schema.mjs';
 import {ensureRecordingSchema} from './recording-schema.mjs';
+import {scopedRecordingReceipts} from './recording-links.mjs';
 
 // Explicit columns/order prevent a supplied backup from injecting identifiers.
 // Sessions and throttle windows are intentionally not restored: restored users
@@ -550,6 +551,7 @@ export async function exportBackupFromRead(store,sourceRevision,{todoUserId}={})
     tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)}${scoped?' WHERE user_id=?':''} ORDER BY rowid`,
       ...(scoped?[todoUserId]:[]));
   }
+  if(todoUserId!==undefined)tables.idempotency=scopedRecordingReceipts(tables.idempotency,tables.recordings??[],todoUserId);
   const data={format:hasRecordings?recordingBackupFormat:hasFocus?focusBackupFormat:hasDiaryTitles?diaryBackupFormat:archiveBackupFormat,source_revision:sourceRevision,
     exported_at:new Date().toISOString(),tables};
   return {data,sha256:digest(JSON.stringify(stable(data)))};

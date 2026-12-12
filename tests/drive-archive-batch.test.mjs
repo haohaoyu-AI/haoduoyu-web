@@ -14,6 +14,7 @@ import {roots} from '../shared/drive-archive.mjs';
 const hash=(s,algo='sha256')=>createHash(algo).update(s).digest('hex');
 const id=n=>'r'+String(n).padStart(3,'0');
 const src=n=>n===1?'dedao':'haoduoyu';
+const owner='11111111-1111-4111-8111-111111111111';
 const path=n=>'01-语音速记/2024-01/2024-01-01_模拟_'+id(n);
 const audioId=(n,j)=>'a'+n+'_'+j;
 function audio(n,j,body='abc') {
@@ -69,7 +70,7 @@ test('隔离 workerd + D1：112 条、64 段长录音、按批核准/撤回、�
   };
   const mf=new Miniflare({cf:false,host:'127.0.0.1',port:0,modules:true,script:outputFiles[0].text,
     compatibilityDate:runtime.compatibility_date,compatibilityFlags:runtime.compatibility_flags,d1Persist:false,d1Databases:['DB'],
-    bindings:{PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_SYNC_TOKEN:sync,DRIVE_ARCHIVE_AUDIO:config},
+    bindings:{PUBLIC_BUSINESS_MODE:'1',DAILY_NOTES_OWNER_ID:owner,DRIVE_ARCHIVE_SYNC_TOKEN:sync,DRIVE_ARCHIVE_AUDIO:config},
     outboundService:async req=>{try{return await fake(req);}catch{unexpected=true;return new Response(null,{status:502});}}});
   t.after(()=>mf.dispose());
   const db=await mf.getD1Database('DB');
@@ -78,6 +79,9 @@ test('隔离 workerd + D1：112 条、64 段长录音、按批核准/撤回、�
     'CREATE TABLE matrix_control(id INTEGER PRIMARY KEY,revision INTEGER,revision_guard INTEGER CHECK(revision_guard=1))',
     'INSERT INTO matrix_control VALUES(1,0,1)',
     'CREATE TABLE matrix_idempotency(actor TEXT,key TEXT,request_hash TEXT,response_json TEXT,status INTEGER,created_at TEXT,PRIMARY KEY(actor,key))',
+    'CREATE TABLE matrix_recordings(id TEXT PRIMARY KEY,user_id TEXT,source TEXT,mode TEXT,deleted_at INTEGER,status TEXT,drive_state TEXT)',
+    `WITH RECURSIVE n(i) AS (VALUES(2) UNION ALL SELECT i+1 FROM n WHERE i<115)
+      INSERT INTO matrix_recordings SELECT printf('00000000-0000-4000-8000-%012d',i),'${owner}','web','diary',NULL,'done','done' FROM n`,
     ...sql.split('--> statement-breakpoint')];
   await db.batch(tables.map(stmt=>db.prepare(stmt.trim())));
   const dir=await mkdtemp(join(tmpdir(),'synthetic-review-'));
@@ -95,7 +99,11 @@ test('隔离 workerd + D1：112 条、64 段长录音、按批核准/撤回、�
     if(init.body)postBodies.push(init.body);
     return mf.dispatchFetch(String(url),init);
   });
-  const scanSource=source=>rows[source];
+  const scanSource=source=>source!=='haoduoyu'?rows[source]:[...rows[source],...rows[source].filter(f=>f.IsDir).map(f=>{
+    const bytes=Buffer.from(JSON.stringify({source:'web',mode:'diary',classification:'01-语音速记',
+      note_id:'00000000-0000-4000-8000-'+f.ID.slice(1).padStart(12,'0'),note_type:'audio'}));
+    return {Name:'本条说明.md',Path:f.Path+'/本条说明.md',ID:'info_'+f.ID,Size:bytes.length,Hashes:{md5:hash(bytes,'md5')},bytes};
+  })];
   const run=async(mode='daily')=>{
     const reports=[];
     await synchronize({mode,apply:true,api,review,scanSource,

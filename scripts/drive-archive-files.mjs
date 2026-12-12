@@ -25,15 +25,36 @@ function diaryFields(path,body) {
     score:score&&!/[？?]/.test(score[1])?Number(score[1]):null};
 }
 
+// 只隔离已下载且摘要一致的说明内容。读取、传输和版本错误必须中止同步。
+export class DescriptionError extends Error {}
 function description(text) {
   if(!text)return {};
   const json=/```json\s*([\s\S]*?)```/i.exec(text)?.[1]??text.trim();
   if(!json.startsWith('{'))return {};
-  const data=JSON.parse(json);
-  return data??{};
+  try{return JSON.parse(json);}
+  catch(error){
+    if(error instanceof SyntaxError)throw new DescriptionError('归档说明格式不完整');
+    throw error;
+  }
 }
 
-async function recordingFields(path,files,load) {
+// 网站搬运用 note_id。桌面直存同时写十进制 note_id 和上报网站的 recording_id。
+// 旧说明和其他来源没有确证时不猜，交由网站留待核对。
+function siteRecording(info,category) {
+  const {source,mode,note_id,recording_id}=info;
+  const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value);
+  if(!['app','web','desktop'].includes(source)||!['diary','long','note'].includes(mode)||
+    info.classification!==category||category!==(mode==='long'?'02-长录音':'01-语音速记')||
+    info.note_type!==(mode==='long'?'local_audio':mode==='note'?'note_audio':'audio'))return;
+  if(recording_id!==undefined) {
+    if(source!=='desktop'||!uuid(recording_id)||BigInt('0x'+recording_id.replaceAll('-','')).toString()!==note_id)
+      throw new DescriptionError('桌面归档的两个录音编号不一致，请先核对');
+    return {id:recording_id,source,mode};
+  }
+  if(uuid(note_id)&&mode!=='note')return {id:note_id,source,mode};
+}
+
+async function recordingFields(source,path,files,load) {
   const text={};
   const audio=[];
   for(const file of files) {
@@ -49,7 +70,8 @@ async function recordingFields(path,files,load) {
   const title=typeof info.title==='string'&&info.title.trim()?info.title:
     name.slice(dated?.[0].length??0).replace(/_\d{6}$/,'');
   const duration=Number.isSafeInteger(info.duration_ms)&&info.duration_ms>=0?info.duration_ms:null;
-  return {kind:'recording',date,title,category:parts[0],duration_ms:duration,
+  const site=source==='haoduoyu'?siteRecording(info,parts[0]):undefined;
+  return {kind:'recording',date,title,category:parts[0],duration_ms:duration,...(site?{site_recording:site}:{}),
     transcript:text['语音转文字.md']??null,organized:text['AI整理.md']??null,
     audio:audio.map(file=>({id:file.ID,name:file.Name,md5:md5(file)}))};
 }
@@ -105,9 +127,13 @@ export async function materialize(entry,previous,read) {
   async function load(file) {
     const bytes=await read(file);
     verifyBytes(file,bytes);
-    return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+    try{return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);}
+    catch(error){
+      if(file.Name==='本条说明.md'&&error.code==='ERR_ENCODING_INVALID_ENCODED_DATA')throw new DescriptionError('归档说明编码无效');
+      throw error;
+    }
   }
   const fields=source==='obsidian'?diaryFields(path,await load(files[0])):
-    await recordingFields(path,files,load);
+    await recordingFields(source,path,files,load);
   return {id,source,drive_path:roots[source]+'/'+path,previous,fingerprint,...fields};
 }
