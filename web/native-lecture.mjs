@@ -35,3 +35,17 @@ export function unbindLecture() {
   lectureCommand('logout');
   window.dispatchEvent(new Event('haoduoyu:lecture-reset'));
 }
+
+// A touch release opens the chooser under the finger. Android WebView can then
+// target the compatibility click at its new Start button. Require a fresh press
+// inside this panel while preserving keyboard / assistive activation.
+export function guardPanelTap(panel) {
+  const block = event => {
+    if (!event.detail && !event.sourceCapabilities?.firesTouchEvents) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  panel.addEventListener('click', block, { capture: true });
+  panel.addEventListener('pointerdown', () => panel.removeEventListener('click', block, { capture: true }),
+    { capture: true, once: true });
+}

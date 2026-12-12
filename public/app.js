@@ -576,6 +576,19 @@ function unbindLecture() {
   lectureCommand("logout");
   window.dispatchEvent(new Event("haoduoyu:lecture-reset"));
 }
+function guardPanelTap(panel2) {
+  const block = (event) => {
+    if (!event.detail && !event.sourceCapabilities?.firesTouchEvents) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  panel2.addEventListener("click", block, { capture: true });
+  panel2.addEventListener(
+    "pointerdown",
+    () => panel2.removeEventListener("click", block, { capture: true }),
+    { capture: true, once: true }
+  );
+}
 var init_native_lecture = __esm({
   "web/native-lecture.mjs"() {
     init_state();
@@ -12921,6 +12934,7 @@ function paintLecture() {
   if (!layer) {
     layer = document.createElement("div");
     layer.id = "rl-rec-layer";
+    guardPanelTap(layer);
     document.body.append(layer);
   }
   layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
@@ -13561,6 +13575,7 @@ function paintSheet() {
   if (!layer) {
     layer = document.createElement("div");
     layer.id = "rl-sheet-layer";
+    guardPanelTap(layer);
     document.body.append(layer);
   }
   const cards = ["note", "diary", "long"].map((mode) => modeCard(mode, mode === draft2.mode, desktop)).join("");

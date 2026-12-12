@@ -1,5 +1,5 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
-import { lectureCommand, hasLectureBridge } from './native-lecture.mjs';
+import { lectureCommand, hasLectureBridge, guardPanelTap } from './native-lecture.mjs';
 import { RECORDING_PART_BYTES } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
 import { api } from './core/api.mjs';
@@ -183,6 +183,7 @@ function paintLecture() {
   if (!layer) {
     layer = document.createElement('div');
     layer.id = 'rl-rec-layer';
+    guardPanelTap(layer);
     document.body.append(layer);
   }
   layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
@@ -792,6 +793,7 @@ function paintSheet() {
   if (!layer) {
     layer = document.createElement('div');
     layer.id = 'rl-sheet-layer';
+    guardPanelTap(layer);
     document.body.append(layer);
   }
   const cards = ['note', 'diary', 'long'].map(mode => modeCard(mode, mode === draft.mode, desktop)).join('');
