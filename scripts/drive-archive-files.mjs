@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {roots,driveId,audioName,safePath,recordingFolder,validDate,weekday} from '../shared/drive-archive.mjs';
+import {roots,driveId,audioName,safePath,diaryPath,recordingFolder,validDate,weekday} from '../shared/drive-archive.mjs';
 
 const textFiles=new Set(['语音转文字.md','AI整理.md','本条说明.md']);
 const hash=(data,algo='sha256')=>createHash(algo).update(data).digest('hex');
@@ -18,7 +18,7 @@ function diaryFields(path,body) {
   let title=name.slice(match?.[0].length??0).trim();
   const day=match&&/^(?:星期|周)?([一二三四五六日天])(?=\s|$)/.exec(title);
   if(day)title=title.slice(day[0].length).trim();
-  const score=match&&/(?:^|\s)(\d+(?:\.\d+)?|[？?])分?$/.exec(title);
+  const score=match&&/(?:^|\s)((?:[0-9](?:\.\d)?|10(?:\.0)?)|[？?])分?$/.exec(title);
   if(score)title=title.slice(0,score.index).trimEnd();
   if(!validDate(date)||path.split('/').includes('日期待核'))date=null;
   return {kind:'diary',body,date,weekday:day?'星期'+day[1]:weekday(date),title,
@@ -33,7 +33,7 @@ function description(text) {
   return data??{};
 }
 
-async function recordingFields(path,files,load,probe) {
+async function recordingFields(path,files,load) {
   const text={};
   const audio=[];
   for(const file of files) {
@@ -48,28 +48,32 @@ async function recordingFields(path,files,load,probe) {
   const date=!parts.includes('日期待核')&&validDate(candidate)?candidate:null;
   const title=typeof info.title==='string'&&info.title.trim()?info.title:
     name.slice(dated?.[0].length??0).replace(/_\d{6}$/,'');
-  let duration=info.duration_ms;
-  if(!Number.isSafeInteger(duration)||duration<0) {
-    duration=audio.length?0:null;
-    for(const file of audio) {
-      const ms=await probe(file);
-      if(ms===null){duration=null;break;}
-      duration+=ms;
-    }
-  }
+  const duration=Number.isSafeInteger(info.duration_ms)&&info.duration_ms>=0?info.duration_ms:null;
   return {kind:'recording',date,title,category:parts[0],duration_ms:duration,
     transcript:text['语音转文字.md']??null,organized:text['AI整理.md']??null,
     audio:audio.map(file=>({id:file.ID,name:file.Name}))};
 }
 
+// 先查文字、再量时长，待确认的录音不下载原声。
+export async function measureDuration(files,probe) {
+  let total=null;
+  for(const file of files) {
+    if(!audioName.test(file.Name))continue;
+    const ms=await probe(file);
+    if(ms===null)return null;
+    total=(total??0)+ms;
+  }
+  return total;
+}
+
 // 只处理目标层的文件，跳过清单、图片、旧版本和快捷方式。根目录允许有同名的无关文件。
-export function inventory(source,rows) {
+export function inventory(source,rows,includeReflections=false) {
   const diary=source==='obsidian',folders=new Map(),groups=new Map(),seen=new Set();
   for(const file of rows) {
     const path=file.Path,folder=path.slice(0,path.lastIndexOf('/'));
     if(path.split('/').includes('versions'))continue;
     if(diary) {
-      if(file.IsDir||!path.toLowerCase().endsWith('.md'))continue;
+      if(file.IsDir||!diaryPath(path,includeReflections))continue;
     } else if(file.IsDir) {
       if(!recordingFolder(path))continue;
     } else if(!recordingFolder(folder)||!(textFiles.has(file.Name)||audioName.test(file.Name)))continue;
@@ -87,7 +91,7 @@ export function inventory(source,rows) {
     files.sort((a,b)=>a.Name.localeCompare(b.Name,'en',{numeric:true}));
     const id=diary?files[0].ID:folders.get(path);
     if(!id)throw new Error('录音目录没有编号');
-    const fingerprint=hash(JSON.stringify([1,source,path,files.map(f=>[f.Name,f.ID,md5(f)])]));
+    const fingerprint=hash(JSON.stringify([diary?2:1,source,path,files.map(f=>[f.Name,f.ID,md5(f)])]));
     items.push({source,path,id,files,fingerprint});
   }
   return items;
@@ -96,7 +100,7 @@ export function inventory(source,rows) {
 export function verifyBytes(file,bytes) {
   if(bytes.length!==file.Size||hash(bytes,'md5')!==md5(file))throw new Error('文件已变化，请重新扫描');
 }
-export async function materialize(entry,previous,read,probe) {
+export async function materialize(entry,previous,read) {
   const {source,path,id,files,fingerprint}=entry;
   async function load(file) {
     const bytes=await read(file);
@@ -104,6 +108,6 @@ export async function materialize(entry,previous,read,probe) {
     return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
   }
   const fields=source==='obsidian'?diaryFields(path,await load(files[0])):
-    await recordingFields(path,files,load,probe);
+    await recordingFields(path,files,load);
   return {id,source,drive_path:roots[source]+'/'+path,previous,fingerprint,...fields};
 }

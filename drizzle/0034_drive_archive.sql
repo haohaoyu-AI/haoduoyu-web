@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS `matrix_drive_archive` (
   `organized` text,
   `drive_path` text NOT NULL,
   `audio_json` text NOT NULL,
+  `visibility` text NOT NULL DEFAULT 'public' CHECK (`visibility` IN ('public','hidden','withdrawn')),
   `fingerprint` text NOT NULL
 );
 --> statement-breakpoint

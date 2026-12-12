@@ -2,6 +2,7 @@
 // 音频不进这张表，走 recording-audio 那一层。随手记若已经带了转写，这里不再转第二次。
 import {NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-level.mjs';
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
+import {diaryInput,handleDiaryInput} from './diary-inputs.mjs';
 import {createHash} from 'node:crypto';
 import {limitNoteWrites,noteEditor} from './public-note-access.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
@@ -350,7 +351,7 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
     }
     if(transcript&&!row.note_entry_id)transcript=cleanRecordingTranscript(transcript);
     if(!speechCharacters(transcript,1)){transcript='';error=NO_SPEECH;}
-    else if(!row.note_entry_id&&!hasChineseSpeech(transcript)) {
+    else if(!row.note_entry_id&&!(row.mode==='note'&&model==='google')&&!hasChineseSpeech(transcript)) {
       transcript='';
       error=row.mode==='diary'?SPARSE:NO_SPEECH;
     } else if(row.mode==='long')transcript=stampTranscript([{...seg,transcript}]);
@@ -448,7 +449,7 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
     if(row.mode==='note') {
       const fileText=segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note');
       const noiseLabel=/^[（(【\[]?(?:咳嗽声?|咳{2,}|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim());
-      if(fileText||noiseLabel)error=SAVE_NOTE;
+      if(fileText||noiseLabel||!hasChineseSpeech(transcript))error=SAVE_NOTE;
     }
     if(unconfirmedOutro(segments,transcript))error=row.mode==='note'?SAVE_NOTE:SPARSE;
     if(segments.some(seg=>seg.error===PARTIAL))error=PARTIAL;
@@ -551,13 +552,21 @@ async function purgeOld(db,env,owner) {
 }
 async function expireNoteAudio(db,env,owner) {
   const cutoff=Date.now()-NOTE_AUDIO_MS;
-  const rows=(await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND mode='note' AND audio_store IN ('buffer','r2') AND started_at<? ORDER BY started_at LIMIT 10").bind(owner,cutoff).all()).results;
+  // 客户端可以自带碎碎念编号。清原声前核对文字确实已存，或已有 Drive 归档回执。
+  const archived="drive_state='done' AND trim(drive_path)<>''";
+  const eligible=`user_id=? AND mode='note' AND audio_store IN ('buffer','r2') AND started_at<?
+    AND ((${archived}) OR (status='done' AND note_entry_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM matrix_note_entries n WHERE n.user_id=matrix_recordings.user_id
+        AND n.id=matrix_recordings.note_entry_id AND n.deleted_at IS NULL AND trim(n.text)<>''
+    )))`;
+  const rows=(await db.prepare(`SELECT id FROM matrix_recordings WHERE ${eligible} ORDER BY started_at LIMIT 10`).bind(owner,cutoff).all()).results;
   const now=Date.now();
   for(const row of rows) {
     if(!await dropAudio(env,row.id))continue;
     try {
       await mutate(db,async store=>{
-        store.queue("UPDATE matrix_recordings SET audio_store='none',audio_bytes=0,audio_type=NULL,updated_at=? WHERE id=? AND user_id=? AND mode='note' AND audio_store IN ('buffer','r2')",now,row.id,owner);
+        store.queue(`UPDATE matrix_recordings SET audio_store=CASE WHEN ${archived} THEN 'drive' ELSE 'none' END,
+          audio_bytes=0,audio_type=NULL,updated_at=? WHERE id=? AND ${eligible}`,now,row.id,owner,cutoff);
         store.expectChange();
         return {actor:null,response:null};
       });
@@ -892,7 +901,8 @@ async function handleSync(db,request,route,env,origin) {
     const rows=(await db.prepare(sql).bind(...(pending?[owner]:[owner,diary[1]])).all()).results;
     const ids=rows.map(item=>item.id);
     const segs=ids.length?(await db.prepare('SELECT recording_id,seq,start_ms,duration_ms,bytes FROM matrix_recording_segments WHERE recording_id IN ('+ids.map(()=>'?').join(',')+') ORDER BY seq').bind(...ids).all()).results:[];
-    return json({items:rows.map(item=>syncItem(item,segs))});
+    const input=diary?await diaryInput(storeFor(db),owner,diary[1]):null;
+    return json({items:rows.map(item=>syncItem(item,segs)),...(input?.text.trim()?{input}:{})});
   }
   const {row}=await load(db,owner,(syncAudio||audio||archived)[1]);
   if(row.mode==='note')throw fail(404,'NOT_FOUND','随手记不进 Drive');
@@ -906,6 +916,7 @@ async function handleSync(db,request,route,env,origin) {
 export async function handleRecordings(db,request,route,env,origin) {
   if(route.startsWith('/recording-sync'))return handleSync(db,request,route,env,origin);
   await ensureRecordingSchema(db);
+  if(route.endsWith('/transcript'))return handleDiaryInput(db,request,route,env,origin,view);
   const {owner}=await editor(db,request,env,origin,!['GET','HEAD'].includes(request.method));
   if(route==='/recordings'&&request.method==='GET')return listRecordings(db,request,env,origin,owner);
   if(route==='/recordings'&&request.method==='POST')return createRecording(db,request,env,origin,owner);
