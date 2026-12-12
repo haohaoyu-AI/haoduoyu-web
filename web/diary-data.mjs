@@ -36,6 +36,16 @@ async function liveDiaries(date, today, signal) {
   const data = await api('/recordings?' + params, {signal});
   return data.days.flatMap(day => day.items);
 }
+// 今天刚说或写的内容还没有进 Drive，搜索时也能点回当天。
+export function todayHit(data,date,query) {
+  if (!data || !query || data.entries.length) return null;
+  const title = data.title?.title || '';
+  const text = [data.input?.text, ...data.recordings.map(row => row.transcript)].filter(Boolean).join('\n');
+  if (!text) return null;
+  const at = text.toLowerCase().indexOf(query.toLowerCase());
+  if (at < 0 && !title.toLowerCase().includes(query.toLowerCase())) return null;
+  return {date, title, score:data.score?.score, snippet:text.slice(Math.max(0,at-36),at+query.length+52)};
+}
 function archiveVoices(filters, signal) {
   return archiveRows({...filters, category:voiceCategory}, signal);
 }
@@ -71,13 +81,13 @@ export async function dayData({date, today, id}, signal) {
     optional(allEntries({date}, signal).then(rows => Promise.all(rows.map(readEntry))), [], '日记原文没读出来'),
     current ? optional(diaryList({limit:15}, signal), null, '前几天的日记没读出来') : null,
     optional(liveDiaries(date, today, signal), [], '网站录音没读出来'),
-    optional(archiveVoices({date}, signal), [], '归档录音没读出来'),
+    optional(archiveVoices(current ? {month:today.slice(0,7)} : {date}, signal), [], '归档录音没读出来'),
     optional(noteCount(date, signal), null),
     current ? optional(api('/diary-titles/' + date, {signal}), null) : null,
     current ? optional(api('/daily-scores?date=' + date, {signal}), null) : null,
     current ? optional(api(inputPath(date), {signal}), null) : null
   ]);
-  const pending = combineRecordings(live.filter(item => item.business_day === date), archive);
+  const pending = combineRecordings(live.filter(item => item.business_day === date), archive.filter(item => item.business_day === date));
   const recordings = await Promise.all(pending.map(item => {
     if (item.id.startsWith('archive:')) return withAudio(item, {...item,id:item.archiveId});
     return optional(resolveRecording(item, {signal}), item, '有录音详情没读出来');
@@ -86,7 +96,8 @@ export async function dayData({date, today, id}, signal) {
   if (recent) {
     const months = [...new Set(recent.items.filter(item => item.date < today && item.date)
       .slice(0,10).map(item => item.date.slice(0,7)))];
-    const older = await Promise.all(months.map(month => optional(archiveVoices({month}, signal), [], '录音条数没读全')));
+    const older = await Promise.all(months.map(month => month === today.slice(0,7) ? archive :
+      optional(archiveVoices({month}, signal), [], '录音条数没读全')));
     cards = recentCards(recent.items, combineRecordings(live, older.flat()), today);
   }
   return {entries, recordings, cards, count, title, score, input, warnings:[...new Set(warnings)]};

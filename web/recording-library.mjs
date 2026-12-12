@@ -6,9 +6,11 @@ import { isRequestAbort } from './core/requests.mjs';
 import { archiveCategory, archiveRows, audioSource, recordingGroups, recordingMessage, resolveRecording, sourceOf } from './drive-recordings.mjs';
 import { state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
-import { toast } from './ui/toast.mjs';
+import { toast as showToast } from './ui/toast.mjs';
 import { registerRecordingLibrary } from './recording-hooks.mjs';
 
+// 老服务返回的进度或错误中也可能含有内部的文件编号。
+const toast = (message, ...args) => showToast(recordingMessage(message), ...args);
 const MODE_KEY = 'haoduoyu:recording-mode';
 const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const LIMITS = { note: 10 * 60 * 1000, diary: 30 * 60 * 1000, long: 60 * 60 * 1000 };
@@ -40,6 +42,7 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>',
 };
 const MODES = {
+  other: ['其他录音','mic'],
   note: ['随手记', 'mic', '最长 10 分钟', '转成文字，存进今天的碎碎念'],
   diary: ['日记', 'diary', '最长 30 分钟', '转成文字，第二天早上整理进那天的日记'],
   long: ['长录音', 'long', '网页最长 60 分钟', '上课、讲座：录完 AI 整理要点、提纲、金句，存一份到 Drive'],
@@ -148,7 +151,8 @@ function itemTitle(item) {
   return '长录音';
 }
 function tagsFor(item, detail = false) {
-  const label = recordingMessage(item.status_label);
+  const label = state.diaryPage && item.mode === 'diary' && !item.category && item.drive_state === 'done'
+    && item.status === 'done' && !item.deleted_at ? '已存 Drive' : recordingMessage(item.status_label);
   const bad = item.status === 'failed' || label.includes('没转') || label.includes('还没传');
   const wait = !bad && (item.status === 'recording' || item.status === 'transcribing' || item.status === 'organizing' || label.startsWith('已存好，之后'));
   const tags = [];
@@ -307,7 +311,7 @@ function groupHtml(groups, desktop) {
   return groups.map(group => {
     const {day, items} = group;
     const notes = items.filter(item => item.mode === 'note');
-    const fold = ui.filter === 'all' && notes.length;
+    const fold = !ui.query && ui.filter === 'all' && notes.length;
     const expanded = ui.expanded.has(day);
     const toggle = fold ? `<button class="rl-notes-toggle" data-rl-action="notes" data-day="${esc(day)}" aria-expanded="${expanded}">
       随手记 ${notes.length} 条${icon('chev',13)}</button>` : '';
@@ -376,7 +380,7 @@ function cardHtml(item, desktop) {
       <span class="rl-dur">${item.duration_ms == null ? '' : esc(formatDuration(item.duration_ms))}</span></div>
     <div class="rl-meta">${esc(recordingMeta(item))}
     </div>
-    ${item.preview && !desktop ? `<div class="rl-preview">${esc(item.preview)}</div>` : ''}
+    ${item.preview && !desktop && !(state.diaryPage && item.mode === 'diary' && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ''}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ''}
     <div class="rl-status">${tagHtml(tagsFor(item))}</div>
     ${failed && !item.confirmation && !desktop && !item.deleted_at ? `<div class="rl-actions">
@@ -415,7 +419,7 @@ function paintPane() {
       ${detail.category ? '' : ' · ' + esc(sourceLabel(detail.source,true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
     ${audio ? playerHtml(detail) : '<p class="rl-note">' +
-      (detail.audio_store === 'drive' ? '原声还在同步，稍后再试' : '暂时没有原声') + '</p>'}
+      (detail.audio_store === 'drive' ? (detail.readOnly ? '暂无原声' : '原声还在同步，稍后再试') : '暂时没有原声') + '</p>'}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail.transcript || '')}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === 'partial' ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ''}
@@ -426,7 +430,7 @@ function paintPane() {
       ${detail.transcript || detail.markdown ? `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
         ui.tab === 'text' || detail.mode !== 'long' ? '复制全文' : '复制整理'}</button>` : ''}
       ${audio && !detail.driveAudio ? `<button class="btn text" type="button" data-rl-action="download">${icon('down', 16)}下载音频</button>` : ''}
-      ${detail.readOnly ? '' : `<button class="btn text" type="button" data-rl-action="rename"  data-id="${esc(detail.id)}">改名字</button>
+      ${detail.readOnly ? '' : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>`
         : failed && !detail.confirmation ? '' : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除</button>`}`}
@@ -451,7 +455,7 @@ function failHtml(detail) {
   const tries = Number(detail.attempts) || 0;
   const hint = detail.mode === 'note' ? '可以回听原声。重试出的文字需要你确认后才存进碎碎念。' : '已保留原声，可以回听。';
   return `<div class="rl-fail-box"><b>${icon('alert', 16, 2.4)} 这条没转成文字</b>
-    <p>${esc(detail.error || '转写没有完成')}。<br>${hint}</p>
+    <p>${esc(recordingMessage(detail.error) || '转写没有完成')}。<br>${hint}</p>
     <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon('retry', 16)}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除这条</button></div></div>
     <p class="rl-note">${tries > 1 ? '已经试过 ' + tries + ' 次。' : ''}不想要了可以直接删除，30 天内还能在「最近删除」里找回。</p>`;
@@ -526,6 +530,9 @@ function armPlayback(audio, detail, ms) {
 }
 function wirePlayer(node) {
   if (!node) return;
+  node.addEventListener('error',() => {
+    if (node.isConnected) toast('原声暂时无法播放，请稍后重试',true,true);
+  });
   node.defaultPlaybackRate = ui.speed;
   node.playbackRate = ui.speed;
   const bump = () => { ui.playing = !node.paused; paintPlayerTime(); };
@@ -611,6 +618,7 @@ async function refresh(append) {
     if (mine !== ticket) return;
     ui.loaded = true;
     const locals = await localCards().catch(() => []);
+    if (mine !== ticket) return;
     if (!append && locals.length) {
       const today = dailyNotesToday();
       ui.days = [{ day: today, label: '今天 · ' + monthDay(today) + ' ' + weekday(today), items: locals }];
@@ -720,7 +728,9 @@ function closeDialog() {
 
 function modeCard(mode, on, desktop) {
   const [name, mark, cap, original] = MODES[mode];
-  const desc = state.diaryPage && mode === 'diary' ? '录完在「日记」里马上能看' : original;
+  const desc = state.diaryPage ? {
+    note:'一两句话，变成文字存进碎碎念', diary:'录完在「日记」里马上能看', long:'上课、讲座，AI 整理要点，收进录音库'
+  }[mode] : original;
   const extra = !desktop && on && mode === 'diary' ? `<span class="rl-mode-extra">${dayPick()}</span>`
     : !desktop && on && mode === 'long' ? `<span class="rl-mode-extra">${nameField()}</span>` : '';
   return `<div class="rl-mode-card${on ? ' is-on' : ''}" role="button" tabindex="0" data-rl-action="pick-mode" data-mode="${mode}">
@@ -731,7 +741,7 @@ function modeCard(mode, on, desktop) {
 }
 function dayPick() {
   const today = dailyNotesToday(), yesterday = shiftDay(today, -1);
-  return `<span>算进哪天的日记</span>
+  return `<span class="rl-note">算进哪天</span>
     <span class="rl-pick"><button type="button" class="rl-chip" data-rl-action="pick-day" data-day="today"
       aria-pressed="${draft?.day !== 'yesterday'}">今天 ${esc(monthDay(today))}</button>
       <button type="button" class="rl-chip" data-rl-action="pick-day" data-day="yesterday"
@@ -777,7 +787,7 @@ function paintSheet() {
     document.body.append(layer);
   }
   const cards = ['note', 'diary', 'long'].map(mode => modeCard(mode, mode === draft.mode, desktop)).join('');
-  const startName = draft.mode === 'note' ? '随手记' : draft.mode === 'diary' ? '录日记' : '长录音';
+  const startName = draft.mode === 'note' ? '随手记' : draft.mode === 'diary' ? '说日记' : '长录音';
   layer.innerHTML = desktop ? `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-modal" role="dialog" aria-modal="true">
       <div class="rl-sheet-head"><h2>录音</h2><button type="button" class="rl-x" data-rl-action="close-sheet" aria-label="关闭">${icon('x', 18)}</button></div>
       <div class="rl-mode-row">${cards}</div>
@@ -1016,10 +1026,11 @@ async function stopRecording(failed = false) {
       toast(saved?.status_label || '已存进录音库', saved?.status === 'failed');
     } else {
       const finished = await finishUploaded(session, blob, timing, level);
-      if (state.diaryPage && session.mode === 'diary' && finished?.status === 'done') {
+      if (state.diaryPage && session.mode === 'diary' && finished) {
         const {openRecordedDiary} = await import('./diary-controller.mjs');
         void openRecordedDiary(session.date);
-        toast(session.date === dailyNotesToday() ? '已写进今天的日记' : '已写进昨天的日记');
+        if (finished.status !== 'done') toast(recordingMessage(finished.status_label) || '已保存录音，请稍后查看文字',true);
+        else toast(session.date === dailyNotesToday() ? '已写进今天的日记' : '已写进昨天的日记');
       } else toast(recordingMessage(finished?.status_label) || '联网后会补传并整理', finished?.status === 'failed');
     }
   } catch (error) {
@@ -1289,7 +1300,12 @@ function onClick(event) {
     return;
   }
   if (action === 'reload') { void refresh(false); return; }
-  if (action === 'filter') { if (state.diaryPage) clearSelection(); ui.filter = target.dataset.mode || 'all'; paintList(); return; }
+  if (action === 'filter') {
+    if (state.diaryPage) clearSelection();
+    ui.filter = target.dataset.mode || 'all';
+    paintList();
+    return;
+  }
   if (action === 'record' || action === 'open-sheet') { openSheet(); return; }
   if (action === 'close-sheet' || action === 'cancel') { closeSheet(); closeDialog(); return; }
   if (action === 'pick-mode') {
@@ -1343,8 +1359,9 @@ function togglePlay() {
   const audio = audioNode();
   if (!audio) { toast(ui.detail?.audio_store === 'drive' ? '音频已经搬到 Drive' : '原声还没在库里', true); return; }
   if (!audio.paused) { audio.pause(); return; }
+  if (audio.error) delete audio.dataset.seq;
   if (!audio.dataset.seq || audio.ended) armPlayback(audio, ui.detail, 0);
-  void audio.play().catch(() => toast('播放没有开始', true));
+  void audio.play().catch(() => toast('原声暂时无法播放，请稍后重试',true,true));
 }
 function seekBy(seconds) {
   const audio = audioNode();
@@ -1399,7 +1416,7 @@ function downloadAudio() {
     link.href = seg.seq
       ? '/api/v1/recordings/' + detail.id + '/segments/' + seg.seq + '/audio'
       : '/api/v1/recordings/' + detail.id + '/audio';
-    link.download = (itemTitle(detail) || '录音') + (many ? '-' + String(seg.seq).padStart(2, '0') : '') + ext;
+    link.download = (itemTitle(detail) || '录音') + (many ? '-' + recClock(seg.start_ms).replaceAll(':','-') : '') + ext;
     document.body.append(link);
     link.click();
     link.remove();

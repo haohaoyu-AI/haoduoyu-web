@@ -12691,7 +12691,7 @@ var init_note_label_pins = __esm({
 
 // web/drive-recordings.mjs
 function archiveCard(row) {
-  const mode = row.category === voiceCategory ? "diary" : "long";
+  const mode = row.category === voiceCategory ? "diary" : /^0[23]-/.test(row.category) ? "long" : "other";
   return {
     ...row,
     mode,
@@ -12763,7 +12763,7 @@ function withAudio(detail, row) {
 }
 function audioSource(detail, segment) {
   if (detail.driveAudio) return segment.url;
-  if (detail.audio_store !== "buffer" && detail.audio_store !== "r2") return "";
+  if (detail.audio_store != null && !["buffer", "r2"].includes(detail.audio_store)) return "";
   return "/api/v1/recordings/" + encodeURIComponent(detail.id) + "/segments/" + segment.seq + "/audio";
 }
 var archivePath, voiceCategory, sourceOf, archiveCategory, recordingMessage;
@@ -12810,6 +12810,15 @@ async function liveDiaries(date2, today2, signal) {
   const data3 = await api("/recordings?" + params, { signal });
   return data3.days.flatMap((day10) => day10.items);
 }
+function todayHit(data3, date2, query) {
+  if (!data3 || !query || data3.entries.length) return null;
+  const title = data3.title?.title || "";
+  const text = [data3.input?.text, ...data3.recordings.map((row) => row.transcript)].filter(Boolean).join("\n");
+  if (!text) return null;
+  const at = text.toLowerCase().indexOf(query.toLowerCase());
+  if (at < 0 && !title.toLowerCase().includes(query.toLowerCase())) return null;
+  return { date: date2, title, score: data3.score?.score, snippet: text.slice(Math.max(0, at - 36), at + query.length + 52) };
+}
 function archiveVoices(filters, signal) {
   return archiveRows({ ...filters, category: voiceCategory }, signal);
 }
@@ -12843,13 +12852,13 @@ async function dayData({ date: date2, today: today2, id: id2 }, signal) {
     optional(allEntries({ date: date2 }, signal).then((rows2) => Promise.all(rows2.map(readEntry))), [], "日记原文没读出来"),
     current4 ? optional(diaryList({ limit: 15 }, signal), null, "前几天的日记没读出来") : null,
     optional(liveDiaries(date2, today2, signal), [], "网站录音没读出来"),
-    optional(archiveVoices({ date: date2 }, signal), [], "归档录音没读出来"),
+    optional(archiveVoices(current4 ? { month: today2.slice(0, 7) } : { date: date2 }, signal), [], "归档录音没读出来"),
     optional(noteCount(date2, signal), null),
     current4 ? optional(api("/diary-titles/" + date2, { signal }), null) : null,
     current4 ? optional(api("/daily-scores?date=" + date2, { signal }), null) : null,
     current4 ? optional(api(inputPath(date2), { signal }), null) : null
   ]);
-  const pending = combineRecordings(live3.filter((item) => item.business_day === date2), archive);
+  const pending = combineRecordings(live3.filter((item) => item.business_day === date2), archive.filter((item) => item.business_day === date2));
   const recordings2 = await Promise.all(pending.map((item) => {
     if (item.id.startsWith("archive:")) return withAudio(item, { ...item, id: item.archiveId });
     return optional(resolveRecording(item, { signal }), item, "有录音详情没读出来");
@@ -12857,7 +12866,7 @@ async function dayData({ date: date2, today: today2, id: id2 }, signal) {
   let cards = [];
   if (recent) {
     const months = [...new Set(recent.items.filter((item) => item.date < today2 && item.date).slice(0, 10).map((item) => item.date.slice(0, 7)))];
-    const older = await Promise.all(months.map((month) => optional(archiveVoices({ month }, signal), [], "录音条数没读全")));
+    const older = await Promise.all(months.map((month) => month === today2.slice(0, 7) ? archive : optional(archiveVoices({ month }, signal), [], "录音条数没读全")));
     cards = recentCards(recent.items, combineRecordings(live3, older.flat()), today2);
   }
   return { entries, recordings: recordings2, cards, count: count3, title, score, input, warnings: [...new Set(warnings)] };
@@ -12953,8 +12962,7 @@ function audioRow(item, index, now) {
 }
 function dayContent(data3, date2, now) {
   const { entries, recordings: recordings2, input, count: count3 } = data3;
-  const showLocal = now || !entries.length;
-  const local = showLocal ? recordings2.filter((item) => !item.readOnly && !item.id.startsWith("archive:")) : [];
+  const local = recordings2.filter((item) => !item.id.startsWith("archive:") && (!entries.length || now && item.audio_store !== "drive"));
   const voices = local.slice().reverse().map((item) => body2(item.transcript || recordingMessage(item.status_label) || "等待转文字")).join("");
   const entryText = entries.map((item) => archiveEntry(item) + (entries.length > 1 ? driveLink(item) : "")).join("");
   const audio = recordings2.length ? `<div class="dj-sec">${now ? "今天" : "这天"}的录音<small>点一下就能听</small></div>
@@ -13052,6 +13060,10 @@ async function readView(view4, append, signal) {
   const params = view4.mode === "search" ? { q: view4.query } : { pending: 1 };
   const data3 = await diaryList({ ...params, offset: append ? view4.data.next : 0 }, signal);
   if (append) data3.items = view4.data.items.concat(data3.items);
+  else if (view4.mode === "search") {
+    const hit2 = todayHit(view4.todayData, view4.today, view4.query);
+    if (hit2 && !data3.items.some((row) => row.date === hit2.date)) data3.items.unshift(hit2);
+  }
   return data3;
 }
 async function paint(view4, { quiet = false, append = false } = {}) {
@@ -13073,6 +13085,7 @@ async function paint(view4, { quiet = false, append = false } = {}) {
     if (signal.aborted || !active5(view4) || quiet && playing(view4)) return false;
     const render2 = { day: diaryDay, months: diaryMonths, search: diarySearch }[view4.mode];
     view4.data = data3;
+    if (view4.mode === "day" && view4.date === view4.today) view4.todayData = data3;
     results.innerHTML = render2(view4, data3);
     if (view4.id && data3.entries?.length > 1) {
       const target = [...results.querySelectorAll("[data-entry]")].find((node4) => node4.dataset.entry === view4.id);
@@ -13090,7 +13103,9 @@ async function paint(view4, { quiet = false, append = false } = {}) {
   }
 }
 function showDay(view4, date2, id2 = "") {
-  Object.assign(view4, { date: date2, id: id2, mode: "day", today: dailyNotesToday() });
+  const today2 = dailyNotesToday();
+  if (today2 !== view4.today) view4.todayData = null;
+  Object.assign(view4, { date: date2, id: id2, mode: "day", today: today2 });
   return paint(view4);
 }
 function searchDiary(view4) {
@@ -13140,13 +13155,17 @@ function playing(view4) {
 function refreshDiary() {
   if (!current2 || !active5(current2) || current2.mode !== "day") return true;
   if (playing(current2)) return false;
+  if (current2.date === current2.today && current2.today !== dailyNotesToday()) return showDay(current2, dailyNotesToday());
   return paint(current2, { quiet: true });
 }
 async function diaryAction(view4, target, event) {
   const { dj, date: date2, id: id2, value } = target.dataset;
   if (dj === "day") return showDay(view4, date2, id2);
   if (dj === "today" || dj === "cancel") return showDay(view4, dailyNotesToday());
-  if (dj === "voice") return recordingLibraryHooks().startDiary();
+  if (dj === "voice") {
+    $("audio", view4.root)?.pause();
+    return recordingLibraryHooks().startDiary();
+  }
   if (dj === "play") return playDiary(view4, target, event);
   if (dj === "more") {
     target.disabled = true;
@@ -13169,9 +13188,8 @@ async function diaryAction(view4, target, event) {
     if (!await showDay(view4, dailyNotesToday())) return;
   }
   if (dj === "edit") {
-    const voices = view4.data.recordings.filter((row) => row.transcript && row.status === "done" && !row.archiveId);
+    const voices = view4.data.recordings.filter((row) => row.transcript && row.status === "done" && row.audio_store !== "drive");
     if (!voices.length) return editField(view4, "type");
-    if (voices.length === 1 && !view4.data.input?.text) return editField(view4, "transcript", voices[0]);
     openModal("改文字", `<div class="dj-results"><button class="dj-btn">打字写</button>
       ${voices.map((item) => `<button class="dj-hit">${e(item.transcript.slice(0, 45))}</button>`).join("")}</div>`);
     document.querySelectorAll("#overlay .dj-results button").forEach((button3, i) => {
@@ -13201,7 +13219,7 @@ function editField(view4, kind, voice) {
       error2.textContent = "请先填写内容";
       return;
     }
-    button3.disabled = true;
+    input.disabled = button3.disabled = true;
     try {
       if (record?.can_edit === false) throw new Error("这天不能再修改了");
       if (!record && kind !== "type") throw new Error("没有读到原来的内容，请刷新后再试");
@@ -13213,9 +13231,9 @@ function editField(view4, kind, voice) {
       toast("已保存");
       await showDay(view4, date2);
     } catch (err) {
-      error2.textContent = err.status === 404 ? "保存功能还没开通，文字还在这里，请先复制保留。" : err.message;
+      error2.textContent = err.status === 404 ? "保存功能还没开通，文字还在这里，请先复制保留。" : "未确认保存。" + err.message;
     } finally {
-      button3.disabled = false;
+      input.disabled = button3.disabled = false;
     }
   };
 }
@@ -13237,6 +13255,8 @@ function playDiary(view4, button3, event) {
   audio.pause();
   if (prior && prior !== button3) {
     prior.classList.remove("is-on");
+    $("i", prior).innerHTML = icon("play", 20);
+    prior.setAttribute("aria-label", "播放 " + $("b", prior).textContent);
     $("small", prior).hidden = false;
     $(".rl-bar", prior).hidden = true;
     $("em", prior).textContent = $("em", prior).dataset.length;
@@ -13473,7 +13493,7 @@ function itemTitle(item) {
   return "长录音";
 }
 function tagsFor(item, detail = false) {
-  const label = recordingMessage(item.status_label);
+  const label = state.diaryPage && item.mode === "diary" && !item.category && item.drive_state === "done" && item.status === "done" && !item.deleted_at ? "已存 Drive" : recordingMessage(item.status_label);
   const bad = item.status === "failed" || label.includes("没转") || label.includes("还没传");
   const wait = !bad && (item.status === "recording" || item.status === "transcribing" || item.status === "organizing" || label.startsWith("已存好，之后"));
   const tags = [];
@@ -13631,7 +13651,7 @@ function groupHtml(groups, desktop) {
   return groups.map((group) => {
     const { day: day10, items } = group;
     const notes2 = items.filter((item) => item.mode === "note");
-    const fold = ui.filter === "all" && notes2.length;
+    const fold = !ui.query && ui.filter === "all" && notes2.length;
     const expanded = ui.expanded.has(day10);
     const toggle = fold ? `<button class="rl-notes-toggle" data-rl-action="notes" data-day="${esc(day10)}" aria-expanded="${expanded}">
       随手记 ${notes2.length} 条${icon2("chev", 13)}</button>` : "";
@@ -13697,7 +13717,7 @@ function cardHtml(item, desktop) {
       <span class="rl-dur">${item.duration_ms == null ? "" : esc(formatDuration2(item.duration_ms))}</span></div>
     <div class="rl-meta">${esc(recordingMeta(item))}
     </div>
-    ${item.preview && !desktop ? `<div class="rl-preview">${esc(item.preview)}</div>` : ""}
+    ${item.preview && !desktop && !(state.diaryPage && item.mode === "diary" && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ""}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ""}
     <div class="rl-status">${tagHtml(tagsFor(item))}</div>
     ${failed && !item.confirmation && !desktop && !item.deleted_at ? `<div class="rl-actions">
@@ -13735,7 +13755,7 @@ function paintPane() {
       ${detail.duration_ms == null ? "" : " · " + esc(formatDuration2(detail.duration_ms))}
       ${detail.category ? "" : " · " + esc(sourceLabel(detail.source, true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
-    ${audio ? playerHtml(detail) : '<p class="rl-note">' + (detail.audio_store === "drive" ? "原声还在同步，稍后再试" : "暂时没有原声") + "</p>"}
+    ${audio ? playerHtml(detail) : '<p class="rl-note">' + (detail.audio_store === "drive" ? detail.readOnly ? "暂无原声" : "原声还在同步，稍后再试" : "暂时没有原声") + "</p>"}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail.transcript || "")}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === "partial" ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ""}
@@ -13745,7 +13765,7 @@ function paintPane() {
     <div class="rl-actions">
       ${detail.transcript || detail.markdown ? `<button class="btn" type="button" data-rl-action="copy">${icon2("copy", 16)}${ui.tab === "text" || detail.mode !== "long" ? "复制全文" : "复制整理"}</button>` : ""}
       ${audio && !detail.driveAudio ? `<button class="btn text" type="button" data-rl-action="download">${icon2("down", 16)}下载音频</button>` : ""}
-      ${detail.readOnly ? "" : `<button class="btn text" type="button" data-rl-action="rename"  data-id="${esc(detail.id)}">改名字</button>
+      ${detail.readOnly ? "" : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>` : failed && !detail.confirmation ? "" : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除</button>`}`}
     </div>
@@ -13769,7 +13789,7 @@ function failHtml(detail) {
   const tries = Number(detail.attempts) || 0;
   const hint2 = detail.mode === "note" ? "可以回听原声。重试出的文字需要你确认后才存进碎碎念。" : "已保留原声，可以回听。";
   return `<div class="rl-fail-box"><b>${icon2("alert", 16, 2.4)} 这条没转成文字</b>
-    <p>${esc(detail.error || "转写没有完成")}。<br>${hint2}</p>
+    <p>${esc(recordingMessage(detail.error) || "转写没有完成")}。<br>${hint2}</p>
     <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon2("retry", 16)}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除这条</button></div></div>
     <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}不想要了可以直接删除，30 天内还能在「最近删除」里找回。</p>`;
@@ -13839,6 +13859,9 @@ function armPlayback(audio, detail, ms) {
 }
 function wirePlayer(node4) {
   if (!node4) return;
+  node4.addEventListener("error", () => {
+    if (node4.isConnected) toast2("原声暂时无法播放，请稍后重试", true, true);
+  });
   node4.defaultPlaybackRate = ui.speed;
   node4.playbackRate = ui.speed;
   const bump = () => {
@@ -13934,12 +13957,13 @@ async function refresh(append) {
     if (mine !== ticket) return;
     ui.loaded = true;
     const locals = await localCards().catch(() => []);
+    if (mine !== ticket) return;
     if (!append && locals.length) {
       const today2 = dailyNotesToday();
       ui.days = [{ day: today2, label: "今天 · " + monthDay(today2) + " " + weekday(today2), items: locals }];
     }
     paintList();
-    if (!locals.length && libraryRoot() && !libraryRoot().hidden) toast(error2?.message || "录音库没读出来", true);
+    if (!locals.length && libraryRoot() && !libraryRoot().hidden) toast2(error2?.message || "录音库没读出来", true);
   }
 }
 function mergeDays(current4, extra) {
@@ -13972,7 +13996,7 @@ async function openItem(id2) {
     ui.detail = detail;
     paintPane();
   } catch (error2) {
-    toast(error2?.message || "没有打开这条录音", true);
+    toast2(error2?.message || "没有打开这条录音", true);
   }
 }
 async function retryItem(id2) {
@@ -13982,7 +14006,7 @@ async function retryItem(id2) {
     await flushOutbox().catch(() => {
     });
     await refresh(false);
-    toast("正在补传");
+    toast2("正在补传");
     return;
   }
   busy = true;
@@ -13997,11 +14021,11 @@ async function retryItem(id2) {
       ui.detail = saved;
       paneKey = "";
     }
-    toast(saved.status === "failed" ? saved.error || "还是没转成文字" : "转好了", saved.status === "failed");
+    toast2(saved.status === "failed" ? saved.error || "还是没转成文字" : "转好了", saved.status === "failed");
     await refresh(false);
     if (ui.selected === id2) paintPane();
   } catch (error2) {
-    toast(error2?.message || "重试没有完成", true);
+    toast2(error2?.message || "重试没有完成", true);
   } finally {
     busy = false;
   }
@@ -14017,7 +14041,7 @@ async function removeItem(item) {
       }
       pendingDelete = null;
       closeDialog();
-      toast("已从这台设备拿掉");
+      toast2("已从这台设备拿掉");
       await refresh(false);
       return;
     }
@@ -14029,10 +14053,10 @@ async function removeItem(item) {
     }
     pendingDelete = null;
     closeDialog();
-    toast("已放进最近删除");
+    toast2("已放进最近删除");
     await refresh(false);
   } catch (error2) {
-    toast(error2?.message || "没有删掉", true);
+    toast2(error2?.message || "没有删掉", true);
   }
 }
 function askDelete(id2) {
@@ -14057,7 +14081,11 @@ function closeDialog() {
 }
 function modeCard(mode, on, desktop) {
   const [name, mark, cap, original] = MODES[mode];
-  const desc = state.diaryPage && mode === "diary" ? "录完在「日记」里马上能看" : original;
+  const desc = state.diaryPage ? {
+    note: "一两句话，变成文字存进碎碎念",
+    diary: "录完在「日记」里马上能看",
+    long: "上课、讲座，AI 整理要点，收进录音库"
+  }[mode] : original;
   const extra = !desktop && on && mode === "diary" ? `<span class="rl-mode-extra">${dayPick()}</span>` : !desktop && on && mode === "long" ? `<span class="rl-mode-extra">${nameField()}</span>` : "";
   return `<div class="rl-mode-card${on ? " is-on" : ""}" role="button" tabindex="0" data-rl-action="pick-mode" data-mode="${mode}">
     <span class="rl-mode-icon ${mode}">${icon2(mark, 22)}</span>
@@ -14067,7 +14095,7 @@ function modeCard(mode, on, desktop) {
 }
 function dayPick() {
   const today2 = dailyNotesToday(), yesterday = shiftDay3(today2, -1);
-  return `<span>算进哪天的日记</span>
+  return `<span class="rl-note">算进哪天</span>
     <span class="rl-pick"><button type="button" class="rl-chip" data-rl-action="pick-day" data-day="today"
       aria-pressed="${draft2?.day !== "yesterday"}">今天 ${esc(monthDay(today2))}</button>
       <button type="button" class="rl-chip" data-rl-action="pick-day" data-day="yesterday"
@@ -14111,7 +14139,7 @@ function paintSheet() {
     document.body.append(layer);
   }
   const cards = ["note", "diary", "long"].map((mode) => modeCard(mode, mode === draft2.mode, desktop)).join("");
-  const startName = draft2.mode === "note" ? "随手记" : draft2.mode === "diary" ? "录日记" : "长录音";
+  const startName = draft2.mode === "note" ? "随手记" : draft2.mode === "diary" ? "说日记" : "长录音";
   layer.innerHTML = desktop ? `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-modal" role="dialog" aria-modal="true">
       <div class="rl-sheet-head"><h2>录音</h2><button type="button" class="rl-x" data-rl-action="close-sheet" aria-label="关闭">${icon2("x", 18)}</button></div>
       <div class="rl-mode-row">${cards}</div>
@@ -14156,7 +14184,7 @@ async function startRecording() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch {
-    toast("没拿到麦克风权限，请允许后再录。", true);
+    toast2("没拿到麦克风权限，请允许后再录。", true);
     return;
   } finally {
     starting = false;
@@ -14205,7 +14233,7 @@ async function startRecording() {
     }, 1e3);
     armLimit(rec);
   } catch (error2) {
-    toast(error2?.message || "没能开始", true);
+    toast2(error2?.message || "没能开始", true);
     await stopRecording(true);
   }
 }
@@ -14287,7 +14315,7 @@ async function rotateSlice(session) {
   session.stopMeter = null;
   if (blob.size) {
     const job = uploadOrKeep(session, seq, blob, timing.start, timing.duration, level).catch((error2) => {
-      toast(error2?.message || "原声先留在设备里", true);
+      toast2(error2?.message || "原声先留在设备里", true);
     });
     trackUpload(session, job);
   }
@@ -14371,7 +14399,7 @@ async function stopRecording(failed = false) {
   try {
     await session.rotating;
   } catch {
-    toast("录音中断，正在保存已录内容。", true);
+    toast2("录音中断，正在保存已录内容。", true);
   }
   const blob = await stopRecorder(session);
   const level = session.stopMeter?.() ?? null;
@@ -14387,19 +14415,20 @@ async function stopRecording(failed = false) {
   try {
     if (session.mode === "note") {
       const saved = await finishLibraryNote(session, blob, timing.duration, level);
-      toast(saved?.status_label || "已存进录音库", saved?.status === "failed");
+      toast2(saved?.status_label || "已存进录音库", saved?.status === "failed");
     } else {
       const finished = await finishUploaded(session, blob, timing, level);
-      if (state.diaryPage && session.mode === "diary" && finished?.status === "done") {
+      if (state.diaryPage && session.mode === "diary" && finished) {
         const { openRecordedDiary: openRecordedDiary2 } = await Promise.resolve().then(() => (init_diary_controller(), diary_controller_exports));
         void openRecordedDiary2(session.date);
-        toast(session.date === dailyNotesToday() ? "已写进今天的日记" : "已写进昨天的日记");
-      } else toast(recordingMessage(finished?.status_label) || "联网后会补传并整理", finished?.status === "failed");
+        if (finished.status !== "done") toast2(recordingMessage(finished.status_label) || "已保存录音，请稍后查看文字", true);
+        else toast2(session.date === dailyNotesToday() ? "已写进今天的日记" : "已写进昨天的日记");
+      } else toast2(recordingMessage(finished?.status_label) || "联网后会补传并整理", finished?.status === "failed");
     }
   } catch (error2) {
     if (session.id) await rememberFinish(session.id);
     const message2 = error2?.code === "NETWORK_UNAVAILABLE" && session.id ? "录音已存好，联网后会继续整理。" : error2?.message;
-    toast(message2 || "结尾没存好，音频还在这台设备上", true);
+    toast2(message2 || "结尾没存好，音频还在这台设备上", true);
   }
   void refresh(false);
 }
@@ -14564,7 +14593,7 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
       localOnly: false
     });
     if (error2?.code !== "AUDIO_CACHE_FULL") throw savedOffline(error2);
-    toast(error2.message, true);
+    toast2(error2.message, true);
   }
 }
 async function archiveHeld({ blob, startedAt, durationMs, text, noteId } = {}) {
@@ -14810,9 +14839,9 @@ function onClick(event) {
         paneKey = "";
         paintPane();
       }
-      toast(saved.status_label, saved.status === "failed");
+      toast2(saved.status_label, saved.status === "failed");
       await refresh(false);
-    }).catch((error2) => toast(error2.message, true)).finally(() => {
+    }).catch((error2) => toast2(error2.message, true)).finally(() => {
       busy = false;
     });
     return;
@@ -14830,7 +14859,7 @@ function onClick(event) {
     return;
   }
   if (action === "restore") {
-    void api("/recordings/" + id2 + "/restore", { method: "POST" }).then(() => refresh(false)).catch((error2) => toast(error2.message, true));
+    void api("/recordings/" + id2 + "/restore", { method: "POST" }).then(() => refresh(false)).catch((error2) => toast2(error2.message, true));
     return;
   }
   if (action === "more") {
@@ -14885,15 +14914,16 @@ function audioNode() {
 function togglePlay() {
   const audio = audioNode();
   if (!audio) {
-    toast(ui.detail?.audio_store === "drive" ? "音频已经搬到 Drive" : "原声还没在库里", true);
+    toast2(ui.detail?.audio_store === "drive" ? "音频已经搬到 Drive" : "原声还没在库里", true);
     return;
   }
   if (!audio.paused) {
     audio.pause();
     return;
   }
+  if (audio.error) delete audio.dataset.seq;
   if (!audio.dataset.seq || audio.ended) armPlayback(audio, ui.detail, 0);
-  void audio.play().catch(() => toast("播放没有开始", true));
+  void audio.play().catch(() => toast2("原声暂时无法播放，请稍后重试", true, true));
 }
 function seekBy(seconds) {
   const audio = audioNode();
@@ -14937,15 +14967,15 @@ async function copyDetail() {
   const text = ui.tab === "text" || detail.mode !== "long" ? detail.transcript || "" : detail.markdown || detail.transcript || "";
   try {
     await navigator.clipboard.writeText(text);
-    toast("已复制");
+    toast2("已复制");
   } catch {
-    toast("没有复制成功", true);
+    toast2("没有复制成功", true);
   }
 }
 function downloadAudio() {
   const detail = ui.detail;
   if (!detail || detail.audio_store !== "buffer" && detail.audio_store !== "r2") {
-    toast("音频已经不在临时库里", true);
+    toast2("音频已经不在临时库里", true);
     return;
   }
   const segments = detail.segments?.length ? detail.segments : [{ seq: 0 }];
@@ -14954,7 +14984,7 @@ function downloadAudio() {
     const link = document.createElement("a");
     const many = segments.length > 1;
     link.href = seg.seq ? "/api/v1/recordings/" + detail.id + "/segments/" + seg.seq + "/audio" : "/api/v1/recordings/" + detail.id + "/audio";
-    link.download = (itemTitle(detail) || "录音") + (many ? "-" + String(seg.seq).padStart(2, "0") : "") + ext;
+    link.download = (itemTitle(detail) || "录音") + (many ? "-" + recClock(seg.start_ms).replaceAll(":", "-") : "") + ext;
     document.body.append(link);
     link.click();
     link.remove();
@@ -14973,7 +15003,7 @@ async function rename(id2) {
     }
     await refresh(false);
   } catch (error2) {
-    toast(error2?.message || "没改成", true);
+    toast2(error2?.message || "没改成", true);
   }
 }
 function install() {
@@ -14988,7 +15018,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, playbackWait, starting;
+var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, playbackWait, starting;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_recording_level();
@@ -15000,6 +15030,7 @@ var init_recording_library = __esm({
     init_daily_notes_state();
     init_toast();
     init_recording_hooks();
+    toast2 = (message2, ...args) => toast(recordingMessage(message2), ...args);
     MODE_KEY = "haoduoyu:recording-mode";
     WEEK3 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
     LIMITS = { note: 10 * 60 * 1e3, diary: 30 * 60 * 1e3, long: 60 * 60 * 1e3 };
@@ -15029,6 +15060,7 @@ var init_recording_library = __esm({
       search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>'
     };
     MODES = {
+      other: ["其他录音", "mic"],
       note: ["随手记", "mic", "最长 10 分钟", "转成文字，存进今天的碎碎念"],
       diary: ["日记", "diary", "最长 30 分钟", "转成文字，第二天早上整理进那天的日记"],
       long: ["长录音", "long", "网页最长 60 分钟", "上课、讲座：录完 AI 整理要点、提纲、金句，存一份到 Drive"]
@@ -23144,7 +23176,7 @@ function editingOutsideTodos() {
 }
 function loadRecordingFlag(initEpoch) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 800);
+  const timer = setTimeout(() => controller.abort(), 4e3);
   state.diaryPage = false;
   state.recordingLibrary = false;
   return api("/recordings/enabled", { signal: controller.signal }).then((flag) => {
@@ -23163,7 +23195,10 @@ function loadRecordingFlag(initEpoch) {
     }
     if (state.page === "notes") paintDailyNotesPage();
   }).catch(() => {
-    if (initEpoch === runtime.sessionEpoch) state.recordingLibrary = false;
+    if (initEpoch === runtime.sessionEpoch) {
+      state.diaryPage = false;
+      state.recordingLibrary = false;
+    }
   }).finally(() => clearTimeout(timer));
 }
 async function init({ freshLogin = false } = {}) {

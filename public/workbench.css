@@ -1829,10 +1829,10 @@ button.rl-time { text-align:left; }
 /* 按年、月翻：十一年加「没日期」正好两排，月份也是两排 */
 .dj-years, .dj-months { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:7px; }
 .dj-years { margin:6px 0 12px; padding-bottom:13px; border-bottom:1px solid var(--color-divider); }
-.dj-year { height:38px; border-radius:999px; display:inline-flex; align-items:center; justify-content:center; font-size:15px; font-variant-numeric:tabular-nums; color:var(--color-text-secondary); }
+.dj-year { padding:0; white-space:nowrap; height:38px; border-radius:999px; display:inline-flex; align-items:center; justify-content:center; font-size:15px; font-variant-numeric:tabular-nums; color:var(--color-text-secondary); }
 .dj-year.is-on { background:var(--site-accent); color:var(--skin-on-accent,#fff); font-weight:650; }
 .dj-year:last-child:not(.is-on) { font-size:13px; color:var(--color-text-muted); }
-.dj-month { display:grid; justify-items:center; align-content:center; gap:1px; height:50px; border-radius:13px; border:1px solid transparent; font-size:15px; color:var(--color-text); background:var(--color-white-a-74); }
+.dj-month { padding:0; display:grid; justify-items:center; align-content:center; gap:1px; height:50px; border-radius:13px; border:1px solid transparent; font-size:15px; color:var(--color-text); background:var(--color-white-a-74); }
 .dj-month small { font-size:11.5px; color:var(--color-text-muted); font-variant-numeric:tabular-nums; }
 .dj-month.is-on { border-color:var(--site-accent); background:var(--color-surface); color:var(--site-accent-deep,#a44420); font-weight:650; box-shadow:0 0 0 3px var(--site-accent-soft); }
 .dj-month.is-on small { color:var(--site-accent-deep,#a44420); }
@@ -1910,7 +1910,7 @@ button.rl-time { text-align:left; }
   #notes-recordings.is-detail .dj-tools { display:none; }
   .rl-archive .rl-toolbar .rl-new { font-size:14px; padding:0 9px; }
   .rl-archive .rl-chip { padding-inline:10px; }
-  .ideas-tabs > button { padding-inline:10px; }
+  #page-content > .segmented.ideas-tabs > button { padding-inline:10px; }
   .dj-search input { font-size:15px; }
   .dj-search input:placeholder-shown::-webkit-search-cancel-button { display:none; }
 }
@@ -1924,5 +1924,8 @@ button.rl-time { text-align:left; }
   .dj-nav strong { font-size:16px; }
   .dj-btn { padding-inline:9px; }
   .dj-row { flex-wrap:wrap; gap:4px; font-size:13px; }
-  .ideas-tabs > button, #daily-notes > .notes-view-tabs:has([data-notes-view="ideas"]) > button { padding-inline:6px; }
+  #page-content > .segmented.ideas-tabs > button, #daily-notes > .notes-view-tabs:has([data-notes-view="ideas"]) > button { padding-inline:6px; }
 }
+body:has(#diary) #toasts { top:66px; bottom:auto; right:16px; pointer-events:none; }
+body:has(#diary) .toast:not(.error) { color:var(--color-success); font-size:15px; font-weight:600; padding:11px 18px; }
+body:has(#diary) .toast:not(.error)::before { content:"✓"; margin-right:8px; }

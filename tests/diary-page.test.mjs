@@ -6,7 +6,7 @@ import {mobileNavigation,sidebarNavigation} from '../web/ui/workbench.mjs';
 import {markedIdeaText,renderIdeas} from '../web/pages/ideas.mjs';
 import {renderDailyNotes} from '../web/pages/daily-notes.mjs';
 import {diaryMonths,diaryDay,diarySearch} from '../web/pages/diary.mjs';
-import {recentCards} from '../web/diary-data.mjs';
+import {recentCards,todayHit} from '../web/diary-data.mjs';
 import {archiveCard,audioSource,combineRecordings,recordingGroups,recordingMessage,withAudio} from '../web/drive-recordings.mjs';
 
 const today='2026-12-12',date='2026-12-11';
@@ -74,4 +74,13 @@ test('只允许当前条目的同站归档地址，按原时间连续回听，�
   assert.equal(audioSource(detail,detail.segments[0]),'');
   assert.equal(withAudio(detail,{id:'test',audio:[{url:'https://invalid.example'}]}),detail);
   assert.equal(audioSource({...detail,audio_store:'buffer'},detail.segments[0]),'/api/v1/recordings/site/segments/1/audio');
+});
+
+test('还没进 Drive 的当天录音和打字也能查，归档后不多放一篇',()=>{
+  const data={input:{text:'在海边走了一圈'},entries:[],recordings:[{transcript:'看见小船'}],title:{title:'散步'}};
+  assert.equal(todayHit(data,today,'小船').date,today);
+  assert.equal(todayHit(data,today,'海边').title,'散步');
+  assert.match(todayHit(data,today,'散步').snippet,/海边/);
+  assert.equal(todayHit(data,today,'下雨'),null);
+  assert.equal(todayHit({...data,entries:[{date:today}]},today,'小船'),null);
 });

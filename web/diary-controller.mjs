@@ -5,7 +5,7 @@ import {state} from './core/state.mjs';
 import {openModal, closeModal} from './ui/modal.mjs';
 import {toast} from './ui/toast.mjs';
 import {recordingLibraryHooks} from './recording-hooks.mjs';
-import {dayData, diaryList, monthData, inputPath} from './diary-data.mjs';
+import {dayData, diaryList, monthData, inputPath, todayHit} from './diary-data.mjs';
 import {audioSource} from './drive-recordings.mjs';
 import {diaryDay, diaryMonths, diarySearch, audioTime} from './pages/diary.mjs';
 export {diaryShell} from './pages/diary.mjs';
@@ -29,6 +29,10 @@ async function readView(view, append, signal) {
   const params = view.mode === 'search' ? {q:view.query} : {pending:1};
   const data = await diaryList({...params, offset:append ? view.data.next : 0}, signal);
   if (append) data.items = view.data.items.concat(data.items);
+  else if (view.mode === 'search') {
+    const hit = todayHit(view.todayData,view.today,view.query);
+    if (hit && !data.items.some(row => row.date === hit.date)) data.items.unshift(hit);
+  }
   return data;
 }
 async function paint(view, {quiet=false, append=false} = {}) {
@@ -50,6 +54,7 @@ async function paint(view, {quiet=false, append=false} = {}) {
     if (signal.aborted || !active(view) || (quiet && playing(view))) return false;
     const render = {day:diaryDay, months:diaryMonths, search:diarySearch}[view.mode];
     view.data = data;
+    if (view.mode === 'day' && view.date === view.today) view.todayData = data;
     results.innerHTML = render(view,data);
     if (view.id && data.entries?.length > 1) {
       const target = [...results.querySelectorAll('[data-entry]')].find(node => node.dataset.entry === view.id);
@@ -64,7 +69,9 @@ async function paint(view, {quiet=false, append=false} = {}) {
   }
 }
 function showDay(view, date, id='') {
-  Object.assign(view,{date, id, mode:'day', today:dailyNotesToday()});
+  const today = dailyNotesToday();
+  if (today !== view.today) view.todayData = null;
+  Object.assign(view,{date, id, mode:'day', today});
   return paint(view);
 }
 function searchDiary(view) {
@@ -107,13 +114,17 @@ function playing(view) {
 export function refreshDiary() {
   if (!current || !active(current) || current.mode !== 'day') return true;
   if (playing(current)) return false;
+  if (current.date === current.today && current.today !== dailyNotesToday()) return showDay(current,dailyNotesToday());
   return paint(current,{quiet:true});
 }
 async function diaryAction(view,target,event) {
   const {dj, date, id, value} = target.dataset;
   if (dj === 'day') return showDay(view,date,id);
   if (dj === 'today' || dj === 'cancel') return showDay(view,dailyNotesToday());
-  if (dj === 'voice') return recordingLibraryHooks().startDiary();
+  if (dj === 'voice') {
+    $('audio',view.root)?.pause();
+    return recordingLibraryHooks().startDiary();
+  }
   if (dj === 'play') return playDiary(view,target,event);
   if (dj === 'more') {
     target.disabled = true;
@@ -136,9 +147,8 @@ async function diaryAction(view,target,event) {
     if (!await showDay(view,dailyNotesToday())) return;
   }
   if (dj === 'edit') {
-    const voices = view.data.recordings.filter(row => row.transcript && row.status === 'done' && !row.archiveId);
+    const voices = view.data.recordings.filter(row => row.transcript && row.status === 'done' && row.audio_store !== 'drive');
     if (!voices.length) return editField(view,'type');
-    if (voices.length === 1 && !view.data.input?.text) return editField(view,'transcript',voices[0]);
     openModal('改文字', `<div class="dj-results"><button class="dj-btn">打字写</button>
       ${voices.map(item => `<button class="dj-hit">${e(item.transcript.slice(0,45))}</button>`).join('')}</div>`);
     document.querySelectorAll('#overlay .dj-results button').forEach((button,i) => {
@@ -168,7 +178,7 @@ function editField(view,kind,voice) {
   button.onclick = async () => {
     const text = field === 'score' ? Number(input.value) : input.value.trim();
     if (!text && field !== 'title') { error.textContent = '请先填写内容'; return; }
-    button.disabled = true;
+    input.disabled = button.disabled = true;
     try {
       if (record?.can_edit === false) throw new Error('这天不能再修改了');
       if (!record && kind !== 'type') throw new Error('没有读到原来的内容，请刷新后再试');
@@ -180,8 +190,8 @@ function editField(view,kind,voice) {
       toast('已保存');
       await showDay(view,date);
     } catch (err) {
-      error.textContent = err.status === 404 ? '保存功能还没开通，文字还在这里，请先复制保留。' : err.message;
-    } finally { button.disabled = false; }
+      error.textContent = err.status === 404 ? '保存功能还没开通，文字还在这里，请先复制保留。' : '未确认保存。' + err.message;
+    } finally { input.disabled = button.disabled = false; }
   };
 }
 
@@ -203,6 +213,8 @@ function playDiary(view,button,event) {
   audio.pause();
   if (prior && prior !== button) {
     prior.classList.remove('is-on');
+    $('i',prior).innerHTML = icon('play',20);
+    prior.setAttribute('aria-label','播放 ' + $('b',prior).textContent);
     $('small',prior).hidden = false;
     $('.rl-bar',prior).hidden = true;
     $('em',prior).textContent = $('em',prior).dataset.length;

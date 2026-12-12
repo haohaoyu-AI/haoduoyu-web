@@ -7,7 +7,7 @@ export const sourceOf = item => item.source === 'dedao' ? '得到大脑' : '好�
 export const archiveCategory = item => item.category?.replace(/^\d+-/, '') || '录音';
 
 export function archiveCard(row) {
-  const mode = row.category === voiceCategory ? 'diary' : 'long';
+  const mode = row.category === voiceCategory ? 'diary' : /^0[23]-/.test(row.category) ? 'long' : 'other';
   return {
     ...row, mode, id: 'archive:' + row.id, archiveId: row.id, business_day: row.date,
     status: 'done', audio_store: 'drive', preview: row.snippet, drive_state: 'done',
@@ -77,7 +77,7 @@ export function withAudio(detail, row) {
 }
 export function audioSource(detail, segment) {
   if (detail.driveAudio) return segment.url;
-  if (detail.audio_store !== 'buffer' && detail.audio_store !== 'r2') return '';
+  if (detail.audio_store != null && !['buffer','r2'].includes(detail.audio_store)) return '';
   return '/api/v1/recordings/' + encodeURIComponent(detail.id) + '/segments/' + segment.seq + '/audio';
 }
 export const recordingMessage = value => String(value || '').replace(/正在转文字\s*\d+\s*段/g, '正在转文字')

@@ -89,10 +89,8 @@ function audioRow(item, index, now) {
 }
 function dayContent(data, date, now) {
   const {entries, recordings, input, count} = data;
-  const showLocal = now || !entries.length;
-  const local = showLocal ? recordings.filter(item => !item.readOnly && !item.id.startsWith('archive:')) : [];
-  const voices = local.slice().reverse().map(item => body(item.transcript ||
-    recordingMessage(item.status_label) || '等待转文字')).join('');
+  const local = recordings.filter(item => !item.id.startsWith('archive:') && (!entries.length || (now && item.audio_store !== 'drive')));
+  const voices = local.slice().reverse().map(item => body(item.transcript || recordingMessage(item.status_label) || '等待转文字')).join('');
   const entryText = entries.map(item => archiveEntry(item) + (entries.length > 1 ? driveLink(item) : '')).join('');
   const audio = recordings.length ? `<div class="dj-sec">${now ? '今天' : '这天'}的录音<small>点一下就能听</small></div>
     ${recordings.map((item,i) => audioRow(item,i,now)).join('')}<audio preload="none"></audio>` : '';

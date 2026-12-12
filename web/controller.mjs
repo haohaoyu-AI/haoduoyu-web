@@ -310,7 +310,7 @@ function editingOutsideTodos() {
 }
 function loadRecordingFlag(initEpoch) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 800);
+  const timer = setTimeout(() => controller.abort(), 4000);
   state.diaryPage = false;
   state.recordingLibrary = false;
   return api('/recordings/enabled', { signal: controller.signal }).then(flag => {
@@ -330,7 +330,10 @@ function loadRecordingFlag(initEpoch) {
     }
     if (state.page === 'notes') paintDailyNotesPage();
   }).catch(() => {
-    if (initEpoch === runtime.sessionEpoch) state.recordingLibrary = false;
+    if (initEpoch === runtime.sessionEpoch) {
+      state.diaryPage = false;
+      state.recordingLibrary = false;
+    }
   }).finally(() => clearTimeout(timer));
 }
 async function init({ freshLogin = false } = {}) {
