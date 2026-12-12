@@ -609,15 +609,89 @@ test('发送中继续写，重开后再发续写，前面各份仍可导出并�
   for (const copy of copies) assert.deepEqual(all.find(r => r.key === copy.key), copy);
 });
 
-test('中间稿的来源标记被挪用、指回自身或换过账号时，不沿它追认其他草稿', async () => {
-  for (const scenario of ['复制','自环','换账号','范围未核实']) {
+for (const resave of [false, true]) test((resave ? '续写后断网自动重存' : '断网后续写') + '，联网补完发送后两次重开都不再找回半稿', async () => {
+  const page = await recoveredHandwriting(), {run, visit, edit, send, server, source, snapshot, item, value} = page;
+  const middle = async () => (await source.records('note_entry')).find(r => r.data.draft === '中间稿');
+  let previous;
+  if (resave) {
+    edit(run, '中间稿');
+    await run('offline.flushDrafts()');
+    previous = await middle();
+    assert.equal(previous.recovered_from.write_id, snapshot.write_id);
+  }
+  run('offline.state.verifiedScope = null');
+  if (resave) await run('readMixedNotes(' + JSON.stringify(date) + ')');
+  else edit(run, '中间稿');
+  await run('offline.flushDrafts()');
+  const copy = await middle();
+  assert.notEqual(copy.write_id, previous?.write_id);
+  assert.equal(copy.recovered_from?.key, snapshot.key);
+  assert.equal(copy.recovered_from.write_id, snapshot.write_id);
+  assert.equal(copy.confirmed_put, undefined);
+  assert.equal(server.puts.length, 0);
+
+  const third = await visit();
+  assert.equal(third(item + '.draft'), '中间稿');
+  edit(third, value.text);
+  await send(third);
+  await third('offline.flushDrafts()');
+  await firstReopenShowsSentText(page);
+  assert.equal(server.puts.length, 1);
+  const all = await source.records('note_entry');
+  assert.equal(all.length, 3);
+  assert.deepEqual(all.find(r => r.key === snapshot.key), snapshot);
+  assert.deepEqual(all.find(r => r.key === copy.key), copy);
+  assert.deepEqual(structuredClone(await third('archivedDrafts()')), all.map(r => r.data));
+  assert.equal((await third('visibleArchive()')).length, 0);
+  third('offline.state.verifiedScope = null');
+  assert.equal((await third('visibleArchive()')).length, 3);
+});
+
+test('断网后本机账号、业务身份不匹配或身份缺失，不给中间稿关联来源', async () => {
+  for (const identity of [{id:'two', publicBusiness:true}, {id:'one', publicBusiness:false}, null]) {
+    const {run, edit, source, snapshot} = await recoveredHandwriting();
+    run('offline.state.verifiedScope = null; offline.state.identity = ' + JSON.stringify(identity));
+    edit(run, '未核对的中间稿');
+    await run('offline.flushDrafts()');
+    const [copy, original] = await source.records('note_entry');
+    assert.equal(copy.data.draft, '未核对的中间稿');
+    assert.equal(copy.recovered_from, undefined);
+    assert.deepEqual(original, snapshot);
+  }
+});
+
+test('断网时页面已切换账号、业务身份或范围，旧编辑器不能把来源带到新范围', async () => {
+  for (const change of ['state.me = {id:"two", publicBusiness:true}', 'state.me = {id:"one"}', 'offline.state.scope = "b".repeat(64)']) {
+    const {run, edit, source, snapshot} = await recoveredHandwriting();
+    run('offline.state.verifiedScope = null; ' + change);
+    edit(run, '旧编辑器里的字');
+    await run('offline.flushDrafts()');
+    assert.deepEqual(await source.records('note_entry'), [snapshot]);
+  }
+});
+
+test('直接发送时失去范围核实，即使收到了成功响应也不能给本机副本标已发', async () => {
+  const {run, edit, send, server, source, value} = await recoveredHandwriting();
+  edit(run, value.text);
+  server.duringPut = () => run('offline.state.verifiedScope = null');
+  await send(run);
+  await run('offline.flushDrafts()');
+  assert.equal(server.puts.length, 1);
+  const all = await source.records('note_entry');
+  assert.equal(all.length, 2);
+  assert.ok(all.every(r => !r.confirmed_put));
+  assert.deepEqual(await source.records('note_entry', actor), all);
+});
+
+test('中间稿的来源标记被挪用、指回自身或身份范围不符时，不沿它追认其他草稿', async () => {
+  for (const scenario of ['复制','自环','换账号','范围不符']) {
     const {db, source, run, edit, send, visit, value} = await recoveredHandwriting();
     edit(run, '中间稿');
-    if (scenario === '范围未核实') run('offline.state.verifiedScope = ""');
+    if (scenario === '范围不符') run('offline.state.verifiedScope = "b".repeat(64)');
     edit(run, '续写后的中间稿');
     await run('offline.flushDrafts()');
     const [middle, original] = await source.records('note_entry');
-    if (scenario === '范围未核实') assert.equal(middle.recovered_from, undefined);
+    if (scenario === '范围不符') assert.equal(middle.recovered_from, undefined);
     else if (scenario === '换账号') {
       const other = journal(db, middle.draft_owner);
       await other.capture([{...middle.data, recoverySource:{actor:'["two",true]', source:original}}]);

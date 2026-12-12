@@ -15363,7 +15363,7 @@ function captureNotesDrafts(legacy2, entries, category, fresh = null) {
       kind,
       category,
       ...Object.fromEntries(draftFields.filter((key) => item[key] !== void 0).map((key) => [key, item[key]])),
-      ...source ? { recoverySource: { actor: verifiedDraftActor(offline), source } } : {},
+      ...source ? { recoverySource: { actor: localDraftActor(offline), source } } : {},
       ...recoveryProof ? { recoveryProof } : {}
     });
   }
@@ -15432,9 +15432,14 @@ function scheduleArchiveRefresh(expected, force = false) {
     await showRetainedArchive();
   }, 300);
 }
-function verifiedDraftActor(offline) {
+function localDraftActor(offline) {
   const { scope, verifiedScope, identity: identity5 } = offline.state;
-  return scope && scope === verifiedScope && identity5?.id && state.me?.id && identityFingerprint(identity5) === identityFingerprint(state.me) ? identityFingerprint(identity5) : "";
+  if (!scope || verifiedScope && verifiedScope !== scope || !identity5?.id || !state.me?.id) return "";
+  const actor = identityFingerprint(identity5);
+  return actor === identityFingerprint(state.me) ? actor : "";
+}
+function verifiedDraftActor(offline) {
+  return offline.state.verifiedScope ? localDraftActor(offline) : "";
 }
 async function visibleArchive() {
   const identity5 = notesIdentityNow(), revision2 = notesDraftRevision;
