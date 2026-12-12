@@ -70,6 +70,13 @@ async function client() {
   return { run, shared, rows: store.rows };
 }
 
+test('随手记有文字待保存时显示待确认，保留自定义标题和未转写提示', async () => {
+  const app = await client();
+  assert.equal(app.run("itemTitle({ mode: 'note', status: 'failed', confirmation: 'save-note' })"), '随手记（待确认）');
+  assert.equal(app.run("itemTitle({ mode: 'note', status: 'failed', confirmation: 'save-note', title: '购物清单' })"), '购物清单');
+  assert.equal(app.run("itemTitle({ mode: 'note', status: 'failed' })"), '随手记（还没转成文字）');
+});
+
 test('offline reupload posts finish only after every segment is stored', async () => {
   const app = await client();
   const blob = new Blob(['webm'], { type: 'audio/webm' });
