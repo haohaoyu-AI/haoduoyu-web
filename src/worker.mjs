@@ -287,9 +287,16 @@ async function handle(request,env,trace) {
   }
   // No app handlers are registered for dispatch-owned sign-in/callback routes.
   if(path.startsWith(prefix+'/')) {
+    const route=path.slice(prefix.length);
+    // 归档先在总入口关读，连控制表也不查。维护请求仍走原鉴权和协议检查。
+    if((route==='/drive-archive'||route.startsWith('/drive-archive/'))&&env.DRIVE_ARCHIVE_PUBLIC_READ!=='1') {
+      const sync=route==='/drive-archive/sync'&&(method==='GET'||method==='POST');
+      const syncV2=route==='/drive-archive/sync/v2'&&method==='POST';
+      if(!sync&&!syncV2) throw fail(404,'NOT_FOUND','归档不存在');
+    }
     if(!env.DB) throw fail(503,'CONFIGURATION','D1 绑定未配置');
     env={...env,onAiFallback:provider=>{trace.fallbackProvider=provider;}};
-    const origin=originFor(env),db=env.DB,route=path.slice(prefix.length);
+    const origin=originFor(env),db=env.DB;
     if(route==='/bootstrap'&&method==='POST') {await ensureControl(db);return bootstrap(db,request,env,origin);}
     if(route==='/snapshot'||route==='/snapshot/index')return handleSnapshot(db,request,route,env);
     if(route==='/workbench-snapshot'||route==='/workbench-snapshot/index'||route==='/workbench-snapshot/scope')return handleWorkbenchSnapshot(db,request,route,env);
