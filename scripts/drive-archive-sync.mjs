@@ -68,9 +68,9 @@ export function apiClient(origin,token,send=fetch) {
 }
 
 export async function synchronize({mode,apply,api,scanSource=scan,stage=localFiles,log=console.log}) {
-  if(!['import','daily'].includes(mode))throw new Error('请指定 import 或 daily');
+  if(!['import','daily','hourly'].includes(mode))throw new Error('请指定 import、daily 或 hourly');
   const previous=new Map(),seen=new Set();
-  if(apply||mode==='daily') {
+  if(apply||mode!=='import') {
     let after=null;
     do {
       const page=await api(after);
@@ -78,7 +78,7 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=localFil
       after=page.next;
     } while(after);
   }
-  for(const source of Object.keys(roots)) {
+  for(const source of mode==='hourly'?['haoduoyu']:Object.keys(roots)) {
     const all=inventory(source,await scanSource(source));
     for(const item of all) {
       if(seen.has(item.id))throw new Error('Drive 编号重复');
@@ -104,20 +104,21 @@ export async function synchronize({mode,apply,api,scanSource=scan,stage=localFil
     });
     log(report);
   }
-  const missing=[...previous.keys()].filter(id=>!seen.has(id));
+  // 每小时只补好多鱼录音，全部来源的缺失核对留给 daily。
+  const missing=mode==='hourly'?[]:[...previous.keys()].filter(id=>!seen.has(id));
   log({missing:missing.length,apply});
   return missing;
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
   const [mode,flag,...extra]=process.argv.slice(2);
-  if(!['import','daily'].includes(mode)||flag!==undefined&&flag!=='--apply'||extra.length) {
-    console.error('node scripts/drive-archive-sync.mjs import|daily [--apply]');
+  if(!['import','daily','hourly'].includes(mode)||flag!==undefined&&flag!=='--apply'||extra.length) {
+    console.error('node scripts/drive-archive-sync.mjs import|daily|hourly [--apply]');
     process.exitCode=2;
   } else {
     const apply=flag==='--apply';
     try {
-      const api=apply||mode==='daily'?apiClient(process.env.DRIVE_ARCHIVE_ORIGIN,process.env.DRIVE_ARCHIVE_SYNC_TOKEN):null;
+      const api=apply||mode!=='import'?apiClient(process.env.DRIVE_ARCHIVE_ORIGIN,process.env.DRIVE_ARCHIVE_SYNC_TOKEN):null;
       delete process.env.DRIVE_ARCHIVE_SYNC_TOKEN;
       const missing=await synchronize({mode,apply,api});
       if(missing.length)process.exitCode=3;

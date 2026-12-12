@@ -35,6 +35,12 @@ node scripts/drive-archive-sync.mjs daily
 30 22 * * * cd "$HOME/opt/drive-archive" && umask 077 && set -a && . "$HOME/.config/drive-archive.env" && set +a && flock -n .sync.lock node scripts/drive-archive-sync.mjs daily --apply
 ```
 
+**录音搬完即补索引。** 等每小时搬运录音的任务启用后，建议在它成功完成后调用下面这条命令（使用上面的工作目录、环境和同一把锁）。hourly 只查「好多鱼录音」的变化，每日任务仍负责三个来源和丢失核对。不要把同步密钥传入搬运程序。原声已清、索引还没推完或某次失败时会有短暂空档，下一轮 hourly 或 daily 会补。这里不更改原有搬运或清缓存逻辑。
+
+```sh
+flock -w 300 .sync.lock node scripts/drive-archive-sync.mjs hourly --apply
+```
+
 ## 怎么核对和恢复
 
 - 三个来源各有一行统计。total 是目标条目数，checked 是本次读过正文的条目数，pending 和 missingDuration 只统计这批中的待核日期和未知时长，written 是实际写入数。即便只改路径或保留原修改时间，文件 MD5 或路径变化也会触发更新。解析规则变更时增加脚本内指纹版本。无本地进度文件，直接与网站对账。
@@ -49,13 +55,21 @@ node scripts/drive-archive-sync.mjs daily
 
 | 方法和路径 | 结果 |
 | --- | --- |
-| GET /diaries?year=2016 | 日记目录，按日期和 ID 倒序 |
+| GET /diaries?year=2016 | 日记目录，按日期和 ID 倒序，summary 为一行纯文字摘要 |
+| GET /diaries/months?year=2016 | 返回 year 字符串、total 篇数和 12 个按月升序的 months 项，每项如 {"month":"2016-02","count":2}，空月为 0 |
+| GET /diaries?date=2016-02-29 | 当天全部日记，可按 next 翻页，同一天多篇分别计数 |
+| GET /recordings?date=2020-01-03&category=01-语音速记 | 当天语音，另支持 source=haoduoyu 或 dedao |
+| GET /recordings?drive_path=完整目录 | 用 URLSearchParams 编码录音的完整 drive_path，精确匹配，返回目录结构 |
 | GET /recordings?month=2020-01&q=海风 | 该月录音，搜索标题、转写和 AI 整理 |
 | GET /diaries?pending=1&q=海风 | 日期待核的日记，搜索标题和正文 |
 | GET /diaries/{id} 或 /recordings/{id} | 详情含 drive_path、body 或 transcript、organized、audio |
 | GET /recordings/{id}/audio/0 | 第一段音频，支持单个字节范围，按 audio 数组顺序播放 |
 | GET /sync?after={id} | 仅同步机，每次最多 500 个 id 和 fingerprint，首轮省略 after，按 next 继续 |
 | POST /sync | 仅同步机，JSON 对象 items 数组，一批最多 20 条、256 KiB，整批提交，返回 written |
+
+两个目录的搜索项都返回命中句 snippet 和命中字段 match_field（title、body、transcript 或 organized），长句截取匹配点附近的文字，非搜索时两者为 null。摘要在正文开头 1280 字中取可读部分，最多 90 字加省略号。命中句来自原文，可能包含 Markdown 标记。务必按文本显示，例如 textContent，禁止作为 HTML 插入。date 只接受完整有效日期，和年月、待核互斥。
+
+归档录音列表含 drive_path 和 audio，与详情格式一致。网站原有 /api/v1/recordings 的条目已带 drive_path。按相同路径去重，遇到 AUDIO_ARCHIVED 时用 drive_path 精确查找，按 audio 中的 URL 顺序播放。查不到时显示待同步，多个同名目录需核对，别凭日期或标题猜是哪条。路径请原样保留根目录名，无 gdrive: 前缀或尾斜杠。
 
 两个目录均支持 year、month、pending、q、limit（默认 50，最多 100）、offset。pending=1 与年月互斥。不带日期条件时包含待核。q 最长 120 个 UTF-16 单元，按原文连续匹配，英文 ASCII 忽略大小写，百分号和下划线只匹配自身。返回 items 和 next，下一页传 offset=next，null 表示结束。目录含 id、kind、source、date（待核为 null）、weekday、title、score、category、duration_ms、audio_count。
 

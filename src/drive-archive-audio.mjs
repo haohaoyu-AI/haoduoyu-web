@@ -42,7 +42,12 @@ export async function playArchiveAudio(request,env,row,file,send=fetch) {
     const info=await meta.json();
     if(info.trashed||info.name!==name||info.parents?.length!==1||!driveId.test(info.parents[0]))throw missing();
     if(i===0) {
-      if(info.parents[0]!==row.id||!info.mimeType?.startsWith('audio/'))throw missing();
+      // WebM、MP4 容器可能被 Drive 标成视频，二进制上传也可能保留通用类型。
+      const mime=info.mimeType;
+      const compatible=mime?.startsWith('audio/')||mime==='application/octet-stream'||
+        type==='audio/webm'&&mime==='video/webm'||type==='audio/mp4'&&mime==='video/mp4'||
+        type==='audio/ogg'&&mime==='application/ogg';
+      if(info.parents[0]!==row.id||!compatible)throw missing();
     } else if(info.mimeType!==folderType)throw missing();
     id=info.parents[0];
   }

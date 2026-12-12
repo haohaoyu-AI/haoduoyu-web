@@ -73,12 +73,55 @@ async function sync(db,request,token,params) {
 }
 
 const summary='id,kind,source,date,weekday,title,score,category,duration_ms';
+
+function playable(id,files) {
+  return files.map(({name},i)=>({name,url:'/api/v1/drive-archive/recordings/'+id+'/audio/'+i}));
+}
+
+// 只抽取列表开头的可读内容。详情始终保留完整的 Markdown。
+function diarySummary(text) {
+  const visible=text.replace(/^\uFEFF/,'').replace(/^---[ \t]*\r?\n[\s\S]*?(?:\n---(?:\r?\n|$)|$)/,'')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g,'').replace(/^#{1,6}[ \t]+.*$/gm,'')
+    .replace(/!?(?:\[([^\]\n]*)\]\([^\n)]*\))/g,'$1').replace(/[*_`]/g,'')
+    .replace(/\s+/g,' ').trim();
+  const chars=Array.from(visible);
+  return chars.length>90?chars.slice(0,90).join('')+'…':visible;
+}
+
+function sentence(text,q) {
+  if(!text)return null;
+  // SQLite lower() 只折叠 ASCII；保持 JS 字符偏移和数据库匹配一致。
+  const fold=s=>s.replace(/[A-Z]/g,ch=>ch.toLowerCase());
+  const start=fold(text).indexOf(fold(q)),end=start+q.length;
+  if(start<0)return text;
+  const before=text.slice(0,start).split(/[。！？!?；\r\n]/).at(-1);
+  const after=text.slice(end).match(/^[^。！？!?；\r\n]*[。！？!?；]?/)[0];
+  return (before+text.slice(start,end)+after).trim();
+}
+
+async function diaryMonths(store,year) {
+  check(year!==null&&/^\d{4}$/.test(year));
+  const rows=await store.all(`SELECT substr(date,1,7) AS month,count(*) AS count FROM matrix_drive_archive
+    WHERE kind='diary' AND date BETWEEN ? AND ? GROUP BY substr(date,1,7)`,year+'-01-01',year+'-12-31');
+  const counts=new Map(rows.map(row=>[row.month,row.count]));
+  const months=Array.from({length:12},(_,i)=>{
+    const month=year+'-'+String(i+1).padStart(2,'0');
+    return {month,count:counts.get(month)??0};
+  });
+  return json({year,months,total:rows.reduce((sum,row)=>sum+row.count,0)});
+}
+
 async function list(store,kind,params) {
   const filters=['kind=?'],args=[kind];
   const year=params.get('year'),month=params.get('month'),pending=params.get('pending'),q=params.get('q');
   const limit=Number(params.get('limit')??50),offset=Number(params.get('offset')??0);
   check(Number.isInteger(limit)&&limit>=1&&limit<=100&&Number.isSafeInteger(offset)&&offset>=0);
-  if(pending!==null) {
+  const date=params.get('date');
+  if(date!==null) {
+    check(validDate(date)&&year===null&&month===null&&pending===null);
+    filters.push('date=?');
+    args.push(date);
+  } else if(pending!==null) {
     check(pending==='1'&&year===null&&month===null);
     filters.push('date IS NULL');
   } else if(year!==null||month!==null) {
@@ -87,15 +130,38 @@ async function list(store,kind,params) {
     filters.push('date BETWEEN ? AND ?');
     args.push(month?month+'-01':year+'-01-01',month?month+'-31':year+'-12-31');
   }
+  for(const key of ['source','category','drive_path']) {
+    const value=params.get(key);
+    if(value===null)continue;
+    check(kind==='recording'&&value&&value.length<=4096);
+    if(key==='source')check(['dedao','haoduoyu'].includes(value));
+    if(key==='drive_path')check(safePath(value));
+    filters.push(key+'=?');
+    args.push(value);
+  }
+
+  // 在数据库里截取命中处的上下文，避免跨年查找时把整页长录音原稿搬进 Worker。
+  let search='',hits='NULL AS match_field,NULL AS context';
   if(q!==null) {
     check(q.trim()&&q.length<=120&&!q.includes('\0'));
     const fields=kind==='diary'?['title','body']:['title','transcript','organized'];
-    filters.push('('+fields.map(field=>'instr(lower('+field+'),lower(?))>0').join(' OR ')+')');
-    args.push(...fields.map(()=>q));
+    const pos=field=>'instr(lower('+field+'),search.term)';
+    search=' CROSS JOIN (SELECT lower(?) AS term) AS search';
+    args.unshift(q);
+    filters.push('('+fields.map(field=>pos(field)+'>0').join(' OR ')+')');
+    const cases=select=>'CASE '+fields.map(field=>'WHEN '+pos(field)+'>0 THEN '+select(field)).join(' ')+' END';
+    hits=cases(field=>"'"+field+"'")+' AS match_field,'+
+      cases(field=>'substr('+field+',max(1,'+pos(field)+'-72),length(search.term)+144)')+' AS context';
   }
-  const items=await store.all(`SELECT ${summary},json_array_length(audio_json) AS audio_count FROM matrix_drive_archive
-    WHERE ${filters.join(' AND ')} ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`,...args,limit+1,offset);
-  return json({items:items.slice(0,limit),next:items.length>limit?offset+limit:null});
+  const extra=kind==='diary'?'substr(body,1,1280) AS opening':'drive_path,audio_json';
+  const rows=await store.all(`SELECT ${summary},${hits},${extra},json_array_length(audio_json) AS audio_count
+    FROM matrix_drive_archive${search} WHERE ${filters.join(' AND ')} ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`,
+    ...args,limit+1,offset);
+  const items=rows.slice(0,limit).map(({context,opening,audio_json,...item})=>({
+    ...item,snippet:sentence(context,q),
+    ...(kind==='diary'?{summary:diarySummary(opening)}:{audio:playable(item.id,JSON.parse(audio_json))}),
+  }));
+  return json({items,next:rows.length>limit?offset+limit:null});
 }
 
 export async function handleDriveArchive(db,request,route,env) {
@@ -108,6 +174,7 @@ export async function handleDriveArchive(db,request,route,env) {
   const [,collection,id,part]=match,kind=collection==='diaries'?'diary':'recording';
   const store=storeFor(db);
   if(!id)return list(store,kind,params);
+  if(kind==='diary'&&id==='months'&&part===undefined)return diaryMonths(store,params.get('year'));
   check(validId(id));
   const fields=part===undefined?summary+',drive_path,body,transcript,organized,audio_json':'id,drive_path,source,audio_json';
   const row=await store.get(`SELECT ${fields} FROM matrix_drive_archive WHERE kind=? AND id=?`,kind,id);
@@ -117,5 +184,5 @@ export async function handleDriveArchive(db,request,route,env) {
     if(!audio[Number(part)])notFound();
     return playArchiveAudio(request,env,detail,audio[Number(part)]);
   }
-  return json({...detail,audio:audio.map(({name},i)=>({name,url:'/api/v1'+route+'/audio/'+i}))});
+  return json({...detail,audio:playable(row.id,audio)});
 }
