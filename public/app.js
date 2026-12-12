@@ -4552,16 +4552,17 @@ function matchesConfirmedPut({ data: row, write_id }, { operation: operation2, v
   if (!write_id || row?.kind !== "note_entry" || row.id !== value.id || row.category !== value.category || row.date !== value.date || row.draft !== value.text || row.labelKnown !== true || !sameLabels(row.labels, value.labels) || row.label !== "" && !row.labels.includes(row.label) || row.deleted || row.localBacked || row.localQueued || row.localVersion !== row.version || row.remote && !matchesRetryBase(row, operation2, value) || !["saving", "unknown"].includes(row.phase) || !samePendingOperation(row.pending, operation2)) return false;
   return row.version === operation2.version || row.version === value.version && row.contentHash === value.content_hash && row.serverText === value.text && row.recoveredBaseline?.version === operation2.version;
 }
-function putStamp(actor, row, hash2, source_stamp) {
+function putStamp(actor, row, { hash: hash2, source_stamp, ancestor_stamps }) {
   const parts2 = [actor, row.scope, row.key, row.write_id, row.data, hash2];
   if (source_stamp !== void 0) parts2.push(source_stamp);
+  if (ancestor_stamps !== void 0) parts2.push(ancestor_stamps);
   return digest2(JSON.stringify(parts2));
 }
 async function needsRecovery(row, actor) {
   const proof = row.confirmed_put;
-  if (!proof || !/^[a-f0-9]{64}$/.test(proof.hash)) return true;
+  if (!proof || !validStamp(proof.hash) || proof.source_stamp !== void 0 && !validStamp(proof.source_stamp) || proof.ancestor_stamps !== void 0 && (!proof.source_stamp || !Array.isArray(proof.ancestor_stamps) || !proof.ancestor_stamps.every(validStamp))) return true;
   try {
-    return proof.stamp !== await putStamp(actor, row, proof.hash, proof.source_stamp);
+    return proof.stamp !== await putStamp(actor, row, proof);
   } catch {
     return true;
   }
@@ -4578,20 +4579,48 @@ async function confirmPut({ db, getScope, getGeneration, pending, draftOwner }, 
   if (!active5() || !await verifiedPut(proof) || !active5()) return;
   const direct = proof.operation.uncertain !== true;
   if (direct && !directSource(proof, owner2)) return;
-  const snapshots = (await records("note_entry")).filter((row) => row.scope === owner2 && matchesConfirmedPut(row, proof) && (!direct || row.draft_owner === draftOwner && row.key === entityKey(owner2, "draft:note_entry:" + proof.value.id + ":" + draftOwner) && row.data.phase === "saving" && !row.data.pending.uncertain && !row.data.remote && row.data.version === proof.operation.version && row.data.recoveredBaseline?.version === row.data.version));
+  const rows2 = await records("note_entry");
+  const snapshots = rows2.filter((row) => row.scope === owner2 && matchesConfirmedPut(row, proof) && (!direct || row.draft_owner === draftOwner && row.key === entityKey(owner2, "draft:note_entry:" + proof.value.id + ":" + draftOwner) && row.data.phase === "saving" && !row.data.pending.uncertain && !row.data.remote && row.data.version === proof.operation.version && row.data.recoveredBaseline?.version === row.data.version));
   if (!active5() || !snapshots.length) return;
-  const hash2 = proof.value.content_hash;
-  const source_stamp = direct ? await sourceStamp(actor, proof.source) : void 0;
-  const stamps = await Promise.all(snapshots.map((row) => putStamp(actor, row, hash2, source_stamp)));
+  const confirmation = { hash: proof.value.content_hash };
+  if (direct) {
+    confirmation.source_stamp = await sourceStamp(actor, proof.source);
+    const ancestors = await verifiedAncestors(actor, proof.source, rows2);
+    if (ancestors.length) confirmation.ancestor_stamps = ancestors;
+  }
+  const stamps = await Promise.all(snapshots.map((row) => putStamp(actor, row, confirmation)));
   if (!active5()) return;
   await db.transaction(["meta"], "readwrite", async (tx) => {
     for (const [index, snapshot] of snapshots.entries()) {
       const current3 = await tx.get("meta", snapshot.key);
       if (JSON.stringify(current3) !== JSON.stringify(snapshot)) continue;
-      await tx.put("meta", { ...current3, confirmed_put: { hash: hash2, stamp: stamps[index], ...direct ? { source_stamp } : {} } });
+      await tx.put("meta", { ...current3, confirmed_put: { ...confirmation, stamp: stamps[index] } });
     }
     if (!active5()) throw new Error("草稿身份范围已变化。");
   });
+}
+function handwritten(record) {
+  const row = record?.data;
+  return row && record.draft_kind === "note_entry" && !record.confirmed_put && saveIdPattern.test(record.write_id) && record.key === entityKey(record.scope, "draft:note_entry:" + row.id + ":" + record.draft_owner) && eligible(row) && row.dirty === true && !row.localBacked && !row.deleted && row.localVersion === row.version && row.labelKnown === true && ["dirty", "error", "oversize"].includes(row.phase);
+}
+function follows(child, parent) {
+  const next = child.data, previous = parent?.data;
+  return child.scope === parent?.scope && child.key !== parent.key && handwritten(child) && handwritten(parent) && next.id === previous.id && next.category === previous.category && next.date === previous.date && next.recoveredBaseline?.version === next.version && next.recoveredBaseline.contentHash === next.contentHash && (next.version > previous.version || next.version === previous.version && next.contentHash === previous.contentHash && next.serverText === previous.serverText);
+}
+async function verifiedAncestors(actor, source, rows2) {
+  if (!source.recovered_from) return [];
+  const byKey = new Map(rows2.map((row) => [row.key, row]));
+  if (JSON.stringify(byKey.get(source.key)) !== JSON.stringify(source)) return [];
+  const seen = /* @__PURE__ */ new Set([source.key]), stamps = [];
+  let child = source;
+  while (child.recovered_from) {
+    const link = child.recovered_from, parent = byKey.get(link.key);
+    if (!parent || seen.has(parent.key) || parent.write_id !== link.write_id || !follows(child, parent) || !validStamp(link.stamp) || link.stamp !== await linkStamp(actor, child, parent)) break;
+    seen.add(parent.key);
+    stamps.push(await sourceStamp(actor, parent));
+    child = parent;
+  }
+  return stamps;
 }
 async function recoveryCandidates(rows2, keep, actor) {
   const key = (row) => JSON.stringify([row.category, row.date, row.id]);
@@ -4602,6 +4631,7 @@ async function recoveryCandidates(rows2, keep, actor) {
     if (confirmed_put.source_stamp !== void 0) {
       if (!sources.has(id2)) sources.set(id2, /* @__PURE__ */ new Set());
       sources.get(id2).add(confirmed_put.source_stamp);
+      for (const stamp4 of confirmed_put.ancestor_stamps || []) sources.get(id2).add(stamp4);
       continue;
     }
     if (!Number.isSafeInteger(saved_at)) continue;
@@ -4716,15 +4746,29 @@ async function discardSelectedDraft({ db, getScope, getGeneration, pending }, sn
     return true;
   });
 }
+async function prepareDraft(raw, owner2, draftOwner) {
+  const row = safeDraft(raw), recovered = structuredClone(raw.recoveryProof);
+  const identity5 = row.kind === "legacy" ? row.category + ":" + row.date : row.id;
+  const key = entityKey(owner2, "draft:" + row.kind + ":" + identity5 + ":" + draftOwner);
+  const snapshot = { key, scope: owner2, draft_kind: row.kind, draft_owner: draftOwner, data: row };
+  if (unresolved(row)) snapshot.write_id = crypto.randomUUID();
+  const { actor, source } = raw.recoverySource || {};
+  if (actor && source && follows(snapshot, source)) {
+    const link = { key: source.key, write_id: source.write_id };
+    try {
+      snapshot.recovered_from = { ...link, stamp: await linkStamp(actor, snapshot, source) };
+    } catch {
+    }
+  }
+  return { snapshot, recovered, deletionHash: eligible(row) ? await noteDigest(row) : null };
+}
 function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.now, draftOwner = crypto.randomUUID() }) {
   const pending = /* @__PURE__ */ new Set();
   let writes = Promise.resolve();
   async function write2(rows2, previous) {
     const owner2 = getScope(), generation = getGeneration();
     if (!owner2) return;
-    const clean = rows2.map(safeDraft);
-    const sources = rows2.map((row) => structuredClone(row.recoveryProof));
-    const digests = await Promise.all(clean.map((row) => eligible(row) ? noteDigest(row) : null));
+    const prepared = await Promise.all(rows2.map((row) => prepareDraft(row, owner2, draftOwner)));
     await previous;
     const active5 = () => {
       if (owner2 !== getScope() || generation !== getGeneration())
@@ -4732,25 +4776,15 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
     };
     await db.transaction(["meta"], "readwrite", async (tx) => {
       active5();
-      for (const [index, row] of clean.entries()) {
-        const identity5 = row.kind === "legacy" ? row.category + ":" + row.date : row.id;
-        const key = entityKey(owner2, "draft:" + row.kind + ":" + identity5 + ":" + draftOwner);
-        const recovered = sources[index];
+      for (const { snapshot, recovered, deletionHash } of prepared) {
+        const { key, data: row } = snapshot;
         if (row.kind === "note_entry" && unresolved(row) && recovered && typeof recovered.key === "string" && typeof recovered.write_id === "string") {
           const source = await tx.get("meta", recovered.key), original = source?.data;
           if (source?.scope === owner2 && source.draft_kind === row.kind && source.write_id === recovered.write_id && original?.id === row.id && original.category === row.category && original.date === row.date && original.draft === row.draft && JSON.stringify(original.labels ?? (original.label ? [original.label] : [])) === JSON.stringify(row.labels ?? (row.label ? [row.label] : [])) && samePendingOperation(original.pending, row.pending) && JSON.stringify(original.remote ?? null) === JSON.stringify(row.remote ?? null) && (original.version === row.version || row.recoveredBaseline?.version === original.version && row.recoveredBaseline?.serverText === (original.serverText ?? null) && row.recoveredBaseline?.contentHash === (original.contentHash ?? null))) continue;
         }
-        const proof = digests[index] && await tx.get("meta", entityKey(owner2, "deleted-note-proof:" + digests[index]));
+        const proof = deletionHash && await tx.get("meta", entityKey(owner2, "deleted-note-proof:" + deletionHash));
         if (proof && row.version < proof.version) continue;
-        if (unresolved(row)) await tx.put("meta", {
-          key,
-          scope: owner2,
-          draft_kind: row.kind,
-          draft_owner: draftOwner,
-          data: row,
-          saved_at: now(),
-          write_id: crypto.randomUUID()
-        });
+        if (unresolved(row)) await tx.put("meta", { ...snapshot, saved_at: now() });
         else if (row.kind === "note_entry") {
           await tx.delete("meta", key);
         }
@@ -4792,7 +4826,7 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
   const confirm2 = (proof, actor, stillActive) => track(confirmPut(tools, records, proof, actor, stillActive));
   return { capture, list: list3, records, confirmPut: confirm2, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, flush: () => Promise.all([...pending]) };
 }
-var fields, unresolved, noteDigest, saveIdPattern, sameLabels, sourceStamp, eligible;
+var fields, unresolved, noteDigest, saveIdPattern, sameLabels, sourceStamp, validStamp, eligible, linkStamp;
 var init_drafts = __esm({
   "web/offline/drafts.mjs"() {
     init_db();
@@ -4828,7 +4862,9 @@ var init_drafts = __esm({
     saveIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     sameLabels = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
     sourceStamp = (actor, source) => digest2(JSON.stringify([actor, source]));
+    validStamp = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
     eligible = (row) => row.kind === "note_entry" && Array.isArray(row.labels) && Number.isSafeInteger(row.version) && row.version >= 0 && !row.pending && !row.remote && !row.localQueued && (!Number.isSafeInteger(row.localVersion) || row.localVersion <= row.version) && row.labelKnown !== false && !["unknown", "conflict"].includes(row.phase);
+    linkStamp = (actor, child, parent) => digest2(JSON.stringify(["recovered_from", actor, child.scope, child.key, child.write_id, child.data, parent]));
   }
 });
 
@@ -15322,10 +15358,12 @@ function captureNotesDrafts(legacy2, entries, category, fresh = null) {
     if (item.discarding || kind === "legacy" && legacyRecoveryGuard.unchanged(item)) continue;
     if (kind === "note_entry" && item.recoveredBaseline && !noteDraftNeedsAttention(item)) continue;
     const recoveryProof = kind === "note_entry" ? entryRecoveryGuard.proof(item) : null;
+    const source = kind === "note_entry" && item.recoveredBaseline && !recoveryProof && item.dirty && !item.pending && entryRecoveryGuard.source(item);
     rows2.push({
       kind,
       category,
       ...Object.fromEntries(draftFields.filter((key) => item[key] !== void 0).map((key) => [key, item[key]])),
+      ...source ? { recoverySource: { actor: verifiedDraftActor(offline), source } } : {},
       ...recoveryProof ? { recoveryProof } : {}
     });
   }

@@ -86,7 +86,10 @@ function captureNotesDrafts(legacy, entries, category, fresh = null) {
     // A recovered snapshot remains available even after its explicit save succeeds.
     if (kind === 'note_entry' && item.recoveredBaseline && !noteDraftNeedsAttention(item)) continue;
     const recoveryProof=kind === 'note_entry' ? entryRecoveryGuard.proof(item) : null;
+    const source = kind === 'note_entry' && item.recoveredBaseline && !recoveryProof && item.dirty && !item.pending &&
+      entryRecoveryGuard.source(item);
     rows.push({kind, category, ...Object.fromEntries(draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]])),
+      ...(source ? {recoverySource:{actor:verifiedDraftActor(offline), source}} : {}),
       ...(recoveryProof ? {recoveryProof} : {})});
   }
   return offline.retainDrafts(rows);

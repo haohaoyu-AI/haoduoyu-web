@@ -67,15 +67,19 @@ function matchesConfirmedPut({data: row, write_id}, {operation, value}) {
 // Bind the original write to this confirmation without changing the original
 // or claiming its (possibly unfinished) text was sent. Keep old stamps readable.
 const sourceStamp = (actor, source) => digest(JSON.stringify([actor, source]));
-function putStamp(actor, row, hash, source_stamp) {
+const validStamp = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+function putStamp(actor, row, {hash, source_stamp, ancestor_stamps}) {
   const parts = [actor, row.scope, row.key, row.write_id, row.data, hash];
   if (source_stamp !== undefined) parts.push(source_stamp);
+  if (ancestor_stamps !== undefined) parts.push(ancestor_stamps);
   return digest(JSON.stringify(parts));
 }
 async function needsRecovery(row, actor) {
   const proof = row.confirmed_put;
-  if (!proof || !/^[a-f0-9]{64}$/.test(proof.hash)) return true;
-  try { return proof.stamp !== await putStamp(actor, row, proof.hash, proof.source_stamp); }
+  if (!proof || !validStamp(proof.hash) || proof.source_stamp !== undefined && !validStamp(proof.source_stamp) ||
+      proof.ancestor_stamps !== undefined && (!proof.source_stamp || !Array.isArray(proof.ancestor_stamps) ||
+        !proof.ancestor_stamps.every(validStamp))) return true;
+  try { return proof.stamp !== await putStamp(actor, row, proof); }
   catch { return true; }
 }
 function directSource({source, operation, value, receipt}, owner) {
@@ -93,21 +97,26 @@ async function confirmPut({db, getScope, getGeneration, pending, draftOwner}, re
   if (!active() || !await verifiedPut(proof) || !active()) return;
   const direct = proof.operation.uncertain !== true;
   if (direct && !directSource(proof, owner)) return;
-  const snapshots = (await records('note_entry')).filter(row => row.scope === owner && matchesConfirmedPut(row, proof) &&
+  const rows = await records('note_entry');
+  const snapshots = rows.filter(row => row.scope === owner && matchesConfirmedPut(row, proof) &&
     (!direct || row.draft_owner === draftOwner && row.key === entityKey(owner, 'draft:note_entry:' + proof.value.id + ':' + draftOwner) &&
       row.data.phase === 'saving' && !row.data.pending.uncertain &&
       !row.data.remote && row.data.version === proof.operation.version && row.data.recoveredBaseline?.version === row.data.version));
   if (!active() || !snapshots.length) return;
-  const hash = proof.value.content_hash;
-  const source_stamp = direct ? await sourceStamp(actor, proof.source) : undefined;
-  const stamps = await Promise.all(snapshots.map(row => putStamp(actor, row, hash, source_stamp)));
+  const confirmation = {hash:proof.value.content_hash};
+  if (direct) {
+    confirmation.source_stamp = await sourceStamp(actor, proof.source);
+    const ancestors = await verifiedAncestors(actor, proof.source, rows);
+    if (ancestors.length) confirmation.ancestor_stamps = ancestors;
+  }
+  const stamps = await Promise.all(snapshots.map(row => putStamp(actor, row, confirmation)));
   if (!active()) return;
   await db.transaction(['meta'], 'readwrite', async tx => {
     for (const [index, snapshot] of snapshots.entries()) {
       const current = await tx.get('meta', snapshot.key);
       if (JSON.stringify(current) !== JSON.stringify(snapshot)) continue;
       // Leave data and write_id intact for manual recovery and export.
-      await tx.put('meta', {...current, confirmed_put:{hash, stamp:stamps[index], ...(direct ? {source_stamp} : {})}});
+      await tx.put('meta', {...current, confirmed_put:{...confirmation, stamp:stamps[index]}});
     }
     if (!active()) throw new Error('草稿身份范围已变化。');
   });
@@ -116,6 +125,46 @@ const eligible = row => row.kind === 'note_entry' && Array.isArray(row.labels) &
   Number.isSafeInteger(row.version) && row.version >= 0 && !row.pending && !row.remote && !row.localQueued &&
   (!Number.isSafeInteger(row.localVersion) || row.localVersion <= row.version) && row.labelKnown !== false &&
   !['unknown', 'conflict'].includes(row.phase);
+
+// Each edited, still-unsent copy may refer to the exact snapshot it came from.
+// Neither this link nor a shared entry id is evidence of a successful save.
+function handwritten(record) {
+  const row = record?.data;
+  return row && record.draft_kind === 'note_entry' && !record.confirmed_put && saveIdPattern.test(record.write_id) &&
+    record.key === entityKey(record.scope, 'draft:note_entry:' + row.id + ':' + record.draft_owner) &&
+    eligible(row) && row.dirty === true && !row.localBacked && !row.deleted && row.localVersion === row.version &&
+    row.labelKnown === true && ['dirty', 'error', 'oversize'].includes(row.phase);
+}
+function follows(child, parent) {
+  const next = child.data, previous = parent?.data;
+  return child.scope === parent?.scope && child.key !== parent.key && handwritten(child) && handwritten(parent) &&
+    next.id === previous.id && next.category === previous.category && next.date === previous.date &&
+    next.recoveredBaseline?.version === next.version && next.recoveredBaseline.contentHash === next.contentHash &&
+    (next.version > previous.version || next.version === previous.version &&
+      next.contentHash === previous.contentHash && next.serverText === previous.serverText);
+}
+const linkStamp = (actor, child, parent) =>
+  digest(JSON.stringify(['recovered_from', actor, child.scope, child.key, child.write_id, child.data, parent]));
+
+// Verify each edge against the current records before attaching the proven
+// fingerprints to a PUT. Later removal of a middle copy cannot promote its
+// predecessors or transfer their proof to new text written under the same key.
+async function verifiedAncestors(actor, source, rows) {
+  if (!source.recovered_from) return [];
+  const byKey = new Map(rows.map(row => [row.key, row]));
+  if (JSON.stringify(byKey.get(source.key)) !== JSON.stringify(source)) return [];
+  const seen = new Set([source.key]), stamps = [];
+  let child = source;
+  while (child.recovered_from) {
+    const link = child.recovered_from, parent = byKey.get(link.key);
+    if (!parent || seen.has(parent.key) || parent.write_id !== link.write_id || !follows(child, parent) ||
+        !validStamp(link.stamp) || link.stamp !== await linkStamp(actor, child, parent)) break;
+    seen.add(parent.key);
+    stamps.push(await sourceStamp(actor, parent));
+    child = parent;
+  }
+  return stamps;
+}
 
 // Rows are newest first and already scoped to one account. Removing a verified
 // save must not promote an older handwritten draft to the front of that entry.
@@ -132,6 +181,7 @@ async function recoveryCandidates(rows, keep, actor) {
     if (confirmed_put.source_stamp !== undefined) {
       if (!sources.has(id)) sources.set(id, new Set());
       sources.get(id).add(confirmed_put.source_stamp);
+      for (const stamp of confirmed_put.ancestor_stamps || []) sources.get(id).add(stamp);
       continue;
     }
     if (!Number.isSafeInteger(saved_at)) continue;
@@ -251,15 +301,27 @@ async function discardSelectedDraft({db, getScope, getGeneration, pending}, snap
     return true;
   });
 }
+async function prepareDraft(raw, owner, draftOwner) {
+  const row = safeDraft(raw), recovered = structuredClone(raw.recoveryProof);
+  const identity = row.kind === 'legacy' ? row.category + ':' + row.date : row.id;
+  const key = entityKey(owner, 'draft:' + row.kind + ':' + identity + ':' + draftOwner);
+  const snapshot = {key, scope:owner, draft_kind:row.kind, draft_owner:draftOwner, data:row};
+  if (unresolved(row)) snapshot.write_id = crypto.randomUUID();
+  const {actor, source} = raw.recoverySource || {};
+  if (actor && source && follows(snapshot, source)) {
+    const link = {key:source.key, write_id:source.write_id};
+    try { snapshot.recovered_from = {...link, stamp:await linkStamp(actor, snapshot, source)}; }
+    catch { /* A missing link must not prevent the text itself being backed up. */ }
+  }
+  return {snapshot, recovered, deletionHash:eligible(row) ? await noteDigest(row) : null};
+}
 export function createDraftJournal({db, getScope, getGeneration = () => 0, now = Date.now, draftOwner = crypto.randomUUID()}) {
   const pending = new Set();
   let writes = Promise.resolve();
   async function write(rows, previous) {
     const owner = getScope(), generation = getGeneration();
     if (!owner) return;
-    const clean = rows.map(safeDraft);
-    const sources = rows.map(row => structuredClone(row.recoveryProof));
-    const digests = await Promise.all(clean.map(row => eligible(row) ? noteDigest(row) : null));
+    const prepared = await Promise.all(rows.map(row => prepareDraft(row, owner, draftOwner)));
     await previous;
     const active = () => {
       if (owner !== getScope() || generation !== getGeneration())
@@ -267,10 +329,8 @@ export function createDraftJournal({db, getScope, getGeneration = () => 0, now =
     };
     await db.transaction(['meta'], 'readwrite', async tx => {
       active();
-      for (const [index, row] of clean.entries()) {
-        const identity = row.kind === 'legacy' ? row.category + ':' + row.date : row.id;
-        const key = entityKey(owner, 'draft:' + row.kind + ':' + identity + ':' + draftOwner);
-        const recovered = sources[index];
+      for (const {snapshot, recovered, deletionHash} of prepared) {
+        const {key, data:row} = snapshot;
         if (row.kind === 'note_entry' && unresolved(row) && recovered && typeof recovered.key === 'string' && typeof recovered.write_id === 'string') {
           const source = await tx.get('meta', recovered.key), original = source?.data;
           if (source?.scope === owner && source.draft_kind === row.kind && source.write_id === recovered.write_id &&
@@ -282,10 +342,9 @@ export function createDraftJournal({db, getScope, getGeneration = () => 0, now =
                 row.recoveredBaseline?.serverText === (original.serverText ?? null) &&
                 row.recoveredBaseline?.contentHash === (original.contentHash ?? null))) continue;
         }
-        const proof = digests[index] && await tx.get('meta', entityKey(owner, 'deleted-note-proof:' + digests[index]));
+        const proof = deletionHash && await tx.get('meta', entityKey(owner, 'deleted-note-proof:' + deletionHash));
         if (proof && row.version < proof.version) continue;
-        if (unresolved(row)) await tx.put('meta', {key, scope: owner, draft_kind: row.kind, draft_owner: draftOwner,
-          data: row, saved_at: now(), write_id: crypto.randomUUID()});
+        if (unresolved(row)) await tx.put('meta', {...snapshot, saved_at:now()});
         else if (row.kind === 'note_entry') {
           await tx.delete('meta', key);
         }
