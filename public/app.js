@@ -4534,13 +4534,17 @@ async function digest2(value) {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 async function verifiedPut({ operation: operation2, value, receipt }) {
-  if (operation2?.kind !== "put" || operation2.uncertain !== true || !saveIdPattern.test(operation2.saveId) || !isNoteApiRow(value) || !value.can_edit || value.deleted || value.labels_version !== 3 || value.version !== operation2.version + 1 || value.text !== operation2.text || value.change_seq < 1 || value.save_id !== void 0 && value.save_id !== operation2.saveId || operation2.labels !== void 0 && !sameLabels(value.labels, operation2.labels)) return false;
+  if (operation2?.kind !== "put" || !saveIdPattern.test(operation2.saveId) || !isNoteApiRow(value) || !value.can_edit || value.deleted || value.labels_version !== 3 || value.version !== operation2.version + 1 || value.text !== operation2.text || value.change_seq < 1 || value.save_id !== void 0 && value.save_id !== operation2.saveId || operation2.labels !== void 0 && !sameLabels(value.labels, operation2.labels)) return false;
   if (receipt !== null && (receipt?.found !== true || receipt.id !== value.id || receipt.version !== value.version || receipt.deleted_at !== null || receipt.change_seq !== value.change_seq || receipt.content_hash !== value.content_hash || receipt.save_id !== void 0 && receipt.save_id !== operation2.saveId || receipt.labels_version !== 3 || !sameLabels(receipt.labels, value.labels))) return false;
   const fields4 = ["category", "change_seq", "created_at", "date", "deleted_at", "id", "text", "updated_at", "version"];
   return value.content_hash === await digest2(JSON.stringify(Object.fromEntries(fields4.map((key) => [key, value[key]]))));
 }
+function matchesRetryBase(row, operation2, value) {
+  const base = row.remote;
+  return isNoteApiRow(base) && base.can_edit && !base.deleted && base.id === row.id && base.category === row.category && base.date === row.date && base.version === operation2.version && base.version === row.version && base.text === row.serverText && base.content_hash === row.contentHash && base.created_at === value.created_at && base.change_seq < value.change_seq && base.labels_version === 3 && Array.isArray(base.labels) && (operation2.labels !== void 0 || sameLabels(base.labels, row.labels));
+}
 function matchesConfirmedPut({ data: row, write_id }, { operation: operation2, value }) {
-  if (!write_id || row?.kind !== "note_entry" || row.id !== value.id || row.category !== value.category || row.date !== value.date || row.draft !== value.text || row.labelKnown !== true || !sameLabels(row.labels, value.labels) || row.label !== "" && !row.labels.includes(row.label) || row.deleted || row.remote || row.localBacked || row.localQueued || row.localVersion !== row.version || !["saving", "unknown"].includes(row.phase) || !samePendingOperation(row.pending, operation2)) return false;
+  if (!write_id || row?.kind !== "note_entry" || row.id !== value.id || row.category !== value.category || row.date !== value.date || row.draft !== value.text || row.labelKnown !== true || !sameLabels(row.labels, value.labels) || row.label !== "" && !row.labels.includes(row.label) || row.deleted || row.localBacked || row.localQueued || row.localVersion !== row.version || row.remote && !matchesRetryBase(row, operation2, value) || !["saving", "unknown"].includes(row.phase) || !samePendingOperation(row.pending, operation2)) return false;
   return row.version === operation2.version || row.version === value.version && row.contentHash === value.content_hash && row.serverText === value.text && row.recoveredBaseline?.version === operation2.version;
 }
 async function needsRecovery(row, actor) {
@@ -4557,7 +4561,7 @@ async function confirmPut({ db, getScope, getGeneration, pending }, records, pro
   const active5 = () => owner2 === getScope() && generation === getGeneration() && stillActive();
   if (!owner2 || !actor || !active5()) return;
   await Promise.all([...pending]);
-  if (!active5() || !await verifiedPut(proof) || !active5()) return;
+  if (!active5() || proof.operation?.uncertain !== true || !await verifiedPut(proof) || !active5()) return;
   const snapshots = (await records("note_entry")).filter((row) => row.scope === owner2 && matchesConfirmedPut(row, proof));
   const hash2 = proof.value.content_hash;
   const stamps = await Promise.all(snapshots.map((row) => putStamp(actor, row, hash2)));
@@ -4569,6 +4573,22 @@ async function confirmPut({ db, getScope, getGeneration, pending }, records, pro
       await tx.put("meta", { ...current3, confirmed_put: { hash: hash2, stamp: stamps[index] } });
     }
     if (!active5()) throw new Error("草稿身份范围已变化。");
+  });
+}
+function recoveryCandidates(rows2, keep) {
+  const key = (row) => JSON.stringify([row.category, row.date, row.id]);
+  const confirmed2 = /* @__PURE__ */ new Map();
+  for (const [index, { data: data3, saved_at }] of rows2.entries()) {
+    if (keep[index] || !Number.isSafeInteger(saved_at)) continue;
+    const id2 = key(data3), latest2 = confirmed2.get(id2);
+    if (!latest2 || latest2.saveId === data3.pending.saveId)
+      confirmed2.set(id2, { saved_at, saveId: data3.pending.saveId, version: data3.pending.version });
+  }
+  return rows2.filter(({ data: data3, saved_at }, index) => {
+    if (!keep[index]) return false;
+    if (!data3 || !eligible(data3) || data3.localBacked || data3.deleted || !Number.isSafeInteger(saved_at)) return true;
+    const saved = confirmed2.get(key(data3));
+    return !saved || saved_at >= saved.saved_at || data3.version > saved.version;
   });
 }
 async function purgeVerifiedDrafts({ db, getScope, getGeneration }, snapshots, tombstones, stillActive = () => true) {
@@ -4714,7 +4734,7 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
     const rows2 = await db.transaction(["meta"], "readonly", async (tx) => (await tx.getAll("meta")).filter((row) => row.scope === owner2 && row.draft_kind === kind).sort((a, b) => b.saved_at - a.saved_at));
     if (recoveryActor && kind === "note_entry") {
       const keep = await Promise.all(rows2.map((row) => needsRecovery(row, recoveryActor)));
-      return owner2 === getScope() && generation === getGeneration() ? rows2.filter((_, index) => keep[index]) : [];
+      return owner2 === getScope() && generation === getGeneration() ? recoveryCandidates(rows2, keep) : [];
     }
     return owner2 === getScope() && generation === getGeneration() ? rows2 : [];
   }
@@ -11513,6 +11533,17 @@ function createEntryEditingActions(context) {
   }
   return { start, edit, relabelDraft };
 }
+function recoveryBaseline(raw) {
+  return {
+    version: raw.version ?? null,
+    serverText: raw.serverText ?? null,
+    contentHash: raw.contentHash ?? null,
+    createdAt: raw.createdAt ?? null,
+    updatedAt: raw.updatedAt ?? null,
+    localVersion: raw.localVersion ?? null,
+    durableText: raw.durableText ?? null
+  };
+}
 function createEntryRecoveryActions(context) {
   const { category, page, entry, entries, makeEntry, stopTimer, emit: emit2 } = context;
   function restoreDraft(raw) {
@@ -11536,17 +11567,12 @@ function createEntryRecoveryActions(context) {
     stopTimer(item);
     item.writeEpoch++;
     item.draft = raw.draft;
-    if (validLabels(raw.labels, category)) item.labels = [...raw.labels];
+    if (validLabels(raw.labels, category)) {
+      item.labels = [...raw.labels];
+      item.label = item.labels[0] || "";
+    }
     item.dirty = item.draft !== savedText(item) || !equalLabels(item.labels, item.serverLabels);
-    item.recoveredBaseline = raw.recoveredBaseline || {
-      version: raw.version ?? null,
-      serverText: raw.serverText ?? null,
-      contentHash: raw.contentHash ?? null,
-      createdAt: raw.createdAt ?? null,
-      updatedAt: raw.updatedAt ?? null,
-      localVersion: raw.localVersion ?? null,
-      durableText: raw.durableText ?? null
-    };
+    item.recoveredBaseline = raw.recoveredBaseline || recoveryBaseline(raw);
     if (raw.pending && !pendingDurable) {
       const operation2 = raw.pending;
       const valid3 = ["put", "delete", "restore"].includes(operation2.kind) && uuidPattern6.test(operation2.saveId) && Number.isSafeInteger(operation2.version) && operation2.version >= 0 && (operation2.kind !== "put" || typeof operation2.text === "string" && dailyNotesBytes(operation2.text) <= DAILY_NOTES_MAX_BYTES && (!operation2.labels || validLabels(operation2.labels, category)) && (!operation2.label || category === "life" && validCustomNoteLabel(operation2.label)) && (!operation2.expectedLabel || category === "life" && validCustomNoteLabel(operation2.expectedLabel)));
@@ -11718,12 +11744,15 @@ function createEntryWritingActions(context) {
   const { category, page, entry, entries, emit: emit2, stopTimer, adopt, schedule } = context;
   const { put, remove, restore, uuid: uuid6, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context.options;
   const matches3 = (value, operation2) => value.version === operation2.version + 1 && (operation2.kind === "delete" ? value.deleted : operation2.kind === "restore" ? !value.deleted : !value.deleted && value.text === operation2.text && (!operation2.labels || [2, 3].includes(value.labels_version) && equalLabels(value.labels, operation2.labels) || value.labels_version === 1 && equalLabels(labelsOf(value), operation2.labels)) && (!operation2.label || value.labels_version === 1 && value.label === operation2.label) && (!operation2.expectedLabel || value.labels_version === 1 && value.label === operation2.expectedLabel));
-  function accepted(item, value, operation2, receipt = null) {
+  async function accepted(item, value, operation2, receipt = null) {
+    const advance = item.recoveredBaseline && operation2.kind === "put" && item.labelComplete && equalLabels(item.labels, labelsOf(value)) && await verifiedPut({ operation: operation2, value, receipt }).catch(() => false);
+    if (context.disposed || item.pending !== operation2) return;
     const preserve = operation2.kind === "put" && item.draft !== operation2.text;
     item.writeEpoch++;
     adopt(item, value, preserve);
     item.remote = null;
     item.pending = null;
+    if (advance) item.recoveredBaseline = recoveryBaseline(item);
     item.phase = item.dirty ? "dirty" : "saved";
     item.error = "";
     emit2();
@@ -11765,7 +11794,7 @@ function createEntryWritingActions(context) {
         return;
       }
       if (!matches3(value, operation2)) throw new Error("保存响应需要重新核对。");
-      accepted(item, value, operation2);
+      await accepted(item, value, operation2);
       return value;
     } catch (error2) {
       if (context.disposed || item.pending !== operation2) return;
@@ -11842,7 +11871,7 @@ function createEntryResolutionActions(context) {
       }
       item.canEdit = value.can_edit;
       if (receipt.found && receipt.content_hash === value.content_hash && receipt.version === value.version && matches3(value, operation2)) {
-        accepted(item, value, operation2, receipt);
+        await accepted(item, value, operation2, receipt);
       } else if (value.version > operation2.version) {
         item.remote = value;
         item.pending = null;
@@ -11969,6 +11998,7 @@ var uuidPattern6, blocked, timestamp3, noteValue, persistedVersion, savedText, s
 var init_note_entries_state = __esm({
   "web/core/note-entries-state.mjs"() {
     init_daily_notes_state();
+    init_drafts();
     init_document();
     uuidPattern6 = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
     blocked = (item) => ["conflict", "unknown"].includes(item.phase);
@@ -15701,7 +15731,7 @@ function openCategoryNotes(category, expected) {
         ).catch(() => {
         });
       }
-      if (confirmed2) confirmVoiceNote(confirmed2);
+      if (confirmed2) confirmVoiceNote(confirmed2, proof.operation);
       changed3();
       scheduleArchiveRefresh(expected, true);
     }
@@ -17003,21 +17033,26 @@ function labelFloatingNote(labels4) {
   if (!item || !notesLabelsVerified) return false;
   return entryStores.get(item.category).relabelDraft(item.id, labels4);
 }
-function confirmVoiceNote(item) {
+function confirmVoiceNote(item, operation2) {
   const voice = voiceDrafts.get(item);
-  if (!voice) return;
   voiceDrafts.delete(item);
-  if (item.deleted || item.version !== 1) return;
-  voice.warning?.abort();
-  if (item.serverText !== voice.text) {
-    if (voice.held?.blob?.size && item.phase === "saved" && !item.dirty && !item.pending && !item.composing)
-      toast("修改后的文字已保存，原声未归档。");
+  if (item.deleted || operation2.kind !== "put") {
+    unarchivedVoiceEdits.delete(item);
     return;
   }
-  voice.confirmed = true;
-  if (voice.held) void Promise.resolve(recordingLibraryHooks().archiveHeld({ ...voice.held, text: voice.text, noteId: item.id })).catch(() => {
-  });
-  void suggestForNote(item, notesLabels);
+  if (voice && item.version === 1) {
+    voice.warning?.abort();
+    if (item.serverText === voice.text) {
+      voice.confirmed = true;
+      if (voice.held) void Promise.resolve(recordingLibraryHooks().archiveHeld({ ...voice.held, text: voice.text, noteId: item.id })).catch(() => {
+      });
+      void suggestForNote(item, notesLabels);
+      return;
+    }
+    if (voice.held?.blob?.size) unarchivedVoiceEdits.add(item);
+  }
+  if (item.phase === "saved" && !item.dirty && !item.pending && !item.composing && unarchivedVoiceEdits.delete(item))
+    toast("修改后的文字已保存，原声未归档。");
 }
 async function saveVoiceNote(text, held, expected, warning) {
   if (!state.me || expected !== notesIdentityNow()) return;
@@ -17087,7 +17122,7 @@ async function checkFloatingNote(retry = false) {
   else if (item.phase === "unknown") await store.reconcile(item.id);
   paintDailyNotesPage();
 }
-var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, scoreRecord, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, diaryTitle, draftFields, hydratedDrafts, hydrationReady, entryIdentities, entryDraftRevision, legacyRecoveryGuard, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, visibleArchiveFlight, visibleArchiveSequence, visibleArchiveTimer, archiveConfirm, archiveMessage, archiveBusy, archiveGroupKey, scoreTrend, scoreTrendMonths, scoreOpen, scoreDayBefore, SCORE_WORDS, scoreDraft, scoreDraftTimer, WEEKDAYS2, node2, rowLabels, byTime, findNote;
+var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, scoreRecord, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, diaryTitle, draftFields, hydratedDrafts, hydrationReady, entryIdentities, entryDraftRevision, legacyRecoveryGuard, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, unarchivedVoiceEdits, visibleArchiveFlight, visibleArchiveSequence, visibleArchiveTimer, archiveConfirm, archiveMessage, archiveBusy, archiveGroupKey, scoreTrend, scoreTrendMonths, scoreOpen, scoreDayBefore, SCORE_WORDS, scoreDraft, scoreDraftTimer, WEEKDAYS2, node2, rowLabels, byTime, findNote;
 var init_daily_notes_controller = __esm({
   "web/daily-notes-controller.mjs"() {
     init_diary_title_controller();
@@ -17172,6 +17207,7 @@ var init_daily_notes_controller = __esm({
     entryRecoveryGuard = createEntryRecoveryGuard(draftFields);
     sendFeedbackTimers = /* @__PURE__ */ new WeakMap();
     voiceDrafts = /* @__PURE__ */ new WeakMap();
+    unarchivedVoiceEdits = /* @__PURE__ */ new WeakSet();
     visibleArchiveFlight = null, visibleArchiveSequence = 0;
     archiveConfirm = "", archiveMessage = "", archiveBusy = false;
     archiveGroupKey = ({ draft_kind: kind, data: data3 }) => JSON.stringify([kind, data3?.kind, data3?.category, data3?.date, data3?.draft]);

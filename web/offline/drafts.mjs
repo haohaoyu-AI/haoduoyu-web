@@ -31,8 +31,8 @@ async function digest(value) {
 // automatic recovery. Neither a list hit nor a queued local document is evidence.
 const saveIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const sameLabels = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
-async function verifiedPut({operation, value, receipt}) {
-  if (operation?.kind !== 'put' || operation.uncertain !== true || !saveIdPattern.test(operation.saveId) ||
+export async function verifiedPut({operation, value, receipt}) {
+  if (operation?.kind !== 'put' || !saveIdPattern.test(operation.saveId) ||
       !isNoteApiRow(value) || !value.can_edit || value.deleted || value.labels_version !== 3 ||
       value.version !== operation.version + 1 || value.text !== operation.text || value.change_seq < 1 ||
       value.save_id !== undefined && value.save_id !== operation.saveId ||
@@ -45,11 +45,20 @@ async function verifiedPut({operation, value, receipt}) {
   const fields = ['category','change_seq','created_at','date','deleted_at','id','text','updated_at','version'];
   return value.content_hash === await digest(JSON.stringify(Object.fromEntries(fields.map(key => [key, value[key]]))));
 }
+// A 503 on an edit can leave the unchanged, editable base in remote after the
+// receipt check. A different version or a conflict must still be recovered.
+function matchesRetryBase(row, operation, value) {
+  const base = row.remote;
+  return isNoteApiRow(base) && base.can_edit && !base.deleted && base.id === row.id && base.category === row.category && base.date === row.date &&
+    base.version === operation.version && base.version === row.version && base.text === row.serverText && base.content_hash === row.contentHash &&
+    base.created_at === value.created_at && base.change_seq < value.change_seq && base.labels_version === 3 &&
+    Array.isArray(base.labels) && (operation.labels !== undefined || sameLabels(base.labels, row.labels));
+}
 function matchesConfirmedPut({data: row, write_id}, {operation, value}) {
   if (!write_id || row?.kind !== 'note_entry' || row.id !== value.id || row.category !== value.category ||
       row.date !== value.date || row.draft !== value.text || row.labelKnown !== true || !sameLabels(row.labels, value.labels) ||
-      row.label !== '' && !row.labels.includes(row.label) || row.deleted || row.remote || row.localBacked || row.localQueued ||
-      row.localVersion !== row.version ||
+      row.label !== '' && !row.labels.includes(row.label) || row.deleted || row.localBacked || row.localQueued ||
+      row.localVersion !== row.version || row.remote && !matchesRetryBase(row, operation, value) ||
       !['saving','unknown'].includes(row.phase) || !samePendingOperation(row.pending, operation)) return false;
   // A reload can see the committed version before the missing receipt arrives.
   return row.version === operation.version || row.version === value.version &&
@@ -67,7 +76,7 @@ async function confirmPut({db, getScope, getGeneration, pending}, records, proof
   const active = () => owner === getScope() && generation === getGeneration() && stillActive();
   if (!owner || !actor || !active()) return;
   await Promise.all([...pending]);
-  if (!active() || !await verifiedPut(proof) || !active()) return;
+  if (!active() || proof.operation?.uncertain !== true || !await verifiedPut(proof) || !active()) return;
   const snapshots = (await records('note_entry')).filter(row => row.scope === owner && matchesConfirmedPut(row, proof));
   const hash = proof.value.content_hash;
   const stamps = await Promise.all(snapshots.map(row => putStamp(actor, row, hash)));
@@ -86,6 +95,27 @@ const eligible = row => row.kind === 'note_entry' && Array.isArray(row.labels) &
   Number.isSafeInteger(row.version) && row.version >= 0 && !row.pending && !row.remote && !row.localQueued &&
   (!Number.isSafeInteger(row.localVersion) || row.localVersion <= row.version) && row.labelKnown !== false &&
   !['unknown', 'conflict'].includes(row.phase);
+
+// Rows are newest first and already scoped to one account. Removing a verified
+// save must not promote an older handwritten draft to the front of that entry.
+// A retry may have its own newer copy. Use the first write of that same PUT so
+// edits made in another tab between attempts, and ties, stay recoverable.
+function recoveryCandidates(rows, keep) {
+  const key = row => JSON.stringify([row.category, row.date, row.id]);
+  const confirmed = new Map();
+  for (const [index, {data, saved_at}] of rows.entries()) {
+    if (keep[index] || !Number.isSafeInteger(saved_at)) continue;
+    const id = key(data), latest = confirmed.get(id);
+    if (!latest || latest.saveId === data.pending.saveId)
+      confirmed.set(id, {saved_at, saveId:data.pending.saveId, version:data.pending.version});
+  }
+  return rows.filter(({data, saved_at}, index) => {
+    if (!keep[index]) return false;
+    if (!data || !eligible(data) || data.localBacked || data.deleted || !Number.isSafeInteger(saved_at)) return true;
+    const saved = confirmed.get(key(data));
+    return !saved || saved_at >= saved.saved_at || data.version > saved.version;
+  });
+}
 
 async function purgeVerifiedDrafts({db, getScope, getGeneration}, snapshots, tombstones, stillActive = () => true) {
   const owner = getScope(), generation = getGeneration();
@@ -238,7 +268,7 @@ export function createDraftJournal({db, getScope, getGeneration = () => 0, now =
         .sort((a, b) => b.saved_at - a.saved_at));
     if (recoveryActor && kind === 'note_entry') {
       const keep = await Promise.all(rows.map(row => needsRecovery(row, recoveryActor)));
-      return owner === getScope() && generation === getGeneration() ? rows.filter((_, index) => keep[index]) : [];
+      return owner === getScope() && generation === getGeneration() ? recoveryCandidates(rows, keep) : [];
     }
     return owner === getScope() && generation === getGeneration() ? rows : [];
   }
