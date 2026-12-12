@@ -3,10 +3,6 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import {createHash, randomUUID} from 'node:crypto';
 import {createMemoryDB} from '../web/offline/db.mjs';
-import {createWindowSnapshotSync} from '../web/offline/window-sync.mjs';
-import {projectWorkbenchSnapshot} from '../src/workbench-snapshot.mjs';
-import {snapshotBudget} from '../src/snapshot-budget.mjs';
-import {createNotesCache} from '../web/offline/notes.mjs';
 import {createDraftJournal} from '../web/offline/drafts.mjs';
 import {dailyNotesToday} from '../web/core/daily-notes-state.mjs';
 import {frontendSource} from './frontend-client.mjs';
@@ -32,22 +28,20 @@ function revision(base, text, labels = base.labels) {
   return {...base, ...entity, content_hash, labels};
 }
 // Use the actual controller and sync guard. Each new VM gets its own page and draft owner.
-async function reopen(db, request, cache = null) {
+async function reopen(db, request) {
   const drafts = journal(db, randomUUID());
-  const offline = {state:{scope, online:!cache, verifiedScope:cache ? null : scope, identity:{id:'one', publicBusiness:true}},
+  const offline = {state:{scope, verifiedScope:scope, identity:{id:'one', publicBusiness:true}},
     retainDrafts:drafts.capture, retainedDraftRecords:drafts.records, retainedDrafts:drafts.list,
     confirmRecoveredPut:drafts.confirmPut, purgeUserDeletedNoteDrafts:drafts.purgeUserDeleted,
     discardSelectedDraft:drafts.discardSelected, flushDrafts:drafts.flush};
   const document = {addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }};
-  const context = vm.createContext({offline, syntheticRequest:request, syntheticCache:cache, document, window:new EventTarget(), location:{href:'http://localhost/'},
+  const context = vm.createContext({offline, syntheticRequest:request, document, window:new EventTarget(), location:{href:'http://localhost/'},
     setTimeout() {}, clearTimeout() {}, EventTarget, Event, AbortController, DOMException, URLSearchParams, URL, crypto, Blob, structuredClone, TextEncoder});
   const run = code => vm.runInContext(code, context);
   run(await frontendSource());
   await run(`
     state.me = offline.state.identity; state.page = 'notes'; getOfflineRuntime = () => offline;
-    apiNetwork = syntheticRequest;
-    api = syntheticCache ? async path => path.startsWith('/note-entries') ? (await syntheticCache.read(path)).data : syntheticRequest(path) : apiNetwork;
-    paintDailyNotesPage = () => {};
+    api = apiNetwork = syntheticRequest; paintDailyNotesPage = () => {};
     readNoteLabels = readDailyScore = diaryTitle.load = async () => {};
     const recoveredStore = () => entryStores.get('life');
     loadFloatingNotes()
@@ -1172,144 +1166,4 @@ test('找回稿第一笔回了 503 但已存下，途中又写了字，自动核
   assert.equal(server.current.text, '最后发出的丙');
   assert.equal(page('syncBusy()'), false);
   await reopenedTwice(db, server, id, '最后发出的丙');
-});
-
-function reopenDisconnected(db, cache) {
-  return reopen(db, async path => {
-    if (path.startsWith('/daily-notes')) return {date, category:'life', text:'', version:0, can_edit:false, deleted:false};
-    throw Object.assign(Error(), {code:'NETWORK_UNAVAILABLE'});
-  }, cache);
-}
-
-for (const step of ['直接写完', '核对前再关页', '核对后再关页', '最后一笔丢回执', '最后一笔丢回执重开核对']) test('待核对时续写后先关页，重开核对成功再写完发送，不能再冒中间稿 · ' + step, async () => {
-  const db = createMemoryDB(), {row, proof:{value, receipt}} = sample(['甲']), id = JSON.stringify(row.id);
-  const source = journal(db, 'original', scope, () => 10);
-  await source.capture([row]);
-  const server = lostReceiptServer(value, receipt, true), item = `recoveredStore().entry(${id})`;
-  let page = await reopen(db, server.request);
-  page(`recoveredStore().edit(${id}, '中间稿')`);
-  await page('offline.flushDrafts()');
-  const [middle] = await source.records('note_entry');
-  page = await reopen(db, server.request);
-  assert.equal(page(item + '.draft'), '中间稿');
-  assert.equal(page(item + '.phase'), 'unknown');
-  const closeAgain = async () => {
-    page(`recoveredStore().edit(${id}, '中间稿续写')`);
-    await page('offline.flushDrafts()');
-    page = await reopen(db, server.request);
-    assert.equal(page(item + '.draft'), '中间稿续写');
-  };
-  if (step === '核对前再关页') await closeAgain();
-  await page(`recoveredStore().reconcile(${id})`);
-  assert.equal(page(item + '.phase'), 'dirty');
-  if (step === '核对后再关页') await closeAgain();
-  page(`recoveredStore().edit(${id}, '最后发出的字')`);
-  if (step.includes('丢回执')) server.duringPut = async () => { receipt.found = null; };
-  await page(`recoveredStore().save(${id})`);
-  await page('offline.flushDrafts()');
-  if (step.includes('丢回执')) {
-    assert.equal(page(item + '.phase'), 'unknown');
-    if (step.endsWith('重开核对')) page = await reopen(db, server.request);
-    const {version, content_hash, change_seq} = server.current;
-    Object.assign(receipt, {found:true, version, content_hash, change_seq, save_id:server.puts[0].save_id});
-    await page(`recoveredStore().reconcile(${id})`);
-    await page('offline.flushDrafts()');
-  }
-  assert.equal(server.puts.length, 1);
-  assert.deepEqual((await source.records('note_entry')).find(r => r.key === middle.key), middle);
-  await reopenedTwice(db, server, id, '最后发出的字');
-  await journal(db, 'other-window').capture([{...middle.data, draft:'其他窗口还在写'}]);
-  assert.deepEqual((await source.records('note_entry', actor)).map(r => r.data.draft), ['其他窗口还在写']);
-  assert.equal((await reopen(db, server.request))(item + '.draft'), '其他窗口还在写');
-});
-
-for (const restart of [false, true]) test('第二版发出后断网打开只显示新字 · ' + (restart ? '重开再发' : '同页再发'), async () => {
-  const {db, run, source, snapshot, server, visit, item, edit, send} = await sentRecoveredNote();
-  const cache = createNotesCache({db, getScope:() => scope});
-  await cache.write('/note-entries?category=life&date=' + date, null,
-    {date, category:'life', can_edit:true, entries:restart ? [server.current] : []});
-  const page = restart ? await visit() : run;
-  edit(page, '第二版');
-  await send(page);
-  await page('offline.flushDrafts()');
-  const offline = await reopenDisconnected(db, cache);
-  assert.deepEqual([...offline(item + '.labels')], server.current.labels);
-  assert.equal(offline(item + '.draft'), '第二版');
-  assert.equal(offline(item + '.pending'), null);
-  assert.equal(offline(item + '.dirty'), false);
-  assert.deepEqual(structuredClone(await offline('archivedDrafts()')), (await source.records('note_entry')).map(r => r.data));
-  assert.equal((await source.records('note_entry', actor)).length, 0);
-  assert.deepEqual((await source.records('note_entry')).find(r => r.key === snapshot.key), snapshot);
-  assert.equal((await visit())(item + '.draft'), '第二版');
-  assert.equal(server.puts.length, 2);
-});
-
-test('找回稿的后续回执不能覆盖其他账号、本机队列、冲突或更新的缓存', async () => {
-  const {db, source, value} = await sentRecoveredNote();
-  const next = revision(value, '后来发送的字');
-  const proof = {cacheOnly:true, value:next, receipt:null,
-    operation:{kind:'put', version:value.version, saveId:randomUUID(), text:next.text, labels:next.labels}};
-  const cache = createNotesCache({db, getScope:() => scope});
-  await cache.write('/note-entries/' + value.id, null, value);
-  const read = () => db.transaction(['entities'], 'readonly', tx => tx.getAll('entities'));
-  const [first] = await read();
-  await source.confirmPut(proof, '["two",true]', active);
-  await source.confirmPut({...proof, value:{...next, content_hash:value.content_hash}}, actor, active);
-  assert.deepEqual(await read(), [first]);
-  for (const change of [{dirty:true, local:{...value, text:'只在本机'}}, {conflict:'待处理'}, {server:revision(next, '另一端的新字')}]) {
-    const current = {...first, ...change};
-    await db.transaction(['entities'], 'readwrite', tx => tx.put('entities', current));
-    await source.confirmPut(proof, actor, active);
-    assert.deepEqual(await read(), [current]);
-  }
-});
-
-function recentNotesBatch(notes) {
-  const data = {todos:[], work_notes:[], work_reminders:[], memo_groups:[], memos:[], unscheduled_todos:[], note_labels:[]};
-  data.life_notes = notes.map(({id, text, version, change_seq}) => {
-    const row = {entity_id:'note-entry:' + id, entity_type:'life_note', source:'note_entry', source_id:id, category:'life',
-      date, text, version, change_seq, created_at:stamp, updated_at:stamp, deleted_at:null};
-    return {...row, content_hash:createHash('sha256').update(JSON.stringify(row, Object.keys(row).sort())).digest('hex')};
-  }).sort((a, b) => a.entity_id.localeCompare(b.entity_id));
-  const from = new Date(Date.parse(date) - 59 * 86400000).toISOString().slice(0, 10);
-  const index = projectWorkbenchSnapshot(data, {scope_id:scope, generated_at:stamp, version:2}, snapshotBudget());
-  return {batch_format:'haoduoyu-workbench-window-v1', coverage:{from, to:date}, index, data};
-}
-
-for (const firstInSnapshot of [false, true]) test('另一窗口更新近期快照后，离线仍显示当天全部笔记和第二版 · ' +
-    (firstInSnapshot ? '快照里有第一版' : '快照里还没有这条'), async () => {
-  const {db, run, item, value, edit, send, server} = await recoveredHandwriting();
-  const path = '/note-entries?category=life&date=' + date;
-  const other = ['别的笔记一', '别的笔记二'].map(text => revision(sample().proof.value, text));
-  const cache = createNotesCache({db, getScope:() => scope, now:() => 10});
-  await cache.write(path, null, {date, category:'life', can_edit:true, entries:other});
-  let time = 1000000;
-  const sync = createWindowSnapshotSync({db, getScope:() => scope, now:() => time,
-    request:async () => recentNotesBatch(server.current ? [...other, server.current] : other)});
-  if (!firstInSnapshot) assert.equal((await sync.pull()).status, 'synced');
-  edit(run, value.text);
-  await send(run);
-  await run('offline.flushDrafts()');
-  if (firstInSnapshot) assert.equal((await sync.pull()).status, 'synced');
-  edit(run, '第二版');
-  await send(run);
-  await run('offline.flushDrafts()');
-  const page = await reopenDisconnected(db, cache);
-  assert.equal(page(`recoveredStore().page('${date}').error`), '');
-  assert.equal(page(item + '.draft'), '第二版');
-  assert.equal(page(item + '.pending'), null);
-  for (const note of other) assert.equal(page(`recoveredStore().entry('${note.id}').draft`), note.text);
-  assert.equal(server.puts.length, 2);
-
-  // A newer API row cannot borrow the old confirmation. A subsequent
-  // valid snapshot excluding the note must still return its two neighbors.
-  if (!firstInSnapshot) {
-    const newer = revision(server.current, '来自另一端');
-    await cache.write('/note-entries/' + newer.id, null, newer);
-    await assert.rejects(cache.read(path), {code:'OFFLINE_CACHE_MISS'});
-  }
-  time += 1000000;
-  server.current = null;
-  assert.equal((await sync.pull()).status, 'synced');
-  assert.deepEqual((await cache.read(path)).data.entries.map(r => r.id).sort(), other.map(r => r.id).sort());
 });

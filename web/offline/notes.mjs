@@ -111,15 +111,6 @@ function notesContext({db, getScope, getGeneration = () => 0, now = Date.now, la
   const capabilityKey = scope => entityKey(scope, 'capability:note-entry');
   return {db, capture, load, capabilityKey, now, labelsV1};
 }
-// A verified edit of a recovered note can postdate the window snapshot.
-// Only that exact API revision may supplement it. A later snapshot can
-// replace or exclude the row, even when the version number hasn't changed.
-function verifiedFollowup(row) {
-  const proof = row.followup_put, value = row.server;
-  return proof && !row.dirty && !row.remote_missing && !row.window_exclusion && !row.snapshot_hash &&
-    isNoteApiRow(value) && !value.deleted && row.entity_id === 'note-entry:' + value.id &&
-    proof.version === value.version && proof.hash === value.content_hash;
-}
 function readingMethods(context) {
   const {db, capture, load, capabilityKey} = context;
   async function capability() {
@@ -139,16 +130,11 @@ function readingMethods(context) {
       const snapshot = evidence?.value?.partial && cached?.saved_at >= evidence.value.verified_at ? null : evidence;
       const complete = snapshot?.value?.index?.complete === true && snapshot.value.index.scope_id === owner.scope;
       const expectedById=new Map(snapshot?.value?.index?.entities?.map(row=>[row.entity_id,row])||[]);
-      const candidates = rows.entities.filter(row => inRoute(row, route));
-      if (route.kind === 'note_entries' && snapshotHasUnverifiedRows(snapshot, candidates.filter(row => !verifiedFollowup(row)), route.date))
+      if(route.kind==='note_entries'&&snapshotHasUnverifiedRows(snapshot,rows.entities.filter(row=>inRoute(row,route)),route.date))
         throw missing();
-      const entities = candidates.filter(row => {
-        if (row.dirty) return true;
-        if (row.remote_missing || !row.server) return false;
-        if (!snapshot?.value?.partial) return true;
-        const expected = expectedById.get(row.entity_id);
-        return !expected?.deleted_at && (verifiedFollowup(row) || matchesSnapshotEntity(expected, row, route.date));
-      });
+      const entities = rows.entities.filter(row => inRoute(row, route) && (row.dirty || !row.remote_missing && row.server)&&
+        (!snapshot?.value?.partial||row.dirty||matchesSnapshotEntity(expectedById.get(row.entity_id),row,route.date)&&
+          !expectedById.get(row.entity_id)?.deleted_at));
       if (route.kind === 'note_entry') {
         if (!entities.length) throw missing();
         owner.active();

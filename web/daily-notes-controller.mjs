@@ -89,8 +89,7 @@ function captureNotesDrafts(legacy, entries, category, fresh = null) {
     if (kind === 'note_entry' && item.recoveredBaseline && !noteDraftNeedsAttention(item) &&
         (!following || !item.deleted && item.recoverySavedVersion !== item.version)) continue;
     const recoveryProof=kind === 'note_entry' ? entryRecoveryGuard.proof(item) : null;
-    const source = kind === 'note_entry' && item.recoveredBaseline && !following && !recoveryProof && item.dirty &&
-      (!item.pending || item.phase === 'unknown' && item.pending.kind === 'put') &&
+    const source = kind === 'note_entry' && item.recoveredBaseline && !following && !recoveryProof && item.dirty && !item.pending &&
       entryRecoveryGuard.source(item);
     rows.push({kind, category, following, ...Object.fromEntries(draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]])),
       ...(source ? {recoverySource:{actor:localDraftActor(offline), source}} : {}),
@@ -148,8 +147,8 @@ function scheduleArchiveRefresh(expected, force = false) {
     await showRetainedArchive();
   }, 300);
 }
-// Offline reads can verify existing actor-bound stamps. Creating a new
-// confirmation still requires a live identity check.
+// Going offline clears verifiedScope. A same-scope backup may still record its
+// source, but confirming a PUT or skipping recovery requires live verification.
 function localDraftActor(offline) {
   const {scope, verifiedScope, identity} = offline.state;
   if (!scope || verifiedScope && verifiedScope !== scope || !identity?.id || !state.me?.id) return '';
@@ -167,23 +166,13 @@ async function recheckRecoveredScope(expected) {
   await offline.verifyDraftScope();
   if (expected !== notesIdentityNow() || !verifiedDraftActor(offline)) throw new Error('请先核对当前身份。');
 }
-// Without live verification, keep the original recovery unless this or a newer
-// version is already on screen. A cached entry alone never proves a PUT.
-function coveredByLocalEntry({data:row, confirmed_put}) {
-  const item = entryStores.get(row?.category)?.entry(row.id);
-  if (!item || item.date !== row.date || item.localBacked || item.deleted) return false;
-  const version = row.pending?.version + 1;
-  return item.version > version || item.version === version && item.contentHash === confirmed_put?.hash;
-}
 async function visibleArchive() {
   const identity = notesIdentityNow(), revision = notesDraftRevision;
   if (visibleArchiveFlight?.identity === identity && visibleArchiveFlight.revision === revision) return visibleArchiveFlight.promise;
   const promise = (async () => {
     const offline = getOfflineRuntime();
     if (!offline) return [];
-    const cached = !offline.state.verifiedScope && offline.state.online === false;
-    const actor = cached ? localDraftActor(offline) : verifiedDraftActor(offline);
-    const snapshots = await offline.retainedDraftRecords('note_entry', actor, cached ? coveredByLocalEntry : null);
+    const snapshots = await offline.retainedDraftRecords('note_entry', verifiedDraftActor(offline));
     const controller = new AbortController(), tombstones = new Map();
     const active = () => !controller.signal.aborted && identity === notesIdentityNow();
     const ids = [...new Set(snapshots.map(row => row.data?.id).filter(id => /^[a-f0-9-]{36}$/i.test(id || '')))];
@@ -462,15 +451,14 @@ function openCategoryNotes(category, expected) {
     },
     onChange: changed, onSaved: (date, confirmed, proof) => {
       if (expected !== notesIdentityNow()) return;
-      if (confirmed && proof?.operation.kind === 'put' && (confirmed.recoveredBaseline || proof.value.version > 1)) {
+      if (confirmed?.recoveredBaseline && proof?.operation.kind === 'put') {
         const offline = getOfflineRuntime(), actor = offline && verifiedDraftActor(offline);
         const source = entryRecoveryGuard.source(confirmed);
-        const advanced = confirmed.recoveredBaseline?.version === proof.value.version &&
+        const advanced = confirmed.recoveredBaseline.version === proof.value.version &&
           confirmed.recoveredBaseline.contentHash === proof.value.content_hash;
-        const cacheOnly = !confirmed.recoveredBaseline;
-        if (actor && (cacheOnly || proof.operation.uncertain || source && advanced)) {
+        if (actor && (proof.operation.uncertain || source && advanced)) {
           advanceConfirmedDraft(confirmed, proof, advanced);
-          void offline.confirmRecoveredPut({...proof, source, cacheOnly}, actor,
+          void offline.confirmRecoveredPut({...proof, source}, actor,
             () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)).catch(() => {});
         }
       }

@@ -89,25 +89,6 @@ function directSource({source, operation, value, receipt}, owner) {
     row?.kind === 'note_entry' && row.id === value.id && row.date === value.date && row.category === value.category &&
     Number.isSafeInteger(row.version) && row.version >= 0 && row.version <= operation.version;
 }
-// A follow-up edit can use a different journal slot, or a fresh page with
-// no recoveredBaseline. Refresh the offline read copy, never the saved proof
-// or a queued edit. Only advance notes with an existing verified recovery.
-async function cacheFollowup(db, owner, rows, actor, value, active) {
-  for (const row of rows) {
-    if (row.data?.id !== value.id || row.data.category !== value.category || row.data.date !== value.date ||
-        !row.confirmed_put || row.data.pending?.version + 1 >= value.version || await needsRecovery(row, actor)) continue;
-    const entity_id = 'note-entry:' + value.id, key = entityKey(owner, entity_id);
-    await db.transaction(['entities'], 'readwrite', async tx => {
-      const old = await tx.get('entities', key);
-      if (!active() || old?.dirty || old?.conflict || old?.remote_missing ||
-          Math.max(old?.server?.version || 0, old?.api_server?.version || 0) >= value.version) return;
-      await tx.put('entities', {...old, key, scope:owner, entity_id, server:value, api_server:value,
-        followup_put:{version:value.version, hash:value.content_hash}, remote_missing:false, snapshot_hash:null, window_exclusion:null});
-      if (!active()) throw new Error('草稿身份范围已变化。');
-    });
-    return;
-  }
-}
 async function confirmPut({db, getScope, getGeneration, pending, draftOwner}, records, proof, actor, stillActive) {
   const owner = getScope(), generation = getGeneration();
   const active = () => owner === getScope() && generation === getGeneration() && stillActive();
@@ -115,13 +96,8 @@ async function confirmPut({db, getScope, getGeneration, pending, draftOwner}, re
   await Promise.all([...pending]);
   if (!active() || !await verifiedPut(proof) || !active()) return;
   const direct = proof.operation.uncertain !== true;
+  if (direct && !directSource(proof, owner)) return;
   const rows = await records('note_entry');
-  if (!proof.cacheOnly && direct && !directSource(proof, owner)) return;
-  if (proof.value.version > 1 && active()) {
-    // A cache failure must not prevent the original receipt being marked.
-    await cacheFollowup(db, owner, rows, actor, proof.value, active).catch(() => {});
-  }
-  if (proof.cacheOnly) return;
   const snapshots = rows.filter(row => row.scope === owner && matchesConfirmedPut(row, proof) &&
     (!direct || row.draft_owner === draftOwner && row.key === entityKey(owner, 'draft:note_entry:' + proof.value.id + ':' + draftOwner) &&
       row.data.phase === 'saving' && !row.data.pending.uncertain &&
@@ -132,15 +108,6 @@ async function confirmPut({db, getScope, getGeneration, pending, draftOwner}, re
     confirmation.source_stamp = await sourceStamp(actor, proof.source);
     const ancestors = await verifiedAncestors(actor, proof.source, rows);
     if (ancestors.length) confirmation.ancestor_stamps = ancestors;
-  } else {
-    // A lost response can be checked on another page. Only follow a link
-    // from the exact submitted snapshot that matched this receipt.
-    const submitted = snapshots.find(row => row.recovered_from);
-    if (submitted) {
-      const [source, ...ancestors] = await verifiedAncestors(actor, submitted, rows);
-      if (source) confirmation.source_stamp = source;
-      if (ancestors.length) confirmation.ancestor_stamps = ancestors;
-    }
   }
   const stamps = await Promise.all(snapshots.map(row => putStamp(actor, row, confirmation)));
   if (!active()) return;
@@ -161,33 +128,20 @@ const eligible = row => row.kind === 'note_entry' && Array.isArray(row.labels) &
 
 // Each edited, still-unsent copy may refer to the exact snapshot it came from.
 // Neither this link nor a shared entry id is evidence of a successful save.
-const uncertainPut = row => row.phase === 'unknown' && row.pending?.kind === 'put' && row.pending.uncertain === true &&
-  saveIdPattern.test(row.pending.saveId) && typeof row.pending.text === 'string' && Array.isArray(row.labels) &&
-  Number.isSafeInteger(row.pending.version) && row.pending.version >= 0 &&
-  (row.version === row.pending.version || row.version === row.pending.version + 1);
-const pendingContinuation = row => uncertainPut(row) && row.draft !== row.pending.text;
-function handwritten(record, submitted = false) {
+function handwritten(record) {
   const row = record?.data;
   return row && record.draft_kind === 'note_entry' && !record.confirmed_put && saveIdPattern.test(record.write_id) &&
     record.key === entityKey(record.scope, 'draft:note_entry:' + row.id + ':' + record.draft_owner) &&
-    row.dirty === true && !row.localBacked && !row.localQueued && !row.remote && !row.deleted && row.localVersion === row.version &&
-    row.labelKnown === true && (eligible(row) && ['dirty', 'error', 'oversize'].includes(row.phase) ||
-      uncertainPut(row) && (submitted || row.draft !== row.pending.text));
+    eligible(row) && row.dirty === true && !row.localBacked && !row.deleted && row.localVersion === row.version &&
+    row.labelKnown === true && ['dirty', 'error', 'oversize'].includes(row.phase);
 }
 function follows(child, parent) {
   const next = child.data, previous = parent?.data;
-  if (child.scope !== parent?.scope || child.key === parent.key || !handwritten(parent) || !handwritten(child, true) ||
-      next.id !== previous.id || next.category !== previous.category || next.date !== previous.date) return false;
-  // Before reconciliation both edits must refer to the same pending PUT.
-  // After it, require the same verified baseline as for ordinary handwriting.
-  if (next.version < previous.version || next.version === previous.version &&
-      (next.contentHash !== previous.contentHash || next.serverText !== previous.serverText)) return false;
-  if (next.pending) {
-    if (!pendingContinuation(previous)) return false;
-    if (samePendingOperation(next.pending, previous.pending)) return pendingContinuation(next);
-    if (next.pending.version !== next.version || next.pending.version <= previous.pending.version) return false;
-  }
-  return next.recoveredBaseline?.version === next.version && next.recoveredBaseline.contentHash === next.contentHash;
+  return child.scope === parent?.scope && child.key !== parent.key && handwritten(child) && handwritten(parent) &&
+    next.id === previous.id && next.category === previous.category && next.date === previous.date &&
+    next.recoveredBaseline?.version === next.version && next.recoveredBaseline.contentHash === next.contentHash &&
+    (next.version > previous.version || next.version === previous.version &&
+      next.contentHash === previous.contentHash && next.serverText === previous.serverText);
 }
 const linkStamp = (actor, child, parent) =>
   digest(JSON.stringify(['recovered_from', actor, child.scope, child.key, child.write_id, child.data, parent]));
@@ -237,17 +191,12 @@ async function recoveryCandidates(rows, keep, actor) {
   const visible = await Promise.all(rows.map(async (row, index) => {
     const {data, saved_at} = row;
     if (!keep[index]) return false;
-    if (!data || data.localBacked || data.localQueued || data.deleted || data.remote || !Number.isSafeInteger(saved_at)) return true;
-    // A continuation may have been closed before its original PUT was
-    // reconciled. Only an exact source fingerprint can retire that copy.
-    const continuation = pendingContinuation(data);
-    if (!continuation && !eligible(data)) return true;
+    if (!data || !eligible(data) || data.localBacked || data.deleted || !Number.isSafeInteger(saved_at)) return true;
     const links = sources.get(key(data));
     if (links && data.labelKnown === true && data.localVersion === data.version) {
       try { if (links.has(await sourceStamp(actor, row))) return false; }
       catch { return true; }
     }
-    if (continuation) return true;
     const saved = confirmed.get(key(data));
     return !saved || saved_at >= saved.saved_at || data.version > saved.version;
   }));
@@ -439,14 +388,14 @@ export function createDraftJournal({db, getScope, getGeneration = () => 0, now =
     writes = Promise.allSettled([writes, work]).then(() => {});
     return track(work);
   }
-  async function records(kind, recoveryActor = '', covered = null) {
+  async function records(kind, recoveryActor = '') {
     const owner = getScope(), generation = getGeneration();
     if (!owner) return [];
     const rows = await db.transaction(['meta'], 'readonly', async tx =>
       (await tx.getAll('meta')).filter(row => row.scope === owner && row.draft_kind === kind)
         .sort((a, b) => b.saved_at - a.saved_at));
     if (recoveryActor && kind === 'note_entry') {
-      const keep = await Promise.all(rows.map(row => covered && !covered(row) || needsRecovery(row, recoveryActor)));
+      const keep = await Promise.all(rows.map(row => needsRecovery(row, recoveryActor)));
       const candidates = await recoveryCandidates(rows, keep, recoveryActor);
       return owner === getScope() && generation === getGeneration() ? candidates : [];
     }
