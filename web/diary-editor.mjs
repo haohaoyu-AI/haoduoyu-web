@@ -20,7 +20,7 @@ function saveProblem(err,record) {
   if (err.code === 'PRIVATE_TEXT') {
     // 只显示类型，避免把疑似凭据再写进提示。
     const types = ['密码','证件号码','银行卡号','接口密钥'].filter(type => err.message.includes(type));
-    return '没保存。日记会公开，文字里可能有' + (types.join('、') || '私人信息') + '。请删掉或用星号遮住后再保存。';
+    return '没保存。日记会公开，文字里可能有' + (types.join('、') || '私人信息') + '。请删掉或用星号全部遮住后再保存。';
   }
   if (err.code === 'DIARY_LIMIT') return '今天已保存 200 版。' + (record.text ? '还能清空一次现稿。' : '') + '请先复制保留这次的文字。';
   if (err.code === 'DIARY_TOO_LARGE' || err.status === 413) return '文字太长，没保存。请先复制保留原稿，再缩短文字。';
@@ -107,7 +107,7 @@ export function wireDiaryEditor(options) {
       if (saved?.[field] !== value || (writing && saved.version !== record.version + 1))
         throw new Error('没有收到保存确认，请再试一次');
       draft?.acknowledge(draftId);
-      if (writing || root.isConnected) await onSaved(clearing() ? '已清空打字稿' : '已保存');
+      if (writing || root.isConnected) await onSaved(clearing() ? '已清空打字稿' : '已保存',saved);
     } catch (err) {
       if (writing && ['VERSION_CONFLICT','IDEMPOTENCY_CONFLICT'].includes(err.code)) {
         const latest = await request(path.replace(/\/transcript$/, '')).catch(() => null);

@@ -12956,7 +12956,7 @@ function diaryEditorBody(editor, field2, date2) {
 function saveProblem(err, record) {
   if (err.code === "PRIVATE_TEXT") {
     const types3 = ["密码", "证件号码", "银行卡号", "接口密钥"].filter((type) => err.message.includes(type));
-    return "没保存。日记会公开，文字里可能有" + (types3.join("、") || "私人信息") + "。请删掉或用星号遮住后再保存。";
+    return "没保存。日记会公开，文字里可能有" + (types3.join("、") || "私人信息") + "。请删掉或用星号全部遮住后再保存。";
   }
   if (err.code === "DIARY_LIMIT") return "今天已保存 200 版。" + (record.text ? "还能清空一次现稿。" : "") + "请先复制保留这次的文字。";
   if (err.code === "DIARY_TOO_LARGE" || err.status === 413) return "文字太长，没保存。请先复制保留原稿，再缩短文字。";
@@ -13047,7 +13047,7 @@ function wireDiaryEditor(options3) {
       if (saved?.[field2] !== value || writing && saved.version !== record.version + 1)
         throw new Error("没有收到保存确认，请再试一次");
       draft3?.acknowledge(draftId);
-      if (writing || root3.isConnected) await onSaved(clearing() ? "已清空打字稿" : "已保存");
+      if (writing || root3.isConnected) await onSaved(clearing() ? "已清空打字稿" : "已保存", saved);
     } catch (err) {
       if (writing && ["VERSION_CONFLICT", "IDEMPOTENCY_CONFLICT"].includes(err.code)) {
         const latest2 = await request2(path.replace(/\/transcript$/, "")).catch(() => null);
@@ -13464,10 +13464,16 @@ function editField(view4, kind, voice) {
   openModal(label, diaryEditorBody(editor, field2, date2));
   const root3 = $(".dj-editor");
   if ($("textarea", root3)) $("textarea", root3).value = value;
-  wireDiaryEditor({ root: root3, field: field2, path, record, request: api, owner: state.me?.id, onFailed: (message2) => toast(message2, true), onSaved: (message2) => {
+  wireDiaryEditor({ root: root3, field: field2, path, record, request: api, owner: state.me?.id, onFailed: (message2) => toast(message2, true), onSaved: (message2, saved) => {
     if (root3.isConnected) closeModal();
     toast(message2);
-    if (active5(view4) && view4.mode === "day" && view4.date === date2) return refreshDiary();
+    if (!active5(view4) || view4.mode !== "day" || view4.date !== date2) return;
+    if (view4.data === data3 && !playing(view4) && (field2 === "text" || field2 === "transcript")) {
+      if (voice) Object.assign(voice, saved);
+      else data3.input = saved;
+      view4.results.innerHTML = diaryDay(view4, data3);
+    }
+    return refreshDiary();
   } });
 }
 function playDiary(view4, button3, event) {

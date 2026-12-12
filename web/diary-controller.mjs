@@ -195,10 +195,17 @@ function editField(view,kind,voice) {
   openModal(label,diaryEditorBody(editor,field,date));
   const root = $('.dj-editor');
   if ($('textarea',root)) $('textarea',root).value = value;
-  wireDiaryEditor({root,field,path,record,request:api,owner:state.me?.id,onFailed:message => toast(message,true),onSaved:message => {
+  wireDiaryEditor({root,field,path,record,request:api,owner:state.me?.id,onFailed:message => toast(message,true),onSaved:(message,saved) => {
     if (root.isConnected) closeModal();
     toast(message);
-    if (active(view) && view.mode === 'day' && view.date === date) return refreshDiary();
+    if (!active(view) || view.mode !== 'day' || view.date !== date) return;
+    // 关框后才收到回执时，先显示已核对的正文，避免慢网下重新打开还是旧字。
+    if (view.data === data && !playing(view) && (field === 'text' || field === 'transcript')) {
+      if (voice) Object.assign(voice,saved);
+      else data.input = saved;
+      view.results.innerHTML = diaryDay(view,data);
+    }
+    return refreshDiary();
   }});
 }
 
