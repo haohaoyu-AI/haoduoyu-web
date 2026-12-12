@@ -712,7 +712,7 @@ function paintSheet() {
         <div class="rl-field">${draft.mode === 'diary' ? dayPick() : nameField()}</div>
         <label>麦克风<select class="input" aria-label="麦克风"><option>默认麦克风</option></select>
         </label></div>` : ''}
-      <div class="rl-modal-foot"><span class="rl-note">${draft.mode === 'long' ? '电脑网页每 5 分钟存一段；更长的课用桌面端（第 2 步），不限 60 分钟。' : '点一下大按钮会弹出这个面板。按住不放仍是随手记。'}</span>
+      <div class="rl-modal-foot"><span class="rl-note">${draft.mode === 'long' ? '电脑网页每 5 分钟存一段；更长的课用桌面端（第 2 步），不限 60 分钟。' : '想边说边出字：在 App 的碎碎念点一下大按钮。'}</span>
         <button class="btn" type="button" data-rl-action="close-sheet">取消</button>
         <button class="btn primary" type="button" data-rl-action="start">${icon('mic', 18)}开始录音</button></div>
     </div>` : `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-sheet" role="dialog" aria-modal="true">
@@ -721,7 +721,7 @@ function paintSheet() {
       ${cards}
       <div class="rl-start"><button class="rl-start-btn" type="button" data-rl-action="start" aria-label="开始录音">${icon('mic', 32, 2)}</button>
         <span class="rl-start-label">点一下开始${startName}</span></div>
-      <div class="rl-hint">${icon('hand', 16, 1.8)}按住大按钮不放 = 直接随手记，和现在一样</div>
+      <div class="rl-hint">${icon('hand', 16, 1.8)}想边说边出字：在 App 碎碎念点一下大按钮</div>
     </div>`;
 }
 function closeSheet() {
@@ -948,6 +948,10 @@ async function stopRecording(failed = false) {
     if (session.mode === 'note') {
       const saved = await finishLibraryNote(session, blob, timing.duration, level);
       toast(saved?.status_label || '已存进录音库', saved?.status === 'failed');
+      // 手机上马上让碎碎念页重读，不等一分钟一次的自动同步。电脑宽度的网页保持原来的节奏。
+      if (saved?.note_entry_id && (sourceNow() === 'app' || !wide())) {
+        void import('./daily-notes-controller.mjs').then(mod => mod.showRecordedNote(saved.note_entry_id)).catch(() => {});
+      }
     } else {
       const finished = await finishUploaded(session, blob, timing, level);
       toast(finished?.status_label || '联网后会补传并整理', finished?.status === 'failed');

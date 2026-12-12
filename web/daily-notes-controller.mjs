@@ -1607,6 +1607,15 @@ export async function saveRecordedNote(id, text, date) {
   void loadFloatingNotes().then(() => suggestForNote({ ...saved, serverText: text }, notesLabels)).catch(() => {});
 }
 
+/** 录音库刚把一条随手记写进碎碎念：页面马上重读，再像语音碎碎念一样请 AI 看一眼。 */
+export async function showRecordedNote(id) {
+  const expected = notesIdentityNow();
+  await loadFloatingNotes();
+  if (expected !== notesIdentityNow()) return;
+  const item = entryStores.get('life')?.entry(id);
+  if (item) void suggestForNote(item, notesLabels);
+}
+
 export async function sendFloatingNote() {
   const item = floatingNoteEntry(false), store = item && entryStores.get(item.category);
   if (!item || !store || item.date !== dailyNotesToday()) return;

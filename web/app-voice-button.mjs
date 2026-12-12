@@ -16,6 +16,8 @@ import { pickVoiceMimeType } from './core/voice-input.mjs';
 // If the live connection fails, the same recording is sent to /speech/transcribe once instead (text appears at the end).
 // Tap mode (2026-12-07, Claude): a quick tap (shorter than VOICE_TAP_MS) keeps recording with a running clock instead;
 // tap the button again to save, or 取消 on the overlay to drop it. Up to VOICE_TAP_MAX_MS; leaving the App saves what was said.
+// 2026-12-13：录音库打开后，点一下曾改成弹出选择面板，那条路没有边说边出字。现在点一下仍走这里，原声照样进录音库；
+// 日记和长录音从「碎碎念 → 录音 → 录一段」进。
 
 const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6000;
 // A long take is transcribed again after release. Give that request 90 seconds, then keep the captions.
@@ -835,7 +837,7 @@ function voiceFailMic(s) {
   const cancelled = s.done;
   if (voiceSession === s) voiceSession = null;
   voicePaint();
-  // 点一下打开模式面板时，这次按压会先拿到麦克风再立刻取消。取消了就不要再报权限错误。
+  // 这次按压可能已经取消（上滑，或没认定前就切走了）。取消了就不要再报权限错误。
   if (cancelled) return;
   toast('没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。', true);
   voiceScheduleWarm();
@@ -1082,7 +1084,7 @@ function voiceClearLibraryPress() {
 }
 function voiceArmLibraryPress(event) {
   voiceClearLibraryPress();
-  const press = { pointerId: event.pointerId, at: Date.now(), y: event.clientY, cancelling: false };
+  const press = { pointerId: event.pointerId };
   libraryPress = press;
   // 麦已经按 #335 开了。到点只认定这次是按住；没到点就切后台时，这个定时器必须清掉。
   press.timer = setTimeout(() => {
@@ -1102,9 +1104,6 @@ function voiceDropUncommittedPress() {
   if (!document.hidden) voiceScheduleWarm();
 }
 function voiceOnMove(event) {
-  if (libraryPress && event.pointerId === libraryPress.pointerId) {
-    libraryPress.cancelling = libraryPress.y - event.clientY > VOICE_CANCEL_DISTANCE;
-  }
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
@@ -1139,19 +1138,8 @@ function voiceEnterTap(s) {
   voicePaint();
 }
 function voiceOnUp(event) {
-  const press = libraryPress && event.pointerId === libraryPress.pointerId ? libraryPress : null;
-  if (press) voiceClearLibraryPress();
+  if (libraryPress && event.pointerId === libraryPress.pointerId) voiceClearLibraryPress();
   const s = voiceSession;
-  const libraryTap = state.recordingLibrary && event.type === 'pointerup'
-    && !(press?.cancelling || s?.cancelling) && Date.now() - (s?.startedAt || press?.at || 0) < VOICE_TAP_MS;
-  if (libraryTap) {
-    if (s && !s.done && !s.tap && event.pointerId === s.pointerId) {
-      s.done = true; voiceStopAll(s); voiceSession = null; voicePaint();
-      voiceScheduleWarm();
-    }
-    recordingLibraryHooks().openSheet();
-    return;
-  }
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   s.pcm?.resume();
   if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) { voiceEnterTap(s); return; }

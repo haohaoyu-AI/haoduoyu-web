@@ -137,6 +137,26 @@ test('语音终稿独立保存，不占用手工草稿和标签', async () => {
   assert.deepEqual(calls.notices, ['文字已存进碎碎念']);
 });
 
+test('录音库写好的那条，重读后马上在今日列表里，并请 AI 看一眼', async () => {
+  const {run, calls} = await fixture();
+  await run('loadFloatingNotes()');
+  calls.suggested = [];
+  run(`suggestForNote = async item => { calls.suggested.push([item.id, item.serverText]); };
+    const readBefore = api;
+    api = apiNetwork = async (path, options) => {
+      const value = await readBefore(path, options), {pathname, searchParams} = new URL(path, location.href);
+      if (pathname !== '/note-entries' || searchParams.get('category') !== 'life') return value;
+      const stamp = new Date().toISOString();
+      return {...value, entries:[{id:'12345678-1234-4321-8234-123456789abc', category:'life', date:value.date, text:'合成随手记', labels:[],
+        version:1, deleted:false, can_edit:true, created_at:stamp, updated_at:stamp, content_hash:'synthetic', labels_version:3}]};
+    };`);
+  assert.equal(run('floatingNotesSnapshot().entries.length'), 0);
+  await run("showRecordedNote('12345678-1234-4321-8234-123456789abc')");
+  assert.deepEqual([...run('floatingNotesSnapshot().entries.map(item => item.serverText)')], ['合成随手记']);
+  assert.deepEqual(calls.suggested.map(row => [...row]), [['12345678-1234-4321-8234-123456789abc', '合成随手记']]);
+  assert.equal(calls.writes.length, 0);
+});
+
 test('写入后断网，核对原保存凭据和正文，确认后只归档一次', async () => {
   const {calls, finish} = await fixture('lost');
   await finish();

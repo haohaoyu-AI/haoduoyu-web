@@ -184,6 +184,27 @@ test('麦克风断开后结束仍保存最后一段', async () => {
   }
 });
 
+test('手机上从录音库存好随手记，碎碎念页马上重读；电脑宽度的网页照旧', async () => {
+  const cases = [
+    { app: true, wide: false, shown: ['note-1'] }, { app: true, wide: true, shown: ['note-1'] },
+    { app: false, wide: false, shown: ['note-1'] }, { app: false, wide: true, shown: [] },
+    { app: true, wide: false, unsaved: true, shown: [] },
+  ];
+  for (const { app: inApp, wide, unsaved, shown } of cases) {
+    const app = await recordingClient('note');
+    app.shared.shown = [];
+    app.run(`init_daily_notes_controller();
+      ${inApp ? "window.HaoduoyuApp = { version: '5.2.7' };" : ''}
+      window.matchMedia = () => ({ matches: ${wide} });
+      showRecordedNote = async id => { shared.shown.push(id); };
+      finishLibraryNote = async () => (${unsaved ? "{ status: 'failed' }" : "{ status: 'done', note_entry_id: 'note-1' }"});
+      rec.recorder.deliverFinalAudio();`);
+    await app.run('stopRecording()');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(app.shared.shown, shown, JSON.stringify({ inApp, wide, unsaved }));
+  }
+});
+
 test('切段时麦克风断开仍只上传一次并结束', async () => {
   const app = await recordingClient('long');
   app.run('rec.recorder.deliverFinalAudio(); rec.rotate.fn()');
