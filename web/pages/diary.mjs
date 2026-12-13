@@ -1,0 +1,183 @@
+import {e, icon} from '../core/dom.mjs';
+import {shiftDate} from '../diary-data.mjs';
+import {diaryHeading,diaryText} from '../diary-text.mjs';
+import {editableVoice} from '../diary-editor.mjs';
+import {canPlay, recordingMessage, sourceOf} from '../drive-recordings.mjs';
+
+const scoreWords = ['很糟','很糟','不太好','不太好','一般','一般','还不错','不错','很好','超棒'];
+const week = date => '周' + '日一二三四五六'[new Date(date).getUTCDay()];
+const dayLabel = date => Number(date.slice(5,7)) + '月' + Number(date.slice(8)) + '日 ' + week(date);
+const scoreLabel = score => score == null ? '没打分' : e(score) + ' 分';
+const heading = (title, hint='') => `<div class="dj-h"><b>${e(title)}</b><small>${e(hint)}</small></div>`;
+const openEntry = item => `data-dj="day" data-date="${e(item.date)}" data-id="${e(item.id)}"`;
+const voiceLabel = '用语音写今天的日记';
+
+export function diaryShell() {
+  return `<section id="diary" class="dj" aria-label="日记">
+    <div class="dj-tools"><label class="dj-search">${icon('search',18)}
+      <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记：人、地方、一句话"></label>
+      <button class="dj-btn" data-dj="months">${icon('calendar')}翻年月</button>
+      <button class="dj-btn plain" data-dj="cancel" hidden>取消</button></div>
+    <div class="dj-results" aria-live="polite"></div></section>`;
+}
+
+function dateNav(date, today) {
+  if (!date) return '<div class="dj-nav"><span></span><strong>没日期<button data-dj="today">回到今天</button></strong></div>';
+  const now = date === today;
+  const label = (now ? '今天 · ' : date.slice(0,4) !== today.slice(0,4) ? date.slice(0,4) + '年' : '') + dayLabel(date);
+  return `<div class="dj-nav"><button data-dj="day" data-date="${shiftDate(date,-1)}" aria-label="前一天">‹</button>
+    <strong>${e(label)}${now ? '' : '<button data-dj="today">回到今天</button>'}</strong>
+    <button data-dj="day" data-date="${shiftDate(date,1)}" aria-label="后一天"${now ? ' disabled' : ''}>›</button></div>`;
+}
+function notesLink(date, count, now) {
+  const hint = now ? '<small>明早自动附在这篇后面</small>' + icon('chev',16) : '';
+  return `<button class="${now ? 'dj-row' : 'dj-btn'}" data-nav="notes" data-notes-date="${e(date)}">
+    ${now ? '今天' : '这天'}的碎碎念${count == null ? '' : ' ' + count + ' 条'}${hint}</button>`;
+}
+function writeToday(date, count) {
+  return `<button class="dj-cta" data-dj="voice"><i>${icon('mic',29)}</i><b>${voiceLabel}</b>
+    <small>想到哪说到哪，自动变成文字</small>${icon('chev',20)}</button>
+    <button class="dj-type" data-dj="type">${icon('edit',15)}不方便出声，打字写</button>${notesLink(date,count,true)}`;
+}
+function dayRow(item, short, today) {
+  const {date,score,summary,recordings} = item;
+  const title = diaryHeading(item.title);
+  if (!date) return hit(item,'');
+  const month = !short && date.slice(0,7) !== today.slice(0,7) ? Number(date.slice(5,7)) + '月' : '';
+  return `<button class="dj-day" ${openEntry(item)}>
+    <span class="d">${month ? '<small>' + month + '</small>' : ''}<b>${Number(date.slice(8))}</b><small>${week(date)}</small></span>
+    <span class="l"></span><span class="c"><span class="t"><b>${e(title || '无标题')}</b><em>${scoreLabel(score)}</em></span>
+      ${summary ? `<span class="p${short ? ' one' : ''}">${e(summary)}</span>` : ''}
+      ${recordings ? `<span class="f">${icon('mic',13)}录音 ${recordings} 条</span>` : ''}</span></button>`;
+}
+function timeline(items, short, today) {
+  return `<div class="dj-tl">${items.map(item => dayRow(item,short,today)).join('')}</div>`;
+}
+function todayInfo({title, score}) {
+  const value = score?.score;
+  return `<div class="dj-two">
+    <button data-dj="score"><span>今日打分</span><span class="n"><b>${e(value)}</b>${scoreWords[value-1] || '没打分'}</span></button>
+    <button data-dj="title"><span>小标题</span><span class="v">${e(title?.title || '点这里填写')}</span></button></div>`;
+}
+function body(text) {
+  return text ? `<div class="dj-body">${text.trim().split(/\n\s*\n/).map(line => `<p>${e(line)}</p>`).join('')}</div>` : '';
+}
+function archiveEntry(entry) {
+  const {score,id} = entry;
+  const title = diaryHeading(entry.title);
+  const points = score == null ? '没打分' : `<b>${e(score)}</b> 分${scoreWords[score-1] ? ' · ' + scoreWords[score-1] : ''}`;
+  const text = diaryText(entry.body,title);
+  return `<article data-entry="${e(id)}"><div class="dj-score">${points}</div>
+    ${title ? `<h2 class="dj-title">${e(title)}</h2>` : ''}${body(text)}</article>`;
+}
+function driveLink(entry) {
+  return `<a class="dj-btn" href="https://drive.google.com/file/d/${encodeURIComponent(entry.id)}/view"
+    target="_blank" rel="noopener noreferrer">${icon('cloud',16)}Drive 里的原文</a>`;
+}
+export function audioTime(ms) {
+  const s = Math.floor((ms || 0) / 1000);
+  return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0');
+}
+function audioRow(item, index, now) {
+  const time = item.started_at ? new Date(item.started_at).toLocaleTimeString('en-GB', {
+    timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit'
+  }) : '';
+  const source = {app:'手机 App', web:'网页', desktop:'桌面端'}[item.source] || sourceOf(item);
+  const meta = [time, source].filter(Boolean).join(' · ');
+  const name = item.title || (now && !index ? '刚才说的' : time || '日记录音');
+  if (!canPlay(item)) return `<button class="dj-audio" disabled>
+    <i>${icon('mic',20)}</i><b>${e(name)}</b><em>暂无原声</em><small>${e(meta)}</small></button>`;
+  const duration = item.duration_ms ? audioTime(item.duration_ms) : '';
+  return `<button class="dj-audio" data-dj="play" data-index="${index}" aria-label="播放 ${e(name)}">
+    <i>${icon('play',20)}</i><b>${e(name)}</b><em>${duration}</em><small>${e(meta)}</small>
+    <span class="rl-bar" hidden><i></i><b></b></span></button>`;
+}
+function spokenText(item,index,entries,now) {
+  if (item.id.startsWith('archive:')) return '';
+  const {confirmation,transcript,status} = item;
+  const label = recordingMessage(item.status_label);
+  if (status === 'failed' || confirmation) {
+    const partial = confirmation === 'partial';
+    const warning = partial ? '可能没转全' : confirmation ? '可能没录到说话' : label || '没转成文字';
+    const action = confirmation && item.segments ? `<button class="dj-btn" data-dj="confirm" data-index="${index}">
+      ${partial || transcript ? '确实就这些' : '只保留原声'}</button>` : '';
+    return `<div class="dj-body">${body(transcript || item.preview)}<p role="status"><b>${e(warning)}</b>，暂未写入日记。${canPlay(item) ? '请先回听。' : ''}</p>
+      <div class="dj-links">${action}<button class="dj-btn" data-dj="transcribe" data-index="${index}">重试转文字</button></div></div>`;
+  }
+  if (status === 'transcribing' || status === 'recording') return body(label || '正在转成文字…');
+  if (entries.length && !(now && item.audio_store !== 'drive')) {
+    // 早晨归档后才确认的原话，在下一次更新之前仍然能看见。
+    if (status !== 'done' || !transcript || entries.some(row =>
+      row.body.replaceAll('\\u002d','-').includes(item.id) || diaryText(row.body).includes(transcript.trim()))) return '';
+  }
+  return body(transcript || label || '等待转文字');
+}
+function dayContent(data, date, now) {
+  const {entries, recordings, input, count} = data;
+  const voices = recordings.map((item,i) => spokenText(item,i,entries,now)).reverse().join('');
+  const entryText = entries.map(item => archiveEntry(item) + (entries.length > 1 ? driveLink(item) : '')).join('');
+  const audio = recordings.length ? `<div class="dj-sec">${now ? '今天' : '这天'}的录音<small>${recordings.every(canPlay) ? '点一下就能听' : ''}</small></div>
+    ${recordings.map((item,i) => audioRow(item,i,now)).join('')}${recordings.some(canPlay) ? '<audio preload="none"></audio>' : ''}` : '';
+  const pastLinks = (date ? notesLink(date,count,false) : '') + (entries.length === 1 ? driveLink(entries[0]) : '') +
+    (data.hasDraft ? '<button class="dj-btn" data-dj="draft">查看本机草稿</button>' : '');
+  const actions = `<button class="dj-btn" data-dj="voice">${icon('mic')}接着说</button>
+    <button class="dj-btn" data-dj="edit">${icon('edit',15)}${!input?.text && !recordings.some(editableVoice) ? '打字写' : '改文字'}</button>`;
+  return (now ? todayInfo(data) : '') + entryText + body(input?.text) + voices +
+    (!entryText && !voices && !input?.text && !data.warnings.length ? '<p class="muted">这天还没有日记。</p>' : '') +
+    audio + `<div class="dj-links">${now ? actions : pastLinks}</div>`;
+}
+export function diaryDay(view, data) {
+  const {date,today} = view;
+  const now = date === today;
+  const write = now && !data.recordings.length && !data.entries.length && !data.input?.text;
+  const bar = now ? '' : `<div class="dj-ctabar"><button class="dj-go" data-dj="voice">${icon('mic',22)}${voiceLabel}</button>
+    <button class="dj-btn" data-dj="type">${icon('edit',16)}打字</button></div>`;
+  const warnings = data.warnings.length ? `<button class="dj-btn" data-dj="retry">${e(data.warnings.join('，'))}，重试</button>` : '';
+  return bar + `<div class="dj-card">${dateNav(date,today)}${write ? writeToday(date,data.count) : dayContent(data,date,now)}</div>` +
+    warnings + (data.cards?.length ? heading('前几天') + timeline(data.cards,false,today) : '');
+}
+
+export function markMatch(text, query) {
+  if (!text || !query) return e(text);
+  const at = text.toLowerCase().indexOf(query.toLowerCase());
+  if (at < 0) return e(text);
+  const end = at + query.length;
+  return e(text.slice(0,at)) + '<mark>' + e(text.slice(at,end)) + '</mark>' + e(text.slice(end));
+}
+function hit(item, query) {
+  const {date,score,snippet,summary} = item;
+  const title = diaryHeading(item.title);
+  const excerpt = item.match_field === 'body' ? diaryText(snippet,title) : snippet;
+  const when = date ? date.slice(0,4) + '年' + dayLabel(date) : '没日期';
+  return `<button class="dj-hit" ${openEntry(item)}>
+    <span class="w">${e(when)}<em${score == null ? ' class="no"' : ''}>${scoreLabel(score)}</em></span>
+    <b>${markMatch(title || '无标题',query)}</b><span class="p">${markMatch(item.match_field === 'title' ? summary : excerpt || summary,query)}</span>
+    </button>`;
+}
+function more(data) {
+  return data.next == null ? '' : '<button class="dj-btn" data-dj="more">查看更多</button>';
+}
+export function diarySearch({query}, data) {
+  const {items, next} = data;
+  const years = items.filter(item => item.date).map(item => item.date.slice(0,4));
+  const range = years.length && next == null ? [...new Set([years.at(-1),years[0]])].join('—') + ' 年 · ' : '';
+  return heading('找到 ' + items.length + (next == null ? '' : '+') + ' 篇',range + '从新到旧') +
+    items.map(item => hit(item, query)).join('') + more(data);
+}
+export function diaryMonths({today,year,month}, data) {
+  const {months,items} = data;
+  const last = Number(today.slice(0,4));
+  const years = [...Array.from({length:last-2015}, (_,i) => String(last-i)), '没日期'];
+  const on = selected => selected ? ' is-on' : '';
+  const chooseYear = years.map(y =>
+    `<button class="dj-year${on(y === year)}" data-dj="year" aria-pressed="${y === year}" data-value="${y}">${y}</button>`).join('');
+  const chooseMonth = months ? `<div class="dj-months">${months.map(({month:m,count}) =>
+    `<button class="dj-month${on(m === month)}" data-dj="month" aria-pressed="${m === month}" data-value="${e(m)}">
+    ${Number(m.slice(5))}月<small>${Number(count)} 篇</small></button>`).join('')}</div>` : '';
+  const scores = items.map(item => item.score).filter(Number.isFinite);
+  const avg = scores.length ? ' · 平均 ' + (scores.reduce((a,b) => a+b,0) / scores.length).toFixed(1) + ' 分' : '';
+  const label = months ? year + '年' + Number(month.slice(5)) + '月' : '没日期';
+  return `<div class="dj-card"><div class="dj-years">${chooseYear}</div>${chooseMonth}</div>` +
+    heading(label, items.length + (data.next == null ? '' : '+') + ' 篇' + (months ? avg : '')) +
+    (months ? timeline(items,true,today) : items.map(item => hit(item,'')).join('')) + more(data);
+}

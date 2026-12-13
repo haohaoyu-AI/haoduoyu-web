@@ -6,6 +6,7 @@ const slotLabels = { zh1: "知乎 1", zh2: "知乎 2", tt1: "头条 1", tt2: "�
 const writerLabels = { dedao: "得到大脑", gemini_web: "Gemini", human: "本人", other: "其他" };
 const illustratorLabels = { codex: "Codex", pil: "PIL", human: "本人" };
 const metrics = { reads: "阅读", impressions: "展现", likes: "点赞", comments: "评论", favorites: "收藏", shares: "分享", approvals: "赞同", reading_users: "阅读人数" };
+export const diaryNav = { id: "diary", label: "日记", icon: "diary" };
 const nav = [
   { id: "review", label: "内容复盘", icon: "chart" },
   { id: "todos", label: "每日待办", icon: "check" },

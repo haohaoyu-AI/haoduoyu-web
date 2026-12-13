@@ -135,6 +135,38 @@ export function recordingVisible(alias,env){
       AND r.user_id=? AND r.deleted_at IS NULL AND r.status='done' AND r.drive_state='done')))`,args:[owner]};
 }
 
+// 查一页站内录音各自对应哪个归档目录，只给站内接口用。公开的归档接口不带站内编号和回执。
+// 条件比上面的公开展示更严，另核来源、类型和归属摘要。任一开关关着，或没有已归档的录音，就不查。
+const pairingOn=env=>['DRIVE_ARCHIVE_PUBLIC_READ','DIARY_PAGE','RECORDING_LIBRARY','PUBLIC_BUSINESS_MODE'].every(key=>env[key]==='1')
+  &&typeof env.DRIVE_ARCHIVE_SYNC_TOKEN==='string'&&env.DRIVE_ARCHIVE_SYNC_TOKEN.length>=32;
+const archived=(row,owner)=>row.user_id===owner&&row.deleted_at===null&&row.status==='done'&&row.drive_state==='done'
+  &&row.audio_store==='drive'&&uuid.test(row.id)&&['web','app','desktop'].includes(row.source)
+  &&(['long','diary'].includes(row.mode)||row.mode==='note'&&row.source==='desktop');
+export async function visibleRecordingFolders(store,owner,rows,env){
+  const ids=new Map();
+  if(!pairingOn(env)||!owner||owner!==trustedOwner(env)||rows.length>1000)return ids;
+  const known=new Map(rows.filter(row=>archived(row,owner)).map(row=>[siteKey(row.id),row]));
+  if(!known.size)return ids;
+  // 一页最多 1000 条，编号合成一个参数，依次按主键走站内回执、目录回执、归档目录和原录音。目录名、标题都不参与。
+  const links=await store.all(`SELECT s.key,s.request_hash,f.response_json,a.id,a.category,r.mode,r.source,r.version
+    FROM json_each(?) k
+    CROSS JOIN matrix_idempotency s ON s.actor=? AND s.key=k.value AND s.status=200
+    CROSS JOIN matrix_idempotency f ON f.actor=? AND f.key=CASE WHEN json_valid(s.response_json) THEN json_extract(s.response_json,'$') END
+      AND f.request_hash=s.key AND f.status=200 AND s.response_json=json_quote(f.key)
+    CROSS JOIN matrix_drive_archive a ON a.id=f.key AND a.kind='recording' AND a.source='haoduoyu' AND a.visibility='public'
+    CROSS JOIN matrix_recordings r ON r.id=${reverseId} AND r.user_id=? AND r.deleted_at IS NULL
+      AND r.status='done' AND r.drive_state='done' AND r.audio_store='drive'`,
+    JSON.stringify([...known.keys()]),siteActor,folderActor,owner);
+  for(const link of links){
+    const row=known.get(link.key);
+    // 两次读取之间改过或删过的，这次先不给，下次再配。
+    if(row&&row.version===link.version&&row.mode===link.mode&&row.source===link.source&&
+      link.response_json===JSON.stringify({id:row.id})&&link.request_hash===proof(owner,link.key,row.mode,row.source)&&
+      link.category===(row.mode==='long'?'02-长录音':'01-语音速记'))ids.set(row.id,link.id);
+  }
+  return ids;
+}
+
 // 私有分页仍只返回原三列。另附已核实的关联摘要，绝不把数据库反查号发给同步端。
 export async function recordingIndex(store,after,env){
   const owner=trustedOwner(env);

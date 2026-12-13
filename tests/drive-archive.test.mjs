@@ -10,6 +10,8 @@ import {roots,sensitiveTypes,inputRisks} from '../shared/drive-archive.mjs';
 import {fixture,applyFixtureMigrations} from './harness.mjs';
 import {exportBackup} from '../src/backup.mjs';
 import {stable} from '../src/security.mjs';
+import {visibleRecordingFolders} from '../src/recording-links.mjs';
+import {beijingDay} from '../src/lib/time.mjs';
 import {restoredTablesForFormat} from '../scripts/migration-inventory.mjs';
 import {apiClient,synchronize} from '../scripts/drive-archive-sync.mjs';
 import {inventory,materialize} from '../scripts/drive-archive-files.mjs';
@@ -22,7 +24,7 @@ function file(id,path,text) {
 }
 const read=f=>f.bytes;
 const dir='01-语音速记/2020-01/2020-01-03_海浪_000001';
-const raw='\uFEFF# 测试\r\n  第一行\r\n海风  \n\n';
+const raw='\uFEFF# 测试\r\n  第一行\r\n海风  \n\n![[旧资料/春游.note.pdf]]\n[原件](../originals/春游.note)\n';
 const sidecar=info=>'# 本条说明\n\n```json\n'+JSON.stringify(info)+'\n```\n';
 
 test('0034 建表和归档副本内容均不改变 v22 备份表清单与校验规则',async t=>{
@@ -537,4 +539,197 @@ test('反思目录默认排除，双方启用后可同步，关掉网站开关�
   await run(false);
   env.DRIVE_ARCHIVE_INCLUDE_REFLECTIONS='1';
   assert.equal((await data('')).items.length,0);
+});
+
+test('站内配对只在双向验收且当前可读时附目录编号，公开目录不回显站内身份',async t=>{
+  const {db}=await fixture(t),{id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
+  const {env,send,api}=linkedSite(db,owner);
+  const {id,files}=await original(db,owner,'shown'),other=randomUUID(),day=beijingDay(Date.now());
+  const [entry]=inventory('haoduoyu',files);
+  await api(null,JSON.stringify({items:[await materialize(entry,null,read)]}));
+  const root='/api/v1/recordings',url=root+'/'+id,catalog='/api/v1/drive-archive/recordings';
+  const headers={Origin:siteOrigin,'X-Public-Business':'1','Content-Type':'application/json'};
+  const data=async(url,init)=>{
+    const response=await send(url,init);
+    assert.equal(response.status,200,url);
+    return (await response.json()).data;
+  };
+  const path=(await data(catalog+'/shown')).drive_path;
+  await db.prepare("INSERT INTO matrix_recordings(id,user_id,mode,source,status,drive_state) VALUES(?,?,'diary','web','done','done')")
+    .bind(other,owner).run();
+  await db.prepare("UPDATE matrix_recordings SET title='同名',drive_path=?,audio_store='drive',business_day=?,started_at=? WHERE user_id=?")
+    .bind(path,day,Date.now(),owner).run();
+  const links=async()=>Object.fromEntries((await data(root+'?q=同名')).days.flatMap(g=>g.items.map(r=>[r.id,r.archive_id])));
+  const none=async()=>assert.equal(Object.hasOwn(await data(url),'archive_id'),false);
+  await none();
+  env.DIARY_PAGE='1';
+  const key=sha256('recording:'+id),hash=sha256(JSON.stringify([owner,key,'diary','web']));
+  for(const response of [await data(catalog),await data(catalog+'/shown')]){
+    for(const secret of [id,other,owner,key,hash,env.DRIVE_ARCHIVE_SYNC_TOKEN,'archive_id','request_hash','site_recording','response_json'])
+      assert.equal(JSON.stringify(response).includes(secret),false);
+  }
+  assert.deepEqual(await links(),{[id]:'shown',[other]:undefined});
+  assert.equal((await data(url)).archive_id,'shown');
+  assert.equal((await data(url,{method:'PATCH',headers,body:JSON.stringify({version:0,title:'同名新标题'})})).archive_id,'shown');
+  await db.prepare("UPDATE matrix_drive_archive SET drive_path='模拟移到别处' WHERE id='shown'").run();
+  assert.deepEqual(await links(),{[id]:'shown',[other]:undefined});
+  env.DRIVE_ARCHIVE_PUBLIC_READ='0';
+  await none();
+  assert.equal((await send(catalog)).status,404);
+  assert.equal((await send(catalog+'/shown')).status,404);
+  env.DRIVE_ARCHIVE_PUBLIC_READ='1';
+  const site=(status,proof,target)=>db.prepare("UPDATE matrix_idempotency SET status=?,request_hash=?,response_json=? WHERE actor='recording-archive-site' AND key=?")
+    .bind(status,proof,JSON.stringify(target),key).run();
+  for(const values of [[202,hash,'shown'],[410,hash,'shown'],[200,hash,null],[200,hash,'another'],
+    [200,sha256(JSON.stringify([owner,id,'diary','web'])),'shown'],[200,sha256(JSON.stringify([randomUUID(),key,'diary','web'])),'shown']]){
+    await site(...values);
+    await none();
+  }
+  await site(200,hash,'shown');
+  const folder=reply=>db.prepare("UPDATE matrix_idempotency SET response_json=? WHERE actor='recording-archive-folder' AND key='shown'").bind(reply).run();
+  // 反向指到另一条时，让它除编号外都和本条一样，免得被版本号先挡住。
+  await db.prepare('UPDATE matrix_recordings SET version=1 WHERE id=?').bind(other).run();
+  for(const reply of ['{}','bad',JSON.stringify({id:other}),JSON.stringify({id,extra:1})]){
+    await folder(reply);
+    await none();
+  }
+  await folder(JSON.stringify({id}));
+  await db.prepare("UPDATE matrix_drive_archive SET visibility='withdrawn' WHERE id='shown'").run();
+  await none();
+  await db.prepare("UPDATE matrix_drive_archive SET visibility='public' WHERE id='shown'").run();
+  assert.equal((await data(url)).archive_id,'shown');
+  const removed=await data(url,{method:'DELETE',headers,body:JSON.stringify({version:1})});
+  assert.ok(removed.deleted_at);
+  assert.equal(removed.archive_id,undefined);
+  assert.equal((await send(url)).status,404);
+  assert.equal((await send(catalog+'/shown')).status,404);
+  assert.equal((await data(root+'?deleted=1&q=同名')).days.length,0);
+  assert.equal((await data(url+'/restore',{method:'POST',headers})).archive_id,'shown');
+  await db.prepare("DELETE FROM matrix_idempotency WHERE actor='recording-archive-folder' AND key='shown'").run();
+  await none();
+});
+
+// 用真实表结构放一批已经双向验收的合成录音，编号由调用方给。
+async function linkedRows(db,owner,list) {
+  const rows=JSON.stringify(list.map(({id,ref,mode,source,category,title=null,transcript=null})=>{
+    const key=sha256('recording:'+id);
+    return [id,ref,mode,source,category,title,transcript,key,sha256(JSON.stringify([owner,key,mode,source])),JSON.stringify(ref),JSON.stringify({id})];
+  }));
+  const at=n=>`json_extract(value,'$[${n}]')`,now=Date.now(),day=beijingDay(now);
+  await db.batch([
+    db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,title,transcript,status,drive_state,audio_store,business_day,started_at,version)
+      SELECT ${at(0)},?,${at(2)},${at(3)},${at(5)},${at(6)},'done','done','drive',?,?,1 FROM json_each(?)`).bind(owner,day,now,rows),
+    db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,category,title,drive_path,audio_json,fingerprint)
+      SELECT ${at(1)},'recording','haoduoyu',${at(4)},'合成','好多鱼录音/同一路径','[]','synthetic' FROM json_each(?)`).bind(rows),
+    db.prepare(`INSERT INTO matrix_idempotency(actor,key,request_hash,response_json,status,created_at)
+      SELECT 'recording-archive-site',${at(7)},${at(8)},${at(9)},200,'now' FROM json_each(?)
+      UNION ALL SELECT 'recording-archive-folder',${at(1)},${at(7)},${at(10)},200,'now' FROM json_each(?)`).bind(rows,rows)]);
+}
+
+test('站内列表千条只多一次有界索引查询，关掉任一开关一次都不多',async t=>{
+  const {db}=await fixture(t),{id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
+  const {env,send}=linkedSite(db,owner),log=[],token=env.DRIVE_ARCHIVE_SYNC_TOKEN;
+  env.DB=new Proxy(db,{get(target,key){
+    if(key==='prepare')return sql=>{log.push(sql);return target.prepare(sql);};
+    const value=target[key];
+    return typeof value==='function'?value.bind(target):value;
+  }});
+  const refs=new Map(Array.from({length:1000},(_,i)=>[randomUUID(),'folder'+i]));
+  await linkedRows(db,owner,[...refs].map(([id,ref])=>({id,ref,mode:'long',source:'app',category:'02-长录音'})));
+  const list=async(query='')=>{
+    log.length=0;
+    const start=performance.now(),response=await send('/api/v1/recordings'+query),ms=performance.now()-start;
+    assert.equal(response.status,200);
+    return {items:(await response.json()).data.days.flatMap(day=>day.items),sql:[...log],ms};
+  };
+  await list();
+  const off=await list();
+  assert.equal(off.items.length,1000);
+  assert.equal(off.items.some(item=>Object.hasOwn(item,'archive_id')),false);
+  env.DIARY_PAGE='1';
+  for(const [key,value] of [['DIARY_PAGE','0'],['DRIVE_ARCHIVE_PUBLIC_READ','0'],['DRIVE_ARCHIVE_SYNC_TOKEN','short']]) {
+    const before=env[key];
+    env[key]=value;
+    const closed=await list();
+    assert.deepEqual(closed.sql,off.sql,key+' 关掉时不该多查');
+    assert.equal(closed.items.some(item=>Object.hasOwn(item,'archive_id')),false);
+    env[key]=before;
+  }
+  assert.equal(env.DRIVE_ARCHIVE_SYNC_TOKEN,token);
+  const on=await list();
+  const extra=on.sql.filter(sql=>sql.includes('matrix_drive_archive'));
+  assert.equal(on.sql.length,off.sql.length+1);
+  assert.equal(extra.length,1);
+  assert.equal(extra[0].match(/\?/g).length,4);
+  assert.deepEqual(on.items.map(item=>item.archive_id).sort(),[...refs.values()].sort());
+  for(const item of on.items)assert.equal(item.archive_id,refs.get(item.id));
+  const keys=JSON.stringify([...refs.keys()].map(id=>sha256('recording:'+id)));
+  const plan=(await db.prepare('EXPLAIN QUERY PLAN '+extra[0]).bind(keys,'recording-archive-site','recording-archive-folder',owner).all())
+    .results.map(row=>row.detail);
+  assert.equal(plan.length,5);
+  assert.equal(plan.filter(line=>/^SEARCH [sfar] USING INDEX sqlite_autoindex_\w+_1 /.test(line)).length,4);
+  await db.prepare('UPDATE matrix_recordings SET deleted_at=? WHERE id=?').bind(Date.now(),on.items[0].id).run();
+  const deleted=await list('?deleted=1');
+  assert.equal(deleted.items.length,1);
+  assert.equal(Object.hasOwn(deleted.items[0],'archive_id'),false);
+  assert.equal(deleted.sql.some(sql=>sql.includes('matrix_drive_archive')),false,'最近删除不查归档');
+  t.diagnostic(`1000 条：多 1 次查询，4 个参数，编号清单 ${keys.length} 字节；整个列表关 ${off.ms.toFixed(0)} ms、开 ${on.ms.toFixed(0)} ms；${plan.join(' / ')}`);
+});
+
+test('不属本人、待验收、已删除或类型不对的录音，连归档都不去查',async()=>{
+  const owner=randomUUID(),{env}=linkedSite({},owner);
+  env.DIARY_PAGE='1';
+  const row={id:randomUUID(),user_id:owner,mode:'long',source:'app',version:1,deleted_at:null,status:'done',drive_state:'done',audio_store:'drive'};
+  let queries=0;
+  const store={async all(){queries++;return [];}},find=(rows,who=owner,env2=env)=>visibleRecordingFolders(store,who,rows,env2);
+  for(const key of ['DIARY_PAGE','RECORDING_LIBRARY','PUBLIC_BUSINESS_MODE','DRIVE_ARCHIVE_PUBLIC_READ','DRIVE_ARCHIVE_SYNC_TOKEN','DAILY_NOTES_OWNER_ID'])
+    for(const value of ['0',undefined])assert.equal((await find([row],owner,{...env,[key]:value})).size,0,key);
+  for(const change of [{deleted_at:1},{user_id:randomUUID()},{drive_state:'pending'},{status:'failed'},{audio_store:'buffer'},
+    {mode:'note'},{mode:'note',source:'web'},{source:'dedao'},{id:'folder'}])
+    assert.equal((await find([{...row,...change}])).size,0,JSON.stringify(change));
+  assert.equal((await find([row],randomUUID())).size,0);
+  assert.equal((await find([])).size,0);
+  assert.equal((await find(Array.from({length:1001},()=>row))).size,0);
+  assert.equal(queries,0);
+  await find([row]);
+  assert.equal(queries,1);
+});
+
+test('桌面端随手记还没点确认时也带目录编号，网页才能先放原声',async t=>{
+  const {db}=await fixture(t),{id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
+  const {env,send}=linkedSite(db,owner),id=randomUUID();
+  env.DIARY_PAGE='1';
+  await linkedRows(db,owner,[{id,ref:'desktop-note',mode:'note',source:'desktop',category:'01-语音速记',transcript:'合成随手记'}]);
+  for(const url of ['/api/v1/recordings','/api/v1/recordings/'+id]) {
+    const {data}=await (await send(url)).json(),item=data.days?.[0].items[0]??data;
+    assert.equal(item.confirmation,'save-note');
+    assert.equal(item.status,'failed');
+    assert.equal(item.archive_id,'desktop-note');
+  }
+});
+
+// 安卓要看到非空 drive_path 才清理手机里的原声；已删的只回三个字段。这个约定不能因为配对而变。
+test('原生录课的搬运确认和已删回执不变，配对编号只给网页',async t=>{
+  const {db}=await fixture(t),{id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
+  const {env,send}=linkedSite(db,owner),id=randomUUID(),url='/api/v1/recordings/'+id,drive='好多鱼录音/02-长录音/合成';
+  await linkedRows(db,owner,[{id,ref:'lecture',mode:'long',source:'app',category:'02-长录音'}]);
+  await db.prepare('UPDATE matrix_recordings SET drive_path=? WHERE id=?').bind(drive,id).run();
+  const {started_at}=await db.prepare('SELECT started_at FROM matrix_recordings WHERE id=?').bind(id).first();
+  const headers={Origin:siteOrigin,'X-Recording-Client':'android-v1','X-Public-Business':'1','Content-Type':'application/json'};
+  const get=async(address,init)=>(await (await send(address,init)).json()).data;
+  for(const flag of ['0','1']) {
+    env.DIARY_PAGE=flag;
+    for(const row of [await get(url,{headers}),(await get('/api/v1/recordings',{headers})).days[0].items[0]]) {
+      assert.equal(row.drive_path,drive);
+      assert.equal(row.drive_state,'done');
+      assert.equal(Object.hasOwn(row,'archive_id'),false);
+    }
+  }
+  const page=await get(url);
+  assert.equal(page.archive_id,'lecture');
+  assert.equal(page.drive_path,drive,'网页也照旧带真实路径，不置空');
+  const {deleted_at}=await get(url,{method:'DELETE',headers,body:'{"version":1}'});
+  assert.ok(deleted_at);
+  assert.deepEqual(await get(url,{headers}),{id,started_at,deleted_at});
+  assert.equal((await send(url)).status,404);
 });

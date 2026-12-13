@@ -66,13 +66,19 @@ function resolvedSettingsTab(raw, tabParam) {
   if (tabParam === "keys" || tabParam === "openai") return "ai";
   return Object.hasOwn(settingsTabs, tabParam) ? tabParam : "todo";
 }
+export function availablePage(page) {
+  return page === "diary" ? state.diaryPage : nav.some(n => n.id === page);
+}
+export function activeNavigation() {
+  return state.diaryPage && state.page === "ideas" ? "notes" : state.page;
+}
 function readRoute() {
   const params = new URLSearchParams(location.search);
   const raw = params.get("page");
   const isLegacySettings = Object.hasOwn(legacyPages, raw);
   const mapped = mobilePage(raw);
   state.focusPanelFromRoute = raw === "focus";
-  state.page = isLegacySettings ? "settings" : nav.some((n) => n.id === mapped) ? mapped : "review";
+  state.page = isLegacySettings ? "settings" : availablePage(mapped) ? mapped : "review";
   const legacyWeekly = state.page === "review" && (params.get("review_section") === "weekly" || params.get("review_view") === "weekly");
   if (legacyWeekly) state.page = "ai-reports";
   if (state.page === "notes") {

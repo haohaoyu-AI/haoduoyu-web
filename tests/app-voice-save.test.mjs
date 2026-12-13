@@ -311,7 +311,7 @@ test('在录音库删掉待传的原声后，同一页按原文发出草稿，�
   const card = f.run('localCards()');
   assert.equal((await card)[0].status_label, '等碎碎念存好再归档');
   f.run('document.getElementById = () => null; document.querySelector = selector => selector === "#toasts" ? {append() {}, children:[]} : null;');
-  await f.run('localCards().then(rows => removeItem(rows[0]))');
+  await f.run('localCards().then(rows => removeItem({item:rows[0], owner:recordingOwner()}))');
   assert.equal(store.rows.size, 0);
   await f.run('lifeNotes().save(firstNote().id)');
   await settle();
@@ -367,7 +367,7 @@ test('重开补传等建档答复时在录音库删掉，之后不再发原声�
     assert.deepEqual(f.calls.sent.map(row => row[0]), ['建档']);
     if (remove) {
       f.run('document.getElementById = () => null; document.querySelector = selector => selector === "#toasts" ? {append() {}, children:[]} : null;');
-      await f.run('localCards().then(rows => removeItem(rows[0]))');
+      await f.run('localCards().then(rows => removeItem({item:rows[0], owner:recordingOwner()}))');
       assert.equal(store.rows.size, 0);
     }
     f.calls.answer();

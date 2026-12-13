@@ -29,13 +29,21 @@ function legacyEditorMarkup() {
     '<button class="btn" type="button" data-notes-action="use-server">采用服务器内容</button>' +
     '<button class="btn" type="button" data-notes-action="use-draft">用此草稿保存到新版本</button></div></div></article>';
 }
+export function notesTabs(view = 'today') {
+  const ideas = view === 'ideas';
+  const tabs = [['today','今日碎碎念'], ['history','时间轴'], ['labels','标签']];
+  if (state.diaryPage) tabs.push(['ideas','想法池']);
+  if (ideas && state.recordingLibrary) tabs.push(['recordings','录音']);
+  const buttons = tabs.map(([id,label]) => {
+    const nav = id === 'ideas' ? ' data-nav="ideas"' : ideas ? ' data-nav="notes"' : '';
+    return `<button type="button" data-notes-view="${id}" aria-pressed="${id === view}"${nav}>${label}</button>`;
+  });
+  return `<div class="segmented notes-view-tabs${ideas ? ' ideas-tabs' : ''}" role="group" aria-label="碎碎念视图">${buttons.join('')}</div>`;
+}
 export function renderDailyNotes() {
   const category = dailyNotesRouteCategory();
   return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '">' +
-    '<div class="segmented notes-view-tabs" role="group" aria-label="碎碎念视图">' +
-    '<button type="button" data-notes-view="today" aria-pressed="true">今日碎碎念</button>' +
-    '<button type="button" data-notes-view="history" aria-pressed="false">时间轴</button>' +
-    '<button type="button" data-notes-view="labels" aria-pressed="false">标签</button></div>' +
+    notesTabs() +
     '<div id="notes-pin-shortcuts" class="segmented notes-pin-shortcuts" role="group" aria-label="置顶标签" hidden></div>' +
     '<section id="notes-history" hidden aria-label="碎碎念时间轴">' +
     '<div class="notes-calendar-layout"><aside class="notes-calendar-filters">' +
