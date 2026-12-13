@@ -22,7 +22,7 @@ jobs:
           node-version: '24'
       - name: Run the one-off step
         env:
-          ONE_OFF_MODE: counts
+          ONE_OFF_MODE: status
           EXPECTED_ACTIVE: 6084265f-a0fc-4322-9096-6fb5e289d5d9
           EXPECTED_WORKER_SHA256: eafcf8ef0d950e27a550fcf433a4168edd89ccd98ef582ed0bcf21f1679d6cc1
           EXPECTED_COMMIT: 4f21d500b648dabe75753ba98f3a48a43d9a98ae
