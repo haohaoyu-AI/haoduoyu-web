@@ -144,6 +144,43 @@ test('deferred skipWaiting skips activation if already activating or redundant b
   assert.equal(superseded.state.skips,0);
 });
 
+test('deferred skipWaiting retries while still installing and activates once state reaches installed',async()=>{
+  const built=fixture(),runtime=worker(built);
+  await runtime.dispatch('install').done;
+  assert.equal(runtime.pendingTimers().length,1);
+  for(let i=0;i<2;i++) {
+    await runtime.flushTimers();
+    assert.equal(runtime.state.skips,0);
+    assert.equal(runtime.pendingTimers().length,1);
+  }
+  runtime.self.serviceWorker.state='installed';
+  await runtime.flushTimers();
+  assert.equal(runtime.state.skips,1);
+  assert.equal(runtime.pendingTimers().length,0);
+});
+
+test('deferred skipWaiting falls back to skipWaiting once after reaching retry limit and stops if redundant',async()=>{
+  const built=fixture(),stuck=worker(built);
+  await stuck.dispatch('install').done;
+  for(let attempt=0;attempt<10;attempt++) {
+    await stuck.flushTimers();
+    assert.equal(stuck.state.skips,0);
+    assert.equal(stuck.pendingTimers().length,1);
+  }
+  await stuck.flushTimers();
+  assert.equal(stuck.state.skips,1);
+  assert.equal(stuck.pendingTimers().length,0);
+  const replaced=worker(built);
+  await replaced.dispatch('install').done;
+  await replaced.flushTimers();
+  assert.equal(replaced.state.skips,0);
+  assert.equal(replaced.pendingTimers().length,1);
+  replaced.self.serviceWorker.state='redundant';
+  await replaced.flushTimers();
+  assert.equal(replaced.state.skips,0);
+  assert.equal(replaced.pendingTimers().length,0);
+});
+
 test('offline navigation preserves the requested URL and boots a complete shell even without resultingClientId',async()=>{
   const built=fixture(),runtime=await installed(built);runtime.state.online=false;
   const path='/?page=notes&date=2026-10-26&entry=private-query&__shell=unrelated-navigation-query';

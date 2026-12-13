@@ -165,24 +165,30 @@ const SHELL_CONFIG = /* HAODUOYU_SHELL_START */ {"version":"0e39d0175f12976b743e
       ['/health', '/auth', '/login', '/logout'].some(prefix => path === prefix || path.startsWith(prefix + '/'));
   }
   let activating = false, skipTimer = null;
+  const SKIP_WAIT_MS = 300, MAX_SKIP_RETRIES = 10;
   function clearSkipTimer() {
     if (skipTimer !== null && typeof clearTimeout === 'function') clearTimeout(skipTimer);
     skipTimer = null;
   }
-  function scheduleSkipWaiting() {
+  function scheduleSkipWaiting(attempt = 0) {
     clearSkipTimer();
     if (activating || typeof setTimeout !== 'function') return;
     skipTimer = setTimeout(() => {
       skipTimer = null;
       if (activating) return;
-      if (self.serviceWorker && self.serviceWorker.state !== 'installed') return;
+      const state = self.serviceWorker?.state;
+      if (state === 'activating' || state === 'activated' || state === 'redundant') return;
+      if (state && state !== 'installed' && attempt < MAX_SKIP_RETRIES) {
+        scheduleSkipWaiting(attempt + 1);
+        return;
+      }
       Promise.resolve(self.skipWaiting()).catch(() => {});
-    }, 300);
+    }, SKIP_WAIT_MS);
   }
   // Activate only after every shell asset passes its integrity check and the
   // install job settles so queued client registration messages cannot race
   // active worker shutdown. Existing documents stay pinned; new navigations get the new shell.
-  self.addEventListener('install', event => event.waitUntil(install().then(scheduleSkipWaiting)));
+  self.addEventListener('install', event => event.waitUntil(install().then(() => scheduleSkipWaiting())));
   self.addEventListener('activate', event => {
     activating = true;
     clearSkipTimer();
