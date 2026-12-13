@@ -1,8 +1,11 @@
-// 一次性操作（2026-12-13）：只加或只去掉 DIARY_PAGE 这一个纯文本变量。这个文件和整个临时分支用完就删。
+// 一次性操作（2026-12-13）：打开或关掉日记页。这个文件和整个临时分支用完就删。
+// 一共三个变量，一起加、一起去：DIARY_PAGE=1、DRIVE_ARCHIVE_PUBLIC_READ=1、DRIVE_ARCHIVE_SYNC_TOKEN。
+// 归档读取要有同步密钥才会应答（否则一律 404，日记页会一直提示没读出来）。这里的密钥当场随机生成，
+// 不打印、不保存，没有任何人知道，所以同步和写入口对谁都是 401。归档表是空的，不导入任何东西。
 // 做法和 12-12 开 RECORDING_LIBRARY 一样：取回线上同一份代码原样重传，其余绑定全部按名继承，
-// 只多（或只少）这一个变量，核对通过才切到 100%。代码字节、运行设置、提交标记都不变。
+// 只多（或只少）这三个变量，核对通过才切到 100%。代码字节、运行设置、提交标记都不变。
 // 公开日志只打印状态码、版本号和固定代码；不打印令牌、绑定名单或别的绑定值。
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {versionSnapshot} from '../scripts/cloudflare-publish.mjs';
 
 const API='https://api.cloudflare.com/client/v4';
@@ -12,10 +15,12 @@ const token=env.CLOUDFLARE_API_TOKEN||'';
 const worker=env.CLOUDFLARE_WORKER_NAME||'';
 const mode=env.ONE_OFF_MODE||'';
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const SWITCH=Object.freeze({name:'DIARY_PAGE',type:'plain_text',text:'1'});
+const SWITCHES=Object.freeze([{name:'DIARY_PAGE',type:'plain_text',text:'1'},{name:'DRIVE_ARCHIVE_PUBLIC_READ',type:'plain_text',text:'1'},
+  {name:'DRIVE_ARCHIVE_SYNC_TOKEN',type:'secret_text'}]);
+const OURS=new Set(SWITCHES.map(item=>item.name));
+const PLAIN=['PUBLIC_BUSINESS_MODE','RECORDING_LIBRARY','DIARY_PAGE','DRIVE_ARCHIVE_PUBLIC_READ','DRIVE_ARCHIVE_INCLUDE_REFLECTIONS'];
 // 只报告这几个开关的有无和取值，别的绑定一概不看。
-const WATCHED=['PUBLIC_BUSINESS_MODE','RECORDING_LIBRARY','DIARY_PAGE','DRIVE_ARCHIVE_PUBLIC_READ',
-  'DRIVE_ARCHIVE_INCLUDE_REFLECTIONS','DRIVE_ARCHIVE_SYNC_TOKEN'];
+const WATCHED=[...PLAIN,'DRIVE_ARCHIVE_SYNC_TOKEN','DRIVE_ARCHIVE_AUDIO'];
 
 class Stop extends Error {constructor(code,extra={}) {super(code);this.code=code;this.extra=extra;}}
 const log=value=>console.log(JSON.stringify(value));
@@ -74,7 +79,7 @@ function watched(bindings) {
   return Object.fromEntries(WATCHED.map(name=>{
     const found=bindings.find(item=>item.name===name);
     if(!found)return [name,'unset'];
-    return [name,found.type==='plain_text'&&name!=='DRIVE_ARCHIVE_SYNC_TOKEN'?found.text:'set:'+found.type];
+    return [name,found.type==='plain_text'&&PLAIN.includes(name)?found.text:'set:'+found.type];
   }));
 }
 async function liveContent(versionId) {
@@ -157,12 +162,14 @@ async function republish(turnOn) {
     const v0=must(await call(base()+'/versions/'+expectedActive),'V0');
     const snap0=versionSnapshot(v0,expectedActive);
     pub.switches_before=watched(snap0.bindings);
-    const present=snap0.bindings.find(item=>item.name===SWITCH.name);
-    if(turnOn&&present)throw new Stop('SWITCH_ALREADY_PRESENT');
-    if(!turnOn&&!(present?.type==='plain_text'))throw new Stop('SWITCH_NOT_PRESENT');
-    // 日记页要靠这两个已经开着的开关才显示；归档读取这次必须保持关着。
+    const present=snap0.bindings.filter(item=>OURS.has(item.name));
+    // 打开：三个都还没有才动。关掉：三个都在、类型都对才动。半开半关的状态一律停下让人看。
+    if(turnOn&&present.length)throw new Stop('SWITCH_ALREADY_PRESENT',{present:present.length});
+    if(!turnOn&&!(present.length===SWITCHES.length&&SWITCHES.every(want=>present.some(item=>item.name===want.name&&item.type===want.type))))
+      throw new Stop('SWITCH_NOT_PRESENT',{present:present.length});
+    // 日记页要靠这两个已经开着的开关才显示；真归档的取声配置这次不该在。
     if(turnOn&&(pub.switches_before.PUBLIC_BUSINESS_MODE!=='1'||pub.switches_before.RECORDING_LIBRARY!=='1'))throw new Stop('PREREQUISITE_SWITCH_OFF');
-    if(turnOn&&pub.switches_before.DRIVE_ARCHIVE_PUBLIC_READ==='1')throw new Stop('ARCHIVE_READ_UNEXPECTEDLY_ON');
+    if(turnOn&&(pub.switches_before.DRIVE_ARCHIVE_AUDIO!=='unset'||pub.switches_before.DRIVE_ARCHIVE_INCLUDE_REFLECTIONS!=='unset'))throw new Stop('ARCHIVE_CONFIG_UNEXPECTED');
     const commit=v0.annotations?.['workers/commit_sha'];
     if(commit!==expectedCommit)throw new Stop('V0_COMMIT_MISMATCH');
     const combinedBefore=must(await call(base()+'/settings'),'SETTINGS_BEFORE');
@@ -170,9 +177,11 @@ async function republish(turnOn) {
     const content=await liveContent(expectedActive);
     pub.content={bytes:content.bytes.length,sha256:content.sha256};
     if(content.sha256!==expectedSha)throw new Stop('CONTENT_SHA_MISMATCH');
-    const kept=snap0.bindings.filter(item=>item.name!==SWITCH.name);
+    const kept=snap0.bindings.filter(item=>!OURS.has(item.name));
+    // 密钥只在这一处出现：随机 32 字节，直接进上传表单，不进日志、不进产物、不落盘。
+    const added=turnOn?SWITCHES.map(item=>item.type==='secret_text'?{...item,text:randomBytes(32).toString('hex')}:{...item}):[];
     const metadata={main_module:'worker.mjs',
-      bindings:[...kept.map(({name})=>({name,type:'inherit'})),...(turnOn?[{...SWITCH}]:[])],
+      bindings:[...kept.map(({name})=>({name,type:'inherit'})),...added],
       compatibility_date:snap0.runtime.compatibility_date,
       compatibility_flags:snap0.runtime.compatibility_flags??combinedBefore.compatibility_flags??[],
       annotations:{'workers/commit_sha':commit}};
@@ -199,10 +208,10 @@ async function republish(turnOn) {
     pub.uploaded_version_id=v1Id;
     const v1=must(await call(base()+'/versions/'+v1Id),'V1');
     const snap1=versionSnapshot(v1,v1Id);
-    const expectedBindings=[...kept,...(turnOn?[{...SWITCH}]:[])].sort((a,b)=>a.name.localeCompare(b.name));
+    const expectedBindings=[...kept,...(turnOn?SWITCHES.map(item=>({...item})):[])].sort((a,b)=>a.name.localeCompare(b.name));
     pub.checks={
       bindings_as_expected:canonical(snap1.bindings)===canonical(expectedBindings),
-      binding_count:snap1.bindings.length===snap0.bindings.length+(turnOn?1:-1),
+      binding_count:snap1.bindings.length===snap0.bindings.length+(turnOn?1:-1)*SWITCHES.length,
       script_same:canonical(snap1.script)===canonical(snap0.script),
       runtime_same:canonical(snap1.runtime)===canonical(snap0.runtime),
       content_etag_same:v1.resources?.script?.etag===v0.resources?.script?.etag,
