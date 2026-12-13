@@ -34,12 +34,16 @@ class MemoryCaches {
   async keys(){return [...this.entries.keys()];}
   async delete(name){return this.entries.delete(name);}
 }
-function worker(built,{caches=new MemoryCaches(),clients=[]}={}) {
-  const handlers=new Map(),requests=[];
+function worker(built,{caches=new MemoryCaches(),clients=[],serviceWorkerState='installing',registration={}}={}) {
+  const handlers=new Map(),requests=[],timers=new Map();
+  let nextTimerId=1;
   const state={online:true,network:built.network,updates:0,skips:0,claims:0,clients};
-  const self={location:{origin:ORIGIN},registration:{update:async()=>{state.updates++;}},
+  const self={location:{origin:ORIGIN},serviceWorker:{state:serviceWorkerState},
+    registration:{update:async()=>{state.updates++;},...registration},
     clients:{matchAll:async()=>state.clients,claim:async()=>{state.claims++;}},skipWaiting:async()=>{state.skips++;},
     addEventListener:(type,callback)=>handlers.set(type,callback)};
+  const setTimer=(callback,delay)=>{const id=nextTimerId++;timers.set(id,{callback,delay});return id;};
+  const clearTimer=id=>{timers.delete(id);};
   const fetch=async(input,options={})=>{
     const url=typeof input==='string'?input:input.url;
     requests.push({url,method:options.method||input.method||'GET',options});
@@ -47,7 +51,8 @@ function worker(built,{caches=new MemoryCaches(),clients=[]}={}) {
     const body=state.network.get(new URL(url).pathname);
     return new Response(body??'network response',{status:200,headers:{'Content-Type':'text/plain'}});
   };
-  vm.runInNewContext(built.swSource,{self,caches,fetch,crypto:webcrypto,Request,Response,URL,Uint8Array,Date,Set,Map});
+  vm.runInNewContext(built.swSource,{self,caches,fetch,crypto:webcrypto,Request,Response,URL,Uint8Array,Date,Set,Map,
+    setTimeout:setTimer,clearTimeout:clearTimer});
   function dispatch(type,properties={}) {
     const waits=[];let response;
     const event={waitUntil:promise=>waits.push(Promise.resolve(promise)),respondWith:promise=>{response=Promise.resolve(promise);},...properties};
@@ -56,10 +61,20 @@ function worker(built,{caches=new MemoryCaches(),clients=[]}={}) {
   }
   const request=(path,options={})=>dispatch('fetch',{request:{url:ORIGIN+path,method:'GET',mode:'cors'},
     clientId:'',resultingClientId:'',...options});
-  return {dispatch,request,state,caches,requests};
+  async function flushTimers() {
+    const pending=[...timers.values()];timers.clear();
+    for(const item of pending)await item.callback();
+  }
+  return {dispatch,request,state,caches,requests,self,flushTimers,pendingTimers:()=>[...timers.values()]};
 }
 async function installed(built,options) {
-  const runtime=worker(built,options);await runtime.dispatch('install').done;await runtime.dispatch('activate').done;return runtime;
+  const runtime=worker(built,options);
+  await runtime.dispatch('install').done;
+  runtime.self.serviceWorker.state='installed';
+  await runtime.flushTimers();
+  runtime.self.serviceWorker.state='activated';
+  await runtime.dispatch('activate').done;
+  return runtime;
 }
 async function fetched(runtime,path,options) {
   const event=runtime.request(path,options),response=await event.response;await event.done;return response;
@@ -96,15 +111,76 @@ test('a new web version gets Beijing build time once, even when rebuilt on anoth
 });
 
 test('installation activates only after validating the complete generation and never claims pages',async()=>{
-  const built=fixture(),runtime=await installed(built);
+  const built=fixture(),runtime=worker(built);
+  await runtime.dispatch('install').done;
+  assert.equal(runtime.state.skips,0);assert.equal(runtime.pendingTimers().length,1);
+  runtime.self.serviceWorker.state='installed';
+  await runtime.flushTimers();
   assert.equal(runtime.state.skips,1);assert.equal(runtime.state.claims,0);
+  runtime.self.serviceWorker.state='activated';
+  await runtime.dispatch('activate').done;
   assert.equal(runtime.requests.length,built.config.assets.length);
   assert.ok(runtime.requests.every(request=>request.options.cache==='no-store'&&request.options.credentials==='omit'));
   const bad=fixture('B'),second=worker(bad,{caches:runtime.caches});second.state.network=runtime.state.network;
   await assert.rejects(second.dispatch('install').done,/SHELL_HASH_MISMATCH/);
   assert.equal(await runtime.caches.has(PREFIX+bad.version),false);
   assert.equal(await runtime.caches.has(PREFIX+built.version),true);
-  assert.equal(second.state.skips,0);
+  assert.equal(second.state.skips,0);assert.equal(second.pendingTimers().length,0);
+});
+
+test('deferred skipWaiting skips activation if already activating or redundant before timer fires',async()=>{
+  const built=fixture(),immediate=worker(built);
+  await immediate.dispatch('install').done;
+  assert.equal(immediate.pendingTimers().length,1);
+  immediate.self.serviceWorker.state='activated';
+  await immediate.dispatch('activate').done;
+  assert.equal(immediate.pendingTimers().length,0);
+  await immediate.flushTimers();
+  assert.equal(immediate.state.skips,0);
+  const superseded=worker(built);
+  await superseded.dispatch('install').done;
+  superseded.self.serviceWorker.state='redundant';
+  await superseded.flushTimers();
+  assert.equal(superseded.state.skips,0);
+});
+
+test('deferred skipWaiting retries while still installing and activates once state reaches installed',async()=>{
+  const built=fixture(),runtime=worker(built);
+  await runtime.dispatch('install').done;
+  assert.equal(runtime.pendingTimers().length,1);
+  assert.equal(runtime.pendingTimers()[0].delay,1500);
+  for(let i=0;i<2;i++) {
+    await runtime.flushTimers();
+    assert.equal(runtime.state.skips,0);
+    assert.equal(runtime.pendingTimers().length,1);
+    assert.equal(runtime.pendingTimers()[0].delay,300);
+  }
+  runtime.self.serviceWorker.state='installed';
+  await runtime.flushTimers();
+  assert.equal(runtime.state.skips,1);
+  assert.equal(runtime.pendingTimers().length,0);
+});
+
+test('deferred skipWaiting falls back to skipWaiting once after reaching retry limit and stops if redundant',async()=>{
+  const built=fixture(),stuck=worker(built);
+  await stuck.dispatch('install').done;
+  for(let attempt=0;attempt<10;attempt++) {
+    await stuck.flushTimers();
+    assert.equal(stuck.state.skips,0);
+    assert.equal(stuck.pendingTimers().length,1);
+  }
+  await stuck.flushTimers();
+  assert.equal(stuck.state.skips,1);
+  assert.equal(stuck.pendingTimers().length,0);
+  const replaced=worker(built);
+  await replaced.dispatch('install').done;
+  await replaced.flushTimers();
+  assert.equal(replaced.state.skips,0);
+  assert.equal(replaced.pendingTimers().length,1);
+  replaced.self.serviceWorker.state='redundant';
+  await replaced.flushTimers();
+  assert.equal(replaced.state.skips,0);
+  assert.equal(replaced.pendingTimers().length,0);
 });
 
 test('offline navigation preserves the requested URL and boots a complete shell even without resultingClientId',async()=>{
@@ -155,6 +231,32 @@ test('background refresh detects a different build without replacing any old-gen
   assert.equal(await cached.text(),a.assets['/app.js']);
 });
 
+test('concurrent shell hash mismatches deduplicate registration.update() and skip while installing or waiting',async()=>{
+  const a=fixture('A'),b=fixture('B'),started=deferred(),pending=deferred(),twoSettled=deferred();
+  const runtime=await installed(a,{registration:{update:async()=>{
+    runtime.state.updates++;started.resolve();await pending.promise;
+  }}});
+  runtime.state.network=b.network;
+  const fetches=[
+    runtime.request('/',{request:{url:ORIGIN+'/',method:'GET',mode:'navigate'}}),
+    runtime.request(`/app.js?__shell=${a.version}`),
+    runtime.request(`/style.css?__shell=${a.version}`)
+  ];
+  let settled=0;
+  for(const item of fetches)item.done.then(()=>{if(++settled===2)twoSettled.resolve();});
+  await Promise.all([started.promise,twoSettled.promise]);
+  assert.equal(runtime.state.updates,1);
+  pending.resolve();
+  await Promise.all(fetches.map(item=>item.done));
+  runtime.self.registration.installing={state:'installing'};
+  await fetched(runtime,`/mobile.css?__shell=${a.version}`);
+  assert.equal(runtime.state.updates,1);
+  runtime.self.registration.installing=null;
+  runtime.self.registration.waiting={state:'installed'};
+  await fetched(runtime,`/tokens.css?__shell=${a.version}`);
+  assert.equal(runtime.state.updates,1);
+});
+
 test('API methods, health and auth always use the original network request with no-store, including offline failure',async()=>{
   const runtime=await installed(fixture()),before=await runtime.caches.keys();
   for(const path of ['/api/v1','/api/v1/todos','/api/v1/auth/me','/health','/auth/me','/login','/logout']) {
@@ -192,11 +294,16 @@ test('activation prunes only unreferenced shell generations and closed pins, whi
 });
 
 test('only a same-origin window update message may also request activation',async()=>{
-  const runtime=await installed(fixture());
+  const built=fixture(),runtime=worker(built);
+  await runtime.dispatch('install').done;
+  runtime.self.serviceWorker.state='installed';
+  assert.equal(runtime.pendingTimers().length,1);
   await runtime.dispatch('message',{data:{type:'HAODUOYU_SHELL_ACTIVATE'},source:{type:'window',url:'https://outside.example',id:'x'}}).done;
-  assert.equal(runtime.state.skips,1);
+  assert.equal(runtime.state.skips,0);assert.equal(runtime.pendingTimers().length,1);
   await runtime.dispatch('message',{data:{type:'HAODUOYU_SHELL_ACTIVATE'},source:{type:'window',url:ORIGIN+'/?page=todos',id:'x'}}).done;
-  assert.equal(runtime.state.skips,2);assert.equal(runtime.state.claims,0);
+  assert.equal(runtime.state.skips,1);assert.equal(runtime.state.claims,0);assert.equal(runtime.pendingTimers().length,0);
+  await runtime.flushTimers();
+  assert.equal(runtime.state.skips,1);
 });
 
 function browserFixture() {
@@ -310,6 +417,18 @@ test('only the protocol-one native bridge forwards a sync request; old events an
   browser.window.dispatchEvent(new CustomEvent('haoduoyu:native-online',{detail:{protocol:1,reason:'network-restored'}}));
   assert.equal(requests.length,1);
   assert.equal(await startServiceWorker({navigator:{},window:browser.window,document:browser.document}),null);
+});
+
+test('announces client shell version before serviceWorker.register() settles so updates do not collide',async()=>{
+  const browser=browserFixture(),pending=deferred();
+  browser.navigator.serviceWorker.register=async()=>pending.promise;
+  const starting=startServiceWorker(browser);
+  assert.equal(browser.messages.length,1);
+  assert.deepEqual(browser.messages[0],{target:'controller',message:{type:'HAODUOYU_SHELL_CLIENT_VERSION',version:'a'.repeat(64)}});
+  pending.resolve(browser.registration);
+  const handle=await starting;
+  assert.equal(browser.messages.length,1);
+  handle.destroy();
 });
 
 test('repeated recording worklet loads reuse the installed shell bytes without a network request', async () => {

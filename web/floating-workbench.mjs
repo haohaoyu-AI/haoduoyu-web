@@ -72,7 +72,17 @@ function paintTodo(view) {
   if (!day.items.some(item => !item.deleted_at) && day.loaded) fragment.append(node(view.doc, 'li', '今天还没有待办。', 'floating-empty'));
   view.todoList.replaceChildren(fragment);
 }
-function paintNotes(view) {
+function reflectNoteText(input, text, composing) {
+  if (composing || input.value === text) return;
+  const active = input.ownerDocument.activeElement === input;
+  const start = input.selectionStart, end = input.selectionEnd, direction = input.selectionDirection, scroll = input.scrollTop;
+  input.value = text;
+  if (active) {
+    input.setSelectionRange(Math.min(start, text.length), Math.min(end, text.length), direction);
+    input.scrollTop = scroll;
+  }
+}
+function paintNotes(view, composing) {
   const snap = floatingNotesSnapshot(), item = snap?.item, page = snap?.page;
   const previousDate = Boolean(item && item.date !== snap?.date);
   const text = item?.draft || '';
@@ -90,8 +100,7 @@ function paintNotes(view) {
   }
   view.noteList.replaceChildren(fragment);
   view.newNote.disabled = !page?.loaded || !page.canEdit;
-  if ((view.doc.activeElement !== view.notesInput || !view.doc.hasFocus()) && view.notesInput.value !== text)
-    view.notesInput.value = text;
+  reflectNoteText(view.notesInput, text, composing);
   view.notesInput.disabled = !page?.loaded || !page.canEdit || item?.canEdit === false;
   view.notesInput.readOnly = Boolean(view.frozen);
   view.labels.disabled = Boolean(view.frozen) || !snap?.labelsVerified || !page?.canEdit || Boolean(item?.pending) || item?.labelComplete === false;
@@ -125,11 +134,15 @@ function bindOfflineStatus(view, active) {
   });
   return () => { stop(); unsubscribe(); };
 }
+function beginNoteComposition(input) {
+  if (floatingNotesSnapshot()?.item) editFloatingNote(input.value, true);
+  markFloatingNoteComposing(true);
+}
 function mountFloating(pip) {
   const view = makeView(pip), owner = todoOwner();
   let alive = true, tab = 'todos', notesLoaded = false, composing = false, date = bjtDate();
   const active = () => alive && !pip.closed && todoSessionActive(owner);
-  const paint = () => { if (active()) { paintTodo(view); if (tab === 'notes') paintNotes(view); } };
+  const paint = () => { if (active()) { paintTodo(view); if (tab === 'notes') paintNotes(view, composing); } };
   const stopTodos = observeTodoChanges(paint), stopNotes = observeFloatingNotes(paint);
   const stopRuntime = bindOfflineStatus(view, active);
   const beforeUnload = event => {
@@ -183,7 +196,7 @@ function mountFloating(pip) {
     const button = event.target.closest('[data-note-id]');
     if (button) selectFloatingNote(button.dataset.noteId, button.dataset.category);
   });
-  view.notesInput.addEventListener('compositionstart', () => { composing = true; markFloatingNoteComposing(true); });
+  view.notesInput.addEventListener('compositionstart', () => { composing = true; beginNoteComposition(view.notesInput); });
   view.notesInput.addEventListener('input', event => {
     editFloatingNote(view.notesInput.value, composing || event.isComposing);
     if (composing || event.isComposing) markFloatingNoteComposing(true);

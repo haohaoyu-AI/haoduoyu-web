@@ -701,3 +701,17 @@ test('preparing a version preview leaves the original deployment active',async()
   assert.equal(mock.state.active,OLD);assert.equal(mock.state.latest,NEW);
   assert.deepEqual(writes(mock).map(call=>call.path),['/versions?bindings_inherit=strict']);
 });
+
+test('only an existing dedicated lecture AI binding may be inherited unchanged',async()=>{
+  const binding={type:'ai',name:'RECORDING_FREE_AI'};
+  const mock=mockCloudflare();
+  for(const item of mock.state.versions.values())item.resources.bindings.push({...binding});
+  assert.equal((await run(mock)).status,'deployed');
+  assert.deepEqual(mock.metadata.bindings.find(x=>x.name===binding.name),{name:binding.name,type:'inherit'});
+  for(const extra of [{...binding,name:'OTHER_AI'},{...binding,model:'anything'}]) {
+    const blocked=mockCloudflare();
+    blocked.state.versions.get(OLD).resources.bindings.push(extra);
+    assert.equal((await run(blocked)).code,extra.model?'UNSUPPORTED_CONFIGURATION':'UNSUPPORTED_BINDINGS');
+    assert.equal(writes(blocked).length,0);
+  }
+});

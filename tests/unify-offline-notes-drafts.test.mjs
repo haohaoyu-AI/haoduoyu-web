@@ -115,3 +115,53 @@ test('unsubmitted custom label and original uncertain request survive journal re
   assert.equal(restored.pending.saveId,row.pending.saveId);
   assert.deepEqual(await db.transaction(['outbox'],'readonly',tx=>tx.getAll('outbox')),[]);
 });
+
+test('草稿排队时立刻冻结正文、标签和来源凭据，失败的上一笔不阻断后续写入', async () => {
+  const db = createMemoryDB(), gate = Promise.withResolvers();
+  const original = createDraftJournal({db, getScope:() => scope, draftOwner:'old'});
+  const row = {...draft(), labels:['甲'], labelKnown:true};
+  await original.capture([row]);
+  const [snapshot] = await original.records('note_entry');
+  let count = 0;
+  const journal = createDraftJournal({getScope:() => scope, draftOwner:'new', db:{
+    async transaction(...args) {
+      if (++count === 1) { await gate.promise; throw Error('模拟写入失败'); }
+      return db.transaction(...args);
+    }
+  }});
+  const failed = journal.capture([row]);
+  const proof = {key:snapshot.key, write_id:'changed'};
+  const next = journal.capture([{...row, recoveryProof:proof}]);
+  proof.write_id = snapshot.write_id;
+  row.labels.push('乙');
+  row.draft = '又改了一次';
+  gate.resolve();
+  await assert.rejects(failed, /模拟写入失败/);
+  await next;
+  await journal.flush();
+  const copy = (await journal.records('note_entry')).find(record => record.draft_owner === 'new');
+  assert.deepEqual(copy.data, snapshot.data);
+  await journal.capture([row]);
+  assert.deepEqual((await journal.records('note_entry')).find(record => record.draft_owner === 'new').data, row);
+});
+
+test('前一次落盘滞后时切换范围，排队中的旧身份不能串写或挡住新身份', async () => {
+  const db = createMemoryDB(), gate = Promise.withResolvers(), started = Promise.withResolvers();
+  let owner = scope, generation = 1;
+  const journal = createDraftJournal({getScope:() => owner, getGeneration:() => generation, db:{
+    async transaction(...args) { started.resolve(); await gate.promise; return db.transaction(...args); }
+  }});
+  const row = draft();
+  const first = journal.capture([row]);
+  await started.promise;
+  const second = journal.capture([{...row, draft:'切换前'}]);
+  owner = 'b'.repeat(64);
+  generation++;
+  const fresh = journal.capture([{...row, draft:'切换后'}]);
+  gate.resolve();
+  for (const pending of [first, second]) await assert.rejects(pending, {code:'OFFLINE_SCOPE_CHANGED'});
+  await fresh;
+  await journal.flush();
+  assert.deepEqual(await journal.list('note_entry'), [{...row, draft:'切换后'}]);
+  assert.deepEqual(await createDraftJournal({db, getScope:() => scope}).list('note_entry'), []);
+});

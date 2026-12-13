@@ -2,48 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {frontendSource} from './frontend-client.mjs';
+import {memoryDb} from './memory-outbox.mjs';
 
-function memoryDb() {
-  const rows = new Map();
-  const indexedDB = {
-    open() {
-      const request = { result: null, onsuccess: null, onerror: null, onupgradeneeded: null };
-      const db = {
-        close() {},
-        createObjectStore() {},
-        transaction() {
-          const tx = {
-            oncomplete: null,
-            onerror: null,
-            objectStore() {
-              return {
-                put(row) { rows.set(row.id, row); },
-                delete(id) { rows.delete(id); },
-                getAll() {
-                  const req = { result: [...rows.values()], onsuccess: null, onerror: null };
-                  queueMicrotask(() => req.onsuccess && req.onsuccess());
-                  return req;
-                },
-              };
-            },
-          };
-          queueMicrotask(() => tx.oncomplete && tx.oncomplete());
-          return tx;
-        },
-      };
-      request.result = db;
-      queueMicrotask(() => {
-        request.onupgradeneeded && request.onupgradeneeded();
-        request.onsuccess && request.onsuccess();
-      });
-      return request;
-    },
-  };
-  return { rows, indexedDB };
-}
-
-async function client() {
-  const store = memoryDb();
+async function client(store = memoryDb()) {
   const shared = { calls: [] };
   const context = vm.createContext({
     window: new EventTarget(), document: { hidden: false, visibilityState: 'visible', addEventListener() {}, documentElement: { classList: { add() {} } } },
@@ -184,6 +145,27 @@ test('麦克风断开后结束仍保存最后一段', async () => {
   }
 });
 
+test('手机上从录音库存好随手记，碎碎念页马上重读；电脑宽度的网页照旧', async () => {
+  const cases = [
+    { app: true, wide: false, shown: ['note-1'] }, { app: true, wide: true, shown: ['note-1'] },
+    { app: false, wide: false, shown: ['note-1'] }, { app: false, wide: true, shown: [] },
+    { app: true, wide: false, unsaved: true, shown: [] },
+  ];
+  for (const { app: inApp, wide, unsaved, shown } of cases) {
+    const app = await recordingClient('note');
+    app.shared.shown = [];
+    app.run(`init_daily_notes_controller();
+      ${inApp ? "window.HaoduoyuApp = { version: '5.2.7' };" : ''}
+      window.matchMedia = () => ({ matches: ${wide} });
+      showRecordedNote = async id => { shared.shown.push(id); };
+      finishLibraryNote = async () => (${unsaved ? "{ status: 'failed' }" : "{ status: 'done', note_entry_id: 'note-1' }"});
+      rec.recorder.deliverFinalAudio();`);
+    await app.run('stopRecording()');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(app.shared.shown, shown, JSON.stringify({ inApp, wide, unsaved }));
+  }
+});
+
 test('切段时麦克风断开仍只上传一次并结束', async () => {
   const app = await recordingClient('long');
   app.run('rec.recorder.deliverFinalAudio(); rec.rotate.fn()');
@@ -304,4 +286,134 @@ test('a fully offline list still shows recordings that have not uploaded', async
   assert.equal(app.run('ui.days[0].items[0].id'), 'rec');
   assert.equal(app.run('ui.days[0].items[0].localPending'), true);
   assert.equal(app.rows.has('rec:1'), true, 'the failed upload stays on the device');
+});
+
+test('按住说话的原声归档中切换账号，不展示或补传给新账号', async () => {
+  const app = await client();
+  await app.run(`init_recording_library(); state.recordingLibrary = true; refresh = async () => {};
+    const sendBeforeSwitch = api;
+    apiNetwork = async () => ({id:'note', text:'合成终稿', deleted:false});
+    api = async () => { state.me.id = 'other'; };
+    archiveHeld({blob:new Blob(['test']), startedAt:1, durationMs:1000, text:'合成终稿', noteId:'note'})`);
+  assert.equal(app.rows.size, 1);
+  assert.equal((await app.run('localCards()')).length, 0);
+  await app.run('api = sendBeforeSwitch; flushOutbox()');
+  assert.equal(app.shared.calls.length, 0);
+  await app.run("state.me.id = 'owner'; flushOutbox()");
+  assert.equal(app.shared.calls[0].body.note_entry_id, 'note');
+  assert.equal(app.shared.calls[1].bytes, 'test');
+  assert.equal(app.rows.size, 0);
+});
+
+// 大按钮录完那一下：真正的收尾、留存、碎碎念保存和补传，只有网络、麦克风和时钟是假的。
+async function voiceClient(store, { text = '', tap = true, ageMs = 8000 } = {}) {
+  const app = await client(store);
+  Object.assign(app.shared, { text, tap, ageMs, notices: [], offline: true });
+  app.run(`document.querySelector = () => null; init_daily_notes_controller(); init_recording_library(); install(); state.recordingLibrary = true;
+    voicePaint = voiceScheduleWarm = haptic = () => {}; refresh = async () => {}; navigate = async () => {};
+    toast = message => { shared.notices.push(message); };
+    const online = fetch, onlineApi = api;
+    fetch = async (...args) => { if (shared.offline) throw new TypeError('Failed to fetch'); return online(...args); };
+    api = async (...args) => { if (shared.offline) throw Object.assign(new Error('断网'), { code: 'NETWORK_UNAVAILABLE' }); return onlineApi(...args); };
+    const take = () => {
+      voiceSession = voiceCreateSession();
+      Object.assign(voiceSession, { tap: shared.tap, stream: { getTracks: () => [] }, chunks: [new Blob(['原声'], { type: 'audio/webm' })],
+        startedAt: Date.now() - shared.ageMs, recordingAt: Date.now() - shared.ageMs });
+      if (shared.text) { voiceSession.order.push('one'); voiceSession.finals.set('one', shared.text); }
+    };
+    take();`);
+  app.paths = () => app.shared.calls.map(call => call.method + ' ' + call.path.replace(/[0-9a-f-]{36}/g, 'ID'));
+  return app;
+}
+
+test('没出字幕又断网，再点一下后原声留在本机；联网后只补传一次，重开也不重复', async () => {
+  for (const tap of [true, false]) {
+    const store = memoryDb(), app = await voiceClient(store, { tap });
+    await app.run('voiceFinish(false)');
+    assert.equal(app.run('voiceSession'), null);
+    assert.equal(store.rows.size, 1, '原声没有随会话一起清掉');
+    const [row] = store.rows.values();
+    assert.equal(await row.blob.text(), '原声');
+    assert.equal(row.noteId, undefined);
+    assert.match(app.shared.notices.join(''), /原声已留在这台设备上/);
+    await app.run('flushOutbox()');
+    assert.equal(store.rows.size, 1, '还断着网就继续留着');
+    const reopened = await voiceClient(store);
+    reopened.shared.offline = false;
+    await reopened.run('Promise.all([flushOutbox(), flushOutbox()])');
+    assert.deepEqual(reopened.paths(), ['POST /recordings', 'PUT /api/v1/recordings/ID/segments/1']);
+    assert.equal(reopened.shared.calls[0].body.id, row.recordingId);
+    assert.equal(reopened.shared.calls[1].bytes, '原声');
+    assert.equal(store.rows.size, 0);
+  }
+});
+
+test('等转写时页面还在处理，不抢着补传；被关掉后重开再补', async () => {
+  const waiting = memoryDb(), first = await voiceClient(waiting);
+  first.run('fetch = () => new Promise(() => {}); void voiceFinish(false)');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(waiting.rows.size, 1, '等网络之前就留好了');
+  first.shared.offline = false;
+  await first.run('flushOutbox()');
+  assert.deepEqual(first.paths(), [], '这一页还在处理，不抢着补传');
+  assert.equal((await first.run('localCards()')).length, 0);
+  const reopened = await voiceClient(waiting);
+  reopened.shared.offline = false;
+  await reopened.run('flushOutbox()');
+  assert.deepEqual(reopened.paths(), ['POST /recordings', 'PUT /api/v1/recordings/ID/segments/1']);
+  assert.equal(waiting.rows.size, 0);
+});
+
+test('服务器听不出文字：点一下录的留着原声，按住说话仍不留；本机存不下时不卡住', async () => {
+  for (const tap of [true, false]) {
+    const store = memoryDb(), app = await voiceClient(store, { tap });
+    app.shared.offline = false;
+    app.shared.speechResponse = { data: { text: '' } };
+    await app.run('voiceFinish(false)');
+    assert.equal(app.run('voiceSession'), null);
+    assert.match(app.shared.notices.join(''), /没有听清/);
+    assert.equal(store.rows.size, tap ? 1 : 0);
+    if (tap) assert.equal([...store.rows.values()][0].noSpeech, true);
+  }
+  const store = memoryDb(), app = await voiceClient(store);
+  store.full = true;
+  await app.run('voiceFinish(false)');
+  assert.equal(app.run('voiceSession'), null);
+  assert.deepEqual(app.shared.notices, ['录音没传上去，请检查网络后重试。']);
+});
+
+test('录满 10 分钟自动停，定时器晚了也按 10 分钟上报；到点同时手点只存一次', async () => {
+  const store = memoryDb(), app = await voiceClient(store, { text: '合成字幕', ageMs: 600120 });
+  app.shared.offline = false;
+  app.shared.saved = [];
+  app.run(`saveVoiceNote = async (text, held) => {
+      shared.saved.push(held.durationMs);
+      await recordingLibraryHooks().archiveHeld({ ...held, text, noteId: 'note-1' });
+      return 'saved';
+    };
+    voiceSession.recorder = { state: 'inactive', mimeType: 'audio/webm' };
+    const sendAudio = fetch;
+    fetch = async (url, init) => { if (url.endsWith('/transcribe')) shared.sentMs = init.headers['X-Audio-Duration-Ms']; return sendAudio(url, init); };
+    voiceArmLimit(voiceSession);`);
+  const ending = app.run('voiceSession.limit.fn(); voiceFinish(false)');
+  await ending;
+  for (let i = 0; i < 50 && app.run('!!voiceSession'); i++) await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(app.shared.saved, [600000]);
+  assert.equal(app.shared.sentMs, '600000');
+  assert.equal(app.shared.calls.find(call => call.path === '/recordings').body.duration_ms, 600000);
+  assert.equal(app.shared.calls.filter(call => call.path === '/recordings').length, 1);
+  assert.equal(store.rows.size, 0);
+
+  app.run(`take(); voiceSession.recordingAt = Date.now() - 300; const waits = [], timer = setTimeout;
+    setTimeout = (fn, ms) => { waits.push(ms); return timer(fn, ms); }; voiceArmLimit(voiceSession); shared.wait = waits[0]; setTimeout = timer;`);
+  assert.ok(app.shared.wait <= 599700, '从开麦算起，不重新等足十分钟');
+});
+
+test('开关还没问到时录的也留下，明确关着才不留', async () => {
+  for (const [flag, kept] of [[null, 1], [true, 1], [false, 0]]) {
+    const store = memoryDb(), app = await voiceClient(store);
+    app.run(`state.recordingLibrary = ${flag}`);
+    await app.run('voiceFinish(false)');
+    assert.equal(store.rows.size, kept, String(flag));
+  }
 });

@@ -563,7 +563,7 @@ async function webFixture({liveOnTime = true, transcript = '整段录音的文�
       webUploads.push({url, headers:init.headers, type:init.body.type});
       return Response.json({data:{text:${JSON.stringify(transcript)}}});
     };
-    editFloatingNote = text => saved.push(text);`);
+    saveVoiceNote = async text => { saved.push(text); return 'saved'; };`);
   await f.run('voiceStart({clientY:250, pointerId:1})');
   await tick();
   // The captions connected right after the microphone opened, or late (then the whole recording is transcribed).
