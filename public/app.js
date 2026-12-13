@@ -26397,8 +26397,8 @@ async function startServiceWorker({
     else page.dispatchEvent(new page.CustomEvent("haoduoyu:sync-request", { detail: { source: "native-online" } }));
   });
   try {
-    registration = await serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
     announce();
+    registration = await serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
     notice2();
     watchInstall();
     listen(registration, "updatefound", watchInstall);
