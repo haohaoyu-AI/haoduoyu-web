@@ -16264,7 +16264,18 @@ async function rename(id2) {
   await refresh(false, () => sameUser() && current4(next) && matchingRow()?.title === saved.title);
 }
 function install() {
-  registerRecordingLibrary({ openSheet, startDiary, archiveHeld, holdVoice, linkVoice, releaseVoice, flushVoices: flushOutbox, ensureTab, render, clearHeader });
+  registerRecordingLibrary({
+    openSheet,
+    startDiary,
+    archiveHeld,
+    holdVoice,
+    linkVoice,
+    releaseVoice,
+    flushVoices: flushOutbox,
+    ensureTab,
+    render,
+    clearHeader
+  });
   if (installed || typeof document === "undefined") return;
   installed = true;
   if (hasLectureBridge()) {
