@@ -846,6 +846,13 @@ const recordingLibraryRelease=Object.freeze({
   baseline:'09aad175-a082-49c0-befc-505646259f5e',
   bytes:4028667,sha256:'2f34408e4220fdca69e146f2cbe869c13558577a3c9ad236aae65eca5618b305',
   label:'production-recording-library-337'});
+// #345, website 96. Only the exact merge, successful push CI and live website 95 qualify.
+const driveArchiveRelease=Object.freeze({
+  commit:'716a5765fbb67f365702e63ddd661026d7e48343',
+  baseline:'4cdd41e3-591b-4ece-8136-975a8954884e',
+  ci:49070734860,bytes:4173678,sha256:'a783b8f5cc57dca14db1af502189a1deb1f53c97a05da2ad161948dc61b617d5',
+  label:'production-drive-archive-345'});
+const ciRelease=commit=>commit===driveArchiveRelease.commit?driveArchiveRelease:releases[commit];
 const acceptedRelease=commit=>commit===recordingLibraryRelease.commit?recordingLibraryRelease:
   commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
@@ -960,7 +967,7 @@ const acceptedRelease=commit=>commit===recordingLibraryRelease.commit?recordingL
   commit===dataTrendsRelease.commit?dataTrendsRelease:
   commit===openaiReviewRelease.commit?openaiReviewRelease:
   commit===productionRestore.commit?productionRestore:
-  commit===previousProductionRelease.commit?previousProductionRelease:releases[commit];
+  commit===previousProductionRelease.commit?previousProductionRelease:ciRelease(commit);
 function requirePinnedSource(release) {
   if(release.tree&&(!/^[0-9a-f]{40}$/.test(release.commit||'')||!/^[0-9a-f]{40}$/.test(release.tree)))
     deny('The exact verified remote production source commit and tree must be pinned before release.');
@@ -984,7 +991,7 @@ export function validateRequest(env) {
   return release;
 }
 export async function verifyCI(commit,{request=fetch,token}={}) {
-  const release=releases[commit];if(!release)deny('Unknown release.');
+  const release=ciRelease(commit);if(!release)deny('Unknown release.');
   const response=await request(`https://api.github.com/repos/${repository}/actions/runs/${release.ci}`,{
     headers:{Accept:'application/vnd.github+json',...(token?{Authorization:`Bearer ${token}`}:{})},
     redirect:'error',signal:AbortSignal.timeout(30000)});
