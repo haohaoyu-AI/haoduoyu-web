@@ -162,57 +162,6 @@ test('预连成功：按下直接用现成连接，马上开始收音，空闲�
   assert.equal(f.shared.peers[0].channel.readyState, 'open');
 });
 
-test('麦克风接上时请 OpenAI 换成边说边出字的模型：预连空等不发，被拒不算字幕失败，开关关掉不发', async () => {
-  const update = { type: 'session.update', event_id: 'haoduoyu_live_model', session: { type: 'transcription', audio: { input: {
-    transcription: { model: 'gpt-live-transcribe', languages: ['zh-cn'] }, turn_detection: null } } } };
-  const sent = f => JSON.parse(JSON.stringify(f.shared.sent));
-  const hear = (f, event) => f.run(`voiceSession.channel.dispatchEvent(Object.assign(new Event('message'), { data: ${
-    JSON.stringify(JSON.stringify(event))} }))`);
-  const words = { type: 'conversation.item.input_audio_transcription.delta', item_id: 't1', delta: '今天下午去公园' };
-
-  const warm = await preconnectFixture();
-  await until(() => warm.shared.posts.length === 1 && warm.run('voiceWarm && voiceWarm.holder.ready'), 'warm connection');
-  assert.equal(warm.shared.sent.length, 0, '预连空等时不换模型，也不发别的');
-  await warm.run('voiceStart({clientY: 80, pointerId: 1})');
-  assert.deepEqual(sent(warm), [update], '按下、麦克风接上时只发这一条');
-  hear(warm, { type: 'session.updated' });
-  hear(warm, words);
-  assert.equal(painted(warm), '可以说了|今天下午去公园');
-  hear(warm, { type: 'error', error: { code: 'something_else' } });
-  assert.equal(warm.run('voiceSession.failedLive'), true, '换成之后再来的报错，照旧算字幕失败');
-
-  // OpenAI 不认识这个模型时，报错里不带我们的编号。留在原来的会话，字照旧出。
-  const refused = await preconnectFixture();
-  await until(() => refused.shared.posts.length === 1 && refused.run('voiceWarm && voiceWarm.holder.ready'), 'warm connection');
-  await refused.run('voiceStart({clientY: 80, pointerId: 1})');
-  hear(refused, { type: 'error', error: { type: 'invalid_request_error', code: 'model_not_found' } });
-  assert.equal(refused.run('voiceSession.failedLive === false && voiceSession.live === true'), true, '被拒不算字幕失败');
-  hear(refused, words);
-  assert.equal(painted(refused), '可以说了|今天下午去公园');
-  hear(refused, { type: 'error', error: { code: 'something_else' } });
-  assert.equal(refused.run('voiceSession.failedLive'), true, '只放过答复换模型的那一条报错');
-
-  // 参数被拒时报错带编号，来得再晚也认得出。
-  const late = await preconnectFixture();
-  await until(() => late.shared.posts.length === 1 && late.run('voiceWarm && voiceWarm.holder.ready'), 'warm connection');
-  await late.run('voiceStart({clientY: 80, pointerId: 1})');
-  hear(late, words);
-  hear(late, { type: 'error', error: { type: 'invalid_request_error', code: 'invalid_value', event_id: 'haoduoyu_live_model' } });
-  assert.equal(late.run('voiceSession.failedLive === false && voiceSession.live === true'), true);
-
-  // 没有预连、按下才建连接：连上后同样发一次。
-  const fresh = await preconnectFixture({ flag: false });
-  await fresh.run('voiceStart({clientY: 80, pointerId: 1})');
-  await until(() => fresh.run('!!(voiceSession && voiceSession.live)'), 'fresh live connection');
-  assert.deepEqual(sent(fresh), [update]);
-
-  const off = await preconnectFixture();
-  off.run('VOICE_LIVE_MODEL_ENABLED = false');
-  await until(() => off.shared.posts.length === 1 && off.run('voiceWarm && voiceWarm.holder.ready'), 'warm connection');
-  await off.run('voiceStart({clientY: 80, pointerId: 1})');
-  assert.equal(off.shared.sent.length, 0, '开关关掉：和原来一样，一条也不发');
-});
-
 test('预连时手机有震动桥就用它，不再走页面的 vibrate', async () => {
   const f = await preconnectFixture({ bridge: true });
   await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm'), 'warm connection');

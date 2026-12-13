@@ -51,15 +51,6 @@ let VOICE_PRECONNECT_ENABLED = true;
 const VOICE_WARM_IDLE_MS = 2 * 60 * 1000, VOICE_WARM_RETRY_MS = 15000, VOICE_WARM_RETRY_MAX = 1, VOICE_WARM_NEAR_PX = 160;
 // The commit sent on release carries this id, so OpenAI's answer to it can be told apart from other errors.
 const COMMIT_EVENT_ID = 'haoduoyu_release_commit';
-// 网站侧开关 (2026-12-13)。服务器建的转写会话是 gpt-4o-mini-transcribe 加停顿检测：要等说话停下约半秒才开始出字，
-// 一口气说 8 秒，就 8 秒多见不到一个字。开着时：麦克风接上连接的那一刻，请 OpenAI 把这次会话换成边说边出字的
-// gpt-live-transcribe（它不用停顿检测，结束时由页面提交，和下面松手、再点一下时发的提交是同一个）。
-// 换不成就留在原来的会话，照旧停顿后出字，录音和保存都不受影响。预连空等时不换，那时没有音频，也不计费。
-// 计费：gpt-live-transcribe 按送进去的音频算，每分钟约 0.017 美元。改成 false 再发一版网站，就回到原来的走法。
-let VOICE_LIVE_MODEL_ENABLED = true;
-const LIVE_MODEL_EVENT_ID = 'haoduoyu_live_model';
-const LIVE_MODEL_SESSION = { type: 'transcription', audio: { input: {
-  transcription: { model: 'gpt-live-transcribe', languages: ['zh-cn'] }, turn_detection: null } } };
 const recovering = new Set(); // recordings the App handed back on its own, retried without the progress line
 let voiceSession = null, voiceMounted = false;
 let voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
@@ -250,25 +241,6 @@ function voiceCreateSession() {
   return s;
 }
 
-/** Ask for word-by-word captions on this take. OpenAI answers with session.updated, or with an error when it refuses. */
-function voiceAskLiveModel(s) {
-  if (!VOICE_LIVE_MODEL_ENABLED) return;
-  try {
-    s.channel.send(JSON.stringify({ type: 'session.update', event_id: LIVE_MODEL_EVENT_ID, session: LIVE_MODEL_SESSION }));
-    s.modelAsked = true;
-  } catch { /* 发不出去就留在原来的会话 */ }
-}
-
-/** True for OpenAI's refusal of that request. Only some refusals carry our id (an unknown model does not), so the
- *  first error before the answer counts too: nothing else can fail before any audio has been transcribed. */
-function voiceLiveModelRefused(s, event) {
-  if (event.type === 'session.updated') { s.modelAsked = false; return false; }
-  if (event.type !== 'error' || voiceCommitRefused(event)) return false;
-  if (event.error?.event_id !== LIVE_MODEL_EVENT_ID && !s.modelAsked) return false;
-  s.modelAsked = false;
-  return true;
-}
-
 /** OpenAI refused the commit sent on release, normally because a pause had just committed everything already. */
 function voiceCommitRefused(event) {
   return event.type === 'error' && (event.error?.code === 'input_audio_buffer_commit_empty'
@@ -288,8 +260,6 @@ export function voiceSettled(s) {
 function voiceOnEvent(s, raw) {
   if (s.captureClosed) return;
   let event; try { event = JSON.parse(raw); } catch { return; }
-  // 没换成边说边出字的模型：不算字幕失败，留在原来的会话。
-  if (voiceLiveModelRefused(s, event)) return;
   const refused = voiceCommitRefused(event);
   if (!s.streamRequested && !refused && ['error','conversation.item.input_audio_transcription.failed'].includes(event.type)) {
     s.failedLive=true;s.live=false;s.liveReason='E1';voicePaint();return;
@@ -559,7 +529,6 @@ async function voiceConnectLive(s, headers) {
     return;
   }
   if (s.streamRequested || s.done || s.failedLive) return;
-  voiceAskLiveModel(s);
   s.live = true; s.liveAt = Date.now(); noteLive(s, 'connected'); voicePaint();
 }
 
@@ -974,7 +943,6 @@ async function voiceUseWarm(s) {
     s.liveConnectMs = w.holder.liveConnectMs;
     s.liveSession = w.holder.liveSession || '';
     w.holder.adopted = s;
-    voiceAskLiveModel(s);
     await voiceAttachMic(s);
     if (s.done || voiceSession !== s) { voiceStopAll(s); return true; }
     if (!voiceLiveStillOpen(s)) throw liveFailure('P1');
