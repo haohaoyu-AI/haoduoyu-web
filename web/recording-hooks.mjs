@@ -6,6 +6,10 @@ export const voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!st
 const hooks = {
   openSheet() {},
   archiveHeld() {},
+  holdVoice() {},
+  linkVoice() {},
+  releaseVoice() {},
+  flushVoices() {},
   ensureTab() {},
   render() {},
   clearHeader() {},

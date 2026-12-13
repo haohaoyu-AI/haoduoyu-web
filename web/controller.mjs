@@ -35,6 +35,7 @@ const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
+import {recordingLibraryHooks} from "./recording-hooks.mjs";
 import {loadWidgetTags} from "./pages/widget-tags.mjs";
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
@@ -310,10 +311,11 @@ function loadRecordingFlag(initEpoch) {
   let pending, retryTimer, retryMs = 10000, stopped = false;
   const clearRetry = () => {
     clearTimeout(retryTimer);
-    if (native) window.removeEventListener('online', probe);
+    window.removeEventListener?.('online', probe);
   };
   cancelRecordingProbe = () => { stopped = true; clearRetry(); pending?.abort(); };
-  state.recordingLibrary = false;
+  // 没问到之前先保留本机原声，只有明确关停才算关闭。
+  if (state.recordingLibrary !== true) state.recordingLibrary = null;
   // A working Wi-Fi connection does not imply the site is reachable. Bind the last
   // verified account immediately, even while the request is still waiting on a proxy.
   if (native) bindLecture(null, true);
@@ -321,17 +323,22 @@ function loadRecordingFlag(initEpoch) {
     clearRetry();
     if (stopped || !active() || pending) return;
     const controller = pending = new AbortController();
-    const timer = setTimeout(() => controller.abort(), native ? 5000 : 800);
+    const timer = setTimeout(() => controller.abort(), native ? 5000 : 10000);
     try {
       const flag = await api('/recordings/enabled', { signal: controller.signal,
         headers: native ? { 'X-Recording-Client': 'android-v1' } : {} });
       if (stopped || !active() || controller.signal.aborted) return;
-      if (native && typeof flag?.enabled !== 'boolean') throw new Error('录音开关暂不可用');
+      if (typeof flag?.enabled !== 'boolean') throw new Error('录音开关暂不可用');
       state.recordingLibrary = flag?.enabled === true;
       if (bindLecture(flag) === false) throw new Error('暂未收到手机录音开关');
       if (state.page === 'notes') paintDailyNotesPage();
+      else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
     } catch (error) {
-      if (stopped || !active() || !native) return;
+      if (stopped || !active()) return;
+      if (!native) {
+        if (state.recordingLibrary === null) window.addEventListener('online', probe, { once: true });
+        return;
+      }
       if (error?.status === 401 || error?.status === 403) {
         unbindLecture();
         if (state.page === 'notes') paintDailyNotesPage();
