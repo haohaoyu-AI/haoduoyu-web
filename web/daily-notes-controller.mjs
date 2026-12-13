@@ -1609,16 +1609,6 @@ export async function saveVoiceNote(text, held, expected, warning) {
   return voice.confirmed && item.phase === 'saved' ? 'saved' : 'draft';
 }
 
-/** 说话按钮在编辑框那一行。刚点开「写一条」就去说话的，存好后编辑框还空着：收起来（等于点一下「取消」），
- *  让刚存的那条露出来。编辑框里写了字、选了标签，或者是在改旧的一条，就不动。 */
-export function collapseBlankNoteEditor() {
-  const category = dailyNotesRouteCategory(), date = dailyNotesRouteDate();
-  const {active, revision} = editorViews.page(category, date);
-  const item = active && active !== 'legacy' ? entryStores.get(category)?.entry(active) : null;
-  if (!item || item.version || item.localVersion || item.pending || item.composing || item.draft.trim() || item.labels.length) return;
-  editorViews.requestCollapse(category, date, active, revision, {explicit: true}); paintDailyNotesPage();
-}
-
 // A replay after a lost response uses the same entry ID and save receipt.
 export async function saveRecordedNote(id, text, date) {
   const saved = await apiNetwork('/note-entries/' + encodeURIComponent(id), { method: 'PUT',

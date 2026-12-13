@@ -488,7 +488,7 @@ function paintList(withDetail = true) {
     if (ui.archiveError) list.innerHTML += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
     applyRecordingMetrics(list);
   } else if (!items.length) {
-    list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。点「录一段」，或在 App 的碎碎念点「＋ 写一条」，再点话筒。'}</p>`;
+    list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。点「录一段」，或在手机上点一下大按钮。'}</p>`;
   } else {
     list.innerHTML = groups.map(day => {
       const visible = (day.items || []).filter(item => ui.filter === 'all' || item.mode === ui.filter);
@@ -1045,7 +1045,7 @@ function paintSheet() {
         <label>麦克风<select class="input" aria-label="麦克风"><option>默认麦克风</option></select>
         </label></div>` : ''}
       <div class="rl-modal-foot"><span class="rl-note">${draft.mode === 'long' ? (state.lectureScope ? '可以锁屏录音。' : '网页最长 60 分钟。')
-        : '想边说边出字：在 App 的碎碎念点「＋ 写一条」，再点话筒。'}</span>
+        : '想边说边出字：在 App 的碎碎念点一下大按钮。'}</span>
         <button class="btn" type="button" data-rl-action="close-sheet">取消</button>
         <button class="btn primary" type="button" data-rl-action="start">${icon('mic', 18)}开始录音</button></div>
     </div>` : `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-sheet" role="dialog" aria-modal="true">
@@ -1054,7 +1054,7 @@ function paintSheet() {
       ${cards}
       <div class="rl-start"><button class="rl-start-btn" type="button" data-rl-action="start" aria-label="开始录音">${icon('mic', 32, 2)}</button>
         <span class="rl-start-label">点一下开始${startName}</span></div>
-      <div class="rl-hint">${icon('hand', 16, 1.8)}想边说边出字：App 碎碎念点「＋ 写一条」，再点话筒</div>
+      <div class="rl-hint">${icon('hand', 16, 1.8)}想边说边出字：在 App 碎碎念点一下大按钮</div>
     </div>`;
 }
 function closeSheet() {

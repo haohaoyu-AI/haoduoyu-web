@@ -4,9 +4,8 @@ import { nativePcmStream } from './core/native-record-pcm.mjs';
 import { nativeRecordStorage } from './core/native-record-storage.mjs';
 import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
 import { navigate } from './controller.mjs';
-import { collapseBlankNoteEditor, notesIdentityNow, saveRecordedNote, saveVoiceNote } from './daily-notes-controller.mjs';
+import { notesIdentityNow, saveRecordedNote, saveVoiceNote } from './daily-notes-controller.mjs';
 import { recordingLibraryHooks, voiceOwner } from './recording-hooks.mjs';
-import { setVoiceDock } from './voice-dock.mjs';
 import { haptic } from './core/touch-feedback.mjs';
 import { toast } from './ui/toast.mjs';
 import { pickVoiceMimeType } from './core/voice-input.mjs';
@@ -20,8 +19,6 @@ import { pickVoiceMimeType } from './core/voice-input.mjs';
 // tap the button again to save, or 取消 on the overlay to drop it. Up to VOICE_TAP_MAX_MS; leaving the App saves what was said.
 // 2026-12-13：录音库打开后，点一下曾改成弹出选择面板，那条路没有边说边出字。现在点一下仍走这里，原声照样进录音库；
 // 日记和长录音从「碎碎念 → 录音 → 录一段」进。
-// 2026-12-14：按钮不再浮在页面上（主人反馈它盖着内容，打字不方便）。它待在碎碎念编辑框那一行、发送的左边；
-// 没有打开的编辑框时不显示。按住说话、点一下开录、再点一下保存，都和原来一样。
 
 const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6000;
 // A long take is transcribed again after release. Give that request 90 seconds, then keep the captions.
@@ -56,7 +53,6 @@ let voiceSession = null, voiceMounted = false;
 let voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
 let voiceWarmHold = false, voiceWarmPaused = false, voiceWarmAgain = false, voiceWarmDeadline = 0, voiceWarmFlight = null;
 let voiceButtonOnScreen = true;
-let voiceButtonEl = null, voiceRow = null;
 
 export function appVoiceAvailable() {
   return typeof window !== 'undefined' && typeof window.HaoduoyuApp?.version === 'string';
@@ -99,42 +95,8 @@ function voiceOverlay() {
   return box;
 }
 
-/** 按钮该待在哪：编辑框那一行；没有那一行就收起来。录着的时候不搬动它（按住时搬走会收不到松手）。
- *  只有点按录音还在录、那一行却看不见了（收起了编辑框、换了页面），才临时浮出来，好让人点一下保存。 */
-function voiceHome() {
-  const button = voiceButtonEl;
-  if (!button?.classList) return;
-  if (voiceSession && !voiceSession.done) {
-    const gone = button.isConnected === false || button.getClientRects?.().length === 0;
-    if (gone && voiceSession.tap && !voiceSession.saving) { document.body.append(button); button.classList.add('is-floating'); }
-    return;
-  }
-  button.classList.remove('is-floating');
-  const row = voiceRow?.isConnected ? voiceRow : null;
-  if (row && button.parentNode !== row) row.insertBefore(button, row.querySelector('.note-entry-send'));
-  else if (!row && button.parentNode !== document.body) document.body.append(button);
-}
-function voiceDock(row) {
-  voiceRow = row || null;
-  voiceHome();
-}
-/** 字幕卡片放在按钮上方或下方里更宽的一边，高度收到碰不着按钮。按钮浮着时用原来的位置。 */
-function voicePlaceOverlay(box, button) {
-  if (!box.style) return;
-  const rect = button?.classList?.contains('is-floating') ? null : button?.getBoundingClientRect?.();
-  box.classList.toggle('is-docked', Boolean(rect?.height));
-  box.classList.remove('is-top');
-  if (!rect?.height) { box.style.maxHeight = ''; return; }
-  const below = box.getBoundingClientRect().bottom - rect.bottom;
-  box.classList.add('is-top');
-  const above = rect.top - box.getBoundingClientRect().top;
-  box.classList.toggle('is-top', above >= below);
-  box.style.maxHeight = Math.max(88, Math.round(Math.max(above, below) - 12)) + 'px';
-}
-
 function voicePaint() {
   if (nativeBridge()) paintNativeUploads();
-  voiceHome();
   const box = voiceOverlay(), button = document.getElementById('app-voice-button');
   if (!voiceSession || voiceSession.identity !== notesIdentityNow()) {
     box.hidden = true; button?.classList.remove('is-recording', 'is-cancel', 'is-tap', 'is-ready');
@@ -164,7 +126,6 @@ function voicePaint() {
   box.querySelector('.app-voice-cancel').hidden = !tap;
   box.classList.toggle('is-tap', tap);
   box.classList.toggle('is-cancel', voiceSession.cancelling);
-  voicePlaceOverlay(box, button);
   if (newWords) box.scrollTop = box.scrollHeight;
   button?.classList.toggle('is-recording', !voiceSession.saving);
   button?.classList.toggle('is-cancel', voiceSession.cancelling);
@@ -1151,7 +1112,6 @@ async function voiceSaveText(text, held = null) {
       if (active()) toast('未能打开碎碎念，请手动进入。', true);
     }
     if (!active()) return;
-    collapseBlankNoteEditor(); // 空着的编辑框收起来，刚存的这条才看得见
     if (result === 'saved') { haptic(); toast(held ? '文字已存进碎碎念' : '已存进碎碎念'); }
     else if (result === 'queued') toast('已存本机，待同步');
     else if (result === 'cached') toast('仅在本机缓存，请联网核对。');
@@ -1251,7 +1211,6 @@ function voiceWatchButton(button) {
     voiceButtonOnScreen = entries.some(entry => entry.isIntersecting && entry.intersectionRatio > 0);
     if (voiceButtonOnScreen && !was) { voiceWarmHold = false; voiceScheduleWarm(); }
     else if (!voiceButtonOnScreen && was) voiceCancelWarm();
-    if (!voiceButtonOnScreen) voiceHome(); // 那一行被换掉时按钮跟着离开了页面，接回来收好
   });
   try { observer.observe(button); } catch { voiceButtonOnScreen = true; }
 }
@@ -1306,11 +1265,7 @@ export function mountAppVoiceButton() {
   button.addEventListener('pointerup', voiceOnUp);
   button.addEventListener('pointercancel', voiceOnUp);
   button.addEventListener('contextmenu', event => event.preventDefault());
-  // 先收在页面里（不显示）；碎碎念页画出编辑框那一行时再搬进去。
   document.body.append(button);
-  voiceButtonEl = button;
-  setVoiceDock(voiceDock);
-  voiceDock(document.querySelector?.('#notes-active-entry:not([hidden]) .note-entry-actions'));
   voiceWatchButton(button);
   document.addEventListener('visibilitychange', voiceOnHidden);
   if (voicePreconnectOn()) document.addEventListener('pointermove', voiceNearButton);
