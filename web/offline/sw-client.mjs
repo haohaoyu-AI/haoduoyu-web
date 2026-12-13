@@ -107,9 +107,8 @@ export async function startServiceWorker({
     else page.dispatchEvent(new page.CustomEvent('haoduoyu:sync-request', { detail: { source: 'native-online' } }));
   });
   try {
-    announce();
     registration = await serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
-    notice();watchInstall();
+    announce();notice();watchInstall();
     listen(registration, 'updatefound', watchInstall);
     listen(page, 'online', () => { registration.update().catch(() => {}); });
     listen(document, 'visibilitychange', () => {

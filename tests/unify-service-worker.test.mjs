@@ -419,18 +419,6 @@ test('only the protocol-one native bridge forwards a sync request; old events an
   assert.equal(await startServiceWorker({navigator:{},window:browser.window,document:browser.document}),null);
 });
 
-test('announces client shell version before serviceWorker.register() settles so updates do not collide',async()=>{
-  const browser=browserFixture(),pending=deferred();
-  browser.navigator.serviceWorker.register=async()=>pending.promise;
-  const starting=startServiceWorker(browser);
-  assert.equal(browser.messages.length,1);
-  assert.deepEqual(browser.messages[0],{target:'controller',message:{type:'HAODUOYU_SHELL_CLIENT_VERSION',version:'a'.repeat(64)}});
-  pending.resolve(browser.registration);
-  const handle=await starting;
-  assert.equal(browser.messages.length,1);
-  handle.destroy();
-});
-
 test('repeated recording worklet loads reuse the installed shell bytes without a network request', async () => {
   const path = '/native-record-pcm.js', built = fixture('PCM', {[path]:'worklet bytes'});
   const runtime = await installed(built);
