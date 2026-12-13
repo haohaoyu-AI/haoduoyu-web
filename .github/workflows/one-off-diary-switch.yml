@@ -1,0 +1,32 @@
+name: One-off diary page switch (temporary)
+# 临时工作流：只在这个临时分支上跑，用完连分支一起删。只加或只去掉 DIARY_PAGE 一个变量。
+on:
+  push:
+    branches: [ops/diary-page-on-20261213]
+permissions:
+  contents: read
+concurrency:
+  group: haoduoyu-cloudflare-production
+  cancel-in-progress: false
+jobs:
+  op:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: cloudflare-production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Run the one-off step
+        env:
+          ONE_OFF_MODE: status
+          EXPECTED_ACTIVE: 716c44e4-cdfc-4106-b847-5424c41618de
+          EXPECTED_WORKER_SHA256: eafcf8ef0d950e27a550fcf433a4168edd89ccd98ef582ed0bcf21f1679d6cc1
+          EXPECTED_COMMIT: 4f21d500b648dabe75753ba98f3a48a43d9a98ae
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+        run: node .github/one-off/diary-switch.mjs
