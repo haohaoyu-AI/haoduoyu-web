@@ -5,7 +5,6 @@ export const voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!st
 
 const hooks = {
   openSheet() {},
-  startDiary() {},
   archiveHeld() {},
   holdVoice() {},
   linkVoice() {},

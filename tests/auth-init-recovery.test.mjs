@@ -74,22 +74,6 @@ test('没问到录音库开关时记成未知，联网后再问一次；明确�
   }
 });
 
-test('直接打开日记地址时先等开关第一问的结果，再画首屏',async()=>{
-  const app=client(),seen=[];let release;
-  Object.assign(app.context.location,{href:'http://localhost/?page=diary',search:'?page=diary'});
-  app.context.fakeApi=async path=>{
-    if(path==='/recordings/enabled'){await new Promise(resolve=>{release=resolve;});return {enabled:true,diaryPage:true};}
-    return path==='/auth/me'?{id:'public',username:'public',publicBusiness:true}:[];
-  };
-  app.context.fakeShell=()=>seen.push(app.run('state.diaryPage'));
-  app.run('api=fakeApi;renderLogin=renderInitializationError=()=>{};renderShell=fakeShell');
-  const started=app.run('init()');
-  for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(seen,[],'开关没回来之前不画首屏，免得日记地址先落到内容复盘');
-  release();await started;
-  assert.deepEqual(seen,[true]);
-});
-
 test('retry screen escapes an error message and wires the actual retry control',()=>{
   const app=client();let clicked=0;app.context.retryCallback=()=>clicked++;
   app.run('stopPageEntry=()=>{};closePopover=()=>{};renderInitializationError("<img src=x onerror=alert(1)>",retryCallback)');

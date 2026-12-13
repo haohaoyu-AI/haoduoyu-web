@@ -118,7 +118,7 @@ run_drive_archive() (
 
 两个目录的搜索项都返回命中句 snippet 和命中字段 match_field（title、body、transcript 或 organized），长句截取匹配点附近的文字，非搜索时两者为 null。摘要在正文开头 1280 字中取可读部分，最多 90 字加省略号。命中句来自原文，可能包含 Markdown 标记。务必按文本显示，例如 textContent，禁止作为 HTML 插入。date 只接受完整有效日期，和年月、待核互斥。
 
-归档录音列表含 drive_path 和 audio，与详情格式一致。网站原有 /api/v1/recordings 的条目，只在原录音归属、来源和类型都对得上，双向回执都已验收，且归档当前可公开读取时，才多带一个归档目录编号 archive_id。合并卡片、打开详情和改名后回听，都只用 archive_id 查 /recordings/{archive_id}，再按 audio 中的 URL 顺序播放。drive_path、标题或日期相同都不合并，也不代找原声。没有 archive_id 时两边分开显示，网站那条提示暂无原声，原因可能是尚未同步、未关联、已删除、被撤下或待验收。drive_path 只用于显示和搬运端核对，不能证明归属或授权。路径请原样保留根目录名，无 gdrive: 前缀或尾斜杠。
+归档录音列表含 drive_path 和 audio，与详情格式一致。网站原有 /api/v1/recordings 的条目已带 drive_path。按相同路径去重，遇到 AUDIO_ARCHIVED 时用 drive_path 精确查找，按 audio 中的 URL 顺序播放。查不到可能尚未同步、未关联、已删除、被撤下或待验收，统一提示暂不可用。多个同名目录需核对，别凭日期或标题猜是哪条。路径不能证明归属或授权。路径请原样保留根目录名，无 gdrive: 前缀或尾斜杠。
 
 两个目录均支持 year、month、pending、q、limit（默认 50，最多 100）、offset。pending=1 与年月互斥。不带日期条件时包含待核。q 最长 120 个 UTF-16 单元，按原文连续匹配，英文 ASCII 忽略大小写，百分号和下划线只匹配自身。返回 items 和 next，下一页传 offset=next，null 表示结束。目录含 id、kind、source、date（待核为 null）、weekday、title、score、category、duration_ms、audio_count。
 
