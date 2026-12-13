@@ -49,6 +49,9 @@ function bindingsSnapshot(bindings) {
       // The API intentionally cannot return secret values. Inherit by name/type;
       // never replace a redacted secret with an empty or dashboard-visible value.
       keys(binding,['name','type'],'binding.secret_text.fields');
+    }else if(binding.type==='ai'&&binding.name==='RECORDING_FREE_AI') {
+      // Only preserve the existing lecture binding. No provisioning or changes to the billing gate.
+      keys(binding,['name','type'],'binding.ai.fields');
     }else if(binding.type==='d1') {
       // Stable API renamed id to database_id; Wrangler still uses id. These
       // are the same existing database, never a request to provision/rebind it.

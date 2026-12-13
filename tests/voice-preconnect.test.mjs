@@ -460,3 +460,34 @@ test('录音库关着时，按下马上开麦，和现在的按住说话一样',
   assert.equal(f.timers.has(400), false, 'the library delay is not armed when the flag is off');
 });
 
+
+test('录课时暂停预连，点大按钮只回到课程，结束后恢复预连', async () => {
+  const f = await preconnectFixture();
+  await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm'), 'warm connection');
+  armLibrary(f);
+  f.run("state.lectureActive = true; window.dispatchEvent(new Event('haoduoyu:lecture-change'))");
+  assert.equal(f.run('!!voiceWarm || voicePreconnectOn()'), false);
+  pressButton(f, 'pointerdown');
+  pressButton(f, 'pointerup');
+  assert.equal(f.shared.opened, 1);
+  assert.equal(f.shared.mics, 0);
+  assert.equal(f.run('!!voiceSession'), false);
+  f.run("state.lectureActive = false; window.dispatchEvent(new Event('haoduoyu:lecture-change'))");
+  await until(() => f.shared.posts.length === 2 && f.run('!!voiceWarm'), 'warm connection after lecture');
+});
+
+test('打开录音面板时不能顺带点中新弹出的开始按钮，第二次按下和键盘仍可用', async () => {
+  const {guardPanelTap} = await import('../web/native-lecture.mjs');
+  const layer = new EventTarget();
+  guardPanelTap(layer);
+  let started = 0;
+  layer.addEventListener('click', () => started++);
+  const click = detail => layer.dispatchEvent(new CustomEvent('click', {detail, cancelable:true}));
+  assert.equal(click(1),false);
+  assert.equal(started,0);
+  assert.equal(click(0),true);
+  assert.equal(started,1);
+  layer.dispatchEvent(new Event('pointerdown'));
+  assert.equal(click(1),true);
+  assert.equal(started,2);
+});
