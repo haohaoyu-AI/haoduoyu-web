@@ -1,5 +1,5 @@
 /* Build replaces only the marked configuration. This file never caches itself. */
-const SHELL_CONFIG = /* HAODUOYU_SHELL_START */ {"version":"3acd6852498723cfcadfa5c456b3c500f5f0e42f2512bf5a0c4c7713385557f0","assets":[{"url":"/","sha256":"b85822314de96e57aa851601f217ba1ae795d2ec945771b949893ef3187d4025"},{"url":"/app.js","sha256":"cb3859febaa0c2ae63b58c68b48847c8867a39195cf7f31e62d560b08e944ba8"},{"url":"/favicon.svg","sha256":"3e8f3efa9f1c0001145ff4f7f1f736c0feb815182e2a448b00f0d7b73238cb6b"},{"url":"/glass.css","sha256":"d1857c96c4e11520681adf3f496bb1f10c060b8f2146c5a0247e342dc8d6d565"},{"url":"/manifest.webmanifest","sha256":"034b819e31f888594801f3e9cca53cfc599c3128d7055d3dc069ec46b24d659b"},{"url":"/memos.css","sha256":"4cf73e31139972728b0565453fbdd912ecc367bb80a361e98301cd00b6dd1293"},{"url":"/mobile.css","sha256":"0e312c1d84f3478be23f3a8c9210f74b0e1ff34c4c26f2805ab38a4e9e5c3234"},{"url":"/native-record-pcm.js","sha256":"dd7fa157a119632fe9ea2a0e6456b5917adb32b8ed467a95f08ccf70b30360a1"},{"url":"/offline.css","sha256":"4b9aebdc7c676e434f21d36ce5c1a2b19af68d182cd6aa0d7e4db385aa9fed87"},{"url":"/review.css","sha256":"98fde11a1ec38cd9b360a080bac61740aeb961af9ba0145fb246614925d1c1fa"},{"url":"/skin-init.js","sha256":"ea066e58764c0ff3ff419d68e4afdc69f8285b2910b5e2341abfcb82fdb68302"},{"url":"/style.css","sha256":"9688f42878b4e0b45204ad6f138773d843e2d140b30610c5ecbb49a16b7c2164"},{"url":"/sw-update.css","sha256":"8a9500d0a0b8cdb2543704b28e1dba99b029afb0af3725434b3448bd3239cd23"},{"url":"/tokens.css","sha256":"491b4047ed75838071808d83795f779a7aca01346119ff18c8294c5e1ddd5e7b"},{"url":"/workbench.css","sha256":"50c35329b2df9a10a7c98c1d828acec24e9bc5aa25b0a3ce5d38f17e34699a8b"}]} /* HAODUOYU_SHELL_END */;
+const SHELL_CONFIG = /* HAODUOYU_SHELL_START */ {"version":"0e39d0175f12976b743e635d253c8c0da77b07faab31c4893931d95cdbdb8e29","assets":[{"url":"/","sha256":"8d02af1d4c9208b51b8b3a133e04e2c02b3a0f982632dd22c7376842fb375a7b"},{"url":"/app.js","sha256":"eb5987d1277088021041f8538cf088354bd74a167cfcccd88a59d6cc7dedd147"},{"url":"/favicon.svg","sha256":"3e8f3efa9f1c0001145ff4f7f1f736c0feb815182e2a448b00f0d7b73238cb6b"},{"url":"/glass.css","sha256":"d1857c96c4e11520681adf3f496bb1f10c060b8f2146c5a0247e342dc8d6d565"},{"url":"/manifest.webmanifest","sha256":"034b819e31f888594801f3e9cca53cfc599c3128d7055d3dc069ec46b24d659b"},{"url":"/memos.css","sha256":"4cf73e31139972728b0565453fbdd912ecc367bb80a361e98301cd00b6dd1293"},{"url":"/mobile.css","sha256":"0e312c1d84f3478be23f3a8c9210f74b0e1ff34c4c26f2805ab38a4e9e5c3234"},{"url":"/native-record-pcm.js","sha256":"dd7fa157a119632fe9ea2a0e6456b5917adb32b8ed467a95f08ccf70b30360a1"},{"url":"/offline.css","sha256":"4b9aebdc7c676e434f21d36ce5c1a2b19af68d182cd6aa0d7e4db385aa9fed87"},{"url":"/review.css","sha256":"98fde11a1ec38cd9b360a080bac61740aeb961af9ba0145fb246614925d1c1fa"},{"url":"/skin-init.js","sha256":"ea066e58764c0ff3ff419d68e4afdc69f8285b2910b5e2341abfcb82fdb68302"},{"url":"/style.css","sha256":"9688f42878b4e0b45204ad6f138773d843e2d140b30610c5ecbb49a16b7c2164"},{"url":"/sw-update.css","sha256":"8a9500d0a0b8cdb2543704b28e1dba99b029afb0af3725434b3448bd3239cd23"},{"url":"/tokens.css","sha256":"491b4047ed75838071808d83795f779a7aca01346119ff18c8294c5e1ddd5e7b"},{"url":"/workbench.css","sha256":"50c35329b2df9a10a7c98c1d828acec24e9bc5aa25b0a3ce5d38f17e34699a8b"}]} /* HAODUOYU_SHELL_END */;
 
 (() => {
   'use strict';
@@ -125,12 +125,16 @@ const SHELL_CONFIG = /* HAODUOYU_SHELL_START */ {"version":"3acd6852498723cfcadf
     // No clients.claim(): installing for the first time must not take over a
     // document that has already loaded some files from the network.
   }
+  let updating = false;
   async function refresh(asset, generation) {
     try {
       const response = await verifiedAsset(asset);
       await (await caches.open(cacheName(generation))).put(requestKey(asset.url), response);
     } catch (error) {
-      if (error.message === 'SHELL_HASH_MISMATCH') await self.registration.update().catch(() => {});
+      if (error.message === 'SHELL_HASH_MISMATCH' && !updating && !self.registration?.installing && !self.registration?.waiting) {
+        updating = true;
+        try { await self.registration.update(); } catch {} finally { updating = false; }
+      }
     }
   }
   async function shellResponse(event, url, navigation) {
@@ -160,11 +164,30 @@ const SHELL_CONFIG = /* HAODUOYU_SHELL_START */ {"version":"3acd6852498723cfcadf
     return path === '/api/v1' || path.startsWith('/api/v1/') ||
       ['/health', '/auth', '/login', '/logout'].some(prefix => path === prefix || path.startsWith(prefix + '/'));
   }
-  // Activate only after every shell asset passes its integrity check. Existing
-  // documents are not claimed or reloaded: their pinned assets and any
-  // unsaved editor state remain intact. New navigations get the new shell.
-  self.addEventListener('install', event => event.waitUntil(install().then(() => self.skipWaiting())));
-  self.addEventListener('activate', event => event.waitUntil(activate()));
+  let activating = false, skipTimer = null;
+  function clearSkipTimer() {
+    if (skipTimer !== null && typeof clearTimeout === 'function') clearTimeout(skipTimer);
+    skipTimer = null;
+  }
+  function scheduleSkipWaiting() {
+    clearSkipTimer();
+    if (activating || typeof setTimeout !== 'function') return;
+    skipTimer = setTimeout(() => {
+      skipTimer = null;
+      if (activating) return;
+      if (self.serviceWorker && self.serviceWorker.state !== 'installed') return;
+      Promise.resolve(self.skipWaiting()).catch(() => {});
+    }, 300);
+  }
+  // Activate only after every shell asset passes its integrity check and the
+  // install job settles so queued client registration messages cannot race
+  // active worker shutdown. Existing documents stay pinned; new navigations get the new shell.
+  self.addEventListener('install', event => event.waitUntil(install().then(scheduleSkipWaiting)));
+  self.addEventListener('activate', event => {
+    activating = true;
+    clearSkipTimer();
+    event.waitUntil(activate());
+  });
   self.addEventListener('fetch', event => {
     const url = new URL(event.request.url);
     if (url.origin !== ORIGIN) return;
@@ -185,7 +208,9 @@ const SHELL_CONFIG = /* HAODUOYU_SHELL_START */ {"version":"3acd6852498723cfcadf
     try { if (new URL(source.url).origin !== ORIGIN) return; } catch { return; }
     if (event.data?.type === 'HAODUOYU_SHELL_CLIENT_VERSION')
       event.waitUntil(pin(source.id, event.data.version));
-    if (event.data?.type === 'HAODUOYU_SHELL_ACTIVATE')
+    if (event.data?.type === 'HAODUOYU_SHELL_ACTIVATE') {
+      clearSkipTimer();
       event.waitUntil(self.skipWaiting()); // Retain compatibility with older update buttons.
+    }
   });
 })();
