@@ -1,0 +1,87 @@
+--- a/src/haoduoyu_archive/recording_sync.py
++++ b/src/haoduoyu_archive/recording_sync.py
+@@ -139,6 +139,13 @@
+     return SyncError(status, code)
+
+
++class DiaryItems(list):
++    """Preserve existing recording iteration; the typed input is never an audio item."""
++    def __init__(self, items, typed):
++        super().__init__(items)
++        self.typed_input = typed
++
++
+ class RecordingSyncClient:
+     """One instance per run. Every request gets a fresh signature and nonce."""
+
+@@ -257,6 +264,8 @@
+         items = data.get("items") if isinstance(data, dict) else None
+         if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
+             raise SyncUnavailable(200, "UNEXPECTED_SHAPE")
++        if route.startswith("/recording-sync/diary/") and data.get("input") is not None:
++            return DiaryItems(items, data["input"])
+         return items
+
+     def pending(self) -> list[dict]:
+--- a/src/haoduoyu_archive/recording_diary.py
++++ b/src/haoduoyu_archive/recording_diary.py
+@@ -17,7 +17,7 @@
+ import json
+ from collections import Counter
+ from dataclasses import dataclass, field
+-from datetime import date
++from datetime import date, datetime, timedelta, timezone
+
+ from haoduoyu_archive.diary import DiaryBlock, build_obsidian_filename, explicit_oral_score
+ from haoduoyu_archive.errors import ArchiveError
+@@ -89,8 +89,41 @@
+     counts: Counter = field(default_factory=Counter)
+
+
++def add_typed_input(result, raw, day, manifest):
++    if raw is None:
++        return
++    source_id = "diary-input:" + day.isoformat()
++    try:
++        if not isinstance(raw, dict) or raw.get("date") != day.isoformat():
++            raise ValueError()
++        body = raw["text"]
++        if not isinstance(body, str) or not body.strip() or type(raw["version"]) is not int or raw["version"] < 1:
++            raise ValueError()
++        stamp = datetime.fromisoformat(raw["updated_at"].replace("Z", "+00:00"))
++        if stamp.tzinfo is None or stamp.astimezone(timezone(timedelta(hours=8))).date() != day:
++            raise ValueError()
++        block = DiaryBlock(day, source_id, "碎碎念", stamp.isoformat(), body, None, "？")
++    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
++        result.reviews.append((None, "invalid"))
++        result.counts["invalid_input"] += 1
++        return
++    # Keep a single stable identity. A later edit must not silently replace a manual Drive edit.
++    prior = manifest.conn.execute("SELECT day, block_hash FROM diary_blocks WHERE source_id=?",
++                                  (source_id,)).fetchall()
++    if prior:
++        if any(row[0] != day.isoformat() or row[1] != block.block_hash for row in prior):
++            result.reviews.append((None, "changed"))
++            result.counts["changed"] += 1
++        else:
++            result.counts["already_placed"] += 1
++        return
++    result.blocks.append(block)
++    result.counts["typed_input"] += 1
++
++
+ def plan_day(raw_items: list, day: date, manifest, others: list[DiaryBlock] = ()) -> DayResult:
+     result = DayResult()
++    add_typed_input(result, getattr(raw_items, "typed_input", None), day, manifest)
+     texts = {normalized(block.body): block.source_id for block in others if block.kind == "录音" and block.body.strip()}
+     seen: set[str] = set()
+     for raw in raw_items:
+@@ -230,6 +263,8 @@
+             report["status"] = "partial"
+             continue
+         if len(pages) != 1:
++            if result.counts["typed_input"]:
++                add_review(KIND, REVIEW["no_page" if not pages else "ambiguous_page"], day=day)
+             for item in result.items.values():
+                 add_review(KIND, REVIEW["no_page" if not pages else "ambiguous_page"], note_id=item.id, day=day)
+             report["days"].append({**entry, "action": "no_page" if not pages else "ambiguous_page"})

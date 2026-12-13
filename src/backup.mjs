@@ -11,6 +11,7 @@ import {reportText} from './ai-reports.mjs';
 import {RECURRENCES} from '../shared/todo-period.mjs';
 import {ensureFocusSchema} from './focus-schema.mjs';
 import {ensureRecordingSchema} from './recording-schema.mjs';
+import {scopedRecordingReceipts} from './recording-links.mjs';
 
 // Explicit columns/order prevent a supplied backup from injecting identifiers.
 // Sessions and throttle windows are intentionally not restored: restored users
@@ -544,9 +545,9 @@ export async function exportBackupFromRead(store,sourceRevision,{todoUserId}={})
   for(const [name,fields] of Object.entries(set)) {
     if(Object.hasOwn(found,name)){tables[name]=found[name];continue;}
     if(name==='idempotency'&&todoUserId!==undefined) {
-      const prefix='review-publication:';
-      tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE substr(actor,1,?)<>? OR actor=? ORDER BY rowid`,
-        prefix.length,prefix,prefix+todoUserId);
+      const prefix='review-publication:',diary='diary-input:';
+      tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE (substr(actor,1,?)<>? OR actor=?) AND (substr(actor,1,?)<>? OR actor=?) ORDER BY rowid`,
+        prefix.length,prefix,prefix+todoUserId,diary.length,diary,diary+todoUserId);
       continue;
     }
     if(name==='recording_segments'||name==='recording_lectures') {
@@ -559,6 +560,7 @@ export async function exportBackupFromRead(store,sourceRevision,{todoUserId}={})
     tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)}${scoped?' WHERE user_id=?':''} ORDER BY rowid`,
       ...(scoped?[todoUserId]:[]));
   }
+  if(todoUserId!==undefined)tables.idempotency=scopedRecordingReceipts(tables.idempotency,tables.recordings??[],todoUserId);
   if(!tables.recording_lectures?.length)delete tables.recording_lectures;
   const data={format:tables.recording_lectures?lectureBackupFormat:hasRecordings?recordingBackupFormat:hasFocus?focusBackupFormat:hasDiaryTitles?diaryBackupFormat:archiveBackupFormat,source_revision:sourceRevision,
     exported_at:new Date().toISOString(),tables};

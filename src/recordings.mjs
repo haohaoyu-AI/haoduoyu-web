@@ -2,6 +2,7 @@
 // 音频不进这张表，走 recording-audio 那一层。随手记若已经带了转写，这里不再转第二次。
 import {NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-level.mjs';
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
+import {diaryInput,handleDiaryInput} from './diary-inputs.mjs';
 import {createHash} from 'node:crypto';
 import {LECTURE_MS,LECTURE_FILES,FREE_WAIT,lectureCapable,lectureJoin,lectureColumns,fileLimit,
   checkLectureFiles,transcribeLecture,organizeLecture,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY} from './native-lecture.mjs';
@@ -14,6 +15,7 @@ import {bodyFor,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {ensureRecordingSchema} from './recording-schema.mjs';
+import {confirmRecording,markRecording,mayBeArchived,preventRecordingReplay} from './recording-links.mjs';
 import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mjs';
 import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from './recording-organize.mjs';
 
@@ -132,7 +134,13 @@ export async function recordingFlag(db,request,env,origin) {
 async function segmentsOf(db,id) {
   return (await db.prepare('SELECT seq,start_ms,duration_ms,audio_key,bytes,status,transcript,model,attempts,error,updated_at FROM matrix_recording_segments WHERE recording_id=? ORDER BY seq').bind(id).all()).results;
 }
+const appLecture=row=>row.source==='app'&&row.mode==='long';
+const protectedDelete=row=>row.deleted_at&&(mayBeArchived(row)||appLecture(row));
 function view(row,segments,detail) {
+  if(protectedDelete(row))return {
+    id:row.id,mode:row.mode,source:row.source,business_day:row.business_day,started_at:row.started_at,
+    deleted_at:row.deleted_at,version:row.version,status:row.status,status_label:recordingStatusLabel(row,0),
+  };
   // 旧网页会把 done 且没有关联编号的随手记自动写入。只向它展示待确认态。
   if(row.mode==='note'&&row.status==='done'&&!row.note_entry_id&&row.transcript)row={...row,status:'failed',error:SAVE_NOTE};
   let organized=null;
@@ -605,13 +613,14 @@ async function dropAudio(env,id) {
 }
 async function purgeOld(db,env,owner) {
   const cutoff=Date.now()-KEEP_MS;
-  const rows=(await db.prepare('SELECT id FROM matrix_recordings WHERE user_id=? AND deleted_at IS NOT NULL AND deleted_at<? ORDER BY deleted_at LIMIT 10').bind(owner,cutoff).all()).results;
+  const rows=(await db.prepare('SELECT id,user_id,source,mode,status,drive_state FROM matrix_recordings WHERE user_id=? AND deleted_at IS NOT NULL AND deleted_at<? ORDER BY deleted_at LIMIT 10').bind(owner,cutoff).all()).results;
   for(const row of rows) {
     if(!await dropAudio(env,row.id))continue;
     try {
       await mutate(db,async store=>{
+        markRecording(store,row,true); // 兼顾升级前已经放进最近删除的记录。
         store.queue('DELETE FROM matrix_recording_segments WHERE recording_id=?',row.id);
-        store.queue('DELETE FROM matrix_recordings WHERE id=? AND user_id=? AND deleted_at IS NOT NULL',row.id,owner);
+        store.queue('DELETE FROM matrix_recordings WHERE id=? AND user_id=? AND deleted_at<?',row.id,owner,cutoff);
         store.expectChange();
         return {actor:null,response:null};
       });
@@ -684,6 +693,8 @@ async function listRecordings(db,request,env,origin,owner) {
   if(deleted){sql+=' AND deleted_at IS NOT NULL AND deleted_at>=?';args.push(Date.now()-KEEP_MS);}
   else {sql+=' AND deleted_at IS NULL AND business_day>=? AND business_day<=?';args.push(start,end);}
   if(mode){sql+=' AND mode=?';args.push(mode);}
+  if(deleted&&q)sql+=` AND coalesce(drive_state,'')<>'done' AND NOT (source='app' AND mode='long')
+    AND NOT (status='done' AND mode IN ('diary','long') AND coalesce(drive_state,'') IN ('pending','failed'))`;
   if(q){sql+=" AND (ifnull(title,'') LIKE ? ESCAPE '\\' OR ifnull(transcript,'') LIKE ? ESCAPE '\\')";args.push(like,like);}
   sql+=' ORDER BY business_day DESC, started_at DESC LIMIT 1000';
   const rows=(await db.prepare(sql).bind(...args).all()).results;
@@ -733,7 +744,8 @@ async function createRecording(db,request,env,origin,owner) {
   const now=Date.now();
   const status=report||noteId&&transcript?'done':'recording';
   const drive=report?'done':input.mode==='note'?'none':'pending';
-  await writeRow(db,request,env,origin,store=>{
+  await writeRow(db,request,env,origin,async store=>{
+    await preventRecordingReplay(store,input.id);
     store.queue('INSERT INTO matrix_recordings(id,user_id,mode,source,title,started_at,duration_ms,business_day,day_basis,status,error,attempts,transcript,organized,note_entry_id,audio_store,audio_type,audio_bytes,drive_state,drive_path,version,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,?,?,?,?,?,NULL,0,?,?,?,?,?,0,?,?,1,?,?,NULL)',
       input.id,owner,input.mode,source,title,input.started_at,duration,day,basis,status,transcript,organized?JSON.stringify(organized):null,noteId,
       report?'drive':'none',report?'audio/mpeg':null,drive,report?report.drivePath:null,now,now);
@@ -918,11 +930,12 @@ function hashList(body,row) {
   }
   return body.segments;
 }
-async function markArchived(db,owner,id,drivePath) {
+async function markArchived(db,owner,row,drivePath) {
   await mutate(db,async store=>{
     store.queue("UPDATE matrix_recordings SET drive_state='done',drive_path=?,audio_store='drive',updated_at=? WHERE id=? AND user_id=? AND status='done' AND deleted_at IS NULL",
-      drivePath,Date.now(),id,owner);
+      drivePath,Date.now(),row.id,owner);
     store.expectChange();
+    confirmRecording(store,row);
     return {actor:null,response:null};
   });
 }
@@ -962,7 +975,7 @@ async function confirmArchived(db,env,owner,row,body) {
   } else if(hashes.length!==1||hashes[0].sha256!==body.sha256) {
     throw hashes.length>1?fail(409,'AUDIO_SEGMENTED','多段录音要按段提交校验和'):fail(409,'AUDIO_HASH_MISMATCH','音频校验和与缓存不一致');
   }
-  await markArchived(db,owner,row.id,path);
+  await markArchived(db,owner,row,path);
   if(!await dropAudio(env,row.id))throw fail(500,'AUDIO_CLEANUP_FAILED','归档已记下，缓存还没删干净，请再确认一次');
   return json({id:row.id,drive_state:'done',drive_path:path,audio_store:'drive'});
 }
@@ -986,16 +999,17 @@ async function handleSync(db,request,route,env,origin) {
       ?`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode IN ('diary','long') AND status='done' AND drive_state IN ('pending','failed') ORDER BY started_at,id`
       :`SELECT ${columns} FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND mode='diary' AND business_day=? AND status='done' ORDER BY started_at,id`;
     const rows=(await db.prepare(sql).bind(...(pending?[owner]:[owner,diary[1]])).all()).results;
-    if(!rows.length)return json({items:[]});
     // 搬运端用整份清单核对回执。编号只占一个参数，避免触发 D1 的 100 个参数上限。
     const ids=rows.map(item=>item.id);
     const {results:segs}=await db.prepare(`SELECT recording_id,seq,start_ms,duration_ms,bytes FROM matrix_recording_segments
       WHERE recording_id IN (SELECT value FROM json_each(?)) ORDER BY recording_id,seq`).bind(JSON.stringify(ids)).all();
     const byRecording=Map.groupBy(segs,seg=>seg.recording_id);
-    return json({items:rows.map(item=>syncItem(item,byRecording.get(item.id)))});
+    const input=diary?await diaryInput(storeFor(db),owner,diary[1]):null;
+    return json({items:rows.map(item=>syncItem(item,byRecording.get(item.id))),...(input?.text.trim()?{input}:{})});
   }
   const {row}=await load(db,owner,(syncAudio||audio||archived)[1]);
   if(row.mode==='note')throw fail(404,'NOT_FOUND','随手记不进 Drive');
+  if((audio||syncAudio)&&row.deleted_at)throw fail(404,'NOT_FOUND','没有这条录音');
   if(syncAudio)return segmentAudioResponse(db,env,row,Number(syncAudio[2]),request.headers.get('range'));
   if(audio)return audioResponse(db,env,row,request.headers.get('range'));
   let body;
@@ -1006,6 +1020,7 @@ async function handleSync(db,request,route,env,origin) {
 export async function handleRecordings(db,request,route,env,origin) {
   if(route.startsWith('/recording-sync'))return handleSync(db,request,route,env,origin);
   await ensureRecordingSchema(db);
+  if(route.endsWith('/transcript'))return handleDiaryInput(db,request,route,env,origin,view);
   const {owner}=await editor(db,request,env,origin,!['GET','HEAD'].includes(request.method));
   if(route==='/recordings'&&request.method==='GET')return listRecordings(db,request,env,origin,owner);
   if(route==='/recordings'&&request.method==='POST')return createRecording(db,request,env,origin,owner);
@@ -1030,6 +1045,15 @@ export async function handleRecordings(db,request,route,env,origin) {
     }
   }
   const loaded=await load(db,owner,id,segment?Number(segment[2]):undefined);
+  if(protectedDelete(loaded.row)&&action?.[2]!=='restore') {
+    // editor 已授权，load 已限定站内归属。安卓补传先核对开录时间，再检查删除标志。
+    if(one&&request.method==='GET'&&appLecture(loaded.row)&&request.headers.get('origin')===origin&&
+       request.headers.get('x-recording-client')==='android-v1') {
+      const {id,started_at,deleted_at}=loaded.row;
+      return json({id,started_at,deleted_at});
+    }
+    throw fail(404,'NOT_FOUND','没有这条录音');
+  }
   if(segmentAudio) {
     if(request.method!=='GET')throw fail(404,'NOT_FOUND','录音接口不存在');
     return segmentAudioResponse(db,env,loaded.row,Number(segmentAudio[2]),request.headers.get('range'));
@@ -1063,8 +1087,11 @@ export async function handleRecordings(db,request,route,env,origin) {
     if(!loaded.row.deleted_at)throw fail(409,'NOT_DELETED','这条录音不在最近删除里');
     if(Date.now()-loaded.row.deleted_at>KEEP_MS)throw fail(410,'EXPIRED','已经超过 30 天，找不回来了');
     await writeRow(db,request,env,origin,store=>{
-      store.queue('UPDATE matrix_recordings SET deleted_at=NULL,version=version+1,updated_at=? WHERE id=? AND user_id=? AND deleted_at IS NOT NULL',Date.now(),id,owner);
+      const now=Date.now();
+      store.queue('UPDATE matrix_recordings SET deleted_at=NULL,version=version+1,updated_at=? WHERE id=? AND user_id=? AND version=? AND deleted_at=? AND deleted_at>=?',
+        now,id,owner,loaded.row.version,loaded.row.deleted_at,now-KEEP_MS);
       store.expectChange();
+      markRecording(store,loaded.row,false);
     });
     const saved=await load(db,owner,id);
     return json(view(saved.row,saved.segments,true));
@@ -1096,9 +1123,13 @@ export async function handleRecordings(db,request,route,env,origin) {
     keysOf(input,['version']);
     if(!Number.isSafeInteger(input.version)||input.version!==loaded.row.version)throw fail(409,'VERSION_CONFLICT','录音已更新，请刷新后再改');
     const now=Date.now();
-    await writeRow(db,request,env,origin,store=>{
+    await writeRow(db,request,env,origin,async store=>{
+      // 搬运确认可能已把 drive_state 改为 done，但不会推进录音版本。按本次写事务重新读。
+      const row=await store.get('SELECT id,user_id,mode,source,status,drive_state,deleted_at,version FROM matrix_recordings WHERE id=? AND user_id=?',id,owner);
+      if(!row||row.deleted_at||row.version!==input.version)throw fail(409,'VERSION_CONFLICT','录音已更新，请刷新后再改');
       store.queue('UPDATE matrix_recordings SET deleted_at=?,version=version+1,updated_at=? WHERE id=? AND user_id=? AND version=? AND deleted_at IS NULL',now,now,id,owner,input.version);
       store.expectChange();
+      markRecording(store,row,true);
     });
     const saved=await load(db,owner,id);
     return json(view(saved.row,saved.segments,true));

@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {fixture} from './harness.mjs';
+import {ensureRecordingSchema} from '../src/recording-schema.mjs';
 import {exportBackup, restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {digest, stable} from '../src/security.mjs';
 import {createSourceInventory, verifyBackupInventory, verifyRestoredInventory} from '../scripts/migration-inventory.mjs';
@@ -78,4 +79,24 @@ test('offline CLI restores only an isolated target and never prints private inpu
   await assert.rejects(exec(process.execPath, args, {cwd: new URL('../', import.meta.url)}), error =>
     error.code === 1 && !error.stderr.includes('SYNTHETIC-PRIVATE-CANARY') && !error.stdout.includes('SYNTHETIC-PRIVATE-CANARY'));
   assert.equal((await source.db.prepare('SELECT count(*) AS n FROM matrix_todos').first()).n, 1);
+});
+
+test('0034 archive stays outside both v22 and v23 inventories when Android lectures are enabled', async t => {
+  const {db} = await fixture(t);
+  await ensureRecordingSchema(db);
+  await db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,title,drive_path,audio_json,fingerprint)
+    VALUES('demo','diary','obsidian','demo','demo','[]','demo')`).run();
+  const check = async format => {
+    const backup = await exportBackup(db);
+    const inventory = await createSourceInventory(db);
+    assert.equal(backup.data.format, format);
+    assert.equal(Object.hasOwn(inventory.tables, 'drive_archive'), false);
+    assert.equal(verifyBackupInventory(backup, inventory).verified, true);
+  };
+  await check('haoduoyu-matrix-d1-v22');
+  const id = randomUUID();
+  await db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,status,drive_state)
+    SELECT ?,id,'long','app','done','done' FROM matrix_users LIMIT 1`).bind(id).run();
+  await db.prepare('INSERT INTO matrix_recording_lectures(recording_id,final_count) VALUES(?,36)').bind(id).run();
+  await check('haoduoyu-matrix-d1-v23');
 });

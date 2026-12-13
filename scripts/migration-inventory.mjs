@@ -67,8 +67,11 @@ export async function createSourceInventory(db) {
       schema.some(row => row.name === 'matrix_daily_work_notes') ? v8RestoredTables :
       schema.some(row => row.name === 'matrix_memo_groups') ? v7RestoredTables : v6RestoredTables;
     const tables = [...restored, ...resetTables];
-    // The private one-page mirror is a rebuildable cache of Drive, not an exportable backup table.
-    assert.deepEqual(schema.map(row => row.name).filter(name=>name!=='matrix_private_one_page'&&(hasLectures||name!=='matrix_recording_lectures')).sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
+    // Drive mirrors stay outside business backups. Only populated lectures require v23.
+    const exported = schema.map(row => row.name).filter(name =>
+      name !== 'matrix_private_one_page' && name !== 'matrix_drive_archive' &&
+      (hasLectures || name !== 'matrix_recording_lectures'));
+    assert.deepEqual(exported.sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
     const result = {};
     for (const name of tables) {
       const rows = (await db.prepare('SELECT * FROM matrix_' + name).all()).results;
