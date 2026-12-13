@@ -1035,11 +1035,7 @@ async function transcribeBlob(blob, durationMs) {
   return text.trim();
 }
 async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech, mode, owner) {
-  // 每次发音频前都看一眼：换了账号，或等答复时本人已经删掉，就不发。
-  const checkSend = () => {
-    if (owner && owner !== voiceOwner()) throw new DOMException('账号已切换', 'AbortError');
-    if (droppedVoices.has(id)) throw new DOMException('录音已删掉', 'AbortError');
-  };
+  const checkOwner = () => { if (owner && owner !== voiceOwner()) throw new DOMException('账号已切换', 'AbortError'); };
   const activity = mode === 'diary' && durationMs <= 55000 ? await recordingActivity(blob).catch(() => null) : null;
   if (activity) level = Math.max(level || 0, activity.peak);
   else if (level === null) level = await recordingLevel(blob).catch(() => undefined);
@@ -1051,7 +1047,7 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
     const headers = { ...authHeaders(), 'Content-Type': contentTypeOf(blob), 'X-Audio-Sha256': hash, 'X-Audio-Bytes': String(blob.size),
       'X-Segment-Start-Ms': String(startMs), 'X-Segment-Duration-Ms': String(durationMs) };
     for (let at = 0; at < blob.size; at += RECORDING_PART_BYTES) {
-      checkSend();
+      checkOwner();
       const response = await recordingFetch(url + '/parts/' + at / RECORDING_PART_BYTES,
         { method: 'PUT', credentials: 'same-origin', headers, body: blob.slice(at, at + RECORDING_PART_BYTES) });
       if (!response.ok) {
@@ -1060,7 +1056,7 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
       }
     }
   }
-  checkSend();
+  checkOwner();
   const res = await recordingFetch(url, {
     method: 'PUT', credentials: 'same-origin',
     headers: {
