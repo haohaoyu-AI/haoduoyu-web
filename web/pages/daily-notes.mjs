@@ -4,6 +4,7 @@ import {dailyNotesToday, dailyNotesRouteCategory} from '../core/daily-notes-stat
 import {noteDraftNeedsAttention} from '../core/notes-editor-view.mjs';
 import {paintNoteSuggestion} from './note-suggest.mjs';
 import {renderNotesMonthMarkup} from '../notes-month-controller.mjs';
+import {dockVoiceButton} from '../voice-dock.mjs';
 
 function legacyEditorMarkup() {
   return '<article id="notes-legacy-card" class="note-entry note-entry-editing notes-legacy-card" hidden>' +
@@ -289,6 +290,7 @@ function paintActiveEditor(root, store, active, legacy, confirmId, labels, label
     if (host.firstElementChild !== node) host.replaceChildren(node);
     paintEntryEditor(node, item, confirmId, labels, labelsVerified);
   }
+  dockVoiceButton(item ? nodes.get(active).querySelector('.note-entry-actions') : null);
   root.querySelector('#notes-legacy-card').hidden = active !== 'legacy';
   paintDailyNotes(root, legacy, {compatibility: true, editing: active === 'legacy'});
 }
