@@ -1,4 +1,3 @@
-import { bindLecture, unbindLecture, hasLectureBridge } from './native-lecture.mjs';
 import { beginPageRequests, isRequestAbort } from "./core/requests.mjs";
 import { api } from "./core/api.mjs";
 import { retryUntil } from "./core/retry-after.mjs";
@@ -35,8 +34,8 @@ const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
-import {recordingLibraryHooks} from "./recording-hooks.mjs";
 import {loadWidgetTags} from "./pages/widget-tags.mjs";
+import {recordingLibraryHooks} from "./recording-hooks.mjs";
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
@@ -303,60 +302,22 @@ export function syncBusy() {
 function editingOutsideTodos() {
   return Boolean($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft());
 }
-let cancelRecordingProbe;
 function loadRecordingFlag(initEpoch) {
-  cancelRecordingProbe?.();
-  const native = hasLectureBridge(), id = state.me?.id;
-  const active = () => initEpoch === runtime.sessionEpoch && id === state.me?.id;
-  let pending, retryTimer, retryMs = 10000, stopped = false;
-  const clearRetry = () => {
-    clearTimeout(retryTimer);
-    window.removeEventListener?.('online', probe);
-  };
-  cancelRecordingProbe = () => { stopped = true; clearRetry(); pending?.abort(); };
-  // 没问到之前先保留本机原声，只有明确关停才算关闭。
+  // 没问到之前按能录处理，录好的原声先留本机。慢网多等一会儿，反正不挡首屏。
   if (state.recordingLibrary !== true) state.recordingLibrary = null;
-  // A working Wi-Fi connection does not imply the site is reachable. Bind the last
-  // verified account immediately, even while the request is still waiting on a proxy.
-  if (native) bindLecture(null, true);
-  async function probe() {
-    clearRetry();
-    if (stopped || !active() || pending) return;
-    const controller = pending = new AbortController();
-    const timer = setTimeout(() => controller.abort(), native ? 5000 : 10000);
-    try {
-      const flag = await api('/recordings/enabled', { signal: controller.signal,
-        headers: native ? { 'X-Recording-Client': 'android-v1' } : {} });
-      if (stopped || !active() || controller.signal.aborted) return;
-      if (typeof flag?.enabled !== 'boolean') throw new Error('录音开关暂不可用');
-      state.recordingLibrary = flag?.enabled === true;
-      if (bindLecture(flag) === false) throw new Error('暂未收到手机录音开关');
-      if (state.page === 'notes') paintDailyNotesPage();
-      else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
-    } catch (error) {
-      if (stopped || !active()) return;
-      if (!native) {
-        if (state.recordingLibrary === null) window.addEventListener('online', probe, { once: true });
-        return;
-      }
-      if (error?.status === 401 || error?.status === 403) {
-        unbindLecture();
-        if (state.page === 'notes') paintDailyNotesPage();
-        return;
-      }
-      // A timeout, DNS failure, rate limit or malformed response cannot revoke a grant.
-      // Retry on reconnection, or with backoff if Android keeps reporting "online".
-      window.addEventListener('online', probe, { once: true });
-      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-        retryTimer = setTimeout(probe, Math.max(retryMs, error?.retryAfterMs || 0));
-        retryMs = Math.min(300000, retryMs * 2);
-      }
-    } finally {
-      clearTimeout(timer);
-      pending = null;
-    }
-  }
-  void probe();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  api('/recordings/enabled', { signal: controller.signal }).then(flag => {
+    if (initEpoch !== runtime.sessionEpoch) return;
+    state.recordingLibrary = flag?.enabled === true;
+    if (state.page === 'notes') paintDailyNotesPage();
+    else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
+  }).catch(() => {
+    if (initEpoch !== runtime.sessionEpoch) return;
+    window.addEventListener('online', () => {
+      if (initEpoch === runtime.sessionEpoch && state.recordingLibrary === null) loadRecordingFlag(initEpoch);
+    }, { once: true });
+  }).finally(() => clearTimeout(timer));
 }
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
@@ -372,7 +333,7 @@ async function init({ freshLogin = false } = {}) {
     const me = await api("/auth/me");
     if (initEpoch !== runtime.sessionEpoch) return;
     state.me = me;
-    // 开关查询不挡住首屏。手机用本账号上次核准的录音权限，后台重新核对。
+    // 开关查询不挡住首屏。晚到了再补上录音标签，失败了等联网再问。
     loadRecordingFlag(initEpoch);
     sessionStarted();
     if (me.publicBusiness && new URLSearchParams(location.search).get("page") === "login") {
