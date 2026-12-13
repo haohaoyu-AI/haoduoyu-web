@@ -144,6 +144,8 @@ async function counts() {
   pub.recordings_in_recently_deleted=(await select(COUNT_SQL[2]))[0]?.n;
   pub.receipt_tables=receipts.length;
   log(pub);
+  // 第一次数之后新进来的录音：只看来自哪个端、什么状态、是在打开开关之前还是之后建的、是不是刚录的。不读内容和具体时间。
+  log({step:'counts-new-recordings',rows:await select("SELECT source,mode,status,created_at>=1797188000000 AS created_after_switch,started_at>=1797187560000 AS started_after_first_count,note_entry_id IS NOT NULL AS saved_to_notes,audio_store,count(*) AS n FROM matrix_recordings WHERE deleted_at IS NULL AND created_at>=1797187560000 GROUP BY 1,2,3,4,5,6,7")});
   if(receipts.length===1&&/^[a-z_]+$/.test(receipts[0]))
     log({step:'counts-typed-diary',rows:(await select(COUNT_SQL[3].replace('FROM idempotency','FROM "'+receipts[0]+'"')))[0]?.n});
 }
