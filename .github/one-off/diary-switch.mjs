@@ -31,6 +31,11 @@ function expectEnv(name,pattern) {const value=env[name]||'';if(!pattern.test(val
 
 // 每一步只放行这一步需要的那一次写；其余一律拒绝。
 let allowWrite=()=>false;
+// 只读核对用的查询写死在这里，只放行 SELECT，只打印数量。
+const COUNT_SQL=["SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%drive_archive%' ORDER BY name",
+  "SELECT mode,count(*) AS n FROM matrix_recordings WHERE deleted_at IS NULL GROUP BY mode ORDER BY mode",
+  "SELECT count(*) AS n FROM matrix_recordings WHERE deleted_at IS NOT NULL",
+  "SELECT count(*) AS n FROM idempotency WHERE actor LIKE 'diary-input:%'"];
 async function call(path,{method='GET',body}={}) {
   if(method!=='GET'&&!allowWrite(path,method,body))throw new Stop('WRITE_GUARD',{method});
   const headers={authorization:'Bearer '+token,accept:'application/json'};
@@ -103,6 +108,32 @@ async function status() {
   const content=await liveContent(now.active);
   pub.worker_bytes=content.bytes.length;pub.worker_sha256=content.sha256;
   pub.sha_as_expected=content.sha256===(env.EXPECTED_WORKER_SHA256||'');
+  log(pub);
+}
+
+// 只读：归档相关的表各有几行，录音和打字日记各有几条。只打印数量，不读任何内容。
+async function counts() {
+  const pub={step:'counts'};
+  const now=await scriptState();
+  if(!UUID.test(now.active||''))throw new Stop('ACTIVE_DEPLOYMENT_SHAPE');
+  const version=must(await call(base()+'/versions/'+now.active),'ACTIVE_VERSION');
+  const db=versionSnapshot(version,now.active).bindings.find(item=>item.type==='d1'&&item.name==='DB');
+  if(!UUID.test(db?.id||''))throw new Stop('DB_BINDING');
+  pub.active=now.active;
+  const path=`/accounts/${account}/d1/database/${db.id}/query`;
+  const select=async sql=>{
+    if(!/^SELECT [^;]+$/.test(sql))throw new Stop('SELECT_ONLY');
+    const body=JSON.stringify({sql});
+    allowWrite=(p,method,sent)=>p===path&&method==='POST'&&sent===body;
+    try {return must(await call(path,{method:'POST',body}),'D1_QUERY')?.[0]?.results??[];} finally {allowWrite=()=>false;}
+  };
+  const tables=(await select(COUNT_SQL[0])).map(row=>row.name);
+  if(!tables.every(name=>/^[a-z_][a-z0-9_]*$/.test(name)))throw new Stop('TABLE_NAMES');
+  pub.archive_tables={};
+  for(const name of tables)pub.archive_tables[name]=(await select(`SELECT count(*) AS n FROM "${name}"`))[0]?.n;
+  pub.recordings_live_by_mode=Object.fromEntries((await select(COUNT_SQL[1])).map(row=>[row.mode,row.n]));
+  pub.recordings_in_recently_deleted=(await select(COUNT_SQL[2]))[0]?.n;
+  pub.typed_diary_rows=(await select(COUNT_SQL[3]))[0]?.n;
   log(pub);
 }
 
@@ -207,6 +238,7 @@ async function main() {
   if(worker!=='haoduoyu-prod')throw new Stop('WORKER');
   if(!/^[\x21-\x7e]{20,1024}$/.test(token))throw new Stop('TOKEN_SHAPE');
   if(mode==='status')return status();
+  if(mode==='counts')return counts();
   if(mode==='switch-on')return republish(true);
   if(mode==='switch-off')return republish(false);
   throw new Stop('MODE');
