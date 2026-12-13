@@ -129,14 +129,18 @@ async function counts() {
     allowWrite=(p,method,sent)=>p===path&&method==='POST'&&sent===body;
     try {return must(await call(path,{method:'POST',body}),'D1_QUERY_'+asked)?.[0]?.results??[];} finally {allowWrite=()=>false;}
   };
-  const tables=(await select(COUNT_SQL[0])).map(row=>row.name).filter(name=>name.includes('drive_archive'));
+  const names=(await select(COUNT_SQL[0])).map(row=>row.name);
+  const tables=names.filter(name=>name.includes('drive_archive'));
+  const receipts=names.filter(name=>/(^|_)idempotency$/.test(name));
   if(!tables.every(name=>/^[a-z_][a-z0-9_]*$/.test(name)))throw new Stop('TABLE_NAMES');
   pub.archive_tables={};
   for(const name of tables)pub.archive_tables[name]=(await select(`SELECT count(*) AS n FROM "${name}"`))[0]?.n;
   pub.recordings_live_by_mode=Object.fromEntries((await select(COUNT_SQL[1])).map(row=>[row.mode,row.n]));
   pub.recordings_in_recently_deleted=(await select(COUNT_SQL[2]))[0]?.n;
-  pub.typed_diary_rows=(await select(COUNT_SQL[3]))[0]?.n;
+  pub.receipt_tables=receipts.length;
   log(pub);
+  if(receipts.length===1&&/^[a-z_]+$/.test(receipts[0]))
+    log({step:'counts-typed-diary',rows:(await select(COUNT_SQL[3].replace('FROM idempotency','FROM "'+receipts[0]+'"')))[0]?.n});
 }
 
 async function republish(turnOn) {
