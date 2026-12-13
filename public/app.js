@@ -14253,8 +14253,9 @@ async function transcribeBlob(blob, durationMs) {
   return text.trim();
 }
 async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeech, mode, owner2) {
-  const checkOwner = () => {
+  const checkSend = () => {
     if (owner2 && owner2 !== voiceOwner()) throw new DOMException("账号已切换", "AbortError");
+    if (droppedVoices.has(id2)) throw new DOMException("录音已删掉", "AbortError");
   };
   const activity = mode === "diary" && durationMs <= 55e3 ? await recordingActivity(blob).catch(() => null) : null;
   if (activity) level = Math.max(level || 0, activity.peak);
@@ -14273,7 +14274,7 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
       "X-Segment-Duration-Ms": String(durationMs)
     };
     for (let at = 0; at < blob.size; at += RECORDING_PART_BYTES) {
-      checkOwner();
+      checkSend();
       const response = await recordingFetch(
         url + "/parts/" + at / RECORDING_PART_BYTES,
         { method: "PUT", credentials: "same-origin", headers, body: blob.slice(at, at + RECORDING_PART_BYTES) }
@@ -14284,7 +14285,7 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
       }
     }
   }
-  checkOwner();
+  checkSend();
   const res = await recordingFetch(url, {
     method: "PUT",
     credentials: "same-origin",

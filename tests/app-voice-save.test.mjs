@@ -321,6 +321,62 @@ test('在录音库删掉待传的原声后，同一页按原文发出草稿，�
   assert.equal(store.rows.size, 0);
 });
 
+// 建档答复先压着，等删除做完再放行。
+const holdCreate = f => f.run(`const create = api;
+  api = async (path, options) => {
+    const made = await create(path, options);
+    if (path === '/recordings') await new Promise(resolve => { calls.answer = resolve; });
+    return made;
+  };`);
+
+test('首次归档等建档答复时删掉碎碎念，之后不再发原声；不删的照常上传一次', async () => {
+  for (const remove of [true, false]) {
+    const store = memoryDb(), f = await keptFixture('ok', store);
+    holdCreate(f);
+    await f.run('speak()');
+    await settle();
+    assert.deepEqual(f.calls.sent.map(row => row[0]), ['建档']);
+    if (remove) {
+      f.run(`const oldTransport = apiNetwork, oldOffline = getOfflineRuntime;
+        apiNetwork = async (path, options) => options?.method === 'DELETE'
+          ? {...firstNote(), text:firstNote().serverText, version:2, deleted:true, can_edit:true, label:null, labels_version:3,
+             created_at:firstNote().createdAt, updated_at:firstNote().updatedAt, content_hash:'deleted'} : oldTransport(path, options);
+        getOfflineRuntime = () => ({...oldOffline(), purgeUserDeletedNoteDrafts:async()=>{}})`);
+      await f.run('lifeNotes().deleteEntry(firstNote().id)');
+      await settle();
+      assert.equal(f.run('firstNote().deleted'), true);
+      assert.equal(store.rows.size, 0);
+    }
+    f.calls.answer();
+    await settle();
+    assert.deepEqual(f.calls.sent.map(row => row[0]), remove ? ['建档'] : ['建档', '原声']);
+    assert.equal(store.rows.size, 0);
+  }
+});
+
+test('重开补传等建档答复时在录音库删掉，之后不再发原声；不删的照常上传一次', async () => {
+  for (const remove of [true, false]) {
+    const store = memoryDb(), first = await keptFixture('unknown', store);
+    await first.run('speak()');
+    assert.equal(store.rows.size, 1);
+    store.note = {id:first.calls.heldId, text:'合成终稿', version:1, deleted:false};
+    const f = await keptFixture('ok', store);
+    holdCreate(f);
+    const sending = f.run('flushOutbox()');
+    await settle();
+    assert.deepEqual(f.calls.sent.map(row => row[0]), ['建档']);
+    if (remove) {
+      f.run('document.getElementById = () => null; document.querySelector = selector => selector === "#toasts" ? {append() {}, children:[]} : null;');
+      await f.run('localCards().then(rows => removeItem(rows[0]))');
+      assert.equal(store.rows.size, 0);
+    }
+    f.calls.answer();
+    await sending;
+    assert.deepEqual(f.calls.sent.map(row => row[0]), remove ? ['建档'] : ['建档', '原声']);
+    assert.equal(store.rows.size, 0);
+  }
+});
+
 test('写入后断网，核对原保存凭据和正文，确认后只归档一次', async () => {
   const {calls, finish} = await fixture('lost');
   await finish();
