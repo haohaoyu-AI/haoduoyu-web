@@ -32,7 +32,7 @@ function expectEnv(name,pattern) {const value=env[name]||'';if(!pattern.test(val
 // 每一步只放行这一步需要的那一次写；其余一律拒绝。
 let allowWrite=()=>false;
 // 只读核对用的查询写死在这里，只放行 SELECT，只打印数量。
-const COUNT_SQL=["SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%drive_archive%' ORDER BY name",
+const COUNT_SQL=["SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
   "SELECT mode,count(*) AS n FROM matrix_recordings WHERE deleted_at IS NULL GROUP BY mode ORDER BY mode",
   "SELECT count(*) AS n FROM matrix_recordings WHERE deleted_at IS NOT NULL",
   "SELECT count(*) AS n FROM idempotency WHERE actor LIKE 'diary-input:%'"];
@@ -121,13 +121,15 @@ async function counts() {
   if(!UUID.test(db?.id||''))throw new Stop('DB_BINDING');
   pub.active=now.active;
   const path=`/accounts/${account}/d1/database/${db.id}/query`;
+  let asked=0;
   const select=async sql=>{
+    pub.query=++asked;
     if(!/^SELECT [^;]+$/.test(sql))throw new Stop('SELECT_ONLY');
     const body=JSON.stringify({sql});
     allowWrite=(p,method,sent)=>p===path&&method==='POST'&&sent===body;
-    try {return must(await call(path,{method:'POST',body}),'D1_QUERY')?.[0]?.results??[];} finally {allowWrite=()=>false;}
+    try {return must(await call(path,{method:'POST',body}),'D1_QUERY_'+asked)?.[0]?.results??[];} finally {allowWrite=()=>false;}
   };
-  const tables=(await select(COUNT_SQL[0])).map(row=>row.name);
+  const tables=(await select(COUNT_SQL[0])).map(row=>row.name).filter(name=>name.includes('drive_archive'));
   if(!tables.every(name=>/^[a-z_][a-z0-9_]*$/.test(name)))throw new Stop('TABLE_NAMES');
   pub.archive_tables={};
   for(const name of tables)pub.archive_tables[name]=(await select(`SELECT count(*) AS n FROM "${name}"`))[0]?.n;
