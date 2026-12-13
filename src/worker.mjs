@@ -47,7 +47,7 @@ import {handleSpeechRealtime} from './speech-realtime.mjs';
 import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
-import {handleRecordings} from './recordings.mjs';
+import {handleRecordings,recordingFlag} from './recordings.mjs';
 
 const prefix='/api/v1';
 const revalidatedStatic=new Set(['/app.js','/style.css','/memos.css','/favicon.svg','/openapi.json','/sw.js']);
@@ -328,10 +328,7 @@ async function handle(request,env,trace) {
     if(route===RECORDING_ROUTE)
       return handleRecordingProcess(db,request,env,origin);
     // 录音库开关默认关。这个查询永远有答案，不进 /auth/me（离线身份会把多出来的字段剥掉）。
-    if(route==='/recordings/enabled'&&method==='GET'&&!url.search) {
-      const enabled=env.RECORDING_LIBRARY==='1';
-      return json({enabled,...(enabled&&env.PUBLIC_BUSINESS_MODE==='1'&&env.DIARY_PAGE==='1'?{diaryPage:true}:{})});
-    }
+    if(route==='/recordings/enabled'&&method==='GET'&&!url.search) return await recordingFlag(db,request,env,origin);
     if((route==='/recordings'||route.startsWith('/recordings/')||route.startsWith('/recording-sync'))&&env.RECORDING_LIBRARY!=='1')
       throw fail(404,'NOT_FOUND','接口不存在');
     if(route==='/recordings'||route.startsWith('/recordings/')||route.startsWith('/recording-sync'))

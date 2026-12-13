@@ -1,4 +1,5 @@
 import {entityKey} from './db.mjs';
+import {isNoteApiRow} from './notes.mjs';
 import {matchesDeletedEntry} from './retained-drafts.mjs';
 
 const fields = ['kind', 'id', 'category', 'date', 'draft', 'version', 'serverText', 'contentHash', 'label', 'labels', 'labelKnown', 'createdAt', 'updatedAt',
@@ -21,15 +22,237 @@ function safeDraft(row) {
       row.kind === 'note_entry' && !/^[a-f0-9-]{36}$/i.test(row.id)) throw new Error('本机草稿字段无效。');
   return Object.fromEntries(fields.filter(key => row[key] !== undefined).map(key => [key, structuredClone(row[key])]));
 }
-async function noteDigest(row) {
-  const value = JSON.stringify([row.id, row.category, row.date, row.draft, [...row.labels].sort()]);
+const noteDigest = row => digest(JSON.stringify([row.id, row.category, row.date, row.draft, [...row.labels].sort()]));
+async function digest(value) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+// Only a checked v3 PUT response or its matching operation receipt can retire an
+// automatic recovery. Neither a list hit nor a queued local document is evidence.
+const saveIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const sameLabels = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+export async function verifiedPut({operation, value, receipt}) {
+  if (operation?.kind !== 'put' || !saveIdPattern.test(operation.saveId) ||
+      !isNoteApiRow(value) || !value.can_edit || value.deleted || value.labels_version !== 3 ||
+      value.version !== operation.version + 1 || value.text !== operation.text || value.change_seq < 1 ||
+      value.save_id !== undefined && value.save_id !== operation.saveId ||
+      operation.labels !== undefined && !sameLabels(value.labels, operation.labels)) return false;
+  if (receipt !== null && (receipt?.found !== true || receipt.id !== value.id || receipt.version !== value.version ||
+      receipt.deleted_at !== null || receipt.change_seq !== value.change_seq || receipt.content_hash !== value.content_hash ||
+      receipt.save_id !== undefined && receipt.save_id !== operation.saveId ||
+      receipt.labels_version !== 3 || !sameLabels(receipt.labels, value.labels))) return false;
+  // Match the exact server fields and ordering used by entityHash in src/note-entries.mjs.
+  const fields = ['category','change_seq','created_at','date','deleted_at','id','text','updated_at','version'];
+  return value.content_hash === await digest(JSON.stringify(Object.fromEntries(fields.map(key => [key, value[key]]))));
+}
+// A 503 on an edit can leave the unchanged, editable base in remote after the
+// receipt check. A different version or a conflict must still be recovered.
+function matchesRetryBase(row, operation, value) {
+  const base = row.remote;
+  return isNoteApiRow(base) && base.can_edit && !base.deleted && base.id === row.id && base.category === row.category && base.date === row.date &&
+    base.version === operation.version && base.version === row.version && base.text === row.serverText && base.content_hash === row.contentHash &&
+    base.created_at === value.created_at && base.change_seq < value.change_seq && base.labels_version === 3 &&
+    Array.isArray(base.labels) && (operation.labels !== undefined || sameLabels(base.labels, row.labels));
+}
+function matchesConfirmedPut({data: row, write_id}, {operation, value}) {
+  if (!write_id || row?.kind !== 'note_entry' || row.id !== value.id || row.category !== value.category ||
+      row.date !== value.date || row.draft !== value.text || row.labelKnown !== true || !sameLabels(row.labels, value.labels) ||
+      row.label !== '' && !row.labels.includes(row.label) || row.deleted || row.localBacked || row.localQueued ||
+      row.localVersion !== row.version || row.remote && !matchesRetryBase(row, operation, value) ||
+      !['saving','unknown'].includes(row.phase) || !samePendingOperation(row.pending, operation)) return false;
+  // A reload can see the committed version before the missing receipt arrives.
+  return row.version === operation.version || row.version === value.version &&
+    row.contentHash === value.content_hash && row.serverText === value.text && row.recoveredBaseline?.version === operation.version;
+}
+// Bind the original write to this confirmation without changing the original
+// or claiming its (possibly unfinished) text was sent. Keep old stamps readable.
+const sourceStamp = (actor, source) => digest(JSON.stringify([actor, source]));
+const validStamp = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+function putStamp(actor, row, {hash, source_stamp, ancestor_stamps}) {
+  const parts = [actor, row.scope, row.key, row.write_id, row.data, hash];
+  if (source_stamp !== undefined) parts.push(source_stamp);
+  if (ancestor_stamps !== undefined) parts.push(ancestor_stamps);
+  return digest(JSON.stringify(parts));
+}
+async function needsRecovery(row, actor) {
+  const proof = row.confirmed_put;
+  if (!proof || !validStamp(proof.hash) || proof.source_stamp !== undefined && !validStamp(proof.source_stamp) ||
+      proof.ancestor_stamps !== undefined && (!proof.source_stamp || !Array.isArray(proof.ancestor_stamps) ||
+        !proof.ancestor_stamps.every(validStamp))) return true;
+  try { return proof.stamp !== await putStamp(actor, row, proof); }
+  catch { return true; }
+}
+function directSource({source, operation, value, receipt}, owner) {
+  const row = source?.data;
+  return receipt === null && source?.scope === owner && source.draft_kind === 'note_entry' && saveIdPattern.test(source.write_id) &&
+    source.key === entityKey(owner, 'draft:note_entry:' + value.id + ':' + source.draft_owner) &&
+    row?.kind === 'note_entry' && row.id === value.id && row.date === value.date && row.category === value.category &&
+    Number.isSafeInteger(row.version) && row.version >= 0 && row.version <= operation.version;
+}
+// A follow-up edit can use a different journal slot, or a fresh page with
+// no recoveredBaseline. Refresh the offline read copy, never the saved proof
+// or a queued edit. Only advance notes with an existing verified recovery.
+async function cacheFollowup(db, owner, rows, actor, value, active) {
+  for (const row of rows) {
+    if (row.data?.id !== value.id || row.data.category !== value.category || row.data.date !== value.date ||
+        !row.confirmed_put || row.data.pending?.version + 1 >= value.version || await needsRecovery(row, actor)) continue;
+    const entity_id = 'note-entry:' + value.id, key = entityKey(owner, entity_id);
+    await db.transaction(['entities'], 'readwrite', async tx => {
+      const old = await tx.get('entities', key);
+      if (!active() || old?.dirty || old?.conflict || old?.remote_missing ||
+          Math.max(old?.server?.version || 0, old?.api_server?.version || 0) >= value.version) return;
+      await tx.put('entities', {...old, key, scope:owner, entity_id, server:value, api_server:value,
+        followup_put:{version:value.version, hash:value.content_hash}, remote_missing:false, snapshot_hash:null, window_exclusion:null});
+      if (!active()) throw new Error('草稿身份范围已变化。');
+    });
+    return;
+  }
+}
+async function confirmPut({db, getScope, getGeneration, pending, draftOwner}, records, proof, actor, stillActive) {
+  const owner = getScope(), generation = getGeneration();
+  const active = () => owner === getScope() && generation === getGeneration() && stillActive();
+  if (!owner || !actor || !active()) return;
+  await Promise.all([...pending]);
+  if (!active() || !await verifiedPut(proof) || !active()) return;
+  const direct = proof.operation.uncertain !== true;
+  const rows = await records('note_entry');
+  if (!proof.cacheOnly && direct && !directSource(proof, owner)) return;
+  if (proof.value.version > 1 && active()) {
+    // A cache failure must not prevent the original receipt being marked.
+    await cacheFollowup(db, owner, rows, actor, proof.value, active).catch(() => {});
+  }
+  if (proof.cacheOnly) return;
+  const snapshots = rows.filter(row => row.scope === owner && matchesConfirmedPut(row, proof) &&
+    (!direct || row.draft_owner === draftOwner && row.key === entityKey(owner, 'draft:note_entry:' + proof.value.id + ':' + draftOwner) &&
+      row.data.phase === 'saving' && !row.data.pending.uncertain &&
+      !row.data.remote && row.data.version === proof.operation.version && row.data.recoveredBaseline?.version === row.data.version));
+  if (!active() || !snapshots.length) return;
+  const confirmation = {hash:proof.value.content_hash};
+  if (direct) {
+    confirmation.source_stamp = await sourceStamp(actor, proof.source);
+    const ancestors = await verifiedAncestors(actor, proof.source, rows);
+    if (ancestors.length) confirmation.ancestor_stamps = ancestors;
+  } else {
+    // A lost response can be checked on another page. Only follow a link
+    // from the exact submitted snapshot that matched this receipt.
+    const submitted = snapshots.find(row => row.recovered_from);
+    if (submitted) {
+      const [source, ...ancestors] = await verifiedAncestors(actor, submitted, rows);
+      if (source) confirmation.source_stamp = source;
+      if (ancestors.length) confirmation.ancestor_stamps = ancestors;
+    }
+  }
+  const stamps = await Promise.all(snapshots.map(row => putStamp(actor, row, confirmation)));
+  if (!active()) return;
+  await db.transaction(['meta'], 'readwrite', async tx => {
+    for (const [index, snapshot] of snapshots.entries()) {
+      const current = await tx.get('meta', snapshot.key);
+      if (JSON.stringify(current) !== JSON.stringify(snapshot)) continue;
+      // Leave data and write_id intact for manual recovery and export.
+      await tx.put('meta', {...current, confirmed_put:{...confirmation, stamp:stamps[index]}});
+    }
+    if (!active()) throw new Error('草稿身份范围已变化。');
+  });
 }
 const eligible = row => row.kind === 'note_entry' && Array.isArray(row.labels) &&
   Number.isSafeInteger(row.version) && row.version >= 0 && !row.pending && !row.remote && !row.localQueued &&
   (!Number.isSafeInteger(row.localVersion) || row.localVersion <= row.version) && row.labelKnown !== false &&
   !['unknown', 'conflict'].includes(row.phase);
+
+// Each edited, still-unsent copy may refer to the exact snapshot it came from.
+// Neither this link nor a shared entry id is evidence of a successful save.
+const uncertainPut = row => row.phase === 'unknown' && row.pending?.kind === 'put' && row.pending.uncertain === true &&
+  saveIdPattern.test(row.pending.saveId) && typeof row.pending.text === 'string' && Array.isArray(row.labels) &&
+  Number.isSafeInteger(row.pending.version) && row.pending.version >= 0 &&
+  (row.version === row.pending.version || row.version === row.pending.version + 1);
+const pendingContinuation = row => uncertainPut(row) && row.draft !== row.pending.text;
+function handwritten(record, submitted = false) {
+  const row = record?.data;
+  return row && record.draft_kind === 'note_entry' && !record.confirmed_put && saveIdPattern.test(record.write_id) &&
+    record.key === entityKey(record.scope, 'draft:note_entry:' + row.id + ':' + record.draft_owner) &&
+    row.dirty === true && !row.localBacked && !row.localQueued && !row.remote && !row.deleted && row.localVersion === row.version &&
+    row.labelKnown === true && (eligible(row) && ['dirty', 'error', 'oversize'].includes(row.phase) ||
+      uncertainPut(row) && (submitted || row.draft !== row.pending.text));
+}
+function follows(child, parent) {
+  const next = child.data, previous = parent?.data;
+  if (child.scope !== parent?.scope || child.key === parent.key || !handwritten(parent) || !handwritten(child, true) ||
+      next.id !== previous.id || next.category !== previous.category || next.date !== previous.date) return false;
+  // Before reconciliation both edits must refer to the same pending PUT.
+  // After it, require the same verified baseline as for ordinary handwriting.
+  if (next.version < previous.version || next.version === previous.version &&
+      (next.contentHash !== previous.contentHash || next.serverText !== previous.serverText)) return false;
+  if (next.pending) {
+    if (!pendingContinuation(previous)) return false;
+    if (samePendingOperation(next.pending, previous.pending)) return pendingContinuation(next);
+    if (next.pending.version !== next.version || next.pending.version <= previous.pending.version) return false;
+  }
+  return next.recoveredBaseline?.version === next.version && next.recoveredBaseline.contentHash === next.contentHash;
+}
+const linkStamp = (actor, child, parent) =>
+  digest(JSON.stringify(['recovered_from', actor, child.scope, child.key, child.write_id, child.data, parent]));
+
+// Verify each edge against the current records before attaching the proven
+// fingerprints to a PUT. Later removal of a middle copy cannot promote its
+// predecessors or transfer their proof to new text written under the same key.
+async function verifiedAncestors(actor, source, rows) {
+  if (!source.recovered_from) return [];
+  const byKey = new Map(rows.map(row => [row.key, row]));
+  if (JSON.stringify(byKey.get(source.key)) !== JSON.stringify(source)) return [];
+  const seen = new Set([source.key]), stamps = [];
+  let child = source;
+  while (child.recovered_from) {
+    const link = child.recovered_from, parent = byKey.get(link.key);
+    if (!parent || seen.has(parent.key) || parent.write_id !== link.write_id || !follows(child, parent) ||
+        !validStamp(link.stamp) || link.stamp !== await linkStamp(actor, child, parent)) break;
+    seen.add(parent.key);
+    stamps.push(await sourceStamp(actor, parent));
+    child = parent;
+  }
+  return stamps;
+}
+
+// Rows are newest first and already scoped to one account. Removing a verified
+// save must not promote an older handwritten draft to the front of that entry.
+// A retry may have its own newer copy. Use the first write of that same PUT so
+// edits made in another tab between attempts, and ties, stay recoverable.
+async function recoveryCandidates(rows, keep, actor) {
+  const key = row => JSON.stringify([row.category, row.date, row.id]);
+  const confirmed = new Map(), sources = new Map();
+  for (const [index, {data, saved_at, confirmed_put}] of rows.entries()) {
+    if (keep[index]) continue;
+    const id = key(data), latest = confirmed.get(id);
+    // Direct sends identify the specific recovered copy. Never extend the
+    // retry cutoff to another window's earlier, concurrent or later edits.
+    if (confirmed_put.source_stamp !== undefined) {
+      if (!sources.has(id)) sources.set(id, new Set());
+      sources.get(id).add(confirmed_put.source_stamp);
+      for (const stamp of confirmed_put.ancestor_stamps || []) sources.get(id).add(stamp);
+      continue;
+    }
+    if (!Number.isSafeInteger(saved_at)) continue;
+    if (!latest || latest.saveId === data.pending.saveId)
+      confirmed.set(id, {saved_at, saveId:data.pending.saveId, version:data.pending.version});
+  }
+  const visible = await Promise.all(rows.map(async (row, index) => {
+    const {data, saved_at} = row;
+    if (!keep[index]) return false;
+    if (!data || data.localBacked || data.localQueued || data.deleted || data.remote || !Number.isSafeInteger(saved_at)) return true;
+    // A continuation may have been closed before its original PUT was
+    // reconciled. Only an exact source fingerprint can retire that copy.
+    const continuation = pendingContinuation(data);
+    if (!continuation && !eligible(data)) return true;
+    const links = sources.get(key(data));
+    if (links && data.labelKnown === true && data.localVersion === data.version) {
+      try { if (links.has(await sourceStamp(actor, row))) return false; }
+      catch { return true; }
+    }
+    if (continuation) return true;
+    const saved = confirmed.get(key(data));
+    return !saved || saved_at >= saved.saved_at || data.version > saved.version;
+  }));
+  return rows.filter((row, index) => visible[index]);
+}
 
 async function purgeVerifiedDrafts({db, getScope, getGeneration}, snapshots, tombstones, stillActive = () => true) {
   const owner = getScope(), generation = getGeneration();
@@ -129,23 +352,59 @@ async function discardSelectedDraft({db, getScope, getGeneration, pending}, snap
     return true;
   });
 }
+async function prepareDraft(raw, owner, draftOwner) {
+  const row = safeDraft(raw), recovered = structuredClone(raw.recoveryProof);
+  const identity = row.kind === 'legacy' ? row.category + ':' + row.date : row.id;
+  const key = entityKey(owner, 'draft:' + row.kind + ':' + identity + ':' + draftOwner);
+  const snapshot = {key, scope:owner, draft_kind:row.kind, draft_owner:draftOwner, data:row};
+  if (unresolved(row)) snapshot.write_id = crypto.randomUUID();
+  const {actor, source} = raw.recoverySource || {};
+  if (actor && source && follows(snapshot, source)) {
+    const link = {key:source.key, write_id:source.write_id};
+    try { snapshot.recovered_from = {...link, stamp:await linkStamp(actor, snapshot, source)}; }
+    catch { /* A missing link must not prevent the text itself being backed up. */ }
+  }
+  return {snapshot, recovered, deletionHash:eligible(row) ? await noteDigest(row) : null};
+}
+// Keep the submitted snapshot exact while the user types new text.
+// Its receipt can only confirm the submitted text.
+function separateEdit(row) {
+  return row.following || row.kind === 'note_entry' && row.recoveredBaseline && row.phase === 'saving' &&
+    row.pending?.kind === 'put' && !row.pending.uncertain && row.draft !== row.pending.text;
+}
+// A failed first PUT, lost response, or revert while saving returns to the
+// primary slot. Replace only this tab's current in-flight edit and only in
+// the same transaction that writes its successor.
+async function clearPendingFork(tx, snapshot, draftOwner, followingOwner) {
+  const {key, data:row, scope} = snapshot;
+  if (!followingOwner || snapshot.draft_owner !== draftOwner || row.kind !== 'note_entry' || !row.recoveredBaseline) return;
+  const forkKey = entityKey(scope, 'draft:note_entry:' + row.id + ':' + followingOwner);
+  const fork = await tx.get('meta', forkKey);
+  if (fork?.data?.phase !== 'saving' || fork.data.pending?.kind !== 'put' || fork.confirmed_put) return;
+  const saved = await tx.get('meta', key);
+  if (saved?.data?.phase === 'saving' && !saved.confirmed_put &&
+      samePendingOperation(saved.data.pending, fork.data.pending)) await tx.delete('meta', forkKey);
+}
 export function createDraftJournal({db, getScope, getGeneration = () => 0, now = Date.now, draftOwner = crypto.randomUUID()}) {
   const pending = new Set();
-  async function write(rows) {
+  // The confirmed PUT retains the proof for the original recovered drafts.
+  // Use a separate, tab-local key for subsequent edits to that same note.
+  let followingOwner;
+  let writes = Promise.resolve();
+  async function write(rows, previous) {
     const owner = getScope(), generation = getGeneration();
     if (!owner) return;
-    const clean = rows.map(safeDraft);
-    const digests = await Promise.all(clean.map(row => eligible(row) ? noteDigest(row) : null));
+    const prepared = await Promise.all(rows.map(row => prepareDraft(row, owner,
+      separateEdit(row) ? (followingOwner ??= crypto.randomUUID()) : draftOwner)));
+    await previous;
     const active = () => {
       if (owner !== getScope() || generation !== getGeneration())
         throw Object.assign(new Error('身份范围已变化，旧草稿保持原范围。'), {code: 'OFFLINE_SCOPE_CHANGED'});
     };
     await db.transaction(['meta'], 'readwrite', async tx => {
       active();
-      for (const [index, row] of clean.entries()) {
-        const identity = row.kind === 'legacy' ? row.category + ':' + row.date : row.id;
-        const key = entityKey(owner, 'draft:' + row.kind + ':' + identity + ':' + draftOwner);
-        const recovered = rows[index].recoveryProof;
+      for (const {snapshot, recovered, deletionHash} of prepared) {
+        const {key, data:row} = snapshot;
         if (row.kind === 'note_entry' && unresolved(row) && recovered && typeof recovered.key === 'string' && typeof recovered.write_id === 'string') {
           const source = await tx.get('meta', recovered.key), original = source?.data;
           if (source?.scope === owner && source.draft_kind === row.kind && source.write_id === recovered.write_id &&
@@ -157,10 +416,10 @@ export function createDraftJournal({db, getScope, getGeneration = () => 0, now =
                 row.recoveredBaseline?.serverText === (original.serverText ?? null) &&
                 row.recoveredBaseline?.contentHash === (original.contentHash ?? null))) continue;
         }
-        const proof = digests[index] && await tx.get('meta', entityKey(owner, 'deleted-note-proof:' + digests[index]));
+        const proof = deletionHash && await tx.get('meta', entityKey(owner, 'deleted-note-proof:' + deletionHash));
         if (proof && row.version < proof.version) continue;
-        if (unresolved(row)) await tx.put('meta', {key, scope: owner, draft_kind: row.kind, draft_owner: draftOwner,
-          data: row, saved_at: now(), write_id: crypto.randomUUID()});
+        await clearPendingFork(tx, snapshot, draftOwner, followingOwner);
+        if (unresolved(row)) await tx.put('meta', {...snapshot, saved_at:now()});
         else if (row.kind === 'note_entry') {
           await tx.delete('meta', key);
         }
@@ -168,26 +427,39 @@ export function createDraftJournal({db, getScope, getGeneration = () => 0, now =
       active();
     });
   }
-  function capture(rows) {
-    const work = write(rows); pending.add(work);
+  function track(work) {
+    pending.add(work);
     work.finally(() => pending.delete(work)).catch(() => {});
     return work;
   }
-  async function records(kind) {
+  function capture(rows) {
+    // Freeze identity and data immediately. Digests may finish out of order,
+    // but the next transaction must follow even a slow or failed capture.
+    const work = write(rows, writes);
+    writes = Promise.allSettled([writes, work]).then(() => {});
+    return track(work);
+  }
+  async function records(kind, recoveryActor = '', covered = null) {
     const owner = getScope(), generation = getGeneration();
     if (!owner) return [];
     const rows = await db.transaction(['meta'], 'readonly', async tx =>
       (await tx.getAll('meta')).filter(row => row.scope === owner && row.draft_kind === kind)
         .sort((a, b) => b.saved_at - a.saved_at));
+    if (recoveryActor && kind === 'note_entry') {
+      const keep = await Promise.all(rows.map(row => covered && !covered(row) || needsRecovery(row, recoveryActor)));
+      const candidates = await recoveryCandidates(rows, keep, recoveryActor);
+      return owner === getScope() && generation === getGeneration() ? candidates : [];
+    }
     return owner === getScope() && generation === getGeneration() ? rows : [];
   }
   async function list(kind) { return (await records(kind)).map(row => row.data); }
   // Verification is done over the network before this transaction. Delete only
   // snapshots which have not changed while that verification was in flight.
-  const tools = {db, getScope, getGeneration, pending};
+  const tools = {db, getScope, getGeneration, pending, draftOwner};
   const purgeVerified = (snapshots, tombstones, stillActive) => purgeVerifiedDrafts(tools, snapshots, tombstones, stillActive);
   const purgeUserDeleted = (raw, snapshots, value, stillActive) => purgeUserDeletedDrafts(tools, raw, snapshots, value, stillActive);
   const discardUnsent = raw => discardUnsentDraft(tools, raw);
   const discardSelected = snapshot => discardSelectedDraft(tools, snapshot);
-  return {capture, list, records, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, flush: () => Promise.all([...pending])};
+  const confirm = (proof, actor, stillActive) => track(confirmPut(tools, records, proof, actor, stillActive));
+  return {capture, list, records, confirmPut:confirm, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, flush: () => Promise.all([...pending])};
 }

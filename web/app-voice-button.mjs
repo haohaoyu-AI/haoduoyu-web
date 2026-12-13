@@ -1,10 +1,11 @@
+import { startPhonePreview } from './phone-preview.mjs';
 import { state } from './core/state.mjs';
 import { nativePcmStream } from './core/native-record-pcm.mjs';
 import { nativeRecordStorage } from './core/native-record-storage.mjs';
 import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
 import { navigate } from './controller.mjs';
-import { saveRecordedNote, editFloatingNote, loadFloatingNotes, newFloatingNote, sendFloatingNote, floatingNotesSnapshot } from './daily-notes-controller.mjs';
-import { recordingLibraryHooks } from './recording-hooks.mjs';
+import { notesIdentityNow, saveRecordedNote, saveVoiceNote } from './daily-notes-controller.mjs';
+import { recordingLibraryHooks, voiceOwner } from './recording-hooks.mjs';
 import { haptic } from './core/touch-feedback.mjs';
 import { toast } from './ui/toast.mjs';
 import { pickVoiceMimeType } from './core/voice-input.mjs';
@@ -16,6 +17,8 @@ import { pickVoiceMimeType } from './core/voice-input.mjs';
 // If the live connection fails, the same recording is sent to /speech/transcribe once instead (text appears at the end).
 // Tap mode (2026-12-07, Claude): a quick tap (shorter than VOICE_TAP_MS) keeps recording with a running clock instead;
 // tap the button again to save, or 取消 on the overlay to drop it. Up to VOICE_TAP_MAX_MS; leaving the App saves what was said.
+// 2026-12-13：录音库打开后，点一下曾改成弹出选择面板，那条路没有边说边出字。现在点一下仍走这里，原声照样进录音库；
+// 日记和长录音从「碎碎念 → 录音 → 录一段」进。
 
 const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6000;
 // A long take is transcribed again after release. Give that request 90 seconds, then keep the captions.
@@ -46,7 +49,6 @@ const VOICE_WARM_IDLE_MS = 2 * 60 * 1000, VOICE_WARM_RETRY_MS = 15000, VOICE_WAR
 // The commit sent on release carries this id, so OpenAI's answer to it can be told apart from other errors.
 const COMMIT_EVENT_ID = 'haoduoyu_release_commit';
 const recovering = new Set(); // recordings the App handed back on its own, retried without the progress line
-const voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : '';
 let voiceSession = null, voiceMounted = false;
 let voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
 let voiceWarmHold = false, voiceWarmPaused = false, voiceWarmAgain = false, voiceWarmDeadline = 0, voiceWarmFlight = null;
@@ -66,7 +68,7 @@ function hasNativeRecording() {
 }
 
 function voicePreconnectOn() {
-  return VOICE_PRECONNECT_ENABLED && !hasNativeRecording() && appVoiceAvailable();
+  return !state.lectureActive && VOICE_PRECONNECT_ENABLED && !hasNativeRecording() && appVoiceAvailable();
 }
 
 function voiceAuthHeaders() {
@@ -96,7 +98,7 @@ function voiceOverlay() {
 function voicePaint() {
   if (nativeBridge()) paintNativeUploads();
   const box = voiceOverlay(), button = document.getElementById('app-voice-button');
-  if (!voiceSession) {
+  if (!voiceSession || voiceSession.identity !== notesIdentityNow()) {
     box.hidden = true; button?.classList.remove('is-recording', 'is-cancel', 'is-tap', 'is-ready');
     button?.setAttribute('aria-label', '按住说话，或点一下开始录音、再点一下保存，存进碎碎念');
     return;
@@ -116,7 +118,9 @@ function voicePaint() {
   // 2026-12-09 (Claude): the box is at most 45vh tall and scrolls; on a long recording the newest words slipped below
   // its edge after about 50 seconds. Whenever the words change, show the end. Repaints without new words (the tap
   // clock, every second) leave the position alone, so someone who scrolled up to reread is not pulled back down.
-  const textLine = box.querySelector('.app-voice-text'), words = voiceSession.text(), newWords = textLine.textContent !== words;
+  const textLine = box.querySelector('.app-voice-text'), words = voiceSession.text() || voiceSession.preview || '';
+  const newWords = textLine.textContent !== words;
+  if (voiceSession.text()) stopPhonePreview(voiceSession);
   textLine.textContent = words;
   box.querySelector('.app-voice-hint').hidden = true;
   box.querySelector('.app-voice-cancel').hidden = !tap;
@@ -163,7 +167,13 @@ function voiceStopAll(s) {
 }
 
 /** Stop the microphone and the live connection. The local recording's chunks stay put. */
+function stopPhonePreview(s) {
+  s.preview = '';
+  s.stopPreview?.();
+  s.stopPreview = null;
+}
 function voiceStopCapture(s) {
+  stopPhonePreview(s);
   s.captureClosed = true;
   try { s.channel?.close(); } catch {}
   try { s.peer?.close(); } catch {}
@@ -184,6 +194,7 @@ function voiceStopRecorder(s) {
 
 function voiceCreateSession() {
   const s = {
+    identity: notesIdentityNow(),
     startedAt: Date.now(), order: [], parts: new Map(), finals: new Map(), committed: new Set(), chunks: [],
     live: false, failedLive: false, cancelling: false, saving: false, done: false, waiters: [],
     text() { return s.order.map(id => s.finals.get(id) ?? s.parts.get(id) ?? '').join('').trim(); },
@@ -792,6 +803,7 @@ async function onNativeRecord(event) {
 
 async function voiceStart(event) {
   if (voiceSession || !appVoiceAvailable()) return;
+  if (state.lectureActive) { recordingLibraryHooks().openSheet(); return; }
   const headers = voiceAuthHeaders();
   if (!state.me || !headers) { toast('请刷新页面后再试。', true); return; }
   const native = hasNativeRecording();
@@ -835,7 +847,7 @@ function voiceFailMic(s) {
   const cancelled = s.done;
   if (voiceSession === s) voiceSession = null;
   voicePaint();
-  // 点一下打开模式面板时，这次按压会先拿到麦克风再立刻取消。取消了就不要再报权限错误。
+  // 这次按压可能已经取消（上滑，或没认定前就切走了）。取消了就不要再报权限错误。
   if (cancelled) return;
   toast('没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。', true);
   voiceScheduleWarm();
@@ -865,6 +877,13 @@ function voiceArmRecorder(s) {
     else haptic();
   } catch { /* a missing recorder still keeps the live captions */ }
   if (!s.recordingAt) s.recordingAt = Date.now();
+  if (window.HaoduoyuApp?.localPreview && !s.stopPreview && !s.done) {
+    s.stopPreview = startPhonePreview(s.stream, text => {
+      if (voiceSession !== s || s.done || s.text()) return;
+      s.preview = text;
+      voicePaint();
+    });
+  }
 }
 
 async function voiceAttachMic(s) {
@@ -932,14 +951,38 @@ function voiceWaitForFinals(s) {
   });
 }
 
+// 到点自动停时，定时器和停麦都可能晚一点点。时长不能超过服务器收随手记的上限，不然原声建不了档。
+const voiceDuration = (s, endedAt) => Math.min(VOICE_TAP_MAX_MS, Math.max(1, endedAt - (s.recordingAt || s.startedAt)));
+
+/** 最后一块音频一到就先在这台设备留一份，再等字幕、转写和碎碎念确认。录音库明确关着时不留。 */
+async function voiceHoldAudio(s, endedAt, recorderStopped) {
+  if (state.recordingLibrary === false) return null;
+  await recorderStopped;
+  if (!s.chunks?.length || s.identity !== notesIdentityNow()) return null;
+  const held = {
+    blob: new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' }),
+    startedAt: s.recordingAt || s.startedAt, durationMs: voiceDuration(s, endedAt),
+  };
+  held.id = await recordingLibraryHooks().holdVoice(held);
+  return held;
+}
+
+/** 没拿到文字时怎么处理留下的那份。返回真表示原声还在，稍后补传。 */
+async function voiceKeepWithoutText(s, held, failed) {
+  if (!held?.id) return false;
+  // 按住说话听不清，仍和原来一样不留。点一下录的（可能很长）留着原声，可以回听和重试。
+  const keep = failed || s.tap;
+  await recordingLibraryHooks().releaseVoice(held.id, keep ? { noSpeech: !failed } : null);
+  return keep;
+}
+
 async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) {
   if (s.recorder && s.recorder.state !== 'inactive') await voiceStopRecorder(s);
-  if (!s.chunks.length) return '';
+  if (!s.chunks.length || s.identity !== notesIdentityNow()) return '';
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
   // 2026-12-08: the length lets the server send recordings over 55 seconds to file transcription (Google's limit is one minute).
   // endedAt is the moment the finger went up, so the few seconds spent waiting for the last caption are not counted.
-  const durationMs = Math.max(1, endedAt - (s.recordingAt || s.startedAt));
-  return voiceUpload(blob, { 'X-Audio-Duration-Ms': String(durationMs) }, timeoutMs);
+  return voiceUpload(blob, { 'X-Audio-Duration-Ms': String(voiceDuration(s, endedAt)) }, timeoutMs);
 }
 
 async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
@@ -971,6 +1014,7 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
 }
 
 async function voiceFinish(cancel) {
+  if (voiceSession) stopPhonePreview(voiceSession);
   const s = voiceSession;
   if (!s || s.done) return;
   s.done = true;
@@ -999,6 +1043,7 @@ async function voiceFinish(cancel) {
   // Press-to-release length. Waiting for the last caption must not push a 53-second take over 55 seconds.
   const endedAt = Date.now();
   const recorderStopped = voiceStopRecorder(s);
+  const holding = voiceHoldAudio(s, endedAt, recorderStopped);
   let text = '';
   try {
     let liveText = s.text();
@@ -1030,42 +1075,51 @@ async function voiceFinish(cancel) {
       text = await voiceTranscribeRecording(s, endedAt);
     }
   } catch (error) {
+    const kept = await voiceKeepWithoutText(s, await holding, true);
     voiceStopAll(s); voiceSession = null; voicePaint();
-    toast(error?.message || '语音识别失败，请稍后重试。', true);
+    toast(kept ? '没转成文字。原声已留在这台设备上，联网后自动补传，到「录音」里看。' : error?.message || '语音识别失败，请稍后重试。', true);
     voiceScheduleWarm();
     return;
   }
-  if (state.recordingLibrary) await recorderStopped;
-  const held = state.recordingLibrary && s.chunks?.length ? {
-    blob: new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' }),
-    startedAt: s.recordingAt || s.startedAt, durationMs: Math.max(0, endedAt - (s.recordingAt || s.startedAt)),
-  } : null;
+  const held = await holding;
   voiceStopAll(s);
+  if (!text && s.identity === notesIdentityNow() && await voiceKeepWithoutText(s, held, false)) {
+    voiceSession = null; voicePaint(); voiceScheduleWarm();
+    toast('没有听清。原声已留在「录音」里，可以回听。', true);
+    return;
+  }
   await voiceSaveText(text, held);
 }
 
 async function voiceSaveText(text, held = null) {
-  if (!text) {
-    voiceSession = null; voicePaint(); toast('没有听清，请再说一次。', true); voiceScheduleWarm(); return;
-  }
+  const session = voiceSession, active = () => session?.identity === notesIdentityNow();
   try {
-    await loadFloatingNotes();
-    newFloatingNote(); editFloatingNote(text);
-    const snap = floatingNotesSnapshot();
-    const noteId = snap?.item?.id || '';
-    await sendFloatingNote();
-    if (held && noteId) void recordingLibraryHooks().archiveHeld({ ...held, text, noteId }).catch(() => {});
-  } catch {
-    voiceSession = null; voicePaint();
-    toast('没存进去，请复制这段话再试：' + text, true);
-    voiceScheduleWarm();
-    return;
+    if (!active()) { toast('登录状态已变化，本次录音未保存。', true); return; }
+    if (!text) { toast('没有听清，请再说一次。', true); return; }
+    // A receipt can arrive before navigation finishes or while this entry's warning is still visible.
+    const warning = new AbortController();
+    let result;
+    try { result = await saveVoiceNote(text, held, session.identity, warning); }
+    catch {
+      if (active()) toast('保存未确认，请先复制原文：' + text, true, false, warning.signal);
+      return;
+    }
+    if (!active()) return;
+    try {
+      setDailyNotesRouteDate('');
+      if (state.page !== 'notes') await navigate('notes');
+    } catch {
+      if (active()) toast('未能打开碎碎念，请手动进入。', true);
+    }
+    if (!active()) return;
+    if (result === 'saved') { haptic(); toast(held ? '文字已存进碎碎念' : '已存进碎碎念'); }
+    else if (result === 'queued') toast('已存本机，待同步');
+    else if (result === 'cached') toast('仅在本机缓存，请联网核对。');
+    else toast('保存未确认，请在今日碎碎念里查看草稿并核对。', true, false, warning.signal);
+  } finally {
+    if (voiceSession === session) voiceSession = null;
+    voicePaint(); voiceScheduleWarm();
   }
-  voiceSession = null; voicePaint(); haptic();
-  setDailyNotesRouteDate('');
-  if (state.page !== 'notes') await navigate('notes');
-  toast('已存进碎碎念');
-  voiceScheduleWarm();
 }
 
 function voiceClearLibraryPress() {
@@ -1075,7 +1129,7 @@ function voiceClearLibraryPress() {
 }
 function voiceArmLibraryPress(event) {
   voiceClearLibraryPress();
-  const press = { pointerId: event.pointerId, at: Date.now(), y: event.clientY, cancelling: false };
+  const press = { pointerId: event.pointerId };
   libraryPress = press;
   // 麦已经按 #335 开了。到点只认定这次是按住；没到点就切后台时，这个定时器必须清掉。
   press.timer = setTimeout(() => {
@@ -1095,9 +1149,6 @@ function voiceDropUncommittedPress() {
   if (!document.hidden) voiceScheduleWarm();
 }
 function voiceOnMove(event) {
-  if (libraryPress && event.pointerId === libraryPress.pointerId) {
-    libraryPress.cancelling = libraryPress.y - event.clientY > VOICE_CANCEL_DISTANCE;
-  }
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
@@ -1119,11 +1170,13 @@ export function voiceIsTap(heldMs, cancelling, type) {
 }
 function voiceArmLimit(s) {
   clearTimeout(s.limit);
+  // 点按从开麦算起录满 10 分钟，按下到松手那一小段也算在内。
+  const left = s.tap ? Math.max(0, VOICE_TAP_MAX_MS - (Date.now() - (s.recordingAt || s.startedAt))) : VOICE_MAX_MS;
   s.limit = setTimeout(() => {
     if (voiceSession !== s) return;
     if (s.tap) toast('已录满 10 分钟，先存下这一段。');
     void voiceFinish(false);
-  }, s.tap ? VOICE_TAP_MAX_MS : VOICE_MAX_MS);
+  }, left);
 }
 function voiceEnterTap(s) {
   s.tap = true; s.cancelling = false;
@@ -1132,19 +1185,8 @@ function voiceEnterTap(s) {
   voicePaint();
 }
 function voiceOnUp(event) {
-  const press = libraryPress && event.pointerId === libraryPress.pointerId ? libraryPress : null;
-  if (press) voiceClearLibraryPress();
+  if (libraryPress && event.pointerId === libraryPress.pointerId) voiceClearLibraryPress();
   const s = voiceSession;
-  const libraryTap = state.recordingLibrary && event.type === 'pointerup'
-    && !(press?.cancelling || s?.cancelling) && Date.now() - (s?.startedAt || press?.at || 0) < VOICE_TAP_MS;
-  if (libraryTap) {
-    if (s && !s.done && !s.tap && event.pointerId === s.pointerId) {
-      s.done = true; voiceStopAll(s); voiceSession = null; voicePaint();
-      voiceScheduleWarm();
-    }
-    recordingLibraryHooks().openSheet();
-    return;
-  }
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   s.pcm?.resume();
   if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) { voiceEnterTap(s); return; }
@@ -1227,6 +1269,7 @@ export function mountAppVoiceButton() {
   voiceWatchButton(button);
   document.addEventListener('visibilitychange', voiceOnHidden);
   if (voicePreconnectOn()) document.addEventListener('pointermove', voiceNearButton);
+  window.addEventListener('haoduoyu:lecture-change', () => state.lectureActive ? voiceCancelWarm() : voiceScheduleWarm());
   window.addEventListener('pagehide', voiceOnPageHide);
   window.addEventListener('pageshow', voiceOnPageShow);
   window.addEventListener('haoduoyu:session-ready', () => { voiceAllowWarm(); voiceScheduleWarm(); });

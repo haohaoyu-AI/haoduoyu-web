@@ -1,3 +1,4 @@
+import { bindLecture, unbindLecture, hasLectureBridge } from './native-lecture.mjs';
 import { beginPageRequests, isRequestAbort } from "./core/requests.mjs";
 import { api } from "./core/api.mjs";
 import { retryUntil } from "./core/retry-after.mjs";
@@ -35,6 +36,7 @@ const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
+import {recordingLibraryHooks} from "./recording-hooks.mjs";
 import {loadWidgetTags} from "./pages/widget-tags.mjs";
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
@@ -308,33 +310,78 @@ export function syncBusy() {
 function editingOutsideTodos() {
   return Boolean($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft());
 }
+// 日记开关晚于首屏回来时，换上日记入口和碎碎念里的想法池标签。
+function paintDiaryEntrance() {
+  if (!$('.shell')) return;
+  $('.nav-list').innerHTML = sidebarNavigation();
+  $('.mobile-nav').outerHTML = mobileNavigation();
+  const tabs = $('#daily-notes > .notes-view-tabs');
+  if (tabs) tabs.outerHTML = notesTabs();
+  if (state.page === 'ideas') {
+    $('#page-header').innerHTML = renderPageHeader();
+    if (!$('.ideas-tabs')) $('.ideas-page')?.insertAdjacentHTML('beforebegin', notesTabs('ideas'));
+  }
+}
+let cancelRecordingProbe;
 function loadRecordingFlag(initEpoch) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
+  cancelRecordingProbe?.();
+  const native = hasLectureBridge(), id = state.me?.id;
+  const active = () => initEpoch === runtime.sessionEpoch && id === state.me?.id;
+  let pending, retryTimer, retryMs = 10000, stopped = false;
+  const clearRetry = () => {
+    clearTimeout(retryTimer);
+    window.removeEventListener?.('online', probe);
+  };
+  cancelRecordingProbe = () => { stopped = true; clearRetry(); pending?.abort(); };
+  // 没问到之前先保留本机原声，只有明确关停才算关闭。日记页只在明确打开时才显示。
+  if (state.recordingLibrary !== true) state.recordingLibrary = null;
   state.diaryPage = false;
-  state.recordingLibrary = false;
-  return api('/recordings/enabled', { signal: controller.signal }).then(flag => {
-    if (initEpoch !== runtime.sessionEpoch) return;
-    state.recordingLibrary = flag?.enabled === true;
-    state.diaryPage = state.recordingLibrary && flag?.diaryPage === true;
-    // 开关可能比首屏晚回来，只更新导航和标签，保留正在输入的文字。
-    if (state.diaryPage && $('.shell')) {
-      $('.nav-list').innerHTML = sidebarNavigation();
-      $('.mobile-nav').outerHTML = mobileNavigation();
-      const tabs = $('#daily-notes > .notes-view-tabs');
-      if (tabs) tabs.outerHTML = notesTabs();
-      if (state.page === 'ideas') {
-        $('#page-header').innerHTML = renderPageHeader();
-        if (!$('.ideas-tabs')) $('.ideas-page')?.insertAdjacentHTML('beforebegin', notesTabs('ideas'));
+  // A working Wi-Fi connection does not imply the site is reachable. Bind the last
+  // verified account immediately, even while the request is still waiting on a proxy.
+  if (native) bindLecture(null, true);
+  async function probe() {
+    clearRetry();
+    if (stopped || !active() || pending) return;
+    const controller = pending = new AbortController();
+    const timer = setTimeout(() => controller.abort(), native ? 5000 : 10000);
+    try {
+      const flag = await api('/recordings/enabled', { signal: controller.signal,
+        headers: native ? { 'X-Recording-Client': 'android-v1' } : {} });
+      if (stopped || !active() || controller.signal.aborted) return;
+      if (typeof flag?.enabled !== 'boolean') throw new Error('录音开关暂不可用');
+      state.recordingLibrary = flag?.enabled === true;
+      const hadDiary = state.diaryPage;
+      state.diaryPage = state.recordingLibrary && flag?.diaryPage === true;
+      // 开关可能比首屏晚回来，只更新导航和标签，保留正在输入的文字。
+      if (state.diaryPage && !hadDiary) paintDiaryEntrance();
+      if (bindLecture(flag) === false) throw new Error('暂未收到手机录音开关');
+      if (state.page === 'notes') paintDailyNotesPage();
+      else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
+    } catch (error) {
+      if (stopped || !active()) return;
+      if (!native) {
+        if (state.recordingLibrary === null) window.addEventListener('online', probe, { once: true });
+        return;
       }
+      if (error?.status === 401 || error?.status === 403) {
+        unbindLecture();
+        if (state.page === 'notes') paintDailyNotesPage();
+        return;
+      }
+      // A timeout, DNS failure, rate limit or malformed response cannot revoke a grant.
+      // Retry on reconnection, or with backoff if Android keeps reporting "online".
+      window.addEventListener('online', probe, { once: true });
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        retryTimer = setTimeout(probe, Math.max(retryMs, error?.retryAfterMs || 0));
+        retryMs = Math.min(300000, retryMs * 2);
+      }
+    } finally {
+      clearTimeout(timer);
+      pending = null;
     }
-    if (state.page === 'notes') paintDailyNotesPage();
-  }).catch(() => {
-    if (initEpoch === runtime.sessionEpoch) {
-      state.diaryPage = false;
-      state.recordingLibrary = false;
-    }
-  }).finally(() => clearTimeout(timer));
+  }
+  // 直接打开日记地址时，首屏要等这第一问的结果。
+  return probe();
 }
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
@@ -350,7 +397,7 @@ async function init({ freshLogin = false } = {}) {
     const me = await api("/auth/me");
     if (initEpoch !== runtime.sessionEpoch) return;
     state.me = me;
-    // 开关查询不挡住首屏。超时或失败都保持关闭，晚到了再补上录音标签。
+    // 开关查询不挡住首屏。手机用本账号上次核准的录音权限，后台重新核对；直接打开日记地址时才等它。
     const flags = loadRecordingFlag(initEpoch);
     sessionStarted();
     if (me.publicBusiness && new URLSearchParams(location.search).get("page") === "login") {

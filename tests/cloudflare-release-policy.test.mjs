@@ -77,3 +77,17 @@ test('deployment workflow is manual, protected, non-cancelling, pinned and conta
   assert.doesNotMatch(yaml,/wrangler (?:login|secret|d1)|migrations apply|secret put|contents: write/);
   assert.ok(yaml.indexOf('Verify accepted Worker bytes')<yaml.indexOf('CLOUDFLARE_API_TOKEN:'));
 });
+
+test('website 96 requires the website 95 baseline and the exact successful merge push',async()=>{
+  const target='716a5765fbb67f365702e63ddd661026d7e48343';
+  const input={...env(),TARGET_COMMIT:target,EXPECTED_CURRENT_VERSION:'4cdd41e3-591b-4ece-8136-975a8954884e'};
+  const approved=validateRequest(input);
+  assert.throws(()=>validateRequest({...input,EXPECTED_CURRENT_VERSION:env().EXPECTED_CURRENT_VERSION}));
+  assert.throws(()=>validateRequest({...input,UPLOADED_VERSION:input.EXPECTED_CURRENT_VERSION}));
+  const run={id:49070734860,head_sha:target,status:'completed',conclusion:'success',
+    path:'.github/workflows/ci.yml',event:'push',repository:{full_name:repository}};
+  const verify=changes=>verifyCI(target,{request:async()=>Response.json({...run,...changes})});
+  assert.equal(await verify({}),approved);
+  for(const changes of [{event:'pull_request'},{conclusion:'failure'},{id:49067616638}])
+    await assert.rejects(verify(changes));
+});

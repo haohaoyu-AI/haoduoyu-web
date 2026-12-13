@@ -1,4 +1,4 @@
-name: Restore exact prior deployment for the approved recording library window
+name: Restore website 95 from the approved website 96 deployment
 on:
   workflow_dispatch:
     inputs:
