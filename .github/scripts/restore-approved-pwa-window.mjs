@@ -1,7 +1,6 @@
-// Restore #337 (recording library, switch off) only from the exact approved candidate deployment named by the release receipt.
-// Previous = 09aad175: the old live code cba3788 plus the RECORDING_AUDIO binding, deployed as 7552292a before this release.
+// Only the #345 deployment may be restored to website 95.
 import assert from 'node:assert/strict';
-const source='b7a27aaecfb2e07686616c7de024eed9eba8723c', previous='09aad175-a082-49c0-befc-505646259f5e', priorDeployment='7552292a-6cf0-48a6-847e-76cb0e0a9487';
+const source='716a5765fbb67f365702e63ddd661026d7e48343', previous='4cdd41e3-591b-4ece-8136-975a8954884e', priorDeployment='d30cd616-cefb-44f0-912c-4e0cb2aae7fc';
 const rejected=process.env.EXPECTED_CURRENT_VERSION, failedDeployment=process.env.EXPECTED_DEPLOYMENT;
 async function restore(){
  const e=process.env;
@@ -14,7 +13,7 @@ async function restore(){
  }
  const at=(d,id,v)=>{assert.equal(d.id,id);assert.equal(d.versions.length,1);assert.equal(d.versions[0].version_id,v);assert.equal(d.versions[0].percentage,100);};
  const [old,current]=await Promise.all([api('/versions/'+previous),api('/versions/'+rejected)]);
- assert.equal(old.id,previous);assert.equal(current.id,rejected);assert.equal(current.annotations?.['workers/commit_sha'],source);assert.ok(Number.isSafeInteger(old.number)&&current.number===old.number+1);
+ assert.equal(old.id,previous);assert.equal(old.annotations?.['workers/commit_sha'],'7b204a659685035abed2b7cebdd92bc6de306f60');assert.equal(current.id,rejected);assert.equal(current.annotations?.['workers/commit_sha'],source);assert.ok(Number.isSafeInteger(old.number)&&current.number===old.number+1);
  async function before(){const [d,v]=await Promise.all([api('/deployments?per_page=2'),api('/versions?page=1&per_page=1')]);assert.equal(v.items[0].id,rejected);at(d.deployments[0],failedDeployment,rejected);at(d.deployments[1],priorDeployment,previous);}
  await before();const d=await api('/deployments',{strategy:'percentage',versions:[{version_id:previous,percentage:100}]});assert.match(d.id,/^[0-9a-f-]{36}$/);
  // The deployment list can lag a few seconds behind the write; re-read only, never repeat the write.
