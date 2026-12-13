@@ -603,7 +603,9 @@ test('pauses split one recording into items: each keeps its words in speaking or
   await finishing;
   assert.deepEqual(f.saved, ['今天天气很好。我们去公园吧。顺便买菜。']);
   assert.equal(f.run('webUploads.length'), 0, 'captions on time: their words are saved');
-  assert.deepEqual(plain(f.run('sentToOpenAI')), [{type:'input_audio_buffer.commit', event_id:'haoduoyu_release_commit'}]);
+  // 连上时先请 OpenAI 换成边说边出字的模型，结束时仍只提交一次。
+  assert.deepEqual(plain(f.run('sentToOpenAI')).map(event => [event.type, event.event_id]),
+    [['session.update', 'haoduoyu_live_model'], ['input_audio_buffer.commit', 'haoduoyu_release_commit']]);
   assert.equal(f.notices.at(-1), '已存进碎碎念');
 });
 
