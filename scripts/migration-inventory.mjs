@@ -25,12 +25,13 @@ const v19RestoredTables = Object.freeze([...v18RestoredTables,
   'review_archive_imports','review_archive_import_pages']);
 const v20RestoredTables=Object.freeze([...v19RestoredTables,'diary_titles']);
 export const v21RestoredTables=Object.freeze([...v20RestoredTables,'focus_sessions','widget_settings','todo_tags']);
-export const restoredTables=Object.freeze([...v21RestoredTables,'recordings','recording_segments']);
+const v22RestoredTables=Object.freeze([...v21RestoredTables,'recordings','recording_segments']);
+export const restoredTables=Object.freeze([...v22RestoredTables,'recording_lectures']);
 export const resetTables = Object.freeze(['sessions', 'login_attempts', 'control']);
 const tableSets = new Map([['haoduoyu-matrix-d1-v6', v6RestoredTables], ['haoduoyu-matrix-d1-v7', v7RestoredTables],
   ['haoduoyu-matrix-d1-v8', v8RestoredTables], ['haoduoyu-matrix-d1-v9', v9RestoredTables],
   ['haoduoyu-matrix-d1-v10', v10RestoredTables], ['haoduoyu-matrix-d1-v11', v11RestoredTables],
-  ['haoduoyu-matrix-d1-v12', v12RestoredTables], ['haoduoyu-matrix-d1-v13', v13RestoredTables], ['haoduoyu-matrix-d1-v14', v14RestoredTables], ['haoduoyu-matrix-d1-v15', v14RestoredTables], ['haoduoyu-matrix-d1-v16', v16RestoredTables], ['haoduoyu-matrix-d1-v17', v17RestoredTables], ['haoduoyu-matrix-d1-v18', v18RestoredTables], ['haoduoyu-matrix-d1-v19', v19RestoredTables], ['haoduoyu-matrix-d1-v20', v20RestoredTables], ['haoduoyu-matrix-d1-v21', v21RestoredTables], ['haoduoyu-matrix-d1-v22', restoredTables]]);
+  ['haoduoyu-matrix-d1-v12', v12RestoredTables], ['haoduoyu-matrix-d1-v13', v13RestoredTables], ['haoduoyu-matrix-d1-v14', v14RestoredTables], ['haoduoyu-matrix-d1-v15', v14RestoredTables], ['haoduoyu-matrix-d1-v16', v16RestoredTables], ['haoduoyu-matrix-d1-v17', v17RestoredTables], ['haoduoyu-matrix-d1-v18', v18RestoredTables], ['haoduoyu-matrix-d1-v19', v19RestoredTables], ['haoduoyu-matrix-d1-v20', v20RestoredTables], ['haoduoyu-matrix-d1-v21', v21RestoredTables], ['haoduoyu-matrix-d1-v22', v22RestoredTables], ['haoduoyu-matrix-d1-v23', restoredTables]]);
 /** Format-scoped restore inventory; live HEAD may expose later tables via restoredTables. */
 export function restoredTablesForFormat(format) {
   const tables = tableSets.get(format);
@@ -45,7 +46,10 @@ const fail = () => {throw new Error('MIGRATION_INVENTORY_MISMATCH');};
 export async function createSourceInventory(db) {
   return consistentRead(db, async (store, sourceRevision) => {
     const schema = (await db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name LIKE 'matrix_%'").all()).results;
-    const restored = schema.some(row => row.name === 'matrix_recordings') && schema.some(row => row.name === 'matrix_recording_segments') ? restoredTables :
+    // Empty optional Android table produces a v22 backup, just as before Android support.
+    const hasLectures = schema.some(row => row.name === 'matrix_recording_lectures') &&
+      !!await store.get('SELECT recording_id FROM matrix_recording_lectures LIMIT 1');
+    const restored = hasLectures ? restoredTables : schema.some(row => row.name === 'matrix_recordings') && schema.some(row => row.name === 'matrix_recording_segments') ? v22RestoredTables :
       schema.some(row => row.name === 'matrix_focus_sessions') ? v21RestoredTables :
       schema.some(row => row.name === 'matrix_diary_titles') ? v20RestoredTables :
       schema.some(row => row.name === 'matrix_review_archive_items') ? v19RestoredTables :
@@ -64,7 +68,7 @@ export async function createSourceInventory(db) {
       schema.some(row => row.name === 'matrix_memo_groups') ? v7RestoredTables : v6RestoredTables;
     const tables = [...restored, ...resetTables];
     // The private one-page mirror is a rebuildable cache of Drive, not an exportable backup table.
-    assert.deepEqual(schema.map(row => row.name).filter(name=>name!=='matrix_private_one_page').sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
+    assert.deepEqual(schema.map(row => row.name).filter(name=>name!=='matrix_private_one_page'&&(hasLectures||name!=='matrix_recording_lectures')).sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
     const result = {};
     for (const name of tables) {
       const rows = (await db.prepare('SELECT * FROM matrix_' + name).all()).results;

@@ -148,10 +148,12 @@ test('deferred skipWaiting retries while still installing and activates once sta
   const built=fixture(),runtime=worker(built);
   await runtime.dispatch('install').done;
   assert.equal(runtime.pendingTimers().length,1);
+  assert.equal(runtime.pendingTimers()[0].delay,1500);
   for(let i=0;i<2;i++) {
     await runtime.flushTimers();
     assert.equal(runtime.state.skips,0);
     assert.equal(runtime.pendingTimers().length,1);
+    assert.equal(runtime.pendingTimers()[0].delay,300);
   }
   runtime.self.serviceWorker.state='installed';
   await runtime.flushTimers();
