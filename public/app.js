@@ -7362,9 +7362,9 @@ async function undoCommand() {
   hooks.repaint();
 }
 function commandSummary(proposal) {
-  const place = proposal.where === "today" ? "今日" : "未来", today2 = bjtDate();
+  const place2 = proposal.where === "today" ? "今日" : "未来", today2 = bjtDate();
   const target = proposal.action !== "reschedule" ? "" : proposal.date ? smartDayLabel(proposal.date, today2) : PERIOD_NAME(proposal.period, today2);
-  return [[`${COMMAND_VERB[proposal.action]}${target ? " " + target : ""}`, "todo-smart-day"], [`${place} · ${proposal.text}`, "todo-smart-text"]];
+  return [[`${COMMAND_VERB[proposal.action]}${target ? " " + target : ""}`, "todo-smart-day"], [`${place2} · ${proposal.text}`, "todo-smart-text"]];
 }
 async function plainSmartTodo(day10) {
   const sentence = smart.sentence;
@@ -12455,6 +12455,20 @@ var init_notes_month_controller = __esm({
   }
 });
 
+// web/voice-dock.mjs
+function setVoiceDock(next) {
+  place = next;
+}
+function dockVoiceButton(row) {
+  place?.(row);
+}
+var place;
+var init_voice_dock = __esm({
+  "web/voice-dock.mjs"() {
+    place = null;
+  }
+});
+
 // web/pages/daily-notes.mjs
 function legacyEditorMarkup() {
   return '<article id="notes-legacy-card" class="note-entry note-entry-editing notes-legacy-card" hidden><div class="note-entry-head"><time id="notes-legacy-time" class="note-entry-time" hidden></time><span id="notes-legacy-status" class="note-entry-status" role="status" aria-live="polite"></span></div><p id="notes-message" class="notes-message" role="alert" hidden></p><div class="notes-sheet"><label for="notes-editor" class="sr-only">原有记录内容</label><textarea id="notes-editor" class="notes-editor" aria-label="原有记录或保留草稿，只读" readonly hidden></textarea><div id="notes-reader" class="notes-reader"></div><p id="notes-empty" hidden>这条记录没有文字。</p></div><div class="notes-footer"><span id="notes-detail" class="notes-detail"></span><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button><div id="notes-write-actions" class="notes-write-actions" hidden><button class="btn" type="button" data-notes-action="save">立即保存</button><button class="btn" type="button" data-notes-action="restore" hidden>恢复原有记录</button><button class="btn text" type="button" data-notes-action="delete">删除原有记录</button></div></div><div id="notes-delete-confirm" class="notes-confirm" hidden><p>删除原有记录？</p><button class="btn" type="button" data-notes-action="cancel-delete">取消</button><button class="btn" type="button" data-notes-action="confirm-delete">确认删除</button></div><div id="notes-resolution" class="notes-resolution" hidden><button class="btn" type="button" data-notes-action="check">核对服务器版本</button><button class="btn" type="button" data-notes-action="retry" hidden>重试同一保存</button><div id="notes-conflict-actions" hidden><p>服务器上的文字：</p><pre id="notes-remote"></pre><button class="btn" type="button" data-notes-action="use-server">采用服务器内容</button><button class="btn" type="button" data-notes-action="use-draft">用此草稿保存到新版本</button></div></div></article>';
@@ -12648,6 +12662,7 @@ function paintActiveEditor(root3, store, active6, legacy2, confirmId, labels4, l
     if (host.firstElementChild !== node4) host.replaceChildren(node4);
     paintEntryEditor(node4, item, confirmId, labels4, labelsVerified);
   }
+  dockVoiceButton(item ? nodes.get(active6).querySelector(".note-entry-actions") : null);
   root3.querySelector("#notes-legacy-card").hidden = active6 !== "legacy";
   paintDailyNotes(root3, legacy2, { compatibility: true, editing: active6 === "legacy" });
 }
@@ -12778,6 +12793,7 @@ var init_daily_notes = __esm({
     init_notes_editor_view();
     init_note_suggest();
     init_notes_month_controller();
+    init_voice_dock();
     statuses = {
       loading: "",
       dirty: "未发送",
@@ -14712,7 +14728,7 @@ function paintList(withDetail = true) {
     if (ui.archiveError) list3.innerHTML += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
     applyRecordingMetrics(list3);
   } else if (!items.length) {
-    list3.innerHTML = `<p class="rl-note">${ui.deleted ? "最近删除里是空的。" : ui.query ? "没有找到这样的录音。" : "还没有录音。点「录一段」，或在手机上点一下大按钮。"}</p>`;
+    list3.innerHTML = `<p class="rl-note">${ui.deleted ? "最近删除里是空的。" : ui.query ? "没有找到这样的录音。" : "还没有录音。点「录一段」，或在 App 的碎碎念点「＋ 写一条」，再点话筒。"}</p>`;
   } else {
     list3.innerHTML = groups.map((day10) => {
       const visible3 = (day10.items || []).filter((item) => ui.filter === "all" || item.mode === ui.filter);
@@ -14878,17 +14894,17 @@ function armPlayback(audio, detail, ms, nextIndex) {
     audio.playbackRate = ui.speed;
     audio.src = audioSource(detail, seg);
   }
-  const place = () => {
-    if (audio.dataset.seq !== seq || playbackWait.get(audio) !== place || audio.isConnected === false) return;
+  const place2 = () => {
+    if (audio.dataset.seq !== seq || playbackWait.get(audio) !== place2 || audio.isConnected === false) return;
     playbackWait.delete(audio);
     audio.defaultPlaybackRate = ui.speed;
     audio.playbackRate = ui.speed;
     if (Math.abs((audio.currentTime || 0) - offset) > 1e-3) audio.currentTime = offset;
   };
   if (playbackWait.has(audio)) audio.removeEventListener("loadedmetadata", playbackWait.get(audio));
-  playbackWait.set(audio, place);
-  if (!switching && audio.readyState >= 1) place();
-  else audio.addEventListener("loadedmetadata", place, { once: true });
+  playbackWait.set(audio, place2);
+  if (!switching && audio.readyState >= 1) place2();
+  else audio.addEventListener("loadedmetadata", place2, { once: true });
 }
 function wirePlayer(node4) {
   if (!node4) return;
@@ -15278,7 +15294,7 @@ function paintSheet() {
         <div class="rl-field">${draft2.mode === "diary" ? dayPick() : nameField()}</div>
         <label>麦克风<select class="input" aria-label="麦克风"><option>默认麦克风</option></select>
         </label></div>` : ""}
-      <div class="rl-modal-foot"><span class="rl-note">${draft2.mode === "long" ? state.lectureScope ? "可以锁屏录音。" : "网页最长 60 分钟。" : "想边说边出字：在 App 的碎碎念点一下大按钮。"}</span>
+      <div class="rl-modal-foot"><span class="rl-note">${draft2.mode === "long" ? state.lectureScope ? "可以锁屏录音。" : "网页最长 60 分钟。" : "想边说边出字：在 App 的碎碎念点「＋ 写一条」，再点话筒。"}</span>
         <button class="btn" type="button" data-rl-action="close-sheet">取消</button>
         <button class="btn primary" type="button" data-rl-action="start">${icon2("mic", 18)}开始录音</button></div>
     </div>` : `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-sheet" role="dialog" aria-modal="true">
@@ -15287,7 +15303,7 @@ function paintSheet() {
       ${cards}
       <div class="rl-start"><button class="rl-start-btn" type="button" data-rl-action="start" aria-label="开始录音">${icon2("mic", 32, 2)}</button>
         <span class="rl-start-label">点一下开始${startName}</span></div>
-      <div class="rl-hint">${icon2("hand", 16, 1.8)}想边说边出字：在 App 碎碎念点一下大按钮</div>
+      <div class="rl-hint">${icon2("hand", 16, 1.8)}想边说边出字：App 碎碎念点「＋ 写一条」，再点话筒</div>
     </div>`;
 }
 function closeSheet() {
@@ -17211,6 +17227,7 @@ var init_label_backfill = __esm({
 var daily_notes_controller_exports = {};
 __export(daily_notes_controller_exports, {
   checkFloatingNote: () => checkFloatingNote,
+  collapseBlankNoteEditor: () => collapseBlankNoteEditor,
   dailyNotesTransport: () => dailyNotesTransport,
   editFloatingNote: () => editFloatingNote,
   floatingNotesSnapshot: () => floatingNotesSnapshot,
@@ -19116,6 +19133,14 @@ async function saveVoiceNote(text, held, expected, warning) {
   if (item.dirty || item.pending || item.deleted) return "draft";
   if (item.localBacked) return item.localQueued ? "queued" : "cached";
   return voice.confirmed && item.phase === "saved" ? "saved" : "draft";
+}
+function collapseBlankNoteEditor() {
+  const category = dailyNotesRouteCategory(), date2 = dailyNotesRouteDate();
+  const { active: active6, revision: revision2 } = editorViews.page(category, date2);
+  const item = active6 && active6 !== "legacy" ? entryStores.get(category)?.entry(active6) : null;
+  if (!item || item.version || item.localVersion || item.pending || item.composing || item.draft.trim() || item.labels.length) return;
+  editorViews.requestCollapse(category, date2, active6, revision2, { explicit: true });
+  paintDailyNotesPage();
 }
 async function saveRecordedNote(id2, text, date2) {
   const saved = await apiNetwork("/note-entries/" + encodeURIComponent(id2), {
@@ -26180,6 +26205,7 @@ init_daily_notes_state();
 init_controller();
 init_daily_notes_controller();
 init_recording_hooks();
+init_voice_dock();
 init_touch_feedback();
 init_toast();
 init_voice_input();
@@ -26208,6 +26234,7 @@ var voiceSession = null, voiceMounted = false;
 var voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
 var voiceWarmHold = false, voiceWarmPaused = false, voiceWarmAgain = false, voiceWarmDeadline = 0, voiceWarmFlight = null;
 var voiceButtonOnScreen = true;
+var voiceButtonEl = null, voiceRow = null;
 function appVoiceAvailable() {
   return typeof window !== "undefined" && typeof window.HaoduoyuApp?.version === "string";
 }
@@ -26255,8 +26282,44 @@ function voiceOverlay() {
   document.body.append(box);
   return box;
 }
+function voiceHome() {
+  const button3 = voiceButtonEl;
+  if (!button3?.classList) return;
+  if (voiceSession && !voiceSession.done) {
+    const gone = button3.isConnected === false || button3.getClientRects?.().length === 0;
+    if (gone && voiceSession.tap && !voiceSession.saving) {
+      document.body.append(button3);
+      button3.classList.add("is-floating");
+    }
+    return;
+  }
+  button3.classList.remove("is-floating");
+  const row = voiceRow?.isConnected ? voiceRow : null;
+  if (row && button3.parentNode !== row) row.insertBefore(button3, row.querySelector(".note-entry-send"));
+  else if (!row && button3.parentNode !== document.body) document.body.append(button3);
+}
+function voiceDock(row) {
+  voiceRow = row || null;
+  voiceHome();
+}
+function voicePlaceOverlay(box, button3) {
+  if (!box.style) return;
+  const rect = button3?.classList?.contains("is-floating") ? null : button3?.getBoundingClientRect?.();
+  box.classList.toggle("is-docked", Boolean(rect?.height));
+  box.classList.remove("is-top");
+  if (!rect?.height) {
+    box.style.maxHeight = "";
+    return;
+  }
+  const below = box.getBoundingClientRect().bottom - rect.bottom;
+  box.classList.add("is-top");
+  const above = rect.top - box.getBoundingClientRect().top;
+  box.classList.toggle("is-top", above >= below);
+  box.style.maxHeight = Math.max(88, Math.round(Math.max(above, below) - 12)) + "px";
+}
 function voicePaint() {
   if (nativeBridge()) paintNativeUploads();
+  voiceHome();
   const box = voiceOverlay(), button3 = document.getElementById("app-voice-button");
   if (!voiceSession || voiceSession.identity !== notesIdentityNow()) {
     box.hidden = true;
@@ -26281,6 +26344,7 @@ function voicePaint() {
   box.querySelector(".app-voice-cancel").hidden = !tap;
   box.classList.toggle("is-tap", tap);
   box.classList.toggle("is-cancel", voiceSession.cancelling);
+  voicePlaceOverlay(box, button3);
   if (newWords) box.scrollTop = box.scrollHeight;
   button3?.classList.toggle("is-recording", !voiceSession.saving);
   button3?.classList.toggle("is-cancel", voiceSession.cancelling);
@@ -27450,6 +27514,7 @@ async function voiceSaveText(text, held = null) {
       if (active6()) toast("未能打开碎碎念，请手动进入。", true);
     }
     if (!active6()) return;
+    collapseBlankNoteEditor();
     if (result === "saved") {
       haptic();
       toast(held ? "文字已存进碎碎念" : "已存进碎碎念");
@@ -27554,6 +27619,7 @@ function voiceWatchButton(button3) {
       voiceWarmHold = false;
       voiceScheduleWarm();
     } else if (!voiceButtonOnScreen && was) voiceCancelWarm();
+    if (!voiceButtonOnScreen) voiceHome();
   });
   try {
     observer.observe(button3);
@@ -27615,6 +27681,9 @@ function mountAppVoiceButton() {
   button3.addEventListener("pointercancel", voiceOnUp);
   button3.addEventListener("contextmenu", (event) => event.preventDefault());
   document.body.append(button3);
+  voiceButtonEl = button3;
+  setVoiceDock(voiceDock);
+  voiceDock(document.querySelector?.("#notes-active-entry:not([hidden]) .note-entry-actions"));
   voiceWatchButton(button3);
   document.addEventListener("visibilitychange", voiceOnHidden);
   if (voicePreconnectOn()) document.addEventListener("pointermove", voiceNearButton);

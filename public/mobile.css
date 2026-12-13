@@ -122,6 +122,8 @@
   #memos .memo-mobile-back { display:flex; gap:var(--space-4,4px); }
   #memos .memo-mobile-back:has(button[hidden]) { display:none; }
   #toasts { right:var(--space-12,12px); bottom:calc(var(--mobile-nav-height) + env(safe-area-inset-bottom)); }
+  /* 碎碎念页右下角有「＋」时，提示条让到它上面，不盖住它（2026-12-14）。 */
+  body:has(#daily-notes .notes-add-entry:not([hidden])) #toasts { bottom:calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 84px); }
   html[data-mobile-keyboard="true"] .mobile-nav { display:none; }
   html[data-mobile-keyboard="true"] #toasts { bottom:calc(var(--mobile-viewport-keyboard,0px) + var(--space-12,12px)); }
 }
@@ -702,21 +704,30 @@
   flex:none; min-height:34px; height:34px; padding:0 14px; border-radius:999px; font-size:14px; box-shadow:none;
 }
 
-/* App 说话大按钮 and top line (2026-12-06, Claude): only inside the Android App (html.has-app-voice / .in-haoduoyu-app). */
+/* App 说话按钮 and top line (2026-12-06, Claude): only inside the Android App (html.has-app-voice / .in-haoduoyu-app).
+   2026-12-14：按钮不再浮在页面上。它待在碎碎念编辑框那一行、发送的左边；没有打开的编辑框时收在 body 里不显示。 */
 html.in-haoduoyu-app .mobile-bar .sync-status:not(.is-offline) { display:none; }
 .app-voice-button {
-  position:fixed; z-index:41; left:50%; transform:translateX(-50%);
-  bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 14px);
-  width:68px; height:68px; min-height:68px; padding:0; border:0; border-radius:50%;
-  display:flex; align-items:center; justify-content:center;
-  background:var(--site-accent,#c8643c); color:var(--skin-on-accent,#fff);
-  box-shadow:0 8px 22px rgba(120,50,20,.32); touch-action:none; user-select:none; -webkit-user-select:none;
+  flex:none; width:44px; height:44px; min-width:44px; min-height:44px; padding:0; border:0; border-radius:50%;
+  display:inline-flex; align-items:center; justify-content:center;
+  background:color-mix(in srgb, var(--site-accent,#c8643c) 14%, transparent); color:var(--site-accent,#c8643c);
+  box-shadow:none; touch-action:none; user-select:none; -webkit-user-select:none;
   -webkit-touch-callout:none; transition:transform .15s ease, background-color .15s ease;
 }
-.app-voice-button.is-recording { transform:translateX(-50%) scale(1.14); }
+.app-voice-button svg { width:22px; height:22px; }
+body > .app-voice-button:not(.is-floating) { display:none; }
+#daily-notes #notes-composer .note-entry-actions > .app-voice-button { order:9; margin-left:auto; }
+#daily-notes #notes-composer .note-entry-actions > .app-voice-button + .note-entry-send { margin-left:4px; }
+.app-voice-button.is-recording { transform:scale(1.1); background:var(--site-accent,#c8643c); color:var(--skin-on-accent,#fff); }
 .app-voice-button.is-cancel { background:var(--color-danger,#c0392b); }
-html[data-mobile-keyboard="true"] .app-voice-button { display:none; }
-@media (min-width:768px) { .app-voice-button { bottom:calc(env(safe-area-inset-bottom) + 24px); } }
+/* 只有点按录音还在录、编辑框那一行却不在了（收起了编辑框、换了页面），按钮才临时浮在底部，好让人点一下保存。 */
+.app-voice-button.is-floating {
+  position:fixed; z-index:41; left:50%; transform:translateX(-50%);
+  bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 14px);
+  width:68px; height:68px; min-height:68px; box-shadow:0 8px 22px rgba(120,50,20,.32);
+}
+.app-voice-button.is-floating svg { width:30px; height:30px; }
+@media (min-width:768px) { .app-voice-button.is-floating { bottom:calc(env(safe-area-inset-bottom) + 24px); } }
 .app-voice-overlay {
   position:fixed; z-index:42; left:16px; right:16px;
   bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 100px);
@@ -726,6 +737,9 @@ html[data-mobile-keyboard="true"] .app-voice-button { display:none; }
   -webkit-backdrop-filter:blur(24px) saturate(1.2); backdrop-filter:blur(24px) saturate(1.2);
 }
 .app-voice-overlay[hidden] { display:none; }
+/* 按钮在编辑框那一行时：字幕卡片贴着底栏上沿，或挪到顶栏下面（哪边宽放哪边），高度由页面收到碰不着按钮。 */
+.app-voice-overlay.is-docked { bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 14px); }
+.app-voice-overlay.is-docked.is-top { top:calc(env(safe-area-inset-top) + 64px); bottom:auto; }
 .app-voice-overlay .app-voice-retry { margin-top:10px; min-height:44px; }
 .app-voice-overlay .app-voice-dismiss { margin-top:10px; margin-left:8px; min-height:44px; } /* 2026-12-08: every card can be closed */
 .app-voice-overlay p { margin:0; }
@@ -737,16 +751,13 @@ html[data-mobile-keyboard="true"] .app-voice-button { display:none; }
 /* 2026-12-07: until the microphone really records, the button stays dimmed and the overlay says 准备麦克风… */
 .app-voice-button.is-recording:not(.is-ready) { opacity:.72; }
 /* Tap mode (2026-12-07): tap once to record with a clock, tap again to save. */
-.app-voice-button.is-tap { transform:translateX(-50%); background:var(--color-danger,#c0392b); animation:app-voice-pulse 1.6s ease-in-out infinite; }
+.app-voice-button.is-tap { transform:none; background:var(--color-danger,#c0392b); color:#fff; animation:app-voice-pulse 1.6s ease-in-out infinite; }
+.app-voice-button.is-floating.is-tap { transform:translateX(-50%); }
 @keyframes app-voice-pulse { 0%,100% { box-shadow:0 0 0 0 rgba(192,57,43,.35); } 50% { box-shadow:0 0 0 12px rgba(192,57,43,0); } }
 @media (prefers-reduced-motion: reduce) { .app-voice-button.is-tap { animation:none; } }
 .app-voice-overlay .app-voice-clock { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--color-danger,#c0392b); margin-bottom:4px; }
 .app-voice-overlay .app-voice-clock[hidden], .app-voice-overlay .app-voice-cancel[hidden] { display:none; }
 .app-voice-overlay .app-voice-cancel { margin-top:8px; padding-left:0; }
-@media (max-width:767px) {
-  /* Room under the last card so the 说话 button never sits on top of it. */
-  html.has-app-voice #main.content { padding-bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 110px); }
-}
 
 /* ===== 2026-12-08 Claude：回到今天、碎碎念编辑框整理 =====
    回到今天：不再是日期下面的橙色小字，改成紧挨着 › 的小圆角按钮，所有皮肤通用。 */
