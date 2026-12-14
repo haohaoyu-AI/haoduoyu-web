@@ -2,7 +2,8 @@ import {createDiaryTitleController} from './diary-title-controller.mjs';
 import {api, apiNetwork} from './core/api.mjs';
 import {labelMatches, paintPinShortcuts, pinButton, prunePins, readPins, togglePin} from './note-label-pins.mjs';
 import {state, runtime} from './core/state.mjs';
-import {recordingLibraryHooks} from './recording-hooks.mjs';
+import {dismissMicDenied, dismissVoiceSaved, recordingLibraryHooks} from './recording-hooks.mjs';
+import {syncRecordBar} from './record-bar.mjs';
 import {toast} from './ui/toast.mjs';
 import {updateRoute} from './core/router.mjs';
 import {renderShell} from './controller.mjs';
@@ -608,6 +609,9 @@ export function paintDailyNotesPage() {
   paintNoteEntries(root, mixedStore, mixed, legacy,
     {drafts: retainedDrafts(), confirmId: notesConfirmEntry, active: selected.active, otherLegacy, otherCategory, labels: activeLabels, labelsVerified: 
       notesLabelsVerified});
+  // 底部那一条：能写才有；编辑框开着（在写、在改）就收起。换日期时这一页还没读回来，先保持原样，免得闪一下。
+  syncRecordBar({canEdit: current.loaded ? Boolean(current.canEdit) : undefined,
+    editing: notesView === 'today' && !root.querySelector('#notes-composer').hidden});
   if (notesDraftError) {
     const message = root.querySelector('#notes-entry-message');
     message.textContent = notesDraftError; message.hidden = false;
@@ -1055,6 +1059,8 @@ function shiftedNotesDate(date, delta) {
   return new Date(Date.parse(date + 'T12:00:00Z') + delta * 86400000).toISOString().slice(0, 10);
 }
 function openEditor(key) {
+  dismissVoiceSaved(); // 成功提示别盖住编辑框里的标签（事项 78）
+  dismissMicDenied(); // 「没拿到麦克风权限」也一样
   editorViews.activate(dailyNotesRouteCategory(), dailyNotesRouteDate(), key); paintDailyNotesPage();
   const editor = key === 'legacy' ? document.querySelector('#notes-editor') :
     document.querySelector('#notes-active-entry [data-note-entry-editor="' + key + '"]');
@@ -1245,8 +1251,42 @@ async function handleNotesClick(event) {
   else if (action === 'export-legacy') exportLegacyDraft(store.page(date), dailyNotesRouteCategory());
   else if (action === 'export-drafts') await exportDraftArchive();
 }
+/** 底部那一条的「轻点打字」「写一条」：回到今天的碎碎念，打开编辑框。和原来右下角的「＋」是同一件事。 */
+export async function openNoteComposer() {
+  if (!notesVisible() || notesRefreshPaused) return false;
+  ensureDailyNotesStore();
+  const today = dailyNotesToday();
+  if (notesView !== 'today') { notesView = 'today'; historySequence++; paintDailyNotesPage(); }
+  if (dailyNotesRouteDate() !== today) await selectDailyNotesDate(today);
+  if (!notesVisible() || dailyNotesRouteDate() !== today) return false;
+  const item = entryStore.start(today);
+  if (!item) return false;
+  openEditor(item.id);
+  return true;
+}
+/** 录音面板里那排标签：和编辑框里「标签（可多选）」是同一份。还没读过就读一次。 */
+export async function noteLabelChoices() {
+  ensureDailyNotesStore();
+  if (!notesLabelsVerified) await readNoteLabels();
+  const archived = new Set(notesArchivedLabels.map(row => row.name));
+  return {labels: [...new Set(['生活', '工作', ...notesLabels])].filter(name => !archived.has(name)), verified: notesLabelsVerified};
+}
+/** 录音面板给刚存好的那条语音碎碎念贴标签、改标签：走的就是「编辑 → 勾标签 → 发送」那一条保存，不另开接口。 */
+export async function relabelSavedNote(id, labels) {
+  const store = entryStores.get('life'), item = store?.entry(id);
+  if (item && !notesLabelsVerified) await readNoteLabels(); // 补传回来时这一页可能还没读过标签
+  if (!item || !notesLabelsVerified || !store.relabelDraft(id, labels)) return false;
+  if (item.dirty) await store.save(id);
+  paintDailyNotesPage();
+  return !item.dirty && ['saved', 'queued', 'cached'].includes(item.phase);
+}
 function registerDailyNotesSurfaceEvents() {
   document.addEventListener('click', event => { void handleNotesClick(event); });
+  document.addEventListener('click', event => {
+    if (!event.target.closest?.('[data-record-bar="write"]')) return;
+    event.preventDefault();
+    void openNoteComposer();
+  });
   document.addEventListener('click', event => {
     const older = event.target.closest('[data-history-older]');
     if (older && older.closest('#daily-notes')) {
@@ -1572,12 +1612,16 @@ function confirmVoiceNote(item, operation) {
     toast('修改后的文字已保存，原声未归档。');
 }
 
-export async function saveVoiceNote(text, held, expected, warning) {
+/** into（可不给）：把这条碎碎念的编号交回去，录音面板存好后要靠它改标签。into.labels 是面板里先选好的标签：
+ *  和文字一起放进这一条，第一次保存就带上；留成草稿、断网待同步时也跟着这一条走，不会丢。 */
+export async function saveVoiceNote(text, held, expected, warning, into) {
   if (!state.me || expected !== notesIdentityNow()) return;
   registerDailyNotesEvents(); ensureDailyNotesStore();
   const legacy = ensureDailyNotesStore('life', false), store = entryStores.get('life'), date = dailyNotesToday();
-  const item = store.start(date, {transcript:text, id:held?.id});
+  const labels = Array.isArray(into?.labels) ? into.labels : [];
+  const item = store.start(date, {transcript:text, id:held?.id, labels});
   if (!item) throw new Error('语音草稿暂不可用。');
+  if (into) into.id = item.id;
   const voice = {text, held, warning, confirmed:false};
   voiceDrafts.set(item, voice);
   if (held?.id) await recordingLibraryHooks().linkVoice(held.id, text);
@@ -1593,7 +1637,7 @@ export async function saveVoiceNote(text, held, expected, warning) {
     return 'draft';
   }
   if (expected !== notesIdentityNow() || store.entry(item.id) !== item) return;
-  if (item.draft !== text || item.labels.length || item.pending || item.version || item.localVersion) return 'draft';
+  if (item.draft !== text || item.labels.join('\n') !== labels.join('\n') || item.pending || item.version || item.localVersion) return 'draft';
   const page = store.page(date);
   if (page.error || !page.loaded || !page.canEdit || notesRefreshPaused) {
     item.phase = 'error';

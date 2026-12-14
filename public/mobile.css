@@ -122,8 +122,8 @@
   #memos .memo-mobile-back { display:flex; gap:var(--space-4,4px); }
   #memos .memo-mobile-back:has(button[hidden]) { display:none; }
   #toasts { right:var(--space-12,12px); bottom:calc(var(--mobile-nav-height) + env(safe-area-inset-bottom)); }
-  /* 碎碎念页右下角有「＋」时，提示条让到它上面，不盖住它（2026-12-14）。 */
-  body:has(#daily-notes .notes-add-entry:not([hidden])) #toasts { bottom:calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 84px); }
+  /* 碎碎念页底部有那一条时，提示条让到它上面，不盖住它（2026-12-14）。 */
+  body:has(#daily-notes):has(.record-bar:not([hidden])) #toasts { bottom:calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 84px); }
   html[data-mobile-keyboard="true"] .mobile-nav { display:none; }
   html[data-mobile-keyboard="true"] #toasts { bottom:calc(var(--mobile-viewport-keyboard,0px) + var(--space-12,12px)); }
 }
@@ -804,3 +804,56 @@ body > .app-voice-button:not(.is-floating) { display:none; }
   border-bottom:0; padding:4px 0 6px; min-height:126px;
 }
 @media (max-width:767px) { #daily-notes #notes-composer { --notes-composer-pad:18px; } }
+
+/* 碎碎念页底部那一条（2026-12-14，主人定的摆法）：排在底部导航上方，左「按住说话 · 轻点打字」，右「录音」。
+   只在手机宽度的碎碎念页出现，别的页面没有；打字时（编辑框开着、键盘弹起）由页面收起（web/record-bar.mjs）。
+   原来右下角的「＋」并进了左边这个钮；录音详情打开时也不显示。 */
+.record-bar { display:none; }
+.app-voice-label { display:none; }
+@media (max-width:767px) {
+  body:has(#daily-notes):not(:has(#notes-recordings.is-detail)) .record-bar:not([hidden]) {
+    position:fixed; z-index:19; left:0; right:0; bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) - 2px);
+    display:flex; align-items:center; gap:10px; box-sizing:border-box;
+    padding:22px max(14px,env(safe-area-inset-right)) 10px max(14px,env(safe-area-inset-left));
+    background:linear-gradient(to bottom, transparent, var(--color-surface,#fffaf7) 46%); pointer-events:none;
+  }
+  .record-bar > * { pointer-events:auto; }
+  .record-bar-say { flex:1; min-width:0; display:flex; }
+  .record-bar-say:empty, .record-bar-say:not(:empty) + .record-bar-write, .record-bar-rec[hidden] { display:none; }
+  .record-bar-cap, .record-bar .app-voice-button {
+    display:inline-flex; align-items:center; gap:8px; box-sizing:border-box; height:50px; min-height:50px; padding:0 18px;
+    border:1px solid var(--glass-edge,rgba(120,98,86,.16)); border-radius:25px; background:var(--glass-solid,var(--surface,#fff));
+    color:var(--ink-2); font:inherit; font-size:15px; font-weight:500; white-space:nowrap; box-shadow:0 4px 14px rgba(120,50,20,.12);
+    cursor:pointer; -webkit-tap-highlight-color:transparent;
+  }
+  .record-bar .app-voice-button { flex:1; width:auto; min-width:0; justify-content:flex-start; transform:none; }
+  .record-bar-write { flex:1; min-width:0; justify-content:flex-start; }
+  .record-bar .app-voice-button svg, .record-bar-write svg { flex:none; width:20px; height:20px; color:var(--site-accent,#c8643c); }
+  .record-bar .app-voice-label { display:inline; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  .record-bar-rec { flex:none; padding:0 20px; border-color:transparent; background:var(--site-accent,#c8643c);
+    color:var(--skin-on-accent,#fff); font-weight:600; }
+  /* 按住时：这个钮变成「松手保存 · 上滑取消」。轻点（打字）很快就抬手，晚一点点再变，免得闪一下。 */
+  .record-bar .app-voice-button.is-recording {
+    transform:none; background:color-mix(in srgb, var(--site-accent,#c8643c) 14%, var(--glass-solid,#fff));
+    border-color:var(--site-accent,#c8643c); color:var(--site-accent-deep,#a44420); font-weight:600; transition-delay:.14s;
+  }
+  .record-bar .app-voice-button.is-cancel {
+    background:color-mix(in srgb, var(--color-danger,#c0392b) 12%, var(--glass-solid,#fff));
+    border-color:var(--color-danger,#c0392b); color:var(--color-danger,#c0392b);
+  }
+  .record-bar .app-voice-button.is-cancel svg { color:inherit; }
+  /* 有这一条时：列表底下多留一段，滑到底最后一条能完整露在它上面；原来右下角的「＋」不再显示。 */
+  body:has(#daily-notes):has(.record-bar:not([hidden])) #main.content {
+    padding-bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 96px);
+  }
+  html:has(#daily-notes):has(.record-bar:not([hidden])) {
+    scroll-padding-bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 96px);
+  }
+  body:has(.record-bar) #daily-notes .notes-daycard .notes-add-entry { display:none; }
+  /* 「录音」那一页在手机上只当档案柜：要录新的，点底部的「录音」。电脑宽度的「录一段」不动。 */
+  #notes-recordings .rl-toolbar .rl-new { display:none; }
+  /* 按住说话的字幕卡片贴在这一条上面。 */
+  .app-voice-overlay.is-bar { bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 84px); }
+  .app-voice-overlay.is-bar:not(.is-tap) { animation:app-voice-in .12s ease .16s both; }
+}
+@keyframes app-voice-in { from { opacity:0; } to { opacity:1; } }

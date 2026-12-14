@@ -12456,16 +12456,20 @@ var init_notes_month_controller = __esm({
 });
 
 // web/voice-dock.mjs
-function setVoiceDock(next) {
+function setVoiceDock(next, rehome = null) {
   place = next;
+  home = rehome;
 }
 function dockVoiceButton(row) {
   place?.(row);
 }
-var place;
+function rehomeVoiceButton() {
+  home?.();
+}
+var place, home;
 var init_voice_dock = __esm({
   "web/voice-dock.mjs"() {
-    place = null;
+    place = null, home = null;
   }
 });
 
@@ -14325,6 +14329,9 @@ function clip(text, max) {
 function wide() {
   return window.matchMedia("(min-width: 900px)").matches;
 }
+function phoneWidth() {
+  return window.matchMedia("(max-width: 767px)").matches;
+}
 function sourceNow() {
   return typeof window.HaoduoyuApp?.version === "string" ? "app" : "web";
 }
@@ -14728,7 +14735,7 @@ function paintList(withDetail = true) {
     if (ui.archiveError) list3.innerHTML += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
     applyRecordingMetrics(list3);
   } else if (!items.length) {
-    list3.innerHTML = `<p class="rl-note">${ui.deleted ? "最近删除里是空的。" : ui.query ? "没有找到这样的录音。" : "还没有录音。点「录一段」，或在 App 的碎碎念点「＋ 写一条」，再点话筒。"}</p>`;
+    list3.innerHTML = `<p class="rl-note">${ui.deleted ? "最近删除里是空的。" : ui.query ? "没有找到这样的录音。" : "还没有录音。" + (phoneWidth() ? "点底部的「录音」录一段，或按住「按住说话」说一条。" : "点「录一段」，或在 App 的碎碎念点「＋ 写一条」，再点话筒。")}</p>`;
   } else {
     list3.innerHTML = groups.map((day10) => {
       const visible3 = (day10.items || []).filter((item) => ui.filter === "all" || item.mode === ui.filter);
@@ -15256,28 +15263,27 @@ function nameField() {
     <span class="rl-note">${state.lectureScope ? "可以锁屏。没网先存手机，有免费额度时再整理。请允许通知，方便返回录音。" : "边录边存，断网后会补传。网页录音时屏幕要亮着、别切走。"}</span>`;
 }
 function startDiary() {
-  if (!state.diaryPage || rec || starting) return;
+  if (!state.diaryPage || rec || starting || noteTake) return;
   if (state.lectureActive) return openSheet();
-  draft2 = { mode: "diary", day: "today", title: "" };
+  if (phoneWidth()) return openSheet("diary");
+  draft2 = { mode: "diary", day: "today", title: "", labels: /* @__PURE__ */ new Set() };
   return startRecording();
 }
-function openSheet() {
+function openSheet(mode) {
   if (lecture) {
     paintLecture();
     return;
   }
-  if (!state.recordingLibrary || rec) return;
+  if (!state.recordingLibrary || rec || noteTake) return;
   closeSheet();
-  draft2 = { mode: savedMode(), day: "today", title: "" };
+  draft2 = { mode: ["note", "diary", "long"].includes(mode) ? mode : savedMode(), day: "today", title: "", labels: /* @__PURE__ */ new Set() };
   paintSheet();
 }
 function readDraft() {
   const title = document.querySelector("#rl-title");
   if (title && draft2) draft2.title = title.value;
 }
-function paintSheet() {
-  readDraft();
-  const desktop = wide();
+function sheetLayer() {
   let layer = document.getElementById("rl-sheet-layer");
   if (!layer) {
     layer = document.createElement("div");
@@ -15285,6 +15291,22 @@ function paintSheet() {
     guardPanelTap(layer);
     document.body.append(layer);
   }
+  return layer;
+}
+function paintSheet() {
+  readDraft();
+  const layer = sheetLayer();
+  layer.dataset.stage = "pick";
+  if (phoneWidth()) {
+    dismissVoiceSaved();
+    layer.innerHTML = phoneSheetHtml();
+    if (!draft2.asked) {
+      draft2.asked = true;
+      void loadSheetLabels();
+    }
+    return;
+  }
+  const desktop = wide();
   const cards = ["note", "diary", "long"].map((mode) => modeCard(mode, mode === draft2.mode, desktop)).join("");
   const startName = draft2.mode === "note" ? "随手记" : draft2.mode === "diary" ? "说日记" : "长录音";
   layer.innerHTML = desktop ? `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-modal" role="dialog" aria-modal="true">
@@ -15306,7 +15328,190 @@ function paintSheet() {
       <div class="rl-hint">${icon2("hand", 16, 1.8)}想边说边出字：App 碎碎念点「＋ 写一条」，再点话筒</div>
     </div>`;
 }
+function sheetLabelList(chosen) {
+  return noteLabels.labels.filter((name) => chosen?.has?.(name));
+}
+function takeLabelsLocked() {
+  return noteTake?.stage === "rec" && Boolean(noteTake.sent);
+}
+function labelSlotHtml(chosen, head) {
+  const chips2 = noteLabels.labels.map((name) => {
+    const on = chosen.has(name);
+    return `<button type="button" class="rl-chip rl-label" data-rl-action="pick-label" data-label="${esc(name)}" aria-pressed="${on}"
+      ${noteLabels.verified && !takeLabelsLocked() ? "" : "disabled"}>${on ? icon2("check", 13, 3) : ""}${esc(name)}</button>`;
+  }).join("");
+  const count3 = sheetLabelList(chosen).length;
+  return `<div class="rl-entry-head"><span>${noteLabels.verified ? head : "标签暂时读不到，联网后再贴"}</span>
+    <span>${count3 ? "已贴 " + count3 + " 个" : ""}</span></div><div class="rl-entry-chips">${chips2}</div>`;
+}
+function kindTile(mode) {
+  const live3 = voicePanelHooks().available();
+  const [cap, line] = {
+    note: ["最长 10 分钟", live3 ? "边说边出字" : "录完出字"],
+    diary: ["最长 30 分钟", "进当天日记"],
+    long: state.lectureScope ? ["最长 3 小时", "可以锁屏"] : ["最长 60 分钟", "屏幕要亮着"]
+  }[mode];
+  const on = mode === draft2.mode;
+  return `<button type="button" class="rl-kind${on ? " is-on" : ""}" data-rl-action="pick-mode" data-mode="${mode}" aria-pressed="${on}">
+    <span class="rl-mode-icon ${mode}">${icon2(MODES[mode][1], 22)}</span><b>${MODES[mode][0]}</b><small>${cap}</small><small>${line}</small>
+    </button>`;
+}
+function phoneSheetHtml() {
+  const later = (name) => `<p class="rl-note rl-entry-later">标签：${name}暂时贴不了，以后支持。</p>`;
+  const slot = draft2.mode === "note" ? labelSlotHtml(draft2.labels, "标签 · 点一下就贴上，可多选") : draft2.mode === "diary" ? `<div class="rl-field">${dayPick()}</div>${later("日记")}` : `<div class="rl-field">${nameField()}</div>${later("长录音")}`;
+  const startName = draft2.mode === "note" ? "录随手记" : draft2.mode === "diary" ? "说日记" : "长录音";
+  return `<div class="rl-backdrop" data-rl-action="close-sheet"></div>
+    <div class="rl-sheet rl-entry" role="dialog" aria-modal="true" aria-label="录音">
+    <div class="rl-grab"></div>
+    <div class="rl-sheet-head"><h2>录哪一种</h2>
+      <button type="button" class="rl-x" data-rl-action="close-sheet" aria-label="关闭">${icon2("x", 18)}</button></div>
+    <div class="rl-kinds" role="group" aria-label="录音种类">${["note", "diary", "long"].map(kindTile).join("")}</div>
+    <div class="rl-entry-slot">${slot}</div>
+    <div class="rl-start"><button class="rl-start-btn" type="button" data-rl-action="start" aria-label="开始${startName}">
+      ${icon2("mic", 32, 2)}</button><span class="rl-start-label">点一下开始${startName}</span></div>
+    </div>`;
+}
+async function loadSheetLabels() {
+  const before = JSON.stringify(noteLabels);
+  try {
+    const notes2 = await Promise.resolve().then(() => (init_daily_notes_controller(), daily_notes_controller_exports));
+    noteLabels = await notes2.noteLabelChoices();
+  } catch {
+    return;
+  }
+  if (JSON.stringify(noteLabels) === before) return;
+  if (noteTake) paintLabelSlot();
+  else if (draft2 && phoneWidth() && document.getElementById("rl-sheet-layer")) paintSheet();
+}
+function paintLabelSlot() {
+  const slot = document.querySelector("#rl-sheet-layer .rl-entry-slot");
+  const chosen = noteTake?.labels || draft2?.labels;
+  if (!slot || !chosen) return;
+  slot.innerHTML = labelSlotHtml(chosen, noteTake?.stage === "saved" ? "标签 · 收起前还能改" : "标签 · 点一下就贴上，可多选");
+}
+function toggleSheetLabel(name) {
+  const chosen = noteTake?.labels || (draft2?.mode === "note" ? draft2.labels : null);
+  if (!chosen || !noteLabels.labels.includes(name) || takeLabelsLocked()) return;
+  if (chosen.has(name)) chosen.delete(name);
+  else chosen.add(name);
+  paintLabelSlot();
+  if (noteTake?.stage === "saved") {
+    void applyTakeLabels(noteTake);
+    armTakeClose(noteTake);
+  }
+}
+function startTake() {
+  if (noteTake || !draft2) return;
+  const t = { stage: "rec", labels: draft2.labels, startedAt: Date.now() };
+  noteTake = t;
+  const started = voicePanelHooks().start({
+    paint: (view4) => {
+      if (noteTake === t && t.stage === "rec") paintTake(view4);
+    },
+    // 停录、要存字的那一刻来取：这时选着的标签跟着文字进同一条碎碎念，第一次保存就带上。
+    // 取走以后到保存有结果之前，标签置灰不让改（存好后那张卡片上又能改）。
+    labels: () => {
+      t.sent = sheetLabelList(t.labels);
+      if (noteTake === t) paintLabelSlot();
+      return t.sent;
+    },
+    saved: (result) => {
+      if (noteTake === t) takeSaved(t, result);
+    },
+    over: () => {
+      if (noteTake !== t || t.stage !== "rec") return;
+      noteTake = null;
+      if (t.sent) closeSheet();
+      else if (draft2) paintSheet();
+    }
+  });
+  if (!started && noteTake === t) noteTake = null;
+}
+function takeHtml(t) {
+  const slot = `<div class="rl-entry-slot">${labelSlotHtml(t.labels, t.stage === "saved" ? "标签 · 收起前还能改" : "标签 · 点一下就贴上，可多选")}</div>`;
+  if (t.stage === "saved") return `<div class="rl-backdrop" data-rl-action="take-done"></div>
+    <div class="rl-sheet rl-entry is-saved" role="dialog" aria-modal="true" aria-label="随手记已保存">
+    <div class="rl-grab"></div>
+    <div class="rl-sheet-head">${modeChip("note")}<span class="rl-take-ok">${icon2("check", 14, 3)}${t.queued ? "已存本机，联网后同步" : "字已存进今天的碎碎念"}</span></div>
+    <p class="rl-take-words">${esc(t.text)}</p>${slot}
+    <div class="rl-take-foot"><span class="rl-take-count"><i></i><span></span></span>
+      <button class="btn primary" type="button" data-rl-action="take-done">好了</button></div>
+    </div>`;
+  return `<div class="rl-backdrop"></div>
+    <div class="rl-sheet rl-entry is-rec" role="dialog" aria-modal="true" aria-label="正在录随手记">
+    <div class="rl-grab"></div>
+    <div class="rl-sheet-head">${modeChip("note")}<span class="rl-take-clock"></span>
+      <button class="btn text" type="button" data-rl-action="take-cancel">取消</button></div>
+    <p class="rl-take-hint" role="status" aria-live="polite"></p><p class="rl-take-words"></p>${slot}
+    <div class="rl-start"><button class="rl-start-btn is-stop" type="button" data-rl-action="take-stop" aria-label="结束并保存" disabled>
+      ${icon2("stop", 30)}</button><span class="rl-start-label">点一下结束并保存</span></div>
+    </div>`;
+}
+function paintTake(view4) {
+  const t = noteTake, layer = sheetLayer();
+  if (!t) return;
+  if (layer.dataset.stage !== t.stage) {
+    layer.dataset.stage = t.stage;
+    layer.innerHTML = takeHtml(t);
+    guardPanelTap(layer);
+    if (t.stage === "rec") setTimeout(() => {
+      if (noteTake === t && t.stage === "rec") paintTake(t.view);
+    }, TAKE_STOP_AFTER_MS + 50);
+  }
+  if (t.stage !== "rec" || !view4) return;
+  t.view = view4;
+  const set = (selector, text) => {
+    const node4 = layer.querySelector(selector);
+    if (node4 && node4.textContent !== text) node4.textContent = text;
+  };
+  set(".rl-take-clock", "● " + view4.clock);
+  set(".rl-take-hint", view4.hint);
+  set(".rl-take-words", view4.words);
+  set(".rl-start-label", view4.saving ? "正在保存…" : "点一下结束并保存");
+  const words = layer.querySelector(".rl-take-words");
+  if (words) words.scrollTop = words.scrollHeight;
+  for (const button3 of layer.querySelectorAll('[data-rl-action="take-stop"],[data-rl-action="take-cancel"]'))
+    button3.disabled = view4.saving || button3.dataset.rlAction === "take-stop" && Date.now() - t.startedAt < TAKE_STOP_AFTER_MS;
+}
+function takeSaved(t, result) {
+  Object.assign(t, { stage: "saved", id: result.id, text: result.text, queued: Boolean(result.queued) });
+  paintTake();
+  armTakeClose(t);
+}
+function armTakeClose(t) {
+  clearTimeout(t.timer);
+  t.timer = setTimeout(() => {
+    if (noteTake === t) closeSheet();
+  }, TAKE_CLOSE_MS);
+  const count3 = document.querySelector("#rl-sheet-layer .rl-take-count");
+  if (count3) count3.innerHTML = "<i></i><span>不点的话 5 秒后自己收起</span>";
+}
+async function applyTakeLabels(t) {
+  if (t.applying) {
+    t.again = true;
+    return;
+  }
+  t.applying = true;
+  let ok = false;
+  try {
+    const notes2 = await Promise.resolve().then(() => (init_daily_notes_controller(), daily_notes_controller_exports));
+    do {
+      t.again = false;
+      ok = await notes2.relabelSavedNote(t.id, sheetLabelList(t.labels));
+    } while (t.again);
+  } catch {
+    ok = false;
+  }
+  t.applying = false;
+  if (!ok) toast2(LABEL_FAILED, true);
+}
 function closeSheet() {
+  if (noteTake?.stage === "rec") {
+    noteTake = null;
+    voicePanelHooks().stop(true);
+  }
+  clearTimeout(noteTake?.timer);
+  noteTake = null;
   draft2 = null;
   document.getElementById("rl-sheet-layer")?.remove();
 }
@@ -15322,10 +15527,14 @@ function pickMime() {
   return { mime, contentType: mime.startsWith("audio/mp4") ? "audio/mp4" : "audio/webm" };
 }
 async function startRecording() {
-  if (rec || !draft2 || starting) return;
+  if (rec || !draft2 || starting || noteTake) return;
   readDraft();
   const chosen = { ...draft2 };
   rememberMode(chosen.mode);
+  if (chosen.mode === "note" && phoneWidth() && voicePanelHooks().available()) {
+    startTake();
+    return;
+  }
   if (chosen.mode === "long" && state.lectureScope && hasLectureBridge()) {
     if (!openingLecture) {
       openingLecture = true;
@@ -15352,6 +15561,7 @@ async function startRecording() {
     title: clip(chosen.title, 40),
     day: chosen.day,
     startedAt: Date.now(),
+    labels: chosen.mode === "note" ? sheetLabelList(chosen.labels) : [],
     stream,
     mime,
     contentType,
@@ -15572,11 +15782,9 @@ async function stopRecording(failed = false) {
   try {
     if (session.mode === "note") {
       const saved = await finishLibraryNote(session, blob, timing.duration, level);
-      toast2(saved?.status_label || "已存进录音库", saved?.status === "failed");
-      if (saved?.note_entry_id && (sourceNow() === "app" || !wide())) {
-        void Promise.resolve().then(() => (init_daily_notes_controller(), daily_notes_controller_exports)).then((mod) => mod.showRecordedNote(saved.note_entry_id)).catch(() => {
-        });
-      }
+      const failed2 = saved?.status === "failed", noteId = saved?.note_entry_id;
+      toast2(saved?.status_label || "已存进录音库", failed2, false, failed2 ? void 0 : voiceSavedSignal());
+      if (saved && session.labels?.length || noteId && (sourceNow() === "app" || !wide())) void labelRecordedNote(noteId, session.labels);
     } else {
       const finished = await finishUploaded(session, blob, timing, level);
       if (state.diaryPage && session.mode === "diary" && finished) {
@@ -15592,6 +15800,17 @@ async function stopRecording(failed = false) {
     toast2(message2 || "结尾没存好，音频还在这台设备上", true);
   }
   void refresh(false);
+}
+async function labelRecordedNote(noteId, labels4 = []) {
+  let ok = false;
+  try {
+    const notes2 = await Promise.resolve().then(() => (init_daily_notes_controller(), daily_notes_controller_exports));
+    if (noteId) await notes2.showRecordedNote(noteId);
+    ok = !labels4.length || Boolean(noteId) && await notes2.relabelSavedNote(noteId, labels4);
+  } catch {
+    ok = !labels4.length;
+  }
+  if (!ok) toast2(noteId ? LABEL_FAILED : LABEL_LATER, true);
 }
 async function finishUploaded(session, blob, timing, level) {
   await Promise.allSettled(session.uploads || []);
@@ -15650,11 +15869,21 @@ async function finishLibraryNote(session, blob, durationMs, level) {
       text,
       level,
       noSpeech,
-      localOnly: true
+      localOnly: true,
+      ...session.labels?.length ? { labels: session.labels } : {}
+      // 面板里选的标签跟着这条一起留着，补传上去再贴
     });
     throw savedOffline(error2);
   }
-  const saved = await uploadOrKeep({ id: id2, mode: "note", title: body5.title, startedAt: session.startedAt }, 1, blob, 0, durationMs, level, noSpeech);
+  const saved = await uploadOrKeep(
+    { id: id2, mode: "note", title: body5.title, startedAt: session.startedAt, labels: session.labels },
+    1,
+    blob,
+    0,
+    durationMs,
+    level,
+    noSpeech
+  );
   return saved;
 }
 async function recordingFetch(url, options3) {
@@ -15755,6 +15984,7 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
       level,
       noSpeech,
       ...session.owner ? { owner: session.owner } : {},
+      ...session.mode === "note" && session.labels?.length ? { labels: session.labels } : {},
       mode: session.mode,
       title: session.title || "",
       startedAt: session.startedAt,
@@ -15805,7 +16035,7 @@ async function releaseVoice(id2, patch) {
     droppedVoices.add(id2);
     await outboxDelete(id2 + ":1").catch(() => {
     });
-  } else if (row && patch.noSpeech) await outboxPut({ ...row, ...patch }).catch(() => {
+  } else if (row && (patch.noSpeech || patch.labels)) await outboxPut({ ...row, ...patch }).catch(() => {
   });
   heldVoices.delete(id2);
   if (patch && state.recordingLibrary) void refresh(false);
@@ -15973,8 +16203,9 @@ async function sendOutbox() {
         row.localOnly = false;
       }
       const level = row.level ?? (row.noteId ? void 0 : null);
-      await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner);
+      const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner);
       await outboxDelete(row.id);
+      if (row.labels?.length) await labelRecordedNote(saved?.note_entry_id, row.labels);
     } catch {
     }
   }
@@ -15988,6 +16219,14 @@ async function sendOutbox() {
     } catch {
     }
   }
+}
+function takeAction(action, target) {
+  if (action === "pick-label") toggleSheetLabel(target.dataset.label);
+  else if (action === "take-stop") voicePanelHooks().stop(false);
+  else if (action === "take-cancel") voicePanelHooks().stop(true);
+  else if (action === "take-done") closeSheet();
+  else return false;
+  return true;
 }
 function onClick(event) {
   const target = event.target.closest?.("[data-rl-action]");
@@ -16030,6 +16269,7 @@ function onClick(event) {
     paintSheet();
     return;
   }
+  if (takeAction(action, target)) return;
   if (action === "pick-day") {
     if (draft2) draft2.day = target.dataset.day === "yesterday" ? "yesterday" : "today";
     paintSheet();
@@ -16320,7 +16560,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, playbackWait, onDevice, starting, heldVoices, droppedVoices, heldTitle, flushing;
+var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteTake, noteLabels, LABEL_FAILED, TAKE_CLOSE_MS, TAKE_STOP_AFTER_MS, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, playbackWait, onDevice, starting, heldVoices, droppedVoices, heldTitle, flushing;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -16391,6 +16631,9 @@ var init_recording_library = __esm({
     };
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
     draft2 = null, rec = null, pendingDelete = null;
+    noteTake = null, noteLabels = { labels: ["生活", "工作"], verified: false };
+    LABEL_FAILED = "标签没贴上。可以在碎碎念里这条上点「编辑」再贴。", TAKE_CLOSE_MS = 5e3, TAKE_STOP_AFTER_MS = 700;
+    LABEL_LATER = "标签还没贴上。等字存进碎碎念后，在那条上点「编辑」再贴。";
     detailController = null, renameSignal = null;
     recordingOwner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id, state.me?.publicBusiness]);
     lecture = null, phoneRows = [], openingLecture = false;
@@ -16405,6 +16648,31 @@ var init_recording_library = __esm({
 });
 
 // web/recording-hooks.mjs
+function voicePanelHooks() {
+  return panelHooks;
+}
+function registerVoicePanel(next) {
+  Object.assign(panelHooks, next);
+}
+function recordPanelOpen() {
+  return typeof document !== "undefined" && Boolean(document.querySelector?.("#rl-sheet-layer .rl-entry"));
+}
+function voiceSavedSignal() {
+  const notices = savedNotices ??= new AbortController();
+  if (recordPanelOpen()) dismissVoiceSaved();
+  return notices.signal;
+}
+function dismissVoiceSaved() {
+  savedNotices?.abort();
+  savedNotices = null;
+}
+function micDeniedSignal() {
+  return (micNotice ??= new AbortController()).signal;
+}
+function dismissMicDenied() {
+  micNotice?.abort();
+  micNotice = null;
+}
 function recordingLibraryHooks() {
   return hooks2;
 }
@@ -16416,7 +16684,7 @@ function installRecordingLibrary() {
   });
   return loading;
 }
-var voiceOwner, hooks2, loading;
+var voiceOwner, hooks2, panelHooks, savedNotices, micNotice, loading;
 var init_recording_hooks = __esm({
   "web/recording-hooks.mjs"() {
     init_state();
@@ -16443,7 +16711,117 @@ var init_recording_hooks = __esm({
       clearHeader() {
       }
     };
+    panelHooks = { available: () => false, start: () => false, stop() {
+    } };
+    savedNotices = null;
+    micNotice = null;
     loading = null;
+  }
+});
+
+// web/record-bar.mjs
+function barMount() {
+  if (barEl || typeof document === "undefined" || !document.body) return barEl;
+  const bar = document.createElement("div");
+  bar.id = "record-bar";
+  bar.className = "record-bar";
+  bar.hidden = true;
+  bar.innerHTML = '<span class="record-bar-say"></span><button type="button" class="record-bar-cap record-bar-write" data-record-bar="write">' + BAR_PEN + '<span>写一条</span></button><button type="button" class="record-bar-cap record-bar-rec" data-rl-action="open-sheet">' + BAR_MIC + "<span>录音</span></button>";
+  document.body.append(bar);
+  barEl = bar;
+  document.addEventListener("focusin", (event) => {
+    if (barTextField(event.target)) {
+      barFocus = true;
+      barSawShrink = false;
+      syncRecordBar();
+    }
+  });
+  document.addEventListener("focusout", () => {
+    if (barFocus) {
+      barFocus = false;
+      barSawShrink = false;
+      syncRecordBar();
+    }
+  });
+  window.addEventListener("resize", () => syncRecordBar());
+  window.visualViewport?.addEventListener("resize", () => syncRecordBar());
+  return bar;
+}
+function barTextField(node4) {
+  if (!node4?.matches) return false;
+  if (node4.matches('textarea,[contenteditable="true"],[contenteditable=""]')) return true;
+  return node4.matches("input") && !BAR_NO_KEYBOARD.includes(node4.type);
+}
+function barWatchNav() {
+  const nav2 = document.querySelector(".mobile-nav");
+  if (nav2 === barNav || typeof MutationObserver !== "function") return;
+  barNavWatch?.disconnect();
+  barNav = nav2;
+  if (!nav2) return;
+  barNavWatch = new MutationObserver(() => syncRecordBar());
+  barNavWatch.observe(nav2, { attributes: true, attributeFilter: ["style"] });
+}
+function barKeyboardUp(view4 = window, root3 = document.documentElement, nav2 = barNav) {
+  const width = view4.innerWidth, height = view4.innerHeight;
+  if (width !== barWidth) {
+    barWidth = width;
+    barTall = height;
+  } else if (height > barTall) barTall = height;
+  const shrunk = barTall - height > BAR_KEYBOARD_PX;
+  if (shrunk) barSawShrink = true;
+  else if (barSawShrink) {
+    barSawShrink = false;
+    barFocus = false;
+  }
+  return shrunk || barFocus || root3?.dataset?.mobileKeyboard === "true" || nav2?.style?.display === "none";
+}
+function recordBarSlot() {
+  if (!isMobileLayout()) return null;
+  return barMount()?.querySelector(".record-bar-say") || null;
+}
+function syncRecordBar(info) {
+  if (info) {
+    if (typeof info.canEdit === "boolean") barCanEdit = info.canEdit;
+    barEditing = Boolean(info.editing);
+  }
+  const bar = barMount();
+  if (!bar) return;
+  barWatchNav();
+  const show = isMobileLayout() && barCanEdit && !barEditing && !barKeyboardUp();
+  if (bar.hidden === show) bar.hidden = !show;
+  const record = bar.querySelector(".record-bar-rec");
+  if (record) record.hidden = state.recordingLibrary !== true;
+  rehomeVoiceButton();
+}
+var BAR_KEYBOARD_PX, BAR_NO_KEYBOARD, barIcon, BAR_PEN, BAR_MIC, barEl, barCanEdit, barEditing, barFocus, barSawShrink, barWidth, barTall, barNav, barNavWatch;
+var init_record_bar = __esm({
+  "web/record-bar.mjs"() {
+    init_state();
+    init_router();
+    init_voice_dock();
+    BAR_KEYBOARD_PX = 120;
+    BAR_NO_KEYBOARD = [
+      "button",
+      "checkbox",
+      "color",
+      "date",
+      "datetime-local",
+      "file",
+      "hidden",
+      "image",
+      "month",
+      "radio",
+      "range",
+      "reset",
+      "submit",
+      "time",
+      "week"
+    ];
+    barIcon = (paths) => '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + "</svg>";
+    BAR_PEN = barIcon('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>');
+    BAR_MIC = barIcon('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>');
+    barEl = null, barCanEdit = false, barEditing = false, barFocus = false, barSawShrink = false;
+    barWidth = 0, barTall = 0, barNav = null, barNavWatch = null;
   }
 });
 
@@ -17238,10 +17616,13 @@ __export(daily_notes_controller_exports, {
   loadFloatingNotes: () => loadFloatingNotes,
   markFloatingNoteComposing: () => markFloatingNoteComposing,
   newFloatingNote: () => newFloatingNote,
+  noteLabelChoices: () => noteLabelChoices,
   notesIdentityNow: () => notesIdentityNow,
   notesSyncBusy: () => notesSyncBusy,
   observeFloatingNotes: () => observeFloatingNotes,
+  openNoteComposer: () => openNoteComposer,
   paintDailyNotesPage: () => paintDailyNotesPage,
+  relabelSavedNote: () => relabelSavedNote,
   saveRecordedNote: () => saveRecordedNote,
   saveVoiceNote: () => saveVoiceNote,
   selectFloatingNote: () => selectFloatingNote,
@@ -17950,6 +18331,10 @@ function paintDailyNotesPage() {
     legacy2,
     { drafts: retainedDrafts(), confirmId: notesConfirmEntry, active: selected.active, otherLegacy, otherCategory, labels: activeLabels, labelsVerified: notesLabelsVerified }
   );
+  syncRecordBar({
+    canEdit: current4.loaded ? Boolean(current4.canEdit) : void 0,
+    editing: notesView === "today" && !root3.querySelector("#notes-composer").hidden
+  });
   if (notesDraftError) {
     const message2 = root3.querySelector("#notes-entry-message");
     message2.textContent = notesDraftError;
@@ -18483,6 +18868,8 @@ function shiftedNotesDate(date2, delta2) {
   return new Date(Date.parse(date2 + "T12:00:00Z") + delta2 * 864e5).toISOString().slice(0, 10);
 }
 function openEditor(key) {
+  dismissVoiceSaved();
+  dismissMicDenied();
   editorViews.activate(dailyNotesRouteCategory(), dailyNotesRouteDate(), key);
   paintDailyNotesPage();
   const editor = key === "legacy" ? document.querySelector("#notes-editor") : document.querySelector('#notes-active-entry [data-note-entry-editor="' + key + '"]');
@@ -18705,9 +19092,44 @@ async function handleNotesClick(event) {
   else if (action === "export-legacy") exportLegacyDraft(store.page(date2), dailyNotesRouteCategory());
   else if (action === "export-drafts") await exportDraftArchive();
 }
+async function openNoteComposer() {
+  if (!notesVisible() || notesRefreshPaused) return false;
+  ensureDailyNotesStore();
+  const today2 = dailyNotesToday();
+  if (notesView !== "today") {
+    notesView = "today";
+    historySequence++;
+    paintDailyNotesPage();
+  }
+  if (dailyNotesRouteDate() !== today2) await selectDailyNotesDate(today2);
+  if (!notesVisible() || dailyNotesRouteDate() !== today2) return false;
+  const item = entryStore.start(today2);
+  if (!item) return false;
+  openEditor(item.id);
+  return true;
+}
+async function noteLabelChoices() {
+  ensureDailyNotesStore();
+  if (!notesLabelsVerified) await readNoteLabels();
+  const archived = new Set(notesArchivedLabels.map((row) => row.name));
+  return { labels: [.../* @__PURE__ */ new Set(["生活", "工作", ...notesLabels])].filter((name) => !archived.has(name)), verified: notesLabelsVerified };
+}
+async function relabelSavedNote(id2, labels4) {
+  const store = entryStores.get("life"), item = store?.entry(id2);
+  if (item && !notesLabelsVerified) await readNoteLabels();
+  if (!item || !notesLabelsVerified || !store.relabelDraft(id2, labels4)) return false;
+  if (item.dirty) await store.save(id2);
+  paintDailyNotesPage();
+  return !item.dirty && ["saved", "queued", "cached"].includes(item.phase);
+}
 function registerDailyNotesSurfaceEvents() {
   document.addEventListener("click", (event) => {
     void handleNotesClick(event);
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest?.('[data-record-bar="write"]')) return;
+    event.preventDefault();
+    void openNoteComposer();
   });
   document.addEventListener("click", (event) => {
     const older = event.target.closest("[data-history-older]");
@@ -19096,13 +19518,15 @@ function confirmVoiceNote(item, operation2) {
   if (item.phase === "saved" && !item.dirty && !item.pending && !item.composing && unarchivedVoiceEdits.delete(item))
     toast("修改后的文字已保存，原声未归档。");
 }
-async function saveVoiceNote(text, held, expected, warning) {
+async function saveVoiceNote(text, held, expected, warning, into) {
   if (!state.me || expected !== notesIdentityNow()) return;
   registerDailyNotesEvents();
   ensureDailyNotesStore();
   const legacy2 = ensureDailyNotesStore("life", false), store = entryStores.get("life"), date2 = dailyNotesToday();
-  const item = store.start(date2, { transcript: text, id: held?.id });
+  const labels4 = Array.isArray(into?.labels) ? into.labels : [];
+  const item = store.start(date2, { transcript: text, id: held?.id, labels: labels4 });
   if (!item) throw new Error("语音草稿暂不可用。");
+  if (into) into.id = item.id;
   const voice = { text, held, warning, confirmed: false };
   voiceDrafts.set(item, voice);
   if (held?.id) await recordingLibraryHooks().linkVoice(held.id, text);
@@ -19119,7 +19543,7 @@ async function saveVoiceNote(text, held, expected, warning) {
     return "draft";
   }
   if (expected !== notesIdentityNow() || store.entry(item.id) !== item) return;
-  if (item.draft !== text || item.labels.length || item.pending || item.version || item.localVersion) return "draft";
+  if (item.draft !== text || item.labels.join("\n") !== labels4.join("\n") || item.pending || item.version || item.localVersion) return "draft";
   const page = store.page(date2);
   if (page.error || !page.loaded || !page.canEdit || notesRefreshPaused) {
     item.phase = "error";
@@ -19188,6 +19612,7 @@ var init_daily_notes_controller = __esm({
     init_note_label_pins();
     init_state();
     init_recording_hooks();
+    init_record_bar();
     init_toast();
     init_router();
     init_controller();
@@ -26205,6 +26630,7 @@ init_daily_notes_state();
 init_controller();
 init_daily_notes_controller();
 init_recording_hooks();
+init_record_bar();
 init_voice_dock();
 init_touch_feedback();
 init_toast();
@@ -26213,7 +26639,8 @@ var VOICE_MAX_MS = 12e4, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_F
 var VOICE_RETRANSCRIBE_TIMEOUT_MS = 9e4;
 var VOICE_LIVE_LATE_MS = 300;
 var VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1e3, VOICE_BITS = 32e3;
-var libraryPress = null;
+var VOICE_TYPE_WAIT_MS = 300, VOICE_FINGER_CLICK_MS = 1e3, VOICE_BAR_IDLE = "按住说话 · 轻点打字";
+var libraryPress = null, barPress = null;
 var nativeStreams = /* @__PURE__ */ new Map();
 var recordings = /* @__PURE__ */ new Map(), nativeBusy = /* @__PURE__ */ new Set(), nativeFailures = /* @__PURE__ */ new Map();
 var SHORT_RECORDING_MS = 55e3;
@@ -26236,7 +26663,7 @@ var voiceSession = null, voiceMounted = false;
 var voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
 var voiceWarmHold = false, voiceWarmPaused = false, voiceWarmAgain = false, voiceWarmDeadline = 0, voiceWarmFlight = null;
 var voiceButtonOnScreen = true;
-var voiceButtonEl = null, voiceRow = null;
+var voiceButtonEl = null, voiceRow = null, voicePanel = null, voiceTypePending = false, voiceTypeTimer = 0, voiceUpAt = 0;
 function appVoiceAvailable() {
   return typeof window !== "undefined" && typeof window.HaoduoyuApp?.version === "string";
 }
@@ -26289,14 +26716,15 @@ function voiceHome() {
   if (!button3?.classList) return;
   if (voiceSession && !voiceSession.done) {
     const gone = button3.isConnected === false || button3.getClientRects?.().length === 0;
-    if (gone && voiceSession.tap && !voiceSession.saving) {
+    const float = gone && voiceSession.tap && !voiceSession.saving && !voiceSession.panel;
+    if (float) {
       document.body.append(button3);
       button3.classList.add("is-floating");
     }
     return;
   }
   button3.classList.remove("is-floating");
-  const row = voiceRow?.isConnected ? voiceRow : null;
+  const row = recordBarSlot() || (voiceRow?.isConnected ? voiceRow : null);
   if (row && button3.parentNode !== row) row.insertBefore(button3, row.querySelector(".note-entry-send"));
   else if (!row && button3.parentNode !== document.body) document.body.append(button3);
 }
@@ -26306,6 +26734,13 @@ function voiceDock(row) {
 }
 function voicePlaceOverlay(box, button3) {
   if (!box.style) return;
+  const inBar = voiceInBar();
+  box.classList.toggle("is-bar", inBar);
+  if (inBar) {
+    box.classList.remove("is-docked", "is-top");
+    box.style.maxHeight = "";
+    return;
+  }
   const rect = button3?.classList?.contains("is-floating") ? null : button3?.getBoundingClientRect?.();
   box.classList.toggle("is-docked", Boolean(rect?.height));
   box.classList.remove("is-top");
@@ -26326,7 +26761,16 @@ function voicePaint() {
   if (!voiceSession || voiceSession.identity !== notesIdentityNow()) {
     box.hidden = true;
     button3?.classList.remove("is-recording", "is-cancel", "is-tap", "is-ready");
-    button3?.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
+    button3?.setAttribute("aria-label", voiceIdleLabel());
+    voicePaintLabel(button3, null);
+    const panel2 = voicePanel;
+    voicePanel = null;
+    panel2?.over();
+    return;
+  }
+  if (voiceSession.panel) {
+    box.hidden = true;
+    voicePanelPaint(voiceSession);
     return;
   }
   box.hidden = false;
@@ -26351,7 +26795,76 @@ function voicePaint() {
   button3?.classList.toggle("is-recording", !voiceSession.saving);
   button3?.classList.toggle("is-cancel", voiceSession.cancelling);
   button3?.classList.toggle("is-tap", tap);
-  button3?.setAttribute("aria-label", tap ? "点一下保存录音" : "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
+  button3?.setAttribute("aria-label", tap ? "点一下保存录音" : voiceIdleLabel());
+  voicePaintLabel(button3, voiceSession);
+}
+function voiceInBar() {
+  return Boolean(voiceButtonEl?.parentNode?.classList?.contains?.("record-bar-say"));
+}
+function voiceIdleLabel() {
+  return voiceInBar() ? "按住说话，轻点打字" : "按住说话，或点一下开始录音、再点一下保存，存进碎碎念";
+}
+function voicePaintLabel(button3, s) {
+  const label = button3?.querySelector?.(".app-voice-label");
+  if (label) label.textContent = !s ? VOICE_BAR_IDLE : s.cancelling ? "松手取消" : s.saving ? "正在保存…" : "松手保存 · 上滑取消";
+}
+function voicePanelPaint(s) {
+  const ready = !!s.recordingAt, saving = Boolean(s.saving);
+  if (s.text()) stopPhonePreview(s);
+  s.panel.paint({
+    ready,
+    saving,
+    hint: voiceHint(s, ready, !saving),
+    clock: voiceClock(Date.now() - s.startedAt),
+    words: s.text() || s.preview || ""
+  });
+}
+function voicePanelStart(panel2) {
+  if (voiceSession || !appVoiceAvailable() || hasNativeRecording()) return false;
+  void voiceStart({ clientY: 0, pointerId: -1 });
+  const s = voiceSession;
+  if (!s) return false;
+  s.panel = panel2;
+  voicePanel = panel2;
+  voiceEnterTap(s);
+  return true;
+}
+function voicePanelStop(cancel = false) {
+  if (voiceSession?.panel && !voiceSession.done) void voiceFinish(Boolean(cancel));
+}
+function voiceBarDown(event) {
+  voiceBarDrop();
+  const press = { pointerId: event.pointerId, clientY: event.clientY, pressedAt: Date.now() };
+  barPress = press;
+  press.timer = setTimeout(() => {
+    if (barPress !== press) return;
+    barPress = null;
+    void voiceStart(press);
+  }, VOICE_TAP_MS);
+}
+function voiceBarDrop() {
+  clearTimeout(barPress?.timer);
+  barPress = null;
+}
+function voiceTapToType() {
+  voiceTypePending = true;
+  clearTimeout(voiceTypeTimer);
+  voiceTypeTimer = setTimeout(voiceOpenComposer, VOICE_TYPE_WAIT_MS);
+}
+function voiceOpenComposer() {
+  if (!voiceTypePending) return;
+  voiceTypePending = false;
+  clearTimeout(voiceTypeTimer);
+  voiceTypeNow();
+}
+function voiceTypeNow() {
+  if (voiceSession) voiceSession.typing = true;
+  dismissMicDenied();
+  void openNoteComposer();
+}
+function voiceOnClick(event) {
+  if (voiceTypePending) voiceOpenComposer();
+  else if (!event.detail && voiceInBar() && Date.now() - voiceUpAt > VOICE_FINGER_CLICK_MS) voiceTypeNow();
 }
 function voiceHint(s, ready, tap) {
   if (s.cancelling) return "松手取消";
@@ -27307,6 +27820,7 @@ async function voiceStart(event) {
   voiceSession = s;
   s.pointerY = event.clientY;
   s.pointerId = event.pointerId;
+  if (event.pressedAt) s.startedAt = event.pressedAt;
   if (native) {
     s.nativeId = crypto.randomUUID();
     window.__haoduoyuNativeRecord = onNativeRecord;
@@ -27350,7 +27864,7 @@ function voiceFailMic(s) {
   if (voiceSession === s) voiceSession = null;
   voicePaint();
   if (cancelled) return;
-  toast("没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。", true);
+  if (!s.typing) toast("没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。", true, false, micDeniedSignal());
   voiceScheduleWarm();
 }
 function voiceClearLive(s) {
@@ -27495,7 +28009,8 @@ async function voiceHoldAudio(s, endedAt, recorderStopped) {
 async function voiceKeepWithoutText(s, held, failed) {
   if (!held?.id) return false;
   const keep = failed || s.tap;
-  await recordingLibraryHooks().releaseVoice(held.id, keep ? { noSpeech: !failed } : null);
+  const labels4 = failed ? s.panel?.labels?.() || [] : [];
+  await recordingLibraryHooks().releaseVoice(held.id, keep ? { noSpeech: !failed, ...labels4.length ? { labels: labels4 } : {} } : null);
   return keep;
 }
 async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) {
@@ -27637,10 +28152,10 @@ async function voiceSaveText(text, held = null) {
       toast("没有听清，请再说一次。", true);
       return;
     }
-    const warning = new AbortController(), began = Date.now();
+    const warning = new AbortController(), into = { labels: session.panel?.labels?.() || [] }, began = Date.now();
     let result;
     try {
-      result = await saveVoiceNote(text, held, session.identity, warning);
+      result = await saveVoiceNote(text, held, session.identity, warning, into);
     } catch {
       voiceNoteTake(session, "unconfirmed", Date.now() - began);
       if (active6()) toast("保存未确认，请先复制原文：" + text, true, false, warning.signal);
@@ -27655,11 +28170,18 @@ async function voiceSaveText(text, held = null) {
       if (active6()) toast("未能打开碎碎念，请手动进入。", true);
     }
     if (!active6()) return;
-    collapseBlankNoteEditor();
-    if (result === "saved") {
+    if (!session.typing) collapseBlankNoteEditor();
+    if (into.id && voiceInBar()) document.querySelector?.('#daily-notes [data-note-entry="' + into.id + '"]')?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+    const stored = (message2) => {
+      if (!session.typing) toast(message2, false, false, voiceSavedSignal());
+    };
+    if (session.panel && into.id && ["saved", "queued"].includes(result)) {
       haptic();
-      toast(held ? "文字已存进碎碎念" : "已存进碎碎念");
-    } else if (result === "queued") toast("已存本机，待同步");
+      session.panel.saved({ id: into.id, text, queued: result === "queued" });
+    } else if (result === "saved") {
+      haptic();
+      stored(held ? "文字已存进碎碎念" : "已存进碎碎念");
+    } else if (result === "queued") stored("已存本机，待同步");
     else if (result === "cached") toast("仅在本机缓存，请联网核对。");
     else toast("保存未确认，请在今日碎碎念里查看草稿并核对。", true, false, warning.signal);
   } finally {
@@ -27694,6 +28216,10 @@ function voiceDropUncommittedPress() {
   if (!document.hidden) voiceScheduleWarm();
 }
 function voiceOnMove(event) {
+  if (barPress && event.pointerId === barPress.pointerId) {
+    if (barPress.clientY - event.clientY > VOICE_CANCEL_DISTANCE) voiceBarDrop();
+    return;
+  }
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   const cancelling = s.pointerY - event.clientY > VOICE_CANCEL_DISTANCE;
@@ -27730,11 +28256,17 @@ function voiceEnterTap(s) {
   voicePaint();
 }
 function voiceOnUp(event) {
+  voiceUpAt = Date.now();
   if (libraryPress && event.pointerId === libraryPress.pointerId) voiceClearLibraryPress();
+  if (barPress && event.pointerId === barPress.pointerId) {
+    voiceBarDrop();
+    if (event.type === "pointerup") voiceTapToType();
+    return;
+  }
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   s.pcm?.resume();
-  if (voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) {
+  if (!voiceInBar() && voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) {
     voiceEnterTap(s);
     return;
   }
@@ -27772,7 +28304,10 @@ function voiceWatchButton(button3) {
   }
 }
 function voiceOnHidden() {
-  if (document.hidden) voiceDropUncommittedPress();
+  if (document.hidden) {
+    voiceBarDrop();
+    voiceDropUncommittedPress();
+  }
   if (document.hidden) {
     for (const stream of nativeStreams.values()) closeNativeStream(stream, "V1");
     voiceCancelWarm();
@@ -27784,6 +28319,7 @@ function voiceOnHidden() {
   if (document.visibilityState === "hidden" && !voiceSession?.nativeId && voiceSession?.tap && !voiceSession.done) void voiceFinish(false);
 }
 function voiceOnPageHide() {
+  voiceBarDrop();
   voiceDropUncommittedPress();
   voiceCancelWarm();
 }
@@ -27805,9 +28341,17 @@ function mountAppVoiceButton() {
   button3.id = "app-voice-button";
   button3.type = "button";
   button3.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
-  button3.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
+  button3.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg><span class="app-voice-label">' + VOICE_BAR_IDLE + "</span>";
   button3.addEventListener("pointerdown", (event) => {
     event.preventDefault();
+    if (voiceInBar()) {
+      try {
+        button3.setPointerCapture(event.pointerId);
+      } catch {
+      }
+      voiceBarDown(event);
+      return;
+    }
     if (voiceSession?.tap && !voiceSession.done) {
       if (!voiceSession.nativeId) haptic();
       void voiceFinish(false);
@@ -27823,11 +28367,17 @@ function mountAppVoiceButton() {
   button3.addEventListener("pointermove", voiceOnMove);
   button3.addEventListener("pointerup", voiceOnUp);
   button3.addEventListener("pointercancel", voiceOnUp);
+  button3.addEventListener("lostpointercapture", (event) => {
+    if (barPress?.pointerId === event.pointerId) voiceBarDrop();
+  });
+  button3.addEventListener("click", voiceOnClick);
   button3.addEventListener("contextmenu", (event) => event.preventDefault());
   document.body.append(button3);
   voiceButtonEl = button3;
-  setVoiceDock(voiceDock);
+  setVoiceDock(voiceDock, voiceHome);
+  registerVoicePanel({ available: () => appVoiceAvailable() && !hasNativeRecording(), start: voicePanelStart, stop: voicePanelStop });
   voiceDock(document.querySelector?.("#notes-active-entry:not([hidden]) .note-entry-actions"));
+  button3.setAttribute("aria-label", voiceIdleLabel());
   voiceWatchButton(button3);
   document.addEventListener("visibilitychange", voiceOnHidden);
   document.addEventListener("click", (event) => {

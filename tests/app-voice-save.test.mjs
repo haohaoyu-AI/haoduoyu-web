@@ -570,3 +570,80 @@ for (const scenario of ['直接成功','首笔晚回执','晚回执','又改一�
     assert.equal(calls.audio.length, 0);
   });
 }
+
+// 独审第 2 条（App）：录音面板里先选的标签，和文字一起进同一条碎碎念，第一次保存就带上。
+// 没存成留成草稿、关掉重开、断网待同步，标签都跟着这一条，不会丢，也不会留给下一条。
+const sameRealm = value => JSON.parse(JSON.stringify(value));
+const panelTake = (run, labels) => run(`voiceSession = voiceCreateSession();
+  var got = [], handed = {paint() {}, over() {}, saved: result => got.push(result), labels: () => ${JSON.stringify(labels)}};
+  voiceSession.panel = handed; voiceSaveText('合成终稿', null)`);
+
+test('面板里先选的标签：第一次保存就带上，不再多存一趟；连着两条各带各的', async () => {
+  const {run, calls} = await fixture();
+  await panelTake(run, ['读书', '家里']);
+  assert.equal(calls.writes.length, 1, '只存一趟');
+  assert.deepEqual(sameRealm(calls.writes[0].labels), ['读书', '家里']);
+  assert.equal(calls.writes[0].version, 0);
+  assert.deepEqual(sameRealm(run('got')), [{id: calls.writes[0].id, text: '合成终稿', queued: false}], '存好后面板出那张卡片');
+  await panelTake(run, ['运动']);
+  assert.deepEqual(calls.writes.map(write => sameRealm(write.labels)), [['读书', '家里'], ['运动']]);
+  assert.notEqual(calls.writes[1].id, calls.writes[0].id);
+  await panelTake(run, []);
+  assert.deepEqual(sameRealm(calls.writes[2].labels), [], '没选就不带，上一条的不会跟过来');
+});
+
+for (const mode of ['readFail', 'readonly', 'writeFail', 'unknown', 'queue']) {
+  test('面板里先选的标签跟着这一条：没存成、关掉重开、断网待同步都还在 · ' + mode, async () => {
+    const first = await fixture(mode), {run, calls} = first;
+    await panelTake(run, ['读书', '家里']);
+    const item = run('firstNote()');
+    assert.deepEqual(sameRealm(item.labels), ['读书', '家里'], '标签在这一条草稿上');
+    if (mode === 'queue') {
+      assert.deepEqual(sameRealm(calls.writes[0].labels), ['读书', '家里'], '存本机待同步的那一笔带着标签');
+      assert.deepEqual(sameRealm(run('got')), [{id: item.id, text: '合成终稿', queued: true}]);
+      return;
+    }
+    assert.equal(run('got.length'), 0, '没存踏实：不出「已存好」的卡片');
+    assert.ok(calls.notices.some(message => /草稿|未确认|核对/.test(message)), '照旧提示去核对');
+    assert.deepEqual(sameRealm(calls.drafts.get(item.id).labels), ['读书', '家里'], '写进本机草稿的那一份也带着标签');
+    if (mode !== 'readFail' && mode !== 'readonly') assert.deepEqual(sameRealm(calls.writes[0].labels), ['读书', '家里']);
+    // 关掉重开：新的一页只从本机草稿恢复。
+    const again = await fixture('ok', calls.drafts);
+    await again.run('loadFloatingNotes()');
+    assert.equal(again.run('firstNote().draft'), '合成终稿');
+    assert.deepEqual(sameRealm(again.run('firstNote().labels')), ['读书', '家里'], '重开后标签还在这一条上');
+    if (mode === 'readonly') return;
+    if (mode !== 'readFail') await again.run('lifeNotes().reconcile(firstNote().id)');
+    await again.run(mode === 'readFail' ? 'lifeNotes().save(firstNote().id)' : 'lifeNotes().retryPending(firstNote().id)');
+    assert.equal(again.run('firstNote().phase'), 'saved');
+    assert.deepEqual(sameRealm(again.calls.writes.at(-1).labels), ['读书', '家里'], '补发出去的那一笔带着标签');
+    assert.equal(again.calls.writes.at(-1).id, item.id, '还是同一条');
+  });
+}
+
+test('面板里录的没转成文字（断网）：选的标签跟着留在本机的原声，重开补传上去后贴到那条碎碎念上', async () => {
+  const store = memoryDb(), f = await keptFixture('ok', store);
+  const keep = (failed, labels) => f.run(`(async () => {
+    const held = {blob:new Blob(['原声'], {type:'audio/webm'}), startedAt:Date.now(), durationMs:8000};
+    held.id = await recordingLibraryHooks().holdVoice(held);
+    calls.heldId = held.id; calls.asked = 0;
+    return voiceKeepWithoutText({tap:true, panel:{labels: () => { calls.asked++; return ${JSON.stringify(labels)}; }}}, held, ${failed});
+  })()`);
+  assert.equal(await keep(true, ['读书', '家里']), true);
+  const row = store.rows.get(f.calls.heldId + ':1');
+  assert.deepEqual(sameRealm(row.labels), ['读书', '家里'], '标签和原声存在同一条待传记录里');
+  assert.equal(row.blob.size > 0, true);
+  // 关掉重开，联网后补传
+  const again = await keptFixture('ok', store);
+  again.run(`var labelled = []; showRecordedNote = async () => {};
+    relabelSavedNote = async (id, labels) => { labelled.push([id, [...labels]]); return true; };
+    fetch = async (url, init) => { calls.sent.push(['原声', await init.body.text()]); return Response.json({data:{status:'done', note_entry_id:'note-3'}}); };`);
+  await again.run('flushOutbox()');
+  assert.deepEqual(sameRealm(again.run('labelled')), [['note-3', ['读书', '家里']]]);
+  assert.equal(store.rows.size, 0);
+  // 没听清的那种不会有字：标签不跟过去，留在面板上
+  assert.equal(await keep(false, ['读书']), true);
+  assert.equal(f.calls.asked, 0);
+  assert.equal(store.rows.get(f.calls.heldId + ':1').labels, undefined);
+  assert.equal(store.rows.get(f.calls.heldId + ':1').noSpeech, true);
+});
