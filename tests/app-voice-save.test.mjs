@@ -647,3 +647,186 @@ test('面板里录的没转成文字（断网）：选的标签跟着留在本�
   assert.equal(store.rows.get(f.calls.heldId + ':1').labels, undefined);
   assert.equal(store.rows.get(f.calls.heldId + ':1').noSpeech, true);
 });
+
+// ---- 2026-12-14 晚：保存前要读的那几轮，趁说话先读（prepareVoiceNote）；刚读过就不再为确认多标签多读一次 ----
+// 记下保存这一段里页面发的每个请求（方法、接口、是不是按多标签读的）。
+const watchRequests = run => run(`calls.log = [];
+  api = apiNetwork = (inner => async (path, options = {}) => {
+    const {pathname} = new URL(path, location.href);
+    calls.log.push((options.method || 'GET') + ' ' + pathname.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/, 'ID')
+      + (options.headers?.['X-Note-Labels-Version'] === '3' ? ' v3' : ''));
+    return inner(path, options);
+  })(apiNetwork);`);
+const prepared = async run => { run('prepareVoiceNote()'); await run('voicePrepared.promise'); };
+
+test('趁说话先读好：字一定稿只发一次写入，不再干等几轮读取；没先读、读的那份旧了、换了账号都照旧先读再写', async () => {
+  const {run, calls, finish} = await fixture();
+  watchRequests(run);
+  await prepared(run);
+  assert.ok(calls.log.includes('GET /note-entries v3'), '先读的那一遍确认了服务器认多标签');
+  assert.equal(calls.log.some(line => line.startsWith('PUT')), false, '先读的时候什么都不写');
+  calls.log.length = 0;
+  await finish();
+  assert.deepEqual(sameRealm(calls.log.filter(line => /note-entries|daily-notes/.test(line))), ['PUT /note-entries/ID v3'], '定稿后只有这一次写入');
+  assert.equal(calls.writes.length, 1);
+  assert.equal(calls.writes[0].text, '合成终稿');
+  assert.equal(calls.writes[0].version, 0);
+  assert.deepEqual(calls.notices, ['文字已存进碎碎念']);
+  assert.equal(calls.audio.length, 1, '原声照常归档到这一条');
+
+  // 松手时 20 秒内刚读过就不重读（连点几次也只算一次），定稿后还是只写一次。
+  calls.log.length = 0;
+  run('prepareVoiceNote(); prepareVoiceNote(); voiceSession = voiceCreateSession()');
+  await finish();
+  assert.deepEqual(sameRealm(calls.log.filter(line => /note-entries|daily-notes/.test(line))), ['PUT /note-entries/ID v3']);
+  assert.equal(calls.writes.length, 2);
+  assert.notEqual(calls.writes[1].id, calls.writes[0].id);
+
+  // 连着说下一条：开始说话时，上一次读的要是超过 3 秒了就重读一遍（正在读的不重复读），这样松手时它还新，定稿后直接写。
+  run('voicePrepared.doneAt -= 4000');
+  calls.log.length = 0;
+  run('prepareVoiceNote(true); prepareVoiceNote(true); prepareVoiceNote()');
+  await run('voicePrepared.promise');
+  assert.equal(calls.log.filter(line => line === 'GET /note-entries v3').length, 2, '生活、工作各读一遍，没有重复读');
+  calls.log.length = 0;
+  run('prepareVoiceNote(true); voiceSession = voiceCreateSession()');
+  await finish();
+  assert.deepEqual(sameRealm(calls.log.filter(line => /note-entries|daily-notes/.test(line))), ['PUT /note-entries/ID v3'], '3 秒内刚读完，不重读');
+  assert.equal(calls.writes.length, 3);
+
+  // 读的那份超过 30 秒了：保存时照旧现读一遍，写之前也照旧再确认一次多标签。
+  run('voicePrepared.doneAt -= 31000; voiceSession = voiceCreateSession()');
+  calls.log.length = 0;
+  await finish();
+  const stale = calls.log.filter(line => /note-entries/.test(line));
+  assert.equal(stale.at(-1), 'PUT /note-entries/ID v3');
+  assert.ok(stale.indexOf('GET /note-entries v3') >= 0 && stale.indexOf('GET /note-entries v3') < stale.length - 1, '旧了就先读再写');
+  assert.equal(calls.writes.length, 4);
+
+  // 完全没先读过（比如别的入口进来的保存）：和原来一样。
+  const plain = await fixture();
+  watchRequests(plain.run);
+  await plain.finish();
+  const before = plain.calls.log.filter(line => /note-entries/.test(line));
+  assert.equal(before.at(-1), 'PUT /note-entries/ID v3');
+  assert.ok(before.filter(line => line === 'GET /note-entries v3').length >= 2, '读一遍，写之前再确认一遍多标签');
+  assert.equal(plain.calls.writes.length, 1);
+
+  // 先读的是另一个账号：不用它的结果。
+  const other = await fixture();
+  await prepared(other.run);
+  watchRequests(other.run);
+  other.run(`voicePrepared.expected = 'someone-else'`);
+  await other.finish();
+  assert.ok(other.calls.log.filter(line => line === 'GET /note-entries v3').length >= 2);
+  assert.equal(other.calls.writes.length, 1);
+});
+
+test('先读还没读完字就定稿了：等它读完再写，只写一次，标签照带；先读没读成就现读，还读不成不发、留草稿', async () => {
+  const {run, calls} = await fixture();
+  watchRequests(run);
+  run('prepareVoiceNote()'); // 不等它
+  await panelTake(run, ['读书', '家里']);
+  assert.equal(calls.writes.length, 1);
+  assert.deepEqual(sameRealm(calls.writes[0].labels), ['读书', '家里'], '标签和文字一起在第一次写入里');
+  const lines = calls.log.filter(line => /note-entries/.test(line));
+  assert.ok(lines.indexOf('GET /note-entries v3') < lines.indexOf('PUT /note-entries/ID v3'), '读完了才写');
+  assert.equal(lines.filter(line => line === 'PUT /note-entries/ID v3').length, 1);
+  assert.equal(run('got.length'), 1, '面板拿到存好的那一条');
+
+  // 先读时网站读不出来：保存时再读一次；好了就照常发。
+  const flaky = await fixture('readFail');
+  await prepared(flaky.run);
+  assert.equal(flaky.calls.writes.length, 0);
+  flaky.calls.mode = 'ok';
+  await flaky.finish();
+  assert.equal(flaky.calls.writes.length, 1, '保存时重读成功，照常写入');
+  assert.deepEqual(flaky.calls.notices, ['文字已存进碎碎念']);
+
+  // 一直读不出来：不发，文字留成草稿，不报成功。
+  const down = await fixture('readFail');
+  await prepared(down.run);
+  await down.finish();
+  assert.equal(down.calls.writes.length, 0);
+  assert.equal(down.run('firstNote().draft'), '合成终稿');
+  assert.equal(down.calls.drafts.get(down.run('firstNote().id')).draft, '合成终稿', '草稿写进了本机');
+  assert.ok(!down.calls.notices.some(message => message.includes('已存进碎碎念')));
+});
+
+for (const mode of ['readonly', 'writeFail', 'unknown', 'wrong', 'queue']) {
+  test('先读过再保存，未确认时同样不报成功、不关联原声、草稿留着 · ' + mode, async () => {
+    const {calls, finish, run} = await fixture(mode);
+    await prepared(run);
+    await finish();
+    assert.ok(!calls.notices.some(message => message.includes('已存进碎碎念')));
+    assert.equal(calls.audio.length, 0);
+    assert.equal(calls.writes.length, mode === 'readonly' ? 0 : 1);
+    const item = run('firstNote()');
+    assert.equal(item.draft, '合成终稿');
+    if (mode === 'queue') return assert.match(calls.notices.at(-1), /待同步/);
+    assert.equal(calls.drafts.get(item.id).draft, '合成终稿');
+    if (mode === 'writeFail' || mode === 'unknown') {
+      assert.equal(calls.receipts[0], calls.writes[0].save_id, '按原保存凭据核对，不换编号');
+      calls.mode = 'ok';
+      await run('lifeNotes().reconcile(firstNote().id)');
+      await run('lifeNotes().retryPending(firstNote().id)');
+      assert.deepEqual(calls.writes, [calls.writes[0], calls.writes[0]], '补发的是同一条、同一个凭据');
+      assert.equal(item.phase, 'saved');
+      assert.equal(calls.audio.length, 1);
+    }
+  });
+}
+
+test('删掉的语音草稿不会被后面的先读、再保存带上去：之后再说一条，只发新的这一条，原声也只传新的', async () => {
+  const store = memoryDb(), drafts = new Map();
+  const f = await keptFixture('readFail', store, drafts), {run, calls} = f;
+  await prepared(run);
+  await run('speak()'); // 读不出来：留成草稿
+  assert.equal(calls.writes.length, 0);
+  const id = run('firstNote().id');
+  calls.mode = 'ok';
+  await run('checkNote()');
+  await run('lifeNotes().deleteEntry(firstNote().id)');
+  assert.equal(run('lifeNotes().entries.size'), 0, '草稿删掉了');
+  assert.equal(drafts.size, 0, '本机那一份也清了');
+  assert.equal(store.rows.size, 0, '留着的原声一起作废');
+  run('voicePrepared = null; voiceSession = voiceCreateSession()');
+  await prepared(run);
+  await run(`voiceSaveText('第二条', null)`);
+  await settle();
+  assert.equal(calls.writes.length, 1, '只有新说的这一条');
+  assert.equal(calls.writes[0].text, '第二条');
+  assert.notEqual(calls.writes[0].id, id, '删掉的那条没有被发上去');
+  assert.equal(calls.sent.some(row => row.includes(id) || row.includes('合成终稿')), false, '删掉的那条的原声和文字都没上传');
+});
+
+test('写之前确认多标签那一次读取：只有语音保存、并且 30 秒内刚从网络读到过才省；别的写入照旧每次先读', async () => {
+  const {run, calls} = await fixture();
+  watchRequests(run);
+  run(`var transport = dailyNotesTransport('life', notesIdentityNow(), () => {});
+    var put = extra => transport.noteRequest('/note-entries/11111111-1111-4111-8111-111111111111',
+      {method:'PUT', body:{category:'life', date:dailyNotesToday(), text:'字', labels:['读书'], version:0, save_id:crypto.randomUUID()}, ...extra});`);
+  await run('put({recentV3:true})');
+  assert.deepEqual(sameRealm(calls.log), ['GET /note-entries v3', 'PUT /note-entries/ID v3'], '这条通道还没读到过多标签：先读');
+  calls.log.length = 0;
+  await run('put({recentV3:true})');
+  assert.deepEqual(sameRealm(calls.log), ['PUT /note-entries/ID v3'], '刚读到过：直接写');
+  assert.deepEqual(sameRealm(calls.writes.at(-1).labels), ['读书'], '标签照样在写入里');
+  assert.equal('recentV3' in calls.writes.at(-1), false, '这个记号不会发给服务器');
+  calls.log.length = 0;
+  await run('put({})');
+  assert.deepEqual(sameRealm(calls.log), ['GET /note-entries v3', 'PUT /note-entries/ID v3'], '没带记号的写入照旧先读');
+  calls.log.length = 0;
+  run('var realNow = Date.now; Date.now = () => realNow() + 31000');
+  await run('put({recentV3:true})');
+  assert.deepEqual(sameRealm(calls.log), ['GET /note-entries v3', 'PUT /note-entries/ID v3'], '超过 30 秒：先读');
+  run('Date.now = realNow');
+  // 服务器不认多标签：读的那一次就拦下，不写。
+  run(`api = apiNetwork = (inner => async (path, options = {}) => {
+    const value = await inner(path, options);
+    return new URL(path, location.href).pathname === '/note-entries' ? {...value, labels_version:1} : value;
+  })(apiNetwork); Date.now = () => realNow() + 62000;`);
+  const writes = calls.writes.length;
+  await assert.rejects(run('put({recentV3:true})'), /多标签/);
+  assert.equal(calls.writes.length, writes, '服务器不认多标签时不写，标签不会被悄悄丢掉');
+});

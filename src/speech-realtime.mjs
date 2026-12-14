@@ -128,11 +128,18 @@ function upstreamFailure(failure, startedAt) {
     { status: 502, headers: { 'Cache-Control': 'no-store' } });
 }
 
+// 2026-12-14：这一次请求在网站这边各段花了多少毫秒（验身份、查钥匙、向 OpenAI 换临时凭据、向 OpenAI 建通话），
+// 只有数字。页面把它记进「每次说话的计时记录」，手机上建连慢的时候能看出慢在哪一段。
+function speechTiming(parts) {
+  return Object.entries(parts).map(([name, ms]) => name + ';dur=' + Math.max(0, Math.round(ms) || 0)).join(', ');
+}
+
 /** POST /speech/realtime (body: SDP offer) → SDP answer from OpenAI. */
 export async function handleSpeechRealtime(db, request, env, origin) {
   if (request.method !== 'POST') throw fail(404, 'NOT_FOUND', '接口不存在');
   if (new URL(request.url).search) throw fail(400, 'VALIDATION_ERROR', '不接受查询参数');
   // Same access rule as 碎碎念 writes and /speech/transcribe.
+  const arrivedAt = Date.now();
   const actor = await noteEditor(storeFor(db), request, dailyNotesOwner(env), env, 'speech', origin, { write: true });
   if (!actor) throw fail(401, 'UNAUTHORIZED', '请先登录');
   const contentType = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
@@ -146,7 +153,9 @@ export async function handleSpeechRealtime(db, request, env, origin) {
   let lastFailure;
   try {
     const {response}=await withKeys(db,env,'realtime',async ({key})=>{
+      const secretAt=Date.now();
       const secret=await createClientSecret(fetchFn,key,env,controller.signal);
+      const callAt=Date.now();
       const call=secret.failure?secret:await connectCall(fetchFn,secret.value,sdp,controller.signal);
       if(call.failure){
         lastFailure=call.failure;
@@ -156,7 +165,8 @@ export async function handleSpeechRealtime(db, request, env, origin) {
         return {response:upstreamFailure(call.failure,startedAt)};
       }
       return {response:new Response(call.answer,{status:201,headers:{'Content-Type':'application/sdp','Cache-Control':'no-store',
-        'X-Haoduoyu-Speech-Session':secret.minimal?'minimal':'full'}})};
+        'X-Haoduoyu-Speech-Session':secret.minimal?'minimal':'full',
+        'X-Haoduoyu-Speech-Timing':speechTiming({auth:startedAt-arrivedAt,keys:secretAt-startedAt,secret:callAt-secretAt,call:Date.now()-callAt})}})};
     });
     return response;
   } catch(error){
