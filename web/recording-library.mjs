@@ -10,7 +10,7 @@ import { previewMs, wireSeek } from './audio-seek.mjs';
 import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
-import { registerRecordingLibrary, voiceOwner, voicePanelHooks } from './recording-hooks.mjs';
+import { dismissVoiceSaved, registerRecordingLibrary, voiceOwner, voicePanelHooks, voiceSavedSignal } from './recording-hooks.mjs';
 
 // 老服务返回的进度或错误中也可能含有内部的文件编号。
 const toast = (message, ...args) => showToast(recordingMessage(message), ...args);
@@ -61,6 +61,7 @@ let draft = null, rec = null, pendingDelete = null;
 // 手机面板里的随手记：noteTake 是正在录、刚存好的那一条；noteLabels 是碎碎念的标签（和编辑框里那排是同一份）。
 let noteTake = null, noteLabels = { labels: ['生活', '工作'], verified: false };
 const LABEL_FAILED = '标签没贴上。可以在碎碎念里这条上点「编辑」再贴。', TAKE_CLOSE_MS = 5000, TAKE_STOP_AFTER_MS = 700;
+const LABEL_LATER = '标签还没贴上。等字存进碎碎念后，在那条上点「编辑」再贴。';
 let detailController = null, renameSignal = null, libraryOwner;
 const recordingOwner = () => JSON.stringify([runtime.sessionEpoch,state.me?.id,state.me?.publicBusiness]);
 function checkLibraryOwner() {
@@ -1050,6 +1051,7 @@ function paintSheet() {
   layer.dataset.stage = 'pick';
   // 手机宽度是新的那块面板；再宽的（平板、电脑）还是原来的「录一段」。
   if (phoneWidth()) {
+    dismissVoiceSaved(); // 上一条的「已存进碎碎念」还停在下面的话，撤掉，别盖住这块面板里的标签（事项 78）
     layer.innerHTML = phoneSheetHtml();
     if (!draft.asked) { draft.asked = true; void loadSheetLabels(); } // 每次打开核对一遍标签
     return;
@@ -1147,9 +1149,16 @@ function startTake() {
   noteTake = t;
   const started = voicePanelHooks().start({
     paint: view => { if (noteTake === t && t.stage === 'rec') paintTake(view); },
+    // 停录、要存字的那一刻来取：这时选着的标签跟着文字进同一条碎碎念，第一次保存就带上。
+    labels: () => t.sent = sheetLabelList(t.labels),
     saved: result => { if (noteTake === t) takeSaved(t, result); },
-    // 取消了、没录成、没存成：回到选种类那一步，选好的标签还在。存好的那张卡片不动。
-    over: () => { if (noteTake === t && t.stage === 'rec') { noteTake = null; if (draft) paintSheet(); } },
+    over: () => {
+      if (noteTake !== t || t.stage !== 'rec') return; // 存好的那张卡片不动
+      noteTake = null;
+      // 字已经交给碎碎念、但没存踏实（留成草稿、只在本机）：标签跟着那一条走了，面板收起，让人去看那一条。
+      // 取消了、没录成：回到选种类那一步，选好的标签还在。
+      if (t.sent) closeSheet(); else if (draft) paintSheet();
+    },
   });
   if (!started && noteTake === t) noteTake = null;
 }
@@ -1201,7 +1210,8 @@ function paintTake(view) {
 function takeSaved(t, result) {
   Object.assign(t, { stage: 'saved', id: result.id, text: result.text, queued: Boolean(result.queued) });
   paintTake();
-  if (t.labels.size) void applyTakeLabels(t);
+  // 先选好的标签已经随第一次保存带上了。保存那一小会儿里又改过的，这里补上。
+  if (sheetLabelList(t.labels).join('\n') !== (t.sent || []).join('\n')) void applyTakeLabels(t);
   armTakeClose(t);
 }
 /** 不点的话 5 秒后自己收起；每改一次标签重新数。 */
@@ -1271,7 +1281,8 @@ async function startRecording() {
   finally { starting = false; }
   const { mime, contentType } = pickMime();
   rec = {
-    mode: chosen.mode, title: clip(chosen.title, 40), day: chosen.day, startedAt: Date.now(), labels: sheetLabelList(chosen.labels),
+    mode: chosen.mode, title: clip(chosen.title, 40), day: chosen.day, startedAt: Date.now(),
+    labels: chosen.mode === 'note' ? sheetLabelList(chosen.labels) : [],
     stream, mime, contentType, seq: 0, savedMs: 0, pausedTotal: 0, pausedAt: 0, stopped: false, id: '', uploads: [],
   };
   closeSheet();
@@ -1458,15 +1469,11 @@ async function stopRecording(failed = false) {
   try {
     if (session.mode === 'note') {
       const saved = await finishLibraryNote(session, blob, timing.duration, level);
-      toast(saved?.status_label || '已存进录音库', saved?.status === 'failed');
-      // 手机上马上让碎碎念页重读，不等一分钟一次的自动同步。电脑宽度的网页保持原来的节奏。
-      if (saved?.note_entry_id && (sourceNow() === 'app' || !wide())) {
-        void import('./daily-notes-controller.mjs').then(async mod => {
-          await mod.showRecordedNote(saved.note_entry_id);
-          // 面板里先选好的标签：字存进碎碎念后贴上。没贴成就说一声，可以在那条上点「编辑」再贴。
-          if (session.labels?.length && !await mod.relabelSavedNote(saved.note_entry_id, session.labels)) toast(LABEL_FAILED, true);
-        }).catch(() => {});
-      }
+      const failed = saved?.status === 'failed', noteId = saved?.note_entry_id;
+      toast(saved?.status_label || '已存进录音库', failed, false, failed ? undefined : voiceSavedSignal());
+      // 手机上马上让碎碎念页重读，不等一分钟一次的自动同步。电脑宽度的网页保持原来的节奏。面板里先选好的标签这时贴上。
+      // saved 为空是原声先留在本机了（本机存满那种）：标签已经跟着待传记录，补传时再贴。
+      if (saved && session.labels?.length || noteId && (sourceNow() === 'app' || !wide())) void labelRecordedNote(noteId, session.labels);
     } else {
       const finished = await finishUploaded(session, blob, timing, level);
       if (state.diaryPage && session.mode === 'diary' && finished) {
@@ -1482,6 +1489,17 @@ async function stopRecording(failed = false) {
     toast(message || '结尾没存好，音频还在这台设备上', true);
   }
   void refresh(false);
+}
+/** 录音库把一条随手记写进了碎碎念（当场存好的、断网后补传上去的都走这里）：碎碎念页马上重读，再贴上面板里先选好的标签。
+ *  没贴成就明说，可以在那条上点「编辑」再贴。字要等服务器转（还没有碎碎念编号）的，也明说。 */
+async function labelRecordedNote(noteId, labels = []) {
+  let ok = false;
+  try {
+    const notes = await import('./daily-notes-controller.mjs');
+    if (noteId) await notes.showRecordedNote(noteId);
+    ok = !labels.length || Boolean(noteId) && await notes.relabelSavedNote(noteId, labels);
+  } catch { ok = !labels.length; }
+  if (!ok) toast(noteId ? LABEL_FAILED : LABEL_LATER, true);
 }
 async function finishUploaded(session, blob, timing, level) {
   await Promise.allSettled(session.uploads || []);
@@ -1524,10 +1542,12 @@ async function finishLibraryNote(session, blob, durationMs, level) {
     if (blob.size) await outboxPut({
       id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs, mode: 'note', title: body.title,
       startedAt: session.startedAt, text, level, noSpeech, localOnly: true,
+      ...(session.labels?.length ? {labels: session.labels} : {}), // 面板里选的标签跟着这条一起留着，补传上去再贴
     });
     throw savedOffline(error);
   }
-  const saved = await uploadOrKeep({ id, mode: 'note', title: body.title, startedAt: session.startedAt }, 1, blob, 0, durationMs, level, noSpeech);
+  const saved = await uploadOrKeep({ id, mode: 'note', title: body.title, startedAt: session.startedAt, labels: session.labels },
+    1, blob, 0, durationMs, level, noSpeech);
   return saved;
 }
 async function recordingFetch(url, options) {
@@ -1610,6 +1630,7 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
     await outboxPut({
       id: session.id + ':' + seq, recordingId: session.id, seq, blob, startMs, durationMs, level, noSpeech,
       ...(session.owner ? {owner: session.owner} : {}),
+      ...(session.mode === 'note' && session.labels?.length ? {labels: session.labels} : {}),
       mode: session.mode, title: session.title || '', startedAt: session.startedAt, localOnly: false,
     });
     if (error?.code !== 'AUDIO_CACHE_FULL') throw savedOffline(error);
@@ -1645,7 +1666,7 @@ async function linkVoice(id, text) {
 async function releaseVoice(id, patch) {
   const row = heldVoices.get(id);
   if (!patch) { droppedVoices.add(id); await outboxDelete(id + ':1').catch(() => {}); }
-  else if (row && patch.noSpeech) await outboxPut({ ...row, ...patch }).catch(() => {});
+  else if (row && (patch.noSpeech || patch.labels)) await outboxPut({ ...row, ...patch }).catch(() => {});
   heldVoices.delete(id);
   if (patch && state.recordingLibrary) void refresh(false);
 }
@@ -1782,8 +1803,10 @@ async function sendOutbox() {
       }
       // 旧待传段没有测量值，补传时直接读取保存的音频。已关联碎碎念的按住录音只需归档。
       const level = row.level ?? (row.noteId ? undefined : null);
-      await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner);
+      const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner);
       await outboxDelete(row.id);
+      // 录的时候在面板里选的标签：补传上去、字进了碎碎念，这时贴上。
+      if (row.labels?.length) await labelRecordedNote(saved?.note_entry_id, row.labels);
     } catch { /* 下次打开再传 */ }
   }
   const left = await outboxAll().catch(() => []);

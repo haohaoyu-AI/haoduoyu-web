@@ -26,10 +26,89 @@ async function client(store = memoryDb()) {
         bytes: init.body && await init.body.text(), method: init && init.method || 'GET' });
       if (url.endsWith('/speech/transcribe')) return Response.json(shared.speechResponse || {data:{text:'测试'}});
       if (shared.failUpload) return Response.json({ error: { message: 'offline' } }, { status: 502 });
-      return Response.json({ data: { status: 'done' } });
+      return Response.json({ data: { status: 'done', ...(shared.uploadData || {}) } });
     };`);
   return { run, shared, rows: store.rows };
 }
+
+// 独审第 2 条（手机浏览器）：面板里选的标签跟着待传的录音一起留着，补传上去、字进了碎碎念再贴。
+function labelKit(app) {
+  app.shared.labelled = []; app.shared.notices = []; app.shared.relabelOk = true;
+  app.run(`init_recording_library(); init_daily_notes_controller();
+    showRecordedNote = async id => { shared.labelled.push(['重读', id]); };
+    relabelSavedNote = async (id, labels) => { shared.labelled.push([id, [...labels]]); return shared.relabelOk; };
+    toast = message => shared.notices.push(message);`);
+}
+const sameRealm = value => JSON.parse(JSON.stringify(value)); // 页面那一侧造出来的数组，转成这边的再比
+const noteWithLabels = labels => `finishLibraryNote({startedAt: Date.now(), labels: ${JSON.stringify(labels)}},
+  new Blob(['audio'], {type:'audio/webm'}), 8000, 0.2)`;
+
+test('手机浏览器随手记断网：选的标签留在待传记录里，补传上去后贴到那条碎碎念上', async () => {
+  for (const offlineAt of ['原声上传', '建档']) {
+    const store = memoryDb(), app = await client(store);
+    labelKit(app);
+    if (offlineAt === '原声上传') app.shared.failUpload = true;
+    else app.run(`var realApi = api; api = async () => { throw Object.assign(new Error('断网'), { code: 'NETWORK_UNAVAILABLE' }); };`);
+    await assert.rejects(app.run(noteWithLabels(['读书', '家里'])));
+    const [row] = app.rows.values();
+    assert.deepEqual([...row.labels], ['读书', '家里'], offlineAt + '失败：标签跟原声、标题存在同一条待传记录里');
+    assert.equal(row.title, '测试');
+    assert.equal(app.shared.labelled.length, 0, '还没有碎碎念编号，先不贴');
+    // 关掉重开：换一个全新的页面，只剩本机那份待传记录。
+    const again = await client(store);
+    labelKit(again);
+    again.shared.uploadData = { note_entry_id: 'note-7' };
+    await again.run('flushOutbox()');
+    assert.equal(again.rows.size, 0, '补传完，待传记录清掉');
+    assert.deepEqual(sameRealm(again.shared.labelled), [['重读', 'note-7'], ['note-7', ['读书', '家里']]], '用补传回执里的碎碎念编号贴上');
+    assert.equal(again.shared.notices.length, 0);
+    await again.run('flushOutbox()');
+    assert.equal(again.shared.labelled.length, 2, '只贴一次');
+  }
+});
+
+test('连着录两条、选不同标签，断网后各自补传，各贴各的；没选标签的不去贴', async () => {
+  const app = await client();
+  labelKit(app);
+  app.shared.failUpload = true;
+  await assert.rejects(app.run(noteWithLabels(['读书'])));
+  await assert.rejects(app.run(noteWithLabels(['运动'])));
+  await assert.rejects(app.run(noteWithLabels([])));
+  const ids = [...app.rows.values()].map(row => row.recordingId);
+  assert.deepEqual(sameRealm([...app.rows.values()].map(row => row.labels || null)), [['读书'], ['运动'], null]);
+  app.shared.failUpload = false;
+  app.run(`const sent = fetch; fetch = async (url, init) => {
+    shared.uploadData = { note_entry_id: 'note-of-' + String(url).split('/').at(-3) };
+    return sent(url, init);
+  };`);
+  await app.run('flushOutbox()');
+  assert.deepEqual(sameRealm(app.shared.labelled).filter(([id]) => id !== '重读'),
+    [['note-of-' + ids[0], ['读书']], ['note-of-' + ids[1], ['运动']]]);
+});
+
+test('补传后标签没贴成、或字还要等服务器转：明说，不悄悄丢', async () => {
+  const app = await client();
+  labelKit(app);
+  app.shared.failUpload = true;
+  await assert.rejects(app.run(noteWithLabels(['读书'])));
+  app.shared.failUpload = false; app.shared.relabelOk = false; app.shared.uploadData = { note_entry_id: 'note-7' };
+  await app.run('flushOutbox()');
+  assert.deepEqual(sameRealm(app.shared.notices), ['标签没贴上。可以在碎碎念里这条上点「编辑」再贴。']);
+  app.shared.notices.length = 0; app.shared.failUpload = true;
+  await assert.rejects(app.run(noteWithLabels(['读书'])));
+  app.shared.failUpload = false; app.shared.uploadData = { status: 'transcribing' };
+  await app.run('flushOutbox()');
+  assert.deepEqual(sameRealm(app.shared.notices), ['标签还没贴上。等字存进碎碎念后，在那条上点「编辑」再贴。']);
+  assert.equal(app.rows.size, 0);
+});
+
+test('日记、长录音不带标签：先在随手记那格点过标签再换种类，也不会存进待传记录', async () => {
+  const app = await client();
+  labelKit(app);
+  app.shared.failUpload = true;
+  await assert.rejects(app.run(`uploadOrKeep({ id: 'rec', mode: 'diary', title: '', startedAt: 1, labels: ['读书'] }, 1, new Blob(['a']), 0, 1000, 0.2)`));
+  assert.equal(app.rows.get('rec:1').labels, undefined);
+});
 
 test('随手记有文字待保存时显示待确认，保留自定义标题和未转写提示', async () => {
   const app = await client();

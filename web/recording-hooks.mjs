@@ -23,6 +23,20 @@ export function voicePanelHooks() {
 export function registerVoicePanel(next) {
   Object.assign(panelHooks, next);
 }
+// 「已存进碎碎念」这类成功提示会在屏幕下方停 4.5 秒。这时点开编辑框、打开手机录音面板去贴标签，它正好盖在标签上
+// （事项 78）：一打开就把它撤掉；面板开着的时候才存好的，也不再弹。待核对、原声没归档这些要人处理的提示不走这里，照旧留着。
+let savedNotices = null;
+function recordPanelOpen() {
+  return typeof document !== 'undefined' && Boolean(document.querySelector?.('#rl-sheet-layer .rl-entry'));
+}
+export function voiceSavedSignal() {
+  const notices = savedNotices ??= new AbortController();
+  if (recordPanelOpen()) dismissVoiceSaved();
+  return notices.signal;
+}
+export function dismissVoiceSaved() {
+  savedNotices?.abort(); savedNotices = null;
+}
 let loading = null;
 export function recordingLibraryHooks() {
   return hooks;

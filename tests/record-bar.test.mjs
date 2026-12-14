@@ -19,7 +19,10 @@ function fakeNode() {
     setAttribute(name, value) { (this.attributes ||= {})[name] = value; }, setPointerCapture() {},
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }, removeEventListener() {},
     getClientRects() { return this.isConnected ? [{}] : []; }, querySelector() { return null; }, querySelectorAll() { return []; },
-    remove() { this.isConnected = false; },
+    remove() {
+      if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);
+      this.parentNode = null; this.isConnected = false;
+    },
   };
 }
 function place(parent, node, before) {
@@ -94,31 +97,125 @@ test('电脑宽度的 App：没有那一条，按钮照旧待在编辑框那一�
   assert.deepEqual(f.calls, []);
 });
 
-test('底部那一条上轻点：不录，放掉这次按压，等那一下点击再打开「写一条」；按住照旧松手保存', async () => {
-  const f = await fixture();
-  f.run(press.replace('HELD', '120') + `voiceOnUp({ pointerId: 7, type: 'pointerup' })`);
-  assert.equal(f.run('voiceSession'), null, '轻点不留录音');
+// 独审第 1 条：轻点绝不碰麦克风。这里走按钮上真的那几个监听，计时器由测试自己拨。
+function barPressKit(f) {
+  f.run(`var timers = [], micAsks = 0, micAnswer = 'denied';
+    setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
+    clearTimeout = id => { if (timers[id - 1]) timers[id - 1].off = true; };
+    haptic = () => {}; toast = message => calls.push(['提示', message]);
+    navigator.mediaDevices = { getUserMedia() { micAsks++; return micAnswer === 'denied' ? Promise.reject(new Error('denied')) : new Promise(() => {}); } };`);
+  const fire = type => event => f.button.listeners[type][0]({ preventDefault() {}, pointerId: 7, clientY: 700, type, ...event });
+  return {
+    down: fire('pointerdown'), move: fire('pointermove'), up: fire('pointerup'), cancel: fire('pointercancel'), click: fire('click'),
+    lost: fire('lostpointercapture'),
+    /** 到点：把还没被取消的、这么多毫秒的计时器跑掉。 */
+    after: ms => f.run(`for (const timer of timers.splice(0)) if (!timer.off && timer.ms === ${ms}) timer.fn(); else if (!timer.off) timers.push(timer);`),
+    waiting: () => plain(f.run('timers.filter(timer => !timer.off).map(timer => timer.ms)')),
+    mic: () => f.run('micAsks'),
+  };
+}
+
+test('底部那一条上轻点：全程不开麦、不动备好的连接；没给麦克风权限、上一段还在存，也照样打开「写一条」', async () => {
+  const f = await fixture(), k = barPressKit(f);
+  f.run(`voiceUseWarm = voiceTakeWarm = () => { calls.push('用掉预连'); };`);
+  k.down();
+  assert.equal(f.run('voiceSession'), null, '按下那一刻不建录音');
+  assert.deepEqual(k.waiting(), [400], '只挂一个 0.4 秒的判定');
+  k.up();
   assert.deepEqual(f.calls, [], '抬手那一刻先不打开，免得补发的点击落到新露出来的东西上');
-  f.run('voiceOnClick({ detail: 1 })');
+  k.click({ detail: 1 });
   assert.deepEqual(f.calls, ['写一条']);
-  f.run('voiceOnClick({ detail: 1 })');
+  k.click({ detail: 1 });
   assert.deepEqual(f.calls, ['写一条'], '同一次轻点只打开一次');
-  f.run(`voiceFinish = cancel => { calls.push(cancel ? '取消' : '保存'); };` + press.replace('HELD', '900') +
-    `voiceOnUp({ pointerId: 7, type: 'pointerup' }); voiceOnClick({ detail: 1 })`);
-  assert.deepEqual(f.calls, ['写一条', '保存'], '按住 0.9 秒松手是保存，随后那一下点击不会打开编辑框');
-  f.run(press.replace('HELD', '900') + `voiceSession.cancelling = true; voiceOnUp({ pointerId: 7, type: 'pointerup' })`);
-  assert.deepEqual(f.calls, ['写一条', '保存', '取消'], '上滑后松手是取消');
-  f.run('voiceSession = null; voiceOnClick({ detail: 0 })');
-  assert.deepEqual(f.calls, ['写一条', '保存', '取消', '写一条'], '键盘、读屏直接触发按钮也是「写一条」');
+  k.after(400);
+  assert.equal(k.mic(), 0, '轻点从头到尾没碰麦克风');
+  assert.equal(f.run('voiceSession'), null);
+
+  // 没给麦克风权限：按住一次被拒，之后轻点照样能打字。
+  f.calls.length = 0;
+  k.down(); k.after(400);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(k.mic(), 1, '按满 0.4 秒才开麦');
+  assert.match(f.calls.at(-1)[1], /没拿到麦克风权限/);
+  assert.equal(f.run('voiceSession'), null);
+  k.up(); k.click({ detail: 1 });
+  f.calls.length = 0;
+  k.down(); k.up(); k.click({ detail: 1 });
+  assert.deepEqual(f.calls, ['写一条'], '权限被拒也能打字');
+  assert.equal(k.mic(), 1, '轻点没有再去要麦克风');
+
+  // 这台手机不能录音：轻点照样打字。
+  f.calls.length = 0;
+  f.run('navigator.mediaDevices = undefined');
+  k.down(); k.up(); k.click({ detail: 1 });
+  assert.deepEqual(f.calls, ['写一条']);
+
+  // 上一段还在存：轻点照样打字，存完也不把这个刚打开的空编辑框收起来。
+  f.calls.length = 0;
+  f.run(`voiceSession = { identity: notesIdentityNow(), startedAt: Date.now() - 3000, saving: true, done: true, text: () => '' };
+    collapseBlankNoteEditor = () => calls.push('收起空编辑框'); saveVoiceNote = async () => 'saved';`);
+  k.down(); k.up(); k.click({ detail: 1 });
+  assert.deepEqual(f.calls, ['写一条']);
+  await f.run(`voiceSaveText('上一段的话', null)`);
+  assert.equal(f.calls.includes('收起空编辑框'), false);
+  assert.equal(f.calls.some(call => call[0] === '提示'), false, '人正在这个编辑框里打字：成功提示不弹出来盖标签和发送钮');
+  f.run(`voiceSession = { identity: notesIdentityNow(), startedAt: Date.now() - 3000, saving: true, done: true, text: () => '' };`);
+  await f.run(`voiceSaveText('没人打字时的话', null)`);
+  assert.equal(f.calls.includes('收起空编辑框'), true, '没人去打字时，空编辑框照旧收起');
+  assert.deepEqual(plain(f.calls.filter(call => call[0] === '提示')), [['提示', '已存进碎碎念']], '也照旧提示');
+  f.run('voiceSession = null; voiceUpAt = Date.now() - 5000; voiceOnClick({ detail: 0 })');
+  assert.equal(f.calls.filter(call => call === '写一条').length, 2, '键盘、读屏直接触发按钮（前面没有手指抬起）也是「写一条」');
+  assert.equal(f.calls.includes('用掉预连'), false);
+});
+
+test('底部那一条上按住：按满 0.4 秒才开麦，时间从按下算起，松手就是说完；上滑、系统收走、切后台都不开麦', async () => {
+  const f = await fixture(), k = barPressKit(f);
+  f.run(`micAnswer = 'waiting'; voiceFinish = cancel => { calls.push(cancel ? '取消' : '保存'); };`);
+  const before = Date.now();
+  k.down();
+  k.move({ clientY: 660 });
+  assert.deepEqual(k.waiting(), [400], '手指抖一下不算上滑');
+  assert.equal(k.mic(), 0);
+  k.after(400);
+  assert.equal(k.mic(), 1, '到点开麦');
+  const s = f.run('({ pointerId: voiceSession.pointerId, pointerY: voiceSession.pointerY, startedAt: voiceSession.startedAt, tap: !!voiceSession.tap })');
+  assert.deepEqual([s.pointerId, s.pointerY, s.tap], [7, 700, false], '上滑还是从按下的位置量');
+  assert.ok(s.startedAt >= before && s.startedAt <= Date.now(), '计时从手指按下算起');
+  k.up(); k.click({ detail: 1 });
+  assert.deepEqual(f.calls, ['保存'], '按满以后松手直接结束，不再判一次轻点，也不打开编辑框');
+  k.click({ detail: 0, pointerType: 'touch' });
+  assert.deepEqual(f.calls, ['保存'], '长按后浏览器补发的点击（detail 是 0）紧跟着抬手，不当成键盘触发，不打开编辑框');
+  f.run('voiceSession.cancelling = false'); k.move({ clientY: 600 });
+  assert.equal(f.run('voiceSession.cancelling'), true, '开麦以后上滑 80 像素以上是取消');
+  k.up();
+  assert.deepEqual(f.calls, ['保存', '取消']);
+
+  f.run('voiceSession = null'); f.calls.length = 0;
+  k.down(); k.move({ clientY: 600 });
+  assert.deepEqual(k.waiting(), [], '还没开麦就上滑：到点也不开麦');
+  k.up(); k.click({ detail: 1 });
+  k.down(); k.cancel();
+  assert.deepEqual(k.waiting(), [], '系统收走这次按压');
+  k.click({ detail: 1 });
+  k.down(); k.lost();
+  assert.deepEqual(k.waiting(), [], '手指被别处接走');
+  k.down(); f.run('document.hidden = true; voiceOnHidden(); document.hidden = false;');
+  assert.deepEqual(k.waiting(), [], '切到后台');
+  k.down(); f.run('voiceOnPageHide()');
+  assert.deepEqual(k.waiting(), []);
+  k.after(400);
+  assert.equal(k.mic(), 1, '这几种都没有再开麦');
+  assert.deepEqual(f.calls, [], '也都不打开编辑框');
 });
 
 test('等不到那一下点击时，自己打开「写一条」', async () => {
-  const f = await fixture();
-  f.run(`setTimeout = (fn, ms) => { calls.push(ms); later = fn; return 1; }; var later;` + press.replace('HELD', '80') +
-    `voiceOnUp({ pointerId: 7, type: 'pointerup' }); later();`);
-  assert.deepEqual(f.calls, [300, '写一条']);
-  f.run('voiceOnClick({ detail: 1 })');
-  assert.deepEqual(f.calls, [300, '写一条'], '晚到的点击不再打开第二次');
+  const f = await fixture(), k = barPressKit(f);
+  k.down(); k.up();
+  assert.deepEqual(k.waiting(), [300]);
+  k.after(300);
+  assert.deepEqual(f.calls, ['写一条']);
+  k.click({ detail: 1 });
+  assert.deepEqual(f.calls, ['写一条'], '晚到的点击不再打开第二次');
 });
 
 test('录音面板开的随手记：走点按录音那条路，画在面板里，不浮按钮；结束时告诉面板', async () => {
@@ -144,8 +241,9 @@ test('录音面板开的随手记：走点按录音那条路，画在面板里�
 test('面板里录的存好后：编号交给面板，不弹成功提示；按住说的照旧提示，提示在打开编辑框时撤掉', async () => {
   const f = await fixture();
   f.run(`toast = (...args) => calls.push(['提示', ...args]); haptic = () => {}; collapseBlankNoteEditor = () => {};
-    saveVoiceNote = async (text, held, expected, warning, into) => { into.id = 'note-1'; return result; };
-    var result = 'saved', panel = { paint() {}, over() {}, saved: got => calls.push(['存好', got]) };`);
+    var handedLabels = [];
+    saveVoiceNote = async (text, held, expected, warning, into) => { handedLabels.push(into.labels); into.id = 'note-1'; return result; };
+    var result = 'saved', panel = { paint() {}, over() {}, saved: got => calls.push(['存好', got]), labels: () => ['读书'] };`);
   const save = panel => f.run(`voiceSession = { identity: notesIdentityNow(), startedAt: Date.now(), panel: ${panel ? 'panel' : 'null'} }; voiceSaveText('一句话', null)`);
   await save(true);
   assert.deepEqual(plain(f.calls), [['存好', { id: 'note-1', text: '一句话', queued: false }]]);
@@ -162,6 +260,52 @@ test('面板里录的存好后：编号交给面板，不弹成功提示；按�
   assert.equal(signal.aborted, false);
   f.run(`editorViews.activate = () => {}; paintDailyNotesPage = () => {}; openEditor('x')`);
   assert.equal(signal.aborted, true, '点开编辑框贴标签时，成功提示让开');
+  assert.deepEqual(plain(f.run('handedLabels')), [['读书'], ['读书'], ['读书'], []], '面板里选着的标签随文字一起交去保存；按住说的不带');
+});
+
+// 独审第 3 条：上一条的成功提示不能盖住手机录音面板里的标签。
+test('上一条的成功提示：手机录音面板一打开就撤掉；面板开着时才存好的不再弹；要人处理的提示照旧', async () => {
+  const f = await fixture();
+  f.run(`toast = (...args) => calls.push(['提示', ...args]); haptic = () => {}; collapseBlankNoteEditor = () => {};
+    saveVoiceNote = async (text, held, expected, warning, into) => { into.id = 'note-1'; return result; };
+    var result = 'saved';
+    init_recording_library(); state.recordingLibrary = true; loadSheetLabels = async () => {};
+    document.querySelector = selector => selector === '#rl-sheet-layer .rl-entry' && document.body.children.some(node =>
+      node.id === 'rl-sheet-layer' && node.isConnected && /rl-entry/.test(node.innerHTML)) ? {} : null;`);
+  const held = () => f.run(`voiceSession = { identity: notesIdentityNow(), startedAt: Date.now(), panel: null }; voiceSaveText('一句话', null)`);
+  // 真的弹出来的提示：交给 toast 时信号还没撤的才算（撤了的 toast 自己就不显示）。
+  const shown = () => f.calls.filter(call => call[0] === '提示' && !call[4]?.aborted).map(call => call[1]);
+  for (const [result, message] of [['saved', '已存进碎碎念'], ['queued', '已存本机，待同步']]) {
+    f.calls.length = 0; f.run(`closeSheet(); result = '${result}'`);
+    await held();
+    assert.deepEqual(shown(), [message]);
+    const signal = f.calls[0][4];
+    f.run(`openSheet('note')`);
+    assert.equal(signal.aborted, true, message + '：面板一打开，停在下面的这条提示就撤掉');
+    f.calls.length = 0;
+    await held();
+    assert.deepEqual(shown(), [], message + '：面板开着时才存好的，不再弹出来盖标签');
+    f.run('closeSheet()'); f.calls.length = 0;
+    await held();
+    assert.deepEqual(shown(), [message], '面板收起后照常提示');
+  }
+  for (const [result, message] of [['cached', '仅在本机缓存，请联网核对。'], ['draft', '保存未确认，请在今日碎碎念里查看草稿并核对。']]) {
+    f.calls.length = 0; f.run(`closeSheet(); openSheet('note'); result = '${result}'`);
+    await held();
+    assert.deepEqual(shown(), [message], '要人处理的提示，面板开着也照旧弹');
+    const signal = f.calls[0][4];
+    f.run(`closeSheet(); openSheet('note')`);
+    assert.notEqual(signal?.aborted, true, '也不因为打开面板被撤掉');
+  }
+  // 平板、电脑宽度的「录一段」不是这块面板，提示照旧。
+  const wide = await fixture({ phone: false });
+  wide.run(`toast = (...args) => calls.push(['提示', ...args]); haptic = () => {}; collapseBlankNoteEditor = () => {};
+    saveVoiceNote = async () => 'saved'; init_recording_library(); state.recordingLibrary = true;
+    voiceSession = { identity: notesIdentityNow(), startedAt: Date.now(), panel: null }; var done = voiceSaveText('一句话', null);`);
+  await wide.run('done');
+  const signal = wide.calls[0][4];
+  wide.run(`openSheet('note')`);
+  assert.equal(signal.aborted, false);
 });
 
 test('打字时收起：App 里靠网页变矮、底栏被藏、输入框拿着焦点来判断，不靠网站自己的键盘标记', async () => {
@@ -260,13 +404,14 @@ test('面板里的随手记：开始交给说话那条路；存好后贴上先�
   const html = layer.innerHTML;
   f.run(`handed.paint({ ready: true, saving: false, hint: '可以说了，再点一下保存', clock: '00:04', words: '路口新开了一家花店' })`);
   assert.equal(layer.innerHTML, html, '每来几个字只改字，不重排面板，手指正点着的标签不会被换掉');
+  assert.deepEqual(plain(f.run('handed.labels()')), ['读书', '家里'], '停录要存字时，把这时选着的标签交出去，随第一次保存带上');
   f.run(`toggleSheetLabel('读书'); handed.saved({ id: 'note-9', text: '路口新开了一家花店。', queued: false })`);
   assert.equal(layer.dataset.stage, 'saved');
   assert.match(layer.innerHTML, /字已存进今天的碎碎念/);
   assert.match(layer.innerHTML, /标签 · 收起前还能改/);
   assert.equal(f.calls.filter(call => call === '要重新按下').length, 3, '打开、开录、存好，每换一屏都要重新按下才算点击（事项 78）');
   await new Promise(resolve => setTimeout(resolve, 20));
-  assert.deepEqual(plain(f.run('labelled')), [['note-9', ['家里']]], '先选好的标签在存好后贴上');
+  assert.deepEqual(plain(f.run('labelled')), [['note-9', ['家里']]], '保存那一小会儿里又改过的，存好后补上');
   f.run(`toggleSheetLabel('工作')`);
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.deepEqual(plain(f.run('labelled.at(-1)')), ['note-9', ['工作', '家里']], '收起前改的标签也存上，顺序跟编辑框里那排一样');
@@ -282,6 +427,17 @@ test('面板里的随手记：开始交给说话那条路；存好后贴上先�
   assert.match(again.innerHTML, /data-label="读书" aria-pressed="true"/, '选好的标签还在');
   f.run('startRecording(); closeSheet();');
   assert.equal(f.calls.at(-1), '取消', '面板被关掉时，正在录的这一条跟着停，不留没人管的麦克风');
+  // 标签没再改：已经随第一次保存带上了，存好后不多存一趟。
+  f.run(`labelled.length = 0; openSheet('note'); toggleSheetLabel('读书'); startRecording(); handed.labels();
+    handed.saved({ id: 'note-10', text: '第二条。', queued: false })`);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(f.run('labelled.length'), 0);
+  // 字交出去了但没存踏实（留成草稿、只在本机）：标签跟着那条草稿走了，面板收起，不留给下一条。
+  f.run(`closeSheet(); openSheet('note'); toggleSheetLabel('读书'); startRecording(); handed.labels(); handed.over();`);
+  assert.equal(f.run('noteTake'), null);
+  assert.equal(f.body.children.some(node => node.id === 'rl-sheet-layer' && node.isConnected), false, '面板收起，让人去看那条草稿');
+  f.run(`openSheet('note')`);
+  assert.doesNotMatch(f.run('phoneSheetHtml()'), /aria-pressed="true"[^>]*>[^<]*<[^>]*>读书|data-label="读书" aria-pressed="true"/, '再打开时上一条的标签没有留着');
 });
 
 test('样式：那一条只在手机宽度的碎碎念页出现；「＋」和手机上的「录一段」不再显示；电脑宽度不受影响', async () => {

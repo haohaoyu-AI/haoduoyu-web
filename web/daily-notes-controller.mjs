@@ -2,7 +2,7 @@ import {createDiaryTitleController} from './diary-title-controller.mjs';
 import {api, apiNetwork} from './core/api.mjs';
 import {labelMatches, paintPinShortcuts, pinButton, prunePins, readPins, togglePin} from './note-label-pins.mjs';
 import {state, runtime} from './core/state.mjs';
-import {recordingLibraryHooks} from './recording-hooks.mjs';
+import {dismissVoiceSaved, recordingLibraryHooks} from './recording-hooks.mjs';
 import {syncRecordBar} from './record-bar.mjs';
 import {toast} from './ui/toast.mjs';
 import {updateRoute} from './core/router.mjs';
@@ -1058,14 +1058,8 @@ async function selectDailyNotesDate(value) {
 function shiftedNotesDate(date, delta) {
   return new Date(Date.parse(date + 'T12:00:00Z') + delta * 86400000).toISOString().slice(0, 10);
 }
-// 「文字已存进碎碎念」这类成功提示会在屏幕下方停 4.5 秒。这时点开编辑框贴标签，它正好盖在标签上（事项 78）：
-// 一打开编辑框就把它撤掉。待核对、原声没归档这些要人处理的提示不走这里，照旧留着。
-let voiceSavedNotices = null;
-export function voiceSavedSignal() {
-  return (voiceSavedNotices ??= new AbortController()).signal;
-}
 function openEditor(key) {
-  voiceSavedNotices?.abort(); voiceSavedNotices = null;
+  dismissVoiceSaved(); // 成功提示别盖住编辑框里的标签（事项 78）
   editorViews.activate(dailyNotesRouteCategory(), dailyNotesRouteDate(), key); paintDailyNotesPage();
   const editor = key === 'legacy' ? document.querySelector('#notes-editor') :
     document.querySelector('#notes-active-entry [data-note-entry-editor="' + key + '"]');
@@ -1279,6 +1273,7 @@ export async function noteLabelChoices() {
 /** 录音面板给刚存好的那条语音碎碎念贴标签、改标签：走的就是「编辑 → 勾标签 → 发送」那一条保存，不另开接口。 */
 export async function relabelSavedNote(id, labels) {
   const store = entryStores.get('life'), item = store?.entry(id);
+  if (item && !notesLabelsVerified) await readNoteLabels(); // 补传回来时这一页可能还没读过标签
   if (!item || !notesLabelsVerified || !store.relabelDraft(id, labels)) return false;
   if (item.dirty) await store.save(id);
   paintDailyNotesPage();
@@ -1616,12 +1611,14 @@ function confirmVoiceNote(item, operation) {
     toast('修改后的文字已保存，原声未归档。');
 }
 
-/** into（可不给）：把这条碎碎念的编号交回去，录音面板存好后要靠它贴标签。 */
+/** into（可不给）：把这条碎碎念的编号交回去，录音面板存好后要靠它改标签。into.labels 是面板里先选好的标签：
+ *  和文字一起放进这一条，第一次保存就带上；留成草稿、断网待同步时也跟着这一条走，不会丢。 */
 export async function saveVoiceNote(text, held, expected, warning, into) {
   if (!state.me || expected !== notesIdentityNow()) return;
   registerDailyNotesEvents(); ensureDailyNotesStore();
   const legacy = ensureDailyNotesStore('life', false), store = entryStores.get('life'), date = dailyNotesToday();
-  const item = store.start(date, {transcript:text, id:held?.id});
+  const labels = Array.isArray(into?.labels) ? into.labels : [];
+  const item = store.start(date, {transcript:text, id:held?.id, labels});
   if (!item) throw new Error('语音草稿暂不可用。');
   if (into) into.id = item.id;
   const voice = {text, held, warning, confirmed:false};
@@ -1639,7 +1636,7 @@ export async function saveVoiceNote(text, held, expected, warning, into) {
     return 'draft';
   }
   if (expected !== notesIdentityNow() || store.entry(item.id) !== item) return;
-  if (item.draft !== text || item.labels.length || item.pending || item.version || item.localVersion) return 'draft';
+  if (item.draft !== text || item.labels.join('\n') !== labels.join('\n') || item.pending || item.version || item.localVersion) return 'draft';
   const page = store.page(date);
   if (page.error || !page.loaded || !page.canEdit || notesRefreshPaused) {
     item.phase = 'error';
