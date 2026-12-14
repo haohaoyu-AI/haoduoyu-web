@@ -1576,6 +1576,8 @@ body.floating-workbench {
 .rl-toolbar { display:flex; align-items:center; gap:10px; flex-wrap:nowrap; min-width:0; }
 .rl-filters { display:flex; gap:6px; flex:0 1 auto; min-width:0; flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; }
 .rl-filters::-webkit-scrollbar { display:none; }
+/* 2026-12-14：窄屏上这排按钮曾被压窄，字溢出来互相盖住。按钮保持原宽；放不下时见下面窄屏规则，「录一段」换到下一行。 */
+.rl-filters > .rl-chip { flex:none; }
 .rl-chip { display:inline-flex; align-items:center; gap:5px; height:34px; padding:0 13px; border-radius:999px; border:1px solid var(--glass-edge);
   background:var(--glass-panel); color:var(--color-text-secondary); font:inherit; font-size:14px; white-space:nowrap; cursor:pointer; }
 .rl-chip[aria-pressed=true] { background:var(--color-surface); color:var(--site-accent-deep,#a44420); font-weight:600; box-shadow:0 1px 4px rgba(70,54,43,.1); }
@@ -1732,6 +1734,7 @@ button.rl-time { text-align:left; }
 }
 @media (max-width:899px) {
   .rl-search { display:none; }
+  .rl-toolbar { flex-wrap:wrap; }
   #page-header[data-rl-detail] { display:none; }
   #daily-notes:has(#notes-recordings.is-detail) > .notes-view-tabs,
   #daily-notes:has(#notes-recordings.is-detail) > .notes-pin-shortcuts { display:none; }

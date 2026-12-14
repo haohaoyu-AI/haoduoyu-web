@@ -26223,6 +26223,12 @@ var NATIVE_RECORDING_ENABLED = false;
 var VOICE_PRECONNECT_ENABLED = true;
 var VOICE_WARM_IDLE_MS = 2 * 60 * 1e3, VOICE_WARM_RETRY_MS = 15e3, VOICE_WARM_RETRY_MAX = 1, VOICE_WARM_NEAR_PX = 160;
 var COMMIT_EVENT_ID = "haoduoyu_release_commit";
+var VOICE_LIVE_MODEL_ENABLED = true;
+var LIVE_MODEL_EVENT_ID = "haoduoyu_live_model";
+var LIVE_MODEL_SESSION = { type: "transcription", audio: { input: {
+  transcription: { model: "gpt-live-transcribe", languages: ["zh-cn"] },
+  turn_detection: null
+} } };
 var recovering = /* @__PURE__ */ new Set();
 var voiceSession = null, voiceMounted = false;
 var voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
@@ -26439,6 +26445,24 @@ function voiceCreateSession() {
   };
   return s;
 }
+function voiceAskLiveModel(s) {
+  if (!VOICE_LIVE_MODEL_ENABLED) return;
+  try {
+    s.channel.send(JSON.stringify({ type: "session.update", event_id: LIVE_MODEL_EVENT_ID, session: LIVE_MODEL_SESSION }));
+    s.modelAsked = true;
+  } catch {
+  }
+}
+function voiceLiveModelRefused(s, event) {
+  if (event.type === "session.updated") {
+    s.modelAsked = false;
+    return false;
+  }
+  if (event.type !== "error" || voiceCommitRefused(event)) return false;
+  if (event.error?.event_id !== LIVE_MODEL_EVENT_ID && !s.modelAsked) return false;
+  s.modelAsked = false;
+  return true;
+}
 function voiceCommitRefused(event) {
   return event.type === "error" && (event.error?.code === "input_audio_buffer_commit_empty" || event.error?.event_id === COMMIT_EVENT_ID);
 }
@@ -26453,6 +26477,7 @@ function voiceOnEvent(s, raw) {
   } catch {
     return;
   }
+  if (voiceLiveModelRefused(s, event)) return;
   const refused = voiceCommitRefused(event);
   if (!s.streamRequested && !refused && ["error", "conversation.item.input_audio_transcription.failed"].includes(event.type)) {
     s.failedLive = true;
@@ -26800,6 +26825,7 @@ async function voiceConnectLive(s, headers) {
     return;
   }
   if (s.streamRequested || s.done || s.failedLive) return;
+  voiceAskLiveModel(s);
   s.live = true;
   s.liveAt = Date.now();
   noteLive(s, "connected");
@@ -27262,6 +27288,7 @@ async function voiceUseWarm(s) {
     s.liveConnectMs = w.holder.liveConnectMs;
     s.liveSession = w.holder.liveSession || "";
     w.holder.adopted = s;
+    voiceAskLiveModel(s);
     await voiceAttachMic(s);
     if (s.done || voiceSession !== s) {
       voiceStopAll(s);
