@@ -146,7 +146,7 @@ test('面板里录的存好后：编号交给面板，不弹成功提示；按�
   f.run(`toast = (...args) => calls.push(['提示', ...args]); haptic = () => {}; collapseBlankNoteEditor = () => {};
     saveVoiceNote = async (text, held, expected, warning, into) => { into.id = 'note-1'; return result; };
     var result = 'saved', panel = { paint() {}, over() {}, saved: got => calls.push(['存好', got]) };`);
-  const save = panel => f.run(`voiceSession = { identity: notesIdentityNow(), panel: ${panel ? 'panel' : 'null'} }; voiceSaveText('一句话', null)`);
+  const save = panel => f.run(`voiceSession = { identity: notesIdentityNow(), startedAt: Date.now(), panel: ${panel ? 'panel' : 'null'} }; voiceSaveText('一句话', null)`);
   await save(true);
   assert.deepEqual(plain(f.calls), [['存好', { id: 'note-1', text: '一句话', queued: false }]]);
   f.calls.length = 0; f.run(`result = 'queued'`);

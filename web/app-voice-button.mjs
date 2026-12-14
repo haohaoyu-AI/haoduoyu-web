@@ -28,6 +28,8 @@ import { pickVoiceMimeType } from './core/voice-input.mjs';
 // 「按住说话 · 轻点打字」：按住和原来一样，轻点改成打开「写一条」（原来右下角的「＋」）。点一下开录、再点一下保存
 // 那条路没有删，改由录音面板的大圆钮来开（voicePanelStart），时间、字幕和结束钮都画在面板里。
 // 电脑宽度的 App 没有那一条，按钮照旧待在编辑框那一行，点一下照旧开录。
+// 2026-12-14（下午）：按钮看不见时也预连，和它浮着时一样（见 VOICE_WARM_BUTTON_HIDDEN）；
+// 每次说话留一条不带文字的计时记录，在 App 里点左上角版本号能看到。
 
 const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6000;
 // A long take is transcribed again after release. Give that request 90 seconds, then keep the captions.
@@ -68,6 +70,15 @@ let VOICE_LIVE_MODEL_ENABLED = true;
 const LIVE_MODEL_EVENT_ID = 'haoduoyu_live_model';
 const LIVE_MODEL_SESSION = { type: 'transcription', audio: { input: {
   transcription: { model: 'gpt-live-transcribe', languages: ['zh-cn'] }, turn_detection: null } } };
+// 网站侧开关 (2026-12-14)。话筒搬进编辑框那一行以后，它只在点开「＋」之后才看得见，预连从那一刻才开始，
+// 手机上要两秒左右才连好。主人点完「＋」马上按话筒，几乎每次都是按下才现连：出字晚，开头几个字字幕没听到，
+// 存之前还要把整段录音重新转一遍。开着时：话筒看不见也预连，和它还浮在每一页上时（网站 97 及以前）一样——
+// App 回到前台就备好，2 分钟没用断开；之后点开编辑框、或在碎碎念页上动一下手，再备一次。
+// 空闲仍不开麦、不送音频。改成 false 再发一版网站，就回到「话筒看得见才预连」。
+let VOICE_WARM_BUTTON_HIDDEN = true;
+// 每次说话留一条不带文字的记录（最近 5 条，只在这台手机上）：走的哪条路、用的哪个模型、各段花了几秒。
+// 在 App 里点一下左上角的版本号就能看到，方便截图。
+const VOICE_TAKES_KEY = 'haoduoyu:voice-takes', VOICE_TAKES_MAX = 5;
 const recovering = new Set(); // recordings the App handed back on its own, retried without the progress line
 let voiceSession = null, voiceMounted = false;
 let voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
@@ -278,6 +289,66 @@ function noteLive(s, outcome) {
   try { localStorage.setItem(LIVE_DIAGNOSTICS_KEY, JSON.stringify(info)); } catch { /* Diagnostics are optional. */ }
 }
 
+/** 这次说话走的哪条路、各段花了多久。不含任何文字，只留在这台设备上，最近 5 条。 */
+function voiceNoteTake(s, result, saveMs = null) {
+  const since = at => at ? at - s.startedAt : null;
+  let web = null, takes = [];
+  try { web = document.querySelector('meta[name="haoduoyu-web-build"]')?.content || null; } catch { /* 没有网站号也照记 */ }
+  const take = { at: new Date(s.startedAt).toISOString(), web, app: window.HaoduoyuApp?.version || null,
+    path: s.warm ? 'warm' : 'cold', model: s.model || 'none', modelCode: s.modelCode || null,
+    live: s.failedLive ? 'failed' : s.liveAt ? 'connected' : 'none', reason: s.liveReason || null, connectMs: s.liveConnectMs ?? null,
+    micMs: since(s.recordingAt), liveMs: since(s.liveAt), firstTextMs: since(s.firstTextAt), spokeMs: since(s.stopAt),
+    finalsMs: s.finalsMs ?? null, retranscribeMs: s.retranscribeMs ?? null, saveMs, result };
+  try { takes = JSON.parse(localStorage.getItem(VOICE_TAKES_KEY)) || []; } catch { /* 记录坏了就重新记 */ }
+  takes = [...(Array.isArray(takes) ? takes : []), take].slice(-VOICE_TAKES_MAX);
+  window.__haoduoyuVoiceTakes = takes;
+  try { localStorage.setItem(VOICE_TAKES_KEY, JSON.stringify(takes)); } catch { /* Diagnostics are optional. */ }
+}
+
+/** 一条记录写成一行大白话，给人截图看。 */
+export function voiceTakeText(take) {
+  const sec = ms => (ms / 1000).toFixed(1) + ' 秒', has = ms => Number.isFinite(ms);
+  const at = new Date(take.at), clock = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0');
+  const models = { live: '边说边出字的新模型', refused: `新模型没换成（${take.modelCode || '被拒'}），用的是老模型`,
+    asked: '换新模型没等到答复', unsent: '换新模型的请求没发出去', off: '新模型开关关着' };
+  const parts = [`网站 ${take.web || '?'}`, clock, take.path === 'warm' ? '连接提前备好了' : '按下才连'];
+  if (take.live === 'failed') parts.push(`字幕没连上（${take.reason || '原因不明'}）`);
+  else if (take.live === 'none') parts.push('字幕还没连上就停了');
+  else parts.push(models[take.model] || '老模型');
+  if (has(take.connectMs)) parts.push((take.path === 'warm' ? '预连用了 ' : '连接用了 ') + sec(take.connectMs));
+  if (has(take.liveMs)) parts.push(`按下 ${sec(take.liveMs)}字幕接上`);
+  parts.push(has(take.firstTextMs) ? `按下 ${sec(take.firstTextMs)}出第一个字` : '说话时没出字');
+  if (has(take.spokeMs)) parts.push(`录了 ${sec(take.spokeMs)}`);
+  if (has(take.finalsMs)) parts.push(`说完等定稿 ${sec(take.finalsMs)}`);
+  if (has(take.retranscribeMs)) parts.push(`整段重转 ${sec(take.retranscribeMs)}`);
+  if (has(take.saveMs)) parts.push(`保存 ${sec(take.saveMs)}`);
+  const results = { saved: '已存好', queued: '已存本机待同步', cached: '只在本机', draft: '保存未确认', unconfirmed: '保存未确认',
+    'no-text': '没转成文字', 'no-speech': '没有听清' };
+  parts.push(results[take.result] || '没存');
+  return parts.join(' · ');
+}
+
+/** 点左上角版本号：摆出完整的版本（窄屏上版本号那一行会被截短）和最近两次说话的记录；再点一下收起。 */
+function voiceShowTakes() {
+  const host = document.getElementById('toasts');
+  if (!host?.querySelectorAll) return;
+  const shown = host.querySelectorAll('.voice-takes-note');
+  if (shown.length) { shown.forEach(node => node.remove()); return; }
+  let takes = [];
+  try { takes = JSON.parse(localStorage.getItem(VOICE_TAKES_KEY)) || []; } catch { /* 读不到就当没有 */ }
+  const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
+  const lines = [`网站第 ${meta?.content || '?'} 版 · ${meta?.dataset?.beijing || '?'} 发布 · App ${window.HaoduoyuApp?.version || '?'}`];
+  if (Array.isArray(takes) && takes.length) lines.push(...takes.slice(-2).reverse().map(voiceTakeText));
+  else lines.push('还没有语音记录。说一段话，再点这里看各段用了几秒。');
+  for (const line of lines) {
+    const node = voiceEl('div', 'toast voice-takes-note', line);
+    node.setAttribute('role', 'status');
+    node.addEventListener('click', () => node.remove());
+    host.append(node);
+    setTimeout(() => node.remove(), 30000);
+  }
+}
+
 const liveFailure = reason => Object.assign(new Error('live ' + reason), { reason });
 
 export function voiceClock(ms) {
@@ -328,20 +399,24 @@ function voiceCreateSession() {
 
 /** Ask for word-by-word captions on this take. OpenAI answers with session.updated, or with an error when it refuses. */
 function voiceAskLiveModel(s) {
-  if (!VOICE_LIVE_MODEL_ENABLED) return;
+  if (!VOICE_LIVE_MODEL_ENABLED) { s.model = 'off'; return; }
   try {
     s.channel.send(JSON.stringify({ type: 'session.update', event_id: LIVE_MODEL_EVENT_ID, session: LIVE_MODEL_SESSION }));
     s.modelAsked = true;
-  } catch { /* 发不出去就留在原来的会话 */ }
+    s.model = 'asked';
+  } catch { s.model = 'unsent'; /* 发不出去就留在原来的会话 */ }
 }
 
 /** True for OpenAI's refusal of that request. Only some refusals carry our id (an unknown model does not), so the
  *  first error before the answer counts too: nothing else can fail before any audio has been transcribed. */
 function voiceLiveModelRefused(s, event) {
-  if (event.type === 'session.updated') { s.modelAsked = false; return false; }
+  if (event.type === 'session.updated') { if (s.modelAsked) s.model = 'live'; s.modelAsked = false; return false; }
   if (event.type !== 'error' || voiceCommitRefused(event)) return false;
   if (event.error?.event_id !== LIVE_MODEL_EVENT_ID && !s.modelAsked) return false;
   s.modelAsked = false;
+  const code = event.error?.code;
+  s.model = 'refused';
+  s.modelCode = typeof code === 'string' && /^[a-z0-9_.]{1,64}$/.test(code) ? code : null;
   return true;
 }
 
@@ -399,6 +474,7 @@ function voiceOnEvent(s, raw) {
   // Words already shown stay with the recording, in case the whole-recording transcription hears nothing.
   const row = s.nativeId && recordings.get(s.nativeId);
   if (row && !row.saved) row.draft = s.text();
+  if (!s.firstTextAt && s.text()) s.firstTextAt = Date.now();
   if (voiceSession === s) voicePaint();
   if (s.finalNative && voiceSettled(s)) s.finalNative(s.text());
   s.waiters.splice(0).forEach(resolve => resolve());
@@ -430,9 +506,23 @@ function voiceSilentStream() {
   return { stream, close() { try { track.stop(); } catch {} try { ctx.close(); } catch {} } };
 }
 
+/** 可以备着连接：话筒已经装好，并且看得见；开关开着时看不见也算（它平时收在页面里，点开编辑框才露出来）。 */
 function voiceButtonVisible() {
-  try { return Boolean(document.getElementById('app-voice-button')) && voiceButtonOnScreen !== false; }
+  try { return Boolean(document.getElementById('app-voice-button')) && (voiceButtonOnScreen !== false || VOICE_WARM_BUTTON_HIDDEN); }
   catch { return false; }
+}
+
+/** 话筒刚露出来（点开了编辑框）：算一次明确要用，重新给 2 分钟。已有的连接顺延，没有就现在连。 */
+function voiceRenewWarm() {
+  voiceWarmHold = false;
+  if (!VOICE_WARM_BUTTON_HIDDEN) { voiceScheduleWarm(); return; }
+  voiceWarmDeadline = 0;
+  const w = voiceWarm;
+  if (!w) { voiceScheduleWarm(); return; }
+  clearTimeout(w.idleTimer);
+  voiceWarmDeadline = Date.now() + VOICE_WARM_IDLE_MS;
+  w.readyAt = Date.now();
+  w.idleTimer = setTimeout(() => { if (voiceWarm === w) voiceDropWarm('idle'); }, VOICE_WARM_IDLE_MS);
 }
 
 function voiceCloseFlight(flight) {
@@ -1057,6 +1147,7 @@ async function voiceUseWarm(s) {
     voiceArmRecorder(s);
     s.live = true;
     s.liveAt = s.recordingAt;
+    s.warm = true;
     noteLive(s, 'connected');
     voiceArmLimit(s);
     if (voiceSession === s) voicePaint();
@@ -1132,6 +1223,13 @@ async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) 
   return voiceUpload(blob, { 'X-Audio-Duration-Ms': String(voiceDuration(s, endedAt)) }, timeoutMs);
 }
 
+/** 整段录音转成文字，顺手记下这一步花了多久。 */
+async function voiceRetranscribe(s, endedAt, timeoutMs = 0) {
+  const began = Date.now();
+  try { return await voiceTranscribeRecording(s, endedAt, timeoutMs); }
+  finally { s.retranscribeMs = Date.now() - began; }
+}
+
 async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   const controller = timeoutMs > 0 ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -1188,7 +1286,7 @@ async function voiceFinish(cancel) {
   }
   s.saving = true; voicePaint();
   // Press-to-release length. Waiting for the last caption must not push a 53-second take over 55 seconds.
-  const endedAt = Date.now();
+  const endedAt = s.stopAt = Date.now();
   const recorderStopped = voiceStopRecorder(s);
   const holding = voiceHoldAudio(s, endedAt, recorderStopped);
   let text = '';
@@ -1200,6 +1298,7 @@ async function voiceFinish(cancel) {
         s.channel.send(JSON.stringify({ type: 'input_audio_buffer.commit', event_id: COMMIT_EVENT_ID }));
         await voiceWaitForFinals(s);
         liveText = s.text();
+        s.finalsMs = Date.now() - endedAt;
       } catch {
         // The channel died as the finger came up. Keep the words already on screen and transcribe the file.
         s.live = false;
@@ -1213,15 +1312,16 @@ async function voiceFinish(cancel) {
       await recorderStopped;
       voiceStopCapture(s);
       try {
-        text = await voiceTranscribeRecording(s, endedAt, liveText ? VOICE_RETRANSCRIBE_TIMEOUT_MS : 0);
+        text = await voiceRetranscribe(s, endedAt, liveText ? VOICE_RETRANSCRIBE_TIMEOUT_MS : 0);
       } catch (error) { if (!liveText) throw error; }
     }
     if (!text) text = liveText;
     if (!text && !fromRecording) {
       await recorderStopped;
-      text = await voiceTranscribeRecording(s, endedAt);
+      text = await voiceRetranscribe(s, endedAt);
     }
   } catch (error) {
+    voiceNoteTake(s, 'no-text');
     const kept = await voiceKeepWithoutText(s, await holding, true);
     voiceStopAll(s); voiceSession = null; voicePaint();
     toast(kept ? '没转成文字。原声已留在这台设备上，联网后自动补传，到「录音」里看。' : error?.message || '语音识别失败，请稍后重试。', true);
@@ -1231,6 +1331,7 @@ async function voiceFinish(cancel) {
   const held = await holding;
   voiceStopAll(s);
   if (!text && s.identity === notesIdentityNow() && await voiceKeepWithoutText(s, held, false)) {
+    voiceNoteTake(s, 'no-speech');
     voiceSession = null; voicePaint(); voiceScheduleWarm();
     toast('没有听清。原声已留在「录音」里，可以回听。', true);
     return;
@@ -1242,15 +1343,17 @@ async function voiceSaveText(text, held = null) {
   const session = voiceSession, active = () => session?.identity === notesIdentityNow();
   try {
     if (!active()) { toast('登录状态已变化，本次录音未保存。', true); return; }
-    if (!text) { toast('没有听清，请再说一次。', true); return; }
+    if (!text) { voiceNoteTake(session, 'no-speech'); toast('没有听清，请再说一次。', true); return; }
     // A receipt can arrive before navigation finishes or while this entry's warning is still visible.
-    const warning = new AbortController(), into = {};
+    const warning = new AbortController(), into = {}, began = Date.now();
     let result;
     try { result = await saveVoiceNote(text, held, session.identity, warning, into); }
     catch {
+      voiceNoteTake(session, 'unconfirmed', Date.now() - began);
       if (active()) toast('保存未确认，请先复制原文：' + text, true, false, warning.signal);
       return;
     }
+    voiceNoteTake(session, result || 'draft', Date.now() - began);
     if (!active()) return;
     try {
       setDailyNotesRouteDate('');
@@ -1362,13 +1465,21 @@ function voiceNearButton(event) {
   voiceScheduleWarm();
 }
 
+/** 空闲到点断开以后，人又在碎碎念页（话筒所在的那一页）上动了手：重新备好，再给 2 分钟。别的页面不管。 */
+function voiceTouchNotes() {
+  if (!voiceWarmHold || voiceWarmPaused || voiceWarm || voiceWarming || voiceSession) return;
+  if (!VOICE_WARM_BUTTON_HIDDEN || state.page !== 'notes' || !voicePreconnectOn()) return;
+  voiceRenewWarm();
+}
+
 function voiceWatchButton(button) {
   if (typeof IntersectionObserver !== 'function') return;
   const observer = new IntersectionObserver(entries => {
     const was = voiceButtonOnScreen;
     voiceButtonOnScreen = entries.some(entry => entry.isIntersecting && entry.intersectionRatio > 0);
-    if (voiceButtonOnScreen && !was) { voiceWarmHold = false; voiceScheduleWarm(); }
-    else if (!voiceButtonOnScreen && was) voiceCancelWarm();
+    if (voiceButtonOnScreen && !was) voiceRenewWarm();
+    // 编辑框收起时话筒跟着不见了。开关开着时，备好的连接留着给下一次。
+    else if (!voiceButtonOnScreen && was && !voiceButtonVisible()) voiceCancelWarm();
     if (!voiceButtonOnScreen) voiceHome(); // 那一行被换掉时按钮跟着离开了页面，接回来收好
   });
   try { observer.observe(button); } catch { voiceButtonOnScreen = true; }
@@ -1434,7 +1545,9 @@ export function mountAppVoiceButton() {
   button.setAttribute('aria-label', voiceIdleLabel());
   voiceWatchButton(button);
   document.addEventListener('visibilitychange', voiceOnHidden);
+  document.addEventListener('click', event => { if (event.target?.closest?.('.mobile-build-info')) voiceShowTakes(); });
   if (voicePreconnectOn()) document.addEventListener('pointermove', voiceNearButton);
+  if (voicePreconnectOn()) document.addEventListener('pointerdown', voiceTouchNotes);
   window.addEventListener('haoduoyu:lecture-change', () => state.lectureActive ? voiceCancelWarm() : voiceScheduleWarm());
   window.addEventListener('pagehide', voiceOnPageHide);
   window.addEventListener('pageshow', voiceOnPageShow);
