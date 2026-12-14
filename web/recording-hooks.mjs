@@ -37,6 +37,15 @@ export function voiceSavedSignal() {
 export function dismissVoiceSaved() {
   savedNotices?.abort(); savedNotices = null;
 }
+// 「没拿到麦克风权限」是报错，会停 8 秒。人转去打字时它正好横在编辑框的两排标签上：一打开编辑框就撤掉。
+// 只管这一条；没存成、待核对、原声没归档那些照旧留着。
+let micNotice = null;
+export function micDeniedSignal() {
+  return (micNotice ??= new AbortController()).signal;
+}
+export function dismissMicDenied() {
+  micNotice?.abort(); micNotice = null;
+}
 let loading = null;
 export function recordingLibraryHooks() {
   return hooks;

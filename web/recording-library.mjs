@@ -1084,11 +1084,15 @@ function paintSheet() {
 function sheetLabelList(chosen) {
   return noteLabels.labels.filter(name => chosen?.has?.(name));
 }
+/** 标签已经交给这次保存、结果还没回来：这一小会儿不让改。改了也跟不上，没存成时草稿里还是交出去的那几个。 */
+function takeLabelsLocked() {
+  return noteTake?.stage === 'rec' && Boolean(noteTake.sent);
+}
 function labelSlotHtml(chosen, head) {
   const chips = noteLabels.labels.map(name => {
     const on = chosen.has(name);
     return `<button type="button" class="rl-chip rl-label" data-rl-action="pick-label" data-label="${esc(name)}" aria-pressed="${on}"
-      ${noteLabels.verified ? '' : 'disabled'}>${on ? icon('check', 13, 3) : ''}${esc(name)}</button>`;
+      ${noteLabels.verified && !takeLabelsLocked() ? '' : 'disabled'}>${on ? icon('check', 13, 3) : ''}${esc(name)}</button>`;
   }).join('');
   const count = sheetLabelList(chosen).length;
   return `<div class="rl-entry-head"><span>${noteLabels.verified ? head : '标签暂时读不到，联网后再贴'}</span>
@@ -1138,7 +1142,7 @@ function paintLabelSlot() {
 }
 function toggleSheetLabel(name) {
   const chosen = noteTake?.labels || (draft?.mode === 'note' ? draft.labels : null);
-  if (!chosen || !noteLabels.labels.includes(name)) return;
+  if (!chosen || !noteLabels.labels.includes(name) || takeLabelsLocked()) return;
   if (chosen.has(name)) chosen.delete(name); else chosen.add(name);
   paintLabelSlot();
   if (noteTake?.stage === 'saved') { void applyTakeLabels(noteTake); armTakeClose(noteTake); }
@@ -1150,7 +1154,8 @@ function startTake() {
   const started = voicePanelHooks().start({
     paint: view => { if (noteTake === t && t.stage === 'rec') paintTake(view); },
     // 停录、要存字的那一刻来取：这时选着的标签跟着文字进同一条碎碎念，第一次保存就带上。
-    labels: () => t.sent = sheetLabelList(t.labels),
+    // 取走以后到保存有结果之前，标签置灰不让改（存好后那张卡片上又能改）。
+    labels: () => { t.sent = sheetLabelList(t.labels); if (noteTake === t) paintLabelSlot(); return t.sent; },
     saved: result => { if (noteTake === t) takeSaved(t, result); },
     over: () => {
       if (noteTake !== t || t.stage !== 'rec') return; // 存好的那张卡片不动
@@ -1209,9 +1214,7 @@ function paintTake(view) {
 }
 function takeSaved(t, result) {
   Object.assign(t, { stage: 'saved', id: result.id, text: result.text, queued: Boolean(result.queued) });
-  paintTake();
-  // 先选好的标签已经随第一次保存带上了。保存那一小会儿里又改过的，这里补上。
-  if (sheetLabelList(t.labels).join('\n') !== (t.sent || []).join('\n')) void applyTakeLabels(t);
+  paintTake(); // 先选好的标签已经随第一次保存带上了；保存那一小会儿里改不了，所以这里不用再补
   armTakeClose(t);
 }
 /** 不点的话 5 秒后自己收起；每改一次标签重新数。 */

@@ -2,7 +2,7 @@ import {createDiaryTitleController} from './diary-title-controller.mjs';
 import {api, apiNetwork} from './core/api.mjs';
 import {labelMatches, paintPinShortcuts, pinButton, prunePins, readPins, togglePin} from './note-label-pins.mjs';
 import {state, runtime} from './core/state.mjs';
-import {dismissVoiceSaved, recordingLibraryHooks} from './recording-hooks.mjs';
+import {dismissMicDenied, dismissVoiceSaved, recordingLibraryHooks} from './recording-hooks.mjs';
 import {syncRecordBar} from './record-bar.mjs';
 import {toast} from './ui/toast.mjs';
 import {updateRoute} from './core/router.mjs';
@@ -1060,6 +1060,7 @@ function shiftedNotesDate(date, delta) {
 }
 function openEditor(key) {
   dismissVoiceSaved(); // 成功提示别盖住编辑框里的标签（事项 78）
+  dismissMicDenied(); // 「没拿到麦克风权限」也一样
   editorViews.activate(dailyNotesRouteCategory(), dailyNotesRouteDate(), key); paintDailyNotesPage();
   const editor = key === 'legacy' ? document.querySelector('#notes-editor') :
     document.querySelector('#notes-active-entry [data-note-entry-editor="' + key + '"]');

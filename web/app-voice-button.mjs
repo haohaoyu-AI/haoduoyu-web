@@ -6,7 +6,8 @@ import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-stat
 import { navigate } from './controller.mjs';
 import { collapseBlankNoteEditor, notesIdentityNow, openNoteComposer, saveRecordedNote,
   saveVoiceNote } from './daily-notes-controller.mjs';
-import { recordingLibraryHooks, registerVoicePanel, voiceOwner, voiceSavedSignal } from './recording-hooks.mjs';
+import { dismissMicDenied, micDeniedSignal, recordingLibraryHooks, registerVoicePanel, voiceOwner,
+  voiceSavedSignal } from './recording-hooks.mjs';
 import { recordBarSlot } from './record-bar.mjs';
 import { setVoiceDock } from './voice-dock.mjs';
 import { haptic } from './core/touch-feedback.mjs';
@@ -277,6 +278,7 @@ function voiceOpenComposer() {
 function voiceTypeNow() {
   // 上一段还在存：它存完时别把这个刚打开、还空着的编辑框收起来。
   if (voiceSession) voiceSession.typing = true;
+  dismissMicDenied(); // 刚才按住被拒的那条权限报错，别横在编辑框的标签上
   void openNoteComposer();
 }
 /** 按钮上的点击。手指轻点：接上面那一步。键盘、读屏直接触发（没有按下和抬起）：也当作「写一条」。
@@ -1105,7 +1107,8 @@ function voiceFailMic(s) {
   voicePaint();
   // 这次按压可能已经取消（上滑，或没认定前就切走了）。取消了就不要再报权限错误。
   if (cancelled) return;
-  toast('没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。', true);
+  // 人已经转去打字了，拒绝的结果这时才回来：不弹，别盖住输入区。
+  if (!s.typing) toast('没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。', true, false, micDeniedSignal());
   voiceScheduleWarm();
 }
 

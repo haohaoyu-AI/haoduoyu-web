@@ -15331,11 +15331,14 @@ function paintSheet() {
 function sheetLabelList(chosen) {
   return noteLabels.labels.filter((name) => chosen?.has?.(name));
 }
+function takeLabelsLocked() {
+  return noteTake?.stage === "rec" && Boolean(noteTake.sent);
+}
 function labelSlotHtml(chosen, head) {
   const chips2 = noteLabels.labels.map((name) => {
     const on = chosen.has(name);
     return `<button type="button" class="rl-chip rl-label" data-rl-action="pick-label" data-label="${esc(name)}" aria-pressed="${on}"
-      ${noteLabels.verified ? "" : "disabled"}>${on ? icon2("check", 13, 3) : ""}${esc(name)}</button>`;
+      ${noteLabels.verified && !takeLabelsLocked() ? "" : "disabled"}>${on ? icon2("check", 13, 3) : ""}${esc(name)}</button>`;
   }).join("");
   const count3 = sheetLabelList(chosen).length;
   return `<div class="rl-entry-head"><span>${noteLabels.verified ? head : "标签暂时读不到，联网后再贴"}</span>
@@ -15388,7 +15391,7 @@ function paintLabelSlot() {
 }
 function toggleSheetLabel(name) {
   const chosen = noteTake?.labels || (draft2?.mode === "note" ? draft2.labels : null);
-  if (!chosen || !noteLabels.labels.includes(name)) return;
+  if (!chosen || !noteLabels.labels.includes(name) || takeLabelsLocked()) return;
   if (chosen.has(name)) chosen.delete(name);
   else chosen.add(name);
   paintLabelSlot();
@@ -15406,7 +15409,12 @@ function startTake() {
       if (noteTake === t && t.stage === "rec") paintTake(view4);
     },
     // 停录、要存字的那一刻来取：这时选着的标签跟着文字进同一条碎碎念，第一次保存就带上。
-    labels: () => t.sent = sheetLabelList(t.labels),
+    // 取走以后到保存有结果之前，标签置灰不让改（存好后那张卡片上又能改）。
+    labels: () => {
+      t.sent = sheetLabelList(t.labels);
+      if (noteTake === t) paintLabelSlot();
+      return t.sent;
+    },
     saved: (result) => {
       if (noteTake === t) takeSaved(t, result);
     },
@@ -15468,7 +15476,6 @@ function paintTake(view4) {
 function takeSaved(t, result) {
   Object.assign(t, { stage: "saved", id: result.id, text: result.text, queued: Boolean(result.queued) });
   paintTake();
-  if (sheetLabelList(t.labels).join("\n") !== (t.sent || []).join("\n")) void applyTakeLabels(t);
   armTakeClose(t);
 }
 function armTakeClose(t) {
@@ -16659,6 +16666,13 @@ function dismissVoiceSaved() {
   savedNotices?.abort();
   savedNotices = null;
 }
+function micDeniedSignal() {
+  return (micNotice ??= new AbortController()).signal;
+}
+function dismissMicDenied() {
+  micNotice?.abort();
+  micNotice = null;
+}
 function recordingLibraryHooks() {
   return hooks2;
 }
@@ -16670,7 +16684,7 @@ function installRecordingLibrary() {
   });
   return loading;
 }
-var voiceOwner, hooks2, panelHooks, savedNotices, loading;
+var voiceOwner, hooks2, panelHooks, savedNotices, micNotice, loading;
 var init_recording_hooks = __esm({
   "web/recording-hooks.mjs"() {
     init_state();
@@ -16700,6 +16714,7 @@ var init_recording_hooks = __esm({
     panelHooks = { available: () => false, start: () => false, stop() {
     } };
     savedNotices = null;
+    micNotice = null;
     loading = null;
   }
 });
@@ -18854,6 +18869,7 @@ function shiftedNotesDate(date2, delta2) {
 }
 function openEditor(key) {
   dismissVoiceSaved();
+  dismissMicDenied();
   editorViews.activate(dailyNotesRouteCategory(), dailyNotesRouteDate(), key);
   paintDailyNotesPage();
   const editor = key === "legacy" ? document.querySelector("#notes-editor") : document.querySelector('#notes-active-entry [data-note-entry-editor="' + key + '"]');
@@ -26843,6 +26859,7 @@ function voiceOpenComposer() {
 }
 function voiceTypeNow() {
   if (voiceSession) voiceSession.typing = true;
+  dismissMicDenied();
   void openNoteComposer();
 }
 function voiceOnClick(event) {
@@ -27847,7 +27864,7 @@ function voiceFailMic(s) {
   if (voiceSession === s) voiceSession = null;
   voicePaint();
   if (cancelled) return;
-  toast("没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。", true);
+  if (!s.typing) toast("没拿到麦克风权限，请在手机设置里允许好多鱼使用麦克风。", true, false, micDeniedSignal());
   voiceScheduleWarm();
 }
 function voiceClearLive(s) {

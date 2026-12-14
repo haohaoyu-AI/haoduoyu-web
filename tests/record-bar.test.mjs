@@ -102,7 +102,8 @@ function barPressKit(f) {
   f.run(`var timers = [], micAsks = 0, micAnswer = 'denied';
     setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length; };
     clearTimeout = id => { if (timers[id - 1]) timers[id - 1].off = true; };
-    haptic = () => {}; toast = message => calls.push(['提示', message]);
+    haptic = () => {}; var notices = []; toast = (message, error, once, signal) => {
+      if (signal?.aborted) return; calls.push(['提示', message]); notices.push({ message, signal }); };
     navigator.mediaDevices = { getUserMedia() { micAsks++; return micAnswer === 'denied' ? Promise.reject(new Error('denied')) : new Promise(() => {}); } };`);
   const fire = type => event => f.button.listeners[type][0]({ preventDefault() {}, pointerId: 7, clientY: 700, type, ...event });
   return {
@@ -139,10 +140,18 @@ test('底部那一条上轻点：全程不开麦、不动备好的连接；没�
   assert.match(f.calls.at(-1)[1], /没拿到麦克风权限/);
   assert.equal(f.run('voiceSession'), null);
   k.up(); k.click({ detail: 1 });
+  assert.equal(f.run('notices.at(-1).signal.aborted'), false, '还没去打字：权限报错留在屏幕上');
   f.calls.length = 0;
   k.down(); k.up(); k.click({ detail: 1 });
   assert.deepEqual(f.calls, ['写一条'], '权限被拒也能打字');
   assert.equal(k.mic(), 1, '轻点没有再去要麦克风');
+  // 复核第 1 条：转去打字时把那条权限报错撤掉，别横在编辑框的两排标签上。别的提示不动。
+  assert.equal(f.run('notices.at(-1).signal.aborted'), true, '一转去打字，权限报错就撤掉');
+  f.run(`voiceFailMic({ typing: true })`);
+  assert.deepEqual(f.calls, ['写一条'], '人已经在打字，拒绝的结果这时才回来：不再弹出来盖输入区');
+  f.run(`voiceFailMic({})`);
+  assert.match(f.calls.at(-1)[1], /没拿到麦克风权限/, '没在打字时照旧报');
+  assert.equal(f.run('notices.at(-1).signal.aborted'), false, '撤掉的只是上一条，新报的这条还在');
 
   // 这台手机不能录音：轻点照样打字。
   f.calls.length = 0;
@@ -405,14 +414,21 @@ test('面板里的随手记：开始交给说话那条路；存好后贴上先�
   f.run(`handed.paint({ ready: true, saving: false, hint: '可以说了，再点一下保存', clock: '00:04', words: '路口新开了一家花店' })`);
   assert.equal(layer.innerHTML, html, '每来几个字只改字，不重排面板，手指正点着的标签不会被换掉');
   assert.deepEqual(plain(f.run('handed.labels()')), ['读书', '家里'], '停录要存字时，把这时选着的标签交出去，随第一次保存带上');
-  f.run(`toggleSheetLabel('读书'); handed.saved({ id: 'note-9', text: '路口新开了一家花店。', queued: false })`);
+  // 复核第 2 条：标签交出去以后、保存有结果之前，置灰不让改。不然这时改的只在存成功时才补得上，
+  // 碰上没存成（比如服务器 503），草稿和重试后那一条带的还是交出去的旧标签。
+  assert.doesNotMatch(f.run(`labelSlotHtml(noteTake.labels, '')`), /data-label="读书" aria-pressed="true"\s+>/, '保存这一小会儿标签是灰的');
+  assert.equal(f.run(`labelSlotHtml(noteTake.labels, '')`).match(/disabled>/g).length, 4, '四个标签都点不了');
+  f.run(`toggleSheetLabel('读书'); toggleSheetLabel('工作')`);
+  assert.deepEqual(plain(f.run('sheetLabelList(noteTake.labels)')), ['读书', '家里'], '这时点了也不算：面板上选的和交出去的一直是同一份');
+  f.run(`handed.saved({ id: 'note-9', text: '路口新开了一家花店。', queued: false })`);
   assert.equal(layer.dataset.stage, 'saved');
   assert.match(layer.innerHTML, /字已存进今天的碎碎念/);
   assert.match(layer.innerHTML, /标签 · 收起前还能改/);
   assert.equal(f.calls.filter(call => call === '要重新按下').length, 3, '打开、开录、存好，每换一屏都要重新按下才算点击（事项 78）');
   await new Promise(resolve => setTimeout(resolve, 20));
-  assert.deepEqual(plain(f.run('labelled')), [['note-9', ['家里']]], '保存那一小会儿里又改过的，存好后补上');
-  f.run(`toggleSheetLabel('工作')`);
+  assert.deepEqual(plain(f.run('labelled')), [], '标签已经随第一次保存带上，存好后不再多存一趟');
+  assert.doesNotMatch(layer.innerHTML, /disabled>/, '存好后标签恢复能点');
+  f.run(`toggleSheetLabel('读书'); toggleSheetLabel('工作')`);
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.deepEqual(plain(f.run('labelled.at(-1)')), ['note-9', ['工作', '家里']], '收起前改的标签也存上，顺序跟编辑框里那排一样');
   f.run('handed.over()');
