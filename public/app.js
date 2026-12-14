@@ -26229,8 +26229,6 @@ var LIVE_MODEL_SESSION = { type: "transcription", audio: { input: {
   transcription: { model: "gpt-live-transcribe", languages: ["zh-cn"] },
   turn_detection: null
 } } };
-var VOICE_WARM_BUTTON_HIDDEN = true;
-var VOICE_TAKES_KEY = "haoduoyu:voice-takes", VOICE_TAKES_MAX = 5;
 var recovering = /* @__PURE__ */ new Set();
 var voiceSession = null, voiceMounted = false;
 var voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
@@ -26379,101 +26377,6 @@ function noteLive(s, outcome) {
   } catch {
   }
 }
-function voiceNoteTake(s, result, saveMs = null) {
-  const since = (at) => at ? at - s.startedAt : null;
-  let web = null, takes = [];
-  try {
-    web = document.querySelector('meta[name="haoduoyu-web-build"]')?.content || null;
-  } catch {
-  }
-  const take = {
-    at: new Date(s.startedAt).toISOString(),
-    web,
-    app: window.HaoduoyuApp?.version || null,
-    path: s.warm ? "warm" : "cold",
-    model: s.model || "none",
-    modelCode: s.modelCode || null,
-    live: s.failedLive ? "failed" : s.liveAt ? "connected" : "none",
-    reason: s.liveReason || null,
-    connectMs: s.liveConnectMs ?? null,
-    micMs: since(s.recordingAt),
-    liveMs: since(s.liveAt),
-    firstTextMs: since(s.firstTextAt),
-    spokeMs: since(s.stopAt),
-    finalsMs: s.finalsMs ?? null,
-    retranscribeMs: s.retranscribeMs ?? null,
-    saveMs,
-    result
-  };
-  try {
-    takes = JSON.parse(localStorage.getItem(VOICE_TAKES_KEY)) || [];
-  } catch {
-  }
-  takes = [...Array.isArray(takes) ? takes : [], take].slice(-VOICE_TAKES_MAX);
-  window.__haoduoyuVoiceTakes = takes;
-  try {
-    localStorage.setItem(VOICE_TAKES_KEY, JSON.stringify(takes));
-  } catch {
-  }
-}
-function voiceTakeText(take) {
-  const sec = (ms) => (ms / 1e3).toFixed(1) + " 秒", has = (ms) => Number.isFinite(ms);
-  const at = new Date(take.at), clock4 = String(at.getHours()).padStart(2, "0") + ":" + String(at.getMinutes()).padStart(2, "0");
-  const models = {
-    live: "边说边出字的新模型",
-    refused: `新模型没换成（${take.modelCode || "被拒"}），用的是老模型`,
-    asked: "换新模型没等到答复",
-    unsent: "换新模型的请求没发出去",
-    off: "新模型开关关着"
-  };
-  const parts2 = [`网站 ${take.web || "?"}`, clock4, take.path === "warm" ? "连接提前备好了" : "按下才连"];
-  if (take.live === "failed") parts2.push(`字幕没连上（${take.reason || "原因不明"}）`);
-  else if (take.live === "none") parts2.push("字幕还没连上就停了");
-  else parts2.push(models[take.model] || "老模型");
-  if (has(take.connectMs)) parts2.push((take.path === "warm" ? "预连用了 " : "连接用了 ") + sec(take.connectMs));
-  if (has(take.liveMs)) parts2.push(`按下 ${sec(take.liveMs)}字幕接上`);
-  parts2.push(has(take.firstTextMs) ? `按下 ${sec(take.firstTextMs)}出第一个字` : "说话时没出字");
-  if (has(take.spokeMs)) parts2.push(`录了 ${sec(take.spokeMs)}`);
-  if (has(take.finalsMs)) parts2.push(`说完等定稿 ${sec(take.finalsMs)}`);
-  if (has(take.retranscribeMs)) parts2.push(`整段重转 ${sec(take.retranscribeMs)}`);
-  if (has(take.saveMs)) parts2.push(`保存 ${sec(take.saveMs)}`);
-  const results = {
-    saved: "已存好",
-    queued: "已存本机待同步",
-    cached: "只在本机",
-    draft: "保存未确认",
-    unconfirmed: "保存未确认",
-    "no-text": "没转成文字",
-    "no-speech": "没有听清"
-  };
-  parts2.push(results[take.result] || "没存");
-  return parts2.join(" · ");
-}
-function voiceShowTakes() {
-  const host = document.getElementById("toasts");
-  if (!host?.querySelectorAll) return;
-  const shown2 = host.querySelectorAll(".voice-takes-note");
-  if (shown2.length) {
-    shown2.forEach((node4) => node4.remove());
-    return;
-  }
-  let takes = [];
-  try {
-    takes = JSON.parse(localStorage.getItem(VOICE_TAKES_KEY)) || [];
-  } catch {
-  }
-  const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
-  const lines = [`网站第 ${meta?.content || "?"} 版 · ${meta?.dataset?.beijing || "?"} 发布 · App ${window.HaoduoyuApp?.version || "?"}`];
-  if (Array.isArray(takes) && takes.length) lines.push(...takes.slice(-2).reverse().map(voiceTakeText));
-  else lines.push("还没有语音记录。说一段话，再点这里看各段用了几秒。");
-  for (const line of lines) {
-    const node4 = voiceEl("div", "toast voice-takes-note", line);
-    node4.setAttribute("role", "status");
-    node4.addEventListener("click", () => node4.remove());
-    host.append(node4);
-    setTimeout(() => node4.remove(), 3e4);
-  }
-}
 var liveFailure = (reason) => Object.assign(new Error("live " + reason), { reason });
 function voiceClock(ms) {
   const total = Math.max(0, Math.floor(ms / 1e3)), m = Math.floor(total / 60), sec = total % 60;
@@ -26543,30 +26446,21 @@ function voiceCreateSession() {
   return s;
 }
 function voiceAskLiveModel(s) {
-  if (!VOICE_LIVE_MODEL_ENABLED) {
-    s.model = "off";
-    return;
-  }
+  if (!VOICE_LIVE_MODEL_ENABLED) return;
   try {
     s.channel.send(JSON.stringify({ type: "session.update", event_id: LIVE_MODEL_EVENT_ID, session: LIVE_MODEL_SESSION }));
     s.modelAsked = true;
-    s.model = "asked";
   } catch {
-    s.model = "unsent";
   }
 }
 function voiceLiveModelRefused(s, event) {
   if (event.type === "session.updated") {
-    if (s.modelAsked) s.model = "live";
     s.modelAsked = false;
     return false;
   }
   if (event.type !== "error" || voiceCommitRefused(event)) return false;
   if (event.error?.event_id !== LIVE_MODEL_EVENT_ID && !s.modelAsked) return false;
   s.modelAsked = false;
-  const code = event.error?.code;
-  s.model = "refused";
-  s.modelCode = typeof code === "string" && /^[a-z0-9_.]{1,64}$/.test(code) ? code : null;
   return true;
 }
 function voiceCommitRefused(event) {
@@ -26617,7 +26511,6 @@ function voiceOnEvent(s, raw) {
   } else return;
   const row = s.nativeId && recordings.get(s.nativeId);
   if (row && !row.saved) row.draft = s.text();
-  if (!s.firstTextAt && s.text()) s.firstTextAt = Date.now();
   if (voiceSession === s) voicePaint();
   if (s.finalNative && voiceSettled(s)) s.finalNative(s.text());
   s.waiters.splice(0).forEach((resolve) => resolve());
@@ -26674,29 +26567,10 @@ function voiceSilentStream() {
 }
 function voiceButtonVisible() {
   try {
-    return Boolean(document.getElementById("app-voice-button")) && (voiceButtonOnScreen !== false || VOICE_WARM_BUTTON_HIDDEN);
+    return Boolean(document.getElementById("app-voice-button")) && voiceButtonOnScreen !== false;
   } catch {
     return false;
   }
-}
-function voiceRenewWarm() {
-  voiceWarmHold = false;
-  if (!VOICE_WARM_BUTTON_HIDDEN) {
-    voiceScheduleWarm();
-    return;
-  }
-  voiceWarmDeadline = 0;
-  const w = voiceWarm;
-  if (!w) {
-    voiceScheduleWarm();
-    return;
-  }
-  clearTimeout(w.idleTimer);
-  voiceWarmDeadline = Date.now() + VOICE_WARM_IDLE_MS;
-  w.readyAt = Date.now();
-  w.idleTimer = setTimeout(() => {
-    if (voiceWarm === w) voiceDropWarm("idle");
-  }, VOICE_WARM_IDLE_MS);
 }
 function voiceCloseFlight(flight) {
   if (!flight) return;
@@ -27424,7 +27298,6 @@ async function voiceUseWarm(s) {
     voiceArmRecorder(s);
     s.live = true;
     s.liveAt = s.recordingAt;
-    s.warm = true;
     noteLive(s, "connected");
     voiceArmLimit(s);
     if (voiceSession === s) voicePaint();
@@ -27504,14 +27377,6 @@ async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) 
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" });
   return voiceUpload(blob, { "X-Audio-Duration-Ms": String(voiceDuration(s, endedAt)) }, timeoutMs);
 }
-async function voiceRetranscribe(s, endedAt, timeoutMs = 0) {
-  const began = Date.now();
-  try {
-    return await voiceTranscribeRecording(s, endedAt, timeoutMs);
-  } finally {
-    s.retranscribeMs = Date.now() - began;
-  }
-}
 async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   const controller = timeoutMs > 0 ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
@@ -27570,7 +27435,7 @@ async function voiceFinish(cancel) {
   }
   s.saving = true;
   voicePaint();
-  const endedAt = s.stopAt = Date.now();
+  const endedAt = Date.now();
   const recorderStopped = voiceStopRecorder(s);
   const holding = voiceHoldAudio(s, endedAt, recorderStopped);
   let text = "";
@@ -27582,7 +27447,6 @@ async function voiceFinish(cancel) {
         s.channel.send(JSON.stringify({ type: "input_audio_buffer.commit", event_id: COMMIT_EVENT_ID }));
         await voiceWaitForFinals(s);
         liveText = s.text();
-        s.finalsMs = Date.now() - endedAt;
       } catch {
         s.live = false;
         liveText = s.text() || liveText;
@@ -27593,7 +27457,7 @@ async function voiceFinish(cancel) {
       await recorderStopped;
       voiceStopCapture(s);
       try {
-        text = await voiceRetranscribe(s, endedAt, liveText ? VOICE_RETRANSCRIBE_TIMEOUT_MS : 0);
+        text = await voiceTranscribeRecording(s, endedAt, liveText ? VOICE_RETRANSCRIBE_TIMEOUT_MS : 0);
       } catch (error2) {
         if (!liveText) throw error2;
       }
@@ -27601,10 +27465,9 @@ async function voiceFinish(cancel) {
     if (!text) text = liveText;
     if (!text && !fromRecording) {
       await recorderStopped;
-      text = await voiceRetranscribe(s, endedAt);
+      text = await voiceTranscribeRecording(s, endedAt);
     }
   } catch (error2) {
-    voiceNoteTake(s, "no-text");
     const kept = await voiceKeepWithoutText(s, await holding, true);
     voiceStopAll(s);
     voiceSession = null;
@@ -27616,7 +27479,6 @@ async function voiceFinish(cancel) {
   const held = await holding;
   voiceStopAll(s);
   if (!text && s.identity === notesIdentityNow() && await voiceKeepWithoutText(s, held, false)) {
-    voiceNoteTake(s, "no-speech");
     voiceSession = null;
     voicePaint();
     voiceScheduleWarm();
@@ -27633,20 +27495,17 @@ async function voiceSaveText(text, held = null) {
       return;
     }
     if (!text) {
-      voiceNoteTake(session, "no-speech");
       toast("没有听清，请再说一次。", true);
       return;
     }
-    const warning = new AbortController(), began = Date.now();
+    const warning = new AbortController();
     let result;
     try {
       result = await saveVoiceNote(text, held, session.identity, warning);
     } catch {
-      voiceNoteTake(session, "unconfirmed", Date.now() - began);
       if (active6()) toast("保存未确认，请先复制原文：" + text, true, false, warning.signal);
       return;
     }
-    voiceNoteTake(session, result || "draft", Date.now() - began);
     if (!active6()) return;
     try {
       setDailyNotesRouteDate("");
@@ -27751,18 +27610,15 @@ function voiceNearButton(event) {
   voiceWarmHold = false;
   voiceScheduleWarm();
 }
-function voiceTouchNotes() {
-  if (!voiceWarmHold || voiceWarmPaused || voiceWarm || voiceWarming || voiceSession) return;
-  if (!VOICE_WARM_BUTTON_HIDDEN || state.page !== "notes" || !voicePreconnectOn()) return;
-  voiceRenewWarm();
-}
 function voiceWatchButton(button3) {
   if (typeof IntersectionObserver !== "function") return;
   const observer = new IntersectionObserver((entries) => {
     const was = voiceButtonOnScreen;
     voiceButtonOnScreen = entries.some((entry) => entry.isIntersecting && entry.intersectionRatio > 0);
-    if (voiceButtonOnScreen && !was) voiceRenewWarm();
-    else if (!voiceButtonOnScreen && was && !voiceButtonVisible()) voiceCancelWarm();
+    if (voiceButtonOnScreen && !was) {
+      voiceWarmHold = false;
+      voiceScheduleWarm();
+    } else if (!voiceButtonOnScreen && was) voiceCancelWarm();
     if (!voiceButtonOnScreen) voiceHome();
   });
   try {
@@ -27830,11 +27686,7 @@ function mountAppVoiceButton() {
   voiceDock(document.querySelector?.("#notes-active-entry:not([hidden]) .note-entry-actions"));
   voiceWatchButton(button3);
   document.addEventListener("visibilitychange", voiceOnHidden);
-  document.addEventListener("click", (event) => {
-    if (event.target?.closest?.(".mobile-build-info")) voiceShowTakes();
-  });
   if (voicePreconnectOn()) document.addEventListener("pointermove", voiceNearButton);
-  if (voicePreconnectOn()) document.addEventListener("pointerdown", voiceTouchNotes);
   window.addEventListener("haoduoyu:lecture-change", () => state.lectureActive ? voiceCancelWarm() : voiceScheduleWarm());
   window.addEventListener("pagehide", voiceOnPageHide);
   window.addEventListener("pageshow", voiceOnPageShow);
