@@ -5,8 +5,6 @@ import { readFile } from 'node:fs/promises';
 import { frontendSource } from './frontend-client.mjs';
 
 // 2026-12-14：说话按钮不再浮在页面上。它待在碎碎念编辑框那一行、发送的左边；没有打开的编辑框时不显示。
-// 同日晚：手机宽度改成待在碎碎念页底部那一条上（tests/record-bar.test.mjs）。这里的假页面没有宽度，按电脑宽度走，
-// 核对的是电脑宽度的 App 仍旧是原来的摆法。
 // 这里用假的页面节点核对「按钮该待在哪」，真实样子由隔离副本的手机宽度走查截图核对。
 
 function fakeNode() {
@@ -132,5 +130,5 @@ test('样式：按钮平时在编辑框那一行里，只有 is-floating 才固�
   assert.match(css, /\.note-entry-actions > \.app-voice-button \+ \.note-entry-send/, '按钮和发送并排');
   assert.doesNotMatch(css, /has-app-voice #main\.content/, '底部多留的 110px 空白已去掉');
   assert.doesNotMatch(css, /data-mobile-keyboard="true"\] \.app-voice-button/, 'App 里从不生效的「键盘弹起就藏」规则已去掉');
-  assert.match(css, /body:has\(#daily-notes\):has\(\.record-bar:not\(\[hidden\]\)\) #toasts/, '提示条让到底部那一条上面');
+  assert.match(css, /body:has\(#daily-notes \.notes-add-entry:not\(\[hidden\]\)\) #toasts/, '提示条让到「＋」上面');
 });
