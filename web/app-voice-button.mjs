@@ -4,7 +4,7 @@ import { nativePcmStream } from './core/native-record-pcm.mjs';
 import { nativeRecordStorage } from './core/native-record-storage.mjs';
 import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
 import { navigate } from './controller.mjs';
-import { collapseBlankNoteEditor, notesIdentityNow, openNoteComposer, prepareVoiceNote, saveRecordedNote,
+import { collapseBlankNoteEditor, notesIdentityNow, openNoteComposer, saveRecordedNote,
   saveVoiceNote } from './daily-notes-controller.mjs';
 import { dismissMicDenied, micDeniedSignal, recordingLibraryHooks, registerVoicePanel, voiceOwner,
   voiceSavedSignal } from './recording-hooks.mjs';
@@ -33,8 +33,6 @@ import { pickVoiceMimeType } from './core/voice-input.mjs';
 // 电脑宽度的 App 没有那一条，按钮照旧待在编辑框那一行，点一下照旧开录。
 // 2026-12-14（下午）：按钮看不见时也预连，和它浮着时一样（见 VOICE_WARM_BUTTON_HIDDEN）；
 // 每次说话留一条不带文字的计时记录，在 App 里点左上角版本号能看到。
-// 2026-12-14（夜里）：主人手机走代理，建一条连接要 9–11 秒。备好的连接用掉就马上备下一条、按下时接着用正在备的那条
-// （见 VOICE_WARM_KEEP_ENABLED）；计时记录里多了建连各段；保存前要读的那几轮趁说话先读（prepareVoiceNote）。
 
 const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6000;
 // A long take is transcribed again after release. Give that request 90 seconds, then keep the captions.
@@ -63,18 +61,7 @@ const NATIVE_RECORDING_ENABLED = false;
 // 预连只用一条不发声的音轨完成和现在相同的握手，数据通道一开就把音轨摘掉。空闲不打开麦克风，也不送音频，不产生转写费。
 // 超过 2 分钟没按就断开。连接自己断了就隔 15 秒最多再补一次，仍失败就等到下一次回到前台或按下。切后台立刻拆掉。
 let VOICE_PRECONNECT_ENABLED = true;
-const VOICE_WARM_IDLE_MS = 2 * 60 * 1000, VOICE_WARM_RETRY_MS = 15000, VOICE_WARM_NEAR_PX = 160;
-// 网站侧开关 (2026-12-14 晚)。主人手机走代理，建一条连接要 9–11 秒；备好的那条用掉以后，要等这一条存完才开始备下一条，
-// 接着说第二条就赶上「按下才连」，8 秒多才出字。开着时：
-// ① 备好的连接一被用掉（或这一条自己连上了），马上在后台备下一条，不等保存完；
-// ② 停在碎碎念页（话筒所在的那一页）、App 在前台时，备好的那条快到 2 分钟就先备好下一条再换掉旧的，中间不断档；
-//    最后一次动手过了 10 分钟就不再续（最多再连 6 次左右），之后在页面上动一下手才接着备；
-// ③ 按下时连接正备到一半，就接着等它、连好直接用，不再扔掉重连；手指一按到底部那一条就开始备，不等按满 0.4 秒；
-// ④ 备连接没成：隔 15 秒、再隔 60 秒各补一次，还不成就停，等回到前台或下一次按下；网站或 OpenAI 说限流、出错时不补。
-// 空等的连接仍然不开麦、不送音频，不产生转写费。改成 false 再发一版网站，就回到「用掉以后等存完再备、2 分钟到点就断」。
-let VOICE_WARM_KEEP_ENABLED = true;
-const VOICE_WARM_RETRY_STEPS = [VOICE_WARM_RETRY_MS, 60000], VOICE_WARM_LEAD_MS = 25000, VOICE_WARM_ROLL_MS = 10 * 60 * 1000;
-const VOICE_WARM_CONNECT_MS = 20000; // 后台备连接时等通道打开的上限：没有人在等，手机走代理时 10 秒不够
+const VOICE_WARM_IDLE_MS = 2 * 60 * 1000, VOICE_WARM_RETRY_MS = 15000, VOICE_WARM_RETRY_MAX = 1, VOICE_WARM_NEAR_PX = 160;
 // The commit sent on release carries this id, so OpenAI's answer to it can be told apart from other errors.
 const COMMIT_EVENT_ID = 'haoduoyu_release_commit';
 // 网站侧开关 (2026-12-13)。服务器建的转写会话是 gpt-4o-mini-transcribe 加停顿检测：要等说话停下约半秒才开始出字，
@@ -99,7 +86,6 @@ const recovering = new Set(); // recordings the App handed back on its own, retr
 let voiceSession = null, voiceMounted = false;
 let voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
 let voiceWarmHold = false, voiceWarmPaused = false, voiceWarmAgain = false, voiceWarmDeadline = 0, voiceWarmFlight = null;
-let voiceTouchedAt = 0;
 let voiceButtonOnScreen = true;
 let voiceButtonEl = null, voiceRow = null, voicePanel = null, voiceTypePending = false, voiceTypeTimer = 0, voiceUpAt = 0;
 
@@ -265,8 +251,6 @@ function voiceBarDown(event) {
   voiceBarDrop();
   const press = { pointerId: event.pointerId, clientY: event.clientY, pressedAt: Date.now() };
   barPress = press;
-  // 手指一按上来就开始备连接（不碰麦克风）：按满开麦时它已经连了一截，接着用。轻点打字的话，只是多备了一条。
-  if (VOICE_WARM_KEEP_ENABLED && voicePreconnectOn()) { voiceAllowWarm(); voiceScheduleWarm(); }
   press.timer = setTimeout(() => {
     if (barPress !== press) return;
     barPress = null;
@@ -331,9 +315,8 @@ function voiceNoteTake(s, result, saveMs = null) {
   let web = null, takes = [];
   try { web = document.querySelector('meta[name="haoduoyu-web-build"]')?.content || null; } catch { /* 没有网站号也照记 */ }
   const take = { at: new Date(s.startedAt).toISOString(), web, app: window.HaoduoyuApp?.version || null,
-    path: s.warm ? 'warm' : s.joined ? 'joined' : 'cold', model: s.model || 'none', modelCode: s.modelCode || null,
+    path: s.warm ? 'warm' : 'cold', model: s.model || 'none', modelCode: s.modelCode || null,
     live: s.failedLive ? 'failed' : s.liveAt ? 'connected' : 'none', reason: s.liveReason || null, connectMs: s.liveConnectMs ?? null,
-    phases: s.phases || null, modelMs: s.modelMs ?? null,
     micMs: since(s.recordingAt), liveMs: since(s.liveAt), firstTextMs: since(s.firstTextAt), spokeMs: since(s.stopAt),
     finalsMs: s.finalsMs ?? null, retranscribeMs: s.retranscribeMs ?? null, saveMs, result };
   try { takes = JSON.parse(localStorage.getItem(VOICE_TAKES_KEY)) || []; } catch { /* 记录坏了就重新记 */ }
@@ -342,39 +325,17 @@ function voiceNoteTake(s, result, saveMs = null) {
   try { localStorage.setItem(VOICE_TAKES_KEY, JSON.stringify(takes)); } catch { /* Diagnostics are optional. */ }
 }
 
-/** 建连拆成几段各用了几秒：出请求、网站应答（括号里是网站内部：验身份、查钥匙、向 OpenAI 换凭据、建通话）、
- *  和 OpenAI 打通、加密握手、开数据通道；最后是走的 UDP 还是 TCP、到 OpenAI 往返一次多久。 */
-function voicePhaseText(phases) {
-  const sec = ms => (ms / 1000).toFixed(1), has = ms => Number.isFinite(ms), parts = [];
-  if (has(phases.offerMs)) parts.push('出请求 ' + sec(phases.offerMs));
-  if (has(phases.siteMs)) {
-    const inner = ['auth', 'keys', 'secret', 'call'].map(key => phases.site?.[key]);
-    parts.push('网站应答 ' + sec(phases.siteMs) + (inner.every(has) ? `（验身份 ${sec(inner[0])}＋钥匙 ${sec(inner[1])}＋换凭据 ${
-      sec(inner[2])}＋建通话 ${sec(inner[3])}）` : ''));
-  }
-  if (has(phases.iceMs)) parts.push('打通 ' + sec(phases.iceMs));
-  if (has(phases.dtlsMs)) parts.push('加密握手 ' + sec(phases.dtlsMs));
-  if (has(phases.channelMs)) parts.push('开通道 ' + sec(phases.channelMs));
-  if (phases.proto) parts.push('走 ' + String(phases.proto).toUpperCase());
-  if (has(phases.rttMs)) parts.push('往返一次 ' + sec(phases.rttMs));
-  return parts.length ? '建连分段（秒）：' + parts.join('、') : '';
-}
-
 /** 一条记录写成一行大白话，给人截图看。 */
 export function voiceTakeText(take) {
   const sec = ms => (ms / 1000).toFixed(1) + ' 秒', has = ms => Number.isFinite(ms);
   const at = new Date(take.at), clock = String(at.getHours()).padStart(2, '0') + ':' + String(at.getMinutes()).padStart(2, '0');
   const models = { live: '边说边出字的新模型', refused: `新模型没换成（${take.modelCode || '被拒'}），用的是老模型`,
     asked: '换新模型没等到答复', unsent: '换新模型的请求没发出去', off: '新模型开关关着' };
-  const paths = { warm: '连接提前备好了', joined: '按下时连接正备到一半，接着用' };
-  const parts = [`网站 ${take.web || '?'}`, clock, paths[take.path] || '按下才连'];
+  const parts = [`网站 ${take.web || '?'}`, clock, take.path === 'warm' ? '连接提前备好了' : '按下才连'];
   if (take.live === 'failed') parts.push(`字幕没连上（${take.reason || '原因不明'}）`);
   else if (take.live === 'none') parts.push('字幕还没连上就停了');
   else parts.push(models[take.model] || '老模型');
-  if (has(take.connectMs)) parts.push((take.path === 'cold' ? '连接用了 ' : '预连用了 ') + sec(take.connectMs));
-  const phaseText = take.phases && typeof take.phases === 'object' ? voicePhaseText(take.phases) : '';
-  if (phaseText) parts.push(phaseText);
-  if (has(take.modelMs)) parts.push(`换模型来回 ${sec(take.modelMs)}`);
+  if (has(take.connectMs)) parts.push((take.path === 'warm' ? '预连用了 ' : '连接用了 ') + sec(take.connectMs));
   if (has(take.liveMs)) parts.push(`按下 ${sec(take.liveMs)}字幕接上`);
   parts.push(has(take.firstTextMs) ? `按下 ${sec(take.firstTextMs)}出第一个字` : '说话时没出字');
   if (has(take.spokeMs)) parts.push(`录了 ${sec(take.spokeMs)}`);
@@ -462,7 +423,6 @@ function voiceAskLiveModel(s) {
   try {
     s.channel.send(JSON.stringify({ type: 'session.update', event_id: LIVE_MODEL_EVENT_ID, session: LIVE_MODEL_SESSION }));
     s.modelAsked = true;
-    s.modelAskedAt = Date.now();
     s.model = 'asked';
   } catch { s.model = 'unsent'; /* 发不出去就留在原来的会话 */ }
 }
@@ -470,11 +430,7 @@ function voiceAskLiveModel(s) {
 /** True for OpenAI's refusal of that request. Only some refusals carry our id (an unknown model does not), so the
  *  first error before the answer counts too: nothing else can fail before any audio has been transcribed. */
 function voiceLiveModelRefused(s, event) {
-  if (event.type === 'session.updated') {
-    if (s.modelAsked) { s.model = 'live'; s.modelMs = Date.now() - s.modelAskedAt; }
-    s.modelAsked = false;
-    return false;
-  }
+  if (event.type === 'session.updated') { if (s.modelAsked) s.model = 'live'; s.modelAsked = false; return false; }
   if (event.type !== 'error' || voiceCommitRefused(event)) return false;
   if (event.error?.event_id !== LIVE_MODEL_EVENT_ID && !s.modelAsked) return false;
   s.modelAsked = false;
@@ -565,8 +521,6 @@ function voiceSilentStream() {
   let ctx, stream, track;
   try { ctx = new Ctx(); stream = ctx.createMediaStreamDestination().stream; track = stream.getAudioTracks()[0]; }
   catch { try { ctx?.close(); } catch { /* already closed */ } return null; }
-  // 现在说话时也会备下一条：刚按过按钮，浏览器可能让它一建好就运行。明确叫它停着，录音时不多开一路声音输出。
-  try { ctx.suspend?.()?.catch?.(() => {}); } catch { /* 停不停都不影响握手 */ }
   if (!track) { try { ctx.close(); } catch { /* already closed */ } return null; }
   try { track.enabled = false; } catch { /* muting is optional; the track is removed as soon as the channel opens */ }
   return { stream, close() { try { track.stop(); } catch {} try { ctx.close(); } catch {} } };
@@ -585,31 +539,10 @@ function voiceRenewWarm() {
   voiceWarmDeadline = 0;
   const w = voiceWarm;
   if (!w) { voiceScheduleWarm(); return; }
+  clearTimeout(w.idleTimer);
   voiceWarmDeadline = Date.now() + VOICE_WARM_IDLE_MS;
   w.readyAt = Date.now();
-  voiceArmWarmTimers(w, VOICE_WARM_IDLE_MS);
-}
-
-/** 备好的这条还能放多久。快到点时（提前 25 秒）先看要不要备下一条；到点就断开。 */
-function voiceArmWarmTimers(w, left) {
-  clearTimeout(w.idleTimer); clearTimeout(w.rollTimer);
-  w.idleTimer = setTimeout(() => {
-    if (voiceWarm !== w) return;
-    const roll = voiceKeepRolling();
-    voiceDropWarm('idle');
-    // 提前备的那一条没赶上（或没连成），人还在：断开旧的以后照常再备一条，不成就按有限次补。
-    if (roll) { voiceWarmHold = false; voiceWarmDeadline = 0; voiceScheduleWarm(); }
-  }, left);
-  if (!VOICE_WARM_KEEP_ENABLED) return;
-  w.rollTimer = setTimeout(() => { if (voiceWarm === w && voiceKeepRolling() && !voiceWarming) void voiceWarmUp(true); },
-    Math.max(0, left - VOICE_WARM_LEAD_MS));
-}
-
-/** 还要不要接着备：App 在前台、停在碎碎念页（话筒所在的那一页），最后一次动手还不到 10 分钟，也没被叫停。 */
-function voiceKeepRolling() {
-  if (!VOICE_WARM_KEEP_ENABLED || !voicePreconnectOn() || voiceWarmPaused || !voiceAuthHeaders()) return false;
-  if (typeof document !== 'undefined' && document.hidden) return false;
-  return state.page === 'notes' && Date.now() - voiceTouchedAt < VOICE_WARM_ROLL_MS;
+  w.idleTimer = setTimeout(() => { if (voiceWarm === w) voiceDropWarm('idle'); }, VOICE_WARM_IDLE_MS);
 }
 
 function voiceCloseFlight(flight) {
@@ -622,7 +555,7 @@ function voiceCloseFlight(flight) {
 
 function voiceCloseWarm(w) {
   if (!w) return;
-  clearTimeout(w.idleTimer); clearTimeout(w.rollTimer);
+  clearTimeout(w.idleTimer);
   try { w.holder?.liveAbort?.abort(); } catch { /* already aborted */ }
   try { w.channel?.close(); } catch { /* already closed */ }
   try { w.peer?.close(); } catch { /* already closed */ }
@@ -651,7 +584,7 @@ function voiceCancelWarm() {
 function voiceTakeWarm() {
   const w = voiceWarm;
   voiceWarm = null;
-  clearTimeout(w?.idleTimer); clearTimeout(w?.rollTimer);
+  clearTimeout(w?.idleTimer);
   return w;
 }
 
@@ -665,7 +598,6 @@ function voiceWarmReady() {
 }
 
 function voiceAllowWarm() {
-  voiceTouchedAt = Date.now();
   voiceWarmHold = false;
   voiceWarmPaused = false;
   voiceWarmTries = 0;
@@ -673,9 +605,7 @@ function voiceAllowWarm() {
 }
 
 function voiceScheduleWarm() {
-  if (!voicePreconnectOn() || voiceWarmHold || voiceWarmPaused) return;
-  // 正在说的这一条自己还在连（按下才连的那条路）时先不备：两条一起连会互相拖慢。它连上或没连上以后再备下一条。
-  if (voiceSession && (!VOICE_WARM_KEEP_ENABLED || voiceSession.connecting || voiceSession.nativeId)) return;
+  if (!voicePreconnectOn() || voiceSession || voiceWarmHold || voiceWarmPaused) return;
   if (typeof document !== 'undefined' && document.hidden) return;
   if (!voiceButtonVisible() || !voiceAuthHeaders()) return;
   if (voiceWarmDeadline && Date.now() >= voiceWarmDeadline) { voiceWarmHold = true; return; }
@@ -684,17 +614,14 @@ function voiceScheduleWarm() {
   void voiceWarmUp();
 }
 
-// A dead idle connection waits 15 seconds and tries again, then 60 seconds and once more (one try with the switch off).
-// After that, only a foreground return or a press starts another.
+// A dead idle connection waits, then tries once more. After that, only a foreground return or a press starts another.
 function voicePlanWarmRetry() {
-  const steps = VOICE_WARM_KEEP_ENABLED ? VOICE_WARM_RETRY_STEPS : [VOICE_WARM_RETRY_MS];
-  if (voiceWarmTries >= steps.length || voiceWarmPaused) { voiceWarmPaused = true; return; }
-  const wait = steps[voiceWarmTries];
+  if (voiceWarmTries >= VOICE_WARM_RETRY_MAX || voiceWarmPaused) { voiceWarmPaused = true; return; }
   voiceWarmTries += 1;
   setTimeout(() => {
-    if (voiceWarmPaused || voiceWarmHold || document.hidden || !voiceButtonVisible()) return;
+    if (voiceWarmPaused || voiceWarmHold || voiceSession || document.hidden || !voiceButtonVisible()) return;
     voiceScheduleWarm();
-  }, wait);
+  }, VOICE_WARM_RETRY_MS);
 }
 
 function voiceRateLimited(error) {
@@ -706,7 +633,7 @@ function voiceArmWarmIdle(w) {
   w.readyAt = voiceWarmDeadline - VOICE_WARM_IDLE_MS;
   const left = voiceWarmDeadline - Date.now();
   if (left <= 0) { voiceDropWarm('idle'); return; }
-  voiceArmWarmTimers(w, left);
+  w.idleTimer = setTimeout(() => { if (voiceWarm === w) voiceDropWarm('idle'); }, left);
   const lose = () => { if (voiceWarm !== w) return; voiceDropWarm('dead'); voicePlanWarmRetry(); };
   w.peer.addEventListener('connectionstatechange', () => {
     if (['failed', 'disconnected', 'closed'].includes(w.peer.connectionState)) lose();
@@ -732,20 +659,13 @@ async function voiceDetachSender(peer, track) {
   try { track.stop(); } catch {}
 }
 
-/** 备一条连接。replace：已经有一条备好的也照样备，新的连好了才换下旧的（快到 2 分钟时用）。 */
-function voiceWarmUp(replace = false) {
-  if (voiceWarm && !replace || voiceWarming || !voicePreconnectOn()) return;
+async function voiceWarmUp() {
+  if (voiceWarm || voiceWarming || !voicePreconnectOn()) return;
   voiceWarming = true;
+  const gen = ++voiceWarmGen;
   const flight = { abort: new AbortController(), holder: null, silent: null };
   voiceWarmFlight = flight;
-  flight.promise = voiceWarmRun(flight, replace);
-  return flight.promise;
-}
-
-async function voiceWarmRun(flight, replace) {
-  const gen = ++voiceWarmGen;
-  const alive = () => gen === voiceWarmGen && voicePreconnectOn() && !document.hidden
-    && (VOICE_WARM_KEEP_ENABLED || !voiceSession) && voiceButtonVisible();
+  const alive = () => gen === voiceWarmGen && voicePreconnectOn() && !document.hidden && !voiceSession && voiceButtonVisible();
   try {
     const silent = voiceSilentStream();
     flight.silent = silent;
@@ -762,16 +682,12 @@ async function voiceWarmRun(flight, replace) {
     try { silent.close(); } catch { /* already closed */ }
     flight.silent = null;
     if (!alive() || !holder.ready || holder.failedLive || holder.channel?.readyState !== 'open') throw liveFailure('P1');
-    const old = voiceWarm; // 只有续备时才有：旧的那条一直能用到这一刻
-    if (old) voiceWarmDeadline = 0;
     voiceWarm = { peer: holder.peer, channel: holder.channel, holder, closeSilent: null };
-    voiceCloseWarm(old);
     if (voiceWarmFlight === flight) voiceWarmFlight = null;
     voiceArmWarmIdle(voiceWarm);
   } catch (error) {
     if (alive() && voiceRateLimited(error)) voiceWarmPaused = true;
-    // 续备没成时旧的那条还在：不在这里补，等它到点（voiceArmWarmTimers）再照常备一条。
-    else if (alive() && !(replace && voiceWarm)) voicePlanWarmRetry();
+    else if (alive()) voicePlanWarmRetry();
   } finally {
     if (voiceWarmFlight === flight) { voiceCloseFlight(flight); voiceWarmFlight = null; }
     voiceWarming = false;
@@ -783,50 +699,10 @@ function voiceMicConstraints() {
   return { audio: { echoCancellation: true, noiseSuppression: true } };
 }
 
-/** 网站在应答里带回的内部各段毫秒数（验身份、查钥匙、换凭据、建通话）。没带或不是数字就不记。 */
-function voiceSiteTiming(res) {
-  const out = {};
-  for (const part of String(res.headers?.get?.('X-Haoduoyu-Speech-Timing') || '').split(',')) {
-    const match = /^\s*(auth|keys|secret|call);dur=(\d{1,6})\s*$/.exec(part);
-    if (match) out[match[1]] = Number(match[2]);
-  }
-  return Object.keys(out).length ? out : null;
-}
-
-/** 建连各段的秒表：每过一段记下它用了多久（只有数字）。打通（ICE）和加密握手（DTLS）由连接自己的状态变化来记。 */
-function voicePhaseClock(peer) {
-  const phases = {};
-  let last = Date.now(), answered = false;
-  const step = name => {
-    if (phases[name] != null) return;
-    const now = Date.now();
-    phases[name] = now - last; last = now;
-  };
-  peer.addEventListener?.('iceconnectionstatechange', () => {
-    if (answered && ['connected', 'completed'].includes(peer.iceConnectionState)) step('iceMs');
-  });
-  peer.addEventListener?.('connectionstatechange', () => { if (answered && peer.connectionState === 'connected') step('dtlsMs'); });
-  return { phases, step, answer(res) { step('siteMs'); answered = true; phases.site = voiceSiteTiming(res); } };
-}
-
-/** 连上以后看一眼：走的是 UDP 还是 TCP，到 OpenAI 往返一次多久。看不到就不记。 */
-async function voiceNoteRoute(peer, phases) {
-  try {
-    const stats = await peer.getStats();
-    let pair = null;
-    stats.forEach(row => { if (row.type === 'transport' && row.selectedCandidatePairId) pair = stats.get(row.selectedCandidatePairId); });
-    const proto = String(stats.get(pair?.localCandidateId)?.protocol || stats.get(pair?.remoteCandidateId)?.protocol || '').toLowerCase();
-    if (['udp', 'tcp'].includes(proto)) phases.proto = proto;
-    if (Number.isFinite(pair?.currentRoundTripTime)) phases.rttMs = Math.round(pair.currentRoundTripTime * 1000);
-  } catch { /* 这只是给人看的记录 */ }
-}
-
 async function voiceConnectLive(s, headers) {
   const begun = Date.now();
   const peer = new RTCPeerConnection();
   s.peer = peer;
-  const clock = voicePhaseClock(peer);
-  s.phases = clock.phases;
   const audioTrack = s.stream.getAudioTracks()[0];
   peer.addTrack(audioTrack, s.stream);
   const channel = peer.createDataChannel('oai-events');
@@ -844,7 +720,6 @@ async function voiceConnectLive(s, headers) {
   }
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
-  clock.step('offerMs');
   let res;
   try {
     res = await fetch('/api/v1/speech/realtime', {
@@ -853,7 +728,6 @@ async function voiceConnectLive(s, headers) {
     });
   } catch { throw liveFailure(s.liveAbort?.signal?.aborted ? 'T1' : 'N1'); }
   if (s.liveAbort?.signal?.aborted) throw liveFailure('T1');
-  clock.answer(res);
   s.liveSession = res.headers?.get?.('X-Haoduoyu-Speech-Session') || '';
   if (!res.ok) {
     const error = (await res.json?.().catch(() => null))?.error;
@@ -863,11 +737,8 @@ async function voiceConnectLive(s, headers) {
   try { await peer.setRemoteDescription({ type: 'answer', sdp: await res.text() }); }
   catch { throw liveFailure(s.liveAbort?.signal?.aborted ? 'T1' : 'R1'); }
   if (s.liveAbort?.signal?.aborted) throw liveFailure('T1');
-  const patient = s.preconnect && VOICE_WARM_KEEP_ENABLED;
-  if (channel.readyState !== 'open') await voiceWaitChannel(channel, s.liveAbort?.signal, patient ? VOICE_WARM_CONNECT_MS : LIVE_CONNECT_MS);
-  clock.step('channelMs');
+  if (channel.readyState !== 'open') await voiceWaitChannel(channel, s.liveAbort?.signal);
   s.liveConnectMs = Date.now() - begun;
-  if (typeof peer.getStats === 'function') void voiceNoteRoute(peer, clock.phases);
   if (s.preconnect) {
     await voiceDetachSender(peer, audioTrack);
     s.ready = true;
@@ -878,7 +749,7 @@ async function voiceConnectLive(s, headers) {
   s.live = true; s.liveAt = Date.now(); noteLive(s, 'connected'); voicePaint();
 }
 
-function voiceWaitChannel(channel, signal, waitMs = LIVE_CONNECT_MS) {
+function voiceWaitChannel(channel, signal) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = error => {
@@ -889,7 +760,7 @@ function voiceWaitChannel(channel, signal, waitMs = LIVE_CONNECT_MS) {
       if (error) reject(error); else resolve();
     };
     const onAbort = () => finish(liveFailure('T1'));
-    const timer = setTimeout(() => finish(liveFailure('D1')), waitMs);
+    const timer = setTimeout(() => finish(liveFailure('D1')), 10000);
     if (signal?.aborted) { finish(liveFailure('T1')); return; }
     signal?.addEventListener('abort', onAbort, { once: true });
     channel.addEventListener('open', () => finish(), { once: true });
@@ -1223,7 +1094,7 @@ async function voiceStart(event) {
     if (s.done || voiceSession !== s) { voiceStopAll(s); return; }
     if (await voiceUseWarm(s)) return;
     if (voiceSession !== s) return;
-  } else if (voicePreconnectOn() && !voiceJoinable()) voiceCancelWarm(); // 正备到一半的留着，voiceBeginFresh 接着用
+  } else if (voicePreconnectOn()) voiceCancelWarm();
   if (!s.recordingAt) voicePaint();
   await voiceBeginFresh(s, headers);
 }
@@ -1261,7 +1132,6 @@ function voiceArmRecorder(s) {
     s.recorder.addEventListener('dataavailable', event => { if (event.data?.size) s.chunks.push(event.data); });
     s.recorder.start(1000);
     s.recordingAt = Date.now();
-    prepareVoiceNote(true); // 保存前要读的那几轮，趁说话先读着
     if (voicePreconnectOn()) voiceListeningBuzz();
     else haptic();
   } catch { /* a missing recorder still keeps the live captions */ }
@@ -1284,49 +1154,17 @@ async function voiceAttachMic(s) {
   await sender.replaceTrack(live);
 }
 
-/** 把备好的那条连接交给这一次说话：之后它收到的事件都算这一条的，再请它换成边说边出字的模型，接上麦克风。 */
-async function voiceAdoptWarm(s, w) {
-  s.peer = w.peer;
-  s.channel = w.channel;
-  s.liveConnectMs = w.holder.liveConnectMs;
-  s.liveSession = w.holder.liveSession || '';
-  s.phases = w.holder.phases || null;
-  w.holder.adopted = s;
-  voiceAskLiveModel(s);
-  await voiceAttachMic(s);
-}
-
-/** 正备到一半的连接可以接着用（开关开着时）。拿麦克风那一小会儿里它刚好备好了，也算。 */
-function voiceJoinable() {
-  if (!VOICE_WARM_KEEP_ENABLED || !voicePreconnectOn()) return false;
-  return voiceWarming && Boolean(voiceWarmFlight?.promise) || voiceWarmReady();
-}
-
-/** 按下时连接正备到一半：不扔掉重连，录音照常先开着，等它连好直接接上麦克风。它没连成，再像原来一样为这一条现连。 */
-async function voiceJoinWarm(s, headers) {
-  if (!voiceWarmReady()) await voiceWarmFlight?.promise;
-  if (s.done || voiceSession !== s) return; // 这一条已经说完了：备好的那条留给下一次
-  if (!voiceWarmReady()) return voiceConnectLive(s, headers);
-  const w = voiceTakeWarm();
-  try {
-    await voiceAdoptWarm(s, w);
-    if (s.done || voiceSession !== s || !voiceLiveStillOpen(s)) throw liveFailure('P1');
-    s.live = true; s.liveAt = Date.now(); s.joined = true;
-    noteLive(s, 'connected'); voicePaint();
-  } catch (error) {
-    w.holder.adopted = null;
-    try { w.channel?.close(); } catch { /* already closed */ }
-    try { w.peer?.close(); } catch { /* already closed */ }
-    if (s.peer === w.peer) { s.peer = null; s.channel = null; }
-    throw error;
-  }
-}
-
 async function voiceUseWarm(s) {
   if (!voiceWarmReady()) { voiceCancelWarm(); return false; }
   const w = voiceTakeWarm();
   try {
-    await voiceAdoptWarm(s, w);
+    s.peer = w.peer;
+    s.channel = w.channel;
+    s.liveConnectMs = w.holder.liveConnectMs;
+    s.liveSession = w.holder.liveSession || '';
+    w.holder.adopted = s;
+    voiceAskLiveModel(s);
+    await voiceAttachMic(s);
     if (s.done || voiceSession !== s) { voiceStopAll(s); return true; }
     if (!voiceLiveStillOpen(s)) throw liveFailure('P1');
     voiceArmRecorder(s);
@@ -1336,7 +1174,6 @@ async function voiceUseWarm(s) {
     noteLive(s, 'connected');
     voiceArmLimit(s);
     if (voiceSession === s) voicePaint();
-    if (VOICE_WARM_KEEP_ENABLED) voiceScheduleWarm(); // 这条用掉了：马上在后台备下一条，不等说完、存完
     return true;
   } catch {
     if (w?.holder) w.holder.adopted = null;
@@ -1357,15 +1194,10 @@ async function voiceBeginFresh(s, headers) {
   voiceArmRecorder(s);
   voicePaint();
   voiceArmLimit(s);
-  s.connecting = true;
-  (voiceJoinable() ? voiceJoinWarm(s, headers) : voiceConnectLive(s, headers)).catch(error => {
-    if (voiceRateLimited(error)) voiceWarmPaused = true; // 网站或 OpenAI 说限流、出错：这一条之后不接着备
+  voiceConnectLive(s, headers).catch(error => {
     if (s.done) return;
     s.failedLive = true; s.liveReason = error?.reason || 'N1'; noteLive(s, 'failed');
     if (voiceSession === s) voicePaint();
-  }).finally(() => {
-    s.connecting = false;
-    if (VOICE_WARM_KEEP_ENABLED) voiceScheduleWarm(); // 这一条连上（或没连上）了：接着备下一条，不等说完、存完
   });
 }
 
@@ -1478,7 +1310,7 @@ async function voiceFinish(cancel) {
     voiceScheduleWarm();
     return;
   }
-  s.saving = true; voicePaint(); prepareVoiceNote(); // 开头读的那份要是旧了，松手这一刻再读，和等定稿同时进行
+  s.saving = true; voicePaint();
   // Press-to-release length. Waiting for the last caption must not push a 53-second take over 55 seconds.
   const endedAt = s.stopAt = Date.now();
   const recorderStopped = voiceStopRecorder(s);
@@ -1673,7 +1505,6 @@ function voiceNearButton(event) {
 
 /** 空闲到点断开以后，人又在碎碎念页（话筒所在的那一页）上动了手：重新备好，再给 2 分钟。别的页面不管。 */
 function voiceTouchNotes() {
-  voiceTouchedAt = Date.now();
   if (!voiceWarmHold || voiceWarmPaused || voiceWarm || voiceWarming || voiceSession) return;
   if (!VOICE_WARM_BUTTON_HIDDEN || state.page !== 'notes' || !voicePreconnectOn()) return;
   voiceRenewWarm();
@@ -1766,7 +1597,6 @@ export function mountAppVoiceButton() {
   window.addEventListener('pageshow', voiceOnPageShow);
   window.addEventListener('haoduoyu:session-ready', () => { voiceAllowWarm(); voiceScheduleWarm(); });
   document.documentElement.classList.add('has-app-voice');
-  voiceTouchedAt = Date.now(); // 刚打开 App 也算动过手
   voiceScheduleWarm();
 }
 

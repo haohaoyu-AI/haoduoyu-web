@@ -343,15 +343,11 @@ function exportLegacyDraft(item, category) {
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = '原有碎碎念草稿-' + category + '-' + item.date + '.txt';
   anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-// 写之前先读一次列表，是为了确认服务器认多标签（不认的话标签会被悄悄丢掉）。语音保存刚读过当天列表时不必再读：
-// recentV3 为真、并且这条通道 30 秒内刚从网络上拿到过多标签的答复，就直接写。别的写入照旧每次先读。
-const NOTE_V3_TRUST_MS = 30000;
 export function dailyNotesTransport(category, expected, active) {
-  let v3At = 0;
   const request = async (path, options) => { active(); const value = await api(path, options); active(); return value; };
-  const noteRequest = async (path, {recentV3 = false, ...options} = {}) => {
+  const noteRequest = async (path, options = {}) => {
     active();
-    if (options.method && options.method !== 'GET' && !(recentV3 && Date.now() - v3At < NOTE_V3_TRUST_MS)) {
+    if (options.method && options.method !== 'GET') {
       const date = options.body?.date || dailyNotesRouteDate();
       await noteRequest('/note-entries?category=' + category + '&date=' + encodeURIComponent(date));
       active();
@@ -359,7 +355,6 @@ export function dailyNotesTransport(category, expected, active) {
     const value = await apiNetwork(path, {...options, headers: {...options.headers, 'X-Note-Labels-Version':'3'}}); active();
     if (value?.labels_version !== 3) throw Object.assign(new Error('服务器尚不支持多标签，草稿已保留。'),
       {code:'NOTE_LABELS_VERSION', localNotSaved:!options.method || options.method === 'GET'});
-    v3At = Date.now();
     return value; };
   const noteRead = async path => {
     const cached = await request(path, {headers: {'X-Note-Labels-Version':'1'}});
@@ -435,8 +430,8 @@ function openCategoryNotes(category, expected) {
     loadOperation: id => noteRequest('/note-entries/operations/' + encodeURIComponent(id)),
     put: (id, body, options) => {
       // Losing a v3 PUT response must keep the original save_id for receipt verification.
-      const voice = voiceDrafts.has(entries.entry(id)), write = voice ? noteRequest : noteWrite;
-      return write('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body, ...(voice ? {recentV3: true} : {})});
+      const write = voiceDrafts.has(entries.entry(id)) ? noteRequest : noteWrite;
+      return write('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body});
     },
     remove: (id, body, options) => noteWrite('/note-entries/' + encodeURIComponent(id), {...options, method: 'DELETE', body}),
     restore: (id, body, options) => noteRequest('/note-entries/' + encodeURIComponent(id) + '/restore', {...options, method: 'POST', body}),
@@ -1617,35 +1612,6 @@ function confirmVoiceNote(item, operation) {
     toast('修改后的文字已保存，原声未归档。');
 }
 
-// 语音保存前要先把当天的碎碎念读一遍：页面能不能写、服务器认不认多标签、本机留着的旧草稿要不要摆出来。手机走代理时这几轮
-// 读取要五六秒，以前等字定稿了才开始读，人就干等。现在说话一开始、松手那一刻就先读着（prepareVoiceNote），字定稿时
-// 多半已经读完，直接发送。读完超过 30 秒、没读成、或者当天那一页读出了错，保存时照旧现读一遍。
-// 开始说话时（starting）：正在读、或 3 秒内刚读完就不重读；松手时：20 秒内读过就不重读。一条普通长度的语音只读一遍。
-const VOICE_PREPARE_START_MS = 3000, VOICE_PREPARE_REUSE_MS = 20000, VOICE_PREPARE_FRESH_MS = 30000;
-let voicePrepared = null;
-export function prepareVoiceNote(starting = false) {
-  if (!state.me) return;
-  const expected = notesIdentityNow(), date = dailyNotesToday(), last = voicePrepared;
-  if (last && last.expected === expected && last.date === date && !last.failed &&
-      (!last.doneAt || Date.now() - last.doneAt < (starting ? VOICE_PREPARE_START_MS : VOICE_PREPARE_REUSE_MS))) return;
-  const entry = {expected, date, doneAt: 0, failed: false};
-  voicePrepared = entry;
-  entry.promise = (async () => {
-    try { registerDailyNotesEvents(); ensureDailyNotesStore(); await readMixedNotes(date); entry.doneAt = Date.now(); }
-    catch { entry.failed = true; }
-  })();
-}
-/** 保存前的那次读取：趁说话先读的那份还新、当天那一页也读好了，就用它；不然现读。 */
-async function readNotesBeforeVoiceSave(date, expected) {
-  const last = voicePrepared;
-  if (last && last.expected === expected && last.date === date) {
-    await last.promise;
-    const page = entryStores.get('life')?.page(date);
-    if (!last.failed && Date.now() - last.doneAt < VOICE_PREPARE_FRESH_MS && page?.loaded && !page.error) return;
-  }
-  await readMixedNotes(date);
-}
-
 /** into（可不给）：把这条碎碎念的编号交回去，录音面板存好后要靠它改标签。into.labels 是面板里先选好的标签：
  *  和文字一起放进这一条，第一次保存就带上；留成草稿、断网待同步时也跟着这一条走，不会丢。 */
 export async function saveVoiceNote(text, held, expected, warning, into) {
@@ -1663,7 +1629,7 @@ export async function saveVoiceNote(text, held, expected, warning, into) {
   if (!hydrationReady.has(store)) await captureNotesDrafts(legacy, store, 'life', item)?.catch(() => {});
   if (expected !== notesIdentityNow()) return;
   void readNoteLabels();
-  try { await readNotesBeforeVoiceSave(date, expected); }
+  try { await readMixedNotes(date); }
   catch {
     if (expected !== notesIdentityNow()) return;
     notesDraftError = '本机草稿暂不可用，请保持页面打开，先复制原文。';
