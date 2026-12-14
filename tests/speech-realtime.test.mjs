@@ -122,6 +122,8 @@ test('speech realtime: creates a transcription key, then connects the offer with
   assert.equal(ok.headers.get('content-type'), 'application/sdp');
   assert.equal(ok.headers.get('cache-control'), 'no-store');
   assert.equal(ok.headers.get('x-haoduoyu-speech-session'), 'full');
+  // 网站这边各段花了多少毫秒，只有数字，给手机上的计时记录用。
+  assert.match(ok.headers.get('x-haoduoyu-speech-timing'), /^auth;dur=\d+, keys;dur=\d+, secret;dur=\d+, call;dur=\d+$/);
   assert.equal(calls.length, 2);
   assert.equal(calls[0].url, SECRETS_URL);
   assert.equal(calls[0].init.method, 'POST');

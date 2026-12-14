@@ -17622,6 +17622,7 @@ __export(daily_notes_controller_exports, {
   observeFloatingNotes: () => observeFloatingNotes,
   openNoteComposer: () => openNoteComposer,
   paintDailyNotesPage: () => paintDailyNotesPage,
+  prepareVoiceNote: () => prepareVoiceNote,
   relabelSavedNote: () => relabelSavedNote,
   saveRecordedNote: () => saveRecordedNote,
   saveVoiceNote: () => saveVoiceNote,
@@ -17986,15 +17987,16 @@ function exportLegacyDraft(item, category) {
   setTimeout(() => URL.revokeObjectURL(url), 1e3);
 }
 function dailyNotesTransport(category, expected, active6) {
+  let v3At = 0;
   const request2 = async (path, options3) => {
     active6();
     const value = await api(path, options3);
     active6();
     return value;
   };
-  const noteRequest = async (path, options3 = {}) => {
+  const noteRequest = async (path, { recentV3 = false, ...options3 } = {}) => {
     active6();
-    if (options3.method && options3.method !== "GET") {
+    if (options3.method && options3.method !== "GET" && !(recentV3 && Date.now() - v3At < NOTE_V3_TRUST_MS)) {
       const date2 = options3.body?.date || dailyNotesRouteDate();
       await noteRequest("/note-entries?category=" + category + "&date=" + encodeURIComponent(date2));
       active6();
@@ -18005,6 +18007,7 @@ function dailyNotesTransport(category, expected, active6) {
       new Error("服务器尚不支持多标签，草稿已保留。"),
       { code: "NOTE_LABELS_VERSION", localNotSaved: !options3.method || options3.method === "GET" }
     );
+    v3At = Date.now();
     return value;
   };
   const noteRead = async (path) => {
@@ -18095,8 +18098,8 @@ function openCategoryNotes(category, expected) {
     loadEntry: (id2) => noteRead("/note-entries/" + encodeURIComponent(id2)),
     loadOperation: (id2) => noteRequest("/note-entries/operations/" + encodeURIComponent(id2)),
     put: (id2, body5, options3) => {
-      const write2 = voiceDrafts.has(entries.entry(id2)) ? noteRequest : noteWrite;
-      return write2("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "PUT", body: body5 });
+      const voice = voiceDrafts.has(entries.entry(id2)), write2 = voice ? noteRequest : noteWrite;
+      return write2("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "PUT", body: body5, ...voice ? { recentV3: true } : {} });
     },
     remove: (id2, body5, options3) => noteWrite("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "DELETE", body: body5 }),
     restore: (id2, body5, options3) => noteRequest("/note-entries/" + encodeURIComponent(id2) + "/restore", { ...options3, method: "POST", body: body5 }),
@@ -19518,6 +19521,32 @@ function confirmVoiceNote(item, operation2) {
   if (item.phase === "saved" && !item.dirty && !item.pending && !item.composing && unarchivedVoiceEdits.delete(item))
     toast("修改后的文字已保存，原声未归档。");
 }
+function prepareVoiceNote(starting2 = false) {
+  if (!state.me) return;
+  const expected = notesIdentityNow(), date2 = dailyNotesToday(), last2 = voicePrepared;
+  if (last2 && last2.expected === expected && last2.date === date2 && !last2.failed && (!last2.doneAt || Date.now() - last2.doneAt < (starting2 ? VOICE_PREPARE_START_MS : VOICE_PREPARE_REUSE_MS))) return;
+  const entry = { expected, date: date2, doneAt: 0, failed: false };
+  voicePrepared = entry;
+  entry.promise = (async () => {
+    try {
+      registerDailyNotesEvents();
+      ensureDailyNotesStore();
+      await readMixedNotes(date2);
+      entry.doneAt = Date.now();
+    } catch {
+      entry.failed = true;
+    }
+  })();
+}
+async function readNotesBeforeVoiceSave(date2, expected) {
+  const last2 = voicePrepared;
+  if (last2 && last2.expected === expected && last2.date === date2) {
+    await last2.promise;
+    const page = entryStores.get("life")?.page(date2);
+    if (!last2.failed && Date.now() - last2.doneAt < VOICE_PREPARE_FRESH_MS && page?.loaded && !page.error) return;
+  }
+  await readMixedNotes(date2);
+}
 async function saveVoiceNote(text, held, expected, warning, into) {
   if (!state.me || expected !== notesIdentityNow()) return;
   registerDailyNotesEvents();
@@ -19535,7 +19564,7 @@ async function saveVoiceNote(text, held, expected, warning, into) {
   if (expected !== notesIdentityNow()) return;
   void readNoteLabels();
   try {
-    await readMixedNotes(date2);
+    await readNotesBeforeVoiceSave(date2, expected);
   } catch {
     if (expected !== notesIdentityNow()) return;
     notesDraftError = "本机草稿暂不可用，请保持页面打开，先复制原文。";
@@ -19604,7 +19633,7 @@ async function checkFloatingNote(retry = false) {
   else if (item.phase === "unknown") await store.reconcile(item.id);
   paintDailyNotesPage();
 }
-var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, scoreRecord, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, diaryTitle, draftFields, hydratedDrafts, hydrationReady, entryIdentities, entryDraftRevision, legacyRecoveryGuard, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, unarchivedVoiceEdits, visibleArchiveFlight, visibleArchiveSequence, visibleArchiveTimer, archiveConfirm, archiveMessage, archiveBusy, archiveGroupKey, scoreTrend, scoreTrendMonths, scoreOpen, scoreDayBefore, SCORE_WORDS, scoreDraft, scoreDraftTimer, WEEKDAYS2, node2, rowLabels, byTime, findNote;
+var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, scoreRecord, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, diaryTitle, draftFields, hydratedDrafts, hydrationReady, entryIdentities, entryDraftRevision, legacyRecoveryGuard, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, unarchivedVoiceEdits, visibleArchiveFlight, visibleArchiveSequence, visibleArchiveTimer, archiveConfirm, archiveMessage, archiveBusy, archiveGroupKey, NOTE_V3_TRUST_MS, scoreTrend, scoreTrendMonths, scoreOpen, scoreDayBefore, SCORE_WORDS, scoreDraft, scoreDraftTimer, WEEKDAYS2, node2, rowLabels, byTime, findNote, VOICE_PREPARE_START_MS, VOICE_PREPARE_REUSE_MS, VOICE_PREPARE_FRESH_MS, voicePrepared;
 var init_daily_notes_controller = __esm({
   "web/daily-notes-controller.mjs"() {
     init_diary_title_controller();
@@ -19694,6 +19723,7 @@ var init_daily_notes_controller = __esm({
     visibleArchiveFlight = null, visibleArchiveSequence = 0;
     archiveConfirm = "", archiveMessage = "", archiveBusy = false;
     archiveGroupKey = ({ draft_kind: kind, data: data3 }) => JSON.stringify([kind, data3?.kind, data3?.category, data3?.date, data3?.draft]);
+    NOTE_V3_TRUST_MS = 3e4;
     scoreTrend = /* @__PURE__ */ new Map(), scoreTrendMonths = /* @__PURE__ */ new Set(), scoreOpen = false;
     scoreDayBefore = (date2, days) => new Date(Date.parse(date2 + "T00:00:00Z") - days * 864e5).toISOString().slice(0, 10);
     SCORE_WORDS = ["很糟", "很糟", "不太好", "不太好", "一般", "一般", "还不错", "不错", "很好", "超棒"];
@@ -19708,6 +19738,8 @@ var init_daily_notes_controller = __esm({
     rowLabels = (row) => (row.displayLabels || [row.displayLabel]).filter(Boolean);
     byTime = (direction) => (a, b) => direction * String(a.updated_at || "").localeCompare(String(b.updated_at || ""));
     findNote = (id2) => [...entryStores.values()].map((source) => [source, source.entry(id2)]).find(([, row]) => row) || [];
+    VOICE_PREPARE_START_MS = 3e3, VOICE_PREPARE_REUSE_MS = 2e4, VOICE_PREPARE_FRESH_MS = 3e4;
+    voicePrepared = null;
   }
 });
 
@@ -26648,7 +26680,10 @@ var NATIVE_LIVE_LATE_MS = 500, LIVE_CONNECT_MS = 1e4, LIVE_DIAGNOSTICS_KEY = "ha
 var shortMessage = "说得太短了，请再试一次。";
 var NATIVE_RECORDING_ENABLED = false;
 var VOICE_PRECONNECT_ENABLED = true;
-var VOICE_WARM_IDLE_MS = 2 * 60 * 1e3, VOICE_WARM_RETRY_MS = 15e3, VOICE_WARM_RETRY_MAX = 1, VOICE_WARM_NEAR_PX = 160;
+var VOICE_WARM_IDLE_MS = 2 * 60 * 1e3, VOICE_WARM_RETRY_MS = 15e3, VOICE_WARM_NEAR_PX = 160;
+var VOICE_WARM_KEEP_ENABLED = true;
+var VOICE_WARM_RETRY_STEPS = [VOICE_WARM_RETRY_MS, 6e4], VOICE_WARM_LEAD_MS = 25e3, VOICE_WARM_ROLL_MS = 10 * 60 * 1e3;
+var VOICE_WARM_CONNECT_MS = 2e4;
 var COMMIT_EVENT_ID = "haoduoyu_release_commit";
 var VOICE_LIVE_MODEL_ENABLED = true;
 var LIVE_MODEL_EVENT_ID = "haoduoyu_live_model";
@@ -26662,6 +26697,7 @@ var recovering = /* @__PURE__ */ new Set();
 var voiceSession = null, voiceMounted = false;
 var voiceWarm = null, voiceWarming = false, voiceWarmGen = 0, voiceWarmTries = 0;
 var voiceWarmHold = false, voiceWarmPaused = false, voiceWarmAgain = false, voiceWarmDeadline = 0, voiceWarmFlight = null;
+var voiceTouchedAt = 0;
 var voiceButtonOnScreen = true;
 var voiceButtonEl = null, voiceRow = null, voicePanel = null, voiceTypePending = false, voiceTypeTimer = 0, voiceUpAt = 0;
 function appVoiceAvailable() {
@@ -26836,6 +26872,10 @@ function voiceBarDown(event) {
   voiceBarDrop();
   const press = { pointerId: event.pointerId, clientY: event.clientY, pressedAt: Date.now() };
   barPress = press;
+  if (VOICE_WARM_KEEP_ENABLED && voicePreconnectOn()) {
+    voiceAllowWarm();
+    voiceScheduleWarm();
+  }
   press.timer = setTimeout(() => {
     if (barPress !== press) return;
     barPress = null;
@@ -26903,12 +26943,14 @@ function voiceNoteTake(s, result, saveMs = null) {
     at: new Date(s.startedAt).toISOString(),
     web,
     app: window.HaoduoyuApp?.version || null,
-    path: s.warm ? "warm" : "cold",
+    path: s.warm ? "warm" : s.joined ? "joined" : "cold",
     model: s.model || "none",
     modelCode: s.modelCode || null,
     live: s.failedLive ? "failed" : s.liveAt ? "connected" : "none",
     reason: s.liveReason || null,
     connectMs: s.liveConnectMs ?? null,
+    phases: s.phases || null,
+    modelMs: s.modelMs ?? null,
     micMs: since(s.recordingAt),
     liveMs: since(s.liveAt),
     firstTextMs: since(s.firstTextAt),
@@ -26929,6 +26971,20 @@ function voiceNoteTake(s, result, saveMs = null) {
   } catch {
   }
 }
+function voicePhaseText(phases) {
+  const sec = (ms) => (ms / 1e3).toFixed(1), has = (ms) => Number.isFinite(ms), parts2 = [];
+  if (has(phases.offerMs)) parts2.push("出请求 " + sec(phases.offerMs));
+  if (has(phases.siteMs)) {
+    const inner = ["auth", "keys", "secret", "call"].map((key) => phases.site?.[key]);
+    parts2.push("网站应答 " + sec(phases.siteMs) + (inner.every(has) ? `（验身份 ${sec(inner[0])}＋钥匙 ${sec(inner[1])}＋换凭据 ${sec(inner[2])}＋建通话 ${sec(inner[3])}）` : ""));
+  }
+  if (has(phases.iceMs)) parts2.push("打通 " + sec(phases.iceMs));
+  if (has(phases.dtlsMs)) parts2.push("加密握手 " + sec(phases.dtlsMs));
+  if (has(phases.channelMs)) parts2.push("开通道 " + sec(phases.channelMs));
+  if (phases.proto) parts2.push("走 " + String(phases.proto).toUpperCase());
+  if (has(phases.rttMs)) parts2.push("往返一次 " + sec(phases.rttMs));
+  return parts2.length ? "建连分段（秒）：" + parts2.join("、") : "";
+}
 function voiceTakeText(take) {
   const sec = (ms) => (ms / 1e3).toFixed(1) + " 秒", has = (ms) => Number.isFinite(ms);
   const at = new Date(take.at), clock4 = String(at.getHours()).padStart(2, "0") + ":" + String(at.getMinutes()).padStart(2, "0");
@@ -26939,11 +26995,15 @@ function voiceTakeText(take) {
     unsent: "换新模型的请求没发出去",
     off: "新模型开关关着"
   };
-  const parts2 = [`网站 ${take.web || "?"}`, clock4, take.path === "warm" ? "连接提前备好了" : "按下才连"];
+  const paths = { warm: "连接提前备好了", joined: "按下时连接正备到一半，接着用" };
+  const parts2 = [`网站 ${take.web || "?"}`, clock4, paths[take.path] || "按下才连"];
   if (take.live === "failed") parts2.push(`字幕没连上（${take.reason || "原因不明"}）`);
   else if (take.live === "none") parts2.push("字幕还没连上就停了");
   else parts2.push(models[take.model] || "老模型");
-  if (has(take.connectMs)) parts2.push((take.path === "warm" ? "预连用了 " : "连接用了 ") + sec(take.connectMs));
+  if (has(take.connectMs)) parts2.push((take.path === "cold" ? "连接用了 " : "预连用了 ") + sec(take.connectMs));
+  const phaseText = take.phases && typeof take.phases === "object" ? voicePhaseText(take.phases) : "";
+  if (phaseText) parts2.push(phaseText);
+  if (has(take.modelMs)) parts2.push(`换模型来回 ${sec(take.modelMs)}`);
   if (has(take.liveMs)) parts2.push(`按下 ${sec(take.liveMs)}字幕接上`);
   parts2.push(has(take.firstTextMs) ? `按下 ${sec(take.firstTextMs)}出第一个字` : "说话时没出字");
   if (has(take.spokeMs)) parts2.push(`录了 ${sec(take.spokeMs)}`);
@@ -27063,6 +27123,7 @@ function voiceAskLiveModel(s) {
   try {
     s.channel.send(JSON.stringify({ type: "session.update", event_id: LIVE_MODEL_EVENT_ID, session: LIVE_MODEL_SESSION }));
     s.modelAsked = true;
+    s.modelAskedAt = Date.now();
     s.model = "asked";
   } catch {
     s.model = "unsent";
@@ -27070,7 +27131,10 @@ function voiceAskLiveModel(s) {
 }
 function voiceLiveModelRefused(s, event) {
   if (event.type === "session.updated") {
-    if (s.modelAsked) s.model = "live";
+    if (s.modelAsked) {
+      s.model = "live";
+      s.modelMs = Date.now() - s.modelAskedAt;
+    }
     s.modelAsked = false;
     return false;
   }
@@ -27163,6 +27227,11 @@ function voiceSilentStream() {
     }
     return null;
   }
+  try {
+    ctx.suspend?.()?.catch?.(() => {
+    });
+  } catch {
+  }
   if (!track) {
     try {
       ctx.close();
@@ -27204,12 +27273,35 @@ function voiceRenewWarm() {
     voiceScheduleWarm();
     return;
   }
-  clearTimeout(w.idleTimer);
   voiceWarmDeadline = Date.now() + VOICE_WARM_IDLE_MS;
   w.readyAt = Date.now();
+  voiceArmWarmTimers(w, VOICE_WARM_IDLE_MS);
+}
+function voiceArmWarmTimers(w, left) {
+  clearTimeout(w.idleTimer);
+  clearTimeout(w.rollTimer);
   w.idleTimer = setTimeout(() => {
-    if (voiceWarm === w) voiceDropWarm("idle");
-  }, VOICE_WARM_IDLE_MS);
+    if (voiceWarm !== w) return;
+    const roll = voiceKeepRolling();
+    voiceDropWarm("idle");
+    if (roll) {
+      voiceWarmHold = false;
+      voiceWarmDeadline = 0;
+      voiceScheduleWarm();
+    }
+  }, left);
+  if (!VOICE_WARM_KEEP_ENABLED) return;
+  w.rollTimer = setTimeout(
+    () => {
+      if (voiceWarm === w && voiceKeepRolling() && !voiceWarming) void voiceWarmUp(true);
+    },
+    Math.max(0, left - VOICE_WARM_LEAD_MS)
+  );
+}
+function voiceKeepRolling() {
+  if (!VOICE_WARM_KEEP_ENABLED || !voicePreconnectOn() || voiceWarmPaused || !voiceAuthHeaders()) return false;
+  if (typeof document !== "undefined" && document.hidden) return false;
+  return state.page === "notes" && Date.now() - voiceTouchedAt < VOICE_WARM_ROLL_MS;
 }
 function voiceCloseFlight(flight) {
   if (!flight) return;
@@ -27233,6 +27325,7 @@ function voiceCloseFlight(flight) {
 function voiceCloseWarm(w) {
   if (!w) return;
   clearTimeout(w.idleTimer);
+  clearTimeout(w.rollTimer);
   try {
     w.holder?.liveAbort?.abort();
   } catch {
@@ -27271,6 +27364,7 @@ function voiceTakeWarm() {
   const w = voiceWarm;
   voiceWarm = null;
   clearTimeout(w?.idleTimer);
+  clearTimeout(w?.rollTimer);
   return w;
 }
 function voiceWarmReady() {
@@ -27282,13 +27376,15 @@ function voiceWarmReady() {
   return true;
 }
 function voiceAllowWarm() {
+  voiceTouchedAt = Date.now();
   voiceWarmHold = false;
   voiceWarmPaused = false;
   voiceWarmTries = 0;
   voiceWarmDeadline = 0;
 }
 function voiceScheduleWarm() {
-  if (!voicePreconnectOn() || voiceSession || voiceWarmHold || voiceWarmPaused) return;
+  if (!voicePreconnectOn() || voiceWarmHold || voiceWarmPaused) return;
+  if (voiceSession && (!VOICE_WARM_KEEP_ENABLED || voiceSession.connecting || voiceSession.nativeId)) return;
   if (typeof document !== "undefined" && document.hidden) return;
   if (!voiceButtonVisible() || !voiceAuthHeaders()) return;
   if (voiceWarmDeadline && Date.now() >= voiceWarmDeadline) {
@@ -27303,15 +27399,17 @@ function voiceScheduleWarm() {
   void voiceWarmUp();
 }
 function voicePlanWarmRetry() {
-  if (voiceWarmTries >= VOICE_WARM_RETRY_MAX || voiceWarmPaused) {
+  const steps = VOICE_WARM_KEEP_ENABLED ? VOICE_WARM_RETRY_STEPS : [VOICE_WARM_RETRY_MS];
+  if (voiceWarmTries >= steps.length || voiceWarmPaused) {
     voiceWarmPaused = true;
     return;
   }
+  const wait = steps[voiceWarmTries];
   voiceWarmTries += 1;
   setTimeout(() => {
-    if (voiceWarmPaused || voiceWarmHold || voiceSession || document.hidden || !voiceButtonVisible()) return;
+    if (voiceWarmPaused || voiceWarmHold || document.hidden || !voiceButtonVisible()) return;
     voiceScheduleWarm();
-  }, VOICE_WARM_RETRY_MS);
+  }, wait);
 }
 function voiceRateLimited(error2) {
   return /^[SCH](429|402|5\d\d)$/.test(String(error2?.reason || ""));
@@ -27324,9 +27422,7 @@ function voiceArmWarmIdle(w) {
     voiceDropWarm("idle");
     return;
   }
-  w.idleTimer = setTimeout(() => {
-    if (voiceWarm === w) voiceDropWarm("idle");
-  }, left);
+  voiceArmWarmTimers(w, left);
   const lose = () => {
     if (voiceWarm !== w) return;
     voiceDropWarm("dead");
@@ -27360,13 +27456,17 @@ async function voiceDetachSender(peer, track) {
   } catch {
   }
 }
-async function voiceWarmUp() {
-  if (voiceWarm || voiceWarming || !voicePreconnectOn()) return;
+function voiceWarmUp(replace = false) {
+  if (voiceWarm && !replace || voiceWarming || !voicePreconnectOn()) return;
   voiceWarming = true;
-  const gen = ++voiceWarmGen;
   const flight = { abort: new AbortController(), holder: null, silent: null };
   voiceWarmFlight = flight;
-  const alive = () => gen === voiceWarmGen && voicePreconnectOn() && !document.hidden && !voiceSession && voiceButtonVisible();
+  flight.promise = voiceWarmRun(flight, replace);
+  return flight.promise;
+}
+async function voiceWarmRun(flight, replace) {
+  const gen = ++voiceWarmGen;
+  const alive = () => gen === voiceWarmGen && voicePreconnectOn() && !document.hidden && (VOICE_WARM_KEEP_ENABLED || !voiceSession) && voiceButtonVisible();
   try {
     const silent = voiceSilentStream();
     flight.silent = silent;
@@ -27386,12 +27486,15 @@ async function voiceWarmUp() {
     }
     flight.silent = null;
     if (!alive() || !holder.ready || holder.failedLive || holder.channel?.readyState !== "open") throw liveFailure("P1");
+    const old = voiceWarm;
+    if (old) voiceWarmDeadline = 0;
     voiceWarm = { peer: holder.peer, channel: holder.channel, holder, closeSilent: null };
+    voiceCloseWarm(old);
     if (voiceWarmFlight === flight) voiceWarmFlight = null;
     voiceArmWarmIdle(voiceWarm);
   } catch (error2) {
     if (alive() && voiceRateLimited(error2)) voiceWarmPaused = true;
-    else if (alive()) voicePlanWarmRetry();
+    else if (alive() && !(replace && voiceWarm)) voicePlanWarmRetry();
   } finally {
     if (voiceWarmFlight === flight) {
       voiceCloseFlight(flight);
@@ -27407,10 +27510,54 @@ async function voiceWarmUp() {
 function voiceMicConstraints() {
   return { audio: { echoCancellation: true, noiseSuppression: true } };
 }
+function voiceSiteTiming(res) {
+  const out = {};
+  for (const part of String(res.headers?.get?.("X-Haoduoyu-Speech-Timing") || "").split(",")) {
+    const match = /^\s*(auth|keys|secret|call);dur=(\d{1,6})\s*$/.exec(part);
+    if (match) out[match[1]] = Number(match[2]);
+  }
+  return Object.keys(out).length ? out : null;
+}
+function voicePhaseClock(peer) {
+  const phases = {};
+  let last2 = Date.now(), answered = false;
+  const step = (name) => {
+    if (phases[name] != null) return;
+    const now = Date.now();
+    phases[name] = now - last2;
+    last2 = now;
+  };
+  peer.addEventListener?.("iceconnectionstatechange", () => {
+    if (answered && ["connected", "completed"].includes(peer.iceConnectionState)) step("iceMs");
+  });
+  peer.addEventListener?.("connectionstatechange", () => {
+    if (answered && peer.connectionState === "connected") step("dtlsMs");
+  });
+  return { phases, step, answer(res) {
+    step("siteMs");
+    answered = true;
+    phases.site = voiceSiteTiming(res);
+  } };
+}
+async function voiceNoteRoute(peer, phases) {
+  try {
+    const stats2 = await peer.getStats();
+    let pair = null;
+    stats2.forEach((row) => {
+      if (row.type === "transport" && row.selectedCandidatePairId) pair = stats2.get(row.selectedCandidatePairId);
+    });
+    const proto = String(stats2.get(pair?.localCandidateId)?.protocol || stats2.get(pair?.remoteCandidateId)?.protocol || "").toLowerCase();
+    if (["udp", "tcp"].includes(proto)) phases.proto = proto;
+    if (Number.isFinite(pair?.currentRoundTripTime)) phases.rttMs = Math.round(pair.currentRoundTripTime * 1e3);
+  } catch {
+  }
+}
 async function voiceConnectLive(s, headers) {
   const begun = Date.now();
   const peer = new RTCPeerConnection();
   s.peer = peer;
+  const clock4 = voicePhaseClock(peer);
+  s.phases = clock4.phases;
   const audioTrack = s.stream.getAudioTracks()[0];
   peer.addTrack(audioTrack, s.stream);
   const channel = peer.createDataChannel("oai-events");
@@ -27431,6 +27578,7 @@ async function voiceConnectLive(s, headers) {
   }
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
+  clock4.step("offerMs");
   let res;
   try {
     res = await fetch("/api/v1/speech/realtime", {
@@ -27444,6 +27592,7 @@ async function voiceConnectLive(s, headers) {
     throw liveFailure(s.liveAbort?.signal?.aborted ? "T1" : "N1");
   }
   if (s.liveAbort?.signal?.aborted) throw liveFailure("T1");
+  clock4.answer(res);
   s.liveSession = res.headers?.get?.("X-Haoduoyu-Speech-Session") || "";
   if (!res.ok) {
     const error2 = (await res.json?.().catch(() => null))?.error;
@@ -27456,8 +27605,11 @@ async function voiceConnectLive(s, headers) {
     throw liveFailure(s.liveAbort?.signal?.aborted ? "T1" : "R1");
   }
   if (s.liveAbort?.signal?.aborted) throw liveFailure("T1");
-  if (channel.readyState !== "open") await voiceWaitChannel(channel, s.liveAbort?.signal);
+  const patient = s.preconnect && VOICE_WARM_KEEP_ENABLED;
+  if (channel.readyState !== "open") await voiceWaitChannel(channel, s.liveAbort?.signal, patient ? VOICE_WARM_CONNECT_MS : LIVE_CONNECT_MS);
+  clock4.step("channelMs");
   s.liveConnectMs = Date.now() - begun;
+  if (typeof peer.getStats === "function") void voiceNoteRoute(peer, clock4.phases);
   if (s.preconnect) {
     await voiceDetachSender(peer, audioTrack);
     s.ready = true;
@@ -27470,7 +27622,7 @@ async function voiceConnectLive(s, headers) {
   noteLive(s, "connected");
   voicePaint();
 }
-function voiceWaitChannel(channel, signal) {
+function voiceWaitChannel(channel, signal, waitMs = LIVE_CONNECT_MS) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = (error2) => {
@@ -27482,7 +27634,7 @@ function voiceWaitChannel(channel, signal) {
       else resolve();
     };
     const onAbort = () => finish(liveFailure("T1"));
-    const timer = setTimeout(() => finish(liveFailure("D1")), 1e4);
+    const timer = setTimeout(() => finish(liveFailure("D1")), waitMs);
     if (signal?.aborted) {
       finish(liveFailure("T1"));
       return;
@@ -27850,7 +28002,7 @@ async function voiceStart(event) {
     }
     if (await voiceUseWarm(s)) return;
     if (voiceSession !== s) return;
-  } else if (voicePreconnectOn()) voiceCancelWarm();
+  } else if (voicePreconnectOn() && !voiceJoinable()) voiceCancelWarm();
   if (!s.recordingAt) voicePaint();
   await voiceBeginFresh(s, headers);
 }
@@ -27895,6 +28047,7 @@ function voiceArmRecorder(s) {
     });
     s.recorder.start(1e3);
     s.recordingAt = Date.now();
+    prepareVoiceNote(true);
     if (voicePreconnectOn()) voiceListeningBuzz();
     else haptic();
   } catch {
@@ -27916,6 +28069,50 @@ async function voiceAttachMic(s) {
   if (!sender?.replaceTrack) throw liveFailure("P1");
   await sender.replaceTrack(live3);
 }
+async function voiceAdoptWarm(s, w) {
+  s.peer = w.peer;
+  s.channel = w.channel;
+  s.liveConnectMs = w.holder.liveConnectMs;
+  s.liveSession = w.holder.liveSession || "";
+  s.phases = w.holder.phases || null;
+  w.holder.adopted = s;
+  voiceAskLiveModel(s);
+  await voiceAttachMic(s);
+}
+function voiceJoinable() {
+  if (!VOICE_WARM_KEEP_ENABLED || !voicePreconnectOn()) return false;
+  return voiceWarming && Boolean(voiceWarmFlight?.promise) || voiceWarmReady();
+}
+async function voiceJoinWarm(s, headers) {
+  if (!voiceWarmReady()) await voiceWarmFlight?.promise;
+  if (s.done || voiceSession !== s) return;
+  if (!voiceWarmReady()) return voiceConnectLive(s, headers);
+  const w = voiceTakeWarm();
+  try {
+    await voiceAdoptWarm(s, w);
+    if (s.done || voiceSession !== s || !voiceLiveStillOpen(s)) throw liveFailure("P1");
+    s.live = true;
+    s.liveAt = Date.now();
+    s.joined = true;
+    noteLive(s, "connected");
+    voicePaint();
+  } catch (error2) {
+    w.holder.adopted = null;
+    try {
+      w.channel?.close();
+    } catch {
+    }
+    try {
+      w.peer?.close();
+    } catch {
+    }
+    if (s.peer === w.peer) {
+      s.peer = null;
+      s.channel = null;
+    }
+    throw error2;
+  }
+}
 async function voiceUseWarm(s) {
   if (!voiceWarmReady()) {
     voiceCancelWarm();
@@ -27923,13 +28120,7 @@ async function voiceUseWarm(s) {
   }
   const w = voiceTakeWarm();
   try {
-    s.peer = w.peer;
-    s.channel = w.channel;
-    s.liveConnectMs = w.holder.liveConnectMs;
-    s.liveSession = w.holder.liveSession || "";
-    w.holder.adopted = s;
-    voiceAskLiveModel(s);
-    await voiceAttachMic(s);
+    await voiceAdoptWarm(s, w);
     if (s.done || voiceSession !== s) {
       voiceStopAll(s);
       return true;
@@ -27942,6 +28133,7 @@ async function voiceUseWarm(s) {
     noteLive(s, "connected");
     voiceArmLimit(s);
     if (voiceSession === s) voicePaint();
+    if (VOICE_WARM_KEEP_ENABLED) voiceScheduleWarm();
     return true;
   } catch {
     if (w?.holder) w.holder.adopted = null;
@@ -27973,12 +28165,17 @@ async function voiceBeginFresh(s, headers) {
   voiceArmRecorder(s);
   voicePaint();
   voiceArmLimit(s);
-  voiceConnectLive(s, headers).catch((error2) => {
+  s.connecting = true;
+  (voiceJoinable() ? voiceJoinWarm(s, headers) : voiceConnectLive(s, headers)).catch((error2) => {
+    if (voiceRateLimited(error2)) voiceWarmPaused = true;
     if (s.done) return;
     s.failedLive = true;
     s.liveReason = error2?.reason || "N1";
     noteLive(s, "failed");
     if (voiceSession === s) voicePaint();
+  }).finally(() => {
+    s.connecting = false;
+    if (VOICE_WARM_KEEP_ENABLED) voiceScheduleWarm();
   });
 }
 function voiceWaitForFinals(s) {
@@ -28085,6 +28282,7 @@ async function voiceFinish(cancel) {
   }
   s.saving = true;
   voicePaint();
+  prepareVoiceNote();
   const endedAt = s.stopAt = Date.now();
   const recorderStopped = voiceStopRecorder(s);
   const holding = voiceHoldAudio(s, endedAt, recorderStopped);
@@ -28284,6 +28482,7 @@ function voiceNearButton(event) {
   voiceScheduleWarm();
 }
 function voiceTouchNotes() {
+  voiceTouchedAt = Date.now();
   if (!voiceWarmHold || voiceWarmPaused || voiceWarm || voiceWarming || voiceSession) return;
   if (!VOICE_WARM_BUTTON_HIDDEN || state.page !== "notes" || !voicePreconnectOn()) return;
   voiceRenewWarm();
@@ -28393,6 +28592,7 @@ function mountAppVoiceButton() {
     voiceScheduleWarm();
   });
   document.documentElement.classList.add("has-app-voice");
+  voiceTouchedAt = Date.now();
   voiceScheduleWarm();
 }
 function registerAppVoiceButton() {
