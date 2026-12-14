@@ -10,7 +10,7 @@ import { previewMs, wireSeek } from './audio-seek.mjs';
 import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
-import { registerRecordingLibrary, voiceOwner } from './recording-hooks.mjs';
+import { registerRecordingLibrary, voiceOwner, voicePanelHooks } from './recording-hooks.mjs';
 
 // 老服务返回的进度或错误中也可能含有内部的文件编号。
 const toast = (message, ...args) => showToast(recordingMessage(message), ...args);
@@ -58,6 +58,9 @@ const ui = {
 };
 let installed = false, badgeStarted = false, ticket = 0, paneKey = '', searchTimer = 0, busy = false;
 let draft = null, rec = null, pendingDelete = null;
+// 手机面板里的随手记：noteTake 是正在录、刚存好的那一条；noteLabels 是碎碎念的标签（和编辑框里那排是同一份）。
+let noteTake = null, noteLabels = { labels: ['生活', '工作'], verified: false };
+const LABEL_FAILED = '标签没贴上。可以在碎碎念里这条上点「编辑」再贴。', TAKE_CLOSE_MS = 5000, TAKE_STOP_AFTER_MS = 700;
 let detailController = null, renameSignal = null, libraryOwner;
 const recordingOwner = () => JSON.stringify([runtime.sessionEpoch,state.me?.id,state.me?.publicBusiness]);
 function checkLibraryOwner() {
@@ -88,6 +91,9 @@ function clip(text, max) {
 }
 function wide() {
   return window.matchMedia('(min-width: 900px)').matches;
+}
+function phoneWidth() {
+  return window.matchMedia('(max-width: 767px)').matches;
 }
 function sourceNow() {
   return typeof window.HaoduoyuApp?.version === 'string' ? 'app' : 'web';
@@ -488,7 +494,8 @@ function paintList(withDetail = true) {
     if (ui.archiveError) list.innerHTML += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
     applyRecordingMetrics(list);
   } else if (!items.length) {
-    list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。点「录一段」，或在 App 的碎碎念点「＋ 写一条」，再点话筒。'}</p>`;
+    list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。' + (phoneWidth()
+      ? '点底部的「录音」录一段，或按住「按住说话」说一条。' : '点「录一段」，或在 App 的碎碎念点「＋ 写一条」，再点话筒。')}</p>`;
   } else {
     list.innerHTML = groups.map(day => {
       const visible = (day.items || []).filter(item => ui.filter === 'all' || item.mode === ui.filter);
@@ -1009,25 +1016,25 @@ function nameField() {
 }
 let starting = false;
 function startDiary() {
-  if (!state.diaryPage || rec || starting) return;
+  if (!state.diaryPage || rec || starting || noteTake) return;
   if (state.lectureActive) return openSheet();
-  draft = {mode:'diary',day:'today',title:''};
+  // 手机上进同一块面板，停在「日记」，点大圆钮才开始。电脑宽度照旧直接开录。
+  if (phoneWidth()) return openSheet('diary');
+  draft = {mode:'diary',day:'today',title:'',labels:new Set()};
   return startRecording();
 }
-function openSheet() {
+function openSheet(mode) {
   if (lecture) { paintLecture(); return; }
-  if (!state.recordingLibrary || rec) return;
+  if (!state.recordingLibrary || rec || noteTake) return;
   closeSheet();
-  draft = { mode: savedMode(), day: 'today', title: '' };
+  draft = { mode: ['note', 'diary', 'long'].includes(mode) ? mode : savedMode(), day: 'today', title: '', labels: new Set() };
   paintSheet();
 }
 function readDraft() {
   const title = document.querySelector('#rl-title');
   if (title && draft) draft.title = title.value;
 }
-function paintSheet() {
-  readDraft();
-  const desktop = wide();
+function sheetLayer() {
   let layer = document.getElementById('rl-sheet-layer');
   if (!layer) {
     layer = document.createElement('div');
@@ -1035,6 +1042,19 @@ function paintSheet() {
     guardPanelTap(layer);
     document.body.append(layer);
   }
+  return layer;
+}
+function paintSheet() {
+  readDraft();
+  const layer = sheetLayer();
+  layer.dataset.stage = 'pick';
+  // 手机宽度是新的那块面板；再宽的（平板、电脑）还是原来的「录一段」。
+  if (phoneWidth()) {
+    layer.innerHTML = phoneSheetHtml();
+    if (!draft.asked) { draft.asked = true; void loadSheetLabels(); } // 每次打开核对一遍标签
+    return;
+  }
+  const desktop = wide();
   const cards = ['note', 'diary', 'long'].map(mode => modeCard(mode, mode === draft.mode, desktop)).join('');
   const startName = draft.mode === 'note' ? '随手记' : draft.mode === 'diary' ? '说日记' : '长录音';
   layer.innerHTML = desktop ? `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-modal" role="dialog" aria-modal="true">
@@ -1057,7 +1077,160 @@ function paintSheet() {
       <div class="rl-hint">${icon('hand', 16, 1.8)}想边说边出字：App 碎碎念点「＋ 写一条」，再点话筒</div>
     </div>`;
 }
+// —— 手机上的录音面板（2026-12-14）：碎碎念页底部「录音」、日记页「用语音写今天的日记」都进这一块。
+// 先选种类再开始；随手记可以贴碎碎念的标签（日记、长录音的标签要给录音加字段，这次没做）。
+function sheetLabelList(chosen) {
+  return noteLabels.labels.filter(name => chosen?.has?.(name));
+}
+function labelSlotHtml(chosen, head) {
+  const chips = noteLabels.labels.map(name => {
+    const on = chosen.has(name);
+    return `<button type="button" class="rl-chip rl-label" data-rl-action="pick-label" data-label="${esc(name)}" aria-pressed="${on}"
+      ${noteLabels.verified ? '' : 'disabled'}>${on ? icon('check', 13, 3) : ''}${esc(name)}</button>`;
+  }).join('');
+  const count = sheetLabelList(chosen).length;
+  return `<div class="rl-entry-head"><span>${noteLabels.verified ? head : '标签暂时读不到，联网后再贴'}</span>
+    <span>${count ? '已贴 ' + count + ' 个' : ''}</span></div><div class="rl-entry-chips">${chips}</div>`;
+}
+function kindTile(mode) {
+  const live = voicePanelHooks().available();
+  const [cap, line] = { note: ['最长 10 分钟', live ? '边说边出字' : '录完出字'], diary: ['最长 30 分钟', '进当天日记'],
+    long: state.lectureScope ? ['最长 3 小时', '可以锁屏'] : ['最长 60 分钟', '屏幕要亮着'] }[mode];
+  const on = mode === draft.mode;
+  return `<button type="button" class="rl-kind${on ? ' is-on' : ''}" data-rl-action="pick-mode" data-mode="${mode}" aria-pressed="${on}">
+    <span class="rl-mode-icon ${mode}">${icon(MODES[mode][1], 22)}</span><b>${MODES[mode][0]}</b><small>${cap}</small><small>${line}</small>
+    </button>`;
+}
+function phoneSheetHtml() {
+  const later = name => `<p class="rl-note rl-entry-later">标签：${name}暂时贴不了，以后支持。</p>`;
+  const slot = draft.mode === 'note' ? labelSlotHtml(draft.labels, '标签 · 点一下就贴上，可多选')
+    : draft.mode === 'diary' ? `<div class="rl-field">${dayPick()}</div>${later('日记')}`
+      : `<div class="rl-field">${nameField()}</div>${later('长录音')}`;
+  const startName = draft.mode === 'note' ? '录随手记' : draft.mode === 'diary' ? '说日记' : '长录音';
+  return `<div class="rl-backdrop" data-rl-action="close-sheet"></div>
+    <div class="rl-sheet rl-entry" role="dialog" aria-modal="true" aria-label="录音">
+    <div class="rl-grab"></div>
+    <div class="rl-sheet-head"><h2>录哪一种</h2>
+      <button type="button" class="rl-x" data-rl-action="close-sheet" aria-label="关闭">${icon('x', 18)}</button></div>
+    <div class="rl-kinds" role="group" aria-label="录音种类">${['note', 'diary', 'long'].map(kindTile).join('')}</div>
+    <div class="rl-entry-slot">${slot}</div>
+    <div class="rl-start"><button class="rl-start-btn" type="button" data-rl-action="start" aria-label="开始${startName}">
+      ${icon('mic', 32, 2)}</button><span class="rl-start-label">点一下开始${startName}</span></div>
+    </div>`;
+}
+async function loadSheetLabels() {
+  const before = JSON.stringify(noteLabels);
+  try {
+    const notes = await import('./daily-notes-controller.mjs');
+    noteLabels = await notes.noteLabelChoices();
+  } catch { return; }
+  if (JSON.stringify(noteLabels) === before) return;
+  if (noteTake) paintLabelSlot();
+  else if (draft && phoneWidth() && document.getElementById('rl-sheet-layer')) paintSheet();
+}
+function paintLabelSlot() {
+  const slot = document.querySelector('#rl-sheet-layer .rl-entry-slot');
+  const chosen = noteTake?.labels || draft?.labels;
+  if (!slot || !chosen) return;
+  slot.innerHTML = labelSlotHtml(chosen, noteTake?.stage === 'saved' ? '标签 · 收起前还能改' : '标签 · 点一下就贴上，可多选');
+}
+function toggleSheetLabel(name) {
+  const chosen = noteTake?.labels || (draft?.mode === 'note' ? draft.labels : null);
+  if (!chosen || !noteLabels.labels.includes(name)) return;
+  if (chosen.has(name)) chosen.delete(name); else chosen.add(name);
+  paintLabelSlot();
+  if (noteTake?.stage === 'saved') { void applyTakeLabels(noteTake); armTakeClose(noteTake); }
+}
+function startTake() {
+  if (noteTake || !draft) return;
+  const t = { stage: 'rec', labels: draft.labels, startedAt: Date.now() };
+  noteTake = t;
+  const started = voicePanelHooks().start({
+    paint: view => { if (noteTake === t && t.stage === 'rec') paintTake(view); },
+    saved: result => { if (noteTake === t) takeSaved(t, result); },
+    // 取消了、没录成、没存成：回到选种类那一步，选好的标签还在。存好的那张卡片不动。
+    over: () => { if (noteTake === t && t.stage === 'rec') { noteTake = null; if (draft) paintSheet(); } },
+  });
+  if (!started && noteTake === t) noteTake = null;
+}
+function takeHtml(t) {
+  const slot = `<div class="rl-entry-slot">${labelSlotHtml(t.labels, t.stage === 'saved' ? '标签 · 收起前还能改' : '标签 · 点一下就贴上，可多选')}</div>`;
+  if (t.stage === 'saved') return `<div class="rl-backdrop" data-rl-action="take-done"></div>
+    <div class="rl-sheet rl-entry is-saved" role="dialog" aria-modal="true" aria-label="随手记已保存">
+    <div class="rl-grab"></div>
+    <div class="rl-sheet-head">${modeChip('note')}<span class="rl-take-ok">${icon('check', 14, 3)}${
+      t.queued ? '已存本机，联网后同步' : '字已存进今天的碎碎念'}</span></div>
+    <p class="rl-take-words">${esc(t.text)}</p>${slot}
+    <div class="rl-take-foot"><span class="rl-take-count"><i></i><span></span></span>
+      <button class="btn primary" type="button" data-rl-action="take-done">好了</button></div>
+    </div>`;
+  return `<div class="rl-backdrop"></div>
+    <div class="rl-sheet rl-entry is-rec" role="dialog" aria-modal="true" aria-label="正在录随手记">
+    <div class="rl-grab"></div>
+    <div class="rl-sheet-head">${modeChip('note')}<span class="rl-take-clock"></span>
+      <button class="btn text" type="button" data-rl-action="take-cancel">取消</button></div>
+    <p class="rl-take-hint" role="status" aria-live="polite"></p><p class="rl-take-words"></p>${slot}
+    <div class="rl-start"><button class="rl-start-btn is-stop" type="button" data-rl-action="take-stop" aria-label="结束并保存" disabled>
+      ${icon('stop', 30)}</button><span class="rl-start-label">点一下结束并保存</span></div>
+    </div>`;
+}
+/** 录着的时候每秒、每来几个字都会画一次：只改字，不重排，免得手指正点着的标签被换掉。 */
+function paintTake(view) {
+  const t = noteTake, layer = sheetLayer();
+  if (!t) return;
+  if (layer.dataset.stage !== t.stage) {
+    layer.dataset.stage = t.stage;
+    layer.innerHTML = takeHtml(t);
+    // 换了一屏：要在新的这一屏上重新按下才算点击，上一屏那一下抬手不会点到新出现的标签（事项 78）。
+    guardPanelTap(layer);
+    if (t.stage === 'rec') setTimeout(() => { if (noteTake === t && t.stage === 'rec') paintTake(t.view); }, TAKE_STOP_AFTER_MS + 50);
+  }
+  if (t.stage !== 'rec' || !view) return;
+  t.view = view;
+  const set = (selector, text) => { const node = layer.querySelector(selector); if (node && node.textContent !== text) node.textContent = text; };
+  set('.rl-take-clock', '● ' + view.clock);
+  set('.rl-take-hint', view.hint);
+  set('.rl-take-words', view.words);
+  set('.rl-start-label', view.saving ? '正在保存…' : '点一下结束并保存');
+  const words = layer.querySelector('.rl-take-words');
+  if (words) words.scrollTop = words.scrollHeight;
+  // 刚开始的一小会儿结束钮不能点：开始和结束在同一个位置，连点两下不会变成「说得太短」。
+  for (const button of layer.querySelectorAll('[data-rl-action="take-stop"],[data-rl-action="take-cancel"]'))
+    button.disabled = view.saving || button.dataset.rlAction === 'take-stop' && Date.now() - t.startedAt < TAKE_STOP_AFTER_MS;
+}
+function takeSaved(t, result) {
+  Object.assign(t, { stage: 'saved', id: result.id, text: result.text, queued: Boolean(result.queued) });
+  paintTake();
+  if (t.labels.size) void applyTakeLabels(t);
+  armTakeClose(t);
+}
+/** 不点的话 5 秒后自己收起；每改一次标签重新数。 */
+function armTakeClose(t) {
+  clearTimeout(t.timer);
+  t.timer = setTimeout(() => { if (noteTake === t) closeSheet(); }, TAKE_CLOSE_MS);
+  const count = document.querySelector('#rl-sheet-layer .rl-take-count');
+  if (count) count.innerHTML = '<i></i><span>不点的话 5 秒后自己收起</span>'; // 换一遍节点，进度条从头走
+}
+/** 把面板上选的标签存到刚才那条碎碎念上。一次只存一趟，存的时候又改了就接着再存一趟。 */
+async function applyTakeLabels(t) {
+  if (t.applying) { t.again = true; return; }
+  t.applying = true;
+  let ok = false;
+  try {
+    const notes = await import('./daily-notes-controller.mjs');
+    do {
+      t.again = false;
+      ok = await notes.relabelSavedNote(t.id, sheetLabelList(t.labels));
+    } while (t.again);
+  } catch { ok = false; }
+  t.applying = false;
+  if (!ok) toast(LABEL_FAILED, true);
+}
 function closeSheet() {
+  // 面板里还在录就被关掉（退出登录这类）：这一条不留，麦克风跟着停。
+  if (noteTake?.stage === 'rec') { noteTake = null; voicePanelHooks().stop(true); }
+  clearTimeout(noteTake?.timer);
+  noteTake = null;
   draft = null;
   document.getElementById('rl-sheet-layer')?.remove();
 }
@@ -1074,10 +1247,12 @@ function pickMime() {
   return { mime, contentType: mime.startsWith('audio/mp4') ? 'audio/mp4' : 'audio/webm' };
 }
 async function startRecording() {
-  if (rec || !draft || starting) return;
+  if (rec || !draft || starting || noteTake) return;
   readDraft();
   const chosen = { ...draft };
   rememberMode(chosen.mode);
+  // 手机 App 里的随手记：借说话按钮那条路，边说边出字，时间和字幕画在这块面板里。
+  if (chosen.mode === 'note' && phoneWidth() && voicePanelHooks().available()) { startTake(); return; }
   if (chosen.mode === 'long' && state.lectureScope && hasLectureBridge()) {
     if (!openingLecture) {
       openingLecture = true;
@@ -1096,7 +1271,7 @@ async function startRecording() {
   finally { starting = false; }
   const { mime, contentType } = pickMime();
   rec = {
-    mode: chosen.mode, title: clip(chosen.title, 40), day: chosen.day, startedAt: Date.now(),
+    mode: chosen.mode, title: clip(chosen.title, 40), day: chosen.day, startedAt: Date.now(), labels: sheetLabelList(chosen.labels),
     stream, mime, contentType, seq: 0, savedMs: 0, pausedTotal: 0, pausedAt: 0, stopped: false, id: '', uploads: [],
   };
   closeSheet();
@@ -1286,7 +1461,11 @@ async function stopRecording(failed = false) {
       toast(saved?.status_label || '已存进录音库', saved?.status === 'failed');
       // 手机上马上让碎碎念页重读，不等一分钟一次的自动同步。电脑宽度的网页保持原来的节奏。
       if (saved?.note_entry_id && (sourceNow() === 'app' || !wide())) {
-        void import('./daily-notes-controller.mjs').then(mod => mod.showRecordedNote(saved.note_entry_id)).catch(() => {});
+        void import('./daily-notes-controller.mjs').then(async mod => {
+          await mod.showRecordedNote(saved.note_entry_id);
+          // 面板里先选好的标签：字存进碎碎念后贴上。没贴成就说一声，可以在那条上点「编辑」再贴。
+          if (session.labels?.length && !await mod.relabelSavedNote(saved.note_entry_id, session.labels)) toast(LABEL_FAILED, true);
+        }).catch(() => {});
       }
     } else {
       const finished = await finishUploaded(session, blob, timing, level);
@@ -1618,6 +1797,15 @@ async function sendOutbox() {
   }
 }
 
+/** 手机面板上随手记那几样：贴标签、结束、取消、收起存好的卡片。 */
+function takeAction(action, target) {
+  if (action === 'pick-label') toggleSheetLabel(target.dataset.label);
+  else if (action === 'take-stop') voicePanelHooks().stop(false);
+  else if (action === 'take-cancel') voicePanelHooks().stop(true);
+  else if (action === 'take-done') closeSheet();
+  else return false;
+  return true;
+}
 function onClick(event) {
   const target = event.target.closest?.('[data-rl-action]');
   if (!target) return;
@@ -1648,6 +1836,7 @@ function onClick(event) {
     paintSheet();
     return;
   }
+  if (takeAction(action, target)) return;
   if (action === 'pick-day') { if (draft) draft.day = target.dataset.day === 'yesterday' ? 'yesterday' : 'today'; paintSheet(); return; }
   if (action === 'start') { void startRecording(); return; }
   if (action === 'open-library') { void openLibrary(); return; }

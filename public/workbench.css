@@ -1676,6 +1676,39 @@ body.floating-workbench {
   background:var(--site-accent); color:var(--skin-on-accent,#fff); box-shadow:0 8px 22px rgba(120,50,20,.32); }
 .rl-start-label { font-size:14px; font-weight:600; color:var(--color-text); }
 .rl-hint { display:flex; align-items:center; justify-content:center; gap:6px; font-size:12.5px; color:var(--color-text-muted); text-align:center; }
+/* 手机上的录音面板（2026-12-14）：三张种类卡排一行，下面是标签（随手记）或日期、名字，再是大圆钮。
+   随手记在 App 里就在这块面板上录：时间、听到的字、结束钮；存好后还能在同一处改标签。 */
+.rl-entry { gap:12px; font-size:15.5px; line-height:1.65; color:var(--color-text); max-height:calc(100dvh - 32px); overflow:auto; }
+.rl-kinds { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.rl-kind { display:grid; justify-items:center; align-content:start; gap:3px; min-width:0; padding:12px 4px 10px; border-radius:18px;
+  border:1px solid var(--glass-edge); background:rgba(255,255,255,.6); color:var(--color-text); font:inherit; cursor:pointer; }
+.rl-kind.is-on { border-color:var(--site-accent); background:#fff; box-shadow:0 0 0 3px var(--site-accent-soft); }
+.rl-kind .rl-mode-icon { grid-row:auto; margin-bottom:3px; }
+.rl-kind b { font-size:16px; }
+.rl-kind small { max-width:100%; overflow:hidden; text-overflow:ellipsis; font-size:12px; color:var(--color-text-muted); white-space:nowrap; }
+.rl-kind.is-on small:first-of-type { color:var(--site-accent-deep,#a44420); }
+.rl-entry-slot { display:grid; gap:8px; align-content:start; min-height:96px; padding-top:10px; border-top:1px dashed var(--color-divider); }
+.rl-entry-head { display:flex; justify-content:space-between; gap:8px; font-size:13px; color:var(--color-text-muted); }
+.rl-entry-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.rl-entry-chips .rl-chip { height:40px; padding:0 14px; background:rgba(255,255,255,.7); font-size:15px; }
+.rl-entry-chips .rl-chip[aria-pressed=true] { background:var(--site-accent-soft); border-color:var(--site-accent); box-shadow:none; }
+.rl-entry-chips .rl-chip:disabled { opacity:.5; }
+.rl-entry-later { margin:0; }
+.rl-start-btn.is-stop { background:var(--color-danger); }
+.rl-entry .rl-start-btn:disabled { opacity:.55; }
+.rl-take-clock { margin-left:8px; margin-right:auto; font-size:17px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--color-danger); }
+.rl-take-hint { margin:0; font-size:13px; color:var(--color-text-muted); }
+.rl-take-words { margin:0; min-height:56px; max-height:30vh; overflow:auto; font-size:18px; line-height:1.55; white-space:pre-wrap;
+  overflow-wrap:anywhere; color:var(--color-text); }
+.rl-take-ok { display:inline-flex; align-items:center; gap:5px; min-width:0; margin-left:8px; margin-right:auto; padding:4px 10px; border-radius:10px;
+  background:var(--color-success-muted); color:var(--color-success); font-size:13.5px; }
+.rl-take-foot { display:flex; align-items:center; gap:12px; }
+.rl-take-foot .btn { min-height:44px; padding:0 22px; }
+.rl-take-count { display:flex; align-items:center; gap:8px; margin-right:auto; font-size:13px; color:var(--color-text-muted); }
+.rl-take-count i { flex:none; width:46px; height:4px; border-radius:2px; background:var(--color-divider); overflow:hidden; }
+.rl-take-count i::before { content:""; display:block; height:100%; background:var(--site-accent); transform-origin:left;
+  animation:rl-take-count 5s linear forwards; }
+@keyframes rl-take-count { to { transform:scaleX(0); } }
 .rl-rec { position:fixed; z-index:61; left:0; right:0; bottom:0; top:72px; display:grid; align-content:start; gap:16px; padding:14px 20px 24px;
   border-radius:26px 26px 0 0; background:var(--rl-sheet-bg); box-shadow:0 -12px 40px rgba(57,46,41,.24); }
 .rl-rec.is-collapsed { top:auto; }
@@ -1920,7 +1953,8 @@ body:has(#overlay .dj-editor, #overlay .dj-results) #app-voice-button { display:
 .rl-saved b { font-size:16px; font-weight:650; color:var(--color-success); }
 .rl-saved small { font-size:13.5px; line-height:1.5; color:var(--color-text-secondary); }
 .rl-rec.is-collapsed .rl-saved { display:none; }
-:root[data-skin=night] :is(.rl-sheet,.rl-rec,.rl-modal,.rl-dialog,.rl-mode-card,.rl-modal-extra,.rl-item,.rl-tag,.rl-segs,.rl-round:not(.stop) > span) {
+:root[data-skin=night] :is(.rl-sheet,.rl-rec,.rl-modal,.rl-dialog,.rl-mode-card,.rl-modal-extra,.rl-item,.rl-tag,.rl-segs,.rl-round:not(.stop) > span,
+  .rl-kind,.rl-entry-chips .rl-chip:not([aria-pressed=true])) {
   background:var(--skin-card); }
 :root[data-skin=night] .rl-round.stop > span, :root[data-skin=night] .rl-start-btn { color:var(--skin-on-accent); }
 @media (max-width:899px) {
