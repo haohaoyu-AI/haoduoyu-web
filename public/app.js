@@ -13845,8 +13845,9 @@ function dayContent(data3, date2, now) {
   const { entries, recordings: recordings2, input, count: count3 } = data3;
   const voices = recordings2.map((item, i) => spokenText(item, i, entries, now)).reverse().join("");
   const entryText = entries.map((item) => archiveEntry(item) + (entries.length > 1 ? driveLink(item) : "")).join("");
+  const player = recordings2.some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : "";
   const audio = recordings2.length ? `<div class="dj-sec">${now ? "今天" : "这天"}的录音<small>${recordings2.every(canPlay) ? "点一下就能听" : ""}</small></div>
-    ${recordings2.map((item, i) => audioRow(item, i, now)).join("")}${recordings2.some(canPlay) ? '<audio preload="none"></audio>' : ""}` : "";
+    ${recordings2.map((item, i) => audioRow(item, i, now)).join("")}${player}` : "";
   const pastLinks = (date2 ? notesLink(date2, count3, false) : "") + (entries.length === 1 ? driveLink(entries[0]) : "") + (data3.hasDraft ? '<button class="dj-btn" data-dj="draft">查看本机草稿</button>' : "");
   const actions2 = `<button class="dj-btn" data-dj="voice">${icon("mic")}接着说</button>
     <button class="dj-btn" data-dj="edit">${icon("edit", 15)}${!input?.text && !recordings2.some(editableVoice) ? "打字写" : "改文字"}</button>`;
@@ -14933,7 +14934,7 @@ function paintPane() {
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除</button>`}`}
     </div>
   </section>
-  ${audio ? '<audio id="rl-audio" preload="none"></audio>' : ""}`;
+  ${audio ? '<audio id="rl-audio" crossorigin="anonymous" preload="none"></audio>' : ""}`;
   applyRecordingMetrics(pane);
   wirePlayer(pane.querySelector("#rl-audio"));
   applyDetailChrome();

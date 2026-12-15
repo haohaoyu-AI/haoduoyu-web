@@ -601,7 +601,7 @@ function paintPane() {
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除</button>`}`}
     </div>
   </section>
-  ${audio ? '<audio id="rl-audio" preload="none"></audio>' : ''}`;
+  ${audio ? '<audio id="rl-audio" crossorigin="anonymous" preload="none"></audio>' : ''}`;
   applyRecordingMetrics(pane);
   wirePlayer(pane.querySelector('#rl-audio'));
   applyDetailChrome();
