@@ -1,5 +1,5 @@
 import { startPhonePreview } from './phone-preview.mjs';
-import { state } from './core/state.mjs';
+import { runtime, state } from './core/state.mjs';
 import { nativePcmStream } from './core/native-record-pcm.mjs';
 import { nativeRecordStorage } from './core/native-record-storage.mjs';
 import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-state.mjs';
@@ -1190,7 +1190,7 @@ async function voiceStart(event) {
   if (voiceSession || !appVoiceAvailable()) return;
   if (state.lectureActive) { recordingLibraryHooks().openSheet(); return; }
   const headers = voiceAuthHeaders();
-  if (!state.me || !headers) { toast('请刷新页面后再试。', true); return; }
+  if (!state.me || !headers) { toast(runtime.booting ? '正在连接网站，请过几秒再按。' : '请刷新页面后再试。', true); return; }
   const native = hasNativeRecording();
   if (!native && !navigator.mediaDevices?.getUserMedia) { toast('这台手机暂不支持录音。', true); return; }
   const s = voiceCreateSession(); voiceSession = s;

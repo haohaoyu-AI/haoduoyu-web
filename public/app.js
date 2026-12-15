@@ -942,7 +942,7 @@ function bindRecorderSession(session) {
 async function toggleVoiceInput(button3) {
   if (!button3) return;
   if (!state.me || !state.me.publicBusiness && !state.me.csrfToken) {
-    toast("请刷新页面后再试。", true);
+    toast(runtime.booting ? "正在连接网站，请过几秒再按。" : "请刷新页面后再试。", true);
     return;
   }
   if (activeSession) {
@@ -1140,6 +1140,106 @@ var init_modal = __esm({
     init_dom();
     init_state();
     init_popover();
+  }
+});
+
+// web/core/local-first.mjs
+function openCopies() {
+  if (!opening) opening = new Promise((resolve) => {
+    try {
+      const request2 = indexedDB.open(NAME, 1);
+      request2.onupgradeneeded = () => request2.result.createObjectStore(STORE);
+      request2.onsuccess = () => {
+        const db = request2.result;
+        db.onversionchange = db.onclose = () => {
+          db.close();
+          opening = null;
+        };
+        resolve(db);
+      };
+      request2.onerror = request2.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return opening;
+}
+async function runCopy(mode, work, fallback) {
+  const db = await openCopies();
+  if (!db) return fallback();
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE, mode), request2 = work(tx.objectStore(STORE));
+      tx.oncomplete = () => resolve(request2.result);
+      tx.onerror = tx.onabort = () => resolve(void 0);
+    } catch {
+      resolve(void 0);
+    }
+  });
+}
+async function withinTime(work, ms, signal) {
+  const request2 = new AbortController(), stop = () => request2.abort();
+  if (signal?.aborted) stop();
+  else signal?.addEventListener("abort", stop, { once: true });
+  let timer, giveUp;
+  const expired = new Promise((_, reject) => {
+    giveUp = () => {
+      reject(Object.assign(new Error("暂时无法连接网站，请检查网络后重试。"), { code: "NETWORK_UNAVAILABLE" }));
+      stop();
+    };
+  });
+  const alive = () => {
+    clearTimeout(timer);
+    timer = setTimeout(giveUp, ms);
+  };
+  alive();
+  try {
+    return await Promise.race([work(request2.signal, alive), expired]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", stop);
+  }
+}
+async function localFirst({ read: read2, load: load2, show, signal }) {
+  let fresh = false, kept;
+  const saved = Promise.resolve().then(read2).catch(() => void 0).then((value) => {
+    if (value === void 0 || value === null || fresh || signal?.aborted) return;
+    kept = { value };
+    show(value, true);
+  });
+  try {
+    const value = await load2();
+    if (signal?.aborted) throw new DOMException("请求已取消", "AbortError");
+    fresh = true;
+    show(value, false);
+    return { value };
+  } catch (error2) {
+    if (signal?.aborted || fresh) throw error2;
+    await saved;
+    if (!kept) throw error2;
+    return { ...kept, error: error2 };
+  }
+}
+var NAME, STORE, memory, opening, copyRange, heldKeys, localCopies;
+var init_local_first = __esm({
+  "web/core/local-first.mjs"() {
+    NAME = "haoduoyu-local-copies", STORE = "copies";
+    memory = /* @__PURE__ */ new Map();
+    copyRange = (prefix) => IDBKeyRange.bound(prefix, prefix + "￿");
+    heldKeys = (prefix) => [...memory.keys()].filter((key) => key.startsWith(prefix));
+    localCopies = {
+      get: (key) => runCopy("readonly", (store) => store.get(key), () => memory.get(key)),
+      put: (key, value) => runCopy("readwrite", (store) => store.put(value, key), () => {
+        memory.set(key, value);
+      }),
+      remove: (key) => runCopy("readwrite", (store) => store.delete(key), () => {
+        memory.delete(key);
+      }),
+      keys: async (prefix) => await runCopy("readonly", (store) => store.getAllKeys(copyRange(prefix)), () => heldKeys(prefix)) || [],
+      clear: (prefix) => runCopy("readwrite", (store) => store.delete(copyRange(prefix)), () => {
+        heldKeys(prefix).forEach((key) => memory.delete(key));
+      })
+    };
   }
 });
 
@@ -1906,6 +2006,10 @@ async function undatedSnapshot(db, owner2, route2) {
     return { data: overlay({ items, snapshot_complete: true }, route2, rows2, true), saved_at: snapshot.value.verified_at || null };
   });
 }
+function withSchedule(saved, cached) {
+  const known3 = new Map((cached?.data?.items || []).map((row) => [row.id, row]));
+  return { ...saved, data: { ...saved.data, items: saved.data.items.map((row) => known3.get(row.id)?.version === row.version ? { ...known3.get(row.id), ...row } : row) } };
+}
 async function availableSnapshot(db, owner2, route2, now) {
   try {
     if (route2.kind === "legacy") return await legacySnapshot(db, owner2, route2);
@@ -1988,7 +2092,7 @@ function createOfflineCache({ db, getScope, now = Date.now, getGeneration = () =
     const saved = await availableSnapshot(db, owner2, route2, now);
     if (saved && (!cached || !Number.isFinite(cached.saved_at) || saved.saved_at >= cached.saved_at)) {
       if (scope() !== owner2 || getGeneration() !== generation) throw missing3();
-      return saved;
+      return route2.kind === "unscheduled_todo" ? withSchedule(saved, cached) : saved;
     }
     if (!cached || cached.data === void 0) {
       const local = ["todo", "unscheduled_todo"].includes(route2.kind) ? (await entities(owner2)).filter((row) => row.dirty && belongs(row, route2)) : [];
@@ -4246,7 +4350,15 @@ function createReadingActions(context) {
     emit2();
     if (!composing) schedule(item);
   }
-  return { read: read2, edit };
+  function showSaved(date2, saved) {
+    const item = page(date2);
+    if (context.disposed || item.loaded || item.dirty || item.pending) return false;
+    adopt(item, checkedPage(saved, date2));
+    item.phase = "saved";
+    emit2();
+    return true;
+  }
+  return { read: read2, edit, showSaved };
 }
 function createWritingActions(context) {
   const { page, emit: emit2, stopTimer, matches: matches3, accepted } = context;
@@ -4380,8 +4492,8 @@ function createResolutionActions(context) {
 function createDailyNotesStore(options3) {
   const context = createDailyNotesContext(options3);
   Object.assign(context, createReadingActions(context), createWritingActions(context), createResolutionActions(context));
-  const { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose } = context;
-  return { page, pages, read: read2, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose };
+  const { page, pages, read: read2, showSaved, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose } = context;
+  return { page, pages, read: read2, showSaved, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose };
 }
 var DAILY_NOTES_MAX_BYTES, routeDate, routeCategory, dailyNotesRouteCategory;
 var init_daily_notes_state = __esm({
@@ -5140,6 +5252,32 @@ var init_conflict_draft_guards = __esm({
   }
 });
 
+// web/offline/forget.mjs
+async function dropReadCopies(db, scope = null) {
+  const ours = (row) => scope === null || row.scope === scope;
+  await localCopies.clear(NOTE_COPIES);
+  await db.transaction(["entities", "outbox", "conflicts", "meta"], "readwrite", async (tx) => {
+    const [entities, outbox2, conflicts, meta] = await Promise.all(["entities", "outbox", "conflicts", "meta"].map((store) => tx.getAll(store)));
+    const waiting = /* @__PURE__ */ new Set([
+      ...outbox2.filter((row) => ours(row) && !settled(row)).map((row) => row.entity_id),
+      ...conflicts.filter((row) => ours(row) && row.resolved_at === null).map((row) => row.operation?.entity_id || row.entity_id)
+    ]);
+    for (const row of entities) if (ours(row) && !row.dirty && !row.conflict && !waiting.has(row.entity_id)) await tx.delete("entities", row.key);
+    for (const row of meta) {
+      const [, owner2, name] = /^\["([^"]+)","(get:|snapshot)/.exec(row.key) || [];
+      if (name && (scope === null || owner2 === scope)) await tx.delete("meta", row.key);
+    }
+  });
+}
+var NOTE_COPIES, settled;
+var init_forget = __esm({
+  "web/offline/forget.mjs"() {
+    init_local_first();
+    NOTE_COPIES = "notes/";
+    settled = (row) => ["acked", "done", "archived"].includes(row.status);
+  }
+});
+
 // web/offline/memos.mjs
 function memoRoute(path) {
   if (path === "/memos") return { kind: "index" };
@@ -5561,10 +5699,14 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
   if (!scopePattern.test(index?.scope_id) || index.complete !== true || index.projection !== "current")
     throw fail4("身份范围读取不完整，请联网重试。", "OFFLINE_SCOPE_REQUIRED");
   if (state2.scope && (state2.scope !== index.scope_id || identityFingerprint(state2.identity) !== identityFingerprint(identity5))) {
-    await invalidate({ forget: true });
+    await invalidate({ drop: true });
     context.onIdentityLost();
     throw fail4("当前身份范围已变化，原本机内容与队列已保留，请重新打开页面。", "OFFLINE_SCOPE_CHANGED");
   }
+  const last2 = await cache2.readIdentity().catch(() => null);
+  if (last2?.scope && last2.scope !== index.scope_id) await dropReadCopies(context.db, last2.scope).catch(() => {
+  });
+  if (generation !== context.generation) throw fail4("身份读取已过期。", "OFFLINE_SCOPE_CHANGED");
   await cache2.saveIdentity(identity5, index.scope_id);
   if (generation !== context.generation || state2.scope && state2.scope !== index.scope_id) {
     await invalidate({ forget: true });
@@ -5575,6 +5717,7 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
   state2.identity = identity5;
   context.scopeCheckedAt = context.now();
   state2.online = true;
+  context.noAnswerUntil = 0;
   onIdentity(me);
   emit2();
   return me;
@@ -5589,7 +5732,7 @@ async function useSavedIdentity(context, id2) {
   }
   return Boolean(state2.scope) && state2.identity?.id === id2;
 }
-async function invalidateIdentity(context, { forget = false } = {}) {
+async function invalidateIdentity(context, { forget = false, drop = false } = {}) {
   const { cache: cache2, state: state2, emit: emit2 } = context;
   context.generation++;
   context.scopeCheckedAt = 0;
@@ -5610,7 +5753,9 @@ async function invalidateIdentity(context, { forget = false } = {}) {
   state2.conflicts = 0;
   state2.unsupported = 0;
   state2.phase = "paused";
-  if (forget) await cache2.forgetIdentity();
+  if (forget || drop) await cache2.forgetIdentity();
+  if (drop) await dropReadCopies(context.db).catch(() => {
+  });
   emit2();
 }
 async function checkScope(context, verify, invalidate) {
@@ -5621,7 +5766,7 @@ async function checkScope(context, verify, invalidate) {
     const index = await scopeProbe(context);
     if (generation !== context.generation || state2.scope !== owner2 || index?.scope_id !== owner2 || index.complete !== true || index.projection !== "current") {
       const changed3 = generation === context.generation && state2.scope === owner2 && scopePattern.test(index?.scope_id) && index.scope_id !== owner2;
-      await invalidate({ forget: true });
+      await invalidate({ forget: true, drop: changed3 });
       if (changed3) context.onIdentityLost();
       throw fail4("身份范围已变化，本机内容与队列已保留。", "OFFLINE_SCOPE_CHANGED");
     }
@@ -5639,28 +5784,34 @@ function identityActions(context) {
   const invalidate = (options3) => invalidateIdentity(context, options3);
   const adopt = (me, index, generation) => adoptIdentity(context, me, index, generation, invalidate);
   async function authenticate(options3 = {}) {
-    const generation = context.generation;
+    const generation = context.generation, scoped2 = new AbortController(), began = context.now();
     let liveIdentity = null;
     try {
-      const me = await identityProbe(context, "/auth/me", options3);
+      const meAnswer = identityProbe(context, "/auth/me", options3);
+      const scopeAnswer = scopeProbe(context, { suppressAuthRedirect: true, signal: scoped2.signal });
+      scopeAnswer.catch(() => {
+      });
+      const me = await meAnswer;
       liveIdentity = safeIdentity(me);
       let index;
       try {
-        index = await scopeProbe(context, { suppressAuthRedirect: true });
+        index = await scopeAnswer;
       } catch (error2) {
         error2.offlineScopeFailure = true;
         throw error2;
       }
       return await adopt(me, index, generation);
     } catch (error2) {
+      scoped2.abort();
       const signedOut = error2.status === 401 && !error2.offlineScopeFailure;
       if (generation !== context.generation) {
+        if (signedOut && !state2.scope) await invalidate({ drop: true });
         if (signedOut) context.onIdentityLost();
         throw fail4("身份核实已过期。", "OFFLINE_SCOPE_CHANGED");
       }
       state2.verifiedScope = null;
       if ([401, 403].includes(error2.status)) {
-        await invalidate({ forget: true });
+        await invalidate({ forget: true, drop: signedOut });
         if (signedOut) context.onIdentityLost();
         throw error2;
       }
@@ -5668,13 +5819,14 @@ function identityActions(context) {
       const cached = await cache2.readIdentity();
       if (generation !== context.generation || !cached?.identity || !scopePattern.test(cached.scope)) throw error2;
       if (liveIdentity && identityFingerprint(liveIdentity) !== identityFingerprint(cached.identity)) {
-        await invalidate({ forget: true });
+        await invalidate({ drop: true });
         context.onIdentityLost();
         throw fail4("当前身份已变化，请联网核实后重新打开。", "OFFLINE_SCOPE_CHANGED");
       }
       state2.scope = cached.scope;
       state2.identity = safeIdentity(cached.identity);
       state2.online = false;
+      if (context.now() - began > 5e3) context.noAnswerUntil = context.now() + 2e3;
       state2.phase = "offline";
       emit2();
       return { ...state2.identity, offlineIdentity: true };
@@ -5986,13 +6138,20 @@ async function offlineDispatch(context, mutate, path, input = {}, readRetried = 
   if (path === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context.authenticate(options3) : context.verify();
   if (["/auth/login", "/auth/logout"].includes(path) && method2 === "POST") {
     const value = await context.request(path, labelRequestOptions(path, options3, features));
-    await context.invalidate({ forget: true });
+    await context.invalidate({ forget: true, drop: path === "/auth/logout" });
     return value;
   }
   if (route2) return mutate(path, options3, route2, guard);
   if (memo && method2 === "PUT") return mutateMemo(context, path, options3, guard);
   if (method2 !== "GET" || !offlineReadRoute(path)) return unmanaged(context, path, options3, guard);
   if (offlineReadRoute(path).kind === "todo") context.lastTodoPath = path;
+  if (!requireNetwork && context.noAnswerUntil > context.now()) {
+    try {
+      return await readCachedOffline(context, path, guard);
+    } catch (error2) {
+      if (error2.code !== "OFFLINE_CACHE_MISS") throw error2;
+    }
+  }
   try {
     if (context.online() && state2.identity) await context.verifyScope();
     guard();
@@ -6387,6 +6546,7 @@ var init_runtime = __esm({
     init_note_mutations();
     init_drafts();
     init_conflict_draft_guards();
+    init_forget();
     init_memos();
     init_retry_after();
     READ_PAUSE_MAX_MS = 15 * 6e4;
@@ -6555,7 +6715,19 @@ function apiOptions(options3) {
   }
   return opts;
 }
-async function apiTransport(path, opts) {
+async function readingText(response, alive) {
+  const reader = alive && typeof TextDecoder === "function" && response.body?.getReader?.();
+  if (!reader) return response.text();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (; ; ) {
+    const { done: done3, value } = await reader.read();
+    if (done3) return text + decoder.decode();
+    alive();
+    text += decoder.decode(value, { stream: true });
+  }
+}
+async function apiTransport(path, opts, alive) {
   let response;
   try {
     response = await fetch(`/api/v1${path}`, opts);
@@ -6563,6 +6735,7 @@ async function apiTransport(path, opts) {
     if (isRequestAbort(error2)) throw error2;
     throw Object.assign(new Error("暂时无法连接网站，请检查网络后重试。"), { code: "NETWORK_UNAVAILABLE" });
   }
+  alive?.();
   if (response.ok && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
     if (["/auth/login", "/auth/logout", "/auth/password"].includes(path)) resetSessionIndexes();
     else clearArticleIndexes();
@@ -6572,7 +6745,7 @@ async function apiTransport(path, opts) {
     toast("已改用 " + { openai: "OpenAI", gemini: "Gemini", compatible: "OpenAI 兼容" }[fallback], false, true);
   let text;
   try {
-    text = await response.text();
+    text = await readingText(response, alive);
   } catch (error2) {
     if (isRequestAbort(error2)) throw error2;
     throw Object.assign(new Error("服务暂时不可用，请稍后重试。"), { code: "NETWORK_UNAVAILABLE" });
@@ -6606,7 +6779,16 @@ function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedir
   if (response.status === 401 && !current4) error2.staleSession = true;
   return error2;
 }
+async function afterBooting(work) {
+  const { booting, sessionEpoch } = runtime, identity5 = state.me?.id ?? null;
+  await booting;
+  if (sessionEpoch !== runtime.sessionEpoch || identity5 !== (state.me?.id ?? null)) throw new DOMException("请求已取消", "AbortError");
+  return work();
+}
 function apiNetwork(path, options3 = {}) {
+  return runtime.booting ? afterBooting(() => sendToSite(path, options3)) : sendToSite(path, options3);
+}
+function sendToSite(path, options3 = {}) {
   const finish = options3.context?.silent ? () => {
   } : beginTouchProgress();
   return readNetwork(path, options3).finally(finish);
@@ -6622,7 +6804,11 @@ async function readNetwork(path, options3 = {}) {
     opts,
     envelope2,
     scope,
-    (signal) => apiTransport(path, { ...opts, signal })
+    (signal) => withinTime(
+      (stop, alive) => apiTransport(path, { ...opts, signal: stop }, alive),
+      offlineReadRoute(path) ? QUIET_READ_MS : QUIET_READ_UNSAVED_MS,
+      signal
+    )
   ) : await apiTransport(path, opts);
   if (scope) assertRequestActive(scope, opts.signal);
   let payload;
@@ -6640,12 +6826,6 @@ async function readNetwork(path, options3 = {}) {
   }
   return envelope2 ? payload : payload.data;
 }
-async function afterBooting(work) {
-  const { booting, sessionEpoch } = runtime, identity5 = state.me?.id ?? null;
-  await booting;
-  if (sessionEpoch !== runtime.sessionEpoch || identity5 !== (state.me?.id ?? null)) throw new DOMException("请求已取消", "AbortError");
-  return work();
-}
 function api(path, { beforeSession = false, ...options3 } = {}) {
   if (runtime.booting && !beforeSession) {
     return canQueueEarly(path, options3, state.me?.id).then((queued) => {
@@ -6657,11 +6837,12 @@ function api(path, { beforeSession = false, ...options3 } = {}) {
   const active6 = () => {
     if (epoch !== runtime.sessionEpoch || identity5 !== (state.me?.id ?? null) || options3.signal?.aborted || options3.context?.controller.signal.aborted) throw new DOMException("请求已取消", "AbortError");
   };
-  return offlineRequest(path, options3, apiNetwork, (me) => {
+  return offlineRequest(path, options3, sendToSite, (me) => {
     if (state.me && state.me.id === me.id) state.me = me;
     else if (state.me) runtime.identityLost?.();
   }, active6, () => runtime.identityLost?.());
 }
+var QUIET_READ_MS, QUIET_READ_UNSAVED_MS;
 var init_api = __esm({
   "web/core/api.mjs"() {
     init_toast();
@@ -6670,9 +6851,12 @@ var init_api = __esm({
     init_login();
     init_modal();
     init_requests();
+    init_local_first();
+    init_cache();
     init_runtime();
     init_retry_after();
     init_touch_feedback();
+    QUIET_READ_MS = 1e4, QUIET_READ_UNSAVED_MS = 15e3;
   }
 });
 
@@ -7112,6 +7296,23 @@ var init_focus_controller = __esm({
       liveTodo = current4;
       paintTodoMeta();
     });
+  }
+});
+
+// web/core/phone-read.mjs
+async function phoneCopy(path) {
+  const offline = getOfflineRuntime();
+  if (!offline?.state.scope) return null;
+  try {
+    const value = await offline.localRead(path);
+    return value?.offline_partial && !(value.items || value.entries)?.length ? null : value;
+  } catch {
+    return null;
+  }
+}
+var init_phone_read = __esm({
+  "web/core/phone-read.mjs"() {
+    init_runtime();
   }
 });
 
@@ -7890,11 +8091,18 @@ function paintDueList() {
   if (list3.innerHTML !== html) list3.innerHTML = html;
   list3.hidden = !html;
 }
+async function showSavedFuture(v, key) {
+  const saved = await phoneCopy("/unscheduled-todos");
+  if (!Array.isArray(saved?.items) || v.owner !== key || owner() !== key || v.loaded || v.items.length || v.pending) return;
+  v.items = saved.items;
+  paintUnscheduledTodos();
+}
 async function loadDueTodos() {
   if (!onTodos() || state.todoPanel || state.todoDate && state.todoDate !== bjtDate()) return;
   const v = current(), key = v.owner;
   if (v.loading || v.loaded) return paintDueList();
   v.loading = true;
+  void showSavedFuture(v, key);
   try {
     const data3 = await api("/unscheduled-todos");
     if (v.owner !== key || owner() !== key || !Array.isArray(data3.items)) return;
@@ -7933,6 +8141,7 @@ async function loadUnscheduledTodos() {
   v.loading = true;
   v.error = "";
   paintUnscheduledTodos();
+  if (!v.loaded) void showSavedFuture(v, key);
   try {
     const data3 = await api("/unscheduled-todos");
     if (v.owner !== key || owner() !== key || !Array.isArray(data3.items)) return;
@@ -8452,6 +8661,7 @@ var init_unscheduled_todos = __esm({
     init_state();
     init_todos_state();
     init_format();
+    init_phone_read();
     init_runtime();
     init_toast();
     init_todo_note_field();
@@ -9403,16 +9613,24 @@ function paintTodoTemplates() {
 function templateReadActive(store, owner2, sequence5, version2, date2) {
   return templateSessionActive(owner2) && store.sequence === sequence5 && version2 === runtime.renderVersion && state.page === "todos" && date2 === todoDate();
 }
+async function showSavedTemplates(store, owner2) {
+  const revision2 = store.revision, saved = await phoneCopy("/todo-templates");
+  if (!Array.isArray(saved?.items) || store.loaded || store.revision !== revision2 || !templateSessionActive(owner2)) return;
+  store.items = saved.items;
+  store.loaded = store.fromPhone = true;
+  paintTodoTemplates();
+}
 async function loadTodoTemplates({ ensure = false } = {}) {
   if (state.page !== "todos" || !state.me) return;
   const store = templateState(), date2 = todoDate(), version2 = runtime.renderVersion;
-  if (ensure && (store.loaded && !store.error && !store.loading || store.loading && store.readDate === date2 && store.readVersion === version2)) return;
+  if (ensure && (store.loaded && !store.fromPhone && !store.error && !store.loading || store.loading && store.readDate === date2 && store.readVersion === version2)) return;
   const owner2 = store.owner, sequence5 = ++store.sequence, revision2 = store.revision;
   store.readDate = date2;
   store.readVersion = version2;
   store.loading = true;
   store.error = "";
   paintTodoTemplates();
+  if (!store.loaded) void showSavedTemplates(store, owner2);
   try {
     const data3 = await api("/todo-templates");
     let archived;
@@ -9427,6 +9645,7 @@ async function loadTodoTemplates({ ensure = false } = {}) {
     store.items = data3.items;
     if (archived) store.archived = archived.items;
     store.loaded = true;
+    store.fromPhone = false;
   } catch (error2) {
     if (templateReadActive(store, owner2, sequence5, version2, date2) && !isRequestAbort(error2) && !error2.staleSession) store.error = error2.message;
   } finally {
@@ -9587,6 +9806,7 @@ var init_todo_templates = __esm({
     init_dom();
     init_requests();
     init_format();
+    init_phone_read();
     init_state();
     init_todo_templates_state();
     init_todos_state();
@@ -9802,9 +10022,9 @@ async function rememberSavedNote(type, row) {
   }
 }
 async function saveNoteFresh({ id: id2, text, base, version: version2, latest: latest2, type = "todo", active: active6 = () => true }) {
-  const settled = await settleQueuedTodo(type, id2);
+  const settled2 = await settleQueuedTodo(type, id2);
   if (!active6()) throw new DOMException("请求已取消", "AbortError");
-  if (!settled && type === "todo") throw new Error("这项待办上一步还在同步，请等几秒再点一次。");
+  if (!settled2 && type === "todo") throw new Error("这项待办上一步还在同步，请等几秒再点一次。");
   const fresh = type === "todo" ? await latest2() : await latest2().catch(() => null);
   if (type === "todo" && (!fresh || fresh.deleted_at || !Number.isSafeInteger(fresh.version))) {
     throw Object.assign(new Error("这项待办暂不可用"), { status: 404 });
@@ -9999,9 +10219,9 @@ data-future="${future}" data-base="${e(item.text)}">
   input?.select?.();
 }
 async function sendText({ id: id2, text, base, type, latest: latest2, active: active6 }) {
-  const settled = await settleQueuedTodo(type, id2);
+  const settled2 = await settleQueuedTodo(type, id2);
   if (!active6()) throw new DOMException("请求已取消", "AbortError");
-  if (!settled && type === "todo") throw new Error("这项待办上一步还在同步，请等几秒再保存。");
+  if (!settled2 && type === "todo") throw new Error("这项待办上一步还在同步，请等几秒再保存。");
   let lastError = null;
   for (const delay of NOTE_RETRY_DELAYS) {
     if (delay) await pause(delay);
@@ -10252,6 +10472,19 @@ function receiveTodoPreferences(mode, version2) {
   prefs.mode = mode;
   prefs.version = version2;
   prefs.loaded = true;
+  if (version2 > 0) rememberCompletedMode(prefs);
+}
+function rememberCompletedMode({ mode, version: version2 }) {
+  storage.set(COMPLETED_MODE_KEY, JSON.stringify({ id: state.me?.id, mode, version: version2 }));
+}
+function savedTodoPreferences(saved) {
+  let last2 = null;
+  try {
+    last2 = JSON.parse(storage.get(COMPLETED_MODE_KEY));
+  } catch {
+  }
+  if (last2?.id === state.me?.id) receiveTodoPreferences(last2.mode, last2.version);
+  receiveTodoPreferences(saved.completed_mode, saved.preferences_version);
 }
 function todoCompletedMode() {
   const prefs = todoPreferences();
@@ -10302,6 +10535,7 @@ async function changeTodoCompletedMode(mode) {
     if (!todoSessionActive(owner2)) return;
     prefs.mode = saved.completed_mode;
     prefs.version = saved.version;
+    rememberCompletedMode(prefs);
   } catch (error2) {
     if (!todoSessionActive(owner2) || isRequestAbort(error2) || error2.staleSession) return;
     prefs.error = error2.message;
@@ -10324,14 +10558,17 @@ async function changeTodoCompletedMode(mode) {
     }
   }
 }
+var COMPLETED_MODE_KEY;
 var init_todo_preferences = __esm({
   "web/pages/todo-preferences.mjs"() {
     init_api();
     init_dom();
     init_requests();
     init_state();
+    init_storage();
     init_todos_state();
     init_todos();
+    COMPLETED_MODE_KEY = "haoduoyu.todos.completed";
   }
 });
 
@@ -10710,6 +10947,14 @@ function paintTodoDom() {
 function todoReadActive(owner2, version2, date2, day10, sequence5) {
   return todoSessionActive(owner2) && version2 === runtime.renderVersion && todoDate() === date2 && day10.sequence === sequence5 && todosVisible();
 }
+async function showSavedTodos(day10, owner2) {
+  const revision2 = day10.revision, saved = await phoneCopy(`/todos?date=${encodeURIComponent(day10.date)}`);
+  if (!Array.isArray(saved?.items) || day10.loaded || day10.revision !== revision2 || !todoSessionActive(owner2)) return;
+  savedTodoPreferences(saved);
+  day10.items = saved.items;
+  day10.loaded = true;
+  paintTodos();
+}
 async function loadTodos(context) {
   if (!todosVisible()) return;
   if (context?.controller?.signal) {
@@ -10726,6 +10971,7 @@ async function loadTodos(context) {
   day10.loading = true;
   day10.error = "";
   paintTodos();
+  if (!day10.loaded) void showSavedTodos(day10, owner2);
   try {
     const data3 = await api(`/todos?date=${encodeURIComponent(date2)}`, { context });
     if (!todoReadActive(owner2, version2, date2, day10, sequence5) || priorScope && priorScope !== getOfflineRuntime()?.state.scope) return;
@@ -11088,6 +11334,7 @@ var init_todos = __esm({
     init_runtime();
     init_dom();
     init_format();
+    init_phone_read();
     init_requests();
     init_router();
     init_state();
@@ -11604,8 +11851,9 @@ function createEntriesContext({
     item.createdAt = value.created_at;
     item.updatedAt = value.updated_at;
     item.labelComplete = [2, 3].includes(value.labels_version) && Array.isArray(value.labels);
+    const untouched = item.version > 0 && !item.recoveredBaseline && equalLabels(item.labels, item.serverLabels);
     item.serverLabels = labelsOf(value);
-    if (!preserve) item.labels = [...item.serverLabels];
+    if (!preserve || untouched) item.labels = [...item.serverLabels];
     item.label = item.labels[0] || "";
     item.labelKnown = category === "work" || [2, 3].includes(value.labels_version) && Array.isArray(value.labels) || value.labels_version === 1 && Object.hasOwn(value, "label");
     item.contentHash = value.content_hash;
@@ -11721,39 +11969,51 @@ function createEntryLocalActions(context) {
 function createEntryReadingActions(context) {
   const { category, page, entry, entries, emit: emit2, adopt, merge, schedule, makeEntry } = context;
   const { load: load2, loadEntry } = context.options;
+  function receive(current4, value, epochs) {
+    if (!current4.loaded || current4.canEdit !== value.can_edit) for (const id2 of current4.ids) {
+      const item = entry(id2);
+      if (item?.dirty && !persistedVersion(item) && !item.pending) item.canEdit = value.can_edit;
+    }
+    current4.canEdit = value.can_edit;
+    current4.labelsComplete = [2, 3].includes(value.labels_version);
+    const found = /* @__PURE__ */ new Set();
+    for (const raw of value.entries) {
+      const visible3 = noteValue(raw);
+      found.add(visible3.id);
+      let item = entry(visible3.id);
+      if (!item) {
+        item = makeEntry(visible3.id, current4.date, visible3.can_edit);
+        entries.set(visible3.id, item);
+        adopt(item, raw);
+        if (!isLocalDocument(raw)) item.phase = "saved";
+      } else if (!item.pending && item.writeEpoch === epochs.get(item.id)) merge(item, raw);
+    }
+    const retained = current4.ids.filter((id2) => {
+      const item = entry(id2);
+      return found.has(id2) || item.version === 0 || item.dirty || item.pending || item.deleted || item.localBacked || blocked(item) || item.writeEpoch !== epochs.get(id2);
+    });
+    current4.ids = [.../* @__PURE__ */ new Set([...retained, ...value.entries.map((raw) => noteValue(raw).id)])];
+    current4.loaded = true;
+    return found;
+  }
+  function showSaved(date2, saved) {
+    const current4 = page(date2);
+    if (context.disposed || current4.loaded || current4.ids.some((id2) => entry(id2).pending)) return false;
+    receive(current4, checkedCollection(saved, category, date2), new Map(current4.ids.map((id2) => [id2, entry(id2).writeEpoch])));
+    for (const id2 of current4.ids) if (!current4.epochs?.has(id2)) current4.epochs?.set(id2, entry(id2).writeEpoch);
+    emit2();
+    return true;
+  }
   async function read2(date2, options3 = {}) {
     const current4 = page(date2), sequence5 = ++current4.sequence;
-    const epochs = new Map(current4.ids.map((id2) => [id2, entry(id2)?.writeEpoch]));
+    const epochs = current4.epochs = new Map(current4.ids.map((id2) => [id2, entry(id2)?.writeEpoch]));
     current4.loading = true;
     current4.error = "";
     emit2();
     try {
       const value = checkedCollection(await load2(date2, options3), category, date2);
       if (context.disposed || sequence5 !== current4.sequence) return;
-      if (!current4.loaded || current4.canEdit !== value.can_edit) for (const id2 of current4.ids) {
-        const item = entry(id2);
-        if (item?.dirty && !persistedVersion(item) && !item.pending) item.canEdit = value.can_edit;
-      }
-      current4.canEdit = value.can_edit;
-      current4.labelsComplete = [2, 3].includes(value.labels_version);
-      const found = /* @__PURE__ */ new Set();
-      for (const raw of value.entries) {
-        const visible3 = noteValue(raw);
-        found.add(visible3.id);
-        let item = entry(visible3.id);
-        if (!item) {
-          item = makeEntry(visible3.id, date2, visible3.can_edit);
-          entries.set(visible3.id, item);
-          adopt(item, raw);
-          if (!isLocalDocument(raw)) item.phase = "saved";
-        } else if (!item.pending && item.writeEpoch === epochs.get(item.id)) merge(item, raw);
-      }
-      const retained = current4.ids.filter((id2) => {
-        const item = entry(id2);
-        return found.has(id2) || item.version === 0 || item.dirty || item.pending || item.deleted || item.localBacked || blocked(item) || item.writeEpoch !== epochs.get(id2);
-      });
-      current4.ids = [.../* @__PURE__ */ new Set([...retained, ...value.entries.map((raw) => noteValue(raw).id)])];
-      current4.loaded = true;
+      const found = receive(current4, value, epochs);
       await Promise.all(current4.ids.filter((id2) => !found.has(id2) && persistedVersion(entry(id2)) > 0 && (entry(id2).dirty || entry(id2).localBacked) && !entry(id2).pending).map((id2) => readOne(id2, options3)));
     } catch (error2) {
       if (!context.disposed && sequence5 === current4.sequence) current4.error = error2.message;
@@ -11787,7 +12047,7 @@ function createEntryReadingActions(context) {
       }
     }
   }
-  return { read: read2, readOne };
+  return { read: read2, readOne, showSaved };
 }
 function createEntryEditingActions(context) {
   const { page, entry, entries, emit: emit2, stopTimer, schedule, makeEntry } = context;
@@ -12275,6 +12535,7 @@ function createNoteEntriesStore(options3) {
     start,
     read: read2,
     readOne,
+    showSaved,
     edit,
     relabelDraft,
     save,
@@ -12304,6 +12565,7 @@ function createNoteEntriesStore(options3) {
     start,
     read: read2,
     readOne,
+    showSaved,
     edit,
     relabelDraft,
     save,
@@ -12916,6 +13178,7 @@ async function saveDiaryTitle(session) {
       p.version = data3.version;
       p.attempt = null;
       p.status = "已保存";
+      session.keep(day10, data3.title);
     }
   } catch (error2) {
     if (!session.active(who, day10, p)) return;
@@ -12940,7 +13203,8 @@ async function saveDiaryTitle(session) {
     }
   }
 }
-function createDiaryTitleController({ identity: identity5, date: date2, visible: visible3, isGuest, root: root3, onLogin, uuid: uuid6 = () => crypto.randomUUID(), request: request2 = apiNetwork }) {
+function createDiaryTitleController({ identity: identity5, date: date2, visible: visible3, isGuest, root: root3, onLogin, uuid: uuid6 = () => crypto.randomUUID(), request: request2 = apiNetwork, keep = () => {
+} }) {
   let owner2, pages = /* @__PURE__ */ new Map();
   function page(day10) {
     const current4 = identity5();
@@ -12965,7 +13229,7 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
     field2.disabled = !value.loaded || value.saving || locked;
     button3.disabled = field2.disabled || value.draft.trim() === value.base;
     const status = node4.querySelector("[role=status]");
-    const message2 = guest ? "" : value.denied ? "仅网站所有者可填写" : (value.status === "已保存" ? "" : value.status) || (!value.loaded && value.loading ? "正在读取…" : "");
+    const message2 = guest ? "" : value.denied ? "仅网站所有者可填写" : (value.status === "已保存" ? "" : value.status) || (!value.loaded && value.loading && !value.base ? "正在读取…" : "");
     if (status.textContent !== message2) status.textContent = message2;
   }
   const get = (day10) => request2("/diary-titles/" + day10, { suppressAuthRedirect: true });
@@ -12997,6 +13261,7 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
         }
         adopt(p, data3);
         p.denied = false;
+        keep(day10, data3.title);
       }
     } catch (error2) {
       if (active6(who, day10, p)) {
@@ -13010,6 +13275,12 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
       }
     }
   }
+  function showSaved(day10, title) {
+    const p = page(day10);
+    if (typeof title !== "string" || p.loaded || p.draft !== p.base) return;
+    p.base = p.draft = title;
+    paint6();
+  }
   function edit(value) {
     const p = page(date2());
     if (!p.loaded || p.saving || isGuest()) return;
@@ -13017,11 +13288,11 @@ function createDiaryTitleController({ identity: identity5, date: date2, visible:
     if (p.status === "已保存") p.status = "";
     paint6();
   }
-  const session = { date: date2, page, owner: () => owner2, visible: visible3, isGuest, paint: paint6, active: active6, get, adopt, request: request2, uuid: uuid6 };
+  const session = { date: date2, page, owner: () => owner2, visible: visible3, isGuest, paint: paint6, active: active6, get, adopt, request: request2, uuid: uuid6, keep };
   async function save() {
     await saveDiaryTitle(session);
   }
-  return { paint: paint6, load: load2, edit, save, login: onLogin };
+  return { paint: paint6, load: load2, showSaved, edit, save, login: onLogin };
 }
 var checked3;
 var init_diary_title_controller = __esm({
@@ -13107,101 +13378,6 @@ var init_note_label_pins = __esm({
     OLD_PIN_KEY = "hdy-note-label-pins";
     DEFAULT_PINS = ["大便统计"];
     shortName = (name) => name.includes("/") ? name.slice(name.lastIndexOf("/") + 1).trim() : name;
-  }
-});
-
-// web/core/local-first.mjs
-function openCopies() {
-  if (!opening) opening = new Promise((resolve) => {
-    try {
-      const request2 = indexedDB.open(NAME, 1);
-      request2.onupgradeneeded = () => request2.result.createObjectStore(STORE);
-      request2.onsuccess = () => {
-        const db = request2.result;
-        db.onversionchange = db.onclose = () => {
-          db.close();
-          opening = null;
-        };
-        resolve(db);
-      };
-      request2.onerror = request2.onblocked = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-  return opening;
-}
-async function runCopy(mode, work, fallback) {
-  const db = await openCopies();
-  if (!db) return fallback();
-  return new Promise((resolve) => {
-    try {
-      const tx = db.transaction(STORE, mode), request2 = work(tx.objectStore(STORE));
-      tx.oncomplete = () => resolve(request2.result);
-      tx.onerror = tx.onabort = () => resolve(void 0);
-    } catch {
-      resolve(void 0);
-    }
-  });
-}
-async function withinTime(work, ms, signal) {
-  const request2 = new AbortController(), stop = () => request2.abort();
-  if (signal?.aborted) stop();
-  else signal?.addEventListener("abort", stop, { once: true });
-  let timer;
-  const expired = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      reject(Object.assign(new Error("暂时无法连接网站，请检查网络后重试。"), { code: "NETWORK_UNAVAILABLE" }));
-      stop();
-    }, ms);
-  });
-  try {
-    return await Promise.race([work(request2.signal), expired]);
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", stop);
-  }
-}
-async function localFirst({ read: read2, load: load2, show, signal }) {
-  let fresh = false, kept;
-  const saved = Promise.resolve().then(read2).catch(() => void 0).then((value) => {
-    if (value === void 0 || value === null || fresh || signal?.aborted) return;
-    kept = { value };
-    show(value, true);
-  });
-  try {
-    const value = await load2();
-    if (signal?.aborted) throw new DOMException("请求已取消", "AbortError");
-    fresh = true;
-    show(value, false);
-    return { value };
-  } catch (error2) {
-    if (signal?.aborted || fresh) throw error2;
-    await saved;
-    if (!kept) throw error2;
-    return { ...kept, error: error2 };
-  }
-}
-var NAME, STORE, memory, opening, copyRange, heldKeys, localCopies;
-var init_local_first = __esm({
-  "web/core/local-first.mjs"() {
-    NAME = "haoduoyu-local-copies", STORE = "copies";
-    memory = /* @__PURE__ */ new Map();
-    copyRange = (prefix) => IDBKeyRange.bound(prefix, prefix + "￿");
-    heldKeys = (prefix) => [...memory.keys()].filter((key) => key.startsWith(prefix));
-    localCopies = {
-      get: (key) => runCopy("readonly", (store) => store.get(key), () => memory.get(key)),
-      put: (key, value) => runCopy("readwrite", (store) => store.put(value, key), () => {
-        memory.set(key, value);
-      }),
-      remove: (key) => runCopy("readwrite", (store) => store.delete(key), () => {
-        memory.delete(key);
-      }),
-      keys: async (prefix) => await runCopy("readonly", (store) => store.getAllKeys(copyRange(prefix)), () => heldKeys(prefix)) || [],
-      clear: (prefix) => runCopy("readwrite", (store) => store.delete(copyRange(prefix)), () => {
-        heldKeys(prefix).forEach((key) => memory.delete(key));
-      })
-    };
   }
 });
 
@@ -16636,6 +16812,7 @@ function savedOffline(error2) {
   return error2;
 }
 async function transcribeBlob(blob, durationMs) {
+  if (!Object.keys(authHeaders()).length) await runtime.booting;
   const res = await recordingFetch("/api/v1/speech/transcribe", {
     method: "POST",
     credentials: "same-origin",
@@ -18220,6 +18397,52 @@ var init_notes_cards = __esm({
   }
 });
 
+// web/notes-phone-copy.mjs
+function keepNotesAnswer(scope, category, date2, value) {
+  if (scope && Array.isArray(value?.entries)) void localCopies.put(dayKey(category), { scope, date: date2, entries: value.entries });
+}
+async function withKeptLabels(scope, category, date2, list3) {
+  const answer = await localCopies.get(dayKey(category));
+  const full = new Map(answer?.scope === scope && answer.date === date2 ? answer.entries.map((row) => [row.id, row]) : []);
+  return { ...list3, entries: list3.entries.map((row) => {
+    const same3 = !isLocalDocument(row) && full.get(row.id);
+    return same3 && same3.version === row.version && same3.content_hash === row.content_hash && same3.text === row.text ? { ...same3, can_edit: row.can_edit } : row;
+  }) };
+}
+async function savedNotesOf(scope, category, date2) {
+  const suffix = category === "work" ? "&category=work" : "";
+  const [legacy2, list3] = await Promise.all([
+    phoneCopy("/daily-notes?date=" + encodeURIComponent(date2) + suffix),
+    phoneCopy("/note-entries?category=" + category + "&date=" + encodeURIComponent(date2))
+  ]);
+  return Array.isArray(list3?.entries) ? { legacy: legacy2, list: await withKeptLabels(scope, category, date2, list3) } : { legacy: legacy2 };
+}
+function keepLabelNames(scope, names, archived) {
+  if (scope) void localCopies.put(NAMES_KEY, { scope, names, archived });
+}
+async function savedLabelNames(scope) {
+  const saved = await localCopies.get(NAMES_KEY);
+  return saved?.scope === scope && Array.isArray(saved.names) && Array.isArray(saved.archived) ? saved : null;
+}
+function keepDayHead(scope, part, date2, value) {
+  if (scope) void localCopies.put(NOTE_COPIES + part, { scope, date: date2, value });
+}
+async function savedDayHead(scope, part, date2) {
+  const saved = await localCopies.get(NOTE_COPIES + part);
+  return saved?.scope === scope && saved.date === date2 ? saved.value : null;
+}
+var NAMES_KEY, dayKey;
+var init_notes_phone_copy = __esm({
+  "web/notes-phone-copy.mjs"() {
+    init_local_first();
+    init_phone_read();
+    init_document();
+    init_forget();
+    NAMES_KEY = NOTE_COPIES + "labels";
+    dayKey = (category) => NOTE_COPIES + "day/" + category;
+  }
+});
+
 // web/pages/label-backfill.mjs
 function setLabelBackfillRepaint(callback) {
   repaint2 = callback;
@@ -18415,10 +18638,14 @@ function scheduleSendFeedback(entries, expected) {
 }
 function captureNotesDrafts(legacy2, entries, category, fresh = null) {
   const offline = getOfflineRuntime();
-  if (!offline || !fresh && !hydrationReady.has(entries) || entryIdentities.get(entries) !== notesIdentityNow()) return;
-  const rows2 = [];
+  if (!offline || entryIdentities.get(entries) !== notesIdentityNow()) return;
+  const early = !fresh && !hydrationReady.has(entries), rows2 = [];
   for (const [kind, values] of [["legacy", legacy2.pages.values()], ["note_entry", entries.entries.values()]]) for (const item of values) {
     if (fresh && item !== fresh) continue;
+    if (early) {
+      if (kind === "legacy" || item.recoveredBaseline || !item.dirty && !item.pending && !touchedEarly.has(item)) continue;
+      touchedEarly.add(item);
+    }
     if (item.discarding || kind === "legacy" && legacyRecoveryGuard.unchanged(item)) continue;
     const following = kind === "note_entry" && item.recoverySavedVersion > 0;
     if (kind === "note_entry" && item.recoveredBaseline && !noteDraftNeedsAttention(item) && (!following || !item.deleted && item.recoverySavedVersion !== item.version)) continue;
@@ -18433,7 +18660,7 @@ function captureNotesDrafts(legacy2, entries, category, fresh = null) {
       ...recoveryProof ? { recoveryProof } : {}
     });
   }
-  return offline.retainDrafts(rows2);
+  return early && !rows2.length ? void 0 : offline.retainDrafts(rows2);
 }
 async function hydrateNotesDrafts(legacy2, entries, category) {
   const offline = getOfflineRuntime(), expected = entryIdentities.get(entries);
@@ -18775,12 +19002,21 @@ function dailyNotesTransport(category, expected, active6) {
     return value;
   };
   const noteRead = async (path) => {
+    const complete = noteRequest(path);
+    complete.catch(() => {
+    });
     const cached = await request2(path, { headers: { "X-Note-Labels-Version": "1" } });
     if (isLocalDocument(cached) || cached?.entries?.some(isLocalDocument)) return cached;
+    const offline = getOfflineRuntime()?.state, date2 = new URLSearchParams(path.split("?")[1]).get("date");
+    const fromPhone = () => date2 && Array.isArray(cached?.entries) ? withKeptLabels(offline?.scope, category, date2, cached) : cached;
+    if (offline?.verifiedScope === null) return fromPhone();
     try {
-      return await noteRequest(path);
+      let value = await complete;
+      if (olderThan(value, cached)) value = await noteRequest(path);
+      if (date2 && date2 === dailyNotesToday()) keepNotesAnswer(offline?.scope, category, date2, value);
+      return value;
     } catch (error2) {
-      if (error2.code === "NETWORK_UNAVAILABLE") return cached;
+      if (error2.code === "NETWORK_UNAVAILABLE") return fromPhone();
       throw error2;
     }
   };
@@ -18979,15 +19215,54 @@ function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = tr
   }
   return notesStores.get(category);
 }
+async function showSavedNotes(date2, expected) {
+  const scope = getOfflineRuntime()?.state.scope, current4 = () => expected === notesIdentityNow();
+  if (!scope || !current4() || entryStores.get("life")?.page(date2).loaded) return;
+  ensureDailyNotesStore();
+  const categories = ["life", "work"];
+  for (const category of categories) ensureDailyNotesStore(category, false);
+  const [names, score, title, ...found] = await Promise.all([
+    savedLabelNames(scope),
+    savedDayHead(scope, "score", date2),
+    savedDayHead(scope, "title", date2),
+    ...categories.map((category) => savedNotesOf(scope, category, date2))
+  ]);
+  if (!current4()) return;
+  if (names && !notesLabelsVerified && !notesLabels.length) {
+    notesLabels = names.names;
+    notesArchivedLabels = names.archived;
+  }
+  categories.forEach((category, index) => {
+    const { legacy: legacy2, list: list3 } = found[index];
+    try {
+      if (legacy2) notesStores.get(category).showSaved(date2, legacy2);
+    } catch {
+    }
+    try {
+      if (list3) entryStores.get(category).showSaved(date2, list3);
+    } catch {
+    }
+  });
+  if (date2 !== dailyNotesRouteDate()) return;
+  diaryTitle.showSaved(date2, title);
+  if (Number.isInteger(score) && scoreRecord.date !== date2) {
+    scoreRecord = { date: date2, score, version: 0, status: "", saveId: "", pending: null, canEdit: false };
+    paintDailyScore();
+  }
+}
 async function readMixedNotes(date2) {
   const expected = notesIdentityNow();
   ensureDailyNotesStore();
   for (const category of ["life", "work"]) ensureDailyNotesStore(category, false);
   const pairs = ["life", "work"].map((category) => ({ category, legacy: notesStores.get(category), entries: entryStores.get(category) }));
-  await Promise.all([...pairs.flatMap(({ legacy: legacy2, entries }) => [legacy2.read(date2), entries.read(date2)]), readDailyScore(date2, expected), diaryTitle.load(date2)]);
+  const head = Promise.all([readDailyScore(date2, expected), diaryTitle.load(date2)]);
+  head.catch(() => {
+  });
+  await Promise.all(pairs.flatMap(({ legacy: legacy2, entries }) => [legacy2.read(date2), entries.read(date2)]));
   if (expected !== notesIdentityNow()) return;
   await Promise.all(pairs.map(({ category, legacy: legacy2, entries }) => hydrateNotesDrafts(legacy2, entries, category)));
   if (expected === notesIdentityNow() && date2 === dailyNotesRouteDate()) paintDailyNotesPage();
+  await head;
 }
 function retainedDrafts() {
   const result = [];
@@ -19131,6 +19406,7 @@ async function readNoteLabels({ afterWrite = false } = {}) {
     notesArchivedLabels = [...new Map(data3.archived_labels.map((row) => [row.name, row])).values()];
     notesLabelsVerified = true;
     notesLabelMessage = "";
+    keepLabelNames(getOfflineRuntime()?.state.scope, notesLabels, notesArchivedLabels);
     paintDailyNotesPage();
     return true;
   } catch (error2) {
@@ -19308,9 +19584,12 @@ async function readDailyScore(date2, expected = notesIdentityNow()) {
     scoreDraft = null;
     if (data3.score != null) scoreByDate.set(date2, data3.score);
     else scoreTrend.delete(date2);
+    keepToday2("score", date2, data3.score ?? null);
     void readScoreTrend(date2, expected);
   } catch (error2) {
-    if (expected === notesIdentityNow()) scoreRecord = { date: date2, score: null, version: 0, status: error2.message || "打分读取失败", saveId: "", pending: null, canEdit: false };
+    const known3 = scoreRecord.date === date2 ? scoreRecord.score : null;
+    if (expected === notesIdentityNow())
+      scoreRecord = { date: date2, score: known3, version: 0, status: error2.message || "打分读取失败", saveId: "", pending: null, canEdit: false };
   }
   paintDailyScore();
 }
@@ -19327,6 +19606,7 @@ async function saveDailyScore(date2, score) {
     scoreRecord = { date: date2, score: saved.score, version: saved.version, status: "已保存", saveId: "", pending: null, canEdit: saved.can_edit !== false };
     scoreByDate.set(date2, saved.score);
     scoreOpen = false;
+    keepToday2("score", date2, saved.score);
   } catch (error2) {
     if (expected !== notesIdentityNow()) return;
     if (error2.status === 409) await readDailyScore(date2, expected);
@@ -20155,6 +20435,8 @@ async function loadDailyNotes() {
   setDailyNotesRouteDate(dailyNotesRouteDate());
   ensureDailyNotesStore();
   const date2 = dailyNotesRouteDate(), expected = notesIdentityNow();
+  void showSavedNotes(date2, expected).catch(() => {
+  });
   void readNoteLabels();
   await readMixedNotes(date2);
   if (expected !== notesIdentityNow()) return;
@@ -20400,7 +20682,7 @@ async function checkFloatingNote(retry = false) {
   else if (item.phase === "unknown") await store.reconcile(item.id);
   paintDailyNotesPage();
 }
-var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, scoreRecord, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, diaryTitle, draftFields, hydratedDrafts, hydrationReady, entryIdentities, entryDraftRevision, legacyRecoveryGuard, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, unarchivedVoiceEdits, visibleArchiveFlight, visibleArchiveSequence, visibleArchiveTimer, archiveConfirm, archiveMessage, archiveBusy, archiveGroupKey, NOTE_V3_TRUST_MS, onlyScopeArrived, scoreTrend, scoreTrendMonths, scoreOpen, scoreDayBefore, SCORE_WORDS, scoreDraft, scoreDraftTimer, WEEKDAYS2, node2, rowLabels, byTime, findNote, VOICE_PREPARE_START_MS, VOICE_PREPARE_REUSE_MS, VOICE_PREPARE_FRESH_MS, voicePrepared;
+var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, scoreRecord, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, diaryTitle, keepToday2, draftFields, hydratedDrafts, hydrationReady, touchedEarly, entryIdentities, entryDraftRevision, legacyRecoveryGuard, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, unarchivedVoiceEdits, visibleArchiveFlight, visibleArchiveSequence, visibleArchiveTimer, archiveConfirm, archiveMessage, archiveBusy, archiveGroupKey, NOTE_V3_TRUST_MS, olderThan, onlyScopeArrived, scoreTrend, scoreTrendMonths, scoreOpen, scoreDayBefore, SCORE_WORDS, scoreDraft, scoreDraftTimer, WEEKDAYS2, node2, rowLabels, byTime, findNote, VOICE_PREPARE_START_MS, VOICE_PREPARE_REUSE_MS, VOICE_PREPARE_FRESH_MS, voicePrepared;
 var init_daily_notes_controller = __esm({
   "web/daily-notes-controller.mjs"() {
     init_diary_title_controller();
@@ -20425,6 +20707,7 @@ var init_daily_notes_controller = __esm({
     init_login();
     init_runtime();
     init_cache();
+    init_notes_phone_copy();
     init_document();
     init_conflict_draft_guards();
     init_note_suggest();
@@ -20453,8 +20736,12 @@ var init_daily_notes_controller = __esm({
       visible: () => notesVisible() && !notesRefreshPaused,
       isGuest: () => !state.me,
       root: () => document.querySelector("#diary-title-form"),
-      onLogin: () => renderLogin()
+      onLogin: () => renderLogin(),
+      keep: (day10, title) => keepToday2("title", day10, title)
     });
+    keepToday2 = (part, date2, value) => {
+      if (date2 === dailyNotesToday()) keepDayHead(getOfflineRuntime()?.state.scope, part, date2, value);
+    };
     draftFields = [
       "id",
       "date",
@@ -20480,6 +20767,7 @@ var init_daily_notes_controller = __esm({
     ];
     hydratedDrafts = /* @__PURE__ */ new WeakMap();
     hydrationReady = /* @__PURE__ */ new WeakSet();
+    touchedEarly = /* @__PURE__ */ new WeakSet();
     entryIdentities = /* @__PURE__ */ new WeakMap();
     entryDraftRevision = createDraftRevisionTracker();
     legacyRecoveryGuard = createLegacyRecoveryGuard();
@@ -20491,6 +20779,10 @@ var init_daily_notes_controller = __esm({
     archiveConfirm = "", archiveMessage = "", archiveBusy = false;
     archiveGroupKey = ({ draft_kind: kind, data: data3 }) => JSON.stringify([kind, data3?.kind, data3?.category, data3?.date, data3?.draft]);
     NOTE_V3_TRUST_MS = 3e4;
+    olderThan = (value, known3) => {
+      const rows2 = new Map((value.entries || [value]).map((row) => [row.id, row.version]));
+      return (known3?.entries || [known3]).some((row) => row && !(rows2.get(row.id) >= row.version));
+    };
     onlyScopeArrived = (before, next) => {
       const [a, b] = [before, next].map((value) => value ? JSON.parse(value) : []);
       return a.length > 0 && a[3] === "" && a.slice(0, 3).join() === b.slice(0, 3).join();
@@ -25913,7 +26205,7 @@ function loadRecordingFlag(initEpoch) {
   return runtime.askRecordings();
 }
 function openFromPhone(freshLogin) {
-  const saved = freshLogin ? null : savedSession(), page = new URLSearchParams(location.search).get("page");
+  const saved = freshLogin ? null : savedSession(), page = openingPage();
   if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
   Object.assign(state, { me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage });
   let open;
@@ -25921,12 +26213,22 @@ function openFromPhone(freshLogin) {
     open = resolve;
   });
   runtime.booting = booting;
-  readRoute();
-  renderShell();
-  return { me: saved.me, release() {
-    if (runtime.booting === booting) runtime.booting = null;
-    open();
-  } };
+  const early = {
+    me: saved.me,
+    shown: false,
+    show() {
+      early.shown = true;
+      readRoute();
+      if (page !== "diary") updateRoute();
+      renderShell();
+    },
+    release() {
+      if (runtime.booting === booting) runtime.booting = null;
+      open();
+    }
+  };
+  if (page === "diary") early.show();
+  return early;
 }
 async function readAccounts(me, kept) {
   const saved = savedSession(), known3 = sameIdentity(saved?.me, me) ? saved.accounts : [];
@@ -25963,23 +26265,29 @@ function reopen() {
   state.me = null;
   location.reload();
 }
+function savedViews() {
+  try {
+    const views = JSON.parse(storage.get("haoduoyu.views") || "[]");
+    return Array.isArray(views) ? views.filter((v) => typeof v?.id === "string" && typeof v.name === "string" && v.filters && typeof v.filters === "object" && Array.isArray(v.columns)).slice(-20) : [];
+  } catch {
+    return [];
+  }
+}
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
   const initEpoch = runtime.sessionEpoch;
   runtime.booting = runtime.identityLost = null;
   const early = openFromPhone(freshLogin);
   try {
-    try {
-      const views = JSON.parse(storage.get("haoduoyu.views") || "[]");
-      state.savedViews = Array.isArray(views) ? views.filter((v) => typeof v?.id === "string" && typeof v.name === "string" && v.filters && typeof v.filters === "object" && Array.isArray(v.columns)).slice(-20) : [];
-    } catch {
-      state.savedViews = [];
-    }
+    state.savedViews = savedViews();
     const asked = api("/auth/me", { beforeSession: true });
+    asked.catch(() => {
+    });
     const adopted = early && useSavedOfflineIdentity(early.me.id);
+    if (early && !early.shown && await adopted && initEpoch === runtime.sessionEpoch) early.show();
     const me = await asked.catch(async (error2) => stillUsable(error2) && await adopted ? early.me : Promise.reject(error2));
     if (initEpoch !== runtime.sessionEpoch) return;
-    const kept = early && sameIdentity(early.me, me);
+    let kept = Boolean(early?.shown) && sameIdentity(early.me, me);
     state.me = me;
     runtime.identityLost = reopen;
     const flags = loadRecordingFlag(initEpoch);
@@ -25988,11 +26296,30 @@ async function init({ freshLogin = false } = {}) {
       renderLogin();
       return;
     }
+    const open = () => {
+      early?.release();
+      readRoute();
+      if (freshLogin) {
+        state.trendOpen = false;
+        state.attentionExpanded = false;
+      }
+      updateRoute();
+      renderShell();
+    };
+    const ready = () => {
+      window.dispatchEvent(new Event("haoduoyu:session-ready"));
+      startFocusClock();
+      openFocusFromRoute();
+    };
     if (kept) {
       early.release();
       diarySessionReady();
       void readAgain();
+    } else if (pagesByScope.includes(openingPage())) {
+      kept = true;
+      open();
     }
+    if (kept) ready();
     const accounts = await readAccounts(me, kept);
     if (!state.diaryPage && new URLSearchParams(location.search).get("page") === "diary") await flags;
     if (initEpoch !== runtime.sessionEpoch) return;
@@ -26004,18 +26331,9 @@ async function init({ freshLogin = false } = {}) {
     ].indexOf(b.platform));
     rememberSession(me, { accounts: state.accounts });
     if (!kept) {
-      early?.release();
-      readRoute();
-      if (freshLogin) {
-        state.trendOpen = false;
-        state.attentionExpanded = false;
-      }
-      updateRoute();
-      renderShell();
+      open();
+      ready();
     }
-    window.dispatchEvent(new Event("haoduoyu:session-ready"));
-    startFocusClock();
-    openFocusFromRoute();
   } catch (err) {
     if (initEpoch !== runtime.sessionEpoch || err.staleSession || isRequestAbort(err)) return;
     if (early && err.code === "OFFLINE_SCOPE_CHANGED") {
@@ -26024,8 +26342,10 @@ async function init({ freshLogin = false } = {}) {
     }
     if (err.status === 401 && !err.offlineScopeFailure) {
       forgetSession();
+      void forgetBook();
       renderLogin();
     } else {
+      if (early && !early.shown) state.me = null;
       const retryAt = err.status === 429 ? retryUntil(Date.now(), err.retryAfterMs) : 0;
       let retrying = false;
       renderInitializationError(err.message, () => {
@@ -26038,7 +26358,7 @@ async function init({ freshLogin = false } = {}) {
     early?.release();
   }
 }
-var reviewHomeHref, PAGE_HEADERS, phoneScope, renderedScope, foregroundRead, cancelRecordingProbe, localFirstPages, stillUsable;
+var reviewHomeHref, PAGE_HEADERS, phoneScope, renderedScope, foregroundRead, cancelRecordingProbe, localFirstPages, pagesByScope, openingPage, stillUsable;
 var init_controller = __esm({
   "web/controller.mjs"() {
     init_native_lecture();
@@ -26097,7 +26417,8 @@ var init_controller = __esm({
     };
     phoneScope = () => getOfflineRuntime()?.state.scope || "";
     renderedScope = "";
-    localFirstPages = ["diary"];
+    localFirstPages = ["diary", "todos", "notes"], pagesByScope = ["todos", "notes"];
+    openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
     stillUsable = (error2) => error2?.status === 429 || error2?.status >= 500 || error2?.notFromSite === true;
   }
 });
@@ -28426,10 +28747,10 @@ async function voiceConnectLive(s, headers) {
 }
 function voiceWaitChannel(channel, signal, waitMs = LIVE_CONNECT_MS) {
   return new Promise((resolve, reject) => {
-    let settled = false;
+    let settled2 = false;
     const finish = (error2) => {
-      if (settled) return;
-      settled = true;
+      if (settled2) return;
+      settled2 = true;
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
       if (error2) reject(error2);
@@ -28762,7 +29083,7 @@ async function voiceStart(event) {
   }
   const headers = voiceAuthHeaders();
   if (!state.me || !headers) {
-    toast("请刷新页面后再试。", true);
+    toast(runtime.booting ? "正在连接网站，请过几秒再按。" : "请刷新页面后再试。", true);
     return;
   }
   const native = hasNativeRecording();

@@ -21,6 +21,7 @@ import {cardLabels, historyModeFor, noteCardKind, paintNoteCards, rememberHistor
 import {renderLogin} from './pages/login.mjs';
 import {getOfflineRuntime, onOfflineRuntime} from './offline/runtime.mjs';
 import {identityFingerprint} from './offline/cache.mjs';
+import {keepDayHead, keepLabelNames, keepNotesAnswer, savedDayHead, savedLabelNames, savedNotesOf, withKeptLabels} from './notes-phone-copy.mjs';
 import {isLocalDocument} from './offline/document.mjs';
 import {registerConflictDraftGuard, createNoteConflictDraftGuard} from './offline/conflict-draft-guards.mjs';
 import {actOnNoteSuggestion, setNoteSuggestRepaint, suggestForNote} from './pages/note-suggest.mjs';
@@ -52,12 +53,18 @@ export const notesIdentityNow = () => JSON.stringify([runtime.sessionEpoch, stat
 const notesVisible = () => state.page === 'notes' && notesIdentity === notesIdentityNow();
 const diaryTitle = createDiaryTitleController({identity:notesIdentityNow,date:dailyNotesRouteDate,
   visible:()=>notesVisible()&&!notesRefreshPaused,isGuest:()=>!state.me,
-  root:()=>document.querySelector('#diary-title-form'),onLogin:()=>renderLogin()});
+  root:()=>document.querySelector('#diary-title-form'),onLogin:()=>renderLogin(),
+  keep:(day,title)=>keepToday('title',day,title)});
+const keepToday = (part, date, value) => {
+  if (date === dailyNotesToday()) keepDayHead(getOfflineRuntime()?.state.scope, part, date, value);
+};
 
 const draftFields = ['id', 'date', 'draft', 'version', 'serverText', 'contentHash', 'label', 'labels', 'labelKnown', 'createdAt', 'updatedAt', 'dirty',
   'phase', 'pending', 'remote', 'deleted', 'localVersion', 'durableText', 'localBacked', 'localQueued', 'recoveredBaseline'];
 const hydratedDrafts = new WeakMap();
 const hydrationReady = new WeakSet();
+// 旧草稿还没摆好时就动过手的那几条：先单独记进本机，关掉页面也不丢。
+const touchedEarly = new WeakSet();
 const entryIdentities = new WeakMap();
 const entryDraftRevision = createDraftRevisionTracker();
 const legacyRecoveryGuard = createLegacyRecoveryGuard();
@@ -79,10 +86,15 @@ function scheduleSendFeedback(entries, expected) {
 }
 function captureNotesDrafts(legacy, entries, category, fresh = null) {
   const offline = getOfflineRuntime();
-  if (!offline || !fresh && !hydrationReady.has(entries) || entryIdentities.get(entries) !== notesIdentityNow()) return;
-  const rows = [];
+  if (!offline || entryIdentities.get(entries) !== notesIdentityNow()) return;
+  // 找回来的旧草稿（recoveredBaseline）有自己的去处，没摆好之前不碰。
+  const early = !fresh && !hydrationReady.has(entries), rows = [];
   for (const [kind, values] of [['legacy', legacy.pages.values()], ['note_entry', entries.entries.values()]]) for (const item of values) {
     if (fresh && item !== fresh) continue;
+    if (early) {
+      if (kind === 'legacy' || item.recoveredBaseline || !item.dirty && !item.pending && !touchedEarly.has(item)) continue;
+      touchedEarly.add(item);
+    }
     if (item.discarding || kind === 'legacy' && legacyRecoveryGuard.unchanged(item)) continue;
     // Keep the verified save and its sources intact. Later edits use this
     // window's other slot so a clean revert or confirmed delete can clear it.
@@ -97,7 +109,7 @@ function captureNotesDrafts(legacy, entries, category, fresh = null) {
       ...(source ? {recoverySource:{actor:localDraftActor(offline), source}} : {}),
       ...(recoveryProof ? {recoveryProof} : {})});
   }
-  return offline.retainDrafts(rows);
+  return early && !rows.length ? undefined : offline.retainDrafts(rows);
 }
 async function hydrateNotesDrafts(legacy, entries, category) {
   const offline = getOfflineRuntime(), expected = entryIdentities.get(entries);
@@ -346,6 +358,10 @@ function exportLegacyDraft(item, category) {
 // 写之前先读一次列表，是为了确认服务器认多标签（不认的话标签会被悄悄丢掉）。语音保存刚读过当天列表时不必再读：
 // recentV3 为真、并且这条通道 30 秒内刚从网络上拿到过多标签的答复，就直接写。别的写入照旧每次先读。
 const NOTE_V3_TRUST_MS = 30000;
+const olderThan = (value, known) => {
+  const rows = new Map((value.entries || [value]).map(row => [row.id, row.version]));
+  return (known?.entries || [known]).some(row => row && !(rows.get(row.id) >= row.version));
+};
 export function dailyNotesTransport(category, expected, active) {
   let v3At = 0;
   const request = async (path, options) => { active(); const value = await api(path, options); active(); return value; };
@@ -362,10 +378,22 @@ export function dailyNotesTransport(category, expected, active) {
     v3At = Date.now();
     return value; };
   const noteRead = async path => {
+    // 两样一起问，不一个等一个。
+    const complete = noteRequest(path); complete.catch(() => {});
     const cached = await request(path, {headers: {'X-Note-Labels-Version':'1'}});
     if (isLocalDocument(cached) || cached?.entries?.some(isLocalDocument)) return cached;
-    try { return await noteRequest(path); }
-    catch (error) { if (error.code === 'NETWORK_UNAVAILABLE') return cached; throw error; }
+    const offline = getOfflineRuntime()?.state, date = new URLSearchParams(path.split('?')[1]).get('date');
+    const fromPhone = () => date && Array.isArray(cached?.entries) ? withKeptLabels(offline?.scope, category, date, cached) : cached;
+    // 上面这次就没连上、拿的是手机里的：不再等第二遍。
+    if (offline?.verifiedScope === null) return fromPhone();
+    try {
+      let value = await complete;
+      // 两份几乎同时出门，完整那份偶尔会早一步、漏掉刚传上去的：补问一次。
+      if (olderThan(value, cached)) value = await noteRequest(path);
+      if (date && date === dailyNotesToday()) keepNotesAnswer(offline?.scope, category, date, value);
+      return value;
+    }
+    catch (error) { if (error.code === 'NETWORK_UNAVAILABLE') return fromPhone(); throw error; }
   };
   const noteWrite = async (path, options) => {
     try { return await noteRequest(path, options); }
@@ -520,15 +548,41 @@ function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = tr
   if (select) { notesStore = notesStores.get(category); entryStore = entryStores.get(category); }
   return notesStores.get(category);
 }
+// 先把手机里存的这一天摆出来，网站的先到就不摆。标签名也先按上次的列着，核实前照旧不能改。
+async function showSavedNotes(date, expected) {
+  const scope = getOfflineRuntime()?.state.scope, current = () => expected === notesIdentityNow();
+  if (!scope || !current() || entryStores.get('life')?.page(date).loaded) return;
+  ensureDailyNotesStore();
+  const categories = ['life', 'work'];
+  for (const category of categories) ensureDailyNotesStore(category, false);
+  const [names, score, title, ...found] = await Promise.all([savedLabelNames(scope), savedDayHead(scope, 'score', date),
+    savedDayHead(scope, 'title', date), ...categories.map(category => savedNotesOf(scope, category, date))]);
+  if (!current()) return;
+  if (names && !notesLabelsVerified && !notesLabels.length) { notesLabels = names.names; notesArchivedLabels = names.archived; }
+  categories.forEach((category, index) => {
+    const {legacy, list} = found[index];
+    // 存的东西读不通就当没有，等网站的。
+    try { if (legacy) notesStores.get(category).showSaved(date, legacy); } catch {}
+    try { if (list) entryStores.get(category).showSaved(date, list); } catch {}
+  });
+  if (date !== dailyNotesRouteDate()) return;
+  diaryTitle.showSaved(date, title);
+  if (Number.isInteger(score) && scoreRecord.date !== date) {
+    scoreRecord = {date, score, version:0, status:'', saveId:'', pending:null, canEdit:false}; paintDailyScore();
+  }
+}
 async function readMixedNotes(date) {
   const expected = notesIdentityNow();
   ensureDailyNotesStore();
   for (const category of ['life', 'work']) ensureDailyNotesStore(category, false);
   const pairs = ['life', 'work'].map(category => ({category, legacy: notesStores.get(category), entries: entryStores.get(category)}));
-  await Promise.all([...pairs.flatMap(({legacy, entries}) => [legacy.read(date), entries.read(date)]), readDailyScore(date, expected), diaryTitle.load(date)]);
+  // 打分和小标题自己画自己的，没回应时别拖住草稿恢复。
+  const head = Promise.all([readDailyScore(date, expected), diaryTitle.load(date)]); head.catch(() => {});
+  await Promise.all(pairs.flatMap(({legacy, entries}) => [legacy.read(date), entries.read(date)]));
   if (expected !== notesIdentityNow()) return;
   await Promise.all(pairs.map(({category, legacy, entries}) => hydrateNotesDrafts(legacy, entries, category)));
   if (expected === notesIdentityNow() && date === dailyNotesRouteDate()) paintDailyNotesPage();
+  await head;
 }
 function retainedDrafts() {
   const result = [];
@@ -649,6 +703,7 @@ async function readNoteLabels({afterWrite = false} = {}) {
     notesLabels = [...new Set(data.labels.map(row => row.name))];
     notesArchivedLabels = [...new Map(data.archived_labels.map(row => [row.name, row])).values()];
     notesLabelsVerified = true; notesLabelMessage = '';
+    keepLabelNames(getOfflineRuntime()?.state.scope, notesLabels, notesArchivedLabels);
     paintDailyNotesPage(); return true;
   } catch (error) {
     if (expected !== notesIdentityNow() || sequence !== notesLabelSequence) return;
@@ -787,9 +842,12 @@ async function readDailyScore(date, expected = notesIdentityNow()) {
     scoreRecord = {date, score:data.score ?? null, version:data.version || 0, status:'', saveId:'', pending:null, canEdit:data.can_edit !== false};
     scoreOpen = false; clearTimeout(scoreDraftTimer); scoreDraft = null;
     if (data.score != null) scoreByDate.set(date, data.score); else scoreTrend.delete(date);
+    keepToday('score', date, data.score ?? null);
     void readScoreTrend(date, expected);
   } catch (error) {
-    if (expected === notesIdentityNow()) scoreRecord = {date, score:null, version:0, status:error.message || '打分读取失败', saveId:'', pending:null, canEdit:false};
+    const known = scoreRecord.date === date ? scoreRecord.score : null;
+    if (expected === notesIdentityNow())
+      scoreRecord = {date, score:known, version:0, status:error.message || '打分读取失败', saveId:'', pending:null, canEdit:false};
   }
   paintDailyScore();
 }
@@ -804,7 +862,7 @@ async function saveDailyScore(date, score) {
     const saved = await api('/daily-scores/' + date, {method:'PUT', body:{score, version:current.version || 0, save_id:saveId}});
     if (expected !== notesIdentityNow()) return;
     scoreRecord = {date, score:saved.score, version:saved.version, status:'已保存', saveId:'', pending:null, canEdit:saved.can_edit !== false};
-    scoreByDate.set(date, saved.score); scoreOpen = false;
+    scoreByDate.set(date, saved.score); scoreOpen = false; keepToday('score', date, saved.score);
   } catch (error) {
     if (expected !== notesIdentityNow()) return;
     if (error.status === 409) await readDailyScore(date, expected);
@@ -1515,6 +1573,7 @@ export async function loadDailyNotes() {
   registerDailyNotesEvents(); setDailyNotesRouteDate(dailyNotesRouteDate());
   ensureDailyNotesStore();
   const date = dailyNotesRouteDate(), expected = notesIdentityNow();
+  void showSavedNotes(date, expected).catch(() => {});
   void readNoteLabels();
   await readMixedNotes(date);
   if (expected !== notesIdentityNow()) return;

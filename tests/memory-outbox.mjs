@@ -2,8 +2,10 @@
 export function memoryDb() {
   const rows = new Map(), memory = { rows, full: false };
   const indexedDB = {
-    open() {
+    open(name) {
       const request = { result: null, onsuccess: null, onerror: null, onupgradeneeded: null };
+      // 「先看手机里的」那个副本库是另一个库，这里当作打不开，别和录音混在一起。
+      if (name === 'haoduoyu-local-copies') { queueMicrotask(() => request.onerror?.()); return request; }
       const db = {
         close() {},
         createObjectStore() {},

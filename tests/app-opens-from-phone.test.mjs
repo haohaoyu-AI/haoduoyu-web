@@ -1,0 +1,220 @@
+// 打开 App：待办和碎碎念先显示手机里存的，身份和新内容在后台核对。写入不丢、不重复，正在输入的字不动，身份失效就清掉。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {frontendBundle} from '../scripts/frontend-build.mjs';
+import {createMemoryDB} from '../web/offline/db.mjs';
+import {createOfflineRuntime} from '../web/offline/runtime.mjs';
+import {withSchedule} from '../web/offline/cache.mjs';
+import {createNoteEntriesStore} from '../web/core/note-entries-state.mjs';
+import {createDiaryTitleController} from '../web/diary-title-controller.mjs';
+import {keepDayHead, keepNotesAnswer, savedDayHead, withKeptLabels} from '../web/notes-phone-copy.mjs';
+import {localCopies, withinTime} from '../web/core/local-first.mjs';
+
+const scope='a'.repeat(64),stamp='2026-12-16T01:00:00.000Z',date='2026-12-16';
+const settle=async(times=8)=>{for(let i=0;i<times;i++)await new Promise(resolve=>setImmediate(resolve));};
+const todo=(id,text,more={})=>({id:`00000000-0000-4000-8000-00000000000${id}`,date,text,completed:false,version:1,created_at:stamp,updated_at:stamp,
+  deleted_at:null,...more});
+const offlineError=()=>Object.assign(new Error('没回应'),{code:'NETWORK_UNAVAILABLE'});
+
+function phone(t) {
+  const db=createMemoryDB(),net={asked:[],posts:[],time:Date.parse(stamp),items:[todo(1,'合成待办')],answer:null};
+  const me={id:'public',username:'公开编辑',publicBusiness:true};
+  const request=async(path,opts={})=>{
+    net.asked.push(path);
+    const special=net.answer?.(path,opts);if(special!==undefined)return special;
+    if(path==='/auth/me')return me;
+    if(path.startsWith('/workbench-snapshot/scope'))return {scope_id:scope,complete:true,projection:'current'};
+    if(path==='/todos'&&opts.method==='POST'){net.posts.push(opts.body);return todo(1,'',{...opts.body});}
+    if(path.startsWith('/todos?'))return {date,today:date,completed_mode:'strike',preferences_version:1,items:net.items};
+    throw offlineError();
+  };
+  const open=()=>{
+    const app=createOfflineRuntime({db,request,now:()=>net.time,online:()=>true,scopeProbe:true,scopeReuseMs:30000,
+      features:{todos:true,notes:false,memos:false}});
+    t.after(()=>app.stop());return app;
+  };
+  return {db,net,open};
+}
+const all=(db,store)=>db.transaction([store],'readonly',tx=>tx.getAll(store));
+
+test('核实身份时两个问题一起问，不一个等一个；身份那个先出门',async t=>{
+  const f=phone(t),app=f.open();let answer;
+  f.net.answer=path=>path==='/auth/me'?new Promise(resolve=>{answer=resolve;}):undefined;
+  const asking=app.call('/auth/me');await settle();
+  assert.deepEqual(f.net.asked,['/auth/me','/workbench-snapshot/scope'].map(path=>f.net.asked.find(sent=>sent.startsWith(path))));
+  answer({id:'public',username:'公开编辑',publicBusiness:true});await asking;
+  assert.equal(app.state.verifiedScope,scope);
+});
+
+test('身份失效：手机里随时能重读的清掉，没传完的修改留着，恢复后只传一次',async t=>{
+  const f=phone(t),app=f.open();
+  await app.call('/auth/me');await app.call('/todos?date='+date);await localCopies.put('notes/day/life',{scope,date,entries:[]});
+  assert.equal((await all(f.db,'entities')).length,1);
+  f.net.answer=()=>{throw offlineError();};
+  await app.call('/todos',{method:'POST',body:{id:todo(2).id,date,text:'没传完的'}});app.stop();
+  f.net.answer=()=>{throw Object.assign(new Error('失效'),{status:401});};
+  const refused=f.open();await refused.useSavedIdentity('public');
+  f.net.answer=path=>{if(path.startsWith('/todos?'))throw Object.assign(new Error('只有本人能用'),{status:401});};
+  await assert.rejects(refused.call('/todos?date='+date),{status:401});refused.stop();
+  assert.equal((await all(f.db,'entities')).length,2,'某个接口不让用，不等于身份失效');
+  f.net.answer=()=>{throw Object.assign(new Error('失效'),{status:401});};
+  const closed=f.open();await assert.rejects(closed.call('/auth/me'),{status:401});
+  assert.equal(await closed.useSavedIdentity('public'),false,'下次打开不再借用');
+  assert.deepEqual((await all(f.db,'entities')).map(row=>row.dirty),[true]);
+  assert.equal((await all(f.db,'outbox')).length,1);
+  assert.equal((await all(f.db,'meta')).some(row=>/get:|snapshot/.test(row.key)),false);
+  assert.equal(await localCopies.get('notes/day/life'),undefined);
+  closed.stop();f.net.answer=null;
+  const back=f.open();await back.call('/auth/me');await back.sync({rerun:true});await back.sync({rerun:true});
+  assert.deepEqual(f.net.posts.map(body=>body.text),['没传完的']);
+});
+
+test('等了很久才知道没回应：后面的读取直接用手机里的，不再各等一遍；手机里没有的照旧去问；恢复后照常联网',async t=>{
+  const f=phone(t),first=f.open();await first.call('/auth/me');await first.call('/todos?date='+date);first.stop();
+  const app=f.open();let give;
+  f.net.answer=()=>new Promise((resolve,reject)=>{give=()=>reject(offlineError());});
+  const asking=app.call('/auth/me');await settle();f.net.time+=10000;give();await asking;
+  f.net.asked=[];f.net.answer=()=>{throw offlineError();};
+  assert.equal((await app.call('/todos?date='+date)).items.length,1);
+  assert.deepEqual(f.net.asked,[]);
+  await assert.rejects(app.call('/todos?date=2026-12-01'));
+  assert.ok(f.net.asked.length>0);
+  f.net.time+=3000;f.net.answer=null;f.net.items=[todo(1,'合成待办'),todo(3,'新来的')];
+  assert.equal((await app.call('/todos?date='+date)).items.length,2);
+});
+
+test('普通读取：一直没动静才掐断；慢但一直在下的不掐',async()=>{
+  const slow=await withinTime(async(signal,alive)=>{for(let i=0;i<5;i++){await new Promise(resolve=>setTimeout(resolve,30));alive();}return signal.aborted;},80);
+  assert.equal(slow,false);
+  let stopped=false;
+  await assert.rejects(withinTime(signal=>new Promise(()=>signal.addEventListener('abort',()=>{stopped=true;})),30),{code:'NETWORK_UNAVAILABLE'});
+  assert.equal(stopped,true);
+});
+
+const note=(id,text,labels,more={})=>({id:`00000000-0000-4000-8000-00000000001${id}`,category:'life',date,text,label:labels[0]||null,labels,labels_version:3,version:1,
+  deleted:false,can_edit:true,created_at:stamp,updated_at:stamp,content_hash:'b'.repeat(64),...more});
+const day=(entries,version=3)=>({category:'life',date,entries,can_edit:true,labels_version:version});
+const oneLabel=row=>{const {labels,...rest}=row;return {...rest,labels_version:1};};
+function notes(load) {
+  return createNoteEntriesStore({category:'life',load,loadEntry:async()=>{throw offlineError();},loadOperation:async()=>{},put:async()=>{throw offlineError();},
+    remove:async()=>{},restore:async()=>{},setTimer:()=>1,clearTimer(){},onChange(){},onSaved(){}});
+}
+
+test('碎碎念：手机里的先摆出来，网站的到了就换上，标签跟着补全；网站的先到就不再摆旧的',async()=>{
+  let answer;const store=notes(()=>new Promise(resolve=>{answer=resolve;})),row=note(1,'合成一条',['读书','电影']);
+  const reading=store.read(date);
+  assert.equal(store.showSaved(date,day([oneLabel(row)],1)),true);
+  assert.deepEqual(store.entry(row.id).labels,['读书']);
+  answer(day([row,note(2,'别处新写的',[])]));await reading;
+  assert.deepEqual(store.entry(row.id).labels,['读书','电影']);
+  assert.equal(store.page(date).ids.length,2);
+  assert.equal(store.showSaved(date,day([])),false);
+  assert.equal(store.page(date).ids.length,2);
+  store.dispose();
+});
+
+test('碎碎念：手机里的刚摆出来就动手改，网站的到了也不盖掉正在打的字',async()=>{
+  let answer;const store=notes(()=>new Promise(resolve=>{answer=resolve;})),row=note(1,'合成一条',['读书']);
+  const reading=store.read(date);store.showSaved(date,day([row]));
+  store.edit(row.id,'正在改的字');
+  answer(day([note(1,'别处改过的',['读书'],{version:2})]));await reading;
+  assert.equal(store.entry(row.id).draft,'正在改的字');assert.equal(store.entry(row.id).dirty,true);
+  store.dispose();
+});
+
+test('手机里那份按上次的完整答复补全标签，改过的、换了人的都不拿来补',async()=>{
+  const row=note(1,'合成一条',['读书','电影']),list=day([oneLabel(row)],1);
+  keepNotesAnswer(scope,'life',date,day([row]));await settle();
+  assert.deepEqual((await withKeptLabels(scope,'life',date,list)).entries[0].labels,['读书','电影']);
+  for(const other of [await withKeptLabels('c'.repeat(64),'life',date,list),await withKeptLabels(scope,'life','2026-12-15',list),
+    await withKeptLabels(scope,'life',date,day([oneLabel({...row,text:'改过'})],1))]) assert.equal(other.entries[0].labels,undefined);
+  keepDayHead(scope,'score',date,8);await settle();
+  assert.equal(await savedDayHead(scope,'score',date),8);assert.equal(await savedDayHead(scope,'score','2026-12-17'),null);
+});
+
+test('小标题：先摆上次的，读到网站的以前不能改，也不会存回去',async()=>{
+  let answer;const sent=[];
+  const title=createDiaryTitleController({identity:()=>'one',date:()=>date,visible:()=>false,isGuest:()=>false,root:()=>null,
+    request:(path,options)=>{sent.push(options.method||'GET');return new Promise(resolve=>{answer=resolve;});}});
+  const loading=title.load(date);title.showSaved(date,'上次的');
+  title.edit('抢着改');await title.save();
+  assert.deepEqual(sent,['GET']);
+  answer({date,title:'网站的',version:3});await loading;
+  title.showSaved(date,'上次的');title.edit('网站的');await title.save();
+  assert.deepEqual(sent,['GET'],'旧的没有盖回来，也没有多存一次');
+});
+
+test('整份快照不带截止日：同一版上次读到过的补上，版本变了、没读到过的就不补',()=>{
+  const row=id=>({id,text:'合成未来',completed:false,version:1}),cached={data:{items:[{...row('a'),due_date:date,note:'备注'},{...row('b'),due_date:date}]}};
+  const value=withSchedule({saved_at:1,data:{items:[{...row('a'),completed:true},{...row('b'),version:2},row('c')],snapshot_complete:true}},cached);
+  assert.deepEqual(value.data.items,[{...row('a'),completed:true,due_date:date,note:'备注'},{...row('b'),version:2},row('c')]);
+  assert.deepEqual(withSchedule({data:{items:[row('a')]}},undefined).data.items,[row('a')]);
+});
+
+// 用打包后的真页面代码跑一遍启动，只把网络和画页面换成替身。
+const source=Buffer.from(await frontendBundle()).toString('utf8').replace(/init\(\);\s*$/,'');
+function page(href,saved) {
+  const store=new Map(saved?[['haoduoyu.session.v1',JSON.stringify(saved)]]:[]);
+  const node=()=>({innerHTML:'',dataset:{},style:{},isConnected:true,querySelector(){return null;},querySelectorAll(){return [];},contains(){return false;},
+    setAttribute(){},removeAttribute(){},focus(){},addEventListener(){}});
+  const nodes=new Map(['#app','#overlay','#page-content'].map(key=>[key,node()])),body=node();
+  const context=vm.createContext({location:{href,search:new URL(href).search},history:{pushState(){},replaceState(){}},
+    document:{body,activeElement:body,visibilityState:'visible',querySelector:key=>nodes.get(key)||null,querySelectorAll:()=>[],addEventListener(){}},
+    localStorage:{getItem:key=>store.get(key)??null,setItem:(key,value)=>store.set(key,value)},
+    window:{addEventListener(){},removeEventListener(){},dispatchEvent(){},scrollTo(){},setInterval:()=>1,clearInterval(){}},
+    fetch:async()=>{throw new Error('不该真的联网');},Response,Headers,AbortController,AbortSignal,DOMException,Event,URL,URLSearchParams,Intl,console,TextDecoder,
+    structuredClone,crypto:{randomUUID:()=>'synthetic-id'},requestAnimationFrame(){},setTimeout:(run,ms)=>{context.waits.push(ms);return 1;},clearTimeout(){},waits:[]});
+  new vm.Script(source).runInContext(context);
+  Object.assign(context,{painted:[],errors:[],logins:[],me:{id:'public',username:'公开编辑',publicBusiness:true}});
+  const run=code=>vm.runInContext(code,context);
+  run(`resetSessionIndexes=()=>{};updateRoute=()=>{};renderShell=()=>painted.push([state.page,state.me?.id].join());
+    renderLogin=()=>logins.push(1);renderInitializationError=message=>errors.push(message);startFocusClock=openFocusFromRoute=()=>{};`);
+  return {context,run,store};
+}
+const saved={me:{id:'public',username:'公开编辑',publicBusiness:true},accounts:[],diaryPage:true};
+
+test('打开待办、碎碎念：手机里认得这个人就先画，不等网站；不认得就等核实完再画，只画一次',async()=>{
+  for(const [name,drawn] of [['todos','todos'],['focus','todos'],['notes','notes']])for(const known of [true,false]) {
+    const app=page('http://localhost/?page='+name,saved);let answer;
+    app.context.known=known;app.context.fakeApi=path=>path==='/auth/me'?new Promise(resolve=>{answer=resolve;}):
+      path==='/recordings/enabled'?Promise.resolve({enabled:true,diaryPage:true}):new Promise(()=>{});
+    app.run('api=fakeApi;useSavedOfflineIdentity=async()=>known');
+    void app.run('init()');await settle();
+    assert.deepEqual([...app.context.painted],known?[drawn+',public']:[]);
+    assert.ok(app.run('runtime.booting'),'身份没核实完，写入和别的读取先排队');
+    answer(app.context.me);await settle();
+    assert.deepEqual([...app.context.painted],[drawn+',public'],'账号列表没回来也已经能用，没有画第二遍');
+    assert.equal(app.run('runtime.booting'),null);
+  }
+});
+
+test('登录失效：忘掉存下的身份和日记，回登录页',async()=>{
+  const app=page('http://localhost/?page=todos',saved);let forgot=0;app.context.forgot=()=>{forgot++;};
+  app.context.fakeApi=async()=>{throw Object.assign(new Error('失效'),{status:401});};
+  app.run('api=fakeApi;useSavedOfflineIdentity=async()=>true;forgetBook=async()=>forgot();');await app.run('init()');
+  assert.deepEqual([app.context.logins.length,app.store.get('haoduoyu.session.v1'),forgot],[1,'',1]);
+});
+
+test('手机里有的待办读取等 10 秒，没有的等 15 秒，写入和上传不设上限',async()=>{
+  const app=page('http://localhost/?page=todos');
+  app.run("fetch=()=>new Promise(()=>{});state.me={id:'public'}");
+  for(const [path,options,waits] of [['/todos?date='+date,{},[10000]],['/diary-titles/'+date,{},[15000]],['/todos',{method:'POST',body:{}},[]],
+    ['/ai-reviews/run',{method:'POST',body:{}},[]]]) {
+    app.context.waits.length=0;app.context.path=path;app.context.options=options;
+    void app.run('sendToSite(path,options)').catch(()=>{});await settle(2);
+    assert.deepEqual([...app.context.waits].filter(ms=>ms>=10000),waits,path);
+  }
+});
+
+test('待办：手机里的先摆，网站的先到或已经动手改了就不摆',async()=>{
+  const app=page('http://localhost/?page=todos');
+  app.context.item=todo(1,'手机里的');
+  app.run(`state.me=me;state.page='todos';paintTodos=()=>painted.push(1);let give;phoneCopy=()=>new Promise(resolve=>{give=resolve;});
+    answer=()=>give({items:[item],completed_mode:'strike',preferences_version:1});`);
+  for(const [change,shown] of [['',true],['day.loaded=true',false],['day.revision++',false]]) {
+    app.context.painted.length=0;
+    app.run(`day=todoDay();day.items=[];day.loaded=false;showing=showSavedTodos(day,todoOwner());${change};answer()`);await app.run('showing');
+    assert.equal(app.run('day.items.length'),shown?1:0);assert.equal(app.context.painted.length,shown?1:0);
+  }
+});

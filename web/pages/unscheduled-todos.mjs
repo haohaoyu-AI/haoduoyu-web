@@ -4,6 +4,7 @@ import {$,e} from '../core/dom.mjs';
 import {runtime,state} from '../core/state.mjs';
 import {validTodoDate,mergeTodo,todosState,todoOwner} from '../core/todos-state.mjs';
 import {bjtDate} from '../core/format.mjs';
+import {phoneCopy} from '../core/phone-read.mjs';
 import {getOfflineRuntime} from '../offline/runtime.mjs';
 import {toast} from '../ui/toast.mjs';
 import {todoNoteField} from './todo-note-field.mjs';
@@ -236,12 +237,18 @@ function paintDueList() {
   if(list.innerHTML!==html)list.innerHTML=html;
   list.hidden=!html;
 }
+/** 先摆手机里存的那份；网站的先到、或者正在改，就不摆。 */
+async function showSavedFuture(v,key) {
+  const saved=await phoneCopy('/unscheduled-todos');
+  if(!Array.isArray(saved?.items)||v.owner!==key||owner()!==key||v.loaded||v.items.length||v.pending)return;
+  v.items=saved.items;paintUnscheduledTodos();
+}
 /** 今日 asks for the future list once, quietly, to find what is due. */
 export async function loadDueTodos() {
   // Only 今日 on today needs it.
   if(!onTodos()||state.todoPanel||(state.todoDate&&state.todoDate!==bjtDate()))return;
   const v=current(),key=v.owner;if(v.loading||v.loaded)return paintDueList();
-  v.loading=true;
+  v.loading=true;void showSavedFuture(v,key);
   try {const data=await api('/unscheduled-todos');if(v.owner!==key||owner()!==key||!Array.isArray(data.items))return;v.items=data.items;v.loaded=true;}
   catch {}
   finally {if(v.owner===key&&owner()===key){v.loading=false;paintUnscheduledTodos();}}
@@ -264,6 +271,7 @@ export async function syncFutureTodos() {
 export async function loadUnscheduledTodos() {
   if(!visible())return;
   const v=current(),key=v.owner;if(v.loading)return;v.loading=true;v.error='';paintUnscheduledTodos();
+  if(!v.loaded)void showSavedFuture(v,key);
   try {const data=await api('/unscheduled-todos');if(v.owner!==key||owner()!==key||!Array.isArray(data.items))return;
     const ids=new Set(data.items.map(item=>item.id));
     v.items=[...data.items,...Object.values(v.uncertain).map(item=>item.row).filter(item=>!ids.has(item.id))];v.loaded=true;}

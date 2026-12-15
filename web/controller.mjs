@@ -405,17 +405,26 @@ function loadRecordingFlag(initEpoch) {
 }
 // 上次核实过身份、这次又直接开在已经会「先看手机里的」那些页：先画出来，身份在后面核实。
 // 其余页面接进来时，把页面名加到这里就行。
-const localFirstPages = ["diary"];
+// 日记自己存着一份，马上就能画；待办和碎碎念按身份分开存，要先认下上次的身份（读一下本机库，很快）再画。
+const localFirstPages = ["diary", "todos", "notes"], pagesByScope = ["todos", "notes"];
+const openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
 function openFromPhone(freshLogin) {
-  const saved = freshLogin ? null : savedSession(), page = new URLSearchParams(location.search).get("page");
+  const saved = freshLogin ? null : savedSession(), page = openingPage();
   if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
   Object.assign(state, {me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage});
   let open;
   const booting = new Promise(resolve => { open = resolve; });
   runtime.booting = booting;
-  readRoute();
-  renderShell();
-  return {me: saved.me, release() { if (runtime.booting === booting) runtime.booting = null; open(); }};
+  const early = {me: saved.me, shown: false,
+    show() {
+      early.shown = true;
+      readRoute();
+      if (page !== "diary") updateRoute();
+      renderShell();
+    },
+    release() { if (runtime.booting === booting) runtime.booting = null; open(); }};
+  if (page === "diary") early.show();
+  return early;
 }
 // 网络连着但一直不回应时，账号列表最多等 10 秒，到点就用上次存的。从没存过才一直等。
 // 身份已经核实、页面也已经在用（kept）时，账号列表不管怎么没读到，都只用上次存的，不动页面，正在打的字不会丢。
@@ -452,25 +461,30 @@ function reopen() {
   forgetSession(); resetSessionIndexes(); state.me = null;
   location.reload();
 }
+function savedViews() {
+  try {
+    const views = JSON.parse(storage.get("haoduoyu.views") || "[]");
+    return Array.isArray(views) ? views.filter((v) => typeof v?.id === "string" && typeof v.name === "string" && v.filters && typeof v.
+      filters === "object" && Array.isArray(v.columns)).slice(-20) : [];
+  } catch {
+    return [];
+  }
+}
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
   const initEpoch = runtime.sessionEpoch;
   runtime.booting = runtime.identityLost = null;
   const early = openFromPhone(freshLogin);
   try {
-    try {
-      const views = JSON.parse(storage.get("haoduoyu.views") || "[]");
-      state.savedViews = Array.isArray(views) ? views.filter((v) => typeof v?.id === "string" && typeof v.name === "string" && v.filters && typeof v.
-      filters === "object" && Array.isArray(v.columns)).slice(-20) : [];
-    } catch {
-      state.savedViews = [];
-    }
+    state.savedViews = savedViews();
     const asked = api("/auth/me", {beforeSession: true});
+    asked.catch(() => {});
     const adopted = early && useSavedOfflineIdentity(early.me.id);
+    if (early && !early.shown && await adopted && initEpoch === runtime.sessionEpoch) early.show();
     const me = await asked.catch(async error => stillUsable(error) && await adopted ? early.me : Promise.reject(error));
     if (initEpoch !== runtime.sessionEpoch) return;
     // 和上次是同一个人，已经画出来的页面就不重画，正在看的不会跳走。
-    const kept = early && sameIdentity(early.me, me);
+    let kept = Boolean(early?.shown) && sameIdentity(early.me, me);
     state.me = me; runtime.identityLost = reopen;
     // 开关查询不挡住首屏。手机用本账号上次核准的录音权限，后台重新核对；直接打开日记地址时才等它。
     const flags = loadRecordingFlag(initEpoch);
@@ -479,19 +493,7 @@ async function init({ freshLogin = false } = {}) {
       renderLogin();
       return;
     }
-    // 身份核实了就放行排队的读写，不等账号列表。
-    if (kept) {
-      early.release();
-      diarySessionReady();
-      void readAgain();
-    }
-    const accounts = await readAccounts(me, kept);
-    if (!state.diaryPage && new URLSearchParams(location.search).get("page") === "diary") await flags;
-    if (initEpoch !== runtime.sessionEpoch) return;
-    state.accounts = accounts.sort((a, b) => ["toutiao", "zhihu", "wechat", "other"].indexOf(a.platform) - ["toutiao", "zhihu", "wechat",
-       "other"].indexOf(b.platform));
-    rememberSession(me, {accounts: state.accounts});
-    if (!kept) {
+    const open = () => {
       early?.release();
       readRoute();
       if (freshLogin) {
@@ -500,17 +502,42 @@ async function init({ freshLogin = false } = {}) {
       }
       updateRoute();
       renderShell();
+    };
+    const ready = () => {
+      // Auto sync takes its first change number now, alongside the page's own first reads.
+      window.dispatchEvent(new Event("haoduoyu:session-ready"));
+      startFocusClock();
+      openFocusFromRoute();
+    };
+    // 身份核实了就放行排队的读写，不等账号列表。
+    if (kept) {
+      early.release();
+      diarySessionReady();
+      void readAgain();
+    } else if (pagesByScope.includes(openingPage())) {
+      // 手机里还没存过的第一次打开：待办和碎碎念用不到账号列表，也不等它。
+      kept = true;
+      open();
     }
-    // Auto sync takes its first change number now, alongside the page's own first reads.
-    window.dispatchEvent(new Event("haoduoyu:session-ready"));
-    startFocusClock();
-    openFocusFromRoute();
+    if (kept) ready();
+    const accounts = await readAccounts(me, kept);
+    if (!state.diaryPage && new URLSearchParams(location.search).get("page") === "diary") await flags;
+    if (initEpoch !== runtime.sessionEpoch) return;
+    state.accounts = accounts.sort((a, b) => ["toutiao", "zhihu", "wechat", "other"].indexOf(a.platform) - ["toutiao", "zhihu", "wechat",
+       "other"].indexOf(b.platform));
+    rememberSession(me, {accounts: state.accounts});
+    if (!kept) {
+      open();
+      ready();
+    }
   } catch (err) {
     if (initEpoch !== runtime.sessionEpoch || err.staleSession || isRequestAbort(err)) return;
     // 手机里存的是另一个人的：忘掉那份，按核实出来的身份重新打开。
     if (early && err.code === "OFFLINE_SCOPE_CHANGED") { forgetSession(); return init(); }
-    if (err.status === 401 && !err.offlineScopeFailure) { forgetSession(); renderLogin(); }
+    if (err.status === 401 && !err.offlineScopeFailure) { forgetSession(); void forgetBook(); renderLogin(); }
     else {
+      // 还没画出来就打不开：别留着「已经是谁」，免得后台当成页面开着。
+      if (early && !early.shown) state.me = null;
       const retryAt = err.status === 429 ? retryUntil(Date.now(), err.retryAfterMs) : 0;
       let retrying = false;
       renderInitializationError(err.message, () => {

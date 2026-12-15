@@ -141,6 +141,12 @@ async function undatedSnapshot(db,owner,route) {
     return {data:overlay({items,snapshot_complete:true},route,rows,true),saved_at:snapshot.value.verified_at||null};
   });
 }
+// 整份快照里的未来待办只有文字和完成没完成，不带截止日、大概时间、重复和备注。同一条、同一版上次单独读到过的，从那份补上，
+// 不然快到期的会从今日里消失，等网站回来又冒出来。
+export function withSchedule(saved,cached) {
+  const known=new Map((cached?.data?.items||[]).map(row=>[row.id,row]));
+  return {...saved,data:{...saved.data,items:saved.data.items.map(row=>known.get(row.id)?.version===row.version?{...known.get(row.id),...row}:row)}};
+}
 async function availableSnapshot(db,owner,route,now) {
   try {
     if(route.kind==='legacy')return await legacySnapshot(db,owner,route);
@@ -205,7 +211,7 @@ export function createOfflineCache({db, getScope, now = Date.now, getGeneration 
     const saved=await availableSnapshot(db,owner,route,now);
     if(saved&&(!cached||!Number.isFinite(cached.saved_at)||saved.saved_at>=cached.saved_at)) {
       if(scope()!==owner||getGeneration()!==generation)throw missing();
-      return saved;
+      return route.kind==='unscheduled_todo'?withSchedule(saved,cached):saved;
     }
     if (!cached || cached.data === undefined) {
       const local = ['todo', 'unscheduled_todo'].includes(route.kind) ? (await entities(owner)).filter(row => row.dirty && belongs(row, route)) : [];

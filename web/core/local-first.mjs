@@ -46,20 +46,23 @@ export const localCopies = {
 };
 
 /**
- * 网络连着但一直没回应时，最多等 ms 毫秒：work(signal) 去取，到点就中断，并和没连上网一样报错，页面照样能用手机里存的。
+ * 网络连着但一直没回应时，最多等 ms 毫秒：work(signal, alive) 去取，到点就中断，并和没连上网一样报错，页面照样能用手机里存的。
+ * 内容多、网又慢的，每收到一段就叫一次 alive() 重新计时，正在下载的不会被掐断。
  * 只用来读。写入别套这个：中断了也可能已经存上，重发会变成两份。
  */
 export async function withinTime(work, ms, signal) {
   const request = new AbortController(), stop = () => request.abort();
   if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, {once:true});
-  let timer;
+  let timer, giveUp;
   const expired = new Promise((_, reject) => {
-    timer = setTimeout(() => {
+    giveUp = () => {
       reject(Object.assign(new Error('暂时无法连接网站，请检查网络后重试。'), {code:'NETWORK_UNAVAILABLE'}));
       stop();
-    }, ms);
+    };
   });
-  try { return await Promise.race([work(request.signal), expired]); }
+  const alive = () => { clearTimeout(timer); timer = setTimeout(giveUp, ms); };
+  alive();
+  try { return await Promise.race([work(request.signal, alive), expired]); }
   finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
 }
 
