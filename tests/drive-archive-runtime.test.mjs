@@ -31,7 +31,7 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
         if(!url.searchParams.has('alt')) {
           const i=hosts.indexOf(url.pathname.split('/').at(-1));
           return Response.json({name:names[i],mimeType:i?'application/vnd.google-apps.folder':'audio/mpeg',parents:[hosts[i+1]],
-            trashed:false,size:'3',capabilities:{canDownload:true},sha256Checksum:approvedSha256});
+            trashed:false,size:'3',version:'7',capabilities:{canDownload:true},sha256Checksum:approvedSha256});
         }
         if(mode!=='direct')return Response.redirect(mode==='redirect'?'https://media.googleusercontent.com/sample':
           'https://untrusted.invalid/never',302);
@@ -39,7 +39,6 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
       downloads++;
       switch(req.headers.get('range')) {
         case 'bytes=1-2':return new Response('bc',{status:206,headers:{'Content-Range':'bytes 1-2/3'}});
-        case 'bytes=5-524292':return new Response(null,{status:416,headers:{'Content-Range':'bytes */3'}});
         default:return new Response('abc');
       }
     }};

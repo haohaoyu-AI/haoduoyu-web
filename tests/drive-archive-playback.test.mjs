@@ -32,7 +32,7 @@ async function setup(t) {
   const sql=await readFile(new URL('../drizzle/0034_drive_archive.sql',import.meta.url),'utf8');
   await db.batch(sql.split('--> statement-breakpoint').map(stmt=>db.prepare(stmt.trim())));
   // 假的 Google Drive：一个放行过的声音，同目录还有文字稿和没放行的另一个声音。
-  const drive={asked:[],signed:0,body:audio,wait:()=>{},expires:3600,
+  const drive={asked:[],signed:0,body:audio,version:'7',wait:()=>{},expires:3600,
     nodes:{file1:['音频.mp3','home'],file2:['音频-02.mp3','home'],note1:['语音转文字.md','home'],
       home:['2032-01-02_合成样例','month'],month:['2032-01','category'],category:['02-课堂录音','rootdedao'],rootdedao:[roots.dedao,null]}};
   const real=globalThis.fetch;
@@ -52,7 +52,7 @@ async function setup(t) {
       return new Response(drive.body.subarray(Number(from),end+1),{status:206,headers:{'Content-Range':`bytes ${from}-${end}/${drive.body.length}`}});
     }
     return Response.json({name,parents:parent?[parent]:[],trashed:false,...(id.startsWith('file')?
-      {mimeType:'audio/mpeg',size:String(drive.body.length),sha256Checksum:hash(drive.body),capabilities:{canDownload:true}}:
+      {mimeType:'audio/mpeg',size:String(drive.body.length),version:drive.version,sha256Checksum:hash(drive.body),capabilities:{canDownload:true}}:
       {mimeType:'application/vnd.google-apps.folder'})});
   };
   t.after(()=>{globalThis.fetch=real;});
@@ -128,7 +128,7 @@ test('记下目录编号就能同时去问，首次出声少等几个来回；�
   let open=0,most=0;
   drive.wait=async()=>{most=Math.max(most,++open);await new Promise(r=>setTimeout(r,5));open--;};
   assert.equal((await play(await address(),'bytes=0-1')).status,206);
-  assert.equal(most,5,'声音、三层目录和根目录一起问');
+  assert.equal(most,5,'声音的信息、三层目录和根目录一起问');
   drive.wait=()=>{};
   drive.nodes.elsewhere=['x','y'];
   for(const [extra,status] of [[{folders:['home','elsewhere']},206],[{},404]]) {
@@ -160,6 +160,39 @@ test('地址只认放行过的那个声音：同目录的文字稿、别的声�
   // 库里的文件编号就算被换成文字稿，名字和格式也对不上。
   await db.prepare("UPDATE matrix_drive_archive SET audio_json=replace(audio_json,'\"file1\"','\"note1\"')").run();
   await assert.rejects(play(path,'bytes=0-1'),{status:404});
+});
+
+test('给出去的一定是放行的那一版：取之前就换了、取的时候换、换了又换回来，都拿不到没放行的内容',async t=>{
+  const {drive,post,decide,address,play}=await setup(t);
+  await post({items:[item]});
+  await decide('audio-approve');
+  const path=await address(),other=randomBytes(audio.length),asked=()=>drive.asked.filter(id=>id.startsWith('声音')).length;
+  const swap=(body,version)=>{drive.body=body;drive.version=version;};
+  // 已经换成等长的另一版：声音都不去取。
+  swap(other,'8');
+  await assert.rejects(play(path,'bytes=0-1'),{status:404});
+  assert.equal(asked(),0);
+  // 换回放行的那一版就能播；修订号变大不要紧，只要取的前后一样。
+  swap(audio,'9');
+  assert.deepEqual(Buffer.from(await (await play(path,'bytes=0-1')).arrayBuffer()),audio.subarray(0,2));
+  // 取的时候换成另一版，没换回来。
+  drive.wait=(id,media)=>{if(media)swap(other,'10');};
+  await assert.rejects(play(path,'bytes=0-1'),{status:404});
+  // 取的时候换成另一版，核对之前又换回来：指纹对得上，修订号对不上。
+  swap(audio,'11');
+  let taken=false;
+  drive.wait=(id,media)=>{if(media){swap(other,'12');taken=true;}else if(taken&&id==='file1')swap(audio,'13');};
+  for(const range of ['bytes=0-1','bytes=-2','bytes=0-']) {
+    taken=false;
+    swap(audio,'11');
+    await assert.rejects(play(path,range),{status:503});
+    assert.equal(taken,true);
+  }
+  // 读不到修订号就不给。
+  drive.wait=()=>{};
+  for(const version of [undefined,'',7]){swap(audio,version);await assert.rejects(play(path,'bytes=0-1'),{status:404});}
+  swap(audio,'14');
+  assert.equal((await play(path,'bytes=0-1')).status,206);
 });
 
 test('听到一半撤下，要不到下一块；取的时候撤下，这一块也不发；放回以后旧地址不复活',async t=>{

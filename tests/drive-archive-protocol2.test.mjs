@@ -68,7 +68,7 @@ test('网站取完每一块都独立核对原声的父目录、长度和 SHA-256
       }
       if(id==='a1')return Response.json({name:file.name,parents:[mode==='parent'?'wrong':'r1'],
         trashed:false,mimeType:'audio/mpeg',capabilities:{canDownload:true},
-        size:mode==='short'?'1':'4',
+        size:mode==='short'?'3':'4',version:'7',
         sha256Checksum:mode==='missing'?undefined:mode==='checksum'&&downloads?'0'.repeat(64):approvedSha256});
       return Response.json({name:names[id],parents:[parent[id]],mimeType:'application/vnd.google-apps.folder',trashed:false});
     };
@@ -78,7 +78,7 @@ test('网站取完每一块都独立核对原声的父目录、长度和 SHA-256
       assert.equal(response.status,206);
       assert.equal(await response.text(),'de');
     } else await assert.rejects(play(),{status:mode==='short'?503:404});
-    assert.equal(downloads,1);
+    assert.equal(downloads,['missing','parent'].includes(mode)?0:1);
   }
 });
 

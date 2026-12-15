@@ -16,7 +16,7 @@ const fileUrl=id=>'https://www.googleapis.com/drive/v3/files/'+encodeURIComponen
 async function googleRequest(send,url,init,media=false) {
   const headers={...init.headers};
   for(let hops=0;hops<=3;hops++) {
-    const response=await send(url,{...init,headers,redirect:'manual'}).catch(()=>{throw unavailable();});
+    const response=await send(url,{...init,headers,redirect:'manual',cache:'no-store'}).catch(()=>{throw unavailable();});
     if(![301,302,303,307,308].includes(response.status))return response;
     await response.body?.cancel();
     const location=response.headers.get('location');
@@ -81,7 +81,7 @@ async function readToken(env,config,send) {
   const {client_id,client_secret,refresh_token}=config;
   const grant=config.type==='service_account'?await serviceGrant(config):{grant_type:'refresh_token',client_id,client_secret,refresh_token};
   const response=await send(audience,{
-    method:'POST',redirect:'manual',headers:{'content-type':'application/x-www-form-urlencoded'},
+    method:'POST',redirect:'manual',cache:'no-store',headers:{'content-type':'application/x-www-form-urlencoded'},
     body:new URLSearchParams(grant).toString(),signal:AbortSignal.timeout(patience),
   });
   if(!response.ok){await response.body?.cancel();throw unavailable();}
@@ -132,17 +132,18 @@ export async function playArchiveAudio(request,env,row,file,send=fetch) {
     }
     return asked.get(id);
   }
-  // 文件本身：位置、名字、格式、下载许可和放行时的 SHA-256 都要对上。返回总长。
+  // 文件本身：位置、名字、格式、下载许可和放行时的 SHA-256 都要对上。version 是 Drive 的修订号，文件每动一次就变大，不会退回去。
   async function inspect() {
-    const info=await read(file.id,'name,parents,trashed,mimeType,size,sha256Checksum,capabilities(canDownload)');
+    const info=await read(file.id,'name,parents,trashed,mimeType,size,version,sha256Checksum,capabilities(canDownload)');
     // WebM、MP4 容器可能被 Drive 标成视频，二进制上传也可能保留通用类型。
     const mime=info.mimeType,size=Number(info.size);
     const compatible=mime?.startsWith('audio/')||mime==='application/octet-stream'||
       type==='audio/webm'&&mime==='video/webm'||type==='audio/mp4'&&mime==='video/mp4'||
       type==='audio/ogg'&&mime==='application/ogg';
     if(info.trashed!==false||info.name!==file.name||info.parents?.length!==1||info.parents[0]!==home||!compatible||
-      info.capabilities?.canDownload!==true||info.sha256Checksum!==approved||!Number.isSafeInteger(size)||size<1)throw missing();
-    return size;
+      info.capabilities?.canDownload!==true||info.sha256Checksum!==approved||!Number.isSafeInteger(size)||size<1||
+      typeof info.version!=='string'||!/^\d+$/.test(info.version))throw missing();
+    return {size,version:info.version};
   }
   async function bytes(start,end) {
     const response=await ask(fileUrl(file.id)+'?alt=media',`bytes=${start}-${end}`);
@@ -151,10 +152,13 @@ export async function playArchiveAudio(request,env,row,file,send=fetch) {
   }
   try {
     for(const id of [...folders,rootId])folder(id);
-    const start=match[1]?Number(match[1]):Math.max(0,await inspect()-Number(match[2]));
-    const part=await bytes(start,Math.min(to,start+archiveAudioChunk-1));
-    // 取完再核对，中途换过内容、挪走或收回许可都会在这里拦下。核对完之前一个字节也不发。
-    const size=await inspect();
+    // 先确认现在就是放行的那一版，再取声音，取完再确认一次，两次的修订号也要一样。
+    // 只看指纹不够：取的时候换成别的内容、核对前又换回来，指纹看不出来，修订号看得出来。核对完之前一个字节也不发。
+    const {size,version}=await inspect();
+    const start=match[1]?Number(match[1]):Math.max(0,size-Number(match[2]));
+    const end=Math.min(to,size-1,start+archiveAudioChunk-1);
+    const part=start<size?await bytes(start,end):null;
+    if((await inspect()).version!==version)throw unavailable();
     let id=home;
     for(const name of relative.split('/').reverse()) {
       const info=await folder(id);
@@ -164,7 +168,7 @@ export async function playArchiveAudio(request,env,row,file,send=fetch) {
     const root=await folder(rootId);
     if(id!==rootId||root.trashed!==false||root.mimeType!==folderType||root.name!==roots[row.source])throw missing();
     if(start>=size)return refuse(size);
-    const end=Math.min(to,size-1,start+archiveAudioChunk-1),content=`bytes ${start}-${end}/${size}`;
+    const content=`bytes ${start}-${end}/${size}`;
     if(part?.range!==content||part.data.byteLength!==end-start+1)throw unavailable();
     return new Response(part.data,{status:206,headers:{...headers,'Content-Length':String(part.data.byteLength),'Content-Range':content}});
   } finally {stop.abort();}
