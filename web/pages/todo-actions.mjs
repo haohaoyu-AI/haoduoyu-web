@@ -273,7 +273,7 @@ async function commitFutureNote(input) {
   view.noteEdit.committing=true; view.noteEdit.text=text;
   try {
     const saved=await saveNoteFresh({id:item.id,text,base:view.noteEdit.base ?? (item.note || ""),version:item.version,
-      type:'unscheduled_todo',latest:async()=>(await api('/unscheduled-todos'))?.items?.find(row=>row.id===item.id)});
+      type:'unscheduled_todo',latest:async()=>(await api('/unscheduled-todos', {patient: true}))?.items?.find(row=>row.id===item.id)});
     if(saved.changedElsewhere){
       Object.assign(item,saved.fresh); if(!saved.fresh.note)delete item.note;
       if(view.noteEdit?.id===item.id){view.noteEdit.committing=false;view.noteEdit.base=saved.fresh.note || "";}
@@ -427,7 +427,7 @@ async function submitTodoText({ form, data }) {
   button.disabled = true; message.textContent = "";
   try {
     const saved = await sendText({ id: item.id, text, base, type: future ? "unscheduled_todo" : "todo", active,
-      latest: future ? async () => (await api("/unscheduled-todos"))?.items?.find(row => row.id === item.id)
+      latest: future ? async () => (await api("/unscheduled-todos", { patient: true }))?.items?.find(row => row.id === item.id)
         : async () => (await api(`/todos?date=${encodeURIComponent(target.day.date)}`, { requireNetwork: true }))?.items?.find(row => row.id === item.id) });
     if (!active()) return;
     const row = saved.changedElsewhere ? saved.fresh : saved;

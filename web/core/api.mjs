@@ -5,6 +5,7 @@ import { sessionEnded } from "../pages/login.mjs";
 import { closeModal } from "../ui/modal.mjs";
 import { assertRequestActive, backgroundRequests, isRequestAbort, pendingGet } from "./requests.mjs";
 import { withinTime } from "./local-first.mjs";
+import { countPageRead } from "./page-reads.mjs";
 import { offlineReadRoute } from "../offline/cache.mjs";
 import { offlineRequest, canQueueEarly, captureOfflineRateLimitContext, recordOfflineRateLimit } from "../offline/runtime.mjs";
 import { parseRetryAfter, retryAfterDelay } from "./retry-after.mjs";
@@ -23,9 +24,9 @@ function apiOptions(options) {
   }
   return opts;
 }
-// 普通读取：网站超过这么久一点动静都没有，就按没连上处理。手机里有存的等 10 秒；没有存的多等 5 秒，
-// 最慢的代理光建连接就要 10 秒，别刚连上就放弃。写入、上传、录音、AI 整理都不走这里，不设上限。
-const QUIET_READ_MS = 10000, QUIET_READ_UNSAVED_MS = 15000;
+// 普通读取：网站超过这么久一点动静都没有，就按没连上处理。手机里真有能顶上的那份（离线功能带来的 stocked 会去看）才 10 秒收手；
+// 没有存货的、保存前必须先问网站的，等足一分钟：慢代理光建连接就要十来秒。写入、上传、录音、AI 整理都不走这里，不设上限。
+const QUIET_READ_MS = 10000, PATIENT_READ_MS = 60000;
 async function readingText(response, alive) {
   const reader = alive && typeof TextDecoder === "function" && response.body?.getReader?.();
   if (!reader) return response.text();
@@ -103,16 +104,16 @@ function sendToSite(path, options = {}) {
 async function readNetwork(path, options = {}) {
   const epoch = runtime.sessionEpoch, identity = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
-  const { envelope = false, context, suppressAuthRedirect = false, ...requestOptions } = options;
+  const { envelope = false, context, suppressAuthRedirect = false, stocked, patient, ...requestOptions } = options;
   const opts = apiOptions(requestOptions), method = (opts.method || "GET").toUpperCase();
   const scope = method === "GET" ? context || backgroundRequests() : null;
   const response = scope ? await pendingGet(
     path,
-    opts,
+    { ...opts, stocked: Boolean(stocked) },
     envelope,
     scope,
     (signal) => withinTime((stop, alive) => apiTransport(path, { ...opts, signal: stop }, alive),
-      offlineReadRoute(path) ? QUIET_READ_MS : QUIET_READ_UNSAVED_MS, signal)
+      stocked ? QUIET_READ_MS : PATIENT_READ_MS, signal, {stocked, patient: PATIENT_READ_MS})
   ) : await apiTransport(path, opts);
   if (scope) assertRequestActive(scope, opts.signal);
   let payload;
@@ -131,12 +132,17 @@ async function readNetwork(path, options = {}) {
   }
   return envelope ? payload : payload.data;
 }
-function api(path, {beforeSession = false, ...options} = {}) {
+// 待办、碎碎念这些页面自己的读取，从排队等身份起就算「还在读」，自动同步等它们都回来才下结论。
+const pageRead = (path, options) => (options.method || "GET").toUpperCase() === "GET" && offlineReadRoute(path);
+function api(path, options = {}) {
+  return pageRead(path, options) ? countPageRead(() => callSite(path, options)) : callSite(path, options);
+}
+function callSite(path, {beforeSession = false, ...options} = {}) {
   // 页面已按手机里存的画出来、身份还没核实完：待办和碎碎念的写入马上记进本机队列，其余写入和需要身份的读取先等着，
   // 公开内容（beforeSession）不等。
   if (runtime.booting && !beforeSession) {
     return canQueueEarly(path, options, state.me?.id).then(queued => {
-      const send = () => api(path, {...options, beforeSession: queued});
+      const send = () => callSite(path, {...options, beforeSession: queued});
       return queued ? send() : afterBooting(send);
     });
   }
@@ -145,7 +151,9 @@ function api(path, {beforeSession = false, ...options} = {}) {
     if (epoch !== runtime.sessionEpoch || identity !== (state.me?.id ?? null) || options.signal?.aborted ||
         options.context?.controller.signal.aborted) throw new DOMException('请求已取消', 'AbortError');
   };
-  return offlineRequest(path, options, sendToSite, me => {
+  // 在后台补核对（自动同步）的读取不急，等足时间，别又拿手机里的顶上。
+  const patient = options.patient || runtime.checkingPage;
+  return offlineRequest(path, patient ? {...options, patient} : options, sendToSite, me => {
     if (state.me && state.me.id === me.id) state.me = me;
     else if (state.me) runtime.identityLost?.();
   }, active, () => runtime.identityLost?.());

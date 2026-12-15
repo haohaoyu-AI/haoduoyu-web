@@ -185,6 +185,56 @@ test('429 waits for Retry-After', async () => {
   sync.stop();
 });
 
+// 页面读取的情况（core/page-reads.mjs）换成手动的。
+function staleDevice(env, {refresh}) {
+  const reads = {open: false, behind: false}, page = {reads, statuses: [], asked: 0, refreshes: 0, marker: async () => 7};
+  page.sync = createAutoSync({window: env.window, document: env.document, now: env.now, reads: () => reads,
+    markBehind: behind => { reads.behind = behind; }, readMarker: () => { page.asked++; return page.marker(); },
+    refresh: async wanted => { page.refreshes++; return refresh(page, wanted); }, onStatus: status => page.statuses.push(status)});
+  page.text = () => syncStatusText(page.statuses.at(-1), env.now());
+  page.said = () => page.statuses.some(status => /已同步/.test(syncStatusText(status, env.now())));
+  return page;
+}
+
+test('打开时拿手机里的顶上了：版本号没变也补核对一次，核对完才说已同步', async () => {
+  const env = browser(), page = staleDevice(env, {refresh: () => {}});
+  page.reads.open = true; await settle();
+  assert.deepEqual([page.asked, page.refreshes, page.said()], [1, 0, false], '页面自己还在读，先不下结论');
+  page.reads.behind = true; await env.advance(500);
+  assert.equal(page.said(), false);
+  page.reads.open = false; await env.advance(500);
+  assert.deepEqual([page.refreshes, page.text()], [1, '刚刚已同步']);
+  await env.advance(AUTO_SYNC_INTERVAL_MS * 2);
+  assert.equal(page.refreshes, 1, '核对过就不再多读');
+  page.sync.stop();
+});
+
+test('补核对时又没连上：还算没核对，隔一会儿再来；网站一答应马上补，不等下一轮', async () => {
+  const env = browser(); let up = false;
+  const page = staleDevice(env, {refresh: page => { if (!up) page.reads.behind = true; }});
+  page.reads.behind = true; await settle();
+  assert.deepEqual([page.refreshes, page.said(), page.text()], [1, false, '正在核对更新']);
+  await env.advance(15000);
+  assert.deepEqual([page.refreshes, page.said()], [2, false]);
+  up = true; page.sync.pageRead('answered'); await settle();
+  assert.deepEqual([page.refreshes, page.text()], [3, '刚刚已同步']);
+  page.sync.stop();
+});
+
+test('核对被打断或出错：不算核对过；正在问版本号时网站答应了，问完接着补', async () => {
+  const env = browser(); let answer = async () => false;
+  const page = staleDevice(env, {refresh: () => answer()});
+  page.reads.behind = true; await settle();
+  assert.deepEqual([page.reads.behind, page.said()], [true, false]);
+  answer = async () => { throw new Error('断了'); }; await env.advance(15000);
+  assert.deepEqual([page.reads.behind, page.text()], [true, '离线，稍后重试']);
+  let give; page.marker = () => new Promise(resolve => { give = () => resolve(7); }); answer = async () => {};
+  await env.fire(env.window, 'focus'); await env.advance(15000);
+  const before = page.refreshes; page.sync.pageRead('answered'); page.marker = async () => 7; give(); await settle();
+  assert.deepEqual([page.refreshes > before, page.reads.behind, page.text()], [true, false, '刚刚已同步']);
+  page.sync.stop();
+});
+
 test('status text', () => {
   const t = 10 * 3600000;
   assert.equal(syncStatusText({}, t), '');
@@ -193,4 +243,6 @@ test('status text', () => {
   assert.equal(syncStatusText({syncedAt: t - 2 * 3600000}, t), '2 小时前已同步');
   assert.equal(syncStatusText({syncedAt: t, failed: true}, t), '离线，稍后重试');
   assert.equal(syncStatusText({syncedAt: t, waiting: true}, t), '有新内容，编辑完再更新');
+  assert.equal(syncStatusText({syncedAt: t, checking: true}, t), '正在核对更新');
+  assert.equal(syncStatusText({syncedAt: t, checking: true, waiting: true}, t), '还没核对更新');
 });

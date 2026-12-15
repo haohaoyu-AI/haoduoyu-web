@@ -791,10 +791,11 @@ function todosSyncBusy() {
 }
 /** Auto sync after another device saved: update the day and 未来待办 in place, keeping drafts and focus.
  * null means this panel has no in-place update (模板) and the page is re-read instead. */
-async function syncTodosPage() {
+async function syncTodosPage(behind = false) {
   if (!todosVisible()) return true;
   if (state.todoPanel === "templates") return null;
-  const results = await Promise.all([syncFutureTodos(), state.todoPanel === "future" ? true : refreshVisibleDay()]);
+  const results = await Promise.all([syncFutureTodos(), state.todoPanel === "future" ? true : refreshVisibleDay(),
+    behind && state.todoPanel !== "future" ? loadTodoTemplates().then(() => true) : true]);
   return results.every(Boolean);
 }
 function registerTodosClock() {

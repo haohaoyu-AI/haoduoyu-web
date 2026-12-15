@@ -367,7 +367,8 @@ export async function planFutureMove(row,date,{checkReady,move,readSource,readDa
 }
 
 function timedNetwork(path,options = {}) {
-  const controller = new AbortController(), timer = setTimeout(() => controller.abort(),12000);
+  // 移动前后的核对要给足慢代理的时间；移动本身超时了会再去核对，照旧。
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(),options.method ? 12000 : 30000);
   return apiNetwork(path,{...options,signal:controller.signal}).finally(() => clearTimeout(timer));
 }
 function formatMovedDate(date) { const [,month,day] = date.split('-'); return `${Number(month)}月${Number(day)}日`; }

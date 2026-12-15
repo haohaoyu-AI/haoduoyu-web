@@ -197,6 +197,7 @@ async function renderPage({foreground = false, signal} = {}) {
   signal?.addEventListener("abort", abort, {once:true});
   const counter = $("#page-count");
   if (counter) counter.hidden = true;
+  if (!foreground) runtime.checkingPage = false;
   const hasTodos = page === "todos";
   const finishProgress = foreground ? () => {} : beginTouchProgress();
   if (!foreground) replacePageContent(pageLoading(page));
@@ -278,13 +279,18 @@ function editingCurrentPage() {
 let foregroundRead;
 // Auto sync (web/core/auto-sync.mjs) calls this after another device saved. Pages update in place where they can;
 // the rest re-read quietly, keeping scroll. Resolves false when the person is busy here, so sync waits and retries.
-export async function syncVisiblePage() {
+// behind：页面上有拿手机里存的顶上的，连没变化的也要重读一遍。
+export async function syncVisiblePage(wanted) {
+  runtime.checkingPage = true;
+  try { return await readVisiblePage(wanted); } finally { runtime.checkingPage = false; }
+}
+async function readVisiblePage({behind = false} = {}) {
   if (!state.me || foregroundRead) return !foregroundRead;
   // 网站有变化（可能是别的设备开始/结束了专注或改了标签）：顶栏专注按钮和待办上的累计跟着更新。
   void refreshFocus(); refreshTodoMeta();
   if (state.page === "settings" && state.settingsTab === "security") return true;
   if (state.page === "todos") {
-    const done = await syncTodosPage();
+    const done = await syncTodosPage(behind);
     if (done !== null) return done;
   }
   if (syncBusy() || $("#page-content")?.getAttribute("aria-busy") === "true") return false;
@@ -358,7 +364,8 @@ function loadRecordingFlag(initEpoch) {
     clearRetry();
     if (stopped || !active() || pending) return;
     const controller = pending = new AbortController();
-    const timer = setTimeout(() => controller.abort(), native ? 5000 : 10000);
+    // 网页没有定时重问，慢代理第一次就要等得起；手机录音那边 5 秒问不到会自己再问。
+    const timer = setTimeout(() => controller.abort(), native ? 5000 : 30000);
     try {
       const flag = await api('/recordings/enabled', { signal: controller.signal, beforeSession: true,
         headers: native ? { 'X-Recording-Client': 'android-v1' } : {} });
@@ -411,7 +418,8 @@ const openingPage = () => mobilePage(new URLSearchParams(location.search).get("p
 function openFromPhone(freshLogin) {
   const saved = freshLogin ? null : savedSession(), page = openingPage();
   if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
-  Object.assign(state, {me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage});
+  // 录音开关也还没问到：按「待确认」算，这几秒里说的话照样先在手机里留一份原声。
+  Object.assign(state, {me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage, recordingLibrary: state.recordingLibrary || null});
   let open;
   const booting = new Promise(resolve => { open = resolve; });
   runtime.booting = booting;

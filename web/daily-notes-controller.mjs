@@ -21,6 +21,7 @@ import {cardLabels, historyModeFor, noteCardKind, paintNoteCards, rememberHistor
 import {renderLogin} from './pages/login.mjs';
 import {getOfflineRuntime, onOfflineRuntime} from './offline/runtime.mjs';
 import {identityFingerprint} from './offline/cache.mjs';
+import {answeredFromPhone, countPageRead, isPhoneAnswer} from './core/page-reads.mjs';
 import {keepDayHead, keepLabelNames, keepNotesAnswer, savedDayHead, savedLabelNames, savedNotesOf, withKeptLabels} from './notes-phone-copy.mjs';
 import {isLocalDocument} from './offline/document.mjs';
 import {registerConflictDraftGuard, createNoteConflictDraftGuard} from './offline/conflict-draft-guards.mjs';
@@ -379,13 +380,14 @@ export function dailyNotesTransport(category, expected, active) {
     return value; };
   const noteRead = async path => {
     // 两样一起问，不一个等一个。
-    const complete = noteRequest(path); complete.catch(() => {});
+    const stop = new AbortController(), complete = noteRequest(path, {signal: stop.signal}); complete.catch(() => {});
     const cached = await request(path, {headers: {'X-Note-Labels-Version':'1'}});
+    if (isPhoneAnswer(cached)) stop.abort();
     if (isLocalDocument(cached) || cached?.entries?.some(isLocalDocument)) return cached;
     const offline = getOfflineRuntime()?.state, date = new URLSearchParams(path.split('?')[1]).get('date');
     const fromPhone = () => date && Array.isArray(cached?.entries) ? withKeptLabels(offline?.scope, category, date, cached) : cached;
     // 上面这次就没连上、拿的是手机里的：不再等第二遍。
-    if (offline?.verifiedScope === null) return fromPhone();
+    if (isPhoneAnswer(cached)) return fromPhone();
     try {
       let value = await complete;
       // 两份几乎同时出门，完整那份偶尔会早一步、漏掉刚传上去的：补问一次。
@@ -393,7 +395,7 @@ export function dailyNotesTransport(category, expected, active) {
       if (date && date === dailyNotesToday()) keepNotesAnswer(offline?.scope, category, date, value);
       return value;
     }
-    catch (error) { if (error.code === 'NETWORK_UNAVAILABLE') return fromPhone(); throw error; }
+    catch (error) { if (error.code === 'NETWORK_UNAVAILABLE') return answeredFromPhone(fromPhone()); throw error; }
   };
   const noteWrite = async (path, options) => {
     try { return await noteRequest(path, options); }
@@ -406,7 +408,7 @@ export function dailyNotesTransport(category, expected, active) {
       return request(path, {...options, offlineUnknown:true, body:legacyBody, headers:{'X-Note-Labels-Version':'1'}});
     }
   };
-  return {request, noteRequest, noteRead, noteWrite};
+  return {request, noteRequest, noteRead: path => countPageRead(() => noteRead(path)), noteWrite};
 }
 function publishNotesChange(expected, category, stores) {
   if (expected !== notesIdentityNow()) return;

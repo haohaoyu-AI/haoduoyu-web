@@ -272,7 +272,8 @@ var init_state = __esm({
       sessionEpoch: 0,
       booting: null,
       askRecordings: null,
-      identityLost: null
+      identityLost: null,
+      checkingPage: false
     };
   }
 });
@@ -1177,7 +1178,7 @@ async function runCopy(mode, work, fallback) {
     }
   });
 }
-async function withinTime(work, ms, signal) {
+async function withinTime(work, ms, signal, { stocked, patient = ms } = {}) {
   const request2 = new AbortController(), stop = () => request2.abort();
   if (signal?.aborted) stop();
   else signal?.addEventListener("abort", stop, { once: true });
@@ -1188,14 +1189,22 @@ async function withinTime(work, ms, signal) {
       stop();
     };
   });
+  let round = 0;
   const alive = () => {
+    const mine = ++round;
     clearTimeout(timer);
-    timer = setTimeout(giveUp, ms);
+    timer = setTimeout(!stocked ? giveUp : async () => {
+      const enough = await stocked();
+      if (mine !== round) return;
+      if (enough) giveUp();
+      else timer = setTimeout(giveUp, patient - ms);
+    }, ms);
   };
   alive();
   try {
     return await Promise.race([work(request2.signal, alive), expired]);
   } finally {
+    round++;
     clearTimeout(timer);
     signal?.removeEventListener("abort", stop);
   }
@@ -1240,6 +1249,54 @@ var init_local_first = __esm({
         heldKeys(prefix).forEach((key) => memory.delete(key));
       })
     };
+  }
+});
+
+// web/core/page-reads.mjs
+async function countPageRead(work) {
+  if (!pageReads.open++) {
+    slowTimer = setTimeout(() => {
+      pageReads.slow = true;
+      pageReads.tell("reading");
+    }, SLOW_READ_MS);
+    slowTimer?.unref?.();
+  }
+  try {
+    return await work();
+  } finally {
+    if (!--pageReads.open) {
+      clearTimeout(slowTimer);
+      if (pageReads.slow) {
+        pageReads.slow = false;
+        pageReads.tell("reading");
+      }
+    }
+  }
+}
+function answeredFromPhone(value) {
+  if (value && typeof value === "object") stockAnswers.add(value);
+  pageReads.behind = true;
+  pageReads.tell("behind");
+  return value;
+}
+function markPageBehind(behind) {
+  pageReads.behind = behind;
+}
+function siteAnswered() {
+  if (pageReads.behind) pageReads.tell("answered");
+}
+var pageReads, stockAnswers, SLOW_READ_MS, slowTimer, pageReadState, onPageReads, isPhoneAnswer;
+var init_page_reads = __esm({
+  "web/core/page-reads.mjs"() {
+    pageReads = { open: 0, behind: false, slow: false, tell: () => {
+    } };
+    stockAnswers = /* @__PURE__ */ new WeakSet();
+    SLOW_READ_MS = 1e3;
+    pageReadState = () => ({ open: pageReads.open > 0, behind: pageReads.behind, slow: pageReads.slow });
+    onPageReads = (tell) => {
+      pageReads.tell = tell;
+    };
+    isPhoneAnswer = (value) => Boolean(value) && typeof value === "object" && stockAnswers.has(value);
   }
 });
 
@@ -5490,6 +5547,22 @@ async function scopeProbe(context, options3 = {}) {
     return identityProbe(context, SCOPE_INDEX, options3);
   }
 }
+async function orStock(context, flight, hasStock) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, Math.max(0, (flight.began ?? context.now()) + PAGE_WAIT_MS - context.now()), LATE);
+  });
+  let first;
+  try {
+    first = await Promise.race([flight, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (first !== LATE) return first;
+  flight.catch(() => {
+  });
+  return await hasStock() ? LATE : flight;
+}
 function recentScope({ scopeReuseMs, scopeCheckedAt, now, state: state2 }) {
   const age = now() - scopeCheckedAt;
   return Boolean(scopeReuseMs && state2.identity && state2.verifiedScope && state2.verifiedScope === state2.scope && scopeCheckedAt && age >= 0 && age < scopeReuseMs);
@@ -5514,7 +5587,7 @@ async function identityProbe(context, path, options3 = {}) {
       timer = setTimeout(() => {
         reject(fail4("身份范围核实暂未完成，本机内容已保留。", "OFFLINE_NETWORK"));
         controller.abort();
-      }, 1e4);
+      }, PATIENT_PROBE_MS);
     });
     return await Promise.race([context.request(path, { ...options3, signal: controller.signal }), expired]);
   } finally {
@@ -5717,9 +5790,9 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
   state2.identity = identity5;
   context.scopeCheckedAt = context.now();
   state2.online = true;
-  context.noAnswerUntil = 0;
   onIdentity(me);
   emit2();
+  siteAnswered();
   return me;
 }
 async function useSavedIdentity(context, id2) {
@@ -5758,6 +5831,23 @@ async function invalidateIdentity(context, { forget = false, drop = false } = {}
   });
   emit2();
 }
+function useOffline(context, saved) {
+  const { state: state2, emit: emit2 } = context;
+  state2.scope = saved.scope;
+  state2.identity = safeIdentity(saved.identity);
+  state2.online = false;
+  state2.phase = "offline";
+  emit2();
+  return { ...state2.identity, offlineIdentity: true };
+}
+async function identityOrSaved(context) {
+  const generation = context.generation;
+  let saved;
+  const me = await orStock(context, context.verify(), async () => Boolean(saved = await savedIdentity(context)));
+  if (me !== LATE) return me;
+  if (generation !== context.generation) throw fail4("身份核实已过期。", "OFFLINE_SCOPE_CHANGED");
+  return useOffline(context, saved);
+}
 async function checkScope(context, verify, invalidate) {
   const { state: state2 } = context;
   if (!state2.identity || !state2.verifiedScope) return verify();
@@ -5771,6 +5861,7 @@ async function checkScope(context, verify, invalidate) {
       throw fail4("身份范围已变化，本机内容与队列已保留。", "OFFLINE_SCOPE_CHANGED");
     }
     context.scopeCheckedAt = context.now();
+    siteAnswered();
     return state2.identity;
   } catch (error2) {
     if (generation !== context.generation || state2.scope !== owner2) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
@@ -5784,7 +5875,7 @@ function identityActions(context) {
   const invalidate = (options3) => invalidateIdentity(context, options3);
   const adopt = (me, index, generation) => adoptIdentity(context, me, index, generation, invalidate);
   async function authenticate(options3 = {}) {
-    const generation = context.generation, scoped2 = new AbortController(), began = context.now();
+    const generation = context.generation, scoped2 = new AbortController();
     let liveIdentity = null;
     try {
       const meAnswer = identityProbe(context, "/auth/me", options3);
@@ -5823,13 +5914,7 @@ function identityActions(context) {
         context.onIdentityLost();
         throw fail4("当前身份已变化，请联网核实后重新打开。", "OFFLINE_SCOPE_CHANGED");
       }
-      state2.scope = cached.scope;
-      state2.identity = safeIdentity(cached.identity);
-      state2.online = false;
-      if (context.now() - began > 5e3) context.noAnswerUntil = context.now() + 2e3;
-      state2.phase = "offline";
-      emit2();
-      return { ...state2.identity, offlineIdentity: true };
+      return useOffline(context, cached);
     }
   }
   function verify() {
@@ -5837,6 +5922,7 @@ function identityActions(context) {
       const flight = authenticate().finally(() => {
         if (context.authFlight === flight) context.authFlight = null;
       });
+      flight.began = context.now();
       context.authFlight = flight;
     }
     return context.authFlight;
@@ -5848,6 +5934,7 @@ function identityActions(context) {
       const flight = verifyScopeOnce().finally(() => {
         if (context.scopeFlight === flight) context.scopeFlight = null;
       });
+      flight.began = context.authFlight?.began ?? context.now();
       context.scopeFlight = flight;
     }
     return context.scopeFlight;
@@ -6116,7 +6203,7 @@ async function readCachedOffline(context, path, guard) {
     const value = await context.memos.project(path);
     guard();
     await context.refresh();
-    return value;
+    return answeredFromPhone(value);
   }
   const cached = await cache2.read(path);
   const kind = offlineReadRoute(path).kind;
@@ -6124,18 +6211,22 @@ async function readCachedOffline(context, path, guard) {
   if (kind === "todo") state2.partial = cached.data.offline_partial === true;
   const data3 = ["legacy", ...!features.notes ? ["note_entries", "note_entry"] : [], "memos", "memo_note"].includes(kind) ? { ...cached.data, can_edit: false, ...Array.isArray(cached.data.entries) ? { entries: cached.data.entries.map((entry) => ({ ...entry, can_edit: false })) } : {} } : cached.data;
   await context.refresh();
-  return data3;
+  return answeredFromPhone(data3);
+}
+function phoneStock(context, path) {
+  const memo = context.features.memos && memoRoute(path);
+  return (memo ? context.memos.project(path) : context.cache.read(path).then((row) => row.data)).then((value) => Boolean(value) && !value.offline_partial, () => false);
 }
 async function offlineDispatch(context, mutate, path, input = {}, readRetried = false) {
-  const { state: state2, cache: cache2, features } = context;
+  const { state: state2, features } = context;
   const { offlineGuard: guard = () => {
-  }, requireNetwork = false, ...options3 } = input;
+  }, requireNetwork = false, patient = false, ...options3 } = input;
   guard();
   const method2 = (options3.method || "GET").toUpperCase(), route2 = writableRoute(path, options3, features);
   const memo = features.memos && memoRoute(path);
   const noteRoute = noteMutationRoute(path, options3, features);
   if (noteRoute) return context.noteMutations.mutate(path, options3, noteRoute, guard);
-  if (path === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context.authenticate(options3) : context.verify();
+  if (path === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context.authenticate(options3) : identityOrSaved(context);
   if (["/auth/login", "/auth/logout"].includes(path) && method2 === "POST") {
     const value = await context.request(path, labelRequestOptions(path, options3, features));
     await context.invalidate({ forget: true, drop: path === "/auth/logout" });
@@ -6145,20 +6236,24 @@ async function offlineDispatch(context, mutate, path, input = {}, readRetried = 
   if (memo && method2 === "PUT") return mutateMemo(context, path, options3, guard);
   if (method2 !== "GET" || !offlineReadRoute(path)) return unmanaged(context, path, options3, guard);
   if (offlineReadRoute(path).kind === "todo") context.lastTodoPath = path;
-  if (!requireNetwork && context.noAnswerUntil > context.now()) {
-    try {
-      return await readCachedOffline(context, path, guard);
-    } catch (error2) {
-      if (error2.code !== "OFFLINE_CACHE_MISS") throw error2;
-    }
-  }
+  return managedRead(context, path, options3, guard, { requireNetwork, patient }, () => readRetried ? null : offlineDispatch(context, mutate, path, input, true));
+}
+async function managedRead(context, path, options3, guard, { requireNetwork, patient }, again) {
+  const { state: state2, cache: cache2, features } = context, memo = features.memos && memoRoute(path);
+  const stocked = requireNetwork || patient ? void 0 : () => phoneStock(context, path);
   try {
-    if (context.online() && state2.identity) await context.verifyScope();
+    if (context.online() && state2.identity) {
+      const flight = context.verifyScope();
+      if (await (stocked ? orStock(context, flight, stocked) : flight) === LATE) {
+        guard();
+        return readCachedOffline(context, path, guard);
+      }
+    }
     guard();
     const owner2 = state2.scope, generation = context.generation;
     const baseline = owner2 ? await (memo ? context.memos.fence(path) : cache2.fence(path)) : void 0;
     guard();
-    const value = await context.request(path, labelRequestOptions(path, options3, features));
+    const value = await context.request(path, { ...labelRequestOptions(path, options3, features), ...stocked ? { stocked } : {} });
     guard();
     if (owner2 !== state2.scope || generation !== context.generation) throw fail4("身份范围已变化，本次读取已取消。", "OFFLINE_SCOPE_CHANGED");
     if (offlineReadRoute(path).kind === "todo") state2.partial = false;
@@ -6170,7 +6265,10 @@ async function offlineDispatch(context, mutate, path, input = {}, readRetried = 
       await context.invalidate({ forget: true });
       throw error2;
     }
-    if (error2.code === "OFFLINE_CACHE_CHANGED" && !readRetried) return offlineDispatch(context, mutate, path, input, true);
+    if (error2.code === "OFFLINE_CACHE_CHANGED") {
+      const retried = again();
+      if (retried) return retried;
+    }
     if (requireNetwork || !networkFailure(error2)) throw error2;
     return readCachedOffline(context, path, guard);
   }
@@ -6535,7 +6633,7 @@ async function offlineRequest(path, options3, request2, onIdentity, assertActive
   const value = await runtime2.call(path, { ...opts, offlineGuard: assertActive });
   return envelope2 ? { data: value } : value;
 }
-var READ_PAUSE_MAX_MS, OFFLINE_FEATURES, scopePattern, uuidPattern5, networkFailure, fail4, today, offlineError, SCOPE_INDEX, SCOPE_ONLY, singleton, initialization, readyListeners, queuedWrite;
+var READ_PAUSE_MAX_MS, OFFLINE_FEATURES, scopePattern, uuidPattern5, networkFailure, fail4, today, offlineError, SCOPE_INDEX, SCOPE_ONLY, PATIENT_PROBE_MS, PAGE_WAIT_MS, LATE, savedIdentity, singleton, initialization, readyListeners, queuedWrite;
 var init_runtime = __esm({
   "web/offline/runtime.mjs"() {
     init_db();
@@ -6549,6 +6647,7 @@ var init_runtime = __esm({
     init_forget();
     init_memos();
     init_retry_after();
+    init_page_reads();
     READ_PAUSE_MAX_MS = 15 * 6e4;
     OFFLINE_FEATURES = Object.freeze({ todos: true, notes: true, memos: true, snapshotV2: true, labelsV1: true });
     scopePattern = /^[a-f0-9]{64}$/;
@@ -6558,6 +6657,8 @@ var init_runtime = __esm({
     today = (now) => new Date(now() + 8 * 36e5).toISOString().slice(0, 10);
     offlineError = () => fail4("当前离线，此操作需联网；输入内容已保留。", "OFFLINE_NETWORK");
     SCOPE_INDEX = "/workbench-snapshot/index", SCOPE_ONLY = "/workbench-snapshot/scope";
+    PATIENT_PROBE_MS = 3e4, PAGE_WAIT_MS = 1e4, LATE = /* @__PURE__ */ Symbol("late");
+    savedIdentity = (context) => context.cache.readIdentity().then((saved) => saved?.identity && scopePattern.test(saved.scope) ? saved : null, () => null);
     singleton = null, initialization = null;
     readyListeners = /* @__PURE__ */ new Set();
     queuedWrite = (path, options3) => Boolean(writableRoute(path, options3, OFFLINE_FEATURES) || noteMutationRoute(path, options3, OFFLINE_FEATURES) || OFFLINE_FEATURES.memos && memoRoute(path) && options3.method?.toUpperCase() === "PUT");
@@ -6796,18 +6897,19 @@ function sendToSite(path, options3 = {}) {
 async function readNetwork(path, options3 = {}) {
   const epoch = runtime.sessionEpoch, identity5 = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
-  const { envelope: envelope2 = false, context, suppressAuthRedirect = false, ...requestOptions } = options3;
+  const { envelope: envelope2 = false, context, suppressAuthRedirect = false, stocked, patient, ...requestOptions } = options3;
   const opts = apiOptions(requestOptions), method2 = (opts.method || "GET").toUpperCase();
   const scope = method2 === "GET" ? context || backgroundRequests() : null;
   const response = scope ? await pendingGet(
     path,
-    opts,
+    { ...opts, stocked: Boolean(stocked) },
     envelope2,
     scope,
     (signal) => withinTime(
       (stop, alive) => apiTransport(path, { ...opts, signal: stop }, alive),
-      offlineReadRoute(path) ? QUIET_READ_MS : QUIET_READ_UNSAVED_MS,
-      signal
+      stocked ? QUIET_READ_MS : PATIENT_READ_MS,
+      signal,
+      { stocked, patient: PATIENT_READ_MS }
     )
   ) : await apiTransport(path, opts);
   if (scope) assertRequestActive(scope, opts.signal);
@@ -6826,10 +6928,13 @@ async function readNetwork(path, options3 = {}) {
   }
   return envelope2 ? payload : payload.data;
 }
-function api(path, { beforeSession = false, ...options3 } = {}) {
+function api(path, options3 = {}) {
+  return pageRead(path, options3) ? countPageRead(() => callSite(path, options3)) : callSite(path, options3);
+}
+function callSite(path, { beforeSession = false, ...options3 } = {}) {
   if (runtime.booting && !beforeSession) {
     return canQueueEarly(path, options3, state.me?.id).then((queued) => {
-      const send = () => api(path, { ...options3, beforeSession: queued });
+      const send = () => callSite(path, { ...options3, beforeSession: queued });
       return queued ? send() : afterBooting(send);
     });
   }
@@ -6837,12 +6942,13 @@ function api(path, { beforeSession = false, ...options3 } = {}) {
   const active6 = () => {
     if (epoch !== runtime.sessionEpoch || identity5 !== (state.me?.id ?? null) || options3.signal?.aborted || options3.context?.controller.signal.aborted) throw new DOMException("请求已取消", "AbortError");
   };
-  return offlineRequest(path, options3, sendToSite, (me) => {
+  const patient = options3.patient || runtime.checkingPage;
+  return offlineRequest(path, patient ? { ...options3, patient } : options3, sendToSite, (me) => {
     if (state.me && state.me.id === me.id) state.me = me;
     else if (state.me) runtime.identityLost?.();
   }, active6, () => runtime.identityLost?.());
 }
-var QUIET_READ_MS, QUIET_READ_UNSAVED_MS;
+var QUIET_READ_MS, PATIENT_READ_MS, pageRead;
 var init_api = __esm({
   "web/core/api.mjs"() {
     init_toast();
@@ -6852,11 +6958,13 @@ var init_api = __esm({
     init_modal();
     init_requests();
     init_local_first();
+    init_page_reads();
     init_cache();
     init_runtime();
     init_retry_after();
     init_touch_feedback();
-    QUIET_READ_MS = 1e4, QUIET_READ_UNSAVED_MS = 15e3;
+    QUIET_READ_MS = 1e4, PATIENT_READ_MS = 6e4;
+    pageRead = (path, options3) => (options3.method || "GET").toUpperCase() === "GET" && offlineReadRoute(path);
   }
 });
 
@@ -7432,7 +7540,7 @@ async function commandCandidates(dayItems = []) {
   const today2 = dayItems.filter((row) => !row.deleted_at && !row.completed).map((row) => ({ row, item: { id: row.id, text: row.text, where: "today", date: row.date } }));
   let future = [];
   try {
-    const data3 = await api("/unscheduled-todos");
+    const data3 = await api("/unscheduled-todos", { patient: true });
     future = (data3.items || []).filter((row) => !row.deleted_at && !row.deleted && !row.completed).map((row) => ({ row, item: { id: row.id, text: row.text, where: "future", ...row.period ? { period: row.period } : {} } }));
   } catch {
   }
@@ -8250,7 +8358,7 @@ async function planFutureMove(row, date2, { checkReady, move, readSource, readDa
   return result.state === "retryable" ? { state: "unknown" } : result;
 }
 function timedNetwork(path, options3 = {}) {
-  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 12e3);
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), options3.method ? 12e3 : 3e4);
   return apiNetwork(path, { ...options3, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
 function formatMovedDate(date2) {
@@ -10083,7 +10191,7 @@ async function commitFutureNote(input) {
       base: view4.noteEdit.base ?? (item.note || ""),
       version: item.version,
       type: "unscheduled_todo",
-      latest: async () => (await api("/unscheduled-todos"))?.items?.find((row) => row.id === item.id)
+      latest: async () => (await api("/unscheduled-todos", { patient: true }))?.items?.find((row) => row.id === item.id)
     });
     if (saved.changedElsewhere) {
       Object.assign(item, saved.fresh);
@@ -10267,7 +10375,7 @@ async function submitTodoText({ form, data: data3 }) {
       base,
       type: future ? "unscheduled_todo" : "todo",
       active: active6,
-      latest: future ? async () => (await api("/unscheduled-todos"))?.items?.find((row2) => row2.id === item.id) : async () => (await api(`/todos?date=${encodeURIComponent(target.day.date)}`, { requireNetwork: true }))?.items?.find((row2) => row2.id === item.id)
+      latest: future ? async () => (await api("/unscheduled-todos", { patient: true }))?.items?.find((row2) => row2.id === item.id) : async () => (await api(`/todos?date=${encodeURIComponent(target.day.date)}`, { requireNetwork: true }))?.items?.find((row2) => row2.id === item.id)
     });
     if (!active6()) return;
     const row = saved.changedElsewhere ? saved.fresh : saved;
@@ -11285,10 +11393,14 @@ function todosSyncBusy() {
   if (field2?.matches?.("input:not([type=checkbox]):not([type=radio]),textarea,[contenteditable=true]") && (field2.value ?? field2.textContent)) return true;
   return futureTodosBusy() || state.todoPanel !== "future" && !todoDaySelection();
 }
-async function syncTodosPage() {
+async function syncTodosPage(behind = false) {
   if (!todosVisible()) return true;
   if (state.todoPanel === "templates") return null;
-  const results = await Promise.all([syncFutureTodos(), state.todoPanel === "future" ? true : refreshVisibleDay()]);
+  const results = await Promise.all([
+    syncFutureTodos(),
+    state.todoPanel === "future" ? true : refreshVisibleDay(),
+    behind && state.todoPanel !== "future" ? loadTodoTemplates().then(() => true) : true
+  ]);
   return results.every(Boolean);
 }
 function registerTodosClock() {
@@ -17886,7 +17998,7 @@ async function markIdea(id2, to) {
   marking.add(id2);
   paint2();
   try {
-    const note = await api(`/note-entries/${encodeURIComponent(id2)}`);
+    const note = await api(`/note-entries/${encodeURIComponent(id2)}`, { patient: true });
     const text = markedIdeaText(note.text, to, bjtDate());
     if (text !== note.text) await api(`/note-entries/${encodeURIComponent(id2)}`, {
       method: "PUT",
@@ -19002,21 +19114,22 @@ function dailyNotesTransport(category, expected, active6) {
     return value;
   };
   const noteRead = async (path) => {
-    const complete = noteRequest(path);
+    const stop = new AbortController(), complete = noteRequest(path, { signal: stop.signal });
     complete.catch(() => {
     });
     const cached = await request2(path, { headers: { "X-Note-Labels-Version": "1" } });
+    if (isPhoneAnswer(cached)) stop.abort();
     if (isLocalDocument(cached) || cached?.entries?.some(isLocalDocument)) return cached;
     const offline = getOfflineRuntime()?.state, date2 = new URLSearchParams(path.split("?")[1]).get("date");
     const fromPhone = () => date2 && Array.isArray(cached?.entries) ? withKeptLabels(offline?.scope, category, date2, cached) : cached;
-    if (offline?.verifiedScope === null) return fromPhone();
+    if (isPhoneAnswer(cached)) return fromPhone();
     try {
       let value = await complete;
       if (olderThan(value, cached)) value = await noteRequest(path);
       if (date2 && date2 === dailyNotesToday()) keepNotesAnswer(offline?.scope, category, date2, value);
       return value;
     } catch (error2) {
-      if (error2.code === "NETWORK_UNAVAILABLE") return fromPhone();
+      if (error2.code === "NETWORK_UNAVAILABLE") return answeredFromPhone(fromPhone());
       throw error2;
     }
   };
@@ -19032,7 +19145,7 @@ function dailyNotesTransport(category, expected, active6) {
       return request2(path, { ...options3, offlineUnknown: true, body: legacyBody, headers: { "X-Note-Labels-Version": "1" } });
     }
   };
-  return { request: request2, noteRequest, noteRead, noteWrite };
+  return { request: request2, noteRequest, noteRead: (path) => countPageRead(() => noteRead(path)), noteWrite };
 }
 function publishNotesChange(expected, category, stores) {
   if (expected !== notesIdentityNow()) return;
@@ -20707,6 +20820,7 @@ var init_daily_notes_controller = __esm({
     init_login();
     init_runtime();
     init_cache();
+    init_page_reads();
     init_notes_phone_copy();
     init_document();
     init_conflict_draft_guards();
@@ -21155,6 +21269,70 @@ var init_workbench = __esm({
 });
 
 // web/core/auto-sync.mjs
+function syncSteps(page, { readMarker: readMarker2, refresh: refresh2, editing, reads: reads3, markBehind, now, defer }) {
+  async function apply() {
+    if (page.wanted === null) return;
+    if (reads3().open) {
+      defer(apply, SETTLE_MS);
+      return;
+    }
+    if (editing()) {
+      defer(apply);
+      return;
+    }
+    const target = page.wanted, { behind } = reads3();
+    let done3 = false;
+    markBehind(false);
+    try {
+      done3 = await refresh2({ behind }) !== false;
+    } finally {
+      if (!done3 && behind) markBehind(true);
+    }
+    if (!done3) {
+      defer(apply, INTERRUPTED_MS);
+      return;
+    }
+    if (reads3().behind) {
+      page.wanted = null;
+      return;
+    }
+    page.seen = target;
+    if (page.wanted === target) page.wanted = null;
+    page.syncedAt = now();
+  }
+  function settle() {
+    if (reads3().open) {
+      defer(settle, SETTLE_MS);
+      return;
+    }
+    if (reads3().behind) {
+      page.wanted = page.seen;
+      return apply();
+    }
+    page.syncedAt = now();
+  }
+  async function compare3() {
+    const revision2 = await readMarker2();
+    page.failed = false;
+    if (revision2 === void 0) {
+      page.lastCheck = -Infinity;
+      page.signedOut = true;
+      return;
+    }
+    page.signedOut = false;
+    if (page.seen === null && !page.missed) {
+      page.seen = revision2;
+      return settle();
+    }
+    if (revision2 !== page.seen || reads3().behind) {
+      page.wanted = revision2;
+      return apply();
+    }
+    page.wanted = null;
+    page.syncedAt = now();
+  }
+  return { compare: compare3 };
+}
 function createAutoSync({
   window: window2,
   document: document2,
@@ -21162,6 +21340,9 @@ function createAutoSync({
   refresh: refresh2,
   editing = () => false,
   onStatus = () => {
+  },
+  reads: reads3 = () => ({}),
+  markBehind = () => {
   },
   now = Date.now,
   interval = AUTO_SYNC_INTERVAL_MS,
@@ -21172,61 +21353,33 @@ function createAutoSync({
     id2?.unref?.();
     return id2;
   };
-  let seen = null, missed = false, wanted = null, syncedAt = 0, lastCheck = -Infinity, retryAt = 0, failed = false;
-  let running = null, timer = 0, deferTimer = 0, stopped = false, signedOut = false;
+  const page = { seen: null, missed: false, wanted: null, syncedAt: 0, lastCheck: -Infinity, failed: false, signedOut: false };
+  let running = null, again = false, timer = 0, deferTimer = 0, stopped = false, retryAt = 0;
   const visible3 = () => document2.visibilityState !== "hidden";
-  const status = () => onStatus({ syncedAt, failed, waiting: wanted !== null });
+  const status = () => {
+    const { behind = false, slow = false } = reads3();
+    onStatus({ syncedAt: page.syncedAt, failed: page.failed, waiting: page.wanted !== null && !running, checking: behind || slow });
+  };
+  const missedCheck = () => {
+    page.failed = true;
+    page.missed ||= page.seen === null;
+  };
   function schedule() {
     timers.clearTimeout(timer);
     timer = 0;
     if (!stopped && visible3()) timer = later(() => {
       void check2("interval");
-    }, interval);
+    }, reads3().behind ? Math.min(INTERRUPTED_MS, interval) : interval);
   }
-  function defer(delay = DEFER_MS) {
+  function defer(step, delay = DEFER_MS) {
     timers.clearTimeout(deferTimer);
     deferTimer = 0;
     if (!stopped && visible3()) deferTimer = later(() => {
       deferTimer = 0;
-      void run(apply);
+      void run(step);
     }, delay);
   }
-  async function apply() {
-    if (wanted === null) return;
-    if (editing()) {
-      defer();
-      return;
-    }
-    const target = wanted;
-    if (await refresh2() === false) {
-      defer(INTERRUPTED_MS);
-      return;
-    }
-    seen = target;
-    if (wanted === target) wanted = null;
-    syncedAt = now();
-  }
-  async function compare3() {
-    const revision2 = await readMarker2();
-    failed = false;
-    if (revision2 === void 0) {
-      lastCheck = -Infinity;
-      signedOut = true;
-      return;
-    }
-    signedOut = false;
-    if (seen === null && !missed) {
-      seen = revision2;
-      syncedAt = now();
-      return;
-    }
-    if (revision2 !== seen) {
-      wanted = revision2;
-      return apply();
-    }
-    wanted = null;
-    syncedAt = now();
-  }
+  const { compare: compare3 } = syncSteps(page, { readMarker: readMarker2, refresh: refresh2, editing, reads: reads3, markBehind, now, defer });
   function run(step) {
     if (running || stopped || !visible3()) return running;
     running = (async () => {
@@ -21234,14 +21387,17 @@ function createAutoSync({
         await step();
       } catch (error2) {
         if (error2?.name === "AbortError") return;
-        failed = true;
-        missed ||= seen === null;
+        missedCheck();
         retryAt = now() + Math.max(0, Number(error2?.retryAfterMs) || 0);
       } finally {
         running = null;
-        if (!stopped && !signedOut) {
+        if (!stopped && !page.signedOut) {
           status();
           schedule();
+        }
+        if (again) {
+          again = false;
+          recheck();
         }
       }
     })();
@@ -21256,52 +21412,68 @@ function createAutoSync({
       return;
     }
     const time3 = now();
-    if (reason !== "interval" && time3 - lastCheck < TRIGGER_GAP_MS || time3 < retryAt) {
+    if (reason !== "interval" && time3 - page.lastCheck < TRIGGER_GAP_MS || time3 < retryAt) {
       if (!running) schedule();
       return;
     }
     if (window2.navigator?.onLine === false) {
-      failed = true;
-      missed ||= seen === null;
+      missedCheck();
       status();
       schedule();
       return;
     }
-    lastCheck = time3;
+    page.lastCheck = time3;
     return run(compare3);
   }
+  function recheck() {
+    if (stopped || page.signedOut || !visible3() || now() < retryAt) return;
+    if (running) {
+      again = true;
+      return;
+    }
+    page.lastCheck = now();
+    void run(compare3);
+  }
+  function pageRead2(event) {
+    if (event === "answered") return recheck();
+    if (stopped || running || page.signedOut) return;
+    status();
+    if (event === "behind") schedule();
+  }
+  const stopWaking = wakeUps(window2, document2, (type) => {
+    void check2(type);
+  }, () => {
+    page.failed = true;
+    status();
+  });
+  void check2("start");
+  return {
+    check: () => check2("manual"),
+    pageRead: pageRead2,
+    stop() {
+      stopped = true;
+      timers.clearTimeout(timer);
+      timers.clearTimeout(deferTimer);
+      stopWaking();
+    }
+  };
+}
+function wakeUps(window2, document2, wake, offline) {
   const listeners2 = [
     [window2, "focus"],
     [window2, "online"],
     [window2, "pageshow"],
     [document2, "visibilitychange"],
     [document2, "resume"]
-  ].map(([target, type]) => {
-    const handler = () => {
-      void check2(type);
-    };
-    target.addEventListener(type, handler);
-    return () => target.removeEventListener(type, handler);
-  });
-  const offline = () => {
-    failed = true;
-    status();
-  };
-  window2.addEventListener("offline", offline);
-  void check2("start");
-  return {
-    check: () => check2("manual"),
-    stop() {
-      stopped = true;
-      timers.clearTimeout(timer);
-      timers.clearTimeout(deferTimer);
-      for (const remove of listeners2) remove();
-      window2.removeEventListener("offline", offline);
-    }
+  ].map(([target, type]) => [target, type, () => wake(type)]).concat([[window2, "offline", offline]]);
+  for (const [target, type, handler] of listeners2) target.addEventListener(type, handler);
+  return () => {
+    for (const [target, type, handler] of listeners2) target.removeEventListener(type, handler);
   };
 }
-function syncStatusText({ syncedAt = 0, failed = false, waiting = false } = {}, time3 = Date.now()) {
+function syncStatusText({ syncedAt = 0, failed = false, waiting = false, checking: checking2 = false } = {}, time3 = Date.now()) {
   if (failed) return "离线，稍后重试";
+  if (checking2) return waiting ? "还没核对更新" : "正在核对更新";
   if (waiting) return "有新内容，编辑完再更新";
   if (!syncedAt) return "";
   const minutes = Math.floor(Math.max(0, time3 - syncedAt) / 6e4);
@@ -21310,12 +21482,13 @@ function syncStatusText({ syncedAt = 0, failed = false, waiting = false } = {}, 
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours} 小时前已同步` : "一天前已同步";
 }
-var AUTO_SYNC_INTERVAL_MS, TRIGGER_GAP_MS, DEFER_MS, INTERRUPTED_MS;
+var AUTO_SYNC_INTERVAL_MS, TRIGGER_GAP_MS, DEFER_MS, INTERRUPTED_MS, SETTLE_MS;
 var init_auto_sync = __esm({
   "web/core/auto-sync.mjs"() {
     AUTO_SYNC_INTERVAL_MS = 6e4;
     TRIGGER_GAP_MS = 5e3;
     DEFER_MS = 2e3, INTERRUPTED_MS = 15e3;
+    SETTLE_MS = 500;
   }
 });
 
@@ -26006,6 +26179,7 @@ async function renderPage({ foreground = false, signal } = {}) {
   signal?.addEventListener("abort", abort, { once: true });
   const counter = $("#page-count");
   if (counter) counter.hidden = true;
+  if (!foreground) runtime.checkingPage = false;
   const hasTodos = page === "todos";
   const finishProgress = foreground ? () => {
   } : beginTouchProgress();
@@ -26078,13 +26252,21 @@ function editingCurrentPage() {
   if (state.page === "notes") return notesSyncBusy();
   return Array.from(document.querySelectorAll("#main textarea,#main input:is([type=text],[type=search],:not([type]))")).some((field2) => field2.offsetParent !== null && field2.value !== field2.defaultValue);
 }
-async function syncVisiblePage() {
+async function syncVisiblePage(wanted) {
+  runtime.checkingPage = true;
+  try {
+    return await readVisiblePage(wanted);
+  } finally {
+    runtime.checkingPage = false;
+  }
+}
+async function readVisiblePage({ behind = false } = {}) {
   if (!state.me || foregroundRead) return !foregroundRead;
   void refreshFocus();
   refreshTodoMeta();
   if (state.page === "settings" && state.settingsTab === "security") return true;
   if (state.page === "todos") {
-    const done3 = await syncTodosPage();
+    const done3 = await syncTodosPage(behind);
     if (done3 !== null) return done3;
   }
   if (syncBusy() || $("#page-content")?.getAttribute("aria-busy") === "true") return false;
@@ -26159,7 +26341,7 @@ function loadRecordingFlag(initEpoch) {
     clearRetry();
     if (stopped || !active6() || pending) return;
     const controller = pending = new AbortController();
-    const timer = setTimeout(() => controller.abort(), native ? 5e3 : 1e4);
+    const timer = setTimeout(() => controller.abort(), native ? 5e3 : 3e4);
     try {
       const flag = await api("/recordings/enabled", {
         signal: controller.signal,
@@ -26207,7 +26389,7 @@ function loadRecordingFlag(initEpoch) {
 function openFromPhone(freshLogin) {
   const saved = freshLogin ? null : savedSession(), page = openingPage();
   if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
-  Object.assign(state, { me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage });
+  Object.assign(state, { me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage, recordingLibrary: state.recordingLibrary || null });
   let open;
   const booting = new Promise((resolve) => {
     open = resolve;
@@ -26428,13 +26610,20 @@ init_auto_sync();
 init_sync_status();
 init_retry_after();
 init_state();
+init_local_first();
+init_page_reads();
 init_controller();
 var ticker = 0;
 async function readMarker() {
   if (!state.me) return void 0;
   let response;
   try {
-    response = await fetch("/api/v1/sync-marker", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/json" } });
+    response = await withinTime((signal) => fetch("/api/v1/sync-marker", {
+      credentials: "same-origin",
+      cache: "no-store",
+      signal,
+      headers: { Accept: "application/json" }
+    }), 3e4);
   } catch {
     throw new Error("offline");
   }
@@ -26453,9 +26642,12 @@ function startAutoSync() {
     readMarker,
     timers: globalThis,
     refresh: syncVisiblePage,
+    reads: () => ({ ...pageReadState(), ...runtime.booting ? { open: true } : {} }),
+    markBehind: markPageBehind,
     editing: () => Boolean(state.me) && syncBusy(),
     onStatus: paintSyncStatus
   });
+  onPageReads((event) => sync.pageRead(event));
   const tick2 = () => {
     clearTimeout(ticker);
     ticker = 0;
