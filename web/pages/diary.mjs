@@ -67,8 +67,10 @@ function archiveEntry(entry) {
   const title = diaryHeading(entry.title);
   const points = score == null ? '没打分' : `<b>${e(score)}</b> 分${scoreWords[score-1] ? ' · ' + scoreWords[score-1] : ''}`;
   const text = diaryText(entry.body,title);
+  const content = entry.waiting ? '<p class="muted">正在读正文…</p>' :
+    entry.missing ? '<p class="muted">这篇正文还没存到手机里，连上网再看。</p>' : body(text);
   return `<article data-entry="${e(id)}"><div class="dj-score">${points}</div>
-    ${title ? `<h2 class="dj-title">${e(title)}</h2>` : ''}${entry.waiting ? '<p class="muted">正在读正文…</p>' : body(text)}</article>`;
+    ${title ? `<h2 class="dj-title">${e(title)}</h2>` : ''}${content}</article>`;
 }
 function driveLink(entry) {
   return `<a class="dj-btn" href="https://drive.google.com/file/d/${encodeURIComponent(entry.id)}/view"

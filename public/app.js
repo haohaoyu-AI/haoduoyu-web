@@ -14114,8 +14114,9 @@ function archiveEntry(entry) {
   const title = diaryHeading(entry.title);
   const points = score == null ? "没打分" : `<b>${e(score)}</b> 分${scoreWords[score - 1] ? " · " + scoreWords[score - 1] : ""}`;
   const text = diaryText(entry.body, title);
+  const content2 = entry.waiting ? '<p class="muted">正在读正文…</p>' : entry.missing ? '<p class="muted">这篇正文还没存到手机里，连上网再看。</p>' : body2(text);
   return `<article data-entry="${e(id2)}"><div class="dj-score">${points}</div>
-    ${title ? `<h2 class="dj-title">${e(title)}</h2>` : ""}${entry.waiting ? '<p class="muted">正在读正文…</p>' : body2(text)}</article>`;
+    ${title ? `<h2 class="dj-title">${e(title)}</h2>` : ""}${content2}</article>`;
 }
 function driveLink(entry) {
   return `<a class="dj-btn" href="https://drive.google.com/file/d/${encodeURIComponent(entry.id)}/view"
@@ -14298,7 +14299,7 @@ function shownRows(view4) {
 function composeView(view4) {
   const row = (item) => {
     const text = withText(item);
-    return text.waiting && view4.textFailed ? { ...text, body: "", summary: "", waiting: false } : text;
+    return text.waiting && view4.textFailed ? { ...text, body: "", summary: "", waiting: false, missing: true } : text;
   };
   const warnings = view4.warnings.includes(offlineText) ? [offlineText] : [.../* @__PURE__ */ new Set([...view4.warnings, ...view4.extra?.warnings || []])];
   if (view4.mode === "months") {

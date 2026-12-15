@@ -24,6 +24,22 @@ test('旧日期未建日记也能查看本机草稿，无草稿或今天不加�
   assert.match(now,new RegExp('data-date="'+date+'" aria-label="前一天"'));
 });
 
+test('正文还在路上、断网没存过、先找到一部分，都说得清楚，不留空白也不说没有',()=>{
+  const row={id:'simulated',date,title:'仿真',score:5},data={entries:[row],recordings:[],warnings:[]};
+  assert.match(diaryDay({date,today},{...data,entries:[{...row,waiting:true}]}),/正在读正文…/);
+  assert.match(diaryDay({date,today},{...data,entries:[{...row,body:'',missing:true}]}),/还没存到手机里，连上网再看/);
+  const blank={entries:[],recordings:[],warnings:[],pending:true};
+  assert.match(diaryDay({date,today},blank),/正在看这天有没有内容/);
+  assert.doesNotMatch(diaryDay({date,today},blank),/这天还没有日记/);
+  assert.match(diaryDay({date:today,today},blank),/正在看今天写过的内容/);
+  const months={months:[{month:'2026-12',count:1}],items:[{...row,waiting:true}],next:null};
+  assert.match(diaryMonths({today,year:'2026',month:'2026-12'},months),/仿真[\s\S]*正在读…/);
+  const found=partial=>diarySearch({query:'仿真'},{items:[{...row,match_field:'title'}],next:null,partial});
+  assert.match(found('loading'),/先找到 1 篇[\s\S]*正在找其余的/);
+  assert.match(found('offline'),/手机里找到 1 篇[\s\S]*没找全/);
+  assert.match(found(''),/找到 1 篇[\s\S]*从新到旧/);
+});
+
 test('归档块、时间、重复标题和旧 PDF 只整理显示，保留原文及链接',()=>{
   const title='仿真小岛',id='simulated',hash='a'.repeat(64);
   const original=`---\ncssclasses:\n  - synced-diary\n---\n# 2026年12月11日 星期五 · 8分 · ${title}

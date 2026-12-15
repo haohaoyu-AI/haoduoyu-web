@@ -70,7 +70,7 @@ function shownRows(view) {
 function composeView(view) {
   const row = item => {
     const text = withText(item);
-    return text.waiting && view.textFailed ? {...text, body:'', summary:'', waiting:false} : text;
+    return text.waiting && view.textFailed ? {...text, body:'', summary:'', waiting:false, missing:true} : text;
   };
   // 整个没连上时只说一句，不把每一样没读到的都列出来。
   const warnings = view.warnings.includes(offlineText) ? [offlineText] : [...new Set([...view.warnings, ...view.extra?.warnings || []])];
