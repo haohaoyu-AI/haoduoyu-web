@@ -6,6 +6,7 @@ import {mobileNavigation,sidebarNavigation} from '../web/ui/workbench.mjs';
 import {markedIdeaText,renderIdeas} from '../web/pages/ideas.mjs';
 import {renderDailyNotes} from '../web/pages/daily-notes.mjs';
 import {diaryMonths,diaryDay,diarySearch} from '../web/pages/diary.mjs';
+import {diaryText} from '../web/diary-text.mjs';
 import {dayData,recentCards,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
 import {archiveCard,archiveRows,audioPosition,audioSource,canPlay,combineRecordings,learnDuration,
   recordingGroups,recordingMessage,resolveRecordingAudio,transcriptMs,withAudio} from '../web/drive-recordings.mjs';
@@ -46,19 +47,25 @@ test('归档块、时间、重复标题和旧 PDF 只整理显示，保留原文
   assert.doesNotMatch(hit,/\*\*/);
 });
 
-test('老日记结尾的原件小标题和 PDF 链接不露出，正文里的双链只留文字',()=>{
-  const name='21年日记\\\\2021年5月3日 仿真';
-  const tail=`## 原件\r\n\r\n![[${name}.note.pdf|2021年5月3日 仿真]]\r\n\r\n[[${name}.note.pdf|2021年5月3日 仿真]]\r\n`;
-  const body=`---\r\nsource_type: demo_note\r\nimported_on: 2026-10-28\r\n---\r\n\r\n早上看海。\r\n想起[[某地|那座岛]]。\r\n\r\n${tail}`;
+test('只去掉最末尾格式完全对得上的原件附件块，主人写的双链和文字一个不少',()=>{
+  const link='21年日记\\2021年5月3日 仿真.note.pdf|2021年5月3日 仿真';
+  const tail=`## 原件\r\n\r\n[[${link}]]\r\n\r\n![[${link}]]\r\n`;
+  const body=`---\r\nsource_type: demo_note\r\n---\r\n\r\n早上看海。\r\n想起[[某地|那座岛]]。\r\n\r\n${tail}`;
+  const show=text=>diaryText(text,'仿真');
+  assert.equal(show(body),'早上看海。\n想起[[某地|那座岛]]。');
   const entry={id:'old',title:'仿真',date,body};
-  const html=diaryDay({date,today},{entries:[entry],recordings:[],warnings:[]});
-  assert.match(html,/早上看海。/);
-  assert.match(html,/想起那座岛。/);
-  assert.doesNotMatch(html,/原件|\[\[|\]\]|\.pdf|imported_on/);
+  assert.doesNotMatch(diaryDay({date,today},{entries:[entry],recordings:[],warnings:[]}),/原件|\.pdf/);
   assert.equal(entry.body,body);
-  // 「原件」下面写了字就是正文，不能删。
-  const kept=diaryDay({date,today},{entries:[{...entry,body:'## 原件\n\n原件在抽屉里。'}],recordings:[],warnings:[]});
-  assert.match(kept,/原件在抽屉里/);
+  // 差一点都不算归档程序加的，原样留着。
+  for(const [text,words] of [
+    ['正文\n## 原件\n[[文件.pdf]]\n[[自写链接|最后一句]]',['原件','[[文件.pdf]]','[[自写链接|最后一句]]']],
+    ['正文\n[[文件.pdf|自写说明]]',['[[文件.pdf|自写说明]]']],
+    ['正文\n[[文件.pdf]] 后面还有一句',['[[文件.pdf]] 后面还有一句']],
+    ['## 原件\n\n原件在抽屉里。',['原件在抽屉里。']],
+    [body+'\n后来又补了一句。',['原件',`[[${link}]]`,'后来又补了一句。']],
+    [body.replace(`[[${link}]]`,'[[别的.note.pdf|自写说明]]'),['原件','[[别的.note.pdf|自写说明]]']],
+    [body.replaceAll('|2021年5月3日 仿真]]','|自写说明]]'),['原件','|自写说明]]']],
+  ])for(const word of words)assert.ok(show(text).includes(word),word);
 });
 
 test('没转全的原话在当天和归档之后都可核对，失败可重试，确认后标记消失且不重复',async()=>{

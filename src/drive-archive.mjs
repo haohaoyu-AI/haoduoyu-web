@@ -258,9 +258,11 @@ function playable(id,files,enabled) {
 // 只抽取列表开头的可读内容。详情始终保留完整的 Markdown。
 function diarySummary(text) {
   const visible=text.replace(/^\uFEFF/,'').replace(/^---[ \t]*\r?\n[\s\S]*?(?:\n---(?:\r?\n|$)|$)/,'')
-    .replace(/<!--[\s\S]*?(?:-->|$)/g,'').replace(/^#{1,6}[ \t]+.*$/gm,'')
+    .replace(/<!--[\s\S]*?(?:-->|$)/g,'')
+    // 和页面的 web/diary-text.mjs 同一标准：只去掉最末尾格式完全对得上的「原件」附件块。
+    .replace(/(?:^|\r?\n)## 原件\r?\n\r?\n\[\[((?:[^\]|\r\n]*[\\/])?([^\]|\\/\r\n]+)\.note\.pdf)\|\2\]\]\r?\n\r?\n!\[\[\1\|\2\]\]\s*$/,'')
+    .replace(/^#{1,6}[ \t]+.*$/gm,'')
     .replace(/!\[\[[^\]\n]*(?:\]\]|$)/g,'').replace(/^[ \t]*\[原件\]\([^\n]*\)[ \t]*$/gm,'')
-    .replace(/^[ \t]*\[\[[^\]\n]*\.(?:pdf|note)\b[^\n]*$/gim,'')
     .replace(/!?(?:\[([^\]\n]*)\]\([^\n)]*\))/g,'$1').replace(/!?\[\[([^\]\n]+)\]\]/g,(_,s)=>s.split('|').at(-1)).replace(/[*_`]/g,'')
     .replace(/\s+/g,' ').trim();
   const chars=Array.from(visible);
