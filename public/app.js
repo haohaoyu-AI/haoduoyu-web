@@ -271,7 +271,8 @@ var init_state = __esm({
       articleIndexGeneration: 0,
       sessionEpoch: 0,
       booting: null,
-      askRecordings: null
+      askRecordings: null,
+      identityLost: null
     };
   }
 });
@@ -2919,36 +2920,36 @@ function createContext(options3) {
   const conflicts = createConflictStore({ db, now, canDispatch });
   const leaseKey = (scope) => entityKey(scope, "outbox-lease");
   const rateLimitKey = (scope) => entityKey(scope, "outbox-rate-limit");
-  const checkScope = (scope) => {
+  const checkScope2 = (scope) => {
     if (getScope() !== scope) throw Object.assign(new Error("Offline identity changed"), { code: "OFFLINE_SCOPE_CHANGED" });
   };
   const list3 = (scope) => db.transaction(["outbox"], "readonly", async (tx) => ordered((await tx.getAll("outbox")).filter((value) => value.scope === scope && active2(value))));
   const cooldown = async (scope) => {
-    checkScope(scope);
+    checkScope2(scope);
     const item = await db.transaction(["meta"], "readonly", (tx) => tx.get("meta", rateLimitKey(scope)));
-    checkScope(scope);
+    checkScope2(scope);
     return storedPause(item?.until, now());
   };
   const setCooldown = async (scope, until, assertActive = () => {
   }) => {
-    checkScope(scope);
+    checkScope2(scope);
     assertActive();
     if (!Number.isSafeInteger(until) || until < 0) throw new TypeError("Invalid rate-limit deadline");
     return db.transaction(["meta"], "readwrite", async (tx) => {
-      checkScope(scope);
+      checkScope2(scope);
       assertActive();
       const key = rateLimitKey(scope), old = await tx.get("meta", key);
       const kept = storedPause(old?.until, now());
       const value = Math.max(kept, Math.min(until, now() + STORED_COOLDOWN_MAX_MS));
       await tx.put("meta", { key, until: value });
-      checkScope(scope);
+      checkScope2(scope);
       assertActive();
       return value;
     });
   };
   const retryable = (scope) => retryableOperations({ db, list: list3, canDispatch }, scope);
   async function lease(scope) {
-    checkScope(scope);
+    checkScope2(scope);
     return db.transaction(["meta"], "readwrite", async (tx) => {
       const old = await tx.get("meta", leaseKey(scope));
       if (old && old.owner !== owner2 && old.expires_at > now()) return false;
@@ -2957,9 +2958,9 @@ function createContext(options3) {
     });
   }
   async function network(scope, path, opts = {}, claim = true) {
-    checkScope(scope);
+    checkScope2(scope);
     if (claim && !await lease(scope)) throw new Error("Offline sync lease changed");
-    checkScope(scope);
+    checkScope2(scope);
     const controller = new AbortController();
     let timer;
     try {
@@ -2970,7 +2971,7 @@ function createContext(options3) {
         }, timeout);
       });
       const result = await Promise.race([request2(path, { ...opts, signal: controller.signal }), expired]);
-      checkScope(scope);
+      checkScope2(scope);
       return result;
     } finally {
       clearTimeout(timer);
@@ -2994,7 +2995,7 @@ function createContext(options3) {
     rateLimitKey,
     cooldown,
     setCooldown,
-    checkScope,
+    checkScope: checkScope2,
     list: list3,
     lease,
     network,
@@ -3036,12 +3037,12 @@ async function noteCapacity(tx, operation2, old) {
   if (count3 >= 200) throw Object.assign(new Error("本机当日记录已达 200 条，草稿已保留。"), { code: "OFFLINE_CACHE_LIMIT" });
 }
 async function acknowledgeOperation(context, operation2, remote) {
-  const { db, checkScope, owner: owner2, now } = context;
+  const { db, checkScope: checkScope2, owner: owner2, now } = context;
   context.requireDispatch(operation2);
   if (operation2.entity_type === "note_entry" && !completeNoteRow(remote)) throw new Error("Incomplete note acknowledgement");
-  checkScope(operation2.scope);
+  checkScope2(operation2.scope);
   await db.transaction(["entities", "outbox", "conflicts"], "readwrite", async (tx) => {
-    checkScope(operation2.scope);
+    checkScope2(operation2.scope);
     const current4 = await tx.get("outbox", operation2.key);
     if (!context.canDispatch(current4) || current4.claim_owner !== owner2 || !["sending", "unknown"].includes(current4.status)) {
       throw new Error("Offline operation claim changed");
@@ -3063,13 +3064,13 @@ async function acknowledgeOperation(context, operation2, remote) {
   });
 }
 function storageMethods(context) {
-  const { db, checkScope, uuid: uuid6, now, owner: owner2 } = context;
+  const { db, checkScope: checkScope2, uuid: uuid6, now, owner: owner2 } = context;
   async function enqueueInTransaction(tx, input) {
     input.assertActive?.();
-    checkScope(input.scope);
+    checkScope2(input.scope);
     const operation2 = operationFor(input, uuid6, now());
     context.requireDispatch(operation2);
-    checkScope(input.scope);
+    checkScope2(input.scope);
     input.assertActive?.();
     const all = (await tx.getAll("outbox")).filter((value) => value.scope === input.scope);
     const replay = await replayOperation(tx, operation2, input, all);
@@ -3306,7 +3307,7 @@ async function dependenciesReady(context, operation2, rows2) {
   return state2 === "ready";
 }
 function executionMethods(context) {
-  const { getScope, lease, state: state2, list: list3, checkScope, process, db, leaseKey, owner: owner2, now, retryable, canDispatch, cooldown } = context;
+  const { getScope, lease, state: state2, list: list3, checkScope: checkScope2, process, db, leaseKey, owner: owner2, now, retryable, canDispatch, cooldown } = context;
   let running = null;
   async function run() {
     const scope = getScope();
@@ -3321,7 +3322,7 @@ function executionMethods(context) {
     state2.rateLimitedUntil = 0;
     try {
       for (let count3 = 0; count3 < 1e3; count3++) {
-        checkScope(scope);
+        checkScope2(scope);
         const blockedUntil = Math.max(await cooldown(scope), context.rateLimitedUntil || 0);
         if (blockedUntil > now()) {
           state2.rateLimitedUntil = blockedUntil;
@@ -3362,9 +3363,9 @@ function executionMethods(context) {
     return running;
   }
   async function resume(scope) {
-    checkScope(scope);
+    checkScope2(scope);
     return db.transaction(["outbox"], "readwrite", async (tx) => {
-      checkScope(scope);
+      checkScope2(scope);
       let count3 = 0;
       for (const operation2 of await tx.getAll("outbox")) {
         if (operation2.scope === scope && canDispatch(operation2) && operation2.status === "paused") {
@@ -5425,6 +5426,8 @@ function runtimeContext(options3) {
     online = () => globalThis.navigator?.onLine !== false,
     onIdentity = () => {
     },
+    onIdentityLost = () => {
+    },
     features = OFFLINE_FEATURES,
     scopeProbe: scopeProbe2 = false,
     scopeReuseMs = 0,
@@ -5466,6 +5469,7 @@ function runtimeContext(options3) {
     uuid: uuid6,
     online,
     onIdentity,
+    onIdentityLost,
     features,
     state: state2,
     cache: cache2,
@@ -5558,6 +5562,7 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
     throw fail4("身份范围读取不完整，请联网重试。", "OFFLINE_SCOPE_REQUIRED");
   if (state2.scope && (state2.scope !== index.scope_id || identityFingerprint(state2.identity) !== identityFingerprint(identity5))) {
     await invalidate({ forget: true });
+    context.onIdentityLost();
     throw fail4("当前身份范围已变化，原本机内容与队列已保留，请重新打开页面。", "OFFLINE_SCOPE_CHANGED");
   }
   await cache2.saveIdentity(identity5, index.scope_id);
@@ -5584,31 +5589,54 @@ async function useSavedIdentity(context, id2) {
   }
   return Boolean(state2.scope) && state2.identity?.id === id2;
 }
+async function invalidateIdentity(context, { forget = false } = {}) {
+  const { cache: cache2, state: state2, emit: emit2 } = context;
+  context.generation++;
+  context.scopeCheckedAt = 0;
+  context.pulledAt = 0;
+  context.syncNotBefore = 0;
+  context.readFailures = 0;
+  context.readPauseUntil = 0;
+  clearTimeout(context.historyTimer);
+  context.historyRetry = false;
+  state2.historyRemaining = 0;
+  context.authFlight = null;
+  context.scopeFlight = null;
+  context.cooldownUntil = 0;
+  state2.scope = null;
+  state2.verifiedScope = null;
+  state2.identity = null;
+  state2.pending = 0;
+  state2.conflicts = 0;
+  state2.unsupported = 0;
+  state2.phase = "paused";
+  if (forget) await cache2.forgetIdentity();
+  emit2();
+}
+async function checkScope(context, verify, invalidate) {
+  const { state: state2 } = context;
+  if (!state2.identity || !state2.verifiedScope) return verify();
+  const generation = context.generation, owner2 = state2.scope;
+  try {
+    const index = await scopeProbe(context);
+    if (generation !== context.generation || state2.scope !== owner2 || index?.scope_id !== owner2 || index.complete !== true || index.projection !== "current") {
+      const changed3 = generation === context.generation && state2.scope === owner2 && scopePattern.test(index?.scope_id) && index.scope_id !== owner2;
+      await invalidate({ forget: true });
+      if (changed3) context.onIdentityLost();
+      throw fail4("身份范围已变化，本机内容与队列已保留。", "OFFLINE_SCOPE_CHANGED");
+    }
+    context.scopeCheckedAt = context.now();
+    return state2.identity;
+  } catch (error2) {
+    if (generation !== context.generation || state2.scope !== owner2) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
+    state2.verifiedScope = null;
+    if ([401, 403].includes(error2.status)) await invalidate({ forget: true });
+    throw error2;
+  }
+}
 function identityActions(context) {
   const { cache: cache2, state: state2, emit: emit2, request: request2, onIdentity } = context;
-  async function invalidate({ forget = false } = {}) {
-    context.generation++;
-    context.scopeCheckedAt = 0;
-    context.pulledAt = 0;
-    context.syncNotBefore = 0;
-    context.readFailures = 0;
-    context.readPauseUntil = 0;
-    clearTimeout(context.historyTimer);
-    context.historyRetry = false;
-    state2.historyRemaining = 0;
-    context.authFlight = null;
-    context.scopeFlight = null;
-    context.cooldownUntil = 0;
-    state2.scope = null;
-    state2.verifiedScope = null;
-    state2.identity = null;
-    state2.pending = 0;
-    state2.conflicts = 0;
-    state2.unsupported = 0;
-    state2.phase = "paused";
-    if (forget) await cache2.forgetIdentity();
-    emit2();
-  }
+  const invalidate = (options3) => invalidateIdentity(context, options3);
   const adopt = (me, index, generation) => adoptIdentity(context, me, index, generation, invalidate);
   async function authenticate(options3 = {}) {
     const generation = context.generation;
@@ -5625,10 +5653,15 @@ function identityActions(context) {
       }
       return await adopt(me, index, generation);
     } catch (error2) {
-      if (generation !== context.generation) throw fail4("身份核实已过期。", "OFFLINE_SCOPE_CHANGED");
+      const signedOut = error2.status === 401 && !error2.offlineScopeFailure;
+      if (generation !== context.generation) {
+        if (signedOut) context.onIdentityLost();
+        throw fail4("身份核实已过期。", "OFFLINE_SCOPE_CHANGED");
+      }
       state2.verifiedScope = null;
       if ([401, 403].includes(error2.status)) {
         await invalidate({ forget: true });
+        if (signedOut) context.onIdentityLost();
         throw error2;
       }
       if (!networkFailure(error2)) throw error2;
@@ -5636,6 +5669,7 @@ function identityActions(context) {
       if (generation !== context.generation || !cached?.identity || !scopePattern.test(cached.scope)) throw error2;
       if (liveIdentity && identityFingerprint(liveIdentity) !== identityFingerprint(cached.identity)) {
         await invalidate({ forget: true });
+        context.onIdentityLost();
         throw fail4("当前身份已变化，请联网核实后重新打开。", "OFFLINE_SCOPE_CHANGED");
       }
       state2.scope = cached.scope;
@@ -5655,24 +5689,7 @@ function identityActions(context) {
     }
     return context.authFlight;
   }
-  async function verifyScopeOnce() {
-    if (!state2.identity || !state2.verifiedScope) return verify();
-    const generation = context.generation, owner2 = state2.scope;
-    try {
-      const index = await scopeProbe(context);
-      if (generation !== context.generation || state2.scope !== owner2 || index?.scope_id !== owner2 || index.complete !== true || index.projection !== "current") {
-        await invalidate({ forget: true });
-        throw fail4("身份范围已变化，本机内容与队列已保留。", "OFFLINE_SCOPE_CHANGED");
-      }
-      context.scopeCheckedAt = context.now();
-      return state2.identity;
-    } catch (error2) {
-      if (generation !== context.generation || state2.scope !== owner2) throw fail4("数据范围已变化。", "OFFLINE_SCOPE_CHANGED");
-      state2.verifiedScope = null;
-      if ([401, 403].includes(error2.status)) await invalidate({ forget: true });
-      throw error2;
-    }
-  }
+  const verifyScopeOnce = () => checkScope(context, verify, invalidate);
   function verifyScope() {
     if (recentScope(context)) return Promise.resolve(state2.identity);
     if (!context.scopeFlight) {
@@ -6336,9 +6353,10 @@ async function useSavedOfflineIdentity(id2) {
   }
 }
 async function offlineRequest(path, options3, request2, onIdentity, assertActive = () => {
+}, onIdentityLost = () => {
 }) {
   if (!initialization) initialization = openOfflineDB().then((db) => {
-    singleton = createOfflineRuntime({ db, request: request2, onIdentity, scopeProbe: true, scopeReuseMs: 3e4, windowedSnapshot: true });
+    singleton = createOfflineRuntime({ db, request: request2, onIdentity, onIdentityLost, scopeProbe: true, scopeReuseMs: 3e4, windowedSnapshot: true });
     for (const callback of readyListeners) callback(singleton);
     return singleton;
   });
@@ -6612,7 +6630,7 @@ async function readNetwork(path, options3 = {}) {
     payload = JSON.parse(response.text);
   } catch {
     if (response.status === 429) payload = { error: { code: "RATE_LIMITED", message: "请求较多，请稍后重试。" } };
-    else throw new Error("服务暂时不可用，请稍后重试。");
+    else throw Object.assign(new Error("服务暂时不可用，请稍后重试。"), { notFromSite: true }, response.status >= 500 ? { status: response.status } : {});
   }
   if (!response.ok) {
     const error2 = apiFailure(path, response, payload, epoch, identity5, suppressAuthRedirect);
@@ -6641,7 +6659,8 @@ function api(path, { beforeSession = false, ...options3 } = {}) {
   };
   return offlineRequest(path, options3, apiNetwork, (me) => {
     if (state.me && state.me.id === me.id) state.me = me;
-  }, active6);
+    else if (state.me) runtime.identityLost?.();
+  }, active6, () => runtime.identityLost?.());
 }
 var init_api = __esm({
   "web/core/api.mjs"() {
@@ -7697,6 +7716,12 @@ function choiceValue(choice, today2 = bjtDate()) {
   const period = recurrence === "week" ? choices.week : recurrence === "month" ? choices.month : choices[choice] || null;
   return { period, recurrence };
 }
+function owner() {
+  const who = JSON.stringify([runtime.sessionEpoch, state.me?.id ?? null]), scope = getOfflineRuntime()?.state.scope ?? null;
+  if (person.who !== who || person.scope !== null && person.scope !== scope) person = { who, scope, times: person.times + 1 };
+  person.scope = scope;
+  return who + person.times;
+}
 function current() {
   const key = owner();
   if (cache.owner !== key) Object.assign(cache, {
@@ -8418,7 +8443,7 @@ async function addUnscheduledTodoExtra(el3) {
     }
   }
 }
-var ADD_CHOICES, REPEAT_OF, REPEAT_LABEL, cache, paintingFuture, owner, visible, onTodos, shiftDay2, shortDay, GROUP_LABEL, WEEK2, GROUP_NAME, bridge, FUTURE_DAY, done, futureHooks, smartSentence, transient, same2;
+var ADD_CHOICES, REPEAT_OF, REPEAT_LABEL, cache, paintingFuture, person, visible, onTodos, shiftDay2, shortDay, GROUP_LABEL, WEEK2, GROUP_NAME, bridge, FUTURE_DAY, done, futureHooks, smartSentence, transient, same2;
 var init_unscheduled_todos = __esm({
   "web/pages/unscheduled-todos.mjs"() {
     init_focus_controller();
@@ -8457,7 +8482,7 @@ var init_unscheduled_todos = __esm({
       dues: {}
     };
     paintingFuture = false;
-    owner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id ?? null, getOfflineRuntime()?.state.scope ?? null]);
+    person = { who: "", scope: null, times: 0 };
     visible = () => Boolean(state.me) && state.page === "todos" && state.todoPanel === "future";
     onTodos = () => Boolean(state.me) && state.page === "todos";
     shiftDay2 = (date2, days) => new Date(Date.parse(date2 + "T00:00:00Z") + days * 864e5).toISOString().slice(0, 10);
@@ -18900,7 +18925,7 @@ function openCategoryNotes(category, expected) {
 function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = true) {
   const next = notesIdentityNow();
   if (notesIdentity !== next) {
-    const viewing = onlyScopeArrived(notesIdentity, next) ? notesView : "today";
+    const same3 = onlyScopeArrived(notesIdentity, next);
     for (const store of [...notesStores.values(), ...entryStores.values()]) store.dispose();
     notesStores.clear();
     entryStores.clear();
@@ -18911,14 +18936,16 @@ function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = tr
     notesRefreshPaused = false;
     notesDraftError = "";
     notesDraftRevision++;
-    notesView = viewing;
-    historyMonth = "";
-    historyDate = "";
+    if (!same3) {
+      notesView = "today";
+      historyMonth = "";
+      historyDate = "";
+      notesSelectedLabel = "生活";
+    }
     historyDays = /* @__PURE__ */ new Map();
     historySequence++;
     historyActiveLoad = null;
     historyNeighbors = /* @__PURE__ */ new Map();
-    notesSelectedLabel = "生活";
     notesLabels = [];
     notesArchivedLabels = [];
     notesLabelsVerified = false;
@@ -25928,10 +25955,18 @@ async function readAgain() {
     if (here()) content2.setAttribute("aria-busy", "false");
   }
 }
+function reopen() {
+  if (!state.me) return;
+  runtime.identityLost = null;
+  forgetSession();
+  resetSessionIndexes();
+  state.me = null;
+  location.reload();
+}
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
   const initEpoch = runtime.sessionEpoch;
-  runtime.booting = null;
+  runtime.booting = runtime.identityLost = null;
   const early = openFromPhone(freshLogin);
   try {
     try {
@@ -25946,6 +25981,7 @@ async function init({ freshLogin = false } = {}) {
     if (initEpoch !== runtime.sessionEpoch) return;
     const kept = early && sameIdentity(early.me, me);
     state.me = me;
+    runtime.identityLost = reopen;
     const flags = loadRecordingFlag(initEpoch);
     sessionStarted();
     if (me.publicBusiness && new URLSearchParams(location.search).get("page") === "login") {
@@ -26062,7 +26098,7 @@ var init_controller = __esm({
     phoneScope = () => getOfflineRuntime()?.state.scope || "";
     renderedScope = "";
     localFirstPages = ["diary"];
-    stillUsable = (error2) => error2?.status === 429 || error2?.status >= 500;
+    stillUsable = (error2) => error2?.status === 429 || error2?.status >= 500 || error2?.notFromSite === true;
   }
 });
 

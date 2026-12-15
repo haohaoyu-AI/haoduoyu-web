@@ -444,11 +444,18 @@ async function readAgain() {
   finally { if (here()) content.setAttribute("aria-busy", "false"); }
 }
 // 网站一时出错或太忙，不等于身份失效。页面已经按手机里存的在用，就接着用，写入留在手机里，后台再核实。
-const stillUsable = error => error?.status === 429 || error?.status >= 500;
+const stillUsable = error => error?.status === 429 || error?.status >= 500 || error?.notFromSite === true;
+// 页面已经在用，后台核实才发现换了人或登录失效：旧页面马上停写，忘掉上次的身份，重开页面。没传完的仍留在原来那个人名下。
+function reopen() {
+  if (!state.me) return;
+  runtime.identityLost = null;
+  forgetSession(); resetSessionIndexes(); state.me = null;
+  location.reload();
+}
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
   const initEpoch = runtime.sessionEpoch;
-  runtime.booting = null;
+  runtime.booting = runtime.identityLost = null;
   const early = openFromPhone(freshLogin);
   try {
     try {
@@ -464,7 +471,7 @@ async function init({ freshLogin = false } = {}) {
     if (initEpoch !== runtime.sessionEpoch) return;
     // 和上次是同一个人，已经画出来的页面就不重画，正在看的不会跳走。
     const kept = early && sameIdentity(early.me, me);
-    state.me = me;
+    state.me = me; runtime.identityLost = reopen;
     // 开关查询不挡住首屏。手机用本账号上次核准的录音权限，后台重新核对；直接打开日记地址时才等它。
     const flags = loadRecordingFlag(initEpoch);
     sessionStarted();

@@ -91,7 +91,8 @@ async function readNetwork(path, options = {}) {
     payload = JSON.parse(response.text);
   } catch {
     if (response.status === 429) payload = {error: {code: 'RATE_LIMITED', message: '请求较多，请稍后重试。'}};
-    else throw new Error("服务暂时不可用，请稍后重试。");
+    // 不是网站自己的格式：代理或网关塞回来的错误页。和网站一时出错（5xx）同样对待，真实的 5xx 状态码也带上。
+    else throw Object.assign(new Error("服务暂时不可用，请稍后重试。"), {notFromSite: true}, response.status >= 500 ? {status: response.status} : {});
   }
   if (!response.ok) {
     const error = apiFailure(path, response, payload, epoch, identity, suppressAuthRedirect);
@@ -124,7 +125,8 @@ function api(path, {beforeSession = false, ...options} = {}) {
   };
   return offlineRequest(path, options, apiNetwork, me => {
     if (state.me && state.me.id === me.id) state.me = me;
-  }, active);
+    else if (state.me) runtime.identityLost?.();
+  }, active, () => runtime.identityLost?.());
 }
 export {
   api, apiNetwork

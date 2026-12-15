@@ -255,3 +255,62 @@ test('录音开关第一次没问到：点「接着说」时再问一次，正�
   up=true;await app.run('Promise.all([runtime.askRecordings(),runtime.askRecordings()])');
   assert.deepEqual([asks,app.run('state.recordingLibrary')],[2,true]);
 });
+
+test('身份请求收到代理的错误页：什么格式都和网站一时出错一样，页面和字留着；手机里不认得的照旧报打不开',async()=>{
+  for(const [status,kept] of [[502,502],[503,503],[403,undefined],[200,undefined]])for(const known of [true,false]) {
+    const app=page({saved});app.context.known=known;
+    app.context.fetch=async()=>new Response('<h1>Bad Gateway</h1>',{status,headers:{'content-type':'text/html'}});
+    app.context.fakeApi=path=>path==='/recordings/enabled'?flagOn():app.run('apiNetwork')(path);
+    app.run('api=fakeApi;useSavedOfflineIdentity=async()=>known');
+    const error=await app.run("apiNetwork('/auth/me')").catch(value=>value);
+    assert.deepEqual([error.status,error.notFromSite],[kept,true]);
+    await app.run('init()');
+    assert.deepEqual([app.context.errors.length,app.context.logins.length],[known?0:1,0]);
+  }
+});
+
+test('后台才发现换了人或登录失效：马上通知页面，原来排队的留在原来那个人名下；一时出错、没权限不算',async t=>{
+  const deny=status=>{throw Object.assign(new Error('不行'),{status});};
+  for(const [answer,lost] of [[path=>path==='/auth/me'?{id:'other',username:'另一个人',publicBusiness:true}:{scope_id:'b'.repeat(64),complete:true,projection:'current'},1],
+    [()=>deny(401),1],[path=>path==='/auth/me'?undefined:deny(401),0],[()=>deny(403),0],[()=>deny(503),0]]) {
+    const db=createMemoryDB(),owner={id:'public',username:'公开编辑',publicBusiness:true};let reply=null,told=0;
+    const request=async path=>reply?.(path)??(path==='/auth/me'?owner:{scope_id:scope,complete:true,projection:'current'});
+    const open=()=>{const app=createOfflineRuntime({db,request,online:()=>true,scopeProbe:true,onIdentityLost:()=>{told++;},
+      features:{todos:true,notes:false,memos:false}});t.after(()=>app.stop());return app;};
+    const first=open();await first.call('/auth/me');first.stop();
+    const app=open();assert.equal(await app.useSavedIdentity('public'),true);
+    await app.call('/todos',{method:'POST',body:{date,text:'合成待办'}});
+    reply=answer;await app.sync({rerun:true}).catch(()=>{});await settle();
+    assert.equal(told,lost);
+    const rows=await db.transaction(['outbox'],'readonly',tx=>tx.getAll('outbox'));
+    assert.deepEqual(rows.map(row=>row.scope),[scope]);
+    if(lost)await assert.rejects(app.call('/todos',{method:'POST',body:{date,text:'旧页面再写'}}),{code:'OFFLINE_SCOPE_REQUIRED'});
+  }
+});
+
+test('页面收到换人的通知：忘掉上次的身份，旧页面的写入不再发，重开一次；还没打开好时不插手',async()=>{
+  const app=page({saved});let reloads=0;app.context.location.reload=()=>{reloads++;};
+  app.context.fakeApi=async path=>path==='/auth/me'?me:path==='/recordings/enabled'?flagOn():saved.accounts;
+  app.run('realApi=api;api=fakeApi;useSavedOfflineIdentity=async()=>true');
+  const opening=app.run('init()');assert.equal(app.run('runtime.identityLost'),null);await opening;
+  app.context.sent=[];
+  app.run(`offlineRequest=async(path,options,request,onIdentity,active)=>{await Promise.resolve();active();sent.push(path);}`);
+  const write=app.run("realApi('/todos',{method:'POST',body:{}})");
+  app.run('runtime.identityLost();runtime.identityLost?.()');
+  await assert.rejects(write,error=>error.name==='AbortError');
+  assert.deepEqual([reloads,app.context.sent.length,app.run('state.me'),app.store.get('haoduoyu.session.v1')],[1,0,null,'']);
+});
+
+test('同一个人刚知道数据归哪一份：未来待办里没提交的字留着，碎碎念选好的月份和标签也不动；真换了人才清',()=>{
+  const app=page({saved});app.context.phone={state:{scope:''}};
+  app.run("getOfflineRuntime=()=>phone;state.me={id:'public',publicBusiness:true};phone.state.scope=null;current().draft='没提交的字';");
+  const key=app.run('current().owner');
+  app.run("ensureDailyNotesStore();notesView='history';historyMonth='2026-11';notesSelectedLabel='读书';phone.state.scope='a';ensureDailyNotesStore('life',false)");
+  assert.deepEqual([app.run('current().draft'),app.run('current().owner')],['没提交的字',key]);
+  assert.deepEqual([...app.run('[notesView,historyMonth,notesSelectedLabel]')],['history','2026-11','读书']);
+  for(const change of ["phone.state.scope='b'","state.me={id:'other'}"]) {
+    app.run("current().draft='又写了字'");app.run(change);
+    app.run("ensureDailyNotesStore('life',false)");
+    assert.deepEqual([app.run('current().draft'),app.run('historyMonth')],['','']);
+  }
+});

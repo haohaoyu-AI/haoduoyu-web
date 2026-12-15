@@ -91,7 +91,7 @@ function checkedBody(route, options, uuid) {
 }
 function runtimeContext(options) {
   const {db, request, now = Date.now, uuid = () => crypto.randomUUID(), online = () => globalThis.navigator?.onLine !== false,
-    onIdentity = () => {}, features = OFFLINE_FEATURES, scopeProbe = false, scopeReuseMs = 0,
+    onIdentity = () => {}, onIdentityLost = () => {}, features = OFFLINE_FEATURES, scopeProbe = false, scopeReuseMs = 0,
     progressiveSnapshot = false,windowedSnapshot=false} = options;
   const state = {scope: null, verifiedScope: null, identity: null, online: online(), phase: 'idle', pending: 0,
     conflicts: 0, unsupported: 0, lastSuccess: null, historyRemaining: 0,historyIncomplete:windowedSnapshot,
@@ -100,7 +100,7 @@ function runtimeContext(options) {
   const emit = () => { for (const callback of listeners) callback({...state}); };
   const cache = createOfflineCache({db, getScope: () => state.scope, getGeneration: () => context.generation, now,
     labelsV1: features.labelsV1 === true});
-  const context = {db, request, now, uuid, online, onIdentity, features, state, cache, emit, listeners,
+  const context = {db, request, now, uuid, online, onIdentity, onIdentityLost, features, state, cache, emit, listeners,
     generation: 0, authFlight: null, scopeFlight: null, syncFlight: null, timer: null, channel: null, stopped: false,
     windowedSnapshot,syncNotBefore:0,
     scopeProbe: scopeProbe === true, scopeReuseMs: Math.max(0, Math.min(Number(scopeReuseMs) || 0, 60000)), scopeCheckedAt: 0, pulledAt: 0};
@@ -154,7 +154,7 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
   if (!scopePattern.test(index?.scope_id) || index.complete !== true || index.projection !== 'current')
     throw fail('身份范围读取不完整，请联网重试。', 'OFFLINE_SCOPE_REQUIRED');
   if (state.scope && (state.scope !== index.scope_id || identityFingerprint(state.identity) !== identityFingerprint(identity))) {
-    await invalidate({forget: true});
+    await invalidate({forget: true}); context.onIdentityLost();
     throw fail('当前身份范围已变化，原本机内容与队列已保留，请重新打开页面。', 'OFFLINE_SCOPE_CHANGED');
   }
   await cache.saveIdentity(identity, index.scope_id);
@@ -176,19 +176,42 @@ async function useSavedIdentity(context, id) {
   }
   return Boolean(state.scope) && state.identity?.id === id;
 }
+async function invalidateIdentity(context, {forget = false} = {}) {
+  const {cache, state, emit} = context;
+  context.generation++; context.scopeCheckedAt = 0; context.pulledAt = 0;context.syncNotBefore=0;context.readFailures=0;context.readPauseUntil=0;
+  clearTimeout(context.historyTimer); context.historyRetry=false; state.historyRemaining = 0;
+  context.authFlight = null;
+  context.scopeFlight = null;
+  context.cooldownUntil = 0;
+  state.scope = null; state.verifiedScope = null; state.identity = null; state.pending = 0; state.conflicts = 0; state.unsupported = 0;
+  state.phase = 'paused';
+  if (forget) await cache.forgetIdentity();
+  emit();
+}
+async function checkScope(context, verify, invalidate) {
+  const {state} = context;
+  if (!state.identity || !state.verifiedScope) return verify();
+  const generation = context.generation, owner = state.scope;
+  try {
+    const index = await scopeProbe(context);
+    if (generation !== context.generation || state.scope !== owner || index?.scope_id !== owner ||
+        index.complete !== true || index.projection !== 'current') {
+      const changed = generation === context.generation && state.scope === owner && scopePattern.test(index?.scope_id) && index.scope_id !== owner;
+      await invalidate({forget: true}); if (changed) context.onIdentityLost();
+      throw fail('身份范围已变化，本机内容与队列已保留。', 'OFFLINE_SCOPE_CHANGED');
+    }
+    context.scopeCheckedAt = context.now();
+    return state.identity;
+  } catch (error) {
+    if (generation !== context.generation || state.scope !== owner) throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED');
+    state.verifiedScope = null;
+    if ([401, 403].includes(error.status)) await invalidate({forget: true});
+    throw error;
+  }
+}
 function identityActions(context) {
   const {cache, state, emit, request, onIdentity} = context;
-  async function invalidate({forget = false} = {}) {
-    context.generation++; context.scopeCheckedAt = 0; context.pulledAt = 0;context.syncNotBefore=0;context.readFailures=0;context.readPauseUntil=0;
-    clearTimeout(context.historyTimer); context.historyRetry=false; state.historyRemaining = 0;
-    context.authFlight = null;
-    context.scopeFlight = null;
-    context.cooldownUntil = 0;
-    state.scope = null; state.verifiedScope = null; state.identity = null; state.pending = 0; state.conflicts = 0; state.unsupported = 0;
-    state.phase = 'paused';
-    if (forget) await cache.forgetIdentity();
-    emit();
-  }
+  const invalidate = options => invalidateIdentity(context, options);
   const adopt = (me, index, generation) => adoptIdentity(context, me, index, generation, invalidate);
   async function authenticate(options = {}) {
     const generation = context.generation;
@@ -207,14 +230,23 @@ function identityActions(context) {
       }
       return await adopt(me, index, generation);
     } catch (error) {
-      if (generation !== context.generation) throw fail('身份核实已过期。', 'OFFLINE_SCOPE_CHANGED');
+      // 别的读取先收到 401、已经清过一次身份时也算数：「我是谁」明确答了没登录。
+      const signedOut = error.status === 401 && !error.offlineScopeFailure;
+      if (generation !== context.generation) {
+        if (signedOut) context.onIdentityLost();
+        throw fail('身份核实已过期。', 'OFFLINE_SCOPE_CHANGED');
+      }
       state.verifiedScope = null;
-      if ([401, 403].includes(error.status)) { await invalidate({forget: true}); throw error; }
+      if ([401, 403].includes(error.status)) {
+        await invalidate({forget: true});
+        if (signedOut) context.onIdentityLost();
+        throw error;
+      }
       if (!networkFailure(error)) throw error;
       const cached = await cache.readIdentity();
       if (generation !== context.generation || !cached?.identity || !scopePattern.test(cached.scope)) throw error;
       if (liveIdentity && identityFingerprint(liveIdentity) !== identityFingerprint(cached.identity)) {
-        await invalidate({forget: true});
+        await invalidate({forget: true}); context.onIdentityLost();
         throw fail('当前身份已变化，请联网核实后重新打开。', 'OFFLINE_SCOPE_CHANGED');
       }
       state.scope = cached.scope; state.identity = safeIdentity(cached.identity); state.online = false;
@@ -228,24 +260,7 @@ function identityActions(context) {
     }
     return context.authFlight;
   }
-  async function verifyScopeOnce() {
-    if (!state.identity || !state.verifiedScope) return verify();
-    const generation = context.generation, owner = state.scope;
-    try {
-      const index = await scopeProbe(context);
-      if (generation !== context.generation || state.scope !== owner || index?.scope_id !== owner ||
-          index.complete !== true || index.projection !== 'current') {
-        await invalidate({forget: true}); throw fail('身份范围已变化，本机内容与队列已保留。', 'OFFLINE_SCOPE_CHANGED');
-      }
-      context.scopeCheckedAt = context.now();
-      return state.identity;
-    } catch (error) {
-      if (generation !== context.generation || state.scope !== owner) throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED');
-      state.verifiedScope = null;
-      if ([401, 403].includes(error.status)) await invalidate({forget: true});
-      throw error;
-    }
-  }
+  const verifyScopeOnce = () => checkScope(context, verify, invalidate);
   function verifyScope() {
     if (recentScope(context)) return Promise.resolve(state.identity);
     if (!context.scopeFlight) {
@@ -807,9 +822,9 @@ export async function canQueueEarly(path, options, id) {
 export async function useSavedOfflineIdentity(id) {
   try { return Boolean(await (await initialization)?.useSavedIdentity(id)); } catch { return false; }
 }
-export async function offlineRequest(path, options, request, onIdentity, assertActive = () => {}) {
+export async function offlineRequest(path, options, request, onIdentity, assertActive = () => {}, onIdentityLost = () => {}) {
   if (!initialization) initialization = openOfflineDB().then(db => {
-    singleton = createOfflineRuntime({db, request, onIdentity, scopeProbe: true, scopeReuseMs: 30000,windowedSnapshot:true});
+    singleton = createOfflineRuntime({db, request, onIdentity, onIdentityLost, scopeProbe: true, scopeReuseMs: 30000,windowedSnapshot:true});
     for (const callback of readyListeners) callback(singleton);
     return singleton;
   });
