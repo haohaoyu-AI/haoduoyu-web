@@ -152,6 +152,21 @@ const upsert=`INSERT INTO matrix_drive_archive(id,${columns.join(',')}) VALUES(?
 // 手动撤下也随业务备份保存一个只有编号和状态的回执，重建 Drive 副本时仍能生效。
 const withdrawalActor='drive-archive-withdrawal';
 
+// 日记目录换过就换一个版本号，并记下最近几次各动了哪几篇。手机带着手上的版本号来问，只回变了的那几篇，
+// 不用每次把两千多行重读一遍。和上面的回执放在同一张表里，不加新表；恢复老备份后对不上版本号，手机就整份重取。
+const catalogActor='drive-archive-catalog',catalogKept=90;
+async function catalogState(store) {
+  const row=await store.get("SELECT response_json FROM idempotency WHERE actor=? AND key='diary'",catalogActor);
+  return row?JSON.parse(row.response_json):{version:'0',changes:[]};
+}
+async function touchCatalog(store,ids) {
+  const prior=await catalogState(store),changes=[...prior.changes,{from:prior.version,ids}];
+  while(changes.reduce((sum,change)=>sum+change.ids.length,0)>catalogKept)changes.shift();
+  store.queue(`INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,'diary','',?,200,?)
+    ON CONFLICT(actor,key) DO UPDATE SET response_json=excluded.response_json,created_at=excluded.created_at`,
+    catalogActor,JSON.stringify({version:crypto.randomUUID(),changes}),new Date().toISOString());
+}
+
 async function sync(db,request,token,params,includeReflections,env) {
   if(!equalSecret(request.headers.get('authorization'),'Bearer '+token))
     throw fail(401,'UNAUTHORIZED','归档写入凭证无效');
@@ -178,7 +193,7 @@ async function sync(db,request,token,params,includeReflections,env) {
     check(validId(id)&&items===undefined);
     // 手工撤下不会被下一轮同步覆盖。解除后先重新扫描，绝不直接把旧内容设为公开。
     const result=await mutate(db,async store=>{
-      const row=await store.get('SELECT visibility FROM matrix_drive_archive WHERE id=?',id);
+      const row=await store.get('SELECT kind,visibility FROM matrix_drive_archive WHERE id=?',id);
       const prior=await store.get('SELECT response_json FROM idempotency WHERE actor=? AND key=?',withdrawalActor,id);
       if(!row&&!prior)notFound();
       const state=action==='withdraw'?'withdrawn':'hidden';
@@ -189,6 +204,7 @@ async function sync(db,request,token,params,includeReflections,env) {
         ON CONFLICT(actor,key) DO UPDATE SET request_hash=excluded.request_hash,response_json=excluded.response_json,
         created_at=excluded.created_at`,withdrawalActor,id,digest(receipt),receipt,new Date().toISOString());
       if(row)store.queue('UPDATE matrix_drive_archive SET visibility=? WHERE id=?',state,id);
+      if(row?.kind==='diary')await touchCatalog(store,[id]);
       return {written:1};
     });
     return json({written:result.written});
@@ -227,6 +243,7 @@ async function sync(db,request,token,params,includeReflections,env) {
     const {added:linked,conflict,wait=false}=await linkRecordings(store,entries,current,env);
     // 仅此分支可以出具零写证明。mutate 的 replayed 分支复核 revision 后直接返回，不调用 commit。
     if(conflict)return {replayed:true,conflict:items.indexOf(conflict),wait};
+    const diaryChanged=[];
     let written=0;
     for(const item of items) {
       const row=current.get(item.id),before=row?.fingerprint??null;
@@ -235,6 +252,7 @@ async function sync(db,request,token,params,includeReflections,env) {
         if(!row||row.visibility==='hidden')continue;
         if(before!==item.previous)throw fail(409,'ARCHIVE_CHANGED','归档已有更新，请重新同步');
         store.queue("UPDATE matrix_drive_archive SET visibility='hidden' WHERE id=?",item.id);
+        if(row.kind==='diary')diaryChanged.push(item.id);
         written++;
         continue;
       }
@@ -246,8 +264,10 @@ async function sync(db,request,token,params,includeReflections,env) {
       store.queue(upsert,item.id,item.kind,item.source,item.date,diary?item.weekday??weekday(item.date):weekday(item.date),
         item.title,diary?item.score:null,diary?item.body:null,diary?null:item.category,diary?null:item.duration_ms,
         diary?null:item.transcript,diary?null:item.organized,item.drive_path,syncedAudio(item,row,known),item.fingerprint);
+      if(diary)diaryChanged.push(item.id);
       written++;
     }
+    if(diaryChanged.length)await touchCatalog(store,diaryChanged);
     return {written,replayed:written===0};
   });
   if(result.conflict!==undefined)return Response.json({
@@ -300,6 +320,39 @@ async function diaryMonths(store,year,visible) {
     return {month,count:counts.get(month)??0};
   });
   return json({year,months,total:rows.reduce((sum,row)=>sum+row.count,0)});
+}
+
+// 日记目录：一次给齐编号、日期、标题、分数和内容指纹，不带正文。手机拿着版本号来问，没变就只回一句没变，
+// 差得不远就只给变了的（changed）和不再公开的（removed）。
+// 整批撤下、关掉反思是直接改库或改开关，不经过同步口，所以版本里另带「反思开没开」和「还有没有公开的」。
+async function diaryCatalog(store,known,visible,includeReflections) {
+  const saved=await catalogState(store);
+  const any=await store.get(`SELECT 1 AS yes FROM matrix_drive_archive WHERE ${visible} AND kind='diary' LIMIT 1`);
+  const rest='.'+(includeReflections?'r':'')+'.'+(any?'':'empty'),version=saved.version+rest;
+  if(known===version)return json({version,unchanged:true});
+  const fields='id,date,title,score,substr(fingerprint,1,16) AS mark';
+  const pack=rows=>rows.map(row=>[row.id,row.date,row.title,row.score,row.mark]);
+  const at=any?saved.changes.findIndex(change=>change.from+rest===known):-1;
+  if(at>=0) {
+    const ids=[...new Set(saved.changes.slice(at).flatMap(change=>change.ids))];
+    const rows=await store.all(`SELECT ${fields} FROM matrix_drive_archive
+      WHERE id IN (${ids.map(()=>'?').join(',')}) AND ${visible} AND +kind='diary'`,...ids);
+    const shown=new Set(rows.map(row=>row.id));
+    return json({version,changed:pack(rows),removed:ids.filter(id=>!shown.has(id))});
+  }
+  // 整表走一遍比走日期索引少读一半行（索引一行、正文一行各算一次），排序交给手机。
+  const rows=any?await store.all(`SELECT ${fields} FROM matrix_drive_archive
+    NOT INDEXED WHERE ${visible} AND kind='diary'`):[];
+  return json({version,items:pack(rows)});
+}
+
+// 按编号成批取正文。已撤下的不返回，手机据此丢掉旧的。kind 前的加号是让数据库按编号找，不然它会把整类日记读一遍。
+async function diaryTexts(store,ids,visible) {
+  const list=(ids??'').split(',');
+  check(list.length<=batchSize*5&&list.every(validId)&&new Set(list).size===list.length);
+  const rows=await store.all(`SELECT id,substr(fingerprint,1,16) AS mark,body FROM matrix_drive_archive
+    WHERE id IN (${list.map(()=>'?').join(',')}) AND ${visible} AND +kind='diary'`,...list);
+  return json({items:rows.map(row=>({...row,summary:diarySummary(row.body.slice(0,1280))}))});
 }
 
 async function list(store,kind,params,visible,players,access,env) {
@@ -382,6 +435,9 @@ export async function handleDriveArchive(db,request,route,env) {
     ?"visibility='public' AND instr(drive_path,'/反思/')=0":"visibility='public'";
   const ownerArgs=kind==='recording'?access.args:[];
   if(!id)return list(store,kind,params,visible,kind==='recording'?audioConfigs(env):null,ownerArgs,env);
+  if(kind==='diary'&&id==='catalog'&&part===undefined)
+    return diaryCatalog(store,params.get('version'),visible,includeReflections);
+  if(kind==='diary'&&id==='texts'&&part===undefined)return diaryTexts(store,params.get('ids'),visible);
   if(kind==='diary'&&id==='months'&&part===undefined)return diaryMonths(store,params.get('year'),visible);
   check(validId(id));
   if(part!==undefined) {

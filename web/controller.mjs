@@ -15,7 +15,10 @@ import { loadTodos, paintTodos, renderTodos, syncTodosPage, todosSyncBusy } from
 import { loadTodoPreferences } from "./pages/todo-preferences.mjs";
 import { renderDailyNotes, notesTabs } from "./pages/daily-notes.mjs";
 import { hasFloatingNoteDraft, loadDailyNotes, notesSyncBusy, paintDailyNotesPage } from "./daily-notes-controller.mjs";
-import { diaryShell, mountDiary, refreshDiary } from "./diary-controller.mjs";
+import { diaryShell, diarySessionReady, mountDiary, refreshDiary } from "./diary-controller.mjs";
+import { forgetBook } from "./diary-book.mjs";
+import { limited } from "./core/local-first.mjs";
+import { forgetSession, rememberSession, sameIdentity, savedSession } from "./core/saved-session.mjs";
 import { skeleton } from "./ui/components.mjs";
 import { replacePageContent, stopPageEntry } from "./ui/entry.mjs";
 import { stopActiveVoiceRecording } from "./core/voice-input.mjs";
@@ -322,6 +325,12 @@ function paintDiaryEntrance() {
     if (!$('.ideas-tabs')) $('.ideas-page')?.insertAdjacentHTML('beforebegin', notesTabs('ideas'));
   }
 }
+// 网站明确说日记页关了：手机里存的日记一起清掉，正开着就离开这一页。
+function closeDiary() {
+  void forgetBook();
+  paintDiaryEntrance();
+  if (state.page === 'diary') navigate('review');
+}
 let cancelRecordingProbe;
 function loadRecordingFlag(initEpoch) {
   cancelRecordingProbe?.();
@@ -333,9 +342,10 @@ function loadRecordingFlag(initEpoch) {
     window.removeEventListener?.('online', probe);
   };
   cancelRecordingProbe = () => { stopped = true; clearRetry(); pending?.abort(); };
-  // 没问到之前先保留本机原声，只有明确关停才算关闭。日记页只在明确打开时才显示。
+  // 没问到之前先保留本机原声，只有明确关停才算关闭。日记页按上次网站的明确答复显示，断网也能翻手机里存的。
   if (state.recordingLibrary !== true) state.recordingLibrary = null;
-  state.diaryPage = false;
+  const saved = savedSession();
+  state.diaryPage = saved?.diaryPage === true && sameIdentity(saved.me, state.me);
   // A working Wi-Fi connection does not imply the site is reachable. Bind the last
   // verified account immediately, even while the request is still waiting on a proxy.
   if (native) bindLecture(null, true);
@@ -345,7 +355,7 @@ function loadRecordingFlag(initEpoch) {
     const controller = pending = new AbortController();
     const timer = setTimeout(() => controller.abort(), native ? 5000 : 10000);
     try {
-      const flag = await api('/recordings/enabled', { signal: controller.signal,
+      const flag = await api('/recordings/enabled', { signal: controller.signal, beforeSession: true,
         headers: native ? { 'X-Recording-Client': 'android-v1' } : {} });
       if (stopped || !active() || controller.signal.aborted) return;
       if (typeof flag?.enabled !== 'boolean') throw new Error('录音开关暂不可用');
@@ -353,7 +363,9 @@ function loadRecordingFlag(initEpoch) {
       const hadDiary = state.diaryPage;
       state.diaryPage = state.recordingLibrary && flag?.diaryPage === true;
       // 开关可能比首屏晚回来，只更新导航和标签，保留正在输入的文字。
+      if (!saved || saved.diaryPage !== state.diaryPage) rememberSession(state.me, { diaryPage: state.diaryPage });
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
+      if (hadDiary && !state.diaryPage) closeDiary();
       if (bindLecture(flag) === false) throw new Error('暂未收到手机录音开关');
       if (state.page === 'notes') paintDailyNotesPage();
       else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
@@ -383,9 +395,35 @@ function loadRecordingFlag(initEpoch) {
   // 直接打开日记地址时，首屏要等这第一问的结果。
   return probe();
 }
+// 上次核实过身份、这次又直接开在已经会「先看手机里的」那些页：先画出来，身份在后面核实。
+// 其余页面接进来时，把页面名加到这里就行。
+const localFirstPages = ["diary"];
+function openFromPhone(freshLogin) {
+  const saved = freshLogin ? null : savedSession(), page = new URLSearchParams(location.search).get("page");
+  if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
+  Object.assign(state, {me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage});
+  let open;
+  const booting = new Promise(resolve => { open = resolve; });
+  runtime.booting = booting;
+  readRoute();
+  renderShell();
+  return {me: saved.me, release() { if (runtime.booting === booting) runtime.booting = null; open(); }};
+}
+// 网络连着但一直不回应时，账号列表最多等 10 秒，到点就用上次存的。从没存过才一直等。
+async function readAccounts(me) {
+  const saved = savedSession(), known = sameIdentity(saved?.me, me) ? saved.accounts : [];
+  const read = signal => api("/accounts", {beforeSession: true, signal});
+  if (!known.length) return read();
+  return limited(read, 10000).catch(error => {
+    if (error.code === "NETWORK_UNAVAILABLE") return known;
+    throw error;
+  });
+}
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
   const initEpoch = runtime.sessionEpoch;
+  runtime.booting = null;
+  const early = openFromPhone(freshLogin);
   try {
     try {
       const views = JSON.parse(storage.get("haoduoyu.views") || "[]");
@@ -394,8 +432,10 @@ async function init({ freshLogin = false } = {}) {
     } catch {
       state.savedViews = [];
     }
-    const me = await api("/auth/me");
+    const me = await api("/auth/me", {beforeSession: true});
     if (initEpoch !== runtime.sessionEpoch) return;
+    // 和上次是同一个人，已经画出来的页面就不重画，正在看的不会跳走。
+    const kept = early && sameIdentity(early.me, me);
     state.me = me;
     // 开关查询不挡住首屏。手机用本账号上次核准的录音权限，后台重新核对；直接打开日记地址时才等它。
     const flags = loadRecordingFlag(initEpoch);
@@ -404,25 +444,34 @@ async function init({ freshLogin = false } = {}) {
       renderLogin();
       return;
     }
-    const accounts = await api("/accounts");
-    if (new URLSearchParams(location.search).get("page") === "diary") await flags;
+    // 身份核实了就放行排队的读写，不等账号列表。
+    if (kept) {
+      early.release();
+      diarySessionReady();
+    }
+    const accounts = await readAccounts(me);
+    if (!state.diaryPage && new URLSearchParams(location.search).get("page") === "diary") await flags;
     if (initEpoch !== runtime.sessionEpoch) return;
     state.accounts = accounts.sort((a, b) => ["toutiao", "zhihu", "wechat", "other"].indexOf(a.platform) - ["toutiao", "zhihu", "wechat",
        "other"].indexOf(b.platform));
-    readRoute();
-    if (freshLogin) {
-      state.trendOpen = false;
-      state.attentionExpanded = false;
+    rememberSession(me, {accounts: state.accounts});
+    if (!kept) {
+      early?.release();
+      readRoute();
+      if (freshLogin) {
+        state.trendOpen = false;
+        state.attentionExpanded = false;
+      }
+      updateRoute();
+      renderShell();
     }
-    updateRoute();
-    renderShell();
     // Auto sync takes its first change number now, alongside the page's own first reads.
     window.dispatchEvent(new Event("haoduoyu:session-ready"));
     startFocusClock();
     openFocusFromRoute();
   } catch (err) {
     if (initEpoch !== runtime.sessionEpoch || err.staleSession || isRequestAbort(err)) return;
-    if (err.status === 401 && !err.offlineScopeFailure) renderLogin();
+    if (err.status === 401 && !err.offlineScopeFailure) { forgetSession(); renderLogin(); }
     else {
       const retryAt = err.status === 429 ? retryUntil(Date.now(), err.retryAfterMs) : 0;
       let retrying = false;
@@ -431,7 +480,7 @@ async function init({ freshLogin = false } = {}) {
         retrying = true; void init();
       }, {status: err.status});
     }
-  }
+  } finally { early?.release(); }
 }
 export {
   init,

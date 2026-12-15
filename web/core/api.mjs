@@ -101,7 +101,9 @@ async function readNetwork(path, options = {}) {
   }
   return envelope ? payload : payload.data;
 }
-function api(path, options = {}) {
+function api(path, {beforeSession = false, ...options} = {}) {
+  // 页面已按手机里存的画出来、身份还没核实完：写入和需要身份的读取先排队，公开内容（beforeSession）不等。
+  if (runtime.booting && !beforeSession) return runtime.booting.then(() => api(path, options));
   const epoch = runtime.sessionEpoch, identity = state.me?.id ?? null;
   const active = () => {
     if (epoch !== runtime.sessionEpoch || identity !== (state.me?.id ?? null) || options.signal?.aborted ||

@@ -1,4 +1,5 @@
 import {api} from './core/api.mjs';
+import {early, openRead, patient} from './diary-book.mjs';
 import {archiveRows, combineRecordings, resolveRecording, voiceCategory, withAudio} from './drive-recordings.mjs';
 
 const diaries = '/drive-archive/diaries';
@@ -23,26 +24,9 @@ export async function reviewDiaryVoice(item,confirm,request=api) {
 }
 
 export async function diaryList(params, signal) {
-  return api(diaries + '?' + new URLSearchParams({limit:50, ...params}), {signal});
+  return openRead(diaries + '?' + new URLSearchParams({limit:50, ...params}), signal);
 }
-async function allEntries(params, signal) {
-  const items = [];
-  let offset = 0;
-  do {
-    const result = await diaryList({...params, limit:100, offset}, signal);
-    items.push(...result.items);
-    if (!(result.next > offset)) break;
-    offset = result.next;
-  } while (!signal.aborted);
-  return items;
-}
-export async function monthData(year, month, signal) {
-  const [calendar, items] = await Promise.all([
-    api(diaries + '/months?year=' + year, {signal}), allEntries({month}, signal)
-  ]);
-  return {...calendar, items};
-}
-async function noteCount(date, signal) {
+export async function noteCount(date, signal) {
   const groups = await Promise.all(['life','work'].map(category =>
     api('/note-entries?category=' + category + '&date=' + date, {signal})));
   return groups.reduce((n,group) => n + group.entries.length, 0);
@@ -50,7 +34,7 @@ async function noteCount(date, signal) {
 async function liveDiaries(date, today, signal) {
   const params = new URLSearchParams({mode:'diary'});
   if (date < shiftDate(today,-29)) params.set('before', shiftDate(date,1));
-  const data = await api('/recordings?' + params, {signal});
+  const data = await openRead('/recordings?' + params, signal);
   return data.days.flatMap(day => day.items);
 }
 // 今天刚说或写的内容还没有进 Drive，搜索时也能点回当天。
@@ -64,7 +48,7 @@ export function todayHit(data,date,query) {
   return {date, title, score:data.score?.score, snippet:text.slice(Math.max(0,at-36),at+query.length+52)};
 }
 function archiveVoices(filters, signal) {
-  return archiveRows({...filters, category:voiceCategory}, signal);
+  return patient(stop => archiveRows({...filters, category:voiceCategory}, stop, early), signal);
 }
 
 export function recentCards(entries, recordings, today) {
@@ -73,7 +57,7 @@ export function recentCards(entries, recordings, today) {
   // 昨晚刚录完，Drive 还没生成那天的日记时，也能从前几天打开。
   for (const item of recordings) {
     const date = item.business_day;
-    if (!date || date >= today || known.has(date)) continue;
+    if (!date || date >= today || known.has(date) || item.countOnly) continue;
     known.add(date);
     rows.push({date, title:item.title, summary:item.preview});
   }
@@ -82,7 +66,9 @@ export function recentCards(entries, recordings, today) {
   }));
 }
 
-export async function dayData({date, today, id}, signal) {
+// 这一天除了日记原文以外的内容。today 时 months 是「前几天」涉及的月份，用来数录音条数。
+// 哪一样没读到就用 kept（手机里存的那份）顶上，并记进 warnings。
+export async function dayData({date, today, months = [], kept}, signal) {
   const warnings = [];
   function optional(request, fallback, message) {
     return request.catch(error => {
@@ -91,33 +77,31 @@ export async function dayData({date, today, id}, signal) {
       return fallback;
     });
   }
-  const readEntry = item => api(diaries + '/' + encodeURIComponent(item.id), {signal});
-  if (!date) return {entries:[await readEntry({id})], recordings:[], warnings};
-  const current = date === today;
-  const [entries, recent, live, archive, count, title, score, input] = await Promise.all([
-    optional(allEntries({date}, signal).then(rows => Promise.all(rows.map(readEntry))), [], '日记原文没读出来'),
-    current ? optional(diaryList({limit:15}, signal), null, '前几天的日记没读出来') : null,
-    optional(liveDiaries(date, today, signal), [], '网站录音没读出来'),
-    optional(archiveVoices(current ? {month:today.slice(0,7)} : {date}, signal), [], '归档录音没读出来'),
-    optional(noteCount(date, signal), null),
-    current ? optional(api('/diary-titles/' + date, {signal}), null) : null,
-    current ? optional(api('/daily-scores?date=' + date, {signal}), null) : null,
-    current ? optional(api(inputPath(date), {signal}), null, '打字稿没读出来') : null
+  const current = date === today, thisMonth = today.slice(0,7);
+  const older = current ? months.filter(month => month !== thisMonth) : [];
+  const [live, archive, title, score, input, ...others] = await Promise.all([
+    optional(liveDiaries(date, today, signal), null, '网站录音没读出来'),
+    optional(archiveVoices(current ? {month:thisMonth} : {date}, signal), [], '归档录音没读出来'),
+    current ? optional(openRead('/diary-titles/' + date, signal), kept?.title ?? null) : null,
+    current ? optional(openRead('/daily-scores?date=' + date, signal), kept?.score ?? null) : null,
+    current ? optional(openRead(inputPath(date), signal), kept?.input ?? null, '打字稿没读出来') : null,
+    ...older.map(month => optional(archiveVoices({month}, signal), [], '录音条数没读全'))
   ]);
   // 这次刚读到的目录已带当前许可，不再逐条查。改过日期的录音，归档仍在原来那天，缺的才单独按编号查。
   const dayFolders = new Map(archive.map(row => [row.archiveId,{...row,id:row.archiveId}]));
-  const pending = combineRecordings(live, archive).filter(item => item.business_day === date);
+  const pending = combineRecordings(live || [], archive).filter(item => item.business_day === date);
   const recordings = await Promise.all(pending.map(item => {
     if (item.id.startsWith('archive:')) return withAudio(item, {...item,id:item.archiveId});
-    return optional(resolveRecording(item, {signal}, dayFolders), item, '有录音详情没读出来');
+    return optional(patient(stop => resolveRecording(item, {signal:stop,...early}, dayFolders), signal), item, '有录音详情没读出来');
   }));
-  let cards = [];
-  if (recent) {
-    const months = [...new Set(recent.items.filter(item => item.date < today && item.date)
-      .slice(0,10).map(item => item.date.slice(0,7)))];
-    const older = await Promise.all(months.map(month => month === today.slice(0,7) ? archive :
-      optional(archiveVoices({month}, signal), [], '录音条数没读全')));
-    cards = recentCards(recent.items, combineRecordings(live, older.flat()), today);
-  }
-  return {entries, recordings, cards, count, title, score, input, warnings:[...new Set(warnings)]};
+  const voices = current ? combineRecordings(live || [], [...archive,...others.flat()]) : [];
+  return {title, score, input, warnings:[...new Set(warnings)],
+    ...(live ? {recordings, voices} : {recordings:kept?.recordings || recordings, voices:kept?.voices || voices})};
+}
+// 今天这页存一份在手机里，下次打开先显示它。归档录音随时可能撤下，文字和播放地址都不存，只留日期用来数条数。
+const archived = item => item.id.startsWith('archive:');
+export function todayCopy(date, {recordings, voices, title, score, input}, count) {
+  return {date, title, score, input, count, recordings:recordings.filter(item => !archived(item)),
+    voices:voices.map(item => archived(item) ? {id:item.id, business_day:item.business_day, countOnly:true} :
+      {id:item.id, business_day:item.business_day, title:item.title, preview:item.preview})};
 }

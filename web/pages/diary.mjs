@@ -40,14 +40,14 @@ function writeToday(date, count) {
     <button class="dj-type" data-dj="type">${icon('edit',15)}不方便出声，打字写</button>${notesLink(date,count,true)}`;
 }
 function dayRow(item, short, today) {
-  const {date,score,summary,recordings} = item;
+  const {date,score,summary,recordings,waiting} = item;
   const title = diaryHeading(item.title);
   if (!date) return hit(item,'');
   const month = !short && date.slice(0,7) !== today.slice(0,7) ? Number(date.slice(5,7)) + '月' : '';
   return `<button class="dj-day" ${openEntry(item)}>
     <span class="d">${month ? '<small>' + month + '</small>' : ''}<b>${Number(date.slice(8))}</b><small>${week(date)}</small></span>
     <span class="l"></span><span class="c"><span class="t"><b>${e(title || '无标题')}</b><em>${scoreLabel(score)}</em></span>
-      ${summary ? `<span class="p${short ? ' one' : ''}">${e(summary)}</span>` : ''}
+      ${summary || waiting ? `<span class="p${short ? ' one' : ''}">${e(summary || '正在读…')}</span>` : ''}
       ${recordings ? `<span class="f">${icon('mic',13)}录音 ${recordings} 条</span>` : ''}</span></button>`;
 }
 function timeline(items, short, today) {
@@ -68,7 +68,7 @@ function archiveEntry(entry) {
   const points = score == null ? '没打分' : `<b>${e(score)}</b> 分${scoreWords[score-1] ? ' · ' + scoreWords[score-1] : ''}`;
   const text = diaryText(entry.body,title);
   return `<article data-entry="${e(id)}"><div class="dj-score">${points}</div>
-    ${title ? `<h2 class="dj-title">${e(title)}</h2>` : ''}${body(text)}</article>`;
+    ${title ? `<h2 class="dj-title">${e(title)}</h2>` : ''}${entry.waiting ? '<p class="muted">正在读正文…</p>' : body(text)}</article>`;
 }
 function driveLink(entry) {
   return `<a class="dj-btn" href="https://drive.google.com/file/d/${encodeURIComponent(entry.id)}/view"
@@ -125,18 +125,19 @@ function dayContent(data, date, now) {
   const actions = `<button class="dj-btn" data-dj="voice">${icon('mic')}接着说</button>
     <button class="dj-btn" data-dj="edit">${icon('edit',15)}${!input?.text && !recordings.some(editableVoice) ? '打字写' : '改文字'}</button>`;
   return (now ? todayInfo(data) : '') + entryText + body(input?.text) + voices +
-    (!entryText && !voices && !input?.text && !data.warnings.length ? '<p class="muted">这天还没有日记。</p>' : '') +
+    (!entryText && !voices && !input?.text && !data.warnings.length ? `<p class="muted">${data.pending ? '正在看这天有没有内容…' : '这天还没有日记。'}</p>` : '') +
     audio + `<div class="dj-links">${now ? actions : pastLinks}</div>`;
 }
+const retry = ({warnings}) => warnings?.length ? `<button class="dj-btn" data-dj="retry">${e(warnings.join('，'))}，重试</button>` : '';
 export function diaryDay(view, data) {
   const {date,today} = view;
   const now = date === today;
   const write = now && !data.recordings.length && !data.entries.length && !data.input?.text;
   const bar = now ? '' : `<div class="dj-ctabar"><button class="dj-go" data-dj="voice">${icon('mic',22)}${voiceLabel}</button>
     <button class="dj-btn" data-dj="type">${icon('edit',16)}打字</button></div>`;
-  const warnings = data.warnings.length ? `<button class="dj-btn" data-dj="retry">${e(data.warnings.join('，'))}，重试</button>` : '';
-  return bar + `<div class="dj-card">${dateNav(date,today)}${write ? writeToday(date,data.count) : dayContent(data,date,now)}</div>` +
-    warnings + (data.cards?.length ? heading('前几天') + timeline(data.cards,false,today) : '');
+  const reading = write && data.pending ? '<p class="muted">正在看今天写过的内容…</p>' : '';
+  return bar + `<div class="dj-card">${dateNav(date,today)}${write ? writeToday(date,data.count) + reading : dayContent(data,date,now)}</div>` +
+    retry(data) + (data.cards?.length ? heading('前几天') + timeline(data.cards,false,today) : '');
 }
 
 export function markMatch(text, query) {
@@ -150,21 +151,25 @@ function hit(item, query) {
   const {date,score,snippet,summary} = item;
   const title = diaryHeading(item.title);
   const excerpt = item.match_field === 'body' ? diaryText(snippet,title) : snippet;
+  const line = (item.match_field === 'title' ? summary : excerpt || summary) || (item.waiting ? '正在读…' : '');
   const when = date ? date.slice(0,4) + '年' + dayLabel(date) : '没日期';
   return `<button class="dj-hit" ${openEntry(item)}>
     <span class="w">${e(when)}<em${score == null ? ' class="no"' : ''}>${scoreLabel(score)}</em></span>
-    <b>${markMatch(title || '无标题',query)}</b><span class="p">${markMatch(item.match_field === 'title' ? summary : excerpt || summary,query)}</span>
+    <b>${markMatch(title || '无标题',query)}</b><span class="p">${markMatch(line,query)}</span>
     </button>`;
 }
 function more(data) {
   return data.next == null ? '' : '<button class="dj-btn" data-dj="more">查看更多</button>';
 }
 export function diarySearch({query}, data) {
-  const {items, next} = data;
+  const {items, next, partial} = data;
   const years = items.filter(item => item.date).map(item => item.date.slice(0,4));
-  const range = years.length && next == null ? [...new Set([years.at(-1),years[0]])].join('—') + ' 年 · ' : '';
-  return heading('找到 ' + items.length + (next == null ? '' : '+') + ' 篇',range + '从新到旧') +
-    items.map(item => hit(item, query)).join('') + more(data);
+  const range = years.length && next == null && !partial ? [...new Set([years.at(-1),years[0]])].join('—') + ' 年 · ' : '';
+  // 先给手机里找到的，网站上的随后补齐。
+  const [found,hint] = partial === 'loading' ? ['先找到 ' + items.length + ' 篇','正在找其余的…'] :
+    partial ? ['手机里找到 ' + items.length + ' 篇','没连上网站，没找全'] :
+      ['找到 ' + items.length + (next == null ? '' : '+') + ' 篇',range + '从新到旧'];
+  return heading(found,hint) + items.map(item => hit(item, query)).join('') + more(data) + retry(data);
 }
 export function diaryMonths({today,year,month}, data) {
   const {months,items} = data;
@@ -181,5 +186,5 @@ export function diaryMonths({today,year,month}, data) {
   const label = months ? year + '年' + Number(month.slice(5)) + '月' : '没日期';
   return `<div class="dj-card"><div class="dj-years">${chooseYear}</div>${chooseMonth}</div>` +
     heading(label, items.length + (data.next == null ? '' : '+') + ' 篇' + (months ? avg : '')) +
-    (months ? timeline(items,true,today) : items.map(item => hit(item,'')).join('')) + more(data);
+    (months ? timeline(items,true,today) : items.map(item => hit(item,'')).join('')) + more(data) + retry(data);
 }
