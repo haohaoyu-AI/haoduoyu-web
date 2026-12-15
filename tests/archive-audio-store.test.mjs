@@ -10,7 +10,7 @@ import {archiveCard,archiveMarkdown,canPlay,transcriptMs,withAudio} from '../web
 
 const token=randomBytes(32).toString('hex'),origin='https://fixture.invalid';
 const hash=(data,algo='sha256')=>createHash(algo).update(data).digest('hex');
-const audio=randomBytes(ARCHIVE_AUDIO_PART*2+1234),md5=hash(audio,'md5'),sha256=hash(audio);
+const audio=randomBytes(ARCHIVE_AUDIO_PART*7+1234),md5=hash(audio,'md5'),sha256=hash(audio);
 const item={id:'folder1',source:'dedao',kind:'recording',drive_path:roots.dedao+'/02-课堂录音/2032-01/2032-01-02_合成样例',
   previous:null,fingerprint:hash('v1'),date:'2032-01-02',title:'合成样例',category:'02-课堂录音',duration_ms:180000,
   transcript:'🟢 说话人1 [00:01:00]\n合成的话。',organized:'合成整理',audio:[{id:'file1',name:'音频.mp3',md5}]};
@@ -46,6 +46,7 @@ async function setup(t) {
 }
 const copy={db:2,bytes:audio.length};
 
+
 test('原声副本分块存、缺块不放行、按块播放和拖动，字节与原件一致',async t=>{
   const {env,call,post,put,decide,detail}=await setup(t);
   assert.equal((await post({items:[item]})).written,1);
@@ -55,8 +56,7 @@ test('原声副本分块存、缺块不放行、按块播放和拖动，字节�
   await assert.rejects(put(0,undefined,'0'.repeat(64)),{status:400});
   await assert.rejects(put(0,randomBytes(ARCHIVE_AUDIO_PART+1)),{status:400});
   await assert.rejects(put(0,undefined,undefined,3),{status:503});
-  await put(0);
-  await put(2);
+  for(const part of [0,2,3,4,5,6,7])await put(part);
   await assert.rejects(decide('audio-approve',{copy}),{status:400});
   await put(1);
   await put(1);
@@ -68,6 +68,7 @@ test('原声副本分块存、缺块不放行、按块播放和拖动，字节�
   const [{url}]=(await detail()).audio,path=url.slice('/api/v1/drive-archive'.length);
   const play=(range,use)=>call(path,{headers:range?{Range:range}:{}},false,use);
 
+  // 整份取要跨好几块。D1 单个值最多 2 MB，拼成一个值会报 SQLITE_TOOBIG。
   const all=await play();
   assert.equal(all.status,200);
   assert.deepEqual(Buffer.from(await all.arrayBuffer()),audio);
@@ -87,7 +88,7 @@ test('原声副本分块存、缺块不放行、按块播放和拖动，字节�
     got.push(bytes);
     at+=bytes.length;
   }
-  assert.equal(got.length,3);
+  assert.equal(got.length,8);
   assert.deepEqual(Buffer.concat(got),audio.subarray(1000));
   assert.deepEqual(Buffer.from(await (await play('bytes=-10')).arrayBuffer()),audio.subarray(-10));
   assert.equal((await play('bytes='+audio.length+'-')).status,416);
@@ -102,7 +103,7 @@ test('原声副本分块存、缺块不放行、按块播放和拖动，字节�
 test('重复同步不丢播放许可，撤下后旧地址失效，重新同步也不会再放出来',async t=>{
   const {db,call,post,put,decide,detail}=await setup(t);
   await post({items:[item]});
-  for(const part of [0,1,2])await put(part);
+  for(const part of [0,1,2,3,4,5,6,7])await put(part);
   await decide('audio-approve',{copy});
   const [{url}]=(await detail()).audio,path=url.slice('/api/v1/drive-archive'.length);
   const play=()=>call(path,{headers:{Range:'bytes=0-1'}},false);
@@ -140,7 +141,7 @@ test('重复同步不丢播放许可，撤下后旧地址失效，重新同步�
   await db.prepare("DELETE FROM matrix_drive_archive WHERE id='folder1'").run();
   assert.equal((await post({items:[item]})).written,0,'清空重建后仍记得撤下过');
   const gone=await (await call(`/sync/v2/audio?file=file1&md5=${md5}`,{method:'DELETE'})).json();
-  assert.equal(gone.data.removed,3);
+  assert.equal(gone.data.removed,8);
 });
 
 test('同步索引能只看日记或只看录音',async t=>{

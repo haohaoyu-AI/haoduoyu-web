@@ -65,11 +65,12 @@ export async function handleArchiveAudioCopy(request,params,env) {
 export async function playCopy(request,env,file,type) {
   const total=file.copy.bytes,db=await open(env,file.copy.db);
   const missing=()=>fail(404,'AUDIO_NOT_FOUND','原声不存在或位置已变更');
+  // 一行一块地取。D1 单个值最多 2 MB，几块拼成一个值会超。
   async function read(first,count) {
-    const row=await db.prepare(`SELECT group_concat(hex(bytes),'') AS data FROM
-      (SELECT bytes FROM archive_audio WHERE audio_key=? AND part>=? AND part<? ORDER BY part)`).bind(audioKey(file),first,first+count).first();
-    if(!row?.data)throw missing();
-    return Buffer.from(row.data,'hex');
+    const {results}=await db.prepare('SELECT hex(bytes) AS data FROM archive_audio WHERE audio_key=? AND part>=? AND part<? ORDER BY part')
+      .bind(audioKey(file),first,first+count).all();
+    if(results.length!==Math.min(count,Math.ceil(total/ARCHIVE_AUDIO_PART)-first))throw missing();
+    return Buffer.concat(results.map(row=>Buffer.from(row.data,'hex')));
   }
   const headers={'Content-Type':type,'Accept-Ranges':'bytes','Cache-Control':'private, no-store'};
   const range=request.headers.get('Range');
