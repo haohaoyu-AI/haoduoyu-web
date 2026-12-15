@@ -324,7 +324,8 @@ async function pauseRefused(context,stage,error,owner,active) {
 // 网络连着但没回应，身份按离线算：还有没传的就过半分钟再核实一次，不然要等到下一轮定时（15 分钟）才会传。
 async function retryUnverified(context) {
   const value = await context.refresh();
-  if (context.state.pending && !context.stopped) {
+  // 核实期间又有人要求同步（syncAgain）的，紧接着就会再来一次，不用等。
+  if (context.state.pending && !context.stopped && !context.syncAgain) {
     context.readPauseUntil = Math.max(context.readPauseUntil || 0, context.now() + 30000);
     context.scheduleRetry();
   }

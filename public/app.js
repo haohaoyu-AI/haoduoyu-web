@@ -5768,7 +5768,7 @@ async function pauseRefused(context, stage, error2, owner2, active6) {
 }
 async function retryUnverified(context) {
   const value = await context.refresh();
-  if (context.state.pending && !context.stopped) {
+  if (context.state.pending && !context.stopped && !context.syncAgain) {
     context.readPauseUntil = Math.max(context.readPauseUntil || 0, context.now() + 3e4);
     context.scheduleRetry();
   }
