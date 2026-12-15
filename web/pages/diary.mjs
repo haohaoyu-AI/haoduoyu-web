@@ -116,10 +116,8 @@ function dayContent(data, date, now) {
   const {entries, recordings, input, count} = data;
   const voices = recordings.map((item,i) => spokenText(item,i,entries,now)).reverse().join('');
   const entryText = entries.map(item => archiveEntry(item) + (entries.length > 1 ? driveLink(item) : '')).join('');
-  // 离线功能转发时，没有 crossorigin 的音频请求会丢掉 Range，分块播放就打不开。
-  const player = recordings.some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : '';
   const audio = recordings.length ? `<div class="dj-sec">${now ? '今天' : '这天'}的录音<small>${recordings.every(canPlay) ? '点一下就能听' : ''}</small></div>
-    ${recordings.map((item,i) => audioRow(item,i,now)).join('')}${player}` : '';
+    ${recordings.map((item,i) => audioRow(item,i,now)).join('')}${recordings.some(canPlay) ? '<audio preload="none"></audio>' : ''}` : '';
   const pastLinks = (date ? notesLink(date,count,false) : '') + (entries.length === 1 ? driveLink(entries[0]) : '') +
     (data.hasDraft ? '<button class="dj-btn" data-dj="draft">查看本机草稿</button>' : '');
   const actions = `<button class="dj-btn" data-dj="voice">${icon('mic')}接着说</button>

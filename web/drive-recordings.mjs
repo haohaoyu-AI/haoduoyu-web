@@ -1,6 +1,5 @@
 // 网站录音只认接口核实后给的归档目录编号 archive_id。目录名、标题、日期都会重复或改动，不能拿来认录音。
 import {api} from './core/api.mjs';
-import {renderSafeMarkdown} from './core/safe-markdown.mjs';
 
 const archivePath = '/drive-archive/recordings';
 export const voiceCategory = '01-语音速记';
@@ -35,18 +34,13 @@ function playableFiles(row) {
   return new Set(files.map(file => file.url)).size === files.length ? files : [];
 }
 
-// 得到大脑一条只有一个「音频.mp3」，归档记的总时长就是它的时长，不用等播放器读出来。分成几个文件的说不清每个多长。
-function wholeDuration(row,files) {
-  const single = row.source === 'dedao' && files.length === 1 && /^音频\.\w+$/.test(files[0].name);
-  return single && Number.isSafeInteger(row.duration_ms) && row.duration_ms > 0 ? row.duration_ms : null;
-}
 export function archiveCard(row) {
   const mode = row.category === voiceCategory ? 'diary' : /^0[23]-/.test(row.category) ? 'long' : 'other';
   const audio = playableFiles(row);
   return {
     ...row, mode, id: 'archive:' + row.id, archiveId: row.id, readOnly:true, business_day: row.date,
     status: 'done', audio_store: 'drive', preview: row.snippet, drive_state: 'done',
-    audio, audio_count:audio.length, duration_ms:wholeDuration(row,audio), status_label:audio.length ? '能听' : '暂无原声'
+    audio, audio_count:audio.length, duration_ms:null, status_label:audio.length ? '能听' : '暂无原声'
   };
 }
 export async function archiveRows(filters, signal) {
@@ -140,9 +134,8 @@ export function withAudio(detail, row) {
     const part = files.length === 1 && original.length === 1 && /^音频\./.test(name) ? original[0] :
       seq > 0 && numbers.indexOf(seq) === numbers.lastIndexOf(seq) ? original.find(seg => seg.seq === seq) : null;
     const timed = Number.isSafeInteger(part?.duration_ms) && part.duration_ms > 0;
-    const whole = pure ? wholeDuration(row,files) : null;
-    return {seq:i+1, url:file.url, sourceStart:timed ? part.start_ms : whole && 0,
-      duration_ms:timed ? part.duration_ms : whole,
+    return {seq:i+1, url:file.url, sourceStart:timed ? part.start_ms : null,
+      duration_ms:timed ? part.duration_ms : null,
       extension:name.match(/\.(mp3|m4a|mp4|webm|ogg|wav|aac|opus)$/i)?.[0] || ''};
   });
   const result = {...detail, segments, driveAudio:!!segments.length};
@@ -169,11 +162,6 @@ export function learnDuration(detail, part, seconds) {
   if (!detail?.driveAudio || !part || part.duration_ms || !Number.isFinite(seconds) || seconds <= 0) return;
   part.duration_ms = Math.round(seconds*1000);
   placeAudio(detail);
-}
-// 得到大脑的整理稿带图片和「跳到几秒」的专用链接，网页打不开。图片去掉，链接只留时间，页面再把时间变成能点的。
-export function archiveMarkdown(text) {
-  return renderSafeMarkdown((text || '').replace(/!\[[^\]\n]*\]\([^)\n]*\)/g,'')
-    .replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]\(https?:\/\/getnotes\.seek:\d+\/?\)/g,'[$1]'));
 }
 // 整理稿的时间属于原录音。缺失区间和不能定位的时间只显示文字。
 export function transcriptMs(detail, ms) {

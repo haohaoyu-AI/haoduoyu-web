@@ -4,7 +4,6 @@ import {audioName,driveId,roots,recordingFolder} from '../shared/drive-archive.m
 const folderType='application/vnd.google-apps.folder';
 const types={mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'audio/mp4',webm:'audio/webm',ogg:'audio/ogg',
   opus:'audio/ogg',wav:'audio/wav',aac:'audio/aac'};
-export const audioType=file=>types[audioName.exec(file.name)?.[1].toLowerCase()];
 const unavailable=()=>fail(503,'DRIVE_UNAVAILABLE','暂时无法读取原声');
 const missing=()=>fail(404,'AUDIO_NOT_FOUND','原声不存在或位置已变更');
 const fileUrl=id=>'https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id);
@@ -92,7 +91,7 @@ export async function playArchiveAudio(request,env,row,file,send=fetch) {
   const approved=file.approvedSha256;
   if(typeof approved!=='string'||!/^[a-f0-9]{64}$/.test(approved))throw missing();
   const relative=row.drive_path.slice(roots[row.source].length+1);
-  const type=audioType(file);
+  const type=types[audioName.exec(file.name)?.[1].toLowerCase()];
   if(!type||!driveId.test(file.id)||!recordingFolder(relative))throw missing();
   const range=request.headers.get('Range');
   if(range!==null&&!/^bytes=(?:\d{1,16}-\d{0,16}|-\d{1,16})$/.test(range))
