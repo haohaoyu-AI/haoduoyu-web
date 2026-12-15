@@ -260,6 +260,7 @@ function diarySummary(text) {
   const visible=text.replace(/^\uFEFF/,'').replace(/^---[ \t]*\r?\n[\s\S]*?(?:\n---(?:\r?\n|$)|$)/,'')
     .replace(/<!--[\s\S]*?(?:-->|$)/g,'').replace(/^#{1,6}[ \t]+.*$/gm,'')
     .replace(/!\[\[[^\]\n]*(?:\]\]|$)/g,'').replace(/^[ \t]*\[原件\]\([^\n]*\)[ \t]*$/gm,'')
+    .replace(/^[ \t]*\[\[[^\]\n]*\.(?:pdf|note)\b[^\n]*$/gim,'')
     .replace(/!?(?:\[([^\]\n]*)\]\([^\n)]*\))/g,'$1').replace(/!?\[\[([^\]\n]+)\]\]/g,(_,s)=>s.split('|').at(-1)).replace(/[*_`]/g,'')
     .replace(/\s+/g,' ').trim();
   const chars=Array.from(visible);
@@ -323,13 +324,16 @@ async function list(store,kind,params,visible,players,access) {
   if(q!==null) {
     check(q.trim()&&q.length<=120&&!q.includes('\0'));
     const fields=kind==='diary'?['title','body']:['title','transcript','organized'];
-    const pos=field=>'instr(lower('+field+'),search.term)';
+    // 正文开头的元数据（导入日期、校验码）不算日记内容，搜「2026」不该把每篇都找出来。
+    const source=field=>field==='body'?`(CASE WHEN substr(body,1,3)='---' AND instr(substr(body,4),char(10)||'---')>0
+      THEN substr(body,instr(substr(body,4),char(10)||'---')+7) ELSE body END)`:field;
+    const pos=field=>'instr(lower('+source(field)+'),search.term)';
     search=' CROSS JOIN (SELECT lower(?) AS term) AS search';
     args.unshift(q);
     filters.push('('+fields.map(field=>pos(field)+'>0').join(' OR ')+')');
     const cases=select=>'CASE '+fields.map(field=>'WHEN '+pos(field)+'>0 THEN '+select(field)).join(' ')+' END';
     hits=cases(field=>"'"+field+"'")+' AS match_field,'+
-      cases(field=>'substr('+field+',max(1,'+pos(field)+'-72),length(search.term)+144)')+' AS context';
+      cases(field=>'substr('+source(field)+',max(1,'+pos(field)+'-72),length(search.term)+144)')+' AS context';
   }
   const extra=kind==='diary'?'substr(body,1,1280) AS opening':'drive_path,audio_json';
   const rows=await store.all(`SELECT ${summary},${hits},${extra}

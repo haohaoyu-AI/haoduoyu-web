@@ -46,6 +46,21 @@ test('归档块、时间、重复标题和旧 PDF 只整理显示，保留原文
   assert.doesNotMatch(hit,/\*\*/);
 });
 
+test('老日记结尾的原件小标题和 PDF 链接不露出，正文里的双链只留文字',()=>{
+  const name='21年日记\\\\2021年5月3日 仿真';
+  const tail=`## 原件\r\n\r\n![[${name}.note.pdf|2021年5月3日 仿真]]\r\n\r\n[[${name}.note.pdf|2021年5月3日 仿真]]\r\n`;
+  const body=`---\r\nsource_type: demo_note\r\nimported_on: 2026-10-28\r\n---\r\n\r\n早上看海。\r\n想起[[某地|那座岛]]。\r\n\r\n${tail}`;
+  const entry={id:'old',title:'仿真',date,body};
+  const html=diaryDay({date,today},{entries:[entry],recordings:[],warnings:[]});
+  assert.match(html,/早上看海。/);
+  assert.match(html,/想起那座岛。/);
+  assert.doesNotMatch(html,/原件|\[\[|\]\]|\.pdf|imported_on/);
+  assert.equal(entry.body,body);
+  // 「原件」下面写了字就是正文，不能删。
+  const kept=diaryDay({date,today},{entries:[{...entry,body:'## 原件\n\n原件在抽屉里。'}],recordings:[],warnings:[]});
+  assert.match(kept,/原件在抽屉里/);
+});
+
 test('没转全的原话在当天和归档之后都可核对，失败可重试，确认后标记消失且不重复',async()=>{
   const item={id:'test-voice',transcript:'仿真开头',status:'failed',confirmation:'partial',segments:[{seq:1,error:'可能没转全'}]};
   const entries=[{id:'old',date,body:'归档里的其他文字'}];

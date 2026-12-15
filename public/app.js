@@ -13624,7 +13624,7 @@ var init_diary_editor = __esm({
 // web/diary-text.mjs
 function diaryText(text, title = "") {
   const heading2 = diaryHeading(title);
-  return (text || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/, "").replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/!\[\[[^\]\n]*\]\]/g, "").replace(/^[ \t]*\[原件\]\([^\n]*\)[ \t]*$/gm, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/^(#{1,6})[ \t]+(.+)$/gm, (_, marks, line) => {
+  return (text || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/, "").replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/^#{1,6}[ \t]+原件[ \t]*\n(?:[ \t]*\n)*(?:[ \t]*!?\[\[[^\]\n]*\]\][ \t]*(?:\n|$))+/gm, "").replace(/^[ \t]*\[\[[^\]\n]*\.(?:pdf|note)(?:\|[^\]\n]*)?\]\][ \t]*$/gim, "").replace(/!\[\[[^\]\n]*\]\]/g, "").replace(/\[\[([^\]\n]+)\]\]/g, (_, name) => name.split("|").at(-1)).replace(/^[ \t]*\[原件\]\([^\n]*\)[ \t]*$/gm, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/^(#{1,6})[ \t]+(.+)$/gm, (_, marks, line) => {
     const name = line.trim();
     if (name === heading2 || /\.note\.pdf$/i.test(name)) return "";
     if (marks === "#" && /^\d{4}年\d{1,2}月\d{1,2}日/.test(name) && (!heading2 || name.endsWith(heading2) || name.split(/\s*·\s*/).includes(heading2))) return "";
