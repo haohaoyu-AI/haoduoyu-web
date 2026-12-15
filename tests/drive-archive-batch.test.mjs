@@ -66,7 +66,7 @@ test('隔离 workerd + D1：112 条、64 段长录音、按批核准/撤回、�
       return result;
     }
     return Response.json({name:file.Name,mimeType:'audio/mpeg',parents:[id(n)],trashed:false,
-      size:'3',version:'7',sha256Checksum:file.Hashes.sha256,capabilities:{canDownload:true}});
+      version:'1',sha256Checksum:file.Hashes.sha256,capabilities:{canDownload:true}});
   };
   const mf=new Miniflare({cf:false,host:'127.0.0.1',port:0,modules:true,script:outputFiles[0].text,
     compatibilityDate:runtime.compatibility_date,compatibilityFlags:runtime.compatibility_flags,d1Persist:false,d1Databases:['DB'],

@@ -4,7 +4,7 @@ import { RECORDING_PART_BYTES } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
 import { api, apiNetwork } from './core/api.mjs';
 import { isRequestAbort } from './core/requests.mjs';
-import { announceSlow, archiveCategory, archiveMarkdown, archiveRows, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
+import { archiveCategory, archiveMarkdown, archiveRows, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
   recordingGroups, recordingMessage, resolveRecording, resolveRecordingAudio, sourceOf, transcriptMs } from './drive-recordings.mjs';
 import { previewMs, wireSeek } from './audio-seek.mjs';
 import { runtime, state } from './core/state.mjs';
@@ -710,9 +710,7 @@ function wirePlayer(node) {
   const index = () => detail.segments.findIndex(seg => String(seg.seq) === node.dataset.seq);
   node.addEventListener('error',() => {
     if (node.isConnected) toast('原声暂时无法播放，请稍后重试',true,true);
-    if (detail.driveAudio && !node.paused) node.pause(); // 按钮变回播放，再点一次就从断的地方接着取
   });
-  if (detail.driveAudio) announceSlow(node,message => toast(message,false,true));
   node.defaultPlaybackRate = ui.speed;
   node.playbackRate = ui.speed;
   const bump = () => { ui.playing = !node.paused; paintPlayerTime(); };
@@ -1927,9 +1925,8 @@ function togglePlay() {
   const audio = audioNode();
   if (!audio || !canPlay(ui.detail)) { toast('暂无原声', true); return; }
   if (!audio.paused) { audio.pause(); return; }
-  const from = audio.error && ui.detail.driveAudio ? placedMs(audio, ui.detail) : 0;
   if (audio.error) delete audio.dataset.seq;
-  if (!audio.dataset.seq || audio.ended) armPlayback(audio, ui.detail, from);
+  if (!audio.dataset.seq || audio.ended) armPlayback(audio, ui.detail, 0);
   void audio.play().catch(error => {
     if (error.name !== 'AbortError' && audio.isConnected) toast('原声暂时无法播放，请稍后重试',true,true);
   });

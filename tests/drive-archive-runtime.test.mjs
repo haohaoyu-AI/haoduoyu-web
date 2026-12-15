@@ -31,7 +31,7 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
         if(!url.searchParams.has('alt')) {
           const i=hosts.indexOf(url.pathname.split('/').at(-1));
           return Response.json({name:names[i],mimeType:i?'application/vnd.google-apps.folder':'audio/mpeg',parents:[hosts[i+1]],
-            trashed:false,size:'3',version:'7',capabilities:{canDownload:true},sha256Checksum:approvedSha256});
+            trashed:false,version:'1',capabilities:{canDownload:true},sha256Checksum:approvedSha256});
         }
         if(mode!=='direct')return Response.redirect(mode==='redirect'?'https://media.googleusercontent.com/sample':
           'https://untrusted.invalid/never',302);
@@ -39,6 +39,7 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
       downloads++;
       switch(req.headers.get('range')) {
         case 'bytes=1-2':return new Response('bc',{status:206,headers:{'Content-Range':'bytes 1-2/3'}});
+        case 'bytes=5-':return new Response(null,{status:416,headers:{'Content-Range':'bytes */3'}});
         default:return new Response('abc');
       }
     }};
@@ -65,9 +66,8 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
   assert.equal(upstream,0);
   await mf.setOptions({...options,bindings:{...options.bindings,DRIVE_ARCHIVE_PUBLIC_READ:'1'}});
   const all=await get();
-  assert.equal(all.status,416,'不分块的整份请求不给');
-  assert.equal(await all.text(),'');
-  assert.equal(upstream,0);
+  assert.equal(all.status,200);
+  assert.equal(await all.text(),'abc');
   mode='redirect';
   const part=await get('bytes=1-2');
   assert.equal(part.status,206);
@@ -75,7 +75,7 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
   assert.equal(await part.text(),'bc');
   assert.equal((await get('bytes=5-')).status,416);
   mode='reject';
-  assert.equal((await get('bytes=1-2')).status,503);
+  assert.equal((await get()).status,503);
   assert.equal(leaked,false);
-  assert.equal(downloads,1,'越界的不去取声音');
+  assert.equal(downloads,3);
 });
