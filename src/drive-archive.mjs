@@ -154,6 +154,8 @@ const withdrawalActor='drive-archive-withdrawal';
 // 日记目录换过就换一个版本号，并记下最近几次各动了哪几篇。手机带着手上的版本号来问，只回变了的那几篇，
 // 不用每次把两千多行重读一遍。和上面的回执放在同一张表里，不加新表；恢复老备份后对不上版本号，手机就整份重取。
 const catalogActor='drive-archive-catalog',catalogKept=90;
+// 旧版网站放日记、撤日记时不会换版本号。退回旧版后再升上来，把这个数字加一，所有手机就会整份重取。
+const catalogEdition='1';
 async function catalogState(store) {
   const row=await store.get("SELECT response_json FROM idempotency WHERE actor=? AND key='diary'",catalogActor);
   return row?JSON.parse(row.response_json):{version:'0',changes:[]};
@@ -327,7 +329,7 @@ async function diaryMonths(store,year,visible) {
 async function diaryCatalog(store,known,visible,includeReflections) {
   const saved=await catalogState(store);
   const any=await store.get(`SELECT 1 AS yes FROM matrix_drive_archive WHERE ${visible} AND kind='diary' LIMIT 1`);
-  const rest='.'+(includeReflections?'r':'')+'.'+(any?'':'empty'),version=saved.version+rest;
+  const rest='.'+catalogEdition+(includeReflections?'r':'')+'.'+(any?'':'empty'),version=saved.version+rest;
   if(known===version)return json({version,unchanged:true});
   const fields='id,date,title,score,substr(fingerprint,1,16) AS mark';
   const pack=rows=>rows.map(row=>[row.id,row.date,row.title,row.score,row.mark]);
