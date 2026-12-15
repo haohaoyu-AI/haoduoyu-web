@@ -67,7 +67,7 @@ export function recentCards(entries, recordings, today) {
 }
 
 // 这一天除了日记原文以外的内容。today 时 months 是「前几天」涉及的月份，用来数录音条数。
-// 哪一样没读到就用 kept（手机里存的那份）顶上，并记进 warnings。
+// 哪一样没读到就用 kept()（手机里存的那份）顶上，并记进 warnings。
 export async function dayData({date, today, months = [], kept}, signal) {
   const warnings = [];
   function optional(request, fallback, message) {
@@ -82,9 +82,9 @@ export async function dayData({date, today, months = [], kept}, signal) {
   const [live, archive, title, score, input, ...others] = await Promise.all([
     optional(liveDiaries(date, today, signal), null, '网站录音没读出来'),
     optional(archiveVoices(current ? {month:thisMonth} : {date}, signal), [], '归档录音没读出来'),
-    current ? optional(openRead('/diary-titles/' + date, signal), kept?.title ?? null) : null,
-    current ? optional(openRead('/daily-scores?date=' + date, signal), kept?.score ?? null) : null,
-    current ? optional(openRead(inputPath(date), signal), kept?.input ?? null, '打字稿没读出来') : null,
+    current ? optional(openRead('/diary-titles/' + date, signal)) : null,
+    current ? optional(openRead('/daily-scores?date=' + date, signal)) : null,
+    current ? optional(openRead(inputPath(date), signal), undefined, '打字稿没读出来') : null,
     ...older.map(month => optional(archiveVoices({month}, signal), [], '录音条数没读全'))
   ]);
   // 这次刚读到的目录已带当前许可，不再逐条查。改过日期的录音，归档仍在原来那天，缺的才单独按编号查。
@@ -95,8 +95,10 @@ export async function dayData({date, today, months = [], kept}, signal) {
     return optional(patientRead(stop => resolveRecording(item, {signal:stop,...openAccess}, dayFolders), signal), item, '有录音详情没读出来');
   }));
   const voices = current ? combineRecordings(live || [], [...archive,...others.flat()]) : [];
-  return {title, score, input, warnings:[...new Set(warnings)],
-    ...(live ? {recordings, voices} : {recordings:kept?.recordings || recordings, voices:kept?.voices || voices})};
+  const old = !live || [title,score,input].includes(undefined) ? await kept?.() : null;
+  const orOld = (value,key) => value === undefined ? old?.[key] ?? null : value;
+  return {title:orOld(title,'title'), score:orOld(score,'score'), input:orOld(input,'input'), warnings:[...new Set(warnings)],
+    ...(live ? {recordings, voices} : {recordings:old?.recordings || recordings, voices:old?.voices || voices})};
 }
 // 今天这页存一份在手机里，下次打开先显示它。归档录音随时可能撤下，文字和播放地址都不存，只留日期用来数条数。
 const fromArchive = item => item.id.startsWith('archive:');

@@ -5573,6 +5573,16 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
   emit2();
   return me;
 }
+async function useSavedIdentity(context, id2) {
+  const { cache: cache2, state: state2, emit: emit2 } = context;
+  const generation = context.generation, cached = state2.scope ? null : await cache2.readIdentity();
+  if (!state2.scope && generation === context.generation && cached?.identity?.id === id2 && scopePattern.test(cached.scope)) {
+    state2.scope = cached.scope;
+    state2.identity = safeIdentity(cached.identity);
+    emit2();
+  }
+  return Boolean(state2.scope) && state2.identity?.id === id2;
+}
 function identityActions(context) {
   const { cache: cache2, state: state2, emit: emit2, request: request2, onIdentity } = context;
   async function invalidate({ forget = false } = {}) {
@@ -5672,7 +5682,7 @@ function identityActions(context) {
     }
     return context.scopeFlight;
   }
-  return { authenticate, verify, verifyScope, invalidate };
+  return { authenticate, verify, verifyScope, invalidate, useSavedIdentity: (id2) => useSavedIdentity(context, id2) };
 }
 function stateActions(context) {
   const { state: state2, outbox: outbox2, emit: emit2, online } = context;
@@ -5756,6 +5766,14 @@ async function pauseRefused(context, stage, error2, owner2, active6) {
   } catch {
   }
 }
+async function retryUnverified(context) {
+  const value = await context.refresh();
+  if (context.state.pending && !context.stopped) {
+    context.readPauseUntil = Math.max(context.readPauseUntil || 0, context.now() + 3e4);
+    context.scheduleRetry();
+  }
+  return value;
+}
 async function runSync(context) {
   const { state: state2, emit: emit2, outbox: outbox2, snapshot, now, online } = context;
   if (!online()) {
@@ -5775,7 +5793,7 @@ async function runSync(context) {
     }
     if (!recentScope(context)) await context.verify();
     if (generation !== context.generation || owner2 && owner2 !== state2.scope) return { ...state2 };
-    if (!state2.verifiedScope) return context.refresh();
+    if (!state2.verifiedScope) return retryUnverified(context);
     owner2 = state2.scope;
     generation = context.generation;
     state2.phase = "syncing";
@@ -5857,7 +5875,7 @@ function syncActions(context) {
       const again = context.syncAgain;
       context.syncAgain = false;
       if (again && !context.stopped) queueMicrotask(() => {
-        if (!context.stopped && online()) void sync();
+        if (!context.stopped && online()) void sync({ rerun: context.windowedSnapshot });
       });
     });
     return context.syncFlight;
@@ -6054,7 +6072,13 @@ function lifecycleActions(context) {
       context.state.verifiedScope = null;
       void context.refresh();
     };
-    window2?.addEventListener("online", sync);
+    const online = () => {
+      if (context.state.pending) {
+        context.readPauseUntil = 0;
+        if (document2?.visibilityState !== "hidden") void context.sync({ rerun: true });
+      } else sync();
+    };
+    window2?.addEventListener("online", online);
     window2?.addEventListener("focus", sync);
     window2?.addEventListener("haoduoyu:sync-request", sync);
     window2?.addEventListener("offline", offline);
@@ -6074,7 +6098,7 @@ function lifecycleActions(context) {
       clearInterval(timer);
       context.channel?.close();
       context.channel = null;
-      window2?.removeEventListener("online", sync);
+      window2?.removeEventListener("online", online);
       window2?.removeEventListener("focus", sync);
       window2?.removeEventListener("haoduoyu:sync-request", sync);
       window2?.removeEventListener("offline", offline);
@@ -6266,6 +6290,7 @@ function createOfflineRuntime(options3) {
     resolve: context.resolve,
     invalidate: context.invalidate,
     state: context.state,
+    useSavedIdentity: context.useSavedIdentity,
     localRead: async (path) => (await context.cache.read(path)).data,
     retainDrafts: drafts.capture,
     retainedDrafts: drafts.list,
@@ -6299,6 +6324,14 @@ function onOfflineRuntime(callback) {
   if (singleton) callback(singleton);
   return () => readyListeners.delete(callback);
 }
+async function canQueueEarly(path, options3, id2) {
+  if (!queuedWrite(path, options3)) return false;
+  try {
+    return Boolean(await (await initialization)?.useSavedIdentity(id2));
+  } catch {
+    return false;
+  }
+}
 async function offlineRequest(path, options3, request2, onIdentity, assertActive = () => {
 }) {
   if (!initialization) initialization = openOfflineDB().then((db) => {
@@ -6311,7 +6344,7 @@ async function offlineRequest(path, options3, request2, onIdentity, assertActive
     runtime2 = await initialization;
   } catch {
     assertActive();
-    if (writableRoute(path, options3, OFFLINE_FEATURES) || noteMutationRoute(path, options3, OFFLINE_FEATURES) || OFFLINE_FEATURES.memos && memoRoute(path) && options3.method?.toUpperCase() === "PUT")
+    if (queuedWrite(path, options3))
       throw fail4("浏览器无法保存本机数据，本次修改未保存；输入已保留。", "OFFLINE_STORAGE_UNAVAILABLE");
     return request2(path, options3);
   }
@@ -6322,7 +6355,7 @@ async function offlineRequest(path, options3, request2, onIdentity, assertActive
   const value = await runtime2.call(path, { ...opts, offlineGuard: assertActive });
   return envelope2 ? { data: value } : value;
 }
-var READ_PAUSE_MAX_MS, OFFLINE_FEATURES, scopePattern, uuidPattern5, networkFailure, fail4, today, offlineError, SCOPE_INDEX, SCOPE_ONLY, singleton, initialization, readyListeners;
+var READ_PAUSE_MAX_MS, OFFLINE_FEATURES, scopePattern, uuidPattern5, networkFailure, fail4, today, offlineError, SCOPE_INDEX, SCOPE_ONLY, singleton, initialization, readyListeners, queuedWrite;
 var init_runtime = __esm({
   "web/offline/runtime.mjs"() {
     init_db();
@@ -6346,6 +6379,7 @@ var init_runtime = __esm({
     SCOPE_INDEX = "/workbench-snapshot/index", SCOPE_ONLY = "/workbench-snapshot/scope";
     singleton = null, initialization = null;
     readyListeners = /* @__PURE__ */ new Set();
+    queuedWrite = (path, options3) => Boolean(writableRoute(path, options3, OFFLINE_FEATURES) || noteMutationRoute(path, options3, OFFLINE_FEATURES) || OFFLINE_FEATURES.memos && memoRoute(path) && options3.method?.toUpperCase() === "PUT");
   }
 });
 
@@ -6586,7 +6620,13 @@ async function readNetwork(path, options3 = {}) {
   return envelope2 ? payload : payload.data;
 }
 function api(path, { beforeSession = false, ...options3 } = {}) {
-  if (runtime.booting && !beforeSession) return runtime.booting.then(() => api(path, options3));
+  if (runtime.booting && !beforeSession) {
+    const { booting } = runtime;
+    return canQueueEarly(path, options3, state.me?.id).then(async (queued) => {
+      if (!queued) await booting;
+      return api(path, { ...options3, beforeSession: queued });
+    });
+  }
   const epoch = runtime.sessionEpoch, identity5 = state.me?.id ?? null;
   const active6 = () => {
     if (epoch !== runtime.sessionEpoch || identity5 !== (state.me?.id ?? null) || options3.signal?.aborted || options3.context?.controller.signal.aborted) throw new DOMException("请求已取消", "AbortError");
@@ -13666,9 +13706,9 @@ async function dayData({ date: date2, today: today2, months = [], kept }, signal
   const [live3, archive, title, score, input, ...others] = await Promise.all([
     optional(liveDiaries(date2, today2, signal), null, "网站录音没读出来"),
     optional(archiveVoices(current4 ? { month: thisMonth } : { date: date2 }, signal), [], "归档录音没读出来"),
-    current4 ? optional(openRead("/diary-titles/" + date2, signal), kept?.title ?? null) : null,
-    current4 ? optional(openRead("/daily-scores?date=" + date2, signal), kept?.score ?? null) : null,
-    current4 ? optional(openRead(inputPath(date2), signal), kept?.input ?? null, "打字稿没读出来") : null,
+    current4 ? optional(openRead("/diary-titles/" + date2, signal)) : null,
+    current4 ? optional(openRead("/daily-scores?date=" + date2, signal)) : null,
+    current4 ? optional(openRead(inputPath(date2), signal), void 0, "打字稿没读出来") : null,
     ...older.map((month) => optional(archiveVoices({ month }, signal), [], "录音条数没读全"))
   ]);
   const dayFolders = new Map(archive.map((row) => [row.archiveId, { ...row, id: row.archiveId }]));
@@ -13678,12 +13718,14 @@ async function dayData({ date: date2, today: today2, months = [], kept }, signal
     return optional(patientRead((stop) => resolveRecording(item, { signal: stop, ...openAccess }, dayFolders), signal), item, "有录音详情没读出来");
   }));
   const voices = current4 ? combineRecordings(live3 || [], [...archive, ...others.flat()]) : [];
+  const old = !live3 || [title, score, input].includes(void 0) ? await kept?.() : null;
+  const orOld = (value, key) => value === void 0 ? old?.[key] ?? null : value;
   return {
-    title,
-    score,
-    input,
+    title: orOld(title, "title"),
+    score: orOld(score, "score"),
+    input: orOld(input, "input"),
     warnings: [...new Set(warnings)],
-    ...live3 ? { recordings: recordings2, voices } : { recordings: kept?.recordings || recordings2, voices: kept?.voices || voices }
+    ...live3 ? { recordings: recordings2, voices } : { recordings: old?.recordings || recordings2, voices: old?.voices || voices }
   };
 }
 function todayCopy(date2, { recordings: recordings2, voices, title, score, input }, count3) {
@@ -14238,7 +14280,7 @@ function composeView(view4) {
     const text = withText(item);
     return text.waiting && view4.textFailed ? { ...text, body: "", summary: "", waiting: false } : text;
   };
-  const warnings = [.../* @__PURE__ */ new Set([...view4.warnings, ...view4.extra?.warnings || []])];
+  const warnings = view4.warnings.includes(offlineText) ? [offlineText] : [.../* @__PURE__ */ new Set([...view4.warnings, ...view4.extra?.warnings || []])];
   if (view4.mode === "months") {
     const undated = view4.year === "没日期", items = shownRows(view4).map(row);
     return {
@@ -14307,7 +14349,7 @@ async function readBookPart(view4, signal, force) {
     if (await checkBook({ force }) && !signal.aborted) drawView(view4);
   } catch (error2) {
     if (signal.aborted) return;
-    view4.warnings.push(error2?.status === 404 ? "日记目录没读出来" : offlineHint());
+    view4.warnings.push(error2?.status === 404 || !currentBook() ? "日记目录没读出来" : offlineText);
   }
   await texts;
   if (signal.aborted) return;
@@ -14329,10 +14371,15 @@ async function readExtra(view4, signal) {
   void readCount(view4, signal);
   const recent = currentBook() ? recentDiaries(today2).map((row) => row.date) : [shiftDate(today2.slice(0, 8) + "01", -1)];
   const months = [...new Set(recent.map((day10) => day10.slice(0, 7)))];
+  const copy = now && !view4.extra ? localCopies.get(todayKey) : void 0;
+  const kept = async () => {
+    const saved = await copy;
+    return view4.extra || (saved?.date === date2 ? saved : void 0);
+  };
   await localFirst({
     signal,
-    read: async () => now && !view4.extra && !view4.hold ? await localCopies.get(todayKey) || (currentBook() ? { voices: [] } : void 0) : void 0,
-    load: () => dayData({ date: date2, today: today2, months, kept: view4.extra }, signal),
+    read: async () => now && !view4.extra && !view4.hold ? await copy || (currentBook() ? { voices: [] } : void 0) : void 0,
+    load: () => dayData({ date: date2, today: today2, months, kept }, signal),
     show(value, saved) {
       view4.extra = saved ? { ...value, warnings: [] } : value;
       if (saved && value.date !== today2) view4.extra = { recordings: [], voices: value.voices, warnings: [], reading: true };
@@ -14786,7 +14833,7 @@ function playDiary(view4, button3, event) {
   };
   play(0, 0);
 }
-var current2, pendingDay, todayKey, PAGE, draftOwner, offlineHint, readOnlyActions;
+var current2, pendingDay, todayKey, PAGE, offlineText, draftOwner, readOnlyActions;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
     init_api();
@@ -14807,9 +14854,8 @@ var init_diary_controller = __esm({
     init_diary_editor();
     init_diary();
     init_diary();
-    todayKey = "diary/today", PAGE = 50;
+    todayKey = "diary/today", PAGE = 50, offlineText = "没连上网站，先看手机里存的";
     draftOwner = () => diaryDraftOwner(state.me, getOfflineRuntime()?.state);
-    offlineHint = () => currentBook() ? "没连上网站，先看手机里存的" : "日记目录没读出来";
     readOnlyActions = ["day", "today", "cancel", "play", "more", "retry", "months", "month", "year"];
   }
 });

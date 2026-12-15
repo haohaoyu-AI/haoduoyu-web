@@ -166,6 +166,16 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
   state.online = true; onIdentity(me); emit();
   return me;
 }
+// 页面按手机里存的先画出来、身份还没核实完时，写入先用上次核实过的身份记进本机队列。
+// 这里不碰 verifiedScope，所以核实通过之前一条也不会发出去；核实出来换了人，队列原样留着，不会发到别人那里。
+async function useSavedIdentity(context, id) {
+  const {cache, state, emit} = context;
+  const generation = context.generation, cached = state.scope ? null : await cache.readIdentity();
+  if (!state.scope && generation === context.generation && cached?.identity?.id === id && scopePattern.test(cached.scope)) {
+    state.scope = cached.scope; state.identity = safeIdentity(cached.identity); emit();
+  }
+  return Boolean(state.scope) && state.identity?.id === id;
+}
 function identityActions(context) {
   const {cache, state, emit, request, onIdentity} = context;
   async function invalidate({forget = false} = {}) {
@@ -244,7 +254,7 @@ function identityActions(context) {
     }
     return context.scopeFlight;
   }
-  return {authenticate, verify, verifyScope, invalidate};
+  return {authenticate, verify, verifyScope, invalidate, useSavedIdentity: id => useSavedIdentity(context, id)};
 }
 function stateActions(context) {
   const {state, outbox, emit, online} = context;
@@ -311,6 +321,15 @@ async function pauseRefused(context,stage,error,owner,active) {
   try { await context.outbox.setCooldown(owner, context.cooldownUntil, assertActive); }
   catch { /* The in-memory deadline still protects this session. */ }
 }
+// 网络连着但没回应，身份按离线算：还有没传的就过半分钟再核实一次，不然要等到下一轮定时（15 分钟）才会传。
+async function retryUnverified(context) {
+  const value = await context.refresh();
+  if (context.state.pending && !context.stopped) {
+    context.readPauseUntil = Math.max(context.readPauseUntil || 0, context.now() + 30000);
+    context.scheduleRetry();
+  }
+  return value;
+}
 async function runSync(context) {
   const {state, emit, outbox, snapshot, now, online} = context;
   if (!online()) { state.verifiedScope = null; return context.refresh(); }
@@ -328,7 +347,7 @@ async function runSync(context) {
     // The scope identity covers the signed-in account too, so a check from moments ago spares a second sign-in round trip.
     if (!recentScope(context)) await context.verify();
     if (generation !== context.generation || owner && owner !== state.scope) return {...state};
-    if (!state.verifiedScope) return context.refresh();
+    if (!state.verifiedScope) return retryUnverified(context);
     owner = state.scope; generation = context.generation;
     state.phase = 'syncing'; emit();
     stage = 'outbox';
@@ -405,7 +424,7 @@ function syncActions(context) {
     context.syncFlight = run().finally(() => {
       context.syncFlight = null;
       const again = context.syncAgain; context.syncAgain = false;
-      if (again && !context.stopped) queueMicrotask(() => { if (!context.stopped && online()) void sync(); });
+      if (again && !context.stopped) queueMicrotask(() => { if (!context.stopped && online()) void sync({rerun: context.windowedSnapshot}); });
     });
     return context.syncFlight;
   }
@@ -558,7 +577,12 @@ function lifecycleActions(context) {
     stop(); context.stopped = false;
     const sync = () => { if (document?.visibilityState !== 'hidden') void context.sync(); };
     const offline = () => { context.state.verifiedScope = null; void context.refresh(); };
-    window?.addEventListener('online', sync); window?.addEventListener('focus', sync);
+    // 网络恢复时，还有没传的就马上传，不受读取间隔限制。
+    const online = () => {
+      if (context.state.pending) { context.readPauseUntil = 0; if (document?.visibilityState !== 'hidden') void context.sync({rerun: true}); }
+      else sync();
+    };
+    window?.addEventListener('online', online); window?.addEventListener('focus', sync);
     window?.addEventListener('haoduoyu:sync-request', sync); window?.addEventListener('offline', offline);
     document?.addEventListener('visibilitychange', sync);
     const timer = setInterval(sync,context.windowedSnapshot?WINDOW_REFRESH_MS:300000); timer?.unref?.();
@@ -571,7 +595,7 @@ function lifecycleActions(context) {
     stop = () => {
       context.stopped = true; clearTimeout(context.timer); clearTimeout(context.historyTimer);
       clearInterval(timer); context.channel?.close(); context.channel = null;
-      window?.removeEventListener('online', sync); window?.removeEventListener('focus', sync);
+      window?.removeEventListener('online', online); window?.removeEventListener('focus', sync);
       window?.removeEventListener('haoduoyu:sync-request', sync); window?.removeEventListener('offline', offline);
       document?.removeEventListener('visibilitychange', sync);
     };
@@ -747,6 +771,7 @@ export function createOfflineRuntime(options) {
     acceptTodoNote: (type, row, token) => acceptTodoNote(context, type, row, token),
     todoSettled: (type, id) => todoSettled(context, type, id),
     queue: context.queue, resolve: context.resolve, invalidate: context.invalidate, state: context.state,
+    useSavedIdentity: context.useSavedIdentity,
     localRead: async path => (await context.cache.read(path)).data,
     retainDrafts: drafts.capture, retainedDrafts: drafts.list, retainedDraftRecords: drafts.records,
     purgeVerifiedNoteDrafts: drafts.purgeVerified, purgeUserDeletedNoteDrafts: drafts.purgeUserDeleted,
@@ -770,6 +795,13 @@ export function onOfflineRuntime(callback) {
   readyListeners.add(callback); if (singleton) callback(singleton);
   return () => readyListeners.delete(callback);
 }
+const queuedWrite = (path, options) => Boolean(writableRoute(path, options, OFFLINE_FEATURES) || noteMutationRoute(path, options, OFFLINE_FEATURES) ||
+  OFFLINE_FEATURES.memos && memoRoute(path) && options.method?.toUpperCase() === 'PUT');
+// 身份还没核实时，这个写入能不能马上记进本机队列。记了就不怕关掉页面，也不会重复提交：每条有自己的编号。
+export async function canQueueEarly(path, options, id) {
+  if (!queuedWrite(path, options)) return false;
+  try { return Boolean(await (await initialization)?.useSavedIdentity(id)); } catch { return false; }
+}
 export async function offlineRequest(path, options, request, onIdentity, assertActive = () => {}) {
   if (!initialization) initialization = openOfflineDB().then(db => {
     singleton = createOfflineRuntime({db, request, onIdentity, scopeProbe: true, scopeReuseMs: 30000,windowedSnapshot:true});
@@ -780,8 +812,7 @@ export async function offlineRequest(path, options, request, onIdentity, assertA
   try { runtime = await initialization; }
   catch {
     assertActive();
-    if (writableRoute(path, options, OFFLINE_FEATURES) || noteMutationRoute(path, options, OFFLINE_FEATURES) ||
-        OFFLINE_FEATURES.memos && memoRoute(path) && options.method?.toUpperCase() === 'PUT')
+    if (queuedWrite(path, options))
       throw fail('浏览器无法保存本机数据，本次修改未保存；输入已保留。', 'OFFLINE_STORAGE_UNAVAILABLE');
     return request(path, options);
   }

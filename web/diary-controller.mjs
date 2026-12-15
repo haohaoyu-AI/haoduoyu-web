@@ -19,7 +19,7 @@ import {diaryDay, diaryMonths, diarySearch, audioTime} from './pages/diary.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay;
-const todayKey = 'diary/today', PAGE = 50;
+const todayKey = 'diary/today', PAGE = 50, offlineText = '没连上网站，先看手机里存的';
 function active(view) {
   return view === current && state.page === 'diary' && view.root.isConnected;
 }
@@ -72,7 +72,8 @@ function composeView(view) {
     const text = withText(item);
     return text.waiting && view.textFailed ? {...text, body:'', summary:'', waiting:false} : text;
   };
-  const warnings = [...new Set([...view.warnings, ...view.extra?.warnings || []])];
+  // 整个没连上时只说一句，不把每一样没读到的都列出来。
+  const warnings = view.warnings.includes(offlineText) ? [offlineText] : [...new Set([...view.warnings, ...view.extra?.warnings || []])];
   if (view.mode === 'months') {
     const undated = view.year === '没日期', items = shownRows(view).map(row);
     return {year:view.year, items, warnings, ...(undated ? {} : {months:monthCounts(view.year)}),
@@ -111,7 +112,6 @@ function drawView(view) {
   }
   return true;
 }
-const offlineHint = () => currentBook() ? '没连上网站，先看手机里存的' : '日记目录没读出来';
 // 目录和正文：先用手机里的，再问网站目录变没变。
 async function readBookPart(view,signal,force) {
   await openTexts(shownRows(view));
@@ -126,7 +126,7 @@ async function readBookPart(view,signal,force) {
     if (await checkBook({force}) && !signal.aborted) drawView(view);
   } catch (error) {
     if (signal.aborted) return;
-    view.warnings.push(error?.status === 404 ? '日记目录没读出来' : offlineHint());
+    view.warnings.push(error?.status === 404 || !currentBook() ? '日记目录没读出来' : offlineText);
   }
   await texts;
   if (signal.aborted) return;
@@ -142,9 +142,14 @@ async function readExtra(view,signal) {
   void readCount(view,signal);
   const recent = currentBook() ? recentDiaries(today).map(row => row.date) : [shiftDate(today.slice(0,8) + '01',-1)];
   const months = [...new Set(recent.map(day => day.slice(0,7)))];
+  const copy = now && !view.extra ? localCopies.get(todayKey) : undefined;
+  const kept = async () => {
+    const saved = await copy;
+    return view.extra || (saved?.date === date ? saved : undefined);
+  };
   await localFirst({signal,
-    read:async () => now && !view.extra && !view.hold ? await localCopies.get(todayKey) || (currentBook() ? {voices:[]} : undefined) : undefined,
-    load:() => dayData({date, today, months, kept:view.extra},signal),
+    read:async () => now && !view.extra && !view.hold ? await copy || (currentBook() ? {voices:[]} : undefined) : undefined,
+    load:() => dayData({date, today, months, kept},signal),
     show(value,saved) {
       view.extra = saved ? {...value, warnings:[]} : value;
       // 昨天存下的那份里，只有「前几天各有几条录音」还能用。
