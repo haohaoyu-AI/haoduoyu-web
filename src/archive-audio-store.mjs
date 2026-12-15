@@ -31,8 +31,16 @@ export async function copyComplete(env,file,{db:n,bytes}={}) {
   return row.n===parts&&row.last===parts-1&&row.size===bytes&&row.longest<=ARCHIVE_AUDIO_PART;
 }
 
-// 调用前已经核过同步密钥。GET 看各库用量，PUT 存一块，DELETE 删掉一个文件的副本。
+// 调用前已经核过同步密钥。GET 看各库用量，带上文件就问它存全了没有；PUT 存一块，DELETE 删掉一个文件的副本。
 export async function handleArchiveAudioCopy(request,params,env) {
+  const file={id:params.get('file'),md5:params.get('md5')};
+  const named=driveId.test(file.id??'')&&/^[a-f0-9]{32}$/.test(file.md5??'');
+  if(request.method==='GET'&&params.has('file')) {
+    const bytes=Number(params.get('bytes'));
+    if(!named||!Number.isSafeInteger(bytes)||bytes<1)throw bad();
+    for(const db of numbers)if(bound(env,db)&&await copyComplete(env,file,{db,bytes}))return Response.json({data:{copy:{db,bytes}}});
+    return Response.json({data:{copy:null}});
+  }
   if(request.method==='GET') {
     const stores=[];
     for(const n of numbers)if(bound(env,n)) {
@@ -41,8 +49,7 @@ export async function handleArchiveAudioCopy(request,params,env) {
     }
     return Response.json({data:{part:ARCHIVE_AUDIO_PART,stores}});
   }
-  const file={id:params.get('file'),md5:params.get('md5')};
-  if(!driveId.test(file.id??'')||!/^[a-f0-9]{32}$/.test(file.md5??''))throw bad();
+  if(!named)throw bad();
   if(request.method==='DELETE') {
     let removed=0;
     for(const n of numbers)if(bound(env,n)) {
@@ -62,40 +69,25 @@ export async function handleArchiveAudioCopy(request,params,env) {
   return Response.json({data:{stored:bytes.length,bytes:meta?.size_after??null}});
 }
 
+// 只回分块请求，一次最多一块。每一块都是一次新请求，都会重新核对还公不公开，撤下以后要不到下一块。
 export async function playCopy(request,env,file,type) {
-  const total=file.copy.bytes,db=await open(env,file.copy.db);
-  const missing=()=>fail(404,'AUDIO_NOT_FOUND','原声不存在或位置已变更');
-  // 一行一块地取。D1 单个值最多 2 MB，几块拼成一个值会超。
-  async function read(first,count) {
-    const {results}=await db.prepare('SELECT hex(bytes) AS data FROM archive_audio WHERE audio_key=? AND part>=? AND part<? ORDER BY part')
-      .bind(audioKey(file),first,first+count).all();
-    if(results.length!==Math.min(count,Math.ceil(total/ARCHIVE_AUDIO_PART)-first))throw missing();
-    return Buffer.concat(results.map(row=>Buffer.from(row.data,'hex')));
-  }
+  const total=file.copy.bytes;
   const headers={'Content-Type':type,'Accept-Ranges':'bytes','Cache-Control':'private, no-store'};
+  const refuse=()=>new Response(null,{status:416,headers:{...headers,'Content-Range':'bytes */'+total}});
   const range=request.headers.get('Range');
-  if(range===null) {
-    const first=await read(0,1),parts=Math.ceil(total/ARCHIVE_AUDIO_PART);
-    let next=1;
-    return new Response(new ReadableStream({
-      start(controller){controller.enqueue(first);},
-      async pull(controller) {
-        if(next>=parts)return controller.close();
-        controller.enqueue(await read(next,6));
-        next+=6;
-      },
-    }),{headers});
-  }
+  if(range===null)return refuse();
   const match=/^bytes=(\d{0,16})-(\d{0,16})$/.exec(range);
   if(!match||!match[1]&&!match[2])throw fail(416,'INVALID_RANGE','请选择单段原声');
   const start=match[1]?Number(match[1]):Math.max(0,total-Number(match[2]));
   const wanted=match[1]&&match[2]?Math.min(Number(match[2]),total-1):total-1;
-  if(start>=total||wanted<start)return new Response(null,{status:416,headers:{...headers,'Content-Range':'bytes */'+total}});
-  // 一次最多给到这一块的结尾。播放器会接着要下一块，长录音不用整份搬进来。
+  if(start>=total||wanted<start)return refuse();
+  // 最多给到这一块的结尾，播放器会接着要下一块。
   const part=Math.floor(start/ARCHIVE_AUDIO_PART),from=part*ARCHIVE_AUDIO_PART;
   const end=Math.min(wanted,from+ARCHIVE_AUDIO_PART-1);
-  const body=(await read(part,1)).subarray(start-from,end-from+1);
-  if(body.length!==end-start+1)throw missing();
+  const row=await (await open(env,file.copy.db)).prepare('SELECT hex(bytes) AS data FROM archive_audio WHERE audio_key=? AND part=?')
+    .bind(audioKey(file),part).first();
+  const body=Buffer.from(row?.data??'','hex').subarray(start-from,end-from+1);
+  if(body.length!==end-start+1)throw fail(404,'AUDIO_NOT_FOUND','原声不存在或位置已变更');
   return new Response(body,{status:206,headers:{...headers,'Content-Length':String(body.length),
     'Content-Range':'bytes '+start+'-'+end+'/'+total}});
 }

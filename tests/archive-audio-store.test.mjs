@@ -58,8 +58,14 @@ test('原声副本分块存、缺块不放行、按块播放和拖动，字节�
   await assert.rejects(put(0,undefined,undefined,3),{status:503});
   for(const part of [0,2,3,4,5,6,7])await put(part);
   await assert.rejects(decide('audio-approve',{copy}),{status:400});
+  // 问一份副本存全了没有：缺块、长度不对都算没有。
+  const stored=async bytes=>(await (await call(`/sync/v2/audio?file=file1&md5=${md5}&bytes=${bytes}`)).json()).data.copy;
+  assert.equal(await stored(audio.length),null);
   await put(1);
   await put(1);
+  assert.deepEqual(await stored(audio.length),copy);
+  assert.equal(await stored(audio.length+1),null);
+  await assert.rejects(stored('x'),{status:400});
   const {data}=await (await call('/sync/v2/audio')).json();
   assert.deepEqual(data.stores.map(s=>s.db),[1,2]);
   assert.ok(data.stores[1].bytes>audio.length);
@@ -68,10 +74,11 @@ test('原声副本分块存、缺块不放行、按块播放和拖动，字节�
   const [{url}]=(await detail()).audio,path=url.slice('/api/v1/drive-archive'.length);
   const play=(range,use)=>call(path,{headers:range?{Range:range}:{}},false,use);
 
-  // 整份取要跨好几块。D1 单个值最多 2 MB，拼成一个值会报 SQLITE_TOOBIG。
-  const all=await play();
-  assert.equal(all.status,200);
-  assert.deepEqual(Buffer.from(await all.arrayBuffer()),audio);
+  // 不分块的整段请求不给，一个字节都不流出。
+  const whole=await play();
+  assert.equal(whole.status,416);
+  assert.equal(whole.headers.get('Content-Range'),'bytes */'+audio.length);
+  assert.equal((await whole.arrayBuffer()).byteLength,0);
   const probe=await play('bytes=0-1');
   assert.equal(probe.status,206);
   assert.equal(probe.headers.get('Content-Range'),'bytes 0-1/'+audio.length);
@@ -142,6 +149,26 @@ test('重复同步不丢播放许可，撤下后旧地址失效，重新同步�
   assert.equal((await post({items:[item]})).written,0,'清空重建后仍记得撤下过');
   const gone=await (await call(`/sync/v2/audio?file=file1&md5=${md5}`,{method:'DELETE'})).json();
   assert.equal(gone.data.removed,8);
+});
+
+test('听到一半整条藏起来，要不到下一块；放回以后旧地址也不复活',async t=>{
+  const {call,post,put,decide,detail}=await setup(t);
+  await post({items:[item]});
+  for(const part of [0,1,2,3,4,5,6,7])await put(part);
+  await decide('audio-approve',{copy});
+  const [{url}]=(await detail()).audio,path=url.slice('/api/v1/drive-archive'.length);
+  const play=(headers={})=>call(path,{headers},false);
+  const first=await play({Range:'bytes=0-'});
+  assert.equal((await post({action:'hide',items:[{id:'folder1',previous:item.fingerprint}]})).written,1);
+  // 手上这一块已经整块取出来了，不会再往后读库。
+  assert.equal((await first.arrayBuffer()).byteLength,ARCHIVE_AUDIO_PART);
+  await assert.rejects(play({Range:`bytes=${ARCHIVE_AUDIO_PART}-`}),{status:404});
+  await assert.rejects(play(),{status:404});
+  await post({items:[{...item,previous:item.fingerprint}]});
+  assert.deepEqual((await detail()).audio,[],'放回文字时声音先不给，等重新放行');
+  await decide('audio-reauthorize',{copy});
+  assert.notEqual((await detail()).audio[0].url,url);
+  await assert.rejects(play({Range:'bytes=0-1'}),{status:404});
 });
 
 test('同步索引能只看日记或只看录音',async t=>{
