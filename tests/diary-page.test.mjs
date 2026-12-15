@@ -173,6 +173,8 @@ test('同条目已核准的地址重排后仍指向原声，网站临时库和 R
     const recent={...detail,audio_store};
     assert.equal(audioSource(recent,recent.segments[0]),'/api/v1/recordings/site/segments/1/audio');
     assert.match(dayWith(recent),/data-dj="play"/);
+    // 离线功能转发时，没有 crossorigin 的音频请求会丢掉 Range，分块播放就打不开。
+    assert.match(dayWith(recent),/<audio crossorigin="anonymous"/);
   }
 });
 

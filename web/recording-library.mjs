@@ -4,7 +4,7 @@ import { RECORDING_PART_BYTES } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
 import { api, apiNetwork } from './core/api.mjs';
 import { isRequestAbort } from './core/requests.mjs';
-import { archiveCategory, archiveRows, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
+import { archiveCategory, archiveMarkdown, archiveRows, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
   recordingGroups, recordingMessage, resolveRecording, resolveRecordingAudio, sourceOf, transcriptMs } from './drive-recordings.mjs';
 import { previewMs, wireSeek } from './audio-seek.mjs';
 import { runtime, state } from './core/state.mjs';
@@ -588,11 +588,12 @@ function paintPane() {
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === 'partial' ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ''}
       </div>` : failed ? failHtml(detail) : ''}
-    ${!failed && detail.mode === 'long' ? tabsHtml(detail) : ''}
-    ${!failed && detail.mode !== 'long' && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ''}
+    ${!failed && tabbed(detail) ? tabsHtml(detail) : ''}
+    ${!failed && !tabbed(detail) && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ''}
     <div class="rl-actions">
-      ${detail.transcript || detail.markdown ? `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
-        ui.tab === 'text' || detail.mode !== 'long' ? '复制全文' : '复制整理'}</button>` : ''}
+      ${(detail.readOnly ? detail[ui.tab === 'text' ? 'transcript' : 'markdown'] : detail.transcript) ?
+        `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
+        ui.tab === 'text' || !tabbed(detail) ? '复制全文' : '复制整理'}</button>` : ''}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon('down', 16)}下载音频</button>` : ''}
       ${detail.readOnly ? '' : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>`
@@ -600,7 +601,7 @@ function paintPane() {
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除</button>`}`}
     </div>
   </section>
-  ${audio ? '<audio id="rl-audio" preload="none"></audio>' : ''}`;
+  ${audio ? '<audio id="rl-audio" crossorigin="anonymous" preload="none"></audio>' : ''}`;
   applyRecordingMetrics(pane);
   wirePlayer(pane.querySelector('#rl-audio'));
   applyDetailChrome();
@@ -625,11 +626,14 @@ function failHtml(detail) {
     <p class="rl-note">${tries > 1 ? '已经试过 ' + tries + ' 次。' : ''}${onDevice(detail) ? '不想要了可以从本机移除，移除后找不回。'
       : '不想要了可以直接删除，30 天内还能在「最近删除」里找回。'}</p>`;
 }
+// 旧录音不分种类，整理稿和文字稿都能看。
+const tabbed = detail => detail.mode === 'long' || detail.readOnly;
 function tabsHtml(detail) {
   const organized = detail.organized;
   const hint = canPlay(detail) && !detail.unknownTiming && (!detail.driveAudio ||
-    detail.segments.some(seg => Number.isFinite(seg.sourceStart))) ? '时间是估算的，点带链接的时间回听' : '';
-  const ai = detail.readOnly ? `<div class="rl-transcript">${esc(detail.markdown || '没有整理稿')}</div>` :
+    detail.segments.some(seg => Number.isFinite(seg.sourceStart))) ? detail.readOnly ? '点文字里的时间，从那里开始听' : '时间是估算的，点带链接的时间回听' : '';
+  const ai = detail.readOnly ? detail.markdown ? `<div class="rl-transcript rl-markdown">${timeLinks(archiveMarkdown(detail.markdown),detail)}</div>`
+    : '<p class="rl-note">这条没有整理稿。</p>' :
     organized ? `<div class="rl-sec"><h3>一句话</h3><p class="rl-one">${esc(organized.one_line || '')}</p></div>
     ${organized.points?.length ? `<div class="rl-sec"><h3>要点</h3><ol class="rl-points">
       ${organized.points.map(point => `<li>${esc(point)}</li>`).join('')}</ol></div>` : ''}
@@ -639,7 +643,7 @@ function tabsHtml(detail) {
     ${organized.quotes?.length ? `<div class="rl-sec"><h3>金句</h3>
       ${organized.quotes.map(quote => `<p class="rl-quote">${esc(quote)}</p>`).join('')}</div>` : ''}`
     : `<p class="rl-note">${detail.status === 'organizing' ? '正在整理。' : '录完才会整理。'}</p>`;
-  const text = `<div class="rl-transcript"><p class="rl-note">${hint}</p>
+  const text = `<div class="rl-transcript">${detail.readOnly && !/\[\d{1,3}:\d{2}/.test(detail.transcript || '') ? '' : `<p class="rl-note">${hint}</p>`}
     ${transcriptBody(detail)}</div>`;
   return `<div class="segmented rl-tabs">
     <button type="button" data-rl-action="tab" data-tab="ai" aria-pressed="${ui.tab === 'ai'}">AI 整理</button>
@@ -647,10 +651,13 @@ function tabsHtml(detail) {
     ${ui.tab === 'text' ? text : ai}`;
 }
 function transcriptBody(detail) {
-  return detail.transcript ? `<p>${linkTimes(detail)}</p>` : '<p class="rl-note">还没有原文。</p>';
+  return detail.transcript ? `<p>${linkTimes(detail)}</p>` : `<p class="rl-note">${detail.readOnly ? '这条没有文字稿。' : '还没有原文。'}</p>`;
 }
 function linkTimes(detail) {
-  return esc(detail.transcript).replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]/g, (_all, at) => timeLink(detail,at));
+  return timeLinks(esc(detail.transcript),detail);
+}
+function timeLinks(html, detail) {
+  return html.replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]/g, (_all, at) => timeLink(detail,at));
 }
 function timeLink(detail, at) {
   const ms = /^\d{1,3}:[0-5]\d(?::[0-5]\d)?$/.test(at) ? transcriptMs(detail,stampToSeconds(at)*1000) : null;
@@ -1955,11 +1962,27 @@ function cycleSpeed() {
 async function copyDetail() {
   const detail = ui.detail;
   if (!detail) return;
-  const text = ui.tab === 'text' || detail.mode !== 'long' ? (detail.transcript || '') : (detail.markdown || detail.transcript || '');
+  const text = ui.tab === 'text' || !tabbed(detail) ? (detail.transcript || '') : (detail.markdown || detail.transcript || '');
   try { await navigator.clipboard.writeText(text); toast('已复制'); }
   catch { toast('没有复制成功', true); }
 }
-function downloadAudio() {
+// 归档的原声一次只给一小块，逐块取齐再存成文件。
+async function wholeAudio(url) {
+  const parts = [];
+  let size = 0, total = 1, type = '';
+  while (size < total) {
+    const response = await fetch(url, {headers:{Range:'bytes=' + size + '-'}, cache:'no-store'});
+    if (![200,206].includes(response.status)) throw new Error('原声没有下载完，请稍后重试');
+    const part = await response.arrayBuffer();
+    type = response.headers.get('Content-Type') || '';
+    total = response.status === 200 ? size + part.byteLength : Number(/\/(\d+)$/.exec(response.headers.get('Content-Range') || '')?.[1]);
+    if (!part.byteLength || !total) throw new Error('原声没有下载完，请稍后重试');
+    parts.push(part);
+    size += part.byteLength;
+  }
+  return URL.createObjectURL(new Blob(parts,{type}));
+}
+async function downloadAudio() {
   const detail = ui.detail;
   if (!canPlay(detail)) {
     toast('暂无原声', true);
@@ -1971,6 +1994,12 @@ function downloadAudio() {
     const link = document.createElement('a');
     const many = segments.length > 1;
     link.href = audioSource(detail,seg);
+    if (detail.driveAudio) {
+      toast('正在下载原声');
+      try { link.href = await wholeAudio(link.href); }
+      catch (error) { toast(error?.message || '原声没有下载完，请稍后重试', true); return; }
+      setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    }
     const at = many && !detail.unknownTiming ? '-' + recClock(seg.start_ms).replaceAll(':','-') : '';
     link.download = (itemTitle(detail) || '录音') + at + (detail.driveAudio ? seg.extension : ext);
     document.body.append(link);
