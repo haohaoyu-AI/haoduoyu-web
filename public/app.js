@@ -13035,6 +13035,100 @@ var init_note_label_pins = __esm({
   }
 });
 
+// web/core/safe-markdown.mjs
+function safeLink(value) {
+  try {
+    if (/[\u0000-\u0020\u007f]/.test(value)) return "";
+    const url = new URL(value);
+    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+function inlineToken(part) {
+  const link = part.match(/^\[([^\[\]\n]+)\]\(([^()\n]+)\)$/);
+  if (link) {
+    const href = safeLink(link[2]);
+    return href ? `<a href="${e(href)}" target="_blank" rel="noopener noreferrer">${e(link[1])}</a>` : e(part);
+  }
+  if (part.startsWith("**") || part.startsWith("__")) return `<strong>${e(part.slice(2, -2))}</strong>`;
+  if (part.startsWith("`")) return `<code>${e(part.slice(1, -1))}</code>`;
+  return `<em>${e(part.slice(1, -1))}</em>`;
+}
+function inline(value) {
+  const text = String(value);
+  const tokens = /\[[^\[\]\n]+\]\([^()\n]+\)|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`/g;
+  let output = "", offset = 0;
+  for (const match of text.matchAll(tokens)) {
+    output += e(text.slice(offset, match.index)) + inlineToken(match[0]);
+    offset = match.index + match[0].length;
+  }
+  return output + e(text.slice(offset));
+}
+function renderSafeMarkdown(value) {
+  const lines = String(value ?? "").replace(/\r\n?/g, "\n").split("\n");
+  let out = "", list3 = "", paragraph = [], code = false;
+  const flushParagraph = () => {
+    if (paragraph.length) {
+      out += "<p>" + paragraph.map(inline).join("<br>") + "</p>";
+      paragraph = [];
+    }
+  };
+  const closeList = () => {
+    if (list3) {
+      out += `</${list3}>`;
+      list3 = "";
+    }
+  };
+  for (const line of lines) {
+    if (/^\s*```/.test(line)) {
+      flushParagraph();
+      closeList();
+      out += code ? "</code></pre>" : "<pre><code>";
+      code = !code;
+      continue;
+    }
+    if (code) {
+      out += e(line) + "\n";
+      continue;
+    }
+    const item = line.match(/^\s*(?:(- |\* |\+ )|([0-9]{1,8})[.)] )(.*)$/);
+    if (item) {
+      flushParagraph();
+      const type = item[2] ? "ol" : "ul";
+      if (list3 !== type) {
+        closeList();
+        list3 = type;
+        out += type === "ol" ? `<ol start="${Number(item[2])}">` : "<ul>";
+      }
+      out += `<li>${inline(item[3])}</li>`;
+      continue;
+    }
+    closeList();
+    const heading2 = line.match(/^(#{1,6})\s+(.+)$/);
+    if (heading2) {
+      flushParagraph();
+      const level = Math.min(heading2[1].length + 2, 6);
+      out += `<h${level}>${inline(heading2[2])}</h${level}>`;
+      continue;
+    }
+    if (!line.trim()) {
+      flushParagraph();
+      continue;
+    }
+    paragraph.push(line);
+  }
+  flushParagraph();
+  closeList();
+  if (code) out += "</code></pre>";
+  return out;
+}
+var init_safe_markdown = __esm({
+  "web/core/safe-markdown.mjs"() {
+    init_dom();
+  }
+});
+
 // web/drive-recordings.mjs
 function linkedFolder(row) {
   const finished = row?.status === "done" || row?.confirmation === "save-note";
@@ -13052,6 +13146,10 @@ function playableFiles(row) {
   const files = row.audio.filter((file) => approvedUrl(row.id, file?.url));
   return new Set(files.map((file) => file.url)).size === files.length ? files : [];
 }
+function wholeDuration(row, files) {
+  const single = row.source === "dedao" && files.length === 1 && /^音频\.\w+$/.test(files[0].name);
+  return single && Number.isSafeInteger(row.duration_ms) && row.duration_ms > 0 ? row.duration_ms : null;
+}
 function archiveCard(row) {
   const mode = row.category === voiceCategory ? "diary" : /^0[23]-/.test(row.category) ? "long" : "other";
   const audio = playableFiles(row);
@@ -13068,7 +13166,7 @@ function archiveCard(row) {
     drive_state: "done",
     audio,
     audio_count: audio.length,
-    duration_ms: null,
+    duration_ms: wholeDuration(row, audio),
     status_label: audio.length ? "能听" : "暂无原声"
   };
 }
@@ -13148,11 +13246,12 @@ function withAudio(detail, row) {
     const seq = numbers[i];
     const part = files.length === 1 && original.length === 1 && /^音频\./.test(name) ? original[0] : seq > 0 && numbers.indexOf(seq) === numbers.lastIndexOf(seq) ? original.find((seg) => seg.seq === seq) : null;
     const timed = Number.isSafeInteger(part?.duration_ms) && part.duration_ms > 0;
+    const whole = pure ? wholeDuration(row, files) : null;
     return {
       seq: i + 1,
       url: file.url,
-      sourceStart: timed ? part.start_ms : null,
-      duration_ms: timed ? part.duration_ms : null,
+      sourceStart: timed ? part.start_ms : whole && 0,
+      duration_ms: timed ? part.duration_ms : whole,
       extension: name.match(/\.(mp3|m4a|mp4|webm|ogg|wav|aac|opus)$/i)?.[0] || ""
     };
   });
@@ -13179,6 +13278,9 @@ function learnDuration(detail, part, seconds) {
   part.duration_ms = Math.round(seconds * 1e3);
   placeAudio(detail);
 }
+function archiveMarkdown(text) {
+  return renderSafeMarkdown((text || "").replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, "").replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]\(https?:\/\/getnotes\.seek:\d+\/?\)/g, "[$1]"));
+}
 function transcriptMs(detail, ms) {
   if (!canPlay(detail) || detail.unknownTiming) return null;
   if (!detail.driveAudio) return ms;
@@ -13203,6 +13305,7 @@ var archivePath, voiceCategory, sourceOf, archiveCategory, playId, folderId, sta
 var init_drive_recordings = __esm({
   "web/drive-recordings.mjs"() {
     init_api();
+    init_safe_markdown();
     archivePath = "/drive-archive/recordings";
     voiceCategory = "01-语音速记";
     sourceOf = (item) => item.source === "dedao" ? "得到大脑" : "好多鱼";
@@ -14820,10 +14923,10 @@ function paintPane() {
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === "partial" ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ""}
       </div>` : failed ? failHtml(detail) : ""}
-    ${!failed && detail.mode === "long" ? tabsHtml(detail) : ""}
-    ${!failed && detail.mode !== "long" && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ""}
+    ${!failed && tabbed(detail) ? tabsHtml(detail) : ""}
+    ${!failed && !tabbed(detail) && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ""}
     <div class="rl-actions">
-      ${detail.transcript || detail.markdown ? `<button class="btn" type="button" data-rl-action="copy">${icon2("copy", 16)}${ui.tab === "text" || detail.mode !== "long" ? "复制全文" : "复制整理"}</button>` : ""}
+      ${detail.transcript || detail.markdown ? `<button class="btn" type="button" data-rl-action="copy">${icon2("copy", 16)}${ui.tab === "text" || !tabbed(detail) ? "复制全文" : "复制整理"}</button>` : ""}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon2("down", 16)}下载音频</button>` : ""}
       ${detail.readOnly ? "" : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>` : failed && !detail.confirmation ? "" : `<button class="btn text rl-danger" type="button"
@@ -14856,8 +14959,8 @@ function failHtml(detail) {
 }
 function tabsHtml(detail) {
   const organized = detail.organized;
-  const hint2 = canPlay(detail) && !detail.unknownTiming && (!detail.driveAudio || detail.segments.some((seg) => Number.isFinite(seg.sourceStart))) ? "时间是估算的，点带链接的时间回听" : "";
-  const ai2 = detail.readOnly ? `<div class="rl-transcript">${esc(detail.markdown || "没有整理稿")}</div>` : organized ? `<div class="rl-sec"><h3>一句话</h3><p class="rl-one">${esc(organized.one_line || "")}</p></div>
+  const hint2 = canPlay(detail) && !detail.unknownTiming && (!detail.driveAudio || detail.segments.some((seg) => Number.isFinite(seg.sourceStart))) ? detail.readOnly ? "点文字里的时间，从那里开始听" : "时间是估算的，点带链接的时间回听" : "";
+  const ai2 = detail.readOnly ? detail.markdown ? `<div class="rl-transcript rl-markdown">${timeLinks(archiveMarkdown(detail.markdown), detail)}</div>` : '<p class="rl-note">这条没有整理稿。</p>' : organized ? `<div class="rl-sec"><h3>一句话</h3><p class="rl-one">${esc(organized.one_line || "")}</p></div>
     ${organized.points?.length ? `<div class="rl-sec"><h3>要点</h3><ol class="rl-points">
       ${organized.points.map((point) => `<li>${esc(point)}</li>`).join("")}</ol></div>` : ""}
     ${organized.outline?.length ? `<div class="rl-sec"><h3>提纲<small>${hint2}</small></h3>
@@ -14872,10 +14975,13 @@ function tabsHtml(detail) {
     ${ui.tab === "text" ? text : ai2}`;
 }
 function transcriptBody(detail) {
-  return detail.transcript ? `<p>${linkTimes(detail)}</p>` : '<p class="rl-note">还没有原文。</p>';
+  return detail.transcript ? `<p>${linkTimes(detail)}</p>` : `<p class="rl-note">${detail.readOnly ? "这条没有文字稿。" : "还没有原文。"}</p>`;
 }
 function linkTimes(detail) {
-  return esc(detail.transcript).replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]/g, (_all, at) => timeLink(detail, at));
+  return timeLinks(esc(detail.transcript), detail);
+}
+function timeLinks(html, detail) {
+  return html.replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]/g, (_all, at) => timeLink(detail, at));
 }
 function timeLink(detail, at) {
   const ms = /^\d{1,3}:[0-5]\d(?::[0-5]\d)?$/.test(at) ? transcriptMs(detail, stampToSeconds(at) * 1e3) : null;
@@ -16445,7 +16551,7 @@ function cycleSpeed() {
 async function copyDetail() {
   const detail = ui.detail;
   if (!detail) return;
-  const text = ui.tab === "text" || detail.mode !== "long" ? detail.transcript || "" : detail.markdown || detail.transcript || "";
+  const text = ui.tab === "text" || !tabbed(detail) ? detail.transcript || "" : detail.markdown || detail.transcript || "";
   try {
     await navigator.clipboard.writeText(text);
     toast2("已复制");
@@ -16453,7 +16559,22 @@ async function copyDetail() {
     toast2("没有复制成功", true);
   }
 }
-function downloadAudio() {
+async function wholeAudio(url) {
+  const parts2 = [];
+  let size = 0, total = 1, type = "";
+  while (size < total) {
+    const response = await fetch(url, { headers: { Range: "bytes=" + size + "-" }, cache: "no-store" });
+    if (![200, 206].includes(response.status)) throw new Error("原声没有下载完，请稍后重试");
+    const part = await response.arrayBuffer();
+    type = response.headers.get("Content-Type") || "";
+    total = response.status === 200 ? size + part.byteLength : Number(/\/(\d+)$/.exec(response.headers.get("Content-Range") || "")?.[1]);
+    if (!part.byteLength || !total) throw new Error("原声没有下载完，请稍后重试");
+    parts2.push(part);
+    size += part.byteLength;
+  }
+  return URL.createObjectURL(new Blob(parts2, { type }));
+}
+async function downloadAudio() {
   const detail = ui.detail;
   if (!canPlay(detail)) {
     toast2("暂无原声", true);
@@ -16465,6 +16586,16 @@ function downloadAudio() {
     const link = document.createElement("a");
     const many = segments.length > 1;
     link.href = audioSource(detail, seg);
+    if (detail.driveAudio) {
+      toast2("正在下载原声");
+      try {
+        link.href = await wholeAudio(link.href);
+      } catch (error2) {
+        toast2(error2?.message || "原声没有下载完，请稍后重试", true);
+        return;
+      }
+      setTimeout(() => URL.revokeObjectURL(link.href), 6e4);
+    }
     const at = many && !detail.unknownTiming ? "-" + recClock(seg.start_ms).replaceAll(":", "-") : "";
     link.download = (itemTitle(detail) || "录音") + at + (detail.driveAudio ? seg.extension : ext);
     document.body.append(link);
@@ -16560,7 +16691,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteTake, noteLabels, LABEL_FAILED, TAKE_CLOSE_MS, TAKE_STOP_AFTER_MS, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, playbackWait, onDevice, starting, heldVoices, droppedVoices, heldTitle, flushing;
+var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteTake, noteLabels, LABEL_FAILED, TAKE_CLOSE_MS, TAKE_STOP_AFTER_MS, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, onDevice, starting, heldVoices, droppedVoices, heldTitle, flushing;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -16637,6 +16768,7 @@ var init_recording_library = __esm({
     detailController = null, renameSignal = null;
     recordingOwner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id, state.me?.publicBusiness]);
     lecture = null, phoneRows = [], openingLecture = false;
+    tabbed = (detail) => detail.mode === "long" || detail.readOnly;
     playbackWait = /* @__PURE__ */ new WeakMap();
     onDevice = (item) => item.localOnly || item.localPending && item.version === 0;
     starting = false;
@@ -20387,100 +20519,6 @@ var init_workbench_settings = __esm({
     init_todo_preferences();
     init_widget_tags();
     init_touch_feedback();
-  }
-});
-
-// web/core/safe-markdown.mjs
-function safeLink(value) {
-  try {
-    if (/[\u0000-\u0020\u007f]/.test(value)) return "";
-    const url = new URL(value);
-    return ["https:", "http:"].includes(url.protocol) && !url.username && !url.password ? url.href : "";
-  } catch {
-    return "";
-  }
-}
-function inlineToken(part) {
-  const link = part.match(/^\[([^\[\]\n]+)\]\(([^()\n]+)\)$/);
-  if (link) {
-    const href = safeLink(link[2]);
-    return href ? `<a href="${e(href)}" target="_blank" rel="noopener noreferrer">${e(link[1])}</a>` : e(part);
-  }
-  if (part.startsWith("**") || part.startsWith("__")) return `<strong>${e(part.slice(2, -2))}</strong>`;
-  if (part.startsWith("`")) return `<code>${e(part.slice(1, -1))}</code>`;
-  return `<em>${e(part.slice(1, -1))}</em>`;
-}
-function inline(value) {
-  const text = String(value);
-  const tokens = /\[[^\[\]\n]+\]\([^()\n]+\)|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`/g;
-  let output = "", offset = 0;
-  for (const match of text.matchAll(tokens)) {
-    output += e(text.slice(offset, match.index)) + inlineToken(match[0]);
-    offset = match.index + match[0].length;
-  }
-  return output + e(text.slice(offset));
-}
-function renderSafeMarkdown(value) {
-  const lines = String(value ?? "").replace(/\r\n?/g, "\n").split("\n");
-  let out = "", list3 = "", paragraph = [], code = false;
-  const flushParagraph = () => {
-    if (paragraph.length) {
-      out += "<p>" + paragraph.map(inline).join("<br>") + "</p>";
-      paragraph = [];
-    }
-  };
-  const closeList = () => {
-    if (list3) {
-      out += `</${list3}>`;
-      list3 = "";
-    }
-  };
-  for (const line of lines) {
-    if (/^\s*```/.test(line)) {
-      flushParagraph();
-      closeList();
-      out += code ? "</code></pre>" : "<pre><code>";
-      code = !code;
-      continue;
-    }
-    if (code) {
-      out += e(line) + "\n";
-      continue;
-    }
-    const item = line.match(/^\s*(?:(- |\* |\+ )|([0-9]{1,8})[.)] )(.*)$/);
-    if (item) {
-      flushParagraph();
-      const type = item[2] ? "ol" : "ul";
-      if (list3 !== type) {
-        closeList();
-        list3 = type;
-        out += type === "ol" ? `<ol start="${Number(item[2])}">` : "<ul>";
-      }
-      out += `<li>${inline(item[3])}</li>`;
-      continue;
-    }
-    closeList();
-    const heading2 = line.match(/^(#{1,6})\s+(.+)$/);
-    if (heading2) {
-      flushParagraph();
-      const level = Math.min(heading2[1].length + 2, 6);
-      out += `<h${level}>${inline(heading2[2])}</h${level}>`;
-      continue;
-    }
-    if (!line.trim()) {
-      flushParagraph();
-      continue;
-    }
-    paragraph.push(line);
-  }
-  flushParagraph();
-  closeList();
-  if (code) out += "</code></pre>";
-  return out;
-}
-var init_safe_markdown = __esm({
-  "web/core/safe-markdown.mjs"() {
-    init_dom();
   }
 });
 

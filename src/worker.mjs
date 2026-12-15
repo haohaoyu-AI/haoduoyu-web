@@ -292,7 +292,8 @@ async function handle(request,env,trace) {
     if((route==='/drive-archive'||route.startsWith('/drive-archive/'))&&env.DRIVE_ARCHIVE_PUBLIC_READ!=='1') {
       const sync=route==='/drive-archive/sync'&&(method==='GET'||method==='POST');
       const syncV2=route==='/drive-archive/sync/v2'&&method==='POST';
-      if(!sync&&!syncV2) throw fail(404,'NOT_FOUND','归档不存在');
+      const copy=route==='/drive-archive/sync/v2/audio'&&['GET','PUT','DELETE'].includes(method);
+      if(!sync&&!syncV2&&!copy) throw fail(404,'NOT_FOUND','归档不存在');
     }
     if(!env.DB) throw fail(503,'CONFIGURATION','D1 绑定未配置');
     env={...env,onAiFallback:provider=>{trace.fallbackProvider=provider;}};

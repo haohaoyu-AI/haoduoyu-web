@@ -168,16 +168,17 @@ export async function visibleRecordingFolders(store,owner,rows,env){
 }
 
 // 私有分页仍只返回原三列。另附已核实的关联摘要，绝不把数据库反查号发给同步端。
-export async function recordingIndex(store,after,env){
+export async function recordingIndex(store,after,env,kind=null){
   const owner=trustedOwner(env);
+  const only=alias=>kind?` AND ${alias}kind=?`:'',args=kind?[after,kind]:[after];
   const rows=owner?await store.all(`SELECT a.id,a.fingerprint,a.visibility,
       r.id AS original,r.mode,r.source,r.deleted_at,r.status,r.drive_state,s.status AS receipt,s.key,s.request_hash
     FROM matrix_drive_archive a
     LEFT JOIN matrix_idempotency f ON a.source='haoduoyu' AND f.actor=? AND f.key=a.id AND f.status=200
     LEFT JOIN matrix_idempotency s ON s.actor=? AND s.key=f.request_hash AND s.response_json=json_quote(a.id)
     LEFT JOIN matrix_recordings r ON r.id=${reverseId} AND r.user_id=?
-    WHERE a.id>? ORDER BY a.id LIMIT 500`,folderActor,siteActor,owner,after):
-    await store.all('SELECT id,fingerprint,visibility FROM matrix_drive_archive WHERE id>? ORDER BY id LIMIT 500',after);
+    WHERE a.id>?${only('a.')} ORDER BY a.id LIMIT 500`,folderActor,siteActor,owner,...args):
+    await store.all(`SELECT id,fingerprint,visibility FROM matrix_drive_archive WHERE id>?${only('')} ORDER BY id LIMIT 500`,...args);
   const links=[],items=[];
   for(const {id,fingerprint,visibility,original,mode,source,key,request_hash,receipt,status,drive_state,deleted_at} of rows){
     items.push({id,fingerprint,visibility});
