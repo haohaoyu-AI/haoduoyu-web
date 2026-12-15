@@ -13614,6 +13614,25 @@ function audioSource(detail, segment) {
   if (!Number.isSafeInteger(segment.seq) || segment.seq < 1) return "";
   return "/api/v1/recordings/" + encodeURIComponent(detail.id) + "/segments/" + segment.seq + "/audio";
 }
+function announceSlow(audio, say2) {
+  if (watched.has(audio)) return;
+  watched.add(audio);
+  let timer = 0;
+  const clear = () => {
+    clearTimeout(timer);
+    timer = 0;
+  };
+  const wait = () => {
+    if (timer || audio.paused) return;
+    timer = setTimeout(() => {
+      timer = 0;
+      const drive = audio.src.includes(archivePath + "/");
+      if (drive && audio.isConnected && !audio.paused && !audio.error && audio.readyState < 3) say2("正在从 Google Drive 取声音，稍等一下");
+    }, 4e3);
+  };
+  for (const name of ["play", "waiting", "seeking"]) audio.addEventListener(name, wait);
+  for (const name of ["playing", "pause", "error"]) audio.addEventListener(name, clear);
+}
 function audioPosition(item, ms) {
   if (!canPlay(item)) return null;
   if (item.unknownTiming) return { index: 0, offset: 0 };
@@ -13621,7 +13640,7 @@ function audioPosition(item, ms) {
   const index = Math.max(0, item.segments.findLastIndex((seg) => seg.start_ms <= target));
   return { index, offset: Math.max(0, target - (item.segments[index].start_ms || 0)) / 1e3 };
 }
-var archivePath, voiceCategory, sourceOf, archiveCategory, playId, folderId, standalone, canPlay, recordingMessage;
+var archivePath, voiceCategory, sourceOf, archiveCategory, playId, folderId, standalone, watched, canPlay, recordingMessage;
 var init_drive_recordings = __esm({
   "web/drive-recordings.mjs"() {
     init_api();
@@ -13633,6 +13652,7 @@ var init_drive_recordings = __esm({
     playId = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
     folderId = (value) => typeof value === "string" && /^[\w-]{1,180}$/.test(value);
     standalone = (row) => folderId(row?.archiveId) && row.id === "archive:" + row.archiveId && ["haoduoyu", "dedao"].includes(row.source);
+    watched = /* @__PURE__ */ new WeakSet();
     canPlay = (item) => !!audioSource(item, item?.segments?.[0]);
     recordingMessage = (value) => String(value || "").replace(/正在转文字\s*\d+\s*段/g, "正在转文字").replace(/第\s*\d+\s*段|分段|这一?段(?:录音)?/g, "录音");
   }
@@ -14716,6 +14736,14 @@ function editField(view4, kind, voice) {
     return refreshDiary();
   } });
 }
+function resetRow(row) {
+  row.classList.remove("is-on");
+  $("i", row).innerHTML = icon("play", 20);
+  row.setAttribute("aria-label", "播放 " + $("b", row).textContent);
+  $("small", row).hidden = false;
+  $(".rl-bar", row).hidden = true;
+  $("em", row).textContent = $("em", row).dataset.length;
+}
 function playDiary(view4, button3, event) {
   const item = view4.data.recordings[Number(button3.dataset.index)];
   const audio = $("audio", view4.root);
@@ -14737,16 +14765,10 @@ function playDiary(view4, button3, event) {
     else audio.pause();
     return;
   }
+  const from = prior === button3 && view4.player?.failed && item.driveAudio ? view4.player.failedAt || 0 : 0;
   view4.player?.dispose();
   audio.pause();
-  if (prior && prior !== button3) {
-    prior.classList.remove("is-on");
-    $("i", prior).innerHTML = icon("play", 20);
-    prior.setAttribute("aria-label", "播放 " + $("b", prior).textContent);
-    $("small", prior).hidden = false;
-    $(".rl-bar", prior).hidden = true;
-    $("em", prior).textContent = $("em", prior).dataset.length;
-  }
+  if (prior && prior !== button3) resetRow(prior);
   button3.classList.add("is-on");
   $("small", button3).hidden = true;
   const time3 = $("em", button3);
@@ -14781,6 +14803,7 @@ function playDiary(view4, button3, event) {
     function failure3(error2) {
       if (!valid3() || error2?.name === "AbortError") return;
       player.failed = true;
+      player.failedAt = position();
       audio.pause();
       paintState();
       paintTime2();
@@ -14831,7 +14854,9 @@ function playDiary(view4, button3, event) {
     audio.onplay = audio.onpause = null;
     if (!audio.paused) audio.pause();
   };
-  play(0, 0);
+  if (item.driveAudio) announceSlow(audio, (message2) => toast(message2, false, true));
+  const start = audioPosition(item, from);
+  play(start.index, start.offset);
 }
 var current2, pendingDay, todayKey, PAGE, offlineText, draftOwner, readOnlyActions;
 var init_diary_controller = __esm({
@@ -15562,7 +15587,9 @@ function wirePlayer(node4) {
   const index = () => detail.segments.findIndex((seg) => String(seg.seq) === node4.dataset.seq);
   node4.addEventListener("error", () => {
     if (node4.isConnected) toast2("原声暂时无法播放，请稍后重试", true, true);
+    if (detail.driveAudio && !node4.paused) node4.pause();
   });
+  if (detail.driveAudio) announceSlow(node4, (message2) => toast2(message2, false, true));
   node4.defaultPlaybackRate = ui.speed;
   node4.playbackRate = ui.speed;
   const bump = () => {
@@ -17039,8 +17066,9 @@ function togglePlay() {
     audio.pause();
     return;
   }
+  const from = audio.error && ui.detail.driveAudio ? placedMs(audio, ui.detail) : 0;
   if (audio.error) delete audio.dataset.seq;
-  if (!audio.dataset.seq || audio.ended) armPlayback(audio, ui.detail, 0);
+  if (!audio.dataset.seq || audio.ended) armPlayback(audio, ui.detail, from);
   void audio.play().catch((error2) => {
     if (error2.name !== "AbortError" && audio.isConnected) toast2("原声暂时无法播放，请稍后重试", true, true);
   });

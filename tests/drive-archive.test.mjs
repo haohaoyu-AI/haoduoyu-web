@@ -442,7 +442,7 @@ test('音频转发核对实际父目录、限定单段范围，不转发 Drive �
     }
     const i=ids.indexOf(new URL(url).pathname.split('/').at(-1));
     return Response.json({name:names[i],mimeType:i?'application/vnd.google-apps.folder':mime,parents:[ids[i+1]],
-      trashed:false,version:'1',capabilities:{canDownload:true},sha256Checksum:'a'.repeat(64)});
+      trashed:false,size:'3',version:'7',capabilities:{canDownload:true},sha256Checksum:'a'.repeat(64)});
   };
   const play=range=>playArchiveAudio(new Request('https://synthetic.invalid',{headers:{Range:range}}),
     {DRIVE_ARCHIVE_AUDIO:JSON.stringify(config)},row,file,send);
@@ -465,7 +465,7 @@ test('音频转发核对实际父目录、限定单段范围，不转发 Drive �
   config.dedao='elsewhere';
   await assert.rejects(play('bytes=1-2'),{status:404});
   await assert.rejects(play('bytes=1-2,4-5'),{status:416});
-  assert.equal(media,5);
+  assert.equal(media,6);
 });
 
 test('目录白名单、未知分数和私人资料预检',async()=>{

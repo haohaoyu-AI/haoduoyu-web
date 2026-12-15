@@ -11,7 +11,7 @@ import {dayData, diaryList, inputPath, noteCount, recentCards, shiftDate, todayC
 import {checkBook, currentBook, loadTexts, monthCounts, openBook, openTexts, recentDiaries, rowsOfDay, rowsOfMonth, searchBook,
   rowsOfYear, undatedRows, withText} from './diary-book.mjs';
 import {localCopies, localFirst} from './core/local-first.mjs';
-import {audioPosition,audioSource,canPlay,learnDuration,recordingMessage} from './drive-recordings.mjs';
+import {announceSlow,audioPosition,audioSource,canPlay,learnDuration,recordingMessage} from './drive-recordings.mjs';
 import {previewMs,wireSeek} from './audio-seek.mjs';
 import {diaryDraft,diaryDraftOwner} from './diary-drafts.mjs';
 import {diaryEditorBody,editableVoice,wireDiaryEditor,wireDraftReader} from './diary-editor.mjs';
@@ -459,6 +459,12 @@ function editField(view,kind,voice) {
   }});
 }
 
+function resetRow(row) {
+  row.classList.remove('is-on'); $('i',row).innerHTML = icon('play',20);
+  row.setAttribute('aria-label','播放 ' + $('b',row).textContent);
+  $('small',row).hidden = false; $('.rl-bar',row).hidden = true;
+  $('em',row).textContent = $('em',row).dataset.length;
+}
 function playDiary(view,button,event) {
   const item = view.data.recordings[Number(button.dataset.index)]; const audio = $('audio',view.root);
   if (!audio || !canPlay(item)) { toast('暂无原声',true); return; }
@@ -473,13 +479,9 @@ function playDiary(view,button,event) {
     if (audio.paused) view.player.resume(); else audio.pause();
     return;
   }
+  const from = prior === button && view.player?.failed && item.driveAudio ? view.player.failedAt || 0 : 0;
   view.player?.dispose(); audio.pause();
-  if (prior && prior !== button) {
-    prior.classList.remove('is-on'); $('i',prior).innerHTML = icon('play',20);
-    prior.setAttribute('aria-label','播放 ' + $('b',prior).textContent);
-    $('small',prior).hidden = false; $('.rl-bar',prior).hidden = true;
-    $('em',prior).textContent = $('em',prior).dataset.length;
-  }
+  if (prior && prior !== button) resetRow(prior);
   button.classList.add('is-on'); $('small',button).hidden = true;
   const time = $('em',button); time.dataset.length ??= time.textContent; bar.hidden = false;
   let index = -1, attempt = 0; const player = view.player = {seek};
@@ -506,7 +508,7 @@ function playDiary(view,button,event) {
     const ticket = ++attempt; const valid = () => ticket === attempt && present() && !player.failed;
     function failure(error) {
       if (!valid() || error?.name === 'AbortError') return;
-      player.failed = true; audio.pause(); paintState(); paintTime();
+      player.failed = true; player.failedAt = position(); audio.pause(); paintState(); paintTime();
       toast('原声暂时无法播放，请稍后重试',true,true);
     }
     // play() 成功后，同一个文件后续的 Range 也可能失败。只处理当前播放尝试一次。
@@ -537,5 +539,6 @@ function playDiary(view,button,event) {
     audio.onerror = audio.onended = audio.ontimeupdate = audio.onloadedmetadata = null;
     audio.onplay = audio.onpause = null; if (!audio.paused) audio.pause();
   };
-  play(0,0);
+  if (item.driveAudio) announceSlow(audio,message => toast(message,false,true));
+  const start = audioPosition(item,from); play(start.index,start.offset);
 }

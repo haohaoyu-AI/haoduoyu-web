@@ -1,8 +1,7 @@
 import {bodyFor,equalSecret,fail,digest} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
 import {roots,driveId,audioName,batchSize,validDate,weekday,safePath,diaryPath,archiveRisks,recordingFolder} from '../shared/drive-archive.mjs';
-import {audioConfigs,audioType,playArchiveAudio} from './drive-archive-audio.mjs';
-import {copyComplete,handleArchiveAudioCopy,hasCopy,playCopy} from './archive-audio-store.mjs';
+import {audioConfigs,playArchiveAudio} from './drive-archive-audio.mjs';
 import {linkRecordings,recordingVisible,recordingIndex} from './recording-links.mjs';
 
 const json=data=>Response.json({data});
@@ -72,7 +71,7 @@ function syncedAudio(item,row,known) {
     const state=audioState(old);
     if(!same||state==='held'||state==='missing')return {id,name,md5,state:'held'};
     if(state==='approved'&&old.md5===md5&&old.name===name)
-      return {id,name,md5,state,playId:old.playId,approvedSha256:old.approvedSha256,...(old.copy?{copy:old.copy}:{})};
+      return {id,name,md5,state,playId:old.playId,approvedSha256:old.approvedSha256,...(old.folders?{folders:old.folders}:{})};
     return {id,name,md5,state:'pending'};
   });
   // 同一录音还有文字却丢掉了最后一段时，也要记牢该文件曾经存在。
@@ -100,9 +99,6 @@ async function reviewAudio(db,items,action,env) {
   check(Array.isArray(items)&&items.length>0&&items.length<=batchSize);
   const ids=items.map(item=>item?.id);
   check(ids.every(validId)&&new Set(ids).size===ids.length);
-  // 带副本的放行，先确认每一块都已存好，缺一块就不放。
-  if(grant)for(const decision of items.flatMap(item=>Array.isArray(item.audio)?item.audio:[]))if(decision?.copy!==undefined)
-    check(validId(decision.id)&&validMd5(decision.md5)&&await copyComplete(env,decision,decision.copy??{}));
   const result=await mutate(db,async store=>{
     const {where,args}=grant?recordingVisible('matrix_drive_archive',env):{where:'1',args:[]};
     const rows=await store.all(`SELECT id,fingerprint,audio_json FROM matrix_drive_archive
@@ -119,19 +115,22 @@ async function reviewAudio(db,items,action,env) {
         const file=files.find(file=>file.id===decision?.id);
         if(!file||file.state==='missing')throw fail(409,'ARCHIVE_CHANGED','请重新核对音频批次');
         check(!grant||validHash(decision.sha256)&&validMd5(decision.md5));
+        // 从录音目录往上数的各层目录编号。只存在库里，不出现在公开接口；播放时仍逐层去 Drive 核对。
+        check(decision.folders===undefined||Array.isArray(decision.folders)&&decision.folders.length>0&&
+          decision.folders.length<=4&&decision.folders.every(validId));
         const state=audioState(file);
         if(grant?state==='approved'&&file.approvedSha256===decision.sha256:state==='held')continue;
         if(item.version!==version||state!==expected)throw fail(409,'ARCHIVE_CHANGED','请重新核对音频批次和授权方式');
         if(grant) {
           check(!file.md5||file.md5===decision.md5);
           Object.assign(file,{state:'approved',md5:decision.md5,approvedSha256:decision.sha256,playId:crypto.randomUUID()});
-          if(decision.copy)file.copy={db:decision.copy.db,bytes:decision.copy.bytes};
-          else delete file.copy;
+          if(decision.folders)file.folders=decision.folders;
+          else delete file.folders;
         } else {
           file.state='held';
           delete file.approvedSha256;
           delete file.playId;
-          delete file.copy;
+          delete file.folders;
         }
         changed=true;
       }
@@ -279,9 +278,9 @@ async function sync(db,request,token,params,includeReflections,env) {
 
 const summary="id,kind,source,date,weekday,title,score,CASE WHEN score IS NULL THEN '?' ELSE printf('%g',score) END AS score_label,category,duration_ms";
 
-// 有副本的从副本播。没有副本的，要配好 Drive 只读身份才给地址。
-function playable(id,files,drive,env) {
-  return files.filter(file=>audioState(file)==='approved'&&(drive||hasCopy(env,file)))
+// 声音只在 Drive。放行过、又配好了 Drive 只读身份，才给播放地址。
+function playable(id,files,enabled) {
+  return files.filter(file=>enabled&&audioState(file)==='approved')
     .map(({name,playId})=>({name,url:'/api/v1/drive-archive/recordings/'+id+'/audio/'+playId}));
 }
 
@@ -355,7 +354,7 @@ async function diaryTexts(store,ids,visible) {
   return json({items:rows.map(row=>({...row,summary:diarySummary(row.body.slice(0,1280))}))});
 }
 
-async function list(store,kind,params,visible,players,access,env) {
+async function list(store,kind,params,visible,players,access) {
   const filters=[visible,'kind=?'],args=[...access,kind];
   const year=params.get('year'),month=params.get('month'),pending=params.get('pending'),q=params.get('q');
   const limit=Number(params.get('limit')??50),offset=Number(params.get('offset')??0);
@@ -405,7 +404,7 @@ async function list(store,kind,params,visible,players,access,env) {
     FROM matrix_drive_archive${search} WHERE ${filters.join(' AND ')} ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`,
     ...args,limit+1,offset);
   const items=rows.slice(0,limit).map(({context,opening,audio_json,...item})=>{
-    const audio=kind==='diary'?[]:playable(item.id,JSON.parse(audio_json),players.has(item.source),env);
+    const audio=kind==='diary'?[]:playable(item.id,JSON.parse(audio_json),players.has(item.source));
     return {...item,snippet:sentence(context,q),audio_count:audio.length,
       ...(kind==='diary'?{summary:diarySummary(opening)}:{audio})};
   });
@@ -419,11 +418,6 @@ export async function handleDriveArchive(db,request,route,env) {
   const includeReflections=env.DRIVE_ARCHIVE_INCLUDE_REFLECTIONS==='1';
   if(route==='/drive-archive/sync'||route==='/drive-archive/sync/v2'&&request.method==='POST')
     return sync(db,request,token,params,includeReflections,env);
-  if(route==='/drive-archive/sync/v2/audio') {
-    if(!equalSecret(request.headers.get('authorization'),'Bearer '+token))
-      throw fail(401,'UNAUTHORIZED','归档写入凭证无效');
-    return handleArchiveAudioCopy(request,params,env);
-  }
   const match=/^\/drive-archive\/(diaries|recordings)(?:\/([\w-]+)(?:\/audio\/([a-f0-9-]{36}))?)?$/.exec(route);
   if(!match||request.method!=='GET')notFound();
   const [,collection,id,part]=match,kind=collection==='diaries'?'diary':'recording';
@@ -434,7 +428,7 @@ export async function handleDriveArchive(db,request,route,env) {
     !includeReflections
     ?"visibility='public' AND instr(drive_path,'/反思/')=0":"visibility='public'";
   const ownerArgs=kind==='recording'?access.args:[];
-  if(!id)return list(store,kind,params,visible,kind==='recording'?audioConfigs(env):null,ownerArgs,env);
+  if(!id)return list(store,kind,params,visible,kind==='recording'?audioConfigs(env):null,ownerArgs);
   if(kind==='diary'&&id==='catalog'&&part===undefined)
     return diaryCatalog(store,params.get('version'),visible,includeReflections);
   if(kind==='diary'&&id==='texts'&&part===undefined)return diaryTexts(store,params.get('ids'),visible);
@@ -450,20 +444,14 @@ export async function handleDriveArchive(db,request,route,env) {
     if(!row?.segment)notFound();
     const file=JSON.parse(row.segment);
     if(audioState(file)!=='approved')notFound();
-    const response=hasCopy(env,file)?await playCopy(request,env,file,audioType(file)):await playArchiveAudio(request,env,row,file);
-    if(!response.ok)return response;
-    try {
-      // 若取流时站内刚撤回或换段，首字节也不能发出。
-      if((await store.get(lookup,id,...ownerArgs,part))?.segment!==row.segment)notFound();
-      return response;
-    } catch(error) {
-      await response.body?.cancel();
-      throw error;
-    }
+    const response=await playArchiveAudio(request,env,row,file);
+    // 这一块已经整块取到。若取的时候站内刚撤回或换段，一个字节也不发。
+    if(response.ok&&(await store.get(lookup,id,...ownerArgs,part))?.segment!==row.segment)notFound();
+    return response;
   }
   const row=await store.get(`SELECT ${summary},drive_path,body,transcript,organized,audio_json
     FROM matrix_drive_archive WHERE ${visible} AND kind=? AND id=?`,...ownerArgs,kind,id);
   if(!row)notFound();
   const {audio_json,...detail}=row,audio=JSON.parse(audio_json);
-  return json({...detail,audio:kind==='recording'?playable(row.id,audio,audioConfigs(env).has(row.source),env):[]});
+  return json({...detail,audio:kind==='recording'?playable(row.id,audio,audioConfigs(env).has(row.source)):[]});
 }

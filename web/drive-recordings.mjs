@@ -190,6 +190,24 @@ export function audioSource(detail, segment) {
   if (!Number.isSafeInteger(segment.seq) || segment.seq < 1) return '';
   return '/api/v1/recordings/' + encodeURIComponent(detail.id) + '/segments/' + segment.seq + '/audio';
 }
+// 归档的声音现去 Google Drive 取，偶尔会慢。等了 4 秒还没出声就说一句，免得以为坏了。
+const watched = new WeakSet();
+export function announceSlow(audio, say) {
+  if (watched.has(audio)) return;
+  watched.add(audio);
+  let timer = 0;
+  const clear = () => { clearTimeout(timer); timer = 0; };
+  const wait = () => {
+    if (timer || audio.paused) return;
+    timer = setTimeout(() => {
+      timer = 0;
+      const drive = audio.src.includes(archivePath + '/'); // 同一个播放器也会放网站自己的录音
+      if (drive && audio.isConnected && !audio.paused && !audio.error && audio.readyState < 3) say('正在从 Google Drive 取声音，稍等一下');
+    }, 4000);
+  };
+  for (const name of ['play','waiting','seeking']) audio.addEventListener(name, wait);
+  for (const name of ['playing','pause','error']) audio.addEventListener(name, clear);
+}
 export const canPlay = item => !!audioSource(item,item?.segments?.[0]);
 export function audioPosition(item, ms) {
   if (!canPlay(item)) return null;
