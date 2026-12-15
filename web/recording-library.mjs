@@ -591,7 +591,8 @@ function paintPane() {
     ${!failed && tabbed(detail) ? tabsHtml(detail) : ''}
     ${!failed && !tabbed(detail) && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ''}
     <div class="rl-actions">
-      ${detail.transcript || detail.markdown ? `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
+      ${(detail.readOnly ? detail[ui.tab === 'text' ? 'transcript' : 'markdown'] : detail.transcript) ?
+        `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
         ui.tab === 'text' || !tabbed(detail) ? '复制全文' : '复制整理'}</button>` : ''}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon('down', 16)}下载音频</button>` : ''}
       ${detail.readOnly ? '' : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
@@ -642,7 +643,7 @@ function tabsHtml(detail) {
     ${organized.quotes?.length ? `<div class="rl-sec"><h3>金句</h3>
       ${organized.quotes.map(quote => `<p class="rl-quote">${esc(quote)}</p>`).join('')}</div>` : ''}`
     : `<p class="rl-note">${detail.status === 'organizing' ? '正在整理。' : '录完才会整理。'}</p>`;
-  const text = `<div class="rl-transcript"><p class="rl-note">${hint}</p>
+  const text = `<div class="rl-transcript">${detail.readOnly && !/\[\d{1,3}:\d{2}/.test(detail.transcript || '') ? '' : `<p class="rl-note">${hint}</p>`}
     ${transcriptBody(detail)}</div>`;
   return `<div class="segmented rl-tabs">
     <button type="button" data-rl-action="tab" data-tab="ai" aria-pressed="${ui.tab === 'ai'}">AI 整理</button>
