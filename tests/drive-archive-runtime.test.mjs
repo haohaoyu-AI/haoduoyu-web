@@ -77,5 +77,5 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
   mode='reject';
   assert.equal((await get('bytes=1-2')).status,503);
   assert.equal(leaked,false);
-  assert.equal(downloads,2);
+  assert.equal(downloads,1,'越界的不去取声音');
 });
