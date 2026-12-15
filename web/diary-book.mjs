@@ -2,21 +2,21 @@
 // 以网站的目录为准。每次打开日记页都带着版本号去问一句；目录一变，撤下的、改过的正文当场从手机里删掉，
 // 而且正文只有编号和指纹都还在目录里才显示。平时只取变了的那几篇；另外每 7 天整份重取一次，防着有人直接改库。
 import {api} from './core/api.mjs';
-import {limited, localCopies} from './core/local-first.mjs';
+import {withinTime, localCopies} from './core/local-first.mjs';
 import {diaryText} from './diary-text.mjs';
 
-const path = '/drive-archive/diaries', prefix = 'diary/', catalogKey = prefix + 'catalog', textPrefix = prefix + 'text/';
+const bookPath = '/drive-archive/diaries', bookKeys = 'diary/', catalogKey = bookKeys + 'catalog', textPrefix = bookKeys + 'text/';
 const FULL_MS = 7*86400000, RECHECK_MS = 30000, BATCH = 100;
 // 日记页读的都是公开内容，谁来读都一样，不用排在身份核实后面。连着但没回应时最多等 30 秒，到点给出重试。
 const READ_MS = 30000;
-export const early = {beforeSession:true};
-export const patient = (work, signal) => limited(work, READ_MS, signal);
-export const openRead = (path, signal) => patient(stop => api(path,{signal:stop, ...early}), signal);
+export const openAccess = {beforeSession:true};
+export const patientRead = (work, signal) => withinTime(work, READ_MS, signal);
+export const openRead = (path, signal) => patientRead(stop => api(path,{signal:stop, ...openAccess}), signal);
 const monthOf = row => row.date ? row.date.slice(0,7) : 'none';
 const newest = (a,b) => (b.date || '').localeCompare(a.date || '') || (a.id < b.id ? 1 : -1);
 
 let book = null, opening, checking, checkedAt = 0;
-const shelves = new Map(), asking = new Map(), plain = new WeakMap();
+const shelves = new Map(), asking = new Map(), plainBodies = new WeakMap();
 
 function bind({version, fullAt, items}) {
   const rows = items.map(([id,date,title,score,mark]) => ({id,date,title,score,mark})).sort(newest);
@@ -35,7 +35,7 @@ export async function forgetBook() {
   book = null;
   checkedAt = 0;
   shelves.clear();
-  await localCopies.clear(prefix);
+  await localCopies.clear(bookKeys);
 }
 
 async function shelf(month) {
@@ -50,7 +50,7 @@ const belongs = (from, month, text) => {
   return row?.mark === text.mark && monthOf(row) === month;
 };
 // 先删正文再存新目录。中途关掉页面，下次版本还是旧的，会再来一遍。
-async function adopt(data) {
+async function adoptBook(data) {
   const next = bind(data);
   for (const key of await localCopies.keys(textPrefix)) {
     const month = key.slice(textPrefix.length), texts = await localCopies.get(key) || [];
@@ -63,20 +63,20 @@ async function adopt(data) {
   await localCopies.put(catalogKey, data);
 }
 // 网站只给了变动的几篇：换掉手上目录里对应的，其余照旧。
-function merge(from, {version, changed, removed}) {
+function mergeBook(from, {version, changed, removed}) {
   const gone = new Set([...removed, ...changed.map(([id]) => id)]);
   const kept = from.rows.filter(row => !gone.has(row.id)).map(row => [row.id,row.date,row.title,row.score,row.mark]);
   return {version, fullAt:from.fullAt, items:[...kept,...changed]};
 }
-async function check() {
+async function askCatalog() {
   await openBook();
   const whole = !book || Date.now() - book.fullAt > FULL_MS;
   try {
-    const data = await openRead(path + '/catalog' + (whole ? '' : '?version=' + encodeURIComponent(book.version)));
+    const data = await openRead(bookPath + '/catalog' + (whole ? '' : '?version=' + encodeURIComponent(book.version)));
     checkedAt = Date.now();
     if (data.unchanged) return false;
-    if (data.items) await adopt({version:data.version, items:data.items, fullAt:Date.now()});
-    else if (book) await adopt(merge(book,data));
+    if (data.items) await adoptBook({version:data.version, items:data.items, fullAt:Date.now()});
+    else if (book) await adoptBook(mergeBook(book,data));
     return true;
   } catch (error) {
     // 整个归档关着，网站对谁都答「不存在」，手机里也不能再留。
@@ -88,7 +88,7 @@ async function check() {
 export async function checkBook({force = false} = {}) {
   if (checking) return checking;
   if (!force && book && Date.now() - checkedAt < RECHECK_MS) return false;
-  checking = check().finally(() => { checking = null; });
+  checking = askCatalog().finally(() => { checking = null; });
   return checking;
 }
 
@@ -97,7 +97,7 @@ const textOf = row => {
   return text?.mark === row.mark ? text : undefined;
 };
 async function askTexts(rows) {
-  const {items} = await openRead(path + '/texts?ids=' + rows.map(row => row.id).join(','));
+  const {items} = await openRead(bookPath + '/texts?ids=' + rows.map(row => row.id).join(','));
   const months = new Set();
   for (const item of items) {
     const row = book?.byId.get(item.id);
@@ -138,7 +138,7 @@ export const rowsOfMonth = month => book ? book.rows.filter(row => row.date?.sta
 export const rowsOfDay = date => book ? book.rows.filter(row => row.date === date) : [];
 export const rowsOfYear = year => book ? book.rows.filter(row => row.date?.startsWith(year)) : [];
 export const undatedRows = () => book ? book.rows.filter(row => !row.date) : [];
-export const recentRows = (today, count = 10) => book ? book.rows.filter(row => row.date && row.date < today).slice(0,count) : [];
+export const recentDiaries = (today, count = 10) => book ? book.rows.filter(row => row.date && row.date < today).slice(0,count) : [];
 export function monthCounts(year) {
   const counts = new Map();
   for (const row of rowsOfYear(year)) counts.set(monthOf(row),(counts.get(monthOf(row)) || 0) + 1);
@@ -149,7 +149,7 @@ export function monthCounts(year) {
 }
 
 // 命中的那一句，太长就取前后各几十个字。
-function sentence(text, at, length) {
+function matchLine(text, at, length) {
   const before = text.slice(Math.max(0,at-72),at).split(/[。！？!?；\n]/).at(-1);
   const after = text.slice(at+length,at+length+72).match(/^[^。！？!?；\n]*[。！？!?；]?/)[0];
   return (before + text.slice(at,at+length) + after).trim();
@@ -165,9 +165,9 @@ export async function searchBook(query) {
     if (!text) complete = false;
     if ((row.title || '').toLowerCase().includes(words)) { items.push({...withText(row), match_field:'title'}); continue; }
     if (!text) continue;
-    if (!plain.has(text)) plain.set(text,diaryText(text.body,row.title));
-    const body = plain.get(text), at = body.toLowerCase().indexOf(words);
-    if (at >= 0) items.push({...withText(row), match_field:'body', snippet:sentence(body,at,query.length)});
+    if (!plainBodies.has(text)) plainBodies.set(text,diaryText(text.body,row.title));
+    const body = plainBodies.get(text), at = body.toLowerCase().indexOf(words);
+    if (at >= 0) items.push({...withText(row), match_field:'body', snippet:matchLine(body,at,query.length)});
   }
   return {items, complete};
 }

@@ -7,7 +7,7 @@ const NAME = 'haoduoyu-local-copies', STORE = 'copies';
 const memory = new Map();
 let opening;
 
-function open() {
+function openCopies() {
   if (!opening) opening = new Promise(resolve => {
     try {
       const request = indexedDB.open(NAME, 1);
@@ -23,8 +23,8 @@ function open() {
   return opening;
 }
 // 存不了或读不到都不算错：这里只是副本，大不了像以前一样等网络。
-async function run(mode, work, fallback) {
-  const db = await open();
+async function runCopy(mode, work, fallback) {
+  const db = await openCopies();
   if (!db) return fallback();
   return new Promise(resolve => {
     try {
@@ -34,22 +34,22 @@ async function run(mode, work, fallback) {
     } catch { resolve(undefined); }
   });
 }
-const within = prefix => IDBKeyRange.bound(prefix, prefix + '\uffff');
-const held = prefix => [...memory.keys()].filter(key => key.startsWith(prefix));
+const copyRange = prefix => IDBKeyRange.bound(prefix, prefix + '\uffff');
+const heldKeys = prefix => [...memory.keys()].filter(key => key.startsWith(prefix));
 
 export const localCopies = {
-  get: key => run('readonly', store => store.get(key), () => memory.get(key)),
-  put: (key, value) => run('readwrite', store => store.put(value, key), () => { memory.set(key, value); }),
-  remove: key => run('readwrite', store => store.delete(key), () => { memory.delete(key); }),
-  keys: async prefix => await run('readonly', store => store.getAllKeys(within(prefix)), () => held(prefix)) || [],
-  clear: prefix => run('readwrite', store => store.delete(within(prefix)), () => { held(prefix).forEach(key => memory.delete(key)); }),
+  get: key => runCopy('readonly', store => store.get(key), () => memory.get(key)),
+  put: (key, value) => runCopy('readwrite', store => store.put(value, key), () => { memory.set(key, value); }),
+  remove: key => runCopy('readwrite', store => store.delete(key), () => { memory.delete(key); }),
+  keys: async prefix => await runCopy('readonly', store => store.getAllKeys(copyRange(prefix)), () => heldKeys(prefix)) || [],
+  clear: prefix => runCopy('readwrite', store => store.delete(copyRange(prefix)), () => { heldKeys(prefix).forEach(key => memory.delete(key)); }),
 };
 
 /**
  * 网络连着但一直没回应时，最多等 ms 毫秒：work(signal) 去取，到点就中断，并和没连上网一样报错，页面照样能用手机里存的。
  * 只用来读。写入别套这个：中断了也可能已经存上，重发会变成两份。
  */
-export async function limited(work, ms, signal) {
+export async function withinTime(work, ms, signal) {
   const request = new AbortController(), stop = () => request.abort();
   if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, {once:true});
   let timer;

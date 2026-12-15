@@ -128,7 +128,7 @@ function dayContent(data, date, now) {
     (!entryText && !voices && !input?.text && !data.warnings.length ? `<p class="muted">${data.pending ? '正在看这天有没有内容…' : '这天还没有日记。'}</p>` : '') +
     audio + `<div class="dj-links">${now ? actions : pastLinks}</div>`;
 }
-const retry = ({warnings}) => warnings?.length ? `<button class="dj-btn" data-dj="retry">${e(warnings.join('，'))}，重试</button>` : '';
+const retryLine = ({warnings}) => warnings?.length ? `<button class="dj-btn" data-dj="retry">${e(warnings.join('，'))}，重试</button>` : '';
 export function diaryDay(view, data) {
   const {date,today} = view;
   const now = date === today;
@@ -137,7 +137,7 @@ export function diaryDay(view, data) {
     <button class="dj-btn" data-dj="type">${icon('edit',16)}打字</button></div>`;
   const reading = write && data.pending ? '<p class="muted">正在看今天写过的内容…</p>' : '';
   return bar + `<div class="dj-card">${dateNav(date,today)}${write ? writeToday(date,data.count) + reading : dayContent(data,date,now)}</div>` +
-    retry(data) + (data.cards?.length ? heading('前几天') + timeline(data.cards,false,today) : '');
+    retryLine(data) + (data.cards?.length ? heading('前几天') + timeline(data.cards,false,today) : '');
 }
 
 export function markMatch(text, query) {
@@ -169,7 +169,7 @@ export function diarySearch({query}, data) {
   const [found,hint] = partial === 'loading' ? ['先找到 ' + items.length + ' 篇','正在找其余的…'] :
     partial ? ['手机里找到 ' + items.length + ' 篇','没连上网站，没找全'] :
       ['找到 ' + items.length + (next == null ? '' : '+') + ' 篇',range + '从新到旧'];
-  return heading(found,hint) + items.map(item => hit(item, query)).join('') + more(data) + retry(data);
+  return heading(found,hint) + items.map(item => hit(item, query)).join('') + more(data) + retryLine(data);
 }
 export function diaryMonths({today,year,month}, data) {
   const {months,items} = data;
@@ -186,5 +186,5 @@ export function diaryMonths({today,year,month}, data) {
   const label = months ? year + '年' + Number(month.slice(5)) + '月' : '没日期';
   return `<div class="dj-card"><div class="dj-years">${chooseYear}</div>${chooseMonth}</div>` +
     heading(label, items.length + (data.next == null ? '' : '+') + ' 篇' + (months ? avg : '')) +
-    (months ? timeline(items,true,today) : items.map(item => hit(item,'')).join('')) + more(data) + retry(data);
+    (months ? timeline(items,true,today) : items.map(item => hit(item,'')).join('')) + more(data) + retryLine(data);
 }

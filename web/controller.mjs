@@ -17,7 +17,7 @@ import { renderDailyNotes, notesTabs } from "./pages/daily-notes.mjs";
 import { hasFloatingNoteDraft, loadDailyNotes, notesSyncBusy, paintDailyNotesPage } from "./daily-notes-controller.mjs";
 import { diaryShell, diarySessionReady, mountDiary, refreshDiary } from "./diary-controller.mjs";
 import { forgetBook } from "./diary-book.mjs";
-import { limited } from "./core/local-first.mjs";
+import { withinTime } from "./core/local-first.mjs";
 import { forgetSession, rememberSession, sameIdentity, savedSession } from "./core/saved-session.mjs";
 import { skeleton } from "./ui/components.mjs";
 import { replacePageContent, stopPageEntry } from "./ui/entry.mjs";
@@ -414,7 +414,7 @@ async function readAccounts(me) {
   const saved = savedSession(), known = sameIdentity(saved?.me, me) ? saved.accounts : [];
   const read = signal => api("/accounts", {beforeSession: true, signal});
   if (!known.length) return read();
-  return limited(read, 10000).catch(error => {
+  return withinTime(read, 10000).catch(error => {
     if (error.code === "NETWORK_UNAVAILABLE") return known;
     throw error;
   });

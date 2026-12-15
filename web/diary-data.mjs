@@ -1,5 +1,5 @@
 import {api} from './core/api.mjs';
-import {early, openRead, patient} from './diary-book.mjs';
+import {openAccess, openRead, patientRead} from './diary-book.mjs';
 import {archiveRows, combineRecordings, resolveRecording, voiceCategory, withAudio} from './drive-recordings.mjs';
 
 const diaries = '/drive-archive/diaries';
@@ -48,7 +48,7 @@ export function todayHit(data,date,query) {
   return {date, title, score:data.score?.score, snippet:text.slice(Math.max(0,at-36),at+query.length+52)};
 }
 function archiveVoices(filters, signal) {
-  return patient(stop => archiveRows({...filters, category:voiceCategory}, stop, early), signal);
+  return patientRead(stop => archiveRows({...filters, category:voiceCategory}, stop, openAccess), signal);
 }
 
 export function recentCards(entries, recordings, today) {
@@ -92,16 +92,16 @@ export async function dayData({date, today, months = [], kept}, signal) {
   const pending = combineRecordings(live || [], archive).filter(item => item.business_day === date);
   const recordings = await Promise.all(pending.map(item => {
     if (item.id.startsWith('archive:')) return withAudio(item, {...item,id:item.archiveId});
-    return optional(patient(stop => resolveRecording(item, {signal:stop,...early}, dayFolders), signal), item, '有录音详情没读出来');
+    return optional(patientRead(stop => resolveRecording(item, {signal:stop,...openAccess}, dayFolders), signal), item, '有录音详情没读出来');
   }));
   const voices = current ? combineRecordings(live || [], [...archive,...others.flat()]) : [];
   return {title, score, input, warnings:[...new Set(warnings)],
     ...(live ? {recordings, voices} : {recordings:kept?.recordings || recordings, voices:kept?.voices || voices})};
 }
 // 今天这页存一份在手机里，下次打开先显示它。归档录音随时可能撤下，文字和播放地址都不存，只留日期用来数条数。
-const archived = item => item.id.startsWith('archive:');
+const fromArchive = item => item.id.startsWith('archive:');
 export function todayCopy(date, {recordings, voices, title, score, input}, count) {
-  return {date, title, score, input, count, recordings:recordings.filter(item => !archived(item)),
-    voices:voices.map(item => archived(item) ? {id:item.id, business_day:item.business_day, countOnly:true} :
+  return {date, title, score, input, count, recordings:recordings.filter(item => !fromArchive(item)),
+    voices:voices.map(item => fromArchive(item) ? {id:item.id, business_day:item.business_day, countOnly:true} :
       {id:item.id, business_day:item.business_day, title:item.title, preview:item.preview})};
 }
