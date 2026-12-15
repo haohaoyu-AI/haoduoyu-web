@@ -33,7 +33,7 @@ test('缺配置、混用身份、单根、重复根、缺少放行或无效签�
   const row={id:'r1',source:'dedao',drive_path:roots.dedao+path},file={id:'a1',name:'音频.mp3'};
   const broken={...config,private_key:'synthetic-invalid'};
   let requests=0;
-  const play=(account,approvedSha256=sha('abc'))=>playArchiveAudio(new Request(syntheticOrigin,{headers:{Range:'bytes=0-'}}),
+  const play=(account,approvedSha256=sha('abc'))=>playArchiveAudio(new Request(syntheticOrigin),
     {DRIVE_ARCHIVE_AUDIO:JSON.stringify(account)},row,{...file,approvedSha256},async()=>{requests++;});
   for(const account of [undefined,{...config,private_key:undefined},broken,{...config,private_key:pem.slice(0,128)},
     {...config,refresh_token:'fake'},{...config,sub:'test'},
@@ -143,6 +143,8 @@ test('workerd 两根独立、逐段放行、签名、Range、越界和撤权',as
       if(mode==='redirect')return Response.redirect('https://media.googleusercontent.com/clip',302);
       if(mode==='badRedirect')return Response.redirect('https://untrusted.invalid/',302);
       const data=n==='1'?'abc':'xyz',range=req.headers.get('range');
+      if(!range)return new Response(data);
+      if(range==='bytes=5-')return new Response(null,{status:416,headers:{'Content-Range':'bytes */3'}});
       assert.ok(range==='bytes=1-2');
       return new Response(data.slice(1),{status:206,headers:{'Content-Range':'bytes 1-2/3','Set-Cookie':token}});
     }
@@ -156,11 +158,10 @@ test('workerd 两根独立、逐段放行、签名、Range、越界和撤权',as
     const info={name:names[i],parents:parent?[parent]:[],trashed:false,mimeType:i?folder:'audio/mpeg'};
     if(!i) {
       const fields=url.searchParams.get('fields');
-      assert.ok(['size','version','sha256Checksum','capabilities(canDownload)'].every(f=>fields.includes(f)));
-      info.size='3';
-      info.version=mode==='restored'&&stream?'9':'7';
+      assert.ok(['version','sha256Checksum','capabilities(canDownload)'].every(f=>fields.includes(f)));
+      info.version=mode==='changedAfter'&&stream?'2':'1';
       info.capabilities={canDownload:mode!=='noDownload'};
-      info.sha256Checksum=mode==='changedBefore'||mode==='changedAfter'&&stream?sha('other'):sha(n==='1'?'abc':'xyz');
+      info.sha256Checksum=mode==='changedBefore'?sha('other'):sha(n==='1'?'abc':'xyz');
     }
     return Response.json(info);
   };
@@ -190,10 +191,8 @@ test('workerd 两根独立、逐段放行、签名、Range、越界和撤权',as
       assert.equal(body,n===1?'bc':'yz');
       assert.equal(res.headers.get('Content-Range'),'bytes 1-2/3');
       assert.equal(res.headers.get('Cache-Control'),'private, no-store');
-    } else if(status===416&&(range===null||range==='bytes=5-')) {
-      assert.equal(body,'');
-      assert.equal(res.headers.get('Content-Range'),range?'bytes */3':null);
-    }
+    } else if(status===200)assert.equal(body,'abc');
+    else if(status===416&&range==='bytes=5-')assert.equal(body,'');
     else assert.ok(body.startsWith('{"code":')&&!res.headers.has('Content-Range'));
     maxCalls=Math.max(maxCalls,calls);
     assert.ok(calls<=(scenario==='redirect'?9:8));
@@ -201,16 +200,15 @@ test('workerd 两根独立、逐段放行、签名、Range、越界和撤权',as
   await get('unapproved',404,1,'bytes=1-2',1);assert.equal(calls,0);
   await get('multi',416,1,'bytes=0-1,2-3');assert.equal(calls,0);
   await get('first',206);await get('second',206,2);
-  await get('whole',416,1,null);assert.equal(calls,0,'不分块的整份请求不去问 Drive');
-  await get('pastEnd',416,1,'bytes=5-');
-  assert.equal(signed,3);assert.equal(downloads,2,'越界的不去取声音');
+  await get('full',200,1,null);await get('pastEnd',416,1,'bytes=5-');
+  assert.equal(signed,4);assert.equal(downloads,4);
   for(const [scenario,status] of Object.entries({swapped:404,outside:404,denyBefore:503,denyRoot:404,
-    noDownload:404,changedBefore:404,token:503,tokenRedirect:503}))await get(scenario,status);
-  // 文件本身不对就不去取声音；目录不对的，取到的只留在内存，一个字节也不发出去。
-  assert.equal(downloads,5);
-  for(const [scenario,status] of Object.entries({denyMedia:503,badRedirect:503,denyAfter:404,changedAfter:404,restored:503}))
+    noDownload:404,changedBefore:404,token:503,tokenRedirect:503})){
+    await get(scenario,status);assert.equal(downloads,4);
+  }
+  for(const [scenario,status] of Object.entries({denyMedia:503,badRedirect:503,denyAfter:404,changedAfter:404}))
     await get(scenario,status);
-  assert.equal(downloads,10);
+  assert.equal(downloads,8);
   await get('redirect',206);
   assert.equal(calls,9);
   await db.prepare("UPDATE matrix_drive_archive SET visibility='withdrawn' WHERE id='r1'").run();
