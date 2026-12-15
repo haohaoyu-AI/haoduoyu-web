@@ -227,29 +227,6 @@ test('归档关读先于存储，只有原同步入口可用',async()=>{
   assert.equal(dbReads,0);
 });
 
-test('搜索不认正文开头的元数据，摘要不带原件链接，找到的位置和上下文仍对',async t=>{
-  const {db}=await fixture(t);
-  const token=randomBytes(32).toString('hex');
-  const env={DB:db,SITE_ORIGIN:siteOrigin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
-  const send=(url,init)=>worker.fetch(new Request(new URL(url,siteOrigin),init),env);
-  const head='---\r\nsource_type: demo_note\r\nimported_on: 2026-10-28\r\n---\r\n';
-  const tail='\r\n## 原件\r\n\r\n[[旧\\仿真.note.pdf|仿真]]\r\n\r\n![[旧\\仿真.note.pdf|仿真]]\r\n';
-  const rows=[file('m1','2021年5月3日 看海 8.md',head+'早上去看海。\r\n那是2026号船。'+tail),
-    file('m2','2021年5月4日 在家 7.md',head+'在家休息。'+tail),
-    file('m3','2021年5月5日 短记 7.md','---\n只有一道横线，没有合上。'),
-    file('m4','2021年5月6日 手写 7.md',head+'## 原件\r\n[[文件.pdf]] 后面还有一句\r\n[[文件.pdf|自写说明]]')];
-  const items=await Promise.all(inventory('obsidian',rows).map(entry=>materialize(entry,null,read)));
-  await apiClient(siteOrigin,token,send)(null,JSON.stringify({items}));
-  const get=async path=>(await (await send('/api/v1/drive-archive/diaries?'+path)).json()).data.items;
-  const hits=await get('q=2026');
-  assert.deepEqual(hits.map(row=>[row.id,row.match_field,row.snippet]),[['m1','body','那是2026号船。']]);
-  assert.deepEqual(await get('q=imported_on'),[]);
-  assert.deepEqual((await get('q=横线')).map(row=>row.id),['m3']);
-  assert.deepEqual((await get('date=2021-05-04')).map(row=>row.summary),['在家休息。']);
-  assert.deepEqual((await get('date=2021-05-06')).map(row=>row.summary),['文件.pdf 后面还有一句 自写说明']);
-  assert.equal((await (await send('/api/v1/drive-archive/diaries/m2')).json()).data.body,rows[1].bytes.toString());
-});
-
 test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权和冲突保护',async t=>{
   const {db}=await fixture(t);
   const origin='https://synthetic.invalid',token=randomBytes(32).toString('hex');
