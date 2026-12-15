@@ -800,7 +800,11 @@ const queuedWrite = (path, options) => Boolean(writableRoute(path, options, OFFL
   OFFLINE_FEATURES.memos && memoRoute(path) && options.method?.toUpperCase() === 'PUT');
 // 身份还没核实时，这个写入能不能马上记进本机队列。记了就不怕关掉页面，也不会重复提交：每条有自己的编号。
 export async function canQueueEarly(path, options, id) {
-  if (!queuedWrite(path, options)) return false;
+  return queuedWrite(path, options) && useSavedOfflineIdentity(id);
+}
+// 一打开就认下上次核实过的身份，碎碎念、未来待办这些按身份分开放的内容从头到尾用同一个，核实完不用推倒重来。
+// 要先发过一个请求（核实身份那个就行），本机库才会打开。
+export async function useSavedOfflineIdentity(id) {
   try { return Boolean(await (await initialization)?.useSavedIdentity(id)); } catch { return false; }
 }
 export async function offlineRequest(path, options, request, onIdentity, assertActive = () => {}) {

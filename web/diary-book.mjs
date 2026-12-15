@@ -15,7 +15,12 @@ export const openRead = (path, signal) => patientRead(stop => api(path,{signal:s
 const monthOf = row => row.date ? row.date.slice(0,7) : 'none';
 const newest = (a,b) => (b.date || '').localeCompare(a.date || '') || (a.id < b.id ? 1 : -1);
 
-let book = null, opening, checking, checkedAt = 0;
+// era：每清理一次就加一，清理之前发出去的读取晚到了，一样也不再存。
+let book = null, opening, checking, checkedAt = 0, era = 0;
+export const bookEra = () => era;
+// 网站明确说日记页关了，就连新的读取也不再发：正要离开的那一页可能还在接着往下读。
+let allowed = true;
+export function allowBook(on) { allowed = on; }
 const shelves = new Map(), asking = new Map(), plainBodies = new WeakMap();
 
 function bind({version, fullAt, items}) {
@@ -24,23 +29,27 @@ function bind({version, fullAt, items}) {
 }
 export async function openBook() {
   if (book) return book;
+  const mine = era;
   opening ||= localCopies.get(catalogKey).then(saved => {
-    if (!book && Array.isArray(saved?.items)) book = bind(saved);
-  }).finally(() => { opening = null; });
+    if (mine === era && !book && Array.isArray(saved?.items)) book = bind(saved);
+  }).finally(() => { if (mine === era) opening = null; });
   await opening;
   return book;
 }
 export const currentBook = () => book;
 export async function forgetBook() {
-  book = null;
+  era++;
+  book = opening = checking = null;
   checkedAt = 0;
   shelves.clear();
+  asking.clear();
   await localCopies.clear(bookKeys);
 }
 
 async function shelf(month) {
   if (!shelves.has(month)) {
-    const saved = await localCopies.get(textPrefix + month);
+    const mine = era, saved = await localCopies.get(textPrefix + month);
+    if (mine !== era) return new Map();
     if (!shelves.has(month)) shelves.set(month, new Map((Array.isArray(saved) ? saved : []).map(text => [text.id,text])));
   }
   return shelves.get(month);
@@ -50,14 +59,16 @@ const belongs = (from, month, text) => {
   return row?.mark === text.mark && monthOf(row) === month;
 };
 // 先删正文再存新目录。中途关掉页面，下次版本还是旧的，会再来一遍。
-async function adoptBook(data) {
+async function adoptBook(data, mine) {
   const next = bind(data);
   for (const key of await localCopies.keys(textPrefix)) {
     const month = key.slice(textPrefix.length), texts = await localCopies.get(key) || [];
+    if (mine !== era) return;
     const kept = texts.filter(text => belongs(next,month,text));
     if (!kept.length) await localCopies.remove(key);
     else if (kept.length < texts.length) await localCopies.put(key,kept);
   }
+  if (mine !== era) return;
   for (const [month,texts] of shelves) for (const [id,text] of texts) if (!belongs(next,month,text)) texts.delete(id);
   book = next;
   await localCopies.put(catalogKey, data);
@@ -69,27 +80,31 @@ function mergeBook(from, {version, changed, removed}) {
   return {version, fullAt:from.fullAt, items:[...kept,...changed]};
 }
 async function askCatalog() {
+  const mine = era;
   await openBook();
+  if (mine !== era) return false;
   const whole = !book || Date.now() - book.fullAt > FULL_MS;
   try {
     const data = await openRead(bookPath + '/catalog' + (whole ? '' : '?version=' + encodeURIComponent(book.version)));
+    if (mine !== era) return false;
     checkedAt = Date.now();
     if (data.unchanged) return false;
-    if (data.items) await adoptBook({version:data.version, items:data.items, fullAt:Date.now()});
-    else if (book) await adoptBook(mergeBook(book,data));
-    return true;
+    if (data.items) await adoptBook({version:data.version, items:data.items, fullAt:Date.now()},mine);
+    else if (book) await adoptBook(mergeBook(book,data),mine);
+    return mine === era;
   } catch (error) {
     // 整个归档关着，网站对谁都答「不存在」，手机里也不能再留。
-    if (error?.status === 404) await forgetBook();
+    if (error?.status === 404 && mine === era) await forgetBook();
     throw error;
   }
 }
 /** 问一句目录变没变，变了返回 true。半分钟内问过就不再问，force 除外。 */
 export async function checkBook({force = false} = {}) {
+  if (!allowed) return false;
   if (checking) return checking;
   if (!force && book && Date.now() - checkedAt < RECHECK_MS) return false;
-  checking = askCatalog().finally(() => { checking = null; });
-  return checking;
+  const asked = checking = askCatalog().finally(() => { if (checking === asked) checking = null; });
+  return asked;
 }
 
 const textOf = row => {
@@ -97,7 +112,8 @@ const textOf = row => {
   return text?.mark === row.mark ? text : undefined;
 };
 async function askTexts(rows) {
-  const {items} = await openRead(bookPath + '/texts?ids=' + rows.map(row => row.id).join(','));
+  if (!allowed) return;
+  const mine = era, {items} = await openRead(bookPath + '/texts?ids=' + rows.map(row => row.id).join(','));
   const months = new Set();
   for (const item of items) {
     const row = book?.byId.get(item.id);
@@ -105,12 +121,13 @@ async function askTexts(rows) {
     (await shelf(monthOf(row))).set(row.id,item);
     months.add(monthOf(row));
   }
+  if (mine !== era) return;
   // 另一个窗口可能刚按新目录清理过，这时不能把撤下的正文又写回去。
   const saved = await localCopies.get(catalogKey);
   if (book && saved?.version === book.version)
-    for (const month of months) await localCopies.put(textPrefix + month,[...shelves.get(month).values()]);
+    for (const month of months) if (mine === era) await localCopies.put(textPrefix + month,[...shelves.get(month).values()]);
   // 少了或指纹对不上，说明手机里的目录旧了。
-  if (rows.some(row => !textOf(row))) await checkBook({force:true});
+  if (mine === era && rows.some(row => !textOf(row))) await checkBook({force:true});
 }
 /** 保证这几篇的正文在手上：手机里有就不问网站，正在取的不重复取。 */
 export async function loadTexts(rows) {
@@ -119,7 +136,7 @@ export async function loadTexts(rows) {
   const fresh = missing.filter(row => !asking.has(row.id));
   for (let i = 0; i < fresh.length; i += BATCH) {
     const part = fresh.slice(i,i+BATCH);
-    const job = askTexts(part).finally(() => part.forEach(row => asking.delete(row.id)));
+    const job = askTexts(part).finally(() => part.forEach(row => { if (asking.get(row.id) === job) asking.delete(row.id); }));
     part.forEach(row => asking.set(row.id,job));
   }
   for (const row of missing) jobs.add(asking.get(row.id));

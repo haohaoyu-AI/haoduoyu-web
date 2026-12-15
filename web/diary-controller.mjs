@@ -8,7 +8,7 @@ import {openModal, closeModal} from './ui/modal.mjs';
 import {toast} from './ui/toast.mjs';
 import {recordingLibraryHooks} from './recording-hooks.mjs';
 import {dayData, diaryList, inputPath, noteCount, recentCards, shiftDate, todayCopy, todayHit,reviewDiaryVoice} from './diary-data.mjs';
-import {checkBook, currentBook, loadTexts, monthCounts, openBook, openTexts, recentDiaries, rowsOfDay, rowsOfMonth, searchBook,
+import {bookEra, checkBook, currentBook, loadTexts, monthCounts, openBook, openTexts, recentDiaries, rowsOfDay, rowsOfMonth, searchBook,
   rowsOfYear, undatedRows, withText} from './diary-book.mjs';
 import {localCopies, localFirst} from './core/local-first.mjs';
 import {announceSlow,audioPosition,audioSource,canPlay,learnDuration,recordingMessage} from './drive-recordings.mjs';
@@ -66,6 +66,11 @@ function shownRows(view) {
   if (!view.date) return undatedRows().filter(row => row.id === view.id);
   return [...rowsOfDay(view.date), ...(view.date === view.today ? recentDiaries(view.today) : [])];
 }
+// 手机里找到的一次显示 50 篇，多的点「查看更多」，篇数写全部找到的。
+function localFound({local,limit,partial}) {
+  const items = local?.items || [];
+  return {items:items.slice(0,limit), total:items.length, next:items.length > limit ? limit : null, partial:local?.complete ? '' : partial};
+}
 // 用手上已有的东西拼出这一页：目录和正文来自手机里的日记本，录音、打字稿这些来自 view.extra。
 function composeView(view) {
   const row = item => {
@@ -80,10 +85,10 @@ function composeView(view) {
       next:undated && undatedRows().length > items.length ? items.length : null};
   }
   if (view.mode === 'search') {
-    const found = view.found || {items:(view.local?.items || []).slice(0,PAGE), next:null, partial:view.local?.complete ? '' : view.partial};
+    const found = view.found || localFound(view);
     const hit = todayHit(view.todayData,view.today,view.query);
     const items = hit && !found.items.some(item => item.date === hit.date) ? [hit,...found.items] : found.items;
-    return {...found, items, warnings};
+    return {...found, items, warnings, ...(found.total == null ? {} : {total:found.total + items.length - found.items.length})};
   }
   const now = view.date === view.today, {recordings = [], voices = [], title = null, score = null, input = null} = view.extra || {};
   const data = {entries:(view.date ? rowsOfDay(view.date) : shownRows(view)).map(row), recordings, title, score, input, warnings,
@@ -171,7 +176,7 @@ async function readCount(view,signal) {
   } catch { /* 条数读不到就不写数字。 */ }
 }
 function keepToday(view) {
-  if (view.fresh && view.date === view.today) void localCopies.put(todayKey,todayCopy(view.date,view.extra,view.count));
+  if (view.era === bookEra() && view.fresh && view.date === view.today) void localCopies.put(todayKey,todayCopy(view.date,view.extra,view.count));
 }
 async function readSearch(view,signal,append) {
   if (append) {
@@ -231,6 +236,7 @@ async function prefetch(view,signal) {
 function paint(view, {quiet=false, append=false, wait=false} = {}) {
   view.request?.abort();
   view.request = new AbortController();
+  view.era = bookEra();
   const {signal} = view.request, {results} = view;
   if (!append) Object.assign(view,{warnings:[], textFailed:false, hold:quiet ? view.hold : wait});
   if (!quiet && !append) {
@@ -370,6 +376,17 @@ async function latestDay(view) {
   } finally { clearTimeout(hint); }
   return active(view) && view.mode === 'day' && view.date === date && Boolean(view.extra);
 }
+// 录音开关还没问到时，点了「接着说」就等它一下：一到就打开面板，等不到就说清楚，不让人白点。
+async function recordingReady(view) {
+  if (state.recordingLibrary !== null || state.lectureActive) return true;
+  if (view.waitingVoice) return false;
+  view.waitingVoice = true;
+  const hint = setTimeout(() => toast('正在连接网站，连上就打开'),400);
+  try { await runtime.askRecordings?.(); } finally { clearTimeout(hint); view.waitingVoice = false; }
+  if (!active(view)) return false;
+  if (state.recordingLibrary === null) toast('还没连上网站，等一会儿再点一次',true);
+  return state.recordingLibrary === true;
+}
 async function diaryAction(view,target,event) {
   const {dj, date, id, value} = target.dataset;
   if (runtime.booting && !readOnlyActions.includes(dj) && !await latestDay(view)) return;
@@ -378,14 +395,15 @@ async function diaryAction(view,target,event) {
   if (dj === 'today' || dj === 'cancel') return showDay(view,dailyNotesToday());
   if (dj === 'voice') {
     $('audio',view.root)?.pause();
+    if (!await recordingReady(view)) return;
     return recordingLibraryHooks().startDiary();
   }
   if (dj === 'play') return playDiary(view,target,event);
   if (dj === 'confirm' || dj === 'transcribe') return reviewVoice(view,target,dj === 'confirm');
-  if (dj === 'more' && view.mode === 'months') {
+  if (dj === 'more' && (view.mode === 'months' || !view.found)) {
     view.limit += PAGE;
     drawView(view);
-    return paint(view,{quiet:true});
+    return view.mode === 'months' ? paint(view,{quiet:true}) : undefined;
   }
   if (dj === 'more') {
     target.disabled = true;
@@ -420,8 +438,8 @@ async function diaryAction(view,target,event) {
   } else editField(view,dj);
 }
 async function keepSaved(date,part,saved) {
-  const copy = await localCopies.get(todayKey);
-  if (copy?.date === date) await localCopies.put(todayKey,{...copy, [part]:{...copy[part],...saved}});
+  const era = bookEra(), copy = await localCopies.get(todayKey);
+  if (era === bookEra() && copy?.date === date) await localCopies.put(todayKey,{...copy, [part]:{...copy[part],...saved}});
 }
 function editField(view,kind,voice) {
   const {date,extra:data} = view, part = {type:'input',score:'score',title:'title'}[kind];

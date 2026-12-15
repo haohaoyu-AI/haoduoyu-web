@@ -14,9 +14,11 @@ import { renderAudit, renderKeys, renderSecurity } from "./pages/settings.mjs";
 import { loadTodos, paintTodos, renderTodos, syncTodosPage, todosSyncBusy } from "./pages/todos.mjs";
 import { loadTodoPreferences } from "./pages/todo-preferences.mjs";
 import { renderDailyNotes, notesTabs } from "./pages/daily-notes.mjs";
+import { getOfflineRuntime, useSavedOfflineIdentity } from "./offline/runtime.mjs";
+import { refreshFutureTodos } from "./pages/unscheduled-todos.mjs";
 import { hasFloatingNoteDraft, loadDailyNotes, notesSyncBusy, paintDailyNotesPage } from "./daily-notes-controller.mjs";
 import { diaryShell, diarySessionReady, mountDiary, refreshDiary } from "./diary-controller.mjs";
-import { forgetBook } from "./diary-book.mjs";
+import { allowBook, forgetBook } from "./diary-book.mjs";
 import { withinTime } from "./core/local-first.mjs";
 import { forgetSession, rememberSession, sameIdentity, savedSession } from "./core/saved-session.mjs";
 import { skeleton } from "./ui/components.mjs";
@@ -182,8 +184,11 @@ function setPageBody(html, page, animate = true) {
   else if (page === "ai-reports" || page === "diary") return;
   else replacePageContent(html, animate);
 }
+const phoneScope = () => getOfflineRuntime()?.state.scope || "";
+let renderedScope = "";
 async function renderPage({foreground = false, signal} = {}) {
   if (redirectMobileArticlePage()) { renderShell(); return; }
+  renderedScope = phoneScope();
   if (!foreground) { stopPageEntry(); closePopover({ restoreFocus: false }); }
   const version = ++runtime.renderVersion, page = state.page;
   const context = beginPageRequests();
@@ -336,7 +341,7 @@ function loadRecordingFlag(initEpoch) {
   cancelRecordingProbe?.();
   const native = hasLectureBridge(), id = state.me?.id;
   const active = () => initEpoch === runtime.sessionEpoch && id === state.me?.id;
-  let pending, retryTimer, retryMs = 10000, stopped = false;
+  let pending, asking, retryTimer, retryMs = 10000, stopped = false;
   const clearRetry = () => {
     clearTimeout(retryTimer);
     window.removeEventListener?.('online', probe);
@@ -362,6 +367,7 @@ function loadRecordingFlag(initEpoch) {
       state.recordingLibrary = flag?.enabled === true;
       const hadDiary = state.diaryPage;
       state.diaryPage = state.recordingLibrary && flag?.diaryPage === true;
+      allowBook(state.diaryPage);
       // 开关可能比首屏晚回来，只更新导航和标签，保留正在输入的文字。
       if (!saved || saved.diaryPage !== state.diaryPage) rememberSession(state.me, { diaryPage: state.diaryPage });
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
@@ -392,8 +398,10 @@ function loadRecordingFlag(initEpoch) {
       pending = null;
     }
   }
+  // 正在问就等这一次，没在问就再问一次。点「接着说」时也用它。
+  runtime.askRecordings = () => asking ||= probe().finally(() => { asking = null; });
   // 直接打开日记地址时，首屏要等这第一问的结果。
-  return probe();
+  return runtime.askRecordings();
 }
 // 上次核实过身份、这次又直接开在已经会「先看手机里的」那些页：先画出来，身份在后面核实。
 // 其余页面接进来时，把页面名加到这里就行。
@@ -410,15 +418,33 @@ function openFromPhone(freshLogin) {
   return {me: saved.me, release() { if (runtime.booting === booting) runtime.booting = null; open(); }};
 }
 // 网络连着但一直不回应时，账号列表最多等 10 秒，到点就用上次存的。从没存过才一直等。
-async function readAccounts(me) {
+// 身份已经核实、页面也已经在用（kept）时，账号列表不管怎么没读到，都只用上次存的，不动页面，正在打的字不会丢。
+async function readAccounts(me, kept) {
   const saved = savedSession(), known = sameIdentity(saved?.me, me) ? saved.accounts : [];
   const read = signal => api("/accounts", {beforeSession: true, signal});
-  if (!known.length) return read();
-  return withinTime(read, 10000).catch(error => {
-    if (error.code === "NETWORK_UNAVAILABLE") return known;
+  if (!known.length && !kept) return read();
+  return (known.length ? withinTime(read, 10000) : read()).catch(error => {
+    if (error.status !== 401 && error.code !== "OFFLINE_SCOPE_CHANGED" && (kept ? !isRequestAbort(error) : error.code === "NETWORK_UNAVAILABLE")) return known;
     throw error;
   });
 }
+// 切到碎碎念、待办时还没认下身份（本机库开得慢，或没存着），那次读取按「还不知道是谁」作废了。
+// 核实完补读一次，页面不重画，已经填的字不动。
+async function readAgain() {
+  if (renderedScope === phoneScope()) return;
+  renderedScope = phoneScope();
+  const version = runtime.renderVersion, content = $("#page-content"), here = () => version === runtime.renderVersion && content?.isConnected;
+  if (state.page === "todos") { refreshFutureTodos(); void loadTodos(); }
+  if (state.page !== "notes") return;
+  content?.setAttribute("aria-busy", "true");
+  try {
+    await loadDailyNotes();
+    if (here()) paintDailyNotesPage();
+  } catch { /* 读不到时页面自己会写清楚 */ }
+  finally { if (here()) content.setAttribute("aria-busy", "false"); }
+}
+// 网站一时出错或太忙，不等于身份失效。页面已经按手机里存的在用，就接着用，写入留在手机里，后台再核实。
+const stillUsable = error => error?.status === 429 || error?.status >= 500;
 async function init({ freshLogin = false } = {}) {
   resetSessionIndexes();
   const initEpoch = runtime.sessionEpoch;
@@ -432,7 +458,9 @@ async function init({ freshLogin = false } = {}) {
     } catch {
       state.savedViews = [];
     }
-    const me = await api("/auth/me", {beforeSession: true});
+    const asked = api("/auth/me", {beforeSession: true});
+    const adopted = early && useSavedOfflineIdentity(early.me.id);
+    const me = await asked.catch(async error => stillUsable(error) && await adopted ? early.me : Promise.reject(error));
     if (initEpoch !== runtime.sessionEpoch) return;
     // 和上次是同一个人，已经画出来的页面就不重画，正在看的不会跳走。
     const kept = early && sameIdentity(early.me, me);
@@ -448,8 +476,9 @@ async function init({ freshLogin = false } = {}) {
     if (kept) {
       early.release();
       diarySessionReady();
+      void readAgain();
     }
-    const accounts = await readAccounts(me);
+    const accounts = await readAccounts(me, kept);
     if (!state.diaryPage && new URLSearchParams(location.search).get("page") === "diary") await flags;
     if (initEpoch !== runtime.sessionEpoch) return;
     state.accounts = accounts.sort((a, b) => ["toutiao", "zhihu", "wechat", "other"].indexOf(a.platform) - ["toutiao", "zhihu", "wechat",
@@ -471,6 +500,8 @@ async function init({ freshLogin = false } = {}) {
     openFocusFromRoute();
   } catch (err) {
     if (initEpoch !== runtime.sessionEpoch || err.staleSession || isRequestAbort(err)) return;
+    // 手机里存的是另一个人的：忘掉那份，按核实出来的身份重新打开。
+    if (early && err.code === "OFFLINE_SCOPE_CHANGED") { forgetSession(); return init(); }
     if (err.status === 401 && !err.offlineScopeFailure) { forgetSession(); renderLogin(); }
     else {
       const retryAt = err.status === 429 ? retryUntil(Date.now(), err.retryAfterMs) : 0;

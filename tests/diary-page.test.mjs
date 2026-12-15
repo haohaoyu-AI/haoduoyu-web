@@ -38,6 +38,9 @@ test('正文还在路上、断网没存过、先找到一部分，都说得清�
   assert.match(found('loading'),/先找到 1 篇[\s\S]*正在找其余的/);
   assert.match(found('offline'),/手机里找到 1 篇[\s\S]*没找全/);
   assert.match(found(''),/找到 1 篇[\s\S]*从新到旧/);
+  const many=diarySearch({query:'仿真'},{items:[{...row,match_field:'title'}],total:120,next:50,partial:''});
+  assert.match(many,/找到 120 篇/,'只摆出一部分时，篇数照实写');
+  assert.match(many,/data-dj="more">查看更多/);
 });
 
 test('归档块、时间、重复标题和旧 PDF 只整理显示，保留原文及链接',()=>{

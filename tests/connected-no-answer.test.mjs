@@ -164,3 +164,94 @@ test('核实前：公开内容直接读，别的先排队，核实完自动继�
   app.run('release()');await write;
   assert.deepEqual([...sent],['/drive-archive/diaries/catalog','/todos','/diary-titles/2026-12-16']);
 });
+
+const flagOn=async()=>({enabled:true,diaryPage:true});
+const refused=status=>Object.assign(new Error('暂时不行'),{status});
+test('账号列表报错：身份已核实就留着当前页面，正在打的字不会被报错页换掉；没核实过的照旧报打不开',async()=>{
+  for(const accounts of [saved.accounts,[]]) {
+    const app=page({saved:{...saved,accounts}});
+    app.context.fakeApi=async path=>{
+      if(path==='/auth/me')return me;
+      if(path==='/recordings/enabled')return flagOn();
+      throw refused(503);
+    };
+    app.run('api=fakeApi;useSavedOfflineIdentity=async()=>true');await app.run('init()');
+    assert.deepEqual([app.context.painted.length,app.context.errors.length],[1,0]);
+    assert.equal(app.run('state.accounts.length'),accounts.length);
+  }
+  const fresh=page({href:'http://localhost/?page=todos'});
+  fresh.context.fakeApi=async path=>{if(path==='/auth/me')return me;if(path==='/recordings/enabled')return flagOn();throw refused(503);};
+  fresh.run('api=fakeApi');await fresh.run('init()');
+  assert.deepEqual([fresh.context.painted.length,fresh.context.errors.length],[0,1]);
+  const out=page({saved});
+  out.context.fakeApi=async path=>{if(path==='/auth/me')return me;if(path==='/recordings/enabled')return flagOn();throw refused(401);};
+  out.run('api=fakeApi;useSavedOfflineIdentity=async()=>true');await out.run('init()');
+  assert.equal(out.context.logins.length,1,'登录失效还是要重新登录');
+});
+
+test('网站一时出错，核实不了身份：手机里认得这个人就接着用，不认得才报打不开',async()=>{
+  for(const [known,errors] of [[true,0],[false,1]]) {
+    const app=page({saved});app.context.known=known;
+    app.context.fakeApi=async path=>{if(path==='/recordings/enabled')return flagOn();throw refused(503);};
+    app.run('api=fakeApi;useSavedOfflineIdentity=async()=>known');await app.run('init()');
+    assert.equal(app.context.errors.length,errors);
+    assert.equal(app.run('runtime.booting'),null);
+    if(known)assert.equal(app.run('state.me.id'),'public');
+  }
+});
+
+test('核实前就切到碎碎念：一开始就认下身份的不用重读，本机没存过身份的核实后补读一次，页面不重画',async()=>{
+  for(const [before,reads] of [['a',0],['',1]]) {
+    const app=page({saved});app.context.phone={state:{scope:before}};app.context.reads=[];
+    app.context.fakeApi=async path=>{
+      if(path==='/auth/me'){app.run("state.page='notes'");await settle(2);app.context.phone.state.scope='a';return me;}
+      return path==='/recordings/enabled'?flagOn():saved.accounts;
+    };
+    app.run(`api=fakeApi;useSavedOfflineIdentity=async()=>false;getOfflineRuntime=()=>phone;renderedScope=phone.state.scope;loadDailyNotes=async()=>{reads.push(1);};paintDailyNotesPage=()=>{};`);
+    await app.run('init()');await settle();
+    assert.deepEqual([app.context.reads.length,app.context.painted.length],[reads,1]);
+  }
+  const app=page({saved});
+  const key=scopeId=>JSON.stringify([1,'public',true,scopeId]);
+  app.context.keys=[key(''),key('a'),JSON.stringify([2,'public',true,'a'])];
+  assert.equal(app.run('onlyScopeArrived(keys[0],keys[1])'),true);
+  assert.equal(app.run('onlyScopeArrived(keys[1],keys[2])'),false);
+  assert.equal(app.run("onlyScopeArrived('',keys[1])"),false);
+});
+
+test('手机里存的是另一个人的：忘掉那份重新打开，排着队的旧请求不会用新身份发出去',async()=>{
+  const app=page({saved}),asked=[];let first=true;
+  app.context.fakeApi=async path=>{
+    asked.push(path);
+    if(path==='/auth/me'){
+      if(!first)return {id:'owner',username:'站长'};
+      first=false;throw Object.assign(new Error('换了人'),{code:'OFFLINE_SCOPE_CHANGED'});
+    }
+    return path==='/recordings/enabled'?flagOn():[];
+  };
+  app.run('api=fakeApi;useSavedOfflineIdentity=async()=>true');await app.run('init()');
+  assert.deepEqual([[...app.context.painted],app.context.errors.length],[['public','owner'],0]);
+  assert.equal(JSON.parse(app.store.get('haoduoyu.session.v1')).me.id,'owner');
+
+  const waiting=page({saved});waiting.context.sent=[];
+  waiting.run(`offlineRequest=async path=>{sent.push(path);};canQueueEarly=async()=>false;let open;
+    runtime.booting=new Promise(resolve=>{open=resolve;});state.me={id:'public'};change=()=>{state.me={id:'owner'};runtime.booting=null;open();};`);
+  const write=waiting.run("api('/daily-scores/2026-12-16',{method:'PUT'})");
+  await settle();waiting.run('change()');
+  await assert.rejects(write,error=>error.name==='AbortError');
+  assert.deepEqual([...waiting.context.sent],[]);
+});
+
+test('录音开关第一次没问到：点「接着说」时再问一次，正在问就等那一次',async()=>{
+  const app=page({saved});let asks=0,up=false;
+  app.context.fakeApi=async path=>{
+    if(path!=='/recordings/enabled')return path==='/auth/me'?me:saved.accounts;
+    asks++;
+    if(!up)throw Object.assign(new Error('没连上'),{code:'NETWORK_UNAVAILABLE'});
+    await settle(2);return flagOn();
+  };
+  app.run('api=fakeApi;useSavedOfflineIdentity=async()=>true');await app.run('init()');await settle();
+  assert.equal(app.run('state.recordingLibrary'),null);
+  up=true;await app.run('Promise.all([runtime.askRecordings(),runtime.askRecordings()])');
+  assert.deepEqual([asks,app.run('state.recordingLibrary')],[2,true]);
+});

@@ -101,14 +101,20 @@ async function readNetwork(path, options = {}) {
   }
   return envelope ? payload : payload.data;
 }
+// 等身份核实完再发。等完发现换了人，就不再发。
+async function afterBooting(work) {
+  const {booting, sessionEpoch} = runtime, identity = state.me?.id ?? null;
+  await booting;
+  if (sessionEpoch !== runtime.sessionEpoch || identity !== (state.me?.id ?? null)) throw new DOMException('请求已取消', 'AbortError');
+  return work();
+}
 function api(path, {beforeSession = false, ...options} = {}) {
   // 页面已按手机里存的画出来、身份还没核实完：待办和碎碎念的写入马上记进本机队列，其余写入和需要身份的读取先等着，
   // 公开内容（beforeSession）不等。
   if (runtime.booting && !beforeSession) {
-    const {booting} = runtime;
-    return canQueueEarly(path, options, state.me?.id).then(async queued => {
-      if (!queued) await booting;
-      return api(path, {...options, beforeSession: queued});
+    return canQueueEarly(path, options, state.me?.id).then(queued => {
+      const send = () => api(path, {...options, beforeSession: queued});
+      return queued ? send() : afterBooting(send);
     });
   }
   const epoch = runtime.sessionEpoch, identity = state.me?.id ?? null;

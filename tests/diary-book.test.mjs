@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {localCopies,localFirst,withinTime} from '../web/core/local-first.mjs';
-import {checkBook,currentBook,forgetBook,loadTexts,monthCounts,openBook,recentDiaries,rowsOfDay,rowsOfMonth,searchBook,undatedRows,
+import {allowBook,checkBook,currentBook,forgetBook,loadTexts,monthCounts,openBook,recentDiaries,rowsOfDay,rowsOfMonth,searchBook,undatedRows,
   withText} from '../web/diary-book.mjs';
 import {dayData,recentCards,todayCopy} from '../web/diary-data.mjs';
 
@@ -114,6 +114,34 @@ test('另一个窗口已按新目录清理过，这边晚到的正文不能把�
   await localCopies.put('diary/catalog',{...saved,version:'更新的版本'});
   await loadTexts(rowsOfMonth('2021-05'));
   assert.equal(await localCopies.get('diary/text/2021-05'),undefined);
+});
+
+test('日记页关掉清空以后，清空之前发出去的读取晚到了，目录和正文都不再存回手机',async t=>{
+  const {state,asked}=site(t,sample()),answer=globalThis.fetch;
+  for(const late of ['/catalog','/texts']) {
+    await forgetBook();
+    globalThis.fetch=answer;
+    if(late==='/texts')await checkBook();
+    let release;
+    const parked=new Promise(resolve=>{release=resolve;});
+    globalThis.fetch=async url=>{const value=await answer(url);if(String(url).includes(late))await parked;return value;};
+    const reading=late==='/texts'?loadTexts(rowsOfMonth('2021-05')):checkBook();
+    await new Promise(resolve=>setImmediate(resolve));
+    await forgetBook();
+    release();await reading;
+    assert.deepEqual(await localCopies.keys('diary/'),[],late);
+    assert.equal(currentBook(),null);
+  }
+  globalThis.fetch=answer;
+  // 正要离开的那一页接着往下读，也不再去问。
+  allowBook(false);asked.length=0;
+  assert.equal(await checkBook({force:true}),false);
+  await loadTexts([{id:'a',date:'2021-05-01'}]);
+  assert.deepEqual([asked,await localCopies.keys('diary/')],[[],[]]);
+  // 再打开时从头取，不受刚才那次影响。
+  allowBook(true);
+  assert.equal(await checkBook(),true);
+  assert.equal(currentBook().rows.length,state.rows.length);
 });
 
 test('断网打开今天这页：录音、打字稿、标题和分数用手机里存的那份',async t=>{

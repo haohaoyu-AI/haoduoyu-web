@@ -164,13 +164,13 @@ function more(data) {
   return data.next == null ? '' : '<button class="dj-btn" data-dj="more">查看更多</button>';
 }
 export function diarySearch({query}, data) {
-  const {items, next, partial} = data;
+  const {items, next, partial, total = items.length} = data;
   const years = items.filter(item => item.date).map(item => item.date.slice(0,4));
   const range = years.length && next == null && !partial ? [...new Set([years.at(-1),years[0]])].join('—') + ' 年 · ' : '';
   // 先给手机里找到的，网站上的随后补齐。
-  const [found,hint] = partial === 'loading' ? ['先找到 ' + items.length + ' 篇','正在找其余的…'] :
-    partial ? ['手机里找到 ' + items.length + ' 篇','没连上网站，没找全'] :
-      ['找到 ' + items.length + (next == null ? '' : '+') + ' 篇',range + '从新到旧'];
+  const [found,hint] = partial === 'loading' ? ['先找到 ' + total + ' 篇','正在找其余的…'] :
+    partial ? ['手机里找到 ' + total + ' 篇','没连上网站，没找全'] :
+      ['找到 ' + total + (next == null || data.total != null ? '' : '+') + ' 篇',range + '从新到旧'];
   return heading(found,hint) + items.map(item => hit(item, query)).join('') + more(data) + retryLine(data);
 }
 export function diaryMonths({today,year,month}, data) {
