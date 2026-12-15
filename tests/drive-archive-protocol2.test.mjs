@@ -48,7 +48,7 @@ test('新工具先识别网站，站点中途退版不重试旧写入口',async(
   }
 });
 
-test('网站仍独立核对下载前后原声的真实版本、父目录和 SHA-256',async()=>{
+test('网站取完每一块都独立核对原声的父目录、长度和 SHA-256，中途换过就不发',async()=>{
   const approvedSha256=createHash('sha256').update('demo').digest('hex');
   const file={id:'a1',name:'音频.mp3',approvedSha256};
   const row={id:'r1',source:'dedao',drive_path:roots.dedao+'/01-语音速记/2032-01/2032-01-01_示例'};
@@ -56,7 +56,7 @@ test('网站仍独立核对下载前后原声的真实版本、父目录和 SHA-
   const parent={r1:'m',m:'c',c:'root'};
   const config={DRIVE_ARCHIVE_AUDIO:JSON.stringify({dedao:'root',client_id:'offline',
     client_secret:'synthetic',refresh_token:'synthetic'})};
-  for(const mode of ['ok','missing','parent','checksum','version']) {
+  for(const mode of ['ok','missing','parent','checksum','short']) {
     let downloads=0;
     const fake=async url=>{
       if(url==='https://oauth2.googleapis.com/token')return Response.json({access_token:'fixture'});
@@ -68,7 +68,7 @@ test('网站仍独立核对下载前后原声的真实版本、父目录和 SHA-
       }
       if(id==='a1')return Response.json({name:file.name,parents:[mode==='parent'?'wrong':'r1'],
         trashed:false,mimeType:'audio/mpeg',capabilities:{canDownload:true},
-        version:mode==='version'&&downloads?'2':'1',
+        size:mode==='short'?'3':'4',version:'7',
         sha256Checksum:mode==='missing'?undefined:mode==='checksum'&&downloads?'0'.repeat(64):approvedSha256});
       return Response.json({name:names[id],parents:[parent[id]],mimeType:'application/vnd.google-apps.folder',trashed:false});
     };
@@ -77,7 +77,7 @@ test('网站仍独立核对下载前后原声的真实版本、父目录和 SHA-
       const response=await play();
       assert.equal(response.status,206);
       assert.equal(await response.text(),'de');
-    } else await assert.rejects(play(),{status:404});
+    } else await assert.rejects(play(),{status:mode==='short'?503:404});
     assert.equal(downloads,['missing','parent'].includes(mode)?0:1);
   }
 });
