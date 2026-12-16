@@ -365,8 +365,9 @@ async function reviewVoice(view,target,confirm) {
     target.textContent = caption;
   }
 }
+// 说日记是新录一条，不改旧的，马上开录。
 // 要动手写的，先等这次读到网站最新的再打开，免得在旧版本上改。没连上就用手机里存的，保存时网站会按版本核对。
-const readOnlyActions = ['day','today','cancel','play','more','retry','months','month','year'];
+const readOnlyActions = ['voice','day','today','cancel','play','more','retry','months','month','year'];
 async function latestDay(view) {
   const {date} = view;
   const hint = setTimeout(() => toast(runtime.booting ? '正在连接网站，连上就打开' : '正在读最新的内容，马上打开'),400);
@@ -376,17 +377,6 @@ async function latestDay(view) {
   } finally { clearTimeout(hint); }
   return active(view) && view.mode === 'day' && view.date === date && Boolean(view.extra);
 }
-// 录音开关还没问到时，点了「接着说」就等它一下：一到就打开面板，等不到就说清楚，不让人白点。
-async function recordingReady(view) {
-  if (state.recordingLibrary !== null || state.lectureActive) return true;
-  if (view.waitingVoice) return false;
-  view.waitingVoice = true;
-  const hint = setTimeout(() => toast('正在连接网站，连上就打开'),400);
-  try { await runtime.askRecordings?.(); } finally { clearTimeout(hint); view.waitingVoice = false; }
-  if (!active(view)) return false;
-  if (state.recordingLibrary === null) toast('还没连上网站，等一会儿再点一次',true);
-  return state.recordingLibrary === true;
-}
 async function diaryAction(view,target,event) {
   const {dj, date, id, value} = target.dataset;
   if (runtime.booting && !readOnlyActions.includes(dj) && !await latestDay(view)) return;
@@ -395,7 +385,6 @@ async function diaryAction(view,target,event) {
   if (dj === 'today' || dj === 'cancel') return showDay(view,dailyNotesToday());
   if (dj === 'voice') {
     $('audio',view.root)?.pause();
-    if (!await recordingReady(view)) return;
     return recordingLibraryHooks().startDiary();
   }
   if (dj === 'play') return playDiary(view,target,event);
