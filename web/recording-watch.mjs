@@ -51,5 +51,11 @@ export function takeStatus(take, missed = '') {
   if (take.pausedAt) return ['已暂停', '点「继续」接着录。'];
   const where = take.storeFull ? '这台设备存不下了，请尽快结束，录好的才传得上去。'
     : take.offline ? '网站还没连上，先存在这台设备里，连上后自动补传。请保持屏幕亮着。' : '网页录音时请保持屏幕亮着、别切到别的应用。';
+  // 点一下就录的（pick）：还没选种类，只存手机，录完再选。第一块真写进手机以后才说「已存到手机」。
+  if (take.mode === 'pick') {
+    const gap = missed ? `中间约 ${missed}没录上。` : '';
+    if (take.storeFull) return ['手机空间不够，先别关', gap + '录的声音先留在这个页面里。腾出点手机空间会再存；录完选好种类，也会直接传上去。'];
+    return [take.storedOnce ? '已存到手机' : '正在录音', gap + '不用先选种类，录完再选。请保持屏幕亮着、别切到别的应用。'];
+  }
   return [take.mode === 'note' || take.storeFull ? '正在录音' : '边录边存', (missed ? `中间约 ${missed}没录上。` : '') + where];
 }

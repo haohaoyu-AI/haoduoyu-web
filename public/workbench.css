@@ -1713,6 +1713,30 @@ body.floating-workbench {
 .rl-take-count i::before { content:""; display:block; height:100%; background:var(--site-accent); transform-origin:left;
   animation:rl-take-count 5s linear forwards; }
 @keyframes rl-take-count { to { transform:scaleX(0); } }
+/* 点一下就录、录完再选（2026-12-16）：结束后的选种类面板、录着时的「正在录音」「不要这条」、碎碎念里的待确认提示、录音页顶上的锁屏录入口。 */
+.rl-after .rl-sheet-head h2 { font-variant-numeric:tabular-nums; }
+.rl-after-note { margin:0; font-size:14.5px; line-height:1.6; color:var(--color-success); }
+.rl-after-note.is-warn { padding:9px 12px; border-radius:12px; background:var(--color-warning-muted); color:var(--color-warning); font-weight:600; }
+.rl-held-notice { position:fixed; left:12px; right:12px; top:calc(env(safe-area-inset-top, 0px) + 10px); z-index:90; max-width:560px; margin:0 auto; padding:10px 14px; border-radius:12px; border:1px solid rgba(176,112,30,.3); background:var(--color-warning-muted); color:var(--color-warning); font-weight:600; box-shadow:0 6px 18px rgba(0,0,0,.08); }
+.rl-kind:disabled { opacity:.5; cursor:default; }
+.rl-after .rl-take-foot { flex-direction:column; align-items:stretch; gap:10px; }
+.rl-after .rl-take-foot .btn { width:100%; justify-content:center; min-height:48px; font-size:16px; }
+.rl-after .rl-take-count { margin-right:0; }
+.rl-after .rl-take-count i::before { animation-duration:15s; }
+.rl-rec-name { margin:0; font-size:19px; font-weight:650; color:var(--color-text); }
+.rl-rec .rl-discard { justify-self:center; min-height:40px; color:var(--color-text-muted); font-size:14px; }
+button.rl-confirm-hint { display:flex; align-items:center; gap:8px; width:100%; margin:10px 0 0; padding:11px 16px; border-radius:14px; font:inherit;
+  border:1px solid rgba(176,112,30,.3); background:var(--color-warning-muted); color:var(--color-warning); font-size:14.5px; font-weight:600;
+  text-align:left; cursor:pointer; }
+button.rl-confirm-hint::after { content:"去看看 ›"; margin-left:auto; font-weight:500; }
+.rl-lecture-entry { display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px; margin:0 0 12px; padding:10px 14px; border-radius:16px;
+  border:1px solid var(--glass-edge); background:var(--glass-panel); font-size:13px; line-height:1.5; color:var(--color-text-secondary); }
+.rl-lecture-entry .btn { min-height:38px; display:inline-flex; align-items:center; gap:6px; }
+@media (min-width:768px) {
+  .rl-after { left:50%; right:auto; bottom:50%; width:min(480px, calc(100vw - 48px)); transform:translate(-50%, 50%); border-radius:24px;
+    padding-bottom:20px; }
+  .rl-after .rl-grab { display:none; }
+}
 .rl-rec { position:fixed; z-index:61; left:0; right:0; bottom:0; top:72px; display:grid; align-content:start; gap:16px; padding:14px 20px 24px;
   border-radius:26px 26px 0 0; background:var(--rl-sheet-bg); box-shadow:0 -12px 40px rgba(57,46,41,.24); }
 .rl-rec.is-collapsed { top:auto; }
@@ -1959,6 +1983,9 @@ body:has(#overlay .dj-editor, #overlay .dj-results) #app-voice-button { display:
 .rl-saved > i { grid-row:span 2; width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center;
   background:var(--color-success-muted); color:var(--color-success); }
 .rl-saved b { font-size:16px; font-weight:650; color:var(--color-success); }
+.rl-saved.is-warn { background:var(--color-warning-muted); border-color:rgba(176,112,30,.3); }
+.rl-saved.is-warn b { color:var(--color-warning); }
+.rl-saved.is-warn > i { background:var(--color-white-a-74); color:var(--color-warning); }
 .rl-saved small { font-size:13.5px; line-height:1.5; color:var(--color-text-secondary); }
 .rl-rec.is-collapsed .rl-saved { display:none; }
 :root[data-skin=night] :is(.rl-sheet,.rl-rec,.rl-modal,.rl-dialog,.rl-mode-card,.rl-modal-extra,.rl-item,.rl-tag,.rl-segs,.rl-round:not(.stop) > span,

@@ -21,7 +21,8 @@ import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from '
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const DAY_MS=86_400_000,KEEP_MS=30*DAY_MS,NOTE_AUDIO_MS=7*DAY_MS,RETRY_GAP_MS=10*60*1000,SEGMENT_MS=5*60*1000,MAX_SEGMENT=12*1024*1024;
-const LIMITS={note:10*60*1000,diary:30*60*1000,long:60*60*1000};
+// 日记、长录音一次能录满一节课（2026-12-16 点一下就录）：3 小时。随手记仍是一段、最长 10 分钟。
+const LIMITS={note:10*60*1000,diary:180*60*1000,long:180*60*1000};
 const SAVE_NOTE='点「存进碎碎念」后保存', SPARSE='可能没录到说话', PARTIAL='可能没转全', READY='等待整理';
 const MODES=new Set(['note','diary','long']),SOURCES=new Set(['web','app','desktop']);
 const json=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
@@ -52,6 +53,7 @@ export function recordingStatusLabel(row,segmentCount=0) {
   if(row.deleted_at)return '在最近删除里，30 天内能找回';
   if(row.status==='recording')return '正在录';
   if(row.status==='organizing')return '正在整理';
+  if(row.status==='transcribing')return '正在转文字';
   if(row.status==='failed'&&[FREE_WAIT,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY].includes(row.error))return row.error;
   if(row.status==='failed'&&[NO_SPEECH,SPARSE,PARTIAL,SAVE_NOTE].includes(row.error))return row.error;
   if(row.status==='failed')return row.audio_bytes>0||row.audio_store==='buffer'||row.audio_store==='drive'?'没转成文字，音频已存好':'还没传上去';
@@ -466,6 +468,18 @@ function unconfirmedOutro(segments,transcript) {
   const words=transcript.replace(/\[\d{1,3}:\d{2}(?::\d{2})?\]/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
   return /^(?:谢谢观看|请不吝点赞订阅(?:转发打赏支持明镜与点点栏目)?|字幕由.{1,32}提供)$/u.test(words);
 }
+// 录完再选的随手记能不能不经确认直接进碎碎念：音量没测到或低于静音线、每分钟不到 8 个字（10 秒以上）、
+// 整句是常见片尾套话（谢谢观看、谢谢大家……），都算拿不准。按住说话的老规则不走这里。
+// 片尾常用字词：整条字去掉标点、再去掉这些，什么都不剩的（「感谢大家的观看」「谢谢观看，我们下期再见」）多半是没说话时转出来的片尾话，等本人确认。
+const DIRECT_OUTRO_PIECES=/字幕由.{1,32}?提供|请?(?:不吝)?点赞订阅.*|谢谢|感谢|多谢|大家|各位|朋友们|你们|我们|的|了|观看|收看|收听|观赏|下期|下次|再见|拜拜|订阅|点赞|关注|转发|分享|支持|欢迎|本期|节目|视频|频道/gu;
+function directNoteDoubt(request,transcript,heard) {
+  const level=request?.headers?.get('x-segment-max-rms'),rms=Number(level);
+  if(level===null||level===undefined||!Number.isFinite(rms)||rms<SILENCE_RMS)return true;
+  const words=transcript.replace(/\[\d{1,3}:\d{2}(?::\d{2})?\]/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
+  if(words&&!words.replace(DIRECT_OUTRO_PIECES,''))return true;
+  const chars=speechCharacters(transcript,1000);
+  return heard>=10_000&&chars*60_000<8*heard;
+}
 function sparseRecording(transcript,duration) {
   const chars=speechCharacters(transcript);
   return duration>=60_000&&chars>0&&chars<=40&&chars*60_000<8*duration;
@@ -541,7 +555,11 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
     if(row.mode==='note') {
       const fileText=segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note');
       const noiseLabel=/^[（(【\[]?(?:咳嗽声?|咳{2,}|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim());
-      if(fileText||noiseLabel||!hasChineseSpeech(transcript))error=SAVE_NOTE;
+      // 「录完再选」的随手记（上传时带 X-Note-Direct）：头一次就出字、测得到声音、字数正常的直接进碎碎念。
+      // 重试出来的、静音却出字、长时间只出一两个字、像片尾套话的，不管字是谁转的，都等本人点「存进碎碎念」。
+      const askedDirect=request?.headers?.get('x-note-direct')==='1';
+      const direct=askedDirect&&segments.every(seg=>(seg.attempts||0)<=1)&&!directNoteDoubt(request,transcript,heard);
+      if(fileText&&!direct||askedDirect&&!direct||noiseLabel||!hasChineseSpeech(transcript))error=SAVE_NOTE;
     }
     if(unconfirmedOutro(segments,transcript))error=row.mode==='note'?SAVE_NOTE:SPARSE;
     if(segments.some(seg=>seg.error===PARTIAL))error=PARTIAL;

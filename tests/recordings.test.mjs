@@ -863,6 +863,92 @@ test('recording tables are created on first use and the flag query does not crea
   assert.deepEqual(await names(),['matrix_recording_lectures','matrix_recording_segments','matrix_recordings']);
 });
 
+// 2026-12-16 点一下就录、录完再选：选了随手记的那条上传时带 X-Note-Direct。头一次就转出来、字数正常的直接进今天碎碎念；
+// 不带的（老的按住说话、面板随手记）、字太少像乱出字的，照旧等本人点「存进碎碎念」。
+test('录完再选的随手记：转写正常的直接进碎碎念，字太少的、不带标记的照旧等确认',async t=>{
+  const app=await fixture(t),session=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audioDb(),
+    REVIEW_AI_FETCH:fakeAi().fetch,OPENAI_API_KEY:'synthetic-transcription-key'};
+  const call=async(path,{method='GET',json,raw,headers={}}={})=>{
+    const h={...headers,Cookie:session.cookie,'X-CSRF-Token':session.csrfToken,Origin:app.origin};
+    if(json!==undefined)h['Content-Type']='application/json';
+    const response=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,headers:h,body:json!==undefined?JSON.stringify(json):raw}),env);
+    const parsed=await response.json();
+    return {status:response.status,data:parsed?.data,error:parsed?.error};
+  };
+  const note=async(direct,durationMs,{transcript,rms='0.2'}={})=>{
+    const id=randomUUID();
+    assert.equal((await call('/recordings',{method:'POST',json:{id,mode:'note',source:'web',started_at:Date.now(),...(transcript?{transcript}:{})}})).status,200);
+    const headers={'Content-Type':'audio/webm','X-Segment-Duration-Ms':String(durationMs),...(rms===null?{}:{'X-Segment-Max-Rms':rms}),...(direct?{'X-Note-Direct':'1'}:{})};
+    const put=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.alloc(80,7),headers});
+    assert.equal(put.status,200);
+    const entry=await app.db.prepare('SELECT text FROM matrix_note_entries WHERE id=?').bind(id).first();
+    return {id,data:put.data,entry};
+  };
+  const direct=await note(true,8000);
+  assert.equal(direct.data.confirmation,null);assert.equal(direct.data.note_entry_id,direct.id);assert.equal(direct.data.status,'done');
+  assert.equal(direct.entry.text,'阳台的绿萝该浇水了。','字直接进了今天的碎碎念');
+  const plainNote=await note(false,8000);
+  assert.equal(plainNote.data.confirmation,'save-note','不带标记的老路子不变');assert.equal(plainNote.entry,null);
+  const sparse=await note(true,3*60*1000);
+  assert.equal(sparse.data.confirmation,'save-note','三分钟只出九个字，像乱出字：等本人确认');assert.equal(sparse.entry,null);
+  // 独立审查必改 2：手机先转好的字（随登记带上）也要过这几关；字和原声都留着等确认。
+  for(const [why,durationMs,options] of [
+    ['静音却出了「谢谢观看」',22000,{transcript:'谢谢观看',rms:'0'}],
+    ['59 秒只出一个「嗯」',59000,{transcript:'嗯'}],
+    ['58 秒只出「谢谢大家」',58000,{transcript:'谢谢大家。'}],
+    ['像片尾套话',8000,{transcript:'谢谢观看！'}],
+    ['音量没测到',8000,{transcript:'明天记得买牛奶',rms:null}],
+  ]) {
+    const held=await note(true,durationMs,options);
+    assert.equal(held.data.confirmation,'save-note',why);assert.equal(held.entry,null,why+'：没进碎碎念');
+    assert.equal(held.data.transcript,options.transcript,why+'：字留着');assert.equal(held.data.audio_bytes,80,why+'：原声留着');
+  }
+  const prefilled=await note(true,5000,{transcript:'明天记得买牛奶'});
+  assert.equal(prefilled.data.confirmation,null,'正常短句照旧直接进');assert.equal(prefilled.entry.text,'明天记得买牛奶');
+  const oldRule=await note(false,22000,{transcript:'谢谢观看'});
+  assert.equal(oldRule.data.confirmation,null,'按住说话的老规则不变（不带新标记）');
+});
+
+test('录完再选的随手记：整条只剩片尾常用字词的等确认，两条转字路径都管；带实际内容的照旧直接进',async t=>{
+  const app=await fixture(t),session=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  let heard='';
+  const ai=fakeAi();
+  const fetch=async(url,init)=>String(url).includes('/audio/transcriptions')?Response.json({text:heard}):ai.fetch(url,init);
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audioDb(),
+    REVIEW_AI_FETCH:fetch,OPENAI_API_KEY:'synthetic-transcription-key'};
+  const call=async(path,{method='GET',json,raw,headers={}}={})=>{
+    const h={...headers,Cookie:session.cookie,'X-CSRF-Token':session.csrfToken,Origin:app.origin};
+    if(json!==undefined)h['Content-Type']='application/json';
+    const response=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,headers:h,body:json!==undefined?JSON.stringify(json):raw}),env);
+    const parsed=await response.json();
+    return {status:response.status,data:parsed?.data};
+  };
+  // way：'server' 网站转字；'phone' 手机转好随登记带上。音量 0.003：刚过静音线。
+  const note=async(way,text,durationMs)=>{
+    const id=randomUUID();heard=way==='server'?text:'不该用到网站转的字';
+    assert.equal((await call('/recordings',{method:'POST',json:{id,mode:'note',source:'web',started_at:Date.now(),...(way==='phone'?{transcript:text}:{})}})).status,200);
+    const put=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.alloc(80,7),
+      headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':String(durationMs),'X-Segment-Max-Rms':'0.003','X-Note-Direct':'1'}});
+    assert.equal(put.status,200);
+    const entry=await app.db.prepare('SELECT text FROM matrix_note_entries WHERE id=?').bind(id).first();
+    return {data:put.data,entry};
+  };
+  for(const way of ['server','phone']) {
+    for(const [text,durationMs] of [['感谢大家的观看！',8500],['谢谢大家收看',20000],['谢谢观看，我们下期再见！',24000],['谢谢收听，欢迎订阅、点赞、关注。',9000]]) {
+      const held=await note(way,text,durationMs);
+      assert.equal(held.data.confirmation,'save-note',way+'「'+text+'」等确认');assert.equal(held.entry,null,way+'「'+text+'」没进碎碎念');
+      assert.equal(held.data.audio_bytes,80,'原声留着');
+    }
+    for(const text of ['好的','买菜','明天开会','谢谢老王帮我修好了自行车']) {
+      const ok=await note(way,text,3000);
+      assert.equal(ok.data.confirmation,null,way+'「'+text+'」直接进');assert.equal(ok.entry?.text,text);
+    }
+  }
+});
+
 test('manual transcription retry still works after automatic attempts are used up',async t=>{
   const app=await fixture(t),session=await app.login();
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
@@ -1143,7 +1229,7 @@ test('desktop reports recordings it already archived to Drive, and the US server
   await bad({transcript:'只有文字没有 Drive 目录'});
   await bad({drive_path:'好多鱼录音/01-语音速记/x'});
   await bad({transcript:'目录不能往上跳',drive_path:'好多鱼录音/../别处'});
-  await bad({transcript:'太长',drive_path:'好多鱼录音/01-语音速记/x',duration_ms:31*60_000},'TOO_LONG');
+  await bad({transcript:'太长',drive_path:'好多鱼录音/01-语音速记/x',duration_ms:181*60_000},'TOO_LONG'); // 日记、长录音 12-16 起最长 3 小时
 
   const removed=await desk('/recordings/'+diaryId,{method:'DELETE',json:{version:1}});
   assert.equal(removed.status,200);assert.ok(removed.data.deleted_at);
@@ -1195,7 +1281,7 @@ test('Android lecture keeps one ID, verifies the final manifest and never falls 
   const id=randomUUID(),base='/recordings/'+id,started_at=Date.now();
   const create=(native_lecture,minutes,key=randomUUID())=>call('/recordings','POST',
     JSON.stringify({id:key,mode:'long',source:'app',native_lecture,started_at,duration_ms:minutes*60000}),{'content-type':'application/json'});
-  for(const [native,minutes,status] of [[false,60,200],[false,61,400],[true,180,200],[true,181,400]])assert.equal((await create(native,minutes)).status,status);
+  for(const [native,minutes,status] of [[false,180,200],[false,181,400],[true,180,200],[true,181,400]])assert.equal((await create(native,minutes)).status,status);
   assert.equal((await create(true,0,id)).status,200);
   const summaryInputs=[],speechInputs=[];
   const raw=Buffer.alloc(68000,1),sha256=createHash('sha256').update(raw).digest('hex');

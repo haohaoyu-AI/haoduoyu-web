@@ -1,6 +1,6 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
 import { lectureCommand, hasLectureBridge, guardPanelTap } from './native-lecture.mjs';
-import { RECORDING_PART_BYTES } from '../shared/recording-level.mjs';
+import { RECORDING_PART_BYTES, SILENCE_RMS } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
 import { takeStatus, watchMicrophone } from './recording-watch.mjs';
 import { api, apiNetwork } from './core/api.mjs';
@@ -12,14 +12,15 @@ import { previewMs, wireSeek } from './audio-seek.mjs';
 import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
-import { dismissVoiceSaved, recordingOpen, registerRecordingLibrary, voiceOwner, voicePanelHooks, voiceSavedSignal } from './recording-hooks.mjs';
+import { dismissVoiceSaved, recordingOpen, registerRecordingLibrary, voiceOwner, voiceSavedSignal } from './recording-hooks.mjs';
 
 // 老服务返回的进度或错误中也可能含有内部的文件编号。
 const toast = (message, ...args) => showToast(recordingMessage(message), ...args);
-const MODE_KEY = 'haoduoyu:recording-mode';
 const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-const LIMITS = { note: 10 * 60 * 1000, diary: 30 * 60 * 1000, long: 60 * 60 * 1000 };
-const SEGMENT_MS = 5 * 60 * 1000;
+// 日记、长录音最长 3 小时，够录满一节课；「录完再选」（pick）录着时还不知道是哪种，也按 3 小时（2026-12-16）。
+// 每段 10 分钟：10 分钟以内的整条就是一个文件，录完还能当随手记交；3 小时也只有 18 段。
+const LIMITS = { note: 10 * 60 * 1000, diary: 180 * 60 * 1000, long: 180 * 60 * 1000, pick: 180 * 60 * 1000 };
+const SEGMENT_MS = 10 * 60 * 1000;
 const SPEEDS = [1, 1.25, 1.5, 2];
 const WAVE = [10, 18, 30, 44, 26, 52, 38, 22, 46, 60, 34, 20, 40, 28, 14, 24, 36, 18, 10];
 const ICONS = {
@@ -49,8 +50,8 @@ const ICONS = {
 const MODES = {
   other: ['其他录音','mic'],
   note: ['随手记', 'mic', '最长 10 分钟', '转成文字，存进今天的碎碎念'],
-  diary: ['日记', 'diary', '最长 30 分钟', '转成文字，第二天早上整理进那天的日记'],
-  long: ['长录音', 'long', '网页最长 60 分钟', '上课、讲座：录完 AI 整理要点、提纲、金句，存一份到 Drive'],
+  diary: ['日记', 'diary', '最长 3 小时', '转成文字，第二天早上整理进那天的日记'],
+  long: ['长录音', 'long', '最长 3 小时', '上课、讲座：录完 AI 整理要点、提纲、金句，存一份到 Drive'],
 };
 
 const ui = {
@@ -60,9 +61,9 @@ const ui = {
 };
 let installed = false, badgeStarted = false, ticket = 0, paneKey = '', searchTimer = 0, busy = false;
 let draft = null, rec = null, pendingDelete = null;
-// 手机面板里的随手记：noteTake 是正在录、刚存好的那一条；noteLabels 是碎碎念的标签（和编辑框里那排是同一份）。
-let noteTake = null, noteLabels = { labels: ['生活', '工作'], verified: false };
-const LABEL_FAILED = '标签没贴上。可以在碎碎念里这条上点「编辑」再贴。', TAKE_CLOSE_MS = 5000, TAKE_STOP_AFTER_MS = 700;
+// noteLabels 是碎碎念的标签（和编辑框里那排是同一份），录完选随手记时可以贴。
+let noteLabels = { labels: ['生活', '工作'], verified: false };
+const LABEL_FAILED = '标签没贴上。可以在碎碎念里这条上点「编辑」再贴。';
 const NOTE_CUT = '录音断了（可能是锁屏、切走或麦克风被占）。已录的这一条存好了，要接着说就再录一条新的。';
 const LABEL_LATER = '标签还没贴上。等字存进碎碎念后，在那条上点「编辑」再贴。';
 let detailController = null, renameSignal = null, libraryOwner;
@@ -150,15 +151,6 @@ function stampToSeconds(at) {
   if (!parts.length || parts.some(part => !Number.isFinite(part))) return 0;
   if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
   return parts[0] * 60 + parts[1];
-}
-function savedMode() {
-  try {
-    const value = localStorage.getItem(MODE_KEY);
-    return value === 'diary' || value === 'long' ? value : 'note';
-  } catch { return 'note'; }
-}
-function rememberMode(mode) {
-  try { localStorage.setItem(MODE_KEY, mode); } catch { /* 记不住就下次仍用随手记 */ }
 }
 function authHeaders() {
   if (state.me?.publicBusiness) return { 'X-Public-Business': '1' };
@@ -346,6 +338,30 @@ function ensureTab(root) {
     badgeStarted = true;
     void refresh(false);
   }
+  paintConfirmHint(root);
+}
+// 有随手记等本人点「存进碎碎念」（重试出来的、字太少或像乱出字的）：碎碎念页日期那一栏下面给一条看得见的提示，
+// 点了去录音页，别让它悄悄躺着（2026-12-16）。
+function paintConfirmHint(root = document.querySelector('#daily-notes')) {
+  if (!root || ui.deleted || !ui.loaded) return;
+  const count = state.recordingLibrary ? ui.days.flatMap(day => day.items || [])
+    .filter(item => item.confirmation === 'save-note' && !item.deleted_at).length : 0;
+  let hint = root.querySelector('.rl-confirm-hint');
+  const anchor = root.querySelector('#notes-today .notes-daycard') || root.querySelector('.notes-daycard');
+  if (!count || !anchor) { hint?.remove(); return; }
+  if (!hint) {
+    hint = document.createElement('button');
+    hint.type = 'button'; hint.className = 'rl-confirm-hint'; hint.dataset.rlAction = 'confirm-hint';
+  }
+  if (anchor.nextElementSibling !== hint) anchor.after(hint);
+  const text = `有 ${count} 条录音等你确认`;
+  if (hint.textContent !== text) hint.textContent = text;
+}
+/** 安卓 App 能锁屏录课时，录音页顶上的入口（原生长录音，录前就定成长录音）。 */
+function lectureEntry() {
+  return state.lectureScope && hasLectureBridge() ? `<div class="rl-lecture-entry">
+    <button type="button" class="btn rl-lecture-start" data-rl-action="lecture-start">${icon('mic', 16, 2.2)}锁屏录长的</button>
+    <span>上课、开会：可以锁屏，最长 3 小时，录完整理成长录音</span></div>` : '';
 }
 function render(root) {
   checkLibraryOwner();
@@ -371,7 +387,14 @@ function render(root) {
       void refresh(false);
     }
   }
+  paintLectureEntry(section);
   applyDetailChrome();
+}
+// 能不能锁屏录课是和 App 对过以后才知道的：每次画录音页都对一下顶上那块，不重画整页。
+function paintLectureEntry(section) {
+  const slot = section.querySelector?.('.rl-lecture-slot');
+  const html = lectureEntry();
+  if (slot && slot.dataset.on !== String(Boolean(html))) { slot.dataset.on = String(Boolean(html)); slot.innerHTML = html; }
 }
 function clearHeader() {
   detailController?.abort();
@@ -404,6 +427,7 @@ function paintShell(section) {
       <input class="input rl-search" placeholder="搜标题和原文" aria-label="搜标题和原文" value="${esc(ui.query)}">
       <button class="btn primary rl-new" type="button" data-rl-action="record">${icon('plus', 16, 2.4)}录一段</button>
     </div>`}
+    <div class="rl-lecture-slot"></div>
     <div class="rl-body"><div class="rl-list"></div><div class="rl-pane"></div></div>
     <p class="rl-foot"></p>
     <p class="rl-quiet"></p>
@@ -538,8 +562,9 @@ function cardHtml(item, desktop) {
   </article>`;
   const selected = desktop && item.id === ui.selected;
   const failed = item.status === 'failed';
-  const progress = item.mode !== 'long' && (item.status === 'transcribing' || item.status === 'recording')
-    ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
+  const progress = item.uploadPct != null ? Math.min(96, Math.max(4, item.uploadPct))
+    : item.mode !== 'long' && (item.status === 'transcribing' || item.status === 'recording')
+      ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
   return `<article class="rl-item${failed ? ' is-failed' : ''}${selected ? ' is-selected' : ''}"
     data-rl-action="open" data-id="${esc(item.id)}">
     <div class="rl-item-top">${modeChip(item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span>
@@ -761,11 +786,15 @@ function paintPlayerTime() {
   bar.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
 }
 
+const FLUSH_WAIT_MS = 1500;
 async function refresh(append, active) {
   const owner = checkLibraryOwner(), mine = ++ticket, diaryPage = state.diaryPage, deleted = ui.deleted;
   const stale = () => mine !== ticket || owner !== recordingOwner() || diaryPage !== state.diaryPage || deleted !== ui.deleted || (active && !active());
   try {
-    await flushOutbox();
+    // 先补传，再读列表。录完的长录音一次要传好几段：最多等 1.5 秒就先把列表画出来，进度画在卡片上，传完再读一遍。
+    const flushed = flushOutbox();
+    if (!await Promise.race([flushed.then(() => true), new Promise(resolve => setTimeout(resolve, FLUSH_WAIT_MS, false))]))
+      void flushed.then(sent => { if (sent && !stale()) void refresh(false); });
     if (stale()) return;
     const params = new URLSearchParams();
     if (ui.deleted) params.set('deleted', '1');
@@ -799,12 +828,13 @@ async function refresh(append, active) {
       for (const local of locals) {
         const found = known.get(local.id);
         if (!found) group.items.unshift(local);
-        else { found.status_label = '还没传上去'; found.localPending = true; }
+        else { found.status_label = progressLabel(local.id) || '还没传上去'; found.localPending = true; }
       }
     }
     ui.days = append ? mergeDays(ui.days, incoming) : incoming;
     setDot(ui.failed > 0);
     paintList();
+    paintConfirmHint();
   } catch (error) {
     if (stale()) return;
     ui.loaded = true;
@@ -1000,52 +1030,21 @@ function closeDialog() {
   document.getElementById('rl-dialog-layer')?.remove();
 }
 
-function modeCard(mode, on, desktop) {
-  const [name, mark, cap, original] = MODES[mode];
-  const desc = state.diaryPage ? {
-    note:'一两句话，变成文字存进碎碎念', diary:'录完在「日记」里马上能看', long:'上课、讲座，AI 整理要点，收进录音库'
-  }[mode] : original;
-  const extra = !desktop && on && mode === 'diary' ? `<span class="rl-mode-extra">${dayPick()}</span>`
-    : !desktop && on && mode === 'long' ? `<span class="rl-mode-extra">${nameField()}</span>` : '';
-  return `<div class="rl-mode-card${on ? ' is-on' : ''}" role="button" tabindex="0" data-rl-action="pick-mode" data-mode="${mode}">
-    <span class="rl-mode-icon ${mode}">${icon(mark, 22)}</span>
-    <span class="rl-mode-name">${name}${on ? `<span class="rl-check">${icon('check', 13, 3)}</span>` : ''}</span>
-    <span class="rl-mode-cap">${mode === 'long' && state.lectureScope ? '最长 3 小时' : cap}</span>
-    <span class="rl-mode-desc">${desc}</span>${extra}</div>`;
-}
-function dayPick() {
-  const today = dailyNotesToday(), yesterday = shiftDay(today, -1);
-  return `<span class="rl-note">算进哪天</span>
-    <span class="rl-pick"><button type="button" class="rl-chip" data-rl-action="pick-day" data-day="today"
-      aria-pressed="${draft?.day !== 'yesterday'}">今天 ${esc(monthDay(today))}</button>
-      <button type="button" class="rl-chip" data-rl-action="pick-day" data-day="yesterday"
-      aria-pressed="${draft?.day === 'yesterday'}">昨天 ${esc(monthDay(yesterday))}</button></span>
-    ${state.diaryPage ? '' : '<span class="rl-note">默认按开始录的时间（北京时间）。凌晨补昨天的日记，点「昨天」就行。</span>'}`;
-}
-function nameField() {
-  return `<label for="rl-title">名字（可不填，录完 AI 会起）</label>
-    <input class="input" id="rl-title" maxlength="40" value="${esc(draft?.title || '')}" placeholder="例如：宏观经济学 第 7 讲">
-    <span class="rl-note">${state.lectureScope ? '可以锁屏。没网先存手机，有免费额度时再整理。请允许通知，方便返回录音。' : '边录边存，断网后会补传。网页录音时屏幕要亮着、别切走。'}</span>`;
-}
 let starting = false;
+// 日记页的大按钮：样子不变，点了直接开录，就算日记（2026-12-16 起手机宽度也不先弹面板）。
 function startDiary() {
-  if (!state.diaryPage || rec || starting || noteTake) return;
+  if (!state.diaryPage || rec || starting || choice) return;
   if (state.lectureActive) return openSheet();
-  // 手机上进同一块面板，停在「日记」，点大圆钮才开始。电脑宽度照旧直接开录。
-  if (phoneWidth()) return openSheet('diary');
-  draft = {mode:'diary',day:'today',title:'',labels:new Set()};
+  draft = { mode: 'diary', day: 'today', title: '', labels: new Set() };
   return startRecording();
 }
-function openSheet(mode) {
+// 碎碎念页右下「录音」、录音页「录一段」：点一下就开录，录完再选种类（2026-12-16 点一下就录）。
+function openSheet() {
   if (lecture) { paintLecture(); return; }
-  if (!recordingOpen() || rec || noteTake) return;
-  closeSheet();
-  draft = { mode: ['note', 'diary', 'long'].includes(mode) ? mode : savedMode(), day: 'today', title: '', labels: new Set() };
-  paintSheet();
-}
-function readDraft() {
-  const title = document.querySelector('#rl-title');
-  if (title && draft) draft.title = title.value;
+  if (rec) { paintOverlay(); return; }
+  if (!recordingOpen() || starting || choice) return;
+  draft = { mode: 'pick', day: 'today', title: '', labels: new Set() };
+  void startRecording();
 }
 function sheetLayer() {
   let layer = document.getElementById('rl-sheet-layer');
@@ -1057,84 +1056,18 @@ function sheetLayer() {
   }
   return layer;
 }
-function paintSheet() {
-  readDraft();
-  const layer = sheetLayer();
-  layer.dataset.stage = 'pick';
-  // 手机宽度是新的那块面板；再宽的（平板、电脑）还是原来的「录一段」。
-  if (phoneWidth()) {
-    dismissVoiceSaved(); // 上一条的「已存进碎碎念」还停在下面的话，撤掉，别盖住这块面板里的标签（事项 78）
-    layer.innerHTML = phoneSheetHtml();
-    if (!draft.asked) { draft.asked = true; void loadSheetLabels(); } // 每次打开核对一遍标签
-    return;
-  }
-  const desktop = wide();
-  const cards = ['note', 'diary', 'long'].map(mode => modeCard(mode, mode === draft.mode, desktop)).join('');
-  const startName = draft.mode === 'note' ? '随手记' : draft.mode === 'diary' ? '说日记' : '长录音';
-  layer.innerHTML = desktop ? `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-modal" role="dialog" aria-modal="true">
-      <div class="rl-sheet-head"><h2>录一段</h2><button type="button" class="rl-x" data-rl-action="close-sheet" aria-label="关闭">${icon('x', 18)}</button></div>
-      <div class="rl-mode-row">${cards}</div>
-      ${draft.mode === 'diary' || draft.mode === 'long' ? `<div class="rl-modal-extra">
-        <div class="rl-field">${draft.mode === 'diary' ? dayPick() : nameField()}</div>
-        <label>麦克风<select class="input" aria-label="麦克风"><option>默认麦克风</option></select>
-        </label></div>` : ''}
-      <div class="rl-modal-foot"><span class="rl-note">${draft.mode === 'long' ? (state.lectureScope ? '可以锁屏录音。' : '网页最长 60 分钟。')
-        : '想边说边出字：在 App 的碎碎念点「＋ 写一条」，再点话筒。'}</span>
-        <button class="btn" type="button" data-rl-action="close-sheet">取消</button>
-        <button class="btn primary" type="button" data-rl-action="start">${icon('mic', 18)}开始录音</button></div>
-    </div>` : `<div class="rl-backdrop" data-rl-action="close-sheet"></div><div class="rl-sheet" role="dialog" aria-modal="true">
-      <div class="rl-grab"></div>
-      <div class="rl-sheet-head"><h2>录一段</h2><button type="button" class="rl-link" data-rl-action="open-library">录音库${icon('chev', 16, 2.4)}</button></div>
-      ${cards}
-      <div class="rl-start"><button class="rl-start-btn" type="button" data-rl-action="start" aria-label="开始录音">${icon('mic', 32, 2)}</button>
-        <span class="rl-start-label">点一下开始${startName}</span></div>
-      <div class="rl-hint">${icon('hand', 16, 1.8)}想边说边出字：App 碎碎念点「＋ 写一条」，再点话筒</div>
-    </div>`;
-}
-// —— 手机上的录音面板（2026-12-14）：碎碎念页底部「录音」、日记页「用语音写今天的日记」都进这一块。
-// 先选种类再开始；随手记可以贴碎碎念的标签（日记、长录音的标签要给录音加字段，这次没做）。
 function sheetLabelList(chosen) {
-  return noteLabels.labels.filter(name => chosen?.has?.(name));
-}
-/** 标签已经交给这次保存、结果还没回来：这一小会儿不让改。改了也跟不上，没存成时草稿里还是交出去的那几个。 */
-function takeLabelsLocked() {
-  return noteTake?.stage === 'rec' && Boolean(noteTake.sent);
+  return noteLabels.labels.filter(name => chosen.has(name));
 }
 function labelSlotHtml(chosen, head) {
   const chips = noteLabels.labels.map(name => {
     const on = chosen.has(name);
     return `<button type="button" class="rl-chip rl-label" data-rl-action="pick-label" data-label="${esc(name)}" aria-pressed="${on}"
-      ${noteLabels.verified && !takeLabelsLocked() ? '' : 'disabled'}>${on ? icon('check', 13, 3) : ''}${esc(name)}</button>`;
+      ${noteLabels.verified ? '' : 'disabled'}>${on ? icon('check', 13, 3) : ''}${esc(name)}</button>`;
   }).join('');
   const count = sheetLabelList(chosen).length;
   return `<div class="rl-entry-head"><span>${noteLabels.verified ? head : '标签暂时读不到，联网后再贴'}</span>
     <span>${count ? '已贴 ' + count + ' 个' : ''}</span></div><div class="rl-entry-chips">${chips}</div>`;
-}
-function kindTile(mode) {
-  const live = voicePanelHooks().available();
-  const [cap, line] = { note: ['最长 10 分钟', live ? '边说边出字' : '录完出字'], diary: ['最长 30 分钟', '进当天日记'],
-    long: state.lectureScope ? ['最长 3 小时', '可以锁屏'] : ['最长 60 分钟', '屏幕要亮着'] }[mode];
-  const on = mode === draft.mode;
-  return `<button type="button" class="rl-kind${on ? ' is-on' : ''}" data-rl-action="pick-mode" data-mode="${mode}" aria-pressed="${on}">
-    <span class="rl-mode-icon ${mode}">${icon(MODES[mode][1], 22)}</span><b>${MODES[mode][0]}</b><small>${cap}</small><small>${line}</small>
-    </button>`;
-}
-function phoneSheetHtml() {
-  const later = name => `<p class="rl-note rl-entry-later">标签：${name}暂时贴不了，以后支持。</p>`;
-  const slot = draft.mode === 'note' ? labelSlotHtml(draft.labels, '标签 · 点一下就贴上，可多选')
-    : draft.mode === 'diary' ? `<div class="rl-field">${dayPick()}</div>${later('日记')}`
-      : `<div class="rl-field">${nameField()}</div>${later('长录音')}`;
-  const startName = draft.mode === 'note' ? '录随手记' : draft.mode === 'diary' ? '说日记' : '长录音';
-  return `<div class="rl-backdrop" data-rl-action="close-sheet"></div>
-    <div class="rl-sheet rl-entry" role="dialog" aria-modal="true" aria-label="录音">
-    <div class="rl-grab"></div>
-    <div class="rl-sheet-head"><h2>录哪一种</h2>
-      <button type="button" class="rl-x" data-rl-action="close-sheet" aria-label="关闭">${icon('x', 18)}</button></div>
-    <div class="rl-kinds" role="group" aria-label="录音种类">${['note', 'diary', 'long'].map(kindTile).join('')}</div>
-    <div class="rl-entry-slot">${slot}</div>
-    <div class="rl-start"><button class="rl-start-btn" type="button" data-rl-action="start" aria-label="开始${startName}">
-      ${icon('mic', 32, 2)}</button><span class="rl-start-label">点一下开始${startName}</span></div>
-    </div>`;
 }
 async function loadSheetLabels() {
   const before = JSON.stringify(noteLabels);
@@ -1142,120 +1075,100 @@ async function loadSheetLabels() {
     const notes = await import('./daily-notes-controller.mjs');
     noteLabels = await notes.noteLabelChoices();
   } catch { return; }
-  if (JSON.stringify(noteLabels) === before) return;
-  if (noteTake) paintLabelSlot();
-  else if (draft && phoneWidth() && document.getElementById('rl-sheet-layer')) paintSheet();
-}
-function paintLabelSlot() {
-  const slot = document.querySelector('#rl-sheet-layer .rl-entry-slot');
-  const chosen = noteTake?.labels || draft?.labels;
-  if (!slot || !chosen) return;
-  slot.innerHTML = labelSlotHtml(chosen, noteTake?.stage === 'saved' ? '标签 · 收起前还能改' : '标签 · 点一下就贴上，可多选');
+  if (JSON.stringify(noteLabels) !== before && choice) paintChoice();
 }
 function toggleSheetLabel(name) {
-  const chosen = noteTake?.labels || (draft?.mode === 'note' ? draft.labels : null);
-  if (!chosen || !noteLabels.labels.includes(name) || takeLabelsLocked()) return;
-  if (chosen.has(name)) chosen.delete(name); else chosen.add(name);
-  paintLabelSlot();
-  if (noteTake?.stage === 'saved') { void applyTakeLabels(noteTake); armTakeClose(noteTake); }
+  const c = choice;
+  if (!c || c.mode !== 'note' || !noteLabels.labels.includes(name)) return;
+  if (c.labels.has(name)) c.labels.delete(name); else c.labels.add(name);
+  paintChoice();
 }
-function startTake() {
-  if (noteTake || !draft) return;
-  const t = { stage: 'rec', labels: draft.labels, startedAt: Date.now() };
-  noteTake = t;
-  const started = voicePanelHooks().start({
-    paint: view => { if (noteTake === t && t.stage === 'rec') paintTake(view); },
-    // 停录、要存字的那一刻来取：这时选着的标签跟着文字进同一条碎碎念，第一次保存就带上。
-    // 取走以后到保存有结果之前，标签置灰不让改（存好后那张卡片上又能改）。
-    labels: () => { t.sent = sheetLabelList(t.labels); if (noteTake === t) paintLabelSlot(); return t.sent; },
-    saved: result => { if (noteTake === t) takeSaved(t, result); },
-    over: () => {
-      if (noteTake !== t || t.stage !== 'rec') return; // 存好的那张卡片不动
-      noteTake = null;
-      // 字已经交给碎碎念、但没存踏实（留成草稿、只在本机）：标签跟着那一条走了，面板收起，让人去看那一条。
-      // 取消了、没录成：回到选种类那一步，选好的标签还在。
-      if (t.sent) closeSheet(); else if (draft) paintSheet();
-    },
-  });
-  if (!started && noteTake === t) noteTake = null;
+// —— 录完再选（2026-12-16）：原声已经全在手机里，这里只定交给网站时按哪一种。
+// 随手记在网站上只有一段、最长 10 分钟，超过的（或中途断过、分成了几段的）那格灰掉，不选就进当天日记。
+// 不选也行：15 秒不动就按默认交出去；关掉页面再打开，也按默认交，不会一直挂着。
+const CHOICE_CLOSE_MS = 15000;
+let choice = null;
+const KIND_SAVED = { note: '录音存好了，字稍后进今天的碎碎念。', diary: '录音存好了，稍后整理进当天的日记。',
+  long: '录音存好了，在「录音」里转文字、整理。' };
+function kindTile(mode, c) {
+  const off = mode === 'note' && !c.eligible;
+  const why = c.durationMs > LIMITS.note ? '超过 10 分钟' : '中途断过一下'; // 随手记只收一段：分成几段的也选不了
+  const [top, bottom] = { note: off ? [why, '选不了'] : ['进今天的', '碎碎念'], diary: ['进当天的', '日记'],
+    long: ['开会、上课', '只进「录音」'] }[mode];
+  const on = mode === c.mode;
+  return `<button type="button" class="rl-kind${on ? ' is-on' : ''}" data-rl-action="kind" data-mode="${mode}" aria-pressed="${on}"${off ? ' disabled' : ''}>
+    <span class="rl-mode-icon ${mode}">${icon(MODES[mode][1], 22)}</span><b>${MODES[mode][0]}</b><small>${top}</small><small>${bottom}</small>
+    </button>`;
 }
-function takeHtml(t) {
-  const slot = `<div class="rl-entry-slot">${labelSlotHtml(t.labels, t.stage === 'saved' ? '标签 · 收起前还能改' : '标签 · 点一下就贴上，可多选')}</div>`;
-  if (t.stage === 'saved') return `<div class="rl-backdrop" data-rl-action="take-done"></div>
-    <div class="rl-sheet rl-entry is-saved" role="dialog" aria-modal="true" aria-label="随手记已保存">
+function choiceHtml(c) {
+  const fallback = c.eligible ? '今天的碎碎念' : '当天的日记';
+  const head = c.recovered ? '上次录到一半的还在 · ' : '录好了 · ';
+  return `<div class="rl-backdrop" data-rl-action="kind-done"></div>
+    <div class="rl-sheet rl-entry rl-after" role="dialog" aria-modal="true" aria-label="录好了，选一下种类">
     <div class="rl-grab"></div>
-    <div class="rl-sheet-head">${modeChip('note')}<span class="rl-take-ok">${icon('check', 14, 3)}${
-      t.queued ? '已存本机，联网后同步' : '字已存进今天的碎碎念'}</span></div>
-    <p class="rl-take-words">${esc(t.text)}</p>${slot}
-    <div class="rl-take-foot"><span class="rl-take-count"><i></i><span></span></span>
-      <button class="btn primary" type="button" data-rl-action="take-done">好了</button></div>
-    </div>`;
-  return `<div class="rl-backdrop"></div>
-    <div class="rl-sheet rl-entry is-rec" role="dialog" aria-modal="true" aria-label="正在录随手记">
-    <div class="rl-grab"></div>
-    <div class="rl-sheet-head">${modeChip('note')}<span class="rl-take-clock"></span>
-      <button class="btn text" type="button" data-rl-action="take-cancel">取消</button></div>
-    <p class="rl-take-hint" role="status" aria-live="polite"></p><p class="rl-take-words"></p>${slot}
-    <div class="rl-start"><button class="rl-start-btn is-stop" type="button" data-rl-action="take-stop" aria-label="结束并保存" disabled>
-      ${icon('stop', 30)}</button><span class="rl-start-label">点一下结束并保存</span></div>
+    <div class="rl-sheet-head"><h2>${head}${esc(formatDuration(c.durationMs))}</h2>
+      <button type="button" class="rl-x" data-rl-action="kind-done" aria-label="关闭">${icon('x', 18)}</button></div>
+    ${c.unsaved?.size ? `<p class="rl-after-note is-warn">手机空间不够，有一段还没存进手机，先别关这个页面。选好种类会直接传上去；腾出手机空间也会再存。默认进${fallback}。</p>`
+    : `<p class="rl-after-note">已经存在手机里了。不选也行，默认进${fallback}，字稍后自动出来。</p>`}
+    <div class="rl-kinds" role="group" aria-label="录音种类">${['note', 'diary', 'long'].map(mode => kindTile(mode, c)).join('')}</div>
+    ${c.mode === 'note' ? `<div class="rl-entry-slot">${labelSlotHtml(c.labels, '标签 · 想贴就点，可多选')}</div>` : ''}
+    <div class="rl-take-foot"><span class="rl-take-count"><i></i><span>不点的话 15 秒后自己收起</span></span>
+      <button class="btn primary" type="button" data-rl-action="kind-done">完成</button></div>
     </div>`;
 }
-/** 录着的时候每秒、每来几个字都会画一次：只改字，不重排，免得手指正点着的标签被换掉。 */
-function paintTake(view) {
-  const t = noteTake, layer = sheetLayer();
-  if (!t) return;
-  if (layer.dataset.stage !== t.stage) {
-    layer.dataset.stage = t.stage;
-    layer.innerHTML = takeHtml(t);
-    // 换了一屏：要在新的这一屏上重新按下才算点击，上一屏那一下抬手不会点到新出现的标签（事项 78）。
-    guardPanelTap(layer);
-    if (t.stage === 'rec') setTimeout(() => { if (noteTake === t && t.stage === 'rec') paintTake(t.view); }, TAKE_STOP_AFTER_MS + 50);
-  }
-  if (t.stage !== 'rec' || !view) return;
-  t.view = view;
-  const set = (selector, text) => { const node = layer.querySelector(selector); if (node && node.textContent !== text) node.textContent = text; };
-  set('.rl-take-clock', '● ' + view.clock);
-  set('.rl-take-hint', view.hint);
-  set('.rl-take-words', view.words);
-  set('.rl-start-label', view.saving ? '正在保存…' : '点一下结束并保存');
-  const words = layer.querySelector('.rl-take-words');
-  if (words) words.scrollTop = words.scrollHeight;
-  // 刚开始的一小会儿结束钮不能点：开始和结束在同一个位置，连点两下不会变成「说得太短」。
-  for (const button of layer.querySelectorAll('[data-rl-action="take-stop"],[data-rl-action="take-cancel"]'))
-    button.disabled = view.saving || button.dataset.rlAction === 'take-stop' && Date.now() - t.startedAt < TAKE_STOP_AFTER_MS;
+function paintChoice() {
+  const c = choice;
+  if (!c) return;
+  const layer = sheetLayer();
+  layer.dataset.stage = 'after';
+  layer.innerHTML = choiceHtml(c);
 }
-function takeSaved(t, result) {
-  Object.assign(t, { stage: 'saved', id: result.id, text: result.text, queued: Boolean(result.queued) });
-  paintTake(); // 先选好的标签已经随第一次保存带上了；保存那一小会儿里改不了，所以这里不用再补
-  armTakeClose(t);
+/** 不点的话 15 秒后按选着的交出去；每点一下重新数。 */
+function armChoiceClose(c) {
+  clearTimeout(c.timer);
+  c.timer = setTimeout(() => { void settleKind(c); }, CHOICE_CLOSE_MS);
 }
-/** 不点的话 5 秒后自己收起；每改一次标签重新数。 */
-function armTakeClose(t) {
-  clearTimeout(t.timer);
-  t.timer = setTimeout(() => { if (noteTake === t) closeSheet(); }, TAKE_CLOSE_MS);
-  const count = document.querySelector('#rl-sheet-layer .rl-take-count');
-  if (count) count.innerHTML = '<i></i><span>不点的话 5 秒后自己收起</span>'; // 换一遍节点，进度条从头走
+function askKind(c) {
+  if (choice) return false;
+  c.eligible = c.segments === 1 && c.durationMs <= LIMITS.note;
+  c.mode = c.eligible ? 'note' : 'diary';
+  c.labels = new Set();
+  choice = c;
+  dismissVoiceSaved(); // 上一条的成功提示别盖住这块面板
+  paintChoice();
+  armChoiceClose(c);
+  void loadSheetLabels();
+  return true;
 }
-/** 把面板上选的标签存到刚才那条碎碎念上。一次只存一趟，存的时候又改了就接着再存一趟。 */
-async function applyTakeLabels(t) {
-  if (t.applying) { t.again = true; return; }
-  t.applying = true;
-  let ok = false;
+function chooseKind(mode) {
+  const c = choice;
+  if (!c || !MODES[mode] || mode === 'other' || mode === 'note' && !c.eligible) return;
+  c.mode = mode;
+  paintChoice();
+}
+/** 定下种类：手机里那几段改成这一种，放开，交给补传那条路去登记、上传、收尾（进度在录音页的卡片上）。 */
+async function settleKind(c) {
+  if (choice !== c) return;
+  choice = null;
+  clearTimeout(c.timer);
+  document.getElementById('rl-sheet-layer')?.remove();
+  const mode = c.mode === 'note' && !c.eligible ? 'diary' : c.mode;
+  settling.add(c.id);
+  if (c.unsaved?.size) keepingPicks.add(c.id);
+  const kept = done => { keepingPicks.delete(c.id); toast(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[done], heldFor(c.id)); };
   try {
-    const notes = await import('./daily-notes-controller.mjs');
-    do {
-      t.again = false;
-      ok = await notes.relabelSavedNote(t.id, sheetLabelList(t.labels));
-    } while (t.again);
-  } catch { ok = false; }
-  t.applying = false;
-  if (!ok) toast(LABEL_FAILED, true);
+    await setPick(c.id, mode, mode === 'note' ? sheetLabelList(c.labels) : [], [...(c.unsaved?.values() || [])], kept);
+  } catch { toast('录音留在这台设备上了，下次打开再交给网站。', true); }
+  finally {
+    keepingPicks.delete(c.id);
+    settling.delete(c.id);
+    if (c.session) letTakeGo(c.session);
+  }
+  void refresh(false);
 }
 function closeSheet() {
-  // 面板里还在录就被关掉（退出登录这类）：这一条不留，麦克风跟着停。
-  if (noteTake?.stage === 'rec') { noteTake = null; voicePanelHooks().stop(true); }
-  clearTimeout(noteTake?.timer);
-  noteTake = null;
+  // 录完的选择页开着就被关掉（退出登录这类）：按选着的交出去，不丢。
+  if (choice) void settleKind(choice);
   draft = null;
   document.getElementById('rl-sheet-layer')?.remove();
 }
@@ -1271,30 +1184,22 @@ function pickMime() {
   const mime = types.find(type => window.MediaRecorder?.isTypeSupported?.(type)) || '';
   return { mime, contentType: mime.startsWith('audio/mp4') ? 'audio/mp4' : 'audio/webm' };
 }
+/** 安卓 App 的锁屏长录音（原生，最长 3 小时）：录前就定成长录音，入口在「录音」页顶上。 */
+function startLecture() {
+  if (rec || choice || lecture || !state.lectureScope || !hasLectureBridge() || openingLecture) return;
+  openingLecture = true;
+  lectureCommand('start', { title: '', id: crypto.randomUUID() });
+  setTimeout(() => { openingLecture = false; }, 1200);
+}
 async function startRecording() {
-  if (rec || !draft || starting || noteTake) return;
-  readDraft();
+  if (rec || !draft || starting || choice) return;
   const chosen = { ...draft };
-  rememberMode(chosen.mode);
-  // 手机 App 里的随手记：借说话按钮那条路，边说边出字，时间和字幕画在这块面板里。
-  if (chosen.mode === 'note' && phoneWidth() && voicePanelHooks().available()) { startTake(); return; }
-  if (chosen.mode === 'long' && state.lectureScope && hasLectureBridge()) {
-    if (!openingLecture) {
-      openingLecture = true;
-      lectureCommand('start', { title: clip(chosen.title, 40), id: crypto.randomUUID() });
-      setTimeout(() => { openingLecture = false; }, 1200);
-    }
-    return;
-  }
   let stream;
-  // 只在等待网页麦克风时占用。交给手机录课会提前返回，不应锁住下一次开始。
-  const label = document.querySelector('#rl-sheet-layer .rl-start-label');
   try {
     starting = true;
-    if (label) label.textContent = '正在打开麦克风…';
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   }
-  catch { toast('没拿到麦克风权限，请允许后再录。', true); if (label && draft) paintSheet(); return; }
+  catch { draft = null; toast('没拿到麦克风权限，请允许后再录。', true); return; }
   finally { starting = false; }
   const session = rec = newTake(chosen, stream);
   closeSheet();
@@ -1313,6 +1218,7 @@ function newTake(chosen, stream) {
     labels: chosen.mode === 'note' ? sheetLabelList(chosen.labels) : [],
     stream, mime, contentType, seq: 0, savedMs: 0, pausedTotal: 0, pausedAt: 0, stopped: false, uploads: [],
     opening: true, openedAt: Date.now(), startedAt: Date.now(), leadMs: 0, missedMs: 0, unregistered: true, keptAt: 0,
+    unsaved: new Map(), storedOnce: false, // 手机存不进去的完整段先留在内存里；第一块真写进手机后才说「已存到手机」
     watch: watchMicrophone(stream),
   };
   holdTake(session);
@@ -1381,6 +1287,8 @@ function registerTake(session) {
     return false;
   }).finally(() => { session.registering = null; });
 }
+/** 录着就去网站登记、边录边传的：日记、长录音。随手记录完整条交；没选种类的（pick）录完选好了再交。 */
+const registersLive = session => session.mode === 'diary' || session.mode === 'long';
 /** 录音机每交出一小块音频都来一趟：第一次真有声音进来才算开始，计时、登记都从这里起。 */
 function heardTake(session) {
   session.dataAt = Date.now();
@@ -1394,7 +1302,7 @@ function heardTake(session) {
     session.date = session.manualDay ? shiftDay(dailyNotesToday(), -1) : dailyNotesToday();
     session.leadMs = Math.max(0, session.dataAt - CHUNK_MS - session.startedAt);
     armLimit(session); armRotate(session); paintClock();
-    if (session.mode !== 'note') void registerTake(session);
+    if (registersLive(session)) void registerTake(session);
   }
   if (session.tried && session.watch.live()) session.tried = false;
   aliveTake(session);
@@ -1445,7 +1353,7 @@ function tickTake(session) {
       void keepSlice(session);
     }
   }
-  if (!session.opening && session.mode !== 'note' && Date.now() >= (session.registerAt || 0)) void registerTake(session);
+  if (!session.opening && registersLive(session) && Date.now() >= (session.registerAt || 0)) void registerTake(session);
   if (!session.pausedAt && Date.now() - session.keptAt >= KEEP_EVERY_MS) void keepSlice(session);
   paintClock();
 }
@@ -1591,8 +1499,16 @@ function keepSlice(session) {
     chunks.splice(0, chunks.length, blob);
     await outboxPut(sliceRow(session, session.seq + 1, blob, timing.start, timing.duration));
     if (session.mode !== 'note') await rememberFinish(session.id, session.owner);
-    session.storeFull = false;
+    session.storedOnce = true;
+    await keepUnsaved(session);
   }).catch(() => { session.storeFull = true; });
+}
+/** 手机又能存了：先前存不进去、留在内存里的完整段补存进去。都存好了才不再说「空间不够」。 */
+async function keepUnsaved(session) {
+  for (const [seq, row] of session.unsaved) {
+    try { await outboxPut(row); session.unsaved.delete(seq); } catch { break; }
+  }
+  session.storeFull = session.unsaved.size > 0;
 }
 function sliceRow(session, seq, blob, startMs, durationMs, level, noSpeech) {
   return {
@@ -1601,6 +1517,7 @@ function sliceRow(session, seq, blob, startMs, durationMs, level, noSpeech) {
     ...(session.mode === 'note' && session.labels?.length ? {labels: session.labels} : {}),
     ...(session.manualDay ? {businessDay: session.date} : {}),
     mode: session.mode, title: session.title || '', startedAt: session.startedAt, localOnly: Boolean(session.unregistered),
+    ...(session.mode === 'pick' ? { pick: 'rec' } : {}), // 还没选种类：录着是 rec，录完等选是 ask
   };
 }
 function elapsed(session) {
@@ -1618,15 +1535,19 @@ function paintOverlay() {
   // 随手记没有暂停：中断了就存好这一条，再录是新的一条。
   const pauseButton = rec.mode === 'note' ? ''
     : `<button type="button" class="rl-round" data-rl-action="pause"><span>${icon('pause', 26, 2.6)}</span>暂停</button>`;
+  // 点一下就录的（pick）：还没有种类，顶上写「正在录音」；点错了可以「不要这条」。
+  const head = rec.mode === 'pick' ? '<h2 class="rl-rec-name">正在录音</h2>'
+    : `${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>`;
   layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
     <div class="rl-grab"></div>
-    <div class="rl-rec-head">${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>
+    <div class="rl-rec-head">${head}
       <button class="btn text" type="button" data-rl-action="collapse">收起</button></div>
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
     <div class="rl-wave">${bars}</div>
     <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
     <div class="rl-rec-btns">${pauseButton}
       <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>${rec.mode === 'long' ? '结束并整理' : '结束'}</button></div>
+    ${rec.mode === 'pick' ? '<button type="button" class="btn text rl-discard" data-rl-action="discard">不要这条</button>' : ''}
   </div>`;
   paintClock();
 }
@@ -1643,19 +1564,21 @@ function paintClock() {
   if (clockNode) clockNode.textContent = recClock(ms);
   const cap = LIMITS[session.mode];
   const left = Math.max(0, cap - ms);
-  const capLabel = session.mode === 'long' ? '网页最长 60 分钟'
-    : session.mode === 'diary' ? '最长 30 分钟' : '最长 10 分钟';
+  const capLabel = session.mode === 'note' ? '最长 10 分钟' : '最长 3 小时';
   if (small) small.textContent = capLabel + ' · 还能录 ' + formatDuration(left);
-  for (const button of layer.querySelectorAll('[data-rl-action="pause"],[data-rl-action="stop"]'))
+  for (const button of layer.querySelectorAll('[data-rl-action="pause"],[data-rl-action="stop"],[data-rl-action="discard"]'))
     button.disabled = !session.recorder || session.opening && button.dataset.rlAction === 'pause';
   const status = takeStatus(session, session.missedMs ? formatDuration(session.missedMs) : '');
   ['b', 'small'].forEach((tag, i) => {
     const node = layer.querySelector('.rl-saved ' + tag);
     if (node && node.textContent !== status[i]) node.textContent = status[i];
   });
-  const mark = layer.querySelector('.rl-saved > i'), look = still ? 'mic' : 'check';
-  if (mark && mark.dataset.look !== look) {
-    mark.dataset.look = look;
+  // 点一下就录的：第一块还没写进手机、或手机存不进去，不打勾；存不进去时这一块变成提醒的颜色。
+  const unsure = session.mode === 'pick' && (session.storeFull || !session.storedOnce);
+  layer.querySelector('.rl-saved')?.classList.toggle('is-warn', session.mode === 'pick' && Boolean(session.storeFull));
+  const mark = layer.querySelector('.rl-saved > i'), look = still || unsure ? 'mic' : 'check';
+  if (mark && mark.dataset.look !== look + still) {
+    mark.dataset.look = look + still;
     mark.innerHTML = icon(look, 22, 2.8);
     layer.querySelectorAll('.rl-wave i').forEach((bar, i) => { bar.dataset.rlH = still ? '3' : WAVE[i]; });
     applyRecordingMetrics(layer);
@@ -1720,6 +1643,7 @@ async function stopRecording(failed = false) {
     return;
   }
   const timing = sliceSpan(session);
+  if (session.mode === 'pick') { await finishPick(session, blob, timing, level); return; }
   // 上传、转文字可能要等很久：最后一段和收尾标记都写进手机以后，才说已经存下了，人可以放心走开。
   const slow = setTimeout(() => { session.slowDue = true; savedNotice(session); }, SLOW_SAVE_MS);
   try {
@@ -1748,6 +1672,32 @@ async function stopRecording(failed = false) {
   } finally { clearTimeout(slow); letTakeGo(session); }
   void refresh(false);
 }
+/** 点一下就录的录完了：最后一段和收尾标记写进手机，再问是哪一种。手机里没存住的话，交给网站前先说清楚。 */
+async function finishPick(session, blob, timing, level) {
+  const seq = blob.size ? ++session.seq : 0;
+  await keepTail(session, seq, blob, timing, level);
+  await Promise.allSettled(session.uploads || []); // 切下来的前几段也落进手机
+  if (session.unsaved.size) await keepUnsaved(session).catch(() => {});
+  await setStage(session.id, 'ask').catch(() => {});
+  const durationMs = session.savedMs + (seq ? timing.duration : 0);
+  if (!askKind({ id: session.id, owner: session.owner, session, durationMs, segments: session.seq, unsaved: session.unsaved })) {
+    // 已经有一块面板开着（几乎不会）：这条按默认交，内存里没存进手机的段也一起交
+    await setPick(session.id, 'note', [], [...session.unsaved.values()]).catch(() => {});
+    letTakeGo(session); void flushOutbox();
+  }
+}
+/** 「不要这条」：录了一分钟以上先问一句。录音机停掉，手机里存的几段一起删，不交给网站。 */
+async function discardRecording() {
+  const session = rec;
+  if (!session || session.stopped || session.mode !== 'pick') return;
+  if (elapsed(session) > 60000 && window.confirm?.('这条录音不要了？已录的会删掉。') === false) return;
+  droppedVoices.add(session.id);
+  await stopRecording(true);
+  await session.keeping;
+  await Promise.allSettled([...(session.uploads || []), ...(session.stores || [])]);
+  await outboxDeleteRecording(session.id).catch(() => {});
+  toast('这条没留。');
+}
 /** 录音库把一条随手记写进了碎碎念（当场存好的、断网后补传上去的都走这里）：碎碎念页马上重读，再贴上面板里先选好的标签。
  *  没贴成就明说，可以在那条上点「编辑」再贴。字要等服务器转（还没有碎碎念编号）的，也明说。 */
 async function labelRecordedNote(noteId, labels = []) {
@@ -1766,11 +1716,16 @@ function savedNotice(session) {
 async function keepTail(session, seq, blob, timing, level) {
   await session.keeping;
   await Promise.allSettled(session.stores || []); // 刚切下的上一段也要先落进手机
-  try {
-    if (seq) await outboxPut(sliceRow(session, seq, blob, timing.start, timing.duration, level));
-    await rememberFinish(session.id, session.owner);
-    session.kept = true;
-  } catch { session.storeFull = true; }
+  const tail = seq ? sliceRow(session, seq, blob, timing.start, timing.duration, level) : null;
+  let tailKept = !tail;
+  if (tail) {
+    try { await outboxPut(tail); tailKept = true; }
+    catch { if (session.mode === 'pick') session.unsaved.set(seq, tail); } // 最后一段存不进去：留在内存里，不丢
+  }
+  if (tailKept) {
+    try { await rememberFinish(session.id, session.owner); session.kept = true; } catch { /* 下面说存不下 */ }
+  }
+  if (!session.kept) session.storeFull = true;
   savedNotice(session);
 }
 async function finishUploaded(session, blob, timing, level) {
@@ -1896,7 +1851,7 @@ async function transcribeBlob(blob, durationMs) {
   if (typeof text !== 'string') throw new Error('语音识别结果无法读取');
   return text.trim();
 }
-async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech, mode, owner) {
+async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech, mode, owner, direct = false) {
   // 每次发音频前都看一眼：换了账号，或等答复时本人已经删掉，就不发。
   const checkSend = () => {
     if (owner && owner !== voiceOwner()) throw new DOMException('账号已切换', 'AbortError');
@@ -1927,6 +1882,7 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
     headers: {
       Accept: 'application/json', 'Content-Type': contentTypeOf(blob),
       'X-Recording-Continues': '1',
+      ...(direct ? { 'X-Note-Direct': '1' } : {}), // 录完再选的随手记：转得正常就直接进碎碎念
       ...(staged ? { 'X-Audio-Staged': '1' } : {}),
       ...(noSpeech ? { 'X-Segment-Speech-Result': 'empty' } : {}),
       ...(activity ? { 'X-Segment-Voiced-Ms': String(activity.voicedMs), 'X-Segment-Voice-End-Ms': String(activity.endMs) } : {}),
@@ -1949,6 +1905,11 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
   const storing = outboxPut(row()).then(() => { stored = row(); }, () => {});
   (session.stores || (session.stores = [])).push(storing);
   await storing;
+  if (session.mode === 'pick') { // 还没选种类：只存手机，选好了再交给网站
+    // 存不进去：这一整段留在内存里，空间腾出来再存，或者选好种类后直接传。面板上说「手机空间不够，先别关」。
+    if (!stored) { session.unsaved.set(seq, row()); session.storeFull = true; }
+    return null;
+  }
   try {
     if (limitLeft()) throw Object.assign(new Error('网站让等一会儿再传'), { status: 429, retryAfterMs: limitLeft() });
     if (!await registerTake(session)) throw session.refused || Object.assign(new Error('暂时无法连接网站'), { code: 'NETWORK_UNAVAILABLE' });
@@ -2094,19 +2055,133 @@ async function outboxDeleteRecording(recordingId) {
   const rows = await outboxAll();
   for (const row of rows) if (row.recordingId === recordingId) await outboxDelete(row.id);
 }
+// —— 点一下就录、还没选种类的（pick）。手机里每段都带着 pick：录着是 rec，录完在等选是 ask。
+// 正在选的、正在改的先不补传；页面被关掉、手机没电过的，下次打开时：录到一半的（rec）再问一次，问过还不选的（ask）按默认交。
+const settling = new Set();
+async function pickRows(recordingId) {
+  return (await outboxAll()).filter(row => row.recordingId === recordingId && !row.finish);
+}
+async function setStage(recordingId, stage) {
+  for (const row of await pickRows(recordingId)) if (row.pick) await outboxPut({ ...row, pick: stage });
+}
+const pickDefault = rows => rows.length === 1 && (rows[0].durationMs || 0) <= LIMITS.note ? 'note' : 'diary';
+/** 定了种类：每段改成这一种。随手记只有一段：55 秒以内先在这台设备上转字（快，转好的直接进碎碎念）。
+ *  memory：手机存不进去、还留在内存里的段（同一段以内存里那份为准，它更完整）。改好的写回手机；还写不进去就留在内存里直接传。 */
+async function setPick(recordingId, mode, labels = [], memory = [], onKept = () => {}) {
+  const byId = new Map((await pickRows(recordingId).catch(() => [])).map(row => [row.id, row]));
+  for (const row of memory) byId.set(row.id, row);
+  const rows = [...byId.values()].sort((a, b) => a.seq - b.seq);
+  if (mode === 'note' && pickDefault(rows) !== 'note') mode = 'diary';
+  // 先存：完整原声按选好的种类写回手机（写不进就留在内存待传队列里），再去等转字。等字的时候关掉页面也不丢。
+  const kept = [];
+  for (const row of rows) {
+    // 退回旧版时旧页面不认识 pick，会去登记、被网站拒收（refused）；这里定了种类，重新交一次。
+    const { pick, refused, ...rest } = row;
+    if (!pick) continue;
+    const next = mode === 'note' ? { ...rest, mode, title: '随手记', text: '', noSpeech: false, direct: true, ...(labels.length ? { labels } : {}) }
+      : { ...rest, mode };
+    kept.push(next);
+    await putOrHold(next);
+  }
+  const finish = { id: recordingId + ':finish', recordingId, finish: true, localOnly: false, ...(rows[0]?.owner ? { owner: rows[0].owner } : {}) };
+  if (mode === 'note') { heldRows.delete(finish.id); await outboxDelete(finish.id).catch(() => {}); } // 随手记不用收尾
+  else await putOrHold(finish);
+  paintHeldNotice();
+  onKept(mode);
+  if (mode === 'note' && kept[0]) await fillNoteText(kept[0]);
+  return mode;
+}
+/** 随手记存好以后再转字：55 秒以内、有声音的先在这台设备上转（快，转好的直接进碎碎念），转好了改写那一行。
+ *  音量没量到的先复测；量出来是静音、或还是量不出来，都不在这里转，交给网站判断（拿不准的会等本人确认）。 */
+async function fillNoteText(row) {
+  let level = row.level, text = '', noSpeech = false;
+  if (level === null || level === undefined) level = await recordingLevel(row.blob).catch(() => undefined);
+  if (typeof level === 'number' && level < SILENCE_RMS) noSpeech = true;
+  else if (typeof level === 'number' && (row.durationMs || 0) <= 55000) {
+    try { text = await inTime(REGISTER_MS, () => transcribeBlob(row.blob, row.durationMs || 1)); noSpeech = text === ''; }
+    catch { /* 转不了就交给网站转 */ }
+  }
+  if (level === row.level && !text && !noSpeech) return;
+  await putOrHold({ ...row, level, title: clip(text || '随手记', 40), text, noSpeech });
+  paintHeldNotice();
+}
+// 手机存不进去、选好种类以后的段（和收尾标记）：留在内存里，补传时直接传；手机又能存了就存回去。
+// 还有这种的时候关页面会先问一句；真关掉了只能丢这一部分，前面存进手机的照样补传。
+const heldRows = new Map();
+const SPACE_HELD = '手机空间不够：这条正在直接上传，传完之前先别关这个页面。';
+const heldFor = recordingId => [...heldRows.values()].some(row => row.recordingId === recordingId);
+async function putOrHold(row) {
+  try { await outboxPut(row); heldRows.delete(row.id); } catch { heldRows.set(row.id, row); }
+}
+async function storeHeld() {
+  for (const row of [...heldRows.values()]) {
+    try { await outboxPut(row); heldRows.delete(row.id); } catch { break; }
+  }
+  paintHeldNotice();
+}
+// 选好种类到存好之间（keepingPicks）、还有声音只在内存里（heldRows）：关页面先问一句，屏幕上一直挂着「先别关」。
+const keepingPicks = new Set();
+const mustStay = () => Boolean(heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
+function paintHeldNotice() {
+  try {
+    let bar = document.getElementById('rl-held-notice');
+    if (!heldRows.size) { bar?.remove(); return; }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'rl-held-notice'; bar.className = 'rl-held-notice'; bar.setAttribute('role', 'alert');
+      bar.textContent = '手机空间不够，有录音还在这个页面里没存好，先别关。腾出空间或传完后这条会自己消失。';
+      document.body.append(bar);
+    }
+  } catch { /* 没有页面（测试、后台）就不画 */ }
+}
+/** 补传时碰上还没选种类的：录到一半被收掉的，问一次；问过不选的，按默认交（10 分钟以内一段的进碎碎念，其余进当天日记）。 */
+async function resolvePicks(rows) {
+  const waiting = new Map();
+  for (const row of rows) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
+    waiting.set(row.recordingId, [...(waiting.get(row.recordingId) || []), row]);
+  for (const [id, mine] of waiting) {
+    if (mine.some(row => row.pick === 'rec') && !choice && typeof document !== 'undefined' && document.body) {
+      await setStage(id, 'ask');
+      const durationMs = mine.reduce((sum, row) => sum + (row.durationMs || 0), 0);
+      askKind({ id, owner: mine[0].owner, durationMs, segments: mine.length, recovered: true });
+      continue;
+    }
+    if (mine.some(row => row.pick === 'rec')) continue; // 已经有一块面板开着：等它收起再问
+    settling.add(id);
+    try { toast(KIND_SAVED[await setPick(id, pickDefault(mine))]); } catch { /* 下次再交 */ }
+    finally { settling.delete(id); }
+  }
+}
+// 选好种类以后往网站传的进度，画在录音页的卡片上：第几段 / 共几段。
+const uploadProgress = new Map();
+function progressLabel(id) {
+  const step = uploadProgress.get(id);
+  return step ? (step.total > 1 ? `正在上传 ${step.done}/${step.total} 段` : '正在上传') : '';
+}
+function showProgress(id) {
+  try {
+    for (const day of ui.days) for (const item of day.items) if (item.id === id) {
+      item.status_label = progressLabel(id) || item.status_label;
+      item.uploadPct = uploadProgress.has(id) ? Math.round(100 * uploadProgress.get(id).done / uploadProgress.get(id).total) : null;
+    }
+    if (libraryRoot() && !libraryRoot().hidden) paintList();
+  } catch { /* 画进度出了错也不能挡住上传 */ }
+}
 async function localCards() {
-  const rows = await outboxAll().catch(() => []);
+  const stored = await outboxAll().catch(() => []);
+  const rows = [...stored.filter(row => !heldRows.has(row.id)), ...heldRows.values()];
   const byId = new Map();
   for (const row of rows) {
     if (row.finish || heldVoices.has(row.recordingId) || rec?.id === row.recordingId) continue;
     const known = byId.get(row.recordingId);
     if (known) { known.duration_ms += row.durationMs || 0; continue; }
-    const sending = liveTakes.has(row.recordingId);
+    const sending = liveTakes.has(row.recordingId) || uploadProgress.has(row.recordingId);
     byId.set(row.recordingId, {
-      id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), title: row.title || '',
+      id: row.recordingId, mode: row.pick ? 'other' : row.mode || 'note', source: sourceNow(), title: row.title || (row.pick ? '录音' : ''),
       started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: row.businessDay || dailyNotesToday(),
-      status: sending ? 'transcribing' : 'failed',
-      status_label: sending ? '正在上传' : row.refused ? '网站没收：' + (row.refused.message || '原因不明') + '。原声在这台设备上，可点重试'
+      status: sending || row.pick ? 'transcribing' : 'failed',
+      status_label: row.pick ? '录好了，还没选种类' : sending ? progressLabel(row.recordingId) || '正在上传'
+        : row.refused ? '网站没收：' + (row.refused.message || '原因不明') + '。原声在这台设备上，可点重试'
         : row.waiting ? '等碎碎念存好再归档' : '还没传上去',
       preview: row.text || '', audio_store: 'none', audio_bytes: 0,
       drive_state: 'none', segment_count: 0, version: 0, localOnly: Boolean(row.localOnly),
@@ -2133,6 +2208,7 @@ function flushAgain(again, waitMs = 0, soonMs = Infinity) {
 }
 /** 网站明确不收（格式不对、已删、和已存的那份不一样）：记下原因，不再自己重发，原声留在这台设备上，人点「重试」才再试。 */
 async function refuseRow(row, error) {
+  if (heldRows.has(row.id)) heldRows.set(row.id, { ...row, refused: { code: error?.code || '', message: error?.message || '网站没收', at: Date.now() } });
   await outboxPut({ ...row, refused: { code: error?.code || '', message: error?.message || '网站没收', at: Date.now() } }).catch(() => {});
 }
 // 网站说「这一段正在识别」时，原声已经在网站上了。先不再发原声，只看这一条录音的状态：
@@ -2150,10 +2226,28 @@ async function stillBusy(row) {
     return ['recording', 'transcribing'].includes(item.segments.find(one => one.seq === row.seq)?.status);
   } catch (error) { return passing(error); }
 }
+/** 这一轮要补传的：还没选种类的先定下来（问一次或按默认），再数每条有几段要传，好在卡片上画进度。 */
+async function rowsToSend(retry) {
+  if (heldRows.size) await storeHeld();
+  let rows = await outboxReady().catch(() => []);
+  if (rows.some(row => row.pick)) {
+    await resolvePicks(rows).catch(() => {});
+    rows = (await outboxReady().catch(() => [])).filter(row => !row.pick);
+  }
+  rows = [...rows.filter(row => !heldRows.has(row.id)), ...[...heldRows.values()].filter(row => !row.finish)]
+    .filter(row => !settling.has(row.recordingId)); // 正在定种类、等转字的：改写完再传
+  for (const row of rows) {
+    if (row.finish || row.refused && row.recordingId !== retry) continue;
+    const step = uploadProgress.get(row.recordingId) || { done: 0, total: 0 };
+    step.total++;
+    uploadProgress.set(row.recordingId, step);
+  }
+  return rows;
+}
 async function sendOutbox(retry = '') {
   // 网站限流说了要等：等到点再来，人点了重试的那一条除外。
   if (limitLeft() && !retry) { flushAgain(true, limitLeft()); return 0; }
-  const rows = await outboxReady().catch(() => []);
+  const rows = await rowsToSend(retry);
   let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
   // 同一轮里一个编号只登记一次；登记没成的，这条后面几段这一轮就不再试。
   const registered = new Map();
@@ -2194,12 +2288,17 @@ async function sendOutbox(retry = '') {
       row.localOnly = false;
       // 旧待传段没有测量值，补传时直接读取保存的音频。已关联碎碎念的按住录音只需归档。
       const level = row.level ?? (row.noteId ? undefined : null);
-      const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner);
-      await outboxDelete(row.id);
+      if (uploadProgress.has(row.recordingId)) showProgress(row.recordingId);
+      const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner,
+        row.direct);
+      if (heldRows.delete(row.id)) { paintHeldNotice(); await outboxDelete(row.id).catch(() => {}); } // 只在内存里的：手机里多半没有这一行
+      else await outboxDelete(row.id);
       busySince.delete(row.id);
       sent++;
-      // 录的时候在面板里选的标签：补传上去、字进了碎碎念，这时贴上。
-      if (row.labels?.length) await labelRecordedNote(saved?.note_entry_id, row.labels);
+      const step = uploadProgress.get(row.recordingId);
+      if (step) { step.done++; showProgress(row.recordingId); }
+      // 录的时候在面板里选的标签：补传上去、字进了碎碎念，这时贴上。录完再选的随手记进了碎碎念，碎碎念页马上重读。
+      if (row.labels?.length || row.direct && saved?.note_entry_id) await labelRecordedNote(saved?.note_entry_id, row.labels);
     } catch (error) {
       // 登记过了、段没传成：下次不用再登记。
       if (droppedVoices.has(row.recordingId)) continue; // 等答复时本人删掉了：不再写回手机
@@ -2207,34 +2306,36 @@ async function sendOutbox(retry = '') {
       await missed(error, row); /* 下次再传 */
     }
   }
-  const left = await outboxReady().catch(() => []);
+  const stored = await outboxReady().catch(() => []);
+  const left = [...stored.filter(row => !heldRows.has(row.id)), ...heldRows.values()]; // 内存里还没传的段也算没传完，不拿残缺的收尾
   const pending = new Set(left.filter(row => !row.finish).map(row => row.recordingId));
   for (const row of left) {
     if (!row.finish || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId);
-      if (finished(saved)) await outboxDelete(row.id);
+      if (finished(saved)) { await outboxDelete(row.id); heldRows.delete(row.id); paintHeldNotice(); } // 收尾标记也在内存里时，收完撤掉「先别关」
       else if (saved?.status !== 'organizing') again = true;
       sent++;
     } catch (error) { await missed(error, row); /* 下次再结束 */ }
   }
+  uploadProgress.clear();
   flushAgain(again, Math.max(waitMs, limitLeft()), soonMs);
   return sent;
 }
 
-/** 手机面板上随手记那几样：贴标签、结束、取消、收起存好的卡片。 */
-function takeAction(action, target) {
-  if (action === 'pick-label') toggleSheetLabel(target.dataset.label);
-  else if (action === 'take-stop') voicePanelHooks().stop(false);
-  else if (action === 'take-cancel') voicePanelHooks().stop(true);
-  else if (action === 'take-done') closeSheet();
+/** 录完再选那块面板上的几样：换种类、贴标签、完成（关掉也算完成）。 */
+function choiceAction(action, target) {
+  if (!choice) return false;
+  if (action === 'kind') chooseKind(target.dataset.mode);
+  else if (action === 'pick-label') toggleSheetLabel(target.dataset.label);
+  else if (action === 'kind-done') { void settleKind(choice); return true; }
   else return false;
+  armChoiceClose(choice);
   return true;
 }
 function onClick(event) {
   const target = event.target.closest?.('[data-rl-action]');
   if (!target) return;
-  if (target.dataset.rlAction === 'pick-mode' && event.target.closest('input, textarea, select')) return;
   event.preventDefault();
   event.stopPropagation();
   const action = target.dataset.rlAction;
@@ -2254,16 +2355,10 @@ function onClick(event) {
   }
   if (action === 'record' || action === 'open-sheet') { openSheet(); return; }
   if (action === 'close-sheet' || action === 'cancel') { closeSheet(); closeDialog(); return; }
-  if (action === 'pick-mode') {
-    readDraft();
-    draft.mode = target.dataset.mode;
-    rememberMode(draft.mode);
-    paintSheet();
-    return;
-  }
-  if (takeAction(action, target)) return;
-  if (action === 'pick-day') { if (draft) draft.day = target.dataset.day === 'yesterday' ? 'yesterday' : 'today'; paintSheet(); return; }
-  if (action === 'start') { void startRecording(); return; }
+  if (choiceAction(action, target)) return;
+  if (action === 'lecture-start') { if (lecture) paintLecture(); else startLecture(); return; }
+  if (action === 'confirm-hint') { void openLibrary(); return; }
+  if (action === 'discard') { void discardRecording(); return; }
   if (action === 'open-library') { void openLibrary(); return; }
   if (lecture && ['pause', 'stop'].includes(action)) {
     lectureCommand(action === 'stop' ? 'finish' : lecture.paused ? 'resume' : 'pause', { id: lecture.id });
@@ -2471,6 +2566,10 @@ export function install() {
   window.addEventListener('online', () => { if (state.recordingLibrary) void refresh(false); });
   document.addEventListener('visibilitychange', onTakeVisibility);
   window.addEventListener('pagehide', () => { if (rec) void keepSlice(rec); });
+  // 有声音只在内存里（手机存不进去）：关页面前浏览器先问一句。
+  window.addEventListener('beforeunload', event => {
+    if (mustStay()) { event.preventDefault(); event.returnValue = ''; }
+  });
   window.addEventListener('resize', applyDetailChrome);
   const root = document.querySelector('#daily-notes');
   if (root && state.recordingLibrary) ensureTab(root);
