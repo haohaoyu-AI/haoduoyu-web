@@ -57,8 +57,14 @@ export async function readReviewCollection(read, resource, selectedAccount, curr
   }
   return {items,read_revision:revision,foreignIds};
 }
-export async function readContentReviewData(read, selectedAccount, current = () => true) {
-  const results = await Promise.all(resources.map(name => readReviewCollection(read,name,selectedAccount,current)));
+/** 手册（playbooks）不分账号、又是最大的一份（一千多 KB）。换账号时，如果全站修改号还是上次读手册时那个，
+ * 就用上次读到的，不再下载；号变了才重新读。最后照旧核对所有资料是同一个修改号，对不上就整份重读。 */
+export async function readContentReviewData(read, selectedAccount, current = () => true, {playbooks: peer, revisionNow} = {}) {
+  const tasks = resources.map(name => name === 'playbooks' && peer ?
+    Promise.resolve().then(() => revisionNow?.()).catch(() => undefined).then(now => now !== undefined && now === peer.read_revision ?
+      {items:[...peer.items],read_revision:peer.read_revision,foreignIds:new Set()} : readReviewCollection(read,name,selectedAccount,current)) :
+    readReviewCollection(read,name,selectedAccount,current));
+  const results = await Promise.all(tasks);
   if (!current() || results.some(result => result === null)) return null;
   const revisions = results.map(result => result.read_revision).filter(value => value !== undefined);
   if (revisions.length && revisions.some(value => value !== revisions[0])) throw staleRead();
@@ -73,14 +79,19 @@ export async function readContentReviewData(read, selectedAccount, current = () 
   result.reports.sort((a,b) => String(b.period_end).localeCompare(String(a.period_end)) || String(b.id).localeCompare(String(a.id)));
   result.loadedAt = new Date().toISOString();
   result.readRevision = revisions[0];
+  const playbooks = results[resources.indexOf('playbooks')];
+  // 留一份网站原样顺序的手册，换账号时可以接着用（不可枚举，画页面时看不见）。
+  Object.defineProperty(result,'playbooksRead',{value:{items:[...playbooks.items],read_revision:playbooks.read_revision}});
   return result;
 }
-export async function readContentReviewDataWithRetry(read, selectedAccount, current = () => true) {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try { return await readContentReviewData(read,selectedAccount,current); }
+export async function readContentReviewDataWithRetry(read, selectedAccount, current = () => true, options = {}) {
+  // 借用的手册对不上号时多给一次机会，之后都整份重读，和原来一样最多重读一次。
+  const tries = options.playbooks ? 3 : 2;
+  for (let attempt = 0; attempt < tries; attempt++) {
+    try { return await readContentReviewData(read,selectedAccount,current,attempt ? {} : options); }
     catch (error) {
       if (!current()) return null;
-      if (error.code !== 'READ_REVISION_CHANGED' || attempt) throw error;
+      if (error.code !== 'READ_REVISION_CHANGED' || attempt === tries - 1) throw error;
     }
   }
 }
@@ -181,15 +192,24 @@ export async function loadContentReview(context) {
   // 读过的直接画出来，不再先摆「正在读取」；没读过的才等。
   const shown = Boolean(data.loadedAt);
   if (!context?.silent) { vm = {...vm,...requested,archiveAllowed:false,loading:!shown,error:'',stale:false}; paintContentReviewPage(); }
-  const ticket = ++sequence, epoch = runtime.sessionEpoch;
+  const ticket = ++sequence, epoch = runtime.sessionEpoch, session = `${runtime.sessionEpoch}:${state.me?.id || ''}:`;
   const current = () => ticket === sequence && epoch === runtime.sessionEpoch && state.page === 'review' && route().account === requested.account && 
     Boolean(root());
   const read = path => apiNetwork(path,context ? {context} : {});
-  // AI 结果和标题套路不靠主资料，和主资料一起读，不再排在它后面。
+  // 全站修改号：每次保存都会加一，号没变就说明什么都没改。只读一行，很省。
+  const revisionNow = () => read('/sync-marker').then(answer => Number.isSafeInteger(answer?.revision) ? answer.revision : undefined);
+  // AI 结果不靠主资料，和主资料一起读，不再排在它后面。
   void loadReviewAi(requested.account, {force:true});
-  void loadArticleTags(read, requested.account, current);
   try {
-    const result = await readContentReviewDataWithRetry(read,requested.account,current);
+    if (shown && !context?.silent && data.readRevision !== undefined) {
+      // 摆着的是读过的：先问修改号，没变就不用再读整份资料和标题套路。
+      const now = await revisionNow().catch(() => undefined);
+      if (!current()) return;
+      if (now === data.readRevision) return;
+    }
+    void loadArticleTags(read, requested.account, current);
+    const peer = [...accountViews].find(([key,view]) => key.startsWith(session) && view.data.playbooksRead)?.[1].data.playbooksRead;
+    const result = await readContentReviewDataWithRetry(read,requested.account,current,peer ? {playbooks:peer,revisionNow} : {});
     if (!current() || !result) return;
     const same = shown && result.readRevision !== undefined && result.readRevision === data.readRevision && !vm.loading && !vm.error && !vm.stale;
     data = result; accountViews.set(identity,{data,tags:vm.tags});

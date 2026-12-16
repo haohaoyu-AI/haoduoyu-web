@@ -26306,8 +26306,9 @@ async function readReviewCollection(read2, resource, selectedAccount, current4 =
   }
   return { items, read_revision: revision2, foreignIds };
 }
-async function readContentReviewData(read2, selectedAccount, current4 = () => true) {
-  const results = await Promise.all(resources.map((name) => readReviewCollection(read2, name, selectedAccount, current4)));
+async function readContentReviewData(read2, selectedAccount, current4 = () => true, { playbooks: peer, revisionNow } = {}) {
+  const tasks = resources.map((name) => name === "playbooks" && peer ? Promise.resolve().then(() => revisionNow?.()).catch(() => void 0).then((now) => now !== void 0 && now === peer.read_revision ? { items: [...peer.items], read_revision: peer.read_revision, foreignIds: /* @__PURE__ */ new Set() } : readReviewCollection(read2, name, selectedAccount, current4)) : readReviewCollection(read2, name, selectedAccount, current4));
+  const results = await Promise.all(tasks);
   if (!current4() || results.some((result2) => result2 === null)) return null;
   const revisions = results.map((result2) => result2.read_revision).filter((value) => value !== void 0);
   if (revisions.length && revisions.some((value) => value !== revisions[0])) throw staleRead();
@@ -26321,15 +26322,18 @@ async function readContentReviewData(read2, selectedAccount, current4 = () => tr
   result.reports.sort((a, b) => String(b.period_end).localeCompare(String(a.period_end)) || String(b.id).localeCompare(String(a.id)));
   result.loadedAt = (/* @__PURE__ */ new Date()).toISOString();
   result.readRevision = revisions[0];
+  const playbooks = results[resources.indexOf("playbooks")];
+  Object.defineProperty(result, "playbooksRead", { value: { items: [...playbooks.items], read_revision: playbooks.read_revision } });
   return result;
 }
-async function readContentReviewDataWithRetry(read2, selectedAccount, current4 = () => true) {
-  for (let attempt = 0; attempt < 2; attempt++) {
+async function readContentReviewDataWithRetry(read2, selectedAccount, current4 = () => true, options3 = {}) {
+  const tries = options3.playbooks ? 3 : 2;
+  for (let attempt = 0; attempt < tries; attempt++) {
     try {
-      return await readContentReviewData(read2, selectedAccount, current4);
+      return await readContentReviewData(read2, selectedAccount, current4, attempt ? {} : options3);
     } catch (error2) {
       if (!current4()) return null;
-      if (error2.code !== "READ_REVISION_CHANGED" || attempt) throw error2;
+      if (error2.code !== "READ_REVISION_CHANGED" || attempt === tries - 1) throw error2;
     }
   }
 }
@@ -26444,13 +26448,20 @@ async function loadContentReview(context) {
     vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown2, error: "", stale: false };
     paintContentReviewPage();
   }
-  const ticket3 = ++sequence4, epoch = runtime2.sessionEpoch;
+  const ticket3 = ++sequence4, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${state2.me?.id || ""}:`;
   const current4 = () => ticket3 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
   const read2 = (path) => apiNetwork2(path, context ? { context } : {});
+  const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
   void loadReviewAi(requested.account, { force: true });
-  void loadArticleTags(read2, requested.account, current4);
   try {
-    const result = await readContentReviewDataWithRetry(read2, requested.account, current4);
+    if (shown2 && !context?.silent && data2.readRevision !== void 0) {
+      const now = await revisionNow().catch(() => void 0);
+      if (!current4()) return;
+      if (now === data2.readRevision) return;
+    }
+    void loadArticleTags(read2, requested.account, current4);
+    const peer = [...accountViews].find(([key, view4]) => key.startsWith(session) && view4.data.playbooksRead)?.[1].data.playbooksRead;
+    const result = await readContentReviewDataWithRetry(read2, requested.account, current4, peer ? { playbooks: peer, revisionNow } : {});
     if (!current4() || !result) return;
     const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data2.readRevision && !vm.loading && !vm.error && !vm.stale;
     data2 = result;

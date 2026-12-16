@@ -65,7 +65,7 @@ test('内容复盘的 V字 / Z极客 是页里的顶部标签：只换这一块�
  assert.match(first,/data-review-account="Z极客" aria-pressed="false">Z极客<\/button>/);
  review.run('globalThis.__root={innerHTML:"",children:[],querySelector(){return null},querySelectorAll(){return []},classList:{contains(){return false}},contains(){return true}}');
  review.nodes.set('#content-review',review.run('globalThis.__root'));
- review.run('globalThis.__seen=[]; apiNetwork=async path=>{ globalThis.__seen.push(String(path)); return {items:[],has_more:false,read_revision:1}; };');
+ review.run('globalThis.__seen=[]; apiNetwork=async path=>{ globalThis.__seen.push(String(path)); return path==="/sync-marker"?{revision:1}:{items:[],has_more:false,read_revision:1}; };');
  await review.run('loadContentReview({})');
  assert.match(review.run('globalThis.__seen.join("\\n")'),/\/review\/articles\?account=V%E5%AD%97&/);
  assert.match(review.nodes.get('#content-review').innerHTML,/data-review-account="V字" aria-pressed="true"/);
@@ -80,6 +80,19 @@ test('内容复盘的 V字 / Z极客 是页里的顶部标签：只换这一块�
  const seen=review.run('globalThis.__seen.join("\\n")');
  for(const name of ['articles','snapshots','reports'])assert.match(seen,new RegExp('/review/'+name+'\\?account=Z%E6%9E%81%E5%AE%A2&'));
  assert.doesNotMatch(seen,/account=V%E5%AD%97/);
+ // 手册不分账号：全站修改号没变，就接着用 V字 那时读到的，不再下载。
+ assert.doesNotMatch(seen,/\/review\/playbooks/);
+ assert.match(seen,/\/sync-marker/);
+ // 切回读过的 V字、修改号没变：只问一下修改号，整份资料和标题套路都不再读。
+ review.run('globalThis.__seen=[]');
+ await review.run('switchReviewAccount("V字")');
+ assert.equal(review.run('globalThis.__seen.filter(p=>!p.startsWith("/review/ai?")).join(",")'),'/sync-marker');
+ // 修改号变了：后台整份重读，手册也重读。
+ review.run('globalThis.__seen=[]; apiNetwork=async path=>{ globalThis.__seen.push(String(path)); return path==="/sync-marker"?{revision:2}:{items:[],has_more:false,read_revision:2}; };');
+ await review.run('switchReviewAccount("Z极客")');
+ const changed=review.run('globalThis.__seen.join("\\n")');
+ assert.match(changed,/\/review\/articles\?account=Z%E6%9E%81%E5%AE%A2&/);
+ assert.match(changed,/\/review\/playbooks\?offset=0/);
  assert.match(review.nodes.get('#content-review').innerHTML,/data-review-account="Z极客" aria-pressed="true"/);
  // 切回读过的 V字：网站还没答也马上画出来，不摆「正在读取」。
  review.run('globalThis.__seen=[]; apiNetwork=path=>{ globalThis.__seen.push(String(path)); return new Promise(()=>{}); };');
@@ -88,7 +101,7 @@ test('内容复盘的 V字 / Z极客 是页里的顶部标签：只换这一块�
  assert.equal(new URL(review.location.href).searchParams.get('account'),'V字');
  assert.match(review.nodes.get('#content-review').innerHTML,/data-review-account="V字" aria-pressed="true"/);
  assert.doesNotMatch(review.nodes.get('#content-review').innerHTML,/正在读取/);
- assert.match(review.run('globalThis.__seen.join("\\n")'),/\/review\/articles\?account=V%E5%AD%97&/,'background check still asks the site');
+ assert.match(review.run('globalThis.__seen.join("\\n")'),/\/sync-marker/,'background check still asks the site');
  // 没读过的账号才等。
  review.run('switchReviewAccount("鱼见")');
  await new Promise(resolve=>setTimeout(resolve,20));
