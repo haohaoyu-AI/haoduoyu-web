@@ -19,13 +19,23 @@ function calendarDate(value) {
   return Number.isFinite(stamp) && new Date(stamp).toISOString().slice(0, 10) === value ? value : '';
 }
 const clock = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+// 同一个时间串会在排序里被反复拆，按原串记住结果（只读、冻结，最多留 5000 个），内容复盘画一次少花大半时间。
+const partsMemo = new Map();
 function parts(value) {
   if (typeof value !== 'string') return null;
+  const hit = partsMemo.get(value);
+  if (hit !== undefined) return hit;
+  const result = splitParts(value);
+  if (partsMemo.size >= 5000) partsMemo.clear();
+  partsMemo.set(value, result);
+  return result;
+}
+function splitParts(value) {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (!match || !calendarDate(match[1]) || +match[2] > 23 || +match[3] > 59 || +match[4] > 59 ||
       match[5] !== 'Z' && (+match[5].slice(1, 3) > 23 || +match[5].slice(4, 6) > 59)) return null;
   const stamp = Date.parse(value);
-  return Number.isFinite(stamp) ? Object.fromEntries(clock.formatToParts(stamp).map(part => [part.type, part.value])) : null;
+  return Number.isFinite(stamp) ? Object.freeze(Object.fromEntries(clock.formatToParts(stamp).map(part => [part.type, part.value]))) : null;
 }
 export function day(value) {
   if (calendarDate(value)) return value;
@@ -109,8 +119,15 @@ function quantile(sorted, fraction) { return sorted[Math.max(0, Math.ceil(sorted
  * and an all-equal cohort is all 中. These are empirical cutoffs, not quotas. */
 export function enrichArticles(data = {}, { account, baselineData } = {}) {
   const articles = array(data.articles).filter(article => article && (account === undefined || article.account === account));
+  // 先按文章把快照分好，每篇只在自己的快照里挑，结果和整张表逐篇筛一样。
+  const snapshotsByArticle = new Map();
+  for (const snapshot of array(data.snapshots)) {
+    if (!snapshot) continue;
+    const key = id(snapshot.article_id), list = snapshotsByArticle.get(key);
+    if (list) list.push(snapshot); else snapshotsByArticle.set(key, [snapshot]);
+  }
   const rows = articles.map(article => {
-    const sample24h = select24hSnapshot(data.snapshots, article.id);
+    const sample24h = select24hSnapshot(snapshotsByArticle.get(id(article.id)) || [], article.id);
     return { ...article, sample24h, reads_24h: nonnegative(sample24h?.reads), ctr_24h: rate(sample24h?.ctr),
       completion_24h: rate(sample24h?.completion_rate), applied_rules: appliedRules(article, data.playbooks) };
   });

@@ -877,9 +877,6 @@ body > .app-voice-button:not(.is-floating) { display:none; }
   #page-header .heading-left { display:none; }
   #page-header:not(:has(.page-account-pill, #offline-page-note)) { display:none; }
   #page-header:has(.page-account-pill, #offline-page-note) { min-height:0; margin-bottom:var(--space-12,12px); }
-  /* 手机上原来那个账号名改成下拉框，整颗至少 44px，字号 16px，系统选择器才能点开。 */
-  #page-header .page-account-pill { min-height:44px; padding:0 12px 0 14px; }
-  #page-header .page-account-pill select { min-width:72px; min-height:44px; font-size:16px; }
   #main.content { padding-top:12px; }
   /* 首页：日期那一块收紧一点，同一屏多看两条待办。 */
   #daily-todos .todo-daycard { padding-top:10px; padding-bottom:10px; gap:8px; }

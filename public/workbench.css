@@ -753,35 +753,14 @@ body.floating-workbench {
 @media (max-width:700px) { #todo-future .todo-future-quick .btn.small { flex:1 1 auto; } }
 @media (max-width:700px) { #todo-future .daily-todo-main { flex:1 1 0; } }
 
-/* AI 日报: 待拍板 has no day calendar; it shows today's questions; AI汇报 opens today's reports above the timeline. */
-#ai-reports[data-ai-tab="reminders"] .ai-calendar-layout { display:none; }
+/* AI 日报: AI汇报 opens today's reports above the timeline. */
 #ai-reports .ai-tab-count:not(:empty) { display:inline-block; min-width:18px; margin-left:6px; padding:0 6px; border-radius:999px;
   background:var(--accent); color:var(--skin-on-accent, #fff); font-size:12px; line-height:18px; text-align:center; }
-#ai-reports .ai-decision-head, #ai-reports .ai-today-title { margin:4px 0 2px; font-size:18px; }
-#ai-reports .ai-decision-head span { font-weight:400; color:var(--accent); font-size:15px; }
-#ai-reports .ai-decision-how { margin:0 0 10px; font-size:13px; color:var(--muted); }
-#ai-reports .ai-decision-list { margin:0; padding-left:1.4em; display:grid; gap:10px; }
-#ai-reports .ai-decision-list li { line-height:1.75; }
-#ai-reports .ai-decision-list li p { margin:0; }
-#ai-reports .ai-decision-full { margin-top:10px; font-size:13px; color:var(--muted); }
-#ai-reports .ai-decision-full summary { cursor:pointer; }
-#ai-reports .ai-decision-full .ai-report-markdown { color:var(--text); font-size:14px; margin-top:8px; }
-#ai-reports .ai-decision-more { margin-top:14px; }
-#ai-reports .ai-decision-day h4 { margin:16px 0 6px; font-size:15px; }
+#ai-reports .ai-today-title { margin:4px 0 2px; font-size:18px; }
 #ai-reports .ai-today { margin-bottom:18px; }
 #ai-reports .ai-today-report { padding:12px 0; border-bottom:1px solid var(--line); }
 #ai-reports .ai-today-report .ai-report-markdown { font-size:16px; line-height:1.85; }
 #ai-reports .ai-today-more { margin:6px 0 4px; font-size:15px; color:var(--muted); font-weight:500; }
-#ai-reports .ai-decision-status { display:inline-block; margin-right:6px; padding:0 8px; border-radius:999px; font-size:12px; line-height:20px;
-  background:var(--line); color:var(--muted); vertical-align:1px; }
-#ai-reports .ai-decision-list li.is-yes .ai-decision-status { background:var(--skin-success-bg, #e3f1e6); color:var(--skin-success, #2f6b3a); }
-#ai-reports .ai-decision-list li.is-no { color:var(--muted); }
-#ai-reports .ai-decision-list li.is-no .ai-decision-status { background:var(--skin-danger-bg, #f6e3e0); color:var(--skin-danger, #9a3a2c); }
-#ai-reports .ai-decision-list li.is-wait .ai-decision-status { background:var(--skin-warning-bg, #f5edd9); color:var(--skin-warning, #8a6418); }
-#ai-reports .ai-decision-list li > .ai-decision-status + p { display:inline; }
-#ai-reports .ai-decision-day .notes-tl-card { cursor:default; }
-#ai-reports .ai-decision-day .ai-decision-list { gap:6px; font-size:14px; }
-#ai-reports .ai-decision-day .notes-tl-card > p { margin:0; font-size:13px; }
 
 /* Article drawer: 备注 for special cases (a takedown, a report), written by Grok as linked review notes. */
 .review-remarks { margin:12px 0; padding:12px 14px; border-radius:var(--skin-radius-control, 12px); background:color-mix(in srgb, var(--accent) 7%, transparent);
@@ -963,13 +942,9 @@ body.floating-workbench {
 }
 #page-header .page-head-sub { margin:0; font-size:12.5px; color:var(--color-text-secondary); line-height:1.4; }
 #page-header .page-account-pill {
-  display:inline-flex; align-items:center; flex:none; max-width:100%; padding:2px 8px 2px 12px; border-radius:999px;
+  display:inline-flex; align-items:center; padding:4px 11px; border-radius:999px;
   border:1px solid var(--color-divider); background:var(--site-surface-warm);
-  color:var(--color-text); font-size:12px; font-weight:650; white-space:nowrap;
-}
-#page-header .page-account-pill select {
-  margin:0; max-width:100%; min-height:28px; padding:2px 2px 2px 0; border:0; background:transparent;
-  color:inherit; font:inherit; font-weight:650; cursor:pointer;
+  color:var(--color-text-secondary); font-size:12px; font-weight:500; white-space:nowrap;
 }
 #page-header .page-account-pill.has-link { padding:0 0 0 11px; gap:8px; }
 #page-header .page-account-link {
@@ -1170,12 +1145,7 @@ body.floating-workbench {
   margin:10px 0; padding:8px 12px; border-left:3px solid var(--color-divider);
   border-radius:0 10px 10px 0; background:var(--site-surface-warm);
 }
-#ai-reports .ai-decision-card {
-  border:1px solid var(--color-divider);
-  border-radius:var(--skin-radius-card, 16px); background:var(--site-card-bg); box-shadow:var(--shadow-metric);
-}
 #ai-reports :is(.ai-today-report, .ai-report-card) { overflow-wrap:anywhere; word-break:break-word; }
-#ai-reports .ai-decision-list li + li { padding-top:10px; border-top:1px dashed var(--color-divider); }
 
 /* Page 4: 设置 & 登录页 */
 #main:has(.page-tabs) > :is(#page-header,.page-tabs,.hint,.card,#page-content) {
@@ -1215,21 +1185,7 @@ body.floating-workbench {
   #daily-notes .notes-composer, #daily-notes .note-entry { padding:16px; }
 }
 
-/* AI 日报 (Claude 2026-11-22): 待拍板 on top of the page, then 日报 / 周报. */
-#ai-reports .ai-decision-top { margin-bottom:16px; }
-#ai-reports .ai-decision-top #ai-reminder-status:empty { display:none; }
-#ai-reports .ai-decision-head { display:flex; align-items:baseline; gap:6px; margin:0 0 4px; font-size:18px; }
-#ai-reports .ai-decision-head b { color:var(--accent); }
-#ai-reports .ai-decision-done {
-  margin:0; padding:10px 14px; border-radius:var(--skin-radius-control, 12px); border:1px solid var(--color-divider);
-  background:var(--color-white-a-55); color:var(--color-text-secondary); font-size:13.5px;
-}
-#ai-reports .ai-decision-done > span { color:var(--color-success, #2e8b57); font-weight:700; }
-#ai-reports .ai-decision-top .ai-decision-more { margin-top:8px; }
-#ai-reports .ai-decision-more > summary { cursor:pointer; font-size:12.5px; color:var(--color-text-secondary); list-style:none; padding:4px 2px; }
-#ai-reports .ai-decision-more > summary::-webkit-details-marker { display:none; }
-#ai-reports .ai-decision-more > summary::before { content:"▸ "; }
-#ai-reports .ai-decision-more[open] > summary::before { content:"▾ "; }
+/* AI 日报: 日报 / 周报 (一页纸、待拍板 2026-12-16 removed). */
 #ai-reports[data-ai-tab="weekly"] .ai-calendar-layout { display:none; }
 #ai-reports #ai-weekly-status:empty { display:none; }
 #ai-reports #ai-weekly-list .review-weekly { margin-top:0; }
@@ -1280,36 +1236,9 @@ body.floating-workbench {
 #ai-reports .ai-board { display:grid; gap:20px; max-width:880px; }
 #ai-reports .ai-panel { margin:0; padding:20px 24px; background:var(--site-card-bg); border:1px solid var(--color-divider);
   border-radius:20px; box-shadow:var(--shadow-metric); }
-#ai-reports .ai-decision-top { border:1px solid var(--color-divider); }
-#ai-reports .ai-decision-top > summary { cursor:pointer; list-style:none; }
-#ai-reports .ai-decision-top > summary::before { display:none; }
-#ai-reports .ai-decision-top > summary .ai-decision-head { flex:1; }
-#ai-reports .ai-decision-top > summary::-webkit-details-marker { display:none; }
-#ai-reports .ai-decision-top[data-mode="empty"] { padding-block:0; }
-#ai-reports .ai-decision-top[data-mode="empty"] .ai-decision-head {
-  min-height:44px; margin:0; font-size:15px; font-weight:600;
-}
-#ai-reports .ai-decision-top > summary::after {
-  content:""; width:8px; height:8px; margin-inline:8px;
-  border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg);
-}
-#ai-reports .ai-decision-top[open] > summary::after { transform:rotate(225deg); }
-#ai-reports .ai-decision-top[data-mode="empty"][open] { padding-bottom:14px; }
-#ai-reports .ai-decision-top[hidden] { display:none !important; }
-#ai-reports .ai-panel-head, #ai-reports .ai-decision-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+#ai-reports .ai-panel-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
   gap:8px 16px; margin:0 0 4px; font-size:18px; font-weight:700; color:var(--ink); }
 #ai-reports .ai-panel-head h2 { margin:0; font-size:18px; }
-#ai-reports .ai-decision-head b { margin-left:-10px; margin-right:auto; padding:0 9px; border-radius:999px; background:var(--site-accent);
-  color:var(--skin-on-accent, #fff); font-size:13px; line-height:22px; }
-#ai-reports .ai-decision-head span { font-size:13px; font-weight:400; color:var(--ink-3); }
-#ai-reports .ai-decision-how { margin:0 0 12px; font-size:13px; color:var(--ink-3); }
-#ai-reports .ai-decision-card { margin:0; padding:0; border:0; border-radius:0; background:none; box-shadow:none; }
-#ai-reports .ai-decision-list { margin:0; padding:0 0 0 1.4em; display:grid; gap:0; }
-#ai-reports .ai-decision-list li { padding:10px 0; border-bottom:1px solid var(--color-divider); line-height:1.75; }
-#ai-reports .ai-decision-list li:last-child { border-bottom:0; }
-#ai-reports .ai-decision-done { margin:0; padding:0; border:0; background:none; font-size:15px; color:var(--ink-2); }
-#ai-reports .ai-decision-top .ai-decision-more { margin:12px 0 0; padding-top:12px; border-top:1px solid var(--color-divider); font-size:13px; color:var(--ink-3); }
-#ai-reports .ai-decision-more summary { cursor:pointer; }
 /* 汇报 card */
 #ai-reports .ai-report-panel .ai-panel-head { margin-bottom:12px; }
 #ai-reports .ai-report-panel .ai-daily-tabs { margin:0; }
@@ -1328,7 +1257,6 @@ body.floating-workbench {
   #ai-reports .ai-board { gap:14px; }
   #ai-reports .ai-panel { padding:16px; border-radius:var(--skin-radius-card, 16px); }
 }
-#ai-reports .ai-decision-head span:first-of-type:last-child { margin-left:auto; }
 #ai-reports .ai-report-panel .ai-daily-tabs { width:auto; flex:none; }
 @media (max-width:767px) { #ai-reports .ai-report-panel .ai-calendar-layout { justify-content:flex-start; } }
 .note-entry-more{min-width:36px;padding:0 10px;font-size:18px;line-height:1;letter-spacing:1px;color:var(--ink-3)}
