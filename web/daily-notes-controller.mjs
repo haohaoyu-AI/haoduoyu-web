@@ -1,3 +1,4 @@
+import {createDiaryTitleController} from './diary-title-controller.mjs';
 import {api, apiNetwork} from './core/api.mjs';
 import {icon, setSortButton} from './core/dom.mjs';
 import {notesOrderKey, savedOrder, saveOrder} from './core/sort-order.mjs';
@@ -23,7 +24,7 @@ import {renderLogin} from './pages/login.mjs';
 import {getOfflineRuntime, onOfflineRuntime} from './offline/runtime.mjs';
 import {identityFingerprint} from './offline/cache.mjs';
 import {answeredFromPhone, countPageRead, isPhoneAnswer} from './core/page-reads.mjs';
-import {keepLabelNames, keepNotesAnswer, savedLabelNames, savedNotesOf, withKeptLabels} from './notes-phone-copy.mjs';
+import {keepDayHead, keepLabelNames, keepNotesAnswer, savedDayHead, savedLabelNames, savedNotesOf, withKeptLabels} from './notes-phone-copy.mjs';
 import {isLocalDocument} from './offline/document.mjs';
 import {registerConflictDraftGuard, createNoteConflictDraftGuard} from './offline/conflict-draft-guards.mjs';
 import {actOnNoteSuggestion, setNoteSuggestRepaint, suggestForNote} from './pages/note-suggest.mjs';
@@ -40,7 +41,7 @@ let notesView = 'today', historyMonth = '', historyDate = '', historyDays = new 
 let historyNeighbors = new Map();
 // 时间轴往下划时接着读的更早月份（新到旧）。month → days，按读到的顺序。
 let historyOlder = new Map(), historyOlderState = {loading:'', empty:0, done:false, error:''}, historyOlderObserver = null;
-let scoreByDate = new Map();
+let scoreByDate = new Map(), scoreRecord = {date:'', score:null, version:0, status:'', saveId:'', pending:null, canEdit:false};
 let historyActiveLoad = null;
 let notesSelectedLabel = '生活', notesLabels = [], notesArchivedLabels = [], notesLabelsVerified = false,
   notesLabelIntent = null, notesArchiveIntent = null, notesLabelBusy = false, notesLabelMessage = '', notesLabelSequence = 0;
@@ -53,6 +54,13 @@ export function observeFloatingNotes(callback) {
 export const notesIdentityNow = () => JSON.stringify([runtime.sessionEpoch, state.me?.id || '',
   state.me?.publicBusiness === true, getOfflineRuntime()?.state.scope || '']);
 const notesVisible = () => state.page === 'notes' && notesIdentity === notesIdentityNow();
+const diaryTitle = createDiaryTitleController({identity:notesIdentityNow,date:dailyNotesRouteDate,
+  visible:()=>notesVisible()&&!notesRefreshPaused,isGuest:()=>!state.me,
+  root:()=>document.querySelector('#diary-title-form'),onLogin:()=>renderLogin(),
+  keep:(day,title)=>keepToday('title',day,title),afterPaint:()=>paintDayFold()});
+const keepToday = (part, date, value) => {
+  if (date === dailyNotesToday()) keepDayHead(getOfflineRuntime()?.state.scope, part, date, value);
+};
 
 const draftFields = ['id', 'date', 'draft', 'version', 'serverText', 'contentHash', 'label', 'labels', 'labelKnown', 'createdAt', 'updatedAt', 'dirty',
   'phase', 'pending', 'remote', 'deleted', 'localVersion', 'durableText', 'localBacked', 'localQueued', 'recoveredBaseline'];
@@ -553,7 +561,8 @@ async function showSavedNotes(date, expected) {
   ensureDailyNotesStore();
   const categories = ['life', 'work'];
   for (const category of categories) ensureDailyNotesStore(category, false);
-  const [names, ...found] = await Promise.all([savedLabelNames(scope), ...categories.map(category => savedNotesOf(scope, category, date))]);
+  const [names, score, title, ...found] = await Promise.all([savedLabelNames(scope), savedDayHead(scope, 'score', date),
+    savedDayHead(scope, 'title', date), ...categories.map(category => savedNotesOf(scope, category, date))]);
   if (!current()) return;
   if (names && !notesLabelsVerified && !notesLabels.length) { notesLabels = names.names; notesArchivedLabels = names.archived; }
   categories.forEach((category, index) => {
@@ -562,16 +571,24 @@ async function showSavedNotes(date, expected) {
     try { if (legacy) notesStores.get(category).showSaved(date, legacy); } catch {}
     try { if (list) entryStores.get(category).showSaved(date, list); } catch {}
   });
+  if (date !== dailyNotesRouteDate()) return;
+  diaryTitle.showSaved(date, title);
+  if (Number.isInteger(score) && scoreRecord.date !== date) {
+    scoreRecord = {date, score, version:0, status:'', saveId:'', pending:null, canEdit:false}; paintDailyScore();
+  }
 }
 async function readMixedNotes(date) {
   const expected = notesIdentityNow();
   ensureDailyNotesStore();
   for (const category of ['life', 'work']) ensureDailyNotesStore(category, false);
   const pairs = ['life', 'work'].map(category => ({category, legacy: notesStores.get(category), entries: entryStores.get(category)}));
+  // 打分和小标题自己画自己的，没回应时别拖住草稿恢复。
+  const head = Promise.all([readDailyScore(date, expected), diaryTitle.load(date)]); head.catch(() => {});
   await Promise.all(pairs.flatMap(({legacy, entries}) => [legacy.read(date), entries.read(date)]));
   if (expected !== notesIdentityNow()) return;
   await Promise.all(pairs.map(({category, legacy, entries}) => hydrateNotesDrafts(legacy, entries, category)));
   if (expected === notesIdentityNow() && date === dailyNotesRouteDate()) paintDailyNotesPage();
+  await head;
 }
 function retainedDrafts() {
   const result = [];
@@ -610,6 +627,7 @@ export function paintDailyNotesPage() {
   const earlyRoot = document.querySelector('#daily-notes');
   if (notesView === 'recordings' && !state.recordingLibrary) notesView = 'today';
   recordingLibraryHooks().ensureTab(earlyRoot);
+  paintDailyScore(); diaryTitle.paint(); paintDayFold();
   if (!notesVisible() || notesRefreshPaused) return;
   const root = document.querySelector('#daily-notes');
   if (!root || !notesStore || !entryStore) return;
@@ -754,7 +772,172 @@ async function createNoteLabel(root) {
     if (expected === notesIdentityNow()) notesLabelMessage = '添加失败，输入已保留，可重试：' + (error.message || '请联网后重试。');
   } finally { notesLabelBusy = false; if (expected === notesIdentityNow()) paintDailyNotesPage(); }
 }
-// 打分、小标题和近 7 天的小折线 2026-12-16 挪到日记页（web/diary-meta.mjs），这里只留时间轴上显示的分（scoreByDate）。
+// The last seven days up to the viewed date, drawn as a wordless sparkline. Unscored days break the line.
+let scoreTrend = new Map(), scoreTrendMonths = new Set(), scoreOpen = false;
+const scoreDayBefore = (date, days) => new Date(Date.parse(date + 'T00:00:00Z') - days * 86400000).toISOString().slice(0, 10);
+function scoreTrendSvg(date) {
+  const days = Array.from({length:7}, (_, index) => scoreDayBefore(date, 6 - index));
+  const points = days.map((day, index) => scoreTrend.has(day) ? {x:6 + index * 12, y:21 - (scoreTrend.get(day) - 1) * 2, day} : null);
+  if (points.filter(Boolean).length < 2) return '';
+  let lines = '';
+  for (let index = 1; index < points.length; index++) {
+    const from = points[index - 1], to = points[index];
+    if (from && to) lines += '<line x1="' + from.x + '" y1="' + from.y + '" x2="' + to.x + '" y2="' + to.y + '"/>';
+  }
+  const dots = points.filter(Boolean).map(point => '<circle cx="' + point.x + '" cy="' + point.y + '" r="' + (point.day === date ? 3 : 2) + '"/>').join('');
+  const spoken = days.filter(day => scoreTrend.has(day)).map(day => day.slice(5) + ' ' + scoreTrend.get(day) + ' 分').join('，');
+  return '<svg width="84" height="24" viewBox="0 0 84 24" role="img" aria-label="近 7 天打分：' + spoken + '">' + lines + dots + '</svg>';
+}
+async function readScoreTrend(date, expected = notesIdentityNow()) {
+  const months = [...new Set([date.slice(0, 7), scoreDayBefore(date, 6).slice(0, 7)])].filter(month => !scoreTrendMonths.has(month));
+  try {
+    for (const month of months) {
+      const data = await api('/daily-scores?month=' + encodeURIComponent(month));
+      if (expected !== notesIdentityNow()) return;
+      for (const item of data.items || []) scoreTrend.set(item.date, item.score);
+      scoreTrendMonths.add(month);
+    }
+  } catch { /* The trend is decoration; scoring still works without it. */ }
+  if (expected === notesIdentityNow() && date === dailyNotesRouteDate()) paintDailyScore();
+}
+const SCORE_WORDS = ['很糟','很糟','不太好','不太好','一般','一般','还不错','不错','很好','超棒'];
+// 松手就存（2026-12-16 复核2 后改成做减法）：拖动时只动数字、不存、读回来的值也不动滑块；
+// 松手那一刻按当时的日期、这天最后一次读到或存好的版本直接发保存。一次只发一个，后松手的接在后面发。
+// 没存上的分留在页面上，提示再松手一次重存；页面只显示正在看的这一天的分。
+let scoreDraft = null, scoreDraftDate = '', scoreHeld = false, scoreChain = Promise.resolve();
+const scoreKnown = new Map(), scoreSending = new Map(); // 日期 → 最后读到/存好的 {version, canEdit}；日期 → 松了手还没存好的分
+function scoreShownFor(date) {
+  if (scoreDraft != null && scoreDraftDate === date) return scoreDraft;
+  if (scoreSending.has(date)) return scoreSending.get(date).score;
+  return scoreRecord.date === date ? scoreRecord.score : null;
+}
+const scoreLocked = date => scoreRecord.date === date && scoreRecord.canEdit === false;
+function paintDailyScore() {
+  const root = document.querySelector('#daily-score');
+  if (!root) return;
+  const date = dailyNotesRouteDate();
+  const label = root.querySelector('#daily-score-label');
+  if (label) label.textContent = date === dailyNotesToday() ? '今日打分' : '当天打分';
+  const shown = scoreShownFor(date);
+  root.classList.toggle('is-unscored', shown == null);
+  const number = root.querySelector('#daily-score-number');
+  if (number) number.textContent = shown == null ? '–' : String(shown);
+  const word = root.querySelector('#daily-score-word');
+  if (word) word.textContent = shown == null ? (scoreRecord.canEdit === false ? '未打分' : '') : SCORE_WORDS[shown - 1];
+  const range = root.querySelector('#daily-score-range');
+  if (range) {
+    // Never move the thumb under a finger that is still dragging it.
+    if (!scoreHeld && (scoreDraft == null || scoreDraftDate !== date)) range.value = String(shown ?? 5);
+    range.disabled = scoreRecord.canEdit === false;
+    range.setAttribute('aria-valuetext', shown == null ? '未打分' : shown + ' 分，' + SCORE_WORDS[shown - 1]);
+  }
+  const trend = root.querySelector('#daily-score-trend');
+  if (trend) { if (scoreRecord.score != null) scoreTrend.set(scoreRecord.date, scoreRecord.score); trend.innerHTML = scoreTrendSvg(date); }
+  const status = root.querySelector('#daily-score-status');
+  if (status) status.textContent = scoreRecord.status === '已保存' || scoreRecord.status === '保存中…' ? '' : scoreRecord.status || '';
+  paintDayFold();
+}
+// 手机上收起来的那一行（2026-12-16 清爽版）：没填时写「今天打几分 | 起个小标题」，填了就直接显示分数和标题；
+// 打分或小标题有话要说（没存上之类）时跟在后面。点开以后就是原来的滑块和输入框，换一天或重新进这页再收起。
+let dayFoldOpen = '';
+function paintDayFold() {
+  const card = document.querySelector('#daily-notes .notes-daycard'), fold = card?.querySelector('[data-notes-day-fold]');
+  if (!fold) return;
+  // 这一页刚画出来（进页、换分类）时收着。
+  if (!card.dataset.foldSeen) { card.dataset.foldSeen = '1'; dayFoldOpen = ''; }
+  const date = dailyNotesRouteDate();
+  if (dayFoldOpen !== date) dayFoldOpen = '';
+  const open = Boolean(dayFoldOpen);
+  card.classList.toggle('is-open', open); fold.setAttribute('aria-expanded', String(open));
+  const shown = scoreShownFor(date);
+  const score = fold.querySelector('.notes-day-fold-score');
+  score.textContent = shown != null ? shown + ' 分 · ' + SCORE_WORDS[shown - 1] :
+    scoreRecord.date === date && scoreRecord.canEdit === false ? '未打分' : date === dailyNotesToday() ? '今天打几分' : '这天打几分';
+  score.classList.toggle('is-set', shown != null);
+  const form = document.querySelector('#diary-title-form'), field = form?.querySelector('#diary-title-input');
+  const title = fold.querySelector('.notes-day-fold-title'), named = field?.value.trim() || '';
+  title.hidden = !form || form.hidden;
+  title.textContent = named || '起个小标题'; title.classList.toggle('is-set', Boolean(named));
+  const notes = [document.querySelector('#daily-score-status')?.textContent, form?.querySelector('[role=status]')?.textContent].filter(Boolean);
+  fold.querySelector('.notes-day-fold-note').textContent = notes.join('；');
+}
+// Slider: the number follows the thumb at once; the save goes out when the finger lets go.
+function dailyScoreInput(range, commit) {
+  const value = Number(range.value), date = dailyNotesRouteDate();
+  if (!Number.isInteger(value) || scoreLocked(date)) return;
+  if (!commit) { scoreDraft = value; scoreDraftDate = date; paintDailyScore(); return; }
+  scoreDraft = null; scoreDraftDate = '';
+  const sending = scoreSending.get(date);
+  // change 和 pointerup 都算松手：同一个分正在存、或已经存好，就不再发。没存上的，再松手一次就重发。
+  if (sending ? !sending.failed && sending.score === value : scoreRecord.date === date && scoreRecord.score === value) { paintDailyScore(); return; }
+  const job = {score:value, failed:false, saveId:sending?.failed && sending.score === value ? sending.saveId : crypto.randomUUID()};
+  scoreSending.set(date, job);
+  if (scoreRecord.date === date) scoreRecord = {...scoreRecord, status:'保存中…'};
+  paintDailyScore();
+  const identity = notesIdentityNow();
+  scoreChain = scoreChain.then(() => saveDailyScore(date, job, identity));
+}
+function scorePointer(event) {
+  if (event.type === 'pointerdown') { scoreHeld = event.target.id === 'daily-score-range'; return; }
+  if (!scoreHeld) return;
+  scoreHeld = false;
+  if (event.type === 'pointerup' && event.target.id === 'daily-score-range' && notesVisible()) dailyScoreInput(event.target, true);
+}
+function rememberScore(date, data) {
+  const known = scoreKnown.get(date), stale = known && (data.version || 0) < known.version;
+  const score = stale ? scoreByDate.get(date) ?? null : data.score ?? null, version = stale ? known.version : data.version || 0;
+  const canEdit = data.can_edit !== false;
+  scoreKnown.set(date, {version, canEdit});
+  if (score != null) { scoreByDate.set(date, score); scoreTrend.set(date, score); } else { scoreByDate.delete(date); scoreTrend.delete(date); }
+  keepToday('score', date, score);
+  return {score, version, canEdit};
+}
+const SCORE_RETRY = '没存上，再松手一次就重存';
+async function readDailyScore(date, expected = notesIdentityNow()) {
+  try {
+    const data = await api('/daily-scores?date=' + encodeURIComponent(date));
+    if (expected !== notesIdentityNow() || date !== dailyNotesRouteDate()) return;
+    const {score, version, canEdit} = rememberScore(date, data);
+    scoreRecord = {date, score, version, status:scoreSending.get(date)?.failed ? SCORE_RETRY : '', saveId:'', pending:null, canEdit};
+    scoreOpen = false;
+    if (!scoreHeld) scoreDraft = null;
+    void readScoreTrend(date, expected);
+  } catch (error) {
+    if (expected !== notesIdentityNow() || date !== dailyNotesRouteDate()) return;
+    // 重读没成，不丢这天最后一次读到的版本：读到过就照样能打分、能存。
+    const known = scoreKnown.get(date), shown = scoreRecord.date === date ? scoreRecord.score : scoreByDate.get(date) ?? null;
+    scoreRecord = {date, score:shown, version:known?.version || 0, status:error.message || '打分读取失败', saveId:'', pending:null,
+      canEdit:known ? known.canEdit : false};
+  }
+  paintDailyScore();
+}
+async function saveDailyScore(date, job, identity) {
+  if (identity !== notesIdentityNow() || scoreSending.get(date) !== job) return; // 后来又松手了一次：只存后来的
+  try {
+    const saved = await api('/daily-scores/' + date, {method:'PUT', body:{score:job.score, version:scoreKnown.get(date)?.version || 0, save_id:job.saveId}});
+    if (identity !== notesIdentityNow()) return;
+    const {score, version, canEdit} = rememberScore(date, saved);
+    if (scoreSending.get(date) === job) scoreSending.delete(date);
+    if (scoreRecord.date === date) { scoreRecord = {...scoreRecord, score, version, canEdit, status:'已保存'}; scoreOpen = false; }
+  } catch (error) {
+    if (identity !== notesIdentityNow()) return;
+    let message = error.message || '保存失败';
+    if (error.status === 409) { // 别处改过：拿新版本，分数还留着，再松手一次就按新版本存
+      message = '别处改过这天的分';
+      try { rememberScore(date, await api('/daily-scores?date=' + encodeURIComponent(date))); } catch { /* 下次读到再说 */ }
+    }
+    if (scoreSending.get(date) === job) {
+      if (job.score === scoreByDate.get(date) && error.status === 409) scoreSending.delete(date); // 其实已经是这个分了
+      else job.failed = true;
+    }
+    if (scoreRecord.date === date && date === dailyNotesRouteDate()) {
+      const known = scoreKnown.get(date);
+      scoreRecord = {...scoreRecord, score:scoreByDate.get(date) ?? scoreRecord.score, version:known?.version ?? scoreRecord.version,
+        status:job.failed ? message + '，' + SCORE_RETRY : ''};
+    } else if (job.failed) toast(date.slice(5) + ' 的打分没存上：' + message + '。回到那天再松手一次就重存。', true);
+  }
+  paintDailyScore();
+}
 function monthTime(value) {
   return value && Number.isFinite(Date.parse(value)) ?
     new Intl.DateTimeFormat('zh-CN', {timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(value)) : '';
@@ -1137,6 +1320,10 @@ async function openPinnedLabel(root, name) {
   select.value = name; root.dataset.historyOpenDay = ''; notesView = 'history'; historySequence++;
   paintDailyNotesPage(); await loadHistory();
 }
+function toggleDayFold() {
+  const date = dailyNotesRouteDate(); dayFoldOpen = dayFoldOpen === date ? '' : date; paintDayFold();
+  if (dayFoldOpen) document.querySelector('#daily-score-range')?.focus({preventScroll: true});
+}
 // 时间轴里点「管理标签」：原来的「标签」页。
 async function openLabelManager() {
   notesView = 'labels'; historySequence++; paintDailyNotesPage(); await readNoteLabels();
@@ -1154,10 +1341,12 @@ async function handleNotesClick(event) {
   if (!notesVisible() || notesRefreshPaused) return;
   const root = document.querySelector('#daily-notes');
   const target = event.target.closest('[data-notes-action],[data-notes-date],[data-notes-category],' +
-    '[data-note-entry-action],[data-notes-view],[data-notes-month],' +
-    '[data-history-order],[data-history-mode],[data-history-open],[data-history-back],[data-pin-label]');
+    '[data-note-entry-action],[data-notes-view],[data-notes-month],[data-notes-day-fold],' +
+    '[data-history-order],[data-history-mode],[data-history-open],[data-history-back],[data-daily-score],[data-daily-score-toggle],[data-pin-label]');
+  if (target?.matches('[data-daily-score-toggle]')) { scoreOpen = !scoreOpen; paintDailyScore(); return; }
   if (!target && tapToEdit(event, root)) return;
   if (!target || !root?.contains(target)) return;
+  if (target.matches('[data-notes-day-fold]')) { toggleDayFold(); return; }
   event.preventDefault();
   if (target.dataset.dailyScore) { await saveDailyScore(dailyNotesRouteDate(), Number(target.dataset.dailyScore)); return; }
   if (historyViewClick(root, target)) return;
@@ -1324,10 +1513,23 @@ function registerDailyNotesSurfaceEvents() {
 function registerDailyNotesEvents() {
   if (notesEventsRegistered) return;
   notesEventsRegistered = true; registerNotesInputEvents();
+  document.addEventListener('input',event=>{if(event.target.id==='diary-title-input')diaryTitle.edit(event.target.value);});
+  document.addEventListener('input',event=>{if(event.target.id==='daily-score-range'&&notesVisible())dailyScoreInput(event.target,false);});
+  document.addEventListener('change',event=>{if(event.target.id==='daily-score-range'&&notesVisible())dailyScoreInput(event.target,true);});
+  for (const type of ['pointerdown','pointerup','pointercancel']) document.addEventListener(type,scorePointer,true);
+  // 小标题 saves by itself when the field loses focus; Enter still saves at once.
+  document.addEventListener('focusout',event=>{if(event.target.id==='diary-title-input'&&notesVisible())void diaryTitle.save();});
   document.addEventListener('click',event=>{
     // Any day header whose date is the title (碎碎念, 待办 …): a tap on the title opens the calendar.
     const field=event.target.matches?.('.notes-date-label input[type=date], .ui-day-label input[type=date], .ui-day-label input[type=month]')?event.target:null;
     if(field&&typeof field.showPicker==='function'){try{field.showPicker();}catch{/* the browser opens it itself */}}
+  });
+  document.addEventListener('submit',event=>{
+    if(event.target.id!=='diary-title-form')return;
+    event.preventDefault();void diaryTitle.save();
+  });
+  document.addEventListener('click',event=>{
+    if(notesVisible()&&!notesRefreshPaused&&event.target.closest('[data-diary-title-login]'))diaryTitle.login();
   });
   registerConflictDraftGuard(createNoteConflictDraftGuard({getStores: () => entryStores, getIdentity: notesIdentityNow,
     getComposing: id => floatingComposingId === id ||

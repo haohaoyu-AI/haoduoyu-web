@@ -24,7 +24,7 @@ async function fixture(mode = 'ok', drafts = new Map()) {
   run(`
     state.me = {id:'one', publicBusiness:true}; state.page = 'notes'; state.recordingLibrary = true;
     voicePaint = voiceScheduleWarm = haptic = paintDailyNotesPage = registerDailyNotesEvents = () => {};
-    readNoteLabels = suggestForNote = async () => {};
+    readNoteLabels = readDailyScore = diaryTitle.load = suggestForNote = async () => {};
     recordingLibraryHooks().archiveHeld = async row => calls.audio.push(row);
     getOfflineRuntime = () => ({
       state: {scope:state.me.id},
