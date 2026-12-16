@@ -61,7 +61,7 @@ test('manifest MIME, default-hidden update UI and the API-independent entrypoint
   const response=await request('/manifest.webmanifest');
   assert.equal(response.headers.get('Content-Type'),'application/manifest+json; charset=utf-8');
   const manifest=await response.json();assert.equal(manifest.name,'好多鱼');assert.equal(manifest.scope,'/');
-  assert.equal(manifest.start_url,'/?page=todos');assert.ok(manifest.icons.some(icon=>icon.src==='/favicon.svg'));
+  assert.equal(manifest.start_url,'/?page=todos');assert.ok(manifest.icons.some(icon=>new URL(icon.src,'https://x.invalid').pathname==='/favicon.svg'));
   const index=await read('public/index.html');assert.ok(!index.includes('sw-update-notice'));
   const main=await read('web/main.mjs');assert.match(main,/import \{ startServiceWorker \} from "\.\/offline\/sw-client\.mjs"/);
   assert.match(main,/registerEvents\(\);\s*startServiceWorker\(\);\s*init\(\);/);

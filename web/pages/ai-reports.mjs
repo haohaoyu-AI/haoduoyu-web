@@ -131,7 +131,9 @@ export function paintAiReports(items, error = '', loading = false, selectedDate 
 export function paintAiDailyReminders(data, error = '', loading = false) {
   const root = document.querySelector('#ai-reports');
   if (!root) return;
-  root.querySelector('#ai-reminder-status').textContent = error || (loading ? '正在读取工作提醒…' : '');
+  const status = root.querySelector('#ai-reminder-status');
+  status.textContent = error || (loading ? '正在读取工作提醒…' : '');
+  status.classList?.toggle?.('hdy-wait', !error && loading);
   const items = visibleWorkReminders(data?.items || []);
   const date = data?.date || dailyNotesToday(), day = date === dailyNotesToday() ? `今天 · ${reportDayTitle(date)}` : reportDayTitle(date);
   const open = openDecisionCount(items);
@@ -151,7 +153,7 @@ export function paintAiDailyReminders(data, error = '', loading = false) {
 export function paintDecisionHistory(days, {loading = false, error = ''} = {}) {
   const box = document.querySelector('#ai-decision-history');
   if (!box) return;
-  box.innerHTML = error ? `<p class="body-summary-error">${e(error)}</p>` : loading ? '<p class="muted">正在读取…</p>' :
+  box.innerHTML = error ? `<p class="body-summary-error">${e(error)}</p>` : loading ? '<p class="muted hdy-wait">正在读取…</p>' :
     decisionHistory(days);
 }
 
@@ -225,6 +227,7 @@ export function paintOnePager(items, {loading = false, error = '', legacy = fals
   const box = document.querySelector('#ai-reports #ai-onepage'), status = document.querySelector('#ai-reports #ai-onepage-status');
   if (!box || !status) return;
   const row = (items || []).filter(isOnePager).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+  status.classList?.toggle?.('hdy-wait', !error && loading);
   status.textContent = error || (loading ? '正在读取一页纸…' : row ? (legacy ? '这是旧版，尚未同步 Drive 新版。' : '') : '还没有');
   if (!row) { box.innerHTML = ''; return; }
   const when = new Date(row.created_at), writer = String(row.author).replace(/^一页纸[\s·|｜:：（(-]*/, '').replace(/[）)]$/, '');

@@ -90,7 +90,7 @@ export function renderIdeas(state = view) {
   return (site.diaryPage ? notesTabs('ideas') : '') + ideasContent(state);
 }
 function ideasContent(state) {
-  if (!state.loaded && !state.error) return '<section class="ideas-page" aria-busy="true"><p class="muted">正在读取想法池…</p></section>';
+  if (!state.loaded && !state.error) return '<section class="ideas-page" aria-busy="true"><p class="muted hdy-wait">正在读取想法池…</p></section>';
   if (state.error) return `<section class="ideas-page"><p class="form-message" role="alert">${e(state.error)}</p>
 <button class="btn" type="button" data-action="ideas-reload">重新读取</button></section>`;
   const counts = Object.fromEntries(FILTERS.map(([id]) => [id, state.items.filter(item => inFilter(item, id)).length]));
@@ -172,7 +172,7 @@ export function openIdeaTodo(id) {
 <p class="muted idea-todo-source">来自想法：${e(ideaTitle(item.text))}</p>
 <label for="idea-todo-text">待办内容</label>
 <input class="input" id="idea-todo-text" name="text" maxlength="500" required value="${e(todoTextFor(item.text))}" autocomplete="off">
-<p class="muted idea-todo-ai" role="status">AI 正在帮你精简成一句话…</p>
+<p class="muted idea-todo-ai hdy-wait" role="status">AI 正在帮你精简成一句话…</p>
 <fieldset class="idea-todo-when"><legend>什么时候做</legend>
 <label><input type="radio" name="when" value="future" checked> 未来待办（先不定日子）</label>
 <label><input type="radio" name="when" value="${today}"> 今天</label>
@@ -198,7 +198,7 @@ async function condense(id, text) {
     }
   } catch { note = ""; }
   const status = form()?.querySelector(".idea-todo-ai");
-  if (status) { status.textContent = note; status.hidden = !note; }
+  if (status) { status.textContent = note; status.hidden = !note; status.classList?.remove?.("hdy-wait"); }
 }
 // 转成待办 for a plain 碎碎念 (from its ⋯): the same form, with nothing to link afterwards.
 export function openNoteTodo(text) {
@@ -207,7 +207,7 @@ export function openNoteTodo(text) {
 <p class="muted idea-todo-source">来自碎碎念：${e(ideaTitle(text).slice(0, 60))}</p>
 <label for="idea-todo-text">待办内容</label>
 <input class="input" id="idea-todo-text" name="text" maxlength="500" required value="${e(todoTextFor(text))}" autocomplete="off">
-<p class="muted idea-todo-ai" role="status">AI 正在帮你精简成一句话…</p>
+<p class="muted idea-todo-ai hdy-wait" role="status">AI 正在帮你精简成一句话…</p>
 <fieldset class="idea-todo-when"><legend>什么时候做</legend>
 <label><input type="radio" name="when" value="${today}" checked> 今天</label>
 <label><input type="radio" name="when" value="${tomorrow}"> 明天</label>

@@ -59,6 +59,7 @@ function paintTodo(view) {
   const day = todoDay(bjtDate());
   view.head.querySelector('time').textContent = day.date;
   view.todoMessage.textContent = day.error || (!day.loaded && day.loading ? '正在读取待办…' : '');
+  view.todoMessage.classList?.toggle?.('hdy-wait', !day.error && !day.loaded && Boolean(day.loading));
   const fragment = view.doc.createDocumentFragment();
   for (const item of day.items) {
     const removal = day.removals.get(item.id);
@@ -123,6 +124,7 @@ function paintNotes(view, composing) {
   view.noteMessage.textContent = item?.error || snap?.error || page?.error || snap?.draftError || snap?.labelError ||
     (previousDate ? `此草稿属于 ${item.date}，请在原日期处理；点击“写一条”可继续今日记录。` :
       !page?.loaded ? '正在读取碎碎念…' : !page.canEdit ? '当前身份为只读。' : item?.phase === 'queued' ? '已存本机，待同步。' : '');
+  view.noteMessage.classList?.toggle?.('hdy-wait', view.noteMessage.textContent === '正在读取碎碎念…');
 }
 function bindOfflineStatus(view, active) {
   let unsubscribe = () => {};

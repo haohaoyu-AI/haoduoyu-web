@@ -1022,7 +1022,7 @@ function olderFooter(list) {
   const foot = node('div', 'notes-tl-more'), state = historyOlderState;
   const last = [...historyOlder.keys()].at(-1) || historyMonth;
   if (state.done) { foot.append(node('p', '', '更早没有记录了。')); return foot; }
-  if (state.loading) { foot.append(node('p', '', `正在读 ${Number(state.loading.slice(5))}月…`)); return foot; }
+  if (state.loading) { foot.append(node('p', 'hdy-wait', `正在读 ${Number(state.loading.slice(5))}月…`)); return foot; }
   if (state.error) foot.append(node('p', '', state.error));
   let next = '';
   try { next = shiftNoteMonth(last, -1); } catch { foot.append(node('p', '', '更早没有记录了。')); return foot; }
@@ -1093,7 +1093,7 @@ function paintHistoryCards(root, list, label, shown, order) {
     for (const month of months) {
       const days = historyNeighbors.get(month);
       if (days === 'loading') {
-        list.replaceChildren(node('p', 'notes-cards-loading', '正在按周汇总…'));
+        list.replaceChildren(node('p', 'notes-cards-loading hdy-wait', '正在按周汇总…'));
         return rows;
       }
       if (days) {

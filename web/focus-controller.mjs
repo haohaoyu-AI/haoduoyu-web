@@ -157,7 +157,7 @@ function statsBlock() {
     `type="button" data-action="focus-stats-period" data-period="${value}" aria-pressed="${value === period}">${label}</button>`).join("");
   const ready = data && data.period === period;
   const body = ready ? `<p class="focus-stats-sum">${period === "week" ? "本周" : "本月"}合计 <b>${e(formatDuration(data.total_seconds))}</b></p>${bars(data)}`
-    : `<p class="muted focus-stats-sum">${error ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>`;
+    : `<p class="muted focus-stats-sum${error ? "" : " hdy-wait"}">${error ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>`;
   return `<section class="focus-stats" aria-label="专注统计"><p class="focus-stats-label">今天合计</p>
 <p class="focus-stats-today" data-focus-today>${e(formatDuration(todayTotal()))}</p>
 <div class="focus-chips focus-stats-tabs" role="group" aria-label="统计范围">${tabs}</div>${body}

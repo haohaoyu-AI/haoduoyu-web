@@ -46,7 +46,7 @@ async function loadWeekly({silent = false} = {}) {
   const session = runtime.sessionEpoch, current = () => session === runtime.sessionEpoch && state.page === 'ai-reports';
   const previous = weeklyRead;
   weeklyRead = {session, loaded:false};
-  if (!silent) status.textContent = '正在读取周报…';
+  if (!silent) { status.textContent = '正在读取周报…'; status.classList?.add?.('hdy-wait'); }
   try {
     const reports = await readAllReviewReports(current);
     if (!reports || !current()) return;
@@ -54,11 +54,13 @@ async function loadWeekly({silent = false} = {}) {
     const live = document.querySelector('#ai-reports #ai-weekly-list');
     if (!live) return;
     if (!silent || previous?.html !== html) live.innerHTML = html;
-    document.querySelector('#ai-reports #ai-weekly-status').textContent = html ? '' : '还没有周报，小小鱼每周日写。';
+    const shown = document.querySelector('#ai-reports #ai-weekly-status');
+    shown?.classList?.remove?.('hdy-wait'); shown.textContent = html ? '' : '还没有周报，小小鱼每周日写。';
     weeklyRead = {session, loaded:true, html};
   } catch (error) {
     weeklyRead = null;
-    if (!silent && current()) document.querySelector('#ai-reports #ai-weekly-status').textContent = error.message || '周报读取失败，请稍后重试。';
+    const shown = document.querySelector('#ai-reports #ai-weekly-status');
+    if (!silent && current()) { shown?.classList?.remove?.('hdy-wait'); shown.textContent = error.message || '周报读取失败，请稍后重试。'; }
   }
 }
 

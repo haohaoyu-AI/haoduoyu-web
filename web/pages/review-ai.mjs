@@ -60,7 +60,7 @@ function notice(ai, feature) {
   return message ? `<p class="review-ai-message${message.error ? ' is-error' : ''}" role="${message.error ? 'alert' : 'status'}">${e(message.text)}</p>` : '';
 }
 function unavailable(ai) {
-  if (!ai || ai.status === 'loading') return '<p class="review-note" role="status">正在读取 AI 结果…</p>';
+  if (!ai || ai.status === 'loading') return '<p class="review-note hdy-wait" role="status">正在读取 AI 结果…</p>';
   if (ai.status === 'error') return `<p class="review-ai-message is-error" role="alert">${e(ai.error || 'AI 结果读取失败')} ${button('重试', 'reload')}</p>`;
   if (!ai.data?.configured) return '<p class="review-note">服务器还没有配置 API 密钥和默认模型，AI 功能暂不可用。</p>';
   return '';
@@ -102,7 +102,7 @@ export function renderExperiments(data, vm, {compact = false} = {}) {
 }
 function weeklySection(vm) {
   const ai = vm.ai;
-  if (!ai || ai.status === 'loading') return '<p class="review-note">正在读取历史周报…</p>';
+  if (!ai || ai.status === 'loading') return '<p class="review-note hdy-wait">正在读取历史周报…</p>';
   if (ai.status === 'error') return `<p class="review-ai-message is-error" role="alert">${e(ai.error || '历史周报读取失败')} ${button('重试', 'reload')}</p>`;
   const reports = ai.data?.weekly || [];
   const body = report => `<div class="review-markdown review-weekly-body">${renderReviewMarkdown(report.summary_md || '')}</div>
@@ -177,7 +177,7 @@ function smallHint(chosen, models) {
   return pick ? ` 建议选小模型，比如 ${e(pick)}，更快也更省。` : ' 建议选名字带 mini 的小模型，更快也更省。';
 }
 export function renderAiSettings(ai) {
-  if (!ai || ai.status === 'loading') return '<section id="ai-settings" class="ai-settings"><p role="status">正在读取 AI 设置…</p></section>';
+  if (!ai || ai.status === 'loading') return '<section id="ai-settings" class="ai-settings"><p class="hdy-wait" role="status">正在读取 AI 设置…</p></section>';
   if (ai.status === 'error') return `<section id="ai-settings" class="ai-settings"><p role="alert">${e(ai.error || '读取失败')}</p>${button('重试',
     'reload')}</section>`;
   const data = ai.data, draft = ai.draft || data.settings, models = ai.models || [];
