@@ -488,22 +488,15 @@ function openCategoryNotes(category, expected) {
   stores.entries = entries;
   return stores;
 }
-// 还是同一个人，只是这会儿才知道本机数据归哪一份：正看着的标签页、选好的月份和标签都不动。
-const onlyScopeArrived = (before, next) => {
-  const [a, b] = [before, next].map(value => value ? JSON.parse(value) : []);
-  return a.length > 0 && a[3] === '' && a.slice(0, 3).join() === b.slice(0, 3).join();
-};
 function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = true) {
   const next = notesIdentityNow();
   if (notesIdentity !== next) {
-    const same = onlyScopeArrived(notesIdentity, next);
     for (const store of [...notesStores.values(), ...entryStores.values()]) store.dispose();
     notesStores.clear(); entryStores.clear(); editorViews.clear(); notesIdentity = next;
     notesConfirmDate = ''; notesConfirmEntry = ''; notesRefreshPaused = false; notesDraftError = ''; notesDraftRevision++;
-    if (!same) { notesView = 'today'; historyMonth = ''; historyDate = ''; notesSelectedLabel = '生活'; }
-    historyDays = new Map(); historySequence++; historyActiveLoad = null;
+    notesView = 'today'; historyMonth = ''; historyDate = ''; historyDays = new Map(); historySequence++; historyActiveLoad = null;
     historyNeighbors = new Map();
-    notesLabels = []; notesArchivedLabels = []; notesLabelsVerified = false;
+    notesSelectedLabel = '生活'; notesLabels = []; notesArchivedLabels = []; notesLabelsVerified = false;
     notesLabelIntent = null; notesArchiveIntent = null; notesLabelBusy = false; notesLabelMessage = ''; notesLabelSequence++;
     notesActiveCategory = ''; floatingNoteId = ''; floatingNoteDate = ''; floatingNoteCategory = 'life'; floatingComposingId = '';
   }
