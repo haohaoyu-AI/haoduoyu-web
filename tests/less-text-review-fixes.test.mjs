@@ -44,22 +44,44 @@ test('今天也搜到：先并上、去重再排；旧的在上时今天在最�
   assert.equal(full.items[0].id, 'd1');
 });
 
-test('没日期的不管哪种顺序都在最后；断网时照样排，提示「没找全」留着', () => {
+test('没日期的不管哪种顺序都在最后；断网没找全时照新到旧、不放排序钮，提示「没找全」留着', () => {
   const items = [...diaries(3), {id: 'undated', date: null}];
   assert.deepEqual(ids(localSearchPage({items, complete: true, order: 'asc', limit: 50})), ['d1', 'd2', 'd3', 'undated']);
   const offline = localSearchPage({items, complete: false, partial: 'offline', order: 'asc', limit: 50});
   assert.equal(offline.partial, 'offline');
-  assert.deepEqual(ids(offline), ['d1', 'd2', 'd3', 'undated']);
+  assert.deepEqual(ids(offline), ['d3', 'd2', 'd1', 'undated']);
+  assert.equal(offline.sortable, false);
+  assert.equal(offline.order, 'desc');
+  const loading = localSearchPage({items, complete: false, partial: 'loading', order: 'asc', limit: 50});
+  assert.equal(loading.sortable, false, '手机里先给的、还在问网站时也不排');
   assert.deepEqual(ordered(items, 'desc'), items);
 });
 
-test('网站上搜到的：没翻完不排、不放按钮；翻完了照样排', () => {
+test('网站上一次就拿全的照记住的顺序；没拿全不排、不放按钮', () => {
   const half = siteSearchPage({items: diaries(65).slice(0, 50), total: 65, next: 50}, null, 'asc');
   assert.equal(half.sortable, false);
   assert.equal(half.items[0].id, 'd65');
   const all = siteSearchPage({items: diaries(65), total: 65, next: null}, null, 'asc');
   assert.equal(all.sortable, true);
+  assert.equal(all.order, 'asc');
   assert.deepEqual(ids(all).slice(0, 3), ['d1', 'd2', 'd3']);
+});
+
+test('记住「旧的在上」时网站搜索翻页：「查看更多」只往下接，读过的位置不动，不漏不重；翻完要换由人点', () => {
+  const site = diaries(65);
+  // 和日记页一样：第一页 50 篇，点「查看更多」把后面的接上并记下 paged。
+  const first = {items: site.slice(0, 50), total: 65, next: 50};
+  const page1 = siteSearchPage(first, null, 'asc');
+  assert.deepEqual(ids(page1), Array.from({length: 50}, (_, i) => 'd' + (65 - i)), '第一页照网站的新到旧');
+  const appended = {items: first.items.concat(site.slice(50)), total: 65, next: null, paged: true};
+  const page2 = siteSearchPage(appended, null, 'asc');
+  assert.deepEqual(ids(page2).slice(0, 50), ids(page1), '翻页后读过的 50 篇位置一篇不动');
+  assert.deepEqual(ids(page2).slice(50), Array.from({length: 15}, (_, i) => 'd' + (15 - i)), '接着往下就是 15、14…1');
+  assert.equal(new Set(ids(page2)).size, 65, '不漏不重');
+  assert.equal(page2.sortable, true, '翻完放排序钮');
+  assert.equal(page2.order, 'desc', '排序钮照眼前的新到旧亮');
+  const flipped = siteSearchPage({...appended, order: 'asc'}, null, 'asc');
+  assert.deepEqual(ids(flipped).slice(0, 3), ['d1', 'd2', 'd3'], '人点了才换成旧的在上');
 });
 
 test('日记页接的是新的搜索一页，不再先倒一次再倒一次', () => {
@@ -67,6 +89,8 @@ test('日记页接的是新的搜索一页，不再先倒一次再倒一次', ()
   assert.match(source, /localSearchPage\(/);
   assert.match(source, /siteSearchPage\(/);
   assert.doesNotMatch(source, /function localFound/);
+  assert.match(source, /items:view\.found\.items\.concat\(data\.items\), paged:true/, '翻页拿到的标上 paged');
+  assert.match(read('web/pages/diary.mjs'), /orderButton\(data\.order \|\| order,/, '排序钮照这一页实际的顺序亮');
 });
 
 function useStorage() {

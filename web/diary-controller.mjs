@@ -179,7 +179,8 @@ function keepToday(view) {
 async function readSearch(view,signal,append) {
   if (append) {
     const data = await diaryList({q:view.query, offset:view.found.next},signal);
-    view.found = {...data, items:view.found.items.concat(data.items)};
+    // 翻页拿到的只往下接；这一轮不再套记住的顺序，免得接上以后整张单子掉头。
+    view.found = {...data, items:view.found.items.concat(data.items), paged:true};
     return;
   }
   view.local = await searchBook(view.query);
@@ -400,7 +401,9 @@ async function diaryAction(view,target,event) {
   }
   if (dj === 'retry') return paint(view);
   if (dj === 'order') {
-    view.order = saveOrder(diaryOrderKey,view.order === 'asc' ? 'desc' : 'asc');
+    // 照眼前实际的顺序换；翻页才拿全的这一轮也跟着换。
+    view.order = saveOrder(diaryOrderKey,(view.data?.order || view.order) === 'asc' ? 'desc' : 'asc');
+    if (view.mode === 'search' && view.found) view.found.order = view.order;
     drawView(view);
     $('[data-dj="order"]',view.root)?.focus();
     return;

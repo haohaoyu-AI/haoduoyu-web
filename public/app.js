@@ -13576,15 +13576,24 @@ var init_note_label_pins = __esm({
 
 // web/diary-order.mjs
 function localSearchPage({ items = [], complete = false, partial = "", hit: hit2 = null, order = "desc", limit }) {
-  const all = ordered2(withHit(items, hit2), order);
-  return { items: all.slice(0, limit), total: all.length, next: all.length > limit ? limit : null, partial: complete ? "" : partial, sortable: true };
+  const shown2 = complete ? order : "desc", all = ordered2(withHit(items, hit2), shown2);
+  return {
+    items: all.slice(0, limit),
+    total: all.length,
+    next: all.length > limit ? limit : null,
+    partial: complete ? "" : partial,
+    sortable: complete,
+    order: shown2
+  };
 }
 function siteSearchPage(found, hit2, order) {
-  const merged = withHit(found.items, hit2), sortable = found.next == null;
+  const merged = withHit(found.items, hit2), done3 = found.next == null;
+  const shown2 = !done3 ? "desc" : found.paged ? found.order || "desc" : order;
   return {
     ...found,
-    items: sortable ? ordered2(merged, order) : merged,
-    sortable,
+    items: ordered2(merged, shown2),
+    sortable: done3,
+    order: shown2,
     ...found.total == null ? {} : { total: found.total + merged.length - found.items.length }
   };
 }
@@ -14651,7 +14660,7 @@ function diarySearch({ query, order }, data3) {
   const years = items.filter((item) => item.date).map((item) => item.date.slice(0, 4));
   const span = [...years].sort(), range2 = span.length && next == null && !partial ? [.../* @__PURE__ */ new Set([span[0], span.at(-1)])].join("—") + " 年" : "";
   const [found, hint2] = partial === "loading" ? ["先找到 " + total + " 篇", "正在找其余的…"] : partial ? ["手机里找到 " + total + " 篇", "没连上网站，没找全"] : ["找到 " + total + (next == null || data3.total != null ? "" : "+") + " 篇", range2];
-  return heading(found, hint2, data3.sortable === false ? "" : orderButton(order, items.length)) + items.map((item) => hit(item, query)).join("") + more(data3) + retryLine(data3);
+  return heading(found, hint2, data3.sortable === false ? "" : orderButton(data3.order || order, items.length)) + items.map((item) => hit(item, query)).join("") + more(data3) + retryLine(data3);
 }
 function diaryMonths({ today: today2, year, month, order }, data3) {
   const { months, items } = data3;
@@ -14872,7 +14881,7 @@ function keepToday(view4) {
 async function readSearch(view4, signal, append) {
   if (append) {
     const data3 = await diaryList({ q: view4.query, offset: view4.found.next }, signal);
-    view4.found = { ...data3, items: view4.found.items.concat(data3.items) };
+    view4.found = { ...data3, items: view4.found.items.concat(data3.items), paged: true };
     return;
   }
   view4.local = await searchBook(view4.query);
@@ -15124,7 +15133,8 @@ async function diaryAction(view4, target, event) {
   }
   if (dj === "retry") return paint(view4);
   if (dj === "order") {
-    view4.order = saveOrder(diaryOrderKey, view4.order === "asc" ? "desc" : "asc");
+    view4.order = saveOrder(diaryOrderKey, (view4.data?.order || view4.order) === "asc" ? "desc" : "asc");
+    if (view4.mode === "search" && view4.found) view4.found.order = view4.order;
     drawView(view4);
     $('[data-dj="order"]', view4.root)?.focus();
     return;

@@ -173,7 +173,7 @@ export function diarySearch({query, order}, data) {
   const [found,hint] = partial === 'loading' ? ['先找到 ' + total + ' 篇','正在找其余的…'] :
     partial ? ['手机里找到 ' + total + ' 篇','没连上网站，没找全'] :
       ['找到 ' + total + (next == null || data.total != null ? '' : '+') + ' 篇',range];
-  return heading(found,hint,data.sortable === false ? '' : orderButton(order,items.length)) +
+  return heading(found,hint,data.sortable === false ? '' : orderButton(data.order || order,items.length)) +
     items.map(item => hit(item, query)).join('') + more(data) + retryLine(data);
 }
 export function diaryMonths({today,year,month,order}, data) {
