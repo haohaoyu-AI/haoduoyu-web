@@ -240,6 +240,36 @@ test('手机里真有的读取等 10 秒，没有存货的、发碎碎念前的�
   }
 });
 
+test('发碎碎念前还在等网站：随时能取消，字和标签留着；晚到的答复不会再发出去，再点一次发送才发、只发一条',async()=>{
+  for(const late of ['答复到了','一直没连上']) {
+    const app=page('http://localhost/?page=notes');Object.assign(app.context,{TextEncoder,row:note(1,'',['读书'])});
+    app.run(`state.me={id:'public',publicBusiness:true};var asks=[],sent=[],held=[];
+      apiNetwork=(path,options={})=>{
+        if(options.method==='PUT'){sent.push(options.body.text);return new Promise(resolve=>{held.put=()=>resolve({...row,...options.body,version:1,labels_version:3});});}
+        return new Promise((resolve,reject)=>{asks.push({ok:()=>resolve({category:'life',date:'${date}',entries:[],can_edit:true,labels_version:3}),
+          no:()=>reject(Object.assign(new Error('没连上'),{code:'NETWORK_UNAVAILABLE'}))});});};
+      api=async(path,options={})=>{if(options.method)sent.push('排队:'+options.body.text);return {};};
+      var way=dailyNotesTransport('life',notesIdentityNow(),()=>{});
+      var store=createNoteEntriesStore({category:'life',manualSave:true,multiLabels:true,load:async()=>({}),loadEntry:async()=>({}),loadOperation:async()=>({}),
+        put:(id,body,options)=>way.noteWrite('/note-entries/'+id,{...options,method:'PUT',body}),remove:async()=>{},restore:async()=>{},
+        uuid:()=>row.id,setTimer:()=>1,clearTimer(){},onChange(){},onSaved(){}});
+      store.page('${date}').loaded=store.page('${date}').canEdit=true;dailyNotesToday=()=>'${date}';
+      var item=store.start('${date}',{labels:['读书']});store.edit(item.id,'合成的字');`);
+    void app.run('store.save(item.id)');await settle(2);
+    assert.deepEqual([app.run('noteSendWaiting(item)'),app.run('asks.length'),app.run('sent.length')],[true,1,0],'还在等，什么都没发');
+    assert.equal(app.run('store.cancelWaiting(item.id)'),true);
+    assert.deepEqual(JSON.parse(app.run('JSON.stringify([item.draft,item.labels,item.dirty,item.pending,item.phase])')),['合成的字',['读书'],true,null,'dirty']);
+    app.run(late==='答复到了'?'asks[0].ok()':'asks[0].no()');await settle();
+    assert.equal(app.run('sent.length'),0,late+'：取消过的不发、也不排队');
+
+    void app.run('store.save(item.id)');await settle(2);app.run('asks[1].ok()');await settle();
+    assert.deepEqual([...app.run('sent')],['合成的字']);
+    assert.deepEqual([app.run('noteSendWaiting(item)'),app.run('store.cancelWaiting(item.id)')],[false,false],'写请求出了门就不能再取消');
+    app.run('held.put()');await settle();
+    assert.deepEqual([app.run('item.phase'),app.run('sent.length')],['saved',1]);
+  }
+});
+
 test('刚打开、身份还没核实完：录音开关按待确认算，说的话先在手机里留原声；核实后照网站的来',async()=>{
   for(const where of ['notes','diary','todos']) {
     const app=page('http://localhost/?page='+where,{...saved,diaryPage:true});let answer;

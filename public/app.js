@@ -11608,225 +11608,6 @@ var init_notes_editor_view = __esm({
   }
 });
 
-// web/pages/note-suggest.mjs
-function setNoteSuggestRepaint(callback) {
-  repaint = callback;
-}
-function whenLabel(todo, today2 = bjtDate()) {
-  if (todo.when === "day" && todo.date) return smartDayLabel(todo.date, today2);
-  if (todo.when === "deadline" && todo.due_date) return `${Number(todo.due_date.slice(5, 7))}/${Number(todo.due_date.slice(8))} 之前`;
-  return FUTURE[todo.when] || "今天";
-}
-async function suggestForNote(item, labels4) {
-  const text = String(item?.serverText ?? item?.draft ?? "").trim(), key = `${item?.id}:${item?.version}`;
-  if (!item?.id || [...text].length < 4 || readings.get(item.id)?.key === key) return;
-  const reading = { key, status: "reading", todo: null, todos: [], picked: [], labels: [], idea: "", done: {}, error: "" };
-  readings.set(item.id, reading);
-  repaint();
-  try {
-    const data3 = await api("/note-suggest", { method: "POST", body: { text, labels: labels4, current: item.labels || [] } });
-    if (readings.get(item.id) !== reading) return;
-    const todos = Array.isArray(data3.todos) ? data3.todos.filter((todo) => todo?.text) : data3.todo ? [data3.todo] : [];
-    const idea = typeof data3.idea === "string" && !(item.labels || []).includes(IDEA_LABEL) ? data3.idea.trim() : "";
-    if (!data3.needs_model || !todos.length && !data3.labels?.length && !idea) {
-      readings.delete(item.id);
-      repaint();
-      return;
-    }
-    Object.assign(reading, {
-      status: "ready",
-      todo: todos.length === 1 ? todos[0] : null,
-      todos: todos.length > 1 ? todos : [],
-      picked: todos.map(() => true),
-      labels: data3.labels || [],
-      idea
-    });
-  } catch {
-    readings.delete(item.id);
-  }
-  repaint();
-}
-function paintNoteSuggestion(node4, item) {
-  const reading = readings.get(item.id);
-  let box = node4.querySelector(":scope > .note-suggest");
-  if (!reading || item.deleted) {
-    box?.remove();
-    return;
-  }
-  if (!box) {
-    box = document.createElement("div");
-    box.className = "note-suggest";
-    box.setAttribute("role", "status");
-    node4.append(box);
-  }
-  const inPool = (item.labels || []).includes(IDEA_LABEL);
-  const key = JSON.stringify([reading.status, reading.done, reading.error, reading.busy, reading.picked, inPool]);
-  if (box.dataset.key === key) return;
-  box.dataset.key = key;
-  const make = (tag2, className, text) => {
-    const node5 = document.createElement(tag2);
-    node5.className = className;
-    if (text) node5.textContent = text;
-    return node5;
-  };
-  const head = make("p", "note-suggest-head", reading.status === "reading" ? "AI 正在看这条…" : "AI 看了这条");
-  if (reading.status !== "reading") {
-    const close = make("button", "note-suggest-close", "×");
-    close.type = "button";
-    close.dataset.noteSuggest = "dismiss";
-    close.dataset.noteSuggestId = item.id;
-    close.setAttribute("aria-label", reading.done.todo || reading.done.labels ? "关闭" : "忽略");
-    head.append(close);
-  }
-  const parts2 = [head];
-  const row = (tag2, text, when, action, label, done3) => {
-    const line = make("div", "note-suggest-item");
-    const body5 = make("span", "note-suggest-text", text);
-    if (when) body5.append(make("em", "", when));
-    line.append(make("span", "note-suggest-tag", tag2), body5);
-    if (done3) line.append(make("span", "note-suggest-done", done3));
-    else {
-      const button3 = make("button", "note-suggest-btn", label);
-      button3.type = "button";
-      button3.disabled = Boolean(reading.busy);
-      button3.dataset.noteSuggest = action;
-      button3.dataset.noteSuggestId = item.id;
-      line.append(button3);
-    }
-    parts2.push(line);
-  };
-  if (reading.status !== "reading") {
-    if (reading.todo) {
-      const text = reading.todo.inferred ? `要不要${reading.todo.text}？` : reading.todo.text;
-      const when = reading.todo.inferred && reading.todo.when === "none" ? "" : whenLabel(reading.todo);
-      row(reading.todo.inferred ? "灵感" : "待办", text, when, "todo", "加到待办", reading.done.todo ? `✓ 已加到 ${reading.done.todo}` : "");
-    }
-    if (reading.todos.length) {
-      const list3 = make("div", "note-suggest-list");
-      reading.todos.forEach((todo, index) => {
-        const line = make("div", "note-suggest-item note-suggest-pick");
-        const on = reading.picked[index] !== false, added = reading.done.todos?.[index];
-        if (added) line.append(make("span", "note-suggest-done", "✓"));
-        else {
-          const pick = make("button", "note-suggest-check", on ? "☑" : "☐");
-          pick.type = "button";
-          pick.disabled = Boolean(reading.busy || reading.done.todos);
-          pick.setAttribute("aria-pressed", String(on));
-          pick.setAttribute("aria-label", (on ? "不要 " : "要 ") + todo.text);
-          pick.dataset.noteSuggest = "pick";
-          pick.dataset.noteSuggestId = item.id;
-          pick.dataset.noteSuggestIndex = String(index);
-          line.append(pick);
-        }
-        const body5 = make("span", "note-suggest-text", todo.text);
-        body5.append(make("em", "", whenLabel(todo)));
-        line.append(body5);
-        list3.append(line);
-      });
-      const head2 = make("div", "note-suggest-item");
-      head2.append(make("span", "note-suggest-tag", "待办"), make("span", "note-suggest-text", `这段话里有 ${reading.todos.length} 件事`));
-      const count3 = reading.picked.filter(Boolean).length;
-      if (reading.done.todos) head2.append(make("span", "note-suggest-done", `✓ 已加 ${Object.keys(reading.done.todos).length} 件`));
-      else {
-        const button3 = make("button", "note-suggest-btn", count3 ? `加 ${count3} 件到待办` : "先勾要哪几件");
-        button3.type = "button";
-        button3.disabled = Boolean(reading.busy) || !count3;
-        button3.dataset.noteSuggest = "todos";
-        button3.dataset.noteSuggestId = item.id;
-        head2.append(button3);
-      }
-      parts2.push(head2, list3);
-    }
-    if (reading.labels.length) row("标签", reading.labels.join("、"), "", "labels", "贴上", reading.done.labels ? "✓ 已贴上" : "");
-    if (reading.idea) parts2.push(ideaRow(reading, item, inPool));
-    if (reading.error) parts2.push(make("p", "note-suggest-error", reading.error));
-  }
-  box.replaceChildren(...parts2);
-}
-function ideaRow(reading, item, inPool) {
-  const make = (tag2, className, text) => {
-    const node4 = document.createElement(tag2);
-    node4.className = className;
-    node4.textContent = text;
-    return node4;
-  };
-  const line = make("div", "note-suggest-item", "");
-  line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading.idea));
-  if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
-  else {
-    const button3 = make("button", "note-suggest-btn", "放进想法池");
-    button3.type = "button";
-    button3.disabled = Boolean(reading.busy);
-    button3.dataset.noteIdea = "add";
-    button3.dataset.noteId = item.id;
-    line.append(button3);
-  }
-  return line;
-}
-async function addTodo(todo) {
-  if (FUTURE[todo.when] || todo.when === "deadline") await addFutureTodo(todo);
-  else {
-    const date2 = todo.when === "day" && todo.date ? todo.date : bjtDate();
-    await api("/todos", { method: "POST", body: { id: crypto.randomUUID(), date: date2, text: todo.text } });
-  }
-  return FUTURE[todo.when] || todo.when === "deadline" ? `未来 · ${whenLabel(todo)}` : whenLabel(todo);
-}
-async function actOnNoteSuggestion(target, { relabel, current: current4 }) {
-  const id2 = target.dataset.noteSuggestId, reading = readings.get(id2), action = target.dataset.noteSuggest;
-  if (!reading || reading.busy) return;
-  if (action === "dismiss") {
-    readings.delete(id2);
-    repaint();
-    return;
-  }
-  if (action === "pick") {
-    const index = Number(target.dataset.noteSuggestIndex);
-    if (reading.done.todos || !Number.isInteger(index) || !reading.todos[index]) return;
-    reading.picked = reading.picked.map((on, at) => at === index ? !on : on);
-    repaint();
-    return;
-  }
-  reading.busy = true;
-  reading.error = "";
-  repaint();
-  try {
-    if (action === "todo" && reading.todo) {
-      reading.done = { ...reading.done, todo: await addTodo(reading.todo) };
-    } else if (action === "todos" && reading.todos.length) {
-      const added = { ...reading.addedTodos || {} };
-      try {
-        for (const [index, todo] of reading.todos.entries())
-          if (reading.picked[index] !== false && !added[index]) added[index] = await addTodo(todo);
-      } finally {
-        reading.addedTodos = added;
-      }
-      reading.done = { ...reading.done, todos: added };
-    } else if (action === "labels") {
-      const merged = [.../* @__PURE__ */ new Set([...current4(id2) || [], ...reading.labels])];
-      if (!await relabel(id2, merged)) throw new Error("标签没贴上，可以点「编辑」手动选");
-      reading.done = { ...reading.done, labels: true };
-    }
-  } catch (error2) {
-    reading.error = error2?.message || "没能完成，请稍后再试";
-  }
-  reading.busy = false;
-  repaint();
-}
-var IDEA_LABEL, readings, repaint, FUTURE;
-var init_note_suggest = __esm({
-  "web/pages/note-suggest.mjs"() {
-    init_api();
-    init_format();
-    init_unscheduled_todos();
-    init_todo_smart();
-    IDEA_LABEL = "想法池";
-    readings = /* @__PURE__ */ new Map();
-    repaint = () => {
-    };
-    FUTURE = { this_week: "本周", next_week: "下周", this_month: "本月", next_month: "下个月", every_week: "每周", every_month: "每月" };
-  }
-});
-
 // web/core/note-entries-state.mjs
 function validNoteLabel(value) {
   return typeof value === "string" && value.isWellFormed() && value === value.trim().normalize("NFC") && [...value].length >= 1 && [...value].length <= 32 && !/[\u0000-\u001f\u007f]/.test(value);
@@ -12320,6 +12101,27 @@ function createEntryRecoveryActions(context) {
   }
   return { restoreDraft, dropRestoredDraft };
 }
+function waitBeforeSend(operation2, emit2) {
+  const controller = new AbortController();
+  waitingSends.set(operation2, controller);
+  return { signal: controller.signal, leave() {
+    if (controller.signal.aborted) throw new DOMException("已取消发送", "AbortError");
+    if (waitingSends.delete(operation2)) emit2();
+  } };
+}
+function cancelWaiting(context, id2) {
+  const item = context.entry(id2), controller = waitingSends.get(item?.pending);
+  if (context.disposed || !controller) return false;
+  waitingSends.delete(item.pending);
+  item.pending = null;
+  item.manualSubmitted = null;
+  item.writeEpoch++;
+  controller.abort();
+  item.phase = "dirty";
+  item.error = "";
+  context.edit(id2, item.draft, { composing: item.composing });
+  return true;
+}
 function createEntryPersistActions(context) {
   const { category, page, entry, entries, emit: emit2, stopTimer } = context;
   const { uuid: uuid6, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified } = context.options;
@@ -12468,6 +12270,7 @@ function createEntryWritingActions(context) {
     schedule(item);
   }
   async function send(item, operation2) {
+    const waiting = operation2.kind === "put" && !operation2.uncertain && waitBeforeSend(operation2, emit2);
     stopTimer(item);
     item.pending = operation2;
     item.phase = "saving";
@@ -12476,7 +12279,7 @@ function createEntryWritingActions(context) {
     emit2();
     try {
       const body5 = { version: operation2.version, save_id: operation2.saveId };
-      const options3 = operation2.uncertain ? { offlineUnknown: true } : void 0;
+      const options3 = operation2.uncertain ? { offlineUnknown: true } : waiting ? { waiting } : void 0;
       const raw = operation2.kind === "delete" ? await remove(item.id, body5, options3) : operation2.kind === "restore" ? await restore(item.id, body5, options3) : await put(item.id, {
         ...body5,
         category: item.category,
@@ -12494,6 +12297,7 @@ function createEntryWritingActions(context) {
       await accepted(item, value, operation2);
       return value;
     } catch (error2) {
+      waitingSends.delete(operation2);
       if (context.disposed || item.pending !== operation2) return;
       if (localFailure(error2)) {
         item.pending = operation2.uncertain ? operation2 : null;
@@ -12683,6 +12487,7 @@ function createNoteEntriesStore(options3) {
     save,
     deleteEntry,
     restoreEntry,
+    cancelWaiting: (id2) => cancelWaiting(context, id2),
     reconcile,
     retryPending,
     useServer,
@@ -12693,7 +12498,7 @@ function createNoteEntriesStore(options3) {
     dispose
   };
 }
-var uuidPattern6, blocked, timestamp3, noteValue, persistedVersion, savedText, savedPhase, labelsOf, equalLabels, validLabels, validLegacyLabels, localFailure;
+var uuidPattern6, blocked, timestamp3, noteValue, persistedVersion, savedText, savedPhase, labelsOf, equalLabels, validLabels, validLegacyLabels, localFailure, waitingSends, noteSendWaiting;
 var init_note_entries_state = __esm({
   "web/core/note-entries-state.mjs"() {
     init_daily_notes_state();
@@ -12711,6 +12516,227 @@ var init_note_entries_state = __esm({
     validLabels = (labels4) => Array.isArray(labels4) && labels4.every(validNoteLabel) && new Set(labels4).size === labels4.length;
     validLegacyLabels = (labels4, category) => validLabels(labels4) && (category === "life" || labels4.length === 0) && labels4.every(validCustomNoteLabel);
     localFailure = (error2) => error2.localNotSaved === true || /^OFFLINE_(?:STORAGE|CACHE|INVALID|SCOPE)/.test(error2.code || "");
+    waitingSends = /* @__PURE__ */ new WeakMap();
+    noteSendWaiting = (item) => Boolean(item?.pending && waitingSends.has(item.pending));
+  }
+});
+
+// web/pages/note-suggest.mjs
+function setNoteSuggestRepaint(callback) {
+  repaint = callback;
+}
+function whenLabel(todo, today2 = bjtDate()) {
+  if (todo.when === "day" && todo.date) return smartDayLabel(todo.date, today2);
+  if (todo.when === "deadline" && todo.due_date) return `${Number(todo.due_date.slice(5, 7))}/${Number(todo.due_date.slice(8))} 之前`;
+  return FUTURE[todo.when] || "今天";
+}
+async function suggestForNote(item, labels4) {
+  const text = String(item?.serverText ?? item?.draft ?? "").trim(), key = `${item?.id}:${item?.version}`;
+  if (!item?.id || [...text].length < 4 || readings.get(item.id)?.key === key) return;
+  const reading = { key, status: "reading", todo: null, todos: [], picked: [], labels: [], idea: "", done: {}, error: "" };
+  readings.set(item.id, reading);
+  repaint();
+  try {
+    const data3 = await api("/note-suggest", { method: "POST", body: { text, labels: labels4, current: item.labels || [] } });
+    if (readings.get(item.id) !== reading) return;
+    const todos = Array.isArray(data3.todos) ? data3.todos.filter((todo) => todo?.text) : data3.todo ? [data3.todo] : [];
+    const idea = typeof data3.idea === "string" && !(item.labels || []).includes(IDEA_LABEL) ? data3.idea.trim() : "";
+    if (!data3.needs_model || !todos.length && !data3.labels?.length && !idea) {
+      readings.delete(item.id);
+      repaint();
+      return;
+    }
+    Object.assign(reading, {
+      status: "ready",
+      todo: todos.length === 1 ? todos[0] : null,
+      todos: todos.length > 1 ? todos : [],
+      picked: todos.map(() => true),
+      labels: data3.labels || [],
+      idea
+    });
+  } catch {
+    readings.delete(item.id);
+  }
+  repaint();
+}
+function paintNoteSuggestion(node4, item) {
+  const reading = readings.get(item.id);
+  let box = node4.querySelector(":scope > .note-suggest");
+  if (!reading || item.deleted) {
+    box?.remove();
+    return;
+  }
+  if (!box) {
+    box = document.createElement("div");
+    box.className = "note-suggest";
+    box.setAttribute("role", "status");
+    node4.append(box);
+  }
+  const inPool = (item.labels || []).includes(IDEA_LABEL);
+  const key = JSON.stringify([reading.status, reading.done, reading.error, reading.busy, reading.picked, inPool]);
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  const make = (tag2, className, text) => {
+    const node5 = document.createElement(tag2);
+    node5.className = className;
+    if (text) node5.textContent = text;
+    return node5;
+  };
+  const head = make("p", "note-suggest-head", reading.status === "reading" ? "AI 正在看这条…" : "AI 看了这条");
+  if (reading.status !== "reading") {
+    const close = make("button", "note-suggest-close", "×");
+    close.type = "button";
+    close.dataset.noteSuggest = "dismiss";
+    close.dataset.noteSuggestId = item.id;
+    close.setAttribute("aria-label", reading.done.todo || reading.done.labels ? "关闭" : "忽略");
+    head.append(close);
+  }
+  const parts2 = [head];
+  const row = (tag2, text, when, action, label, done3) => {
+    const line = make("div", "note-suggest-item");
+    const body5 = make("span", "note-suggest-text", text);
+    if (when) body5.append(make("em", "", when));
+    line.append(make("span", "note-suggest-tag", tag2), body5);
+    if (done3) line.append(make("span", "note-suggest-done", done3));
+    else {
+      const button3 = make("button", "note-suggest-btn", label);
+      button3.type = "button";
+      button3.disabled = Boolean(reading.busy);
+      button3.dataset.noteSuggest = action;
+      button3.dataset.noteSuggestId = item.id;
+      line.append(button3);
+    }
+    parts2.push(line);
+  };
+  if (reading.status !== "reading") {
+    if (reading.todo) {
+      const text = reading.todo.inferred ? `要不要${reading.todo.text}？` : reading.todo.text;
+      const when = reading.todo.inferred && reading.todo.when === "none" ? "" : whenLabel(reading.todo);
+      row(reading.todo.inferred ? "灵感" : "待办", text, when, "todo", "加到待办", reading.done.todo ? `✓ 已加到 ${reading.done.todo}` : "");
+    }
+    if (reading.todos.length) {
+      const list3 = make("div", "note-suggest-list");
+      reading.todos.forEach((todo, index) => {
+        const line = make("div", "note-suggest-item note-suggest-pick");
+        const on = reading.picked[index] !== false, added = reading.done.todos?.[index];
+        if (added) line.append(make("span", "note-suggest-done", "✓"));
+        else {
+          const pick = make("button", "note-suggest-check", on ? "☑" : "☐");
+          pick.type = "button";
+          pick.disabled = Boolean(reading.busy || reading.done.todos);
+          pick.setAttribute("aria-pressed", String(on));
+          pick.setAttribute("aria-label", (on ? "不要 " : "要 ") + todo.text);
+          pick.dataset.noteSuggest = "pick";
+          pick.dataset.noteSuggestId = item.id;
+          pick.dataset.noteSuggestIndex = String(index);
+          line.append(pick);
+        }
+        const body5 = make("span", "note-suggest-text", todo.text);
+        body5.append(make("em", "", whenLabel(todo)));
+        line.append(body5);
+        list3.append(line);
+      });
+      const head2 = make("div", "note-suggest-item");
+      head2.append(make("span", "note-suggest-tag", "待办"), make("span", "note-suggest-text", `这段话里有 ${reading.todos.length} 件事`));
+      const count3 = reading.picked.filter(Boolean).length;
+      if (reading.done.todos) head2.append(make("span", "note-suggest-done", `✓ 已加 ${Object.keys(reading.done.todos).length} 件`));
+      else {
+        const button3 = make("button", "note-suggest-btn", count3 ? `加 ${count3} 件到待办` : "先勾要哪几件");
+        button3.type = "button";
+        button3.disabled = Boolean(reading.busy) || !count3;
+        button3.dataset.noteSuggest = "todos";
+        button3.dataset.noteSuggestId = item.id;
+        head2.append(button3);
+      }
+      parts2.push(head2, list3);
+    }
+    if (reading.labels.length) row("标签", reading.labels.join("、"), "", "labels", "贴上", reading.done.labels ? "✓ 已贴上" : "");
+    if (reading.idea) parts2.push(ideaRow(reading, item, inPool));
+    if (reading.error) parts2.push(make("p", "note-suggest-error", reading.error));
+  }
+  box.replaceChildren(...parts2);
+}
+function ideaRow(reading, item, inPool) {
+  const make = (tag2, className, text) => {
+    const node4 = document.createElement(tag2);
+    node4.className = className;
+    node4.textContent = text;
+    return node4;
+  };
+  const line = make("div", "note-suggest-item", "");
+  line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading.idea));
+  if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
+  else {
+    const button3 = make("button", "note-suggest-btn", "放进想法池");
+    button3.type = "button";
+    button3.disabled = Boolean(reading.busy);
+    button3.dataset.noteIdea = "add";
+    button3.dataset.noteId = item.id;
+    line.append(button3);
+  }
+  return line;
+}
+async function addTodo(todo) {
+  if (FUTURE[todo.when] || todo.when === "deadline") await addFutureTodo(todo);
+  else {
+    const date2 = todo.when === "day" && todo.date ? todo.date : bjtDate();
+    await api("/todos", { method: "POST", body: { id: crypto.randomUUID(), date: date2, text: todo.text } });
+  }
+  return FUTURE[todo.when] || todo.when === "deadline" ? `未来 · ${whenLabel(todo)}` : whenLabel(todo);
+}
+async function actOnNoteSuggestion(target, { relabel, current: current4 }) {
+  const id2 = target.dataset.noteSuggestId, reading = readings.get(id2), action = target.dataset.noteSuggest;
+  if (!reading || reading.busy) return;
+  if (action === "dismiss") {
+    readings.delete(id2);
+    repaint();
+    return;
+  }
+  if (action === "pick") {
+    const index = Number(target.dataset.noteSuggestIndex);
+    if (reading.done.todos || !Number.isInteger(index) || !reading.todos[index]) return;
+    reading.picked = reading.picked.map((on, at) => at === index ? !on : on);
+    repaint();
+    return;
+  }
+  reading.busy = true;
+  reading.error = "";
+  repaint();
+  try {
+    if (action === "todo" && reading.todo) {
+      reading.done = { ...reading.done, todo: await addTodo(reading.todo) };
+    } else if (action === "todos" && reading.todos.length) {
+      const added = { ...reading.addedTodos || {} };
+      try {
+        for (const [index, todo] of reading.todos.entries())
+          if (reading.picked[index] !== false && !added[index]) added[index] = await addTodo(todo);
+      } finally {
+        reading.addedTodos = added;
+      }
+      reading.done = { ...reading.done, todos: added };
+    } else if (action === "labels") {
+      const merged = [.../* @__PURE__ */ new Set([...current4(id2) || [], ...reading.labels])];
+      if (!await relabel(id2, merged)) throw new Error("标签没贴上，可以点「编辑」手动选");
+      reading.done = { ...reading.done, labels: true };
+    }
+  } catch (error2) {
+    reading.error = error2?.message || "没能完成，请稍后再试";
+  }
+  reading.busy = false;
+  repaint();
+}
+var IDEA_LABEL, readings, repaint, FUTURE;
+var init_note_suggest = __esm({
+  "web/pages/note-suggest.mjs"() {
+    init_api();
+    init_format();
+    init_unscheduled_todos();
+    init_todo_smart();
+    IDEA_LABEL = "想法池";
+    readings = /* @__PURE__ */ new Map();
+    repaint = () => {
+    };
+    FUTURE = { this_week: "本周", next_week: "下周", this_month: "本月", next_month: "下个月", every_week: "每周", every_month: "每月" };
   }
 });
 
@@ -12939,7 +12965,7 @@ function notesTabs(view4 = "today") {
 }
 function renderDailyNotes() {
   const category = dailyNotesRouteCategory();
-  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '">' + notesTabs() + '<div id="notes-pin-shortcuts" class="segmented notes-pin-shortcuts" role="group" aria-label="置顶标签" hidden></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><label hidden>日期 <select id="notes-history-date" class="input"></select></label><button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换记录排序">↓ 新到旧</button><div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden><button type="button" data-history-mode="timeline" aria-pressed="true">时间轴</button><button type="button" data-history-mode="cards" aria-pressed="false">卡片</button></div></aside><div class="notes-calendar-main"><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label><button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar notes-daycard"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><span id="notes-day-title" class="notes-day-title" aria-hidden="true"></span><input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text notes-today-link" type="button" data-notes-action="today">回到今天</button></div><section id="daily-score" class="daily-score" aria-label="今日打分"><div class="daily-score-head"><span class="daily-score-label" id="daily-score-label">今日打分</span><span class="daily-score-value"><b id="daily-score-number">–</b><small>分</small></span><span id="daily-score-word" class="daily-score-word"></span><span id="daily-score-trend" class="daily-score-trend"></span></div><input id="daily-score-range" class="daily-score-range" type="range" min="1" max="10" step="1" value="5" aria-labelledby="daily-score-label" aria-valuetext="未打分"><span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section><form id="diary-title-form" class="diary-title-card" aria-label="日记小标题"><div class="diary-title-fields"><label for="diary-title-input">小标题</label><input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="起个小标题" autocomplete="off" enterkeyhint="done" disabled><button class="btn" type="submit" disabled hidden>保存</button></div><button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button><span class="notes-status" role="status" aria-live="polite"></span></form><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" aria-label="写一条" hidden><span class="notes-add-icon" aria-hidden="true">＋</span><span class="notes-add-text">写一条</span></button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="collapse">取消</button></div><div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
+  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '">' + notesTabs() + '<div id="notes-pin-shortcuts" class="segmented notes-pin-shortcuts" role="group" aria-label="置顶标签" hidden></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><label hidden>日期 <select id="notes-history-date" class="input"></select></label><button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换记录排序">↓ 新到旧</button><div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden><button type="button" data-history-mode="timeline" aria-pressed="true">时间轴</button><button type="button" data-history-mode="cards" aria-pressed="false">卡片</button></div></aside><div class="notes-calendar-main"><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label><button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar notes-daycard"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><span id="notes-day-title" class="notes-day-title" aria-hidden="true"></span><input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text notes-today-link" type="button" data-notes-action="today">回到今天</button></div><section id="daily-score" class="daily-score" aria-label="今日打分"><div class="daily-score-head"><span class="daily-score-label" id="daily-score-label">今日打分</span><span class="daily-score-value"><b id="daily-score-number">–</b><small>分</small></span><span id="daily-score-word" class="daily-score-word"></span><span id="daily-score-trend" class="daily-score-trend"></span></div><input id="daily-score-range" class="daily-score-range" type="range" min="1" max="10" step="1" value="5" aria-labelledby="daily-score-label" aria-valuetext="未打分"><span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section><form id="diary-title-form" class="diary-title-card" aria-label="日记小标题"><div class="diary-title-fields"><label for="diary-title-input">小标题</label><input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="起个小标题" autocomplete="off" enterkeyhint="done" disabled><button class="btn" type="submit" disabled hidden>保存</button></div><button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button><span class="notes-status" role="status" aria-live="polite"></span></form><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" aria-label="写一条" hidden><span class="notes-add-icon" aria-hidden="true">＋</span><span class="notes-add-text">写一条</span></button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="fold" hidden>先收起</button><button class="btn text" type="button" data-notes-action="collapse">取消</button></div><div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
 }
 function retainedLegacy(item) {
   return Boolean(item.dirty || item.pending || ["unknown", "conflict", "oversize", "error"].includes(item.phase));
@@ -13022,7 +13048,7 @@ function paintEntrySummary(node4, item) {
   node4.querySelector(".note-entry-label").textContent = !item.labelKnown || !item.labelComplete ? "标签待联网核实" : (item.labels || []).join("、");
   paintTime(node4.querySelector("time"), item.updatedAt);
   const status = node4.querySelector(".note-entry-status");
-  status.textContent = statuses[item.phase] || (item.deleted ? "已删除" : item.version ? "已保存" : "未发送");
+  status.textContent = noteSendWaiting(item) ? "等网站回应" : statuses[item.phase] || (item.deleted ? "已删除" : item.version ? "已保存" : "未发送");
   status.dataset.phase = item.phase;
   const message2 = node4.querySelector(".note-entry-message");
   message2.textContent = item.error;
@@ -13049,6 +13075,7 @@ function paintSavedEntry(node4, item) {
 }
 function paintEntryEditor(node4, item, confirmId, labels4, labelsVerified) {
   paintEntrySummary(node4, item);
+  if (noteSendWaiting(item)) node4.querySelector(".note-entry-status").textContent = "";
   const find = (selector) => node4.querySelector(selector), editor = find("textarea");
   editor.dataset.date = item.date;
   editor.dataset.category = item.category;
@@ -13091,7 +13118,7 @@ function paintEntryEditor(node4, item, confirmId, labels4, labelsVerified) {
     }
   }
   const feedback = find(".note-entry-send-feedback");
-  feedback.textContent = item.pending ? "发送中…" : !item.manualSubmitted || item.dirty ? "" : item.phase === "queued" ? "已存本机，待同步" : item.phase === "saved" ? "发送成功" : "";
+  feedback.textContent = noteSendWaiting(item) ? "正在等网站回应，还没发出去" : item.pending ? "发送中…" : !item.manualSubmitted || item.dirty ? "" : item.phase === "queued" ? "已存本机，待同步" : item.phase === "saved" ? "发送成功" : "";
   find('[data-note-entry-action="delete"]').hidden = item.deleted;
   find('[data-note-entry-action="delete"]').disabled = busy4;
   find('[data-note-entry-action="restore"]').hidden = !item.deleted;
@@ -13227,7 +13254,9 @@ function paintNoteEntries(root3, store, current4, legacy2, {
   find(".notes-published").hidden = Boolean(activeItem);
   unpublished2.hidden = Boolean(activeItem);
   find('[data-notes-action="new"]').hidden = !canEdit || current4.date !== dailyNotesToday() || Boolean(activeItem);
-  find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending || activeItem?.composing);
+  const waiting = noteSendWaiting(activeItem);
+  find('[data-notes-action="fold"]').hidden = !waiting;
+  find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending && !waiting || activeItem?.composing);
   const ordered2 = [...list3.children].sort((a, b) => String(a.dataset.sortTime || "").localeCompare(String(b.dataset.sortTime || "")));
   list3.append(...ordered2);
   find("#notes-entry-empty").hidden = !(current4.allLoaded ?? current4.loaded) || Boolean(activeItem) || saved.length > 0 || legacy2.version > 0 || noteDraftNeedsAttention(legacy2) || Boolean(otherLegacy && (otherLegacy.version > 0 || noteDraftNeedsAttention(otherLegacy)));
@@ -13244,6 +13273,7 @@ var init_daily_notes = __esm({
     init_state();
     init_daily_notes_state();
     init_notes_editor_view();
+    init_note_entries_state();
     init_note_suggest();
     init_notes_month_controller();
     init_voice_dock();
@@ -19097,13 +19127,14 @@ function dailyNotesTransport(category, expected, active6) {
     active6();
     return value;
   };
-  const noteRequest = async (path, { recentV3 = false, ...options3 } = {}) => {
+  const noteRequest = async (path, { recentV3 = false, waiting = null, ...options3 } = {}) => {
     active6();
     if (options3.method && options3.method !== "GET" && !(recentV3 && Date.now() - v3At < NOTE_V3_TRUST_MS)) {
       const date2 = options3.body?.date || dailyNotesRouteDate();
-      await noteRequest("/note-entries?category=" + category + "&date=" + encodeURIComponent(date2));
+      await noteRequest("/note-entries?category=" + category + "&date=" + encodeURIComponent(date2), { signal: waiting?.signal });
       active6();
     }
+    waiting?.leave();
     const value = await apiNetwork(path, { ...options3, headers: { ...options3.headers, "X-Note-Labels-Version": "3" } });
     active6();
     if (value?.labels_version !== 3) throw Object.assign(
@@ -19141,8 +19172,9 @@ function dailyNotesTransport(category, expected, active6) {
       const body5 = options3.body || {}, labels4 = body5.labels;
       if (labels4)
         throw Object.assign(new Error("多标签修改需要联网，草稿已保留。"), { code: "OFFLINE_MULTI_LABEL", localNotSaved: true });
-      const { labels: ignored, ...legacyBody } = body5;
-      return request2(path, { ...options3, offlineUnknown: true, body: legacyBody, headers: { "X-Note-Labels-Version": "1" } });
+      const { labels: ignored, ...legacyBody } = body5, { waiting, ...rest } = options3;
+      waiting?.leave();
+      return request2(path, { ...rest, offlineUnknown: true, body: legacyBody, headers: { "X-Note-Labels-Version": "1" } });
     }
   };
   return { request: request2, noteRequest, noteRead: (path) => countPageRead(() => noteRead(path)), noteWrite };
@@ -20247,7 +20279,11 @@ async function handleNotesClick(event) {
   else if (action === "edit-legacy") openEditor("legacy");
   else if (action === "collapse") {
     const { active: active6, revision: revision2 } = editorViews.page(dailyNotesRouteCategory(), date2);
+    entries.cancelWaiting(active6);
     editorViews.requestCollapse(dailyNotesRouteCategory(), date2, active6, revision2, { explicit: true });
+    paintDailyNotesPage();
+  } else if (action === "fold") {
+    editorViews.activate(dailyNotesRouteCategory(), date2, "");
     paintDailyNotesPage();
   } else if (action === "previous" || action === "next") await selectDailyNotesDate(shiftedNotesDate(date2, action === "previous" ? -1 : 1));
   else if (action === "login") renderLogin();

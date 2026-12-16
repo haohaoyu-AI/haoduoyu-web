@@ -366,13 +366,14 @@ const olderThan = (value, known) => {
 export function dailyNotesTransport(category, expected, active) {
   let v3At = 0;
   const request = async (path, options) => { active(); const value = await api(path, options); active(); return value; };
-  const noteRequest = async (path, {recentV3 = false, ...options} = {}) => {
+  const noteRequest = async (path, {recentV3 = false, waiting = null, ...options} = {}) => {
     active();
     if (options.method && options.method !== 'GET' && !(recentV3 && Date.now() - v3At < NOTE_V3_TRUST_MS)) {
       const date = options.body?.date || dailyNotesRouteDate();
-      await noteRequest('/note-entries?category=' + category + '&date=' + encodeURIComponent(date));
+      await noteRequest('/note-entries?category=' + category + '&date=' + encodeURIComponent(date), {signal: waiting?.signal});
       active();
     }
+    waiting?.leave(); // 从这里起真的发出去了
     const value = await apiNetwork(path, {...options, headers: {...options.headers, 'X-Note-Labels-Version':'3'}}); active();
     if (value?.labels_version !== 3) throw Object.assign(new Error('服务器尚不支持多标签，草稿已保留。'),
       {code:'NOTE_LABELS_VERSION', localNotSaved:!options.method || options.method === 'GET'});
@@ -404,8 +405,9 @@ export function dailyNotesTransport(category, expected, active) {
       const body = options.body || {}, labels = body.labels;
       if (labels)
         throw Object.assign(new Error('多标签修改需要联网，草稿已保留。'), {code:'OFFLINE_MULTI_LABEL', localNotSaved:true});
-      const {labels: ignored, ...legacyBody} = body;
-      return request(path, {...options, offlineUnknown:true, body:legacyBody, headers:{'X-Note-Labels-Version':'1'}});
+      const {labels: ignored, ...legacyBody} = body, {waiting, ...rest} = options;
+      waiting?.leave();
+      return request(path, {...rest, offlineUnknown:true, body:legacyBody, headers:{'X-Note-Labels-Version':'1'}});
     }
   };
   return {request, noteRequest, noteRead: path => countPageRead(() => noteRead(path)), noteWrite};
@@ -1316,8 +1318,10 @@ async function handleNotesClick(event) {
   else if (action === 'edit-legacy') openEditor('legacy');
   else if (action === 'collapse') {
     const {active, revision} = editorViews.page(dailyNotesRouteCategory(), date);
+    entries.cancelWaiting(active); // 还在等网站、没发出去的：这次就不发了，字留在列表里
     editorViews.requestCollapse(dailyNotesRouteCategory(), date, active, revision, {explicit: true}); paintDailyNotesPage();
-  } else if (action === 'previous' || action === 'next') await selectDailyNotesDate(shiftedNotesDate(date, action === 'previous' ? -1 : 1));
+  } else if (action === 'fold') { editorViews.activate(dailyNotesRouteCategory(), date, ''); paintDailyNotesPage(); }
+  else if (action === 'previous' || action === 'next') await selectDailyNotesDate(shiftedNotesDate(date, action === 'previous' ? -1 : 1));
   else if (action === 'login') renderLogin();
   else if (action === 'today') await selectDailyNotesDate(dailyNotesToday());
   else if (action === 'export-legacy') exportLegacyDraft(store.page(date), dailyNotesRouteCategory());

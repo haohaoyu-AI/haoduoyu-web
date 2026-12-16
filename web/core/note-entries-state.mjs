@@ -392,6 +392,26 @@ function createEntryRecoveryActions(context) {
   return {restoreDraft, dropRestoredDraft};
 }
 
+// 点了发送、真正写出去之前要先问一次网站。这段时间还什么都没发，随时能取消；写请求一出门就不能再取消，免得发两遍。
+const waitingSends = new WeakMap();
+export const noteSendWaiting = item => Boolean(item?.pending && waitingSends.has(item.pending));
+function waitBeforeSend(operation, emit) {
+  const controller = new AbortController();
+  waitingSends.set(operation, controller);
+  return {signal: controller.signal, leave() {
+    if (controller.signal.aborted) throw new DOMException('已取消发送', 'AbortError');
+    if (waitingSends.delete(operation)) emit();
+  }};
+}
+/** 还在等网站、没发出去的那一条：取消发送，字和标签都留着。之后再到的答复不会把它发出去。 */
+function cancelWaiting(context, id) {
+  const item = context.entry(id), controller = waitingSends.get(item?.pending);
+  if (context.disposed || !controller) return false;
+  waitingSends.delete(item.pending); item.pending = null; item.manualSubmitted = null; item.writeEpoch++;
+  controller.abort();
+  item.phase = 'dirty'; item.error = ''; context.edit(id, item.draft, {composing: item.composing});
+  return true;
+}
 function createEntryPersistActions(context) {
   const {category, page, entry, entries, emit, stopTimer} = context;
   const {uuid, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified} = context.options;
@@ -505,10 +525,11 @@ function createEntryWritingActions(context) {
     emit(); onSaved(item.date); schedule(item);
   }
   async function send(item, operation) {
+    const waiting = operation.kind === 'put' && !operation.uncertain && waitBeforeSend(operation, emit);
     stopTimer(item); item.pending = operation; item.phase = 'saving'; item.error = ''; item.writeEpoch++; emit();
     try {
       const body = {version: operation.version, save_id: operation.saveId};
-      const options = operation.uncertain ? {offlineUnknown: true} : undefined;
+      const options = operation.uncertain ? {offlineUnknown: true} : waiting ? {waiting} : undefined;
       const raw = operation.kind === 'delete' ? await remove(item.id, body, options) : operation.kind === 'restore' ?
         await restore(item.id, body, options) : await put(item.id, {...body, category: item.category, date: item.date, text: operation.text,
           ...(operation.labels ? {labels: operation.labels} : operation.label ? {label: operation.label} : {})}, options);
@@ -518,6 +539,7 @@ function createEntryWritingActions(context) {
       if (!matches(value, operation)) throw new Error('保存响应需要重新核对。');
       await accepted(item, value, operation); return value;
     } catch (error) {
+      waitingSends.delete(operation);
       if (context.disposed || item.pending !== operation) return;
       if (localFailure(error)) {
         item.pending = operation.uncertain ? operation : null; item.phase = operation.uncertain ? 'unknown' : 'error';
@@ -628,5 +650,6 @@ export function createNoteEntriesStore(options) {
     return () => { context.autosavePaused = false; };
   };
   return {category, pages, entries, page, entry, start, read, readOne, showSaved, edit, relabelDraft, save, deleteEntry, restoreEntry,
+    cancelWaiting: id => cancelWaiting(context, id),
     reconcile, retryPending, useServer, useDraft, restoreDraft, dropRestoredDraft, pauseAutosave, dispose};
 }
