@@ -1,21 +1,19 @@
 import {loadExperimentsPanel} from './experiments-panel-controller.mjs';
 import {updateRoute} from './core/router.mjs';
-import {api, apiNetwork} from './core/api.mjs';
+import {api} from './core/api.mjs';
 import {runtime,state} from './core/state.mjs';
 import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
 import {renderWeeklyReview} from './pages/review-weekly.mjs';
-import {paintAiReports,paintAiDailyReminders,paintAiCalendar,reportDay,reportShownDay,paintAiReportTimeline,
-  paintDecisionHistory,paintAiReportDayHead,paintOnePager,isOnePager}
+import {paintAiReports,paintAiCalendar,reportDay,reportShownDay,paintAiReportTimeline,paintAiReportDayHead}
   from './pages/ai-reports.mjs';
 
-const AI_DAILY_TABS = Object.freeze(['onepage', 'reports', 'weekly']);
+const AI_DAILY_TABS = Object.freeze(['reports', 'weekly']);
 let sequence = 0, registered = false, selectedDate = '', visibleMonth = '', pageSession = null;
 // Reports read for the timeline, and the work day opened from it ('' shows the list).
 let allReports = null, openReportDay = '';
 
 function selectDailyTab(name) {
-  if (name === 'reminders') name = 'reports'; // 待拍板 is no longer a tab; it sits on top of the page.
-  if (!AI_DAILY_TABS.includes(name)) return;
+  if (!AI_DAILY_TABS.includes(name)) name = 'reports'; // 旧链接里的一页纸、待拍板都落到日报。
   state.aiDailyTab = name;
   const root = document.querySelector('#ai-reports');
   if (!root) return;
@@ -113,47 +111,20 @@ export async function loadAiReports({resetDate = false, silent = false, signal} 
   }
   if (!selectedDate) selectedDate = dailyNotesToday();
   if (!visibleMonth) visibleMonth = selectedDate.slice(0,7);
-  const ticket = ++sequence, date = selectedDate;
+  const ticket = ++sequence;
   const current = () => !signal?.aborted && ticket === sequence && session === runtime.sessionEpoch && state.page === 'ai-reports';
-  if (!silent && !allReports) { paintAiReportTimeline([], visibleMonth, {loading:true}); paintOnePager([], {loading:true}); }
-  if (!silent) { paintAiDailyReminders(null, '', true); selectDailyTab(state.aiDailyTab || 'onepage'); }
+  if (!silent && !allReports) paintAiReportTimeline([], visibleMonth, {loading:true});
+  if (!silent) selectDailyTab(state.aiDailyTab);
   const report = readAllAiReports(api, current).then(items => {
-    // 一页纸 has its own tab; the 日报 timeline keeps only the daily work reports.
-    if (current() && items) { allReports = items.filter(row => !isOnePager(row)); paintReports(); }
+    if (current() && items) { allReports = items; paintReports(); }
   }).catch(error => {
     if (current()) paintAiReportTimeline([], visibleMonth, {error:error.message || '读取失败，请稍后重试。'});
   });
-  const onePage = apiNetwork('/ai-reports/one-page', {suppressAuthRedirect:true}).then(data => {
-    if (current()) paintOnePager(data?.current ? [data.current] : [], {legacy:data?.legacy});
-  }).catch(error => {
-    if (current()) paintOnePager([], {error:[401,403].includes(error.status) ?
-      '一页纸暂时读不到，请刷新后重试。' : '一页纸暂时读不到，请稍后重试。'});
-  });
-  const reminders = api('/work-reminders?date=' + encodeURIComponent(date)).then(data => {
-    if (current()) paintAiDailyReminders(data);
-  }).catch(error => {
-    if (current()) paintAiDailyReminders(null, error.message || '提醒读取失败，请稍后重试');
-  });
   void loadExperimentsPanel({silent});
   const weekly = silent && state.aiDailyTab === 'weekly' ? loadWeekly({silent}) : null;
-  await Promise.all([report, onePage, reminders, weekly]);
+  await Promise.all([report, weekly]);
 }
 
-/** The seven days before the shown one, read only on request so opening the page stays one reminder read. */
-async function loadDecisionHistory(button) {
-  const base = selectedDate || dailyNotesToday(), session = runtime.sessionEpoch;
-  const dates = Array.from({length: 7}, (_, index) => new Date(Date.parse(base + 'T00:00:00Z') - (index + 1) * 86400000).toISOString().slice(0, 10));
-  // The 看前 7 天 line is a fold now: read once when it is opened, and keep the line so it can close again.
-  if (button.dataset.loaded === '1' || button.closest('details')?.open) return;
-  button.dataset.loaded = '1'; paintDecisionHistory([], {loading: true});
-  try {
-    const days = await Promise.all(dates.map(date => api('/work-reminders?date=' + encodeURIComponent(date))
-      .then(data => ({date, items: data.items || []}))));
-    if (session === runtime.sessionEpoch) paintDecisionHistory(days);
-  } catch (error) {
-    if (session === runtime.sessionEpoch) { delete button.dataset.loaded; paintDecisionHistory([], {error: error.message || '读取失败，请稍后再试'}); }
-  }
-}
 /** The timeline for the visible month, or the opened work day's reports in reading view. */
 function paintReports() {
   if (!allReports) return;
@@ -179,7 +150,6 @@ function registerAiReportEvents() {
     if (tab) {
       selectDailyTab(tab); updateRoute();
     } else if (event.target.closest?.('[data-openai-diary-refresh]')) void loadAiReports();
-    else if (event.target.closest?.('[data-ai-decision-history]')) void loadDecisionHistory(event.target.closest('[data-ai-decision-history]'));
     else if (event.target.closest?.('[data-ai-report-month]')) moveMonth(Number(event.target.closest('[data-ai-report-month]').dataset.aiReportMonth));
     else if (event.target.closest?.('[data-ai-report-open],[data-ai-report-back]')) {
       openReportDay = event.target.closest('[data-ai-report-open]')?.dataset.aiReportOpen || '';

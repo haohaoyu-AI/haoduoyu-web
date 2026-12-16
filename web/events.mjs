@@ -91,18 +91,6 @@ function handleChange(event) {
     selectTodoDate(el.value);
     return;
   }
-  if (el.id === "review-account") {
-    const next = String(el.value || "").trim();
-    if (!next || next === state.account) return;
-    state.account = next;
-    const url = new URL(location.href);
-    for (const key of ["review_article", "review_benchmark", "review_version"]) url.searchParams.delete(key);
-    history.replaceState({}, "", url);
-    updateRoute();
-    closeModal();
-    renderShell();
-    return;
-  }
   if (el.id === "global-account" || el.id === "overview-account") {
     state.account = el.value;
     state.listPage = 1;

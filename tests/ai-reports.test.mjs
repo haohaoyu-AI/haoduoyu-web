@@ -208,7 +208,7 @@ test('public report endpoint counts rejected payloads in its write limit',async 
   assert.equal((await handleAiReports(app.db,ownerRequest,'/ai-reports/'+id,env,app.origin)).status,201);
 });
 
-test('one-page is readable without login, writable only by the owner, and never returned as a daily report',async t=>{
+test('one-page is retired: every route answers 410, old rows stay and never show as daily reports',async t=>{
   const app=fixture(t),env={DAILY_NOTES_OWNER_ID:app.owner,PUBLIC_BUSINESS_MODE:'1'};
   const session=await app.login(),ownerHeaders={Cookie:session.cookie,Origin:app.origin,'X-CSRF-Token':session.csrfToken};
   const publicHeaders={Origin:app.origin,'X-Public-Business':'1'};
@@ -226,31 +226,24 @@ test('one-page is readable without login, writable only by the owner, and never 
     try {const response=await handleAiReports(app.db,request,route,env,app.origin);return {status:response.status,cache:response.headers.get('Cache-Control'),...await response.json()};}
     catch(error) {if(!error.status)throw error;return {status:error.status,code:error.code};}
   }
-  // 站长 2026-12-04：一页纸公开可读；状态和写入仍只限站长。
-  assert.equal((await call('/one-page')).data.legacy,true);
-  assert.equal((await call('/one-page/status')).status,401);
-  assert.equal((await call('/one-page/status','GET',undefined,{Cookie:'matrix_session='+otherSession})).status,403);
-  assert.equal((await call('/one-page','GET',undefined,ownerHeaders)).data.legacy,true);
-  for(const h of [publicHeaders,ownerHeaders]) {
+  // 2026-12-16 主人停用一页纸：三个入口都明确答「已停用」，不读也不写，旧记录留在库里不动。
+  await app.db.prepare('INSERT INTO matrix_private_one_page(user_id,content,source_modified_at,content_hash) VALUES(?,?,?,?)')
+    .bind(app.owner,'私密旧版合成样本',stamp,digest('私密旧版合成样本')).run();
+  const body={content:'新版合成样本',source_modified_at:'2026-12-04T01:20:00.000Z'};
+  for(const h of [{},publicHeaders,ownerHeaders]) {
+    for(const [path,method,data] of [['/one-page','GET'],['/one-page/status','GET'],['/one-page','PUT',body]]) {
+      const answer=await call(path,method,data,h);
+      assert.equal(answer.status,410,method+' '+path);
+      assert.equal(answer.code,'FEATURE_RETIRED');
+    }
     assert.deepEqual((await call('','GET',undefined,h)).data.items.map(row=>row.id),[regularId]);
     assert.equal((await call('/'+legacyId+'/revisions','GET',undefined,h)).status,404);
-    assert.equal((await call('/'+randomUUID(),'PUT',{author:'一页纸',content:'合成样本'},h)).status,400);
   }
-  const body={content:'新版合成样本',source_modified_at:'2026-12-04T01:20:00.000Z'};
-  assert.equal((await call('/one-page','PUT',body,publicHeaders)).status,401);
-  assert.equal((await call('/one-page','PUT',body,{...ownerHeaders,'X-CSRF-Token':'wrong'})).status,403);
-  const first=await call('/one-page','PUT',body,ownerHeaders);
-  assert.equal(first.status,200);
-  assert.equal(first.cache,'private, no-store');
-  assert.deepEqual(first.data.current,{source_modified_at:body.source_modified_at,content_hash:digest(body.content)});
-  assert.deepEqual(await call('/one-page','PUT',body,ownerHeaders),first);
-  assert.equal((await call('/one-page','PUT',{...body,content:'相同时间不同内容'},ownerHeaders)).status,409);
-  assert.equal((await call('/one-page','PUT',{...body,source_modified_at:stamp},ownerHeaders)).status,409);
-  assert.deepEqual((await call('/one-page/status','GET',undefined,ownerHeaders)).data,first.data);
-  assert.deepEqual((await call('/one-page','GET',undefined,ownerHeaders)).data.current,
-    {author:'一页纸·小鱼',content:body.content,created_at:body.source_modified_at});
+  for(const h of [publicHeaders,ownerHeaders])
+    assert.equal((await call('/'+randomUUID(),'PUT',{author:'一页纸',content:'合成样本'},h)).status,400);
+  assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_ai_reports WHERE id=?').bind(legacyId).first()).n,1);
+  assert.deepEqual({...await app.db.prepare('SELECT content,source_modified_at FROM matrix_private_one_page WHERE user_id=?').bind(app.owner).first()},
+    {content:'私密旧版合成样本',source_modified_at:stamp});
   const backup=await exportBackup(app.db,{todoUserId:app.owner});
-  assert.ok(!JSON.stringify(backup).includes(body.content),'private Drive mirror must not enter normal website exports');
-  assert.deepEqual((await call('')).data.items.map(row=>row.id),[regularId]);
-  assert.deepEqual((await call('/one-page')).data.current,{author:'一页纸·小鱼',content:body.content,created_at:body.source_modified_at});
+  assert.ok(!JSON.stringify(backup).includes('私密旧版合成样本'),'private Drive mirror must not enter normal website exports');
 });

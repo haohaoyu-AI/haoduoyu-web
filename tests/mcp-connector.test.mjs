@@ -91,11 +91,10 @@ test('an owner MCP token cannot dispatch archive calls but can still dispatch le
   assert.deepEqual(dispatched, ['/api/v1/review/articles']);
 });
 
-test('one-page connectors can submit and verify metadata, but only the browser can read it',async()=>{
+test('one-page is retired for connectors: every call is refused before it reaches the site',async()=>{
   const owner='synthetic-owner',token='hdy_'+'b'.repeat(64),requests=[];
-  let permissions=['mcp','owner:'+owner];
   const db={prepare(){return {bind(){return {async first(){return {id:'key',account_ids_json:'[]',
-    permissions_json:JSON.stringify(permissions)};},async run(){}};}};}};
+    permissions_json:JSON.stringify(['mcp','owner:'+owner])};},async run(){}};}};}};
   async function call(method,path) {
     const request=new Request(origin+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+token},
       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'api_request',arguments:{method,path}}})});
@@ -105,16 +104,12 @@ test('one-page connectors can submit and verify metadata, but only the browser c
     }}});
     return (await res.json()).result;
   }
-  assert.equal((await call('GET','/ai-reports/one-page')).isError,true);
-  assert.equal((await call('PATCH','/ai-reports/one-page')).isError,true);
-  assert.equal((await call('GET','/ai-reports/one-page/status')).isError,undefined);
-  assert.equal((await call('PUT','/ai-reports/one-page')).isError,undefined);
-  for(const discarded of [['mcp'],['mcp','owner:other']]) {
-    permissions=discarded;
-    assert.equal((await call('GET','/ai-reports/one-page/status')).isError,true);
-    assert.equal((await call('PUT','/ai-reports/one-page')).isError,true);
+  for(const [method,path] of [['GET','/ai-reports/one-page'],['PATCH','/ai-reports/one-page'],['GET','/ai-reports/one-page/status'],['PUT','/ai-reports/one-page']]) {
+    const result=await call(method,path);
+    assert.equal(result.isError,true,method+' '+path);
+    assert.match(result.content[0].text,/一页纸已停用/);
   }
-  assert.deepEqual(requests,[['GET','/api/v1/ai-reports/one-page/status'],['PUT','/api/v1/ai-reports/one-page']]);
+  assert.deepEqual(requests,[]);
 });
 
 test('focus_summary reads the focus summary as the owner', async () => {
