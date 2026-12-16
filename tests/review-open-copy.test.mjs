@@ -9,6 +9,7 @@ const source = await frontendSource();
 // 存副本要等手上没事（这里没有 requestIdleCallback，就是 200 毫秒后）。
 const kept = () => new Promise(resolve => setTimeout(resolve, 260));
 function client() {
+  const copied = [];
   const nodes = new Map(), location = {href:'http://localhost/?page=review&account=V%E5%AD%97&review_section=articles', search:'?page=review&account=V%E5%AD%97&review_section=articles'};
   const locate = url => { location.href = String(url); location.search = new URL(url).search; };
   const node = () => ({innerHTML:'', firstChild:null, querySelectorAll(){ return []; }, contains(){ return false; }, style:{}, setAttribute(){}});
@@ -17,17 +18,22 @@ function client() {
   const ctx = vm.createContext({AbortController, AbortSignal, DOMException, Headers, structuredClone, document,
     window:{addEventListener(){}, scrollTo(){}, setInterval(){ return 0; }, clearInterval(){}}, location,
     history:{replaceState:(_, __, url) => locate(url), pushState:(_, __, url) => locate(url)},
-    localStorage:{getItem(){ return null; }, setItem(){}}, URL, URLSearchParams, Intl, console, requestAnimationFrame(){}, setTimeout, clearTimeout});
+    localStorage:{getItem(){ return null; }, setItem(){}}, URL, URLSearchParams, Intl, console, requestAnimationFrame(){}, setTimeout, clearTimeout,
+    navigator:{clipboard:{writeText:async text => { copied.push(text); }}}});
   new vm.Script(source).runInContext(ctx);
   const run = s => vm.runInContext(s, ctx);
   run("state.me={id:'synthetic-open-user',username:'<用户>'};readRoute();state.page='review'");
   run('globalThis.__root={innerHTML:"",children:[],querySelector(){return null},querySelectorAll(){return []},classList:{contains(){return false}},contains(){return true}}');
   nodes.set('#content-review', run('globalThis.__root'));
-  run(`globalThis.__seen=[]; globalThis.__hold=()=>false; globalThis.__revision=1; globalThis.__title='合成标题甲';
+  run(`globalThis.__seen=[]; globalThis.__hold=()=>false; globalThis.__revision=1; globalThis.__title='合成标题甲'; globalThis.__prompt='旧提示词';
+    globalThis.__fail=()=>false;
     globalThis.__answer=path=>{
       if(path==='/sync-marker') return {revision:globalThis.__revision};
       if(path.startsWith('/review/ai/tags')) return {dimensions:[],tags:{}};
       if(path.startsWith('/review/ai?')) return {account:'V字',configured:false,weekly:[]};
+      if(globalThis.__fail(path)) throw Object.assign(new Error('暂时无法连接网站'),{code:'NETWORK_UNAVAILABLE'});
+      if(path.startsWith('/review/prompts/current?')) return {items:[{id:'p1',account:'V字',status:'active',scope:'global',prompt_key:'longform_write',
+        version:1,content_md:globalThis.__prompt}],has_more:false,read_revision:globalThis.__revision};
       if(path.startsWith('/review/articles?')) return {items:[{id:'a1',account:'V字',title:globalThis.__title,published_at:'2026-12-10T08:00:00Z'}],
         has_more:false,read_revision:globalThis.__revision};
       return {items:[],has_more:false,read_revision:globalThis.__revision};
@@ -42,7 +48,7 @@ function client() {
   // 重开：换一次登录周期，内存里读过的都作废，只剩手机里存的。
   const reopen = () => run("runtime.sessionEpoch++; globalThis.__seen=[]; globalThis.__waiting=[]");
   const release = () => run("for (const go of globalThis.__waiting.splice(0)) go()");
-  return {run, reopen, release, html:() => nodes.get('#content-review').innerHTML};
+  return {run, reopen, release, copied, html:() => nodes.get('#content-review').innerHTML};
 }
 
 test('重开时先画手机里存的那份，网络一个都没回来也不摆「正在读取」；修改号没变就不读整份', async () => {
@@ -102,4 +108,66 @@ test('别人的副本不拿来画；网站读不到时留着手机里那份，�
   assert.equal(c.run('vm.loading'), false);
   assert.equal(c.run('vm.stale'), true);
   assert.match(c.html(), /合成标题甲/);
+});
+
+test('改号后读失败一次：记成没核对上，同步状态不说已同步；补读失败还记着，补读成功换成新的才去掉', async () => {
+  const c = client();
+  await c.run('loadContentReview(beginPageRequests())');
+  await kept();
+  c.reopen();
+  c.run("globalThis.__revision=2; globalThis.__title='合成标题乙'; globalThis.__fail=path=>path.startsWith('/review/snapshots')");
+  await c.run('loadContentReview(beginPageRequests())');
+  await kept();
+  assert.match(c.html(), /合成标题甲/);
+  assert.equal(c.run('vm.stale'), true);
+  assert.equal(c.run('pageReadState().behind'), true, 'auto sync must re-read later instead of saying synced');
+  // 自动同步补读（静悄悄地）：先把标记放下再读，又失败了要记回去。
+  c.run('markPageBehind(false); globalThis.__quiet=beginPageRequests(); globalThis.__quiet.silent=true');
+  await c.run('loadContentReview(globalThis.__quiet)');
+  assert.equal(c.run('pageReadState().behind'), true, 'a failed quiet retry keeps the mark');
+  c.run("globalThis.__fail=()=>false; markPageBehind(false); globalThis.__quiet=beginPageRequests(); globalThis.__quiet.silent=true");
+  await c.run('loadContentReview(globalThis.__quiet)');
+  assert.match(c.html(), /合成标题乙/);
+  assert.equal(c.run('pageReadState().behind'), false);
+  // 点刷新读成功也去掉标记。
+  c.run("globalThis.__fail=path=>path.startsWith('/review/snapshots'); globalThis.__revision=3");
+  await c.run('reloadContentReview()');
+  assert.equal(c.run('pageReadState().behind'), true);
+  c.run('globalThis.__fail=()=>false');
+  await c.run('reloadContentReview()');
+  assert.equal(c.run('pageReadState().behind'), false);
+});
+
+test('摆着手机里那份时点复制：等核对完再复制，复制到的是网站上现在的', async () => {
+  const c = client();
+  await c.run('loadContentReview(beginPageRequests())');
+  await kept();
+  c.reopen();
+  c.run("globalThis.__revision=2; globalThis.__prompt='新提示词'; globalThis.__hold=()=>true");
+  const opening = c.run('loadContentReview(beginPageRequests())');
+  await kept();
+  c.run(`globalThis.__status={textContent:'',isConnected:true,classList:{add(){ globalThis.__waitShown=true; },remove(){}}};
+    globalThis.__button={dataset:{promptId:'p1'},disabled:false,isConnected:true,
+      closest:()=>({querySelector:()=>globalThis.__status})}`);
+  const copying = c.run('copyPromptButton(globalThis.__button)');
+  await kept();
+  assert.equal(c.copied.length, 0, 'nothing is copied while the old copy is still on screen');
+  assert.equal(c.run('globalThis.__waitShown'), true);
+  c.run('globalThis.__hold=()=>false'); c.release();
+  await opening; await copying;
+  assert.deepEqual(c.copied, ['新提示词']);
+});
+
+test('退出登录后，等着存的副本不再写回去', async () => {
+  const c = client();
+  const loading = c.run('loadContentReview(beginPageRequests())');
+  await loading;
+  // 刚读完、还没到存副本的时候就退出：登录轮次换了、身份清空、手机里的副本清掉。
+  c.run("runtime.sessionEpoch++; state.me=null; localCopies.clear('review/')");
+  await kept();
+  c.reopen();
+  c.run("state.me={id:'synthetic-open-user',username:'<用户>'}; globalThis.__hold=()=>true");
+  void c.run('loadContentReview(beginPageRequests())');
+  await kept();
+  assert.equal(c.run('vm.loading'), true, 'nothing was written back after sign-out');
 });

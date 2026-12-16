@@ -6,7 +6,7 @@ import {articleDensity, reviewSortKeys} from './pages/review-article-list.mjs';
 import {day,shiftDay} from './core/review-data.mjs';
 import {localCopies} from './core/local-first.mjs';
 import {REVIEW_COPIES} from './offline/forget.mjs';
-import {countPageRead} from './core/page-reads.mjs';
+import {answeredFromPhone, countPageRead, markPageBehind} from './core/page-reads.mjs';
 
 const resources = ['articles','snapshots','reports','playbooks','benchmark-accounts','benchmark-articles','notes','account-health','prompts/current'];
 let data = normalizeReviewData(), sequence = 0, registered = false, identity = '';
@@ -21,8 +21,13 @@ const root = () => typeof document === 'undefined' ? null : document.querySelect
 // 资料的样子改了就把 REVIEW_COPY_FORMAT 加一，旧的那份自然不认。身份失效时和别的副本一起删（offline/forget.mjs）。
 const REVIEW_COPY_FORMAT = 1;
 const reviewCopyKey = (me, account) => `${REVIEW_COPIES}${REVIEW_COPY_FORMAT}/${me}/${account}`;
-// 摆着的是手机里那份、还没和网站核对过的。
+// 摆着的是手机里那份、还没和网站核对过的；reviewCheck 是正在核对的那一次。
 const unconfirmedReviewCopies = new WeakSet();
+let reviewCheck = null;
+// 读失败、页面摆着的不是最新的：记成「没核对上」，自动同步过一会儿补读，读成功才去掉。
+let reviewBehind = false;
+function reviewReadFailed() { reviewBehind = true; answeredFromPhone(); }
+function reviewReadDone() { if (reviewBehind) { reviewBehind = false; markPageBehind(false); } }
 /** 读手机里那份：最多等 400 毫秒，读不到、格式不对都当没有，照旧等网络。 */
 async function readReviewCopy(me, account) {
   const key = reviewCopyKey(me, account);
@@ -37,14 +42,15 @@ async function readReviewCopy(me, account) {
   return {data:saved, tags:tags && typeof tags === 'object' && Array.isArray(tags.dimensions) ? tags : null};
 }
 // 存这一份要把几 MB 资料复制一遍，会占住页面一下：等画完、手上没事时再存，别挡着刚读到的内容出来。
-function keepReviewCopy(me, account, read) {
+// still() 到存的时候再看一次还是不是这次登录、这个人：中间退出登录（副本已清空）就不再写回去。
+function keepReviewCopy(me, account, read, still) {
   if (!me || !read?.loadedAt) return;
-  const keep = () => void localCopies.put(reviewCopyKey(me, account), {format:REVIEW_COPY_FORMAT, data:{...read},
+  const keep = () => still() && void localCopies.put(reviewCopyKey(me, account), {format:REVIEW_COPY_FORMAT, data:{...read},
     playbooksRead:read.playbooksRead}).catch(() => {});
   if (typeof requestIdleCallback === 'function') requestIdleCallback(keep, {timeout:3000}); else setTimeout(keep, 200);
 }
-function keepReviewTagsCopy(me, account, tags) {
-  if (me) void localCopies.put(reviewCopyKey(me, account) + '#tags', tags).catch(() => {});
+function keepReviewTagsCopy(me, account, tags, still) {
+  if (me && still()) void localCopies.put(reviewCopyKey(me, account) + '#tags', tags).catch(() => {});
 }
 function staleRead(message = '复盘资料在读取时发生变化，请重新读取。') {
   return Object.assign(new Error(message),{code:'READ_REVISION_CHANGED'});
@@ -210,6 +216,35 @@ export function paintContentReviewPage() {
   for (const child of node.children) if (child !== dialog?.parentElement && dialog) child.inert = true;
   if (dialog) dialog.querySelector('.review-drawer-close')?.focus({preventScroll:true});
 }
+/** 重画前后按「标签、类名、折叠块标题、第几个」认同一个元素（AI 结果那块多出几个元素，不会认错别处的）。 */
+function placeKeys(list) {
+  const seen = new Map();
+  return list.map(el => {
+    const name = `${el.tagName}.${el.className}|${el.querySelector(':scope > summary')?.textContent || ''}`;
+    const n = seen.get(name) || 0; seen.set(name, n + 1);
+    return [name + '#' + n, el];
+  });
+}
+/** AI 结果回来整块重画时，看到哪、哪些展开着都照旧：页面和里面横着滚的表格留在原处，展开的折叠块、提示词全文还展开着。 */
+function keepReviewPlace(paint) {
+  const node = root(), top = window.scrollY, left = window.scrollX;
+  const place = el => ({x:el.scrollLeft, y:el.scrollTop, open:el.tagName === 'DETAILS' ? el.open : undefined,
+    folded:el.classList.contains('review-prompt-source') ? el.classList.contains('is-folded') : undefined});
+  const before = new Map(placeKeys([...node.querySelectorAll('*')]).map(([key, el]) => [key, place(el)]));
+  paint();
+  const after = root(); if (!after) return;
+  for (const [key, el] of placeKeys([...after.querySelectorAll('*')])) {
+    const was = before.get(key); if (!was) continue;
+    if (was.open !== undefined && el.open !== was.open) el.open = was.open;
+    if (was.folded !== undefined && el.classList.contains('is-folded') !== was.folded) {
+      el.classList.toggle('is-folded', was.folded);
+      const toggle = el.nextElementSibling?.matches('[data-review-action="toggle-prompt"]') ? el.nextElementSibling : null;
+      if (toggle) { toggle.textContent = was.folded ? '展开全文' : '收起'; toggle.setAttribute('aria-expanded', String(!was.folded)); }
+    }
+    if (was.x || was.y) { el.scrollLeft = was.x; el.scrollTop = was.y; }
+  }
+  if (window.scrollY !== top || window.scrollX !== left) window.scrollTo({top, left, behavior:'instant'});
+}
 export async function loadContentReview(context) {
   registerEvents();
   const [{apiNetwork},{state,runtime}] = await Promise.all([import('./core/api.mjs'),import('./core/state.mjs')]);
@@ -224,6 +259,7 @@ export async function loadContentReview(context) {
   const ticket = ++sequence, epoch = runtime.sessionEpoch, session = `${runtime.sessionEpoch}:${me}:`;
   const current = () => ticket === sequence && epoch === runtime.sessionEpoch && state.page === 'review' && route().account === requested.account && 
     Boolean(root());
+  const sameLogin = () => epoch === runtime.sessionEpoch && (state.me?.id || '') === me;
   // 这次打开还没读过这个账号：先拿手机里存的上次那份画出来，不等身份核实、不等网络。
   if (!data.loadedAt && !context?.silent && me) {
     const copy = await readReviewCopy(me, requested.account);
@@ -240,10 +276,13 @@ export async function loadContentReview(context) {
   // AI 结果不靠主资料，紧跟着主资料的第一批请求一起读，不再等主资料读完。
   const readAi = () => void loadReviewAi(requested.account, {force:true, ...(context?.controller ? {context} : {})});
   // 标题分类存在别处、改了不涨修改号，所以每次都读（很小），和 AI 结果一起，不等修改号。
-  void loadArticleTags(read, requested.account, current, me);
+  void loadArticleTags(read, requested.account, current, me, sameLogin);
   // 摆着手机里那份时，核对完之前顶上的同步状态不说「已同步」，自动同步也先不插进来另读一遍。
-  let checked;
-  if (unconfirmedReviewCopies.has(data)) void countPageRead(() => new Promise(resolve => { checked = resolve; }));
+  let checked, checking;
+  if (unconfirmedReviewCopies.has(data)) {
+    checking = reviewCheck = new Promise(resolve => { checked = resolve; });
+    void countPageRead(() => checking);
+  }
   try {
     if (shown && !context?.silent && data.readRevision !== undefined) {
       // 摆着的是读过的：先问修改号，没变就不用再读整份资料。
@@ -251,7 +290,7 @@ export async function loadContentReview(context) {
       readAi();
       const now = await asking;
       if (!current()) return;
-      if (now === data.readRevision) { unconfirmedReviewCopies.delete(data); return; }
+      if (now === data.readRevision) { unconfirmedReviewCopies.delete(data); reviewReadDone(); return; }
     }
     const peer = [...accountViews].find(([key,view]) => key.startsWith(session) && view.data.playbooksRead)?.[1].data.playbooksRead;
     const reading = readContentReviewDataWithRetry(read,requested.account,current,peer ? {playbooks:peer,revisionNow} : {});
@@ -259,7 +298,7 @@ export async function loadContentReview(context) {
     const result = await reading;
     if (!current() || !result) return;
     const same = shown && result.readRevision !== undefined && result.readRevision === data.readRevision && !vm.loading && !vm.error && !vm.stale;
-    data = result; accountViews.set(identity,{data,tags:vm.tags}); keepReviewCopy(me, requested.account, result);
+    data = result; accountViews.set(identity,{data,tags:vm.tags}); keepReviewCopy(me, requested.account, result, sameLogin); reviewReadDone();
     // 后台核对没变就不重画，免得正在看的地方跳一下。
     if (same) return;
     syncViewFromRoute(); paintContentReviewPage(); if (!context?.silent && !shown) focusBenchmark(vm.benchmark);
@@ -274,9 +313,13 @@ export async function loadContentReview(context) {
       return;
     }
     // 已经摆着刚才读到的资料：不整页换成出错，只在上面说一声没刷新成功。
+    reviewReadFailed();
     if (shown && data.loadedAt) { vm.loading = false; vm.stale = true; paintContentReviewPage(); return; }
     vm.loading = false; vm.error = error.message || '读取失败，请稍后重试。'; paintContentReviewPage();
-  } finally { checked?.(); }
+  } finally {
+    checked?.();
+    if (reviewCheck === checking) reviewCheck = null;
+  }
 }
 /** 内容复盘顶上 V字 / Z极客 两个标签：只换这一块，不重画整页外壳；读过的账号马上显示。 */
 async function switchReviewAccount(next) {
@@ -313,7 +356,7 @@ export function syncReviewAccountLinks(account) {
   }
 }
 // The total table stays available when pattern tags cannot be read.
-async function loadArticleTags(read, account, current, me) {
+async function loadArticleTags(read, account, current, me, still) {
   try {
     const tags = await read('/review/ai/tags?account=' + encodeURIComponent(account));
     if (!current()) return;
@@ -321,7 +364,7 @@ async function loadArticleTags(read, account, current, me) {
     const saved = accountViews.get(identity);
     if (saved) saved.tags = next;
     if (JSON.stringify(next) === JSON.stringify(vm.tags)) return;
-    keepReviewTagsCopy(me, account, next);
+    keepReviewTagsCopy(me, account, next, still);
     vm.tags = next; if (!vm.loading) paintContentReviewPage();
   } catch (error) {
     // 被取消的不算读不到：留着现在的，下次进来、切回来或点刷新都会再读。
@@ -371,7 +414,35 @@ async function copyPromptText(button, text) {
     if (status?.isConnected) status.textContent = error.message || '复制失败，请从页面上的全文手动复制。';
   } finally { if (button.isConnected) button.disabled = false; }
 }
+// 摆着的是手机里那份、还在和网站核对：等核对完（状态处转一下小鱼）再复制，复制到的才是网站上现在的；核对没成就不复制。
+async function afterReviewCheck(button) {
+  if (!unconfirmedReviewCopies.has(data)) return true;
+  const status = button.closest('.review-prompt-card')?.querySelector('[data-prompt-copy-status]');
+  button.disabled = true;
+  if (status) { status.textContent = '正在核对最新内容…'; status.classList.add('hdy-wait'); }
+  while (reviewCheck && unconfirmedReviewCopies.has(data)) await reviewCheck;
+  const ok = !unconfirmedReviewCopies.has(data);
+  if (button.isConnected) button.disabled = false;
+  status?.classList.remove('hdy-wait');
+  if (status) status.textContent = ok ? '' : '还没和网站核对上，请稍后再复制。';
+  return ok;
+}
+/** 核对完页面可能整块重画过：按提示词编号或标题找回新画出来的那个按钮。 */
+function samePromptButton(button, action, title) {
+  if (button.isConnected) return button;
+  return [...(root()?.querySelectorAll(`[data-review-action="${action}"]`) || [])].find(next => action === 'copy-prompt' ?
+    next.dataset.promptId === button.dataset.promptId : next.closest('.review-prompt-card')?.querySelector('h2')?.textContent === title) || null;
+}
+async function copyPromptBlock(button) {
+  const title = button.closest('.review-prompt-card')?.querySelector('h2')?.textContent;
+  if (!await afterReviewCheck(button)) return;
+  button = samePromptButton(button, 'copy-prompt-block', title);
+  if (button) await copyPromptText(button, button.closest('.review-prompt-card')?.querySelector('pre')?.textContent || '');
+}
 async function copyPromptButton(button) {
+  if (!await afterReviewCheck(button)) return;
+  button = samePromptButton(button, 'copy-prompt');
+  if (!button) return;
   const status = button.closest('.review-prompt-card, .review-current-prompt')?.querySelector('[data-prompt-copy-status]');
   button.disabled = true;
   if (status) status.textContent = '正在复制…';
@@ -420,9 +491,7 @@ function onReviewClick(event) {
     target.textContent = folded ? '展开全文' : '收起'; target.setAttribute('aria-expanded', String(!folded)); return;
   }
   if (target.dataset.reviewAction === 'copy-prompt') { void copyPromptButton(target); return; }
-  if (target.dataset.reviewAction === 'copy-prompt-block') {
-    void copyPromptText(target, target.closest('.review-prompt-card')?.querySelector('pre')?.textContent || ''); return;
-  }
+  if (target.dataset.reviewAction === 'copy-prompt-block') { void copyPromptBlock(target); return; }
   if (target.dataset.reviewSecondary) {
     vm.secondary = target.dataset.reviewSecondary; vm.benchmark = ''; writeRoute({section:vm.secondary,benchmark:''}); paintContentReviewPage();
     root()?.querySelector(`#review-secondary-${vm.secondary}`)?.focus({preventScroll:true}); return;
@@ -471,7 +540,7 @@ function onReviewKeydown(event) {
 function registerEvents() {
   if (registered || typeof document === 'undefined') return;
   registered = true;
-  watchReviewAi(() => { if (root() && !vm.loading) paintContentReviewPage(); });
+  watchReviewAi(() => { if (root() && !vm.loading) keepReviewPlace(paintContentReviewPage); });
   document.addEventListener('fullscreenchange', () => {
     const node = root();
     if (node?.classList.contains('review-list-fullscreen') && !document.fullscreenElement && node.dataset.nativeFullscreen === 'true') {
