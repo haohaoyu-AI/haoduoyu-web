@@ -265,17 +265,25 @@ function itemTitle(item) {
   if (item.mode === 'note') return item.preview || '随手记';
   return '长录音';
 }
+// 每条录音从哪一刻开始一直在「正在…」：列表每次重画都整段换掉，按这个算小鱼还要不要等 0.3 秒，免得重画一次闪一次。
+const fishSince = new Map();
+function fishIcon(item, on) {
+  const key = item.id || '';
+  if (!on) { fishSince.delete(key); return ''; }
+  if (!fishSince.has(key)) fishSince.set(key, Date.now());
+  return Date.now() - fishSince.get(key) < 300 ? 'fish-new' : 'fish';
+}
 function tagsFor(item, detail = false) {
   const label = state.diaryPage && item.mode === 'diary' && !item.category && item.drive_state === 'done'
     && item.status === 'done' && !item.deleted_at ? '已存 Drive' : recordingMessage(item.status_label);
   const bad = item.status === 'failed' || label.includes('没转') || label.includes('还没传');
   const wait = !bad && (item.status === 'recording' || item.status === 'transcribing' || item.status === 'organizing' || label.startsWith('已存好，之后'));
-  const tags = [];
+  const tags = [], fish = fishIcon(item, wait && label.startsWith('正在'));
   if (label) {
     let text = label;
     if (detail && item.mode === 'long' && !item.readOnly && item.status === 'done') text = 'AI 整理好了（要点 · 提纲 · 金句）';
     // 正在录、转、整理、上传：小钟换成三条小鱼。「已存好，之后整理」「还没选种类」这种等人、等明天的，照旧是小钟。
-    tags.push([bad ? 'bad' : wait ? 'wait' : 'ok', bad ? 'alert' : wait ? (text.startsWith('正在') ? 'fish' : 'clock') : 'check', text]);
+    tags.push([bad ? 'bad' : wait ? 'wait' : 'ok', bad ? 'alert' : fish || (wait ? 'clock' : 'check'), text]);
   }
   if (item.mode === 'long' && item.status === 'done' && item.drive_state === 'pending') tags.push(['wait', 'cloud', '等待存入 Drive']);
   if (item.drive_state === 'done' && item.mode === 'long' && !item.category) {
@@ -285,8 +293,8 @@ function tagsFor(item, detail = false) {
   return tags;
 }
 function tagHtml(tags) {
-  return tags.map(([kind, name, text]) => `<span class="rl-tag ${kind}">${name === 'fish' ? '<span class="hdy-wait is-icon" aria-hidden="true"></span>'
-    : icon(name, 13, 2.4)}${esc(text)}</span>`).join('');
+  return tags.map(([kind, name, text]) => `<span class="rl-tag ${kind}">${name.startsWith('fish')
+    ? `<span class="hdy-wait is-icon${name === 'fish-new' ? ' is-new' : ''}" aria-hidden="true"></span>` : icon(name, 13, 2.4)}${esc(text)}</span>`).join('');
 }
 function modeChip(mode) {
   const [name, mark] = MODES[mode] || MODES.note;

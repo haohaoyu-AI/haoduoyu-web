@@ -110,7 +110,7 @@ function spokenText(item,index,entries,now) {
   }
   // 还在转：前面三条小鱼在转（等过 0.3 秒才出来）。
   if (status === 'transcribing' || status === 'recording') {
-    return `<div class="dj-body"><p class="hdy-wait" role="status">${e(label || '正在转成文字…')}</p></div>`;
+    return `<div class="dj-body"><p class="hdy-wait">${e(label || '正在转成文字…')}</p></div>`;
   }
   if (entries.length && !(now && item.audio_store !== 'drive')) {
     // 早晨归档后才确认的原话，在下一次更新之前仍然能看见。
