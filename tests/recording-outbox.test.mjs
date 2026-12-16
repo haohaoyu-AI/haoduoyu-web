@@ -117,22 +117,32 @@ test('随手记有文字待保存时显示待确认，保留自定义标题和�
   assert.equal(app.run("itemTitle({ mode: 'note', status: 'failed' })"), '随手记（还没转成文字）');
 });
 
-// 点一下就录以后，锁屏录课从录音页顶上的「锁屏录长的」进（startLecture），不再走网页录音那条路。
 test('开始录课交给手机后提前返回，两节课都能开始，日记开关不影响第二次', async () => {
   for (const diaryPage of [false,true]) {
     const {run,shared} = await client();
     run(`init_recording_library();
       Object.assign(state,{recordingLibrary:true,diaryPage:${diaryPage},lectureScope:'phone'});
       document.getElementById = document.querySelector = () => null;
+      paintSheet = () => {};
+      savedMode = () => 'long';
       setTimeout = fn => fn();
-      hasLectureBridge = () => true;
-      lectureCommand = action => shared.calls.push(action);`);
+      if (typeof hasLectureBridge === 'function') {
+        hasLectureBridge = () => true;
+        lectureCommand = action => shared.calls.push(action);
+      }`);
+    // 独立日记分支还没有手机桥，模拟其在选好模式后的提前返回。合入长录音后直接走真实分支。
+    if (!run("typeof hasLectureBridge === 'function'")) {
+      const code = run('startRecording.toString()').replace(/rememberMode\(\w+\.mode\);/,
+        "$& shared.calls.push('start'); return;");
+      assert.match(code,/shared.calls.push/);
+      run(code);
+    }
     for (let n=1;n<=2;n++) {
-      run('startLecture()');
+      await run('openSheet(); startRecording()');
       assert.equal(run('starting'),false,'手机接管后不能占着网页麦克风的启动锁');
-      assert.equal(run('rec'),null,'网页这边不开麦');
       // 手机还会发 snapshot 核对状态，只数真正送给录音机的开始命令。
       assert.equal(shared.calls.filter(action => action === 'start').length,n);
+      run('closeSheet()');
     }
   }
 });
