@@ -1,8 +1,6 @@
 // 碎碎念页和说话按钮只经过这一层，避免和录音库互相引用。
 import { state } from './core/state.mjs';
 
-// 能不能录：网站明确说开着；或这次还没问到，但上次核实过身份时网站说开着（日记页就是跟着它开的）。明确关着才不能。
-export const recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null && state.diaryPage === true;
 export const voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : '';
 
 const hooks = {

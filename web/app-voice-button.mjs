@@ -40,7 +40,6 @@ const VOICE_MAX_MS = 120000, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOI
 // A long take is transcribed again after release. Give that request 90 seconds, then keep the captions.
 const VOICE_RETRANSCRIBE_TIMEOUT_MS = 90000;
 const VOICE_LIVE_LATE_MS = 300; // live text missing more than this much of the start → use the full local recording
-const VOICE_KEEP_MS = 10000;
 const VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1000, VOICE_BITS = 32000;
 // 轻点打字：等浏览器补发的那一下点击再打开编辑框，等不到就自己打开。
 const VOICE_TYPE_WAIT_MS = 300, VOICE_FINGER_CLICK_MS = 1000, VOICE_BAR_IDLE = '按住说话 · 轻点打字';
@@ -205,7 +204,8 @@ function voicePaint() {
   // A real boolean: classList.toggle(name, undefined) flips the class on every repaint (the button flickered red while held).
   const tap = Boolean(voiceSession.tap && !voiceSession.saving), clock = box.querySelector('.app-voice-clock');
   clock.hidden = !tap;
-  clock.textContent = tap ? '● ' + voiceRecorded(voiceSession) : '';
+  const clockStart = voiceSession.nativeId ? voiceSession.recordingAt : voiceSession.startedAt;
+  clock.textContent = tap ? '● ' + voiceClock(clockStart ? Date.now() - clockStart : 0) : '';
   // 2026-12-08 (Claude): one hint sentence only; the line below it holds nothing but the words heard so far.
   box.querySelector('.app-voice-state').textContent = voiceHint(voiceSession, ready, tap);
   // 2026-12-09 (Claude): the box is at most 45vh tall and scrolls; on a long recording the newest words slipped below
@@ -243,7 +243,7 @@ function voicePaintLabel(button, s) {
 function voicePanelPaint(s) {
   const ready = !!s.recordingAt, saving = Boolean(s.saving);
   if (s.text()) stopPhonePreview(s);
-  s.panel.paint({ ready, saving, hint: voiceHint(s, ready, !saving), clock: voiceRecorded(s),
+  s.panel.paint({ ready, saving, hint: voiceHint(s, ready, !saving), clock: voiceClock(Date.now() - s.startedAt),
     words: s.text() || s.preview || '' });
 }
 /** 录音面板的大圆钮：开一条点按录音，就是原来「点一下话筒」那条路（边说边出字，最长 10 分钟）。
@@ -413,11 +413,6 @@ const liveFailure = reason => Object.assign(new Error('live ' + reason), { reaso
 export function voiceClock(ms) {
   const total = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(total / 60), sec = total % 60;
   return String(m).padStart(2, '0') + ':' + String(sec).padStart(2, '0');
-}
-
-/** 麦克风开了才走表，不从按下那一刻算。 */
-function voiceRecorded(s) {
-  return voiceClock(s.recordingAt ? (s.stopAt || Date.now()) - s.recordingAt : 0);
 }
 
 function voiceStopAll(s) {
@@ -1258,44 +1253,14 @@ function voiceLiveStillOpen(s) {
   return !connection || !['failed', 'disconnected', 'closed'].includes(connection);
 }
 
-/** 录着的时候约每 10 秒在本机留一次，同一个编号越存越长。App 被系统收掉，重开后从这里补传。 */
-function voiceKeepChunks(s) {
-  if (s.done || s.keeping || state.recordingLibrary === false || Date.now() - s.keptAt < VOICE_KEEP_MS || s.identity !== notesIdentityNow()) return;
-  s.keptAt = Date.now();
-  const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
-  s.keeping = Promise.resolve(recordingLibraryHooks().holdVoice({ id: s.heldId, blob, startedAt: s.recordingAt,
-    durationMs: voiceDuration(s, s.keptAt) })).then(id => { if (id) s.heldId = id; }, () => {}).finally(() => { s.keeping = null; });
-}
-/** 不要这一条了（取消、太短）：路上留的那几份也拿掉。 */
-async function voiceDropKept(s) {
-  await s.keeping;
-  if (s.heldId) await recordingLibraryHooks().releaseVoice(s.heldId, null);
-}
-/** 来电话、蓝牙断开：麦克风没声音了就不装作还在录，先把说到这里的存下。 */
-function voiceWatchMic(s) {
-  const track = s.stream?.getAudioTracks?.()[0];
-  const cut = () => {
-    if (voiceSession !== s || s.done) return;
-    toast('麦克风被打断了，先存下说到这里的。', true);
-    void voiceFinish(false);
-  };
-  track?.addEventListener?.('ended', cut, { once: true });
-  // 换蓝牙耳机时会闪断一下，断着不回来才算。
-  track?.addEventListener?.('mute', () => setTimeout(() => { if (track.muted) cut(); }, 1500));
-}
 function voiceArmRecorder(s) {
   try {
     const mimeType = pickVoiceMimeType();
     const options = { audioBitsPerSecond: VOICE_BITS, ...(mimeType ? { mimeType } : {}) };
     s.recorder = new MediaRecorder(s.stream, options);
-    s.recorder.addEventListener('dataavailable', event => {
-      if (!event.data?.size) return;
-      s.chunks.push(event.data);
-      voiceKeepChunks(s);
-    });
+    s.recorder.addEventListener('dataavailable', event => { if (event.data?.size) s.chunks.push(event.data); });
     s.recorder.start(1000);
-    s.recordingAt = s.keptAt = Date.now();
-    voiceWatchMic(s);
+    s.recordingAt = Date.now();
     prepareVoiceNote(true); // 保存前要读的那几轮，趁说话先读着
     if (voicePreconnectOn()) voiceListeningBuzz();
     else haptic();
@@ -1420,16 +1385,14 @@ const voiceDuration = (s, endedAt) => Math.min(VOICE_TAP_MAX_MS, Math.max(1, end
 
 /** 最后一块音频一到就先在这台设备留一份，再等字幕、转写和碎碎念确认。录音库明确关着时不留。 */
 async function voiceHoldAudio(s, endedAt, recorderStopped) {
-  await s.keeping;
-  if (state.recordingLibrary === false) { await voiceDropKept(s); return null; }
+  if (state.recordingLibrary === false) return null;
   await recorderStopped;
   if (!s.chunks?.length || s.identity !== notesIdentityNow()) return null;
-  const held = { id: s.heldId,
+  const held = {
     blob: new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' }),
     startedAt: s.recordingAt || s.startedAt, durationMs: voiceDuration(s, endedAt),
   };
   held.id = await recordingLibraryHooks().holdVoice(held);
-  if (!held.id) await voiceDropKept(s); // 整段存不下：路上留的半截也不要，免得另外补成一条
   return held;
 }
 
@@ -1510,7 +1473,7 @@ async function voiceFinish(cancel) {
   }
   const tooShort = Date.now() - s.startedAt < VOICE_MIN_MS;
   if (cancel || tooShort || !s.stream) {
-    voiceStopAll(s); voiceSession = null; voicePaint(); void voiceDropKept(s);
+    voiceStopAll(s); voiceSession = null; voicePaint();
     if (tooShort && !cancel) toast('说得太短了，请再试一次。');
     voiceScheduleWarm();
     return;

@@ -2,17 +2,15 @@
 import { lectureCommand, hasLectureBridge, guardPanelTap } from './native-lecture.mjs';
 import { RECORDING_PART_BYTES } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
-import { takeStatus, watchMicrophone } from './recording-watch.mjs';
 import { api, apiNetwork } from './core/api.mjs';
 import { isRequestAbort } from './core/requests.mjs';
-import { parseRetryAfter } from './core/retry-after.mjs';
 import { announceSlow, archiveCategory, archiveMarkdown, archiveRows, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
   recordingGroups, recordingMessage, resolveRecording, resolveRecordingAudio, sourceOf, transcriptMs } from './drive-recordings.mjs';
 import { previewMs, wireSeek } from './audio-seek.mjs';
 import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
-import { dismissVoiceSaved, recordingOpen, registerRecordingLibrary, voiceOwner, voicePanelHooks, voiceSavedSignal } from './recording-hooks.mjs';
+import { dismissVoiceSaved, registerRecordingLibrary, voiceOwner, voicePanelHooks, voiceSavedSignal } from './recording-hooks.mjs';
 
 // 老服务返回的进度或错误中也可能含有内部的文件编号。
 const toast = (message, ...args) => showToast(recordingMessage(message), ...args);
@@ -63,7 +61,6 @@ let draft = null, rec = null, pendingDelete = null;
 // 手机面板里的随手记：noteTake 是正在录、刚存好的那一条；noteLabels 是碎碎念的标签（和编辑框里那排是同一份）。
 let noteTake = null, noteLabels = { labels: ['生活', '工作'], verified: false };
 const LABEL_FAILED = '标签没贴上。可以在碎碎念里这条上点「编辑」再贴。', TAKE_CLOSE_MS = 5000, TAKE_STOP_AFTER_MS = 700;
-const NOTE_CUT = '录音断了（可能是锁屏、切走或麦克风被占）。已录的这一条存好了，要接着说就再录一条新的。';
 const LABEL_LATER = '标签还没贴上。等字存进碎碎念后，在那条上点「编辑」再贴。';
 let detailController = null, renameSignal = null, libraryOwner;
 const recordingOwner = () => JSON.stringify([runtime.sessionEpoch,state.me?.id,state.me?.publicBusiness]);
@@ -895,7 +892,7 @@ async function retryItem(id) {
   if (busy) return;
   const item = findItem(id);
   if (item?.localOnly || item?.localPending) {
-    await flushOutbox(id).catch(() => {});
+    await flushOutbox().catch(() => {});
     await refresh(false);
     toast('正在补传');
     return;
@@ -1038,7 +1035,7 @@ function startDiary() {
 }
 function openSheet(mode) {
   if (lecture) { paintLecture(); return; }
-  if (!recordingOpen() || rec || noteTake) return;
+  if (!state.recordingLibrary || rec || noteTake) return;
   closeSheet();
   draft = { mode: ['note', 'diary', 'long'].includes(mode) ? mode : savedMode(), day: 'today', title: '', labels: new Set() };
   paintSheet();
@@ -1288,210 +1285,42 @@ async function startRecording() {
   }
   let stream;
   // 只在等待网页麦克风时占用。交给手机录课会提前返回，不应锁住下一次开始。
-  const label = document.querySelector('#rl-sheet-layer .rl-start-label');
   try {
     starting = true;
-    if (label) label.textContent = '正在打开麦克风…';
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   }
-  catch { toast('没拿到麦克风权限，请允许后再录。', true); if (label && draft) paintSheet(); return; }
+  catch { toast('没拿到麦克风权限，请允许后再录。', true); return; }
   finally { starting = false; }
-  const session = rec = newTake(chosen, stream);
+  const { mime, contentType } = pickMime();
+  rec = {
+    mode: chosen.mode, title: clip(chosen.title, 40), day: chosen.day, startedAt: Date.now(),
+    labels: chosen.mode === 'note' ? sheetLabelList(chosen.labels) : [],
+    stream, mime, contentType, seq: 0, savedMs: 0, pausedTotal: 0, pausedAt: 0, stopped: false, id: '', uploads: [],
+  };
   closeSheet();
   paintOverlay();
-  try { beginSlice(session); }
-  catch (error) { toast(error?.message || '没能开始', true); await stopRecording(true); return; }
-  session.tick = setInterval(() => tickTake(session), 1000);
-  void keepAwake(session);
-}
-// 编号由这台设备先定，开麦不等网站。网站登记在后台补（registerTake），编号不变，重试多少次都是同一条。
-function newTake(chosen, stream) {
-  const { mime, contentType } = pickMime(), id = crypto.randomUUID();
-  const session = {
-    id, owner: voiceOwner(), mode: chosen.mode, title: clip(chosen.title, 40), source: sourceNow(),
-    date: '', manualDay: chosen.mode === 'diary' && chosen.day === 'yesterday',
-    labels: chosen.mode === 'note' ? sheetLabelList(chosen.labels) : [],
-    stream, mime, contentType, seq: 0, savedMs: 0, pausedTotal: 0, pausedAt: 0, stopped: false, uploads: [],
-    opening: true, openedAt: Date.now(), startedAt: Date.now(), leadMs: 0, missedMs: 0, unregistered: true, keptAt: 0,
-    watch: watchMicrophone(stream),
-  };
-  holdTake(session);
-  return session;
-}
-async function keepAwake(session) {
   try {
-    const wake = await navigator.wakeLock?.request?.('screen');
-    if (rec === session) session.wake = wake; else await wake?.release?.();
-  } catch { /* 没有常亮也能录 */ }
-}
-// 正在录、正在收尾的那一条：本机已经留了一份，但还会变长，补传先跳过它。别的标签页看锁，页面被系统收掉锁就没了。
-const liveTakes = new Set();
-function takeLock(id) { return 'haoduoyu-recording:' + id; }
-const takeLocks = new Map();
-function lockTake(id) {
-  if (takeLocks.has(id)) return;
-  const done = new Promise(resolve => takeLocks.set(id, resolve));
-  try { void navigator.locks?.request?.(takeLock(id), () => done)?.catch?.(() => {}); } catch { /* 没有锁就只管这一页 */ }
-}
-function unlockTake(id) {
-  takeLocks.get(id)?.();
-  takeLocks.delete(id);
-}
-function holdTake(session) {
-  liveTakes.add(session.id);
-  lockTake(session.id);
-}
-function letTakeGo(session) {
-  liveTakes.delete(session.id);
-  unlockTake(session.id);
-}
-async function takesElsewhere() {
-  try {
-    const { held } = await navigator.locks.query();
-    return new Set(held.map(lock => lock.name));
-  } catch { return new Set(); }
-}
-/** 给网站登记这一条。没连上返回假，过一会儿再来；网站明确不收就把原因说出来，录音照录、留在这台设备上。 */
-function unreachable(error) {
-  return error?.code === 'NETWORK_UNAVAILABLE' || error?.status >= 500 || error?.notFromSite === true;
-}
-const REGISTER_MS = 45000, REGISTER_AGAIN_MS = 15000;
-// 网站限流时说了要等多久：第一次碰上就记住，登记、上传、补传都等到这个时间以后。
-let limitUntil = 0;
-function noteLimit(error) {
-  if (error?.status === 429) limitUntil = Math.max(limitUntil, Date.now() + (error.retryAfterMs || 60000));
-}
-const limitLeft = () => Math.max(0, limitUntil - Date.now());
-function registerTake(session) {
-  if (!session.unregistered || session.refused) return Promise.resolve(!session.unregistered);
-  const body = { id: session.id, mode: session.mode, source: session.source, started_at: session.startedAt, duration_ms: 0 };
-  if (session.title) body.title = session.title;
-  if (session.manualDay) Object.assign(body, { business_day: session.date, day_basis: 'manual' });
-  return session.registering ||= inTime(REGISTER_MS, signal => api('/recordings', { method: 'POST', body, signal })).then(() => {
-    session.unregistered = session.offline = false;
-    return true;
-  }, error => {
-    noteLimit(error);
-    session.registerAt = Date.now() + Math.max(REGISTER_AGAIN_MS, limitLeft());
-    if (unreachable(error) || isRequestAbort(error)) session.offline = true;
-    else if (error?.status !== 429) {
-      session.registerAt = Infinity; session.refused = error;
-      toast((error.message || '网站暂时不收这条录音') + '。录音照常，原声留在这台设备上。', true);
+    if (rec.mode !== 'note') {
+      const body = { id: crypto.randomUUID(), mode: rec.mode, source: sourceNow(), started_at: rec.startedAt, duration_ms: 0 };
+      if (rec.title) body.title = rec.title;
+      if (rec.mode === 'diary' && rec.day === 'yesterday') {
+        body.business_day = shiftDay(dailyNotesToday(), -1);
+        body.day_basis = 'manual';
+      }
+      const created = await api('/recordings', { method: 'POST', body });
+      rec.id = created.id;
+      rec.date = created.business_day || body.business_day || dailyNotesToday();
     }
-    return false;
-  }).finally(() => { session.registering = null; });
-}
-/** 录音机每交出一小块音频都来一趟：第一次真有声音进来才算开始，计时、登记都从这里起。 */
-function heardTake(session) {
-  session.dataAt = Date.now();
-  if (session.opening) {
-    if (!session.firstDataAt) {
-      session.firstDataAt = session.dataAt;
-      session.startedAt = session.segStart = Math.max(session.segStart, session.dataAt - CHUNK_MS);
-    }
-    if (!session.watch.live()) return;
-    session.opening = false;
-    session.date = session.manualDay ? shiftDay(dailyNotesToday(), -1) : dailyNotesToday();
-    session.leadMs = Math.max(0, session.dataAt - CHUNK_MS - session.startedAt);
-    armLimit(session); armRotate(session); paintClock();
-    if (session.mode !== 'note') void registerTake(session);
+    let wake = null;
+    try { wake = await navigator.wakeLock?.request?.('screen'); } catch { wake = null; }
+    rec.wake = wake;
+    beginSlice(rec);
+    rec.tick = setInterval(() => { if (rec) paintClock(); }, 1000);
+    armLimit(rec);
+  } catch (error) {
+    toast(error?.message || '没能开始', true);
+    await stopRecording(true);
   }
-  if (session.tried && session.watch.live()) session.tried = false;
-  aliveTake(session);
-  if (session.quietAt && session.watch.live()) { quietOver(session); paintClock(); }
-}
-// 整个应用被系统冻住（切走久了、睡着了）时什么都不会跑，醒来才发现时间跳了一截：那一截没录上，表不能算进去。
-const CHUNK_MS = 250, FROZEN_MS = 5000, KEEP_EVERY_MS = 10000;
-function aliveTake(session) {
-  const now = Date.now(), audio = session.watch?.audioMs() ?? null;
-  // 只是页面卡了一下，录音机没停：声音都在，照算。
-  const ran = audio === null || session.aliveAudio == null ? 0 : Math.max(0, audio - session.aliveAudio);
-  const asleep = now - (session.aliveAt || now), gap = asleep - ran;
-  if (asleep >= 2000) session.dataAt = now; // 这页自己刚醒，排着队的声音还没轮到交，别当成录音机停了
-  session.aliveAt = now; session.aliveAudio = audio;
-  if (gap < FROZEN_MS || session.pausedAt || session.opening || session.stopped) return;
-  session.pausedTotal += gap;
-  session.segPaused = (session.segPaused || 0) + gap;
-  if (session.quietAt) session.quietAt += gap;
-  session.dataAt = now;
-  armLimit(session); armRotate(session);
-  missedTake(session, gap);
-}
-function missedTake(session, ms) {
-  session.missedMs += ms;
-  toast(`刚才约 ${formatDuration(ms)}没录上，现在接着录了。`, true);
-}
-/** 一直是 0 也可能只是屋里很静、手机把底噪消掉了：只停表，录音机不停，人一开口就接着走，开头不丢。 */
-function quietTake(session) {
-  session.lost = 'silent'; session.quietAt = Date.now();
-}
-function quietOver(session) {
-  if (!session.quietAt) return;
-  session.leadMs += Date.now() - session.quietAt;
-  session.lost = ''; session.quietAt = 0;
-}
-function tickTake(session) {
-  if (rec !== session || session.stopped) return;
-  aliveTake(session);
-  const cause = session.opening || session.pausedAt || !session.watch ? '' : session.watch.problem(session.dataAt);
-  if (session.quietAt && cause !== 'silent') quietOver(session);
-  if (session.lost && !session.quietAt) void regainTake(session);
-  else if (!session.quietAt && !session.pausedAt) {
-    if (cause === 'silent' && !document.hidden) quietTake(session);
-    else if (cause && session.mode === 'note') { cutNote(session); return; }
-    else if (cause) {
-      session.lost = cause; session.lostAt = session.watch.silentSince() || Date.now();
-      pauseTake(session);
-      void keepSlice(session);
-    }
-  }
-  if (!session.opening && session.mode !== 'note' && Date.now() >= (session.registerAt || 0)) void registerTake(session);
-  if (!session.pausedAt && Date.now() - session.keptAt >= KEEP_EVERY_MS) void keepSlice(session);
-  paintClock();
-}
-/** 随手记录着录着声音断了（锁屏、切走、麦克风被占）：不接着录，已录的这一条就此存好，再录就是新的一条。
- *  随手记只有一段，接着录会和前半段撞同一个段号。 */
-function cutNote(session) {
-  session.interrupted = true;
-  void stopRecording();
-}
-/** 声音断了以后接着录。系统把麦克风还回来就自己接上；麦克风断开的先自己重开一次，不成就等人点「继续」。 */
-async function regainTake(session, byHand = false) {
-  if (session.regaining || document.hidden) return;
-  const back = session.watch.live() && session.recorder.state === 'paused' && session.lost !== 'stalled';
-  if (!back && !byHand && (session.tried || !['ended', 'stalled'].includes(session.lost))) return;
-  session.regaining = true;
-  try {
-    if (!back) { session.tried = true; await reopenMicrophone(session); }
-    if (rec !== session || session.stopped) return;
-    const away = Date.now() - session.lostAt;
-    session.lost = '';
-    if (back) resumeTake(session);
-    if (away >= 1000) missedTake(session, away);
-  } catch {
-    if (!session.pausedAt) session.pausedAt = Date.now();
-    if (byHand) toast('麦克风还打不开。前面录的都在，可以稍后再点「继续」，或先结束。', true);
-  } finally { session.regaining = false; paintClock(); }
-}
-async function reopenMicrophone(session) {
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  if (rec !== session || session.stopped) { stream.getTracks().forEach(track => track.stop()); return; }
-  await (session.rotating = cutSlice(session, () => {
-    session.watch.stop();
-    session.stream.getTracks().forEach(track => track.stop());
-    session.stream = stream; session.watch = watchMicrophone(stream);
-    session.pausedTotal += Date.now() - session.pausedAt;
-    session.pausedAt = 0;
-    armLimit(session);
-  }));
-}
-/** 切走、锁屏、关页面的那一刻先存一次；回来时马上核对声音还在不在，屏幕常亮也要重新要。 */
-function onTakeVisibility() {
-  const session = rec;
-  if (!session || session.stopped) return;
-  if (document.hidden) { void keepSlice(session); return; }
-  void keepAwake(session);
-  tickTake(session);
 }
 function sliceSpan(session, end = session.segEnd || Date.now()) {
   const openPause = session.pausedAt ? Math.max(0, end - session.pausedAt) : 0;
@@ -1508,7 +1337,7 @@ function armLimit(session) {
 }
 function armRotate(session) {
   clearTimeout(session.rotate);
-  if (session.mode === 'note' || session.opening || session.pausedAt || session.stopped) return; // 还没声音进来就不切段、不登记
+  if (session.mode === 'note' || session.pausedAt || session.stopped) return;
   const recorded = Date.now() - session.segStart - (session.segPaused || 0);
   session.rotate = setTimeout(() => {
     session.rotating = rotateSlice(session);
@@ -1527,25 +1356,20 @@ function beginSlice(session) {
   const options = session.mime ? { mimeType: session.mime } : {};
   if (session.mode !== 'note') options.audioBitsPerSecond = 16000;
   const recorder = new MediaRecorder(session.stream, options);
-  recorder.addEventListener('dataavailable', event => {
-    if (!event.data?.size) return;
-    chunks.push(event.data);
-    if (session.recorder === recorder && session.watch) heardTake(session);
-  });
+  recorder.addEventListener('dataavailable', event => { if (event.data?.size) chunks.push(event.data); });
   const stopped = new Promise(resolve => recorder.addEventListener('stop', () => {
     session.segEnd = Date.now();
     resolve();
   }, { once: true }));
-  session.recorder = recorder;
-  recorder.start(CHUNK_MS);
-  session.segStart = session.aliveAt = session.dataAt = Date.now();
-  session.aliveAudio = session.watch?.audioMs() ?? null;
+  recorder.start();
+  session.segStart = Date.now();
   session.segEnd = 0;
   session.segPaused = 0;
   session.pausedBeforeSeg = session.pausedTotal || 0;
   session.chunks = chunks;
   session.recorderStopped = stopped;
   session.stopMeter = monitorRecording(recorder);
+  session.recorder = recorder;
   armRotate(session);
   paintClock();
 }
@@ -1562,12 +1386,9 @@ async function stopRecorder(session) {
 }
 async function rotateSlice(session) {
   if (rec !== session || session.stopped || session.pausedAt) return;
-  await cutSlice(session);
-}
-async function cutSlice(session, between) {
   const blob = await stopRecorder(session);
   const timing = sliceSpan(session);
-  const seq = blob.size ? ++session.seq : 0;
+  const seq = ++session.seq;
   session.savedMs += timing.duration;
   const level = session.stopMeter();
   session.stopMeter = null;
@@ -1576,32 +1397,7 @@ async function cutSlice(session, between) {
       .catch(error => { toast(error?.message || '原声先留在设备里', true); });
     trackUpload(session, job);
   }
-  if (rec !== session || session.stopped) return;
-  between?.();
-  beginSlice(session);
-}
-/** 录着的这一段每 10 秒存一次：同一行越存越长，就是一段能直接补传的录音。App 被收掉，重开后从这里补。 */
-function keepSlice(session) {
-  const { recorder, chunks } = session;
-  if (session.opening || !chunks?.length || session.stopped) return session.keeping;
-  session.keptAt = Date.now();
-  return session.keeping = Promise.resolve(session.keeping).then(async () => {
-    if (session.recorder !== recorder || session.chunks !== chunks || !chunks.length) return; // 这一段已经收尾了
-    const blob = new Blob(chunks, { type: session.contentType }), timing = sliceSpan(session, session.pausedAt || Date.now());
-    chunks.splice(0, chunks.length, blob);
-    await outboxPut(sliceRow(session, session.seq + 1, blob, timing.start, timing.duration));
-    if (session.mode !== 'note') await rememberFinish(session.id, session.owner);
-    session.storeFull = false;
-  }).catch(() => { session.storeFull = true; });
-}
-function sliceRow(session, seq, blob, startMs, durationMs, level, noSpeech) {
-  return {
-    id: session.id + ':' + seq, recordingId: session.id, seq, blob, startMs, durationMs, level, noSpeech,
-    ...(session.owner ? {owner: session.owner} : {}),
-    ...(session.mode === 'note' && session.labels?.length ? {labels: session.labels} : {}),
-    ...(session.manualDay ? {businessDay: session.date} : {}),
-    mode: session.mode, title: session.title || '', startedAt: session.startedAt, localOnly: Boolean(session.unregistered),
-  };
+  if (rec === session && !session.stopped) beginSlice(session);
 }
 function elapsed(session) {
   return (session.pausedAt || Date.now()) - session.startedAt - session.pausedTotal;
@@ -1615,29 +1411,25 @@ function paintOverlay() {
     document.body.append(layer);
   }
   const bars = WAVE.map(height => `<i data-rl-h="${height}"></i>`).join('');
-  // 随手记没有暂停：中断了就存好这一条，再录是新的一条。
-  const pauseButton = rec.mode === 'note' ? ''
-    : `<button type="button" class="rl-round" data-rl-action="pause"><span>${icon('pause', 26, 2.6)}</span>暂停</button>`;
   layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
     <div class="rl-grab"></div>
     <div class="rl-rec-head">${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>
       <button class="btn text" type="button" data-rl-action="collapse">收起</button></div>
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
     <div class="rl-wave">${bars}</div>
-    <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
-    <div class="rl-rec-btns">${pauseButton}
+    <div class="rl-saved"><i>${icon('check',22,2.8)}</i><b>${rec.mode === 'note' ? '正在录音' : '边录边存'}</b>
+      <small>网页录音时请保持屏幕亮着、别切到别的应用。</small></div>
+    <div class="rl-rec-btns"><button type="button" class="rl-round" data-rl-action="pause"><span>${icon('pause', 26, 2.6)}</span>暂停</button>
       <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>${rec.mode === 'long' ? '结束并整理' : '结束'}</button></div>
   </div>`;
+  applyRecordingMetrics(layer);
   paintClock();
 }
 function paintClock() {
   const session = rec;
   const layer = document.getElementById('rl-rec-layer');
   if (!session || !layer) return;
-  // 没有声音进来就不走表、波形也不动。
-  const from = session.startedAt + session.pausedTotal;
-  const ms = session.opening ? 0 : Math.max(0, (session.quietAt || elapsed(session) + from) - from - (session.leadMs || 0));
-  const still = Boolean(session.opening || session.pausedAt || session.quietAt);
+  const ms = Math.max(0, elapsed(session));
   const clockNode = layer.querySelector('.rl-clock-num');
   const small = layer.querySelector('.rl-clock small');
   if (clockNode) clockNode.textContent = recClock(ms);
@@ -1646,55 +1438,26 @@ function paintClock() {
   const capLabel = session.mode === 'long' ? '网页最长 60 分钟'
     : session.mode === 'diary' ? '最长 30 分钟' : '最长 10 分钟';
   if (small) small.textContent = capLabel + ' · 还能录 ' + formatDuration(left);
-  for (const button of layer.querySelectorAll('[data-rl-action="pause"],[data-rl-action="stop"]'))
-    button.disabled = !session.recorder || session.opening && button.dataset.rlAction === 'pause';
-  const status = takeStatus(session, session.missedMs ? formatDuration(session.missedMs) : '');
-  ['b', 'small'].forEach((tag, i) => {
-    const node = layer.querySelector('.rl-saved ' + tag);
-    if (node && node.textContent !== status[i]) node.textContent = status[i];
-  });
-  const mark = layer.querySelector('.rl-saved > i'), look = still ? 'mic' : 'check';
-  if (mark && mark.dataset.look !== look) {
-    mark.dataset.look = look;
-    mark.innerHTML = icon(look, 22, 2.8);
-    layer.querySelectorAll('.rl-wave i').forEach((bar, i) => { bar.dataset.rlH = still ? '3' : WAVE[i]; });
-    applyRecordingMetrics(layer);
-  }
+  for (const button of layer.querySelectorAll('[data-rl-action="pause"],[data-rl-action="stop"]')) button.disabled = !session.recorder;
   const pause = layer.querySelector('[data-rl-action="pause"]');
-  if (pause) pause.lastChild.textContent = session.pausedAt || session.quietAt ? '继续' : '暂停';
-}
-function pauseTake(session) {
-  session.pausedAt = Date.now();
-  clearTimeout(session.rotate);
-  clearTimeout(session.limit);
-  try { session.recorder.pause(); } catch { /* 继续录也没关系 */ }
-}
-function resumeTake(session) {
-  const paused = Date.now() - session.pausedAt;
-  session.pausedTotal += paused;
-  session.segPaused = (session.segPaused || 0) + paused;
-  session.pausedAt = 0;
-  session.dataAt = session.aliveAt = Date.now();
-  session.aliveAudio = session.watch?.audioMs() ?? null;
-  try { session.recorder.resume(); } catch { /* 有的浏览器没有暂停 */ }
-  armRotate(session);
-  armLimit(session);
+  if (pause) pause.lastChild.textContent = session.pausedAt ? '继续' : '暂停';
 }
 async function togglePause() {
   const session = rec;
-  if (!session?.recorder || session.opening || session.mode === 'note') return; // 随手记没有暂停、继续
-  if (session.quietAt) { // 一直没声音，人点了「继续」：重新打开麦克风
-    quietOver(session); pauseTake(session);
-    Object.assign(session, { lost: 'silent', lostAt: session.watch.silentSince() || Date.now() });
-  }
+  if (!session?.recorder) return;
   if (session.pausedAt) {
-    // 暂停的时候麦克风断了：点「继续」时重新打开，不然表走着却没有声音。
-    if (session.watch && !session.lost && session.recorder.state === 'inactive') Object.assign(session, { lost: 'ended', lostAt: Date.now() });
-    if (session.lost) return regainTake(session, true);
-    resumeTake(session);
+    const paused = Date.now() - session.pausedAt;
+    session.pausedTotal += paused;
+    session.segPaused = (session.segPaused || 0) + paused;
+    session.pausedAt = 0;
+    try { session.recorder.resume(); } catch { /* 有的浏览器没有暂停 */ }
+    armRotate(session);
+    armLimit(session);
   } else {
-    pauseTake(session);
-    void keepSlice(session);
+    session.pausedAt = Date.now();
+    clearTimeout(session.rotate);
+    clearTimeout(session.limit);
+    try { session.recorder.pause(); } catch { /* 继续录也没关系 */ }
   }
   paintClock();
 }
@@ -1710,25 +1473,16 @@ async function stopRecording(failed = false) {
   const blob = await stopRecorder(session);
   const level = session.stopMeter?.() ?? null;
   session.stream?.getTracks?.().forEach(track => track.stop());
-  session.watch?.stop();
-  void session.wake?.release?.()?.catch?.(() => {}); // 锁已经没了也不要紧
+  try { await session.wake?.release?.(); } catch { /* 锁已经没了 */ }
   document.getElementById('rl-rec-layer')?.remove();
   rec = null;
-  if (failed || session.opening) {
-    letTakeGo(session);
-    if (!failed) toast('还没有声音进来就结束了，没有录到内容。', true);
-    return;
-  }
+  if (failed) return;
   const timing = sliceSpan(session);
-  // 上传、转文字可能要等很久：最后一段和收尾标记都写进手机以后，才说已经存下了，人可以放心走开。
-  const slow = setTimeout(() => { session.slowDue = true; savedNotice(session); }, SLOW_SAVE_MS);
   try {
     if (session.mode === 'note') {
       const saved = await finishLibraryNote(session, blob, timing.duration, level);
       const failed = saved?.status === 'failed', noteId = saved?.note_entry_id;
-      const label = saved?.status_label || '已存进录音库';
-      if (session.interrupted) toast(NOTE_CUT + (failed ? label : ''), true);
-      else toast(label, failed, false, failed ? undefined : voiceSavedSignal());
+      toast(saved?.status_label || '已存进录音库', failed, false, failed ? undefined : voiceSavedSignal());
       // 手机上马上让碎碎念页重读，不等一分钟一次的自动同步。电脑宽度的网页保持原来的节奏。面板里先选好的标签这时贴上。
       // saved 为空是原声先留在本机了（本机存满那种）：标签已经跟着待传记录，补传时再贴。
       if (saved && session.labels?.length || noteId && (sourceNow() === 'app' || !wide())) void labelRecordedNote(noteId, session.labels);
@@ -1742,10 +1496,10 @@ async function stopRecording(failed = false) {
       } else toast(recordingMessage(finished?.status_label) || '联网后会补传并整理', finished?.status === 'failed');
     }
   } catch (error) {
-    if (session.id && session.mode !== 'note') await rememberFinish(session.id, session.owner).catch(() => {});
+    if (session.id) await rememberFinish(session.id);
     const message = error?.code === 'NETWORK_UNAVAILABLE' && session.id ? '录音已存好，联网后会继续整理。' : error?.message;
-    toast((session.interrupted ? NOTE_CUT : '') + (message || '结尾没存好，音频还在这台设备上'), true);
-  } finally { clearTimeout(slow); letTakeGo(session); }
+    toast(message || '结尾没存好，音频还在这台设备上', true);
+  }
   void refresh(false);
 }
 /** 录音库把一条随手记写进了碎碎念（当场存好的、断网后补传上去的都走这里）：碎碎念页马上重读，再贴上面板里先选好的标签。
@@ -1759,56 +1513,27 @@ async function labelRecordedNote(noteId, labels = []) {
   } catch { ok = !labels.length; }
   if (!ok) toast(noteId ? LABEL_FAILED : LABEL_LATER, true);
 }
-function savedNotice(session) {
-  if (session.slowDue && session.kept && !session.noticed) { session.noticed = true; toast('录音已存在这台设备上，正在上传。'); }
-}
-/** 点了结束：完整的最后一段和收尾标记先写进手机，不等前面的段传完。这时关掉 App，重开也能补全、只收尾一次。 */
-async function keepTail(session, seq, blob, timing, level) {
-  await session.keeping;
-  await Promise.allSettled(session.stores || []); // 刚切下的上一段也要先落进手机
-  try {
-    if (seq) await outboxPut(sliceRow(session, seq, blob, timing.start, timing.duration, level));
-    await rememberFinish(session.id, session.owner);
-    session.kept = true;
-  } catch { session.storeFull = true; }
-  savedNotice(session);
-}
 async function finishUploaded(session, blob, timing, level) {
-  const seq = blob.size ? ++session.seq : 0;
-  await keepTail(session, seq, blob, timing, level);
-  // 网站那边按顺序来：前面的段传完，再传最后一段、再收尾。
   await Promise.allSettled(session.uploads || []);
-  if (seq) await uploadOrKeep(session, seq, blob, timing.start, timing.duration, level);
+  if (blob.size) {
+    const seq = ++session.seq;
+    await uploadOrKeep(session, seq, blob, timing.start, timing.duration, level);
+  }
   if (!session.id) return false;
-  await rememberFinish(session.id, session.owner);
+  await rememberFinish(session.id);
   if (await hasPendingSegment(session.id)) return false;
   const saved = await finishOnServer(session.id);
-  if (finished(saved)) await outboxDelete(session.id + ':finish');
-  else if (saved?.status !== 'organizing') flushAgain(true);
+  if (saved?.status !== 'organizing') await outboxDelete(session.id + ':finish');
   return saved;
 }
-// 网站说还在整理、还有段在识别：收尾标记留着，过一会儿再来收尾（整条只有手机调 /finish 才算完）。
-const finished = saved => !['organizing', 'transcribing', 'recording'].includes(saved?.status);
 async function finishOnServer(id) {
   const path = '/recordings/' + id + '/finish';
-  const finish = preference => inTime(FINISH_MS, signal => api(path, { method: 'POST', headers: { Prefer: preference }, signal }));
+  const finish = preference => api(path, { method: 'POST', headers: { Prefer: preference } });
   const saved = await finish('respond-async');
   return saved?.status === 'organizing' ? finish('return=minimal') : saved;
 }
 async function finishLibraryNote(session, blob, durationMs, level) {
   if (!blob.size) throw new Error('没有录到音频');
-  const id = session.id || crypto.randomUUID();
-  // 转文字要等网站：先在这台设备留一份，等不到、被关掉都还在。
-  await session.keeping;
-  liveTakes.add(id);
-  try {
-    await outboxPut(sliceRow({ ...session, id, mode: 'note', title: '随手记', unregistered: true }, 1, blob, 0, durationMs, level));
-    session.kept = true; savedNotice(session);
-  } catch { /* 存不下就照旧直接传 */ }
-  try { return await sendLibraryNote(session, id, blob, durationMs, level); }
-  finally { if (!session.id) liveTakes.delete(id); }
-}
-async function sendLibraryNote(session, id, blob, durationMs, level) {
   let text = '', noSpeech = false;
   try {
     level ??= await recordingLevel(blob).catch(() => undefined);
@@ -1818,80 +1543,46 @@ async function sendLibraryNote(session, id, blob, durationMs, level) {
       noSpeech = text === '';
     }
   } catch { /* 保留音频，分段上传或补传时再处理。 */ }
+  const id = crypto.randomUUID();
   const body = {
     id, mode: 'note', source: sourceNow(), started_at: session.startedAt,
     duration_ms: durationMs, title: clip(text || '随手记', 40),
   };
   if (text) body.transcript = text;
-  try { await inTime(REGISTER_MS, signal => api('/recordings', { method: 'POST', body, signal })); }
+  try { await api('/recordings', { method: 'POST', body }); }
   catch (error) {
     if (blob.size) await outboxPut({
       id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs, mode: 'note', title: body.title,
-      startedAt: session.startedAt, text, level, noSpeech, localOnly: true, ...(session.owner ? {owner: session.owner} : {}),
+      startedAt: session.startedAt, text, level, noSpeech, localOnly: true,
       ...(session.labels?.length ? {labels: session.labels} : {}), // 面板里选的标签跟着这条一起留着，补传上去再贴
     });
     throw savedOffline(error);
   }
-  const saved = await uploadOrKeep({ id, owner: session.owner, mode: 'note', title: body.title, startedAt: session.startedAt, labels: session.labels },
+  const saved = await uploadOrKeep({ id, mode: 'note', title: body.title, startedAt: session.startedAt, labels: session.labels },
     1, blob, 0, durationMs, level, noSpeech);
   return saved;
 }
-// 连着却一直不回应时也要有个头，不然后面的补传全卡在它后面。到点按没连上处理，原声留在本机再补。
-// 上传按最慢每秒 4 KB 给时间；登记、上传、结束都按编号和内容认，重发不会多一条。
-const SLOW_SAVE_MS = 4000, FINISH_MS = 5 * 60 * 1000, UPLOAD_MS = 2 * 60 * 1000;
-async function inTime(ms, work) {
-  const controller = new AbortController();
-  let timer;
-  const late = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      reject(Object.assign(new Error('暂时无法连接网站'), { code: 'NETWORK_UNAVAILABLE' }));
-      controller.abort();
-    }, ms);
-  });
-  try { return await Promise.race([work(controller.signal), late]); } finally { clearTimeout(timer); }
-}
-/** 发一次、连回执一起读完：回执读不完（响应头到了、正文一直不来）也算超时。出错时带上状态码，代理的错误页也认得出是临时的。 */
-async function recordingCall(url, options, fallback) {
-  let answer;
-  try {
-    answer = await inTime(UPLOAD_MS + (options.body?.size || 0) / 4, async signal => {
-      const res = await fetch(url, { ...options, signal });
-      const text = await res.text();
-      let payload = null;
-      try { payload = JSON.parse(text); } catch { /* 代理的错误页不是 JSON */ }
-      return { res, payload };
-    });
-  } catch (error) {
-    if (isRequestAbort(error) || error?.code === 'NETWORK_UNAVAILABLE') throw error;
+async function recordingFetch(url, options) {
+  try { return await fetch(url, options); }
+  catch (error) {
+    if (isRequestAbort(error)) throw error;
     throw Object.assign(new Error('暂时无法连接网站'), { code: 'NETWORK_UNAVAILABLE' });
   }
-  const { res, payload } = answer;
-  if (res.ok) return payload;
-  const error = Object.assign(new Error(payload?.error?.message || fallback), {
-    code: payload?.error?.code, status: res.status, ...(payload?.error ? {} : { notFromSite: true }),
-    ...(res.status === 429 ? { retryAfterMs: parseRetryAfter(res.headers.get('Retry-After') ?? undefined) } : {}),
-  });
-  noteLimit(error);
-  throw error;
 }
 function savedOffline(error) {
-  if (passing(error)) return Object.assign(new Error('录音已留在这台设备上，联网后会自动补传。'), { code: 'NETWORK_UNAVAILABLE' });
+  if (error?.code === 'NETWORK_UNAVAILABLE') return new Error('录音已留在这台设备上，联网后会自动补传。');
   return error;
-}
-// 过一会儿再试就可能好的：没连上、代理出错、限流、网站还在识别这一段。网站明确不收的（格式不对、已删、和已存的不一样）不算。
-const BUSY_CODES = new Set(['SEGMENT_BUSY', 'AUDIO_INCOMPLETE', 'AUDIO_CACHE_FULL']);
-function passing(error) {
-  if (isRequestAbort(error)) return false;
-  return unreachable(error) || [408, 425, 429].includes(error?.status) || BUSY_CODES.has(error?.code) || !(error?.status >= 400);
 }
 async function transcribeBlob(blob, durationMs) {
   // 刚打开、身份还没核实完时没有登录凭据，先等核实。
   if (!Object.keys(authHeaders()).length) await runtime.booting;
-  const payload = await recordingCall('/api/v1/speech/transcribe', {
+  const res = await recordingFetch('/api/v1/speech/transcribe', {
     method: 'POST', credentials: 'same-origin',
     headers: { Accept: 'application/json', 'Content-Type': contentTypeOf(blob), 'X-Audio-Duration-Ms': String(Math.max(1, durationMs)), ...authHeaders() },
     body: blob,
-  }, '语音识别失败');
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(payload?.error?.message || '语音识别失败');
   const text = payload?.data?.text ?? payload?.text;
   if (typeof text !== 'string') throw new Error('语音识别结果无法读取');
   return text.trim();
@@ -1903,10 +1594,7 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
     if (droppedVoices.has(id)) throw new DOMException('录音已删掉', 'AbortError');
   };
   const activity = mode === 'diary' && durationMs <= 55000 ? await recordingActivity(blob).catch(() => null) : null;
-  if (activity) {
-    level = Math.max(level || 0, activity.peak);
-    durationMs = Math.max(durationMs, activity.endMs); // 声音比记的时长还长，按声音算；不然网站不收，这一段永远补不上去
-  }
+  if (activity) level = Math.max(level || 0, activity.peak);
   else if (level === null) level = await recordingLevel(blob).catch(() => undefined);
   const url = '/api/v1/recordings/' + id + '/segments/' + seq;
   const staged = blob.size > RECORDING_PART_BYTES;
@@ -1917,12 +1605,16 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
       'X-Segment-Start-Ms': String(startMs), 'X-Segment-Duration-Ms': String(durationMs) };
     for (let at = 0; at < blob.size; at += RECORDING_PART_BYTES) {
       checkSend();
-      await recordingCall(url + '/parts/' + at / RECORDING_PART_BYTES,
-        { method: 'PUT', credentials: 'same-origin', headers, body: blob.slice(at, at + RECORDING_PART_BYTES) }, '原声没传上去');
+      const response = await recordingFetch(url + '/parts/' + at / RECORDING_PART_BYTES,
+        { method: 'PUT', credentials: 'same-origin', headers, body: blob.slice(at, at + RECORDING_PART_BYTES) });
+      if (!response.ok) {
+        const failure = await response.json().catch(() => null);
+        throw Object.assign(new Error(failure?.error?.message || '原声没传上去'), { code: failure?.error?.code });
+      }
     }
   }
   checkSend();
-  const payload = await recordingCall(url, {
+  const res = await recordingFetch(url, {
     method: 'PUT', credentials: 'same-origin',
     headers: {
       Accept: 'application/json', 'Content-Type': contentTypeOf(blob),
@@ -1936,29 +1628,25 @@ async function uploadSegment(id, seq, blob, startMs, durationMs, level, noSpeech
       ...authHeaders(),
     },
     body: blob,
-  }, '原声没传上去');
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) throw Object.assign(new Error(payload?.error?.message || '原声没传上去'), { code: payload?.error?.code });
   if (!payload?.data?.status) throw new Error('服务器未确认收到音频，已保留原声');
   return payload.data;
 }
 async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSpeech) {
   if (!session.id) throw new Error('录音还没建档');
-  const row = () => sliceRow(session, seq, blob, startMs, durationMs, level, noSpeech);
-  await session.keeping;
-  // 先存后传。存不下也照样试着传，真没传成再存一次，还存不下就把原因报出来。
-  let stored = null;
-  const storing = outboxPut(row()).then(() => { stored = row(); }, () => {});
-  (session.stores || (session.stores = [])).push(storing);
-  await storing;
   try {
-    if (limitLeft()) throw Object.assign(new Error('网站让等一会儿再传'), { status: 429, retryAfterMs: limitLeft() });
-    if (!await registerTake(session)) throw session.refused || Object.assign(new Error('暂时无法连接网站'), { code: 'NETWORK_UNAVAILABLE' });
     const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech, session.mode, session.owner);
     await outboxDelete(session.id + ':' + seq);
     return saved;
   } catch (error) {
-    if (!droppedVoices.has(session.id) && stored?.localOnly !== Boolean(session.unregistered)) await outboxPut(row());
-    // 第一次就说正忙：记下这一段，补传时先只问这一条，不马上再发一遍原声。
-    if (error?.code === 'SEGMENT_BUSY') busySince.set(session.id + ':' + seq, Date.now());
+    await outboxPut({
+      id: session.id + ':' + seq, recordingId: session.id, seq, blob, startMs, durationMs, level, noSpeech,
+      ...(session.owner ? {owner: session.owner} : {}),
+      ...(session.mode === 'note' && session.labels?.length ? {labels: session.labels} : {}),
+      mode: session.mode, title: session.title || '', startedAt: session.startedAt, localOnly: false,
+    });
     if (error?.code !== 'AUDIO_CACHE_FULL') throw savedOffline(error);
     toast(error.message, true);
   }
@@ -1969,19 +1657,15 @@ const heldVoices = new Map();
 // 本人在这一页删掉的。页面里还拿着的那份音频也不能再传。
 const droppedVoices = new Set();
 const heldTitle = text => clip(text || '随手记', 40);
-async function holdVoice({ id = crypto.randomUUID(), blob, startedAt, durationMs }) {
+async function holdVoice({ blob, startedAt, durationMs }) {
   const owner = voiceOwner();
   if (!owner || !blob?.size) return '';
+  const id = crypto.randomUUID();
   const row = { id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs, mode: 'note', title: heldTitle(),
     startedAt, owner, localOnly: true };
   heldVoices.set(id, row);
-  lockTake(id); // 还会变长，别的标签页先别传
   try { await outboxPut(row); return id; }
-  catch { dropHeld(id); return ''; }
-}
-function dropHeld(id) {
-  heldVoices.delete(id);
-  unlockTake(id);
+  catch { heldVoices.delete(id); return ''; }
 }
 /** 有文字了：等那条碎碎念存好再归档。这一步没写进去也不动原来那份。 */
 async function linkVoice(id, text) {
@@ -1989,7 +1673,7 @@ async function linkVoice(id, text) {
   if (!row) return;
   try {
     await outboxPut({ ...row, text, title: heldTitle(text), noteId: id, waiting: true });
-    dropHeld(id);
+    heldVoices.delete(id);
   } catch { /* 原来那份还在，页面里照常等确认 */ }
 }
 /** patch 为空表示不要这份原声了，否则放行补传。 */
@@ -1997,7 +1681,7 @@ async function releaseVoice(id, patch) {
   const row = heldVoices.get(id);
   if (!patch) { droppedVoices.add(id); await outboxDelete(id + ':1').catch(() => {}); }
   else if (row && (patch.noSpeech || patch.labels)) await outboxPut({ ...row, ...patch }).catch(() => {});
-  dropHeld(id);
+  heldVoices.delete(id);
   if (patch && state.recordingLibrary) void refresh(false);
 }
 /** 有字的原声只在那条碎碎念按原文存好后才归档。删了或改过字就作废；还没发出去（404）或没问到就接着留着。 */
@@ -2010,7 +1694,7 @@ async function heldNoteSaved(row) {
 }
 async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId } = {}) {
   const owner = voiceOwner();
-  if (!owner || !state.recordingLibrary || !blob || !text || !noteId || droppedVoices.has(heldId)) { dropHeld(heldId); return; }
+  if (!owner || !state.recordingLibrary || !blob || !text || !noteId || droppedVoices.has(heldId)) { heldVoices.delete(heldId); return; }
   const id = heldId || crypto.randomUUID();
   const body = {
     id, mode: 'note', source: sourceNow(), started_at: startedAt || Date.now(),
@@ -2035,7 +1719,7 @@ async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, note
       if (owner === voiceOwner()) toast('原声没能归档，请检查本机存储空间。', true);
     }
   }
-  dropHeld(id);
+  heldVoices.delete(id);
   if (owner === voiceOwner()) void refresh(false);
 }
 
@@ -2076,15 +1760,10 @@ async function outboxAll() {
     request.onerror = () => reject(request.error);
   });
   db.close();
-  return rows.filter(row => !row.owner || row.owner === voiceOwner());
+  return rows.filter(row => !heldVoices.has(row.recordingId) && (!row.owner || row.owner === voiceOwner()));
 }
-/** 可以补传的：还在录的、还在等转文字的先不算。 */
-async function outboxReady() {
-  const rows = await outboxAll(), locks = rows.length ? await takesElsewhere() : new Set();
-  return rows.filter(row => !heldVoices.has(row.recordingId) && !liveTakes.has(row.recordingId) && !locks.has(takeLock(row.recordingId)));
-}
-async function rememberFinish(recordingId, owner) {
-  await outboxPut({ id: recordingId + ':finish', recordingId, finish: true, localOnly: false, ...(owner ? {owner} : {}) });
+async function rememberFinish(recordingId) {
+  await outboxPut({ id: recordingId + ':finish', recordingId, finish: true, localOnly: false });
 }
 async function hasPendingSegment(recordingId) {
   const rows = await outboxAll().catch(() => []);
@@ -2098,85 +1777,31 @@ async function localCards() {
   const rows = await outboxAll().catch(() => []);
   const byId = new Map();
   for (const row of rows) {
-    if (row.finish || heldVoices.has(row.recordingId) || rec?.id === row.recordingId) continue;
-    const known = byId.get(row.recordingId);
-    if (known) { known.duration_ms += row.durationMs || 0; continue; }
-    const sending = liveTakes.has(row.recordingId);
+    if (row.finish || byId.has(row.recordingId)) continue;
     byId.set(row.recordingId, {
       id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), title: row.title || '',
-      started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: row.businessDay || dailyNotesToday(),
-      status: sending ? 'transcribing' : 'failed',
-      status_label: sending ? '正在上传' : row.refused ? '网站没收：' + (row.refused.message || '原因不明') + '。原声在这台设备上，可点重试'
-        : row.waiting ? '等碎碎念存好再归档' : '还没传上去',
-      preview: row.text || '', audio_store: 'none', audio_bytes: 0,
+      started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: dailyNotesToday(),
+      status: 'failed', status_label: row.waiting ? '等碎碎念存好再归档' : '还没传上去', preview: row.text || '', audio_store: 'none', audio_bytes: 0,
       drive_state: 'none', segment_count: 0, version: 0, localOnly: Boolean(row.localOnly),
       localPending: !row.localOnly,
     });
   }
   return [...byId.values()];
 }
-// 几处同时要补传时排队，后一次只会看到前一次没传完的，同一段不重复发。retry 是人点了「重试」的那一条：网站以前不收的也再试一次。
+// 几处同时要补传时排队，后一次只会看到前一次没传完的，同一段不重复发。
 let flushing = Promise.resolve();
-function flushOutbox(retry = '') {
-  const run = () => sendOutbox(retry);
-  flushing = flushing.then(run, run);
+function flushOutbox() {
+  flushing = flushing.then(sendOutbox, sendOutbox);
   return flushing;
 }
-// 没传成的过一会儿自己再补，不用等人来点：20 秒、40 秒……最长 5 分钟一次；网站说了要等多久（限流）就至少等那么久。
-let againTimer = 0, againMs = 20000;
-function flushAgain(again, waitMs = 0, soonMs = Infinity) {
-  clearTimeout(againTimer);
-  if (!again) { againMs = 20000; return; }
-  // soonMs：有段到点就该再传（网站收回卡住的转写），不用等越拉越长的间隔。
-  againTimer = setTimeout(() => { void flushOutbox().then(sent => { if (sent) void refresh(false); }); }, Math.max(waitMs, Math.min(againMs, soonMs)));
-  againMs = Math.min(5 * 60 * 1000, againMs * 2);
-}
-/** 网站明确不收（格式不对、已删、和已存的那份不一样）：记下原因，不再自己重发，原声留在这台设备上，人点「重试」才再试。 */
-async function refuseRow(row, error) {
-  await outboxPut({ ...row, refused: { code: error?.code || '', message: error?.message || '网站没收', at: Date.now() } }).catch(() => {});
-}
-// 网站说「这一段正在识别」时，原声已经在网站上了。先不再发原声，只看这一条录音的状态：
-// 识别完了，或过了网站收回卡住转写的时间（10 分钟），再发这一段一次。
-const BUSY_STALE_MS = 10.5 * 60 * 1000;
-const busySince = new Map();
-async function stillBusy(row) {
-  const since = busySince.get(row.id);
-  if (!since || Date.now() - since >= BUSY_STALE_MS) return false;
-  try {
-    // 直接问网站：网慢时普通读取会拿手机里存的那份顶上，那份说明不了网站现在转完没有。
-    const item = await inTime(REGISTER_MS, signal => apiNetwork('/recordings/' + row.recordingId, { headers: authHeaders(), signal }));
-    if (!Array.isArray(item?.segments)) return true; // 看不懂的答复：先不重发
-    // 网站上没有这一段（比如那次「正忙」其实没收下）就照常传。
-    return ['recording', 'transcribing'].includes(item.segments.find(one => one.seq === row.seq)?.status);
-  } catch (error) { return passing(error); }
-}
-async function sendOutbox(retry = '') {
-  // 网站限流说了要等：等到点再来，人点了重试的那一条除外。
-  if (limitLeft() && !retry) { flushAgain(true, limitLeft()); return 0; }
-  const rows = await outboxReady().catch(() => []);
-  let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
-  // 同一轮里一个编号只登记一次；登记没成的，这条后面几段这一轮就不再试。
-  const registered = new Map();
-  const missed = async (error, row) => {
-    if (isRequestAbort(error)) return;
-    noteLimit(error);
-    if (row && error?.code === 'SEGMENT_BUSY') busySince.set(row.id, Date.now());
-    if (passing(error)) {
-      again = true; waitMs = Math.max(waitMs, error?.retryAfterMs || 0);
-      if (row?.refused) { const { refused, ...rest } = row; await outboxPut(rest).catch(() => {}); } // 人点了重试、这回只是暂时没成：交回自动补传
-    }
-    else if (row) await refuseRow(row, error);
-  };
+async function sendOutbox() {
+  const rows = await outboxAll().catch(() => []);
   for (const row of rows) {
     if (row.finish || row.owner && row.owner !== voiceOwner()) continue;
-    if (row.refused && row.recordingId !== retry) continue;
-    const wasLocal = row.localOnly;
     try {
       // 带着碎碎念编号的都先核对那一条，存的时候没归档成功的也一样。
       if (row.noteId && !await heldNoteSaved(row) || droppedVoices.has(row.recordingId)) continue;
-      if (await stillBusy(row)) { again = true; soonMs = Math.min(soonMs, busySince.get(row.id) + BUSY_STALE_MS - Date.now()); continue; }
-      if (row.localOnly && registered.has(row.recordingId) && !registered.get(row.recordingId)) continue;
-      if (row.localOnly && !registered.get(row.recordingId)) {
+      if (row.localOnly) {
         const body = {
           id: row.recordingId, mode: row.mode || 'note', source: sourceNow(), started_at: row.startedAt,
           duration_ms: row.durationMs || 0, title: row.title || null,
@@ -2187,39 +1812,26 @@ async function sendOutbox(retry = '') {
           body.business_day = row.businessDay;
           body.day_basis = 'manual';
         }
-        registered.set(row.recordingId, false);
-        await inTime(REGISTER_MS, signal => api('/recordings', { method: 'POST', body, signal }));
-        registered.set(row.recordingId, true);
+        await api('/recordings', { method: 'POST', body });
+        row.localOnly = false;
       }
-      row.localOnly = false;
       // 旧待传段没有测量值，补传时直接读取保存的音频。已关联碎碎念的按住录音只需归档。
       const level = row.level ?? (row.noteId ? undefined : null);
       const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner);
       await outboxDelete(row.id);
-      busySince.delete(row.id);
-      sent++;
       // 录的时候在面板里选的标签：补传上去、字进了碎碎念，这时贴上。
       if (row.labels?.length) await labelRecordedNote(saved?.note_entry_id, row.labels);
-    } catch (error) {
-      // 登记过了、段没传成：下次不用再登记。
-      if (droppedVoices.has(row.recordingId)) continue; // 等答复时本人删掉了：不再写回手机
-      if (wasLocal && !row.localOnly) await outboxPut(row).catch(() => {});
-      await missed(error, row); /* 下次再传 */
-    }
+    } catch { /* 下次打开再传 */ }
   }
-  const left = await outboxReady().catch(() => []);
+  const left = await outboxAll().catch(() => []);
   const pending = new Set(left.filter(row => !row.finish).map(row => row.recordingId));
   for (const row of left) {
-    if (!row.finish || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
+    if (!row.finish || pending.has(row.recordingId)) continue;
     try {
       const saved = await finishOnServer(row.recordingId);
-      if (finished(saved)) await outboxDelete(row.id);
-      else if (saved?.status !== 'organizing') again = true;
-      sent++;
-    } catch (error) { await missed(error, row); /* 下次再结束 */ }
+      if (saved?.status !== 'organizing') await outboxDelete(row.id);
+    } catch { /* 下次再结束 */ }
   }
-  flushAgain(again, Math.max(waitMs, limitLeft()), soonMs);
-  return sent;
 }
 
 /** 手机面板上随手记那几样：贴标签、结束、取消、收起存好的卡片。 */
@@ -2469,8 +2081,6 @@ export function install() {
   }
   document.addEventListener('click', onClick);
   window.addEventListener('online', () => { if (state.recordingLibrary) void refresh(false); });
-  document.addEventListener('visibilitychange', onTakeVisibility);
-  window.addEventListener('pagehide', () => { if (rec) void keepSlice(rec); });
   window.addEventListener('resize', applyDetailChrome);
   const root = document.querySelector('#daily-notes');
   if (root && state.recordingLibrary) ensureTab(root);
