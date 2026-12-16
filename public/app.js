@@ -17877,6 +17877,7 @@ async function sendOutbox(retry = "") {
       if (finished(saved)) {
         await outboxDelete(row.id);
         heldRows.delete(row.id);
+        paintHeldNotice();
       } else if (saved?.status !== "organizing") again = true;
       sent++;
     } catch (error2) {

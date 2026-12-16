@@ -395,3 +395,18 @@ test('先存后转：转字照常回来的，存好以后改写那一行，登�
   assert.deepEqual([body.mode, body.transcript], ['note', '明天开会']);
   assert.equal(segPuts(app)[0].direct, '1');
 });
+
+test('手机一直存满、选日记：整段传完、收尾成功后，「先别关」撤掉，关页面不再拦', async () => {
+  const store = memoryDb();
+  const app = await spaceFullAt24s(store);
+  app.run(`chooseKind('diary')`);
+  await app.run('settleKind(choice)');
+  assert.ok(app.shared.notice, '存不进：挂着「先别关」');
+  await app.run('flushOutbox()');
+  const [body] = registered(app);
+  assert.equal(body.mode, 'diary');
+  assert.equal(finishes(app, body.id), 1);
+  assert.equal(app.run('heldRows.size'), 0);
+  assert.equal(app.shared.notice, null, '收尾成功后提示撤掉');
+  assert.equal(blocksClose(app), false);
+});

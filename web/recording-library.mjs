@@ -2313,7 +2313,7 @@ async function sendOutbox(retry = '') {
     if (!row.finish || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId);
-      if (finished(saved)) { await outboxDelete(row.id); heldRows.delete(row.id); }
+      if (finished(saved)) { await outboxDelete(row.id); heldRows.delete(row.id); paintHeldNotice(); } // 收尾标记也在内存里时，收完撤掉「先别关」
       else if (saved?.status !== 'organizing') again = true;
       sent++;
     } catch (error) { await missed(error, row); /* 下次再结束 */ }
