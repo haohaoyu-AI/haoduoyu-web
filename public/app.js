@@ -14612,7 +14612,9 @@ function spokenText(item, index, entries, now) {
     return `<div class="dj-body">${body2(transcript || item.preview)}<p role="status"><b>${e(warning)}</b>，暂未写入日记。${canPlay(item) ? "请先回听。" : ""}</p>
       <div class="dj-links">${action}<button class="dj-btn" data-dj="transcribe" data-index="${index}">重试转文字</button></div></div>`;
   }
-  if (status === "transcribing" || status === "recording") return body2(label || "正在转成文字…");
+  if (status === "transcribing" || status === "recording") {
+    return `<div class="dj-body"><p class="hdy-wait" role="status">${e(label || "正在转成文字…")}</p></div>`;
+  }
   if (entries.length && !(now && item.audio_store !== "drive")) {
     if (status !== "done" || !transcript || entries.some((row) => row.body.replaceAll("\\u002d", "-").includes(item.id) || diaryText(row.body).includes(transcript.trim()))) return "";
   }
@@ -15702,7 +15704,7 @@ function tagsFor(item, detail = false) {
   if (label) {
     let text = label;
     if (detail && item.mode === "long" && !item.readOnly && item.status === "done") text = "AI 整理好了（要点 · 提纲 · 金句）";
-    tags.push([bad ? "bad" : wait ? "wait" : "ok", bad ? "alert" : wait ? "clock" : "check", text]);
+    tags.push([bad ? "bad" : wait ? "wait" : "ok", bad ? "alert" : wait ? text.startsWith("正在") ? "fish" : "clock" : "check", text]);
   }
   if (item.mode === "long" && item.status === "done" && item.drive_state === "pending") tags.push(["wait", "cloud", "等待存入 Drive"]);
   if (item.drive_state === "done" && item.mode === "long" && !item.category) {
@@ -15712,7 +15714,7 @@ function tagsFor(item, detail = false) {
   return tags;
 }
 function tagHtml(tags) {
-  return tags.map(([kind, name, text]) => `<span class="rl-tag ${kind}">${icon2(name, 13, 2.4)}${esc(text)}</span>`).join("");
+  return tags.map(([kind, name, text]) => `<span class="rl-tag ${kind}">${name === "fish" ? '<span class="hdy-wait is-icon" aria-hidden="true"></span>' : icon2(name, 13, 2.4)}${esc(text)}</span>`).join("");
 }
 function modeChip(mode) {
   const [name, mark] = MODES[mode] || MODES.note;
@@ -15945,7 +15947,7 @@ function paintList(withDetail = true) {
   const desktop = wide();
   const groups = visibleGroups();
   if (!ui.loaded && !phoneRows.length) {
-    list3.innerHTML = '<p class="rl-note">正在读取录音库…</p>';
+    list3.innerHTML = '<p class="rl-note hdy-wait" role="status">正在读取录音库…</p>';
   } else if (ui.deleted && ui.readError) {
     list3.innerHTML = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
   } else if (state.diaryPage && !ui.deleted) {
@@ -16081,7 +16083,7 @@ function tabsHtml(detail) {
     ${organized.outline?.length ? `<div class="rl-sec"><h3>提纲<small>${hint2}</small></h3>
       <ul class="rl-outline">${organized.outline.map((item) => `<li>${timeLink(detail, item.at)}${esc(item.text)}</li>`).join("")}</ul></div>` : ""}
     ${organized.quotes?.length ? `<div class="rl-sec"><h3>金句</h3>
-      ${organized.quotes.map((quote) => `<p class="rl-quote">${esc(quote)}</p>`).join("")}</div>` : ""}` : `<p class="rl-note">${detail.status === "organizing" ? "正在整理。" : "录完才会整理。"}</p>`;
+      ${organized.quotes.map((quote) => `<p class="rl-quote">${esc(quote)}</p>`).join("")}</div>` : ""}` : detail.status === "organizing" ? '<p class="rl-note hdy-wait" role="status">正在整理。</p>' : '<p class="rl-note">录完才会整理。</p>';
   const text = `<div class="rl-transcript">${detail.readOnly && !/\[\d{1,3}:\d{2}/.test(detail.transcript || "") ? "" : `<p class="rl-note">${hint2}</p>`}
     ${transcriptBody(detail)}</div>`;
   return `<div class="segmented rl-tabs">
@@ -29050,7 +29052,9 @@ function voicePaint() {
   const tap = Boolean(voiceSession.tap && !voiceSession.saving), clock4 = box.querySelector(".app-voice-clock");
   clock4.hidden = !tap;
   clock4.textContent = tap ? "● " + voiceRecorded(voiceSession) : "";
-  box.querySelector(".app-voice-state").textContent = voiceHint(voiceSession, ready, tap);
+  const hint2 = box.querySelector(".app-voice-state");
+  hint2.textContent = voiceHint(voiceSession, ready, tap);
+  hint2.classList?.toggle?.("hdy-wait", !voiceSession.cancelling && (Boolean(voiceSession.saving) || !ready));
   const textLine = box.querySelector(".app-voice-text"), words = voiceSession.text() || voiceSession.preview || "";
   const newWords = textLine.textContent !== words;
   if (voiceSession.text()) stopPhonePreview(voiceSession);
@@ -30024,14 +30028,16 @@ function paintNativeUploads() {
     document.body.append(panel2);
   }
   panel2.hidden = !!voiceSession || !rows2.length;
-  panel2.replaceChildren();
-  if (panel2.hidden) return;
-  if (rows2.some((row) => row.awaitingAudio)) {
-    panel2.append(voiceEl("p", "app-voice-state", "正在保存录音…"));
+  if (panel2.hidden) {
+    panel2.replaceChildren();
     return;
   }
-  if (!failed) {
-    panel2.append(voiceEl("p", "app-voice-state", transcriptionHint(rows2.at(-1).duration)));
+  const waiting = rows2.some((row) => row.awaitingAudio) ? "正在保存录音…" : failed ? "" : transcriptionHint(rows2.at(-1).duration);
+  const shown2 = panel2.childElementCount === 1 ? panel2.firstElementChild : null;
+  if (waiting && shown2?.classList?.contains?.("hdy-wait") && shown2.textContent === waiting) return;
+  panel2.replaceChildren();
+  if (waiting) {
+    panel2.append(voiceEl("p", "app-voice-state hdy-wait", waiting));
     return;
   }
   const message2 = nativeFailures.get(failed.id);

@@ -207,7 +207,10 @@ function voicePaint() {
   clock.hidden = !tap;
   clock.textContent = tap ? '● ' + voiceRecorded(voiceSession) : '';
   // 2026-12-08 (Claude): one hint sentence only; the line below it holds nothing but the words heard so far.
-  box.querySelector('.app-voice-state').textContent = voiceHint(voiceSession, ready, tap);
+  const hint = box.querySelector('.app-voice-state');
+  hint.textContent = voiceHint(voiceSession, ready, tap);
+  // 准备麦克风、正在保存：前面三条小鱼在转，等过 0.3 秒才出来；一直等着时重画不会让它重新淡入。
+  hint.classList?.toggle?.('hdy-wait', !voiceSession.cancelling && (Boolean(voiceSession.saving) || !ready));
   // 2026-12-09 (Claude): the box is at most 45vh tall and scrolls; on a long recording the newest words slipped below
   // its edge after about 50 seconds. Whenever the words change, show the end. Repaints without new words (the tap
   // clock, every second) leave the position alone, so someone who scrolled up to reread is not pulled back down.
@@ -1044,10 +1047,13 @@ function paintNativeUploads() {
     document.body.append(panel);
   }
   panel.hidden = !!voiceSession || !rows.length;
+  if (panel.hidden) { panel.replaceChildren(); return; }
+  // 正在存、等出字：前面三条小鱼在转（等过 0.3 秒才出来）。同一句话还在就不重画，免得小鱼重新淡入。出错的那张照旧写清楚。
+  const waiting = rows.some(row => row.awaitingAudio) ? '正在保存录音…' : failed ? '' : transcriptionHint(rows.at(-1).duration);
+  const shown = panel.childElementCount === 1 ? panel.firstElementChild : null;
+  if (waiting && shown?.classList?.contains?.('hdy-wait') && shown.textContent === waiting) return;
   panel.replaceChildren();
-  if (panel.hidden) return;
-  if (rows.some(row => row.awaitingAudio)) { panel.append(voiceEl('p', 'app-voice-state', '正在保存录音…')); return; }
-  if (!failed) { panel.append(voiceEl('p', 'app-voice-state', transcriptionHint(rows.at(-1).duration))); return; }
+  if (waiting) { panel.append(voiceEl('p', 'app-voice-state hdy-wait', waiting)); return; }
   const message = nativeFailures.get(failed.id);
   if (message) panel.append(voiceEl('p', 'app-voice-state', message));
   const retry = voiceEl('button', 'btn primary app-voice-retry', '点这里重试');

@@ -274,7 +274,8 @@ function tagsFor(item, detail = false) {
   if (label) {
     let text = label;
     if (detail && item.mode === 'long' && !item.readOnly && item.status === 'done') text = 'AI 整理好了（要点 · 提纲 · 金句）';
-    tags.push([bad ? 'bad' : wait ? 'wait' : 'ok', bad ? 'alert' : wait ? 'clock' : 'check', text]);
+    // 正在录、转、整理、上传：小钟换成三条小鱼。「已存好，之后整理」「还没选种类」这种等人、等明天的，照旧是小钟。
+    tags.push([bad ? 'bad' : wait ? 'wait' : 'ok', bad ? 'alert' : wait ? (text.startsWith('正在') ? 'fish' : 'clock') : 'check', text]);
   }
   if (item.mode === 'long' && item.status === 'done' && item.drive_state === 'pending') tags.push(['wait', 'cloud', '等待存入 Drive']);
   if (item.drive_state === 'done' && item.mode === 'long' && !item.category) {
@@ -284,7 +285,8 @@ function tagsFor(item, detail = false) {
   return tags;
 }
 function tagHtml(tags) {
-  return tags.map(([kind, name, text]) => `<span class="rl-tag ${kind}">${icon(name, 13, 2.4)}${esc(text)}</span>`).join('');
+  return tags.map(([kind, name, text]) => `<span class="rl-tag ${kind}">${name === 'fish' ? '<span class="hdy-wait is-icon" aria-hidden="true"></span>'
+    : icon(name, 13, 2.4)}${esc(text)}</span>`).join('');
 }
 function modeChip(mode) {
   const [name, mark] = MODES[mode] || MODES.note;
@@ -514,7 +516,7 @@ function paintList(withDetail = true) {
   const desktop = wide();
   const groups = visibleGroups();
   if (!ui.loaded && !phoneRows.length) {
-    list.innerHTML = '<p class="rl-note">正在读取录音库…</p>';
+    list.innerHTML = '<p class="rl-note hdy-wait" role="status">正在读取录音库…</p>';
   } else if (ui.deleted && ui.readError) {
     list.innerHTML = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
   } else if (state.diaryPage && !ui.deleted) {
@@ -670,7 +672,7 @@ function tabsHtml(detail) {
         `<li>${timeLink(detail,item.at)}${esc(item.text)}</li>`).join('')}</ul></div>` : ''}
     ${organized.quotes?.length ? `<div class="rl-sec"><h3>金句</h3>
       ${organized.quotes.map(quote => `<p class="rl-quote">${esc(quote)}</p>`).join('')}</div>` : ''}`
-    : `<p class="rl-note">${detail.status === 'organizing' ? '正在整理。' : '录完才会整理。'}</p>`;
+    : detail.status === 'organizing' ? '<p class="rl-note hdy-wait" role="status">正在整理。</p>' : '<p class="rl-note">录完才会整理。</p>';
   const text = `<div class="rl-transcript">${detail.readOnly && !/\[\d{1,3}:\d{2}/.test(detail.transcript || '') ? '' : `<p class="rl-note">${hint}</p>`}
     ${transcriptBody(detail)}</div>`;
   return `<div class="segmented rl-tabs">
