@@ -8,7 +8,7 @@ import {renderImitation} from './review-imitation.mjs';
 import {renderArticleRemarks} from './review-remarks.mjs';
 import {weeklyReviews} from './review-weekly.mjs';
 import {renderBenchmarkLibrary} from './review-benchmark-library.mjs';
-import {e} from '../core/dom.mjs';
+import {e, icon, tipAttrs} from '../core/dom.mjs';
 import {day, finiteNumber, parseJson, reviewDateTime} from '../core/review-data.mjs';
 import {enrichArticles} from '../../shared/review-analytics.mjs';
 import {metricDelta, reviewOverviewMetrics, reviewDuration} from '../core/review-overview-metrics.mjs';
@@ -239,7 +239,7 @@ function overview(data,vm) {
   ].join('');
   return `<section class="review-overview-metrics" aria-label="文章指标"><div class="review-filters"><label>统计时间<select class="input" ` +
     `data-review-filter="metricsRange">${options([['this','本周'],['last','上周'],['30d','近30天']],range)}</select></label>` +
-    `<button class="btn text review-inline-refresh" type="button" data-review-action="refresh">刷新</button></div>` +
+    `<button class="icon-btn plain review-inline-refresh" type="button" data-review-action="refresh" ${tipAttrs('刷新')}>${icon('refresh', 20)}</button></div>` +
     `<div class="review-stats">${cards}</div>${publishSummary}${renderCockpitTrends(data,vm,current.window)}</section>` +
     weeklyLink(data,vm);
 }
@@ -439,6 +439,6 @@ export function renderContentReviewContent(data,vm) {
   const selected = activeSection(vm);
   const quiet = !hasData && !['articles','trends'].includes(selected);
   const body = archives(data,vm,rows,quiet ? empty('暂无内容复盘数据') +
-    '<button class="btn text" type="button" data-review-action="refresh">刷新</button>' : undefined,archive);
+    `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs('刷新')}>${icon('refresh', 20)}</button>` : undefined,archive);
   return `<div class="review-body"${vm.article ? ' inert' : ''}>${body}</div>${drawer(data,rows,vm)}`;
 }

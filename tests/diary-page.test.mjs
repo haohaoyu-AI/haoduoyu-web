@@ -37,7 +37,14 @@ test('正文还在路上、断网没存过、先找到一部分，都说得清�
   const found=partial=>diarySearch({query:'仿真'},{items:[{...row,match_field:'title'}],next:null,partial});
   assert.match(found('loading'),/先找到 1 篇[\s\S]*正在找其余的/);
   assert.match(found('offline'),/手机里找到 1 篇[\s\S]*没找全/);
-  assert.match(found(''),/找到 1 篇[\s\S]*从新到旧/);
+  assert.match(found(''),/找到 1 篇<\/b><small>2026 年<\/small><\/div>/,'顺序不再写成字，只有一篇时也不放排序按钮');
+  const two=[{...row,match_field:'title'},{...row,id:'x2',date:'2016-01-02',match_field:'title'}];
+  const sorted=order=>diarySearch({query:'仿真',order},{items:two,next:null,partial:''});
+  assert.match(sorted('desc'),/2016—2026 年[\s\S]*class="icon-btn sort-btn" data-order="desc"[^>]*aria-label="新的在上，点一下换成旧的在上"[^>]*data-dj="order"/);
+  assert.match(sorted('asc'),/data-order="asc"[^>]*aria-label="旧的在上/);
+  assert.doesNotMatch(diarySearch({query:'仿真'},{items:two,next:null,partial:'',sortable:false}),/data-dj="order"/,'网站的没翻完时不放');
+  const twoMonths=diaryMonths({today,year:'2026',month:'2026-12',order:'asc'},{months:[{month:'2026-12',count:2}],items:two});
+  assert.match(twoMonths,/data-order="asc"[^>]*data-dj="order"/);
   const many=diarySearch({query:'仿真'},{items:[{...row,match_field:'title'}],total:120,next:50,partial:''});
   assert.match(many,/找到 120 篇/,'只摆出一部分时，篇数照实写');
   assert.match(many,/data-dj="more">查看更多/);

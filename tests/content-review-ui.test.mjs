@@ -22,7 +22,9 @@ test('legacy view URLs render an accurate empty state and preserve numeric forma
   for (const [view] of REVIEW_VIEWS) {
     const html = renderContentReviewContent(normalizeReviewData(),model(view));
     assert.match(html,view === 'articles' ? /当前筛选下没有文章/ : /暂无内容复盘数据/);
-    assert.doesNotMatch(html,/class="review-stat"|<svg|style=/);
+    // 空的时候只有 ↻ 刷新这一个图标，不画统计卡和图表。
+    const chart = html.replace(/<button class="icon-btn" type="button" data-review-action="refresh"[\s\S]*?<\/button>/,'');
+    assert.doesNotMatch(chart,/class="review-stat"|<svg|style=/);
     assert.equal((html.match(/role="tab" /g) || []).length,REVIEW_SECTIONS.length);
   }
   assert.equal(reviewNumber(null),'—');
