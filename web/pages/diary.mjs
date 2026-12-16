@@ -43,14 +43,15 @@ export function diaryShell() {
 function titleSlot(date, meta, editing) {
   if (editing) return `<input class="dj-title-in" data-date="${e(date)}" maxlength="40" value="${e(meta.title || '')}"
     placeholder="起个标题" aria-label="小标题" enterkeyhint="done" autocomplete="off">`;
-  const title = meta.title || '';
+  const title = meta.title || '', wait = meta.waitTitle != null ? waitMark : '';
   if (!meta.canTitle) return `<b class="dj-ttl">${title ? e(title) : ''}</b>`;
   return `<button class="dj-ttl${title ? '' : ' is-empty'}" data-dj="title" data-date="${e(date)}" aria-label="${title ? '改小标题：' + e(title) : '起个标题'}">
-    ${title ? e(title) : '起个标题'}</button>`;
+    ${title ? e(title) : '起个标题'}${wait}</button>`;
 }
+const waitMark = '<i class="dj-wait-save">待存</i>';
 function scoreSlot(date, meta) {
   const value = meta.score;
-  const shown = value == null ? (meta.canScore ? '打分' : '') : `<b>${e(value)}</b>分`;
+  const shown = (value == null ? (meta.canScore ? '打分' : '') : `<b>${e(value)}</b>分`) + (meta.waitScore != null ? waitMark : '');
   if (!meta.canScore) return value == null ? '' : `<span class="dj-pts">${shown}</span>`;
   return `<button class="dj-pts${value == null ? ' is-empty' : ''}" data-dj="score" data-date="${e(date)}"
     aria-label="${value == null ? '打分' : '改分数，现在 ' + e(value) + ' 分'}">${shown}</button>`;
@@ -61,11 +62,12 @@ function scoreRow(date, meta) {
     return `<button class="${on ? 'is-on' : ''}" data-dj="setscore" data-date="${e(date)}" data-value="${n}" aria-pressed="${on}">${n}</button>`;
   }).join('')}</div>`;
 }
+// 外面包一层（不占版面），放录音时只换这一块，不动播放器。
 export function metaLine(date, meta, {scoring, titling}) {
   const note = meta.scoreStatus || meta.titleStatus;
-  return `<div class="dj-meta">${titleSlot(date, meta, titling === date)}${scoreSlot(date, meta)}</div>` +
+  return `<div class="dj-metabox" data-meta="${e(date)}"><div class="dj-meta">${titleSlot(date, meta, titling === date)}${scoreSlot(date, meta)}</div>` +
     (scoring === date && meta.canScore ? scoreRow(date, meta) : '') +
-    (note ? `<p class="dj-note" role="status">${e(note)}</p>` : '');
+    (note ? `<p class="dj-note" role="status">${e(note)}</p>` : '') + '</div>';
 }
 
 // ---- 列表 ----
@@ -77,13 +79,14 @@ function dayRow(item) {
   const title = item.title, score = item.score;
   const text = item.waiting ? '正在读…' : item.missing ? '还没存到手机里' : item.preview;
   return `<button class="dj-day" ${openEntry(item)}>${dateCell(item.date)}
-    <span class="c"><span class="t"><b${title ? '' : ' class="no"'}>${e(title || '无标题')}</b>${score == null ? '' : `<em>${e(score)} 分</em>`}</span>
+    <span class="c"><span class="t"><b${title ? '' : ' class="no"'}>${e(title || '无标题')}</b>${item.wait ? waitMark : ''}
+      ${score == null ? '' : `<em>${e(score)} 分</em>`}</span>
       ${text ? `<span class="p">${e(text)}</span>` : ''}</span></button>`;
 }
 function todayRow(today, view) {
   if (!today) return '';
-  const {date, meta, preview, waiting} = today;
-  const line = preview || (waiting ? '正在看今天写过的…' : '今天还没录');
+  const {date, meta, preview} = today;
+  const line = preview || today.line || '今天还没录';
   return `<div class="dj-day is-today">${dateCell(date,'今天')}<span class="c">${metaLine(date, meta, view)}
     <button class="p${preview ? '' : ' no'}" data-dj="day" data-date="${e(date)}" aria-label="打开今天的日记">${e(line)}${icon('chev',15)}</button></span></div>`;
 }
@@ -156,9 +159,9 @@ function voiceShown(item, entries, now) {
   if (status === 'failed' || confirmation) return true;
   if (status === 'transcribing' || status === 'recording') return true;
   if (entries.length && !(now && item.audio_store !== 'drive')) {
-    // 早晨归档后才确认的原话，在下一次更新之前仍然能看见。
-    if (status !== 'done' || !transcript || entries.some(row =>
-      row.body.replaceAll('\\u002d','-').includes(item.id) || diaryText(row.body).includes(transcript.trim()))) return false;
+    // 早晨归档后才确认的原话，在下一次更新之前仍然能看见。正文还没读到的篇先不比，等它回来再判。
+    if (status !== 'done' || !transcript || entries.some(row => typeof row.body === 'string' &&
+      (row.body.replaceAll('\\u002d','-').includes(item.id) || diaryText(row.body).includes(transcript.trim())))) return false;
   }
   return true;
 }
@@ -212,7 +215,8 @@ export function diaryDay(view, data) {
   const meta = data.meta;
   let count = 0;
   const body = parts.map(part => {
-    const heading = part.entry && part.title && part.title !== meta?.title && parts.filter(p => p.entry).length > 1 ?
+    // 同一天几篇时各写篇名；没日期的单篇没有标题行，也写上篇名。
+    const heading = part.entry && part.title && (!view.date || part.title !== meta?.title && parts.filter(p => p.entry).length > 1) ?
       `<h2 class="dj-etitle">${e(part.title)}</h2>` : '';
     const html = part.segments.map(segment => segmentHtml(segment, count++, data.recordings || [])).join('');
     return part.entry ? `<article data-entry="${e(part.entry.id)}">${heading}${html}</article>` : html;

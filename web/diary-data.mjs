@@ -37,7 +37,7 @@ export function todayHit(data,date,query) {
   if (!data || !query || data.entries.length) return null;
   const title = data.meta?.title || '';
   const text = [data.input?.text, ...data.recordings.map(row => row.transcript)].filter(Boolean).join('\n');
-  if (!text) return null;
+  if (!text && !title) return null;
   const at = text.toLowerCase().indexOf(query.toLowerCase());
   if (at < 0 && !title.toLowerCase().includes(query.toLowerCase())) return null;
   return {date, title, score:data.meta?.score ?? null, snippet:text.slice(Math.max(0,at-36),at+query.length+52)};
@@ -72,10 +72,22 @@ export async function dayData({date, today, kept}, signal) {
   }));
   const old = !live || input === undefined ? await kept?.() : null;
   return {input:input === undefined ? old?.input ?? null : input, warnings:[...new Set(warnings)],
-    recordings:live ? recordings : old?.recordings || recordings};
+    recordings:live ? recordings : old?.recordings || recordings, others:live ? otherDays(live, date) : old?.others || []};
+}
+// 同一次请求里别的日子录的：归档还没生成那天的日记时，列表上也补一行（一天一行，只要日期和开头几个字）。
+export function otherDays(live, date) {
+  const days = new Map();
+  for (const item of live) {
+    const day = item.business_day;
+    if (!day || day === date || item.countOnly) continue;
+    const row = days.get(day) || {date:day, preview:''};
+    if (!row.preview && item.transcript) row.preview = item.transcript.replace(/\s+/g,' ').trim().slice(0,90);
+    days.set(day, row);
+  }
+  return [...days.values()];
 }
 // 今天这页存一份在手机里，下次打开先显示它。归档录音随时可能撤下，文字和播放地址都不存。
 const fromArchive = item => item.id.startsWith('archive:');
-export function todayCopy(date, {recordings, input}) {
-  return {date, input, recordings:recordings.filter(item => !fromArchive(item))};
+export function todayCopy(date, {recordings, input, others = []}) {
+  return {date, input, recordings:recordings.filter(item => !fromArchive(item)), others};
 }

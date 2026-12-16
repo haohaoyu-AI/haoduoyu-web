@@ -19,9 +19,9 @@ import {diaryDraft,diaryDraftOwner} from './diary-drafts.mjs';
 import {diaryEditorBody,wireDiaryEditor,wireDraftReader} from './diary-editor.mjs';
 import {diaryHeading} from './diary-text.mjs';
 import {diaryPreview} from './diary-segments.mjs';
-import {knownScore, knownTitle, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
-  watchShown} from './diary-meta.mjs';
-import {diaryDay, diaryList, diarySearch, audioTime, daySegments, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
+import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
+  waiting, watchShown} from './diary-meta.mjs';
+import {diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay;
@@ -90,15 +90,46 @@ function previewOf(row) {
   return previews.get(key);
 }
 // 网站上的分数和小标题优先（碎碎念页以前存的、日记页刚改的），没有才用归档里那份。
-const pick = (site, archived) => site == null || site === '' ? archived ?? null : site;
+// 小标题：网站上起过的（含主动清空）就用网站的；从没起过的用归档篇名。
 function dayMeta(date, entries = []) {
   const meta = metaOf(date), first = entries.find(row => !row.waiting && !row.missing) || entries[0];
-  return {...meta, title:pick(meta.title, first ? diaryHeading(first.title) : ''), score:pick(meta.score, first?.score)};
+  return {...meta, title:meta.title !== undefined ? meta.title : first ? diaryHeading(first.title) : '', score:meta.score ?? first?.score ?? null};
 }
 function voicePreview(extra) {
   if (!extra) return '';
   const text = [...(extra.recordings || []).map(row => row.transcript || ''), extra.input?.text || ''].join(' ').replace(/\s+/g,' ').trim();
   return text.slice(0,90);
+}
+// 今天那行没有字时说的是哪一种：正在转写、只有原声、确实还没录。
+function todayLine(extra) {
+  if (!extra) return '正在看今天写过的…';
+  const list = extra.recordings || [];
+  if (list.some(item => item.status === 'transcribing' || item.status === 'recording')) return '正在转文字…';
+  return list.length ? '只有原声' : '今天还没录';
+}
+const byDate = (a, b) => !a.date - !b.date || (b.date || '').localeCompare(a.date || ''); // 新的在前，没日期的放最后
+// 列表：一天只占一行（同一天几篇点进去都看得到）；归档里还没有、但录过音的那几天也补上。
+function listItems(view, row) {
+  const rows = shownRows(view).map(row);
+  if (view.month === 'none') return rows.map(item => ({...item, title:diaryHeading(item.title), preview:previewOf(item)}));
+  const days = new Map();
+  for (const item of rows) if (!days.has(item.date)) days.set(item.date, {...item, id:'', title:diaryHeading(item.title), preview:previewOf(item)});
+  for (const other of view.extra?.others || []) {
+    const inside = view.month === 'all' || other.date.startsWith(view.month);
+    if (inside && other.date < view.today && !days.has(other.date))
+      days.set(other.date, {date:other.date, id:'', title:'', score:null, preview:other.preview || '只有原声'});
+  }
+  const items = [...days.values()].map(item => ({...item, title:knownTitle(item.date) ?? item.title, score:knownScore(item.date) ?? item.score ?? null,
+    wait:waiting(item.date)}));
+  return ordered(items.sort(byDate), view.order);
+}
+// 搜索：网站上起过的小标题也能搜到；搜到的日子显示网站上存好的标题和分数。
+function withSiteMeta(items, query) {
+  const fix = item => item.date ? {...item, title:knownTitle(item.date) ?? item.title, score:knownScore(item.date) ?? item.score ?? null} : item;
+  const have = new Set(items.map(item => item.date).filter(Boolean)), q = query.toLowerCase();
+  const titled = knownTitles().filter(row => !have.has(row.date) && row.title.toLowerCase().includes(q))
+    .map(row => ({date:row.date, id:'', title:row.title, score:knownScore(row.date) ?? null, snippet:'', summary:'', match_field:'title'}));
+  return {items:[...items.map(fix), ...titled].sort(byDate), added:titled.length};
 }
 // 用手上已有的东西拼出这一页：目录和正文来自手机里的日记本，录音、打字稿这些来自 view.extra，分数和小标题来自 diary-meta。
 function composeView(view) {
@@ -109,21 +140,23 @@ function composeView(view) {
   // 整个没连上时只说一句，不把每一样没读到的都列出来。
   const warnings = view.warnings.includes(offlineText) ? [offlineText] : [...new Set([...view.warnings, ...view.extra?.warnings || []])];
   if (view.mode === 'list') {
-    const undated = view.month === 'none', rows = shownRows(view);
-    const items = (undated || view.month === 'all' ? rows : ordered(rows,view.order)).map(row).map(item => ({...item,
-      title:pick(item.date ? knownTitle(item.date) : '', diaryHeading(item.title)), score:pick(item.date ? knownScore(item.date) : null, item.score),
-      preview:previewOf(item)}));
-    const total = undated ? undatedRows().length : view.month === 'all' ? allDated().filter(item => item.date !== view.today).length : items.length;
-    const today = {date:view.today, meta:dayMeta(view.today), preview:voicePreview(view.extra), waiting:!view.extra};
+    const undated = view.month === 'none', items = listItems(view, row), shown = shownRows(view).length;
+    const total = undated ? undatedRows().length : view.month === 'all' ? allDated().filter(item => item.date !== view.today).length : shown;
+    const todays = rowsOfDay(view.today).map(row);
+    const today = {date:view.today, meta:dayMeta(view.today, todays), preview:voicePreview(view.extra) || (todays[0] ? previewOf(todays[0]) : ''),
+      line:todayLine(view.extra)};
     // 搜索时「今天刚说的」也能找到，用的就是这一份。
     if (view.extra) view.todayData = {entries:[], recordings:view.extra.recordings || [], input:view.extra.input, meta:today.meta};
-    return {month:view.month, items, today, warnings, pending:!currentBook(), next:total > items.length ? items.length : null};
+    return {month:view.month, items, today, warnings, pending:!currentBook(), next:total > shown ? shown : null};
   }
   if (view.mode === 'search') {
     // 手机里找到的一次显示 50 篇，多的点「查看更多」，篇数写全部找到的。
     const hit = todayHit(view.todayData,view.today,view.query), {local,limit,partial,order} = view;
-    const page = view.found ? siteSearchPage(view.found,hit,order) :
-      localSearchPage({items:local?.items,complete:local?.complete,partial,hit,order,limit});
+    let page;
+    if (view.found) {
+      const {items, added} = withSiteMeta(view.found.items, view.query);
+      page = siteSearchPage({...view.found, items, ...(view.found.total == null ? {} : {total:view.found.total + added})},hit,order);
+    } else page = localSearchPage({items:local?.items && withSiteMeta(local.items, view.query).items,complete:local?.complete,partial,hit,order,limit});
     return {...page, warnings};
   }
   const now = view.date === view.today, {recordings = [], input = null} = view.extra || {};
@@ -164,6 +197,45 @@ function drawView(view) {
     view.restore = null;
   }
   return true;
+}
+// 放着录音时整页不重画（会断声），只换标题和分数那一块。
+function paintMeta(view) {
+  for (const box of view.results.querySelectorAll('.dj-metabox')) {
+    const date = box.dataset.meta;
+    const entries = view.mode === 'day' ? view.data?.entries : rowsOfDay(date).map(withText);
+    box.outerHTML = metaLine(date, dayMeta(date, entries), view);
+  }
+  if (view.titling) $('.dj-title-in', view.results)?.focus();
+}
+function redraw(view) {
+  if (drawView(view) || !active(view) || view.hold || !playing(view)) return;
+  paintMeta(view);
+}
+// 过了北京时间零点，「今天」换成新的一天；正在起标题、正在打分的先让人弄完，仍算原来那天。
+function rolled(view) {
+  return active(view) && view.mode !== 'search' && dailyNotesToday() !== view.today;
+}
+function rollover(view) {
+  if (!rolled(view)) return false;
+  if (view.titling || view.scoring || playing(view)) { view.rollLater = true; return true; }
+  view.rollLater = false;
+  const old = view.today, today = dailyNotesToday();
+  if (view.mode === 'day' && view.date === old) void showDay(view,today);
+  else if (view.mode === 'list') void showList(view,view.month === old.slice(0,7) ? today.slice(0,7) : null,{restore:view.month !== old.slice(0,7)});
+  else view.today = today;
+  return true;
+}
+function watchMidnight(view) {
+  const check = () => { if (document.visibilityState === 'visible') rollover(view); };
+  document.addEventListener('visibilitychange', check, {signal:view.signal});
+  window.addEventListener('focus', check, {signal:view.signal});
+  let timer;
+  const arm = () => {
+    const now = Date.now() + 8*3600000, next = Math.ceil((now + 1) / 86400000) * 86400000;
+    timer = setTimeout(() => { rollover(view); arm(); }, Math.min(next - now + 1500, 6*3600000));
+  };
+  arm();
+  view.signal.addEventListener('abort', () => clearTimeout(timer), {once:true});
 }
 // 目录和正文：先用手机里的，再问网站目录变没变。
 async function readBookPart(view,signal,force) {
@@ -368,12 +440,14 @@ function finishTitle(view, save) {
   const input = $('.dj-title-in', view.results), date = view.titling;
   if (!date) return;
   view.titling = null;
-  if (save && input) {
+  // 没改动就不提交，免得把归档里的篇名当成新起的小标题写上去。
+  if (save && input && input.value.trim() !== view.titleFrom) {
     const problem = titleProblem(input.value);
     if (problem) toast(problem + '，没保存',true);
     else void saveTitle(date, input.value);
   }
-  drawView(view);
+  redraw(view);
+  if (view.rollLater) rollover(view);
 }
 export function mountDiary(signal) {
   current?.player?.dispose();
@@ -384,8 +458,14 @@ export function mountDiary(signal) {
   current = view;
   claimView(view);
   watchPress(view);
-  const stopMeta = onMetaChange(() => { if (active(view)) drawView(view); });
-  signal.addEventListener('abort', stopMeta, {once:true});
+  const stopMeta = onMetaChange(() => { if (active(view)) redraw(view); });
+  signal.addEventListener('abort', () => {
+    stopMeta();
+    // 开着年月滚轮就离开：别把整个网站的滚动锁住，也别再取那一年的正文。
+    document.body.classList.remove('dj-picking');
+    view.warm = null;
+  }, {once:true});
+  watchMidnight(view);
   watchShown(() => current && active(current) && current.mode !== 'search' ? [current.mode === 'day' ? current.date : current.today] : []);
   view.field.addEventListener('input',event => { if (!event.isComposing) searchDiary(view); });
   view.field.addEventListener('compositionend',() => searchDiary(view));
@@ -431,11 +511,7 @@ export function refreshDiary() {
     }).catch(() => {});
     return true;
   }
-  const today = dailyNotesToday();
-  if (current.today !== today) {
-    if (current.mode === 'day' && current.date === current.today) return showDay(current,today);
-    if (current.mode === 'list') return showList(current,null,{restore:true});
-  }
+  if (rollover(current)) return true;
   return paint(current,{quiet:true});
 }
 async function reviewVoice(view,target,confirm) {
@@ -615,23 +691,7 @@ async function diaryAction(view,target,event) {
   }
   if (dj === 'seg') return segmentMenu(view, Number(target.dataset.seg));
   if (dj === 'daymenu') return dayMenu(view);
-  if (dj === 'title') {
-    view.scoring = null;
-    view.titling = date;
-    drawView(view);
-    const input = $('.dj-title-in', view.results);
-    if (input) { input.focus(); input.select(); }
-    return;
-  }
-  if (dj === 'score') {
-    view.scoring = view.scoring === date ? null : date;
-    return drawView(view);
-  }
-  if (dj === 'setscore') {
-    view.scoring = null;
-    void saveScore(date, Number(value));
-    return drawView(view);
-  }
+  if (['title','score','setscore'].includes(dj)) return metaAction(view, dj, date, value);
   if (dj === 'more' && (view.mode === 'list' || !view.found)) {
     view.limit += PAGE;
     drawView(view);
@@ -651,6 +711,37 @@ async function diaryAction(view,target,event) {
     if (view.mode === 'list' && view.month === 'all') return paint(view,{quiet:true}).then(() => {});
     drawView(view);
     $('[data-dj="order"]',view.root)?.focus();
+    return;
+  }
+}
+// 打分、起标题。
+function metaAction(view, dj, date, value) {
+  // 点「今天」那行打分、起标题时再核对一次日期：已经过了零点就先换到新的一天。
+  if ((dj === 'title' || dj === 'score') && date === view.today && !view.scoring && !view.titling && rolled(view)) {
+    toast('已经是新的一天了，换到今天');
+    rollover(view);
+    return;
+  }
+  if (dj === 'title') {
+    view.scoring = null;
+    view.titling = date;
+    view.titleFrom = (view.mode === 'day' ? dayMeta(date, view.data?.entries) : dayMeta(date, rowsOfDay(date).map(withText))).title || '';
+    redraw(view);
+    const input = $('.dj-title-in', view.results);
+    if (input) { input.focus(); input.select(); }
+    return;
+  }
+  if (dj === 'score') {
+    view.scoring = view.scoring === date ? null : date;
+    redraw(view);
+    if (!view.scoring && view.rollLater) rollover(view);
+    return;
+  }
+  if (dj === 'setscore') {
+    view.scoring = null;
+    void saveScore(date, Number(value));
+    redraw(view);
+    if (view.rollLater) rollover(view);
     return;
   }
 }
@@ -752,6 +843,8 @@ function playDiary(view,button,event) {
       player.dispose(); button.classList.remove('is-on');
       $('small',button).hidden = false; bar.hidden = true;
       time.textContent = item.duration_ms ? audioTime(item.duration_ms) : time.dataset.length; paintState();
+      // 放的时候攒下没画的，放完补上。
+      if (view.late) setTimeout(() => { if (active(view)) drawView(view); if (view.rollLater) rollover(view); });
     };
     if (switching) {
       if (paused) audio.preload = 'metadata';

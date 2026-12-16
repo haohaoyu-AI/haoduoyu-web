@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {state} from '../web/core/state.mjs';
-import {metaOf, onMetaChange, readMeta, readMonthScores, saveScore, saveTitle, titleProblem, watchShown, knownScore} from '../web/diary-meta.mjs';
+import {metaOf, onMetaChange, readMeta, readMonthScores, saveScore, saveTitle, titleProblem, watchShown, knownScore, knownTitle, knownTitles,
+  retryWaiting, waiting} from '../web/diary-meta.mjs';
 
 // 2026-12-16：打分和小标题从碎碎念今日页挪到日记页，还是同一张表、同一个接口。
 // #391 的保护跟着搬过来：点哪天存哪天、按这天的版本存、一次只发一个、换了日子照样存完、没存上的再点一次用同一个保存编号重存。
@@ -23,7 +24,12 @@ function fakeSite(start = {}) {
     const gate = held.get(key);
     const snapshot = path.startsWith('/daily-scores?date=') ? {...scores.get(path.split('=')[1]) || {score:null, version:0}} : null;
     if (gate) { held.delete(key); await gate; }
-    if (fail.has(key)) { const status = fail.get(key); fail.delete(key); return Response.json({error:{code:'X', message:'暂时不行'}}, {status}); }
+    if (fail.has(key)) {
+      const status = fail.get(key);
+      fail.delete(key);
+      if (!status) throw new TypeError('Failed to fetch'); // 断网
+      return Response.json({error:{code:'X', message:'暂时不行'}}, {status});
+    }
     const ok = data => Response.json({data});
     if (path.startsWith('/daily-scores?month=')) {
       const month = path.split('=')[1];
@@ -106,7 +112,7 @@ test('早发出、晚回来的读取不把刚存好的分退回去', async () =>
   assert.equal(metaOf('2026-03-01').score, 10);
 });
 
-test('别处改过（409）：拿新版本、提示再点一次；再点同一个分用同一个保存编号重存', async () => {
+test('别处改过（409）：丢掉这一笔，显示网站上最新的，说一句另一台设备刚改过；再点就按新版本存', async () => {
   fresh();
   const site = fakeSite({'2026-04-01': {score:2, version:1}});
   await readMeta('2026-04-01');
@@ -114,15 +120,70 @@ test('别处改过（409）：拿新版本、提示再点一次；再点同一�
   site.scores.set('2026-04-01', {score:6, version:2});
   await saveScore('2026-04-01', 8);
   const meta = metaOf('2026-04-01');
-  assert.equal(meta.score, 8, '分还留着');
-  assert.match(meta.scoreStatus, /别处改过这天的分.*再点一次/);
-  const first = site.puts()[0].body.save_id;
+  assert.equal(meta.score, 6, '显示网站上最新的');
+  assert.equal(meta.scoreStatus, '另一台设备刚改过，已显示最新');
+  assert.equal(site.scores.get('2026-04-01').score, 6, '另一台的没被盖掉');
   await saveScore('2026-04-01', 8);
-  const again = site.puts()[1].body;
-  assert.equal(again.save_id, first);
-  assert.equal(again.version, 2, '按新读到的版本存');
+  assert.equal(site.puts()[1].body.version, 2, '再点一次按新读到的版本存');
   assert.equal(site.scores.get('2026-04-01').score, 8);
   assert.equal(metaOf('2026-04-01').scoreStatus, '');
+});
+
+test('两台设备同时改：手机连点 5、8，电脑先存了 9，排着的 8 不能拿新版本把 9 盖掉', async () => {
+  fresh();
+  const site = fakeSite({'2026-04-02': {score:3, version:1}});
+  await readMeta('2026-04-02');
+  watchShown(() => ['2026-04-02']);
+  const release = site.hold('PUT /daily-scores/2026-04-02');
+  saveScore('2026-04-02', 5);
+  await settle(); await settle();
+  const last = saveScore('2026-04-02', 8);
+  site.scores.set('2026-04-02', {score:9, version:2}); // 电脑先存好
+  release();
+  await last;
+  assert.equal(site.puts().length, 1, '冲突以后排着的 8 丢掉，不再发');
+  assert.equal(site.scores.get('2026-04-02').score, 9);
+  assert.equal(metaOf('2026-04-02').score, 9);
+  assert.equal(metaOf('2026-04-02').scoreStatus, '另一台设备刚改过，已显示最新');
+});
+
+test('点下去之后后台读到了别处的新版本：这一笔仍按点的时候看到的版本存，冲突就显示最新', async () => {
+  fresh();
+  const site = fakeSite({'2026-04-03': {score:3, version:1}, '2026-04-04': {score:1, version:1}});
+  await readMeta('2026-04-03');
+  await readMeta('2026-04-04');
+  watchShown(() => ['2026-04-03']);
+  const release = site.hold('PUT /daily-scores/2026-04-04');
+  saveScore('2026-04-04', 2); // 前面排着别的日子
+  const job = saveScore('2026-04-03', 7);
+  site.scores.set('2026-04-03', {score:4, version:2});
+  await readMeta('2026-04-03'); // 后台刷新读到了 4
+  release();
+  await job;
+  assert.equal(site.scores.get('2026-04-03').score, 4, '没有拿后读到的版本盖掉');
+  assert.equal(metaOf('2026-04-03').score, 4);
+});
+
+test('断网没存上：显示已存好的分、标「待存」；连上网自动用同一个保存编号再存', async () => {
+  fresh();
+  const site = fakeSite({'2026-05-03': {score:4, version:2}});
+  await readMeta('2026-05-03');
+  watchShown(() => ['2026-05-03']);
+  site.fail.set('PUT /daily-scores/2026-05-03', 0);
+  await saveScore('2026-05-03', 9);
+  const meta = metaOf('2026-05-03');
+  assert.equal(meta.score, 4, '列表和这天都只显示已经存好的');
+  assert.equal(meta.waitScore, 9);
+  assert.equal(knownScore('2026-05-03'), 4);
+  assert.ok(waiting('2026-05-03'));
+  assert.match(meta.scoreStatus, /连上网会自动再存/);
+  const first = site.puts()[0].body;
+  retryWaiting();
+  await until(() => site.scores.get('2026-05-03').score === 9);
+  assert.equal(site.puts()[1].body.save_id, first.save_id);
+  assert.equal(site.puts()[1].body.version, 2);
+  assert.equal(metaOf('2026-05-03').waitScore, null);
+  assert.ok(!waiting('2026-05-03'));
 });
 
 test('离开那天以后才没存上：弹提示说是哪天；没读过的日子先读再存', async () => {
@@ -135,7 +196,24 @@ test('离开那天以后才没存上：弹提示说是哪天；没读过的日�
   assert.equal(site.calls[0].method, 'GET', '版本不知道就先读一次，不拿 0 去碰');
   assert.equal(site.puts()[0].body.version, 5);
   await until(() => toasts.some(text => /05-02 的打分没存上/.test(text)));
-  assert.equal(metaOf('2026-05-02').score, 7, '没存上的分留着');
+  assert.equal(metaOf('2026-05-02').score, 4, '显示已存好的');
+  assert.equal(metaOf('2026-05-02').waitScore, 7, '没存上的分记着，标「待存」');
+});
+
+test('小标题：从没起过的不算有，起过又清空的记成清空，搜索拿得到网站上的小标题', async () => {
+  fresh();
+  const site = fakeSite();
+  await readMeta('2026-06-10');
+  assert.equal(knownTitle('2026-06-10'), undefined, '从没起过：用归档篇名');
+  assert.equal(metaOf('2026-06-10').title, undefined);
+  await saveTitle('2026-06-10', '看海');
+  assert.equal(knownTitle('2026-06-10'), '看海');
+  assert.deepEqual(knownTitles().map(row => [row.date, row.title]), [['2026-06-10','看海']]);
+  await saveTitle('2026-06-10', '');
+  assert.equal(site.titles.get('2026-06-10').version, 2);
+  assert.equal(knownTitle('2026-06-10'), '', '清空了就是空，不再冒出归档篇名');
+  assert.equal(metaOf('2026-06-10').title, '');
+  assert.deepEqual(knownTitles(), []);
 });
 
 test('小标题：按版本存、一次一个；不合规的先说清楚；读到的月分数盖住归档里的旧值', async () => {

@@ -1,13 +1,14 @@
 // 日记的分数和小标题（2026-12-16 从碎碎念今日页挪到日记页）。还是原来那两张表、那两个接口，只换了输入的位置。
-// 打分照搬 #391 的保护：点哪天就存哪天，按这天最后读到或存好的版本存；一次只发一个，后点的排在后面；
-// 存的途中换了日子照样存完，没存上弹提示说是哪天；没存上的分留着，再点同一个分用同一个 save_id 重存；
-// 别处改过（409）就拿新版本，提示再点一次。读回来的旧版本盖不掉新的。小标题一样，一次只存一个、按版本存。
+// 打分照搬 #391 的保护：点哪天就存哪天；一次只发一个，后点的排在后面；存的途中换了日子照样存完，没存上弹提示说是哪天。
+// 版本按点的那一刻看到的存（job.base），只有本机上一笔存好了，排着的下一笔才接着用新版本；
+// 别处改过（409）就丢掉排着的、显示网站上最新的，说一句「另一台设备刚改过」。读回来的旧版本盖不掉新的。
+// 断网没存上的：显示已存好的值，旁边标「待存」，手机里记着，连上网自动再存一次。小标题一样。
 import {api} from './core/api.mjs';
 import {runtime, state} from './core/state.mjs';
 import {localCopies} from './core/local-first.mjs';
 import {toast} from './ui/toast.mjs';
 
-const copyKey = 'diary/meta', monthKey = month => 'diary/scores/' + month, KEEP_DAYS = 62;
+const copyKey = 'diary/meta', OTHER = '另一台设备刚改过，已显示最新', monthKey = month => 'diary/scores/' + month, KEEP_DAYS = 62;
 const FRESH_MS = 10 * 60000, OLD_MONTH_MS = 86400000;
 const listeners = new Set();
 let days = new Map(), owner = '', chain = Promise.resolve(), restored = null;
@@ -19,23 +20,38 @@ function mine() {
 }
 function day(date) {
   const map = mine();
-  if (!map.has(date)) map.set(date, {score:null, scoreVersion:0, scoreRead:false, canScore:null,
-    title:'', titleVersion:0, titleRead:false, canTitle:null, sending:null, titleSending:null, scoreStatus:'', titleStatus:''});
+  if (!map.has(date)) map.set(date, {score:null, scoreVersion:0, scoreRead:false, canScore:null, title:'', titleVersion:0, titleRead:false,
+    canTitle:null, sending:null, titleSending:null, flight:null, titleFlight:null, scoreStatus:'', titleStatus:''});
   return map.get(date);
 }
 const changed = date => { for (const listen of listeners) listen(date); };
 export function onMetaChange(listen) { listeners.add(listen); return () => listeners.delete(listen); }
 
-/** 页面上显示的：正在存的分优先，其次是读到或存好的。 */
+const live = job => job && !job.failed;
+// 网站上起过小标题（版本 ≥ 1，含主动清空成空的）才算有；从没起过的显示归档里的篇名。
+const titleSet = row => row.titleRead && row.titleVersion > 0;
+/** 页面上显示的：正在存的优先；没存上的显示已存好的值，另给 waitScore / waitTitle 标「待存」。
+ *  title 为 undefined 表示网站上从没起过，由页面用归档篇名。 */
 export function metaOf(date) {
   const row = day(date);
-  return {score: row.sending ? row.sending.score : row.score, title: row.titleSending ? row.titleSending.title : row.title,
+  return {score: live(row.sending) ? row.sending.score : row.score,
+    title: live(row.titleSending) ? row.titleSending.title : titleSet(row) ? row.title : undefined,
+    waitScore: row.sending?.failed ? row.sending.score : null, waitTitle: row.titleSending?.failed ? row.titleSending.title : null,
     canScore: row.canScore, canTitle: row.canTitle, scoreRead: row.scoreRead, titleRead: row.titleRead,
-    scoreStatus: row.scoreStatus, titleStatus: row.titleStatus, saving: Boolean(row.sending && !row.sending.failed)};
+    scoreStatus: row.scoreStatus, titleStatus: row.titleStatus, saving: Boolean(live(row.sending))};
 }
-/** 只要网站给过分或标题就算知道，列表上用它盖住归档里的旧值。 */
-export const knownScore = date => mine().get(date)?.scoreRead ? metaOf(date).score : undefined;
-export const knownTitle = date => mine().get(date)?.titleRead ? metaOf(date).title : undefined;
+/** 列表、搜索用：只给网站上已经存好的值，盖住归档里的旧值；没读到过就是 undefined。 */
+export const knownScore = date => mine().get(date)?.scoreRead ? mine().get(date).score : undefined;
+export function knownTitle(date) {
+  const row = mine().get(date);
+  return row && titleSet(row) ? row.title : undefined;
+}
+/** 有没存上的分或小标题（列表上标「待存」）。 */
+export const waiting = date => Boolean(mine().get(date)?.sending?.failed || mine().get(date)?.titleSending?.failed);
+/** 网站上起过的小标题，搜索时拿来找。 */
+export function knownTitles() {
+  return [...mine()].filter(([,row]) => titleSet(row) && row.title).map(([date,row]) => ({date, title:row.title, score:row.scoreRead ? row.score : null}));
+}
 
 function takeScore(date, data) {
   const row = day(date), version = Number(data?.version) || 0;
@@ -61,7 +77,11 @@ async function keepCopy() {
   const since = new Date(Date.now() + 8*3600000 - KEEP_DAYS*86400000).toISOString().slice(0,10), mark = owner;
   const items = [...mine()].filter(([date,row]) => date >= since && (row.scoreRead || row.titleRead)).map(([date,row]) =>
     [date, row.scoreRead ? row.score : undefined, row.scoreVersion, row.canScore, row.titleRead ? row.title : undefined, row.titleVersion, row.canTitle]);
-  if (mark === owner) await localCopies.put(copyKey, {who: state.me?.id || '', items});
+  // 没存上的不限日期都记着，连上网再存。
+  const held = job => job?.failed ? {value:job.score ?? job.title, base:job.base, saveId:job.saveId} : null;
+  const waits = [...mine()].filter(([,row]) => row.sending?.failed || row.titleSending?.failed)
+    .map(([date,row]) => [date, held(row.sending), held(row.titleSending)]);
+  if (mark === owner) await localCopies.put(copyKey, {who: state.me?.id || '', items, waits});
 }
 export async function restoreMeta() {
   mine();
@@ -72,9 +92,31 @@ export async function restoreMeta() {
       if (score !== undefined && !row.scoreRead) Object.assign(row, {score, scoreVersion, canScore, scoreRead:true});
       if (title !== undefined && !row.titleRead) Object.assign(row, {title, titleVersion, canTitle, titleRead:true});
     }
+    for (const [date, score, title] of Array.isArray(saved.waits) ? saved.waits : []) {
+      const row = day(date);
+      if (score && !row.sending) row.sending = {score:score.value, base:score.base, saveId:score.saveId, failed:true, network:true};
+      if (title && !row.titleSending) row.titleSending = {title:title.value, base:title.base, saveId:title.saveId, failed:true, network:true};
+    }
+    if (saved.waits?.length) setTimeout(retryWaiting, 0);
   }).catch(() => {});
   return restored;
 }
+/** 断网没存上的，连上网自动再存一次（同一个保存编号、同一个版本；别处改过就显示最新）。 */
+export function retryWaiting() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  const mark = who();
+  for (const [date,row] of mine()) {
+    for (const [key, send] of [['sending', sendScore], ['titleSending', sendTitle]]) {
+      const job = row[key];
+      if (!job?.failed || !job.network) continue;
+      job.failed = false;
+      job.network = false;
+      row[key === 'sending' ? 'scoreStatus' : 'titleStatus'] = '';
+      chain = chain.then(() => send(date, job, mark));
+    }
+  }
+}
+if (typeof window !== 'undefined') window.addEventListener('online', () => retryWaiting());
 
 /** 读这一天的分和小标题。小标题只有主人能读，别人读到 401/403 就当不能改。 */
 // within：这么多毫秒内读过就不再问（列表换月份时，今天那一行不用每次重读）。
@@ -122,36 +164,61 @@ export async function readMonthScores(month, today, signal) {
 }
 
 const RETRY = '没存上，再点一次就重存';
-async function sendScore(date, job, mark) {
-  const row = day(date);
-  if (mark !== who() || row.sending !== job) return; // 后来又点了别的分：只存后来的
+// 分和小标题共用的存法。kind 说明是哪一样：字段名、接口、读回来怎么收。
+const KINDS = {
+  score:{job:'sending', flight:'flight', status:'scoreStatus', version:'scoreVersion', read:'scoreRead', take:takeScore, what:'打分',
+    get:date => api('/daily-scores?date=' + encodeURIComponent(date)),
+    put:(date, job, version) => api('/daily-scores/' + date, {method:'PUT', body:{score:job.score, version, save_id:job.saveId}}),
+    same:(row, job) => row.score === job.score},
+  title:{job:'titleSending', flight:'titleFlight', status:'titleStatus', version:'titleVersion', read:'titleRead', take:takeTitle, what:'小标题',
+    get:date => api('/diary-titles/' + date, {suppressAuthRedirect:true}),
+    put:(date, job, version) => api('/diary-titles/' + date, {method:'PUT', body:{title:job.title, version, save_id:job.saveId}, suppressAuthRedirect:true}),
+    same:(row, job) => row.title === job.title},
+};
+async function send(kind, date, job, mark) {
+  const k = KINDS[kind], row = day(date);
+  if (mark !== who() || row[k.job] !== job) return; // 后来又改了：只存后来的
+  row[k.flight] = job;
   try {
-    if (!row.scoreRead) takeScore(date, await api('/daily-scores?date=' + encodeURIComponent(date)));
-    if (mark !== who() || row.sending !== job) return;
-    const saved = await api('/daily-scores/' + date, {method:'PUT', body:{score:job.score, version:row.scoreVersion, save_id:job.saveId}});
-    if (mark !== who()) return;
-    takeScore(date, saved);
-    if (row.sending === job) row.sending = null;
-    row.scoreStatus = '';
+    if (job.base == null || !row[k.read]) { k.take(date, await k.get(date)); job.base ??= row[k.version]; }
+    if (job.base === 'chain') job.base = row[k.version]; // 前一笔没存成，还按看到的那个版本
+    if (mark !== who() || row[k.job] !== job) return;
+    if (k.same(row, job) && row[k.version] === job.base) { row[k.job] = null; row[k.status] = ''; }
+    else {
+      const saved = await k.put(date, job, job.base);
+      if (mark !== who()) return;
+      k.take(date, saved);
+      if (row[k.job] === job) { row[k.job] = null; row[k.status] = ''; }
+      // 排着的下一笔是在这一笔之后点的，接着用刚存好的版本。
+      else if (row[k.job]?.base === 'chain') row[k.job].base = row[k.version];
+    }
   } catch (error) {
     if (mark !== who()) return;
-    let message = error.message || '保存失败';
-    if (error.status === 409) { // 别处改过：拿新版本，分还留着，再点一次就按新版本存
-      message = '别处改过这天的分';
-      try { takeScore(date, await api('/daily-scores?date=' + encodeURIComponent(date))); } catch { /* 下次读到再说 */ }
+    if (error.status === 409) { // 别处改过：排着的都丢掉，显示网站上最新的
+      try { k.take(date, await k.get(date)); } catch { /* 下次读到再说 */ }
+      const queued = row[k.job];
+      row[k.job] = null;
+      row[k.status] = queued && !k.same(row, queued) ? OTHER : '';
+      if (row[k.status] && !isShown(date)) toast(date.slice(5) + ' 的' + k.what + '：' + OTHER, true);
+    } else if (row[k.job] === job) {
+      const message = error.message || '保存失败';
+      Object.assign(job, {failed:true, network:error.code === 'NETWORK_UNAVAILABLE' || !error.status});
+      row[k.status] = (job.network ? '没连上，连上网会自动再存' : message + '，' + RETRY);
+      if (!isShown(date)) toast(date.slice(5) + ' 的' + k.what + '没存上：' + message + '。' + (job.network ? '连上网会自动再存。' : '回到那天再点一次就重存。'), true);
     }
-    if (row.sending === job) {
-      if (error.status === 409 && row.score === job.score) { row.sending = null; row.scoreStatus = ''; }
-      else { job.failed = true; row.scoreStatus = message + '，' + RETRY; }
-    }
-    if (job.failed && !isShown(date)) toast(date.slice(5) + ' 的打分没存上：' + message + '。回到那天再点一次就重存。', true);
+  } finally {
+    if (row[k.flight] === job) row[k.flight] = null;
   }
   changed(date);
   void keepCopy();
 }
+const sendScore = (date, job, mark) => send('score', date, job, mark);
+const sendTitle = (date, job, mark) => send('title', date, job, mark);
 let shownDates = () => [];
 export function watchShown(read) { shownDates = read; }
 const isShown = date => shownDates().includes(date);
+// 新的一笔按哪个版本存：本机上一笔还在路上，就等它存好接着用（chain）；否则按眼前看到的版本，没读到过就先读。
+const baseOf = (row, k) => row[k.flight] ? 'chain' : row[k.read] ? row[k.version] : null;
 
 /** 点了一个分：马上显示，排队存。同一个分正在存或已经存好就不再发；没存上的再点一次就重发。 */
 export function saveScore(date, value) {
@@ -159,7 +226,8 @@ export function saveScore(date, value) {
   if (!Number.isInteger(value) || value < 1 || value > 10 || row.canScore === false) return;
   const sending = row.sending;
   if (sending ? !sending.failed && sending.score === value : row.scoreRead && row.score === value) return;
-  const job = {score:value, failed:false, saveId:sending?.failed && sending.score === value ? sending.saveId : crypto.randomUUID()};
+  const again = sending?.failed && sending.score === value;
+  const job = {score:value, failed:false, base:again ? sending.base : baseOf(row, KINDS.score), saveId:again ? sending.saveId : crypto.randomUUID()};
   row.sending = job;
   row.scoreStatus = '';
   changed(date);
@@ -174,43 +242,14 @@ export function titleProblem(value) {
   if (/[\p{Cc}\p{Cf}\u2028\u2029<>:"/\\|?*]/u.test(value)) return '小标题不能有 < > : " / \\ | ? * 这些符号';
   return '';
 }
-async function sendTitle(date, job, mark) {
-  const row = day(date);
-  if (mark !== who() || row.titleSending !== job) return;
-  try {
-    if (!row.titleRead) takeTitle(date, await api('/diary-titles/' + date, {suppressAuthRedirect:true}));
-    if (mark !== who() || row.titleSending !== job) return;
-    if (row.title === job.title) { row.titleSending = null; row.titleStatus = ''; }
-    else {
-      const saved = await api('/diary-titles/' + date, {method:'PUT', body:{title:job.title, version:row.titleVersion, save_id:job.saveId},
-        suppressAuthRedirect:true});
-      if (mark !== who()) return;
-      takeTitle(date, saved);
-      if (row.titleSending === job) { row.titleSending = null; row.titleStatus = ''; }
-    }
-  } catch (error) {
-    if (mark !== who()) return;
-    let message = error.message || '保存失败';
-    if (error.status === 409) {
-      message = '别处改过这天的小标题';
-      try { takeTitle(date, await api('/diary-titles/' + date, {suppressAuthRedirect:true})); } catch { /* 下次读到再说 */ }
-    }
-    if (row.titleSending === job) {
-      if (error.status === 409 && row.title === job.title) { row.titleSending = null; row.titleStatus = ''; }
-      else { job.failed = true; row.titleStatus = message + '，没存上，点标题再存一次'; }
-    }
-    if (job.failed && !isShown(date)) toast(date.slice(5) + ' 的小标题没存上：' + message, true);
-  }
-  changed(date);
-  void keepCopy();
-}
-/** 改小标题：马上显示，排队存。 */
+/** 改小标题：马上显示，排队存。没改动的不发。 */
 export function saveTitle(date, value) {
   const row = day(date), title = value.trim();
   if (row.canTitle === false) return;
   const sending = row.titleSending;
   if (sending ? !sending.failed && sending.title === title : row.titleRead && row.title === title) return;
-  const job = {title, failed:false, saveId:sending?.failed && sending.title === title ? sending.saveId : crypto.randomUUID()};
+  const again = sending?.failed && sending.title === title;
+  const job = {title, failed:false, base:again ? sending.base : baseOf(row, KINDS.title), saveId:again ? sending.saveId : crypto.randomUUID()};
   row.titleSending = job;
   row.titleStatus = '';
   changed(date);

@@ -2036,6 +2036,11 @@ span.dj-pts { cursor:default; }
   font-size:15px; font-weight:600; color:var(--color-text); font-variant-numeric:tabular-nums; cursor:pointer; }
 .dj-scores button.is-on { border-color:var(--site-accent); background:var(--site-accent); color:var(--skin-on-accent,#fff); }
 .dj-note { margin:2px 0 0; font-size:13px; line-height:1.5; color:var(--color-danger); }
+/* 标题和分数外面那一层不占版面，放录音时只换它。 */
+.dj-metabox { display:contents; }
+/* 没存上、等连上网再存的，旁边一个小「待存」。 */
+.dj-wait-save { flex:none; margin-left:6px; padding:0 5px; border:1px dashed currentColor; border-radius:6px; font-style:normal;
+  font-size:11px; font-weight:500; line-height:16px; color:var(--color-text-muted); white-space:nowrap; }
 
 /* 某一天 */
 .dj-dayhead { display:flex; align-items:center; gap:0; min-width:0; min-height:48px; margin:-4px -6px 0; }
@@ -2043,8 +2048,8 @@ span.dj-pts { cursor:default; }
 .dj-dayhead strong small { margin-left:6px; font-size:14px; font-weight:500; color:var(--color-text-muted); }
 .dj-dayhead .dj-sp { flex:1; }
 .dj-back svg { transform:scaleX(-1); }
-#diary .dj-results > .dj-meta { padding:2px 0 10px; border-bottom:1px solid var(--color-divider); }
-#diary .dj-results > .dj-meta .dj-ttl, #diary .dj-results > .dj-meta .dj-title-in { font-family:Georgia,"Songti SC","Noto Serif SC",serif; font-size:19px; }
+#diary .dj-results > .dj-metabox > .dj-meta { padding:2px 0 10px; border-bottom:1px solid var(--color-divider); }
+#diary .dj-results > .dj-metabox > .dj-meta .dj-ttl, #diary .dj-results > .dj-metabox > .dj-meta .dj-title-in { font-family:Georgia,"Songti SC","Noto Serif SC",serif; font-size:19px; }
 .dj-read { display:grid; gap:20px; min-width:0; padding:6px 2px 0; }
 .dj-read article { display:grid; gap:20px; min-width:0; }
 .dj-read article + article, .dj-read article + .dj-seg { padding-top:20px; border-top:1px solid var(--color-divider); }

@@ -18,6 +18,8 @@ export function timeHead(line) {
 }
 
 // 原文里的小标题（## 开头）照样显示，只是换成小字，方便看出这一段是从哪来的。
+// 归档程序自己加的那几个（「日记」「网站当天碎碎念汇总」）不占正文，收进这一段的「⋯」；本人写的分节标题照常显示。
+const SYSTEM_HEADING = /^(?:日记|今日日记|网站当天碎碎念汇总|当天碎碎念汇总|碎碎念汇总)$/;
 function headingNames(raw) {
   const names = new Set();
   for (const match of (raw || '').matchAll(/^#{2,6}[ \t]+(.+)$/gm)) names.add(match[1].trim().replace(/\*\*([^*\n]+)\*\*/g,'$1'));
@@ -28,8 +30,9 @@ function headingNames(raw) {
 export function diarySegments(body, title = '') {
   const text = diaryText(body, title), headings = headingNames(body);
   const segments = [];
-  let segment = null, para = [];
-  const start = (time = '', meta = []) => { segment = {time, meta, blocks:[]}; segments.push(segment); };
+  let segment = null, para = [], carry = [];
+  // carry：程序加的小标题后面紧跟着时间行时，记到下一段的「⋯」里。
+  const start = (time = '', meta = []) => { segment = {time, meta:[...carry, ...meta], blocks:[]}; carry = []; segments.push(segment); };
   const open = (time, meta) => { flush(); start(time, meta); };
   function flush() {
     if (!para.length) return;
@@ -44,9 +47,16 @@ export function diarySegments(body, title = '') {
     if (head) { open(head.time, head.meta); continue; }
     const image = imageLine.exec(trimmed);
     if (image) { flush(); if (!segment) start(); segment.blocks.push({image:image[2], alt:image[1]}); continue; }
-    if (headings.has(trimmed) && !para.length) { if (!segment || segment.blocks.length) start(); segment.blocks.push({heading:trimmed}); continue; }
+    if (headings.has(trimmed) && !para.length) {
+      if (SYSTEM_HEADING.test(trimmed)) { carry.push(trimmed); continue; }
+      if (!segment || segment.blocks.length) start();
+      segment.blocks.push({heading:trimmed});
+      continue;
+    }
     para.push(line);
   }
+  if (carry.length && !para.length && segment) segment.meta.push(...carry);
+  else if (carry.length) start();
   flush();
   // 只有时间、下面没字的（比如两个时间挨着），并到下一段的时间里不好说清，照样留着一个空段落让时间看得见。
   return segments.filter(item => item.blocks.length || item.time);

@@ -7,7 +7,7 @@ import {markedIdeaText,renderIdeas} from '../web/pages/ideas.mjs';
 import {renderDailyNotes} from '../web/pages/daily-notes.mjs';
 import {diaryList,diaryDay,diarySearch,daySegments,metaLine,orderButton,pickerSheet} from '../web/pages/diary.mjs';
 import {diaryText} from '../web/diary-text.mjs';
-import {dayData,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
+import {dayData,otherDays,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
 import {archiveCard,archiveRows,audioPosition,audioSource,canPlay,combineRecordings,learnDuration,
   recordingGroups,recordingMessage,resolveRecordingAudio,transcriptMs,withAudio} from '../web/drive-recordings.mjs';
 
@@ -385,11 +385,12 @@ test('正文按时间分段：时间小字在上，标签和录音标记收进�
   const body='---\na: 1\n---\n# 仿真\n\n## 日记\n\n**06:00**\n<!-- diary-source {"id":"x"} -->\n\n- 凌晨醒了。\n\n'+
     '**🎙 日记录音 · 12月15日 18:07**\n\n- 听了一门课。\n\n18:07-19:41\n第三段\n\n03:11 #生活 #工作\n- 四\n\n![海](https://example.com/a.jpg)\n\n10:30的会很长。';
   const parts=diarySegments(body,'仿真');
-  assert.deepEqual(parts.map(p=>p.time),['','06:00','18:07','18:07–19:41','03:11']);
-  assert.deepEqual(parts[2].meta,['🎙 日记录音']);
-  assert.deepEqual(parts[4].meta,['#生活','#工作']);
-  assert.deepEqual(parts[0].blocks,[{heading:'日记'}]);
-  assert.deepEqual(parts[4].blocks,[{text:'四'},{image:'https://example.com/a.jpg',alt:'海'},{text:'10:30的会很长。'}]);
+  // 程序加的「## 日记」不占正文，记进下一段（06:00）的「⋯」。
+  assert.deepEqual(parts.map(p=>p.time),['06:00','18:07','18:07–19:41','03:11']);
+  assert.deepEqual(parts[0].meta,['日记']);
+  assert.deepEqual(parts[1].meta,['🎙 日记录音']);
+  assert.deepEqual(parts[3].meta,['#生活','#工作']);
+  assert.deepEqual(parts[3].blocks,[{text:'四'},{image:'https://example.com/a.jpg',alt:'海'},{text:'10:30的会很长。'}]);
   assert.equal(timeHead('10:30的会很长。'),null);
   assert.equal(timeHead('9:05').time,'09:05');
   // 没有时间的旧日记整篇一段；只认 https 和本站的图，别的照原样当文字。
@@ -401,7 +402,11 @@ test('正文按时间分段：时间小字在上，标签和录音标记收进�
   assert.match(html,/<time>06:00<\/time>/);
   assert.match(html,/<img src="https:\/\/example.com\/a.jpg" alt="海" loading="lazy"/);
   assert.doesNotMatch(html,/#生活|🎙|diary-source/,'标签、来源不在正文里');
-  assert.equal(html.match(/data-dj="seg"/g).length,2,'只有带标签、来源的那两段有「⋯」');
+  assert.equal(html.match(/data-dj="seg"/g).length,3,'只有带小标题、标签、来源的那三段有「⋯」');
+  assert.doesNotMatch(html,/<h3>日记<\/h3>/);
+  // 本人写的分节标题照常显示；程序加的「网站当天碎碎念汇总」收进「⋯」。
+  const own=diarySegments('## 早上\n\n跑步\n\n## 网站当天碎碎念汇总\n\n- 一条');
+  assert.deepEqual(own.map(p=>[p.meta,p.blocks]),[[[],[{heading:'早上'},{text:'跑步'}]],[['网站当天碎碎念汇总'],[{text:'一条'}]]]);
 });
 
 test('旧录音的原声放在对应那段旁边：自己那段、时间对得上的那段、都没有就放第一段',()=>{
@@ -456,4 +461,38 @@ test('列表最上面固定一条「今天」，下面每天一条；底部选�
   assert.match(sheet,/data-value="没日期"/);
   assert.match(sheet,/is-on" role="option" data-value="2026"/);
   assert.equal(sheet.match(/data-wheel="month"[\s\S]*/)[0].match(/dj-wheel-item/g).length,12);
+});
+
+// 2026-12-17 独审 #406 必改。
+test('录音先到、正文后到：还没读到正文的篇先不比，不报错；正文回来再判要不要单独显示',()=>{
+  const voice={id:'v1',status:'done',transcript:'在海边走了很久',started_at:Date.parse('2026-12-11T10:00:00Z'),audio_store:'drive'};
+  const waiting=daySegments({entries:[{id:'e',date,title:'仿真',waiting:true}],recordings:[voice]},false);
+  assert.ok(waiting.flatMap(p=>p.segments).some(seg=>seg.voice===0),'正文还没来，录音那段先放着');
+  const arrived=daySegments({entries:[{id:'e',date,title:'仿真',body:'在海边走了很久'}],recordings:[voice]},false);
+  assert.ok(!arrived.flatMap(p=>p.segments).some(seg=>seg.voice===0),'正文里已经有了，不再重复');
+});
+
+test('今天那行分三种：正在转写、只有原声、确实还没录；没存上的分和标题标「待存」',()=>{
+  const meta={title:'',score:null,canTitle:true,canScore:true};
+  const row=line=>diaryList({today},{month:'2026-12',today:{date:today,meta,preview:'',line},items:[],next:null});
+  assert.match(row('正在转文字…'),/正在转文字…/);
+  assert.match(row('只有原声'),/只有原声/);
+  assert.match(row('今天还没录'),/今天还没录/);
+  const wait=metaLine(date,{...meta,score:4,waitScore:9,title:'海边',waitTitle:'看海'},{});
+  assert.match(wait,/<b>4<\/b>分<i class="dj-wait-save">待存<\/i>/);
+  assert.match(wait,/海边<i class="dj-wait-save">待存<\/i>/);
+  assert.match(wait,/^<div class="dj-metabox" data-meta="2026-12-11">/,'外面包一层，放录音时只换这一块');
+  const list=diaryList({today},{month:'2026-12',items:[{id:'',date,title:'海边',score:4,preview:'走了很久',wait:true}],next:null});
+  assert.match(list,/海边<\/b><i class="dj-wait-save">待存/);
+});
+
+test('别的日子录过、还没归档成日记的，一天一行补进列表；没日期的单篇详情也写篇名；只起了标题的今天也搜得到',()=>{
+  const live=[{business_day:'2026-12-11',transcript:'  昨晚 说的 '},{business_day:'2026-12-11',transcript:'第二条'},
+    {business_day:'2026-12-10'},{business_day:today,transcript:'今天的'},{business_day:'2026-12-09',countOnly:true}];
+  assert.deepEqual(otherDays(live,today),[{date:'2026-12-11',preview:'昨晚 说的'},{date:'2026-12-10',preview:''}]);
+  const undated=diaryDay({date:'',today},{entries:[{id:'u',title:'旧本子',body:'写的字'}],recordings:[],warnings:[]});
+  assert.match(undated,/<h2 class="dj-etitle">旧本子<\/h2>/);
+  const hit=todayHit({entries:[],recordings:[],input:null,meta:{title:'看海',score:7}},today,'看海');
+  assert.deepEqual([hit.date,hit.title,hit.score],[today,'看海',7]);
+  assert.equal(todayHit({entries:[],recordings:[],input:null,meta:{title:''}},today,'看海'),null);
 });
