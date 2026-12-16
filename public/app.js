@@ -1238,20 +1238,20 @@ async function withinTime(work, ms, signal, { stocked, patient = ms } = {}) {
   }
 }
 async function localFirst({ read: read2, load: load2, show, signal }) {
-  let fresh2 = false, kept;
+  let fresh = false, kept;
   const saved = Promise.resolve().then(read2).catch(() => void 0).then((value) => {
-    if (value === void 0 || value === null || fresh2 || signal?.aborted) return;
+    if (value === void 0 || value === null || fresh || signal?.aborted) return;
     kept = { value };
     show(value, true);
   });
   try {
     const value = await load2();
     if (signal?.aborted) throw new DOMException("请求已取消", "AbortError");
-    fresh2 = true;
+    fresh = true;
     show(value, false);
     return { value };
   } catch (error2) {
-    if (signal?.aborted || fresh2) throw error2;
+    if (signal?.aborted || fresh) throw error2;
     await saved;
     if (!kept) throw error2;
     return { ...kept, error: error2 };
@@ -1925,9 +1925,9 @@ function writingMethods(context) {
 }
 function createNotesCache(options3) {
   const context = notesContext(options3);
-  const reading2 = readingMethods(context);
-  Object.assign(context, reading2);
-  return { ...reading2, ...writingMethods(context) };
+  const reading = readingMethods(context);
+  Object.assign(context, reading);
+  return { ...reading, ...writingMethods(context) };
 }
 var uuidPattern, hashPattern, isObject, fail, missing2, validDay, timestamp, noteEntity, removed, liveOperation;
 var init_notes = __esm({
@@ -2240,9 +2240,9 @@ async function outstandingResolution(tx, conflict, acknowledgements = [], comple
 }
 async function finishParents(tx, conflict, time3) {
   let key = conflict.resolution_parent, completedChild = conflict.key;
-  const seen2 = /* @__PURE__ */ new Set();
-  while (key && !seen2.has(key)) {
-    seen2.add(key);
+  const seen = /* @__PURE__ */ new Set();
+  while (key && !seen.has(key)) {
+    seen.add(key);
     const parent = await tx.get("conflicts", key);
     if (!parent || parent.scope !== conflict.scope || !parent.resolution) return;
     const completed = [.../* @__PURE__ */ new Set([...parent.resolution.completed_children || [], completedChild])];
@@ -2416,7 +2416,7 @@ function contextFor({ conflict, remote, choice: choice2, uuid: uuid6 }) {
   if (local?.id !== void 0 && local.id.toLowerCase?.() !== id2 || conflict.operation.source_id !== void 0 && conflict.operation.source_id.toLowerCase?.() !== id2) invalid();
   if (remote && (typeof remote !== "object" || remote.id?.toLowerCase?.() !== id2 || !revision(remote.version))) invalid();
   const used = /* @__PURE__ */ new Set([id2, conflict.operation.save_id?.toLowerCase?.(), local?.group_id?.toLowerCase?.()]);
-  const fresh2 = () => {
+  const fresh = () => {
     const value = uuid6();
     if (typeof value !== "string" || !pattern.test(value) || used.has(value.toLowerCase())) invalid();
     used.add(value.toLowerCase());
@@ -2425,7 +2425,7 @@ function contextFor({ conflict, remote, choice: choice2, uuid: uuid6 }) {
   const reserve = (values) => {
     for (const value of values) if (typeof value === "string") used.add(value.toLowerCase());
   };
-  return { type, scope, id: id2, local, remote, choice: choice2, fresh: fresh2, reserve };
+  return { type, scope, id: id2, local, remote, choice: choice2, fresh, reserve };
 }
 function operation(context, id2, method2, path, body5, value, base = null, deleted2 = false) {
   const local = { ...value, id: id2, version: (body5.version || 0) + 1, can_edit: true, deleted: deleted2, deleted_at: null };
@@ -2449,7 +2449,7 @@ function copyResult(context, id2, operations) {
   };
 }
 function todoPlan(context, value) {
-  const { id: id2, remote, local, choice: choice2, fresh: fresh2 } = context, path = "/todos/" + id2;
+  const { id: id2, remote, local, choice: choice2, fresh } = context, path = "/todos/" + id2;
   if (choice2 === "use-local" && remote && !removed2(remote) && remote.date === value.date && remote.text === value.text) {
     const method2 = removed2(local) ? "DELETE" : "PATCH";
     const body5 = method2 === "DELETE" ? { date: value.date, version: remote.version } : { completed: value.completed, version: remote.version };
@@ -2459,25 +2459,25 @@ function todoPlan(context, value) {
       operations: [operation(context, id2, method2, path, body5, value, remote, method2 === "DELETE")]
     };
   }
-  const target = fresh2(), created = { ...value, completed: false };
+  const target = fresh(), created = { ...value, completed: false };
   const operations = [operation(context, target, "POST", "/todos", { id: target, date: value.date, text: value.text }, created)];
   if (value.completed) operations.push(operation(context, target, "PATCH", "/todos/" + target, { completed: true, version: 1 }, value));
   return copyResult(context, target, operations);
 }
 function undatedPlan(context, value) {
-  const { id: id2, remote, local, choice: choice2, fresh: fresh2 } = context, path = "/unscheduled-todos/" + id2;
+  const { id: id2, remote, local, choice: choice2, fresh } = context, path = "/unscheduled-todos/" + id2;
   if (choice2 === "use-local" && remote && !removed2(remote) && remote.text === value.text) {
     const method2 = removed2(local) ? "DELETE" : "PATCH";
     const body5 = method2 === "DELETE" ? { version: remote.version } : { completed: value.completed, version: remote.version };
     return { mode: "replace", target_id: id2, operations: [operation(context, id2, method2, path, body5, value, remote, method2 === "DELETE")] };
   }
-  const target = fresh2(), created = { ...value, completed: false };
+  const target = fresh(), created = { ...value, completed: false };
   const operations = [operation(context, target, "POST", "/unscheduled-todos", { id: target, text: value.text }, created)];
   if (value.completed) operations.push(operation(context, target, "PATCH", "/unscheduled-todos/" + target, { completed: true, version: 1 }, value));
   return copyResult(context, target, operations);
 }
 function templatePlan(context, value) {
-  const { id: id2, remote, local, choice: choice2, fresh: fresh2 } = context;
+  const { id: id2, remote, local, choice: choice2, fresh } = context;
   if (choice2 === "use-local" && remote && !removed2(remote)) {
     const method2 = removed2(local) ? "DELETE" : "PATCH", body5 = { version: remote.version };
     if (method2 === "PATCH") body5.text = value.text;
@@ -2485,13 +2485,13 @@ function templatePlan(context, value) {
       operation(context, id2, method2, "/todo-templates/" + id2, body5, value, remote, method2 === "DELETE")
     ] };
   }
-  const target = fresh2();
+  const target = fresh();
   return copyResult(context, target, [operation(context, target, "POST", "/todo-templates", { id: target, text: value.text }, value)]);
 }
 function notePlan(context, value) {
-  const { id: id2, remote, local, choice: choice2, fresh: fresh2 } = context;
+  const { id: id2, remote, local, choice: choice2, fresh } = context;
   if (choice2 === "use-local" && remote && !removed2(remote) && remote.category === value.category && remote.date === value.date && (local.labels_version !== 1 || remote.labels_version === 1 && remote.label === (value.label ?? null))) {
-    const method2 = removed2(local) ? "DELETE" : "PUT", body6 = { version: remote.version, save_id: fresh2() };
+    const method2 = removed2(local) ? "DELETE" : "PUT", body6 = { version: remote.version, save_id: fresh() };
     if (method2 === "PUT") {
       const { label, ...fields4 } = value;
       Object.assign(body6, fields4);
@@ -2500,7 +2500,7 @@ function notePlan(context, value) {
       operation(context, id2, method2, "/note-entries/" + id2, body6, value, remote, method2 === "DELETE")
     ] };
   }
-  const target = fresh2(), body5 = { ...value, version: 0, save_id: fresh2() };
+  const target = fresh(), body5 = { ...value, version: 0, save_id: fresh() };
   return copyResult(context, target, [operation(context, target, "PUT", "/note-entries/" + target, body5, value)]);
 }
 function liveMemoGroup(group) {
@@ -2531,7 +2531,7 @@ function memoParentCopy(context, value, groups) {
   };
 }
 function memoPlan(context, value, groups) {
-  const { id: id2, remote, local, choice: choice2, fresh: fresh2, type } = context;
+  const { id: id2, remote, local, choice: choice2, fresh, type } = context;
   if (removed2(local)) return {
     mode: "blocked",
     operations: [],
@@ -2541,7 +2541,7 @@ function memoPlan(context, value, groups) {
   if (type === "memo_note" && !groups.some((group) => group?.id === value.group_id && liveMemoGroup(group)))
     return memoParentCopy(context, value, groups);
   const replace = choice2 === "use-local" && remote && !removed2(remote) && (type !== "memo_note" || remote.group_id === value.group_id);
-  const target = replace ? id2 : fresh2(), body5 = { ...value, version: replace ? remote.version : 0, save_id: fresh2() };
+  const target = replace ? id2 : fresh(), body5 = { ...value, version: replace ? remote.version : 0, save_id: fresh() };
   const operations = [memoOperation(context, target, body5, value, replace ? remote : null)];
   return replace ? { mode: "replace", target_id: target, operations } : copyResult(context, target, operations);
 }
@@ -3698,14 +3698,14 @@ function envelope(value, scope, limits, version2) {
   if (object2(value) && value.scope_id !== scope) fail2("OFFLINE_SCOPE_CHANGED", "快照身份范围与已核实范围不同，原本地内容已保留。");
   requireValue(object2(value) && value.snapshot_format === (version2 === 2 ? FORMAT2 : FORMAT) && value.projection === "current" && value.complete === true && value.scope_id === scope && value.timezone === "Asia/Shanghai" && hashPattern2.test(value.manifest_hash) && hashPattern2.test(value.global_content_hash) && Array.isArray(value.entities) && value.entities.length <= limits.maxEntities);
   stamp(value.generated_at);
-  const seen2 = /* @__PURE__ */ new Set();
+  const seen = /* @__PURE__ */ new Set();
   let previous = "";
   for (const row of value.entities) {
-    requireValue(object2(row) && Object.keys(row).sort().join(",") === "content_hash,date,deleted_at,entity_id,entity_type,updated_at" && typeof row.entity_id === "string" && row.entity_id.length > 0 && row.entity_id.length <= 256 && !seen2.has(row.entity_id) && row.entity_id > previous && (version2 === 2 ? v2Types : types).has(row.entity_type) && hashPattern2.test(row.content_hash));
+    requireValue(object2(row) && Object.keys(row).sort().join(",") === "content_hash,date,deleted_at,entity_id,entity_type,updated_at" && typeof row.entity_id === "string" && row.entity_id.length > 0 && row.entity_id.length <= 256 && !seen.has(row.entity_id) && row.entity_id > previous && (version2 === 2 ? v2Types : types).has(row.entity_type) && hashPattern2.test(row.content_hash));
     if (row.date !== null) day3(row.date);
     stamp(row.updated_at);
     stamp(row.deleted_at, true);
-    seen2.add(row.entity_id);
+    seen.add(row.entity_id);
     previous = row.entity_id;
   }
   return value;
@@ -4721,12 +4721,12 @@ function unchangedEntrySinceSnapshot(epochs, id2, current4, snapshotRevision, cu
   return epochs.has(id2) === Boolean(current4) && (!current4 || current4.writeEpoch === epochs.get(id2) && (snapshotRevision === void 0 || snapshotRevision === currentRevision));
 }
 function uniqueRetainedDrafts(rows2) {
-  const seen2 = /* @__PURE__ */ new Set();
+  const seen = /* @__PURE__ */ new Set();
   return rows2.filter((row) => {
     if (!row || typeof row !== "object") return true;
     const key = signature(row);
-    if (seen2.has(key)) return false;
-    seen2.add(key);
+    if (seen.has(key)) return false;
+    seen.add(key);
     return true;
   });
 }
@@ -4938,12 +4938,12 @@ async function verifiedAncestors(actor, source, rows2) {
   if (!source.recovered_from) return [];
   const byKey = new Map(rows2.map((row) => [row.key, row]));
   if (JSON.stringify(byKey.get(source.key)) !== JSON.stringify(source)) return [];
-  const seen2 = /* @__PURE__ */ new Set([source.key]), stamps = [];
+  const seen = /* @__PURE__ */ new Set([source.key]), stamps = [];
   let child = source;
   while (child.recovered_from) {
     const link = child.recovered_from, parent = byKey.get(link.key);
-    if (!parent || seen2.has(parent.key) || parent.write_id !== link.write_id || !follows(child, parent) || !validStamp(link.stamp) || link.stamp !== await linkStamp(actor, child, parent)) break;
-    seen2.add(parent.key);
+    if (!parent || seen.has(parent.key) || parent.write_id !== link.write_id || !follows(child, parent) || !validStamp(link.stamp) || link.stamp !== await linkStamp(actor, child, parent)) break;
+    seen.add(parent.key);
     stamps.push(await sourceStamp(actor, parent));
     child = parent;
   }
@@ -7680,10 +7680,10 @@ async function startSmartTodo(day10, sentence, given) {
   try {
     if (TODO_COMMAND_HINT.test(sentence) && hooks.commandItems) {
       const { rows: rows2, items } = await commandCandidates(hooks.commandItems(day10));
-      const reading2 = items.length ? await api("/todo-command", { method: "POST", body: { text: sentence, items } }) : null;
+      const reading = items.length ? await api("/todo-command", { method: "POST", body: { text: sentence, items } }) : null;
       if (sequence5 !== smart.sequence) return;
-      if (reading2?.needs_model && reading2.action !== "none") {
-        Object.assign(smart, { status: "ready", proposal: { ...reading2, kind: "command" }, rows: rows2 });
+      if (reading?.needs_model && reading.action !== "none") {
+        Object.assign(smart, { status: "ready", proposal: { ...reading, kind: "command" }, rows: rows2 });
         hooks.repaint();
         return;
       }
@@ -8177,15 +8177,15 @@ function futureGroups(items, today2 = bjtDate()) {
 function collapseTimes(rows2, today2 = bjtDate()) {
   const multi = repeatGroups(rows2, today2).filter((group) => group.times > 1), taken = /* @__PURE__ */ new Map();
   for (const group of multi) for (const copy of [...group.copies, ...group.extras]) taken.set(copy.id, group);
-  const out = [], seen2 = /* @__PURE__ */ new Set();
+  const out = [], seen = /* @__PURE__ */ new Set();
   for (const row of rows2) {
     const group = taken.get(row.id);
     if (!group) {
       out.push(row);
       continue;
     }
-    if (seen2.has(group.key) || !group.copies.includes(row)) continue;
-    seen2.add(group.key);
+    if (seen.has(group.key) || !group.copies.includes(row)) continue;
+    seen.add(group.key);
     out.push({ id: (group.open[0] || group.copies[0]).id, text: group.text, period: group.current, group });
   }
   return out;
@@ -10179,18 +10179,18 @@ async function saveNoteFresh({ id: id2, text, base, version: version2, latest: l
   const settled2 = await settleQueuedTodo(type, id2);
   if (!active6()) throw new DOMException("请求已取消", "AbortError");
   if (!settled2 && type === "todo") throw new Error("这项待办上一步还在同步，请等几秒再点一次。");
-  const fresh2 = type === "todo" ? await latest2() : await latest2().catch(() => null);
-  if (type === "todo" && (!fresh2 || fresh2.deleted_at || !Number.isSafeInteger(fresh2.version))) {
+  const fresh = type === "todo" ? await latest2() : await latest2().catch(() => null);
+  if (type === "todo" && (!fresh || fresh.deleted_at || !Number.isSafeInteger(fresh.version))) {
     throw Object.assign(new Error("这项待办暂不可用"), { status: 404 });
   }
   if (!active6()) throw new DOMException("请求已取消", "AbortError");
-  if (fresh2 && Number.isSafeInteger(fresh2.version)) {
-    if ((fresh2.note || "") === text) {
-      if (type === "todo") await rememberSavedNote(type, fresh2);
-      return fresh2;
+  if (fresh && Number.isSafeInteger(fresh.version)) {
+    if ((fresh.note || "") === text) {
+      if (type === "todo") await rememberSavedNote(type, fresh);
+      return fresh;
     }
-    if ((fresh2.note || "") !== base) return { changedElsewhere: true, fresh: fresh2 };
-    version2 = fresh2.version;
+    if ((fresh.note || "") !== base) return { changedElsewhere: true, fresh };
+    version2 = fresh.version;
   }
   const saved = await sendNote({ id: id2, text, base, version: version2, latest: latest2, active: active6 });
   if (active6() && saved && !saved.changedElsewhere) await rememberSavedNote(type, saved);
@@ -10201,11 +10201,11 @@ async function sendNote({ id: id2, text, base, version: version2, latest: latest
   for (const delay of [null, ...NOTE_RETRY_DELAYS]) {
     if (delay !== null) {
       await pause(delay);
-      const fresh2 = await latest2().catch(() => null);
-      if (!fresh2) throw lastError;
-      if ((fresh2.note || "") === text) return fresh2;
-      if ((fresh2.note || "") !== base) return { changedElsewhere: true, fresh: fresh2 };
-      version2 = fresh2.version;
+      const fresh = await latest2().catch(() => null);
+      if (!fresh) throw lastError;
+      if ((fresh.note || "") === text) return fresh;
+      if ((fresh.note || "") !== base) return { changedElsewhere: true, fresh };
+      version2 = fresh.version;
     }
     if (!active6()) throw new DOMException("请求已取消", "AbortError");
     try {
@@ -10378,13 +10378,13 @@ async function sendText({ id: id2, text, base, type, latest: latest2, active: ac
   let lastError = null;
   for (const delay of NOTE_RETRY_DELAYS) {
     if (delay) await pause(delay);
-    const fresh2 = await latest2().catch(() => null);
-    if (!fresh2 || fresh2.deleted_at || !Number.isSafeInteger(fresh2.version)) throw lastError || Object.assign(new Error("这项待办暂不可用"), { status: 404 });
+    const fresh = await latest2().catch(() => null);
+    if (!fresh || fresh.deleted_at || !Number.isSafeInteger(fresh.version)) throw lastError || Object.assign(new Error("这项待办暂不可用"), { status: 404 });
     if (!active6()) throw new DOMException("请求已取消", "AbortError");
-    if (fresh2.text === text) return fresh2;
-    if (fresh2.text !== base) return { changedElsewhere: true, fresh: fresh2 };
+    if (fresh.text === text) return fresh;
+    if (fresh.text !== base) return { changedElsewhere: true, fresh };
     try {
-      return await api(`/todos/${encodeURIComponent(id2)}/text`, { method: "PATCH", body: { text, version: fresh2.version } });
+      return await api(`/todos/${encodeURIComponent(id2)}/text`, { method: "PATCH", body: { text, version: fresh.version } });
     } catch (error2) {
       if (!noteConflict(error2)) throw error2;
       lastError = error2;
@@ -12579,12 +12579,12 @@ function whenLabel(todo, today2 = bjtDate()) {
 async function suggestForNote(item, labels4) {
   const text = String(item?.serverText ?? item?.draft ?? "").trim(), key = `${item?.id}:${item?.version}`;
   if (!item?.id || [...text].length < 4 || readings.get(item.id)?.key === key) return;
-  const reading2 = { key, status: "reading", todo: null, todos: [], picked: [], labels: [], idea: "", done: {}, error: "" };
-  readings.set(item.id, reading2);
+  const reading = { key, status: "reading", todo: null, todos: [], picked: [], labels: [], idea: "", done: {}, error: "" };
+  readings.set(item.id, reading);
   repaint();
   try {
     const data3 = await api("/note-suggest", { method: "POST", body: { text, labels: labels4, current: item.labels || [] } });
-    if (readings.get(item.id) !== reading2) return;
+    if (readings.get(item.id) !== reading) return;
     const todos = Array.isArray(data3.todos) ? data3.todos.filter((todo) => todo?.text) : data3.todo ? [data3.todo] : [];
     const idea = typeof data3.idea === "string" && !(item.labels || []).includes(IDEA_LABEL) ? data3.idea.trim() : "";
     if (!data3.needs_model || !todos.length && !data3.labels?.length && !idea) {
@@ -12592,7 +12592,7 @@ async function suggestForNote(item, labels4) {
       repaint();
       return;
     }
-    Object.assign(reading2, {
+    Object.assign(reading, {
       status: "ready",
       todo: todos.length === 1 ? todos[0] : null,
       todos: todos.length > 1 ? todos : [],
@@ -12606,9 +12606,9 @@ async function suggestForNote(item, labels4) {
   repaint();
 }
 function paintNoteSuggestion(node4, item) {
-  const reading2 = readings.get(item.id);
+  const reading = readings.get(item.id);
   let box = node4.querySelector(":scope > .note-suggest");
-  if (!reading2 || item.deleted) {
+  if (!reading || item.deleted) {
     box?.remove();
     return;
   }
@@ -12619,7 +12619,7 @@ function paintNoteSuggestion(node4, item) {
     node4.append(box);
   }
   const inPool = (item.labels || []).includes(IDEA_LABEL);
-  const key = JSON.stringify([reading2.status, reading2.done, reading2.error, reading2.busy, reading2.picked, inPool]);
+  const key = JSON.stringify([reading.status, reading.done, reading.error, reading.busy, reading.picked, inPool]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const make = (tag2, className, text) => {
@@ -12628,14 +12628,14 @@ function paintNoteSuggestion(node4, item) {
     if (text) node5.textContent = text;
     return node5;
   };
-  const looking = reading2.status === "reading";
+  const looking = reading.status === "reading";
   const head = make("p", looking ? "note-suggest-head hdy-wait" : "note-suggest-head", looking ? "AI 正在看这条…" : "AI 看了这条");
-  if (reading2.status !== "reading") {
+  if (reading.status !== "reading") {
     const close = make("button", "note-suggest-close", "×");
     close.type = "button";
     close.dataset.noteSuggest = "dismiss";
     close.dataset.noteSuggestId = item.id;
-    close.setAttribute("aria-label", reading2.done.todo || reading2.done.labels ? "关闭" : "忽略");
+    close.setAttribute("aria-label", reading.done.todo || reading.done.labels ? "关闭" : "忽略");
     head.append(close);
   }
   const parts2 = [head];
@@ -12648,29 +12648,29 @@ function paintNoteSuggestion(node4, item) {
     else {
       const button3 = make("button", "note-suggest-btn", label);
       button3.type = "button";
-      button3.disabled = Boolean(reading2.busy);
+      button3.disabled = Boolean(reading.busy);
       button3.dataset.noteSuggest = action;
       button3.dataset.noteSuggestId = item.id;
       line.append(button3);
     }
     parts2.push(line);
   };
-  if (reading2.status !== "reading") {
-    if (reading2.todo) {
-      const text = reading2.todo.inferred ? `要不要${reading2.todo.text}？` : reading2.todo.text;
-      const when = reading2.todo.inferred && reading2.todo.when === "none" ? "" : whenLabel(reading2.todo);
-      row(reading2.todo.inferred ? "灵感" : "待办", text, when, "todo", "加到待办", reading2.done.todo ? `✓ 已加到 ${reading2.done.todo}` : "");
+  if (reading.status !== "reading") {
+    if (reading.todo) {
+      const text = reading.todo.inferred ? `要不要${reading.todo.text}？` : reading.todo.text;
+      const when = reading.todo.inferred && reading.todo.when === "none" ? "" : whenLabel(reading.todo);
+      row(reading.todo.inferred ? "灵感" : "待办", text, when, "todo", "加到待办", reading.done.todo ? `✓ 已加到 ${reading.done.todo}` : "");
     }
-    if (reading2.todos.length) {
+    if (reading.todos.length) {
       const list2 = make("div", "note-suggest-list");
-      reading2.todos.forEach((todo, index) => {
+      reading.todos.forEach((todo, index) => {
         const line = make("div", "note-suggest-item note-suggest-pick");
-        const on = reading2.picked[index] !== false, added = reading2.done.todos?.[index];
+        const on = reading.picked[index] !== false, added = reading.done.todos?.[index];
         if (added) line.append(make("span", "note-suggest-done", "✓"));
         else {
           const pick = make("button", "note-suggest-check", on ? "☑" : "☐");
           pick.type = "button";
-          pick.disabled = Boolean(reading2.busy || reading2.done.todos);
+          pick.disabled = Boolean(reading.busy || reading.done.todos);
           pick.setAttribute("aria-pressed", String(on));
           pick.setAttribute("aria-label", (on ? "不要 " : "要 ") + todo.text);
           pick.dataset.noteSuggest = "pick";
@@ -12684,26 +12684,26 @@ function paintNoteSuggestion(node4, item) {
         list2.append(line);
       });
       const head2 = make("div", "note-suggest-item");
-      head2.append(make("span", "note-suggest-tag", "待办"), make("span", "note-suggest-text", `这段话里有 ${reading2.todos.length} 件事`));
-      const count3 = reading2.picked.filter(Boolean).length;
-      if (reading2.done.todos) head2.append(make("span", "note-suggest-done", `✓ 已加 ${Object.keys(reading2.done.todos).length} 件`));
+      head2.append(make("span", "note-suggest-tag", "待办"), make("span", "note-suggest-text", `这段话里有 ${reading.todos.length} 件事`));
+      const count3 = reading.picked.filter(Boolean).length;
+      if (reading.done.todos) head2.append(make("span", "note-suggest-done", `✓ 已加 ${Object.keys(reading.done.todos).length} 件`));
       else {
         const button3 = make("button", "note-suggest-btn", count3 ? `加 ${count3} 件到待办` : "先勾要哪几件");
         button3.type = "button";
-        button3.disabled = Boolean(reading2.busy) || !count3;
+        button3.disabled = Boolean(reading.busy) || !count3;
         button3.dataset.noteSuggest = "todos";
         button3.dataset.noteSuggestId = item.id;
         head2.append(button3);
       }
       parts2.push(head2, list2);
     }
-    if (reading2.labels.length) row("标签", reading2.labels.join("、"), "", "labels", "贴上", reading2.done.labels ? "✓ 已贴上" : "");
-    if (reading2.idea) parts2.push(ideaRow(reading2, item, inPool));
-    if (reading2.error) parts2.push(make("p", "note-suggest-error", reading2.error));
+    if (reading.labels.length) row("标签", reading.labels.join("、"), "", "labels", "贴上", reading.done.labels ? "✓ 已贴上" : "");
+    if (reading.idea) parts2.push(ideaRow(reading, item, inPool));
+    if (reading.error) parts2.push(make("p", "note-suggest-error", reading.error));
   }
   box.replaceChildren(...parts2);
 }
-function ideaRow(reading2, item, inPool) {
+function ideaRow(reading, item, inPool) {
   const make = (tag2, className, text) => {
     const node4 = document.createElement(tag2);
     node4.className = className;
@@ -12711,12 +12711,12 @@ function ideaRow(reading2, item, inPool) {
     return node4;
   };
   const line = make("div", "note-suggest-item", "");
-  line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading2.idea));
+  line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading.idea));
   if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
   else {
     const button3 = make("button", "note-suggest-btn", "放进想法池");
     button3.type = "button";
-    button3.disabled = Boolean(reading2.busy);
+    button3.disabled = Boolean(reading.busy);
     button3.dataset.noteIdea = "add";
     button3.dataset.noteId = item.id;
     line.append(button3);
@@ -12732,8 +12732,8 @@ async function addTodo(todo) {
   return FUTURE[todo.when] || todo.when === "deadline" ? `未来 · ${whenLabel(todo)}` : whenLabel(todo);
 }
 async function actOnNoteSuggestion(target, { relabel, current: current4 }) {
-  const id2 = target.dataset.noteSuggestId, reading2 = readings.get(id2), action = target.dataset.noteSuggest;
-  if (!reading2 || reading2.busy) return;
+  const id2 = target.dataset.noteSuggestId, reading = readings.get(id2), action = target.dataset.noteSuggest;
+  if (!reading || reading.busy) return;
   if (action === "dismiss") {
     readings.delete(id2);
     repaint();
@@ -12741,35 +12741,35 @@ async function actOnNoteSuggestion(target, { relabel, current: current4 }) {
   }
   if (action === "pick") {
     const index = Number(target.dataset.noteSuggestIndex);
-    if (reading2.done.todos || !Number.isInteger(index) || !reading2.todos[index]) return;
-    reading2.picked = reading2.picked.map((on, at) => at === index ? !on : on);
+    if (reading.done.todos || !Number.isInteger(index) || !reading.todos[index]) return;
+    reading.picked = reading.picked.map((on, at) => at === index ? !on : on);
     repaint();
     return;
   }
-  reading2.busy = true;
-  reading2.error = "";
+  reading.busy = true;
+  reading.error = "";
   repaint();
   try {
-    if (action === "todo" && reading2.todo) {
-      reading2.done = { ...reading2.done, todo: await addTodo(reading2.todo) };
-    } else if (action === "todos" && reading2.todos.length) {
-      const added = { ...reading2.addedTodos || {} };
+    if (action === "todo" && reading.todo) {
+      reading.done = { ...reading.done, todo: await addTodo(reading.todo) };
+    } else if (action === "todos" && reading.todos.length) {
+      const added = { ...reading.addedTodos || {} };
       try {
-        for (const [index, todo] of reading2.todos.entries())
-          if (reading2.picked[index] !== false && !added[index]) added[index] = await addTodo(todo);
+        for (const [index, todo] of reading.todos.entries())
+          if (reading.picked[index] !== false && !added[index]) added[index] = await addTodo(todo);
       } finally {
-        reading2.addedTodos = added;
+        reading.addedTodos = added;
       }
-      reading2.done = { ...reading2.done, todos: added };
+      reading.done = { ...reading.done, todos: added };
     } else if (action === "labels") {
-      const merged = [.../* @__PURE__ */ new Set([...current4(id2) || [], ...reading2.labels])];
+      const merged = [.../* @__PURE__ */ new Set([...current4(id2) || [], ...reading.labels])];
       if (!await relabel(id2, merged)) throw new Error("标签没贴上，可以点「编辑」手动选");
-      reading2.done = { ...reading2.done, labels: true };
+      reading.done = { ...reading.done, labels: true };
     }
   } catch (error2) {
-    reading2.error = error2?.message || "没能完成，请稍后再试";
+    reading.error = error2?.message || "没能完成，请稍后再试";
   }
-  reading2.busy = false;
+  reading.busy = false;
   repaint();
 }
 var IDEA_LABEL, readings, repaint, FUTURE;
@@ -13751,9 +13751,9 @@ async function askTexts(rows2) {
 async function loadTexts(rows2) {
   for (const month of new Set(rows2.map(monthOf2))) await shelf(month);
   const missing4 = rows2.filter((row) => !textOf(row)), jobs = /* @__PURE__ */ new Set();
-  const fresh2 = missing4.filter((row) => !asking.has(row.id));
-  for (let i = 0; i < fresh2.length; i += BATCH) {
-    const part = fresh2.slice(i, i + BATCH);
+  const fresh = missing4.filter((row) => !asking.has(row.id));
+  for (let i = 0; i < fresh.length; i += BATCH) {
+    const part = fresh.slice(i, i + BATCH);
     const job = askTexts(part).finally(() => part.forEach((row) => {
       if (asking.get(row.id) === job) asking.delete(row.id);
     }));
@@ -14661,8 +14661,8 @@ function diaryDay(view4, data3) {
   const write2 = now && !data3.recordings.length && !data3.entries.length && !data3.input?.text;
   const bar = now ? "" : `<div class="dj-ctabar"><button class="dj-go" data-dj="voice">${icon("mic", 22)}${voiceLabel}</button>
     <button class="dj-btn" data-dj="type">${icon("edit", 16)}打字</button></div>`;
-  const reading2 = write2 && data3.pending ? '<p class="muted hdy-wait">正在看今天写过的内容…</p>' : "";
-  return bar + `<div class="dj-card">${dateNav(date2, today2)}${write2 ? writeToday(date2, data3.count) + reading2 : dayContent(data3, date2, now)}</div>` + retryLine(data3) + (data3.cards?.length ? heading("前几天") + timeline(data3.cards, false, today2) : "");
+  const reading = write2 && data3.pending ? '<p class="muted hdy-wait">正在看今天写过的内容…</p>' : "";
+  return bar + `<div class="dj-card">${dateNav(date2, today2)}${write2 ? writeToday(date2, data3.count) + reading : dayContent(data3, date2, now)}</div>` + retryLine(data3) + (data3.cards?.length ? heading("前几天") + timeline(data3.cards, false, today2) : "");
 }
 function markMatch(text, query) {
   if (!text || !query) return e(text);
@@ -14981,7 +14981,7 @@ function paint(view4, { quiet = false, append = false, wait = false } = {}) {
   view4.shown = new Promise((resolve) => {
     view4.seen = (ok = true) => resolve(ok);
   });
-  const { seen: seen2 } = view4;
+  const { seen } = view4;
   const done3 = readView(view4, signal, { append, force: quiet }).then(() => !signal.aborted && active5(view4)).catch((error2) => {
     if (signal.aborted || !active5(view4) || quiet || error2?.name === "AbortError") return false;
     if (append) {
@@ -14992,7 +14992,7 @@ function paint(view4, { quiet = false, append = false, wait = false } = {}) {
     results.innerHTML = view4.html = '<button class="dj-btn" data-dj="retry">没读到日记，点这里重试</button>';
     return false;
   });
-  void done3.then(seen2);
+  void done3.then(seen);
   return done3;
 }
 function showDay(view4, date2, id2 = "", options3) {
@@ -19368,32 +19368,32 @@ function labelBackfillState() {
   return current3;
 }
 async function findOldNotes(label) {
-  const reading2 = { label, status: "reading", items: [], picked: [], done: [], message: "", busy: false };
-  current3 = reading2;
+  const reading = { label, status: "reading", items: [], picked: [], done: [], message: "", busy: false };
+  current3 = reading;
   repaint2();
   try {
     const data3 = await api("/note-entries/label-backfill", { method: "POST", body: { label } });
-    if (current3 !== reading2) return;
-    reading2.items = Array.isArray(data3.items) ? data3.items : [];
-    reading2.picked = reading2.items.map(() => true);
-    reading2.status = data3.off ? "off" : reading2.items.length ? "ready" : "empty";
+    if (current3 !== reading) return;
+    reading.items = Array.isArray(data3.items) ? data3.items : [];
+    reading.picked = reading.items.map(() => true);
+    reading.status = data3.off ? "off" : reading.items.length ? "ready" : "empty";
   } catch (error2) {
-    if (current3 !== reading2) return;
-    reading2.status = "error";
-    reading2.message = error2?.message || "没能读完旧碎碎念，请稍后再试";
+    if (current3 !== reading) return;
+    reading.status = "error";
+    reading.message = error2?.message || "没能读完旧碎碎念，请稍后再试";
   }
   repaint2();
 }
 function paintLabelBackfill(root3) {
   const box = root3.querySelector("#notes-label-backfill");
   if (!box) return;
-  const reading2 = current3;
-  box.hidden = !reading2;
-  if (!reading2) {
+  const reading = current3;
+  box.hidden = !reading;
+  if (!reading) {
     box.replaceChildren();
     return;
   }
-  const key = JSON.stringify([reading2.label, reading2.status, reading2.picked, reading2.done, reading2.busy, reading2.message]);
+  const key = JSON.stringify([reading.label, reading.status, reading.picked, reading.done, reading.busy, reading.message]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const make = (tag2, className, text) => {
@@ -19410,35 +19410,35 @@ function paintLabelBackfill(root3) {
     return node4;
   };
   const head = make("p", "notes-backfill-head");
-  const count3 = reading2.picked.filter(Boolean).length, added = reading2.done.filter(Boolean).length;
+  const count3 = reading.picked.filter(Boolean).length, added = reading.done.filter(Boolean).length;
   const title = {
-    reading: `AI 在翻以前的碎碎念，看哪些该贴「${reading2.label}」…`,
-    empty: `最近半年的碎碎念里，没找到明显该贴「${reading2.label}」的。`,
+    reading: `AI 在翻以前的碎碎念，看哪些该贴「${reading.label}」…`,
+    empty: `最近半年的碎碎念里，没找到明显该贴「${reading.label}」的。`,
     off: "AI 读碎碎念现在是关闭的（设置里的待办模型），没法帮忙找。",
-    error: reading2.message,
-    ready: added ? `已给 ${added} 条贴上「${reading2.label}」` : `这 ${reading2.items.length} 条可能该贴「${reading2.label}」，勾掉不要的再贴：`
-  }[reading2.status];
+    error: reading.message,
+    ready: added ? `已给 ${added} 条贴上「${reading.label}」` : `这 ${reading.items.length} 条可能该贴「${reading.label}」，勾掉不要的再贴：`
+  }[reading.status];
   head.append(make("span", "", title));
-  if (reading2.status === "ready" && !added) {
+  if (reading.status === "ready" && !added) {
     const apply = button3("note-suggest-btn", count3 ? `贴上 ${count3} 条` : "先勾要哪几条", "apply");
-    apply.disabled = reading2.busy || !count3;
+    apply.disabled = reading.busy || !count3;
     head.append(apply);
   }
-  if (reading2.status !== "reading") {
+  if (reading.status !== "reading") {
     const close = button3("note-suggest-close", "×", "close");
     close.setAttribute("aria-label", "关闭");
     head.append(close);
   }
   const parts2 = [head];
-  if (reading2.status === "ready") {
+  if (reading.status === "ready") {
     const list2 = make("ul", "notes-backfill-list");
-    reading2.items.forEach((item, index) => {
+    reading.items.forEach((item, index) => {
       const line = make("li");
-      if (reading2.done[index] === true) line.append(make("span", "note-suggest-done", "✓"));
+      if (reading.done[index] === true) line.append(make("span", "note-suggest-done", "✓"));
       else {
-        const on = reading2.picked[index] !== false;
+        const on = reading.picked[index] !== false;
         const pick = button3("note-suggest-check", on ? "☑" : "☐", "pick", { labelBackfillIndex: String(index) });
-        pick.disabled = reading2.busy || added > 0;
+        pick.disabled = reading.busy || added > 0;
         pick.setAttribute("aria-pressed", String(on));
         pick.setAttribute("aria-label", (on ? "不贴 " : "贴 ") + short2(item.text));
         line.append(pick);
@@ -19450,45 +19450,45 @@ function paintLabelBackfill(root3) {
     });
     parts2.push(list2);
   }
-  if (reading2.status === "ready" && reading2.message) parts2.push(make("p", "note-suggest-error", reading2.message));
+  if (reading.status === "ready" && reading.message) parts2.push(make("p", "note-suggest-error", reading.message));
   box.replaceChildren(...parts2);
 }
 async function actOnLabelBackfill(target, { addLabel }) {
-  const reading2 = current3, action = target.dataset.labelBackfill;
-  if (!reading2) return;
+  const reading = current3, action = target.dataset.labelBackfill;
+  if (!reading) return;
   if (action === "close") {
     current3 = null;
     repaint2();
     return;
   }
-  if (reading2.busy || reading2.status !== "ready") return;
+  if (reading.busy || reading.status !== "ready") return;
   if (action === "pick") {
     const index = Number(target.dataset.labelBackfillIndex);
-    if (!Number.isInteger(index) || !reading2.items[index] || reading2.done.some(Boolean)) return;
-    reading2.picked = reading2.picked.map((on, at) => at === index ? !on : on);
+    if (!Number.isInteger(index) || !reading.items[index] || reading.done.some(Boolean)) return;
+    reading.picked = reading.picked.map((on, at) => at === index ? !on : on);
     repaint2();
     return;
   }
   if (action !== "apply") return;
-  reading2.busy = true;
-  reading2.message = "";
+  reading.busy = true;
+  reading.message = "";
   repaint2();
   let failed = 0;
-  for (const [index, item] of reading2.items.entries()) {
-    if (reading2.picked[index] === false || reading2.done[index]) continue;
+  for (const [index, item] of reading.items.entries()) {
+    if (reading.picked[index] === false || reading.done[index]) continue;
     let ok = false;
     try {
-      ok = await addLabel(item, reading2.label);
+      ok = await addLabel(item, reading.label);
     } catch {
       ok = false;
     }
-    reading2.done[index] = ok;
+    reading.done[index] = ok;
     if (!ok) failed++;
-    if (current3 !== reading2) return;
+    if (current3 !== reading) return;
     repaint2();
   }
-  reading2.busy = false;
-  if (failed) reading2.message = `${failed} 条没贴上，可以去那天的碎碎念点「编辑」手动勾选。`;
+  reading.busy = false;
+  if (failed) reading.message = `${failed} 条没贴上，可以去那天的碎碎念点「编辑」手动勾选。`;
   repaint2();
 }
 var current3, repaint2, short2, day5;
@@ -19553,12 +19553,12 @@ function scheduleSendFeedback(entries, expected) {
     sendFeedbackTimers.set(item, timer);
   }
 }
-function captureNotesDrafts(legacy2, entries, category, fresh2 = null) {
+function captureNotesDrafts(legacy2, entries, category, fresh = null) {
   const offline = getOfflineRuntime();
   if (!offline || entryIdentities.get(entries) !== notesIdentityNow()) return;
-  const early = !fresh2 && !hydrationReady.has(entries), rows2 = [];
+  const early = !fresh && !hydrationReady.has(entries), rows2 = [];
   for (const [kind, values] of [["legacy", legacy2.pages.values()], ["note_entry", entries.entries.values()]]) for (const item of values) {
-    if (fresh2 && item !== fresh2) continue;
+    if (fresh && item !== fresh) continue;
     if (early) {
       if (kind === "legacy" || item.recoveredBaseline || !item.dirty && !item.pending && !touchedEarly.has(item)) continue;
       touchedEarly.add(item);
@@ -19583,29 +19583,29 @@ async function hydrateNotesDrafts(legacy2, entries, category) {
   const offline = getOfflineRuntime(), expected = entryIdentities.get(entries);
   const active6 = () => expected === notesIdentityNow();
   if (!offline || !active6()) return;
-  const seen2 = hydratedDrafts.get(entries) || /* @__PURE__ */ new Set();
-  hydratedDrafts.set(entries, seen2);
+  const seen = hydratedDrafts.get(entries) || /* @__PURE__ */ new Set();
+  hydratedDrafts.set(entries, seen);
   const originals = new Map(entries.entries);
   const epochs = new Map([...entries.entries].map(([id2, item]) => [id2, item.writeEpoch]));
   const revisions = new Map([...entries.entries].map(([id2, item]) => [id2, entryDraftRevision(item)]));
   const entryDrafts = await visibleArchive();
   if (!active6()) return;
   for (const { raw, record } of entryDrafts) {
-    if (!raw || raw.kind !== "note_entry" || raw.category !== category || seen2.has(raw.id)) continue;
+    if (!raw || raw.kind !== "note_entry" || raw.category !== category || seen.has(raw.id)) continue;
     const current4 = entries.entries.get(raw.id);
     if (current4 && originals.get(raw.id) !== current4) continue;
     if (!unchangedEntrySinceSnapshot(epochs, raw.id, current4, revisions.get(raw.id), current4 && entryDraftRevision(current4))) continue;
     if (current4 && (current4.pending || current4.composing || current4.dirty)) continue;
     const restored = entries.restoreDraft(raw);
     if (restored?.recoveredBaseline) entryRecoveryGuard.remember(restored, record);
-    seen2.add(raw.id);
+    seen.add(raw.id);
   }
   const legacyDrafts = await offline.retainedDrafts("legacy");
   if (!active6()) return;
   for (const raw of legacyDrafts) {
     if (!raw) continue;
     const key = "legacy:" + raw.date;
-    if (!raw || raw.category !== category || seen2.has(key)) continue;
+    if (!raw || raw.category !== category || seen.has(key)) continue;
     const item = legacy2.page(raw.date);
     Object.assign(item, {
       draft: raw.draft,
@@ -19617,7 +19617,7 @@ async function hydrateNotesDrafts(legacy2, entries, category) {
       error: "保留的原有草稿只读，可导出；不会自动上传。"
     });
     legacyRecoveryGuard.remember(item);
-    seen2.add(key);
+    seen.add(key);
   }
   hydrationReady.add(entries);
   await captureNotesDrafts(legacy2, entries, category);
@@ -23481,29 +23481,29 @@ function resetReviewAi() {
   ticket2++;
   ai = { status: "idle", messages: {} };
   account = "";
-  fresh = false;
-  reading = null;
-  seen.clear();
+  aiReadDone = false;
+  aiReadContext = null;
+  aiByAccount.clear();
 }
 async function loadReviewAi(nextAccount = "V字", { force = false, silent = false, context } = {}) {
   const mine = ai.data?.account === nextAccount;
-  const inFlight = ai.status === "loading" && !reading?.controller?.signal.aborted;
-  if (!force && account === nextAccount && (inFlight || ai.status === "ready" && mine && fresh)) return;
+  const inFlight = ai.status === "loading" && !aiReadContext?.controller?.signal.aborted;
+  if (!force && account === nextAccount && (inFlight || ai.status === "ready" && mine && aiReadDone)) return;
   if (!mine) {
-    const saved = seen.get(nextAccount);
+    const saved = aiByAccount.get(nextAccount);
     ai = saved ? { ...ai, status: "ready", data: saved, error: "" } : { ...ai, status: "idle", data: void 0, error: "" };
   }
   account = nextAccount;
-  fresh = false;
-  reading = context || null;
+  aiReadDone = false;
+  aiReadContext = context || null;
   const current4 = ++ticket2, quiet = ai.status === "ready";
   if (!quiet) ai = { ...ai, status: "loading" };
   if (!quiet || !mine) emit();
   try {
     const data3 = await request("/review/ai?account=" + encodeURIComponent(nextAccount), context ? { context } : {});
     if (current4 !== ticket2) return;
-    fresh = true;
-    if (data3?.account) seen.set(data3.account, data3);
+    aiReadDone = true;
+    if (data3?.account) aiByAccount.set(data3.account, data3);
     if (silent && quiet && JSON.stringify(data3) === JSON.stringify(ai.data)) return;
     ai = { ...ai, status: "ready", data: data3, error: "", ...ai.dirty ? {} : { draft: structuredClone(data3.settings) } };
   } catch (error2) {
@@ -23619,7 +23619,7 @@ async function saveReviewAiSettings() {
   try {
     const saved = await request("/review/ai/settings", { method: "PUT", body: ai.draft });
     const withSettings = (data3) => ({ ...data3, settings: saved.settings, usage: { ...data3?.usage, limit: saved.settings.daily_limit } });
-    for (const [name, data3] of seen) seen.set(name, withSettings(data3));
+    for (const [name, data3] of aiByAccount) aiByAccount.set(name, withSettings(data3));
     ai = { ...ai, dirty: false, draft: structuredClone(saved.settings), data: withSettings(ai.data) };
     say("settings", "已保存");
   } catch (error2) {
@@ -23628,12 +23628,12 @@ async function saveReviewAiSettings() {
   ai = { ...ai, busy: "" };
   emit();
 }
-var ai, account, ticket2, fresh, reading, seen, listeners, emit, request, reviewAiView, say, done2;
+var ai, account, ticket2, aiReadDone, aiReadContext, aiByAccount, listeners, emit, request, reviewAiView, say, done2;
 var init_review_ai_controller = __esm({
   "web/review-ai-controller.mjs"() {
     init_api();
-    ai = { status: "idle", messages: {} }, account = "", ticket2 = 0, fresh = false, reading = null;
-    seen = /* @__PURE__ */ new Map();
+    ai = { status: "idle", messages: {} }, account = "", ticket2 = 0, aiReadDone = false, aiReadContext = null;
+    aiByAccount = /* @__PURE__ */ new Map();
     listeners = /* @__PURE__ */ new Set();
     emit = () => {
       for (const listener of listeners) listener();
@@ -24103,14 +24103,14 @@ function reportsForDailyDate(items, date2) {
   return sortAiReports(items.filter((row) => reportDay(row) === aiReportsYesterday(date2)));
 }
 async function readAllAiReports(read2, current4 = () => true) {
-  const items = [], seen2 = /* @__PURE__ */ new Set();
+  const items = [], seen = /* @__PURE__ */ new Set();
   for (let offset = 0; ; offset += 100) {
     const data3 = await read2("/ai-reports?offset=" + offset);
     if (!current4()) return null;
     if (!Array.isArray(data3?.items) || typeof data3.has_more !== "boolean" || data3.items.length > 100 || data3.has_more && data3.items.length !== 100)
       throw new Error("汇报读取不完整，请稍后重试。");
-    for (const row of data3.items) if (!seen2.has(row.id)) {
-      seen2.add(row.id);
+    for (const row of data3.items) if (!seen.has(row.id)) {
+      seen.add(row.id);
       items.push(row);
     }
     if (!data3.has_more) return items;
@@ -24246,10 +24246,10 @@ function resolveRuleOverrides(books, account3) {
   }
   return books.map((book2) => ({ ...book2, rules: book2.rules.map((rule) => {
     const scope = scopeOf(rule.scope ?? book2.account);
-    const seen2 = occurrences.get(rule.rule_id) || /* @__PURE__ */ new Set();
-    const winner = scopes.findLast((layer) => seen2.has(layer));
+    const seen = occurrences.get(rule.rule_id) || /* @__PURE__ */ new Set();
+    const winner = scopes.findLast((layer) => seen.has(layer));
     const overriddenByScope = scopes.indexOf(winner) > scopes.indexOf(scope) ? winner : "";
-    const overridesScopes = overriddenByScope ? [] : scopes.filter((layer) => seen2.has(layer) && scopes.indexOf(layer) < scopes.indexOf(scope));
+    const overridesScopes = overriddenByScope ? [] : scopes.filter((layer) => seen.has(layer) && scopes.indexOf(layer) < scopes.indexOf(scope));
     return { ...rule, overriddenByScope, overridesScopes };
   }) }));
 }
@@ -26320,7 +26320,7 @@ function staleRead(message2 = "复盘资料在读取时发生变化，请重新�
 }
 async function readReviewCollection(read2, resource, selectedAccount, current4 = () => true) {
   if (!resources.includes(resource)) throw new Error("未知的复盘资料类型。");
-  const items = [], seen2 = /* @__PURE__ */ new Set(), foreignIds = /* @__PURE__ */ new Set();
+  const items = [], seen = /* @__PURE__ */ new Set(), foreignIds = /* @__PURE__ */ new Set();
   const accountQuery = resource === "playbooks" ? "" : `account=${encodeURIComponent(selectedAccount)}&`;
   let revision2;
   const fetchPage = (offset) => read2(`/review/${resource}?${accountQuery}offset=${offset}` + (revision2 === void 0 ? "" : `&read_revision=${encodeURIComponent(revision2)}`));
@@ -26331,9 +26331,9 @@ async function readReviewCollection(read2, resource, selectedAccount, current4 =
       revision2 = page.read_revision;
     }
     for (const row of page.items) {
-      if (!row || typeof row !== "object" || row.id === null || row.id === void 0 || seen2.has(String(row.id)))
+      if (!row || typeof row !== "object" || row.id === null || row.id === void 0 || seen.has(String(row.id)))
         throw staleRead("复盘资料存在重复或无效记录，请重新读取。");
-      seen2.add(String(row.id));
+      seen.add(String(row.id));
       if (!["snapshots", "playbooks", "prompts/current"].includes(resource) && row.account !== selectedAccount) {
         foreignIds.add(String(row.id));
         continue;
@@ -26507,9 +26507,9 @@ async function loadContentReview(context) {
       if (now === data2.readRevision) return;
     }
     const peer = [...accountViews].find(([key, view4]) => key.startsWith(session) && view4.data.playbooksRead)?.[1].data.playbooksRead;
-    const reading2 = readContentReviewDataWithRetry(read2, requested.account, current4, peer ? { playbooks: peer, revisionNow } : {});
+    const reading = readContentReviewDataWithRetry(read2, requested.account, current4, peer ? { playbooks: peer, revisionNow } : {});
     if (!shown2 || context?.silent || data2.readRevision === void 0) readAi();
-    const result = await reading2;
+    const result = await reading;
     if (!current4() || !result) return;
     const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data2.readRevision && !vm.loading && !vm.error && !vm.stale;
     data2 = result;
@@ -30169,13 +30169,13 @@ async function onNativeRecord(event) {
       active6.finishing = true;
       clearTimeout(active6.streamTimeout);
     }
-    const fresh2 = Boolean(s || recordings.get(event.id)?.awaitingAudio);
+    const fresh = Boolean(s || recordings.get(event.id)?.awaitingAudio);
     if (s) {
       s.done = true;
       nativeRelease(s);
     }
-    const result = await processNative(event.id, event, active6 && finishNativeLive(active6, event), !fresh2);
-    if (result === "cleared" && !fresh2) console.info("[好多鱼录音] 自动清理了 App 交回的 1 段没有内容的旧录音");
+    const result = await processNative(event.id, event, active6 && finishNativeLive(active6, event), !fresh);
+    if (result === "cleared" && !fresh) console.info("[好多鱼录音] 自动清理了 App 交回的 1 段没有内容的旧录音");
     return result;
   }
   if (event.event === "started" && s && !s.recordingAt) {
