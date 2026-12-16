@@ -1037,6 +1037,10 @@ function olderFooter(list) {
   }
   return foot;
 }
+/** 读的时候切走再回来，碎碎念页已经换成新的了：读完要画到现在这个上，不然「正在读」的小鱼会一直转。 */
+function liveNotesRoot(root) {
+  return root.isConnected ? root : globalThis.document?.querySelector?.('#daily-notes') || null;
+}
 async function loadOlderMonth(root) {
   const state = historyOlderState;
   if (!root || state.loading || state.done) return;
@@ -1062,7 +1066,8 @@ async function loadOlderMonth(root) {
     if (same()) state.error = `${Number(target.slice(5))}月读取失败：` + (error.message || '请联网重试。');
   } finally {
     if (same()) state.loading = '';
-    if (same() && notesVisible() && notesView === 'history' && root.isConnected) paintHistoryRows(root);
+    const live = liveNotesRoot(root);
+    if (same() && notesVisible() && notesView === 'history' && live) paintHistoryRows(live);
   }
 }
 function neighborMonths(month) {
@@ -1080,7 +1085,8 @@ async function loadHistoryNeighbors(root, months) {
   }));
   if (cache !== historyNeighbors) return;
   for (const [month, days] of results) cache.set(month, days);
-  if (notesVisible() && notesView === 'history' && root.isConnected) paintHistoryRows(root);
+  const live = liveNotesRoot(root);
+  if (notesVisible() && notesView === 'history' && live) paintHistoryRows(live);
 }
 function paintHistoryCards(root, list, label, shown, order) {
   const rows = [...historyDays].flatMap(([date, items]) => items.filter(shown).map(item => ({...item, date})));

@@ -12845,19 +12845,19 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
     list3.replaceChildren();
     find("#notes-month-day-title").textContent = selected + " · " + rows2.length + " 条记录";
     for (const item of rows2) {
-      const card3 = node4("article", "", "note-entry note-entry-saved"), head = node4("div", "", "note-entry-head");
+      const card4 = node4("article", "", "note-entry note-entry-saved"), head = node4("div", "", "note-entry-head");
       head.append(node4("span", item.displayLabel + (item.source === "legacy_daily_note" ? " · 原有记录" : "")));
       const time3 = node4("time", new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(item.updated_at)));
       time3.dateTime = item.updated_at;
       head.append(time3);
-      card3.append(head, node4("div", item.text || "这条记录没有文字。", "note-entry-reader"));
+      card4.append(head, node4("div", item.text || "这条记录没有文字。", "note-entry-reader"));
       const open = node4("button", "查看当天", "btn text");
       open.type = "button";
       open.addEventListener("click", () => {
         if (active6()) void selectDate(selected, item.category);
       });
-      card3.append(open);
-      list3.append(card3);
+      card4.append(open);
+      list3.append(card4);
     }
     if (!rows2.length) list3.append(node4("p", "这一天没有符合分类的已同步记录。", "notes-empty"));
   }
@@ -15605,10 +15605,10 @@ function libraryDays() {
     if (day10 && row.site && !row.deleting && !row.problem) continue;
     if (!day10 && ui.query && !row.title.includes(ui.query.trim())) continue;
     const group = day10 || days.find((item) => item.day === row.business_day);
-    const card3 = { ...row, mode: "long", source: "app", phone: true };
-    if (day10) day10.items[day10.items.findIndex((item) => item.id === row.id)] = card3;
-    else if (group) group.items.unshift(card3);
-    else days.push({ day: row.business_day, label: monthDay(row.business_day) + " " + weekday(row.business_day), items: [card3] });
+    const card4 = { ...row, mode: "long", source: "app", phone: true };
+    if (day10) day10.items[day10.items.findIndex((item) => item.id === row.id)] = card4;
+    else if (group) group.items.unshift(card4);
+    else days.push({ day: row.business_day, label: monthDay(row.business_day) + " " + weekday(row.business_day), items: [card4] });
   }
   return days.sort((a, b) => b.day.localeCompare(a.day));
 }
@@ -18928,6 +18928,7 @@ function paintBodySummary(root3, label) {
   const wasHidden = section.hidden;
   section.hidden = label !== BODY_SUMMARY_LABEL;
   if (section.hidden) return;
+  view2.card = section;
   if (!view2.loading && (!view2.data || Date.now() - view2.loadedAt > REFRESH_MS)) return void load(section);
   if (wasHidden || !section.childElementCount) draw(section);
 }
@@ -18942,7 +18943,7 @@ async function load(section) {
       view2.error = error2.message || "小结读取失败";
     } finally {
       view2.loading = null;
-      draw(section);
+      draw(card2(section));
     }
   })();
   draw(section);
@@ -18950,7 +18951,7 @@ async function load(section) {
 async function generate(section, week2, redo) {
   view2.busy = week2;
   view2.error = "";
-  draw(section);
+  draw(card2(section));
   try {
     const saved = await api("/body-summary", { method: "POST", body: { week: week2, redo } });
     view2.data = { ...view2.data, [week2]: saved };
@@ -18958,13 +18959,13 @@ async function generate(section, week2, redo) {
     view2.error = error2.message || "生成失败，请稍后再试";
   } finally {
     view2.busy = "";
-    draw(section);
+    draw(card2(section));
   }
 }
 async function saveContext(section, text) {
   view2.busy = "context";
   view2.error = "";
-  draw(section);
+  draw(card2(section));
   try {
     const saved = await api("/body-summary/context", { method: "PUT", body: { text } });
     view2.data = { ...view2.data, context: saved.text };
@@ -18973,7 +18974,7 @@ async function saveContext(section, text) {
     view2.error = error2.message || "保存失败";
   } finally {
     view2.busy = "";
-    draw(section);
+    draw(card2(section));
   }
 }
 function shown(data3) {
@@ -19055,14 +19056,14 @@ function draw(section) {
   parts2.push(el2("p", "body-summary-foot", "只整理你写下的记录，不是诊断。"));
   section.replaceChildren(...parts2);
 }
-var BODY_SUMMARY_LABEL, STATS, REFRESH_MS, view2, el2, short, time2;
+var BODY_SUMMARY_LABEL, STATS, REFRESH_MS, view2, el2, short, time2, card2;
 var init_body_summary_controller = __esm({
   "web/body-summary-controller.mjs"() {
     init_api();
     BODY_SUMMARY_LABEL = "大小便记录";
     STATS = [["bowel", "排便"], ["normal", "正常"], ["loose", "偏稀"], ["hard", "偏硬"], ["accidents", "漏出"], ["discomfort", "不舒服"]];
     REFRESH_MS = 5 * 6e4;
-    view2 = { data: null, loadedAt: 0, loading: null, busy: "", error: "", contextOpen: false };
+    view2 = { data: null, loadedAt: 0, loading: null, busy: "", error: "", contextOpen: false, card: null };
     el2 = (tag2, className, text) => {
       const node4 = document.createElement(tag2);
       if (className) node4.className = className;
@@ -19074,6 +19075,7 @@ var init_body_summary_controller = __esm({
       const value = Date.parse(stamp4);
       return Number.isFinite(value) ? new Date(value + 8 * 36e5).toISOString().slice(5, 16).replace("T", " ").replace("-", "/") : "";
     };
+    card2 = (section) => view2.card || section;
   }
 });
 
@@ -19181,21 +19183,21 @@ function weeklyTally(days, shown2, month, knownMonths = /* @__PURE__ */ new Set(
   });
 }
 function noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels4, mark }) {
-  const card3 = node("button", "notes-card" + (kind === "pinned" ? " is-pinned" : ""));
-  card3.type = "button";
-  card3.dataset.historyOpen = row.date;
-  card3.setAttribute("aria-label", dayTitle2(row.date) + " " + time3(row.updated_at) + "，打开这一天");
+  const card4 = node("button", "notes-card" + (kind === "pinned" ? " is-pinned" : ""));
+  card4.type = "button";
+  card4.dataset.historyOpen = row.date;
+  card4.setAttribute("aria-label", dayTitle2(row.date) + " " + time3(row.updated_at) + "，打开这一天");
   const head = node("span", "notes-card-head");
   if (kind === "pinned") head.append(node("span", "notes-card-pin", "📌"));
   head.append(node("span", "notes-card-date", dayTitle2(row.date)), node("span", "notes-card-time", time3(row.updated_at)));
   const tags = labels4(row).join(" · ");
-  card3.append(head, node("span", "notes-card-text", row.text));
-  if (tags) card3.append(node("span", "notes-card-foot", tags));
-  mark?.(card3, row, row.date);
-  return card3;
+  card4.append(head, node("span", "notes-card-text", row.text));
+  if (tags) card4.append(node("span", "notes-card-foot", tags));
+  mark?.(card4, row, row.date);
+  return card4;
 }
 function weekCard(week2) {
-  const card3 = node("article", "notes-card notes-week-card");
+  const card4 = node("article", "notes-card notes-week-card");
   const end = week2.dates[6], head = node("div", "notes-card-head");
   head.append(node("span", "notes-card-date", `${md(week2.monday)}–${md(end)} 这一周`));
   const total = node("p", "notes-week-total");
@@ -19219,8 +19221,8 @@ function weekCard(week2) {
     cell.append(node("span", "notes-week-count", value === null ? "—" : String(value)), bar, node("span", "notes-week-name", WEEKDAY[i]));
     bars2.append(cell);
   });
-  card3.append(head, total, bars2);
-  return card3;
+  card4.append(head, total, bars2);
+  return card4;
 }
 function paintNoteCards(list3, { label, rows: rows2, monthDays, knownMonths, month, today: today2, order, dayTitle: dayTitle2, time: time3, labels: labels4, mark }) {
   const groups = /* @__PURE__ */ new Map();
@@ -20440,16 +20442,16 @@ function paintDailyScore() {
   paintDayFold();
 }
 function paintDayFold() {
-  const card3 = document.querySelector("#daily-notes .notes-daycard"), fold = card3?.querySelector("[data-notes-day-fold]");
+  const card4 = document.querySelector("#daily-notes .notes-daycard"), fold = card4?.querySelector("[data-notes-day-fold]");
   if (!fold) return;
-  if (!card3.dataset.foldSeen) {
-    card3.dataset.foldSeen = "1";
+  if (!card4.dataset.foldSeen) {
+    card4.dataset.foldSeen = "1";
     dayFoldOpen = "";
   }
   const date2 = dailyNotesRouteDate();
   if (dayFoldOpen !== date2) dayFoldOpen = "";
   const open = Boolean(dayFoldOpen);
-  card3.classList.toggle("is-open", open);
+  card4.classList.toggle("is-open", open);
   fold.setAttribute("aria-expanded", String(open));
   const shown2 = scoreShownFor(date2);
   const score = fold.querySelector(".notes-day-fold-score");
@@ -20610,17 +20612,17 @@ function timelineDay(date2, items) {
   button3.setAttribute("aria-label", dayLine(date2, items.length) + "，打开这一天");
   const when = node2("span", "notes-tl-date");
   when.append(node2("span", "notes-tl-num", String(Number(date2.slice(8)))), node2("span", "notes-tl-week", dayTitle(date2).split(" ")[1]));
-  const card3 = node2("span", "notes-tl-card");
-  card3.append(node2("span", "notes-tl-preview", items.map((row) => `${monthTime(row.updated_at)} ${row.text}`).join("\n")));
+  const card4 = node2("span", "notes-tl-card");
+  card4.append(node2("span", "notes-tl-preview", items.map((row) => `${monthTime(row.updated_at)} ${row.text}`).join("\n")));
   const score = scoreByDate.get(date2), tags = [...new Set(items.flatMap(rowLabels))].join(" · ");
-  card3.append(node2("span", "notes-tl-foot", [tags, items.length + " 条", score ? score + "分" : ""].filter(Boolean).join(" · ")));
+  card4.append(node2("span", "notes-tl-foot", [tags, items.length + " 条", score ? score + "分" : ""].filter(Boolean).join(" · ")));
   const editable = items.filter((row) => row.source === "note_entry" && cardLabels(row).length);
   if (editable.length === 1) markUnlabel(button3, editable[0], date2);
   else if (editable.length > 1) {
     button3.dataset.unlabelIds = editable.map((row) => row.entity_id).join(" ");
     button3.dataset.unlabelDate = date2;
   }
-  button3.append(when, node2("span", "notes-tl-dot"), card3);
+  button3.append(when, node2("span", "notes-tl-dot"), card4);
   return button3;
 }
 function paintTimeline(list3, shown2, order, open, backTo = "时间轴", days = historyDays, more2 = false) {
@@ -20680,6 +20682,9 @@ function olderFooter(list3) {
   }
   return foot;
 }
+function liveNotesRoot(root3) {
+  return root3.isConnected ? root3 : globalThis.document?.querySelector?.("#daily-notes") || null;
+}
 async function loadOlderMonth(root3) {
   const state2 = historyOlderState;
   if (!root3 || state2.loading || state2.done) return;
@@ -20711,7 +20716,8 @@ async function loadOlderMonth(root3) {
     if (same3()) state2.error = `${Number(target.slice(5))}月读取失败：` + (error2.message || "请联网重试。");
   } finally {
     if (same3()) state2.loading = "";
-    if (same3() && notesVisible() && notesView === "history" && root3.isConnected) paintHistoryRows(root3);
+    const live3 = liveNotesRoot(root3);
+    if (same3() && notesVisible() && notesView === "history" && live3) paintHistoryRows(live3);
   }
 }
 function neighborMonths(month) {
@@ -20731,7 +20737,8 @@ async function loadHistoryNeighbors(root3, months) {
   }));
   if (cache2 !== historyNeighbors) return;
   for (const [month, days] of results) cache2.set(month, days);
-  if (notesVisible() && notesView === "history" && root3.isConnected) paintHistoryRows(root3);
+  const live3 = liveNotesRoot(root3);
+  if (notesVisible() && notesView === "history" && live3) paintHistoryRows(live3);
 }
 function paintHistoryCards(root3, list3, label, shown2, order) {
   const rows2 = [...historyDays].flatMap(([date2, items]) => items.filter(shown2).map((item) => ({ ...item, date: date2 })));
@@ -22740,12 +22747,12 @@ function paintAiDailyReminders(data3, error2 = "", loading2 = false) {
   const items = visibleWorkReminders(data3?.items || []);
   const date2 = data3?.date || dailyNotesToday(), day10 = date2 === dailyNotesToday() ? `今天 · ${reportDayTitle(date2)}` : reportDayTitle(date2);
   const open = openDecisionCount(items);
-  const box = root3.querySelector("#ai-reminder-list"), card3 = root3.querySelector(".ai-decision-top");
+  const box = root3.querySelector("#ai-reminder-list"), card4 = root3.querySelector(".ai-decision-top");
   if (loading2) return;
   const mode = error2 ? "error" : open ? "items" : "empty";
-  if (mode !== card3.dataset.mode) card3.open = mode !== "empty";
-  card3.dataset.mode = mode;
-  card3.hidden = false;
+  if (mode !== card4.dataset.mode) card4.open = mode !== "empty";
+  card4.dataset.mode = mode;
+  card4.hidden = false;
   root3.querySelector("#ai-decision-title").innerHTML = error2 ? "待拍板" : open ? `待拍板 <b>${open}</b><span>${e(day10)}</span>` : "待拍板 · 0";
   box.innerHTML = error2 ? "" : !open ? "" : '<p class="ai-decision-how">看完去和 Grok 说就行；完整内容在下面的日报里。</p>' + decisionCards(items);
 }
@@ -25058,7 +25065,7 @@ function copyButton(action, id2 = "") {
   const marker = id2 ? ` data-prompt-id="${e(id2)}"` : "";
   return `<button type="button" class="btn" data-review-action="${action}"${marker}>复制完整提示词</button>`;
 }
-function card2(title, note, time3, content2, action, key = "") {
+function card3(title, note, time3, content2, action, key = "") {
   const long = String(content2).split("\n").length > 10 || String(content2).length > 600;
   const [since, updated] = Array.isArray(time3) ? time3 : [time3, ""];
   const when = since || updated ? `<p class="review-note">${since ? `生效 ${e(since)}` : ""}${since && updated ? " · " : ""}${updated ? `最后更新 ${e(updated)}` : ""} · 北京时间</p>` : "";
@@ -25083,7 +25090,7 @@ function promptPageUpdateRows(data3) {
 }
 function renderPromptPage(data3, vm2) {
   const { prompts, extras } = displayedPrompts(data3);
-  const cards = prompts.map((prompt) => card2(
+  const cards = prompts.map((prompt) => card3(
     labels3[prompt.prompt_key] || prompt.title || prompt.prompt_key,
     [prompt.title, "v" + prompt.version, scopeLabel(prompt.scope)].filter(Boolean).join(" · "),
     [reviewDateTime2(prompt.created_at) || "未记录", reviewDateTime2(prompt.updated_at)],
@@ -25091,7 +25098,7 @@ function renderPromptPage(data3, vm2) {
     copyButton("copy-prompt", prompt.id),
     prompt.prompt_key
   ));
-  for (const block of extras) cards.push(card2(block.title, "规则手册中的提示词", "", block.content, copyButton("copy-prompt-block")));
+  for (const block of extras) cards.push(card3(block.title, "规则手册中的提示词", "", block.content, copyButton("copy-prompt-block")));
   const parts2 = [
     prompts.length ? `独立版本 ${prompts.length} 份` : "",
     extras.length ? `规则手册内置 ${extras.length} 份` : ""
