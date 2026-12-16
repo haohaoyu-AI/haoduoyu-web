@@ -26969,11 +26969,33 @@ __export(controller_exports, {
   syncBusy: () => syncBusy,
   syncVisiblePage: () => syncVisiblePage
 });
+function reviewAccountSwitch() {
+  const name = state.account || "V字";
+  const choices = REVIEW_ACCOUNT_CHOICES.includes(name) ? REVIEW_ACCOUNT_CHOICES : [...REVIEW_ACCOUNT_CHOICES, name];
+  const options3 = choices.map((item) => `<option value="${e(item)}"${item === name ? " selected" : ""}>${e(item)}</option>`).join("");
+  return `<label class="page-account-pill"><select id="review-account" aria-label="切换复盘账号">${options3}</select></label>`;
+}
+function syncReviewAccountLinks() {
+  if (typeof location === "undefined" || !location.href) return;
+  const account3 = state.account || "V字";
+  for (const link of document.querySelectorAll("[data-nav=review]")) {
+    const href = link.getAttribute("href");
+    if (!href || /^https?:/i.test(href)) continue;
+    let url;
+    try {
+      url = new URL(href, location.href);
+    } catch {
+      continue;
+    }
+    if (url.searchParams.get("account") === account3) continue;
+    url.searchParams.set("account", account3);
+    link.setAttribute("href", `?${url.searchParams.toString()}${url.hash}`);
+  }
+}
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
   const title = defaultTitle, subtitle = defaultSub;
-  const name = state.account || "V字";
-  const account3 = ["review", "ai-reports"].includes(state.page) ? `<span class="page-account-pill"><span aria-label="当前账号">${e(name)}</span></span>` : "";
+  const account3 = ["review", "ai-reports"].includes(state.page) ? reviewAccountSwitch() : "";
   const actions2 = `<div class="head-actions">${account3}${focusChip()}</div>`;
   return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions2}`;
 }
@@ -27001,6 +27023,7 @@ function reuseShell() {
     else link.removeAttribute("aria-current");
   }
   syncWorkbenchNavigation();
+  syncReviewAccountLinks();
   main.innerHTML = mainContent();
   paintMobileTitle();
   paintMobileBuildInfo();
@@ -27468,7 +27491,7 @@ async function init({ freshLogin = false } = {}) {
     early?.release();
   }
 }
-var reviewHomeHref, PAGE_HEADERS, phoneScope, renderedScope, foregroundRead, cancelRecordingProbe, localFirstPages, pagesByScope, openingPage, stillUsable;
+var reviewHomeHref, PAGE_HEADERS, REVIEW_ACCOUNT_CHOICES, phoneScope, renderedScope, foregroundRead, cancelRecordingProbe, localFirstPages, pagesByScope, openingPage, stillUsable;
 var init_controller = __esm({
   "web/controller.mjs"() {
     init_native_lecture();
@@ -27525,6 +27548,7 @@ var init_controller = __esm({
       "ai-reports": ["AI 日报", "一页纸、待拍板、日报和周报"],
       settings: ["设置", "外观、待办偏好、AI 配置与账号安全"]
     };
+    REVIEW_ACCOUNT_CHOICES = ["V字", "Z极客"];
     phoneScope = () => getOfflineRuntime()?.state.scope || "";
     renderedScope = "";
     localFirstPages = ["diary", "todos", "notes"], pagesByScope = ["todos", "notes"];
@@ -30991,6 +31015,18 @@ function handleChange(event) {
   }
   if (el3.id === "todo-date") {
     selectTodoDate(el3.value);
+    return;
+  }
+  if (el3.id === "review-account") {
+    const next = String(el3.value || "").trim();
+    if (!next || next === state.account) return;
+    state.account = next;
+    const url = new URL(location.href);
+    for (const key of ["review_article", "review_benchmark", "review_version"]) url.searchParams.delete(key);
+    history.replaceState({}, "", url);
+    updateRoute();
+    closeModal();
+    renderShell();
     return;
   }
   if (el3.id === "global-account" || el3.id === "overview-account") {
