@@ -5,7 +5,7 @@ import {state, runtime} from './core/state.mjs';
 import {dismissMicDenied, dismissVoiceSaved, recordingLibraryHooks} from './recording-hooks.mjs';
 import {syncRecordBar} from './record-bar.mjs';
 import {toast} from './ui/toast.mjs';
-import {isMobileLayout, updateRoute} from './core/router.mjs';
+import {updateRoute} from './core/router.mjs';
 import {renderShell} from './controller.mjs';
 import {createDailyNotesStore, dailyNotesRouteDate, dailyNotesToday,
   setDailyNotesRouteDate, validDailyNotesDate, dailyNotesRouteCategory, setDailyNotesRouteCategory} from './core/daily-notes-state.mjs';
@@ -55,7 +55,7 @@ const notesVisible = () => state.page === 'notes' && notesIdentity === notesIden
 const diaryTitle = createDiaryTitleController({identity:notesIdentityNow,date:dailyNotesRouteDate,
   visible:()=>notesVisible()&&!notesRefreshPaused,isGuest:()=>!state.me,
   root:()=>document.querySelector('#diary-title-form'),onLogin:()=>renderLogin(),
-  keep:(day,title)=>keepToday('title',day,title),afterPaint:()=>paintDayFold()});
+  keep:(day,title)=>keepToday('title',day,title)});
 const keepToday = (part, date, value) => {
   if (date === dailyNotesToday()) keepDayHead(getOfflineRuntime()?.state.scope, part, date, value);
 };
@@ -613,10 +613,8 @@ function paintNotesLibrary(root) {
   root.querySelector('#notes-labels').hidden = notesView !== 'labels';
   const library = root.querySelector('#notes-recordings');
   if (library) library.hidden = !libraryOn;
-  // 「管理标签」是时间轴里点进去的，所以这时亮着的还是「时间轴」。
-  const pressed = notesView === 'labels' ? 'history' : notesView;
   for (const button of root.querySelectorAll('[data-notes-view]'))
-    button.setAttribute('aria-pressed', String(button.dataset.notesView === pressed));
+    button.setAttribute('aria-pressed', String(button.dataset.notesView === notesView));
   if (libraryOn) recordingLibraryHooks().render(root);
   else recordingLibraryHooks().clearHeader();
 }
@@ -625,7 +623,7 @@ export function paintDailyNotesPage() {
   const earlyRoot = document.querySelector('#daily-notes');
   if (notesView === 'recordings' && !state.recordingLibrary) notesView = 'today';
   recordingLibraryHooks().ensureTab(earlyRoot);
-  paintDailyScore(); diaryTitle.paint(); paintDayFold();
+  paintDailyScore(); diaryTitle.paint();
   if (!notesVisible() || notesRefreshPaused) return;
   const root = document.querySelector('#daily-notes');
   if (!root || !notesStore || !entryStore) return;
@@ -823,31 +821,6 @@ function paintDailyScore() {
   if (trend) { if (scoreRecord.score != null) scoreTrend.set(date, scoreRecord.score); trend.innerHTML = scoreTrendSvg(date); }
   const status = root.querySelector('#daily-score-status');
   if (status) status.textContent = scoreRecord.status === '已保存' || scoreRecord.status === '保存中…' ? '' : scoreRecord.status || '';
-  paintDayFold();
-}
-// 手机上收起来的那一行（2026-12-16 清爽版）：没填时写「今天打几分 | 起个小标题」，填了就直接显示分数和标题；
-// 打分或小标题有话要说（没存上之类）时跟在后面。点开以后就是原来的滑块和输入框，换一天或重新进这页再收起。
-let dayFoldOpen = '';
-function paintDayFold() {
-  const card = document.querySelector('#daily-notes .notes-daycard'), fold = card?.querySelector('[data-notes-day-fold]');
-  if (!fold) return;
-  // 这一页刚画出来（进页、换分类）时收着。
-  if (!card.dataset.foldSeen) { card.dataset.foldSeen = '1'; dayFoldOpen = ''; }
-  const date = dailyNotesRouteDate();
-  if (dayFoldOpen !== date) dayFoldOpen = '';
-  const open = Boolean(dayFoldOpen);
-  card.classList.toggle('is-open', open); fold.setAttribute('aria-expanded', String(open));
-  const shown = scoreDraft ?? scoreRecord.pending ?? (scoreRecord.date === date ? scoreRecord.score : null);
-  const score = fold.querySelector('.notes-day-fold-score');
-  score.textContent = shown != null ? shown + ' 分 · ' + SCORE_WORDS[shown - 1] :
-    scoreRecord.date === date && scoreRecord.canEdit === false ? '未打分' : date === dailyNotesToday() ? '今天打几分' : '这天打几分';
-  score.classList.toggle('is-set', shown != null);
-  const form = document.querySelector('#diary-title-form'), field = form?.querySelector('#diary-title-input');
-  const title = fold.querySelector('.notes-day-fold-title'), named = field?.value.trim() || '';
-  title.hidden = !form || form.hidden;
-  title.textContent = named || '起个小标题'; title.classList.toggle('is-set', Boolean(named));
-  const notes = [document.querySelector('#daily-score-status')?.textContent, form?.querySelector('[role=status]')?.textContent].filter(Boolean);
-  fold.querySelector('.notes-day-fold-note').textContent = notes.join('；');
 }
 // Slider: the number follows the thumb at once; the save waits until the thumb rests, one request at a time.
 function dailyScoreInput(range, commit) {
@@ -1277,33 +1250,14 @@ async function openPinnedLabel(root, name) {
   select.value = name; root.dataset.historyOpenDay = ''; notesView = 'history'; historySequence++;
   paintDailyNotesPage(); await loadHistory();
 }
-function toggleDayFold() {
-  const date = dailyNotesRouteDate(); dayFoldOpen = dayFoldOpen === date ? '' : date; paintDayFold();
-  if (dayFoldOpen) document.querySelector('#daily-score-range')?.focus({preventScroll: true});
-}
-// 时间轴里点「管理标签」：原来的「标签」页。
-async function openLabelManager() {
-  notesView = 'labels'; historySequence++; paintDailyNotesPage(); await readNoteLabels();
-}
-// 手机上点一条碎碎念的文字就是「编辑」（2026-12-16 清爽版，那个钮收进了「⋯」）。选字、能改不了的不算。
-function tapToEdit(event, root) {
-  if (!root || !isMobileLayout()) return false;
-  const reader = event.target.closest?.('#notes-entry-list > .note-entry-saved > .note-entry-reader');
-  if (!reader || !root.contains(reader) || String(window.getSelection?.() || '')) return false;
-  const edit = reader.parentElement.querySelector(':scope > [data-note-entry-action="edit"]');
-  if (!edit || edit.hidden || edit.disabled) return false;
-  event.preventDefault(); edit.click(); return true;
-}
 async function handleNotesClick(event) {
   if (!notesVisible() || notesRefreshPaused) return;
   const root = document.querySelector('#daily-notes');
   const target = event.target.closest('[data-notes-action],[data-notes-date],[data-notes-category],' +
-    '[data-note-entry-action],[data-notes-view],[data-notes-month],[data-notes-day-fold],' +
+    '[data-note-entry-action],[data-notes-view],[data-notes-month],' +
     '[data-history-order],[data-history-mode],[data-history-open],[data-history-back],[data-daily-score],[data-daily-score-toggle],[data-pin-label]');
   if (target?.matches('[data-daily-score-toggle]')) { scoreOpen = !scoreOpen; paintDailyScore(); return; }
-  if (!target && tapToEdit(event, root)) return;
   if (!target || !root?.contains(target)) return;
-  if (target.matches('[data-notes-day-fold]')) { toggleDayFold(); return; }
   event.preventDefault();
   if (target.dataset.dailyScore) { await saveDailyScore(dailyNotesRouteDate(), Number(target.dataset.dailyScore)); return; }
   if (historyViewClick(root, target)) return;
@@ -1357,7 +1311,6 @@ async function handleNotesClick(event) {
   const action = target.dataset.notesAction;
   if (action === 'new') {
     const item = entries.start(date); if (item) openEditor(item.id); }
-  else if (action === 'manage-labels') await openLabelManager();
   else if (action === 'create-label') await createNoteLabel(root);
   else if (action === 'pin-label' && target.dataset.labelName) { notesLabelMessage = togglePin(target.dataset.labelName); paintDailyNotesPage(); }
   else if (action === 'find-label' && target.dataset.labelName) await findOldNotes(target.dataset.labelName);
@@ -1430,13 +1383,6 @@ function registerDailyNotesSurfaceEvents() {
   document.addEventListener('click', event => {
     const more = event.target.closest('[data-note-more]');
     if (more && more.closest('#daily-notes')) { event.preventDefault(); openNoteMenu(more); return; }
-    const edit = event.target.closest('[data-note-menu-edit]');
-    if (edit) {
-      event.preventDefault(); closePopover({restoreFocus:false});
-      const id = edit.dataset.noteId;
-      document.querySelector('#notes-entry-list [data-note-entry="' + id + '"] [data-note-entry-action="edit"]')?.click();
-      return;
-    }
     const todo = event.target.closest('[data-note-todo]');
     if (todo) { event.preventDefault(); closePopover({restoreFocus:false}); noteToTodo(todo.dataset.noteId); return; }
     const target = event.target.closest('[data-note-idea="add"]');
@@ -1542,9 +1488,7 @@ function openNoteMenu(trigger) {
   const id = trigger.closest('[data-note-entry]')?.dataset.noteEntry;
   if (!id || trigger.disabled) return;
   const attr = 'data-note-id="' + id.replace(/[^0-9a-f-]/gi, '') + '"';
-  // 手机上每条的「编辑」收进这里（2026-12-16 清爽版），点那条文字也能改。
-  const edit = isMobileLayout() ? `<button type="button" role="menuitem" data-note-menu-edit ${attr}>✎ 编辑</button>` : '';
-  popover(trigger, edit + (trigger.dataset.inPool ? '' : `<button type="button" role="menuitem" data-note-idea="add" ${attr}>💡 放进想法池</button>`) +
+  popover(trigger, (trigger.dataset.inPool ? '' : `<button type="button" role="menuitem" data-note-idea="add" ${attr}>💡 放进想法池</button>`) +
     `<button type="button" role="menuitem" data-note-todo ${attr}>✓ 转成待办</button>`, {menu: true, label: '这条碎碎念'});
 }
 function noteToTodo(id) {
