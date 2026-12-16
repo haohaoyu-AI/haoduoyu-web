@@ -456,41 +456,6 @@
   --skin-control-line:#927f64;
 }
 
-/* 素描（2026-12-17 起的默认皮肤）：暖白底、浅灰圆角块代替白卡片、发丝线、墨色主按钮；陶土色只留给鱼（--skin-fish）。 */
-.skin-swatch[data-preview="sketch"],
-:root[data-skin="sketch"] {
-  --skin-canvas:#f7f6f2;
-  --skin-page:#f7f6f2;
-  --skin-rail:#f0eee9;
-  --skin-card:#efede8;
-  --skin-field:#fbfaf8;
-  --skin-ink:#23211e;
-  --skin-muted:#66615a;
-  --skin-accent:#23211e;
-  --skin-selected:#e3e0d9;
-  --skin-line:#e0ddd5;
-  --skin-on-accent:#fbfaf7;
-  --skin-radius-card:20px;
-  --skin-radius-control:12px;
-  --skin-row-gap:4px;
-  --skin-title-size:24px;
-  --skin-shadow:none;
-  --skin-font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
-  --skin-wallpaper:none;
-  --skin-danger:#a3322e;
-  --skin-warning:#7a5310;
-  --skin-success:#2f6b4a;
-  --skin-info:#2f5f86;
-  --skin-purple:#5f4a80;
-  --skin-success-bg:#e4efe7;
-  --skin-danger-bg:#f6e5e2;
-  --skin-warning-bg:#f5ecd9;
-  --skin-info-bg:#e3edf5;
-  --skin-purple-bg:#ece7f3;
-  --skin-control-line:#c9c4ba;
-  --skin-fish:#a44e38;
-}
-
 /* Existing module aliases consume the same palette in the shell, dialogs and floating window. */
 :root[data-skin] {
   --skin-label-opacity:1;

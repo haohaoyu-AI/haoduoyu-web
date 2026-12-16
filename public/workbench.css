@@ -1030,7 +1030,7 @@ body.floating-workbench {
 .btn.primary {
   border-color:transparent; color:var(--skin-on-accent, #fff);
   background:var(--skin-accent, linear-gradient(135deg, #c8562a, #a84420));
-  box-shadow:var(--skin-shadow, 0 4px 12px color-mix(in srgb, var(--site-accent) 22%, transparent));
+  box-shadow:var(--skin-shadow, 0 4px 12px rgba(200,86,42,.22));
 }
 .btn.primary:hover:not(:disabled) { background:var(--skin-accent, linear-gradient(135deg, #b84c22, #973a18)); }
 .input, select.input {
@@ -1038,7 +1038,7 @@ body.floating-workbench {
   transition:background .15s ease, border-color .15s ease, box-shadow .15s ease;
 }
 .input:focus, select.input:focus {
-  background:var(--skin-card, #fff); border-color:var(--site-accent); box-shadow:var(--skin-shadow, 0 0 0 3px color-mix(in srgb, var(--site-accent) 14%, transparent)); outline:none;
+  background:var(--skin-card, #fff); border-color:var(--site-accent); box-shadow:var(--skin-shadow, 0 0 0 3px rgba(200,86,42,.14)); outline:none;
 }
 .data-table th {
   background:var(--site-surface-warm); font-size:12px; font-weight:500; color:var(--color-text-secondary);
@@ -1055,7 +1055,7 @@ body.floating-workbench {
 #daily-todos .daily-todo-form .input:focus { background:var(--skin-card, #fff); }
 #daily-todos .daily-todo-form > .btn {
   min-height:46px; border-radius:var(--skin-radius-control, 12px); border-color:transparent; color:var(--skin-on-accent, #fff);
-  background:var(--skin-accent, linear-gradient(135deg, #c8562a, #a84420)); box-shadow:var(--skin-shadow, 0 4px 12px color-mix(in srgb, var(--site-accent) 20%, transparent));
+  background:var(--skin-accent, linear-gradient(135deg, #c8562a, #a84420)); box-shadow:var(--skin-shadow, 0 4px 12px rgba(200,86,42,.2));
 }
 #daily-todos .daily-todo-form > .btn:hover:not(:disabled) { background:var(--skin-accent, linear-gradient(135deg, #b84c22, #973a18)); }
 #daily-todos .todo-template-chip {
@@ -1063,10 +1063,10 @@ body.floating-workbench {
   transition:background .15s ease, border-color .15s ease, color .15s ease;
 }
 #daily-todos .todo-template-chip:hover:not(:disabled) {
-  background:var(--site-accent-soft); border-color:color-mix(in srgb, var(--site-accent) 28%, transparent); color:var(--site-accent);
+  background:var(--site-accent-soft); border-color:rgba(200,86,42,.28); color:var(--site-accent);
 }
 #daily-todos .todo-template-chip.is-added {
-  background:var(--skin-selected, rgba(200,86,42,.08)); border-color:color-mix(in srgb, var(--site-accent) 18%, transparent); color:var(--site-accent);
+  background:var(--skin-selected, rgba(200,86,42,.08)); border-color:rgba(200,86,42,.18); color:var(--site-accent);
 }
 #daily-todos .daily-todo-row {
   border-radius:var(--skin-radius-control, 12px); padding-inline:8px; transition:background .15s ease;
@@ -1119,7 +1119,7 @@ body.floating-workbench {
   background:var(--site-accent); border-color:var(--site-accent); color:var(--skin-on-accent, #fff); border-radius:999px; font-weight:600;
 }
 #daily-notes .notes-add-entry {
-  background:var(--site-accent-soft); border:1px solid color-mix(in srgb, var(--site-accent) 24%, transparent); color:var(--site-accent);
+  background:var(--site-accent-soft); border:1px solid rgba(200,86,42,.24); color:var(--site-accent);
   border-radius:var(--skin-radius-control, 12px); font-weight:600;
 }
 #daily-notes .notes-add-entry:hover:not(:disabled) { background:var(--skin-selected, rgba(200,86,42,.16)); }
@@ -1363,14 +1363,14 @@ body.floating-workbench {
   box-shadow:none;
 }
 #daily-todos .daily-todo-form > .btn.voice-btn:hover:not(:disabled) {
-  background:var(--skin-card, #fff); border-color:color-mix(in srgb, var(--site-accent) 35%, transparent); color:var(--site-accent);
+  background:var(--skin-card, #fff); border-color:rgba(200,86,42,.35); color:var(--site-accent);
 }
 #daily-notes .note-entry-actions .voice-btn {
   padding:0 12px; border-radius:999px; border:1px solid var(--color-divider);
   background:var(--site-surface-warm); color:var(--ink-2); font-size:13px;
 }
 #daily-notes .note-entry-actions .voice-btn:hover:not(:disabled) {
-  background:var(--skin-card, #fff); border-color:color-mix(in srgb, var(--site-accent) 35%, transparent); color:var(--site-accent);
+  background:var(--skin-card, #fff); border-color:rgba(200,86,42,.35); color:var(--site-accent);
 }
 .voice-btn.is-recording,
 #daily-todos .daily-todo-form > .btn.voice-btn.is-recording,
@@ -1380,7 +1380,7 @@ body.floating-workbench {
 .voice-btn.is-transcribing,
 #daily-todos .daily-todo-form > .btn.voice-btn.is-transcribing,
 #daily-notes .note-entry-actions .voice-btn.is-transcribing {
-  background:var(--site-accent-soft); border-color:color-mix(in srgb, var(--site-accent) 30%, transparent); color:var(--site-accent);
+  background:var(--site-accent-soft); border-color:rgba(200,86,42,.3); color:var(--site-accent);
 }
 .voice-dot {
   width:8px; height:8px; border-radius:999px; background:var(--skin-danger, #d9412d); flex:none;
@@ -1465,7 +1465,7 @@ body.floating-workbench {
   background:linear-gradient(90deg,var(--skin-canvas) 0 38%,var(--skin-card) 38% 72%,var(--skin-accent) 72%);
   box-shadow:inset 0 0 0 1px rgb(0 0 0 / 10%);
 }
-.skin-swatch[data-preview="warm"] { --skin-canvas:#efd0bc; --skin-card:#fffdfb; --skin-accent:#c8562a; }
+.skin-swatch[data-preview="default"] { --skin-canvas:#efd0bc; --skin-card:#fffdfb; --skin-accent:#c8562a; }
 
 /* 置顶标签（Claude，2026-12-04）：放在「今日碎碎念 / 时间轴 / 标签」右边，样式跟它一致；窄屏自动换到下一行。 */
 #daily-notes > .notes-view-tabs, #daily-notes > .notes-pin-shortcuts { display:inline-flex; vertical-align:top; }
