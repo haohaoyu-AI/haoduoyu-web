@@ -73,3 +73,15 @@ test('skin text, badges, selections and buttons meet normal-text AA against thei
     expectAA('on-accent','accent');
   }
 });
+
+test('sketch light surfaces never cover the running timer or the recording button', async () => {
+  const css=await readFile(new URL('../public/glass.css',import.meta.url),'utf8');
+  const rules=[...css.matchAll(/:root\[data-skin="sketch"\]([^{]+)\{([^}]*)\}/g)]
+    .filter(m=>/background:var\(--skin-field\)/.test(m[2])).map(m=>m[1]);
+  // 计时中是墨底白字、录音中是实心底白线：素描给的浅底只能落在闲着的状态上，否则字和图标看不见。
+  for(const selector of rules){
+    if(selector.includes('.focus-chip'))assert.match(selector,/\.focus-chip(:not\([^)]*\.is-running[^)]*\)|\.is-paused)/,selector);
+    if(selector.includes('.app-voice-button'))assert.match(selector,/\.app-voice-button:not\(\.is-recording,\.is-tap,\.is-cancel\)/,selector);
+  }
+  assert.ok(rules.some(s=>s.includes('.app-voice-button')),'素描的话筒按钮闲着时有浅底');
+});
