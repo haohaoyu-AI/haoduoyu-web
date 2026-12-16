@@ -21353,7 +21353,7 @@ function setupMobileViewport() {
 function paintMobileBuildInfo() {
   const app = window.HaoduoyuApp;
   const version2 = typeof app?.version === "string" ? app.version.trim() : "";
-  document.documentElement.classList.toggle("in-haoduoyu-app", Boolean(version2));
+  document.documentElement?.classList?.toggle("in-haoduoyu-app", Boolean(version2));
   const label = document.querySelector(".mobile-build-info");
   const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
   if (!label || !meta?.content || !meta.dataset?.beijing) return;

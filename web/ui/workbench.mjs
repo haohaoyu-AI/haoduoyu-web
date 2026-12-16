@@ -191,7 +191,7 @@ export function paintMobileBuildInfo() {
   const app = window.HaoduoyuApp;
   const version = typeof app?.version === 'string' ? app.version.trim() : '';
   // 在 App 里（2026-12-06）：顶栏的同步那行只在断网时出现。版本行搬去设置页后，这个标记每次都要先打上。
-  document.documentElement.classList.toggle('in-haoduoyu-app', Boolean(version));
+  document.documentElement?.classList?.toggle('in-haoduoyu-app', Boolean(version));
   // 版本号和更新时间在设置页最下面（2026-12-16 清爽版，原来在手机顶栏）。
   const label = document.querySelector('.mobile-build-info');
   const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
