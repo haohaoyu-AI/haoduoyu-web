@@ -115,7 +115,7 @@ async function checkReview(browser,origin) {
   const context=await installedContext(browser,true);
   try {
     const page=await context.newPage();
-    let ideas=0, changed=false, reports=0, reportText='合成汇报 第一版', revision=1, markers=0;
+    let ideas=0, changed=false, reminders=0, reminderDate='2026-01-01', revision=1, markers=0;
     // Auto sync asks this one number first; pages are re-read only after it moves (another device saved).
     await context.route('**/api/v1/sync-marker',route=>{markers++;return route.fulfill({json:{data:{revision}}});});
     // Returns closer than 5 s to the previous check count as the same return.
@@ -130,13 +130,10 @@ async function checkReview(browser,origin) {
       ideas++;
       return route.fulfill({json:{data:{items:changed ? [{id:'test',text:'更新后的想法',todos:[],status:'idea',date:'2026-01-01'}] : []}}});
     });
-    // AI 日报（2026-12-16 起只有日报和周报）：一份说昨天工作的汇报，今天打开时整篇摆在最上面。
-    const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai'}).format(new Date());
-    const yesterday=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
-    await context.route('**/api/v1/ai-reports?*',async route=>{
-      reports++;
-      return route.fulfill({json:{data:{items:[{id:'00000000-0000-4000-8000-000000000a01',author:'GPT',
-        content:yesterday+'\n'+reportText,created_at:new Date().toISOString()}],has_more:false}}});
+    let reminderItems=[{id:'decision',summary:'**待你拍板**\n1. 周报需要加一张图吗？'}];
+    await context.route('**/api/v1/work-reminders?*',async route=>{
+      reminders++;
+      return route.fulfill({json:{data:{items:reminderItems,date:reminderDate}}});
     });
     await page.goto(origin+'/?page=todos');
     await page.locator('#page-content[aria-busy=false]').waitFor();
@@ -165,27 +162,33 @@ async function checkReview(browser,origin) {
     assert.equal(await page.locator('.ideas-page.entry-ready').count(),0);
     await page.goto(origin+'/?page=ai-reports');
     await page.locator('#page-content[aria-busy=false]').waitFor();
-    await page.getByText('合成汇报 第一版',{exact:true}).waitFor();
-    const reads=reports;
+    const reads=reminders;
     await page.evaluate(()=>{
-      window.before=document.querySelector('#ai-report-list').firstElementChild;
+      window.before=document.querySelector('#ai-reminder-list').firstElementChild;
       window.blinked=false;
-      new MutationObserver(()=>{if(!document.querySelector('#ai-report-list')?.childElementCount) window.blinked=true;})
-        .observe(document.querySelector('#ai-report-list'),{childList:true,subtree:true});
+      new MutationObserver(()=>{if(document.querySelector('#ai-reminder-status')?.textContent.includes('正在读取')) window.blinked=true;})
+        .observe(document.querySelector('#ai-reminder-status'),{childList:true,subtree:true});
       window.trip(31000);
     });
     await page.waitForTimeout(400);
-    assert.equal(reports,reads,'unchanged number: AI 日报 is not re-read');
-    assert.ok(await page.evaluate(()=>!window.blinked && window.before && window.before===document.querySelector('#ai-report-list').firstElementChild));
-    reportText='合成汇报 第二版'; revision++;
+    assert.equal(reminders,reads,'unchanged number: AI 日报 is not re-read');
+    assert.ok(await page.evaluate(()=>!window.blinked && window.before && window.before===document.querySelector('#ai-reminder-list').firstElementChild));
+    const oldHeading=await page.locator('#ai-decision-title span').innerText();
+    reminderDate='2026-01-02'; revision++;
     await settle(); await page.evaluate(()=>window.trip(31000));
-    await page.getByText('合成汇报 第二版',{exact:true}).waitFor();
-    assert.ok(reports>reads,'a moved number re-reads AI 日报');
-    assert.equal(await page.locator('[data-ai-daily-tab]').count(),2);
-    assert.equal(await page.locator('.ai-decision-top, [data-ai-decision-history], #ai-onepage').count(),0);
+    await page.waitForFunction(old=>document.querySelector('#ai-decision-title span')?.textContent!==old,oldHeading);
+    reminderItems=[]; revision++;
+    await settle(); await page.evaluate(()=>window.trip(31000));
+    const fold = page.locator('.ai-decision-top > summary');
+    await page.getByText('待拍板 · 0', {exact:true}).waitFor();
+    assert.equal(await fold.isVisible(), true);
+    assert.equal(await page.locator('[data-ai-decision-history]').isVisible(),false);
+    await fold.focus(); await page.keyboard.press('Enter');
+    await page.locator('[data-ai-decision-history]').waitFor();
+    assert.equal(await page.locator('[data-ai-decision-history]').isVisible(),true);
     assert.equal(await page.evaluate(()=>window.blinked),false);
     record('independent-review',{settingsFocus:'ai',...gestures,rapidTrips:4,
-      rapidIdeaReads:0,unchangedIdeaReads:0,unchangedNodePreserved:true,changedIdeasAnimated:false,reportLoadingFlash:false,desktopVibrationSetting:false});
+      rapidIdeaReads:0,unchangedIdeaReads:0,unchangedNodePreserved:true,changedIdeasAnimated:false,reminderLoadingFlash:false,desktopVibrationSetting:false});
   } finally {await context.close();}
 }
 module.exports={checkReview};
