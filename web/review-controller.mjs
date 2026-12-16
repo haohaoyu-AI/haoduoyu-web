@@ -6,7 +6,7 @@ import {articleDensity, reviewSortKeys} from './pages/review-article-list.mjs';
 import {day,shiftDay} from './core/review-data.mjs';
 
 const resources = ['articles','snapshots','reports','playbooks','benchmark-accounts','benchmark-articles','notes','account-health','prompts/current'];
-let data = normalizeReviewData(), sequence = 0, registered = false, identity = '', pageContext;
+let data = normalizeReviewData(), sequence = 0, registered = false, identity = '';
 // 每个账号读过的复盘资料留在这里（只在内存里，换登录就作废）：切回读过的账号直接显示，后台再核对一次。
 const accountViews = new Map();
 let vm = {
@@ -152,7 +152,7 @@ async function toggleReviewFullscreen() {
   }
   syncReviewFullscreen();
 }
-const aiContext = () => ({account:vm.account, playbooks:() => data.playbooks, reload:() => void loadContentReview(pageContext),
+const aiContext = () => ({account:vm.account, playbooks:() => data.playbooks, reload:() => void reloadContentReview(),
   applyPlaybook:saved => { data = {...data, playbooks:data.playbooks.map(item => String(item.id) === String(saved.id) ? {...item, ...saved} : item)}; }});
 export function paintContentReviewPage() {
   const node = root(); if (!node) return;
@@ -179,7 +179,7 @@ export function paintContentReviewPage() {
   if (dialog) dialog.querySelector('.review-drawer-close')?.focus({preventScroll:true});
 }
 export async function loadContentReview(context) {
-  registerEvents(); pageContext = context;
+  registerEvents();
   const [{apiNetwork},{state,runtime}] = await Promise.all([import('./core/api.mjs'),import('./core/state.mjs')]);
   const requested = route(), currentIdentity = `${runtime.sessionEpoch}:${state.me?.id || ''}:${requested.account}`;
   if (identity !== currentIdentity) {
@@ -200,9 +200,11 @@ export async function loadContentReview(context) {
   const revisionNow = () => read('/sync-marker').then(answer => Number.isSafeInteger(answer?.revision) ? answer.revision : undefined);
   // AI 结果不靠主资料，紧跟着主资料的第一批请求一起读，不再等主资料读完。
   const readAi = () => void loadReviewAi(requested.account, {force:true, ...(context?.controller ? {context} : {})});
+  // 标题分类存在别处、改了不涨修改号，所以每次都读（很小），和 AI 结果一起，不等修改号。
+  void loadArticleTags(read, requested.account, current);
   try {
     if (shown && !context?.silent && data.readRevision !== undefined) {
-      // 摆着的是读过的：先问修改号，没变就不用再读整份资料和标题套路。
+      // 摆着的是读过的：先问修改号，没变就不用再读整份资料。
       const asking = revisionNow().catch(() => undefined);
       readAi();
       const now = await asking;
@@ -212,7 +214,6 @@ export async function loadContentReview(context) {
     const peer = [...accountViews].find(([key,view]) => key.startsWith(session) && view.data.playbooksRead)?.[1].data.playbooksRead;
     const reading = readContentReviewDataWithRetry(read,requested.account,current,peer ? {playbooks:peer,revisionNow} : {});
     if (!shown || context?.silent || data.readRevision === undefined) readAi();
-    void loadArticleTags(read, requested.account, current);
     const result = await reading;
     if (!current() || !result) return;
     const same = shown && result.readRevision !== undefined && result.readRevision === data.readRevision && !vm.loading && !vm.error && !vm.stale;
@@ -221,7 +222,13 @@ export async function loadContentReview(context) {
     if (same) return;
     syncViewFromRoute(); paintContentReviewPage(); if (!context?.silent && !shown) focusBenchmark(vm.benchmark);
   } catch (error) {
-    if (!current() || error.name === 'AbortError') return;
+    if (!current()) return;
+    if (error.name === 'AbortError') {
+      // 页面还在、还摆着「正在读取」，读取却被别处（比如后台同步时点了一下）取消了：自己重新读，不卡住。
+      // 等一轮再看：要是别处已经接着读了（换页、后台同步），就不用再读。
+      if (vm.loading) setTimeout(() => { if (current() && vm.loading) void reloadContentReview(); });
+      return;
+    }
     // 已经摆着刚才读到的资料：不整页换成出错，只在上面说一声没刷新成功。
     if (shown && data.loadedAt) { vm.loading = false; vm.stale = true; paintContentReviewPage(); return; }
     vm.loading = false; vm.error = error.message || '读取失败，请稍后重试。'; paintContentReviewPage();
@@ -238,7 +245,14 @@ async function switchReviewAccount(next) {
   history.replaceState({},'',url);
   state.account = next; updateRoute(); syncReviewAccountLinks(next);
   vm = {...vm,article:'',benchmark:'',version:''};
-  await loadContentReview({...pageContext,silent:false});
+  await reloadContentReview();
+}
+/** 切号、点刷新：用一份新的页面请求，不沿用可能已经被后台同步取消了的那份。 */
+async function reloadContentReview() {
+  const {beginPageRequests} = await import('./core/requests.mjs');
+  const context = beginPageRequests();
+  context.silent = false;
+  await loadContentReview(context);
 }
 /** 侧栏、底栏里「内容复盘」的链接带上当前账号，换页再回来还是这个账号。 */
 export function syncReviewAccountLinks(account) {
@@ -264,7 +278,12 @@ async function loadArticleTags(read, account, current) {
     if (saved) saved.tags = next;
     if (JSON.stringify(next) === JSON.stringify(vm.tags)) return;
     vm.tags = next; if (!vm.loading) paintContentReviewPage();
-  } catch { if (current()) { vm.tags = null; paintContentReviewPage(); } }
+  } catch (error) {
+    // 被取消的不算读不到：留着现在的，下次进来、切回来或点刷新都会再读。
+    if (error?.name === 'AbortError' || !current()) return;
+    vm.tags = null; const saved = accountViews.get(identity); if (saved) saved.tags = null;
+    if (!vm.loading) paintContentReviewPage();
+  }
 }
 function closeArticle() {
   vm.article = ''; writeRoute({article:''}); paintContentReviewPage();
@@ -346,7 +365,7 @@ function onReviewClick(event) {
     return;
   }
   if (target.dataset.reviewAccount) { void switchReviewAccount(target.dataset.reviewAccount); return; }
-  if (target.dataset.reviewAction === 'refresh') { void loadContentReview(pageContext && {...pageContext,silent:false}); return; }
+  if (target.dataset.reviewAction === 'refresh') { void reloadContentReview(); return; }
   if (vm.loading || vm.error) return;
   if (target.dataset.reviewView) { chooseArticleView(target.dataset.reviewView); return; }
   if (changeArticleList(target)) return;
@@ -434,7 +453,7 @@ function registerEvents() {
     filterRoot?.querySelector(`[data-review-filter="${key}"]`)?.focus({preventScroll:true});
   });
   document.addEventListener('keydown', onReviewKeydown);
-  window.addEventListener('popstate',() => { if (!root()) return; const next = route(); if (next.account !== vm.account) void loadContentReview(pageContext); 
+  window.addEventListener('popstate',() => { if (!root()) return; const next = route(); if (next.account !== vm.account) void reloadContentReview(); 
     else { syncViewFromRoute(); paintContentReviewPage(); focusBenchmark(vm.benchmark); } });
 }
 

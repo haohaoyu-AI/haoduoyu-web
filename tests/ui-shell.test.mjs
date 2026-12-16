@@ -83,10 +83,10 @@ test('内容复盘的 V字 / Z极客 是页里的顶部标签：只换这一块�
  // 手册不分账号：全站修改号没变，就接着用 V字 那时读到的，不再下载。
  assert.doesNotMatch(seen,/\/review\/playbooks/);
  assert.match(seen,/\/sync-marker/);
- // 切回读过的 V字、修改号没变：只问一下修改号，整份资料和标题套路都不再读。
+ // 切回读过的 V字、修改号没变：只问一下修改号，整份资料不再读；标题分类改了不涨修改号，所以照样读。
  review.run('globalThis.__seen=[]');
  await review.run('switchReviewAccount("V字")');
- assert.equal(review.run('globalThis.__seen.filter(p=>!p.startsWith("/review/ai?")).join(",")'),'/sync-marker');
+ assert.equal(review.run('globalThis.__seen.filter(p=>!p.startsWith("/review/ai?")).sort().join(",")'),'/review/ai/tags?account=V%E5%AD%97,/sync-marker');
  // 修改号变了：后台整份重读，手册也重读。
  review.run('globalThis.__seen=[]; apiNetwork=async path=>{ globalThis.__seen.push(String(path)); return path==="/sync-marker"?{revision:2}:{items:[],has_more:false,read_revision:2}; };');
  await review.run('switchReviewAccount("Z极客")');

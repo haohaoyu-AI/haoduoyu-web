@@ -1,27 +1,40 @@
 import {apiNetwork} from './core/api.mjs';
 
 // One shared view of the AI state for the review page, the reminders page and settings.
-let ai = {status:'idle', messages:{}}, account = '', ticket = 0;
+let ai = {status:'idle', messages:{}}, account = '', ticket = 0, fresh = false, reading = null;
+// 每个账号最近一次读到的 AI 结果（只在内存里，换登录就清空）：换号时先摆这个账号自己的，不会露出另一个账号的。
+const seen = new Map();
 const listeners = new Set();
 const emit = () => { for (const listener of listeners) listener(); };
 const request = (path, options = {}) => apiNetwork(path, {...options, suppressAuthRedirect:true});
 export const reviewAiView = () => ai;
 export function watchReviewAi(listener) { listeners.add(listener); return () => listeners.delete(listener); }
-export function resetReviewAi() { ticket++; ai = {status:'idle', messages:{}}; account = ''; }
+export function resetReviewAi() { ticket++; ai = {status:'idle', messages:{}}; account = ''; fresh = false; reading = null; seen.clear(); }
 
 export async function loadReviewAi(nextAccount = 'V字', {force = false, silent = false, context} = {}) {
-  if (!force && account === nextAccount && ['ready','loading'].includes(ai.status)) return;
-  account = nextAccount;
+  // 能不能直接用，看结果里写的是哪个账号；正在读的那次要是已经跟着别的页取消了，就不算在读。
+  const mine = ai.data?.account === nextAccount;
+  const inFlight = ai.status === 'loading' && !reading?.controller?.signal.aborted;
+  if (!force && account === nextAccount && (inFlight || ai.status === 'ready' && mine && fresh)) return;
+  if (!mine) {
+    const saved = seen.get(nextAccount);
+    ai = saved ? {...ai, status:'ready', data:saved, error:''} : {...ai, status:'idle', data:undefined, error:''};
+  }
+  account = nextAccount; fresh = false; reading = context || null;
   const current = ++ticket, quiet = ai.status === 'ready';
-  if (!quiet) { ai = {...ai, status:'loading'}; emit(); }
+  if (!quiet) ai = {...ai, status:'loading'};
+  if (!quiet || !mine) emit();
   try {
     // 内容复盘把这一页的取消信号带进来：换页时和主资料一起取消。
     const data = await request('/review/ai?account=' + encodeURIComponent(nextAccount), context ? {context} : {});
-    if (current !== ticket || silent && quiet && JSON.stringify(data) === JSON.stringify(ai.data)) return;
+    if (current !== ticket) return;
+    fresh = true;
+    if (data?.account) seen.set(data.account, data);
+    if (silent && quiet && JSON.stringify(data) === JSON.stringify(ai.data)) return;
     ai = {...ai, status:'ready', data, error:'', ...(ai.dirty ? {} : {draft:structuredClone(data.settings)})};
   } catch (error) {
     if (current !== ticket) return;
-    // 换页取消的不算出错：回到没读过，下次进来再读。
+    // 换页取消的不算出错：回到没读过（摆着的是这个账号自己的就留着），下次进来再读。
     if (error.name === 'AbortError') { if (!quiet) { ai = {...ai, status:'idle'}; emit(); } return; }
     ai = quiet ? ai : {...ai, status:'error', error:error.message || 'AI 结果读取失败'};
   }
@@ -92,8 +105,10 @@ export async function saveReviewAiSettings() {
   ai = {...ai, busy:'settings'}; say('settings', ''); emit();
   try {
     const saved = await request('/review/ai/settings', {method:'PUT', body:ai.draft});
-    ai = {...ai, dirty:false, draft:structuredClone(saved.settings), data:{...ai.data, settings:saved.settings, usage:{...ai.data.usage,
-      limit:saved.settings.daily_limit}}};
+    const withSettings = data => ({...data, settings:saved.settings, usage:{...data?.usage, limit:saved.settings.daily_limit}});
+    // 设置不分账号：各账号留着的那份也一起换成新的。
+    for (const [name, data] of seen) seen.set(name, withSettings(data));
+    ai = {...ai, dirty:false, draft:structuredClone(saved.settings), data:withSettings(ai.data)};
     say('settings', '已保存');
   } catch (error) { say('settings', error.message || '保存失败，请重试', true); }
   ai = {...ai, busy:''}; emit();
