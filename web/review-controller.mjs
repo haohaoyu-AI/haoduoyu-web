@@ -201,6 +201,9 @@ export function paintContentReviewPage() {
   const search = focused?.matches('[data-review-search]') ? focused : null;
   const open = new Set([...node.querySelectorAll('[data-review-keep-open][open]')].map(el => el.dataset.reviewKeepOpen));
   node.innerHTML = renderContentReviewContent(data,vm);
+  if (!reviewJustPainted && typeof requestAnimationFrame === 'function') {
+    reviewJustPainted = true; requestAnimationFrame(() => { reviewJustPainted = false; });
+  }
   for (const details of node.querySelectorAll('[data-review-keep-open]')) {
     details.open = open.has(details.dataset.reviewKeepOpen);
   }
@@ -216,32 +219,44 @@ export function paintContentReviewPage() {
   for (const child of node.children) if (child !== dialog?.parentElement && dialog) child.inert = true;
   if (dialog) dialog.querySelector('.review-drawer-close')?.focus({preventScroll:true});
 }
-/** 重画前后按「标签、类名、折叠块标题、第几个」认同一个元素（AI 结果那块多出几个元素，不会认错别处的）。 */
-function placeKeys(list) {
-  const seen = new Map();
-  return list.map(el => {
-    const name = `${el.tagName}.${el.className}|${el.querySelector(':scope > summary')?.textContent || ''}`;
-    const n = seen.get(name) || 0; seen.set(name, n + 1);
-    return [name + '#' + n, el];
-  });
+// 重画前后认同一个元素：同样的标签和类名（折叠块再加标题、提示词再加卡片标题）里的第几个。
+const summaryOf = el => el.querySelector(':scope > summary')?.textContent || '';
+const promptTitleOf = el => el.closest('.review-prompt-card')?.querySelector('h2')?.textContent || '';
+const placeName = (el, extra) => `${typeof el.className === 'string' ? el.className : ''}|${extra(el)}`;
+function placeOf(scope, el, extra) {
+  const name = placeName(el, extra); let index = 0;
+  for (const node of scope.getElementsByTagName(el.tagName)) {
+    if (node === el) return {tag:el.tagName, name, index};
+    if (placeName(node, extra) === name) index++;
+  }
+}
+function findPlace(scope, {tag, name, index}, extra) {
+  let seen = 0;
+  for (const node of scope.getElementsByTagName(tag)) if (placeName(node, extra) === name && seen++ === index) return node;
+  return null;
 }
 /** AI 结果回来整块重画时，看到哪、哪些展开着都照旧：页面和里面横着滚的表格留在原处，展开的折叠块、提示词全文还展开着。 */
+// 刚画完、还没显示到屏幕上（同一帧里）就不用记：人还没来得及滚动、展开，去量反而要让浏览器多排一遍版。
+let reviewJustPainted = false;
 function keepReviewPlace(paint) {
-  const node = root(), top = window.scrollY, left = window.scrollX;
-  const place = el => ({x:el.scrollLeft, y:el.scrollTop, open:el.tagName === 'DETAILS' ? el.open : undefined,
-    folded:el.classList.contains('review-prompt-source') ? el.classList.contains('is-folded') : undefined});
-  const before = new Map(placeKeys([...node.querySelectorAll('*')]).map(([key, el]) => [key, place(el)]));
+  if (reviewJustPainted) { paint(); return; }
+  const node = root(), top = window.scrollY, left = window.scrollX, plain = () => '';
+  const kept = [
+    ...[...node.querySelectorAll('*')].filter(el => el.scrollLeft || el.scrollTop)
+      .map(el => [placeOf(node, el, plain), plain, {x:el.scrollLeft, y:el.scrollTop}]),
+    ...[...node.querySelectorAll('details')].map(el => [placeOf(node, el, summaryOf), summaryOf, {open:el.open}]),
+    ...[...node.querySelectorAll('.review-prompt-source')].map(el => [placeOf(node, el, promptTitleOf), promptTitleOf,
+      {folded:el.classList.contains('is-folded')}])];
   paint();
   const after = root(); if (!after) return;
-  for (const [key, el] of placeKeys([...after.querySelectorAll('*')])) {
-    const was = before.get(key); if (!was) continue;
+  for (const [place, extra, was] of kept) {
+    const el = findPlace(after, place, extra); if (!el) continue;
     if (was.open !== undefined && el.open !== was.open) el.open = was.open;
-    if (was.folded !== undefined && el.classList.contains('is-folded') !== was.folded) {
-      el.classList.toggle('is-folded', was.folded);
-      const toggle = el.nextElementSibling?.matches('[data-review-action="toggle-prompt"]') ? el.nextElementSibling : null;
-      if (toggle) { toggle.textContent = was.folded ? '展开全文' : '收起'; toggle.setAttribute('aria-expanded', String(!was.folded)); }
-    }
-    if (was.x || was.y) { el.scrollLeft = was.x; el.scrollTop = was.y; }
+    if (was.x !== undefined) { el.scrollLeft = was.x; el.scrollTop = was.y; }
+    if (was.folded === undefined || el.classList.contains('is-folded') === was.folded) continue;
+    el.classList.toggle('is-folded', was.folded);
+    const toggle = el.nextElementSibling?.matches('[data-review-action="toggle-prompt"]') ? el.nextElementSibling : null;
+    if (toggle) { toggle.textContent = was.folded ? '展开全文' : '收起'; toggle.setAttribute('aria-expanded', String(!was.folded)); }
   }
   if (window.scrollY !== top || window.scrollX !== left) window.scrollTo({top, left, behavior:'instant'});
 }

@@ -26498,6 +26498,12 @@ function paintContentReviewPage() {
   const search = focused?.matches("[data-review-search]") ? focused : null;
   const open = new Set([...node4.querySelectorAll("[data-review-keep-open][open]")].map((el3) => el3.dataset.reviewKeepOpen));
   node4.innerHTML = renderContentReviewContent(data2, vm);
+  if (!reviewJustPainted && typeof requestAnimationFrame === "function") {
+    reviewJustPainted = true;
+    requestAnimationFrame(() => {
+      reviewJustPainted = false;
+    });
+  }
   for (const details of node4.querySelectorAll("[data-review-keep-open]")) {
     details.open = open.has(details.dataset.reviewKeepOpen);
   }
@@ -26513,42 +26519,51 @@ function paintContentReviewPage() {
   for (const child of node4.children) if (child !== dialog?.parentElement && dialog) child.inert = true;
   if (dialog) dialog.querySelector(".review-drawer-close")?.focus({ preventScroll: true });
 }
-function placeKeys(list2) {
-  const seen = /* @__PURE__ */ new Map();
-  return list2.map((el3) => {
-    const name = `${el3.tagName}.${el3.className}|${el3.querySelector(":scope > summary")?.textContent || ""}`;
-    const n = seen.get(name) || 0;
-    seen.set(name, n + 1);
-    return [name + "#" + n, el3];
-  });
+function placeOf(scope, el3, extra) {
+  const name = placeName(el3, extra);
+  let index = 0;
+  for (const node4 of scope.getElementsByTagName(el3.tagName)) {
+    if (node4 === el3) return { tag: el3.tagName, name, index };
+    if (placeName(node4, extra) === name) index++;
+  }
+}
+function findPlace(scope, { tag: tag2, name, index }, extra) {
+  let seen = 0;
+  for (const node4 of scope.getElementsByTagName(tag2)) if (placeName(node4, extra) === name && seen++ === index) return node4;
+  return null;
 }
 function keepReviewPlace(paint6) {
-  const node4 = root2(), top = window.scrollY, left = window.scrollX;
-  const place2 = (el3) => ({
-    x: el3.scrollLeft,
-    y: el3.scrollTop,
-    open: el3.tagName === "DETAILS" ? el3.open : void 0,
-    folded: el3.classList.contains("review-prompt-source") ? el3.classList.contains("is-folded") : void 0
-  });
-  const before = new Map(placeKeys([...node4.querySelectorAll("*")]).map(([key, el3]) => [key, place2(el3)]));
+  if (reviewJustPainted) {
+    paint6();
+    return;
+  }
+  const node4 = root2(), top = window.scrollY, left = window.scrollX, plain2 = () => "";
+  const kept = [
+    ...[...node4.querySelectorAll("*")].filter((el3) => el3.scrollLeft || el3.scrollTop).map((el3) => [placeOf(node4, el3, plain2), plain2, { x: el3.scrollLeft, y: el3.scrollTop }]),
+    ...[...node4.querySelectorAll("details")].map((el3) => [placeOf(node4, el3, summaryOf), summaryOf, { open: el3.open }]),
+    ...[...node4.querySelectorAll(".review-prompt-source")].map((el3) => [
+      placeOf(node4, el3, promptTitleOf),
+      promptTitleOf,
+      { folded: el3.classList.contains("is-folded") }
+    ])
+  ];
   paint6();
   const after = root2();
   if (!after) return;
-  for (const [key, el3] of placeKeys([...after.querySelectorAll("*")])) {
-    const was = before.get(key);
-    if (!was) continue;
+  for (const [place2, extra, was] of kept) {
+    const el3 = findPlace(after, place2, extra);
+    if (!el3) continue;
     if (was.open !== void 0 && el3.open !== was.open) el3.open = was.open;
-    if (was.folded !== void 0 && el3.classList.contains("is-folded") !== was.folded) {
-      el3.classList.toggle("is-folded", was.folded);
-      const toggle = el3.nextElementSibling?.matches('[data-review-action="toggle-prompt"]') ? el3.nextElementSibling : null;
-      if (toggle) {
-        toggle.textContent = was.folded ? "展开全文" : "收起";
-        toggle.setAttribute("aria-expanded", String(!was.folded));
-      }
-    }
-    if (was.x || was.y) {
+    if (was.x !== void 0) {
       el3.scrollLeft = was.x;
       el3.scrollTop = was.y;
+    }
+    if (was.folded === void 0 || el3.classList.contains("is-folded") === was.folded) continue;
+    el3.classList.toggle("is-folded", was.folded);
+    const toggle = el3.nextElementSibling?.matches('[data-review-action="toggle-prompt"]') ? el3.nextElementSibling : null;
+    if (toggle) {
+      toggle.textContent = was.folded ? "展开全文" : "收起";
+      toggle.setAttribute("aria-expanded", String(!was.folded));
     }
   }
   if (window.scrollY !== top || window.scrollX !== left) window.scrollTo({ top, left, behavior: "instant" });
@@ -27039,7 +27054,7 @@ function onArticleSearch(event) {
     if (!vm.loading && !vm.error) paintContentReviewPage();
   }, 200);
 }
-var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, route, searchTimer2, returnFocusId, returnScroll, aiContext, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
+var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
 var init_review_controller = __esm({
   "web/review-controller.mjs"() {
     init_review_ai_controller();
@@ -27087,6 +27102,10 @@ var init_review_controller = __esm({
         data2 = { ...data2, playbooks: data2.playbooks.map((item) => String(item.id) === String(saved.id) ? { ...item, ...saved } : item) };
       }
     });
+    summaryOf = (el3) => el3.querySelector(":scope > summary")?.textContent || "";
+    promptTitleOf = (el3) => el3.closest(".review-prompt-card")?.querySelector("h2")?.textContent || "";
+    placeName = (el3, extra) => `${typeof el3.className === "string" ? el3.className : ""}|${extra(el3)}`;
+    reviewJustPainted = false;
     ARTICLE_VIEW_KEY = "haoduoyu-review-article-view";
     ARTICLE_DENSITY_KEY = "haoduoyu-review-article-density";
   }
