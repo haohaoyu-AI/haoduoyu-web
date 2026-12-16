@@ -391,7 +391,7 @@ async function playback(source) {
       clientWidth:100,getBoundingClientRect(){return {left:0,width:this.clientWidth}},closest:()=>meter});
     const display={dataset:{},textContent:''};
     const pane={querySelector:q=>q==='#rl-audio' && pane.innerHTML.includes('id="rl-audio"') ? media : null};
-    const playRoot={classList:{toggle(){}},querySelector:q=>q==='.rl-pane'?pane:q==='audio'?media:q==='.dj-audio.is-on'?playRoot.active:null};
+    const playRoot={classList:{toggle(){}},querySelector:q=>q==='.rl-pane'?pane:q==='audio'?media:q==='.dj-play.is-on'?playRoot.active:null};
     const diaryView={data:{recordings:[]},root:playRoot};
     const diaryButton=idx=>Object.assign(new EventTarget(),{dataset:{index:String(idx)},classList:{
       add(){playRoot.active=diaryButtons[idx]},remove(){playRoot.active=null}},setAttribute(){},

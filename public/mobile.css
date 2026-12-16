@@ -949,3 +949,7 @@ body > .app-voice-button:not(.is-floating) { display:none; }
   /* 「⋯」不出现的那几条（标签还没核实、没联网）：行高照样留着，不挤。 */
   #main #daily-notes #notes-entry-list > .note-entry-saved:not(:has(> .note-entry-more:not([hidden]))) { padding-bottom:10px; }
 }
+/* 打分和小标题 2026-12-16 挪去日记页：日期下面不再接东西，去掉那条分隔线。 */
+@media (max-width:767px) {
+  #daily-notes .notes-daycard .notes-date-controls { padding-bottom:0; border-bottom:0; }
+}
