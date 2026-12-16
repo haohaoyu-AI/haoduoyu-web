@@ -11,7 +11,7 @@ export async function commandCandidates(dayItems = []) {
     .map(row => ({ row, item: { id: row.id, text: row.text, where: "today", date: row.date } }));
   let future = [];
   try {
-    const data = await api("/unscheduled-todos", { patient: true });
+    const data = await api("/unscheduled-todos");
     future = (data.items || []).filter(row => !row.deleted_at && !row.deleted && !row.completed)
       .map(row => ({ row, item: { id: row.id, text: row.text, where: "future", ...(row.period ? { period: row.period } : {}) } }));
   } catch { /* 今日 alone still works */ }

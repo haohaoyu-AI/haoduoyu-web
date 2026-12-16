@@ -2,7 +2,6 @@ import { api } from "../core/api.mjs";
 import { $, e } from "../core/dom.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { state } from "../core/state.mjs";
-import { storage } from "../core/storage.mjs";
 import { todoDay, todoOwner, todoSessionActive, todosState } from "../core/todos-state.mjs";
 import { paintTodos } from "./todos.mjs";
 function todoPreferences() {
@@ -15,18 +14,6 @@ function receiveTodoPreferences(mode, version) {
   prefs.mode = mode;
   prefs.version = version;
   prefs.loaded = true;
-  if (version > 0) rememberCompletedMode(prefs);
-}
-const COMPLETED_MODE_KEY = "haoduoyu.todos.completed";
-function rememberCompletedMode({ mode, version }) {
-  storage.set(COMPLETED_MODE_KEY, JSON.stringify({ id: state.me?.id, mode, version }));
-}
-// 手机里存的待办不一定带着「完成后划线还是隐藏」，就按这台手机上次知道的来，免得已完成的闪一下。
-function savedTodoPreferences(saved) {
-  let last = null;
-  try { last = JSON.parse(storage.get(COMPLETED_MODE_KEY)); } catch {}
-  if (last?.id === state.me?.id) receiveTodoPreferences(last.mode, last.version);
-  receiveTodoPreferences(saved.completed_mode, saved.preferences_version);
 }
 function todoCompletedMode() {
   const prefs = todoPreferences();
@@ -78,7 +65,6 @@ async function changeTodoCompletedMode(mode) {
     if (!todoSessionActive(owner)) return;
     prefs.mode = saved.completed_mode;
     prefs.version = saved.version;
-    rememberCompletedMode(prefs);
   } catch (error) {
     if (!todoSessionActive(owner) || isRequestAbort(error) || error.staleSession) return;
     prefs.error = error.message;
@@ -102,6 +88,5 @@ async function changeTodoCompletedMode(mode) {
   }
 }
 export {
-  changeTodoCompletedMode, loadTodoPreferences, paintTodoPreferences, receiveTodoPreferences, renderTodoPreferences, savedTodoPreferences,
-  todoCompletedMode, todoPreferences
+  changeTodoCompletedMode, loadTodoPreferences, paintTodoPreferences, receiveTodoPreferences, renderTodoPreferences, todoCompletedMode, todoPreferences
 };

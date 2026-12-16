@@ -95,9 +95,7 @@ function createEntriesContext({category, load, loadEntry, loadOperation, put, re
     item.serverText = value.deleted ? '' : value.text;
     item.version = value.version; item.createdAt = value.created_at; item.updatedAt = value.updated_at;
     item.labelComplete = [2,3].includes(value.labels_version) && Array.isArray(value.labels);
-    // 字改过、标签没动过的，标签跟着网站最新的走：手机里先摆出来的那份可能只带着其中一个标签。
-    const untouched = item.version > 0 && !item.recoveredBaseline && equalLabels(item.labels, item.serverLabels);
-    item.serverLabels = labelsOf(value); if (!preserve || untouched) item.labels = [...item.serverLabels];
+    item.serverLabels = labelsOf(value); if (!preserve) item.labels = [...item.serverLabels];
     item.label = item.labels[0] || '';
     item.labelKnown = category === 'work' || [2,3].includes(value.labels_version) && Array.isArray(value.labels) ||
       value.labels_version === 1 && Object.hasOwn(value, 'label');
@@ -180,50 +178,37 @@ function createEntryLocalActions(context) {
 function createEntryReadingActions(context) {
   const {category, page, entry, entries, emit, adopt, merge, schedule, makeEntry} = context;
   const {load, loadEntry} = context.options;
-  function receive(current, value, epochs) {
-    // Local drafts can predate the first successful read. Follow the list's edit permission.
-    if (!current.loaded || current.canEdit !== value.can_edit) for (const id of current.ids) {
-      const item = entry(id);
-      if (item?.dirty && !persistedVersion(item) && !item.pending) item.canEdit = value.can_edit;
-    }
-    current.canEdit = value.can_edit; current.labelsComplete = [2,3].includes(value.labels_version);
-    const found = new Set();
-    for (const raw of value.entries) {
-      const visible = noteValue(raw);
-      found.add(visible.id);
-      let item = entry(visible.id);
-      if (!item) {
-        item = makeEntry(visible.id, current.date, visible.can_edit); entries.set(visible.id, item); adopt(item, raw);
-        if (!isLocalDocument(raw)) item.phase = 'saved';
-      }
-      else if (!item.pending && item.writeEpoch === epochs.get(item.id)) merge(item, raw);
-    }
-    const retained = current.ids.filter(id => {
-      const item = entry(id);
-      return found.has(id) || item.version === 0 || item.dirty || item.pending || item.deleted || item.localBacked ||
-        blocked(item) || item.writeEpoch !== epochs.get(id);
-    });
-    current.ids = [...new Set([...retained, ...value.entries.map(raw => noteValue(raw).id)])];
-    current.loaded = true;
-    return found;
-  }
-  // 这一天还没读到过时，先把手机里存的摆出来；读到过了就不摆，免得旧的盖住新的。
-  function showSaved(date, saved) {
-    const current = page(date);
-    if (context.disposed || current.loaded || current.ids.some(id => entry(id).pending)) return false;
-    receive(current, checkedCollection(saved, category, date), new Map(current.ids.map(id => [id, entry(id).writeEpoch])));
-    // 正在路上的那次读取回来时，要认得这几条，才会换成网站的。
-    for (const id of current.ids) if (!current.epochs?.has(id)) current.epochs?.set(id, entry(id).writeEpoch);
-    emit(); return true;
-  }
   async function read(date, options = {}) {
     const current = page(date), sequence = ++current.sequence;
-    const epochs = current.epochs = new Map(current.ids.map(id => [id, entry(id)?.writeEpoch]));
+    const epochs = new Map(current.ids.map(id => [id, entry(id)?.writeEpoch]));
     current.loading = true; current.error = ''; emit();
     try {
       const value = checkedCollection(await load(date, options), category, date);
       if (context.disposed || sequence !== current.sequence) return;
-      const found = receive(current, value, epochs);
+      // Local drafts can predate the first successful read. Follow the list's edit permission.
+      if (!current.loaded || current.canEdit !== value.can_edit) for (const id of current.ids) {
+        const item = entry(id);
+        if (item?.dirty && !persistedVersion(item) && !item.pending) item.canEdit = value.can_edit;
+      }
+      current.canEdit = value.can_edit; current.labelsComplete = [2,3].includes(value.labels_version);
+      const found = new Set();
+      for (const raw of value.entries) {
+        const visible = noteValue(raw);
+        found.add(visible.id);
+        let item = entry(visible.id);
+        if (!item) {
+          item = makeEntry(visible.id, date, visible.can_edit); entries.set(visible.id, item); adopt(item, raw);
+          if (!isLocalDocument(raw)) item.phase = 'saved';
+        }
+        else if (!item.pending && item.writeEpoch === epochs.get(item.id)) merge(item, raw);
+      }
+      const retained = current.ids.filter(id => {
+        const item = entry(id);
+        return found.has(id) || item.version === 0 || item.dirty || item.pending || item.deleted || item.localBacked ||
+          blocked(item) || item.writeEpoch !== epochs.get(id);
+      });
+      current.ids = [...new Set([...retained, ...value.entries.map(raw => noteValue(raw).id)])];
+      current.loaded = true;
       // A dirty entry missing from a complete live list may have been deleted elsewhere.
       // Fetch its tombstone without discarding the local text.
       await Promise.all(current.ids.filter(id => !found.has(id) && persistedVersion(entry(id)) > 0 &&
@@ -254,7 +239,7 @@ function createEntryReadingActions(context) {
       if (!context.disposed && sequence === item.sequence) { item.loading = false; emit(); schedule(item); }
     }
   }
-  return {read, readOne, showSaved};
+  return {read, readOne};
 }
 
 function createEntryEditingActions(context) {
@@ -392,26 +377,6 @@ function createEntryRecoveryActions(context) {
   return {restoreDraft, dropRestoredDraft};
 }
 
-// 点了发送、真正写出去之前要先问一次网站。这段时间还什么都没发，随时能取消；写请求一出门就不能再取消，免得发两遍。
-const waitingSends = new WeakMap();
-export const noteSendWaiting = item => Boolean(item?.pending && waitingSends.has(item.pending));
-function waitBeforeSend(operation, emit) {
-  const controller = new AbortController();
-  waitingSends.set(operation, controller);
-  return {signal: controller.signal, leave() {
-    if (controller.signal.aborted) throw new DOMException('已取消发送', 'AbortError');
-    if (waitingSends.delete(operation)) emit();
-  }};
-}
-/** 还在等网站、没发出去的那一条：取消发送，字和标签都留着。之后再到的答复不会把它发出去。 */
-function cancelWaiting(context, id) {
-  const item = context.entry(id), controller = waitingSends.get(item?.pending);
-  if (context.disposed || !controller) return false;
-  waitingSends.delete(item.pending); item.pending = null; item.manualSubmitted = null; item.writeEpoch++;
-  controller.abort();
-  item.phase = 'dirty'; item.error = ''; context.edit(id, item.draft, {composing: item.composing});
-  return true;
-}
 function createEntryPersistActions(context) {
   const {category, page, entry, entries, emit, stopTimer} = context;
   const {uuid, onSaved, discardUnsent, prepareDelete, finishDelete, loadVerified} = context.options;
@@ -525,12 +490,10 @@ function createEntryWritingActions(context) {
     emit(); onSaved(item.date); schedule(item);
   }
   async function send(item, operation) {
-    const waiting = operation.kind === 'put' && !operation.uncertain && waitBeforeSend(operation, emit), current = page(item.date);
-    if (current.composerId === item.id) current.composerId = ''; // 点了发送，编号就归这一条；再写就是全新的一条
     stopTimer(item); item.pending = operation; item.phase = 'saving'; item.error = ''; item.writeEpoch++; emit();
     try {
       const body = {version: operation.version, save_id: operation.saveId};
-      const options = operation.uncertain ? {offlineUnknown: true} : waiting ? {waiting} : undefined;
+      const options = operation.uncertain ? {offlineUnknown: true} : undefined;
       const raw = operation.kind === 'delete' ? await remove(item.id, body, options) : operation.kind === 'restore' ?
         await restore(item.id, body, options) : await put(item.id, {...body, category: item.category, date: item.date, text: operation.text,
           ...(operation.labels ? {labels: operation.labels} : operation.label ? {label: operation.label} : {})}, options);
@@ -540,7 +503,6 @@ function createEntryWritingActions(context) {
       if (!matches(value, operation)) throw new Error('保存响应需要重新核对。');
       await accepted(item, value, operation); return value;
     } catch (error) {
-      waitingSends.delete(operation);
       if (context.disposed || item.pending !== operation) return;
       if (localFailure(error)) {
         item.pending = operation.uncertain ? operation : null; item.phase = operation.uncertain ? 'unknown' : 'error';
@@ -644,13 +606,12 @@ export function createNoteEntriesStore(options) {
   Object.assign(context, createEntryReadingActions(context), createEntryEditingActions(context),
     createEntryWritingActions(context), createEntryRecoveryActions(context));
   Object.assign(context, createEntryResolutionActions(context));
-  const {category, pages, entries, page, entry, start, read, readOne, showSaved, edit, relabelDraft, save, deleteEntry, restoreEntry,
+  const {category, pages, entries, page, entry, start, read, readOne, edit, relabelDraft, save, deleteEntry, restoreEntry,
     reconcile, retryPending, useServer, useDraft, restoreDraft, dropRestoredDraft, dispose} = context;
   const pauseAutosave = () => {
     context.autosavePaused = true; for (const item of entries.values()) context.stopTimer(item);
     return () => { context.autosavePaused = false; };
   };
-  return {category, pages, entries, page, entry, start, read, readOne, showSaved, edit, relabelDraft, save, deleteEntry, restoreEntry,
-    cancelWaiting: id => cancelWaiting(context, id),
+  return {category, pages, entries, page, entry, start, read, readOne, edit, relabelDraft, save, deleteEntry, restoreEntry,
     reconcile, retryPending, useServer, useDraft, restoreDraft, dropRestoredDraft, pauseAutosave, dispose};
 }

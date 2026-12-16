@@ -8,10 +8,8 @@ export const READ_PAUSE_MAX_MS = 15 * 60000;
 import {createNoteMutations, noteMutationRoute} from './note-mutations.mjs';
 import {createDraftJournal} from './drafts.mjs';
 import {captureConflictDraftGuard} from './conflict-draft-guards.mjs';
-import {dropReadCopies} from './forget.mjs';
 import {createMemoOfflineAdapter, memoRoute} from './memos.mjs';
 import {MAX_TIMER_DELAY, retryUntil} from '../core/retry-after.mjs';
-import {answeredFromPhone, siteAnswered} from '../core/page-reads.mjs';
 
 export const OFFLINE_FEATURES = Object.freeze({todos: true, notes: true, memos: true, snapshotV2: true, labelsV1: true});
 const scopePattern = /^[a-f0-9]{64}$/;
@@ -27,22 +25,6 @@ async function scopeProbe(context, options = {}) {
   if (!context.scopeProbe) return identityProbe(context, SCOPE_INDEX, options);
   try { return await identityProbe(context, SCOPE_ONLY, options); }
   catch (error) { if (error?.status !== 404) throw error; return identityProbe(context, SCOPE_INDEX, options); }
-}
-// 核实身份要给足慢代理的时间：光建连接就可能要十来秒。页面不陪它等那么久，手机里有能顶上的，10 秒就先用着（orStock）。
-const PATIENT_PROBE_MS = 30000, PAGE_WAIT_MS = 10000, LATE = Symbol('late');
-/**
- * 等核实身份。到 10 秒还没结果、手机里又有能顶上的（hasStock），就返回 LATE，核实在后台接着等；没有能顶上的就陪到底。
- */
-async function orStock(context, flight, hasStock) {
-  let timer;
-  const late = new Promise(resolve => {
-    timer = setTimeout(resolve, Math.max(0, (flight.began ?? context.now()) + PAGE_WAIT_MS - context.now()), LATE);
-  });
-  let first;
-  try { first = await Promise.race([flight, late]); } finally { clearTimeout(timer); }
-  if (first !== LATE) return first;
-  flight.catch(() => {});
-  return await hasStock() ? LATE : flight;
 }
 // A check that succeeded moments ago still holds: identity changes go through invalidate(), which clears it at once.
 function recentScope({scopeReuseMs, scopeCheckedAt, now, state}) {
@@ -66,7 +48,7 @@ async function identityProbe(context, path, options = {}) {
     const expired = new Promise((_, reject) => {
       timer = setTimeout(() => {
         reject(fail('身份范围核实暂未完成，本机内容已保留。', 'OFFLINE_NETWORK')); controller.abort();
-      }, PATIENT_PROBE_MS);
+      }, 10000);
     });
     return await Promise.race([context.request(path, {...options, signal: controller.signal}), expired]);
   } finally { clearTimeout(timer); external?.removeEventListener('abort', abort); }
@@ -172,19 +154,16 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
   if (!scopePattern.test(index?.scope_id) || index.complete !== true || index.projection !== 'current')
     throw fail('身份范围读取不完整，请联网重试。', 'OFFLINE_SCOPE_REQUIRED');
   if (state.scope && (state.scope !== index.scope_id || identityFingerprint(state.identity) !== identityFingerprint(identity))) {
-    await invalidate({drop: true}); context.onIdentityLost();
+    await invalidate({forget: true}); context.onIdentityLost();
     throw fail('当前身份范围已变化，原本机内容与队列已保留，请重新打开页面。', 'OFFLINE_SCOPE_CHANGED');
   }
-  const last = await cache.readIdentity().catch(() => null);
-  if (last?.scope && last.scope !== index.scope_id) await dropReadCopies(context.db, last.scope).catch(() => {});
-  if (generation !== context.generation) throw fail('身份读取已过期。', 'OFFLINE_SCOPE_CHANGED');
   await cache.saveIdentity(identity, index.scope_id);
   if (generation !== context.generation || state.scope && state.scope !== index.scope_id) {
     await invalidate({forget: true}); throw fail('身份核实已过期，原本机数据已保留。', 'OFFLINE_SCOPE_CHANGED');
   }
   state.scope = index.scope_id; state.verifiedScope = index.scope_id; state.identity = identity;
   context.scopeCheckedAt = context.now();
-  state.online = true; onIdentity(me); emit(); siteAnswered();
+  state.online = true; onIdentity(me); emit();
   return me;
 }
 // 页面按手机里存的先画出来、身份还没核实完时，写入先用上次核实过的身份记进本机队列。
@@ -197,9 +176,7 @@ async function useSavedIdentity(context, id) {
   }
   return Boolean(state.scope) && state.identity?.id === id;
 }
-// forget 只忘掉上次的身份：有的接口只有本人能用，收到 401 不等于身份失效。drop 才是真的失效、换了人或退出登录：
-// 手机里存着的那份一起删掉，没传完的留着（offline/forget.mjs）。
-async function invalidateIdentity(context, {forget = false, drop = false} = {}) {
+async function invalidateIdentity(context, {forget = false} = {}) {
   const {cache, state, emit} = context;
   context.generation++; context.scopeCheckedAt = 0; context.pulledAt = 0;context.syncNotBefore=0;context.readFailures=0;context.readPauseUntil=0;
   clearTimeout(context.historyTimer); context.historyRetry=false; state.historyRemaining = 0;
@@ -208,26 +185,8 @@ async function invalidateIdentity(context, {forget = false, drop = false} = {}) 
   context.cooldownUntil = 0;
   state.scope = null; state.verifiedScope = null; state.identity = null; state.pending = 0; state.conflicts = 0; state.unsupported = 0;
   state.phase = 'paused';
-  if (forget || drop) await cache.forgetIdentity();
-  if (drop) await dropReadCopies(context.db).catch(() => {});
+  if (forget) await cache.forgetIdentity();
   emit();
-}
-const savedIdentity = context => context.cache.readIdentity().then(saved =>
-  saved?.identity && scopePattern.test(saved.scope) ? saved : null, () => null);
-// 网站没答上来：先按手机里上次核实过的身份用着，算离线，什么也不会发出去。
-function useOffline(context, saved) {
-  const {state, emit} = context;
-  state.scope = saved.scope; state.identity = safeIdentity(saved.identity); state.online = false;
-  state.phase = 'offline'; emit(); return {...state.identity, offlineIdentity: true};
-}
-// 「我是谁」：10 秒没答上来就先用手机里存的身份打开页面，核实在后台接着等，等到了自动接上。
-async function identityOrSaved(context) {
-  const generation = context.generation;
-  let saved;
-  const me = await orStock(context, context.verify(), async () => Boolean(saved = await savedIdentity(context)));
-  if (me !== LATE) return me;
-  if (generation !== context.generation) throw fail('身份核实已过期。', 'OFFLINE_SCOPE_CHANGED');
-  return useOffline(context, saved);
 }
 async function checkScope(context, verify, invalidate) {
   const {state} = context;
@@ -238,10 +197,10 @@ async function checkScope(context, verify, invalidate) {
     if (generation !== context.generation || state.scope !== owner || index?.scope_id !== owner ||
         index.complete !== true || index.projection !== 'current') {
       const changed = generation === context.generation && state.scope === owner && scopePattern.test(index?.scope_id) && index.scope_id !== owner;
-      await invalidate({forget: true, drop: changed}); if (changed) context.onIdentityLost();
+      await invalidate({forget: true}); if (changed) context.onIdentityLost();
       throw fail('身份范围已变化，本机内容与队列已保留。', 'OFFLINE_SCOPE_CHANGED');
     }
-    context.scopeCheckedAt = context.now(); siteAnswered();
+    context.scopeCheckedAt = context.now();
     return state.identity;
   } catch (error) {
     if (generation !== context.generation || state.scope !== owner) throw fail('数据范围已变化。', 'OFFLINE_SCOPE_CHANGED');
@@ -255,18 +214,14 @@ function identityActions(context) {
   const invalidate = options => invalidateIdentity(context, options);
   const adopt = (me, index, generation) => adoptIdentity(context, me, index, generation, invalidate);
   async function authenticate(options = {}) {
-    const generation = context.generation, scoped = new AbortController();
+    const generation = context.generation;
     let liveIdentity = null;
     try {
-      // 两样一起问，不一个等一个：都凭同一次登录回答，打开时少等一个来回。
-      const meAnswer = identityProbe(context, '/auth/me', options);
-      const scopeAnswer = scopeProbe(context, {suppressAuthRedirect: true, signal: scoped.signal});
-      scopeAnswer.catch(() => {});
-      const me = await meAnswer;
+      const me = await identityProbe(context, '/auth/me', options);
       liveIdentity = safeIdentity(me);
       let index;
       try {
-        index = await scopeAnswer;
+        index = await scopeProbe(context, {suppressAuthRedirect: true});
       } catch (error) {
         // An index failure is not proof that /auth/me requires a password.
         // Still invalidate the verified scope below and require a fresh check.
@@ -275,17 +230,15 @@ function identityActions(context) {
       }
       return await adopt(me, index, generation);
     } catch (error) {
-      scoped.abort();
       // 别的读取先收到 401、已经清过一次身份时也算数：「我是谁」明确答了没登录。
       const signedOut = error.status === 401 && !error.offlineScopeFailure;
       if (generation !== context.generation) {
-        if (signedOut && !state.scope) await invalidate({drop: true});
         if (signedOut) context.onIdentityLost();
         throw fail('身份核实已过期。', 'OFFLINE_SCOPE_CHANGED');
       }
       state.verifiedScope = null;
       if ([401, 403].includes(error.status)) {
-        await invalidate({forget: true, drop: signedOut});
+        await invalidate({forget: true});
         if (signedOut) context.onIdentityLost();
         throw error;
       }
@@ -293,16 +246,16 @@ function identityActions(context) {
       const cached = await cache.readIdentity();
       if (generation !== context.generation || !cached?.identity || !scopePattern.test(cached.scope)) throw error;
       if (liveIdentity && identityFingerprint(liveIdentity) !== identityFingerprint(cached.identity)) {
-        await invalidate({drop: true}); context.onIdentityLost();
+        await invalidate({forget: true}); context.onIdentityLost();
         throw fail('当前身份已变化，请联网核实后重新打开。', 'OFFLINE_SCOPE_CHANGED');
       }
-      return useOffline(context, cached);
+      state.scope = cached.scope; state.identity = safeIdentity(cached.identity); state.online = false;
+      state.phase = 'offline'; emit(); return {...state.identity, offlineIdentity: true};
     }
   }
   function verify() {
     if (!context.authFlight) {
       const flight = authenticate().finally(() => { if (context.authFlight === flight) context.authFlight = null; });
-      flight.began = context.now();
       context.authFlight = flight;
     }
     return context.authFlight;
@@ -312,7 +265,6 @@ function identityActions(context) {
     if (recentScope(context)) return Promise.resolve(state.identity);
     if (!context.scopeFlight) {
       const flight = verifyScopeOnce().finally(() => { if (context.scopeFlight === flight) context.scopeFlight = null; });
-      flight.began = context.authFlight?.began ?? context.now();
       context.scopeFlight = flight;
     }
     return context.scopeFlight;
@@ -539,7 +491,7 @@ async function readCachedOffline(context, path, guard) {
   const {state, cache, features} = context;
   state.verifiedScope = null; state.online = false;
   const memo = features.memos && memoRoute(path);
-  if (memo) { const value = await context.memos.project(path); guard(); await context.refresh(); return answeredFromPhone(value); }
+  if (memo) { const value = await context.memos.project(path); guard(); await context.refresh(); return value; }
   const cached = await cache.read(path);
   const kind = offlineReadRoute(path).kind;
   if (kind === 'overview') state.cachedAt = cached.saved_at;
@@ -547,49 +499,33 @@ async function readCachedOffline(context, path, guard) {
   const data = ['legacy', ...(!features.notes ? ['note_entries', 'note_entry'] : []), 'memos', 'memo_note'].includes(kind) ?
     {...cached.data, can_edit: false, ...(Array.isArray(cached.data.entries) ?
       {entries: cached.data.entries.map(entry => ({...entry, can_edit: false}))} : {})} : cached.data;
-  await context.refresh(); return answeredFromPhone(data);
+  await context.refresh(); return data;
 }
-// 手机里有没有能顶上的一份。只有本机新加的几条、没有网站那份打底的不算。
-function phoneStock(context, path) {
-  const memo = context.features.memos && memoRoute(path);
-  return (memo ? context.memos.project(path) : context.cache.read(path).then(row => row.data))
-    .then(value => Boolean(value) && !value.offline_partial, () => false);
-}
-// requireNetwork：只认网站的答复。patient：保存前先读、或在后台补核对的，等足时间，真没连上才用手机里的。
 async function offlineDispatch(context, mutate, path, input = {}, readRetried = false) {
-  const {state, features} = context;
-  const {offlineGuard: guard = () => {}, requireNetwork = false, patient = false, ...options} = input;
+  const {state, cache, features} = context;
+  const {offlineGuard: guard = () => {}, requireNetwork = false, ...options} = input;
   guard();
   const method = (options.method || 'GET').toUpperCase(), route = writableRoute(path, options, features);
   const memo = features.memos && memoRoute(path);
   const noteRoute = noteMutationRoute(path, options, features);
   if (noteRoute) return context.noteMutations.mutate(path, options, noteRoute, guard);
-  if (path === '/auth/me' && method === 'GET') return options.context || options.signal ? context.authenticate(options) : identityOrSaved(context);
+  if (path === '/auth/me' && method === 'GET') return options.context || options.signal ? context.authenticate(options) : context.verify();
   if (['/auth/login', '/auth/logout'].includes(path) && method === 'POST') {
     const value = await context.request(path, labelRequestOptions(path, options, features));
-    await context.invalidate({forget: true, drop: path === '/auth/logout'});
+    await context.invalidate({forget: true});
     return value;
   }
   if (route) return mutate(path, options, route, guard);
   if (memo && method === 'PUT') return mutateMemo(context, path, options, guard);
   if (method !== 'GET' || !offlineReadRoute(path)) return unmanaged(context, path, options, guard);
   if (offlineReadRoute(path).kind === 'todo') context.lastTodoPath = path;
-  return managedRead(context, path, options, guard, {requireNetwork, patient}, () =>
-    readRetried ? null : offlineDispatch(context, mutate, path, input, true));
-}
-async function managedRead(context, path, options, guard, {requireNetwork, patient}, again) {
-  const {state, cache, features} = context, memo = features.memos && memoRoute(path);
-  const stocked = requireNetwork || patient ? undefined : () => phoneStock(context, path);
   try {
-    if (context.online() && state.identity) {
-      const flight = context.verifyScope();
-      if (await (stocked ? orStock(context, flight, stocked) : flight) === LATE) { guard(); return readCachedOffline(context, path, guard); }
-    }
+    if (context.online() && state.identity) await context.verifyScope();
     guard();
     const owner = state.scope, generation = context.generation;
     const baseline = owner ? await (memo ? context.memos.fence(path) : cache.fence(path)) : undefined;
     guard();
-    const value = await context.request(path, {...labelRequestOptions(path, options, features), ...(stocked ? {stocked} : {})});
+    const value = await context.request(path, labelRequestOptions(path, options, features));
     guard();
     if (owner !== state.scope || generation !== context.generation) throw fail('身份范围已变化，本次读取已取消。', 'OFFLINE_SCOPE_CHANGED');
     if (offlineReadRoute(path).kind === 'todo') state.partial = false;
@@ -599,7 +535,7 @@ async function managedRead(context, path, options, guard, {requireNetwork, patie
     return requireNetwork ? value : projection;
   } catch (error) {
     if ([401, 403].includes(error.status)) { await context.invalidate({forget: true}); throw error; }
-    if (error.code === 'OFFLINE_CACHE_CHANGED') { const retried = again(); if (retried) return retried; }
+    if (error.code === 'OFFLINE_CACHE_CHANGED' && !readRetried) return offlineDispatch(context, mutate, path, input, true);
     if (requireNetwork || !networkFailure(error)) throw error;
     return readCachedOffline(context, path, guard);
   }

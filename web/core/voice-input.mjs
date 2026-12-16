@@ -1,5 +1,5 @@
 import { $ } from './dom.mjs';
-import { runtime, state } from './state.mjs';
+import { state } from './state.mjs';
 import { toast } from '../ui/toast.mjs';
 
 const MAX_RECORDING_MS = 55000;
@@ -266,7 +266,7 @@ function bindRecorderSession(session) {
 export async function toggleVoiceInput(button) {
   if (!button) return;
   if (!state.me || (!state.me.publicBusiness && !state.me.csrfToken)) {
-    toast(runtime.booting ? '正在连接网站，请过几秒再按。' : '请刷新页面后再试。', true);
+    toast('请刷新页面后再试。', true);
     return;
   }
   if (activeSession) {
