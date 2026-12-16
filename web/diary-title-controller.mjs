@@ -42,7 +42,8 @@ async function saveDiaryTitle(session) {
 }
 
 // Drafts are scoped to the current login, kept per day, and never written to shared browser storage.
-export function createDiaryTitleController({identity,date,visible,isGuest,root,onLogin,uuid=()=>crypto.randomUUID(),request=apiNetwork,keep=()=>{}}) {
+export function createDiaryTitleController({identity,date,visible,isGuest,root,onLogin,uuid=()=>crypto.randomUUID(),request=apiNetwork,keep=()=>{},
+  afterPaint=()=>{}}) {
   let owner, pages=new Map();
   function page(day) {
     const current=identity();
@@ -66,6 +67,7 @@ export function createDiaryTitleController({identity,date,visible,isGuest,root,o
     const status=node.querySelector('[role=status]');
     const message=guest?'':value.denied?'仅网站所有者可填写':(value.status==='已保存'?'':value.status)||(!value.loaded&&value.loading&&!value.base?'正在读取…':'');
     if(status.textContent!==message)status.textContent=message;
+    afterPaint();
   }
   const get=day=>request('/diary-titles/'+day,{suppressAuthRedirect:true});
   const active=(who,day,p)=>identity()===who&&owner===who&&pages.get(day)===p;

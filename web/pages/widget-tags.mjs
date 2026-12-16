@@ -40,7 +40,7 @@ export function renderWidgetTags() {
   if (!view.loaded) return `<section class="settings-block widget-tags" id="widget-tags-settings"><h2>挂件标签</h2>` +
     `<p class="hint">${e(view.error || "正在读取…")}</p></section>`;
   return `<section class="settings-block widget-tags" id="widget-tags-settings" aria-label="挂件标签">
-<h2>挂件标签</h2><p class="hint">勾选要在桌面和手机挂件上切换的标签，拖动 ⠿ 或点 ↑↓ 排序。标签和碎碎念用同一套；新标签请在碎碎念里建。</p>
+<h2>挂件标签</h2><p class="hint">勾选要在桌面和手机挂件上切换的标签，拖动 ⠿ 或点 ↑↓ 排序。标签和碎碎念用同一套；新标签在碎碎念「时间轴 → 管理标签」里建。</p>
 <div class="widget-tag-preview" aria-label="挂件上的样子">${preview()}</div>
 <ul class="widget-tag-list">${rows()}</ul>
 <div class="widget-tag-actions"><button class="btn primary" type="button" data-action="widget-tags-save" ${dirty() && !view.saving ? "" : "disabled"}>
