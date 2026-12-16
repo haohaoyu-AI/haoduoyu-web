@@ -2,6 +2,7 @@ import { api } from "../core/api.mjs";
 import { $, e } from "../core/dom.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { bjtDate } from "../core/format.mjs";
+import { phoneCopy } from "../core/phone-read.mjs";
 import { runtime, state } from "../core/state.mjs";
 import { mergeTodoTemplate, templateSessionActive, templateState } from "../core/todo-templates-state.mjs";
 import { todoDate, todoDay, todoTemplateAdded } from "../core/todos-state.mjs";
@@ -114,10 +115,17 @@ function templateReadActive(store, owner, sequence, version, date) {
   return templateSessionActive(owner) && store.sequence === sequence && version === runtime.renderVersion &&
     state.page === "todos" && date === todoDate();
 }
+async function showSavedTemplates(store, owner) {
+  const revision = store.revision, saved = await phoneCopy("/todo-templates");
+  if (!Array.isArray(saved?.items) || store.loaded || store.revision !== revision || !templateSessionActive(owner)) return;
+  store.items = saved.items;
+  store.loaded = store.fromPhone = true;
+  paintTodoTemplates();
+}
 async function loadTodoTemplates({ ensure = false } = {}) {
   if (state.page !== "todos" || !state.me) return;
   const store = templateState(), date = todoDate(), version = runtime.renderVersion;
-  if (ensure && (store.loaded && !store.error && !store.loading ||
+  if (ensure && (store.loaded && !store.fromPhone && !store.error && !store.loading ||
     store.loading && store.readDate === date && store.readVersion === version)) return;
   const owner = store.owner, sequence = ++store.sequence, revision = store.revision;
   store.readDate = date;
@@ -125,6 +133,7 @@ async function loadTodoTemplates({ ensure = false } = {}) {
   store.loading = true;
   store.error = "";
   paintTodoTemplates();
+  if (!store.loaded) void showSavedTemplates(store, owner);
   try {
     const data = await api("/todo-templates");
     let archived;
@@ -135,6 +144,7 @@ async function loadTodoTemplates({ ensure = false } = {}) {
     store.items = data.items;
     if (archived) store.archived = archived.items;
     store.loaded = true;
+    store.fromPhone = false;
   } catch (error) {
     if (templateReadActive(store, owner, sequence, version, date) && !isRequestAbort(error) && !error.staleSession) store.error = error.message;
   } finally {

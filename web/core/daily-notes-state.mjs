@@ -109,7 +109,13 @@ function createReadingActions(context) {
     }
     emit(); if (!composing) schedule(item);
   }
-  return {read, edit};
+  // 这一天还没读到过时，先把手机里存的摆出来。
+  function showSaved(date, saved) {
+    const item = page(date);
+    if (context.disposed || item.loaded || item.dirty || item.pending) return false;
+    adopt(item, checkedPage(saved, date)); item.phase = 'saved'; emit(); return true;
+  }
+  return {read, edit, showSaved};
 }
 
 function createWritingActions(context) {
@@ -221,6 +227,6 @@ function createResolutionActions(context) {
 export function createDailyNotesStore(options) {
   const context = createDailyNotesContext(options);
   Object.assign(context, createReadingActions(context), createWritingActions(context), createResolutionActions(context));
-  const {page, pages, read, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose} = context;
-  return {page, pages, read, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose};
+  const {page, pages, read, showSaved, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose} = context;
+  return {page, pages, read, showSaved, edit, save, deletePage, restorePage, reconcile, retryPending, useServer, useDraft, dispose};
 }

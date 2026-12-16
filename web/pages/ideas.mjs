@@ -150,7 +150,7 @@ export async function markIdea(id, to) {
   marking.add(id); paint();
   try {
     // Read the note itself first so the save carries its current version (an edit elsewhere is never overwritten).
-    const note = await api(`/note-entries/${encodeURIComponent(id)}`);
+    const note = await api(`/note-entries/${encodeURIComponent(id)}`, {patient: true});
     const text = markedIdeaText(note.text, to, bjtDate());
     if (text !== note.text) await api(`/note-entries/${encodeURIComponent(id)}`, { method: "PUT",
       body: { category: note.category, date: note.date, text, version: note.version, save_id: crypto.randomUUID() } });
