@@ -799,16 +799,15 @@ async function readScoreTrend(date, expected = notesIdentityNow()) {
   if (expected === notesIdentityNow() && date === dailyNotesRouteDate()) paintDailyScore();
 }
 const SCORE_WORDS = ['很糟','很糟','不太好','不太好','一般','一般','还不错','不错','很好','超棒'];
-// 换日期不丢分（2026-12-16）：松手后的分记在「哪一天」名下排队，换了一天也照原来那天存；
-// 页面上只显示正在看的这一天的分，别的日子没存完的分不带过来。
-// 读回来的分不删排着、正在存的分；比已知版本旧的读取结果不用；离开了的日子读取失败不管（复核 12-16）。
-let scoreDraft = null, scoreDraftDate = '', scoreDraftTimer = 0, scoreWriting = 0, scoreSaving = null;
-const scoreQueued = new Map(), scoreVersions = new Map();
+// 松手就存（2026-12-16 复核2 后改成做减法）：拖动时只动数字、不存、读回来的值也不动滑块；
+// 松手那一刻按当时的日期、这天最后一次读到或存好的版本直接发保存。一次只发一个，后松手的接在后面发。
+// 没存上的分留在页面上，提示再松手一次重存；页面只显示正在看的这一天的分。
+let scoreDraft = null, scoreDraftDate = '', scoreHeld = false, scoreChain = Promise.resolve();
+const scoreKnown = new Map(), scoreSending = new Map(); // 日期 → 最后读到/存好的 {version, canEdit}；日期 → 松了手还没存好的分
 function scoreShownFor(date) {
   if (scoreDraft != null && scoreDraftDate === date) return scoreDraft;
-  if (scoreQueued.has(date)) return scoreQueued.get(date).score;
-  if (scoreSaving?.date === date) return scoreSaving.score;
-  return scoreRecord.date === date ? scoreRecord.pending ?? scoreRecord.score : null;
+  if (scoreSending.has(date)) return scoreSending.get(date).score;
+  return scoreRecord.date === date ? scoreRecord.score : null;
 }
 const scoreLocked = date => scoreRecord.date === date && scoreRecord.canEdit === false;
 function paintDailyScore() {
@@ -826,7 +825,7 @@ function paintDailyScore() {
   const range = root.querySelector('#daily-score-range');
   if (range) {
     // Never move the thumb under a finger that is still dragging it.
-    if (scoreDraft == null || scoreDraftDate !== date) range.value = String(shown ?? 5);
+    if (!scoreHeld && (scoreDraft == null || scoreDraftDate !== date)) range.value = String(shown ?? 5);
     range.disabled = scoreRecord.canEdit === false;
     range.setAttribute('aria-valuetext', shown == null ? '未打分' : shown + ' 分，' + SCORE_WORDS[shown - 1]);
   }
@@ -860,77 +859,82 @@ function paintDayFold() {
   const notes = [document.querySelector('#daily-score-status')?.textContent, form?.querySelector('[role=status]')?.textContent].filter(Boolean);
   fold.querySelector('.notes-day-fold-note').textContent = notes.join('；');
 }
-// Slider: the number follows the thumb at once; the save waits until the thumb rests, one request at a time.
+// Slider: the number follows the thumb at once; the save goes out when the finger lets go.
 function dailyScoreInput(range, commit) {
-  const value = Number(range.value);
-  const date = dailyNotesRouteDate();
+  const value = Number(range.value), date = dailyNotesRouteDate();
   if (!Number.isInteger(value) || scoreLocked(date)) return;
-  scoreDraft = value; scoreDraftDate = date; paintDailyScore();
-  if (!commit) return;
-  scoreQueued.set(date, {score:value, identity:notesIdentityNow()});
-  clearTimeout(scoreDraftTimer); scoreDraftTimer = setTimeout(flushDailyScores, 350);
-}
-// 一次只存一个；正在存时过 300 毫秒再看。排着的分各存到自己那一天。
-function flushDailyScores() {
-  scoreDraftTimer = 0;
-  while (scoreQueued.size) {
-    if (scoreWriting) { scoreDraftTimer = setTimeout(flushDailyScores, 300); return; }
-    const [date, job] = scoreQueued.entries().next().value;
-    scoreQueued.delete(date);
-    if (scoreDraftDate === date) scoreDraft = null;
-    if (job.identity !== notesIdentityNow() || job.score === scoreRecord.score && scoreRecord.date === date) continue;
-    void saveDailyScore(date, job.score);
-  }
+  if (!commit) { scoreDraft = value; scoreDraftDate = date; paintDailyScore(); return; }
+  scoreDraft = null; scoreDraftDate = '';
+  const sending = scoreSending.get(date);
+  // change 和 pointerup 都算松手：同一个分正在存、或已经存好，就不再发。没存上的，再松手一次就重发。
+  if (sending ? !sending.failed && sending.score === value : scoreRecord.date === date && scoreRecord.score === value) { paintDailyScore(); return; }
+  const job = {score:value, failed:false, saveId:sending?.failed && sending.score === value ? sending.saveId : crypto.randomUUID()};
+  scoreSending.set(date, job);
+  if (scoreRecord.date === date) scoreRecord = {...scoreRecord, status:'保存中…'};
   paintDailyScore();
+  const identity = notesIdentityNow();
+  scoreChain = scoreChain.then(() => saveDailyScore(date, job, identity));
 }
+function scorePointer(event) {
+  if (event.type === 'pointerdown') { scoreHeld = event.target.id === 'daily-score-range'; return; }
+  if (!scoreHeld) return;
+  scoreHeld = false;
+  if (event.type === 'pointerup' && event.target.id === 'daily-score-range' && notesVisible()) dailyScoreInput(event.target, true);
+}
+function rememberScore(date, data) {
+  const known = scoreKnown.get(date), stale = known && (data.version || 0) < known.version;
+  const score = stale ? scoreByDate.get(date) ?? null : data.score ?? null, version = stale ? known.version : data.version || 0;
+  const canEdit = data.can_edit !== false;
+  scoreKnown.set(date, {version, canEdit});
+  if (score != null) { scoreByDate.set(date, score); scoreTrend.set(date, score); } else { scoreByDate.delete(date); scoreTrend.delete(date); }
+  keepToday('score', date, score);
+  return {score, version, canEdit};
+}
+const SCORE_RETRY = '没存上，再松手一次就重存';
 async function readDailyScore(date, expected = notesIdentityNow()) {
   try {
     const data = await api('/daily-scores?date=' + encodeURIComponent(date));
     if (expected !== notesIdentityNow() || date !== dailyNotesRouteDate()) return;
-    const known = scoreVersions.get(date) || 0, stale = (data.version || 0) < known;
-    const score = stale ? scoreByDate.get(date) ?? null : data.score ?? null, version = stale ? known : data.version || 0;
-    scoreRecord = {date, score, version, status:'', saveId:'', pending:null, canEdit:data.can_edit !== false};
-    scoreOpen = false; scoreVersions.set(date, version);
-    if (!scoreQueued.has(date)) scoreDraft = null;
-    if (score != null) scoreByDate.set(date, score); else scoreTrend.delete(date);
-    keepToday('score', date, score);
+    const {score, version, canEdit} = rememberScore(date, data);
+    scoreRecord = {date, score, version, status:scoreSending.get(date)?.failed ? SCORE_RETRY : '', saveId:'', pending:null, canEdit};
+    scoreOpen = false;
+    if (!scoreHeld) scoreDraft = null;
     void readScoreTrend(date, expected);
   } catch (error) {
     if (expected !== notesIdentityNow() || date !== dailyNotesRouteDate()) return;
-    const known = scoreRecord.date === date ? scoreRecord.score : null;
-    scoreRecord = {date, score:known, version:0, status:error.message || '打分读取失败', saveId:'', pending:null, canEdit:false};
+    // 重读没成，不丢这天最后一次读到的版本：读到过就照样能打分、能存。
+    const known = scoreKnown.get(date), shown = scoreRecord.date === date ? scoreRecord.score : scoreByDate.get(date) ?? null;
+    scoreRecord = {date, score:shown, version:known?.version || 0, status:error.message || '打分读取失败', saveId:'', pending:null,
+      canEdit:known ? known.canEdit : false};
   }
   paintDailyScore();
 }
-// 存的那天已经不是正在看的那天时，在后台存，不改动页面上这一天的分；没存上就弹一句提示。
-async function saveDailyScore(date, score) {
-  const here = date === dailyNotesRouteDate();
-  if (!Number.isInteger(score) || score < 1 || score > 10 || scoreLocked(date)) return;
-  const current = scoreRecord.date === date ? scoreRecord :
-    {date, score:scoreByDate.get(date) ?? null, version:scoreVersions.get(date) || 0, saveId:'', canEdit:true};
-  const saveId = current.pending === score && current.saveId ? current.saveId : crypto.randomUUID();
-  if (here) { scoreRecord = {...current, date, status:'保存中…', saveId, pending:score}; paintDailyScore(); }
-  const expected = notesIdentityNow();
-  scoreWriting++; scoreSaving = {date, score};
+async function saveDailyScore(date, job, identity) {
+  if (identity !== notesIdentityNow() || scoreSending.get(date) !== job) return; // 后来又松手了一次：只存后来的
   try {
-    const saved = await api('/daily-scores/' + date, {method:'PUT', body:{score, version:current.version || 0, save_id:saveId}});
-    if (expected !== notesIdentityNow()) return;
-    scoreByDate.set(date, saved.score); scoreVersions.set(date, saved.version); keepToday('score', date, saved.score);
-    if (scoreRecord.date === date) {
-      scoreRecord = {date, score:saved.score, version:saved.version, status:'已保存', saveId:'', pending:null, canEdit:saved.can_edit !== false};
-      scoreOpen = false;
-    } else if (saved.score != null) scoreTrend.set(date, saved.score);
+    const saved = await api('/daily-scores/' + date, {method:'PUT', body:{score:job.score, version:scoreKnown.get(date)?.version || 0, save_id:job.saveId}});
+    if (identity !== notesIdentityNow()) return;
+    const {score, version, canEdit} = rememberScore(date, saved);
+    if (scoreSending.get(date) === job) scoreSending.delete(date);
+    if (scoreRecord.date === date) { scoreRecord = {...scoreRecord, score, version, canEdit, status:'已保存'}; scoreOpen = false; }
   } catch (error) {
-    if (expected !== notesIdentityNow()) return;
-    if (error.status === 409 && date === dailyNotesRouteDate()) await readDailyScore(date, expected);
-    if (expected !== notesIdentityNow()) return;
-    if (scoreRecord.date === date && date === dailyNotesRouteDate())
-      scoreRecord = {...scoreRecord, status:error.message || '保存失败，可再点一次', pending:null, saveId};
-    else {
-      if (scoreRecord.date === date) scoreRecord = {...scoreRecord, pending:null, saveId:''};
-      toast(date.slice(5) + ' 的打分没存上：' + (error.message || '请联网后再打一次'), true);
+    if (identity !== notesIdentityNow()) return;
+    let message = error.message || '保存失败';
+    if (error.status === 409) { // 别处改过：拿新版本，分数还留着，再松手一次就按新版本存
+      message = '别处改过这天的分';
+      try { rememberScore(date, await api('/daily-scores?date=' + encodeURIComponent(date))); } catch { /* 下次读到再说 */ }
     }
-  } finally { scoreWriting--; scoreSaving = null; paintDailyScore(); }
+    if (scoreSending.get(date) === job) {
+      if (job.score === scoreByDate.get(date) && error.status === 409) scoreSending.delete(date); // 其实已经是这个分了
+      else job.failed = true;
+    }
+    if (scoreRecord.date === date && date === dailyNotesRouteDate()) {
+      const known = scoreKnown.get(date);
+      scoreRecord = {...scoreRecord, score:scoreByDate.get(date) ?? scoreRecord.score, version:known?.version ?? scoreRecord.version,
+        status:job.failed ? message + '，' + SCORE_RETRY : ''};
+    } else if (job.failed) toast(date.slice(5) + ' 的打分没存上：' + message + '。回到那天再松手一次就重存。', true);
+  }
+  paintDailyScore();
 }
 function monthTime(value) {
   return value && Number.isFinite(Date.parse(value)) ?
@@ -1503,6 +1507,7 @@ function registerDailyNotesEvents() {
   document.addEventListener('input',event=>{if(event.target.id==='diary-title-input')diaryTitle.edit(event.target.value);});
   document.addEventListener('input',event=>{if(event.target.id==='daily-score-range'&&notesVisible())dailyScoreInput(event.target,false);});
   document.addEventListener('change',event=>{if(event.target.id==='daily-score-range'&&notesVisible())dailyScoreInput(event.target,true);});
+  for (const type of ['pointerdown','pointerup','pointercancel']) document.addEventListener(type,scorePointer,true);
   // 小标题 saves by itself when the field loses focus; Enter still saves at once.
   document.addEventListener('focusout',event=>{if(event.target.id==='diary-title-input'&&notesVisible())void diaryTitle.save();});
   document.addEventListener('click',event=>{
