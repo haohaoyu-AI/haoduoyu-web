@@ -14482,8 +14482,9 @@ async function restoreMeta() {
   });
   return restored;
 }
-async function readMeta(date2, signal) {
+async function readMeta(date2, signal, { within = 0 } = {}) {
   const mark = who();
+  if (within && Date.now() - (metaAsked.get(mark + date2) || 0) < within) return;
   const score = api("/daily-scores?date=" + encodeURIComponent(date2), { signal }).then((data3) => {
     if (mark === who()) takeScore(date2, data3);
   }, (error2) => {
@@ -14498,6 +14499,7 @@ async function readMeta(date2, signal) {
   });
   await Promise.all([score, title]);
   if (mark !== who() || signal?.aborted) return;
+  metaAsked.set(mark + date2, Date.now());
   changed3(date2);
   void keepCopy();
 }
@@ -14635,7 +14637,7 @@ function saveTitle(date2, value) {
   chain = chain.then(() => sendTitle(date2, job, mark));
   return chain;
 }
-var copyKey, monthKey, KEEP_DAYS, FRESH_MS, OLD_MONTH_MS, listeners, days, owner2, chain, restored, who, changed3, knownScore, knownTitle, monthsAsked, RETRY, shownDates, isShown;
+var copyKey, monthKey, KEEP_DAYS, FRESH_MS, OLD_MONTH_MS, listeners, days, owner2, chain, restored, who, changed3, knownScore, knownTitle, metaAsked, monthsAsked, RETRY, shownDates, isShown;
 var init_diary_meta = __esm({
   "web/diary-meta.mjs"() {
     init_api();
@@ -14652,6 +14654,7 @@ var init_diary_meta = __esm({
     };
     knownScore = (date2) => mine().get(date2)?.scoreRead ? metaOf(date2).score : void 0;
     knownTitle = (date2) => mine().get(date2)?.titleRead ? metaOf(date2).title : void 0;
+    metaAsked = /* @__PURE__ */ new Map();
     monthsAsked = /* @__PURE__ */ new Map();
     RETRY = "没存上，再点一次就重存";
     shownDates = () => [];
@@ -15125,11 +15128,11 @@ async function readSearch(view4, signal, append) {
     view4.warnings.push("网站上的没找全");
   }
 }
-function readMetaPart(view4, signal) {
+function readMetaPart(view4, signal, force) {
   const jobs = [];
   if (view4.mode === "day" && view4.date) jobs.push(readMeta(view4.date, signal));
   if (view4.mode === "list") {
-    jobs.push(readMeta(view4.today, signal));
+    jobs.push(readMeta(view4.today, signal, { within: force ? 0 : RECENT_MS }));
     if (/^\d{4}-\d{2}$/.test(view4.month)) jobs.push(readMonthScores(view4.month, view4.today, signal));
   }
   return Promise.all(jobs.map((job) => job.catch(() => {
@@ -15143,11 +15146,14 @@ async function readView(view4, signal, { append, force }) {
     if (currentBook()) await openTexts(shownRows(view4));
     if (signal.aborted) return;
     const date2 = view4.mode === "day" ? view4.date : view4.today;
-    view4.extraJob = date2 ? readExtra(view4, signal, date2) : null;
+    const kept = view4.mode === "list" && !force && view4.listExtra?.date === date2 && Date.now() - view4.listExtra.at < RECENT_MS;
+    if (kept) view4.extra = view4.listExtra.value;
+    view4.extraJob = date2 && !kept ? readExtra(view4, signal, date2) : null;
     if (currentBook() && !(view4.mode === "day" && view4.date === view4.today)) drawView(view4);
-    const meta = readMetaPart(view4, signal);
+    const meta = readMetaPart(view4, signal, force);
     await Promise.all([readBookPart(view4, signal, force), view4.extraJob, meta]);
     if (signal.aborted) return;
+    if (view4.mode === "list" && view4.extraJob && view4.fresh) view4.listExtra = { date: date2, at: Date.now(), value: view4.extra };
     if (!currentBook() && (view4.mode === "list" || !view4.date)) throw new Error("没读到日记");
   }
   drawView(view4);
@@ -15409,9 +15415,14 @@ function openPicker(view4) {
     wheel.scrollTop = Math.max(0, items.indexOf(on)) * ROW;
     markWheel(wheel);
     let timer;
+    const settle = () => {
+      if (!wheel.isConnected) return;
+      markWheel(wheel);
+      void warmPicked(view4);
+    };
     wheel.addEventListener("scroll", () => {
       clearTimeout(timer);
-      timer = setTimeout(() => markWheel(wheel), 60);
+      timer = setTimeout(settle, 60);
     }, { passive: true });
     wheel.addEventListener("click", (event) => {
       const item = event.target.closest(".dj-wheel-item");
@@ -15432,6 +15443,17 @@ function closePicker(view4) {
   sheet.innerHTML = "";
   document.body.classList.remove("dj-picking");
   $('[data-dj="pick"]', view4.root)?.focus({ preventScroll: true });
+}
+async function warmPicked(view4) {
+  const month = pickedMonth(view4);
+  if (!/^\d{4}-\d{2}$/.test(month) || view4.warm === month) return;
+  view4.warm = month;
+  const rest = rowsOfYear(month.slice(0, 4)).filter((row) => !row.date.startsWith(month));
+  try {
+    await loadTexts(rowsOfMonth(month));
+    for (let i = 0; i < rest.length && view4.warm === month; i += 100) await loadTexts(rest.slice(i, i + 100));
+  } catch {
+  }
 }
 function pickedMonth(view4) {
   const sheet = $(".dj-sheet", view4.root);
@@ -15719,7 +15741,7 @@ function playDiary(view4, button3, event) {
   const start = audioPosition(item, from);
   play(start.index, start.offset);
 }
-var current2, pendingDay, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, draftOwner, allDated, previews2, pick, driveHref, readOnlyActions;
+var current2, pendingDay, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, allDated, previews2, pick, driveHref, readOnlyActions;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
     init_api();
@@ -15746,6 +15768,7 @@ var init_diary_controller = __esm({
     init_diary();
     init_diary();
     todayKey = "diary/today", PAGE = 50, offlineText = "没连上网站，先看手机里存的", FIRST_YEAR = 2016, ROW = 44;
+    RECENT_MS = 6e4;
     draftOwner = () => diaryDraftOwner(state.me, getOfflineRuntime()?.state);
     allDated = () => currentBook() ? currentBook().rows.filter((row) => row.date) : [];
     previews2 = /* @__PURE__ */ new Map();

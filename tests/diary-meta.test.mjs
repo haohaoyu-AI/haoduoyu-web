@@ -172,3 +172,16 @@ test('别人（不能改的）读小标题被拒：不能改，也不弹登录',
   assert.equal(saveTitle('2026-07-01', '试试'), undefined);
   assert.equal(site.puts().length, 0);
 });
+
+test('列表换月份：今天那一行一分钟内读过就不再问，强制刷新照样问', async () => {
+  fresh();
+  const site = fakeSite({'2026-02-01': {score:6, version:1}});
+  const gets = () => site.calls.filter(call => call.method === 'GET' && call.path.includes('2026-02-01')).length;
+  await readMeta('2026-02-01', undefined, {within:60000});
+  assert.equal(gets(), 2);
+  await readMeta('2026-02-01', undefined, {within:60000});
+  assert.equal(gets(), 2);
+  await readMeta('2026-02-01');
+  assert.equal(gets(), 4);
+  assert.equal(metaOf('2026-02-01').score, 6);
+});

@@ -77,8 +77,11 @@ export async function restoreMeta() {
 }
 
 /** 读这一天的分和小标题。小标题只有主人能读，别人读到 401/403 就当不能改。 */
-export async function readMeta(date, signal) {
+// within：这么多毫秒内读过就不再问（列表换月份时，今天那一行不用每次重读）。
+const metaAsked = new Map();
+export async function readMeta(date, signal, {within = 0} = {}) {
   const mark = who();
+  if (within && Date.now() - (metaAsked.get(mark + date) || 0) < within) return;
   const score = api('/daily-scores?date=' + encodeURIComponent(date), {signal}).then(data => {
     if (mark === who()) takeScore(date, data);
   }, error => {
@@ -93,6 +96,7 @@ export async function readMeta(date, signal) {
   });
   await Promise.all([score, title]);
   if (mark !== who() || signal?.aborted) return;
+  metaAsked.set(mark + date, Date.now());
   changed(date);
   void keepCopy();
 }

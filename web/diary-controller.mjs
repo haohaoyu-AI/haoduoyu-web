@@ -26,6 +26,8 @@ export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay;
 const todayKey = 'diary/today', PAGE = 50, offlineText = '没连上网站，先看手机里存的', FIRST_YEAR = 2016, ROW = 44;
+// 列表换月份时，今天那一行一分钟内读过的就直接用。
+const RECENT_MS = 60000;
 function active(view) {
   return view === current && state.page === 'diary' && view.root.isConnected;
 }
@@ -233,11 +235,11 @@ async function readSearch(view,signal,append) {
   }
 }
 // 分数和小标题：某一天读这一天的；列表读这个月的分（手机里存着，不每次重拉）和今天的标题、分数。都不挡着页面先画出来。
-function readMetaPart(view,signal) {
+function readMetaPart(view,signal,force) {
   const jobs = [];
   if (view.mode === 'day' && view.date) jobs.push(readMeta(view.date,signal));
   if (view.mode === 'list') {
-    jobs.push(readMeta(view.today,signal));
+    jobs.push(readMeta(view.today,signal,{within:force ? 0 : RECENT_MS}));
     if (/^\d{4}-\d{2}$/.test(view.month)) jobs.push(readMonthScores(view.month,view.today,signal));
   }
   return Promise.all(jobs.map(job => job.catch(() => {})));
@@ -250,12 +252,16 @@ async function readView(view,signal,{append,force}) {
     if (currentBook()) await openTexts(shownRows(view));
     if (signal.aborted) return;
     const date = view.mode === 'day' ? view.date : view.today;
-    view.extraJob = date ? readExtra(view,signal,date) : null;
+    // 列表换月份时，今天那一行刚读过就直接用，不再去问，正文先下来。
+    const kept = view.mode === 'list' && !force && view.listExtra?.date === date && Date.now() - view.listExtra.at < RECENT_MS;
+    if (kept) view.extra = view.listExtra.value;
+    view.extraJob = date && !kept ? readExtra(view,signal,date) : null;
     // 手机里有目录就马上画。今天这页连同存下的那份一起画，免得先闪一下空的。
     if (currentBook() && !(view.mode === 'day' && view.date === view.today)) drawView(view);
-    const meta = readMetaPart(view,signal);
+    const meta = readMetaPart(view,signal,force);
     await Promise.all([readBookPart(view,signal,force), view.extraJob, meta]);
     if (signal.aborted) return;
+    if (view.mode === 'list' && view.extraJob && view.fresh) view.listExtra = {date, at:Date.now(), value:view.extra};
     if (!currentBook() && (view.mode === 'list' || !view.date)) throw new Error('没读到日记');
   }
   drawView(view);
@@ -481,7 +487,8 @@ function openPicker(view) {
     wheel.scrollTop = Math.max(0, items.indexOf(on)) * ROW;
     markWheel(wheel);
     let timer;
-    wheel.addEventListener('scroll', () => { clearTimeout(timer); timer = setTimeout(() => markWheel(wheel), 60); }, {passive:true});
+    const settle = () => { if (!wheel.isConnected) return; markWheel(wheel); void warmPicked(view); };
+    wheel.addEventListener('scroll', () => { clearTimeout(timer); timer = setTimeout(settle, 60); }, {passive:true});
     wheel.addEventListener('click', event => {
       const item = event.target.closest('.dj-wheel-item');
       if (item) wheel.scrollTo({top:items.indexOf(item) * ROW, behavior:'smooth'});
@@ -501,6 +508,17 @@ function closePicker(view) {
   sheet.innerHTML = '';
   document.body.classList.remove('dj-picking');
   $('[data-dj="pick"]', view.root)?.focus({preventScroll:true});
+}
+// 滚轮一停就先把那个月、再把那一年的正文取回来，点「确认」时多半已经在手机里了。每篇只取一次。
+async function warmPicked(view) {
+  const month = pickedMonth(view);
+  if (!/^\d{4}-\d{2}$/.test(month) || view.warm === month) return;
+  view.warm = month;
+  const rest = rowsOfYear(month.slice(0,4)).filter(row => !row.date.startsWith(month));
+  try {
+    await loadTexts(rowsOfMonth(month));
+    for (let i = 0; i < rest.length && view.warm === month; i += 100) await loadTexts(rest.slice(i,i + 100));
+  } catch { /* 没取到就等点开时再取。 */ }
 }
 function pickedMonth(view) {
   const sheet = $('.dj-sheet', view.root);
