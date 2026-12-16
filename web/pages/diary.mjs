@@ -108,10 +108,7 @@ function spokenText(item,index,entries,now) {
     return `<div class="dj-body">${body(transcript || item.preview)}<p role="status"><b>${e(warning)}</b>，暂未写入日记。${canPlay(item) ? '请先回听。' : ''}</p>
       <div class="dj-links">${action}<button class="dj-btn" data-dj="transcribe" data-index="${index}">重试转文字</button></div></div>`;
   }
-  // 还在转：前面三条小鱼在转（等过 0.3 秒才出来）。
-  if (status === 'transcribing' || status === 'recording') {
-    return `<div class="dj-body"><p class="hdy-wait">${e(label || '正在转成文字…')}</p></div>`;
-  }
+  if (status === 'transcribing' || status === 'recording') return body(label || '正在转成文字…');
   if (entries.length && !(now && item.audio_store !== 'drive')) {
     // 早晨归档后才确认的原话，在下一次更新之前仍然能看见。
     if (status !== 'done' || !transcript || entries.some(row =>
