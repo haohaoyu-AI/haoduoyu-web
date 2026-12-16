@@ -300,3 +300,98 @@ test('正好 10 分钟：到点切出的最后一小块也交上去，按真实�
   assert.equal(durations.length, 2, '最后那一小块没丢');
   assert.ok(durations[0] + durations[1] > 10 * MIN);
 });
+
+// —— 复核必改 1（12-16）：先存后转。选完（或默认交）先把完整原声存回手机或放进待传队列，再去等转字 ——
+/** 关页面时浏览器会不会先问一句。 */
+const blocksClose = app => {
+  const event = new app.shared.Event('beforeunload', {cancelable: true});
+  app.run('window').dispatchEvent(event);
+  return event.defaultPrevented;
+};
+async function spaceFullAt24s(store) {
+  const app = await page({store});
+  app.shared.Event = app.run('Event');
+  app.run(`install();
+    document.body = {append(el) { shared.notice = el; }};
+    document.createElement = () => ({setAttribute() {}, remove() { shared.notice = null; }});
+    document.getElementById = id => id === 'rl-held-notice' ? shared.notice || null : null;
+    recordingLevel = async () => 0.01; // 有声音（刚过静音线）
+    transcribeBlob = () => new Promise(() => {}); // 转字请求一直没回音`);
+  await tap(app);
+  await app.pass(24000);
+  store.full = true;
+  app.shared.word = '尾';
+  await app.pass(12000);
+  await stop(app);
+  assert.equal(app.run('choice.unsaved.size'), 1, '手机里只有前面一截，整段 36 秒在内存里');
+  assert.equal(blocksClose(app), true, '面板开着：关页面先问');
+  return app;
+}
+const fullCopy = row => row && !row.pick && row.mode === 'note' && row.durationMs >= 35500 && row.blob;
+
+test('先存后转：存满后腾出了空间，默认交以后转字卡着，手机里也已经是完整 36 秒；关掉重开能补全', async () => {
+  const store = memoryDb();
+  const app = await spaceFullAt24s(store);
+  store.full = false;
+  await app.pass(15000, false);
+  assert.equal(app.run('choice'), null, '15 秒按默认交了');
+  const [row] = kept(app);
+  assert.ok(fullCopy(row), '转字还没回来，完整原声已经按随手记存进手机：' + JSON.stringify({pick: row?.pick, mode: row?.mode, ms: row?.durationMs}));
+  assert.equal(app.run('heldRows.size'), 0);
+  assert.equal(blocksClose(app), false, '都存好了，关页面不用拦');
+  assert.equal(app.shared.notice ?? null, null, '不挂「先别关」');
+  // 这时关掉页面再打开：手机里那份整段交上去。
+  const again = await page({store});
+  again.run('paintChoice = () => {}; document.body = {}');
+  await again.run('flushOutbox()');
+  const [body] = registered(again);
+  assert.equal(body.mode, 'note');
+  assert.equal(segPuts(again).length, 1);
+  assert.ok(Number(segPuts(again)[0].duration) >= 35500, '补全 36 秒：' + segPuts(again)[0].duration);
+  assert.ok(segPuts(again)[0].bytes.includes('尾'.repeat(40)), '后 12 秒在');
+  assert.equal(segPuts(again)[0].direct, '1');
+  assert.equal(store.rows.size, 0);
+});
+
+test('先存后转：存满后一直没腾出空间，默认交以后「先别关」一直挂着、关页面一直拦，页面开着最后整段传上去', async () => {
+  const store = memoryDb();
+  const app = await spaceFullAt24s(store);
+  await app.pass(15000, false);
+  assert.equal(app.run('choice'), null);
+  assert.ok(fullCopy(app.run('[...heldRows.values()][0]')), '完整 36 秒在待传队列里');
+  for (const wait of [0, 10500, 20000]) {
+    await app.pass(wait, false);
+    assert.equal(blocksClose(app), true, '等转字的时候关页面也拦（' + wait + ' 毫秒）');
+    assert.ok(app.shared.notice, '「先别关」一直看得到');
+  }
+  await app.pass(20000, false); // 转字超时，交给网站转
+  await app.run('flushOutbox()');
+  const [body] = registered(app);
+  assert.equal(body.mode, 'note');
+  assert.equal(segPuts(app).length, 1);
+  assert.ok(Number(segPuts(app)[0].duration) >= 35500, '整段 36 秒：' + segPuts(app)[0].duration);
+  assert.ok(segPuts(app)[0].bytes.includes('尾'.repeat(40)));
+  assert.equal(app.run('heldRows.size'), 0);
+  assert.equal(app.shared.notice, null, '传完「先别关」收起');
+  assert.equal(blocksClose(app), false, '传完不再拦');
+});
+
+test('先存后转：转字照常回来的，存好以后改写那一行，登记时带上手机转好的字', async () => {
+  const store = memoryDb();
+  const app = await page({store});
+  let answer;
+  app.shared.heard = new Promise(resolve => { answer = resolve; });
+  app.run(`recordingLevel = async () => 0.2; transcribeBlob = () => shared.heard;`);
+  await tap(app);
+  await app.pass(20000);
+  await stop(app);
+  await app.pass(15000, false);
+  assert.ok(kept(app)[0] && !kept(app)[0].pick && kept(app)[0].text === '', '先存进手机，字还没回来');
+  answer('明天开会');
+  await app.settle();
+  assert.equal(kept(app)[0].text, '明天开会');
+  await app.run('flushOutbox()');
+  const [body] = registered(app);
+  assert.deepEqual([body.mode, body.transcript], ['note', '明天开会']);
+  assert.equal(segPuts(app)[0].direct, '1');
+});

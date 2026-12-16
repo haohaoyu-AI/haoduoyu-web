@@ -369,7 +369,7 @@ test('那一条：能写才有，编辑框开着就收；录音库没开时只�
 // 2026-12-16 点一下就录、录完再选：录完出一块面板选种类；10 分钟以内一段的默认随手记、能贴标签，超过的随手记灰掉、默认日记。
 const choiceKit = `init_recording_library(); state.recordingLibrary = true; state.diaryPage = true; loadSheetLabels = async () => {};
   noteLabels = { labels: ['生活', '工作', '读书'], verified: true };
-  var settled = []; setPick = async (id, mode, labels) => { settled.push([id, mode, labels]); return mode; };
+  var settled = []; setPick = async (id, mode, labels, memory, onKept) => { settled.push([id, mode, labels]); onKept(mode); return mode; };
   toast = message => calls.push(['提示', message]); refresh = async () => {}; var sheet = () => document.getElementById('rl-sheet-layer');`;
 
 test('录完再选的面板：三种一排，10 分钟以内一段的默认随手记、能贴标签；超过的随手记灰掉、默认日记', async () => {

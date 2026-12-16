@@ -911,6 +911,44 @@ test('录完再选的随手记：转写正常的直接进碎碎念，字太少�
   assert.equal(oldRule.data.confirmation,null,'按住说话的老规则不变（不带新标记）');
 });
 
+test('录完再选的随手记：整条只剩片尾常用字词的等确认，两条转字路径都管；带实际内容的照旧直接进',async t=>{
+  const app=await fixture(t),session=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  let heard='';
+  const ai=fakeAi();
+  const fetch=async(url,init)=>String(url).includes('/audio/transcriptions')?Response.json({text:heard}):ai.fetch(url,init);
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audioDb(),
+    REVIEW_AI_FETCH:fetch,OPENAI_API_KEY:'synthetic-transcription-key'};
+  const call=async(path,{method='GET',json,raw,headers={}}={})=>{
+    const h={...headers,Cookie:session.cookie,'X-CSRF-Token':session.csrfToken,Origin:app.origin};
+    if(json!==undefined)h['Content-Type']='application/json';
+    const response=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,headers:h,body:json!==undefined?JSON.stringify(json):raw}),env);
+    const parsed=await response.json();
+    return {status:response.status,data:parsed?.data};
+  };
+  // way：'server' 网站转字；'phone' 手机转好随登记带上。音量 0.003：刚过静音线。
+  const note=async(way,text,durationMs)=>{
+    const id=randomUUID();heard=way==='server'?text:'不该用到网站转的字';
+    assert.equal((await call('/recordings',{method:'POST',json:{id,mode:'note',source:'web',started_at:Date.now(),...(way==='phone'?{transcript:text}:{})}})).status,200);
+    const put=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.alloc(80,7),
+      headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':String(durationMs),'X-Segment-Max-Rms':'0.003','X-Note-Direct':'1'}});
+    assert.equal(put.status,200);
+    const entry=await app.db.prepare('SELECT text FROM matrix_note_entries WHERE id=?').bind(id).first();
+    return {data:put.data,entry};
+  };
+  for(const way of ['server','phone']) {
+    for(const [text,durationMs] of [['感谢大家的观看！',8500],['谢谢大家收看',20000],['谢谢观看，我们下期再见！',24000],['谢谢收听，欢迎订阅、点赞、关注。',9000]]) {
+      const held=await note(way,text,durationMs);
+      assert.equal(held.data.confirmation,'save-note',way+'「'+text+'」等确认');assert.equal(held.entry,null,way+'「'+text+'」没进碎碎念');
+      assert.equal(held.data.audio_bytes,80,'原声留着');
+    }
+    for(const text of ['好的','买菜','明天开会','谢谢老王帮我修好了自行车']) {
+      const ok=await note(way,text,3000);
+      assert.equal(ok.data.confirmation,null,way+'「'+text+'」直接进');assert.equal(ok.entry?.text,text);
+    }
+  }
+});
+
 test('manual transcription retry still works after automatic attempts are used up',async t=>{
   const app=await fixture(t),session=await app.login();
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;

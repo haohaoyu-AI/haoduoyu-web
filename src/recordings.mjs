@@ -470,12 +470,13 @@ function unconfirmedOutro(segments,transcript) {
 }
 // 录完再选的随手记能不能不经确认直接进碎碎念：音量没测到或低于静音线、每分钟不到 8 个字（10 秒以上）、
 // 整句是常见片尾套话（谢谢观看、谢谢大家……），都算拿不准。按住说话的老规则不走这里。
-const DIRECT_OUTRO=/^(?:谢谢(?:大家|观看|收看|收听|你们)?|感谢(?:大家|观看|收看|收听)|请?(?:不吝)?点赞订阅.*|字幕由.{1,32}提供|(?:我们)?下期再见)$/u;
+// 片尾常用字词：整条字去掉标点、再去掉这些，什么都不剩的（「感谢大家的观看」「谢谢观看，我们下期再见」）多半是没说话时转出来的片尾话，等本人确认。
+const DIRECT_OUTRO_PIECES=/字幕由.{1,32}?提供|请?(?:不吝)?点赞订阅.*|谢谢|感谢|多谢|大家|各位|朋友们|你们|我们|的|了|观看|收看|收听|观赏|下期|下次|再见|拜拜|订阅|点赞|关注|转发|分享|支持|欢迎|本期|节目|视频|频道/gu;
 function directNoteDoubt(request,transcript,heard) {
   const level=request?.headers?.get('x-segment-max-rms'),rms=Number(level);
   if(level===null||level===undefined||!Number.isFinite(rms)||rms<SILENCE_RMS)return true;
   const words=transcript.replace(/\[\d{1,3}:\d{2}(?::\d{2})?\]/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
-  if(DIRECT_OUTRO.test(words))return true;
+  if(words&&!words.replace(DIRECT_OUTRO_PIECES,''))return true;
   const chars=speechCharacters(transcript,1000);
   return heard>=10_000&&chars*60_000<8*heard;
 }

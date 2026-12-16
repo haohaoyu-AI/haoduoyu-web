@@ -16504,12 +16504,17 @@ async function settleKind(c) {
   document.getElementById("rl-sheet-layer")?.remove();
   const mode = c.mode === "note" && !c.eligible ? "diary" : c.mode;
   settling.add(c.id);
+  if (c.unsaved?.size) keepingPicks.add(c.id);
+  const kept = (done3) => {
+    keepingPicks.delete(c.id);
+    toast2(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[done3], heldFor(c.id));
+  };
   try {
-    await setPick(c.id, mode, mode === "note" ? sheetLabelList(c.labels) : [], [...c.unsaved?.values() || []]);
-    toast2(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[mode], heldFor(c.id));
+    await setPick(c.id, mode, mode === "note" ? sheetLabelList(c.labels) : [], [...c.unsaved?.values() || []], kept);
   } catch {
     toast2("录音留在这台设备上了，下次打开再交给网站。", true);
   } finally {
+    keepingPicks.delete(c.id);
     settling.delete(c.id);
     if (c.session) letTakeGo(c.session);
   }
@@ -17577,28 +17582,19 @@ async function pickRows(recordingId) {
 async function setStage(recordingId, stage) {
   for (const row of await pickRows(recordingId)) if (row.pick) await outboxPut({ ...row, pick: stage });
 }
-async function setPick(recordingId, mode, labels4 = [], memory2 = []) {
+async function setPick(recordingId, mode, labels4 = [], memory2 = [], onKept = () => {
+}) {
   const byId = new Map((await pickRows(recordingId).catch(() => [])).map((row) => [row.id, row]));
   for (const row of memory2) byId.set(row.id, row);
   const rows2 = [...byId.values()].sort((a, b) => a.seq - b.seq);
   if (mode === "note" && pickDefault(rows2) !== "note") mode = "diary";
-  let text = "", noSpeech = false;
-  if (mode === "note" && rows2[0]) {
-    const one = rows2[0];
-    if (one.level === null || one.level === void 0) one.level = await recordingLevel(one.blob).catch(() => void 0);
-    if (typeof one.level === "number" && one.level < SILENCE_RMS) noSpeech = true;
-    else if (typeof one.level === "number" && (one.durationMs || 0) <= 55e3) {
-      try {
-        text = await inTime(REGISTER_MS, () => transcribeBlob(one.blob, one.durationMs || 1));
-        noSpeech = text === "";
-      } catch {
-      }
-    }
-  }
+  const kept = [];
   for (const row of rows2) {
     const { pick, refused, ...rest } = row;
     if (!pick) continue;
-    await putOrHold(mode === "note" ? { ...rest, mode, title: clip(text || "随手记", 40), text, noSpeech, direct: true, ...labels4.length ? { labels: labels4 } : {} } : { ...rest, mode });
+    const next = mode === "note" ? { ...rest, mode, title: "随手记", text: "", noSpeech: false, direct: true, ...labels4.length ? { labels: labels4 } : {} } : { ...rest, mode };
+    kept.push(next);
+    await putOrHold(next);
   }
   const finish = { id: recordingId + ":finish", recordingId, finish: true, localOnly: false, ...rows2[0]?.owner ? { owner: rows2[0].owner } : {} };
   if (mode === "note") {
@@ -17606,7 +17602,25 @@ async function setPick(recordingId, mode, labels4 = [], memory2 = []) {
     await outboxDelete(finish.id).catch(() => {
     });
   } else await putOrHold(finish);
+  paintHeldNotice();
+  onKept(mode);
+  if (mode === "note" && kept[0]) await fillNoteText(kept[0]);
   return mode;
+}
+async function fillNoteText(row) {
+  let level = row.level, text = "", noSpeech = false;
+  if (level === null || level === void 0) level = await recordingLevel(row.blob).catch(() => void 0);
+  if (typeof level === "number" && level < SILENCE_RMS) noSpeech = true;
+  else if (typeof level === "number" && (row.durationMs || 0) <= 55e3) {
+    try {
+      text = await inTime(REGISTER_MS, () => transcribeBlob(row.blob, row.durationMs || 1));
+      noSpeech = text === "";
+    } catch {
+    }
+  }
+  if (level === row.level && !text && !noSpeech) return;
+  await putOrHold({ ...row, level, title: clip(text || "随手记", 40), text, noSpeech });
+  paintHeldNotice();
 }
 async function putOrHold(row) {
   try {
@@ -17622,8 +17636,27 @@ async function storeHeld() {
       await outboxPut(row);
       heldRows.delete(row.id);
     } catch {
+      break;
+    }
+  }
+  paintHeldNotice();
+}
+function paintHeldNotice() {
+  try {
+    let bar = document.getElementById("rl-held-notice");
+    if (!heldRows.size) {
+      bar?.remove();
       return;
     }
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "rl-held-notice";
+      bar.className = "rl-held-notice";
+      bar.setAttribute("role", "alert");
+      bar.textContent = "手机空间不够，有录音还在这个页面里没存好，先别关。腾出空间或传完后这条会自己消失。";
+      document.body.append(bar);
+    }
+  } catch {
   }
 }
 async function resolvePicks(rows2) {
@@ -17737,7 +17770,7 @@ async function rowsToSend(retry) {
     });
     rows2 = (await outboxReady().catch(() => [])).filter((row) => !row.pick);
   }
-  rows2 = [...rows2.filter((row) => !heldRows.has(row.id)), ...[...heldRows.values()].filter((row) => !row.finish)];
+  rows2 = [...rows2.filter((row) => !heldRows.has(row.id)), ...[...heldRows.values()].filter((row) => !row.finish)].filter((row) => !settling.has(row.recordingId));
   for (const row of rows2) {
     if (row.finish || row.refused && row.recordingId !== retry) continue;
     const step = uploadProgress.get(row.recordingId) || { done: 0, total: 0 };
@@ -17814,9 +17847,11 @@ async function sendOutbox(retry = "") {
         row.owner,
         row.direct
       );
-      if (heldRows.delete(row.id)) await outboxDelete(row.id).catch(() => {
-      });
-      else await outboxDelete(row.id);
+      if (heldRows.delete(row.id)) {
+        paintHeldNotice();
+        await outboxDelete(row.id).catch(() => {
+        });
+      } else await outboxDelete(row.id);
       busySince.delete(row.id);
       sent++;
       const step = uploadProgress.get(row.recordingId);
@@ -18218,7 +18253,7 @@ function install() {
     if (rec) void keepSlice(rec);
   });
   window.addEventListener("beforeunload", (event) => {
-    if (heldRows.size || rec?.unsaved?.size || choice?.unsaved?.size) {
+    if (mustStay()) {
       event.preventDefault();
       event.returnValue = "";
     }
@@ -18227,7 +18262,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, settling, pickDefault, heldRows, SPACE_HELD, heldFor, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -18336,6 +18371,8 @@ var init_recording_library = __esm({
     heldRows = /* @__PURE__ */ new Map();
     SPACE_HELD = "手机空间不够：这条正在直接上传，传完之前先别关这个页面。";
     heldFor = (recordingId) => [...heldRows.values()].some((row) => row.recordingId === recordingId);
+    keepingPicks = /* @__PURE__ */ new Set();
+    mustStay = () => Boolean(heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
     uploadProgress = /* @__PURE__ */ new Map();
     flushing = Promise.resolve();
     againTimer = 0, againMs = 2e4;

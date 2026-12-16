@@ -1154,11 +1154,13 @@ async function settleKind(c) {
   document.getElementById('rl-sheet-layer')?.remove();
   const mode = c.mode === 'note' && !c.eligible ? 'diary' : c.mode;
   settling.add(c.id);
+  if (c.unsaved?.size) keepingPicks.add(c.id);
+  const kept = done => { keepingPicks.delete(c.id); toast(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[done], heldFor(c.id)); };
   try {
-    await setPick(c.id, mode, mode === 'note' ? sheetLabelList(c.labels) : [], [...(c.unsaved?.values() || [])]);
-    toast(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[mode], heldFor(c.id));
+    await setPick(c.id, mode, mode === 'note' ? sheetLabelList(c.labels) : [], [...(c.unsaved?.values() || [])], kept);
   } catch { toast('录音留在这台设备上了，下次打开再交给网站。', true); }
   finally {
+    keepingPicks.delete(c.id);
     settling.delete(c.id);
     if (c.session) letTakeGo(c.session);
   }
@@ -2065,34 +2067,43 @@ async function setStage(recordingId, stage) {
 const pickDefault = rows => rows.length === 1 && (rows[0].durationMs || 0) <= LIMITS.note ? 'note' : 'diary';
 /** 定了种类：每段改成这一种。随手记只有一段：55 秒以内先在这台设备上转字（快，转好的直接进碎碎念）。
  *  memory：手机存不进去、还留在内存里的段（同一段以内存里那份为准，它更完整）。改好的写回手机；还写不进去就留在内存里直接传。 */
-async function setPick(recordingId, mode, labels = [], memory = []) {
+async function setPick(recordingId, mode, labels = [], memory = [], onKept = () => {}) {
   const byId = new Map((await pickRows(recordingId).catch(() => [])).map(row => [row.id, row]));
   for (const row of memory) byId.set(row.id, row);
   const rows = [...byId.values()].sort((a, b) => a.seq - b.seq);
   if (mode === 'note' && pickDefault(rows) !== 'note') mode = 'diary';
-  let text = '', noSpeech = false;
-  if (mode === 'note' && rows[0]) {
-    const one = rows[0];
-    // 音量没量到的先复测一遍；量出来是静音、或还是量不出来，都不在这里转字，交给网站判断（拿不准的会等本人确认）。
-    if (one.level === null || one.level === undefined) one.level = await recordingLevel(one.blob).catch(() => undefined);
-    if (typeof one.level === 'number' && one.level < SILENCE_RMS) noSpeech = true;
-    else if (typeof one.level === 'number' && (one.durationMs || 0) <= 55000) {
-      try { text = await inTime(REGISTER_MS, () => transcribeBlob(one.blob, one.durationMs || 1)); noSpeech = text === ''; }
-      catch { /* 转不了就交给网站转 */ }
-    }
-  }
+  // 先存：完整原声按选好的种类写回手机（写不进就留在内存待传队列里），再去等转字。等字的时候关掉页面也不丢。
+  const kept = [];
   for (const row of rows) {
     // 退回旧版时旧页面不认识 pick，会去登记、被网站拒收（refused）；这里定了种类，重新交一次。
     const { pick, refused, ...rest } = row;
     if (!pick) continue;
-    await putOrHold(mode === 'note'
-      ? { ...rest, mode, title: clip(text || '随手记', 40), text, noSpeech, direct: true, ...(labels.length ? { labels } : {}) }
-      : { ...rest, mode });
+    const next = mode === 'note' ? { ...rest, mode, title: '随手记', text: '', noSpeech: false, direct: true, ...(labels.length ? { labels } : {}) }
+      : { ...rest, mode };
+    kept.push(next);
+    await putOrHold(next);
   }
   const finish = { id: recordingId + ':finish', recordingId, finish: true, localOnly: false, ...(rows[0]?.owner ? { owner: rows[0].owner } : {}) };
   if (mode === 'note') { heldRows.delete(finish.id); await outboxDelete(finish.id).catch(() => {}); } // 随手记不用收尾
   else await putOrHold(finish);
+  paintHeldNotice();
+  onKept(mode);
+  if (mode === 'note' && kept[0]) await fillNoteText(kept[0]);
   return mode;
+}
+/** 随手记存好以后再转字：55 秒以内、有声音的先在这台设备上转（快，转好的直接进碎碎念），转好了改写那一行。
+ *  音量没量到的先复测；量出来是静音、或还是量不出来，都不在这里转，交给网站判断（拿不准的会等本人确认）。 */
+async function fillNoteText(row) {
+  let level = row.level, text = '', noSpeech = false;
+  if (level === null || level === undefined) level = await recordingLevel(row.blob).catch(() => undefined);
+  if (typeof level === 'number' && level < SILENCE_RMS) noSpeech = true;
+  else if (typeof level === 'number' && (row.durationMs || 0) <= 55000) {
+    try { text = await inTime(REGISTER_MS, () => transcribeBlob(row.blob, row.durationMs || 1)); noSpeech = text === ''; }
+    catch { /* 转不了就交给网站转 */ }
+  }
+  if (level === row.level && !text && !noSpeech) return;
+  await putOrHold({ ...row, level, title: clip(text || '随手记', 40), text, noSpeech });
+  paintHeldNotice();
 }
 // 手机存不进去、选好种类以后的段（和收尾标记）：留在内存里，补传时直接传；手机又能存了就存回去。
 // 还有这种的时候关页面会先问一句；真关掉了只能丢这一部分，前面存进手机的照样补传。
@@ -2104,8 +2115,24 @@ async function putOrHold(row) {
 }
 async function storeHeld() {
   for (const row of [...heldRows.values()]) {
-    try { await outboxPut(row); heldRows.delete(row.id); } catch { return; }
+    try { await outboxPut(row); heldRows.delete(row.id); } catch { break; }
   }
+  paintHeldNotice();
+}
+// 选好种类到存好之间（keepingPicks）、还有声音只在内存里（heldRows）：关页面先问一句，屏幕上一直挂着「先别关」。
+const keepingPicks = new Set();
+const mustStay = () => Boolean(heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
+function paintHeldNotice() {
+  try {
+    let bar = document.getElementById('rl-held-notice');
+    if (!heldRows.size) { bar?.remove(); return; }
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'rl-held-notice'; bar.className = 'rl-held-notice'; bar.setAttribute('role', 'alert');
+      bar.textContent = '手机空间不够，有录音还在这个页面里没存好，先别关。腾出空间或传完后这条会自己消失。';
+      document.body.append(bar);
+    }
+  } catch { /* 没有页面（测试、后台）就不画 */ }
 }
 /** 补传时碰上还没选种类的：录到一半被收掉的，问一次；问过不选的，按默认交（10 分钟以内一段的进碎碎念，其余进当天日记）。 */
 async function resolvePicks(rows) {
@@ -2207,7 +2234,8 @@ async function rowsToSend(retry) {
     await resolvePicks(rows).catch(() => {});
     rows = (await outboxReady().catch(() => [])).filter(row => !row.pick);
   }
-  rows = [...rows.filter(row => !heldRows.has(row.id)), ...[...heldRows.values()].filter(row => !row.finish)];
+  rows = [...rows.filter(row => !heldRows.has(row.id)), ...[...heldRows.values()].filter(row => !row.finish)]
+    .filter(row => !settling.has(row.recordingId)); // 正在定种类、等转字的：改写完再传
   for (const row of rows) {
     if (row.finish || row.refused && row.recordingId !== retry) continue;
     const step = uploadProgress.get(row.recordingId) || { done: 0, total: 0 };
@@ -2263,7 +2291,7 @@ async function sendOutbox(retry = '') {
       if (uploadProgress.has(row.recordingId)) showProgress(row.recordingId);
       const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner,
         row.direct);
-      if (heldRows.delete(row.id)) await outboxDelete(row.id).catch(() => {}); // 只在内存里的：手机里多半没有这一行
+      if (heldRows.delete(row.id)) { paintHeldNotice(); await outboxDelete(row.id).catch(() => {}); } // 只在内存里的：手机里多半没有这一行
       else await outboxDelete(row.id);
       busySince.delete(row.id);
       sent++;
@@ -2540,7 +2568,7 @@ export function install() {
   window.addEventListener('pagehide', () => { if (rec) void keepSlice(rec); });
   // 有声音只在内存里（手机存不进去）：关页面前浏览器先问一句。
   window.addEventListener('beforeunload', event => {
-    if (heldRows.size || rec?.unsaved?.size || choice?.unsaved?.size) { event.preventDefault(); event.returnValue = ''; }
+    if (mustStay()) { event.preventDefault(); event.returnValue = ''; }
   });
   window.addEventListener('resize', applyDetailChrome);
   const root = document.querySelector('#daily-notes');

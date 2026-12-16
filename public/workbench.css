@@ -1717,6 +1717,7 @@ body.floating-workbench {
 .rl-after .rl-sheet-head h2 { font-variant-numeric:tabular-nums; }
 .rl-after-note { margin:0; font-size:14.5px; line-height:1.6; color:var(--color-success); }
 .rl-after-note.is-warn { padding:9px 12px; border-radius:12px; background:var(--color-warning-muted); color:var(--color-warning); font-weight:600; }
+.rl-held-notice { position:fixed; left:12px; right:12px; top:calc(env(safe-area-inset-top, 0px) + 10px); z-index:90; max-width:560px; margin:0 auto; padding:10px 14px; border-radius:12px; border:1px solid rgba(176,112,30,.3); background:var(--color-warning-muted); color:var(--color-warning); font-weight:600; box-shadow:0 6px 18px rgba(0,0,0,.08); }
 .rl-kind:disabled { opacity:.5; cursor:default; }
 .rl-after .rl-take-foot { flex-direction:column; align-items:stretch; gap:10px; }
 .rl-after .rl-take-foot .btn { width:100%; justify-content:center; min-height:48px; font-size:16px; }
