@@ -14621,7 +14621,9 @@ function spokenText(item, index, entries, now) {
     return `<div class="dj-body">${body2(transcript || item.preview)}<p role="status"><b>${e(warning)}</b>，暂未写入日记。${canPlay(item) ? "请先回听。" : ""}</p>
       <div class="dj-links">${action}<button class="dj-btn" data-dj="transcribe" data-index="${index}">重试转文字</button></div></div>`;
   }
-  if (status === "transcribing" || status === "recording") return body2(label || "正在转成文字…");
+  if (status === "transcribing" || status === "recording") {
+    return `<div class="dj-body"><p class="hdy-wait">${e(label || "正在转成文字…")}</p></div>`;
+  }
   if (entries.length && !(now && item.audio_store !== "drive")) {
     if (status !== "done" || !transcript || entries.some((row) => row.body.replaceAll("\\u002d", "-").includes(item.id) || diaryText(row.body).includes(transcript.trim()))) return "";
   }
@@ -15703,15 +15705,24 @@ function itemTitle(item) {
   if (item.mode === "note") return item.preview || "随手记";
   return "长录音";
 }
+function fishIcon(item, on) {
+  const key = item.id || "";
+  if (!on) {
+    fishSince.delete(key);
+    return "";
+  }
+  if (!fishSince.has(key)) fishSince.set(key, Date.now());
+  return Date.now() - fishSince.get(key) < 300 ? "fish-new" : "fish";
+}
 function tagsFor(item, detail = false) {
   const label = state.diaryPage && item.mode === "diary" && !item.category && item.drive_state === "done" && item.status === "done" && !item.deleted_at ? "已存 Drive" : recordingMessage(item.status_label);
   const bad = item.status === "failed" || label.includes("没转") || label.includes("还没传");
   const wait = !bad && (item.status === "recording" || item.status === "transcribing" || item.status === "organizing" || label.startsWith("已存好，之后"));
-  const tags = [];
+  const tags = [], fish = fishIcon(item, wait && label.startsWith("正在"));
   if (label) {
     let text = label;
     if (detail && item.mode === "long" && !item.readOnly && item.status === "done") text = "AI 整理好了（要点 · 提纲 · 金句）";
-    tags.push([bad ? "bad" : wait ? "wait" : "ok", bad ? "alert" : wait ? "clock" : "check", text]);
+    tags.push([bad ? "bad" : wait ? "wait" : "ok", bad ? "alert" : fish || (wait ? "clock" : "check"), text]);
   }
   if (item.mode === "long" && item.status === "done" && item.drive_state === "pending") tags.push(["wait", "cloud", "等待存入 Drive"]);
   if (item.drive_state === "done" && item.mode === "long" && !item.category) {
@@ -15721,7 +15732,7 @@ function tagsFor(item, detail = false) {
   return tags;
 }
 function tagHtml(tags) {
-  return tags.map(([kind, name, text]) => `<span class="rl-tag ${kind}">${icon2(name, 13, 2.4)}${esc(text)}</span>`).join("");
+  return tags.map(([kind, name, text]) => `<span class="rl-tag ${kind}">${name.startsWith("fish") ? `<span class="hdy-wait is-icon${name === "fish-new" ? " is-new" : ""}" aria-hidden="true"></span>` : icon2(name, 13, 2.4)}${esc(text)}</span>`).join("");
 }
 function modeChip(mode) {
   const [name, mark] = MODES[mode] || MODES.note;
@@ -15954,7 +15965,7 @@ function paintList(withDetail = true) {
   const desktop = wide();
   const groups = visibleGroups();
   if (!ui.loaded && !phoneRows.length) {
-    list2.innerHTML = '<p class="rl-note">正在读取录音库…</p>';
+    list2.innerHTML = '<p class="rl-note hdy-wait" role="status">正在读取录音库…</p>';
   } else if (ui.deleted && ui.readError) {
     list2.innerHTML = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
   } else if (state.diaryPage && !ui.deleted) {
@@ -16090,7 +16101,7 @@ function tabsHtml(detail) {
     ${organized.outline?.length ? `<div class="rl-sec"><h3>提纲<small>${hint2}</small></h3>
       <ul class="rl-outline">${organized.outline.map((item) => `<li>${timeLink(detail, item.at)}${esc(item.text)}</li>`).join("")}</ul></div>` : ""}
     ${organized.quotes?.length ? `<div class="rl-sec"><h3>金句</h3>
-      ${organized.quotes.map((quote) => `<p class="rl-quote">${esc(quote)}</p>`).join("")}</div>` : ""}` : `<p class="rl-note">${detail.status === "organizing" ? "正在整理。" : "录完才会整理。"}</p>`;
+      ${organized.quotes.map((quote) => `<p class="rl-quote">${esc(quote)}</p>`).join("")}</div>` : ""}` : detail.status === "organizing" ? '<p class="rl-note hdy-wait" role="status">正在整理。</p>' : '<p class="rl-note">录完才会整理。</p>';
   const text = `<div class="rl-transcript">${detail.readOnly && !/\[\d{1,3}:\d{2}/.test(detail.transcript || "") ? "" : `<p class="rl-note">${hint2}</p>`}
     ${transcriptBody(detail)}</div>`;
   return `<div class="segmented rl-tabs">
@@ -18355,7 +18366,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -18434,6 +18445,7 @@ var init_recording_library = __esm({
     detailController = null, renameSignal = null;
     recordingOwner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id, state.me?.publicBusiness]);
     lecture = null, phoneRows = [], openingLecture = false;
+    fishSince = /* @__PURE__ */ new Map();
     tabbed = (detail) => detail.mode === "long" || detail.readOnly;
     playbackWait = /* @__PURE__ */ new WeakMap();
     FLUSH_WAIT_MS = 1500;
@@ -28991,7 +29003,11 @@ function voicePaint() {
   const tap = Boolean(voiceSession.tap && !voiceSession.saving), clock4 = box.querySelector(".app-voice-clock");
   clock4.hidden = !tap;
   clock4.textContent = tap ? "● " + voiceRecorded(voiceSession) : "";
-  box.querySelector(".app-voice-state").textContent = voiceHint(voiceSession, ready, tap);
+  const hint2 = box.querySelector(".app-voice-state");
+  hint2.textContent = voiceHint(voiceSession, ready, tap);
+  const hintWait = !voiceSession.cancelling && (Boolean(voiceSession.saving) || !ready);
+  hint2.classList?.toggle?.("hdy-wait", hintWait);
+  hint2.classList?.toggle?.("is-text", hintWait);
   const textLine = box.querySelector(".app-voice-text"), words = voiceSession.text() || voiceSession.preview || "";
   const newWords = textLine.textContent !== words;
   if (voiceSession.text()) stopPhonePreview(voiceSession);
@@ -29964,17 +29980,22 @@ function paintNativeUploads() {
     panel2.setAttribute("role", "status");
     document.body.append(panel2);
   }
+  const wasShown = !panel2.hidden && panel2.childElementCount > 0;
   panel2.hidden = !!voiceSession || !rows2.length;
+  if (panel2.hidden) {
+    panel2.replaceChildren();
+    return;
+  }
+  const waiting = rows2.some((row) => row.awaitingAudio) ? "正在保存录音…" : failed ? "" : transcriptionHint(rows2.at(-1).duration);
+  const shown2 = panel2.childElementCount === 1 ? panel2.firstElementChild : null;
+  if (waiting && shown2?.classList?.contains?.("hdy-wait") && shown2.textContent === waiting) return;
   panel2.replaceChildren();
-  if (panel2.hidden) return;
-  if (rows2.some((row) => row.awaitingAudio)) {
-    panel2.append(voiceEl("p", "app-voice-state", "正在保存录音…"));
+  if (waiting && !wasShown) panel2.classList?.add?.("is-wait");
+  if (waiting) {
+    panel2.append(voiceEl("p", "app-voice-state hdy-wait is-now", waiting));
     return;
   }
-  if (!failed) {
-    panel2.append(voiceEl("p", "app-voice-state", transcriptionHint(rows2.at(-1).duration)));
-    return;
-  }
+  panel2.classList?.remove?.("is-wait");
   const message2 = nativeFailures.get(failed.id);
   if (message2) panel2.append(voiceEl("p", "app-voice-state", message2));
   const retry = voiceEl("button", "btn primary app-voice-retry", "点这里重试");
