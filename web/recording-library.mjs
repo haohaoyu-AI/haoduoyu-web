@@ -1574,8 +1574,6 @@ function savedOffline(error) {
   return error;
 }
 async function transcribeBlob(blob, durationMs) {
-  // 刚打开、身份还没核实完时没有登录凭据，先等核实。
-  if (!Object.keys(authHeaders()).length) await runtime.booting;
   const res = await recordingFetch('/api/v1/speech/transcribe', {
     method: 'POST', credentials: 'same-origin',
     headers: { Accept: 'application/json', 'Content-Type': contentTypeOf(blob), 'X-Audio-Duration-Ms': String(Math.max(1, durationMs)), ...authHeaders() },

@@ -167,7 +167,7 @@ test('核实前：公开内容直接读，别的先排队，核实完自动继�
 
 const flagOn=async()=>({enabled:true,diaryPage:true});
 const refused=status=>Object.assign(new Error('暂时不行'),{status});
-test('账号列表报错：身份已核实就留着当前页面，正在打的字不会被报错页换掉；没核实过的，用得到账号列表的页面照旧报打不开',async()=>{
+test('账号列表报错：身份已核实就留着当前页面，正在打的字不会被报错页换掉；没核实过的照旧报打不开',async()=>{
   for(const accounts of [saved.accounts,[]]) {
     const app=page({saved:{...saved,accounts}});
     app.context.fakeApi=async path=>{
@@ -179,12 +179,10 @@ test('账号列表报错：身份已核实就留着当前页面，正在打的�
     assert.deepEqual([app.context.painted.length,app.context.errors.length],[1,0]);
     assert.equal(app.run('state.accounts.length'),accounts.length);
   }
-  for(const [opened,result] of [['review',[0,1]],['todos',[1,0]],['notes',[1,0]]]) {
-    const fresh=page({href:'http://localhost/?page='+opened});
-    fresh.context.fakeApi=async path=>{if(path==='/auth/me')return me;if(path==='/recordings/enabled')return flagOn();throw refused(503);};
-    fresh.run('api=fakeApi');await fresh.run('init()');
-    assert.deepEqual([fresh.context.painted.length,fresh.context.errors.length],result,'待办和碎碎念用不到账号列表，不等它');
-  }
+  const fresh=page({href:'http://localhost/?page=todos'});
+  fresh.context.fakeApi=async path=>{if(path==='/auth/me')return me;if(path==='/recordings/enabled')return flagOn();throw refused(503);};
+  fresh.run('api=fakeApi');await fresh.run('init()');
+  assert.deepEqual([fresh.context.painted.length,fresh.context.errors.length],[0,1]);
   const out=page({saved});
   out.context.fakeApi=async path=>{if(path==='/auth/me')return me;if(path==='/recordings/enabled')return flagOn();throw refused(401);};
   out.run('api=fakeApi;useSavedOfflineIdentity=async()=>true');await out.run('init()');
@@ -262,7 +260,7 @@ test('身份请求收到代理的错误页：什么格式都和网站一时出�
   for(const [status,kept] of [[502,502],[503,503],[403,undefined],[200,undefined]])for(const known of [true,false]) {
     const app=page({saved});app.context.known=known;
     app.context.fetch=async()=>new Response('<h1>Bad Gateway</h1>',{status,headers:{'content-type':'text/html'}});
-    app.context.fakeApi=path=>path==='/recordings/enabled'?flagOn():app.run('sendToSite')(path);
+    app.context.fakeApi=path=>path==='/recordings/enabled'?flagOn():app.run('apiNetwork')(path);
     app.run('api=fakeApi;useSavedOfflineIdentity=async()=>known');
     const error=await app.run("apiNetwork('/auth/me')").catch(value=>value);
     assert.deepEqual([error.status,error.notFromSite],[kept,true]);

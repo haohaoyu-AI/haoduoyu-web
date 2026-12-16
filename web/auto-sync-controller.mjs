@@ -1,9 +1,7 @@
 import {createAutoSync} from "./core/auto-sync.mjs";
 import {paintSyncStatus} from "./ui/sync-status.mjs";
 import {parseRetryAfter, retryAfterDelay} from "./core/retry-after.mjs";
-import {runtime, state} from "./core/state.mjs";
-import {withinTime} from "./core/local-first.mjs";
-import {markPageBehind, onPageReads, pageReadState} from "./core/page-reads.mjs";
+import {state} from "./core/state.mjs";
 import {syncBusy, syncVisiblePage} from "./controller.mjs";
 
 let ticker = 0;
@@ -12,9 +10,7 @@ async function readMarker() {
   if (!state.me) return undefined;
   let response;
   try {
-    // 一直没回应也要有个头，不然网络恢复了这里还卡着，页面不会补核对。
-    response = await withinTime(signal => fetch("/api/v1/sync-marker", {credentials:"same-origin", cache:"no-store", signal,
-      headers:{Accept:"application/json"}}), 30000);
+    response = await fetch("/api/v1/sync-marker", {credentials:"same-origin", cache:"no-store", headers:{Accept:"application/json"}});
   } catch { throw new Error("offline"); }
   if (!response.ok) {
     const wait = response.status === 429 ? retryAfterDelay(parseRetryAfter(response.headers.get("Retry-After"), Date.now())) : 0;
@@ -27,11 +23,10 @@ async function readMarker() {
 export function startAutoSync() {
   const sync = createAutoSync({
     window, document, readMarker, timers: globalThis,
-    refresh: syncVisiblePage, reads: () => ({...pageReadState(), ...(runtime.booting ? {open: true} : {})}), markBehind: markPageBehind,
+    refresh: syncVisiblePage,
     editing: () => Boolean(state.me) && syncBusy(),
     onStatus: paintSyncStatus,
   });
-  onPageReads(event => sync.pageRead(event));
   // "3 分钟前已同步" ages on its own while the window stays open; no network.
   const tick = () => {
     clearTimeout(ticker); ticker = 0;

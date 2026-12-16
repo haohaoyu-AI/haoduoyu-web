@@ -22,7 +22,7 @@ async function saveDiaryTitle(session) {
     p.attempt??={title,version:p.version,save_id:session.uuid()};
     const data=checked(await session.request('/diary-titles/'+day,{method:'PUT',body:p.attempt,suppressAuthRedirect:true}),day);
     if(session.active(who,day,p)) {
-      p.base=data.title;p.draft=data.title;p.version=data.version;p.attempt=null;p.status='已保存';session.keep(day,data.title);
+      p.base=data.title;p.draft=data.title;p.version=data.version;p.attempt=null;p.status='已保存';
     }
   } catch(error) {
     if(!session.active(who,day,p))return;
@@ -42,7 +42,7 @@ async function saveDiaryTitle(session) {
 }
 
 // Drafts are scoped to the current login, kept per day, and never written to shared browser storage.
-export function createDiaryTitleController({identity,date,visible,isGuest,root,onLogin,uuid=()=>crypto.randomUUID(),request=apiNetwork,keep=()=>{}}) {
+export function createDiaryTitleController({identity,date,visible,isGuest,root,onLogin,uuid=()=>crypto.randomUUID(),request=apiNetwork}) {
   let owner, pages=new Map();
   function page(day) {
     const current=identity();
@@ -64,7 +64,7 @@ export function createDiaryTitleController({identity,date,visible,isGuest,root,o
     field.disabled=!value.loaded||value.saving||locked;
     button.disabled=field.disabled||value.draft.trim()===value.base;
     const status=node.querySelector('[role=status]');
-    const message=guest?'':value.denied?'仅网站所有者可填写':(value.status==='已保存'?'':value.status)||(!value.loaded&&value.loading&&!value.base?'正在读取…':'');
+    const message=guest?'':value.denied?'仅网站所有者可填写':(value.status==='已保存'?'':value.status)||(!value.loaded&&value.loading?'正在读取…':'');
     if(status.textContent!==message)status.textContent=message;
   }
   const get=day=>request('/diary-titles/'+day,{suppressAuthRedirect:true});
@@ -89,7 +89,7 @@ export function createDiaryTitleController({identity,date,visible,isGuest,root,o
           p.attempt=null;
           p.status='另一处已更新，输入保留，请核对后再保存';
         }
-        adopt(p,data);p.denied=false;keep(day,data.title);
+        adopt(p,data);p.denied=false;
       }
     } catch(error){
       if(active(who,day,p)) {
@@ -98,12 +98,6 @@ export function createDiaryTitleController({identity,date,visible,isGuest,root,o
       }
     } finally {if(active(who,day,p)){p.loading=false;paint();}}
   }
-  // 网站的还没读到时，先摆上次存的，读到了才能改。
-  function showSaved(day,title) {
-    const p=page(day);
-    if(typeof title!=='string'||p.loaded||p.draft!==p.base)return;
-    p.base=p.draft=title;paint();
-  }
   function edit(value) {
     const p=page(date());
     if(!p.loaded||p.saving||isGuest())return;
@@ -111,7 +105,7 @@ export function createDiaryTitleController({identity,date,visible,isGuest,root,o
     if(p.status==='已保存')p.status='';
     paint();
   }
-  const session={date,page,owner:()=>owner,visible,isGuest,paint,active,get,adopt,request,uuid,keep};
+  const session={date,page,owner:()=>owner,visible,isGuest,paint,active,get,adopt,request,uuid};
   async function save() { await saveDiaryTitle(session); }
-  return {paint,load,showSaved,edit,save,login:onLogin};
+  return {paint,load,edit,save,login:onLogin};
 }
