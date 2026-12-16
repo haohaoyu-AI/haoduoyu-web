@@ -4,6 +4,9 @@ import {normalizeReviewData} from './core/review-data.mjs';
 import {renderContentReviewContent, REVIEW_VIEWS, REVIEW_SECTIONS, REVIEW_SECTION_GROUPS} from './pages/content-review.mjs';
 import {articleDensity, reviewSortKeys} from './pages/review-article-list.mjs';
 import {day,shiftDay} from './core/review-data.mjs';
+import {localCopies} from './core/local-first.mjs';
+import {REVIEW_COPIES} from './offline/forget.mjs';
+import {countPageRead} from './core/page-reads.mjs';
 
 const resources = ['articles','snapshots','reports','playbooks','benchmark-accounts','benchmark-articles','notes','account-health','prompts/current'];
 let data = normalizeReviewData(), sequence = 0, registered = false, identity = '';
@@ -14,6 +17,33 @@ let vm = {
   article:'',version:'',compare:'',loading:true,error:'',
 };
 const root = () => typeof document === 'undefined' ? null : document.querySelector('#content-review');
+// 手机里存一份上次读到的复盘资料（按身份、账号分开）。重开时先画它，后台再问全站修改号：没变就不用读，变了再整份读、重画。
+// 资料的样子改了就把 REVIEW_COPY_FORMAT 加一，旧的那份自然不认。身份失效时和别的副本一起删（offline/forget.mjs）。
+const REVIEW_COPY_FORMAT = 1;
+const reviewCopyKey = (me, account) => `${REVIEW_COPIES}${REVIEW_COPY_FORMAT}/${me}/${account}`;
+// 摆着的是手机里那份、还没和网站核对过的。
+const unconfirmedReviewCopies = new WeakSet();
+/** 读手机里那份：最多等 400 毫秒，读不到、格式不对都当没有，照旧等网络。 */
+async function readReviewCopy(me, account) {
+  const key = reviewCopyKey(me, account);
+  let timer;
+  const late = new Promise(resolve => { timer = setTimeout(resolve, 400, []); });
+  const [copy, tags] = await Promise.race([Promise.all([localCopies.get(key), localCopies.get(key + '#tags')]), late])
+    .catch(() => []).finally(() => clearTimeout(timer));
+  if (copy?.format !== REVIEW_COPY_FORMAT || !copy.data?.loadedAt || !Array.isArray(copy.data.articles)) return null;
+  const saved = {...normalizeReviewData(), ...copy.data};
+  if (copy.playbooksRead) Object.defineProperty(saved,'playbooksRead',{value:copy.playbooksRead});
+  unconfirmedReviewCopies.add(saved);
+  return {data:saved, tags:tags && typeof tags === 'object' && Array.isArray(tags.dimensions) ? tags : null};
+}
+function keepReviewCopy(me, account, read) {
+  if (!me || !read?.loadedAt) return;
+  void localCopies.put(reviewCopyKey(me, account), {format:REVIEW_COPY_FORMAT, data:{...read}, playbooksRead:read.playbooksRead})
+    .catch(() => {});
+}
+function keepReviewTagsCopy(me, account, tags) {
+  if (me) void localCopies.put(reviewCopyKey(me, account) + '#tags', tags).catch(() => {});
+}
 function staleRead(message = '复盘资料在读取时发生变化，请重新读取。') {
   return Object.assign(new Error(message),{code:'READ_REVISION_CHANGED'});
 }
@@ -181,7 +211,7 @@ export function paintContentReviewPage() {
 export async function loadContentReview(context) {
   registerEvents();
   const [{apiNetwork},{state,runtime}] = await Promise.all([import('./core/api.mjs'),import('./core/state.mjs')]);
-  const requested = route(), currentIdentity = `${runtime.sessionEpoch}:${state.me?.id || ''}:${requested.account}`;
+  const requested = route(), me = state.me?.id || '', currentIdentity = `${runtime.sessionEpoch}:${me}:${requested.account}`;
   if (identity !== currentIdentity) {
     clearTimeout(searchTimer);
     if (identity && data.loadedAt) accountViews.set(identity,{data,tags:vm.tags});
@@ -189,19 +219,29 @@ export async function loadContentReview(context) {
     const saved = accountViews.get(currentIdentity);
     data = saved?.data || normalizeReviewData(); vm.filters = savedArticleView(); vm.tags = saved?.tags ?? null; identity = currentIdentity;
   }
+  const ticket = ++sequence, epoch = runtime.sessionEpoch, session = `${runtime.sessionEpoch}:${me}:`;
+  const current = () => ticket === sequence && epoch === runtime.sessionEpoch && state.page === 'review' && route().account === requested.account && 
+    Boolean(root());
+  // 这次打开还没读过这个账号：先拿手机里存的上次那份画出来，不等身份核实、不等网络。
+  if (!data.loadedAt && !context?.silent && me) {
+    const copy = await readReviewCopy(me, requested.account);
+    // 等的这一下又开始了另一次读取（换号、刷新），交给那一次。
+    if (ticket !== sequence || identity !== currentIdentity) return;
+    if (copy && !data.loadedAt) { data = copy.data; vm.tags ??= copy.tags; }
+  }
   // 读过的直接画出来，不再先摆「正在读取」；没读过的才等。
   const shown = Boolean(data.loadedAt);
   if (!context?.silent) { vm = {...vm,...requested,archiveAllowed:false,loading:!shown,error:'',stale:false}; paintContentReviewPage(); }
-  const ticket = ++sequence, epoch = runtime.sessionEpoch, session = `${runtime.sessionEpoch}:${state.me?.id || ''}:`;
-  const current = () => ticket === sequence && epoch === runtime.sessionEpoch && state.page === 'review' && route().account === requested.account && 
-    Boolean(root());
   const read = path => apiNetwork(path,context ? {context} : {});
   // 全站修改号：每次保存都会加一，号没变就说明什么都没改。只读一行，很省。
   const revisionNow = () => read('/sync-marker').then(answer => Number.isSafeInteger(answer?.revision) ? answer.revision : undefined);
   // AI 结果不靠主资料，紧跟着主资料的第一批请求一起读，不再等主资料读完。
   const readAi = () => void loadReviewAi(requested.account, {force:true, ...(context?.controller ? {context} : {})});
   // 标题分类存在别处、改了不涨修改号，所以每次都读（很小），和 AI 结果一起，不等修改号。
-  void loadArticleTags(read, requested.account, current);
+  void loadArticleTags(read, requested.account, current, me);
+  // 摆着手机里那份时，核对完之前顶上的同步状态不说「已同步」，自动同步也先不插进来另读一遍。
+  let checked;
+  if (unconfirmedReviewCopies.has(data)) void countPageRead(() => new Promise(resolve => { checked = resolve; }));
   try {
     if (shown && !context?.silent && data.readRevision !== undefined) {
       // 摆着的是读过的：先问修改号，没变就不用再读整份资料。
@@ -209,7 +249,7 @@ export async function loadContentReview(context) {
       readAi();
       const now = await asking;
       if (!current()) return;
-      if (now === data.readRevision) return;
+      if (now === data.readRevision) { unconfirmedReviewCopies.delete(data); return; }
     }
     const peer = [...accountViews].find(([key,view]) => key.startsWith(session) && view.data.playbooksRead)?.[1].data.playbooksRead;
     const reading = readContentReviewDataWithRetry(read,requested.account,current,peer ? {playbooks:peer,revisionNow} : {});
@@ -217,7 +257,7 @@ export async function loadContentReview(context) {
     const result = await reading;
     if (!current() || !result) return;
     const same = shown && result.readRevision !== undefined && result.readRevision === data.readRevision && !vm.loading && !vm.error && !vm.stale;
-    data = result; accountViews.set(identity,{data,tags:vm.tags});
+    data = result; accountViews.set(identity,{data,tags:vm.tags}); keepReviewCopy(me, requested.account, result);
     // 后台核对没变就不重画，免得正在看的地方跳一下。
     if (same) return;
     syncViewFromRoute(); paintContentReviewPage(); if (!context?.silent && !shown) focusBenchmark(vm.benchmark);
@@ -226,13 +266,15 @@ export async function loadContentReview(context) {
     if (error.name === 'AbortError') {
       // 页面还在、还摆着「正在读取」，读取却被别处（比如后台同步时点了一下）取消了：自己重新读，不卡住。
       // 等一轮再看：要是别处已经接着读了（换页、后台同步），就不用再读。
-      if (vm.loading) setTimeout(() => { if (current() && vm.loading) void reloadContentReview(); });
+      // 摆着的是手机里那份、还没核对上，也一样。
+      const waiting = () => vm.loading || unconfirmedReviewCopies.has(data);
+      if (waiting()) setTimeout(() => { if (current() && waiting()) void reloadContentReview(); });
       return;
     }
     // 已经摆着刚才读到的资料：不整页换成出错，只在上面说一声没刷新成功。
     if (shown && data.loadedAt) { vm.loading = false; vm.stale = true; paintContentReviewPage(); return; }
     vm.loading = false; vm.error = error.message || '读取失败，请稍后重试。'; paintContentReviewPage();
-  }
+  } finally { checked?.(); }
 }
 /** 内容复盘顶上 V字 / Z极客 两个标签：只换这一块，不重画整页外壳；读过的账号马上显示。 */
 async function switchReviewAccount(next) {
@@ -269,7 +311,7 @@ export function syncReviewAccountLinks(account) {
   }
 }
 // The total table stays available when pattern tags cannot be read.
-async function loadArticleTags(read, account, current) {
+async function loadArticleTags(read, account, current, me) {
   try {
     const tags = await read('/review/ai/tags?account=' + encodeURIComponent(account));
     if (!current()) return;
@@ -277,6 +319,7 @@ async function loadArticleTags(read, account, current) {
     const saved = accountViews.get(identity);
     if (saved) saved.tags = next;
     if (JSON.stringify(next) === JSON.stringify(vm.tags)) return;
+    keepReviewTagsCopy(me, account, next);
     vm.tags = next; if (!vm.loading) paintContentReviewPage();
   } catch (error) {
     // 被取消的不算读不到：留着现在的，下次进来、切回来或点刷新都会再读。

@@ -5341,6 +5341,7 @@ var init_conflict_draft_guards = __esm({
 async function dropReadCopies(db, scope = null) {
   const ours = (row) => scope === null || row.scope === scope;
   await localCopies.clear(NOTE_COPIES);
+  await localCopies.clear(REVIEW_COPIES);
   await db.transaction(["entities", "outbox", "conflicts", "meta"], "readwrite", async (tx) => {
     const [entities, outbox2, conflicts, meta] = await Promise.all(["entities", "outbox", "conflicts", "meta"].map((store) => tx.getAll(store)));
     const waiting = /* @__PURE__ */ new Set([
@@ -5354,11 +5355,12 @@ async function dropReadCopies(db, scope = null) {
     }
   });
 }
-var NOTE_COPIES, settled;
+var NOTE_COPIES, REVIEW_COPIES, settled;
 var init_forget = __esm({
   "web/offline/forget.mjs"() {
     init_local_first();
     NOTE_COPIES = "notes/";
+    REVIEW_COPIES = "review/";
     settled = (row) => ["acked", "done", "archived"].includes(row.status);
   }
 });
@@ -26315,6 +26317,28 @@ var init_ai_settings_controller = __esm({
 });
 
 // web/review-controller.mjs
+async function readReviewCopy(me, account3) {
+  const key = reviewCopyKey(me, account3);
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, 400, []);
+  });
+  const [copy, tags] = await Promise.race([Promise.all([localCopies.get(key), localCopies.get(key + "#tags")]), late]).catch(() => []).finally(() => clearTimeout(timer));
+  if (copy?.format !== REVIEW_COPY_FORMAT || !copy.data?.loadedAt || !Array.isArray(copy.data.articles)) return null;
+  const saved = { ...normalizeReviewData(), ...copy.data };
+  if (copy.playbooksRead) Object.defineProperty(saved, "playbooksRead", { value: copy.playbooksRead });
+  unconfirmedReviewCopies.add(saved);
+  return { data: saved, tags: tags && typeof tags === "object" && Array.isArray(tags.dimensions) ? tags : null };
+}
+function keepReviewCopy(me, account3, read2) {
+  if (!me || !read2?.loadedAt) return;
+  void localCopies.put(reviewCopyKey(me, account3), { format: REVIEW_COPY_FORMAT, data: { ...read2 }, playbooksRead: read2.playbooksRead }).catch(() => {
+  });
+}
+function keepReviewTagsCopy(me, account3, tags) {
+  if (me) void localCopies.put(reviewCopyKey(me, account3) + "#tags", tags).catch(() => {
+  });
+}
 function staleRead(message2 = "复盘资料在读取时发生变化，请重新读取。") {
   return Object.assign(new Error(message2), { code: "READ_REVISION_CHANGED" });
 }
@@ -26476,7 +26500,7 @@ function paintContentReviewPage() {
 async function loadContentReview(context) {
   registerEvents();
   const [{ apiNetwork: apiNetwork2 }, { state: state2, runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
-  const requested = route(), currentIdentity = `${runtime2.sessionEpoch}:${state2.me?.id || ""}:${requested.account}`;
+  const requested = route(), me = state2.me?.id || "", currentIdentity = `${runtime2.sessionEpoch}:${me}:${requested.account}`;
   if (identity4 !== currentIdentity) {
     clearTimeout(searchTimer2);
     if (identity4 && data2.loadedAt) accountViews.set(identity4, { data: data2, tags: vm.tags });
@@ -26487,24 +26511,39 @@ async function loadContentReview(context) {
     vm.tags = saved?.tags ?? null;
     identity4 = currentIdentity;
   }
+  const ticket3 = ++sequence4, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${me}:`;
+  const current4 = () => ticket3 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
+  if (!data2.loadedAt && !context?.silent && me) {
+    const copy = await readReviewCopy(me, requested.account);
+    if (ticket3 !== sequence4 || identity4 !== currentIdentity) return;
+    if (copy && !data2.loadedAt) {
+      data2 = copy.data;
+      vm.tags ??= copy.tags;
+    }
+  }
   const shown2 = Boolean(data2.loadedAt);
   if (!context?.silent) {
     vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown2, error: "", stale: false };
     paintContentReviewPage();
   }
-  const ticket3 = ++sequence4, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${state2.me?.id || ""}:`;
-  const current4 = () => ticket3 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
   const read2 = (path) => apiNetwork2(path, context ? { context } : {});
   const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
   const readAi = () => void loadReviewAi(requested.account, { force: true, ...context?.controller ? { context } : {} });
-  void loadArticleTags(read2, requested.account, current4);
+  void loadArticleTags(read2, requested.account, current4, me);
+  let checked4;
+  if (unconfirmedReviewCopies.has(data2)) void countPageRead(() => new Promise((resolve) => {
+    checked4 = resolve;
+  }));
   try {
     if (shown2 && !context?.silent && data2.readRevision !== void 0) {
       const asking2 = revisionNow().catch(() => void 0);
       readAi();
       const now = await asking2;
       if (!current4()) return;
-      if (now === data2.readRevision) return;
+      if (now === data2.readRevision) {
+        unconfirmedReviewCopies.delete(data2);
+        return;
+      }
     }
     const peer = [...accountViews].find(([key, view4]) => key.startsWith(session) && view4.data.playbooksRead)?.[1].data.playbooksRead;
     const reading = readContentReviewDataWithRetry(read2, requested.account, current4, peer ? { playbooks: peer, revisionNow } : {});
@@ -26514,6 +26553,7 @@ async function loadContentReview(context) {
     const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data2.readRevision && !vm.loading && !vm.error && !vm.stale;
     data2 = result;
     accountViews.set(identity4, { data: data2, tags: vm.tags });
+    keepReviewCopy(me, requested.account, result);
     if (same3) return;
     syncViewFromRoute();
     paintContentReviewPage();
@@ -26521,8 +26561,9 @@ async function loadContentReview(context) {
   } catch (error2) {
     if (!current4()) return;
     if (error2.name === "AbortError") {
-      if (vm.loading) setTimeout(() => {
-        if (current4() && vm.loading) void reloadContentReview();
+      const waiting = () => vm.loading || unconfirmedReviewCopies.has(data2);
+      if (waiting()) setTimeout(() => {
+        if (current4() && waiting()) void reloadContentReview();
       });
       return;
     }
@@ -26535,6 +26576,8 @@ async function loadContentReview(context) {
     vm.loading = false;
     vm.error = error2.message || "读取失败，请稍后重试。";
     paintContentReviewPage();
+  } finally {
+    checked4?.();
   }
 }
 async function switchReviewAccount(next) {
@@ -26573,7 +26616,7 @@ function syncReviewAccountLinks(account3) {
     link.setAttribute("href", `?${url.searchParams.toString()}${url.hash}`);
   }
 }
-async function loadArticleTags(read2, account3, current4) {
+async function loadArticleTags(read2, account3, current4, me) {
   try {
     const tags = await read2("/review/ai/tags?account=" + encodeURIComponent(account3));
     if (!current4()) return;
@@ -26581,6 +26624,7 @@ async function loadArticleTags(read2, account3, current4) {
     const saved = accountViews.get(identity4);
     if (saved) saved.tags = next;
     if (JSON.stringify(next) === JSON.stringify(vm.tags)) return;
+    keepReviewTagsCopy(me, account3, next);
     vm.tags = next;
     if (!vm.loading) paintContentReviewPage();
   } catch (error2) {
@@ -26903,7 +26947,7 @@ function onArticleSearch(event) {
     if (!vm.loading && !vm.error) paintContentReviewPage();
   }, 200);
 }
-var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_PAGE_AHEAD, route, searchTimer2, returnFocusId, returnScroll, aiContext, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
+var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, REVIEW_PAGE_AHEAD, route, searchTimer2, returnFocusId, returnScroll, aiContext, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
 var init_review_controller = __esm({
   "web/review-controller.mjs"() {
     init_review_ai_controller();
@@ -26912,6 +26956,9 @@ var init_review_controller = __esm({
     init_content_review();
     init_review_article_list();
     init_review_data();
+    init_local_first();
+    init_forget();
+    init_page_reads();
     resources = ["articles", "snapshots", "reports", "playbooks", "benchmark-accounts", "benchmark-articles", "notes", "account-health", "prompts/current"];
     data2 = normalizeReviewData(), sequence4 = 0, registered4 = false, identity4 = "";
     accountViews = /* @__PURE__ */ new Map();
@@ -26932,6 +26979,9 @@ var init_review_controller = __esm({
       error: ""
     };
     root2 = () => typeof document === "undefined" ? null : document.querySelector("#content-review");
+    REVIEW_COPY_FORMAT = 1;
+    reviewCopyKey = (me, account3) => `${REVIEW_COPIES}${REVIEW_COPY_FORMAT}/${me}/${account3}`;
+    unconfirmedReviewCopies = /* @__PURE__ */ new WeakSet();
     REVIEW_PAGE_AHEAD = 3;
     route = () => reviewRoute(location.href);
     returnFocusId = "", returnScroll = 0;
@@ -27327,7 +27377,7 @@ function openFromPhone(freshLogin) {
       open();
     }
   };
-  if (page === "diary") early.show();
+  if (!pagesByScope.includes(page)) early.show();
   return early;
 }
 async function readAccounts(me, kept) {
@@ -27517,7 +27567,7 @@ var init_controller = __esm({
     };
     phoneScope = () => getOfflineRuntime()?.state.scope || "";
     renderedScope = "";
-    localFirstPages = ["diary", "todos", "notes"], pagesByScope = ["todos", "notes"];
+    localFirstPages = ["diary", "todos", "notes", "review"], pagesByScope = ["todos", "notes"];
     openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
     stillUsable = (error2) => error2?.status === 429 || error2?.status >= 500 || error2?.notFromSite === true;
   }
