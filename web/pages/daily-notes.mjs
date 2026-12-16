@@ -33,7 +33,8 @@ function legacyEditorMarkup() {
 }
 export function notesTabs(view = 'today') {
   const ideas = view === 'ideas';
-  const tabs = [['today','今日碎碎念'], ['history','时间轴'], ['labels','标签']];
+  // 清爽版（2026-12-16）：「今日碎碎念」叫「今日」；「标签」页收进时间轴，在筛选标签旁边点「管理标签」。
+  const tabs = [['today','今日'], ['history','时间轴']];
   if (state.diaryPage) tabs.push(['ideas','想法池']);
   if (ideas && state.recordingLibrary) tabs.push(['recordings','录音']);
   const buttons = tabs.map(([id,label]) => {
@@ -55,6 +56,7 @@ export function renderDailyNotes() {
     '<label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label>' +
     '<label class="notes-label-field"><span class="sr-only">标签</span>' +
     '<select id="notes-history-label" class="input"><option value="">全部标签</option></select></label>' +
+    '<button type="button" class="btn text notes-manage-labels" data-notes-action="manage-labels">管理标签</button>' +
     '<label hidden>日期 <select id="notes-history-date" class="input"></select></label>' +
     '<button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换记录排序">↓ 新到旧</button>' +
     '<div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden>' +
@@ -80,6 +82,11 @@ export function renderDailyNotes() {
     '<input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label>' +
     '<button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button>' +
     '<button class="btn text notes-today-link" type="button" data-notes-action="today">回到今天</button></div>' +
+    // 手机上打分和小标题平时收成这一行，点开才是原来的滑块和输入框；填好了这一行直接显示分数和标题。
+    '<button type="button" class="notes-day-fold" data-notes-day-fold aria-expanded="false" aria-controls="daily-score diary-title-form">' +
+    '<span class="notes-day-fold-score"></span><span class="notes-day-fold-title"></span><span class="notes-day-fold-note"></span>' +
+    '<svg class="notes-day-fold-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>' +
     '<section id="daily-score" class="daily-score" aria-label="今日打分">' +
     '<div class="daily-score-head"><span class="daily-score-label" id="daily-score-label">今日打分</span>' +
     '<span class="daily-score-value"><b id="daily-score-number">–</b><small>分</small></span>' +
