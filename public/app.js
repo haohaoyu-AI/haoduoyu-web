@@ -15908,7 +15908,7 @@ async function retryItem(id2) {
   if (busy) return;
   const item = findItem(id2);
   if (item?.localOnly || item?.localPending) {
-    await flushOutbox().catch(() => {
+    await flushOutbox(id2).catch(() => {
     });
     await refresh(false);
     toast2("正在补传");
@@ -16826,7 +16826,8 @@ async function stopRecording(failed = false) {
   }
   const timing = sliceSpan(session);
   const slow = setTimeout(() => {
-    if (session.kept) toast2("录音已存在这台设备上，正在上传。");
+    session.slowDue = true;
+    savedNotice(session);
   }, SLOW_SAVE_MS);
   try {
     if (session.mode === "note") {
@@ -16865,12 +16866,29 @@ async function labelRecordedNote(noteId, labels4 = []) {
   }
   if (!ok) toast2(noteId ? LABEL_FAILED : LABEL_LATER, true);
 }
-async function finishUploaded(session, blob, timing, level) {
-  await Promise.allSettled(session.uploads || []);
-  if (blob.size) {
-    const seq = ++session.seq;
-    await uploadOrKeep(session, seq, blob, timing.start, timing.duration, level);
+function savedNotice(session) {
+  if (session.slowDue && session.kept && !session.noticed) {
+    session.noticed = true;
+    toast2("录音已存在这台设备上，正在上传。");
   }
+}
+async function keepTail(session, seq, blob, timing, level) {
+  await session.keeping;
+  await Promise.allSettled(session.stores || []);
+  try {
+    if (seq) await outboxPut(sliceRow(session, seq, blob, timing.start, timing.duration, level));
+    await rememberFinish(session.id, session.owner);
+    session.kept = true;
+  } catch {
+    session.storeFull = true;
+  }
+  savedNotice(session);
+}
+async function finishUploaded(session, blob, timing, level) {
+  const seq = blob.size ? ++session.seq : 0;
+  await keepTail(session, seq, blob, timing, level);
+  await Promise.allSettled(session.uploads || []);
+  if (seq) await uploadOrKeep(session, seq, blob, timing.start, timing.duration, level);
   if (!session.id) return false;
   await rememberFinish(session.id, session.owner);
   if (await hasPendingSegment(session.id)) return false;
@@ -16892,6 +16910,7 @@ async function finishLibraryNote(session, blob, durationMs, level) {
   try {
     await outboxPut(sliceRow({ ...session, id: id2, mode: "note", title: "随手记", unregistered: true }, 1, blob, 0, durationMs, level));
     session.kept = true;
+    savedNotice(session);
   } catch {
   }
   try {
@@ -16969,27 +16988,47 @@ async function inTime(ms, work) {
     clearTimeout(timer);
   }
 }
-async function recordingFetch(url, options3) {
+async function recordingCall(url, options3, fallback) {
+  let answer;
   try {
-    return await inTime(UPLOAD_MS + (options3.body?.size || 0) / 4, (signal) => fetch(url, { ...options3, signal }));
+    answer = await inTime(UPLOAD_MS + (options3.body?.size || 0) / 4, async (signal) => {
+      const res2 = await fetch(url, { ...options3, signal });
+      const text = await res2.text();
+      let payload2 = null;
+      try {
+        payload2 = JSON.parse(text);
+      } catch {
+      }
+      return { res: res2, payload: payload2 };
+    });
   } catch (error2) {
     if (isRequestAbort(error2) || error2?.code === "NETWORK_UNAVAILABLE") throw error2;
     throw Object.assign(new Error("暂时无法连接网站"), { code: "NETWORK_UNAVAILABLE" });
   }
+  const { res, payload } = answer;
+  if (res.ok) return payload;
+  throw Object.assign(new Error(payload?.error?.message || fallback), {
+    code: payload?.error?.code,
+    status: res.status,
+    ...payload?.error ? {} : { notFromSite: true },
+    ...res.status === 429 ? { retryAfterMs: parseRetryAfter(res.headers.get("Retry-After") ?? void 0) } : {}
+  });
 }
 function savedOffline(error2) {
-  if (error2?.code === "NETWORK_UNAVAILABLE") return new Error("录音已留在这台设备上，联网后会自动补传。");
+  if (passing(error2)) return Object.assign(new Error("录音已留在这台设备上，联网后会自动补传。"), { code: "NETWORK_UNAVAILABLE" });
   return error2;
 }
+function passing(error2) {
+  if (isRequestAbort(error2)) return false;
+  return unreachable(error2) || [408, 425, 429].includes(error2?.status) || BUSY_CODES.has(error2?.code) || !(error2?.status >= 400);
+}
 async function transcribeBlob(blob, durationMs) {
-  const res = await recordingFetch("/api/v1/speech/transcribe", {
+  const payload = await recordingCall("/api/v1/speech/transcribe", {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/json", "Content-Type": contentTypeOf(blob), "X-Audio-Duration-Ms": String(Math.max(1, durationMs)), ...authHeaders() },
     body: blob
-  });
-  const payload = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(payload?.error?.message || "语音识别失败");
+  }, "语音识别失败");
   const text = payload?.data?.text ?? payload?.text;
   if (typeof text !== "string") throw new Error("语音识别结果无法读取");
   return text.trim();
@@ -17019,18 +17058,15 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
     };
     for (let at = 0; at < blob.size; at += RECORDING_PART_BYTES) {
       checkSend();
-      const response = await recordingFetch(
+      await recordingCall(
         url + "/parts/" + at / RECORDING_PART_BYTES,
-        { method: "PUT", credentials: "same-origin", headers, body: blob.slice(at, at + RECORDING_PART_BYTES) }
+        { method: "PUT", credentials: "same-origin", headers, body: blob.slice(at, at + RECORDING_PART_BYTES) },
+        "原声没传上去"
       );
-      if (!response.ok) {
-        const failure3 = await response.json().catch(() => null);
-        throw Object.assign(new Error(failure3?.error?.message || "原声没传上去"), { code: failure3?.error?.code });
-      }
     }
   }
   checkSend();
-  const res = await recordingFetch(url, {
+  const payload = await recordingCall(url, {
     method: "PUT",
     credentials: "same-origin",
     headers: {
@@ -17046,9 +17082,7 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
       ...authHeaders()
     },
     body: blob
-  });
-  const payload = await res.json().catch(() => null);
-  if (!res.ok) throw Object.assign(new Error(payload?.error?.message || "原声没传上去"), { code: payload?.error?.code });
+  }, "原声没传上去");
   if (!payload?.data?.status) throw new Error("服务器未确认收到音频，已保留原声");
   return payload.data;
 }
@@ -17057,12 +17091,12 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
   const row = () => sliceRow(session, seq, blob, startMs, durationMs, level, noSpeech);
   await session.keeping;
   let stored = null;
-  try {
-    await outboxPut(stored = row());
-    session.kept = true;
-  } catch {
-    stored = null;
-  }
+  const storing = outboxPut(row()).then(() => {
+    stored = row();
+  }, () => {
+  });
+  (session.stores || (session.stores = [])).push(storing);
+  await storing;
   try {
     if (!await registerTake(session)) throw session.refused || Object.assign(new Error("暂时无法连接网站"), { code: "NETWORK_UNAVAILABLE" });
     const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech, session.mode, session.owner);
@@ -17255,7 +17289,7 @@ async function localCards() {
       duration_ms: row.durationMs || 0,
       business_day: row.businessDay || dailyNotesToday(),
       status: sending ? "transcribing" : "failed",
-      status_label: sending ? "正在上传" : row.waiting ? "等碎碎念存好再归档" : "还没传上去",
+      status_label: sending ? "正在上传" : row.refused ? "网站没收：" + (row.refused.message || "原因不明") + "。原声在这台设备上，可点重试" : row.waiting ? "等碎碎念存好再归档" : "还没传上去",
       preview: row.text || "",
       audio_store: "none",
       audio_bytes: 0,
@@ -17268,13 +17302,14 @@ async function localCards() {
   }
   return [...byId.values()];
 }
-function flushOutbox() {
-  flushing = flushing.then(sendOutbox, sendOutbox);
+function flushOutbox(retry = "") {
+  const run = () => sendOutbox(retry);
+  flushing = flushing.then(run, run);
   return flushing;
 }
-function flushAgain(offline) {
+function flushAgain(again, waitMs = 0) {
   clearTimeout(againTimer);
-  if (!offline) {
+  if (!again) {
     againMs = 2e4;
     return;
   }
@@ -17282,20 +17317,37 @@ function flushAgain(offline) {
     void flushOutbox().then((sent) => {
       if (sent) void refresh(false);
     });
-  }, againMs);
+  }, Math.max(againMs, waitMs));
   againMs = Math.min(5 * 60 * 1e3, againMs * 2);
 }
-async function sendOutbox() {
+async function refuseRow(row, error2) {
+  await outboxPut({ ...row, refused: { code: error2?.code || "", message: error2?.message || "网站没收", at: Date.now() } }).catch(() => {
+  });
+}
+async function sendOutbox(retry = "") {
   const rows2 = await outboxReady().catch(() => []);
-  let sent = 0, offline = false;
-  const missed = (error2) => {
-    if (unreachable(error2)) offline = true;
+  let sent = 0, again = false, waitMs = 0;
+  const registered5 = /* @__PURE__ */ new Map();
+  const missed = async (error2, row) => {
+    if (isRequestAbort(error2)) return;
+    if (passing(error2)) {
+      again = true;
+      waitMs = Math.max(waitMs, error2?.retryAfterMs || 0);
+      if (row?.refused) {
+        const { refused, ...rest } = row;
+        await outboxPut(rest).catch(() => {
+        });
+      }
+    } else if (row) await refuseRow(row, error2);
   };
   for (const row of rows2) {
     if (row.finish || row.owner && row.owner !== voiceOwner()) continue;
+    if (row.refused && row.recordingId !== retry) continue;
+    const wasLocal = row.localOnly;
     try {
       if (row.noteId && !await heldNoteSaved(row) || droppedVoices.has(row.recordingId)) continue;
-      if (row.localOnly) {
+      if (row.localOnly && registered5.has(row.recordingId) && !registered5.get(row.recordingId)) continue;
+      if (row.localOnly && !registered5.get(row.recordingId)) {
         const body5 = {
           id: row.recordingId,
           mode: row.mode || "note",
@@ -17310,31 +17362,35 @@ async function sendOutbox() {
           body5.business_day = row.businessDay;
           body5.day_basis = "manual";
         }
+        registered5.set(row.recordingId, false);
         await inTime(REGISTER_MS, (signal) => api("/recordings", { method: "POST", body: body5, signal }));
-        row.localOnly = false;
+        registered5.set(row.recordingId, true);
       }
+      row.localOnly = false;
       const level = row.level ?? (row.noteId ? void 0 : null);
       const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner);
       await outboxDelete(row.id);
       sent++;
       if (row.labels?.length) await labelRecordedNote(saved?.note_entry_id, row.labels);
     } catch (error2) {
-      missed(error2);
+      if (wasLocal && !row.localOnly) await outboxPut(row).catch(() => {
+      });
+      await missed(error2, row);
     }
   }
   const left = await outboxReady().catch(() => []);
   const pending = new Set(left.filter((row) => !row.finish).map((row) => row.recordingId));
   for (const row of left) {
-    if (!row.finish || pending.has(row.recordingId)) continue;
+    if (!row.finish || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId);
       if (saved?.status !== "organizing") await outboxDelete(row.id);
       sent++;
     } catch (error2) {
-      missed(error2);
+      await missed(error2, row);
     }
   }
-  flushAgain(offline);
+  flushAgain(again, waitMs);
   return sent;
 }
 function takeAction(action, target) {
@@ -17707,7 +17763,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteTake, noteLabels, LABEL_FAILED, TAKE_CLOSE_MS, TAKE_STOP_AFTER_MS, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, onDevice, starting, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, heldVoices, droppedVoices, heldTitle, flushing, againTimer, againMs;
+var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteTake, noteLabels, LABEL_FAILED, TAKE_CLOSE_MS, TAKE_STOP_AFTER_MS, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, onDevice, starting, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, flushing, againTimer, againMs;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -17716,6 +17772,7 @@ var init_recording_library = __esm({
     init_recording_watch();
     init_api();
     init_requests();
+    init_retry_after();
     init_drive_recordings();
     init_audio_seek();
     init_state();
@@ -17794,6 +17851,7 @@ var init_recording_library = __esm({
     REGISTER_MS = 45e3, REGISTER_AGAIN_MS = 15e3;
     CHUNK_MS = 250, FROZEN_MS = 5e3, KEEP_EVERY_MS = 1e4;
     SLOW_SAVE_MS = 4e3, FINISH_MS = 5 * 60 * 1e3, UPLOAD_MS = 2 * 60 * 1e3;
+    BUSY_CODES = /* @__PURE__ */ new Set(["SEGMENT_BUSY", "AUDIO_INCOMPLETE", "AUDIO_CACHE_FULL"]);
     heldVoices = /* @__PURE__ */ new Map();
     droppedVoices = /* @__PURE__ */ new Set();
     heldTitle = (text) => clip(text || "随手记", 40);
