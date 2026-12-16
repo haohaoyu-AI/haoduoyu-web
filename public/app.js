@@ -3304,15 +3304,15 @@ function storageMethods(context) {
     input.assertActive?.();
     return { operation: operation2, entity };
   }
-  async function enqueue(input) {
+  async function enqueue2(input) {
     return db.transaction(["entities", "outbox", "meta"], "readwrite", (tx) => enqueueInTransaction(tx, input));
   }
   async function update2(operation2, fields4, { rateLimitedUntil } = {}) {
     if (!context.canDispatch(operation2)) return null;
     return db.transaction(["outbox", "meta", "conflicts"], "readwrite", async (tx) => {
       const current4 = await tx.get("outbox", operation2.key);
-      const held = await tx.get("meta", context.leaseKey(operation2.scope));
-      if (!context.canDispatch(current4) || held?.owner !== owner3 || !["queued", "unknown", "sending"].includes(current4.status)) return null;
+      const held2 = await tx.get("meta", context.leaseKey(operation2.scope));
+      if (!context.canDispatch(current4) || held2?.owner !== owner3 || !["queued", "unknown", "sending"].includes(current4.status)) return null;
       if (!Object.hasOwn(fields4, "claim_owner") && current4.claim_owner !== owner3) return null;
       const result = { ...current4, ...fields4 };
       await tx.put("outbox", result);
@@ -3325,7 +3325,7 @@ function storageMethods(context) {
     });
   }
   const acknowledge = (operation2, remote) => acknowledgeOperation(context, operation2, remote);
-  return { enqueue, enqueueInTransaction, update: update2, acknowledge };
+  return { enqueue: enqueue2, enqueueInTransaction, update: update2, acknowledge };
 }
 function remoteMethods(context) {
   const { network } = context;
@@ -3595,15 +3595,15 @@ function createOutbox(options3) {
       return await decisions.resolve(...args);
     } finally {
       if (scope && context.state.phase !== "syncing") await context.db.transaction(["meta"], "readwrite", async (tx) => {
-        const key = context.leaseKey(scope), held = await tx.get("meta", key);
-        if (held?.owner === context.owner) await tx.delete("meta", key);
+        const key = context.leaseKey(scope), held2 = await tx.get("meta", key);
+        if (held2?.owner === context.owner) await tx.delete("meta", key);
       }).catch(() => {
       });
     }
   }
   context.conflicts.resolve = resolve;
-  const { enqueue, drain, resume, list: list2, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown } = context;
-  return { enqueue, drain, resume, list: list2, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown, resolve };
+  const { enqueue: enqueue2, drain, resume, list: list2, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown } = context;
+  return { enqueue: enqueue2, drain, resume, list: list2, state: state2, conflicts, canDispatch, retryable, cooldown, setCooldown, resolve };
 }
 var RETRY_DELAYS, STORED_COOLDOWN_MAX_MS, storedPause, prefixes3, uuidPattern4, active2, deleted, ordered, needsUpgrade;
 var init_outbox = __esm({
@@ -14042,8 +14042,10 @@ function otherDays(live4, date2) {
   for (const item of live4) {
     const day11 = item.business_day;
     if (!day11 || day11 === date2 || item.countOnly) continue;
-    const row = days2.get(day11) || { date: day11, preview: "" };
-    if (!row.preview && item.transcript) row.preview = item.transcript.replace(/\s+/g, " ").trim().slice(0, 90);
+    const row = days2.get(day11) || { date: day11, preview: "", busy: false };
+    const said = (item.preview || item.transcript || "").replace(/\s+/g, " ").trim();
+    if (!row.preview && said) row.preview = said.slice(0, 90);
+    if (item.status === "transcribing" || item.status === "recording") row.busy = true;
     days2.set(day11, row);
   }
   return [...days2.values()];
@@ -14397,7 +14399,7 @@ function diarySegments(body4, title = "") {
     const image = imageLine.exec(trimmed);
     if (image) {
       flush();
-      if (!segment) start();
+      if (!segment || carry.length) start();
       segment.blocks.push({ image: image[2], alt: image[1] });
       continue;
     }
@@ -14406,9 +14408,13 @@ function diarySegments(body4, title = "") {
         carry.push(trimmed);
         continue;
       }
-      if (!segment || segment.blocks.length) start();
+      if (!segment || segment.blocks.length || carry.length) start();
       segment.blocks.push({ heading: trimmed });
       continue;
+    }
+    if (carry.length && !para.length) {
+      flush();
+      start();
     }
     para.push(line);
   }
@@ -14473,6 +14479,12 @@ function day4(date2) {
   });
   return map.get(date2);
 }
+function enqueue(run) {
+  const next = chain.then(run);
+  chain = next.catch(() => {
+  });
+  return next;
+}
 function onMetaChange(listen) {
   listeners.add(listen);
   return () => listeners.delete(listen);
@@ -14482,8 +14494,8 @@ function metaOf(date2) {
   return {
     score: live3(row.sending) ? row.sending.score : row.score,
     title: live3(row.titleSending) ? row.titleSending.title : titleSet(row) ? row.title : void 0,
-    waitScore: row.sending?.failed ? row.sending.score : null,
-    waitTitle: row.titleSending?.failed ? row.titleSending.title : null,
+    waitScore: held(row.sending) ? row.sending.score : null,
+    waitTitle: held(row.titleSending) ? row.titleSending.title : null,
     canScore: row.canScore,
     canTitle: row.canTitle,
     scoreRead: row.scoreRead,
@@ -14521,8 +14533,8 @@ function takeTitle(date2, data3) {
 async function keepCopy() {
   const since = new Date(Date.now() + 8 * 36e5 - KEEP_DAYS * 864e5).toISOString().slice(0, 10), mark = owner2;
   const items = [...mine()].filter(([date2, row]) => date2 >= since && (row.scoreRead || row.titleRead)).map(([date2, row]) => [date2, row.scoreRead ? row.score : void 0, row.scoreVersion, row.canScore, row.titleRead ? row.title : void 0, row.titleVersion, row.canTitle]);
-  const held = (job) => job?.failed ? { value: job.score ?? job.title, base: job.base, saveId: job.saveId } : null;
-  const waits = [...mine()].filter(([, row]) => row.sending?.failed || row.titleSending?.failed).map(([date2, row]) => [date2, held(row.sending), held(row.titleSending)]);
+  const keep = (job) => held(job) ? { value: job.score ?? job.title, base: job.base, saveId: job.saveId } : null;
+  const waits = [...mine()].filter(([, row]) => held(row.sending) || held(row.titleSending)).map(([date2, row]) => [date2, keep(row.sending), keep(row.titleSending)]);
   if (mark === owner2) await localCopies.put(copyKey, { who: state.me?.id || "", items, waits });
 }
 async function restoreMeta() {
@@ -14550,11 +14562,10 @@ function retryWaiting() {
   for (const [date2, row] of mine()) {
     for (const [key, send2] of [["sending", sendScore], ["titleSending", sendTitle]]) {
       const job = row[key];
-      if (!job?.failed || !job.network) continue;
-      job.failed = false;
-      job.network = false;
+      if (!job?.failed || !job.network || job.retrying) continue;
+      Object.assign(job, { failed: false, network: false, retrying: true });
       row[key === "sending" ? "scoreStatus" : "titleStatus"] = "";
-      chain = chain.then(() => send2(date2, job, mark));
+      void enqueue(() => send2(date2, job, mark));
     }
   }
 }
@@ -14607,7 +14618,6 @@ async function send(kind, date2, job, mark) {
       k.take(date2, await k.get(date2));
       job.base ??= row[k.version];
     }
-    if (job.base === "chain") job.base = row[k.version];
     if (mark !== who() || row[k.job] !== job) return;
     if (k.same(row, job) && row[k.version] === job.base) {
       row[k.job] = null;
@@ -14619,7 +14629,7 @@ async function send(kind, date2, job, mark) {
       if (row[k.job] === job) {
         row[k.job] = null;
         row[k.status] = "";
-      } else if (row[k.job]?.base === "chain") row[k.job].base = row[k.version];
+      } else if (row[k.job]?.after === job && Number.isInteger(saved?.version)) row[k.job].base = saved.version;
     }
   } catch (error2) {
     if (mark !== who()) return;
@@ -14634,7 +14644,7 @@ async function send(kind, date2, job, mark) {
       if (row[k.status] && !isShown(date2)) toast(date2.slice(5) + " 的" + k.what + "：" + OTHER, true);
     } else if (row[k.job] === job) {
       const message2 = error2.message || "保存失败";
-      Object.assign(job, { failed: true, network: error2.code === "NETWORK_UNAVAILABLE" || !error2.status });
+      Object.assign(job, { failed: true, retrying: false, network: error2.code === "NETWORK_UNAVAILABLE" || !error2.status });
       row[k.status] = job.network ? "没连上，连上网会自动再存" : message2 + "，" + RETRY;
       if (!isShown(date2)) toast(date2.slice(5) + " 的" + k.what + "没存上：" + message2 + "。" + (job.network ? "连上网会自动再存。" : "回到那天再点一次就重存。"), true);
     }
@@ -14653,13 +14663,18 @@ function saveScore(date2, value) {
   const sending = row.sending;
   if (sending ? !sending.failed && sending.score === value : row.scoreRead && row.score === value) return;
   const again = sending?.failed && sending.score === value;
-  const job = { score: value, failed: false, base: again ? sending.base : baseOf(row, KINDS.score), saveId: again ? sending.saveId : crypto.randomUUID() };
+  const job = {
+    score: value,
+    failed: false,
+    base: again ? sending.base : baseOf(row, KINDS.score),
+    after: again ? null : afterOf(row, KINDS.score),
+    saveId: again ? sending.saveId : crypto.randomUUID()
+  };
   row.sending = job;
   row.scoreStatus = "";
   changed3(date2);
   const mark = who();
-  chain = chain.then(() => sendScore(date2, job, mark));
-  return chain;
+  return enqueue(() => sendScore(date2, job, mark));
 }
 function titleProblem(value) {
   if ([...value.trim()].length > 40) return "小标题最多 40 个字";
@@ -14672,15 +14687,20 @@ function saveTitle(date2, value) {
   const sending = row.titleSending;
   if (sending ? !sending.failed && sending.title === title : row.titleRead && row.title === title) return;
   const again = sending?.failed && sending.title === title;
-  const job = { title, failed: false, base: again ? sending.base : baseOf(row, KINDS.title), saveId: again ? sending.saveId : crypto.randomUUID() };
+  const job = {
+    title,
+    failed: false,
+    base: again ? sending.base : baseOf(row, KINDS.title),
+    after: again ? null : afterOf(row, KINDS.title),
+    saveId: again ? sending.saveId : crypto.randomUUID()
+  };
   row.titleSending = job;
   row.titleStatus = "";
   changed3(date2);
   const mark = who();
-  chain = chain.then(() => sendTitle(date2, job, mark));
-  return chain;
+  return enqueue(() => sendTitle(date2, job, mark));
 }
-var copyKey, OTHER, monthKey, KEEP_DAYS, FRESH_MS, OLD_MONTH_MS, listeners, days, owner2, chain, restored, who, changed3, live3, titleSet, knownScore, waiting, metaAsked, monthsAsked, RETRY, KINDS, sendScore, sendTitle, shownDates, isShown, baseOf;
+var copyKey, OTHER, monthKey, KEEP_DAYS, FRESH_MS, OLD_MONTH_MS, listeners, days, owner2, chain, restored, who, changed3, held, live3, titleSet, knownScore, waiting, metaAsked, monthsAsked, RETRY, KINDS, sendScore, sendTitle, shownDates, isShown, baseOf, afterOf;
 var init_diary_meta = __esm({
   "web/diary-meta.mjs"() {
     init_api();
@@ -14693,12 +14713,17 @@ var init_diary_meta = __esm({
     days = /* @__PURE__ */ new Map(), owner2 = "", chain = Promise.resolve(), restored = null;
     who = () => JSON.stringify([runtime.sessionEpoch, state.me?.id || ""]);
     changed3 = (date2) => {
-      for (const listen of listeners) listen(date2);
+      for (const listen of listeners) try {
+        listen(date2);
+      } catch (error2) {
+        console.warn("[diary-meta]", error2);
+      }
     };
-    live3 = (job) => job && !job.failed;
+    held = (job) => Boolean(job && (job.failed || job.retrying));
+    live3 = (job) => job && !held(job);
     titleSet = (row) => row.titleRead && row.titleVersion > 0;
     knownScore = (date2) => mine().get(date2)?.scoreRead ? mine().get(date2).score : void 0;
-    waiting = (date2) => Boolean(mine().get(date2)?.sending?.failed || mine().get(date2)?.titleSending?.failed);
+    waiting = (date2) => held(mine().get(date2)?.sending) || held(mine().get(date2)?.titleSending);
     if (typeof window !== "undefined") window.addEventListener("online", () => retryWaiting());
     metaAsked = /* @__PURE__ */ new Map();
     monthsAsked = /* @__PURE__ */ new Map();
@@ -14733,7 +14758,8 @@ var init_diary_meta = __esm({
     sendTitle = (date2, job, mark) => send("title", date2, job, mark);
     shownDates = () => [];
     isShown = (date2) => shownDates().includes(date2);
-    baseOf = (row, k) => row[k.flight] ? "chain" : row[k.read] ? row[k.version] : null;
+    baseOf = (row, k) => row[k.read] ? row[k.version] : null;
+    afterOf = (row, k) => row[k.flight] || null;
   }
 });
 
@@ -15069,7 +15095,7 @@ function listItems(view4, row) {
   for (const other of view4.extra?.others || []) {
     const inside2 = view4.month === "all" || other.date.startsWith(view4.month);
     if (inside2 && other.date < view4.today && !days2.has(other.date))
-      days2.set(other.date, { date: other.date, id: "", title: "", score: null, preview: other.preview || "只有原声" });
+      days2.set(other.date, { date: other.date, id: "", title: "", score: null, preview: other.preview || (other.busy ? "正在转文字…" : "只有原声") });
   }
   const items = [...days2.values()].map((item) => ({
     ...item,
@@ -15163,15 +15189,33 @@ function drawView(view4) {
 }
 function paintMeta(view4) {
   for (const box of view4.results.querySelectorAll(".dj-metabox")) {
+    if (!box.isConnected) continue;
     const date2 = box.dataset.meta;
     const entries = view4.mode === "day" ? view4.data?.entries : rowsOfDay(date2).map(withText);
-    box.outerHTML = metaLine(date2, dayMeta(date2, entries), view4);
+    const holder = document.createElement("div");
+    holder.innerHTML = metaLine(date2, dayMeta(date2, entries), view4);
+    const next = holder.firstElementChild, input = $(".dj-title-in", box);
+    if (!input || input !== document.activeElement) {
+      box.replaceWith(next);
+      continue;
+    }
+    const line = $(".dj-meta", box), pts = $(".dj-meta > .dj-pts", box), fresh = $(".dj-meta > .dj-pts", next);
+    if (pts && fresh) pts.replaceWith(fresh);
+    else if (fresh) line.append(fresh);
+    else pts?.remove();
+    for (const node4 of [...box.children]) if (node4 !== line) node4.remove();
+    for (const node4 of [...next.children]) if (!node4.classList.contains("dj-meta")) box.append(node4);
   }
-  if (view4.titling) $(".dj-title-in", view4.results)?.focus();
+  if (view4.titling && document.activeElement?.matches?.(".dj-title-in") !== true) $(".dj-title-in", view4.results)?.focus();
 }
 function redraw(view4) {
   if (drawView(view4) || !active5(view4) || view4.hold || !playing(view4)) return;
-  paintMeta(view4);
+  try {
+    paintMeta(view4);
+  } catch (error2) {
+    view4.late = true;
+    console.warn("[diary]", error2);
+  }
 }
 function rolled(view4) {
   return active5(view4) && view4.mode !== "search" && dailyNotesToday() !== view4.today;
@@ -15469,6 +15513,7 @@ function mountDiary(signal) {
     stopMeta();
     document.body.classList.remove("dj-picking");
     view4.warm = null;
+    view4.request?.abort();
   }, { once: true });
   watchMidnight(view4);
   watchShown(() => current2 && active5(current2) && current2.mode !== "search" ? [current2.mode === "day" ? current2.date : current2.today] : []);
@@ -15673,7 +15718,7 @@ async function diaryAction(view4, target, event) {
   const { dj, date: date2, id: id2, value } = target.dataset;
   if (runtime.booting && !readOnlyActions.includes(dj)) await runtime.booting;
   if (!active5(view4)) return;
-  if (dj === "day") return showDay(view4, date2, id2);
+  if (dj === "day") return showDay(view4, date2 === view4.today && rolled(view4) ? dailyNotesToday() : date2, id2);
   if (dj === "back") return showList(view4, null, { restore: true });
   if (dj === "voice") {
     $("audio", view4.root)?.pause();
@@ -15728,8 +15773,9 @@ async function diaryAction(view4, target, event) {
   }
 }
 function metaAction(view4, dj, date2, value) {
-  if ((dj === "title" || dj === "score") && date2 === view4.today && !view4.scoring && !view4.titling && rolled(view4)) {
+  if ((dj === "title" || dj === "score" && view4.scoring !== date2) && date2 === view4.today && rolled(view4)) {
     toast("已经是新的一天了，换到今天");
+    view4.scoring = null;
     rollover(view4);
     return;
   }
@@ -15890,8 +15936,8 @@ function playDiary(view4, button3, event) {
       bar.hidden = true;
       time3.textContent = item.duration_ms ? audioTime(item.duration_ms) : time3.dataset.length;
       paintState();
-      if (view4.late) setTimeout(() => {
-        if (active5(view4)) drawView(view4);
+      if (view4.late || view4.rollLater) setTimeout(() => {
+        if (active5(view4) && view4.late) drawView(view4);
         if (view4.rollLater) rollover(view4);
       });
     };
@@ -17330,8 +17376,8 @@ function letTakeGo(session) {
 }
 async function takesElsewhere() {
   try {
-    const { held } = await navigator.locks.query();
-    return new Set(held.map((lock) => lock.name));
+    const { held: held2 } = await navigator.locks.query();
+    return new Set(held2.map((lock) => lock.name));
   } catch {
     return /* @__PURE__ */ new Set();
   }
@@ -21963,18 +22009,18 @@ async function readNotesBeforeVoiceSave(date2, expected) {
   }
   await readMixedNotes(date2);
 }
-async function saveVoiceNote(text, held, expected, warning, into) {
+async function saveVoiceNote(text, held2, expected, warning, into) {
   if (!state.me || expected !== notesIdentityNow()) return;
   registerDailyNotesEvents();
   ensureDailyNotesStore();
   const legacy2 = ensureDailyNotesStore("life", false), store = entryStores.get("life"), date2 = dailyNotesToday();
   const labels4 = Array.isArray(into?.labels) ? into.labels : [];
-  const item = store.start(date2, { transcript: text, id: held?.id, labels: labels4 });
+  const item = store.start(date2, { transcript: text, id: held2?.id, labels: labels4 });
   if (!item) throw new Error("语音草稿暂不可用。");
   if (into) into.id = item.id;
-  const voice = { text, held, warning, confirmed: false };
+  const voice = { text, held: held2, warning, confirmed: false };
   voiceDrafts.set(item, voice);
-  if (held?.id) await recordingLibraryHooks().linkVoice(held.id, text);
+  if (held2?.id) await recordingLibraryHooks().linkVoice(held2.id, text);
   if (!hydrationReady.has(store)) await captureNotesDrafts(legacy2, store, "life", item)?.catch(() => {
   });
   if (expected !== notesIdentityNow()) return;
@@ -25118,9 +25164,9 @@ function renderCockpitTrends(data3, vm2, window2) {
   const now = vm2.now || (/* @__PURE__ */ new Date()).toISOString();
   const result = reviewTrends(data3, { account: vm2.account, range: "custom", from: window2.start, to: window2.end, now });
   const pending = result.points.filter((point) => point.provisional && (known2(point.reads) || known2(point.ctr))).length;
-  const held = (result.excluded?.pending || 0) + (result.excluded?.unmatched || 0);
+  const held2 = (result.excluded?.pending || 0) + (result.excluded?.unmatched || 0);
   const shortWindow = result.days <= 14;
-  const note = `按发布日期统计，阅读取发布后约 24 小时的数据。${pending ? `空心点 ${pending} 篇只有发布后不满 24 小时的数据，为暂定。` : ""}${held ? `另有 ${held} 篇待发布或未能对上，不进入阅读和点击率。` : ""}${result.end === day8(now) ? "今天尚未结束。" : ""}${shortWindow ? "缺失不补零；切换到「近30天」可看中位数走势线。" : `缺失不补零；黑线为当天及此前共 7 天中位数，不足 ${result.rolling.min_samples} 篇时断开。`}`;
+  const note = `按发布日期统计，阅读取发布后约 24 小时的数据。${pending ? `空心点 ${pending} 篇只有发布后不满 24 小时的数据，为暂定。` : ""}${held2 ? `另有 ${held2} 篇待发布或未能对上，不进入阅读和点击率。` : ""}${result.end === day8(now) ? "今天尚未结束。" : ""}${shortWindow ? "缺失不补零；切换到「近30天」可看中位数走势线。" : `缺失不补零；黑线为当天及此前共 7 天中位数，不足 ${result.rolling.min_samples} 篇时断开。`}`;
   if (shortWindow) {
     return `<section class="review-trends review-cockpit-trends" aria-label="本期文章表现分析">${legend(result, { showLine: false })}
       ${quadrantFigure(result)}
@@ -30788,21 +30834,21 @@ async function voiceHoldAudio(s, endedAt, recorderStopped) {
   }
   await recorderStopped;
   if (!s.chunks?.length || s.identity !== notesIdentityNow()) return null;
-  const held = {
+  const held2 = {
     id: s.heldId,
     blob: new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" }),
     startedAt: s.recordingAt || s.startedAt,
     durationMs: voiceDuration(s, endedAt)
   };
-  held.id = await recordingLibraryHooks().holdVoice(held);
-  if (!held.id) await voiceDropKept(s);
-  return held;
+  held2.id = await recordingLibraryHooks().holdVoice(held2);
+  if (!held2.id) await voiceDropKept(s);
+  return held2;
 }
-async function voiceKeepWithoutText(s, held, failed) {
-  if (!held?.id) return false;
+async function voiceKeepWithoutText(s, held2, failed) {
+  if (!held2?.id) return false;
   const keep = failed || s.tap;
   const labels4 = failed ? s.panel?.labels?.() || [] : [];
-  await recordingLibraryHooks().releaseVoice(held.id, keep ? { noSpeech: !failed, ...labels4.length ? { labels: labels4 } : {} } : null);
+  await recordingLibraryHooks().releaseVoice(held2.id, keep ? { noSpeech: !failed, ...labels4.length ? { labels: labels4 } : {} } : null);
   return keep;
 }
 async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) {
@@ -30922,9 +30968,9 @@ async function voiceFinish(cancel) {
     voiceScheduleWarm();
     return;
   }
-  const held = await holding;
+  const held2 = await holding;
   voiceStopAll(s);
-  if (!text && s.identity === notesIdentityNow() && await voiceKeepWithoutText(s, held, false)) {
+  if (!text && s.identity === notesIdentityNow() && await voiceKeepWithoutText(s, held2, false)) {
     voiceNoteTake(s, "no-speech");
     voiceSession = null;
     voicePaint();
@@ -30932,9 +30978,9 @@ async function voiceFinish(cancel) {
     toast("没有听清。原声已留在「录音」里，可以回听。", true);
     return;
   }
-  await voiceSaveText(text, held);
+  await voiceSaveText(text, held2);
 }
-async function voiceSaveText(text, held = null) {
+async function voiceSaveText(text, held2 = null) {
   const session = voiceSession, active6 = () => session?.identity === notesIdentityNow();
   try {
     if (!active6()) {
@@ -30949,7 +30995,7 @@ async function voiceSaveText(text, held = null) {
     const warning = new AbortController(), into = { labels: session.panel?.labels?.() || [] }, began = Date.now();
     let result;
     try {
-      result = await saveVoiceNote(text, held, session.identity, warning, into);
+      result = await saveVoiceNote(text, held2, session.identity, warning, into);
     } catch {
       voiceNoteTake(session, "unconfirmed", Date.now() - began);
       if (active6()) toast("保存未确认，请先复制原文：" + text, true, false, warning.signal);
@@ -30974,7 +31020,7 @@ async function voiceSaveText(text, held = null) {
       session.panel.saved({ id: into.id, text, queued: result === "queued" });
     } else if (result === "saved") {
       haptic();
-      stored(held ? "文字已存进碎碎念" : "已存进碎碎念");
+      stored(held2 ? "文字已存进碎碎念" : "已存进碎碎念");
     } else if (result === "queued") stored("已存本机，待同步");
     else if (result === "cached") toast("仅在本机缓存，请联网核对。");
     else toast("保存未确认，请在今日碎碎念里查看草稿并核对。", true, false, warning.signal);

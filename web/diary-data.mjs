@@ -80,8 +80,11 @@ export function otherDays(live, date) {
   for (const item of live) {
     const day = item.business_day;
     if (!day || day === date || item.countOnly) continue;
-    const row = days.get(day) || {date:day, preview:''};
-    if (!row.preview && item.transcript) row.preview = item.transcript.replace(/\s+/g,' ').trim().slice(0,90);
+    const row = days.get(day) || {date:day, preview:'', busy:false};
+    // 列表接口给的是 preview，详情才有 transcript，两样都认。
+    const said = (item.preview || item.transcript || '').replace(/\s+/g,' ').trim();
+    if (!row.preview && said) row.preview = said.slice(0,90);
+    if (item.status === 'transcribing' || item.status === 'recording') row.busy = true;
     days.set(day, row);
   }
   return [...days.values()];

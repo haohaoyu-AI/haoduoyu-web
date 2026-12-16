@@ -405,6 +405,10 @@ test('正文按时间分段：时间小字在上，标签和录音标记收进�
   assert.equal(html.match(/data-dj="seg"/g).length,3,'只有带小标题、标签、来源的那三段有「⋯」');
   assert.doesNotMatch(html,/<h3>日记<\/h3>/);
   // 本人写的分节标题照常显示；程序加的「网站当天碎碎念汇总」收进「⋯」。
+  // 程序小标题下面的第一段文字跟它的「⋯」在一起，不跟到前面的 07:00，也不让标签落到 08:00。
+  const mixed=diarySegments('## 网站当天碎碎念汇总\n\n07:00\n正文\n\n## 网站当天碎碎念汇总\n\n普通段落\n\n08:00\n下一段');
+  assert.deepEqual(mixed.map(p=>[p.time,p.meta,p.blocks.map(b=>b.text)]),
+    [['07:00',['网站当天碎碎念汇总'],['正文']],['',['网站当天碎碎念汇总'],['普通段落']],['08:00',[],['下一段']]]);
   const own=diarySegments('## 早上\n\n跑步\n\n## 网站当天碎碎念汇总\n\n- 一条');
   assert.deepEqual(own.map(p=>[p.meta,p.blocks]),[[[],[{heading:'早上'},{text:'跑步'}]],[['网站当天碎碎念汇总'],[{text:'一条'}]]]);
 });
@@ -487,9 +491,12 @@ test('今天那行分三种：正在转写、只有原声、确实还没录；�
 });
 
 test('别的日子录过、还没归档成日记的，一天一行补进列表；没日期的单篇详情也写篇名；只起了标题的今天也搜得到',()=>{
-  const live=[{business_day:'2026-12-11',transcript:'  昨晚 说的 '},{business_day:'2026-12-11',transcript:'第二条'},
-    {business_day:'2026-12-10'},{business_day:today,transcript:'今天的'},{business_day:'2026-12-09',countOnly:true}];
-  assert.deepEqual(otherDays(live,today),[{date:'2026-12-11',preview:'昨晚 说的'},{date:'2026-12-10',preview:''}]);
+  // 列表接口给的是 preview（详情才有 transcript），两样都认；正在转的单独标出来。
+  const live=[{business_day:'2026-12-11',preview:'  昨晚 说的 '},{business_day:'2026-12-11',transcript:'第二条'},
+    {business_day:'2026-12-10'},{business_day:'2026-12-08',transcript:'详情里的字'},{business_day:'2026-12-07',status:'transcribing'},
+    {business_day:today,transcript:'今天的'},{business_day:'2026-12-09',countOnly:true}];
+  assert.deepEqual(otherDays(live,today),[{date:'2026-12-11',preview:'昨晚 说的',busy:false},{date:'2026-12-10',preview:'',busy:false},
+    {date:'2026-12-08',preview:'详情里的字',busy:false},{date:'2026-12-07',preview:'',busy:true}]);
   const undated=diaryDay({date:'',today},{entries:[{id:'u',title:'旧本子',body:'写的字'}],recordings:[],warnings:[]});
   assert.match(undated,/<h2 class="dj-etitle">旧本子<\/h2>/);
   const hit=todayHit({entries:[],recordings:[],input:null,meta:{title:'看海',score:7}},today,'看海');

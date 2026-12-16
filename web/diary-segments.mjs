@@ -31,7 +31,7 @@ export function diarySegments(body, title = '') {
   const text = diaryText(body, title), headings = headingNames(body);
   const segments = [];
   let segment = null, para = [], carry = [];
-  // carry：程序加的小标题后面紧跟着时间行时，记到下一段的「⋯」里。
+  // carry：程序加的小标题，记到它后面那一段的「⋯」里（后面先来时间行、文字、图还是小标题都一样）。
   const start = (time = '', meta = []) => { segment = {time, meta:[...carry, ...meta], blocks:[]}; carry = []; segments.push(segment); };
   const open = (time, meta) => { flush(); start(time, meta); };
   function flush() {
@@ -46,13 +46,14 @@ export function diarySegments(body, title = '') {
     const head = timeHead(trimmed);
     if (head) { open(head.time, head.meta); continue; }
     const image = imageLine.exec(trimmed);
-    if (image) { flush(); if (!segment) start(); segment.blocks.push({image:image[2], alt:image[1]}); continue; }
+    if (image) { flush(); if (!segment || carry.length) start(); segment.blocks.push({image:image[2], alt:image[1]}); continue; }
     if (headings.has(trimmed) && !para.length) {
       if (SYSTEM_HEADING.test(trimmed)) { carry.push(trimmed); continue; }
-      if (!segment || segment.blocks.length) start();
+      if (!segment || segment.blocks.length || carry.length) start();
       segment.blocks.push({heading:trimmed});
       continue;
     }
+    if (carry.length && !para.length) { flush(); start(); } // 程序小标题下面的第一段文字另起一段，跟它的「⋯」在一起
     para.push(line);
   }
   if (carry.length && !para.length && segment) segment.meta.push(...carry);

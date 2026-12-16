@@ -117,7 +117,7 @@ function listItems(view, row) {
   for (const other of view.extra?.others || []) {
     const inside = view.month === 'all' || other.date.startsWith(view.month);
     if (inside && other.date < view.today && !days.has(other.date))
-      days.set(other.date, {date:other.date, id:'', title:'', score:null, preview:other.preview || '只有原声'});
+      days.set(other.date, {date:other.date, id:'', title:'', score:null, preview:other.preview || (other.busy ? '正在转文字…' : '只有原声')});
   }
   const items = [...days.values()].map(item => ({...item, title:knownTitle(item.date) ?? item.title, score:knownScore(item.date) ?? item.score ?? null,
     wait:waiting(item.date)}));
@@ -199,17 +199,26 @@ function drawView(view) {
   return true;
 }
 // 放着录音时整页不重画（会断声），只换标题和分数那一块。
+// 正在起标题（输入框有焦点）时只换分数那部分，不动输入框：换掉它会失焦、触发保存、再换一次。
 function paintMeta(view) {
   for (const box of view.results.querySelectorAll('.dj-metabox')) {
+    if (!box.isConnected) continue;
     const date = box.dataset.meta;
     const entries = view.mode === 'day' ? view.data?.entries : rowsOfDay(date).map(withText);
-    box.outerHTML = metaLine(date, dayMeta(date, entries), view);
+    const holder = document.createElement('div');
+    holder.innerHTML = metaLine(date, dayMeta(date, entries), view);
+    const next = holder.firstElementChild, input = $('.dj-title-in', box);
+    if (!input || input !== document.activeElement) { box.replaceWith(next); continue; }
+    const line = $('.dj-meta', box), pts = $('.dj-meta > .dj-pts', box), fresh = $('.dj-meta > .dj-pts', next);
+    if (pts && fresh) pts.replaceWith(fresh); else if (fresh) line.append(fresh); else pts?.remove();
+    for (const node of [...box.children]) if (node !== line) node.remove();
+    for (const node of [...next.children]) if (!node.classList.contains('dj-meta')) box.append(node);
   }
-  if (view.titling) $('.dj-title-in', view.results)?.focus();
+  if (view.titling && document.activeElement?.matches?.('.dj-title-in') !== true) $('.dj-title-in', view.results)?.focus();
 }
 function redraw(view) {
   if (drawView(view) || !active(view) || view.hold || !playing(view)) return;
-  paintMeta(view);
+  try { paintMeta(view); } catch (error) { view.late = true; console.warn('[diary]', error); }
 }
 // 过了北京时间零点，「今天」换成新的一天；正在起标题、正在打分的先让人弄完，仍算原来那天。
 function rolled(view) {
@@ -464,6 +473,7 @@ export function mountDiary(signal) {
     // 开着年月滚轮就离开：别把整个网站的滚动锁住，也别再取那一年的正文。
     document.body.classList.remove('dj-picking');
     view.warm = null;
+    view.request?.abort(); // 整年预取这些读取一起停掉；保存不走这个信号，照样存完
   }, {once:true});
   watchMidnight(view);
   watchShown(() => current && active(current) && current.mode !== 'search' ? [current.mode === 'day' ? current.date : current.today] : []);
@@ -660,7 +670,8 @@ async function diaryAction(view,target,event) {
   const {dj, date, id, value} = target.dataset;
   if (runtime.booting && !readOnlyActions.includes(dj)) await runtime.booting;
   if (!active(view)) return;
-  if (dj === 'day') return showDay(view,date,id);
+  // 过了零点再点「今天」那行：打开的是新的今天。
+  if (dj === 'day') return showDay(view,date === view.today && rolled(view) ? dailyNotesToday() : date,id);
   if (dj === 'back') return showList(view,null,{restore:true});
   if (dj === 'voice') {
     $('audio',view.root)?.pause();
@@ -716,9 +727,11 @@ async function diaryAction(view,target,event) {
 }
 // 打分、起标题。
 function metaAction(view, dj, date, value) {
-  // 点「今天」那行打分、起标题时再核对一次日期：已经过了零点就先换到新的一天。
-  if ((dj === 'title' || dj === 'score') && date === view.today && !view.scoring && !view.titling && rolled(view)) {
+  // 点「今天」起标题、打开分数条时再核对一次日期：过了零点就先换到新的一天。
+  // 零点前已经打开的分数条，点里面的分（setscore）仍算原来那天；新点标题、新打开分数条都要重新核对。
+  if ((dj === 'title' || dj === 'score' && view.scoring !== date) && date === view.today && rolled(view)) {
     toast('已经是新的一天了，换到今天');
+    view.scoring = null;
     rollover(view);
     return;
   }
@@ -844,7 +857,7 @@ function playDiary(view,button,event) {
       $('small',button).hidden = false; bar.hidden = true;
       time.textContent = item.duration_ms ? audioTime(item.duration_ms) : time.dataset.length; paintState();
       // 放的时候攒下没画的，放完补上。
-      if (view.late) setTimeout(() => { if (active(view)) drawView(view); if (view.rollLater) rollover(view); });
+      if (view.late || view.rollLater) setTimeout(() => { if (active(view) && view.late) drawView(view); if (view.rollLater) rollover(view); });
     };
     if (switching) {
       if (paused) audio.preload = 'metadata';

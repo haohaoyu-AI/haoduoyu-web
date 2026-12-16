@@ -24,10 +24,19 @@ function day(date) {
     canTitle:null, sending:null, titleSending:null, flight:null, titleFlight:null, scoreStatus:'', titleStatus:''});
   return map.get(date);
 }
-const changed = date => { for (const listen of listeners) listen(date); };
+// 画面刷新出错也不能挡住后面的保存。
+const changed = date => { for (const listen of listeners) try { listen(date); } catch (error) { console.warn('[diary-meta]', error); } };
+// 排队：一笔出错（哪怕是意外的异常）也不让后面的发不出去。
+function enqueue(run) {
+  const next = chain.then(run);
+  chain = next.catch(() => {});
+  return next;
+}
 export function onMetaChange(listen) { listeners.add(listen); return () => listeners.delete(listen); }
 
-const live = job => job && !job.failed;
+// 待存：没存上（failed），或连上网正在补存（retrying）。存好或明确冲突以前一直记着。
+const held = job => Boolean(job && (job.failed || job.retrying));
+const live = job => job && !held(job);
 // 网站上起过小标题（版本 ≥ 1，含主动清空成空的）才算有；从没起过的显示归档里的篇名。
 const titleSet = row => row.titleRead && row.titleVersion > 0;
 /** 页面上显示的：正在存的优先；没存上的显示已存好的值，另给 waitScore / waitTitle 标「待存」。
@@ -36,7 +45,7 @@ export function metaOf(date) {
   const row = day(date);
   return {score: live(row.sending) ? row.sending.score : row.score,
     title: live(row.titleSending) ? row.titleSending.title : titleSet(row) ? row.title : undefined,
-    waitScore: row.sending?.failed ? row.sending.score : null, waitTitle: row.titleSending?.failed ? row.titleSending.title : null,
+    waitScore: held(row.sending) ? row.sending.score : null, waitTitle: held(row.titleSending) ? row.titleSending.title : null,
     canScore: row.canScore, canTitle: row.canTitle, scoreRead: row.scoreRead, titleRead: row.titleRead,
     scoreStatus: row.scoreStatus, titleStatus: row.titleStatus, saving: Boolean(live(row.sending))};
 }
@@ -47,7 +56,7 @@ export function knownTitle(date) {
   return row && titleSet(row) ? row.title : undefined;
 }
 /** 有没存上的分或小标题（列表上标「待存」）。 */
-export const waiting = date => Boolean(mine().get(date)?.sending?.failed || mine().get(date)?.titleSending?.failed);
+export const waiting = date => held(mine().get(date)?.sending) || held(mine().get(date)?.titleSending);
 /** 网站上起过的小标题，搜索时拿来找。 */
 export function knownTitles() {
   return [...mine()].filter(([,row]) => titleSet(row) && row.title).map(([date,row]) => ({date, title:row.title, score:row.scoreRead ? row.score : null}));
@@ -78,9 +87,9 @@ async function keepCopy() {
   const items = [...mine()].filter(([date,row]) => date >= since && (row.scoreRead || row.titleRead)).map(([date,row]) =>
     [date, row.scoreRead ? row.score : undefined, row.scoreVersion, row.canScore, row.titleRead ? row.title : undefined, row.titleVersion, row.canTitle]);
   // 没存上的不限日期都记着，连上网再存。
-  const held = job => job?.failed ? {value:job.score ?? job.title, base:job.base, saveId:job.saveId} : null;
-  const waits = [...mine()].filter(([,row]) => row.sending?.failed || row.titleSending?.failed)
-    .map(([date,row]) => [date, held(row.sending), held(row.titleSending)]);
+  const keep = job => held(job) ? {value:job.score ?? job.title, base:job.base, saveId:job.saveId} : null;
+  const waits = [...mine()].filter(([,row]) => held(row.sending) || held(row.titleSending))
+    .map(([date,row]) => [date, keep(row.sending), keep(row.titleSending)]);
   if (mark === owner) await localCopies.put(copyKey, {who: state.me?.id || '', items, waits});
 }
 export async function restoreMeta() {
@@ -108,11 +117,10 @@ export function retryWaiting() {
   for (const [date,row] of mine()) {
     for (const [key, send] of [['sending', sendScore], ['titleSending', sendTitle]]) {
       const job = row[key];
-      if (!job?.failed || !job.network) continue;
-      job.failed = false;
-      job.network = false;
+      if (!job?.failed || !job.network || job.retrying) continue; // 正在补存的不再发第二次
+      Object.assign(job, {failed:false, network:false, retrying:true});
       row[key === 'sending' ? 'scoreStatus' : 'titleStatus'] = '';
-      chain = chain.then(() => send(date, job, mark));
+      void enqueue(() => send(date, job, mark));
     }
   }
 }
@@ -181,7 +189,6 @@ async function send(kind, date, job, mark) {
   row[k.flight] = job;
   try {
     if (job.base == null || !row[k.read]) { k.take(date, await k.get(date)); job.base ??= row[k.version]; }
-    if (job.base === 'chain') job.base = row[k.version]; // 前一笔没存成，还按看到的那个版本
     if (mark !== who() || row[k.job] !== job) return;
     if (k.same(row, job) && row[k.version] === job.base) { row[k.job] = null; row[k.status] = ''; }
     else {
@@ -189,8 +196,8 @@ async function send(kind, date, job, mark) {
       if (mark !== who()) return;
       k.take(date, saved);
       if (row[k.job] === job) { row[k.job] = null; row[k.status] = ''; }
-      // 排着的下一笔是在这一笔之后点的，接着用刚存好的版本。
-      else if (row[k.job]?.base === 'chain') row[k.job].base = row[k.version];
+      // 排着的下一笔是在这一笔还没回来时点的：这一笔明确存好了，才接着用它回执里的版本。
+      else if (row[k.job]?.after === job && Number.isInteger(saved?.version)) row[k.job].base = saved.version;
     }
   } catch (error) {
     if (mark !== who()) return;
@@ -202,7 +209,7 @@ async function send(kind, date, job, mark) {
       if (row[k.status] && !isShown(date)) toast(date.slice(5) + ' 的' + k.what + '：' + OTHER, true);
     } else if (row[k.job] === job) {
       const message = error.message || '保存失败';
-      Object.assign(job, {failed:true, network:error.code === 'NETWORK_UNAVAILABLE' || !error.status});
+      Object.assign(job, {failed:true, retrying:false, network:error.code === 'NETWORK_UNAVAILABLE' || !error.status});
       row[k.status] = (job.network ? '没连上，连上网会自动再存' : message + '，' + RETRY);
       if (!isShown(date)) toast(date.slice(5) + ' 的' + k.what + '没存上：' + message + '。' + (job.network ? '连上网会自动再存。' : '回到那天再点一次就重存。'), true);
     }
@@ -217,8 +224,9 @@ const sendTitle = (date, job, mark) => send('title', date, job, mark);
 let shownDates = () => [];
 export function watchShown(read) { shownDates = read; }
 const isShown = date => shownDates().includes(date);
-// 新的一笔按哪个版本存：本机上一笔还在路上，就等它存好接着用（chain）；否则按眼前看到的版本，没读到过就先读。
-const baseOf = (row, k) => row[k.flight] ? 'chain' : row[k.read] ? row[k.version] : null;
+// 新的一笔按点的那一刻看到的版本存，没读到过就先读（null）。after 记着点的时候还在路上的上一笔，它明确存好才换成它回执里的版本。
+const baseOf = (row, k) => row[k.read] ? row[k.version] : null;
+const afterOf = (row, k) => row[k.flight] || null;
 
 /** 点了一个分：马上显示，排队存。同一个分正在存或已经存好就不再发；没存上的再点一次就重发。 */
 export function saveScore(date, value) {
@@ -227,13 +235,13 @@ export function saveScore(date, value) {
   const sending = row.sending;
   if (sending ? !sending.failed && sending.score === value : row.scoreRead && row.score === value) return;
   const again = sending?.failed && sending.score === value;
-  const job = {score:value, failed:false, base:again ? sending.base : baseOf(row, KINDS.score), saveId:again ? sending.saveId : crypto.randomUUID()};
+  const job = {score:value, failed:false, base:again ? sending.base : baseOf(row, KINDS.score), after:again ? null : afterOf(row, KINDS.score),
+    saveId:again ? sending.saveId : crypto.randomUUID()};
   row.sending = job;
   row.scoreStatus = '';
   changed(date);
   const mark = who();
-  chain = chain.then(() => sendScore(date, job, mark));
-  return chain;
+  return enqueue(() => sendScore(date, job, mark));
 }
 
 // 小标题和碎碎念页原来的规矩一样：最多 40 个字，不能有换行和文件名不支持的符号。
@@ -249,11 +257,11 @@ export function saveTitle(date, value) {
   const sending = row.titleSending;
   if (sending ? !sending.failed && sending.title === title : row.titleRead && row.title === title) return;
   const again = sending?.failed && sending.title === title;
-  const job = {title, failed:false, base:again ? sending.base : baseOf(row, KINDS.title), saveId:again ? sending.saveId : crypto.randomUUID()};
+  const job = {title, failed:false, base:again ? sending.base : baseOf(row, KINDS.title), after:again ? null : afterOf(row, KINDS.title),
+    saveId:again ? sending.saveId : crypto.randomUUID()};
   row.titleSending = job;
   row.titleStatus = '';
   changed(date);
   const mark = who();
-  chain = chain.then(() => sendTitle(date, job, mark));
-  return chain;
+  return enqueue(() => sendTitle(date, job, mark));
 }

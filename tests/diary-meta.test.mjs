@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {state} from '../web/core/state.mjs';
+import {localCopies} from '../web/core/local-first.mjs';
 import {metaOf, onMetaChange, readMeta, readMonthScores, saveScore, saveTitle, titleProblem, watchShown, knownScore, knownTitle, knownTitles,
   retryWaiting, waiting} from '../web/diary-meta.mjs';
 
@@ -262,4 +263,75 @@ test('列表换月份：今天那一行一分钟内读过就不再问，强制�
   await readMeta('2026-02-01');
   assert.equal(gets(), 4);
   assert.equal(metaOf('2026-02-01').score, 6);
+});
+
+// 2026-12-17 复核 #406。
+test('第一笔断网、排着的第二笔：仍按点的时候看到的版本存，不拿后台读到的新版本把另一台的分盖掉', async () => {
+  fresh();
+  const site = fakeSite({'2026-08-01': {score:3, version:1}});
+  await readMeta('2026-08-01');
+  watchShown(() => ['2026-08-01']);
+  const release = site.hold('PUT /daily-scores/2026-08-01');
+  site.fail.set('PUT /daily-scores/2026-08-01', 0);
+  saveScore('2026-08-01', 5);
+  await settle(); await settle();
+  const last = saveScore('2026-08-01', 8);
+  site.scores.set('2026-08-01', {score:9, version:2}); // 电脑先存好
+  await readMeta('2026-08-01'); // 手机后台读到第 2 版
+  release();
+  await last;
+  assert.deepEqual(site.puts().map(call => [call.body.score, call.body.version]), [[5,1],[8,1]], '8 分仍按点的时候的第 1 版发');
+  assert.equal(site.scores.get('2026-08-01').score, 9, '另一台的 9 分没被盖掉');
+  assert.equal(metaOf('2026-08-01').scoreStatus, '另一台设备刚改过，已显示最新');
+});
+
+test('上一笔明确存好了，排着的下一笔才接着用它回执里的版本（标题也一样）', async () => {
+  fresh();
+  const site = fakeSite();
+  await readMeta('2026-08-02');
+  const release = site.hold('PUT /diary-titles/2026-08-02');
+  saveTitle('2026-08-02', '早上');
+  await settle(); await settle();
+  const last = saveTitle('2026-08-02', '晚上');
+  release();
+  await last;
+  assert.deepEqual(site.puts().map(call => [call.body.title, call.body.version]), [['早上',0],['晚上',1]]);
+  assert.equal(site.titles.get('2026-08-02').title, '晚上');
+});
+
+test('连网补存还没回来：手机里的「待存」照样留着，再触发一次也不重复发；存好才清掉', async () => {
+  fresh();
+  const site = fakeSite({'2026-08-03': {score:2, version:1}});
+  await readMeta('2026-08-03');
+  watchShown(() => ['2026-08-03']);
+  site.fail.set('PUT /daily-scores/2026-08-03', 0);
+  await saveScore('2026-08-03', 8);
+  const kept = async () => (await localCopies.get('diary/meta'))?.waits || [];
+  assert.equal((await kept()).length, 1, '断网没存上：记在手机里');
+  const release = site.hold('PUT /daily-scores/2026-08-03');
+  retryWaiting();
+  await settle(); await settle();
+  retryWaiting();
+  await readMeta('2026-08-04'); // 别的日子读一次，会重写手机里那份
+  assert.equal((await kept()).length, 1, '补存还在路上：待存还留着');
+  assert.equal(metaOf('2026-08-03').waitScore, 8, '还标着「待存」');
+  release();
+  await until(() => site.scores.get('2026-08-03').score === 8);
+  await until(() => metaOf('2026-08-03').waitScore === null);
+  await readMeta('2026-08-04');
+  assert.equal((await kept()).length, 0, '存好了才清掉');
+  assert.equal(site.puts().length, 2, '断网那次加补存一次，没有重复发');
+});
+
+test('画面刷新出错也不挡住后面的保存', async () => {
+  fresh();
+  const site = fakeSite({'2026-08-05': {score:2, version:1}});
+  await readMeta('2026-08-05');
+  const stop = onMetaChange(() => { throw new Error('画面出错'); });
+  await saveScore('2026-08-05', 7);
+  await saveTitle('2026-08-05', '今晚');
+  await saveScore('2026-08-05', 9);
+  stop();
+  assert.deepEqual(site.puts().map(call => call.body.score ?? call.body.title), [7, '今晚', 9]);
+  assert.equal(site.scores.get('2026-08-05').score, 9);
 });
