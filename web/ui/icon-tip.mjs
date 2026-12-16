@@ -1,5 +1,5 @@
 // 少字版（2026-12-16）：只有图标的按钮，手机上按住半秒，在按钮上方出一行小字，松手就收。
-// 电脑上靠 title 悬停提示，这里不管鼠标。只认带 data-tip 的按钮；碎碎念每条里的按钮不带，那里的长按是「去掉标签」。
+// 电脑上靠 title 悬停提示，这里不管鼠标。只认带 data-tip 的按钮；碎碎念每条里的标签（data-unlabel-id）不带，那里的长按是「去掉标签」。
 const HOLD_MS = 500;
 
 export function installIconTips(doc = globalThis.document) {

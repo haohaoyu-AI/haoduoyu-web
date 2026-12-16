@@ -1,6 +1,7 @@
 import {createDiaryTitleController} from './diary-title-controller.mjs';
 import {api, apiNetwork} from './core/api.mjs';
 import {icon, setSortButton} from './core/dom.mjs';
+import {notesOrderKey, savedOrder, saveOrder} from './core/sort-order.mjs';
 import {labelMatches, paintPinShortcuts, pinButton, prunePins, readPins, togglePin} from './note-label-pins.mjs';
 import {state, runtime} from './core/state.mjs';
 import {dismissMicDenied, dismissVoiceSaved, recordingLibraryHooks} from './recording-hooks.mjs';
@@ -643,7 +644,7 @@ export function paintDailyNotesPage() {
       const item = document.createElement('li'), text = document.createElement('span'), button = document.createElement('button');
       text.textContent = name; button.type = 'button'; button.className = 'icon-btn plain notes-label-delete';
       button.dataset.notesAction = action; button.dataset.labelName = name; button.innerHTML = icon('trash', 20);
-      button.setAttribute('aria-label', buttonText + '标签 ' + name); button.title = buttonText;
+      button.setAttribute('aria-label', buttonText + '标签 ' + name); button.title = button.dataset.tip = buttonText;
       button.disabled = notesLabelBusy || !notesLabelsVerified;
       item.append(text);
       // 找旧的: AI looks for older 碎碎念 that should carry this label (built-in 生活/工作 are categories, not labels).
@@ -1112,7 +1113,8 @@ function paintHistoryRows(root) {
   const list = root.querySelector('#notes-history-list');
   const shown = item => mode === 'timeline' ? labelMatches(rowLabels(item), label) :
     (label ? labelMatches(cardLabels(item), label) : cardLabels(item).length > 0);
-  const order = root.dataset.historySort === 'asc' ? 'asc' : 'desc';
+  // 没在这一页换过就用这台手机上次选的。
+  const order = root.dataset.historySort === 'asc' || !root.dataset.historySort && savedOrder(notesOrderKey) === 'asc' ? 'asc' : 'desc';
   const orderButton = root.querySelector('[data-history-order]');
   orderButton.dataset.historyOrder = order; setSortButton(orderButton, order);
   const date = root.dataset.historyOpenDay || '';
@@ -1295,7 +1297,7 @@ function historyViewClick(root, target) {
   if (historyOpen) root.dataset.openLabel = target.closest('[data-card-label]')?.dataset.cardLabel || '';
   const previousDay = /^\d{4}-\d{2}-\d{2}$/.test(root.dataset.historyOpenDay || '') ? root.dataset.historyOpenDay : '';
   if (historyOpen || historyBack) root.dataset.historyOpenDay = historyOpen || '';
-  if (historyOrder) root.dataset.historySort = historyOrder === 'asc' ? 'desc' : 'asc';
+  if (historyOrder) root.dataset.historySort = saveOrder(notesOrderKey, historyOrder === 'asc' ? 'desc' : 'asc');
   if (historyMonth) paintHistoryRows(root);
   // 返回时回到刚才打开的那一天，不用从头再划。
   const day = historyBack && previousDay ? root.querySelector(`#notes-history-list [data-history-open="${previousDay}"]`) : null;

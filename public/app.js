@@ -13055,7 +13055,7 @@ function paintDailyNotes(root3, item, { compatibility = false, editing = false }
   if (compatibility) paintTime(find("#notes-legacy-time"), item.updatedAt);
 }
 function entryControlsMarkup() {
-  return `<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions"><button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button><button class="icon-btn plain note-entry-delete" type="button" data-note-entry-action="delete" aria-label="删除" title="删除">${icon("trash", 20)}</button></div><div class="note-entry-confirm notes-confirm" hidden><p>删除这条记录？</p><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn" type="button" data-note-entry-action="confirm-delete">确认删除</button></div><div class="note-entry-resolution notes-resolution" hidden><button class="btn" type="button" data-note-entry-action="check">核对保存结果</button><button class="btn" type="button" data-note-entry-action="retry" hidden>重试原保存</button><div class="note-entry-conflict" hidden><p>服务器上的文字：</p><pre></pre><button class="btn" type="button" data-note-entry-action="use-server">采用服务器内容</button><button class="btn" type="button" data-note-entry-action="use-draft">用此草稿保存</button></div></div>`;
+  return `<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions"><button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button><button class="icon-btn plain note-entry-delete" type="button" data-note-entry-action="delete" aria-label="删除" title="删除" data-tip="删除">${icon("trash", 20)}</button></div><div class="note-entry-confirm notes-confirm" hidden><p>删除这条记录？</p><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn" type="button" data-note-entry-action="confirm-delete">确认删除</button></div><div class="note-entry-resolution notes-resolution" hidden><button class="btn" type="button" data-note-entry-action="check">核对保存结果</button><button class="btn" type="button" data-note-entry-action="retry" hidden>重试原保存</button><div class="note-entry-conflict" hidden><p>服务器上的文字：</p><pre></pre><button class="btn" type="button" data-note-entry-action="use-server">采用服务器内容</button><button class="btn" type="button" data-note-entry-action="use-draft">用此草稿保存</button></div></div>`;
 }
 function createEntryElement(item, editing) {
   const node4 = document.createElement("article");
@@ -13481,6 +13481,22 @@ var init_diary_title_controller = __esm({
   }
 });
 
+// web/core/sort-order.mjs
+function saveOrder(key, order) {
+  const value = order === "asc" ? "asc" : "desc";
+  storage.set(key, value);
+  return value;
+}
+var diaryOrderKey, notesOrderKey, savedOrder;
+var init_sort_order = __esm({
+  "web/core/sort-order.mjs"() {
+    init_storage();
+    diaryOrderKey = "haoduoyu.diary.order";
+    notesOrderKey = "haoduoyu.notes.order";
+    savedOrder = (key) => storage.get(key) === "asc" ? "asc" : "desc";
+  }
+});
+
 // web/note-label-pins.mjs
 function labelMatches(labels4, selected) {
   if (!selected) return true;
@@ -13528,7 +13544,7 @@ function pinButton(name) {
   pin.dataset.notesAction = "pin-label";
   pin.dataset.labelName = name;
   pin.textContent = "📌";
-  pin.title = pins.includes(name) ? "取消置顶" : "置顶";
+  pin.title = pin.dataset.tip = pins.includes(name) ? "取消置顶" : "置顶";
   pin.setAttribute("aria-label", `${pin.title}标签 ${name}`);
   pin.setAttribute("aria-pressed", String(pins.includes(name)));
   return pin;
@@ -13555,6 +13571,28 @@ var init_note_label_pins = __esm({
     OLD_PIN_KEY = "hdy-note-label-pins";
     DEFAULT_PINS = ["大便统计"];
     shortName = (name) => name.includes("/") ? name.slice(name.lastIndexOf("/") + 1).trim() : name;
+  }
+});
+
+// web/diary-order.mjs
+function localSearchPage({ items = [], complete = false, partial = "", hit: hit2 = null, order = "desc", limit }) {
+  const all = ordered2(withHit(items, hit2), order);
+  return { items: all.slice(0, limit), total: all.length, next: all.length > limit ? limit : null, partial: complete ? "" : partial, sortable: true };
+}
+function siteSearchPage(found, hit2, order) {
+  const merged = withHit(found.items, hit2), sortable = found.next == null;
+  return {
+    ...found,
+    items: sortable ? ordered2(merged, order) : merged,
+    sortable,
+    ...found.total == null ? {} : { total: found.total + merged.length - found.items.length }
+  };
+}
+var ordered2, withHit;
+var init_diary_order = __esm({
+  "web/diary-order.mjs"() {
+    ordered2 = (items, order) => order === "asc" ? [...items.filter((item) => item.date).reverse(), ...items.filter((item) => !item.date)] : items;
+    withHit = (items, hit2) => hit2 && !items.some((item) => item.date === hit2.date) ? [hit2, ...items] : items;
   }
 });
 
@@ -14703,10 +14741,6 @@ function shownRows(view4) {
   if (!view4.date) return undatedRows().filter((row) => row.id === view4.id);
   return [...rowsOfDay(view4.date), ...view4.date === view4.today ? recentDiaries(view4.today) : []];
 }
-function localFound({ local, limit, partial, order }) {
-  const items = ordered2(local?.items || [], order);
-  return { items: items.slice(0, limit), total: items.length, next: items.length > limit ? limit : null, partial: local?.complete ? "" : partial };
-}
 function composeView(view4) {
   const row = (item) => {
     const text = withText(item);
@@ -14724,11 +14758,9 @@ function composeView(view4) {
     };
   }
   if (view4.mode === "search") {
-    const found = view4.found || localFound(view4);
-    const hit2 = todayHit(view4.todayData, view4.today, view4.query);
-    const merged = hit2 && !found.items.some((item) => item.date === hit2.date) ? [hit2, ...found.items] : found.items;
-    const sortable = !view4.found || view4.found.next == null, items = sortable ? ordered2(merged, view4.order) : merged;
-    return { ...found, items, sortable, warnings, ...found.total == null ? {} : { total: found.total + items.length - found.items.length } };
+    const hit2 = todayHit(view4.todayData, view4.today, view4.query), { local, limit, partial, order } = view4;
+    const page = view4.found ? siteSearchPage(view4.found, hit2, order) : localSearchPage({ items: local?.items, complete: local?.complete, partial, hit: hit2, order, limit });
+    return { ...page, warnings };
   }
   const now = view4.date === view4.today, { recordings: recordings2 = [], voices = [], title = null, score = null, input = null } = view4.extra || {};
   const data3 = {
@@ -14986,7 +15018,7 @@ function mountDiary(signal) {
     year: today2.slice(0, 4),
     month: today2.slice(0, 7),
     epoch: runtime.sessionEpoch,
-    order: storage.get(orderKey) === "asc" ? "asc" : "desc"
+    order: savedOrder(diaryOrderKey)
   };
   current2 = view4;
   claimView(view4);
@@ -15092,8 +15124,7 @@ async function diaryAction(view4, target, event) {
   }
   if (dj === "retry") return paint(view4);
   if (dj === "order") {
-    view4.order = view4.order === "asc" ? "desc" : "asc";
-    storage.set(orderKey, view4.order);
+    view4.order = saveOrder(diaryOrderKey, view4.order === "asc" ? "desc" : "asc");
     drawView(view4);
     $('[data-dj="order"]', view4.root)?.focus();
     return;
@@ -15280,14 +15311,15 @@ function playDiary(view4, button3, event) {
   const start = audioPosition(item, from);
   play(start.index, start.offset);
 }
-var current2, pendingDay, todayKey, PAGE, offlineText, orderKey, ordered2, draftOwner, readOnlyActions;
+var current2, pendingDay, todayKey, PAGE, offlineText, draftOwner, readOnlyActions;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
     init_api();
     init_dom();
     init_daily_notes_state();
     init_state();
-    init_storage();
+    init_sort_order();
+    init_diary_order();
     init_requests();
     init_runtime();
     init_modal();
@@ -15302,8 +15334,7 @@ var init_diary_controller = __esm({
     init_diary_editor();
     init_diary();
     init_diary();
-    todayKey = "diary/today", PAGE = 50, offlineText = "没连上网站，先看手机里存的", orderKey = "haoduoyu.diary.order";
-    ordered2 = (items, order) => order === "asc" ? [...items.filter((item) => item.date).reverse(), ...items.filter((item) => !item.date)] : items;
+    todayKey = "diary/today", PAGE = 50, offlineText = "没连上网站，先看手机里存的";
     draftOwner = () => diaryDraftOwner(state.me, getOfflineRuntime()?.state);
     readOnlyActions = ["voice", "day", "today", "cancel", "play", "more", "retry", "months", "month", "year", "order"];
   }
@@ -20015,7 +20046,7 @@ function paintDailyNotesPage() {
       button3.dataset.labelName = name;
       button3.innerHTML = icon("trash", 20);
       button3.setAttribute("aria-label", buttonText + "标签 " + name);
-      button3.title = buttonText;
+      button3.title = button3.dataset.tip = buttonText;
       button3.disabled = notesLabelBusy || !notesLabelsVerified;
       item.append(text);
       if (name !== "生活" && name !== "工作") {
@@ -20584,7 +20615,7 @@ function paintHistoryRows(root3) {
   historyDate = root3.querySelector("#notes-history-date").value;
   const list3 = root3.querySelector("#notes-history-list");
   const shown2 = (item) => mode === "timeline" ? labelMatches(rowLabels(item), label) : label ? labelMatches(cardLabels(item), label) : cardLabels(item).length > 0;
-  const order = root3.dataset.historySort === "asc" ? "asc" : "desc";
+  const order = root3.dataset.historySort === "asc" || !root3.dataset.historySort && savedOrder(notesOrderKey) === "asc" ? "asc" : "desc";
   const orderButton2 = root3.querySelector("[data-history-order]");
   orderButton2.dataset.historyOrder = order;
   setSortButton(orderButton2, order);
@@ -20785,7 +20816,7 @@ function historyViewClick(root3, target) {
   if (historyOpen) root3.dataset.openLabel = target.closest("[data-card-label]")?.dataset.cardLabel || "";
   const previousDay = /^\d{4}-\d{2}-\d{2}$/.test(root3.dataset.historyOpenDay || "") ? root3.dataset.historyOpenDay : "";
   if (historyOpen || historyBack) root3.dataset.historyOpenDay = historyOpen || "";
-  if (historyOrder) root3.dataset.historySort = historyOrder === "asc" ? "desc" : "asc";
+  if (historyOrder) root3.dataset.historySort = saveOrder(notesOrderKey, historyOrder === "asc" ? "desc" : "asc");
   if (historyMonth) paintHistoryRows(root3);
   const day10 = historyBack && previousDay ? root3.querySelector(`#notes-history-list [data-history-open="${previousDay}"]`) : null;
   if (day10) day10.scrollIntoView?.({ block: "center" });
@@ -21494,6 +21525,7 @@ var init_daily_notes_controller = __esm({
     init_diary_title_controller();
     init_api();
     init_dom();
+    init_sort_order();
     init_note_label_pins();
     init_state();
     init_recording_hooks();

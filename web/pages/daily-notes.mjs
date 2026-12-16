@@ -180,7 +180,7 @@ function entryControlsMarkup() {
     '<button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button>' +
     '<span class="note-entry-send-feedback" role="status" aria-live="polite"></span>' +
     '<button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button>' +
-    '<button class="icon-btn plain note-entry-delete" type="button" data-note-entry-action="delete" aria-label="删除" title="删除">' +
+    '<button class="icon-btn plain note-entry-delete" type="button" data-note-entry-action="delete" aria-label="删除" title="删除" data-tip="删除">' +
     `${icon('trash', 20)}</button></div>` +
     '<div class="note-entry-confirm notes-confirm" hidden><p>删除这条记录？</p>' +
     '<button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button>' +
