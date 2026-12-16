@@ -8901,7 +8901,9 @@ function pageRouteParams() {
   if (state.page === "notes") {
     return { date: dailyNotesRouteDate(), notes_category: dailyNotesRouteCategory() === "work" ? "work" : "" };
   }
-  if (state.page === "ai-reports") return { date: state.aiDailyDate || "", ai_tab: state.aiDailyTab === "weekly" ? "weekly" : "reports", account: state.account || "V字" };
+  if (state.page === "ai-reports") {
+    return { date: state.aiDailyDate || "", ai_tab: state.aiDailyTab === "weekly" ? "weekly" : "reports", account: state.account || "V字" };
+  }
   if (state.page === "settings") return { tab: state.settingsTab };
   if (state.page === "review") return { account: state.account || "V字" };
   return {};
