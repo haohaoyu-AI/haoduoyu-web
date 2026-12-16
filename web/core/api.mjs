@@ -4,7 +4,7 @@ import { runtime, state } from "./state.mjs";
 import { sessionEnded } from "../pages/login.mjs";
 import { closeModal } from "../ui/modal.mjs";
 import { assertRequestActive, backgroundRequests, isRequestAbort, pendingGet } from "./requests.mjs";
-import { offlineRequest, captureOfflineRateLimitContext, recordOfflineRateLimit } from "../offline/runtime.mjs";
+import { offlineRequest, canQueueEarly, captureOfflineRateLimitContext, recordOfflineRateLimit } from "../offline/runtime.mjs";
 import { parseRetryAfter, retryAfterDelay } from "./retry-after.mjs";
 import {beginTouchProgress} from "./touch-feedback.mjs";
 function apiOptions(options) {
@@ -91,7 +91,8 @@ async function readNetwork(path, options = {}) {
     payload = JSON.parse(response.text);
   } catch {
     if (response.status === 429) payload = {error: {code: 'RATE_LIMITED', message: '请求较多，请稍后重试。'}};
-    else throw new Error("服务暂时不可用，请稍后重试。");
+    // 不是网站自己的格式：代理或网关塞回来的错误页。和网站一时出错（5xx）同样对待，真实的 5xx 状态码也带上。
+    else throw Object.assign(new Error("服务暂时不可用，请稍后重试。"), {notFromSite: true}, response.status >= 500 ? {status: response.status} : {});
   }
   if (!response.ok) {
     const error = apiFailure(path, response, payload, epoch, identity, suppressAuthRedirect);
@@ -101,7 +102,22 @@ async function readNetwork(path, options = {}) {
   }
   return envelope ? payload : payload.data;
 }
-function api(path, options = {}) {
+// 等身份核实完再发。等完发现换了人，就不再发。
+async function afterBooting(work) {
+  const {booting, sessionEpoch} = runtime, identity = state.me?.id ?? null;
+  await booting;
+  if (sessionEpoch !== runtime.sessionEpoch || identity !== (state.me?.id ?? null)) throw new DOMException('请求已取消', 'AbortError');
+  return work();
+}
+function api(path, {beforeSession = false, ...options} = {}) {
+  // 页面已按手机里存的画出来、身份还没核实完：待办和碎碎念的写入马上记进本机队列，其余写入和需要身份的读取先等着，
+  // 公开内容（beforeSession）不等。
+  if (runtime.booting && !beforeSession) {
+    return canQueueEarly(path, options, state.me?.id).then(queued => {
+      const send = () => api(path, {...options, beforeSession: queued});
+      return queued ? send() : afterBooting(send);
+    });
+  }
   const epoch = runtime.sessionEpoch, identity = state.me?.id ?? null;
   const active = () => {
     if (epoch !== runtime.sessionEpoch || identity !== (state.me?.id ?? null) || options.signal?.aborted ||
@@ -109,7 +125,8 @@ function api(path, options = {}) {
   };
   return offlineRequest(path, options, apiNetwork, me => {
     if (state.me && state.me.id === me.id) state.me = me;
-  }, active);
+    else if (state.me) runtime.identityLost?.();
+  }, active, () => runtime.identityLost?.());
 }
 export {
   api, apiNetwork

@@ -24,7 +24,14 @@ import {MAX_TIMES,leftLabel,needsNudge,readTimes,repeatGroups,timesLabel} from '
 const cache={owner:'',items:[],draft:'',loaded:false,loading:false,error:'',notice:'',pending:false,request:null,dates:{},
   uncertain:{},noteEdit:null,noteError:'',picking:{},open:'',newPeriod:'none',manualPeriod:false,dues:{}};
 let paintingFuture=false;
-const owner=()=>JSON.stringify([runtime.sessionEpoch,state.me?.id??null,getOfflineRuntime()?.state.scope??null]);
+// 同一个人，本机数据归哪一份从「还不知道」变成知道，不算换人：已经填的字留着。
+let person={who:'',scope:null,times:0};
+function owner() {
+  const who=JSON.stringify([runtime.sessionEpoch,state.me?.id??null]),scope=getOfflineRuntime()?.state.scope??null;
+  if(person.who!==who||person.scope!==null&&person.scope!==scope)person={who,scope,times:person.times+1};
+  person.scope=scope;
+  return who+person.times;
+}
 function current() {
   const key=owner();
   if(cache.owner!==key)Object.assign(cache,{owner:key,items:[],draft:'',loaded:false,loading:false,error:'',notice:'',pending:false,request:null,dates:{},
