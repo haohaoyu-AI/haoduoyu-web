@@ -124,7 +124,7 @@ function pageAnnotation(document, state) {
 }
 function historyControls(document,runtime,history,refresh) {
   const root=document.createDocumentFragment();
-  root.append(textNode(document,'p','手机里只存最近 60 天'));
+  root.append(textNode(document,'p','自动离线仅保存最近 60 天；较早历史按需下载。本机历史可能不完整，已有历史和待提交内容均保留。'));
   const input=document.createElement('input');input.type='date';input.value=history.date;
   input.setAttribute('aria-label','要离线保存的历史日期');input.addEventListener('change',()=>{history.date=input.value;});
   const download=textNode(document,'button','保存这一天供离线查看','btn text');download.type='button';download.disabled=history.busy;

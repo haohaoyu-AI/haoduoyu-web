@@ -10,7 +10,7 @@ function contents(){
   const rows=keys.map((k,i)=>`<li><strong>${e(types[k.type])}</strong> · ${e(k.note)} <small>•••• ${e(k.last4)}</small>
     <div>${button('上移','up',k.id,i===0)} ${button('下移','down',k.id,i===keys.length-1)}
     ${button('替换','replace',k.id)} ${button('删除','delete',k.id)}</div></li>`).join('');
-  return `<h2>AI 钥匙</h2><p class="muted">从上往下用，没额度换下一把。</p>
+  return `<h2>AI 钥匙</h2><p class="muted">按列表顺序使用，额度不足时自动换下一把。</p>
     ${rows?`<ol>${rows}</ol>`:loaded?`<p>${serverDefault?'正在使用服务器内置 OpenAI 钥匙':'还没有添加钥匙'}</p>`:''}
     <form id="ai-key-form" autocomplete="off"><label>类型<select class="input" name="type">
     ${Object.entries(types).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label>

@@ -821,7 +821,7 @@ function paintDailyScore() {
   const number = root.querySelector('#daily-score-number');
   if (number) number.textContent = shown == null ? '–' : String(shown);
   const word = root.querySelector('#daily-score-word');
-  if (word) word.textContent = shown == null ? (scoreRecord.canEdit === false ? '未打分' : '') : SCORE_WORDS[shown - 1];
+  if (word) word.textContent = shown == null ? (scoreRecord.canEdit === false ? '未打分' : '拖动打分') : SCORE_WORDS[shown - 1];
   const range = root.querySelector('#daily-score-range');
   if (range) {
     // Never move the thumb under a finger that is still dragging it.

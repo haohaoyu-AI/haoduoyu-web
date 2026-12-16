@@ -227,7 +227,7 @@ function viewControls(dimensions,group,count,density) {
   return `<div class="segmented review-view-switch" role="group" aria-label="文章列表显示方式">` +
     views.map(([value,label]) => `<button type="button" class="btn" data-review-view="${e(value || '')}" ` +
       `aria-pressed="${Boolean(value) && group === value}"${value ? '' : ' disabled title="还没有套路标签"'}>${label}</button>`).join('') +
-    `</div><div class="review-view-actions"><span class="review-view-count"><b>${count}</b> 篇</span>` +
+    `</div><div class="review-view-actions"><span class="review-view-count">已发布 <b>${count}</b> 篇${dimensions.some(Boolean) ? '' : ' · 还没有套路标签'}</span>` +
     `<div class="segmented review-density-switch" role="group" aria-label="显示多少指标">${densityButton('compact','精简')}` +
     `${densityButton('full','完整')}</div>` +
     `<button class="btn text" type="button" data-review-action="toggle-fullscreen" aria-pressed="false">全屏展示</button></div>`;
