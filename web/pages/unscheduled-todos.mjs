@@ -46,12 +46,11 @@ export function renderUnscheduledTodos() {
   const v=current();
   return `<section id="todo-future" aria-label="未来待办" ${visible()?'':'hidden'}>
 <form id="todo-future-form" class="daily-todo-form"><label class="sr-only" for="todo-future-text">未来待办</label>
-<input id="todo-future-text" class="input" name="text" maxlength="500" required autocomplete="off" placeholder="还没确定日期的事" value="${e(v.draft)}">
+<input id="todo-future-text" class="input" name="text" maxlength="500" required autocomplete="off" placeholder="比如：下周看电影" value="${e(v.draft)}">
 <label class="sr-only" for="todo-future-period">大概什么时候</label><select id="todo-future-period" class="input todo-future-period" name="period">` +
   ADD_CHOICES.map(([key,label])=>`<option value="${key}" ${v.newPeriod===key?'selected':''}>${label}</option>`).join('') + `</select>
 <button class="btn primary" type="submit" ${v.pending?'disabled':''}>添加</button></form>
 <p id="todo-future-heard" class="todo-future-heard" aria-live="polite">${e(heardText(v))}</p>
-<p class="todo-future-help">可以直接说「下周看电影」「每周跑步」「每周两次总结数据」「12月16号之前退订会员」；勾选＝做完了，移到今日；点 ⋯ 改文字、定日子、改时间或截止日。</p>
 <p id="todo-future-status" class="daily-todo-status" role="status"></p><p id="todo-future-error" class="form-message" role="alert"></p>
 <ul id="todo-future-items" class="daily-todo-items"></ul></section>`;
 }
@@ -204,7 +203,7 @@ function paintFutureList() {
     error=$('#todo-future-error',root),list=$('#todo-future-items',root);
   if(input&&document.activeElement!==input&&input.value!==v.draft)input.value=v.draft;
   if(button)button.disabled=v.pending;
-  if(status)status.textContent=v.notice || (v.loading&&!v.loaded?'':v.loaded&&v.items.length===0?'还没有未来待办。':'');
+  if(status)status.textContent=v.notice || (v.loading&&!v.loaded?'':v.loaded&&v.items.length===0?'还没有':'');
   if(error)error.textContent=v.error;
   const live=document.activeElement;
   const keep=live?.matches?.('[data-todo-note-input][data-future="1"]')&&live.isConnected&&v.noteEdit?.id===live.dataset.id;

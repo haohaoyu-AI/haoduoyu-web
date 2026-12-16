@@ -788,7 +788,6 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 #daily-notes #notes-composer .note-entry-editing > .note-entry-head {
   min-height:28px; align-items:center; margin:0 0 6px; padding-right:64px; gap:8px; font-size:13px;
 }
-#daily-notes #notes-composer .note-entry-editing .note-entry-label:empty::before { content:'写一条'; font-weight:600; color:var(--ink,inherit); font-size:15px; }
 #daily-notes #notes-composer .note-entry-editing .note-entry-status { margin-left:auto; color:var(--ink-3,#8a8079); font-size:12px; }
 #daily-notes #notes-composer .note-entry-editor { resize:none; }
 #daily-notes #notes-composer .note-entry-labels { padding:0; margin-top:14px; }

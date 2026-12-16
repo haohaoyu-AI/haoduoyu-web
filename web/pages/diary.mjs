@@ -15,7 +15,7 @@ const voiceLabel = '用语音写今天的日记';
 export function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记">
     <div class="dj-tools"><label class="dj-search">${icon('search',18)}
-      <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记：人、地方、一句话"></label>
+      <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
       <button class="dj-btn" data-dj="months">${icon('calendar')}翻年月</button>
       <button class="dj-btn plain" data-dj="cancel" hidden>取消</button></div>
     <div class="dj-results" aria-live="polite"></div></section>`;
@@ -56,8 +56,8 @@ function timeline(items, short, today) {
 function todayInfo({title, score}) {
   const value = score?.score;
   return `<div class="dj-two">
-    <button data-dj="score"><span>今日打分</span><span class="n"><b>${e(value)}</b>${scoreWords[value-1] || '没打分'}</span></button>
-    <button data-dj="title"><span>小标题</span><span class="v">${e(title?.title || '点这里填写')}</span></button></div>`;
+    <button data-dj="score"><span>今日打分</span><span class="n"><b>${e(value)}</b>${scoreWords[value-1] || '—'}</span></button>
+    <button data-dj="title"><span>小标题</span><span class="v">${e(title?.title || '')}</span></button></div>`;
 }
 function body(text) {
   return text ? `<div class="dj-body">${text.trim().split(/\n\s*\n/).map(line => `<p>${e(line)}</p>`).join('')}</div>` : '';
@@ -120,7 +120,7 @@ function dayContent(data, date, now) {
   const entryText = entries.map(item => archiveEntry(item) + (entries.length > 1 ? driveLink(item) : '')).join('');
   // 离线功能转发时，没有 crossorigin 的音频请求会丢掉 Range，分块播放就打不开。
   const player = recordings.some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : '';
-  const audio = recordings.length ? `<div class="dj-sec">${now ? '今天' : '这天'}的录音<small>${recordings.every(canPlay) ? '点一下就能听' : ''}</small></div>
+  const audio = recordings.length ? `<div class="dj-sec">${now ? '今天' : '这天'}的录音</div>
     ${recordings.map((item,i) => audioRow(item,i,now)).join('')}${player}` : '';
   const pastLinks = (date ? notesLink(date,count,false) : '') + (entries.length === 1 ? driveLink(entries[0]) : '') +
     (data.hasDraft ? '<button class="dj-btn" data-dj="draft">查看本机草稿</button>' : '');

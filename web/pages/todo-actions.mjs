@@ -34,7 +34,7 @@ function openTodoMenu({ target, id, date, anchor }) {
   if (!trigger) return;
   const attributes = `data-id="${e(id)}" data-date="${e(date)}" data-owner="${e(owner)}" role="menuitem"`;
   const commonAction = item.template_active ? "todo-remove-template" : "todo-make-template";
-  const commonLabel = item.template_active ? "取消常用待办" : "添加为常用待办";
+  const commonLabel = item.template_active ? "取消常用待办" : "设为常用";
   const count = todoCount(item.note);
   const limit = count?.target === null ? "不限" : `${count?.target} 次`;
   const counting = count ? `<button data-action="todo-count-set" ${attributes}>修改次数（${limit}）</button>
@@ -75,8 +75,7 @@ function openTodoCount({ id, date, owner }) {
   不限次数，只记做了几次</label>
 <label for="todo-count-target">一共要做几次</label>
 <input class="input" id="todo-count-target" name="target" type="number" inputmode="numeric" min="1" max="${TODO_COUNT_MAX}" step="1"
-  value="${count?.target ?? ""}">
-<p class="muted">每做一次点“+1”，备注自动显示“2/5 次”；不限次数时显示“3/∞ 次”。完成仍由你点左边的圆圈。</p>
+  placeholder="比如 5" value="${count?.target ?? ""}">
 <p class="form-message" role="alert"></p>
 <div class="form-actions"><button class="btn primary" type="submit">确定</button></div></form>`);
 }
@@ -385,9 +384,8 @@ function openTodoText(options) {
   const { item } = target, future = options.future === "1" ? "1" : "";
   openModal("修改文字", `<form id="todo-text-form" data-id="${e(item.id)}" data-date="${e(options.date || "")}" data-owner="${e(options.owner || todoOwner())}"
 data-future="${future}" data-base="${e(item.text)}">
-<label for="todo-text-input">待办内容</label>
+<label class="sr-only" for="todo-text-input">待办内容</label>
 <input class="input" id="todo-text-input" name="text" maxlength="500" required value="${e(item.text)}" autocomplete="off">
-<p class="muted">只改文字，勾选状态、备注和日期都不变。</p>
 <p class="form-message" role="alert"></p>
 <div class="form-actions"><button class="btn primary" type="submit">保存</button></div></form>`);
   const input = document.getElementById("todo-text-input");

@@ -166,7 +166,7 @@ async function back(page) {
     // 6. Offline label (no popup).
     await b.context().setOffline(true);
     await b.evaluate(() => window.dispatchEvent(new Event('offline')));
-    await b.waitForFunction(() => document.querySelector('.sync-status')?.textContent === '离线，稍后重试');
+    await b.waitForFunction(() => document.querySelector('.sync-status')?.textContent === '离线，会自动重试');
     await b.screenshot({path: out + '/b-412-offline.png'});
     await b.context().setOffline(false);
     console.log(JSON.stringify(report));

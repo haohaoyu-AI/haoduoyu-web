@@ -72,13 +72,13 @@ function renderTodoTemplates(floatingControl = "") {
 <p id="todo-template-feedback" class="form-message" role="alert">${e(store.error)}</p>
 <p id="todo-template-status" class="daily-todo-status" role="status"></p>
 <ul id="todo-template-items" class="todo-template-items">${todoTemplateRows(store)}</ul>
-<details><summary>已归档的常用待办</summary><div id="todo-template-archived">${archivedRows(store)}</div></details></div></section>`;
+<details><summary>已归档</summary><div id="todo-template-archived">${archivedRows(store)}</div></details></div></section>`;
 }
 function archivedRows(store) {
   if (store.archiveError) return `<p role="status">${e(store.archiveError)}</p>`;
   return (store.archived || []).map(item => `<div class="todo-template-line"><span>${e(item.text)}</span>
 <button class="btn text small" data-action="todo-template-restore-archive" data-id="${e(item.id)}"
-${store.pending.has(item.id) ? 'disabled' : ''}>恢复</button></div>`).join('') || '<p>暂无归档</p>';
+${store.pending.has(item.id) ? 'disabled' : ''}>恢复</button></div>`).join('');
 }
 function syncTemplateForm(root, id, value, pending) {
   const input = $(id, root);

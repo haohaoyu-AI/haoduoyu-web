@@ -1,7 +1,7 @@
 import {syncStatusText} from "../core/auto-sync.mjs";
 
 let last = {};
-// The small "刚刚已同步" / "离线，稍后重试" line in the sidebar (desktop) and the top bar (phone).
+// The small "刚刚已同步" / "离线，会自动重试" line in the sidebar (desktop) and the top bar (phone).
 export function paintSyncStatus(status = last) {
   last = status;
   const text = syncStatusText(status, Date.now());
