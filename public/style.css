@@ -163,10 +163,23 @@ textarea.input { min-height:96px; resize:vertical; padding:var(--s2); }
 html .hdy-wait::before { content:""; flex:none; width:1.6em; height:1.6em; border-radius:0; background:var(--accent);
   -webkit-mask:var(--hdy-wait-mark) center/contain no-repeat; mask:var(--hdy-wait-mark) center/contain no-repeat; animation:hdy-wait-turn 3.6s linear infinite; }
 html .hdy-wait.is-lg::before { width:52px; height:52px; }
+/* 录音库标签里的小图标（2026-12-16）：标签照旧马上出现，只把小钟换成小鱼。同一条录音刚开始等时小鱼等 0.3 秒才淡入（is-new），
+   等过 0.3 秒以后列表再重画就直接显示，不会一闪一闪。 */
+.hdy-wait.is-icon { opacity:1; animation:none; }
+.hdy-wait.is-icon.is-new { opacity:0; animation:hdy-wait-in .2s ease-out .3s forwards; }
+html .hdy-wait.is-icon::before { width:13px; height:13px; background:currentColor; }
+/* 说话卡片那一句（is-text）：字马上出来，只有前面的小鱼等 0.3 秒。只有一句等待的卡片整张等 0.3 秒（.app-voice-overlay.is-wait），
+   里面那句用 is-now，小鱼跟着卡片一起出来。 */
+.hdy-wait:is(.is-text,.is-now) { opacity:1; animation:none; }
+html .hdy-wait.is-text::before { opacity:0; animation:hdy-wait-in .2s ease-out .3s forwards, hdy-wait-turn 3.6s linear infinite; }
+.app-voice-overlay.is-wait { opacity:0; animation:hdy-wait-in .2s ease-out .3s forwards; }
 @keyframes hdy-wait-in { to { opacity:1; } }
 @keyframes hdy-wait-turn { to { transform:rotate(1turn); } }
 /* 下面「减少动态效果」那条会关掉所有动画；这里只留「0.3 秒后直接出现」，小鱼不转。 */
-@media (prefers-reduced-motion:reduce) { .hdy-wait { animation:hdy-wait-in 1ms linear .3s forwards!important; } }
+@media (prefers-reduced-motion:reduce) {
+  .hdy-wait:not(.is-icon,.is-text,.is-now), .hdy-wait.is-new, .app-voice-overlay.is-wait, html .hdy-wait.is-text::before {
+    animation:hdy-wait-in 1ms linear .3s forwards!important; }
+}
 @media (forced-colors:active) { html .hdy-wait::before { forced-color-adjust:none; background:CanvasText; } }
 
 .segmented { display:flex; align-items:center; flex-wrap:wrap; gap:var(--s1); width:fit-content; max-width:100%; padding:var(--s1); border-radius:var(--r-sm); background:var(--line); }
