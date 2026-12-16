@@ -1,18 +1,19 @@
 import {storage} from "./storage.mjs";
 
 const skinKey = "haoduoyu.skin";
-const skins = {default: "默认", night: "夜航", plain: "白描", journal: "杏笺"};
-let currentSkin = "default";
+// 素描是默认（2026-12-17）：没选过、存的是旧的 "default"，都按素描。原来的默认外观改叫「暖橙」（warm），不挂 data-skin。
+const skins = {sketch: "素描", warm: "暖橙", night: "夜航", plain: "白描", journal: "杏笺"};
+let currentSkin = "sketch";
 
 function paintSkin(doc, skin) {
   const root = doc?.documentElement;
   if (!root?.dataset) return;
-  if (skin === "default") delete root.dataset.skin;
+  if (skin === "warm") delete root.dataset.skin;
   else root.dataset.skin = skin;
 }
 
 function applySkin(value) {
-  currentSkin = Object.hasOwn(skins, value) ? value : "default";
+  currentSkin = Object.hasOwn(skins, value) ? value : "sketch";
   paintSkin(document, currentSkin);
   paintSkin(window.documentPictureInPicture?.window?.document, currentSkin);
   if (!document.documentElement?.dataset) return;
@@ -21,8 +22,9 @@ function applySkin(value) {
     option.defaultChecked = option.checked;
   }
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+    // index.html 里写的是素描的颜色，暖橙原来的颜色放在 data-warm-color。
     meta.dataset.defaultColor ??= meta.content;
-    const color = currentSkin === "default" ? "" : getComputedStyle(document.documentElement).getPropertyValue("--skin-page").trim();
+    const color = currentSkin === "warm" ? meta.dataset.warmColor : getComputedStyle(document.documentElement).getPropertyValue("--skin-page").trim();
     meta.content = color || meta.dataset.defaultColor;
   }
 }
