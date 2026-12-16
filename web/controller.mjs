@@ -421,8 +421,8 @@ function loadRecordingFlag(initEpoch) {
 }
 // 上次核实过身份、这次又直接开在已经会「先看手机里的」那些页：先画出来，身份在后面核实。
 // 其余页面接进来时，把页面名加到这里就行。
-// 日记、内容复盘自己存着一份，马上就能画；待办和碎碎念按身份分开存，要先认下上次的身份（读一下本机库，很快）再画。
-const localFirstPages = ["diary", "todos", "notes", "review"], pagesByScope = ["todos", "notes"];
+// 日记自己存着一份，马上就能画；待办和碎碎念按身份分开存，要先认下上次的身份（读一下本机库，很快）再画。
+const localFirstPages = ["diary", "todos", "notes"], pagesByScope = ["todos", "notes"];
 const openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
 function openFromPhone(freshLogin) {
   const saved = freshLogin ? null : savedSession(), page = openingPage();
@@ -440,7 +440,7 @@ function openFromPhone(freshLogin) {
       renderShell();
     },
     release() { if (runtime.booting === booting) runtime.booting = null; open(); }};
-  if (!pagesByScope.includes(page)) early.show();
+  if (page === "diary") early.show();
   return early;
 }
 // 网络连着但一直不回应时，账号列表最多等 10 秒，到点就用上次存的。从没存过才一直等。
