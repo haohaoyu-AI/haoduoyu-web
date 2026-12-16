@@ -48,7 +48,7 @@ async function reopen(db, request, cache = null) {
     apiNetwork = syntheticRequest;
     api = syntheticCache ? async path => path.startsWith('/note-entries') ? (await syntheticCache.read(path)).data : syntheticRequest(path) : apiNetwork;
     paintDailyNotesPage = () => {};
-    readNoteLabels = async () => {};
+    readNoteLabels = readDailyScore = diaryTitle.load = async () => {};
     const recoveredStore = () => entryStores.get('life');
     loadFloatingNotes()
   `);

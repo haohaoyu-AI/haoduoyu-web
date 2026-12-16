@@ -74,7 +74,7 @@ export function renderDailyNotes() {
     '<p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul>' +
     '<section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section>' +
     '<div id="notes-today">' +
-    // One day card: date on top; 写一条 floats on phones.
+    // One day card: date on top, then score slider and 小标题 side by side; 写一条 floats on phones.
     '<div class="notes-toolbar notes-daycard"><div class="notes-date-controls">' +
     '<button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button>' +
     '<label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span>' +
@@ -82,7 +82,25 @@ export function renderDailyNotes() {
     '<input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label>' +
     '<button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button>' +
     '<button class="btn text notes-today-link" type="button" data-notes-action="today">回到今天</button></div>' +
-    // 打分和小标题 2026-12-16 挪到日记页（同一份数据），这里只剩日期和写一条。
+    // 手机上打分和小标题平时收成这一行，点开才是原来的滑块和输入框；填好了这一行直接显示分数和标题。
+    '<button type="button" class="notes-day-fold" data-notes-day-fold aria-expanded="false" aria-controls="daily-score diary-title-form">' +
+    '<span class="notes-day-fold-score"></span><span class="notes-day-fold-title"></span><span class="notes-day-fold-note"></span>' +
+    '<svg class="notes-day-fold-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" ' +
+      'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>' +
+    '<section id="daily-score" class="daily-score" aria-label="今日打分">' +
+    '<div class="daily-score-head"><span class="daily-score-label" id="daily-score-label">今日打分</span>' +
+    '<span class="daily-score-value"><b id="daily-score-number">–</b><small>分</small></span>' +
+    '<span id="daily-score-word" class="daily-score-word"></span>' +
+    '<span id="daily-score-trend" class="daily-score-trend"></span></div>' +
+    '<input id="daily-score-range" class="daily-score-range" type="range" min="1" max="10" step="1" value="5" ' +
+      'aria-labelledby="daily-score-label" aria-valuetext="未打分">' +
+    '<span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section>' +
+    '<form id="diary-title-form" class="diary-title-card" aria-label="日记小标题">' +
+    '<div class="diary-title-fields"><label for="diary-title-input">小标题</label>' +
+    '<input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="起个小标题" autocomplete="off" enterkeyhint="done" disabled>' +
+    '<button class="btn" type="submit" disabled hidden>保存</button></div>' +
+    '<button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button>' +
+    '<span class="notes-status" role="status" aria-live="polite"></span></form>' +
     '<div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" aria-label="写一条" hidden>' +
     '<span class="notes-add-icon" aria-hidden="true">＋</span><span class="notes-add-text">写一条</span></button>' +
     '<button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div>' +
