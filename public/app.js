@@ -23470,7 +23470,7 @@ function resetReviewAi() {
   ai = { status: "idle", messages: {} };
   account = "";
 }
-async function loadReviewAi(nextAccount = "V字", { force = false, silent = false } = {}) {
+async function loadReviewAi(nextAccount = "V字", { force = false, silent = false, context } = {}) {
   if (!force && account === nextAccount && ["ready", "loading"].includes(ai.status)) return;
   account = nextAccount;
   const current4 = ++ticket2, quiet = ai.status === "ready";
@@ -23479,11 +23479,18 @@ async function loadReviewAi(nextAccount = "V字", { force = false, silent = fals
     emit();
   }
   try {
-    const data3 = await request("/review/ai?account=" + encodeURIComponent(nextAccount));
+    const data3 = await request("/review/ai?account=" + encodeURIComponent(nextAccount), context ? { context } : {});
     if (current4 !== ticket2 || silent && quiet && JSON.stringify(data3) === JSON.stringify(ai.data)) return;
     ai = { ...ai, status: "ready", data: data3, error: "", ...ai.dirty ? {} : { draft: structuredClone(data3.settings) } };
   } catch (error2) {
     if (current4 !== ticket2) return;
+    if (error2.name === "AbortError") {
+      if (!quiet) {
+        ai = { ...ai, status: "idle" };
+        emit();
+      }
+      return;
+    }
     ai = quiet ? ai : { ...ai, status: "error", error: error2.message || "AI 结果读取失败" };
   }
   emit();
@@ -26466,16 +26473,20 @@ async function loadContentReview(context) {
   const current4 = () => ticket3 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
   const read2 = (path) => apiNetwork2(path, context ? { context } : {});
   const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
-  void loadReviewAi(requested.account, { force: true });
+  const readAi = () => void loadReviewAi(requested.account, { force: true, ...context?.controller ? { context } : {} });
   try {
     if (shown2 && !context?.silent && data2.readRevision !== void 0) {
-      const now = await revisionNow().catch(() => void 0);
+      const asking2 = revisionNow().catch(() => void 0);
+      readAi();
+      const now = await asking2;
       if (!current4()) return;
       if (now === data2.readRevision) return;
     }
-    void loadArticleTags(read2, requested.account, current4);
     const peer = [...accountViews].find(([key, view4]) => key.startsWith(session) && view4.data.playbooksRead)?.[1].data.playbooksRead;
-    const result = await readContentReviewDataWithRetry(read2, requested.account, current4, peer ? { playbooks: peer, revisionNow } : {});
+    const reading = readContentReviewDataWithRetry(read2, requested.account, current4, peer ? { playbooks: peer, revisionNow } : {});
+    if (!shown2 || context?.silent || data2.readRevision === void 0) readAi();
+    void loadArticleTags(read2, requested.account, current4);
+    const result = await reading;
     if (!current4() || !result) return;
     const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data2.readRevision && !vm.loading && !vm.error && !vm.stale;
     data2 = result;

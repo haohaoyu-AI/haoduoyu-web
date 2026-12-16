@@ -198,18 +198,22 @@ export async function loadContentReview(context) {
   const read = path => apiNetwork(path,context ? {context} : {});
   // 全站修改号：每次保存都会加一，号没变就说明什么都没改。只读一行，很省。
   const revisionNow = () => read('/sync-marker').then(answer => Number.isSafeInteger(answer?.revision) ? answer.revision : undefined);
-  // AI 结果不靠主资料，和主资料一起读，不再排在它后面。
-  void loadReviewAi(requested.account, {force:true});
+  // AI 结果不靠主资料，紧跟着主资料的第一批请求一起读，不再等主资料读完。
+  const readAi = () => void loadReviewAi(requested.account, {force:true, ...(context?.controller ? {context} : {})});
   try {
     if (shown && !context?.silent && data.readRevision !== undefined) {
       // 摆着的是读过的：先问修改号，没变就不用再读整份资料和标题套路。
-      const now = await revisionNow().catch(() => undefined);
+      const asking = revisionNow().catch(() => undefined);
+      readAi();
+      const now = await asking;
       if (!current()) return;
       if (now === data.readRevision) return;
     }
-    void loadArticleTags(read, requested.account, current);
     const peer = [...accountViews].find(([key,view]) => key.startsWith(session) && view.data.playbooksRead)?.[1].data.playbooksRead;
-    const result = await readContentReviewDataWithRetry(read,requested.account,current,peer ? {playbooks:peer,revisionNow} : {});
+    const reading = readContentReviewDataWithRetry(read,requested.account,current,peer ? {playbooks:peer,revisionNow} : {});
+    if (!shown || context?.silent || data.readRevision === undefined) readAi();
+    void loadArticleTags(read, requested.account, current);
+    const result = await reading;
     if (!current() || !result) return;
     const same = shown && result.readRevision !== undefined && result.readRevision === data.readRevision && !vm.loading && !vm.error && !vm.stale;
     data = result; accountViews.set(identity,{data,tags:vm.tags});

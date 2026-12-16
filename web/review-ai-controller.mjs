@@ -9,17 +9,20 @@ export const reviewAiView = () => ai;
 export function watchReviewAi(listener) { listeners.add(listener); return () => listeners.delete(listener); }
 export function resetReviewAi() { ticket++; ai = {status:'idle', messages:{}}; account = ''; }
 
-export async function loadReviewAi(nextAccount = 'V字', {force = false, silent = false} = {}) {
+export async function loadReviewAi(nextAccount = 'V字', {force = false, silent = false, context} = {}) {
   if (!force && account === nextAccount && ['ready','loading'].includes(ai.status)) return;
   account = nextAccount;
   const current = ++ticket, quiet = ai.status === 'ready';
   if (!quiet) { ai = {...ai, status:'loading'}; emit(); }
   try {
-    const data = await request('/review/ai?account=' + encodeURIComponent(nextAccount));
+    // 内容复盘把这一页的取消信号带进来：换页时和主资料一起取消。
+    const data = await request('/review/ai?account=' + encodeURIComponent(nextAccount), context ? {context} : {});
     if (current !== ticket || silent && quiet && JSON.stringify(data) === JSON.stringify(ai.data)) return;
     ai = {...ai, status:'ready', data, error:'', ...(ai.dirty ? {} : {draft:structuredClone(data.settings)})};
   } catch (error) {
     if (current !== ticket) return;
+    // 换页取消的不算出错：回到没读过，下次进来再读。
+    if (error.name === 'AbortError') { if (!quiet) { ai = {...ai, status:'idle'}; emit(); } return; }
     ai = quiet ? ai : {...ai, status:'error', error:error.message || 'AI 结果读取失败'};
   }
   emit();
