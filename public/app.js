@@ -20181,18 +20181,13 @@ async function readScoreTrend(date2, expected = notesIdentityNow()) {
   }
   if (expected === notesIdentityNow() && date2 === dailyNotesRouteDate()) paintDailyScore();
 }
-function scoreShownFor(date2) {
-  if (scoreDraft != null && scoreDraftDate === date2) return scoreDraft;
-  if (scoreSending.has(date2)) return scoreSending.get(date2).score;
-  return scoreRecord.date === date2 ? scoreRecord.score : null;
-}
 function paintDailyScore() {
   const root3 = document.querySelector("#daily-score");
   if (!root3) return;
-  const date2 = dailyNotesRouteDate();
+  const date2 = scoreRecord.date || dailyNotesRouteDate();
   const label = root3.querySelector("#daily-score-label");
   if (label) label.textContent = date2 === dailyNotesToday() ? "今日打分" : "当天打分";
-  const shown2 = scoreShownFor(date2);
+  const shown2 = scoreDraft ?? scoreRecord.pending ?? scoreRecord.score;
   root3.classList.toggle("is-unscored", shown2 == null);
   const number3 = root3.querySelector("#daily-score-number");
   if (number3) number3.textContent = shown2 == null ? "–" : String(shown2);
@@ -20200,13 +20195,13 @@ function paintDailyScore() {
   if (word) word.textContent = shown2 == null ? scoreRecord.canEdit === false ? "未打分" : "拖动打分" : SCORE_WORDS[shown2 - 1];
   const range2 = root3.querySelector("#daily-score-range");
   if (range2) {
-    if (!scoreHeld && (scoreDraft == null || scoreDraftDate !== date2)) range2.value = String(shown2 ?? 5);
+    if (scoreDraft == null) range2.value = String(shown2 ?? 5);
     range2.disabled = scoreRecord.canEdit === false;
     range2.setAttribute("aria-valuetext", shown2 == null ? "未打分" : shown2 + " 分，" + SCORE_WORDS[shown2 - 1]);
   }
   const trend = root3.querySelector("#daily-score-trend");
   if (trend) {
-    if (scoreRecord.score != null) scoreTrend.set(scoreRecord.date, scoreRecord.score);
+    if (scoreRecord.score != null) scoreTrend.set(date2, scoreRecord.score);
     trend.innerHTML = scoreTrendSvg(date2);
   }
   const status = root3.querySelector("#daily-score-status");
@@ -20225,7 +20220,7 @@ function paintDayFold() {
   const open = Boolean(dayFoldOpen);
   card3.classList.toggle("is-open", open);
   fold.setAttribute("aria-expanded", String(open));
-  const shown2 = scoreShownFor(date2);
+  const shown2 = scoreDraft ?? scoreRecord.pending ?? (scoreRecord.date === date2 ? scoreRecord.score : null);
   const score = fold.querySelector(".notes-day-fold-score");
   score.textContent = shown2 != null ? shown2 + " 分 · " + SCORE_WORDS[shown2 - 1] : scoreRecord.date === date2 && scoreRecord.canEdit === false ? "未打分" : date2 === dailyNotesToday() ? "今天打几分" : "这天打几分";
   score.classList.toggle("is-set", shown2 != null);
@@ -20238,110 +20233,70 @@ function paintDayFold() {
   fold.querySelector(".notes-day-fold-note").textContent = notes2.join("；");
 }
 function dailyScoreInput(range2, commit) {
-  const value = Number(range2.value), date2 = dailyNotesRouteDate();
-  if (!Number.isInteger(value) || scoreLocked(date2)) return;
-  if (!commit) {
-    scoreDraft = value;
-    scoreDraftDate = date2;
-    paintDailyScore();
-    return;
-  }
-  scoreDraft = null;
-  scoreDraftDate = "";
-  const sending = scoreSending.get(date2);
-  if (sending ? !sending.failed && sending.score === value : scoreRecord.date === date2 && scoreRecord.score === value) {
-    paintDailyScore();
-    return;
-  }
-  const job = { score: value, failed: false, saveId: sending?.failed && sending.score === value ? sending.saveId : crypto.randomUUID() };
-  scoreSending.set(date2, job);
-  if (scoreRecord.date === date2) scoreRecord = { ...scoreRecord, status: "保存中…" };
+  const value = Number(range2.value);
+  if (!Number.isInteger(value) || scoreRecord.canEdit === false) return;
+  scoreDraft = value;
   paintDailyScore();
-  const identity5 = notesIdentityNow();
-  scoreChain = scoreChain.then(() => saveDailyScore(date2, job, identity5));
-}
-function scorePointer(event) {
-  if (event.type === "pointerdown") {
-    scoreHeld = event.target.id === "daily-score-range";
-    return;
-  }
-  if (!scoreHeld) return;
-  scoreHeld = false;
-  if (event.type === "pointerup" && event.target.id === "daily-score-range" && notesVisible()) dailyScoreInput(event.target, true);
-}
-function rememberScore(date2, data3) {
-  const known3 = scoreKnown.get(date2), stale = known3 && (data3.version || 0) < known3.version;
-  const score = stale ? scoreByDate.get(date2) ?? null : data3.score ?? null, version2 = stale ? known3.version : data3.version || 0;
-  const canEdit = data3.can_edit !== false;
-  scoreKnown.set(date2, { version: version2, canEdit });
-  if (score != null) {
-    scoreByDate.set(date2, score);
-    scoreTrend.set(date2, score);
-  } else {
-    scoreByDate.delete(date2);
-    scoreTrend.delete(date2);
-  }
-  keepToday2("score", date2, score);
-  return { score, version: version2, canEdit };
+  if (!commit) return;
+  clearTimeout(scoreDraftTimer);
+  const date2 = dailyNotesRouteDate();
+  const flush = () => {
+    if (scoreRecord.pending != null) {
+      scoreDraftTimer = setTimeout(flush, 300);
+      return;
+    }
+    const score = scoreDraft;
+    scoreDraft = null;
+    if (score == null || dailyNotesRouteDate() !== date2) {
+      paintDailyScore();
+      return;
+    }
+    if (score === scoreRecord.score && scoreRecord.date === date2) {
+      paintDailyScore();
+      return;
+    }
+    void saveDailyScore(date2, score);
+  };
+  scoreDraftTimer = setTimeout(flush, 350);
 }
 async function readDailyScore(date2, expected = notesIdentityNow()) {
   try {
     const data3 = await api("/daily-scores?date=" + encodeURIComponent(date2));
     if (expected !== notesIdentityNow() || date2 !== dailyNotesRouteDate()) return;
-    const { score, version: version2, canEdit } = rememberScore(date2, data3);
-    scoreRecord = { date: date2, score, version: version2, status: scoreSending.get(date2)?.failed ? SCORE_RETRY : "", saveId: "", pending: null, canEdit };
+    scoreRecord = { date: date2, score: data3.score ?? null, version: data3.version || 0, status: "", saveId: "", pending: null, canEdit: data3.can_edit !== false };
     scoreOpen = false;
-    if (!scoreHeld) scoreDraft = null;
+    clearTimeout(scoreDraftTimer);
+    scoreDraft = null;
+    if (data3.score != null) scoreByDate.set(date2, data3.score);
+    else scoreTrend.delete(date2);
+    keepToday2("score", date2, data3.score ?? null);
     void readScoreTrend(date2, expected);
   } catch (error2) {
-    if (expected !== notesIdentityNow() || date2 !== dailyNotesRouteDate()) return;
-    const known3 = scoreKnown.get(date2), shown2 = scoreRecord.date === date2 ? scoreRecord.score : scoreByDate.get(date2) ?? null;
-    scoreRecord = {
-      date: date2,
-      score: shown2,
-      version: known3?.version || 0,
-      status: error2.message || "打分读取失败",
-      saveId: "",
-      pending: null,
-      canEdit: known3 ? known3.canEdit : false
-    };
+    const known3 = scoreRecord.date === date2 ? scoreRecord.score : null;
+    if (expected === notesIdentityNow())
+      scoreRecord = { date: date2, score: known3, version: 0, status: error2.message || "打分读取失败", saveId: "", pending: null, canEdit: false };
   }
   paintDailyScore();
 }
-async function saveDailyScore(date2, job, identity5) {
-  if (identity5 !== notesIdentityNow() || scoreSending.get(date2) !== job) return;
+async function saveDailyScore(date2, score) {
+  if (!Number.isInteger(score) || score < 1 || score > 10 || scoreRecord.canEdit === false) return;
+  const current4 = scoreRecord.date === date2 ? scoreRecord : { date: date2, score: null, version: 0, saveId: "", canEdit: true };
+  const saveId = current4.pending === score && current4.saveId ? current4.saveId : crypto.randomUUID();
+  scoreRecord = { ...current4, date: date2, status: "保存中…", saveId, pending: score };
+  paintDailyScore();
+  const expected = notesIdentityNow();
   try {
-    const saved = await api("/daily-scores/" + date2, { method: "PUT", body: { score: job.score, version: scoreKnown.get(date2)?.version || 0, save_id: job.saveId } });
-    if (identity5 !== notesIdentityNow()) return;
-    const { score, version: version2, canEdit } = rememberScore(date2, saved);
-    if (scoreSending.get(date2) === job) scoreSending.delete(date2);
-    if (scoreRecord.date === date2) {
-      scoreRecord = { ...scoreRecord, score, version: version2, canEdit, status: "已保存" };
-      scoreOpen = false;
-    }
+    const saved = await api("/daily-scores/" + date2, { method: "PUT", body: { score, version: current4.version || 0, save_id: saveId } });
+    if (expected !== notesIdentityNow()) return;
+    scoreRecord = { date: date2, score: saved.score, version: saved.version, status: "已保存", saveId: "", pending: null, canEdit: saved.can_edit !== false };
+    scoreByDate.set(date2, saved.score);
+    scoreOpen = false;
+    keepToday2("score", date2, saved.score);
   } catch (error2) {
-    if (identity5 !== notesIdentityNow()) return;
-    let message2 = error2.message || "保存失败";
-    if (error2.status === 409) {
-      message2 = "别处改过这天的分";
-      try {
-        rememberScore(date2, await api("/daily-scores?date=" + encodeURIComponent(date2)));
-      } catch {
-      }
-    }
-    if (scoreSending.get(date2) === job) {
-      if (job.score === scoreByDate.get(date2) && error2.status === 409) scoreSending.delete(date2);
-      else job.failed = true;
-    }
-    if (scoreRecord.date === date2 && date2 === dailyNotesRouteDate()) {
-      const known3 = scoreKnown.get(date2);
-      scoreRecord = {
-        ...scoreRecord,
-        score: scoreByDate.get(date2) ?? scoreRecord.score,
-        version: known3?.version ?? scoreRecord.version,
-        status: job.failed ? message2 + "，" + SCORE_RETRY : ""
-      };
-    } else if (job.failed) toast(date2.slice(5) + " 的打分没存上：" + message2 + "。回到那天再松手一次就重存。", true);
+    if (expected !== notesIdentityNow()) return;
+    if (error2.status === 409) await readDailyScore(date2, expected);
+    if (expected !== notesIdentityNow()) return;
+    scoreRecord = { ...scoreRecord, status: error2.message || "保存失败，可再点一次", pending: null, saveId };
   }
   paintDailyScore();
 }
@@ -21029,7 +20984,6 @@ function registerDailyNotesEvents() {
   document.addEventListener("change", (event) => {
     if (event.target.id === "daily-score-range" && notesVisible()) dailyScoreInput(event.target, true);
   });
-  for (const type of ["pointerdown", "pointerup", "pointercancel"]) document.addEventListener(type, scorePointer, true);
   document.addEventListener("focusout", (event) => {
     if (event.target.id === "diary-title-input" && notesVisible()) void diaryTitle.save();
   });
@@ -21451,7 +21405,7 @@ async function checkFloatingNote(retry = false) {
   else if (item.phase === "unknown") await store.reconcile(item.id);
   paintDailyNotesPage();
 }
-var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, scoreRecord, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, diaryTitle, keepToday2, draftFields, hydratedDrafts, hydrationReady, touchedEarly, entryIdentities, entryDraftRevision, legacyRecoveryGuard, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, unarchivedVoiceEdits, visibleArchiveFlight, visibleArchiveSequence, visibleArchiveTimer, archiveConfirm, archiveMessage, archiveBusy, archiveGroupKey, NOTE_V3_TRUST_MS, olderThan, onlyScopeArrived, scoreTrend, scoreTrendMonths, scoreOpen, scoreDayBefore, SCORE_WORDS, scoreDraft, scoreDraftDate, scoreHeld, scoreChain, scoreKnown, scoreSending, scoreLocked, dayFoldOpen, SCORE_RETRY, WEEKDAYS2, node2, rowLabels, byTime, findNote, VOICE_PREPARE_START_MS, VOICE_PREPARE_REUSE_MS, VOICE_PREPARE_FRESH_MS, voicePrepared;
+var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, scoreRecord, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, diaryTitle, keepToday2, draftFields, hydratedDrafts, hydrationReady, touchedEarly, entryIdentities, entryDraftRevision, legacyRecoveryGuard, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, unarchivedVoiceEdits, visibleArchiveFlight, visibleArchiveSequence, visibleArchiveTimer, archiveConfirm, archiveMessage, archiveBusy, archiveGroupKey, NOTE_V3_TRUST_MS, olderThan, onlyScopeArrived, scoreTrend, scoreTrendMonths, scoreOpen, scoreDayBefore, SCORE_WORDS, scoreDraft, scoreDraftTimer, dayFoldOpen, WEEKDAYS2, node2, rowLabels, byTime, findNote, VOICE_PREPARE_START_MS, VOICE_PREPARE_REUSE_MS, VOICE_PREPARE_FRESH_MS, voicePrepared;
 var init_daily_notes_controller = __esm({
   "web/daily-notes-controller.mjs"() {
     init_diary_title_controller();
@@ -21561,11 +21515,8 @@ var init_daily_notes_controller = __esm({
     scoreTrend = /* @__PURE__ */ new Map(), scoreTrendMonths = /* @__PURE__ */ new Set(), scoreOpen = false;
     scoreDayBefore = (date2, days) => new Date(Date.parse(date2 + "T00:00:00Z") - days * 864e5).toISOString().slice(0, 10);
     SCORE_WORDS = ["很糟", "很糟", "不太好", "不太好", "一般", "一般", "还不错", "不错", "很好", "超棒"];
-    scoreDraft = null, scoreDraftDate = "", scoreHeld = false, scoreChain = Promise.resolve();
-    scoreKnown = /* @__PURE__ */ new Map(), scoreSending = /* @__PURE__ */ new Map();
-    scoreLocked = (date2) => scoreRecord.date === date2 && scoreRecord.canEdit === false;
+    scoreDraft = null, scoreDraftTimer = 0;
     dayFoldOpen = "";
-    SCORE_RETRY = "没存上，再松手一次就重存";
     WEEKDAYS2 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
     node2 = (tag2, className, text) => {
       const value = document.createElement(tag2);
