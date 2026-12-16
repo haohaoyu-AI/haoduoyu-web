@@ -5,24 +5,23 @@ import {availablePage} from '../web/core/router.mjs';
 import {mobileNavigation,sidebarNavigation} from '../web/ui/workbench.mjs';
 import {markedIdeaText,renderIdeas} from '../web/pages/ideas.mjs';
 import {renderDailyNotes} from '../web/pages/daily-notes.mjs';
-import {diaryList,diaryDay,diarySearch,daySegments,metaLine,orderButton,pickerSheet} from '../web/pages/diary.mjs';
+import {diaryMonths,diaryDay,diarySearch} from '../web/pages/diary.mjs';
 import {diaryText} from '../web/diary-text.mjs';
-import {dayData,otherDays,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
+import {dayData,recentCards,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
 import {archiveCard,archiveRows,audioPosition,audioSource,canPlay,combineRecordings,learnDuration,
   recordingGroups,recordingMessage,resolveRecordingAudio,transcriptMs,withAudio} from '../web/drive-recordings.mjs';
 
 const today='2026-12-12',date='2026-12-11';
-test('没内容的一天只说一句，今天也不放打字框；前一天、后一天还在',()=>{
+test('旧日期未建日记也能查看本机草稿，无草稿或今天不加入口',()=>{
   const empty={entries:[],recordings:[],warnings:[]};
-  const old=diaryDay({date,today},empty);
+  const old=diaryDay({date,today},{...empty,hasDraft:true});
   assert.match(old,/这天还没有日记/);
-  assert.match(old,new RegExp('data-date="2026-12-10" aria-label="前一天"'));
-  const now=diaryDay({date:today,today},empty);
-  assert.match(now,/今天还没录/);
-  assert.match(now,/aria-label="后一天" disabled/);
-  for (const html of [old,now]) assert.doesNotMatch(html,/textarea|打字|data-dj="type"|data-dj="edit"|碎碎念/);
-  assert.match(now,/data-dj="voice"/,'今天那页留一个录日记');
-  assert.doesNotMatch(old,/data-dj="voice"/);
+  assert.match(old,/data-dj="draft">查看本机草稿/);
+  assert.doesNotMatch(diaryDay({date,today},empty),/本机草稿/);
+  const now=diaryDay({date:today,today},{...empty,hasDraft:true});
+  assert.doesNotMatch(now,/本机草稿/);
+  assert.match(now,/用语音写今天的日记/);
+  assert.match(now,new RegExp('data-date="'+date+'" aria-label="前一天"'));
 });
 
 test('正文还在路上、断网没存过、先找到一部分，都说得清楚，不留空白也不说没有',()=>{
@@ -33,8 +32,8 @@ test('正文还在路上、断网没存过、先找到一部分，都说得清�
   assert.match(diaryDay({date,today},blank),/正在看这天有没有内容/);
   assert.doesNotMatch(diaryDay({date,today},blank),/这天还没有日记/);
   assert.match(diaryDay({date:today,today},blank),/正在看今天写过的内容/);
-  const list={month:'2026-12',items:[{...row,waiting:true}],next:null};
-  assert.match(diaryList({today},list),/仿真[\s\S]*正在读…/);
+  const months={months:[{month:'2026-12',count:1}],items:[{...row,waiting:true}],next:null};
+  assert.match(diaryMonths({today,year:'2026',month:'2026-12'},months),/仿真[\s\S]*正在读…/);
   const found=partial=>diarySearch({query:'仿真'},{items:[{...row,match_field:'title'}],next:null,partial});
   assert.match(found('loading'),/先找到 1 篇[\s\S]*正在找其余的/);
   assert.match(found('offline'),/手机里找到 1 篇[\s\S]*没找全/);
@@ -44,8 +43,8 @@ test('正文还在路上、断网没存过、先找到一部分，都说得清�
   assert.match(sorted('desc'),/2016—2026 年[\s\S]*class="icon-btn sort-btn" data-order="desc"[^>]*aria-label="新的在上，点一下换成旧的在上"[^>]*data-dj="order"/);
   assert.match(sorted('asc'),/data-order="asc"[^>]*aria-label="旧的在上/);
   assert.doesNotMatch(diarySearch({query:'仿真'},{items:two,next:null,partial:'',sortable:false}),/data-dj="order"/,'网站的没翻完时不放');
-  assert.match(orderButton('asc',2),/data-order="asc"[^>]*data-dj="order"/);
-  assert.equal(orderButton('asc',1),'');
+  const twoMonths=diaryMonths({today,year:'2026',month:'2026-12',order:'asc'},{months:[{month:'2026-12',count:2}],items:two});
+  assert.match(twoMonths,/data-order="asc"[^>]*data-dj="order"/);
   const many=diarySearch({query:'仿真'},{items:[{...row,match_field:'title'}],total:120,next:50,partial:''});
   assert.match(many,/找到 120 篇/,'只摆出一部分时，篇数照实写');
   assert.match(many,/data-dj="more">查看更多/);
@@ -68,7 +67,7 @@ test('归档块、时间、重复标题和旧 PDF 只整理显示，保留原文
   assert.doesNotMatch(html,/diary-block|diary-source|import checked|synced-diary|\.note|目录|原件|\*\*|<img|2026年12月11日/);
   for (const label of [title,'在路上','经过山谷','当天碎碎念','07:50','早晨去了海边','&lt;img']) assert.equal(html.split(label).length,2);
   assert.equal(entry.body,original);
-  assert.doesNotMatch(html,/drive\.google\.com/,'原文链接收进「⋯」');
+  assert.match(html,/drive.google.com\/file\/d\/simulated\/view/);
   const hit=diarySearch({query:'海边'},{items:[{...entry,snippet:'- **海边**',match_field:'body'}]});
   assert.match(hit,/<mark>海边<\/mark>/);
   assert.doesNotMatch(hit,/\*\*/);
@@ -151,12 +150,14 @@ test('日期待核、同日多篇、缺分和 0 分、查找高亮和转义',()=
   assert.match(search,/没打分/);
   assert.match(search,/0 分/);
   assert.match(search,/&lt;script&gt;<mark>小岛<\/mark>/);
-  const pending=diaryList({today},{month:'none',items:[{...items[0],date:null}]});
+  const pending=diaryMonths({today,year:'没日期'},{items:[{...items[0],date:null}]});
   assert.match(pending,/data-date="" data-id="a"/);
   const day=diaryDay({date,today},{entries:items,recordings:[{id:'x',transcript:'别重复',title:'一条录音'}],warnings:[]});
   assert.match(day,/小岛 &lt;img src=x&gt;/);
   assert.match(day,/第二篇/);
   assert.doesNotMatch(day,/别重复|<img/);
+  const months=diaryMonths({today,year:'2026',month:'2026-12'},{items,months:[{month:'2026-12',count:2}]});
+  assert.match(months,/2 篇 · 平均 0.0 分/);
 });
 
 test('只按已核实的目录编号合卡，按来源、类型和日期分组',()=>{
@@ -170,6 +171,8 @@ test('只按已核实的目录编号合卡，按来源、类型和日期分组',
   assert.deepEqual(recordingGroups(days,rows,'dedao','diary'),[]);
   const combined=recordingGroups(days,rows,'haoduoyu','diary')[0].items;
   assert.equal(combined[0].archive_id,'archive');
+  assert.equal(recentCards([],combined,today)[0].recordings,1);
+  assert.equal(recentCards([{date},{date}],combined,today).length,2);
   assert.equal(recordingMessage('正在转文字 4 段'),'正在转文字');
 });
 
@@ -215,6 +218,7 @@ test('空、已撤回或无效的链接保留文字，列表和日记不出现�
     assert.equal(row.duration_ms,null);
     const html=dayWith(row);
     assert.match(html,/原文保留/);
+    assert.match(html,/暂无原声/);
     assert.doesNotMatch(html,/点一下就能听|播放 |同步|data-dj="play"|<audio|0:23/);
   }
   const mixed=dayWith(playable([]),playable([files[1]]));
@@ -269,7 +273,7 @@ test('只有归档总时长时先顺播，单文件、多文件都等可播时�
 });
 
 test('还没进 Drive 的当天录音和打字也能查，归档后不多放一篇',()=>{
-  const data={input:{text:'在海边走了一圈'},entries:[],recordings:[{transcript:'看见小船'}],meta:{title:'散步',score:null}};
+  const data={input:{text:'在海边走了一圈'},entries:[],recordings:[{transcript:'看见小船'}],title:{title:'散步'}};
   assert.equal(todayHit(data,today,'小船').date,today);
   assert.equal(todayHit(data,today,'海边').title,'散步');
   assert.match(todayHit(data,today,'散步').snippet,/海边/);
@@ -377,129 +381,4 @@ test('日记页：当天目录已有的不重复查，改过日期的只补查�
   assert.deepEqual(seen.filter(path=>/^\/drive-archive\/recordings\/\w/.test(path)),['/drive-archive/recordings/elsewhere']);
   assert.deepEqual(day.warnings,[]);
   assert.deepEqual((await dayData({date:home,today},signal)).recordings,[]);
-});
-
-// 2026-12-16 日记页照得到大脑的排版思路重排：按时间分段、标题分数一行、底部选年月。
-test('正文按时间分段：时间小字在上，标签和录音标记收进「⋯」，时间后面接着正文的不拆，一个字不少',async()=>{
-  const {diarySegments,diaryPreview,timeHead,voiceTime}=await import('../web/diary-segments.mjs');
-  const body='---\na: 1\n---\n# 仿真\n\n## 日记\n\n**06:00**\n<!-- diary-source {"id":"x"} -->\n\n- 凌晨醒了。\n\n'+
-    '**🎙 日记录音 · 12月15日 18:07**\n\n- 听了一门课。\n\n18:07-19:41\n第三段\n\n03:11 #生活 #工作\n- 四\n\n![海](https://example.com/a.jpg)\n\n10:30的会很长。';
-  const parts=diarySegments(body,'仿真');
-  // 程序加的「## 日记」不占正文，记进下一段（06:00）的「⋯」。
-  assert.deepEqual(parts.map(p=>p.time),['06:00','18:07','18:07–19:41','03:11']);
-  assert.deepEqual(parts[0].meta,['日记']);
-  assert.deepEqual(parts[1].meta,['🎙 日记录音']);
-  assert.deepEqual(parts[3].meta,['#生活','#工作']);
-  assert.deepEqual(parts[3].blocks,[{text:'四'},{image:'https://example.com/a.jpg',alt:'海'},{text:'10:30的会很长。'}]);
-  assert.equal(timeHead('10:30的会很长。'),null);
-  assert.equal(timeHead('9:05').time,'09:05');
-  // 没有时间的旧日记整篇一段；只认 https 和本站的图，别的照原样当文字。
-  assert.deepEqual(diarySegments('第一段\n\n第二段\n![x](javascript:alert(1))').map(p=>p.blocks.length),[2]);
-  assert.equal(diaryPreview(body,'仿真'),'凌晨醒了。 听了一门课。 第三段 四 10:30的会很长。');
-  assert.equal(voiceTime({started_at:Date.parse('2026-12-15T10:07:00Z'),duration_ms:94*60000}),'18:07–19:41');
-  assert.equal(voiceTime({started_at:Date.parse('2026-12-15T10:07:00Z'),duration_ms:60000}),'18:07');
-  const html=diaryDay({date,today},{entries:[{id:'e',date,title:'仿真',body}],recordings:[],warnings:[]});
-  assert.match(html,/<time>06:00<\/time>/);
-  assert.match(html,/<img src="https:\/\/example.com\/a.jpg" alt="海" loading="lazy"/);
-  assert.doesNotMatch(html,/#生活|🎙|diary-source/,'标签、来源不在正文里');
-  assert.equal(html.match(/data-dj="seg"/g).length,3,'只有带小标题、标签、来源的那三段有「⋯」');
-  assert.doesNotMatch(html,/<h3>日记<\/h3>/);
-  // 本人写的分节标题照常显示；程序加的「网站当天碎碎念汇总」收进「⋯」。
-  // 程序小标题下面的第一段文字跟它的「⋯」在一起，不跟到前面的 07:00，也不让标签落到 08:00。
-  const mixed=diarySegments('## 网站当天碎碎念汇总\n\n07:00\n正文\n\n## 网站当天碎碎念汇总\n\n普通段落\n\n08:00\n下一段');
-  assert.deepEqual(mixed.map(p=>[p.time,p.meta,p.blocks.map(b=>b.text)]),
-    [['07:00',['网站当天碎碎念汇总'],['正文']],['',['网站当天碎碎念汇总'],['普通段落']],['08:00',[],['下一段']]]);
-  const own=diarySegments('## 早上\n\n跑步\n\n## 网站当天碎碎念汇总\n\n- 一条');
-  assert.deepEqual(own.map(p=>[p.meta,p.blocks]),[[[],[{heading:'早上'},{text:'跑步'}]],[['网站当天碎碎念汇总'],[{text:'一条'}]]]);
-});
-
-test('旧录音的原声放在对应那段旁边：自己那段、时间对得上的那段、都没有就放第一段',()=>{
-  const at=Date.parse('2026-12-11T10:07:00Z');
-  const card=archiveCard({id:'test',source:'haoduoyu',category:'01-语音速记',date,title:'旧录音',audio:files});
-  const archived=withAudio(card,{...card,id:'test'});
-  assert.ok(canPlay(archived));
-  const body='**18:07**\n\n- 写进日记的那段。\n\n**21:00**\n\n- 晚上。';
-  const written=daySegments({entries:[{id:'e',date,title:'',body:body+'原文保留'}],recordings:[{...playable(files),started_at:at}],input:null},false)
-    .flatMap(p=>p.segments);
-  assert.deepEqual(written.map(s=>[s.time,s.plays||[]]),[['18:07',[0]],['21:00',[]]],'已经写进日记的录音不再单列，原声挂在同一时间那段');
-  const flat=daySegments({entries:[{id:'e',date,title:'',body:'没有时间的旧日记。'}],recordings:[archived],input:null},false).flatMap(p=>p.segments);
-  assert.deepEqual(flat[0].plays,[0],'没时间可对就放在第一段');
-  const timed=daySegments({entries:[{id:'e',date,title:'',body}],recordings:[{...archived,title:'晚上 21:00'}],input:null},false).flatMap(p=>p.segments);
-  assert.deepEqual(timed.find(s=>s.time==='21:00').plays,[0],'标题里的时间对得上就放那段');
-  const own=daySegments({entries:[],recordings:[{...playable(files),started_at:at}],input:null},false).flatMap(p=>p.segments);
-  assert.deepEqual([own[0].time,own[0].plays,own[0].meta[0]],['18:07',[0],'录音 · 手机 App']);
-  const html=diaryDay({date,today},{entries:[{id:'e',date,title:'',body:'没有时间的旧日记。'}],recordings:[archived],warnings:[]});
-  assert.match(html,/class="dj-play" data-dj="play" data-index="0"/);
-});
-
-test('标题和分数一行：空着是淡色「起个标题」「打分」，点开分数是 1–10；不能改的人看不到这些按钮',()=>{
-  const blank={title:'',score:null,canTitle:true,canScore:true};
-  const empty=metaLine(date,blank,{});
-  assert.match(empty,/dj-ttl is-empty" data-dj="title"[^>]*>\s*起个标题/);
-  assert.match(empty,/dj-pts is-empty" data-dj="score"[^>]*>打分/);
-  const open=metaLine(date,{...blank,score:7},{scoring:date});
-  assert.equal(open.match(/data-dj="setscore"/g).length,10);
-  assert.match(open,/class="is-on" data-dj="setscore" data-date="2026-12-11" data-value="7" aria-pressed="true"/);
-  assert.match(metaLine(date,{...blank,title:'海<边'},{titling:date}),/<input class="dj-title-in"[^>]*value="海&lt;边"/);
-  const guest=metaLine(date,{title:'海边',score:8,canTitle:false,canScore:false},{});
-  assert.doesNotMatch(guest,/data-dj=|起个标题|打分/);
-  assert.match(guest,/海边[\s\S]*<b>8<\/b>分/);
-  assert.match(metaLine(date,{...blank,scoreStatus:'别处改过这天的分，没存上，再点一次就重存'},{}),/role="status">别处改过/);
-});
-
-test('列表最上面固定一条「今天」，下面每天一条；底部选年月有「全部」「确认」和没日期',()=>{
-  const meta={title:'',score:null,canTitle:true,canScore:true};
-  const list=diaryList({today},{month:'2026-12',today:{date:today,meta,preview:'',waiting:false},
-    items:[{id:'a',date,title:'海边',score:8,preview:'走了很久'}],next:null});
-  assert.ok(list.indexOf('今天') < list.indexOf('海边'));
-  assert.match(list,/今天还没录/);
-  assert.match(list,/<b>11<\/b><small>周五<\/small>[\s\S]*海边[\s\S]*8 分[\s\S]*走了很久/);
-  assert.doesNotMatch(list,/碎碎念|条/,'不显示今日碎碎念多少条');
-  assert.match(diaryList({today},{month:'2026-12',items:[],next:null}),/这个月没有日记/);
-  const all=diaryList({today},{month:'all',items:[{id:'a',date,title:'甲'},{id:'b',date:'2026-11-30',title:'乙'}],next:50});
-  assert.match(all,/2026年12月[\s\S]*甲[\s\S]*2026年11月[\s\S]*乙[\s\S]*查看更多/);
-  const sheet=pickerSheet({years:['2026','2025','2016'],year:'2026',month:'12',hasUndated:true});
-  assert.match(sheet,/按时间查看/);
-  assert.match(sheet,/data-dj="allmonths">全部/);
-  assert.match(sheet,/data-dj="pickok">确认/);
-  assert.match(sheet,/data-value="没日期"/);
-  assert.match(sheet,/is-on" role="option" data-value="2026"/);
-  assert.equal(sheet.match(/data-wheel="month"[\s\S]*/)[0].match(/dj-wheel-item/g).length,12);
-});
-
-// 2026-12-17 独审 #406 必改。
-test('录音先到、正文后到：还没读到正文的篇先不比，不报错；正文回来再判要不要单独显示',()=>{
-  const voice={id:'v1',status:'done',transcript:'在海边走了很久',started_at:Date.parse('2026-12-11T10:00:00Z'),audio_store:'drive'};
-  const waiting=daySegments({entries:[{id:'e',date,title:'仿真',waiting:true}],recordings:[voice]},false);
-  assert.ok(waiting.flatMap(p=>p.segments).some(seg=>seg.voice===0),'正文还没来，录音那段先放着');
-  const arrived=daySegments({entries:[{id:'e',date,title:'仿真',body:'在海边走了很久'}],recordings:[voice]},false);
-  assert.ok(!arrived.flatMap(p=>p.segments).some(seg=>seg.voice===0),'正文里已经有了，不再重复');
-});
-
-test('今天那行分三种：正在转写、只有原声、确实还没录；没存上的分和标题标「待存」',()=>{
-  const meta={title:'',score:null,canTitle:true,canScore:true};
-  const row=line=>diaryList({today},{month:'2026-12',today:{date:today,meta,preview:'',line},items:[],next:null});
-  assert.match(row('正在转文字…'),/正在转文字…/);
-  assert.match(row('只有原声'),/只有原声/);
-  assert.match(row('今天还没录'),/今天还没录/);
-  const wait=metaLine(date,{...meta,score:4,waitScore:9,title:'海边',waitTitle:'看海'},{});
-  assert.match(wait,/<b>4<\/b>分<i class="dj-wait-save">待存<\/i>/);
-  assert.match(wait,/海边<i class="dj-wait-save">待存<\/i>/);
-  assert.match(wait,/^<div class="dj-metabox" data-meta="2026-12-11">/,'外面包一层，放录音时只换这一块');
-  const list=diaryList({today},{month:'2026-12',items:[{id:'',date,title:'海边',score:4,preview:'走了很久',wait:true}],next:null});
-  assert.match(list,/海边<\/b><i class="dj-wait-save">待存/);
-});
-
-test('别的日子录过、还没归档成日记的，一天一行补进列表；没日期的单篇详情也写篇名；只起了标题的今天也搜得到',()=>{
-  // 列表接口给的是 preview（详情才有 transcript），两样都认；正在转的单独标出来。
-  const live=[{business_day:'2026-12-11',preview:'  昨晚 说的 '},{business_day:'2026-12-11',transcript:'第二条'},
-    {business_day:'2026-12-10'},{business_day:'2026-12-08',transcript:'详情里的字'},{business_day:'2026-12-07',status:'transcribing'},
-    {business_day:today,transcript:'今天的'},{business_day:'2026-12-09',countOnly:true}];
-  assert.deepEqual(otherDays(live,today),[{date:'2026-12-11',preview:'昨晚 说的',busy:false},{date:'2026-12-10',preview:'',busy:false},
-    {date:'2026-12-08',preview:'详情里的字',busy:false},{date:'2026-12-07',preview:'',busy:true}]);
-  const undated=diaryDay({date:'',today},{entries:[{id:'u',title:'旧本子',body:'写的字'}],recordings:[],warnings:[]});
-  assert.match(undated,/<h2 class="dj-etitle">旧本子<\/h2>/);
-  const hit=todayHit({entries:[],recordings:[],input:null,meta:{title:'看海',score:7}},today,'看海');
-  assert.deepEqual([hit.date,hit.title,hit.score],[today,'看海',7]);
-  assert.equal(todayHit({entries:[],recordings:[],input:null,meta:{title:''}},today,'看海'),null);
 });

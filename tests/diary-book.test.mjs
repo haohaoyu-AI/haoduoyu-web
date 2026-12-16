@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {localCopies,localFirst,withinTime} from '../web/core/local-first.mjs';
 import {allowBook,checkBook,currentBook,forgetBook,loadTexts,monthCounts,openBook,recentDiaries,rowsOfDay,rowsOfMonth,searchBook,undatedRows,
   withText} from '../web/diary-book.mjs';
-import {dayData,todayCopy} from '../web/diary-data.mjs';
+import {dayData,recentCards,todayCopy} from '../web/diary-data.mjs';
 
 const wait=ms=>new Promise(resolve=>{setTimeout(resolve,ms);});
 const failed=()=>Object.assign(new Error('没连上'),{code:'NETWORK_UNAVAILABLE'});
@@ -144,22 +144,24 @@ test('日记页关掉清空以后，清空之前发出去的读取晚到了，�
   assert.equal(currentBook().rows.length,state.rows.length);
 });
 
-test('断网打开今天这页：录音、打字稿用手机里存的那份（分数和小标题 2026-12-16 起由 diary-meta 单独读）',async t=>{
+test('断网打开今天这页：录音、打字稿、标题和分数用手机里存的那份',async t=>{
   const before=globalThis.fetch;t.after(()=>{globalThis.fetch=before;});
   globalThis.fetch=async()=>{throw new TypeError('断网');};
-  const today='2026-12-16',kept=async()=>({input:{text:'打的字'},recordings:[{id:'site'}]});
-  const data=await dayData({date:today,today,kept},new AbortController().signal);
-  assert.deepEqual([data.input.text,data.recordings[0].id],['打的字','site']);
-  assert.equal('title' in data || 'score' in data,false);
+  const today='2026-12-16',kept=async()=>({title:{title:'标题'},score:{score:7},input:{text:'打的字'},recordings:[{id:'site'}],voices:[]});
+  const data=await dayData({date:today,today,months:[],kept},new AbortController().signal);
+  assert.deepEqual([data.title.title,data.score.score,data.input.text,data.recordings[0].id],['标题',7,'打的字','site']);
   assert.ok(data.warnings.length);
   const blank=await dayData({date:today,today},new AbortController().signal);
-  assert.deepEqual([blank.input,blank.recordings],[null,[]]);
+  assert.deepEqual([blank.title,blank.score,blank.input,blank.recordings],[null,null,null,[]]);
 });
 
-test('存进手机的今天那份不带归档录音的文字和播放地址',()=>{
+test('存进手机的今天那份不带归档录音的文字和播放地址，只留日期数条数',()=>{
   const archive={id:'archive:x',business_day:'2026-12-10',title:'归档标题',preview:'归档文字',audio:[{url:'/secret'}]};
   const site={id:'site',business_day:'2026-12-10',title:'网站录音',preview:'一句',transcript:'全文'};
-  const copy=todayCopy('2026-12-16',{recordings:[archive,site],input:null});
+  const copy=todayCopy('2026-12-16',{recordings:[archive,site],voices:[archive,site],title:null,score:null,input:null},3);
   assert.doesNotMatch(JSON.stringify(copy),/归档标题|归档文字|secret/);
   assert.deepEqual(copy.recordings,[site]);
+  const [card]=recentCards([{date:'2026-12-10',title:'日记'}],copy.voices,'2026-12-16');
+  assert.equal(card.recordings,2);
+  assert.deepEqual(recentCards([],[copy.voices[0]],'2026-12-16'),[],'归档录音不单独变出一张没内容的卡');
 });
