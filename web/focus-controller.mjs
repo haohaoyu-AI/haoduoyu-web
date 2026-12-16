@@ -70,13 +70,12 @@ export async function refreshFocus() {
   changed();
 }
 export function focusChip() {
-  return `<button class="focus-chip${focus.session ? "" : " is-idle"}" type="button" data-action="focus-open" aria-haspopup="dialog"` +
-    `${focus.session ? "" : ' aria-label="开始专注" title="专注" data-tip="专注"'}>${chipInner()}</button>`;
+  return `<button class="focus-chip" type="button" data-action="focus-open" aria-haspopup="dialog">${chipInner()}</button>`;
 }
 function chipInner() {
   const s = focus.session;
-  // 少字版：没在专注时只留 ⏱，今天专注了多久在面板里看。
-  if (!s) return `${icon("timer", 18)}<span class="sr-only">专注</span>`;
+  if (!s) return `${icon("timer", 16)}<span class="focus-chip-text">专注${focus.loaded && focus.todaySeconds >= 60 ?
+    `<small> · 今天 ${formatDuration(todayTotal(), {short: true})}</small>` : ""}</span>`;
   const left = remaining(), paused = s.status === "paused";
   const time = left !== null ? clock(Math.max(0, left)) : clock(elapsed());
   return `${icon("timer", 16)}<span class="focus-chip-text"><span class="focus-chip-label">${paused ? "已暂停" : "专注中"} </span><b>${time}</b></span>`;
@@ -86,8 +85,6 @@ function paintFocusChips() {
     chip.innerHTML = chipInner();
     chip.classList.toggle("is-running", focus.session?.status === "running");
     chip.classList.toggle("is-paused", focus.session?.status === "paused");
-    chip.classList.toggle("is-idle", !focus.session);
-    if (focus.session) { chip.removeAttribute("title"); delete chip.dataset.tip; } else { chip.title = "专注"; chip.dataset.tip = "专注"; }
     chip.setAttribute("aria-label", focus.session ? `专注${focus.session.status === "paused" ? "已暂停" : "进行中"}，打开专注面板` : "开始专注");
   }
 }
@@ -142,7 +139,7 @@ ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}
   root.innerHTML = `<div class="focus-start">
 ${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.text)}${
   draft.todo.seconds ? `<small>已累计 ${formatDuration(draft.todo.seconds)}</small>` : ""}</p>` : ""}
-<div class="focus-field"><span class="focus-field-label sr-only">时长</span><div class="focus-chips">
+<div class="focus-field"><span class="focus-field-label">时长</span><div class="focus-chips">
 ${chips("minutes", DURATIONS.map(n => [String(n), n ? n + " 分钟" : "不限时"]), String(draft.minutes))}</div></div>
 <div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy}>${icon("timer", 17)}开始专注</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
@@ -161,7 +158,7 @@ function statsBlock() {
   return `<section class="focus-stats" aria-label="专注统计"><p class="focus-stats-label">今天合计</p>
 <p class="focus-stats-today" data-focus-today>${e(formatDuration(todayTotal()))}</p>
 <div class="focus-chips focus-stats-tabs" role="group" aria-label="统计范围">${tabs}</div>${body}
-</section>`;
+<p class="muted focus-stats-note">所有设备合在一起算，按北京时间切日。</p></section>`;
 }
 function bars(data) {
   const days = Array.isArray(data.days) ? data.days : [];
@@ -381,7 +378,7 @@ export async function openTodoTag({id, text}) {
 <div class="focus-chips">${[["", "不设标签"], ...tags.map(tag => [tag, tag])].map(([value, label]) =>
   `<button class="btn small${value === current ? " is-on" : ""}" type="button" data-action="todo-tag-pick" data-id="${e(id)}" ` +
   `data-value="${e(value)}" aria-pressed="${value === current}">${e(label)}</button>`).join("")}</div>
-<p class="form-message" role="alert"></p></div>`);
+<p class="muted">标签和碎碎念用同一套；新标签请先在碎碎念里建。</p><p class="form-message" role="alert"></p></div>`);
 }
 export async function pickTodoTag({target}) {
   const id = target.dataset.id, tag = target.dataset.value || null;

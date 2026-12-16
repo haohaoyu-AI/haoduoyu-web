@@ -90,7 +90,7 @@ test('a network return (online) and a computer waking from sleep both check', as
   await settle();
   env.window.navigator.onLine = false;
   await env.fire(env.window, 'offline');
-  assert.equal(syncStatusText(b.statuses.at(-1), env.now()), '离线，会自动重试');
+  assert.equal(syncStatusText(b.statuses.at(-1), env.now()), '离线，稍后重试');
   await env.advance(AUTO_SYNC_INTERVAL_MS);
   assert.equal(srv.markerReads, 1, 'no request while the browser says offline');
   srv.save('离线时别处加的');
@@ -106,7 +106,7 @@ test('a network return (online) and a computer waking from sleep both check', as
   b.sync.stop();
 });
 
-test('failures show 离线，会自动重试 without popups and recover on the next minute', async () => {
+test('failures show 离线，稍后重试 without popups and recover on the next minute', async () => {
   const srv = server(), env = browser(), b = device(srv, env);
   await settle();
   let down = true;
@@ -117,7 +117,7 @@ test('failures show 离线，会自动重试 without popups and recover on the n
     readMarker: async () => { if (down) throw new Error('503'); return srv.revision; },
     refresh: async () => { b.todos = [...srv.todos]; }, onStatus: s => statuses.push(s)});
   await settle();
-  assert.equal(syncStatusText(statuses.at(-1), env.now()), '离线，会自动重试');
+  assert.equal(syncStatusText(statuses.at(-1), env.now()), '离线，稍后重试');
   down = false; srv.save('恢复后看到');
   assert.notEqual(srv.revision, original);
   await env.advance(AUTO_SYNC_INTERVAL_MS);
@@ -227,7 +227,7 @@ test('核对被打断或出错：不算核对过；正在问版本号时网站�
   page.reads.behind = true; await settle();
   assert.deepEqual([page.reads.behind, page.said()], [true, false]);
   answer = async () => { throw new Error('断了'); }; await env.advance(15000);
-  assert.deepEqual([page.reads.behind, page.text()], [true, '离线，会自动重试']);
+  assert.deepEqual([page.reads.behind, page.text()], [true, '离线，稍后重试']);
   let give; page.marker = () => new Promise(resolve => { give = () => resolve(7); }); answer = async () => {};
   await env.fire(env.window, 'focus'); await env.advance(15000);
   const before = page.refreshes; page.sync.pageRead('answered'); page.marker = async () => 7; give(); await settle();
@@ -241,7 +241,7 @@ test('status text', () => {
   assert.equal(syncStatusText({syncedAt: t - 30000}, t), '刚刚已同步');
   assert.equal(syncStatusText({syncedAt: t - 3 * 60000}, t), '3 分钟前已同步');
   assert.equal(syncStatusText({syncedAt: t - 2 * 3600000}, t), '2 小时前已同步');
-  assert.equal(syncStatusText({syncedAt: t, failed: true}, t), '离线，会自动重试');
+  assert.equal(syncStatusText({syncedAt: t, failed: true}, t), '离线，稍后重试');
   assert.equal(syncStatusText({syncedAt: t, waiting: true}, t), '有新内容，编辑完再更新');
   assert.equal(syncStatusText({syncedAt: t, checking: true}, t), '正在核对更新');
   assert.equal(syncStatusText({syncedAt: t, checking: true, waiting: true}, t), '还没核对更新');

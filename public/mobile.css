@@ -435,7 +435,7 @@
   background:transparent; border:0; box-shadow:none; color:var(--ink-3,#8a8079);
 }
 #daily-todos .todo-daycard > .daily-todo-form .todo-add-submit {
-  width:40px; min-width:40px; min-height:40px; height:40px; padding:0; border-radius:999px; box-shadow:none;
+  min-height:34px; height:34px; padding:0 14px; border-radius:999px; font-size:14px; box-shadow:none;
 }
 #daily-todos .todo-daycard > .todo-inline-templates {
   grid-column:1 / -1; margin:0; padding:12px 0 0; border-top:1px solid var(--color-divider);
@@ -520,7 +520,7 @@
 #daily-todos #todo-form-bottom + .daily-todo-form .voice-btn {
   width:36px; min-width:36px; height:36px; min-height:36px; padding:0; border-radius:50%; background:transparent; border:0; box-shadow:none; color:var(--ink-3,#8a8079);
 }
-#daily-todos #todo-form-bottom + .daily-todo-form .todo-add-submit { width:40px; min-width:40px; min-height:40px; height:40px; padding:0; border-radius:999px; box-shadow:none; }
+#daily-todos #todo-form-bottom + .daily-todo-form .todo-add-submit { min-height:34px; height:34px; padding:0 14px; border-radius:999px; font-size:14px; box-shadow:none; }
 @media (max-width:767px) {
   #daily-todos .todo-cal-nav .ui-today-link { margin-left:0; }
   #daily-todos #todo-form-bottom + .daily-todo-form { padding:6px 8px 6px 16px; }
@@ -788,6 +788,7 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 #daily-notes #notes-composer .note-entry-editing > .note-entry-head {
   min-height:28px; align-items:center; margin:0 0 6px; padding-right:64px; gap:8px; font-size:13px;
 }
+#daily-notes #notes-composer .note-entry-editing .note-entry-label:empty::before { content:'写一条'; font-weight:600; color:var(--ink,inherit); font-size:15px; }
 #daily-notes #notes-composer .note-entry-editing .note-entry-status { margin-left:auto; color:var(--ink-3,#8a8079); font-size:12px; }
 #daily-notes #notes-composer .note-entry-editor { resize:none; }
 #daily-notes #notes-composer .note-entry-labels { padding:0; margin-top:14px; }

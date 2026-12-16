@@ -1,6 +1,5 @@
 import {createDiaryTitleController} from './diary-title-controller.mjs';
 import {api, apiNetwork} from './core/api.mjs';
-import {icon, setSortButton} from './core/dom.mjs';
 import {labelMatches, paintPinShortcuts, pinButton, prunePins, readPins, togglePin} from './note-label-pins.mjs';
 import {state, runtime} from './core/state.mjs';
 import {dismissMicDenied, dismissVoiceSaved, recordingLibraryHooks} from './recording-hooks.mjs';
@@ -641,9 +640,9 @@ export function paintDailyNotesPage() {
     const list = root.querySelector(selector);
     list.replaceChildren(...names.map(name => {
       const item = document.createElement('li'), text = document.createElement('span'), button = document.createElement('button');
-      text.textContent = name; button.type = 'button'; button.className = 'icon-btn plain notes-label-delete';
-      button.dataset.notesAction = action; button.dataset.labelName = name; button.innerHTML = icon('trash', 20);
-      button.setAttribute('aria-label', buttonText + '标签 ' + name); button.title = buttonText;
+      text.textContent = name; button.type = 'button'; button.className = 'btn text';
+      button.dataset.notesAction = action; button.dataset.labelName = name; button.textContent = buttonText;
+      button.setAttribute('aria-label', buttonText + '标签 ' + name);
       button.disabled = notesLabelBusy || !notesLabelsVerified;
       item.append(text);
       // 找旧的: AI looks for older 碎碎念 that should carry this label (built-in 生活/工作 are categories, not labels).
@@ -822,7 +821,7 @@ function paintDailyScore() {
   const number = root.querySelector('#daily-score-number');
   if (number) number.textContent = shown == null ? '–' : String(shown);
   const word = root.querySelector('#daily-score-word');
-  if (word) word.textContent = shown == null ? (scoreRecord.canEdit === false ? '未打分' : '') : SCORE_WORDS[shown - 1];
+  if (word) word.textContent = shown == null ? (scoreRecord.canEdit === false ? '未打分' : '拖动打分') : SCORE_WORDS[shown - 1];
   const range = root.querySelector('#daily-score-range');
   if (range) {
     // Never move the thumb under a finger that is still dragging it.
@@ -1025,9 +1024,8 @@ function olderFooter(list) {
   if (state.error) foot.append(node('p', '', state.error));
   let next = '';
   try { next = shiftNoteMonth(last, -1); } catch { foot.append(node('p', '', '更早没有记录了。')); return foot; }
-  const button = node('button', 'btn text', `${Number(next.slice(5))}月 ↓`);
-  button.type = 'button'; button.setAttribute('aria-label', `看 ${Number(next.slice(0, 4))}年${Number(next.slice(5))}月`);
-  button.dataset.historyOlder = '1'; foot.append(button);
+  const button = node('button', 'btn text', `看 ${Number(next.slice(0, 4))}年${Number(next.slice(5))}月`);
+  button.type = 'button'; button.dataset.historyOlder = '1'; foot.append(button);
   if (!state.error && typeof IntersectionObserver === 'function') {
     historyOlderObserver = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) void loadOlderMonth(list.closest('#daily-notes'));
@@ -1114,7 +1112,8 @@ function paintHistoryRows(root) {
     (label ? labelMatches(cardLabels(item), label) : cardLabels(item).length > 0);
   const order = root.dataset.historySort === 'asc' ? 'asc' : 'desc';
   const orderButton = root.querySelector('[data-history-order]');
-  orderButton.dataset.historyOrder = order; setSortButton(orderButton, order);
+  orderButton.dataset.historyOrder = order;
+  orderButton.textContent = order === 'asc' ? '↑ 旧到新' : '↓ 新到旧';
   const date = root.dataset.historyOpenDay || '';
   const days = date.startsWith(historyMonth) ? historyDays : historyOlder.get(date.slice(0, 7)) || historyNeighbors.get(date.slice(0, 7));
   const open = days instanceof Map && days.has(date) ? date : '';

@@ -144,7 +144,7 @@ export function paintAiDailyReminders(data, error = '', loading = false) {
   card.hidden = false;
   root.querySelector('#ai-decision-title').innerHTML = error ? '待拍板' : open ?
     `待拍板 <b>${open}</b><span>${e(day)}</span>` : '待拍板 · 0';
-  box.innerHTML = error ? '' : !open ? '' :
+  box.innerHTML = error ? '' : !open ? '<p class="ai-decision-how">这一天没有待拍板的事项。</p>' :
     '<p class="ai-decision-how">看完去和 Grok 说就行；完整内容在下面的日报里。</p>' + decisionCards(items);
 }
 /** Earlier days of 待拍板, loaded only when asked for. */
@@ -200,7 +200,7 @@ export function paintAiReportTimeline(items, month, {loading = false, error = ''
 function todayReports(today, list) {
   const yesterday = new Date(Date.parse(today + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10);
   const head = `<h3 class="ai-today-title">今天 · ${e(reportDayTitle(today))}</h3>` +
-    `<p class="notes-read-sub">说的是昨天（${e(reportDayTitle(yesterday))}）</p>`;
+    `<p class="notes-read-sub">汇报的是昨天（${e(reportDayTitle(yesterday))}）做的事</p>`;
   if (!list.length) return `<section class="ai-today">${head}<p class="muted">今天的汇报还没到。</p></section>`;
   const order = ['Grok bot', 'Gemini', 'GPT', '其他作者'];
   const sorted = [...list].sort((a, b) => order.indexOf(reportGroup(a.author)) - order.indexOf(reportGroup(b.author)) ||
@@ -214,7 +214,7 @@ export function paintAiReportDayHead(date) {
   const head = document.querySelector('#ai-reports #ai-report-dayhead');
   if (head) head.innerHTML = date ? '<button type="button" class="notes-read-back" data-ai-report-back="1">← 返回时间轴</button>' +
     `<h3 class="notes-read-title">${e(reportDayTitle(date))} 的汇报</h3>` +
-    `<p class="notes-read-sub">说的是前一天（${e(reportDayTitle(new Date(Date.parse(date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10)))}）</p>` : '';
+    `<p class="notes-read-sub">汇报的是前一天（${e(reportDayTitle(new Date(Date.parse(date + 'T00:00:00Z') - 86400000).toISOString().slice(0, 10)))}）做的事</p>` : '';
 }
 
 /** 一页纸: a report whose author is 「一页纸」 (optionally followed by the writer, e.g. 一页纸·小鱼). */
@@ -225,7 +225,7 @@ export function paintOnePager(items, {loading = false, error = '', legacy = fals
   const box = document.querySelector('#ai-reports #ai-onepage'), status = document.querySelector('#ai-reports #ai-onepage-status');
   if (!box || !status) return;
   const row = (items || []).filter(isOnePager).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
-  status.textContent = error || (loading ? '正在读取一页纸…' : row ? (legacy ? '这是旧版，尚未同步 Drive 新版。' : '') : '还没有');
+  status.textContent = error || (loading ? '正在读取一页纸…' : row ? (legacy ? '这是旧版，尚未同步 Drive 新版。' : '') : '还没有从 Drive 同步一页纸。');
   if (!row) { box.innerHTML = ''; return; }
   const when = new Date(row.created_at), writer = String(row.author).replace(/^一页纸[\s·|｜:：（(-]*/, '').replace(/[）)]$/, '');
   const stamp = Number.isFinite(when.getTime()) ? `${dateFormatter.format(when)} ${timeFormatter.format(when)}` : '';

@@ -227,7 +227,7 @@ function viewControls(dimensions,group,count,density) {
   return `<div class="segmented review-view-switch" role="group" aria-label="文章列表显示方式">` +
     views.map(([value,label]) => `<button type="button" class="btn" data-review-view="${e(value || '')}" ` +
       `aria-pressed="${Boolean(value) && group === value}"${value ? '' : ' disabled title="还没有套路标签"'}>${label}</button>`).join('') +
-    `</div><div class="review-view-actions"><span class="review-view-count"><b>${count}</b> 篇</span>` +
+    `</div><div class="review-view-actions"><span class="review-view-count">已发布 <b>${count}</b> 篇${dimensions.some(Boolean) ? '' : ' · 还没有套路标签'}</span>` +
     `<div class="segmented review-density-switch" role="group" aria-label="显示多少指标">${densityButton('compact','精简')}` +
     `${densityButton('full','完整')}</div>` +
     `<button class="btn text" type="button" data-review-action="toggle-fullscreen" aria-pressed="false">全屏展示</button></div>`;
@@ -240,7 +240,7 @@ function articleFilters(filters,range) {
   return `<div class="review-filters review-article-filters"><select class="input" data-review-filter="range" aria-label="发布时间">${dates}</select>` +
     `<select class="input" data-review-filter="verdict" aria-label="表现判定">${choices}</select>` +
     `<input type="search" class="input review-article-search" data-review-search aria-label="标题关键词" ` +
-    `value="${e(filters.query || '')}" placeholder="标题">` +
+    `value="${e(filters.query || '')}" placeholder="搜索标题">` +
     (pattern ? `<button type="button" class="btn review-pattern-filter" data-review-pattern-clear ` +
       `aria-label="移除套路筛选：${e(pattern.dimension)} · ${e(pattern.name)}">${e(pattern.name)} ×</button>` : '') + '</div>';
 }

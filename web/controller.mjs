@@ -81,7 +81,7 @@ function mainContent() {
   return `<div id="page-header" class="page-head">${renderPageHeader()}</div>${tabs}` +
     `<div id="page-content"></div>` +
     (state.page === "settings" ? '<section class="card panel settings-offline-card" aria-label="本地待处理">' +
-      '<h2>本地待处理</h2>' +
+      '<h2>本地待处理</h2><p class="hint">后台会自动同步；如有冲突，可在这里查看和处理。</p>' +
       '<div id="offline-settings-entry"></div></section>' +
       // 版本号和更新时间收到设置页最下面（原来在手机顶栏）；点一下照旧能看说话记录。
       '<p class="settings-build"><small class="mobile-build-info settings-build-info"></small></p>' : "");
@@ -264,7 +264,7 @@ async function renderPage({foreground = false, signal} = {}) {
       }
     }
   } catch (err) {
-    // Auto sync keeps the last good view on a failed quiet read and shows "离线，会自动重试" instead.
+    // Auto sync keeps the last good view on a failed quiet read and shows "离线，稍后重试" instead.
     if (foreground) throw err;
     if (!isRequestAbort(err) && !err.staleSession && version === runtime.renderVersion && state.me) setPageBody(`<div class="card ` +
       `error-panel" role="alert"><span class="empty-icon">${icon("info", 23)}</span><h3>本次数据读取失败</h3><p>${e(err.message)}</p>` +

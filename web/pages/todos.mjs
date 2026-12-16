@@ -8,7 +8,7 @@ import { loadTodoMeta, todoFocusMeta } from "../focus-controller.mjs";
 import { api, apiNetwork } from "../core/api.mjs";
 import { createTodoMonthLoader, todoMonthScopeTransition, todoMonthSeed } from "../core/todo-month.mjs";
 import { getOfflineRuntime, onOfflineRuntime } from "../offline/runtime.mjs";
-import { $, e, icon, tipAttrs } from "../core/dom.mjs";
+import { $, e } from "../core/dom.mjs";
 import { bjtDate } from "../core/format.mjs";
 import { phoneCopy } from "../core/phone-read.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
@@ -109,9 +109,7 @@ function todoCalendar(date) {
   const all = [...monthSnapshot.days.values()].flat().filter(item => !item.deleted_at), done = all.filter(item => item.completed).length;
   const currentSnapshot = monthSnapshot.month === month && monthSnapshot.owner === monthOwner();
   const activeDays = [...monthSnapshot.days.values()].filter(items => items.some(item => !item.deleted_at)).length;
-  const loadingLine = `<p class="todo-calendar-loading" role="status"><span class="spinner" aria-hidden="true"></span>` +
-    `<span class="sr-only">正在读取本月待办</span></p>`;
-  const stats = !currentSnapshot || monthSnapshot.loading ? loadingLine : monthSnapshot.error ? `<p ` +
+  const stats = !currentSnapshot || monthSnapshot.loading ? `<p class="todo-calendar-loading" role="status">正在读取本月待办…</p>` : monthSnapshot.error ? `<p ` +
     `role="alert">部分日期未加载：${e(monthSnapshot.error)} <button class="btn text small" type="button" data-todo-calendar-retry>重试缺失日期</button></p>` : `<div ` +
       `class="todo-calendar-stats">${[["总任务", all.length], ["已完成", done], ["未完成", all.length - done], ["活跃天数", activeDays], ["完成率", `${all.length ? 
         Math.round(done / all.length * 100) : 0}%`]].map(([label, value]) => `<span><small>${label}</small><strong>${value}</strong></span>`).join("")}</div>`;
@@ -240,7 +238,7 @@ function todoForm(day) {
   return `<form id="todo-form" class="daily-todo-form" data-date="${e(day.date)}" aria-label="添加 ${e(day.date)} 的计划">
 <label for="todo-text" class="sr-only">${label}</label><input id="todo-text" class="input" name="text" maxlength="500" required
 autocomplete="off" placeholder="${label}" value="${e(day.draft)}" >
-<button class="icon-btn primary todo-add-submit" type="submit" ${tipAttrs("添加")} ${day.adding ? "disabled" : ""}>${icon("plus", 20)}</button></form>`;
+<button class="btn primary todo-add-submit" type="submit" ${day.adding ? "disabled" : ""}>添加</button></form>`;
 }
 function todoCaption(day) {
   const today = day.date === bjtDate();
@@ -391,6 +389,7 @@ function paintTodoDom() {
   if (label) label.textContent = prompt;
   if (button) {
     button.disabled = day.adding;
+    button.textContent = "添加";
     button.setAttribute("aria-busy", String(day.adding));
   }
   const voice = $("#todo-form [data-action=voice-toggle]", root);
