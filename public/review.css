@@ -1570,6 +1570,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .content-review .review-secondary-bar:has(> .review-account-tabs) { justify-content:flex-start; }
 .content-review > .review-account-tabs { margin-bottom:14px; }
 .content-review .review-account-tabs { flex:none; }
+.content-review .review-secondary-bar > .review-account-tabs { margin:0; }
 .content-review .review-account-tabs > .btn { min-height:40px; padding:0 16px; }
 .content-review.review-list-fullscreen .review-account-tabs { display:none; }
 .content-review .review-stale { display:flex; align-items:center; gap:6px; margin:0; font-size:13px; color:var(--color-text-secondary); }
