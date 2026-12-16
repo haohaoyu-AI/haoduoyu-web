@@ -7,6 +7,8 @@ import {day,shiftDay} from './core/review-data.mjs';
 
 const resources = ['articles','snapshots','reports','playbooks','benchmark-accounts','benchmark-articles','notes','account-health','prompts/current'];
 let data = normalizeReviewData(), sequence = 0, registered = false, identity = '', pageContext;
+// 每个账号读过的复盘资料留在这里（只在内存里，换登录就作废）：切回读过的账号直接显示，后台再核对一次。
+const accountViews = new Map();
 let vm = {
   account:'V字',view:'overview',secondary:'cockpit',week:'this',date:'',start:'',end:'',periods:[],filters:{},
   article:'',version:'',compare:'',loading:true,error:'',
@@ -70,6 +72,7 @@ export async function readContentReviewData(read, selectedAccount, current = () 
     String(b.version).localeCompare(String(a.version),undefined,{numeric:true}));
   result.reports.sort((a,b) => String(b.period_end).localeCompare(String(a.period_end)) || String(b.id).localeCompare(String(a.id)));
   result.loadedAt = new Date().toISOString();
+  result.readRevision = revisions[0];
   return result;
 }
 export async function readContentReviewDataWithRetry(read, selectedAccount, current = () => true) {
@@ -109,7 +112,7 @@ function writeRoute(values) {
   if (!url.searchParams.has('tab')) url.searchParams.set('tab',vm.view);
   history.replaceState({},'',url);
 }
-function syncViewFromRoute() { vm = {...vm,...route(),loading:false,error:''}; }
+function syncViewFromRoute() { vm = {...vm,...route(),loading:false,error:'',stale:false}; }
 function focusBenchmark(id) {
   if (!id) return;
   const node = document.getElementById(`review-benchmark-${encodeURIComponent(id)}`);
@@ -170,22 +173,61 @@ export async function loadContentReview(context) {
   const requested = route(), currentIdentity = `${runtime.sessionEpoch}:${state.me?.id || ''}:${requested.account}`;
   if (identity !== currentIdentity) {
     clearTimeout(searchTimer);
-    data = normalizeReviewData(); vm.filters = savedArticleView(); vm.tags = null; identity = currentIdentity;
+    if (identity && data.loadedAt) accountViews.set(identity,{data,tags:vm.tags});
+    for (const key of accountViews.keys()) if (!key.startsWith(`${runtime.sessionEpoch}:${state.me?.id || ''}:`)) accountViews.delete(key);
+    const saved = accountViews.get(currentIdentity);
+    data = saved?.data || normalizeReviewData(); vm.filters = savedArticleView(); vm.tags = saved?.tags ?? null; identity = currentIdentity;
   }
-  if (!context?.silent) { vm = {...vm,...requested,archiveAllowed:false,loading:true,error:''}; paintContentReviewPage(); }
+  // 读过的直接画出来，不再先摆「正在读取」；没读过的才等。
+  const shown = Boolean(data.loadedAt);
+  if (!context?.silent) { vm = {...vm,...requested,archiveAllowed:false,loading:!shown,error:'',stale:false}; paintContentReviewPage(); }
   const ticket = ++sequence, epoch = runtime.sessionEpoch;
   const current = () => ticket === sequence && epoch === runtime.sessionEpoch && state.page === 'review' && route().account === requested.account && 
     Boolean(root());
   const read = path => apiNetwork(path,context ? {context} : {});
+  // AI 结果和标题套路不靠主资料，和主资料一起读，不再排在它后面。
+  void loadReviewAi(requested.account, {force:true});
+  void loadArticleTags(read, requested.account, current);
   try {
     const result = await readContentReviewDataWithRetry(read,requested.account,current);
     if (!current() || !result) return;
-    data = result; syncViewFromRoute(); paintContentReviewPage(); if (!context?.silent) focusBenchmark(vm.benchmark);
-    void loadReviewAi(requested.account, {force:true});
-    void loadArticleTags(read, requested.account, current);
+    const same = shown && result.readRevision !== undefined && result.readRevision === data.readRevision && !vm.loading && !vm.error && !vm.stale;
+    data = result; accountViews.set(identity,{data,tags:vm.tags});
+    // 后台核对没变就不重画，免得正在看的地方跳一下。
+    if (same) return;
+    syncViewFromRoute(); paintContentReviewPage(); if (!context?.silent && !shown) focusBenchmark(vm.benchmark);
   } catch (error) {
     if (!current() || error.name === 'AbortError') return;
+    // 已经摆着刚才读到的资料：不整页换成出错，只在上面说一声没刷新成功。
+    if (shown && data.loadedAt) { vm.loading = false; vm.stale = true; paintContentReviewPage(); return; }
     vm.loading = false; vm.error = error.message || '读取失败，请稍后重试。'; paintContentReviewPage();
+  }
+}
+/** 内容复盘顶上 V字 / Z极客 两个标签：只换这一块，不重画整页外壳；读过的账号马上显示。 */
+async function switchReviewAccount(next) {
+  next = String(next || '').trim();
+  if (!next || next === vm.account) return;
+  const [{state},{updateRoute}] = await Promise.all([import('./core/state.mjs'),import('./core/router.mjs')]);
+  const url = new URL(location.href);
+  url.searchParams.set('account',next);
+  for (const key of ['review_article','review_benchmark','review_version']) url.searchParams.delete(key);
+  history.replaceState({},'',url);
+  state.account = next; updateRoute(); syncReviewAccountLinks(next);
+  vm = {...vm,article:'',benchmark:'',version:''};
+  await loadContentReview({...pageContext,silent:false});
+}
+/** 侧栏、底栏里「内容复盘」的链接带上当前账号，换页再回来还是这个账号。 */
+export function syncReviewAccountLinks(account) {
+  if (typeof location === 'undefined' || !location.href || typeof document === 'undefined') return;
+  for (const link of document.querySelectorAll('[data-nav=review]')) {
+    const href = link.getAttribute('href');
+    if (!href || /^https?:/i.test(href)) continue;
+    let url;
+    try { url = new URL(href, location.href); }
+    catch { continue; }
+    if (url.searchParams.get('account') === account) continue;
+    url.searchParams.set('account', account);
+    link.setAttribute('href', `?${url.searchParams.toString()}${url.hash}`);
   }
 }
 // The total table stays available when pattern tags cannot be read.
@@ -193,7 +235,11 @@ async function loadArticleTags(read, account, current) {
   try {
     const tags = await read('/review/ai/tags?account=' + encodeURIComponent(account));
     if (!current()) return;
-    vm.tags = tags && Array.isArray(tags.dimensions) ? tags : null; paintContentReviewPage();
+    const next = tags && Array.isArray(tags.dimensions) ? tags : null;
+    const saved = accountViews.get(identity);
+    if (saved) saved.tags = next;
+    if (JSON.stringify(next) === JSON.stringify(vm.tags)) return;
+    vm.tags = next; if (!vm.loading) paintContentReviewPage();
   } catch { if (current()) { vm.tags = null; paintContentReviewPage(); } }
 }
 function closeArticle() {
@@ -275,7 +321,8 @@ function onReviewClick(event) {
     history?.focus({preventScroll:true});
     return;
   }
-  if (target.dataset.reviewAction === 'refresh') { void loadContentReview(pageContext); return; }
+  if (target.dataset.reviewAccount) { void switchReviewAccount(target.dataset.reviewAccount); return; }
+  if (target.dataset.reviewAction === 'refresh') { void loadContentReview(pageContext && {...pageContext,silent:false}); return; }
   if (vm.loading || vm.error) return;
   if (target.dataset.reviewView) { chooseArticleView(target.dataset.reviewView); return; }
   if (changeArticleList(target)) return;

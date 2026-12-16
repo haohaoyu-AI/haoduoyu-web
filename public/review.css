@@ -1565,3 +1565,14 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 #content-review .review-filters input.review-article-search { padding-left:32px;
   background-repeat:no-repeat; background-position:10px 50%; background-size:16px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8079' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='6'/%3E%3Cpath d='m15 15 5 5'/%3E%3C/svg%3E"); }
 #content-review .review-inline-refresh.icon-btn, #main .review-overview-metrics > .review-filters .review-inline-refresh.icon-btn { padding:0; min-height:40px; }
+
+/* 2026-12-16 V字 / Z极客：和碎碎念「今日 / 时间轴」一样的顶部标签，电脑上和下面那排分区标签同一行、靠左挨着。 */
+.content-review .review-secondary-bar:has(> .review-account-tabs) { justify-content:flex-start; }
+.content-review > .review-account-tabs { margin-bottom:14px; }
+.content-review .review-account-tabs { flex:none; }
+.content-review .review-account-tabs > .btn { min-height:40px; padding:0 16px; }
+.content-review.review-list-fullscreen .review-account-tabs { display:none; }
+.content-review .review-stale { display:flex; align-items:center; gap:6px; margin:0; font-size:13px; color:var(--color-text-secondary); }
+@media (max-width:767px) {
+  .content-review > .review-account-tabs { margin-bottom:12px; }
+}
