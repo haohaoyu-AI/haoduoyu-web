@@ -382,3 +382,19 @@ button.badge { min-height:var(--size-control); }
 }
 :root[data-skin="journal"] #daily-notes .note-entry-editor { background-position:0 12px; }
 :root[data-skin="journal"] .brand-mark { border-radius:9px; transform:rotate(-4deg); }
+/* 素描（默认皮肤）：学 Claude Duet 的感觉——整页一个底色，没有毛玻璃和投影；分页签是发丝线药丸；日期那块直接放在底上；
+   圆按钮和说话条只留一圈发丝线。颜色全用 --skin-* 变量，页面里不写死颜色。 */
+:root[data-skin="sketch"] :is(.shell,.sidebar,.mobile-bar,.mobile-nav) { backdrop-filter:none; -webkit-backdrop-filter:none; }
+:root[data-skin="sketch"] :is(.mobile-nav,.app-voice-button,.record-bar-cap,.dj-go,.dj-btn,.dj-month,.rl-rec,.rl-kind,.rl-chip,.btn,.card,.ui-card) { box-shadow:none; }
+:root[data-skin="sketch"] :is(.popover,.modal,.toast,.rl-sheet,.drawer) {
+  border-color:var(--skin-line); box-shadow:0 10px 28px color-mix(in srgb, var(--skin-ink) 9%, transparent); }
+:root[data-skin="sketch"] .mobile-nav { background:var(--skin-canvas); border-color:var(--skin-line); }
+:root[data-skin="sketch"] :is(.notes-view-tabs,.todo-page-tabs,.segmented,.page-tabs) {
+  background:transparent; border:1px solid var(--skin-line); border-radius:999px; box-shadow:none; }
+:root[data-skin="sketch"] :is(.notes-view-tabs,.todo-page-tabs,.segmented,.page-tabs) > :is(button,.btn) { border-radius:999px; box-shadow:none; }
+:root[data-skin="sketch"] :is(#daily-notes .notes-daycard,#daily-todos .todo-daycard) { background:transparent; border-color:transparent; box-shadow:none; }
+/* 计时中（实心墨底白字）、录音中（is-recording/is-tap/is-cancel 的实心底）不能盖成浅底，只改闲着的样子。 */
+:root[data-skin="sketch"] :is(.focus-chip:not(.is-running,.is-paused),.mobile-settings-trigger) { background:var(--skin-field); border:1px solid var(--skin-line); }
+:root[data-skin="sketch"] .focus-chip.is-paused { background:var(--skin-field); }
+:root[data-skin="sketch"] .app-voice-button:not(.is-recording,.is-tap,.is-cancel) { background:var(--skin-field); border:1px solid var(--skin-line); }
+:root[data-skin="sketch"] .dj-score b { color:var(--skin-fish); }

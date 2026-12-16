@@ -36,11 +36,11 @@ var init_storage = __esm({
 function paintSkin(doc, skin) {
   const root3 = doc?.documentElement;
   if (!root3?.dataset) return;
-  if (skin === "default") delete root3.dataset.skin;
+  if (skin === "warm") delete root3.dataset.skin;
   else root3.dataset.skin = skin;
 }
 function applySkin(value) {
-  currentSkin = Object.hasOwn(skins, value) ? value : "default";
+  currentSkin = Object.hasOwn(skins, value) ? value : "sketch";
   paintSkin(document, currentSkin);
   paintSkin(window.documentPictureInPicture?.window?.document, currentSkin);
   if (!document.documentElement?.dataset) return;
@@ -50,7 +50,7 @@ function applySkin(value) {
   }
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
     meta.dataset.defaultColor ??= meta.content;
-    const color = currentSkin === "default" ? "" : getComputedStyle(document.documentElement).getPropertyValue("--skin-page").trim();
+    const color = currentSkin === "warm" ? meta.dataset.warmColor : getComputedStyle(document.documentElement).getPropertyValue("--skin-page").trim();
     meta.content = color || meta.dataset.defaultColor;
   }
 }
@@ -77,8 +77,8 @@ var init_skin = __esm({
   "web/core/skin.mjs"() {
     init_storage();
     skinKey = "haoduoyu.skin";
-    skins = { default: "默认", night: "夜航", plain: "白描", journal: "杏笺" };
-    currentSkin = "default";
+    skins = { sketch: "素描", warm: "暖橙", night: "夜航", plain: "白描", journal: "杏笺" };
+    currentSkin = "sketch";
   }
 });
 
@@ -102,8 +102,8 @@ var init_dom = __esm({
       cloud: '<path d="M7.5 18.5h9a4 4 0 0 0 .6-7.95A5.8 5.8 0 0 0 6 10a4.25 4.25 0 0 0 1.5 8.5z"/>',
       play: '<path d="M8.5 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
       pause: '<path d="M8.5 5.5v13M15.5 5.5v13"/>',
-      // 三条小鱼绕一圈（和 App 图标同一个形状），眼睛是挖空的。等待小标志用的也是它（public/style.css 的 --hdy-wait-mark）。
-      fish: '<path fill="currentColor" stroke="none" fill-rule="evenodd" d="M16.8 6.9 16.8 6.6 16.8 6.2 16.7 5.8 16.6 5.4 16.4 5.1 16.1 4.7 15.7 4.4 15.3 4.1 14.9 3.8 14.4 3.6 13.9 3.4 13.3 3.3 12.7 3.2 12.1 3.2 11.6 3.3 11 3.5 10.5 3.7 10 3.9 9.6 4.2 9.2 4.6 8.9 5 8.6 5.4 8 5.3 7.4 5.2 6.7 5.1 5.9 5.2 5.1 5.4 4.3 5.8 3.5 6.4 4.4 6.4 5.1 6.6 5.8 6.9 6.4 7.3 6.9 7.7 7.4 8.2 7.9 8.7 8.3 9.3 8.8 9.9 8.8 9.4 8.8 8.9 8.8 8.4 8.8 7.8 8.8 7.3 8.9 6.7 9 6.1 9.4 6.2 9.9 6.3 10.3 6.4 10.6 6.5 11 6.6 11.4 6.6 11.7 6.7 12.1 6.8 12.4 6.8 12.8 6.9 13.1 6.9 13.4 7 13.8 7 14.1 7 14.4 7.1 14.8 7.1 15.1 7.1 15.4 7.1 15.8 7.1 16.1 7 16.5 7zM14.6 5.3a0.6 0.6 0 1 0 1.2 0a0.6 0.6 0 1 0 -1.2 0zM14 18.7 14.3 18.9 14.6 19.1 15 19.2 15.4 19.2 15.8 19.2 16.3 19.2 16.7 19.1 17.2 18.9 17.7 18.6 18.1 18.3 18.5 17.9 18.9 17.5 19.2 17 19.5 16.5 19.7 16 19.9 15.4 20 14.9 20 14.3 19.9 13.8 19.8 13.3 19.7 12.8 19.4 12.4 19.8 11.9 20.2 11.4 20.6 10.8 20.9 10.1 21.2 9.3 21.2 8.4 21.1 7.4 20.6 8.2 20.1 8.8 19.5 9.2 18.9 9.5 18.3 9.8 17.6 9.9 16.9 10 16.2 10.1 15.5 10.3 15.8 10.5 16.3 10.7 16.8 11 17.2 11.3 17.7 11.6 18.2 11.9 18.6 12.3 18.3 12.7 18 13 17.7 13.3 17.4 13.6 17.2 13.9 17 14.1 16.7 14.4 16.5 14.7 16.3 15 16.1 15.2 15.8 15.5 15.6 15.7 15.4 16 15.3 16.3 15.1 16.6 14.9 16.8 14.7 17.1 14.5 17.4 14.4 17.7 14.2 18 14.1 18.4zM15.6 18.2a0.6 0.6 0 1 0 1.2 0a0.6 0.6 0 1 0 -1.2 0zM5.2 10.4 4.9 10.5 4.6 10.7 4.3 11 4 11.3 3.8 11.7 3.6 12.1 3.5 12.6 3.5 13.1 3.4 13.6 3.5 14.2 3.6 14.7 3.8 15.2 4 15.8 4.3 16.3 4.7 16.7 5.1 17.1 5.5 17.5 6 17.8 6.5 18 7 18.1 7.5 18.2 8 18.2 8.1 18.8 8.4 19.4 8.7 20.1 9.2 20.7 9.7 21.3 10.5 21.8 11.4 22.1 11 21.4 10.8 20.6 10.7 19.9 10.7 19.2 10.8 18.5 11 17.9 11.2 17.2 11.5 16.5 11.8 15.9 11.4 16.1 10.9 16.3 10.5 16.6 10 16.9 9.5 17.2 9 17.4 8.4 17.5 8.3 17.1 8.2 16.7 8 16.3 7.9 15.9 7.8 15.6 7.7 15.2 7.5 14.9 7.4 14.5 7.3 14.2 7.2 13.9 7.1 13.6 6.9 13.3 6.8 13 6.7 12.7 6.5 12.4 6.4 12.1 6.2 11.8 6 11.5 5.8 11.2 5.6 10.9 5.4 10.7zM4 12.6a0.6 0.6 0 1 0 1.2 0a0.6 0.6 0 1 0 -1.2 0z"/>',
+      // 一笔鱼（和 App 图标同一条鱼，2026-12-17）。等待小标志也是它（public/style.css 的 --hdy-wait-mark）。
+      fish: '<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.05 11.03C16.69 5.77 9.97 5.88 6.72 11.26L2.02 7.45C3.25 10.25 3.25 13.83 2.02 16.63L6.72 12.82C9.97 18.2 16.69 18.31 20.39 12.82"/><circle cx="15.91" cy="10.58" r="1.1" fill="currentColor" stroke="none"/><path d="M20.52 3.53C20.74 3.53 21.46 3.36 21.82 3.53C22.17 3.7 22.64 4.19 22.66 4.55C22.67 4.9 22.27 5.45 21.92 5.66C21.57 5.86 20.89 5.97 20.57 5.78C20.26 5.59 20.01 4.93 20.04 4.52C20.06 4.11 20.6 3.51 20.71 3.31" stroke-width="1.1"/></g>',
       grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
       articles: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
       chart: '<path d="M4 3v17h17M8 15l4-5 4 2 5-7"/>',

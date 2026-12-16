@@ -27,4 +27,6 @@ paths = ['''^\.ci/public-assets\.json$''']
 regexes = [
   '''^07ac57a959eacb5195775cdb8572da56f4fb1a58ef7ae9e717e89d5de7204885$''',
   '''^491b4047ed75838071808d83795f779a7aca01346119ff18c8294c5e1ddd5e7b$''',
+  # #407 素描皮肤：public/tokens.css 的 SHA-256，本机 sha256sum 复算一致。
+  '''^2e262bbb0302270123260bbaddb8acf54fa714ba3a1fa294310b6d5f030d88e9$''',
 ]
