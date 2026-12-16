@@ -2,6 +2,7 @@ import {e} from '../core/dom.mjs';
 import {state} from '../core/state.mjs';
 import {dailyNotesToday, dailyNotesRouteCategory} from '../core/daily-notes-state.mjs';
 import {noteDraftNeedsAttention} from '../core/notes-editor-view.mjs';
+import {noteSendWaiting} from '../core/note-entries-state.mjs';
 import {paintNoteSuggestion} from './note-suggest.mjs';
 import {renderNotesMonthMarkup} from '../notes-month-controller.mjs';
 import {dockVoiceButton} from '../voice-dock.mjs';
@@ -204,7 +205,7 @@ function paintEntrySummary(node, item) {
   node.querySelector('.note-entry-label').textContent = !item.labelKnown || !item.labelComplete ? '标签待联网核实' : (item.labels || []).join('、');
   paintTime(node.querySelector('time'), item.updatedAt);
   const status = node.querySelector('.note-entry-status');
-  status.textContent = statuses[item.phase] || (item.deleted ? '已删除' : item.version ? '已保存' : '未发送');
+  status.textContent = noteSendWaiting(item) ? '等网站回应' : statuses[item.phase] || (item.deleted ? '已删除' : item.version ? '已保存' : '未发送');
   status.dataset.phase = item.phase;
   const message = node.querySelector('.note-entry-message'); message.textContent = item.error; message.hidden = !item.error;
 }
@@ -229,6 +230,7 @@ function paintSavedEntry(node, item) {
 }
 function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
   paintEntrySummary(node, item);
+  if (noteSendWaiting(item)) node.querySelector('.note-entry-status').textContent = ''; // 发送钮旁边那行会说清楚
   const find = selector => node.querySelector(selector), editor = find('textarea');
   editor.dataset.date = item.date; editor.dataset.category = item.category;
   editor.hidden = item.deleted; editor.readOnly = !item.canEdit;
@@ -264,7 +266,7 @@ function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
     }
   }
   const feedback = find('.note-entry-send-feedback');
-  feedback.textContent = item.pending ? '发送中…' : !item.manualSubmitted || item.dirty ? '' :
+  feedback.textContent = noteSendWaiting(item) ? '正在等网站回应，还没发出去' : item.pending ? '发送中…' : !item.manualSubmitted || item.dirty ? '' :
     item.phase === 'queued' ? '已存本机，待同步' : item.phase === 'saved' ? '发送成功' : '';
   find('[data-note-entry-action="delete"]').hidden = item.deleted;
   find('[data-note-entry-action="delete"]').disabled = busy;
@@ -390,7 +392,8 @@ export function paintNoteEntries(root, store, current, legacy, {drafts = [], con
   composer.hidden = !activeItem; composer.dataset.active = active;
   find('.notes-published').hidden = Boolean(activeItem); unpublished.hidden = Boolean(activeItem);
   find('[data-notes-action="new"]').hidden = !canEdit || current.date !== dailyNotesToday() || Boolean(activeItem);
-  find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending || activeItem?.composing);
+  // 还在等网站、没真正发出去时也能取消：不发，字留着。
+  find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending && !noteSendWaiting(activeItem) || activeItem?.composing);
   const ordered = [...list.children].sort((a, b) => String(a.dataset.sortTime || '').localeCompare(String(b.dataset.sortTime || '')));
   list.append(...ordered);
   find('#notes-entry-empty').hidden = !(current.allLoaded ?? current.loaded) || Boolean(activeItem) || saved.length > 0 || legacy.version > 0 ||

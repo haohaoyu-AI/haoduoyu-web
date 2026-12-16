@@ -10,6 +10,7 @@ import { createTodoMonthLoader, todoMonthScopeTransition, todoMonthSeed } from "
 import { getOfflineRuntime, onOfflineRuntime } from "../offline/runtime.mjs";
 import { $, e } from "../core/dom.mjs";
 import { bjtDate } from "../core/format.mjs";
+import { phoneCopy } from "../core/phone-read.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { updateRoute } from "../core/router.mjs";
 import { runtime, state } from "../core/state.mjs";
@@ -19,7 +20,7 @@ import { loadTodoTemplates, paintTodoTemplates, refreshOpenTodoTemplates, render
 import { renderTodoUndo, saveDailyTodoNote, todoBusy } from "./todo-actions.mjs";
 import { confirmSmartTodo, paintSmartTodo, smartTodoReady, smartTodoWanted, startSmartTodo } from "./todo-smart.mjs";
 import {
-  receiveTodoPreferences, todoCompletedMode, todoPreferences
+  receiveTodoPreferences, savedTodoPreferences, todoCompletedMode, todoPreferences
 } from "./todo-preferences.mjs";
 let todoClock = null;
 let monthSnapshot = {month:"", owner:"", days:new Map(), loading:false, error:""};
@@ -409,6 +410,15 @@ function paintTodoDom() {
 function todoReadActive(owner, version, date, day, sequence) {
   return todoSessionActive(owner) && version === runtime.renderVersion && todoDate() === date && day.sequence === sequence && todosVisible();
 }
+// 先把手机里存的这一天摆出来。网站的先到、或者这会儿已经动手改了，就不摆，免得旧的盖住新的。
+async function showSavedTodos(day, owner) {
+  const revision = day.revision, saved = await phoneCopy(`/todos?date=${encodeURIComponent(day.date)}`);
+  if (!Array.isArray(saved?.items) || day.loaded || day.revision !== revision || !todoSessionActive(owner)) return;
+  savedTodoPreferences(saved);
+  day.items = saved.items;
+  day.loaded = true;
+  paintTodos();
+}
 async function loadTodos(context) {
   if (!todosVisible()) return;
   if (context?.controller?.signal) {
@@ -422,6 +432,7 @@ async function loadTodos(context) {
   day.loading = true;
   day.error = "";
   paintTodos();
+  if (!day.loaded) void showSavedTodos(day, owner);
   try {
     const data = await api(`/todos?date=${encodeURIComponent(date)}`, { context });
     if (!todoReadActive(owner, version, date, day, sequence) ||
@@ -780,10 +791,11 @@ function todosSyncBusy() {
 }
 /** Auto sync after another device saved: update the day and 未来待办 in place, keeping drafts and focus.
  * null means this panel has no in-place update (模板) and the page is re-read instead. */
-async function syncTodosPage() {
+async function syncTodosPage(behind = false) {
   if (!todosVisible()) return true;
   if (state.todoPanel === "templates") return null;
-  const results = await Promise.all([syncFutureTodos(), state.todoPanel === "future" ? true : refreshVisibleDay()]);
+  const results = await Promise.all([syncFutureTodos(), state.todoPanel === "future" ? true : refreshVisibleDay(),
+    behind && state.todoPanel !== "future" ? loadTodoTemplates().then(() => true) : true]);
   return results.every(Boolean);
 }
 function registerTodosClock() {

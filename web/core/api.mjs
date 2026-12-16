@@ -4,6 +4,9 @@ import { runtime, state } from "./state.mjs";
 import { sessionEnded } from "../pages/login.mjs";
 import { closeModal } from "../ui/modal.mjs";
 import { assertRequestActive, backgroundRequests, isRequestAbort, pendingGet } from "./requests.mjs";
+import { withinTime } from "./local-first.mjs";
+import { countPageRead } from "./page-reads.mjs";
+import { offlineReadRoute } from "../offline/cache.mjs";
 import { offlineRequest, canQueueEarly, captureOfflineRateLimitContext, recordOfflineRateLimit } from "../offline/runtime.mjs";
 import { parseRetryAfter, retryAfterDelay } from "./retry-after.mjs";
 import {beginTouchProgress} from "./touch-feedback.mjs";
@@ -21,7 +24,22 @@ function apiOptions(options) {
   }
   return opts;
 }
-async function apiTransport(path, opts) {
+// 普通读取：网站超过这么久一点动静都没有，就按没连上处理。手机里真有能顶上的那份（离线功能带来的 stocked 会去看）才 10 秒收手；
+// 没有存货的、保存前必须先问网站的，等足一分钟：慢代理光建连接就要十来秒。写入、上传、录音、AI 整理都不走这里，不设上限。
+const QUIET_READ_MS = 10000, PATIENT_READ_MS = 60000;
+async function readingText(response, alive) {
+  const reader = alive && typeof TextDecoder === "function" && response.body?.getReader?.();
+  if (!reader) return response.text();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    alive();
+    text += decoder.decode(value, { stream: true });
+  }
+}
+async function apiTransport(path, opts, alive) {
   let response;
   try {
     response = await fetch(`/api/v1${path}`, opts);
@@ -29,6 +47,7 @@ async function apiTransport(path, opts) {
     if (isRequestAbort(error)) throw error;
     throw Object.assign(new Error("暂时无法连接网站，请检查网络后重试。"), {code: "NETWORK_UNAVAILABLE"});
   }
+  alive?.();
   if (response.ok && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
     if (["/auth/login", "/auth/logout", "/auth/password"].includes(path)) resetSessionIndexes();
     else clearArticleIndexes();
@@ -38,7 +57,7 @@ async function apiTransport(path, opts) {
     toast('已改用 '+{openai:'OpenAI',gemini:'Gemini',compatible:'OpenAI 兼容'}[fallback], false, true);
   let text;
   try {
-    text = await response.text();
+    text = await readingText(response, alive);
   } catch (error) {
     if (isRequestAbort(error)) throw error;
     throw Object.assign(new Error("服务暂时不可用，请稍后重试。"), {code: "NETWORK_UNAVAILABLE"});
@@ -68,22 +87,33 @@ function apiFailure(path, response, payload, epoch, identity, suppressAuthRedire
   if (response.status === 401 && !current) error.staleSession = true;
   return error;
 }
+// 页面先按手机里存的画出来、身份还没核实完时，绕过本机库直接联网的请求也排队；等完发现换了人，就不再发。
+async function afterBooting(work) {
+  const { booting, sessionEpoch } = runtime, identity = state.me?.id ?? null;
+  await booting;
+  if (sessionEpoch !== runtime.sessionEpoch || identity !== (state.me?.id ?? null)) throw new DOMException("请求已取消", "AbortError");
+  return work();
+}
 function apiNetwork(path, options = {}) {
+  return runtime.booting ? afterBooting(() => sendToSite(path, options)) : sendToSite(path, options);
+}
+function sendToSite(path, options = {}) {
   const finish = options.context?.silent ? () => {} : beginTouchProgress();
   return readNetwork(path, options).finally(finish);
 }
 async function readNetwork(path, options = {}) {
   const epoch = runtime.sessionEpoch, identity = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
-  const { envelope = false, context, suppressAuthRedirect = false, ...requestOptions } = options;
+  const { envelope = false, context, suppressAuthRedirect = false, stocked, patient, ...requestOptions } = options;
   const opts = apiOptions(requestOptions), method = (opts.method || "GET").toUpperCase();
   const scope = method === "GET" ? context || backgroundRequests() : null;
   const response = scope ? await pendingGet(
     path,
-    opts,
+    { ...opts, stocked: Boolean(stocked) },
     envelope,
     scope,
-    (signal) => apiTransport(path, { ...opts, signal })
+    (signal) => withinTime((stop, alive) => apiTransport(path, { ...opts, signal: stop }, alive),
+      stocked ? QUIET_READ_MS : PATIENT_READ_MS, signal, {stocked, patient: PATIENT_READ_MS})
   ) : await apiTransport(path, opts);
   if (scope) assertRequestActive(scope, opts.signal);
   let payload;
@@ -102,19 +132,17 @@ async function readNetwork(path, options = {}) {
   }
   return envelope ? payload : payload.data;
 }
-// 等身份核实完再发。等完发现换了人，就不再发。
-async function afterBooting(work) {
-  const {booting, sessionEpoch} = runtime, identity = state.me?.id ?? null;
-  await booting;
-  if (sessionEpoch !== runtime.sessionEpoch || identity !== (state.me?.id ?? null)) throw new DOMException('请求已取消', 'AbortError');
-  return work();
+// 待办、碎碎念这些页面自己的读取，从排队等身份起就算「还在读」，自动同步等它们都回来才下结论。
+const pageRead = (path, options) => (options.method || "GET").toUpperCase() === "GET" && offlineReadRoute(path);
+function api(path, options = {}) {
+  return pageRead(path, options) ? countPageRead(() => callSite(path, options)) : callSite(path, options);
 }
-function api(path, {beforeSession = false, ...options} = {}) {
+function callSite(path, {beforeSession = false, ...options} = {}) {
   // 页面已按手机里存的画出来、身份还没核实完：待办和碎碎念的写入马上记进本机队列，其余写入和需要身份的读取先等着，
   // 公开内容（beforeSession）不等。
   if (runtime.booting && !beforeSession) {
     return canQueueEarly(path, options, state.me?.id).then(queued => {
-      const send = () => api(path, {...options, beforeSession: queued});
+      const send = () => callSite(path, {...options, beforeSession: queued});
       return queued ? send() : afterBooting(send);
     });
   }
@@ -123,7 +151,9 @@ function api(path, {beforeSession = false, ...options} = {}) {
     if (epoch !== runtime.sessionEpoch || identity !== (state.me?.id ?? null) || options.signal?.aborted ||
         options.context?.controller.signal.aborted) throw new DOMException('请求已取消', 'AbortError');
   };
-  return offlineRequest(path, options, apiNetwork, me => {
+  // 在后台补核对（自动同步）的读取不急，等足时间，别又拿手机里的顶上。
+  const patient = options.patient || runtime.checkingPage;
+  return offlineRequest(path, patient ? {...options, patient} : options, sendToSite, me => {
     if (state.me && state.me.id === me.id) state.me = me;
     else if (state.me) runtime.identityLost?.();
   }, active, () => runtime.identityLost?.());
