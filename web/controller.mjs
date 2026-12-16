@@ -54,13 +54,32 @@ const PAGE_HEADERS = {
   "ai-reports": ["AI 日报", "一页纸、待拍板、日报和周报"],
   settings: ["设置", "外观、待办偏好、AI 配置与账号安全"]
 };
+const REVIEW_ACCOUNT_CHOICES = ["V字", "Z极客"];
+function reviewAccountSwitch() {
+  const name = state.account || "V字";
+  const choices = REVIEW_ACCOUNT_CHOICES.includes(name) ? REVIEW_ACCOUNT_CHOICES : [...REVIEW_ACCOUNT_CHOICES, name];
+  const options = choices.map(item => `<option value="${e(item)}"${item === name ? " selected" : ""}>${e(item)}</option>`).join("");
+  return `<label class="page-account-pill"><select id="review-account" aria-label="切换复盘账号">${options}</select></label>`;
+}
+function syncReviewAccountLinks() {
+  if (typeof location === "undefined" || !location.href) return;
+  const account = state.account || "V字";
+  for (const link of document.querySelectorAll("[data-nav=review]")) {
+    const href = link.getAttribute("href");
+    if (!href || /^https?:/i.test(href)) continue;
+    let url;
+    try { url = new URL(href, location.href); }
+    catch { continue; }
+    if (url.searchParams.get("account") === account) continue;
+    url.searchParams.set("account", account);
+    link.setAttribute("href", `?${url.searchParams.toString()}${url.hash}`);
+  }
+}
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
   const title = defaultTitle, subtitle = defaultSub;
-  // One pill for the account and, on 内容复盘 for the owner, the 档案 entry (or the way back from it).
-  const name = state.account || "V字";
-  const account = ["review", "ai-reports"].includes(state.page)
-    ? `<span class="page-account-pill"><span aria-label="当前账号">${e(name)}</span></span>` : "";
+  // 内容复盘和 AI 日报右上角：在原来显示账号名的位置换成下拉框，默认仍是 V字。
+  const account = ["review", "ai-reports"].includes(state.page) ? reviewAccountSwitch() : "";
   // No login button anywhere: the owner signs in only by opening ?page=login directly.
   const actions = `<div class="head-actions">${account}${focusChip()}</div>`;
   return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
@@ -97,6 +116,7 @@ function reuseShell() {
     else link.removeAttribute("aria-current");
   }
   syncWorkbenchNavigation();
+  syncReviewAccountLinks();
   main.innerHTML = mainContent();
   paintMobileTitle();
   paintMobileBuildInfo();
