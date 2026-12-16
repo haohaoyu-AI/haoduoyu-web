@@ -83,7 +83,14 @@ var init_skin = __esm({
 });
 
 // web/core/dom.mjs
-var $, $$, e, icons, icon;
+function setSortButton(button3, order) {
+  const [label, tip] = sortLabel(order);
+  button3.dataset.order = order === "asc" ? "asc" : "desc";
+  button3.setAttribute("aria-label", label);
+  button3.title = tip;
+  button3.dataset.tip = tip;
+}
+var $, $$, e, icons, icon, tipAttrs, sortLabel, sortButton;
 var init_dom = __esm({
   "web/core/dom.mjs"() {
     $ = (q, root3 = document) => root3.querySelector(q);
@@ -117,9 +124,17 @@ var init_dom = __esm({
       key: '<circle cx="8" cy="8" r="5"/><path d="m12 12 9 9m-3-3 3-3m-6 0 3-3"/>',
       bulb: '<path d="M9 18h6m-5 3h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.6 1 2.5h6c0-.9.2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
       timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6m-3 0v3"/>',
-      mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/>'
+      mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/>',
+      // 少字版（2026-12-16）补的四个。sort 是两个箭头：亮着的那个就是现在的顺序（↓ 新的在上，↑ 旧的在上）。
+      sort: '<path class="sort-new" d="M8 4v15m0 0-4-4m4 4 4-4"/><path class="sort-old" d="M16 20V5m0 0-4 4m4-4 4 4"/>',
+      trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
+      tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3" fill="currentColor" stroke="none"/>',
+      list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/>'
     };
     icon = (name, size = 17) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.articles}</svg>`;
+    tipAttrs = (label, tip = label) => `aria-label="${e(label)}" title="${e(tip)}" data-tip="${e(tip)}"`;
+    sortLabel = (order) => order === "asc" ? ["旧的在上，点一下换成新的在上", "旧的在上"] : ["新的在上，点一下换成旧的在上", "新的在上"];
+    sortButton = (order, attrs = "") => `<button type="button" class="icon-btn sort-btn" data-order="${order === "asc" ? "asc" : "desc"}" ${tipAttrs(...sortLabel(order))} ${attrs}>${icon("sort", 20)}</button>`;
   }
 });
 
@@ -3892,12 +3907,12 @@ async function pullSnapshotBatch({ db, request: request2, getScope, now, crypto:
   for (const date2 of [...oldDates.keys(), ...dates.keys()]) if (!changed3.has(date2)) covered.add(date2);
   for (const date2 of changed3) covered.delete(date2);
   if (progressive && !dates.has(preferred)) covered.add(preferred);
-  const ordered2 = [...changed3].sort().reverse();
-  if (ordered2.includes(preferred)) {
-    ordered2.splice(ordered2.indexOf(preferred), 1);
-    ordered2.unshift(preferred);
+  const ordered3 = [...changed3].sort().reverse();
+  if (ordered3.includes(preferred)) {
+    ordered3.splice(ordered3.indexOf(preferred), 1);
+    ordered3.unshift(preferred);
   }
-  const selected = progressive ? ordered2.slice(0, Math.min(6, limits.maxRequests - 2)) : [...changed3].sort();
+  const selected = progressive ? ordered3.slice(0, Math.min(6, limits.maxRequests - 2)) : [...changed3].sort();
   const remaining2 = changed3.size - selected.length;
   const records = /* @__PURE__ */ new Map();
   await readDates(selected, async (date2) => {
@@ -3934,7 +3949,7 @@ async function pullSnapshotBatch({ db, request: request2, getScope, now, crypto:
     progressKey,
     otherKey,
     covered: [...covered].sort(),
-    pending: ordered2.slice(selected.length),
+    pending: ordered3.slice(selected.length),
     complete: remaining2 === 0
   });
   if (!remaining2) state2.last_success = now();
@@ -7020,11 +7035,11 @@ async function refreshFocus() {
   changed2();
 }
 function focusChip() {
-  return `<button class="focus-chip" type="button" data-action="focus-open" aria-haspopup="dialog">${chipInner()}</button>`;
+  return `<button class="focus-chip${focus.session ? "" : " is-idle"}" type="button" data-action="focus-open" aria-haspopup="dialog"${focus.session ? "" : ' aria-label="开始专注" title="专注" data-tip="专注"'}>${chipInner()}</button>`;
 }
 function chipInner() {
   const s = focus.session;
-  if (!s) return `${icon("timer", 16)}<span class="focus-chip-text">专注${focus.loaded && focus.todaySeconds >= 60 ? `<small> · 今天 ${formatDuration(todayTotal(), { short: true })}</small>` : ""}</span>`;
+  if (!s) return `${icon("timer", 18)}<span class="sr-only">专注</span>`;
   const left = remaining(), paused = s.status === "paused";
   const time3 = left !== null ? clock(Math.max(0, left)) : clock(elapsed());
   return `${icon("timer", 16)}<span class="focus-chip-text"><span class="focus-chip-label">${paused ? "已暂停" : "专注中"} </span><b>${time3}</b></span>`;
@@ -7034,6 +7049,14 @@ function paintFocusChips() {
     chip.innerHTML = chipInner();
     chip.classList.toggle("is-running", focus.session?.status === "running");
     chip.classList.toggle("is-paused", focus.session?.status === "paused");
+    chip.classList.toggle("is-idle", !focus.session);
+    if (focus.session) {
+      chip.removeAttribute("title");
+      delete chip.dataset.tip;
+    } else {
+      chip.title = "专注";
+      chip.dataset.tip = "专注";
+    }
     chip.setAttribute("aria-label", focus.session ? `专注${focus.session.status === "paused" ? "已暂停" : "进行中"}，打开专注面板` : "开始专注");
   }
 }
@@ -8061,7 +8084,7 @@ function renderUnscheduledTodos() {
 <form id="todo-future-form" class="daily-todo-form"><label class="sr-only" for="todo-future-text">未来待办</label>
 <input id="todo-future-text" class="input" name="text" maxlength="500" required autocomplete="off" placeholder="比如：下周看电影" value="${e(v.draft)}">
 <label class="sr-only" for="todo-future-period">大概什么时候</label><select id="todo-future-period" class="input todo-future-period" name="period">` + ADD_CHOICES.map(([key, label]) => `<option value="${key}" ${v.newPeriod === key ? "selected" : ""}>${label}</option>`).join("") + `</select>
-<button class="btn primary" type="submit" ${v.pending ? "disabled" : ""}>添加</button></form>
+<button class="icon-btn primary" type="submit" ${tipAttrs("添加")} ${v.pending ? "disabled" : ""}>${icon("plus", 20)}</button></form>
 <p id="todo-future-heard" class="todo-future-heard" aria-live="polite">${e(heardText(v))}</p>
 <p id="todo-future-status" class="daily-todo-status" role="status"></p><p id="todo-future-error" class="form-message" role="alert"></p>
 <ul id="todo-future-items" class="daily-todo-items"></ul></section>`;
@@ -9670,7 +9693,8 @@ function renderTodoTemplates(floatingControl = "") {
 <form id="todo-template-form" class="todo-template-form" ${store.editing ? "hidden" : ""}>
 <label for="todo-template-text" class="sr-only">新建常用待办</label>
 <input id="todo-template-text" class="input" name="text" maxlength="500" required placeholder="新建常用待办" value="${e(store.draft)}">
-<button class="btn" type="submit">保存</button></form><div id="todo-template-editor">${todoTemplateEditor(store)}</div>
+<button class="icon-btn primary" type="submit" ${tipAttrs("添加常用待办", "添加")}>${icon("plus", 20)}</button></form>
+<div id="todo-template-editor">${todoTemplateEditor(store)}</div>
 <p id="todo-template-feedback" class="form-message" role="alert">${e(store.error)}</p>
 <p id="todo-template-status" class="daily-todo-status" role="status"></p>
 <ul id="todo-template-items" class="todo-template-items">${todoTemplateRows(store)}</ul>
@@ -9690,7 +9714,7 @@ function syncTemplateForm(root3, id2, value, pending) {
   const button3 = $("button[type=submit]", input.form);
   if (button3) {
     button3.disabled = pending;
-    button3.textContent = "保存";
+    if (id2 !== "#todo-template-text") button3.textContent = "保存";
     button3.setAttribute("aria-busy", String(pending));
   }
 }
@@ -10861,7 +10885,7 @@ function todoForm(day10) {
   return `<form id="todo-form" class="daily-todo-form" data-date="${e(day10.date)}" aria-label="添加 ${e(day10.date)} 的计划">
 <label for="todo-text" class="sr-only">${label}</label><input id="todo-text" class="input" name="text" maxlength="500" required
 autocomplete="off" placeholder="${label}" value="${e(day10.draft)}" >
-<button class="btn primary todo-add-submit" type="submit" ${day10.adding ? "disabled" : ""}>添加</button></form>`;
+<button class="icon-btn primary todo-add-submit" type="submit" ${tipAttrs("添加")} ${day10.adding ? "disabled" : ""}>${icon("plus", 20)}</button></form>`;
 }
 function todoCaption(day10) {
   const today2 = day10.date === bjtDate();
@@ -11032,7 +11056,6 @@ function paintTodoDom() {
   if (label) label.textContent = prompt;
   if (button3) {
     button3.disabled = day10.adding;
-    button3.textContent = "添加";
     button3.setAttribute("aria-busy", String(day10.adding));
   }
   const voice = $("#todo-form [data-action=voice-toggle]", root3);
@@ -12964,7 +12987,7 @@ function notesTabs(view4 = "today") {
 }
 function renderDailyNotes() {
   const category = dailyNotesRouteCategory();
-  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '">' + notesTabs() + '<div id="notes-pin-shortcuts" class="segmented notes-pin-shortcuts" role="group" aria-label="置顶标签" hidden></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><button type="button" class="btn text notes-manage-labels" data-notes-action="manage-labels">管理标签</button><label hidden>日期 <select id="notes-history-date" class="input"></select></label><button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换记录排序">↓ 新到旧</button><div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden><button type="button" data-history-mode="timeline" aria-pressed="true">时间轴</button><button type="button" data-history-mode="cards" aria-pressed="false">卡片</button></div></aside><div class="notes-calendar-main"><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label><button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar notes-daycard"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><span id="notes-day-title" class="notes-day-title" aria-hidden="true"></span><input id="notes-date" class="input" type="date" max="' + dailyNotesToday() + '"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text notes-today-link" type="button" data-notes-action="today">回到今天</button></div><button type="button" class="notes-day-fold" data-notes-day-fold aria-expanded="false" aria-controls="daily-score diary-title-form"><span class="notes-day-fold-score"></span><span class="notes-day-fold-title"></span><span class="notes-day-fold-note"></span><svg class="notes-day-fold-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><section id="daily-score" class="daily-score" aria-label="今日打分"><div class="daily-score-head"><span class="daily-score-label" id="daily-score-label">今日打分</span><span class="daily-score-value"><b id="daily-score-number">–</b><small>分</small></span><span id="daily-score-word" class="daily-score-word"></span><span id="daily-score-trend" class="daily-score-trend"></span></div><input id="daily-score-range" class="daily-score-range" type="range" min="1" max="10" step="1" value="5" aria-labelledby="daily-score-label" aria-valuetext="未打分"><span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section><form id="diary-title-form" class="diary-title-card" aria-label="日记小标题"><div class="diary-title-fields"><label for="diary-title-input">小标题</label><input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="起个小标题" autocomplete="off" enterkeyhint="done" disabled><button class="btn" type="submit" disabled hidden>保存</button></div><button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button><span class="notes-status" role="status" aria-live="polite"></span></form><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" aria-label="写一条" hidden><span class="notes-add-icon" aria-hidden="true">＋</span><span class="notes-add-text">写一条</span></button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="collapse">取消</button></div><div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
+  return '<section id="daily-notes" class="daily-notes" aria-label="碎碎念" data-category="' + category + '">' + notesTabs() + `<div id="notes-pin-shortcuts" class="segmented notes-pin-shortcuts" role="group" aria-label="置顶标签" hidden></div><section id="notes-history" hidden aria-label="碎碎念时间轴"><div class="notes-calendar-layout"><aside class="notes-calendar-filters"><div class="notes-month-row"><button type="button" class="notes-month-step" data-notes-month="prev" aria-label="上个月" title="上个月">‹</button><label class="notes-month-field"><span class="sr-only">月份</span><input type="month" id="notes-history-month" class="input"></label><button type="button" class="notes-month-step" data-notes-month="next" aria-label="下个月" title="下个月">›</button></div><label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label><label class="notes-label-field"><span class="sr-only">标签</span><select id="notes-history-label" class="input"><option value="">全部标签</option></select></label><button type="button" class="icon-btn notes-manage-labels" data-notes-action="manage-labels" ${tipAttrs("管理标签")}>${icon("tag", 20)}</button><label hidden>日期 <select id="notes-history-date" class="input"></select></label>` + sortButton("desc", 'data-history-order="desc"').replace("sort-btn", "sort-btn notes-timeline-order") + `<div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden><button type="button" data-history-mode="timeline" aria-pressed="true" ${tipAttrs("时间轴")}>${icon("list", 20)}</button><button type="button" data-history-mode="cards" aria-pressed="false" ${tipAttrs("卡片")}>${icon("grid", 20)}</button></div></aside><div class="notes-calendar-main"><section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" class="notes-calendar-summary"></p><p id="notes-history-status" role="status" aria-live="polite"></p><div id="notes-history-list" class="notes-entry-list"></div></div></div></section><section id="notes-labels" hidden aria-label="标签管理"><div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" placeholder="新标签"></label><button class="icon-btn primary" type="button" data-notes-action="create-label" ${tipAttrs("添加标签")}>${icon("plus", 20)}</button></div><p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul><section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section><div id="notes-today"><div class="notes-toolbar notes-daycard"><div class="notes-date-controls"><button class="btn" type="button" data-notes-action="previous" aria-label="前一天">‹</button><label class="notes-date-label"><span class="sr-only">选择碎碎念日期</span><span id="notes-day-title" class="notes-day-title" aria-hidden="true"></span><input id="notes-date" class="input" type="date" max="` + dailyNotesToday() + `"></label><button class="btn" type="button" data-notes-action="next" aria-label="后一天">›</button><button class="btn text notes-today-link" type="button" data-notes-action="today">回到今天</button></div><button type="button" class="notes-day-fold" data-notes-day-fold aria-expanded="false" aria-controls="daily-score diary-title-form"><span class="notes-day-fold-score"></span><span class="notes-day-fold-title"></span><span class="notes-day-fold-note"></span><svg class="notes-day-fold-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><section id="daily-score" class="daily-score" aria-label="今日打分"><div class="daily-score-head"><span class="daily-score-label" id="daily-score-label">今日打分</span><span class="daily-score-value"><b id="daily-score-number">–</b><small>分</small></span><span id="daily-score-word" class="daily-score-word"></span><span id="daily-score-trend" class="daily-score-trend"></span></div><input id="daily-score-range" class="daily-score-range" type="range" min="1" max="10" step="1" value="5" aria-labelledby="daily-score-label" aria-valuetext="未打分"><span id="daily-score-status" class="notes-status" role="status" aria-live="polite"></span></section><form id="diary-title-form" class="diary-title-card" aria-label="日记小标题"><div class="diary-title-fields"><label for="diary-title-input">小标题</label><input class="input" id="diary-title-input" type="text" maxlength="40" placeholder="起个小标题" autocomplete="off" enterkeyhint="done" disabled><button class="btn" type="submit" disabled hidden>保存</button></div><button class="btn text" type="button" data-diary-title-login hidden>登录填写小标题</button><span class="notes-status" role="status" aria-live="polite"></span></form><div class="notes-entry-toolbar"><button class="btn notes-add-entry" type="button" data-notes-action="new" aria-label="写一条" hidden><span class="notes-add-icon" aria-hidden="true">＋</span><span class="notes-add-text">写一条</span></button><button class="btn text" type="button" data-notes-action="login" hidden>所有者登录</button></div><span id="notes-status" class="notes-status" role="status" aria-live="polite"></span></div><div class="notes-published"><div id="notes-entry-list" class="notes-entry-list"></div><article id="notes-legacy-saved" class="note-entry note-entry-saved notes-legacy-saved" hidden><div class="note-entry-head"><time class="note-entry-time" hidden></time><span class="note-entry-status"></span></div><div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><button class="btn text note-entry-edit" type="button" data-notes-action="edit-legacy">查看原有记录</button><button class="btn text" type="button" data-notes-action="export-legacy" hidden>导出保留的原有草稿</button></article></div><div id="notes-drafts" class="notes-drafts" hidden></div><p id="notes-entry-message" class="notes-message" role="alert" hidden></p><section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden><div class="notes-composer-heading"><button class="icon-btn plain" type="button" data-notes-action="collapse" ${tipAttrs("收起，不发送", "收起")}>${icon("close", 20)}</button></div><div id="notes-active-entry"></div>` + legacyEditorMarkup() + '</section><p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p><div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
 }
 function retainedLegacy(item) {
   return Boolean(item.dirty || item.pending || ["unknown", "conflict", "oversize", "error"].includes(item.phase));
@@ -13032,7 +13055,7 @@ function paintDailyNotes(root3, item, { compatibility = false, editing = false }
   if (compatibility) paintTime(find("#notes-legacy-time"), item.updatedAt);
 }
 function entryControlsMarkup() {
-  return '<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions"><button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button><button class="btn text" type="button" data-note-entry-action="delete">删除</button></div><div class="note-entry-confirm notes-confirm" hidden><p>删除这条记录？</p><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn" type="button" data-note-entry-action="confirm-delete">确认删除</button></div><div class="note-entry-resolution notes-resolution" hidden><button class="btn" type="button" data-note-entry-action="check">核对保存结果</button><button class="btn" type="button" data-note-entry-action="retry" hidden>重试原保存</button><div class="note-entry-conflict" hidden><p>服务器上的文字：</p><pre></pre><button class="btn" type="button" data-note-entry-action="use-server">采用服务器内容</button><button class="btn" type="button" data-note-entry-action="use-draft">用此草稿保存</button></div></div>';
+  return `<p class="note-entry-message" role="alert" hidden></p><div class="note-entry-actions"><button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button><button class="icon-btn plain note-entry-delete" type="button" data-note-entry-action="delete" aria-label="删除" title="删除">${icon("trash", 20)}</button></div><div class="note-entry-confirm notes-confirm" hidden><p>删除这条记录？</p><button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button><button class="btn" type="button" data-note-entry-action="confirm-delete">确认删除</button></div><div class="note-entry-resolution notes-resolution" hidden><button class="btn" type="button" data-note-entry-action="check">核对保存结果</button><button class="btn" type="button" data-note-entry-action="retry" hidden>重试原保存</button><div class="note-entry-conflict" hidden><p>服务器上的文字：</p><pre></pre><button class="btn" type="button" data-note-entry-action="use-server">采用服务器内容</button><button class="btn" type="button" data-note-entry-action="use-draft">用此草稿保存</button></div></div>`;
 }
 function createEntryElement(item, editing) {
   const node4 = document.createElement("article");
@@ -13254,8 +13277,8 @@ function paintNoteEntries(root3, store, current4, legacy2, {
   unpublished2.hidden = Boolean(activeItem);
   find('[data-notes-action="new"]').hidden = !canEdit || current4.date !== dailyNotesToday() || Boolean(activeItem);
   find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending && !noteSendWaiting(activeItem) || activeItem?.composing);
-  const ordered2 = [...list3.children].sort((a, b) => String(a.dataset.sortTime || "").localeCompare(String(b.dataset.sortTime || "")));
-  list3.append(...ordered2);
+  const ordered3 = [...list3.children].sort((a, b) => String(a.dataset.sortTime || "").localeCompare(String(b.dataset.sortTime || "")));
+  list3.append(...ordered3);
   find("#notes-entry-empty").hidden = !(current4.allLoaded ?? current4.loaded) || Boolean(activeItem) || saved.length > 0 || legacy2.version > 0 || noteDraftNeedsAttention(legacy2) || Boolean(otherLegacy && (otherLegacy.version > 0 || noteDraftNeedsAttention(otherLegacy)));
   const unresolved2 = items.some(noteDraftNeedsAttention) || noteDraftNeedsAttention(legacy2);
   const status = find("#notes-status");
@@ -13501,10 +13524,12 @@ function togglePin(name) {
 function pinButton(name) {
   const pins = readPins(), pin = document.createElement("button");
   pin.type = "button";
-  pin.className = "btn text notes-label-pin";
+  pin.className = "icon-btn plain notes-label-pin";
   pin.dataset.notesAction = "pin-label";
   pin.dataset.labelName = name;
-  pin.textContent = pins.includes(name) ? "取消置顶" : "📌 置顶";
+  pin.textContent = "📌";
+  pin.title = pins.includes(name) ? "取消置顶" : "置顶";
+  pin.setAttribute("aria-label", `${pin.title}标签 ${name}`);
   pin.setAttribute("aria-pressed", String(pins.includes(name)));
   return pin;
 }
@@ -14445,8 +14470,8 @@ function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记">
     <div class="dj-tools"><label class="dj-search">${icon("search", 18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
-      <button class="dj-btn" data-dj="months">${icon("calendar")}翻年月</button>
-      <button class="dj-btn plain" data-dj="cancel" hidden>取消</button></div>
+      <button class="dj-btn dj-icon" data-dj="months" ${tipAttrs("翻年月")}>${icon("calendar")}</button>
+      <button class="dj-btn plain dj-icon" data-dj="cancel" ${tipAttrs("退出搜索")} hidden>${icon("arrow")}</button></div>
     <div class="dj-results" aria-live="polite"></div></section>`;
 }
 function dateNav(date2, today2) {
@@ -14501,7 +14526,7 @@ function archiveEntry(entry) {
 }
 function driveLink(entry) {
   return `<a class="dj-btn" href="https://drive.google.com/file/d/${encodeURIComponent(entry.id)}/view"
-    target="_blank" rel="noopener noreferrer">${icon("cloud", 16)}Drive 里的原文</a>`;
+    target="_blank" rel="noopener noreferrer" aria-label="打开 Drive 里的原文">${icon("cloud", 16)}原文 ↗</a>`;
 }
 function audioTime(ms) {
   const s = Math.floor((ms || 0) / 1e3);
@@ -14583,14 +14608,14 @@ function hit(item, query) {
 function more(data3) {
   return data3.next == null ? "" : '<button class="dj-btn" data-dj="more">查看更多</button>';
 }
-function diarySearch({ query }, data3) {
+function diarySearch({ query, order }, data3) {
   const { items, next, partial, total = items.length } = data3;
   const years = items.filter((item) => item.date).map((item) => item.date.slice(0, 4));
-  const range2 = years.length && next == null && !partial ? [.../* @__PURE__ */ new Set([years.at(-1), years[0]])].join("—") + " 年 · " : "";
-  const [found, hint2] = partial === "loading" ? ["先找到 " + total + " 篇", "正在找其余的…"] : partial ? ["手机里找到 " + total + " 篇", "没连上网站，没找全"] : ["找到 " + total + (next == null || data3.total != null ? "" : "+") + " 篇", range2 + "从新到旧"];
-  return heading(found, hint2) + items.map((item) => hit(item, query)).join("") + more(data3) + retryLine(data3);
+  const span = [...years].sort(), range2 = span.length && next == null && !partial ? [.../* @__PURE__ */ new Set([span[0], span.at(-1)])].join("—") + " 年" : "";
+  const [found, hint2] = partial === "loading" ? ["先找到 " + total + " 篇", "正在找其余的…"] : partial ? ["手机里找到 " + total + " 篇", "没连上网站，没找全"] : ["找到 " + total + (next == null || data3.total != null ? "" : "+") + " 篇", range2];
+  return heading(found, hint2, data3.sortable === false ? "" : orderButton(order, items.length)) + items.map((item) => hit(item, query)).join("") + more(data3) + retryLine(data3);
 }
-function diaryMonths({ today: today2, year, month }, data3) {
+function diaryMonths({ today: today2, year, month, order }, data3) {
   const { months, items } = data3;
   const last2 = Number(today2.slice(0, 4));
   const years = [...Array.from({ length: last2 - 2015 }, (_, i) => String(last2 - i)), "没日期"];
@@ -14601,9 +14626,9 @@ function diaryMonths({ today: today2, year, month }, data3) {
   const scores = items.map((item) => item.score).filter(Number.isFinite);
   const avg = scores.length ? " · 平均 " + (scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1) + " 分" : "";
   const label = months ? year + "年" + Number(month.slice(5)) + "月" : "没日期";
-  return `<div class="dj-card"><div class="dj-years">${chooseYear}</div>${chooseMonth}</div>` + heading(label, items.length + (data3.next == null ? "" : "+") + " 篇" + (months ? avg : "")) + (months ? timeline(items, true, today2) : items.map((item) => hit(item, "")).join("")) + more(data3) + retryLine(data3);
+  return `<div class="dj-card"><div class="dj-years">${chooseYear}</div>${chooseMonth}</div>` + heading(label, items.length + (data3.next == null ? "" : "+") + " 篇" + (months ? avg : ""), months ? orderButton(order, items.length) : "") + (months ? timeline(items, true, today2) : items.map((item) => hit(item, "")).join("")) + more(data3) + retryLine(data3);
 }
-var scoreWords, week, dayLabel, scoreLabel, heading, openEntry, voiceLabel, retryLine;
+var scoreWords, week, dayLabel, scoreLabel, heading, orderButton, openEntry, voiceLabel, retryLine;
 var init_diary = __esm({
   "web/pages/diary.mjs"() {
     init_dom();
@@ -14615,7 +14640,8 @@ var init_diary = __esm({
     week = (date2) => "周" + "日一二三四五六"[new Date(date2).getUTCDay()];
     dayLabel = (date2) => Number(date2.slice(5, 7)) + "月" + Number(date2.slice(8)) + "日 " + week(date2);
     scoreLabel = (score) => score == null ? "没打分" : e(score) + " 分";
-    heading = (title, hint2 = "") => `<div class="dj-h"><b>${e(title)}</b><small>${e(hint2)}</small></div>`;
+    heading = (title, hint2 = "", extra = "") => `<div class="dj-h"><b>${e(title)}</b><small>${e(hint2)}</small>${extra}</div>`;
+    orderButton = (order, count3) => count3 > 1 ? sortButton(order, 'data-dj="order"') : "";
     openEntry = (item) => `data-dj="day" data-date="${e(item.date)}" data-id="${e(item.id)}"`;
     voiceLabel = "用语音写今天的日记";
     retryLine = ({ warnings }) => warnings?.length ? `<button class="dj-btn" data-dj="retry">${e(warnings.join("，"))}，重试</button>` : "";
@@ -14677,8 +14703,8 @@ function shownRows(view4) {
   if (!view4.date) return undatedRows().filter((row) => row.id === view4.id);
   return [...rowsOfDay(view4.date), ...view4.date === view4.today ? recentDiaries(view4.today) : []];
 }
-function localFound({ local, limit, partial }) {
-  const items = local?.items || [];
+function localFound({ local, limit, partial, order }) {
+  const items = ordered2(local?.items || [], order);
   return { items: items.slice(0, limit), total: items.length, next: items.length > limit ? limit : null, partial: local?.complete ? "" : partial };
 }
 function composeView(view4) {
@@ -14688,7 +14714,7 @@ function composeView(view4) {
   };
   const warnings = view4.warnings.includes(offlineText) ? [offlineText] : [.../* @__PURE__ */ new Set([...view4.warnings, ...view4.extra?.warnings || []])];
   if (view4.mode === "months") {
-    const undated = view4.year === "没日期", items = shownRows(view4).map(row);
+    const undated = view4.year === "没日期", items = (undated ? shownRows(view4) : ordered2(shownRows(view4), view4.order)).map(row);
     return {
       year: view4.year,
       items,
@@ -14700,8 +14726,9 @@ function composeView(view4) {
   if (view4.mode === "search") {
     const found = view4.found || localFound(view4);
     const hit2 = todayHit(view4.todayData, view4.today, view4.query);
-    const items = hit2 && !found.items.some((item) => item.date === hit2.date) ? [hit2, ...found.items] : found.items;
-    return { ...found, items, warnings, ...found.total == null ? {} : { total: found.total + items.length - found.items.length } };
+    const merged = hit2 && !found.items.some((item) => item.date === hit2.date) ? [hit2, ...found.items] : found.items;
+    const sortable = !view4.found || view4.found.next == null, items = sortable ? ordered2(merged, view4.order) : merged;
+    return { ...found, items, sortable, warnings, ...found.total == null ? {} : { total: found.total + items.length - found.items.length } };
   }
   const now = view4.date === view4.today, { recordings: recordings2 = [], voices = [], title = null, score = null, input = null } = view4.extra || {};
   const data3 = {
@@ -14958,7 +14985,8 @@ function mountDiary(signal) {
     today: today2,
     year: today2.slice(0, 4),
     month: today2.slice(0, 7),
-    epoch: runtime.sessionEpoch
+    epoch: runtime.sessionEpoch,
+    order: storage.get(orderKey) === "asc" ? "asc" : "desc"
   };
   current2 = view4;
   claimView(view4);
@@ -15063,6 +15091,13 @@ async function diaryAction(view4, target, event) {
     return;
   }
   if (dj === "retry") return paint(view4);
+  if (dj === "order") {
+    view4.order = view4.order === "asc" ? "desc" : "asc";
+    storage.set(orderKey, view4.order);
+    drawView(view4);
+    $('[data-dj="order"]', view4.root)?.focus();
+    return;
+  }
   if (dj === "months" && view4.mode === "months") return showDay(view4, dailyNotesToday());
   if (["months", "month", "year"].includes(dj)) {
     view4.mode = "months";
@@ -15245,13 +15280,14 @@ function playDiary(view4, button3, event) {
   const start = audioPosition(item, from);
   play(start.index, start.offset);
 }
-var current2, pendingDay, todayKey, PAGE, offlineText, draftOwner, readOnlyActions;
+var current2, pendingDay, todayKey, PAGE, offlineText, orderKey, ordered2, draftOwner, readOnlyActions;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
     init_api();
     init_dom();
     init_daily_notes_state();
     init_state();
+    init_storage();
     init_requests();
     init_runtime();
     init_modal();
@@ -15266,9 +15302,10 @@ var init_diary_controller = __esm({
     init_diary_editor();
     init_diary();
     init_diary();
-    todayKey = "diary/today", PAGE = 50, offlineText = "没连上网站，先看手机里存的";
+    todayKey = "diary/today", PAGE = 50, offlineText = "没连上网站，先看手机里存的", orderKey = "haoduoyu.diary.order";
+    ordered2 = (items, order) => order === "asc" ? [...items.filter((item) => item.date).reverse(), ...items.filter((item) => !item.date)] : items;
     draftOwner = () => diaryDraftOwner(state.me, getOfflineRuntime()?.state);
-    readOnlyActions = ["voice", "day", "today", "cancel", "play", "more", "retry", "months", "month", "year"];
+    readOnlyActions = ["voice", "day", "today", "cancel", "play", "more", "retry", "months", "month", "year", "order"];
   }
 });
 
@@ -19973,11 +20010,12 @@ function paintDailyNotesPage() {
       const item = document.createElement("li"), text = document.createElement("span"), button3 = document.createElement("button");
       text.textContent = name;
       button3.type = "button";
-      button3.className = "btn text";
+      button3.className = "icon-btn plain notes-label-delete";
       button3.dataset.notesAction = action;
       button3.dataset.labelName = name;
-      button3.textContent = buttonText;
+      button3.innerHTML = icon("trash", 20);
       button3.setAttribute("aria-label", buttonText + "标签 " + name);
+      button3.title = buttonText;
       button3.disabled = notesLabelBusy || !notesLabelsVerified;
       item.append(text);
       if (name !== "生活" && name !== "工作") {
@@ -20439,8 +20477,9 @@ function olderFooter(list3) {
     foot.append(node2("p", "", "更早没有记录了。"));
     return foot;
   }
-  const button3 = node2("button", "btn text", `看 ${Number(next.slice(0, 4))}年${Number(next.slice(5))}月`);
+  const button3 = node2("button", "btn text", `${Number(next.slice(5))}月 ↓`);
   button3.type = "button";
+  button3.setAttribute("aria-label", `看 ${Number(next.slice(0, 4))}年${Number(next.slice(5))}月`);
   button3.dataset.historyOlder = "1";
   foot.append(button3);
   if (!state2.error && typeof IntersectionObserver === "function") {
@@ -20546,13 +20585,13 @@ function paintHistoryRows(root3) {
   const list3 = root3.querySelector("#notes-history-list");
   const shown2 = (item) => mode === "timeline" ? labelMatches(rowLabels(item), label) : label ? labelMatches(cardLabels(item), label) : cardLabels(item).length > 0;
   const order = root3.dataset.historySort === "asc" ? "asc" : "desc";
-  const orderButton = root3.querySelector("[data-history-order]");
-  orderButton.dataset.historyOrder = order;
-  orderButton.textContent = order === "asc" ? "↑ 旧到新" : "↓ 新到旧";
+  const orderButton2 = root3.querySelector("[data-history-order]");
+  orderButton2.dataset.historyOrder = order;
+  setSortButton(orderButton2, order);
   const date2 = root3.dataset.historyOpenDay || "";
   const days = date2.startsWith(historyMonth) ? historyDays : historyOlder.get(date2.slice(0, 7)) || historyNeighbors.get(date2.slice(0, 7));
   const open = days instanceof Map && days.has(date2) ? date2 : "";
-  orderButton.hidden = Boolean(open);
+  orderButton2.hidden = Boolean(open);
   const modeSwitch = root3.querySelector(".notes-mode-switch");
   if (modeSwitch) {
     modeSwitch.hidden = Boolean(open);
@@ -21454,6 +21493,7 @@ var init_daily_notes_controller = __esm({
   "web/daily-notes-controller.mjs"() {
     init_diary_title_controller();
     init_api();
+    init_dom();
     init_note_label_pins();
     init_state();
     init_recording_hooks();
@@ -23613,8 +23653,8 @@ function latestSnapshots(snapshots = [], cutoff = "9999-12-31") {
 }
 function verdictMap(reports = [], { end = "9999-12-31", periodType } = {}) {
   const result = /* @__PURE__ */ new Map();
-  const ordered2 = list2(reports).filter((report) => (!periodType || report.period_type === periodType) && day7(report.period_end) && day7(report.period_end) <= end).sort((a, b) => day7(a.period_end).localeCompare(day7(b.period_end)) || String(a.id || "").localeCompare(String(b.id || "")));
-  for (const report of ordered2) {
+  const ordered3 = list2(reports).filter((report) => (!periodType || report.period_type === periodType) && day7(report.period_end) && day7(report.period_end) <= end).sort((a, b) => day7(a.period_end).localeCompare(day7(b.period_end)) || String(a.id || "").localeCompare(String(b.id || "")));
+  for (const report of ordered3) {
     for (const [id2, raw] of Object.entries(object3(parseJson(report.verdicts, {})))) {
       const entry = typeof raw === "string" ? { verdict: raw } : object3(raw);
       if (!["爆", "中", "扑"].includes(entry.verdict)) continue;
@@ -25195,7 +25235,7 @@ function articleFilters(filters, range2) {
   const dates = choose([["7d", "近 7 天"], ["30d", "近 30 天"], ["all", "全部时间"]], range2);
   const choices = choose([["", "全部判定"], ...verdicts.map((verdict) => [verdict, "只看" + verdict])], filters.verdict || "");
   const pattern = filters.pattern;
-  return `<div class="review-filters review-article-filters"><select class="input" data-review-filter="range" aria-label="发布时间">${dates}</select><select class="input" data-review-filter="verdict" aria-label="表现判定">${choices}</select><input type="search" class="input review-article-search" data-review-search aria-label="标题关键词" value="${e(filters.query || "")}" placeholder="搜索标题">` + (pattern ? `<button type="button" class="btn review-pattern-filter" data-review-pattern-clear aria-label="移除套路筛选：${e(pattern.dimension)} · ${e(pattern.name)}">${e(pattern.name)} ×</button>` : "") + "</div>";
+  return `<div class="review-filters review-article-filters"><select class="input" data-review-filter="range" aria-label="发布时间">${dates}</select><select class="input" data-review-filter="verdict" aria-label="表现判定">${choices}</select><input type="search" class="input review-article-search" data-review-search aria-label="标题关键词" value="${e(filters.query || "")}" placeholder="标题">` + (pattern ? `<button type="button" class="btn review-pattern-filter" data-review-pattern-clear aria-label="移除套路筛选：${e(pattern.dimension)} · ${e(pattern.name)}">${e(pattern.name)} ×</button>` : "") + "</div>";
 }
 function summaryStrip(stats2, total, density) {
   const rate3 = stats2.hitRate === null ? "—" : `${stats2.hitRate.toFixed(1)}%`;
@@ -25337,20 +25377,20 @@ function renderArticleList(rows2, vm2, snapshots, flagged, tag2) {
     const own3 = byArticle.get(String(row.id));
     return [row.id, { ...reviewListObservation(row, own3, now), latest: latestObservation(own3) }];
   }));
-  const ordered2 = sortReviewArticles(published, observations, filters.sort);
-  const maxReads = Math.max(10, ...ordered2.map((row) => metricValue(observations.get(row.id), "reads") ?? 0));
+  const ordered3 = sortReviewArticles(published, observations, filters.sort);
+  const maxReads = Math.max(10, ...ordered3.map((row) => metricValue(observations.get(row.id), "reads") ?? 0));
   const maxLog = Math.log10(maxReads);
-  const stats2 = summary2(ordered2, observations);
+  const stats2 = summary2(ordered3, observations);
   const lines = (list3) => list3.map((row) => rowHtml(row, observations.get(row.id), vm2.tags, dimensions, maxLog, cols, stats2)).join("");
   const headers = columnHeaders(filters.sort, cols);
   const note = '<p class="review-latest-note">「卡在哪」和当前筛选里所有文章的中位数比：点击率不到七成标「点击低」（看标题封面），完读率不到八成标「完读低」（看正文），展现量不到一半标「展现少」（平台没怎么推）。鼠标停在标签上看原因。</p><p class="review-latest-note">* 头条 24 小时数据常常还没有完读率和阅读时长，缺的时候取最近一次采集（鼠标停在数字上看是发布后几小时）；其余指标都是发布后 24 小时。</p>';
-  const head = summaryStrip(stats2, ordered2.length, density);
+  const head = summaryStrip(stats2, ordered3.length, density);
   if (group !== TABLE_VIEW) {
-    const groups = articlePatternGroups(ordered2, vm2.tags, group, observations);
+    const groups = articlePatternGroups(ordered3, vm2.tags, group, observations);
     const shown2 = filters.pattern ? groups.filter((entry) => entry.rows.length) : groups;
     return top + head + `<div class="review-article-groups">${shown2.map((entry) => patternGroup(entry, group, headers, lines, density)).join("")}</div>` + note;
   }
-  const bodies = filters.sort ? `<tbody>${lines(ordered2)}</tbody>` : articleWeekGroups(ordered2, observations).map((week2) => weekBody(week2, lines, cols)).join("");
+  const bodies = filters.sort ? `<tbody>${lines(ordered3)}</tbody>` : articleWeekGroups(ordered3, observations).map((week2) => weekBody(week2, lines, cols)).join("");
   return top + head + table(headers, bodies, density) + note;
 }
 var weekdays, verdicts, verdictClass, percentageKeys, LATEST_METRICS, metricColumns, DENSITIES, columnsFor, columns, TABLE_VIEW, reviewSortKeys, PATTERN_ORDER, PATTERN_PRESENTATION, PATTERN_RETIRED, PATTERN_ORPHANS, PATTERN_OTHER, PATTERN_ALIASES, RETIRED_PATTERNS, ORPHAN_PATTERNS, middle, tailRank, byPerformance, choose, medianText, countsHtml, FUNNEL_STEPS;
@@ -25790,7 +25830,7 @@ function overview(data3, vm2) {
     statCard("平均阅读时长", value(reviewDuration(current4.avgReadSeconds)), change3(current4.avgReadSeconds, earlier.avgReadSeconds)),
     statCard("平均阅读完成率", value(reviewNumber(current4.completion, "completion_rate")), change3(current4.completion, earlier.completion))
   ].join("");
-  return `<section class="review-overview-metrics" aria-label="文章指标"><div class="review-filters"><label>统计时间<select class="input" data-review-filter="metricsRange">${options2([["this", "本周"], ["last", "上周"], ["30d", "近30天"]], range2)}</select></label><button class="btn text review-inline-refresh" type="button" data-review-action="refresh">刷新</button></div><div class="review-stats">${cards}</div>${publishSummary}${renderCockpitTrends(data3, vm2, current4.window)}</section>` + weeklyLink(data3, vm2);
+  return `<section class="review-overview-metrics" aria-label="文章指标"><div class="review-filters"><label>统计时间<select class="input" data-review-filter="metricsRange">${options2([["this", "本周"], ["last", "上周"], ["30d", "近30天"]], range2)}</select></label><button class="icon-btn plain review-inline-refresh" type="button" data-review-action="refresh" ${tipAttrs("刷新")}>${icon("refresh", 20)}</button></div><div class="review-stats">${cards}</div>${publishSummary}${renderCockpitTrends(data3, vm2, current4.window)}</section>` + weeklyLink(data3, vm2);
 }
 function weeklyLink(data3, vm2) {
   const [latest2] = weeklyReviews(data3.reports, vm2.account);
@@ -25947,7 +25987,7 @@ function renderContentReviewContent(data3, vm2) {
   const hasData = ["articles", "snapshots", "reports", "playbooks", "benchmarkAccounts", "benchmarkArticles", "notes", "prompts"].some((key) => (data3[key] || []).length);
   const selected = activeSection(vm2);
   const quiet = !hasData && !["articles", "trends"].includes(selected);
-  const body5 = archives(data3, vm2, rows2, quiet ? empty2("暂无内容复盘数据") + '<button class="btn text" type="button" data-review-action="refresh">刷新</button>' : void 0, archive);
+  const body5 = archives(data3, vm2, rows2, quiet ? empty2("暂无内容复盘数据") + `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("刷新")}>${icon("refresh", 20)}</button>` : void 0, archive);
   return `<div class="review-body"${vm2.article ? " inert" : ""}>${body5}</div>${drawer(data3, rows2, vm2)}`;
 }
 var REVIEW_VIEWS, percentageKeys2, empty2, panel, options2, firstSentence2, REVIEW_SECTIONS, REVIEW_SECTION_GROUPS, SECTION_ROWS, sections, statuses2, v13RuleGroups, byLastUpdate;
@@ -31203,12 +31243,84 @@ function installDesktopBridge(page) {
   }) });
 }
 
+// web/ui/icon-tip.mjs
+var HOLD_MS = 500;
+function installIconTips(doc = globalThis.document) {
+  if (!doc?.addEventListener || doc.iconTipsInstalled) return () => {
+  };
+  doc.iconTipsInstalled = true;
+  let press = null, bubble = null, blockUntil = 0;
+  const hide = () => {
+    bubble?.remove();
+    bubble = null;
+  };
+  const cancel = () => {
+    if (press) clearTimeout(press.timer);
+    press = null;
+    hide();
+  };
+  const release = () => {
+    const shown2 = Boolean(bubble);
+    cancel();
+    blockUntil = shown2 ? Date.now() + 800 : 0;
+  };
+  const show = () => {
+    const target = press?.target;
+    if (!target?.isConnected || !target.dataset.tip) return;
+    bubble = doc.createElement("div");
+    bubble.className = "icon-tip";
+    bubble.setAttribute("role", "tooltip");
+    bubble.textContent = target.dataset.tip;
+    doc.body.append(bubble);
+    const box = target.getBoundingClientRect(), tip = bubble.getBoundingClientRect(), width = doc.documentElement?.clientWidth || 360;
+    const left = Math.min(Math.max(8, box.left + box.width / 2 - tip.width / 2), width - tip.width - 8);
+    const top = box.top - tip.height - 10;
+    bubble.style.left = left + "px";
+    bubble.style.top = (top < 8 ? box.bottom + 10 : top) + "px";
+    blockUntil = Number.POSITIVE_INFINITY;
+  };
+  const handlers = [
+    ["pointerdown", (event) => {
+      cancel();
+      blockUntil = 0;
+      if (event.pointerType === "mouse" || event.isPrimary === false) return;
+      const target = event.target.closest?.("[data-tip]");
+      if (!target || target.disabled) return;
+      press = { target, id: event.pointerId, x: event.clientX, y: event.clientY, timer: setTimeout(show, HOLD_MS) };
+    }],
+    ["pointermove", (event) => {
+      if (press && press.id === event.pointerId && !bubble && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel();
+    }],
+    ["pointerup", release],
+    ["pointercancel", release],
+    ["scroll", release],
+    ["click", (event) => {
+      if (Date.now() < blockUntil && event.target.closest?.("[data-tip]")) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+      blockUntil = 0;
+    }],
+    // 安卓长按会弹系统菜单，图标按钮上不要。
+    ["contextmenu", (event) => {
+      if (event.target.closest?.("[data-tip]")) event.preventDefault();
+    }]
+  ];
+  for (const [name, handler] of handlers) doc.addEventListener(name, handler, { capture: true, passive: !["click", "contextmenu"].includes(name) });
+  return () => {
+    cancel();
+    doc.iconTipsInstalled = false;
+    for (const [name, handler] of handlers) doc.removeEventListener(name, handler, { capture: true });
+  };
+}
+
 // web/main.mjs
 init_skin();
 init_controller();
 installDesktopBridge(window);
 startSkin();
 startOfflineUI();
+installIconTips();
 registerEvents2();
 startServiceWorker();
 init();

@@ -1988,3 +1988,33 @@ body:has(#overlay .dj-editor, #overlay .dj-results) #app-voice-button { display:
 body:has(#diary) #toasts { top:66px; bottom:auto; right:16px; pointer-events:none; }
 body:has(#diary) .toast:not(.error) { color:var(--color-success); font-size:15px; font-weight:600; padding:11px 18px; }
 body:has(#diary) .toast:not(.error)::before { content:"✓"; margin-right:8px; }
+
+/* ---- 少字版（2026-12-16）：只放图标的按钮、排序双箭头、长按出的小字 ---- */
+.icon-btn {
+  display:inline-grid; place-items:center; flex:0 0 auto; width:40px; min-width:40px; height:40px; padding:0; border-radius:999px; cursor:pointer;
+  border:1px solid var(--color-divider); background:var(--site-surface-warm, var(--color-white-a-64)); color:var(--color-text-secondary);
+  box-sizing:border-box; font:inherit; -webkit-touch-callout:none; user-select:none;
+}
+.icon-btn:hover { color:var(--accent); border-color:var(--accent-weak); }
+.icon-btn:disabled { opacity:.45; cursor:default; }
+.icon-btn.plain { border-color:transparent; background:transparent; }
+.icon-btn.primary { border-color:var(--accent); background:var(--accent); color:var(--skin-on-accent, #fff); }
+.icon-btn.primary:hover { color:var(--skin-on-accent, #fff); filter:brightness(1.05); }
+.icon-btn > svg { display:block; pointer-events:none; }
+.sort-btn .sort-new, .sort-btn .sort-old { opacity:.32; }
+.sort-btn[data-order="desc"] .sort-new, .sort-btn[data-order="asc"] .sort-old { opacity:1; stroke:var(--accent); }
+.icon-tip {
+  position:fixed; z-index:1000; max-width:min(260px, calc(100vw - 16px)); padding:7px 10px; border-radius:8px; pointer-events:none;
+  background:rgba(40,30,26,.92); color:#fff; font-size:13px; line-height:1.3; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,.2);
+}
+.focus-chip.is-idle, .mobile-bar .focus-chip.is-idle { justify-content:center; width:40px; min-width:40px; padding:0; -webkit-touch-callout:none; }
+#notes-history .notes-calendar-filters .notes-timeline-order.icon-btn, #main #daily-notes .notes-calendar-filters .notes-timeline-order.icon-btn {
+  width:40px; min-width:40px; min-height:40px; height:40px; padding:0; border:1px solid var(--color-divider); border-radius:999px; background:transparent;
+}
+#notes-history .notes-mode-switch button > svg { display:block; margin:auto; pointer-events:none; }
+.notes-label-pin.icon-btn { font-size:18px; line-height:1; }
+.notes-label-pin.icon-btn[aria-pressed="false"] { opacity:.38; filter:grayscale(1); }
+#daily-notes #notes-composer > .notes-composer-heading .icon-btn { width:32px; min-width:32px; height:32px; min-height:32px; padding:0; margin-top:-2px; }
+.dj-btn.dj-icon { width:44px; padding:0; }
+.dj-btn.dj-icon[data-dj="cancel"] svg { transform:scaleX(-1); }
+.dj-h .sort-btn { margin-left:auto; align-self:center; width:36px; min-width:36px; height:36px; }

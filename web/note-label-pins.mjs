@@ -50,9 +50,11 @@ export function togglePin(name) {
 
 export function pinButton(name) {
   const pins = readPins(), pin = document.createElement('button');
-  pin.type = 'button'; pin.className = 'btn text notes-label-pin';
+  pin.type = 'button'; pin.className = 'icon-btn plain notes-label-pin';
   pin.dataset.notesAction = 'pin-label'; pin.dataset.labelName = name;
-  pin.textContent = pins.includes(name) ? '取消置顶' : '📌 置顶';
+  // 少字版（2026-12-16）：只留 📌，置顶了的亮起来；读屏照样念「置顶」或「取消置顶」。
+  pin.textContent = '📌'; pin.title = pins.includes(name) ? '取消置顶' : '置顶';
+  pin.setAttribute('aria-label', `${pin.title}标签 ${name}`);
   pin.setAttribute('aria-pressed', String(pins.includes(name)));
   return pin;
 }

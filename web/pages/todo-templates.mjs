@@ -1,5 +1,5 @@
 import { api } from "../core/api.mjs";
-import { $, e } from "../core/dom.mjs";
+import { $, e, icon, tipAttrs } from "../core/dom.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { bjtDate } from "../core/format.mjs";
 import { phoneCopy } from "../core/phone-read.mjs";
@@ -68,7 +68,8 @@ function renderTodoTemplates(floatingControl = "") {
 <form id="todo-template-form" class="todo-template-form" ${store.editing ? "hidden" : ""}>
 <label for="todo-template-text" class="sr-only">新建常用待办</label>
 <input id="todo-template-text" class="input" name="text" maxlength="500" required placeholder="新建常用待办" value="${e(store.draft)}">
-<button class="btn" type="submit">保存</button></form><div id="todo-template-editor">${todoTemplateEditor(store)}</div>
+<button class="icon-btn primary" type="submit" ${tipAttrs("添加常用待办", "添加")}>${icon("plus", 20)}</button></form>
+<div id="todo-template-editor">${todoTemplateEditor(store)}</div>
 <p id="todo-template-feedback" class="form-message" role="alert">${e(store.error)}</p>
 <p id="todo-template-status" class="daily-todo-status" role="status"></p>
 <ul id="todo-template-items" class="todo-template-items">${todoTemplateRows(store)}</ul>
@@ -88,7 +89,8 @@ function syncTemplateForm(root, id, value, pending) {
   const button = $("button[type=submit]", input.form);
   if (button) {
     button.disabled = pending;
-    button.textContent = "保存";
+    // 新建那一栏是 ＋ 图标（少字版），只有改名那一栏写「保存」。
+    if (id !== "#todo-template-text") button.textContent = "保存";
     button.setAttribute("aria-busy", String(pending));
   }
 }

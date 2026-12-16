@@ -2,6 +2,7 @@ import {api} from './core/api.mjs';
 import {$, e, icon} from './core/dom.mjs';
 import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
 import {runtime,state} from './core/state.mjs';
+import {storage} from './core/storage.mjs';
 import {beginModalRequests} from './core/requests.mjs';
 import {getOfflineRuntime} from './offline/runtime.mjs';
 import {openModal, closeModal} from './ui/modal.mjs';
@@ -19,7 +20,9 @@ import {diaryDay, diaryMonths, diarySearch, audioTime} from './pages/diary.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay;
-const todayKey = 'diary/today', PAGE = 50, offlineText = '没连上网站，先看手机里存的';
+const todayKey = 'diary/today', PAGE = 50, offlineText = '没连上网站，先看手机里存的', orderKey = 'haoduoyu.diary.order';
+// 旧的在上时，有日期的倒过来，没日期的照旧放最后。
+const ordered = (items,order) => order === 'asc' ? [...items.filter(item => item.date).reverse(), ...items.filter(item => !item.date)] : items;
 function active(view) {
   return view === current && state.page === 'diary' && view.root.isConnected;
 }
@@ -67,8 +70,8 @@ function shownRows(view) {
   return [...rowsOfDay(view.date), ...(view.date === view.today ? recentDiaries(view.today) : [])];
 }
 // 手机里找到的一次显示 50 篇，多的点「查看更多」，篇数写全部找到的。
-function localFound({local,limit,partial}) {
-  const items = local?.items || [];
+function localFound({local,limit,partial,order}) {
+  const items = ordered(local?.items || [],order);
   return {items:items.slice(0,limit), total:items.length, next:items.length > limit ? limit : null, partial:local?.complete ? '' : partial};
 }
 // 用手上已有的东西拼出这一页：目录和正文来自手机里的日记本，录音、打字稿这些来自 view.extra。
@@ -80,15 +83,17 @@ function composeView(view) {
   // 整个没连上时只说一句，不把每一样没读到的都列出来。
   const warnings = view.warnings.includes(offlineText) ? [offlineText] : [...new Set([...view.warnings, ...view.extra?.warnings || []])];
   if (view.mode === 'months') {
-    const undated = view.year === '没日期', items = shownRows(view).map(row);
+    const undated = view.year === '没日期', items = (undated ? shownRows(view) : ordered(shownRows(view),view.order)).map(row);
     return {year:view.year, items, warnings, ...(undated ? {} : {months:monthCounts(view.year)}),
       next:undated && undatedRows().length > items.length ? items.length : null};
   }
   if (view.mode === 'search') {
     const found = view.found || localFound(view);
     const hit = todayHit(view.todayData,view.today,view.query);
-    const items = hit && !found.items.some(item => item.date === hit.date) ? [hit,...found.items] : found.items;
-    return {...found, items, warnings, ...(found.total == null ? {} : {total:found.total + items.length - found.items.length})};
+    const merged = hit && !found.items.some(item => item.date === hit.date) ? [hit,...found.items] : found.items;
+    // 网站上的还没翻完时只有前几页，倒过来也不是最旧的，这时不放排序按钮。
+    const sortable = !view.found || view.found.next == null, items = sortable ? ordered(merged,view.order) : merged;
+    return {...found, items, sortable, warnings, ...(found.total == null ? {} : {total:found.total + items.length - found.items.length})};
   }
   const now = view.date === view.today, {recordings = [], voices = [], title = null, score = null, input = null} = view.extra || {};
   const data = {entries:(view.date ? rowsOfDay(view.date) : shownRows(view)).map(row), recordings, title, score, input, warnings,
@@ -302,7 +307,7 @@ export function mountDiary(signal) {
   current?.request?.abort();
   const root = $('#diary'), today = dailyNotesToday();
   const view = {root, signal, field:$('input',root), results:$('.dj-results',root), today, year:today.slice(0,4), month:today.slice(0,7),
-    epoch:runtime.sessionEpoch};
+    epoch:runtime.sessionEpoch, order:storage.get(orderKey) === 'asc' ? 'asc' : 'desc'};
   current = view;
   claimView(view);
   watchPress(view);
@@ -367,7 +372,7 @@ async function reviewVoice(view,target,confirm) {
 }
 // 说日记是新录一条，不改旧的，马上开录。
 // 要动手写的，先等这次读到网站最新的再打开，免得在旧版本上改。没连上就用手机里存的，保存时网站会按版本核对。
-const readOnlyActions = ['voice','day','today','cancel','play','more','retry','months','month','year'];
+const readOnlyActions = ['voice','day','today','cancel','play','more','retry','months','month','year','order'];
 async function latestDay(view) {
   const {date} = view;
   const hint = setTimeout(() => toast(runtime.booting ? '正在连接网站，连上就打开' : '正在读最新的内容，马上打开'),400);
@@ -401,6 +406,13 @@ async function diaryAction(view,target,event) {
     return;
   }
   if (dj === 'retry') return paint(view);
+  if (dj === 'order') {
+    view.order = view.order === 'asc' ? 'desc' : 'asc';
+    storage.set(orderKey,view.order);
+    drawView(view);
+    $('[data-dj="order"]',view.root)?.focus();
+    return;
+  }
   if (dj === 'months' && view.mode === 'months') return showDay(view,dailyNotesToday());
   if (['months','month','year'].includes(dj)) {
     view.mode = 'months';

@@ -1,4 +1,4 @@
-import {e} from '../core/dom.mjs';
+import {e, icon, sortButton, tipAttrs} from '../core/dom.mjs';
 import {state} from '../core/state.mjs';
 import {dailyNotesToday, dailyNotesRouteCategory} from '../core/daily-notes-state.mjs';
 import {noteDraftNeedsAttention} from '../core/notes-editor-view.mjs';
@@ -56,12 +56,12 @@ export function renderDailyNotes() {
     '<label hidden>周次 <select id="notes-history-week" class="input"><option value="">全部周次</option></select></label>' +
     '<label class="notes-label-field"><span class="sr-only">标签</span>' +
     '<select id="notes-history-label" class="input"><option value="">全部标签</option></select></label>' +
-    '<button type="button" class="btn text notes-manage-labels" data-notes-action="manage-labels">管理标签</button>' +
+    `<button type="button" class="icon-btn notes-manage-labels" data-notes-action="manage-labels" ${tipAttrs('管理标签')}>${icon('tag', 20)}</button>` +
     '<label hidden>日期 <select id="notes-history-date" class="input"></select></label>' +
-    '<button type="button" class="notes-timeline-order" data-history-order="desc" aria-label="切换记录排序">↓ 新到旧</button>' +
+    sortButton('desc', 'data-history-order="desc"').replace('sort-btn', 'sort-btn notes-timeline-order') +
     '<div class="notes-mode-switch" role="group" aria-label="阅读方式" hidden>' +
-    '<button type="button" data-history-mode="timeline" aria-pressed="true">时间轴</button>' +
-    '<button type="button" data-history-mode="cards" aria-pressed="false">卡片</button></div></aside>' +
+    `<button type="button" data-history-mode="timeline" aria-pressed="true" ${tipAttrs('时间轴')}>${icon('list', 20)}</button>` +
+    `<button type="button" data-history-mode="cards" aria-pressed="false" ${tipAttrs('卡片')}>${icon('grid', 20)}</button></div></aside>` +
     '<div class="notes-calendar-main">' +
     '<section id="body-summary" class="body-summary" hidden aria-label="大小便周小结" aria-live="polite"></section><p id="notes-history-summary" ' +
           'class="notes-calendar-summary"></p>' +
@@ -70,7 +70,7 @@ export function renderDailyNotes() {
     '<section id="notes-labels" hidden aria-label="标签管理">' +
     '<div class="notes-categories"><label><span class="sr-only">新标签名称</span><input id="notes-new-label" class="input" maxlength="64" ' +
       'placeholder="新标签"></label>' +
-    '<button class="btn text" type="button" data-notes-action="create-label">添加标签</button></div>' +
+    `<button class="icon-btn primary" type="button" data-notes-action="create-label" ${tipAttrs('添加标签')}>${icon('plus', 20)}</button></div>` +
     '<p id="notes-label-status" role="status" aria-live="polite"></p><ul id="notes-label-list"></ul>' +
     '<section id="notes-label-backfill" class="notes-backfill" hidden aria-live="polite" aria-label="给旧碎碎念补标签"></section></section>' +
     '<div id="notes-today">' +
@@ -114,7 +114,8 @@ export function renderDailyNotes() {
     '<div id="notes-drafts" class="notes-drafts" hidden></div>' +
     '<p id="notes-entry-message" class="notes-message" role="alert" hidden></p>' +
     '<section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden>' +
-    '<div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="collapse">取消</button></div>' +
+    `<div class="notes-composer-heading"><button class="icon-btn plain" type="button" data-notes-action="collapse" ${tipAttrs('收起，不发送', '收起')}>` +
+    `${icon('close', 20)}</button></div>` +
     '<div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section>' +
     '<p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p>' +
     '<div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
@@ -179,7 +180,8 @@ function entryControlsMarkup() {
     '<button class="btn note-entry-send" type="button" data-note-entry-action="save" aria-label="发送"></button>' +
     '<span class="note-entry-send-feedback" role="status" aria-live="polite"></span>' +
     '<button class="btn text" type="button" data-note-entry-action="restore" hidden>恢复</button>' +
-    '<button class="btn text" type="button" data-note-entry-action="delete">删除</button></div>' +
+    '<button class="icon-btn plain note-entry-delete" type="button" data-note-entry-action="delete" aria-label="删除" title="删除">' +
+    `${icon('trash', 20)}</button></div>` +
     '<div class="note-entry-confirm notes-confirm" hidden><p>删除这条记录？</p>' +
     '<button class="btn" type="button" data-note-entry-action="cancel-delete">取消</button>' +
     '<button class="btn" type="button" data-note-entry-action="confirm-delete">确认删除</button></div>' +

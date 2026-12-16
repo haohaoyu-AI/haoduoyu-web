@@ -1,6 +1,6 @@
 import {loadTodoMeta, todoFocusMeta} from "../focus-controller.mjs";
 import {api,apiNetwork} from '../core/api.mjs';
-import {$,e} from '../core/dom.mjs';
+import {$,e,icon,tipAttrs} from '../core/dom.mjs';
 import {runtime,state} from '../core/state.mjs';
 import {validTodoDate,mergeTodo,todosState,todoOwner} from '../core/todos-state.mjs';
 import {bjtDate} from '../core/format.mjs';
@@ -49,7 +49,7 @@ export function renderUnscheduledTodos() {
 <input id="todo-future-text" class="input" name="text" maxlength="500" required autocomplete="off" placeholder="比如：下周看电影" value="${e(v.draft)}">
 <label class="sr-only" for="todo-future-period">大概什么时候</label><select id="todo-future-period" class="input todo-future-period" name="period">` +
   ADD_CHOICES.map(([key,label])=>`<option value="${key}" ${v.newPeriod===key?'selected':''}>${label}</option>`).join('') + `</select>
-<button class="btn primary" type="submit" ${v.pending?'disabled':''}>添加</button></form>
+<button class="icon-btn primary" type="submit" ${tipAttrs('添加')} ${v.pending?'disabled':''}>${icon('plus',20)}</button></form>
 <p id="todo-future-heard" class="todo-future-heard" aria-live="polite">${e(heardText(v))}</p>
 <p id="todo-future-status" class="daily-todo-status" role="status"></p><p id="todo-future-error" class="form-message" role="alert"></p>
 <ul id="todo-future-items" class="daily-todo-items"></ul></section>`;
