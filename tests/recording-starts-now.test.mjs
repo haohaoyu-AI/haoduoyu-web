@@ -54,7 +54,7 @@ async function page({mode = 'diary', day = 'today', store = memoryDb(), site, pu
     async pass(ms, speak = true) {
       for (const end = shared.t + ms; shared.t < end;) {
         shared.t += 250;
-        if (speak && shared.recorder?.state === 'recording') shared.recorder.give('字');
+        if (speak && shared.recorder?.state === 'recording') shared.recorder.give(shared.word || '字');
         for (const one of [...shared.timers]) if (one.at <= shared.t && shared.timers.includes(one)) {
           if (one.every) one.at += one.every; else off(one);
           one.fn();
@@ -332,4 +332,144 @@ test('watchMicrophone：全是 0 才算没声音，有一点底噪就算有', as
   track.muted = true; assert.equal(watch.problem(time.t), 'muted');
   track.readyState = 'ended'; assert.equal(watch.problem(time.t), 'ended');
   assert.equal(watch.audioMs(), 2000);
+});
+
+// —— 独审 3 条必改的回归 ——
+const segOf = url => url.split('/recordings/')[1]?.split('/').slice(0, 3).join('/') || '';
+const segPuts = app => app.shared.puts.filter(one => /\/segments\/\d+$/.test(one.url));
+const finishes = (app, id) => app.shared.asked.filter(one => one.path === '/recordings/' + id + '/finish').length;
+const proxyPage = () => new Response('<html><body>502 Bad Gateway</body></html>', {status: 502, headers: {'content-type': 'text/html'}});
+const endless = () => new Response(new ReadableStream({start(c) { c.enqueue(new TextEncoder().encode('{"data":')); }}), {status: 200});
+
+test('点结束：完整的最后一段和收尾标记先进手机，才说「已存」；这时关掉，重开能补全，只收尾一次', async () => {
+  for (const mode of ['diary', 'long']) {
+    const store = memoryDb(), stuck = [];
+    const app = await page({mode, store, put: async url => /segments\/1$/.test(url) ? Response.json({data: {status: 'done'}}) : (stuck.push(url), never())});
+    await app.start();
+    await app.pass(10 * 60 * 1000 + 1000);
+    const id = app.run('rec.id');
+    app.shared.word = '尾';
+    await app.pass(8000);
+    assert.equal(segPuts(app).length, 2, mode + '：第二段还卡着没回');
+    const stopping = app.run('stopRecording()');
+    let seen = false;
+    for (let i = 0; i < 40 && !seen; i++) { await app.pass(250, false); seen = app.shared.toasts.some(text => /已存在这台设备上/.test(text)); }
+    assert.ok(seen, mode + '：前面的段还没传完也能告诉人已经存下了');
+    const tail = [...store.rows.values()].find(row => row.recordingId === id && row.seq === 3);
+    assert.ok(tail, mode + '：最后一段在手机里');
+    assert.equal((await tail.blob.text()).split('尾').length - 1, 32, mode + '：最后 8 秒一块不少');
+    assert.ok(store.rows.has(id + ':finish'), mode + '：收尾标记也在');
+    void stopping; // 看到「已存」马上关掉：这一页不再动
+    const again = await page({mode, store});
+    await again.run('flushOutbox()');
+    assert.deepEqual(segPuts(again).map(one => segOf(one.url)), [id + '/segments/2', id + '/segments/3']);
+    assert.ok(segPuts(again)[1].bytes.includes('尾'.repeat(32)), mode + '：重开后最后那句传上去了');
+    assert.equal(finishes(again, id), 1, mode + '：只收尾一次');
+    assert.equal(store.rows.size, 0);
+  }
+});
+
+test('补传碰上代理 502 错误页、回执读不完、网站正忙、限流：不碰页面，代理好了自己传完，转写和收尾都只一份', async () => {
+  for (const trouble of ['502', '读不完', 'SEGMENT_BUSY', '限流']) {
+    let fixed = false, tries = 0;
+    const bad = () => trouble === '502' ? proxyPage() : trouble === '读不完' ? endless()
+      : trouble === '限流' ? Response.json({error: {code: 'RATE_LIMITED', message: '请求较多'}}, {status: 429, headers: {'Retry-After': '200'}})
+      : Response.json({error: {code: 'SEGMENT_BUSY', message: '这一段正在识别'}}, {status: 409});
+    const app = await page({put: async () => { tries++; return fixed ? Response.json({data: {status: 'done'}}) : bad(); }});
+    await app.start();
+    await app.pass(13000);
+    const id = app.run('rec.id');
+    const stopping = app.run('stopRecording()');
+    await app.pass(trouble === '读不完' ? 3 * 60 * 1000 : 1000, false); await stopping;
+    const flushing = app.run('flushOutbox()');
+    await app.pass(trouble === '读不完' ? 3 * 60 * 1000 : 1000, false); await flushing;
+    assert.ok([...app.rows.values()].some(row => row.blob), trouble + '：原声还在手机里');
+    const before = tries;
+    fixed = true;
+    if (trouble === '限流') {
+      await app.pass(150 * 1000, false);
+      assert.equal(tries, before, '网站说等 200 秒，就不提前去碰');
+    }
+    await app.pass(10 * 60 * 1000, false);
+    assert.equal(app.rows.size, 0, trouble + '：没人点，自己传完了');
+    assert.equal(tries, before + 1, trouble + '：好了以后只再传一次');
+    assert.equal(finishes(app, id), 1, trouble + '：只收尾一次');
+  }
+});
+
+test('网站明确不收（和已存的不一样、已删）：不再自己重发，原声留着、写明原因；点重试才再试', async () => {
+  for (const [status, code, message] of [[409, 'SEGMENT_CONFLICT', '同一分段已经保存了另一份音频'], [409, 'DELETED', '这条录音在最近删除里'], [404, 'NOT_FOUND', '没有这条录音']]) {
+    let tries = 0;
+    const app = await page({put: async () => { tries++; return Response.json({error: {code, message}}, {status}); }});
+    await app.start();
+    await app.pass(6000);
+    const id = app.run('rec.id');
+    const stopping = app.run('stopRecording()'); await app.settle(); await stopping;
+    await app.run('flushOutbox()');
+    const after = tries;
+    await app.pass(15 * 60 * 1000, false);
+    await app.run('flushOutbox()');
+    assert.equal(tries, after, code + '：不循环重发');
+    assert.equal(finishes(app, id), 0);
+    const [card] = plain(await app.run('localCards()'));
+    assert.match(card.status_label, new RegExp('网站没收：' + message));
+    await app.run(`flushOutbox(${JSON.stringify(id)})`);
+    assert.equal(tries, after + 1, code + '：人点了重试就再试一次');
+  }
+});
+
+test('网页随手记：中断就把这一条存好、说清楚，再录是新的一条；在线、断网都不撞段号，不盖掉上一份原声', async () => {
+  for (const online of [true, false]) {
+    const store = memoryDb();
+    const app = await page({mode: 'note', store, site: async (path, options) => { if (!online) throw gone(); return {id: options?.body?.id, status: 'done'}; }});
+    app.run('phoneWidth = () => false; wide = () => true; labelRecordedNote = async () => {};');
+    await app.start();
+    assert.equal(app.run('rec.mode'), 'note');
+    app.shared.word = '前';
+    await app.pass(12000);
+    const first = app.run('rec.id');
+    app.shared.problem = 'ended'; app.shared.live = false; app.shared.recorder.stop();
+    await app.pass(2000, false);
+    assert.equal(app.run('rec'), null, '断了就收尾，不自己接着录');
+    assert.match(app.shared.toasts.join(), /录音断了.*已录的这一条存好了.*再录一条新的/);
+    app.shared.problem = ''; app.shared.live = true; app.shared.word = '后';
+    await app.start();
+    const second = app.run('rec.id');
+    assert.notEqual(second, first, '再点就是新的一条');
+    await app.pass(5000);
+    const stopping = app.run('stopRecording()'); await app.settle(); await stopping;
+    if (online) {
+      const urls = segPuts(app).map(one => segOf(one.url));
+      assert.deepEqual(urls, [first + '/segments/1', second + '/segments/1']);
+      assert.ok(segPuts(app)[0].bytes.includes('前'.repeat(40)) && !segPuts(app)[0].bytes.includes('后'));
+      assert.ok(segPuts(app)[1].bytes.includes('后'.repeat(16)) && !segPuts(app)[1].bytes.includes('前'));
+    } else {
+      const rows = [...store.rows.values()].filter(row => row.blob);
+      assert.deepEqual(rows.map(row => row.id).sort(), [first + ':1', second + ':1'].sort());
+      assert.ok((await store.rows.get(first + ':1').blob.text()).includes('前'.repeat(40)), '上一份原声没被盖掉');
+    }
+  }
+});
+
+test('一直没声音：不登记、不切段、不传；离线录了好几段，补传时一个编号只登记一次', async () => {
+  const quiet = await page();
+  quiet.shared.live = false;
+  await quiet.start();
+  await quiet.pass(302 * 1000);
+  assert.equal(quiet.clock(), 0);
+  assert.deepEqual([quiet.created().length, quiet.shared.puts.length, quiet.rows.size], [0, 0, 0]);
+
+  let down = true;
+  const app = await page({mode: 'long', site: async (path, options) => { if (down) throw gone(); return {id: options?.body?.id, status: 'done'}; }});
+  await app.start();
+  await app.pass(12 * 60 * 1000);
+  const stopping = app.run('stopRecording()'); await app.settle(); await stopping;
+  const id = [...app.rows.values()].find(row => row.blob).recordingId;
+  assert.equal([...app.rows.values()].filter(row => row.blob).length, 3);
+  down = false;
+  const asked = app.created().length;
+  await app.run('flushOutbox()');
+  assert.equal(app.created().length - asked, 1, '三段只登记一次');
+  assert.equal(segPuts(app).length, 3);
+  assert.equal(finishes(app, id), 1);
 });

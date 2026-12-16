@@ -63,6 +63,7 @@ let draft = null, rec = null, pendingDelete = null;
 // 手机面板里的随手记：noteTake 是正在录、刚存好的那一条；noteLabels 是碎碎念的标签（和编辑框里那排是同一份）。
 let noteTake = null, noteLabels = { labels: ['生活', '工作'], verified: false };
 const LABEL_FAILED = '标签没贴上。可以在碎碎念里这条上点「编辑」再贴。', TAKE_CLOSE_MS = 5000, TAKE_STOP_AFTER_MS = 700;
+const NOTE_CUT = '录音断了（可能是锁屏、切走或麦克风被占）。已录的这一条存好了，要接着说就再录一条新的。';
 const LABEL_LATER = '标签还没贴上。等字存进碎碎念后，在那条上点「编辑」再贴。';
 let detailController = null, renameSignal = null, libraryOwner;
 const recordingOwner = () => JSON.stringify([runtime.sessionEpoch,state.me?.id,state.me?.publicBusiness]);
@@ -1430,6 +1431,7 @@ function tickTake(session) {
   if (session.lost && !session.quietAt) void regainTake(session);
   else if (!session.quietAt && !session.pausedAt) {
     if (cause === 'silent' && !document.hidden) quietTake(session);
+    else if (cause && session.mode === 'note') { cutNote(session); return; }
     else if (cause) {
       session.lost = cause; session.lostAt = session.watch.silentSince() || Date.now();
       pauseTake(session);
@@ -1439,6 +1441,12 @@ function tickTake(session) {
   if (!session.opening && session.mode !== 'note' && Date.now() >= (session.registerAt || 0)) void registerTake(session);
   if (!session.pausedAt && Date.now() - session.keptAt >= KEEP_EVERY_MS) void keepSlice(session);
   paintClock();
+}
+/** 随手记录着录着声音断了（锁屏、切走、麦克风被占）：不接着录，已录的这一条就此存好，再录就是新的一条。
+ *  随手记只有一段，接着录会和前半段撞同一个段号。 */
+function cutNote(session) {
+  session.interrupted = true;
+  void stopRecording();
 }
 /** 声音断了以后接着录。系统把麦克风还回来就自己接上；麦克风断开的先自己重开一次，不成就等人点「继续」。 */
 async function regainTake(session, byHand = false) {
@@ -1493,7 +1501,7 @@ function armLimit(session) {
 }
 function armRotate(session) {
   clearTimeout(session.rotate);
-  if (session.mode === 'note' || session.pausedAt || session.stopped) return;
+  if (session.mode === 'note' || session.opening || session.pausedAt || session.stopped) return; // 还没声音进来就不切段、不登记
   const recorded = Date.now() - session.segStart - (session.segPaused || 0);
   session.rotate = setTimeout(() => {
     session.rotating = rotateSlice(session);
@@ -1600,6 +1608,9 @@ function paintOverlay() {
     document.body.append(layer);
   }
   const bars = WAVE.map(height => `<i data-rl-h="${height}"></i>`).join('');
+  // 随手记没有暂停：中断了就存好这一条，再录是新的一条。
+  const pauseButton = rec.mode === 'note' ? ''
+    : `<button type="button" class="rl-round" data-rl-action="pause"><span>${icon('pause', 26, 2.6)}</span>暂停</button>`;
   layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
     <div class="rl-grab"></div>
     <div class="rl-rec-head">${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>
@@ -1607,7 +1618,7 @@ function paintOverlay() {
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
     <div class="rl-wave">${bars}</div>
     <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
-    <div class="rl-rec-btns"><button type="button" class="rl-round" data-rl-action="pause"><span>${icon('pause', 26, 2.6)}</span>暂停</button>
+    <div class="rl-rec-btns">${pauseButton}
       <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>${rec.mode === 'long' ? '结束并整理' : '结束'}</button></div>
   </div>`;
   paintClock();
@@ -1664,7 +1675,7 @@ function resumeTake(session) {
 }
 async function togglePause() {
   const session = rec;
-  if (!session?.recorder || session.opening) return;
+  if (!session?.recorder || session.opening || session.mode === 'note') return; // 随手记没有暂停、继续
   if (session.quietAt) { // 一直没声音，人点了「继续」：重新打开麦克风
     quietOver(session); pauseTake(session);
     Object.assign(session, { lost: 'silent', lostAt: session.watch.silentSince() || Date.now() });
@@ -1708,7 +1719,9 @@ async function stopRecording(failed = false) {
     if (session.mode === 'note') {
       const saved = await finishLibraryNote(session, blob, timing.duration, level);
       const failed = saved?.status === 'failed', noteId = saved?.note_entry_id;
-      toast(saved?.status_label || '已存进录音库', failed, false, failed ? undefined : voiceSavedSignal());
+      const label = saved?.status_label || '已存进录音库';
+      if (session.interrupted) toast(NOTE_CUT + (failed ? label : ''), true);
+      else toast(label, failed, false, failed ? undefined : voiceSavedSignal());
       // 手机上马上让碎碎念页重读，不等一分钟一次的自动同步。电脑宽度的网页保持原来的节奏。面板里先选好的标签这时贴上。
       // saved 为空是原声先留在本机了（本机存满那种）：标签已经跟着待传记录，补传时再贴。
       if (saved && session.labels?.length || noteId && (sourceNow() === 'app' || !wide())) void labelRecordedNote(noteId, session.labels);
@@ -1724,7 +1737,7 @@ async function stopRecording(failed = false) {
   } catch (error) {
     if (session.id && session.mode !== 'note') await rememberFinish(session.id, session.owner).catch(() => {});
     const message = error?.code === 'NETWORK_UNAVAILABLE' && session.id ? '录音已存好，联网后会继续整理。' : error?.message;
-    toast(message || '结尾没存好，音频还在这台设备上', true);
+    toast((session.interrupted ? NOTE_CUT : '') + (message || '结尾没存好，音频还在这台设备上'), true);
   } finally { clearTimeout(slow); letTakeGo(session); }
   void refresh(false);
 }
@@ -2152,6 +2165,7 @@ async function sendOutbox(retry = '') {
       if (row.labels?.length) await labelRecordedNote(saved?.note_entry_id, row.labels);
     } catch (error) {
       // 登记过了、段没传成：下次不用再登记。
+      if (droppedVoices.has(row.recordingId)) continue; // 等答复时本人删掉了：不再写回手机
       if (wasLocal && !row.localOnly) await outboxPut(row).catch(() => {});
       await missed(error, row); /* 下次再传 */
     }

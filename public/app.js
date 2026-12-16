@@ -16831,7 +16831,10 @@ function tickTake(session) {
   if (session.lost && !session.quietAt) void regainTake(session);
   else if (!session.quietAt && !session.pausedAt) {
     if (cause === "silent" && !document.hidden) quietTake(session);
-    else if (cause) {
+    else if (cause && session.mode === "note") {
+      cutNote(session);
+      return;
+    } else if (cause) {
       session.lost = cause;
       session.lostAt = session.watch.silentSince() || Date.now();
       pauseTake(session);
@@ -16841,6 +16844,10 @@ function tickTake(session) {
   if (!session.opening && session.mode !== "note" && Date.now() >= (session.registerAt || 0)) void registerTake(session);
   if (!session.pausedAt && Date.now() - session.keptAt >= KEEP_EVERY_MS) void keepSlice(session);
   paintClock();
+}
+function cutNote(session) {
+  session.interrupted = true;
+  void stopRecording();
 }
 async function regainTake(session, byHand = false) {
   if (session.regaining || document.hidden) return;
@@ -16908,7 +16915,7 @@ function armLimit(session) {
 }
 function armRotate(session) {
   clearTimeout(session.rotate);
-  if (session.mode === "note" || session.pausedAt || session.stopped) return;
+  if (session.mode === "note" || session.opening || session.pausedAt || session.stopped) return;
   const recorded = Date.now() - session.segStart - (session.segPaused || 0);
   session.rotate = setTimeout(() => {
     session.rotating = rotateSlice(session);
@@ -17029,6 +17036,7 @@ function paintOverlay() {
     document.body.append(layer);
   }
   const bars2 = WAVE.map((height) => `<i data-rl-h="${height}"></i>`).join("");
+  const pauseButton = rec.mode === "note" ? "" : `<button type="button" class="rl-round" data-rl-action="pause"><span>${icon2("pause", 26, 2.6)}</span>暂停</button>`;
   layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
     <div class="rl-grab"></div>
     <div class="rl-rec-head">${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>
@@ -17036,7 +17044,7 @@ function paintOverlay() {
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
     <div class="rl-wave">${bars2}</div>
     <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
-    <div class="rl-rec-btns"><button type="button" class="rl-round" data-rl-action="pause"><span>${icon2("pause", 26, 2.6)}</span>暂停</button>
+    <div class="rl-rec-btns">${pauseButton}
       <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon2("stop", 30)}</span>${rec.mode === "long" ? "结束并整理" : "结束"}</button></div>
   </div>`;
   paintClock();
@@ -17099,7 +17107,7 @@ function resumeTake(session) {
 }
 async function togglePause() {
   const session = rec;
-  if (!session?.recorder || session.opening) return;
+  if (!session?.recorder || session.opening || session.mode === "note") return;
   if (session.quietAt) {
     quietOver(session);
     pauseTake(session);
@@ -17150,7 +17158,9 @@ async function stopRecording(failed = false) {
     if (session.mode === "note") {
       const saved = await finishLibraryNote(session, blob, timing.duration, level);
       const failed2 = saved?.status === "failed", noteId = saved?.note_entry_id;
-      toast2(saved?.status_label || "已存进录音库", failed2, false, failed2 ? void 0 : voiceSavedSignal());
+      const label = saved?.status_label || "已存进录音库";
+      if (session.interrupted) toast2(NOTE_CUT + (failed2 ? label : ""), true);
+      else toast2(label, failed2, false, failed2 ? void 0 : voiceSavedSignal());
       if (saved && session.labels?.length || noteId && (sourceNow() === "app" || !wide())) void labelRecordedNote(noteId, session.labels);
     } else {
       const finished = await finishUploaded(session, blob, timing, level);
@@ -17165,7 +17175,7 @@ async function stopRecording(failed = false) {
     if (session.id && session.mode !== "note") await rememberFinish(session.id, session.owner).catch(() => {
     });
     const message2 = error2?.code === "NETWORK_UNAVAILABLE" && session.id ? "录音已存好，联网后会继续整理。" : error2?.message;
-    toast2(message2 || "结尾没存好，音频还在这台设备上", true);
+    toast2((session.interrupted ? NOTE_CUT : "") + (message2 || "结尾没存好，音频还在这台设备上"), true);
   } finally {
     clearTimeout(slow);
     letTakeGo(session);
@@ -17691,6 +17701,7 @@ async function sendOutbox(retry = "") {
       sent++;
       if (row.labels?.length) await labelRecordedNote(saved?.note_entry_id, row.labels);
     } catch (error2) {
+      if (droppedVoices.has(row.recordingId)) continue;
       if (wasLocal && !row.localOnly) await outboxPut(row).catch(() => {
       });
       await missed(error2, row);
@@ -18081,7 +18092,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteTake, noteLabels, LABEL_FAILED, TAKE_CLOSE_MS, TAKE_STOP_AFTER_MS, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, onDevice, starting, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, flushing, againTimer, againMs;
+var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteTake, noteLabels, LABEL_FAILED, TAKE_CLOSE_MS, TAKE_STOP_AFTER_MS, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, onDevice, starting, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, flushing, againTimer, againMs;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -18156,6 +18167,7 @@ var init_recording_library = __esm({
     draft2 = null, rec = null, pendingDelete = null;
     noteTake = null, noteLabels = { labels: ["生活", "工作"], verified: false };
     LABEL_FAILED = "标签没贴上。可以在碎碎念里这条上点「编辑」再贴。", TAKE_CLOSE_MS = 5e3, TAKE_STOP_AFTER_MS = 700;
+    NOTE_CUT = "录音断了（可能是锁屏、切走或麦克风被占）。已录的这一条存好了，要接着说就再录一条新的。";
     LABEL_LATER = "标签还没贴上。等字存进碎碎念后，在那条上点「编辑」再贴。";
     detailController = null, renameSignal = null;
     recordingOwner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id, state.me?.publicBusiness]);
