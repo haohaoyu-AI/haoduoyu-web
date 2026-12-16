@@ -1,75 +1,11 @@
 // 点「录日记」马上开麦：编号手机先定，网站登记后台补；没声音不走表；录着就往手机里存。
+// 每段 10 分钟（2026-12-16 点一下就录，原来 5 分钟）：下面「录到第几段」的时间按 10 分钟一段算。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {frontendSource} from './frontend-client.mjs';
 import {memoryDb} from './memory-outbox.mjs';
-
-const plain = value => JSON.parse(JSON.stringify(value));
-const gone = () => Object.assign(new Error('断网'), {code: 'NETWORK_UNAVAILABLE'});
-
-/** 一个能自己拨钟的页面。site(path, options) 决定网站怎么答，put(url, init) 决定收不收音频。 */
-async function page({mode = 'diary', day = 'today', store = memoryDb(), site, put, switches = {recordingLibrary: true, diaryPage: true}} = {}) {
-  const shared = {t: Date.UTC(2026, 11, 16, 4), timers: [], asked: [], puts: [], toasts: [], live: true, problem: '', audio: null, mics: 0};
-  shared.site = site || (async (path, options) => ({id: options?.body?.id, status: 'done'}));
-  shared.put = put || (async () => Response.json({data: {status: 'done'}}));
-  class Clock extends Date { constructor(...a) { super(...(a.length ? a : [shared.t])); } static now() { return shared.t; } }
-  const timer = every => (fn, ms = 0) => { const one = {fn, at: shared.t + ms, every: every ? ms : 0}; shared.timers.push(one); return one; };
-  const off = one => { shared.timers = shared.timers.filter(x => x !== one); };
-  const track = () => ({readyState: 'live', muted: false, stop() { this.readyState = 'ended'; }});
-  class Recorder extends EventTarget {
-    constructor(stream) { super(); this.stream = stream; this.state = 'inactive'; this.mimeType = 'audio/webm'; shared.recorder = this; }
-    start(ms) { this.state = 'recording'; shared.slice = ms; shared.startedAt = shared.t; }
-    give(text) { this.dispatchEvent(Object.assign(new Event('dataavailable'), {data: new Blob([text])})); }
-    pause() { this.state = 'paused'; }
-    resume() { this.state = 'recording'; }
-    stop() { if (this.state === 'inactive') return; this.state = 'inactive'; queueMicrotask(() => { this.give('。'); this.dispatchEvent(new Event('stop')); }); }
-  }
-  const document = Object.assign(new EventTarget(), {hidden: false, visibilityState: 'visible', documentElement: {classList: {add() {}, toggle() {}}},
-    getElementById: () => null, querySelector: () => null, querySelectorAll: () => []});
-  const context = vm.createContext({
-    window: new EventTarget(), document, location: {href: 'http://localhost/', search: ''}, Date: Clock,
-    setTimeout: timer(false), setInterval: timer(true), clearTimeout: off, clearInterval: off,
-    crypto, Blob, CustomEvent, EventTarget, Event, queueMicrotask, AbortController, DOMException, TextEncoder,
-    URL, URLSearchParams, Response, Headers, structuredClone, indexedDB: store.indexedDB, shared, MediaRecorder: Recorder,
-    navigator: {mediaDevices: {async getUserMedia() { shared.mics++; const one = track(); return {one, getTracks: () => [one], getAudioTracks: () => [one]}; }}},
-    console: {info() {}, log() {}, warn() {}, error() {}},
-  });
-  vm.runInContext(await frontendSource(), context);
-  const run = code => vm.runInContext(code, context);
-  run(`init_recording_library(); init_controller();
-    state.me = {id: 'owner', csrfToken: 'x'}; Object.assign(state, ${JSON.stringify(switches)});
-    closeSheet = paintOverlay = paintClock = paintSheet = () => {}; refresh = async () => {};
-    monitorRecording = () => () => 0.2; recordingActivity = async () => ({peak: 0.2, voicedMs: 500, endMs: 500});
-    navigate = () => {}; savedMode = () => ${JSON.stringify(mode)}; dailyNotesToday = () => '2026-12-16';
-    watchMicrophone = stream => ({live: () => shared.live, problem: () => shared.problem, silentSince: () => 0, audioMs: () => shared.audio, stop() {}});
-    showToast = toast = message => { shared.toasts.push(String(message)); };
-    api = (path, options) => { shared.asked.push({path, body: options?.body, method: options?.method || 'GET'}); return shared.site(path, options); };
-    apiNetwork = (path, options) => api(path, options);
-    fetch = async (url, init) => { shared.puts.push({url: String(url), bytes: await init.body.text(), duration: init.headers['X-Segment-Duration-Ms'],
-      end: init.headers['X-Segment-Voice-End-Ms']}); return shared.put(url, init); };`);
-  const [, draft] = run('openSheet.toString()').match(/(\w+) = \{ mode:/); // 打包后的名字会变
-  const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
-  const app = {run, shared, draft, rows: store.rows, store, settle,
-    /** 让时间走。speak：这段时间录音机照常每 250 毫秒交一小块。 */
-    async pass(ms, speak = true) {
-      for (const end = shared.t + ms; shared.t < end;) {
-        shared.t += 250;
-        if (speak && shared.recorder?.state === 'recording') shared.recorder.give(shared.word || '字');
-        for (const one of [...shared.timers]) if (one.at <= shared.t && shared.timers.includes(one)) {
-          if (one.every) one.at += one.every; else off(one);
-          one.fn();
-        }
-        await new Promise(resolve => setImmediate(resolve));
-      }
-      await settle();
-    },
-    async start() { run(`openSheet(${JSON.stringify(mode)}); ${draft}.day = ${JSON.stringify(day)};`); await run('startRecording()'); await settle(); },
-    clock: () => run('rec ? (rec.opening ? 0 : (rec.quietAt || rec.pausedAt || Date.now()) - rec.startedAt - rec.pausedTotal - rec.leadMs) : -1'),
-    created: () => shared.asked.filter(one => one.path === '/recordings' && one.method === 'POST')};
-  return app;
-}
-const never = () => new Promise(() => {});
+import {finishes, gone, never, page, plain, segOf, segPuts} from './recording-page.mjs';
 
 test('录日记、长录音：网站一直不答也马上开麦，声音照录照存', async () => {
   for (const mode of ['diary', 'long']) {
@@ -275,11 +211,11 @@ test('断网录完自己补传，不用人点；没连上时越隔越久', async
   assert.equal(app.shared.puts.length, 1);
 });
 
-test('刚打开、录音开关还没问到：日记页照样能开始；明确关着才不能', async () => {
+test('刚打开、录音开关还没问到：点「录音」照样能开始；明确关着才不能', async () => {
   for (const [recordingLibrary, diaryPage, opens] of [[true, false, true], [null, true, true], [null, false, false], [false, true, false]]) {
     const app = await page({switches: {recordingLibrary, diaryPage}});
     assert.equal(app.run('recordingOpen()'), opens, JSON.stringify([recordingLibrary, diaryPage]));
-    app.run(`openSheet('diary')`);
+    app.run(`openSheet()`);
     assert.equal(app.run('!!' + app.draft), opens);
   }
 });
@@ -336,9 +272,6 @@ test('watchMicrophone：全是 0 才算没声音，有一点底噪就算有', as
 });
 
 // —— 独审 3 条必改的回归 ——
-const segOf = url => url.split('/recordings/')[1]?.split('/').slice(0, 3).join('/') || '';
-const segPuts = app => app.shared.puts.filter(one => /\/segments\/\d+$/.test(one.url));
-const finishes = (app, id) => app.shared.asked.filter(one => one.path === '/recordings/' + id + '/finish').length;
 const proxyPage = () => new Response('<html><body>502 Bad Gateway</body></html>', {status: 502, headers: {'content-type': 'text/html'}});
 const endless = () => new Response(new ReadableStream({start(c) { c.enqueue(new TextEncoder().encode('{"data":')); }}), {status: 200});
 
@@ -347,7 +280,7 @@ test('点结束：完整的最后一段和收尾标记先进手机，才说「�
     const store = memoryDb(), stuck = [];
     const app = await page({mode, store, put: async url => /segments\/1$/.test(url) ? Response.json({data: {status: 'done'}}) : (stuck.push(url), never())});
     await app.start();
-    await app.pass(10 * 60 * 1000 + 1000);
+    await app.pass(20 * 60 * 1000 + 1000);
     const id = app.run('rec.id');
     app.shared.word = '尾';
     await app.pass(8000);
@@ -466,7 +399,7 @@ test('一直没声音：不登记、不切段、不传；离线录了好几段�
   let down = true;
   const app = await page({mode: 'long', site: async (path, options) => { if (down) throw gone(); return {id: options?.body?.id, status: 'done'}; }});
   await app.start();
-  await app.pass(12 * 60 * 1000);
+  await app.pass(22 * 60 * 1000);
   const stopping = app.run('stopRecording()'); await app.settle(); await stopping;
   const id = [...app.rows.values()].find(row => row.blob).recordingId;
   assert.equal([...app.rows.values()].filter(row => row.blob).length, 3);
@@ -539,7 +472,7 @@ test('第一次碰上限流就记住网站说的等待时间：结束后的补�
   const limit = () => Response.json({error: {code: 'RATE_LIMITED', message: '请求较多'}}, {status: 429, headers: {'Retry-After': '200'}});
   const app = await page({put: async () => { tries++; return limited ? limit() : Response.json({data: {status: 'done'}}); }});
   await app.start();
-  await app.pass(5 * 60 * 1000 + 10000);
+  await app.pass(10 * 60 * 1000 + 10000);
   assert.equal(tries, 1, '第 1 段碰上限流');
   const id = app.run('rec.id');
   const stopping = app.run('stopRecording()'); await app.settle(); await stopping;

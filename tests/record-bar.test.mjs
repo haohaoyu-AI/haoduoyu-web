@@ -272,13 +272,15 @@ test('面板里录的存好后：编号交给面板，不弹成功提示；按�
   assert.deepEqual(plain(f.run('handedLabels')), [['读书'], ['读书'], ['读书'], []], '面板里选着的标签随文字一起交去保存；按住说的不带');
 });
 
-// 独审第 3 条：上一条的成功提示不能盖住手机录音面板里的标签。
+// 独审第 3 条：上一条的成功提示不能盖住面板里的标签（12-16 起是录完再选的那块面板）。
 test('上一条的成功提示：手机录音面板一打开就撤掉；面板开着时才存好的不再弹；要人处理的提示照旧', async () => {
   const f = await fixture();
   f.run(`toast = (...args) => calls.push(['提示', ...args]); haptic = () => {}; collapseBlankNoteEditor = () => {};
     saveVoiceNote = async (text, held, expected, warning, into) => { into.id = 'note-1'; return result; };
     var result = 'saved';
     init_recording_library(); state.recordingLibrary = true; loadSheetLabels = async () => {};
+    settleKind = async () => { choice = null; document.getElementById('rl-sheet-layer')?.remove(); };
+    var openPanel = () => askKind({ id: 'r1', durationMs: 5000, segments: 1 });
     document.querySelector = selector => selector === '#rl-sheet-layer .rl-entry' && document.body.children.some(node =>
       node.id === 'rl-sheet-layer' && node.isConnected && /rl-entry/.test(node.innerHTML)) ? {} : null;`);
   const held = () => f.run(`voiceSession = { identity: notesIdentityNow(), startedAt: Date.now(), panel: null }; voiceSaveText('一句话', null)`);
@@ -289,7 +291,7 @@ test('上一条的成功提示：手机录音面板一打开就撤掉；面板�
     await held();
     assert.deepEqual(shown(), [message]);
     const signal = f.calls[0][4];
-    f.run(`openSheet('note')`);
+    f.run('openPanel()');
     assert.equal(signal.aborted, true, message + '：面板一打开，停在下面的这条提示就撤掉');
     f.calls.length = 0;
     await held();
@@ -299,21 +301,21 @@ test('上一条的成功提示：手机录音面板一打开就撤掉；面板�
     assert.deepEqual(shown(), [message], '面板收起后照常提示');
   }
   for (const [result, message] of [['cached', '仅在本机缓存，请联网核对。'], ['draft', '保存未确认，请在今日碎碎念里查看草稿并核对。']]) {
-    f.calls.length = 0; f.run(`closeSheet(); openSheet('note'); result = '${result}'`);
+    f.calls.length = 0; f.run(`closeSheet(); openPanel(); result = '${result}'`);
     await held();
     assert.deepEqual(shown(), [message], '要人处理的提示，面板开着也照旧弹');
     const signal = f.calls[0][4];
-    f.run(`closeSheet(); openSheet('note')`);
+    f.run('closeSheet(); openPanel()');
     assert.notEqual(signal?.aborted, true, '也不因为打开面板被撤掉');
   }
-  // 平板、电脑宽度的「录一段」不是这块面板，提示照旧。
+  // 点一下就录以后，「录音」钮先开录、不出面板：成功提示照旧，等录完出了选种类的面板才撤。
   const wide = await fixture({ phone: false });
   wide.run(`toast = (...args) => calls.push(['提示', ...args]); haptic = () => {}; collapseBlankNoteEditor = () => {};
     saveVoiceNote = async () => 'saved'; init_recording_library(); state.recordingLibrary = true;
     voiceSession = { identity: notesIdentityNow(), startedAt: Date.now(), panel: null }; var done = voiceSaveText('一句话', null);`);
   await wide.run('done');
   const signal = wide.calls[0][4];
-  wide.run(`openSheet('note')`);
+  wide.run(`startRecording = async () => {}; openSheet()`);
   assert.equal(signal.aborted, false);
 });
 
@@ -364,96 +366,69 @@ test('那一条：能写才有，编辑框开着就收；录音库没开时只�
   assert.equal(record.hidden, true);
 });
 
-test('手机上的录音面板：三种一排，标签只给随手记；日记页的按钮进同一块面板的日记；电脑宽度不变', async () => {
+// 2026-12-16 点一下就录、录完再选：录完出一块面板选种类；10 分钟以内一段的默认随手记、能贴标签，超过的随手记灰掉、默认日记。
+const choiceKit = `init_recording_library(); state.recordingLibrary = true; state.diaryPage = true; loadSheetLabels = async () => {};
+  noteLabels = { labels: ['生活', '工作', '读书'], verified: true };
+  var settled = []; setPick = async (id, mode, labels) => { settled.push([id, mode, labels]); return mode; };
+  toast = message => calls.push(['提示', message]); refresh = async () => {}; var sheet = () => document.getElementById('rl-sheet-layer');`;
+
+test('录完再选的面板：三种一排，10 分钟以内一段的默认随手记、能贴标签；超过的随手记灰掉、默认日记', async () => {
   const f = await fixture();
-  // 面板自己的那份草稿在打包后改了名，这里只经过页面上真有的走法去改它：打开面板、点标签。
-  f.run(`init_recording_library(); state.recordingLibrary = true; state.diaryPage = true; loadSheetLabels = async () => {};
-    noteLabels = { labels: ['生活', '工作', '读书'], verified: true };
-    openSheet('note'); toggleSheetLabel('读书');`);
-  const note = f.run('phoneSheetHtml()');
-  for (const mode of ['note', 'diary', 'long']) assert.match(note, new RegExp(`data-rl-action="pick-mode" data-mode="${mode}"`));
-  assert.match(note, /最长 10 分钟[\s\S]*最长 30 分钟[\s\S]*最长 60 分钟/);
-  assert.match(note, /边说边出字/, 'App 里随手记边说边出字');
-  assert.match(note, /data-label="读书" aria-pressed="true"/);
-  assert.match(note, /已贴 1 个/);
-  assert.doesNotMatch(note, /录音库|open-library|点话筒/, '旧的提示和入口不再出现');
-  const diary = f.run(`openSheet('diary'); phoneSheetHtml()`);
-  assert.doesNotMatch(diary, /pick-label/);
-  assert.match(diary, /标签：日记暂时贴不了，以后支持。/);
-  assert.match(diary, /pick-day/);
-  const long = f.run(`state.lectureScope = 'phone'; openSheet('long'); phoneSheetHtml()`);
-  assert.match(long, /最长 3 小时[\s\S]*可以锁屏/);
-  assert.match(long, /标签：长录音暂时贴不了，以后支持。/);
-  f.run(`closeSheet(); state.lectureScope = ''; savedMode = () => 'note';
-    paintSheet = () => calls.push('面板'); startRecording = () => calls.push('直接开录'); startDiary();`);
-  assert.deepEqual(f.calls, ['面板']);
-  assert.match(f.run('phoneSheetHtml()'), /rl-kind is-on" data-rl-action="pick-mode" data-mode="diary"/, '停在日记，点大圆钮才开始');
-  const wide = await fixture({ phone: false });
-  wide.run(`init_recording_library(); state.recordingLibrary = true; state.diaryPage = true;
-    paintSheet = () => calls.push('面板'); startRecording = () => calls.push('直接开录'); startDiary();`);
-  assert.deepEqual(wide.calls, ['直接开录'], '电脑宽度照旧直接开录');
+  f.run(choiceKit + `askKind({ id: 'r1', durationMs: 84000, segments: 1 });`);
+  let html = f.run('sheet().innerHTML');
+  for (const mode of ['note', 'diary', 'long']) assert.match(html, new RegExp(`data-rl-action="kind" data-mode="${mode}"`));
+  assert.match(html, /录好了 · 1分24秒/);
+  assert.match(html, /不选也行，默认进今天的碎碎念/);
+  assert.match(html, /rl-kind is-on" data-rl-action="kind" data-mode="note"/);
+  assert.match(html, /data-rl-action="pick-label" data-label="读书"/, '随手记能贴标签');
+  assert.match(html, /15 秒后自己收起/);
+  f.run(`toggleSheetLabel('读书'); chooseKind('diary')`);
+  html = f.run('sheet().innerHTML');
+  assert.match(html, /rl-kind is-on" data-rl-action="kind" data-mode="diary"/);
+  assert.doesNotMatch(html, /pick-label/, '日记、长录音不出标签');
+  f.run(`chooseKind('note')`);
+  assert.match(f.run('sheet().innerHTML'), /data-label="读书" aria-pressed="true"/, '换回随手记，先点的标签还在');
+  await f.run('settleKind(choice)');
+  assert.deepEqual(plain(f.run('settled')), [['r1', 'note', ['读书']]]);
+  assert.equal(f.run('sheet()'), null, '交出去面板就收起');
+  assert.deepEqual(plain(f.calls.at(-1)), ['提示', '录音存好了，字稍后进今天的碎碎念。']);
+
+  for (const [durationMs, segments] of [[12 * 60 * 1000, 2], [9 * 60 * 1000, 2]]) {
+    f.run(`settled.length = 0; askKind({ id: 'r2', durationMs: ${durationMs}, segments: ${segments} })`);
+    html = f.run('sheet().innerHTML');
+    assert.match(html, /data-mode="note" aria-pressed="false" disabled/, '超过 10 分钟、或分成了几段：随手记那格灰掉');
+    assert.match(html, /超过 10 分钟/);
+    assert.match(html, /默认进当天的日记/);
+    assert.match(html, /rl-kind is-on" data-rl-action="kind" data-mode="diary"/);
+    f.run(`chooseKind('note')`);
+    assert.match(f.run('sheet().innerHTML'), /rl-kind is-on" data-rl-action="kind" data-mode="diary"/, '灰掉的点了也不算');
+    f.run('closeSheet()');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(plain(f.run('settled')), [['r2', 'diary', []]], '直接关掉：按默认交出去，不丢');
+  }
 });
 
-test('面板里的随手记：开始交给说话那条路；存好后贴上先选的标签，收起前还能改；取消回到选种类', async () => {
+test('录完再选：点种类、点标签、点完成都在这块面板上；面板开着不能再开一条；日记页的按钮直接开录日记', async () => {
   const f = await fixture();
-  f.run(`init_recording_library(); state.recordingLibrary = true; var handed = null, labelled = []; loadSheetLabels = async () => {};
-    noteLabels = { labels: ['生活', '工作', '读书', '家里'], verified: true };
-    registerVoicePanel({ available: () => true, start: panel => { handed = panel; return true; }, stop: cancel => calls.push(cancel ? '取消' : '保存') });
-    relabelSavedNote = async (id, labels) => { labelled.push([id, labels]); return true; };
-    guardPanelTap = () => calls.push('要重新按下');
-    openSheet('note'); toggleSheetLabel('家里'); toggleSheetLabel('读书');
-    startRecording();`);
-  assert.equal(f.run('noteTake.stage'), 'rec');
-  assert.equal(f.run('rec'), null, '没有走录完再出字的那条路');
-  f.run(`handed.paint({ ready: true, saving: false, hint: '可以说了，再点一下保存', clock: '00:03', words: '路口新开了' })`);
-  const layer = f.body.children.find(node => node.id === 'rl-sheet-layer');
-  assert.equal(layer.dataset.stage, 'rec');
-  assert.match(layer.innerHTML, /data-rl-action="take-stop"[\s\S]*data-rl-action="take-cancel"|take-cancel[\s\S]*take-stop/);
-  assert.match(layer.innerHTML, /data-label="读书" aria-pressed="true"/, '录着的时候也能贴标签');
-  const html = layer.innerHTML;
-  f.run(`handed.paint({ ready: true, saving: false, hint: '可以说了，再点一下保存', clock: '00:04', words: '路口新开了一家花店' })`);
-  assert.equal(layer.innerHTML, html, '每来几个字只改字，不重排面板，手指正点着的标签不会被换掉');
-  assert.deepEqual(plain(f.run('handed.labels()')), ['读书', '家里'], '停录要存字时，把这时选着的标签交出去，随第一次保存带上');
-  // 复核第 2 条：标签交出去以后、保存有结果之前，置灰不让改。不然这时改的只在存成功时才补得上，
-  // 碰上没存成（比如服务器 503），草稿和重试后那一条带的还是交出去的旧标签。
-  assert.doesNotMatch(f.run(`labelSlotHtml(noteTake.labels, '')`), /data-label="读书" aria-pressed="true"\s+>/, '保存这一小会儿标签是灰的');
-  assert.equal(f.run(`labelSlotHtml(noteTake.labels, '')`).match(/disabled>/g).length, 4, '四个标签都点不了');
-  f.run(`toggleSheetLabel('读书'); toggleSheetLabel('工作')`);
-  assert.deepEqual(plain(f.run('sheetLabelList(noteTake.labels)')), ['读书', '家里'], '这时点了也不算：面板上选的和交出去的一直是同一份');
-  f.run(`handed.saved({ id: 'note-9', text: '路口新开了一家花店。', queued: false })`);
-  assert.equal(layer.dataset.stage, 'saved');
-  assert.match(layer.innerHTML, /字已存进今天的碎碎念/);
-  assert.match(layer.innerHTML, /标签 · 收起前还能改/);
-  assert.equal(f.calls.filter(call => call === '要重新按下').length, 3, '打开、开录、存好，每换一屏都要重新按下才算点击（事项 78）');
-  await new Promise(resolve => setTimeout(resolve, 20));
-  assert.deepEqual(plain(f.run('labelled')), [], '标签已经随第一次保存带上，存好后不再多存一趟');
-  assert.doesNotMatch(layer.innerHTML, /disabled>/, '存好后标签恢复能点');
-  f.run(`toggleSheetLabel('读书'); toggleSheetLabel('工作')`);
-  await new Promise(resolve => setTimeout(resolve, 20));
-  assert.deepEqual(plain(f.run('labelled.at(-1)')), ['note-9', ['工作', '家里']], '收起前改的标签也存上，顺序跟编辑框里那排一样');
-  f.run('handed.over()');
-  assert.equal(f.run('noteTake.stage'), 'saved', '存好的卡片不因为这一条结束而消失');
-  f.run('closeSheet()');
-  assert.equal(f.run('noteTake'), null);
-  f.run(`openSheet('note'); toggleSheetLabel('读书'); startRecording(); handed.over();`);
-  assert.equal(f.run('noteTake'), null);
-  assert.equal(layer.isConnected, false, '上一块面板已经收掉');
-  const again = f.body.children.find(node => node.id === 'rl-sheet-layer');
-  assert.equal(again.dataset.stage, 'pick', '取消、没录成：回到选种类');
-  assert.match(again.innerHTML, /data-label="读书" aria-pressed="true"/, '选好的标签还在');
-  f.run('startRecording(); closeSheet();');
-  assert.equal(f.calls.at(-1), '取消', '面板被关掉时，正在录的这一条跟着停，不留没人管的麦克风');
-  // 标签没再改：已经随第一次保存带上了，存好后不多存一趟。
-  f.run(`labelled.length = 0; openSheet('note'); toggleSheetLabel('读书'); startRecording(); handed.labels();
-    handed.saved({ id: 'note-10', text: '第二条。', queued: false })`);
-  await new Promise(resolve => setTimeout(resolve, 20));
-  assert.equal(f.run('labelled.length'), 0);
-  // 字交出去了但没存踏实（留成草稿、只在本机）：标签跟着那条草稿走了，面板收起，不留给下一条。
-  f.run(`closeSheet(); openSheet('note'); toggleSheetLabel('读书'); startRecording(); handed.labels(); handed.over();`);
-  assert.equal(f.run('noteTake'), null);
-  assert.equal(f.body.children.some(node => node.id === 'rl-sheet-layer' && node.isConnected), false, '面板收起，让人去看那条草稿');
-  f.run(`openSheet('note')`);
-  assert.doesNotMatch(f.run('phoneSheetHtml()'), /aria-pressed="true"[^>]*>[^<]*<[^>]*>读书|data-label="读书" aria-pressed="true"/, '再打开时上一条的标签没有留着');
+  f.run(choiceKit + `askKind({ id: 'r1', durationMs: 30000, segments: 1, recovered: true });`);
+  assert.match(f.run('sheet().innerHTML'), /上次录到一半的还在 · 30秒/, '重开后找回的那条也问一次');
+  const click = (action, data = {}) => f.run(`choiceAction(${JSON.stringify(action)}, { dataset: ${JSON.stringify(data)} })`);
+  assert.equal(click('pick-label', { label: '工作' }), true);
+  assert.equal(click('kind', { mode: 'long' }), true);
+  assert.equal(click('kind', { mode: 'note' }), true);
+  assert.equal(f.run('askKind({ id: "r9", durationMs: 1000, segments: 1 })'), false, '一次只问一条');
+  f.run(`draft = null; startRecording = async () => calls.push('开录'); openSheet()`);
+  assert.equal(f.calls.includes('开录'), false, '还在选的时候「录音」钮不开新的一条');
+  assert.equal(click('kind-done'), true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(plain(f.run('settled')), [['r1', 'note', ['工作']]]);
+  assert.equal(click('kind-done'), false, '交出去以后再点不算');
+  f.run(`state.lectureScope = ''; startDiary()`);
+  assert.equal(f.calls.at(-1), '开录', '日记页「录日记」照旧直接开录，种类就是日记');
+  const wide = await fixture({ phone: false });
+  wide.run(`init_recording_library(); state.recordingLibrary = true; state.diaryPage = true;
+    startRecording = () => calls.push('直接开录'); startDiary();`);
+  assert.deepEqual(wide.calls, ['直接开录'], '电脑宽度一样直接开录');
 });
 
 test('样式：那一条只在手机宽度的碎碎念页出现；「＋」和手机上的「录一段」不再显示；电脑宽度不受影响', async () => {
