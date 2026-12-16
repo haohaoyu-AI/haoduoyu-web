@@ -442,8 +442,8 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
   const saved=await db.prepare(`UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,updated_at=?
     WHERE recording_id=? AND seq=? AND status='transcribing' AND attempts=?`)
     .bind(status,transcript||null,model,error,Date.now(),row.id,seg.seq,seg.claimedAttempts).run();
-  // 旧转写结果没有写进分段时，也不能把它传给整课整理。
-  if(row.lecture&&saved.meta.changes===0)return null;
+  // 旧转写结果没有写进分段（已经有更新的一次接手）：不能拿它去汇总整条，原生课堂和网页都一样。
+  if(saved.meta.changes===0)return null;
   return {status,transcript,model,error};
 }
 // 一个汉字或一个外语单词算一份。至少一个汉字，且占三分之一；不计数字、标点和时间戳。
@@ -509,6 +509,11 @@ async function finishRecording(db,request,env,origin,owner,loaded) {
     checkLectureFiles(row,segments,count);
     await db.prepare('UPDATE matrix_recording_lectures SET final_count=? WHERE recording_id=? AND final_count IS NULL').bind(count,row.id).run();
     row.final_count=count;
+  } else if(segments.some(seg=>seg.status==='transcribing'&&seg.updated_at<Date.now()-RETRY_GAP_MS)) {
+    // 手机说传完了，有段的转写却早就没人写回：先标成失败，这条结束成「失败」，能点重试，列表也会自动补转。
+    await db.prepare("UPDATE matrix_recording_segments SET status='failed',error='转写没有完成',updated_at=? WHERE recording_id=? AND status='transcribing' AND updated_at<?")
+      .bind(Date.now(),row.id,Date.now()-RETRY_GAP_MS).run();
+    return summarizeSegments(db,request,env,origin,owner,row,true,{segments:await segmentsOf(db,row.id)});
   }
   return summarizeSegments(db,request,env,origin,owner,row,true,{segments});
 }
@@ -614,6 +619,8 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=nul
   if(row.status==='done'||row.error===SAVE_NOTE||row.error===SPARSE&&!diaryRetry)return load(db,owner,row.id);
   segments??=await segmentsOf(db,row.id);
   if(row.lecture&&!row.final_count)throw fail(409,'AUDIO_INCOMPLETE','请先在手机上结束录音');
+  // 网页日记、长录音还没收尾（手机没调 /finish）：只重转这一段，整条留给手机收尾。
+  const open=!row.lecture&&row.mode!=='note'&&['recording','transcribing'].includes(row.status);
   // 手机后台重试不一定会打开列表。只回收本课已超时的转写，迟到写入仍按分段次数隔离。
   const staleAt=Date.now()-RETRY_GAP_MS;
   if(row.lecture&&segments.some(seg=>seg.status==='transcribing'&&seg.updated_at<staleAt)) {
@@ -636,6 +643,7 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=nul
       Object.assign(seg,settled,{attempts:claim});
     } else return load(db,owner,row.id);
   }
+  if(open)return load(db,owner,row.id);
   return summarizeSegments(db,request,env,origin,owner,row,true,{segments});
 }
 async function dropAudio(env,id) {
@@ -702,11 +710,13 @@ async function listRecordings(db,request,env,origin,owner) {
     error=CASE WHEN recording_id IN (SELECT recording_id FROM matrix_recording_lectures) THEN ? ELSE '转写没有完成' END,updated_at=?
     WHERE status='transcribing' AND updated_at<? AND recording_id IN (SELECT id FROM matrix_recordings WHERE user_id=?)`)
     .bind(FREE_WAIT,Date.now(),staleAt,owner).run();
+  // 整条标成失败只给已经收尾的：随手记一段就是整条，原生课堂看 final_count。网页日记、长录音只有手机自己调 /finish 才算完，
+  // 手机可能还拿着后面几段（比如在等限流），列表不能替它收尾。
   await db.prepare(`UPDATE matrix_recordings SET status='failed',error='转写没有完成' WHERE user_id=? AND status IN ('recording','transcribing')
-    AND updated_at<? AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures WHERE final_count IS NULL) AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed')`).bind(owner,staleAt).run();
+    AND updated_at<? AND (mode='note' OR id IN (SELECT recording_id FROM matrix_recording_lectures WHERE final_count IS NOT NULL)) AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed')`).bind(owner,staleAt).run();
   const sideEffect=request.headers.get('x-csrf-token')||request.headers.get('x-public-business')==='1';
   if(sideEffect) {
-    const due=await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND mode<>'note' AND deleted_at IS NULL AND status='failed' AND updated_at<? AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures WHERE final_count IS NULL) AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed' AND attempts<3) ORDER BY id IN (SELECT recording_id FROM matrix_recording_lectures),updated_at LIMIT 1").bind(owner,staleAt).first();
+    const due=await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND mode<>'note' AND deleted_at IS NULL AND (status='failed' OR status IN ('recording','transcribing') AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures)) AND updated_at<? AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures WHERE final_count IS NULL) AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed' AND attempts<3) ORDER BY id IN (SELECT recording_id FROM matrix_recording_lectures),updated_at LIMIT 1").bind(owner,staleAt).first();
     if(due) {
       // 同源 GET 通常不带 Origin。自定义头已经挡住跨站请求，缺 Origin 时补上站点来源，校验才过得去。
       const headers=new Headers(request.headers);

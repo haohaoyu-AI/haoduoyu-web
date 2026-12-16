@@ -1783,9 +1783,12 @@ async function finishUploaded(session, blob, timing, level) {
   await rememberFinish(session.id, session.owner);
   if (await hasPendingSegment(session.id)) return false;
   const saved = await finishOnServer(session.id);
-  if (saved?.status !== 'organizing') await outboxDelete(session.id + ':finish');
+  if (finished(saved)) await outboxDelete(session.id + ':finish');
+  else if (saved?.status !== 'organizing') flushAgain(true);
   return saved;
 }
+// 网站说还在整理、还有段在识别：收尾标记留着，过一会儿再来收尾（整条只有手机调 /finish 才算完）。
+const finished = saved => !['organizing', 'transcribing', 'recording'].includes(saved?.status);
 async function finishOnServer(id) {
   const path = '/recordings/' + id + '/finish';
   const finish = preference => inTime(FINISH_MS, signal => api(path, { method: 'POST', headers: { Prefer: preference }, signal }));
@@ -1954,6 +1957,8 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
     return saved;
   } catch (error) {
     if (!droppedVoices.has(session.id) && stored?.localOnly !== Boolean(session.unregistered)) await outboxPut(row());
+    // 第一次就说正忙：记下这一段，补传时先只问这一条，不马上再发一遍原声。
+    if (error?.code === 'SEGMENT_BUSY') busySince.set(session.id + ':' + seq, Date.now());
     if (error?.code !== 'AUDIO_CACHE_FULL') throw savedOffline(error);
     toast(error.message, true);
   }
@@ -2140,8 +2145,9 @@ async function stillBusy(row) {
   try {
     // 直接问网站：网慢时普通读取会拿手机里存的那份顶上，那份说明不了网站现在转完没有。
     const item = await inTime(REGISTER_MS, signal => apiNetwork('/recordings/' + row.recordingId, { headers: authHeaders(), signal }));
-    const seg = item?.segments?.find(one => one.seq === row.seq);
-    return !seg || ['recording', 'transcribing'].includes(seg.status);
+    if (!Array.isArray(item?.segments)) return true; // 看不懂的答复：先不重发
+    // 网站上没有这一段（比如那次「正忙」其实没收下）就照常传。
+    return ['recording', 'transcribing'].includes(item.segments.find(one => one.seq === row.seq)?.status);
   } catch (error) { return passing(error); }
 }
 async function sendOutbox(retry = '') {
@@ -2207,7 +2213,8 @@ async function sendOutbox(retry = '') {
     if (!row.finish || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId);
-      if (saved?.status !== 'organizing') await outboxDelete(row.id);
+      if (finished(saved)) await outboxDelete(row.id);
+      else if (saved?.status !== 'organizing') again = true;
       sent++;
     } catch (error) { await missed(error, row); /* 下次再结束 */ }
   }

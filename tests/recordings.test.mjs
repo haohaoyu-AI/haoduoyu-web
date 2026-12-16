@@ -987,6 +987,71 @@ test('网页日记和长录音：转写半路退出停在「正在识别」，�
   assert.equal((await call(path+'/retry',{method:'POST'})).data.status,'done');
 });
 
+test('网页日记、长录音还有段在手机里：读列表只重转超时的那一段，不替手机收尾；之后各段都能传入，手机收尾一次',async t=>{
+  const app=await fixture(t),session=await app.login();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  // 按原声长短给不同的话：第 1 段 80 字节，最后一段 81 字节。
+  let transcribed=0;
+  const words=size=>size===81?'最后这一句一定要留下来。':'前面说了一大段今天的事情。';
+  const ai=async(url,init)=>{
+    if(!String(url).includes('/audio/transcriptions'))return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({title:'一段',one_line:'一段',points:[],outline:[],quotes:[]})}]}]});
+    transcribed++;
+    const form=init.body instanceof FormData?init.body:await new Response(init.body,{headers:init.headers}).formData();
+    return Response.json({text:words((await form.get('file').arrayBuffer()).byteLength)});
+  };
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audioDb(),REVIEW_AI_FETCH:ai,OPENAI_API_KEY:'synthetic-transcription-key'};
+  async function call(path,{method='GET',raw,json,list=false}={},extra) {
+    const h={Cookie:session.cookie};
+    if(method!=='GET'||list)h['X-CSRF-Token']=session.csrfToken;
+    if(method!=='GET')h.Origin=app.origin;
+    if(json!==undefined)h['Content-Type']='application/json';
+    if(raw)Object.assign(h,{'Content-Type':'audio/webm','X-Recording-Continues':'1','X-Segment-Duration-Ms':'5000','X-Segment-Max-Rms':'0.03',
+      'X-Segment-Start-Ms':String(raw.length===81?5000:0)});
+    const response=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,headers:h,body:json!==undefined?JSON.stringify(json):raw}),extra?{...env,...extra}:env);
+    const parsed=await response.json().catch(()=>null);
+    return {status:response.status,data:parsed?.data,error:parsed?.error};
+  }
+  for(const mode of ['diary','long']) {
+    const id=randomUUID(),path='/recordings/'+id,first=Buffer.alloc(80,1),tail=Buffer.alloc(81,2);
+    await call('/recordings',{method:'POST',json:{id,mode,source:'web',started_at:Date.now()}});
+    // 第 1 段：网站收下了，转写请求半路退出，手机没拿到回执。
+    const delayed=delayedModel();
+    const hung=call(path+'/segments/1',{method:'PUT',raw:first},{REVIEW_AI_FETCH:async(url,init)=>String(url).includes('/audio/transcriptions')?Response.json(await delayed.run()):ai(url,init)});
+    await delayed.wait(hung);
+    // 分段和整条都 11 分钟没动；最后一段还在手机里（在等限流）。这时读一次列表，带写入身份。
+    const old=Date.now()-11*60*1000;
+    await app.db.prepare('UPDATE matrix_recording_segments SET updated_at=? WHERE recording_id=?').bind(old,id).run();
+    await app.db.prepare('UPDATE matrix_recordings SET updated_at=? WHERE id=?').bind(old,id).run();
+    const before=transcribed;
+    assert.equal((await call('/recordings',{list:true})).status,200);
+    const row=await app.db.prepare('SELECT status FROM matrix_recordings WHERE id=?').bind(id).first();
+    const seg=await app.db.prepare('SELECT status,transcript FROM matrix_recording_segments WHERE recording_id=? AND seq=1').bind(id).first();
+    assert.equal(transcribed,before+1,mode+'：列表把超时的那一段重转了');
+    assert.equal(seg.status,'done');
+    assert.ok(!['done','failed','organizing'].includes(row.status),mode+'：手机没收尾，整条不能被列表关掉：'+row.status);
+    // 限流过了：手机把各段传上来（第 1 段回执丢了再传一次），都收下。
+    assert.equal((await call(path+'/segments/1',{method:'PUT',raw:first})).status,200);
+    const last=await call(path+'/segments/2',{method:'PUT',raw:tail});
+    assert.equal(last.status,200,mode+'：最后一段：'+JSON.stringify(last.error));
+    const finished=await call(path+'/finish',{method:'POST'});
+    assert.ok(['done','organizing'].includes(finished.data.status),JSON.stringify(finished.data));
+    const done=await app.db.prepare('SELECT transcript FROM matrix_recordings WHERE id=?').bind(id).first();
+    assert.match(done.transcript,/最后这一句/,mode+'：整条文字里有最后一句');
+    assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_recording_segments WHERE recording_id=?').bind(id).first()).n,2);
+    // 半路退出的那次这才回来：写不进去，也不改整条。
+    delayed.resolve({text:'迟到的旧文字'});
+    await hung;
+    assert.doesNotMatch((await app.db.prepare('SELECT transcript FROM matrix_recordings WHERE id=?').bind(id).first()).transcript||'',/迟到/);
+  }
+  // 手机说传完了，有段的转写却早就没人写回：收尾成「失败」，能点重试，不会一直停在「正在识别」。
+  const id=randomUUID(),path='/recordings/'+id;
+  await call('/recordings',{method:'POST',json:{id,mode:'diary',source:'web',started_at:Date.now()}});
+  await call(path+'/segments/1',{method:'PUT',raw:Buffer.alloc(80,3)});
+  await app.db.prepare("UPDATE matrix_recording_segments SET status='transcribing',updated_at=? WHERE recording_id=?").bind(Date.now()-11*60*1000,id).run();
+  assert.equal((await call(path+'/finish',{method:'POST'})).data.status,'failed');
+  assert.equal((await call(path+'/retry',{method:'POST'})).data.status,'done');
+});
+
 test('desktop reports recordings it already archived to Drive, and the US server does not move them again',async t=>{
   const app=await fixture(t),session=await app.login();
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;

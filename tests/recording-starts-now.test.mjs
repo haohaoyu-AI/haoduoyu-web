@@ -568,3 +568,50 @@ test('第一次碰上限流就记住网站说的等待时间：结束后的补�
   await reg.pass(30 * 1000);
   assert.equal(reg.created().length, 2, '到点自己再登记');
 });
+
+test('收尾时网站说还有段在识别：收尾标记留着，过一会儿自己再收尾，直到网站真收好', async () => {
+  let pendingFinishes = 2;
+  const app = await page({site: async (path, options) => /\/finish$/.test(path)
+    ? {status: pendingFinishes-- > 0 ? 'transcribing' : 'done'} : {id: options?.body?.id, status: 'done'}});
+  await app.start();
+  await app.pass(13000);
+  const id = app.run('rec.id');
+  const stopping = app.run('stopRecording()'); await app.settle(); await stopping;
+  assert.equal(finishes(app, id), 1);
+  assert.ok(app.rows.has(id + ':finish'), '网站还没收好，收尾标记不能丢');
+  await app.pass(3 * 60 * 1000, false);
+  assert.equal(app.rows.size, 0, '没人碰页面，自己收好了');
+  assert.equal(finishes(app, id), 3);
+  await app.pass(10 * 60 * 1000, false);
+  assert.equal(finishes(app, id), 3, '收好以后不再来');
+});
+
+test('当场第一次上传就说正忙：记下这一段，接着的补传只问这一条，不马上再发一遍原声', async () => {
+  let tries = 0;
+  const site = async (path, options) => !options?.method && /^\/recordings\/[^/]+$/.test(path)
+    ? {segments: [{seq: 1, status: 'transcribing'}]} : {id: options?.body?.id, status: 'done'};
+  const app = await page({site, put: async () => { tries++; return Response.json({error: {code: 'SEGMENT_BUSY', message: '这一段正在识别'}}, {status: 409}); }});
+  await app.start();
+  await app.pass(13000);
+  const id = app.run('rec.id');
+  const stopping = app.run('stopRecording()'); await app.settle(); await stopping;
+  assert.equal(tries, 1);
+  await app.run('flushOutbox()'); // 结束后页面刷新会补传一次
+  assert.equal(tries, 1, '没有马上再发一遍原声');
+  assert.equal(app.shared.asked.filter(one => one.path === '/recordings/' + id && one.method === 'GET').length, 1, '只问了这一条');
+});
+
+test('说正忙、可网站上其实没有这一段：照常再传，不干等', async () => {
+  let tries = 0;
+  const site = async (path, options) => !options?.method && /^\/recordings\/[^/]+$/.test(path) ? {segments: []} : {id: options?.body?.id, status: 'done'};
+  const app = await page({site, put: async () => ++tries === 1
+    ? Response.json({error: {code: 'SEGMENT_BUSY', message: '这一段正在识别'}}, {status: 409}) : Response.json({data: {status: 'done'}})});
+  await app.start();
+  await app.pass(13000);
+  const id = app.run('rec.id');
+  const stopping = app.run('stopRecording()'); await app.settle(); await stopping;
+  await app.run('flushOutbox()');
+  assert.equal(tries, 2);
+  assert.equal(app.rows.size, 0);
+  assert.equal(finishes(app, id), 1);
+});

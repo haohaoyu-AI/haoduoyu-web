@@ -1347,7 +1347,7 @@ function transactionAPI(transaction, schedule) {
   };
 }
 function keepTransactionAlive(transaction, name) {
-  let stopped = false, finished = false;
+  let stopped = false, finished2 = false;
   const queue = [];
   const schedule = (operation2) => new Promise((resolve, reject) => {
     queue.push({ operation: operation2, resolve, reject });
@@ -1364,12 +1364,12 @@ function keepTransactionAlive(transaction, name) {
           task.reject(error2);
         }
       }
-      if (!finished || queue.length) pulse();
+      if (!finished2 || queue.length) pulse();
     };
   }
   pulse();
   return { schedule, finish: () => {
-    finished = true;
+    finished2 = true;
   }, stop: () => {
     stopped = true;
     for (const task of queue.splice(0)) task.reject(new Error("Offline transaction ended"));
@@ -1377,7 +1377,7 @@ function keepTransactionAlive(transaction, name) {
 }
 function idbTransaction(database, names, mode, callback) {
   return new Promise((resolve, reject) => {
-    let tx, result, finished = false;
+    let tx, result, finished2 = false;
     try {
       tx = database.transaction(names, mode, { durability: "strict" });
     } catch {
@@ -1397,7 +1397,7 @@ function idbTransaction(database, names, mode, callback) {
     };
     tx.oncomplete = () => {
       done3();
-      finished ? resolve(result) : reject(new Error("Offline transaction became inactive"));
+      finished2 ? resolve(result) : reject(new Error("Offline transaction became inactive"));
     };
     tx.onabort = () => {
       done3();
@@ -1407,7 +1407,7 @@ function idbTransaction(database, names, mode, callback) {
     };
     Promise.resolve().then(() => callback(transactionAPI(tx, keeper.schedule))).then((value) => {
       result = value;
-      finished = true;
+      finished2 = true;
       keeper.finish();
     }).catch((error2) => {
       done3();
@@ -13821,8 +13821,8 @@ var init_safe_markdown = __esm({
 
 // web/drive-recordings.mjs
 function linkedFolder(row) {
-  const finished = row?.status === "done" || row?.confirmation === "save-note";
-  if (finished && typeof row.id === "string" && row.id && !row.id.startsWith("archive:") && !row.readOnly && !row.deleted_at && !row.localOnly && ["app", "desktop", "web"].includes(row.source) && (["diary", "long"].includes(row.mode) || row.mode === "note" && row.source === "desktop") && row.drive_state === "done" && row.audio_store === "drive" && folderId(row.archive_id)) return row.archive_id;
+  const finished2 = row?.status === "done" || row?.confirmation === "save-note";
+  if (finished2 && typeof row.id === "string" && row.id && !row.id.startsWith("archive:") && !row.readOnly && !row.deleted_at && !row.localOnly && ["app", "desktop", "web"].includes(row.source) && (["diary", "long"].includes(row.mode) || row.mode === "note" && row.source === "desktop") && row.drive_state === "done" && row.audio_store === "drive" && folderId(row.archive_id)) return row.archive_id;
 }
 function paired(site, folder) {
   return folder?.source === "haoduoyu" && (folder.kind == null || folder.kind === "recording") && folder.category === (site.mode === "long" ? "02-长录音" : voiceCategory);
@@ -17167,13 +17167,13 @@ async function stopRecording(failed = false) {
       else toast2(label, failed2, false, failed2 ? void 0 : voiceSavedSignal());
       if (saved && session.labels?.length || noteId && (sourceNow() === "app" || !wide())) void labelRecordedNote(noteId, session.labels);
     } else {
-      const finished = await finishUploaded(session, blob, timing, level);
-      if (state.diaryPage && session.mode === "diary" && finished) {
+      const finished2 = await finishUploaded(session, blob, timing, level);
+      if (state.diaryPage && session.mode === "diary" && finished2) {
         const { openRecordedDiary: openRecordedDiary2 } = await Promise.resolve().then(() => (init_diary_controller(), diary_controller_exports));
         void openRecordedDiary2(session.date);
-        if (finished.status !== "done") toast2(recordingMessage(finished.status_label) || "已保存录音，请稍后查看文字", true);
+        if (finished2.status !== "done") toast2(recordingMessage(finished2.status_label) || "已保存录音，请稍后查看文字", true);
         else toast2(session.date === dailyNotesToday() ? "已写进今天的日记" : "已写进昨天的日记");
-      } else toast2(recordingMessage(finished?.status_label) || "联网后会补传并整理", finished?.status === "failed");
+      } else toast2(recordingMessage(finished2?.status_label) || "联网后会补传并整理", finished2?.status === "failed");
     }
   } catch (error2) {
     if (session.id && session.mode !== "note") await rememberFinish(session.id, session.owner).catch(() => {
@@ -17224,7 +17224,8 @@ async function finishUploaded(session, blob, timing, level) {
   await rememberFinish(session.id, session.owner);
   if (await hasPendingSegment(session.id)) return false;
   const saved = await finishOnServer(session.id);
-  if (saved?.status !== "organizing") await outboxDelete(session.id + ":finish");
+  if (finished(saved)) await outboxDelete(session.id + ":finish");
+  else if (saved?.status !== "organizing") flushAgain(true);
   return saved;
 }
 async function finishOnServer(id2) {
@@ -17439,6 +17440,7 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
     return saved;
   } catch (error2) {
     if (!droppedVoices.has(session.id) && stored?.localOnly !== Boolean(session.unregistered)) await outboxPut(row());
+    if (error2?.code === "SEGMENT_BUSY") busySince.set(session.id + ":" + seq, Date.now());
     if (error2?.code !== "AUDIO_CACHE_FULL") throw savedOffline(error2);
     toast2(error2.message, true);
   }
@@ -17664,8 +17666,8 @@ async function stillBusy(row) {
   if (!since || Date.now() - since >= BUSY_STALE_MS) return false;
   try {
     const item = await inTime(REGISTER_MS, (signal) => apiNetwork("/recordings/" + row.recordingId, { headers: authHeaders(), signal }));
-    const seg = item?.segments?.find((one) => one.seq === row.seq);
-    return !seg || ["recording", "transcribing"].includes(seg.status);
+    if (!Array.isArray(item?.segments)) return true;
+    return ["recording", "transcribing"].includes(item.segments.find((one) => one.seq === row.seq)?.status);
   } catch (error2) {
     return passing(error2);
   }
@@ -17743,7 +17745,8 @@ async function sendOutbox(retry = "") {
     if (!row.finish || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId);
-      if (saved?.status !== "organizing") await outboxDelete(row.id);
+      if (finished(saved)) await outboxDelete(row.id);
+      else if (saved?.status !== "organizing") again = true;
       sent++;
     } catch (error2) {
       await missed(error2, row);
@@ -18122,7 +18125,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteTake, noteLabels, LABEL_FAILED, TAKE_CLOSE_MS, TAKE_STOP_AFTER_MS, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, onDevice, starting, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
+var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteTake, noteLabels, LABEL_FAILED, TAKE_CLOSE_MS, TAKE_STOP_AFTER_MS, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, onDevice, starting, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -18212,6 +18215,7 @@ var init_recording_library = __esm({
     limitUntil = 0;
     limitLeft = () => Math.max(0, limitUntil - Date.now());
     CHUNK_MS = 250, FROZEN_MS = 5e3, KEEP_EVERY_MS = 1e4;
+    finished = (saved) => !["organizing", "transcribing", "recording"].includes(saved?.status);
     SLOW_SAVE_MS = 4e3, FINISH_MS = 5 * 60 * 1e3, UPLOAD_MS = 2 * 60 * 1e3;
     BUSY_CODES = /* @__PURE__ */ new Set(["SEGMENT_BUSY", "AUDIO_INCOMPLETE", "AUDIO_CACHE_FULL"]);
     heldVoices = /* @__PURE__ */ new Map();
