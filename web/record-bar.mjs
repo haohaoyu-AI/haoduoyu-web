@@ -6,7 +6,6 @@
 import { state } from './core/state.mjs';
 import { isMobileLayout } from './core/router.mjs';
 import { rehomeVoiceButton } from './voice-dock.mjs';
-import { recordingOpen } from './recording-hooks.mjs';
 
 const BAR_KEYBOARD_PX = 120;
 const BAR_NO_KEYBOARD = ['button', 'checkbox', 'color', 'date', 'datetime-local', 'file', 'hidden', 'image', 'month', 'radio',
@@ -83,6 +82,6 @@ export function syncRecordBar(info) {
   const show = isMobileLayout() && barCanEdit && !barEditing && !barKeyboardUp();
   if (bar.hidden === show) bar.hidden = !show;
   const record = bar.querySelector('.record-bar-rec');
-  if (record) record.hidden = !recordingOpen();
+  if (record) record.hidden = state.recordingLibrary !== true;
   rehomeVoiceButton();
 }
