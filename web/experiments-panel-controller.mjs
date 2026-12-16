@@ -11,7 +11,7 @@ function paint() {
   if (!node || state.page !== 'ai-reports') return;
   node.innerHTML = data ? renderReportReview(data, {account:account(), ai:reviewAiView()}) : panelError
     ? '<p role="alert">复盘资料读取失败。 <button type="button" class="btn small" data-retry-review>重试</button></p>'
-    : '<p role="status">正在读取复盘资料…</p>';
+    : '<p class="hdy-wait" role="status">正在读取复盘资料…</p>';
 }
 function register() {
   if (registered) return;

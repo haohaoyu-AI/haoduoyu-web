@@ -109,7 +109,7 @@ function todoCalendar(date) {
   const all = [...monthSnapshot.days.values()].flat().filter(item => !item.deleted_at), done = all.filter(item => item.completed).length;
   const currentSnapshot = monthSnapshot.month === month && monthSnapshot.owner === monthOwner();
   const activeDays = [...monthSnapshot.days.values()].filter(items => items.some(item => !item.deleted_at)).length;
-  const loadingLine = `<p class="todo-calendar-loading" role="status"><span class="spinner" aria-hidden="true"></span>` +
+  const loadingLine = `<p class="todo-calendar-loading" role="status"><span class="hdy-wait" aria-hidden="true"></span>` +
     `<span class="sr-only">正在读取本月待办</span></p>`;
   const stats = !currentSnapshot || monthSnapshot.loading ? loadingLine : monthSnapshot.error ? `<p ` +
     `role="alert">部分日期未加载：${e(monthSnapshot.error)} <button class="btn text small" type="button" data-todo-calendar-retry>重试缺失日期</button></p>` : `<div ` +

@@ -4,7 +4,7 @@ import {api} from './core/api.mjs';
 export const BODY_SUMMARY_LABEL = '大小便记录';
 const STATS = [['bowel','排便'],['normal','正常'],['loose','偏稀'],['hard','偏硬'],['accidents','漏出'],['discomfort','不舒服']];
 const REFRESH_MS = 5 * 60000;
-const view = {data:null, loadedAt:0, loading:null, busy:'', error:'', contextOpen:false};
+const view = {data:null, loadedAt:0, loading:null, busy:'', error:'', contextOpen:false, card:null};
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -25,11 +25,14 @@ export function paintBodySummary(root, label) {
   const wasHidden = section.hidden;
   section.hidden = label !== BODY_SUMMARY_LABEL;
   if (section.hidden) return;
+  view.card = section; // 切走再回来，页面换了一张新卡片；读取、生成结束时画到这张上
   if (!view.loading && (!view.data || Date.now() - view.loadedAt > REFRESH_MS)) return void load(section);
   // Other history repaints leave the card alone, so a background note being typed is not lost.
   if (wasHidden || !section.childElementCount) draw(section);
 }
 
+/** 当前页面上那张小结卡片；还没画过新的就用发起时那张。 */
+const card = section => view.card || section;
 async function load(section) {
   view.error = '';
   view.loading = (async () => {
@@ -38,25 +41,25 @@ async function load(section) {
       // Opening the page is enough: last week's summary is written the first time it is missing.
       if (view.data.configured && !view.data.last) await generate(section, 'last', false);
     } catch (error) { view.error = error.message || '小结读取失败'; }
-    finally { view.loading = null; draw(section); }
+    finally { view.loading = null; draw(card(section)); }
   })();
   draw(section);
 }
 async function generate(section, week, redo) {
-  view.busy = week; view.error = ''; draw(section);
+  view.busy = week; view.error = ''; draw(card(section));
   try {
     const saved = await api('/body-summary', {method:'POST', body:{week, redo}});
     view.data = {...view.data, [week]:saved};
   } catch (error) { view.error = error.message || '生成失败，请稍后再试'; }
-  finally { view.busy = ''; draw(section); }
+  finally { view.busy = ''; draw(card(section)); }
 }
 async function saveContext(section, text) {
-  view.busy = 'context'; view.error = ''; draw(section);
+  view.busy = 'context'; view.error = ''; draw(card(section));
   try {
     const saved = await api('/body-summary/context', {method:'PUT', body:{text}});
     view.data = {...view.data, context:saved.text}; view.contextOpen = false;
   } catch (error) { view.error = error.message || '保存失败'; }
-  finally { view.busy = ''; draw(section); }
+  finally { view.busy = ''; draw(card(section)); }
 }
 
 /** This week's summary once it exists, otherwise last week's. */
@@ -114,9 +117,9 @@ function draw(section) {
   head.append(title, meta);
   const parts = [head];
   if (data?.configured) parts.push(el('p', 'body-summary-how', 'AI 每周自动整理一次，打开就有，不用点；点「更新到今天」会重新生成本周的。'));
-  if (view.loading && !data) parts.push(el('p', 'body-summary-note', '正在读取…'));
+  if (view.loading && !data) parts.push(el('p', 'body-summary-note hdy-wait', '正在读取…'));
   else if (data && !data.configured) parts.push(el('p', 'body-summary-note', '服务器还没有配置 AI，暂时不能生成小结。'));
-  else if (view.busy === 'last' || view.busy === 'current') parts.push(el('p', 'body-summary-note', '正在整理记录，大约需要半分钟…'));
+  else if (view.busy === 'last' || view.busy === 'current') parts.push(el('p', 'body-summary-note hdy-wait', '正在整理记录，大约需要半分钟…'));
   else if (summary?.empty) parts.push(el('p', 'body-summary-note', '这一周没有相关记录。'));
   else if (summary) parts.push(...body(summary));
   if (view.error) parts.push(el('p', 'body-summary-error', view.error));

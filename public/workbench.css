@@ -374,10 +374,7 @@
 #todo-history .todo-calendar-stats small { color: var(--ink-2); white-space: nowrap; }
 #todo-history .todo-calendar-stats strong { font-size: 20px; }
 .todo-calendar-loading { color: var(--ink-2); }
-/* 少字版：读取中只转一个小圈，读屏照样念「正在读取本月待办」。 */
-.todo-calendar-loading .spinner { width:16px; height:16px; vertical-align:middle; animation:todo-calendar-spin .8s linear infinite; }
-@keyframes todo-calendar-spin { to { transform:rotate(360deg); } }
-@media (prefers-reduced-motion:reduce) { .todo-calendar-loading .spinner { animation:none; } }
+/* 少字版：读取中只有小标志（三条小鱼），读屏照样念「正在读取本月待办」。 */
 .todo-calendar-scroll { min-width: 0; overflow-x: auto; }
 #todo-history .todo-calendar-grid { min-width: 650px; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; }
 #todo-history .todo-calendar-day { min-height: 110px; overflow: hidden; }

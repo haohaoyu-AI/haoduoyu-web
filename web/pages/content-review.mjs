@@ -412,7 +412,8 @@ function drawer(data,rows,vm) {
           legacyArticleRecord(row) + '</aside></div>';
 }
 
-export function renderContentReview() { return '<section id="content-review" class="content-review" aria-label="内容复盘"><p class="review-status" role="status" ' +
+export function renderContentReview() { return '<section id="content-review" class="content-review" aria-label="内容复盘">' +
+  '<p class="review-status hdy-wait" role="status" ' +
   'aria-live="polite">正在读取内容复盘…</p></section>'; }
 function scopedReviewData(data,account) {
   const result = {...data};
@@ -430,7 +431,7 @@ export function renderContentReviewContent(data,vm) {
   data = scopedReviewData(data,vm.account);
   // The 档案 entry lives in the page header pill (账号 ｜ 档案), so nothing is added here.
   const archive = '';
-  if (vm.loading) return archive + '<p class="review-status" role="status" aria-live="polite">正在读取完整数据…</p>';
+  if (vm.loading) return archive + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取完整数据…</p>';
   if (vm.error) return archive + `<div class="review-empty" role="alert"><strong>内容复盘读取失败</strong><p>${e(vm.error)}</p><button class="btn" type="button" ` +
     `data-review-action="refresh">重新读取</button></div>`;
   const rows = enrichArticles(data,{account:vm.account});

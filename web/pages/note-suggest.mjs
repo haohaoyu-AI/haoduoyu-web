@@ -51,7 +51,8 @@ export function paintNoteSuggestion(node, item) {
   const make = (tag, className, text) => {
     const node = document.createElement(tag); node.className = className; if (text) node.textContent = text; return node;
   };
-  const head = make("p", "note-suggest-head", reading.status === "reading" ? "AI 正在看这条…" : "AI 看了这条");
+  const looking = reading.status === "reading";
+  const head = make("p", looking ? "note-suggest-head hdy-wait" : "note-suggest-head", looking ? "AI 正在看这条…" : "AI 看了这条");
   if (reading.status !== "reading") {
     const close = make("button", "note-suggest-close", "×"); close.type = "button";
     close.dataset.noteSuggest = "dismiss"; close.dataset.noteSuggestId = item.id;

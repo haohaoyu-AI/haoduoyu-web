@@ -220,8 +220,9 @@ function paintEntrySummary(node, item) {
 }
 function paintSavedEntry(node, item) {
   paintEntrySummary(node, item);
-  node.querySelector('.note-entry-send-feedback').textContent =
-    item.manualSubmitted && !item.dirty && item.phase === 'saved' ? '发送成功' : '';
+  const sent = node.querySelector('.note-entry-send-feedback');
+  sent.textContent = item.manualSubmitted && !item.dirty && item.phase === 'saved' ? '发送成功' : '';
+  sent.classList?.remove?.('hdy-wait');
   const draft = noteDraftNeedsAttention(item), body = node.querySelector('.note-entry-reader');
   body.textContent = item.deleted ? '这条记录已删除。' : displayedText(item);
   body.classList.toggle('note-entry-draft-label', draft); node.dataset.draft = String(draft);
@@ -275,6 +276,7 @@ function paintEntryEditor(node, item, confirmId, labels, labelsVerified) {
     }
   }
   const feedback = find('.note-entry-send-feedback');
+  feedback.classList?.toggle?.('hdy-wait', noteSendWaiting(item)); // 等网站回话时前面那三条小鱼在转
   feedback.textContent = noteSendWaiting(item) ? '正在等网站回应，还没发出去' : item.pending ? '发送中…' : !item.manualSubmitted || item.dirty ? '' :
     item.phase === 'queued' ? '已存本机，待同步' : item.phase === 'saved' ? '发送成功' : '';
   find('[data-note-entry-action="delete"]').hidden = item.deleted;

@@ -243,7 +243,7 @@ function paint(view, {quiet=false, append=false, wait=false} = {}) {
     tools(view);
     view.player?.dispose();
     $('audio',results)?.pause();
-    results.innerHTML = '<p class="muted">' + (view.mode === 'search' ? '正在找…' : '正在读日记…') + '</p>';
+    results.innerHTML = '<p class="muted hdy-wait">' + (view.mode === 'search' ? '正在找…' : '正在读日记…') + '</p>';
     window.scrollTo({top:0,behavior:'instant'});
   }
   view.shown = new Promise(resolve => { view.seen = (ok = true) => resolve(ok); });

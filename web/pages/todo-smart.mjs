@@ -188,7 +188,7 @@ export function paintSmartTodo(root, day) {
   if (row.dataset.key === key) return;
   row.dataset.key = key;
   const parts = [];
-  if (smart.status === "reading") parts.push(el("span", "todo-smart-wait", "正在看这句话…"));
+  if (smart.status === "reading") parts.push(el("span", "todo-smart-wait hdy-wait", "正在看这句话…"));
   else if (smart.status === "done") parts.push(el("p", "todo-smart-line", smart.done?.message || ""));
   else if (smart.status === "ready") {
     parts.push(el("span", "todo-smart-kicker", smart.proposal.kind === "command" ? "AI 理解为：处理已有的待办" : "AI 理解为"));

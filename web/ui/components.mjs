@@ -56,8 +56,7 @@ class="page-count" ${count == null ? "hidden" : ""}>${count == null ? "" : e(num
 aria-controls="page-menu">⋯</button></div>`;
 }
 function skeleton() {
-  return '<div class="skeleton" role="status" aria-label="正在读取数据"><span></span><span></span><span></span><span class="sr-only">正在读取数据…\
-</span></div>';
+  return '<div class="skeleton" role="status" aria-label="正在读取数据"><span class="hdy-wait is-lg"></span><span class="sr-only">正在读取数据…</span></div>';
 }
 function comparisonHTML(comparison) {
   if (!comparison?.comparable) return `<span class="comparison muted" title="${e(comparison?.reason || "缺少完整的可比数据")}">暂不可比</span>`;

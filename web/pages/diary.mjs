@@ -69,7 +69,7 @@ function archiveEntry(entry) {
   const title = diaryHeading(entry.title);
   const points = score == null ? '没打分' : `<b>${e(score)}</b> 分${scoreWords[score-1] ? ' · ' + scoreWords[score-1] : ''}`;
   const text = diaryText(entry.body,title);
-  const content = entry.waiting ? '<p class="muted">正在读正文…</p>' :
+  const content = entry.waiting ? '<p class="muted hdy-wait">正在读正文…</p>' :
     entry.missing ? '<p class="muted">这篇正文还没存到手机里，连上网再看。</p>' : body(text);
   return `<article data-entry="${e(id)}"><div class="dj-score">${points}</div>
     ${title ? `<h2 class="dj-title">${e(title)}</h2>` : ''}${content}</article>`;
@@ -129,7 +129,8 @@ function dayContent(data, date, now) {
   const actions = `<button class="dj-btn" data-dj="voice">${icon('mic')}接着说</button>
     <button class="dj-btn" data-dj="edit">${icon('edit',15)}${!input?.text && !recordings.some(editableVoice) ? '打字写' : '改文字'}</button>`;
   return (now ? todayInfo(data) : '') + entryText + body(input?.text) + voices +
-    (!entryText && !voices && !input?.text && !data.warnings.length ? `<p class="muted">${data.pending ? '正在看这天有没有内容…' : '这天还没有日记。'}</p>` : '') +
+    (!entryText && !voices && !input?.text && !data.warnings.length ? (data.pending ? '<p class="muted hdy-wait">正在看这天有没有内容…</p>' :
+      '<p class="muted">这天还没有日记。</p>') : '') +
     audio + `<div class="dj-links">${now ? actions : pastLinks}</div>`;
 }
 const retryLine = ({warnings}) => warnings?.length ? `<button class="dj-btn" data-dj="retry">${e(warnings.join('，'))}，重试</button>` : '';
@@ -139,7 +140,7 @@ export function diaryDay(view, data) {
   const write = now && !data.recordings.length && !data.entries.length && !data.input?.text;
   const bar = now ? '' : `<div class="dj-ctabar"><button class="dj-go" data-dj="voice">${icon('mic',22)}${voiceLabel}</button>
     <button class="dj-btn" data-dj="type">${icon('edit',16)}打字</button></div>`;
-  const reading = write && data.pending ? '<p class="muted">正在看今天写过的内容…</p>' : '';
+  const reading = write && data.pending ? '<p class="muted hdy-wait">正在看今天写过的内容…</p>' : '';
   return bar + `<div class="dj-card">${dateNav(date,today)}${write ? writeToday(date,data.count) + reading : dayContent(data,date,now)}</div>` +
     retryLine(data) + (data.cards?.length ? heading('前几天') + timeline(data.cards,false,today) : '');
 }
