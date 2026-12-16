@@ -9,9 +9,10 @@ const withHit = (items, hit) => hit && !items.some(item => item.date === hit.dat
 
 // 手机里搜到的：日记本存全了才照记住的顺序（先并上今天、去重，再排一次，最后取前 limit 篇）；
 // 还没存全（正在问网站、断网）就照新到旧。
+// 正在问网站时先不给「查看更多」：网站第一页回来会换掉这张单子，先展开了再缩回去，读到的位置就丢了。
 export function localSearchPage({items = [], complete = false, partial = '', hit = null, order = 'desc', limit}) {
-  const shown = complete ? order : 'desc', all = ordered(withHit(items, hit), shown);
-  return {items: all.slice(0, limit), total: all.length, next: all.length > limit ? limit : null, partial: complete ? '' : partial,
+  const shown = complete ? order : 'desc', all = ordered(withHit(items, hit), shown), asking = !complete && partial === 'loading';
+  return {items: all.slice(0, limit), total: all.length, next: !asking && all.length > limit ? limit : null, partial: complete ? '' : partial,
     sortable: complete, order: shown};
 }
 // 网站上搜到的：一次就拿全的照记住的顺序；要翻页的（found.paged）一直照网站的新到旧往下接，

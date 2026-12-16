@@ -57,6 +57,16 @@ test('没日期的不管哪种顺序都在最后；断网没找全时照新到�
   assert.deepEqual(ordered(items, 'desc'), items);
 });
 
+test('正在问网站时手机里先给的不放「查看更多」，网站回了或确定断网才放', () => {
+  const asking = localSearchPage({items: diaries(65), complete: false, partial: 'loading', order: 'asc', limit: 50});
+  assert.equal(asking.items.length, 50);
+  assert.equal(asking.total, 65, '篇数照实写');
+  assert.equal(asking.next, null, '这时点了展开，网站第一页回来又会缩回 50 篇');
+  const offline = localSearchPage({items: diaries(65), complete: false, partial: 'offline', order: 'asc', limit: 50});
+  assert.equal(offline.next, 50, '确定断网了就能接着看');
+  assert.equal(localSearchPage({items: diaries(65), complete: true, order: 'asc', limit: 50}).next, 50, '手机里存全的照常');
+});
+
 test('网站上一次就拿全的照记住的顺序；没拿全不排、不放按钮', () => {
   const half = siteSearchPage({items: diaries(65).slice(0, 50), total: 65, next: 50}, null, 'asc');
   assert.equal(half.sortable, false);

@@ -13576,11 +13576,11 @@ var init_note_label_pins = __esm({
 
 // web/diary-order.mjs
 function localSearchPage({ items = [], complete = false, partial = "", hit: hit2 = null, order = "desc", limit }) {
-  const shown2 = complete ? order : "desc", all = ordered2(withHit(items, hit2), shown2);
+  const shown2 = complete ? order : "desc", all = ordered2(withHit(items, hit2), shown2), asking2 = !complete && partial === "loading";
   return {
     items: all.slice(0, limit),
     total: all.length,
-    next: all.length > limit ? limit : null,
+    next: !asking2 && all.length > limit ? limit : null,
     partial: complete ? "" : partial,
     sortable: complete,
     order: shown2
