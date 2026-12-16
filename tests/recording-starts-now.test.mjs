@@ -45,6 +45,7 @@ async function page({mode = 'diary', day = 'today', store = memoryDb(), site, pu
     watchMicrophone = stream => ({live: () => shared.live, problem: () => shared.problem, silentSince: () => 0, audioMs: () => shared.audio, stop() {}});
     showToast = toast = message => { shared.toasts.push(String(message)); };
     api = (path, options) => { shared.asked.push({path, body: options?.body, method: options?.method || 'GET'}); return shared.site(path, options); };
+    apiNetwork = (path, options) => api(path, options);
     fetch = async (url, init) => { shared.puts.push({url: String(url), bytes: await init.body.text(), duration: init.headers['X-Segment-Duration-Ms'],
       end: init.headers['X-Segment-Voice-End-Ms']}); return shared.put(url, init); };`);
   const [, draft] = run('openSheet.toString()').match(/(\w+) = \{ mode:/); // 打包后的名字会变
@@ -375,7 +376,10 @@ test('补传碰上代理 502 错误页、回执读不完、网站正忙、限流
     const bad = () => trouble === '502' ? proxyPage() : trouble === '读不完' ? endless()
       : trouble === '限流' ? Response.json({error: {code: 'RATE_LIMITED', message: '请求较多'}}, {status: 429, headers: {'Retry-After': '200'}})
       : Response.json({error: {code: 'SEGMENT_BUSY', message: '这一段正在识别'}}, {status: 409});
-    const app = await page({put: async () => { tries++; return fixed ? Response.json({data: {status: 'done'}}) : bad(); }});
+    // 查这一条时，网站照实说这一段转没转完。
+    const site = async (path, options) => !options?.method && /^\/recordings\/[^/]+$/.test(path)
+      ? {segments: [{seq: 1, status: fixed ? 'done' : 'transcribing'}]} : {id: options?.body?.id, status: 'done'};
+    const app = await page({site, put: async () => { tries++; return fixed ? Response.json({data: {status: 'done'}}) : bad(); }});
     await app.start();
     await app.pass(13000);
     const id = app.run('rec.id');
@@ -472,4 +476,95 @@ test('一直没声音：不登记、不切段、不传；离线录了好几段�
   assert.equal(app.created().length - asked, 1, '三段只登记一次');
   assert.equal(segPuts(app).length, 3);
   assert.equal(finishes(app, id), 1);
+});
+
+// 网站那头的一段：收下原声后转写中（重开前 1 分钟开始）。'late'：转写过 5 分钟正常写回；'exited'：转写请求半路退出，没人写回，
+// 同一段再传上来时超过 10 分钟才收回重转（和网站 putSegment 一样）。
+function stuckSegment(shared, kind) {
+  const since = shared.t - 60 * 1000;
+  const site = {status: 'transcribing', redone: 0, puts: []};
+  const status = () => {
+    if (site.status === 'transcribing' && kind === 'late' && shared.t - since >= 5 * 60 * 1000) site.status = 'done';
+    return site.status;
+  };
+  site.put = url => {
+    site.puts.push(shared.t);
+    if (status() === 'transcribing' && shared.t - since >= 10 * 60 * 1000) { site.status = 'done'; site.redone++; }
+    return status() === 'done' ? Response.json({data: {status: 'done'}})
+      : Response.json({error: {code: 'SEGMENT_BUSY', message: '这一段正在识别'}}, {status: 409});
+  };
+  site.detail = id => ({id, status: 'transcribing', segments: [{seq: 1, status: status()}, {seq: 2, status: 'done'}]});
+  return site;
+}
+
+test('网站收下原声后转写晚到或半路退出：重开停在日记页不碰页面，自己补完；忙的时候只查这一条、不重发原声、不读列表，全段到了才收尾一次', async () => {
+  for (const kind of ['late', 'exited']) {
+    const store = memoryDb();
+    const busy = () => Response.json({error: {code: 'SEGMENT_BUSY', message: '这一段正在识别'}}, {status: 409});
+    const first = await page({store, put: async url => /segments\/1$/.test(url) ? busy() : Response.json({data: {status: 'done'}})});
+    await first.start();
+    await first.pass(5 * 60 * 1000 + 10000);
+    const id = first.run('rec.id');
+    const stopping = first.run('stopRecording()'); await first.settle(); await stopping;
+    assert.deepEqual([...store.rows.values()].filter(row => row.blob).map(row => row.seq).sort(), [1], kind + '：第 2 段（尾巴）网站收了，第 1 段卡着');
+    assert.ok(store.rows.has(id + ':finish'));
+    assert.equal(finishes(first, id), 0, kind + '：第 1 段没到，不能先收尾');
+
+    let site;
+    const again = await page({store,
+      put: async url => /segments\/1$/.test(url) ? site.put(url) : Response.json({data: {status: 'done'}}),
+      site: async (path, options) => path === '/recordings/' + id && !options?.method ? site.detail(id) : {id, status: 'done'}});
+    site = stuckSegment(again.shared, kind);
+    const t0 = again.shared.t;
+    await again.run('flushOutbox()');
+    assert.equal(site.puts.length, 1, kind + '：重开先传一次，网站说正忙');
+    await again.pass(2 * 60 * 1000, false);
+    assert.equal(finishes(again, id), 0, kind + '：这段还没转完，不收尾');
+    await again.pass(20 * 60 * 1000, false);
+    assert.equal(store.rows.size, 0, kind + '：没人碰页面，自己补完了');
+    assert.equal(finishes(again, id), 1, kind + '：只收尾一次');
+    assert.equal(site.puts.length, 2, kind + '：原声只多发了一次');
+    assert.equal(site.redone, kind === 'exited' ? 1 : 0, kind + '：网站只重转一份');
+    const resent = (site.puts[1] - t0) / 1000;
+    if (kind === 'late') assert.ok(resent >= 4 * 60 && resent <= 9 * 60, '转写晚到：转完以后很快就传：' + resent + ' 秒');
+    else assert.ok(resent >= 10 * 60 && resent <= 11 * 60, '半路退出：过了网站收回的时间才再传：' + resent + ' 秒');
+    const looked = again.shared.asked.filter(one => one.path === '/recordings/' + id && one.method === 'GET').length;
+    assert.ok(looked >= 1 && looked <= 8, kind + '：只查这一条，查了 ' + looked + ' 次');
+    assert.equal(again.shared.asked.filter(one => one.path === '/recordings' && one.method === 'GET').length, 0, kind + '：不读整个列表');
+  }
+});
+
+test('第一次碰上限流就记住网站说的等待时间：结束后的补传和登记都等到点', async () => {
+  let limited = true, tries = 0;
+  const limit = () => Response.json({error: {code: 'RATE_LIMITED', message: '请求较多'}}, {status: 429, headers: {'Retry-After': '200'}});
+  const app = await page({put: async () => { tries++; return limited ? limit() : Response.json({data: {status: 'done'}}); }});
+  await app.start();
+  await app.pass(5 * 60 * 1000 + 10000);
+  assert.equal(tries, 1, '第 1 段碰上限流');
+  const id = app.run('rec.id');
+  const stopping = app.run('stopRecording()'); await app.settle(); await stopping;
+  await app.run('flushOutbox()');
+  assert.equal(tries, 1, '结束和补传都没在等待时间里再去碰');
+  limited = false;
+  await app.pass(200 * 1000, false);
+  assert.equal(app.rows.size, 0);
+  assert.equal(tries, 3, '到点以后两段各传一次');
+  assert.equal(finishes(app, id), 1);
+
+  // 登记第一次就碰上限流：不当成拒收，到点自己再登记。
+  let registerLimited = true;
+  const reg = await page({site: async (path, options) => {
+    if (path === '/recordings' && options?.method === 'POST' && registerLimited)
+      throw Object.assign(new Error('请求较多'), {status: 429, code: 'RATE_LIMITED', retryAfterMs: 90 * 1000});
+    return {id: options?.body?.id, status: 'done'};
+  }});
+  await reg.start();
+  await reg.pass(30 * 1000);
+  assert.equal(reg.created().length, 1);
+  assert.ok(!reg.shared.toasts.some(text => /不收/.test(text)), '限流不说网站不收');
+  registerLimited = false;
+  await reg.pass(50 * 1000);
+  assert.equal(reg.created().length, 1, '没到网站说的时间不再登记');
+  await reg.pass(30 * 1000);
+  assert.equal(reg.created().length, 2, '到点自己再登记');
 });

@@ -1356,6 +1356,12 @@ function unreachable(error) {
   return error?.code === 'NETWORK_UNAVAILABLE' || error?.status >= 500 || error?.notFromSite === true;
 }
 const REGISTER_MS = 45000, REGISTER_AGAIN_MS = 15000;
+// 网站限流时说了要等多久：第一次碰上就记住，登记、上传、补传都等到这个时间以后。
+let limitUntil = 0;
+function noteLimit(error) {
+  if (error?.status === 429) limitUntil = Math.max(limitUntil, Date.now() + (error.retryAfterMs || 60000));
+}
+const limitLeft = () => Math.max(0, limitUntil - Date.now());
 function registerTake(session) {
   if (!session.unregistered || session.refused) return Promise.resolve(!session.unregistered);
   const body = { id: session.id, mode: session.mode, source: session.source, started_at: session.startedAt, duration_ms: 0 };
@@ -1365,9 +1371,10 @@ function registerTake(session) {
     session.unregistered = session.offline = false;
     return true;
   }, error => {
-    session.registerAt = Date.now() + REGISTER_AGAIN_MS;
+    noteLimit(error);
+    session.registerAt = Date.now() + Math.max(REGISTER_AGAIN_MS, limitLeft());
     if (unreachable(error) || isRequestAbort(error)) session.offline = true;
-    else {
+    else if (error?.status !== 429) {
       session.registerAt = Infinity; session.refused = error;
       toast((error.message || '网站暂时不收这条录音') + '。录音照常，原声留在这台设备上。', true);
     }
@@ -1857,10 +1864,12 @@ async function recordingCall(url, options, fallback) {
   }
   const { res, payload } = answer;
   if (res.ok) return payload;
-  throw Object.assign(new Error(payload?.error?.message || fallback), {
+  const error = Object.assign(new Error(payload?.error?.message || fallback), {
     code: payload?.error?.code, status: res.status, ...(payload?.error ? {} : { notFromSite: true }),
     ...(res.status === 429 ? { retryAfterMs: parseRetryAfter(res.headers.get('Retry-After') ?? undefined) } : {}),
   });
+  noteLimit(error);
+  throw error;
 }
 function savedOffline(error) {
   if (passing(error)) return Object.assign(new Error('录音已留在这台设备上，联网后会自动补传。'), { code: 'NETWORK_UNAVAILABLE' });
@@ -1938,6 +1947,7 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
   (session.stores || (session.stores = [])).push(storing);
   await storing;
   try {
+    if (limitLeft()) throw Object.assign(new Error('网站让等一会儿再传'), { status: 429, retryAfterMs: limitLeft() });
     if (!await registerTake(session)) throw session.refused || Object.assign(new Error('暂时无法连接网站'), { code: 'NETWORK_UNAVAILABLE' });
     const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech, session.mode, session.owner);
     await outboxDelete(session.id + ':' + seq);
@@ -2109,23 +2119,42 @@ function flushOutbox(retry = '') {
 }
 // 没传成的过一会儿自己再补，不用等人来点：20 秒、40 秒……最长 5 分钟一次；网站说了要等多久（限流）就至少等那么久。
 let againTimer = 0, againMs = 20000;
-function flushAgain(again, waitMs = 0) {
+function flushAgain(again, waitMs = 0, soonMs = Infinity) {
   clearTimeout(againTimer);
   if (!again) { againMs = 20000; return; }
-  againTimer = setTimeout(() => { void flushOutbox().then(sent => { if (sent) void refresh(false); }); }, Math.max(againMs, waitMs));
+  // soonMs：有段到点就该再传（网站收回卡住的转写），不用等越拉越长的间隔。
+  againTimer = setTimeout(() => { void flushOutbox().then(sent => { if (sent) void refresh(false); }); }, Math.max(waitMs, Math.min(againMs, soonMs)));
   againMs = Math.min(5 * 60 * 1000, againMs * 2);
 }
 /** 网站明确不收（格式不对、已删、和已存的那份不一样）：记下原因，不再自己重发，原声留在这台设备上，人点「重试」才再试。 */
 async function refuseRow(row, error) {
   await outboxPut({ ...row, refused: { code: error?.code || '', message: error?.message || '网站没收', at: Date.now() } }).catch(() => {});
 }
+// 网站说「这一段正在识别」时，原声已经在网站上了。先不再发原声，只看这一条录音的状态：
+// 识别完了，或过了网站收回卡住转写的时间（10 分钟），再发这一段一次。
+const BUSY_STALE_MS = 10.5 * 60 * 1000;
+const busySince = new Map();
+async function stillBusy(row) {
+  const since = busySince.get(row.id);
+  if (!since || Date.now() - since >= BUSY_STALE_MS) return false;
+  try {
+    // 直接问网站：网慢时普通读取会拿手机里存的那份顶上，那份说明不了网站现在转完没有。
+    const item = await inTime(REGISTER_MS, signal => apiNetwork('/recordings/' + row.recordingId, { headers: authHeaders(), signal }));
+    const seg = item?.segments?.find(one => one.seq === row.seq);
+    return !seg || ['recording', 'transcribing'].includes(seg.status);
+  } catch (error) { return passing(error); }
+}
 async function sendOutbox(retry = '') {
+  // 网站限流说了要等：等到点再来，人点了重试的那一条除外。
+  if (limitLeft() && !retry) { flushAgain(true, limitLeft()); return 0; }
   const rows = await outboxReady().catch(() => []);
-  let sent = 0, again = false, waitMs = 0;
+  let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
   // 同一轮里一个编号只登记一次；登记没成的，这条后面几段这一轮就不再试。
   const registered = new Map();
   const missed = async (error, row) => {
     if (isRequestAbort(error)) return;
+    noteLimit(error);
+    if (row && error?.code === 'SEGMENT_BUSY') busySince.set(row.id, Date.now());
     if (passing(error)) {
       again = true; waitMs = Math.max(waitMs, error?.retryAfterMs || 0);
       if (row?.refused) { const { refused, ...rest } = row; await outboxPut(rest).catch(() => {}); } // 人点了重试、这回只是暂时没成：交回自动补传
@@ -2139,6 +2168,7 @@ async function sendOutbox(retry = '') {
     try {
       // 带着碎碎念编号的都先核对那一条，存的时候没归档成功的也一样。
       if (row.noteId && !await heldNoteSaved(row) || droppedVoices.has(row.recordingId)) continue;
+      if (await stillBusy(row)) { again = true; soonMs = Math.min(soonMs, busySince.get(row.id) + BUSY_STALE_MS - Date.now()); continue; }
       if (row.localOnly && registered.has(row.recordingId) && !registered.get(row.recordingId)) continue;
       if (row.localOnly && !registered.get(row.recordingId)) {
         const body = {
@@ -2160,6 +2190,7 @@ async function sendOutbox(retry = '') {
       const level = row.level ?? (row.noteId ? undefined : null);
       const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner);
       await outboxDelete(row.id);
+      busySince.delete(row.id);
       sent++;
       // 录的时候在面板里选的标签：补传上去、字进了碎碎念，这时贴上。
       if (row.labels?.length) await labelRecordedNote(saved?.note_entry_id, row.labels);
@@ -2180,7 +2211,7 @@ async function sendOutbox(retry = '') {
       sent++;
     } catch (error) { await missed(error, row); /* 下次再结束 */ }
   }
-  flushAgain(again, waitMs);
+  flushAgain(again, Math.max(waitMs, limitLeft()), soonMs);
   return sent;
 }
 

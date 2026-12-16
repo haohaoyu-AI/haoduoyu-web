@@ -320,11 +320,15 @@ async function putSegment(db,request,env,origin,owner,row,seq,existing) {
     const old=seg.audio_key===row.id+':'+seq?await audio.get(seg.audio_key):null;
     if(!old||!Buffer.from(old).equals(bytes))throw fail(409,'SEGMENT_CONFLICT','同一分段已经保存了另一份音频');
   }
-  if(row.lecture&&seg.status==='transcribing'&&seg.updated_at<Date.now()-RETRY_GAP_MS) {
+  // 转写请求半路退出，这段会一直停在「正在识别」。同一段再传上来时已经超时，就收回：
+  // 原生课堂留给手机免费重试；网页日记、长录音、随手记在下面接着重转，不用等谁去读录音列表。
+  // 已被列表收回成「失败」的也一样：手机只有没拿到回执才会再传同一段。最多转三次。
+  const stale=seg.status==='transcribing'&&seg.updated_at<Date.now()-RETRY_GAP_MS,redo=!row.lecture&&(stale||seg.status==='failed');
+  if(stale) {
     // The verified upload survived even if the model call was interrupted.
     await db.prepare(`UPDATE matrix_recording_segments SET status='failed',error=?,updated_at=?
       WHERE recording_id=? AND seq=? AND status='transcribing' AND updated_at=?`)
-      .bind(FREE_WAIT,Date.now(),row.id,seq,seg.updated_at).run();
+      .bind(row.lecture?FREE_WAIT:'转写没有完成',Date.now(),row.id,seq,seg.updated_at).run();
   }
   if(row.lecture&&seg.bytes!==bytes.length)throw fail(409,'SEGMENT_CONFLICT','录音长度不一致');
   if(seg.status==='recording') {
@@ -347,6 +351,9 @@ async function putSegment(db,request,env,origin,owner,row,seq,existing) {
       if(staged&&row.mode!=='note')return {row,segments:[{...seg,...settled}]};
     }
   }
+  if(redo&&!await retranscribe(db,env,owner,row,seg,type,{
+    activity,googleEmpty:request.headers.get('x-segment-speech-result')==='empty',silent:level!==null&&rms<SILENCE_RMS,
+  }))return load(db,owner,row.id);
   const saved=await load(db,owner,row.id);
   if(saved.segments.some(item=>item.seq===seq&&['recording','transcribing'].includes(item.status)))
     throw fail(409,'SEGMENT_BUSY','这一段正在识别');
@@ -384,6 +391,13 @@ function incompleteDiary(transcript,activity,endMs,duration) {
     Number.isFinite(endMs)&&endMs>0&&activity.endMs-endMs>2500;
 }
 
+// 用网站已存的那份原声重转。和别的请求抢时只有一个能领到；三次都没转成就停在「失败」，卡片上能点重试。
+async function retranscribe(db,env,owner,row,seg,type,options) {
+  const claim=await claimSegment(db,row.id,seg.seq);
+  if(!claim)return true;
+  const audio=await requireAudioStore(env);
+  return settleSegment(db,env,owner,row,{...seg,claimedAttempts:claim},()=>audio.get(seg.audio_key,seg.bytes),row.audio_type||type,options);
+}
 // 所有上传、补传和重试都先占住分段。Google 已有原话或明确判空时不用再转。
 async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googleEmpty=false,silent=false,activity=null}={}) {
   let transcript='',model=null,error=null,endMs=null;
