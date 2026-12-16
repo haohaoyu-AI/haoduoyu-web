@@ -22758,10 +22758,18 @@ function calendarDate(value) {
 }
 function parts(value) {
   if (typeof value !== "string") return null;
+  const hit2 = partsMemo.get(value);
+  if (hit2 !== void 0) return hit2;
+  const result = splitParts(value);
+  if (partsMemo.size >= 5e3) partsMemo.clear();
+  partsMemo.set(value, result);
+  return result;
+}
+function splitParts(value) {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (!match || !calendarDate(match[1]) || +match[2] > 23 || +match[3] > 59 || +match[4] > 59 || match[5] !== "Z" && (+match[5].slice(1, 3) > 23 || +match[5].slice(4, 6) > 59)) return null;
   const stamp4 = Date.parse(value);
-  return Number.isFinite(stamp4) ? Object.fromEntries(clock3.formatToParts(stamp4).map((part) => [part.type, part.value])) : null;
+  return Number.isFinite(stamp4) ? Object.freeze(Object.fromEntries(clock3.formatToParts(stamp4).map((part) => [part.type, part.value]))) : null;
 }
 function day6(value) {
   if (calendarDate(value)) return value;
@@ -22824,8 +22832,15 @@ function quantile(sorted, fraction) {
 }
 function enrichArticles(data3 = {}, { account: account3, baselineData } = {}) {
   const articles = array(data3.articles).filter((article) => article && (account3 === void 0 || article.account === account3));
+  const snapshotsByArticle = /* @__PURE__ */ new Map();
+  for (const snapshot of array(data3.snapshots)) {
+    if (!snapshot) continue;
+    const key = id(snapshot.article_id), list2 = snapshotsByArticle.get(key);
+    if (list2) list2.push(snapshot);
+    else snapshotsByArticle.set(key, [snapshot]);
+  }
   const rows2 = articles.map((article) => {
-    const sample24h = select24hSnapshot(data3.snapshots, article.id);
+    const sample24h = select24hSnapshot(snapshotsByArticle.get(id(article.id)) || [], article.id);
     return {
       ...article,
       sample24h,
@@ -22962,7 +22977,7 @@ function buildOverview(data3 = {}, options3 = {}) {
   const conclusion = weeklyConclusion(data3.reports, account3, bounds, week2);
   return { account: account3 ?? null, week: week2, range: range2, ...bounds, rows: rows2, previousRows, current: current4, previous, changes, trend, alerts, summary: summary3, conclusion };
 }
-var array, id, compare, clock3, nonnegative, rate, validAge, selectSample24h;
+var array, id, compare, clock3, partsMemo, nonnegative, rate, validAge, selectSample24h;
 var init_review_analytics = __esm({
   "shared/review-analytics.mjs"() {
     init_review_publish_state();
@@ -22970,6 +22985,7 @@ var init_review_analytics = __esm({
     id = (value) => String(value ?? "");
     compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
     clock3 = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    partsMemo = /* @__PURE__ */ new Map();
     nonnegative = (value) => {
       const n = finiteNumber(value);
       return n !== null && n >= 0 ? n : null;
@@ -23666,11 +23682,19 @@ function calendarDate2(date2) {
 }
 function shanghaiParts(value) {
   if (typeof value !== "string") return null;
+  const hit2 = shanghaiMemo.get(value);
+  if (hit2 !== void 0) return hit2;
+  const result = splitShanghai(value);
+  if (shanghaiMemo.size >= 5e3) shanghaiMemo.clear();
+  shanghaiMemo.set(value, result);
+  return result;
+}
+function splitShanghai(value) {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (!match || !calendarDate2(match[1]) || Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4] || 0) > 59 || match[6] !== "Z" && (Number(match[6].slice(1, 3)) > 23 || Number(match[6].slice(4, 6)) > 59)) return null;
   const stamp4 = Date.parse(value);
   if (!Number.isFinite(stamp4)) return null;
-  return Object.fromEntries(shanghaiClock.formatToParts(stamp4).map((part) => [part.type, part.value]));
+  return Object.freeze(Object.fromEntries(shanghaiClock.formatToParts(stamp4).map((part) => [part.type, part.value])));
 }
 function day7(value) {
   if (typeof value !== "string") return "";
@@ -23897,7 +23921,7 @@ function periodsFor(data3 = {}, type = "daily") {
   }
   return [...periods.values()].sort((a, b) => b.end.localeCompare(a.end) || b.start.localeCompare(a.start));
 }
-var SNAPSHOT_NUMBERS, SNAPSHOT_JSON, SUM_FIELDS, AVG_FIELDS, shanghaiClock;
+var SNAPSHOT_NUMBERS, SNAPSHOT_JSON, SUM_FIELDS, AVG_FIELDS, shanghaiClock, shanghaiMemo;
 var init_review_data = __esm({
   "web/core/review-data.mjs"() {
     SNAPSHOT_NUMBERS = [
@@ -23919,6 +23943,7 @@ var init_review_data = __esm({
     SUM_FIELDS = ["impressions", "fan_impressions", "reads", "fan_reads", "likes", "comments", "reposts", "shares", "favorites", "revenue"];
     AVG_FIELDS = ["ctr", "completion_rate", "avg_read_seconds"];
     shanghaiClock = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    shanghaiMemo = /* @__PURE__ */ new Map();
   }
 });
 
