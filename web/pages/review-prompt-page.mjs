@@ -70,8 +70,8 @@ function charCountLabel(content) {
   const chars = String(content || '').replace(/\s+/g, '').length;
   return chars ? `约 ${chars.toLocaleString('zh-CN')} 字` : '';
 }
-function copyButton(action, id = '') {
-  const marker = id ? ` data-prompt-id="${e(id)}"` : '';
+function copyButton(action, id = '', block = '') {
+  const marker = (id ? ` data-prompt-id="${e(id)}"` : '') + (block ? ` data-prompt-block="${e(block)}"` : '');
   return `<button type="button" class="btn" data-review-action="${action}"${marker}>复制完整提示词</button>`;
 }
 function card(title, note, time, content, action, key = '') {
@@ -101,8 +101,9 @@ function displayedPrompts(data) {
   });
   // AI 诊断 was retired (2026-11-21); its stored prompt stays in the database but is no longer shown.
   const shown = new Set(prompts.map(row => String(row.content_md || '').trim()));
+  // index 是这段在本手册里的第几段：复制时按「手册 + 第几段」找，同名的两段不会认错。
   const extras = (data.playbooks || []).flatMap(book => playbookPromptBlocks(book.content_md)
-    .filter(block => !shown.has(block.content)).map(block => ({...block, book})));
+    .map((block, index) => ({...block, book, index})).filter(block => !shown.has(block.content)));
   return {prompts,extras};
 }
 export function promptPageUpdateRows(data) {
@@ -115,7 +116,8 @@ export function renderPromptPage(data, vm) {
     [prompt.title, 'v' + prompt.version, scopeLabel(prompt.scope)].filter(Boolean).join(' · '),
     [reviewDateTime(prompt.created_at) || '未记录', reviewDateTime(prompt.updated_at)],
     prompt.content_md || '', copyButton('copy-prompt', prompt.id), prompt.prompt_key));
-  for (const block of extras) cards.push(card(block.title, '规则手册中的提示词', '', block.content, copyButton('copy-prompt-block')));
+  for (const block of extras) cards.push(card(block.title, '规则手册中的提示词', '', block.content, copyButton('copy-prompt-block', '',
+    `${block.book.id}:${block.index}`)));
   const parts = [
     prompts.length ? `独立版本 ${prompts.length} 份` : '',
     extras.length ? `规则手册内置 ${extras.length} 份` : ''

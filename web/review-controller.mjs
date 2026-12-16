@@ -429,36 +429,49 @@ async function copyPromptText(button, text) {
     if (status?.isConnected) status.textContent = error.message || '复制失败，请从页面上的全文手动复制。';
   } finally { if (button.isConnected) button.disabled = false; }
 }
-// 摆着的是手机里那份、还在和网站核对：等核对完（状态处转一下小鱼）再复制，复制到的才是网站上现在的；核对没成就不复制。
-async function afterReviewCheck(button) {
-  if (!unconfirmedReviewCopies.has(data)) return true;
-  const status = button.closest('.review-prompt-card')?.querySelector('[data-prompt-copy-status]');
+// 摆着的是手机里那份、还在和网站核对：等核对完（状态处转一下小鱼）再复制，复制到的才是网站上现在的。
+// 核对完页面可能整块重画过，relocate() 找回新画出来的那个按钮；核对没成、找不到或找到不止一个，都不复制，提示写在新按钮旁。
+const promptCopyStatus = button => button?.closest('.review-prompt-card, .review-current-prompt')?.querySelector('[data-prompt-copy-status]');
+function tellPromptCopy(button, message) {
+  const status = promptCopyStatus(button);
+  if (status?.isConnected) status.textContent = message; else import('./ui/toast.mjs').then(({toast}) => toast(message, true)).catch(() => {});
+}
+async function afterReviewCheck(button, relocate) {
+  if (!unconfirmedReviewCopies.has(data)) return button;
+  const status = promptCopyStatus(button), account = vm.account;
   button.disabled = true;
   if (status) { status.textContent = '正在核对最新内容…'; status.classList.add('hdy-wait'); }
   while (reviewCheck && unconfirmedReviewCopies.has(data)) await reviewCheck;
-  const ok = !unconfirmedReviewCopies.has(data);
-  if (button.isConnected) button.disabled = false;
-  status?.classList.remove('hdy-wait');
-  if (status) status.textContent = ok ? '' : '还没和网站核对上，请稍后再复制。';
-  return ok;
+  button.disabled = false; status?.classList.remove('hdy-wait');
+  if (status) status.textContent = '';
+  const now = button.isConnected ? button : relocate();
+  if (unconfirmedReviewCopies.has(data)) { tellPromptCopy(now || button, '还没和网站核对上，请稍后再复制。'); return null; }
+  if (!now || vm.account !== account) { tellPromptCopy(now || button, '提示词刚更新过，请重新点一下复制。'); return null; }
+  return now;
 }
-/** 核对完页面可能整块重画过：按提示词编号或标题找回新画出来的那个按钮。 */
-function samePromptButton(button, action, title) {
-  if (button.isConnected) return button;
-  return [...(root()?.querySelectorAll(`[data-review-action="${action}"]`) || [])].find(next => action === 'copy-prompt' ?
-    next.dataset.promptId === button.dataset.promptId : next.closest('.review-prompt-card')?.querySelector('h2')?.textContent === title) || null;
-}
+const promptButtons = action => [...(root()?.querySelectorAll(`[data-review-action="${action}"]`) || [])];
 async function copyPromptBlock(button) {
-  const title = button.closest('.review-prompt-card')?.querySelector('h2')?.textContent;
-  if (!await afterReviewCheck(button)) return;
-  button = samePromptButton(button, 'copy-prompt-block', title);
+  const place = button.dataset.promptBlock;
+  const matches = () => promptButtons('copy-prompt-block').filter(next => next.dataset.promptBlock === place);
+  button = await afterReviewCheck(button, () => { const found = place ? matches() : []; return found.length === 1 ? found[0] : null; });
   if (button) await copyPromptText(button, button.closest('.review-prompt-card')?.querySelector('pre')?.textContent || '');
 }
 async function copyPromptButton(button) {
-  if (!await afterReviewCheck(button)) return;
-  button = samePromptButton(button, 'copy-prompt');
+  const id = String(button.dataset.promptId), account = vm.account;
+  // 升了新版（编号变了）就按同一范围、同一种提示词找新版，只有一份才用。
+  const before = currentPrompts(data.prompts,account).find(row => String(row.id) === id);
+  const newest = () => {
+    const rows = currentPrompts(data.prompts,account);
+    if (rows.some(row => String(row.id) === id)) return id;
+    const same = before ? rows.filter(row => row.scope === before.scope && row.prompt_key === before.prompt_key) : [];
+    return same.length === 1 ? String(same[0].id) : '';
+  };
+  button = await afterReviewCheck(button, () => {
+    const next = newest(), found = next ? promptButtons('copy-prompt').filter(node => node.dataset.promptId === next) : [];
+    return found.length === 1 ? found[0] : null;
+  });
   if (!button) return;
-  const status = button.closest('.review-prompt-card, .review-current-prompt')?.querySelector('[data-prompt-copy-status]');
+  const status = promptCopyStatus(button);
   button.disabled = true;
   if (status) status.textContent = '正在复制…';
   try {

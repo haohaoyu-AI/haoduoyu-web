@@ -2,6 +2,7 @@ import {frontendSource} from './frontend-client.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
+import {renderPromptPage} from '../web/pages/review-prompt-page.mjs';
 
 // 2026-12-17 内容复盘第二次打开：先画手机里存的上次那份，不等网络；后台问修改号，没变不读整份，变了再读、重画。
 // 合成数据；没有 indexedDB 时副本存在这次打开的内存里，换 sessionEpoch 当作「重开」。
@@ -170,4 +171,42 @@ test('退出登录后，等着存的副本不再写回去', async () => {
   void c.run('loadContentReview(beginPageRequests())');
   await kept();
   assert.equal(c.run('vm.loading'), true, 'nothing was written back after sign-out');
+});
+
+test('手册里两段同名的提示词：按「手册 + 第几段」区分，重开后点第二段复制到的是第二段；认不准就不复制', async () => {
+  const page = renderPromptPage({prompts:[], playbooks:[{id:'b1', content_md:'## 写文提示词\n第一段正文\n## 写文提示词\n第二段正文'}]}, {});
+  assert.deepEqual([...page.matchAll(/data-prompt-block="([^"]+)"/g)].map(m => m[1]), ['b1:0', 'b1:1']);
+  const c = client();
+  await c.run('loadContentReview(beginPageRequests())');
+  await kept();
+  c.reopen();
+  c.run("globalThis.__revision=2; globalThis.__hold=()=>true");
+  const opening = c.run('loadContentReview(beginPageRequests())');
+  await kept();
+  // 核对完页面整块重画：旧按钮不在了，新页面上两段同名。
+  c.run(`globalThis.__mkCard=(block,text)=>{ const status={textContent:'',isConnected:true,classList:{add(){},remove(){}}};
+      const node={querySelector:s=>s==='pre'?{textContent:text}:s==='h2'?{textContent:'写文提示词'}:status, status};
+      return {dataset:{promptBlock:block},disabled:false,isConnected:true,closest:()=>node,card:node}; };
+    globalThis.__old={dataset:{promptBlock:'b1:1'},disabled:false,isConnected:true,
+      closest:()=>({querySelector:s=>s==='pre'?{textContent:'第二段旧正文'}:{textContent:'',classList:{add(){},remove(){}}}})};
+    globalThis.__fresh=[__mkCard('b1:0','第一段正文'),__mkCard('b1:1','第二段正文')];
+    globalThis.__root.querySelectorAll=s=>s.includes('copy-prompt-block')?globalThis.__fresh:[];`);
+  const copying = c.run('copyPromptBlock(globalThis.__old)');
+  await kept();
+  c.run('globalThis.__old.isConnected=false; globalThis.__hold=()=>false'); c.release();
+  await opening; await copying;
+  assert.deepEqual(c.copied, ['第二段正文']);
+  // 认不准（同一个位置出现两次）：不复制，提示重新点。
+  c.reopen();
+  c.run("globalThis.__revision=3; globalThis.__hold=()=>true; globalThis.__old.isConnected=true");
+  const again = c.run('loadContentReview(beginPageRequests())');
+  await kept();
+  c.run("globalThis.__fresh=[globalThis.__fresh[1], globalThis.__fresh[1]]; globalThis.__fresh[0].card.status.textContent=''");
+  const second = c.run('copyPromptBlock(globalThis.__old)');
+  await kept();
+  c.run('globalThis.__old.isConnected=false; globalThis.__hold=()=>false'); c.release();
+  await again; await second;
+  assert.equal(c.copied.length, 1, 'an ambiguous match copies nothing');
+  // 认不准时提示走页面底部的小条（这里没有页面）；新按钮旁不会写「已复制」。
+  assert.equal(c.run('globalThis.__fresh[0].card.status.textContent'), '');
 });

@@ -140,6 +140,10 @@ var init_dom = __esm({
 });
 
 // web/ui/toast.mjs
+var toast_exports = {};
+__export(toast_exports, {
+  toast: () => toast
+});
 function toast(message2, error2 = false, once = false, signal) {
   if (signal?.aborted) return;
   if (once && Array.from($("#toasts").children).some((node5) => node5.textContent === message2)) return;
@@ -24979,8 +24983,8 @@ function charCountLabel(content2) {
   const chars = String(content2 || "").replace(/\s+/g, "").length;
   return chars ? `约 ${chars.toLocaleString("zh-CN")} 字` : "";
 }
-function copyButton(action, id2 = "") {
-  const marker = id2 ? ` data-prompt-id="${e(id2)}"` : "";
+function copyButton(action, id2 = "", block = "") {
+  const marker = (id2 ? ` data-prompt-id="${e(id2)}"` : "") + (block ? ` data-prompt-block="${e(block)}"` : "");
   return `<button type="button" class="btn" data-review-action="${action}"${marker}>复制完整提示词</button>`;
 }
 function card3(title, note, time3, content2, action, key = "") {
@@ -24999,7 +25003,7 @@ function displayedPrompts(data3) {
     return Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0) || (ai2 < 0 ? order.length : ai2) - (bi < 0 ? order.length : bi) || String(a.prompt_key).localeCompare(String(b.prompt_key), "zh");
   });
   const shown2 = new Set(prompts.map((row) => String(row.content_md || "").trim()));
-  const extras = (data3.playbooks || []).flatMap((book2) => playbookPromptBlocks(book2.content_md).filter((block) => !shown2.has(block.content)).map((block) => ({ ...block, book: book2 })));
+  const extras = (data3.playbooks || []).flatMap((book2) => playbookPromptBlocks(book2.content_md).map((block, index) => ({ ...block, book: book2, index })).filter((block) => !shown2.has(block.content)));
   return { prompts, extras };
 }
 function promptPageUpdateRows(data3) {
@@ -25016,7 +25020,11 @@ function renderPromptPage(data3, vm2) {
     copyButton("copy-prompt", prompt.id),
     prompt.prompt_key
   ));
-  for (const block of extras) cards.push(card3(block.title, "规则手册中的提示词", "", block.content, copyButton("copy-prompt-block")));
+  for (const block of extras) cards.push(card3(block.title, "规则手册中的提示词", "", block.content, copyButton(
+    "copy-prompt-block",
+    "",
+    `${block.book.id}:${block.index}`
+  )));
   const parts2 = [
     prompts.length ? `独立版本 ${prompts.length} 份` : "",
     extras.length ? `规则手册内置 ${extras.length} 份` : ""
@@ -26763,36 +26771,59 @@ async function copyPromptText(button3, text) {
     if (button3.isConnected) button3.disabled = false;
   }
 }
-async function afterReviewCheck(button3) {
-  if (!unconfirmedReviewCopies.has(data2)) return true;
-  const status = button3.closest(".review-prompt-card")?.querySelector("[data-prompt-copy-status]");
+function tellPromptCopy(button3, message2) {
+  const status = promptCopyStatus(button3);
+  if (status?.isConnected) status.textContent = message2;
+  else Promise.resolve().then(() => (init_toast(), toast_exports)).then(({ toast: toast3 }) => toast3(message2, true)).catch(() => {
+  });
+}
+async function afterReviewCheck(button3, relocate) {
+  if (!unconfirmedReviewCopies.has(data2)) return button3;
+  const status = promptCopyStatus(button3), account3 = vm.account;
   button3.disabled = true;
   if (status) {
     status.textContent = "正在核对最新内容…";
     status.classList.add("hdy-wait");
   }
   while (reviewCheck && unconfirmedReviewCopies.has(data2)) await reviewCheck;
-  const ok = !unconfirmedReviewCopies.has(data2);
-  if (button3.isConnected) button3.disabled = false;
+  button3.disabled = false;
   status?.classList.remove("hdy-wait");
-  if (status) status.textContent = ok ? "" : "还没和网站核对上，请稍后再复制。";
-  return ok;
-}
-function samePromptButton(button3, action, title) {
-  if (button3.isConnected) return button3;
-  return [...root2()?.querySelectorAll(`[data-review-action="${action}"]`) || []].find((next) => action === "copy-prompt" ? next.dataset.promptId === button3.dataset.promptId : next.closest(".review-prompt-card")?.querySelector("h2")?.textContent === title) || null;
+  if (status) status.textContent = "";
+  const now = button3.isConnected ? button3 : relocate();
+  if (unconfirmedReviewCopies.has(data2)) {
+    tellPromptCopy(now || button3, "还没和网站核对上，请稍后再复制。");
+    return null;
+  }
+  if (!now || vm.account !== account3) {
+    tellPromptCopy(now || button3, "提示词刚更新过，请重新点一下复制。");
+    return null;
+  }
+  return now;
 }
 async function copyPromptBlock(button3) {
-  const title = button3.closest(".review-prompt-card")?.querySelector("h2")?.textContent;
-  if (!await afterReviewCheck(button3)) return;
-  button3 = samePromptButton(button3, "copy-prompt-block", title);
+  const place2 = button3.dataset.promptBlock;
+  const matches3 = () => promptButtons("copy-prompt-block").filter((next) => next.dataset.promptBlock === place2);
+  button3 = await afterReviewCheck(button3, () => {
+    const found = place2 ? matches3() : [];
+    return found.length === 1 ? found[0] : null;
+  });
   if (button3) await copyPromptText(button3, button3.closest(".review-prompt-card")?.querySelector("pre")?.textContent || "");
 }
 async function copyPromptButton(button3) {
-  if (!await afterReviewCheck(button3)) return;
-  button3 = samePromptButton(button3, "copy-prompt");
+  const id2 = String(button3.dataset.promptId), account3 = vm.account;
+  const before = currentPrompts(data2.prompts, account3).find((row) => String(row.id) === id2);
+  const newest3 = () => {
+    const rows2 = currentPrompts(data2.prompts, account3);
+    if (rows2.some((row) => String(row.id) === id2)) return id2;
+    const same3 = before ? rows2.filter((row) => row.scope === before.scope && row.prompt_key === before.prompt_key) : [];
+    return same3.length === 1 ? String(same3[0].id) : "";
+  };
+  button3 = await afterReviewCheck(button3, () => {
+    const next = newest3(), found = next ? promptButtons("copy-prompt").filter((node4) => node4.dataset.promptId === next) : [];
+    return found.length === 1 ? found[0] : null;
+  });
   if (!button3) return;
-  const status = button3.closest(".review-prompt-card, .review-current-prompt")?.querySelector("[data-prompt-copy-status]");
+  const status = promptCopyStatus(button3);
   button3.disabled = true;
   if (status) status.textContent = "正在复制…";
   try {
@@ -27054,7 +27085,7 @@ function onArticleSearch(event) {
     if (!vm.loading && !vm.error) paintContentReviewPage();
   }, 200);
 }
-var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
+var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
 var init_review_controller = __esm({
   "web/review-controller.mjs"() {
     init_review_ai_controller();
@@ -27106,6 +27137,8 @@ var init_review_controller = __esm({
     promptTitleOf = (el3) => el3.closest(".review-prompt-card")?.querySelector("h2")?.textContent || "";
     placeName = (el3, extra) => `${typeof el3.className === "string" ? el3.className : ""}|${extra(el3)}`;
     reviewJustPainted = false;
+    promptCopyStatus = (button3) => button3?.closest(".review-prompt-card, .review-current-prompt")?.querySelector("[data-prompt-copy-status]");
+    promptButtons = (action) => [...root2()?.querySelectorAll(`[data-review-action="${action}"]`) || []];
     ARTICLE_VIEW_KEY = "haoduoyu-review-article-view";
     ARTICLE_DENSITY_KEY = "haoduoyu-review-article-density";
   }
