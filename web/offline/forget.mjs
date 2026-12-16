@@ -2,8 +2,6 @@ import {localCopies} from '../core/local-first.mjs';
 
 // 碎碎念另外存的那份网站答复（notes-phone-copy.mjs），身份失效时一起删。
 export const NOTE_COPIES = 'notes/';
-// 内容复盘上次读到的那份（review-controller.mjs），同样随时能从网站再读到。
-export const REVIEW_COPIES = 'review/';
 
 const settled = row => ['acked', 'done', 'archived'].includes(row.status);
 /**
@@ -14,7 +12,6 @@ const settled = row => ['acked', 'done', 'archived'].includes(row.status);
 export async function dropReadCopies(db, scope = null) {
   const ours = row => scope === null || row.scope === scope;
   await localCopies.clear(NOTE_COPIES);
-  await localCopies.clear(REVIEW_COPIES);
   await db.transaction(['entities', 'outbox', 'conflicts', 'meta'], 'readwrite', async tx => {
     const [entities, outbox, conflicts, meta] = await Promise.all(['entities', 'outbox', 'conflicts', 'meta'].map(store => tx.getAll(store)));
     const waiting = new Set([...outbox.filter(row => ours(row) && !settled(row)).map(row => row.entity_id),

@@ -1,4 +1,3 @@
-import { forgetSession } from "./core/saved-session.mjs";
 import {openFloatingWorkbench} from "./floating-workbench.mjs";
 import {deleteUnscheduledTodo,pickUnscheduledTodoDate,quickScheduleUnscheduledTodo,scheduleUnscheduledTodo} from "./pages/unscheduled-todos.mjs";
 import {setUnscheduledTodoDue,setUnscheduledTodoPeriod,setUnscheduledTodoRepeat,toggleUnscheduledTodoPanel} from "./pages/unscheduled-todos.mjs";
@@ -58,8 +57,6 @@ function actionKeyHelp({ target }) {
 }
 async function actionLogout({}) {
   await api("/auth/logout", { method: "POST" });
-  // 退出了就别再按这个身份先画页面（controller 的 openFromPhone）。
-  forgetSession();
   state.me = null;
   renderLogin();
 }
