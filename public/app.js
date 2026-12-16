@@ -140,6 +140,10 @@ var init_dom = __esm({
 });
 
 // web/ui/toast.mjs
+var toast_exports = {};
+__export(toast_exports, {
+  toast: () => toast
+});
 function toast(message2, error2 = false, once = false, signal) {
   if (signal?.aborted) return;
   if (once && Array.from($("#toasts").children).some((node5) => node5.textContent === message2)) return;
@@ -5341,6 +5345,7 @@ var init_conflict_draft_guards = __esm({
 async function dropReadCopies(db, scope = null) {
   const ours = (row) => scope === null || row.scope === scope;
   await localCopies.clear(NOTE_COPIES);
+  await localCopies.clear(REVIEW_COPIES);
   await db.transaction(["entities", "outbox", "conflicts", "meta"], "readwrite", async (tx) => {
     const [entities, outbox2, conflicts, meta] = await Promise.all(["entities", "outbox", "conflicts", "meta"].map((store) => tx.getAll(store)));
     const waiting2 = /* @__PURE__ */ new Set([
@@ -5354,11 +5359,12 @@ async function dropReadCopies(db, scope = null) {
     }
   });
 }
-var NOTE_COPIES, settled;
+var NOTE_COPIES, REVIEW_COPIES, settled;
 var init_forget = __esm({
   "web/offline/forget.mjs"() {
     init_local_first();
     NOTE_COPIES = "notes/";
+    REVIEW_COPIES = "review/";
     settled = (row) => ["acked", "done", "archived"].includes(row.status);
   }
 });
@@ -25330,8 +25336,8 @@ function charCountLabel(content2) {
   const chars = String(content2 || "").replace(/\s+/g, "").length;
   return chars ? `约 ${chars.toLocaleString("zh-CN")} 字` : "";
 }
-function copyButton(action, id2 = "") {
-  const marker = id2 ? ` data-prompt-id="${e(id2)}"` : "";
+function copyButton(action, id2 = "", block = "") {
+  const marker = (id2 ? ` data-prompt-id="${e(id2)}"` : "") + (block ? ` data-prompt-block="${e(block)}"` : "");
   return `<button type="button" class="btn" data-review-action="${action}"${marker}>复制完整提示词</button>`;
 }
 function card3(title, note, time3, content2, action, key = "") {
@@ -25350,7 +25356,7 @@ function displayedPrompts(data3) {
     return Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0) || (ai2 < 0 ? order.length : ai2) - (bi < 0 ? order.length : bi) || String(a.prompt_key).localeCompare(String(b.prompt_key), "zh");
   });
   const shown2 = new Set(prompts.map((row) => String(row.content_md || "").trim()));
-  const extras = (data3.playbooks || []).flatMap((book2) => playbookPromptBlocks(book2.content_md).filter((block) => !shown2.has(block.content)).map((block) => ({ ...block, book: book2 })));
+  const extras = (data3.playbooks || []).flatMap((book2) => playbookPromptBlocks(book2.content_md).map((block, index) => ({ ...block, book: book2, index })).filter((block) => !shown2.has(block.content)));
   return { prompts, extras };
 }
 function promptPageUpdateRows(data3) {
@@ -25367,7 +25373,11 @@ function renderPromptPage(data3, vm2) {
     copyButton("copy-prompt", prompt.id),
     prompt.prompt_key
   ));
-  for (const block of extras) cards.push(card3(block.title, "规则手册中的提示词", "", block.content, copyButton("copy-prompt-block")));
+  for (const block of extras) cards.push(card3(block.title, "规则手册中的提示词", "", block.content, copyButton(
+    "copy-prompt-block",
+    "",
+    `${block.book.id}:${block.index}`
+  )));
   const parts2 = [
     prompts.length ? `独立版本 ${prompts.length} 份` : "",
     extras.length ? `规则手册内置 ${extras.length} 份` : ""
@@ -26668,6 +26678,44 @@ var init_ai_settings_controller = __esm({
 });
 
 // web/review-controller.mjs
+function reviewReadFailed() {
+  reviewBehind = true;
+  answeredFromPhone();
+}
+function reviewReadDone() {
+  if (reviewBehind) {
+    reviewBehind = false;
+    markPageBehind(false);
+  }
+}
+async function readReviewCopy(me, account3) {
+  const key = reviewCopyKey(me, account3);
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, 400, []);
+  });
+  const [copy, tags] = await Promise.race([Promise.all([localCopies.get(key), localCopies.get(key + "#tags")]), late]).catch(() => []).finally(() => clearTimeout(timer));
+  if (copy?.format !== REVIEW_COPY_FORMAT || !copy.data?.loadedAt || !Array.isArray(copy.data.articles)) return null;
+  const saved = { ...normalizeReviewData(), ...copy.data };
+  if (copy.playbooksRead) Object.defineProperty(saved, "playbooksRead", { value: copy.playbooksRead });
+  unconfirmedReviewCopies.add(saved);
+  return { data: saved, tags: tags && typeof tags === "object" && Array.isArray(tags.dimensions) ? tags : null };
+}
+function keepReviewCopy(me, account3, read2, still) {
+  if (!me || !read2?.loadedAt) return;
+  const keep = () => still() && void localCopies.put(reviewCopyKey(me, account3), {
+    format: REVIEW_COPY_FORMAT,
+    data: { ...read2 },
+    playbooksRead: read2.playbooksRead
+  }).catch(() => {
+  });
+  if (typeof requestIdleCallback === "function") requestIdleCallback(keep, { timeout: 3e3 });
+  else setTimeout(keep, 200);
+}
+function keepReviewTagsCopy(me, account3, tags, still) {
+  if (me && still()) void localCopies.put(reviewCopyKey(me, account3) + "#tags", tags).catch(() => {
+  });
+}
 function staleRead(message2 = "复盘资料在读取时发生变化，请重新读取。") {
   return Object.assign(new Error(message2), { code: "READ_REVISION_CHANGED" });
 }
@@ -26811,6 +26859,12 @@ function paintContentReviewPage() {
   const search = focused?.matches("[data-review-search]") ? focused : null;
   const open = new Set([...node4.querySelectorAll("[data-review-keep-open][open]")].map((el3) => el3.dataset.reviewKeepOpen));
   node4.innerHTML = renderContentReviewContent(data2, vm);
+  if (!reviewJustPainted && typeof requestAnimationFrame === "function") {
+    reviewJustPainted = true;
+    requestAnimationFrame(() => {
+      reviewJustPainted = false;
+    });
+  }
   for (const details of node4.querySelectorAll("[data-review-keep-open]")) {
     details.open = open.has(details.dataset.reviewKeepOpen);
   }
@@ -26826,10 +26880,59 @@ function paintContentReviewPage() {
   for (const child of node4.children) if (child !== dialog?.parentElement && dialog) child.inert = true;
   if (dialog) dialog.querySelector(".review-drawer-close")?.focus({ preventScroll: true });
 }
+function placeOf(scope, el3, extra) {
+  const name = placeName(el3, extra);
+  let index = 0;
+  for (const node4 of scope.getElementsByTagName(el3.tagName)) {
+    if (node4 === el3) return { tag: el3.tagName, name, index };
+    if (placeName(node4, extra) === name) index++;
+  }
+}
+function findPlace(scope, { tag: tag2, name, index }, extra) {
+  let seen = 0;
+  for (const node4 of scope.getElementsByTagName(tag2)) if (placeName(node4, extra) === name && seen++ === index) return node4;
+  return null;
+}
+function keepReviewPlace(paint6) {
+  if (reviewJustPainted) {
+    paint6();
+    return;
+  }
+  const node4 = root2(), top = window.scrollY, left = window.scrollX, plain2 = () => "";
+  const kept = [
+    ...[...node4.querySelectorAll("*")].filter((el3) => el3.scrollLeft || el3.scrollTop).map((el3) => [placeOf(node4, el3, plain2), plain2, { x: el3.scrollLeft, y: el3.scrollTop }]),
+    ...[...node4.querySelectorAll("details")].map((el3) => [placeOf(node4, el3, summaryOf), summaryOf, { open: el3.open }]),
+    ...[...node4.querySelectorAll(".review-prompt-source")].map((el3) => [
+      placeOf(node4, el3, promptTitleOf),
+      promptTitleOf,
+      { folded: el3.classList.contains("is-folded") }
+    ])
+  ];
+  paint6();
+  const after = root2();
+  if (!after) return;
+  for (const [place2, extra, was] of kept) {
+    const el3 = findPlace(after, place2, extra);
+    if (!el3) continue;
+    if (was.open !== void 0 && el3.open !== was.open) el3.open = was.open;
+    if (was.x !== void 0) {
+      el3.scrollLeft = was.x;
+      el3.scrollTop = was.y;
+    }
+    if (was.folded === void 0 || el3.classList.contains("is-folded") === was.folded) continue;
+    el3.classList.toggle("is-folded", was.folded);
+    const toggle = el3.nextElementSibling?.matches('[data-review-action="toggle-prompt"]') ? el3.nextElementSibling : null;
+    if (toggle) {
+      toggle.textContent = was.folded ? "展开全文" : "收起";
+      toggle.setAttribute("aria-expanded", String(!was.folded));
+    }
+  }
+  if (window.scrollY !== top || window.scrollX !== left) window.scrollTo({ top, left, behavior: "instant" });
+}
 async function loadContentReview(context) {
   registerEvents();
   const [{ apiNetwork: apiNetwork2 }, { state: state2, runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
-  const requested = route(), currentIdentity = `${runtime2.sessionEpoch}:${state2.me?.id || ""}:${requested.account}`;
+  const requested = route(), me = state2.me?.id || "", currentIdentity = `${runtime2.sessionEpoch}:${me}:${requested.account}`;
   if (identity4 !== currentIdentity) {
     clearTimeout(searchTimer2);
     if (identity4 && data2.loadedAt) accountViews.set(identity4, { data: data2, tags: vm.tags });
@@ -26840,24 +26943,44 @@ async function loadContentReview(context) {
     vm.tags = saved?.tags ?? null;
     identity4 = currentIdentity;
   }
+  const ticket3 = ++sequence4, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${me}:`;
+  const current4 = () => ticket3 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
+  const sameLogin = () => epoch === runtime2.sessionEpoch && (state2.me?.id || "") === me;
+  if (!data2.loadedAt && !context?.silent && me) {
+    const copy = await readReviewCopy(me, requested.account);
+    if (ticket3 !== sequence4 || identity4 !== currentIdentity) return;
+    if (copy && !data2.loadedAt) {
+      data2 = copy.data;
+      vm.tags ??= copy.tags;
+    }
+  }
   const shown2 = Boolean(data2.loadedAt);
   if (!context?.silent) {
     vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown2, error: "", stale: false };
     paintContentReviewPage();
   }
-  const ticket3 = ++sequence4, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${state2.me?.id || ""}:`;
-  const current4 = () => ticket3 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
   const read2 = (path) => apiNetwork2(path, context ? { context } : {});
   const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
   const readAi = () => void loadReviewAi(requested.account, { force: true, ...context?.controller ? { context } : {} });
-  void loadArticleTags(read2, requested.account, current4);
+  void loadArticleTags(read2, requested.account, current4, me, sameLogin);
+  let checked3, checking2;
+  if (unconfirmedReviewCopies.has(data2)) {
+    checking2 = reviewCheck = new Promise((resolve) => {
+      checked3 = resolve;
+    });
+    void countPageRead(() => checking2);
+  }
   try {
     if (shown2 && !context?.silent && data2.readRevision !== void 0) {
       const asking2 = revisionNow().catch(() => void 0);
       readAi();
       const now = await asking2;
       if (!current4()) return;
-      if (now === data2.readRevision) return;
+      if (now === data2.readRevision) {
+        unconfirmedReviewCopies.delete(data2);
+        reviewReadDone();
+        return;
+      }
     }
     const peer = [...accountViews].find(([key, view4]) => key.startsWith(session) && view4.data.playbooksRead)?.[1].data.playbooksRead;
     const reading = readContentReviewDataWithRetry(read2, requested.account, current4, peer ? { playbooks: peer, revisionNow } : {});
@@ -26867,6 +26990,8 @@ async function loadContentReview(context) {
     const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data2.readRevision && !vm.loading && !vm.error && !vm.stale;
     data2 = result;
     accountViews.set(identity4, { data: data2, tags: vm.tags });
+    keepReviewCopy(me, requested.account, result, sameLogin);
+    reviewReadDone();
     if (same3) return;
     syncViewFromRoute();
     paintContentReviewPage();
@@ -26874,11 +26999,13 @@ async function loadContentReview(context) {
   } catch (error2) {
     if (!current4()) return;
     if (error2.name === "AbortError") {
-      if (vm.loading) setTimeout(() => {
-        if (current4() && vm.loading) void reloadContentReview();
+      const waiting2 = () => vm.loading || unconfirmedReviewCopies.has(data2);
+      if (waiting2()) setTimeout(() => {
+        if (current4() && waiting2()) void reloadContentReview();
       });
       return;
     }
+    reviewReadFailed();
     if (shown2 && data2.loadedAt) {
       vm.loading = false;
       vm.stale = true;
@@ -26888,6 +27015,9 @@ async function loadContentReview(context) {
     vm.loading = false;
     vm.error = error2.message || "读取失败，请稍后重试。";
     paintContentReviewPage();
+  } finally {
+    checked3?.();
+    if (reviewCheck === checking2) reviewCheck = null;
   }
 }
 async function switchReviewAccount(next) {
@@ -26926,7 +27056,7 @@ function syncReviewAccountLinks(account3) {
     link.setAttribute("href", `?${url.searchParams.toString()}${url.hash}`);
   }
 }
-async function loadArticleTags(read2, account3, current4) {
+async function loadArticleTags(read2, account3, current4, me, still) {
   try {
     const tags = await read2("/review/ai/tags?account=" + encodeURIComponent(account3));
     if (!current4()) return;
@@ -26934,6 +27064,7 @@ async function loadArticleTags(read2, account3, current4) {
     const saved = accountViews.get(identity4);
     if (saved) saved.tags = next;
     if (JSON.stringify(next) === JSON.stringify(vm.tags)) return;
+    keepReviewTagsCopy(me, account3, next, still);
     vm.tags = next;
     if (!vm.loading) paintContentReviewPage();
   } catch (error2) {
@@ -26993,8 +27124,59 @@ async function copyPromptText(button3, text) {
     if (button3.isConnected) button3.disabled = false;
   }
 }
+function tellPromptCopy(button3, message2) {
+  const status = promptCopyStatus(button3);
+  if (status?.isConnected) status.textContent = message2;
+  else Promise.resolve().then(() => (init_toast(), toast_exports)).then(({ toast: toast3 }) => toast3(message2, true)).catch(() => {
+  });
+}
+async function afterReviewCheck(button3, relocate) {
+  if (!unconfirmedReviewCopies.has(data2)) return button3;
+  const status = promptCopyStatus(button3), account3 = vm.account;
+  button3.disabled = true;
+  if (status) {
+    status.textContent = "正在核对最新内容…";
+    status.classList.add("hdy-wait");
+  }
+  while (reviewCheck && unconfirmedReviewCopies.has(data2)) await reviewCheck;
+  button3.disabled = false;
+  status?.classList.remove("hdy-wait");
+  if (status) status.textContent = "";
+  const now = button3.isConnected ? button3 : relocate();
+  if (unconfirmedReviewCopies.has(data2)) {
+    tellPromptCopy(now || button3, "还没和网站核对上，请稍后再复制。");
+    return null;
+  }
+  if (!now || vm.account !== account3) {
+    tellPromptCopy(now || button3, "提示词刚更新过，请重新点一下复制。");
+    return null;
+  }
+  return now;
+}
+async function copyPromptBlock(button3) {
+  const place2 = button3.dataset.promptBlock;
+  const matches3 = () => promptButtons("copy-prompt-block").filter((next) => next.dataset.promptBlock === place2);
+  button3 = await afterReviewCheck(button3, () => {
+    const found = place2 ? matches3() : [];
+    return found.length === 1 ? found[0] : null;
+  });
+  if (button3) await copyPromptText(button3, button3.closest(".review-prompt-card")?.querySelector("pre")?.textContent || "");
+}
 async function copyPromptButton(button3) {
-  const status = button3.closest(".review-prompt-card, .review-current-prompt")?.querySelector("[data-prompt-copy-status]");
+  const id2 = String(button3.dataset.promptId), account3 = vm.account;
+  const before = currentPrompts(data2.prompts, account3).find((row) => String(row.id) === id2);
+  const newest3 = () => {
+    const rows2 = currentPrompts(data2.prompts, account3);
+    if (rows2.some((row) => String(row.id) === id2)) return id2;
+    const same3 = before ? rows2.filter((row) => row.scope === before.scope && row.prompt_key === before.prompt_key) : [];
+    return same3.length === 1 ? String(same3[0].id) : "";
+  };
+  button3 = await afterReviewCheck(button3, () => {
+    const next = newest3(), found = next ? promptButtons("copy-prompt").filter((node4) => node4.dataset.promptId === next) : [];
+    return found.length === 1 ? found[0] : null;
+  });
+  if (!button3) return;
+  const status = promptCopyStatus(button3);
   button3.disabled = true;
   if (status) status.textContent = "正在复制…";
   try {
@@ -27071,7 +27253,7 @@ function onReviewClick(event) {
     return;
   }
   if (target.dataset.reviewAction === "copy-prompt-block") {
-    void copyPromptText(target, target.closest(".review-prompt-card")?.querySelector("pre")?.textContent || "");
+    void copyPromptBlock(target);
     return;
   }
   if (target.dataset.reviewSecondary) {
@@ -27154,7 +27336,7 @@ function registerEvents() {
   if (registered4 || typeof document === "undefined") return;
   registered4 = true;
   watchReviewAi(() => {
-    if (root2() && !vm.loading) paintContentReviewPage();
+    if (root2() && !vm.loading) keepReviewPlace(paintContentReviewPage);
   });
   document.addEventListener("fullscreenchange", () => {
     const node4 = root2();
@@ -27256,7 +27438,7 @@ function onArticleSearch(event) {
     if (!vm.loading && !vm.error) paintContentReviewPage();
   }, 200);
 }
-var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_PAGE_AHEAD, route, searchTimer2, returnFocusId, returnScroll, aiContext, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
+var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
 var init_review_controller = __esm({
   "web/review-controller.mjs"() {
     init_review_ai_controller();
@@ -27265,6 +27447,9 @@ var init_review_controller = __esm({
     init_content_review();
     init_review_article_list();
     init_review_data();
+    init_local_first();
+    init_forget();
+    init_page_reads();
     resources = ["articles", "snapshots", "reports", "playbooks", "benchmark-accounts", "benchmark-articles", "notes", "account-health", "prompts/current"];
     data2 = normalizeReviewData(), sequence4 = 0, registered4 = false, identity4 = "";
     accountViews = /* @__PURE__ */ new Map();
@@ -27285,6 +27470,11 @@ var init_review_controller = __esm({
       error: ""
     };
     root2 = () => typeof document === "undefined" ? null : document.querySelector("#content-review");
+    REVIEW_COPY_FORMAT = 1;
+    reviewCopyKey = (me, account3) => `${REVIEW_COPIES}${REVIEW_COPY_FORMAT}/${me}/${account3}`;
+    unconfirmedReviewCopies = /* @__PURE__ */ new WeakSet();
+    reviewCheck = null;
+    reviewBehind = false;
     REVIEW_PAGE_AHEAD = 3;
     route = () => reviewRoute(location.href);
     returnFocusId = "", returnScroll = 0;
@@ -27296,6 +27486,12 @@ var init_review_controller = __esm({
         data2 = { ...data2, playbooks: data2.playbooks.map((item) => String(item.id) === String(saved.id) ? { ...item, ...saved } : item) };
       }
     });
+    summaryOf = (el3) => el3.querySelector(":scope > summary")?.textContent || "";
+    promptTitleOf = (el3) => el3.closest(".review-prompt-card")?.querySelector("h2")?.textContent || "";
+    placeName = (el3, extra) => `${typeof el3.className === "string" ? el3.className : ""}|${extra(el3)}`;
+    reviewJustPainted = false;
+    promptCopyStatus = (button3) => button3?.closest(".review-prompt-card, .review-current-prompt")?.querySelector("[data-prompt-copy-status]");
+    promptButtons = (action) => [...root2()?.querySelectorAll(`[data-review-action="${action}"]`) || []];
     ARTICLE_VIEW_KEY = "haoduoyu-review-article-view";
     ARTICLE_DENSITY_KEY = "haoduoyu-review-article-density";
   }
@@ -27680,7 +27876,7 @@ function openFromPhone(freshLogin) {
       open();
     }
   };
-  if (page === "diary") early.show();
+  if (!pagesByScope.includes(page)) early.show();
   return early;
 }
 async function readAccounts(me, kept) {
@@ -27870,7 +28066,7 @@ var init_controller = __esm({
     };
     phoneScope = () => getOfflineRuntime()?.state.scope || "";
     renderedScope = "";
-    localFirstPages = ["diary", "todos", "notes"], pagesByScope = ["todos", "notes"];
+    localFirstPages = ["diary", "todos", "notes", "review"], pagesByScope = ["todos", "notes"];
     openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
     stillUsable = (error2) => error2?.status === 429 || error2?.status >= 500 || error2?.notFromSite === true;
   }
@@ -28716,6 +28912,7 @@ async function openFloatingWorkbench() {
 }
 
 // web/actions.mjs
+init_saved_session();
 init_unscheduled_todos();
 init_unscheduled_todos();
 init_unscheduled_todos();
@@ -28769,6 +28966,7 @@ function actionKeyHelp({ target }) {
 }
 async function actionLogout({}) {
   await api("/auth/logout", { method: "POST" });
+  forgetSession();
   state.me = null;
   renderLogin();
 }
