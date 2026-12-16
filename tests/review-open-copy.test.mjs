@@ -6,7 +6,8 @@ import vm from 'node:vm';
 // 2026-12-17 内容复盘第二次打开：先画手机里存的上次那份，不等网络；后台问修改号，没变不读整份，变了再读、重画。
 // 合成数据；没有 indexedDB 时副本存在这次打开的内存里，换 sessionEpoch 当作「重开」。
 const source = await frontendSource();
-const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+// 存副本要等手上没事（这里没有 requestIdleCallback，就是 200 毫秒后）。
+const kept = () => new Promise(resolve => setTimeout(resolve, 260));
 function client() {
   const nodes = new Map(), location = {href:'http://localhost/?page=review&account=V%E5%AD%97&review_section=articles', search:'?page=review&account=V%E5%AD%97&review_section=articles'};
   const locate = url => { location.href = String(url); location.search = new URL(url).search; };
@@ -47,18 +48,18 @@ function client() {
 test('重开时先画手机里存的那份，网络一个都没回来也不摆「正在读取」；修改号没变就不读整份', async () => {
   const c = client();
   await c.run('loadContentReview(beginPageRequests())');
-  await tick();
+  await kept();
   assert.match(c.html(), /合成标题甲/);
   c.reopen();
   c.run('globalThis.__hold=()=>true');
   const opening = c.run('loadContentReview(beginPageRequests())');
-  await tick();
+  await kept();
   assert.equal(c.run('vm.loading'), false, 'the saved copy is painted without waiting for the site');
   assert.match(c.html(), /合成标题甲/);
   assert.equal(c.run('globalThis.__seen').some(path => path.startsWith('/review/articles')), false);
   assert.equal(c.run('pageReadState().open'), true, 'sync status does not claim synced before the copy is checked');
   c.run('globalThis.__hold=()=>false'); c.release();
-  await opening; await tick();
+  await opening; await kept();
   assert.equal(c.run('pageReadState().open'), false);
   const seen = c.run('globalThis.__seen');
   assert.ok(seen.includes('/sync-marker'), 'still asks the site: ' + seen.join(','));
@@ -69,17 +70,17 @@ test('重开时先画手机里存的那份，网络一个都没回来也不摆�
 test('重开时修改号变了：先摆旧的，读完整份换成新的，并存下新的那份', async () => {
   const c = client();
   await c.run('loadContentReview(beginPageRequests())');
-  await tick();
+  await kept();
   c.reopen();
   c.run("globalThis.__revision=2; globalThis.__title='合成标题乙'");
   await c.run('loadContentReview(beginPageRequests())');
-  await tick();
+  await kept();
   assert.ok(c.run('globalThis.__seen').some(path => path.startsWith('/review/articles')));
   assert.match(c.html(), /合成标题乙/);
   assert.doesNotMatch(c.html(), /合成标题甲/);
   c.reopen();
   await c.run('loadContentReview(beginPageRequests())');
-  await tick();
+  await kept();
   assert.equal(c.run('globalThis.__seen').some(path => path.startsWith('/review/articles')), false, 'the new copy was kept');
   assert.match(c.html(), /合成标题乙/);
 });
@@ -87,17 +88,17 @@ test('重开时修改号变了：先摆旧的，读完整份换成新的，并�
 test('别人的副本不拿来画；网站读不到时留着手机里那份，只提示没刷新成功', async () => {
   const c = client();
   await c.run('loadContentReview(beginPageRequests())');
-  await tick();
+  await kept();
   c.reopen();
   c.run("state.me={id:'synthetic-other-user',username:'<别人>'}; globalThis.__hold=()=>true");
   void c.run('loadContentReview(beginPageRequests())');
-  await tick();
+  await kept();
   assert.equal(c.run('vm.loading'), true, 'another identity starts from nothing');
   c.reopen();
   c.run("state.me={id:'synthetic-open-user',username:'<用户>'}; globalThis.__hold=()=>false;" +
     "globalThis.__answer=()=>{ throw Object.assign(new Error('暂时无法连接网站'),{code:'NETWORK_UNAVAILABLE'}); }");
   await c.run('loadContentReview(beginPageRequests())').catch(() => {});
-  await tick();
+  await kept();
   assert.equal(c.run('vm.loading'), false);
   assert.equal(c.run('vm.stale'), true);
   assert.match(c.html(), /合成标题甲/);

@@ -36,10 +36,12 @@ async function readReviewCopy(me, account) {
   unconfirmedReviewCopies.add(saved);
   return {data:saved, tags:tags && typeof tags === 'object' && Array.isArray(tags.dimensions) ? tags : null};
 }
+// 存这一份要把几 MB 资料复制一遍，会占住页面一下：等画完、手上没事时再存，别挡着刚读到的内容出来。
 function keepReviewCopy(me, account, read) {
   if (!me || !read?.loadedAt) return;
-  void localCopies.put(reviewCopyKey(me, account), {format:REVIEW_COPY_FORMAT, data:{...read}, playbooksRead:read.playbooksRead})
-    .catch(() => {});
+  const keep = () => void localCopies.put(reviewCopyKey(me, account), {format:REVIEW_COPY_FORMAT, data:{...read},
+    playbooksRead:read.playbooksRead}).catch(() => {});
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(keep, {timeout:3000}); else setTimeout(keep, 200);
 }
 function keepReviewTagsCopy(me, account, tags) {
   if (me) void localCopies.put(reviewCopyKey(me, account) + '#tags', tags).catch(() => {});

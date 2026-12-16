@@ -26332,8 +26332,14 @@ async function readReviewCopy(me, account3) {
 }
 function keepReviewCopy(me, account3, read2) {
   if (!me || !read2?.loadedAt) return;
-  void localCopies.put(reviewCopyKey(me, account3), { format: REVIEW_COPY_FORMAT, data: { ...read2 }, playbooksRead: read2.playbooksRead }).catch(() => {
+  const keep = () => void localCopies.put(reviewCopyKey(me, account3), {
+    format: REVIEW_COPY_FORMAT,
+    data: { ...read2 },
+    playbooksRead: read2.playbooksRead
+  }).catch(() => {
   });
+  if (typeof requestIdleCallback === "function") requestIdleCallback(keep, { timeout: 3e3 });
+  else setTimeout(keep, 200);
 }
 function keepReviewTagsCopy(me, account3, tags) {
   if (me) void localCopies.put(reviewCopyKey(me, account3) + "#tags", tags).catch(() => {
