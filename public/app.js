@@ -15390,7 +15390,11 @@ function takeStatus(take, missed = "") {
   if (take.lost) return LOST_TEXT[take.lost];
   if (take.pausedAt) return ["已暂停", "点「继续」接着录。"];
   const where = take.storeFull ? "这台设备存不下了，请尽快结束，录好的才传得上去。" : take.offline ? "网站还没连上，先存在这台设备里，连上后自动补传。请保持屏幕亮着。" : "网页录音时请保持屏幕亮着、别切到别的应用。";
-  if (take.mode === "pick") return [take.storeFull ? "正在录音" : "已存到手机", (missed ? `中间约 ${missed}没录上。` : "") + (take.storeFull ? where : "不用先选种类，录完再选。请保持屏幕亮着、别切到别的应用。")];
+  if (take.mode === "pick") {
+    const gap = missed ? `中间约 ${missed}没录上。` : "";
+    if (take.storeFull) return ["手机空间不够，先别关", gap + "录的声音先留在这个页面里。腾出点手机空间会再存；录完选好种类，也会直接传上去。"];
+    return [take.storedOnce ? "已存到手机" : "正在录音", gap + "不用先选种类，录完再选。请保持屏幕亮着、别切到别的应用。"];
+  }
   return [take.mode === "note" || take.storeFull ? "正在录音" : "边录边存", (missed ? `中间约 ${missed}没录上。` : "") + where];
 }
 var SAMPLE_MS, ZERO_HERE_MS, ZERO_AWAY_MS, NO_DATA_MS, LOST_TEXT;
@@ -16438,8 +16442,9 @@ function toggleSheetLabel(name) {
 }
 function kindTile(mode, c) {
   const off = mode === "note" && !c.eligible;
+  const why = c.durationMs > LIMITS.note ? "超过 10 分钟" : "中途断过一下";
   const [top, bottom] = {
-    note: off ? ["超过 10 分钟", "选不了"] : ["进今天的", "碎碎念"],
+    note: off ? [why, "选不了"] : ["进今天的", "碎碎念"],
     diary: ["进当天的", "日记"],
     long: ["开会、上课", "只进「录音」"]
   }[mode];
@@ -16456,7 +16461,7 @@ function choiceHtml(c) {
     <div class="rl-grab"></div>
     <div class="rl-sheet-head"><h2>${head}${esc(formatDuration2(c.durationMs))}</h2>
       <button type="button" class="rl-x" data-rl-action="kind-done" aria-label="关闭">${icon2("x", 18)}</button></div>
-    <p class="rl-after-note">已经存在手机里了。不选也行，默认进${fallback}，字稍后自动出来。</p>
+    ${c.unsaved?.size ? `<p class="rl-after-note is-warn">手机空间不够，有一段还没存进手机，先别关这个页面。选好种类会直接传上去；腾出手机空间也会再存。默认进${fallback}。</p>` : `<p class="rl-after-note">已经存在手机里了。不选也行，默认进${fallback}，字稍后自动出来。</p>`}
     <div class="rl-kinds" role="group" aria-label="录音种类">${["note", "diary", "long"].map((mode) => kindTile(mode, c)).join("")}</div>
     ${c.mode === "note" ? `<div class="rl-entry-slot">${labelSlotHtml(c.labels, "标签 · 想贴就点，可多选")}</div>` : ""}
     <div class="rl-take-foot"><span class="rl-take-count"><i></i><span>不点的话 15 秒后自己收起</span></span>
@@ -16502,8 +16507,8 @@ async function settleKind(c) {
   const mode = c.mode === "note" && !c.eligible ? "diary" : c.mode;
   settling.add(c.id);
   try {
-    await setPick(c.id, mode, mode === "note" ? sheetLabelList(c.labels) : []);
-    toast2(KIND_SAVED[mode]);
+    await setPick(c.id, mode, mode === "note" ? sheetLabelList(c.labels) : [], [...c.unsaved?.values() || []]);
+    toast2(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[mode], heldFor(c.id));
   } catch {
     toast2("录音留在这台设备上了，下次打开再交给网站。", true);
   } finally {
@@ -16590,6 +16595,9 @@ function newTake(chosen, stream) {
     missedMs: 0,
     unregistered: true,
     keptAt: 0,
+    unsaved: /* @__PURE__ */ new Map(),
+    storedOnce: false,
+    // 手机存不进去的完整段先留在内存里；第一块真写进手机后才说「已存到手机」
     watch: watchMicrophone(stream)
   };
   holdTake(session);
@@ -16893,10 +16901,22 @@ function keepSlice(session) {
     chunks.splice(0, chunks.length, blob);
     await outboxPut(sliceRow(session, session.seq + 1, blob, timing.start, timing.duration));
     if (session.mode !== "note") await rememberFinish(session.id, session.owner);
-    session.storeFull = false;
+    session.storedOnce = true;
+    await keepUnsaved(session);
   }).catch(() => {
     session.storeFull = true;
   });
+}
+async function keepUnsaved(session) {
+  for (const [seq, row] of session.unsaved) {
+    try {
+      await outboxPut(row);
+      session.unsaved.delete(seq);
+    } catch {
+      break;
+    }
+  }
+  session.storeFull = session.unsaved.size > 0;
 }
 function sliceRow(session, seq, blob, startMs, durationMs, level, noSpeech) {
   return {
@@ -16967,9 +16987,11 @@ function paintClock() {
     const node4 = layer.querySelector(".rl-saved " + tag2);
     if (node4 && node4.textContent !== status[i]) node4.textContent = status[i];
   });
-  const mark = layer.querySelector(".rl-saved > i"), look = still ? "mic" : "check";
-  if (mark && mark.dataset.look !== look) {
-    mark.dataset.look = look;
+  const unsure = session.mode === "pick" && (session.storeFull || !session.storedOnce);
+  layer.querySelector(".rl-saved")?.classList.toggle("is-warn", session.mode === "pick" && Boolean(session.storeFull));
+  const mark = layer.querySelector(".rl-saved > i"), look = still || unsure ? "mic" : "check";
+  if (mark && mark.dataset.look !== look + still) {
+    mark.dataset.look = look + still;
     mark.innerHTML = icon2(look, 22, 2.8);
     layer.querySelectorAll(".rl-wave i").forEach((bar, i) => {
       bar.dataset.rlH = still ? "3" : WAVE[i];
@@ -17087,11 +17109,14 @@ async function finishPick(session, blob, timing, level) {
   const seq = blob.size ? ++session.seq : 0;
   await keepTail(session, seq, blob, timing, level);
   await Promise.allSettled(session.uploads || []);
-  if (!session.kept) toast2("这台设备存不下了，最后一段可能没保住。", true);
+  if (session.unsaved.size) await keepUnsaved(session).catch(() => {
+  });
   await setStage(session.id, "ask").catch(() => {
   });
   const durationMs = session.savedMs + (seq ? timing.duration : 0);
-  if (!askKind({ id: session.id, owner: session.owner, session, durationMs, segments: session.seq })) {
+  if (!askKind({ id: session.id, owner: session.owner, session, durationMs, segments: session.seq, unsaved: session.unsaved })) {
+    await setPick(session.id, "note", [], [...session.unsaved.values()]).catch(() => {
+    });
     letTakeGo(session);
     void flushOutbox();
   }
@@ -17128,13 +17153,24 @@ function savedNotice(session) {
 async function keepTail(session, seq, blob, timing, level) {
   await session.keeping;
   await Promise.allSettled(session.stores || []);
-  try {
-    if (seq) await outboxPut(sliceRow(session, seq, blob, timing.start, timing.duration, level));
-    await rememberFinish(session.id, session.owner);
-    session.kept = true;
-  } catch {
-    session.storeFull = true;
+  const tail = seq ? sliceRow(session, seq, blob, timing.start, timing.duration, level) : null;
+  let tailKept = !tail;
+  if (tail) {
+    try {
+      await outboxPut(tail);
+      tailKept = true;
+    } catch {
+      if (session.mode === "pick") session.unsaved.set(seq, tail);
+    }
   }
+  if (tailKept) {
+    try {
+      await rememberFinish(session.id, session.owner);
+      session.kept = true;
+    } catch {
+    }
+  }
+  if (!session.kept) session.storeFull = true;
   savedNotice(session);
 }
 async function finishUploaded(session, blob, timing, level) {
@@ -17358,8 +17394,8 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
   await storing;
   if (session.mode === "pick") {
     if (!stored) {
+      session.unsaved.set(seq, row());
       session.storeFull = true;
-      throw new Error("这台设备存不下了，请尽快结束，录好的才保得住。");
     }
     return null;
   }
@@ -17543,14 +17579,17 @@ async function pickRows(recordingId) {
 async function setStage(recordingId, stage) {
   for (const row of await pickRows(recordingId)) if (row.pick) await outboxPut({ ...row, pick: stage });
 }
-async function setPick(recordingId, mode, labels4 = []) {
-  const rows2 = await pickRows(recordingId);
+async function setPick(recordingId, mode, labels4 = [], memory2 = []) {
+  const byId = new Map((await pickRows(recordingId).catch(() => [])).map((row) => [row.id, row]));
+  for (const row of memory2) byId.set(row.id, row);
+  const rows2 = [...byId.values()].sort((a, b) => a.seq - b.seq);
   if (mode === "note" && pickDefault(rows2) !== "note") mode = "diary";
   let text = "", noSpeech = false;
   if (mode === "note" && rows2[0]) {
     const one = rows2[0];
-    if (one.level === 0) noSpeech = true;
-    else if ((one.durationMs || 0) <= 55e3) {
+    if (one.level === null || one.level === void 0) one.level = await recordingLevel(one.blob).catch(() => void 0);
+    if (typeof one.level === "number" && one.level < SILENCE_RMS) noSpeech = true;
+    else if (typeof one.level === "number" && (one.durationMs || 0) <= 55e3) {
       try {
         text = await inTime(REGISTER_MS, () => transcribeBlob(one.blob, one.durationMs || 1));
         noSpeech = text === "";
@@ -17561,14 +17600,37 @@ async function setPick(recordingId, mode, labels4 = []) {
   for (const row of rows2) {
     const { pick, refused, ...rest } = row;
     if (!pick) continue;
-    await outboxPut(mode === "note" ? { ...rest, mode, title: clip(text || "随手记", 40), text, noSpeech, direct: true, ...labels4.length ? { labels: labels4 } : {} } : { ...rest, mode });
+    await putOrHold(mode === "note" ? { ...rest, mode, title: clip(text || "随手记", 40), text, noSpeech, direct: true, ...labels4.length ? { labels: labels4 } : {} } : { ...rest, mode });
   }
-  if (mode === "note") await outboxDelete(recordingId + ":finish");
+  const finish = { id: recordingId + ":finish", recordingId, finish: true, localOnly: false, ...rows2[0]?.owner ? { owner: rows2[0].owner } : {} };
+  if (mode === "note") {
+    heldRows.delete(finish.id);
+    await outboxDelete(finish.id).catch(() => {
+    });
+  } else await putOrHold(finish);
   return mode;
+}
+async function putOrHold(row) {
+  try {
+    await outboxPut(row);
+    heldRows.delete(row.id);
+  } catch {
+    heldRows.set(row.id, row);
+  }
+}
+async function storeHeld() {
+  for (const row of [...heldRows.values()]) {
+    try {
+      await outboxPut(row);
+      heldRows.delete(row.id);
+    } catch {
+      return;
+    }
+  }
 }
 async function resolvePicks(rows2) {
   const waiting = /* @__PURE__ */ new Map();
-  for (const row of rows2) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId))
+  for (const row of rows2) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
     waiting.set(row.recordingId, [...waiting.get(row.recordingId) || [], row]);
   for (const [id2, mine] of waiting) {
     if (mine.some((row) => row.pick === "rec") && !choice && typeof document !== "undefined" && document.body) {
@@ -17602,7 +17664,8 @@ function showProgress(id2) {
   }
 }
 async function localCards() {
-  const rows2 = await outboxAll().catch(() => []);
+  const stored = await outboxAll().catch(() => []);
+  const rows2 = [...stored.filter((row) => !heldRows.has(row.id)), ...heldRows.values()];
   const byId = /* @__PURE__ */ new Map();
   for (const row of rows2) {
     if (row.finish || heldVoices.has(row.recordingId) || rec?.id === row.recordingId) continue;
@@ -17653,6 +17716,7 @@ function flushAgain(again, waitMs = 0, soonMs = Infinity) {
   againMs = Math.min(5 * 60 * 1e3, againMs * 2);
 }
 async function refuseRow(row, error2) {
+  if (heldRows.has(row.id)) heldRows.set(row.id, { ...row, refused: { code: error2?.code || "", message: error2?.message || "网站没收", at: Date.now() } });
   await outboxPut({ ...row, refused: { code: error2?.code || "", message: error2?.message || "网站没收", at: Date.now() } }).catch(() => {
   });
 }
@@ -17668,12 +17732,14 @@ async function stillBusy(row) {
   }
 }
 async function rowsToSend(retry) {
+  if (heldRows.size) await storeHeld();
   let rows2 = await outboxReady().catch(() => []);
   if (rows2.some((row) => row.pick)) {
     await resolvePicks(rows2).catch(() => {
     });
     rows2 = (await outboxReady().catch(() => [])).filter((row) => !row.pick);
   }
+  rows2 = [...rows2.filter((row) => !heldRows.has(row.id)), ...[...heldRows.values()].filter((row) => !row.finish)];
   for (const row of rows2) {
     if (row.finish || row.refused && row.recordingId !== retry) continue;
     const step = uploadProgress.get(row.recordingId) || { done: 0, total: 0 };
@@ -17750,7 +17816,9 @@ async function sendOutbox(retry = "") {
         row.owner,
         row.direct
       );
-      await outboxDelete(row.id);
+      if (heldRows.delete(row.id)) await outboxDelete(row.id).catch(() => {
+      });
+      else await outboxDelete(row.id);
       busySince.delete(row.id);
       sent++;
       const step = uploadProgress.get(row.recordingId);
@@ -17766,14 +17834,17 @@ async function sendOutbox(retry = "") {
       await missed(error2, row);
     }
   }
-  const left = await outboxReady().catch(() => []);
+  const stored = await outboxReady().catch(() => []);
+  const left = [...stored.filter((row) => !heldRows.has(row.id)), ...heldRows.values()];
   const pending = new Set(left.filter((row) => !row.finish).map((row) => row.recordingId));
   for (const row of left) {
     if (!row.finish || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId);
-      if (finished(saved)) await outboxDelete(row.id);
-      else if (saved?.status !== "organizing") again = true;
+      if (finished(saved)) {
+        await outboxDelete(row.id);
+        heldRows.delete(row.id);
+      } else if (saved?.status !== "organizing") again = true;
       sent++;
     } catch (error2) {
       await missed(error2, row);
@@ -18148,11 +18219,17 @@ function install() {
   window.addEventListener("pagehide", () => {
     if (rec) void keepSlice(rec);
   });
+  window.addEventListener("beforeunload", (event) => {
+    if (heldRows.size || rec?.unsaved?.size || choice?.unsaved?.size) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
   window.addEventListener("resize", applyDetailChrome);
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, settling, pickDefault, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, settling, pickDefault, heldRows, SPACE_HELD, heldFor, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -18258,6 +18335,9 @@ var init_recording_library = __esm({
     heldTitle = (text) => clip(text || "随手记", 40);
     settling = /* @__PURE__ */ new Set();
     pickDefault = (rows2) => rows2.length === 1 && (rows2[0].durationMs || 0) <= LIMITS.note ? "note" : "diary";
+    heldRows = /* @__PURE__ */ new Map();
+    SPACE_HELD = "手机空间不够：这条正在直接上传，传完之前先别关这个页面。";
+    heldFor = (recordingId) => [...heldRows.values()].some((row) => row.recordingId === recordingId);
     uploadProgress = /* @__PURE__ */ new Map();
     flushing = Promise.resolve();
     againTimer = 0, againMs = 2e4;

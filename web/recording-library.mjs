@@ -1,6 +1,6 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
 import { lectureCommand, hasLectureBridge, guardPanelTap } from './native-lecture.mjs';
-import { RECORDING_PART_BYTES } from '../shared/recording-level.mjs';
+import { RECORDING_PART_BYTES, SILENCE_RMS } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
 import { takeStatus, watchMicrophone } from './recording-watch.mjs';
 import { api, apiNetwork } from './core/api.mjs';
@@ -1092,7 +1092,8 @@ const KIND_SAVED = { note: '录音存好了，字稍后进今天的碎碎念。'
   long: '录音存好了，在「录音」里转文字、整理。' };
 function kindTile(mode, c) {
   const off = mode === 'note' && !c.eligible;
-  const [top, bottom] = { note: off ? ['超过 10 分钟', '选不了'] : ['进今天的', '碎碎念'], diary: ['进当天的', '日记'],
+  const why = c.durationMs > LIMITS.note ? '超过 10 分钟' : '中途断过一下'; // 随手记只收一段：分成几段的也选不了
+  const [top, bottom] = { note: off ? [why, '选不了'] : ['进今天的', '碎碎念'], diary: ['进当天的', '日记'],
     long: ['开会、上课', '只进「录音」'] }[mode];
   const on = mode === c.mode;
   return `<button type="button" class="rl-kind${on ? ' is-on' : ''}" data-rl-action="kind" data-mode="${mode}" aria-pressed="${on}"${off ? ' disabled' : ''}>
@@ -1107,7 +1108,8 @@ function choiceHtml(c) {
     <div class="rl-grab"></div>
     <div class="rl-sheet-head"><h2>${head}${esc(formatDuration(c.durationMs))}</h2>
       <button type="button" class="rl-x" data-rl-action="kind-done" aria-label="关闭">${icon('x', 18)}</button></div>
-    <p class="rl-after-note">已经存在手机里了。不选也行，默认进${fallback}，字稍后自动出来。</p>
+    ${c.unsaved?.size ? `<p class="rl-after-note is-warn">手机空间不够，有一段还没存进手机，先别关这个页面。选好种类会直接传上去；腾出手机空间也会再存。默认进${fallback}。</p>`
+    : `<p class="rl-after-note">已经存在手机里了。不选也行，默认进${fallback}，字稍后自动出来。</p>`}
     <div class="rl-kinds" role="group" aria-label="录音种类">${['note', 'diary', 'long'].map(mode => kindTile(mode, c)).join('')}</div>
     ${c.mode === 'note' ? `<div class="rl-entry-slot">${labelSlotHtml(c.labels, '标签 · 想贴就点，可多选')}</div>` : ''}
     <div class="rl-take-foot"><span class="rl-take-count"><i></i><span>不点的话 15 秒后自己收起</span></span>
@@ -1153,8 +1155,8 @@ async function settleKind(c) {
   const mode = c.mode === 'note' && !c.eligible ? 'diary' : c.mode;
   settling.add(c.id);
   try {
-    await setPick(c.id, mode, mode === 'note' ? sheetLabelList(c.labels) : []);
-    toast(KIND_SAVED[mode]);
+    await setPick(c.id, mode, mode === 'note' ? sheetLabelList(c.labels) : [], [...(c.unsaved?.values() || [])]);
+    toast(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[mode], heldFor(c.id));
   } catch { toast('录音留在这台设备上了，下次打开再交给网站。', true); }
   finally {
     settling.delete(c.id);
@@ -1214,6 +1216,7 @@ function newTake(chosen, stream) {
     labels: chosen.mode === 'note' ? sheetLabelList(chosen.labels) : [],
     stream, mime, contentType, seq: 0, savedMs: 0, pausedTotal: 0, pausedAt: 0, stopped: false, uploads: [],
     opening: true, openedAt: Date.now(), startedAt: Date.now(), leadMs: 0, missedMs: 0, unregistered: true, keptAt: 0,
+    unsaved: new Map(), storedOnce: false, // 手机存不进去的完整段先留在内存里；第一块真写进手机后才说「已存到手机」
     watch: watchMicrophone(stream),
   };
   holdTake(session);
@@ -1494,8 +1497,16 @@ function keepSlice(session) {
     chunks.splice(0, chunks.length, blob);
     await outboxPut(sliceRow(session, session.seq + 1, blob, timing.start, timing.duration));
     if (session.mode !== 'note') await rememberFinish(session.id, session.owner);
-    session.storeFull = false;
+    session.storedOnce = true;
+    await keepUnsaved(session);
   }).catch(() => { session.storeFull = true; });
+}
+/** 手机又能存了：先前存不进去、留在内存里的完整段补存进去。都存好了才不再说「空间不够」。 */
+async function keepUnsaved(session) {
+  for (const [seq, row] of session.unsaved) {
+    try { await outboxPut(row); session.unsaved.delete(seq); } catch { break; }
+  }
+  session.storeFull = session.unsaved.size > 0;
 }
 function sliceRow(session, seq, blob, startMs, durationMs, level, noSpeech) {
   return {
@@ -1560,9 +1571,12 @@ function paintClock() {
     const node = layer.querySelector('.rl-saved ' + tag);
     if (node && node.textContent !== status[i]) node.textContent = status[i];
   });
-  const mark = layer.querySelector('.rl-saved > i'), look = still ? 'mic' : 'check';
-  if (mark && mark.dataset.look !== look) {
-    mark.dataset.look = look;
+  // 点一下就录的：第一块还没写进手机、或手机存不进去，不打勾；存不进去时这一块变成提醒的颜色。
+  const unsure = session.mode === 'pick' && (session.storeFull || !session.storedOnce);
+  layer.querySelector('.rl-saved')?.classList.toggle('is-warn', session.mode === 'pick' && Boolean(session.storeFull));
+  const mark = layer.querySelector('.rl-saved > i'), look = still || unsure ? 'mic' : 'check';
+  if (mark && mark.dataset.look !== look + still) {
+    mark.dataset.look = look + still;
     mark.innerHTML = icon(look, 22, 2.8);
     layer.querySelectorAll('.rl-wave i').forEach((bar, i) => { bar.dataset.rlH = still ? '3' : WAVE[i]; });
     applyRecordingMetrics(layer);
@@ -1661,11 +1675,13 @@ async function finishPick(session, blob, timing, level) {
   const seq = blob.size ? ++session.seq : 0;
   await keepTail(session, seq, blob, timing, level);
   await Promise.allSettled(session.uploads || []); // 切下来的前几段也落进手机
-  if (!session.kept) toast('这台设备存不下了，最后一段可能没保住。', true);
+  if (session.unsaved.size) await keepUnsaved(session).catch(() => {});
   await setStage(session.id, 'ask').catch(() => {});
   const durationMs = session.savedMs + (seq ? timing.duration : 0);
-  if (!askKind({ id: session.id, owner: session.owner, session, durationMs, segments: session.seq })) {
-    letTakeGo(session); void flushOutbox(); // 已经有一块面板开着（几乎不会）：这条按默认交
+  if (!askKind({ id: session.id, owner: session.owner, session, durationMs, segments: session.seq, unsaved: session.unsaved })) {
+    // 已经有一块面板开着（几乎不会）：这条按默认交，内存里没存进手机的段也一起交
+    await setPick(session.id, 'note', [], [...session.unsaved.values()]).catch(() => {});
+    letTakeGo(session); void flushOutbox();
   }
 }
 /** 「不要这条」：录了一分钟以上先问一句。录音机停掉，手机里存的几段一起删，不交给网站。 */
@@ -1698,11 +1714,16 @@ function savedNotice(session) {
 async function keepTail(session, seq, blob, timing, level) {
   await session.keeping;
   await Promise.allSettled(session.stores || []); // 刚切下的上一段也要先落进手机
-  try {
-    if (seq) await outboxPut(sliceRow(session, seq, blob, timing.start, timing.duration, level));
-    await rememberFinish(session.id, session.owner);
-    session.kept = true;
-  } catch { session.storeFull = true; }
+  const tail = seq ? sliceRow(session, seq, blob, timing.start, timing.duration, level) : null;
+  let tailKept = !tail;
+  if (tail) {
+    try { await outboxPut(tail); tailKept = true; }
+    catch { if (session.mode === 'pick') session.unsaved.set(seq, tail); } // 最后一段存不进去：留在内存里，不丢
+  }
+  if (tailKept) {
+    try { await rememberFinish(session.id, session.owner); session.kept = true; } catch { /* 下面说存不下 */ }
+  }
+  if (!session.kept) session.storeFull = true;
   savedNotice(session);
 }
 async function finishUploaded(session, blob, timing, level) {
@@ -1883,7 +1904,8 @@ async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSp
   (session.stores || (session.stores = [])).push(storing);
   await storing;
   if (session.mode === 'pick') { // 还没选种类：只存手机，选好了再交给网站
-    if (!stored) { session.storeFull = true; throw new Error('这台设备存不下了，请尽快结束，录好的才保得住。'); }
+    // 存不进去：这一整段留在内存里，空间腾出来再存，或者选好种类后直接传。面板上说「手机空间不够，先别关」。
+    if (!stored) { session.unsaved.set(seq, row()); session.storeFull = true; }
     return null;
   }
   try {
@@ -2041,15 +2063,20 @@ async function setStage(recordingId, stage) {
   for (const row of await pickRows(recordingId)) if (row.pick) await outboxPut({ ...row, pick: stage });
 }
 const pickDefault = rows => rows.length === 1 && (rows[0].durationMs || 0) <= LIMITS.note ? 'note' : 'diary';
-/** 定了种类：每段改成这一种。随手记只有一段：55 秒以内先在这台设备上转字（快，转好的直接进碎碎念）。 */
-async function setPick(recordingId, mode, labels = []) {
-  const rows = await pickRows(recordingId);
+/** 定了种类：每段改成这一种。随手记只有一段：55 秒以内先在这台设备上转字（快，转好的直接进碎碎念）。
+ *  memory：手机存不进去、还留在内存里的段（同一段以内存里那份为准，它更完整）。改好的写回手机；还写不进去就留在内存里直接传。 */
+async function setPick(recordingId, mode, labels = [], memory = []) {
+  const byId = new Map((await pickRows(recordingId).catch(() => [])).map(row => [row.id, row]));
+  for (const row of memory) byId.set(row.id, row);
+  const rows = [...byId.values()].sort((a, b) => a.seq - b.seq);
   if (mode === 'note' && pickDefault(rows) !== 'note') mode = 'diary';
   let text = '', noSpeech = false;
   if (mode === 'note' && rows[0]) {
     const one = rows[0];
-    if (one.level === 0) noSpeech = true;
-    else if ((one.durationMs || 0) <= 55000) {
+    // 音量没量到的先复测一遍；量出来是静音、或还是量不出来，都不在这里转字，交给网站判断（拿不准的会等本人确认）。
+    if (one.level === null || one.level === undefined) one.level = await recordingLevel(one.blob).catch(() => undefined);
+    if (typeof one.level === 'number' && one.level < SILENCE_RMS) noSpeech = true;
+    else if (typeof one.level === 'number' && (one.durationMs || 0) <= 55000) {
       try { text = await inTime(REGISTER_MS, () => transcribeBlob(one.blob, one.durationMs || 1)); noSpeech = text === ''; }
       catch { /* 转不了就交给网站转 */ }
     }
@@ -2058,17 +2085,32 @@ async function setPick(recordingId, mode, labels = []) {
     // 退回旧版时旧页面不认识 pick，会去登记、被网站拒收（refused）；这里定了种类，重新交一次。
     const { pick, refused, ...rest } = row;
     if (!pick) continue;
-    await outboxPut(mode === 'note'
+    await putOrHold(mode === 'note'
       ? { ...rest, mode, title: clip(text || '随手记', 40), text, noSpeech, direct: true, ...(labels.length ? { labels } : {}) }
       : { ...rest, mode });
   }
-  if (mode === 'note') await outboxDelete(recordingId + ':finish'); // 随手记不用收尾
+  const finish = { id: recordingId + ':finish', recordingId, finish: true, localOnly: false, ...(rows[0]?.owner ? { owner: rows[0].owner } : {}) };
+  if (mode === 'note') { heldRows.delete(finish.id); await outboxDelete(finish.id).catch(() => {}); } // 随手记不用收尾
+  else await putOrHold(finish);
   return mode;
+}
+// 手机存不进去、选好种类以后的段（和收尾标记）：留在内存里，补传时直接传；手机又能存了就存回去。
+// 还有这种的时候关页面会先问一句；真关掉了只能丢这一部分，前面存进手机的照样补传。
+const heldRows = new Map();
+const SPACE_HELD = '手机空间不够：这条正在直接上传，传完之前先别关这个页面。';
+const heldFor = recordingId => [...heldRows.values()].some(row => row.recordingId === recordingId);
+async function putOrHold(row) {
+  try { await outboxPut(row); heldRows.delete(row.id); } catch { heldRows.set(row.id, row); }
+}
+async function storeHeld() {
+  for (const row of [...heldRows.values()]) {
+    try { await outboxPut(row); heldRows.delete(row.id); } catch { return; }
+  }
 }
 /** 补传时碰上还没选种类的：录到一半被收掉的，问一次；问过不选的，按默认交（10 分钟以内一段的进碎碎念，其余进当天日记）。 */
 async function resolvePicks(rows) {
   const waiting = new Map();
-  for (const row of rows) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId))
+  for (const row of rows) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
     waiting.set(row.recordingId, [...(waiting.get(row.recordingId) || []), row]);
   for (const [id, mine] of waiting) {
     if (mine.some(row => row.pick === 'rec') && !choice && typeof document !== 'undefined' && document.body) {
@@ -2099,7 +2141,8 @@ function showProgress(id) {
   } catch { /* 画进度出了错也不能挡住上传 */ }
 }
 async function localCards() {
-  const rows = await outboxAll().catch(() => []);
+  const stored = await outboxAll().catch(() => []);
+  const rows = [...stored.filter(row => !heldRows.has(row.id)), ...heldRows.values()];
   const byId = new Map();
   for (const row of rows) {
     if (row.finish || heldVoices.has(row.recordingId) || rec?.id === row.recordingId) continue;
@@ -2138,6 +2181,7 @@ function flushAgain(again, waitMs = 0, soonMs = Infinity) {
 }
 /** 网站明确不收（格式不对、已删、和已存的那份不一样）：记下原因，不再自己重发，原声留在这台设备上，人点「重试」才再试。 */
 async function refuseRow(row, error) {
+  if (heldRows.has(row.id)) heldRows.set(row.id, { ...row, refused: { code: error?.code || '', message: error?.message || '网站没收', at: Date.now() } });
   await outboxPut({ ...row, refused: { code: error?.code || '', message: error?.message || '网站没收', at: Date.now() } }).catch(() => {});
 }
 // 网站说「这一段正在识别」时，原声已经在网站上了。先不再发原声，只看这一条录音的状态：
@@ -2157,11 +2201,13 @@ async function stillBusy(row) {
 }
 /** 这一轮要补传的：还没选种类的先定下来（问一次或按默认），再数每条有几段要传，好在卡片上画进度。 */
 async function rowsToSend(retry) {
+  if (heldRows.size) await storeHeld();
   let rows = await outboxReady().catch(() => []);
   if (rows.some(row => row.pick)) {
     await resolvePicks(rows).catch(() => {});
     rows = (await outboxReady().catch(() => [])).filter(row => !row.pick);
   }
+  rows = [...rows.filter(row => !heldRows.has(row.id)), ...[...heldRows.values()].filter(row => !row.finish)];
   for (const row of rows) {
     if (row.finish || row.refused && row.recordingId !== retry) continue;
     const step = uploadProgress.get(row.recordingId) || { done: 0, total: 0 };
@@ -2217,7 +2263,8 @@ async function sendOutbox(retry = '') {
       if (uploadProgress.has(row.recordingId)) showProgress(row.recordingId);
       const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner,
         row.direct);
-      await outboxDelete(row.id);
+      if (heldRows.delete(row.id)) await outboxDelete(row.id).catch(() => {}); // 只在内存里的：手机里多半没有这一行
+      else await outboxDelete(row.id);
       busySince.delete(row.id);
       sent++;
       const step = uploadProgress.get(row.recordingId);
@@ -2231,13 +2278,14 @@ async function sendOutbox(retry = '') {
       await missed(error, row); /* 下次再传 */
     }
   }
-  const left = await outboxReady().catch(() => []);
+  const stored = await outboxReady().catch(() => []);
+  const left = [...stored.filter(row => !heldRows.has(row.id)), ...heldRows.values()]; // 内存里还没传的段也算没传完，不拿残缺的收尾
   const pending = new Set(left.filter(row => !row.finish).map(row => row.recordingId));
   for (const row of left) {
     if (!row.finish || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId);
-      if (finished(saved)) await outboxDelete(row.id);
+      if (finished(saved)) { await outboxDelete(row.id); heldRows.delete(row.id); }
       else if (saved?.status !== 'organizing') again = true;
       sent++;
     } catch (error) { await missed(error, row); /* 下次再结束 */ }
@@ -2490,6 +2538,10 @@ export function install() {
   window.addEventListener('online', () => { if (state.recordingLibrary) void refresh(false); });
   document.addEventListener('visibilitychange', onTakeVisibility);
   window.addEventListener('pagehide', () => { if (rec) void keepSlice(rec); });
+  // 有声音只在内存里（手机存不进去）：关页面前浏览器先问一句。
+  window.addEventListener('beforeunload', event => {
+    if (heldRows.size || rec?.unsaved?.size || choice?.unsaved?.size) { event.preventDefault(); event.returnValue = ''; }
+  });
   window.addEventListener('resize', applyDetailChrome);
   const root = document.querySelector('#daily-notes');
   if (root && state.recordingLibrary) ensureTab(root);

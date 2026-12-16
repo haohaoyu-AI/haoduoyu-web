@@ -393,11 +393,11 @@ test('录完再选的面板：三种一排，10 分钟以内一段的默认随�
   assert.equal(f.run('sheet()'), null, '交出去面板就收起');
   assert.deepEqual(plain(f.calls.at(-1)), ['提示', '录音存好了，字稍后进今天的碎碎念。']);
 
-  for (const [durationMs, segments] of [[12 * 60 * 1000, 2], [9 * 60 * 1000, 2]]) {
+  for (const [durationMs, segments, why] of [[12 * 60 * 1000, 2, '超过 10 分钟'], [9 * 60 * 1000, 2, '中途断过一下']]) {
     f.run(`settled.length = 0; askKind({ id: 'r2', durationMs: ${durationMs}, segments: ${segments} })`);
     html = f.run('sheet().innerHTML');
     assert.match(html, /data-mode="note" aria-pressed="false" disabled/, '超过 10 分钟、或分成了几段：随手记那格灰掉');
-    assert.match(html, /超过 10 分钟/);
+    assert.match(html, new RegExp(why), '灰掉的原因照实说：太长，还是中途断过分成了几段');
     assert.match(html, /默认进当天的日记/);
     assert.match(html, /rl-kind is-on" data-rl-action="kind" data-mode="diary"/);
     f.run(`chooseKind('note')`);

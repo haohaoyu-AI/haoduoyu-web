@@ -468,6 +468,17 @@ function unconfirmedOutro(segments,transcript) {
   const words=transcript.replace(/\[\d{1,3}:\d{2}(?::\d{2})?\]/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
   return /^(?:谢谢观看|请不吝点赞订阅(?:转发打赏支持明镜与点点栏目)?|字幕由.{1,32}提供)$/u.test(words);
 }
+// 录完再选的随手记能不能不经确认直接进碎碎念：音量没测到或低于静音线、每分钟不到 8 个字（10 秒以上）、
+// 整句是常见片尾套话（谢谢观看、谢谢大家……），都算拿不准。按住说话的老规则不走这里。
+const DIRECT_OUTRO=/^(?:谢谢(?:大家|观看|收看|收听|你们)?|感谢(?:大家|观看|收看|收听)|请?(?:不吝)?点赞订阅.*|字幕由.{1,32}提供|(?:我们)?下期再见)$/u;
+function directNoteDoubt(request,transcript,heard) {
+  const level=request?.headers?.get('x-segment-max-rms'),rms=Number(level);
+  if(level===null||level===undefined||!Number.isFinite(rms)||rms<SILENCE_RMS)return true;
+  const words=transcript.replace(/\[\d{1,3}:\d{2}(?::\d{2})?\]/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
+  if(DIRECT_OUTRO.test(words))return true;
+  const chars=speechCharacters(transcript,1000);
+  return heard>=10_000&&chars*60_000<8*heard;
+}
 function sparseRecording(transcript,duration) {
   const chars=speechCharacters(transcript);
   return duration>=60_000&&chars>0&&chars<=40&&chars*60_000<8*duration;
@@ -543,10 +554,11 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
     if(row.mode==='note') {
       const fileText=segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note');
       const noiseLabel=/^[（(【\[]?(?:咳嗽声?|咳{2,}|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim());
-      // 「录完再选」的随手记（上传时带 X-Note-Direct）：头一次就转出来、字数正常的直接进碎碎念。
-      // 重试出来的、字太少、像乱出字的，照旧等本人点「存进碎碎念」。
-      const direct=request?.headers?.get('x-note-direct')==='1'&&segments.every(seg=>(seg.attempts||0)<=1)&&!sparseRecording(transcript,heard);
-      if(fileText&&!direct||noiseLabel||!hasChineseSpeech(transcript))error=SAVE_NOTE;
+      // 「录完再选」的随手记（上传时带 X-Note-Direct）：头一次就出字、测得到声音、字数正常的直接进碎碎念。
+      // 重试出来的、静音却出字、长时间只出一两个字、像片尾套话的，不管字是谁转的，都等本人点「存进碎碎念」。
+      const askedDirect=request?.headers?.get('x-note-direct')==='1';
+      const direct=askedDirect&&segments.every(seg=>(seg.attempts||0)<=1)&&!directNoteDoubt(request,transcript,heard);
+      if(fileText&&!direct||askedDirect&&!direct||noiseLabel||!hasChineseSpeech(transcript))error=SAVE_NOTE;
     }
     if(unconfirmedOutro(segments,transcript))error=row.mode==='note'?SAVE_NOTE:SPARSE;
     if(segments.some(seg=>seg.error===PARTIAL))error=PARTIAL;

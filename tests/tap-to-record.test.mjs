@@ -198,3 +198,105 @@ test('退回旧版又升回来：旧页面把还没选的当成网站没收，�
   assert.equal(finishes(back, id), 1);
   assert.equal(store.rows.size, 0);
 });
+
+// —— 独立审查必改 1（12-16）：手机存不进去时，内存里的整段和最后一句不能丢，也不能说「已存」 ——
+const status = app => app.run('takeStatus(rec)[0]');
+const tailOf = app => segPuts(app).map(one => one.bytes).join('');
+
+test('录了 12 分钟手机存满：最后一句留在内存里，不说已存；腾出空间就存回去，没腾出就选好种类后直接传', async () => {
+  for (const freed of [true, false]) {
+    const store = memoryDb();
+    const app = await page({store});
+    await tap(app);
+    await app.pass(12 * MIN);
+    assert.equal(status(app), '已存到手机');
+    store.full = true;
+    app.shared.word = '尾';
+    await app.pass(53000);
+    assert.equal(status(app), '手机空间不够，先别关', '录着的时候就说清楚');
+    await stop(app);
+    assert.equal(app.run('choice.unsaved.size'), 1, '第 2 段（10:00–12:53）整段留在内存里');
+    const panel = app.run('choiceHtml(choice)');
+    assert.match(panel, /手机空间不够，有一段还没存进手机，先别关这个页面/);
+    assert.doesNotMatch(panel, /已经存在手机里了/);
+    if (freed) store.full = false;
+    await app.pass(15000, false);
+    assert.ok(app.shared.toasts.includes(freed ? '录音存好了，稍后整理进当天的日记。' : '手机空间不够：这条正在直接上传，传完之前先别关这个页面。'),
+      JSON.stringify(app.shared.toasts));
+    assert.equal(app.created().length, 0, '还没传');
+    await app.run('flushOutbox()');
+    const [body] = registered(app);
+    assert.equal(body.mode, 'diary');
+    const durations = segPuts(app).map(one => Number(one.duration));
+    assert.deepEqual(durations.length, 2);
+    assert.ok(Math.abs(durations[0] + durations[1] - (12 * MIN + 53000)) < 1000, '一共 12 分 53 秒，没少：' + durations);
+    assert.ok(tailOf(app).includes('尾'.repeat(200)), '最后那句传上去了');
+    assert.equal(finishes(app, body.id), 1, '整段传完才收尾，只收一次');
+    assert.equal(app.run('heldRows.size'), 0);
+  }
+});
+
+test('手机从一开始就存不进：不说「已存到手机」；最后一句留在内存里，默认交的时候直接传上去', async () => {
+  const store = memoryDb();
+  store.full = true;
+  const app = await page({store});
+  await tap(app);
+  await app.pass(3000);
+  assert.notEqual(status(app), '已存到手机', '第一块还没写进手机，不说已存');
+  await app.pass(9000);
+  assert.equal(status(app), '手机空间不够，先别关');
+  app.shared.word = '尾';
+  await app.pass(3000);
+  await stop(app);
+  assert.equal(store.rows.size, 0, '手机里什么都没有');
+  assert.match(app.run('choiceHtml(choice)'), /手机空间不够/);
+  await app.pass(15000, false);
+  assert.ok(app.shared.toasts.includes('手机空间不够：这条正在直接上传，传完之前先别关这个页面。'));
+  assert.ok(!app.shared.toasts.some(text => /录音存好了/.test(text)), '没保住之前不说存好了');
+  await app.run('flushOutbox()');
+  const [body] = registered(app);
+  assert.equal(body.mode, 'note');
+  assert.equal(segPuts(app).length, 1);
+  assert.ok(tailOf(app).includes('尾'.repeat(10)), '最后一句在');
+  assert.ok(Number(segPuts(app)[0].duration) >= 14000);
+  assert.equal(app.run('heldRows.size'), 0);
+});
+
+test('只在内存里的段没传上去之前，不拿手机里那半截收尾', async () => {
+  const store = memoryDb();
+  let down = false;
+  const app = await page({store, put: async url => down && /segments\/2$/.test(url) ? Response.json({error: {code: 'TEMP', message: '暂时不行'}}, {status: 503})
+    : Response.json({data: {status: 'done'}})});
+  await tap(app);
+  await app.pass(11 * MIN);
+  store.full = true;
+  await app.pass(30000);
+  await stop(app);
+  app.run(`chooseKind('long')`);
+  down = true;
+  await app.run('settleKind(choice)');
+  await app.run('flushOutbox()');
+  const [body] = registered(app);
+  assert.equal(finishes(app, body.id), 0, '第 2 段还在内存里没传上去：先不收尾');
+  down = false;
+  await app.run('flushOutbox()');
+  assert.equal(finishes(app, body.id), 1);
+  assert.equal(app.run('heldRows.size'), 0);
+});
+
+test('正好 10 分钟：到点切出的最后一小块也交上去，按真实时长进日记，面板写「超过 10 分钟」', async () => {
+  const app = await page();
+  await tap(app);
+  await app.pass(10 * MIN);
+  await app.pass(500);
+  await stop(app);
+  assert.equal(app.run('choice.eligible'), false);
+  assert.match(app.run('choiceHtml(choice)'), /超过 10 分钟/);
+  await app.pass(15000, false);
+  await app.run('flushOutbox()');
+  const [body] = registered(app);
+  assert.equal(body.mode, 'diary');
+  const durations = segPuts(app).map(one => Number(one.duration));
+  assert.equal(durations.length, 2, '最后那一小块没丢');
+  assert.ok(durations[0] + durations[1] > 10 * MIN);
+});

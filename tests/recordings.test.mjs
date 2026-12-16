@@ -877,10 +877,10 @@ test('录完再选的随手记：转写正常的直接进碎碎念，字太少�
     const parsed=await response.json();
     return {status:response.status,data:parsed?.data,error:parsed?.error};
   };
-  const note=async(direct,durationMs)=>{
+  const note=async(direct,durationMs,{transcript,rms='0.2'}={})=>{
     const id=randomUUID();
-    assert.equal((await call('/recordings',{method:'POST',json:{id,mode:'note',source:'web',started_at:Date.now()}})).status,200);
-    const headers={'Content-Type':'audio/webm','X-Segment-Duration-Ms':String(durationMs),'X-Segment-Max-Rms':'0.2',...(direct?{'X-Note-Direct':'1'}:{})};
+    assert.equal((await call('/recordings',{method:'POST',json:{id,mode:'note',source:'web',started_at:Date.now(),...(transcript?{transcript}:{})}})).status,200);
+    const headers={'Content-Type':'audio/webm','X-Segment-Duration-Ms':String(durationMs),...(rms===null?{}:{'X-Segment-Max-Rms':rms}),...(direct?{'X-Note-Direct':'1'}:{})};
     const put=await call('/recordings/'+id+'/segments/1',{method:'PUT',raw:Buffer.alloc(80,7),headers});
     assert.equal(put.status,200);
     const entry=await app.db.prepare('SELECT text FROM matrix_note_entries WHERE id=?').bind(id).first();
@@ -893,6 +893,22 @@ test('录完再选的随手记：转写正常的直接进碎碎念，字太少�
   assert.equal(plainNote.data.confirmation,'save-note','不带标记的老路子不变');assert.equal(plainNote.entry,null);
   const sparse=await note(true,3*60*1000);
   assert.equal(sparse.data.confirmation,'save-note','三分钟只出九个字，像乱出字：等本人确认');assert.equal(sparse.entry,null);
+  // 独立审查必改 2：手机先转好的字（随登记带上）也要过这几关；字和原声都留着等确认。
+  for(const [why,durationMs,options] of [
+    ['静音却出了「谢谢观看」',22000,{transcript:'谢谢观看',rms:'0'}],
+    ['59 秒只出一个「嗯」',59000,{transcript:'嗯'}],
+    ['58 秒只出「谢谢大家」',58000,{transcript:'谢谢大家。'}],
+    ['像片尾套话',8000,{transcript:'谢谢观看！'}],
+    ['音量没测到',8000,{transcript:'明天记得买牛奶',rms:null}],
+  ]) {
+    const held=await note(true,durationMs,options);
+    assert.equal(held.data.confirmation,'save-note',why);assert.equal(held.entry,null,why+'：没进碎碎念');
+    assert.equal(held.data.transcript,options.transcript,why+'：字留着');assert.equal(held.data.audio_bytes,80,why+'：原声留着');
+  }
+  const prefilled=await note(true,5000,{transcript:'明天记得买牛奶'});
+  assert.equal(prefilled.data.confirmation,null,'正常短句照旧直接进');assert.equal(prefilled.entry.text,'明天记得买牛奶');
+  const oldRule=await note(false,22000,{transcript:'谢谢观看'});
+  assert.equal(oldRule.data.confirmation,null,'按住说话的老规则不变（不带新标记）');
 });
 
 test('manual transcription retry still works after automatic attempts are used up',async t=>{

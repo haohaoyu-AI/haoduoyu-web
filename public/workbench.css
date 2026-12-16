@@ -1712,6 +1712,7 @@ body.floating-workbench {
 /* 点一下就录、录完再选（2026-12-16）：结束后的选种类面板、录着时的「正在录音」「不要这条」、碎碎念里的待确认提示、录音页顶上的锁屏录入口。 */
 .rl-after .rl-sheet-head h2 { font-variant-numeric:tabular-nums; }
 .rl-after-note { margin:0; font-size:14.5px; line-height:1.6; color:var(--color-success); }
+.rl-after-note.is-warn { padding:9px 12px; border-radius:12px; background:var(--color-warning-muted); color:var(--color-warning); font-weight:600; }
 .rl-kind:disabled { opacity:.5; cursor:default; }
 .rl-after .rl-take-foot { flex-direction:column; align-items:stretch; gap:10px; }
 .rl-after .rl-take-foot .btn { width:100%; justify-content:center; min-height:48px; font-size:16px; }
@@ -1977,6 +1978,9 @@ body:has(#overlay .dj-editor, #overlay .dj-results) #app-voice-button { display:
 .rl-saved > i { grid-row:span 2; width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center;
   background:var(--color-success-muted); color:var(--color-success); }
 .rl-saved b { font-size:16px; font-weight:650; color:var(--color-success); }
+.rl-saved.is-warn { background:var(--color-warning-muted); border-color:rgba(176,112,30,.3); }
+.rl-saved.is-warn b { color:var(--color-warning); }
+.rl-saved.is-warn > i { background:var(--color-white-a-74); color:var(--color-warning); }
 .rl-saved small { font-size:13.5px; line-height:1.5; color:var(--color-text-secondary); }
 .rl-rec.is-collapsed .rl-saved { display:none; }
 :root[data-skin=night] :is(.rl-sheet,.rl-rec,.rl-modal,.rl-dialog,.rl-mode-card,.rl-modal-extra,.rl-item,.rl-tag,.rl-segs,.rl-round:not(.stop) > span,
