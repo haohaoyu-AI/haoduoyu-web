@@ -180,3 +180,21 @@ test('一次能录满一节课：两个多小时不在半路停，13 段都交�
   assert.equal(app.rows.size, 0);
   assert.equal(app.run('LIMITS.pick'), 180 * MIN, '最长 3 小时');
 });
+
+test('退回旧版又升回来：旧页面把还没选的当成网站没收，升回来后照样按默认交上去', async () => {
+  const store = memoryDb();
+  const first = await page({store});
+  await tap(first);
+  await first.pass(11 * MIN);
+  await stop(first);
+  const id = first.run('choice.id');
+  // 旧版（129）不认识 pick：拿 mode 'pick' 去登记，网站不收，记下 refused。
+  for (const row of store.rows.values()) if (!row.finish) row.refused = {code: 'VALIDATION_ERROR', message: '录音模式无效', at: 1};
+  const back = await page({store});
+  back.run('paintChoice = () => {}; document.body = {}');
+  await back.run('flushOutbox()');
+  assert.deepEqual(registered(back).map(body => [body.id, body.mode]), [[id, 'diary']]);
+  assert.equal(segPuts(back).length, 2);
+  assert.equal(finishes(back, id), 1);
+  assert.equal(store.rows.size, 0);
+});

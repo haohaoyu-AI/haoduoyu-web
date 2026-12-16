@@ -2055,7 +2055,8 @@ async function setPick(recordingId, mode, labels = []) {
     }
   }
   for (const row of rows) {
-    const { pick, ...rest } = row;
+    // 退回旧版时旧页面不认识 pick，会去登记、被网站拒收（refused）；这里定了种类，重新交一次。
+    const { pick, refused, ...rest } = row;
     if (!pick) continue;
     await outboxPut(mode === 'note'
       ? { ...rest, mode, title: clip(text || '随手记', 40), text, noSpeech, direct: true, ...(labels.length ? { labels } : {}) }

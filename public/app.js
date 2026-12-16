@@ -17559,7 +17559,7 @@ async function setPick(recordingId, mode, labels4 = []) {
     }
   }
   for (const row of rows2) {
-    const { pick, ...rest } = row;
+    const { pick, refused, ...rest } = row;
     if (!pick) continue;
     await outboxPut(mode === "note" ? { ...rest, mode, title: clip(text || "随手记", 40), text, noSpeech, direct: true, ...labels4.length ? { labels: labels4 } : {} } : { ...rest, mode });
   }
