@@ -435,7 +435,7 @@
   background:transparent; border:0; box-shadow:none; color:var(--ink-3,#8a8079);
 }
 #daily-todos .todo-daycard > .daily-todo-form .todo-add-submit {
-  width:40px; min-width:40px; min-height:40px; height:40px; padding:0; border-radius:999px; box-shadow:none;
+  min-height:34px; height:34px; padding:0 14px; border-radius:999px; font-size:14px; box-shadow:none;
 }
 #daily-todos .todo-daycard > .todo-inline-templates {
   grid-column:1 / -1; margin:0; padding:12px 0 0; border-top:1px solid var(--color-divider);
@@ -520,7 +520,7 @@
 #daily-todos #todo-form-bottom + .daily-todo-form .voice-btn {
   width:36px; min-width:36px; height:36px; min-height:36px; padding:0; border-radius:50%; background:transparent; border:0; box-shadow:none; color:var(--ink-3,#8a8079);
 }
-#daily-todos #todo-form-bottom + .daily-todo-form .todo-add-submit { width:40px; min-width:40px; min-height:40px; height:40px; padding:0; border-radius:999px; box-shadow:none; }
+#daily-todos #todo-form-bottom + .daily-todo-form .todo-add-submit { min-height:34px; height:34px; padding:0 14px; border-radius:999px; font-size:14px; box-shadow:none; }
 @media (max-width:767px) {
   #daily-todos .todo-cal-nav .ui-today-link { margin-left:0; }
   #daily-todos #todo-form-bottom + .daily-todo-form { padding:6px 8px 6px 16px; }

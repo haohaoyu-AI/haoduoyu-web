@@ -1,4 +1,4 @@
-import {e, icon, sortButton, tipAttrs} from '../core/dom.mjs';
+import {e, icon} from '../core/dom.mjs';
 import {shiftDate} from '../diary-data.mjs';
 import {diaryHeading,diaryText} from '../diary-text.mjs';
 import {editableVoice} from '../diary-editor.mjs';
@@ -8,9 +8,7 @@ const scoreWords = ['很糟','很糟','不太好','不太好','一般','一般',
 const week = date => '周' + '日一二三四五六'[new Date(date).getUTCDay()];
 const dayLabel = date => Number(date.slice(5,7)) + '月' + Number(date.slice(8)) + '日 ' + week(date);
 const scoreLabel = score => score == null ? '没打分' : e(score) + ' 分';
-const heading = (title, hint='', extra='') => `<div class="dj-h"><b>${e(title)}</b><small>${e(hint)}</small>${extra}</div>`;
-// 两个箭头：亮的是现在的顺序，点一下换；记在这台手机上。只有一篇时不放。
-const orderButton = (order, count) => count > 1 ? sortButton(order, 'data-dj="order"') : '';
+const heading = (title, hint='') => `<div class="dj-h"><b>${e(title)}</b><small>${e(hint)}</small></div>`;
 const openEntry = item => `data-dj="day" data-date="${e(item.date)}" data-id="${e(item.id)}"`;
 const voiceLabel = '用语音写今天的日记';
 
@@ -18,8 +16,8 @@ export function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记">
     <div class="dj-tools"><label class="dj-search">${icon('search',18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
-      <button class="dj-btn dj-icon" data-dj="months" ${tipAttrs('翻年月')}>${icon('calendar')}</button>
-      <button class="dj-btn plain dj-icon" data-dj="cancel" ${tipAttrs('退出搜索')} hidden>${icon('arrow')}</button></div>
+      <button class="dj-btn" data-dj="months">${icon('calendar')}翻年月</button>
+      <button class="dj-btn plain" data-dj="cancel" hidden>取消</button></div>
     <div class="dj-results" aria-live="polite"></div></section>`;
 }
 
@@ -76,7 +74,7 @@ function archiveEntry(entry) {
 }
 function driveLink(entry) {
   return `<a class="dj-btn" href="https://drive.google.com/file/d/${encodeURIComponent(entry.id)}/view"
-    target="_blank" rel="noopener noreferrer" aria-label="打开 Drive 里的原文">${icon('cloud',16)}原文 ↗</a>`;
+    target="_blank" rel="noopener noreferrer">${icon('cloud',16)}Drive 里的原文</a>`;
 }
 export function audioTime(ms) {
   const s = Math.floor((ms || 0) / 1000);
@@ -165,18 +163,17 @@ function hit(item, query) {
 function more(data) {
   return data.next == null ? '' : '<button class="dj-btn" data-dj="more">查看更多</button>';
 }
-export function diarySearch({query, order}, data) {
+export function diarySearch({query}, data) {
   const {items, next, partial, total = items.length} = data;
   const years = items.filter(item => item.date).map(item => item.date.slice(0,4));
-  const span = [...years].sort(), range = span.length && next == null && !partial ? [...new Set([span[0],span.at(-1)])].join('—') + ' 年' : '';
+  const range = years.length && next == null && !partial ? [...new Set([years.at(-1),years[0]])].join('—') + ' 年 · ' : '';
   // 先给手机里找到的，网站上的随后补齐。
   const [found,hint] = partial === 'loading' ? ['先找到 ' + total + ' 篇','正在找其余的…'] :
     partial ? ['手机里找到 ' + total + ' 篇','没连上网站，没找全'] :
-      ['找到 ' + total + (next == null || data.total != null ? '' : '+') + ' 篇',range];
-  return heading(found,hint,data.sortable === false ? '' : orderButton(data.order || order,items.length)) +
-    items.map(item => hit(item, query)).join('') + more(data) + retryLine(data);
+      ['找到 ' + total + (next == null || data.total != null ? '' : '+') + ' 篇',range + '从新到旧'];
+  return heading(found,hint) + items.map(item => hit(item, query)).join('') + more(data) + retryLine(data);
 }
-export function diaryMonths({today,year,month,order}, data) {
+export function diaryMonths({today,year,month}, data) {
   const {months,items} = data;
   const last = Number(today.slice(0,4));
   const years = [...Array.from({length:last-2015}, (_,i) => String(last-i)), '没日期'];
@@ -190,6 +187,6 @@ export function diaryMonths({today,year,month,order}, data) {
   const avg = scores.length ? ' · 平均 ' + (scores.reduce((a,b) => a+b,0) / scores.length).toFixed(1) + ' 分' : '';
   const label = months ? year + '年' + Number(month.slice(5)) + '月' : '没日期';
   return `<div class="dj-card"><div class="dj-years">${chooseYear}</div>${chooseMonth}</div>` +
-    heading(label, items.length + (data.next == null ? '' : '+') + ' 篇' + (months ? avg : ''), months ? orderButton(order,items.length) : '') +
+    heading(label, items.length + (data.next == null ? '' : '+') + ' 篇' + (months ? avg : '')) +
     (months ? timeline(items,true,today) : items.map(item => hit(item,'')).join('')) + more(data) + retryLine(data);
 }

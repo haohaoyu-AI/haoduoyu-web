@@ -70,13 +70,12 @@ export async function refreshFocus() {
   changed();
 }
 export function focusChip() {
-  return `<button class="focus-chip${focus.session ? "" : " is-idle"}" type="button" data-action="focus-open" aria-haspopup="dialog"` +
-    `${focus.session ? "" : ' aria-label="开始专注" title="专注" data-tip="专注"'}>${chipInner()}</button>`;
+  return `<button class="focus-chip" type="button" data-action="focus-open" aria-haspopup="dialog">${chipInner()}</button>`;
 }
 function chipInner() {
   const s = focus.session;
-  // 少字版：没在专注时只留 ⏱，今天专注了多久在面板里看。
-  if (!s) return `${icon("timer", 18)}<span class="sr-only">专注</span>`;
+  if (!s) return `${icon("timer", 16)}<span class="focus-chip-text">专注${focus.loaded && focus.todaySeconds >= 60 ?
+    `<small> · 今天 ${formatDuration(todayTotal(), {short: true})}</small>` : ""}</span>`;
   const left = remaining(), paused = s.status === "paused";
   const time = left !== null ? clock(Math.max(0, left)) : clock(elapsed());
   return `${icon("timer", 16)}<span class="focus-chip-text"><span class="focus-chip-label">${paused ? "已暂停" : "专注中"} </span><b>${time}</b></span>`;
@@ -86,8 +85,6 @@ function paintFocusChips() {
     chip.innerHTML = chipInner();
     chip.classList.toggle("is-running", focus.session?.status === "running");
     chip.classList.toggle("is-paused", focus.session?.status === "paused");
-    chip.classList.toggle("is-idle", !focus.session);
-    if (focus.session) { chip.removeAttribute("title"); delete chip.dataset.tip; } else { chip.title = "专注"; chip.dataset.tip = "专注"; }
     chip.setAttribute("aria-label", focus.session ? `专注${focus.session.status === "paused" ? "已暂停" : "进行中"}，打开专注面板` : "开始专注");
   }
 }

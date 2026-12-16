@@ -30,36 +30,14 @@ height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   key: '<circle cx="8" cy="8" r="5"/><path d="m12 12 9 9m-3-3 3-3m-6 0 3-3"/>',
   bulb: '<path d="M9 18h6m-5 3h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.6 1 2.5h6c0-.9.2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
   timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6m-3 0v3"/>',
-  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/>',
-  // 少字版（2026-12-16）补的四个。sort 是两个箭头：亮着的那个就是现在的顺序（↓ 新的在上，↑ 旧的在上）。
-  sort: '<path class="sort-new" d="M8 4v15m0 0-4-4m4 4 4-4"/><path class="sort-old" d="M16 20V5m0 0-4 4m4-4 4 4"/>',
-  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
-  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.3" fill="currentColor" stroke="none"/>',
-  list: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/>' +
-    '<circle cx="4.5" cy="18" r="1" fill="currentColor"/>'
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"/>'
 };
 const icon = (name, size = 17) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" \
 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.articles}</svg>`;
-// 只放图标的按钮：读屏念 label，电脑悬停出 title，手机长按半秒出 tip（见 ui/icon-tip.mjs）。
-// 碎碎念每条里面的按钮不要带 tip，那里长按另有用处。
-const tipAttrs = (label, tip = label) => `aria-label="${e(label)}" title="${e(tip)}" data-tip="${e(tip)}"`;
-// 日记、碎碎念时间轴共用的排序按钮。order 是 desc（新的在上）或 asc（旧的在上）。
-const sortLabel = order => order === 'asc' ? ['旧的在上，点一下换成新的在上', '旧的在上'] : ['新的在上，点一下换成旧的在上', '新的在上'];
-const sortButton = (order, attrs = '') => `<button type="button" class="icon-btn sort-btn" data-order="${order === 'asc' ? 'asc' : 'desc'}" ` +
-  `${tipAttrs(...sortLabel(order))} ${attrs}>${icon('sort', 20)}</button>`;
-/** 已经画好的排序按钮换方向（只改属性，不重画）。 */
-function setSortButton(button, order) {
-  const [label, tip] = sortLabel(order);
-  button.dataset.order = order === 'asc' ? 'asc' : 'desc';
-  button.setAttribute('aria-label', label); button.title = tip; button.dataset.tip = tip;
-}
 export {
   $,
   $$,
   e,
   icon,
-  icons,
-  setSortButton,
-  sortButton,
-  tipAttrs
+  icons
 };

@@ -240,7 +240,7 @@ function articleFilters(filters,range) {
   return `<div class="review-filters review-article-filters"><select class="input" data-review-filter="range" aria-label="发布时间">${dates}</select>` +
     `<select class="input" data-review-filter="verdict" aria-label="表现判定">${choices}</select>` +
     `<input type="search" class="input review-article-search" data-review-search aria-label="标题关键词" ` +
-    `value="${e(filters.query || '')}" placeholder="标题">` +
+    `value="${e(filters.query || '')}" placeholder="搜索标题">` +
     (pattern ? `<button type="button" class="btn review-pattern-filter" data-review-pattern-clear ` +
       `aria-label="移除套路筛选：${e(pattern.dimension)} · ${e(pattern.name)}">${e(pattern.name)} ×</button>` : '') + '</div>';
 }
