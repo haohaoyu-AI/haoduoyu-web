@@ -409,7 +409,8 @@ const localFirstPages = ["diary"];
 function openFromPhone(freshLogin) {
   const saved = freshLogin ? null : savedSession(), page = new URLSearchParams(location.search).get("page");
   if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
-  Object.assign(state, {me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage});
+  // 录音开关也还没问到：按「待确认」算，这几秒里说的话照样先在手机里留一份原声。
+  Object.assign(state, {me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage, recordingLibrary: state.recordingLibrary || null});
   let open;
   const booting = new Promise(resolve => { open = resolve; });
   runtime.booting = booting;

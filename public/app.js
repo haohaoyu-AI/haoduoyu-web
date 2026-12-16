@@ -14711,21 +14711,6 @@ async function latestDay(view4) {
   }
   return active5(view4) && view4.mode === "day" && view4.date === date2 && Boolean(view4.extra);
 }
-async function recordingReady(view4) {
-  if (state.recordingLibrary !== null || state.lectureActive) return true;
-  if (view4.waitingVoice) return false;
-  view4.waitingVoice = true;
-  const hint2 = setTimeout(() => toast("正在连接网站，连上就打开"), 400);
-  try {
-    await runtime.askRecordings?.();
-  } finally {
-    clearTimeout(hint2);
-    view4.waitingVoice = false;
-  }
-  if (!active5(view4)) return false;
-  if (state.recordingLibrary === null) toast("还没连上网站，等一会儿再点一次", true);
-  return state.recordingLibrary === true;
-}
 async function diaryAction(view4, target, event) {
   const { dj, date: date2, id: id2, value } = target.dataset;
   if (runtime.booting && !readOnlyActions.includes(dj) && !await latestDay(view4)) return;
@@ -14734,7 +14719,6 @@ async function diaryAction(view4, target, event) {
   if (dj === "today" || dj === "cancel") return showDay(view4, dailyNotesToday());
   if (dj === "voice") {
     $("audio", view4.root)?.pause();
-    if (!await recordingReady(view4)) return;
     return recordingLibraryHooks().startDiary();
   }
   if (dj === "play") return playDiary(view4, target, event);
@@ -14956,7 +14940,7 @@ var init_diary_controller = __esm({
     init_diary();
     todayKey = "diary/today", PAGE = 50, offlineText = "没连上网站，先看手机里存的";
     draftOwner = () => diaryDraftOwner(state.me, getOfflineRuntime()?.state);
-    readOnlyActions = ["day", "today", "cancel", "play", "more", "retry", "months", "month", "year"];
+    readOnlyActions = ["voice", "day", "today", "cancel", "play", "more", "retry", "months", "month", "year"];
   }
 });
 
@@ -15023,6 +15007,71 @@ async function recordingLevel(blob) {
 var init_recording_level2 = __esm({
   "web/recording-level.mjs"() {
     init_recording_level();
+  }
+});
+
+// web/recording-watch.mjs
+function watchMicrophone(stream) {
+  const track = stream?.getAudioTracks?.()[0];
+  let context = null, timer = 0, zeroSince = 0, heard = false;
+  try {
+    context = new (window.AudioContext || window.webkitAudioContext)();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 2048;
+    context.createMediaStreamSource(stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    timer = setInterval(() => {
+      if (context.state !== "running") {
+        zeroSince = 0;
+        return;
+      }
+      analyser.getFloatTimeDomainData(samples);
+      if (samples.some((value) => value !== 0)) {
+        heard = true;
+        zeroSince = 0;
+      } else zeroSince ||= Date.now();
+    }, SAMPLE_MS);
+  } catch {
+  }
+  const measuring = () => context?.state === "running";
+  const ended = () => track?.readyState === "ended";
+  return {
+    /** 现在有声音进来。 */
+    live: () => !ended() && !track?.muted && (!measuring() || heard && !zeroSince),
+    /** 声音断了的原因，没断就是空。dataAt：录音机上一次交出音频的时间。 */
+    problem(dataAt, now = Date.now()) {
+      if (ended()) return "ended";
+      if (track?.muted) return "muted";
+      if (measuring() && zeroSince && now - zeroSince >= (document.hidden ? ZERO_AWAY_MS : ZERO_HERE_MS)) return "silent";
+      return now - dataAt >= NO_DATA_MS ? "stalled" : "";
+    },
+    silentSince: () => zeroSince,
+    /** 声音那边自己的钟，量不了就是空。页面卡住时它照走，整个应用被冻住时它也停。 */
+    audioMs: () => measuring() ? context.currentTime * 1e3 : null,
+    stop() {
+      clearInterval(timer);
+      void context?.close?.().catch(() => {
+      });
+    }
+  };
+}
+function takeStatus(take, missed = "") {
+  if (take.opening) return Date.now() - take.openedAt < 4e3 ? ["正在打开麦克风…", "先别说，数字开始走了再说。"] : ["还没有声音进来", "说句话试试，数字走起来就是录上了。一直不走，看看是不是别的应用占着麦克风。"];
+  if (take.lost) return LOST_TEXT[take.lost];
+  if (take.pausedAt) return ["已暂停", "点「继续」接着录。"];
+  const where = take.storeFull ? "这台设备存不下了，请尽快结束，录好的才传得上去。" : take.offline ? "网站还没连上，先存在这台设备里，连上后自动补传。请保持屏幕亮着。" : "网页录音时请保持屏幕亮着、别切到别的应用。";
+  return [take.mode === "note" || take.storeFull ? "正在录音" : "边录边存", (missed ? `中间约 ${missed}没录上。` : "") + where];
+}
+var SAMPLE_MS, ZERO_HERE_MS, ZERO_AWAY_MS, NO_DATA_MS, LOST_TEXT;
+var init_recording_watch = __esm({
+  "web/recording-watch.mjs"() {
+    SAMPLE_MS = 100, ZERO_HERE_MS = 8e3, ZERO_AWAY_MS = 3e3, NO_DATA_MS = 4e3;
+    LOST_TEXT = {
+      muted: ["声音被系统打断了，已停表", "可能是来电话，或别的应用占着麦克风。恢复后会自己接着录，也可以点「继续」。"],
+      silent: ["没有声音进来，已停表", "可能是锁屏、切走了，或别的应用占着麦克风。恢复后会自己接着录，也可以点「继续」。"],
+      stalled: ["录音停住了，已停表", "前面录的都在。点「继续」接着录。"],
+      ended: ["麦克风断开了，已停表", "前面录的都在。点「继续」接着录。"]
+    };
   }
 });
 
@@ -16011,7 +16060,7 @@ function openSheet(mode) {
     paintLecture();
     return;
   }
-  if (!state.recordingLibrary || rec || noteTake) return;
+  if (!recordingOpen() || rec || noteTake) return;
   closeSheet();
   draft2 = { mode: ["note", "diary", "long"].includes(mode) ? mode : savedMode(), day: "today", title: "", labels: /* @__PURE__ */ new Set() };
   paintSheet();
@@ -16283,21 +16332,41 @@ async function startRecording() {
     return;
   }
   let stream;
+  const label = document.querySelector("#rl-sheet-layer .rl-start-label");
   try {
     starting = true;
+    if (label) label.textContent = "正在打开麦克风…";
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch {
     toast2("没拿到麦克风权限，请允许后再录。", true);
+    if (label && draft2) paintSheet();
     return;
   } finally {
     starting = false;
   }
-  const { mime, contentType } = pickMime();
-  rec = {
+  const session = rec = newTake(chosen, stream);
+  closeSheet();
+  paintOverlay();
+  try {
+    beginSlice(session);
+  } catch (error2) {
+    toast2(error2?.message || "没能开始", true);
+    await stopRecording(true);
+    return;
+  }
+  session.tick = setInterval(() => tickTake(session), 1e3);
+  void keepAwake(session);
+}
+function newTake(chosen, stream) {
+  const { mime, contentType } = pickMime(), id2 = crypto.randomUUID();
+  const session = {
+    id: id2,
+    owner: voiceOwner(),
     mode: chosen.mode,
     title: clip(chosen.title, 40),
-    day: chosen.day,
-    startedAt: Date.now(),
+    source: sourceNow(),
+    date: "",
+    manualDay: chosen.mode === "diary" && chosen.day === "yesterday",
     labels: chosen.mode === "note" ? sheetLabelList(chosen.labels) : [],
     stream,
     mime,
@@ -16307,39 +16376,203 @@ async function startRecording() {
     pausedTotal: 0,
     pausedAt: 0,
     stopped: false,
-    id: "",
-    uploads: []
+    uploads: [],
+    opening: true,
+    openedAt: Date.now(),
+    startedAt: Date.now(),
+    leadMs: 0,
+    missedMs: 0,
+    unregistered: true,
+    keptAt: 0,
+    watch: watchMicrophone(stream)
   };
-  closeSheet();
-  paintOverlay();
+  holdTake(session);
+  return session;
+}
+async function keepAwake(session) {
   try {
-    if (rec.mode !== "note") {
-      const body5 = { id: crypto.randomUUID(), mode: rec.mode, source: sourceNow(), started_at: rec.startedAt, duration_ms: 0 };
-      if (rec.title) body5.title = rec.title;
-      if (rec.mode === "diary" && rec.day === "yesterday") {
-        body5.business_day = shiftDay3(dailyNotesToday(), -1);
-        body5.day_basis = "manual";
-      }
-      const created = await api("/recordings", { method: "POST", body: body5 });
-      rec.id = created.id;
-      rec.date = created.business_day || body5.business_day || dailyNotesToday();
-    }
-    let wake = null;
-    try {
-      wake = await navigator.wakeLock?.request?.("screen");
-    } catch {
-      wake = null;
-    }
-    rec.wake = wake;
-    beginSlice(rec);
-    rec.tick = setInterval(() => {
-      if (rec) paintClock();
-    }, 1e3);
-    armLimit(rec);
-  } catch (error2) {
-    toast2(error2?.message || "没能开始", true);
-    await stopRecording(true);
+    const wake = await navigator.wakeLock?.request?.("screen");
+    if (rec === session) session.wake = wake;
+    else await wake?.release?.();
+  } catch {
   }
+}
+function takeLock(id2) {
+  return "haoduoyu-recording:" + id2;
+}
+function lockTake(id2) {
+  if (takeLocks.has(id2)) return;
+  const done3 = new Promise((resolve) => takeLocks.set(id2, resolve));
+  try {
+    void navigator.locks?.request?.(takeLock(id2), () => done3)?.catch?.(() => {
+    });
+  } catch {
+  }
+}
+function unlockTake(id2) {
+  takeLocks.get(id2)?.();
+  takeLocks.delete(id2);
+}
+function holdTake(session) {
+  liveTakes.add(session.id);
+  lockTake(session.id);
+}
+function letTakeGo(session) {
+  liveTakes.delete(session.id);
+  unlockTake(session.id);
+}
+async function takesElsewhere() {
+  try {
+    const { held } = await navigator.locks.query();
+    return new Set(held.map((lock) => lock.name));
+  } catch {
+    return /* @__PURE__ */ new Set();
+  }
+}
+function unreachable(error2) {
+  return error2?.code === "NETWORK_UNAVAILABLE" || error2?.status >= 500 || error2?.notFromSite === true;
+}
+function registerTake(session) {
+  if (!session.unregistered || session.refused) return Promise.resolve(!session.unregistered);
+  const body5 = { id: session.id, mode: session.mode, source: session.source, started_at: session.startedAt, duration_ms: 0 };
+  if (session.title) body5.title = session.title;
+  if (session.manualDay) Object.assign(body5, { business_day: session.date, day_basis: "manual" });
+  return session.registering ||= inTime(REGISTER_MS, (signal) => api("/recordings", { method: "POST", body: body5, signal })).then(() => {
+    session.unregistered = session.offline = false;
+    return true;
+  }, (error2) => {
+    session.registerAt = Date.now() + REGISTER_AGAIN_MS;
+    if (unreachable(error2) || isRequestAbort(error2)) session.offline = true;
+    else {
+      session.registerAt = Infinity;
+      session.refused = error2;
+      toast2((error2.message || "网站暂时不收这条录音") + "。录音照常，原声留在这台设备上。", true);
+    }
+    return false;
+  }).finally(() => {
+    session.registering = null;
+  });
+}
+function heardTake(session) {
+  session.dataAt = Date.now();
+  if (session.opening) {
+    if (!session.firstDataAt) {
+      session.firstDataAt = session.dataAt;
+      session.startedAt = session.segStart = Math.max(session.segStart, session.dataAt - CHUNK_MS);
+    }
+    if (!session.watch.live()) return;
+    session.opening = false;
+    session.date = session.manualDay ? shiftDay3(dailyNotesToday(), -1) : dailyNotesToday();
+    session.leadMs = Math.max(0, session.dataAt - CHUNK_MS - session.startedAt);
+    armLimit(session);
+    armRotate(session);
+    paintClock();
+    if (session.mode !== "note") void registerTake(session);
+  }
+  if (session.tried && session.watch.live()) session.tried = false;
+  aliveTake(session);
+  if (session.quietAt && session.watch.live()) {
+    quietOver(session);
+    paintClock();
+  }
+}
+function aliveTake(session) {
+  const now = Date.now(), audio = session.watch?.audioMs() ?? null;
+  const ran = audio === null || session.aliveAudio == null ? 0 : Math.max(0, audio - session.aliveAudio);
+  const asleep = now - (session.aliveAt || now), gap = asleep - ran;
+  if (asleep >= 2e3) session.dataAt = now;
+  session.aliveAt = now;
+  session.aliveAudio = audio;
+  if (gap < FROZEN_MS || session.pausedAt || session.opening || session.stopped) return;
+  session.pausedTotal += gap;
+  session.segPaused = (session.segPaused || 0) + gap;
+  if (session.quietAt) session.quietAt += gap;
+  session.dataAt = now;
+  armLimit(session);
+  armRotate(session);
+  missedTake(session, gap);
+}
+function missedTake(session, ms) {
+  session.missedMs += ms;
+  toast2(`刚才约 ${formatDuration2(ms)}没录上，现在接着录了。`, true);
+}
+function quietTake(session) {
+  session.lost = "silent";
+  session.quietAt = Date.now();
+}
+function quietOver(session) {
+  if (!session.quietAt) return;
+  session.leadMs += Date.now() - session.quietAt;
+  session.lost = "";
+  session.quietAt = 0;
+}
+function tickTake(session) {
+  if (rec !== session || session.stopped) return;
+  aliveTake(session);
+  const cause = session.opening || session.pausedAt || !session.watch ? "" : session.watch.problem(session.dataAt);
+  if (session.quietAt && cause !== "silent") quietOver(session);
+  if (session.lost && !session.quietAt) void regainTake(session);
+  else if (!session.quietAt && !session.pausedAt) {
+    if (cause === "silent" && !document.hidden) quietTake(session);
+    else if (cause) {
+      session.lost = cause;
+      session.lostAt = session.watch.silentSince() || Date.now();
+      pauseTake(session);
+      void keepSlice(session);
+    }
+  }
+  if (!session.opening && session.mode !== "note" && Date.now() >= (session.registerAt || 0)) void registerTake(session);
+  if (!session.pausedAt && Date.now() - session.keptAt >= KEEP_EVERY_MS) void keepSlice(session);
+  paintClock();
+}
+async function regainTake(session, byHand = false) {
+  if (session.regaining || document.hidden) return;
+  const back = session.watch.live() && session.recorder.state === "paused" && session.lost !== "stalled";
+  if (!back && !byHand && (session.tried || !["ended", "stalled"].includes(session.lost))) return;
+  session.regaining = true;
+  try {
+    if (!back) {
+      session.tried = true;
+      await reopenMicrophone(session);
+    }
+    if (rec !== session || session.stopped) return;
+    const away = Date.now() - session.lostAt;
+    session.lost = "";
+    if (back) resumeTake(session);
+    if (away >= 1e3) missedTake(session, away);
+  } catch {
+    if (!session.pausedAt) session.pausedAt = Date.now();
+    if (byHand) toast2("麦克风还打不开。前面录的都在，可以稍后再点「继续」，或先结束。", true);
+  } finally {
+    session.regaining = false;
+    paintClock();
+  }
+}
+async function reopenMicrophone(session) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  if (rec !== session || session.stopped) {
+    stream.getTracks().forEach((track) => track.stop());
+    return;
+  }
+  await (session.rotating = cutSlice(session, () => {
+    session.watch.stop();
+    session.stream.getTracks().forEach((track) => track.stop());
+    session.stream = stream;
+    session.watch = watchMicrophone(stream);
+    session.pausedTotal += Date.now() - session.pausedAt;
+    session.pausedAt = 0;
+    armLimit(session);
+  }));
+}
+function onTakeVisibility() {
+  const session = rec;
+  if (!session || session.stopped) return;
+  if (document.hidden) {
+    void keepSlice(session);
+    return;
+  }
+  void keepAwake(session);
+  tickTake(session);
 }
 function sliceSpan(session, end = session.segEnd || Date.now()) {
   const openPause = session.pausedAt ? Math.max(0, end - session.pausedAt) : 0;
@@ -16380,21 +16613,24 @@ function beginSlice(session) {
   if (session.mode !== "note") options3.audioBitsPerSecond = 16e3;
   const recorder = new MediaRecorder(session.stream, options3);
   recorder.addEventListener("dataavailable", (event) => {
-    if (event.data?.size) chunks.push(event.data);
+    if (!event.data?.size) return;
+    chunks.push(event.data);
+    if (session.recorder === recorder && session.watch) heardTake(session);
   });
   const stopped = new Promise((resolve) => recorder.addEventListener("stop", () => {
     session.segEnd = Date.now();
     resolve();
   }, { once: true }));
-  recorder.start();
-  session.segStart = Date.now();
+  session.recorder = recorder;
+  recorder.start(CHUNK_MS);
+  session.segStart = session.aliveAt = session.dataAt = Date.now();
+  session.aliveAudio = session.watch?.audioMs() ?? null;
   session.segEnd = 0;
   session.segPaused = 0;
   session.pausedBeforeSeg = session.pausedTotal || 0;
   session.chunks = chunks;
   session.recorderStopped = stopped;
   session.stopMeter = monitorRecording(recorder);
-  session.recorder = recorder;
   armRotate(session);
   paintClock();
 }
@@ -16411,9 +16647,12 @@ async function stopRecorder(session) {
 }
 async function rotateSlice(session) {
   if (rec !== session || session.stopped || session.pausedAt) return;
+  await cutSlice(session);
+}
+async function cutSlice(session, between) {
   const blob = await stopRecorder(session);
   const timing = sliceSpan(session);
-  const seq = ++session.seq;
+  const seq = blob.size ? ++session.seq : 0;
   session.savedMs += timing.duration;
   const level = session.stopMeter();
   session.stopMeter = null;
@@ -16423,7 +16662,43 @@ async function rotateSlice(session) {
     });
     trackUpload(session, job);
   }
-  if (rec === session && !session.stopped) beginSlice(session);
+  if (rec !== session || session.stopped) return;
+  between?.();
+  beginSlice(session);
+}
+function keepSlice(session) {
+  const { recorder, chunks } = session;
+  if (session.opening || !chunks?.length || session.stopped) return session.keeping;
+  session.keptAt = Date.now();
+  return session.keeping = Promise.resolve(session.keeping).then(async () => {
+    if (session.recorder !== recorder || session.chunks !== chunks || !chunks.length) return;
+    const blob = new Blob(chunks, { type: session.contentType }), timing = sliceSpan(session, session.pausedAt || Date.now());
+    chunks.splice(0, chunks.length, blob);
+    await outboxPut(sliceRow(session, session.seq + 1, blob, timing.start, timing.duration));
+    if (session.mode !== "note") await rememberFinish(session.id, session.owner);
+    session.storeFull = false;
+  }).catch(() => {
+    session.storeFull = true;
+  });
+}
+function sliceRow(session, seq, blob, startMs, durationMs, level, noSpeech) {
+  return {
+    id: session.id + ":" + seq,
+    recordingId: session.id,
+    seq,
+    blob,
+    startMs,
+    durationMs,
+    level,
+    noSpeech,
+    ...session.owner ? { owner: session.owner } : {},
+    ...session.mode === "note" && session.labels?.length ? { labels: session.labels } : {},
+    ...session.manualDay ? { businessDay: session.date } : {},
+    mode: session.mode,
+    title: session.title || "",
+    startedAt: session.startedAt,
+    localOnly: Boolean(session.unregistered)
+  };
 }
 function elapsed2(session) {
   return (session.pausedAt || Date.now()) - session.startedAt - session.pausedTotal;
@@ -16443,19 +16718,19 @@ function paintOverlay() {
       <button class="btn text" type="button" data-rl-action="collapse">收起</button></div>
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
     <div class="rl-wave">${bars2}</div>
-    <div class="rl-saved"><i>${icon2("check", 22, 2.8)}</i><b>${rec.mode === "note" ? "正在录音" : "边录边存"}</b>
-      <small>网页录音时请保持屏幕亮着、别切到别的应用。</small></div>
+    <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
     <div class="rl-rec-btns"><button type="button" class="rl-round" data-rl-action="pause"><span>${icon2("pause", 26, 2.6)}</span>暂停</button>
       <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon2("stop", 30)}</span>${rec.mode === "long" ? "结束并整理" : "结束"}</button></div>
   </div>`;
-  applyRecordingMetrics(layer);
   paintClock();
 }
 function paintClock() {
   const session = rec;
   const layer = document.getElementById("rl-rec-layer");
   if (!session || !layer) return;
-  const ms = Math.max(0, elapsed2(session));
+  const from = session.startedAt + session.pausedTotal;
+  const ms = session.opening ? 0 : Math.max(0, (session.quietAt || elapsed2(session) + from) - from - (session.leadMs || 0));
+  const still = Boolean(session.opening || session.pausedAt || session.quietAt);
   const clockNode = layer.querySelector(".rl-clock-num");
   const small = layer.querySelector(".rl-clock small");
   if (clockNode) clockNode.textContent = recClock(ms);
@@ -16463,32 +16738,63 @@ function paintClock() {
   const left = Math.max(0, cap - ms);
   const capLabel = session.mode === "long" ? "网页最长 60 分钟" : session.mode === "diary" ? "最长 30 分钟" : "最长 10 分钟";
   if (small) small.textContent = capLabel + " · 还能录 " + formatDuration2(left);
-  for (const button3 of layer.querySelectorAll('[data-rl-action="pause"],[data-rl-action="stop"]')) button3.disabled = !session.recorder;
+  for (const button3 of layer.querySelectorAll('[data-rl-action="pause"],[data-rl-action="stop"]'))
+    button3.disabled = !session.recorder || session.opening && button3.dataset.rlAction === "pause";
+  const status = takeStatus(session, session.missedMs ? formatDuration2(session.missedMs) : "");
+  ["b", "small"].forEach((tag2, i) => {
+    const node4 = layer.querySelector(".rl-saved " + tag2);
+    if (node4 && node4.textContent !== status[i]) node4.textContent = status[i];
+  });
+  const mark = layer.querySelector(".rl-saved > i"), look = still ? "mic" : "check";
+  if (mark && mark.dataset.look !== look) {
+    mark.dataset.look = look;
+    mark.innerHTML = icon2(look, 22, 2.8);
+    layer.querySelectorAll(".rl-wave i").forEach((bar, i) => {
+      bar.dataset.rlH = still ? "3" : WAVE[i];
+    });
+    applyRecordingMetrics(layer);
+  }
   const pause2 = layer.querySelector('[data-rl-action="pause"]');
-  if (pause2) pause2.lastChild.textContent = session.pausedAt ? "继续" : "暂停";
+  if (pause2) pause2.lastChild.textContent = session.pausedAt || session.quietAt ? "继续" : "暂停";
+}
+function pauseTake(session) {
+  session.pausedAt = Date.now();
+  clearTimeout(session.rotate);
+  clearTimeout(session.limit);
+  try {
+    session.recorder.pause();
+  } catch {
+  }
+}
+function resumeTake(session) {
+  const paused = Date.now() - session.pausedAt;
+  session.pausedTotal += paused;
+  session.segPaused = (session.segPaused || 0) + paused;
+  session.pausedAt = 0;
+  session.dataAt = session.aliveAt = Date.now();
+  session.aliveAudio = session.watch?.audioMs() ?? null;
+  try {
+    session.recorder.resume();
+  } catch {
+  }
+  armRotate(session);
+  armLimit(session);
 }
 async function togglePause() {
   const session = rec;
-  if (!session?.recorder) return;
+  if (!session?.recorder || session.opening) return;
+  if (session.quietAt) {
+    quietOver(session);
+    pauseTake(session);
+    Object.assign(session, { lost: "silent", lostAt: session.watch.silentSince() || Date.now() });
+  }
   if (session.pausedAt) {
-    const paused = Date.now() - session.pausedAt;
-    session.pausedTotal += paused;
-    session.segPaused = (session.segPaused || 0) + paused;
-    session.pausedAt = 0;
-    try {
-      session.recorder.resume();
-    } catch {
-    }
-    armRotate(session);
-    armLimit(session);
+    if (session.watch && !session.lost && session.recorder.state === "inactive") Object.assign(session, { lost: "ended", lostAt: Date.now() });
+    if (session.lost) return regainTake(session, true);
+    resumeTake(session);
   } else {
-    session.pausedAt = Date.now();
-    clearTimeout(session.rotate);
-    clearTimeout(session.limit);
-    try {
-      session.recorder.pause();
-    } catch {
-    }
+    pauseTake(session);
+    void keepSlice(session);
   }
   paintClock();
 }
@@ -16508,14 +16814,20 @@ async function stopRecording(failed = false) {
   const blob = await stopRecorder(session);
   const level = session.stopMeter?.() ?? null;
   session.stream?.getTracks?.().forEach((track) => track.stop());
-  try {
-    await session.wake?.release?.();
-  } catch {
-  }
+  session.watch?.stop();
+  void session.wake?.release?.()?.catch?.(() => {
+  });
   document.getElementById("rl-rec-layer")?.remove();
   rec = null;
-  if (failed) return;
+  if (failed || session.opening) {
+    letTakeGo(session);
+    if (!failed) toast2("还没有声音进来就结束了，没有录到内容。", true);
+    return;
+  }
   const timing = sliceSpan(session);
+  const slow = setTimeout(() => {
+    if (session.kept) toast2("录音已存在这台设备上，正在上传。");
+  }, SLOW_SAVE_MS);
   try {
     if (session.mode === "note") {
       const saved = await finishLibraryNote(session, blob, timing.duration, level);
@@ -16532,9 +16844,13 @@ async function stopRecording(failed = false) {
       } else toast2(recordingMessage(finished?.status_label) || "联网后会补传并整理", finished?.status === "failed");
     }
   } catch (error2) {
-    if (session.id) await rememberFinish(session.id);
+    if (session.id && session.mode !== "note") await rememberFinish(session.id, session.owner).catch(() => {
+    });
     const message2 = error2?.code === "NETWORK_UNAVAILABLE" && session.id ? "录音已存好，联网后会继续整理。" : error2?.message;
     toast2(message2 || "结尾没存好，音频还在这台设备上", true);
+  } finally {
+    clearTimeout(slow);
+    letTakeGo(session);
   }
   void refresh(false);
 }
@@ -16556,7 +16872,7 @@ async function finishUploaded(session, blob, timing, level) {
     await uploadOrKeep(session, seq, blob, timing.start, timing.duration, level);
   }
   if (!session.id) return false;
-  await rememberFinish(session.id);
+  await rememberFinish(session.id, session.owner);
   if (await hasPendingSegment(session.id)) return false;
   const saved = await finishOnServer(session.id);
   if (saved?.status !== "organizing") await outboxDelete(session.id + ":finish");
@@ -16564,12 +16880,27 @@ async function finishUploaded(session, blob, timing, level) {
 }
 async function finishOnServer(id2) {
   const path = "/recordings/" + id2 + "/finish";
-  const finish = (preference) => api(path, { method: "POST", headers: { Prefer: preference } });
+  const finish = (preference) => inTime(FINISH_MS, (signal) => api(path, { method: "POST", headers: { Prefer: preference }, signal }));
   const saved = await finish("respond-async");
   return saved?.status === "organizing" ? finish("return=minimal") : saved;
 }
 async function finishLibraryNote(session, blob, durationMs, level) {
   if (!blob.size) throw new Error("没有录到音频");
+  const id2 = session.id || crypto.randomUUID();
+  await session.keeping;
+  liveTakes.add(id2);
+  try {
+    await outboxPut(sliceRow({ ...session, id: id2, mode: "note", title: "随手记", unregistered: true }, 1, blob, 0, durationMs, level));
+    session.kept = true;
+  } catch {
+  }
+  try {
+    return await sendLibraryNote(session, id2, blob, durationMs, level);
+  } finally {
+    if (!session.id) liveTakes.delete(id2);
+  }
+}
+async function sendLibraryNote(session, id2, blob, durationMs, level) {
   let text = "", noSpeech = false;
   try {
     level ??= await recordingLevel(blob).catch(() => void 0);
@@ -16580,7 +16911,6 @@ async function finishLibraryNote(session, blob, durationMs, level) {
     }
   } catch {
   }
-  const id2 = crypto.randomUUID();
   const body5 = {
     id: id2,
     mode: "note",
@@ -16591,7 +16921,7 @@ async function finishLibraryNote(session, blob, durationMs, level) {
   };
   if (text) body5.transcript = text;
   try {
-    await api("/recordings", { method: "POST", body: body5 });
+    await inTime(REGISTER_MS, (signal) => api("/recordings", { method: "POST", body: body5, signal }));
   } catch (error2) {
     if (blob.size) await outboxPut({
       id: id2 + ":1",
@@ -16607,13 +16937,14 @@ async function finishLibraryNote(session, blob, durationMs, level) {
       level,
       noSpeech,
       localOnly: true,
+      ...session.owner ? { owner: session.owner } : {},
       ...session.labels?.length ? { labels: session.labels } : {}
       // 面板里选的标签跟着这条一起留着，补传上去再贴
     });
     throw savedOffline(error2);
   }
   const saved = await uploadOrKeep(
-    { id: id2, mode: "note", title: body5.title, startedAt: session.startedAt, labels: session.labels },
+    { id: id2, owner: session.owner, mode: "note", title: body5.title, startedAt: session.startedAt, labels: session.labels },
     1,
     blob,
     0,
@@ -16623,11 +16954,26 @@ async function finishLibraryNote(session, blob, durationMs, level) {
   );
   return saved;
 }
+async function inTime(ms, work) {
+  const controller = new AbortController();
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      reject(Object.assign(new Error("暂时无法连接网站"), { code: "NETWORK_UNAVAILABLE" }));
+      controller.abort();
+    }, ms);
+  });
+  try {
+    return await Promise.race([work(controller.signal), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 async function recordingFetch(url, options3) {
   try {
-    return await fetch(url, options3);
+    return await inTime(UPLOAD_MS + (options3.body?.size || 0) / 4, (signal) => fetch(url, { ...options3, signal }));
   } catch (error2) {
-    if (isRequestAbort(error2)) throw error2;
+    if (isRequestAbort(error2) || error2?.code === "NETWORK_UNAVAILABLE") throw error2;
     throw Object.assign(new Error("暂时无法连接网站"), { code: "NETWORK_UNAVAILABLE" });
   }
 }
@@ -16654,8 +17000,10 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
     if (droppedVoices.has(id2)) throw new DOMException("录音已删掉", "AbortError");
   };
   const activity = mode === "diary" && durationMs <= 55e3 ? await recordingActivity(blob).catch(() => null) : null;
-  if (activity) level = Math.max(level || 0, activity.peak);
-  else if (level === null) level = await recordingLevel(blob).catch(() => void 0);
+  if (activity) {
+    level = Math.max(level || 0, activity.peak);
+    durationMs = Math.max(durationMs, activity.endMs);
+  } else if (level === null) level = await recordingLevel(blob).catch(() => void 0);
   const url = "/api/v1/recordings/" + id2 + "/segments/" + seq;
   const staged = blob.size > RECORDING_PART_BYTES;
   if (staged) {
@@ -16706,35 +17054,29 @@ async function uploadSegment(id2, seq, blob, startMs, durationMs, level, noSpeec
 }
 async function uploadOrKeep(session, seq, blob, startMs, durationMs, level, noSpeech) {
   if (!session.id) throw new Error("录音还没建档");
+  const row = () => sliceRow(session, seq, blob, startMs, durationMs, level, noSpeech);
+  await session.keeping;
+  let stored = null;
   try {
+    await outboxPut(stored = row());
+    session.kept = true;
+  } catch {
+    stored = null;
+  }
+  try {
+    if (!await registerTake(session)) throw session.refused || Object.assign(new Error("暂时无法连接网站"), { code: "NETWORK_UNAVAILABLE" });
     const saved = await uploadSegment(session.id, seq, blob, startMs, durationMs, level, noSpeech, session.mode, session.owner);
     await outboxDelete(session.id + ":" + seq);
     return saved;
   } catch (error2) {
-    await outboxPut({
-      id: session.id + ":" + seq,
-      recordingId: session.id,
-      seq,
-      blob,
-      startMs,
-      durationMs,
-      level,
-      noSpeech,
-      ...session.owner ? { owner: session.owner } : {},
-      ...session.mode === "note" && session.labels?.length ? { labels: session.labels } : {},
-      mode: session.mode,
-      title: session.title || "",
-      startedAt: session.startedAt,
-      localOnly: false
-    });
+    if (!droppedVoices.has(session.id) && stored?.localOnly !== Boolean(session.unregistered)) await outboxPut(row());
     if (error2?.code !== "AUDIO_CACHE_FULL") throw savedOffline(error2);
     toast2(error2.message, true);
   }
 }
-async function holdVoice({ blob, startedAt, durationMs }) {
+async function holdVoice({ id: id2 = crypto.randomUUID(), blob, startedAt, durationMs }) {
   const owner2 = voiceOwner();
   if (!owner2 || !blob?.size) return "";
-  const id2 = crypto.randomUUID();
   const row = {
     id: id2 + ":1",
     recordingId: id2,
@@ -16749,20 +17091,25 @@ async function holdVoice({ blob, startedAt, durationMs }) {
     localOnly: true
   };
   heldVoices.set(id2, row);
+  lockTake(id2);
   try {
     await outboxPut(row);
     return id2;
   } catch {
-    heldVoices.delete(id2);
+    dropHeld(id2);
     return "";
   }
+}
+function dropHeld(id2) {
+  heldVoices.delete(id2);
+  unlockTake(id2);
 }
 async function linkVoice(id2, text) {
   const row = heldVoices.get(id2);
   if (!row) return;
   try {
     await outboxPut({ ...row, text, title: heldTitle(text), noteId: id2, waiting: true });
-    heldVoices.delete(id2);
+    dropHeld(id2);
   } catch {
   }
 }
@@ -16774,7 +17121,7 @@ async function releaseVoice(id2, patch) {
     });
   } else if (row && (patch.noSpeech || patch.labels)) await outboxPut({ ...row, ...patch }).catch(() => {
   });
-  heldVoices.delete(id2);
+  dropHeld(id2);
   if (patch && state.recordingLibrary) void refresh(false);
 }
 async function heldNoteSaved(row) {
@@ -16787,7 +17134,7 @@ async function heldNoteSaved(row) {
 async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId } = {}) {
   const owner2 = voiceOwner();
   if (!owner2 || !state.recordingLibrary || !blob || !text || !noteId || droppedVoices.has(heldId)) {
-    heldVoices.delete(heldId);
+    dropHeld(heldId);
     return;
   }
   const id2 = heldId || crypto.randomUUID();
@@ -16831,7 +17178,7 @@ async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, note
       if (owner2 === voiceOwner()) toast2("原声没能归档，请检查本机存储空间。", true);
     }
   }
-  heldVoices.delete(id2);
+  dropHeld(id2);
   if (owner2 === voiceOwner()) void refresh(false);
 }
 function outbox() {
@@ -16871,10 +17218,14 @@ async function outboxAll() {
     request2.onerror = () => reject(request2.error);
   });
   db.close();
-  return rows2.filter((row) => !heldVoices.has(row.recordingId) && (!row.owner || row.owner === voiceOwner()));
+  return rows2.filter((row) => !row.owner || row.owner === voiceOwner());
 }
-async function rememberFinish(recordingId) {
-  await outboxPut({ id: recordingId + ":finish", recordingId, finish: true, localOnly: false });
+async function outboxReady() {
+  const rows2 = await outboxAll(), locks = rows2.length ? await takesElsewhere() : /* @__PURE__ */ new Set();
+  return rows2.filter((row) => !heldVoices.has(row.recordingId) && !liveTakes.has(row.recordingId) && !locks.has(takeLock(row.recordingId)));
+}
+async function rememberFinish(recordingId, owner2) {
+  await outboxPut({ id: recordingId + ":finish", recordingId, finish: true, localOnly: false, ...owner2 ? { owner: owner2 } : {} });
 }
 async function hasPendingSegment(recordingId) {
   const rows2 = await outboxAll().catch(() => []);
@@ -16888,7 +17239,13 @@ async function localCards() {
   const rows2 = await outboxAll().catch(() => []);
   const byId = /* @__PURE__ */ new Map();
   for (const row of rows2) {
-    if (row.finish || byId.has(row.recordingId)) continue;
+    if (row.finish || heldVoices.has(row.recordingId) || rec?.id === row.recordingId) continue;
+    const known3 = byId.get(row.recordingId);
+    if (known3) {
+      known3.duration_ms += row.durationMs || 0;
+      continue;
+    }
+    const sending = liveTakes.has(row.recordingId);
     byId.set(row.recordingId, {
       id: row.recordingId,
       mode: row.mode || "note",
@@ -16896,9 +17253,9 @@ async function localCards() {
       title: row.title || "",
       started_at: row.startedAt || Date.now(),
       duration_ms: row.durationMs || 0,
-      business_day: dailyNotesToday(),
-      status: "failed",
-      status_label: row.waiting ? "等碎碎念存好再归档" : "还没传上去",
+      business_day: row.businessDay || dailyNotesToday(),
+      status: sending ? "transcribing" : "failed",
+      status_label: sending ? "正在上传" : row.waiting ? "等碎碎念存好再归档" : "还没传上去",
       preview: row.text || "",
       audio_store: "none",
       audio_bytes: 0,
@@ -16915,8 +17272,25 @@ function flushOutbox() {
   flushing = flushing.then(sendOutbox, sendOutbox);
   return flushing;
 }
+function flushAgain(offline) {
+  clearTimeout(againTimer);
+  if (!offline) {
+    againMs = 2e4;
+    return;
+  }
+  againTimer = setTimeout(() => {
+    void flushOutbox().then((sent) => {
+      if (sent) void refresh(false);
+    });
+  }, againMs);
+  againMs = Math.min(5 * 60 * 1e3, againMs * 2);
+}
 async function sendOutbox() {
-  const rows2 = await outboxAll().catch(() => []);
+  const rows2 = await outboxReady().catch(() => []);
+  let sent = 0, offline = false;
+  const missed = (error2) => {
+    if (unreachable(error2)) offline = true;
+  };
   for (const row of rows2) {
     if (row.finish || row.owner && row.owner !== voiceOwner()) continue;
     try {
@@ -16936,26 +17310,32 @@ async function sendOutbox() {
           body5.business_day = row.businessDay;
           body5.day_basis = "manual";
         }
-        await api("/recordings", { method: "POST", body: body5 });
+        await inTime(REGISTER_MS, (signal) => api("/recordings", { method: "POST", body: body5, signal }));
         row.localOnly = false;
       }
       const level = row.level ?? (row.noteId ? void 0 : null);
       const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner);
       await outboxDelete(row.id);
+      sent++;
       if (row.labels?.length) await labelRecordedNote(saved?.note_entry_id, row.labels);
-    } catch {
+    } catch (error2) {
+      missed(error2);
     }
   }
-  const left = await outboxAll().catch(() => []);
+  const left = await outboxReady().catch(() => []);
   const pending = new Set(left.filter((row) => !row.finish).map((row) => row.recordingId));
   for (const row of left) {
     if (!row.finish || pending.has(row.recordingId)) continue;
     try {
       const saved = await finishOnServer(row.recordingId);
       if (saved?.status !== "organizing") await outboxDelete(row.id);
-    } catch {
+      sent++;
+    } catch (error2) {
+      missed(error2);
     }
   }
+  flushAgain(offline);
+  return sent;
 }
 function takeAction(action, target) {
   if (action === "pick-label") toggleSheetLabel(target.dataset.label);
@@ -17319,16 +17699,21 @@ function install() {
   window.addEventListener("online", () => {
     if (state.recordingLibrary) void refresh(false);
   });
+  document.addEventListener("visibilitychange", onTakeVisibility);
+  window.addEventListener("pagehide", () => {
+    if (rec) void keepSlice(rec);
+  });
   window.addEventListener("resize", applyDetailChrome);
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteTake, noteLabels, LABEL_FAILED, TAKE_CLOSE_MS, TAKE_STOP_AFTER_MS, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, onDevice, starting, heldVoices, droppedVoices, heldTitle, flushing;
+var toast2, MODE_KEY, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteTake, noteLabels, LABEL_FAILED, TAKE_CLOSE_MS, TAKE_STOP_AFTER_MS, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, tabbed, playbackWait, onDevice, starting, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, heldVoices, droppedVoices, heldTitle, flushing, againTimer, againMs;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
     init_recording_level();
     init_recording_level2();
+    init_recording_watch();
     init_api();
     init_requests();
     init_drive_recordings();
@@ -17404,10 +17789,16 @@ var init_recording_library = __esm({
     playbackWait = /* @__PURE__ */ new WeakMap();
     onDevice = (item) => item.localOnly || item.localPending && item.version === 0;
     starting = false;
+    liveTakes = /* @__PURE__ */ new Set();
+    takeLocks = /* @__PURE__ */ new Map();
+    REGISTER_MS = 45e3, REGISTER_AGAIN_MS = 15e3;
+    CHUNK_MS = 250, FROZEN_MS = 5e3, KEEP_EVERY_MS = 1e4;
+    SLOW_SAVE_MS = 4e3, FINISH_MS = 5 * 60 * 1e3, UPLOAD_MS = 2 * 60 * 1e3;
     heldVoices = /* @__PURE__ */ new Map();
     droppedVoices = /* @__PURE__ */ new Set();
     heldTitle = (text) => clip(text || "随手记", 40);
     flushing = Promise.resolve();
+    againTimer = 0, againMs = 2e4;
   }
 });
 
@@ -17448,10 +17839,11 @@ function installRecordingLibrary() {
   });
   return loading;
 }
-var voiceOwner, hooks2, panelHooks, savedNotices, micNotice, loading;
+var recordingOpen, voiceOwner, hooks2, panelHooks, savedNotices, micNotice, loading;
 var init_recording_hooks = __esm({
   "web/recording-hooks.mjs"() {
     init_state();
+    recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null && state.diaryPage === true;
     voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : "";
     hooks2 = {
       openSheet() {
@@ -17554,7 +17946,7 @@ function syncRecordBar(info) {
   const show = isMobileLayout() && barCanEdit && !barEditing && !barKeyboardUp();
   if (bar.hidden === show) bar.hidden = !show;
   const record = bar.querySelector(".record-bar-rec");
-  if (record) record.hidden = state.recordingLibrary !== true;
+  if (record) record.hidden = !recordingOpen();
   rehomeVoiceButton();
 }
 var BAR_KEYBOARD_PX, BAR_NO_KEYBOARD, barIcon, BAR_PEN, BAR_MIC, barEl, barCanEdit, barEditing, barFocus, barSawShrink, barWidth, barTall, barNav, barNavWatch;
@@ -17563,6 +17955,7 @@ var init_record_bar = __esm({
     init_state();
     init_router();
     init_voice_dock();
+    init_recording_hooks();
     BAR_KEYBOARD_PX = 120;
     BAR_NO_KEYBOARD = [
       "button",
@@ -25915,7 +26308,7 @@ function loadRecordingFlag(initEpoch) {
 function openFromPhone(freshLogin) {
   const saved = freshLogin ? null : savedSession(), page = new URLSearchParams(location.search).get("page");
   if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
-  Object.assign(state, { me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage });
+  Object.assign(state, { me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage, recordingLibrary: state.recordingLibrary || null });
   let open;
   const booting = new Promise((resolve) => {
     open = resolve;
@@ -27472,6 +27865,7 @@ init_voice_input();
 var VOICE_MAX_MS = 12e4, VOICE_MIN_MS = 600, VOICE_CANCEL_DISTANCE = 80, VOICE_FINAL_WAIT_MS = 6e3;
 var VOICE_RETRANSCRIBE_TIMEOUT_MS = 9e4;
 var VOICE_LIVE_LATE_MS = 300;
+var VOICE_KEEP_MS = 1e4;
 var VOICE_TAP_MS = 400, VOICE_TAP_MAX_MS = 10 * 60 * 1e3, VOICE_BITS = 32e3;
 var VOICE_TYPE_WAIT_MS = 300, VOICE_FINGER_CLICK_MS = 1e3, VOICE_BAR_IDLE = "按住说话 · 轻点打字";
 var libraryPress = null, barPress = null;
@@ -27617,8 +28011,7 @@ function voicePaint() {
   button3?.classList.toggle("is-ready", ready);
   const tap = Boolean(voiceSession.tap && !voiceSession.saving), clock4 = box.querySelector(".app-voice-clock");
   clock4.hidden = !tap;
-  const clockStart = voiceSession.nativeId ? voiceSession.recordingAt : voiceSession.startedAt;
-  clock4.textContent = tap ? "● " + voiceClock(clockStart ? Date.now() - clockStart : 0) : "";
+  clock4.textContent = tap ? "● " + voiceRecorded(voiceSession) : "";
   box.querySelector(".app-voice-state").textContent = voiceHint(voiceSession, ready, tap);
   const textLine = box.querySelector(".app-voice-text"), words = voiceSession.text() || voiceSession.preview || "";
   const newWords = textLine.textContent !== words;
@@ -27653,7 +28046,7 @@ function voicePanelPaint(s) {
     ready,
     saving,
     hint: voiceHint(s, ready, !saving),
-    clock: voiceClock(Date.now() - s.startedAt),
+    clock: voiceRecorded(s),
     words: s.text() || s.preview || ""
   });
 }
@@ -27853,6 +28246,9 @@ var liveFailure = (reason) => Object.assign(new Error("live " + reason), { reaso
 function voiceClock(ms) {
   const total = Math.max(0, Math.floor(ms / 1e3)), m = Math.floor(total / 60), sec = total % 60;
   return String(m).padStart(2, "0") + ":" + String(sec).padStart(2, "0");
+}
+function voiceRecorded(s) {
+  return voiceClock(s.recordingAt ? (s.stopAt || Date.now()) - s.recordingAt : 0);
 }
 function voiceStopAll(s) {
   try {
@@ -28839,16 +29235,51 @@ function voiceLiveStillOpen(s) {
   const connection = s.peer?.connectionState;
   return !connection || !["failed", "disconnected", "closed"].includes(connection);
 }
+function voiceKeepChunks(s) {
+  if (s.done || s.keeping || state.recordingLibrary === false || Date.now() - s.keptAt < VOICE_KEEP_MS || s.identity !== notesIdentityNow()) return;
+  s.keptAt = Date.now();
+  const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" });
+  s.keeping = Promise.resolve(recordingLibraryHooks().holdVoice({
+    id: s.heldId,
+    blob,
+    startedAt: s.recordingAt,
+    durationMs: voiceDuration(s, s.keptAt)
+  })).then((id2) => {
+    if (id2) s.heldId = id2;
+  }, () => {
+  }).finally(() => {
+    s.keeping = null;
+  });
+}
+async function voiceDropKept(s) {
+  await s.keeping;
+  if (s.heldId) await recordingLibraryHooks().releaseVoice(s.heldId, null);
+}
+function voiceWatchMic(s) {
+  const track = s.stream?.getAudioTracks?.()[0];
+  const cut = () => {
+    if (voiceSession !== s || s.done) return;
+    toast("麦克风被打断了，先存下说到这里的。", true);
+    void voiceFinish(false);
+  };
+  track?.addEventListener?.("ended", cut, { once: true });
+  track?.addEventListener?.("mute", () => setTimeout(() => {
+    if (track.muted) cut();
+  }, 1500));
+}
 function voiceArmRecorder(s) {
   try {
     const mimeType = pickVoiceMimeType();
     const options3 = { audioBitsPerSecond: VOICE_BITS, ...mimeType ? { mimeType } : {} };
     s.recorder = new MediaRecorder(s.stream, options3);
     s.recorder.addEventListener("dataavailable", (event) => {
-      if (event.data?.size) s.chunks.push(event.data);
+      if (!event.data?.size) return;
+      s.chunks.push(event.data);
+      voiceKeepChunks(s);
     });
     s.recorder.start(1e3);
-    s.recordingAt = Date.now();
+    s.recordingAt = s.keptAt = Date.now();
+    voiceWatchMic(s);
     prepareVoiceNote(true);
     if (voicePreconnectOn()) voiceListeningBuzz();
     else haptic();
@@ -28994,15 +29425,21 @@ function voiceWaitForFinals(s) {
 }
 var voiceDuration = (s, endedAt) => Math.min(VOICE_TAP_MAX_MS, Math.max(1, endedAt - (s.recordingAt || s.startedAt)));
 async function voiceHoldAudio(s, endedAt, recorderStopped) {
-  if (state.recordingLibrary === false) return null;
+  await s.keeping;
+  if (state.recordingLibrary === false) {
+    await voiceDropKept(s);
+    return null;
+  }
   await recorderStopped;
   if (!s.chunks?.length || s.identity !== notesIdentityNow()) return null;
   const held = {
+    id: s.heldId,
     blob: new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" }),
     startedAt: s.recordingAt || s.startedAt,
     durationMs: voiceDuration(s, endedAt)
   };
   held.id = await recordingLibraryHooks().holdVoice(held);
+  if (!held.id) await voiceDropKept(s);
   return held;
 }
 async function voiceKeepWithoutText(s, held, failed) {
@@ -29078,6 +29515,7 @@ async function voiceFinish(cancel) {
     voiceStopAll(s);
     voiceSession = null;
     voicePaint();
+    void voiceDropKept(s);
     if (tooShort && !cancel) toast("说得太短了，请再试一次。");
     voiceScheduleWarm();
     return;
