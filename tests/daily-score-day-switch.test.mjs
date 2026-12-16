@@ -60,9 +60,19 @@ async function fixture(server) {
 }
 
 function scoreServer(start) {
-  const rows = new Map(Object.entries(start)), puts = [];
+  const rows = new Map(Object.entries(start)), puts = [], held = new Map();
+  // hold('GET', 日期) / hold('PUT', 日期)：这条请求先挂着，等测试放行（release）或让它出错（fail）。
+  const hold = (method, date) => {
+    let release, fail; const gate = new Promise((ok, no) => { release = ok; fail = no; });
+    held.set(method + ' ' + date, gate); return { release: () => release(), fail: error => fail(error) };
+  };
   const server = async (path, options) => {
     if (path.startsWith('/daily-scores?month=')) return { items: [] };
+    const date0 = path.startsWith('/daily-scores?date=') ? decodeURIComponent(path.split('=')[1]) : path.slice('/daily-scores/'.length);
+    const key = (options.method === 'PUT' ? 'PUT ' : 'GET ') + date0, gate = held.get(key);
+    // 读取挂着的话，回的是挂起那一刻的旧值（模拟早发出、晚回来的读取）
+    const snapshot = { ...(rows.get(date0) || { score: null, version: 0 }) };
+    if (gate) { held.delete(key); await gate; if (!options.method) return { date: date0, ...snapshot, can_edit: true }; }
     if (path.startsWith('/daily-scores?date=')) {
       const date = decodeURIComponent(path.split('=')[1]);
       return { date, ...(rows.get(date) || { score: null, version: 0 }), can_edit: true };
@@ -73,7 +83,7 @@ function scoreServer(start) {
     rows.set(date, row);
     return { date, ...row, can_edit: true };
   };
-  return { server, rows, puts };
+  return { server, rows, puts, hold };
 }
 
 async function slideOnA(f) {
@@ -126,4 +136,70 @@ test('没换日期时还是原来的样子：停下 350 毫秒才存一次，存
   assert.deepEqual(s.puts.map(put => [put.date, put.score, put.version]), [[A, 9, 3]]);
   assert.equal(f.fold(), '9 分 · 很好');
   assert.equal(f.run(`scoreRecord.version`), 4);
+});
+
+// ---- 复核（12-16）补的几种走法 ----
+const C = '2026-01-12';
+const puts = s => s.puts.map(put => [put.date, put.score, put.version]);
+
+test('复核 1：打完分马上切走又切回来，读回来的旧分不能把还没存的分删掉', async () => {
+  const s = scoreServer({ [A]: { score: 4, version: 3 }, [B]: { score: 6, version: 1 } });
+  const f = await fixture(s.server);
+  await slideOnA(f);
+  f.run(`setDailyNotesRouteDate('${B}'); paintDailyScore()`);
+  f.run(`setDailyNotesRouteDate('${A}'); paintDailyScore()`);
+  await f.run(`readDailyScore('${A}')`); // 350 毫秒还没到，读回来的是旧的 4 分
+  assert.equal(f.fold(), '8 分 · 不错', '页面还是刚打的 8 分');
+  await f.tick();
+  assert.deepEqual(puts(s), [[A, 8, 3]], '到点照样存 8 分');
+  assert.equal(f.fold(), '8 分 · 不错');
+});
+
+test('复核 1：早发出的读取在保存之后才回来，不把页面退回旧分', async () => {
+  const s = scoreServer({ [A]: { score: 4, version: 3 } });
+  const f = await fixture(s.server);
+  await slideOnA(f);
+  const late = s.hold('GET', A);
+  const reading = f.run(`readDailyScore('${A}')`); // 这时服务器还是 4 分第 3 版
+  await f.tick();
+  assert.deepEqual(puts(s), [[A, 8, 3]]);
+  assert.deepEqual(s.rows.get(A), { score: 8, version: 4 });
+  late.release(); await reading;
+  assert.equal(f.fold(), '8 分 · 不错', '旧的 4 分第 3 版回来晚了，不用');
+  assert.equal(f.run(`scoreRecord.version`), 4);
+});
+
+test('复核 1：前一天还在存时改另一天，来回切几次也照存', async () => {
+  const s = scoreServer({ [A]: { score: 4, version: 3 }, [B]: { score: 6, version: 1 } });
+  const f = await fixture(s.server);
+  await slideOnA(f);
+  const slowSave = s.hold('PUT', A);
+  await f.tick(); // A 的保存发出去了，挂着
+  f.run(`setDailyNotesRouteDate('${B}')`); await f.run(`readDailyScore('${B}')`);
+  f.run(`dailyScoreInput({ value: '7' }, true)`);
+  f.run(`setDailyNotesRouteDate('${A}')`); await f.run(`readDailyScore('${A}')`);
+  assert.equal(f.fold(), '8 分 · 不错', 'A 正在存的 8 分照样显示');
+  f.run(`setDailyNotesRouteDate('${B}')`); await f.run(`readDailyScore('${B}')`);
+  assert.equal(f.fold(), '7 分 · 还不错', 'B 读回来的 6 分不删排着的 7 分');
+  await f.tick(); // A 还在存，B 等着
+  slowSave.release(); await f.settle();
+  await f.tick();
+  assert.deepEqual(puts(s), [[A, 8, 3], [B, 7, 1]]);
+  assert.equal(f.fold(), '7 分 · 还不错');
+});
+
+test('复核 2：已经离开的那天读取失败，不挡住正在看的这天', async () => {
+  const s = scoreServer({ [A]: { score: 4, version: 3 }, [B]: { score: 6, version: 1 }, [C]: { score: 2, version: 1 } });
+  const f = await fixture(s.server);
+  f.run(`setDailyNotesRouteDate('${A}')`); await f.run(`readDailyScore('${A}')`);
+  const slowRead = s.hold('GET', B);
+  f.run(`setDailyNotesRouteDate('${B}')`); const readingB = f.run(`readDailyScore('${B}')`);
+  f.run(`setDailyNotesRouteDate('${C}')`); await f.run(`readDailyScore('${C}')`);
+  f.run(`dailyScoreInput({ value: '9' }, true)`);
+  slowRead.fail(Object.assign(new Error('断网了'), { status: 0 })); await readingB;
+  assert.equal(f.fold(), '9 分 · 很好', 'C 的分没被清空');
+  assert.equal(f.run(`scoreRecord.date`), C);
+  assert.equal(f.run(`scoreRecord.canEdit`), true, '滑块没被禁用');
+  await f.tick();
+  assert.deepEqual(puts(s), [[C, 9, 1]], 'C 照样存上');
 });

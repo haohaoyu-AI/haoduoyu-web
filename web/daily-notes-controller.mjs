@@ -801,12 +801,16 @@ async function readScoreTrend(date, expected = notesIdentityNow()) {
 const SCORE_WORDS = ['很糟','很糟','不太好','不太好','一般','一般','还不错','不错','很好','超棒'];
 // 换日期不丢分（2026-12-16）：松手后的分记在「哪一天」名下排队，换了一天也照原来那天存；
 // 页面上只显示正在看的这一天的分，别的日子没存完的分不带过来。
-let scoreDraft = null, scoreDraftDate = '', scoreDraftTimer = 0, scoreWriting = 0;
+// 读回来的分不删排着、正在存的分；比已知版本旧的读取结果不用；离开了的日子读取失败不管（复核 12-16）。
+let scoreDraft = null, scoreDraftDate = '', scoreDraftTimer = 0, scoreWriting = 0, scoreSaving = null;
 const scoreQueued = new Map(), scoreVersions = new Map();
 function scoreShownFor(date) {
   if (scoreDraft != null && scoreDraftDate === date) return scoreDraft;
+  if (scoreQueued.has(date)) return scoreQueued.get(date).score;
+  if (scoreSaving?.date === date) return scoreSaving.score;
   return scoreRecord.date === date ? scoreRecord.pending ?? scoreRecord.score : null;
 }
+const scoreLocked = date => scoreRecord.date === date && scoreRecord.canEdit === false;
 function paintDailyScore() {
   const root = document.querySelector('#daily-score');
   if (!root) return;
@@ -859,8 +863,8 @@ function paintDayFold() {
 // Slider: the number follows the thumb at once; the save waits until the thumb rests, one request at a time.
 function dailyScoreInput(range, commit) {
   const value = Number(range.value);
-  if (!Number.isInteger(value) || scoreRecord.canEdit === false) return;
   const date = dailyNotesRouteDate();
+  if (!Number.isInteger(value) || scoreLocked(date)) return;
   scoreDraft = value; scoreDraftDate = date; paintDailyScore();
   if (!commit) return;
   scoreQueued.set(date, {score:value, identity:notesIdentityNow()});
@@ -883,28 +887,31 @@ async function readDailyScore(date, expected = notesIdentityNow()) {
   try {
     const data = await api('/daily-scores?date=' + encodeURIComponent(date));
     if (expected !== notesIdentityNow() || date !== dailyNotesRouteDate()) return;
-    scoreRecord = {date, score:data.score ?? null, version:data.version || 0, status:'', saveId:'', pending:null, canEdit:data.can_edit !== false};
-    scoreOpen = false; scoreQueued.delete(date); scoreDraft = null; scoreVersions.set(date, data.version || 0);
-    if (data.score != null) scoreByDate.set(date, data.score); else scoreTrend.delete(date);
-    keepToday('score', date, data.score ?? null);
+    const known = scoreVersions.get(date) || 0, stale = (data.version || 0) < known;
+    const score = stale ? scoreByDate.get(date) ?? null : data.score ?? null, version = stale ? known : data.version || 0;
+    scoreRecord = {date, score, version, status:'', saveId:'', pending:null, canEdit:data.can_edit !== false};
+    scoreOpen = false; scoreVersions.set(date, version);
+    if (!scoreQueued.has(date)) scoreDraft = null;
+    if (score != null) scoreByDate.set(date, score); else scoreTrend.delete(date);
+    keepToday('score', date, score);
     void readScoreTrend(date, expected);
   } catch (error) {
+    if (expected !== notesIdentityNow() || date !== dailyNotesRouteDate()) return;
     const known = scoreRecord.date === date ? scoreRecord.score : null;
-    if (expected === notesIdentityNow())
-      scoreRecord = {date, score:known, version:0, status:error.message || '打分读取失败', saveId:'', pending:null, canEdit:false};
+    scoreRecord = {date, score:known, version:0, status:error.message || '打分读取失败', saveId:'', pending:null, canEdit:false};
   }
   paintDailyScore();
 }
 // 存的那天已经不是正在看的那天时，在后台存，不改动页面上这一天的分；没存上就弹一句提示。
 async function saveDailyScore(date, score) {
   const here = date === dailyNotesRouteDate();
-  if (!Number.isInteger(score) || score < 1 || score > 10 || here && scoreRecord.canEdit === false) return;
+  if (!Number.isInteger(score) || score < 1 || score > 10 || scoreLocked(date)) return;
   const current = scoreRecord.date === date ? scoreRecord :
     {date, score:scoreByDate.get(date) ?? null, version:scoreVersions.get(date) || 0, saveId:'', canEdit:true};
   const saveId = current.pending === score && current.saveId ? current.saveId : crypto.randomUUID();
   if (here) { scoreRecord = {...current, date, status:'保存中…', saveId, pending:score}; paintDailyScore(); }
   const expected = notesIdentityNow();
-  scoreWriting++;
+  scoreWriting++; scoreSaving = {date, score};
   try {
     const saved = await api('/daily-scores/' + date, {method:'PUT', body:{score, version:current.version || 0, save_id:saveId}});
     if (expected !== notesIdentityNow()) return;
@@ -915,15 +922,15 @@ async function saveDailyScore(date, score) {
     } else if (saved.score != null) scoreTrend.set(date, saved.score);
   } catch (error) {
     if (expected !== notesIdentityNow()) return;
-    if (scoreRecord.date !== date || date !== dailyNotesRouteDate()) {
-      if (scoreRecord.date === date) scoreRecord = {...scoreRecord, pending:null, saveId:''};
-      toast(date.slice(5) + ' 的打分没存上：' + (error.message || '请联网后再打一次'), true); return;
-    }
-    if (error.status === 409) await readDailyScore(date, expected);
+    if (error.status === 409 && date === dailyNotesRouteDate()) await readDailyScore(date, expected);
     if (expected !== notesIdentityNow()) return;
-    scoreRecord = {...scoreRecord, status:error.message || '保存失败，可再点一次', pending:null, saveId};
-  } finally { scoreWriting--; }
-  paintDailyScore();
+    if (scoreRecord.date === date && date === dailyNotesRouteDate())
+      scoreRecord = {...scoreRecord, status:error.message || '保存失败，可再点一次', pending:null, saveId};
+    else {
+      if (scoreRecord.date === date) scoreRecord = {...scoreRecord, pending:null, saveId:''};
+      toast(date.slice(5) + ' 的打分没存上：' + (error.message || '请联网后再打一次'), true);
+    }
+  } finally { scoreWriting--; scoreSaving = null; paintDailyScore(); }
 }
 function monthTime(value) {
   return value && Number.isFinite(Date.parse(value)) ?
