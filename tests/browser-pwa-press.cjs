@@ -36,16 +36,14 @@ async function checkDeviceSkins(browser, origin) {
       assert.equal(await tab.locator('.skin-picker').count(),0);
       await firstTab.click();
     }
-    // 没选过就是素描（默认）
-    assert.equal(await page.locator('html').getAttribute('data-skin'),'sketch');
-    for (const skin of ['night','plain','journal','warm','sketch']) {
+    for (const skin of ['night','plain','journal','default']) {
       const picker = page.locator('input[name="workbench-skin"][value="'+skin+'"]');
       await picker.check();
       await peer.waitForFunction(id=>document.querySelector('input[name="workbench-skin"]:checked')?.value===id,skin);
       await page.reload();
       await picker.waitFor();
       assert.equal(await picker.isChecked(),true);
-      assert.equal(await page.locator('html').getAttribute('data-skin'),skin==='warm'?null:skin);
+      assert.equal(await page.locator('html').getAttribute('data-skin'),skin==='default'?null:skin);
       const settingsTab = page.locator('[data-action="settings-tab"]').first();
       verifyPressed(await hold(page,settingsTab,'skin-'+skin,{cancel:true}));
     }
