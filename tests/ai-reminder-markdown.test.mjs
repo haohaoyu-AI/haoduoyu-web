@@ -69,7 +69,8 @@ test('the card stays folded while loading and on an empty day; a failed read sti
   assert.equal(dom.hidden(), true, 'no flash of an empty card while reading');
   paintAiDailyReminders({items: []});
   assert.equal(dom.status(), '');
-  assert.match(dom.html(), /待拍板 · 0.*这一天没有待拍板的事项/);
+  assert.match(dom.html(), /待拍板 · 0/);
+  assert.doesNotMatch(dom.html(), /ai-decision-how/, '空的时候不再写一句「没有待拍板」');
   assert.equal(dom.hidden(), false);
   assert.equal(dom.open(), false);
   paintAiDailyReminders(null, '读取失败 <原样>');

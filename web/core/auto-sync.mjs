@@ -125,9 +125,9 @@ function wakeUps(window, document, wake, offline) {
   return () => { for (const [target, type, handler] of listeners) target.removeEventListener(type, handler); };
 }
 
-// "刚刚已同步" / "3 分钟前已同步" / "离线，稍后重试": short enough for the corner it lives in.
+// "刚刚已同步" / "3 分钟前已同步" / "离线，会自动重试": short enough for the corner it lives in.
 export function syncStatusText({syncedAt = 0, failed = false, waiting = false, checking = false} = {}, time = Date.now()) {
-  if (failed) return '离线，稍后重试';
+  if (failed) return '离线，会自动重试';
   if (checking) return waiting ? '还没核对更新' : '正在核对更新';
   if (waiting) return '有新内容，编辑完再更新';
   if (!syncedAt) return '';
