@@ -191,7 +191,7 @@ function updatedLine(data,selected) {
     (own ? `<span class="review-section-updated">本页最近更新 <time datetime="${e(own)}">${e(reviewDateTime(own))}</time></span>` : '') +
     `<span class="review-note">北京时间</span></p>`;
 }
-function archives(data,vm,rows,override,archive = '',lead = '') {
+function archives(data,vm,rows,override,archive = '') {
   const selected = activeSection(vm);
   const body = override ?? sectionBody(selected,data,vm,rows);
   const labelById = new Map(REVIEW_SECTIONS);
@@ -199,7 +199,7 @@ function archives(data,vm,rows,override,archive = '',lead = '') {
     `aria-controls="review-secondary-panel" aria-selected="${selected === id}" tabindex="${selected === id ? '0' : '-1'}">` +
     `${e(labelById.get(id) || id)}</button>`;
   const groupsHtml = REVIEW_SECTION_GROUPS.flatMap(([, , ids]) => ids).map(tabHtml).join('');
-  return `<section class="review-secondary"><div class="review-secondary-bar">${lead}` +
+  return `<section class="review-secondary"><div class="review-secondary-bar">` +
     `<div class="review-secondary-tabs" role="tablist" aria-label="内容复盘">${groupsHtml}</div>${archive}</div>${updatedLine(data,selected)}` +
     `<div class="review-secondary-panel" id="review-secondary-panel" role="tabpanel" aria-labelledby="review-secondary-${selected}">` +
     `${body}</div></section>`;
@@ -412,15 +412,8 @@ function drawer(data,rows,vm) {
           legacyArticleRecord(row) + '</aside></div>';
 }
 
-// 内容复盘的账号：和碎碎念「今日 / 时间轴」一样的顶部标签。地址里带来别的账号名也照样摆出来。
-export const REVIEW_ACCOUNTS = ['V字','Z极客'];
-export function reviewAccountTabs(account = 'V字') {
-  const names = REVIEW_ACCOUNTS.includes(account) ? REVIEW_ACCOUNTS : [...REVIEW_ACCOUNTS,account];
-  return `<div class="page-tabs segmented review-account-tabs" role="group" aria-label="账号">${names.map(name =>
-    `<button class="btn" type="button" data-review-account="${e(name)}" aria-pressed="${name === account}">${e(name)}</button>`).join('')}</div>`;
-}
-export function renderContentReview(account = 'V字') { return '<section id="content-review" class="content-review" aria-label="内容复盘">' +
-  reviewAccountTabs(account) + '<p class="review-status hdy-wait" role="status" ' +
+export function renderContentReview() { return '<section id="content-review" class="content-review" aria-label="内容复盘">' +
+  '<p class="review-status hdy-wait" role="status" ' +
   'aria-live="polite">正在读取内容复盘…</p></section>'; }
 function scopedReviewData(data,account) {
   const result = {...data};
@@ -436,10 +429,10 @@ function scopedReviewData(data,account) {
 }
 export function renderContentReviewContent(data,vm) {
   data = scopedReviewData(data,vm.account);
+  // The 档案 entry lives in the page header pill (账号 ｜ 档案), so nothing is added here.
   const archive = '';
-  const tabs = reviewAccountTabs(vm.account);
-  if (vm.loading) return tabs + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取完整数据…</p>';
-  if (vm.error) return tabs + `<div class="review-empty" role="alert"><strong>内容复盘读取失败</strong><p>${e(vm.error)}</p><button class="btn" type="button" ` +
+  if (vm.loading) return archive + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取完整数据…</p>';
+  if (vm.error) return archive + `<div class="review-empty" role="alert"><strong>内容复盘读取失败</strong><p>${e(vm.error)}</p><button class="btn" type="button" ` +
     `data-review-action="refresh">重新读取</button></div>`;
   const rows = enrichArticles(data,{account:vm.account});
   const hasData = ['articles','snapshots','reports','playbooks','benchmarkAccounts','benchmarkArticles','notes','prompts']
@@ -447,8 +440,6 @@ export function renderContentReviewContent(data,vm) {
   const selected = activeSection(vm);
   const quiet = !hasData && !['articles','trends'].includes(selected);
   const body = archives(data,vm,rows,quiet ? empty('暂无内容复盘数据') +
-    `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs('刷新')}>${icon('refresh', 20)}</button>` : undefined,archive,tabs);
-  const stale = vm.stale ? '<p class="review-stale" role="alert">没刷新成功，先显示刚才读到的 ' +
-    `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs('重新读取')}>${icon('refresh', 18)}</button></p>` : '';
-  return `<div class="review-body"${vm.article ? ' inert' : ''}>${stale}${body}</div>${drawer(data,rows,vm)}`;
+    `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs('刷新')}>${icon('refresh', 20)}</button>` : undefined,archive);
+  return `<div class="review-body"${vm.article ? ' inert' : ''}>${body}</div>${drawer(data,rows,vm)}`;
 }

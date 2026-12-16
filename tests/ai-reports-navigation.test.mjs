@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {state} from '../web/core/state.mjs';
 import {sidebarNavigation, mobileNavigation, mobileSettingsMenu} from '../web/ui/workbench.mjs';
-import {renderAiReports, paintAiReports, reportDay, reportShownDay} from '../web/pages/ai-reports.mjs';
+import {renderAiReports, paintAiReports, paintAiDailyReminders, reportDay, reportShownDay} from '../web/pages/ai-reports.mjs';
 import {readAllAiReports, aiReportsYesterday, sortAiReports, reportsForDailyDate} from '../web/ai-reports-controller.mjs';
 
 test('AI reports are reachable in public and private desktop and mobile navigation', () => {
@@ -22,11 +22,12 @@ test('AI reports are reachable in public and private desktop and mobile navigati
 test('report reading page has no report entry controls and offers date navigation', () => {
   const html = renderAiReports();
   assert.doesNotMatch(html, /<(?:form|textarea)\b/i);
-  // 2026-12-16 主人：一页纸、待拍板都去掉了，只剩日报和周报两个标签。
-  assert.doesNotMatch(html, /<details\b/);
-  assert.doesNotMatch(html, /待拍板|一页纸|ai-decision|ai-onepage|ai-reminder/);
-  assert.doesNotMatch(html, /data-ai-daily-tab="(?:reminders|onepage)"/);
-  assert.equal((html.match(/data-ai-daily-tab=/g) || []).length, 2);
+  // The decision card and its seven-day history each have a native fold.
+  assert.equal((html.match(/<details\b/g) || []).length, 2);
+  assert.match(html, /<details class="ai-decision-more">/);
+  assert.ok(html.indexOf('ai-decision-top') < html.indexOf('data-ai-daily-tab'));
+  assert.match(html, /<details class="ai-panel ai-decision-top" hidden>\s*<summary>/);
+  assert.doesNotMatch(html, /data-ai-daily-tab="reminders"/);
   assert.doesNotMatch(html, /ai-report-(?:form|author|content|message|author-hint)/);
   assert.match(html, /id="ai-report-list-status"/);
   assert.match(html, /id="ai-report-list"/);
@@ -38,9 +39,9 @@ test('report reading page has no report entry controls and offers date navigatio
     assert.match(html, new RegExp(`data-ai-daily-tab="${name}"`));
     assert.match(html, new RegExp(`data-ai-daily-panel="${name}"`));
   }
-  // 日报 opens first; 周报 sits beside it.
-  assert.match(html, /data-ai-daily-tab="reports" aria-pressed="true"/);
-  assert.match(html, /data-ai-daily-tab="weekly" aria-pressed="false"/);
+  // 一页纸 opens first; 日报 and 周报 sit beside it.
+  assert.match(html, /data-ai-daily-tab="onepage" aria-pressed="true"/);
+  assert.match(html, /data-ai-daily-tab="reports" aria-pressed="false"/);
   assert.match(html, /data-ai-daily-panel="weekly" hidden/);
   assert.doesNotMatch(html, /账号优化|当天工作提醒|前一天 AI 汇报/);
 });
@@ -105,6 +106,8 @@ test('AI daily keeps original authors and renders unmatched reports separately',
     assert.match(html, /<h3 class="ai-report-author ai-report-author--other">其他作者<\/h3>[\s\S]*另一位作者/);
     assert.match(elements.get('#ai-report-calendar').innerHTML, /data-ai-report-select="2024-02-29"/);
     assert.doesNotMatch(elements.get('#ai-report-calendar').innerHTML, /2024-02-30/);
+    paintAiDailyReminders({items:[{summary:'**待你拍板**\n1. 今日 <script>提醒</script>'}]});
+    assert.match(elements.get('#ai-reminder-list').innerHTML, /今日 &lt;script&gt;提醒&lt;\/script&gt;/);
   } finally { globalThis.document = previous; }
 });
 
@@ -168,4 +171,10 @@ test('reads all pages before selecting a day, including more than 100 reports', 
     {items:first,has_more:true} : {items:[{id:'100',content:'2026-10-29\nmore',created_at:'2026-10-30T03:00:00Z'}],has_more:false}; });
   assert.equal(rows.filter(row=>reportDay(row)==='2026-10-29').length,101);
   assert.deepEqual(paths,['/ai-reports?offset=0','/ai-reports?offset=100']);
+});
+
+test('一页纸 is recognised by its author name and kept out of the daily report timeline', async () => {
+  const {isOnePager} = await import('../web/pages/ai-reports.mjs');
+  for (const author of ['一页纸', '一页纸·小鱼', '一页纸｜Codex', '一页纸 (Claude)']) assert.equal(isOnePager({author}), true, author);
+  for (const author of ['小鱼', 'Codex 一页纸', '一页纸张', 'GPT']) assert.equal(isOnePager({author}), false, author);
 });

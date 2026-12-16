@@ -39,7 +39,7 @@ import {loadIdeas, renderIdeas} from "./pages/ideas.mjs";
 import {renderContentReview} from "./pages/content-review.mjs";
 const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
-import {loadContentReview, paintContentReviewPage, syncReviewAccountLinks} from "./review-controller.mjs";
+import {loadContentReview, paintContentReviewPage} from "./review-controller.mjs";
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
 import {recordingLibraryHooks} from "./recording-hooks.mjs";
 import {loadWidgetTags} from "./pages/widget-tags.mjs";
@@ -51,15 +51,37 @@ const PAGE_HEADERS = {
   notes: ["碎碎念", "随时记录想法与状态"],
   diary: ["日记", "一天一篇，说出来就行"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
-  "ai-reports": ["AI 日报", "日报和周报"],
+  "ai-reports": ["AI 日报", "一页纸、待拍板、日报和周报"],
   settings: ["设置", "外观、待办偏好、AI 配置与账号安全"]
 };
+const REVIEW_ACCOUNT_CHOICES = ["V字", "Z极客"];
+function reviewAccountSwitch() {
+  const name = state.account || "V字";
+  const choices = REVIEW_ACCOUNT_CHOICES.includes(name) ? REVIEW_ACCOUNT_CHOICES : [...REVIEW_ACCOUNT_CHOICES, name];
+  const options = choices.map(item => `<option value="${e(item)}"${item === name ? " selected" : ""}>${e(item)}</option>`).join("");
+  return `<label class="page-account-pill"><select id="review-account" aria-label="切换复盘账号">${options}</select></label>`;
+}
+function syncReviewAccountLinks() {
+  if (typeof location === "undefined" || !location.href) return;
+  const account = state.account || "V字";
+  for (const link of document.querySelectorAll("[data-nav=review]")) {
+    const href = link.getAttribute("href");
+    if (!href || /^https?:/i.test(href)) continue;
+    let url;
+    try { url = new URL(href, location.href); }
+    catch { continue; }
+    if (url.searchParams.get("account") === account) continue;
+    url.searchParams.set("account", account);
+    link.setAttribute("href", `?${url.searchParams.toString()}${url.hash}`);
+  }
+}
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
   const title = defaultTitle, subtitle = defaultSub;
-  // 2026-12-16：V字 / Z极客 改成内容复盘页里的顶部标签；AI 日报不再切账号。
+  // 内容复盘和 AI 日报右上角：在原来显示账号名的位置换成下拉框，默认仍是 V字。
+  const account = ["review", "ai-reports"].includes(state.page) ? reviewAccountSwitch() : "";
   // No login button anywhere: the owner signs in only by opening ?page=login directly.
-  const actions = `<div class="head-actions">${focusChip()}</div>`;
+  const actions = `<div class="head-actions">${account}${focusChip()}</div>`;
   return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
 }
 // 手机顶栏（2026-12-16 清爽版）：顶栏左边直接写当前页名，代替「好多鱼工作台」和版本号；页里的大标题和小字在手机上收起。
@@ -94,7 +116,7 @@ function reuseShell() {
     else link.removeAttribute("aria-current");
   }
   syncWorkbenchNavigation();
-  syncReviewAccountLinks(state.account || "V字");
+  syncReviewAccountLinks();
   main.innerHTML = mainContent();
   paintMobileTitle();
   paintMobileBuildInfo();
@@ -175,7 +197,7 @@ function navigate(page, tab) {
   });
 }
 function pageLoading(page) {
-  if (page === "review") return renderContentReview(state.account || "V字");
+  if (page === "review") return renderContentReview();
   if (page === "todos") return renderTodos();
   if (page === "notes") return renderDailyNotes();
   if (page === "ai-reports") return renderAiReports();

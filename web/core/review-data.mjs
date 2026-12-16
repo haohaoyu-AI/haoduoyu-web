@@ -27,24 +27,14 @@ function calendarDate(date) {
 
 const shanghaiClock = new Intl.DateTimeFormat("en-CA", {timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: 
   "2-digit", hourCycle: "h23"});
-// 同一个时间串反复拆很费时，按原串记住结果（只读、冻结，最多留 5000 个）。
-const shanghaiMemo = new Map();
 function shanghaiParts(value) {
   if (typeof value !== "string") return null;
-  const hit = shanghaiMemo.get(value);
-  if (hit !== undefined) return hit;
-  const result = splitShanghai(value);
-  if (shanghaiMemo.size >= 5000) shanghaiMemo.clear();
-  shanghaiMemo.set(value, result);
-  return result;
-}
-function splitShanghai(value) {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
   if (!match || !calendarDate(match[1]) || Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4] || 0) > 59 ||
     (match[6] !== "Z" && (Number(match[6].slice(1, 3)) > 23 || Number(match[6].slice(4, 6)) > 59))) return null;
   const stamp = Date.parse(value);
   if (!Number.isFinite(stamp)) return null;
-  return Object.freeze(Object.fromEntries(shanghaiClock.formatToParts(stamp).map(part => [part.type, part.value])));
+  return Object.fromEntries(shanghaiClock.formatToParts(stamp).map(part => [part.type, part.value]));
 }
 
 /** A calendar date stays a date; an explicit instant is assigned to its Shanghai day. */
