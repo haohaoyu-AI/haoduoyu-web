@@ -67,7 +67,7 @@ function chooseSkin(value) {
 }
 function skinSetting() {
   const options3 = Object.entries(skins).map(([id2, label]) => `<label class="skin-choice"><span class="skin-swatch" data-preview="${id2}" aria-hidden="true"></span><span>${label}</span><input type="radio" name="workbench-skin" value="${id2}"${currentSkin === id2 ? " checked" : ""}></label>`).join("");
-  return '<section class="card panel" aria-labelledby="skin-title"><h2 id="skin-title">皮肤</h2><div class="skin-picker" role="radiogroup" aria-labelledby="skin-title">' + options3 + "</div></section>";
+  return '<section class="card panel" aria-labelledby="skin-title"><h2 id="skin-title">皮肤</h2><div class="skin-picker" role="radiogroup" aria-labelledby="skin-title">' + options3 + '</div><p class="hint">保存在这台设备上</p></section>';
 }
 function applyFloatingSkin(doc) {
   paintSkin(doc, currentSkin);
@@ -7084,7 +7084,7 @@ ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}
   }
   root3.innerHTML = `<div class="focus-start">
 ${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.text)}${draft.todo.seconds ? `<small>已累计 ${formatDuration(draft.todo.seconds)}</small>` : ""}</p>` : ""}
-<div class="focus-field"><span class="focus-field-label sr-only">时长</span><div class="focus-chips">
+<div class="focus-field"><span class="focus-field-label">时长</span><div class="focus-chips">
 ${chips("minutes", DURATIONS.map((n) => [String(n), n ? n + " 分钟" : "不限时"]), String(draft.minutes))}</div></div>
 <div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy4}>${icon("timer", 17)}开始专注</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
@@ -7098,7 +7098,7 @@ function statsBlock() {
   return `<section class="focus-stats" aria-label="专注统计"><p class="focus-stats-label">今天合计</p>
 <p class="focus-stats-today" data-focus-today>${e(formatDuration(todayTotal()))}</p>
 <div class="focus-chips focus-stats-tabs" role="group" aria-label="统计范围">${tabs}</div>${body5}
-</section>`;
+<p class="muted focus-stats-note">所有设备合在一起算，按北京时间切日。</p></section>`;
 }
 function bars(data3) {
   const days = Array.isArray(data3.days) ? data3.days : [];
@@ -7318,7 +7318,7 @@ async function openTodoTag({ id: id2, text }) {
   const tags = await focusTags(), current4 = focus.todoTags.get(id2) ?? "";
   openModal("设置标签", `<div id="todo-tag-panel" data-id="${e(id2)}"><p class="muted">${e(text || "")}</p>
 <div class="focus-chips">${[["", "不设标签"], ...tags.map((tag2) => [tag2, tag2])].map(([value, label]) => `<button class="btn small${value === current4 ? " is-on" : ""}" type="button" data-action="todo-tag-pick" data-id="${e(id2)}" data-value="${e(value)}" aria-pressed="${value === current4}">${e(label)}</button>`).join("")}</div>
-<p class="form-message" role="alert"></p></div>`);
+<p class="muted">标签和碎碎念用同一套；新标签请先在碎碎念里建。</p><p class="form-message" role="alert"></p></div>`);
 }
 async function pickTodoTag({ target }) {
   const id2 = target.dataset.id, tag2 = target.dataset.value || null;
@@ -8059,10 +8059,11 @@ function renderUnscheduledTodos() {
   const v = current();
   return `<section id="todo-future" aria-label="未来待办" ${visible() ? "" : "hidden"}>
 <form id="todo-future-form" class="daily-todo-form"><label class="sr-only" for="todo-future-text">未来待办</label>
-<input id="todo-future-text" class="input" name="text" maxlength="500" required autocomplete="off" placeholder="比如：下周看电影" value="${e(v.draft)}">
+<input id="todo-future-text" class="input" name="text" maxlength="500" required autocomplete="off" placeholder="还没确定日期的事" value="${e(v.draft)}">
 <label class="sr-only" for="todo-future-period">大概什么时候</label><select id="todo-future-period" class="input todo-future-period" name="period">` + ADD_CHOICES.map(([key, label]) => `<option value="${key}" ${v.newPeriod === key ? "selected" : ""}>${label}</option>`).join("") + `</select>
 <button class="btn primary" type="submit" ${v.pending ? "disabled" : ""}>添加</button></form>
 <p id="todo-future-heard" class="todo-future-heard" aria-live="polite">${e(heardText(v))}</p>
+<p class="todo-future-help">可以直接说「下周看电影」「每周跑步」「每周两次总结数据」「12月16号之前退订会员」；勾选＝做完了，移到今日；点 ⋯ 改文字、定日子、改时间或截止日。</p>
 <p id="todo-future-status" class="daily-todo-status" role="status"></p><p id="todo-future-error" class="form-message" role="alert"></p>
 <ul id="todo-future-items" class="daily-todo-items"></ul></section>`;
 }
@@ -8171,7 +8172,7 @@ function paintFutureList() {
   const input = $("#todo-future-text", root3), button3 = $("#todo-future-form button", root3), status = $("#todo-future-status", root3), error2 = $("#todo-future-error", root3), list3 = $("#todo-future-items", root3);
   if (input && document.activeElement !== input && input.value !== v.draft) input.value = v.draft;
   if (button3) button3.disabled = v.pending;
-  if (status) status.textContent = v.notice || (v.loading && !v.loaded ? "" : v.loaded && v.items.length === 0 ? "还没有" : "");
+  if (status) status.textContent = v.notice || (v.loading && !v.loaded ? "" : v.loaded && v.items.length === 0 ? "还没有未来待办。" : "");
   if (error2) error2.textContent = v.error;
   const live3 = document.activeElement;
   const keep = live3?.matches?.('[data-todo-note-input][data-future="1"]') && live3.isConnected && v.noteEdit?.id === live3.dataset.id;
@@ -9674,13 +9675,13 @@ function renderTodoTemplates(floatingControl = "") {
 <p id="todo-template-feedback" class="form-message" role="alert">${e(store.error)}</p>
 <p id="todo-template-status" class="daily-todo-status" role="status"></p>
 <ul id="todo-template-items" class="todo-template-items">${todoTemplateRows(store)}</ul>
-<details><summary>已归档</summary><div id="todo-template-archived">${archivedRows(store)}</div></details></div></section>`;
+<details><summary>已归档的常用待办</summary><div id="todo-template-archived">${archivedRows(store)}</div></details></div></section>`;
 }
 function archivedRows(store) {
   if (store.archiveError) return `<p role="status">${e(store.archiveError)}</p>`;
   return (store.archived || []).map((item) => `<div class="todo-template-line"><span>${e(item.text)}</span>
 <button class="btn text small" data-action="todo-template-restore-archive" data-id="${e(item.id)}"
-${store.pending.has(item.id) ? "disabled" : ""}>恢复</button></div>`).join("");
+${store.pending.has(item.id) ? "disabled" : ""}>恢复</button></div>`).join("") || "<p>暂无归档</p>";
 }
 function syncTemplateForm(root3, id2, value, pending) {
   const input = $(id2, root3);
@@ -9943,7 +9944,7 @@ function openTodoMenu({ target, id: id2, date: date2, anchor }) {
   if (!trigger) return;
   const attributes = `data-id="${e(id2)}" data-date="${e(date2)}" data-owner="${e(owner2)}" role="menuitem"`;
   const commonAction = item.template_active ? "todo-remove-template" : "todo-make-template";
-  const commonLabel = item.template_active ? "取消常用待办" : "设为常用";
+  const commonLabel = item.template_active ? "取消常用待办" : "添加为常用待办";
   const count3 = todoCount(item.note);
   const limit = count3?.target === null ? "不限" : `${count3?.target} 次`;
   const counting = count3 ? `<button data-action="todo-count-set" ${attributes}>修改次数（${limit}）</button>
@@ -9983,7 +9984,8 @@ function openTodoCount({ id: id2, date: date2, owner: owner2 }) {
   不限次数，只记做了几次</label>
 <label for="todo-count-target">一共要做几次</label>
 <input class="input" id="todo-count-target" name="target" type="number" inputmode="numeric" min="1" max="${TODO_COUNT_MAX}" step="1"
-  placeholder="比如 5" value="${count3?.target ?? ""}">
+  value="${count3?.target ?? ""}">
+<p class="muted">每做一次点“+1”，备注自动显示“2/5 次”；不限次数时显示“3/∞ 次”。完成仍由你点左边的圆圈。</p>
 <p class="form-message" role="alert"></p>
 <div class="form-actions"><button class="btn primary" type="submit">确定</button></div></form>`);
 }
@@ -10315,8 +10317,9 @@ function openTodoText(options3) {
   const { item } = target, future = options3.future === "1" ? "1" : "";
   openModal("修改文字", `<form id="todo-text-form" data-id="${e(item.id)}" data-date="${e(options3.date || "")}" data-owner="${e(options3.owner || todoOwner())}"
 data-future="${future}" data-base="${e(item.text)}">
-<label class="sr-only" for="todo-text-input">待办内容</label>
+<label for="todo-text-input">待办内容</label>
 <input class="input" id="todo-text-input" name="text" maxlength="500" required value="${e(item.text)}" autocomplete="off">
+<p class="muted">只改文字，勾选状态、备注和日期都不变。</p>
 <p class="form-message" role="alert"></p>
 <div class="form-actions"><button class="btn primary" type="submit">保存</button></div></form>`);
   const input = document.getElementById("todo-text-input");
@@ -10728,8 +10731,7 @@ function todoCalendar(date2) {
   const all = [...monthSnapshot.days.values()].flat().filter((item) => !item.deleted_at), done3 = all.filter((item) => item.completed).length;
   const currentSnapshot = monthSnapshot.month === month && monthSnapshot.owner === monthOwner();
   const activeDays = [...monthSnapshot.days.values()].filter((items) => items.some((item) => !item.deleted_at)).length;
-  const loadingLine = `<p class="todo-calendar-loading" role="status"><span class="spinner" aria-hidden="true"></span><span class="sr-only">正在读取本月待办</span></p>`;
-  const stats2 = !currentSnapshot || monthSnapshot.loading ? loadingLine : monthSnapshot.error ? `<p role="alert">部分日期未加载：${e(monthSnapshot.error)} <button class="btn text small" type="button" data-todo-calendar-retry>重试缺失日期</button></p>` : `<div class="todo-calendar-stats">${[["总任务", all.length], ["已完成", done3], ["未完成", all.length - done3], ["活跃天数", activeDays], ["完成率", `${all.length ? Math.round(done3 / all.length * 100) : 0}%`]].map(([label, value]) => `<span><small>${label}</small><strong>${value}</strong></span>`).join("")}</div>`;
+  const stats2 = !currentSnapshot || monthSnapshot.loading ? `<p class="todo-calendar-loading" role="status">正在读取本月待办…</p>` : monthSnapshot.error ? `<p role="alert">部分日期未加载：${e(monthSnapshot.error)} <button class="btn text small" type="button" data-todo-calendar-retry>重试缺失日期</button></p>` : `<div class="todo-calendar-stats">${[["总任务", all.length], ["已完成", done3], ["未完成", all.length - done3], ["活跃天数", activeDays], ["完成率", `${all.length ? Math.round(done3 / all.length * 100) : 0}%`]].map(([label, value]) => `<span><small>${label}</small><strong>${value}</strong></span>`).join("")}</div>`;
   const unit = todosState.calendarView === "week" ? "周" : "月";
   return `<div class="todo-cal-head"><div class="ui-day-head todo-cal-nav"><div role="group" aria-label="切换${unit}"><button class="btn" type="button" data-action="todo-calendar-prev" aria-label="上一${unit}" ${month === "0001-01" ? "disabled" : ""}>‹</button><label class="ui-day-label" for="todo-calendar-month-input"><span id="todo-calendar-month" class="ui-day-title" aria-live="polite">${Number(month.slice(0, 4))}年${Number(month.slice(5))}月</span><input id="todo-calendar-month-input" type="month" class="input" data-todo-calendar-month value="${e(month)}" aria-label="月份"></label><button class="btn" type="button" data-action="todo-calendar-next" aria-label="下一${unit}" ${month === "9999-12" ? "disabled" : ""}>›</button><button class="btn text ui-today-link" type="button" data-action="todo-today" ${date2 === bjtDate() ? "hidden" : ""}>回到今天</button></div></div>
 <div class="todo-cal-tools"><div class="todo-calendar-views" role="group" aria-label="按周或按月看"><button type="button" class="btn" data-todo-calendar-view="week" aria-pressed="${todosState.calendarView === "week"}">周</button><button type="button" class="btn" data-todo-calendar-view="month" aria-pressed="${todosState.calendarView !== "week"}">月</button></div>
@@ -13039,7 +13041,7 @@ function createEntryElement(item, editing) {
   node4.className = "note-entry " + (editing ? "note-entry-editing" : "note-entry-saved");
   node4.dataset.noteEntry = item.id;
   node4.dataset.category = item.category;
-  node4.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend class="sr-only">标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() : '<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多：编辑、放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button>');
+  node4.innerHTML = '<div class="note-entry-head"><span class="note-entry-label"></span><time class="note-entry-time"></time><span class="note-entry-status" role="status" aria-live="polite"></span></div>' + (editing ? '<label class="sr-only" for="entry-' + e(item.id) + '">碎碎念内容</label><textarea id="entry-' + e(item.id) + '" class="note-entry-editor" data-note-entry-editor="' + e(item.id) + '" placeholder="写下一点想说的话…" rows="3"></textarea><fieldset class="note-entry-labels"><legend>标签（可多选）</legend><div class="note-entry-label-options"></div></fieldset><div class="note-entry-reader" hidden></div>' + entryControlsMarkup() : '<div class="note-entry-reader"></div><p class="note-entry-message" role="status" hidden></p><span class="note-entry-send-feedback" role="status" aria-live="polite"></span><button class="btn text note-entry-idea" type="button" data-note-idea="open" data-nav="ideas" hidden>💡 在想法池 →</button><button class="btn text note-entry-more" type="button" data-note-more aria-label="更多：放进想法池、转成待办" aria-haspopup="menu" hidden>⋯</button><button class="btn text note-entry-edit" type="button" data-note-entry-action="edit">编辑</button>');
   return node4;
 }
 function paintEntrySummary(node4, item) {
@@ -14444,7 +14446,7 @@ var init_diary_editor = __esm({
 function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记">
     <div class="dj-tools"><label class="dj-search">${icon("search", 18)}
-      <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
+      <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记：人、地方、一句话"></label>
       <button class="dj-btn" data-dj="months">${icon("calendar")}翻年月</button>
       <button class="dj-btn plain" data-dj="cancel" hidden>取消</button></div>
     <div class="dj-results" aria-live="polite"></div></section>`;
@@ -14484,8 +14486,8 @@ function timeline(items, short3, today2) {
 function todayInfo({ title, score }) {
   const value = score?.score;
   return `<div class="dj-two">
-    <button data-dj="score"><span>今日打分</span><span class="n"><b>${e(value)}</b>${scoreWords[value - 1] || "—"}</span></button>
-    <button data-dj="title"><span>小标题</span><span class="v">${e(title?.title || "")}</span></button></div>`;
+    <button data-dj="score"><span>今日打分</span><span class="n"><b>${e(value)}</b>${scoreWords[value - 1] || "没打分"}</span></button>
+    <button data-dj="title"><span>小标题</span><span class="v">${e(title?.title || "点这里填写")}</span></button></div>`;
 }
 function body2(text) {
   return text ? `<div class="dj-body">${text.trim().split(/\n\s*\n/).map((line) => `<p>${e(line)}</p>`).join("")}</div>` : "";
@@ -14546,7 +14548,7 @@ function dayContent(data3, date2, now) {
   const voices = recordings2.map((item, i) => spokenText(item, i, entries, now)).reverse().join("");
   const entryText = entries.map((item) => archiveEntry(item) + (entries.length > 1 ? driveLink(item) : "")).join("");
   const player = recordings2.some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : "";
-  const audio = recordings2.length ? `<div class="dj-sec">${now ? "今天" : "这天"}的录音</div>
+  const audio = recordings2.length ? `<div class="dj-sec">${now ? "今天" : "这天"}的录音<small>${recordings2.every(canPlay) ? "点一下就能听" : ""}</small></div>
     ${recordings2.map((item, i) => audioRow(item, i, now)).join("")}${player}` : "";
   const pastLinks = (date2 ? notesLink(date2, count3, false) : "") + (entries.length === 1 ? driveLink(entries[0]) : "") + (data3.hasDraft ? '<button class="dj-btn" data-dj="draft">查看本机草稿</button>' : "");
   const actions2 = `<button class="dj-btn" data-dj="voice">${icon("mic")}接着说</button>
@@ -18478,7 +18480,7 @@ function ideasContent(state2) {
   const filter = FILTERS.some(([id2]) => id2 === state2.filter) ? state2.filter : "open";
   const shown2 = state2.items.filter((item) => inFilter(item, filter));
   const tabs = FILTERS.map(([id2, label]) => `<button type="button" role="tab" aria-selected="${filter === id2}" data-action="ideas-filter" data-filter="${id2}">${label}<span>${counts[id2]}</span></button>`).join("");
-  const empty3 = state2.items.length ? `<p class="ideas-empty">这里还没有。</p>` : `<p class="ideas-empty">还没有 · 在碎碎念 ⋯ → 💡 放进来</p>`;
+  const empty3 = state2.items.length ? `<p class="ideas-empty">这里还没有。</p>` : `<div class="ideas-empty"><p>想法池还是空的。</p><p class="muted">在碎碎念里点一条下面的「⋯ → 放进想法池」，它就会出现在这里。</p></div>`;
   return `<section class="ideas-page">
 <div class="ideas-filters" role="tablist" aria-label="按状态看">${tabs}</div>
 ${state2.truncated ? `<p class="muted">只显示最新的 ${state2.items.length} 条（共 ${state2.total} 条）。</p>` : ""}
@@ -20195,7 +20197,7 @@ function paintDailyScore() {
   const number3 = root3.querySelector("#daily-score-number");
   if (number3) number3.textContent = shown2 == null ? "–" : String(shown2);
   const word = root3.querySelector("#daily-score-word");
-  if (word) word.textContent = shown2 == null ? scoreRecord.canEdit === false ? "未打分" : "" : SCORE_WORDS[shown2 - 1];
+  if (word) word.textContent = shown2 == null ? scoreRecord.canEdit === false ? "未打分" : "拖动打分" : SCORE_WORDS[shown2 - 1];
   const range2 = root3.querySelector("#daily-score-range");
   if (range2) {
     if (!scoreHeld && (scoreDraft == null || scoreDraftDate !== date2)) range2.value = String(shown2 ?? 5);
@@ -22131,7 +22133,7 @@ function wakeUps(window2, document2, wake, offline) {
   };
 }
 function syncStatusText({ syncedAt = 0, failed = false, waiting = false, checking: checking2 = false } = {}, time3 = Date.now()) {
-  if (failed) return "离线，会自动重试";
+  if (failed) return "离线，稍后重试";
   if (checking2) return waiting ? "还没核对更新" : "正在核对更新";
   if (waiting) return "有新内容，编辑完再更新";
   if (!syncedAt) return "";
@@ -22207,7 +22209,7 @@ function preview() {
 function renderWidgetTags() {
   if (!view3.loaded) return `<section class="settings-block widget-tags" id="widget-tags-settings"><h2>挂件标签</h2><p class="hint">${e(view3.error || "正在读取…")}</p></section>`;
   return `<section class="settings-block widget-tags" id="widget-tags-settings" aria-label="挂件标签">
-<h2>挂件标签</h2><p class="hint">勾上的标签会出现在挂件上。</p>
+<h2>挂件标签</h2><p class="hint">勾选要在桌面和手机挂件上切换的标签，拖动 ⠿ 或点 ↑↓ 排序。标签和碎碎念用同一套；新标签在碎碎念「时间轴 → 管理标签」里建。</p>
 <div class="widget-tag-preview" aria-label="挂件上的样子">${preview()}</div>
 <ul class="widget-tag-list">${rows()}</ul>
 <div class="widget-tag-actions"><button class="btn primary" type="button" data-action="widget-tags-save" ${dirty() && !view3.saving ? "" : "disabled"}>
@@ -22514,7 +22516,7 @@ function paintAiDailyReminders(data3, error2 = "", loading2 = false) {
   card3.dataset.mode = mode;
   card3.hidden = false;
   root3.querySelector("#ai-decision-title").innerHTML = error2 ? "待拍板" : open ? `待拍板 <b>${open}</b><span>${e(day10)}</span>` : "待拍板 · 0";
-  box.innerHTML = error2 ? "" : !open ? "" : '<p class="ai-decision-how">看完去和 Grok 说就行；完整内容在下面的日报里。</p>' + decisionCards(items);
+  box.innerHTML = error2 ? "" : !open ? '<p class="ai-decision-how">这一天没有待拍板的事项。</p>' : '<p class="ai-decision-how">看完去和 Grok 说就行；完整内容在下面的日报里。</p>' + decisionCards(items);
 }
 function paintDecisionHistory(days, { loading: loading2 = false, error: error2 = "" } = {}) {
   const box = document.querySelector("#ai-decision-history");
@@ -22553,7 +22555,7 @@ function paintAiReportTimeline(items, month, { loading: loading2 = false, error:
 }
 function todayReports(today2, list3) {
   const yesterday = new Date(Date.parse(today2 + "T00:00:00Z") - 864e5).toISOString().slice(0, 10);
-  const head = `<h3 class="ai-today-title">今天 · ${e(reportDayTitle(today2))}</h3><p class="notes-read-sub">说的是昨天（${e(reportDayTitle(yesterday))}）</p>`;
+  const head = `<h3 class="ai-today-title">今天 · ${e(reportDayTitle(today2))}</h3><p class="notes-read-sub">汇报的是昨天（${e(reportDayTitle(yesterday))}）做的事</p>`;
   if (!list3.length) return `<section class="ai-today">${head}<p class="muted">今天的汇报还没到。</p></section>`;
   const order = ["Grok bot", "Gemini", "GPT", "其他作者"];
   const sorted = [...list3].sort((a, b) => order.indexOf(reportGroup(a.author)) - order.indexOf(reportGroup(b.author)) || String(a.created_at).localeCompare(String(b.created_at)));
@@ -22561,13 +22563,13 @@ function todayReports(today2, list3) {
 }
 function paintAiReportDayHead(date2) {
   const head = document.querySelector("#ai-reports #ai-report-dayhead");
-  if (head) head.innerHTML = date2 ? `<button type="button" class="notes-read-back" data-ai-report-back="1">← 返回时间轴</button><h3 class="notes-read-title">${e(reportDayTitle(date2))} 的汇报</h3><p class="notes-read-sub">说的是前一天（${e(reportDayTitle(new Date(Date.parse(date2 + "T00:00:00Z") - 864e5).toISOString().slice(0, 10)))}）</p>` : "";
+  if (head) head.innerHTML = date2 ? `<button type="button" class="notes-read-back" data-ai-report-back="1">← 返回时间轴</button><h3 class="notes-read-title">${e(reportDayTitle(date2))} 的汇报</h3><p class="notes-read-sub">汇报的是前一天（${e(reportDayTitle(new Date(Date.parse(date2 + "T00:00:00Z") - 864e5).toISOString().slice(0, 10)))}）做的事</p>` : "";
 }
 function paintOnePager(items, { loading: loading2 = false, error: error2 = "", legacy: legacy2 = false } = {}) {
   const box = document.querySelector("#ai-reports #ai-onepage"), status = document.querySelector("#ai-reports #ai-onepage-status");
   if (!box || !status) return;
   const row = (items || []).filter(isOnePager).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
-  status.textContent = error2 || (loading2 ? "正在读取一页纸…" : row ? legacy2 ? "这是旧版，尚未同步 Drive 新版。" : "" : "还没有");
+  status.textContent = error2 || (loading2 ? "正在读取一页纸…" : row ? legacy2 ? "这是旧版，尚未同步 Drive 新版。" : "" : "还没有从 Drive 同步一页纸。");
   if (!row) {
     box.innerHTML = "";
     return;
@@ -23147,7 +23149,8 @@ function weeklySection(vm2) {
   const reports = ai2.data?.weekly || [];
   const body5 = (report) => `<div class="review-markdown review-weekly-body">${renderReviewMarkdown(report.summary_md || "")}</div>
     <p class="review-note">${e(report.period_start)} 至 ${e(report.period_end)} · ${e(report.model || "")}${report.effort ? " · 强度" + e(AI_EFFORT_LABELS.find(([id2]) => id2 === report.effort)?.[1] || "") : ""}</p>`;
-  return `<details class="review-ai-block review-weekly-old"><summary>历史周报</summary>${reports.length ? reports.map((report) => `<details
+  return `<details class="review-ai-block review-weekly-old"><summary>历史周报</summary>
+    <p class="review-note">独立周报已停止生成，日常汇报与决策请在这里查看。</p>${reports.length ? reports.map((report) => `<details
       class="review-weekly-old"><summary>${e(report.period_start)} 至 ${e(report.period_end)}</summary>${body5(report)}</details>`).join("") : '<p class="review-note">暂无历史周报。</p>'}</details>`;
 }
 function patternSection(data3, vm2) {
@@ -23181,7 +23184,7 @@ function renderReportReview(data3, vm2) {
 function benchmarkAiBar(vm2) {
   const ai2 = vm2.ai, gate = unavailable(ai2), pending = ai2?.data?.pending?.benchmarks || 0;
   return `<div class="review-ai-block review-ai-bar"><div class="review-ai-head"><h2>爆文拆解</h2>
-    <span class="review-note">${gate ? "" : pending ? `${pending} 篇未拆解` : "全部已拆解"}</span></div>
+    <span class="review-note">${gate ? "" : pending ? `${pending} 篇还没拆解 · 只根据标题和阅读量` : "全部已拆解 · 只根据标题和阅读量"}</span></div>
     ${gate || (pending ? runControls(ai2, "benchmarks", `拆解 ${Math.min(pending, 30)} 篇`) : "")}${notice(ai2, "benchmarks")}</div>`;
 }
 function renderBenchmarkBreakdown(data3, vm2) {
@@ -23237,8 +23240,8 @@ function renderAiSettings(ai2) {
   const effortSelect = (feature, value) => `<select class="input" data-ai-setting="effort" data-ai-feature="${feature}"
     aria-label="${AI_FEATURE_LABELS[feature]}的强度">
     ${AI_EFFORT_LABELS.map(([id2, label]) => `<option value="${id2}"${id2 === value ? " selected" : ""}>${label}</option>`).join("")}</select>`;
-  const rows2 = AI_FEATURES_SHOWN.filter(([feature]) => draft3.features[feature]).map(([feature]) => `<tr><th scope="row">${AI_FEATURE_LABELS[feature]}
-    ${feature === "todo" && smallHint(draft3.features.todo.model, models) ? `<span class="ai-feature-note">${smallHint(draft3.features.todo.model, models).trim()}</span>` : ""}</th>
+  const rows2 = AI_FEATURES_SHOWN.filter(([feature]) => draft3.features[feature]).map(([feature, note]) => `<tr><th scope="row">${AI_FEATURE_LABELS[feature]}
+    <span class="ai-feature-note">${e(note)}${feature === "todo" ? smallHint(draft3.features.todo.model, models) : ""}</span></th>
     <td data-label="模型">${modelSelect(feature, draft3.features[feature].model)}</td><td data-label="强度">${effortSelect(
     feature,
     draft3.features[feature].effort
@@ -23266,7 +23269,7 @@ function renderAiSettings(ai2) {
     ${data3.gemini_configured ? "" : `<p class="muted">${GEMINI_MISSING}</p>`}
     <label class="ai-settings-limit">每日最多调用次数<input class="input" type="number" min="0" max="200" step="1" inputmode="numeric"
       data-ai-setting="daily_limit" value="${draft3.daily_limit}"></label>
-    <p class="muted">今天 ${data3.usage.used} / ${data3.usage.limit} 次（文章分析每天最多 20 篇）</p>
+    <p class="muted">今天已用 ${data3.usage.used} / ${data3.usage.limit} 次。到上限后当天不再调用；单篇文章分析另有每天 20 篇的上限。</p>
     <div class="form-actions"><button class="btn primary" type="submit"${ai2.busy === "settings" || !ai2.dirty ? " disabled" : ""}>${ai2.busy === "settings" ? "正在保存…" : "保存"}</button>
     <span role="${message2?.error ? "alert" : "status"}" class="${message2?.error ? "ai-run-failed" : "muted"}">${e(message2?.text || (ai2.dirty ? "有未保存的修改" : ""))}</span></div></form>
     <h2>最近运行</h2>${runs ? `<div class="ai-settings-table-wrap"><table
@@ -25189,7 +25192,7 @@ function sortReviewArticles(rows2, observations, sort) {
 function viewControls(dimensions, group, count3, density) {
   const views = [[TABLE_VIEW, "全部文章"], [dimensions[0], "标题套路"], [dimensions[1], "文章套路"]];
   const densityButton = (value, label) => `<button type="button" class="btn" data-review-density="${value}" aria-pressed="${density === value}">${label}</button>`;
-  return `<div class="segmented review-view-switch" role="group" aria-label="文章列表显示方式">` + views.map(([value, label]) => `<button type="button" class="btn" data-review-view="${e(value || "")}" aria-pressed="${Boolean(value) && group === value}"${value ? "" : ' disabled title="还没有套路标签"'}>${label}</button>`).join("") + `</div><div class="review-view-actions"><span class="review-view-count"><b>${count3}</b> 篇</span><div class="segmented review-density-switch" role="group" aria-label="显示多少指标">${densityButton("compact", "精简")}${densityButton("full", "完整")}</div><button class="btn text" type="button" data-review-action="toggle-fullscreen" aria-pressed="false">全屏展示</button></div>`;
+  return `<div class="segmented review-view-switch" role="group" aria-label="文章列表显示方式">` + views.map(([value, label]) => `<button type="button" class="btn" data-review-view="${e(value || "")}" aria-pressed="${Boolean(value) && group === value}"${value ? "" : ' disabled title="还没有套路标签"'}>${label}</button>`).join("") + `</div><div class="review-view-actions"><span class="review-view-count">已发布 <b>${count3}</b> 篇${dimensions.some(Boolean) ? "" : " · 还没有套路标签"}</span><div class="segmented review-density-switch" role="group" aria-label="显示多少指标">${densityButton("compact", "精简")}${densityButton("full", "完整")}</div><button class="btn text" type="button" data-review-action="toggle-fullscreen" aria-pressed="false">全屏展示</button></div>`;
 }
 function articleFilters(filters, range2) {
   const dates = choose([["7d", "近 7 天"], ["30d", "近 30 天"], ["all", "全部时间"]], range2);
@@ -25999,7 +26002,7 @@ function contents() {
   const rows2 = keys.map((k, i) => `<li><strong>${e(types2[k.type])}</strong> · ${e(k.note)} <small>•••• ${e(k.last4)}</small>
     <div>${button2("上移", "up", k.id, i === 0)} ${button2("下移", "down", k.id, i === keys.length - 1)}
     ${button2("替换", "replace", k.id)} ${button2("删除", "delete", k.id)}</div></li>`).join("");
-  return `<h2>AI 钥匙</h2><p class="muted">从上往下用，没额度换下一把。</p>
+  return `<h2>AI 钥匙</h2><p class="muted">按列表顺序使用，额度不足时自动换下一把。</p>
     ${rows2 ? `<ol>${rows2}</ol>` : loaded ? `<p>${serverDefault ? "正在使用服务器内置 OpenAI 钥匙" : "还没有添加钥匙"}</p>` : ""}
     <form id="ai-key-form" autocomplete="off"><label>类型<select class="input" name="type">
     ${Object.entries(types2).map(([id2, name]) => `<option value="${id2}">${name}</option>`).join("")}</select></label>
@@ -26726,7 +26729,7 @@ function availableSettingsTabs() {
 }
 function mainContent() {
   const tabs = state.page === "settings" ? segmented("settings-tab", Object.entries(availableSettingsTabs()), state.settingsTab, "设置分类", "tab", "page-tabs") : "";
-  return `<div id="page-header" class="page-head">${renderPageHeader()}</div>${tabs}<div id="page-content"></div>` + (state.page === "settings" ? '<section class="card panel settings-offline-card" aria-label="本地待处理"><h2>本地待处理</h2><div id="offline-settings-entry"></div></section><p class="settings-build"><small class="mobile-build-info settings-build-info"></small></p>' : "");
+  return `<div id="page-header" class="page-head">${renderPageHeader()}</div>${tabs}<div id="page-content"></div>` + (state.page === "settings" ? '<section class="card panel settings-offline-card" aria-label="本地待处理"><h2>本地待处理</h2><p class="hint">后台会自动同步；如有冲突，可在这里查看和处理。</p><div id="offline-settings-entry"></div></section><p class="settings-build"><small class="mobile-build-info settings-build-info"></small></p>' : "");
 }
 function reuseShell() {
   const shell = $(".shell"), main = $("#main");
@@ -27594,7 +27597,7 @@ function pageAnnotation(document2, state2) {
 }
 function historyControls(document2, runtime2, history2, refresh2) {
   const root3 = document2.createDocumentFragment();
-  root3.append(textNode(document2, "p", "手机里只存最近 60 天"));
+  root3.append(textNode(document2, "p", "自动离线仅保存最近 60 天；较早历史按需下载。本机历史可能不完整，已有历史和待提交内容均保留。"));
   const input = document2.createElement("input");
   input.type = "date";
   input.value = history2.date;

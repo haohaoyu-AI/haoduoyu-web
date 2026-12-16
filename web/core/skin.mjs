@@ -46,7 +46,7 @@ export function skinSetting() {
     `<span>${label}</span><input type="radio" name="workbench-skin" value="${id}"${currentSkin === id ? " checked" : ""}></label>`).join("");
   return '<section class="card panel" aria-labelledby="skin-title"><h2 id="skin-title">皮肤</h2>' +
     '<div class="skin-picker" role="radiogroup" aria-labelledby="skin-title">' + options +
-    '</div></section>';
+    '</div><p class="hint">保存在这台设备上</p></section>';
 }
 
 export function applyFloatingSkin(doc) { paintSkin(doc, currentSkin); }

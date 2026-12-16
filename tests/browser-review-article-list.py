@@ -154,7 +154,7 @@ def no_tags(browser):
     context.route('**/*', lambda route: fixture_request(route, with_tags=False))
     page = context.new_page()
     page.goto(URL)
-    expect(page.get_by_role('button', name='标题套路', exact=True)).to_have_attribute('title', '还没有套路标签', timeout=20000)
+    expect(page.get_by_text('还没有套路标签', exact=False)).to_be_visible(timeout=20000)
     for label in ('标题套路', '文章套路'):
         expect(page.get_by_role('button', name=label, exact=True)).to_be_disabled()
     context.close()

@@ -139,7 +139,7 @@ ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}
   root.innerHTML = `<div class="focus-start">
 ${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.text)}${
   draft.todo.seconds ? `<small>已累计 ${formatDuration(draft.todo.seconds)}</small>` : ""}</p>` : ""}
-<div class="focus-field"><span class="focus-field-label sr-only">时长</span><div class="focus-chips">
+<div class="focus-field"><span class="focus-field-label">时长</span><div class="focus-chips">
 ${chips("minutes", DURATIONS.map(n => [String(n), n ? n + " 分钟" : "不限时"]), String(draft.minutes))}</div></div>
 <div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy}>${icon("timer", 17)}开始专注</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
@@ -158,7 +158,7 @@ function statsBlock() {
   return `<section class="focus-stats" aria-label="专注统计"><p class="focus-stats-label">今天合计</p>
 <p class="focus-stats-today" data-focus-today>${e(formatDuration(todayTotal()))}</p>
 <div class="focus-chips focus-stats-tabs" role="group" aria-label="统计范围">${tabs}</div>${body}
-</section>`;
+<p class="muted focus-stats-note">所有设备合在一起算，按北京时间切日。</p></section>`;
 }
 function bars(data) {
   const days = Array.isArray(data.days) ? data.days : [];
@@ -378,7 +378,7 @@ export async function openTodoTag({id, text}) {
 <div class="focus-chips">${[["", "不设标签"], ...tags.map(tag => [tag, tag])].map(([value, label]) =>
   `<button class="btn small${value === current ? " is-on" : ""}" type="button" data-action="todo-tag-pick" data-id="${e(id)}" ` +
   `data-value="${e(value)}" aria-pressed="${value === current}">${e(label)}</button>`).join("")}</div>
-<p class="form-message" role="alert"></p></div>`);
+<p class="muted">标签和碎碎念用同一套；新标签请先在碎碎念里建。</p><p class="form-message" role="alert"></p></div>`);
 }
 export async function pickTodoTag({target}) {
   const id = target.dataset.id, tag = target.dataset.value || null;
