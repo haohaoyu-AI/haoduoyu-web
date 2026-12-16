@@ -525,7 +525,8 @@ function createEntryWritingActions(context) {
     emit(); onSaved(item.date); schedule(item);
   }
   async function send(item, operation) {
-    const waiting = operation.kind === 'put' && !operation.uncertain && waitBeforeSend(operation, emit);
+    const waiting = operation.kind === 'put' && !operation.uncertain && waitBeforeSend(operation, emit), current = page(item.date);
+    if (current.composerId === item.id) current.composerId = ''; // 点了发送，编号就归这一条；再写就是全新的一条
     stopTimer(item); item.pending = operation; item.phase = 'saving'; item.error = ''; item.writeEpoch++; emit();
     try {
       const body = {version: operation.version, save_id: operation.saveId};

@@ -270,6 +270,35 @@ test('发碎碎念前还在等网站：随时能取消，字和标签留着；�
   }
 });
 
+test('等网站时取消，再从底栏写一条：是全新空白的一条，不带上一条的字、不盖掉那条草稿；两条都发完各写一次',async()=>{
+  const app=page('http://localhost/?page=notes');Object.assign(app.context,{TextEncoder,row:note(1,'',[])});
+  app.run(`state.me={id:'public',publicBusiness:true};var asks=[],puts=[],n=0;
+    apiNetwork=(path,options={})=>{
+      if(options.method==='PUT'){puts.push([path.split('/').pop(),options.body.text,options.body.version]);return Promise.resolve({...row,...options.body,id:path.split('/').pop(),version:1,labels_version:3});}
+      return new Promise(resolve=>{asks.push(()=>resolve({category:'life',date:'${date}',entries:[],can_edit:true,labels_version:3}));});};
+    api=async()=>({});
+    var way=dailyNotesTransport('life',notesIdentityNow(),()=>{});
+    var store=createNoteEntriesStore({category:'life',manualSave:true,multiLabels:true,load:async()=>({}),loadEntry:async()=>({}),loadOperation:async()=>({}),
+      put:(id,body,options)=>way.noteWrite('/note-entries/'+id,{...options,method:'PUT',body}),remove:async()=>{},restore:async()=>{},
+      uuid:()=>'00000000-0000-4000-8000-0000000002'+String(++n).padStart(2,'0'),setTimer:()=>1,clearTimer(){},onChange(){},onSaved(){}});
+    store.page('${date}').loaded=store.page('${date}').canEdit=true;dailyNotesToday=()=>'${date}';
+    var first=store.start('${date}');store.edit(first.id,'第一条');`);
+  void app.run('store.save(first.id)');await settle(2);
+  assert.equal(app.run('store.cancelWaiting(first.id)'),true);
+  app.run(`var second=store.start('${date}')`);
+  assert.notEqual(app.run('second.id'),app.run('first.id'),'新写的一条有自己的编号');
+  assert.deepEqual([app.run('second.draft'),app.run('first.draft')],['','第一条'],'新的一条是空的，上一条的字留在草稿里');
+  app.run('store.edit(second.id,\'第二条\')');
+  app.run('asks[0]()');await settle();
+  assert.equal(app.run('puts.length'),0,'取消过的不发');
+  void app.run('store.save(second.id)');await settle(2);app.run('asks[1]()');await settle();
+  void app.run('store.save(first.id)');await settle(2);app.run('asks[2]()');await settle();
+  assert.deepEqual(JSON.parse(app.run('JSON.stringify(puts)')),[[app.run('second.id'),'第二条',0],[app.run('first.id'),'第一条',0]],'两条各发一次，编号不同');
+  assert.deepEqual([app.run('first.phase'),app.run('second.phase'),app.run('first.draft'),app.run('second.draft')],['saved','saved','第一条','第二条']);
+  app.run(`var third=store.start('${date}')`);
+  assert.ok(![app.run('first.id'),app.run('second.id')].includes(app.run('third.id')),'都发完了，再写还是新的一条');
+});
+
 test('刚打开、身份还没核实完：录音开关按待确认算，说的话先在手机里留原声；核实后照网站的来',async()=>{
   for(const where of ['notes','diary','todos']) {
     const app=page('http://localhost/?page='+where,{...saved,diaryPage:true});let answer;

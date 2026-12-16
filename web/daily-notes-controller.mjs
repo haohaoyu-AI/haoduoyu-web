@@ -1318,10 +1318,10 @@ async function handleNotesClick(event) {
   else if (action === 'edit-legacy') openEditor('legacy');
   else if (action === 'collapse') {
     const {active, revision} = editorViews.page(dailyNotesRouteCategory(), date);
-    entries.cancelWaiting(active); // 还在等网站、没发出去的：这次就不发了，字留在列表里
+    // 还在等网站、没发出去的：这次就不发了，字留成草稿。生活、工作混着排，按编号找是哪一边的。
+    [...entryStores.values()].find(candidate => candidate.entry(active))?.cancelWaiting(active);
     editorViews.requestCollapse(dailyNotesRouteCategory(), date, active, revision, {explicit: true}); paintDailyNotesPage();
-  } else if (action === 'fold') { editorViews.activate(dailyNotesRouteCategory(), date, ''); paintDailyNotesPage(); }
-  else if (action === 'previous' || action === 'next') await selectDailyNotesDate(shiftedNotesDate(date, action === 'previous' ? -1 : 1));
+  } else if (action === 'previous' || action === 'next') await selectDailyNotesDate(shiftedNotesDate(date, action === 'previous' ? -1 : 1));
   else if (action === 'login') renderLogin();
   else if (action === 'today') await selectDailyNotesDate(dailyNotesToday());
   else if (action === 'export-legacy') exportLegacyDraft(store.page(date), dailyNotesRouteCategory());

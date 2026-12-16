@@ -107,8 +107,7 @@ export function renderDailyNotes() {
     '<div id="notes-drafts" class="notes-drafts" hidden></div>' +
     '<p id="notes-entry-message" class="notes-message" role="alert" hidden></p>' +
     '<section id="notes-composer" class="notes-composer" aria-label="当前编辑的碎碎念" hidden>' +
-    '<div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="fold" hidden>先收起</button>' +
-    '<button class="btn text" type="button" data-notes-action="collapse">取消</button></div>' +
+    '<div class="notes-composer-heading"><button class="btn text" type="button" data-notes-action="collapse">取消</button></div>' +
     '<div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section>' +
     '<p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p>' +
     '<div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
@@ -393,10 +392,8 @@ export function paintNoteEntries(root, store, current, legacy, {drafts = [], con
   composer.hidden = !activeItem; composer.dataset.active = active;
   find('.notes-published').hidden = Boolean(activeItem); unpublished.hidden = Boolean(activeItem);
   find('[data-notes-action="new"]').hidden = !canEdit || current.date !== dailyNotesToday() || Boolean(activeItem);
-  // 还在等网站、没真正发出去：可以先收起（接着等、接着发），也可以取消（不发，字留着）。
-  const waiting = noteSendWaiting(activeItem);
-  find('[data-notes-action="fold"]').hidden = !waiting;
-  find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending && !waiting || activeItem?.composing);
+  // 还在等网站、没真正发出去时也能取消：不发，字留着。
+  find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending && !noteSendWaiting(activeItem) || activeItem?.composing);
   const ordered = [...list.children].sort((a, b) => String(a.dataset.sortTime || '').localeCompare(String(b.dataset.sortTime || '')));
   list.append(...ordered);
   find('#notes-entry-empty').hidden = !(current.allLoaded ?? current.loaded) || Boolean(activeItem) || saved.length > 0 || legacy.version > 0 ||
