@@ -108,8 +108,7 @@ function weeklySection(vm) {
   const body = report => `<div class="review-markdown review-weekly-body">${renderReviewMarkdown(report.summary_md || '')}</div>
     <p class="review-note">${e(report.period_start)} 至 ${e(report.period_end)} · ${e(report.model || '')}${report.effort
       ? ' · 强度' + e(AI_EFFORT_LABELS.find(([id]) => id === report.effort)?.[1] || '') : ''}</p>`;
-  return `<details class="review-ai-block review-weekly-old"><summary>历史周报</summary>
-    <p class="review-note">独立周报已停止生成，日常汇报与决策请在这里查看。</p>${reports.length ? reports.map(report => `<details
+  return `<details class="review-ai-block review-weekly-old"><summary>历史周报</summary>${reports.length ? reports.map(report => `<details
       class="review-weekly-old"><summary>${e(report.period_start)} 至 ${e(report.period_end)}</summary>${body(report)}</details>`).join('') :
       '<p class="review-note">暂无历史周报。</p>'}</details>`;
 }
@@ -143,7 +142,7 @@ export function renderReportReview(data, vm) {
 export function benchmarkAiBar(vm) {
   const ai = vm.ai, gate = unavailable(ai), pending = ai?.data?.pending?.benchmarks || 0;
   return `<div class="review-ai-block review-ai-bar"><div class="review-ai-head"><h2>爆文拆解</h2>
-    <span class="review-note">${gate ? '' : pending ? `${pending} 篇还没拆解 · 只根据标题和阅读量` : '全部已拆解 · 只根据标题和阅读量'}</span></div>
+    <span class="review-note">${gate ? '' : pending ? `${pending} 篇未拆解` : '全部已拆解'}</span></div>
     ${gate || (pending ? runControls(ai, 'benchmarks', `拆解 ${Math.min(pending, 30)} 篇`) : '')}${notice(ai, 'benchmarks')}</div>`;
 }
 /** Every analysed headline, most-read first, so the next imitation can be picked from the list. */
@@ -193,8 +192,9 @@ export function renderAiSettings(ai) {
   const effortSelect = (feature, value) => `<select class="input" data-ai-setting="effort" data-ai-feature="${feature}"
     aria-label="${AI_FEATURE_LABELS[feature]}的强度">
     ${AI_EFFORT_LABELS.map(([id,label]) => `<option value="${id}"${id === value ? ' selected' : ''}>${label}</option>`).join('')}</select>`;
-  const rows = AI_FEATURES_SHOWN.filter(([feature]) => draft.features[feature]).map(([feature,note]) => `<tr><th scope="row">${AI_FEATURE_LABELS[feature]}
-    <span class="ai-feature-note">${e(note)}${feature === 'todo' ? smallHint(draft.features.todo.model, models) : ''}</span></th>
+  const rows = AI_FEATURES_SHOWN.filter(([feature]) => draft.features[feature]).map(([feature]) => `<tr><th scope="row">${AI_FEATURE_LABELS[feature]}
+    ${feature === 'todo' && smallHint(draft.features.todo.model, models)
+      ? `<span class="ai-feature-note">${smallHint(draft.features.todo.model, models).trim()}</span>` : ''}</th>
     <td data-label="模型">${modelSelect(feature, draft.features[feature].model)}</td><td data-label="强度">${effortSelect(feature,
       draft.features[feature].effort)}</td></tr>`).join('');
   const status = {succeeded:'成功', failed:'失败', running:'进行中'};
@@ -216,7 +216,7 @@ export function renderAiSettings(ai) {
     ${data.gemini_configured ? '' : `<p class="muted">${GEMINI_MISSING}</p>`}
     <label class="ai-settings-limit">每日最多调用次数<input class="input" type="number" min="0" max="200" step="1" inputmode="numeric"
       data-ai-setting="daily_limit" value="${draft.daily_limit}"></label>
-    <p class="muted">今天已用 ${data.usage.used} / ${data.usage.limit} 次。到上限后当天不再调用；单篇文章分析另有每天 20 篇的上限。</p>
+    <p class="muted">今天 ${data.usage.used} / ${data.usage.limit} 次（文章分析每天最多 20 篇）</p>
     <div class="form-actions"><button class="btn primary" type="submit"${ai.busy === 'settings' || !ai.dirty ? ' disabled' : ''}>${ai.busy === 'settings'
       ? '正在保存…' : '保存'}</button>
     <span role="${message?.error ? 'alert' : 'status'}" class="${message?.error ? 'ai-run-failed' : 'muted'}">${e(message?.text || (ai.dirty

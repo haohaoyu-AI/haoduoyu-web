@@ -100,7 +100,7 @@ function ideasContent(state) {
   const tabs = FILTERS.map(([id, label]) => `<button type="button" role="tab" aria-selected="${filter === id}" data-action="ideas-filter" data-filter="${
     id}">${label}<span>${counts[id]}</span></button>`).join("");
   const empty = state.items.length ? `<p class="ideas-empty">这里还没有。</p>` :
-    `<div class="ideas-empty"><p>想法池还是空的。</p><p class="muted">在碎碎念里点一条下面的「⋯ → 放进想法池」，它就会出现在这里。</p></div>`;
+    `<p class="ideas-empty">还没有 · 在碎碎念 ⋯ → 💡 放进来</p>`;
   return `<section class="ideas-page">
 <div class="ideas-filters" role="tablist" aria-label="按状态看">${tabs}</div>
 ${state.truncated ? `<p class="muted">只显示最新的 ${state.items.length} 条（共 ${state.total} 条）。</p>` : ""}

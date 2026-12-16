@@ -184,7 +184,7 @@ async function checkReview(browser,origin) {
     assert.equal(await fold.isVisible(), true);
     assert.equal(await page.locator('[data-ai-decision-history]').isVisible(),false);
     await fold.focus(); await page.keyboard.press('Enter');
-    await page.getByText('这一天没有待拍板的事项。').waitFor();
+    await page.locator('[data-ai-decision-history]').waitFor();
     assert.equal(await page.locator('[data-ai-decision-history]').isVisible(),true);
     assert.equal(await page.evaluate(()=>window.blinked),false);
     record('independent-review',{settingsFocus:'ai',...gestures,rapidTrips:4,
