@@ -136,7 +136,10 @@ export const matrixKeys=sqliteTable('matrix_api_keys',{
 },t=>[uniqueIndex('matrix_key_hash').on(t.token_hash)]);
 export const matrixAudit=sqliteTable('matrix_audit',{
   id:text('id').primaryKey(),actor:text('actor').notNull(),action:text('action').notNull(),entity_id:text('entity_id'),detail_json:text('detail_json').notNull(),created_at:text('created_at').notNull(),
-},t=>[index('matrix_audit_entity_time').on(t.entity_id,t.created_at)]);
+},t=>[
+  index('matrix_audit_entity_time').on(t.entity_id,t.created_at),
+  index('matrix_audit_bootstrap').on(t.action).where(sql`${t.action} = 'auth.bootstrap'`),
+]);
 export const matrixIdempotency=sqliteTable('matrix_idempotency',{
   actor:text('actor').notNull(),key:text('key').notNull(),request_hash:text('request_hash').notNull(),response_json:text('response_json').notNull(),status:integer('status').notNull(),created_at:text('created_at').notNull(),
 },t=>[primaryKey({columns:[t.actor,t.key]})]);
