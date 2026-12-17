@@ -368,8 +368,8 @@ test('日记页：当天目录已有的不重复查，改过日期的只补查�
   const seen=serve(t,{
     '/drive-archive/diaries?':{items:[],next:null},'/note-entries?':{entries:[]},
     '/recordings?':{days:[{day:date,items:[right,moved]}]},
-    ['/drive-archive/recordings?date='+date+'&category=01-语音速记&offset=0&limit=100']:{items:[folder],next:null},
-    ['/drive-archive/recordings?date='+home+'&category=01-语音速记&offset=0&limit=100']:{items:[away],next:null},
+    ['/drive-archive/recordings?date='+date+'&category=01-语音速记&text=1&offset=0&limit=100']:{items:[folder],next:null},
+    ['/drive-archive/recordings?date='+home+'&category=01-语音速记&text=1&offset=0&limit=100']:{items:[away],next:null},
     '/recordings/site':right,'/recordings/moved':moved,'/drive-archive/recordings/elsewhere':away,
   });
   const {signal}=new AbortController();
