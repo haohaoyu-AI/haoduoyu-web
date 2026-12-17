@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {appendFile,readFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
+import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {privateReadsRelease,receipt314,verifyWorker} from './release-policy.mjs';
@@ -36,14 +37,7 @@ async function checkServiceWorker(browser,origin,shell) {
   } finally {await context.close();}
 }
 
-async function verify() {
-  const env=process.env,receipt=receipt314(env);
-  assert.equal(env.GITHUB_JOB,'preview');
-  const git=ref=>execFileSync('git',['rev-parse',ref],{encoding:'utf8'}).trim();
-  assert.equal(git('HEAD'),privateReadsRelease.commit);
-  assert.equal(git('HEAD^{tree}'),privateReadsRelease.tree);
-  const entry=resolve('dist/server/index.js');
-  verifyWorker(await readFile(entry),env.TARGET_COMMIT);
+export async function verifyShell(entry) {
   const require=createRequire(resolve('package.json'));
   const {Miniflare}=require('miniflare');
   const {chromium}=require('playwright-core');
@@ -72,7 +66,19 @@ async function verify() {
       await checkServiceWorker(browser,origin,shell);
     } finally {await browser.close();}
   } finally {await mf.dispose();}
+}
+
+async function verify() {
+  const env=process.env,receipt=receipt314(env);
+  assert.equal(env.GITHUB_JOB,'preview');
+  const git=ref=>execFileSync('git',['rev-parse',ref],{encoding:'utf8'}).trim();
+  assert.equal(git('HEAD'),privateReadsRelease.commit);
+  assert.equal(git('HEAD^{tree}'),privateReadsRelease.tree);
+  const entry=resolve('dist/server/index.js');
+  verifyWorker(await readFile(entry),env.TARGET_COMMIT);
+  await verifyShell(entry);
   verifyWorker(await readFile(entry),env.TARGET_COMMIT);
   await appendFile(env.GITHUB_OUTPUT,'receipt314='+receipt+'\n');
 }
-verify().catch(()=>{console.error('Isolated 314 preview failed.');process.exitCode=1;});
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
+  verify().catch(()=>{console.error('Isolated 314 preview failed.');process.exitCode=1;});

@@ -524,3 +524,70 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
     console.error('{"status":"blocked","code":"PUBLISH_FAILED"}');process.exitCode=1;
   });
 
+
+// A separate single-write path for #422. The general publisher cannot select
+// this mode, and verification uses a client incapable of POST.
+export async function readDiary(api,pin,afterDeployment) {
+  const {baseline,uploadedVersion,commit,deployment}=pin;
+  const active=afterDeployment?uploadedVersion:baseline;
+  const [raw,peer,subdomain]=await Promise.all([
+    readState(api,active),uploadedVersion?api('/versions/'+(afterDeployment?baseline:uploadedVersion)):null,
+    api('/subdomain')
+  ]);
+  const state=stateSnapshot(raw,active);
+  same(state.active,{id:afterDeployment??deployment,versionId:active},'DIARY_ACTIVE_MISMATCH');
+  check(state.latest===(uploadedVersion??baseline),'DIARY_LATEST_MISMATCH');
+  check(subdomain?.previews_enabled===false,'VERSION_URLS_NOT_DISABLED');
+  const old=afterDeployment?peer:raw.version,next=afterDeployment?raw.version:peer;
+  check(old?.number===314&&old.annotations?.['workers/commit_sha']===privateReadsRelease.commit,'DIARY_BASELINE_MISMATCH');
+  function checked(version,id) {
+    const snapshot=versionSnapshot(version,id);
+    check(!snapshot.bindings.some(binding=>['PUBLIC_BUSINESS_MODE','DRIVE_ARCHIVE_PUBLIC_READ',
+      'DRIVE_ARCHIVE_PRIVATE_READ','LOGIN_REQUIRED'].includes(binding.name)),'DIARY_UNEXPECTED_BINDING');
+    return snapshot;
+  }
+  const before=checked(old,baseline);
+  if(uploadedVersion) {
+    check(next?.number===315&&next.annotations?.['workers/commit_sha']===commit,'DIARY_VERSION_MISMATCH');
+    same(checked(next,uploadedVersion),before);
+  }
+  return {...state,oldTag:old.resources.script.etag,nextTag:next?.resources.script.etag};
+}
+
+export async function releaseDiary(env,plan,workerBytes,request=fetch) {
+  const {checkReceipt,plan422,approved}=await import('./login-diary.mjs');
+  const {operation,pin}=plan;
+  const lock=JSON.parse(await readFile(new URL('../releases/login-diary-422.json',import.meta.url),'utf8'));
+  same(plan,plan422(env,pin.tree,lock),'DIARY_PLAN_CHANGED');
+  checkReceipt(env,plan);
+  const config={accountId:env.CLOUDFLARE_ACCOUNT_ID,workerName:env.CLOUDFLARE_WORKER_NAME,token:env.CLOUDFLARE_API_TOKEN,
+    expectedCurrentVersion:approved.baseline,uploadedVersionId:pin.uploadedVersion,targetCommit:pin.commit,
+    workerBytes,expectedWorkerSha256:approved.sha256,expectedWorkerBytes:approved.bytes};
+  validateConfig(config);
+  const api=client(config,request,30000,operation==='verify');
+  return diaryStage(api,plan,workerBytes,env);
+}
+
+// The API is supplied by the checked entrypoint. No credentials or network defaults here.
+export async function diaryStage(api,{operation,pin},workerBytes,env=process.env) {
+  const before=await readDiary(api,pin);
+  const form=operation==='upload'?uploadForm(workerBytes,before.version,before.combined,pin.commit):null;
+  same(await readDiary(api,pin),before);
+  if(operation==='verify')return {status:'verified',pin};
+  if(operation==='upload') {
+    const result=await api('/versions?bindings_inherit=strict',{method:'POST',body:form});
+    check(identifier(result?.id)&&result.id!==pin.baseline,'API_RESPONSE_INVALID');
+    const registered={...pin,uploadedVersion:result.id,uploadRun:env.GITHUB_RUN_ID,uploadControls:env.GITHUB_SHA};
+    const after=await readDiary(api,registered);
+    confirmBeforeWrite(after,before,result.id);
+    same(after.oldTag,before.oldTag);
+    return {status:'uploaded_not_deployed',registration:registered};
+  }
+  check(operation==='promote'&&identifier(pin.uploadedVersion),'DIARY_PROMOTION_FORBIDDEN');
+  const result=await api('/deployments',{method:'POST',body:JSON.stringify({strategy:'percentage',
+    versions:[{version_id:pin.uploadedVersion,percentage:100}]})});
+  check(identifier(result?.id)&&result.id!==pin.deployment,'DEPLOYMENT_RESPONSE_MISMATCH');
+  const after=await readDiary(api,pin,result.id);
+  same(after,{...before,active:{id:result.id,versionId:pin.uploadedVersion}});
+  return {status:'deployed',deployment:result.id,pin};
+}
