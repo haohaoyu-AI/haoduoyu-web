@@ -1099,15 +1099,19 @@ function siteLoginLeave() {
 }
 function renderLogin() {
   siteLoginLeave();
-  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}<form id="login-form" aria-label="登录"><div class="form-field"><label for="username">用户名</label>${siteLoginNameInput("username", true)}</div><div class="form-field"><label for="password">密码</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">登录 ${icon(
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}<form id="login-form" aria-label="登录" method="post" action="/"><div class="form-field"><label for="username">用户名</label>${siteLoginNameInput("username", true)}</div><div class="form-field"><label for="password">密码</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">登录 ${icon(
     "arrow",
     15
   )}</button></form></section></main>`;
 }
+function siteLoginSetupForget() {
+  siteLoginSetupToken = "";
+}
 function renderSiteLoginSetup() {
   siteLoginLeave();
   siteLoginSetupToken = /^#[a-f0-9]{64}$/.test(location.hash) ? location.hash.slice(1) : siteLoginSetupToken;
-  const body4 = siteLoginSetupToken ? `<form id="setup-form" aria-label="设置用户名和密码"><p class="hint">设一个用户名和密码，以后用它登录。</p><div class="form-field"><label for="setup-username">用户名</label>${siteLoginNameInput("setup-username", true)}</div><div class="form-field"><label for="setup-password">密码</label><input class="input" id="setup-password" name="password" type="password" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位</span></div><div class="form-field"><label for="setup-confirm">再输一次</label><input class="input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">设好，进入 ${icon("arrow", 15)}</button></form>` : `<p role="alert">这个设置链接不完整。请把收到的链接整个复制到浏览器里打开。</p>`;
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  const body4 = siteLoginSetupToken ? `<form id="setup-form" aria-label="设置用户名和密码" method="post" action="/"><p class="hint">设一个用户名和密码，以后用它登录。</p><div class="form-field"><label for="setup-username">用户名</label>${siteLoginNameInput("setup-username", true)}</div><div class="form-field"><label for="setup-password">密码</label><input class="input" id="setup-password" name="password" type="password" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位</span></div><div class="form-field"><label for="setup-confirm">再输一次</label><input class="input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">设好，进入 ${icon("arrow", 15)}</button></form>` : `<p role="alert">这个设置链接不完整。请把收到的链接整个复制到浏览器里打开。</p>`;
   $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}${body4}</section></main>`;
 }
 function sessionEnded(loginNeeded = false) {
@@ -1161,6 +1165,47 @@ var init_login = __esm({
     siteLoginSetupCode = () => siteLoginSetupToken;
     siteLoginSetupWanted = () => new URLSearchParams(location.search).get("page") === "setup";
     SESSION_RETRY = "haoduoyu.sessionEnded";
+  }
+});
+
+// web/core/site-login-local.mjs
+function siteLoginMarkSeen() {
+  if (!siteLoginSeen()) storage.set(SITE_LOGIN_SEEN_KEY, "1");
+}
+function siteLoginOfflineAllowed(saved, now = Date.now()) {
+  if (!siteLoginSeen()) return true;
+  const at = Number(saved?.verified_at);
+  return saved?.identity?.login === true && Number.isFinite(at) && at <= now + 6e4 && now - at < SITE_LOGIN_OFFLINE_MS;
+}
+function siteLoginTabs() {
+  if (siteLoginChannel === void 0) {
+    try {
+      siteLoginChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("haoduoyu-site-login") : null;
+      siteLoginChannel?.unref?.();
+    } catch {
+      siteLoginChannel = null;
+    }
+  }
+  return siteLoginChannel;
+}
+function siteLoginTellTabs() {
+  try {
+    siteLoginTabs()?.postMessage("signed-out");
+  } catch {
+  }
+}
+function siteLoginListenTabs(callback) {
+  siteLoginTabs()?.addEventListener("message", (event) => {
+    if (event.data === "signed-out") callback();
+  });
+}
+var SITE_LOGIN_SEEN_KEY, SITE_LOGIN_OFFLINE_MS, siteLoginSeen, siteLoginChannel;
+var init_site_login_local = __esm({
+  "web/core/site-login-local.mjs"() {
+    init_storage();
+    SITE_LOGIN_SEEN_KEY = "haoduoyu.site-login.v1";
+    SITE_LOGIN_OFFLINE_MS = 7 * 864e5;
+    siteLoginSeen = () => storage.get(SITE_LOGIN_SEEN_KEY) === "1";
   }
 });
 
@@ -1993,7 +2038,12 @@ function offlineReadRoute(path) {
 function safeIdentity(value) {
   if (!value || typeof value.id !== "string" || !value.id || typeof value.username !== "string")
     throw new Error("身份读取不完整，未启用本机数据。");
-  return { id: value.id, username: value.username, ...value.publicBusiness === true ? { publicBusiness: true } : {} };
+  return {
+    id: value.id,
+    username: value.username,
+    ...value.publicBusiness === true ? { publicBusiness: true } : {},
+    ...value.login === true ? { login: true } : {}
+  };
 }
 function safeAccounts(value) {
   if (!Array.isArray(value)) throw new Error("账户读取不完整。");
@@ -2248,7 +2298,7 @@ var init_cache = __esm({
     clone = (value) => structuredClone(value);
     missing3 = () => Object.assign(new Error("此内容尚未保存在本机，请联网读取一次。"), { code: "OFFLINE_CACHE_MISS" });
     active = (row) => row && !row.deleted && !row.deleted_at;
-    identityFingerprint = (value) => JSON.stringify([value.id, value.publicBusiness === true]);
+    identityFingerprint = (value) => JSON.stringify([value.id, value.publicBusiness === true, ...value.login === true ? ["login"] : []]);
   }
 });
 
@@ -5904,7 +5954,8 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
     throw fail4("当前身份范围已变化，原本机内容与队列已保留，请重新打开页面。", "OFFLINE_SCOPE_CHANGED");
   }
   const last2 = await cache2.readIdentity().catch(() => null);
-  if (last2?.scope && last2.scope !== index.scope_id) await dropReadCopies(context.db, last2.scope).catch(() => {
+  const sealed = Boolean(last2?.identity) && last2.identity.login === true !== (identity5.login === true);
+  if (last2?.scope && (last2.scope !== index.scope_id || sealed)) await dropReadCopies(context.db, last2.scope).catch(() => {
   });
   if (generation !== context.generation) throw fail4("身份读取已过期。", "OFFLINE_SCOPE_CHANGED");
   await cache2.saveIdentity(identity5, index.scope_id);
@@ -5925,7 +5976,7 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
 async function useSavedIdentity(context, id2) {
   const { cache: cache2, state: state2, emit: emit2 } = context;
   const generation = context.generation, cached = state2.scope ? null : await cache2.readIdentity();
-  if (!state2.scope && generation === context.generation && cached?.identity?.id === id2 && scopePattern.test(cached.scope)) {
+  if (!state2.scope && generation === context.generation && cached?.identity?.id === id2 && scopePattern.test(cached.scope) && siteLoginOfflineAllowed(cached, context.now())) {
     state2.scope = cached.scope;
     state2.identity = safeIdentity(cached.identity);
     emit2();
@@ -6033,9 +6084,9 @@ function identityActions(context) {
         if (signedOut) context.onIdentityLost();
         throw error2;
       }
-      if (!networkFailure(error2)) throw error2;
+      if (!unverifiable(error2)) throw error2;
       const cached = await cache2.readIdentity();
-      if (generation !== context.generation || !cached?.identity || !scopePattern.test(cached.scope)) throw error2;
+      if (generation !== context.generation || !cached?.identity || !scopePattern.test(cached.scope) || !siteLoginOfflineAllowed(cached, context.now())) throw error2;
       if (liveIdentity && identityFingerprint(liveIdentity) !== identityFingerprint(cached.identity)) {
         await invalidate({ drop: true });
         context.onIdentityLost();
@@ -6354,9 +6405,9 @@ async function offlineDispatch(context, mutate, path, input = {}, readRetried = 
   const noteRoute = noteMutationRoute(path, options3, features);
   if (noteRoute) return context.noteMutations.mutate(path, options3, noteRoute, guard);
   if (path === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context.authenticate(options3) : identityOrSaved(context);
-  if (["/auth/login", "/auth/logout"].includes(path) && method2 === "POST") {
+  if (["/auth/login", ...SIGN_OUT_PATHS].includes(path) && method2 === "POST") {
     const value = await context.request(path, labelRequestOptions(path, options3, features));
-    await context.invalidate({ forget: true, drop: path === "/auth/logout" });
+    await context.invalidate({ forget: true, drop: SIGN_OUT_PATHS.includes(path) });
     return value;
   }
   if (route2) return mutate(path, options3, route2, guard);
@@ -6464,7 +6515,7 @@ function lifecycleActions(context) {
   let stop = () => {
   };
   const broadcast = () => context.channel?.postMessage({ type: "changed", scope: context.state.scope });
-  function start({ window: window2 = globalThis.window, document: document2 = globalThis.document, BroadcastChannel = globalThis.BroadcastChannel } = {}) {
+  function start({ window: window2 = globalThis.window, document: document2 = globalThis.document, BroadcastChannel: BroadcastChannel2 = globalThis.BroadcastChannel } = {}) {
     stop();
     context.stopped = false;
     const sync = () => {
@@ -6487,8 +6538,8 @@ function lifecycleActions(context) {
     document2?.addEventListener("visibilitychange", sync);
     const timer = setInterval(sync, context.windowedSnapshot ? WINDOW_REFRESH_MS : 3e5);
     timer?.unref?.();
-    if (BroadcastChannel) {
-      context.channel = new BroadcastChannel("haoduoyu-offline-status-v1");
+    if (BroadcastChannel2) {
+      context.channel = new BroadcastChannel2("haoduoyu-offline-status-v1");
       context.channel.onmessage = (event) => {
         if (event.data?.type === "changed" && event.data.scope === context.state.scope) void context.refresh();
       };
@@ -6720,6 +6771,13 @@ function createOfflineRuntime(options3) {
 function getOfflineRuntime() {
   return singleton;
 }
+async function forgetOfflineLogin() {
+  const opened = initialization ? await initialization.catch(() => null) : null;
+  if (opened) return opened.invalidate({ forget: true, drop: true });
+  const db = await openOfflineDB();
+  await createOfflineCache({ db, getScope: () => null }).forgetIdentity();
+  await dropReadCopies(db);
+}
 function captureOfflineRateLimitContext() {
   const token = singleton?.captureRateLimitContext();
   return token ? { runtime: singleton, token } : null;
@@ -6760,13 +6818,13 @@ async function offlineRequest(path, options3, request2, onIdentity, assertActive
     return request2(path, options3);
   }
   assertActive();
-  const managed = offlineReadRoute(path) || writableRoute(path, options3, OFFLINE_FEATURES) || noteMutationRoute(path, options3, OFFLINE_FEATURES) || ["/auth/me", "/auth/login", "/auth/logout"].includes(path);
+  const managed = offlineReadRoute(path) || writableRoute(path, options3, OFFLINE_FEATURES) || noteMutationRoute(path, options3, OFFLINE_FEATURES) || ["/auth/me", "/auth/login", ...SIGN_OUT_PATHS].includes(path);
   if (!managed) return runtime2.call(path, { ...options3, offlineGuard: assertActive });
   const { envelope: envelope2 = false, ...opts } = options3;
   const value = await runtime2.call(path, { ...opts, offlineGuard: assertActive });
   return envelope2 ? { data: value } : value;
 }
-var READ_PAUSE_MAX_MS, OFFLINE_FEATURES, scopePattern, uuidPattern5, networkFailure, fail4, today, offlineError, SCOPE_INDEX, SCOPE_ONLY, PATIENT_PROBE_MS, PAGE_WAIT_MS, LATE, savedIdentity, singleton, initialization, readyListeners, queuedWrite;
+var READ_PAUSE_MAX_MS, OFFLINE_FEATURES, scopePattern, uuidPattern5, networkFailure, unverifiable, SIGN_OUT_PATHS, fail4, today, offlineError, SCOPE_INDEX, SCOPE_ONLY, PATIENT_PROBE_MS, PAGE_WAIT_MS, LATE, savedIdentity, singleton, initialization, readyListeners, queuedWrite;
 var init_runtime = __esm({
   "web/offline/runtime.mjs"() {
     init_db();
@@ -6781,17 +6839,20 @@ var init_runtime = __esm({
     init_memos();
     init_retry_after();
     init_page_reads();
+    init_site_login_local();
     READ_PAUSE_MAX_MS = 15 * 6e4;
     OFFLINE_FEATURES = Object.freeze({ todos: true, notes: true, memos: true, snapshotV2: true, labelsV1: true });
     scopePattern = /^[a-f0-9]{64}$/;
     uuidPattern5 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
     networkFailure = (error2) => error2?.code === "NETWORK_UNAVAILABLE" || error2?.code === "OFFLINE_NETWORK";
+    unverifiable = (error2) => networkFailure(error2) || siteLoginSeen() && (error2?.status === 429 || error2?.status >= 500 || error2?.notFromSite === true);
+    SIGN_OUT_PATHS = ["/auth/logout", "/auth/sign-out", "/auth/sign-out-everywhere"];
     fail4 = (message2, code) => Object.assign(new Error(message2), { code });
     today = (now) => new Date(now() + 8 * 36e5).toISOString().slice(0, 10);
     offlineError = () => fail4("当前离线，此操作需联网；输入内容已保留。", "OFFLINE_NETWORK");
     SCOPE_INDEX = "/workbench-snapshot/index", SCOPE_ONLY = "/workbench-snapshot/scope";
     PATIENT_PROBE_MS = 3e4, PAGE_WAIT_MS = 1e4, LATE = /* @__PURE__ */ Symbol("late");
-    savedIdentity = (context) => context.cache.readIdentity().then((saved) => saved?.identity && scopePattern.test(saved.scope) ? saved : null, () => null);
+    savedIdentity = (context) => context.cache.readIdentity().then((saved) => saved?.identity && scopePattern.test(saved.scope) && siteLoginOfflineAllowed(saved, context.now()) ? saved : null, () => null);
     singleton = null, initialization = null;
     readyListeners = /* @__PURE__ */ new Set();
     queuedWrite = (path, options3) => Boolean(writableRoute(path, options3, OFFLINE_FEATURES) || noteMutationRoute(path, options3, OFFLINE_FEATURES) || OFFLINE_FEATURES.memos && memoRoute(path) && options3.method?.toUpperCase() === "PUT");
@@ -6996,6 +7057,7 @@ async function apiTransport(path, opts, alive) {
 function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedirect = false) {
   const current4 = epoch === runtime.sessionEpoch && identity5 === (state.me?.id ?? null);
   const loginNeeded = response.status === 401 && payload.error?.code === "LOGIN_REQUIRED";
+  if (loginNeeded) siteLoginMarkSeen();
   const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
   if (response.status === 401 && path !== "/auth/login" && current4 && !suppressAuthRedirect && !ownerOnly) {
     state.me = null;
@@ -7021,7 +7083,8 @@ async function afterBooting(work) {
   if (sessionEpoch !== runtime.sessionEpoch || identity5 !== (state.me?.id ?? null)) throw new DOMException("请求已取消", "AbortError");
   return work();
 }
-function apiNetwork(path, options3 = {}) {
+function apiNetwork(path, { beforeSession = false, ...options3 } = {}) {
+  if (runtime.booting && beforeSession) return sendToSite(path, { ...options3, suppressAuthRedirect: true });
   return runtime.booting ? afterBooting(() => sendToSite(path, options3)) : sendToSite(path, options3);
 }
 function sendToSite(path, options3 = {}) {
@@ -7090,6 +7153,7 @@ var init_api = __esm({
     init_session_index_state();
     init_state();
     init_login();
+    init_site_login_local();
     init_modal();
     init_requests();
     init_local_first();
@@ -9483,7 +9547,7 @@ function siteLoginConnectorRow(row) {
 }
 function siteLoginAccountHtml(account3) {
   const connectors = Array.isArray(account3?.connectors) ? account3.connectors : [];
-  return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：<strong>${e(account3?.username || "")}</strong> · 登录着的设备 ${e(String(account3?.devices ?? 0))} 台</p><div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div><form id="site-login-password-form" class="detail-section"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" name="newPassword" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位；改好后别的设备要重新登录</span></div><div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section><section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
+  return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：<strong>${e(account3?.username || "")}</strong> · 登录着的设备 ${e(String(account3?.devices ?? 0))} 台</p><div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div><form id="site-login-password-form" class="detail-section" method="post" action="/"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" name="newPassword" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位；改好后别的设备要重新登录</span></div><div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section><section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
 }
 async function siteLoginAccountTab(context) {
   return siteLoginAccountHtml(await api("/auth/account", { context }));
@@ -9527,7 +9591,7 @@ var init_site_login_account = __esm({
     init_components();
     init_modal();
     init_toast();
-    siteLoginKinds = { ai: "AI 连接", service: "后台程序" };
+    siteLoginKinds = { ai: "AI 连接", service: "后台程序", key: "老 API 凭证" };
   }
 });
 
@@ -14909,7 +14973,7 @@ function saveTitle(date2, value) {
   const mark = who();
   return enqueue(() => sendTitle(date2, job, mark));
 }
-var copyKey, OTHER, monthKey, KEEP_DAYS, FRESH_MS, OLD_MONTH_MS, listeners, days, owner2, chain, restored, who, changed3, held, live3, titleSet, knownScore, waiting, metaAsked, monthsAsked, RETRY, KINDS, sendScore, sendTitle, shownDates, isShown, baseOf, afterOf;
+var copyKey, OTHER, monthKey, KEEP_DAYS, diaryMetaCopyKey, FRESH_MS, OLD_MONTH_MS, listeners, days, owner2, chain, restored, who, changed3, held, live3, titleSet, knownScore, waiting, metaAsked, monthsAsked, RETRY, KINDS, sendScore, sendTitle, shownDates, isShown, baseOf, afterOf;
 var init_diary_meta = __esm({
   "web/diary-meta.mjs"() {
     init_api();
@@ -14917,6 +14981,7 @@ var init_diary_meta = __esm({
     init_local_first();
     init_toast();
     copyKey = "diary/meta", OTHER = "另一台设备刚改过，已显示最新", monthKey = (month) => "diary/scores/" + month, KEEP_DAYS = 62;
+    diaryMetaCopyKey = copyKey;
     FRESH_MS = 10 * 6e4, OLD_MONTH_MS = 864e5;
     listeners = /* @__PURE__ */ new Set();
     days = /* @__PURE__ */ new Map(), owner2 = "", chain = Promise.resolve(), restored = null;
@@ -23156,7 +23221,12 @@ function rememberSession(me, change3) {
   if (!me?.id) return;
   const old = savedSession(), { id: id2, username } = me;
   const kept = sameIdentity(old?.me, me) ? old : { accounts: [] };
-  storage.set(KEY, JSON.stringify({ ...kept, me: { id: id2, username, ...me.publicBusiness === true ? { publicBusiness: true } : {} }, ...change3 }));
+  storage.set(KEY, JSON.stringify({ ...kept, me: {
+    id: id2,
+    username,
+    ...me.publicBusiness === true ? { publicBusiness: true } : {},
+    ...me.login === true ? { login: true } : {}
+  }, ...change3 }));
 }
 function forgetSession() {
   storage.set(KEY, "");
@@ -23166,7 +23236,7 @@ var init_saved_session = __esm({
   "web/core/saved-session.mjs"() {
     init_storage();
     KEY = "haoduoyu.session.v1";
-    sameIdentity = (a, b) => Boolean(a && b) && a.id === b.id && a.publicBusiness === true === (b.publicBusiness === true);
+    sameIdentity = (a, b) => Boolean(a && b) && a.id === b.id && a.publicBusiness === true === (b.publicBusiness === true) && a.login === true === (b.login === true);
   }
 });
 
@@ -27187,6 +27257,7 @@ function v13Accounts(data3) {
   return `<div class="review-benchmarks-panel"><div class="review-sub-kpis review-benchmarks-kpis">${kpis}</div><div class="review-benchmark-cards">${cards}</div></div>`;
 }
 function sectionBody(selected, data3, vm2, rows2) {
+  if (vm2.waiting && REVIEW_BOOK_SECTIONS.includes(selected)) return reviewWaitBody(vm2);
   if (selected === "articles") return articleListPanel(rows2, vm2, data3);
   if (selected === "benchmarks") return v13Accounts(data3);
   if (selected === "rules") return playbook(data3, vm2);
@@ -27417,11 +27488,11 @@ function renderContentReviewContent(data3, vm2) {
   const hasData = ["articles", "snapshots", "reports", "playbooks", "benchmarkAccounts", "benchmarkArticles", "notes", "prompts"].some((key) => (data3[key] || []).length);
   const selected = activeSection(vm2);
   const quiet = !hasData && !["articles", "trends"].includes(selected);
-  const body4 = archives(data3, vm2, rows2, quiet ? empty2("暂无内容复盘数据") + `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("刷新")}>${icon("refresh", 20)}</button>` : void 0, archive, tabs);
+  const body4 = archives(data3, vm2, rows2, !hasData && vm2.waiting ? reviewWaitBody(vm2) : quiet ? empty2("暂无内容复盘数据") + `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("刷新")}>${icon("refresh", 20)}</button>` : void 0, archive, tabs);
   const stale = vm2.stale ? `<p class="review-stale" role="alert">没刷新成功，先显示刚才读到的 <button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("重新读取")}>${icon("refresh", 18)}</button></p>` : "";
   return `<div class="review-body"${vm2.article ? " inert" : ""}>${stale}${body4}</div>${drawer(data3, rows2, vm2)}`;
 }
-var REVIEW_VIEWS, percentageKeys2, empty2, panel, options2, firstSentence2, REVIEW_SECTIONS, REVIEW_SECTION_GROUPS, SECTION_ROWS, sections, statuses2, v13RuleGroups, byLastUpdate, REVIEW_ACCOUNTS;
+var REVIEW_VIEWS, percentageKeys2, empty2, panel, options2, firstSentence2, REVIEW_SECTIONS, REVIEW_SECTION_GROUPS, REVIEW_BOOK_SECTIONS, reviewWaitBody, SECTION_ROWS, sections, statuses2, v13RuleGroups, byLastUpdate, REVIEW_ACCOUNTS;
 var init_content_review = __esm({
   "web/pages/content-review.mjs"() {
     init_review_markdown();
@@ -27450,6 +27521,8 @@ var init_content_review = __esm({
     REVIEW_SECTION_GROUPS = [
       ["all", "", ["cockpit", "articles", "benchmarks", "library", "rules", "prompts"]]
     ];
+    REVIEW_BOOK_SECTIONS = ["rules", "prompts"];
+    reviewWaitBody = (vm2) => vm2.stale ? empty2("没读到") : '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取…</p>';
     SECTION_ROWS = {
       cockpit: (d) => d.articles,
       articles: (d) => d.articles,
@@ -27655,6 +27728,18 @@ function keepReviewTagsCopy(me, account3, tags, still) {
 function staleRead(message2 = "复盘资料在读取时发生变化，请重新读取。") {
   return Object.assign(new Error(message2), { code: "READ_REVISION_CHANGED" });
 }
+function acceptReviewRows(resource, rows2, selectedAccount, { items, seen, foreignIds }) {
+  for (const row of rows2) {
+    if (!row || typeof row !== "object" || row.id === null || row.id === void 0 || seen.has(String(row.id)))
+      throw staleRead("复盘资料存在重复或无效记录，请重新读取。");
+    seen.add(String(row.id));
+    if (!["snapshots", "playbooks", "prompts/current"].includes(resource) && row.account !== selectedAccount) {
+      foreignIds.add(String(row.id));
+      continue;
+    }
+    items.push(row);
+  }
+}
 async function readReviewCollection(read2, resource, selectedAccount, current4 = () => true) {
   if (!resources.includes(resource)) throw new Error("未知的复盘资料类型。");
   const items = [], seen = /* @__PURE__ */ new Set(), foreignIds = /* @__PURE__ */ new Set();
@@ -27667,16 +27752,7 @@ async function readReviewCollection(read2, resource, selectedAccount, current4 =
       if (revision2 !== void 0 && revision2 !== page.read_revision) throw staleRead();
       revision2 = page.read_revision;
     }
-    for (const row of page.items) {
-      if (!row || typeof row !== "object" || row.id === null || row.id === void 0 || seen.has(String(row.id)))
-        throw staleRead("复盘资料存在重复或无效记录，请重新读取。");
-      seen.add(String(row.id));
-      if (!["snapshots", "playbooks", "prompts/current"].includes(resource) && row.account !== selectedAccount) {
-        foreignIds.add(String(row.id));
-        continue;
-      }
-      items.push(row);
-    }
+    acceptReviewRows(resource, page.items, selectedAccount, { items, seen, foreignIds });
     return page.has_more;
   };
   const first = await fetchPage(0);
@@ -27691,7 +27767,10 @@ async function readReviewCollection(read2, resource, selectedAccount, current4 =
 async function readContentReviewData(read2, selectedAccount, current4 = () => true, { playbooks: peer, revisionNow } = {}) {
   const tasks = resources.map((name) => name === "playbooks" && peer ? Promise.resolve().then(() => revisionNow?.()).catch(() => void 0).then((now) => now !== void 0 && now === peer.read_revision ? { items: [...peer.items], read_revision: peer.read_revision, foreignIds: /* @__PURE__ */ new Set() } : readReviewCollection(read2, name, selectedAccount, current4)) : readReviewCollection(read2, name, selectedAccount, current4));
   const results = await Promise.all(tasks);
-  if (!current4() || results.some((result2) => result2 === null)) return null;
+  if (!current4() || results.some((result) => result === null)) return null;
+  return assembleReviewData(results);
+}
+function assembleReviewData(results, { partial = false } = {}) {
   const revisions = results.map((result2) => result2.read_revision).filter((value) => value !== void 0);
   if (revisions.length && revisions.some((value) => value !== revisions[0])) throw staleRead();
   const result = normalizeReviewData(Object.fromEntries(resources.map((key, index) => [key, results[index].items])));
@@ -27702,11 +27781,82 @@ async function readContentReviewData(read2, selectedAccount, current4 = () => tr
   result.snapshots = result.snapshots.filter((row) => articles.has(String(row.article_id)));
   result.playbooks.sort((a, b) => String(b.published_on || "").localeCompare(String(a.published_on || "")) || String(b.version).localeCompare(String(a.version), void 0, { numeric: true }));
   result.reports.sort((a, b) => String(b.period_end).localeCompare(String(a.period_end)) || String(b.id).localeCompare(String(a.id)));
+  if (partial) return result;
   result.loadedAt = (/* @__PURE__ */ new Date()).toISOString();
   result.readRevision = revisions[0];
   const playbooks = results[resources.indexOf("playbooks")];
   Object.defineProperty(result, "playbooksRead", { value: { items: [...playbooks.items], read_revision: playbooks.read_revision } });
   return result;
+}
+async function prefetchContentReview() {
+  const [{ apiNetwork: apiNetwork2 }, { runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
+  const reads3 = /* @__PURE__ */ new Map(), { account: account3 } = route();
+  for (const [names, options3] of [[REVIEW_MAIN_RESOURCES, {}], [["playbooks"], { priority: "low" }]]) {
+    const path = reviewBundlePath(account3, names), asked = apiNetwork2(path, { beforeSession: true, suppressAuthRedirect: true, ...options3 });
+    asked.catch(() => {
+    });
+    reads3.set(path, asked);
+  }
+  reviewEarly = { epoch: runtime2.sessionEpoch, reads: reads3 };
+}
+async function readReviewBundle(read2, names, selectedAccount, options3) {
+  const answer = await read2(reviewBundlePath(selectedAccount, names), options3);
+  const lists = answer?.resources;
+  if (!Number.isSafeInteger(answer?.read_revision) || !lists || typeof lists !== "object")
+    throw Object.assign(new Error("网站不能一次读完内容复盘。"), { status: 404 });
+  if (names.some((name) => !Array.isArray(lists[name]))) throw new Error("复盘资料不完整，请重新读取。");
+  return Object.fromEntries(names.map((name) => {
+    const found = { items: [], seen: /* @__PURE__ */ new Set(), foreignIds: /* @__PURE__ */ new Set() };
+    acceptReviewRows(name, lists[name], selectedAccount, found);
+    return [name, { items: found.items, read_revision: answer.read_revision, foreignIds: found.foreignIds }];
+  }));
+}
+async function readReviewGroup(read2, names, selectedAccount, current4, options3) {
+  if (!reviewBundleMissing) {
+    try {
+      return await readReviewBundle(read2, names, selectedAccount, options3);
+    } catch (error2) {
+      if (!reviewBundleBroken(error2)) throw error2;
+      reviewBundleMissing = true;
+    }
+    if (!current4()) return null;
+  }
+  const lists = await Promise.all(names.map((name) => readReviewCollection(read2, name, selectedAccount, current4)));
+  return lists.includes(null) ? null : Object.fromEntries(names.map((name, index) => [name, lists[index]]));
+}
+async function readReviewBundles(read2, selectedAccount, current4, { playbooks: peer, revisionNow } = {}, first) {
+  const main = readReviewGroup(read2, REVIEW_MAIN_RESOURCES, selectedAccount, current4);
+  const fetchBooks = () => readReviewGroup(read2, ["playbooks"], selectedAccount, current4, { priority: "low" });
+  const books = peer ? Promise.resolve().then(() => revisionNow?.()).catch(() => void 0).then((now) => now !== void 0 && now === peer.read_revision ? { playbooks: { items: [...peer.items], read_revision: peer.read_revision, foreignIds: /* @__PURE__ */ new Set() } } : fetchBooks()) : fetchBooks();
+  let booksIn = false;
+  books.then(() => {
+    booksIn = true;
+  }, () => {
+  });
+  const lists = await main;
+  if (!current4() || !lists) return null;
+  if (!booksIn) first?.(lists);
+  const more2 = await books;
+  if (!current4() || !more2) return null;
+  return assembleReviewData(resources.map((name) => (name === "playbooks" ? more2 : lists)[name]));
+}
+async function readReviewDataOnce(read2, selectedAccount, current4 = () => true, options3 = {}, first) {
+  const tries = options3.playbooks ? 3 : 2;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await readReviewBundles(read2, selectedAccount, current4, attempt ? {} : options3, first);
+    } catch (error2) {
+      if (!current4()) return null;
+      if (error2.code !== "READ_REVISION_CHANGED" || attempt >= tries - 1) throw error2;
+    }
+  }
+}
+function reviewPartData(lists) {
+  try {
+    return assembleReviewData(resources.map((name) => name === "playbooks" ? { items: [], read_revision: lists.articles.read_revision, foreignIds: /* @__PURE__ */ new Set() } : lists[name]), { partial: true });
+  } catch {
+    return null;
+  }
 }
 async function readContentReviewDataWithRetry(read2, selectedAccount, current4 = () => true, options3 = {}) {
   const tries = options3.playbooks ? 3 : 2;
@@ -27794,6 +27944,7 @@ function paintContentReviewPage() {
   const aiSelection = focused?.dataset?.aiOnce;
   const search = focused?.matches("[data-review-search]") ? focused : null;
   const open = new Set([...node4.querySelectorAll("[data-review-keep-open][open]")].map((el3) => el3.dataset.reviewKeepOpen));
+  vm.waiting = reviewParts.has(data2);
   node4.innerHTML = renderContentReviewContent(data2, vm);
   if (!reviewJustPainted && typeof requestAnimationFrame === "function") {
     reviewJustPainted = true;
@@ -27865,6 +28016,35 @@ function keepReviewPlace(paint6) {
   }
   if (window.scrollY !== top || window.scrollX !== left) window.scrollTo({ top, left, behavior: "instant" });
 }
+function reviewLoadFailed(error2, shown2, current4) {
+  if (error2.name === "AbortError") {
+    const waiting2 = () => vm.loading || reviewParts.has(data2) || unconfirmedReviewCopies.has(data2);
+    if (waiting2()) setTimeout(() => {
+      if (current4() && waiting2()) void reloadContentReview();
+    });
+    return;
+  }
+  reviewReadFailed();
+  if (shown2 && data2.loadedAt || reviewParts.has(data2)) {
+    vm.loading = false;
+    vm.stale = true;
+    paintContentReviewPage();
+    return;
+  }
+  vm.loading = false;
+  vm.error = error2.message || "读取失败，请稍后重试。";
+  paintContentReviewPage();
+}
+function showReviewPart(lists, current4, focus2) {
+  if (data2.loadedAt || !current4()) return;
+  const part = reviewPartData(lists);
+  if (!part) return;
+  data2 = part;
+  reviewParts.add(part);
+  syncViewFromRoute();
+  paintContentReviewPage();
+  if (focus2) focusBenchmark(vm.benchmark);
+}
 async function loadContentReview(context) {
   registerEvents();
   const [{ apiNetwork: apiNetwork2 }, { state: state2, runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
@@ -27882,6 +28062,16 @@ async function loadContentReview(context) {
   const ticket3 = ++sequence4, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${me}:`;
   const current4 = () => ticket3 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
   const sameLogin = () => epoch === runtime2.sessionEpoch && (state2.me?.id || "") === me;
+  const early = reviewEarly?.epoch === runtime2.sessionEpoch ? reviewEarly.reads : null;
+  reviewEarly = null;
+  const send2 = (path, options3) => apiNetwork2(path, { beforeSession: true, ...options3, ...context ? { context } : {} });
+  const again = (error2) => error2?.status === 401 || error2?.name === "AbortError" || error2?.code === "NETWORK_UNAVAILABLE";
+  const read2 = (path, options3) => {
+    const asked = early?.get(path);
+    early?.delete(path);
+    return asked ? asked.catch((error2) => again(error2) ? send2(path, options3) : Promise.reject(error2)) : send2(path, options3);
+  };
+  const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
   if (!data2.loadedAt && !context?.silent && me) {
     const copy = await readReviewCopy(me, requested.account);
     if (ticket3 !== sequence4 || identity4 !== currentIdentity) return;
@@ -27890,13 +28080,12 @@ async function loadContentReview(context) {
       vm.tags ??= copy.tags;
     }
   }
-  const shown2 = Boolean(data2.loadedAt);
+  const shown2 = Boolean(data2.loadedAt), checkFirst = shown2 && !context?.silent && data2.readRevision !== void 0;
+  const asking2 = checkFirst ? revisionNow().catch(() => void 0) : null;
   if (!context?.silent) {
-    vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown2, error: "", stale: false };
+    vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown2 && !reviewParts.has(data2), error: "", stale: false };
     paintContentReviewPage();
   }
-  const read2 = (path) => apiNetwork2(path, context ? { context } : {});
-  const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
   const readAi = () => void loadReviewAi(requested.account, { force: true, ...context?.controller ? { context } : {} });
   void loadArticleTags(read2, requested.account, current4, me, sameLogin);
   let checked3, checking2;
@@ -27907,8 +28096,7 @@ async function loadContentReview(context) {
     void countPageRead(() => checking2);
   }
   try {
-    if (shown2 && !context?.silent && data2.readRevision !== void 0) {
-      const asking2 = revisionNow().catch(() => void 0);
+    if (checkFirst) {
       readAi();
       const now = await asking2;
       if (!current4()) return;
@@ -27919,38 +28107,29 @@ async function loadContentReview(context) {
       }
     }
     const peer = [...accountViews].find(([key, view4]) => key.startsWith(session) && view4.data.playbooksRead)?.[1].data.playbooksRead;
-    const reading = readContentReviewDataWithRetry(read2, requested.account, current4, peer ? { playbooks: peer, revisionNow } : {});
+    const reading = readReviewDataOnce(
+      read2,
+      requested.account,
+      current4,
+      peer ? { playbooks: peer, revisionNow } : {},
+      shown2 ? void 0 : (lists) => showReviewPart(lists, current4, !context?.silent)
+    );
     if (!shown2 || context?.silent || data2.readRevision === void 0) readAi();
     const result = await reading;
     if (!current4() || !result) return;
     const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data2.readRevision && !vm.loading && !vm.error && !vm.stale;
+    const part = reviewParts.has(data2);
     data2 = result;
     accountViews.set(identity4, { data: data2, tags: vm.tags });
     keepReviewCopy(me, requested.account, result, sameLogin);
     reviewReadDone();
     if (same3) return;
     syncViewFromRoute();
-    paintContentReviewPage();
-    if (!context?.silent && !shown2) focusBenchmark(vm.benchmark);
+    if (part) keepReviewPlace(paintContentReviewPage);
+    else paintContentReviewPage();
+    if (!context?.silent && !shown2 && !part) focusBenchmark(vm.benchmark);
   } catch (error2) {
-    if (!current4()) return;
-    if (error2.name === "AbortError") {
-      const waiting2 = () => vm.loading || unconfirmedReviewCopies.has(data2);
-      if (waiting2()) setTimeout(() => {
-        if (current4() && waiting2()) void reloadContentReview();
-      });
-      return;
-    }
-    reviewReadFailed();
-    if (shown2 && data2.loadedAt) {
-      vm.loading = false;
-      vm.stale = true;
-      paintContentReviewPage();
-      return;
-    }
-    vm.loading = false;
-    vm.error = error2.message || "读取失败，请稍后重试。";
-    paintContentReviewPage();
+    if (current4()) reviewLoadFailed(error2, shown2, current4);
   } finally {
     checked3?.();
     if (reviewCheck === checking2) reviewCheck = null;
@@ -28374,7 +28553,7 @@ function onArticleSearch(event) {
     if (!vm.loading && !vm.error) paintContentReviewPage();
   }, 200);
 }
-var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
+var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, REVIEW_MAIN_RESOURCES, reviewBundleMissing, reviewBundlePath, reviewEarly, reviewBundleBroken, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, reviewParts, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
 var init_review_controller = __esm({
   "web/review-controller.mjs"() {
     init_review_ai_controller();
@@ -28412,6 +28591,11 @@ var init_review_controller = __esm({
     reviewCheck = null;
     reviewBehind = false;
     REVIEW_PAGE_AHEAD = 3;
+    REVIEW_MAIN_RESOURCES = resources.filter((name) => name !== "playbooks");
+    reviewBundleMissing = false;
+    reviewBundlePath = (account3, names) => `/review/bundle?account=${encodeURIComponent(account3)}&resources=${names.join(",")}`;
+    reviewEarly = null;
+    reviewBundleBroken = (error2) => error2?.status === 404 || error2?.status >= 500 || error2?.notFromSite === true;
     route = () => reviewRoute(location.href);
     returnFocusId = "", returnScroll = 0;
     aiContext = () => ({
@@ -28426,6 +28610,7 @@ var init_review_controller = __esm({
     promptTitleOf = (el3) => el3.closest(".review-prompt-card")?.querySelector("h2")?.textContent || "";
     placeName = (el3, extra) => `${typeof el3.className === "string" ? el3.className : ""}|${extra(el3)}`;
     reviewJustPainted = false;
+    reviewParts = /* @__PURE__ */ new WeakSet();
     promptCopyStatus = (button3) => button3?.closest(".review-prompt-card, .review-current-prompt")?.querySelector("[data-prompt-copy-status]");
     promptButtons = (action) => [...root2()?.querySelectorAll(`[data-review-action="${action}"]`) || []];
     ARTICLE_VIEW_KEY = "haoduoyu-review-article-view";
@@ -28784,6 +28969,7 @@ function loadRecordingFlag(initEpoch) {
   return runtime.askRecordings();
 }
 function openFromPhone(freshLogin) {
+  if (siteLoginSeen()) return null;
   const saved = freshLogin ? null : savedSession(), page = openingPage();
   if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
   Object.assign(state, { me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage, recordingLibrary: state.recordingLibrary || null });
@@ -28852,11 +29038,45 @@ function savedViews() {
     return [];
   }
 }
-async function init({ freshLogin = false } = {}) {
+async function siteLoginForgetLocal() {
+  forgetSession();
+  const meta = await localCopies.get(diaryMetaCopyKey).catch(() => null);
+  await forgetBook().catch(() => {
+  });
+  if (Array.isArray(meta?.waits) && meta.waits.length)
+    await localCopies.put(diaryMetaCopyKey, { who: meta.who, items: [], waits: meta.waits }).catch(() => {
+    });
+  await forgetOfflineLogin().catch(() => {
+  });
+}
+function siteLoginBeforeInit() {
   if (siteLoginSetupWanted()) {
     renderSiteLoginSetup();
-    return;
+    return true;
   }
+  if (!runtime.siteLoginTabsHeard) {
+    runtime.siteLoginTabsHeard = true;
+    siteLoginListenTabs(() => {
+      if (document.getElementById("page-content")) void runtime.loginLost?.({ fromTab: true });
+    });
+  }
+  return false;
+}
+function siteLoginAfterIdentity(me) {
+  if (me.login === true) siteLoginMarkSeen();
+  if (new URLSearchParams(location.search).get("page") !== "login") return false;
+  if (me.login === true) {
+    const here = new URL(location.href);
+    here.searchParams.delete("page");
+    history.replaceState(null, "", here.pathname + here.search + here.hash);
+    return false;
+  }
+  if (!me.publicBusiness) return false;
+  renderLogin();
+  return true;
+}
+async function init({ freshLogin = false } = {}) {
+  if (siteLoginBeforeInit()) return;
   resetSessionIndexes();
   const initEpoch = runtime.sessionEpoch;
   runtime.booting = runtime.identityLost = null;
@@ -28865,6 +29085,8 @@ async function init({ freshLogin = false } = {}) {
     state.savedViews = savedViews();
     const asked = api("/auth/me", { beforeSession: true });
     asked.catch(() => {
+    });
+    if (!early && openingPage() === "review") prefetchContentReview().catch(() => {
     });
     const adopted = early && useSavedOfflineIdentity(early.me.id);
     if (early && !early.shown && await adopted && initEpoch === runtime.sessionEpoch) early.show();
@@ -28875,10 +29097,7 @@ async function init({ freshLogin = false } = {}) {
     runtime.identityLost = reopen;
     const flags = loadRecordingFlag(initEpoch);
     sessionStarted();
-    if (me.publicBusiness && new URLSearchParams(location.search).get("page") === "login") {
-      renderLogin();
-      return;
-    }
+    if (siteLoginAfterIdentity(me)) return;
     const open = () => {
       early?.release();
       readRoute();
@@ -28898,7 +29117,7 @@ async function init({ freshLogin = false } = {}) {
       early.release();
       diarySessionReady();
       void readAgain();
-    } else if (pagesByScope.includes(openingPage())) {
+    } else if (pagesByScope.includes(openingPage()) || openingPage() === "review") {
       kept = true;
       open();
     }
@@ -28924,9 +29143,8 @@ async function init({ freshLogin = false } = {}) {
       return init();
     }
     if (err.status === 401 && !err.offlineScopeFailure) {
-      forgetSession();
-      void forgetBook();
-      renderLogin();
+      await siteLoginForgetLocal();
+      if (initEpoch === runtime.sessionEpoch) renderLogin();
     } else {
       if (early && !early.shown) state.me = null;
       const retryAt = err.status === 429 ? retryUntil(Date.now(), err.retryAfterMs) : 0;
@@ -28967,6 +29185,8 @@ var init_controller = __esm({
     init_diary_controller();
     init_diary_book();
     init_local_first();
+    init_site_login_local();
+    init_diary_meta();
     init_saved_session();
     init_components();
     init_entry();
@@ -29004,12 +29224,15 @@ var init_controller = __esm({
     localFirstPages = ["diary", "todos", "notes", "review"], pagesByScope = ["todos", "notes"];
     openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
     stillUsable = (error2) => error2?.status === 429 || error2?.status >= 500 || error2?.notFromSite === true;
-    runtime.loginLost = () => {
-      forgetSession();
-      void forgetBook();
+    runtime.loginLost = async ({ fromTab = false } = {}) => {
+      const painted = Boolean(document.getElementById("page-content"));
       state.me = null;
       closeModal();
-      renderLogin();
+      if (painted) $("#app").innerHTML = "";
+      await siteLoginForgetLocal();
+      if (painted && !fromTab) siteLoginTellTabs();
+      if (painted) location.replace("/");
+      else renderLogin();
     };
     runtime.loginRefresh = () => {
       if (state.me) void renderPage();
@@ -30056,6 +30279,7 @@ async function siteLoginSetupSubmit({ data: data3 }) {
   } catch (error2) {
     throw siteLoginProblem(error2);
   }
+  siteLoginSetupForget();
   history.replaceState(null, "", "/");
   await init({ freshLogin: true });
 }

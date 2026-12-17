@@ -21,8 +21,9 @@ function siteLoginAccountHtml(account) {
     `<strong>${e(account?.username || "")}</strong> · 登录着的设备 ${e(String(account?.devices ?? 0))} 台</p>` +
     `<div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出` +
     `</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div>` +
-    `<form id="site-login-password-form" class="detail-section" method="post" action="/"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码` +
-    `</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div>` +
+    `<form id="site-login-password-form" class="detail-section" method="post" action="/"><h3>改密码</h3>` +
+    `<div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" ` +
+    `name="currentPassword" autocomplete="current-password" required></div>` +
     `<div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" ` +
     `name="newPassword" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位；改好后别的设备要重新登录</span></div>` +
     `<div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" ` +
