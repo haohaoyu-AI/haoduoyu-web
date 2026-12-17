@@ -50,6 +50,27 @@ export function voiceParts(body, title = '') {
   return [...parts.values()];
 }
 
+// ---- 归档里的旧录音（得到大脑的语音速记）是不是已经写进了那天的日记 ----
+// 旧日记要么照抄原文（新格式的「🎙 录音」段），要么照抄得到大脑的整理稿（旧格式的「## 录音」）。原文或整理稿按 8 个字一小块，
+// 一半以上在这天正文里找得到就算写过了；标点、空格、换行都不算。网站排整理、手机显示都用这一个认法。
+const VOICE_PIECE = 8;
+const bareVoiceText = text => String(text || '').normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '');
+/** sources：这条录音的原文、整理稿；texts：那天日记一段一段的文字。返回写着它最多的那一段的序号，没写过返回 -1。 */
+export function writtenVoice(sources, texts) {
+  const bare = texts.map(bareVoiceText), whole = bare.join('');
+  let at = -1, most = 0;
+  for (const source of sources) {
+    const plain = bareVoiceText(source), pieces = [];
+    for (let i = 0; i + VOICE_PIECE <= plain.length; i += VOICE_PIECE) pieces.push(plain.slice(i, i + VOICE_PIECE));
+    if (!pieces.length || pieces.filter(piece => whole.includes(piece)).length * 2 < pieces.length) continue;
+    bare.forEach((text, i) => {
+      const count = pieces.filter(piece => text.includes(piece)).length;
+      if (count > most) { most = count; at = i; }
+    });
+  }
+  return at;
+}
+
 const clip = (value, max) => typeof value === 'string' ?
   Array.from(value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, max).join('') : '';
 /** 整理结果只认 [{title, points:[…]}]：多的截掉，空的去掉，一条要点都没有就当没整理。 */

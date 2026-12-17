@@ -40,11 +40,42 @@ export const currentBook = () => book;
 export async function forgetBook() {
   era++;
   book = opening = checking = null;
+  djVoiceDays = djVoiceAsking = null;
   checkedAt = 0;
   shelves.clear();
   asking.clear();
   await localCopies.clear(bookKeys);
 }
+
+// 哪几天有算日记的录音（列表上那个小话筒）：网站一次给全，只有日子和条数，不带内容。手机里存一份，先用存的画，
+// 10 分钟内问过就不再问。和日记本一起清：归档整个关掉时一起不见。旧网站没有这个接口时当没有，10 分钟后再问。
+const djVoiceDaysKey = bookKeys + 'voice-days', DJ_VOICE_DAYS_MS = 600000;
+let djVoiceDays = null, djVoiceAsking = null;
+export async function openVoiceDays() {
+  if (djVoiceDays) return;
+  const mine = era, saved = await localCopies.get(djVoiceDaysKey);
+  if (mine === era && !djVoiceDays && Array.isArray(saved?.days)) djVoiceDays = {at:Number(saved.at) || 0, days:new Map(saved.days)};
+}
+/** 过了 10 分钟就问网站一次；哪几天变了返回 true。 */
+export async function checkVoiceDays() {
+  await openVoiceDays();
+  if (!allowed || djVoiceAsking || djVoiceDays && Date.now() - djVoiceDays.at < DJ_VOICE_DAYS_MS) return djVoiceAsking || false;
+  const mine = era, before = JSON.stringify([...djVoiceDays?.days || []]);
+  const job = djVoiceAsking = openRead('/drive-archive/recordings/days').then(async data => {
+    const days = Array.isArray(data?.days) ? data.days.filter(row => Array.isArray(row) && typeof row[0] === 'string') : [];
+    if (mine !== era) return false;
+    djVoiceDays = {at:Date.now(), days:new Map(days)};
+    await localCopies.put(djVoiceDaysKey, {at:djVoiceDays.at, days});
+    return JSON.stringify(days) !== before;
+  }, error => {
+    if (error?.status !== 404 || mine !== era) throw error;
+    djVoiceDays = {at:Date.now(), days:djVoiceDays?.days || new Map()};
+    return false;
+  }).finally(() => { if (djVoiceAsking === job) djVoiceAsking = null; });
+  return job;
+}
+export const hasVoiceDay = date => Boolean(djVoiceDays?.days.get(date));
+export const voiceDayList = () => djVoiceDays ? [...djVoiceDays.days.keys()] : [];
 
 async function shelf(month) {
   if (!shelves.has(month)) {

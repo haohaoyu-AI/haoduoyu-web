@@ -11,7 +11,8 @@ import {openaiReviewSettings} from './openai-review.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {touchCatalog} from './diary-catalog.mjs';
-import {cleanSections,voiceKey,voiceParts} from '../shared/diary-voice.mjs';
+import {cleanSections,segmentText,voiceKey,voiceParts,writtenVoice} from '../shared/diary-voice.mjs';
+import {diarySegments} from '../shared/diary-segments.mjs';
 
 // 审计表里的几种行：待整理（created_at 当「何时再来」）、整理结果、某段话试过几次、某天自动问了几次。
 const ACTOR='diary-voice',TODO='diary-voice-todo:',TODO_END='diary-voice-todo;',DONE='diary-voice:',TRY='diary-voice-try:',DAY='diary-voice-day:';
@@ -133,12 +134,31 @@ export function queueDiaryVoice(store,item,plan) {
 export function queueRecordingVoice(store,id,transcript) {
   if(voiceKey(transcript))queue(store,'r:'+id);
 }
-/** 补整理旧日记：把所有公开的、带「🎙」的日记排上队，返回排了几篇。不问 AI，问 AI 的是之后一段一段的 voice-step。 */
+/** 补整理旧日记：把所有公开的、带「🎙」的日记排上队，得到大脑的旧语音速记里没写进日记正文的也排上，返回排了几笔。
+ *  不问 AI，问 AI 的是之后一段一段的 voice-step。 */
 export async function queueBackfill(db) {
   const {meta}=await db.prepare(`INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at)
     SELECT ?||'d:'||id,?,'diary-voice.todo','d:'||id,'{}',? FROM matrix_drive_archive
     WHERE kind='diary' AND visibility='public' AND instr(body,'🎙')>0 ON CONFLICT(id) DO NOTHING`)
     .bind(TODO,ACTOR,iso(Date.now())).run();
+  return meta.changes+await queueArchiveVoices(db);
+}
+// 得到大脑的旧语音速记（2026-12-17 阿雅同意）：够长、又没写进那天日记正文的，日记页单独显示它的原文，也排上整理。
+// 写过的那些跟着日记那段走，不重复花钱。认法和日记页同一个（writtenVoice）。
+async function queueArchiveVoices(db) {
+  const store=storeFor(db);
+  const rows=(await store.all(`SELECT id,date,transcript,organized FROM matrix_drive_archive WHERE kind='recording' AND source='dedao'
+    AND category='01-语音速记' AND visibility='public' AND date IS NOT NULL AND transcript IS NOT NULL`)).filter(row=>voiceKey(row.transcript));
+  if(!rows.length)return 0;
+  const days=new Map();
+  for(const diary of await store.all(`SELECT date,title,body FROM matrix_drive_archive WHERE kind='diary' AND visibility='public'
+    AND date IN (SELECT value FROM json_each(?))`,JSON.stringify([...new Set(rows.map(row=>row.date))])))
+    days.set(diary.date,[...days.get(diary.date)??[],...diarySegments(diary.body,diary.title).map(segmentText)]);
+  const ids=rows.filter(row=>writtenVoice([row.transcript,row.organized],days.get(row.date)??[])<0).map(row=>'a:'+row.id);
+  if(!ids.length)return 0;
+  const {meta}=await db.prepare(`INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at)
+    SELECT ?||value,?,'diary-voice.todo',value,'{}',? FROM json_each(?) WHERE true ON CONFLICT(id) DO NOTHING`)
+    .bind(TODO,ACTOR,iso(Date.now()),JSON.stringify(ids)).run();
   return meta.changes;
 }
 export async function voiceQueueSize(db) {
@@ -248,10 +268,11 @@ async function diaryStep(db,env,id,now) {
   });
   return outcome;
 }
-// 网站/App 录的日记录音：整理好存起来，打开那条录音时按编号带上。
-async function recordingStep(db,env,id,now) {
+// 网站/App 录的日记录音（r:）、归档里没写进日记的旧语音速记（a:）：整理好存起来，日记页按原文的编号带上。
+async function recordingStep(db,env,id,now,archive=false) {
   const store=storeFor(db);
-  const row=await store.get("SELECT transcript FROM matrix_recordings WHERE id=? AND mode='diary' AND status='done' AND deleted_at IS NULL",id);
+  const row=await store.get(archive?"SELECT transcript FROM matrix_drive_archive WHERE id=? AND kind='recording' AND visibility='public'":
+    "SELECT transcript FROM matrix_recordings WHERE id=? AND mode='diary' AND status='done' AND deleted_at IS NULL",id);
   const key=voiceKey(row?.transcript);
   if(!key||(await saved(store,[key])).size)return {ok:true,next:null};
   return tryOne(db,env,[{key,text:row.transcript}],now);
@@ -271,7 +292,7 @@ export async function runVoiceQueue(db,env,now=Date.now()) {
     store.get('UPDATE audit SET detail_json=?,created_at=? WHERE id=? AND created_at=?',detail,next,todo.id,lease):
     store.get('DELETE FROM audit WHERE id=? AND created_at=?',todo.id,lease);
   try {
-    const done=kind==='d:'?await diaryStep(db,env,id,now):kind==='r:'?await recordingStep(db,env,id,now):{ok:true,next:null};
+    const done=kind==='d:'?await diaryStep(db,env,id,now):kind==='r:'||kind==='a:'?await recordingStep(db,env,id,now,kind==='a:'):{ok:true,next:null};
     await settle(done.next,'{}');
     return {source,ok:done.ok,more:Boolean(done.next)&&done.next<=iso(now),...(done.ok?{}:{code:done.code}),...(done.tries?{tries:done.tries}:{})};
   } catch(error) {
@@ -281,6 +302,17 @@ export async function runVoiceQueue(db,env,now=Date.now()) {
     await settle(errors<MAX_TRIES?iso(now+WAIT_MINUTES[errors-1]*60000):null,JSON.stringify({errors}));
     return {source,ok:false,code:error?.code||'INTERNAL_ERROR'};
   }
+}
+
+/** 归档里的旧录音（得到大脑的语音速记）：按原文算编号，找存好的整理版。Map(归档编号 → {key, sections})。只读，不排队、不问 AI。 */
+export async function archiveVoiceSummaries(store,rows) {
+  const keys=new Map();
+  for(const row of rows) {
+    const key=voiceKey(row.transcript);
+    if(key)keys.set(row.id,key);
+  }
+  const found=keys.size?await saved(store,[...new Set(keys.values())]):new Map();
+  return new Map([...keys].filter(([,key])=>found.has(key)).map(([id,key])=>[id,{key,sections:found.get(key)}]));
 }
 
 /** 网站/App 录的日记录音详情里带上整理版（按现在的原文算编号，改过字的对不上就不带）。 */

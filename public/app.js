@@ -13518,10 +13518,35 @@ async function openBook() {
 async function forgetBook() {
   era++;
   book = opening2 = checking = null;
+  djVoiceDays = djVoiceAsking = null;
   checkedAt = 0;
   shelves.clear();
   asking.clear();
   await localCopies.clear(bookKeys);
+}
+async function openVoiceDays() {
+  if (djVoiceDays) return;
+  const mine2 = era, saved = await localCopies.get(djVoiceDaysKey);
+  if (mine2 === era && !djVoiceDays && Array.isArray(saved?.days)) djVoiceDays = { at: Number(saved.at) || 0, days: new Map(saved.days) };
+}
+async function checkVoiceDays() {
+  await openVoiceDays();
+  if (!allowed || djVoiceAsking || djVoiceDays && Date.now() - djVoiceDays.at < DJ_VOICE_DAYS_MS) return djVoiceAsking || false;
+  const mine2 = era, before = JSON.stringify([...djVoiceDays?.days || []]);
+  const job = djVoiceAsking = openRead("/drive-archive/recordings/days").then(async (data3) => {
+    const days2 = Array.isArray(data3?.days) ? data3.days.filter((row) => Array.isArray(row) && typeof row[0] === "string") : [];
+    if (mine2 !== era) return false;
+    djVoiceDays = { at: Date.now(), days: new Map(days2) };
+    await localCopies.put(djVoiceDaysKey, { at: djVoiceDays.at, days: days2 });
+    return JSON.stringify(days2) !== before;
+  }, (error2) => {
+    if (error2?.status !== 404 || mine2 !== era) throw error2;
+    djVoiceDays = { at: Date.now(), days: djVoiceDays?.days || /* @__PURE__ */ new Map() };
+    return false;
+  }).finally(() => {
+    if (djVoiceAsking === job) djVoiceAsking = null;
+  });
+  return job;
 }
 async function shelf(month) {
   if (!shelves.has(month)) {
@@ -13647,7 +13672,7 @@ async function searchBook(query) {
   }
   return { items, complete };
 }
-var bookPath, bookKeys, catalogKey, textPrefix, FULL_MS, RECHECK_MS, BATCH, READ_MS, openAccess, patientRead, openRead, monthOf2, newest, book, opening2, checking, checkedAt, era, bookEra, allowed, shelves, asking, plainBodies, currentBook, belongs2, textOf, rowsOfMonth, rowsOfDay, rowsOfYear, undatedRows, recentDiaries;
+var bookPath, bookKeys, catalogKey, textPrefix, FULL_MS, RECHECK_MS, BATCH, READ_MS, openAccess, patientRead, openRead, monthOf2, newest, book, opening2, checking, checkedAt, era, bookEra, allowed, shelves, asking, plainBodies, currentBook, djVoiceDaysKey, DJ_VOICE_DAYS_MS, djVoiceDays, djVoiceAsking, hasVoiceDay, voiceDayList, belongs2, textOf, rowsOfMonth, rowsOfDay, rowsOfYear, undatedRows, recentDiaries;
 var init_diary_book = __esm({
   "web/diary-book.mjs"() {
     init_api();
@@ -13666,6 +13691,10 @@ var init_diary_book = __esm({
     allowed = true;
     shelves = /* @__PURE__ */ new Map(), asking = /* @__PURE__ */ new Map(), plainBodies = /* @__PURE__ */ new WeakMap();
     currentBook = () => book;
+    djVoiceDaysKey = bookKeys + "voice-days", DJ_VOICE_DAYS_MS = 6e5;
+    djVoiceDays = null, djVoiceAsking = null;
+    hasVoiceDay = (date2) => Boolean(djVoiceDays?.days.get(date2));
+    voiceDayList = () => djVoiceDays ? [...djVoiceDays.days.keys()] : [];
     belongs2 = (from, month, text) => {
       const row = from.byId.get(text.id);
       return row?.mark === text.mark && monthOf2(row) === month;
@@ -14019,7 +14048,7 @@ function todayHit(data3, date2, query) {
   return { date: date2, title, score: data3.meta?.score ?? null, snippet: text.slice(Math.max(0, at - 36), at + query.length + 52) };
 }
 function archiveVoices(filters, signal) {
-  return patientRead((stop) => archiveRows({ ...filters, category: voiceCategory }, stop, openAccess), signal);
+  return patientRead((stop) => archiveRows({ ...filters, category: voiceCategory, text: 1 }, stop, openAccess), signal);
 }
 async function dayData({ date: date2, today: today2, kept }, signal) {
   const warnings = [];
@@ -14037,7 +14066,7 @@ async function dayData({ date: date2, today: today2, kept }, signal) {
     current4 ? optional(openRead(inputPath(date2), signal), void 0, "打字稿没读出来") : null
   ]);
   const dayFolders = new Map(archive.map((row) => [row.archiveId, { ...row, id: row.archiveId }]));
-  const pending = combineRecordings(live4 || [], archive).filter((item) => item.business_day === date2);
+  const pending = combineRecordings(live4 || [], archive).filter((item) => item.business_day === date2 && !(item.id.startsWith("archive:") && item.source !== "dedao"));
   const recordings2 = await Promise.all(pending.map((item) => {
     if (item.id.startsWith("archive:")) return withAudio(item, { ...item, id: item.archiveId });
     return optional(patientRead((stop) => resolveRecording(item, { signal: stop, ...openAccess }, dayFolders), signal), item, "有录音详情没读出来");
@@ -14813,6 +14842,23 @@ function voiceParts(body4, title = "") {
   }
   return [...parts2.values()];
 }
+function writtenVoice(sources, texts) {
+  const bare = texts.map(bareVoiceText), whole = bare.join("");
+  let at = -1, most = 0;
+  for (const source of sources) {
+    const plain2 = bareVoiceText(source), pieces = [];
+    for (let i = 0; i + VOICE_PIECE <= plain2.length; i += VOICE_PIECE) pieces.push(plain2.slice(i, i + VOICE_PIECE));
+    if (!pieces.length || pieces.filter((piece) => whole.includes(piece)).length * 2 < pieces.length) continue;
+    bare.forEach((text, i) => {
+      const count3 = pieces.filter((piece) => text.includes(piece)).length;
+      if (count3 > most) {
+        most = count3;
+        at = i;
+      }
+    });
+  }
+  return at;
+}
 function cleanSections(value) {
   if (!Array.isArray(value)) return null;
   const sections2 = value.slice(0, 8).map((section) => ({
@@ -14821,7 +14867,7 @@ function cleanSections(value) {
   })).filter((section) => section.points.length);
   return sections2.length ? sections2 : null;
 }
-var VOICE_MIN, VOICE_MAX, KEY_VERSION, content2, letterCount, memo, isVoiceSegment, segmentText, clip;
+var VOICE_MIN, VOICE_MAX, KEY_VERSION, content2, letterCount, memo, isVoiceSegment, segmentText, VOICE_PIECE, bareVoiceText, clip;
 var init_diary_voice = __esm({
   "shared/diary-voice.mjs"() {
     init_diary_segments();
@@ -14833,6 +14879,8 @@ var init_diary_voice = __esm({
     memo = /* @__PURE__ */ new Map();
     isVoiceSegment = (segment) => (segment.meta || []).some((item) => item.startsWith("🎙"));
     segmentText = (segment) => segment.blocks.filter((block) => block.text).map((block) => block.text).join("\n");
+    VOICE_PIECE = 8;
+    bareVoiceText = (text) => String(text || "").normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
     clip = (value, max) => typeof value === "string" ? Array.from(value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, max).join("") : "";
   }
 });
@@ -14886,7 +14934,7 @@ function dayRow(item) {
   const title = item.title, score = item.score;
   const text = item.waiting ? "正在读…" : item.missing ? "还没存到手机里" : item.preview;
   return `<button class="dj-day" ${openEntry(item)}>${dateCell(item.date)}
-    <span class="c"><span class="t"><b${title ? "" : ' class="no"'}>${e(title || "无标题")}</b>${item.wait ? waitMark : ""}
+    <span class="c"><span class="t"><b${title ? "" : ' class="no"'}>${e(title || "无标题")}</b>${item.wait ? waitMark : ""}${item.voice ? djVoiceMark : ""}
       ${score == null ? "" : `<em>${e(score)} 分</em>`}</span>
       ${text ? `<span class="p">${e(text)}</span>` : ""}</span></button>`;
 }
@@ -14971,6 +15019,24 @@ function voiceShown(item, entries, now) {
   }
   return true;
 }
+function writtenSegment(item, segments, sign) {
+  if (writtenMemo.get(item)?.sign !== sign) writtenMemo.set(item, { sign, at: writtenVoice(voiceTexts(item), segments.map(segmentText)) });
+  return segments[writtenMemo.get(item).at];
+}
+function archiveSegment(item, index) {
+  const text = (item.transcript || item.organized || "").trim();
+  const segment = {
+    time: "",
+    meta: ["录音 · " + voiceSource(item)],
+    blocks: text ? text.split(/\n\s*\n/).map((line) => ({ text: line })) : [],
+    extra: "",
+    voice: index,
+    edit: "",
+    plays: []
+  };
+  const summary3 = item.voice_summary, key = summary3?.key && item.transcript ? voiceKey(item.transcript) : "";
+  return key && key === summary3.key ? summed(segment, summary3.sections, key) : segment;
+}
 function daySegments(data3, now) {
   const { entries = [], recordings: recordings2 = [], input } = data3;
   const parts2 = [];
@@ -14980,8 +15046,21 @@ function daySegments(data3, now) {
     const segments = state2 ? [{ time: "", meta: [], blocks: [], extra: state2 }] : withVoices(diarySegments(entry.body, title), entry.voices);
     parts2.push({ entry, title, segments });
   }
+  const written = /* @__PURE__ */ new Map(), settled2 = entries.every((entry) => !entry.waiting);
+  const entrySegments = parts2.flatMap((part) => part.segments);
+  const sign = entries.map((entry) => entry.id + ":" + (entry.mark ?? "") + ":" + (entry.body?.length ?? "-")).join("|");
+  recordings2.forEach((item, index) => {
+    if (settled2 && archiveText(item) && voiceTexts(item).length) {
+      const segment = writtenSegment(item, entrySegments, sign);
+      if (segment) written.set(index, segment);
+    }
+  });
   const voices = [];
   recordings2.forEach((item, index) => {
+    if (archiveText(item)) {
+      if (settled2 && !written.has(index)) voices.push({ start: Number.MAX_SAFE_INTEGER, index, segment: archiveSegment(item, index) });
+      return;
+    }
     if (!voiceShown(item, entries, now)) return;
     const busy4 = item.status === "transcribing" || item.status === "recording";
     const text = busy4 ? "" : item.transcript || item.preview || "";
@@ -15006,8 +15085,8 @@ function daySegments(data3, now) {
   if (loose.length) parts2.push({ entry: null, title: "", segments: loose });
   const all = parts2.flatMap((part) => part.segments);
   recordings2.forEach((item, index) => {
-    if (!canPlay(item)) return;
-    const own3 = all.find((segment) => segment.voice === index);
+    if (!canPlay(item) || archiveText(item) && !settled2) return;
+    const own3 = all.find((segment) => segment.voice === index) || written.get(index);
     const time3 = startMs(item) ? voiceTime({ started_at: startMs(item) }) : (item.title || "").match(/\d{1,2}:\d{2}/)?.[0]?.padStart(5, "0");
     const target = own3 || time3 && all.find((segment) => segment.time && plainTime(segment.time) === time3) || all[0];
     if (target) (target.plays ||= []).push(index);
@@ -15067,7 +15146,7 @@ function pickerSheet({ years, year, month, hasUndated }) {
       ${col("month", Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, "0"), i + 1 + "月"]), month, "月")}</div>
     <div class="dj-sheet-f"><button class="dj-btn" data-dj="allmonths">全部</button><button class="dj-btn dj-ok" data-dj="pickok">确认</button></div></div>`;
 }
-var week, dayLabel, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, withVoices, voiceSource, startMs, plainTime, heading;
+var week, dayLabel, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, djVoiceMark, withVoices, voiceSource, startMs, plainTime, voiceTexts, archiveText, writtenMemo, heading;
 var init_diary = __esm({
   "web/pages/diary.mjs"() {
     init_dom();
@@ -15087,6 +15166,7 @@ var init_diary = __esm({
     down = '<svg class="dj-down" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
     dots = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
     waitMark = '<i class="dj-wait-save">待存</i>';
+    djVoiceMark = `<i class="dj-mic" role="img" aria-label="有录音">${icon("mic", 14)}</i>`;
     withVoices = (segments, voices) => voices ? segments.map((segment) => {
       if (!isVoiceSegment(segment)) return segment;
       const key = voiceKey(segmentText(segment));
@@ -15095,6 +15175,9 @@ var init_diary = __esm({
     voiceSource = (item) => ({ app: "手机 App", web: "网页", desktop: "桌面端" })[item.source] || sourceOf(item);
     startMs = (item) => typeof item.started_at === "number" ? item.started_at : Date.parse(item.started_at || "") || 0;
     plainTime = (time3) => time3.slice(0, 5);
+    voiceTexts = (item) => [item.transcript, item.organized].filter((text) => typeof text === "string" && text.trim());
+    archiveText = (item) => item.id.startsWith("archive:") && Object.hasOwn(item, "transcript");
+    writtenMemo = /* @__PURE__ */ new WeakMap();
     heading = (title, hint2 = "", extra = "") => `<div class="dj-h"><b>${e(title)}</b><small>${e(hint2)}</small>${extra}</div>`;
   }
 });
@@ -15181,18 +15264,24 @@ function todayLine(extra) {
 function listItems(view4, row) {
   const rows2 = shownRows(view4).map(row);
   if (view4.month === "none") return rows2.map((item) => ({ ...item, title: diaryHeading(item.title), preview: previewOf(item) }));
-  const days2 = /* @__PURE__ */ new Map();
+  const days2 = /* @__PURE__ */ new Map(), heard = /* @__PURE__ */ new Set();
+  const inside2 = (date2) => (view4.month === "all" || date2.startsWith(view4.month)) && date2 < view4.today;
   for (const item of rows2) if (!days2.has(item.date)) days2.set(item.date, { ...item, id: "", title: diaryHeading(item.title), preview: previewOf(item) });
   for (const other of view4.extra?.others || []) {
-    const inside2 = view4.month === "all" || other.date.startsWith(view4.month);
-    if (inside2 && other.date < view4.today && !days2.has(other.date))
+    heard.add(other.date);
+    if (inside2(other.date) && !days2.has(other.date))
       days2.set(other.date, { date: other.date, id: "", title: "", score: null, preview: other.preview || (other.busy ? "正在转文字…" : "只有原声") });
+  }
+  if (view4.month !== "all") {
+    for (const date2 of voiceDayList()) if (inside2(date2) && !days2.has(date2))
+      days2.set(date2, { date: date2, id: "", title: "", score: null, preview: "" });
   }
   const items = [...days2.values()].map((item) => ({
     ...item,
     title: knownTitle(item.date) ?? item.title,
     score: knownScore(item.date) ?? item.score ?? null,
-    wait: waiting(item.date)
+    wait: waiting(item.date),
+    voice: heard.has(item.date) || hasVoiceDay(item.date)
   }));
   return ordered2(items.sort(byDate), view4.order);
 }
@@ -15432,7 +15521,8 @@ function readMetaPart(view4, signal, force) {
   })));
 }
 async function readView(view4, signal, { append, force }) {
-  await Promise.all([openBook(), restoreMeta()]);
+  await Promise.all([openBook(), restoreMeta(), view4.mode === "list" ? openVoiceDays().catch(() => {
+  }) : null]);
   if (signal.aborted) return;
   if (view4.mode === "search") await readSearch(view4, signal, append);
   else {
@@ -15444,7 +15534,11 @@ async function readView(view4, signal, { append, force }) {
     view4.extraJob = date2 && !kept ? readExtra(view4, signal, date2) : null;
     if (currentBook() && !(view4.mode === "day" && view4.date === view4.today)) drawView(view4);
     const meta = readMetaPart(view4, signal, force);
-    await Promise.all([readBookPart(view4, signal, force), view4.extraJob, meta]);
+    const voiceDays = view4.mode === "list" ? checkVoiceDays().then((changed4) => {
+      if (changed4 && !signal.aborted) drawView(view4);
+    }).catch(() => {
+    }) : null;
+    await Promise.all([readBookPart(view4, signal, force), view4.extraJob, meta, voiceDays]);
     if (signal.aborted) return;
     if (view4.mode === "list" && view4.extraJob && view4.fresh) view4.listExtra = { date: date2, at: Date.now(), value: view4.extra };
     if (!currentBook() && (view4.mode === "list" || !view4.date)) throw new Error("没读到日记");

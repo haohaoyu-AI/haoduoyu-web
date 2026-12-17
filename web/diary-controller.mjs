@@ -10,8 +10,8 @@ import {openModal, closeModal} from './ui/modal.mjs';
 import {toast} from './ui/toast.mjs';
 import {recordingLibraryHooks} from './recording-hooks.mjs';
 import {dayData, diaryList as siteSearch, inputPath, shiftDate, todayCopy, todayHit, reviewDiaryVoice} from './diary-data.mjs';
-import {bookEra, checkBook, currentBook, loadTexts, openBook, openTexts, rowsOfDay, rowsOfMonth, searchBook,
-  rowsOfYear, undatedRows, withText} from './diary-book.mjs';
+import {bookEra, checkBook, checkVoiceDays, currentBook, hasVoiceDay, loadTexts, openBook, openTexts, openVoiceDays, rowsOfDay, rowsOfMonth,
+  searchBook, rowsOfYear, undatedRows, voiceDayList, withText} from './diary-book.mjs';
 import {localCopies, localFirst} from './core/local-first.mjs';
 import {announceSlow,audioPosition,audioSource,canPlay,learnDuration,recordingMessage} from './drive-recordings.mjs';
 import {previewMs,wireSeek} from './audio-seek.mjs';
@@ -109,18 +109,23 @@ function todayLine(extra) {
 }
 const byDate = (a, b) => !a.date - !b.date || (b.date || '').localeCompare(a.date || ''); // 新的在前，没日期的放最后
 // 列表：一天只占一行（同一天几篇点进去都看得到）；归档里还没有、但录过音的那几天也补上。
+// 有录音的那天标一个小话筒：网站刚给的这一个月的录音（others），加上手机里存的「哪几天有录音」（旧录音、更早的网站录音）。
 function listItems(view, row) {
   const rows = shownRows(view).map(row);
   if (view.month === 'none') return rows.map(item => ({...item, title:diaryHeading(item.title), preview:previewOf(item)}));
-  const days = new Map();
+  const days = new Map(), heard = new Set();
+  const inside = date => (view.month === 'all' || date.startsWith(view.month)) && date < view.today;
   for (const item of rows) if (!days.has(item.date)) days.set(item.date, {...item, id:'', title:diaryHeading(item.title), preview:previewOf(item)});
   for (const other of view.extra?.others || []) {
-    const inside = view.month === 'all' || other.date.startsWith(view.month);
-    if (inside && other.date < view.today && !days.has(other.date))
+    heard.add(other.date);
+    if (inside(other.date) && !days.has(other.date))
       days.set(other.date, {date:other.date, id:'', title:'', score:null, preview:other.preview || (other.busy ? '正在转文字…' : '只有原声')});
   }
+  // 只有录音、还没有日记的那天也给一行（点进去听）。「全部」是一页一页往下翻的，不往里插。
+  if (view.month !== 'all') for (const date of voiceDayList()) if (inside(date) && !days.has(date))
+    days.set(date, {date, id:'', title:'', score:null, preview:''});
   const items = [...days.values()].map(item => ({...item, title:knownTitle(item.date) ?? item.title, score:knownScore(item.date) ?? item.score ?? null,
-    wait:waiting(item.date)}));
+    wait:waiting(item.date), voice:heard.has(item.date) || hasVoiceDay(item.date)}));
   return ordered(items.sort(byDate), view.order);
 }
 // 搜索：网站上起过的小标题也能搜到；搜到的日子显示网站上存好的标题和分数。
@@ -329,7 +334,7 @@ function readMetaPart(view,signal,force) {
   return Promise.all(jobs.map(job => job.catch(() => {})));
 }
 async function readView(view,signal,{append,force}) {
-  await Promise.all([openBook(), restoreMeta()]);
+  await Promise.all([openBook(), restoreMeta(), view.mode === 'list' ? openVoiceDays().catch(() => {}) : null]);
   if (signal.aborted) return;
   if (view.mode === 'search') await readSearch(view,signal,append);
   else {
@@ -343,7 +348,9 @@ async function readView(view,signal,{append,force}) {
     // 手机里有目录就马上画。今天这页连同存下的那份一起画，免得先闪一下空的。
     if (currentBook() && !(view.mode === 'day' && view.date === view.today)) drawView(view);
     const meta = readMetaPart(view,signal,force);
-    await Promise.all([readBookPart(view,signal,force), view.extraJob, meta]);
+    // 哪几天有录音：手机里存的已经画上了，过了 10 分钟才问网站，变了再补画。
+    const voiceDays = view.mode === 'list' ? checkVoiceDays().then(changed => { if (changed && !signal.aborted) drawView(view); }).catch(() => {}) : null;
+    await Promise.all([readBookPart(view,signal,force), view.extraJob, meta, voiceDays]);
     if (signal.aborted) return;
     if (view.mode === 'list' && view.extraJob && view.fresh) view.listExtra = {date, at:Date.now(), value:view.extra};
     if (!currentBook() && (view.mode === 'list' || !view.date)) throw new Error('没读到日记');
