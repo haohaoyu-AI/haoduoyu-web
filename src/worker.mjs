@@ -50,19 +50,6 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
-// 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
-// 没登录、编的 cookie、认不出的钥匙 401；老 API 凭证、别的登录身份 403。公开模式开着时不走这里。
-async function requireOwnerRead(store,request,owner) {
-  let actor=null;
-  if(request.headers.has('authorization')||/(?:^|;\s*)matrix_session=/.test(request.headers.get('cookie')||'')) {
-    try {actor=await authenticate(store,request,'read');}
-    catch(error) {if(error.status!==401)throw error;}
-  }
-  if(!actor)throw fail(401,'UNAUTHORIZED','请先登录');
-  if(actor.kind!=='session'||actor.id!==owner)throw fail(403,'FORBIDDEN','此登录身份无权查看');
-  requireAdmin(actor);
-  return actor;
-}
 const OWNER_READS=/^\/(daily-notes|daily-scores|note-entries|memos|work-reminders)(\/|$)/;
 
 const prefix='/api/v1';
@@ -332,8 +319,12 @@ async function handle(request,env,trace) {
     }
     // 公开模式关着（2026-12-17 主人止血）：碎碎念（连同老的 daily-notes、标签、按月这些）、备忘录、每日打分、工作提醒的读，
     // 只认主人自己的登录，没登录 401、别的身份 403。公开模式开着时不走这里，和以前一样。
-    if(env.PUBLIC_BUSINESS_MODE!=='1'&&(method==='GET'||method==='HEAD')&&OWNER_READS.test(route))
-      await requireOwnerRead(storeFor(db),request,route.startsWith('/memos')?memosOwner(env):dailyNotesOwner(env));
+    if(env.PUBLIC_BUSINESS_MODE!=='1'&&(method==='GET'||method==='HEAD')&&OWNER_READS.test(route)) {
+      const owner=route.startsWith('/memos')?memosOwner(env):dailyNotesOwner(env);
+      const actor=await authenticate(storeFor(db),request);
+      requireAdmin(actor);
+      if(actor.id!==owner)throw fail(403,'FORBIDDEN','此登录身份无权查看');
+    }
     if(route.startsWith('/diary-inputs/'))return handleDiaryInput(db,request,route,env,origin);
     if(route.startsWith('/drive-archive/'))return handleDriveArchive(db,request,route,env);
     if(route==='/daily-notes'||route.startsWith('/daily-notes/'))
