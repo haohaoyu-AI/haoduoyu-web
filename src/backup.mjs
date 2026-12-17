@@ -532,7 +532,7 @@ async function bundledRows(store,names,set,todoUserId) {
   return Object.fromEntries(names.map(name=>[name,JSON.parse(row[name])]));
 }
 // The caller must enclose this read in its consistency check.
-export async function exportBackupFromRead(store,sourceRevision,{todoUserId}={}) {
+export async function exportBackupFromRead(store,sourceRevision,{todoUserId,workspaceOwner=false}={}) {
   const present=new Set((await store.all("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('matrix_diary_titles','matrix_focus_sessions','matrix_widget_settings','matrix_todo_tags','matrix_recordings','matrix_recording_segments','matrix_recording_lectures')")).map(row=>row.name));
   const hasDiaryTitles=present.has('matrix_diary_titles');
   // 专注三张表、录音两张表都是用到时才建的。缺任何一张就按上一版导出，不能用「凑满几张」来判断。
@@ -545,6 +545,14 @@ export async function exportBackupFromRead(store,sourceRevision,{todoUserId}={})
   for(const [name,fields] of Object.entries(set)) {
     if(Object.hasOwn(found,name)){tables[name]=found[name];continue;}
     if(name==='idempotency'&&todoUserId!==undefined) {
+      // 只接受由服务端写入的完整身份。key、回执内容和任意后缀都不能证明归属。
+      // 录音两类还须通过下方 scopedRecordingReceipts 的归属和关联校验。
+      if(!workspaceOwner) {
+        tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE actor IN (?,?,?,?,?) ORDER BY rowid`,
+          'user:'+todoUserId,'review-publication:'+todoUserId,'diary-input:'+todoUserId,
+          'recording-archive-site','recording-archive-folder');
+        continue;
+      }
       const prefix='review-publication:',diary='diary-input:';
       tables[name]=await store.all(`SELECT ${fields.join(',')} FROM ${backupTable(name)} WHERE (substr(actor,1,?)<>? OR actor=?) AND (substr(actor,1,?)<>? OR actor=?) ORDER BY rowid`,
         prefix.length,prefix,prefix+todoUserId,diary.length,diary,diary+todoUserId);

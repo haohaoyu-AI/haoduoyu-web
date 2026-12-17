@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,randomBytes} from 'node:crypto';
 import worker from '../dist/server/index.js';
+import {exportBackup} from '../src/backup.mjs';
 import {fixture} from './harness.mjs';
 import {digest,csrfFor} from '../src/security.mjs';
 import {beijingDay} from '../src/lib/time.mjs';
@@ -66,14 +67,11 @@ test('with public mode off, old API keys and other signed-in people get 403 and 
   await seed(app);
   const key=(await app.request('/api/v1/api-keys',{method:'POST',session:app.session,
     body:{name:'synthetic-key',account_ids:['toutiao-haoduoyu'],permissions:['read','write']}})).data.token;
-  const foreign=randomUUID(),token=randomBytes(32).toString('hex');
-  await app.db.prepare('INSERT INTO matrix_users(id,username,password_hash,created_at) SELECT ?,?,password_hash,created_at FROM matrix_users LIMIT 1')
-    .bind(foreign,'synthetic-other-'+foreign).run();
-  await app.db.prepare('INSERT INTO matrix_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
-    .bind(digest(token),foreign,new Date(Date.now()+86400000).toISOString()).run();
+  const {headers:other}=await otherLogin(app);
+  assert.equal((await app.call('/backup',{headers:{Authorization:'Bearer '+key}})).status,403);
   for(const path of READS) {
     for(const [label,headers] of [['老 API 凭证',{Authorization:'Bearer '+key}],
-      ['别的登录身份',{Cookie:'matrix_session='+token,'X-CSRF-Token':csrfFor(token)}]]) {
+      ['别的登录身份',other]]) {
       const result=await app.call(path,{headers});
       assert.equal(result.status,403,label+' '+path+' '+result.text);
       assert.doesNotMatch(result.text,new RegExp(SECRET),label+' '+path);
@@ -113,4 +111,45 @@ test('with public mode on, nothing changes: visitors still read and write the op
   assert.equal(notes.json.data.can_edit,true);
   const write=await app.call('/daily-notes/2026-12-17',{method:'PUT',env:app.open,body:{...marker(),text:'公开写入'}});
   assert.equal(write.status,200,write.text);
+});
+
+async function otherLogin(app) {
+  const foreign=randomUUID(),token=randomBytes(32).toString('hex');
+  await app.db.prepare('INSERT INTO matrix_users(id,username,password_hash,created_at) SELECT ?,?,password_hash,created_at FROM matrix_users LIMIT 1')
+    .bind(foreign,'synthetic-other-'+foreign).run();
+  await app.db.prepare('INSERT INTO matrix_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
+    .bind(digest(token),foreign,new Date(Date.now()+86400000).toISOString()).run();
+  return {foreign,headers:{Cookie:'matrix_session='+token,'X-CSRF-Token':csrfFor(token)}};
+}
+
+test('HTTP backup isolates score receipts and rejects unverifiable actors while preserving owner and operations backups',async t=>{
+  const app=await setup(t),{foreign,headers}=await otherLogin(app);
+  await seed(app);
+  for(const owned of [true,false]) {
+    const result=await app.call('/daily-scores/'+(owned?'2026-12-15':'2026-12-16'),{
+      method:'PUT',owned,env:owned?app.closed:app.open,body:{...marker(),score:4}});
+    assert.equal(result.status,200);
+  }
+  for(const actor of ['legacy','unknown:'+foreign,'key:'+foreign,'user:'+app.owner+':'+foreign,
+    'user:'+foreign+':extra','recording-archive-folder','user:'+foreign]) {
+    await app.db.prepare('INSERT INTO matrix_idempotency VALUES(?,?,?,?,200,?)')
+      .bind(actor,'synthetic:'+foreign,digest('synthetic'),JSON.stringify({user_id:foreign}),new Date().toISOString()).run();
+  }
+  for(const h of [{},{Cookie:'matrix_session='+randomBytes(32).toString('hex')}])
+    assert.equal((await app.call('/backup',{headers:h})).status,401);
+  for(const env of [app.closed,app.open,{...app.closed,MEMOS_OWNER_ID:foreign},{...app.closed,DAILY_NOTES_OWNER_ID:undefined}]) {
+    const other=await app.call('/backup',{headers,env});
+    assert.equal(other.status,200);
+    const tables=other.json.data.data.tables;
+    assert.deepEqual(tables.daily_scores,[]);
+    assert.deepEqual(tables.idempotency.map(row=>row.actor),['user:'+foreign]);
+    assert.ok(!other.text.includes(SECRET));
+  }
+  const owner=await app.call('/backup',{owned:true});
+  assert.equal(owner.status,200);
+  const receipts=owner.json.data.data.tables.idempotency;
+  assert.equal(receipts.filter(row=>row.key.startsWith('daily-scores:')).length,2);
+  const full=(await exportBackup(app.db)).data.tables.idempotency;
+  assert.deepEqual(receipts,full.filter(row=>row.actor!=='recording-archive-folder'));
+  assert.deepEqual(full,(await app.db.prepare('SELECT * FROM matrix_idempotency ORDER BY rowid').all()).results);
 });
