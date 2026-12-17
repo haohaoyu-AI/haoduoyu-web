@@ -853,7 +853,16 @@ const driveArchiveRelease=Object.freeze({
   ci:49070734860,bytes:4173678,sha256:'a783b8f5cc57dca14db1af502189a1deb1f53c97a05da2ad161948dc61b617d5',
   label:'production-drive-archive-345'});
 const ciRelease=commit=>commit===driveArchiveRelease.commit?driveArchiveRelease:releases[commit];
-const acceptedRelease=commit=>commit===recordingLibraryRelease.commit?recordingLibraryRelease:
+// #427: run 50093789134 stopped after upload. Read-only run 50094082140 verified 313 -> 314.
+const privateReadsRelease=Object.freeze({
+  commit:'0a2e60a0f73be1ad6729390d4c63667a5efe67eb',
+  tree:'9fef78394bad8759f931402f5a509548a352ff67',
+  baseline:'75e6b3c1-37d0-42a0-9fce-5dc2a1c12762',
+  uploadedVersion:'1918ef86-02df-47e0-a91b-1432d09f58fd',
+  bytes:4585173,sha256:'10e2ce694f97ff42b2c5b80cc6c50e605273d5b42b4d7e92a7e4abe2e9e8b6f6',
+  label:'production-private-reads-427'});
+const acceptedRelease=commit=>commit===privateReadsRelease.commit?privateReadsRelease:
+  commit===recordingLibraryRelease.commit?recordingLibraryRelease:
   commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
   commit===desktopTextRelease.commit?desktopTextRelease:
