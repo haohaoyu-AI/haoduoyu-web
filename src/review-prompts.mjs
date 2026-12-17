@@ -38,6 +38,14 @@ export function promptScopesForAccount(account) {
   if(mapped==='global')return ['global'];
   return mapped==='wechat'?['wechat']:['global','toutiao',...(mapped==='toutiao'?[]:[mapped])];
 }
+// 内容复盘一次读完（review-bundle.mjs）用：某个账号当前生效的全部提示词，和 /review/prompts/current?account=
+// 从第一页读到最后一页接起来一样，只是不分页。
+export async function reviewCurrentPromptList(store,owner,account) {
+  const scopes=promptScopesForAccount(account);
+  const rows=await store.all('SELECT * FROM matrix_review_prompt_versions WHERE user_id=? AND scope IN ('+scopes.map(()=>'?').join(',')+
+    ") AND status='active' ORDER BY scope,prompt_key,version DESC,id",owner,...scopes);
+  return rows.map(promptView);
+}
 export async function handleReviewPrompts(db,request,route,env,origin,initialRevision,{owner,actorFor,writeLimit}) {
   const method=request.method,url=new URL(request.url),currentRoute=route==='/review/prompts/current';
   const match=/^\/review\/prompts\/([a-f0-9-]+)$/.exec(route),id=!currentRoute?match?.[1]:null;

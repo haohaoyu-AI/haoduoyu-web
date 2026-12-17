@@ -161,7 +161,11 @@ function v13Accounts(data) {
   return `<div class="review-benchmarks-panel"><div class="review-sub-kpis review-benchmarks-kpis">${kpis}</div>` +
     `<div class="review-benchmark-cards">${cards}</div></div>`;
 }
+// 手册还在路上（vm.waiting）：规则、提示词两栏靠手册，先说正在读取；没读到就说没读到（上面有重新读取）。
+const REVIEW_BOOK_SECTIONS = ['rules','prompts'];
+const reviewWaitBody = vm => vm.stale ? empty('没读到') : '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取…</p>';
 function sectionBody(selected,data,vm,rows) {
+  if (vm.waiting && REVIEW_BOOK_SECTIONS.includes(selected)) return reviewWaitBody(vm);
   if (selected === 'articles') return articleListPanel(rows,vm,data);
   if (selected === 'benchmarks') return v13Accounts(data);
   if (selected === 'rules') return playbook(data,vm);
@@ -446,7 +450,8 @@ export function renderContentReviewContent(data,vm) {
     .some(key => (data[key] || []).length);
   const selected = activeSection(vm);
   const quiet = !hasData && !['articles','trends'].includes(selected);
-  const body = archives(data,vm,rows,quiet ? empty('暂无内容复盘数据') +
+  // 手册以外的都还空着时，手册到了才知道是不是真的没有内容。
+  const body = archives(data,vm,rows,!hasData && vm.waiting ? reviewWaitBody(vm) : quiet ? empty('暂无内容复盘数据') +
     `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs('刷新')}>${icon('refresh', 20)}</button>` : undefined,archive,tabs);
   const stale = vm.stale ? '<p class="review-stale" role="alert">没刷新成功，先显示刚才读到的 ' +
     `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs('重新读取')}>${icon('refresh', 18)}</button></p>` : '';
