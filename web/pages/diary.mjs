@@ -5,6 +5,7 @@ import {e, icon, sortButton, tipAttrs} from '../core/dom.mjs';
 import {shiftDate} from '../diary-data.mjs';
 import {diaryHeading,diaryText} from '../diary-text.mjs';
 import {diarySegments, voiceTime} from '../diary-segments.mjs';
+import {cleanSections, isVoiceSegment, segmentText, voiceKey} from '../../shared/diary-voice.mjs';
 import {canPlay, recordingMessage, sourceOf} from '../drive-recordings.mjs';
 import {editableVoice} from '../diary-editor.mjs';
 
@@ -128,13 +129,31 @@ function blockHtml(block) {
   if (block.heading) return `<h3>${e(block.heading)}</h3>`;
   return `<p>${e(block.text)}</p>`;
 }
+// 每日录音的整理版：小标题 + 一行一条要点；原文一个字不少，折在「原文」里，点了才展开。
+function sumHtml({sum, sumKey, blocks}) {
+  const list = sum.map(({title, points}) => (title ? `<h4>${e(title)}</h4>` : '') +
+    `<ul>${points.map(point => `<li>${e(point)}</li>`).join('')}</ul>`).join('');
+  return `<div class="dj-sum">${list}</div><details class="dj-orig" data-orig="${e(sumKey)}"><summary>原文</summary>` +
+    `${blocks.map(blockHtml).join('')}</details>`;
+}
 function segmentHtml(segment, key, recordings) {
   const plays = (segment.plays || []).map(index => playButton(recordings[index], index)).join('');
   const menu = segment.meta?.length || segment.edit ?
     `<button class="dj-icon dj-more-btn" data-dj="seg" data-seg="${key}" ${tipAttrs('这一段')}>${dots}</button>` : '';
   const head = segment.time || plays || menu ? `<div class="dj-seg-h">${segment.time ? `<time>${e(segment.time)}</time>` : ''}${plays}${menu}</div>` : '';
-  return `<section class="dj-seg">${head}${segment.blocks.map(blockHtml).join('')}${segment.extra || ''}</section>`;
+  const body = segment.sum ? sumHtml(segment) : segment.blocks.map(blockHtml).join('');
+  return `<section class="dj-seg">${head}${body}${segment.extra || ''}</section>`;
 }
+// 存好了整理版、而且编号和现在的原文对得上，才显示整理版；改过字、还没整理好的照旧显示原文。
+function summed(segment, sections, key) {
+  const sum = key && cleanSections(sections);
+  return sum ? Object.assign(segment, {sum, sumKey:key}) : segment;
+}
+const withVoices = (segments, voices) => voices ? segments.map(segment => {
+  if (!isVoiceSegment(segment)) return segment;
+  const key = voiceKey(segmentText(segment));
+  return summed(segment, key && voices[key], key);
+}) : segments;
 export function audioTime(ms) {
   const s = Math.floor((ms || 0) / 1000);
   return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0');
@@ -178,7 +197,7 @@ export function daySegments(data, now) {
     const title = diaryHeading(entry.title);
     const state = entry.waiting ? '<p class="muted hdy-wait">正在读正文…</p>' :
       entry.missing ? '<p class="muted">这篇正文还没存到手机里，连上网再看。</p>' : '';
-    const segments = state ? [{time:'', meta:[], blocks:[], extra:state}] : diarySegments(entry.body, title);
+    const segments = state ? [{time:'', meta:[], blocks:[], extra:state}] : withVoices(diarySegments(entry.body, title), entry.voices);
     parts.push({entry, title, segments});
   }
   const voices = [];
@@ -190,9 +209,10 @@ export function daySegments(data, now) {
     const blocks = text ? text.trim().split(/\n\s*\n/).map(line => ({text:line})) : [];
     const extra = busy ? `<p class="muted hdy-wait">${e(recordingMessage(item.status_label) || '正在转成文字…')}</p>` : problem ||
       (!text ? '<p class="muted">等待转文字</p>' : '');
-    voices.push({start:startMs(item), index, segment:{time:voiceTime(item), meta:['录音 · ' + voiceSource(item)], blocks, extra,
-      voice:index, edit:editableVoice(item) ? 'transcript' : '',
-      plays:[]}});
+    const segment = {time:voiceTime(item), meta:['录音 · ' + voiceSource(item)], blocks, extra,
+      voice:index, edit:editableVoice(item) ? 'transcript' : '', plays:[]};
+    const summary = item.voice_summary, key = text && !extra && summary?.key ? voiceKey(text) : '';
+    voices.push({start:startMs(item), index, segment:key === summary?.key ? summed(segment, summary.sections, key) : segment});
   });
   voices.sort((a,b) => a.start - b.start);
   const loose = voices.map(row => row.segment);

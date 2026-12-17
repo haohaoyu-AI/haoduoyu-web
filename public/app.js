@@ -707,11 +707,11 @@ function applyChartStyles(container) {
 }
 function replacePageContent(html, animate = false) {
   stopPageEntry();
-  const content2 = $("#page-content");
-  if (!content2) return;
-  content2.innerHTML = html;
-  applyChartStyles(content2);
-  if (animate) animatePageEntry(content2);
+  const content3 = $("#page-content");
+  if (!content3) return;
+  content3.innerHTML = html;
+  applyChartStyles(content3);
+  if (animate) animatePageEntry(content3);
 }
 var init_entry = __esm({
   "web/ui/entry.mjs"() {
@@ -3761,8 +3761,8 @@ async function snapshotRecords(data3, entities, readBudget, version2 = 2) {
       requireValue(object2(row) && Object.keys(row).every((key) => recordKeys.has(key)) && row.entity_id > previous && expected.has(row.entity_id) && equal(metadata(row), expected.get(row.entity_id)) && typeof row.source === "string" && typeof row.source_id === "string" && Number.isSafeInteger(row.version) && row.version >= 1);
       stamp(row.created_at, true);
       if (row.change_seq !== void 0) requireValue(Number.isSafeInteger(row.change_seq) && row.change_seq >= 0);
-      const { content_hash, ...content2 } = row;
-      requireValue(content_hash === await readBudget.hash(content2));
+      const { content_hash, ...content3 } = row;
+      requireValue(content_hash === await readBudget.hash(content3));
       previous = row.entity_id;
       expected.delete(row.entity_id);
       records.push(row);
@@ -6213,8 +6213,8 @@ async function mutateMemo(context, path, options3, guard) {
   if (context.online()) context.scheduleRetry();
   return value;
 }
-async function rememberRead(context, path, value, baseline, memo) {
-  if (memo) return context.memos.remember(path, value, { baseline });
+async function rememberRead(context, path, value, baseline, memo2) {
+  if (memo2) return context.memos.remember(path, value, { baseline });
   try {
     return await context.cache.write(path, value, { baseline });
   } catch (error2) {
@@ -6232,8 +6232,8 @@ async function readCachedOffline(context, path, guard) {
   const { state: state2, cache: cache2, features } = context;
   state2.verifiedScope = null;
   state2.online = false;
-  const memo = features.memos && memoRoute(path);
-  if (memo) {
+  const memo2 = features.memos && memoRoute(path);
+  if (memo2) {
     const value = await context.memos.project(path);
     guard();
     await context.refresh();
@@ -6248,8 +6248,8 @@ async function readCachedOffline(context, path, guard) {
   return answeredFromPhone(data3);
 }
 function phoneStock(context, path) {
-  const memo = context.features.memos && memoRoute(path);
-  return (memo ? context.memos.project(path) : context.cache.read(path).then((row) => row.data)).then((value) => Boolean(value) && !value.offline_partial, () => false);
+  const memo2 = context.features.memos && memoRoute(path);
+  return (memo2 ? context.memos.project(path) : context.cache.read(path).then((row) => row.data)).then((value) => Boolean(value) && !value.offline_partial, () => false);
 }
 async function offlineDispatch(context, mutate, path, input = {}, readRetried = false) {
   const { state: state2, features } = context;
@@ -6257,7 +6257,7 @@ async function offlineDispatch(context, mutate, path, input = {}, readRetried = 
   }, requireNetwork = false, patient = false, ...options3 } = input;
   guard();
   const method2 = (options3.method || "GET").toUpperCase(), route2 = writableRoute(path, options3, features);
-  const memo = features.memos && memoRoute(path);
+  const memo2 = features.memos && memoRoute(path);
   const noteRoute = noteMutationRoute(path, options3, features);
   if (noteRoute) return context.noteMutations.mutate(path, options3, noteRoute, guard);
   if (path === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context.authenticate(options3) : identityOrSaved(context);
@@ -6267,13 +6267,13 @@ async function offlineDispatch(context, mutate, path, input = {}, readRetried = 
     return value;
   }
   if (route2) return mutate(path, options3, route2, guard);
-  if (memo && method2 === "PUT") return mutateMemo(context, path, options3, guard);
+  if (memo2 && method2 === "PUT") return mutateMemo(context, path, options3, guard);
   if (method2 !== "GET" || !offlineReadRoute(path)) return unmanaged(context, path, options3, guard);
   if (offlineReadRoute(path).kind === "todo") context.lastTodoPath = path;
   return managedRead(context, path, options3, guard, { requireNetwork, patient }, () => readRetried ? null : offlineDispatch(context, mutate, path, input, true));
 }
 async function managedRead(context, path, options3, guard, { requireNetwork, patient }, again) {
-  const { state: state2, cache: cache2, features } = context, memo = features.memos && memoRoute(path);
+  const { state: state2, cache: cache2, features } = context, memo2 = features.memos && memoRoute(path);
   const stocked = requireNetwork || patient ? void 0 : () => phoneStock(context, path);
   try {
     if (context.online() && state2.identity) {
@@ -6285,14 +6285,14 @@ async function managedRead(context, path, options3, guard, { requireNetwork, pat
     }
     guard();
     const owner3 = state2.scope, generation = context.generation;
-    const baseline = owner3 ? await (memo ? context.memos.fence(path) : cache2.fence(path)) : void 0;
+    const baseline = owner3 ? await (memo2 ? context.memos.fence(path) : cache2.fence(path)) : void 0;
     guard();
     const value = await context.request(path, { ...labelRequestOptions(path, options3, features), ...stocked ? { stocked } : {} });
     guard();
     if (owner3 !== state2.scope || generation !== context.generation) throw fail4("身份范围已变化，本次读取已取消。", "OFFLINE_SCOPE_CHANGED");
     if (offlineReadRoute(path).kind === "todo") state2.partial = false;
     if (!state2.scope) return value;
-    const projection = await rememberRead(context, path, value, baseline, memo);
+    const projection = await rememberRead(context, path, value, baseline, memo2);
     return requireNetwork ? value : projection;
   } catch (error2) {
     if ([401, 403].includes(error2.status)) {
@@ -10760,12 +10760,12 @@ function todoCalendarDay(date2, selected) {
   const loaded2 = monthSnapshot.owner === monthOwner() && monthSnapshot.month === date2.slice(0, 7) && monthSnapshot.days.has(date2);
   const done3 = items.filter((item) => item.completed).length;
   const tone = !items.length ? " is-blank" : done3 === items.length ? " is-all-done" : "";
-  const content2 = shown2.slice(0, 4).map((item) => `<span class="todo-calendar-task${item.completed ? " is-complete" : ""}">${item.completed ? "✓" : "○"} ${e(item.text)}</span>`).join("");
+  const content3 = shown2.slice(0, 4).map((item) => `<span class="todo-calendar-task${item.completed ? " is-complete" : ""}">${item.completed ? "✓" : "○"} ${e(item.text)}</span>`).join("");
   const more2 = shown2.length > 4 ? `<span class="todo-calendar-more">还有 ${shown2.length - 4} 项</span>` : "";
   const count3 = loaded2 && items.length ? `${done3}/${items.length}` : "";
   return `<button class="todo-calendar-day${active6 ? " is-selected" : ""}${today2 ? " is-today" : ""}${loaded2 ? tone : ""}" type="button"
 data-action="todo-calendar-date" data-date="${e(date2)}" aria-label="${e(date2)}${count3 ? `，完成 ${count3}` : ""}" aria-pressed="${active6}"
-${today2 ? 'aria-current="date"' : ""}><span class="todo-calendar-day-head"><strong>${Number(date2.slice(-2))}</strong><small>${count3}</small></span>${content2}${more2}</button>`;
+${today2 ? 'aria-current="date"' : ""}><span class="todo-calendar-day-head"><strong>${Number(date2.slice(-2))}</strong><small>${count3}</small></span>${content3}${more2}</button>`;
 }
 function todoCalendar(date2) {
   const month = todoCalendarMonth(date2), first = /* @__PURE__ */ new Date(`${month}-01T00:00:00Z`), last2 = new Date(first);
@@ -13472,7 +13472,7 @@ var init_diary_order = __esm({
   }
 });
 
-// web/diary-text.mjs
+// shared/diary-text.mjs
 function diaryText(text, title = "") {
   const heading2 = diaryHeading(title);
   return (text || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/, "").replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/(?:^|\n)## 原件\n\n\[\[((?:[^\]|\n]*[\\/])?([^\]|\\/\n]+)\.note\.pdf)\|\2\]\]\n\n!\[\[\1\|\2\]\]\s*$/, "").replace(/!\[\[[^\]\n]*\]\]/g, "").replace(/^[ \t]*\[原件\]\([^\n]*\)[ \t]*$/gm, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/^(#{1,6})[ \t]+(.+)$/gm, (_, marks, line) => {
@@ -13484,8 +13484,15 @@ function diaryText(text, title = "") {
 }
 var diaryHeading;
 var init_diary_text = __esm({
-  "web/diary-text.mjs"() {
+  "shared/diary-text.mjs"() {
     diaryHeading = (title) => (title || "").replace(/\.note\.pdf$/i, "").trim();
+  }
+});
+
+// web/diary-text.mjs
+var init_diary_text2 = __esm({
+  "web/diary-text.mjs"() {
+    init_diary_text();
   }
 });
 
@@ -13606,7 +13613,7 @@ async function openTexts(rows2) {
 }
 function withText(row) {
   const text = textOf(row);
-  return text ? { ...row, body: text.body, summary: text.summary } : { ...row, waiting: true };
+  return text ? { ...row, body: text.body, summary: text.summary, voices: text.voices } : { ...row, waiting: true };
 }
 function monthCounts(year) {
   const counts = /* @__PURE__ */ new Map();
@@ -13645,7 +13652,7 @@ var init_diary_book = __esm({
   "web/diary-book.mjs"() {
     init_api();
     init_local_first();
-    init_diary_text();
+    init_diary_text2();
     bookPath = "/drive-archive/diaries", bookKeys = "diary/", catalogKey = bookKeys + "catalog", textPrefix = bookKeys + "text/";
     FULL_MS = 7 * 864e5, RECHECK_MS = 3e4, BATCH = 100;
     READ_MS = 3e4;
@@ -14359,7 +14366,7 @@ var init_diary_editor = __esm({
   }
 });
 
-// web/diary-segments.mjs
+// shared/diary-segments.mjs
 function timeHead(line) {
   const match = headLine.exec(line.trim());
   if (!match) return null;
@@ -14445,13 +14452,20 @@ function voiceTime(item) {
 }
 var clock2, headLine, imageLine, tidy, SYSTEM_HEADING;
 var init_diary_segments = __esm({
-  "web/diary-segments.mjs"() {
+  "shared/diary-segments.mjs"() {
     init_diary_text();
     clock2 = String.raw`(\d{1,2}[:：]\d{2})(?:\s*[-–—~～至]\s*(\d{1,2}[:：]\d{2}))?`;
     headLine = new RegExp(String.raw`^(?:(🎙️?[^·\n]{0,20}?)\s*·\s*)?(?:\d{1,2}月\d{1,2}日\s*)?${clock2}((?:\s+#[^\s#]{1,24})*)\s*$`);
     imageLine = /^!\[([^\]\n]{0,80})\]\(((?:https:\/\/|\/)[^\s)]+)\)$/;
     tidy = (time3) => time3.replace("：", ":").replace(/^(\d):/, "0$1:");
-    SYSTEM_HEADING = /^(?:日记|今日日记|网站当天碎碎念汇总|当天碎碎念汇总|碎碎念汇总)$/;
+    SYSTEM_HEADING = /^(?:日记|今日日记|网站当天碎碎念汇总|当天碎碎念汇总|碎碎念汇总|(?:得到大脑)?(?:当天)?语音速记原文)$/;
+  }
+});
+
+// web/diary-segments.mjs
+var init_diary_segments2 = __esm({
+  "web/diary-segments.mjs"() {
+    init_diary_segments();
   }
 });
 
@@ -14769,6 +14783,60 @@ var init_diary_meta = __esm({
   }
 });
 
+// shared/diary-voice.mjs
+function cyrb53(text) {
+  let h1 = 3735928559, h2 = 1103547991;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ h1 >>> 16, 2246822507) ^ Math.imul(h2 ^ h2 >>> 13, 3266489909);
+  h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507) ^ Math.imul(h1 ^ h1 >>> 13, 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+function voiceKey(text) {
+  const raw = String(text || "");
+  if (memo.has(raw)) return memo.get(raw);
+  const core = content2(raw), size = letterCount(core);
+  const key = size < VOICE_MIN || size > VOICE_MAX ? "" : KEY_VERSION + "-" + core.length.toString(36) + "-" + cyrb53(core);
+  if (memo.size >= 64) memo.delete(memo.keys().next().value);
+  memo.set(raw, key);
+  return key;
+}
+function voiceParts(body4, title = "") {
+  const parts2 = /* @__PURE__ */ new Map();
+  for (const segment of diarySegments(body4, title)) {
+    if (!isVoiceSegment(segment)) continue;
+    const text = segmentText(segment), key = voiceKey(text);
+    if (key && !parts2.has(key)) parts2.set(key, { key, text });
+  }
+  return [...parts2.values()];
+}
+function cleanSections(value) {
+  if (!Array.isArray(value)) return null;
+  const sections2 = value.slice(0, 8).map((section) => ({
+    title: clip(section?.title, 24),
+    points: (Array.isArray(section?.points) ? section.points : []).map((point) => clip(point, 100)).filter(Boolean).slice(0, 10)
+  })).filter((section) => section.points.length);
+  return sections2.length ? sections2 : null;
+}
+var VOICE_MIN, VOICE_MAX, KEY_VERSION, content2, letterCount, memo, isVoiceSegment, segmentText, clip;
+var init_diary_voice = __esm({
+  "shared/diary-voice.mjs"() {
+    init_diary_segments();
+    VOICE_MIN = 200;
+    VOICE_MAX = 4e4;
+    KEY_VERSION = "v2";
+    content2 = (text) => String(text || "").normalize("NFC").replace(/\s+/gu, "");
+    letterCount = (text) => text.replace(/[^\p{L}\p{N}]+/gu, "").length;
+    memo = /* @__PURE__ */ new Map();
+    isVoiceSegment = (segment) => (segment.meta || []).some((item) => item.startsWith("🎙"));
+    segmentText = (segment) => segment.blocks.filter((block) => block.text).map((block) => block.text).join("\n");
+    clip = (value, max) => typeof value === "string" ? Array.from(value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, max).join("") : "";
+  }
+});
+
 // web/pages/diary.mjs
 function monthLabel(month) {
   if (month === "all") return "全部";
@@ -14861,11 +14929,20 @@ function blockHtml(block) {
   if (block.heading) return `<h3>${e(block.heading)}</h3>`;
   return `<p>${e(block.text)}</p>`;
 }
+function sumHtml({ sum, sumKey, blocks }) {
+  const list2 = sum.map(({ title, points }) => (title ? `<h4>${e(title)}</h4>` : "") + `<ul>${points.map((point) => `<li>${e(point)}</li>`).join("")}</ul>`).join("");
+  return `<div class="dj-sum">${list2}</div><details class="dj-orig" data-orig="${e(sumKey)}"><summary>原文</summary>${blocks.map(blockHtml).join("")}</details>`;
+}
 function segmentHtml(segment, key, recordings2) {
   const plays = (segment.plays || []).map((index) => playButton(recordings2[index], index)).join("");
   const menu2 = segment.meta?.length || segment.edit ? `<button class="dj-icon dj-more-btn" data-dj="seg" data-seg="${key}" ${tipAttrs("这一段")}>${dots}</button>` : "";
   const head = segment.time || plays || menu2 ? `<div class="dj-seg-h">${segment.time ? `<time>${e(segment.time)}</time>` : ""}${plays}${menu2}</div>` : "";
-  return `<section class="dj-seg">${head}${segment.blocks.map(blockHtml).join("")}${segment.extra || ""}</section>`;
+  const body4 = segment.sum ? sumHtml(segment) : segment.blocks.map(blockHtml).join("");
+  return `<section class="dj-seg">${head}${body4}${segment.extra || ""}</section>`;
+}
+function summed(segment, sections2, key) {
+  const sum = key && cleanSections(sections2);
+  return sum ? Object.assign(segment, { sum, sumKey: key }) : segment;
 }
 function audioTime(ms) {
   const s = Math.floor((ms || 0) / 1e3);
@@ -14900,7 +14977,7 @@ function daySegments(data3, now) {
   for (const entry of entries) {
     const title = diaryHeading(entry.title);
     const state2 = entry.waiting ? '<p class="muted hdy-wait">正在读正文…</p>' : entry.missing ? '<p class="muted">这篇正文还没存到手机里，连上网再看。</p>' : "";
-    const segments = state2 ? [{ time: "", meta: [], blocks: [], extra: state2 }] : diarySegments(entry.body, title);
+    const segments = state2 ? [{ time: "", meta: [], blocks: [], extra: state2 }] : withVoices(diarySegments(entry.body, title), entry.voices);
     parts2.push({ entry, title, segments });
   }
   const voices = [];
@@ -14911,7 +14988,7 @@ function daySegments(data3, now) {
     const problem = voiceProblem(item, index);
     const blocks = text ? text.trim().split(/\n\s*\n/).map((line) => ({ text: line })) : [];
     const extra = busy4 ? `<p class="muted hdy-wait">${e(recordingMessage(item.status_label) || "正在转成文字…")}</p>` : problem || (!text ? '<p class="muted">等待转文字</p>' : "");
-    voices.push({ start: startMs(item), index, segment: {
+    const segment = {
       time: voiceTime(item),
       meta: ["录音 · " + voiceSource(item)],
       blocks,
@@ -14919,7 +14996,9 @@ function daySegments(data3, now) {
       voice: index,
       edit: editableVoice(item) ? "transcript" : "",
       plays: []
-    } });
+    };
+    const summary3 = item.voice_summary, key = text && !extra && summary3?.key ? voiceKey(text) : "";
+    voices.push({ start: startMs(item), index, segment: key === summary3?.key ? summed(segment, summary3.sections, key) : segment });
   });
   voices.sort((a, b) => a.start - b.start);
   const loose = voices.map((row) => row.segment);
@@ -14988,13 +15067,14 @@ function pickerSheet({ years, year, month, hasUndated }) {
       ${col("month", Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, "0"), i + 1 + "月"]), month, "月")}</div>
     <div class="dj-sheet-f"><button class="dj-btn" data-dj="allmonths">全部</button><button class="dj-btn dj-ok" data-dj="pickok">确认</button></div></div>`;
 }
-var week, dayLabel, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, voiceSource, startMs, plainTime, heading;
+var week, dayLabel, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, withVoices, voiceSource, startMs, plainTime, heading;
 var init_diary = __esm({
   "web/pages/diary.mjs"() {
     init_dom();
     init_diary_data();
-    init_diary_text();
-    init_diary_segments();
+    init_diary_text2();
+    init_diary_segments2();
+    init_diary_voice();
     init_drive_recordings();
     init_diary_editor();
     week = (date2) => "周" + "日一二三四五六"[new Date(date2).getUTCDay()];
@@ -15007,6 +15087,11 @@ var init_diary = __esm({
     down = '<svg class="dj-down" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
     dots = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
     waitMark = '<i class="dj-wait-save">待存</i>';
+    withVoices = (segments, voices) => voices ? segments.map((segment) => {
+      if (!isVoiceSegment(segment)) return segment;
+      const key = voiceKey(segmentText(segment));
+      return summed(segment, key && voices[key], key);
+    }) : segments;
     voiceSource = (item) => ({ app: "手机 App", web: "网页", desktop: "桌面端" })[item.source] || sourceOf(item);
     startMs = (item) => typeof item.started_at === "number" ? item.started_at : Date.parse(item.started_at || "") || 0;
     plainTime = (time3) => time3.slice(0, 5);
@@ -15176,6 +15261,7 @@ function drawView(view4) {
   if (html !== view4.html) {
     view4.player?.dispose();
     view4.results.innerHTML = view4.html = html;
+    for (const node4 of view4.results.querySelectorAll("details[data-orig]")) if (view4.opened.has(node4.dataset.orig)) node4.open = true;
   }
   const order = view4.mode === "list" && view4.month !== "none" ? orderButton(view4.order, data3.items.length) : "";
   const slot = $(".dj-order", view4.root);
@@ -15564,7 +15650,8 @@ function mountDiary(signal) {
     month: today2.slice(0, 7),
     mode: "list",
     epoch: runtime.sessionEpoch,
-    order: savedOrder(diaryOrderKey)
+    order: savedOrder(diaryOrderKey),
+    opened: /* @__PURE__ */ new Set()
   };
   current2 = view4;
   claimView(view4);
@@ -15601,6 +15688,10 @@ function mountDiary(signal) {
   root3.addEventListener("focusout", (event) => {
     if (event.target.matches(".dj-title-in") && view4.titling) finishTitle(view4, true);
   });
+  root3.addEventListener("toggle", ({ target }) => {
+    const id2 = target.dataset?.orig;
+    if (id2) view4.opened[target.open ? "add" : "delete"](id2);
+  }, { capture: true, signal });
   const { date: date2, wait = false } = pendingDay || {};
   pendingDay = null;
   void (date2 ? showDay(view4, date2, "", { wait }) : showList(view4));
@@ -16047,8 +16138,8 @@ var init_diary_controller = __esm({
     init_audio_seek();
     init_diary_drafts();
     init_diary_editor();
-    init_diary_text();
-    init_diary_segments();
+    init_diary_text2();
+    init_diary_segments2();
     init_diary_meta();
     init_diary();
     init_diary();
@@ -16228,7 +16319,7 @@ function icon2(name, size = 18, width = 2) {
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 }
-function clip(text, max) {
+function clip2(text, max) {
   return [...String(text || "").trim()].slice(0, max).join("");
 }
 function wide() {
@@ -17447,7 +17538,7 @@ function newTake(chosen, stream) {
     id: id2,
     owner: voiceOwner(),
     mode: chosen.mode,
-    title: clip(chosen.title, 40),
+    title: clip2(chosen.title, 40),
     source: sourceNow(),
     date: "",
     manualDay: chosen.mode === "diary" && chosen.day === "yesterday",
@@ -18126,7 +18217,7 @@ async function sendLibraryNote(session, id2, blob, durationMs, level) {
     source: sourceNow(),
     started_at: session.startedAt,
     duration_ms: durationMs,
-    title: clip(text || "随手记", 40)
+    title: clip2(text || "随手记", 40)
   };
   if (text) body4.transcript = text;
   try {
@@ -18382,7 +18473,7 @@ async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, note
     source: sourceNow(),
     started_at: startedAt || Date.now(),
     duration_ms: durationMs || 0,
-    title: clip(text, 40),
+    title: clip2(text, 40),
     transcript: text,
     note_entry_id: noteId
   };
@@ -18560,7 +18651,7 @@ async function fillNoteText(row) {
     }
   }
   if (level === row.level && !text && !noSpeech) return;
-  await putOrHold({ ...row, level, title: clip(text || "随手记", 40), text, noSpeech });
+  await putOrHold({ ...row, level, title: clip2(text || "随手记", 40), text, noSpeech });
   paintHeldNotice();
 }
 async function putOrHold(row) {
@@ -19156,7 +19247,7 @@ async function rename(id2) {
   const unconfirmed = "没能确认改名是否成功，请刷新录音库后核对。";
   let saved, failure3;
   try {
-    saved = await api("/recordings/" + id2, { method: "PATCH", body: { version: version2, title: clip(title, 40) } });
+    saved = await api("/recordings/" + id2, { method: "PATCH", body: { version: version2, title: clip2(title, 40) } });
   } catch (error2) {
     failure3 = isRequestAbort(error2) ? unconfirmed : error2?.message;
   }
@@ -19340,7 +19431,7 @@ var init_recording_library = __esm({
     BUSY_CODES = /* @__PURE__ */ new Set(["SEGMENT_BUSY", "AUDIO_INCOMPLETE", "AUDIO_CACHE_FULL"]);
     heldVoices = /* @__PURE__ */ new Map();
     droppedVoices = /* @__PURE__ */ new Set();
-    heldTitle = (text) => clip(text || "随手记", 40);
+    heldTitle = (text) => clip2(text || "随手记", 40);
     dropMark = (recordingId) => recordingId + ":drop";
     settling = /* @__PURE__ */ new Set();
     pickDefault = (rows2) => rows2.length === 1 && (rows2[0].durationMs || 0) <= LIMITS.note ? "note" : "diary";
@@ -23206,12 +23297,12 @@ function renderAiReports() {
   </section>`;
 }
 function reportContent(value) {
-  const content2 = String(value ?? "");
-  const firstLine = content2.split(/\r?\n/, 1)[0];
+  const content3 = String(value ?? "");
+  const firstLine = content3.split(/\r?\n/, 1)[0];
   const date2 = /^\d{4}-\d{2}-\d{2}$/.test(firstLine) ? /* @__PURE__ */ new Date(`${firstLine}T00:00:00Z`) : null;
   if (!date2 || !Number.isFinite(date2.getTime()) || date2.toISOString().slice(0, 10) !== firstLine)
-    return { workDate: null, body: content2 };
-  return { workDate: firstLine, body: content2.slice(firstLine.length).replace(/^\r?\n/, "") };
+    return { workDate: null, body: content3 };
+  return { workDate: firstLine, body: content3.slice(firstLine.length).replace(/^\r?\n/, "") };
 }
 function reportDay(row) {
   const { workDate } = reportContent(row.content);
@@ -23761,8 +23852,8 @@ function inline2(value, depth = 0) {
     }
     const token = text.startsWith("**", pos) ? "**" : text[pos] === "`" ? "`" : "";
     if (token && last2.get(token) > pos + token.length) {
-      const end = text.indexOf(token, pos + token.length), content2 = text.slice(pos + token.length, end);
-      emit2(end + token.length, token === "`" ? `<code>${e(content2)}</code>` : `<strong>${inline2(content2, depth + 1)}</strong>`);
+      const end = text.indexOf(token, pos + token.length), content3 = text.slice(pos + token.length, end);
+      emit2(end + token.length, token === "`" ? `<code>${e(content3)}</code>` : `<strong>${inline2(content3, depth + 1)}</strong>`);
       continue;
     }
     if (text[pos] === "[") {
@@ -24046,7 +24137,8 @@ var init_review_ai = __esm({
       diagnosis: "单篇文章分析",
       body: "大小便周小结",
       todo: "一句话加待办",
-      recording: "录音整理"
+      recording: "录音整理",
+      diary: "日记录音整理"
     };
     AI_FEATURES_SHOWN = [
       ["body", "每周把碎碎念里的大小便记录整理成一段小结。"],
@@ -25534,8 +25626,8 @@ function playbookPromptBlocks(markdown) {
   const blocks = [];
   let current4 = null, fence = null;
   const flush = () => {
-    const content2 = current4?.lines.join("\n").trim();
-    if (content2) blocks.push({ title: current4.title, content: content2 });
+    const content3 = current4?.lines.join("\n").trim();
+    if (content3) blocks.push({ title: current4.title, content: content3 });
     current4 = null;
   };
   for (const line of lines) {
@@ -25569,21 +25661,21 @@ function promptBadge(title = "", key = "") {
   if (key === "article_diagnosis" || /诊断/.test(title)) return ["AI 诊断", "is-blue"];
   return ["提示词", ""];
 }
-function charCountLabel(content2) {
-  const chars = String(content2 || "").replace(/\s+/g, "").length;
+function charCountLabel(content3) {
+  const chars = String(content3 || "").replace(/\s+/g, "").length;
   return chars ? `约 ${chars.toLocaleString("zh-CN")} 字` : "";
 }
 function copyButton(action, id2 = "", block = "") {
   const marker = (id2 ? ` data-prompt-id="${e(id2)}"` : "") + (block ? ` data-prompt-block="${e(block)}"` : "");
   return `<button type="button" class="btn" data-review-action="${action}"${marker}>复制完整提示词</button>`;
 }
-function card3(title, note, time3, content2, action, key = "") {
-  const long = String(content2).split("\n").length > 10 || String(content2).length > 600;
+function card3(title, note, time3, content3, action, key = "") {
+  const long = String(content3).split("\n").length > 10 || String(content3).length > 600;
   const [since, updated] = Array.isArray(time3) ? time3 : [time3, ""];
   const when = since || updated ? `<p class="review-note">${since ? `生效 ${e(since)}` : ""}${since && updated ? " · " : ""}${updated ? `最后更新 ${e(updated)}` : ""} · 北京时间</p>` : "";
   const [badgeText, tone] = promptBadge(title, key);
-  const chars = charCountLabel(content2);
-  return `<article class="review-prompt-card"><div class="review-prompt-head"><div class="review-prompt-heading"><div class="review-v13-rule-meta"><span class="review-prompt-badge ${tone}">${e(badgeText)}</span><h2>${e(title)}</h2><span class="review-note">${e(note)}</span>${chars ? `<span class="review-prompt-chars">${e(chars)}</span>` : ""}</div>${when}</div><div class="review-prompt-copy-actions">${action}<span class="review-note" role="status" aria-live="polite" data-prompt-copy-status></span></div></div><pre class="review-prompt-source${long ? " is-folded" : ""}">${e(content2)}</pre>` + // Folding only limits what is shown; the element still holds the whole prompt for copying.
+  const chars = charCountLabel(content3);
+  return `<article class="review-prompt-card"><div class="review-prompt-head"><div class="review-prompt-heading"><div class="review-v13-rule-meta"><span class="review-prompt-badge ${tone}">${e(badgeText)}</span><h2>${e(title)}</h2><span class="review-note">${e(note)}</span>${chars ? `<span class="review-prompt-chars">${e(chars)}</span>` : ""}</div>${when}</div><div class="review-prompt-copy-actions">${action}<span class="review-note" role="status" aria-live="polite" data-prompt-copy-status></span></div></div><pre class="review-prompt-source${long ? " is-folded" : ""}">${e(content3)}</pre>` + // Folding only limits what is shown; the element still holds the whole prompt for copying.
   (long ? '<button type="button" class="btn text review-prompt-toggle" data-review-action="toggle-prompt" aria-expanded="false">展开全文</button>' : "") + "</article>";
 }
 function displayedPrompts(data3) {
@@ -26633,8 +26725,8 @@ function renderRuleBook(book2, scope) {
   const firstSection = lines.findIndex((line) => /^##\s/.test(line));
   const titleLines = firstSection < 0 ? lines : lines.slice(0, firstSection);
   const title = titleLines.map((line) => line.match(/^#\s+(.+?)\s*$/)?.[1]?.trim()).find(Boolean) || (ownLayer ? `规则手册 ${book2.version}` : `适用规则`);
-  const content2 = rulesIntroMarkdown(ownLayer ? book2.content_md || "" : "");
-  const intro = content2 ? `<details class="review-v13-intro"><summary>版本说明</summary><div class="review-markdown">${renderReviewMarkdown(content2)}</div></details>` : "";
+  const content3 = rulesIntroMarkdown(ownLayer ? book2.content_md || "" : "");
+  const intro = content3 ? `<details class="review-v13-intro"><summary>版本说明</summary><div class="review-markdown">${renderReviewMarkdown(content3)}</div></details>` : "";
   const groupedCounts = [];
   const groups = v13RuleGroups.map(([id2, label]) => {
     const group = rules2.filter((rule) => rule.section === id2);
@@ -28121,19 +28213,19 @@ async function readAccounts(me, kept) {
 async function readAgain() {
   if (renderedScope === phoneScope()) return;
   renderedScope = phoneScope();
-  const version2 = runtime.renderVersion, content2 = $("#page-content"), here = () => version2 === runtime.renderVersion && content2?.isConnected;
+  const version2 = runtime.renderVersion, content3 = $("#page-content"), here = () => version2 === runtime.renderVersion && content3?.isConnected;
   if (state.page === "todos") {
     refreshFutureTodos();
     void loadTodos();
   }
   if (state.page !== "notes") return;
-  content2?.setAttribute("aria-busy", "true");
+  content3?.setAttribute("aria-busy", "true");
   try {
     await loadDailyNotes();
     if (here()) paintDailyNotesPage();
   } catch {
   } finally {
-    if (here()) content2.setAttribute("aria-busy", "false");
+    if (here()) content3.setAttribute("aria-busy", "false");
   }
 }
 function reopen() {
@@ -28615,12 +28707,12 @@ function pageAnnotation(document2, state2) {
     }
     if (banner.textContent !== label) banner.textContent = label;
   } else banner?.remove();
-  const content2 = document2.querySelector("#page-content");
-  if (content2) {
+  const content3 = document2.querySelector("#page-content");
+  if (content3) {
     const unavailable2 = page === "settings" && !state2.online;
-    content2.inert = unavailable2;
-    if (unavailable2 || content2.dataset.offlineHidden === "true") content2.hidden = unavailable2;
-    content2.dataset.offlineHidden = String(unavailable2);
+    content3.inert = unavailable2;
+    if (unavailable2 || content3.dataset.offlineHidden === "true") content3.hidden = unavailable2;
+    content3.dataset.offlineHidden = String(unavailable2);
   }
 }
 function historyControls(document2, runtime2, history2, refresh2) {
@@ -28898,22 +28990,22 @@ function paintNotes(view4, composing) {
   const fragment = view4.doc.createDocumentFragment();
   for (const record of snap?.entries || []) {
     const row = node3(view4.doc, "li");
-    const content2 = record.legacy ? node3(view4.doc, "div") : node3(view4.doc, "button");
+    const content3 = record.legacy ? node3(view4.doc, "div") : node3(view4.doc, "button");
     if (!record.legacy) {
-      content2.type = "button";
-      content2.dataset.noteId = record.id;
-      content2.dataset.category = record.category;
+      content3.type = "button";
+      content3.dataset.noteId = record.id;
+      content3.dataset.category = record.category;
     }
     const time3 = record.createdAt || record.localCreatedAt || record.updatedAt;
     const caption = time3 && Number.isFinite(Date.parse(time3)) ? new Intl.DateTimeFormat(
       "zh-CN",
       { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
     ).format(new Date(time3)) : "";
-    content2.append(
+    content3.append(
       node3(view4.doc, "small", [caption, record.legacy ? "原有记录 · 只读" : record.dirty ? "草稿" : ""].filter(Boolean).join(" · ")),
       node3(view4.doc, "span", record.dirty ? record.draft : record.draft ?? record.serverText ?? "")
     );
-    row.append(content2);
+    row.append(content3);
     fragment.append(row);
   }
   view4.noteList.replaceChildren(fragment);

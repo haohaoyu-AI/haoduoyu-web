@@ -2076,6 +2076,19 @@ span.dj-pts { cursor:default; }
 .dj-seg img { display:block; max-width:100%; height:auto; margin:4px 0 16px; border-radius:12px; border:1px solid var(--color-divider); }
 .dj-warn { margin:4px 0 0; color:var(--color-text-secondary); }
 .dj-seg .dj-links { margin-top:8px; }
+/* 每日录音整理版：小标题 + 一行一条要点；原文折在「原文」里，点了才展开 */
+.dj-sum h4 { margin:16px 0 4px; font-size:16px; font-weight:650; line-height:1.5; color:var(--color-text); }
+.dj-sum h4:first-child { margin-top:0; }
+.dj-sum ul { margin:0; padding:0 0 0 1.15em; }
+.dj-sum li { margin:0 0 4px; font-size:17px; line-height:1.75; color:var(--color-text); overflow-wrap:anywhere; }
+.dj-sum li::marker { color:var(--color-text-muted); }
+.dj-orig { margin-top:12px; }
+.dj-orig > summary { display:inline-flex; align-items:center; gap:6px; min-height:32px; min-width:0; padding:0 12px; border:1px solid var(--color-divider);
+  border-radius:999px; font-size:13px; color:var(--color-text-secondary); list-style:none; cursor:pointer; user-select:none; }
+.dj-orig > summary::-webkit-details-marker, .dj-orig > summary::before { display:none; }
+.dj-orig > summary::after { content:""; width:6px; height:6px; margin-top:-3px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); }
+.dj-orig[open] > summary { margin-bottom:12px; }
+.dj-orig[open] > summary::after { margin-top:3px; transform:rotate(-135deg); }
 /* 原声：对应那段旁边一个小播放符号，点了才展开进度条 */
 .dj-play { display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 10px 0 3px; border:0; border-radius:999px; cursor:pointer;
   background:var(--color-primary-muted); color:var(--site-accent-deep,#a44420); font-size:12.5px; font-variant-numeric:tabular-nums; }

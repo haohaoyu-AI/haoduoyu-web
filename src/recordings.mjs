@@ -18,6 +18,7 @@ import {ensureRecordingSchema} from './recording-schema.mjs';
 import {confirmRecording,markRecording,mayBeArchived,preventRecordingReplay,visibleRecordingFolders} from './recording-links.mjs';
 import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mjs';
 import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from './recording-organize.mjs';
+import {queueRecordingVoice,recordingVoiceSummary} from './diary-voice.mjs';
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const DAY_MS=86_400_000,KEEP_MS=30*DAY_MS,NOTE_AUDIO_MS=7*DAY_MS,RETRY_GAP_MS=10*60*1000,SEGMENT_MS=5*60*1000,MAX_SEGMENT=12*1024*1024;
@@ -172,7 +173,10 @@ async function recordingFolders(db,request,owner,rows,env) {
   catch{return undefined;}
 }
 async function linkedDetail(db,request,owner,env,{row,segments}) {
-  return json(view(row,segments,true,await recordingFolders(db,request,owner,[row],env)));
+  const item=view(row,segments,true,await recordingFolders(db,request,owner,[row],env));
+  // 日记录音整理好的小标题和要点（按现在的原文对上的才带）。这一查失败也只是少了整理版，原文照给。
+  const voice=await recordingVoiceSummary(db,row).catch(()=>null);
+  return json(voice?{...item,voice_summary:voice}:item);
 }
 async function load(db,owner,id,seq) {
   const [recording,segments]=await db.batch([
@@ -580,6 +584,8 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
         title=CASE WHEN coalesce(title,'') IN ('','随手记') THEN coalesce(?,title) ELSE title END WHERE id=? AND user_id=?`,
         status,reason,transcript||null,noteId,heard,now,automaticTitle,row.id,owner);
       store.expectChange();
+      // 日记录音转好了：够长的记一笔「待整理」，回完请求后在后台整理成小标题和要点。
+      if(status==='done'&&row.mode==='diary')queueRecordingVoice(store,row.id,transcript);
     });
     return pending?load(db,owner,row.id):afterFinish(db,request,owner,row.id,segments);
   }
@@ -813,6 +819,7 @@ async function createRecording(db,request,env,origin,owner) {
       report?'drive':'none',report?'audio/mpeg':null,drive,report?report.drivePath:null,now,now);
     store.expectChange();
     if(lecture)store.queue('INSERT INTO matrix_recording_lectures(recording_id) VALUES(?)',input.id);
+    if(report&&input.mode==='diary')queueRecordingVoice(store,input.id,transcript); // 桌面端报来的日记录音也整理
   });
   return json(view({id:input.id,mode:input.mode,source,title,started_at:input.started_at,duration_ms:duration,
     business_day:day,day_basis:basis,status,transcript,note_entry_id:noteId,organized:organized?JSON.stringify(organized):null,
