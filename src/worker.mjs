@@ -26,7 +26,6 @@ import {deletePublicBusiness} from './public-business-delete.mjs';
 import {publicBusinessDocs} from './public-business-docs.mjs';
 import {handleNotionSnapshot} from './notion-snapshot.mjs';
 import {handleDailyNotes,dailyNotesOwner} from './daily-notes.mjs';
-import {requireOwnerRead} from './public-note-access.mjs';
 import {memosOwner} from './memos-validation.mjs';
 import {handleDailyScores} from './daily-scores.mjs';
 import {handleDiaryTitles} from './diary-titles.mjs';
@@ -51,6 +50,19 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
+// 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
+// 没登录、编的 cookie、认不出的钥匙 401；老 API 凭证、别的登录身份 403。公开模式开着时不走这里。
+async function requireOwnerRead(store,request,owner) {
+  let actor=null;
+  if(request.headers.has('authorization')||/(?:^|;\s*)matrix_session=/.test(request.headers.get('cookie')||'')) {
+    try {actor=await authenticate(store,request,'read');}
+    catch(error) {if(error.status!==401)throw error;}
+  }
+  if(!actor)throw fail(401,'UNAUTHORIZED','请先登录');
+  if(actor.kind!=='session'||actor.id!==owner)throw fail(403,'FORBIDDEN','此登录身份无权查看');
+  requireAdmin(actor);
+  return actor;
+}
 const OWNER_READS=/^\/(daily-notes|daily-scores|note-entries|memos|work-reminders)(\/|$)/;
 
 const prefix='/api/v1';
