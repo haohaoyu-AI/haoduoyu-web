@@ -17,7 +17,7 @@ export function renderAiReports() {
         <div class="ai-calendar-body"><h2 id="ai-report-date-title" aria-live="polite"></h2><div id="ai-report-calendar"></div></div>
         <button class="btn ai-calendar-step" type="button" data-ai-report-month="1" aria-label="下个月">›</button></div>
       <p id="ai-report-list-status" role="status"></p>
-      <div id="ai-report-dayhead"></div><div id="ai-report-list" aria-live="polite"></div><div id="ai-experiments" class="content-review ai-experiments"></div>
+      <div id="ai-report-dayhead"></div><div id="ai-report-list" aria-live="polite"></div>
       </section>
       <section data-ai-daily-panel="weekly" hidden><p id="ai-weekly-status" role="status"></p>
         <div id="ai-weekly-list" class="content-review"></div></section>

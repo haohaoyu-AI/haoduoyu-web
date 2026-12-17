@@ -46,7 +46,7 @@ test('日记页：对得上编号的录音段显示小标题和要点，原文�
   const body=diary(block('a'.repeat(8),'07:50',long),block('b'.repeat(8),'09:10','短的一句。'));
   const page=voices=>diaryDay({date,today},{entries:[{id:'x',title:'仿真',date,body,voices}],recordings:[],warnings:[]});
   const html=page({[key]:sections});
-  assert.match(html,/<div class="dj-sum"><h4>早上<\/h4><ul><li>去海边走了走<\/li><li>想起一件旧事<\/li><\/ul><\/div><details class="dj-orig" data-orig="[^"]+"><summary>原文<\/summary><p>海边第1件小事/);
+  assert.match(html,/录音总结<\/span>[\s\S]*<div class="dj-sum"><h4>早上<\/h4><ul><li>去海边走了走<\/li><li>想起一件旧事<\/li><\/ul><\/div><details class="dj-orig" data-orig="[^"]+"><summary>录音原文<\/summary><div class="dj-orig-body"><p>海边第1件小事/);
   assert.equal(html.split('dj-sum').length,2,'短的那段和碎碎念照旧');
   assert.match(html,/<p>短的一句。<\/p>/);
   assert.match(html,/合成碎碎念一条/);
@@ -59,7 +59,7 @@ test('日记页：对得上编号的录音段显示小标题和要点，原文�
   // 网站里录、还没搬进 Drive 的：详情带的整理版编号要和现在的原文对得上，改过字就不显示。
   const item={id:randomUUID(),mode:'diary',source:'web',status:'done',transcript:long,started_at:Date.parse(today+'T08:00:00+08:00'),
     audio_store:'none',voice_summary:{key,sections}};
-  assert.match(diaryDay({date:today,today},{entries:[],recordings:[item],warnings:[]}),/dj-sum[\s\S]*<summary>原文<\/summary>/);
+  assert.match(diaryDay({date:today,today},{entries:[],recordings:[item],warnings:[]}),/录音总结<\/span>[\s\S]*dj-sum[\s\S]*<summary>录音原文<\/summary>/);
   assert.doesNotMatch(diaryDay({date:today,today},{entries:[],recordings:[{...item,transcript:long+'后来又补了一句。'}],warnings:[]}),/dj-sum/);
 });
 
