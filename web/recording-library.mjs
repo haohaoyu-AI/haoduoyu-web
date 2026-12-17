@@ -1,6 +1,6 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
 import { lectureCommand, hasLectureBridge, guardPanelTap } from './native-lecture.mjs';
-import { RECORDING_PART_BYTES, SILENCE_RMS } from '../shared/recording-level.mjs';
+import { FREE_TOMORROW, FREE_WAIT, RECORDING_PART_BYTES, SILENCE_RMS } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
 import { takeStatus, watchMicrophone } from './recording-watch.mjs';
 import { api, apiNetwork } from './core/api.mjs';
@@ -51,7 +51,7 @@ const MODES = {
   other: ['其他录音','mic'],
   note: ['随手记', 'mic', '最长 10 分钟', '转成文字，存进今天的碎碎念'],
   diary: ['日记', 'diary', '最长 3 小时', '转成文字，第二天早上整理进那天的日记'],
-  long: ['长录音', 'long', '最长 3 小时', '上课、讲座：录完 AI 整理要点、提纲、金句，存一份到 Drive'],
+  long: ['长录音', 'long', '最长 3 小时', '上课、讲座：录完自动转文字，整理出小标题和要点，存一份到 Drive'],
 };
 
 const ui = {
@@ -273,17 +273,18 @@ function fishIcon(item, on) {
   if (!fishSince.has(key)) fishSince.set(key, Date.now());
   return Date.now() - fishSince.get(key) < 300 ? 'fish-new' : 'fish';
 }
+// 长录音在等免费额度（开关没开、今天用完了）：原声都在，额度回来网站自动接着转，不算失败。
+const rlQuotaWait = item => item?.status === 'failed' && [FREE_WAIT, FREE_TOMORROW].includes(item.error);
 function tagsFor(item, detail = false) {
   const label = state.diaryPage && item.mode === 'diary' && !item.category && item.drive_state === 'done'
     && item.status === 'done' && !item.deleted_at ? '已存 Drive' : recordingMessage(item.status_label);
-  const bad = item.status === 'failed' || label.includes('没转') || label.includes('还没传');
-  const wait = !bad && (item.status === 'recording' || item.status === 'transcribing' || item.status === 'organizing' || label.startsWith('已存好，之后'));
+  const quota = rlQuotaWait(item);
+  const bad = !quota && (item.status === 'failed' || label.includes('没转') || label.includes('还没传'));
+  const wait = !bad && (quota || item.status === 'recording' || item.status === 'transcribing' || item.status === 'organizing' || label.startsWith('已存好，之后'));
   const tags = [], fish = fishIcon(item, wait && label.startsWith('正在'));
   if (label) {
-    let text = label;
-    if (detail && item.mode === 'long' && !item.readOnly && item.status === 'done') text = 'AI 整理好了（要点 · 提纲 · 金句）';
-    // 正在录、转、整理、上传：小钟换成三条小鱼。「已存好，之后整理」「还没选种类」这种等人、等明天的，照旧是小钟。
-    tags.push([bad ? 'bad' : wait ? 'wait' : 'ok', bad ? 'alert' : fish || (wait ? 'clock' : 'check'), text]);
+    // 正在录、转、整理、上传：小钟换成三条小鱼。「已存好，之后整理」「还没选种类」「等免费额度」这种等人、等明天的，照旧是小钟。
+    tags.push([bad ? 'bad' : wait ? 'wait' : 'ok', bad ? 'alert' : fish || (wait ? 'clock' : 'check'), label]);
   }
   if (item.mode === 'long' && item.status === 'done' && item.drive_state === 'pending') tags.push(['wait', 'cloud', '等待存入 Drive']);
   if (item.drive_state === 'done' && item.mode === 'long' && !item.category) {
@@ -571,7 +572,7 @@ function cardHtml(item, desktop) {
     <div class="rl-actions"><button class="btn" type="button" data-rl-action="restore" data-id="${esc(item.id)}">找回</button></div>
   </article>`;
   const selected = desktop && item.id === ui.selected;
-  const failed = item.status === 'failed';
+  const failed = item.status === 'failed' && !rlQuotaWait(item);
   const progress = item.uploadPct != null ? Math.min(96, Math.max(4, item.uploadPct))
     : item.mode !== 'long' && (item.status === 'transcribing' || item.status === 'recording')
       ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
@@ -611,7 +612,7 @@ function paintPane() {
   paneKey = key;
   const when = detail.category ? recordingMeta(detail) : `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock(detail.started_at)}`;
   const audio = canPlay(detail);
-  const failed = detail.status === 'failed';
+  const failed = detail.status === 'failed' && !rlQuotaWait(detail);
   const confirmLabel = detail.confirmation === 'save-note' ? '存进碎碎念' : detail.confirmation === 'partial' ? '确实就这些' : '确实有内容';
   pane.innerHTML = `<section class="rl-detail">
     ${wide() ? '' : `<button type="button" class="rl-back" data-rl-action="back">${icon('back', 18)}录音</button>`}
@@ -626,8 +627,9 @@ function paintPane() {
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === 'partial' ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ''}
       </div>` : failed ? failHtml(detail) : ''}
-    ${!failed && tabbed(detail) ? tabsHtml(detail) : ''}
-    ${!failed && !tabbed(detail) && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ''}
+    ${!failed && rlLong(detail) ? rlLongHtml(detail) : ''}
+    ${!failed && !rlLong(detail) && tabbed(detail) ? tabsHtml(detail) : ''}
+    ${!failed && !rlLong(detail) && !tabbed(detail) && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ''}
     <div class="rl-actions">
       ${(detail.readOnly ? detail[ui.tab === 'text' ? 'transcript' : 'markdown'] : detail.transcript) ?
         `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
@@ -661,27 +663,43 @@ function failHtml(detail) {
     <p>${esc(recordingMessage(detail.error) || '转写没有完成')}。<br>${hint}</p>
     <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon('retry', 16)}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除这条</button></div></div>
-    <p class="rl-note">${tries > 1 ? '已经试过 ' + tries + ' 次。' : ''}${onDevice(detail) ? '不想要了可以从本机移除，移除后找不回。'
+    <p class="rl-note">${tries > 1 && detail.mode !== 'long' ? '已经试过 ' + tries + ' 次。' : ''}${onDevice(detail) ? '不想要了可以从本机移除，移除后找不回。'
       : '不想要了可以直接删除，30 天内还能在「最近删除」里找回。'}</p>`;
 }
 // 旧录音不分种类，整理稿和文字稿都能看。
-const tabbed = detail => detail.mode === 'long' || detail.readOnly;
-function tabsHtml(detail) {
-  const organized = detail.organized;
-  const hint = canPlay(detail) && !detail.unknownTiming && (!detail.driveAudio ||
+const tabbed = detail => detail.readOnly;
+// 网站里的长录音：整理版（小标题 + 要点）在前，逐字稿折在下面，点了才展开；还没整理好就直接给逐字稿。
+const rlLong = detail => detail.mode === 'long' && !detail.readOnly;
+function rlTimeHint(detail) {
+  return canPlay(detail) && !detail.unknownTiming && (!detail.driveAudio ||
     detail.segments.some(seg => Number.isFinite(seg.sourceStart))) ? detail.readOnly ? '点文字里的时间，从那里开始听' : '时间是估算的，点带链接的时间回听' : '';
-  const ai = detail.readOnly ? detail.markdown ? `<div class="rl-transcript rl-markdown">${timeLinks(archiveMarkdown(detail.markdown),detail)}</div>`
-    : '<p class="rl-note">这条没有整理稿。</p>' :
-    organized ? `<div class="rl-sec"><h3>一句话</h3><p class="rl-one">${esc(organized.one_line || '')}</p></div>
+}
+function rlLongHtml(detail) {
+  const organized = detail.organized, hint = rlTimeHint(detail);
+  const sum = organized?.sections?.length ? `<div class="dj-sum rl-sum">${organized.sections.map(section =>
+    `<h4>${esc(section.title || '要点')}${section.at ? timeLink(detail, section.at) : ''}</h4>
+      <ul>${(section.points || []).map(point => `<li>${esc(point)}</li>`).join('')}</ul>`).join('')}</div>`
+    : organized ? rlOldSummary(organized, detail, hint) : '';
+  const busy = detail.status === 'organizing' ? `<p class="rl-note hdy-wait" role="status">${sum ? '后面还在整理。' : '正在整理。'}</p>` : '';
+  const text = detail.transcript ? `<div class="rl-transcript">${hint ? `<p class="rl-note">${hint}</p>` : ''}<p>${linkTimes(detail)}</p></div>` : '';
+  return sum ? sum + busy + (text ? `<details class="dj-orig rl-orig"><summary>逐字稿</summary>${text}</details>` : '') : busy + text;
+}
+// 免费整理上线前的整理稿：一句话 · 要点 · 提纲 · 金句。
+function rlOldSummary(organized, detail, hint) {
+  return `<div class="rl-sec"><h3>一句话</h3><p class="rl-one">${esc(organized.one_line || '')}</p></div>
     ${organized.points?.length ? `<div class="rl-sec"><h3>要点</h3><ol class="rl-points">
       ${organized.points.map(point => `<li>${esc(point)}</li>`).join('')}</ol></div>` : ''}
     ${organized.outline?.length ? `<div class="rl-sec"><h3>提纲<small>${hint}</small></h3>
       <ul class="rl-outline">${organized.outline.map(item =>
         `<li>${timeLink(detail,item.at)}${esc(item.text)}</li>`).join('')}</ul></div>` : ''}
     ${organized.quotes?.length ? `<div class="rl-sec"><h3>金句</h3>
-      ${organized.quotes.map(quote => `<p class="rl-quote">${esc(quote)}</p>`).join('')}</div>` : ''}`
-    : detail.status === 'organizing' ? '<p class="rl-note hdy-wait" role="status">正在整理。</p>' : '<p class="rl-note">录完才会整理。</p>';
-  const text = `<div class="rl-transcript">${detail.readOnly && !/\[\d{1,3}:\d{2}/.test(detail.transcript || '') ? '' : `<p class="rl-note">${hint}</p>`}
+      ${organized.quotes.map(quote => `<p class="rl-quote">${esc(quote)}</p>`).join('')}</div>` : ''}`;
+}
+function tabsHtml(detail) {
+  const hint = rlTimeHint(detail);
+  const ai = detail.markdown ? `<div class="rl-transcript rl-markdown">${timeLinks(archiveMarkdown(detail.markdown),detail)}</div>`
+    : '<p class="rl-note">这条没有整理稿。</p>';
+  const text = `<div class="rl-transcript">${!/\[\d{1,3}:\d{2}/.test(detail.transcript || '') ? '' : `<p class="rl-note">${hint}</p>`}
     ${transcriptBody(detail)}</div>`;
   return `<div class="segmented rl-tabs">
     <button type="button" data-rl-action="tab" data-tab="ai" aria-pressed="${ui.tab === 'ai'}">AI 整理</button>
@@ -2616,7 +2634,9 @@ function cycleSpeed() {
 async function copyDetail() {
   const detail = ui.detail;
   if (!detail) return;
-  const text = ui.tab === 'text' || !tabbed(detail) ? (detail.transcript || '') : (detail.markdown || detail.transcript || '');
+  // 长录音整理好了：整理版和逐字稿一起复制。
+  const text = rlLong(detail) && detail.markdown ? detail.markdown + '\n\n逐字稿\n' + (detail.transcript || '')
+    : ui.tab === 'text' || !tabbed(detail) ? (detail.transcript || '') : (detail.markdown || detail.transcript || '');
   try { await navigator.clipboard.writeText(text); toast('已复制'); }
   catch { toast('没有复制成功', true); }
 }

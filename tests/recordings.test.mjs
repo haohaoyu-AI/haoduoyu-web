@@ -8,8 +8,8 @@ import {fixture} from './harness.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 import {RECORDING_DDL} from '../src/recording-schema.mjs';
 import {audioStoreFor} from '../src/recording-audio.mjs';
-import {FREE_WAIT,LECTURE_TRANSCRIBE_RETRY} from '../src/native-lecture.mjs';
-import {dayGroupLabel,desktopOrganized,limitRecordingWrites,monthDay,recordingStatusLabel} from '../src/recordings.mjs';
+import {FREE_TOMORROW,FREE_WAIT,LECTURE_TRANSCRIBE_RETRY} from '../src/native-lecture.mjs';
+import {dayGroupLabel,desktopOrganized,limitRecordingWrites,monthDay,recordingStatusLabel,runLongQueue} from '../src/recordings.mjs';
 import {formatStamp,parseOrganized,stampTranscript} from '../src/recording-organize.mjs';
 import {beijingDay} from '../src/lib/time.mjs';
 
@@ -58,8 +58,24 @@ function fakeAi() {
     }
     return new Response('unexpected',{status:500});
   };
-  return {fetch,calls};
+  // 长录音只走免费额度的 Workers AI：按音频大小回和上面一样的文字，也记进 calls。
+  const free={async run(model,input) {
+    calls.push('workers-ai:'+model);
+    if(model.includes('whisper')) {
+      const size=Buffer.from(input.audio,'base64').length;
+      if(size>=1000)return whisperReply([[0,'开场。'],[400,'供给。'],[1455,'需求。'],[3090,'货币。'],[4925,'政策。'],[6470,'小结。']]);
+      return whisperReply([[0,'阳台的绿萝该浇水了。']]);
+    }
+    return glmReply({title:'宏观经济学 第 7 讲',sections:[{title:'开场',at:'00:00',points:['供给决定产量']},
+      {title:'供给',at:'06:40',points:['需求决定价格']},{title:'越界',at:'99:99',points:['这段时间不在转写里']}]});
+  }};
+  return {fetch,calls,free};
 }
+// Workers AI 两个模型的回执格式：whisper 每句带起止秒数；GLM 是 chat completions。
+const whisperReply=parts=>({text:parts.map(part=>part[1]).join(''),segments:parts.map(([start,text])=>({start,end:start+5,text})),
+  transcription_info:{duration:300}});
+const glmReply=data=>({choices:[{message:{content:JSON.stringify(data)},finish_reason:'stop'}],usage:{prompt_tokens:200,completion_tokens:80}});
+const freeSays=text=>({RECORDING_FREE_AI:{run:async model=>model.includes('whisper')?whisperReply([[0,text]]):glmReply({sections:[{title:'要点',points:[text]}]})}});
 
 function ed25519Keypair() {
   const {publicKey,privateKey}=generateKeyPairSync('ed25519');
@@ -145,7 +161,8 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal((await app.request('/api/v1/auth/me',{session})).data.recordingLibrary,undefined);
   const ai=fakeAi(),audio=audioDb(),kp=ed25519Keypair();
   const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,
-    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
+    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64}),
+    RECORDING_AI_HARD_FREE:'1',RECORDING_FREE_AI:ai.free};
   async function call(path,{method='GET',json,raw,headers={},auth=true,csrf=false,origin=true}={},extra) {
     const h={...headers};
     if(auth)h.Cookie=session.cookie;
@@ -318,7 +335,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
       const id=randomUUID(),path='/recordings/'+id;
       await call('/recordings',{method:'POST',json:{id,mode,started_at:started}});
       await call(path+'/segments/1',{method:'PUT',raw:Buffer.from('outro fixture'),headers:{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'}},
-        {REVIEW_AI_FETCH:async()=>Response.json({text:words})});
+        {REVIEW_AI_FETCH:async()=>Response.json({text:words}),...freeSays(words)});
       const item=(await call(path+'/finish',{method:'POST'})).data;
       assert.equal(item.status,'failed');assert.ok(item.transcript.includes(words));
       assert.equal(item.confirmation,mode==='note'?'save-note':'content');assert.equal(item.note_entry_id,null);
@@ -478,7 +495,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
       await call('/recordings',{method:'POST',json:{id,mode,started_at:started}});
       for(const [i,reply] of ['on the guitar',words].entries()) {
         await call(path+'/segments/'+(i+1),{method:'PUT',raw:Buffer.from('stored segment'),headers:{'Content-Type':'audio/webm','X-Segment-Start-Ms':String(62000*i),'X-Segment-Duration-Ms':'62000','X-Recording-Continues':'1'}},
-          {REVIEW_AI_FETCH:async()=>Response.json({text:reply})});
+          {REVIEW_AI_FETCH:async()=>Response.json({text:reply}),...freeSays(reply)});
       }
       const {data}=await call(path+'/finish',{method:'POST'});
       assert.equal(data.status,'done');assert.equal(data.segments[0].transcript,'');
@@ -509,8 +526,9 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
     assert.equal(ai.calls.length,before+1);
     assert.equal((await finish('return=minimal')).data.status_label,'AI 整理好了');
     assert.equal((await finish('return=minimal')).data.status,'done');
-    assert.equal((await call(path)).data.attempts,0);
+    assert.equal((await call(path)).data.attempts,1);
     assert.equal(ai.calls.length,before+2);
+    assert.deepEqual(ai.calls.slice(before),['workers-ai:@cf/openai/whisper-large-v3-turbo','workers-ai:@cf/zai-org/glm-4.7-flash'],'长录音只用免费额度');
   });
   await t.test('a silent middle segment preserves speech on both sides and playback timing',async()=>{
     const id=randomUUID(),path='/recordings/'+id,before=ai.calls.length;
@@ -565,8 +583,11 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal(finished.status,200);assert.equal(finished.data.status,'done');
   assert.equal(finished.data.title,'宏观经济学 第 7 讲');
   assert.equal(finished.data.duration_ms,300000);
-  assert.deepEqual(finished.data.organized.outline.map(item=>item.at),['00:00','06:40']);
-  assert.equal(finished.data.organized.quotes[0],'价格是信号，不是目标。');
+  // 整理版是「小标题 + 要点」；模型编的时间（99:99）不在逐字稿里，不拿去跳转。
+  assert.deepEqual(finished.data.organized.sections.map(item=>[item.title,item.at??null]),[['开场','00:00'],['供给','06:40'],['越界',null]]);
+  assert.deepEqual(finished.data.organized.sections[0].points,['供给决定产量']);
+  assert.match(finished.data.transcript,/^\[00:00\] 开场。\n\[06:40\] 供给。\n\[24:15\] 需求。/);
+  assert.match(finished.data.markdown,/^## 开场 · 00:00\n- 供给决定产量\n\n## 供给 · 06:40/);
   const ranged=await call('/recordings/'+longId+'/audio',{headers:{Range:'bytes=0-9'}});
   assert.equal(ranged.status,206);
   assert.equal(ranged.headers.get('content-range'),'bytes 0-9/'+lecture.length);
@@ -585,7 +606,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
   assert.equal(packed.bundle.description.business_day,packed.business_day);
   assert.match(packed.bundle.dir,/^好多鱼录音\/02-长录音\//);
   assert.ok(packed.bundle.transcript_md);
-  assert.match(packed.bundle.organize_md,/要点/);
+  assert.match(packed.bundle.organize_md,/^## 开场 · 00:00\n- 供给决定产量/);
   assert.equal(packed.bundle.description.note_type,'local_audio');
   assert.equal(packed.bundle.audio,'音频.webm');
   assert.equal(packed.bundle.segments.length,1);
@@ -990,7 +1011,7 @@ test('网页日记和长录音：转写半路退出停在「正在识别」，�
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
   const ai=fakeAi(),audio=audioDb();
   const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,
-    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key'};
+    REVIEW_AI_FETCH:ai.fetch,OPENAI_API_KEY:'synthetic-transcription-key',RECORDING_AI_HARD_FREE:'1',RECORDING_FREE_AI:ai.free};
   async function call(path,{method='GET',raw,json}={},extra) {
     const h={Cookie:session.cookie};
     if(method!=='GET')Object.assign(h,{'X-CSRF-Token':session.csrfToken,Origin:app.origin});
@@ -1001,16 +1022,17 @@ test('网页日记和长录音：转写半路退出停在「正在识别」，�
     return {status:response.status,data:parsed?.data,error:parsed?.error};
   }
   const seg=id=>app.db.prepare('SELECT status,attempts,transcript FROM matrix_recording_segments WHERE recording_id=? AND seq=1').bind(id).first();
-  const transcribed=()=>ai.calls.filter(url=>url.includes('/audio/transcriptions')).length;
+  // 日记走原来的文件识别，长录音只走免费额度的 whisper：两种都算一次转写。
+  const transcribed=()=>ai.calls.filter(url=>url.includes('/audio/transcriptions')||url.includes('whisper')).length;
+  // 转写一直不回来：两条路都卡住，等测试放行。
+  const hold=delayed=>({REVIEW_AI_FETCH:async(url,init)=>String(url).includes('/audio/transcriptions')?Response.json(await delayed.run()):ai.fetch(url,init),
+    RECORDING_FREE_AI:{run:async(model,input)=>model.includes('whisper')?whisperReply([[0,(await delayed.run()).text]]):ai.free.run(model,input)}});
   for(const mode of ['diary','long']) {
     const id=randomUUID(),path='/recordings/'+id,raw=Buffer.alloc(80,mode==='diary'?3:4);
     assert.equal((await call('/recordings',{method:'POST',json:{id,mode,source:'web',started_at:Date.now()}})).status,200);
     // 第一次上传：网站收下原声、开始转写，负责转写的请求一直没回来。
     const delayed=delayedModel();
-    const first=call(path+'/segments/1',{method:'PUT',raw},{REVIEW_AI_FETCH:async(url,init)=>{
-      if(String(url).includes('/audio/transcriptions'))return Response.json(await delayed.run());
-      return ai.fetch(url,init);
-    }});
+    const first=call(path+'/segments/1',{method:'PUT',raw},hold(delayed));
     await delayed.wait(first);
     // 没到十分钟：照旧说「正在识别」，不重转。
     const before=transcribed();
@@ -1076,7 +1098,7 @@ test('网页日记和长录音：转写半路退出停在「正在识别」，�
 test('网页日记、长录音还有段在手机里：读列表只重转超时的那一段，不替手机收尾；之后各段都能传入，手机收尾一次',async t=>{
   const app=await fixture(t),session=await app.login();
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
-  // 按原声长短给不同的话：第 1 段 80 字节，最后一段 81 字节。
+  // 按原声长短给不同的话：第 1 段 80 字节，最后一段 81 字节。日记走文件识别，长录音只走免费额度的 whisper。
   let transcribed=0;
   const words=size=>size===81?'最后这一句一定要留下来。':'前面说了一大段今天的事情。';
   const ai=async(url,init)=>{
@@ -1085,7 +1107,14 @@ test('网页日记、长录音还有段在手机里：读列表只重转超时�
     const form=init.body instanceof FormData?init.body:await new Response(init.body,{headers:init.headers}).formData();
     return Response.json({text:words((await form.get('file').arrayBuffer()).byteLength)});
   };
-  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audioDb(),REVIEW_AI_FETCH:ai,OPENAI_API_KEY:'synthetic-transcription-key'};
+  const free={async run(model,input) {
+    if(!model.includes('whisper'))return glmReply({title:'一段',sections:[{title:'一段',points:['一段']}]});
+    transcribed++;
+    return whisperReply([[0,words(Buffer.from(input.audio,'base64').length)]]);
+  }};
+  const env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audioDb(),REVIEW_AI_FETCH:ai,OPENAI_API_KEY:'synthetic-transcription-key',
+    RECORDING_AI_HARD_FREE:'1',RECORDING_FREE_AI:free};
+  // 和线上一样：回完请求以后后台接着做的事（长录音补转、整理）也做完再看结果。
   async function call(path,{method='GET',raw,json,list=false}={},extra) {
     const h={Cookie:session.cookie};
     if(method!=='GET'||list)h['X-CSRF-Token']=session.csrfToken;
@@ -1093,8 +1122,11 @@ test('网页日记、长录音还有段在手机里：读列表只重转超时�
     if(json!==undefined)h['Content-Type']='application/json';
     if(raw)Object.assign(h,{'Content-Type':'audio/webm','X-Recording-Continues':'1','X-Segment-Duration-Ms':'5000','X-Segment-Max-Rms':'0.03',
       'X-Segment-Start-Ms':String(raw.length===81?5000:0)});
-    const response=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,headers:h,body:json!==undefined?JSON.stringify(json):raw}),extra?{...env,...extra}:env);
+    const later=[];
+    const response=await worker.fetch(new Request(app.origin+'/api/v1'+path,{method,headers:h,body:json!==undefined?JSON.stringify(json):raw}),extra?{...env,...extra}:env,
+      {waitUntil:work=>later.push(work)});
     const parsed=await response.json().catch(()=>null);
+    await Promise.all(later);
     return {status:response.status,data:parsed?.data,error:parsed?.error};
   }
   for(const mode of ['diary','long']) {
@@ -1102,7 +1134,8 @@ test('网页日记、长录音还有段在手机里：读列表只重转超时�
     await call('/recordings',{method:'POST',json:{id,mode,source:'web',started_at:Date.now()}});
     // 第 1 段：网站收下了，转写请求半路退出，手机没拿到回执。
     const delayed=delayedModel();
-    const hung=call(path+'/segments/1',{method:'PUT',raw:first},{REVIEW_AI_FETCH:async(url,init)=>String(url).includes('/audio/transcriptions')?Response.json(await delayed.run()):ai(url,init)});
+    const hung=call(path+'/segments/1',{method:'PUT',raw:first},{REVIEW_AI_FETCH:async(url,init)=>String(url).includes('/audio/transcriptions')?Response.json(await delayed.run()):ai(url,init),
+      RECORDING_FREE_AI:{run:async(model,input)=>model.includes('whisper')?whisperReply([[0,(await delayed.run()).text]]):free.run(model,input)}});
     await delayed.wait(hung);
     // 分段和整条都 11 分钟没动；最后一段还在手机里（在等限流）。这时读一次列表，带写入身份。
     const old=Date.now()-11*60*1000;
@@ -1112,7 +1145,7 @@ test('网页日记、长录音还有段在手机里：读列表只重转超时�
     assert.equal((await call('/recordings',{list:true})).status,200);
     const row=await app.db.prepare('SELECT status FROM matrix_recordings WHERE id=?').bind(id).first();
     const seg=await app.db.prepare('SELECT status,transcript FROM matrix_recording_segments WHERE recording_id=? AND seq=1').bind(id).first();
-    assert.equal(transcribed,before+1,mode+'：列表把超时的那一段重转了');
+    assert.equal(transcribed,before+1,mode+'：列表（长录音是回完列表后在后台）把超时的那一段重转了');
     assert.equal(seg.status,'done');
     assert.ok(!['done','failed','organizing'].includes(row.status),mode+'：手机没收尾，整条不能被列表关掉：'+row.status);
     // 限流过了：手机把各段传上来（第 1 段回执丢了再传一次），都收下。
@@ -1303,15 +1336,16 @@ test('Android lecture keeps one ID, verifies the final manifest and never falls 
       env.RECORDING_FREE_AI={run:async(model,input)=>{
         if(model==='@cf/openai/whisper-large-v3-turbo') {
           speechInputs.push(input.audio.length);
-          return {text:'课堂练习，先把经济学原理写下来。'.repeat(130)};
+          // 模型报的真实时长按一分钟记账：三小时整课一天的保险额度也放得下（每天最多 9000）。
+          return {text:'课堂练习，先把经济学原理写下来。'.repeat(130),transcription_info:{duration:60}};
         }
         assert.equal(model,'@cf/zai-org/glm-4.7-flash');
-        const source=input.messages.at(-1).content;
-        assert.ok(Buffer.byteLength(source)<=116000);
+        assert.equal(input.chat_template_kwargs.enable_thinking,false);
+        const source=input.messages.at(-1).content.replace(/^逐字稿：\n/u,'');
+        assert.ok(source.length<=6000);
         summaryInputs.push(source);
         const marks=['00:00','1:30:00','2:55:00'].filter(mark=>source.includes('['+mark+']'));
-        const content=JSON.stringify({title:'课堂练习',one_line:'经济学原理',outline:marks.map(at=>({at,text:'课堂要点'}))});
-        return {choices:[{message:{content},finish_reason:'stop'}]};
+        return glmReply({title:'课堂练习',sections:[{title:'经济学原理',points:['课堂要点']},...marks.map(at=>({title:'课堂要点',at,points:['第 '+at]}))]});
       }};
     }
     files.push({seq,sha256});
@@ -1323,11 +1357,12 @@ test('Android lecture keeps one ID, verifies the final manifest and never falls 
   assert.equal(result.data.status,'done');
   assert.equal(result.data.duration_ms,10800000);
   assert.equal(speechInputs.length,36);
-  assert.ok(summaryInputs.length>=3);
-  assert.equal(result.data.organized.one_line,'经济学原理');
-  assert.deepEqual(result.data.organized.outline.map(x=>x.at),['00:00','1:30:00','2:55:00']);
-  assert.equal(summaryInputs.slice(0,-1).join(''),result.data.transcript);
+  // 逐字稿按行切成每块不超过 6000 字，一块问一次，合起来一个字不少。
+  assert.ok(summaryInputs.length>=10);
+  assert.equal(summaryInputs.join('\n'),result.data.transcript);
   assert.ok(result.data.transcript.length>60000);
+  assert.equal(result.data.organized.title,'课堂练习');
+  assert.deepEqual(result.data.organized.sections.filter(x=>x.at).map(x=>x.at),['00:00','1:30:00','2:55:00']);
   assert.equal(ai.calls.length,0);
   const receipt=segments=>call('/recording-sync/'+id+'/archived','POST',Buffer.from(JSON.stringify({segments,drive_path:'好多鱼录音/02-长录音/课堂练习'})));
   assert.equal((await receipt(files.slice(1))).status,409);
@@ -1349,9 +1384,11 @@ async function retryLecture(t,words) {
   t.mock.timers.enable({apis:['Date'],now:Date.now()});
   const id=randomUUID(),path='/recordings/'+id,files=[];
   const f={
-    call,env,speech:[],prompts:[],
+    call,env,id,speech:[],prompts:[],
+    background:()=>runLongQueue(env.DB,env),
+    segment:seq=>env.DB.prepare('SELECT status,attempts,error FROM matrix_recording_segments WHERE recording_id=? AND seq=?').bind(id,seq).first(),
     transcribe:seq=>words[seq-1]===null?{error:{status:429}}:{text:words[seq-1]},
-    summarize:()=>({response:{one_line:'最新整理'}}),
+    summarize:()=>summary('最新整理'),
     finish:prefer=>call(path+'/finish','POST',undefined,{Prefer:prefer,'X-Recording-Files':String(words.length)}),
     retry:(seq='')=>call(path+'/retry'+(seq?'/'+seq:''),'POST'),
     detail:async()=>(await call(path)).data,
@@ -1368,7 +1405,7 @@ async function retryLecture(t,words) {
       f.speech.push(seq);
       return f.transcribe(seq);
     }
-    const text=input.messages.at(-1).content;
+    const text=input.messages.at(-1).content.replace(/^逐字稿：\n/u,'');
     f.prompts.push(text);
     return f.summarize(text);
   }};
@@ -1386,6 +1423,8 @@ async function retryLecture(t,words) {
   return f;
 }
 
+// GLM 的整理回执：一个小标题、一条要点。
+const summary=point=>({response:{sections:[{title:'要点',points:[point]}]}});
 function delayedModel() {
   const entered=Promise.withResolvers(),release=Promise.withResolvers();
   return {
@@ -1415,11 +1454,11 @@ test('原生长课补转末尾后中断，重试按最新全文整理归档，�
   f.summarize=second.run;
   const takeover=f.finish('return=minimal');
   await second.wait(takeover);
-  first.resolve({response:{one_line:'迟到的旧整理'}});
+  first.resolve(summary('迟到的旧整理'));
   assert.equal((await old).data.status,'organizing');
   assert.deepEqual(await f.pending(),[]);
   t.mock.timers.tick(601000);
-  f.summarize=text=>({response:{one_line:text.includes('最后作业')?'包含最后作业':'漏了末尾'}});
+  f.summarize=text=>summary(text.includes('最后作业')?'包含最后作业':'漏了末尾');
   assert.equal((await f.finish('return=minimal')).data.status,'done');
   second.resolve({error:{status:429}});
   assert.equal((await takeover).data.status,'done');
@@ -1431,6 +1470,7 @@ test('原生长课补转末尾后中断，重试按最新全文整理归档，�
   assert.equal(pending[0].transcript,full);
   assert.equal(pending[0].bundle.transcript_md,full);
   assert.match(pending[0].bundle.organize_md,/包含最后作业/);
+  assert.doesNotMatch(pending[0].bundle.organize_md,/迟到/);
   assert.deepEqual(pending[0].bundle.segments.map(s=>s.seq),[1,2,3]);
   assert.equal((await f.archive()).status,200);
   assert.deepEqual(await f.pending(),[]);
@@ -1450,7 +1490,7 @@ test('原生长课补转卡住超过十分钟才可接手，迟到转写不能�
   f.summarize=()=>({error:{status:429}});
   assert.equal((await f.retry()).data.status,'failed');
   assert.match(f.prompts[0],/新结尾/);
-  f.summarize=()=>({response:{one_line:'恢复整理'}});
+  f.summarize=()=>summary('恢复整理');
   delayed.resolve({text:'过期的旧结尾'});
   assert.equal((await old).data.status,'failed');
   assert.equal(f.prompts.length,1);
@@ -1462,60 +1502,123 @@ test('原生长课补转卡住超过十分钟才可接手，迟到转写不能�
   assert.deepEqual(f.speech,[1,2,2,2]);
 });
 
-test('原生长课跳过已确认静音，自动转写最多三次，指定重试仍可用，截断稿不归档',async t=>{
+test('原生长课跳过已确认静音；等免费额度不算次数、由后台补转，模型出错自动最多三次，指定重试仍可用，截断稿不归档',async t=>{
   const f=await retryLecture(t,['开场','',null]);
   assert.equal((await f.finish('respond-async')).data.status,'failed');
   assert.equal((await f.retry()).data.status,'failed');
-  for(let i=0;i<2;i++) {
+  assert.deepEqual(f.speech,[1,2,3,3]);
+  // 列表不再替长录音同步补转；回完列表后后台每次补一段。等额度（429）不扣三次。
+  for(let i=0;i<3;i++) {
     t.mock.timers.tick(601000);
     assert.equal((await f.list()).status,200);
+    await f.background();
   }
-  assert.deepEqual(f.speech,[1,2,3,3,3]);
+  assert.deepEqual(f.speech,[1,2,3,3,3,3,3]);
+  assert.deepEqual({...await f.segment(3)},{status:'failed',attempts:0,error:FREE_WAIT});
+  // 模型本身出错：后台自动最多试三次，之后留给本人点重试。
+  f.transcribe=()=>({error:{status:500,message:'upstream error'}});
+  for(let i=0;i<5;i++) {
+    t.mock.timers.tick(601000);
+    await f.background();
+  }
+  assert.deepEqual(f.speech.slice(7),[3,3,3]);
+  assert.deepEqual({...await f.segment(3)},{status:'failed',attempts:3,error:LECTURE_TRANSCRIBE_RETRY});
   f.transcribe=seq=>({text:seq===2?'课间提问':'最后作业'});
   f.summarize=()=>({error:{status:429}});
   assert.equal((await f.retry(3)).data.status,'failed');
-  f.summarize=()=>({response:{one_line:'不完整'},finish_reason:'length'});
-  assert.equal((await f.retry()).data.status,'failed');
-  assert.deepEqual(f.speech,[1,2,3,3,3,3]);
+  // 整理被截断：不算整理好，不归档，放开等下次。
+  f.summarize=()=>({...summary('不完整'),finish_reason:'length'});
+  assert.equal((await f.retry()).data.status,'organizing');
+  assert.deepEqual(f.speech,[1,2,3,3,3,3,3,3,3,3,3]);
   assert.deepEqual(await f.pending(),[]);
-  f.summarize=()=>({response:{one_line:'完整'}});
+  f.summarize=()=>summary('完整');
   const done=(await f.retry(2)).data;
   assert.equal(done.status,'done');
   assert.match(done.transcript,/课间提问[\s\S]*最后作业/);
   assert.equal(f.prompts.at(-1),done.transcript);
-  assert.deepEqual(f.speech,[1,2,3,3,3,3,2]);
+  assert.deepEqual(f.speech.slice(-1),[2]);
+  assert.deepEqual(done.organized.sections,[{title:'要点',points:['完整']}]);
 });
 
-test('长课手机离线且首份已试满三次，日记和网页长录音仍按原顺序自动补转',async t=>{
-  const f=await retryLecture(t,[null,null]);
-  assert.equal((await f.finish('respond-async')).data.error,FREE_WAIT);
-  for(let i=0;i<2;i++) {t.mock.timers.tick(601000);await f.list();}
-  assert.deepEqual(f.speech,[1,2,1,1]);
-  // 普通录音的模拟接口对前两份短音频报错，随后恢复。
-  const web=fakeAi(),paths=[];
-  f.env.REVIEW_AI_FETCH=web.fetch;
-  for(const mode of ['diary','long']) {
-    t.mock.timers.tick(1000);
-    const id=randomUUID(),path='/recordings/'+id;
-    paths.push(path);
-    await f.call('/recordings','POST',JSON.stringify({id,mode,source:'web',started_at:Date.now()}),{'Content-Type':'application/json'});
-    await f.call(path+'/segments/1','PUT',Buffer.from([1,2,3]),{'Content-Type':'audio/webm','X-Segment-Duration-Ms':'8000'});
-    assert.equal((await f.call(path+'/finish','POST')).data.status,'failed');
-    // 模拟网页的一次补转中断，列表回收时仍应给出普通失败原因。
-    if(mode==='long')await f.env.DB.prepare("UPDATE matrix_recording_segments SET status='transcribing',error=NULL WHERE recording_id=?").bind(id).run();
+test('长录音不在列表里同步补转：额度用完当天不再调用，北京时间 8 点后回完列表由后台一口气转完、整理好',async t=>{
+  const {env,call,app}=await lectureFixture(t);
+  const session=await app.login();
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-17T15:00:00Z')});
+  let quota=true;
+  const heard=[];
+  env.RECORDING_AI_HARD_FREE='1';
+  env.RECORDING_FREE_AI={run:async(model,input)=>{
+    if(!model.includes('whisper'))return glmReply({title:'补转',sections:[{title:'补转',at:'00:01',points:['三段都转好了']}]});
+    heard.push(Buffer.from(input.audio,'base64')[0]);
+    if(quota)throw Object.assign(new Error('3036: You have used up your daily free allocation of 10,000 neurons.'),{code:3036});
+    return whisperReply([[1,'第'+heard.at(-1)+'段讲完了。'],[2,'这一段讲了供给和需求的关系，价格怎样随着两边变化。'.repeat(4)]]);
+  }};
+  const later=[];
+  const list=async()=>{
+    const res=await worker.fetch(new Request(app.origin+'/api/v1/recordings',{headers:{Cookie:session.cookie,'X-CSRF-Token':session.csrfToken}}),env,
+      {waitUntil:work=>later.push(work)});
+    assert.equal(res.status,200);
+    await Promise.all(later.splice(0));
+  };
+  const id=randomUUID(),path='/recordings/'+id;
+  await call('/recordings','POST',JSON.stringify({id,mode:'long',source:'web',started_at:Date.now()}),{'Content-Type':'application/json'});
+  for(let seq=1;seq<=3;seq++) {
+    const put=await call(path+'/segments/'+seq,'PUT',Buffer.from([seq,1,1]),{'Content-Type':'audio/webm',
+      'X-Segment-Start-Ms':String((seq-1)*600000),'X-Segment-Duration-Ms':'600000','X-Recording-Continues':'1'});
+    assert.equal(put.status,200);
   }
-  t.mock.timers.tick(601000);
-  const status=async path=>(await f.call(path)).data.status;
-  await f.list();
-  assert.equal(await status(paths[0]),'done');
-  const waiting=(await f.call(paths[1])).data;
-  assert.equal(waiting.status,'failed');
-  assert.equal(waiting.segments[0].error,'转写没有完成');
-  f.env.RECORDING_AI_HARD_FREE='0';
-  await f.list();
-  assert.equal(await status(paths[1]),'done');
-  assert.equal((await f.detail()).error,FREE_WAIT);
-  assert.deepEqual(f.speech,[1,2,1,1]);
+  // 第一次调用就说今天的免费额度用完了：后两段不再去问。
+  assert.deepEqual(heard,[1]);
+  const finished=(await call(path+'/finish','POST',undefined,{Prefer:'respond-async'})).data;
+  assert.deepEqual([finished.status,finished.error,finished.status_label],['failed',FREE_TOMORROW,FREE_TOMORROW]);
+  await list();
+  assert.deepEqual(heard,[1]);
+  // UTC 零点（北京时间早上 8 点）以后：回完列表，后台把三段补完、整理好，不用手机或本人再点。
+  quota=false;
+  t.mock.timers.setTime(Date.parse('2026-12-18T00:01:00Z'));
+  await list();
+  assert.deepEqual(heard,[1,1,2,3]);
+  const done=(await call(path)).data;
+  assert.equal(done.status,'done');
+  assert.match(done.transcript,/^\[00:01\] 第1段讲完了。\n\[00:02\] 这一段[^]*\n\[10:01\] 第2段讲完了。\n[^]*\[20:01\] 第3段讲完了。\n\[20:02\] 这一段/);
+  assert.equal(done.title,'补转');
+  assert.equal(done.markdown,'## 补转 · 00:01\n- 三段都转好了');
+  const day=await app.db.prepare("SELECT detail_json FROM matrix_audit WHERE id='recording-free-ai:2026-12-18'").first();
+  const used=JSON.parse(day.detail_json);
+  assert.equal(used.calls,4);
+  // 三段 whisper 按模型报的 5 分钟对账（各 234），整理一块按 token（200 进、80 出，约 5）。
+  assert.equal(used.used,3*234+5);
+  // 开关关着：后台一次库也不读。
+  const untouched={prepare(){throw new Error('不该读库');}};
+  await runLongQueue(untouched,{...env,RECORDING_AI_HARD_FREE:'0'});
+  await runLongQueue(untouched,{...env,RECORDING_FREE_AI:undefined});
+});
+
+test('每个 UTC 日最多记 9000 neurons：估计超了就不调用，等明天；调完按模型报的时长对账',async t=>{
+  const {env,call,app}=await lectureFixture(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-17T10:00:00Z')});
+  const heard=[];
+  env.RECORDING_AI_HARD_FREE='1';
+  env.RECORDING_FREE_AI={run:async model=>{
+    heard.push(model);
+    return model.includes('whisper')?{...whisperReply([[0,'这一段讲到了供给曲线。']]),transcription_info:{duration:300}}:glmReply({sections:[{title:'供给',points:['供给曲线']}]});
+  }};
+  // 今天别处已经记了 8800：一段 10 分钟（约 467）放不下。
+  await app.db.prepare("INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES('recording-free-ai:2026-12-17','recording-free-ai','recording.free-ai','recording-free-ai',json_object('used',8800,'calls',30,'stop',0),?)")
+    .bind(new Date().toISOString()).run();
+  const id=randomUUID(),path='/recordings/'+id;
+  await call('/recordings','POST',JSON.stringify({id,mode:'long',source:'web',started_at:Date.now()}),{'Content-Type':'application/json'});
+  const put=await call(path+'/segments/1','PUT',Buffer.from([1,1,1]),{'Content-Type':'audio/webm','X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'600000','X-Recording-Continues':'1'});
+  assert.equal(put.data.segments[0].error,FREE_TOMORROW);
+  assert.deepEqual(heard,[]);
+  const budget=async day=>JSON.parse((await app.db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind('recording-free-ai:'+day).first()).detail_json);
+  assert.deepEqual(await budget('2026-12-17'),{used:8800,calls:30,stop:0});
+  // 第二天：先按 10 分钟估计占住 467，模型说其实 5 分钟，对账成 234。
+  t.mock.timers.setTime(Date.parse('2026-12-18T00:00:05Z'));
+  const retried=(await call(path+'/retry/1','POST')).data;
+  assert.equal(retried.segments[0].status,'done');
+  assert.deepEqual(heard,['@cf/openai/whisper-large-v3-turbo']);
+  assert.deepEqual(await budget('2026-12-18'),{used:234,calls:1,stop:0});
 });
 
 test('超时课堂转写由手机或列表回收后仍能免费补转，普通失败不冒充额度不足',async t=>{

@@ -47,7 +47,7 @@ import {handleSpeechRealtime} from './speech-realtime.mjs';
 import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
-import {handleRecordings,recordingFlag} from './recordings.mjs';
+import {handleRecordings,recordingFlag,runLongQueue} from './recordings.mjs';
 import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
 
 const prefix='/api/v1';
@@ -415,6 +415,14 @@ function voiceTurn(request) {
     pathname===prefix+'/recordings'||
     request.method!=='GET'&&/^\/api\/v1\/recordings\/[\w-]+\/(?:finish|retry|confirm|transcript)(?:\/\d+)?$/.test(pathname);
 }
+// 长录音（上课、长段口述）的免费转写和整理在回完这几类请求以后接着做一点（见 recordings.mjs 的 runLongQueue）：
+// 录音列表和详情、收尾、重试、美服每小时取一次待归档清单。开关没开时一次库也不读。
+function longTurn(request) {
+  const {pathname}=new URL(request.url);
+  return request.method==='GET'&&(pathname===prefix+'/recordings'||pathname===prefix+'/recording-sync/pending'||
+    /^\/api\/v1\/recordings\/[\w-]+$/.test(pathname))||
+    request.method==='POST'&&/^\/api\/v1\/recordings\/[\w-]+\/(?:finish|retry)(?:\/\d+)?$/.test(pathname);
+}
 export default {
   async fetch(request,env,ctx) {
     const trace=requestTrace(request.method);
@@ -446,6 +454,8 @@ export default {
     // 先看路径再碰数据库：隐私页这类静态页一次也不读 D1（claude-robots 测试守着）。手动补整理那两步不再顺手多整理。
     if(response.ok&&typeof ctx?.waitUntil==='function'&&voiceTurn(request)&&!manualVoice.has(response)&&env.DB)
       ctx.waitUntil(runVoiceQueue(env.DB,env).catch(()=>{}));
+    if(response.ok&&typeof ctx?.waitUntil==='function'&&longTurn(request)&&env.DB)
+      ctx.waitUntil(runLongQueue(env.DB,env).catch(()=>{}));
     return response;
   },
 };

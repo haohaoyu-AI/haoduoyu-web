@@ -4,20 +4,19 @@ import {NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-le
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
 import {diaryInput,handleDiaryInput} from './diary-inputs.mjs';
 import {createHash} from 'node:crypto';
-import {LECTURE_MS,LECTURE_FILES,FREE_WAIT,lectureCapable,lectureJoin,lectureColumns,fileLimit,
-  checkLectureFiles,transcribeLecture,organizeLecture,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY} from './native-lecture.mjs';
+import {LECTURE_MS,LECTURE_FILES,FREE_WAIT,FREE_TOMORROW,FREE_WAITS,lectureCapable,lectureJoin,lectureColumns,fileLimit,freeReady,
+  freeBudgetLeft,checkLectureFiles,transcribeLong,organizeLong,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY} from './native-lecture.mjs';
 import {limitNoteWrites,noteEditor,noteDraftScope} from './public-note-access.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {recognizeGoogleAudio} from './speech-transcribe.mjs';
 import {audioFiles,cleanRecordingTranscript,transcribeAudio} from './ai-transcribe.mjs';
-import {askOpenAi,runReviewAi} from './review-ai.mjs';
 import {bodyFor,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {ensureRecordingSchema} from './recording-schema.mjs';
 import {confirmRecording,markRecording,mayBeArchived,preventRecordingReplay,visibleRecordingFolders} from './recording-links.mjs';
 import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mjs';
-import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from './recording-organize.mjs';
+import {organizedMarkdown,stampTranscript} from './recording-organize.mjs';
 import {queueRecordingVoice,recordingVoiceSummary} from './diary-voice.mjs';
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -55,7 +54,7 @@ export function recordingStatusLabel(row,segmentCount=0) {
   if(row.status==='recording')return '正在录';
   if(row.status==='organizing')return '正在整理';
   if(row.status==='transcribing')return '正在转文字';
-  if(row.status==='failed'&&[FREE_WAIT,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY].includes(row.error))return row.error;
+  if(row.status==='failed'&&[...FREE_WAITS,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY].includes(row.error))return row.error;
   if(row.status==='failed'&&[NO_SPEECH,SPARSE,PARTIAL,SAVE_NOTE].includes(row.error))return row.error;
   if(row.status==='failed')return row.audio_bytes>0||row.audio_store==='buffer'||row.audio_store==='drive'?'没转成文字，音频已存好':'还没传上去';
   if(row.mode==='note'&&row.status==='done')return row.note_entry_id?'已存进碎碎念':'已转成文字';
@@ -379,7 +378,8 @@ function diaryActivity(request,duration) {
   return {voicedMs,endMs};
 }
 async function transcribeRecordingSegment(db,env,row,seg,bytes,type) {
-  if(row.lecture)return transcribeLecture(env,bytes);
+  // 长录音（上课、长段口述）只用免费额度，额度不够就等，不换付费钥匙。
+  if(row.lecture||row.mode==='long')return transcribeLong(db,env,bytes,seg);
   if(row.mode==='diary'&&seg.duration_ms<=55000&&bytes.length<=5*1024*1024&&env.GCP_SPEECH_SERVICE_ACCOUNT) {
     try {return await recognizeGoogleAudio(bytes,env,env.SPEECH_FETCH||fetch,{wordTimes:true});}
     catch { /* Google 不可用时，整份原声再交给原有的文件识别。 */ }
@@ -445,9 +445,10 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
   // 手动重试出的文字只作预览；旧页面看到的录音状态也不是 done。
   if(manual&&row.mode==='note')model='manual:'+(model||'retry');
   const status=transcript||error===NO_SPEECH||error===SPARSE?'done':'failed';
-  const saved=await db.prepare(`UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,updated_at=?
+  // 等免费额度没有真转，这次不算在三次里（同一条语句里还回去，迟到的旧请求照样对不上次数）。
+  const saved=await db.prepare(`UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,updated_at=?,attempts=attempts-?
     WHERE recording_id=? AND seq=? AND status='transcribing' AND attempts=?`)
-    .bind(status,transcript||null,model,error,Date.now(),row.id,seg.seq,seg.claimedAttempts).run();
+    .bind(status,transcript||null,model,error,Date.now(),FREE_WAITS.includes(error)?1:0,row.id,seg.seq,seg.claimedAttempts).run();
   // 旧转写结果没有写进分段（已经有更新的一次接手）：不能拿它去汇总整条，原生课堂和网页都一样。
   if(saved.meta.changes===0)return null;
   return {status,transcript,model,error};
@@ -505,18 +506,9 @@ async function attachRecordedNote(store,owner,row,transcript,now) {
   return row.id;
 }
 
-async function organize(db,env,owner,transcript,lecture) {
-  if(!transcript)return {ok:false,error:'没有文字可以整理'};
-  try {
-    const result=lecture?await organizeLecture(env,transcript):await runReviewAi(db,owner,env,'recording',{},choice=>askOpenAi({env,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,
-      system:ORGANIZE_SYSTEM,user:transcript.slice(0,60000),maxTokens:4000}));
-    const parsed=parseOrganized(result.text,transcript);
-    if(!parsed)return {ok:false,error:'整理结果无法读取'};
-    if(!lecture&&transcript.length>60000)parsed.one_line='仅整理了前 6 万字符，完整内容请看原文。'+parsed.one_line;
-    return {ok:true,parsed,transcript};
-  } catch(caught) {
-    return {ok:false,error:caught?.status?caught.message:'整理没有完成'};
-  }
+// 后台接着转、接着整理时没有本人发来的请求：只写这条录音自己，照常推进修订号。
+function systemWrite(db,apply) {
+  return mutate(db,async store=>{await apply(store,null);return {actor:null,response:null};});
 }
 async function finishRecording(db,request,env,origin,owner,loaded) {
   const {row,segments}=loaded;
@@ -539,7 +531,7 @@ function finishReceipt({row,segments},detail) {
   if(detail)return json(view(row,segments,true));
   return json({id:row.id,status:row.status,status_label:recordingStatusLabel(row,segments.length),error:row.error||''});
 }
-async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm=false,segments}={}) {
+async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm=false,segments,write,seal=false}={}) {
   if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
   if(row.status==='done'&&!(confirm&&row.mode==='note'&&!row.note_entry_id))return {row,segments:segments??await segmentsOf(db,row.id)};
   segments??=await segmentsOf(db,row.id);
@@ -570,7 +562,7 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
     else if(row.mode!=='note'&&sparseRecording(transcript,heard))error=SPARSE;
   }
   if(row.mode!=='long'||!finish||error||pending) {
-    await writeRow(db,request,env,origin,async store=>{
+    await (write||(apply=>writeRow(db,request,env,origin,apply)))(async store=>{
       const latest=await store.get('SELECT status,deleted_at,note_entry_id FROM matrix_recordings WHERE id=?',row.id);
       if(latest.deleted_at||latest.status==='done'&&!(confirm&&row.mode==='note'&&!latest.note_entry_id))return;
       const now=Date.now();
@@ -589,7 +581,7 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
     });
     return pending?load(db,owner,row.id):afterFinish(db,request,owner,row.id,segments);
   }
-  if(request.headers.get('prefer')==='respond-async') {
+  if(seal||request.headers.get('prefer')==='respond-async') {
     // 先封存核对过的原文。若设备此时离线，下一次 /finish 从这里继续。
     await db.prepare(`UPDATE matrix_recordings SET status='organizing',error=?,duration_ms=?,transcript=?,updated_at=?
       WHERE id=? AND user_id=? AND deleted_at IS NULL AND status NOT IN ('done','organizing')`)
@@ -598,34 +590,43 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   }
   return finishLong(db,request,env,origin,owner,row,segments,transcript,heard,false);
 }
-async function finishLong(db,request,env,origin,owner,row,segments,transcript,heard,prepared) {
-  // 补转最后一段会从 /retry 直接整理。先把本次完整原文和处理次数一起写入，断开后 /finish 才能接着用。
-  const snapshot=row.lecture&&!prepared;
-  const claim=await db.prepare(`UPDATE matrix_recordings SET status='organizing',error=NULL,updated_at=?
-    ${snapshot?',transcript=?':''}${row.lecture?',attempts=coalesce(attempts,0)+1':''}
-    WHERE id=? AND user_id=? AND deleted_at IS NULL
-    AND status<>'done' AND (status<>'organizing' OR error=? OR updated_at<?) RETURNING attempts`)
-    .bind(Date.now(),...(snapshot?[transcript]:[]),row.id,owner,READY,Date.now()-RETRY_GAP_MS).first();
+// 收尾请求最多接着整理两分半；剩下的存好进度，交给重试和后台。
+const ORGANIZE_MS=150_000;
+async function finishLong(db,request,env,origin,owner,row,segments,transcript,heard,prepared,{until}={}) {
+  // 先领下这条：本次完整原文、时长和处理次数一起写入。断开后 /finish、重试或后台都从存下的进度接着整理。
+  const now=Date.now();
+  const claim=await db.prepare(`UPDATE matrix_recordings SET status='organizing',error=NULL,updated_at=?,attempts=coalesce(attempts,0)+1
+    ${prepared?'':',transcript=?,duration_ms=?'} WHERE id=? AND user_id=? AND deleted_at IS NULL
+    AND status<>'done' AND (status<>'organizing' OR error=? OR updated_at<?) RETURNING attempts,transcript,organized`)
+    .bind(now,...(prepared?[]:[transcript,heard]),row.id,owner,READY,now-RETRY_GAP_MS).first();
   if(!claim)return afterFinish(db,request,owner,row.id,segments);
-  const result=await organize(db,env,owner,transcript,row.lecture);
-  await writeRow(db,request,env,origin,store=>{
-    // 超过等待期可能已有新请求接手。旧请求迟到时只读当前结果，不覆盖它。
-    const guard=row.lecture?" AND status='organizing' AND deleted_at IS NULL AND attempts=?":'';
-    const target=row.lecture?[row.id,owner,claim.attempts]:[row.id,owner];
-    if(!result.ok)store.queue("UPDATE matrix_recordings SET status='failed',error=?,duration_ms=?,updated_at=? WHERE id=? AND user_id=?"+guard,result.error,heard,Date.now(),...target);
-    else {
-      const params=prepared||snapshot?[]:[transcript];
-      store.queue(`UPDATE matrix_recordings SET status='done',error=NULL,${params.length?'transcript=?,':''}organized=?,duration_ms=?,
-        title=CASE WHEN title IS NULL OR title='' THEN ? ELSE title END,updated_at=? WHERE id=? AND user_id=?`+guard,
-        ...params,JSON.stringify(result.parsed),heard,result.parsed.title||null,Date.now(),...target);
-    }
-    if(!row.lecture)store.expectChange();
-  });
+  // 超过等待期可能已有新请求接手。旧请求迟到时只认自己领的那一次，不覆盖别人。
+  const mine=" WHERE id=? AND user_id=? AND status='organizing' AND deleted_at IS NULL AND attempts=?",ids=[row.id,owner,claim.attempts];
+  const save=state=>db.prepare('UPDATE matrix_recordings SET organized=?,updated_at=?'+mine).bind(JSON.stringify(state),Date.now(),...ids).run();
+  const release=()=>db.prepare('UPDATE matrix_recordings SET error=?,updated_at=?'+mine).bind(READY,Date.now(),...ids).run();
+  let progress=null;
+  try {progress=JSON.parse(claim.organized||'null');} catch {progress=null;}
+  const deadline=until??now+ORGANIZE_MS;
+  try {
+    if(!String(claim.transcript||'').trim())throw fail(409,'NO_TEXT','没有文字可以整理');
+    const result=await organizeLong(db,env,claim.transcript,progress,{save,more:()=>Date.now()<deadline});
+    if(!result.done)await release();
+    else await systemWrite(db,store=>store.queue(`UPDATE matrix_recordings SET status='done',error=NULL,organized=?,
+      title=CASE WHEN title IS NULL OR title='' THEN ? ELSE title END,updated_at=?`+mine,
+    JSON.stringify(result.organized),result.organized.title||null,Date.now(),...ids));
+  } catch(caught) {
+    // 等免费额度：整条标成等待，额度回来后台接着整理。同一块连着出错三次、没有文字：停下等人点重试。别的错：放开，下次再来。
+    const wait=FREE_WAITS.includes(caught?.message);
+    const reason=wait||caught?.code==='NO_TEXT'?caught.message:caught?.code==='LECTURE_MODEL_ERROR'&&caught.fails>=3?LECTURE_SUMMARY_RETRY:null;
+    if(reason)await systemWrite(db,store=>store.queue("UPDATE matrix_recordings SET status='failed',error=?,updated_at=?"+mine,reason,Date.now(),...ids));
+    else await release().catch(()=>{});
+    if(!caught?.status)throw caught;
+  }
   return afterFinish(db,request,owner,row.id,segments);
 }
 async function afterFinish(db,request,owner,id,segments) {
   // 结束按钮只显示状态。整篇原文和分段已写好，打开详情时再读取。
-  const columns=['return=minimal','respond-async'].includes(request.headers.get('prefer'))
+  const columns=['return=minimal','respond-async'].includes(request?.headers.get('prefer'))
     ?'id,mode,status,error,source,note_entry_id,drive_state,business_day,deleted_at,audio_bytes,audio_store':'*';
   const row=await db.prepare('SELECT '+columns+' FROM matrix_recordings WHERE id=? AND user_id=?').bind(id,owner).first();
   return {row,segments};
@@ -739,8 +740,9 @@ async function listRecordings(db,request,env,origin,owner) {
   await db.prepare(`UPDATE matrix_recordings SET status='failed',error='转写没有完成' WHERE user_id=? AND status IN ('recording','transcribing')
     AND updated_at<? AND (mode='note' OR id IN (SELECT recording_id FROM matrix_recording_lectures WHERE final_count IS NOT NULL)) AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed')`).bind(owner,staleAt).run();
   const sideEffect=request.headers.get('x-csrf-token')||request.headers.get('x-public-business')==='1';
+  // 长录音（含原生课堂）不在这里同步补转，免得列表等模型：回完列表以后由后台接着转（runLongQueue）。
   if(sideEffect) {
-    const due=await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND mode<>'note' AND deleted_at IS NULL AND (status='failed' OR status IN ('recording','transcribing') AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures)) AND updated_at<? AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures WHERE final_count IS NULL) AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed' AND attempts<3) ORDER BY id IN (SELECT recording_id FROM matrix_recording_lectures),updated_at LIMIT 1").bind(owner,staleAt).first();
+    const due=await db.prepare("SELECT id FROM matrix_recordings WHERE user_id=? AND mode='diary' AND deleted_at IS NULL AND (status='failed' OR status IN ('recording','transcribing') AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures)) AND updated_at<? AND id NOT IN (SELECT recording_id FROM matrix_recording_lectures WHERE final_count IS NULL) AND EXISTS (SELECT 1 FROM matrix_recording_segments WHERE recording_id=matrix_recordings.id AND status='failed' AND attempts<3) ORDER BY id IN (SELECT recording_id FROM matrix_recording_lectures),updated_at LIMIT 1").bind(owner,staleAt).first();
     if(due) {
       // 同源 GET 通常不带 Origin。自定义头已经挡住跨站请求，缺 Origin 时补上站点来源，校验才过得去。
       const headers=new Headers(request.headers);
@@ -1204,4 +1206,66 @@ export async function handleRecordings(db,request,route,env,origin) {
     return json(view(saved.row,saved.segments,true));
   }
   throw fail(404,'NOT_FOUND','录音接口不存在');
+}
+
+// ---- 长录音在后台接着转、接着整理 ----
+// 回完录音列表、详情、收尾、重试和美服取待归档清单以后顺手做一点（每次最多几次模型调用），页面不用等。
+// 开关没开时一次库也不读；今天的免费额度不够就只读一行记账，等北京时间早上 8 点额度重置后再接着来。
+// 后台最多活 30 秒：只在开头几秒内开始新的一次调用，一次转一段或整理一块。
+// 刚封存、刚放开的先留给手机的收尾请求（它会一口气整理完），闲了 20 秒以上后台才接手。
+// 「转写没有完成」是列表或收尾收回的超时分段，已经等过十分钟，马上可以重转。
+const QUEUE_START_MS=8000,QUEUE_DAYS=14,QUEUE_IDLE_MS=20000,STALE='转写没有完成';
+async function nextLong(db,owner,now) {
+  const staleAt=now-RETRY_GAP_MS;
+  return db.prepare(`SELECT r.*,${lectureColumns} FROM matrix_recordings r ${lectureJoin}
+    WHERE r.user_id=? AND r.updated_at>? AND r.mode='long' AND r.deleted_at IS NULL AND (l.recording_id IS NULL OR l.final_count IS NOT NULL) AND (
+      r.status='organizing' AND (r.error=? AND r.updated_at<? OR r.updated_at<?)
+      OR r.status IN ('failed','recording','transcribing') AND EXISTS (SELECT 1 FROM matrix_recording_segments s WHERE s.recording_id=r.id AND (
+        s.status='failed' AND (s.error IN (?,?) OR s.attempts<3 AND (s.updated_at<? OR s.error=?)) OR s.status='transcribing' AND s.updated_at<?))
+      OR r.status='failed' AND r.error IN (?,?) AND NOT EXISTS (SELECT 1 FROM matrix_recording_segments s WHERE s.recording_id=r.id AND s.status<>'done')
+    ) ORDER BY r.updated_at LIMIT 1`)
+    .bind(owner,now-QUEUE_DAYS*DAY_MS,READY,now-QUEUE_IDLE_MS,staleAt,...FREE_WAITS,staleAt,STALE,staleAt,...FREE_WAITS).first();
+}
+// 做一步：先补转一段，段都转好了、手机也收过尾，就封存原文、整理一块。返回 true 表示可以接着做下一步。
+async function advanceLong(db,env,owner,row,started) {
+  const now=Date.now(),staleAt=now-RETRY_GAP_MS,write=apply=>systemWrite(db,apply);
+  let segments=await segmentsOf(db,row.id);
+  const stale=segments.filter(seg=>seg.status==='transcribing'&&seg.updated_at<staleAt);
+  if(stale.length) {
+    // 转写请求半路断了：按真转过一次算，最多三次。
+    await db.prepare("UPDATE matrix_recording_segments SET status='failed',error=?,updated_at=? WHERE recording_id=? AND status='transcribing' AND updated_at<?")
+      .bind(LECTURE_TRANSCRIBE_RETRY,now,row.id,staleAt).run();
+    for(const seg of stale)Object.assign(seg,{status:'failed',error:LECTURE_TRANSCRIBE_RETRY});
+  }
+  const seg=segments.find(item=>item.status==='failed'&&(FREE_WAITS.includes(item.error)||item.attempts<3&&(item.updated_at<staleAt||item.error===STALE)));
+  if(seg) {
+    // 等额度的不算次数，照样领得到；转坏过三次的留给本人点重试。
+    const claim=await claimSegment(db,row.id,seg.seq,{manual:FREE_WAITS.includes(seg.error)});
+    if(!claim)return false;
+    const audio=await requireAudioStore(env);
+    const settled=await settleSegment(db,env,owner,row,{...seg,claimedAttempts:claim},()=>audio.get(seg.audio_key,seg.bytes),row.audio_type);
+    if(!settled||FREE_WAITS.includes(settled.error))return false;
+    segments=await segmentsOf(db,row.id);
+  }
+  // 网页长录音还没收尾：整条留给手机（它收尾时会带上这些段）。
+  if(!row.lecture&&['recording','transcribing'].includes(row.status))return Boolean(seg);
+  if(segments.some(item=>item.status!=='done'))return Boolean(seg);
+  let latest=(await load(db,owner,row.id)).row;
+  if(latest.status==='failed') {
+    await summarizeSegments(db,null,env,null,owner,latest,true,{segments,write,seal:true});
+    latest=(await load(db,owner,row.id)).row;
+  }
+  if(latest.status!=='organizing'||Date.now()-started>=QUEUE_START_MS)return false;
+  await finishLong(db,null,env,null,owner,latest,segments,latest.transcript,latest.duration_ms,true,{until:0});
+  return true;
+}
+export async function runLongQueue(db,env,started=Date.now()) {
+  if(env.RECORDING_LIBRARY!=='1'||!freeReady(env)||!audioStoreFor(env))return;
+  if(await freeBudgetLeft(db,env)<100)return;
+  await ensureRecordingSchema(db);
+  const owner=dailyNotesOwner(env);
+  for(let turn=0;turn<4&&Date.now()-started<QUEUE_START_MS;turn++) {
+    const row=await nextLong(db,owner,Date.now());
+    if(!row||!await advanceLong(db,env,owner,row,started))return;
+  }
 }

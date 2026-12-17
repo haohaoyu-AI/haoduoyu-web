@@ -16234,12 +16234,14 @@ var init_diary_controller = __esm({
 });
 
 // shared/recording-level.mjs
-var SILENCE_RMS, NO_SPEECH, RECORDING_PART_BYTES;
+var SILENCE_RMS, NO_SPEECH, RECORDING_PART_BYTES, FREE_WAIT, FREE_TOMORROW;
 var init_recording_level = __esm({
   "shared/recording-level.mjs"() {
     SILENCE_RMS = 2e-3;
     NO_SPEECH = "没听到说话";
     RECORDING_PART_BYTES = 64 * 1024;
+    FREE_WAIT = "原声已保留，等待免费额度";
+    FREE_TOMORROW = "今天的免费额度用完了，明早 8 点后自动接着转";
   }
 });
 
@@ -16583,13 +16585,12 @@ function fishIcon(item, on) {
 }
 function tagsFor(item, detail = false) {
   const label = state.diaryPage && item.mode === "diary" && !item.category && item.drive_state === "done" && item.status === "done" && !item.deleted_at ? "已存 Drive" : recordingMessage(item.status_label);
-  const bad = item.status === "failed" || label.includes("没转") || label.includes("还没传");
-  const wait = !bad && (item.status === "recording" || item.status === "transcribing" || item.status === "organizing" || label.startsWith("已存好，之后"));
+  const quota = rlQuotaWait(item);
+  const bad = !quota && (item.status === "failed" || label.includes("没转") || label.includes("还没传"));
+  const wait = !bad && (quota || item.status === "recording" || item.status === "transcribing" || item.status === "organizing" || label.startsWith("已存好，之后"));
   const tags = [], fish = fishIcon(item, wait && label.startsWith("正在"));
   if (label) {
-    let text = label;
-    if (detail && item.mode === "long" && !item.readOnly && item.status === "done") text = "AI 整理好了（要点 · 提纲 · 金句）";
-    tags.push([bad ? "bad" : wait ? "wait" : "ok", bad ? "alert" : fish || (wait ? "clock" : "check"), text]);
+    tags.push([bad ? "bad" : wait ? "wait" : "ok", bad ? "alert" : fish || (wait ? "clock" : "check"), label]);
   }
   if (item.mode === "long" && item.status === "done" && item.drive_state === "pending") tags.push(["wait", "cloud", "等待存入 Drive"]);
   if (item.drive_state === "done" && item.mode === "long" && !item.category) {
@@ -16873,7 +16874,7 @@ function cardHtml(item, desktop) {
     <div class="rl-actions"><button class="btn" type="button" data-rl-action="restore" data-id="${esc(item.id)}">找回</button></div>
   </article>`;
   const selected = desktop && item.id === ui.selected;
-  const failed = item.status === "failed";
+  const failed = item.status === "failed" && !rlQuotaWait(item);
   const progress = item.uploadPct != null ? Math.min(96, Math.max(4, item.uploadPct)) : item.mode !== "long" && (item.status === "transcribing" || item.status === "recording") ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
   return `<article class="rl-item${failed ? " is-failed" : ""}${selected ? " is-selected" : ""}"
     data-rl-action="open" data-id="${esc(item.id)}">
@@ -16910,7 +16911,7 @@ function paintPane() {
   paneKey = key;
   const when = detail.category ? recordingMeta(detail) : `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock3(detail.started_at)}`;
   const audio = canPlay(detail);
-  const failed = detail.status === "failed";
+  const failed = detail.status === "failed" && !rlQuotaWait(detail);
   const confirmLabel = detail.confirmation === "save-note" ? "存进碎碎念" : detail.confirmation === "partial" ? "确实就这些" : "确实有内容";
   pane.innerHTML = `<section class="rl-detail">
     ${wide() ? "" : `<button type="button" class="rl-back" data-rl-action="back">${icon2("back", 18)}录音</button>`}
@@ -16925,8 +16926,9 @@ function paintPane() {
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === "partial" ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ""}
       </div>` : failed ? failHtml(detail) : ""}
-    ${!failed && tabbed(detail) ? tabsHtml(detail) : ""}
-    ${!failed && !tabbed(detail) && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ""}
+    ${!failed && rlLong(detail) ? rlLongHtml(detail) : ""}
+    ${!failed && !rlLong(detail) && tabbed(detail) ? tabsHtml(detail) : ""}
+    ${!failed && !rlLong(detail) && !tabbed(detail) && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ""}
     <div class="rl-actions">
       ${(detail.readOnly ? detail[ui.tab === "text" ? "transcript" : "markdown"] : detail.transcript) ? `<button class="btn" type="button" data-rl-action="copy">${icon2("copy", 16)}${ui.tab === "text" || !tabbed(detail) ? "复制全文" : "复制整理"}</button>` : ""}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon2("down", 16)}下载音频</button>` : ""}
@@ -16957,19 +16959,32 @@ function failHtml(detail) {
     <p>${esc(recordingMessage(detail.error) || "转写没有完成")}。<br>${hint2}</p>
     <div class="rl-actions"><button class="btn primary" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">${icon2("retry", 16)}重试转文字</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除这条</button></div></div>
-    <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}${onDevice(detail) ? "不想要了可以从本机移除，移除后找不回。" : "不想要了可以直接删除，30 天内还能在「最近删除」里找回。"}</p>`;
+    <p class="rl-note">${tries > 1 && detail.mode !== "long" ? "已经试过 " + tries + " 次。" : ""}${onDevice(detail) ? "不想要了可以从本机移除，移除后找不回。" : "不想要了可以直接删除，30 天内还能在「最近删除」里找回。"}</p>`;
 }
-function tabsHtml(detail) {
-  const organized = detail.organized;
-  const hint2 = canPlay(detail) && !detail.unknownTiming && (!detail.driveAudio || detail.segments.some((seg) => Number.isFinite(seg.sourceStart))) ? detail.readOnly ? "点文字里的时间，从那里开始听" : "时间是估算的，点带链接的时间回听" : "";
-  const ai2 = detail.readOnly ? detail.markdown ? `<div class="rl-transcript rl-markdown">${timeLinks(archiveMarkdown(detail.markdown), detail)}</div>` : '<p class="rl-note">这条没有整理稿。</p>' : organized ? `<div class="rl-sec"><h3>一句话</h3><p class="rl-one">${esc(organized.one_line || "")}</p></div>
+function rlTimeHint(detail) {
+  return canPlay(detail) && !detail.unknownTiming && (!detail.driveAudio || detail.segments.some((seg) => Number.isFinite(seg.sourceStart))) ? detail.readOnly ? "点文字里的时间，从那里开始听" : "时间是估算的，点带链接的时间回听" : "";
+}
+function rlLongHtml(detail) {
+  const organized = detail.organized, hint2 = rlTimeHint(detail);
+  const sum = organized?.sections?.length ? `<div class="dj-sum rl-sum">${organized.sections.map((section) => `<h4>${esc(section.title || "要点")}${section.at ? timeLink(detail, section.at) : ""}</h4>
+      <ul>${(section.points || []).map((point) => `<li>${esc(point)}</li>`).join("")}</ul>`).join("")}</div>` : organized ? rlOldSummary(organized, detail, hint2) : "";
+  const busy4 = detail.status === "organizing" ? `<p class="rl-note hdy-wait" role="status">${sum ? "后面还在整理。" : "正在整理。"}</p>` : "";
+  const text = detail.transcript ? `<div class="rl-transcript">${hint2 ? `<p class="rl-note">${hint2}</p>` : ""}<p>${linkTimes(detail)}</p></div>` : "";
+  return sum ? sum + busy4 + (text ? `<details class="dj-orig rl-orig"><summary>逐字稿</summary>${text}</details>` : "") : busy4 + text;
+}
+function rlOldSummary(organized, detail, hint2) {
+  return `<div class="rl-sec"><h3>一句话</h3><p class="rl-one">${esc(organized.one_line || "")}</p></div>
     ${organized.points?.length ? `<div class="rl-sec"><h3>要点</h3><ol class="rl-points">
       ${organized.points.map((point) => `<li>${esc(point)}</li>`).join("")}</ol></div>` : ""}
     ${organized.outline?.length ? `<div class="rl-sec"><h3>提纲<small>${hint2}</small></h3>
       <ul class="rl-outline">${organized.outline.map((item) => `<li>${timeLink(detail, item.at)}${esc(item.text)}</li>`).join("")}</ul></div>` : ""}
     ${organized.quotes?.length ? `<div class="rl-sec"><h3>金句</h3>
-      ${organized.quotes.map((quote) => `<p class="rl-quote">${esc(quote)}</p>`).join("")}</div>` : ""}` : detail.status === "organizing" ? '<p class="rl-note hdy-wait" role="status">正在整理。</p>' : '<p class="rl-note">录完才会整理。</p>';
-  const text = `<div class="rl-transcript">${detail.readOnly && !/\[\d{1,3}:\d{2}/.test(detail.transcript || "") ? "" : `<p class="rl-note">${hint2}</p>`}
+      ${organized.quotes.map((quote) => `<p class="rl-quote">${esc(quote)}</p>`).join("")}</div>` : ""}`;
+}
+function tabsHtml(detail) {
+  const hint2 = rlTimeHint(detail);
+  const ai2 = detail.markdown ? `<div class="rl-transcript rl-markdown">${timeLinks(archiveMarkdown(detail.markdown), detail)}</div>` : '<p class="rl-note">这条没有整理稿。</p>';
+  const text = `<div class="rl-transcript">${!/\[\d{1,3}:\d{2}/.test(detail.transcript || "") ? "" : `<p class="rl-note">${hint2}</p>`}
     ${transcriptBody(detail)}</div>`;
   return `<div class="segmented rl-tabs">
     <button type="button" data-rl-action="tab" data-tab="ai" aria-pressed="${ui.tab === "ai"}">AI 整理</button>
@@ -19256,7 +19271,7 @@ function cycleSpeed() {
 async function copyDetail() {
   const detail = ui.detail;
   if (!detail) return;
-  const text = ui.tab === "text" || !tabbed(detail) ? detail.transcript || "" : detail.markdown || detail.transcript || "";
+  const text = rlLong(detail) && detail.markdown ? detail.markdown + "\n\n逐字稿\n" + (detail.transcript || "") : ui.tab === "text" || !tabbed(detail) ? detail.transcript || "" : detail.markdown || detail.transcript || "";
   try {
     await navigator.clipboard.writeText(text);
     toast2("已复制");
@@ -19406,7 +19421,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, rlQuotaWait, tabbed, rlLong, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -19454,7 +19469,7 @@ var init_recording_library = __esm({
       other: ["其他录音", "mic"],
       note: ["随手记", "mic", "最长 10 分钟", "转成文字，存进今天的碎碎念"],
       diary: ["日记", "diary", "最长 3 小时", "转成文字，第二天早上整理进那天的日记"],
-      long: ["长录音", "long", "最长 3 小时", "上课、讲座：录完 AI 整理要点、提纲、金句，存一份到 Drive"]
+      long: ["长录音", "long", "最长 3 小时", "上课、讲座：录完自动转文字，整理出小标题和要点，存一份到 Drive"]
     };
     ui = {
       archive: [],
@@ -19486,7 +19501,9 @@ var init_recording_library = __esm({
     recordingOwner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id, state.me?.publicBusiness]);
     lecture = null, phoneRows = [], openingLecture = false;
     fishSince = /* @__PURE__ */ new Map();
-    tabbed = (detail) => detail.mode === "long" || detail.readOnly;
+    rlQuotaWait = (item) => item?.status === "failed" && [FREE_WAIT, FREE_TOMORROW].includes(item.error);
+    tabbed = (detail) => detail.readOnly;
+    rlLong = (detail) => detail.mode === "long" && !detail.readOnly;
     playbackWait = /* @__PURE__ */ new WeakMap();
     FLUSH_WAIT_MS = 1500;
     onDevice = (item) => item.localOnly || item.localPending && item.version === 0;
