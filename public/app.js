@@ -83,12 +83,12 @@ var init_skin = __esm({
 });
 
 // web/core/dom.mjs
-function setSortButton(button3, order) {
+function setSortButton(button4, order) {
   const [label, tip] = sortLabel(order);
-  button3.dataset.order = order === "asc" ? "asc" : "desc";
-  button3.setAttribute("aria-label", label);
-  button3.title = tip;
-  button3.dataset.tip = tip;
+  button4.dataset.order = order === "asc" ? "asc" : "desc";
+  button4.setAttribute("aria-label", label);
+  button4.title = tip;
+  button4.dataset.tip = tip;
 }
 var $, $$, e, icons, icon, tipAttrs, sortLabel, sortButton;
 var init_dom = __esm({
@@ -144,13 +144,13 @@ var toast_exports = {};
 __export(toast_exports, {
   toast: () => toast
 });
-function toast(message2, error2 = false, once = false, signal) {
+function toast(message3, error2 = false, once = false, signal) {
   if (signal?.aborted) return;
-  if (once && Array.from($("#toasts").children).some((node5) => node5.textContent === message2)) return;
+  if (once && Array.from($("#toasts").children).some((node5) => node5.textContent === message3)) return;
   const node4 = document.createElement("div");
   node4.className = `toast${error2 ? " error" : ""}`;
   node4.setAttribute("role", error2 ? "alert" : "status");
-  node4.textContent = message2;
+  node4.textContent = message3;
   $("#toasts").append(node4);
   while ($("#toasts").children.length > 3) $("#toasts").firstElementChild.remove();
   const dismiss = () => {
@@ -768,37 +768,37 @@ function stopTracks(stream) {
   }
 }
 function restoreButton(session) {
-  const { button: button3 } = session;
-  if (!button3) return;
-  button3.classList.remove("is-recording", "is-transcribing");
-  button3.removeAttribute("aria-pressed");
-  button3.disabled = false;
-  if (button3.dataset.voiceIdleHtml !== void 0) {
-    button3.innerHTML = button3.dataset.voiceIdleHtml;
-    delete button3.dataset.voiceIdleHtml;
+  const { button: button4 } = session;
+  if (!button4) return;
+  button4.classList.remove("is-recording", "is-transcribing");
+  button4.removeAttribute("aria-pressed");
+  button4.disabled = false;
+  if (button4.dataset.voiceIdleHtml !== void 0) {
+    button4.innerHTML = button4.dataset.voiceIdleHtml;
+    delete button4.dataset.voiceIdleHtml;
   }
-  button3.setAttribute("aria-label", "语音转文字");
-  button3.title = "点击说话，自动转文字";
+  button4.setAttribute("aria-label", "语音转文字");
+  button4.title = "点击说话，自动转文字";
 }
 function paintRecordingButton(session) {
-  const { button: button3, startedAt, targetType } = session;
-  if (!button3?.isConnected) return;
+  const { button: button4, startedAt, targetType } = session;
+  if (!button4?.isConnected) return;
   const time3 = formatElapsed(Date.now() - startedAt);
-  button3.classList.add("is-recording");
-  button3.classList.remove("is-transcribing");
-  button3.setAttribute("aria-pressed", "true");
-  button3.setAttribute("aria-label", `停止录音（${time3}）`);
-  button3.title = "点击停止录音并转文字";
-  button3.innerHTML = `<span class="voice-dot" aria-hidden="true"></span><span>${targetType === "todo" ? time3 : `停止 ${time3}`}</span>`;
+  button4.classList.add("is-recording");
+  button4.classList.remove("is-transcribing");
+  button4.setAttribute("aria-pressed", "true");
+  button4.setAttribute("aria-label", `停止录音（${time3}）`);
+  button4.title = "点击停止录音并转文字";
+  button4.innerHTML = `<span class="voice-dot" aria-hidden="true"></span><span>${targetType === "todo" ? time3 : `停止 ${time3}`}</span>`;
 }
 function paintTranscribingButton(session) {
-  const { button: button3, targetType } = session;
-  if (!button3?.isConnected) return;
-  button3.classList.remove("is-recording");
-  button3.classList.add("is-transcribing");
-  button3.disabled = true;
-  button3.setAttribute("aria-label", "正在识别语音");
-  button3.innerHTML = `<span>${targetType === "todo" ? "识别中" : "识别中…"}</span>`;
+  const { button: button4, targetType } = session;
+  if (!button4?.isConnected) return;
+  button4.classList.remove("is-recording");
+  button4.classList.add("is-transcribing");
+  button4.disabled = true;
+  button4.setAttribute("aria-label", "正在识别语音");
+  button4.innerHTML = `<span>${targetType === "todo" ? "识别中" : "识别中…"}</span>`;
 }
 function clearTimers(session) {
   if (session.timerId) {
@@ -810,9 +810,9 @@ function clearTimers(session) {
     session.maxTimerId = null;
   }
 }
-function resolveVoiceTarget(button3, targetType) {
+function resolveVoiceTarget(button4, targetType) {
   if (targetType === "todo") return $("#todo-text");
-  return button3?.closest?.(".note-entry")?.querySelector?.("textarea[data-note-entry-editor]") || $("textarea[data-note-entry-editor]");
+  return button4?.closest?.(".note-entry")?.querySelector?.("textarea[data-note-entry-editor]") || $("textarea[data-note-entry-editor]");
 }
 function stopActiveVoiceRecording() {
   const session = activeSession;
@@ -972,14 +972,14 @@ function bindRecorderSession(session) {
     toast("无法开始录音，请重试。", true);
   }
 }
-async function toggleVoiceInput(button3) {
-  if (!button3) return;
+async function toggleVoiceInput(button4) {
+  if (!button4) return;
   if (!state.me || !state.me.publicBusiness && !state.me.csrfToken) {
     toast(runtime.booting ? "正在连接网站，请过几秒再按。" : "请刷新页面后再试。", true);
     return;
   }
   if (activeSession) {
-    if (activeSession.button === button3) {
+    if (activeSession.button === button4) {
       if (!activeSession.transcribing) finishRecording(activeSession);
       return;
     }
@@ -989,8 +989,8 @@ async function toggleVoiceInput(button3) {
     toast("当前浏览器不支持录音功能，请升级浏览器或在 HTTPS 下使用。", true);
     return;
   }
-  const targetType = button3.dataset.voiceTarget === "todo" ? "todo" : "note";
-  const targetEl = resolveVoiceTarget(button3, targetType);
+  const targetType = button4.dataset.voiceTarget === "todo" ? "todo" : "note";
+  const targetEl = resolveVoiceTarget(button4, targetType);
   if (!targetEl || targetEl.disabled || targetEl.readOnly) {
     toast("请先打开输入框再开始语音输入。", true);
     return;
@@ -1012,7 +1012,7 @@ async function toggleVoiceInput(button3) {
     return;
   }
   const session = {
-    button: button3,
+    button: button4,
     targetType,
     targetEl,
     selectionStart: Number.isInteger(targetEl.selectionStart) ? targetEl.selectionStart : null,
@@ -1028,7 +1028,7 @@ async function toggleVoiceInput(button3) {
     transcribing: false,
     cancelled: false
   };
-  button3.dataset.voiceIdleHtml = button3.innerHTML;
+  button4.dataset.voiceIdleHtml = button4.innerHTML;
   activeSession = session;
   paintRecordingButton(session);
   bindRecorderSession(session);
@@ -1121,13 +1121,13 @@ function sessionStarted() {
   } catch {
   }
 }
-function renderInitializationError(message2, onRetry, { status } = {}) {
+function renderInitializationError(message3, onRetry, { status } = {}) {
   stopPageEntry();
   closePopover({ restoreFocus: false });
   runtime.modalRequestVersion++;
   runtime.renderVersion++;
   const explanation = status === 429 ? "请求较多，请稍后重试。" : "未能完成连接或读取，请检查网络后重试。";
-  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card" role="alert"><div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">工作台暂时无法打开</h1></div><p>${explanation}</p><p>${e(message2 || "请稍后重试。")}</p><button id="init-retry" class="btn primary" type="button">重新连接</button></section></main>`;
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card" role="alert"><div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">工作台暂时无法打开</h1></div><p>${explanation}</p><p>${e(message3 || "请稍后重试。")}</p><button id="init-retry" class="btn primary" type="button">重新连接</button></section></main>`;
   $("#init-retry")?.addEventListener("click", onRetry);
 }
 var SESSION_RETRY;
@@ -1214,7 +1214,7 @@ async function withinTime(work, ms, signal, { stocked, patient = ms } = {}) {
   const request2 = new AbortController(), stop = () => request2.abort();
   if (signal?.aborted) stop();
   else signal?.addEventListener("abort", stop, { once: true });
-  let timer, giveUp;
+  let timer2, giveUp;
   const expired = new Promise((_, reject) => {
     giveUp = () => {
       reject(Object.assign(new Error("暂时无法连接网站，请检查网络后重试。"), { code: "NETWORK_UNAVAILABLE" }));
@@ -1224,12 +1224,12 @@ async function withinTime(work, ms, signal, { stocked, patient = ms } = {}) {
   let round = 0;
   const alive = () => {
     const mine2 = ++round;
-    clearTimeout(timer);
-    timer = setTimeout(!stocked ? giveUp : async () => {
+    clearTimeout(timer2);
+    timer2 = setTimeout(!stocked ? giveUp : async () => {
       const enough = await stocked();
       if (mine2 !== round) return;
       if (enough) giveUp();
-      else timer = setTimeout(giveUp, patient - ms);
+      else timer2 = setTimeout(giveUp, patient - ms);
     }, ms);
   };
   alive();
@@ -1237,7 +1237,7 @@ async function withinTime(work, ms, signal, { stocked, patient = ms } = {}) {
     return await Promise.race([work(request2.signal, alive), expired]);
   } finally {
     round++;
-    clearTimeout(timer);
+    clearTimeout(timer2);
     signal?.removeEventListener("abort", stop);
   }
 }
@@ -1416,7 +1416,7 @@ function idbTransaction(database, names, mode, callback) {
       tx = database.transaction(names, mode);
     }
     const keeper = keepTransactionAlive(tx, names[0]);
-    const timer = setTimeout(() => {
+    const timer2 = setTimeout(() => {
       keeper.stop();
       try {
         tx.abort();
@@ -1425,7 +1425,7 @@ function idbTransaction(database, names, mode, callback) {
     }, 1e4);
     const done3 = () => {
       keeper.stop();
-      clearTimeout(timer);
+      clearTimeout(timer2);
     };
     tx.oncomplete = () => {
       done3();
@@ -1942,7 +1942,7 @@ var init_notes = __esm({
     uuidPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
     hashPattern = /^[a-f0-9]{64}$/;
     isObject = (value) => value && typeof value === "object" && !Array.isArray(value);
-    fail = (message2, code) => Object.assign(new Error(message2), { code });
+    fail = (message3, code) => Object.assign(new Error(message3), { code });
     missing2 = () => fail("此记录尚未完整保存在本机，请联网读取一次。", "OFFLINE_CACHE_MISS");
     validDay = (value) => typeof value === "string" && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value + "T00:00:00Z")) && (/* @__PURE__ */ new Date(value + "T00:00:00Z")).toISOString().slice(0, 10) === value;
     timestamp = (value) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
@@ -2649,7 +2649,7 @@ function createConflictDecisions({
       return result;
     });
   }
-  async function review(captured, scope, active6, remote, message2, extra = {}) {
+  async function review(captured, scope, active6, remote, message3, extra = {}) {
     return transaction(captured, scope, active6, async (tx) => {
       const history2 = [...captured.conflict.remote_history || []];
       if (!history2.some((value) => stable(value) === stable(currentRemote(captured.conflict))))
@@ -2660,29 +2660,29 @@ function createConflictDecisions({
         review_local: captured.entity.local,
         review_remote: remote,
         needs_recompare: true,
-        resolution_message: message2,
+        resolution_message: message3,
         ...extra
       };
       await tx.put("conflicts", next);
       return next;
     });
   }
-  async function commit(captured, scope, active6, choice2, prepared, plan) {
+  async function commit(captured, scope, active6, choice2, prepared2, plan) {
     return transaction(captured, scope, active6, async (tx) => {
       const conflict = captured.conflict, resolutionId = uuid6();
       for (const operation3 of captured.operations)
         await tx.put("outbox", { ...operation3, status: "archived", archived_by: resolutionId });
       const entity = {
         ...captured.entity,
-        server: prepared.remote,
-        local: prepared.remote,
+        server: prepared2.remote,
+        local: prepared2.remote,
         dirty: false,
         conflict: null,
-        remote_missing: !prepared.remote
+        remote_missing: !prepared2.remote
       };
-      if (prepared.remote?.can_edit !== void 0) entity.api_server = prepared.remote;
+      if (prepared2.remote?.can_edit !== void 0) entity.api_server = prepared2.remote;
       await tx.put("entities", entity);
-      await rememberParents(tx, scope, prepared.groups || [], plan.operations);
+      await rememberParents(tx, scope, prepared2.groups || [], plan.operations);
       const stamp4 = new Date(now()).toISOString();
       const decisionProtocol = conflict.operation.protocol === 5 || conflict.operation.entity_type === "note_entry" && currentLocal(conflict)?.labels_version === 1 ? 5 : 3;
       const inputs = plan.operations.map((input) => ({
@@ -2722,7 +2722,7 @@ function createConflictDecisions({
         original_operation: conflict.original_operation || conflict.operation,
         operation: operation2,
         resolution,
-        resolution_remote: prepared.remote,
+        resolution_remote: prepared2.remote,
         resolution_message: plan.explanation || ""
       };
       await tx.put("conflicts", result);
@@ -2745,18 +2745,18 @@ function createConflictDecisions({
     checkSelection(captured, expected, canDispatch);
     if (stable(captured.entity.local) !== stable(currentLocal(captured.conflict)))
       return review(captured, scope, active6, currentRemote(captured.conflict), "本机已有后续修改，请核对新比较内容后再选择。");
-    const prepared = await prepare(captured.conflict, { assertActive: active6 });
+    const prepared2 = await prepare(captured.conflict, { assertActive: active6 });
     active6();
     const type = captured.conflict.operation.entity_type;
-    if (stable(remoteEvidence(prepared.remote, type)) !== stable(remoteEvidence(currentRemote(captured.conflict), type)))
-      return review(captured, scope, active6, prepared.remote, "线上刚有更新，请核对新比较内容后再选择。");
-    const selected = { ...captured.conflict, local: currentLocal(captured.conflict), remote: prepared.remote };
-    const plan = planConflictResolution({ conflict: selected, remote: prepared.remote, choice: choice2, groups: prepared.groups || [], uuid: uuid6 });
+    if (stable(remoteEvidence(prepared2.remote, type)) !== stable(remoteEvidence(currentRemote(captured.conflict), type)))
+      return review(captured, scope, active6, prepared2.remote, "线上刚有更新，请核对新比较内容后再选择。");
+    const selected = { ...captured.conflict, local: currentLocal(captured.conflict), remote: prepared2.remote };
+    const plan = planConflictResolution({ conflict: selected, remote: prepared2.remote, choice: choice2, groups: prepared2.groups || [], uuid: uuid6 });
     if (plan.mode === "blocked") return { ...captured.conflict, blocked: true, resolution_message: plan.explanation };
     if (choice2 === "use-local" && plan.mode === "copy" && !copyConfirmed)
-      return review(captured, scope, active6, prepared.remote, plan.explanation + "请明确选择另存本地副本。", { copy_required: true });
+      return review(captured, scope, active6, prepared2.remote, plan.explanation + "请明确选择另存本地副本。", { copy_required: true });
     active6();
-    return commit(captured, scope, active6, choice2, prepared, plan);
+    return commit(captured, scope, active6, choice2, prepared2, plan);
   }
   return { resolve };
 }
@@ -2788,7 +2788,7 @@ var init_conflict_decisions = __esm({
     own = (value, key) => Object.hasOwn(value, key);
     currentLocal = (row) => own(row, "review_local") ? row.review_local : row.local;
     currentRemote = (row) => own(row, "review_remote") ? row.review_remote : row.remote;
-    failure = (message2, code = "OFFLINE_CONFLICT_CHANGED") => Object.assign(new Error(message2), { code });
+    failure = (message3, code = "OFFLINE_CONFLICT_CHANGED") => Object.assign(new Error(message3), { code });
     canonical = (value) => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])) : value;
     stable = (value) => JSON.stringify(canonical(value));
   }
@@ -3155,10 +3155,10 @@ function createContext(options3) {
     if (claim && !await lease(scope)) throw new Error("Offline sync lease changed");
     checkScope2(scope);
     const controller = new AbortController();
-    let timer;
+    let timer2;
     try {
       const expired = new Promise((_, reject) => {
-        timer = setTimeout(() => {
+        timer2 = setTimeout(() => {
           controller.abort();
           reject(Object.assign(new Error("Offline request outcome is unknown"), { code: "OFFLINE_TIMEOUT" }));
         }, timeout);
@@ -3167,7 +3167,7 @@ function createContext(options3) {
       checkScope2(scope);
       return result;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(timer2);
     }
   }
   const readNetwork2 = (scope, path, opts = {}) => {
@@ -3454,12 +3454,12 @@ function processingMethods(context) {
           throw Object.assign(new Error("本机选择凭据不完整，原请求已保留。"), { status: 422, code: "OFFLINE_DECISION_EVIDENCE_MISSING" });
       }
       if (["unknown", "sending"].includes(operation2.status)) {
-        const checked3 = await reconcile(claimed);
-        if (checked3.result === "ack") return await acknowledge(claimed, checked3.remote);
-        if (checked3.result === "conflict") return conflicts.record({
+        const checked4 = await reconcile(claimed);
+        if (checked4.result === "ack") return await acknowledge(claimed, checked4.remote);
+        if (checked4.result === "conflict") return conflicts.record({
           operation: claimed,
-          remote: checked3.remote,
-          reason: deleted(checked3.remote) ? "deleted" : "version"
+          remote: checked4.remote,
+          reason: deleted(checked4.remote) ? "deleted" : "version"
         });
       }
       const sending = await update2(claimed, { status: "sending" });
@@ -3501,7 +3501,7 @@ async function dependenciesReady(context, operation2, rows2) {
 }
 function executionMethods(context) {
   const { getScope, lease, state: state2, list: list2, checkScope: checkScope2, process, db, leaseKey, owner: owner3, now, retryable, canDispatch, cooldown } = context;
-  let running = null;
+  let running2 = null;
   async function run() {
     const scope = getScope();
     if (!scope) return { phase: "paused", pending: 0 };
@@ -3550,10 +3550,10 @@ function executionMethods(context) {
     }
   }
   function drain() {
-    if (!running) running = run().finally(() => {
-      running = null;
+    if (!running2) running2 = run().finally(() => {
+      running2 = null;
     });
-    return running;
+    return running2;
   }
   async function resume(scope) {
     checkScope2(scope);
@@ -3638,11 +3638,11 @@ var init_outbox = __esm({
 });
 
 // web/offline/sync.mjs
-function fail2(code, message2, status) {
-  throw Object.assign(new Error(message2), { code, ...status ? { status } : {} });
+function fail2(code, message3, status) {
+  throw Object.assign(new Error(message3), { code, ...status ? { status } : {} });
 }
-function requireValue(condition, message2 = "工作台快照内容不完整，未覆盖本地数据。") {
-  if (!condition) fail2("OFFLINE_SNAPSHOT_INVALID", message2);
+function requireValue(condition, message3 = "工作台快照内容不完整，未覆盖本地数据。") {
+  if (!condition) fail2("OFFLINE_SNAPSHOT_INVALID", message3);
 }
 function day3(value) {
   requireValue(typeof value === "string" && datePattern.test(value));
@@ -3860,8 +3860,8 @@ async function readDates(dates, read2, concurrency) {
       const date2 = dates[next++];
       try {
         await read2(date2);
-      } catch (failure3) {
-        if (!error2 || failure3.code === "OFFLINE_SCOPE_CHANGED" || failure3.status === 429 && error2.code !== "OFFLINE_SCOPE_CHANGED") error2 = failure3;
+      } catch (failure4) {
+        if (!error2 || failure4.code === "OFFLINE_SCOPE_CHANGED" || failure4.status === 429 && error2.code !== "OFFLINE_SCOPE_CHANGED") error2 = failure4;
       }
     }
   }));
@@ -4013,11 +4013,11 @@ function createSnapshotSync({ db, request: request2, getScope, now = Date.now, c
     };
     window2?.addEventListener?.("online", refresh2);
     document2?.addEventListener?.("visibilitychange", refresh2);
-    const timer = setInterval2(refresh2, 3e5);
+    const timer2 = setInterval2(refresh2, 3e5);
     stopTriggers = () => {
       window2?.removeEventListener?.("online", refresh2);
       document2?.removeEventListener?.("visibilitychange", refresh2);
-      clearInterval2(timer);
+      clearInterval2(timer2);
     };
     refresh2();
     return stopTriggers;
@@ -4194,19 +4194,19 @@ async function applyBatch(context, scope, generation, initial, batch, historyDat
     await tx.put("meta", { key: initial.key, value: { ...gate.value, lease_token: null, lease_until: 0, retry_at: 0, failures: 0 } });
   });
 }
-async function failedAttempt(context, scope, generation, initial, failure3) {
+async function failedAttempt(context, scope, generation, initial, failure4) {
   if (context.getScope() !== scope || context.getGeneration() !== generation) return;
   await context.db.transaction(["meta"], "readwrite", async (tx) => {
     active3(context, scope, generation);
     const row = await tx.get("meta", initial.key);
     if (row?.value?.lease_token !== initial.token) return;
-    const failures = Math.min(5, (row.value.failures || 0) + 1), delay = Math.max(RETRY_MS * 2 ** (failures - 1), failure3.retryAfterMs || 0);
+    const failures = Math.min(5, (row.value.failures || 0) + 1), delay = Math.max(RETRY_MS * 2 ** (failures - 1), failure4.retryAfterMs || 0);
     await tx.put("meta", { key: initial.key, value: {
       ...row.value,
       lease_token: null,
       lease_until: 0,
       failures,
-      retry_at: Math.max(context.now() + Math.min(delay, 36e5), failure3.rateLimitedUntil || 0)
+      retry_at: Math.max(context.now() + Math.min(delay, 36e5), failure4.rateLimitedUntil || 0)
     } });
   });
 }
@@ -4224,10 +4224,10 @@ async function pullWindow(context, { historyDate: historyDate2 } = {}) {
     active3(context, scope, generation);
     await applyBatch(context, scope, generation, initial, batch, historyDate2);
     return { status: "synced", scope, remaining_dates: 0, history_incomplete: true, coverage: batch.coverage };
-  } catch (failure3) {
-    await failedAttempt(context, scope, generation, initial, failure3).catch(() => {
+  } catch (failure4) {
+    await failedAttempt(context, scope, generation, initial, failure4).catch(() => {
     });
-    throw failure3;
+    throw failure4;
   }
 }
 function createWindowSnapshotSync({
@@ -4260,9 +4260,9 @@ var init_window_sync = __esm({
     RETRY_MS = 5 * 60 * 1e3, LEASE_MS = 12e4;
     legacy = ["snapshot", "snapshot-v2", "snapshot-progress", "snapshot-v2-progress"];
     same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    error = (code, message2) => Object.assign(new Error(message2), { code });
-    check = (condition, message2 = "近期离线快照不完整，原本机内容已保留。") => {
-      if (!condition) throw error("OFFLINE_SNAPSHOT_INVALID", message2);
+    error = (code, message3) => Object.assign(new Error(message3), { code });
+    check = (condition, message3 = "近期离线快照不完整，原本机内容已保留。") => {
+      if (!condition) throw error("OFFLINE_SNAPSHOT_INVALID", message3);
     };
     date = (value) => typeof value === "string" && /^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value + "T00:00:00Z")) && (/* @__PURE__ */ new Date(value + "T00:00:00Z")).toISOString().slice(0, 10) === value;
     inside = (value, coverage) => typeof value === "string" && value >= coverage.from && value <= coverage.to;
@@ -4706,7 +4706,7 @@ var init_note_mutations = __esm({
     init_db();
     init_document();
     uuid2 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
-    failure2 = (message2, code = "OFFLINE_INVALID_MUTATION") => Object.assign(new Error(message2), { code, localNotSaved: true });
+    failure2 = (message3, code = "OFFLINE_INVALID_MUTATION") => Object.assign(new Error(message3), { code, localNotSaved: true });
   }
 });
 
@@ -5108,17 +5108,69 @@ async function clearPendingFork(tx, snapshot, draftOwner2, followingOwner) {
   const saved = await tx.get("meta", key);
   if (saved?.data?.phase === "saving" && !saved.confirmed_put && samePendingOperation(saved.data.pending, fork.data.pending)) await tx.delete("meta", forkKey);
 }
-function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.now, draftOwner: draftOwner2 = crypto.randomUUID() }) {
-  const pending = /* @__PURE__ */ new Set();
+async function dropSnapshots({ db, getScope, getGeneration }, snapshots) {
+  const owner3 = getScope(), generation = getGeneration();
+  if (!owner3 || !snapshots.length) return 0;
+  return db.transaction(["meta"], "readwrite", async (tx) => {
+    let removed4 = 0;
+    for (const snapshot of snapshots) {
+      if (owner3 !== getScope() || generation !== getGeneration()) throw new Error("草稿身份范围已变化。");
+      if (snapshot?.scope !== owner3 || !["legacy", "note_entry"].includes(snapshot.draft_kind)) continue;
+      const current4 = await tx.get("meta", snapshot.key);
+      if (current4 && JSON.stringify(current4) === JSON.stringify(snapshot)) {
+        await tx.delete("meta", snapshot.key);
+        removed4++;
+      }
+    }
+    return removed4;
+  });
+}
+function holdOwner(locks, mine2, owner3) {
+  mine2.add(owner3);
+  try {
+    void locks?.request?.(OWNER_LOCK + owner3, () => new Promise(() => {
+    }))?.catch?.(() => {
+    });
+  } catch {
+  }
+  return owner3;
+}
+async function liveOwners(locks, mine2) {
+  const owners = new Set(mine2);
+  if (typeof locks?.query !== "function") return { owners, complete: false };
+  try {
+    const { held: held2 = [], pending = [] } = await locks.query();
+    for (const { name } of [...held2, ...pending]) if (typeof name === "string" && name.startsWith(OWNER_LOCK)) owners.add(name.slice(OWNER_LOCK.length));
+    return { owners, complete: true };
+  } catch {
+    return { owners, complete: false };
+  }
+}
+async function confirmedKeys(rows2, actor) {
+  const keys2 = /* @__PURE__ */ new Set();
+  if (!actor) return keys2;
+  for (const row of rows2) if (row?.draft_kind === "note_entry" && row.confirmed_put && !await needsRecovery(row, actor)) keys2.add(row.key);
+  return keys2;
+}
+function createDraftJournal({
+  db,
+  getScope,
+  getGeneration = () => 0,
+  now = Date.now,
+  draftOwner: draftOwner2 = crypto.randomUUID(),
+  locks = globalThis.navigator?.locks
+}) {
+  const pending = /* @__PURE__ */ new Set(), mine2 = /* @__PURE__ */ new Set(), hold = (owner3) => holdOwner(locks, mine2, owner3);
+  hold(draftOwner2);
   let followingOwner;
   let writes = Promise.resolve();
   async function write2(rows2, previous) {
     const owner3 = getScope(), generation = getGeneration();
     if (!owner3) return;
-    const prepared = await Promise.all(rows2.map((row) => prepareDraft(
+    const prepared2 = await Promise.all(rows2.map((row) => prepareDraft(
       row,
       owner3,
-      separateEdit(row) ? followingOwner ??= crypto.randomUUID() : draftOwner2
+      separateEdit(row) ? followingOwner ??= hold(crypto.randomUUID()) : draftOwner2
     )));
     await previous;
     const active6 = () => {
@@ -5127,7 +5179,7 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
     };
     await db.transaction(["meta"], "readwrite", async (tx) => {
       active6();
-      for (const { snapshot, recovered, deletionHash } of prepared) {
+      for (const { snapshot, recovered, deletionHash } of prepared2) {
         const { key, data: row } = snapshot;
         if (row.kind === "note_entry" && unresolved(row) && recovered && typeof recovered.key === "string" && typeof recovered.write_id === "string") {
           const source = await tx.get("meta", recovered.key), original = source?.data;
@@ -5173,12 +5225,24 @@ function createDraftJournal({ db, getScope, getGeneration = () => 0, now = Date.
   const tools2 = { db, getScope, getGeneration, pending, draftOwner: draftOwner2 };
   const purgeVerified = (snapshots, tombstones, stillActive) => purgeVerifiedDrafts(tools2, snapshots, tombstones, stillActive);
   const purgeUserDeleted = (raw, snapshots, value, stillActive) => purgeUserDeletedDrafts(tools2, raw, snapshots, value, stillActive);
-  const discardUnsent = (raw) => discardUnsentDraft(tools2, raw);
-  const discardSelected = (snapshot) => discardSelectedDraft(tools2, snapshot);
+  const discardUnsent = (raw) => discardUnsentDraft(tools2, raw), discardSelected = (snapshot) => discardSelectedDraft(tools2, snapshot);
   const confirm2 = (proof, actor, stillActive) => track(confirmPut(tools2, records, proof, actor, stillActive));
-  return { capture, list: list2, records, confirmPut: confirm2, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, flush: () => Promise.all([...pending]) };
+  return {
+    capture,
+    list: list2,
+    records,
+    confirmPut: confirm2,
+    purgeVerified,
+    purgeUserDeleted,
+    discardUnsent,
+    discardSelected,
+    confirmedKeys,
+    dropSnapshots: (snapshots) => dropSnapshots(tools2, snapshots),
+    liveOwners: () => liveOwners(locks, mine2),
+    flush: () => Promise.all([...pending])
+  };
 }
-var fields, unresolved, noteDigest, saveIdPattern, sameLabels, sourceStamp, validStamp, eligible, uncertainPut, pendingContinuation, linkStamp;
+var fields, unresolved, noteDigest, saveIdPattern, sameLabels, sourceStamp, validStamp, eligible, uncertainPut, pendingContinuation, linkStamp, OWNER_LOCK;
 var init_drafts = __esm({
   "web/offline/drafts.mjs"() {
     init_db();
@@ -5219,6 +5283,7 @@ var init_drafts = __esm({
     uncertainPut = (row) => row.phase === "unknown" && row.pending?.kind === "put" && row.pending.uncertain === true && saveIdPattern.test(row.pending.saveId) && typeof row.pending.text === "string" && Array.isArray(row.labels) && Number.isSafeInteger(row.pending.version) && row.pending.version >= 0 && (row.version === row.pending.version || row.version === row.pending.version + 1);
     pendingContinuation = (row) => uncertainPut(row) && row.draft !== row.pending.text;
     linkStamp = (actor, child, parent) => digest2(JSON.stringify(["recovered_from", actor, child.scope, child.key, child.write_id, child.data, parent]));
+    OWNER_LOCK = "haoduoyu-notes-draft:";
   }
 });
 
@@ -5410,14 +5475,14 @@ function checkedInput(raw, kind, createId) {
   const body4 = structuredClone(raw || {});
   if (!body4.save_id) body4.save_id = createId();
   const fields4 = ["title", "position", "version", "save_id", ...kind === "notes" ? ["group_id", "body"] : []];
-  const plain2 = (value) => typeof value === "string" && value.isWellFormed() && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value);
+  const plain3 = (value) => typeof value === "string" && value.isWellFormed() && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value);
   const invalid4 = () => {
     throw Object.assign(fail3("备忘录字段无效，输入仍保留。"), { status: 400 });
   };
-  if (Object.keys(body4).sort().join(",") !== fields4.sort().join(",") || !uuid4.test(body4.save_id) || !Number.isSafeInteger(body4.version) || body4.version < 0 || body4.version >= Number.MAX_SAFE_INTEGER || !Number.isSafeInteger(body4.position) || body4.position < 0 || body4.position > 1e6 || !plain2(body4.title) || !body4.title.trim() || [...body4.title.trim()].length > 120 || /[\r\n\t]/.test(body4.title)) invalid4();
+  if (Object.keys(body4).sort().join(",") !== fields4.sort().join(",") || !uuid4.test(body4.save_id) || !Number.isSafeInteger(body4.version) || body4.version < 0 || body4.version >= Number.MAX_SAFE_INTEGER || !Number.isSafeInteger(body4.position) || body4.position < 0 || body4.position > 1e6 || !plain3(body4.title) || !body4.title.trim() || [...body4.title.trim()].length > 120 || /[\r\n\t]/.test(body4.title)) invalid4();
   body4.title = body4.title.trim();
   if (kind === "notes") {
-    if (!uuid4.test(body4.group_id) || !plain2(body4.body)) invalid4();
+    if (!uuid4.test(body4.group_id) || !plain3(body4.body)) invalid4();
     body4.body = body4.body.replace(/\r\n?/g, "\n");
     if (new TextEncoder().encode(body4.body).length > 65536) invalid4();
   }
@@ -5565,7 +5630,7 @@ var init_memos = __esm({
     init_document();
     uuid4 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
     active4 = (value) => !["archived", "acked"].includes(value.status);
-    fail3 = (message2, code = "OFFLINE_MEMO_INVALID") => Object.assign(new Error(message2), { code });
+    fail3 = (message3, code = "OFFLINE_MEMO_INVALID") => Object.assign(new Error(message3), { code });
     keyFor = (scope, kind, id2) => entityKey(scope, (kind === "notes" ? "memo-note:" : "memo-group:") + id2);
     fields3 = ["id", "title", "position", "version", "change_seq", "created_at", "updated_at", "deleted_at", "group_id", "body"];
   }
@@ -5582,15 +5647,15 @@ async function scopeProbe(context, options3 = {}) {
   }
 }
 async function orStock(context, flight, hasStock) {
-  let timer;
+  let timer2;
   const late = new Promise((resolve) => {
-    timer = setTimeout(resolve, Math.max(0, (flight.began ?? context.now()) + PAGE_WAIT_MS - context.now()), LATE);
+    timer2 = setTimeout(resolve, Math.max(0, (flight.began ?? context.now()) + PAGE_WAIT_MS - context.now()), LATE);
   });
   let first;
   try {
     first = await Promise.race([flight, late]);
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer2);
   }
   if (first !== LATE) return first;
   flight.catch(() => {
@@ -5615,17 +5680,17 @@ async function identityProbe(context, path, options3 = {}) {
   const abort = () => controller.abort(external2.reason);
   if (external2?.aborted) abort();
   else external2?.addEventListener("abort", abort, { once: true });
-  let timer;
+  let timer2;
   try {
     const expired = new Promise((_, reject) => {
-      timer = setTimeout(() => {
+      timer2 = setTimeout(() => {
         reject(fail4("身份范围核实暂未完成，本机内容已保留。", "OFFLINE_NETWORK"));
         controller.abort();
       }, PATIENT_PROBE_MS);
     });
     return await Promise.race([context.request(path, { ...options3, signal: controller.signal }), expired]);
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer2);
     external2?.removeEventListener("abort", abort);
   }
 }
@@ -6392,8 +6457,8 @@ function lifecycleActions(context) {
     window2?.addEventListener("haoduoyu:sync-request", sync);
     window2?.addEventListener("offline", offline);
     document2?.addEventListener("visibilitychange", sync);
-    const timer = setInterval(sync, context.windowedSnapshot ? WINDOW_REFRESH_MS : 3e5);
-    timer?.unref?.();
+    const timer2 = setInterval(sync, context.windowedSnapshot ? WINDOW_REFRESH_MS : 3e5);
+    timer2?.unref?.();
     if (BroadcastChannel) {
       context.channel = new BroadcastChannel("haoduoyu-offline-status-v1");
       context.channel.onmessage = (event) => {
@@ -6404,7 +6469,7 @@ function lifecycleActions(context) {
       context.stopped = true;
       clearTimeout(context.timer);
       clearTimeout(context.historyTimer);
-      clearInterval(timer);
+      clearInterval(timer2);
       context.channel?.close();
       context.channel = null;
       window2?.removeEventListener("online", online);
@@ -6425,14 +6490,14 @@ function lifecycleActions(context) {
 async function readTodoMonthSnapshot(context, month) {
   if (!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) || month.startsWith("0000")) return null;
   if (context.syncFlight) {
-    let timer;
+    let timer2;
     const completed = await Promise.race([
       context.syncFlight.then(() => true),
       new Promise((resolve) => {
-        timer = setTimeout(() => resolve(false), 5e3);
+        timer2 = setTimeout(() => resolve(false), 5e3);
       })
     ]);
-    clearTimeout(timer);
+    clearTimeout(timer2);
     if (!completed) return null;
   }
   const owner3 = context.state.scope, generation = context.generation;
@@ -6610,6 +6675,11 @@ function createOfflineRuntime(options3) {
     discardSelectedDraft: drafts.discardSelected,
     confirmRecoveredPut: drafts.confirmPut,
     flushDrafts: drafts.flush,
+    dropDraftSnapshots: drafts.dropSnapshots,
+    liveDraftOwners: drafts.liveOwners,
+    confirmedDraftKeys: drafts.confirmedKeys,
+    // 离线队列里这条碎碎念还有没发完或有冲突的修改：交给队列，别另外再传一遍。
+    noteQueueBusy: async (id2) => !await todoSettled(context, "note-entry", id2),
     verifyDraftScope: context.verifyScope,
     subscribe(callback) {
       context.listeners.add(callback);
@@ -6687,7 +6757,7 @@ var init_runtime = __esm({
     scopePattern = /^[a-f0-9]{64}$/;
     uuidPattern5 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
     networkFailure = (error2) => error2?.code === "NETWORK_UNAVAILABLE" || error2?.code === "OFFLINE_NETWORK";
-    fail4 = (message2, code) => Object.assign(new Error(message2), { code });
+    fail4 = (message3, code) => Object.assign(new Error(message3), { code });
     today = (now) => new Date(now() + 8 * 36e5).toISOString().slice(0, 10);
     offlineError = () => fail4("当前离线，此操作需联网；输入内容已保留。", "OFFLINE_NETWORK");
     SCOPE_INDEX = "/workbench-snapshot/index", SCOPE_ONLY = "/workbench-snapshot/scope";
@@ -6805,14 +6875,14 @@ async function touchSubmit(event, submit) {
     return;
   }
   submissions.add(form);
-  const button3 = event.submitter;
-  button3?.setAttribute("data-touch-busy", "");
+  const button4 = event.submitter;
+  button4?.setAttribute("data-touch-busy", "");
   haptic();
   try {
     await submit(event);
   } finally {
     submissions.delete(form);
-    button3?.removeAttribute("data-touch-busy");
+    button4?.removeAttribute("data-touch-busy");
   }
 }
 var matches2, touchMode, standaloneTouch, reduced, vibrationKey, pressTargets, currentTransition, pendingTouchRequests, progressTimer, submissions;
@@ -6901,8 +6971,8 @@ function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedir
     closeModal();
     sessionEnded();
   }
-  const message2 = ownerOnly ? "这个操作只有网站所有者能用。" : payload.error?.message || (response.status === 409 ? "记录已更新，请刷新后重新编辑。" : "操作失败，请稍后重试。");
-  const error2 = new Error(message2);
+  const message3 = ownerOnly ? "这个操作只有网站所有者能用。" : payload.error?.message || (response.status === 409 ? "记录已更新，请刷新后重新编辑。" : "操作失败，请稍后重试。");
+  const error2 = new Error(message3);
   error2.status = response.status;
   error2.code = payload.error?.code;
   if (error2.code === "OPENAI_REVIEW_IN_FLIGHT" && typeof payload.error?.run_id === "string") error2.run_id = payload.error.run_id;
@@ -6967,9 +7037,9 @@ function api(path, options3 = {}) {
 }
 function callSite(path, { beforeSession = false, ...options3 } = {}) {
   if (runtime.booting && !beforeSession) {
-    return canQueueEarly(path, options3, state.me?.id).then((queued) => {
-      const send2 = () => callSite(path, { ...options3, beforeSession: queued });
-      return queued ? send2() : afterBooting(send2);
+    return canQueueEarly(path, options3, state.me?.id).then((queued2) => {
+      const send2 = () => callSite(path, { ...options3, beforeSession: queued2 });
+      return queued2 ? send2() : afterBooting(send2);
     });
   }
   const epoch = runtime.sessionEpoch, identity5 = state.me?.id ?? null;
@@ -7751,9 +7821,9 @@ async function confirmCommand(day11, proposal) {
     hooks.consume?.(day11, smart.sentence);
     Object.assign(smart, { status: "done", busy: false, proposal: null, rows: null, done: result });
     hooks.refresh?.();
-    const shown2 = smart.sequence;
+    const shown3 = smart.sequence;
     setTimeout(() => {
-      if (smart.sequence === shown2 && smart.status === "done") {
+      if (smart.sequence === shown3 && smart.status === "done") {
         clearSmartTodo();
         hooks?.repaint();
       }
@@ -7836,7 +7906,7 @@ function paintSmartTodo(root3, day11) {
     if (tip) parts2.push(el("p", "todo-smart-hint", tip));
   } else parts2.push(el("p", "todo-smart-error", `${smart.error}，可以按原文添加。`));
   if (smart.error && smart.status === "ready") parts2.push(el("p", "todo-smart-error", smart.error));
-  const actions2 = el("div", "todo-smart-actions"), button3 = (label, className, run) => {
+  const actions2 = el("div", "todo-smart-actions"), button4 = (label, className, run) => {
     const node4 = el("button", className, label);
     node4.type = "button";
     node4.disabled = smart.busy;
@@ -7845,8 +7915,8 @@ function paintSmartTodo(root3, day11) {
   };
   const command = smart.proposal?.kind === "command";
   if (smart.status === "done") {
-    if (smart.done?.undo) button3(smart.busy ? "正在撤销…" : "撤销", "btn text", () => void undoCommand());
-    button3("关闭", "btn text", () => {
+    if (smart.done?.undo) button4(smart.busy ? "正在撤销…" : "撤销", "btn text", () => void undoCommand());
+    button4("关闭", "btn text", () => {
       clearSmartTodo();
       hooks?.repaint();
     });
@@ -7854,9 +7924,9 @@ function paintSmartTodo(root3, day11) {
     row.replaceChildren(...parts2);
     return;
   }
-  if (smart.status === "ready") button3(smart.busy ? command ? "正在处理…" : "正在添加…" : "确认", "btn primary", () => void confirmSmartTodo(day11));
-  if (smart.status !== "reading") button3("按原文添加", "btn text", () => void plainSmartTodo(day11));
-  button3("取消", "btn text", () => {
+  if (smart.status === "ready") button4(smart.busy ? command ? "正在处理…" : "正在添加…" : "确认", "btn primary", () => void confirmSmartTodo(day11));
+  if (smart.status !== "reading") button4("按原文添加", "btn text", () => void plainSmartTodo(day11));
+  button4("取消", "btn text", () => {
     clearSmartTodo();
     hooks?.repaint();
   });
@@ -8210,9 +8280,9 @@ function paintFutureList() {
   const v = current(), root3 = $("#todo-future");
   if (!root3) return;
   root3.hidden = !visible();
-  const input = $("#todo-future-text", root3), button3 = $("#todo-future-form button", root3), status = $("#todo-future-status", root3), error2 = $("#todo-future-error", root3), list2 = $("#todo-future-items", root3);
+  const input = $("#todo-future-text", root3), button4 = $("#todo-future-form button", root3), status = $("#todo-future-status", root3), error2 = $("#todo-future-error", root3), list2 = $("#todo-future-items", root3);
   if (input && document.activeElement !== input && input.value !== v.draft) input.value = v.draft;
-  if (button3) button3.disabled = v.pending;
+  if (button4) button4.disabled = v.pending;
   if (status) status.textContent = v.notice || (v.loading && !v.loaded ? "" : v.loaded && v.items.length === 0 ? "还没有" : "");
   if (error2) error2.textContent = v.error;
   const live4 = document.activeElement;
@@ -8399,8 +8469,8 @@ async function planFutureMove(row, date2, { checkReady, move, readSource, readDa
   return result.state === "retryable" ? { state: "unknown" } : result;
 }
 function timedNetwork(path, options3 = {}) {
-  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), options3.method ? 12e3 : 3e4);
-  return apiNetwork(path, { ...options3, signal: controller.signal }).finally(() => clearTimeout(timer));
+  const controller = new AbortController(), timer2 = setTimeout(() => controller.abort(), options3.method ? 12e3 : 3e4);
+  return apiNetwork(path, { ...options3, signal: controller.signal }).finally(() => clearTimeout(timer2));
 }
 function formatMovedDate(date2) {
   const [, month, day11] = date2.split("-");
@@ -8586,8 +8656,8 @@ async function addOne(proposal) {
 async function addMeta(id2, change3, key) {
   const v = current(), live4 = () => v.owner === key && owner() === key, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   let last2 = null;
-  for (let attempt = 0; attempt < 10; attempt++) {
-    if (attempt) await wait(Math.min(400 * attempt, 2e3));
+  for (let attempt2 = 0; attempt2 < 10; attempt2++) {
+    if (attempt2) await wait(Math.min(400 * attempt2, 2e3));
     const row = v.items.find((x) => x.id === id2);
     if (!row || !live4()) return;
     try {
@@ -8778,15 +8848,15 @@ async function addUnscheduledTodoExtra(el3) {
     v.items = [...v.items.filter((x) => x.id !== made.id), { ...made, completed: true, period: group.current }];
     await addMeta(made.id, { period: group.current }, key);
     const pause2 = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt2 = 0; ; attempt2++) {
       const latest2 = await api("/unscheduled-todos/" + encodeURIComponent(made.id));
       try {
         const row = await api("/unscheduled-todos/" + encodeURIComponent(made.id), { method: "PATCH", body: { completed: true, version: latest2.version } });
         if (v.owner === key && owner() === key) v.items = v.items.map((x) => x.id === row.id ? row : x);
         break;
       } catch (error2) {
-        if (attempt >= 5 || !transient(error2)) throw error2;
-        await pause2(500 * (attempt + 1));
+        if (attempt2 >= 5 || !transient(error2)) throw error2;
+        await pause2(500 * (attempt2 + 1));
       }
     }
     const todo = await api("/todos", { method: "POST", body: { id: crypto.randomUUID(), date: today2, text: group.text } });
@@ -8851,7 +8921,7 @@ var init_unscheduled_todos = __esm({
     GROUP_NAME = Object.fromEntries(ADD_CHOICES);
     bridge = null;
     FUTURE_DAY = { date: FUTURE_SCOPE };
-    done = (v, typed, message2) => {
+    done = (v, typed, message3) => {
       if (v.draft.trim() === typed) {
         v.draft = "";
         v.newPeriod = "none";
@@ -8860,9 +8930,9 @@ var init_unscheduled_todos = __esm({
       }
       const input = $("#todo-future-text");
       if (input && input.value.trim() === typed) input.value = "";
-      if (message2) {
-        v.notice = message2;
-        toast(message2);
+      if (message3) {
+        v.notice = message3;
+        toast(message3);
       }
     };
     futureHooks = {
@@ -9155,8 +9225,8 @@ var init_components = __esm({
 });
 
 // src/lib/errors.mjs
-function fail5(status, code, message2) {
-  throw Object.assign(new Error(message2), { status, code });
+function fail5(status, code, message3) {
+  throw Object.assign(new Error(message3), { status, code });
 }
 var init_errors = __esm({
   "src/lib/errors.mjs"() {
@@ -9209,7 +9279,7 @@ var invalid3, unsupported, hasAccountProfileInput, hasAccountProfileValue;
 var init_account_profiles = __esm({
   "src/account-profiles.mjs"() {
     init_errors();
-    invalid3 = (message2) => fail5(400, "VALIDATION_ERROR", message2);
+    invalid3 = (message3) => fail5(400, "VALIDATION_ERROR", message3);
     unsupported = () => invalid3("请粘贴今日头条、知乎或微信公众号的公开主页链接，文章和后台链接不能作为账号主页");
     hasAccountProfileInput = (body4) => Object.hasOwn(body4, "profile_url");
     hasAccountProfileValue = (body4) => hasAccountProfileInput(body4) && body4.profile_url !== "" && body4.profile_url !== null;
@@ -9491,8 +9561,8 @@ function todoMonthSeed(month, snapshot, loaded2) {
   }
   return days2;
 }
-async function loadTodoMonth(snapshot, controller, expired, deps) {
-  const { monthDays, seed, active: active6, now, limits, isCurrent, changed: changed4 } = deps;
+async function loadTodoMonth(snapshot, controller, expired, deps2) {
+  const { monthDays, seed, active: active6, now, limits, isCurrent, changed: changed4 } = deps2;
   const valid3 = () => snapshot.controller === controller && !controller.signal.aborted && active6(snapshot.owner);
   const count3 = monthDays(snapshot.month);
   const dates = Array.from({ length: count3 }, (_, i) => `${snapshot.month}-${String(i + 1).padStart(2, "0")}`);
@@ -9512,7 +9582,7 @@ async function loadTodoMonth(snapshot, controller, expired, deps) {
       const context = { controller, pending: /* @__PURE__ */ new Map() };
       const results = await Promise.allSettled(batch.map(async (date2) => {
         const revision2 = revisions.get(date2) || 0;
-        const value = await deps.read(date2, context);
+        const value = await deps2.read(date2, context);
         if (!Array.isArray(value?.items)) throw new Error("月记录读取不完整，请重试");
         if (valid3()) {
           if ((snapshot.revisions.get(date2) || 0) === revision2) snapshot.days.set(date2, value.items);
@@ -9521,21 +9591,21 @@ async function loadTodoMonth(snapshot, controller, expired, deps) {
         return value;
       }));
       if (!valid3()) return;
-      let failure3;
+      let failure4;
       for (let i = 0; i < results.length; i++) {
         const result = results[i];
         if (result.status === "rejected") {
           const error2 = result.reason || new Error("月记录读取失败，请重试");
-          if (!failure3 || error2?.status === 429 && (failure3.status !== 429 || (error2.retryAfterMs || 6e4) > (failure3.retryAfterMs || 6e4))) failure3 = error2;
+          if (!failure4 || error2?.status === 429 && (failure4.status !== 429 || (error2.retryAfterMs || 6e4) > (failure4.retryAfterMs || 6e4))) failure4 = error2;
         }
       }
-      if (failure3) {
-        if (failure3.status === 429) {
-          const deadline = Math.min(Number.MAX_SAFE_INTEGER - 1, now() + (failure3.retryAfterMs || 6e4));
+      if (failure4) {
+        if (failure4.status === 429) {
+          const deadline = Math.min(Number.MAX_SAFE_INTEGER - 1, now() + (failure4.retryAfterMs || 6e4));
           limits.cooldown = Math.max(limits.cooldown, deadline);
           snapshot.retryAt = Math.max(snapshot.retryAt, deadline);
         }
-        snapshot.error = failure3.message || "月记录读取失败，请重试";
+        snapshot.error = failure4.message || "月记录读取失败，请重试";
         break;
       }
     }
@@ -9741,11 +9811,11 @@ function syncTemplateForm(root3, id2, value, pending) {
   if (!input) return;
   if (input.value !== value) input.value = value;
   input.readOnly = pending;
-  const button3 = $("button[type=submit]", input.form);
-  if (button3) {
-    button3.disabled = pending;
-    if (id2 !== "#todo-template-text") button3.textContent = "保存";
-    button3.setAttribute("aria-busy", String(pending));
+  const button4 = $("button[type=submit]", input.form);
+  if (button4) {
+    button4.disabled = pending;
+    if (id2 !== "#todo-template-text") button4.textContent = "保存";
+    button4.setAttribute("aria-busy", String(pending));
   }
 }
 function paintTodoTemplates() {
@@ -10043,19 +10113,19 @@ function openTodoCount({ id: id2, date: date2, owner: owner3 }) {
 }
 async function submitTodoCount({ form, data: data3 }) {
   const target = data3.open ? null : Number(data3.target);
-  const message2 = form.querySelector(".form-message"), button3 = form.querySelector("button[type=submit]");
+  const message3 = form.querySelector(".form-message"), button4 = form.querySelector("button[type=submit]");
   if (target !== null && (!Number.isInteger(target) || target < 1 || target > TODO_COUNT_MAX)) {
-    message2.textContent = `请填 1 到 ${TODO_COUNT_MAX} 之间的整数，或勾选“不限次数”`;
+    message3.textContent = `请填 1 到 ${TODO_COUNT_MAX} 之间的整数，或勾选“不限次数”`;
     return;
   }
-  if (button3.disabled) return;
-  button3.disabled = true;
-  message2.textContent = "";
+  if (button4.disabled) return;
+  button4.disabled = true;
+  message3.textContent = "";
   const saved = await changeTodoCount({ id: form.dataset.id, date: form.dataset.date, owner: form.dataset.owner }, "set", target);
   if (saved) closeModal();
   else {
-    button3.disabled = false;
-    message2.textContent = "没有保存，请重试";
+    button4.disabled = false;
+    message3.textContent = "没有保存，请重试";
   }
 }
 function readNote(node4) {
@@ -10079,8 +10149,8 @@ function placeNoteCaret(node4) {
 }
 function rememberNote(node4) {
   const text = readNote(node4);
-  const shown2 = node4.isContentEditable ? node4.textContent : node4.value;
-  if (shown2 !== text) {
+  const shown3 = node4.isContentEditable ? node4.textContent : node4.value;
+  if (shown3 !== text) {
     if (node4.isContentEditable) node4.textContent = text;
     else node4.value = text;
     placeNoteCaret(node4);
@@ -10321,23 +10391,23 @@ function saveDailyTodoNote(day11, item, owner3) {
   draft3.save = storeDailyTodoNote(day11, item, owner3, draft3, draft3.text);
   return draft3.save;
 }
-async function commitTodoNote(input, { retry = false } = {}) {
+async function commitTodoNote(input, { retry: retry2 = false } = {}) {
   if (input?.dataset?.future === "1") return commitFutureNote(input);
   if (todoRepainting()) return;
   const context = todoActionContext({ id: input.dataset.id, date: input.dataset.date });
   if (!context || context.day.noteEdit?.id !== context.item.id) return;
   const { day: day11, item, owner: owner3 } = context;
   rememberNote(input);
-  if (day11.noteEdit.error && !retry) return;
+  if (day11.noteEdit.error && !retry2) return;
   if (await saveDailyTodoNote(day11, item, owner3) && todoSessionActive(owner3)) paintTodos();
 }
 async function submitTodoNote({ form, data: data3 }) {
   const context = todoActionContext({ id: form.dataset.id, date: form.dataset.date, owner: form.dataset.owner });
   if (!context) return;
-  const button3 = form.querySelector("button[type=submit]"), message2 = form.querySelector(".form-message");
-  if (button3.disabled) return;
-  button3.disabled = true;
-  message2.textContent = "";
+  const button4 = form.querySelector("button[type=submit]"), message3 = form.querySelector(".form-message");
+  if (button4.disabled) return;
+  button4.disabled = true;
+  message3.textContent = "";
   try {
     const saved = await api(`/todos/${encodeURIComponent(context.item.id)}/note`, {
       method: "PATCH",
@@ -10350,9 +10420,9 @@ async function submitTodoNote({ form, data: data3 }) {
     paintTodos();
     await loadTodos();
   } catch (error2) {
-    message2.textContent = error2.status === 404 ? "这项待办可能仍在同步，请稍后重试；备注内容已保留。" : error2.message || "保存失败，请重试";
+    message3.textContent = error2.status === 404 ? "这项待办可能仍在同步，请稍后重试；备注内容已保留。" : error2.message || "保存失败，请重试";
   } finally {
-    button3.disabled = false;
+    button4.disabled = false;
   }
 }
 function textTarget({ id: id2, date: date2, owner: owner3, future }) {
@@ -10400,25 +10470,25 @@ async function sendText({ id: id2, text, base, type, latest: latest2, active: ac
 }
 async function submitTodoText({ form, data: data3 }) {
   const options3 = { ...form.dataset }, target = textTarget(options3);
-  const message2 = form.querySelector(".form-message"), button3 = form.querySelector("button[type=submit]");
+  const message3 = form.querySelector(".form-message"), button4 = form.querySelector("button[type=submit]");
   const text = String(data3.text ?? "").replace(/\r?\n/g, " ").trim();
   if (!target) {
-    message2.textContent = "这项待办暂时不能修改，请稍后再试。";
+    message3.textContent = "这项待办暂时不能修改，请稍后再试。";
     return;
   }
   if (!text || text.length > 500) {
-    message2.textContent = "待办内容需要 1 至 500 个字";
+    message3.textContent = "待办内容需要 1 至 500 个字";
     return;
   }
-  if (button3.disabled) return;
+  if (button4.disabled) return;
   const { item } = target, future = options3.future === "1", base = form.dataset.base;
   if (text === item.text) {
     closeModal();
     return;
   }
   const owner3 = target.owner, active6 = () => future || todoSessionActive(owner3);
-  button3.disabled = true;
-  message2.textContent = "";
+  button4.disabled = true;
+  message3.textContent = "";
   try {
     const saved = await sendText({
       id: item.id,
@@ -10441,16 +10511,16 @@ async function submitTodoText({ form, data: data3 }) {
     }
     if (saved.changedElsewhere) {
       form.dataset.base = row.text;
-      message2.textContent = `这项待办刚在别处改成了「${row.text}」。你写的还在框里，再点保存会用你的版本。`;
+      message3.textContent = `这项待办刚在别处改成了「${row.text}」。你写的还在框里，再点保存会用你的版本。`;
       return;
     }
     await rememberSavedNote(future ? "unscheduled_todo" : "todo", row);
     closeModal();
   } catch (error2) {
     if (isRequestAbort(error2)) return;
-    message2.textContent = error2.status === 404 ? "这项待办可能仍在同步，请稍后重试；你写的内容已保留。" : noteConflict(error2) ? "这项待办正在别处更新，还没存上，内容已保留。稍后再点保存。" : error2.message || "保存失败，请重试";
+    message3.textContent = error2.status === 404 ? "这项待办可能仍在同步，请稍后重试；你写的内容已保留。" : noteConflict(error2) ? "这项待办正在别处更新，还没存上，内容已保留。稍后再点保存。" : error2.message || "保存失败，请重试";
   } finally {
-    button3.disabled = false;
+    button4.disabled = false;
   }
 }
 function renderTodoUndo(day11) {
@@ -10756,12 +10826,12 @@ function todoCalendarMonth(date2) {
 function todoCalendarDay(date2, selected) {
   const today2 = date2 === bjtDate(), active6 = date2 === selected;
   const items = (monthSnapshot.month === date2.slice(0, 7) && monthSnapshot.owner === monthOwner() ? monthSnapshot.days.get(date2) || [] : []).filter((item) => !item.deleted_at);
-  const shown2 = items.filter((item) => calendarStatus === "all" || Boolean(item.completed) === (calendarStatus === "done"));
+  const shown3 = items.filter((item) => calendarStatus === "all" || Boolean(item.completed) === (calendarStatus === "done"));
   const loaded2 = monthSnapshot.owner === monthOwner() && monthSnapshot.month === date2.slice(0, 7) && monthSnapshot.days.has(date2);
   const done3 = items.filter((item) => item.completed).length;
   const tone = !items.length ? " is-blank" : done3 === items.length ? " is-all-done" : "";
-  const content2 = shown2.slice(0, 4).map((item) => `<span class="todo-calendar-task${item.completed ? " is-complete" : ""}">${item.completed ? "✓" : "○"} ${e(item.text)}</span>`).join("");
-  const more2 = shown2.length > 4 ? `<span class="todo-calendar-more">还有 ${shown2.length - 4} 项</span>` : "";
+  const content2 = shown3.slice(0, 4).map((item) => `<span class="todo-calendar-task${item.completed ? " is-complete" : ""}">${item.completed ? "✓" : "○"} ${e(item.text)}</span>`).join("");
+  const more2 = shown3.length > 4 ? `<span class="todo-calendar-more">还有 ${shown3.length - 4} 项</span>` : "";
   const count3 = loaded2 && items.length ? `${done3}/${items.length}` : "";
   return `<button class="todo-calendar-day${active6 ? " is-selected" : ""}${today2 ? " is-today" : ""}${loaded2 ? tone : ""}" type="button"
 data-action="todo-calendar-date" data-date="${e(date2)}" aria-label="${e(date2)}${count3 ? `，完成 ${count3}` : ""}" aria-pressed="${active6}"
@@ -10823,14 +10893,14 @@ function paintTodoCalendar(date2) {
   if (title) title.textContent = todoDayTitle(date2);
   if (!calendar.dataset.viewBound) {
     calendar.addEventListener("click", (event) => {
-      const retry = event.target.closest("[data-todo-calendar-retry]");
-      if (retry) {
+      const retry2 = event.target.closest("[data-todo-calendar-retry]");
+      if (retry2) {
         void loadTodoMonth2(todoCalendarMonth(todoDay().date));
         return;
       }
-      const button3 = event.target.closest("[data-todo-calendar-view]");
-      if (!button3) return;
-      todosState.calendarView = button3.dataset.todoCalendarView;
+      const button4 = event.target.closest("[data-todo-calendar-view]");
+      if (!button4) return;
+      todosState.calendarView = button4.dataset.todoCalendarView;
       calendar.dataset.month = "";
       paintTodoCalendar(todoDay().date);
     });
@@ -10943,8 +11013,8 @@ function paintTodoPanels(root3) {
   }
   const dateBar = $("#todo-date-bar", root3);
   if (dateBar) dateBar.hidden = Boolean(panel2);
-  root3?.querySelectorAll('[data-action="todo-panel"]').forEach((button3) => {
-    button3.setAttribute("aria-current", button3.dataset.panel === panel2 ? "page" : "false");
+  root3?.querySelectorAll('[data-action="todo-panel"]').forEach((button4) => {
+    button4.setAttribute("aria-current", button4.dataset.panel === panel2 ? "page" : "false");
   });
 }
 async function setTodoPanel(panel2) {
@@ -11076,7 +11146,7 @@ function paintTodoDom() {
     if (node4 && node4.innerHTML !== html) node4.innerHTML = html;
   }
   paintTodoCalendar(day11.date);
-  const input = $("#todo-text", root3), button3 = $("#todo-form button[type=submit]", root3);
+  const input = $("#todo-text", root3), button4 = $("#todo-form button[type=submit]", root3);
   const prompt = day11.date === bjtDate() ? "今天想完成什么？" : "这一天的计划", label = $('label[for="todo-text"]', root3);
   if (input && input.value !== day11.draft) input.value = day11.draft;
   if (input) {
@@ -11084,9 +11154,9 @@ function paintTodoDom() {
     input.placeholder = prompt;
   }
   if (label) label.textContent = prompt;
-  if (button3) {
-    button3.disabled = day11.adding;
-    button3.setAttribute("aria-busy", String(day11.adding));
+  if (button4) {
+    button4.disabled = day11.adding;
+    button4.setAttribute("aria-busy", String(day11.adding));
   }
   const voice = $("#todo-form [data-action=voice-toggle]", root3);
   if (voice) {
@@ -11185,12 +11255,12 @@ function showTodoFailure(day11, error2) {
 function setTodoNotice(day11, text) {
   const owner3 = todoOwner(), version2 = ++day11.noticeVersion;
   day11.notice = text;
-  const timer = setTimeout(() => {
+  const timer2 = setTimeout(() => {
     if (!todoSessionActive(owner3) || day11.noticeVersion !== version2) return;
     day11.notice = "";
     if (day11.date === todoDate()) paintTodos();
   }, 2500);
-  timer?.unref?.();
+  timer2?.unref?.();
 }
 async function saveTodo(day11, request2, templateId = "") {
   const owner3 = todoOwner(), submittedDraft = day11.draft;
@@ -11288,11 +11358,11 @@ async function startCount(day11, item, note) {
   }
 }
 async function countNote(item, note, tries = 8) {
-  for (let attempt = 1; ; attempt++) {
+  for (let attempt2 = 1; ; attempt2++) {
     try {
       return await api(`/todos/${item.id}/note`, { method: "PATCH", body: { note, version: item.version } });
     } catch (error2) {
-      if (error2?.status !== 404 || attempt >= tries) throw error2;
+      if (error2?.status !== 404 || attempt2 >= tries) throw error2;
       await new Promise((resolve) => setTimeout(resolve, 800));
     }
   }
@@ -12267,9 +12337,9 @@ function createEntryPersistActions(context) {
     }
     item.discarding = true;
     emit2();
-    let prepared;
+    let prepared2;
     try {
-      prepared = await prepareDelete(item);
+      prepared2 = await prepareDelete(item);
     } catch (error2) {
       item.discarding = false;
       item.phase = "error";
@@ -12280,9 +12350,9 @@ function createEntryPersistActions(context) {
     if (context.disposed || entry(id2) !== item) return;
     item.discarding = false;
     const result = await context.send(item, { kind: "delete", version: persistedVersion(item), saveId: uuid6() });
-    if (result && prepared) {
+    if (result && prepared2) {
       try {
-        await finishDelete(prepared, result);
+        await finishDelete(prepared2, result);
       } catch {
       }
     }
@@ -12652,12 +12722,12 @@ function paintNoteSuggestion(node4, item) {
     line.append(make("span", "note-suggest-tag", tag2), body4);
     if (done3) line.append(make("span", "note-suggest-done", done3));
     else {
-      const button3 = make("button", "note-suggest-btn", label);
-      button3.type = "button";
-      button3.disabled = Boolean(reading.busy);
-      button3.dataset.noteSuggest = action;
-      button3.dataset.noteSuggestId = item.id;
-      line.append(button3);
+      const button4 = make("button", "note-suggest-btn", label);
+      button4.type = "button";
+      button4.disabled = Boolean(reading.busy);
+      button4.dataset.noteSuggest = action;
+      button4.dataset.noteSuggestId = item.id;
+      line.append(button4);
     }
     parts2.push(line);
   };
@@ -12694,12 +12764,12 @@ function paintNoteSuggestion(node4, item) {
       const count3 = reading.picked.filter(Boolean).length;
       if (reading.done.todos) head2.append(make("span", "note-suggest-done", `✓ 已加 ${Object.keys(reading.done.todos).length} 件`));
       else {
-        const button3 = make("button", "note-suggest-btn", count3 ? `加 ${count3} 件到待办` : "先勾要哪几件");
-        button3.type = "button";
-        button3.disabled = Boolean(reading.busy) || !count3;
-        button3.dataset.noteSuggest = "todos";
-        button3.dataset.noteSuggestId = item.id;
-        head2.append(button3);
+        const button4 = make("button", "note-suggest-btn", count3 ? `加 ${count3} 件到待办` : "先勾要哪几件");
+        button4.type = "button";
+        button4.disabled = Boolean(reading.busy) || !count3;
+        button4.dataset.noteSuggest = "todos";
+        button4.dataset.noteSuggestId = item.id;
+        head2.append(button4);
       }
       parts2.push(head2, list2);
     }
@@ -12720,12 +12790,12 @@ function ideaRow(reading, item, inPool) {
   line.append(make("span", "note-suggest-tag", "想法"), make("span", "note-suggest-text", reading.idea));
   if (inPool) line.append(make("span", "note-suggest-done", "✓ 已放进想法池"));
   else {
-    const button3 = make("button", "note-suggest-btn", "放进想法池");
-    button3.type = "button";
-    button3.disabled = Boolean(reading.busy);
-    button3.dataset.noteIdea = "add";
-    button3.dataset.noteId = item.id;
-    line.append(button3);
+    const button4 = make("button", "note-suggest-btn", "放进想法池");
+    button4.type = "button";
+    button4.disabled = Boolean(reading.busy);
+    button4.dataset.noteIdea = "add";
+    button4.dataset.noteId = item.id;
+    line.append(button4);
   }
   return line;
 }
@@ -12898,13 +12968,13 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
         grid.append(node4("span", ""));
         continue;
       }
-      const count3 = visibleRows(date2).length, button3 = node4("button", String(Number(date2.slice(-2))) + (count3 ? " · " + count3 : ""), "btn");
-      button3.type = "button";
-      button3.dataset.notesMonthDate = date2;
-      button3.setAttribute("aria-label", date2 + "，" + count3 + " 条记录");
-      button3.setAttribute("aria-pressed", String(date2 === selected));
-      button3.classList.toggle("has-records", count3 > 0);
-      grid.append(button3);
+      const count3 = visibleRows(date2).length, button4 = node4("button", String(Number(date2.slice(-2))) + (count3 ? " · " + count3 : ""), "btn");
+      button4.type = "button";
+      button4.dataset.notesMonthDate = date2;
+      button4.setAttribute("aria-label", date2 + "，" + count3 + " 条记录");
+      button4.setAttribute("aria-pressed", String(date2 === selected));
+      button4.classList.toggle("has-records", count3 > 0);
+      grid.append(button4);
     }
     paintHistory();
   }
@@ -13073,9 +13143,9 @@ function paintDailyNotes(root3, item, { compatibility = false, editing = false }
   find("#notes-detail").textContent = retained ? "原有草稿已保留，仅供查看与导出，不会自动上传。" : "原有逐日记录，只读保留。";
   find("#notes-write-actions").hidden = true;
   for (const action of ["save", "restore", "delete", "retry", "use-server", "use-draft", "confirm-delete"]) {
-    const button3 = find('[data-notes-action="' + action + '"]');
-    button3.hidden = true;
-    button3.disabled = true;
+    const button4 = find('[data-notes-action="' + action + '"]');
+    button4.hidden = true;
+    button4.disabled = true;
   }
   find('#notes-legacy-card [data-notes-action="export-legacy"]').hidden = !retained;
   find("#notes-delete-confirm").hidden = true;
@@ -13103,9 +13173,9 @@ function paintEntrySummary(node4, item) {
   const status = node4.querySelector(".note-entry-status");
   status.textContent = noteSendWaiting(item) ? "等网站回应" : statuses[item.phase] || (item.deleted ? "已删除" : item.version ? "已保存" : "未发送");
   status.dataset.phase = item.phase;
-  const message2 = node4.querySelector(".note-entry-message");
-  message2.textContent = item.error;
-  message2.hidden = !item.error;
+  const message3 = node4.querySelector(".note-entry-message");
+  message3.textContent = item.error;
+  message3.hidden = !item.error;
 }
 function paintSavedEntry(node4, item) {
   paintEntrySummary(node4, item);
@@ -13248,9 +13318,9 @@ function paintOtherLegacy(root3, list2, legacy2, category) {
   paintTime(node4.querySelector("time"), legacy2.updatedAt);
   node4.querySelector(".note-entry-reader").textContent = draft3 ? legacy2.draft : legacy2.deleted ? "原有记录已删除。" : legacy2.serverText;
   node4.querySelector(".note-entry-status").textContent = draft3 ? statuses[legacy2.phase] || "保留的原有草稿" : "原有记录 · 只读";
-  const message2 = node4.querySelector(".note-entry-message");
-  message2.textContent = legacy2.error;
-  message2.hidden = !legacy2.error;
+  const message3 = node4.querySelector(".note-entry-message");
+  message3.textContent = legacy2.error;
+  message3.hidden = !legacy2.error;
   const edit = node4.querySelector('[data-notes-action="edit-other-legacy"]');
   edit.dataset.legacyCategory = category;
   edit.textContent = draft3 ? "查看保留的原有草稿" : "查看原有记录";
@@ -13421,13 +13491,13 @@ function paintPinShortcuts(container, active6) {
   const pins = readPins();
   container.hidden = !pins.length;
   container.replaceChildren(...pins.map((name) => {
-    const button3 = document.createElement("button");
-    button3.type = "button";
-    button3.dataset.pinLabel = name;
-    button3.title = "看「" + name + "」的记录";
-    button3.textContent = "📌 " + shortName(name);
-    button3.setAttribute("aria-pressed", String(active6 === name));
-    return button3;
+    const button4 = document.createElement("button");
+    button4.type = "button";
+    button4.dataset.pinLabel = name;
+    button4.title = "看「" + name + "」的记录";
+    button4.textContent = "📌 " + shortName(name);
+    button4.setAttribute("aria-pressed", String(active6 === name));
+    return button4;
   }));
 }
 var MAX_PINS, PIN_KEY, OLD_PIN_KEY, DEFAULT_PINS, shortName;
@@ -13443,24 +13513,24 @@ var init_note_label_pins = __esm({
 
 // web/diary-order.mjs
 function localSearchPage({ items = [], complete = false, partial = "", hit: hit2 = null, order = "desc", limit }) {
-  const shown2 = complete ? order : "desc", all = ordered2(withHit(items, hit2), shown2), asking2 = !complete && partial === "loading";
+  const shown3 = complete ? order : "desc", all = ordered2(withHit(items, hit2), shown3), asking2 = !complete && partial === "loading";
   return {
     items: all.slice(0, limit),
     total: all.length,
     next: !asking2 && all.length > limit ? limit : null,
     partial: complete ? "" : partial,
     sortable: complete,
-    order: shown2
+    order: shown3
   };
 }
 function siteSearchPage(found, hit2, order) {
   const merged = withHit(found.items, hit2), done3 = found.next == null;
-  const shown2 = !done3 ? "desc" : found.paged ? found.order || "desc" : order;
+  const shown3 = !done3 ? "desc" : found.paged ? found.order || "desc" : order;
   return {
     ...found,
-    items: ordered2(merged, shown2),
+    items: ordered2(merged, shown3),
     sortable: done3,
-    order: shown2,
+    order: shown3,
     ...found.total == null ? {} : { total: found.total + merged.length - found.items.length }
   };
 }
@@ -13937,15 +14007,15 @@ function audioSource(detail, segment) {
 function announceSlow(audio, say2) {
   if (watched.has(audio)) return;
   watched.add(audio);
-  let timer = 0;
+  let timer2 = 0;
   const clear = () => {
-    clearTimeout(timer);
-    timer = 0;
+    clearTimeout(timer2);
+    timer2 = 0;
   };
   const wait = () => {
-    if (timer || audio.paused) return;
-    timer = setTimeout(() => {
-      timer = 0;
+    if (timer2 || audio.paused) return;
+    timer2 = setTimeout(() => {
+      timer2 = 0;
       const drive = audio.src.includes(archivePath + "/");
       if (drive && audio.isConnected && !audio.paused && !audio.error && audio.readyState < 3) say2("正在从 Google Drive 取声音，稍等一下");
     }, 4e3);
@@ -14016,10 +14086,10 @@ function archiveVoices(filters, signal) {
 }
 async function dayData({ date: date2, today: today2, kept }, signal) {
   const warnings = [];
-  function optional(request2, fallback, message2) {
+  function optional(request2, fallback, message3) {
     return request2.catch((error2) => {
       if (signal.aborted) throw error2;
-      if (message2) warnings.push(message2);
+      if (message3) warnings.push(message3);
       return fallback;
     });
   }
@@ -14216,7 +14286,7 @@ function diaryEditorBody(editor, field2, date2) {
       <button type="button" class="btn" data-use>改用网站版本</button></div>${recovery}</div>`;
 }
 function wireDraftReader({ root: root3, row, read: read2, close }) {
-  const input = $("textarea", root3), button3 = $("button", root3), status = $('[role="status"]', root3);
+  const input = $("textarea", root3), button4 = $("button", root3), status = $('[role="status"]', root3);
   input.value = row.value;
   function valid3(event) {
     const latest2 = root3.isConnected && read2();
@@ -14227,7 +14297,7 @@ function wireDraftReader({ root: root3, row, read: read2, close }) {
     return false;
   }
   input.oncopy = input.oncut = input.ondragstart = input.onfocus = valid3;
-  button3.onclick = async () => {
+  button4.onclick = async () => {
     if (!valid3()) return;
     try {
       await navigator.clipboard.writeText(row.value);
@@ -14272,9 +14342,9 @@ function compareLatest({ root: root3, field: field2 }, choose2, latest2) {
 }
 function wireDiaryEditor(options3) {
   const { root: root3, field: field2, path, request: request2, onSaved, owner: owner3, onFailed } = options3;
-  let record = options3.record, attempt;
+  let record = options3.record, attempt2;
   const writing = field2 === "text" || field2 === "transcript";
-  const input = $(".input", root3), button3 = $(".primary", root3), error2 = $('[role="alert"]', root3), panel2 = $(".dj-conflict", root3);
+  const input = $(".input", root3), button4 = $(".primary", root3), error2 = $('[role="alert"]', root3), panel2 = $(".dj-conflict", root3);
   const draft3 = writing && owner3 ? diaryDraft(owner3, path) : null;
   let row = draft3?.load();
   if (row) {
@@ -14284,7 +14354,7 @@ function wireDiaryEditor(options3) {
   input.focus();
   const clearing = () => field2 === "text" && record?.text && !input.value.trim();
   function updateLabel() {
-    button3.textContent = clearing() ? "清空打字稿" : "保存";
+    button4.textContent = clearing() ? "清空打字稿" : "保存";
   }
   function remember() {
     if (!draft3) {
@@ -14297,10 +14367,10 @@ function wireDiaryEditor(options3) {
   }
   function choose2(latest2, useLatest) {
     record = latest2;
-    attempt = null;
+    attempt2 = null;
     if (useLatest) input.value = latest2[field2];
     panel2.hidden = true;
-    button3.hidden = button3.disabled = false;
+    button4.hidden = button4.disabled = false;
     error2.textContent = "";
     remember();
     updateLabel();
@@ -14313,26 +14383,26 @@ function wireDiaryEditor(options3) {
   updateLabel();
   if (!record) {
     error2.textContent = "暂时无法保存，写好的文字请先复制保留。";
-    button3.disabled = true;
+    button4.disabled = true;
     return;
   }
   if (row && row.version !== record.version) compareLatest(options3, choose2, record);
-  button3.onclick = async () => {
-    if (button3.disabled || !panel2.hidden) return;
+  button4.onclick = async () => {
+    if (button4.disabled || !panel2.hidden) return;
     const trimmed = input.value.trim();
     if (!trimmed && field2 !== "title" && !clearing()) {
       error2.textContent = "请先填写内容";
       return;
     }
     const value = field2 === "score" ? Number(trimmed) : writing && trimmed ? input.value : trimmed;
-    input.disabled = button3.disabled = true;
+    input.disabled = button4.disabled = true;
     error2.textContent = "";
     try {
       if (record.can_edit === false) throw new Error("这天不能再修改了");
       if (draft3 && row?.value !== input.value) remember();
-      if (attempt?.[field2] !== value) attempt = { [field2]: value, version: record.version, save_id: row?.id || crypto.randomUUID() };
+      if (attempt2?.[field2] !== value) attempt2 = { [field2]: value, version: record.version, save_id: row?.id || crypto.randomUUID() };
       const draftId = row?.id;
-      const saved = await request2(path, { method: "PUT", body: attempt });
+      const saved = await request2(path, { method: "PUT", body: attempt2 });
       if (saved?.[field2] !== value || writing && saved.version !== record.version + 1)
         throw new Error("没有收到保存确认，请再试一次");
       draft3?.acknowledge(draftId);
@@ -14345,7 +14415,7 @@ function wireDiaryEditor(options3) {
       if (writing && !root3.isConnected) onFailed?.("日记还没确认保存，重新打开编辑框可核对草稿。");
     } finally {
       input.disabled = false;
-      button3.hidden = button3.disabled = !panel2.hidden;
+      button4.hidden = button4.disabled = !panel2.hidden;
     }
   };
 }
@@ -14575,9 +14645,9 @@ function retryWaiting() {
     }
   }
 }
-async function readMeta(date2, signal, { within = 0 } = {}) {
+async function readMeta(date2, signal, { within: within2 = 0 } = {}) {
   const mark = who();
-  if (within && Date.now() - (metaAsked.get(mark + date2) || 0) < within) return;
+  if (within2 && Date.now() - (metaAsked.get(mark + date2) || 0) < within2) return;
   const score = api("/daily-scores?date=" + encodeURIComponent(date2), { signal }).then((data3) => {
     if (mark === who()) takeScore(date2, data3);
   }, (error2) => {
@@ -14644,15 +14714,15 @@ async function send(kind, date2, job, mark) {
         k.take(date2, await k.get(date2));
       } catch {
       }
-      const queued = row[k.job];
+      const queued2 = row[k.job];
       row[k.job] = null;
-      row[k.status] = queued && !k.same(row, queued) ? OTHER : "";
+      row[k.status] = queued2 && !k.same(row, queued2) ? OTHER : "";
       if (row[k.status] && !isShown(date2)) toast(date2.slice(5) + " 的" + k.what + "：" + OTHER, true);
     } else if (row[k.job] === job) {
-      const message2 = error2.message || "保存失败";
+      const message3 = error2.message || "保存失败";
       Object.assign(job, { failed: true, retrying: false, network: error2.code === "NETWORK_UNAVAILABLE" || !error2.status });
-      row[k.status] = job.network ? "没连上，连上网会自动再存" : message2 + "，" + RETRY;
-      if (!isShown(date2)) toast(date2.slice(5) + " 的" + k.what + "没存上：" + message2 + "。" + (job.network ? "连上网会自动再存。" : "回到那天再点一次就重存。"), true);
+      row[k.status] = job.network ? "没连上，连上网会自动再存" : message3 + "，" + RETRY;
+      if (!isShown(date2)) toast(date2.slice(5) + " 的" + k.what + "没存上：" + message3 + "。" + (job.network ? "连上网会自动再存。" : "回到那天再点一次就重存。"), true);
     }
   } finally {
     if (row[k.flight] === job) row[k.flight] = null;
@@ -14796,10 +14866,10 @@ function titleSlot(date2, meta, editing) {
 }
 function scoreSlot(date2, meta) {
   const value = meta.score;
-  const shown2 = (value == null ? meta.canScore ? "打分" : "" : `<b>${e(value)}</b>分`) + (meta.waitScore != null ? waitMark : "");
-  if (!meta.canScore) return value == null ? "" : `<span class="dj-pts">${shown2}</span>`;
+  const shown3 = (value == null ? meta.canScore ? "打分" : "" : `<b>${e(value)}</b>分`) + (meta.waitScore != null ? waitMark : "");
+  if (!meta.canScore) return value == null ? "" : `<span class="dj-pts">${shown3}</span>`;
   return `<button class="dj-pts${value == null ? " is-empty" : ""}" data-dj="score" data-date="${e(date2)}"
-    aria-label="${value == null ? "打分" : "改分数，现在 " + e(value) + " 分"}">${shown2}</button>`;
+    aria-label="${value == null ? "打分" : "改分数，现在 " + e(value) + " 分"}">${shown3}</button>`;
 }
 function scoreRow(date2, meta) {
   return `<div class="dj-scores" role="group" aria-label="打分">${Array.from({ length: 10 }, (_, i) => {
@@ -15124,8 +15194,8 @@ function composeView(view4) {
   };
   const warnings = view4.warnings.includes(offlineText) ? [offlineText] : [.../* @__PURE__ */ new Set([...view4.warnings, ...view4.extra?.warnings || []])];
   if (view4.mode === "list") {
-    const undated = view4.month === "none", items = listItems(view4, row), shown2 = shownRows(view4).length;
-    const total = undated ? undatedRows().length : view4.month === "all" ? allDated().filter((item) => item.date !== view4.today).length : shown2;
+    const undated = view4.month === "none", items = listItems(view4, row), shown3 = shownRows(view4).length;
+    const total = undated ? undatedRows().length : view4.month === "all" ? allDated().filter((item) => item.date !== view4.today).length : shown3;
     const todays = rowsOfDay(view4.today).map(row);
     const today2 = {
       date: view4.today,
@@ -15134,7 +15204,7 @@ function composeView(view4) {
       line: todayLine(view4.extra)
     };
     if (view4.extra) view4.todayData = { entries: [], recordings: view4.extra.recordings || [], input: view4.extra.input, meta: today2.meta };
-    return { month: view4.month, items, today: today2, warnings, pending: !currentBook(), next: total > shown2 ? shown2 : null };
+    return { month: view4.month, items, today: today2, warnings, pending: !currentBook(), next: total > shown3 ? shown3 : null };
   }
   if (view4.mode === "search") {
     const hit2 = todayHit(view4.todayData, view4.today, view4.query), { local, limit, partial, order } = view4;
@@ -15245,16 +15315,16 @@ function watchMidnight(view4) {
   };
   document.addEventListener("visibilitychange", check2, { signal: view4.signal });
   window.addEventListener("focus", check2, { signal: view4.signal });
-  let timer;
+  let timer2;
   const arm = () => {
     const now = Date.now() + 8 * 36e5, next = Math.ceil((now + 1) / 864e5) * 864e5;
-    timer = setTimeout(() => {
+    timer2 = setTimeout(() => {
       rollover(view4);
       arm();
     }, Math.min(next - now + 1500, 6 * 36e5));
   };
   arm();
-  view4.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+  view4.signal.addEventListener("abort", () => clearTimeout(timer2), { once: true });
 }
 async function readBookPart(view4, signal, force) {
   await openTexts(shownRows(view4));
@@ -15623,15 +15693,15 @@ function openPicker(view4) {
     const items = [...wheel.querySelectorAll(".dj-wheel-item")];
     wheel.scrollTop = Math.max(0, items.indexOf(on)) * ROW;
     markWheel(wheel);
-    let timer;
+    let timer2;
     const settle = () => {
       if (!wheel.isConnected) return;
       markWheel(wheel);
       void warmPicked(view4);
     };
     wheel.addEventListener("scroll", () => {
-      clearTimeout(timer);
-      timer = setTimeout(settle, 60);
+      clearTimeout(timer2);
+      timer2 = setTimeout(settle, 60);
     }, { passive: true });
     wheel.addEventListener("click", (event) => {
       const item = event.target.closest(".dj-wheel-item");
@@ -15822,9 +15892,9 @@ function editField(view4, kind, voice) {
   const root3 = $(".dj-editor");
   $("textarea", root3).value = value;
   const owner3 = field2 === "text" ? sameOwner(view4) ? view4.owner : null : state.me?.id;
-  wireDiaryEditor({ root: root3, field: field2, path, record, request: api, owner: owner3, onFailed: (message2) => toast(message2, true), onSaved: (message2, saved) => {
+  wireDiaryEditor({ root: root3, field: field2, path, record, request: api, owner: owner3, onFailed: (message3) => toast(message3, true), onSaved: (message3, saved) => {
     if (root3.isConnected) closeModal();
-    toast(message2);
+    toast(message3);
     if (kind === "type") void keepSaved(date2, saved);
     if (!active5(view4) || view4.mode !== "day" || view4.date !== date2) return;
     if (view4.extra) {
@@ -15850,37 +15920,37 @@ function resetRow(row) {
   $(".rl-bar", row).hidden = true;
   $("em", row).textContent = $("em", row).dataset.length;
 }
-function playDiary(view4, button3, event) {
-  const item = view4.data.recordings[Number(button3.dataset.index)];
+function playDiary(view4, button4, event) {
+  const item = view4.data.recordings[Number(button4.dataset.index)];
   const audio = $("audio", view4.root);
   if (!audio || !canPlay(item)) {
     toast("暂无原声", true);
     return;
   }
-  const list2 = item.segments, bar = $(".rl-bar", button3);
+  const list2 = item.segments, bar = $(".rl-bar", button4);
   const seeking = bar.contains(event.target);
   const prior = $(".dj-play.is-on", view4.root);
   if (seeking) {
-    if (prior !== button3 || !item.duration_ms || item.unknownTiming || !bar.clientWidth) return;
+    if (prior !== button4 || !item.duration_ms || item.unknownTiming || !bar.clientWidth) return;
     const ratio = (event.clientX - bar.getBoundingClientRect().left) / bar.clientWidth;
     view4.player?.seek(ratio * item.duration_ms, audio.paused);
     return;
   }
-  if (prior === button3 && view4.player && !view4.player.failed && !audio.error) {
+  if (prior === button4 && view4.player && !view4.player.failed && !audio.error) {
     if (audio.paused) view4.player.resume();
     else audio.pause();
     return;
   }
-  const from = prior === button3 && view4.player?.failed && item.driveAudio ? view4.player.failedAt || 0 : 0;
+  const from = prior === button4 && view4.player?.failed && item.driveAudio ? view4.player.failedAt || 0 : 0;
   view4.player?.dispose();
   audio.pause();
-  if (prior && prior !== button3) resetRow(prior);
-  button3.classList.add("is-on");
-  $("small", button3).hidden = true;
-  const time3 = $("em", button3);
+  if (prior && prior !== button4) resetRow(prior);
+  button4.classList.add("is-on");
+  $("small", button4).hidden = true;
+  const time3 = $("em", button4);
   time3.dataset.length ??= time3.textContent;
   bar.hidden = false;
-  let index = -1, attempt = 0;
+  let index = -1, attempt2 = 0;
   const player = view4.player = { seek };
   const present = () => view4.player === player && audio.isConnected && state.page === "diary" && $("audio", view4.root) === audio;
   const duration3 = () => present() && !item.unknownTiming && !player.failed ? item.duration_ms : 0;
@@ -15893,8 +15963,8 @@ function playDiary(view4, button3, event) {
     bar.style.setProperty("--w", (length ? Math.min(100, ms / length * 100) : 0) + "%");
   }
   function paintState() {
-    $("i", button3).innerHTML = icon(audio.paused ? "play" : "pause", 14);
-    button3.setAttribute("aria-label", (audio.paused ? "播放 " : "暂停 ") + $("b", button3).textContent);
+    $("i", button4).innerHTML = icon(audio.paused ? "play" : "pause", 14);
+    button4.setAttribute("aria-label", (audio.paused ? "播放 " : "暂停 ") + $("b", button4).textContent);
   }
   function seek(ms, paused) {
     if (!duration3()) return;
@@ -15904,9 +15974,9 @@ function playDiary(view4, button3, event) {
   function play(next, offset, paused = false) {
     const switching = index !== next;
     index = next;
-    const ticket3 = ++attempt;
-    const valid3 = () => ticket3 === attempt && present() && !player.failed;
-    function failure3(error2) {
+    const ticket3 = ++attempt2;
+    const valid3 = () => ticket3 === attempt2 && present() && !player.failed;
+    function failure4(error2) {
       if (!valid3() || error2?.name === "AbortError") return;
       player.failed = true;
       player.failedAt = position();
@@ -15916,10 +15986,10 @@ function playDiary(view4, button3, event) {
       toast("原声暂时无法播放，请稍后重试", true, true);
     }
     audio.onerror = () => {
-      if (audio.error) failure3();
+      if (audio.error) failure4();
     };
     player.resume = () => {
-      void audio.play().catch(failure3);
+      void audio.play().catch(failure4);
     };
     audio.ontimeupdate = () => {
       if (valid3()) paintTime2();
@@ -15937,8 +16007,8 @@ function playDiary(view4, button3, event) {
       learnDuration(item, list2[index], audio.currentTime);
       if (index + 1 < list2.length) return play(index + 1, 0);
       player.dispose();
-      button3.classList.remove("is-on");
-      $("small", button3).hidden = false;
+      button4.classList.remove("is-on");
+      $("small", button4).hidden = false;
       bar.hidden = true;
       time3.textContent = item.duration_ms ? audioTime(item.duration_ms) : time3.dataset.length;
       paintState();
@@ -15956,7 +16026,7 @@ function playDiary(view4, button3, event) {
     paintTime2();
     paintState();
   }
-  const unbind = wireSeek(bar, { keys: button3, duration: duration3, position, paused: () => audio.paused, paint: paintTime2, seek });
+  const unbind = wireSeek(bar, { keys: button4, duration: duration3, position, paused: () => audio.paused, paint: paintTime2, seek });
   player.dispose = () => {
     view4.player = null;
     unbind();
@@ -15964,7 +16034,7 @@ function playDiary(view4, button3, event) {
     audio.onplay = audio.onpause = null;
     if (!audio.paused) audio.pause();
   };
-  if (item.driveAudio) announceSlow(audio, (message2) => toast(message2, false, true));
+  if (item.driveAudio) announceSlow(audio, (message3) => toast(message3, false, true));
   const start = audioPosition(item, from);
   play(start.index, start.offset);
 }
@@ -16022,7 +16092,7 @@ function rmsOf(samples, start, end) {
   return Math.min(1, Math.sqrt(energy / (end - start)));
 }
 function monitorRecording(recorder) {
-  let context, timer, peak = 0;
+  let context, timer2, peak = 0;
   try {
     context = new (window.AudioContext || window.webkitAudioContext)();
     const source = context.createMediaStreamSource(recorder.stream);
@@ -16030,7 +16100,7 @@ function monitorRecording(recorder) {
     analyser.fftSize = 2048;
     source.connect(analyser);
     const samples = new Float32Array(analyser.fftSize);
-    timer = setInterval(() => {
+    timer2 = setInterval(() => {
       if (recorder.state !== "recording" || context.state !== "running" || peak >= SILENCE_RMS) return;
       analyser.getFloatTimeDomainData(samples);
       peak = Math.max(peak, rmsOf(samples, 0, samples.length));
@@ -16038,7 +16108,7 @@ function monitorRecording(recorder) {
   } catch {
   }
   return () => {
-    clearInterval(timer);
+    clearInterval(timer2);
     void context?.close().catch(() => {
     });
     return peak >= SILENCE_RMS ? peak : null;
@@ -16074,14 +16144,14 @@ var init_recording_level2 = __esm({
 // web/recording-watch.mjs
 function watchMicrophone(stream) {
   const track = stream?.getAudioTracks?.()[0];
-  let context = null, timer = 0, zeroSince = 0, heard = false;
+  let context = null, timer2 = 0, zeroSince = 0, heard = false;
   try {
     context = new (window.AudioContext || window.webkitAudioContext)();
     const analyser = context.createAnalyser();
     analyser.fftSize = 2048;
     context.createMediaStreamSource(stream).connect(analyser);
     const samples = new Float32Array(analyser.fftSize);
-    timer = setInterval(() => {
+    timer2 = setInterval(() => {
       if (context.state !== "running") {
         zeroSince = 0;
         return;
@@ -16110,7 +16180,7 @@ function watchMicrophone(stream) {
     /** 声音那边自己的钟，量不了就是空。页面卡住时它照走，整个应用被冻住时它也停。 */
     audioMs: () => measuring() ? context.currentTime * 1e3 : null,
     stop() {
-      clearInterval(timer);
+      clearInterval(timer2);
       void context?.close?.().catch(() => {
       });
     }
@@ -16323,10 +16393,10 @@ function updateLecture() {
   const offline = navigator.onLine === false;
   root3.querySelector(".rl-segs p").textContent = (saved ? "手机已存 " + playerClock(saved) : "正在保存到手机") + (uploaded ? " · 已上传 " + playerClock(uploaded) : offline ? " · 联网后自动上传" : "");
   root3.querySelector(".rl-rec-tip").textContent = tip || (paused ? "休息结束后点继续，仍是同一堂课。" : offline ? "现在没网，可以继续录。" : "可以锁屏或切到课件，点录音通知就能回来。");
-  const button3 = root3.querySelector('[data-rl-action="pause"]');
-  if (button3.dataset.paused !== String(paused)) {
-    button3.dataset.paused = String(paused);
-    button3.innerHTML = paused ? `<span>${icon2("play", 26)}</span>继续` : `<span>${icon2("pause", 26)}</span>暂停`;
+  const button4 = root3.querySelector('[data-rl-action="pause"]');
+  if (button4.dataset.paused !== String(paused)) {
+    button4.dataset.paused = String(paused);
+    button4.innerHTML = paused ? `<span>${icon2("play", 26)}</span>继续` : `<span>${icon2("pause", 26)}</span>暂停`;
   }
 }
 function allItems() {
@@ -16394,24 +16464,24 @@ function ensureTab(root3) {
   checkLibraryOwner();
   const tabs = root3.querySelector(":scope > .notes-view-tabs");
   if (!tabs) return;
-  let button3 = tabs.querySelector('[data-notes-view="recordings"]');
+  let button4 = tabs.querySelector('[data-notes-view="recordings"]');
   let section = root3.querySelector("#notes-recordings");
   if (!state.recordingLibrary) {
-    button3?.remove();
+    button4?.remove();
     section?.remove();
     return;
   }
-  if (!button3) {
-    button3 = document.createElement("button");
-    button3.type = "button";
-    button3.dataset.notesView = "recordings";
-    button3.setAttribute("aria-pressed", "false");
-    button3.append("录音");
+  if (!button4) {
+    button4 = document.createElement("button");
+    button4.type = "button";
+    button4.dataset.notesView = "recordings";
+    button4.setAttribute("aria-pressed", "false");
+    button4.append("录音");
     const dot = document.createElement("span");
     dot.className = "rl-new-dot";
     dot.setAttribute("aria-hidden", "true");
-    button3.append(dot);
-    tabs.append(button3);
+    button4.append(dot);
+    tabs.append(button4);
   }
   if (!section) {
     section = document.createElement("section");
@@ -16598,8 +16668,8 @@ function paintList(withDetail = true) {
   const counts = items.length;
   const total = root3.querySelector('.rl-chip[data-mode="all"] small');
   if (total) total.textContent = String(counts);
-  root3.querySelectorAll(".rl-chip[data-mode]").forEach((button3) => {
-    button3.setAttribute("aria-pressed", String(button3.dataset.mode === ui.filter));
+  root3.querySelectorAll(".rl-chip[data-mode]").forEach((button4) => {
+    button4.setAttribute("aria-pressed", String(button4.dataset.mode === ui.filter));
   });
   const desktop = wide();
   const groups = visibleGroups();
@@ -16809,7 +16879,7 @@ function wirePlayer(node4) {
     if (node4.isConnected) toast2("原声暂时无法播放，请稍后重试", true, true);
     if (detail.driveAudio && !node4.paused) node4.pause();
   });
-  if (detail.driveAudio) announceSlow(node4, (message2) => toast2(message2, false, true));
+  if (detail.driveAudio) announceSlow(node4, (message3) => toast2(message3, false, true));
   node4.defaultPlaybackRate = ui.speed;
   node4.playbackRate = ui.speed;
   const bump = () => {
@@ -16853,7 +16923,7 @@ function paintPlayerTime() {
   if (bar.getAttribute("aria-disabled") !== String(!duration3)) {
     bar.setAttribute("aria-disabled", String(!duration3));
     bar.tabIndex = duration3 ? 0 : -1;
-    for (const button3 of document.querySelectorAll('#notes-recordings [data-rl-action="skip"]')) button3.disabled = !duration3;
+    for (const button4 of document.querySelectorAll('#notes-recordings [data-rl-action="skip"]')) button4.disabled = !duration3;
   }
   const ratio = duration3 ? Math.min(1, current4 / duration3) : 0;
   const fill = bar.querySelector("i"), knob = bar.querySelector("b");
@@ -17182,9 +17252,9 @@ function toggleSheetLabel(name) {
 }
 function kindTile(mode, c) {
   const off = mode === "note" && !c.eligible;
-  const why = c.durationMs > LIMITS.note ? "超过 10 分钟" : "中途断过一下";
+  const why2 = c.durationMs > LIMITS.note ? "超过 10 分钟" : "中途断过一下";
   const [top, bottom] = {
-    note: off ? [why, "选不了"] : ["进今天的", "碎碎念"],
+    note: off ? [why2, "选不了"] : ["进今天的", "碎碎念"],
     diary: ["进当天的", "日记"],
     long: ["开会、上课", "只进「录音」"]
   }[mode];
@@ -17725,8 +17795,8 @@ function paintClock() {
   const left = Math.max(0, cap - ms);
   const capLabel = session.mode === "note" ? "最长 10 分钟" : "最长 3 小时";
   if (small) small.textContent = capLabel + " · 还能录 " + formatDuration2(left);
-  for (const button3 of layer.querySelectorAll('[data-rl-action="pause"],[data-rl-action="stop"],[data-rl-action="discard"]'))
-    button3.disabled = !session.recorder || session.opening && button3.dataset.rlAction === "pause";
+  for (const button4 of layer.querySelectorAll('[data-rl-action="pause"],[data-rl-action="stop"],[data-rl-action="discard"]'))
+    button4.disabled = !session.recorder || session.opening && button4.dataset.rlAction === "pause";
   const status = takeStatus(session, session.missedMs ? formatDuration2(session.missedMs) : "");
   ["b", "small"].forEach((tag2, i) => {
     const node4 = layer.querySelector(".rl-saved " + tag2);
@@ -17842,8 +17912,8 @@ async function stopRecording(failed = false) {
   } catch (error2) {
     if (session.id && session.mode !== "note") await rememberFinish(session.id, session.owner).catch(() => {
     });
-    const message2 = error2?.code === "NETWORK_UNAVAILABLE" && session.id ? "录音已存好，联网后会继续整理。" : error2?.message;
-    toast2((session.interrupted ? NOTE_CUT : "") + (message2 || "结尾没存好，音频还在这台设备上"), true);
+    const message3 = error2?.code === "NETWORK_UNAVAILABLE" && session.id ? "录音已存好，联网后会继续整理。" : error2?.message;
+    toast2((session.interrupted ? NOTE_CUT : "") + (message3 || "结尾没存好，音频还在这台设备上"), true);
   } finally {
     clearTimeout(slow);
     letTakeGo(session);
@@ -18010,9 +18080,9 @@ async function sendLibraryNote(session, id2, blob, durationMs, level) {
 }
 async function inTime(ms, work) {
   const controller = new AbortController();
-  let timer;
+  let timer2;
   const late = new Promise((_, reject) => {
-    timer = setTimeout(() => {
+    timer2 = setTimeout(() => {
       reject(Object.assign(new Error("暂时无法连接网站"), { code: "NETWORK_UNAVAILABLE" }));
       controller.abort();
     }, ms);
@@ -18020,7 +18090,7 @@ async function inTime(ms, work) {
   try {
     return await Promise.race([work(controller.signal), late]);
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer2);
   }
 }
 async function recordingCall(url, options3, fallback) {
@@ -18470,8 +18540,8 @@ async function localCards() {
   }
   return [...byId.values()];
 }
-function flushOutbox(retry = "") {
-  const run = () => sendOutbox(retry);
+function flushOutbox(retry2 = "") {
+  const run = () => sendOutbox(retry2);
   flushing = flushing.then(run, run);
   return flushing;
 }
@@ -18504,7 +18574,7 @@ async function stillBusy(row) {
     return passing(error2);
   }
 }
-async function rowsToSend(retry) {
+async function rowsToSend(retry2) {
   if (heldRows.size) await storeHeld();
   let rows2 = await outboxReady().catch(() => []);
   if (rows2.some((row) => row.pick)) {
@@ -18514,19 +18584,19 @@ async function rowsToSend(retry) {
   }
   rows2 = [...rows2.filter((row) => !heldRows.has(row.id)), ...[...heldRows.values()].filter((row) => !row.finish)].filter((row) => !settling.has(row.recordingId));
   for (const row of rows2) {
-    if (row.finish || row.refused && row.recordingId !== retry) continue;
+    if (row.finish || row.refused && row.recordingId !== retry2) continue;
     const step = uploadProgress.get(row.recordingId) || { done: 0, total: 0 };
     step.total++;
     uploadProgress.set(row.recordingId, step);
   }
   return rows2;
 }
-async function sendOutbox(retry = "") {
-  if (limitLeft() && !retry) {
+async function sendOutbox(retry2 = "") {
+  if (limitLeft() && !retry2) {
     flushAgain(true, limitLeft());
     return 0;
   }
-  const rows2 = await rowsToSend(retry);
+  const rows2 = await rowsToSend(retry2);
   let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
   const registered5 = /* @__PURE__ */ new Map();
   const missed = async (error2, row) => {
@@ -18545,7 +18615,7 @@ async function sendOutbox(retry = "") {
   };
   for (const row of rows2) {
     if (row.finish || row.owner && row.owner !== voiceOwner()) continue;
-    if (row.refused && row.recordingId !== retry) continue;
+    if (row.refused && row.recordingId !== retry2) continue;
     const wasLocal = row.localOnly;
     try {
       if (row.noteId && !await heldNoteSaved(row) || droppedVoices.has(row.recordingId)) continue;
@@ -18613,7 +18683,7 @@ async function sendOutbox(retry = "") {
   const left = [...stored.filter((row) => !heldRows.has(row.id)), ...heldRows.values()];
   const pending = new Set(left.filter((row) => !row.finish).map((row) => row.recordingId));
   for (const row of left) {
-    if (!row.finish || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
+    if (!row.finish || pending.has(row.recordingId) || row.refused && row.recordingId !== retry2) continue;
     try {
       const saved = await finishOnServer(row.recordingId);
       if (finished(saved)) {
@@ -18923,17 +18993,17 @@ async function rename(id2) {
     return false;
   };
   const unconfirmed = "没能确认改名是否成功，请刷新录音库后核对。";
-  let saved, failure3;
+  let saved, failure4;
   try {
     saved = await api("/recordings/" + id2, { method: "PATCH", body: { version: version2, title: clip(title, 40) } });
   } catch (error2) {
-    failure3 = isRequestAbort(error2) ? unconfirmed : error2?.message;
+    failure4 = isRequestAbort(error2) ? unconfirmed : error2?.message;
   }
   if (!sameUser()) return;
   const here = stillHere();
   if (saved?.id !== id2 || typeof saved.title !== "string" || !Number.isSafeInteger(saved.version) || saved.version <= version2) {
     if (here) renameSignal = null;
-    toast2(failure3 || unconfirmed, true);
+    toast2(failure4 || unconfirmed, true);
     return;
   }
   const matchingRow = () => {
@@ -19021,7 +19091,7 @@ var init_recording_library = __esm({
     init_daily_notes_state();
     init_toast();
     init_recording_hooks();
-    toast2 = (message2, ...args) => toast(recordingMessage(message2), ...args);
+    toast2 = (message3, ...args) => toast(recordingMessage(message3), ...args);
     WEEK3 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
     LIMITS = { note: 10 * 60 * 1e3, diary: 180 * 60 * 1e3, long: 180 * 60 * 1e3, pick: 180 * 60 * 1e3 };
     SEGMENT_MS = 10 * 60 * 1e3;
@@ -19362,13 +19432,13 @@ function ideasContent(state2) {
 <button class="btn" type="button" data-action="ideas-reload">重新读取</button></section>`;
   const counts = Object.fromEntries(FILTERS.map(([id2]) => [id2, state2.items.filter((item) => inFilter(item, id2)).length]));
   const filter = FILTERS.some(([id2]) => id2 === state2.filter) ? state2.filter : "open";
-  const shown2 = state2.items.filter((item) => inFilter(item, filter));
+  const shown3 = state2.items.filter((item) => inFilter(item, filter));
   const tabs = FILTERS.map(([id2, label]) => `<button type="button" role="tab" aria-selected="${filter === id2}" data-action="ideas-filter" data-filter="${id2}">${label}<span>${counts[id2]}</span></button>`).join("");
   const empty3 = state2.items.length ? `<p class="ideas-empty">这里还没有。</p>` : `<p class="ideas-empty">还没有 · 在碎碎念 ⋯ → 💡 放进来</p>`;
   return `<section class="ideas-page">
 <div class="ideas-filters" role="tablist" aria-label="按状态看">${tabs}</div>
 ${state2.truncated ? `<p class="muted">只显示最新的 ${state2.items.length} 条（共 ${state2.total} 条）。</p>` : ""}
-<div class="ideas-list">${shown2.length ? shown2.map((item) => card(item, state2.readOnly)).join("") : empty3}</div>
+<div class="ideas-list">${shown3.length ? shown3.map((item) => card(item, state2.readOnly)).join("") : empty3}</div>
 </section>`;
 }
 function paint2() {
@@ -19512,20 +19582,20 @@ function openNoteTodo(text) {
   void condense("", text);
 }
 async function submitIdeaTodo({ form, data: data3 }) {
-  const id2 = form.dataset.id, message2 = form.querySelector(".form-message"), button3 = form.querySelector("button[type=submit]");
+  const id2 = form.dataset.id, message3 = form.querySelector(".form-message"), button4 = form.querySelector("button[type=submit]");
   const text = String(data3.text ?? "").replace(/\r?\n/g, " ").trim();
   const date2 = data3.when === "pick" ? data3.date : data3.when;
   if (!text || text.length > 500) {
-    message2.textContent = "待办内容需要 1 至 500 个字";
+    message3.textContent = "待办内容需要 1 至 500 个字";
     return;
   }
   if (date2 !== "future" && !/^\d{4}-\d{2}-\d{2}$/.test(date2 || "")) {
-    message2.textContent = "请选一个日子";
+    message3.textContent = "请选一个日子";
     return;
   }
-  if (button3.disabled) return;
-  button3.disabled = true;
-  message2.textContent = "";
+  if (button4.disabled) return;
+  button4.disabled = true;
+  message3.textContent = "";
   let todo = null;
   try {
     todo = date2 === "future" ? await api("/unscheduled-todos", { method: "POST", body: { id: crypto.randomUUID(), text } }) : await api("/todos", { method: "POST", body: { id: crypto.randomUUID(), date: date2, text } });
@@ -19536,11 +19606,11 @@ async function submitIdeaTodo({ form, data: data3 }) {
     }
     await settleQueuedTodo(date2 === "future" ? "unscheduled_todo" : "todo", todo.id);
     let linked2 = null;
-    for (let attempt = 0; !linked2; attempt++) {
+    for (let attempt2 = 0; !linked2; attempt2++) {
       try {
         linked2 = await api(`/ideas/${encodeURIComponent(id2)}/todos`, { method: "POST", body: { todo_id: todo.id } });
       } catch (error2) {
-        if (error2?.status !== 404 || attempt >= 5) throw error2;
+        if (error2?.status !== 404 || attempt2 >= 5) throw error2;
         await new Promise((done3) => setTimeout(done3, 800));
       }
     }
@@ -19550,9 +19620,9 @@ async function submitIdeaTodo({ form, data: data3 }) {
     paint2();
     toast(date2 === "future" ? "已转成未来待办" : `已加到${smartDayLabel(date2, bjtDate())}的待办`);
   } catch (error2) {
-    message2.textContent = todo ? "待办已经建好了，但没能和这条想法连上。请稍后在想法池里刷新看看。" : error2?.message || "没转成，请稍后再试。";
+    message3.textContent = todo ? "待办已经建好了，但没能和这条想法连上。请稍后在想法池里刷新看看。" : error2?.message || "没转成，请稍后再试。";
   } finally {
-    button3.disabled = false;
+    button4.disabled = false;
   }
 }
 var FILTERS, inFilter, SINK, view, day5, stamp2, shownTitle, marking, STATUS_LINE;
@@ -19825,8 +19895,8 @@ function weekDates(monday) {
   const ms = Date.parse(monday + "T12:00:00Z");
   return Array.from({ length: 7 }, (_, i) => toDate(ms + i * dayMs));
 }
-function weeklyTally(days2, shown2, month, knownMonths = /* @__PURE__ */ new Set([month]), today2 = "") {
-  const count3 = (date2) => (days2.get(date2) || []).filter(shown2).length;
+function weeklyTally(days2, shown3, month, knownMonths = /* @__PURE__ */ new Set([month]), today2 = "") {
+  const count3 = (date2) => (days2.get(date2) || []).filter(shown3).length;
   const mondays = [...new Set([...days2.keys()].filter((date2) => date2.startsWith(month + "-") && count3(date2)).map(weekStart2))];
   if (today2.startsWith(month + "-") && !mondays.includes(weekStart2(today2))) mondays.push(weekStart2(today2));
   return mondays.sort().map((monday) => {
@@ -19904,8 +19974,8 @@ function paintNoteCards(list2, { label, rows: rows2, monthDays, knownMonths, mon
       if (direction < 0) weeks.reverse();
       wrap.append(...weeks.map(weekCard));
     } else {
-      const sorted = groups.get(tag2).sort((a, b) => direction * (a.date.localeCompare(b.date) || String(a.updated_at || "").localeCompare(String(b.updated_at || ""))));
-      wrap.append(...sorted.map((row) => noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels4, mark })));
+      const sorted2 = groups.get(tag2).sort((a, b) => direction * (a.date.localeCompare(b.date) || String(a.updated_at || "").localeCompare(String(b.updated_at || ""))));
+      wrap.append(...sorted2.map((row) => noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels4, mark })));
     }
     if (wrap.childElementCount) {
       section.append(node("h3", "notes-card-group-title", tag2), wrap);
@@ -20027,7 +20097,7 @@ function paintLabelBackfill(root3) {
     if (text) node4.textContent = text;
     return node4;
   };
-  const button3 = (className, text, action, extra = {}) => {
+  const button4 = (className, text, action, extra = {}) => {
     const node4 = make("button", className, text);
     node4.type = "button";
     node4.dataset.labelBackfill = action;
@@ -20045,12 +20115,12 @@ function paintLabelBackfill(root3) {
   }[reading.status];
   head.append(make("span", "", title));
   if (reading.status === "ready" && !added) {
-    const apply = button3("note-suggest-btn", count3 ? `贴上 ${count3} 条` : "先勾要哪几条", "apply");
+    const apply = button4("note-suggest-btn", count3 ? `贴上 ${count3} 条` : "先勾要哪几条", "apply");
     apply.disabled = reading.busy || !count3;
     head.append(apply);
   }
   if (reading.status !== "reading") {
-    const close = button3("note-suggest-close", "×", "close");
+    const close = button4("note-suggest-close", "×", "close");
     close.setAttribute("aria-label", "关闭");
     head.append(close);
   }
@@ -20062,7 +20132,7 @@ function paintLabelBackfill(root3) {
       if (reading.done[index] === true) line.append(make("span", "note-suggest-done", "✓"));
       else {
         const on = reading.picked[index] !== false;
-        const pick = button3("note-suggest-check", on ? "☑" : "☐", "pick", { labelBackfillIndex: String(index) });
+        const pick = button4("note-suggest-check", on ? "☑" : "☐", "pick", { labelBackfillIndex: String(index) });
         pick.disabled = reading.busy || added > 0;
         pick.setAttribute("aria-pressed", String(on));
         pick.setAttribute("aria-label", (on ? "不贴 " : "贴 ") + short2(item.text));
@@ -20130,6 +20200,513 @@ var init_label_backfill = __esm({
   }
 });
 
+// web/offline/draft-cleanup.mjs
+async function attempt(work) {
+  try {
+    return { value: await work() };
+  } catch (error2) {
+    if (error2?.status === 404) return { missing: true };
+    return { error: error2, reason: [401, 403].includes(error2?.status) ? "readonly" : unreachable2(error2) ? "offline" : "failed" };
+  }
+}
+function failure3(error2) {
+  if (error2?.status === 413) return { reason: "large" };
+  if (error2?.status === 409 && error2.code === "NOTE_ENTRY_DELETED") return { reason: "deleted" };
+  if (error2?.status === 409 && (!error2.code || ["VERSION_CONFLICT", "IDEMPOTENCY_CONFLICT"].includes(error2.code))) return { reason: "changed" };
+  if ([401, 403].includes(error2?.status)) return { reason: "readonly" };
+  if (unreachable2(error2)) return { reason: "offline" };
+  return { reason: "failed", message: typeof error2?.message === "string" ? error2.message : "" };
+}
+async function copyId(record) {
+  const source = JSON.stringify(["haoduoyu-draft-copy", record.key, record.write_id ?? "", record.saved_at ?? 0]);
+  const hex = Array.from(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source))),
+    (byte) => byte.toString(16).padStart(2, "0")
+  ).join("");
+  const variant = (8 + parseInt(hex[16], 16) % 4).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+function baseVersion(row, server) {
+  const put = row.pending?.kind === "put" ? row.pending : null;
+  if (put && Number.isSafeInteger(put.version) && server.version === put.version + 1 && server.text === put.text) return server.version;
+  return Number.isSafeInteger(row.version) ? row.version : -1;
+}
+function newBody(row, io) {
+  return {
+    version: 0,
+    save_id: io.uuid(),
+    category: row.category,
+    date: io.today,
+    text: plain2(row.draft),
+    ...row.kind === "note_entry" && row.labelKnown === true && usableLabels(row.labels) ? { labels: [...row.labels] } : {}
+  };
+}
+async function upload(io, id2, body4) {
+  const result = await attempt(() => io.put(id2, body4));
+  if (result.value && savedAs(result.value, id2, body4.version + 1, body4.text)) return { value: result.value };
+  if (result.value) return { reason: "failed", message: "网站回的内容对不上，留着下次再核对。" };
+  return failure3(result.error || Object.assign(new Error(""), { status: 404 }));
+}
+function createRun(io) {
+  const statuses4 = /* @__PURE__ */ new Map(), uploaded = [], drops = [], days2 = /* @__PURE__ */ new Map();
+  const keep = (records, status) => {
+    for (const record of records) statuses4.set(record.key, status);
+  };
+  const day11 = (category, date2) => {
+    const key = category + "|" + date2;
+    if (!days2.has(key)) days2.set(key, attempt(() => io.readDay(category, date2)));
+    return days2.get(key);
+  };
+  async function dayHas(row, dates) {
+    for (const date2 of [...new Set(dates)]) {
+      const list2 = await day11(row.category, date2);
+      if (!list2.value) return list2.missing ? false : null;
+      if ((list2.value.entries || []).some((entry) => entry?.id !== row.id && entry?.deleted !== true && coveredBy(entry?.text, row.draft))) return true;
+    }
+    return false;
+  }
+  return { io, statuses: statuses4, uploaded, drops, keep, dayHas };
+}
+function againstServer(row, server, replace) {
+  const sameBase = !server.deleted && server.can_edit && server.version === baseVersion(row, server);
+  if (sameBase && plain2(row.draft) === server.text) return labelsChanged(row, server) ? "upload" : "drop";
+  if (sameBase && sentAgainst(row, server)) return "upload";
+  if (coveredBy(server.text, row.draft)) return "drop";
+  if (sameBase && (replace || coveredBy(row.draft, server.text))) return "upload";
+  return server.deleted ? "deleted" : !server.can_edit ? "readonly" : sameBase ? "edited" : "changed";
+}
+async function queued(io, id2) {
+  try {
+    return await io.queueBusy(id2);
+  } catch {
+    return true;
+  }
+}
+async function settleNote(run, records) {
+  const { io, keep, drops, uploaded } = run, id2 = records[0].data.id;
+  const quick = records.filter((record) => io.confirmed.has(record.key) || !squeeze(record.data.draft));
+  drops.push(...quick);
+  const rest = records.filter((record) => !quick.includes(record));
+  if (!rest.length) return;
+  let entry = await attempt(() => io.readEntry(id2));
+  if (!io.active()) return;
+  if (entry.error) return keep(rest, { reason: entry.reason, message: entry.reason === "failed" ? entry.error?.message : "" });
+  for (const record of rest) {
+    const row = record.data, server = entry.value;
+    const verdict = server ? againstServer(row, server, io.replace) : row.version > 0 ? "missing" : "upload";
+    if (verdict === "drop") {
+      drops.push(record);
+      continue;
+    }
+    if ((row.localQueued || row.localBacked) && await queued(io, id2)) {
+      keep([record], { reason: "queued" });
+      continue;
+    }
+    if (verdict !== "upload") {
+      keep([record], { reason: verdict });
+      continue;
+    }
+    if (textBytes(row.draft) > MAX_TEXT_BYTES) {
+      keep([record], { reason: "large" });
+      continue;
+    }
+    if (!server) {
+      const found = await run.dayHas(row, [row.date, io.today]);
+      if (found) {
+        drops.push(record);
+        continue;
+      }
+      if (found === null) {
+        keep([record], { reason: "offline" });
+        continue;
+      }
+    }
+    if (!io.active()) return;
+    const body4 = server ? {
+      version: server.version,
+      save_id: io.uuid(),
+      category: server.category,
+      date: server.date,
+      text: plain2(row.draft),
+      ...labelsChanged(row, server) ? { labels: [...row.labels] } : {}
+    } : newBody(row, io);
+    const result = await upload(io, id2, body4);
+    if (!result.value) {
+      keep([record], result);
+      continue;
+    }
+    entry = { value: result.value };
+    drops.push(record);
+    uploaded.push({ id: id2, category: result.value.category, date: result.value.date });
+  }
+}
+async function settleLegacy(run, records) {
+  const { io, keep, drops } = run, { category, date: date2 } = records[0].data;
+  const quick = records.filter((record) => !squeeze(record.data.draft));
+  drops.push(...quick);
+  const rest = records.filter((record) => !quick.includes(record));
+  if (!rest.length) return;
+  const legacy2 = await attempt(() => io.readLegacy(category, date2));
+  if (!io.active()) return;
+  if (legacy2.error) return keep(rest, { reason: legacy2.reason });
+  for (const record of rest) {
+    if (legacy2.value && legacy2.value.deleted !== true && coveredBy(legacy2.value.text, record.data.draft)) {
+      drops.push(record);
+      continue;
+    }
+    const found = await run.dayHas({ ...record.data, id: "" }, [date2]);
+    if (found) drops.push(record);
+    else keep([record], { reason: found === null ? "offline" : "legacy" });
+  }
+}
+function groupRetainedDrafts(records) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const record of [...records].sort((a, b) => (b.saved_at || 0) - (a.saved_at || 0))) {
+    const row = record?.data;
+    if (!row || !["note_entry", "legacy"].includes(row.kind)) continue;
+    const key = row.kind === "legacy" ? "legacy:" + row.category + ":" + row.date : "note:" + row.id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(record);
+  }
+  return [...groups.values()];
+}
+async function cleanRetainedDrafts(io) {
+  const run = createRun({
+    uuid: () => crypto.randomUUID(),
+    confirmed: /* @__PURE__ */ new Set(),
+    busy: () => false,
+    queueBusy: async () => false,
+    active: () => true,
+    limit: 40,
+    workers: 3,
+    ...io
+  });
+  const groups = groupRetainedDrafts(io.records), queue = groups.slice(0, run.io.limit);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(run.io.workers, queue.length) }, async () => {
+    while (run.io.active() && next < queue.length) {
+      const records = queue[next++];
+      if (records[0].data.kind === "note_entry" && run.io.busy(records[0].data.id)) continue;
+      await (records[0].data.kind === "legacy" ? settleLegacy(run, records) : settleNote(run, records));
+    }
+  }));
+  const dropped = run.io.active() && run.drops.length ? await run.io.drop(run.drops) : 0;
+  return { statuses: run.statuses, uploaded: run.uploaded, dropped, more: groups.length > queue.length };
+}
+async function retryRetainedDraft(io, records) {
+  const first = await cleanRetainedDrafts({ ...io, records, limit: 1, workers: 1, busy: () => false, replace: true });
+  const left = records.filter((record2) => first.statuses.has(record2.key));
+  const reason = left.length ? first.statuses.get(left[0].key).reason : "";
+  if (!left.length || !["changed", "deleted", "missing", "legacy"].includes(reason) || !io.active()) return first;
+  const record = left[0], id2 = await copyId(record), statuses4 = new Map(first.statuses), uploaded = [...first.uploaded];
+  const existing = await attempt(() => io.readEntry(id2));
+  let result;
+  if (existing.value) result = coveredBy(existing.value.text, record.data.draft) ? { value: existing.value } : { reason: "failed", message: "另存的那条对不上。" };
+  else if (existing.missing) result = await upload(io, id2, newBody(record.data, { uuid: io.uuid || (() => crypto.randomUUID()), today: io.today }));
+  else result = { reason: existing.reason };
+  if (!result.value) {
+    for (const each of left) statuses4.set(each.key, result);
+    return { ...first, statuses: statuses4 };
+  }
+  const same3 = left.filter((each) => each.data.draft === record.data.draft);
+  const dropped = io.active() ? await io.drop(same3) : 0;
+  for (const each of same3) statuses4.delete(each.key);
+  if (!existing.value) uploaded.push({ id: id2, category: result.value.category, date: result.value.date });
+  return { statuses: statuses4, uploaded, dropped: first.dropped + dropped, more: false };
+}
+var MAX_TEXT_BYTES, squeeze, coveredBy, plain2, textBytes, sorted, validLabel, usableLabels, unreachable2, savedAs, labelsChanged, sentAgainst;
+var init_draft_cleanup = __esm({
+  "web/offline/draft-cleanup.mjs"() {
+    MAX_TEXT_BYTES = 65536;
+    squeeze = (text) => typeof text === "string" ? text.normalize("NFC").replace(/\s+/gu, "") : "";
+    coveredBy = (whole, part) => !squeeze(part) || typeof whole === "string" && squeeze(whole).includes(squeeze(part));
+    plain2 = (text) => text.replace(/\r\n?/g, "\n");
+    textBytes = (text) => new TextEncoder().encode(text).length;
+    sorted = (labels4) => JSON.stringify([...labels4].sort());
+    validLabel = (value) => typeof value === "string" && value.isWellFormed() && value === value.trim().normalize("NFC") && [...value].length >= 1 && [...value].length <= 32 && !/[\u0000-\u001f\u007f]/.test(value);
+    usableLabels = (labels4) => Array.isArray(labels4) && labels4.length <= 200 && labels4.every(validLabel) && new Set(labels4).size === labels4.length;
+    unreachable2 = (error2) => error2?.name === "AbortError" || error2?.code === "NETWORK_UNAVAILABLE" || error2?.notFromSite === true || !(error2?.status >= 400) || error2.status === 408 || error2.status === 429 || error2.status >= 500;
+    savedAs = (value, id2, version2, text) => value?.id === id2 && value.version === version2 && value.text === text && value.deleted !== true && value.labels_version === 3;
+    labelsChanged = (row, server) => row.labelKnown === true && usableLabels(row.labels) && sorted(row.labels) !== sorted(server.labels || []);
+    sentAgainst = (row, server) => row.pending?.kind === "put" && row.pending.version === server.version && typeof row.pending.text === "string" && plain2(row.pending.text) === plain2(row.draft);
+  }
+});
+
+// web/notes-pending-drafts.mjs
+function configurePendingDrafts(value) {
+  const first = !deps;
+  deps = value;
+  if (!first) return;
+  window.addEventListener("online", () => scheduleDraftCleanup(3e3, true));
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") scheduleDraftCleanup(2e3);
+  });
+}
+function scheduleDraftCleanup(delay = 1500, force = false) {
+  clearTimeout(timer);
+  forceNext ||= force;
+  timer = setTimeout(() => {
+    const forced = forceNext;
+    forceNext = false;
+    void runDraftCleanup(forced);
+  }, delay);
+}
+async function deadRecords(offline) {
+  await offline.flushDrafts?.();
+  const [entries, legacy2, live4] = await Promise.all([
+    offline.retainedDraftRecords("note_entry"),
+    offline.retainedDraftRecords("legacy"),
+    offline.liveDraftOwners?.() ?? { owners: /* @__PURE__ */ new Set(), complete: false }
+  ]);
+  const all = [...entries, ...legacy2], now = Date.now();
+  const dead = all.filter((record) => !live4.owners.has(record.draft_owner) && (live4.complete || !(record.saved_at > now - STALE_MS)));
+  const liveIds = new Set(all.filter((record) => !dead.includes(record)).map((record) => record.data?.id).filter(Boolean));
+  return { dead, liveIds };
+}
+async function within(ms, work) {
+  const stop = new AbortController(), clock5 = setTimeout(() => stop.abort(), ms);
+  try {
+    return await work(stop.signal);
+  } finally {
+    clearTimeout(clock5);
+  }
+}
+function createIo(offline, active6, liveIds, records, confirmed2) {
+  const context = { id: 0, kind: "background", controller: new AbortController(), pending: /* @__PURE__ */ new Map(), silent: true };
+  const headers = { "X-Note-Labels-Version": "3" }, options3 = { headers, suppressAuthRedirect: true, context };
+  const read2 = (path) => within(READ_MS2, (signal) => apiNetwork(path, { ...options3, signal }));
+  return {
+    records,
+    confirmed: confirmed2,
+    active: active6,
+    today: dailyNotesToday(),
+    busy: (id2) => liveIds.has(id2) || Boolean(deps?.inUse(id2)),
+    readEntry: (id2) => read2("/note-entries/" + encodeURIComponent(id2)),
+    readDay: (category, date2) => read2("/note-entries?category=" + category + "&date=" + encodeURIComponent(date2)),
+    readLegacy: (category, date2) => read2("/daily-notes?date=" + encodeURIComponent(date2) + (category === "work" ? "&category=work" : "")),
+    queueBusy: (id2) => offline.noteQueueBusy ? offline.noteQueueBusy(id2) : false,
+    put: (id2, body4) => within(WRITE_MS, (signal) => apiNetwork("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "PUT", body: body4, signal })),
+    drop: (list2) => offline.dropDraftSnapshots(list2)
+  };
+}
+async function prepared(offline, identity5) {
+  const actor = await Promise.resolve().then(() => deps.actor()).catch(() => "");
+  if (identity5 !== deps.identity()) return null;
+  const { dead, liveIds } = await deadRecords(offline);
+  const confirmed2 = actor && offline.confirmedDraftKeys ? await offline.confirmedDraftKeys(dead, actor) : /* @__PURE__ */ new Set();
+  return { actor, dead, liveIds, confirmed: confirmed2 };
+}
+function runDraftCleanup(force = false) {
+  const offline = getOfflineRuntime(), identity5 = deps?.identity();
+  if (!offline?.state.scope || !identity5 || !offline.dropDraftSnapshots) return Promise.resolve();
+  if (running) return running;
+  if (!force && lastRun.identity === identity5 && Date.now() - lastRun.at < AUTO_GAP_MS) return paintPendingDrafts();
+  running = (async () => {
+    const active6 = () => identity5 === deps.identity();
+    try {
+      const ready = await prepared(offline, identity5);
+      if (!ready || !active6()) return;
+      const { actor, dead, liveIds, confirmed: confirmed2 } = ready;
+      if (!dead.length) {
+        statuses2 = /* @__PURE__ */ new Map();
+        return;
+      }
+      if (!actor || offline.state.online === false) {
+        statuses2 = new Map(dead.map((record) => [record.key, { reason: "offline" }]));
+        return;
+      }
+      lastRun = { identity: identity5, at: Date.now() };
+      const result = await cleanRetainedDrafts(createIo(offline, active6, liveIds, dead, confirmed2));
+      if (!active6()) return;
+      statuses2 = result.statuses;
+      if (result.uploaded.length) deps.uploaded(result.uploaded);
+      if (result.more) scheduleDraftCleanup(6e4, true);
+    } catch {
+    } finally {
+      if (active6()) checked3 = identity5;
+      running = null;
+      void paintPendingDrafts();
+    }
+  })();
+  return running;
+}
+function displayGroups(records) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const record of [...records].sort((a, b) => String(b.data?.date).localeCompare(String(a.data?.date)) || (b.saved_at || 0) - (a.saved_at || 0))) {
+    const row = record.data;
+    if (!row) continue;
+    const key = JSON.stringify([row.kind, row.kind === "legacy" ? row.category + ":" + row.date : row.id, row.draft]);
+    if (!groups.has(key)) groups.set(key, { key, row, records: [] });
+    groups.get(key).records.push(record);
+  }
+  return [...groups.values()];
+}
+function why(group) {
+  if (busyKey === group.key) return "正在上传…";
+  const status = group.records.map((record) => statuses2.get(record.key)).find(Boolean);
+  return status ? reasons[status.reason] || status.message || "没传上，可以再试一次" : "";
+}
+function button(attr, label, name) {
+  const node4 = document.createElement("button");
+  node4.type = "button";
+  node4.className = "icon-btn plain";
+  node4.setAttribute(attr, "");
+  node4.setAttribute("aria-label", label);
+  node4.title = label;
+  node4.dataset.tip = label;
+  node4.innerHTML = icon(name, 18);
+  node4.disabled = Boolean(busyKey);
+  return node4;
+}
+function confirmRow() {
+  const row = document.createElement("div"), text = document.createElement("span");
+  row.className = "notes-retained-confirm";
+  row.setAttribute("role", "group");
+  text.textContent = "删掉手机里这份？它还没传到网站上，删了就找不回。";
+  row.setAttribute("aria-label", text.textContent);
+  const accept2 = document.createElement("button"), cancel = document.createElement("button");
+  accept2.type = cancel.type = "button";
+  accept2.className = "btn text notes-retained-danger";
+  cancel.className = "btn text";
+  accept2.textContent = "删除";
+  cancel.textContent = "取消";
+  accept2.setAttribute("data-pending-confirm", "");
+  cancel.setAttribute("data-pending-cancel", "");
+  row.append(text, accept2, cancel);
+  return row;
+}
+function itemNode(group) {
+  const { row } = group, item = document.createElement("li"), head = document.createElement("div"), when = document.createElement("span");
+  const reason = document.createElement("span"), text = document.createElement("p"), actions2 = document.createElement("div");
+  item.className = "notes-pending-item";
+  item.dataset.pendingKey = group.key;
+  head.className = "notes-pending-head";
+  when.textContent = (row.date?.slice(0, 4) === dailyNotesToday().slice(0, 4) ? row.date.slice(5) : row.date) + " · " + (row.category === "work" ? "工作" : "生活");
+  reason.className = "notes-pending-why";
+  reason.textContent = why(group);
+  text.className = "notes-pending-text";
+  text.textContent = row.draft;
+  actions2.className = "notes-pending-actions";
+  if (statuses2.get(group.records[0].key)?.reason !== "large") actions2.append(button("data-pending-retry", "重新上传", "refresh"));
+  actions2.append(button("data-pending-delete", "删除手机里这份", "trash"));
+  head.append(when, reason);
+  item.append(head, text, actions2);
+  if (confirmKey === group.key) item.append(confirmRow());
+  return item;
+}
+function pendingBox(root3) {
+  let box = root3.querySelector("#notes-pending");
+  if (box) return box;
+  box = document.createElement("details");
+  box.id = "notes-pending";
+  box.className = "notes-drafts notes-pending";
+  box.innerHTML = '<summary></summary><p class="notes-pending-status" role="status"></p><ul class="notes-pending-list"></ul>';
+  box.addEventListener("click", (event) => void onPendingClick(event));
+  const anchor = root3.querySelector("#notes-drafts");
+  if (anchor) anchor.after(box);
+  else root3.querySelector("#notes-today")?.prepend(box);
+  return box;
+}
+async function paintPendingDrafts() {
+  const offline = getOfflineRuntime(), identity5 = deps?.identity();
+  if (!offline?.state.scope || !identity5 || checked3 !== identity5 || !deps.root()) return;
+  let dead;
+  try {
+    ({ dead } = await deadRecords(offline));
+  } catch {
+    return;
+  }
+  const root3 = deps.root();
+  if (!root3 || identity5 !== deps.identity()) return;
+  shown2 = displayGroups(dead);
+  if (!shown2.length) {
+    root3.querySelector("#notes-pending")?.remove();
+    confirmKey = "";
+    message = "";
+    return;
+  }
+  const box = pendingBox(root3);
+  box.querySelector("summary").innerHTML = icon("cloud", 16) + "<span></span>";
+  box.querySelector("summary span").textContent = shown2.length + " 条待上传";
+  box.querySelector(".notes-pending-status").textContent = message;
+  box.querySelector(".notes-pending-list").replaceChildren(...shown2.map(itemNode));
+}
+async function retry(group) {
+  const offline = getOfflineRuntime(), identity5 = deps.identity();
+  const ready = await prepared(offline, identity5);
+  if (!ready || identity5 !== deps.identity()) return;
+  if (!ready.actor) {
+    message = "没联网或身份还没核实，稍后再试。";
+    return;
+  }
+  const keys2 = new Set(ready.dead.map((record) => record.key)), records = group.records.filter((record) => keys2.has(record.key));
+  if (!records.length) return;
+  const active6 = () => identity5 === deps.identity();
+  const result = await retryRetainedDraft(createIo(offline, active6, /* @__PURE__ */ new Set(), records, ready.confirmed), records);
+  if (!active6()) return;
+  for (const record of records) statuses2.delete(record.key);
+  for (const [key, status] of result.statuses) statuses2.set(key, status);
+  if (result.uploaded.length) deps.uploaded(result.uploaded);
+  message = records.some((record) => result.statuses.has(record.key)) ? "" : "已传到网站。";
+}
+async function onPendingClick(event) {
+  const target = event.target.closest?.("button"), item = target?.closest("[data-pending-key]");
+  const group = item && shown2.find((each) => each.key === item.dataset.pendingKey);
+  if (!group || busyKey) return;
+  const offline = getOfflineRuntime();
+  if (target.hasAttribute("data-pending-delete")) {
+    confirmKey = group.key;
+    message = "";
+  } else if (target.hasAttribute("data-pending-cancel")) confirmKey = "";
+  else if (target.hasAttribute("data-pending-confirm")) {
+    confirmKey = "";
+    try {
+      const dropped = await offline.dropDraftSnapshots(group.records);
+      message = dropped ? "已删除。" : "这份刚变过，没删，请再看一眼。";
+      if (dropped) await deps.discarded?.(group.row);
+    } catch {
+      message = "没删掉，请再试一次。";
+    }
+  } else if (target.hasAttribute("data-pending-retry")) {
+    busyKey = group.key;
+    message = "";
+    void paintPendingDrafts();
+    try {
+      await retry(group);
+    } catch {
+      message = "没传上，请稍后再试。";
+    } finally {
+      busyKey = "";
+    }
+  } else return;
+  await paintPendingDrafts();
+}
+var STALE_MS, AUTO_GAP_MS, READ_MS2, WRITE_MS, reasons, deps, statuses2, checked3, lastRun, running, timer, forceNext, confirmKey, busyKey, message, shown2, pendingDraftShown;
+var init_notes_pending_drafts = __esm({
+  "web/notes-pending-drafts.mjs"() {
+    init_api();
+    init_dom();
+    init_daily_notes_state();
+    init_runtime();
+    init_draft_cleanup();
+    STALE_MS = 30 * 60 * 1e3, AUTO_GAP_MS = 10 * 60 * 1e3, READ_MS2 = 15e3, WRITE_MS = 3e4;
+    reasons = {
+      offline: "网站暂时连不上，联网后会自动再传",
+      changed: "网站上这条后来改过；↻ 另存成今天的一条",
+      deleted: "网站上这条已删；↻ 另存成今天的一条",
+      missing: "网站上找不到这条；↻ 另存成今天的一条",
+      legacy: "旧格式记录；↻ 存成今天的一条",
+      edited: "改过没发；↻ 用这版替换网站上那条",
+      queued: "等离线同步传完",
+      large: "超过 64KB，网站存不下",
+      readonly: "要用所有者身份登录才能传"
+    };
+    deps = null, statuses2 = /* @__PURE__ */ new Map(), checked3 = "", lastRun = { identity: "", at: 0 }, running = null, timer = 0, forceNext = false;
+    confirmKey = "", busyKey = "", message = "", shown2 = [];
+    pendingDraftShown = (id2) => shown2.some((group) => group.row.id === id2);
+  }
+});
+
 // web/daily-notes-controller.mjs
 var daily_notes_controller_exports = {};
 __export(daily_notes_controller_exports, {
@@ -20168,27 +20745,27 @@ function observeFloatingNotes(callback) {
 function scheduleSendFeedback(entries, expected) {
   for (const item of entries.entries.values()) {
     if (!item.manualSubmitted || item.phase !== "saved" || item.dirty || item.pending || sendFeedbackTimers.has(item)) continue;
-    const attempt = item.manualSubmitted;
-    const timer = setTimeout(() => {
+    const attempt2 = item.manualSubmitted;
+    const timer2 = setTimeout(() => {
       sendFeedbackTimers.delete(item);
-      if (expected !== notesIdentityNow() || item.manualSubmitted !== attempt) return;
+      if (expected !== notesIdentityNow() || item.manualSubmitted !== attempt2) return;
       item.manualSubmitted = null;
       paintDailyNotesPage();
     }, 2500);
-    sendFeedbackTimers.set(item, timer);
+    sendFeedbackTimers.set(item, timer2);
   }
 }
 function captureNotesDrafts(legacy2, entries, category, fresh = null) {
   const offline = getOfflineRuntime();
   if (!offline || entryIdentities.get(entries) !== notesIdentityNow()) return;
-  const early = !fresh && !hydrationReady.has(entries), rows2 = [];
-  for (const [kind, values] of [["legacy", legacy2.pages.values()], ["note_entry", entries.entries.values()]]) for (const item of values) {
+  const early = !fresh && !hydrationReady.has(entries), rows2 = [], kind = "note_entry";
+  for (const item of entries.entries.values()) {
     if (fresh && item !== fresh) continue;
     if (early) {
-      if (kind === "legacy" || item.recoveredBaseline || !item.dirty && !item.pending && !touchedEarly.has(item)) continue;
+      if (item.recoveredBaseline || !item.dirty && !item.pending && !touchedEarly.has(item)) continue;
       touchedEarly.add(item);
     }
-    if (item.discarding || kind === "legacy" && legacyRecoveryGuard.unchanged(item)) continue;
+    if (item.discarding) continue;
     const following = kind === "note_entry" && item.recoverySavedVersion > 0;
     if (kind === "note_entry" && item.recoveredBaseline && !noteDraftNeedsAttention(item) && (!following || !item.deleted && item.recoverySavedVersion !== item.version)) continue;
     const recoveryProof = kind === "note_entry" ? entryRecoveryGuard.proof(item) : null;
@@ -20206,66 +20783,13 @@ function captureNotesDrafts(legacy2, entries, category, fresh = null) {
 }
 async function hydrateNotesDrafts(legacy2, entries, category) {
   const offline = getOfflineRuntime(), expected = entryIdentities.get(entries);
-  const active6 = () => expected === notesIdentityNow();
-  if (!offline || !active6()) return;
-  const seen = hydratedDrafts.get(entries) || /* @__PURE__ */ new Set();
-  hydratedDrafts.set(entries, seen);
-  const originals = new Map(entries.entries);
-  const epochs = new Map([...entries.entries].map(([id2, item]) => [id2, item.writeEpoch]));
-  const revisions = new Map([...entries.entries].map(([id2, item]) => [id2, entryDraftRevision(item)]));
-  const entryDrafts = await visibleArchive();
-  if (!active6()) return;
-  for (const { raw, record } of entryDrafts) {
-    if (!raw || raw.kind !== "note_entry" || raw.category !== category || seen.has(raw.id)) continue;
-    const current4 = entries.entries.get(raw.id);
-    if (current4 && originals.get(raw.id) !== current4) continue;
-    if (!unchangedEntrySinceSnapshot(epochs, raw.id, current4, revisions.get(raw.id), current4 && entryDraftRevision(current4))) continue;
-    if (current4 && (current4.pending || current4.composing || current4.dirty)) continue;
-    const restored2 = entries.restoreDraft(raw);
-    if (restored2?.recoveredBaseline) entryRecoveryGuard.remember(restored2, record);
-    seen.add(raw.id);
-  }
-  const legacyDrafts = await offline.retainedDrafts("legacy");
-  if (!active6()) return;
-  for (const raw of legacyDrafts) {
-    if (!raw) continue;
-    const key = "legacy:" + raw.date;
-    if (!raw || raw.category !== category || seen.has(key)) continue;
-    const item = legacy2.page(raw.date);
-    Object.assign(item, {
-      draft: raw.draft,
-      dirty: true,
-      canEdit: false,
-      phase: raw.phase || "error",
-      pending: raw.pending || null,
-      remote: raw.remote || null,
-      error: "保留的原有草稿只读，可导出；不会自动上传。"
-    });
-    legacyRecoveryGuard.remember(item);
-    seen.add(key);
-  }
+  if (!offline || expected !== notesIdentityNow()) return;
   hydrationReady.add(entries);
   await captureNotesDrafts(legacy2, entries, category);
-  await showRetainedArchive();
-}
-async function archivedDrafts() {
-  const offline = getOfflineRuntime();
-  return offline ? [...await offline.retainedDrafts("legacy"), ...await offline.retainedDrafts("note_entry")] : [];
-}
-function scheduleArchiveRefresh(expected, force = false) {
-  if (!force && !document.querySelector("#notes-retained-archive")) return;
-  clearTimeout(visibleArchiveTimer);
-  visibleArchiveTimer = setTimeout(async () => {
-    const revision2 = notesDraftRevision;
-    try {
-      await getOfflineRuntime()?.flushDrafts();
-    } catch {
-      return;
-    }
-    if (expected !== notesIdentityNow()) return;
-    if (revision2 !== notesDraftRevision) return scheduleArchiveRefresh(expected, true);
-    await showRetainedArchive();
-  }, 300);
+  if (expected !== notesIdentityNow()) return;
+  configurePendingDrafts(pendingDraftHooks);
+  scheduleDraftCleanup();
+  void paintPendingDrafts();
 }
 function localDraftActor(offline) {
   const { scope, verifiedScope, identity: identity5 } = offline.state;
@@ -20281,224 +20805,6 @@ async function recheckRecoveredScope(expected) {
   if (!offline?.state.scope || offline.state.verifiedScope || !offline.verifyDraftScope) return;
   await offline.verifyDraftScope();
   if (expected !== notesIdentityNow() || !verifiedDraftActor(offline)) throw new Error("请先核对当前身份。");
-}
-function coveredByLocalEntry({ data: row, confirmed_put }) {
-  const item = entryStores.get(row?.category)?.entry(row.id);
-  if (!item || item.date !== row.date || item.localBacked || item.deleted) return false;
-  const version2 = row.pending?.version + 1;
-  return item.version > version2 || item.version === version2 && item.contentHash === confirmed_put?.hash;
-}
-async function visibleArchive() {
-  const identity5 = notesIdentityNow(), revision2 = notesDraftRevision;
-  if (visibleArchiveFlight?.identity === identity5 && visibleArchiveFlight.revision === revision2) return visibleArchiveFlight.promise;
-  const promise = (async () => {
-    const offline = getOfflineRuntime();
-    if (!offline) return [];
-    const cached = !offline.state.verifiedScope && offline.state.online === false;
-    const actor = cached ? localDraftActor(offline) : verifiedDraftActor(offline);
-    const snapshots = await offline.retainedDraftRecords("note_entry", actor, cached ? coveredByLocalEntry : null);
-    const controller = new AbortController(), tombstones = /* @__PURE__ */ new Map();
-    const active6 = () => !controller.signal.aborted && identity5 === notesIdentityNow();
-    const ids = [...new Set(snapshots.map((row) => row.data?.id).filter((id2) => /^[a-f0-9-]{36}$/i.test(id2 || "")))];
-    let timer, next = 0;
-    await Promise.race([
-      Promise.all(Array.from({ length: Math.min(6, ids.length) }, async () => {
-        while (active6() && next < ids.length) {
-          const id2 = ids[next++];
-          try {
-            tombstones.set(id2, await apiNetwork(
-              "/note-entries/" + encodeURIComponent(id2),
-              { headers: { "X-Note-Labels-Version": "3" }, suppressAuthRedirect: true, signal: controller.signal }
-            ));
-          } catch {
-          }
-        }
-      })),
-      new Promise((resolve) => {
-        timer = setTimeout(() => {
-          controller.abort();
-          resolve();
-        }, 2e3);
-      })
-    ]).finally(() => clearTimeout(timer));
-    const rows2 = uniqueRetainedDrafts(snapshots.map((record) => record.data).filter((row) => !row || !matchesDeletedEntry(row, tombstones.get(row.id))));
-    return identity5 === notesIdentityNow() ? rows2.map((raw) => ({ raw, record: snapshots.find((record) => record.data === raw) })) : [];
-  })();
-  visibleArchiveFlight = { identity: identity5, revision: revision2, promise };
-  try {
-    return await promise;
-  } finally {
-    if (visibleArchiveFlight?.promise === promise) visibleArchiveFlight = null;
-  }
-}
-function groupArchiveRecords(records) {
-  const groups = /* @__PURE__ */ new Map();
-  for (const record of records) {
-    const key = archiveGroupKey(record);
-    if (!groups.has(key)) groups.set(key, { key, row: record.data, records: [] });
-    groups.get(key).records.push(record);
-  }
-  return [...groups.values()];
-}
-function archiveButton(text, onClick2, className = "btn text") {
-  const button3 = document.createElement("button");
-  button3.type = "button";
-  button3.className = className;
-  button3.textContent = text;
-  button3.disabled = archiveBusy;
-  button3.addEventListener("click", onClick2);
-  return button3;
-}
-function archiveConfirmRow(key, question, expected) {
-  const row = document.createElement("div"), text = document.createElement("span");
-  row.className = "notes-retained-confirm";
-  row.setAttribute("role", "group");
-  row.setAttribute("aria-label", question);
-  text.textContent = question;
-  const accept2 = archiveButton("确认删除", () => void deleteArchiveRecords(key, expected), "btn text notes-retained-danger");
-  const cancel = archiveButton("取消", () => {
-    archiveConfirm = "";
-    void showRetainedArchive();
-  });
-  row.append(text, accept2, cancel);
-  return row;
-}
-function askArchiveDelete(key) {
-  archiveConfirm = key;
-  archiveMessage = "";
-  void showRetainedArchive();
-}
-function archiveRecordBusy(record) {
-  const row = record.data;
-  const item = row?.kind === "note_entry" && entryStores.get(row.category)?.entry(row.id);
-  if (!item) return false;
-  if (item.composing || item.discarding || item.localQueued || item.pending && !item.pending.uncertain) return true;
-  if (item.recoveredBaseline) return !entryRecoveryGuard.proof(item);
-  return Boolean(item.pending || item.dirty && item.draft === row.draft);
-}
-async function restoreLegacyAfterDiscard(row, expected) {
-  if (row?.kind !== "legacy" || expected !== notesIdentityNow()) return;
-  const remaining2 = await getOfflineRuntime().retainedDraftRecords("legacy");
-  const item = notesStores.get(row.category)?.pages.get(row.date);
-  const same3 = ({ data: data3 }) => data3?.category === row.category && data3?.date === row.date && data3?.draft === row.draft;
-  if (expected === notesIdentityNow() && !remaining2.some(same3) && item && legacyRecoveryGuard.unchanged(item) && item.draft === row.draft && !item.pending && !item.remote) {
-    item.draft = item.serverText;
-    item.dirty = false;
-    item.error = "";
-    item.phase = item.version ? "saved" : "empty";
-    legacyRecoveryGuard.forget(item);
-    paintDailyNotesPage();
-  }
-}
-async function deleteArchiveRecords(key, expected) {
-  const offline = getOfflineRuntime();
-  if (!offline || archiveBusy || expected !== notesIdentityNow()) return;
-  archiveBusy = true;
-  archiveConfirm = "";
-  archiveMessage = "正在删除…";
-  await showRetainedArchive();
-  let removed4 = 0, editing = 0, failed = 0;
-  try {
-    const records = [...await offline.retainedDraftRecords("legacy"), ...await offline.retainedDraftRecords("note_entry")];
-    for (const record of records.filter((record2) => key === "all" || archiveGroupKey(record2) === key)) {
-      if (expected !== notesIdentityNow()) return;
-      if (archiveRecordBusy(record)) {
-        editing++;
-        continue;
-      }
-      try {
-        await offline.discardSelectedDraft(record);
-        removed4++;
-        const row = record.data;
-        if (row?.kind === "note_entry") entryStores.get(row.category)?.dropRestoredDraft(row.id, row.draft);
-        await restoreLegacyAfterDiscard(row, expected);
-      } catch {
-        failed++;
-      }
-    }
-    archiveMessage = [
-      `已删除 ${removed4} 份。`,
-      editing && `${editing} 份正在编辑或等待确认，已保留。`,
-      failed && `${failed} 份刚刚发生变化，未删除，请再试一次。`
-    ].filter(Boolean).join("");
-  } finally {
-    archiveBusy = false;
-    if (expected === notesIdentityNow()) {
-      notesDraftRevision++;
-      await showRetainedArchive();
-    }
-  }
-}
-function archiveGroupSection(group, expected) {
-  const { row, records } = group, section = document.createElement("section"), pre = document.createElement("pre");
-  const copies = records.length > 1 ? `（相同内容 ${records.length} 份）` : "";
-  const kind = row?.kind === "legacy" ? "原有记录" : "条目", category = row?.category === "work" ? "工作" : "生活";
-  pre.textContent = row && `${kind} · ${category} · ${row.date}${copies}
-${row.draft}`;
-  section.append(pre);
-  const question = `永久删除这条草稿${records.length > 1 ? `的全部 ${records.length} 份本机副本` : ""}？删除后无法恢复。`;
-  if (archiveConfirm === group.key) section.append(archiveConfirmRow(group.key, question, expected));
-  else section.append(archiveButton(records.length > 1 ? `删除这条（${records.length} 份）` : "删除这份草稿", () => askArchiveDelete(group.key)));
-  return section;
-}
-function archiveBox(root3, expected) {
-  let box = root3.querySelector("#notes-retained-archive");
-  if (box) return box;
-  box = document.createElement("details");
-  box.id = "notes-retained-archive";
-  box.className = "notes-drafts";
-  const summary3 = document.createElement("summary");
-  box.append(summary3);
-  const tools2 = document.createElement("div");
-  tools2.className = "notes-retained-tools";
-  box.append(tools2);
-  const status = document.createElement("p");
-  status.className = "notes-retained-status";
-  status.setAttribute("role", "status");
-  box.append(status);
-  const body4 = document.createElement("div");
-  body4.className = "notes-retained-texts";
-  box.append(body4);
-  box.addEventListener("toggle", async () => {
-    if (!box.open || expected !== notesIdentityNow()) return;
-    void showRetainedArchive();
-  });
-  root3.querySelector("#notes-drafts").after(box);
-  return box;
-}
-async function showRetainedArchive() {
-  const expected = notesIdentityNow(), revision2 = notesDraftRevision, sequence5 = ++visibleArchiveSequence;
-  const offline = getOfflineRuntime();
-  const records = offline ? [...await offline.retainedDraftRecords("legacy"), ...await offline.retainedDraftRecords("note_entry")] : [];
-  const root3 = document.querySelector("#daily-notes");
-  if (!root3 || !notesVisible() || expected !== notesIdentityNow() || sequence5 !== visibleArchiveSequence) return;
-  if (revision2 !== notesDraftRevision) return scheduleArchiveRefresh(expected, true);
-  if (!records.length) {
-    root3.querySelector("#notes-retained-archive")?.remove();
-    archiveConfirm = "";
-    archiveMessage = "";
-    return;
-  }
-  const box = archiveBox(root3, expected), groups = groupArchiveRecords(records);
-  const total = records.length > groups.length ? `，共 ${records.length} 份` : "";
-  box.querySelector("summary").textContent = `本机保留草稿（${groups.length} 条${total}）`;
-  box.querySelector(".notes-retained-status").textContent = archiveMessage;
-  box.querySelector(".notes-retained-tools").replaceChildren(
-    archiveButton("导出本机保留草稿", () => void exportDraftArchive()),
-    ...archiveConfirm === "all" ? [archiveConfirmRow("all", `永久删除全部 ${records.length} 份本机保留草稿？删除后无法恢复。`, expected)] : [archiveButton(`全部删除（${records.length} 份）`, () => askArchiveDelete("all"))]
-  );
-  if (box.open) box.querySelector(".notes-retained-texts").replaceChildren(...groups.map((group) => archiveGroupSection(group, expected)));
-}
-async function exportDraftArchive() {
-  const expected = notesIdentityNow(), rows2 = await archivedDrafts();
-  if (expected !== notesIdentityNow()) return;
-  const text = JSON.stringify({ format: "haoduoyu-retained-drafts-v1", drafts: rows2 }, null, 2);
-  const url = URL.createObjectURL(new Blob([text], { type: "application/json;charset=utf-8" }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = "好多鱼本机保留草稿.json";
-  anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1e3);
 }
 function exportLegacyDraft(item, category) {
   const text = [
@@ -20598,7 +20904,6 @@ function publishNotesChange(expected, category, stores) {
     paintDailyNotesPage();
   });
   paintDailyNotesPage();
-  scheduleArchiveRefresh(expected);
   return saved;
 }
 function advanceConfirmedDraft(item, proof, advanced) {
@@ -20663,7 +20968,7 @@ function openCategoryNotes(category, expected) {
       if (offline && expected === notesIdentityNow()) {
         await offline.flushDrafts();
         await offline.purgeUserDeletedNoteDrafts(row, snapshots, result, () => expected === notesIdentityNow());
-        scheduleArchiveRefresh(expected, true);
+        void paintPendingDrafts();
       }
     },
     discardUnsent: async (item) => {
@@ -20676,32 +20981,34 @@ function openCategoryNotes(category, expected) {
         draftFields.filter((key) => item[key] !== void 0).map((key) => [key, item[key]])
       ) });
       await recordingLibraryHooks().releaseVoice(item.id, null);
+      void paintPendingDrafts();
     },
     onChange: changed4,
-    onSaved: (date2, confirmed2, proof) => {
-      if (expected !== notesIdentityNow()) return;
-      if (confirmed2 && proof?.operation.kind === "put" && (confirmed2.recoveredBaseline || proof.value.version > 1)) {
-        const offline = getOfflineRuntime(), actor = offline && verifiedDraftActor(offline);
-        const source = entryRecoveryGuard.source(confirmed2);
-        const advanced = confirmed2.recoveredBaseline?.version === proof.value.version && confirmed2.recoveredBaseline.contentHash === proof.value.content_hash;
-        const cacheOnly = !confirmed2.recoveredBaseline;
-        if (actor && (cacheOnly || proof.operation.uncertain || source && advanced)) {
-          advanceConfirmedDraft(confirmed2, proof, advanced);
-          void offline.confirmRecoveredPut(
-            { ...proof, source, cacheOnly },
-            actor,
-            () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)
-          ).catch(() => {
-          });
-        }
-      }
-      if (confirmed2) confirmVoiceNote(confirmed2, proof.operation);
-      changed4();
-      scheduleArchiveRefresh(expected, true);
-    }
+    onSaved: (date2, confirmed2, proof) => noteSaved(expected, confirmed2, proof, changed4)
   });
   stores.entries = entries;
   return stores;
+}
+function noteSaved(expected, confirmed2, proof, changed4) {
+  if (expected !== notesIdentityNow()) return;
+  if (confirmed2 && proof?.operation.kind === "put" && (confirmed2.recoveredBaseline || proof.value.version > 1)) {
+    const offline = getOfflineRuntime(), actor = offline && verifiedDraftActor(offline);
+    const source = entryRecoveryGuard.source(confirmed2);
+    const advanced = confirmed2.recoveredBaseline?.version === proof.value.version && confirmed2.recoveredBaseline.contentHash === proof.value.content_hash;
+    const cacheOnly = !confirmed2.recoveredBaseline;
+    if (actor && (cacheOnly || proof.operation.uncertain || source && advanced)) {
+      advanceConfirmedDraft(confirmed2, proof, advanced);
+      void offline.confirmRecoveredPut(
+        { ...proof, source, cacheOnly },
+        actor,
+        () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)
+      ).catch(() => {
+      });
+    }
+  }
+  if (confirmed2) confirmVoiceNote(confirmed2, proof.operation);
+  changed4();
+  if (confirmed2 && pendingDraftShown(confirmed2.id)) scheduleDraftCleanup(1e3, true);
 }
 function ensureDailyNotesStore(category = dailyNotesRouteCategory(), select = true) {
   const next = notesIdentityNow();
@@ -20797,7 +21104,7 @@ async function readMixedNotes(date2) {
 function retainedDrafts() {
   const result = [];
   for (const [category, store] of notesStores) for (const item of store.pages.values()) {
-    if (item.dirty || item.pending || ["unknown", "conflict", "oversize", "error"].includes(item.phase)) result.push({ category, ...item });
+    if (item.dirty || item.pending) result.push({ category, ...item });
   }
   for (const [category, store] of entryStores) for (const item of store.entries.values()) {
     if (item.dirty || item.pending || ["unknown", "conflict", "oversize", "error"].includes(item.phase)) result.push({ category, ...item });
@@ -20806,7 +21113,7 @@ function retainedDrafts() {
 }
 function joinNotesErrors(values) {
   const messages = values.filter(Boolean).map(String);
-  return messages.map((message2, index) => index < messages.length - 1 ? message2.replace(/[。；]+$/u, "") : message2).join("；");
+  return messages.map((message3, index) => index < messages.length - 1 ? message3.replace(/[。；]+$/u, "") : message3).join("；");
 }
 function paintNotesLibrary(root3) {
   recordingLibraryHooks().ensureTab(root3);
@@ -20818,8 +21125,8 @@ function paintNotesLibrary(root3) {
   const library = root3.querySelector("#notes-recordings");
   if (library) library.hidden = !libraryOn;
   const pressed = notesView === "labels" ? "history" : notesView;
-  for (const button3 of root3.querySelectorAll("[data-notes-view]"))
-    button3.setAttribute("aria-pressed", String(button3.dataset.notesView === pressed));
+  for (const button4 of root3.querySelectorAll("[data-notes-view]"))
+    button4.setAttribute("aria-pressed", String(button4.dataset.notesView === pressed));
   if (libraryOn) recordingLibraryHooks().render(root3);
   else recordingLibraryHooks().clearHeader();
 }
@@ -20841,16 +21148,16 @@ function paintDailyNotesPage() {
   const paintLabels = (selector, names, action, buttonText) => {
     const list2 = root3.querySelector(selector);
     list2.replaceChildren(...names.map((name) => {
-      const item = document.createElement("li"), text = document.createElement("span"), button3 = document.createElement("button");
+      const item = document.createElement("li"), text = document.createElement("span"), button4 = document.createElement("button");
       text.textContent = name;
-      button3.type = "button";
-      button3.className = "icon-btn plain notes-label-delete";
-      button3.dataset.notesAction = action;
-      button3.dataset.labelName = name;
-      button3.innerHTML = icon("trash", 20);
-      button3.setAttribute("aria-label", buttonText + "标签 " + name);
-      button3.title = button3.dataset.tip = buttonText;
-      button3.disabled = notesLabelBusy || !notesLabelsVerified;
+      button4.type = "button";
+      button4.className = "icon-btn plain notes-label-delete";
+      button4.dataset.notesAction = action;
+      button4.dataset.labelName = name;
+      button4.innerHTML = icon("trash", 20);
+      button4.setAttribute("aria-label", buttonText + "标签 " + name);
+      button4.title = button4.dataset.tip = buttonText;
+      button4.disabled = notesLabelBusy || !notesLabelsVerified;
       item.append(text);
       if (name !== "生活" && name !== "工作") {
         const find = document.createElement("button");
@@ -20863,7 +21170,7 @@ function paintDailyNotesPage() {
         find.disabled = !notesLabelsVerified;
         item.append(find);
       }
-      item.append(pinButton(name), button3);
+      item.append(pinButton(name), button4);
       return item;
     }));
   };
@@ -20911,15 +21218,15 @@ function paintDailyNotesPage() {
     editing: notesView === "today" && !root3.querySelector("#notes-composer").hidden
   });
   if (notesDraftError) {
-    const message2 = root3.querySelector("#notes-entry-message");
-    message2.textContent = notesDraftError;
-    message2.hidden = false;
+    const message3 = root3.querySelector("#notes-entry-message");
+    message3.textContent = notesDraftError;
+    message3.hidden = false;
   }
   if (mixed.ids.some((id2) => mixedStore.entry(id2)?.category === "life" && !mixedStore.entry(id2)?.labelKnown)) {
-    const message2 = root3.querySelector("#notes-entry-message");
-    if (message2.hidden) {
-      message2.textContent = "部分记录标签尚未核实，请联网读取后查看。";
-      message2.hidden = false;
+    const message3 = root3.querySelector("#notes-entry-message");
+    if (message3.hidden) {
+      message3.textContent = "部分记录标签尚未核实，请联网读取后查看。";
+      message3.hidden = false;
     }
   }
   root3.querySelector("#notes-delete-confirm").hidden = true;
@@ -21058,10 +21365,10 @@ function historyCard(row, date2) {
   return article;
 }
 function timelineDay(date2, items) {
-  const button3 = node2("button", "notes-tl-day");
-  button3.type = "button";
-  button3.dataset.historyOpen = date2;
-  button3.setAttribute("aria-label", dayLine(date2, items.length) + "，打开这一天");
+  const button4 = node2("button", "notes-tl-day");
+  button4.type = "button";
+  button4.dataset.historyOpen = date2;
+  button4.setAttribute("aria-label", dayLine(date2, items.length) + "，打开这一天");
   const when = node2("span", "notes-tl-date");
   when.append(node2("span", "notes-tl-num", String(Number(date2.slice(8)))), node2("span", "notes-tl-week", dayTitle(date2).split(" ")[1]));
   const card4 = node2("span", "notes-tl-card");
@@ -21069,20 +21376,20 @@ function timelineDay(date2, items) {
   const score = scoreByDate.get(date2), tags = [...new Set(items.flatMap(rowLabels))].join(" · ");
   card4.append(node2("span", "notes-tl-foot", [tags, items.length + " 条", score ? score + "分" : ""].filter(Boolean).join(" · ")));
   const editable = items.filter((row) => row.source === "note_entry" && cardLabels(row).length);
-  if (editable.length === 1) markUnlabel(button3, editable[0], date2);
+  if (editable.length === 1) markUnlabel(button4, editable[0], date2);
   else if (editable.length > 1) {
-    button3.dataset.unlabelIds = editable.map((row) => row.entity_id).join(" ");
-    button3.dataset.unlabelDate = date2;
+    button4.dataset.unlabelIds = editable.map((row) => row.entity_id).join(" ");
+    button4.dataset.unlabelDate = date2;
   }
-  button3.append(when, node2("span", "notes-tl-dot"), card4);
-  return button3;
+  button4.append(when, node2("span", "notes-tl-dot"), card4);
+  return button4;
 }
-function paintTimeline(list2, shown2, order, open, backTo = "时间轴", days2 = historyDays, more2 = false) {
+function paintTimeline(list2, shown3, order, open, backTo = "时间轴", days2 = historyDays, more2 = false) {
   const direction = order === "asc" ? 1 : -1;
   historyOlderObserver?.disconnect();
   historyOlderObserver = null;
   if (open) {
-    const rows2 = (days2.get(open) || []).filter(shown2).sort(byTime(1));
+    const rows2 = (days2.get(open) || []).filter(shown3).sort(byTime(1));
     const back = node2("button", "notes-read-back", "← 返回" + backTo);
     back.type = "button";
     back.dataset.historyBack = "1";
@@ -21093,7 +21400,7 @@ function paintTimeline(list2, shown2, order, open, backTo = "时间轴", days2 =
   const sources = [[historyMonth, historyDays], ...more2 ? historyOlder : []];
   const wrap = node2("div", "notes-tl"), shownRows2 = [];
   for (const [month, monthDays] of sources) {
-    const groups = [...monthDays.entries()].sort(([a], [b]) => direction * a.localeCompare(b)).map(([date2, items]) => [date2, items.filter(shown2).sort(byTime(1))]).filter(([, items]) => items.length);
+    const groups = [...monthDays.entries()].sort(([a], [b]) => direction * a.localeCompare(b)).map(([date2, items]) => [date2, items.filter(shown3).sort(byTime(1))]).filter(([, items]) => items.length);
     if (!groups.length) continue;
     if (more2) wrap.append(node2("h3", "notes-tl-month", `${Number(month.slice(0, 4))}年${Number(month.slice(5))}月`));
     wrap.append(...groups.map(([date2, items]) => timelineDay(date2, items)));
@@ -21121,11 +21428,11 @@ function olderFooter(list2) {
     foot.append(node2("p", "", "更早没有记录了。"));
     return foot;
   }
-  const button3 = node2("button", "btn text", `${Number(next.slice(5))}月 ↓`);
-  button3.type = "button";
-  button3.setAttribute("aria-label", `看 ${Number(next.slice(0, 4))}年${Number(next.slice(5))}月`);
-  button3.dataset.historyOlder = "1";
-  foot.append(button3);
+  const button4 = node2("button", "btn text", `${Number(next.slice(5))}月 ↓`);
+  button4.type = "button";
+  button4.setAttribute("aria-label", `看 ${Number(next.slice(0, 4))}年${Number(next.slice(5))}月`);
+  button4.dataset.historyOlder = "1";
+  foot.append(button4);
   if (!state2.error && typeof IntersectionObserver === "function") {
     historyOlderObserver = new IntersectionObserver((entries) => {
       if (entries.some((entry) => entry.isIntersecting)) void loadOlderMonth(list2.closest("#daily-notes"));
@@ -21192,8 +21499,8 @@ async function loadHistoryNeighbors(root3, months) {
   const live4 = liveNotesRoot(root3);
   if (notesVisible() && notesView === "history" && live4) paintHistoryRows(live4);
 }
-function paintHistoryCards(root3, list2, label, shown2, order) {
-  const rows2 = [...historyDays].flatMap(([date2, items]) => items.filter(shown2).map((item) => ({ ...item, date: date2 })));
+function paintHistoryCards(root3, list2, label, shown3, order) {
+  const rows2 = [...historyDays].flatMap(([date2, items]) => items.filter(shown3).map((item) => ({ ...item, date: date2 })));
   const weekly = noteCardKind(label) === "weekly" || !label && rows2.some((row) => cardLabels(row).some((tag2) => noteCardKind(tag2) === "weekly"));
   const monthDays = new Map(historyDays), knownMonths = /* @__PURE__ */ new Set([historyMonth]);
   if (weekly) {
@@ -21232,7 +21539,7 @@ function paintHistoryRows(root3) {
   paintBodySummary(root3, mode === "timeline" ? label : "");
   historyDate = root3.querySelector("#notes-history-date").value;
   const list2 = root3.querySelector("#notes-history-list");
-  const shown2 = (item) => mode === "timeline" ? labelMatches(rowLabels(item), label) : label ? labelMatches(cardLabels(item), label) : cardLabels(item).length > 0;
+  const shown3 = (item) => mode === "timeline" ? labelMatches(rowLabels(item), label) : label ? labelMatches(cardLabels(item), label) : cardLabels(item).length > 0;
   const order = root3.dataset.historySort === "asc" || !root3.dataset.historySort && savedOrder(notesOrderKey) === "asc" ? "asc" : "desc";
   const orderButton2 = root3.querySelector("[data-history-order]");
   orderButton2.dataset.historyOrder = order;
@@ -21244,13 +21551,13 @@ function paintHistoryRows(root3) {
   const modeSwitch = root3.querySelector(".notes-mode-switch");
   if (modeSwitch) {
     modeSwitch.hidden = Boolean(open);
-    for (const button3 of modeSwitch.querySelectorAll("[data-history-mode]"))
-      button3.setAttribute("aria-pressed", String(button3.dataset.historyMode === mode));
+    for (const button4 of modeSwitch.querySelectorAll("[data-history-mode]"))
+      button4.setAttribute("aria-pressed", String(button4.dataset.historyMode === mode));
   }
   const more2 = mode === "timeline" && !open && order === "desc";
-  const rows2 = mode === "cards" && !open ? paintHistoryCards(root3, list2, label, shown2, order) : paintTimeline(
+  const rows2 = mode === "cards" && !open ? paintHistoryCards(root3, list2, label, shown3, order) : paintTimeline(
     list2,
-    mode === "cards" && open ? (item) => cardLabels(item).includes(root3.dataset.openLabel) : shown2,
+    mode === "cards" && open ? (item) => cardLabels(item).includes(root3.dataset.openLabel) : shown3,
     order,
     open,
     mode === "cards" ? "卡片" : "时间轴",
@@ -21258,7 +21565,7 @@ function paintHistoryRows(root3) {
     more2
   );
   const loaded2 = more2 ? [historyDays, ...historyOlder.values()] : [historyDays];
-  const total = loaded2.flatMap((map) => [...map.values()].flat()).filter(shown2).length;
+  const total = loaded2.flatMap((map) => [...map.values()].flat()).filter(shown3).length;
   const lastMonth = more2 ? [...historyOlder.keys()].at(-1) : "";
   const span = lastMonth ? `${Number(lastMonth.slice(5))}月–${Number(historyMonth.slice(5))}月` : `${Number(historyMonth.slice(5))}月`;
   root3.querySelector("#notes-history-summary").textContent = `${span}${label ? `「${label}」` : mode === "cards" ? "有标签的记录" : ""}共 ${total} 条`;
@@ -21390,8 +21697,8 @@ async function handleEntryAction(target, entries) {
   const action = target.dataset.noteEntryAction;
   if (action === "edit") openEditor(id2);
   else if (action === "save") {
-    const attempt = /* @__PURE__ */ Symbol("note-send");
-    item.manualSubmitted = attempt;
+    const attempt2 = /* @__PURE__ */ Symbol("note-send");
+    item.manualSubmitted = attempt2;
     const category = dailyNotesRouteCategory(), date2 = dailyNotesRouteDate();
     const revision2 = editorViews.page(category, date2).revision;
     await entries.save(id2);
@@ -21570,7 +21877,6 @@ async function handleNotesClick(event) {
   else if (action === "login") renderLogin();
   else if (action === "today") await selectDailyNotesDate(dailyNotesToday());
   else if (action === "export-legacy") exportLegacyDraft(store.page(date2), dailyNotesRouteCategory());
-  else if (action === "export-drafts") await exportDraftArchive();
 }
 async function openNoteComposer() {
   if (!notesVisible() || notesRefreshPaused) return false;
@@ -21800,8 +22106,8 @@ function openUnlabelMenu(article) {
   article.tabIndex = -1;
   popover(article, buttons, { menu: true, label: "去掉标签" });
 }
-async function dropHistoryLabel(button3) {
-  const { unlabelName: label, unlabelFor: id2, unlabelDate: date2 } = button3.dataset;
+async function dropHistoryLabel(button4) {
+  const { unlabelName: label, unlabelFor: id2, unlabelDate: date2 } = button4.dataset;
   const root3 = document.querySelector("#daily-notes"), row = findHistoryRow(id2, date2);
   if (!root3 || !row) return;
   const status = root3.querySelector("#notes-history-status");
@@ -22094,14 +22400,14 @@ async function sendFloatingNote() {
   }
   paintDailyNotesPage();
 }
-async function checkFloatingNote(retry = false) {
+async function checkFloatingNote(retry2 = false) {
   const item = floatingNoteEntry(false), store = item && entryStores.get(item.category);
   if (!item || !store) return;
-  if (retry) await store.retryPending(item.id);
+  if (retry2) await store.retryPending(item.id);
   else if (item.phase === "unknown") await store.reconcile(item.id);
   paintDailyNotesPage();
 }
-var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, draftFields, hydratedDrafts, hydrationReady, touchedEarly, entryIdentities, entryDraftRevision, legacyRecoveryGuard, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, unarchivedVoiceEdits, visibleArchiveFlight, visibleArchiveSequence, visibleArchiveTimer, archiveConfirm, archiveMessage, archiveBusy, archiveGroupKey, NOTE_V3_TRUST_MS, olderThan, onlyScopeArrived, WEEKDAYS2, node2, rowLabels, byTime, findNote, VOICE_PREPARE_START_MS, VOICE_PREPARE_REUSE_MS, VOICE_PREPARE_FRESH_MS, voicePrepared;
+var notesStore, entryStore, notesIdentity, notesEventsRegistered, notesConfirmDate, notesConfirmEntry, notesActiveCategory, notesRefreshPaused, notesDraftError, notesDraftRevision, notesView, historyMonth, historyDate, historyDays, historySequence, historyNeighbors, historyOlder, historyOlderState, historyOlderObserver, scoreByDate, historyActiveLoad, notesSelectedLabel, notesLabels, notesArchivedLabels, notesLabelsVerified, notesLabelIntent, notesArchiveIntent, notesLabelBusy, notesLabelMessage, notesLabelSequence, notesStores, entryStores, editorViews, floatingNoteObservers, floatingNoteId, floatingNoteDate, floatingNoteCategory, floatingComposingId, notesIdentityNow, notesVisible, draftFields, hydrationReady, touchedEarly, entryIdentities, entryDraftRevision, entryRecoveryGuard, sendFeedbackTimers, voiceDrafts, unarchivedVoiceEdits, pendingDraftHooks, NOTE_V3_TRUST_MS, olderThan, onlyScopeArrived, WEEKDAYS2, node2, rowLabels, byTime, findNote, VOICE_PREPARE_START_MS, VOICE_PREPARE_REUSE_MS, VOICE_PREPARE_FRESH_MS, voicePrepared;
 var init_daily_notes_controller = __esm({
   "web/daily-notes-controller.mjs"() {
     init_api();
@@ -22134,6 +22440,7 @@ var init_daily_notes_controller = __esm({
     init_note_suggest();
     init_label_backfill();
     init_retained_drafts();
+    init_notes_pending_drafts();
     notesIdentity = "", notesEventsRegistered = false, notesConfirmDate = "", notesConfirmEntry = "", notesActiveCategory = "", notesRefreshPaused = false, notesDraftError = "", notesDraftRevision = 0;
     notesView = "today", historyMonth = "", historyDate = "", historyDays = /* @__PURE__ */ new Map(), historySequence = 0;
     historyNeighbors = /* @__PURE__ */ new Map();
@@ -22174,19 +22481,45 @@ var init_daily_notes_controller = __esm({
       "localQueued",
       "recoveredBaseline"
     ];
-    hydratedDrafts = /* @__PURE__ */ new WeakMap();
     hydrationReady = /* @__PURE__ */ new WeakSet();
     touchedEarly = /* @__PURE__ */ new WeakSet();
     entryIdentities = /* @__PURE__ */ new WeakMap();
     entryDraftRevision = createDraftRevisionTracker();
-    legacyRecoveryGuard = createLegacyRecoveryGuard();
     entryRecoveryGuard = createEntryRecoveryGuard(draftFields);
     sendFeedbackTimers = /* @__PURE__ */ new WeakMap();
     voiceDrafts = /* @__PURE__ */ new WeakMap();
     unarchivedVoiceEdits = /* @__PURE__ */ new WeakSet();
-    visibleArchiveFlight = null, visibleArchiveSequence = 0;
-    archiveConfirm = "", archiveMessage = "", archiveBusy = false;
-    archiveGroupKey = ({ draft_kind: kind, data: data3 }) => JSON.stringify([kind, data3?.kind, data3?.category, data3?.date, data3?.draft]);
+    pendingDraftHooks = {
+      identity: () => state.me?.id && getOfflineRuntime()?.state.scope ? notesIdentityNow() : "",
+      async actor() {
+        const offline = getOfflineRuntime();
+        if (offline?.state.scope && !offline.state.verifiedScope && offline.verifyDraftScope) await offline.verifyDraftScope();
+        return offline ? verifiedDraftActor(offline) : "";
+      },
+      // 这一页正在写、正在发的那条先不动，等它自己存好。
+      inUse: (id2) => [...entryStores.values()].some((store) => {
+        const item = store.entry(id2);
+        return Boolean(item && (noteDraftNeedsAttention(item) || item.composing || item.discarding || item.loading));
+      }),
+      // 补传上去的条目：已经读过的那一天重读一次，页面上马上看得到。
+      uploaded(list2) {
+        if (notesIdentity !== notesIdentityNow()) return;
+        for (const key of new Set(list2.map((row) => row.category + "|" + row.date))) {
+          const [category, date2] = key.split("|"), store = entryStores.get(category);
+          if (store?.pages.get(date2)?.loaded) void store.read(date2);
+        }
+        for (const { id: id2 } of list2) void Promise.resolve(recordingLibraryHooks().flushVoices(id2)).catch(() => {
+        });
+      },
+      // 删掉的是一条从没存上网站的新条、手机里也没有它别的备份了：留着的原声一起作废，和在编辑框里删掉没发的一样。
+      async discarded(row) {
+        const offline = getOfflineRuntime();
+        if (row?.kind !== "note_entry" || row.version !== 0 || !offline) return;
+        const left = await offline.retainedDraftRecords("note_entry").catch(() => null);
+        if (left && !left.some((record) => record.data?.id === row.id)) await recordingLibraryHooks().releaseVoice(row.id, null);
+      },
+      root: () => notesVisible() ? document.querySelector("#daily-notes") : null
+    };
     NOTE_V3_TRUST_MS = 3e4;
     olderThan = (value, known3) => {
       const rows2 = new Map((value.entries || [value]).map((row) => [row.id, row.version]));
@@ -22645,20 +22978,20 @@ function createAutoSync({
     return id2;
   };
   const page = { seen: null, missed: false, wanted: null, syncedAt: 0, lastCheck: -Infinity, failed: false, signedOut: false };
-  let running = null, again = false, timer = 0, deferTimer = 0, stopped = false, retryAt = 0;
+  let running2 = null, again = false, timer2 = 0, deferTimer = 0, stopped = false, retryAt = 0;
   const visible3 = () => document2.visibilityState !== "hidden";
   const status = () => {
     const { behind = false, slow = false } = reads3();
-    onStatus({ syncedAt: page.syncedAt, failed: page.failed, waiting: page.wanted !== null && !running, checking: behind || slow });
+    onStatus({ syncedAt: page.syncedAt, failed: page.failed, waiting: page.wanted !== null && !running2, checking: behind || slow });
   };
   const missedCheck = () => {
     page.failed = true;
     page.missed ||= page.seen === null;
   };
   function schedule() {
-    timers.clearTimeout(timer);
-    timer = 0;
-    if (!stopped && visible3()) timer = later(() => {
+    timers.clearTimeout(timer2);
+    timer2 = 0;
+    if (!stopped && visible3()) timer2 = later(() => {
       void check2("interval");
     }, reads3().behind ? Math.min(INTERRUPTED_MS, interval) : interval);
   }
@@ -22672,8 +23005,8 @@ function createAutoSync({
   }
   const { compare: compare3 } = syncSteps(page, { readMarker: readMarker2, refresh: refresh2, editing, reads: reads3, markBehind, now, defer });
   function run(step) {
-    if (running || stopped || !visible3()) return running;
-    running = (async () => {
+    if (running2 || stopped || !visible3()) return running2;
+    running2 = (async () => {
       try {
         await step();
       } catch (error2) {
@@ -22681,7 +23014,7 @@ function createAutoSync({
         missedCheck();
         retryAt = now() + Math.max(0, Number(error2?.retryAfterMs) || 0);
       } finally {
-        running = null;
+        running2 = null;
         if (!stopped && !page.signedOut) {
           status();
           schedule();
@@ -22692,19 +23025,19 @@ function createAutoSync({
         }
       }
     })();
-    return running;
+    return running2;
   }
   function check2(reason) {
     if (stopped) return;
     if (!visible3()) {
-      timers.clearTimeout(timer);
+      timers.clearTimeout(timer2);
       timers.clearTimeout(deferTimer);
-      timer = deferTimer = 0;
+      timer2 = deferTimer = 0;
       return;
     }
     const time3 = now();
     if (reason !== "interval" && time3 - page.lastCheck < TRIGGER_GAP_MS || time3 < retryAt) {
-      if (!running) schedule();
+      if (!running2) schedule();
       return;
     }
     if (window2.navigator?.onLine === false) {
@@ -22718,7 +23051,7 @@ function createAutoSync({
   }
   function recheck() {
     if (stopped || page.signedOut || !visible3() || now() < retryAt) return;
-    if (running) {
+    if (running2) {
       again = true;
       return;
     }
@@ -22727,7 +23060,7 @@ function createAutoSync({
   }
   function pageRead2(event) {
     if (event === "answered") return recheck();
-    if (stopped || running || page.signedOut) return;
+    if (stopped || running2 || page.signedOut) return;
     status();
     if (event === "behind") schedule();
   }
@@ -22743,7 +23076,7 @@ function createAutoSync({
     pageRead: pageRead2,
     stop() {
       stopped = true;
-      timers.clearTimeout(timer);
+      timers.clearTimeout(timer2);
       timers.clearTimeout(deferTimer);
       stopWaking();
     }
@@ -23078,8 +23411,8 @@ function todayReports(today2, list2) {
   const head = `<h3 class="ai-today-title">今天 · ${e(reportDayTitle(today2))}</h3><p class="notes-read-sub">说的是昨天（${e(reportDayTitle(yesterday))}）</p>`;
   if (!list2.length) return `<section class="ai-today">${head}<p class="muted">今天的汇报还没到。</p></section>`;
   const order = ["Grok bot", "Gemini", "GPT", "其他作者"];
-  const sorted = [...list2].sort((a, b) => order.indexOf(reportGroup(a.author)) - order.indexOf(reportGroup(b.author)) || String(a.created_at).localeCompare(String(b.created_at)));
-  return `<section class="ai-today">${head}${sorted.map((row) => `<article class="ai-today-report"><p><strong class="${reportAuthorClass(row.author)}">${e(String(row.author ?? ""))}：</strong></p><div class="ai-report-markdown">${renderSafeMarkdown(reportContent(row.content).body)}</div></article>`).join("")}</section>`;
+  const sorted2 = [...list2].sort((a, b) => order.indexOf(reportGroup(a.author)) - order.indexOf(reportGroup(b.author)) || String(a.created_at).localeCompare(String(b.created_at)));
+  return `<section class="ai-today">${head}${sorted2.map((row) => `<article class="ai-today-report"><p><strong class="${reportAuthorClass(row.author)}">${e(String(row.author ?? ""))}：</strong></p><div class="ai-report-markdown">${renderSafeMarkdown(reportContent(row.content).body)}</div></article>`).join("")}</section>`;
 }
 function paintAiReportDayHead(date2) {
   const head = document.querySelector("#ai-reports #ai-report-dayhead");
@@ -23171,9 +23504,9 @@ function shiftDay4(value, amount) {
   return date2 && Number.isInteger(amount) ? new Date(Date.parse(`${date2}T00:00:00Z`) + amount * 864e5).toISOString().slice(0, 10) : "";
 }
 function median(values = []) {
-  const sorted = values.map(finiteNumber).filter((value) => value !== null).sort((a, b) => a - b);
-  const middle2 = Math.floor(sorted.length / 2);
-  return sorted.length ? sorted.length % 2 ? sorted[middle2] : (sorted[middle2 - 1] + sorted[middle2]) / 2 : null;
+  const sorted2 = values.map(finiteNumber).filter((value) => value !== null).sort((a, b) => a - b);
+  const middle2 = Math.floor(sorted2.length / 2);
+  return sorted2.length ? sorted2.length % 2 ? sorted2[middle2] : (sorted2[middle2 - 1] + sorted2[middle2]) / 2 : null;
 }
 function select24hSnapshot(snapshots = [], articleId) {
   return array(snapshots).filter((snapshot) => snapshot && (articleId === void 0 || id(snapshot.article_id) === id(articleId)) && validAge(snapshot)).sort((a, b) => Math.abs(Number(a.age_hours) - 24) - Math.abs(Number(b.age_hours) - 24) || Number(a.age_hours) - Number(b.age_hours) || compare(id(a.snapshot_date), id(b.snapshot_date)) || compare(id(a.id), id(b.id)))[0] ?? null;
@@ -23212,8 +23545,8 @@ function activityTime(row) {
 function activityArticles(a, b) {
   return newestFirst(a, b, activityTime);
 }
-function quantile(sorted, fraction) {
-  return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)] ?? null;
+function quantile(sorted2, fraction) {
+  return sorted2[Math.max(0, Math.ceil(sorted2.length * fraction) - 1)] ?? null;
 }
 function enrichArticles(data3 = {}, { account: account3, baselineData } = {}) {
   const articles = array(data3.articles).filter((article) => article && (account3 === void 0 || article.account === account3));
@@ -23505,12 +23838,12 @@ function inline2(value, depth = 0) {
   const text = String(value);
   if (depth >= 8) return e(text);
   const last2 = new Map(["[/red]", "[/blue]", "[/green]", "[/amber]", "**", "`"].map((token) => [token, text.lastIndexOf(token)]));
-  let out = "", plain2 = 0, pos = 0;
+  let out = "", plain3 = 0, pos = 0;
   let linkMiddle = text.indexOf("]("), linkEnd = linkMiddle < 0 ? -1 : text.indexOf(")", linkMiddle + 2);
   const emit2 = (end, html) => {
-    out += e(text.slice(plain2, pos)) + html;
+    out += e(text.slice(plain3, pos)) + html;
     pos = end;
-    plain2 = end;
+    plain3 = end;
   };
   while (pos < text.length) {
     const color = text[pos] === "[" ? text.slice(pos, pos + 7).match(/^\[(red|blue|green|amber)\]/) : null;
@@ -23541,7 +23874,7 @@ function inline2(value, depth = 0) {
     }
     pos++;
   }
-  return out + e(text.slice(plain2));
+  return out + e(text.slice(plain3));
 }
 function renderReviewMarkdown(value) {
   const lines = String(value || "").replace(/\r\n?/g, "\n").split("\n");
@@ -23607,22 +23940,22 @@ function onceOptions(ai2, feature) {
 }
 function runControls(ai2, feature, label) {
   const working = busy2(ai2, feature);
-  return `<div class="review-ai-run">${button(
+  return `<div class="review-ai-run">${button2(
     working ? "正在生成…" : label,
     "run",
     `data-ai-feature="${feature}"${working || ai2?.busy ? " disabled" : ""}`,
     "btn small primary"
   )}
-    ${button("⚙", "options", `data-ai-feature="${feature}" aria-label="这一次用别的模型或强度" aria-expanded="${ai2?.options === feature}"`, "btn small review-ai-gear")}
+    ${button2("⚙", "options", `data-ai-feature="${feature}" aria-label="这一次用别的模型或强度" aria-expanded="${ai2?.options === feature}"`, "btn small review-ai-gear")}
     ${onceOptions(ai2, feature)}</div>`;
 }
 function notice(ai2, feature) {
-  const message2 = ai2?.messages?.[feature];
-  return message2 ? `<p class="review-ai-message${message2.error ? " is-error" : ""}" role="${message2.error ? "alert" : "status"}">${e(message2.text)}</p>` : "";
+  const message3 = ai2?.messages?.[feature];
+  return message3 ? `<p class="review-ai-message${message3.error ? " is-error" : ""}" role="${message3.error ? "alert" : "status"}">${e(message3.text)}</p>` : "";
 }
 function unavailable(ai2) {
   if (!ai2 || ai2.status === "loading") return '<p class="review-note hdy-wait" role="status">正在读取 AI 结果…</p>';
-  if (ai2.status === "error") return `<p class="review-ai-message is-error" role="alert">${e(ai2.error || "AI 结果读取失败")} ${button("重试", "reload")}</p>`;
+  if (ai2.status === "error") return `<p class="review-ai-message is-error" role="alert">${e(ai2.error || "AI 结果读取失败")} ${button2("重试", "reload")}</p>`;
   if (!ai2.data?.configured) return '<p class="review-note">服务器还没有配置 API 密钥和默认模型，AI 功能暂不可用。</p>';
   return "";
 }
@@ -23635,8 +23968,8 @@ function ruleCard(rule, ai2) {
   const working = ai2?.busy === "rule:" + rule.rule_id, canWrite = Boolean(rule.playbook.content_hash);
   const attrs = `data-rule-id="${e(rule.rule_id)}" data-playbook-id="${e(rule.playbook.id)}"${working || ai2?.busy || !canWrite ? " disabled" : ""}`;
   const trial = rule.status === "trial", live4 = rule.live;
-  const actions2 = trial ? `${button("采纳", "rule-status", `data-status="kept" ${attrs}`, "btn small primary")}
-      ${button("放弃", "rule-status", `data-status="dropped" ${attrs}`)}${live4.ready ? "" : '<span class="review-note">样本还少，建议先继续观察</span>'}` : `${button("同意试验", "rule-status", `data-status="trial" ${attrs}`, "btn small primary")}${button("不采纳", "rule-status", `data-status="dropped" ${attrs}`)}`;
+  const actions2 = trial ? `${button2("采纳", "rule-status", `data-status="kept" ${attrs}`, "btn small primary")}
+      ${button2("放弃", "rule-status", `data-status="dropped" ${attrs}`)}${live4.ready ? "" : '<span class="review-note">样本还少，建议先继续观察</span>'}` : `${button2("同意试验", "rule-status", `data-status="trial" ${attrs}`, "btn small primary")}${button2("不采纳", "rule-status", `data-status="dropped" ${attrs}`)}`;
   const progress = trial ? `<div class="review-exp-progress"><span class="review-exp-bar"><i class="review-exp-fill review-exp-fill-${Math.min(
     6,
     live4.n_with
@@ -23650,22 +23983,22 @@ function ruleCard(rule, ai2) {
 function renderExperiments(data3, vm2, { compact: compact2 = false } = {}) {
   const ai2 = vm2.ai, rows2 = enrichArticles(data3, { account: vm2.account });
   const rules2 = experiments(data3.playbooks, rows2, { explicit: ai2?.data?.candidates || {} });
-  const waiting2 = rules2.filter((rule) => rule.status === "candidate").slice(0, 8), running = rules2.filter((rule) => rule.status === "trial");
-  if (compact2 && !waiting2.length && !running.length) return "";
-  const message2 = ai2?.messages?.rules;
+  const waiting2 = rules2.filter((rule) => rule.status === "candidate").slice(0, 8), running2 = rules2.filter((rule) => rule.status === "trial");
+  if (compact2 && !waiting2.length && !running2.length) return "";
+  const message3 = ai2?.messages?.rules;
   const group = (title, hint2, items, none) => `<div class="review-exp-group"><h3>${title} <small>${items.length} 条</small></h3>${items.length ? `<p class="review-note">${hint2}</p><div class="review-exp-list">${items.map((rule) => ruleCard(
     rule,
     ai2
   )).join("")}</div>` : `<p class="review-note">${none}</p>`}</div>`;
   return `<section class="review-exp" aria-label="小改试验"><div class="review-exp-head"><h2>小改试验</h2></div>
-    ${message2 ? `<p class="review-ai-message${message2.error ? " is-error" : ""}" role="${message2.error ? "alert" : "status"}">${e(message2.text)}</p>` : ""}
+    ${message3 ? `<p class="review-ai-message${message3.error ? " is-error" : ""}" role="${message3.error ? "alert" : "status"}">${e(message3.text)}</p>` : ""}
     ${group("待你确认", "同意后进入试验；之后的文章标明用了它，数据会自动对比。", waiting2, ai2?.status === "ready" ? "没有新的小改建议。" : "正在读取…")}
-    ${group("进行中的试验", `每条攒够 ${running[0]?.live.needed ?? 6} 篇有数据的文章再下结论；阅读取发布后约 24 小时。`, running, "没有进行中的试验。")}</section>`;
+    ${group("进行中的试验", `每条攒够 ${running2[0]?.live.needed ?? 6} 篇有数据的文章再下结论；阅读取发布后约 24 小时。`, running2, "没有进行中的试验。")}</section>`;
 }
 function weeklySection(vm2) {
   const ai2 = vm2.ai;
   if (!ai2 || ai2.status === "loading") return '<p class="review-note hdy-wait">正在读取历史周报…</p>';
-  if (ai2.status === "error") return `<p class="review-ai-message is-error" role="alert">${e(ai2.error || "历史周报读取失败")} ${button("重试", "reload")}</p>`;
+  if (ai2.status === "error") return `<p class="review-ai-message is-error" role="alert">${e(ai2.error || "历史周报读取失败")} ${button2("重试", "reload")}</p>`;
   const reports = ai2.data?.weekly || [];
   const body4 = (report) => `<div class="review-markdown review-weekly-body">${renderReviewMarkdown(report.summary_md || "")}</div>
     <p class="review-note">${e(report.period_start)} 至 ${e(report.period_end)} · ${e(report.model || "")}${report.effort ? " · 强度" + e(AI_EFFORT_LABELS.find(([id2]) => id2 === report.effort)?.[1] || "") : ""}</p>`;
@@ -23735,8 +24068,8 @@ function benchmarkAiNote(vm2, id2) {
 }
 function titlePattern(vm2, row, data3) {
   const own3 = row.title_pattern, label = own3 || vm2.ai?.data?.titles?.[row.id], names = namesOf(data3);
-  const shown2 = names.has(label) ? names.get(label) : label, origin = own3 ? "已登记的标题套路" : "AI 归类";
-  return label ? `<span class="review-pattern-tag${own3 ? "" : " is-ai"}" title="${e(origin + (shown2 === label ? "" : "：" + label))}">${e(shown2)}</span>` : "";
+  const shown3 = names.has(label) ? names.get(label) : label, origin = own3 ? "已登记的标题套路" : "AI 归类";
+  return label ? `<span class="review-pattern-tag${own3 ? "" : " is-ai"}" title="${e(origin + (shown3 === label ? "" : "：" + label))}">${e(shown3)}</span>` : "";
 }
 function smallHint(chosen, models) {
   if (chosen === "off" || chosen && SMALL_MODEL.test(chosen)) return "";
@@ -23745,7 +24078,7 @@ function smallHint(chosen, models) {
 }
 function renderAiSettings(ai2) {
   if (!ai2 || ai2.status === "loading") return '<section id="ai-settings" class="ai-settings"><p class="hdy-wait" role="status">正在读取 AI 设置…</p></section>';
-  if (ai2.status === "error") return `<section id="ai-settings" class="ai-settings"><p role="alert">${e(ai2.error || "读取失败")}</p>${button(
+  if (ai2.status === "error") return `<section id="ai-settings" class="ai-settings"><p role="alert">${e(ai2.error || "读取失败")}</p>${button2(
     "重试",
     "reload"
   )}</section>`;
@@ -23777,7 +24110,7 @@ function renderAiSettings(ai2) {
   const runs = (data3.runs || []).map((run) => `<tr><td>${e(time3(run.started_at))}</td><td>${e(AI_FEATURE_LABELS[run.feature] || run.feature)}</td><td>${e(run.model || "")}${run.effort ? " · " + e(run.effort) : ""}</td>
     <td class="${run.status === "failed" ? "ai-run-failed" : ""}">${status[run.status] || run.status}${run.effort_ignored ? "（该模型不支持强度，已忽略）" : ""}${run.message ? "：" + e(run.message) : ""}</td>
     <td>${known(run.input_tokens) ? `${run.input_tokens} / ${run.output_tokens ?? "—"}` : "—"}</td></tr>`).join("");
-  const message2 = ai2.messages?.settings;
+  const message3 = ai2.messages?.settings;
   return `<section id="ai-settings" class="ai-settings" aria-label="AI 设置">
     ${data3.configured ? "" : '<p role="alert">服务器还没有配置 API 密钥和默认模型。密钥只保存在服务器后台，不会出现在网页里。</p>'}
     <form id="ai-settings-form"><h2>每个功能用哪个模型</h2>
@@ -23790,12 +24123,12 @@ function renderAiSettings(ai2) {
       data-ai-setting="daily_limit" value="${draft3.daily_limit}"></label>
     <p class="muted">今天 ${data3.usage.used} / ${data3.usage.limit} 次（文章分析每天最多 20 篇）</p>
     <div class="form-actions"><button class="btn primary" type="submit"${ai2.busy === "settings" || !ai2.dirty ? " disabled" : ""}>${ai2.busy === "settings" ? "正在保存…" : "保存"}</button>
-    <span role="${message2?.error ? "alert" : "status"}" class="${message2?.error ? "ai-run-failed" : "muted"}">${e(message2?.text || (ai2.dirty ? "有未保存的修改" : ""))}</span></div></form>
+    <span role="${message3?.error ? "alert" : "status"}" class="${message3?.error ? "ai-run-failed" : "muted"}">${e(message3?.text || (ai2.dirty ? "有未保存的修改" : ""))}</span></div></form>
     <h2>最近运行</h2>${runs ? `<div class="ai-settings-table-wrap"><table
       class="ai-runs-table"><thead><tr><th>时间</th><th>功能</th><th>模型</th><th>结果</th><th>输入 / 输出 token</th></tr></thead><tbody>${runs}</tbody></table></div>
     <p class="muted">这里显示 token 用量；折合金额请以 OpenAI 或 Google 后台账单为准。</p>` : '<p class="muted">最近三天没有运行记录。</p>'}</section>`;
 }
-var AI_FEATURE_LABELS, AI_FEATURES_SHOWN, MODELS_NOTE, GEMINI_MISSING, providerOf, SMALL_MODEL, AI_EFFORT_LABELS, known, reads, rate2, busy2, nameCache, button;
+var AI_FEATURE_LABELS, AI_FEATURES_SHOWN, MODELS_NOTE, GEMINI_MISSING, providerOf, SMALL_MODEL, AI_EFFORT_LABELS, known, reads, rate2, busy2, nameCache, button2;
 var init_review_ai = __esm({
   "web/pages/review-ai.mjs"() {
     init_dom();
@@ -23827,7 +24160,7 @@ var init_review_ai = __esm({
     rate2 = (value) => known(value) ? `${value.toFixed(1)}%` : "—";
     busy2 = (ai2, key) => ai2?.busy === key;
     nameCache = /* @__PURE__ */ new WeakMap();
-    button = (label, action, attrs = "", kind = "btn small") => `<button class="${kind}" type="button" data-ai-action="${action}" ${attrs}>${e(label)}</button>`;
+    button2 = (label, action, attrs = "", kind = "btn small") => `<button class="${kind}" type="button" data-ai-action="${action}" ${attrs}>${e(label)}</button>`;
   }
 });
 
@@ -24364,8 +24697,8 @@ function weeklyReviews(reports = [], account3) {
 }
 function weeklyPreview(markdown) {
   const line = String(markdown ?? "").split(/\r?\n/).map((text) => text.trim()).find((text) => text && !/^#{1,6}\s/.test(text)) || "";
-  const plain2 = line.replace(/[*_`>#]/g, "").replace(/^[-\d.、\s]+/, "").trim();
-  return plain2.length > 90 ? plain2.slice(0, 90) + "…" : plain2;
+  const plain3 = line.replace(/[*_`>#]/g, "").replace(/^[-\d.、\s]+/, "").trim();
+  return plain3.length > 90 ? plain3.slice(0, 90) + "…" : plain3;
 }
 function renderWeeklyReview(data3, vm2) {
   const [latest2, ...older] = weeklyReviews(data3.reports, vm2.account);
@@ -24396,8 +24729,8 @@ function selectDailyTab(name) {
   const root3 = document.querySelector("#ai-reports");
   if (!root3) return;
   root3.dataset.aiTab = name;
-  for (const button3 of root3.querySelectorAll("[data-ai-daily-tab]"))
-    button3.setAttribute("aria-pressed", String(button3.dataset.aiDailyTab === name));
+  for (const button4 of root3.querySelectorAll("[data-ai-daily-tab]"))
+    button4.setAttribute("aria-pressed", String(button4.dataset.aiDailyTab === name));
   for (const panel2 of root3.querySelectorAll("[data-ai-daily-panel]"))
     panel2.hidden = panel2.dataset.aiDailyPanel !== name;
   if (name === "weekly") void loadWeekly();
@@ -24430,16 +24763,16 @@ async function loadWeekly({ silent = false } = {}) {
     const live4 = document.querySelector("#ai-reports #ai-weekly-list");
     if (!live4) return;
     if (!silent || previous?.html !== html) live4.innerHTML = html;
-    const shown2 = document.querySelector("#ai-reports #ai-weekly-status");
-    shown2?.classList?.remove?.("hdy-wait");
-    shown2.textContent = html ? "" : "还没有周报，小小鱼每周日写。";
+    const shown3 = document.querySelector("#ai-reports #ai-weekly-status");
+    shown3?.classList?.remove?.("hdy-wait");
+    shown3.textContent = html ? "" : "还没有周报，小小鱼每周日写。";
     weeklyRead = { session, loaded: true, html };
   } catch (error2) {
     weeklyRead = null;
-    const shown2 = document.querySelector("#ai-reports #ai-weekly-status");
+    const shown3 = document.querySelector("#ai-reports #ai-weekly-status");
     if (!silent && current4()) {
-      shown2?.classList?.remove?.("hdy-wait");
-      shown2.textContent = error2.message || "周报读取失败，请稍后重试。";
+      shown3?.classList?.remove?.("hdy-wait");
+      shown3.textContent = error2.message || "周报读取失败，请稍后重试。";
     }
   }
 }
@@ -25355,8 +25688,8 @@ function displayedPrompts(data3) {
     const ai2 = order.indexOf(a.prompt_key), bi = order.indexOf(b.prompt_key);
     return Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0) || (ai2 < 0 ? order.length : ai2) - (bi < 0 ? order.length : bi) || String(a.prompt_key).localeCompare(String(b.prompt_key), "zh");
   });
-  const shown2 = new Set(prompts.map((row) => String(row.content_md || "").trim()));
-  const extras = (data3.playbooks || []).flatMap((book2) => playbookPromptBlocks(book2.content_md).map((block, index) => ({ ...block, book: book2, index })).filter((block) => !shown2.has(block.content)));
+  const shown3 = new Set(prompts.map((row) => String(row.content_md || "").trim()));
+  const extras = (data3.playbooks || []).flatMap((book2) => playbookPromptBlocks(book2.content_md).map((block, index) => ({ ...block, book: book2, index })).filter((block) => !shown3.has(block.content)));
   return { prompts, extras };
 }
 function promptPageUpdateRows(data3) {
@@ -25749,8 +26082,8 @@ function renderDetailPatterns(row, tags) {
   const labels4 = ["标题套路", "文章套路"];
   return `<dl class="review-detail-patterns">${articlePatternDimensions(tags).map((dimension, index) => {
     const raw = patternValue(tags, row.id, dimension);
-    const shown2 = displayPattern(patternKind(tags, dimension), raw) || raw;
-    return `<div><dt>${labels4[index]}</dt><dd>${e(shown2 || "—")}</dd></div>`;
+    const shown3 = displayPattern(patternKind(tags, dimension), raw) || raw;
+    return `<div><dt>${labels4[index]}</dt><dd>${e(shown3 || "—")}</dd></div>`;
   }).join("")}</dl>`;
 }
 function verdictChip(row, observation) {
@@ -25783,9 +26116,9 @@ function metricCell(observation, key) {
 }
 function funnelDiagnosis(observation, stats2) {
   if (!observation || observation.kind === "immature") return null;
-  const checked3 = FUNNEL_STEPS.filter(([key]) => finiteNumber2(stats2?.[key]) !== null && metricValue(observation, key) !== null);
-  if (!checked3.length) return null;
-  const weak = checked3.filter(([key, , ratio]) => metricValue(observation, key) < stats2[key] * ratio);
+  const checked4 = FUNNEL_STEPS.filter(([key]) => finiteNumber2(stats2?.[key]) !== null && metricValue(observation, key) !== null);
+  if (!checked4.length) return null;
+  const weak = checked4.filter(([key, , ratio]) => metricValue(observation, key) < stats2[key] * ratio);
   return { weak: weak.map(([key, label, , reason]) => ({ key, label, reason })) };
 }
 function funnelCell(observation, stats2) {
@@ -25876,8 +26209,8 @@ function renderArticleList(rows2, vm2, snapshots, flagged, tag2) {
   const head = summaryStrip(stats2, ordered3.length, density);
   if (group !== TABLE_VIEW) {
     const groups = articlePatternGroups(ordered3, vm2.tags, group, observations);
-    const shown2 = filters.pattern ? groups.filter((entry) => entry.rows.length) : groups;
-    return top + head + `<div class="review-article-groups">${shown2.map((entry) => patternGroup(entry, group, headers, lines, density)).join("")}</div>` + note;
+    const shown3 = filters.pattern ? groups.filter((entry) => entry.rows.length) : groups;
+    return top + head + `<div class="review-article-groups">${shown3.map((entry) => patternGroup(entry, group, headers, lines, density)).join("")}</div>` + note;
   }
   const bodies = filters.sort ? `<tbody>${lines(ordered3)}</tbody>` : articleWeekGroups(ordered3, observations).map((week2) => weekBody(week2, lines, cols)).join("");
   return top + head + table(headers, bodies, density) + note;
@@ -26485,7 +26818,7 @@ function renderContentReviewContent(data3, vm2) {
   const stale = vm2.stale ? `<p class="review-stale" role="alert">没刷新成功，先显示刚才读到的 <button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("重新读取")}>${icon("refresh", 18)}</button></p>` : "";
   return `<div class="review-body"${vm2.article ? " inert" : ""}>${stale}${body4}</div>${drawer(data3, rows2, vm2)}`;
 }
-var REVIEW_VIEWS, percentageKeys2, empty2, panel, options2, firstSentence2, REVIEW_SECTIONS, REVIEW_SECTION_GROUPS, SECTION_ROWS, sections, statuses2, v13RuleGroups, byLastUpdate, REVIEW_ACCOUNTS;
+var REVIEW_VIEWS, percentageKeys2, empty2, panel, options2, firstSentence2, REVIEW_SECTIONS, REVIEW_SECTION_GROUPS, SECTION_ROWS, sections, statuses3, v13RuleGroups, byLastUpdate, REVIEW_ACCOUNTS;
 var init_content_review = __esm({
   "web/pages/content-review.mjs"() {
     init_review_markdown();
@@ -26523,7 +26856,7 @@ var init_content_review = __esm({
       prompts: promptPageUpdateRows
     };
     sections = [["keep_topic", "保留选题"], ["drop_topic", "放弃选题"], ["title", "标题"], ["body", "正文"], ["audience", "读者"], ["checklist", "发布检查"]];
-    statuses2 = [["candidate", "待验证"], ["trial", "试用中"], ["kept", "有效"], ["dropped", "无效"], ["hold", "观察中"]];
+    statuses3 = [["candidate", "待验证"], ["trial", "试用中"], ["kept", "有效"], ["dropped", "无效"], ["hold", "观察中"]];
     v13RuleGroups = [["keep_topic", "选题"], ["drop_topic", "放弃选题"], ["title", "标题"], ["body", "正文"], ["audience", "读者"], ["checklist", "自检清单"]];
     byLastUpdate = (a, b) => Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0);
     REVIEW_ACCOUNTS = ["V字", "Z极客"];
@@ -26533,8 +26866,8 @@ var init_content_review = __esm({
 // web/ai-key-settings.mjs
 function contents() {
   const rows2 = keys.map((k, i) => `<li><strong>${e(types2[k.type])}</strong> · ${e(k.note)} <small>•••• ${e(k.last4)}</small>
-    <div>${button2("上移", "up", k.id, i === 0)} ${button2("下移", "down", k.id, i === keys.length - 1)}
-    ${button2("替换", "replace", k.id)} ${button2("删除", "delete", k.id)}</div></li>`).join("");
+    <div>${button3("上移", "up", k.id, i === 0)} ${button3("下移", "down", k.id, i === keys.length - 1)}
+    ${button3("替换", "replace", k.id)} ${button3("删除", "delete", k.id)}</div></li>`).join("");
   return `<h2>AI 钥匙</h2><p class="muted">从上往下用，没额度换下一把。</p>
     ${rows2 ? `<ol>${rows2}</ol>` : loaded ? `<p>${serverDefault ? "正在使用服务器内置 OpenAI 钥匙" : "还没有添加钥匙"}</p>` : ""}
     <form id="ai-key-form" autocomplete="off"><label>类型<select class="input" name="type">
@@ -26543,7 +26876,7 @@ function contents() {
     <div data-compatible hidden><label>接口地址<input class="input" type="url" name="baseUrl" placeholder="https://api.deepseek.com/v1"></label>
     <label>模型名<input class="input" name="model"></label></div>
     <label>钥匙<input class="input" type="password" name="key" autocomplete="new-password" required></label>
-    <button class="btn primary">添加钥匙</button></form><small role="status">${e(message)}</small>`;
+    <button class="btn primary">添加钥匙</button></form><small role="status">${e(message2)}</small>`;
 }
 function paint4() {
   const node4 = document.querySelector("#ai-key-settings");
@@ -26559,7 +26892,7 @@ async function loadKeyList() {
   try {
     update(await apiNetwork("/ai-keys"));
   } catch (error2) {
-    message = error2.message;
+    message2 = error2.message;
     paint4();
   }
 }
@@ -26568,13 +26901,13 @@ async function saveAiKey(route2, body4) {
   busy3 = true;
   try {
     const data3 = await apiNetwork("/ai-keys/" + route2, { method: "POST", body: body4 });
-    message = "已保存";
+    message2 = "已保存";
     update(data3);
     void settingsChanged();
   } catch (error2) {
-    message = error2.message;
+    message2 = error2.message;
     const status = document.querySelector("#ai-key-settings [role=status]");
-    if (status) status.textContent = message;
+    if (status) status.textContent = message2;
   } finally {
     busy3 = false;
   }
@@ -26609,7 +26942,7 @@ function registerKeySettings(onChanged) {
     } else void saveAiKey("move", { id: id2, direction: action === "up" ? -1 : 1 });
   });
 }
-var types2, settingsChanged, keys, serverDefault, loaded, message, busy3, button2, aiKeyPanel;
+var types2, settingsChanged, keys, serverDefault, loaded, message2, busy3, button3, aiKeyPanel;
 var init_ai_key_settings = __esm({
   "web/ai-key-settings.mjs"() {
     init_api();
@@ -26617,8 +26950,8 @@ var init_ai_key_settings = __esm({
     types2 = { openai: "OpenAI", gemini: "Gemini", compatible: "OpenAI 兼容" };
     settingsChanged = () => {
     };
-    keys = [], serverDefault = false, loaded = false, message = "", busy3 = false;
-    button2 = (label, action, id2, disabled = false) => `<button type="button" class="btn small" data-key-action="${action}" data-id="${e(id2)}" ${disabled ? "disabled" : ""}>${label}</button>`;
+    keys = [], serverDefault = false, loaded = false, message2 = "", busy3 = false;
+    button3 = (label, action, id2, disabled = false) => `<button type="button" class="btn small" data-key-action="${action}" data-id="${e(id2)}" ${disabled ? "disabled" : ""}>${label}</button>`;
     aiKeyPanel = () => `<section class="ai-settings" id="ai-key-settings">${contents()}</section>`;
   }
 });
@@ -26690,11 +27023,11 @@ function reviewReadDone() {
 }
 async function readReviewCopy(me, account3) {
   const key = reviewCopyKey(me, account3);
-  let timer;
+  let timer2;
   const late = new Promise((resolve) => {
-    timer = setTimeout(resolve, 400, []);
+    timer2 = setTimeout(resolve, 400, []);
   });
-  const [copy, tags] = await Promise.race([Promise.all([localCopies.get(key), localCopies.get(key + "#tags")]), late]).catch(() => []).finally(() => clearTimeout(timer));
+  const [copy, tags] = await Promise.race([Promise.all([localCopies.get(key), localCopies.get(key + "#tags")]), late]).catch(() => []).finally(() => clearTimeout(timer2));
   if (copy?.format !== REVIEW_COPY_FORMAT || !copy.data?.loadedAt || !Array.isArray(copy.data.articles)) return null;
   const saved = { ...normalizeReviewData(), ...copy.data };
   if (copy.playbooksRead) Object.defineProperty(saved, "playbooksRead", { value: copy.playbooksRead });
@@ -26716,8 +27049,8 @@ function keepReviewTagsCopy(me, account3, tags, still) {
   if (me && still()) void localCopies.put(reviewCopyKey(me, account3) + "#tags", tags).catch(() => {
   });
 }
-function staleRead(message2 = "复盘资料在读取时发生变化，请重新读取。") {
-  return Object.assign(new Error(message2), { code: "READ_REVISION_CHANGED" });
+function staleRead(message3 = "复盘资料在读取时发生变化，请重新读取。") {
+  return Object.assign(new Error(message3), { code: "READ_REVISION_CHANGED" });
 }
 async function readReviewCollection(read2, resource, selectedAccount, current4 = () => true) {
   if (!resources.includes(resource)) throw new Error("未知的复盘资料类型。");
@@ -26774,12 +27107,12 @@ async function readContentReviewData(read2, selectedAccount, current4 = () => tr
 }
 async function readContentReviewDataWithRetry(read2, selectedAccount, current4 = () => true, options3 = {}) {
   const tries = options3.playbooks ? 3 : 2;
-  for (let attempt = 0; attempt < tries; attempt++) {
+  for (let attempt2 = 0; attempt2 < tries; attempt2++) {
     try {
-      return await readContentReviewData(read2, selectedAccount, current4, attempt ? {} : options3);
+      return await readContentReviewData(read2, selectedAccount, current4, attempt2 ? {} : options3);
     } catch (error2) {
       if (!current4()) return null;
-      if (error2.code !== "READ_REVISION_CHANGED" || attempt === tries - 1) throw error2;
+      if (error2.code !== "READ_REVISION_CHANGED" || attempt2 === tries - 1) throw error2;
     }
   }
 }
@@ -26830,11 +27163,11 @@ function focusBenchmark(id2) {
   node4.focus({ preventScroll: true });
 }
 function syncReviewFullscreen() {
-  const node4 = root2(), button3 = node4?.querySelector('[data-review-action="toggle-fullscreen"]');
-  if (!button3) return;
+  const node4 = root2(), button4 = node4?.querySelector('[data-review-action="toggle-fullscreen"]');
+  if (!button4) return;
   const active6 = node4.classList.contains("review-list-fullscreen");
-  button3.textContent = active6 ? "退出全屏" : "全屏展示";
-  button3.setAttribute("aria-pressed", String(active6));
+  button4.textContent = active6 ? "退出全屏" : "全屏展示";
+  button4.setAttribute("aria-pressed", String(active6));
 }
 async function toggleReviewFullscreen() {
   const node4 = root2();
@@ -26898,9 +27231,9 @@ function keepReviewPlace(paint6) {
     paint6();
     return;
   }
-  const node4 = root2(), top = window.scrollY, left = window.scrollX, plain2 = () => "";
+  const node4 = root2(), top = window.scrollY, left = window.scrollX, plain3 = () => "";
   const kept = [
-    ...[...node4.querySelectorAll("*")].filter((el3) => el3.scrollLeft || el3.scrollTop).map((el3) => [placeOf(node4, el3, plain2), plain2, { x: el3.scrollLeft, y: el3.scrollTop }]),
+    ...[...node4.querySelectorAll("*")].filter((el3) => el3.scrollLeft || el3.scrollTop).map((el3) => [placeOf(node4, el3, plain3), plain3, { x: el3.scrollLeft, y: el3.scrollTop }]),
     ...[...node4.querySelectorAll("details")].map((el3) => [placeOf(node4, el3, summaryOf), summaryOf, { open: el3.open }]),
     ...[...node4.querySelectorAll(".review-prompt-source")].map((el3) => [
       placeOf(node4, el3, promptTitleOf),
@@ -26954,24 +27287,24 @@ async function loadContentReview(context) {
       vm.tags ??= copy.tags;
     }
   }
-  const shown2 = Boolean(data2.loadedAt);
+  const shown3 = Boolean(data2.loadedAt);
   if (!context?.silent) {
-    vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown2, error: "", stale: false };
+    vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown3, error: "", stale: false };
     paintContentReviewPage();
   }
   const read2 = (path) => apiNetwork2(path, context ? { context } : {});
   const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
   const readAi = () => void loadReviewAi(requested.account, { force: true, ...context?.controller ? { context } : {} });
   void loadArticleTags(read2, requested.account, current4, me, sameLogin);
-  let checked3, checking2;
+  let checked4, checking2;
   if (unconfirmedReviewCopies.has(data2)) {
     checking2 = reviewCheck = new Promise((resolve) => {
-      checked3 = resolve;
+      checked4 = resolve;
     });
     void countPageRead(() => checking2);
   }
   try {
-    if (shown2 && !context?.silent && data2.readRevision !== void 0) {
+    if (shown3 && !context?.silent && data2.readRevision !== void 0) {
       const asking2 = revisionNow().catch(() => void 0);
       readAi();
       const now = await asking2;
@@ -26984,10 +27317,10 @@ async function loadContentReview(context) {
     }
     const peer = [...accountViews].find(([key, view4]) => key.startsWith(session) && view4.data.playbooksRead)?.[1].data.playbooksRead;
     const reading = readContentReviewDataWithRetry(read2, requested.account, current4, peer ? { playbooks: peer, revisionNow } : {});
-    if (!shown2 || context?.silent || data2.readRevision === void 0) readAi();
+    if (!shown3 || context?.silent || data2.readRevision === void 0) readAi();
     const result = await reading;
     if (!current4() || !result) return;
-    const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data2.readRevision && !vm.loading && !vm.error && !vm.stale;
+    const same3 = shown3 && result.readRevision !== void 0 && result.readRevision === data2.readRevision && !vm.loading && !vm.error && !vm.stale;
     data2 = result;
     accountViews.set(identity4, { data: data2, tags: vm.tags });
     keepReviewCopy(me, requested.account, result, sameLogin);
@@ -26995,7 +27328,7 @@ async function loadContentReview(context) {
     if (same3) return;
     syncViewFromRoute();
     paintContentReviewPage();
-    if (!context?.silent && !shown2) focusBenchmark(vm.benchmark);
+    if (!context?.silent && !shown3) focusBenchmark(vm.benchmark);
   } catch (error2) {
     if (!current4()) return;
     if (error2.name === "AbortError") {
@@ -27006,7 +27339,7 @@ async function loadContentReview(context) {
       return;
     }
     reviewReadFailed();
-    if (shown2 && data2.loadedAt) {
+    if (shown3 && data2.loadedAt) {
       vm.loading = false;
       vm.stale = true;
       paintContentReviewPage();
@@ -27016,7 +27349,7 @@ async function loadContentReview(context) {
     vm.error = error2.message || "读取失败，请稍后重试。";
     paintContentReviewPage();
   } finally {
-    checked3?.();
+    checked4?.();
     if (reviewCheck === checking2) reviewCheck = null;
   }
 }
@@ -27110,9 +27443,9 @@ async function reviewWrite(path, options3) {
   const { apiNetwork: apiNetwork2 } = await Promise.resolve().then(() => (init_api(), api_exports));
   return apiNetwork2(path, options3 || {});
 }
-async function copyPromptText(button3, text) {
-  const status = button3.closest(".review-prompt-card")?.querySelector("[data-prompt-copy-status]");
-  button3.disabled = true;
+async function copyPromptText(button4, text) {
+  const status = button4.closest(".review-prompt-card")?.querySelector("[data-prompt-copy-status]");
+  button4.disabled = true;
   if (status) status.textContent = "正在复制…";
   try {
     if (!navigator.clipboard?.writeText) throw new Error("当前浏览器不支持剪贴板，请从页面上的全文手动复制。");
@@ -27121,49 +27454,49 @@ async function copyPromptText(button3, text) {
   } catch (error2) {
     if (status?.isConnected) status.textContent = error2.message || "复制失败，请从页面上的全文手动复制。";
   } finally {
-    if (button3.isConnected) button3.disabled = false;
+    if (button4.isConnected) button4.disabled = false;
   }
 }
-function tellPromptCopy(button3, message2) {
-  const status = promptCopyStatus(button3);
-  if (status?.isConnected) status.textContent = message2;
-  else Promise.resolve().then(() => (init_toast(), toast_exports)).then(({ toast: toast3 }) => toast3(message2, true)).catch(() => {
+function tellPromptCopy(button4, message3) {
+  const status = promptCopyStatus(button4);
+  if (status?.isConnected) status.textContent = message3;
+  else Promise.resolve().then(() => (init_toast(), toast_exports)).then(({ toast: toast3 }) => toast3(message3, true)).catch(() => {
   });
 }
-async function afterReviewCheck(button3, relocate) {
-  if (!unconfirmedReviewCopies.has(data2)) return button3;
-  const status = promptCopyStatus(button3), account3 = vm.account;
-  button3.disabled = true;
+async function afterReviewCheck(button4, relocate) {
+  if (!unconfirmedReviewCopies.has(data2)) return button4;
+  const status = promptCopyStatus(button4), account3 = vm.account;
+  button4.disabled = true;
   if (status) {
     status.textContent = "正在核对最新内容…";
     status.classList.add("hdy-wait");
   }
   while (reviewCheck && unconfirmedReviewCopies.has(data2)) await reviewCheck;
-  button3.disabled = false;
+  button4.disabled = false;
   status?.classList.remove("hdy-wait");
   if (status) status.textContent = "";
-  const now = button3.isConnected ? button3 : relocate();
+  const now = button4.isConnected ? button4 : relocate();
   if (unconfirmedReviewCopies.has(data2)) {
-    tellPromptCopy(now || button3, "还没和网站核对上，请稍后再复制。");
+    tellPromptCopy(now || button4, "还没和网站核对上，请稍后再复制。");
     return null;
   }
   if (!now || vm.account !== account3) {
-    tellPromptCopy(now || button3, "提示词刚更新过，请重新点一下复制。");
+    tellPromptCopy(now || button4, "提示词刚更新过，请重新点一下复制。");
     return null;
   }
   return now;
 }
-async function copyPromptBlock(button3) {
-  const place2 = button3.dataset.promptBlock;
+async function copyPromptBlock(button4) {
+  const place2 = button4.dataset.promptBlock;
   const matches3 = () => promptButtons("copy-prompt-block").filter((next) => next.dataset.promptBlock === place2);
-  button3 = await afterReviewCheck(button3, () => {
+  button4 = await afterReviewCheck(button4, () => {
     const found = place2 ? matches3() : [];
     return found.length === 1 ? found[0] : null;
   });
-  if (button3) await copyPromptText(button3, button3.closest(".review-prompt-card")?.querySelector("pre")?.textContent || "");
+  if (button4) await copyPromptText(button4, button4.closest(".review-prompt-card")?.querySelector("pre")?.textContent || "");
 }
-async function copyPromptButton(button3) {
-  const id2 = String(button3.dataset.promptId), account3 = vm.account;
+async function copyPromptButton(button4) {
+  const id2 = String(button4.dataset.promptId), account3 = vm.account;
   const before = currentPrompts(data2.prompts, account3).find((row) => String(row.id) === id2);
   const newest3 = () => {
     const rows2 = currentPrompts(data2.prompts, account3);
@@ -27171,21 +27504,21 @@ async function copyPromptButton(button3) {
     const same3 = before ? rows2.filter((row) => row.scope === before.scope && row.prompt_key === before.prompt_key) : [];
     return same3.length === 1 ? String(same3[0].id) : "";
   };
-  button3 = await afterReviewCheck(button3, () => {
+  button4 = await afterReviewCheck(button4, () => {
     const next = newest3(), found = next ? promptButtons("copy-prompt").filter((node4) => node4.dataset.promptId === next) : [];
     return found.length === 1 ? found[0] : null;
   });
-  if (!button3) return;
-  const status = promptCopyStatus(button3);
-  button3.disabled = true;
+  if (!button4) return;
+  const status = promptCopyStatus(button4);
+  button4.disabled = true;
   if (status) status.textContent = "正在复制…";
   try {
-    await copyReviewPrompt(data2.prompts, vm.account, button3.dataset.promptId);
+    await copyReviewPrompt(data2.prompts, vm.account, button4.dataset.promptId);
     if (status?.isConnected) status.textContent = "已复制完整提示词。";
   } catch (error2) {
     if (status?.isConnected) status.textContent = error2.message;
   } finally {
-    if (button3.isConnected) button3.disabled = false;
+    if (button4.isConnected) button4.disabled = false;
   }
 }
 function describeTrendPoint(event, leaving) {
@@ -27490,7 +27823,7 @@ var init_review_controller = __esm({
     promptTitleOf = (el3) => el3.closest(".review-prompt-card")?.querySelector("h2")?.textContent || "";
     placeName = (el3, extra) => `${typeof el3.className === "string" ? el3.className : ""}|${extra(el3)}`;
     reviewJustPainted = false;
-    promptCopyStatus = (button3) => button3?.closest(".review-prompt-card, .review-current-prompt")?.querySelector("[data-prompt-copy-status]");
+    promptCopyStatus = (button4) => button4?.closest(".review-prompt-card, .review-current-prompt")?.querySelector("[data-prompt-copy-status]");
     promptButtons = (action) => [...root2()?.querySelectorAll(`[data-review-action="${action}"]`) || []];
     ARTICLE_VIEW_KEY = "haoduoyu-review-article-view";
     ARTICLE_DENSITY_KEY = "haoduoyu-review-article-density";
@@ -27808,7 +28141,7 @@ function loadRecordingFlag(initEpoch) {
     clearRetry();
     if (stopped || !active6() || pending) return;
     const controller = pending = new AbortController();
-    const timer = setTimeout(() => controller.abort(), native ? 5e3 : 3e4);
+    const timer2 = setTimeout(() => controller.abort(), native ? 5e3 : 3e4);
     try {
       const flag = await api("/recordings/enabled", {
         signal: controller.signal,
@@ -27844,7 +28177,7 @@ function loadRecordingFlag(initEpoch) {
         retryMs = Math.min(3e5, retryMs * 2);
       }
     } finally {
-      clearTimeout(timer);
+      clearTimeout(timer2);
       pending = null;
     }
   }
@@ -28276,10 +28609,10 @@ function conflictActions(document2, conflict, runtime2, refresh2, requests) {
   actions2.className = "offline-conflict-actions";
   const localLabel = conflictLocalChoiceLabel(conflict);
   for (const [choice2, label] of [["use-local", localLabel], ["use-server", "用线上"], ["keep-both", "两份都留"]]) {
-    const button3 = textNode(document2, "button", label, "btn text");
-    button3.type = "button";
-    button3.disabled = requests.busy(conflict.key);
-    button3.addEventListener("click", async () => {
+    const button4 = textNode(document2, "button", label, "btn text");
+    button4.type = "button";
+    button4.disabled = requests.busy(conflict.key);
+    button4.addEventListener("click", async () => {
       const controller = requests.begin(conflict.key);
       if (!controller) return;
       for (const control of actions2.children) control.disabled = true;
@@ -28302,7 +28635,7 @@ function conflictActions(document2, conflict, runtime2, refresh2, requests) {
         await refresh2();
       }
     });
-    actions2.append(button3);
+    actions2.append(button4);
   }
   return actions2;
 }
@@ -28406,7 +28739,7 @@ function historyControls(document2, runtime2, history2, refresh2) {
   const download = textNode(document2, "button", "保存这一天供离线查看", "btn text");
   download.type = "button";
   download.disabled = history2.busy;
-  const message2 = textNode(document2, "p", history2.message);
+  const message3 = textNode(document2, "p", history2.message);
   download.addEventListener("click", async () => {
     if (!input.value || history2.busy) return;
     history2.date = input.value;
@@ -28423,7 +28756,7 @@ function historyControls(document2, runtime2, history2, refresh2) {
       await refresh2();
     }
   });
-  root3.append(input, download, message2);
+  root3.append(input, download, message3);
   return root3;
 }
 function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
@@ -28451,16 +28784,16 @@ function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
   const root3 = document2.createElement("section");
   root3.className = "offline-settings-panel";
   root3.setAttribute("aria-label", "本地待处理");
-  const button3 = textNode(document2, "button", "", "btn text offline-settings-toggle");
-  button3.type = "button";
-  button3.setAttribute("aria-controls", "offline-queue");
-  button3.setAttribute("aria-expanded", "false");
+  const button4 = textNode(document2, "button", "", "btn text offline-settings-toggle");
+  button4.type = "button";
+  button4.setAttribute("aria-controls", "offline-queue");
+  button4.setAttribute("aria-expanded", "false");
   const panel2 = document2.createElement("section");
   panel2.id = "offline-queue";
   panel2.className = "offline-queue";
   panel2.setAttribute("aria-label", "本机待同步内容与冲突");
   panel2.hidden = true;
-  root3.append(button3, panel2);
+  root3.append(button4, panel2);
   async function refreshQueue() {
     if (!expanded) return;
     const sequence5 = ++rendering, queue = await runtime2.queue();
@@ -28486,14 +28819,14 @@ function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
     else if (!host && root3.isConnected) root3.remove();
     const label = state2.conflicts ? `查看待处理项（${state2.conflicts} 项冲突）` : state2.pending ? `查看待处理项（${state2.pending} 项）` : "查看待处理项";
     root3.hidden = !state2.identity;
-    if (button3.textContent !== label) button3.textContent = label;
+    if (button4.textContent !== label) button4.textContent = label;
     root3.dataset.phase = state2.conflicts ? "conflict" : state2.phase;
     pageAnnotation(document2, state2);
   }
-  button3.addEventListener("click", () => {
+  button4.addEventListener("click", () => {
     expanded = !expanded;
     panel2.hidden = !expanded;
-    button3.setAttribute("aria-expanded", String(expanded));
+    button4.setAttribute("aria-expanded", String(expanded));
     if (!expanded) requests.cancel();
     if (expanded) void refreshQueue();
   });
@@ -28564,10 +28897,10 @@ function makeView(pip) {
   const tabs = node3(doc, "nav", "", "floating-tabs");
   tabs.setAttribute("aria-label", "便签内容");
   for (const [id2, text] of [["todos", "今日待办"], ["notes", "今日碎碎念"]]) {
-    const button3 = node3(doc, "button", text);
-    button3.type = "button";
-    button3.dataset.tab = id2;
-    tabs.append(button3);
+    const button4 = node3(doc, "button", text);
+    button4.type = "button";
+    button4.dataset.tab = id2;
+    tabs.append(button4);
   }
   const offline = node3(doc, "p", "", "floating-offline");
   offline.setAttribute("role", "status");
@@ -28601,10 +28934,10 @@ function makeView(pip) {
   const check2 = node3(doc, "button", "核对保存结果");
   check2.type = "button";
   check2.hidden = true;
-  const retry = node3(doc, "button", "重试原保存");
-  retry.type = "button";
-  retry.hidden = true;
-  noteActions.append(send2, check2, retry);
+  const retry2 = node3(doc, "button", "重试原保存");
+  retry2.type = "button";
+  retry2.hidden = true;
+  noteActions.append(send2, check2, retry2);
   notes2.append(noteList, newNote, notesInput, labels4, noteMessage, noteActions);
   main.append(head, tabs, offline, todo, notes2);
   doc.body.replaceChildren(main);
@@ -28625,7 +28958,7 @@ function makeView(pip) {
     noteMessage,
     send: send2,
     check: check2,
-    retry
+    retry: retry2
   };
 }
 function paintTodo(view4) {
@@ -28779,7 +29112,7 @@ function mountFloating(pip) {
       if (tab === "notes") void loadFloatingNotes();
     }
   };
-  const timer = setInterval(() => {
+  const timer2 = setInterval(() => {
     if (!active6()) {
       if (alive) pip.close();
       return;
@@ -28804,7 +29137,7 @@ function mountFloating(pip) {
     markFloatingNoteComposing(false);
     const draft3 = hasFloatingNoteDraft();
     alive = false;
-    clearInterval(timer);
+    clearInterval(timer2);
     stopTodos();
     stopNotes();
     stopRuntime();
@@ -28816,12 +29149,12 @@ function mountFloating(pip) {
     if (draft3 && todoSessionActive(owner3)) toast("未发送内容仍在当前页面，请确认保存后再关闭主页面。");
   }
   view4.tabs.addEventListener("click", (event) => {
-    const button3 = event.target.closest("button[data-tab]");
-    if (!button3) return;
-    tab = button3.dataset.tab;
+    const button4 = event.target.closest("button[data-tab]");
+    if (!button4) return;
+    tab = button4.dataset.tab;
     view4.todo.hidden = tab !== "todos";
     view4.notes.hidden = tab !== "notes";
-    for (const control of view4.tabs.querySelectorAll("button")) control.setAttribute("aria-pressed", String(control === button3));
+    for (const control of view4.tabs.querySelectorAll("button")) control.setAttribute("aria-pressed", String(control === button4));
     if (tab === "notes" && !notesLoaded) {
       notesLoaded = true;
       void loadFloatingNotes();
@@ -28838,8 +29171,8 @@ function mountFloating(pip) {
     view4.notesInput.focus();
   });
   view4.noteList.addEventListener("click", (event) => {
-    const button3 = event.target.closest("[data-note-id]");
-    if (button3) selectFloatingNote(button3.dataset.noteId, button3.dataset.category);
+    const button4 = event.target.closest("[data-note-id]");
+    if (button4) selectFloatingNote(button4.dataset.noteId, button4.dataset.category);
   });
   view4.notesInput.addEventListener("compositionstart", () => {
     composing = true;
@@ -29190,21 +29523,21 @@ async function handleFormSubmit(event) {
   }
   if (!form.matches("#login-form,#key-form,#password-form,#revoke-form")) return;
   event.preventDefault();
-  const button3 = $("button[type=submit]", form), message2 = $(".form-message", form), values = new FormData(form), data3 = Object.fromEntries(
+  const button4 = $("button[type=submit]", form), message3 = $(".form-message", form), values = new FormData(form), data3 = Object.fromEntries(
     values
   );
-  if (button3?.disabled) return;
-  if (message2) message2.textContent = "";
-  if (button3) button3.disabled = true;
+  if (button4?.disabled) return;
+  if (message3) message3.textContent = "";
+  if (button4) button4.disabled = true;
   try {
     const handler = forms[form.id];
     if (handler) await handler({ form, data: data3, values });
   } catch (err) {
     if (err.staleSession || isRequestAbort(err)) return;
-    if (message2 && message2.isConnected) message2.textContent = err.message;
+    if (message3 && message3.isConnected) message3.textContent = err.message;
     else toast(err.message, true);
   } finally {
-    if (button3?.isConnected) button3.disabled = false;
+    if (button4?.isConnected) button4.disabled = false;
   }
 }
 
@@ -29390,9 +29723,9 @@ function nativePcmStream(onStateChange) {
     async complete(event) {
       if (!ready || closed || !samples || !this.canDrain || !matchesFinishedAudio(event, samples, nextSeq)) return false;
       if (rendered < samples) await new Promise((resolve) => {
-        const timer = setTimeout(resolve, Math.ceil(this.backlogMs) + 100);
+        const timer2 = setTimeout(resolve, Math.ceil(this.backlogMs) + 100);
         drain = () => {
-          clearTimeout(timer);
+          clearTimeout(timer2);
           resolve();
         };
       });
@@ -29535,27 +29868,27 @@ function voiceOverlay() {
   return box;
 }
 function voiceHome() {
-  const button3 = voiceButtonEl;
-  if (!button3?.classList) return;
+  const button4 = voiceButtonEl;
+  if (!button4?.classList) return;
   if (voiceSession && !voiceSession.done) {
-    const gone = button3.isConnected === false || button3.getClientRects?.().length === 0;
+    const gone = button4.isConnected === false || button4.getClientRects?.().length === 0;
     const float = gone && voiceSession.tap && !voiceSession.saving && !voiceSession.panel;
     if (float) {
-      document.body.append(button3);
-      button3.classList.add("is-floating");
+      document.body.append(button4);
+      button4.classList.add("is-floating");
     }
     return;
   }
-  button3.classList.remove("is-floating");
+  button4.classList.remove("is-floating");
   const row = recordBarSlot() || (voiceRow?.isConnected ? voiceRow : null);
-  if (row && button3.parentNode !== row) row.insertBefore(button3, row.querySelector(".note-entry-send"));
-  else if (!row && button3.parentNode !== document.body) document.body.append(button3);
+  if (row && button4.parentNode !== row) row.insertBefore(button4, row.querySelector(".note-entry-send"));
+  else if (!row && button4.parentNode !== document.body) document.body.append(button4);
 }
 function voiceDock(row) {
   voiceRow = row || null;
   voiceHome();
 }
-function voicePlaceOverlay(box, button3) {
+function voicePlaceOverlay(box, button4) {
   if (!box.style) return;
   const inBar = voiceInBar();
   box.classList.toggle("is-bar", inBar);
@@ -29564,7 +29897,7 @@ function voicePlaceOverlay(box, button3) {
     box.style.maxHeight = "";
     return;
   }
-  const rect = button3?.classList?.contains("is-floating") ? null : button3?.getBoundingClientRect?.();
+  const rect = button4?.classList?.contains("is-floating") ? null : button4?.getBoundingClientRect?.();
   box.classList.toggle("is-docked", Boolean(rect?.height));
   box.classList.remove("is-top");
   if (!rect?.height) {
@@ -29580,12 +29913,12 @@ function voicePlaceOverlay(box, button3) {
 function voicePaint() {
   if (nativeBridge()) paintNativeUploads();
   voiceHome();
-  const box = voiceOverlay(), button3 = document.getElementById("app-voice-button");
+  const box = voiceOverlay(), button4 = document.getElementById("app-voice-button");
   if (!voiceSession || voiceSession.identity !== notesIdentityNow()) {
     box.hidden = true;
-    button3?.classList.remove("is-recording", "is-cancel", "is-tap", "is-ready");
-    button3?.setAttribute("aria-label", voiceIdleLabel());
-    voicePaintLabel(button3, null);
+    button4?.classList.remove("is-recording", "is-cancel", "is-tap", "is-ready");
+    button4?.setAttribute("aria-label", voiceIdleLabel());
+    voicePaintLabel(button4, null);
     const panel2 = voicePanel;
     voicePanel = null;
     panel2?.over();
@@ -29599,7 +29932,7 @@ function voicePaint() {
   box.hidden = false;
   const ready = !!voiceSession.recordingAt;
   box.classList.toggle("is-ready", ready);
-  button3?.classList.toggle("is-ready", ready);
+  button4?.classList.toggle("is-ready", ready);
   const tap = Boolean(voiceSession.tap && !voiceSession.saving), clock5 = box.querySelector(".app-voice-clock");
   clock5.hidden = !tap;
   clock5.textContent = tap ? "● " + voiceRecorded(voiceSession) : "";
@@ -29616,13 +29949,13 @@ function voicePaint() {
   box.querySelector(".app-voice-cancel").hidden = !tap;
   box.classList.toggle("is-tap", tap);
   box.classList.toggle("is-cancel", voiceSession.cancelling);
-  voicePlaceOverlay(box, button3);
+  voicePlaceOverlay(box, button4);
   if (newWords) box.scrollTop = box.scrollHeight;
-  button3?.classList.toggle("is-recording", !voiceSession.saving);
-  button3?.classList.toggle("is-cancel", voiceSession.cancelling);
-  button3?.classList.toggle("is-tap", tap);
-  button3?.setAttribute("aria-label", tap ? "点一下保存录音" : voiceIdleLabel());
-  voicePaintLabel(button3, voiceSession);
+  button4?.classList.toggle("is-recording", !voiceSession.saving);
+  button4?.classList.toggle("is-cancel", voiceSession.cancelling);
+  button4?.classList.toggle("is-tap", tap);
+  button4?.setAttribute("aria-label", tap ? "点一下保存录音" : voiceIdleLabel());
+  voicePaintLabel(button4, voiceSession);
 }
 function voiceInBar() {
   return Boolean(voiceButtonEl?.parentNode?.classList?.contains?.("record-bar-say"));
@@ -29630,8 +29963,8 @@ function voiceInBar() {
 function voiceIdleLabel() {
   return voiceInBar() ? "按住说话，轻点打字" : "按住说话，或点一下开始录音、再点一下保存，存进碎碎念";
 }
-function voicePaintLabel(button3, s) {
-  const label = button3?.querySelector?.(".app-voice-label");
+function voicePaintLabel(button4, s) {
+  const label = button4?.querySelector?.(".app-voice-label");
   if (label) label.textContent = !s ? VOICE_BAR_IDLE : s.cancelling ? "松手取消" : s.saving ? "正在保存…" : "松手保存 · 上滑取消";
 }
 function voicePanelPaint(s) {
@@ -29815,9 +30148,9 @@ function voiceTakeText(take) {
 function voiceShowTakes() {
   const host = document.getElementById("toasts");
   if (!host?.querySelectorAll) return;
-  const shown2 = host.querySelectorAll(".voice-takes-note");
-  if (shown2.length) {
-    shown2.forEach((node4) => node4.remove());
+  const shown3 = host.querySelectorAll(".voice-takes-note");
+  if (shown3.length) {
+    shown3.forEach((node4) => node4.remove());
     return;
   }
   let takes = [];
@@ -30421,13 +30754,13 @@ function voiceWaitChannel(channel, signal, waitMs = LIVE_CONNECT_MS) {
     const finish = (error2) => {
       if (settled2) return;
       settled2 = true;
-      clearTimeout(timer);
+      clearTimeout(timer2);
       signal?.removeEventListener("abort", onAbort);
       if (error2) reject(error2);
       else resolve();
     };
     const onAbort = () => finish(liveFailure("T1"));
-    const timer = setTimeout(() => finish(liveFailure("D1")), waitMs);
+    const timer2 = setTimeout(() => finish(liveFailure("D1")), waitMs);
     if (signal?.aborted) {
       finish(liveFailure("T1"));
       return;
@@ -30520,16 +30853,16 @@ async function finishNativeLive(s, event) {
     await new Promise((resolve) => setTimeout(resolve, 150));
     if (s.channel.readyState !== "open" || s.failedLive || document.hidden) return "";
     return await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => resolve(""), VOICE_FINAL_WAIT_MS);
+      const timer2 = setTimeout(() => resolve(""), VOICE_FINAL_WAIT_MS);
       s.finalNative = (text) => {
-        clearTimeout(timer);
+        clearTimeout(timer2);
         resolve(text);
       };
       s.commitSent = true;
       try {
         s.channel.send(JSON.stringify({ type: "input_audio_buffer.commit", event_id: COMMIT_EVENT_ID }));
       } catch (error2) {
-        clearTimeout(timer);
+        clearTimeout(timer2);
         reject(error2);
       }
     });
@@ -30550,12 +30883,12 @@ function forgetNative(id2) {
   void nativeRecordStorage("delete", id2).catch(() => {
   });
 }
-function cancelNative(s, message2) {
+function cancelNative(s, message3) {
   closeNativeStream(s);
   forgetNative(s.nativeId);
   nativeRelease(s);
   sendNativeRecord(s.nativeId, "cancel");
-  toast(message2);
+  toast(message3);
 }
 function transcriptionHint(duration3) {
   return Number.isFinite(duration3) && duration3 <= SHORT_RECORDING_MS ? "说完一两秒后出字" : "录音较长，转文字要稍等一会儿";
@@ -30587,8 +30920,8 @@ function paintNativeUploads() {
     return;
   }
   const waiting2 = rows2.some((row) => row.awaitingAudio) ? "正在保存录音…" : failed ? "" : transcriptionHint(rows2.at(-1).duration);
-  const shown2 = panel2.childElementCount === 1 ? panel2.firstElementChild : null;
-  if (waiting2 && shown2?.classList?.contains?.("hdy-wait") && shown2.textContent === waiting2) return;
+  const shown3 = panel2.childElementCount === 1 ? panel2.firstElementChild : null;
+  if (waiting2 && shown3?.classList?.contains?.("hdy-wait") && shown3.textContent === waiting2) return;
   panel2.replaceChildren();
   if (waiting2 && !wasShown) panel2.classList?.add?.("is-wait");
   if (waiting2) {
@@ -30596,18 +30929,18 @@ function paintNativeUploads() {
     return;
   }
   panel2.classList?.remove?.("is-wait");
-  const message2 = nativeFailures.get(failed.id);
-  if (message2) panel2.append(voiceEl("p", "app-voice-state", message2));
-  const retry = voiceEl("button", "btn primary app-voice-retry", "点这里重试");
-  retry.type = "button";
-  retry.onclick = () => void processNative(failed.id);
+  const message3 = nativeFailures.get(failed.id);
+  if (message3) panel2.append(voiceEl("p", "app-voice-state", message3));
+  const retry2 = voiceEl("button", "btn primary app-voice-retry", "点这里重试");
+  retry2.type = "button";
+  retry2.onclick = () => void processNative(failed.id);
   const close = voiceEl("button", "btn text app-voice-dismiss", "关闭");
   close.type = "button";
   close.onclick = () => {
     dismissNative(failed.id, failed.owner);
     paintNativeUploads();
   };
-  panel2.append(retry, close);
+  panel2.append(retry2, close);
 }
 async function persistNative(row) {
   recordings.set(row.id, row);
@@ -31065,7 +31398,7 @@ async function voiceRetranscribe(s, endedAt, timeoutMs = 0) {
 }
 async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   const controller = timeoutMs > 0 ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  const timer2 = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   let res;
   try {
     res = await fetch("/api/v1/speech/transcribe", {
@@ -31079,7 +31412,7 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
     if (controller?.signal.aborted || error2?.name === "AbortError") throw new Error("语音识别超时，请稍后重试。");
     throw new Error("录音没传上去，请检查网络后重试。");
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer2);
   }
   const payload = await res.json().catch(() => null);
   if (!res.ok) {
@@ -31210,8 +31543,8 @@ async function voiceSaveText(text, held2 = null) {
     if (!active6()) return;
     if (!session.typing) collapseBlankNoteEditor();
     if (into.id && voiceInBar()) document.querySelector?.('#daily-notes [data-note-entry="' + into.id + '"]')?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-    const stored = (message2) => {
-      if (!session.typing) toast(message2, false, false, voiceSavedSignal());
+    const stored = (message3) => {
+      if (!session.typing) toast(message3, false, false, voiceSavedSignal());
     };
     if (session.panel && into.id && ["saved", "queued"].includes(result)) {
       haptic();
@@ -31312,9 +31645,9 @@ function voiceOnUp(event) {
 }
 function voiceNearButton(event) {
   if (!voiceWarmHold || voiceWarmPaused || voiceWarm || voiceSession || !voicePreconnectOn()) return;
-  const button3 = document.getElementById?.("app-voice-button");
-  if (!button3?.getBoundingClientRect) return;
-  const rect = button3.getBoundingClientRect();
+  const button4 = document.getElementById?.("app-voice-button");
+  if (!button4?.getBoundingClientRect) return;
+  const rect = button4.getBoundingClientRect();
   const dx = event.clientX - (rect.left + rect.width / 2);
   const dy = event.clientY - (rect.top + rect.height / 2);
   if (Math.hypot(dx, dy) > VOICE_WARM_NEAR_PX) return;
@@ -31327,7 +31660,7 @@ function voiceTouchNotes() {
   if (!VOICE_WARM_BUTTON_HIDDEN || state.page !== "notes" || !voicePreconnectOn()) return;
   voiceRenewWarm();
 }
-function voiceWatchButton(button3) {
+function voiceWatchButton(button4) {
   if (typeof IntersectionObserver !== "function") return;
   const observer = new IntersectionObserver((entries) => {
     const was = voiceButtonOnScreen;
@@ -31337,7 +31670,7 @@ function voiceWatchButton(button3) {
     if (!voiceButtonOnScreen) voiceHome();
   });
   try {
-    observer.observe(button3);
+    observer.observe(button4);
   } catch {
     voiceButtonOnScreen = true;
   }
@@ -31376,16 +31709,16 @@ function mountAppVoiceButton() {
     document.addEventListener("visibilitychange", resumeNative);
     void resumeNative();
   }
-  const button3 = voiceEl("button", "app-voice-button");
-  button3.id = "app-voice-button";
-  button3.type = "button";
-  button3.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
-  button3.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg><span class="app-voice-label">' + VOICE_BAR_IDLE + "</span>";
-  button3.addEventListener("pointerdown", (event) => {
+  const button4 = voiceEl("button", "app-voice-button");
+  button4.id = "app-voice-button";
+  button4.type = "button";
+  button4.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
+  button4.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg><span class="app-voice-label">' + VOICE_BAR_IDLE + "</span>";
+  button4.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     if (voiceInBar()) {
       try {
-        button3.setPointerCapture(event.pointerId);
+        button4.setPointerCapture(event.pointerId);
       } catch {
       }
       voiceBarDown(event);
@@ -31397,27 +31730,27 @@ function mountAppVoiceButton() {
       return;
     }
     try {
-      button3.setPointerCapture(event.pointerId);
+      button4.setPointerCapture(event.pointerId);
     } catch {
     }
     if (state.recordingLibrary && !hasNativeRecording()) voiceArmLibraryPress(event);
     void voiceStart(event);
   });
-  button3.addEventListener("pointermove", voiceOnMove);
-  button3.addEventListener("pointerup", voiceOnUp);
-  button3.addEventListener("pointercancel", voiceOnUp);
-  button3.addEventListener("lostpointercapture", (event) => {
+  button4.addEventListener("pointermove", voiceOnMove);
+  button4.addEventListener("pointerup", voiceOnUp);
+  button4.addEventListener("pointercancel", voiceOnUp);
+  button4.addEventListener("lostpointercapture", (event) => {
     if (barPress?.pointerId === event.pointerId) voiceBarDrop();
   });
-  button3.addEventListener("click", voiceOnClick);
-  button3.addEventListener("contextmenu", (event) => event.preventDefault());
-  document.body.append(button3);
-  voiceButtonEl = button3;
+  button4.addEventListener("click", voiceOnClick);
+  button4.addEventListener("contextmenu", (event) => event.preventDefault());
+  document.body.append(button4);
+  voiceButtonEl = button4;
   setVoiceDock(voiceDock, voiceHome);
   registerVoicePanel({ available: () => appVoiceAvailable() && !hasNativeRecording(), start: voicePanelStart, stop: voicePanelStop });
   voiceDock(document.querySelector?.("#notes-active-entry:not([hidden]) .note-entry-actions"));
-  button3.setAttribute("aria-label", voiceIdleLabel());
-  voiceWatchButton(button3);
+  button4.setAttribute("aria-label", voiceIdleLabel());
+  voiceWatchButton(button4);
   document.addEventListener("visibilitychange", voiceOnHidden);
   document.addEventListener("click", (event) => {
     if (event.target?.closest?.(".mobile-build-info")) voiceShowTakes();
@@ -31667,12 +32000,12 @@ async function beforeRefresh(page) {
   }
   return fail6;
 }
-function updateAction(page, button3, activate) {
+function updateAction(page, button4, activate) {
   let preparing = false, activated = false;
   return async () => {
     if (preparing || activated) return;
     preparing = true;
-    button3.disabled = true;
+    button4.disabled = true;
     let onFailure;
     try {
       onFailure = await beforeRefresh(page);
@@ -31680,11 +32013,11 @@ function updateAction(page, button3, activate) {
       if (!activated) throw new Error("REFRESH_ACTIVATION_UNAVAILABLE");
     } catch (error2) {
       if (onFailure) await onFailure(error2);
-      button3.textContent = onFailure ? "更新失败，点此重试" : "草稿保存失败，点此重试";
-      button3.setAttribute("aria-label", button3.textContent);
+      button4.textContent = onFailure ? "更新失败，点此重试" : "草稿保存失败，点此重试";
+      button4.setAttribute("aria-label", button4.textContent);
     } finally {
       preparing = false;
-      if (!activated) button3.disabled = false;
+      if (!activated) button4.disabled = false;
     }
   };
 }
@@ -31698,7 +32031,7 @@ async function startServiceWorker({
   const serviceWorker = browser.serviceWorker;
   const version2 = document2.querySelector('meta[name="haoduoyu-shell-version"]')?.content;
   const cleanups = [];
-  let registration, button3, optedIn = false, reloaded = false, destroyed = false;
+  let registration, button4, optedIn = false, reloaded = false, destroyed = false;
   function listen(target, type, callback) {
     target.addEventListener(type, callback);
     cleanups.push(() => target.removeEventListener(type, callback));
@@ -31713,14 +32046,14 @@ async function startServiceWorker({
   }
   function notice2() {
     const waiting2 = registration?.waiting, previousActive = registration?.active;
-    if (!waiting2 || !registration.active || button3) return;
-    button3 = document2.createElement("button");
-    button3.type = "button";
-    button3.className = "sw-update-notice";
-    button3.textContent = "有新版本";
-    button3.setAttribute("aria-label", "有新版本，点此更新");
-    button3.setAttribute("aria-live", "polite");
-    listen(button3, "click", updateAction(page, button3, () => {
+    if (!waiting2 || !registration.active || button4) return;
+    button4 = document2.createElement("button");
+    button4.type = "button";
+    button4.className = "sw-update-notice";
+    button4.textContent = "有新版本";
+    button4.setAttribute("aria-label", "有新版本，点此更新");
+    button4.setAttribute("aria-live", "polite");
+    listen(button4, "click", updateAction(page, button4, () => {
       const active6 = registration.active;
       const newerActive = active6 !== previousActive && ["activating", "activated"].includes(active6?.state) ? active6 : null;
       const update2 = registration.waiting || newerActive || (waiting2.state === "activated" ? waiting2 : null);
@@ -31733,7 +32066,7 @@ async function startServiceWorker({
       if (update2.state === "activated") reload();
       return true;
     }));
-    document2.body.append(button3);
+    document2.body.append(button4);
   }
   function watchInstall() {
     const installing = registration.installing;
@@ -31768,7 +32101,7 @@ async function startServiceWorker({
     return { registration, destroy() {
       destroyed = true;
       for (const remove of cleanups) remove();
-      button3?.remove();
+      button4?.remove();
     } };
   } catch {
     for (const remove of cleanups) remove();
@@ -32034,9 +32367,9 @@ function installIconTips(doc = globalThis.document) {
     hide();
   };
   const release = () => {
-    const shown2 = Boolean(bubble);
+    const shown3 = Boolean(bubble);
     cancel();
-    blockUntil = shown2 ? Date.now() + 800 : 0;
+    blockUntil = shown3 ? Date.now() + 800 : 0;
   };
   const show = () => {
     const target = press?.target;
