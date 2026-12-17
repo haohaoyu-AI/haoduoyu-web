@@ -1,12 +1,13 @@
 // 2026-12-16 点一下就录、录完再选：碎碎念页右下「录音」点一下马上开麦，不先选种类；
-// 录着的原声每 10 秒存进手机、每 10 分钟切一段，网站这时什么都不知道；点「结束」后问一次种类，
+// 录着的原声每 10 秒存进手机、首段 10 分钟、之后每 2 分钟切段，网站这时什么都不知道；点「结束」后问一次种类，
 // 不选的 15 秒后按默认交（10 分钟以内一段的进今天碎碎念，其余进当天日记）；被划掉、没电的，重开后还在。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {memoryDb} from './memory-outbox.mjs';
-import {finishes, never, page, plain, segPuts} from './recording-page.mjs';
+import {assertTake, finishes, never, page, plain, segPuts} from './recording-page.mjs';
 
 const MIN = 60 * 1000;
+const take25 = [10 * MIN, ...Array(7).fill(2 * MIN), MIN];
 /** 点一下「录音」。选种类那块面板在假页面上不画，只看它记下的选择。 */
 async function tap(app) {
   app.run('paintChoice = () => {}; openSheet()');
@@ -53,7 +54,8 @@ test('结束后问一次种类；选日记：手机里那几段改成日记，�
   await stop(app);
   assert.equal(app.run('choice.mode'), 'diary', '超过 10 分钟默认日记');
   assert.equal(app.run('choice.eligible'), false, '随手记那格灰掉');
-  assert.ok(kept(app).length === 3 && kept(app).every(row => row.pick === 'ask'), '每段 10 分钟，三段都在手机里等选');
+  assert.deepEqual(kept(app).map(row => [row.seq, row.pick, row.durationMs]),
+    take25.map((duration, i) => [i + 1, 'ask', duration]), '九段都在手机里等选');
   assert.deepEqual([app.created().length, app.shared.puts.length], [0, 0], '没选之前不交');
   app.run(`chooseKind('note')`);
   assert.equal(app.run('choice.mode'), 'diary', '灰掉的随手记点了不算');
@@ -64,8 +66,7 @@ test('结束后问一次种类；选日记：手机里那几段改成日记，�
   assert.equal(app.created().length, 1);
   assert.equal(body.mode, 'diary');
   const id = body.id;
-  assert.deepEqual(segPuts(app).map(one => one.url.split('/segments/')[1]), ['1', '2', '3']);
-  assert.deepEqual(segPuts(app).map(one => Number(one.duration)), [10 * MIN, 10 * MIN, 5 * MIN], '每段 10 分钟');
+  assertTake(segPuts(app), id, take25, '字'.repeat(25 * MIN / 250));
   assert.equal(finishes(app, id), 1);
   assert.equal(app.rows.size, 0, '传完手机里那份清掉');
   assert.ok(app.shared.toasts.includes('录音存好了，稍后整理进当天的日记。'));
@@ -169,26 +170,52 @@ test('选完以后上传的进度画在录音页的卡片上：没选的写「�
   void app.run('flushOutbox()');
   await app.settle();
   const sending = await card();
-  assert.equal(sending.status_label, '正在上传 1/3 段', '第 2 段卡着：已传 1 段，共 3 段');
+  assert.equal(sending.status_label, '正在上传 1/9 段', '第 2 段卡着，已传 1 段，共 9 段');
   assert.equal(sending.status, 'transcribing');
+  assert.equal(finishes(app, id), 0);
 });
 
-test('一次能录满一节课：两个多小时不在半路停，13 段都交上去', async () => {
+test('一次能录满一节课：两个多小时不在半路停，59 段都交上去', async () => {
   const app = await page();
   await tap(app);
   await app.pass(125 * MIN);
   assert.equal(app.shared.recorder.state, 'recording', '过了 30 分钟、60 分钟都没截断');
-  assert.equal(kept(app).length, 13, '12 段满 10 分钟，加正在录的一段');
+  assert.equal(kept(app).length, 59, '头 10 分钟、57 段各 2 分钟，加正在录的一段');
   await stop(app);
   app.run(`chooseKind('long')`);
   await app.run('settleKind(choice)');
   await app.run('flushOutbox()');
   const [body] = registered(app);
   assert.equal(body.mode, 'long');
-  assert.equal(segPuts(app).length, 13);
+  assert.equal(registered(app).length, 1);
+  assertTake(segPuts(app), body.id, [10 * MIN, ...Array(57).fill(2 * MIN), MIN], '字'.repeat(125 * MIN / 250));
   assert.equal(finishes(app, body.id), 1);
   assert.equal(app.rows.size, 0);
   assert.equal(app.run('LIMITS.pick'), 180 * MIN, '最长 3 小时');
+});
+
+test('旧版录了 125 分钟中断，重开选长录音后按原来的 13 段完整补传一次', async () => {
+  const store = memoryDb(), id = crypto.randomUUID(), startedAt = Date.UTC(2026, 11, 16, 1);
+  const durations = [...Array(12).fill(10 * MIN), 5 * MIN];
+  let words = '';
+  for (const [i, durationMs] of durations.entries()) {
+    const seq = i + 1, key = id + ':' + seq, part = String.fromCharCode(65 + i).repeat(durationMs / 250);
+    store.rows.set(key, {id: key, recordingId: id, seq, mode: 'pick', pick: 'rec', localOnly: true, startedAt,
+      startMs: i * 10 * MIN, durationMs, blob: new Blob([part, '。'], {type: 'audio/webm'})});
+    words += part;
+  }
+  const app = await reopen(store);
+  await app.run('flushOutbox()');
+  assert.equal(app.run('choice.durationMs'), 125 * MIN);
+  assert.equal(segPuts(app).length, 0);
+  app.run("chooseKind('long')");
+  await app.run('settleKind(choice)');
+  await app.run('flushOutbox()');
+  await app.run('flushOutbox()');
+  assert.deepEqual(registered(app).map(body => [body.id, body.mode]), [[id, 'long']]);
+  assertTake(segPuts(app), id, durations, words);
+  assert.equal(finishes(app, id), 1);
+  assert.equal(store.rows.size, 0);
 });
 
 test('退回旧版又升回来：旧页面把还没选的当成网站没收，升回来后照样按默认交上去', async () => {
@@ -224,7 +251,7 @@ test('录了 12 分钟手机存满：最后一句留在内存里，不说已存�
     await app.pass(53000);
     assert.equal(status(app), '手机空间不够，先别关', '录着的时候就说清楚');
     await stop(app);
-    assert.equal(app.run('choice.unsaved.size'), 1, '第 2 段（10:00–12:53）整段留在内存里');
+    assert.deepEqual(plain(app.run('[...choice.unsaved.keys()]')), [3], '第 3 段（12:00–12:53）整段留在内存里');
     const panel = app.run('choiceHtml(choice)');
     assert.match(panel, /手机空间不够，有一段还没存进手机，先别关这个页面/);
     assert.doesNotMatch(panel, /已经存在手机里了/);
@@ -236,10 +263,8 @@ test('录了 12 分钟手机存满：最后一句留在内存里，不说已存�
     await app.run('flushOutbox()');
     const [body] = registered(app);
     assert.equal(body.mode, 'diary');
-    const durations = segPuts(app).map(one => Number(one.duration));
-    assert.deepEqual(durations.length, 2);
-    assert.ok(Math.abs(durations[0] + durations[1] - (12 * MIN + 53000)) < 1000, '一共 12 分 53 秒，没少：' + durations);
-    assert.ok(tailOf(app).includes('尾'.repeat(200)), '最后那句传上去了');
+    assert.equal(registered(app).length, 1);
+    assertTake(segPuts(app), body.id, [10 * MIN, 2 * MIN, 53000], '字'.repeat(12 * MIN / 250) + '尾'.repeat(212));
     assert.equal(finishes(app, body.id), 1, '整段传完才收尾，只收一次');
     assert.equal(app.run('heldRows.size'), 0);
   }
@@ -571,11 +596,15 @@ test('删到一半页面没了：重开先把记了「待删」的整条删掉�
   act(first, 'kind-drop');
   act(first, 'drop-yes');
   await first.settle();
-  assert.ok(store.rows.has(id + ':drop') && kept(first).length === 3, '三段都在，记着「待删」');
+  assert.ok(store.rows.has(id + ':drop') && store.rows.has(id + ':finish'));
+  const snapshot = () => kept(first).map(row => [row.recordingId, row.seq, row.durationMs, row.blob.size]);
+  const expected = take25.map((duration, i) => [id, i + 1, duration, (duration / 250 + 1) * 3]);
+  assert.deepEqual(snapshot(), expected, '九段原声都在，记着「待删」');
   // 这一页没了。再打开时还是删不掉：不问、不交。
   const stuck = await reopen(store);
   await stuck.run('flushOutbox()');
   assert.equal(stuck.run('choice'), null, '不再问');
+  assert.deepEqual(snapshot(), expected, '重开后仍删不掉，九段都保留');
   assert.deepEqual([stuck.created().length, segPuts(stuck).length], [0, 0], '也不按默认交');
   // 又能删了：下次补传整条删掉。
   store.failDelete = false;

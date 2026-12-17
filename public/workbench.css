@@ -1538,6 +1538,7 @@ body.floating-workbench {
 .rl-tag.ok { color:var(--color-success); }
 .rl-tag.wait { color:var(--color-warning); background:var(--color-warning-muted); }
 .rl-tag.bad { color:var(--color-danger); background:#fff; }
+.rl-resume.btn { min-height:24px; padding:2px 6px; border-radius:8px; color:var(--color-warning); }
 .rl-progress { height:5px; border-radius:3px; background:rgba(120,98,86,.16); overflow:hidden; }
 .rl-progress > i { display:block; height:100%; width:var(--w, 0%); border-radius:3px; background:var(--site-accent); }
 .rl-actions { display:flex; flex-wrap:wrap; gap:8px; }
@@ -1576,6 +1577,9 @@ body.floating-workbench {
 .rl-transcript p { margin:0; font-size:15px; line-height:1.8; color:var(--color-text); }
 .rl-transcript .rl-time { display:inline-block; min-width:0; margin-right:8px; font-size:13px; }
 .rl-transcript .rl-seg { margin:4px 0 -4px; font-size:12px; color:var(--color-text-muted); }
+/* 长录音整理版：和日记整理版一个样子，小标题后面的时间点了从那里听；逐字稿折在「逐字稿」里 */
+.rl-sum h4 .rl-time { min-width:0; margin-left:8px; font-size:13px; font-weight:500; }
+.rl-detail .rl-orig { margin-top:0; }
 .rl-fail-box { display:grid; gap:8px; padding:14px 16px; border-radius:16px; border:1px solid rgba(160,54,56,.28); background:var(--color-danger-muted); }
 .rl-fail-box b { color:var(--color-danger); font-size:15.5px; }
 .rl-fail-box p { margin:0; font-size:14px; line-height:1.6; color:var(--color-text-secondary); }

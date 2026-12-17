@@ -41,6 +41,9 @@ function bindingsSnapshot(bindings) {
     check(object(binding)&&typeof binding.name==='string'&&/^[A-Za-z_$][\w$]{0,127}$/.test(binding.name),
       'UNSUPPORTED_BINDINGS');
     check(!names.has(binding.name),'UNSUPPORTED_BINDINGS');names.add(binding.name);
+    if(['RECORDING_CF_READ_TOKEN','RECORDING_FREE_APPROVAL'].includes(binding.name))
+      check(binding.type==='secret_text','UNSUPPORTED_BINDINGS');
+    if(binding.name==='CF_VERSION_METADATA')check(binding.type==='version_metadata','UNSUPPORTED_BINDINGS');
     if(binding.type==='plain_text') {
       keys(binding,['name','type','text'],'binding.plain_text.fields');check(typeof binding.text==='string','UNSUPPORTED_BINDINGS');
     }else if(binding.type==='json') {
@@ -49,6 +52,8 @@ function bindingsSnapshot(bindings) {
       // The API intentionally cannot return secret values. Inherit by name/type;
       // never replace a redacted secret with an empty or dashboard-visible value.
       keys(binding,['name','type'],'binding.secret_text.fields');
+    }else if(binding.type==='version_metadata'&&binding.name==='CF_VERSION_METADATA') {
+      keys(binding,['name','type'],'binding.version_metadata.fields');
     }else if(binding.type==='ai'&&binding.name==='RECORDING_FREE_AI') {
       // Only preserve the existing lecture binding. No provisioning or changes to the billing gate.
       keys(binding,['name','type'],'binding.ai.fields');

@@ -48,7 +48,7 @@ import {handleSpeechRealtime} from './speech-realtime.mjs';
 import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
-import {handleRecordings,recordingFlag} from './recordings.mjs';
+import {handleRecordings,longWork,recordingFlag,runLongQueue} from './recordings.mjs';
 import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
 // 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
 // 没登录、编的 cookie、认不出的钥匙 401；老 API 凭证、别的登录身份 403。公开模式开着时不走这里。
@@ -438,6 +438,15 @@ function voiceTurn(request) {
     pathname===prefix+'/recordings'||
     request.method!=='GET'&&/^\/api\/v1\/recordings\/[\w-]+\/(?:finish|retry|confirm|transcript)(?:\/\d+)?$/.test(pathname);
 }
+// 长录音（上课、长段口述）的免费转写和整理在回完这几类请求以后接着做一步（见 recordings.mjs 的 runLongQueue）：
+// 全部录音或长录音的列表、长录音的收尾和重试（包括列表里单张卡片的进度刷新）。
+// 开关没开时一次库也不读。日记页、随手记的列表和别的录音的收尾、重试不算；平常点开一条也不算。
+function longTurn(request,response) {
+  if(longWork.has(response))return true;
+  const url=new URL(request.url);
+  return request.method==='GET'&&url.pathname===prefix+'/recordings'&&url.searchParams.get('deleted')!=='1'&&
+    ['','long'].includes(url.searchParams.get('mode')||'');
+}
 export default {
   async fetch(request,env,ctx) {
     const trace=requestTrace(request.method);
@@ -469,6 +478,8 @@ export default {
     // 先看路径再碰数据库：隐私页这类静态页一次也不读 D1（claude-robots 测试守着）。手动补整理那两步不再顺手多整理。
     if(response.ok&&typeof ctx?.waitUntil==='function'&&voiceTurn(request)&&!manualVoice.has(response)&&env.DB)
       ctx.waitUntil(runVoiceQueue(env.DB,env).catch(()=>{}));
+    if(response.ok&&typeof ctx?.waitUntil==='function'&&longTurn(request,response)&&env.DB)
+      ctx.waitUntil(runLongQueue(env.DB,env).catch(()=>{}));
     return response;
   },
 };
