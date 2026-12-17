@@ -42,8 +42,9 @@ export function todayHit(data,date,query) {
   if (at < 0 && !title.toLowerCase().includes(query.toLowerCase())) return null;
   return {date, title, score:data.meta?.score ?? null, snippet:text.slice(Math.max(0,at-36),at+query.length+52)};
 }
+// 那天的语音速记连原文一起要（text=1）：日记正文里没写的旧录音要单独显示原文，写过的要认出是哪一段、原声放那段旁边。
 function archiveVoices(filters, signal) {
-  return patientRead(stop => archiveRows({...filters, category:voiceCategory}, stop, openAccess), signal);
+  return patientRead(stop => archiveRows({...filters, category:voiceCategory, text:1}, stop, openAccess), signal);
 }
 
 // 这一天除了日记原文以外的内容：录音，今天还有打字稿。分数和小标题由 diary-meta.mjs 单独读。
@@ -65,7 +66,10 @@ export async function dayData({date, today, kept}, signal) {
   ]);
   // 这次刚读到的目录已带当前许可，不再逐条查。改过日期的录音，归档仍在原来那天，缺的才单独按编号查。
   const dayFolders = new Map(archive.map(row => [row.archiveId,{...row,id:row.archiveId}]));
-  const pending = combineRecordings(live || [], archive).filter(item => item.business_day === date);
+  // 归档里网站自己的录音，只认和网站那条对上了的（合进那条显示）。对不上的多半是桌面端随手记，或者改过日子、
+  // 已经在新那天显示了，都不进这天的日记。
+  const pending = combineRecordings(live || [], archive)
+    .filter(item => item.business_day === date && !(item.id.startsWith('archive:') && item.source !== 'dedao'));
   const recordings = await Promise.all(pending.map(item => {
     if (item.id.startsWith('archive:')) return withAudio(item, {...item,id:item.archiveId});
     return optional(patientRead(stop => resolveRecording(item, {signal:stop,...openAccess}, dayFolders), signal), item, '有录音详情没读出来');
