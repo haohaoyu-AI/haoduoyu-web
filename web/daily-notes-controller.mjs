@@ -28,9 +28,8 @@ import {isLocalDocument} from './offline/document.mjs';
 import {registerConflictDraftGuard, createNoteConflictDraftGuard} from './offline/conflict-draft-guards.mjs';
 import {actOnNoteSuggestion, setNoteSuggestRepaint, suggestForNote} from './pages/note-suggest.mjs';
 import {actOnLabelBackfill, findOldNotes, paintLabelBackfill, setLabelBackfillRepaint} from './pages/label-backfill.mjs';
-import {createDraftRevisionTracker, unchangedEntrySinceSnapshot, uniqueRetainedDrafts, matchesDeletedEntry, createLegacyRecoveryGuard, 
-  createEntryRecoveryGuard} 
-  from './offline/retained-drafts.mjs';
+import {createDraftRevisionTracker, createEntryRecoveryGuard} from './offline/retained-drafts.mjs';
+import {configurePendingDrafts, paintPendingDrafts, pendingDraftShown, scheduleDraftCleanup} from './notes-pending-drafts.mjs';
 
 let notesStore, entryStore, notesIdentity = '', notesEventsRegistered = false,
   notesConfirmDate = '', notesConfirmEntry = '', notesActiveCategory = '', notesRefreshPaused = false,
@@ -56,13 +55,11 @@ const notesVisible = () => state.page === 'notes' && notesIdentity === notesIden
 
 const draftFields = ['id', 'date', 'draft', 'version', 'serverText', 'contentHash', 'label', 'labels', 'labelKnown', 'createdAt', 'updatedAt', 'dirty',
   'phase', 'pending', 'remote', 'deleted', 'localVersion', 'durableText', 'localBacked', 'localQueued', 'recoveredBaseline'];
-const hydratedDrafts = new WeakMap();
 const hydrationReady = new WeakSet();
 // 旧草稿还没摆好时就动过手的那几条：先单独记进本机，关掉页面也不丢。
 const touchedEarly = new WeakSet();
 const entryIdentities = new WeakMap();
 const entryDraftRevision = createDraftRevisionTracker();
-const legacyRecoveryGuard = createLegacyRecoveryGuard();
 const entryRecoveryGuard = createEntryRecoveryGuard(draftFields);
 const sendFeedbackTimers = new WeakMap();
 const voiceDrafts = new WeakMap();
@@ -83,14 +80,15 @@ function captureNotesDrafts(legacy, entries, category, fresh = null) {
   const offline = getOfflineRuntime();
   if (!offline || entryIdentities.get(entries) !== notesIdentityNow()) return;
   // 找回来的旧草稿（recoveredBaseline）有自己的去处，没摆好之前不碰。
-  const early = !fresh && !hydrationReady.has(entries), rows = [];
-  for (const [kind, values] of [['legacy', legacy.pages.values()], ['note_entry', entries.entries.values()]]) for (const item of values) {
+  // 旧格式的逐日碎碎念只读，没有能写的草稿：以前读失败一次也会记一份空「草稿」，而且永远不删，越积越多，不再记。
+  const early = !fresh && !hydrationReady.has(entries), rows = [], kind = 'note_entry';
+  for (const item of entries.entries.values()) {
     if (fresh && item !== fresh) continue;
     if (early) {
-      if (kind === 'legacy' || item.recoveredBaseline || !item.dirty && !item.pending && !touchedEarly.has(item)) continue;
+      if (item.recoveredBaseline || !item.dirty && !item.pending && !touchedEarly.has(item)) continue;
       touchedEarly.add(item);
     }
-    if (item.discarding || kind === 'legacy' && legacyRecoveryGuard.unchanged(item)) continue;
+    if (item.discarding) continue;
     // Keep the verified save and its sources intact. Later edits use this
     // window's other slot so a clean revert or confirmed delete can clear it.
     const following = kind === 'note_entry' && item.recoverySavedVersion > 0;
@@ -106,56 +104,46 @@ function captureNotesDrafts(legacy, entries, category, fresh = null) {
   }
   return early && !rows.length ? undefined : offline.retainDrafts(rows);
 }
+// 以前每次打开都把别的页面留下的备份摆回编辑区、等主人一条条核对，核对完也不删，越积越多。现在交给后台清理
+// （notes-pending-drafts.mjs）：网站上已有的删掉，没有的补传，剩下的收进「n 条待上传」。这里只把本页的草稿记进本机。
 async function hydrateNotesDrafts(legacy, entries, category) {
   const offline = getOfflineRuntime(), expected = entryIdentities.get(entries);
-  const active = () => expected === notesIdentityNow();
-  if (!offline || !active()) return;
-  const seen = hydratedDrafts.get(entries) || new Set(); hydratedDrafts.set(entries, seen);
-  const originals = new Map(entries.entries);
-  const epochs = new Map([...entries.entries].map(([id, item]) => [id, item.writeEpoch]));
-  const revisions = new Map([...entries.entries].map(([id, item]) => [id, entryDraftRevision(item)]));
-  const entryDrafts = await visibleArchive();
-  if (!active()) return;
-  for (const {raw,record} of entryDrafts) {
-    if (!raw || raw.kind !== 'note_entry' || raw.category !== category || seen.has(raw.id)) continue;
-    const current = entries.entries.get(raw.id);
-    if (current && originals.get(raw.id) !== current) continue;
-    if (!unchangedEntrySinceSnapshot(epochs, raw.id, current, revisions.get(raw.id), current && entryDraftRevision(current))) continue;
-    if (current && (current.pending || current.composing || current.dirty)) continue;
-    const restored=entries.restoreDraft(raw);
-    if(restored?.recoveredBaseline) entryRecoveryGuard.remember(restored,record);
-    seen.add(raw.id);
-  }
-  const legacyDrafts = await offline.retainedDrafts('legacy');
-  if (!active()) return;
-  for (const raw of legacyDrafts) {
-    if (!raw) continue;
-    const key = 'legacy:' + raw.date;
-    if (!raw || raw.category !== category || seen.has(key)) continue;
-    const item = legacy.page(raw.date);
-    Object.assign(item, {draft: raw.draft, dirty: true, canEdit: false, phase: raw.phase || 'error',
-      pending: raw.pending || null, remote: raw.remote || null, error: '保留的原有草稿只读，可导出；不会自动上传。'});
-    legacyRecoveryGuard.remember(item); seen.add(key);
-  }
+  if (!offline || expected !== notesIdentityNow()) return;
   hydrationReady.add(entries); await captureNotesDrafts(legacy, entries, category);
-  await showRetainedArchive();
+  if (expected !== notesIdentityNow()) return;
+  configurePendingDrafts(pendingDraftHooks); scheduleDraftCleanup(); void paintPendingDrafts();
 }
-async function archivedDrafts() {
-  const offline = getOfflineRuntime();
-  return offline ? [...await offline.retainedDrafts('legacy'), ...await offline.retainedDrafts('note_entry')] : [];
-}
-let visibleArchiveFlight = null, visibleArchiveSequence = 0, visibleArchiveTimer;
-function scheduleArchiveRefresh(expected, force = false) {
-  if (!force && !document.querySelector('#notes-retained-archive')) return;
-  clearTimeout(visibleArchiveTimer);
-  visibleArchiveTimer = setTimeout(async () => {
-    const revision = notesDraftRevision;
-    try { await getOfflineRuntime()?.flushDrafts(); } catch { return; }
-    if (expected !== notesIdentityNow()) return;
-    if (revision !== notesDraftRevision) return scheduleArchiveRefresh(expected, true);
-    await showRetainedArchive();
-  }, 300);
-}
+const pendingDraftHooks = {
+  identity: () => state.me?.id && getOfflineRuntime()?.state.scope ? notesIdentityNow() : '',
+  async actor() {
+    const offline = getOfflineRuntime();
+    if (offline?.state.scope && !offline.state.verifiedScope && offline.verifyDraftScope) await offline.verifyDraftScope();
+    return offline ? verifiedDraftActor(offline) : '';
+  },
+  // 这一页正在写、正在发的那条先不动，等它自己存好。
+  inUse: id => [...entryStores.values()].some(store => {
+    const item = store.entry(id);
+    return Boolean(item && (noteDraftNeedsAttention(item) || item.composing || item.discarding || item.loading));
+  }),
+  // 补传上去的条目：已经读过的那一天重读一次，页面上马上看得到。
+  uploaded(list) {
+    if (notesIdentity !== notesIdentityNow()) return;
+    for (const key of new Set(list.map(row => row.category + '|' + row.date))) {
+      const [category, date] = key.split('|'), store = entryStores.get(category);
+      if (store?.pages.get(date)?.loaded) void store.read(date);
+    }
+    // 语音记的：字上了网站，手机里留着的原声跟着归档（字还没上网站时被搁下的，也再试这一次）。
+    for (const {id} of list) void Promise.resolve(recordingLibraryHooks().flushVoices(id)).catch(() => {});
+  },
+  // 删掉的是一条从没存上网站的新条、手机里也没有它别的备份了：留着的原声一起作废，和在编辑框里删掉没发的一样。
+  async discarded(row) {
+    const offline = getOfflineRuntime();
+    if (row?.kind !== 'note_entry' || row.version !== 0 || !offline) return;
+    const left = await offline.retainedDraftRecords('note_entry').catch(() => null);
+    if (left && !left.some(record => record.data?.id === row.id)) await recordingLibraryHooks().releaseVoice(row.id, null);
+  },
+  root: () => notesVisible() ? document.querySelector('#daily-notes') : null
+};
 // Offline reads can verify existing actor-bound stamps. Creating a new
 // confirmation still requires a live identity check.
 function localDraftActor(offline) {
@@ -174,173 +162,6 @@ async function recheckRecoveredScope(expected) {
   if (!offline?.state.scope || offline.state.verifiedScope || !offline.verifyDraftScope) return;
   await offline.verifyDraftScope();
   if (expected !== notesIdentityNow() || !verifiedDraftActor(offline)) throw new Error('请先核对当前身份。');
-}
-// Without live verification, keep the original recovery unless this or a newer
-// version is already on screen. A cached entry alone never proves a PUT.
-function coveredByLocalEntry({data:row, confirmed_put}) {
-  const item = entryStores.get(row?.category)?.entry(row.id);
-  if (!item || item.date !== row.date || item.localBacked || item.deleted) return false;
-  const version = row.pending?.version + 1;
-  return item.version > version || item.version === version && item.contentHash === confirmed_put?.hash;
-}
-async function visibleArchive() {
-  const identity = notesIdentityNow(), revision = notesDraftRevision;
-  if (visibleArchiveFlight?.identity === identity && visibleArchiveFlight.revision === revision) return visibleArchiveFlight.promise;
-  const promise = (async () => {
-    const offline = getOfflineRuntime();
-    if (!offline) return [];
-    const cached = !offline.state.verifiedScope && offline.state.online === false;
-    const actor = cached ? localDraftActor(offline) : verifiedDraftActor(offline);
-    const snapshots = await offline.retainedDraftRecords('note_entry', actor, cached ? coveredByLocalEntry : null);
-    const controller = new AbortController(), tombstones = new Map();
-    const active = () => !controller.signal.aborted && identity === notesIdentityNow();
-    const ids = [...new Set(snapshots.map(row => row.data?.id).filter(id => /^[a-f0-9-]{36}$/i.test(id || '')))];
-    let timer, next = 0;
-    await Promise.race([
-      Promise.all(Array.from({length: Math.min(6, ids.length)}, async () => {
-        while (active() && next < ids.length) {
-          const id = ids[next++];
-          try { tombstones.set(id, await apiNetwork('/note-entries/' + encodeURIComponent(id),
-            {headers: {'X-Note-Labels-Version': '3'}, suppressAuthRedirect: true, signal: controller.signal})); }
-          catch { /* Unverified drafts remain recoverable. */ }
-        }
-      })),
-      new Promise(resolve => { timer = setTimeout(() => { controller.abort(); resolve(); }, 2000); })
-    ]).finally(() => clearTimeout(timer));
-    const rows = uniqueRetainedDrafts(snapshots.map(record => record.data).filter(row =>
-      !row || !matchesDeletedEntry(row, tombstones.get(row.id))));
-    return identity === notesIdentityNow() ? rows.map(raw => ({raw,record:snapshots.find(record => record.data === raw)})) : [];
-  })();
-  visibleArchiveFlight = {identity, revision, promise};
-  try { return await promise; } finally { if (visibleArchiveFlight?.promise === promise) visibleArchiveFlight = null; }
-}
-// Each page load keeps its own copy of an unresolved draft, so identical text piles up across visits.
-// The archive shows one row per text and deletes every copy of it. Confirmation stays in the page:
-// some browsers silently refuse window.confirm, which made the old delete button do nothing.
-let archiveConfirm = '', archiveMessage = '', archiveBusy = false;
-const archiveGroupKey = ({draft_kind: kind, data}) => JSON.stringify([kind, data?.kind, data?.category, data?.date, data?.draft]);
-function groupArchiveRecords(records) {
-  const groups = new Map();
-  for (const record of records) {
-    const key = archiveGroupKey(record);
-    if (!groups.has(key)) groups.set(key, {key, row: record.data, records: []});
-    groups.get(key).records.push(record);
-  }
-  return [...groups.values()];
-}
-function archiveButton(text, onClick, className = 'btn text') {
-  const button = document.createElement('button');
-  button.type = 'button'; button.className = className; button.textContent = text; button.disabled = archiveBusy;
-  button.addEventListener('click', onClick); return button;
-}
-function archiveConfirmRow(key, question, expected) {
-  const row = document.createElement('div'), text = document.createElement('span');
-  row.className = 'notes-retained-confirm'; row.setAttribute('role', 'group'); row.setAttribute('aria-label', question);
-  text.textContent = question;
-  const accept = archiveButton('确认删除', () => void deleteArchiveRecords(key, expected), 'btn text notes-retained-danger');
-  const cancel = archiveButton('取消', () => { archiveConfirm = ''; void showRetainedArchive(); });
-  row.append(text, accept, cancel); return row;
-}
-function askArchiveDelete(key) { archiveConfirm = key; archiveMessage = ''; void showRetainedArchive(); }
-// Opening the page restores every retained draft into its entry. That restored, untouched copy may be
-// deleted; an entry the user has typed into since, or one with a live save, still owns its text.
-function archiveRecordBusy(record) {
-  const row = record.data;
-  const item = row?.kind === 'note_entry' && entryStores.get(row.category)?.entry(row.id);
-  if (!item) return false;
-  if (item.composing || item.discarding || item.localQueued || item.pending && !item.pending.uncertain) return true;
-  if (item.recoveredBaseline) return !entryRecoveryGuard.proof(item);
-  return Boolean(item.pending || item.dirty && item.draft === row.draft);
-}
-async function restoreLegacyAfterDiscard(row, expected) {
-  if (row?.kind !== 'legacy' || expected !== notesIdentityNow()) return;
-  const remaining = await getOfflineRuntime().retainedDraftRecords('legacy');
-  const item = notesStores.get(row.category)?.pages.get(row.date);
-  const same = ({data}) => data?.category === row.category && data?.date === row.date && data?.draft === row.draft;
-  if (expected === notesIdentityNow() && !remaining.some(same) && item && legacyRecoveryGuard.unchanged(item) &&
-      item.draft === row.draft && !item.pending && !item.remote) {
-    item.draft = item.serverText; item.dirty = false; item.error = ''; item.phase = item.version ? 'saved' : 'empty';
-    legacyRecoveryGuard.forget(item); paintDailyNotesPage();
-  }
-}
-async function deleteArchiveRecords(key, expected) {
-  const offline = getOfflineRuntime();
-  if (!offline || archiveBusy || expected !== notesIdentityNow()) return;
-  archiveBusy = true; archiveConfirm = ''; archiveMessage = '正在删除…'; await showRetainedArchive();
-  let removed = 0, editing = 0, failed = 0;
-  try {
-    const records = [...await offline.retainedDraftRecords('legacy'), ...await offline.retainedDraftRecords('note_entry')];
-    for (const record of records.filter(record => key === 'all' || archiveGroupKey(record) === key)) {
-      if (expected !== notesIdentityNow()) return;
-      if (archiveRecordBusy(record)) { editing++; continue; }
-      try {
-        await offline.discardSelectedDraft(record); removed++;
-        const row = record.data;
-        if (row?.kind === 'note_entry') entryStores.get(row.category)?.dropRestoredDraft(row.id, row.draft);
-        await restoreLegacyAfterDiscard(row, expected);
-      }
-      catch { failed++; }
-    }
-    archiveMessage = [`已删除 ${removed} 份。`, editing && `${editing} 份正在编辑或等待确认，已保留。`,
-      failed && `${failed} 份刚刚发生变化，未删除，请再试一次。`].filter(Boolean).join('');
-  } finally {
-    archiveBusy = false;
-    if (expected === notesIdentityNow()) { notesDraftRevision++; await showRetainedArchive(); }
-  }
-}
-function archiveGroupSection(group, expected) {
-  const {row, records} = group, section = document.createElement('section'), pre = document.createElement('pre');
-  const copies = records.length > 1 ? `（相同内容 ${records.length} 份）` : '';
-  const kind = row?.kind === 'legacy' ? '原有记录' : '条目', category = row?.category === 'work' ? '工作' : '生活';
-  pre.textContent = row && `${kind} · ${category} · ${row.date}${copies}\n${row.draft}`;
-  section.append(pre);
-  const question = `永久删除这条草稿${records.length > 1 ? `的全部 ${records.length} 份本机副本` : ''}？删除后无法恢复。`;
-  if (archiveConfirm === group.key) section.append(archiveConfirmRow(group.key, question, expected));
-  else section.append(archiveButton(records.length > 1 ? `删除这条（${records.length} 份）` : '删除这份草稿', () => askArchiveDelete(group.key)));
-  return section;
-}
-function archiveBox(root, expected) {
-  let box = root.querySelector('#notes-retained-archive');
-  if (box) return box;
-  box = document.createElement('details'); box.id = 'notes-retained-archive'; box.className = 'notes-drafts';
-  const summary = document.createElement('summary'); box.append(summary);
-  const tools = document.createElement('div'); tools.className = 'notes-retained-tools'; box.append(tools);
-  const status = document.createElement('p'); status.className = 'notes-retained-status'; status.setAttribute('role', 'status');
-  box.append(status);
-  const body = document.createElement('div'); body.className = 'notes-retained-texts'; box.append(body);
-  box.addEventListener('toggle', async () => {
-    if (!box.open || expected !== notesIdentityNow()) return;
-    void showRetainedArchive();
-  });
-  root.querySelector('#notes-drafts').after(box);
-  return box;
-}
-async function showRetainedArchive() {
-  const expected = notesIdentityNow(), revision = notesDraftRevision, sequence = ++visibleArchiveSequence;
-  const offline = getOfflineRuntime();
-  const records = offline ? [...await offline.retainedDraftRecords('legacy'), ...await offline.retainedDraftRecords('note_entry')] : [];
-  const root = document.querySelector('#daily-notes');
-  if (!root || !notesVisible() || expected !== notesIdentityNow() || sequence !== visibleArchiveSequence) return;
-  if (revision !== notesDraftRevision) return scheduleArchiveRefresh(expected, true);
-  // With nothing left the whole box disappears, which is itself the confirmation.
-  if (!records.length) { root.querySelector('#notes-retained-archive')?.remove(); archiveConfirm = ''; archiveMessage = ''; return; }
-  const box = archiveBox(root, expected), groups = groupArchiveRecords(records);
-  const total = records.length > groups.length ? `，共 ${records.length} 份` : '';
-  box.querySelector('summary').textContent = `本机保留草稿（${groups.length} 条${total}）`;
-  box.querySelector('.notes-retained-status').textContent = archiveMessage;
-  box.querySelector('.notes-retained-tools').replaceChildren(
-    archiveButton('导出本机保留草稿', () => void exportDraftArchive()),
-    ...archiveConfirm === 'all' ? [archiveConfirmRow('all', `永久删除全部 ${records.length} 份本机保留草稿？删除后无法恢复。`, expected)]
-      : [archiveButton(`全部删除（${records.length} 份）`, () => askArchiveDelete('all'))]);
-  if (box.open) box.querySelector('.notes-retained-texts').replaceChildren(...groups.map(group => archiveGroupSection(group, expected)));
-}
-async function exportDraftArchive() {
-  const expected = notesIdentityNow(), rows = await archivedDrafts();
-  if (expected !== notesIdentityNow()) return;
-  const text = JSON.stringify({format: 'haoduoyu-retained-drafts-v1', drafts: rows}, null, 2);
-  const url = URL.createObjectURL(new Blob([text], {type: 'application/json;charset=utf-8'}));
-  const anchor = document.createElement('a'); anchor.href = url; anchor.download = '好多鱼本机保留草稿.json'; anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 function exportLegacyDraft(item, category) {
   const text = ['好多鱼原有记录草稿（只读保留）', '分类：' + (category === 'work' ? '工作' : '生活'), '日期：' + item.date,
@@ -423,7 +244,6 @@ function publishNotesChange(expected, category, stores) {
     notesDraftError = '草稿未能保存在本机，请保持页面打开并检查存储空间。'; paintDailyNotesPage();
   });
   paintDailyNotesPage();
-  scheduleArchiveRefresh(expected);
   return saved;
 }
 function advanceConfirmedDraft(item, proof, advanced) {
@@ -480,7 +300,7 @@ function openCategoryNotes(category, expected) {
       if (offline && expected === notesIdentityNow()) {
         await offline.flushDrafts();
         await offline.purgeUserDeletedNoteDrafts(row, snapshots, result, () => expected === notesIdentityNow());
-        scheduleArchiveRefresh(expected, true);
+        void paintPendingDrafts();
       }
     },
     discardUnsent: async item => {
@@ -492,27 +312,31 @@ function openCategoryNotes(category, expected) {
       await offline.discardUnsentNoteDraft({kind:'note_entry', category, ...Object.fromEntries(
         draftFields.filter(key => item[key] !== undefined).map(key => [key, item[key]]))});
       await recordingLibraryHooks().releaseVoice(item.id, null);
+      void paintPendingDrafts();
     },
-    onChange: changed, onSaved: (date, confirmed, proof) => {
-      if (expected !== notesIdentityNow()) return;
-      if (confirmed && proof?.operation.kind === 'put' && (confirmed.recoveredBaseline || proof.value.version > 1)) {
-        const offline = getOfflineRuntime(), actor = offline && verifiedDraftActor(offline);
-        const source = entryRecoveryGuard.source(confirmed);
-        const advanced = confirmed.recoveredBaseline?.version === proof.value.version &&
-          confirmed.recoveredBaseline.contentHash === proof.value.content_hash;
-        const cacheOnly = !confirmed.recoveredBaseline;
-        if (actor && (cacheOnly || proof.operation.uncertain || source && advanced)) {
-          advanceConfirmedDraft(confirmed, proof, advanced);
-          void offline.confirmRecoveredPut({...proof, source, cacheOnly}, actor,
-            () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)).catch(() => {});
-        }
-      }
-      if (confirmed) confirmVoiceNote(confirmed, proof.operation);
-      changed(); scheduleArchiveRefresh(expected, true);
-    }
+    onChange: changed, onSaved: (date, confirmed, proof) => noteSaved(expected, confirmed, proof, changed)
   });
   stores.entries = entries;
   return stores;
+}
+function noteSaved(expected, confirmed, proof, changed) {
+  if (expected !== notesIdentityNow()) return;
+  if (confirmed && proof?.operation.kind === 'put' && (confirmed.recoveredBaseline || proof.value.version > 1)) {
+    const offline = getOfflineRuntime(), actor = offline && verifiedDraftActor(offline);
+    const source = entryRecoveryGuard.source(confirmed);
+    const advanced = confirmed.recoveredBaseline?.version === proof.value.version &&
+      confirmed.recoveredBaseline.contentHash === proof.value.content_hash;
+    const cacheOnly = !confirmed.recoveredBaseline;
+    if (actor && (cacheOnly || proof.operation.uncertain || source && advanced)) {
+      advanceConfirmedDraft(confirmed, proof, advanced);
+      void offline.confirmRecoveredPut({...proof, source, cacheOnly}, actor,
+        () => expected === notesIdentityNow() && actor === verifiedDraftActor(offline)).catch(() => {});
+    }
+  }
+  if (confirmed) confirmVoiceNote(confirmed, proof.operation);
+  changed();
+  // 「待上传」里正好有这一条的旧备份：存好后马上再核对一次，网站上有了就清掉。
+  if (confirmed && pendingDraftShown(confirmed.id)) scheduleDraftCleanup(1000, true);
 }
 // 还是同一个人，只是这会儿才知道本机数据归哪一份：正看着的标签页、选好的月份和标签都不动。
 const onlyScopeArrived = (before, next) => {
@@ -575,8 +399,9 @@ async function readMixedNotes(date) {
 }
 function retainedDrafts() {
   const result = [];
+  // 旧格式的逐日碎碎念只读：那天读不到（phase 'error'）不算草稿，真有没存的字才算。
   for (const [category, store] of notesStores) for (const item of store.pages.values()) {
-    if (item.dirty || item.pending || ['unknown', 'conflict', 'oversize', 'error'].includes(item.phase)) result.push({category, ...item});
+    if (item.dirty || item.pending) result.push({category, ...item});
   }
   for (const [category, store] of entryStores) for (const item of store.entries.values()) {
     if (item.dirty || item.pending || ['unknown', 'conflict', 'oversize', 'error'].includes(item.phase)) result.push({category, ...item});
@@ -1226,7 +1051,6 @@ async function handleNotesClick(event) {
   else if (action === 'login') renderLogin();
   else if (action === 'today') await selectDailyNotesDate(dailyNotesToday());
   else if (action === 'export-legacy') exportLegacyDraft(store.page(date), dailyNotesRouteCategory());
-  else if (action === 'export-drafts') await exportDraftArchive();
 }
 /** 底部那一条的「轻点打字」「写一条」：回到今天的碎碎念，打开编辑框。和原来右下角的「＋」是同一件事。 */
 export async function openNoteComposer() {
