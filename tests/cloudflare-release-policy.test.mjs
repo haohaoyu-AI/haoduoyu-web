@@ -69,7 +69,7 @@ test('deployment workflow is manual, protected, non-cancelling, pinned and conta
   assert.match(yaml,/environment: cloudflare-production/);assert.match(yaml,/cancel-in-progress: false/);
   assert.match(yaml,/contents: read/);assert.match(yaml,/actions: read/);
   const checkouts=yaml.split(/^      - /m).filter(step=>/^(?:        )?uses: actions\/checkout@/m.test(step));
-  assert.equal(checkouts.length,3,'one isolated preview checkout and two production checkouts');
+  assert.equal(checkouts.length,4,'two isolated preview checkouts and two production checkouts');
   for(const step of checkouts) {
     assert.match(step,/^(?:        )?uses: actions\/checkout@[a-f0-9]{40}\n/m);
     assert.match(step,/^          persist-credentials: false$/m);
