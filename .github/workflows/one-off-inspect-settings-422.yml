@@ -1,0 +1,67 @@
+name: Temporary read-only settings and D1 aggregate
+on:
+  push:
+    branches: [ops/inspect-422-315-dec18]
+permissions: {}
+concurrency:
+  group: haoduoyu-cloudflare-production
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.repository == 'haohaoyu-AI/haoduoyu-web' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: cloudflare-production
+    steps:
+      - name: Inspect current settings origin and daily row totals only
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CF_WORKER: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+        run: |
+          node --input-type=module <<'READONLY'
+          const {CF_ACCOUNT:account,CF_WORKER:worker,CF_TOKEN:token}=process.env;
+          let stage='context';
+          const require=x=>{if(!x)throw Error()};
+          const root='https://api.cloudflare.com/client/v4',headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+          const get=async path=>{
+           const r=await fetch(root+'/accounts/'+account+'/workers/scripts/haoduoyu-prod/'+path,{headers,method:'GET',redirect:'error',signal:AbortSignal.timeout(20000)});
+           require(r.ok);
+           const data=await r.json();require(data.success===true&&data.result);return data.result;
+          };
+          try{
+           require(account&&/^[a-f0-9]{32}$/.test(account)&&worker==='haoduoyu-prod'&&token);
+           stage='deployment';
+           const live=(await get('deployments?per_page=1')).deployments[0];
+           require(live.id==='75d3582a-4a4d-4388-a71d-4b3675d43278'&&live.strategy==='percentage'&&live.versions.length===1&&
+            live.versions[0].version_id==='1918ef86-02df-47e0-a91b-1432d09f58fd'&&live.versions[0].percentage===100);
+           const latest=(await get('versions?page=1&per_page=1')).items[0];
+           require(latest.id==='03985392-8a1e-4126-ba26-0126a90bd1de');
+           const next=await get('versions/03985392-8a1e-4126-ba26-0126a90bd1de');
+           require(next.id===latest.id&&next.number===315&&next.annotations['workers/commit_sha']==='fd5fbf6916b6e2863aaa3aa8fae055dfc05f5d6e');
+           require((await get('subdomain')).previews_enabled===false);
+           stage='settings';
+           const combined=await get('settings');
+           const sha=combined.annotations?.['workers/commit_sha'];
+           const settings=sha==='0a2e60a0f73be1ad6729390d4c63667a5efe67eb'?'online314':
+              sha==='fd5fbf6916b6e2863aaa3aa8fae055dfc05f5d6e'?'latest315':'unidentified';
+           console.log('SETTINGS '+settings);
+           stage='aggregate';
+           const date=new Date().toISOString().slice(0,10);
+           const query='query {viewer {accounts(filter:{accountTag:"'+account+'"}){d1AnalyticsAdaptiveGroups(limit:2,filter:{date_geq:"'+date+'",date_leq:"'+date+'"}){sum{rowsRead rowsWritten} dimensions{date}}}}}';
+           const response=await fetch(root+'/graphql',{method:'POST',redirect:'error',headers,body:JSON.stringify({query}),signal:AbortSignal.timeout(20000)});
+           const report=await response.json();
+           if(response.status===403||report.errors?.some(e=>/not authorized|forbidden|permission|does not have access|not allowed|access denied|not enabled/i.test(e.message))) {
+             console.log('D1_ANALYTICS_PERMISSION_UNKNOWN');
+           }else{
+             require(response.ok&&!report.errors?.length);
+             const rows=report.data.viewer.accounts[0].d1AnalyticsAdaptiveGroups;
+             require(rows.length===1&&rows[0].dimensions.date===date);
+             const {rowsRead,rowsWritten}=rows[0].sum;
+             require(Number.isSafeInteger(rowsRead)&&Number.isSafeInteger(rowsWritten)&&rowsRead>=0&&rowsWritten>=0);
+             console.log('QUOTA '+JSON.stringify({date,rowsRead,rowsWritten,remaining:5000000-rowsRead}));
+             stage='quota';require(rowsRead<=4000000&&rowsWritten<100000);
+           }
+           stage='settings identity';require(settings!=='unidentified');
+          }catch{console.error('STOP '+stage);process.exitCode=1;}
+          READONLY
