@@ -14870,10 +14870,9 @@ function scoreSlot(date2, meta) {
     aria-label="${value == null ? "打分" : "改分数，现在 " + e(value) + " 分"}">${shown2}</button>`;
 }
 function scoreRow(date2, meta) {
-  return `<div class="dj-scores" role="group" aria-label="打分">${Array.from({ length: 10 }, (_, i) => {
-    const n = i + 1, on = meta.score === n;
-    return `<button class="${on ? "is-on" : ""}" data-dj="setscore" data-date="${e(date2)}" data-value="${n}" aria-pressed="${on}">${n}</button>`;
-  }).join("")}</div>`;
+  const value = meta.score;
+  return `<div class="dj-slide${value == null ? " is-unscored" : ""}"><input class="dj-range" type="range" min="1" max="10" step="1"
+    value="${e(value ?? 5)}" data-date="${e(date2)}" aria-label="打分" aria-valuetext="${value == null ? "没打分" : e(value) + " 分"}"></div>`;
 }
 function metaLine(date2, meta, { scoring, titling }) {
   const note = meta.scoreStatus || meta.titleStatus;
@@ -15107,7 +15106,8 @@ __export(diary_controller_exports, {
   diaryShell: () => diaryShell,
   mountDiary: () => mountDiary,
   openRecordedDiary: () => openRecordedDiary,
-  refreshDiary: () => refreshDiary
+  refreshDiary: () => refreshDiary,
+  slideHold: () => slideHold
 });
 function active5(view4) {
   return view4 === current2 && state.page === "diary" && view4.root.isConnected;
@@ -15280,6 +15280,7 @@ function drawView(view4) {
   return true;
 }
 function paintMeta(view4) {
+  if (view4.slide?.range) return;
   for (const box of view4.results.querySelectorAll(".dj-metabox")) {
     if (!box.isConnected) continue;
     const date2 = box.dataset.meta;
@@ -15568,6 +15569,62 @@ function watchPress(view4) {
   }, { passive: true });
   for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, release, { passive: true, signal: view4.signal });
 }
+function slideHold() {
+  let range2 = null, pointer = null;
+  return {
+    get range() {
+      return range2;
+    },
+    down(event, target) {
+      if (!target || event.isPrimary === false || event.button > 0) return;
+      range2 = target;
+      pointer = event.pointerId;
+    },
+    end(event) {
+      if (!range2 || event.pointerId !== pointer) return null;
+      const held2 = range2;
+      range2 = pointer = null;
+      return held2;
+    }
+  };
+}
+function watchSlide(view4) {
+  const { root: root3, signal } = view4, hold = view4.slide = slideHold();
+  root3.addEventListener("pointerdown", (event) => hold.down(event, event.target.closest?.(".dj-range")), { passive: true });
+  window.addEventListener("pointerup", (event) => {
+    const range2 = hold.end(event);
+    if (range2?.isConnected && active5(view4)) slideScore(view4, range2, "done");
+  }, { passive: true, signal });
+  window.addEventListener("pointercancel", (event) => {
+    if (!hold.end(event)) return;
+    view4.html = null;
+    if (active5(view4)) redraw(view4);
+  }, { passive: true, signal });
+  root3.addEventListener("input", (event) => {
+    if (event.target.matches?.(".dj-range")) slideScore(view4, event.target, "");
+  });
+  root3.addEventListener("change", (event) => {
+    if (event.target.matches?.(".dj-range") && hold.range !== event.target) slideScore(view4, event.target, "save");
+  });
+}
+function slideScore(view4, range2, step) {
+  const date2 = range2.dataset.date, value = Number(range2.value);
+  if (!date2 || !Number.isInteger(value) || value < 1 || value > 10) return;
+  if (!step) {
+    range2.parentElement?.classList.remove("is-unscored");
+    range2.setAttribute("aria-valuetext", value + " 分");
+    const pts = range2.closest(".dj-metabox")?.querySelector(".dj-meta > .dj-pts");
+    if (pts) {
+      pts.classList.remove("is-empty");
+      pts.innerHTML = `<b>${value}</b>分`;
+    }
+    return;
+  }
+  if (step === "done") return metaAction(view4, "setscore", date2, value);
+  const focused = document.activeElement === range2;
+  void saveScore(date2, value);
+  if (focused) view4.results.querySelector(`.dj-range[data-date="${date2}"]`)?.focus();
+}
 function finishTitle(view4, save) {
   const input = $(".dj-title-in", view4.results), date2 = view4.titling;
   if (!date2) return;
@@ -15599,6 +15656,7 @@ function mountDiary(signal) {
   current2 = view4;
   claimView(view4);
   watchPress(view4);
+  watchSlide(view4);
   const stopMeta = onMetaChange(() => {
     if (active5(view4)) redraw(view4);
   });
@@ -17288,16 +17346,25 @@ function choiceHtml(c) {
   const fallback = c.eligible ? "今天的碎碎念" : "当天的日记";
   const head = c.recovered ? "上次录到一半的还在 · " : "录好了 · ";
   return `<div class="rl-backdrop" data-rl-action="kind-done"></div>
-    <div class="rl-sheet rl-entry rl-after" role="dialog" aria-modal="true" aria-label="录好了，选一下种类">
+    <div class="rl-sheet rl-entry rl-after${c.dropping ? " is-asking" : ""}" role="dialog" aria-modal="true" aria-label="录好了，选一下种类">
     <div class="rl-grab"></div>
     <div class="rl-sheet-head"><h2>${head}${esc(formatDuration2(c.durationMs))}</h2>
       <button type="button" class="rl-x" data-rl-action="kind-done" aria-label="关闭">${icon2("x", 18)}</button></div>
     ${c.unsaved?.size ? `<p class="rl-after-note is-warn">手机空间不够，有一段还没存进手机，先别关这个页面。选好种类会直接传上去；腾出手机空间也会再存。默认进${fallback}。</p>` : `<p class="rl-after-note">已经存在手机里了。不选也行，默认进${fallback}，字稍后自动出来。</p>`}
     <div class="rl-kinds" role="group" aria-label="录音种类">${["note", "diary", "long"].map((mode) => kindTile(mode, c)).join("")}</div>
     ${c.mode === "note" ? `<div class="rl-entry-slot">${labelSlotHtml(c.labels, "标签 · 想贴就点，可多选")}</div>` : ""}
-    <div class="rl-take-foot"><span class="rl-take-count"><i></i><span>不点的话 15 秒后自己收起</span></span>
-      <button class="btn primary" type="button" data-rl-action="kind-done">完成</button></div>
-    </div>`;
+    <div class="rl-take-foot">${c.stay ? "" : '<span class="rl-take-count"><i></i><span>不点的话 15 秒后自己收起</span></span>'}
+      <div class="rl-after-acts"><button type="button" class="rl-drop-btn" data-rl-action="kind-drop" aria-label="不要这段"
+        title="不要这段" data-tip="不要这段">${icon2("trash", 20)}</button>
+      <button class="btn primary" type="button" data-rl-action="kind-done">完成</button></div></div>
+    </div>${c.dropping ? dropAskHtml() : ""}`;
+}
+function dropAskHtml() {
+  return `<div class="rl-backdrop rl-drop-back" data-rl-action="drop-no"></div>
+    <div class="rl-dialog rl-drop" role="alertdialog" aria-modal="true" aria-labelledby="rl-drop-title" aria-describedby="rl-drop-text">
+    <h3 id="rl-drop-title">不要这段？</h3><p id="rl-drop-text">这段录音会删掉，不进碎碎念也不进日记，删了找不回。</p>
+    <div class="rl-actions"><button class="btn" type="button" data-rl-action="drop-no">取消</button>
+      <button class="btn rl-solid-danger" type="button" data-rl-action="drop-yes">确认</button></div></div>`;
 }
 function paintChoice() {
   const c = choice;
@@ -17308,6 +17375,10 @@ function paintChoice() {
 }
 function armChoiceClose(c) {
   clearTimeout(c.timer);
+  if (c.stay) {
+    c.stay = false;
+    paintChoice();
+  }
   c.timer = setTimeout(() => {
     void settleKind(c);
   }, CHOICE_CLOSE_MS);
@@ -17332,6 +17403,15 @@ function chooseKind(mode) {
 }
 async function settleKind(c) {
   if (choice !== c) return;
+  if (c.marked) {
+    const kept2 = await outboxDelete(dropMark(c.id)).then(() => true, () => false);
+    if (choice !== c) return;
+    if (!kept2) {
+      toast2("没存上，录音还在这台设备上。可以再点一次「完成」。", true);
+      return;
+    }
+    c.marked = false;
+  }
   choice = null;
   clearTimeout(c.timer);
   document.getElementById("rl-sheet-layer")?.remove();
@@ -17343,15 +17423,63 @@ async function settleKind(c) {
     toast2(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[done3], heldFor(c.id));
   };
   try {
-    await setPick(c.id, mode, mode === "note" ? sheetLabelList(c.labels) : [], [...c.unsaved?.values() || []], kept);
+    const done3 = await setPick(c.id, mode, mode === "note" ? sheetLabelList(c.labels) : [], [...c.unsaved?.values() || []], kept);
+    if (!done3) toast2("没存上：这台设备上找不到这段录音了。", true);
   } catch {
     toast2("录音留在这台设备上了，下次打开再交给网站。", true);
   } finally {
     keepingPicks.delete(c.id);
     settling.delete(c.id);
-    if (c.session) letTakeGo(c.session);
+    releaseChoice(c);
   }
   void refresh(false);
+}
+function releaseChoice(c) {
+  if (c.session) letTakeGo(c.session);
+  else unlockTake(c.id);
+}
+async function dropChoice(c) {
+  if (choice !== c) return;
+  choice = null;
+  clearTimeout(c.timer);
+  document.getElementById("rl-sheet-layer")?.remove();
+  droppedVoices.add(c.id);
+  settling.add(c.id);
+  let result = "";
+  try {
+    await c.session?.keeping;
+    await Promise.allSettled([...c.session?.uploads || [], ...c.session?.stores || []]);
+    if (!c.marked) c.marked = await markDrop(c.id, c.owner).then(() => true, () => false);
+    result = await outboxDeleteRecording(c.id, { picks: true, expect: !c.session });
+  } catch {
+  } finally {
+    settling.delete(c.id);
+  }
+  if (result) {
+    c.unsaved?.clear();
+    for (const [id2, row] of heldRows) if (row.recordingId === c.id) heldRows.delete(id2);
+    paintHeldNotice();
+    releaseChoice(c);
+    if (result === "gone") {
+      toast2("录音已删掉。");
+      return;
+    }
+    droppedVoices.delete(c.id);
+    toast2("这段已经在别的页面处理了，这里没有再删。", true);
+    return;
+  }
+  droppedVoices.delete(c.id);
+  if (!choice) {
+    c.dropping = false;
+    c.stay = true;
+    choice = c;
+    paintChoice();
+    toast2(c.marked ? "没删掉，录音还在这台设备上。可以再点一次垃圾桶；关掉页面的话，下次打开会再删。" : "没删掉，录音还在这台设备上（手机存储出错）。现在关掉页面的话，下次打开会按默认存上去；可以再点一次垃圾桶。", true);
+    return;
+  }
+  if (!c.marked) await setStage(c.id, "rec").catch(() => {
+  });
+  releaseChoice(c);
 }
 function closeSheet() {
   if (choice) void settleKind(choice);
@@ -17462,6 +17590,29 @@ function lockTake(id2) {
 function unlockTake(id2) {
   takeLocks.get(id2)?.();
   takeLocks.delete(id2);
+}
+function claimTake(id2) {
+  const locks = typeof navigator === "undefined" ? null : navigator.locks;
+  if (takeLocks.has(id2) || !locks?.request) return Promise.resolve(false);
+  let release;
+  const held2 = new Promise((done3) => {
+    release = done3;
+  });
+  return new Promise((resolve) => {
+    try {
+      locks.request(takeLock(id2), { ifAvailable: true }, (lock) => {
+        if (!lock) {
+          resolve(false);
+          return null;
+        }
+        takeLocks.set(id2, release);
+        resolve(true);
+        return held2;
+      }).catch(() => resolve(false));
+    } catch {
+      resolve(false);
+    }
+  });
 }
 function holdTake(session) {
   liveTakes.add(session.id);
@@ -17962,12 +18113,16 @@ async function discardRecording() {
   if (!session || session.stopped || session.mode !== "pick") return;
   if (elapsed2(session) > 6e4 && window.confirm?.("这条录音不要了？已录的会删掉。") === false) return;
   droppedVoices.add(session.id);
+  const marked = markDrop(session.id, session.owner).then(() => true, () => false);
   await stopRecording(true);
   await session.keeping;
   await Promise.allSettled([...session.uploads || [], ...session.stores || []]);
-  await outboxDeleteRecording(session.id).catch(() => {
-  });
-  toast2("这条没留。");
+  const gone = await outboxDeleteRecording(session.id, { picks: true }).then((result) => result === "gone", () => false);
+  if (gone) {
+    toast2("这条没留。");
+    return;
+  }
+  toast2(await marked ? "没删掉，录音还在这台设备上，下次打开会再删。" : "没删掉，录音还在这台设备上，下次打开会再问一次。", true);
 }
 async function labelRecordedNote(noteId, labels4 = []) {
   let ok = false;
@@ -18375,24 +18530,35 @@ async function outboxPut(row) {
 }
 async function outboxDelete(id2) {
   const db = await outbox();
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction("pending", "readwrite");
-    tx.objectStore("pending").delete(id2);
-    tx.oncomplete = resolve;
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("pending", "readwrite");
+      tx.objectStore("pending").delete(id2);
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("没删掉"));
+    });
+  } finally {
+    db.close();
+  }
+}
+async function outboxRows() {
+  const db = await outbox();
+  try {
+    const rows2 = await new Promise((resolve, reject) => {
+      const tx = db.transaction("pending", "readonly");
+      const request2 = tx.objectStore("pending").getAll();
+      request2.onsuccess = () => resolve(request2.result || []);
+      request2.onerror = () => reject(request2.error);
+    });
+    return rows2.filter((row) => !row.owner || row.owner === voiceOwner());
+  } finally {
+    db.close();
+  }
 }
 async function outboxAll() {
-  const db = await outbox();
-  const rows2 = await new Promise((resolve, reject) => {
-    const tx = db.transaction("pending", "readonly");
-    const request2 = tx.objectStore("pending").getAll();
-    request2.onsuccess = () => resolve(request2.result || []);
-    request2.onerror = () => reject(request2.error);
-  });
-  db.close();
-  return rows2.filter((row) => !row.owner || row.owner === voiceOwner());
+  const rows2 = await outboxRows();
+  const dropping = new Set(rows2.filter((row) => row.drop).map((row) => row.recordingId));
+  return dropping.size ? rows2.filter((row) => !dropping.has(row.recordingId)) : rows2;
 }
 async function outboxReady() {
   const rows2 = await outboxAll(), locks = rows2.length ? await takesElsewhere() : /* @__PURE__ */ new Set();
@@ -18405,9 +18571,41 @@ async function hasPendingSegment(recordingId) {
   const rows2 = await outboxAll().catch(() => []);
   return rows2.some((row) => row.recordingId === recordingId && !row.finish);
 }
-async function outboxDeleteRecording(recordingId) {
-  const rows2 = await outboxAll();
-  for (const row of rows2) if (row.recordingId === recordingId) await outboxDelete(row.id);
+async function markDrop(recordingId, owner3) {
+  await outboxPut({ id: dropMark(recordingId), recordingId, drop: true, ...owner3 ? { owner: owner3 } : {} });
+}
+async function outboxDeleteRecording(recordingId, { picks = false, expect = false } = {}) {
+  const db = await outbox();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("pending", "readwrite"), store = tx.objectStore("pending");
+      let result = "gone";
+      const request2 = store.getAll();
+      request2.onsuccess = () => {
+        const mine2 = (request2.result || []).filter((row) => row.recordingId === recordingId);
+        const parts2 = mine2.filter((row) => !row.finish && !row.drop);
+        if (picks && (parts2.some((row) => !row.pick) || expect && !parts2.length)) result = "taken";
+        for (const row of mine2) if (result === "gone" || row.drop) store.delete(row.id);
+      };
+      request2.onerror = () => reject(request2.error);
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("没删掉"));
+    });
+  } finally {
+    db.close();
+  }
+}
+async function retryDrops() {
+  const marks = (await outboxRows().catch(() => [])).filter((row) => row.drop).map((row) => row.recordingId);
+  for (const id2 of marks) {
+    if (choice?.id === id2 || settling.has(id2) || !await claimTake(id2)) continue;
+    try {
+      await outboxDeleteRecording(id2, { picks: true });
+    } catch {
+    } finally {
+      unlockTake(id2);
+    }
+  }
 }
 async function pickRows(recordingId) {
   return (await outboxAll()).filter((row) => row.recordingId === recordingId && !row.finish);
@@ -18420,6 +18618,7 @@ async function setPick(recordingId, mode, labels4 = [], memory2 = [], onKept = (
   const byId = new Map((await pickRows(recordingId).catch(() => [])).map((row) => [row.id, row]));
   for (const row of memory2) byId.set(row.id, row);
   const rows2 = [...byId.values()].sort((a, b) => a.seq - b.seq);
+  if (!rows2.length) return "";
   if (mode === "note" && pickDefault(rows2) !== "note") mode = "diary";
   const kept = [];
   for (const row of rows2) {
@@ -18497,21 +18696,35 @@ async function resolvePicks(rows2) {
   for (const row of rows2) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
     waiting2.set(row.recordingId, [...waiting2.get(row.recordingId) || [], row]);
   for (const [id2, mine2] of waiting2) {
-    if (mine2.some((row) => row.pick === "rec") && !choice && typeof document !== "undefined" && document.body) {
-      await setStage(id2, "ask");
-      const durationMs = mine2.reduce((sum, row) => sum + (row.durationMs || 0), 0);
-      askKind({ id: id2, owner: mine2[0].owner, durationMs, segments: mine2.length, recovered: true });
-      continue;
-    }
-    if (mine2.some((row) => row.pick === "rec")) continue;
-    settling.add(id2);
+    if (mine2.some((row) => row.pick === "rec") && !pickCanAsk()) continue;
+    if (!await claimTake(id2)) continue;
+    let asking2 = false;
     try {
-      toast2(KIND_SAVED[await setPick(id2, pickDefault(mine2))]);
+      asking2 = await resolveOnePick(id2);
     } catch {
     } finally {
-      settling.delete(id2);
+      if (!asking2) unlockTake(id2);
     }
   }
+}
+async function resolveOnePick(id2) {
+  const fresh = await pickRows(id2);
+  if (!fresh.some((row) => row.pick) || choice?.id === id2 || settling.has(id2)) return false;
+  const chosen = fresh.find((row) => !row.pick);
+  if (!chosen && fresh.some((row) => row.pick === "rec")) {
+    if (!pickCanAsk()) return false;
+    await setStage(id2, "ask");
+    const durationMs = fresh.reduce((sum, row) => sum + (row.durationMs || 0), 0);
+    return askKind({ id: id2, owner: fresh[0].owner, durationMs, segments: fresh.length, recovered: true });
+  }
+  settling.add(id2);
+  try {
+    const mode = await setPick(id2, chosen ? chosen.mode : pickDefault(fresh), chosen?.labels || []);
+    if (mode) toast2(KIND_SAVED[mode]);
+  } finally {
+    settling.delete(id2);
+  }
+  return false;
 }
 function progressLabel(id2) {
   const step = uploadProgress.get(id2);
@@ -18597,13 +18810,15 @@ async function stillBusy(row) {
 }
 async function rowsToSend(retry) {
   if (heldRows.size) await storeHeld();
+  await retryDrops();
   let rows2 = await outboxReady().catch(() => []);
   if (rows2.some((row) => row.pick)) {
     await resolvePicks(rows2).catch(() => {
     });
-    rows2 = (await outboxReady().catch(() => [])).filter((row) => !row.pick);
+    rows2 = await outboxReady().catch(() => []);
   }
-  rows2 = [...rows2.filter((row) => !heldRows.has(row.id)), ...[...heldRows.values()].filter((row) => !row.finish)].filter((row) => !settling.has(row.recordingId));
+  const unpicked = new Set(rows2.filter((row) => row.pick).map((row) => row.recordingId));
+  rows2 = [...rows2.filter((row) => !heldRows.has(row.id) && !unpicked.has(row.recordingId)), ...[...heldRows.values()].filter((row) => !row.finish)].filter((row) => !settling.has(row.recordingId));
   for (const row of rows2) {
     if (row.finish || row.refused && row.recordingId !== retry) continue;
     const step = uploadProgress.get(row.recordingId) || { done: 0, total: 0 };
@@ -18722,14 +18937,30 @@ async function sendOutbox(retry = "") {
   return sent;
 }
 function choiceAction(action, target) {
-  if (!choice) return false;
-  if (action === "kind") chooseKind(target.dataset.mode);
-  else if (action === "pick-label") toggleSheetLabel(target.dataset.label);
-  else if (action === "kind-done") {
-    void settleKind(choice);
+  const c = choice;
+  if (!c) return false;
+  if (action === "kind-drop") {
+    c.dropping = true;
+    clearTimeout(c.timer);
+    paintChoice();
     return true;
-  } else return false;
-  armChoiceClose(choice);
+  }
+  if (action === "drop-yes") {
+    if (c.dropping) void dropChoice(c);
+    return true;
+  }
+  if (action === "drop-no") {
+    c.dropping = false;
+    paintChoice();
+  } else if (!["kind", "pick-label", "kind-done"].includes(action)) return false;
+  else if (c.dropping) return true;
+  else if (action === "kind") chooseKind(target.dataset.mode);
+  else if (action === "pick-label") toggleSheetLabel(target.dataset.label);
+  else {
+    void settleKind(c);
+    return true;
+  }
+  armChoiceClose(c);
   return true;
 }
 function onClick(event) {
@@ -19096,7 +19327,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -19201,6 +19432,7 @@ var init_recording_library = __esm({
     heldVoices = /* @__PURE__ */ new Map();
     droppedVoices = /* @__PURE__ */ new Set();
     heldTitle = (text) => clip2(text || "随手记", 40);
+    dropMark = (recordingId) => recordingId + ":drop";
     settling = /* @__PURE__ */ new Set();
     pickDefault = (rows2) => rows2.length === 1 && (rows2[0].durationMs || 0) <= LIMITS.note ? "note" : "diary";
     heldRows = /* @__PURE__ */ new Map();
@@ -19208,6 +19440,7 @@ var init_recording_library = __esm({
     heldFor = (recordingId) => [...heldRows.values()].some((row) => row.recordingId === recordingId);
     keepingPicks = /* @__PURE__ */ new Set();
     mustStay = () => Boolean(heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
+    pickCanAsk = () => !choice && typeof document !== "undefined" && document.body;
     uploadProgress = /* @__PURE__ */ new Map();
     flushing = Promise.resolve();
     againTimer = 0, againMs = 2e4;
@@ -22625,14 +22858,18 @@ function paintMobileBuildInfo() {
   const app = window.HaoduoyuApp;
   const version2 = typeof app?.version === "string" ? app.version.trim() : "";
   document.documentElement?.classList?.toggle("in-haoduoyu-app", Boolean(version2));
-  const label = document.querySelector(".mobile-build-info");
   const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
-  if (!label || !meta?.content || !meta.dataset?.beijing) return;
+  if (!meta?.content || !meta.dataset?.beijing) return;
   const time3 = meta.dataset.beijing;
   const shortVersion = version2.match(/^\d+(?:\.\d+)+/)?.[0] || version2.split(/\s/)[0];
-  label.textContent = (version2 ? `App ${shortVersion} · ` : "") + `网站 ${meta.content} · 更新于 ${time3.slice(5)}`;
   const appTime = typeof app?.buildTime === "string" ? app.buildTime : "";
-  label.title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
+  const title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
+  const clock5 = time3.slice(5).replace("-", "-⁠").replace(" ", " ");
+  for (const label of document.querySelectorAll?.(".mobile-build-info") || []) {
+    const text = label.classList?.contains("settings-build-info") ? (version2 ? `App ${shortVersion} · ` : "") + `网站 ${meta.content} · 更新于 ${time3.slice(5)}` : version2 ? `${shortVersion} · ${clock5}` : `网站 ${meta.content} · ${clock5}`;
+    if (label.textContent !== text) label.textContent = text;
+    if (label.title !== title) label.title = title;
+  }
 }
 var mediaPages, sidebarWidthKey, sidebarPreference, sidebarDrag, sidebarResizeEvents, mobileViewportEvents;
 var init_workbench = __esm({
@@ -27607,11 +27844,6 @@ function renderPageHeader() {
   const actions2 = `<div class="head-actions">${focusChip()}</div>`;
   return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions2}`;
 }
-function paintMobileTitle() {
-  const brand = $(".mobile-brand");
-  const [title] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
-  if (brand && brand.textContent !== title) brand.textContent = title;
-}
 function availableSettingsTabs() {
   const { appearance, todo, ai: ai2 } = settingsTabs;
   return state.me?.publicBusiness ? { appearance, todo, ai: ai2 } : settingsTabs;
@@ -27633,7 +27865,6 @@ function reuseShell() {
   syncWorkbenchNavigation();
   syncReviewAccountLinks(state.account || "V字");
   main.innerHTML = mainContent();
-  paintMobileTitle();
   paintMobileBuildInfo();
   return true;
 }
@@ -27650,8 +27881,7 @@ function renderShell() {
   }
   $("#app").innerHTML = `<div class="shell" data-session="${runtime.sessionEpoch}" data-user="${e(state.me.id)}"><aside id="site-nav" class="sidebar" aria-label="主要导航"><div class="sidebar-brand"><a href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}" class="brand" data-nav="review"><span class="brand-mark">${icon("fish", 27)}</span><span class="brand-title">好多鱼工作台</span></a><button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
     "close"
-  )}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar"><span class="mobile-brand" role="heading" aria-level="1"></span><span class="mobile-bar-meta"><small class="sync-status"></small></span>${focusChip()}<a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
-  paintMobileTitle();
+  )}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar"><span class="mobile-brand">好多鱼工作台</span><span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
   paintSyncStatus();
   syncMenu();

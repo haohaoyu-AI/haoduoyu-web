@@ -858,7 +858,7 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 @keyframes app-voice-in { from { opacity:0; } to { opacity:1; } }
 
 /* ===== 清爽版（2026-12-16，主人照效果图点头）：只减东西，风格不变。电脑宽度不动。 ===== */
-/* 设置页最下面那行版本号和更新时间（原来在手机顶栏），手机、电脑都在这里。 */
+/* 设置页最下面那行写全的版本号和更新时间，手机、电脑都在这里（手机顶栏另有一行短的）。 */
 .settings-build { margin:var(--space-16,16px) 0 0; padding:0 var(--space-4,4px); text-align:center; }
 .settings-build .settings-build-info {
   display:inline-block; padding:8px 4px; font-size:12px; line-height:1.4; color:var(--ink-3,#8a8079);
@@ -868,12 +868,9 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 /* 打分、小标题收起来的那一行：只在手机宽度出现。 */
 #daily-notes .notes-day-fold { display:none; }
 @media (max-width:767px) {
-  /* 顶栏左边就是页名；「好多鱼工作台」、版本号、页里的大标题和小字都不再占地方。没联网的提示照样出现。 */
-  .mobile-bar .mobile-brand {
-    flex:none; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-    font-size:22px; font-weight:700; letter-spacing:0; color:var(--ink,inherit);
-  }
-  .mobile-bar .mobile-bar-meta { flex:1; min-width:0; }
+  /* 页里的大标题和小字不再占地方（底部导航已经写着是哪一页）。顶栏左边是「好多鱼工作台」和版本号（2026-12-17 改回原来的样子）。 */
+  /* 手机太窄、版本号一行放不下时，时间换到第二行，不再被省略号截掉（只在「·」后面换行）。 */
+  .mobile-bar .mobile-build-info { white-space:normal; text-overflow:clip; }
   #page-header .heading-left { display:none; }
   #page-header:not(:has(.page-account-pill, #offline-page-note)) { display:none; }
   #page-header:has(.page-account-pill, #offline-page-note) { min-height:0; margin-bottom:var(--space-12,12px); }
