@@ -1,0 +1,36 @@
+name: Temporary reviewed 422 read0035 only
+on:
+  push:
+    branches: [ops/one-off-422-read0035]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: haoduoyu-cloudflare-production
+  cancel-in-progress: false
+jobs:
+  execute:
+    if: github.repository == 'haohaoyu-AI/haoduoyu-web' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: cloudflare-production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: ./.github/actions/gitleaks
+      - name: Check main, identity freeze, reviewed publisher and prior runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/one-off/verify.mjs
+      - name: Only run fixed read-only index checks
+        env:
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CF_WORKER: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node .github/one-off/checks.mjs

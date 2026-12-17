@@ -592,3 +592,5 @@ export async function diaryStage(api,{operation,pin},workerBytes,env=process.env
   same(after,{...before,active:{id:result.id,versionId:pin.uploadedVersion}});
   return {status:'deployed',deployment:result.id,pin};
 }
+
+export {client,state,same,uploadForm};
