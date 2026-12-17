@@ -443,7 +443,8 @@ export default {
       'Permissions-Policy':'camera=(), microphone=(self), geolocation=()',
     })) response.headers.set(key,value);
     if(response.status===500) logServerFailure(trace,caughtError,!didThrow);
-    if(response.ok&&env.DB&&typeof ctx?.waitUntil==='function'&&voiceTurn(request))
+    // 先看路径再碰数据库：隐私页这类静态页一次也不读 D1（claude-robots 测试守着）。
+    if(response.ok&&typeof ctx?.waitUntil==='function'&&voiceTurn(request)&&env.DB)
       ctx.waitUntil(runVoiceQueue(env.DB,env).catch(()=>{}));
     return response;
   },
