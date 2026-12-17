@@ -101,11 +101,11 @@ async function lookupKey(db,token) {
   return firstRows(db,[db.prepare('SELECT id,permissions_json,last_used_at FROM matrix_api_keys WHERE token_hash=? AND revoked_at IS NULL')
     .bind(digest(token)),controlRead(db)]);
 }
-// 后台钥匙由站点运维登记，只代表建站时的主人。用初始化事务留下的身份和现存用户核实，
-// 不从三项配置中挑一个当主人。先按用户查审计的 entity_id 索引，避免逐次扫描全部日志。
+// 先核实原始建站记录唯一。即使关联的用户已不存在，这条记录也必须计入。
 async function serviceOwner(db,env) {
-  const {results}=await db.prepare(`SELECT u.id,a.actor FROM matrix_users u
-    CROSS JOIN matrix_audit a ON a.entity_id=u.id WHERE a.action='auth.bootstrap' LIMIT 2`).all();
+  const {results}=await db.prepare(`SELECT u.id,a.actor
+    FROM (SELECT entity_id,actor FROM matrix_audit WHERE action='auth.bootstrap' LIMIT 2) a
+    LEFT JOIN matrix_users u ON u.id=a.entity_id`).all();
   const id=results[0]?.id;
   if(results.length!==1||!userIdPattern.test(id)||results[0].actor!=='user:'+id)
     throw fail(503,'CONFIGURATION','无法核实后台服务的主人');

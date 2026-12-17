@@ -745,3 +745,30 @@ test('server backup restores the owner workspace and receipts while operations r
     assert.equal(again.status,200);assert.doesNotMatch(again.text,/foreign-/);
   }
 });
+
+test('an orphan bootstrap still counts in either order before and after restore',async t=>{
+  const {app,other,date}=await pairedWorkspace(t),orphan=randomUUID();
+  const archive=await app.key(['service:archive']),server=await app.key(['service:server']);
+  const routes=[[archive,'/memos'],[archive,'/todos?date='+date],[archive,'/note-entries?category=life&date='+date],[server,'/backup']];
+  async function check(DB,ids) {
+    const rows=await DB.prepare("SELECT entity_id FROM matrix_audit WHERE action='auth.bootstrap' ORDER BY rowid").all();
+    assert.deepEqual(rows.results.map(row=>row.entity_id),ids);
+    for(const LOGIN_REQUIRED of ['0','1'])for(const [key,path] of routes) {
+      const settings={...app.env,DB,LOGIN_REQUIRED,DAILY_NOTES_OWNER_ID:other,PUBLIC_BUSINESS_USER_ID:other,MEMOS_OWNER_ID:other};
+      const result=await app.call('/api/v1'+path,{settings,token:key.token});
+      assert.equal(result.status,503,path);assert.equal(result.data,undefined);
+      assert.doesNotMatch(result.text,/foreign-|self-/);
+    }
+  }
+  for(const ids of [[orphan],[orphan,other],[other,orphan]]) {
+    await app.db.batch([app.db.prepare("DELETE FROM matrix_audit WHERE action='auth.bootstrap'"),
+      ...ids.map(id=>app.db.prepare("INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,'auth.bootstrap',?,'{}',?)")
+        .bind(randomUUID(),'user:'+id,id,new Date().toISOString()))]);
+    await check(app.db,ids);
+    if(ids.length===2) {
+      const {db}=await fixture(t,{bootstrap:false});
+      await restoreIntoEmptyDatabase(db,await exportBackup(app.db),{allowEmptyRestore:true});
+      await check(db,ids);
+    }
+  }
+});
