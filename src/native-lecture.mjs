@@ -1,6 +1,7 @@
 // 官方绑定没有逐次强制免费与计费时长上限。普通绑定即使打开变量也只保留原声。
-// 仅隔离回归通过 JS 符号注入本地执行器。部署配置、请求头、站内付费钥匙均不能启用它。
+// 真实调用只接受独立签名任务，并逐次核对 Workers Free。隔离回归仍可注入本地执行器。
 // 只有安卓原生长录音协议拿更高的分段上限；没有安卓头的旧页面重试时也保留这个标记。
+import {signedWork,verifiedWorkersFree} from './recording-free-plan.mjs';
 import {createHash} from 'node:crypto';
 import {fail} from './security.mjs';
 import {formatStamp,stampsIn} from './recording-organize.mjs';
@@ -23,7 +24,7 @@ export const lectureColumns='l.recording_id AS lecture,l.final_count';
 export const WEB_FILES=96;
 export const fileLimit=row=>row?.lecture?LECTURE_FILES:WEB_FILES;
 export const ISOLATED_RUN=Symbol.for('recording.offline.run');
-export const freeReady=env=>env.RECORDING_AI_HARD_FREE==='1'&&typeof env.RECORDING_FREE_AI?.[ISOLATED_RUN]==='function';
+export const freeReady=env=>signedWork(env)||env.RECORDING_AI_HARD_FREE==='1'&&typeof env.RECORDING_FREE_AI?.[ISOLATED_RUN]==='function';
 
 export function checkLectureFiles(row,segments,count) {
   if(!Number.isInteger(count)||count<1||count>LECTURE_FILES||count!==segments.length||
@@ -77,11 +78,15 @@ export async function freeBudgetLeft(db,env,now=Date.now()) {
   if(!row)return FREE_DAILY_NEURONS;
   let detail;
   try {detail=JSON.parse(row.detail_json);} catch {return 0;}
-  return detail?.stop?0:Math.max(0,FREE_DAILY_NEURONS-(Number(detail?.used)||0));
+  return detail?.stop!==0||!Number.isSafeInteger(detail.used)||detail.used<0?0:Math.max(0,FREE_DAILY_NEURONS-detail.used);
 }
 
 async function freeRun(db,env,model,input,estimate,retry) {
   if(!freeReady(env))throw fail(429,'FREE_WAIT',FREE_WAIT);
+  if(signedWork(env)) {
+    if(await freeBudgetLeft(db,env)<estimate)throw fail(429,'FREE_TOMORROW',FREE_TOMORROW);
+    if(!await verifiedWorkersFree(env))throw fail(429,'FREE_WAIT',FREE_WAIT);
+  }
   let ticket=await reserve(db,estimate);
   if(!ticket)throw fail(429,'FREE_TOMORROW',FREE_TOMORROW);
   // 领票和真正调用之间跨过了北京时间早上 8 点（UTC 零点）：这张票记在旧的一天，退掉，按新的一天重领。
@@ -92,7 +97,8 @@ async function freeRun(db,env,model,input,estimate,retry) {
     if(!ticket)throw fail(429,'FREE_TOMORROW',FREE_TOMORROW);
   }
   try {
-    const result=await env.RECORDING_FREE_AI[ISOLATED_RUN](model,input,{maxNeurons:ticket.est,maxSeconds:MAX_CALL_SECONDS});
+    const result=signedWork(env)?await env.RECORDING_FREE_AI.run(model,input):
+      await env.RECORDING_FREE_AI[ISOLATED_RUN](model,input,{maxNeurons:ticket.est,maxSeconds:MAX_CALL_SECONDS});
     if(result&&typeof result==='object'&&!result.error)return {result,ticket};
     throw result?.error||new Error('empty result');
   } catch(error) {
@@ -103,6 +109,8 @@ async function freeRun(db,env,model,input,estimate,retry) {
       throw budgetId(Date.now())===ticket.id?fail(429,'FREE_TOMORROW',FREE_TOMORROW):fail(429,'FREE_WAIT',FREE_WAIT);
     }
     if(Number(error?.status)===429||Number(error?.code)===3040||/\b(?:3040|429)\b|rate limit|capacity/i.test(message)) {
+      // 真实限流发生在发出请求以后，也消耗一次尝试，避免同一片无限调用。
+      if(signedWork(env))throw fail(503,'LECTURE_MODEL_ERROR',retry);
       throw fail(429,'FREE_WAIT',FREE_WAIT);
     }
     throw fail(503,'LECTURE_MODEL_ERROR',retry);
@@ -150,7 +158,7 @@ async function prepareWindow(env,seg,type) {
   throw Object.assign(new Error(FREE_WAIT),{status:429,code:'FREE_WAIT',prepared:next});
 }
 export async function transcribeLong(db,env,bytes,seg,type) {
-  if(!freeReady(env))throw fail(429,'FREE_WAIT',FREE_WAIT);
+  if(signedWork(env)||!freeReady(env))throw fail(429,'FREE_WAIT',FREE_WAIT);
   // 时长不明或过长的只留原声，等手动重试，不让同一段在后台反复占队。
   let input;
   if(seg?.bytes>LONG_WINDOW)input=await prepareWindow(env,seg,type);
@@ -166,6 +174,28 @@ export async function transcribeLong(db,env,bytes,seg,type) {
   if(heard>MAX_CALL_SECONDS)await stopDay(db,ticket.id);
   if(typeof result.text!=='string')throw fail(503,'LECTURE_MODEL_ERROR',LECTURE_TRANSCRIBE_RETRY);
   return {text:timedText(result,seg),model:WHISPER};
+}
+
+// 真实输入仅接受固定格式、无扩展块的单声道 16 kHz 16 位 PCM。由样本数决定边界。
+// 每片最多 15 秒，预留整分钟和舍入余量。整理按整个模型上下文和全部输出上限预留。
+export const PCM_SAMPLES=16000*15,PCM_RESERVE=Math.ceil(WHISPER_PER_MINUTE*1.02);
+export const SUMMARY_RESERVE=Math.ceil(131072*GLM_IN+2000*GLM_OUT);
+export function validatePcm(bytes,samples) {
+  const b=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  if(!Number.isSafeInteger(samples)||samples<1||samples>PCM_SAMPLES||b.length!==44+samples*2||
+    b.toString('latin1',0,4)!=='RIFF'||b.readUInt32LE(4)!==b.length-8||b.toString('latin1',8,16)!=='WAVEfmt '||
+    b.readUInt32LE(16)!==16||b.readUInt16LE(20)!==1||b.readUInt16LE(22)!==1||b.readUInt32LE(24)!==16000||
+    b.readUInt32LE(28)!==32000||b.readUInt16LE(32)!==2||b.readUInt16LE(34)!==16||
+    b.toString('latin1',36,40)!=='data'||b.readUInt32LE(40)!==samples*2)throw fail(400,'INVALID_PCM','音频片格式不符');
+}
+export async function transcribePcm(db,env,bytes,startMs,samples) {
+  if(!signedWork(env))throw fail(429,'FREE_WAIT',FREE_WAIT);
+  validatePcm(bytes,samples);
+  const {result,ticket}=await freeRun(db,env,WHISPER,{audio:toBase64(bytes),language:'zh',vad_filter:true,
+    initial_prompt:WHISPER_PROMPT},PCM_RESERVE,LECTURE_TRANSCRIBE_RETRY);
+  if(Number(result.transcription_info?.duration)>60)await stopDay(db,ticket.id);
+  if(typeof result.text!=='string')throw fail(503,'LECTURE_MODEL_ERROR',LECTURE_TRANSCRIBE_RETRY);
+  return timedText(result,{start_ms:startMs});
 }
 
 // ---- 整理：逐字稿按行切块，一块问一次，出「小标题 + 要点」，和日记整理版一个样子 ----
@@ -228,7 +258,7 @@ async function organizeChunk(db,env,chunk) {
     messages:[{role:'system',content:SECTIONS_SYSTEM},{role:'user',content:'逐字稿：\n'+chunk}],
     max_completion_tokens:MAX_OUT,chat_template_kwargs:{enable_thinking:false},
     response_format:{type:'json_object'},temperature:0.2,
-  },chunkNeed(chunk),LECTURE_SUMMARY_RETRY);
+  },signedWork(env)?SUMMARY_RESERVE:chunkNeed(chunk),LECTURE_SUMMARY_RETRY);
   // Workers AI 用 chat completions 的格式回；有的绑定直接回 response，JSON 模式下也可能已经解析好。
   const choice=result.choices?.[0];
   const content=choice?.message?.content??result.response;

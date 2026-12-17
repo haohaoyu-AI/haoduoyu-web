@@ -4,7 +4,9 @@ import {AUDIO_WAIT,NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/r
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
 import {diaryInput,handleDiaryInput} from './diary-inputs.mjs';
 import {createHash} from 'node:crypto';
-import {FREE_WAIT,FREE_TOMORROW,LECTURE_MS,LECTURE_FILES,WEB_FILES,FREE_WAITS,lectureCapable,lectureJoin,lectureColumns,fileLimit,freeReady,freeBudgetLeft,
+import {signedEnvironment,verifiedWorkersFree} from './recording-free-plan.mjs';
+import {PCM_RESERVE,PCM_SAMPLES,SUMMARY_RESERVE,MAX_CALL_SECONDS,validatePcm,transcribePcm,
+  FREE_WAIT,FREE_TOMORROW,LECTURE_MS,LECTURE_FILES,WEB_FILES,FREE_WAITS,lectureCapable,lectureJoin,lectureColumns,fileLimit,freeReady,freeBudgetLeft,
   checkLectureFiles,transcribeLong,organizeLong,SEGMENT_RESERVE,waitText,nextChunkNeed,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY} from './native-lecture.mjs';
 import {limitNoteWrites,noteEditor,noteDraftScope} from './public-note-access.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
@@ -404,6 +406,7 @@ function incompleteDiary(transcript,activity,endMs,duration) {
 
 // 用网站已存的那份原声重转。和别的请求抢时只有一个能领到；三次都没转成就停在「失败」，卡片上能点重试。
 async function retranscribe(db,env,owner,row,seg,type,options) {
+  if(row.mode==='long'&&pcmProgress(seg))return true;
   const claim=await claimSegment(db,row.id,seg.seq);
   if(!claim)return true;
   const audio=await requireAudioStore(env);
@@ -669,6 +672,19 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=nul
   if(row.lecture&&!row.final_count)throw fail(409,'AUDIO_INCOMPLETE','请先在手机上结束录音');
   // 网页日记、长录音还没收尾（手机没调 /finish）：只重转这一段，整条留给手机收尾。
   const open=!row.lecture&&row.mode!=='note'&&['recording','transcribing'].includes(row.status);
+  if(row.mode==='long'&&segments.some(pcmProgress)) {
+    // 手动重试只解除已耗尽的片的限制，已确认的片和整理进度保持不动。
+    if(!one&&row.error===LECTURE_SUMMARY_RETRY) {
+      await db.prepare(`UPDATE matrix_recordings SET error=?,organized=json_set(organized,'$.fails',0),updated_at=?
+        WHERE id=? AND user_id=? AND deleted_at IS NULL AND status='failed' AND error=? AND json_valid(organized)`)
+        .bind(FREE_WAIT,Date.now(),row.id,owner,LECTURE_SUMMARY_RETRY).run();
+    }
+    if(!one&&row.error===LECTURE_TRANSCRIBE_RETRY)await db.batch([
+      db.prepare("UPDATE matrix_recording_segments SET attempts=0,error=? WHERE recording_id=? AND status='failed' AND attempts>=3").bind(FREE_WAIT,row.id),
+      db.prepare("UPDATE matrix_recordings SET error=?,updated_at=? WHERE id=? AND user_id=? AND error=?").bind(FREE_WAIT,Date.now(),row.id,owner,LECTURE_TRANSCRIBE_RETRY),
+    ]);
+    return load(db,owner,row.id);
+  }
   // 手机后台重试不一定会打开列表。只回收本课已超时的转写（按转过一次算），迟到写入仍按分段次数隔离。
   const staleAt=Date.now()-RETRY_GAP_MS;
   if(row.lecture&&segments.some(seg=>seg.status==='transcribing'&&seg.updated_at<staleAt)) {
@@ -974,6 +990,7 @@ async function verifySync(db,request,env,origin,route,{post=false,raw=null}={}) 
     ]);
   } catch {throw fail(503,'REPLAY_STORE_UNAVAILABLE','鉴权防重放状态暂时不可用');}
   if(batch?.[1]?.meta?.changes!==1)throw fail(409,'REPLAY_DETECTED','请求签名已使用，请生成新 nonce 重试');
+  return keyid;
 }
 function bundleTitle(row) {
   const cleaned=String(row.title||'').replace(/\.\.+/g,'.').replace(/[\\/:*?"<>|\u0000-\u001f]/g,' ').replace(/\s+/g,' ').trim().replace(/^\.+|\.+$/g,'').trim();
@@ -1096,8 +1113,116 @@ async function confirmArchived(db,env,owner,row,segments,body) {
   if(!await dropAudio(env,row.id))throw fail(500,'AUDIO_CLEANUP_FAILED','归档已记下，缓存还没删干净，请再确认一次');
   return json({id:row.id,drive_state:'done',drive_path:path,audio_store:'drive'});
 }
+// 美服单独领取已收尾的长录音。任务版本绑定原声、位置和切片协议，租约与逐片回执随段保存。
+// 不把原声、PCM 或凭据写入主库。页面上传和普通的列表请求都不能启动真实推理。
+const LEASE_MS=180000;
+const jobVersion=seg=>createHash('sha256').update(JSON.stringify(['pcm16-v1',seg.audio_key,seg.bytes,seg.start_ms,seg.duration_ms])).digest('hex');
+function pcmProgress(seg) {
+  let saved;
+  try {saved=JSON.parse(seg.model);} catch {return null;}
+  return saved?.job===jobVersion(seg)&&Array.isArray(saved.hashes)?saved:null;
+}
+const eligibleOwner=`EXISTS(SELECT 1 FROM matrix_recordings r WHERE r.id=recording_id AND r.user_id=?
+  AND r.mode='long' AND r.deleted_at IS NULL AND r.audio_store='buffer' AND r.status='failed' AND r.version IS ?)`;
+async function blockPcm(db,owner,id,seg,version) {
+  await db.batch([
+    db.prepare(`UPDATE matrix_recording_segments SET error=?,updated_at=? WHERE recording_id=? AND seq=? AND model IS ?
+      AND attempts>=3 AND status='failed' AND ${eligibleOwner}`).bind(LECTURE_TRANSCRIBE_RETRY,Date.now(),id,seg.seq,seg.model,owner,version),
+    db.prepare(`UPDATE matrix_recordings SET error=?,updated_at=? WHERE id=? AND user_id=? AND status='failed'
+      AND deleted_at IS NULL AND EXISTS(SELECT 1 FROM matrix_recording_segments WHERE recording_id=? AND seq=? AND error=? AND attempts>=3)`)
+      .bind(LECTURE_TRANSCRIBE_RETRY,Date.now(),id,owner,id,seg.seq,LECTURE_TRANSCRIBE_RETRY),
+  ]);
+}
+async function claimPcm(db,env,owner) {
+  const left=await freeBudgetLeft(db,env),now=Date.now();
+  if(left<PCM_RESERVE)return json({action:'wait'});
+  const row=await db.prepare(`SELECT r.*,${lectureColumns} FROM matrix_recordings r ${lectureJoin}
+    WHERE r.user_id=? AND r.mode='long' AND r.deleted_at IS NULL AND r.audio_store='buffer'
+    AND (l.recording_id IS NULL OR l.final_count IS NOT NULL)
+    AND NOT EXISTS(SELECT 1 FROM matrix_recording_segments s WHERE s.recording_id=r.id AND s.status IN ('recording','transcribing'))
+    AND (r.status='organizing' AND (r.error=? OR r.updated_at<?) AND ?>=?
+      OR r.status='failed' AND coalesce(r.error,'') NOT IN (?,?,?,?,?,?,?) AND (
+        ?>=? AND NOT EXISTS(SELECT 1 FROM matrix_recording_segments s WHERE s.recording_id=r.id AND s.status<>'done')
+        OR EXISTS(SELECT 1 FROM matrix_recording_segments s WHERE s.recording_id=r.id AND s.status='failed'
+          AND CASE WHEN json_valid(s.model) THEN coalesce(json_extract(s.model,'$.until'),0) ELSE 0 END<=?)))
+    ORDER BY r.updated_at,r.id LIMIT 1`)
+    .bind(owner,READY,now-RETRY_GAP_MS,left,SUMMARY_RESERVE,...HELD,LECTURE_TRANSCRIBE_RETRY,left,SUMMARY_RESERVE,now).first();
+  if(!row)return json({action:'idle'});
+  if(!await verifiedWorkersFree(env))return json({action:'wait'});
+  const segments=await segmentsOf(db,row.id);
+  const seg=segments.find(s=>s.status==='failed'&&!(pcmProgress(s)?.until>now));
+  if(!seg) {
+    if(row.status==='organizing')await finishLong(db,null,env,null,owner,row,segments,row.transcript,row.duration_ms,true,{until:0});
+    else await summarizeSegments(db,null,env,null,owner,row,true,{segments,write:apply=>systemWrite(db,apply),seal:true});
+    return json({action:'progress'});
+  }
+  if(seg.attempts>=3) {
+    await blockPcm(db,owner,row.id,seg,row.version);
+    return json({action:'progress'});
+  }
+  const digest=segmentHash(row,seg);
+  const state={...(pcmProgress(seg)||{job:jobVersion(seg),hashes:[]}),version:row.version,lease:crypto.randomUUID(),until:now+LEASE_MS,busy:false};
+  const result=await db.prepare(`UPDATE matrix_recording_segments SET model=?,attempts=attempts+1,updated_at=?
+    WHERE recording_id=? AND seq=? AND audio_key=? AND status='failed' AND attempts=? AND model IS ? AND ${eligibleOwner}`)
+    .bind(JSON.stringify(state),now,row.id,seg.seq,seg.audio_key,seg.attempts,seg.model,owner,row.version).run();
+  if(!result.meta.changes)return json({action:'wait'});
+  return json({action:'decode',id:row.id,seq:seg.seq,job:state.job,lease:state.lease,next:state.hashes.length,
+    bytes:seg.bytes,sha256:digest,audio_type:row.audio_type,samples_per_part:PCM_SAMPLES});
+}
+async function acceptPcm(db,env,owner,match,raw) {
+  const [,id,seq,job,lease,index,total]=match,part=Number(index),samples=Number(total);
+  const count=samples-part*PCM_SAMPLES,chunk=Math.min(PCM_SAMPLES,count);
+  if(!uuid.test(id)||!uuid.test(lease)||samples>16000*MAX_CALL_SECONDS||count<=0)
+    throw fail(400,'INVALID_PCM','音频片范围无效');
+  validatePcm(raw,chunk);
+  const {row,segments:[seg]}=await load(db,owner,id,Number(seq));
+  if(!seg||row.deleted_at||row.mode!=='long'||row.lecture&&!row.final_count)throw audioMissing();
+  const state=pcmProgress(seg),hash=createHash('sha256').update(raw).digest('hex');
+  if(!state||row.version!==state.version||state.job!==job||state.total!=null&&state.total!==samples)throw fail(409,'STALE_JOB','任务版本不符');
+  if(state.hashes[part]===hash)return json({action:'accepted',next:state.hashes.length});
+  if(row.status!=='failed'||seg.status!=='failed'||state.lease!==lease||state.until<=Date.now()||state.busy||
+    state.hashes.length!==part||state.pending&&state.pending!==hash)throw fail(409,'STALE_JOB','任务已变更');
+  const busy=JSON.stringify({...state,busy:true,total:samples,pending:hash,until:Date.now()+LEASE_MS});
+  const lock=await db.prepare(`UPDATE matrix_recording_segments SET model=?,updated_at=? WHERE recording_id=? AND seq=?
+    AND status='failed' AND audio_key=? AND model=? AND ${eligibleOwner}`)
+    .bind(busy,Date.now(),id,seg.seq,seg.audio_key,seg.model,owner,row.version).run();
+  if(!lock.meta.changes)throw fail(409,'STALE_JOB','任务已变更');
+  const start=seg.start_ms+part*PCM_SAMPLES/16;
+  let text;
+  try {
+    text=cleanRecordingTranscript(await transcribePcm(db,env,raw,start,chunk));
+  } catch(error) {
+    const wait=FREE_WAITS.includes(error?.message);
+    const retry=JSON.stringify({...JSON.parse(busy),until:0,busy:false});
+    const result=await db.prepare(`UPDATE matrix_recording_segments SET model=?,error=?,attempts=attempts-?,updated_at=?
+      WHERE recording_id=? AND seq=? AND model=? AND ${eligibleOwner}`)
+      .bind(retry,wait?error.message:STALE,wait?1:0,Date.now(),id,seg.seq,busy,owner,row.version).run();
+    if(!wait&&seg.attempts>=3&&result.meta.changes)await blockPcm(db,owner,id,{...seg,model:retry},row.version);
+    if(wait)return json({action:'wait'});
+    throw error;
+  }
+  if(text&&hasChineseSpeech(text))text=stampTranscript([{start_ms:start,duration_ms:chunk/16,transcript:text}]);
+  else text='';
+  const transcript=[seg.transcript,text].filter(Boolean).join('\n'),done=count<=PCM_SAMPLES;
+  const receipt=JSON.stringify({...state,total:samples,hashes:[...state.hashes,hash],pending:null,busy:false,until:done?0:Date.now()+LEASE_MS});
+  const result=await db.prepare(`UPDATE matrix_recording_segments SET status=?,error=?,transcript=?,model=?,attempts=1,updated_at=?
+    WHERE recording_id=? AND seq=? AND audio_key=? AND model=? AND ${eligibleOwner}`)
+    .bind(done?'done':'failed',done?transcript?null:NO_SPEECH:FREE_WAIT,transcript||null,receipt,Date.now(),id,seg.seq,seg.audio_key,busy,owner,row.version).run();
+  if(!result.meta.changes)throw fail(409,'STALE_JOB','任务已变更');
+  return json({action:'accepted',next:part+1});
+}
 async function handleSync(db,request,route,env,origin) {
   const owner=dailyNotesOwner(env);
+  const claim=route==='/recording-sync/transcribe/claim';
+  const slice=/^\/recording-sync\/transcribe\/([0-9a-fA-F-]{36})\/([1-9]\d?)\/([a-f0-9]{64})\/([a-f0-9-]{36})\/(0|[1-9]\d?)\/([1-9]\d{0,7})$/.exec(route);
+  if((claim||slice)&&request.method==='POST') {
+    const raw=await readBytes(request,claim?2:PCM_SAMPLES*2+44);
+    const keyid=await verifySync(db,request,env,origin,route,{post:true,raw});
+    const signed=signedEnvironment(env,keyid);
+    if(!signed)return json({action:'wait'});
+    await ensureRecordingSchema(db);
+    return claim?claimPcm(db,signed,owner):acceptPcm(db,signed,owner,slice,raw);
+  }
   const pending=route==='/recording-sync/pending'&&request.method==='GET';
   const diary=/^\/recording-sync\/diary\/(\d{4}-\d{2}-\d{2})$/.exec(route);
   const syncAudio=/^\/recording-sync\/([0-9a-f-]{36})\/segments\/(\d+)\/audio$/i.exec(route);

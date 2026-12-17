@@ -156,3 +156,155 @@ test('签名归档 96 段：清单、逐段下载、摘要、乱序、缺段、�
   assert.equal((await sync('pending')).data.items.some(x=>x.id===id),false);
   t.diagnostic('96 段回执 '+Buffer.byteLength(JSON.stringify(receipt))+' 字节，单请求最多 '+max+' 次 D1');
 });
+
+import {FREE_WAIT,PCM_SAMPLES,PCM_RESERVE,SUMMARY_RESERVE,LECTURE_TRANSCRIBE_RETRY} from '../src/native-lecture.mjs';
+
+function wave(samples,value=0) {
+  const b=Buffer.alloc(44+2*samples,value);
+  b.write('RIFF');b.writeUInt32LE(b.length-8,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);
+  b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(16000,24);b.writeUInt32LE(32000,28);
+  b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(b.length-44,40);
+  return b;
+}
+
+async function signedFixture(t) {
+  const app=await fixture(t),session=await app.login(),kp=ed25519Keypair();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  await ensureRecordingSchema(app.db);
+  const f={app,kp,owner,calls:[],plan:'Workers Free',reads:0};
+  const version=randomUUID();
+  const env=f.env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',
+    RECORDING_AUDIO:audioDb(),DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({fixture:kp.pubB64}),
+    RECORDING_TRANSCRIBE_KEY_ID:'fixture',RECORDING_AI_HARD_FREE:'1',RECORDING_SIGNED_TRANSCRIBE:'1',
+    RECORDING_CF_ACCOUNT:'f'.repeat(32),RECORDING_CF_SCRIPT:'fixture',RECORDING_CF_READ_TOKEN:'synthetic',
+    RECORDING_FREE_RATE_ID:'fixture-rate',CF_VERSION_METADATA:{id:version},RECORDING_FREE_AI:{async run(model,input){
+      f.calls.push(model);
+      if(f.hold){f.entered.resolve();await f.hold.promise;}
+      if(f.throwModel)throw f.throwModel;
+      if(model.includes('whisper')){
+        const wav=Buffer.from(input.audio,'base64');
+        assert.ok(wav.length<=44+PCM_SAMPLES*2);
+        return {text:'供给和需求如何相互影响。'.repeat(6),transcription_info:{duration:0.1}};
+      }
+      return {response:{title:'合成课',sections:[{title:'要点',points:['互相影响。']}]}};
+    }}};
+  t.mock.method(globalThis,'fetch',async url=>{
+    f.reads++;
+    assert.ok(url.startsWith('https://api.cloudflare.com/client/v4/accounts/'+env.RECORDING_CF_ACCOUNT+'/'));
+    if(f.plan==='offline')throw Error('fixture');
+    if(url.endsWith('/versions/'+version))return Response.json({success:true,result:{id:version,resources:{bindings:[
+      {name:'CF_VERSION_METADATA',type:'version_metadata'},{name:'RECORDING_FREE_AI',type:'ai'}]}}});
+    assert.ok(url.endsWith('/subscriptions'));
+    return Response.json({success:true,result_info:{page:1,count:1,total_count:1},result:[
+      {price:0,state:'Provisioned',current_period_start:new Date(Date.now()-86400000),current_period_end:new Date(Date.now()+86400000),
+        rate_plan:{id:'fixture-rate',public_name:f.plan,scope:'account'}}]});
+  });
+  f.audio=audioStoreFor(env);
+  f.seed=async(raw=Buffer.alloc(153621,42),type='audio/webm')=>{
+    const id=randomUUID(),key=id+':1:'+sha(raw);
+    await f.audio.put(key,raw);
+    await app.db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,status,business_day,started_at,drive_state,
+      audio_store,audio_type,audio_bytes,duration_ms,error,updated_at) VALUES(?,?,'long','web','failed','2026-12-10',?,'pending','buffer',?,?,31000,?,?)`)
+      .bind(id,owner,Date.parse('2026-12-10T00:00:00Z'),type,raw.length,FREE_WAIT,Date.now()).run();
+    await app.db.prepare(`INSERT INTO matrix_recording_segments(recording_id,seq,bytes,audio_key,status,start_ms,duration_ms,error,attempts,updated_at)
+      VALUES(?,1,?,?,'failed',0,31000,?,0,?)`).bind(id,raw.length,key,FREE_WAIT,Date.now()).run();
+    return {id,key,raw};
+  };
+  f.post=async(suffix,raw=Buffer.from('{}'),status=200,patch={})=>{
+    const path='/api/v1/recording-sync/transcribe/'+suffix,method='POST';
+    const headers=signRecording({privateKey:kp.privateKey,keyid:'fixture',origin:app.origin,path,method,raw});
+    const response=await worker.fetch(new Request(app.origin+path,{method,headers,body:raw}),{...env,...patch});
+    const data=await response.json();
+    assert.equal(response.status,status,JSON.stringify(data.error));
+    return data.data;
+  };
+  f.claim=()=>f.post('claim');
+  f.submit=(job,index,total,raw,status,patch)=>f.post([job.id,job.seq,job.job,job.lease,index,total].join('/'),raw,status,patch);
+  f.detail=id=>app.db.prepare('SELECT * FROM matrix_recordings WHERE id=?').bind(id).first();
+  f.used=async()=>JSON.parse((await app.db.prepare("SELECT detail_json FROM matrix_audit WHERE id LIKE 'recording-free-ai:%' ORDER BY id DESC").first())?.detail_json||'null');
+  return f;
+}
+
+test('签名领取和 PCM 交片只认本账户免费版，核对样本与版本，重复及并发交片只转一次，整理保留全额预扣',async t=>{
+  const f=await signedFixture(t),{id,key,raw}=await f.seed();
+  for(const patch of [{RECORDING_SIGNED_TRANSCRIBE:undefined},{RECORDING_TRANSCRIBE_KEY_ID:'other'},
+    {CF_VERSION_METADATA:null},{RECORDING_CF_READ_TOKEN:undefined},{RECORDING_FREE_AI:undefined}])
+    assert.equal((await f.post('claim',undefined,200,patch)).action,'wait');
+  assert.equal(f.reads,0);
+  for(f.plan of ['Workers Paid','offline','unknown'])assert.equal((await f.claim()).action,'wait');
+  f.plan='Workers Free';
+  const job=await f.claim(),total=PCM_SAMPLES+2,first=wave(PCM_SAMPLES),last=wave(2);
+  assert.equal(job.sha256,sha(raw));
+  assert.equal((await f.claim()).action,'idle');
+  await f.submit(job,1,total,last,409);
+  await f.submit({...job,job:'a'.repeat(64)},0,total,first,409);
+  await f.submit(job,0,total,wave(1),400);
+  const invalid=Buffer.from(first);invalid.writeUInt32LE(44100,24);
+  await f.submit(job,0,total,invalid,400);
+  assert.equal(await f.used(),null);
+  f.plan='Workers Paid';
+  assert.equal((await f.submit(job,0,total,first)).action,'wait');
+  assert.equal(f.calls.length,0);
+  f.plan='Workers Free';
+  const retry=await f.claim();
+  assert.equal(retry.next,0);
+  await f.submit(job,0,total,first,409);
+  f.hold=Promise.withResolvers();f.entered=Promise.withResolvers();
+  const pending=f.submit(retry,0,total,first);
+  await Promise.race([f.entered.promise,pending.then(()=>assert.fail('model skipped'))]);
+  await f.submit(retry,0,total,first,409);
+  f.hold.resolve();f.hold=null;
+  const ack=await pending;
+  assert.equal(ack.next,1);
+  assert.deepEqual(await f.submit(retry,0,total,first),ack);
+  await f.submit(retry,0,total,wave(PCM_SAMPLES,1),409);
+  assert.equal(f.calls.length,1);
+  await f.submit(retry,1,total,last);
+  assert.equal((await f.submit(retry,1,total,last)).next,2);
+  assert.equal((await f.claim()).action,'progress');
+  assert.equal((await f.claim()).action,'progress');
+  const row=await f.detail(id);
+  assert.equal(row.status,'done');
+  assert.match(row.transcript,/\[00:15\]/);
+  assert.equal(f.calls.length,3);
+  assert.deepEqual(await f.used(),{calls:3,used:2*PCM_RESERVE+SUMMARY_RESERVE,stop:0});
+  assert.deepEqual(Buffer.from(await f.audio.get(key,raw.length)),raw);
+});
+
+test('领取时看余额，交片后限三次，失败不丢原声或先前片',async t=>{
+  const f=await signedFixture(t),{id,key,raw}=await f.seed();
+  const first=await f.claim();
+  await f.submit(first,0,PCM_SAMPLES+2,wave(PCM_SAMPLES));
+  const set=used=>f.app.db.prepare("UPDATE matrix_audit SET detail_json=json_set(detail_json,'$.used',?) WHERE id LIKE 'recording-free-ai:%'").bind(used).run();
+  await set(8999);
+  assert.equal((await f.submit(first,1,PCM_SAMPLES+2,wave(2))).action,'wait');
+  assert.equal((await f.claim()).action,'wait');
+  assert.equal(f.calls.length,1);
+  await set(PCM_RESERVE);
+  f.throwModel=Error('model failure');
+  for(let i=0;i<3;i++) {
+    const job=await f.claim();
+    assert.equal(job.next,1);
+    await f.submit(job,1,PCM_SAMPLES+2,wave(2),503);
+  }
+  assert.equal((await f.claim()).action,'idle');
+  assert.equal((await f.detail(id)).error,LECTURE_TRANSCRIBE_RETRY);
+  assert.equal((await f.used()).used,4*PCM_RESERVE);
+  assert.deepEqual(Buffer.from(await f.audio.get(key,raw.length)),raw);
+});
+
+test('签名领取后解码中断，过期租约不能交片，三次后保留原声等待手动重试',async t=>{
+  const f=await signedFixture(t),{id,key,raw}=await f.seed();
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  for(let i=0;i<3;i++) {
+    const job=await f.claim();
+    assert.equal(job.next,0);
+    t.mock.timers.tick(181000);
+    await f.submit(job,0,2,wave(2),409);
+  }
+  assert.equal((await f.claim()).action,'progress');
+  assert.equal((await f.claim()).action,'idle');
+  assert.equal((await f.detail(id)).error,LECTURE_TRANSCRIBE_RETRY);
+  assert.equal(f.calls.length,0);
+  assert.deepEqual(Buffer.from(await f.audio.get(key,raw.length)),raw);
+});
