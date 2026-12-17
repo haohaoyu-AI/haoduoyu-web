@@ -7,7 +7,7 @@ import {repository,privateReadsRelease} from '../.github/scripts/release-policy.
 import {manualOnlyChanges} from '../.github/scripts/cloudflare-auto-publish.mjs';
 const file='.github/workflows/cloudflare-login-diary.yml';
 const tree='a'.repeat(40),uploadControls='b'.repeat(40),controls='c'.repeat(40),commit='d'.repeat(40);
-const deployment='11111111-2222-4333-8444-555555555555',uploadedVersion='22222222-2222-4333-8444-555555555555';
+const deployment='75d3582a-4a4d-4388-a71d-4b3675d43278',uploadedVersion='22222222-2222-4333-8444-555555555555';
 const lock={...approved,commit,tree,deployment,uploadedVersion,uploadRun:'101',uploadControls};
 function context(operation) {
   const rev=operation==='upload'?uploadControls:controls;
@@ -20,6 +20,9 @@ function context(operation) {
 const plan=op=>plan422(context(op),tree,op==='upload'?null:lock);
 test('PR 422 cannot promote before the single registration, fresh preview and 0035 attestation',async()=>{
   assert.equal(approved.baseline,privateReadsRelease.uploadedVersion);
+  assert.equal(approved.head,'445ff43aca6a1f6f8a688f967406e286593d5a65');
+  assert.equal(approved.ci,'50134872440');
+  assert.throws(()=>plan422({...context('upload'),DEPLOYMENT_314:uploadedVersion},tree,null));
   assert.deepEqual(manualOnlyChanges(['drizzle/0035_audit_bootstrap_index.sql']),['drizzle/0035_audit_bootstrap_index.sql']);
   assert.throws(()=>checkBytes(Buffer.alloc(approved.bytes)));
   assert.throws(()=>checkBytes(Buffer.alloc(approved.bytes-1)));

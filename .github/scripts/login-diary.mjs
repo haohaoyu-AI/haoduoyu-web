@@ -16,8 +16,9 @@ const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const digest=value=>createHash('sha256').update(value).digest('hex');
 // Independent rehearsal on the approved head. The merge build must reproduce it.
 export const approved=Object.freeze({
-  head:'b0516cb26d70d2dca2f2d2a539d6f98c0061f3e7',ci:'50124994024',
-  baseline:privateReadsRelease.uploadedVersion,number:315,bytes:4648542,
+  head:'445ff43aca6a1f6f8a688f967406e286593d5a65',ci:'50134872440',
+  baseline:privateReadsRelease.uploadedVersion,deployment:'75d3582a-4a4d-4388-a71d-4b3675d43278',
+  number:315,bytes:4648542,
   sha256:'e2d2943556531c9ac5e327b070efbc50d261dae032a6c89d6751a6f43240733f'
 });
 
@@ -33,7 +34,7 @@ export function plan422(env,tree,lock) {
   assert.equal(env.LOCAL_UPLOAD_STOPPED,'true');
   assert.match(run,runId);
   for(const value of [commit,tree,controls])assert.match(value,sha);
-  assert.match(deployment,uuid);
+  assert.equal(deployment,approved.deployment);
   assert.ok(['upload','verify','promote'].includes(operation));
   if(operation==='promote') {
     assert.match(verified,runId);
@@ -43,7 +44,7 @@ export function plan422(env,tree,lock) {
     assert.match(proof,/^[0-9a-f]{64}$/);
     assert.ok(new Set(proof).size>1);
   } else {assert.equal(verified,'');assert.equal(proof,'');}
-  const pin={...approved,commit,tree,deployment};
+  const pin={...approved,commit,tree};
   if(operation==='upload')assert.equal(lock,null);
   else {
     const {uploadedVersion,uploadRun,uploadControls}=lock;
