@@ -6,7 +6,6 @@ import {NOTE_ENTRY_LIMITS} from './note-entry-validation.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {snapshotDate} from './business-snapshot.mjs';
 import {inputRisks} from '../shared/drive-archive.mjs';
-import {queueRecordingVoice} from './diary-voice.mjs';
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const json=data=>Response.json({data});
@@ -81,7 +80,6 @@ export async function handleDiaryInput(db,request,route,env,origin,recordingView
         tx.queue(`UPDATE matrix_recordings SET transcript=?,version=?,updated_at=? WHERE id=? AND user_id=?
           AND version=? AND status='done' AND deleted_at IS NULL`,input.transcript,version,Date.parse(time),id,owner,input.version);
         tx.expectChange();
-        queueRecordingVoice(tx,id,input.transcript); // 改了字就按新字重新整理一次
       } else {
         // 到上限后只允许把最后一稿清空一次。空版不占正文名额，原有各版都能找回。
         const finalClear=row?.version===NOTE_ENTRY_LIMITS.per_day&&row.text!==''&&input.text==='';

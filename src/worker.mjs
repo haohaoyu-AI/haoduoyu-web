@@ -48,7 +48,6 @@ import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
-import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
 
 const prefix='/api/v1';
 const revalidatedStatic=new Set(['/app.js','/style.css','/memos.css','/favicon.svg','/openapi.json','/sw.js']);
@@ -407,16 +406,8 @@ async function handle(request,env,trace) {
   const content=name==='api-docs'&&env.PUBLIC_BUSINESS_MODE==='1'?publicBusinessDocs(asset.content):asset.content;
   return new Response(method==='HEAD'?null:asset.encoding==='base64'?Uint8Array.from(atob(content),c=>c.charCodeAt(0)):content,{headers});
 }
-// 每日录音整理在回完这几类请求以后顺手做一段（见 diary-voice.mjs）：日记同步和读日记、录音转好或改字、录音列表。
-// 没有待整理的只多一次很小的查询，不让页面等。
-function voiceTurn(request) {
-  const {pathname}=new URL(request.url);
-  return pathname.startsWith(prefix+'/drive-archive/')&&!pathname.includes('/audio/')||
-    pathname===prefix+'/recordings'||
-    request.method!=='GET'&&/^\/api\/v1\/recordings\/[\w-]+\/(?:finish|retry|confirm|transcript)(?:\/\d+)?$/.test(pathname);
-}
 export default {
-  async fetch(request,env,ctx) {
+  async fetch(request,env) {
     const trace=requestTrace(request.method);
     let response,caughtError,didThrow=false;
     try {response=await handle(request,env,trace);} catch(error) {
@@ -443,9 +434,6 @@ export default {
       'Permissions-Policy':'camera=(), microphone=(self), geolocation=()',
     })) response.headers.set(key,value);
     if(response.status===500) logServerFailure(trace,caughtError,!didThrow);
-    // 先看路径再碰数据库：隐私页这类静态页一次也不读 D1（claude-robots 测试守着）。手动补整理那两步不再顺手多整理。
-    if(response.ok&&typeof ctx?.waitUntil==='function'&&voiceTurn(request)&&!manualVoice.has(response)&&env.DB)
-      ctx.waitUntil(runVoiceQueue(env.DB,env).catch(()=>{}));
     return response;
   },
 };

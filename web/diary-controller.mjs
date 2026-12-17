@@ -181,8 +181,6 @@ function drawView(view) {
   if (html !== view.html) {
     view.player?.dispose();
     view.results.innerHTML = view.html = html;
-    // 点开过的「原文」重画以后还开着。
-    for (const node of view.results.querySelectorAll('details[data-orig]')) if (view.opened.has(node.dataset.orig)) node.open = true;
   }
   const order = view.mode === 'list' && view.month !== 'none' ? orderButton(view.order, data.items.length) : '';
   const slot = $('.dj-order', view.root);
@@ -465,7 +463,7 @@ export function mountDiary(signal) {
   current?.request?.abort();
   const root = $('#diary'), today = dailyNotesToday();
   const view = {root, signal, field:$('.dj-tools input',root), results:$('.dj-results',root), today, month:today.slice(0,7), mode:'list',
-    epoch:runtime.sessionEpoch, order:savedOrder(diaryOrderKey), opened:new Set()};
+    epoch:runtime.sessionEpoch, order:savedOrder(diaryOrderKey)};
   current = view;
   claimView(view);
   watchPress(view);
@@ -495,10 +493,6 @@ export function mountDiary(signal) {
   root.addEventListener('focusout',event => {
     if (event.target.matches('.dj-title-in') && view.titling) finishTitle(view,true);
   });
-  root.addEventListener('toggle',({target}) => {
-    const id = target.dataset?.orig;
-    if (id) view.opened[target.open ? 'add' : 'delete'](id);
-  },{capture:true, signal});
   const {date, wait = false} = pendingDay || {};
   pendingDay = null;
   void (date ? showDay(view,date,'',{wait}) : showList(view));
