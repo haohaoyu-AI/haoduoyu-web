@@ -262,7 +262,7 @@ test('后台一步的读写：开关关着一条 SQL 都不发；没活时只读
     VALUES('recording-free-ai:2026-12-02','recording-free-ai','recording.free-ai','recording-free-ai',json_object('used',?,'calls',0,'stop',0),?)
     ON CONFLICT(id) DO UPDATE SET detail_json=json_object('used',?,'calls',0,'stop',0)`).bind(used,new Date().toISOString(),used).run();
   await seed(8800);
-  assert.deepEqual(await run(),{reads:3,writes:0,audio:0},'剩 200：一段 10 分钟要约 478');
+  assert.deepEqual(await run(),{reads:3,writes:0,audio:0},'剩 200：不足一段的预留上限');
   // 余额够了照常：读一次原声、问一次模型。
   await seed(0);
   f.whisper=input=>({...f.speak(input),text:'课'.repeat(6200),segments:[{start:1,end:4,text:'课'.repeat(6200)}]});
@@ -281,7 +281,7 @@ test('后台一步的读写：开关关着一条 SQL 都不发；没活时只读
   assert.equal(f.organized,1);
 });
 
-test('只有长录音的列表、收尾、重试和页面等后台时看的那一条才推后台；日记页、随手记和日记的收尾、重试不推；开关关着读列表也不查额度',async t=>{
+test('只有录音列表、长录音的收尾和重试才推后台；日记页、随手记和日记的收尾、重试不推；开关关着读列表也不查额度',async t=>{
   const f=await longFixture(t);
   const log=[];
   f.env.DB=counted(f.app.db,log);
@@ -294,6 +294,9 @@ test('只有长录音的列表、收尾、重试和页面等后台时看的那�
     return log.some(entry=>entry.sql.includes(NEXT_LONG));
   };
   const lesson=await f.lesson([1]);
+  const brief=(await f.call('/recordings?mode=long&progress='+lesson.id)).data.items[0];
+  assert.equal(brief.completed,1);
+  assert.equal('transcript' in brief,false);
   const diary=await f.lesson([1],{mode:'diary',finish:false,mark:40});
   const expected=[
     ['/recordings?mode=diary',{},false],
@@ -301,7 +304,9 @@ test('只有长录音的列表、收尾、重试和页面等后台时看的那�
     ['/recordings',{},true],
     ['/recordings?mode=long',{},true],
     [lesson.path,{},false],
-    [lesson.path+'?step=1',{},true],
+    [lesson.path+'?step=1',{},false],
+    ['/recordings?mode=long&progress='+lesson.id,{},true],
+    ['/recordings?deleted=1',{},false],
     [diary.path+'?step=1',{},false],
     [diary.path+'/finish',{method:'POST'},false],
     [diary.path+'/retry',{method:'POST'},false],
@@ -329,4 +334,28 @@ test('网页长录音头 10 分钟一段、之后 2 分钟一段，3 小时 86 �
     'X-Audio-Sha256':'0'.repeat(64),'X-Audio-Bytes':String(raw.length),'X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'5000'}});
   assert.equal((await part(97)).status,400);
   assert.notEqual((await part(96)).status,400);
+});
+
+test('无法确认时长时只等待，不记次数、不重复读原声，也不挡住后面的课；旧等待文案能自动接着转',async t=>{
+  const f=await longFixture(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-01T15:00:00Z')});
+  const bad=await f.lesson([1],{minutes:16});
+  const row=await f.detail(bad.id);
+  assert.match(row.status_label,/等待核对时长/);
+  assert.equal((await f.app.db.prepare('SELECT attempts FROM matrix_recording_segments WHERE recording_id=?').bind(bad.id).first()).attempts,0);
+  f.audio.log.length=0;
+  t.mock.timers.tick(TICK);
+  await f.step();
+  assert.deepEqual(f.heard,[]);
+  assert.equal(f.audio.log.length,0);
+  f.whisper=()=>{throw QUOTA();};
+  const old=await f.lesson([1],{mark:3});
+  for(const [table,key] of [['matrix_recordings','id'],['matrix_recording_segments','recording_id']])
+    await f.app.db.prepare('UPDATE '+table+' SET error=? WHERE '+key+'=?').bind('今天的免费额度用完了，明早 8 点后自动接着转',old.id).run();
+  assert.equal((await f.detail(old.id)).error,FREE_TOMORROW);
+  t.mock.timers.tick(15*86400000);
+  f.whisper=f.speak;
+  await f.step();
+  assert.deepEqual(f.heard,[4,4]);
+  assert.equal((await f.detail(old.id)).status,'organizing');
 });

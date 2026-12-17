@@ -1,6 +1,6 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
 import { lectureCommand, hasLectureBridge, guardPanelTap } from './native-lecture.mjs';
-import { FREE_TOMORROW, FREE_WAIT, RECORDING_PART_BYTES, SILENCE_RMS } from '../shared/recording-level.mjs';
+import { AUDIO_WAIT, FREE_TOMORROW, FREE_WAIT, RECORDING_PART_BYTES, SILENCE_RMS } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
 import { takeStatus, watchMicrophone } from './recording-watch.mjs';
 import { api, apiNetwork } from './core/api.mjs';
@@ -26,7 +26,7 @@ const SEGMENT_MS = 10 * 60 * 1000;
 // 暂停多了每段自动拉长。日记页「录日记」仍是 10 分钟一段。
 const RL_PICK_SEGMENT_MS = 2 * 60 * 1000, RL_PICK_FILES = 90;
 function rlRotateAfter(session) {
-  if (session.mode !== 'pick' || !session.seq) return SEGMENT_MS;
+  if (session.mode !== 'long' && (session.mode !== 'pick' || !session.seq)) return SEGMENT_MS;
   const left = Math.max(0, LIMITS.pick - elapsed(session));
   return Math.max(RL_PICK_SEGMENT_MS, Math.ceil(left / Math.max(1, RL_PICK_FILES - session.seq)));
 }
@@ -283,7 +283,7 @@ function fishIcon(item, on) {
   return Date.now() - fishSince.get(key) < 300 ? 'fish-new' : 'fish';
 }
 // 长录音在等免费额度（开关没开、今天用完了）：原声都在，额度回来网站自动接着转，不算失败。
-const rlQuotaWait = item => item?.status === 'failed' && [FREE_WAIT, FREE_TOMORROW].includes(item.error);
+const rlQuotaWait = item => item?.status === 'failed' && [FREE_WAIT, FREE_TOMORROW, AUDIO_WAIT].includes(item.error);
 // 等了很久也可以自己点一下 ↻ 接着转（网站这次先转一段，剩下的后台接着做）。
 const rlResumeHtml = item => rlQuotaWait(item) && item.mode === 'long' && !item.deleted_at && !item.readOnly && !phoneRow(item.id)
   ? `<button class="btn text rl-resume" type="button" data-rl-action="retry" data-id="${esc(item.id)}" aria-label="现在接着转" title="现在接着转">${
@@ -841,7 +841,7 @@ function paintPlayerTime() {
   bar.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
 }
 
-// 长录音在网站后台一步一步转、整理（每回有人看才推一步）。录音页开着、有长录音在等后台时，每分钟带 ?step=1 看一下那一条
+// 长录音在网站后台一步一步转、整理（每回有人看才推一步）。录音页开着、有长录音在等后台时，每分钟看看那一张卡片
 // （只读这一条，比读整个列表省），网站顺手推一步；有变化就更新卡片，连着 5 次没动静、满 90 次或切走页面就停。
 // 额度用完的（每天早上 8 点刷新）过了 8 点才看。
 const RL_POLL_MS = 60000, RL_POLL_IDLE = 5, RL_POLL_MAX = 90;
@@ -861,8 +861,10 @@ async function rlPollStep(id) {
   if (document.hidden || !libraryRoot()?.offsetParent || busy) { rlArmPoll(false); return; }
   rlPoll.count++;
   try {
-    const detail = await api('/recordings/' + id + '?step=1', { headers: authHeaders(), cache: 'no-store' });
-    const seen = [detail.status, detail.error, detail.organized?.next, ...(detail.segments || []).map(seg => seg.status)].join();
+    const list = await api('/recordings?mode=long&progress=' + id, { headers: authHeaders(), cache: 'no-store' });
+    const detail = list.items?.[0];
+    if (!detail) return;
+    const seen = [detail.status, detail.error, detail.next, detail.completed].join();
     rlPoll.idle = rlPoll.id === id && rlPoll.seen === seen ? rlPoll.idle + 1 : 0;
     Object.assign(rlPoll, { id, seen });
     const item = ui.days.flatMap(day => day.items || []).find(row => row.id === id);

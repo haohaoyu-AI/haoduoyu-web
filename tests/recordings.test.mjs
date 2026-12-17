@@ -1617,7 +1617,7 @@ test('每个 UTC 日最多记 9000 neurons：估计超了就不调用，等明�
     heard.push(model);
     return model.includes('whisper')?{...whisperReply([[0,'这一段讲到了供给曲线。']]),transcription_info:{duration:300}}:glmReply({sections:[{title:'供给',points:['供给曲线']}]});
   }};
-  // 今天别处已经记了 8800：一段 10 分钟（预扣约 478）放不下。
+  // 今天别处已经记了 8800：一段 10 分钟（预扣整段上限）放不下。
   await app.db.prepare("INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES('recording-free-ai:2026-12-17','recording-free-ai','recording.free-ai','recording-free-ai',json_object('used',8800,'calls',30,'stop',0),?)")
     .bind(new Date().toISOString()).run();
   const id=randomUUID(),path='/recordings/'+id;
@@ -1627,7 +1627,7 @@ test('每个 UTC 日最多记 9000 neurons：估计超了就不调用，等明�
   assert.deepEqual(heard,[]);
   const budget=async day=>JSON.parse((await app.db.prepare('SELECT detail_json FROM matrix_audit WHERE id=?').bind('recording-free-ai:'+day).first()).detail_json);
   assert.deepEqual(await budget('2026-12-17'),{used:8800,calls:30,stop:0});
-  // 第二天：先按文件里读出的 10 分钟预扣（约 478），模型说其实 5 分钟，对账成 234。
+  // 第二天：先按 15 分钟上限预扣，模型说其实 5 分钟，对账成 234。
   t.mock.timers.setTime(Date.parse('2026-12-18T00:00:05Z'));
   const retried=(await call(path+'/retry/1','POST')).data;
   assert.equal(retried.segments[0].status,'done');

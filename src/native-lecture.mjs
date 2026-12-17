@@ -6,11 +6,12 @@ import {fail} from './security.mjs';
 import {formatStamp,stampsIn} from './recording-organize.mjs';
 import {audioSeconds} from './audio-duration.mjs';
 import {toBase64} from './recording-audio.mjs';
-import {FREE_TOMORROW,FREE_WAIT} from '../shared/recording-level.mjs';
+import {AUDIO_WAIT,FREE_TOMORROW,FREE_WAIT} from '../shared/recording-level.mjs';
 
 export {FREE_TOMORROW,FREE_WAIT};
 export const LECTURE_MS=180*60000, LECTURE_FILES=64;
-export const FREE_WAITS=Object.freeze([FREE_WAIT,FREE_TOMORROW]);
+export const FREE_WAITS=Object.freeze([FREE_WAIT,FREE_TOMORROW,'今天的免费额度用完了，明早 8 点后自动接着转','额度用完了，每天早上 8 点刷新后自动接着转']);
+export const waitText=error=>FREE_WAITS.includes(error)&&error!==FREE_WAIT?FREE_TOMORROW:error;
 export const LECTURE_DDL=`CREATE TABLE IF NOT EXISTS matrix_recording_lectures (
   recording_id TEXT PRIMARY KEY REFERENCES matrix_recordings(id) ON DELETE CASCADE,
   final_count INTEGER
@@ -40,7 +41,7 @@ export const LECTURE_SUMMARY_RETRY='原文已保留，整理未完成，请稍�
 
 // ---- 每天的免费额度：每个 UTC 日一行审计记录，先按上界记账再调用 ----
 // Cloudflare 免费版每天 10,000 neurons，用完只会报错（3036），不会扣钱；以后升了付费版就会扣钱，所以 9000 要真封顶：
-// 每次调用先按「最多可能花多少」预扣（音频按文件里读出的真实时长，文字按字节数和输出上限），调完再按实际用量退回多扣的。
+// 每次调用先按「最多可能花多少」预扣（音频按整段上限，文字按字节数和输出上限），调完再按实际用量退回多扣的。
 // 价目（2026-12 官网）：whisper-large-v3-turbo 每分钟音频 $0.000513 ≈ 46.63 neurons（按秒折算）；
 // glm-4.7-flash 每百万输入 token 5,500、每百万输出 token 36,400 neurons。
 export const FREE_DAILY_NEURONS=9000;
@@ -91,7 +92,7 @@ async function freeRun(db,env,model,input,estimate,retry) {
   let ticket=await reserve(db,estimate);
   if(!ticket)throw fail(429,'FREE_TOMORROW',FREE_TOMORROW);
   // 领票和真正调用之间跨过了北京时间早上 8 点（UTC 零点）：这张票记在旧的一天，退掉，按新的一天重领。
-  if(budgetId(Date.now())!==ticket.id) {
+  while(budgetId(Date.now())!==ticket.id) {
     await settle(db,ticket,0);
     ticket=await reserve(db,estimate);
     if(!ticket)throw fail(429,'FREE_TOMORROW',FREE_TOMORROW);
@@ -121,9 +122,9 @@ const WHISPER='@cf/openai/whisper-large-v3-turbo';
 const WHISPER_PROMPT='以下是普通话的句子，使用简体中文和标点。';
 // 一次最多送 15 分钟：网页头一段 10 分钟、之后 2 分钟，原生课堂 5 分钟，旧网页 10 分钟。再长的、读不出时长的都不送。
 export const MAX_CALL_SECONDS=15*60;
-const whisperCost=seconds=>(seconds+2)*1.02/60*WHISPER_PER_MINUTE;
-/** 按分段记下的时长粗估这一段要花多少（不读原声）：今天剩下的连这个都不够，就不用去领、去读原声了。 */
-export const segmentNeed=seg=>whisperCost(Math.max(0,Number(seg?.duration_ms)||0)/1000);
+// 文件时间戳也可能偏短。每个在途请求都占足整段 15 分钟的位置，再按模型实报退差额。
+// 余额不够时后台连原声都不用读。额外留 2 秒及 2% 给解码帧边界和计价舍入。
+export const SEGMENT_RESERVE=Math.ceil((MAX_CALL_SECONDS+2)*1.02/60*WHISPER_PER_MINUTE);
 // 没说话时模型常编出来的片尾话、提示词回显。夹在真话中间的扔掉；整条只有片尾话的留着，照旧等本人确认（提示词回显直接扔）。
 const OUTRO=/^(?:字幕由.{1,32}提供|请不吝点赞订阅.*|谢谢(?:大家)?(?:的)?(?:观看|收看|收听))$/u,ECHO=/^以下是普通话的句子/u;
 const bare=text=>text.replace(/[\s。！？，、,.!?]/gu,'');
@@ -143,13 +144,12 @@ function timedText(result,seg) {
 }
 export async function transcribeLong(db,env,bytes,seg,type) {
   if(!freeReady(env))throw fail(429,'FREE_WAIT',FREE_WAIT);
-  // 按文件里读出的真实时长预扣（报的时长、文件大小都证明不了有多长：静音时码率只有一半）。
-  // 读不出、或者一段超过 15 分钟：算不出上界，不调用、不花额度，按转坏一次算（三次后整条变成能点重试的失败，原声留着）。
+  // 时长不明或过长的只留原声，等手动重试，不让同一段在后台反复占队。
   const seconds=audioSeconds(bytes,type);
-  if(!seconds||seconds>MAX_CALL_SECONDS)throw fail(503,'LECTURE_MODEL_ERROR',LECTURE_TRANSCRIBE_RETRY);
+  if(!seconds||seconds>MAX_CALL_SECONDS)throw fail(429,'AUDIO_WAIT',AUDIO_WAIT);
   const {result,ticket}=await freeRun(db,env,WHISPER,{audio:toBase64(bytes),language:'zh',vad_filter:true,
-    initial_prompt:WHISPER_PROMPT},whisperCost(seconds),LECTURE_TRANSCRIBE_RETRY);
-  // 按模型报的时长对账；模型报的比文件里读出的还长，就照模型的记（settle 会让这一天到此为止）。
+    initial_prompt:WHISPER_PROMPT},SEGMENT_RESERVE,LECTURE_TRANSCRIBE_RETRY);
+  // 按模型报的时长对账；模型报的比整段上限还长，就照模型的记（settle 会让这一天到此为止）。
   const heard=Number(result.transcription_info?.duration);
   await settle(db,ticket,Number.isFinite(heard)&&heard>0?heard/60*WHISPER_PER_MINUTE:NaN);
   if(typeof result.text!=='string')throw fail(503,'LECTURE_MODEL_ERROR',LECTURE_TRANSCRIBE_RETRY);

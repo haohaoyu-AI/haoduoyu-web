@@ -130,13 +130,13 @@ test('每天的免费额度：3036 当天停下不再调用，429 只是稍后�
   assert.equal(await freeBudgetLeft(db,fails({})),FREE_DAILY_NEURONS);
   await assert.rejects(transcribeLong(db,fails(Error('bad format')),minute,{duration_ms:60000}),{message:LECTURE_TRANSCRIBE_RETRY});
   assert.equal(calls,4);
-  // 读不出时长（不是录音文件、文件坏了）或者一段超过 15 分钟：算不出上界，不调用、不记账，按转坏一次算。
+  // 读不出时长（不是录音文件、文件坏了）或者一段超过 15 分钟：算不出上界，不调用、不记账，等待核对。
   const before=db.used('2026-12-18');
   for(const bytes of [Buffer.alloc(128),webm(16*60),mp4(16*60)])
-    await assert.rejects(transcribeLong(db,fails(Error('never')),bytes,{duration_ms:60000}),{message:LECTURE_TRANSCRIBE_RETRY});
+    await assert.rejects(transcribeLong(db,fails(Error('never')),bytes,{duration_ms:60000}),{code:'AUDIO_WAIT'});
   assert.equal(calls,4);
   assert.deepEqual(db.used('2026-12-18'),before);
-  // 上界放不下就不调用：今天已经记到 8900，一段 3 分钟要预扣约 145，等明天。
+  // 上界放不下就不调用：今天已经记到 8900，按整段上限预扣，等明天。
   db.seed('2026-12-19',8900);
   t.mock.timers.setTime(Date.parse('2026-12-19T03:00:00Z'));
   await assert.rejects(transcribeLong(db,fails(Error('never')),webm(180),{duration_ms:180000}),{message:FREE_TOMORROW});
@@ -144,31 +144,36 @@ test('每天的免费额度：3036 当天停下不再调用，429 只是稍后�
   assert.equal(db.used('2026-12-19').used,8900);
 });
 
-test('9000 真封顶：按文件里读出的时长预扣，报的时长偏短也不放行；模型报的比上界还长就停掉当天；两个请求同时来只放得下一个',async t=>{
+test('9000 真封顶：按整段上限预扣，报的时长偏短也不放行；模型报的比上界还长就停掉当天；两个请求同时来只放得下一个',async t=>{
   t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-17T03:00:00Z')});
   let calls=0;
   const heard=seconds=>env(async()=>{calls++;return {text:'课',segments:[{start:0,text:'课'}],transcription_info:{duration:seconds}};});
-  // 客户端说只有 1 分钟，文件其实 10 分钟：按 10 分钟预扣（约 478），8750 加上去超了，不调用。
+  // 客户端说只有 1 分钟，文件其实 10 分钟：按 15 分钟上限预扣，8750 加上去超了，不调用。
   const short=auditDb();
   short.seed('2026-12-17',8750);
   await assert.rejects(transcribeLong(short,heard(600),webm(600,{size:1_200_000}),{duration_ms:60000}),{message:FREE_TOMORROW});
   assert.equal(calls,0);
   assert.equal(short.used().used,8750);
-  // 8500 时放得下：调完按模型报的 10 分钟对账，记到 8967，不超 9000。
+  // 8200 时放得下：调完按模型报的 10 分钟对账，记到 8667，不超 9000。
   const fits=auditDb();
-  fits.seed('2026-12-17',8500);
+  fits.seed('2026-12-17',8200);
   await transcribeLong(fits,heard(600),webm(600),{duration_ms:60000});
   assert.equal(calls,1);
-  assert.equal(fits.used().used,8500+Math.ceil(10*46.63));
-  // 模型报的比文件里读出的还长（不该发生）：照实记上，这一天到此为止。
+  assert.equal(fits.used().used,8200+Math.ceil(10*46.63));
+  // 即使文件时间戳本身偏短，按模型听到的完整 15 分钟计也放得下。
+  const misleading=auditDb();
+  misleading.seed('2026-12-17',8500);
+  await assert.rejects(transcribeLong(misleading,heard(900),webm(60),{duration_ms:60000}),{message:FREE_TOMORROW});
+  assert.equal(calls,1);
+  // 模型回报甚至超出支持的整段上限：照实记上，这一天到此为止。
   const over=auditDb();
-  await transcribeLong(over,heard(900),webm(600),{duration_ms:600000});
-  assert.deepEqual(over.used(),{used:Math.ceil(15*46.63),calls:1,stop:1});
+  await transcribeLong(over,heard(960),webm(600),{duration_ms:600000});
+  assert.deepEqual(over.used(),{used:Math.ceil(16*46.63),calls:1,stop:1});
   await assert.rejects(transcribeLong(over,heard(60),webm(60),{duration_ms:60000}),{message:FREE_TOMORROW});
   assert.equal(calls,2);
-  // 两个请求同时来：8500 只剩一段 10 分钟的位置，只有一个调得到模型。
+  // 两个请求同时来：8200 只剩一段 10 分钟的位置，只有一个调得到模型。
   const both=auditDb();
-  both.seed('2026-12-17',8500);
+  both.seed('2026-12-17',8200);
   let release;
   const gate=new Promise(resolve=>{release=resolve;});
   const slow=env(async()=>{calls++;await gate;return {text:'课',segments:[],transcription_info:{duration:600}};});
@@ -180,6 +185,10 @@ test('9000 真封顶：按文件里读出的时长预扣，报的时长偏短也
   assert.equal(settled.find(item=>item.status==='rejected').reason.message,FREE_TOMORROW);
   assert.equal(calls,3);
   assert.ok(both.used().used<=FREE_DAILY_NEURONS);
+  const full=auditDb();
+  full.seed('2026-12-17',8200);
+  await transcribeLong(full,heard(900),webm(60),{duration_ms:60000});
+  assert.equal(full.used().used,8200+Math.ceil(15*46.63));
 });
 
 test('跨北京时间早上 8 点：领票后跨了日界就退旧票、按新的一天重领；旧一天的 3036 迟到也只停旧的一天，新的一天接着转',async t=>{

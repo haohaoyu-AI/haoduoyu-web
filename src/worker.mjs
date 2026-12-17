@@ -416,13 +416,13 @@ function voiceTurn(request) {
     request.method!=='GET'&&/^\/api\/v1\/recordings\/[\w-]+\/(?:finish|retry|confirm|transcript)(?:\/\d+)?$/.test(pathname);
 }
 // 长录音（上课、长段口述）的免费转写和整理在回完这几类请求以后接着做一步（见 recordings.mjs 的 runLongQueue）：
-// 全部录音或长录音的列表、长录音的收尾和重试、页面等后台时带 ?step=1 看的那一条、美服每小时取一次待归档清单。
+// 全部录音或长录音的列表、长录音的收尾和重试（包括列表里单张卡片的进度刷新）。
 // 开关没开时一次库也不读。日记页、随手记的列表和别的录音的收尾、重试不算；平常点开一条也不算。
 function longTurn(request,response) {
   if(longWork.has(response))return true;
   const url=new URL(request.url);
-  return request.method==='GET'&&(url.pathname===prefix+'/recording-sync/pending'||
-    url.pathname===prefix+'/recordings'&&['','long'].includes(url.searchParams.get('mode')||''));
+  return request.method==='GET'&&url.pathname===prefix+'/recordings'&&url.searchParams.get('deleted')!=='1'&&
+    ['','long'].includes(url.searchParams.get('mode')||'');
 }
 export default {
   async fetch(request,env,ctx) {

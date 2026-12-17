@@ -1,11 +1,11 @@
 // 录音库。开关 RECORDING_LIBRARY=1 才挂上这些接口（/recordings/enabled 除外）。
 // 音频不进这张表，走 recording-audio 那一层。随手记若已经带了转写，这里不再转第二次。
-import {NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-level.mjs';
+import {AUDIO_WAIT,NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-level.mjs';
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
 import {diaryInput,handleDiaryInput} from './diary-inputs.mjs';
 import {createHash} from 'node:crypto';
 import {LECTURE_MS,LECTURE_FILES,WEB_FILES,FREE_WAITS,lectureCapable,lectureJoin,lectureColumns,fileLimit,freeReady,freeBudgetLeft,
-  checkLectureFiles,transcribeLong,organizeLong,segmentNeed,nextChunkNeed,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY} from './native-lecture.mjs';
+  checkLectureFiles,transcribeLong,organizeLong,SEGMENT_RESERVE,waitText,nextChunkNeed,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY} from './native-lecture.mjs';
 import {limitNoteWrites,noteEditor,noteDraftScope} from './public-note-access.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {recognizeGoogleAudio} from './speech-transcribe.mjs';
@@ -56,7 +56,7 @@ export function recordingStatusLabel(row,segmentCount=0) {
   if(row.status==='recording')return '正在录';
   if(row.status==='organizing')return '正在整理';
   if(row.status==='transcribing')return '正在转文字';
-  if(row.status==='failed'&&[...FREE_WAITS,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY].includes(row.error))return row.error;
+  if(row.status==='failed'&&[...FREE_WAITS,AUDIO_WAIT,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY].includes(row.error))return waitText(row.error);
   if(row.status==='failed'&&[NO_SPEECH,SPARSE,PARTIAL,SAVE_NOTE].includes(row.error))return row.error;
   if(row.status==='failed')return row.audio_bytes>0||row.audio_store==='buffer'||row.audio_store==='drive'?'没转成文字，音频已存好':'还没传上去';
   if(row.mode==='note'&&row.status==='done')return row.note_entry_id?'已存进碎碎念':'已转成文字';
@@ -153,7 +153,7 @@ function view(row,segments,detail,folders) {
   if(detail&&row.organized) {try {organized=JSON.parse(row.organized);} catch {organized=null;}}
   const item={
     id:row.id,mode:row.mode,source:row.source,title:row.title||'',started_at:row.started_at,duration_ms:row.duration_ms||0,
-    business_day:row.business_day,day_basis:row.day_basis,status:row.status,error:row.error||'',attempts:row.attempts||0,
+    business_day:row.business_day,day_basis:row.day_basis,status:row.status,error:waitText(row.error)||'',attempts:row.attempts||0,
     confirmation:row.error===SAVE_NOTE?'save-note':row.error===SPARSE?'content':row.error===PARTIAL?'partial':null,
     note_entry_id:row.note_entry_id||null,audio_store:row.audio_store||'none',audio_type:row.audio_type||null,
     audio_bytes:row.audio_bytes||0,drive_state:row.drive_state||'none',drive_path:row.drive_path||null,
@@ -164,7 +164,7 @@ function view(row,segments,detail,folders) {
   if(folders?.has(row.id))item.archive_id=folders.get(row.id);
   if(!detail)return item;
   return {...item,transcript:row.transcript||'',organized,markdown:markdownOf(organized),
-    segments:segments.map(seg=>({seq:seg.seq,start_ms:seg.start_ms||0,duration_ms:seg.duration_ms||0,status:seg.status,transcript:seg.transcript||'',error:seg.error||''}))};
+    segments:segments.map(seg=>({seq:seg.seq,start_ms:seg.start_ms||0,duration_ms:seg.duration_ms||0,status:seg.status,transcript:seg.transcript||'',error:waitText(seg.error)||''}))};
 }
 // 给已归档的录音附上归档目录编号。原生录课按 drive_path 验收，不需要它，也不为它多查。
 async function recordingFolders(db,request,owner,rows,env) {
@@ -450,7 +450,7 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
   // 等免费额度没有真转，这次不算在三次里（同一条语句里还回去，迟到的旧请求照样对不上次数）。
   const saved=await db.prepare(`UPDATE matrix_recording_segments SET status=?,transcript=?,model=?,error=?,updated_at=?,attempts=attempts-?
     WHERE recording_id=? AND seq=? AND status='transcribing' AND attempts=?`)
-    .bind(status,transcript||null,model,error,Date.now(),FREE_WAITS.includes(error)?1:0,row.id,seg.seq,seg.claimedAttempts).run();
+    .bind(status,transcript||null,model,error,Date.now(),unattempted(error)?1:0,row.id,seg.seq,seg.claimedAttempts).run();
   // 旧转写结果没有写进分段（已经有更新的一次接手）：不能拿它去汇总整条，原生课堂和网页都一样。
   if(saved.meta.changes===0)return null;
   return {status,transcript,model,error};
@@ -531,7 +531,7 @@ async function finishRecording(db,request,env,origin,owner,loaded) {
 }
 function finishReceipt({row,segments},detail) {
   if(detail)return json(view(row,segments,true));
-  return json({id:row.id,status:row.status,status_label:recordingStatusLabel(row,segments.length),error:row.error||''});
+  return json({id:row.id,status:row.status,status_label:recordingStatusLabel(row,segments.length),error:waitText(row.error)||''});
 }
 async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm=false,segments,write,seal=false,manual=false}={}) {
   if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
@@ -544,6 +544,7 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   const pending=segments.some(seg=>['recording','transcribing'].includes(seg.status));
   const failed=segments.find(seg=>seg.status==='failed');
   let error=failed?.error||null;
+  if(row.mode==='long'&&segments.some(seg=>seg.error===AUDIO_WAIT))error=AUDIO_WAIT;
   // 长录音有一段转坏满三次（等额度的不算）：整条停在能点重试的失败，已转好的段和原声都留着，后台不再自动转。
   if(row.mode==='long'&&segments.some(exhaustedSegment))error=LECTURE_TRANSCRIBE_RETRY;
   if(!error&&!pending&&!transcript) {
@@ -594,7 +595,8 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   }
   return finishLong(db,request,env,origin,owner,row,segments,transcript,heard,false,{manual});
 }
-const exhaustedSegment=seg=>seg.status==='failed'&&!FREE_WAITS.includes(seg.error)&&seg.attempts>=3;
+const unattempted=error=>error===AUDIO_WAIT||FREE_WAITS.includes(error);
+const exhaustedSegment=seg=>seg.status==='failed'&&!unattempted(seg.error)&&seg.attempts>=3;
 // 收尾请求最多接着整理两分半；剩下的存好进度，交给重试和后台。
 const ORGANIZE_MS=150_000;
 async function finishLong(db,request,env,origin,owner,row,segments,transcript,heard,prepared,{until,manual=false}={}) {
@@ -728,9 +730,18 @@ async function expireNoteAudio(db,env,owner) {
   }
 }
 async function listRecordings(db,request,env,origin,owner) {
+  const url=new URL(request.url);
+  // 列表只刷新一张长录音卡片时，不扫整月、不传逐字稿。
+  const progress=url.searchParams.get('progress');
+  if(progress&&url.searchParams.get('mode')==='long'&&uuid.test(progress)) {
+    const row=await db.prepare(`SELECT id,mode,status,error,updated_at,
+      CASE WHEN json_valid(organized) THEN json_extract(organized,'$.next') END AS next,
+      (SELECT count(*) FROM matrix_recording_segments WHERE recording_id=r.id AND status='done') AS completed
+      FROM matrix_recordings r WHERE id=? AND user_id=? AND mode='long' AND deleted_at IS NULL`).bind(progress,owner).first();
+    return json({items:row?[{...row,error:waitText(row.error),status_label:recordingStatusLabel(row)}]:[]});
+  }
   await purgeOld(db,env,owner);
   await expireNoteAudio(db,env,owner);
-  const url=new URL(request.url);
   const mode=url.searchParams.get('mode')||'';
   const q=(url.searchParams.get('q')||'').trim();
   const before=url.searchParams.get('before')||'';
@@ -1182,11 +1193,7 @@ export async function handleRecordings(db,request,route,env,origin) {
     const saved=await load(db,owner,id);
     return linkedDetail(db,request,owner,env,saved);
   }
-  if(one&&request.method==='GET') {
-    const response=await linkedDetail(db,request,owner,env,loaded);
-    // 录音页开着、长录音在等后台时，页面每分钟带 ?step=1 看一下这一条：回完以后后台接着推一步（只读这一条，比读列表省）。
-    return loaded.row.mode==='long'&&new URL(request.url).searchParams.get('step')==='1'?longStep(response):response;
-  }
+  if(one&&request.method==='GET')return linkedDetail(db,request,owner,env,loaded);
   if(one&&request.method==='PATCH') {
     const input=await bodyFor(request);
     keysOf(input,['version','title','business_day','note_entry_id']);
@@ -1228,7 +1235,7 @@ export async function handleRecordings(db,request,route,env,origin) {
 }
 
 // ---- 长录音在后台接着转、接着整理 ----
-// 回完长录音列表、长录音的收尾和重试、美服取待归档清单以后顺手做一步，页面不用等（日记页、随手记的列表不推）。
+// 回完长录音列表、长录音的收尾和重试以后顺手做一步，页面不用等（日记页、随手记的列表不推）。
 // 一步最多一次模型调用：补转一段，或者整理一块（免费版一次请求只有 10 毫秒 CPU，读原声、打包都算在里面）。
 // 开关没开时一次库也不读；今天剩下的额度不够下一步的上界，就只读记账、找活、看分段，不读原声，等北京时间早上 8 点刷新。
 // 被运行时掐断的那次也算一次（转写先记次数再调，整理先存「第几次试」再调），三次后停在能点重试的失败，原声都留着。
@@ -1239,21 +1246,25 @@ const QUEUE_DAYS=14,QUEUE_IDLE_MS=20000;
 const HELD=Object.freeze([NO_SPEECH,SPARSE,PARTIAL,SAVE_NOTE,LECTURE_SUMMARY_RETRY,'没有文字可以整理']);
 async function nextLong(db,owner,now) {
   const staleAt=now-RETRY_GAP_MS,seg='SELECT 1 FROM matrix_recording_segments s WHERE s.recording_id=r.id AND ';
+  const waits=FREE_WAITS.map(()=>'?').join(',');
   return db.prepare(`SELECT r.*,${lectureColumns} FROM matrix_recordings r ${lectureJoin}
     WHERE r.user_id=? AND r.mode='long' AND r.deleted_at IS NULL AND (l.recording_id IS NULL OR l.final_count IS NOT NULL)
+    AND coalesce(r.error,'')<>?
     AND (r.updated_at>? OR l.recording_id IS NOT NULL OR r.status NOT IN ('recording','transcribing')) AND (
       r.status='organizing' AND (r.error=? AND r.updated_at<? OR r.updated_at<?)
-      OR r.status IN ('failed','recording','transcribing') AND EXISTS (${seg}(
-        s.status='failed' AND (s.error IN (?,?) OR s.attempts<3 AND (s.updated_at<? OR s.error=?)) OR s.status='transcribing' AND s.updated_at<?))
+      OR r.status IN ('failed','recording','transcribing')
+        AND NOT EXISTS (${seg}s.status='failed' AND s.attempts>=3 AND coalesce(s.error,'') NOT IN (${waits},?))
+        AND EXISTS (${seg}(
+        s.status='failed' AND (s.error IN (${waits}) OR coalesce(s.error,'')<>? AND s.attempts<3 AND (s.updated_at<? OR s.error=?)) OR s.status='transcribing' AND s.updated_at<?))
       OR r.status='failed' AND coalesce(r.error,'') NOT IN (?,?,?,?,?,?) AND NOT EXISTS (${seg}s.status<>'done')
       OR (r.status='failed' OR l.recording_id IS NOT NULL AND r.status IN ('recording','transcribing')) AND coalesce(r.error,'')<>?
-        AND EXISTS (${seg}s.status='failed' AND coalesce(s.error,'') NOT IN (?,?) AND s.attempts>=3)
+        AND EXISTS (${seg}s.status='failed' AND coalesce(s.error,'') NOT IN (${waits},?) AND s.attempts>=3)
         AND NOT EXISTS (${seg}s.status IN ('recording','transcribing'))
     ) ORDER BY r.updated_at LIMIT 1`)
-    .bind(owner,now-QUEUE_DAYS*DAY_MS,READY,now-QUEUE_IDLE_MS,staleAt,...FREE_WAITS,staleAt,STALE,staleAt,...HELD,
-      LECTURE_TRANSCRIBE_RETRY,...FREE_WAITS).first();
+    .bind(owner,AUDIO_WAIT,now-QUEUE_DAYS*DAY_MS,READY,now-QUEUE_IDLE_MS,staleAt,...FREE_WAITS,AUDIO_WAIT,...FREE_WAITS,AUDIO_WAIT,staleAt,STALE,staleAt,...HELD,
+      LECTURE_TRANSCRIBE_RETRY,...FREE_WAITS,AUDIO_WAIT).first();
 }
-// 做一步。left 是今天还剩的额度：按分段记下的时长、下一块的字数先估一下，不够就不去领、不读原声。
+// 做一步。left 是今天还剩的额度：按分段上限、下一块的字节数先估一下，不够就不去领、不读原声。
 async function advanceLong(db,env,owner,row,left) {
   const now=Date.now(),staleAt=now-RETRY_GAP_MS;
   let segments=await segmentsOf(db,row.id);
@@ -1262,16 +1273,16 @@ async function advanceLong(db,env,owner,row,left) {
       .bind(STALE,now,row.id,staleAt).run();
     segments=segments.map(seg=>seg.status==='transcribing'&&seg.updated_at<staleAt?{...seg,status:'failed',error:STALE,updated_at:now}:seg);
   }
-  const seg=segments.find(item=>item.status==='failed'&&(FREE_WAITS.includes(item.error)||item.attempts<3&&(item.updated_at<staleAt||item.error===STALE)));
+  const seg=segments.some(exhaustedSegment)?null:segments.find(item=>item.status==='failed'&&item.error!==AUDIO_WAIT&&(FREE_WAITS.includes(item.error)||item.attempts<3&&(item.updated_at<staleAt||item.error===STALE)));
   if(seg) {
-    if(left<segmentNeed(seg))return;
+    if(left<SEGMENT_RESERVE)return;
     // 等额度的不算次数，照样领得到；转坏过三次的留给本人点重试。
     const wait=FREE_WAITS.includes(seg.error),claim=await claimSegment(db,row.id,seg.seq,{manual:wait});
     if(!claim)return;
     const audio=await requireAudioStore(env);
     const settled=await settleSegment(db,env,owner,row,{...seg,claimedAttempts:claim},()=>audio.get(seg.audio_key,seg.bytes),row.audio_type);
     if(!settled)return;
-    segments=segments.map(item=>item.seq===seg.seq?{...item,...settled,attempts:claim-(FREE_WAITS.includes(settled.error)?1:0)}:item);
+    segments=segments.map(item=>item.seq===seg.seq?{...item,...settled,attempts:claim-(unattempted(settled.error)?1:0)}:item);
   } else if(row.status==='organizing') {
     let progress=null;
     try {progress=JSON.parse(row.organized||'null');} catch {progress=null;}
@@ -1284,11 +1295,14 @@ async function advanceLong(db,env,owner,row,left) {
   if(!row.lecture&&['recording','transcribing'].includes(row.status)||row.status==='organizing')return;
   if(segments.some(item=>['recording','transcribing'].includes(item.status)))return;
   const failed=segments.find(item=>item.status==='failed');
-  if(failed&&row.status==='failed'&&row.error===(segments.some(exhaustedSegment)?LECTURE_TRANSCRIBE_RETRY:failed.error))return;
+  if(failed&&row.status==='failed'&&row.error===(segments.some(exhaustedSegment)?LECTURE_TRANSCRIBE_RETRY:
+    segments.some(item=>item.error===AUDIO_WAIT)?AUDIO_WAIT:failed.error))return;
   await summarizeSegments(db,null,env,null,owner,row,true,{segments,write:apply=>systemWrite(db,apply),seal:true});
 }
 export async function runLongQueue(db,env) {
   if(env.RECORDING_LIBRARY!=='1'||!freeReady(env)||!audioStoreFor(env))return;
+  // waitUntil 接收的是已经开始执行的 Promise。先让出这一轮，避免第一条 D1 查询抢在列表响应前。
+  await new Promise(resolve=>setTimeout(resolve,0));
   const left=await freeBudgetLeft(db,env);
   if(left<100)return;
   await ensureRecordingSchema(db);

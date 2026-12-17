@@ -10,3 +10,4 @@ export const RECORDING_PART_BYTES = 64 * 1024;
 // 前面有小钟、后面有 ↻，话尽量短：手机上一行放得下。
 export const FREE_WAIT = '原声已保留，等待免费额度';
 export const FREE_TOMORROW = '每天早上 8 点刷新后自动接着转';
+export const AUDIO_WAIT = '原声已保留，等待核对时长';

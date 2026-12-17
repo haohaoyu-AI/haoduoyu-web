@@ -16332,7 +16332,7 @@ var init_diary_controller = __esm({
 });
 
 // shared/recording-level.mjs
-var SILENCE_RMS, NO_SPEECH, RECORDING_PART_BYTES, FREE_WAIT, FREE_TOMORROW;
+var SILENCE_RMS, NO_SPEECH, RECORDING_PART_BYTES, FREE_WAIT, FREE_TOMORROW, AUDIO_WAIT;
 var init_recording_level = __esm({
   "shared/recording-level.mjs"() {
     SILENCE_RMS = 2e-3;
@@ -16340,6 +16340,7 @@ var init_recording_level = __esm({
     RECORDING_PART_BYTES = 64 * 1024;
     FREE_WAIT = "原声已保留，等待免费额度";
     FREE_TOMORROW = "每天早上 8 点刷新后自动接着转";
+    AUDIO_WAIT = "原声已保留，等待核对时长";
   }
 });
 
@@ -16475,7 +16476,7 @@ __export(recording_library_exports, {
   install: () => install
 });
 function rlRotateAfter(session) {
-  if (session.mode !== "pick" || !session.seq) return SEGMENT_MS;
+  if (session.mode !== "long" && (session.mode !== "pick" || !session.seq)) return SEGMENT_MS;
   const left = Math.max(0, LIMITS.pick - elapsed2(session));
   return Math.max(RL_PICK_SEGMENT_MS, Math.ceil(left / Math.max(1, RL_PICK_FILES - session.seq)));
 }
@@ -17234,8 +17235,10 @@ async function rlPollStep(id2) {
   }
   rlPoll.count++;
   try {
-    const detail = await api("/recordings/" + id2 + "?step=1", { headers: authHeaders(), cache: "no-store" });
-    const seen = [detail.status, detail.error, detail.organized?.next, ...(detail.segments || []).map((seg) => seg.status)].join();
+    const list2 = await api("/recordings?mode=long&progress=" + id2, { headers: authHeaders(), cache: "no-store" });
+    const detail = list2.items?.[0];
+    if (!detail) return;
+    const seen = [detail.status, detail.error, detail.next, detail.completed].join();
     rlPoll.idle = rlPoll.id === id2 && rlPoll.seen === seen ? rlPoll.idle + 1 : 0;
     Object.assign(rlPoll, { id: id2, seen });
     const item = ui.days.flatMap((day11) => day11.items || []).find((row) => row.id === id2);
@@ -19662,7 +19665,7 @@ var init_recording_library = __esm({
     recordingOwner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id, state.me?.publicBusiness]);
     lecture = null, phoneRows = [], openingLecture = false;
     fishSince = /* @__PURE__ */ new Map();
-    rlQuotaWait = (item) => item?.status === "failed" && [FREE_WAIT, FREE_TOMORROW].includes(item.error);
+    rlQuotaWait = (item) => item?.status === "failed" && [FREE_WAIT, FREE_TOMORROW, AUDIO_WAIT].includes(item.error);
     rlResumeHtml = (item) => rlQuotaWait(item) && item.mode === "long" && !item.deleted_at && !item.readOnly && !phoneRow(item.id) ? `<button class="btn text rl-resume" type="button" data-rl-action="retry" data-id="${esc(item.id)}" aria-label="现在接着转" title="现在接着转">${icon2("retry", 14, 2.4)}</button>` : "";
     tabbed = (detail) => detail.readOnly;
     rlLong = (detail) => detail.mode === "long" && !detail.readOnly;
