@@ -21,7 +21,7 @@ const pendingReasons = {
   twoVersions: '点发送后又改过，两版都没存上；↻ 两版都另存成今天的',
   sent: '点发送时那版没存上；↻ 另存成今天的一条',
   labels: '字已在网站上，标签对不上；不需要就删掉',
-  empty: '字删光了没发；不需要就删掉',
+  empty: '字是空的；不需要就删掉',
   queued: '等离线同步传完',
   inUse: '这条正在编辑，改完再看',
   large: '超过 64KB，网站存不下',
@@ -29,7 +29,8 @@ const pendingReasons = {
 };
 // 这几种原因下 ↻ 没有能做的（只能等，或由主人删）。
 const pendingNoRetry = new Set(['labels', 'empty', 'queued', 'inUse', 'large']);
-let pendingDeps = null, pendingStatuses = new Map(), pendingChecked = '', pendingLastRun = {identity: '', at: 0};
+// pendingChecking：正在核对的身份（「待上传」先出来，写着「核对中」）；pendingChecked：核对完过一轮的身份。
+let pendingDeps = null, pendingStatuses = new Map(), pendingChecked = '', pendingChecking = '', pendingLastRun = {identity: '', at: 0};
 let pendingRunning = null, pendingTimer = 0, pendingForceNext = false;
 let pendingConfirmKey = '', pendingBusyKey = '', pendingBusyText = '', pendingMessage = '', pendingShown = [];
 // identity()：当前身份；actor()：联网核实过的身份指纹（核不了给空）；inUse(id)：这一页正在改这条；
@@ -103,6 +104,8 @@ export function runDraftCleanup(force = false) {
   if (!force && pendingLastRun.identity === identity && Date.now() - pendingLastRun.at < DRAFT_AUTO_GAP_MS) return paintPendingDrafts();
   pendingRunning = (async () => {
     const active = () => identity === pendingDeps.identity();
+    pendingChecking = identity;
+    void paintPendingDrafts();
     try {
       await pendingRunLock(async () => {
         const ready = await preparePendingRun(offline, identity);
@@ -121,6 +124,7 @@ export function runDraftCleanup(force = false) {
     } catch { /* 读不到本机或网站：备份原样留着，下次再看 */ }
     finally {
       if (active()) pendingChecked = identity;
+      pendingChecking = '';
       pendingRunning = null;
       void paintPendingDrafts();
     }
@@ -131,7 +135,8 @@ export const pendingDraftShown = id => pendingShown.some(group => group.row.id =
 const pendingStatusOf = group => group.records.map(record => pendingStatuses.get(record.key)).find(Boolean);
 function pendingWhy(group, status) {
   if (pendingBusyKey === group.key) return pendingBusyText;
-  return status ? pendingReasons[status.reason] || status.message || '没传上，可以再试一次' : '';
+  if (status) return pendingReasons[status.reason] || status.message || '没传上，可以再试一次';
+  return pendingChecking && pendingChecking === pendingDeps?.identity() ? '核对中…' : '';
 }
 function pendingButton(attr, label, name) {
   const node = document.createElement('button');
@@ -159,7 +164,7 @@ function pendingTexts(group, status) {
   return (shown.length ? shown : [{tag: 'draft', text: group.row.draft || ''}]).map(version => {
     const node = document.createElement('p');
     node.className = 'notes-pending-text';
-    node.textContent = (version.tag === 'sent' ? '点发送时：' : '') + (version.text || '（字删光了）');
+    node.textContent = (version.tag === 'sent' ? '点发送时：' : '') + (version.text || '（没有字）');
     return node;
   });
 }
@@ -172,7 +177,7 @@ function pendingItemNode(group) {
   reason.className = 'notes-pending-why'; reason.textContent = pendingWhy(group, status);
   head.append(when, reason);
   item.append(head, ...pendingTexts(group, status));
-  if (status?.reason === 'labels') {
+  if (status?.reason === 'labels' || status?.reason === 'empty' && row.labels?.length) {
     const labels = document.createElement('p');
     labels.className = 'notes-pending-text';
     labels.textContent = row.labels?.length ? '手机里这份的标签：' + row.labels.join(' · ') : '手机里这份没有标签';
@@ -202,7 +207,7 @@ function pendingBox(root) {
 }
 export async function paintPendingDrafts() {
   const offline = getOfflineRuntime(), identity = pendingDeps?.identity();
-  if (!offline?.state.scope || !identity || pendingChecked !== identity || !pendingDeps.root()) return;
+  if (!offline?.state.scope || !identity || pendingChecked !== identity && pendingChecking !== identity || !pendingDeps.root()) return;
   let dead;
   try { ({dead} = await deadDraftRecords(offline)); } catch { return; }
   const root = pendingDeps.root();
@@ -211,7 +216,7 @@ export async function paintPendingDrafts() {
   if (!pendingShown.length) { root.querySelector('#notes-pending')?.remove(); pendingConfirmKey = ''; pendingMessage = ''; return; }
   const box = pendingBox(root);
   box.querySelector('summary').innerHTML = icon('cloud', 16) + '<span></span>';
-  box.querySelector('summary span').textContent = pendingShown.length + ' 条待上传';
+  box.querySelector('summary span').textContent = pendingShown.length + ' 条待上传' + (pendingChecking === identity ? ' · 核对中…' : '');
   box.querySelector('.notes-pending-status').textContent = pendingMessage;
   paintPendingList(box);
 }
@@ -224,7 +229,7 @@ async function retryPendingGroup(group) {
   const keys = new Set(ready.dead.map(record => record.key)), records = group.records.filter(record => keys.has(record.key));
   if (!records.length) { pendingMessage = '这份刚变过，请再看一眼。'; return; }
   const active = () => identity === pendingDeps.identity(), expected = pendingStatusOf(group)?.reason || '';
-  const result = await retryRetainedDraft(pendingDraftIo(offline, active, new Set(), records), records, expected);
+  const result = await retryRetainedDraft(pendingDraftIo(offline, active, new Set(), ready.dead), records, expected);
   if (!active()) return;
   for (const record of records) pendingStatuses.delete(record.key);
   for (const [key, status] of result.statuses) pendingStatuses.set(key, status);
