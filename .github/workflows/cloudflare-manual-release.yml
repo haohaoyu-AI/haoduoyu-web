@@ -162,6 +162,7 @@ jobs:
     container: mcr.microsoft.com/playwright:v1.56.0-noble@sha256:35246d87a7c88ea9b771c65d33171b2611b02a8253b4b12ce6f94376c55f99f2
     outputs:
       required: ${{ steps.touch.outputs.required }}
+      receipt314: ${{ steps.isolated.outputs.receipt314 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -184,9 +185,12 @@ jobs:
           if [[ "$TARGET_COMMIT" == 0a2e60a0f73be1ad6729390d4c63667a5efe67eb ]]; then
             test "$EXPECTED_BASE" = 75e6b3c1-37d0-42a0-9fce-5dc2a1c12762
             test "$CANDIDATE" = 1918ef86-02df-47e0-a91b-1432d09f58fd
+            test "$(git rev-parse "$TARGET_COMMIT^{tree}")" = 9fef78394bad8759f931402f5a509548a352ff67
             echo "required=true" >> "$GITHUB_OUTPUT"
+            echo "isolated=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          [[ "$CANDIDATE" != 1918ef86* ]]
           # Direct promotion is scoped to the approved source and current 100% version.
           # #345 has the same web client as 95. Only promote from that exact deployment.
           if [[ "$TARGET_COMMIT" == 716a5765fbb67f365702e63ddd661026d7e48343 && "$EXPECTED_BASE" == 4cdd41e3-591b-4ece-8136-975a8954884e ]]; then
@@ -204,8 +208,33 @@ jobs:
             test "$result" -eq 1 || exit "$result"
             echo "required=false" >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: steps.touch.outputs.isolated == 'true'
+        with:
+          node-version: '24'
+      - name: Build and verify the isolated 314 candidate
+        if: steps.touch.outputs.isolated == 'true'
+        id: isolated
+        shell: bash
+        env:
+          TARGET_COMMIT: ${{ inputs.target_commit }}
+          EXPECTED_CURRENT_VERSION: ${{ inputs.expected_current_version }}
+          UPLOADED_VERSION: ${{ inputs.uploaded_version }}
+          LOCAL_UPLOAD_STOPPED: ${{ inputs.local_upload_stopped }}
+          RUN_REGRESSION_TESTS: ${{ inputs.run_regression_tests }}
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$LOCAL_UPLOAD_STOPPED" = true
+          git worktree add --detach "$RUNNER_TEMP/source" "$TARGET_COMMIT"
+          cd "$RUNNER_TEMP/source"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/frontend-build.mjs --check
+          npm run build
+          npm run check:artifacts
+          npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
+          NODE_PATH="$PWD/tests/pwa-browser/node_modules" node "$GITHUB_WORKSPACE/.github/scripts/preview-314.mjs"
       - name: Check preview configuration
-        if: steps.touch.outputs.required == 'true'
+        if: steps.touch.outputs.required == 'true' && steps.touch.outputs.isolated != 'true'
         shell: bash
         env:
           PREVIEW_SUBDOMAIN: ${{ secrets.PWA_PREVIEW_SUBDOMAIN }}
@@ -215,10 +244,10 @@ jobs:
             exit 1
           fi
       - name: Install the locked browser client
-        if: steps.touch.outputs.required == 'true' && inputs.uploaded_version != ''
+        if: steps.touch.outputs.required == 'true' && steps.touch.outputs.isolated != 'true' && inputs.uploaded_version != ''
         run: npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
       - name: Check the exact uploaded shell on an isolated runner
-        if: steps.touch.outputs.required == 'true' && inputs.uploaded_version != ''
+        if: steps.touch.outputs.required == 'true' && steps.touch.outputs.isolated != 'true' && inputs.uploaded_version != ''
         env:
           TARGET_COMMIT: ${{ inputs.target_commit }}
           UPLOADED_VERSION: ${{ inputs.uploaded_version }}
@@ -233,6 +262,9 @@ jobs:
     timeout-minutes: 10
     environment: cloudflare-production
     env:
+      PREVIEW_REQUIRED: ${{ needs.preview.outputs.required }}
+      PREVIEW_314_RECEIPT: ${{ needs.preview.outputs.receipt314 }}
+      RUN_REGRESSION_TESTS: ${{ inputs.run_regression_tests }}
       TARGET_COMMIT: ${{ inputs.target_commit }}
       EXPECTED_CURRENT_VERSION: ${{ inputs.expected_current_version }}
       LOCAL_UPLOAD_STOPPED: ${{ inputs.local_upload_stopped }}
