@@ -12,7 +12,7 @@ import {dropReadCopies} from './forget.mjs';
 import {createMemoOfflineAdapter, memoRoute} from './memos.mjs';
 import {MAX_TIMER_DELAY, retryUntil} from '../core/retry-after.mjs';
 import {answeredFromPhone, siteAnswered} from '../core/page-reads.mjs';
-import {siteLoginOfflineAllowed, siteLoginSeen} from '../core/site-login-local.mjs';
+import {siteLoginAnswered, siteLoginOfflineAllowed, siteLoginSeen} from '../core/site-login-local.mjs';
 
 export const OFFLINE_FEATURES = Object.freeze({todos: true, notes: true, memos: true, snapshotV2: true, labelsV1: true});
 const scopePattern = /^[a-f0-9]{64}$/;
@@ -274,6 +274,7 @@ function identityActions(context) {
       scopeAnswer.catch(() => {});
       const me = await meAnswer;
       liveIdentity = safeIdentity(me);
+      siteLoginAnswered(me);
       let index;
       try {
         index = await scopeAnswer;

@@ -3,7 +3,7 @@ import { lectureCommand, hasLectureBridge, guardPanelTap } from './native-lectur
 import { RECORDING_PART_BYTES, SILENCE_RMS } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
 import { takeStatus, watchMicrophone } from './recording-watch.mjs';
-import { api, apiNetwork } from './core/api.mjs';
+import { api, apiNetwork, siteLoginLost } from './core/api.mjs';
 import { isRequestAbort } from './core/requests.mjs';
 import { parseRetryAfter } from './core/retry-after.mjs';
 import { announceSlow, archiveCategory, archiveMarkdown, archiveRows, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
@@ -1374,7 +1374,7 @@ function registerTake(session) {
     noteLimit(error);
     session.registerAt = Date.now() + Math.max(REGISTER_AGAIN_MS, limitLeft());
     if (unreachable(error) || isRequestAbort(error)) session.offline = true;
-    else if (error?.status !== 429) {
+    else if (error?.status !== 429 && error?.status !== 401) { // 401：登录没了，原声留着，登录回来再登记（loginKeepTake）
       session.registerAt = Infinity; session.refused = error;
       toast((error.message || '网站暂时不收这条录音') + '。录音照常，原声留在这台设备上。', true);
     }
@@ -1795,6 +1795,51 @@ async function discardRecording() {
   if (gone) { toast('这条没留。'); return; }
   toast(await marked ? '没删掉，录音还在这台设备上，下次打开会再删。' : '没删掉，录音还在这台设备上，下次打开会再问一次。', true);
 }
+/** 登录没了（recording-hooks 的 loginKeepRecordings）：正在录的这一条停下，最后这一截按开录时的身份写进手机，
+ *  不传、不收尾、不问种类；已经切下、正在存的几段也等它们落进手机（正在传的不等，传之前已经存好了）。
+ *  重新登录同一个人后照「App 被收掉重开」那样补：还没选种类的再问一次，日记、长录音补传完再收尾，随手记整条补登记、补传。 */
+async function loginKeepTake(owner = '') {
+  const kept = await loginStopTake();
+  if (kept || !owner) return kept;
+  // 正在交的（点了结束、最后一段或收尾还在路上）和早先没传完的：都在手机里，登录回来照样补传。
+  const rows = await loginOutboxRows().catch(() => []);
+  return rows.some(row => (!row.owner || row.owner === owner) && !row.drop && !row.refused);
+}
+async function loginOutboxRows() {
+  const db = await outbox();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction('pending', 'readonly').objectStore('pending').getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+    });
+  } finally { db.close(); }
+}
+async function loginStopTake() {
+  const session = rec;
+  if (!session || session.stopped) return false;
+  session.stopped = true;
+  clearTimeout(session.rotate); clearTimeout(session.limit); clearInterval(session.tick);
+  try { await session.rotating; } catch { /* 切段出错：下面照样取出已交付的音频 */ }
+  const blob = await stopRecorder(session), level = session.stopMeter?.() ?? null;
+  session.stream?.getTracks?.().forEach(track => track.stop());
+  session.watch?.stop();
+  void session.wake?.release?.()?.catch?.(() => {});
+  document.getElementById('rl-rec-layer')?.remove();
+  rec = null;
+  try {
+    if (session.opening) return false; // 还没声音进来：没有可留的
+    const timing = sliceSpan(session);
+    if (session.mode === 'note') {
+      // 随手记只有一段：和录着时每 10 秒存的是同一行，这回存整条。
+      await session.keeping;
+      if (blob.size) await outboxPut(sliceRow(session, 1, blob, 0, timing.duration, level));
+    } else await keepTail(session, blob.size ? ++session.seq : 0, blob, timing, level);
+    await Promise.allSettled(session.stores || []);
+    if (session.unsaved.size) await keepUnsaved(session).catch(() => {});
+    return true;
+  } finally { letTakeGo(session); }
+}
 /** 录音库把一条随手记写进了碎碎念（当场存好的、断网后补传上去的都走这里）：碎碎念页马上重读，再贴上面板里先选好的标签。
  *  没贴成就明说，可以在那条上点「编辑」再贴。字要等服务器转（还没有碎碎念编号）的，也明说。 */
 async function labelRecordedNote(noteId, labels = []) {
@@ -1919,6 +1964,7 @@ async function recordingCall(url, options, fallback) {
   }
   const { res, payload } = answer;
   if (res.ok) return payload;
+  if (res.status === 401 && payload?.error?.code === 'LOGIN_REQUIRED') siteLoginLost(); // 先停录、存进手机，再回登录页
   const error = Object.assign(new Error(payload?.error?.message || fallback), {
     code: payload?.error?.code, status: res.status, ...(payload?.error ? {} : { notFromSite: true }),
     ...(res.status === 429 ? { retryAfterMs: parseRetryAfter(res.headers.get('Retry-After') ?? undefined) } : {}),
@@ -1927,14 +1973,16 @@ async function recordingCall(url, options, fallback) {
   throw error;
 }
 function savedOffline(error) {
+  if (error?.status === 401) return Object.assign(new Error('录音已留在这台设备上，重新登录后自动补传。'), { code: error.code, status: 401 });
   if (passing(error)) return Object.assign(new Error('录音已留在这台设备上，联网后会自动补传。'), { code: 'NETWORK_UNAVAILABLE' });
   return error;
 }
 // 过一会儿再试就可能好的：没连上、代理出错、限流、网站还在识别这一段。网站明确不收的（格式不对、已删、和已存的不一样）不算。
+// 401（登录没了、过期了）也不算不收：原声留在这台设备上，重新登录同一个人后照常补传，不标成「网站没收」（2026-12-17）。
 const BUSY_CODES = new Set(['SEGMENT_BUSY', 'AUDIO_INCOMPLETE', 'AUDIO_CACHE_FULL']);
 function passing(error) {
   if (isRequestAbort(error)) return false;
-  return unreachable(error) || [408, 425, 429].includes(error?.status) || BUSY_CODES.has(error?.code) || !(error?.status >= 400);
+  return unreachable(error) || [401, 408, 425, 429].includes(error?.status) || BUSY_CODES.has(error?.code) || !(error?.status >= 400);
 }
 async function transcribeBlob(blob, durationMs) {
   // 刚打开、身份还没核实完时没有登录凭据，先等核实。
@@ -2027,8 +2075,8 @@ const heldVoices = new Map();
 // 本人在这一页删掉的。页面里还拿着的那份音频也不能再传。
 const droppedVoices = new Set();
 const heldTitle = text => clip(text || '随手记', 40);
-async function holdVoice({ id = crypto.randomUUID(), blob, startedAt, durationMs }) {
-  const owner = voiceOwner();
+// owner：开口时的身份（说话按钮带着）。登录在说话中途没了，也按那时的身份存，别人登录后不会拿去传。
+async function holdVoice({ id = crypto.randomUUID(), blob, startedAt, durationMs, owner = voiceOwner() }) {
   if (!owner || !blob?.size) return '';
   const row = { id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs, mode: 'note', title: heldTitle(),
     startedAt, owner, localOnly: true };
@@ -2714,7 +2762,7 @@ async function rename(id) {
 
 export function install() {
   registerRecordingLibrary({ openSheet, startDiary, archiveHeld, holdVoice, linkVoice, releaseVoice, flushVoices: flushOutbox,
-    ensureTab, render, clearHeader });
+    ensureTab, render, clearHeader, keepForLogin: loginKeepTake });
   if (installed || typeof document === 'undefined') return;
   installed = true;
   if (hasLectureBridge()) {

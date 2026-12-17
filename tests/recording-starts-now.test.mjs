@@ -222,7 +222,7 @@ test('刚打开、录音开关还没问到：点「录音」照样能开始；�
 
 test('按住说话：录着约每 10 秒留一份，同一个编号；取消就都拿掉；麦克风被打断先存下', async () => {
   const app = await page({mode: 'note'});
-  app.run(`globalThis.one = {chunks: [new Blob(['一二三'])], identity: notesIdentityNow(), recordingAt: Date.now(), keptAt: Date.now(), startedAt: Date.now()};`);
+  app.run(`globalThis.one = {chunks: [new Blob(['一二三'])], identity: notesIdentityNow(), owner: voiceOwner(), recordingAt: Date.now(), keptAt: Date.now(), startedAt: Date.now()};`);
   app.run('voiceKeepChunks(one)');
   await app.settle();
   assert.equal(app.rows.size, 0, '还没到 10 秒');

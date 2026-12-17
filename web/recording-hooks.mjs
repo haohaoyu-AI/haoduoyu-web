@@ -3,7 +3,8 @@ import { state } from './core/state.mjs';
 
 // 能不能录：网站明确说开着；或这次还没问到，但上次核实过身份时网站说开着（日记页就是跟着它开的）。明确关着才不能。
 export const recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null && state.diaryPage === true;
-export const voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : '';
+// me：默认现在的身份；登录没了那一下身份已经清掉，用清之前的（runtime.loginLost 的 me）。
+export const voiceOwner = (me = state.me) => me?.id ? JSON.stringify([me.id, !!me.publicBusiness]) : '';
 
 const hooks = {
   openSheet() {},
@@ -16,7 +17,18 @@ const hooks = {
   ensureTab() {},
   render() {},
   clearHeader() {},
+  keepForLogin() {},
 };
+// 登录没了（退出、过期、在别处被退出；controller 里的 runtime.loginLost）：正在录的停下，说到这里的原声按开录时的身份
+// 落进这台设备，不传、不收尾、不问种类。重新登录同一个人后照「App 被收掉重开」那样补传（同一编号、同一段号只存一份），
+// 换了人不发。录音库那条（keepForLogin）和说话按钮那条（registerLoginKeepVoice 登记）都在这里等存完。
+let loginKeepVoice = () => {};
+export function registerLoginKeepVoice(keep) { loginKeepVoice = keep; }
+// owner：登录没了之前是谁（voiceOwner，那时身份已经清掉了）。这台还有这个人没传完的录音（刚停下的、早先没传完的），也算留下了。
+export async function loginKeepRecordings(owner = '') {
+  const kept = await Promise.allSettled([() => hooks.keepForLogin(owner), () => loginKeepVoice()].map(keep => Promise.resolve().then(keep)));
+  return kept.some(result => result.status === 'fulfilled' && result.value === true); // 留着没传完的：登录页上说一句
+}
 // 录音面板的「随手记」在 App 里借说话按钮那条路（边说边出字）。按钮装好后在这里登记，面板只经过这一层去开、去停。
 const panelHooks = { available: () => false, start: () => false, stop() {} };
 export function voicePanelHooks() {

@@ -1087,87 +1087,6 @@ var init_popover = __esm({
   }
 });
 
-// web/pages/login.mjs
-function siteLoginLeave() {
-  unbindLecture();
-  resetSessionIndexes();
-  stopActiveVoiceRecording();
-  stopPageEntry();
-  closePopover({ restoreFocus: false });
-  runtime.modalRequestVersion++;
-  runtime.renderVersion++;
-}
-function renderLogin() {
-  siteLoginLeave();
-  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}<form id="login-form" aria-label="登录" method="post" action="/"><div class="form-field"><label for="username">用户名</label>${siteLoginNameInput("username", true)}</div><div class="form-field"><label for="password">密码</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">登录 ${icon(
-    "arrow",
-    15
-  )}</button></form></section></main>`;
-}
-function siteLoginSetupForget() {
-  siteLoginSetupToken = "";
-}
-function renderSiteLoginSetup() {
-  siteLoginLeave();
-  siteLoginSetupToken = /^#[a-f0-9]{64}$/.test(location.hash) ? location.hash.slice(1) : siteLoginSetupToken;
-  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-  const body4 = siteLoginSetupToken ? `<form id="setup-form" aria-label="设置用户名和密码" method="post" action="/"><p class="hint">设一个用户名和密码，以后用它登录。</p><div class="form-field"><label for="setup-username">用户名</label>${siteLoginNameInput("setup-username", true)}</div><div class="form-field"><label for="setup-password">密码</label><input class="input" id="setup-password" name="password" type="password" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位</span></div><div class="form-field"><label for="setup-confirm">再输一次</label><input class="input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">设好，进入 ${icon("arrow", 15)}</button></form>` : `<p role="alert">这个设置链接不完整。请把收到的链接整个复制到浏览器里打开。</p>`;
-  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}${body4}</section></main>`;
-}
-function sessionEnded(loginNeeded = false) {
-  if (siteLoginSetupWanted()) return;
-  unbindLecture();
-  if (loginNeeded) {
-    if (runtime.loginLost) runtime.loginLost();
-    else renderLogin();
-    return;
-  }
-  let tried = false;
-  try {
-    tried = sessionStorage.getItem(SESSION_RETRY) === "1";
-    sessionStorage.setItem(SESSION_RETRY, "1");
-  } catch {
-  }
-  if (!tried && typeof location !== "undefined" && typeof location.reload === "function") {
-    location.reload();
-    return;
-  }
-  renderLogin();
-}
-function sessionStarted() {
-  try {
-    sessionStorage.removeItem(SESSION_RETRY);
-  } catch {
-  }
-}
-function renderInitializationError(message2, onRetry, { status } = {}) {
-  stopPageEntry();
-  closePopover({ restoreFocus: false });
-  runtime.modalRequestVersion++;
-  runtime.renderVersion++;
-  const explanation = status === 429 ? "请求较多，请稍后重试。" : "未能完成连接或读取，请检查网络后重试。";
-  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card" role="alert"><div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">工作台暂时无法打开</h1></div><p>${explanation}</p><p>${e(message2 || "请稍后重试。")}</p><button id="init-retry" class="btn primary" type="button">重新连接</button></section></main>`;
-  $("#init-retry")?.addEventListener("click", onRetry);
-}
-var siteLoginBrand, siteLoginNameInput, siteLoginSetupToken, siteLoginSetupCode, siteLoginSetupWanted, SESSION_RETRY;
-var init_login = __esm({
-  "web/pages/login.mjs"() {
-    init_native_lecture();
-    init_dom();
-    init_session_index_state();
-    init_state();
-    init_entry();
-    init_voice_input();
-    init_popover();
-    siteLoginBrand = () => `<div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">好多鱼工作台</h1></div>`;
-    siteLoginNameInput = (id2, focus2) => `<input class="input" id="${id2}" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required${focus2 ? " autofocus" : ""}>`;
-    siteLoginSetupToken = "";
-    siteLoginSetupCode = () => siteLoginSetupToken;
-    siteLoginSetupWanted = () => new URLSearchParams(location.search).get("page") === "setup";
-    SESSION_RETRY = "haoduoyu.sessionEnded";
-  }
-});
-
 // web/core/site-login-local.mjs
 function siteLoginMarkSeen() {
   if (!siteLoginSeen()) storage.set(SITE_LOGIN_SEEN_KEY, "1");
@@ -1176,6 +1095,44 @@ function siteLoginOfflineAllowed(saved, now = Date.now()) {
   if (!siteLoginSeen()) return true;
   const at = Number(saved?.verified_at);
   return saved?.identity?.login === true && Number.isFinite(at) && at <= now + 6e4 && now - at < SITE_LOGIN_OFFLINE_MS;
+}
+function siteLoginVeil(on, { over = false } = {}) {
+  if (!on && !siteLoginVeiled) return;
+  const app = typeof document === "undefined" ? null : document.getElementById?.("app");
+  if (!app) return;
+  siteLoginVeiled = on;
+  app.style.visibility = on ? "hidden" : "";
+  if (on) app.setAttribute("aria-hidden", "true");
+  else app.removeAttribute("aria-hidden");
+  document.getElementById("site-login-wait")?.remove();
+  if (!on) return;
+  const wait = document.createElement("div");
+  wait.id = "site-login-wait";
+  wait.className = "initial-loading";
+  wait.style.cssText = "position:fixed;inset:0" + (over ? ";z-index:2147483646;background:var(--bg)" : "");
+  wait.innerHTML = '<span class="hdy-wait is-lg" role="status" aria-label="正在读取"></span>';
+  app.before(wait);
+}
+function siteLoginOnAnswer(listener) {
+  siteLoginAnswerListener = listener;
+}
+function siteLoginAnswered(me) {
+  try {
+    siteLoginAnswerListener?.(me);
+  } catch {
+  }
+}
+function siteLoginPassed() {
+  siteLoginAnswered({ siteLoginPassed: true });
+}
+function siteLoginKeptNotice(set) {
+  try {
+    if (set === true) sessionStorage.setItem(SITE_LOGIN_KEPT_KEY, "1");
+    else if (set === false) sessionStorage.removeItem(SITE_LOGIN_KEPT_KEY);
+    return sessionStorage.getItem(SITE_LOGIN_KEPT_KEY) === "1";
+  } catch {
+    return false;
+  }
 }
 function siteLoginTabs() {
   if (siteLoginChannel === void 0) {
@@ -1199,13 +1156,102 @@ function siteLoginListenTabs(callback) {
     if (event.data === "signed-out") callback();
   });
 }
-var SITE_LOGIN_SEEN_KEY, SITE_LOGIN_OFFLINE_MS, siteLoginSeen, siteLoginChannel;
+var SITE_LOGIN_SEEN_KEY, SITE_LOGIN_OFFLINE_MS, siteLoginSeen, siteLoginVeiled, siteLoginAnswerListener, SITE_LOGIN_KEPT_KEY, siteLoginChannel;
 var init_site_login_local = __esm({
   "web/core/site-login-local.mjs"() {
     init_storage();
     SITE_LOGIN_SEEN_KEY = "haoduoyu.site-login.v1";
     SITE_LOGIN_OFFLINE_MS = 7 * 864e5;
     siteLoginSeen = () => storage.get(SITE_LOGIN_SEEN_KEY) === "1";
+    siteLoginVeiled = false;
+    siteLoginAnswerListener = null;
+    SITE_LOGIN_KEPT_KEY = "haoduoyu.site-login.kept";
+  }
+});
+
+// web/pages/login.mjs
+function siteLoginLeave() {
+  unbindLecture();
+  resetSessionIndexes();
+  stopActiveVoiceRecording();
+  stopPageEntry();
+  closePopover({ restoreFocus: false });
+  runtime.modalRequestVersion++;
+  runtime.renderVersion++;
+}
+function renderLogin() {
+  siteLoginLeave();
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}<form id="login-form" aria-label="登录" method="post" action="/"><div class="form-field"><label for="username">用户名</label>${siteLoginNameInput("username", true)}</div><div class="form-field"><label for="password">密码</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">登录 ${icon(
+    "arrow",
+    15
+  )}</button></form>${siteLoginKeptNotice() ? '<p class="hint">没传完的录音留在这台设备上，登录后自动补传。</p>' : ""}</section></main>`;
+  siteLoginVeil(false);
+}
+function siteLoginSetupForget() {
+  siteLoginSetupToken = "";
+}
+function renderSiteLoginSetup() {
+  siteLoginLeave();
+  siteLoginSetupToken = /^#[a-f0-9]{64}$/.test(location.hash) ? location.hash.slice(1) : siteLoginSetupToken;
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  const body4 = siteLoginSetupToken ? `<form id="setup-form" aria-label="设置用户名和密码" method="post" action="/"><p class="hint">设一个用户名和密码，以后用它登录。</p><div class="form-field"><label for="setup-username">用户名</label>${siteLoginNameInput("setup-username", true)}</div><div class="form-field"><label for="setup-password">密码</label><input class="input" id="setup-password" name="password" type="password" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位</span></div><div class="form-field"><label for="setup-confirm">再输一次</label><input class="input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">设好，进入 ${icon("arrow", 15)}</button></form>` : `<p role="alert">这个设置链接不完整。请把收到的链接整个复制到浏览器里打开。</p>`;
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}${body4}</section></main>`;
+  siteLoginVeil(false);
+}
+function sessionEnded(loginNeeded = false, me = null) {
+  if (siteLoginSetupWanted()) return;
+  unbindLecture();
+  if (loginNeeded) {
+    if (runtime.loginLost) runtime.loginLost({ me });
+    else renderLogin();
+    return;
+  }
+  let tried = false;
+  try {
+    tried = sessionStorage.getItem(SESSION_RETRY) === "1";
+    sessionStorage.setItem(SESSION_RETRY, "1");
+  } catch {
+  }
+  if (!tried && typeof location !== "undefined" && typeof location.reload === "function") {
+    location.reload();
+    return;
+  }
+  renderLogin();
+}
+function sessionStarted() {
+  try {
+    sessionStorage.removeItem(SESSION_RETRY);
+  } catch {
+  }
+  siteLoginKeptNotice(false);
+}
+function renderInitializationError(message2, onRetry, { status } = {}) {
+  stopPageEntry();
+  closePopover({ restoreFocus: false });
+  runtime.modalRequestVersion++;
+  runtime.renderVersion++;
+  const explanation = status === 429 ? "请求较多，请稍后重试。" : "未能完成连接或读取，请检查网络后重试。";
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card" role="alert"><div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">工作台暂时无法打开</h1></div><p>${explanation}</p><p>${e(message2 || "请稍后重试。")}</p><button id="init-retry" class="btn primary" type="button">重新连接</button></section></main>`;
+  siteLoginVeil(false);
+  $("#init-retry")?.addEventListener("click", onRetry);
+}
+var siteLoginBrand, siteLoginNameInput, siteLoginSetupToken, siteLoginSetupCode, siteLoginSetupWanted, SESSION_RETRY;
+var init_login = __esm({
+  "web/pages/login.mjs"() {
+    init_native_lecture();
+    init_dom();
+    init_session_index_state();
+    init_state();
+    init_entry();
+    init_voice_input();
+    init_popover();
+    init_site_login_local();
+    siteLoginBrand = () => `<div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">好多鱼工作台</h1></div>`;
+    siteLoginNameInput = (id2, focus2) => `<input class="input" id="${id2}" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required${focus2 ? " autofocus" : ""}>`;
+    siteLoginSetupToken = "";
+    siteLoginSetupCode = () => siteLoginSetupToken;
+    siteLoginSetupWanted = () => new URLSearchParams(location.search).get("page") === "setup";
+    SESSION_RETRY = "haoduoyu.sessionEnded";
   }
 });
 
@@ -6062,6 +6108,7 @@ function identityActions(context) {
       });
       const me = await meAnswer;
       liveIdentity = safeIdentity(me);
+      siteLoginAnswered(me);
       let index;
       try {
         index = await scopeAnswer;
@@ -6994,7 +7041,8 @@ var init_touch_feedback = __esm({
 var api_exports = {};
 __export(api_exports, {
   api: () => api,
-  apiNetwork: () => apiNetwork
+  apiNetwork: () => apiNetwork,
+  siteLoginLost: () => siteLoginLost
 });
 function apiOptions(options3) {
   const opts = { credentials: "same-origin", ...options3, headers: { Accept: "application/json", ...options3.headers || {} } };
@@ -7054,15 +7102,24 @@ async function apiTransport(path, opts, alive) {
     serverDate: response.headers?.get?.("Date") ?? null
   };
 }
+function siteLoginLost() {
+  siteLoginMarkSeen();
+  const me = state.me;
+  if (!me) return;
+  state.me = null;
+  closeModal();
+  sessionEnded(true, me);
+}
 function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedirect = false) {
   const current4 = epoch === runtime.sessionEpoch && identity5 === (state.me?.id ?? null);
   const loginNeeded = response.status === 401 && payload.error?.code === "LOGIN_REQUIRED";
   if (loginNeeded) siteLoginMarkSeen();
   const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
   if (response.status === 401 && path !== "/auth/login" && current4 && !suppressAuthRedirect && !ownerOnly) {
+    const me = state.me;
     state.me = null;
     closeModal();
-    sessionEnded(loginNeeded);
+    sessionEnded(loginNeeded, me);
   }
   const message2 = ownerOnly ? "这个操作只有网站所有者能用。" : payload.error?.message || (response.status === 409 ? "记录已更新，请刷新后重新编辑。" : "操作失败，请稍后重试。");
   const error2 = new Error(message2);
@@ -17966,7 +18023,7 @@ function registerTake(session) {
     noteLimit(error2);
     session.registerAt = Date.now() + Math.max(REGISTER_AGAIN_MS, limitLeft());
     if (unreachable(error2) || isRequestAbort(error2)) session.offline = true;
-    else if (error2?.status !== 429) {
+    else if (error2?.status !== 429 && error2?.status !== 401) {
       session.registerAt = Infinity;
       session.refused = error2;
       toast2((error2.message || "网站暂时不收这条录音") + "。录音照常，原声留在这台设备上。", true);
@@ -18442,6 +18499,57 @@ async function discardRecording() {
   }
   toast2(await marked ? "没删掉，录音还在这台设备上，下次打开会再删。" : "没删掉，录音还在这台设备上，下次打开会再问一次。", true);
 }
+async function loginKeepTake(owner3 = "") {
+  const kept = await loginStopTake();
+  if (kept || !owner3) return kept;
+  const rows2 = await loginOutboxRows().catch(() => []);
+  return rows2.some((row) => (!row.owner || row.owner === owner3) && !row.drop && !row.refused);
+}
+async function loginOutboxRows() {
+  const db = await outbox();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request2 = db.transaction("pending", "readonly").objectStore("pending").getAll();
+      request2.onsuccess = () => resolve(request2.result || []);
+      request2.onerror = () => reject(request2.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+async function loginStopTake() {
+  const session = rec;
+  if (!session || session.stopped) return false;
+  session.stopped = true;
+  clearTimeout(session.rotate);
+  clearTimeout(session.limit);
+  clearInterval(session.tick);
+  try {
+    await session.rotating;
+  } catch {
+  }
+  const blob = await stopRecorder(session), level = session.stopMeter?.() ?? null;
+  session.stream?.getTracks?.().forEach((track) => track.stop());
+  session.watch?.stop();
+  void session.wake?.release?.()?.catch?.(() => {
+  });
+  document.getElementById("rl-rec-layer")?.remove();
+  rec = null;
+  try {
+    if (session.opening) return false;
+    const timing = sliceSpan(session);
+    if (session.mode === "note") {
+      await session.keeping;
+      if (blob.size) await outboxPut(sliceRow(session, 1, blob, 0, timing.duration, level));
+    } else await keepTail(session, blob.size ? ++session.seq : 0, blob, timing, level);
+    await Promise.allSettled(session.stores || []);
+    if (session.unsaved.size) await keepUnsaved(session).catch(() => {
+    });
+    return true;
+  } finally {
+    letTakeGo(session);
+  }
+}
 async function labelRecordedNote(noteId, labels4 = []) {
   let ok = false;
   try {
@@ -18606,6 +18714,7 @@ async function recordingCall(url, options3, fallback) {
   }
   const { res, payload } = answer;
   if (res.ok) return payload;
+  if (res.status === 401 && payload?.error?.code === "LOGIN_REQUIRED") siteLoginLost();
   const error2 = Object.assign(new Error(payload?.error?.message || fallback), {
     code: payload?.error?.code,
     status: res.status,
@@ -18616,12 +18725,13 @@ async function recordingCall(url, options3, fallback) {
   throw error2;
 }
 function savedOffline(error2) {
+  if (error2?.status === 401) return Object.assign(new Error("录音已留在这台设备上，重新登录后自动补传。"), { code: error2.code, status: 401 });
   if (passing(error2)) return Object.assign(new Error("录音已留在这台设备上，联网后会自动补传。"), { code: "NETWORK_UNAVAILABLE" });
   return error2;
 }
 function passing(error2) {
   if (isRequestAbort(error2)) return false;
-  return unreachable(error2) || [408, 425, 429].includes(error2?.status) || BUSY_CODES.has(error2?.code) || !(error2?.status >= 400);
+  return unreachable(error2) || [401, 408, 425, 429].includes(error2?.status) || BUSY_CODES.has(error2?.code) || !(error2?.status >= 400);
 }
 async function transcribeBlob(blob, durationMs) {
   if (!Object.keys(authHeaders()).length) await runtime.booting;
@@ -18721,8 +18831,7 @@ async function uploadOrKeep(session, seq, blob, startMs2, durationMs, level, noS
     toast2(error2.message, true);
   }
 }
-async function holdVoice({ id: id2 = crypto.randomUUID(), blob, startedAt, durationMs }) {
-  const owner3 = voiceOwner();
+async function holdVoice({ id: id2 = crypto.randomUUID(), blob, startedAt, durationMs, owner: owner3 = voiceOwner() }) {
   if (!owner3 || !blob?.size) return "";
   const row = {
     id: id2 + ":1",
@@ -19605,7 +19714,8 @@ function install() {
     flushVoices: flushOutbox,
     ensureTab,
     render,
-    clearHeader
+    clearHeader,
+    keepForLogin: loginKeepTake
   });
   if (installed || typeof document === "undefined") return;
   installed = true;
@@ -19768,6 +19878,13 @@ var init_recording_library = __esm({
 });
 
 // web/recording-hooks.mjs
+function registerLoginKeepVoice(keep) {
+  loginKeepVoice = keep;
+}
+async function loginKeepRecordings(owner3 = "") {
+  const kept = await Promise.allSettled([() => hooks2.keepForLogin(owner3), () => loginKeepVoice()].map((keep) => Promise.resolve().then(keep)));
+  return kept.some((result) => result.status === "fulfilled" && result.value === true);
+}
 function voicePanelHooks() {
   return panelHooks;
 }
@@ -19804,12 +19921,12 @@ function installRecordingLibrary() {
   });
   return loading;
 }
-var recordingOpen, voiceOwner, hooks2, panelHooks, savedNotices, micNotice, loading;
+var recordingOpen, voiceOwner, hooks2, loginKeepVoice, panelHooks, savedNotices, micNotice, loading;
 var init_recording_hooks = __esm({
   "web/recording-hooks.mjs"() {
     init_state();
     recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null && state.diaryPage === true;
-    voiceOwner = () => state.me?.id ? JSON.stringify([state.me.id, !!state.me.publicBusiness]) : "";
+    voiceOwner = (me = state.me) => me?.id ? JSON.stringify([me.id, !!me.publicBusiness]) : "";
     hooks2 = {
       openSheet() {
       },
@@ -19830,7 +19947,11 @@ var init_recording_hooks = __esm({
       render() {
       },
       clearHeader() {
+      },
+      keepForLogin() {
       }
+    };
+    loginKeepVoice = () => {
     };
     panelHooks = { available: () => false, start: () => false, stop() {
     } };
@@ -28969,9 +29090,10 @@ function loadRecordingFlag(initEpoch) {
   return runtime.askRecordings();
 }
 function openFromPhone(freshLogin) {
-  if (siteLoginSeen()) return null;
   const saved = freshLogin ? null : savedSession(), page = openingPage();
   if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
+  const veiled = siteLoginSeen();
+  if (veiled && saved.me?.login !== true) return null;
   Object.assign(state, { me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage, recordingLibrary: state.recordingLibrary || null });
   let open;
   const booting = new Promise((resolve) => {
@@ -28981,8 +29103,10 @@ function openFromPhone(freshLogin) {
   const early = {
     me: saved.me,
     shown: false,
+    confirmed: false,
     show() {
       early.shown = true;
+      if (veiled && !early.confirmed) siteLoginVeil(true);
       readRoute();
       if (page !== "diary") updateRoute();
       renderShell();
@@ -28992,6 +29116,10 @@ function openFromPhone(freshLogin) {
       open();
     }
   };
+  if (veiled) siteLoginOnAnswer((me) => {
+    early.confirmed = me?.siteLoginPassed === true || sameIdentity(early.me, me);
+    if (early.confirmed && early.shown) siteLoginVeil(false);
+  });
   if (!pagesByScope.includes(page)) early.show();
   return early;
 }
@@ -29107,6 +29235,7 @@ async function init({ freshLogin = false } = {}) {
       }
       updateRoute();
       renderShell();
+      siteLoginVeil(false);
     };
     const ready = () => {
       window.dispatchEvent(new Event("haoduoyu:session-ready"));
@@ -29114,6 +29243,7 @@ async function init({ freshLogin = false } = {}) {
       openFocusFromRoute();
     };
     if (kept) {
+      siteLoginVeil(false);
       early.release();
       diarySessionReady();
       void readAgain();
@@ -29157,6 +29287,7 @@ async function init({ freshLogin = false } = {}) {
     }
   } finally {
     early?.release();
+    siteLoginOnAnswer(null);
   }
 }
 var reviewHomeHref, PAGE_HEADERS, phoneScope, renderedScope, foregroundRead, cancelRecordingProbe, localFirstPages, pagesByScope, openingPage, stillUsable;
@@ -29224,16 +29355,23 @@ var init_controller = __esm({
     localFirstPages = ["diary", "todos", "notes", "review"], pagesByScope = ["todos", "notes"];
     openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
     stillUsable = (error2) => error2?.status === 429 || error2?.status >= 500 || error2?.notFromSite === true;
-    runtime.loginLost = async ({ fromTab = false } = {}) => {
-      const painted = Boolean(document.getElementById("page-content"));
+    runtime.loginLost = ({ fromTab = false, me = null } = {}) => runtime.siteLoginLeaving ||= (async () => {
+      const painted = Boolean(document.getElementById("page-content")), who2 = voiceOwner(me || state.me);
       state.me = null;
       closeModal();
+      siteLoginVeil(true, { over: true });
+      const kept = await Promise.race([loginKeepRecordings(who2).catch(() => false), new Promise((resolve) => setTimeout(resolve, 8e3, false))]);
+      if (kept) siteLoginKeptNotice(true);
       if (painted) $("#app").innerHTML = "";
       await siteLoginForgetLocal();
       if (painted && !fromTab) siteLoginTellTabs();
-      if (painted) location.replace("/");
-      else renderLogin();
-    };
+      if (painted) {
+        location.replace("/");
+        return;
+      }
+      runtime.siteLoginLeaving = null;
+      renderLogin();
+    })();
     runtime.loginRefresh = () => {
       if (state.me) void renderPage();
     };
@@ -29246,6 +29384,8 @@ init_sync_status();
 init_retry_after();
 init_state();
 init_local_first();
+init_site_login_local();
+init_api();
 init_page_reads();
 init_controller();
 var ticker = 0;
@@ -29263,9 +29403,11 @@ async function readMarker() {
     throw new Error("offline");
   }
   if (!response.ok) {
+    if (response.status === 401 && (await response.json().catch(() => null))?.error?.code === "LOGIN_REQUIRED") siteLoginLost();
     const wait = response.status === 429 ? retryAfterDelay(parseRetryAfter(response.headers.get("Retry-After"), Date.now())) : 0;
     throw Object.assign(new Error("sync marker " + response.status), { retryAfterMs: wait });
   }
+  siteLoginPassed();
   const revision2 = (await response.json())?.data?.revision;
   if (!Number.isSafeInteger(revision2)) throw new Error("sync marker");
   return revision2;
@@ -30650,6 +30792,7 @@ init_daily_notes_state();
 init_controller();
 init_daily_notes_controller();
 init_recording_hooks();
+init_api();
 init_record_bar();
 init_voice_dock();
 init_touch_feedback();
@@ -31092,6 +31235,8 @@ function voiceStopRecorder(s) {
 function voiceCreateSession() {
   const s = {
     identity: notesIdentityNow(),
+    owner: voiceOwner(),
+    // owner：开口时的身份，原声按它存（登录中途没了也不丢、别人也拿不走）
     startedAt: Date.now(),
     order: [],
     parts: /* @__PURE__ */ new Map(),
@@ -32038,14 +32183,15 @@ function voiceLiveStillOpen(s) {
   return !connection || !["failed", "disconnected", "closed"].includes(connection);
 }
 function voiceKeepChunks(s) {
-  if (s.done || s.keeping || state.recordingLibrary === false || Date.now() - s.keptAt < VOICE_KEEP_MS || s.identity !== notesIdentityNow()) return;
+  if (s.done || s.keeping || state.recordingLibrary === false || Date.now() - s.keptAt < VOICE_KEEP_MS || !s.owner) return;
   s.keptAt = Date.now();
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" });
   s.keeping = Promise.resolve(recordingLibraryHooks().holdVoice({
     id: s.heldId,
     blob,
     startedAt: s.recordingAt,
-    durationMs: voiceDuration(s, s.keptAt)
+    durationMs: voiceDuration(s, s.keptAt),
+    owner: s.owner
   })).then((id2) => {
     if (id2) s.heldId = id2;
   }, () => {
@@ -32233,12 +32379,13 @@ async function voiceHoldAudio(s, endedAt, recorderStopped) {
     return null;
   }
   await recorderStopped;
-  if (!s.chunks?.length || s.identity !== notesIdentityNow()) return null;
+  if (!s.chunks?.length || !s.owner) return null;
   const held2 = {
     id: s.heldId,
     blob: new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" }),
     startedAt: s.recordingAt || s.startedAt,
-    durationMs: voiceDuration(s, endedAt)
+    durationMs: voiceDuration(s, endedAt),
+    owner: s.owner
   };
   held2.id = await recordingLibraryHooks().holdVoice(held2);
   if (!held2.id) await voiceDropKept(s);
@@ -32285,6 +32432,7 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   }
   const payload = await res.json().catch(() => null);
   if (!res.ok) {
+    if (res.status === 401 && payload?.error?.code === "LOGIN_REQUIRED") siteLoginLost();
     const reason = payload?.error?.message;
     throw new Error(typeof reason === "string" && /[㐀-鿿]/u.test(reason) ? reason : "语音识别失败，请稍后重试。");
   }
@@ -32292,6 +32440,25 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   if (typeof text !== "string") throw new Error("语音识别失败，请稍后重试。");
   if (payload?.data?.notice) toast(payload.data.notice, false, true);
   return text.trim();
+}
+async function voiceKeepForLogin() {
+  const s = voiceSession;
+  if (!s) return false;
+  if (s.nativeId) {
+    await voiceFinish(false);
+    return true;
+  }
+  if (s.done) {
+    await s.holding?.catch(() => null);
+    return Boolean(s.holding);
+  }
+  s.done = true;
+  const held2 = await voiceHoldAudio(s, Date.now(), voiceStopRecorder(s)).catch(() => null);
+  voiceStopAll(s);
+  if (voiceSession === s) voiceSession = null;
+  voicePaint();
+  if (held2?.id) await recordingLibraryHooks().releaseVoice(held2.id, { noSpeech: false });
+  return Boolean(held2?.id);
 }
 async function voiceFinish(cancel) {
   if (voiceSession) stopPhonePreview(voiceSession);
@@ -32327,7 +32494,7 @@ async function voiceFinish(cancel) {
   prepareVoiceNote();
   const endedAt = s.stopAt = Date.now();
   const recorderStopped = voiceStopRecorder(s);
-  const holding = voiceHoldAudio(s, endedAt, recorderStopped);
+  const holding = s.holding = voiceHoldAudio(s, endedAt, recorderStopped);
   let text = "";
   try {
     let liveText = s.text();
@@ -32384,7 +32551,8 @@ async function voiceSaveText(text, held2 = null) {
   const session = voiceSession, active6 = () => session?.identity === notesIdentityNow();
   try {
     if (!active6()) {
-      toast("登录状态已变化，本次录音未保存。", true);
+      if (held2?.id) await recordingLibraryHooks().releaseVoice(held2.id, { noSpeech: false });
+      toast(held2?.id ? "登录状态已变化。原声留在这台设备上，重新登录后自动补传。" : "登录状态已变化，本次录音未保存。", true);
       return;
     }
     if (!text) {
@@ -32617,6 +32785,7 @@ function mountAppVoiceButton() {
   voiceButtonEl = button3;
   setVoiceDock(voiceDock, voiceHome);
   registerVoicePanel({ available: () => appVoiceAvailable() && !hasNativeRecording(), start: voicePanelStart, stop: voicePanelStop });
+  registerLoginKeepVoice(voiceKeepForLogin);
   voiceDock(document.querySelector?.("#notes-active-entry:not([hidden]) .note-entry-actions"));
   button3.setAttribute("aria-label", voiceIdleLabel());
   voiceWatchButton(button3);

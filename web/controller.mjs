@@ -21,7 +21,8 @@ import { hasFloatingNoteDraft, loadDailyNotes, notesSyncBusy, paintDailyNotesPag
 import { diaryShell, diarySessionReady, mountDiary, refreshDiary } from "./diary-controller.mjs";
 import { allowBook, forgetBook } from "./diary-book.mjs";
 import { localCopies, withinTime } from "./core/local-first.mjs";
-import { siteLoginListenTabs, siteLoginMarkSeen, siteLoginSeen, siteLoginTellTabs } from "./core/site-login-local.mjs";
+import { siteLoginKeptNotice, siteLoginListenTabs, siteLoginMarkSeen, siteLoginOnAnswer, siteLoginSeen, siteLoginTellTabs, siteLoginVeil }
+  from "./core/site-login-local.mjs";
 import { diaryMetaCopyKey } from "./diary-meta.mjs";
 import { forgetSession, rememberSession, sameIdentity, savedSession } from "./core/saved-session.mjs";
 import { skeleton } from "./ui/components.mjs";
@@ -44,7 +45,7 @@ const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage, prefetchContentReview, syncReviewAccountLinks} from "./review-controller.mjs";
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
-import {recordingLibraryHooks} from "./recording-hooks.mjs";
+import {loginKeepRecordings, recordingLibraryHooks, voiceOwner} from "./recording-hooks.mjs";
 import {loadWidgetTags} from "./pages/widget-tags.mjs";
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
@@ -422,23 +423,32 @@ function loadRecordingFlag(initEpoch) {
 const localFirstPages = ["diary", "todos", "notes", "review"], pagesByScope = ["todos", "notes"];
 const openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
 function openFromPhone(freshLogin) {
-  // 网站要登录以后（这台见过要登录）：先等网站认出是谁再显示内容，不按手机里存的先画（core/site-login-local.mjs）。
-  if (siteLoginSeen()) return null;
   const saved = freshLogin ? null : savedSession(), page = openingPage();
   if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
+  // 网站要登录以后（这台见过要登录）：照样按手机里存的先摆好，但先不露出来，等网站认出是同一个人再露（siteLoginVeil）；
+  // 存的是公开时期的身份就不用（core/site-login-local.mjs）。
+  const veiled = siteLoginSeen();
+  if (veiled && saved.me?.login !== true) return null;
   // 录音开关也还没问到：按「待确认」算，这几秒里说的话照样先在手机里留一份原声。
   Object.assign(state, {me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage, recordingLibrary: state.recordingLibrary || null});
   let open;
   const booting = new Promise(resolve => { open = resolve; });
   runtime.booting = booting;
-  const early = {me: saved.me, shown: false,
+  const early = {me: saved.me, shown: false, confirmed: false,
     show() {
       early.shown = true;
+      if (veiled && !early.confirmed) siteLoginVeil(true);
       readRoute();
       if (page !== "diary") updateRoute();
       renderShell();
     },
     release() { if (runtime.booting === booting) runtime.booting = null; open(); }};
+  // 网站一答「我是谁」、是同一个人就露（不等核对数据范围、存身份那些，见 offline/runtime.mjs）；没答上来或不是这个人照旧藏着。
+  // 只有登录了才答的变化号先答上来也露：网站要登录时只有一个主人，存的又是登录后的身份（上面核对过），答上来就是这个人。
+  if (veiled) siteLoginOnAnswer(me => {
+    early.confirmed = me?.siteLoginPassed === true || sameIdentity(early.me, me);
+    if (early.confirmed && early.shown) siteLoginVeil(false);
+  });
   if (!pagesByScope.includes(page)) early.show();
   return early;
 }
@@ -496,15 +506,22 @@ async function siteLoginForgetLocal() {
     await localCopies.put(diaryMetaCopyKey, {who: meta.who, items: [], waits: meta.waits}).catch(() => {});
   await forgetOfflineLogin().catch(() => {});
 }
-runtime.loginLost = async ({fromTab = false} = {}) => {
-  const painted = Boolean(document.getElementById("page-content"));
+// 先遮住整页（录音面板、弹窗都在下面）；正在录的停下、按开录时的身份存进这台设备（最多等 8 秒，recording-hooks.mjs），
+// 不会因为登录没了丢原声、也不标成不要了，同一个人登录回来照常补传。同时来的几次（几个请求一起 401、点退出时别处也退了）只办一次。
+// me：听到 401 的地方已经先清了身份，带着清之前的那个人来（点退出、别的标签页退出时身份还在）。
+runtime.loginLost = ({fromTab = false, me = null} = {}) => runtime.siteLoginLeaving ||= (async () => {
+  const painted = Boolean(document.getElementById("page-content")), who = voiceOwner(me || state.me);
   state.me = null; closeModal();
+  siteLoginVeil(true, {over: true});
+  const kept = await Promise.race([loginKeepRecordings(who).catch(() => false), new Promise(resolve => setTimeout(resolve, 8000, false))]);
+  if (kept) siteLoginKeptNotice(true);
   if (painted) $("#app").innerHTML = "";
   await siteLoginForgetLocal();
   if (painted && !fromTab) siteLoginTellTabs();
-  if (painted) location.replace("/");
-  else renderLogin();
-};
+  if (painted) { location.replace("/"); return; }
+  runtime.siteLoginLeaving = null;
+  renderLogin();
+})();
 // 改了密码、撤销了连接，就重画当前这页。
 runtime.loginRefresh = () => { if (state.me) void renderPage(); };
 // 打开前登录这块先做的：主人第一次设用户名密码的那一页，不用先问「我是谁」（画了就返回 true）；
@@ -564,6 +581,7 @@ async function init({ freshLogin = false } = {}) {
       }
       updateRoute();
       renderShell();
+      siteLoginVeil(false);
     };
     const ready = () => {
       // Auto sync takes its first change number now, alongside the page's own first reads.
@@ -571,8 +589,9 @@ async function init({ freshLogin = false } = {}) {
       startFocusClock();
       openFocusFromRoute();
     };
-    // 身份核实了就放行排队的读写，不等账号列表。
+    // 身份核实了就放行排队的读写，不等账号列表；先摆好没露的（见过要登录的设备），这时露出来。
     if (kept) {
+      siteLoginVeil(false);
       early.release();
       diarySessionReady();
       void readAgain();
@@ -608,7 +627,7 @@ async function init({ freshLogin = false } = {}) {
         retrying = true; void init();
       }, {status: err.status});
     }
-  } finally { early?.release(); }
+  } finally { early?.release(); siteLoginOnAnswer(null); }
 }
 export {
   init,

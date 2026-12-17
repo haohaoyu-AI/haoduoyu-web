@@ -67,6 +67,16 @@ async function apiTransport(path, opts, alive) {
   return { ok: response.ok, status: response.status, text, retryAfter: response.headers?.get?.("Retry-After") ?? null,
     serverDate: response.headers?.get?.("Date") ?? null };
 }
+// 不经过 api() 的请求（录音分段、转文字这些直接发的）也听到网站说「请先登录」（401 LOGIN_REQUIRED）：和下面一样
+// 清身份、回登录页，只做一次（身份已经清了就是已经在办）。正在录的先停下、存进手机（controller 的 runtime.loginLost）。
+export function siteLoginLost() {
+  siteLoginMarkSeen();
+  const me = state.me;
+  if (!me) return;
+  state.me = null;
+  closeModal();
+  sessionEnded(true, me); // me：清之前是谁，没传完的录音按它认（刚停下的、早先没传完的）
+}
 function apiFailure(path, response, payload, epoch, identity, suppressAuthRedirect = false) {
   const current = epoch === runtime.sessionEpoch && identity === (state.me?.id ?? null);
   // 网站要登录以后（2026-12-17）：网站说 LOGIN_REQUIRED，就是这台设备的登录没了（退出了、过期了、在别处被退出），直接回登录页。
@@ -76,9 +86,10 @@ function apiFailure(path, response, payload, epoch, identity, suppressAuthRedire
   // The site is open to everyone: in that mode a 401 only means "owner-only", so the page stays as it is.
   const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
   if (response.status === 401 && path !== "/auth/login" && current && !suppressAuthRedirect && !ownerOnly) {
+    const me = state.me;
     state.me = null;
     closeModal();
-    sessionEnded(loginNeeded);
+    sessionEnded(loginNeeded, me);
   }
   const message = ownerOnly ? "这个操作只有网站所有者能用。" : payload.error?.message || (response.status === 409 ? "记录已更新，请刷新后重新编辑。" : "操作失败，请稍后重试。");
   const error = new Error(message);
