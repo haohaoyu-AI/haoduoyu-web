@@ -385,59 +385,8 @@ async function clearPendingFork(tx, snapshot, draftOwner, followingOwner) {
   if (saved?.data?.phase === 'saving' && !saved.confirmed_put &&
       samePendingOperation(saved.data.pending, fork.data.pending)) await tx.delete('meta', forkKey);
 }
-// 每个打开着的页面拿一把以自己格子编号命名的锁，页面关掉或被系统收掉，锁自动放开。
-// 后台清理靠它分辨「别的页面正在写的」和「早就关掉的页面留下的」。
-const OWNER_LOCK = 'haoduoyu-notes-draft:';
-// 只动和读出来时一模一样的那几份，中途被改过的留着下次再看。change 给出新内容就换上
-// （↻ 只存上了其中一版时，手机里只留下还没确认的另一版），不给就删掉。
-async function rewriteSnapshots({db, getScope, getGeneration}, snapshots, change = () => null) {
-  const owner = getScope(), generation = getGeneration();
-  if (!owner || !snapshots.length) return 0;
-  return db.transaction(['meta'], 'readwrite', async tx => {
-    let done = 0;
-    for (const snapshot of snapshots) {
-      if (owner !== getScope() || generation !== getGeneration()) throw new Error('草稿身份范围已变化。');
-      if (snapshot?.scope !== owner || !['legacy', 'note_entry'].includes(snapshot.draft_kind)) continue;
-      const current = await tx.get('meta', snapshot.key);
-      if (!current || JSON.stringify(current) !== JSON.stringify(snapshot)) continue;
-      const data = change(current.data);
-      if (data) await tx.put('meta', {...current, data: safeDraft(data)}); else await tx.delete('meta', snapshot.key);
-      done++;
-    }
-    return done;
-  });
-}
-function holdOwner(locks, mine, owner) {
-  mine.add(owner);
-  try { void locks?.request?.(OWNER_LOCK + owner, () => new Promise(() => {}))?.catch?.(() => {}); } catch { /* 没有锁就只认得自己 */ }
-  return owner;
-}
-// complete 为假：这台浏览器不支持锁，别的页面是不是还开着不知道。
-async function liveOwners(locks, mine) {
-  const owners = new Set(mine);
-  if (typeof locks?.query !== 'function') return {owners, complete: false};
-  try {
-    const {held = [], pending = []} = await locks.query();
-    for (const {name} of [...held, ...pending]) if (typeof name === 'string' && name.startsWith(OWNER_LOCK)) owners.add(name.slice(OWNER_LOCK.length));
-    return {owners, complete: true};
-  } catch { return {owners, complete: false}; }
-}
-// 这几份还在手机里、和读出来时一模一样（后台补传前再看一眼：主人刚删了或它变过，就不传）。
-async function sameSnapshots({db, getScope, getGeneration}, snapshots) {
-  const owner = getScope(), generation = getGeneration();
-  if (!owner || !snapshots.length) return false;
-  return db.transaction(['meta'], 'readonly', async tx => {
-    for (const snapshot of snapshots) {
-      if (owner !== getScope() || generation !== getGeneration() || snapshot?.scope !== owner) return false;
-      const current = await tx.get('meta', snapshot.key);
-      if (!current || JSON.stringify(current) !== JSON.stringify(snapshot)) return false;
-    }
-    return true;
-  });
-}
-export function createDraftJournal({db, getScope, getGeneration = () => 0, now = Date.now, draftOwner = crypto.randomUUID(),
-  locks = globalThis.navigator?.locks}) {
-  const pending = new Set(), mine = new Set(), hold = owner => holdOwner(locks, mine, owner); hold(draftOwner);
+export function createDraftJournal({db, getScope, getGeneration = () => 0, now = Date.now, draftOwner = crypto.randomUUID()}) {
+  const pending = new Set();
   // The confirmed PUT retains the proof for the original recovered drafts.
   // Use a separate, tab-local key for subsequent edits to that same note.
   let followingOwner;
@@ -446,7 +395,7 @@ export function createDraftJournal({db, getScope, getGeneration = () => 0, now =
     const owner = getScope(), generation = getGeneration();
     if (!owner) return;
     const prepared = await Promise.all(rows.map(row => prepareDraft(row, owner,
-      separateEdit(row) ? (followingOwner ??= hold(crypto.randomUUID())) : draftOwner)));
+      separateEdit(row) ? (followingOwner ??= crypto.randomUUID()) : draftOwner)));
     await previous;
     const active = () => {
       if (owner !== getScope() || generation !== getGeneration())
@@ -509,9 +458,8 @@ export function createDraftJournal({db, getScope, getGeneration = () => 0, now =
   const tools = {db, getScope, getGeneration, pending, draftOwner};
   const purgeVerified = (snapshots, tombstones, stillActive) => purgeVerifiedDrafts(tools, snapshots, tombstones, stillActive);
   const purgeUserDeleted = (raw, snapshots, value, stillActive) => purgeUserDeletedDrafts(tools, raw, snapshots, value, stillActive);
-  const discardUnsent = raw => discardUnsentDraft(tools, raw), discardSelected = snapshot => discardSelectedDraft(tools, snapshot);
+  const discardUnsent = raw => discardUnsentDraft(tools, raw);
+  const discardSelected = snapshot => discardSelectedDraft(tools, snapshot);
   const confirm = (proof, actor, stillActive) => track(confirmPut(tools, records, proof, actor, stillActive));
-  return {capture, list, records, confirmPut:confirm, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected,
-    dropSnapshots: snapshots => rewriteSnapshots(tools, snapshots), trimSnapshots: (snapshots, change) => rewriteSnapshots(tools, snapshots, change),
-    unchanged: snapshots => sameSnapshots(tools, snapshots), liveOwners: () => liveOwners(locks, mine), flush: () => Promise.all([...pending])};
+  return {capture, list, records, confirmPut:confirm, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, flush: () => Promise.all([...pending])};
 }
