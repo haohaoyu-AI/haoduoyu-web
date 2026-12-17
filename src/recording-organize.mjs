@@ -93,9 +93,6 @@ export function parseOrganized(raw,transcript) {
 }
 export function organizedMarkdown(org) {
   if(!org)return '';
-  // 免费整理版（v2）：小标题 + 要点，小标题后面带它开始的时间。
-  if(Array.isArray(org.sections))return org.sections.map(section=>
-    ['## '+(section.title||'要点')+(section.at?' · '+section.at:''),...(section.points||[]).map(point=>'- '+point)].join('\n')).join('\n\n');
   const lines=[];
   if(org.one_line)lines.push(org.one_line,'');
   if(org.points?.length) {
