@@ -4,7 +4,7 @@ import {experiments, patternStats, ruleNames} from '../../shared/review-experime
 import {renderReviewMarkdown} from '../core/review-markdown.mjs';
 
 export const AI_FEATURE_LABELS = {weekly:'周报', titles:'标题归类', benchmarks:'爆文拆解', diagnosis:'单篇文章分析', body:'大小便周小结',
-  todo:'一句话加待办', recording:'录音整理'};
+  todo:'一句话加待办', recording:'录音整理', diary:'日记录音整理'};
 // Only features still in use get a row. Removed features keep their saved choice, so turning one back on finds it unchanged.
 export const AI_FEATURES_SHOWN = [
   ['body', '每周把碎碎念里的大小便记录整理成一段小结。'],
