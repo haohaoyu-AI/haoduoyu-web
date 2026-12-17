@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
-import {repository,validateRequest,verifyWorker} from './release-policy.mjs';
+import {repository,validateRequest,verifyWorker,privateReadsRelease,deployment313,requireReceipt314} from './release-policy.mjs';
 
 // Stable API, not the beta /workers/workers API. Inherit resolves LATEST, not
 // the deployed version. strict makes unresolved inherits fail instead of vanish:
@@ -396,6 +396,35 @@ function validateConfig(config) {
   const hash=createHash('sha256').update(config.workerBytes).digest('hex');
   check(/^[0-9a-f]{64}$/.test(config.expectedWorkerSha256??'')&&hash===config.expectedWorkerSha256,'WORKER_HASH_MISMATCH');
 }
+// Only main() can grant this after validating the workflow receipt and artifact.
+const approved314=Symbol('approved314');
+// Only the approved 313 -> 314 promotion uses this read path. Re-read both
+// immutable versions and the preview toggle at every boundary, including after POST.
+export async function read314(api,previousRead,after=false) {
+  const {baseline,uploadedVersion,commit}=privateReadsRelease;
+  const [raw,peer,subdomain]=await Promise.all([
+    readState(api,after?uploadedVersion:baseline),
+    api('/versions/'+(after?baseline:uploadedVersion)),api('/subdomain')
+  ]);
+  const old=after?peer:raw.version,candidate=after?raw.version:peer;
+  const snapshot=stateSnapshot(raw,after?uploadedVersion:baseline);
+  check(snapshot.active.versionId===(after?uploadedVersion:baseline)&&snapshot.latest===uploadedVersion&&
+    (after?snapshot.active.id!==deployment313:snapshot.active.id===deployment313),'PINNED_DEPLOYMENT_CHANGED');
+  check(old?.number===313&&candidate?.number===314&&candidate.annotations?.['workers/commit_sha']===commit,
+    'PINNED_CANDIDATE_CHANGED');
+  check(subdomain?.previews_enabled===false,'VERSION_URLS_NOT_DISABLED');
+  const previous=versionSnapshot(old,baseline),next=versionSnapshot(candidate,uploadedVersion);
+  for(const version of [previous,next])check(!version.bindings.some(binding=>
+    binding.name==='PUBLIC_BUSINESS_MODE'||binding.name==='DRIVE_ARCHIVE_PUBLIC_READ'),'PUBLIC_BINDING_PRESENT');
+  same(previous,next);
+  const result={...snapshot,content:[old.resources.script.etag,candidate.resources.script.etag]};
+  if(previousRead) {
+    same(result.content,previousRead.content);
+    if(!after)confirmBeforeWrite(result,previousRead,uploadedVersion);
+  }
+  return result;
+}
+
 export async function publishExistingWorker(config,{request=fetch,timeoutMs=30000}={}) {
   const report={status:'blocked',code:'PREFLIGHT_FAILED'};let api,stage='preflight';
   try {
@@ -404,7 +433,14 @@ export async function publishExistingWorker(config,{request=fetch,timeoutMs=3000
     Object.assign(report,{worker_sha256:config.expectedWorkerSha256,target_commit:config.targetCommit,
       expected_version_id:config.expectedCurrentVersion});
     api=client(config,request,timeoutMs);
-    const baseline=await state(api,config.expectedCurrentVersion);
+    const pinned=config.targetCommit===privateReadsRelease.commit||config.uploadedVersionId===privateReadsRelease.uploadedVersion;
+    if(pinned) {
+      check(config.targetCommit===privateReadsRelease.commit&&config.expectedCurrentVersion===privateReadsRelease.baseline&&
+        config.uploadedVersionId===privateReadsRelease.uploadedVersion&&!config.preparePreviewOnly&&
+        config.approval===approved314,'INVALID_PINNED_RELEASE');
+      verifyWorker(config.workerBytes,config.targetCommit);
+    }
+    const baseline=pinned?await read314(api):await state(api,config.expectedCurrentVersion);
     const expectedLatest=config.uploadedVersionId??config.expectedCurrentVersion;
     check(baseline.active.versionId===config.expectedCurrentVersion&&baseline.latest===expectedLatest,
       'CURRENT_VERSION_MISMATCH');
@@ -412,6 +448,7 @@ export async function publishExistingWorker(config,{request=fetch,timeoutMs=3000
     // uploads, workflow concurrency, and another full read immediately before POST.
     let uploadedId=config.uploadedVersionId;
     if(!uploadedId) {
+      check(!pinned,'UPLOAD_FORBIDDEN');
       const form=uploadForm(config.workerBytes,baseline.version,baseline.combined,config.targetCommit);
       confirmBeforeWrite(await state(api,config.expectedCurrentVersion),baseline,config.expectedCurrentVersion);
       stage='upload';
@@ -420,10 +457,13 @@ export async function publishExistingWorker(config,{request=fetch,timeoutMs=3000
       uploadedId=uploaded.id;
     }
     report.uploaded_version_id=uploadedId;stage='verify_upload';
-    const candidate=await api(`/versions/${uploadedId}`);
-    if(config.uploadedVersionId)check(candidate.annotations?.['workers/commit_sha']===config.targetCommit,'CANDIDATE_COMMIT_MISMATCH');
-    same(versionSnapshot(candidate,uploadedId),baseline.version);
-    confirmBeforeWrite(await state(api,config.expectedCurrentVersion),baseline,uploadedId);
+    if(pinned)await read314(api,baseline);
+    else {
+      const candidate=await api(`/versions/${uploadedId}`);
+      if(config.uploadedVersionId)check(candidate.annotations?.['workers/commit_sha']===config.targetCommit,'CANDIDATE_COMMIT_MISMATCH');
+      same(versionSnapshot(candidate,uploadedId),baseline.version);
+      confirmBeforeWrite(await state(api,config.expectedCurrentVersion),baseline,uploadedId);
+    }
     if(config.preparePreviewOnly) {
       report.status='awaiting_preview';report.code='UPLOAD_VERIFIED';return report;
     }
@@ -434,7 +474,7 @@ export async function publishExistingWorker(config,{request=fetch,timeoutMs=3000
     const deployment={id:deployed.id,versionId:uploadedId};
     report.deployment_id=deployment.id;
     report.deployment_confirmed_at=new Date().toISOString();
-    const after=await state(api,uploadedId);
+    const after=pinned?await read314(api,baseline,true):await state(api,uploadedId);
     same(after.active,deployment,'DEPLOYMENT_NOT_CONFIRMED');check(after.latest===uploadedId,'LATEST_VERSION_CHANGED');
     same(after.version,baseline.version);same(after.settings,baseline.settings);same(after.combined,baseline.combined);
     report.status='deployed';report.code='DEPLOYMENT_CONFIRMED';
@@ -465,9 +505,12 @@ export async function main(env=process.env,{request=fetch,read=readFile,output=c
     }else {
       // No release gate is relaxed. Inspection cannot enter the write path.
       validateRequest(env);
+      requireReceipt314(env);
       check(env.WORKER_PATH==='source/dist/server/index.js','INVALID_WORKER_PATH');
       const workerBytes=await read(env.WORKER_PATH);verifyWorker(workerBytes,env.TARGET_COMMIT);
-      report=await publishExistingWorker({...target,workerBytes,preparePreviewOnly:env.PREPARE_PREVIEW_ONLY==='true',
+      report=await publishExistingWorker({...target,workerBytes,
+        approval:env.TARGET_COMMIT===privateReadsRelease.commit?approved314:undefined,
+        preparePreviewOnly:env.PREPARE_PREVIEW_ONLY==='true',
         expectedWorkerSha256:env.EXPECTED_WORKER_SHA256,expectedWorkerBytes:Number(env.EXPECTED_WORKER_BYTES),
         ...(env.UPLOADED_VERSION?{uploadedVersionId:env.UPLOADED_VERSION}:{}),
         targetCommit:env.TARGET_COMMIT},{request});
