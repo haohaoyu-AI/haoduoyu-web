@@ -1,6 +1,7 @@
 // 录音页的假页面（2026-12-16 从 recording-starts-now.test.mjs 搬出来，点一下就录的测试也用）：
 // 真的打包代码，假的麦克风、录音机、时钟、手机存储和网站。
 import vm from 'node:vm';
+import assert from 'node:assert/strict';
 import {frontendSource} from './frontend-client.mjs';
 import {memoryDb} from './memory-outbox.mjs';
 
@@ -45,7 +46,8 @@ export async function page({mode = 'diary', day = 'today', store = memoryDb(), s
     showToast = toast = message => { shared.toasts.push(String(message)); };
     api = (path, options) => { shared.asked.push({path, body: options?.body, method: options?.method || 'GET'}); return shared.site(path, options); };
     apiNetwork = (path, options) => api(path, options);
-    fetch = async (url, init) => { shared.puts.push({url: String(url), bytes: await init.body.text(), duration: init.headers['X-Segment-Duration-Ms'],
+    fetch = async (url, init) => { shared.puts.push({url: String(url), bytes: await init.body.text(),
+      start: init.headers['X-Segment-Start-Ms'], duration: init.headers['X-Segment-Duration-Ms'],
       end: init.headers['X-Segment-Voice-End-Ms'], direct: init.headers['X-Note-Direct']}); return shared.put(url, init); };`);
   const [, draft] = run('openSheet.toString()').match(/(\w+) = \{ mode:/); // 打包后的名字会变
   const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(resolve => setImmediate(resolve)); };
@@ -76,3 +78,17 @@ export const never = () => new Promise(() => {});
 export const segOf = url => url.split('/recordings/')[1]?.split('/').slice(0, 3).join('/') || '';
 export const segPuts = app => app.shared.puts.filter(one => /\/segments\/\d+$/.test(one.url));
 export const finishes = (app, id) => app.shared.asked.filter(one => one.path === '/recordings/' + id + '/finish').length;
+
+// 假麦克风每 250ms 交一个字，每次 stop 再交一个句号。逐段核对同号、连续时间和全部原声。
+export function assertTake(puts, id, durations, words) {
+  assert.equal(puts.length, durations.length);
+  let start = 0;
+  for (const [i, duration] of durations.entries()) {
+    const one = puts[i];
+    assert.equal(segOf(one.url), id + '/segments/' + (i + 1));
+    assert.deepEqual([Number(one.start), Number(one.duration)], [start, duration]);
+    assert.equal(one.bytes, words.slice(start / 250, (start + duration) / 250) + '。', '第 ' + (i + 1) + ' 段原声');
+    start += duration;
+  }
+  assert.equal(Math.floor(start / 250), words.length);
+}

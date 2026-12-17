@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {frontendSource} from './frontend-client.mjs';
 import {memoryDb} from './memory-outbox.mjs';
-import {finishes, gone, never, page, plain, segOf, segPuts} from './recording-page.mjs';
+import {assertTake, finishes, gone, never, page, plain, segOf, segPuts} from './recording-page.mjs';
 
 test('录日记、长录音：网站一直不答也马上开麦，声音照录照存', async () => {
   for (const mode of ['diary', 'long']) {
@@ -280,24 +280,29 @@ test('点结束：完整的最后一段和收尾标记先进手机，才说「�
     const store = memoryDb(), stuck = [];
     const app = await page({mode, store, put: async url => /segments\/1$/.test(url) ? Response.json({data: {status: 'done'}}) : (stuck.push(url), never())});
     await app.start();
-    await app.pass(20 * 60 * 1000 + 1000);
+    const beforeTail = 20 * 60 * 1000 + 1000;
+    await app.pass(beforeTail);
     const id = app.run('rec.id');
     app.shared.word = '尾';
     await app.pass(8000);
-    assert.equal(segPuts(app).length, 2, mode + '：第二段还卡着没回');
+    // 直接录日记每 10 分钟切段，直接录长课从首段起每 2 分钟切段。只有第一段已收到回执。
+    const durations = mode === 'diary' ? [600000, 600000, 9000] : [...Array(10).fill(120000), 9000];
+    assert.equal(segPuts(app).length, durations.length - 1);
+    assert.deepEqual(stuck.map(segOf), durations.slice(1, -1).map((_, i) => id + '/segments/' + (i + 2)));
     const stopping = app.run('stopRecording()');
+    await app.settle(); // 先交付 stop 的最后一块，再拨钟等待慢上传提示，避免多算 250ms。
     let seen = false;
     for (let i = 0; i < 40 && !seen; i++) { await app.pass(250, false); seen = app.shared.toasts.some(text => /已存在这台设备上/.test(text)); }
     assert.ok(seen, mode + '：前面的段还没传完也能告诉人已经存下了');
-    const tail = [...store.rows.values()].find(row => row.recordingId === id && row.seq === 3);
+    const tail = [...store.rows.values()].find(row => row.recordingId === id && row.seq === durations.length);
     assert.ok(tail, mode + '：最后一段在手机里');
     assert.equal((await tail.blob.text()).split('尾').length - 1, 32, mode + '：最后 8 秒一块不少');
     assert.ok(store.rows.has(id + ':finish'), mode + '：收尾标记也在');
     void stopping; // 看到「已存」马上关掉：这一页不再动
     const again = await page({mode, store});
     await again.run('flushOutbox()');
-    assert.deepEqual(segPuts(again).map(one => segOf(one.url)), [id + '/segments/2', id + '/segments/3']);
-    assert.ok(segPuts(again)[1].bytes.includes('尾'.repeat(32)), mode + '：重开后最后那句传上去了');
+    assertTake([segPuts(app)[0], ...segPuts(again)], id, durations, '字'.repeat(beforeTail / 250) + '尾'.repeat(32));
+    assert.equal(finishes(app, id), 0, '未传完不提前收尾');
     assert.equal(finishes(again, id), 1, mode + '：只收尾一次');
     assert.equal(store.rows.size, 0);
   }
@@ -402,13 +407,18 @@ test('一直没声音：不登记、不切段、不传；离线录了好几段�
   await app.pass(22 * 60 * 1000);
   const stopping = app.run('stopRecording()'); await app.settle(); await stopping;
   const id = [...app.rows.values()].find(row => row.blob).recordingId;
-  assert.equal([...app.rows.values()].filter(row => row.blob).length, 3);
+  // 恰好卡在切段点。第 12 段只有 stop 交回的尾块，仍按最短 1ms 保存和补传。
+  const durations = [...Array(11).fill(120000), 1];
+  assert.deepEqual([...app.rows.values()].filter(row => row.blob).map(row => [row.recordingId, row.seq, row.durationMs]),
+    durations.map((duration, i) => [id, i + 1, duration]));
   down = false;
   const asked = app.created().length;
   await app.run('flushOutbox()');
-  assert.equal(app.created().length - asked, 1, '三段只登记一次');
-  assert.equal(segPuts(app).length, 3);
+  await app.run('flushOutbox()');
+  assert.deepEqual(app.created().slice(asked).map(one => one.body.id), [id], '多段只登记一次');
+  assertTake(segPuts(app), id, durations, '字'.repeat(22 * 60 * 4));
   assert.equal(finishes(app, id), 1);
+  assert.equal(app.rows.size, 0);
 });
 
 // 网站那头的一段：收下原声后转写中（重开前 1 分钟开始）。'late'：转写过 5 分钟正常写回；'exited'：转写请求半路退出，没人写回，
