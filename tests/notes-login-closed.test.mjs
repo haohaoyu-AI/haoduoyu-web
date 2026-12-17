@@ -130,8 +130,11 @@ test('HTTP backup isolates score receipts and rejects unverifiable actors while 
       method:'PUT',owned,env:owned?app.closed:app.open,body:{...marker(),score:4}});
     assert.equal(result.status,200);
   }
+  const markers=['ai-reports-tombstone:','review-tombstones:','memo-purged:'];
+  const ownActors=['user:'+foreign,...markers.map(prefix=>prefix+foreign)];
   for(const actor of ['legacy','unknown:'+foreign,'key:'+foreign,'user:'+app.owner+':'+foreign,
-    'user:'+foreign+':extra','recording-archive-folder','user:'+foreign]) {
+    'user:'+foreign+':extra','recording-archive-folder',
+    ...markers.flatMap(prefix=>[prefix+app.owner,prefix+app.owner+':'+foreign]),...ownActors]) {
     await app.db.prepare('INSERT INTO matrix_idempotency VALUES(?,?,?,?,200,?)')
       .bind(actor,'synthetic:'+foreign,digest('synthetic'),JSON.stringify({user_id:foreign}),new Date().toISOString()).run();
   }
@@ -142,7 +145,7 @@ test('HTTP backup isolates score receipts and rejects unverifiable actors while 
     assert.equal(other.status,200);
     const tables=other.json.data.data.tables;
     assert.deepEqual(tables.daily_scores,[]);
-    assert.deepEqual(tables.idempotency.map(row=>row.actor),['user:'+foreign]);
+    assert.deepEqual(tables.idempotency.map(row=>row.actor),ownActors);
     assert.ok(!other.text.includes(SECRET));
   }
   const owner=await app.call('/backup',{owned:true});
