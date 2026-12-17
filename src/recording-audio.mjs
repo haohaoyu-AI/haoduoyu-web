@@ -71,9 +71,17 @@ export function audioStoreFor(env) {
       return results.length===Math.ceil(bytes.length/RECORDING_PART_BYTES)&&results.every(({part,hash},i)=>
         part===i&&createHash('sha512').update(bytes.subarray(i*RECORDING_PART_BYTES,(i+1)*RECORDING_PART_BYTES)).digest('hex')===hash.toLowerCase());
     },
+    // 旧文件的键没有摘要。搬运端逐段下载时顺便计算，回执只读这 32 个字节。
+    async rememberDigest(key,hash) {
+      await ensure(db);
+      await db.prepare(`INSERT INTO recording_audio(audio_key,part,bytes)
+        SELECT ?,0,unhex(?) WHERE EXISTS (SELECT 1 FROM recording_audio WHERE audio_key=?)
+        ON CONFLICT(audio_key,part) DO NOTHING`).bind(key+':digest',hash,key).run();
+    },
     async inventory(id) {
       await ensure(db);
-      const rows=await db.prepare(`SELECT audio_key,sum(length(bytes)) AS size,count(*) AS n,min(part) AS first,max(part) AS last
+      const rows=await db.prepare(`SELECT audio_key,sum(length(bytes)) AS size,count(*) AS n,min(part) AS first,max(part) AS last,
+        max(CASE WHEN substr(audio_key,-7)=':digest' AND length(bytes)=32 THEN lower(hex(bytes)) END) AS digest
         FROM recording_audio WHERE audio_key>=? AND audio_key<? GROUP BY audio_key`).bind(id+':',id+';').all();
       return new Map(rows.results.map(row=>[row.audio_key,row]));
     },
@@ -99,7 +107,9 @@ export function audioStoreFor(env) {
     },
     async removePrefix(prefix) {
       await ensure(db);
-      await db.prepare('DELETE FROM recording_audio WHERE audio_key LIKE ? ESCAPE ?').bind(prefix.replace(/[\\%_]/g,ch=>'\\'+ch)+'%','\\').run();
+      // UUID 可能含大小写。用和库存查询相同的区间，避免 LIKE 连另一个编号一起删。
+      if(!prefix.endsWith(':'))throw new Error('Invalid recording prefix');
+      await db.prepare('DELETE FROM recording_audio WHERE audio_key>=? AND audio_key<?').bind(prefix,prefix.slice(0,-1)+';').run();
     },
     async bytesUsed() {
       await ensure(db);
