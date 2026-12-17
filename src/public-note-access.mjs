@@ -1,6 +1,19 @@
 import {authenticate,requireAdmin,requireCsrf,requireOrigin,digest,fail} from './security.mjs';
 
 const buckets=new Map();
+// 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
+// 没登录、编的 cookie、认不出的钥匙 401；老 API 凭证、别的登录身份 403。公开模式开着时不走这里（见 worker.mjs）。
+export async function requireOwnerRead(store,request,owner) {
+  let actor=null;
+  if(request.headers.has('authorization')||/(?:^|;\s*)matrix_session=/.test(request.headers.get('cookie')||'')) {
+    try {actor=await authenticate(store,request,'read');}
+    catch(error) {if(error.status!==401)throw error;}
+  }
+  if(!actor)throw fail(401,'UNAUTHORIZED','请先登录');
+  if(actor.kind!=='session'||actor.id!==owner)throw fail(403,'FORBIDDEN','此登录身份无权查看');
+  requireAdmin(actor);
+  return actor;
+}
 // This actor is never registered as an admin or as general public-business access.
 export async function noteEditor(store,request,owner,env,module,origin,{write=false}={}) {
   let actor;
