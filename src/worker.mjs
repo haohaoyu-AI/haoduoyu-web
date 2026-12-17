@@ -47,7 +47,7 @@ import {handleSpeechRealtime} from './speech-realtime.mjs';
 import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
-import {handleRecordings,recordingFlag,runLongQueue} from './recordings.mjs';
+import {handleRecordings,longWork,recordingFlag,runLongQueue} from './recordings.mjs';
 import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
 
 const prefix='/api/v1';
@@ -415,13 +415,14 @@ function voiceTurn(request) {
     pathname===prefix+'/recordings'||
     request.method!=='GET'&&/^\/api\/v1\/recordings\/[\w-]+\/(?:finish|retry|confirm|transcript)(?:\/\d+)?$/.test(pathname);
 }
-// 长录音（上课、长段口述）的免费转写和整理在回完这几类请求以后接着做一点（见 recordings.mjs 的 runLongQueue）：
-// 录音列表、收尾、重试、美服每小时取一次待归档清单。开关没开时一次库也不读。
-// 点开一条不算：点开前列表已经推过一次，详情再推只是多读一次库。
-function longTurn(request) {
-  const {pathname}=new URL(request.url);
-  return request.method==='GET'&&(pathname===prefix+'/recordings'||pathname===prefix+'/recording-sync/pending')||
-    request.method==='POST'&&/^\/api\/v1\/recordings\/[\w-]+\/(?:finish|retry)(?:\/\d+)?$/.test(pathname);
+// 长录音（上课、长段口述）的免费转写和整理在回完这几类请求以后接着做一步（见 recordings.mjs 的 runLongQueue）：
+// 全部录音或长录音的列表、长录音的收尾和重试、页面等后台时带 ?step=1 看的那一条、美服每小时取一次待归档清单。
+// 开关没开时一次库也不读。日记页、随手记的列表和别的录音的收尾、重试不算；平常点开一条也不算。
+function longTurn(request,response) {
+  if(longWork.has(response))return true;
+  const url=new URL(request.url);
+  return request.method==='GET'&&(url.pathname===prefix+'/recording-sync/pending'||
+    url.pathname===prefix+'/recordings'&&['','long'].includes(url.searchParams.get('mode')||''));
 }
 export default {
   async fetch(request,env,ctx) {
@@ -454,7 +455,7 @@ export default {
     // 先看路径再碰数据库：隐私页这类静态页一次也不读 D1（claude-robots 测试守着）。手动补整理那两步不再顺手多整理。
     if(response.ok&&typeof ctx?.waitUntil==='function'&&voiceTurn(request)&&!manualVoice.has(response)&&env.DB)
       ctx.waitUntil(runVoiceQueue(env.DB,env).catch(()=>{}));
-    if(response.ok&&typeof ctx?.waitUntil==='function'&&longTurn(request)&&env.DB)
+    if(response.ok&&typeof ctx?.waitUntil==='function'&&longTurn(request,response)&&env.DB)
       ctx.waitUntil(runLongQueue(env.DB,env).catch(()=>{}));
     return response;
   },

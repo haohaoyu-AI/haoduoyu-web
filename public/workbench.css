@@ -1538,6 +1538,7 @@ body.floating-workbench {
 .rl-tag.ok { color:var(--color-success); }
 .rl-tag.wait { color:var(--color-warning); background:var(--color-warning-muted); }
 .rl-tag.bad { color:var(--color-danger); background:#fff; }
+.rl-resume.btn { min-height:24px; padding:2px 6px; border-radius:8px; color:var(--color-warning); }
 .rl-progress { height:5px; border-radius:3px; background:rgba(120,98,86,.16); overflow:hidden; }
 .rl-progress > i { display:block; height:100%; width:var(--w, 0%); border-radius:3px; background:var(--site-accent); }
 .rl-actions { display:flex; flex-wrap:wrap; gap:8px; }

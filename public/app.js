@@ -16339,7 +16339,7 @@ var init_recording_level = __esm({
     NO_SPEECH = "没听到说话";
     RECORDING_PART_BYTES = 64 * 1024;
     FREE_WAIT = "原声已保留，等待免费额度";
-    FREE_TOMORROW = "今天的免费额度用完了，明早 8 点后自动接着转";
+    FREE_TOMORROW = "额度用完了，每天早上 8 点刷新后自动接着转";
   }
 });
 
@@ -16474,6 +16474,11 @@ var recording_library_exports = {};
 __export(recording_library_exports, {
   install: () => install
 });
+function rlRotateAfter(session) {
+  if (session.mode !== "pick" || !session.seq) return SEGMENT_MS;
+  const left = Math.max(0, LIMITS.pick - elapsed2(session));
+  return Math.max(RL_PICK_SEGMENT_MS, Math.ceil(left / Math.max(1, RL_PICK_FILES - session.seq)));
+}
 function checkLibraryOwner() {
   const owner3 = recordingOwner();
   if (libraryOwner != null && owner3 !== libraryOwner) {
@@ -16982,7 +16987,7 @@ function cardHtml(item, desktop) {
     </div>
     ${item.preview && !desktop && !(state.diaryPage && item.mode === "diary" && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ""}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ""}
-    <div class="rl-status">${tagHtml(tagsFor(item))}</div>
+    <div class="rl-status">${tagHtml(tagsFor(item))}${rlResumeHtml(item)}</div>
     ${(failed || item.phone && !item.active && !item.deleting) && !item.confirmation && (!desktop || item.phone) && !item.deleted_at ? `<div class="rl-actions">
       <button class="btn" type="button" data-rl-action="retry" data-id="${esc(item.id)}">${icon2("retry", 16)}重试</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(item.id)}">${icon2("trash", 16)}删除</button></div>` : ""}
@@ -17018,7 +17023,7 @@ function paintPane() {
     <div class="rl-detail-meta">${esc(when)}
       ${durationSuffix(detail.duration_ms, " · ")}
       ${detail.category ? "" : " · " + esc(sourceLabel(detail.source, true))}</div>
-    <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
+    <div class="rl-dest">${tagHtml(tagsFor(detail, true))}${rlResumeHtml(detail)}</div>
     ${audio ? playerHtml(detail) : '<p class="rl-note">暂无原声</p>'}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail)}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
@@ -17213,6 +17218,39 @@ function paintPlayerTime() {
   if (knob) knob.style.setProperty("--w", width);
   bar.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
 }
+function rlArmPoll(reset) {
+  clearTimeout(rlPoll.timer);
+  if (reset) rlPoll = { timer: 0, id: "", seen: "", idle: 0, count: 0 };
+  const item = ui.deleted || ui.query.trim() ? null : ui.days.flatMap((day11) => day11.items || []).find(rlBackground);
+  if (!item || rlPoll.idle >= RL_POLL_IDLE || rlPoll.count >= RL_POLL_MAX) return;
+  rlPoll.timer = setTimeout(() => {
+    void rlPollStep(item.id);
+  }, RL_POLL_MS);
+}
+async function rlPollStep(id2) {
+  if (document.hidden || !libraryRoot()?.offsetParent || busy) {
+    rlArmPoll(false);
+    return;
+  }
+  rlPoll.count++;
+  try {
+    const detail = await api("/recordings/" + id2 + "?step=1", { headers: authHeaders(), cache: "no-store" });
+    const seen = [detail.status, detail.error, detail.organized?.next, ...(detail.segments || []).map((seg) => seg.status)].join();
+    rlPoll.idle = rlPoll.id === id2 && rlPoll.seen === seen ? rlPoll.idle + 1 : 0;
+    Object.assign(rlPoll, { id: id2, seen });
+    const item = ui.days.flatMap((day11) => day11.items || []).find((row) => row.id === id2);
+    if (!rlBackground(detail) || !item) {
+      void refresh(false);
+      return;
+    }
+    if (item.status_label !== detail.status_label) {
+      Object.assign(item, { status: detail.status, error: detail.error, status_label: detail.status_label, updated_at: detail.updated_at });
+      paintList();
+    }
+    rlArmPoll(false);
+  } catch {
+  }
+}
 async function refresh(append, active6) {
   const owner3 = checkLibraryOwner(), mine2 = ++ticket, diaryPage = state.diaryPage, deleted2 = ui.deleted;
   const stale = () => mine2 !== ticket || owner3 !== recordingOwner() || diaryPage !== state.diaryPage || deleted2 !== ui.deleted || active6 && !active6();
@@ -17265,6 +17303,7 @@ async function refresh(append, active6) {
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
+    rlArmPoll(true);
   } catch (error2) {
     if (stale()) return;
     ui.loaded = true;
@@ -17369,17 +17408,24 @@ async function retryItem(id2) {
   }
   busy = true;
   try {
-    const detail = await api("/recordings/" + id2, { headers: authHeaders() });
-    const failed = detail.segments.filter((seg) => seg.status === "failed");
     let saved;
-    for (const seq of failed.length ? failed.map((seg) => "/" + seg.seq) : [""]) {
-      saved = await api("/recordings/" + id2 + "/retry" + seq, { method: "POST" });
+    if (item?.mode === "long") saved = await api("/recordings/" + id2 + "/retry", { method: "POST" });
+    else {
+      const detail = await api("/recordings/" + id2, { headers: authHeaders() });
+      const failed = detail.segments.filter((seg) => seg.status === "failed");
+      for (const seq of failed.length ? failed.map((seg) => "/" + seg.seq) : [""]) {
+        saved = await api("/recordings/" + id2 + "/retry" + seq, { method: "POST" });
+      }
     }
     if (ui.detail?.id === id2) {
       ui.detail = saved;
       paneKey = "";
     }
-    toast2(saved.status === "failed" ? saved.error || "还是没转成文字" : "转好了", saved.status === "failed");
+    const waiting2 = saved.mode === "long" && (rlQuotaWait(saved) || ["organizing", "transcribing"].includes(saved.status));
+    toast2(
+      waiting2 ? recordingMessage(saved.status_label) || "正在接着转" : saved.status === "failed" ? saved.error || "还是没转成文字" : "转好了",
+      saved.status === "failed" && !waiting2
+    );
     await refresh(false);
     if (ui.selected === id2) paintPane();
   } catch (error2) {
@@ -18013,7 +18059,7 @@ function armRotate(session) {
     session.rotating.catch(() => {
       if (rec === session && !session.stopped) void stopRecording();
     });
-  }, Math.max(0, SEGMENT_MS - recorded));
+  }, Math.max(0, rlRotateAfter(session) - recorded));
 }
 function trackUpload(session, job) {
   const tracked = Promise.resolve(job).finally(() => {
@@ -19534,7 +19580,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, rlQuotaWait, tabbed, rlLong, rlTextHtml, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, RL_PICK_SEGMENT_MS, RL_PICK_FILES, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, rlQuotaWait, rlResumeHtml, tabbed, rlLong, rlTextHtml, playbackWait, RL_POLL_MS, RL_POLL_IDLE, RL_POLL_MAX, rlPoll, rlUtcDay, rlBackground, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -19554,6 +19600,7 @@ var init_recording_library = __esm({
     WEEK3 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
     LIMITS = { note: 10 * 60 * 1e3, diary: 180 * 60 * 1e3, long: 180 * 60 * 1e3, pick: 180 * 60 * 1e3 };
     SEGMENT_MS = 10 * 60 * 1e3;
+    RL_PICK_SEGMENT_MS = 2 * 60 * 1e3, RL_PICK_FILES = 90;
     SPEEDS = [1, 1.25, 1.5, 2];
     WAVE = [10, 18, 30, 44, 26, 52, 38, 22, 46, 60, 34, 20, 40, 28, 14, 24, 36, 18, 10];
     ICONS = {
@@ -19616,10 +19663,15 @@ var init_recording_library = __esm({
     lecture = null, phoneRows = [], openingLecture = false;
     fishSince = /* @__PURE__ */ new Map();
     rlQuotaWait = (item) => item?.status === "failed" && [FREE_WAIT, FREE_TOMORROW].includes(item.error);
+    rlResumeHtml = (item) => rlQuotaWait(item) && item.mode === "long" && !item.deleted_at && !item.readOnly && !phoneRow(item.id) ? `<button class="btn text rl-resume" type="button" data-rl-action="retry" data-id="${esc(item.id)}" aria-label="现在接着转" title="现在接着转">${icon2("retry", 14, 2.4)}</button>` : "";
     tabbed = (detail) => detail.readOnly;
     rlLong = (detail) => detail.mode === "long" && !detail.readOnly;
     rlTextHtml = (detail, hint2) => detail.transcript ? `<div class="rl-transcript">${hint2 ? `<p class="rl-note">${hint2}</p>` : ""}<p>${linkTimes(detail)}</p></div>` : "";
     playbackWait = /* @__PURE__ */ new WeakMap();
+    RL_POLL_MS = 6e4, RL_POLL_IDLE = 5, RL_POLL_MAX = 90;
+    rlPoll = { timer: 0, id: "", seen: "", idle: 0, count: 0 };
+    rlUtcDay = (ms) => new Date(Number(ms) || 0).toISOString().slice(0, 10);
+    rlBackground = (item) => item?.mode === "long" && !item.deleted_at && !item.readOnly && !phoneRow(item.id) && (item.status === "organizing" || item.status === "failed" && (item.error === FREE_WAIT || item.error === FREE_TOMORROW && rlUtcDay(item.updated_at) < rlUtcDay(Date.now())));
     FLUSH_WAIT_MS = 1500;
     onDevice = (item) => item.localOnly || item.localPending && item.version === 0;
     starting = false;

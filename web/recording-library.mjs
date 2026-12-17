@@ -21,6 +21,15 @@ const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周�
 // 每段 10 分钟：10 分钟以内的整条就是一个文件，录完还能当随手记交；3 小时也只有 18 段。
 const LIMITS = { note: 10 * 60 * 1000, diary: 180 * 60 * 1000, long: 180 * 60 * 1000, pick: 180 * 60 * 1000 };
 const SEGMENT_MS = 10 * 60 * 1000;
+// 「录一段」（还没选种类）头一段照旧 10 分钟（随手记只收一段、最长 10 分钟），之后约 2 分钟一段：选成长录音时网站后台
+// 一次只转一段，段短，读原声、打包都快（免费版一次请求只有 10 毫秒 CPU）。3 小时 86 段，在网站上限 96 里留余量，
+// 暂停多了每段自动拉长。日记页「录日记」仍是 10 分钟一段。
+const RL_PICK_SEGMENT_MS = 2 * 60 * 1000, RL_PICK_FILES = 90;
+function rlRotateAfter(session) {
+  if (session.mode !== 'pick' || !session.seq) return SEGMENT_MS;
+  const left = Math.max(0, LIMITS.pick - elapsed(session));
+  return Math.max(RL_PICK_SEGMENT_MS, Math.ceil(left / Math.max(1, RL_PICK_FILES - session.seq)));
+}
 const SPEEDS = [1, 1.25, 1.5, 2];
 const WAVE = [10, 18, 30, 44, 26, 52, 38, 22, 46, 60, 34, 20, 40, 28, 14, 24, 36, 18, 10];
 const ICONS = {
@@ -275,6 +284,10 @@ function fishIcon(item, on) {
 }
 // 长录音在等免费额度（开关没开、今天用完了）：原声都在，额度回来网站自动接着转，不算失败。
 const rlQuotaWait = item => item?.status === 'failed' && [FREE_WAIT, FREE_TOMORROW].includes(item.error);
+// 等了很久也可以自己点一下 ↻ 接着转（网站这次先转一段，剩下的后台接着做）。
+const rlResumeHtml = item => rlQuotaWait(item) && item.mode === 'long' && !item.deleted_at && !item.readOnly && !phoneRow(item.id)
+  ? `<button class="btn text rl-resume" type="button" data-rl-action="retry" data-id="${esc(item.id)}" aria-label="现在接着转" title="现在接着转">${
+    icon('retry', 14, 2.4)}</button>` : '';
 function tagsFor(item, detail = false) {
   const label = state.diaryPage && item.mode === 'diary' && !item.category && item.drive_state === 'done'
     && item.status === 'done' && !item.deleted_at ? '已存 Drive' : recordingMessage(item.status_label);
@@ -584,7 +597,7 @@ function cardHtml(item, desktop) {
     </div>
     ${item.preview && !desktop && !(state.diaryPage && item.mode === 'diary' && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ''}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ''}
-    <div class="rl-status">${tagHtml(tagsFor(item))}</div>
+    <div class="rl-status">${tagHtml(tagsFor(item))}${rlResumeHtml(item)}</div>
     ${(failed || (item.phone && !item.active && !item.deleting)) && !item.confirmation && (!desktop || item.phone)
       && !item.deleted_at ? `<div class="rl-actions">
       <button class="btn" type="button" data-rl-action="retry" data-id="${esc(item.id)}">${icon('retry', 16)}重试</button>
@@ -621,7 +634,7 @@ function paintPane() {
     <div class="rl-detail-meta">${esc(when)}
       ${durationSuffix(detail.duration_ms, ' · ')}
       ${detail.category ? '' : ' · ' + esc(sourceLabel(detail.source,true))}</div>
-    <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
+    <div class="rl-dest">${tagHtml(tagsFor(detail, true))}${rlResumeHtml(detail)}</div>
     ${audio ? playerHtml(detail) : '<p class="rl-note">暂无原声</p>'}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail)}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
@@ -828,6 +841,39 @@ function paintPlayerTime() {
   bar.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
 }
 
+// 长录音在网站后台一步一步转、整理（每回有人看才推一步）。录音页开着、有长录音在等后台时，每分钟带 ?step=1 看一下那一条
+// （只读这一条，比读整个列表省），网站顺手推一步；有变化就更新卡片，连着 5 次没动静、满 90 次或切走页面就停。
+// 额度用完的（每天早上 8 点刷新）过了 8 点才看。
+const RL_POLL_MS = 60000, RL_POLL_IDLE = 5, RL_POLL_MAX = 90;
+let rlPoll = { timer: 0, id: '', seen: '', idle: 0, count: 0 };
+const rlUtcDay = ms => new Date(Number(ms) || 0).toISOString().slice(0, 10);
+const rlBackground = item => item?.mode === 'long' && !item.deleted_at && !item.readOnly && !phoneRow(item.id) &&
+  (item.status === 'organizing' || item.status === 'failed' &&
+    (item.error === FREE_WAIT || item.error === FREE_TOMORROW && rlUtcDay(item.updated_at) < rlUtcDay(Date.now())));
+function rlArmPoll(reset) {
+  clearTimeout(rlPoll.timer);
+  if (reset) rlPoll = { timer: 0, id: '', seen: '', idle: 0, count: 0 };
+  const item = ui.deleted || ui.query.trim() ? null : ui.days.flatMap(day => day.items || []).find(rlBackground);
+  if (!item || rlPoll.idle >= RL_POLL_IDLE || rlPoll.count >= RL_POLL_MAX) return;
+  rlPoll.timer = setTimeout(() => { void rlPollStep(item.id); }, RL_POLL_MS);
+}
+async function rlPollStep(id) {
+  if (document.hidden || !libraryRoot()?.offsetParent || busy) { rlArmPoll(false); return; }
+  rlPoll.count++;
+  try {
+    const detail = await api('/recordings/' + id + '?step=1', { headers: authHeaders(), cache: 'no-store' });
+    const seen = [detail.status, detail.error, detail.organized?.next, ...(detail.segments || []).map(seg => seg.status)].join();
+    rlPoll.idle = rlPoll.id === id && rlPoll.seen === seen ? rlPoll.idle + 1 : 0;
+    Object.assign(rlPoll, { id, seen });
+    const item = ui.days.flatMap(day => day.items || []).find(row => row.id === id);
+    if (!rlBackground(detail) || !item) { void refresh(false); return; }
+    if (item.status_label !== detail.status_label) {
+      Object.assign(item, { status: detail.status, error: detail.error, status_label: detail.status_label, updated_at: detail.updated_at });
+      paintList();
+    }
+    rlArmPoll(false);
+  } catch { /* 读不到就停，下次打开录音页再看 */ }
+}
 const FLUSH_WAIT_MS = 1500;
 async function refresh(append, active) {
   const owner = checkLibraryOwner(), mine = ++ticket, diaryPage = state.diaryPage, deleted = ui.deleted;
@@ -877,6 +923,7 @@ async function refresh(append, active) {
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
+    rlArmPoll(true);
   } catch (error) {
     if (stale()) return;
     ui.loaded = true;
@@ -975,14 +1022,21 @@ async function retryItem(id) {
   }
   busy = true;
   try {
-    const detail = await api('/recordings/' + id, { headers: authHeaders() });
-    const failed = detail.segments.filter(seg => seg.status === 'failed');
     let saved;
-    for (const seq of failed.length ? failed.map(seg => '/' + seg.seq) : ['']) {
-      saved = await api('/recordings/' + id + '/retry' + seq, { method: 'POST' });
+    // 长录音只发一次：网站这次转一段（或整理一块），转坏过的段放回去由后台接着转，页面不用一段一段等。
+    if (item?.mode === 'long') saved = await api('/recordings/' + id + '/retry', { method: 'POST' });
+    else {
+      const detail = await api('/recordings/' + id, { headers: authHeaders() });
+      const failed = detail.segments.filter(seg => seg.status === 'failed');
+      for (const seq of failed.length ? failed.map(seg => '/' + seg.seq) : ['']) {
+        saved = await api('/recordings/' + id + '/retry' + seq, { method: 'POST' });
+      }
     }
     if (ui.detail?.id === id) { ui.detail = saved; paneKey = ''; }
-    toast(saved.status === 'failed' ? (saved.error || '还是没转成文字') : '转好了', saved.status === 'failed');
+    // 长录音还在等额度、还在后台整理：照实说一声，不当成失败。
+    const waiting = saved.mode === 'long' && (rlQuotaWait(saved) || ['organizing', 'transcribing'].includes(saved.status));
+    toast(waiting ? recordingMessage(saved.status_label) || '正在接着转' : saved.status === 'failed' ? (saved.error || '还是没转成文字') : '转好了',
+      saved.status === 'failed' && !waiting);
     await refresh(false);
     if (ui.selected === id) paintPane();
   } catch (error) {
@@ -1548,7 +1602,7 @@ function armRotate(session) {
   session.rotate = setTimeout(() => {
     session.rotating = rotateSlice(session);
     session.rotating.catch(() => { if (rec === session && !session.stopped) void stopRecording(); });
-  }, Math.max(0, SEGMENT_MS - recorded));
+  }, Math.max(0, rlRotateAfter(session) - recorded));
 }
 function trackUpload(session, job) {
   const tracked = Promise.resolve(job).finally(() => {

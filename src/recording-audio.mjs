@@ -30,6 +30,26 @@ function asBytes(value) {
   if(Array.isArray(value))return Uint8Array.from(value);
   return new Uint8Array();
 }
+// D1 把原声拼成十六进制字符串交回来（hex() 是大写）。查表解回字节，一圈解两个字节（一次读四个字）：
+// 本机 workerd 新开的 isolate 里 2 分钟一段（约 24 万字节）解码加打包约 5 毫秒；Buffer.from(hex,'hex')、
+// Uint8Array.fromHex 都更慢（免费版一次请求只有 10 毫秒 CPU，后台补转一段要先读出原声）。
+const PAIRS=new Uint8Array(65536),LITTLE=new Uint8Array(new Uint16Array([1]).buffer)[0]===1;
+for(const hi of '0123456789abcdefABCDEF')for(const lo of '0123456789abcdefABCDEF')
+  PAIRS[hi.charCodeAt(0)|lo.charCodeAt(0)<<8]=parseInt(hi,16)<<4|parseInt(lo,16);
+export function fromHex(hex) {
+  const text=new TextEncoder().encode(hex);
+  if(!LITTLE||text.byteOffset&3)return Buffer.from(hex,'hex');
+  // 四个字一读、写两个字节；字节数是单数时最后两个字单独解。
+  const size=text.length>>1,out=new Uint8Array(size);
+  const words=new Uint32Array(text.buffer,text.byteOffset,size>>1),pairs=new Uint16Array(out.buffer,0,size>>1);
+  for(let i=0;i<words.length;i++){const word=words[i];pairs[i]=PAIRS[word&0xffff]|PAIRS[word>>>16]<<8;}
+  if(size&1)out[size-1]=PAIRS[text[2*size-2]|text[2*size-1]<<8];
+  return Buffer.from(out.buffer,0,size);
+}
+/** 字节转 base64 交给模型：运行时有原生的 toBase64 就用（不复制），没有就借 Buffer（也不复制）。 */
+export function toBase64(bytes) {
+  return typeof bytes.toBase64==='function'?bytes.toBase64():Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength).toString('base64');
+}
 export function cacheCeiling(env) {
   const raw=Number(env?.RECORDING_AUDIO_CACHE_BYTES);
   return Number.isSafeInteger(raw)&&raw>=0?raw:AUDIO_CACHE_BYTES;
@@ -82,11 +102,11 @@ export function audioStoreFor(env) {
       if(size>0&&size<=AUDIO_CHUNK_BYTES) {
         // 由 SQLite 拼出一份字符串，避免重试时在 JS 中再复制一遍所有原声块。
         const row=await db.prepare("SELECT group_concat(hex(bytes),'') AS data FROM (SELECT bytes FROM recording_audio WHERE audio_key=? ORDER BY part)").bind(key).first();
-        return Buffer.from(row?.data||'','hex');
+        return fromHex(row?.data||'');
       }
       // 旧库可能有 1.9 MB 的块，仍按原来的 BLOB 方式读取。新块使用较省 CPU 的字符串传输。
       const rows=(await db.prepare('SELECT CASE WHEN length(bytes)<=900000 THEN hex(bytes) ELSE bytes END AS bytes FROM recording_audio WHERE audio_key=? ORDER BY part').bind(key).all()).results||[];
-      const parts=rows.map(row=>typeof row.bytes==='string'?Buffer.from(row.bytes,'hex'):asBytes(row.bytes));
+      const parts=rows.map(row=>typeof row.bytes==='string'?fromHex(row.bytes):asBytes(row.bytes));
       const total=parts.reduce((sum,part)=>sum+part.byteLength,0);
       const out=new Uint8Array(total);
       let offset=0;
