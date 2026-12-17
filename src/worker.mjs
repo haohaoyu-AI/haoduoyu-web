@@ -26,6 +26,7 @@ import {deletePublicBusiness} from './public-business-delete.mjs';
 import {publicBusinessDocs} from './public-business-docs.mjs';
 import {handleNotionSnapshot} from './notion-snapshot.mjs';
 import {handleDailyNotes,dailyNotesOwner} from './daily-notes.mjs';
+import {memosOwner} from './memos-validation.mjs';
 import {handleDailyScores} from './daily-scores.mjs';
 import {handleDiaryTitles} from './diary-titles.mjs';
 import {handleMemos} from './memos.mjs';
@@ -49,6 +50,20 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
+// 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
+// 没登录、编的 cookie、认不出的钥匙 401；老 API 凭证、别的登录身份 403。公开模式开着时不走这里。
+async function requireOwnerRead(store,request,owner) {
+  let actor=null;
+  if(request.headers.has('authorization')||/(?:^|;\s*)matrix_session=/.test(request.headers.get('cookie')||'')) {
+    try {actor=await authenticate(store,request,'read');}
+    catch(error) {if(error.status!==401)throw error;}
+  }
+  if(!actor)throw fail(401,'UNAUTHORIZED','请先登录');
+  if(actor.kind!=='session'||actor.id!==owner)throw fail(403,'FORBIDDEN','此登录身份无权查看');
+  requireAdmin(actor);
+  return actor;
+}
+const OWNER_READS=/^\/(daily-notes|daily-scores|note-entries|memos|work-reminders)(\/|$)/;
 
 const prefix='/api/v1';
 const revalidatedStatic=new Set(['/app.js','/style.css','/memos.css','/favicon.svg','/openapi.json','/sw.js']);
@@ -154,7 +169,11 @@ async function protectedRead(db,request,route,query,initialRevision,publicActor=
     if(route==='/audit') {requireAdmin(actor);return json((await store.all("SELECT log.*,article.title AS entity_label FROM audit AS log LEFT JOIN articles AS article ON article.id=log.entity_id AND (log.action IN ('POST /articles','PATCH /articles','article.create','article.update') OR log.action='PUT /articles/'||article.id) ORDER BY log.created_at DESC,log.rowid DESC LIMIT 200")).map(({detail_json,...row})=>({...row,detail:JSON.parse(detail_json)})));}
     if(route==='/backup') {
       requireAdmin(actor);
-      const backup=await exportBackupFromRead(store,before,{todoUserId:actor.id});
+      // 只有两项配置都明确指向当前登录时，才保留主人原有的历史回执范围。
+      let workspaceOwner=false;
+      try {workspaceOwner=actor.id===dailyNotesOwner(env)&&actor.id===memosOwner(env);}
+      catch(error) {if(!['NOTES_CONFIG','MEMOS_CONFIG'].includes(error.code))throw error;}
+      const backup=await exportBackupFromRead(store,before,{todoUserId:actor.id,workspaceOwner});
       return json(backup,200,{'Content-Disposition':'attachment; filename="haoduoyu-matrix-backup.json"'});
     }
     if(route==='/export') {
@@ -311,6 +330,10 @@ async function handle(request,env,trace) {
       if(env.PUBLIC_BUSINESS_MODE!=='1') await authenticate(storeFor(db),request);
       return json({revision:state.revision});
     }
+    // 公开模式关着（2026-12-17 主人止血）：碎碎念（连同老的 daily-notes、标签、按月这些）、备忘录、每日打分、工作提醒的读，
+    // 只认主人自己的登录，没登录 401、别的身份 403。公开模式开着时不走这里，和以前一样。
+    if(env.PUBLIC_BUSINESS_MODE!=='1'&&(method==='GET'||method==='HEAD')&&OWNER_READS.test(route))
+      await requireOwnerRead(storeFor(db),request,route.startsWith('/memos')?memosOwner(env):dailyNotesOwner(env));
     if(route.startsWith('/diary-inputs/'))return handleDiaryInput(db,request,route,env,origin);
     if(route.startsWith('/drive-archive/'))return handleDriveArchive(db,request,route,env);
     if(route==='/daily-notes'||route.startsWith('/daily-notes/'))
