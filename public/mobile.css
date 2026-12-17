@@ -869,6 +869,8 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 #daily-notes .notes-day-fold { display:none; }
 @media (max-width:767px) {
   /* 页里的大标题和小字不再占地方（底部导航已经写着是哪一页）。顶栏左边是「好多鱼工作台」和版本号（2026-12-17 改回原来的样子）。 */
+  /* 手机太窄、版本号一行放不下时，时间换到第二行，不再被省略号截掉（只在「·」后面换行）。 */
+  .mobile-bar .mobile-build-info { white-space:normal; text-overflow:clip; }
   #page-header .heading-left { display:none; }
   #page-header:not(:has(.page-account-pill, #offline-page-note)) { display:none; }
   #page-header:has(.page-account-pill, #offline-page-note) { min-height:0; margin-bottom:var(--space-12,12px); }

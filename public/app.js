@@ -22645,8 +22645,9 @@ function paintMobileBuildInfo() {
   const shortVersion = version2.match(/^\d+(?:\.\d+)+/)?.[0] || version2.split(/\s/)[0];
   const appTime = typeof app?.buildTime === "string" ? app.buildTime : "";
   const title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
+  const clock5 = time3.slice(5).replace("-", "-⁠").replace(" ", " ");
   for (const label of document.querySelectorAll?.(".mobile-build-info") || []) {
-    const text = label.classList?.contains("settings-build-info") ? (version2 ? `App ${shortVersion} · ` : "") + `网站 ${meta.content} · 更新于 ${time3.slice(5)}` : version2 ? `${shortVersion} · ${time3.slice(5)}` : `网站 ${meta.content} · ${time3.slice(5)}`;
+    const text = label.classList?.contains("settings-build-info") ? (version2 ? `App ${shortVersion} · ` : "") + `网站 ${meta.content} · 更新于 ${time3.slice(5)}` : version2 ? `${shortVersion} · ${clock5}` : `网站 ${meta.content} · ${clock5}`;
     if (label.textContent !== text) label.textContent = text;
     if (label.title !== title) label.title = title;
   }

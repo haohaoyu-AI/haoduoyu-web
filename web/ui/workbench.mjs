@@ -201,10 +201,12 @@ export function paintMobileBuildInfo() {
   const title = `网站第 ${meta.content} 版 · 北京时间 ${time}` + (version && appTime ? ` · App ${version} ${appTime}` : '');
   // 手机顶栏「好多鱼工作台」旁边（2026-12-17 主人要回原来的样子）：App 里是「5.3.1 · 12-17 10:00」，网页里是「网站 161 · 12-17 10:00」。
   // 设置页最下面那行照旧写全。
+  // 顶栏那行只在「·」后面能换行（手机太窄时时间换到第二行）：别处用不换行的空格，「12-17」横杠后面也接上（看不见的连接符）。
+  const clock = time.slice(5).replace('-', '-\u2060').replace(' ', '\u00a0');
   for (const label of document.querySelectorAll?.('.mobile-build-info') || []) {
     const text = label.classList?.contains('settings-build-info')
       ? (version ? `App ${shortVersion} · ` : '') + `网站 ${meta.content} · 更新于 ${time.slice(5)}`
-      : version ? `${shortVersion} · ${time.slice(5)}` : `网站 ${meta.content} · ${time.slice(5)}`;
+      : version ? `${shortVersion}\u00a0· ${clock}` : `网站\u00a0${meta.content}\u00a0· ${clock}`;
     if (label.textContent !== text) label.textContent = text;
     if (label.title !== title) label.title = title;
   }
