@@ -40,47 +40,10 @@ export const currentBook = () => book;
 export async function forgetBook() {
   era++;
   book = opening = checking = null;
-  djVoiceDays = djVoiceAsking = null;
-  djVoiceTried = 0;
   checkedAt = 0;
   shelves.clear();
   asking.clear();
   await localCopies.clear(bookKeys);
-}
-
-// 哪几天有算日记的录音（列表上那个小话筒）：网站一次给全，只有日子和条数，不带内容。手机里存一份，先用存的画，
-// 10 分钟内问过就不再问（问成没问成都算，没问成时留着原来的标记）。和日记本一起清：归档整个关掉时一起不见。
-// 旧网站没有这个接口、超时、出错，都当这回没问到，10 分钟后再问。
-const djVoiceDaysKey = bookKeys + 'voice-days', DJ_VOICE_DAYS_MS = 600000;
-let djVoiceDays = null, djVoiceAsking = null, djVoiceTried = 0;
-export async function openVoiceDays() {
-  if (djVoiceDays) return;
-  const mine = era, saved = await localCopies.get(djVoiceDaysKey);
-  if (mine === era && !djVoiceDays && Array.isArray(saved?.days)) djVoiceDays = {at:Number(saved.at) || 0, days:new Map(saved.days)};
-}
-/** 过了 10 分钟就问网站一次；哪几天变了返回 true，没问到返回 false（不报错）。 */
-export async function checkVoiceDays() {
-  await openVoiceDays();
-  const last = Math.max(djVoiceTried, djVoiceDays?.at || 0);
-  if (!allowed || djVoiceAsking || Date.now() - last < DJ_VOICE_DAYS_MS) return djVoiceAsking || false;
-  const mine = era, before = JSON.stringify([...djVoiceDays?.days || []]);
-  djVoiceTried = Date.now();
-  const job = djVoiceAsking = openRead('/drive-archive/recordings/days').then(async data => {
-    const days = Array.isArray(data?.days) ? data.days.filter(row => Array.isArray(row) && typeof row[0] === 'string') : [];
-    if (mine !== era) return false;
-    djVoiceDays = {at:Date.now(), days:new Map(days)};
-    await localCopies.put(djVoiceDaysKey, {at:djVoiceDays.at, days});
-    return JSON.stringify(days) !== before;
-  }, () => false).finally(() => { if (djVoiceAsking === job) djVoiceAsking = null; });
-  return job;
-}
-export const hasVoiceDay = date => Boolean(djVoiceDays?.days.get(date));
-export const voiceDayList = () => djVoiceDays ? [...djVoiceDays.days.keys()] : [];
-/** 「全部」那页用：有日期的日记（调用方已去掉今天）加上只有录音、还没有日记的那几天（{date, id:'', voiceOnly:true}），新的在前。 */
-export function withVoiceOnlyDays(rows, today) {
-  const have = new Set(rows.map(row => row.date));
-  const extra = voiceDayList().filter(date => date < today && !have.has(date)).map(date => ({date, id:'', voiceOnly:true}));
-  return extra.length ? [...rows, ...extra].sort((a, b) => b.date.localeCompare(a.date)) : rows;
 }
 
 async function shelf(month) {
