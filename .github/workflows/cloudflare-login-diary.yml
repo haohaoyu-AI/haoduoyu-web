@@ -1,0 +1,129 @@
+name: Manual login and diary release for PR 422
+run-name: diary-${{ inputs.operation }}-${{ inputs.source_commit }}-${{ inputs.deployment_314 }}
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        required: true
+        description: Upload only, read-only verification, or promote after approved migration
+        options: [verify, upload, promote]
+      source_commit:
+        type: string
+        required: true
+        description: Exact two-parent merge of PR 422 into main
+      deployment_314:
+        type: string
+        required: true
+        description: Verified UUID of the deployment serving 314 at 100 percent
+      local_upload_stopped:
+        type: boolean
+        default: false
+        required: true
+        description: Other publishers are stopped and the backup window is clear
+      verified_run:
+        type: string
+        description: Promote only - successful read-only verify run on this registration
+      migration_proof:
+        type: string
+        description: Promote only - SHA-256 of approved redacted 0035 report, never a bookmark
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+concurrency:
+  group: haoduoyu-cloudflare-production
+  cancel-in-progress: false
+env:
+  OPERATION: ${{ inputs.operation }}
+  SOURCE_COMMIT: ${{ inputs.source_commit }}
+  DEPLOYMENT_314: ${{ inputs.deployment_314 }}
+  LOCAL_UPLOAD_STOPPED: ${{ inputs.local_upload_stopped }}
+  VERIFIED_RUN: ${{ inputs.verified_run }}
+  MIGRATION_PROOF: ${{ inputs.migration_proof }}
+jobs:
+  preview:
+    if: github.repository == 'haohaoyu-AI/haoduoyu-web' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && inputs.local_upload_stopped
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    container: mcr.microsoft.com/playwright:v1.56.0-noble@sha256:35246d87a7c88ea9b771c65d33171b2611b02a8253b4b12ce6f94376c55f99f2
+    outputs:
+      required: ${{ steps.browser.outputs.required }}
+      receipt: ${{ steps.browser.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Validate merge, CI, registration and prior runs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          node .github/scripts/login-diary.mjs authorize
+      - name: Verify the exact Worker in isolated workerd and Chromium
+        id: browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/source" "$SOURCE_COMMIT"
+          cd "$RUNNER_TEMP/source"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/frontend-build.mjs --check
+          npm run build
+          npm run check:artifacts
+          npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
+          NODE_PATH="$PWD/tests/pwa-browser/node_modules" node "$GITHUB_WORKSPACE/.github/scripts/login-diary.mjs" preview
+  release:
+    needs: preview
+    if: github.ref == 'refs/heads/main' && github.run_attempt == 1 && needs.preview.result == 'success' && needs.preview.outputs.required == 'true' && needs.preview.outputs.receipt != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: cloudflare-production
+    env:
+      PREVIEW_REQUIRED: ${{ needs.preview.outputs.required }}
+      PREVIEW_RECEIPT: ${{ needs.preview.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: ./.github/actions/gitleaks
+      - name: Validate authorization and mandatory preview receipt before checkout
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/login-diary.mjs authorize
+      - name: Independently reproduce the Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/source" "$SOURCE_COMMIT"
+          cd "$RUNNER_TEMP/source"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/frontend-build.mjs --check
+          npm run build
+          npm run check:artifacts
+      - name: Require untouched release controls before credentials
+        run: |
+          changes=$(git status --porcelain)
+          test -z "$changes"
+      - name: Recheck the main tip and the stage evidence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/scripts/login-diary.mjs authorize
+      - name: Check bytes, re-read both versions and perform only the approved stage
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+        run: |
+          cd "$RUNNER_TEMP/source"
+          node "$GITHUB_WORKSPACE/.github/scripts/login-diary.mjs" release
