@@ -201,7 +201,7 @@ function drawView(view) {
 // 放着录音时整页不重画（会断声），只换标题和分数那一块。
 // 正在起标题（输入框有焦点）时只换分数那部分，不动输入框：换掉它会失焦、触发保存、再换一次。
 function paintMeta(view) {
-  if (view.sliding) return; // 手指还按着打分滑块：松手存的时候再换
+  if (view.slide?.range) return; // 手指还按着打分滑块：松手存的时候再换
   for (const box of view.results.querySelectorAll('.dj-metabox')) {
     if (!box.isConnected) continue;
     const date = box.dataset.meta;
@@ -445,29 +445,43 @@ function watchPress(view) {
   view.root.addEventListener('pointerdown',() => { view.pressed = true; },{passive:true});
   for (const type of ['pointerup','pointercancel']) window.addEventListener(type,release,{passive:true,signal:view.signal});
 }
+/** 按住打分滑块的那一下（2026-12-17）：只认第一根手指或鼠标左键，松手、取消都按同一个 pointerId 配对，
+ *  别的手指按下、抬起、取消都不算。end 配上了就交回按住的那个滑块，配不上交回 null。 */
+export function slideHold() {
+  let range = null, pointer = null;
+  return {
+    get range() { return range; },
+    down(event, target) {
+      if (!target || event.isPrimary === false || event.button > 0) return;
+      range = target;
+      pointer = event.pointerId;
+    },
+    end(event) {
+      if (!range || event.pointerId !== pointer) return null;
+      const held = range;
+      range = pointer = null;
+      return held;
+    },
+  };
+}
 // 打分滑块（2026-12-17 改回拖动条，照碎碎念以前的做法）：拖的时候只改旁边的分数，不存、不重画；
 // 松手那一刻按滑块那天存（还是原来那套排队保存），存完收起。键盘左右键改的照样存，不收起。
 function watchSlide(view) {
-  const {root, signal} = view;
-  root.addEventListener('pointerdown',event => {
-    const range = event.target.closest?.('.dj-range');
-    if (range) view.sliding = range;
-  },{passive:true});
-  window.addEventListener('pointerup',() => {
-    const range = view.sliding;
-    view.sliding = null;
+  const {root, signal} = view, hold = view.slide = slideHold();
+  root.addEventListener('pointerdown',event => hold.down(event,event.target.closest?.('.dj-range')),{passive:true});
+  window.addEventListener('pointerup',event => {
+    const range = hold.end(event);
     if (range?.isConnected && active(view)) slideScore(view,range,'done');
   },{passive:true,signal});
-  window.addEventListener('pointercancel',() => {
-    if (!view.sliding) return;
+  window.addEventListener('pointercancel',event => {
+    if (!hold.end(event)) return;
     // 手指滑去翻页了：不存，显示回已经存好的分。
-    view.sliding = null;
     view.html = null;
     if (active(view)) redraw(view);
   },{passive:true,signal});
   root.addEventListener('input',event => { if (event.target.matches?.('.dj-range')) slideScore(view,event.target,''); });
   root.addEventListener('change',event => {
-    if (event.target.matches?.('.dj-range') && view.sliding !== event.target) slideScore(view,event.target,'save');
+    if (event.target.matches?.('.dj-range') && hold.range !== event.target) slideScore(view,event.target,'save');
   });
 }
 function slideScore(view, range, step) {

@@ -16,7 +16,7 @@ async function stop(app) {
   const stopping = app.run('stopRecording()');
   await app.settle(); await stopping; await app.settle();
 }
-const kept = app => [...app.rows.values()].filter(row => !row.finish);
+const kept = app => [...app.rows.values()].filter(row => !row.finish && !row.drop); // 「待删」标记不算录音
 const registered = app => app.created().map(one => plain(one.body));
 
 test('点一下就录：马上开麦、走表，不先选种类；录着时网站什么都不知道，原声每 10 秒存进手机', async () => {
@@ -497,22 +497,153 @@ test('手机存满时不要这段：内存里那一截也丢掉，不挂「先�
   assert.deepEqual([app.created().length, segPuts(app).length], [0, 0]);
 });
 
-test('手机里没删掉（存储出错）：不自己交出去，面板放回来、不再自己收起，录音还在', async () => {
+test('手机里删不掉（事务中止）：先记的「待删」留着，一行没少；面板放回来、不自己交；改点「完成」先撤掉「待删」，整条照常交', async () => {
   const app = await page();
   await tap(app);
   await app.pass(30000);
   await stop(app);
   const id = app.run('choice.id');
-  app.run(`outboxDeleteRecording = async () => { throw new Error('存储坏了'); }`);
+  app.store.failDelete = true;
+  assert.equal(await app.run(`outboxDelete('${id}:1').then(() => '删了', () => '没删')`), '没删', '单删一行碰上中止：说没删，不会一直等');
   act(app, 'kind-drop');
   act(app, 'drop-yes');
   await app.settle();
   assert.equal(app.run('choice?.id'), id, '面板放回来');
   assert.equal(app.run('choice.dropping'), false);
-  assert.ok(app.shared.toasts.some(text => /没删掉，录音还在这台设备上/.test(text)));
+  assert.equal(app.run('choice.marked'), true, '「待删」记上了');
+  assert.ok(app.rows.has(id + ':drop') && kept(app).length === 1 && app.rows.has(id + ':finish'), '一个事务整条删：中止了就一行不少');
+  assert.ok(app.shared.toasts.some(text => /没删掉，录音还在这台设备上/.test(text) && /下次打开会再删/.test(text)), JSON.stringify(app.shared.toasts));
+  assert.doesNotMatch(app.run('choiceHtml(choice)'), /秒后自己收起/, '放回来的面板不自己收起，那一行倒数也不显示');
   await app.pass(30000, false);
   await app.run('flushOutbox()');
   assert.equal(app.run('choice?.id'), id, '不会 15 秒后自己交出去');
   assert.deepEqual([app.created().length, segPuts(app).length], [0, 0]);
-  assert.equal(kept(app).length, 1, '录音还在手机里');
+  app.store.failDelete = false;
+  act(app, 'kind-drop');
+  act(app, 'drop-no');
+  assert.match(app.run('choiceHtml(choice)'), /15 秒后自己收起/, '再点垃圾桶又取消：照常数 15 秒，那一行放回来');
+  act(app, 'kind-done');
+  await app.settle();
+  await app.run('flushOutbox()');
+  assert.equal(app.rows.has(id + ':drop'), false, '改点「完成」：先撤掉「待删」');
+  assert.deepEqual(registered(app).map(body => [body.id, body.mode]), [[id, 'note']], '整条照常交');
+  assert.equal(segPuts(app).length, 1);
+  assert.equal(app.rows.size, 0);
+});
+
+test('存满时删不掉：内存里那整段不丢，明说关掉会按默认存上去；腾出空间后改选日记，交上去的是完整 36 秒', async () => {
+  const store = memoryDb();
+  const app = await spaceFullAt24s(store);
+  store.failDelete = true;
+  act(app, 'kind-drop');
+  act(app, 'drop-yes');
+  await app.settle();
+  assert.equal(app.run('choice?.unsaved.size'), 1, '内存里那整段 36 秒还在');
+  assert.equal(app.run('choice.marked'), false, '手机存满，「待删」也记不上');
+  assert.ok(app.shared.toasts.some(text => /没删掉/.test(text) && /按默认存上去/.test(text)), JSON.stringify(app.shared.toasts));
+  assert.equal(blocksClose(app), true, '关页面照样先问');
+  store.full = false;
+  store.failDelete = false;
+  app.run(`chooseKind('diary')`);
+  act(app, 'kind-done');
+  await app.settle();
+  await app.run('flushOutbox()');
+  assert.deepEqual(registered(app).map(body => body.mode), ['diary']);
+  const total = segPuts(app).reduce((sum, one) => sum + Number(one.duration), 0);
+  assert.ok(total >= 35500, '交上去的是完整 36 秒，不是存满前那 20 来秒：' + total);
+});
+
+test('删到一半页面没了：重开先把记了「待删」的整条删掉，不问、不登记、不上传；还删不掉也不交', async () => {
+  const store = memoryDb();
+  const first = await page({store});
+  await tap(first);
+  await first.pass(25 * MIN);
+  await stop(first);
+  const id = first.run('choice.id');
+  store.failDelete = true;
+  act(first, 'kind-drop');
+  act(first, 'drop-yes');
+  await first.settle();
+  assert.ok(store.rows.has(id + ':drop') && kept(first).length === 3, '三段都在，记着「待删」');
+  // 这一页没了。再打开时还是删不掉：不问、不交。
+  const stuck = await page({store});
+  stuck.run('paintChoice = () => {}; document.body = {}');
+  await stuck.run('flushOutbox()');
+  assert.equal(stuck.run('choice'), null, '不再问');
+  assert.deepEqual([stuck.created().length, segPuts(stuck).length], [0, 0], '也不按默认交');
+  // 又能删了：下次补传整条删掉。
+  store.failDelete = false;
+  const later = await page({store});
+  later.run('paintChoice = () => {}; document.body = {}');
+  await later.run('flushOutbox()');
+  assert.equal(store.rows.size, 0, '几段、收尾标记、「待删」都没了');
+  assert.deepEqual([later.created().length, segPuts(later).length, finishes(later, id)], [0, 0, 0]);
+  assert.equal(later.run('choice'), null);
+});
+
+// 浏览器的锁（navigator.locks）的替身：同一个手机上的几页共用。
+function lockManager() {
+  const held = new Set(), queue = new Map();
+  const free = name => { held.delete(name); queue.get(name)?.shift()?.(); };
+  const grant = (name, fn, resolve, reject) => {
+    held.add(name);
+    Promise.resolve().then(() => fn({name})).then(value => { free(name); resolve(value); }, error => { free(name); reject(error); });
+  };
+  return {
+    request(name, options, fn) {
+      if (typeof options === 'function') [fn, options] = [options, {}];
+      return new Promise((resolve, reject) => {
+        if (!held.has(name)) grant(name, fn, resolve, reject);
+        else if (options.ifAvailable) Promise.resolve().then(() => fn(null)).then(resolve, reject);
+        else (queue.get(name) || queue.set(name, []).get(name)).push(() => grant(name, fn, resolve, reject));
+      });
+    },
+    async query() { return {held: [...held].map(name => ({name})), pending: []}; },
+  };
+}
+async function recoveredTwice({locks} = {}) {
+  const store = memoryDb();
+  const first = await page({store});
+  await tap(first);
+  await first.pass(70000);
+  const id = first.run('rec.id');
+  // 录到一半这一页没了；同一个手机上又开了两页。
+  const [a, b] = [await page({store}), await page({store})];
+  for (const one of [a, b]) {
+    if (locks) { one.shared.locks = locks; one.run('navigator.locks = shared.locks'); }
+    one.run('paintChoice = () => {}; document.body = {}');
+  }
+  return {store, id, a, b};
+}
+
+test('重开找回的那条：问的那一页拿着锁，别的页面不按默认交；确认后整条删掉', async () => {
+  const {store, id, a, b} = await recoveredTwice({locks: lockManager()});
+  await a.run('flushOutbox()');
+  assert.equal(a.run('choice?.id'), id, 'A 页找回来问');
+  act(a, 'kind-drop');
+  await b.run('flushOutbox()');
+  await b.pass(20000, false);
+  await b.run('flushOutbox()');
+  assert.equal(b.run('choice'), null, 'B 页不再问同一条');
+  assert.deepEqual([b.created().length, segPuts(b).length], [0, 0], 'A 页拿着锁：B 页不交');
+  act(a, 'drop-yes');
+  await a.settle();
+  assert.ok(a.shared.toasts.includes('录音已删掉。'));
+  assert.equal(store.rows.size, 0);
+  await b.run('flushOutbox()');
+  assert.deepEqual([b.created().length, segPuts(b).length], [0, 0]);
+});
+
+test('没有锁的浏览器：别的页面先交走了，确认时在手机里再核对一次，不说「已删掉」', async () => {
+  const {store, a, b} = await recoveredTwice();
+  await a.run('flushOutbox()');
+  act(a, 'kind-drop');
+  await b.run('flushOutbox()');
+  assert.deepEqual([b.created().length, segPuts(b).length], [1, 1], 'B 页按默认交了');
+  act(a, 'drop-yes');
+  await a.settle();
+  assert.equal(a.shared.toasts.includes('录音已删掉。'), false);
+  assert.ok(a.shared.toasts.some(text => /别的页面处理了/.test(text)), JSON.stringify(a.shared.toasts));
+  assert.equal(store.rows.size, 0, '「待删」标记也撤掉了');
+  assert.equal(a.run('choice'), null);
 });

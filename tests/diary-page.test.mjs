@@ -10,6 +10,8 @@ import {diaryText} from '../web/diary-text.mjs';
 import {dayData,otherDays,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
 import {archiveCard,archiveRows,audioPosition,audioSource,canPlay,combineRecordings,learnDuration,
   recordingGroups,recordingMessage,resolveRecordingAudio,transcriptMs,withAudio} from '../web/drive-recordings.mjs';
+import {slideHold} from '../web/diary-controller.mjs';
+import {readFileSync} from 'node:fs';
 
 const today='2026-12-12',date='2026-12-11';
 test('没内容的一天只说一句，今天也不放打字框；前一天、后一天还在',()=>{
@@ -430,6 +432,33 @@ test('旧录音的原声放在对应那段旁边：自己那段、时间对得�
   assert.deepEqual([own[0].time,own[0].plays,own[0].meta[0]],['18:07',[0],'录音 · 手机 App']);
   const html=diaryDay({date,today},{entries:[{id:'e',date,title:'',body:'没有时间的旧日记。'}],recordings:[archived],warnings:[]});
   assert.match(html,/class="dj-play" data-dj="play" data-index="0"/);
+});
+
+// 2026-12-17 独审建议：打分滑块只跟按住它的那根手指（或鼠标左键），按 pointerId 配对松手和取消。
+test('打分滑块只跟按住它的那根手指：第二根手指先抬起、取消都不算；同一根手指竖着滑被取消就不存；跨零点松手存在滑块那天',()=>{
+  const hold=slideHold(),range={date},other={date:today};
+  const press=(pointerId,more={})=>({pointerId,isPrimary:pointerId===1,button:0,...more});
+  hold.down(press(1),range);
+  assert.equal(hold.range,range);
+  hold.down(press(2),other);
+  assert.equal(hold.range,range,'第二根手指按上来：还是第一根手指按着的那根');
+  assert.equal(hold.end(press(2)),null,'第二根手指先抬起：不算松手、不存');
+  assert.equal(hold.range,range,'第一根手指还按着');
+  assert.equal(hold.end(press(1)),range,'按住它的那根手指松开：交回这根滑块去存');
+  assert.equal(hold.range,null);
+  hold.down(press(1),range);
+  assert.equal(hold.end(press(2)),null,'别的手指被取消：不算');
+  assert.equal(hold.end(press(1)),range,'同一根手指被取消（竖着滑去翻页）：配上了');
+  hold.down(press(1,{button:2,pointerType:'mouse'}),range);
+  assert.equal(hold.range,null,'鼠标右键不算');
+  hold.down(press(1),null);
+  assert.equal(hold.range,null,'没按在滑块上不算');
+  const source=readFileSync(new URL('../web/diary-controller.mjs',import.meta.url),'utf8');
+  assert.match(source,/addEventListener\('pointercancel',event => \{\s*if \(!hold\.end\(event\)\) return;[^}]*?view\.html = null;\s*if \(active\(view\)\) redraw\(view\);\s*\}/,
+    '取消：不存，只把显示换回已经存好的分');
+  assert.match(source,/const date = range\.dataset\.date, value = Number\(range\.value\);[\s\S]*?if \(step === 'done'\) return metaAction\(view,'setscore',date,value\);/,
+    '松手存的是滑块自己那天（零点前打开的，过了零点松手还算那天）');
+  assert.match(source,/if \(view\.titling \|\| view\.scoring \|\| playing\(view\)\) \{ view\.rollLater = true; return true; \}/,'滑块开着时先不换日，松手存完再换');
 });
 
 test('标题和分数一行：空着是淡色「起个标题」「打分」，点开分数是一根 1–10 的拖动条；不能改的人看不到这些按钮',()=>{

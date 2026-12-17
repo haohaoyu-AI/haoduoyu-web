@@ -1122,7 +1122,7 @@ function choiceHtml(c) {
     : `<p class="rl-after-note">已经存在手机里了。不选也行，默认进${fallback}，字稍后自动出来。</p>`}
     <div class="rl-kinds" role="group" aria-label="录音种类">${['note', 'diary', 'long'].map(mode => kindTile(mode, c)).join('')}</div>
     ${c.mode === 'note' ? `<div class="rl-entry-slot">${labelSlotHtml(c.labels, '标签 · 想贴就点，可多选')}</div>` : ''}
-    <div class="rl-take-foot"><span class="rl-take-count"><i></i><span>不点的话 15 秒后自己收起</span></span>
+    <div class="rl-take-foot">${c.stay ? '' : '<span class="rl-take-count"><i></i><span>不点的话 15 秒后自己收起</span></span>'}
       <div class="rl-after-acts"><button type="button" class="rl-drop-btn" data-rl-action="kind-drop" aria-label="不要这段"
         title="不要这段" data-tip="不要这段">${icon('trash', 20)}</button>
       <button class="btn primary" type="button" data-rl-action="kind-done">完成</button></div></div>
@@ -1146,6 +1146,7 @@ function paintChoice() {
 /** 不点的话 15 秒后按选着的交出去；每点一下重新数。 */
 function armChoiceClose(c) {
   clearTimeout(c.timer);
+  if (c.stay) { c.stay = false; paintChoice(); } // 删不掉后又点了种类、标签、取消：照常数 15 秒，那一行放回来
   c.timer = setTimeout(() => { void settleKind(c); }, CHOICE_CLOSE_MS);
 }
 function askKind(c) {
@@ -1169,6 +1170,13 @@ function chooseKind(mode) {
 /** 定下种类：手机里那几段改成这一种，放开，交给补传那条路去登记、上传、收尾（进度在录音页的卡片上）。 */
 async function settleKind(c) {
   if (choice !== c) return;
+  if (c.marked) {
+    // 点过垃圾桶、没删成，又要留下：先撤掉「待删」（不然补传只会删它），撤不掉就先不交，录音照样在。
+    const kept = await outboxDelete(dropMark(c.id)).then(() => true, () => false);
+    if (choice !== c) return;
+    if (!kept) { toast('没存上，录音还在这台设备上。可以再点一次「完成」。', true); return; }
+    c.marked = false;
+  }
   choice = null;
   clearTimeout(c.timer);
   document.getElementById('rl-sheet-layer')?.remove();
@@ -1182,12 +1190,17 @@ async function settleKind(c) {
   finally {
     keepingPicks.delete(c.id);
     settling.delete(c.id);
-    if (c.session) letTakeGo(c.session);
+    releaseChoice(c);
   }
   void refresh(false);
 }
+// 交完、删完：放开这一条（刚录完的放开录音那把锁；重开找回的放开问之前拿的锁）。
+function releaseChoice(c) {
+  if (c.session) letTakeGo(c.session); else unlockTake(c.id);
+}
 /** 录完再选时不要这段（2026-12-17）：不交给网站，手机里存的几段、收尾标记、内存里没存进手机的都删掉，什么都不留。
- *  这时网站还不知道这一条（录着时只存手机，选好种类才登记、上传、转字），所以网站那边没有要删的。 */
+ *  这时网站还不知道这一条（录着时只存手机，选好种类才登记、上传、转字），所以网站那边没有要删的。
+ *  先记「待删」，再在一个事务里整条删；本机删成功了才清内存、放开这一条。没删成就把面板放回来，不会自己交出去。 */
 async function dropChoice(c) {
   if (choice !== c) return;
   choice = null;
@@ -1195,36 +1208,38 @@ async function dropChoice(c) {
   document.getElementById('rl-sheet-layer')?.remove();
   droppedVoices.add(c.id);
   settling.add(c.id); // 删的这一会儿，补传那条路别把它当成没选的去问、去交
-  let gone = false;
+  let result = '';
   try {
     await c.session?.keeping;
     await Promise.allSettled([...(c.session?.uploads || []), ...(c.session?.stores || [])]);
+    if (!c.marked) c.marked = await markDrop(c.id, c.owner).then(() => true, () => false); // 记不下（手机存满）也照样去删
+    result = await outboxDeleteRecording(c.id, { picks: true, expect: !c.session }); // 找回的那条：删之前再核对一次还在不在
+  } catch { /* 下面放回面板 */ }
+  finally { settling.delete(c.id); }
+  if (result) {
     c.unsaved?.clear();
     for (const [id, row] of heldRows) if (row.recordingId === c.id) heldRows.delete(id);
-    await outboxDeleteRecording(c.id);
-    gone = true;
-  } catch { /* 下面重新问 */ }
-  finally {
-    settling.delete(c.id);
     paintHeldNotice();
-  }
-  if (gone) {
-    if (c.session) letTakeGo(c.session);
-    toast('录音已删掉。');
+    releaseChoice(c);
+    if (result === 'gone') { toast('录音已删掉。'); return; }
+    droppedVoices.delete(c.id);
+    toast('这段已经在别的页面处理了，这里没有再删。', true);
     return;
   }
-  // 手机里没删掉：不能自己交出去，也不能就这么没了。面板放回来，不再自己收起，等本人再点。
+  // 手机里没删掉：内存里那份还在，不能自己交出去，也不能就这么没了。面板放回来，不再自己收起，等本人再点。
   droppedVoices.delete(c.id);
   if (!choice) {
     c.dropping = false;
+    c.stay = true; // 不再自己收起（收起就是交出去），「15 秒后自己收起」那一行也不显示
     choice = c;
     paintChoice();
-    toast('没删掉，录音还在这台设备上。可以再点一次垃圾桶。', true);
+    toast(c.marked ? '没删掉，录音还在这台设备上。可以再点一次垃圾桶；关掉页面的话，下次打开会再删。'
+      : '没删掉，录音还在这台设备上（手机存储出错）。现在关掉页面的话，下次打开会按默认存上去；可以再点一次垃圾桶。', true);
     return;
   }
-  // 这时又开了一块面板（几乎不会）：标回「录着」，下次补传时再问一次，不按默认交。
-  await setStage(c.id, 'rec').catch(() => {});
-  if (c.session) letTakeGo(c.session);
+  // 这时又开了一块面板（几乎不会）：记了「待删」的留给补传再删；没记上的标回「录着」，下次补传时再问一次，不按默认交。
+  if (!c.marked) await setStage(c.id, 'rec').catch(() => {});
+  releaseChoice(c);
 }
 function closeSheet() {
   // 录完的选择页开着就被关掉（退出登录这类）：按选着的交出去，不丢。
@@ -1302,6 +1317,25 @@ function lockTake(id) {
 function unlockTake(id) {
   takeLocks.get(id)?.();
   takeLocks.delete(id);
+}
+/** 找回的那条要问种类、要按默认交之前（2026-12-17）：别的页面没在管，才拿这一条的锁；拿到了一直拿着，交完、删完才放。
+ *  拿不到（别的页面在问、在交，或这一页已经在管）返回假。浏览器没有锁就只管这一页，删的时候再在手机里核对一次。 */
+function claimTake(id) {
+  const locks = typeof navigator === 'undefined' ? null : navigator.locks;
+  if (takeLocks.has(id)) return Promise.resolve(false);
+  if (!locks?.request) return Promise.resolve(true);
+  let release;
+  const held = new Promise(done => { release = done; });
+  return new Promise(resolve => {
+    try {
+      locks.request(takeLock(id), { ifAvailable: true }, lock => {
+        if (!lock) { resolve(false); return null; }
+        takeLocks.set(id, release);
+        resolve(true);
+        return held;
+      }).catch(() => resolve(true));
+    } catch { resolve(true); }
+  });
 }
 function holdTake(session) {
   liveTakes.add(session.id);
@@ -1752,11 +1786,14 @@ async function discardRecording() {
   if (!session || session.stopped || session.mode !== 'pick') return;
   if (elapsed(session) > 60000 && window.confirm?.('这条录音不要了？已录的会删掉。') === false) return;
   droppedVoices.add(session.id);
+  // 先记「待删」：停下录音、放开锁以后，别的页面也不会来问、来交；整条一次删，删不成下次打开再删。
+  const marked = markDrop(session.id, session.owner).then(() => true, () => false);
   await stopRecording(true);
   await session.keeping;
   await Promise.allSettled([...(session.uploads || []), ...(session.stores || [])]);
-  await outboxDeleteRecording(session.id).catch(() => {});
-  toast('这条没留。');
+  const gone = await outboxDeleteRecording(session.id, { picks: true }).then(result => result === 'gone', () => false);
+  if (gone) { toast('这条没留。'); return; }
+  toast(await marked ? '没删掉，录音还在这台设备上，下次打开会再删。' : '没删掉，录音还在这台设备上，下次打开会再问一次。', true);
 }
 /** 录音库把一条随手记写进了碎碎念（当场存好的、断网后补传上去的都走这里）：碎碎念页马上重读，再贴上面板里先选好的标签。
  *  没贴成就明说，可以在那条上点「编辑」再贴。字要等服务器转（还没有碎碎念编号）的，也明说。 */
@@ -2080,24 +2117,33 @@ async function outboxPut(row) {
 }
 async function outboxDelete(id) {
   const db = await outbox();
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction('pending', 'readwrite');
-    tx.objectStore('pending').delete(id);
-    tx.oncomplete = resolve;
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('pending', 'readwrite');
+      tx.objectStore('pending').delete(id);
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('没删掉'));
+    });
+  } finally { db.close(); }
 }
-async function outboxAll() {
+/** 手机里存的（只看本人的），连「待删」标记一起。 */
+async function outboxRows() {
   const db = await outbox();
-  const rows = await new Promise((resolve, reject) => {
-    const tx = db.transaction('pending', 'readonly');
-    const request = tx.objectStore('pending').getAll();
-    request.onsuccess = () => resolve(request.result || []);
-    request.onerror = () => reject(request.error);
-  });
-  db.close();
-  return rows.filter(row => !row.owner || row.owner === voiceOwner());
+  try {
+    const rows = await new Promise((resolve, reject) => {
+      const tx = db.transaction('pending', 'readonly');
+      const request = tx.objectStore('pending').getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error);
+    });
+    return rows.filter(row => !row.owner || row.owner === voiceOwner());
+  } finally { db.close(); }
+}
+/** 补传、找回、列表用的：记了「待删」的那条整条不算，只等着再删，不会交给网站。 */
+async function outboxAll() {
+  const rows = await outboxRows();
+  const dropping = new Set(rows.filter(row => row.drop).map(row => row.recordingId));
+  return dropping.size ? rows.filter(row => !dropping.has(row.recordingId)) : rows;
 }
 /** 可以补传的：还在录的、还在等转文字的先不算。 */
 async function outboxReady() {
@@ -2111,9 +2157,42 @@ async function hasPendingSegment(recordingId) {
   const rows = await outboxAll().catch(() => []);
   return rows.some(row => row.recordingId === recordingId && !row.finish);
 }
-async function outboxDeleteRecording(recordingId) {
-  const rows = await outboxAll();
-  for (const row of rows) if (row.recordingId === recordingId) await outboxDelete(row.id);
+// 「待删」标记（2026-12-17）：确认不要以后、真删之前先记一笔。删到一半出错、页面被关掉，补传看见它只会再删，不会交出去。
+const dropMark = recordingId => recordingId + ':drop';
+async function markDrop(recordingId, owner) {
+  await outboxPut({ id: dropMark(recordingId), recordingId, drop: true, ...(owner ? { owner } : {}) });
+}
+/** 整条一次删（2026-12-17 起）：几段、收尾标记、「待删」标记在同一个事务里删，要么全删，要么一行不动。
+ *  picks（还没选种类的那种）：删之前在同一个事务里再看一眼，有段已经定了种类（别的页面在交），
+ *  或 expect 时一段也没有了（别的页面交完了），就不删，只撤掉「待删」标记，返回 taken。 */
+async function outboxDeleteRecording(recordingId, { picks = false, expect = false } = {}) {
+  const db = await outbox();
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('pending', 'readwrite'), store = tx.objectStore('pending');
+      let result = 'gone';
+      const request = store.getAll();
+      request.onsuccess = () => {
+        const mine = (request.result || []).filter(row => row.recordingId === recordingId);
+        const parts = mine.filter(row => !row.finish && !row.drop);
+        if (picks && (parts.some(row => !row.pick) || expect && !parts.length)) result = 'taken';
+        for (const row of mine) if (result === 'gone' || row.drop) store.delete(row.id);
+      };
+      request.onerror = () => reject(request.error);
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('没删掉'));
+    });
+  } finally { db.close(); }
+}
+/** 记了「待删」、上次没删成的：每次补传前再删一次。这一页正在问的、别的页面拿着锁的先不动。 */
+async function retryDrops() {
+  const marks = (await outboxRows().catch(() => [])).filter(row => row.drop).map(row => row.recordingId);
+  if (!marks.length) return;
+  const locks = await takesElsewhere();
+  for (const id of marks) {
+    if (choice?.id === id || settling.has(id) || takeLocks.has(id) || locks.has(takeLock(id))) continue;
+    await outboxDeleteRecording(id, { picks: true }).catch(() => {});
+  }
 }
 // —— 点一下就录、还没选种类的（pick）。手机里每段都带着 pick：录着是 rec，录完在等选是 ask。
 // 正在选的、正在改的先不补传；页面被关掉、手机没电过的，下次打开时：录到一半的（rec）再问一次，问过还不选的（ask）按默认交。
@@ -2200,16 +2279,22 @@ async function resolvePicks(rows) {
   for (const row of rows) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
     waiting.set(row.recordingId, [...(waiting.get(row.recordingId) || []), row]);
   for (const [id, mine] of waiting) {
-    if (mine.some(row => row.pick === 'rec') && !choice && typeof document !== 'undefined' && document.body) {
+    const canAsk = () => !choice && typeof document !== 'undefined' && document.body;
+    if (mine.some(row => row.pick === 'rec') && !canAsk()) continue; // 已经有一块面板开着：等它收起再问
+    // 先拿这一条的锁、再读一次最新的（2026-12-17）：别的页面正在问、正在交的不碰；拿到时已经交走、删掉的也不碰。
+    if (!await claimTake(id)) continue;
+    const fresh = await pickRows(id).catch(() => []);
+    if (!fresh.length || fresh.some(row => !row.pick) || choice?.id === id || settling.has(id)) { unlockTake(id); continue; }
+    if (fresh.some(row => row.pick === 'rec')) {
+      if (!canAsk()) { unlockTake(id); continue; }
       await setStage(id, 'ask');
-      const durationMs = mine.reduce((sum, row) => sum + (row.durationMs || 0), 0);
-      askKind({ id, owner: mine[0].owner, durationMs, segments: mine.length, recovered: true });
+      const durationMs = fresh.reduce((sum, row) => sum + (row.durationMs || 0), 0);
+      if (!askKind({ id, owner: fresh[0].owner, durationMs, segments: fresh.length, recovered: true })) unlockTake(id);
       continue;
     }
-    if (mine.some(row => row.pick === 'rec')) continue; // 已经有一块面板开着：等它收起再问
     settling.add(id);
-    try { toast(KIND_SAVED[await setPick(id, pickDefault(mine))]); } catch { /* 下次再交 */ }
-    finally { settling.delete(id); }
+    try { toast(KIND_SAVED[await setPick(id, pickDefault(fresh))]); } catch { /* 下次再交 */ }
+    finally { settling.delete(id); unlockTake(id); }
   }
 }
 // 选好种类以后往网站传的进度，画在录音页的卡片上：第几段 / 共几段。
@@ -2289,6 +2374,7 @@ async function stillBusy(row) {
 /** 这一轮要补传的：还没选种类的先定下来（问一次或按默认），再数每条有几段要传，好在卡片上画进度。 */
 async function rowsToSend(retry) {
   if (heldRows.size) await storeHeld();
+  await retryDrops();
   let rows = await outboxReady().catch(() => []);
   if (rows.some(row => row.pick)) {
     await resolvePicks(rows).catch(() => {});

@@ -449,7 +449,7 @@ test('样式：那一条只在手机宽度的碎碎念页出现；「＋」和�
 // 2026-12-17 录完能丢掉：「完成」左边一个垃圾桶；点了先盖一块「不要这段？」（确认 / 取消）。
 test('录完再选的面板：「完成」左边有垃圾桶，点了先问「不要这段？」；取消回到原样，确认才删，「完成」那条路不变', async () => {
   const f = await fixture();
-  f.run(choiceKit + `var dropped = []; outboxDeleteRecording = async id => { dropped.push(id); };
+  f.run(choiceKit + `var dropped = []; markDrop = async () => {}; outboxDeleteRecording = async id => { dropped.push(id); return 'gone'; };
     askKind({ id: 'r1', durationMs: 84000, segments: 1 });`);
   const click = (action, data = {}) => f.run(`choiceAction(${JSON.stringify(action)}, { dataset: ${JSON.stringify(data)} })`);
   let html = f.run('sheet().innerHTML');
