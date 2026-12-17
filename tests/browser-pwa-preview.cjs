@@ -11,7 +11,7 @@ function candidateOrigin() {
   assert.match(subdomain||'',/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/);
   return 'https://'+id.slice(0,8)+'-haoduoyu-prod.'+subdomain+'.workers.dev';
 }
-async function inspectPreview(browser,origin) {
+async function inspectPreview(browser,origin,verifiedAssets) {
   const expected = /name="haoduoyu-shell-version" content="([a-f0-9]{64})"/.exec(readFileSync('public/index.html','utf8'))[1];
   const sw = readFileSync('public/sw.js','utf8');
   const shell = JSON.parse(/HAODUOYU_SHELL_START \*\/ (.*?) \/\* HAODUOYU_SHELL_END/.exec(sw)[1]);
@@ -31,6 +31,12 @@ async function inspectPreview(browser,origin) {
         return route.fulfill({json:{data}});
       }
       if (!staticPaths.has(url.pathname)) return route.abort();
+      // Protected previews run in a fresh context with no network fallback or Access headers.
+      if (verifiedAssets) {
+        const asset=verifiedAssets.get(req.url());
+        if (!asset) return route.abort();
+        return route.fulfill({contentType:asset.contentType,body:req.method()==='HEAD'?'':asset.body});
+      }
       try {
         const response=await route.fetch({maxRedirects:0});
         if (response.status()>=300 && response.status()<400) return route.abort();

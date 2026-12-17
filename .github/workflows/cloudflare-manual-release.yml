@@ -187,6 +187,7 @@ jobs:
             echo "required=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          [[ "$CANDIDATE" != 1918ef86* ]]
           # Direct promotion is scoped to the approved source and current 100% version.
           # #345 has the same web client as 95. Only promote from that exact deployment.
           if [[ "$TARGET_COMMIT" == 716a5765fbb67f365702e63ddd661026d7e48343 && "$EXPECTED_BASE" == 4cdd41e3-591b-4ece-8136-975a8954884e ]]; then
@@ -205,7 +206,7 @@ jobs:
             echo "required=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Check preview configuration
-        if: steps.touch.outputs.required == 'true'
+        if: steps.touch.outputs.required == 'true' && inputs.target_commit != '0a2e60a0f73be1ad6729390d4c63667a5efe67eb'
         shell: bash
         env:
           PREVIEW_SUBDOMAIN: ${{ secrets.PWA_PREVIEW_SUBDOMAIN }}
@@ -215,10 +216,10 @@ jobs:
             exit 1
           fi
       - name: Install the locked browser client
-        if: steps.touch.outputs.required == 'true' && inputs.uploaded_version != ''
+        if: steps.touch.outputs.required == 'true' && inputs.target_commit != '0a2e60a0f73be1ad6729390d4c63667a5efe67eb' && inputs.uploaded_version != ''
         run: npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
       - name: Check the exact uploaded shell on an isolated runner
-        if: steps.touch.outputs.required == 'true' && inputs.uploaded_version != ''
+        if: steps.touch.outputs.required == 'true' && inputs.target_commit != '0a2e60a0f73be1ad6729390d4c63667a5efe67eb' && inputs.uploaded_version != ''
         env:
           TARGET_COMMIT: ${{ inputs.target_commit }}
           UPLOADED_VERSION: ${{ inputs.uploaded_version }}
@@ -227,8 +228,55 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/source" "$TARGET_COMMIT"
           cd "$RUNNER_TEMP/source"
           NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node "$GITHUB_WORKSPACE/tests/browser-pwa-preview.cjs"
-  release:
+  preview314:
     needs: preview
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'haohaoyu-AI/haoduoyu-web' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == '1' &&
+      github.workflow_ref == 'haohaoyu-AI/haoduoyu-web/.github/workflows/cloudflare-manual-release.yml@refs/heads/main' &&
+      needs.preview.outputs.required == 'true' && inputs.local_upload_stopped &&
+      inputs.target_commit == '0a2e60a0f73be1ad6729390d4c63667a5efe67eb' &&
+      inputs.expected_current_version == '75e6b3c1-37d0-42a0-9fce-5dc2a1c12762' &&
+      inputs.uploaded_version == '1918ef86-02df-47e0-a91b-1432d09f58fd'
+    environment: pwa-preview-314
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    container: mcr.microsoft.com/playwright:v1.56.0-noble@sha256:35246d87a7c88ea9b771c65d33171b2611b02a8253b4b12ce6f94376c55f99f2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin the source for the protected preview
+        shell: bash
+        run: |
+          test "${RUNNER_DEBUG:-0}" != 1
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          source_commit=0a2e60a0f73be1ad6729390d4c63667a5efe67eb
+          test "$(git rev-parse "$source_commit^{tree}")" = 9fef78394bad8759f931402f5a509548a352ff67
+          git worktree add --detach "$RUNNER_TEMP/source" "$source_commit"
+          npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
+      - name: Verify the protected 314 shell and touch behavior
+        env:
+          PWA_314_ORIGIN: ${{ secrets.PWA_314_ORIGIN }}
+          PWA_314_ORIGIN_SHA256: ${{ vars.PWA_314_ORIGIN_SHA256 }}
+          PWA_314_ISSUED: ${{ vars.PWA_314_ISSUED }}
+          PWA_314_EXPIRES: ${{ vars.PWA_314_EXPIRES }}
+          PWA_314_ID: ${{ secrets.PWA_314_ID }}
+          PWA_314_SECRET: ${{ secrets.PWA_314_SECRET }}
+        run: |
+          cd "$RUNNER_TEMP/source"
+          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node "$GITHUB_WORKSPACE/tests/protected-preview-314.cjs"
+  release:
+    needs: [preview, preview314]
+    # A skipped protected job is acceptable only for unrelated releases.
+    if: >-
+      !cancelled() && needs.preview.result == 'success' &&
+      ((inputs.target_commit == '0a2e60a0f73be1ad6729390d4c63667a5efe67eb' && needs.preview314.result == 'success' && github.run_attempt == '1') ||
+       (inputs.target_commit != '0a2e60a0f73be1ad6729390d4c63667a5efe67eb' && needs.preview314.result == 'skipped'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: cloudflare-production
