@@ -6999,7 +6999,8 @@ async function afterBooting(work) {
   if (sessionEpoch !== runtime.sessionEpoch || identity5 !== (state.me?.id ?? null)) throw new DOMException("请求已取消", "AbortError");
   return work();
 }
-function apiNetwork(path, options3 = {}) {
+function apiNetwork(path, { beforeSession = false, ...options3 } = {}) {
+  if (runtime.booting && beforeSession) return sendToSite(path, { ...options3, suppressAuthRedirect: true });
   return runtime.booting ? afterBooting(() => sendToSite(path, options3)) : sendToSite(path, options3);
 }
 function sendToSite(path, options3 = {}) {
@@ -27110,6 +27111,7 @@ function v13Accounts(data3) {
   return `<div class="review-benchmarks-panel"><div class="review-sub-kpis review-benchmarks-kpis">${kpis}</div><div class="review-benchmark-cards">${cards}</div></div>`;
 }
 function sectionBody(selected, data3, vm2, rows2) {
+  if (vm2.waiting && REVIEW_BOOK_SECTIONS.includes(selected)) return reviewWaitBody(vm2);
   if (selected === "articles") return articleListPanel(rows2, vm2, data3);
   if (selected === "benchmarks") return v13Accounts(data3);
   if (selected === "rules") return playbook(data3, vm2);
@@ -27340,11 +27342,11 @@ function renderContentReviewContent(data3, vm2) {
   const hasData = ["articles", "snapshots", "reports", "playbooks", "benchmarkAccounts", "benchmarkArticles", "notes", "prompts"].some((key) => (data3[key] || []).length);
   const selected = activeSection(vm2);
   const quiet = !hasData && !["articles", "trends"].includes(selected);
-  const body4 = archives(data3, vm2, rows2, quiet ? empty2("暂无内容复盘数据") + `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("刷新")}>${icon("refresh", 20)}</button>` : void 0, archive, tabs);
+  const body4 = archives(data3, vm2, rows2, !hasData && vm2.waiting ? reviewWaitBody(vm2) : quiet ? empty2("暂无内容复盘数据") + `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("刷新")}>${icon("refresh", 20)}</button>` : void 0, archive, tabs);
   const stale = vm2.stale ? `<p class="review-stale" role="alert">没刷新成功，先显示刚才读到的 <button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("重新读取")}>${icon("refresh", 18)}</button></p>` : "";
   return `<div class="review-body"${vm2.article ? " inert" : ""}>${stale}${body4}</div>${drawer(data3, rows2, vm2)}`;
 }
-var REVIEW_VIEWS, percentageKeys2, empty2, panel, options2, firstSentence2, REVIEW_SECTIONS, REVIEW_SECTION_GROUPS, SECTION_ROWS, sections, statuses2, v13RuleGroups, byLastUpdate, REVIEW_ACCOUNTS;
+var REVIEW_VIEWS, percentageKeys2, empty2, panel, options2, firstSentence2, REVIEW_SECTIONS, REVIEW_SECTION_GROUPS, REVIEW_BOOK_SECTIONS, reviewWaitBody, SECTION_ROWS, sections, statuses2, v13RuleGroups, byLastUpdate, REVIEW_ACCOUNTS;
 var init_content_review = __esm({
   "web/pages/content-review.mjs"() {
     init_review_markdown();
@@ -27373,6 +27375,8 @@ var init_content_review = __esm({
     REVIEW_SECTION_GROUPS = [
       ["all", "", ["cockpit", "articles", "benchmarks", "library", "rules", "prompts"]]
     ];
+    REVIEW_BOOK_SECTIONS = ["rules", "prompts"];
+    reviewWaitBody = (vm2) => vm2.stale ? empty2("没读到") : '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取…</p>';
     SECTION_ROWS = {
       cockpit: (d) => d.articles,
       articles: (d) => d.articles,
@@ -27578,6 +27582,18 @@ function keepReviewTagsCopy(me, account3, tags, still) {
 function staleRead(message2 = "复盘资料在读取时发生变化，请重新读取。") {
   return Object.assign(new Error(message2), { code: "READ_REVISION_CHANGED" });
 }
+function acceptReviewRows(resource, rows2, selectedAccount, { items, seen, foreignIds }) {
+  for (const row of rows2) {
+    if (!row || typeof row !== "object" || row.id === null || row.id === void 0 || seen.has(String(row.id)))
+      throw staleRead("复盘资料存在重复或无效记录，请重新读取。");
+    seen.add(String(row.id));
+    if (!["snapshots", "playbooks", "prompts/current"].includes(resource) && row.account !== selectedAccount) {
+      foreignIds.add(String(row.id));
+      continue;
+    }
+    items.push(row);
+  }
+}
 async function readReviewCollection(read2, resource, selectedAccount, current4 = () => true) {
   if (!resources.includes(resource)) throw new Error("未知的复盘资料类型。");
   const items = [], seen = /* @__PURE__ */ new Set(), foreignIds = /* @__PURE__ */ new Set();
@@ -27590,16 +27606,7 @@ async function readReviewCollection(read2, resource, selectedAccount, current4 =
       if (revision2 !== void 0 && revision2 !== page.read_revision) throw staleRead();
       revision2 = page.read_revision;
     }
-    for (const row of page.items) {
-      if (!row || typeof row !== "object" || row.id === null || row.id === void 0 || seen.has(String(row.id)))
-        throw staleRead("复盘资料存在重复或无效记录，请重新读取。");
-      seen.add(String(row.id));
-      if (!["snapshots", "playbooks", "prompts/current"].includes(resource) && row.account !== selectedAccount) {
-        foreignIds.add(String(row.id));
-        continue;
-      }
-      items.push(row);
-    }
+    acceptReviewRows(resource, page.items, selectedAccount, { items, seen, foreignIds });
     return page.has_more;
   };
   const first = await fetchPage(0);
@@ -27614,7 +27621,10 @@ async function readReviewCollection(read2, resource, selectedAccount, current4 =
 async function readContentReviewData(read2, selectedAccount, current4 = () => true, { playbooks: peer, revisionNow } = {}) {
   const tasks = resources.map((name) => name === "playbooks" && peer ? Promise.resolve().then(() => revisionNow?.()).catch(() => void 0).then((now) => now !== void 0 && now === peer.read_revision ? { items: [...peer.items], read_revision: peer.read_revision, foreignIds: /* @__PURE__ */ new Set() } : readReviewCollection(read2, name, selectedAccount, current4)) : readReviewCollection(read2, name, selectedAccount, current4));
   const results = await Promise.all(tasks);
-  if (!current4() || results.some((result2) => result2 === null)) return null;
+  if (!current4() || results.some((result) => result === null)) return null;
+  return assembleReviewData(results);
+}
+function assembleReviewData(results, { partial = false } = {}) {
   const revisions = results.map((result2) => result2.read_revision).filter((value) => value !== void 0);
   if (revisions.length && revisions.some((value) => value !== revisions[0])) throw staleRead();
   const result = normalizeReviewData(Object.fromEntries(resources.map((key, index) => [key, results[index].items])));
@@ -27625,11 +27635,82 @@ async function readContentReviewData(read2, selectedAccount, current4 = () => tr
   result.snapshots = result.snapshots.filter((row) => articles.has(String(row.article_id)));
   result.playbooks.sort((a, b) => String(b.published_on || "").localeCompare(String(a.published_on || "")) || String(b.version).localeCompare(String(a.version), void 0, { numeric: true }));
   result.reports.sort((a, b) => String(b.period_end).localeCompare(String(a.period_end)) || String(b.id).localeCompare(String(a.id)));
+  if (partial) return result;
   result.loadedAt = (/* @__PURE__ */ new Date()).toISOString();
   result.readRevision = revisions[0];
   const playbooks = results[resources.indexOf("playbooks")];
   Object.defineProperty(result, "playbooksRead", { value: { items: [...playbooks.items], read_revision: playbooks.read_revision } });
   return result;
+}
+async function prefetchContentReview() {
+  const [{ apiNetwork: apiNetwork2 }, { runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
+  const reads3 = /* @__PURE__ */ new Map(), { account: account3 } = route();
+  for (const [names, options3] of [[REVIEW_MAIN_RESOURCES, {}], [["playbooks"], { priority: "low" }]]) {
+    const path = reviewBundlePath(account3, names), asked = apiNetwork2(path, { beforeSession: true, suppressAuthRedirect: true, ...options3 });
+    asked.catch(() => {
+    });
+    reads3.set(path, asked);
+  }
+  reviewEarly = { epoch: runtime2.sessionEpoch, reads: reads3 };
+}
+async function readReviewBundle(read2, names, selectedAccount, options3) {
+  const answer = await read2(reviewBundlePath(selectedAccount, names), options3);
+  const lists = answer?.resources;
+  if (!Number.isSafeInteger(answer?.read_revision) || !lists || typeof lists !== "object")
+    throw Object.assign(new Error("网站不能一次读完内容复盘。"), { status: 404 });
+  if (names.some((name) => !Array.isArray(lists[name]))) throw new Error("复盘资料不完整，请重新读取。");
+  return Object.fromEntries(names.map((name) => {
+    const found = { items: [], seen: /* @__PURE__ */ new Set(), foreignIds: /* @__PURE__ */ new Set() };
+    acceptReviewRows(name, lists[name], selectedAccount, found);
+    return [name, { items: found.items, read_revision: answer.read_revision, foreignIds: found.foreignIds }];
+  }));
+}
+async function readReviewGroup(read2, names, selectedAccount, current4, options3) {
+  if (!reviewBundleMissing) {
+    try {
+      return await readReviewBundle(read2, names, selectedAccount, options3);
+    } catch (error2) {
+      if (!reviewBundleBroken(error2)) throw error2;
+      reviewBundleMissing = true;
+    }
+    if (!current4()) return null;
+  }
+  const lists = await Promise.all(names.map((name) => readReviewCollection(read2, name, selectedAccount, current4)));
+  return lists.includes(null) ? null : Object.fromEntries(names.map((name, index) => [name, lists[index]]));
+}
+async function readReviewBundles(read2, selectedAccount, current4, { playbooks: peer, revisionNow } = {}, first) {
+  const main = readReviewGroup(read2, REVIEW_MAIN_RESOURCES, selectedAccount, current4);
+  const fetchBooks = () => readReviewGroup(read2, ["playbooks"], selectedAccount, current4, { priority: "low" });
+  const books = peer ? Promise.resolve().then(() => revisionNow?.()).catch(() => void 0).then((now) => now !== void 0 && now === peer.read_revision ? { playbooks: { items: [...peer.items], read_revision: peer.read_revision, foreignIds: /* @__PURE__ */ new Set() } } : fetchBooks()) : fetchBooks();
+  let booksIn = false;
+  books.then(() => {
+    booksIn = true;
+  }, () => {
+  });
+  const lists = await main;
+  if (!current4() || !lists) return null;
+  if (!booksIn) first?.(lists);
+  const more2 = await books;
+  if (!current4() || !more2) return null;
+  return assembleReviewData(resources.map((name) => (name === "playbooks" ? more2 : lists)[name]));
+}
+async function readReviewDataOnce(read2, selectedAccount, current4 = () => true, options3 = {}, first) {
+  const tries = options3.playbooks ? 3 : 2;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await readReviewBundles(read2, selectedAccount, current4, attempt ? {} : options3, first);
+    } catch (error2) {
+      if (!current4()) return null;
+      if (error2.code !== "READ_REVISION_CHANGED" || attempt >= tries - 1) throw error2;
+    }
+  }
+}
+function reviewPartData(lists) {
+  try {
+    return assembleReviewData(resources.map((name) => name === "playbooks" ? { items: [], read_revision: lists.articles.read_revision, foreignIds: /* @__PURE__ */ new Set() } : lists[name]), { partial: true });
+  } catch {
+    return null;
+  }
 }
 async function readContentReviewDataWithRetry(read2, selectedAccount, current4 = () => true, options3 = {}) {
   const tries = options3.playbooks ? 3 : 2;
@@ -27717,6 +27798,7 @@ function paintContentReviewPage() {
   const aiSelection = focused?.dataset?.aiOnce;
   const search = focused?.matches("[data-review-search]") ? focused : null;
   const open = new Set([...node4.querySelectorAll("[data-review-keep-open][open]")].map((el3) => el3.dataset.reviewKeepOpen));
+  vm.waiting = reviewParts.has(data2);
   node4.innerHTML = renderContentReviewContent(data2, vm);
   if (!reviewJustPainted && typeof requestAnimationFrame === "function") {
     reviewJustPainted = true;
@@ -27788,6 +27870,35 @@ function keepReviewPlace(paint6) {
   }
   if (window.scrollY !== top || window.scrollX !== left) window.scrollTo({ top, left, behavior: "instant" });
 }
+function reviewLoadFailed(error2, shown2, current4) {
+  if (error2.name === "AbortError") {
+    const waiting2 = () => vm.loading || reviewParts.has(data2) || unconfirmedReviewCopies.has(data2);
+    if (waiting2()) setTimeout(() => {
+      if (current4() && waiting2()) void reloadContentReview();
+    });
+    return;
+  }
+  reviewReadFailed();
+  if (shown2 && data2.loadedAt || reviewParts.has(data2)) {
+    vm.loading = false;
+    vm.stale = true;
+    paintContentReviewPage();
+    return;
+  }
+  vm.loading = false;
+  vm.error = error2.message || "读取失败，请稍后重试。";
+  paintContentReviewPage();
+}
+function showReviewPart(lists, current4, focus2) {
+  if (data2.loadedAt || !current4()) return;
+  const part = reviewPartData(lists);
+  if (!part) return;
+  data2 = part;
+  reviewParts.add(part);
+  syncViewFromRoute();
+  paintContentReviewPage();
+  if (focus2) focusBenchmark(vm.benchmark);
+}
 async function loadContentReview(context) {
   registerEvents();
   const [{ apiNetwork: apiNetwork2 }, { state: state2, runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
@@ -27805,6 +27916,16 @@ async function loadContentReview(context) {
   const ticket3 = ++sequence4, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${me}:`;
   const current4 = () => ticket3 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
   const sameLogin = () => epoch === runtime2.sessionEpoch && (state2.me?.id || "") === me;
+  const early = reviewEarly?.epoch === runtime2.sessionEpoch ? reviewEarly.reads : null;
+  reviewEarly = null;
+  const send2 = (path, options3) => apiNetwork2(path, { beforeSession: true, ...options3, ...context ? { context } : {} });
+  const again = (error2) => error2?.status === 401 || error2?.name === "AbortError" || error2?.code === "NETWORK_UNAVAILABLE";
+  const read2 = (path, options3) => {
+    const asked = early?.get(path);
+    early?.delete(path);
+    return asked ? asked.catch((error2) => again(error2) ? send2(path, options3) : Promise.reject(error2)) : send2(path, options3);
+  };
+  const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
   if (!data2.loadedAt && !context?.silent && me) {
     const copy = await readReviewCopy(me, requested.account);
     if (ticket3 !== sequence4 || identity4 !== currentIdentity) return;
@@ -27813,13 +27934,12 @@ async function loadContentReview(context) {
       vm.tags ??= copy.tags;
     }
   }
-  const shown2 = Boolean(data2.loadedAt);
+  const shown2 = Boolean(data2.loadedAt), checkFirst = shown2 && !context?.silent && data2.readRevision !== void 0;
+  const asking2 = checkFirst ? revisionNow().catch(() => void 0) : null;
   if (!context?.silent) {
-    vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown2, error: "", stale: false };
+    vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown2 && !reviewParts.has(data2), error: "", stale: false };
     paintContentReviewPage();
   }
-  const read2 = (path) => apiNetwork2(path, context ? { context } : {});
-  const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
   const readAi = () => void loadReviewAi(requested.account, { force: true, ...context?.controller ? { context } : {} });
   void loadArticleTags(read2, requested.account, current4, me, sameLogin);
   let checked3, checking2;
@@ -27830,8 +27950,7 @@ async function loadContentReview(context) {
     void countPageRead(() => checking2);
   }
   try {
-    if (shown2 && !context?.silent && data2.readRevision !== void 0) {
-      const asking2 = revisionNow().catch(() => void 0);
+    if (checkFirst) {
       readAi();
       const now = await asking2;
       if (!current4()) return;
@@ -27842,38 +27961,29 @@ async function loadContentReview(context) {
       }
     }
     const peer = [...accountViews].find(([key, view4]) => key.startsWith(session) && view4.data.playbooksRead)?.[1].data.playbooksRead;
-    const reading = readContentReviewDataWithRetry(read2, requested.account, current4, peer ? { playbooks: peer, revisionNow } : {});
+    const reading = readReviewDataOnce(
+      read2,
+      requested.account,
+      current4,
+      peer ? { playbooks: peer, revisionNow } : {},
+      shown2 ? void 0 : (lists) => showReviewPart(lists, current4, !context?.silent)
+    );
     if (!shown2 || context?.silent || data2.readRevision === void 0) readAi();
     const result = await reading;
     if (!current4() || !result) return;
     const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data2.readRevision && !vm.loading && !vm.error && !vm.stale;
+    const part = reviewParts.has(data2);
     data2 = result;
     accountViews.set(identity4, { data: data2, tags: vm.tags });
     keepReviewCopy(me, requested.account, result, sameLogin);
     reviewReadDone();
     if (same3) return;
     syncViewFromRoute();
-    paintContentReviewPage();
-    if (!context?.silent && !shown2) focusBenchmark(vm.benchmark);
+    if (part) keepReviewPlace(paintContentReviewPage);
+    else paintContentReviewPage();
+    if (!context?.silent && !shown2 && !part) focusBenchmark(vm.benchmark);
   } catch (error2) {
-    if (!current4()) return;
-    if (error2.name === "AbortError") {
-      const waiting2 = () => vm.loading || unconfirmedReviewCopies.has(data2);
-      if (waiting2()) setTimeout(() => {
-        if (current4() && waiting2()) void reloadContentReview();
-      });
-      return;
-    }
-    reviewReadFailed();
-    if (shown2 && data2.loadedAt) {
-      vm.loading = false;
-      vm.stale = true;
-      paintContentReviewPage();
-      return;
-    }
-    vm.loading = false;
-    vm.error = error2.message || "读取失败，请稍后重试。";
-    paintContentReviewPage();
+    if (current4()) reviewLoadFailed(error2, shown2, current4);
   } finally {
     checked3?.();
     if (reviewCheck === checking2) reviewCheck = null;
@@ -28297,7 +28407,7 @@ function onArticleSearch(event) {
     if (!vm.loading && !vm.error) paintContentReviewPage();
   }, 200);
 }
-var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
+var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, REVIEW_MAIN_RESOURCES, reviewBundleMissing, reviewBundlePath, reviewEarly, reviewBundleBroken, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, reviewParts, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
 var init_review_controller = __esm({
   "web/review-controller.mjs"() {
     init_review_ai_controller();
@@ -28335,6 +28445,11 @@ var init_review_controller = __esm({
     reviewCheck = null;
     reviewBehind = false;
     REVIEW_PAGE_AHEAD = 3;
+    REVIEW_MAIN_RESOURCES = resources.filter((name) => name !== "playbooks");
+    reviewBundleMissing = false;
+    reviewBundlePath = (account3, names) => `/review/bundle?account=${encodeURIComponent(account3)}&resources=${names.join(",")}`;
+    reviewEarly = null;
+    reviewBundleBroken = (error2) => error2?.status === 404 || error2?.status >= 500 || error2?.notFromSite === true;
     route = () => reviewRoute(location.href);
     returnFocusId = "", returnScroll = 0;
     aiContext = () => ({
@@ -28349,6 +28464,7 @@ var init_review_controller = __esm({
     promptTitleOf = (el3) => el3.closest(".review-prompt-card")?.querySelector("h2")?.textContent || "";
     placeName = (el3, extra) => `${typeof el3.className === "string" ? el3.className : ""}|${extra(el3)}`;
     reviewJustPainted = false;
+    reviewParts = /* @__PURE__ */ new WeakSet();
     promptCopyStatus = (button3) => button3?.closest(".review-prompt-card, .review-current-prompt")?.querySelector("[data-prompt-copy-status]");
     promptButtons = (action) => [...root2()?.querySelectorAll(`[data-review-action="${action}"]`) || []];
     ARTICLE_VIEW_KEY = "haoduoyu-review-article-view";
@@ -28784,6 +28900,8 @@ async function init({ freshLogin = false } = {}) {
     const asked = api("/auth/me", { beforeSession: true });
     asked.catch(() => {
     });
+    if (!early && openingPage() === "review") prefetchContentReview().catch(() => {
+    });
     const adopted = early && useSavedOfflineIdentity(early.me.id);
     if (early && !early.shown && await adopted && initEpoch === runtime.sessionEpoch) early.show();
     const me = await asked.catch(async (error2) => stillUsable(error2) && await adopted ? early.me : Promise.reject(error2));
@@ -28816,7 +28934,7 @@ async function init({ freshLogin = false } = {}) {
       early.release();
       diarySessionReady();
       void readAgain();
-    } else if (pagesByScope.includes(openingPage())) {
+    } else if (pagesByScope.includes(openingPage()) || openingPage() === "review") {
       kept = true;
       open();
     }
