@@ -1652,6 +1652,17 @@ body.floating-workbench {
 .rl-after .rl-take-foot .btn { width:100%; justify-content:center; min-height:48px; font-size:16px; }
 .rl-after .rl-take-count { margin-right:0; }
 .rl-after .rl-take-count i::before { animation-duration:15s; }
+/* 录完再选：「完成」左边一个垃圾桶（2026-12-17），细线框、不抢「完成」；点了先问「不要这段？」，问的那块盖在面板上面。 */
+.rl-after-acts { display:flex; align-items:stretch; gap:10px; }
+.rl-after .rl-after-acts .btn { flex:1; width:auto; min-width:0; }
+.rl-drop-btn { flex:none; display:inline-flex; align-items:center; justify-content:center; width:52px; min-height:48px; padding:0;
+  border:1px solid var(--color-divider); border-radius:var(--skin-radius-control,12px); background:transparent; color:var(--color-text-secondary);
+  font:inherit; cursor:pointer; }
+.rl-drop-btn:active { background:var(--color-danger-muted); color:var(--color-danger); }
+/* 问「不要这段？」的时候不数 15 秒：下面那根倒数条停住。 */
+.rl-after.is-asking .rl-take-count i::before { animation-play-state:paused; }
+.rl-drop-back { z-index:62; }
+.rl-dialog.rl-drop { z-index:63; }
 .rl-rec-name { margin:0; font-size:19px; font-weight:650; color:var(--color-text); }
 .rl-rec .rl-discard { justify-self:center; min-height:40px; color:var(--color-text-muted); font-size:14px; }
 button.rl-confirm-hint { display:flex; align-items:center; gap:8px; width:100%; margin:10px 0 0; padding:11px 16px; border-radius:14px; font:inherit;
@@ -2031,10 +2042,10 @@ b.dj-ttl { cursor:default; }
 .dj-pts b { font-size:22px; line-height:1; font-weight:650; color:var(--site-accent); }
 span.dj-pts { cursor:default; }
 .dj-pts.is-empty { align-items:center; padding:4px 12px; border:1px dashed var(--color-divider); border-radius:999px; font-size:14px; color:var(--color-text-muted); }
-.dj-scores { display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); gap:4px; margin:6px 0 2px; }
-.dj-scores button { min-width:0; height:38px; padding:0; border:1px solid var(--color-divider); border-radius:10px; background:var(--color-surface);
-  font-size:15px; font-weight:600; color:var(--color-text); font-variant-numeric:tabular-nums; cursor:pointer; }
-.dj-scores button.is-on { border-color:var(--site-accent); background:var(--site-accent); color:var(--skin-on-accent,#fff); }
+/* 打分滑块（2026-12-17 改回拖动条）：和碎碎念以前那根一样，颜色跟着皮肤（素描是墨色）；没打分时淡一点。 */
+.dj-slide { margin:4px 0 0; padding:0 2px; }
+.dj-range { display:block; width:100%; height:36px; margin:0; accent-color:var(--site-accent); cursor:pointer; touch-action:pan-y; }
+.dj-slide.is-unscored .dj-range { opacity:.55; }
 .dj-note { margin:2px 0 0; font-size:13px; line-height:1.5; color:var(--color-danger); }
 /* 标题和分数外面那一层不占版面，放录音时只换它。 */
 .dj-metabox { display:contents; }
@@ -2124,8 +2135,6 @@ body.dj-picking { overflow:hidden; }
   .dj-sheet-box { bottom:auto; top:50%; transform:translateY(-50%); border-radius:22px; }
 }
 @media (max-width:599px) {
-  .dj-scores { grid-template-columns:repeat(5,minmax(0,1fr)); gap:6px; }
-  .dj-scores button { height:40px; }
   .dj-dayhead .dj-icon { width:36px; height:40px; }
   .dj-dayhead strong { font-size:19px; overflow:hidden; text-overflow:ellipsis; min-width:0; }
   .dj-dayhead strong small { margin-left:4px; font-size:13px; }
@@ -2133,6 +2142,4 @@ body.dj-picking { overflow:hidden; }
 @media (max-width:385px) {
   .dj-when { font-size:21px; }
   .dj-seg p { font-size:17px; }
-  .dj-scores { gap:3px; }
-  .dj-scores button { font-size:14px; }
 }

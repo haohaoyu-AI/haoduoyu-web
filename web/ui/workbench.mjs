@@ -190,16 +190,24 @@ export function setupMobileViewport() {
 export function paintMobileBuildInfo() {
   const app = window.HaoduoyuApp;
   const version = typeof app?.version === 'string' ? app.version.trim() : '';
-  // 在 App 里（2026-12-06）：顶栏的同步那行只在断网时出现。版本行搬去设置页后，这个标记每次都要先打上。
+  // 在 App 里（2026-12-06）：顶栏的同步那行只在断网时出现。这个标记每次都要先打上，不管这一页有没有版本行。
   document.documentElement?.classList?.toggle('in-haoduoyu-app', Boolean(version));
-  // 版本号和更新时间在设置页最下面（2026-12-16 清爽版，原来在手机顶栏）。
-  const label = document.querySelector('.mobile-build-info');
   const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
-  if (!label || !meta?.content || !meta.dataset?.beijing) return;
+  if (!meta?.content || !meta.dataset?.beijing) return;
   const time = meta.dataset.beijing;
-  // The App reports e.g. "5.2.3 发布于 2026-12-06 12:37:08（北京时间）"; this line shows only "5.2.3".
+  // The App reports e.g. "5.2.3 发布于 2026-12-06 12:37:08（北京时间）"; these lines show only "5.2.3".
   const shortVersion = version.match(/^\d+(?:\.\d+)+/)?.[0] || version.split(/\s/)[0];
-  label.textContent = (version ? `App ${shortVersion} · ` : '') + `网站 ${meta.content} · 更新于 ${time.slice(5)}`;
   const appTime = typeof app?.buildTime === 'string' ? app.buildTime : '';
-  label.title = `网站第 ${meta.content} 版 · 北京时间 ${time}` + (version && appTime ? ` · App ${version} ${appTime}` : '');
+  const title = `网站第 ${meta.content} 版 · 北京时间 ${time}` + (version && appTime ? ` · App ${version} ${appTime}` : '');
+  // 手机顶栏「好多鱼工作台」旁边（2026-12-17 主人要回原来的样子）：App 里是「5.3.1 · 12-17 10:00」，网页里是「网站 161 · 12-17 10:00」。
+  // 设置页最下面那行照旧写全。
+  // 顶栏那行只在「·」后面能换行（手机太窄时时间换到第二行）：别处用不换行的空格，「12-17」横杠后面也接上（看不见的连接符）。
+  const clock = time.slice(5).replace('-', '-\u2060').replace(' ', '\u00a0');
+  for (const label of document.querySelectorAll?.('.mobile-build-info') || []) {
+    const text = label.classList?.contains('settings-build-info')
+      ? (version ? `App ${shortVersion} · ` : '') + `网站 ${meta.content} · 更新于 ${time.slice(5)}`
+      : version ? `${shortVersion}\u00a0· ${clock}` : `网站\u00a0${meta.content}\u00a0· ${clock}`;
+    if (label.textContent !== text) label.textContent = text;
+    if (label.title !== title) label.title = title;
+  }
 }
