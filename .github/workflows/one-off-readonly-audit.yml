@@ -1,0 +1,26 @@
+name: One-off read-only check (temporary)
+# 临时工作流：只在这个临时分支上跑，用完连分支一起删。只发 SELECT 和只读统计查询，结果加密后才打印。
+# 不用发布的并发组：只读，不和发布排队，也不会顶掉排队中的发布。
+on:
+  push:
+    branches: [ops/readonly-audit-20261217]
+permissions:
+  contents: read
+jobs:
+  op:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: cloudflare-production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Run the read-only step
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+        run: node .github/one-off/readonly-audit.mjs
