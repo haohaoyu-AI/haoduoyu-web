@@ -1,0 +1,120 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash,generateKeyPairSync,randomBytes,randomUUID,sign} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import worker from '../dist/server/index.js';
+import {fixture} from './harness.mjs';
+import {audioStoreFor} from '../src/recording-audio.mjs';
+import {ensureRecordingSchema} from '../src/recording-schema.mjs';
+
+function audioDb() {
+  const db=new DatabaseSync(':memory:');
+  const bindable=sql=>{
+    const stmt=db.prepare(sql);
+    const bound=params=>({
+      bind(...args){return bound(args.map(value=>value instanceof Uint8Array?Buffer.from(value):value));},
+      async run(){const info=stmt.run(...(params||[]));return {meta:{changes:Number(info.changes??0)}};},
+      async first(){return stmt.get(...(params||[]))??null;},
+      async all(){return {results:stmt.all(...(params||[]))};},
+    });
+    return bound([]);
+  };
+  return {prepare:bindable,batch:statements=>Promise.all(statements.map(statement=>statement.run()))};
+}
+function ed25519Keypair() {
+  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+  return {privateKey,pubB64:publicKey.export({type:'spki',format:'der'}).subarray(-32).toString('base64')};
+}
+function signRecording({privateKey,keyid,origin,path,method='GET',raw=null,created,expires,nonce=randomBytes(16).toString('base64url')}) {
+  const now=Math.floor(Date.now()/1000);
+  const c=created??now,e=expires??(c+60);
+  const post=method==='POST';
+  const covered=post?'"@method" "@target-uri" "content-digest"':'"@method" "@target-uri"';
+  const sigParams=`(${covered});created=${c};expires=${e};nonce="${nonce}";keyid="${keyid}";alg="ed25519";tag="recording-sync-v1"`;
+  const digest=raw==null?null:'sha-256=:'+Buffer.from(createHash('sha256').update(raw).digest()).toString('base64')+':';
+  const lines=['"@method": '+method,'"@target-uri": '+origin+path];
+  if(post)lines.push('"content-digest": '+digest);
+  lines.push('"@signature-params": '+sigParams);
+  const sigB64=sign(null,Buffer.from(lines.join('\n'),'utf8'),privateKey).toString('base64');
+  const headers={'Signature-Input':'recording='+sigParams,'Signature':'recording=:'+sigB64+':'};
+  if(digest)headers['Content-Digest']=digest;
+  return headers;
+}
+
+const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+// D1 对一次 batch 只计一次调用。两个库合起来计数，每个请求都必须留有余量。
+function counted(db,log) {
+  const wrap=(stmt,sql)=>({real:stmt,bind:(...args)=>wrap(stmt.bind(...args),sql),
+    ...Object.fromEntries(['first','all','raw','run'].map(method=>[method,(...args)=>{
+      log.push(sql);
+      return stmt[method](...args);
+    }]))});
+  return {prepare:sql=>wrap(db.prepare(sql),sql),batch:items=>{
+    log.push('batch');return db.batch(items.map(item=>item.real));
+  }};
+}
+
+test('签名归档 96 段：清单、逐段下载、摘要、乱序、缺段、归属、超长回执、丢回包重试',async t=>{
+  const app=await fixture(t),session=await app.login(),kp=ed25519Keypair();
+  const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
+  const log=[],env={DB:counted(app.db,log),SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',
+    RECORDING_AUDIO:counted(audioDb(),log),DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
+  const audio=audioStoreFor(env);
+  let max=0;
+  async function sync(route,body,status=200,extra={}) {
+    const path='/api/v1/recording-sync/'+route,method=body?'POST':'GET',raw=body?Buffer.from(JSON.stringify(body)):undefined;
+    const headers=signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path,method,raw});
+    log.length=0;
+    const response=await worker.fetch(new Request(app.origin+path,{method,headers,body:raw}),{...env,...extra});
+    max=Math.max(max,log.length);
+    assert.ok(log.length<40,route+' '+log.length);
+    assert.equal(response.status,status,route+' '+(response.status!==status?await response.text():''));
+    return route.endsWith('/audio')&&status===200?Buffer.from(await response.arrayBuffer()):response.json();
+  }
+  await ensureRecordingSchema(app.db);
+  const id='ab'+randomUUID().slice(2),path=id+'/archived',day='2026-12-10',now=Date.parse(day+'T00:00:00Z');
+  const bytes=seq=>Buffer.alloc(400,seq);
+  const segments=Array.from({length:96},(_,i)=>({seq:i+1,sha256:sha(bytes(i+1))}));
+  const key=seq=>id+':'+seq+(seq===2?'':':'+segments[seq-1].sha256);
+  await app.db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,status,title,business_day,started_at,drive_state,
+    audio_store,audio_type,audio_bytes,transcript,duration_ms) VALUES(?,?,'long','web','done','测试课',?,?,'pending','buffer','audio/webm',38400,'测试原话',9600000)`)
+    .bind(id,owner,day,now).run();
+  await app.db.batch(segments.map(({seq})=>app.db.prepare(`INSERT INTO matrix_recording_segments(recording_id,seq,bytes,audio_key,status,start_ms,duration_ms)
+    VALUES(?,?,400,?,'done',?,100000)`).bind(id,seq,key(seq),(seq-1)*100000)));
+  for(const {seq} of segments)await audio.put(key(seq),bytes(seq));
+  const other=key(1).replace(id,id.toUpperCase());
+  await audio.put(other,bytes(1));
+  const item=(await sync('pending')).data.items.find(x=>x.id===id);
+  assert.deepEqual(item.bundle.segments.map(s=>s.seq),segments.map(s=>s.seq));
+  const receipt={drive_path:item.bundle.dir,segments};
+  assert.ok(Buffer.byteLength(JSON.stringify(receipt))>8192);
+  for(const {seq} of segments)assert.deepEqual(await sync(id+'/segments/'+seq+'/audio'),bytes(seq));
+  await sync(path,receipt,404,{DAILY_NOTES_OWNER_ID:randomUUID()});
+  await sync(path,{...receipt,pad:'x'.repeat(12288)},413);
+  await sync(path,{...receipt,segments:segments.slice(1)},409);
+  await sync(path,{...receipt,segments:[segments[0],...segments.slice(0,-1)]},400);
+  await sync(path,{...receipt,segments:[{seq:1,sha256:'0'.repeat(64)},...segments.slice(1)]},409);
+  await audio.put(key(48),bytes(47));
+  await sync(id+'/segments/48/audio',null,409);
+  await audio.remove(key(48));
+  await sync(path,receipt,409);
+  assert.equal((await audio.inventory(id)).size,96);
+  assert.equal((await app.db.prepare('SELECT drive_state FROM matrix_recordings WHERE id=?').bind(id).first()).drive_state,'pending');
+  await audio.put(key(48),bytes(48));
+  // 乱序只按 seq 对应。模拟写完回执后音频库暂时不可用，再交同一路径可补清。
+  const broken={...env.RECORDING_AUDIO,prepare:sql=>{
+    if(sql.startsWith('DELETE FROM recording_audio'))throw new Error('offline');
+    return env.RECORDING_AUDIO.prepare(sql);
+  }};
+  const reversed={...receipt,segments:[...segments].reverse()};
+  assert.equal((await sync(path,reversed,500,{RECORDING_AUDIO:broken})).error.code,'AUDIO_CLEANUP_FAILED');
+  assert.equal((await audio.inventory(id)).size,97);
+  await sync(path,{...receipt,drive_path:'另一条路径'},409);
+  assert.equal((await audio.inventory(id)).size,97);
+  assert.equal((await sync(path,receipt)).data.audio_store,'drive');
+  assert.equal((await audio.inventory(id)).size,0);
+  assert.deepEqual(Buffer.from(await audio.get(other)),bytes(1));
+  assert.equal((await sync(path,receipt)).data.drive_state,'done');
+  assert.equal((await sync('pending')).data.items.some(x=>x.id===id),false);
+  t.diagnostic('96 段回执 '+Buffer.byteLength(JSON.stringify(receipt))+' 字节，单请求最多 '+max+' 次 D1');
+});
