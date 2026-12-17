@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { frontendSource } from './frontend-client.mjs';
 
-// 2026-12-14：碎碎念页底部那一条（左「按住说话 · 轻点打字」，右「录音」）和手机上的录音面板。
+// 2026-12-14：碎碎念页底部那一条（按住说话 · 轻点打字）和手机上的录音面板。
 // 这里用假的页面节点核对走法：按钮待在哪、轻点和按住各做什么、打字时怎么判断收起、面板里录的随手记怎么存和贴标签。
 // 真实样子和触屏走查在隔离副本里按手机宽度截图核对。
 
@@ -510,4 +510,22 @@ test('普通网页和 Windows 不开录，安卓 App、安装到主屏的手机�
   assert.doesNotMatch(nav(), /nav-record/);
   f.run("delete window.chrome; state.recordingLibrary = false");
   assert.doesNotMatch(nav(), /open-library|nav-record/);
+});
+
+test('原位计时，超过一小时显示小时数，录完恢复，普通浏览器即使误触旧事件也不开麦', async () => {
+  const f = await fixture();
+  const nav = fakeNode(), label = fakeNode(), status = fakeNode();
+  nav.querySelector = selector => selector === '.nav-label' ? label : status;
+  f.context.document.querySelector = selector => selector === '.nav-record' ? nav : null;
+  f.run('init_recording_library(); paintNavClock({}, 65000)');
+  assert.equal(label.textContent, '01:05');
+  assert.equal(status.textContent, '录音中');
+  assert.equal(nav.classList.contains('is-recording'), true);
+  f.run('paintNavClock({quietAt:1}, 3661000)');
+  assert.equal(label.textContent, '1:01:01');
+  assert.equal(status.textContent, '无声音');
+  f.run("paintNavClock(null); delete window.HaoduoyuApp; state.recordingLibrary=true; startRecording=()=>calls.push('开录'); toggleNavRecording()");
+  assert.equal(label.textContent, '录音');
+  assert.equal(nav.classList.contains('is-recording'), false);
+  assert.deepEqual(f.calls, []);
 });

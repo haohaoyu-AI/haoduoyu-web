@@ -1050,7 +1050,7 @@ let starting = false;
 // 底部导航点一次开录，再点一次结束。沿用同一条 pick 保存、归类和退出流程。
 function toggleNavRecording() {
   if (!phoneRecorder() || runtime.siteLoginLeaving) return;
-  if (rec) { void stopRecording(); return; }
+  if (rec) { void stopRecording(); paintClock(); return; }
   if (openingLecture || document.querySelector('.app-voice-button.is-recording')) {
     toast('请先结束当前录音。', true); return;
   }
@@ -1259,7 +1259,12 @@ function closeSheet() {
 async function openLibrary() {
   closeSheet();
   const { navigate } = await import('./controller.mjs');
-  if (state.page !== 'notes') await navigate('notes');
+  if (state.page !== 'notes') {
+    const { selectNotesView } = await import('./daily-notes-controller.mjs');
+    selectNotesView('recordings');
+    await navigate('notes');
+    return;
+  }
   document.querySelector('#daily-notes [data-notes-view="recordings"]')?.click();
 }
 

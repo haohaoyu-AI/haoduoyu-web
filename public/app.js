@@ -17663,6 +17663,7 @@ function toggleNavRecording() {
   if (!phoneRecorder() || runtime.siteLoginLeaving) return;
   if (rec) {
     void stopRecording();
+    paintClock();
     return;
   }
   if (openingLecture || document.querySelector(".app-voice-button.is-recording")) {
@@ -17885,7 +17886,12 @@ function closeSheet() {
 async function openLibrary() {
   closeSheet();
   const { navigate: navigate2 } = await Promise.resolve().then(() => (init_controller(), controller_exports));
-  if (state.page !== "notes") await navigate2("notes");
+  if (state.page !== "notes") {
+    const { selectNotesView: selectNotesView2 } = await Promise.resolve().then(() => (init_daily_notes_controller(), daily_notes_controller_exports));
+    selectNotesView2("recordings");
+    await navigate2("notes");
+    return;
+  }
   document.querySelector('#daily-notes [data-notes-view="recordings"]')?.click();
 }
 function pickMime() {
@@ -21577,6 +21583,7 @@ __export(daily_notes_controller_exports, {
   hasFloatingNoteDraft: () => hasFloatingNoteDraft,
   joinNotesErrors: () => joinNotesErrors,
   labelFloatingNote: () => labelFloatingNote,
+  librarySelected: () => librarySelected,
   loadDailyNotes: () => loadDailyNotes,
   loadFloatingNotes: () => loadFloatingNotes,
   markFloatingNoteComposing: () => markFloatingNoteComposing,
@@ -21983,6 +21990,7 @@ function paintNotesLibrary(root3) {
   root3.querySelector("#notes-labels").hidden = notesView !== "labels";
   const library = root3.querySelector("#notes-recordings");
   if (library) library.hidden = !libraryOn;
+  syncLibraryHeading(libraryOn);
   for (const link of document.querySelectorAll('.library-link, .nav-list [data-nav="notes"], .mobile-nav [data-nav="notes"]')) {
     const current4 = link.classList.contains("library-link") === libraryOn;
     link.classList.toggle("active", current4);
@@ -23014,6 +23022,9 @@ async function putInIdeaPool(target) {
   await store.save(id2);
   if (item.phase !== "saved" && item.phase !== "queued" && item.phase !== "cached") item.error ||= "没放进去，请点「编辑」手动勾选「想法池」标签。";
   paintDailyNotesPage();
+}
+function librarySelected() {
+  return notesView === "recordings";
 }
 function selectNotesView(view4) {
   ensureDailyNotesStore();
@@ -28849,8 +28860,17 @@ __export(controller_exports, {
   renderPage: () => renderPage,
   renderShell: () => renderShell,
   syncBusy: () => syncBusy,
+  syncLibraryHeading: () => syncLibraryHeading,
   syncVisiblePage: () => syncVisiblePage
 });
+function syncLibraryHeading(open) {
+  const heading2 = $("#page-header .page-head-titles");
+  if (!heading2 || state.page !== "notes") return;
+  const [title, subtitle] = open ? ["录音库", "查看文字、回听原声"] : PAGE_HEADERS.notes;
+  const h1 = $("h1", heading2), sub = $(".page-head-sub", heading2);
+  if (h1 && h1.textContent !== title) h1.textContent = title;
+  if (sub && sub.textContent !== subtitle) sub.textContent = subtitle;
+}
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
   const title = defaultTitle, subtitle = defaultSub;
@@ -29106,10 +29126,14 @@ function syncBusy() {
 function editingOutsideTodos() {
   return Boolean($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft());
 }
-function paintDiaryEntrance() {
+function paintModuleLinks() {
   if (!$(".shell")) return;
   $(".nav-list").innerHTML = sidebarNavigation();
   $(".mobile-nav").innerHTML = mobileItems();
+}
+function paintDiaryEntrance() {
+  if (!$(".shell")) return;
+  paintModuleLinks();
   const tabs = $("#daily-notes > .notes-view-tabs");
   if (tabs) tabs.outerHTML = notesTabs();
   if (state.page === "ideas") {
@@ -29160,10 +29184,7 @@ function loadRecordingFlag(initEpoch) {
       allowBook(state.diaryPage);
       if (!saved || saved.diaryPage !== state.diaryPage) rememberSession(state.me, { diaryPage: state.diaryPage });
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
-      else if (hadDiary === state.diaryPage && Boolean(hadLibrary) !== state.recordingLibrary && $(".shell")) {
-        $(".nav-list").innerHTML = sidebarNavigation();
-        $(".mobile-nav").innerHTML = mobileItems();
-      }
+      else if (hadDiary === state.diaryPage && Boolean(hadLibrary) !== state.recordingLibrary) paintModuleLinks();
       if (hadDiary && !state.diaryPage) closeDiary();
       if (bindLecture(flag) === false) throw new Error("暂未收到手机录音开关");
       if (state.page === "notes") paintDailyNotesPage();
@@ -32965,9 +32986,12 @@ async function handleClick(event) {
   if (target.dataset.nav) {
     if (target.matches(".mobile-nav-item") && target.dataset.nav !== state.page) haptic();
     event.preventDefault();
-    if (target.dataset.nav === "notes" && !target.dataset.notesView && $("#notes-recordings:not([hidden])")) {
-      $('#daily-notes [data-notes-view="today"]')?.click();
-      return;
+    if (target.dataset.nav === "notes" && !target.dataset.notesView && librarySelected()) {
+      if (state.page === "notes" && !target.dataset.notesDate) {
+        $('#daily-notes [data-notes-view="today"]')?.click();
+        return;
+      }
+      selectNotesView("today");
     }
     if (state.diaryPage && target.dataset.nav === "notes" && (target.dataset.notesDate || state.page === "ideas"))
       selectNotesView(target.dataset.notesView);

@@ -7,7 +7,7 @@ import {dismissMicDenied, dismissVoiceSaved, recordingLibraryHooks} from './reco
 import {syncRecordBar} from './record-bar.mjs';
 import {toast} from './ui/toast.mjs';
 import {isMobileLayout, updateRoute} from './core/router.mjs';
-import {renderShell} from './controller.mjs';
+import {renderShell, syncLibraryHeading} from './controller.mjs';
 import {createDailyNotesStore, dailyNotesRouteDate, dailyNotesToday,
   setDailyNotesRouteDate, validDailyNotesDate, dailyNotesRouteCategory, setDailyNotesRouteCategory} from './core/daily-notes-state.mjs';
 import {createNoteEntriesStore, validCustomNoteLabel} from './core/note-entries-state.mjs';
@@ -423,6 +423,7 @@ function paintNotesLibrary(root) {
   root.querySelector('#notes-labels').hidden = notesView !== 'labels';
   const library = root.querySelector('#notes-recordings');
   if (library) library.hidden = !libraryOn;
+  syncLibraryHeading(libraryOn);
   for (const link of document.querySelectorAll('.library-link, .nav-list [data-nav="notes"], .mobile-nav [data-nav="notes"]')) {
     const current = link.classList.contains('library-link') === libraryOn;
     link.classList.toggle('active', current);
@@ -1297,6 +1298,7 @@ async function putInIdeaPool(target) {
   if (item.phase !== 'saved' && item.phase !== 'queued' && item.phase !== 'cached') item.error ||= '没放进去，请点「编辑」手动勾选「想法池」标签。';
   paintDailyNotesPage();
 }
+export function librarySelected() { return notesView === 'recordings'; }
 export function selectNotesView(view) {
   ensureDailyNotesStore();
   notesView = ['history', 'labels', 'recordings'].includes(view) ? view : 'today';

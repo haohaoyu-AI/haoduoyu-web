@@ -19,7 +19,7 @@ import { toast } from "./ui/toast.mjs";
 import { actions } from "./actions.mjs";
 import { openFocusFromRoute } from "./focus-controller.mjs";
 import { handleFormSubmit } from "./forms.mjs";
-import {selectNotesView} from "./daily-notes-controller.mjs";
+import {librarySelected, selectNotesView} from "./daily-notes-controller.mjs";
 import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from "./core/daily-notes-state.mjs";
 import {mobileItems, closeMediaNavigation, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {registerAppVoiceButton} from "./app-voice-button.mjs";
@@ -44,9 +44,12 @@ async function handleClick(event) {
   if (target.dataset.nav) {
     if (target.matches(".mobile-nav-item") && target.dataset.nav !== state.page) haptic();
     event.preventDefault();
-    if (target.dataset.nav === "notes" && !target.dataset.notesView && $("#notes-recordings:not([hidden])")) {
-      $('#daily-notes [data-notes-view="today"]')?.click();
-      return;
+    if (target.dataset.nav === "notes" && !target.dataset.notesView && librarySelected()) {
+      if (state.page === "notes" && !target.dataset.notesDate) {
+        $('#daily-notes [data-notes-view="today"]')?.click();
+        return;
+      }
+      selectNotesView("today");
     }
     if (state.diaryPage && target.dataset.nav === "notes" && (target.dataset.notesDate || state.page === "ideas"))
       selectNotesView(target.dataset.notesView);

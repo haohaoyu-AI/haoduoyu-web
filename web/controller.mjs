@@ -58,6 +58,14 @@ const PAGE_HEADERS = {
   "ai-reports": ["AI 日报", "日报和周报"],
   settings: ["设置", "外观、待办偏好、AI 配置与账号安全"]
 };
+export function syncLibraryHeading(open) {
+  const heading = $('#page-header .page-head-titles');
+  if (!heading || state.page !== 'notes') return;
+  const [title, subtitle] = open ? ['录音库', '查看文字、回听原声'] : PAGE_HEADERS.notes;
+  const h1 = $('h1', heading), sub = $('.page-head-sub', heading);
+  if (h1 && h1.textContent !== title) h1.textContent = title;
+  if (sub && sub.textContent !== subtitle) sub.textContent = subtitle;
+}
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
   const title = defaultTitle, subtitle = defaultSub;
@@ -332,10 +340,14 @@ function editingOutsideTodos() {
   return Boolean($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft());
 }
 // 日记开关晚于首屏回来时，换上日记入口和碎碎念里的想法池标签。
-function paintDiaryEntrance() {
+function paintModuleLinks() {
   if (!$('.shell')) return;
   $('.nav-list').innerHTML = sidebarNavigation();
   $('.mobile-nav').innerHTML = mobileItems();
+}
+function paintDiaryEntrance() {
+  if (!$('.shell')) return;
+  paintModuleLinks();
   const tabs = $('#daily-notes > .notes-view-tabs');
   if (tabs) tabs.outerHTML = notesTabs();
   if (state.page === 'ideas') {
@@ -386,10 +398,7 @@ function loadRecordingFlag(initEpoch) {
       // 开关可能比首屏晚回来，只更新导航和标签，保留正在输入的文字。
       if (!saved || saved.diaryPage !== state.diaryPage) rememberSession(state.me, { diaryPage: state.diaryPage });
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
-      else if (hadDiary === state.diaryPage && Boolean(hadLibrary) !== state.recordingLibrary && $('.shell')) {
-        $('.nav-list').innerHTML = sidebarNavigation();
-        $('.mobile-nav').innerHTML = mobileItems();
-      }
+      else if (hadDiary === state.diaryPage && Boolean(hadLibrary) !== state.recordingLibrary) paintModuleLinks();
       if (hadDiary && !state.diaryPage) closeDiary();
       if (bindLecture(flag) === false) throw new Error('暂未收到手机录音开关');
       if (state.page === 'notes') paintDailyNotesPage();
