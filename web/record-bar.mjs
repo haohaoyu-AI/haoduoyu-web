@@ -1,12 +1,10 @@
 // 碎碎念页底部那一条（2026-12-14，主人定的摆法）。只在手机宽度的碎碎念页出现，排在底部导航上方，不盖内容。
 // 左边：App 里就是说话按钮本身（按住说话，轻点打字）；浏览器里没有按住说话，是一个「写一条」。
-// 右边「录音」打开录音面板（随手记、日记、长录音）。原来右下角的「＋」并进了左边这个钮。
+// 这里仅输入碎碎念。整段录音在底部导航。
 // 打字时整条收起。App 里键盘弹起是整块网页区域变矮、底栏由外壳藏掉，网站自己的 data-mobile-keyboard 在 App 里
 // 一直是 false，所以这里不只靠它，另看三样：输入框有没有拿着焦点、网页高度有没有比平时矮一截、底栏是不是被藏了。
-import { state } from './core/state.mjs';
 import { isMobileLayout } from './core/router.mjs';
 import { rehomeVoiceButton } from './voice-dock.mjs';
-import { recordingOpen } from './recording-hooks.mjs';
 
 const BAR_KEYBOARD_PX = 120;
 const BAR_NO_KEYBOARD = ['button', 'checkbox', 'color', 'date', 'datetime-local', 'file', 'hidden', 'image', 'month', 'radio',
@@ -14,7 +12,6 @@ const BAR_NO_KEYBOARD = ['button', 'checkbox', 'color', 'date', 'datetime-local'
 const barIcon = paths => '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" ' +
   'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg>';
 const BAR_PEN = barIcon('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>');
-const BAR_MIC = barIcon('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>');
 
 let barEl = null, barCanEdit = false, barEditing = false, barFocus = false, barSawShrink = false;
 let barWidth = 0, barTall = 0, barNav = null, barNavWatch = null;
@@ -24,8 +21,7 @@ function barMount() {
   const bar = document.createElement('div');
   bar.id = 'record-bar'; bar.className = 'record-bar'; bar.hidden = true;
   bar.innerHTML = '<span class="record-bar-say"></span>' +
-    '<button type="button" class="record-bar-cap record-bar-write" data-record-bar="write">' + BAR_PEN + '<span>写一条</span></button>' +
-    '<button type="button" class="record-bar-cap record-bar-rec" data-rl-action="open-sheet">' + BAR_MIC + '<span>录音</span></button>';
+    '<button type="button" class="record-bar-cap record-bar-write" data-record-bar="write">' + BAR_PEN + '<span>写一条</span></button>';
   document.body.append(bar);
   barEl = bar;
   document.addEventListener('focusin', event => { if (barTextField(event.target)) { barFocus = true; barSawShrink = false; syncRecordBar(); } });
@@ -82,7 +78,5 @@ export function syncRecordBar(info) {
   barWatchNav();
   const show = isMobileLayout() && barCanEdit && !barEditing && !barKeyboardUp();
   if (bar.hidden === show) bar.hidden = !show;
-  const record = bar.querySelector('.record-bar-rec');
-  if (record) record.hidden = !recordingOpen();
   rehomeVoiceButton();
 }

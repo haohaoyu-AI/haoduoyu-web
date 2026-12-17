@@ -21,7 +21,7 @@ import { openFocusFromRoute } from "./focus-controller.mjs";
 import { handleFormSubmit } from "./forms.mjs";
 import {selectNotesView} from "./daily-notes-controller.mjs";
 import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from "./core/daily-notes-state.mjs";
-import {closeMediaNavigation, paintMobileBuildInfo} from "./ui/workbench.mjs";
+import {mobileItems, closeMediaNavigation, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {registerAppVoiceButton} from "./app-voice-button.mjs";
 import {installRecordingLibrary} from "./recording-hooks.mjs";
 import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
@@ -44,6 +44,10 @@ async function handleClick(event) {
   if (target.dataset.nav) {
     if (target.matches(".mobile-nav-item") && target.dataset.nav !== state.page) haptic();
     event.preventDefault();
+    if (target.dataset.nav === "notes" && !target.dataset.notesView && $("#notes-recordings:not([hidden])")) {
+      $('#daily-notes [data-notes-view="today"]')?.click();
+      return;
+    }
     if (state.diaryPage && target.dataset.nav === "notes" && (target.dataset.notesDate || state.page === "ideas"))
       selectNotesView(target.dataset.notesView);
     if (target.dataset.notesCategory || target.dataset.notesDate) {
@@ -174,7 +178,11 @@ function handlePopstate() {
   }
 }
 function registerEvents() {
-  window.addEventListener("haoduoyu-app-ready", paintMobileBuildInfo);
+  window.addEventListener("haoduoyu-app-ready", () => {
+    paintMobileBuildInfo();
+    const nav = $(".mobile-nav");
+    if (nav && !nav.querySelector(".nav-record")) nav.innerHTML = mobileItems();
+  });
   installRecordingLibrary();
   registerAppVoiceButton();
   registerTodosClock();

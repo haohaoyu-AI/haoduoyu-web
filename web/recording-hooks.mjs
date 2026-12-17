@@ -3,6 +3,14 @@ import { state } from './core/state.mjs';
 
 // 能不能录：网站明确说开着；或这次还没问到，但上次核实过身份时网站说开着（日记页就是跟着它开的）。明确关着才不能。
 export const recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null && state.diaryPage === true;
+// 桌面端有自己的录音机。安装到手机主屏的网页才与安卓 App 共用录音入口。
+export function phoneRecorder() {
+  if (typeof window === 'undefined' || window.chrome?.webview) return false;
+  if (typeof window.HaoduoyuApp?.version === 'string') return true;
+  const device = window.navigator;
+  return Boolean((device?.standalone || window.matchMedia?.('(display-mode: standalone)').matches) &&
+    (device?.userAgentData?.mobile || /Android|iPhone|iPod/i.test(device?.userAgent || '')));
+}
 // me：默认现在的身份；登录没了那一下身份已经清掉，用清之前的（runtime.loginLost 的 me）。
 // 公开编辑是共用别名。旧行照留，但它、缺归属的行和未核实的身份都不能交原声。
 export const voiceOwner = (me = state.me) => me?.login && me.recordingScope ? JSON.stringify(['login', me.recordingScope])
@@ -25,7 +33,7 @@ export async function verifiedVoiceHeaders(owner, request, signal) {
 
 const hooks = {
   openSheet() {},
-  startDiary() {},
+  taking: () => false,
   archiveHeld() {},
   holdVoice() {},
   linkVoice() {},

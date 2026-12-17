@@ -32,7 +32,7 @@ import { setMenu, syncMenu } from "./ui/menu.mjs";
 import { closeModal } from "./ui/modal.mjs";
 import { closePopover } from "./ui/popover.mjs";
 import { segmented } from "./ui/segmented.mjs";
-import {mobileNavigation, sidebarNavigation, settingsNavigation, syncWorkbenchNavigation, renderSidebarResizer, setupSidebarResize,
+import {mobileNavigation, mobileItems, sidebarNavigation, settingsNavigation, syncWorkbenchNavigation, renderSidebarResizer, setupSidebarResize,
   syncMobileViewport, setupMobileViewport, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {skinSetting} from "./core/skin.mjs";
 import {paintSyncStatus} from "./ui/sync-status.mjs";
@@ -335,7 +335,7 @@ function editingOutsideTodos() {
 function paintDiaryEntrance() {
   if (!$('.shell')) return;
   $('.nav-list').innerHTML = sidebarNavigation();
-  $('.mobile-nav').outerHTML = mobileNavigation();
+  $('.mobile-nav').innerHTML = mobileItems();
   const tabs = $('#daily-notes > .notes-view-tabs');
   if (tabs) tabs.outerHTML = notesTabs();
   if (state.page === 'ideas') {
@@ -378,6 +378,7 @@ function loadRecordingFlag(initEpoch) {
         headers: native ? { 'X-Recording-Client': 'android-v1' } : {} });
       if (stopped || !active() || controller.signal.aborted) return;
       if (typeof flag?.enabled !== 'boolean') throw new Error('录音开关暂不可用');
+      const hadLibrary = state.recordingLibrary;
       state.recordingLibrary = flag?.enabled === true;
       const hadDiary = state.diaryPage;
       state.diaryPage = state.recordingLibrary && flag?.diaryPage === true;
@@ -385,6 +386,10 @@ function loadRecordingFlag(initEpoch) {
       // 开关可能比首屏晚回来，只更新导航和标签，保留正在输入的文字。
       if (!saved || saved.diaryPage !== state.diaryPage) rememberSession(state.me, { diaryPage: state.diaryPage });
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
+      else if (hadDiary === state.diaryPage && Boolean(hadLibrary) !== state.recordingLibrary && $('.shell')) {
+        $('.nav-list').innerHTML = sidebarNavigation();
+        $('.mobile-nav').innerHTML = mobileItems();
+      }
       if (hadDiary && !state.diaryPage) closeDiary();
       if (bindLecture(flag) === false) throw new Error('暂未收到手机录音开关');
       if (state.page === 'notes') paintDailyNotesPage();

@@ -345,15 +345,15 @@ test('打字时收起：App 里靠网页变矮、底栏被藏、输入框拿着�
   assert.equal(field('select'), false);
 });
 
-test('那一条：能写才有，编辑框开着就收；录音库没开时只剩左边那个钮', async () => {
+test('那一条：能写才有，编辑框开着就收；只负责输入碎碎念', async () => {
   const f = await fixture();
-  const bar = fakeNode(), record = fakeNode();
-  bar.hidden = true; bar.querySelector = selector => selector === '.record-bar-rec' ? record : null;
+  const bar = fakeNode();
+  bar.hidden = true;
   f.context.bar = bar;
   f.run(`barEl = bar; barWatchNav = () => {}; barKeyboardUp = () => false; state.recordingLibrary = true;`);
   f.run('syncRecordBar({ canEdit: true, editing: false })');
   assert.equal(bar.hidden, false);
-  assert.equal(record.hidden, false);
+  assert.doesNotMatch(f.run('barMount.toString()'), /open-sheet|record-bar-rec/);
   f.run('syncRecordBar({ canEdit: undefined, editing: true })');
   assert.equal(bar.hidden, true, '在写、在改时收起');
   f.run('syncRecordBar({ canEdit: undefined, editing: false })');
@@ -363,7 +363,7 @@ test('那一条：能写才有，编辑框开着就收；录音库没开时只�
   f.run('barKeyboardUp = () => false; syncRecordBar({ canEdit: false, editing: false })');
   assert.equal(bar.hidden, true, '只读访客没有这一条');
   f.run('state.recordingLibrary = null; syncRecordBar({ canEdit: true, editing: false })');
-  assert.equal(record.hidden, true);
+  assert.equal(bar.hidden, false);
 });
 
 // 2026-12-16 点一下就录、录完再选：录完出一块面板选种类；10 分钟以内一段的默认随手记、能贴标签，超过的随手记灰掉、默认日记。
@@ -408,7 +408,7 @@ test('录完再选的面板：三种一排，10 分钟以内一段的默认随�
   }
 });
 
-test('录完再选：点种类、点标签、点完成都在这块面板上；面板开着不能再开一条；日记页的按钮直接开录日记', async () => {
+test('录完再选：点种类、点标签、点完成都在这块面板上；面板开着不能再开一条；底栏点一次开录', async () => {
   const f = await fixture();
   f.run(choiceKit + `askKind({ id: 'r1', durationMs: 30000, segments: 1, recovered: true });`);
   assert.match(f.run('sheet().innerHTML'), /上次录到一半的还在 · 30秒/, '重开后找回的那条也问一次');
@@ -423,12 +423,9 @@ test('录完再选：点种类、点标签、点完成都在这块面板上；�
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(plain(f.run('settled')), [['r1', 'note', ['工作']]]);
   assert.equal(click('kind-done'), false, '交出去以后再点不算');
-  f.run(`state.lectureScope = ''; startDiary()`);
-  assert.equal(f.calls.at(-1), '开录', '日记页「录日记」照旧直接开录，种类就是日记');
-  const wide = await fixture({ phone: false });
-  wide.run(`init_recording_library(); state.recordingLibrary = true; state.diaryPage = true;
-    startRecording = () => calls.push('直接开录'); startDiary();`);
-  assert.deepEqual(wide.calls, ['直接开录'], '电脑宽度一样直接开录');
+  f.run('toggleNavRecording()');
+  assert.equal(f.calls.at(-1), '开录');
+  assert.match(f.run('openSheet.toString()'), /mode: ["']pick["']/);
 });
 
 test('样式：那一条只在手机宽度的碎碎念页出现；「＋」和手机上的「录一段」不再显示；电脑宽度不受影响', async () => {
@@ -438,7 +435,7 @@ test('样式：那一条只在手机宽度的碎碎念页出现；「＋」和�
   const phone = block.slice(block.indexOf('@media (max-width:767px) {'), block.indexOf('@keyframes app-voice-in'));
   assert.match(phone, /body:has\(#daily-notes\):not\(:has\(#notes-recordings\.is-detail\)\) \.record-bar:not\(\[hidden\]\) \{\s*position:fixed/);
   assert.match(phone, /body:has\(\.record-bar\) #daily-notes \.notes-daycard \.notes-add-entry \{ display:none; \}/);
-  assert.match(phone, /#notes-recordings \.rl-toolbar \.rl-new \{ display:none; \}/);
+  assert.doesNotMatch(phone, /record-bar-rec/);
   assert.match(phone, /body:has\(#daily-notes\):has\(\.record-bar:not\(\[hidden\]\)\) #main\.content \{\s*padding-bottom:/, '列表底下留出这一条的高度');
   const rest = css.replace(phone, '');
   for (const rule of ['.record-bar:not([hidden])', '.notes-add-entry { display:none', '.rl-new { display:none'])
@@ -487,4 +484,30 @@ test('录完再选的面板：「完成」左边有垃圾桶，点了先问「�
   assert.equal(click('kind-done'), true);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(plain(f.run('settled')), [['r2', 'note', []]], '「完成」还是一下就交');
+});
+
+test('普通网页和 Windows 不开录，安卓 App、安装到主屏的手机独占中央录音位', async () => {
+  const f = await fixture();
+  f.run('state.recordingLibrary = true; state.diaryPage = true');
+  const nav = () => f.run('mobileNavigation()');
+  const central = () => {
+    const links = nav().match(/<(?:a|button) [^>]*>/g);
+    assert.equal(links.length, 7);
+    assert.match(links[3], /nav-record/);
+    assert.match(links[4], /data-nav="diary"/);
+    assert.match(links[5], /open-library/);
+  };
+  central();
+  f.run("delete window.HaoduoyuApp; window.navigator = {userAgent:'Android'}");
+  assert.doesNotMatch(nav(), /nav-record/);
+  assert.match(nav(), /open-library/);
+  assert.doesNotMatch(f.run('sidebarNavigation()'), /nav-record/);
+  f.run("window.matchMedia = q => ({matches:q.includes('standalone')})");
+  central();
+  f.run("window.navigator.userAgent = 'Windows NT'");
+  assert.doesNotMatch(nav(), /nav-record/);
+  f.run("window.chrome = {webview:{}}; window.HaoduoyuApp = {version:'test'}");
+  assert.doesNotMatch(nav(), /nav-record/);
+  f.run("delete window.chrome; state.recordingLibrary = false");
+  assert.doesNotMatch(nav(), /open-library|nav-record/);
 });

@@ -32,8 +32,7 @@ export function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记" data-mode="list">
     <div class="dj-top"><button class="dj-when" data-dj="pick" aria-haspopup="dialog"><b></b>${down}</button>
       <span class="dj-acts"><span class="dj-order"></span>
-      <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs('搜日记')}>${icon('search',20)}</button>
-      <button class="dj-btn dj-icon plain" data-dj="voice" ${tipAttrs('录日记')}>${icon('mic',20)}</button></span></div>
+      <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs('搜日记')}>${icon('search',20)}</button></span></div>
     <div class="dj-tools" hidden><label class="dj-search">${icon('search',18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
       <button class="dj-btn plain dj-icon" data-dj="cancel" ${tipAttrs('退出搜索')}>${icon('close',20)}</button></div>
@@ -116,9 +115,8 @@ function dayHead(view, data) {
   const nav = date ? `<button class="dj-icon" data-dj="day" data-date="${shiftDate(date,-1)}" aria-label="前一天">‹</button>
     <button class="dj-icon" data-dj="day" data-date="${shiftDate(date,1)}" aria-label="后一天"${now ? ' disabled' : ''}>›</button>` : '';
   const menu = data.dayMenu ? `<button class="dj-icon" data-dj="daymenu" ${tipAttrs('更多')}>${dots}</button>` : '';
-  const voice = now ? `<button class="dj-icon" data-dj="voice" ${tipAttrs('录日记')}>${icon('mic',20)}</button>` : '';
   return `<div class="dj-dayhead"><button class="dj-icon dj-back" data-dj="back" ${tipAttrs('回到列表')}>${icon('arrow',20)}</button>
-    <strong>${label}</strong><span class="dj-sp"></span>${voice}${menu}${nav}</div>`;
+    <strong>${label}</strong><span class="dj-sp"></span>${menu}${nav}</div>`;
 }
 function playButton(item, index) {
   const duration = item.duration_ms ? audioTime(item.duration_ms) : '';

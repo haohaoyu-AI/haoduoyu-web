@@ -423,6 +423,11 @@ function paintNotesLibrary(root) {
   root.querySelector('#notes-labels').hidden = notesView !== 'labels';
   const library = root.querySelector('#notes-recordings');
   if (library) library.hidden = !libraryOn;
+  for (const link of document.querySelectorAll('.library-link, .nav-list [data-nav="notes"], .mobile-nav [data-nav="notes"]')) {
+    const current = link.classList.contains('library-link') === libraryOn;
+    link.classList.toggle('active', current);
+    if (current) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
+  }
   // 「管理标签」是时间轴里点进去的，所以这时亮着的还是「时间轴」。
   const pressed = notesView === 'labels' ? 'history' : notesView;
   for (const button of root.querySelectorAll('[data-notes-view]'))
@@ -492,7 +497,7 @@ export function paintDailyNotesPage() {
       notesLabelsVerified});
   // 底部那一条：能写才有；编辑框开着（在写、在改）就收起。换日期时这一页还没读回来，先保持原样，免得闪一下。
   syncRecordBar({canEdit: current.loaded ? Boolean(current.canEdit) : undefined,
-    editing: notesView === 'today' && !root.querySelector('#notes-composer').hidden});
+    editing: notesView === 'recordings' || notesView === 'today' && !root.querySelector('#notes-composer').hidden});
   if (notesDraftError) {
     const message = root.querySelector('#notes-entry-message');
     message.textContent = notesDraftError; message.hidden = false;
