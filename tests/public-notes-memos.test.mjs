@@ -119,9 +119,16 @@ test('public subject does not inherit generic todo owner and endpoint throttling
     .bind(other,date,'OTHER-SUBJECT-PRIVATE-CANARY',time,time).run();
   const settings={...app.env,PUBLIC_BUSINESS_USER_ID:other};
   assert.equal((await app.request('/daily-notes?date='+date,{settings})).data.text,'');
-  const gid=randomUUID();
-  for(let i=0;i<60;i++)assert.equal((await app.request('/memos/groups/'+gid,{method:'PUT',body:{unexpected:true}})).status,400);
-  const blocked=await app.request('/memos/groups/'+gid,{method:'PUT',body:group()});
+  // The endpoint counts attempts by calendar minute. Cross the boundary only after checking the denial.
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-17T16:45:59.999Z')});
+  const gid=randomUUID(),path='/memos/groups/'+gid,body=group();
+  for(let i=0;i<60;i++)assert.equal((await app.request(path,{method:'PUT',body:{unexpected:true}})).status,400);
+  const blocked=await app.request(path,{method:'PUT',body});
   assert.equal(blocked.status,429);assert.equal(blocked.error.code,'MEMOS_RATE_LIMIT');
   assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_memo_groups').first()).n,0);
+  t.mock.timers.tick(1);
+  const retry=await app.request(path,{method:'PUT',body});
+  assert.equal(retry.status,200);
+  assert.deepEqual((await app.db.prepare('SELECT id,user_id,version FROM matrix_memo_groups').all()).results,
+    [{id:gid,user_id:app.owner,version:1}]);
 });
