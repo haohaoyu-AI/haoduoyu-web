@@ -5,6 +5,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import worker from '../dist/server/index.js';
 import {fixture,USERNAME,PASSWORD} from './harness.mjs';
 import {digest} from '../src/security.mjs';
+import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 
 const YEAR_SECONDS=365*86400;
 async function setup(t) {
@@ -568,18 +569,19 @@ test('before the login switch is on, background keys already work, so each progr
   assert.equal(backup.status,200);assert.ok(backup.data.data.tables);
   const alert=await call('/api/v1/todos',{method:'POST',token:server.token,headers:page,body:todo('美服提醒')});
   assert.equal(alert.status,201,alert.text);
-  // 不带钥匙的照旧是公开模式，也不显示登录那一页；撤销了的钥匙交给原来的流程，打不开。
+  // 不带钥匙的照旧是公开模式，也不显示登录那一页；撤销了的后台钥匙不能退回公开入口。
   const me=await call('/api/v1/auth/me');
   assert.equal(me.status,200);assert.equal(me.data.login,undefined);
   assert.equal((await call('/api/v1/ai-reports')).status,200);
   await app.db.prepare('UPDATE matrix_api_keys SET revoked_at=? WHERE id=?').bind(new Date().toISOString(),bots.id).run();
-  assert.notEqual((await call('/api/v1/ai-reports',{token:bots.token})).status,200);
+  assert.equal((await call('/api/v1/ai-reports',{token:bots.token})).status,401);
+  assert.equal((await call('/api/v1/memos',{token:'hdys_invalid'})).status,401);
   // 设置链接要等总闸打开才能用；提前点了说清楚，链接不作废。
   const early=await call('/api/v1/auth/setup',{method:'POST',body:{token:'a'.repeat(64),username:'haoduoyu',password:'Synthetic-setup-pass-2026'}});
   assert.equal(early.status,409);assert.equal(early.json.error.code,'LOGIN_NOT_ON');
 });
 
-test('private snapshots check every source owner before serving a window, scope, day or index with either login setting',async t=>{
+async function pairedWorkspace(t) {
   const app=await setup(t),cookie=await app.signIn(),other=randomUUID(),stamp=new Date().toISOString(),date=stamp.slice(0,10);
   const token=randomBytes(32).toString('hex'),foreign='matrix_session='+token;
   const insert=(name,row)=>app.db.prepare('INSERT INTO matrix_'+name+' ('+Object.keys(row).join(',')+') VALUES ('+
@@ -606,6 +608,11 @@ test('private snapshots check every source owner before serving a window, scope,
       insert('memo_notes',{...note,id:randomUUID(),group_id,title:tag+'memo',body:tag+'body',position:0}),
     ]);
   }
+  return {app,cookie,foreign,other,date};
+}
+
+test('private snapshots check every source owner before serving a window, scope, day or index with either login setting',async t=>{
+  const {app,cookie,foreign,other,date}=await pairedWorkspace(t);
   const day='/snapshot?date='+date,daily=[day,day+'&notes=all','/snapshot/index','/snapshot/index?notes=all'];
   const window='/workbench-snapshot?version=2&window=',workbench=[window+'date&date='+date,window+'recent','/workbench-snapshot/scope'];
   const archive=await app.key(['service:archive']),server=await app.key(['service:server']);
@@ -654,5 +661,87 @@ test('private snapshots check every source owner before serving a window, scope,
       await denied(path,{cookie:undefined,token:service.token},[403]);
     assert.equal((await read('/memos',{cookie:undefined,token:archive.token})).status,200);
     assert.equal((await read('/backup',{cookie:undefined,token:server.token})).status,200);
+  }
+});
+
+test('service keys require the original site owner and all three bindings, even before login is required',async t=>{
+  const {app,cookie,foreign,other,date}=await pairedWorkspace(t);
+  const services={};
+  for(const kind of ['archive','server','erha','xiaoxiaoyu','diary'])services[kind]=await app.key(['service:'+kind]);
+  const memo=await app.db.prepare('SELECT id FROM matrix_memo_notes WHERE user_id=?').bind(app.owner).first();
+  const reads=['/memos','/memos/notes/'+memo.id,'/todos?date='+date,'/note-entries?category=life&date='+date,
+    '/note-entries/month?month='+date.slice(0,7),'/daily-scores?date='+date,'/work-reminders?date='+date,'/ai-reports'];
+  const fields=['DAILY_NOTES_OWNER_ID','PUBLIC_BUSINESS_USER_ID','MEMOS_OWNER_ID'];
+  const wrong=Object.fromEntries(fields.map(field=>[field,other]));
+  const mixed=await app.key(['service:archive','service:server']);
+  for(const LOGIN_REQUIRED of ['0','1']) {
+    const call=(key,path,overrides={},options={})=>app.call('/api/v1'+path,{
+      settings:{...app.env,LOGIN_REQUIRED,...overrides},token:key.token,...options});
+    async function denied(key,path,overrides={},options={},status=403) {
+      const r=await call(key,path,overrides,options);
+      assert.equal(r.status,status,LOGIN_REQUIRED+' '+path);assert.equal(r.data,undefined);
+      assert.doesNotMatch(r.text,/foreign-|self-/);
+    }
+    for(const overrides of [...fields.flatMap(field=>[{[field]:undefined},{[field]:other}]),wrong]) {
+      for(const path of reads.slice(0,4))await denied(services.archive,path,overrides,{cookie:foreign});
+      await denied(services.server,'/backup',overrides,{cookie});
+    }
+    for(const key of Object.values(services)) {
+      assert.equal((await call(key,'/auth/me')).status,200);
+      await denied(key,'/auth/me',wrong);
+    }
+    for(const key of [services.erha,services.xiaoxiaoyu]) {
+      assert.equal((await call(key,'/ai-reports')).status,200);
+      await denied(key,'/ai-reports',wrong);
+      await denied(key,'/backup');
+    }
+    await denied(services.diary,'/drive-archive/diaries/2026-12-16',wrong);
+    await denied(services.server,'/todos',wrong,{method:'POST',headers:page,body:todo('合成提醒')});
+    for(const path of reads) {
+      const r=await call(services.archive,path,{}, {cookie:foreign});
+      assert.equal(r.status,200,path);assert.doesNotMatch(r.text,/foreign-/);
+      if(reads.indexOf(path)<4)assert.match(r.text,/self-/);
+    }
+    for(const path of ['/daily-notes','/memos/notes/trash','/memos/operations/'+randomUUID(),'/backup','/workbench-snapshot/scope'])
+      await denied(services.archive,path);
+    await denied(services.archive,'/todos',{}, {method:'POST',headers:page,body:todo('禁止写入')});
+    await denied(mixed,'/memos');
+    assert.equal((await call(services.server,'/backup')).status,200);
+    assert.equal((await app.call('/api/v1/memos',{cookie,settings:{...app.env,LOGIN_REQUIRED}})).status,200);
+  }
+  // 所有配置都相同时仍须有独立证据；不能只查到一个存在的用户就放行。
+  const proof=await app.db.prepare("SELECT * FROM matrix_audit WHERE action='auth.bootstrap'").first();
+  await app.db.prepare('INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)')
+    .bind(randomUUID(),'user:'+other,proof.action,other,'{}',proof.created_at).run();
+  async function rejectUnprovenOwner() {
+    for(const LOGIN_REQUIRED of ['0','1'])for(const [key,path] of [[services.server,'/backup'],[services.archive,'/memos']]) {
+      const result=await app.call('/api/v1'+path,{settings:{...app.env,LOGIN_REQUIRED},token:key.token});
+      assert.equal(result.status,503);assert.equal(result.data,undefined);
+    }
+  }
+  await rejectUnprovenOwner(); // 两条初始化记录
+  await app.db.prepare("DELETE FROM matrix_audit WHERE action='auth.bootstrap' AND entity_id=?").bind(other).run();
+  await app.db.prepare('UPDATE matrix_audit SET actor=? WHERE id=?').bind('user:'+other,proof.id).run();
+  await rejectUnprovenOwner(); // 操作者和记录指向不同用户
+  await app.db.prepare('DELETE FROM matrix_audit WHERE id=?').bind(proof.id).run();
+  await rejectUnprovenOwner(); // 无初始化记录
+});
+
+test('server backup restores the owner workspace and receipts while operations restore retains both users',async t=>{
+  const {app,cookie,date}=await pairedWorkspace(t),server=await app.key(['service:server']),save_id=randomUUID();
+  assert.equal((await app.call('/api/v1/daily-scores/'+date,{method:'PUT',headers:page,cookie,body:{score:4,version:0,save_id}})).status,200);
+  const backup=await app.call('/api/v1/backup',{token:server.token});
+  assert.equal(backup.status,200);assert.doesNotMatch(backup.text,/foreign-/);
+  const owner=await app.call('/api/v1/backup',{cookie});
+  assert.equal(owner.status,200);assert.deepEqual(backup.data.data.tables,owner.data.data.tables);
+  for(const [source,expected] of [[backup.data,['self-body']],[await exportBackup(app.db),['self-body','foreign-body']]]) {
+    const {db}=await fixture(t,{bootstrap:false});
+    await restoreIntoEmptyDatabase(db,source,{allowEmptyRestore:true});
+    assert.deepEqual((await db.prepare('SELECT body FROM matrix_memo_notes ORDER BY rowid').all()).results.map(row=>row.body),expected);
+    assert.equal((await db.prepare('SELECT score FROM matrix_daily_scores WHERE user_id=?').bind(app.owner).first()).score,4);
+    assert.ok(await db.prepare('SELECT key FROM matrix_idempotency WHERE key=?').bind('daily-scores:'+save_id).first());
+    assert.deepEqual((await exportBackup(db)).data.tables,source.data.tables);
+    const again=await app.call('/api/v1/backup',{settings:{...app.env,DB:db},token:server.token});
+    assert.equal(again.status,200);assert.doesNotMatch(again.text,/foreign-/);
   }
 });

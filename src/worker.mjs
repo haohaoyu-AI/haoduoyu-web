@@ -50,7 +50,7 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
-import {loginRequired,admit,admitService,signIn,setUp,accountRoute,handleAccount,ownerId,checkCurrentPassword} from './site-login.mjs';
+import {loginRequired,admit,admitService,signIn,setUp,accountRoute,handleAccount,checkCurrentPassword} from './site-login.mjs';
 // 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
 // 没登录、编的 cookie、认不出的钥匙 401；老 API 凭证、别的登录身份 403。公开模式开着时不走这里。
 async function requireOwnerRead(store,request,owner) {
@@ -428,8 +428,8 @@ async function handle(request,env,trace) {
     if(route==='/note-suggest') return handleNoteSuggest(db,request,env,origin);
     if(route==='/todo-command') return handleTodoCommand(db,request,env,origin);
     if(isIdeaRoute(route)) return handleIdeas(db,request,route,env,origin);
-    if(admitted?.service&&route==='/backup'&&method==='GET')
-      return protectedRead(db,request,route,{},state.revision,{kind:'service',id:await ownerId(db,env),actor:'key:'+admitted.service.id,scope:null,
+    if(admitted?.service?.kind==='server'&&route==='/backup'&&method==='GET')
+      return protectedRead(db,request,route,{},state.revision,{kind:'service',id:admitted.service.userId,actor:'key:'+admitted.service.id,scope:null,
         permissions:['backup']},env);
     if(method==='GET') {
       return protectedRead(db,request,route,Object.fromEntries(url.searchParams),state.revision,null,env);

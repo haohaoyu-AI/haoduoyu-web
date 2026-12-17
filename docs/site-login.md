@@ -21,7 +21,7 @@
 
 1. 合并上线，先保持总闸关闭。
 2. 登记后台钥匙，把美国服务器、两个 bot、东京放日记的工具换成钥匙；总闸打开前逐个核对能用，保持现有隐私保护。
-   切换前确认碎碎念和备忘录的归属都指向主人。用独立的 `server` 凭证完成一次备份，核对主人数据、打分回执和恢复校验都通过，再停用旧密码备份。归档另用只读的 `archive` 凭证。
+   切换前确认三项归属都指向建站的主人。用独立的 `server` 凭证完成一次备份，核对主人数据、打分回执和恢复校验都通过，再停用旧密码备份。归档另用只读的 `archive` 凭证。
 3. 安卓 App、桌面端发好新版（原生请求会借 WebView 里的登录）：安卓 5.3.2（haoduoyu-android #25），桌面端见 haoduoyu-desktop #42。
    旧的安卓 5.3.1 挂件在网站要登录以后会一直摆着旧待办，所以要先装好新版再翻变量。
 4. 跑「第一次打开」（`first-setup`，见下面），紧接着翻变量。
@@ -39,7 +39,7 @@
     AI 日报（见下）。
   - `erha`（二哈写作）：`GET /review/reports`、`GET`/`PUT`/`PATCH /review/reports/<编号>`；AI 日报（见下）。
   - AI 日报（两个机器人都有）：`GET /ai-reports`（没有按编号读的接口，改之前要从列表拿 content_hash）、`PUT`/`PATCH /ai-reports/<编号>`。不能删、不能读修订记录。
-  - `server`（美国服务器）：`GET /backup`、`POST /todos`。备份是整站数据，钥匙按整站密码一样保管。
+  - `server`（美国服务器）：`GET /backup`、`POST /todos`。私人内容按主人范围导出，备份仍含敏感数据，钥匙按整站密码一样保管。
   - `diary`（东京放日记的工具）：`GET /drive-archive/diaries/<编号>`，只读一篇。
   - `archive`（美国服务器上每天往 Drive 抄的两个任务：日记归档、工作台镜像）：只读 `GET /note-entries`、`/note-entries/month`、
     `/daily-scores`、`/ai-reports`、`/memos`、`/memos/notes/<编号>`、`/todos`、`/work-reminders`。
@@ -94,6 +94,11 @@
 从没见过登录的设备（总闸打开前最后一次打开过的）第一次打开时还会先画一下手机里本来就存着的，网站一说「没登录」就删。
 
 ## 登记、撤销钥匙
+
+后台服务只代表建站的主人。无论登录总闸是否打开，服务每次调用都要核对数据库里的初始化记录（`auth.bootstrap`）和现存用户，
+再确认 `DAILY_NOTES_OWNER_ID`、`PUBLIC_BUSINESS_USER_ID`、`MEMOS_OWNER_ID` 都是同一个主人编号。
+找不到唯一可信的初始化记录、归属缺失或错配时，服务会拒绝调用。即使三项都填成同一个其他用户，也不会转读那个人的数据。
+这时先保留已有备份方式，私下核实归属和初始化记录。运维直接导出的全量备份照旧保留所有用户。
 
 仓库里的手动流程「Site login keys」（`.github/workflows/site-login-keys.yml`）只收哈希，钥匙本身在东京生成：
 

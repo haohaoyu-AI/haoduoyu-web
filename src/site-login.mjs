@@ -32,6 +32,7 @@ function selfAuthenticated(route,request) {
 // 永久删除、改规则、管钥匙这些只给主人。钥匙长这样：hdys_ 加 64 位十六进制（和老的 hdy_ 凭证分开，老凭证的流程一点不碰）；
 // 是 matrix_api_keys 里的一行，permissions_json 为 ["service:<种类>"]，库里只存哈希。
 const UUID_PART='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
+const userIdPattern=new RegExp('^'+UUID_PART+'$');
 const one=(pattern,...methods)=>({pattern:new RegExp('^'+pattern.replaceAll(':id',UUID_PART)+'$'),methods});
 const allowed=rules=>(route,method)=>method==='GET'&&route==='/auth/me'||rules.some(rule=>rule.methods.includes(method)&&rule.pattern.test(route));
 // 两个机器人都要的 AI 日报：读列表（没有按编号读的接口，改之前要从列表拿 content_hash）、建自己那条、改自己那条；不删、不读修订记录。
@@ -57,7 +58,7 @@ const SERVICES={
   diary:allowed([one('/drive-archive/diaries/[^/]+','GET')]),
   // 美国服务器上每天往 Drive 抄的两个任务（日记归档读当天碎碎念和评分；工作台镜像读碎碎念、AI 日报、备忘、待办、提醒）：只读。
   archive:allowed([one('/note-entries','GET'),one('/note-entries/month','GET'),one('/daily-scores','GET'),one('/ai-reports','GET'),
-    one('/memos','GET'),one('/memos/notes/[^/]+','GET'),one('/todos','GET'),one('/work-reminders','GET')]),
+    one('/memos','GET'),one('/memos/notes/:id','GET'),one('/todos','GET'),one('/work-reminders','GET')]),
 };
 export const SERVICE_KINDS=Object.freeze(Object.keys(SERVICES));
 // 以前在设置页建的老 API 凭证（hdy_，按运营账号给读或写）：只开原本就按账号范围核对的那几个文章、数据接口。
@@ -90,25 +91,47 @@ function keyPermissions(key) {
   try {permissions=JSON.parse(key.permissions_json);} catch {}
   return Array.isArray(permissions)?permissions:[];
 }
-const serviceKind=permissions=>permissions.find(value=>typeof value==='string'&&value.startsWith('service:'))?.slice(8);
+function serviceKind(permissions) {
+  const scope=permissions.find(value=>typeof value==='string'&&value.startsWith('service:'));
+  if(scope===undefined)return undefined;
+  if(permissions.length!==1)throw fail(403,'FORBIDDEN','这把钥匙不能用在这个接口');
+  return scope.slice(8);
+}
 async function lookupKey(db,token) {
   return firstRows(db,[db.prepare('SELECT id,permissions_json,last_used_at FROM matrix_api_keys WHERE token_hash=? AND revoked_at IS NULL')
     .bind(digest(token)),controlRead(db)]);
 }
+// 后台钥匙由站点运维登记，只代表建站时的主人。用初始化事务留下的身份和现存用户核实，
+// 不从三项配置中挑一个当主人。先按用户查审计的 entity_id 索引，避免逐次扫描全部日志。
+async function serviceOwner(db,env) {
+  const {results}=await db.prepare(`SELECT u.id,a.actor FROM matrix_users u
+    CROSS JOIN matrix_audit a ON a.entity_id=u.id WHERE a.action='auth.bootstrap' LIMIT 2`).all();
+  const id=results[0]?.id;
+  if(results.length!==1||!userIdPattern.test(id)||results[0].actor!=='user:'+id)
+    throw fail(503,'CONFIGURATION','无法核实后台服务的主人');
+  if([env.DAILY_NOTES_OWNER_ID,env.PUBLIC_BUSINESS_USER_ID,env.MEMOS_OWNER_ID].some(value=>value!==id))
+    throw fail(403,'FORBIDDEN','后台服务的数据归属未确认');
+  return id;
+}
+
 // 后台钥匙：只开自己那几个接口；核对完摘掉凭证，照旧按工作台处理。
 async function asService(db,request,route,key,state,kind,workspace) {
-  if(!Object.hasOwn(SERVICES,kind)||!SERVICES[kind](route,request.method))throw fail(403,'FORBIDDEN','这把钥匙不能用在这个接口');
+  if(!Object.hasOwn(SERVICES,kind)||!SERVICES[kind](route,request.method))
+    throw fail(403,'FORBIDDEN','这把钥匙不能用在这个接口');
+  const userId=await serviceOwner(db,workspace);
   await touchKey(db,key);
-  return {request:without(request,'authorization','cookie'),env:workspace,state,service:{id:key.id,kind}};
+  return {request:without(request,'authorization','cookie'),env:workspace,state,service:{id:key.id,kind,userId}};
 }
 /** 登录总闸还没打开时，后台钥匙也先能用（照旧按公开工作台的规矩），上线前就能把各个后台程序换好、核对好。
- *  不是后台钥匙（老凭证、不认识的、撤销了的）一律返回 null，交给原来的流程，和以前一模一样。 */
+ *  带后台钥匙前缀的请求不能在认证失败后退回公开读取。其他凭证仍走原流程。 */
 export async function admitService(db,request,route,env) {
-  const match=SERVICE_BEARER.exec(request.headers.get('authorization')||'');
-  if(!match)return null;
+  const authorization=request.headers.get('authorization')||'';
+  if(!authorization.startsWith('Bearer hdys_'))return null;
+  const match=SERVICE_BEARER.exec(authorization);
+  if(!match)throw fail(401,'UNAUTHORIZED','授权凭证无效');
   const [key,state]=await lookupKey(db,match[1]);
   const kind=key?serviceKind(keyPermissions(key)):undefined;
-  if(kind===undefined)return null;
+  if(kind===undefined)throw fail(401,'UNAUTHORIZED','授权凭证无效或已撤销');
   return asService(db,request,route,key,state,kind,{...env,PUBLIC_BUSINESS_MODE:'1'});
 }
 
