@@ -20445,7 +20445,7 @@ async function retryRetainedDraft(options3, records, expected = "") {
   const action = draftAction(verdict.reason), promised = draftAction(expected);
   if (!action || action !== promised && !(action === "create" && !promised)) {
     keep(draftStatus(verdict));
-    outcome.changed = verdict.reason !== expected;
+    outcome.changed = verdict.reason !== expected && !draftTransient.has(verdict.reason);
     return outcome;
   }
   const saved = [];
@@ -20468,7 +20468,7 @@ async function retryRetainedDraft(options3, records, expected = "") {
   if (!result.value || result.keep) keep(draftStatus({ ...verdict, ...result.keep || result }));
   return outcome;
 }
-var DRAFT_MAX_BYTES, draftText, draftBytes, draftLabelsKey, draftSameLabels, draftLabelValid, draftLabelsUsable, draftLabelsMatter, draftLabelsOk, draftLabelsEdited, retainedDraftVersions, draftUnreachable, draftGroupKey, draftAutoUpload, draftStatus, draftSavedAs, draftLabelBody, draftMatches, draftIo, draftAction;
+var DRAFT_MAX_BYTES, draftText, draftBytes, draftLabelsKey, draftSameLabels, draftLabelValid, draftLabelsUsable, draftLabelsMatter, draftLabelsOk, draftLabelsEdited, retainedDraftVersions, draftUnreachable, draftGroupKey, draftAutoUpload, draftStatus, draftSavedAs, draftLabelBody, draftMatches, draftIo, draftTransient, draftAction;
 var init_draft_cleanup = __esm({
   "web/offline/draft-cleanup.mjs"() {
     DRAFT_MAX_BYTES = 65536;
@@ -20502,6 +20502,7 @@ var init_draft_cleanup = __esm({
       lock: (key, work) => work(),
       ...io
     });
+    draftTransient = /* @__PURE__ */ new Set(["offline", "later", "failed", "readonly"]);
     draftAction = (reason) => ({
       new: "create",
       edited: "replace",

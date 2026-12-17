@@ -200,6 +200,9 @@ test('点 ↻ 时撞上别处刚写的：重读原编号，一模一样就算存
   const result = await retryRetainedDraft(pageIo(db, net), await leftovers(db), 'edited');
   assert.deepEqual([result.changed, puts(net).length, Object.values(await reasonsLeft(db, result))], [true, 0, ['changed']],
     '主人看到的是「替换」、网站上刚变过：先不动，换上新的原因');
+  net.fail.read = offline();
+  const cut = await retryRetainedDraft(pageIo(db, net), await leftovers(db), 'changed');
+  assert.deepEqual([cut.changed, puts(net).length, Object.values(await reasonsLeft(db, cut))], [false, 0, ['offline']], '连不上不算网站上变了');
 });
 
 test('一轮从头走到尾、每组只看一次：前面 40 条要主人看的不挡住后面能补传的', async () => {

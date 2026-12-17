@@ -265,6 +265,7 @@ export async function cleanRetainedDrafts(options) {
   }
   return {statuses: run.statuses, uploaded: run.uploaded, dropped: run.dropped};
 }
+const draftTransient = new Set(['offline', 'later', 'failed', 'readonly']);
 // 「↻」能做的事：新条存成今天的一条、改过没发的替换网站上那条、其余另存成今天的（不盖网站上的）。
 const draftAction = reason => ({new: 'create', edited: 'replace', changed: 'copy', deleted: 'copy', missing: 'copy', legacy: 'copy',
   twoVersions: 'copy', sent: 'copy'})[reason] || '';
@@ -283,7 +284,8 @@ export async function retryRetainedDraft(options, records, expected = '') {
   if (verdict.drop) { outcome.dropped = await io.lock(key, async () => io.active() ? io.drop(records) : 0); return outcome; }
   const action = draftAction(verdict.reason), promised = draftAction(expected);
   if (!action || action !== promised && !(action === 'create' && !promised)) {
-    keep(draftStatus(verdict)); outcome.changed = verdict.reason !== expected; return outcome;
+    // 连不上之类不算「网站上变了」，只是这次没做成。
+    keep(draftStatus(verdict)); outcome.changed = verdict.reason !== expected && !draftTransient.has(verdict.reason); return outcome;
   }
   const saved = [];
   const result = await io.lock(key, async () => {
