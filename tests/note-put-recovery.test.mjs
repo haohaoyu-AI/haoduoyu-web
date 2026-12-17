@@ -39,7 +39,7 @@ async function reopen(db, request, cache = null, {closedLater = false} = {}) {
     retainDrafts:drafts.capture, retainedDraftRecords:drafts.records, retainedDrafts:drafts.list,
     confirmRecoveredPut:drafts.confirmPut, purgeUserDeletedNoteDrafts:drafts.purgeUserDeleted,
     discardSelectedDraft:drafts.discardSelected, flushDrafts:drafts.flush, dropDraftSnapshots:drafts.dropSnapshots,
-    liveDraftOwners:drafts.liveOwners, confirmedDraftKeys:drafts.confirmedKeys, noteQueueBusy:async () => false};
+    liveDraftOwners:drafts.liveOwners, draftSnapshotsUnchanged:drafts.unchanged, noteQueueBusy:async () => false};
   const document = {addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }};
   const context = vm.createContext({offline, syntheticRequest:request, syntheticCache:cache, document, window:new EventTarget(), location:{href:'http://localhost/'},
     setTimeout() {}, clearTimeout() {}, EventTarget, Event, AbortController, DOMException, URLSearchParams, URL, crypto, Blob, structuredClone, TextEncoder});
@@ -218,7 +218,7 @@ test('同条旧手稿只留在备份，首次保存同时及另窗随后写入�
   assert.deepEqual(retained.sort(), ['elsewhere','extra','new','other-category','other-day','other-entry','tie']);
 });
 
-for (const relabel of [false, true]) test('已有条目点发送遇 503 就关了页，重开后后台补传' + (relabel ? '改的标签' : '改的字'), async () => {
+for (const relabel of [false, true]) test('已有条目点发送遇 503 就关了页，重开后留给主人，点 ↻ 才补传' + (relabel ? '改的标签' : '改的字'), async () => {
   const db = createMemoryDB(), {proof:{value:base}} = sample(['原标签']), id = JSON.stringify(base.id);
   const draft = relabel ? base.text : '合成修改', labels = relabel ? ['新标签'] : base.labels;
   const puts = [];
@@ -247,8 +247,15 @@ for (const relabel of [false, true]) test('已有条目点发送遇 503 就关�
   assert.equal(next(`recoveredStore().entry(${id}).draft`), base.text, '没传上的那版不摆回编辑框');
   assert.equal(next('syncBusy()'), false);
   await next('runDraftCleanup(true)');
+  assert.equal(puts.length, 1, '已有的条不自动传，留给主人');
+  assert.deepEqual([...next('[...pendingStatuses.values()].map(status => status.reason)')], ['edited']);
+  const message = await next(`(async () => {
+    await retryPendingGroup(displayRetainedDrafts(await getOfflineRuntime().retainedDraftRecords('note_entry'))[0]);
+    return pendingMessage;
+  })()`);
+  assert.equal(message, '已传到网站。');
   assert.equal(puts.length, 2);
-  assert.deepEqual([puts[1].version, puts[1].text, puts[1].labels], [1, draft, relabel ? labels : undefined]);
+  assert.deepEqual([puts[1].version, puts[1].text, puts[1].labels], [1, draft, relabel ? labels : undefined], '只改了标签才带标签');
   assert.deepEqual(await journal(db, 'read').records('note_entry'), []);
   const later = await reopen(db, request);
   assert.equal(later(`recoveredStore().entry(${id}).phase`), 'saved');

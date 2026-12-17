@@ -857,7 +857,7 @@ export function createOfflineRuntime(options) {
     purgeVerifiedNoteDrafts: drafts.purgeVerified, purgeUserDeletedNoteDrafts: drafts.purgeUserDeleted,
     discardUnsentNoteDraft: drafts.discardUnsent, discardSelectedDraft: drafts.discardSelected,
     confirmRecoveredPut: drafts.confirmPut, flushDrafts: drafts.flush,
-    dropDraftSnapshots: drafts.dropSnapshots, liveDraftOwners: drafts.liveOwners, confirmedDraftKeys: drafts.confirmedKeys,
+    dropDraftSnapshots: drafts.dropSnapshots, liveDraftOwners: drafts.liveOwners, draftSnapshotsUnchanged: drafts.unchanged,
     // 离线队列里这条碎碎念还有没发完或有冲突的修改：交给队列，别另外再传一遍。
     noteQueueBusy: async id => !await todoSettled(context, 'note-entry', id),
     verifyDraftScope: context.verifyScope,

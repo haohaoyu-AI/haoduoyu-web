@@ -418,12 +418,18 @@ async function liveOwners(locks, mine) {
     return {owners, complete: true};
   } catch { return {owners, complete: false}; }
 }
-// 已经联网核实「这份原文确实存上了」的那几份（盖过章、章也对得上当前账号）。
-async function confirmedKeys(rows, actor) {
-  const keys = new Set();
-  if (!actor) return keys;
-  for (const row of rows) if (row?.draft_kind === 'note_entry' && row.confirmed_put && !await needsRecovery(row, actor)) keys.add(row.key);
-  return keys;
+// 这几份还在手机里、和读出来时一模一样（后台补传前再看一眼：主人刚删了或它变过，就不传）。
+async function sameSnapshots({db, getScope, getGeneration}, snapshots) {
+  const owner = getScope(), generation = getGeneration();
+  if (!owner || !snapshots.length) return false;
+  return db.transaction(['meta'], 'readonly', async tx => {
+    for (const snapshot of snapshots) {
+      if (owner !== getScope() || generation !== getGeneration() || snapshot?.scope !== owner) return false;
+      const current = await tx.get('meta', snapshot.key);
+      if (!current || JSON.stringify(current) !== JSON.stringify(snapshot)) return false;
+    }
+    return true;
+  });
 }
 export function createDraftJournal({db, getScope, getGeneration = () => 0, now = Date.now, draftOwner = crypto.randomUUID(),
   locks = globalThis.navigator?.locks}) {
@@ -501,6 +507,7 @@ export function createDraftJournal({db, getScope, getGeneration = () => 0, now =
   const purgeUserDeleted = (raw, snapshots, value, stillActive) => purgeUserDeletedDrafts(tools, raw, snapshots, value, stillActive);
   const discardUnsent = raw => discardUnsentDraft(tools, raw), discardSelected = snapshot => discardSelectedDraft(tools, snapshot);
   const confirm = (proof, actor, stillActive) => track(confirmPut(tools, records, proof, actor, stillActive));
-  return {capture, list, records, confirmPut:confirm, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected, confirmedKeys,
-    dropSnapshots: snapshots => dropSnapshots(tools, snapshots), liveOwners: () => liveOwners(locks, mine), flush: () => Promise.all([...pending])};
+  return {capture, list, records, confirmPut:confirm, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected,
+    dropSnapshots: snapshots => dropSnapshots(tools, snapshots), unchanged: snapshots => sameSnapshots(tools, snapshots),
+    liveOwners: () => liveOwners(locks, mine), flush: () => Promise.all([...pending])};
 }
