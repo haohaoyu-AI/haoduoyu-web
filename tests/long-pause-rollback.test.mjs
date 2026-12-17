@@ -2,7 +2,7 @@
 // 不调用任何付费、免费模型；新版网页 2 分钟一段、手机里还没传完的段照收（网页录音收到 96 段）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import worker from '../dist/server/index.js';
 import {fixture} from './harness.mjs';
@@ -70,6 +70,25 @@ test('回退包：长录音上传照常、标成等待，收尾、重试、读�
       VALUES(?,?,?,120000,?,4,'done',?,'@cf/openai/whisper-large-v3-turbo',1,NULL,?)`)
       .bind(rid,seq,(seq-1)*120000,rid+':'+seq,'[0'+(2*seq-2)+':01] '+'这一段讲了供给和需求的关系，价格怎样随着两边变化。'.repeat(3),now-3600000).run();
   }
+  // 主包已确认的片尾短句，暂停时重复收尾和重试不得重新打回待确认，也不抹掉整理进度。
+  const text='[00:00] 谢谢观看。',confirmed=JSON.stringify({...JSON.parse(progress),
+    confirmed_sha256:createHash('sha256').update(text).digest('hex')});
+  const held=randomUUID();
+  await app.db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,started_at,duration_ms,business_day,status,error,attempts,transcript,organized,
+    audio_store,audio_type,drive_state,version,created_at,updated_at)
+    SELECT ?,user_id,mode,source,started_at,duration_ms,business_day,'organizing','等待整理',attempts,?,?,audio_store,audio_type,drive_state,version,
+      created_at,updated_at FROM matrix_recordings WHERE id=?`).bind(held,text,confirmed,half).run();
+  await app.db.prepare(`INSERT INTO matrix_recording_segments(recording_id,seq,start_ms,duration_ms,audio_key,bytes,status,transcript,model,attempts,updated_at)
+    VALUES(?,1,0,240000,?,4,'done',?,'whisper',1,?)`).bind(held,held+':1',text,now).run();
+  for(const action of ['finish','retry']) {
+    const result=await call('/recordings/'+held+'/'+action,{method:'POST'});
+    assert.equal(result.data.error,FREE_WAIT);
+    assert.deepEqual(result.data.organized,JSON.parse(confirmed));
+  }
+  await app.db.prepare("UPDATE matrix_recordings SET organized=NULL,error='可能没录到说话' WHERE id=?").bind(held).run();
+  const accepted=await call('/recordings/'+held+'/confirm',{method:'POST'});
+  assert.equal(accepted.status,200);
+  assert.equal(accepted.data.organized.confirmed_sha256,JSON.parse(confirmed).confirmed_sha256);
   // 打开列表（带写入身份，旧版会顺手补转）、点开、收尾、重试：都不调用模型，进度不动。
   const attempts=async()=>app.db.prepare('SELECT seq,attempts,status FROM matrix_recording_segments WHERE recording_id=? ORDER BY seq').bind(id).all();
   const before=(await attempts()).results;

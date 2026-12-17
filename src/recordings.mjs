@@ -3,6 +3,7 @@
 import {NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-level.mjs';
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
 import {diaryInput,handleDiaryInput} from './diary-inputs.mjs';
+import {confirmLong,completedText,sameConfirmation} from './recording-confirmation.mjs';
 import {createHash} from 'node:crypto';
 import {LECTURE_MS,LECTURE_FILES,WEB_FILES,FREE_WAIT,lectureCapable,lectureJoin,lectureColumns,fileLimit,
   checkLectureFiles,transcribeLecture,organizeLecture,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY} from './native-lecture.mjs';
@@ -555,7 +556,7 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   const heard=segments.reduce((max,seg)=>Math.max(max,seg.start_ms+seg.duration_ms),row.duration_ms||0);
   if(row.lecture)checkLectureFiles(row,segments,row.final_count);
   if(heard>(row.lecture?LECTURE_MS:LIMITS[row.mode]))throw fail(400,'TOO_LONG','这段录音超过了这个模式的时长');
-  const transcript=segments.filter(seg=>seg.status==='done').map(seg=>seg.transcript).filter(Boolean).join('\n')||(confirm?row.transcript||'':'');
+  const transcript=completedText(segments)||(confirm?row.transcript||'':'');
   const pending=segments.some(seg=>['recording','transcribing'].includes(seg.status));
   const failed=segments.find(seg=>seg.status==='failed');
   let error=failed?.error||null;
@@ -564,7 +565,8 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
     if(row.mode==='diary'&&segments.some(seg=>seg.error===SPARSE))error=confirm?null:SPARSE;
     else error=NO_SPEECH;
   }
-  if(!error&&!pending&&!confirm) {
+  const accepted=row.mode==='long'&&sameConfirmation(row,transcript);
+  if(!error&&!pending&&!confirm&&!accepted) {
     if(row.mode==='note') {
       const fileText=segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note');
       const noiseLabel=/^[（(【\[]?(?:咳嗽声?|咳{2,}|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim());
@@ -869,14 +871,16 @@ async function readSegment(env,row,seg,header,sync=false) {
   const expected=segmentHash(row,seg);
   const total=seg.bytes,{start,end}=audioRange(total,header);
   const audio=await requireAudioStore(env);
+  let digest=expected||(sync?await audio.savedDigest(seg.audio_key):null);
+  // 更早无摘要的原声不能从一个窗口推断整段摘要，完整签名读取后才可分窗核对。
+  if(sync&&!digest&&header&&end-start+1!==total)throw fail(409,'AUDIO_HASH_MISSING','原声还没有完整摘要');
   const bytes=header?await audio.window(seg.audio_key,total,start,end-start+1):await audio.get(seg.audio_key,total);
   if(!bytes.length)throw fail(404,'AUDIO_MISSING','音频还没传上来');
-  let digest=expected;
   if(sync&&(!header||bytes.length===total)) {
     // 每个签名下载请求只验这一段，不把一整课搬回同一轮 Worker。
     const hash=createHash('sha256').update(bytes).digest('hex');
-    if(bytes.length!==seg.bytes||expected&&hash!==expected)throw fail(409,'AUDIO_HASH_MISMATCH','原声与分段记录不一致');
-    if(!expected)await audio.rememberDigest(seg.audio_key,hash);
+    if(bytes.length!==seg.bytes||digest&&hash!==digest)throw fail(409,'AUDIO_HASH_MISMATCH','原声与分段记录不一致');
+    if(!digest)await audio.rememberDigest(seg.audio_key,hash);
     digest=hash;
   }
   const headers={'Content-Type':row.audio_type||'application/octet-stream','Accept-Ranges':'bytes',
@@ -1176,6 +1180,10 @@ export async function handleRecordings(db,request,route,env,origin) {
     const legacy=row.mode==='note'&&row.status==='done'&&!row.note_entry_id&&row.transcript;
     if(row.status==='done'&&!legacy)return json(view(row,loaded.segments,true));
     if(!legacy&&![SAVE_NOTE,SPARSE,PARTIAL].includes(row.error))throw fail(409,'NOT_READY','这条录音没有待确认的文字');
+    if(row.mode==='long'&&longPaused(env)) {
+      await confirmLong(db,owner,row,loaded.segments,'failed',FREE_WAIT);
+      return json(view((await load(db,owner,row.id)).row,loaded.segments,true));
+    }
     const saved=await summarizeSegments(db,request,env,origin,owner,row,true,{confirm:true});
     return json(view(saved.row,saved.segments,true));
   }

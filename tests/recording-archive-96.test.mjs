@@ -103,6 +103,18 @@ test('签名归档 96 段：清单、逐段下载、摘要、乱序、缺段、�
   assert.deepEqual(item.bundle.segments.map(s=>s.seq),segments.map(s=>s.seq));
   const receipt={drive_path:item.bundle.dir,segments};
   assert.ok(Buffer.byteLength(JSON.stringify(receipt))>8192);
+  // 第 2 段没有历史 SHA。只读一窗不产生摘要，回执不能凭客户端给的值放行。
+  const legacy=id+'/segments/2/audio';
+  assert.equal((await sync(legacy,null,409,{},'bytes=0-9')).error.code,'AUDIO_HASH_MISSING');
+  assert.equal(await audio.savedDigest(key(2)),null);
+  await sync(path,receipt,409);
+  assert.deepEqual(Buffer.from(await audio.get(key(2),400)),bytes(2));
+  assert.deepEqual(await sync(legacy),bytes(2));
+  assert.equal((await sync(legacy,null,206,{},'bytes=0-9')).headers.get('X-Recording-SHA256'),sha(bytes(2)));
+  await audio.put(key(2),bytes(9));
+  await sync(legacy,null,409);
+  assert.equal(await audio.savedDigest(key(2)),sha(bytes(2)));
+  await audio.put(key(2),bytes(2));
   for(const {seq} of segments) {
     const route=id+'/segments/'+seq+'/audio';
     if(![3,4].includes(seq)){assert.deepEqual(await sync(route),bytes(seq));continue;}

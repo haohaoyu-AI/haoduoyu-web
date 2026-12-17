@@ -73,6 +73,12 @@ export function audioStoreFor(env) {
         part===i&&createHash('sha512').update(bytes.subarray(i*RECORDING_PART_BYTES,(i+1)*RECORDING_PART_BYTES)).digest('hex')===hash.toLowerCase());
     },
     // 旧文件的键没有摘要。搬运端逐段下载时顺便计算，回执只读这 32 个字节。
+    async savedDigest(key) {
+      await ensure(db);
+      const row=await db.prepare('SELECT lower(hex(bytes)) AS digest FROM recording_audio WHERE audio_key=? AND part=0 AND length(bytes)=32')
+        .bind(key+':digest').first();
+      return row?.digest||null;
+    },
     async rememberDigest(key,hash) {
       await ensure(db);
       await db.prepare(`INSERT INTO recording_audio(audio_key,part,bytes)
