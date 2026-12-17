@@ -31,6 +31,25 @@ function revision(base, text, labels = base.labels) {
   const content_hash = createHash('sha256').update(JSON.stringify(entity, Object.keys(entity).sort())).digest('hex');
   return {...base, ...entity, content_hash, labels};
 }
+// 「待上传」一行用到的那点页面元素：能建、能挂属性、能往上找。
+function element(tag) {
+  const names = new Set();
+  return {tagName: tag.toUpperCase(), dataset: {}, children: [], parentNode: null, disabled: false, textContent: '', innerHTML: '',
+    className: '', setAttribute(name) { names.add(name); }, hasAttribute: name => names.has(name),
+    append(...nodes) { for (const node of nodes) { node.parentNode = this; this.children.push(node); } },
+    closest(selector) {
+      for (let node = this; node; node = node.parentNode) if (selector === 'button' ? node.tagName === 'BUTTON' : 'pendingKey' in node.dataset) return node;
+      return null;
+    }};
+}
+const findNode = (node, match) => match(node) ? node : node.children.map(child => findNode(child, match)).find(Boolean);
+const pause = () => { let open; const gate = new Promise(resolve => { open = resolve; }); return {gate, open}; };
+async function until(check) {
+  for (let turn = 0; !check(); turn++) {
+    if (turn > 2000) throw new Error('等太久了');
+    await new Promise(resolve => setTimeout(resolve, 1));
+  }
+}
 // Use the actual controller and sync guard. Each new VM gets its own page and draft owner.
 // closedLater：这一页后面会被当成早已关掉（它记下的草稿算很早以前的）。
 async function reopen(db, request, cache = null, {closedLater = false} = {}) {
@@ -40,7 +59,7 @@ async function reopen(db, request, cache = null, {closedLater = false} = {}) {
     confirmRecoveredPut:drafts.confirmPut, purgeUserDeletedNoteDrafts:drafts.purgeUserDeleted,
     discardSelectedDraft:drafts.discardSelected, flushDrafts:drafts.flush, dropDraftSnapshots:drafts.dropSnapshots,
     liveDraftOwners:drafts.liveOwners, draftSnapshotsUnchanged:drafts.unchanged, noteQueueBusy:async () => false};
-  const document = {addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }};
+  const document = {addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, createElement: element};
   const context = vm.createContext({offline, syntheticRequest:request, syntheticCache:cache, document, window:new EventTarget(), location:{href:'http://localhost/'},
     setTimeout() {}, clearTimeout() {}, EventTarget, Event, AbortController, DOMException, URLSearchParams, URL, crypto, Blob, structuredClone, TextEncoder});
   const run = code => vm.runInContext(code, context);
@@ -342,4 +361,49 @@ test('输入法刚开始合成，新版到达也不能用旧字覆盖它', async
   assert.equal(server.current.text, '其他设备的新版');
   assert.equal(run(item+'.draft'), '输入法里的字');
   assert.ok((await source.records('note_entry', actor)).some(r => r.data.draft === '输入法里的字'));
+});
+
+test('后台核对中「待上传」的 ↻ 和删除是灰的、点了也不做；硬点（比如另一个标签页）也排在核对后面：每条只传一次，也不会互相等着卡住', async () => {
+  const db = createMemoryDB(), [a, b] = [1, 2].map(() => ({...sample().row, draft:'同样的字', pending:null, phase:'dirty'}));
+  const other = sample(), c = {...other.row, version:1, localVersion:1, serverText:other.proof.value.text,
+    contentHash:other.proof.value.content_hash, draft:'本机改的字', pending:null, phase:'dirty'};
+  await journal(db, 'closed', scope, () => 10).capture([a, b, c]);
+  const site = fakeSite([revision(other.proof.value, '另一端改过的字')]), gate = pause();
+  let writes = 0;
+  const run = await reopen(db, async (path, options = {}) => {
+    if (options.method === 'PUT' && ++writes === 1) await gate.gate;
+    return site.request(path, options);
+  });
+  const checking = run('runDraftCleanup(true)');
+  await until(() => writes === 1);
+  const groups = await run(`(async () => displayRetainedDrafts(await getOfflineRuntime().retainedDraftRecords('note_entry')))()`);
+  const groupOf = row => groups.find(group => group.row.id === row.id);
+  run('groups => { pendingShown = groups; }')(groups);
+  const shown = row => run('pendingItemNode')(groupOf(row)), click = run('target => onPendingClick({target})');
+  const parts = node => ['data-pending-retry', 'data-pending-delete'].map(name => findNode(node, each => each.hasAttribute(name)));
+  const why = node => findNode(node, each => each.className === 'notes-pending-why').textContent;
+  // 点了也不等它（真去做了的话会排在核对后面，这里就卡住了）
+  const briefly = work => Promise.race([work, new Promise(resolve => setTimeout(resolve, 50))]);
+  for (const row of [a, b, c]) {
+    const node = shown(row);
+    assert.deepEqual([...parts(node).map(button => button.disabled), why(node)], [true, true, '核对中…'], '核对中先灰掉');
+    for (const button of parts(node)) await briefly(click(button));
+  }
+  assert.deepEqual([run('pendingBusyKey'), run('pendingConfirmKey'), writes], ['', '', 1], '核对中点了也不做');
+  // 硬点：等核对做完才轮到，不另外写
+  const forced = [run('retryPendingGroup')(groupOf(b)), run('deletePendingGroup')(groupOf(a))];
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(writes, 1, '硬点的在等');
+  gate.open();
+  const finished = await Promise.race([Promise.all([checking, ...forced]).then(() => true), new Promise(resolve => setTimeout(resolve, 3000, false))]);
+  assert.equal(finished, true, '都做完了，没有卡住');
+  assert.deepEqual(site.puts.map(([id, body]) => [id, body.text]).sort(), [[a.id, '同样的字'], [b.id, '同样的字']].sort(), '两份各传一次');
+  assert.deepEqual((await journal(db, 'view').records('note_entry')).map(record => record.data.id), [c.id]);
+  assert.match(run('pendingMessage'), /刚变过/);
+  // 核对完：按钮能点了，点 ↻ 照常另存成今天的一条
+  const after = shown(c);
+  assert.deepEqual([...parts(after).map(button => button.disabled), why(after)], [false, false, '网站上这条后来改过；↻ 另存成今天的一条']);
+  await click(parts(after)[0]);
+  assert.equal(run('pendingMessage'), '已传到网站。');
+  assert.deepEqual([site.puts.length, (await journal(db, 'view').records('note_entry')).length], [3, 0]);
 });

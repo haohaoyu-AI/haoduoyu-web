@@ -1,11 +1,11 @@
 // 「本机保留草稿」的后台清理：只看早就关掉的页面留下的备份，正开着的页面（包括这一页）的草稿归它自己管。
-// 宁可多留给主人看，也不替主人做主，规矩只有三条：
-//   1. 自动删手机里这份只有一种情况：网站上同一条（或同一天同分类的别的条）字一模一样（只统一换行符）、
-//      要紧的标签也一样、而且没被删。同一条以按编号刚读到的为准；别的条要按它的编号再读一次核实。
-//      点发送后又改过字的，两版都得这样对上才删。不用问网站就删的，只有确知没内容的占位。
-//   2. 自动补传只限从没存上过的新条：一条一条来，传之前再看一眼手机里这份还在、没变，网站回的原样对上了才删。
-//      同分类同字同标签的几份新条算一组：先查组里每份的原编号，有一份已经存上就整组一起清掉，不再传。
+// 宁可多留给主人看，也不替主人做主。每份备份只看它自己，规矩只有三条：
+//   1. 按它自己的编号（旧格式按分类和日期）单独、现读一次网站：网站上这一条在、没删、字一模一样（只统一换行符）、
+//      要紧的标签也一样，才删手机里这份；点发送后又改过字的，两版都得对上。不用问网站就删的，只有确知没内容的占位。
+//   2. 从没存上过的新条：按它自己的编号补传（重试几次都是同一条），传之前再看一眼手机里这份还在、没变，
+//      网站回的原样对上了才删。编号不同、字一样的几份各传各的：多一条主人看得见、能自己删，不丢东西。
 //   3. 其他一律不动，留给「n 条待上传」，由主人点 ↻ 或自己删。
+// 整轮清理和主人点的 ↻、删除由调用方用同一把锁排队，一次只做一件，这里不再加锁。
 // 这里不碰网络和页面，读写都由调用方传进来，方便单独测。
 const DRAFT_MAX_BYTES = 65536;
 // 和网站一样只统一换行符，别的空白都算字。
@@ -36,11 +36,9 @@ export const retainedDraftVersions = row => draftVersions(row);
 // 确知没有内容的占位（比如旧版读失败留下的空草稿）：没改过、没待提交（包括清空）、没字、没选过标签。只有它不用问网站就删。
 const draftPlaceholder = row => row.dirty !== true && !row.pending && !(draftText(row.draft) ?? '').trim() && !row.label &&
   !(Array.isArray(row.labels) && row.labels.length);
-// 「简单的新条」：从没存上过、只有一版、有字、标签清楚、不归离线队列管。只有它会自动补传；
-// 同分类同字同标签的几份（不同编号）算一组，互相能作证。
+// 会自动补传的只有「简单的新条」：从没存上过、只有一版、有字、标签清楚、不归离线队列管。
 const draftSimpleNew = row => row?.kind === 'note_entry' && row.version === 0 && !row.localBacked && !row.localQueued &&
   row.labelKnown === true && draftLabelsUsable(row.labels) && draftVersions(row).length === 1 && Boolean(draftText(row.draft)?.trim());
-const draftTwinKey = row => JSON.stringify([row.category, draftText(row.draft), draftLabelsKey(row.labels)]);
 const draftUnreachable = error => error?.name === 'AbortError' || error?.code === 'NETWORK_UNAVAILABLE' || error?.notFromSite === true ||
   !(error?.status >= 400) || error.status === 408 || error.status === 429 || error.status >= 500;
 function draftFailure(error) {
@@ -70,74 +68,20 @@ function draftBaseVersion(row, server) {
       draftText(server.text) === draftText(put.text)) return server.version;
   return Number.isSafeInteger(row.version) ? row.version : -1;
 }
-export const draftGroupKey = row => row.kind === 'legacy' ? 'legacy:' + row.category + ':' + row.date : 'note:' + row.id;
-function createDraftRun(io) {
-  const days = new Map(), dayKey = (category, date) => category + '|' + date, twins = new Map();
-  for (const record of io.records || []) {
-    if (!draftSimpleNew(record?.data)) continue;
-    const sign = draftTwinKey(record.data);
-    twins.set(sign, [...twins.get(sign) || [], record]);
-  }
-  // 同一天的列表一轮只读一遍；这一轮传上去的也记进去，同样的字不会再传第二份。
-  const day = (category, date) => {
-    if (!days.has(dayKey(category, date))) days.set(dayKey(category, date), tryDraftRequest(() => io.readDay(category, date)));
-    return days.get(dayKey(category, date));
-  };
-  async function remember(value) {
-    const list = days.has(dayKey(value.category, value.date)) ? await days.get(dayKey(value.category, value.date)) : null;
-    if (list?.value) list.value = {...list.value, entries: [...(list.value.entries || []).filter(entry => entry?.id !== value.id), value]};
-  }
-  // tried：这一轮试过的字（分类、全文、标签）：前一份没传成或不知道传没传成，同样的另一份这轮先不传，下次再看。
-  // done：这一轮已经删掉的几份，后面不再看。
-  return {io, day, remember, twins, tried: new Set(), done: new Set(), statuses: new Map(), uploaded: [], dropped: 0};
-}
-// 按编号再读一次核实：没删、字一模一样、要紧的标签一样、分类一样（给了日期的话日期也一样）。读不到返回 null。
-async function draftVerify(run, row, version, id, date) {
-  const got = await tryDraftRequest(() => run.io.readEntry(id)), value = got.value;
-  if (got.error) return null;
-  return Boolean(value && value.id === id && value.deleted !== true && draftText(value.text) === version.text &&
-    draftLabelsOk(row, value) && value.category === row.category && (!date || value.date === date));
-}
-// 这一版的字网站上有没有；有就返回核实它的那个编号，读不到返回 null。先看同一条（以按编号刚读到的为准，列表里的旧样子不算），
-// 再看同一天同分类的别的条（新条还看今天，补传都传到今天），新条再看同一组新条的原编号；别的编号都按编号再读一次核实。
-async function draftOnSite(run, row, version, server) {
-  if (server && server.deleted !== true && draftText(server.text) === version.text && draftLabelsOk(row, server)) return row.id;
-  if (!version.text.trim()) return false;
-  const others = new Map();
-  for (const date of new Set(row.version === 0 ? [row.date, run.io.today] : [row.date])) {
-    const list = await run.day(row.category, date);
-    if (list.missing) continue;
-    if (!list.value) return null;
-    for (const entry of list.value.entries || []) {
-      if (entry?.id !== row.id && entry?.deleted !== true && draftText(entry?.text) === version.text && draftLabelsOk(row, entry) &&
-        !others.has(entry.id)) others.set(entry.id, date);
-    }
-  }
-  if (draftSimpleNew(row)) {
-    for (const twin of run.twins.get(draftTwinKey(row)) || []) if (twin.data.id !== row.id && !others.has(twin.data.id)) others.set(twin.data.id, '');
-  }
-  for (const [id, date] of others) {
-    const found = await draftVerify(run, row, version, id, date);
-    if (found !== false) return found ? id : null;
-  }
-  return false;
-}
+const draftGroupKey = row => row.kind === 'legacy' ? 'legacy:' + row.category + ':' + row.date : 'note:' + row.id;
+// 这一版的字在不在网站上它自己那一条里（按它的编号刚读到的）：没删、字一模一样、要紧的标签一样。
+const draftOnSite = (row, version, server) => Boolean(server && server.deleted !== true && draftText(server.text) === version.text &&
+  draftLabelsOk(row, server));
 async function draftQueueBusy(io, id) {
   try { return await io.queueBusy(id); } catch { return true; }
 }
-// 一份备份现在什么情况：drop 表示每一版网站上都有了（by 是核实它的编号）；否则给出留着的原因、还没存上的几版（open）、能不能自动补传。
-async function assessDraft(run, record, entry) {
+// 一份备份对照网站上它自己那一条（entry：按编号刚读到的）：drop 表示每一版都在了；
+// 否则给出留着的原因、还没存上的几版（open）、能不能自动补传（auto）。
+async function assessDraft(io, record, entry) {
   const row = record.data;
-  if (draftPlaceholder(row)) return {drop: true};
   if (entry.error) return {reason: entry.reason, message: entry.message};
-  const server = entry.value, open = [];
-  let by = '';
-  for (const version of draftVersions(row)) {
-    const found = await draftOnSite(run, row, version, server);
-    if (found === null) return {reason: 'offline'};
-    if (found) by = found; else open.push(version);
-  }
-  if (!open.length) return {drop: true, by};
+  const server = entry.value, open = draftVersions(row).filter(version => !draftOnSite(row, version, server));
+  if (!open.length) return {drop: true};
   // 删光了的字不用另存：另存的只有还有字的那几版。
   const solid = open.filter(version => version.text.trim());
   const verdict = reason => ({reason, open: open.map(version => version.tag), versions: solid, server});
@@ -146,13 +90,32 @@ async function assessDraft(run, record, entry) {
   const [version] = solid;
   if (version.tag === 'sent') return verdict('sent');
   if (draftBytes(version.text) > DRAFT_MAX_BYTES) return verdict('large');
-  if ((row.localQueued || row.localBacked) && await draftQueueBusy(run.io, row.id)) return verdict('queued');
+  if ((row.localQueued || row.localBacked) && await draftQueueBusy(io, row.id)) return verdict('queued');
   if (!server) return row.version === 0 ? {...verdict('new'), auto: draftSimpleNew(row)} : verdict('missing');
   if (server.deleted) return verdict('deleted');
   if (!server.can_edit) return verdict('readonly');
   const sameBase = server.version === draftBaseVersion(row, server);
   if (draftText(server.text) === version.text) return verdict(sameBase && draftLabelsEdited(row) ? 'edited' : 'labels');
   return verdict(sameBase ? 'edited' : 'changed');
+}
+// 旧格式的逐日碎碎念只读，没法补传：每一版都和网站那天的原文一模一样才删，否则留给主人。
+function assessLegacy(record, legacy, text) {
+  const open = draftVersions(record.data).filter(version => version.text !== text);
+  if (!open.length) return {drop: true};
+  if (legacy.error) return {reason: legacy.reason, message: legacy.message};
+  const solid = open.filter(version => version.text.trim());
+  return {reason: solid.length ? 'legacy' : 'empty', open: open.map(version => version.tag), versions: solid};
+}
+async function readLegacyText(io, category, date) {
+  const legacy = await tryDraftRequest(() => io.readLegacy(category, date));
+  return [legacy, legacy.value && legacy.value.deleted !== true ? draftText(legacy.value.text) : null];
+}
+// 一份备份现在怎么办：按它自己的编号（旧格式按分类和日期）现读一次网站再定，不借别的备份、别的条、别的日子作证。
+async function checkRetainedDraft(io, record) {
+  const row = record.data;
+  if (draftPlaceholder(row)) return {drop: true};
+  if (row.kind === 'legacy') return assessLegacy(record, ...await readLegacyText(io, row.category, row.date));
+  return assessDraft(io, record, await tryDraftRequest(() => io.readEntry(row.id)));
 }
 const draftStatus = verdict => ({reason: verdict.reason, ...(verdict.message ? {message: verdict.message} : {}),
   ...(verdict.open ? {open: verdict.open} : {})});
@@ -198,77 +161,23 @@ async function draftCopy(io, record, version) {
   if (!existing.missing) return {reason: existing.reason, message: existing.message};
   return draftPutChecked(io, id, body, draftMatches(body), 'failed');
 }
-// 删掉已经核实在网站上的几份，每份都在它那一条的锁里删（和主人手动删、重传互斥；held 是已经拿着的那把）。
-// 同一组新条一起删：先删靠别的编号核实的，核实所用编号（by）的那几份最后删——中途被打断，剩下的下次还能按编号查到。
-async function draftDropConfirmed(run, records, by = '', held = '') {
-  const {io} = run, list = new Map(records.map(record => [record.key, record]));
-  for (const record of records) {
-    if (!draftSimpleNew(record.data)) continue;
-    for (const twin of run.twins.get(draftTwinKey(record.data)) || []) if (!list.has(twin.key) && !io.busy(twin.data.id)) list.set(twin.key, twin);
-  }
-  for (const each of [...list.values()].sort((a, b) => (a.data.id === by) - (b.data.id === by))) {
-    if (!io.active()) return;
-    if (run.done.has(each.key)) continue;
-    const key = draftGroupKey(each.data), drop = async () => io.active() ? io.drop([each]) : 0;
-    const removed = await (key === held ? drop() : io.lock(key, drop));
-    if (removed) { run.done.add(each.key); run.statuses.delete(each.key); run.dropped += removed; }
-  }
+const draftDrop = async (io, records) => io.active() ? io.drop(records) : 0;
+const draftUploaded = value => ({id: value.id, category: value.category, date: value.date});
+// 后台一份一份看：网站上有了就删；从没存上过的简单新条按它自己的编号补传，网站回的对上了才删；其余记下原因。
+async function settleRetainedDraft(io, run, record) {
+  const verdict = await checkRetainedDraft(io, record);
+  if (!io.active()) return;
+  if (verdict.drop) { run.dropped += await draftDrop(io, [record]); return; }
+  if (!verdict.auto) { run.statuses.set(record.key, draftStatus(verdict)); return; }
+  // 传之前再看一眼：手机里这份还在、没变才传（刚被删了或又变了，就不传）。
+  if (!await io.current([record]) || !io.active()) return;
+  const result = await draftCreate(io, record.data, verdict.versions[0]);
+  if (!result.value) { run.statuses.set(record.key, draftStatus({...verdict, ...result})); return; }
+  run.uploaded.push(draftUploaded(result.value));
+  run.dropped += await draftDrop(io, [record]);
 }
-// 一条碎碎念（同一个编号）的几份备份，新的在前，一份一份看。
-async function settleDraftNote(run, key, records) {
-  const {io} = run, id = records[0].data.id;
-  let entry = null;
-  for (const record of records) {
-    if (!io.active()) return;
-    if (run.done.has(record.key)) continue;
-    // 确知没内容的占位不用问网站。
-    if (!entry && !draftPlaceholder(record.data)) entry = await tryDraftRequest(() => io.readEntry(id));
-    const verdict = await assessDraft(run, record, entry);
-    if (verdict.drop) { await draftDropConfirmed(run, [record], verdict.by); continue; }
-    if (!verdict.auto) { run.statuses.set(record.key, draftStatus(verdict)); continue; }
-    const sign = draftTwinKey(record.data);
-    if (run.tried.has(sign)) { run.statuses.set(record.key, draftStatus({...verdict, reason: 'later'})); continue; }
-    run.tried.add(sign);
-    // 传之前再看一眼：主人刚在这里删了这份，或它变过，就不传了。传成了在锁里接着删，主人这时点删除会等这里做完。
-    const result = await io.lock(key, async () => {
-      if (!io.active() || !await io.current([record])) return {gone: true};
-      const done = await draftCreate(io, record.data, verdict.versions[0]);
-      if (done.value) await draftDropConfirmed(run, [record], id, key);
-      return done;
-    });
-    if (result.gone) continue;
-    if (!result.value) { run.statuses.set(record.key, draftStatus({...verdict, ...result})); continue; }
-    entry = {value: result.value};
-    await run.remember(result.value);
-    run.uploaded.push({id, category: result.value.category, date: result.value.date});
-  }
-}
-function assessLegacy(record, legacy, text) {
-  if (draftPlaceholder(record.data)) return {drop: true};
-  const open = draftVersions(record.data).filter(version => version.text !== text);
-  if (!open.length) return {drop: true};
-  if (legacy.error) return {reason: legacy.reason, message: legacy.message};
-  const solid = open.filter(version => version.text.trim());
-  return {reason: solid.length ? 'legacy' : 'empty', open: open.map(version => version.tag), versions: solid};
-}
-async function readLegacyText(io, category, date) {
-  const legacy = await tryDraftRequest(() => io.readLegacy(category, date));
-  return [legacy, legacy.value && legacy.value.deleted !== true ? draftText(legacy.value.text) : null];
-}
-// 旧格式的逐日碎碎念只读，没法补传：每一版都和网站那天的原文一模一样才删，否则留给主人。
-async function settleDraftLegacy(run, records) {
-  const {io} = run, {category, date} = records[0].data;
-  let site = null;
-  for (const record of records) {
-    if (!io.active()) return;
-    if (!site && !draftPlaceholder(record.data)) site = await readLegacyText(io, category, date);
-    const verdict = assessLegacy(record, ...site || [{}, null]);
-    if (verdict.drop) await draftDropConfirmed(run, [record]);
-    else run.statuses.set(record.key, draftStatus(verdict));
-  }
-}
-// 按编号（旧格式按分类和日期）分组，组里新的在前；组按编号排好，一轮从头走到尾，每组只看一次。
-export function groupRetainedDrafts(records) {
+// 按编号（旧格式按分类和日期）分组，组里新的在前；组按编号排好，一轮从头走到尾，每份只看一次。
+function groupRetainedDrafts(records) {
   const groups = new Map();
   for (const record of [...records].sort((a, b) => (b.saved_at || 0) - (a.saved_at || 0))) {
     const row = record?.data;
@@ -277,7 +186,7 @@ export function groupRetainedDrafts(records) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(record);
   }
-  return [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, list]) => ({key, records: list}));
+  return [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, list]) => list);
 }
 // 「待上传」里一行一份：同一条、同样的字（连点发送时那版）、同样的标签的几份副本算一行，删和传都一起。
 export function displayRetainedDrafts(records) {
@@ -288,69 +197,80 @@ export function displayRetainedDrafts(records) {
     if (!row || !['note_entry', 'legacy'].includes(row.kind)) continue;
     const key = JSON.stringify([draftGroupKey(row), draftVersions(row).map(version => [version.tag, version.text]),
       row.labelKnown === true && Array.isArray(row.labels) ? [...row.labels].sort() : null]);
-    if (!groups.has(key)) groups.set(key, {key, lock: draftGroupKey(row), row, records: []});
+    if (!groups.has(key)) groups.set(key, {key, row, records: []});
     groups.get(key).records.push(record);
   }
   return [...groups.values()];
 }
 const draftIo = io => ({uuid: () => crypto.randomUUID(), busy: () => false, queueBusy: async () => false, active: () => true,
-  current: async () => true, lock: (key, work) => work(), ...io});
+  current: async () => true, ...io});
 /**
- * records：早就关掉的页面留下的备份（↻ 时也传全部，用来找同一组新条）；busy(id)：这条有开着的页面在写，先不动。
- * 读写：readEntry(id)、readDay(category, date)、readLegacy(category, date)、queueBusy(id)、put(id, body)、drop(records)；
- * current(records)：手机里这几份还在、没变；lock(key, work)：同一条一次只做一件事（和主人手动删、重传互斥）。
+ * records：早就关掉的页面留下的备份；busy(id)：这条有开着的页面在写，先不动。
+ * 读写：readEntry(id)、readLegacy(category, date)、queueBusy(id)、put(id, body)、drop(records)；
+ * current(records)：手机里这几份还在、没变；active()：身份没换。调用方拿着那把锁来调，和主人的 ↻、删除互斥。
  * 返回每份没处理掉的原因（statuses，按 key）、传上去的条目、删掉了几份。
  */
 export async function cleanRetainedDrafts(options) {
-  const io = draftIo(options), run = createDraftRun(io);
-  for (const {key, records} of groupRetainedDrafts(io.records)) {
-    if (!io.active()) break;
+  const io = draftIo(options), run = {statuses: new Map(), uploaded: [], dropped: 0};
+  for (const records of groupRetainedDrafts(io.records)) {
     const row = records[0].data;
     if (row.kind === 'note_entry' && io.busy(row.id)) {
       for (const record of records) run.statuses.set(record.key, {reason: 'inUse'});
       continue;
     }
-    await (row.kind === 'legacy' ? settleDraftLegacy(run, records) : settleDraftNote(run, key, records));
+    for (const record of records) {
+      if (!io.active()) return run;
+      await settleRetainedDraft(io, run, record);
+    }
   }
-  return {statuses: run.statuses, uploaded: run.uploaded, dropped: run.dropped};
+  return run;
 }
 const draftTransient = new Set(['offline', 'later', 'failed', 'readonly']);
 // 「↻」能做的事：新条存成今天的一条、改过没发的替换网站上那条、其余另存成今天的（不盖网站上的）。
 const draftAction = reason => ({new: 'create', edited: 'replace', changed: 'copy', deleted: 'copy', missing: 'copy', legacy: 'copy',
   twoVersions: 'copy', sent: 'copy'})[reason] || '';
+// 「↻」做那件事：新条按原编号存、改过没发的替换、其余每一版各另存成今天的一条。saved：存上了的几条。
+async function draftRetryAction(io, record, verdict, action) {
+  if (action !== 'copy') {
+    const done = await (action === 'create' ? draftCreate(io, record.data, verdict.versions[0]) :
+      draftReplace(io, record.data, verdict.server, verdict.versions[0]));
+    return {...done, saved: done.value ? [done.value] : []};
+  }
+  const saved = [];
+  for (const version of verdict.versions) {
+    const done = await draftCopy(io, record, version);
+    if (!done.value) return {...done, saved};
+    saved.push(done.value);
+  }
+  return {value: saved.at(-1), saved};
+}
 /**
- * 主人点「↻」：records 是「待上传」里的一行，expected 是主人看到的原因。先照常看一遍网站现在的样子：
- * 网站上都有了就删；要做的事和主人看到的不一样（网站上刚变过）就先不动，换上新的原因让主人再看一眼。
- * 原因本来是「连不上」之类、现在是没存上过的新条，就照自动补传的做法存上。
+ * 主人点「↻」：records 是「待上传」里的一行（同一条、同样的字和标签的几份），expected 是主人看到的原因。
+ * 先照常一份一份按自己的编号现读网站，已经在网站上的删掉；剩下的，要做的事和主人看到的一样才做
+ * （网站上刚变过就先不动，换上新的原因让主人再看一眼），传成了这几份一起删。调用方拿着那把锁来调。
  */
 export async function retryRetainedDraft(options, records, expected = '') {
-  const io = draftIo(options), run = createDraftRun(io), record = records[0], row = record.data, key = draftGroupKey(row);
-  const outcome = {statuses: new Map(), uploaded: [], dropped: 0, changed: false};
-  const keep = status => { for (const each of records) outcome.statuses.set(each.key, status); };
-  const verdict = row.kind === 'legacy' ? assessLegacy(record, ...await readLegacyText(io, row.category, row.date)) :
-    await assessDraft(run, record, await tryDraftRequest(() => io.readEntry(row.id)));
-  if (!io.active()) return outcome;
-  if (verdict.drop) { await draftDropConfirmed(run, records, verdict.by); outcome.dropped = run.dropped; return outcome; }
+  const io = draftIo(options), outcome = {statuses: new Map(), uploaded: [], dropped: 0, changed: false}, left = [];
+  let verdict = null;
+  for (const record of records) {
+    const each = await checkRetainedDraft(io, record);
+    if (!io.active()) return outcome;
+    if (each.drop) outcome.dropped += await draftDrop(io, [record]);
+    else { left.push(record); verdict ||= each; }
+  }
+  if (!left.length) return outcome;
+  const keep = status => { for (const each of left) outcome.statuses.set(each.key, status); };
   const action = draftAction(verdict.reason), promised = draftAction(expected);
   if (!action || action !== promised && !(action === 'create' && !promised)) {
     // 连不上之类不算「网站上变了」，只是这次没做成。
     keep(draftStatus(verdict)); outcome.changed = verdict.reason !== expected && !draftTransient.has(verdict.reason); return outcome;
   }
-  const saved = [];
-  const result = await io.lock(key, async () => {
-    if (!io.active() || !await io.current(records)) return {gone: true};
-    let done;
-    if (action === 'create') done = await draftCreate(io, row, verdict.versions[0]);
-    else if (action === 'replace') done = await draftReplace(io, row, verdict.server, verdict.versions[0]);
-    else for (const version of verdict.versions) { done = await draftCopy(io, record, version); if (!done.value) break; saved.push(done.value); }
-    if (done.value && action !== 'copy') saved.push(done.value);
-    // 全都存上了才删手机里这份；替换后标签对不上的（keep），字虽然存上了也照样留着。
-    if (done.value && !done.keep) await draftDropConfirmed(run, records, action === 'copy' ? '' : row.id, key);
-    return done;
-  });
-  if (result.gone) return outcome;
-  outcome.dropped = run.dropped;
-  outcome.uploaded = saved.map(value => ({id: value.id, category: value.category, date: value.date}));
-  if (!result.value || result.keep) keep(draftStatus({...verdict, ...result.keep || result}));
+  // 传之前再看一眼：手机里这几份还在、没变。
+  if (!await io.current(left) || !io.active()) return outcome;
+  const done = await draftRetryAction(io, left[0], verdict, action);
+  outcome.uploaded = done.saved.map(draftUploaded);
+  // 全都存上了才删手机里这几份；替换后标签对不上的（keep），字虽然存上了也照样留着。
+  if (done.value && !done.keep) outcome.dropped += await draftDrop(io, left);
+  else keep(draftStatus({...verdict, ...done.keep || done}));
   return outcome;
 }

@@ -1,6 +1,7 @@
 // 碎碎念页的「n 条待上传」：早就关掉的页面留在手机里、后台清理没处理掉的备份。
-// 打开碎碎念后约 1.5 秒在后台核对（不挡页面）：网站上字一模一样的删掉，从没存上过的新条补传；
+// 打开碎碎念后约 1.5 秒在后台核对（不挡页面）：网站上这一条字一模一样的删掉，从没存上过的新条补传；
 // 其余收成一行，点开才逐条列出，由主人 ↻ 或删。规则见 offline/draft-cleanup.mjs。
+// 后台核对和主人点的 ↻、删除共用一把锁，一次只做一件；核对中 ↻ 和删除先灰掉，核对完再能点。
 import {apiNetwork} from './core/api.mjs';
 import {icon} from './core/dom.mjs';
 import {dailyNotesToday} from './core/daily-notes-state.mjs';
@@ -47,21 +48,17 @@ export function scheduleDraftCleanup(delay = 1500, force = false) {
   clearTimeout(pendingTimer); pendingForceNext ||= force;
   pendingTimer = setTimeout(() => { const forced = pendingForceNext; pendingForceNext = false; void runDraftCleanup(forced); }, delay);
 }
-// 同一条的备份：后台补传和主人手动删、重传一次只做一件，跨标签页也一样；不支持锁的浏览器只管这一页。
-const pendingLockChains = new Map();
-function pendingDraftLock(key, work) {
+// 后台核对、主人点的 ↻ 和删除共用这一把锁，一次只做一件事，跨标签页也一样；不支持锁的浏览器只管这一页。
+// 只有这一把，拿着它时也不再要别的锁，不会互相等着卡住。
+let pendingLockTail = Promise.resolve();
+function pendingDraftLock(work) {
   const locks = globalThis.navigator?.locks;
-  if (typeof locks?.request === 'function') return locks.request('haoduoyu-draft-fix:' + key, () => work());
-  const turn = (pendingLockChains.get(key) || Promise.resolve()).then(() => work()), settled = turn.then(() => {}, () => {});
-  pendingLockChains.set(key, settled);
-  void settled.then(() => { if (pendingLockChains.get(key) === settled) pendingLockChains.delete(key); });
+  if (typeof locks?.request === 'function') return locks.request('haoduoyu-draft-cleanup', () => work());
+  const turn = pendingLockTail.then(() => work());
+  pendingLockTail = turn.then(() => {}, () => {});
   return turn;
 }
-// 一次只让一个标签页跑后台清理：同样的字不会两个页面各传一份。
-function pendingRunLock(work) {
-  const locks = globalThis.navigator?.locks;
-  return typeof locks?.request === 'function' ? locks.request('haoduoyu-draft-cleanup', () => work()) : work();
-}
+const pendingCheckingNow = () => Boolean(pendingChecking) && pendingChecking === pendingDeps?.identity();
 async function deadDraftRecords(offline) {
   await offline.flushDrafts?.();
   const [entries, legacy, live] = await Promise.all([offline.retainedDraftRecords('note_entry'), offline.retainedDraftRecords('legacy'),
@@ -75,15 +72,14 @@ async function withinDraftTimeout(ms, work) {
   const stop = new AbortController(), clock = setTimeout(() => stop.abort(), ms);
   try { return await work(stop.signal); } finally { clearTimeout(clock); }
 }
-function pendingDraftIo(offline, active, liveIds, records) {
+function pendingDraftIo(offline, active, liveIds) {
   // 自己的一组请求：不亮页面顶上的进度条，换人时一起作废。
   const context = {id: 0, kind: 'background', controller: new AbortController(), pending: new Map(), silent: true};
   const headers = {'X-Note-Labels-Version': '3'}, options = {headers, suppressAuthRedirect: true, context};
   const read = path => withinDraftTimeout(DRAFT_READ_MS, signal => apiNetwork(path, {...options, signal}));
-  return {records, active, today: dailyNotesToday(), lock: pendingDraftLock,
+  return {active, today: dailyNotesToday(),
     busy: id => liveIds.has(id) || Boolean(pendingDeps?.inUse(id)),
     readEntry: id => read('/note-entries/' + encodeURIComponent(id)),
-    readDay: (category, date) => read('/note-entries?category=' + category + '&date=' + encodeURIComponent(date)),
     readLegacy: (category, date) => read('/daily-notes?date=' + encodeURIComponent(date) + (category === 'work' ? '&category=work' : '')),
     queueBusy: id => offline.noteQueueBusy ? offline.noteQueueBusy(id) : false,
     current: list => offline.draftSnapshotsUnchanged ? offline.draftSnapshotsUnchanged(list) : false,
@@ -107,7 +103,7 @@ export function runDraftCleanup(force = false) {
     pendingChecking = identity;
     void paintPendingDrafts();
     try {
-      await pendingRunLock(async () => {
+      await pendingDraftLock(async () => {
         const ready = await preparePendingRun(offline, identity);
         if (!ready || !active()) return;
         const {actor, dead, liveIds} = ready;
@@ -116,7 +112,7 @@ export function runDraftCleanup(force = false) {
           pendingStatuses = new Map(dead.map(record => [record.key, {reason: 'offline'}])); return;
         }
         pendingLastRun = {identity, at: Date.now()};
-        const result = await cleanRetainedDrafts(pendingDraftIo(offline, active, liveIds, dead));
+        const result = await cleanRetainedDrafts({...pendingDraftIo(offline, active, liveIds), records: dead});
         if (!active()) return;
         pendingStatuses = result.statuses;
         if (result.uploaded.length) pendingDeps.uploaded(result.uploaded);
@@ -135,14 +131,14 @@ export const pendingDraftShown = id => pendingShown.some(group => group.row.id =
 const pendingStatusOf = group => group.records.map(record => pendingStatuses.get(record.key)).find(Boolean);
 function pendingWhy(group, status) {
   if (pendingBusyKey === group.key) return pendingBusyText;
-  if (status) return pendingReasons[status.reason] || status.message || '没传上，可以再试一次';
-  return pendingChecking && pendingChecking === pendingDeps?.identity() ? '核对中…' : '';
+  if (pendingCheckingNow()) return '核对中…';
+  return status ? pendingReasons[status.reason] || status.message || '没传上，可以再试一次' : '';
 }
 function pendingButton(attr, label, name) {
   const node = document.createElement('button');
   node.type = 'button'; node.className = 'icon-btn plain'; node.setAttribute(attr, '');
   node.setAttribute('aria-label', label); node.title = label; node.dataset.tip = label; node.innerHTML = icon(name, 18);
-  node.disabled = Boolean(pendingBusyKey);
+  node.disabled = Boolean(pendingBusyKey) || pendingCheckingNow();
   return node;
 }
 function pendingConfirmRow() {
@@ -154,6 +150,7 @@ function pendingConfirmRow() {
   accept.type = cancel.type = 'button'; accept.className = 'btn text notes-retained-danger'; cancel.className = 'btn text';
   accept.textContent = '删除'; cancel.textContent = '取消';
   accept.setAttribute('data-pending-confirm', ''); cancel.setAttribute('data-pending-cancel', '');
+  accept.disabled = pendingCheckingNow();
   row.append(text, accept, cancel);
   return row;
 }
@@ -216,21 +213,26 @@ export async function paintPendingDrafts() {
   if (!pendingShown.length) { root.querySelector('#notes-pending')?.remove(); pendingConfirmKey = ''; pendingMessage = ''; return; }
   const box = pendingBox(root);
   box.querySelector('summary').innerHTML = icon('cloud', 16) + '<span></span>';
-  box.querySelector('summary span').textContent = pendingShown.length + ' 条待上传' + (pendingChecking === identity ? ' · 核对中…' : '');
+  box.querySelector('summary span').textContent = pendingShown.length + ' 条待上传' + (pendingCheckingNow() ? ' · 核对中…' : '');
   box.querySelector('.notes-pending-status').textContent = pendingMessage;
   paintPendingList(box);
 }
+// 主人点 ↻：拿到锁（后台核对或别的操作正在做，就等它做完）后重读手机里的备份和网站再定。
 async function retryPendingGroup(group) {
-  const offline = getOfflineRuntime(), identity = pendingDeps.identity();
-  const ready = await preparePendingRun(offline, identity);
-  if (!ready || identity !== pendingDeps.identity()) return;
-  if (!ready.actor) { pendingMessage = '没联网或身份还没核实，稍后再试。'; return; }
-  // 只动还在手机里、没被别的页面接手的那几份；传之前还会在锁里再看一眼它们没变。
-  const keys = new Set(ready.dead.map(record => record.key)), records = group.records.filter(record => keys.has(record.key));
-  if (!records.length) { pendingMessage = '这份刚变过，请再看一眼。'; return; }
-  const active = () => identity === pendingDeps.identity(), expected = pendingStatusOf(group)?.reason || '';
-  const result = await retryRetainedDraft(pendingDraftIo(offline, active, new Set(), ready.dead), records, expected);
-  if (!active()) return;
+  const offline = getOfflineRuntime(), identity = pendingDeps.identity(), active = () => identity === pendingDeps.identity();
+  const expected = pendingStatusOf(group)?.reason || '';
+  const done = await pendingDraftLock(async () => {
+    const ready = await preparePendingRun(offline, identity);
+    if (!ready || !active()) return null;
+    if (!ready.actor) return {message: '没联网或身份还没核实，稍后再试。'};
+    // 只动还在手机里、没被别的页面接手的那几份；传之前还会再看一眼它们没变。
+    const keys = new Set(ready.dead.map(record => record.key)), records = group.records.filter(record => keys.has(record.key));
+    if (!records.length) return {message: '这份刚变过，请再看一眼。'};
+    return {records, result: await retryRetainedDraft(pendingDraftIo(offline, active, new Set()), records, expected)};
+  });
+  if (!done || !active()) return;
+  if (done.message) { pendingMessage = done.message; return; }
+  const {records, result} = done;
   for (const record of records) pendingStatuses.delete(record.key);
   for (const [key, status] of result.statuses) pendingStatuses.set(key, status);
   if (result.uploaded.length) pendingDeps.uploaded(result.uploaded);
@@ -239,8 +241,8 @@ async function retryPendingGroup(group) {
 }
 async function deletePendingGroup(group) {
   const offline = getOfflineRuntime();
-  // 后台正在传这一条时等它传完；传上去了就没得删，会说清楚。
-  const dropped = await pendingDraftLock(group.lock, () => offline.dropDraftSnapshots(group.records));
+  // 后台正在核对、补传时等它做完；这份已经传上去或变过了就没得删，会说清楚。
+  const dropped = await pendingDraftLock(() => offline.dropDraftSnapshots(group.records));
   pendingMessage = dropped ? '已删除。' : '这份刚变过或已传到网站，没删，请再看一眼。';
   if (dropped) await pendingDeps.discarded?.(group.row);
 }
@@ -250,8 +252,10 @@ async function onPendingClick(event) {
   if (!group || pendingBusyKey) return;
   const work = target.hasAttribute('data-pending-confirm') ? ['正在删除…', deletePendingGroup, '没删掉，请再试一次。'] :
     target.hasAttribute('data-pending-retry') ? ['正在处理…', retryPendingGroup, '没传上，请稍后再试。'] : null;
-  if (target.hasAttribute('data-pending-delete')) { pendingConfirmKey = group.key; pendingMessage = ''; }
-  else if (target.hasAttribute('data-pending-cancel')) pendingConfirmKey = '';
+  if (target.hasAttribute('data-pending-cancel')) pendingConfirmKey = '';
+  // 后台核对中：↻ 和删除先不做（按钮也是灰的），核对完再点。
+  else if (pendingCheckingNow()) return;
+  else if (target.hasAttribute('data-pending-delete')) { pendingConfirmKey = group.key; pendingMessage = ''; }
   else if (work) {
     pendingConfirmKey = ''; pendingBusyKey = group.key; pendingBusyText = work[0]; pendingMessage = ''; void paintPendingDrafts();
     try { await work[1](group); } catch { pendingMessage = work[2]; }

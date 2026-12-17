@@ -514,7 +514,6 @@ test('文字已确认时跳页异常单独提示，不改报保存失败', async
 const cleanupUploads = (run, drafts) => run(`cleanRetainedDrafts({today: dailyNotesToday(),
   records: ${JSON.stringify([...drafts.values()])}.map((data, i) => ({key: 'k' + i, saved_at: i, data})),
   readEntry: id => apiNetwork('/note-entries/' + id),
-  readDay: (category, date) => apiNetwork('/note-entries?category=' + category + '&date=' + date),
   readLegacy: async () => ({text: ''}), put: (id, body) => apiNetwork('/note-entries/' + id, {method: 'PUT', body}),
   drop: async list => list.length})`);
 

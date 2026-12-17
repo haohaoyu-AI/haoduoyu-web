@@ -20563,49 +20563,6 @@ function draftBaseVersion(row, server) {
   if (put && Number.isSafeInteger(put.version) && server.version === put.version + 1 && draftText(server.text) === draftText(put.text)) return server.version;
   return Number.isSafeInteger(row.version) ? row.version : -1;
 }
-function createDraftRun(io) {
-  const days2 = /* @__PURE__ */ new Map(), dayKey2 = (category, date2) => category + "|" + date2, twins = /* @__PURE__ */ new Map();
-  for (const record of io.records || []) {
-    if (!draftSimpleNew(record?.data)) continue;
-    const sign = draftTwinKey(record.data);
-    twins.set(sign, [...twins.get(sign) || [], record]);
-  }
-  const day11 = (category, date2) => {
-    if (!days2.has(dayKey2(category, date2))) days2.set(dayKey2(category, date2), tryDraftRequest(() => io.readDay(category, date2)));
-    return days2.get(dayKey2(category, date2));
-  };
-  async function remember(value) {
-    const list2 = days2.has(dayKey2(value.category, value.date)) ? await days2.get(dayKey2(value.category, value.date)) : null;
-    if (list2?.value) list2.value = { ...list2.value, entries: [...(list2.value.entries || []).filter((entry) => entry?.id !== value.id), value] };
-  }
-  return { io, day: day11, remember, twins, tried: /* @__PURE__ */ new Set(), done: /* @__PURE__ */ new Set(), statuses: /* @__PURE__ */ new Map(), uploaded: [], dropped: 0 };
-}
-async function draftVerify(run, row, version2, id2, date2) {
-  const got = await tryDraftRequest(() => run.io.readEntry(id2)), value = got.value;
-  if (got.error) return null;
-  return Boolean(value && value.id === id2 && value.deleted !== true && draftText(value.text) === version2.text && draftLabelsOk(row, value) && value.category === row.category && (!date2 || value.date === date2));
-}
-async function draftOnSite(run, row, version2, server) {
-  if (server && server.deleted !== true && draftText(server.text) === version2.text && draftLabelsOk(row, server)) return row.id;
-  if (!version2.text.trim()) return false;
-  const others = /* @__PURE__ */ new Map();
-  for (const date2 of new Set(row.version === 0 ? [row.date, run.io.today] : [row.date])) {
-    const list2 = await run.day(row.category, date2);
-    if (list2.missing) continue;
-    if (!list2.value) return null;
-    for (const entry of list2.value.entries || []) {
-      if (entry?.id !== row.id && entry?.deleted !== true && draftText(entry?.text) === version2.text && draftLabelsOk(row, entry) && !others.has(entry.id)) others.set(entry.id, date2);
-    }
-  }
-  if (draftSimpleNew(row)) {
-    for (const twin of run.twins.get(draftTwinKey(row)) || []) if (twin.data.id !== row.id && !others.has(twin.data.id)) others.set(twin.data.id, "");
-  }
-  for (const [id2, date2] of others) {
-    const found = await draftVerify(run, row, version2, id2, date2);
-    if (found !== false) return found ? id2 : null;
-  }
-  return false;
-}
 async function draftQueueBusy(io, id2) {
   try {
     return await io.queueBusy(id2);
@@ -20613,19 +20570,11 @@ async function draftQueueBusy(io, id2) {
     return true;
   }
 }
-async function assessDraft(run, record, entry) {
+async function assessDraft(io, record, entry) {
   const row = record.data;
-  if (draftPlaceholder(row)) return { drop: true };
   if (entry.error) return { reason: entry.reason, message: entry.message };
-  const server = entry.value, open = [];
-  let by = "";
-  for (const version3 of draftVersions(row)) {
-    const found = await draftOnSite(run, row, version3, server);
-    if (found === null) return { reason: "offline" };
-    if (found) by = found;
-    else open.push(version3);
-  }
-  if (!open.length) return { drop: true, by };
+  const server = entry.value, open = draftVersions(row).filter((version3) => !draftOnSite(row, version3, server));
+  if (!open.length) return { drop: true };
   const solid = open.filter((version3) => version3.text.trim());
   const verdict = (reason) => ({ reason, open: open.map((version3) => version3.tag), versions: solid, server });
   if (!solid.length) return verdict("empty");
@@ -20633,13 +20582,30 @@ async function assessDraft(run, record, entry) {
   const [version2] = solid;
   if (version2.tag === "sent") return verdict("sent");
   if (draftBytes(version2.text) > DRAFT_MAX_BYTES) return verdict("large");
-  if ((row.localQueued || row.localBacked) && await draftQueueBusy(run.io, row.id)) return verdict("queued");
+  if ((row.localQueued || row.localBacked) && await draftQueueBusy(io, row.id)) return verdict("queued");
   if (!server) return row.version === 0 ? { ...verdict("new"), auto: draftSimpleNew(row) } : verdict("missing");
   if (server.deleted) return verdict("deleted");
   if (!server.can_edit) return verdict("readonly");
   const sameBase = server.version === draftBaseVersion(row, server);
   if (draftText(server.text) === version2.text) return verdict(sameBase && draftLabelsEdited(row) ? "edited" : "labels");
   return verdict(sameBase ? "edited" : "changed");
+}
+function assessLegacy(record, legacy2, text) {
+  const open = draftVersions(record.data).filter((version2) => version2.text !== text);
+  if (!open.length) return { drop: true };
+  if (legacy2.error) return { reason: legacy2.reason, message: legacy2.message };
+  const solid = open.filter((version2) => version2.text.trim());
+  return { reason: solid.length ? "legacy" : "empty", open: open.map((version2) => version2.tag), versions: solid };
+}
+async function readLegacyText(io, category, date2) {
+  const legacy2 = await tryDraftRequest(() => io.readLegacy(category, date2));
+  return [legacy2, legacy2.value && legacy2.value.deleted !== true ? draftText(legacy2.value.text) : null];
+}
+async function checkRetainedDraft(io, record) {
+  const row = record.data;
+  if (draftPlaceholder(row)) return { drop: true };
+  if (row.kind === "legacy") return assessLegacy(record, ...await readLegacyText(io, row.category, row.date));
+  return assessDraft(io, record, await tryDraftRequest(() => io.readEntry(row.id)));
 }
 async function draftPutChecked(io, id2, body4, matches3, conflict = "changed") {
   const result = await tryDraftRequest(() => io.put(id2, body4)), error2 = result.error;
@@ -20680,84 +20646,25 @@ async function draftCopy(io, record, version2) {
   if (!existing.missing) return { reason: existing.reason, message: existing.message };
   return draftPutChecked(io, id2, body4, draftMatches(body4), "failed");
 }
-async function draftDropConfirmed(run, records, by = "", held2 = "") {
-  const { io } = run, list2 = new Map(records.map((record) => [record.key, record]));
-  for (const record of records) {
-    if (!draftSimpleNew(record.data)) continue;
-    for (const twin of run.twins.get(draftTwinKey(record.data)) || []) if (!list2.has(twin.key) && !io.busy(twin.data.id)) list2.set(twin.key, twin);
+async function settleRetainedDraft(io, run, record) {
+  const verdict = await checkRetainedDraft(io, record);
+  if (!io.active()) return;
+  if (verdict.drop) {
+    run.dropped += await draftDrop(io, [record]);
+    return;
   }
-  for (const each of [...list2.values()].sort((a, b) => (a.data.id === by) - (b.data.id === by))) {
-    if (!io.active()) return;
-    if (run.done.has(each.key)) continue;
-    const key = draftGroupKey(each.data), drop = async () => io.active() ? io.drop([each]) : 0;
-    const removed4 = await (key === held2 ? drop() : io.lock(key, drop));
-    if (removed4) {
-      run.done.add(each.key);
-      run.statuses.delete(each.key);
-      run.dropped += removed4;
-    }
+  if (!verdict.auto) {
+    run.statuses.set(record.key, draftStatus(verdict));
+    return;
   }
-}
-async function settleDraftNote(run, key, records) {
-  const { io } = run, id2 = records[0].data.id;
-  let entry = null;
-  for (const record of records) {
-    if (!io.active()) return;
-    if (run.done.has(record.key)) continue;
-    if (!entry && !draftPlaceholder(record.data)) entry = await tryDraftRequest(() => io.readEntry(id2));
-    const verdict = await assessDraft(run, record, entry);
-    if (verdict.drop) {
-      await draftDropConfirmed(run, [record], verdict.by);
-      continue;
-    }
-    if (!verdict.auto) {
-      run.statuses.set(record.key, draftStatus(verdict));
-      continue;
-    }
-    const sign = draftTwinKey(record.data);
-    if (run.tried.has(sign)) {
-      run.statuses.set(record.key, draftStatus({ ...verdict, reason: "later" }));
-      continue;
-    }
-    run.tried.add(sign);
-    const result = await io.lock(key, async () => {
-      if (!io.active() || !await io.current([record])) return { gone: true };
-      const done3 = await draftCreate(io, record.data, verdict.versions[0]);
-      if (done3.value) await draftDropConfirmed(run, [record], id2, key);
-      return done3;
-    });
-    if (result.gone) continue;
-    if (!result.value) {
-      run.statuses.set(record.key, draftStatus({ ...verdict, ...result }));
-      continue;
-    }
-    entry = { value: result.value };
-    await run.remember(result.value);
-    run.uploaded.push({ id: id2, category: result.value.category, date: result.value.date });
+  if (!await io.current([record]) || !io.active()) return;
+  const result = await draftCreate(io, record.data, verdict.versions[0]);
+  if (!result.value) {
+    run.statuses.set(record.key, draftStatus({ ...verdict, ...result }));
+    return;
   }
-}
-function assessLegacy(record, legacy2, text) {
-  if (draftPlaceholder(record.data)) return { drop: true };
-  const open = draftVersions(record.data).filter((version2) => version2.text !== text);
-  if (!open.length) return { drop: true };
-  if (legacy2.error) return { reason: legacy2.reason, message: legacy2.message };
-  const solid = open.filter((version2) => version2.text.trim());
-  return { reason: solid.length ? "legacy" : "empty", open: open.map((version2) => version2.tag), versions: solid };
-}
-async function readLegacyText(io, category, date2) {
-  const legacy2 = await tryDraftRequest(() => io.readLegacy(category, date2));
-  return [legacy2, legacy2.value && legacy2.value.deleted !== true ? draftText(legacy2.value.text) : null];
-}
-async function settleDraftLegacy(run, records) {
-  const { io } = run, { category, date: date2 } = records[0].data;
-  let site = null;
-  for (const record of records) {
-    if (!io.active()) return;
-    if (!site && !draftPlaceholder(record.data)) site = await readLegacyText(io, category, date2);
-    const verdict = assessLegacy(record, ...site || [{}, null]);
-    if (verdict.drop) await draftDropConfirmed(run, [record]);
-    else run.statuses.set(record.key, draftStatus(verdict));
-  }
+  run.uploaded.push(draftUploaded(result.value));
+  run.dropped += await draftDrop(io, [record]);
 }
 function groupRetainedDrafts(records) {
   const groups = /* @__PURE__ */ new Map();
@@ -20768,7 +20675,7 @@ function groupRetainedDrafts(records) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(record);
   }
-  return [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key, list2]) => ({ key, records: list2 }));
+  return [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, list2]) => list2);
 }
 function displayRetainedDrafts(records) {
   const groups = /* @__PURE__ */ new Map();
@@ -20781,65 +20688,69 @@ function displayRetainedDrafts(records) {
       draftVersions(row).map((version2) => [version2.tag, version2.text]),
       row.labelKnown === true && Array.isArray(row.labels) ? [...row.labels].sort() : null
     ]);
-    if (!groups.has(key)) groups.set(key, { key, lock: draftGroupKey(row), row, records: [] });
+    if (!groups.has(key)) groups.set(key, { key, row, records: [] });
     groups.get(key).records.push(record);
   }
   return [...groups.values()];
 }
 async function cleanRetainedDrafts(options3) {
-  const io = draftIo(options3), run = createDraftRun(io);
-  for (const { key, records } of groupRetainedDrafts(io.records)) {
-    if (!io.active()) break;
+  const io = draftIo(options3), run = { statuses: /* @__PURE__ */ new Map(), uploaded: [], dropped: 0 };
+  for (const records of groupRetainedDrafts(io.records)) {
     const row = records[0].data;
     if (row.kind === "note_entry" && io.busy(row.id)) {
       for (const record of records) run.statuses.set(record.key, { reason: "inUse" });
       continue;
     }
-    await (row.kind === "legacy" ? settleDraftLegacy(run, records) : settleDraftNote(run, key, records));
+    for (const record of records) {
+      if (!io.active()) return run;
+      await settleRetainedDraft(io, run, record);
+    }
   }
-  return { statuses: run.statuses, uploaded: run.uploaded, dropped: run.dropped };
+  return run;
+}
+async function draftRetryAction(io, record, verdict, action) {
+  if (action !== "copy") {
+    const done3 = await (action === "create" ? draftCreate(io, record.data, verdict.versions[0]) : draftReplace(io, record.data, verdict.server, verdict.versions[0]));
+    return { ...done3, saved: done3.value ? [done3.value] : [] };
+  }
+  const saved = [];
+  for (const version2 of verdict.versions) {
+    const done3 = await draftCopy(io, record, version2);
+    if (!done3.value) return { ...done3, saved };
+    saved.push(done3.value);
+  }
+  return { value: saved.at(-1), saved };
 }
 async function retryRetainedDraft(options3, records, expected = "") {
-  const io = draftIo(options3), run = createDraftRun(io), record = records[0], row = record.data, key = draftGroupKey(row);
-  const outcome = { statuses: /* @__PURE__ */ new Map(), uploaded: [], dropped: 0, changed: false };
-  const keep = (status) => {
-    for (const each of records) outcome.statuses.set(each.key, status);
-  };
-  const verdict = row.kind === "legacy" ? assessLegacy(record, ...await readLegacyText(io, row.category, row.date)) : await assessDraft(run, record, await tryDraftRequest(() => io.readEntry(row.id)));
-  if (!io.active()) return outcome;
-  if (verdict.drop) {
-    await draftDropConfirmed(run, records, verdict.by);
-    outcome.dropped = run.dropped;
-    return outcome;
+  const io = draftIo(options3), outcome = { statuses: /* @__PURE__ */ new Map(), uploaded: [], dropped: 0, changed: false }, left = [];
+  let verdict = null;
+  for (const record of records) {
+    const each = await checkRetainedDraft(io, record);
+    if (!io.active()) return outcome;
+    if (each.drop) outcome.dropped += await draftDrop(io, [record]);
+    else {
+      left.push(record);
+      verdict ||= each;
+    }
   }
+  if (!left.length) return outcome;
+  const keep = (status) => {
+    for (const each of left) outcome.statuses.set(each.key, status);
+  };
   const action = draftAction(verdict.reason), promised = draftAction(expected);
   if (!action || action !== promised && !(action === "create" && !promised)) {
     keep(draftStatus(verdict));
     outcome.changed = verdict.reason !== expected && !draftTransient.has(verdict.reason);
     return outcome;
   }
-  const saved = [];
-  const result = await io.lock(key, async () => {
-    if (!io.active() || !await io.current(records)) return { gone: true };
-    let done3;
-    if (action === "create") done3 = await draftCreate(io, row, verdict.versions[0]);
-    else if (action === "replace") done3 = await draftReplace(io, row, verdict.server, verdict.versions[0]);
-    else for (const version2 of verdict.versions) {
-      done3 = await draftCopy(io, record, version2);
-      if (!done3.value) break;
-      saved.push(done3.value);
-    }
-    if (done3.value && action !== "copy") saved.push(done3.value);
-    if (done3.value && !done3.keep) await draftDropConfirmed(run, records, action === "copy" ? "" : row.id, key);
-    return done3;
-  });
-  if (result.gone) return outcome;
-  outcome.dropped = run.dropped;
-  outcome.uploaded = saved.map((value) => ({ id: value.id, category: value.category, date: value.date }));
-  if (!result.value || result.keep) keep(draftStatus({ ...verdict, ...result.keep || result }));
+  if (!await io.current(left) || !io.active()) return outcome;
+  const done3 = await draftRetryAction(io, left[0], verdict, action);
+  outcome.uploaded = done3.saved.map(draftUploaded);
+  if (done3.value && !done3.keep) outcome.dropped += await draftDrop(io, left);
+  else keep(draftStatus({ ...verdict, ...done3.keep || done3 }));
   return outcome;
 }
-var DRAFT_MAX_BYTES, draftText, draftBytes, draftLabelsKey, draftSameLabels, draftLabelValid, draftLabelsUsable, draftLabelsMatter, draftLabelsOk, draftLabelsEdited, retainedDraftVersions, draftPlaceholder, draftSimpleNew, draftTwinKey, draftUnreachable, draftGroupKey, draftStatus, draftSavedAs, draftLabelBody, draftMatches, draftIo, draftTransient, draftAction;
+var DRAFT_MAX_BYTES, draftText, draftBytes, draftLabelsKey, draftSameLabels, draftLabelValid, draftLabelsUsable, draftLabelsMatter, draftLabelsOk, draftLabelsEdited, retainedDraftVersions, draftPlaceholder, draftSimpleNew, draftUnreachable, draftGroupKey, draftOnSite, draftStatus, draftSavedAs, draftLabelBody, draftMatches, draftDrop, draftUploaded, draftIo, draftTransient, draftAction;
 var init_draft_cleanup = __esm({
   "web/offline/draft-cleanup.mjs"() {
     DRAFT_MAX_BYTES = 65536;
@@ -20855,9 +20766,9 @@ var init_draft_cleanup = __esm({
     retainedDraftVersions = (row) => draftVersions(row);
     draftPlaceholder = (row) => row.dirty !== true && !row.pending && !(draftText(row.draft) ?? "").trim() && !row.label && !(Array.isArray(row.labels) && row.labels.length);
     draftSimpleNew = (row) => row?.kind === "note_entry" && row.version === 0 && !row.localBacked && !row.localQueued && row.labelKnown === true && draftLabelsUsable(row.labels) && draftVersions(row).length === 1 && Boolean(draftText(row.draft)?.trim());
-    draftTwinKey = (row) => JSON.stringify([row.category, draftText(row.draft), draftLabelsKey(row.labels)]);
     draftUnreachable = (error2) => error2?.name === "AbortError" || error2?.code === "NETWORK_UNAVAILABLE" || error2?.notFromSite === true || !(error2?.status >= 400) || error2.status === 408 || error2.status === 429 || error2.status >= 500;
     draftGroupKey = (row) => row.kind === "legacy" ? "legacy:" + row.category + ":" + row.date : "note:" + row.id;
+    draftOnSite = (row, version2, server) => Boolean(server && server.deleted !== true && draftText(server.text) === version2.text && draftLabelsOk(row, server));
     draftStatus = (verdict) => ({
       reason: verdict.reason,
       ...verdict.message ? { message: verdict.message } : {},
@@ -20866,13 +20777,14 @@ var init_draft_cleanup = __esm({
     draftSavedAs = (value, id2, body4) => value?.id === id2 && value.version === body4.version + 1 && value.deleted !== true && draftText(value.text) === body4.text && value.labels_version === 3 && (!body4.labels || draftSameLabels(value.labels, body4.labels));
     draftLabelBody = (row) => row.kind === "note_entry" && row.labelKnown === true && draftLabelsUsable(row.labels) ? { labels: [...row.labels] } : {};
     draftMatches = (body4) => (value) => draftText(value.text) === body4.text && (!body4.labels || draftSameLabels(value.labels, body4.labels));
+    draftDrop = async (io, records) => io.active() ? io.drop(records) : 0;
+    draftUploaded = (value) => ({ id: value.id, category: value.category, date: value.date });
     draftIo = (io) => ({
       uuid: () => crypto.randomUUID(),
       busy: () => false,
       queueBusy: async () => false,
       active: () => true,
       current: async () => true,
-      lock: (key, work) => work(),
       ...io
     });
     draftTransient = /* @__PURE__ */ new Set(["offline", "later", "failed", "readonly"]);
@@ -20908,21 +20820,14 @@ function scheduleDraftCleanup(delay = 1500, force = false) {
     void runDraftCleanup(forced);
   }, delay);
 }
-function pendingDraftLock(key, work) {
+function pendingDraftLock(work) {
   const locks = globalThis.navigator?.locks;
-  if (typeof locks?.request === "function") return locks.request("haoduoyu-draft-fix:" + key, () => work());
-  const turn = (pendingLockChains.get(key) || Promise.resolve()).then(() => work()), settled2 = turn.then(() => {
+  if (typeof locks?.request === "function") return locks.request("haoduoyu-draft-cleanup", () => work());
+  const turn = pendingLockTail.then(() => work());
+  pendingLockTail = turn.then(() => {
   }, () => {
   });
-  pendingLockChains.set(key, settled2);
-  void settled2.then(() => {
-    if (pendingLockChains.get(key) === settled2) pendingLockChains.delete(key);
-  });
   return turn;
-}
-function pendingRunLock(work) {
-  const locks = globalThis.navigator?.locks;
-  return typeof locks?.request === "function" ? locks.request("haoduoyu-draft-cleanup", () => work()) : work();
 }
 async function deadDraftRecords(offline) {
   await offline.flushDrafts?.();
@@ -20944,18 +20849,15 @@ async function withinDraftTimeout(ms, work) {
     clearTimeout(clock5);
   }
 }
-function pendingDraftIo(offline, active6, liveIds, records) {
+function pendingDraftIo(offline, active6, liveIds) {
   const context = { id: 0, kind: "background", controller: new AbortController(), pending: /* @__PURE__ */ new Map(), silent: true };
   const headers = { "X-Note-Labels-Version": "3" }, options3 = { headers, suppressAuthRedirect: true, context };
   const read2 = (path) => withinDraftTimeout(DRAFT_READ_MS, (signal) => apiNetwork(path, { ...options3, signal }));
   return {
-    records,
     active: active6,
     today: dailyNotesToday(),
-    lock: pendingDraftLock,
     busy: (id2) => liveIds.has(id2) || Boolean(pendingDeps?.inUse(id2)),
     readEntry: (id2) => read2("/note-entries/" + encodeURIComponent(id2)),
-    readDay: (category, date2) => read2("/note-entries?category=" + category + "&date=" + encodeURIComponent(date2)),
     readLegacy: (category, date2) => read2("/daily-notes?date=" + encodeURIComponent(date2) + (category === "work" ? "&category=work" : "")),
     queueBusy: (id2) => offline.noteQueueBusy ? offline.noteQueueBusy(id2) : false,
     current: (list2) => offline.draftSnapshotsUnchanged ? offline.draftSnapshotsUnchanged(list2) : false,
@@ -20981,7 +20883,7 @@ function runDraftCleanup(force = false) {
     pendingChecking = identity5;
     void paintPendingDrafts();
     try {
-      await pendingRunLock(async () => {
+      await pendingDraftLock(async () => {
         const ready = await preparePendingRun(offline, identity5);
         if (!ready || !active6()) return;
         const { actor, dead, liveIds } = ready;
@@ -20994,7 +20896,7 @@ function runDraftCleanup(force = false) {
           return;
         }
         pendingLastRun = { identity: identity5, at: Date.now() };
-        const result = await cleanRetainedDrafts(pendingDraftIo(offline, active6, liveIds, dead));
+        const result = await cleanRetainedDrafts({ ...pendingDraftIo(offline, active6, liveIds), records: dead });
         if (!active6()) return;
         pendingStatuses = result.statuses;
         if (result.uploaded.length) pendingDeps.uploaded(result.uploaded);
@@ -21011,8 +20913,8 @@ function runDraftCleanup(force = false) {
 }
 function pendingWhy(group, status) {
   if (pendingBusyKey === group.key) return pendingBusyText;
-  if (status) return pendingReasons[status.reason] || status.message || "没传上，可以再试一次";
-  return pendingChecking && pendingChecking === pendingDeps?.identity() ? "核对中…" : "";
+  if (pendingCheckingNow()) return "核对中…";
+  return status ? pendingReasons[status.reason] || status.message || "没传上，可以再试一次" : "";
 }
 function pendingButton(attr, label, name) {
   const node4 = document.createElement("button");
@@ -21023,7 +20925,7 @@ function pendingButton(attr, label, name) {
   node4.title = label;
   node4.dataset.tip = label;
   node4.innerHTML = icon(name, 18);
-  node4.disabled = Boolean(pendingBusyKey);
+  node4.disabled = Boolean(pendingBusyKey) || pendingCheckingNow();
   return node4;
 }
 function pendingConfirmRow() {
@@ -21040,6 +20942,7 @@ function pendingConfirmRow() {
   cancel.textContent = "取消";
   accept2.setAttribute("data-pending-confirm", "");
   cancel.setAttribute("data-pending-cancel", "");
+  accept2.disabled = pendingCheckingNow();
   row.append(text, accept2, cancel);
   return row;
 }
@@ -21114,26 +21017,27 @@ async function paintPendingDrafts() {
   }
   const box = pendingBox(root3);
   box.querySelector("summary").innerHTML = icon("cloud", 16) + "<span></span>";
-  box.querySelector("summary span").textContent = pendingShown.length + " 条待上传" + (pendingChecking === identity5 ? " · 核对中…" : "");
+  box.querySelector("summary span").textContent = pendingShown.length + " 条待上传" + (pendingCheckingNow() ? " · 核对中…" : "");
   box.querySelector(".notes-pending-status").textContent = pendingMessage;
   paintPendingList(box);
 }
 async function retryPendingGroup(group) {
-  const offline = getOfflineRuntime(), identity5 = pendingDeps.identity();
-  const ready = await preparePendingRun(offline, identity5);
-  if (!ready || identity5 !== pendingDeps.identity()) return;
-  if (!ready.actor) {
-    pendingMessage = "没联网或身份还没核实，稍后再试。";
+  const offline = getOfflineRuntime(), identity5 = pendingDeps.identity(), active6 = () => identity5 === pendingDeps.identity();
+  const expected = pendingStatusOf(group)?.reason || "";
+  const done3 = await pendingDraftLock(async () => {
+    const ready = await preparePendingRun(offline, identity5);
+    if (!ready || !active6()) return null;
+    if (!ready.actor) return { message: "没联网或身份还没核实，稍后再试。" };
+    const keys2 = new Set(ready.dead.map((record) => record.key)), records2 = group.records.filter((record) => keys2.has(record.key));
+    if (!records2.length) return { message: "这份刚变过，请再看一眼。" };
+    return { records: records2, result: await retryRetainedDraft(pendingDraftIo(offline, active6, /* @__PURE__ */ new Set()), records2, expected) };
+  });
+  if (!done3 || !active6()) return;
+  if (done3.message) {
+    pendingMessage = done3.message;
     return;
   }
-  const keys2 = new Set(ready.dead.map((record) => record.key)), records = group.records.filter((record) => keys2.has(record.key));
-  if (!records.length) {
-    pendingMessage = "这份刚变过，请再看一眼。";
-    return;
-  }
-  const active6 = () => identity5 === pendingDeps.identity(), expected = pendingStatusOf(group)?.reason || "";
-  const result = await retryRetainedDraft(pendingDraftIo(offline, active6, /* @__PURE__ */ new Set(), ready.dead), records, expected);
-  if (!active6()) return;
+  const { records, result } = done3;
   for (const record of records) pendingStatuses.delete(record.key);
   for (const [key, status] of result.statuses) pendingStatuses.set(key, status);
   if (result.uploaded.length) pendingDeps.uploaded(result.uploaded);
@@ -21142,7 +21046,7 @@ async function retryPendingGroup(group) {
 }
 async function deletePendingGroup(group) {
   const offline = getOfflineRuntime();
-  const dropped = await pendingDraftLock(group.lock, () => offline.dropDraftSnapshots(group.records));
+  const dropped = await pendingDraftLock(() => offline.dropDraftSnapshots(group.records));
   pendingMessage = dropped ? "已删除。" : "这份刚变过或已传到网站，没删，请再看一眼。";
   if (dropped) await pendingDeps.discarded?.(group.row);
 }
@@ -21151,11 +21055,12 @@ async function onPendingClick(event) {
   const group = item && pendingShown.find((each) => each.key === item.dataset.pendingKey);
   if (!group || pendingBusyKey) return;
   const work = target.hasAttribute("data-pending-confirm") ? ["正在删除…", deletePendingGroup, "没删掉，请再试一次。"] : target.hasAttribute("data-pending-retry") ? ["正在处理…", retryPendingGroup, "没传上，请稍后再试。"] : null;
-  if (target.hasAttribute("data-pending-delete")) {
+  if (target.hasAttribute("data-pending-cancel")) pendingConfirmKey = "";
+  else if (pendingCheckingNow()) return;
+  else if (target.hasAttribute("data-pending-delete")) {
     pendingConfirmKey = group.key;
     pendingMessage = "";
-  } else if (target.hasAttribute("data-pending-cancel")) pendingConfirmKey = "";
-  else if (work) {
+  } else if (work) {
     pendingConfirmKey = "";
     pendingBusyKey = group.key;
     pendingBusyText = work[0];
@@ -21172,7 +21077,7 @@ async function onPendingClick(event) {
   await paintPendingDrafts();
   if (pendingConfirmKey) pendingDeps.root()?.querySelector("#notes-pending .notes-retained-confirm")?.scrollIntoView?.({ block: "center", behavior: "smooth" });
 }
-var DRAFT_STALE_MS, DRAFT_AUTO_GAP_MS, DRAFT_READ_MS, DRAFT_WRITE_MS, pendingReasons, pendingNoRetry, pendingDeps, pendingStatuses, pendingChecked, pendingChecking, pendingLastRun, pendingRunning, pendingTimer, pendingForceNext, pendingConfirmKey, pendingBusyKey, pendingBusyText, pendingMessage, pendingShown, pendingLockChains, pendingDraftShown, pendingStatusOf;
+var DRAFT_STALE_MS, DRAFT_AUTO_GAP_MS, DRAFT_READ_MS, DRAFT_WRITE_MS, pendingReasons, pendingNoRetry, pendingDeps, pendingStatuses, pendingChecked, pendingChecking, pendingLastRun, pendingRunning, pendingTimer, pendingForceNext, pendingConfirmKey, pendingBusyKey, pendingBusyText, pendingMessage, pendingShown, pendingLockTail, pendingCheckingNow, pendingDraftShown, pendingStatusOf;
 var init_notes_pending_drafts = __esm({
   "web/notes-pending-drafts.mjs"() {
     init_api();
@@ -21203,7 +21108,8 @@ var init_notes_pending_drafts = __esm({
     pendingDeps = null, pendingStatuses = /* @__PURE__ */ new Map(), pendingChecked = "", pendingChecking = "", pendingLastRun = { identity: "", at: 0 };
     pendingRunning = null, pendingTimer = 0, pendingForceNext = false;
     pendingConfirmKey = "", pendingBusyKey = "", pendingBusyText = "", pendingMessage = "", pendingShown = [];
-    pendingLockChains = /* @__PURE__ */ new Map();
+    pendingLockTail = Promise.resolve();
+    pendingCheckingNow = () => Boolean(pendingChecking) && pendingChecking === pendingDeps?.identity();
     pendingDraftShown = (id2) => pendingShown.some((group) => group.row.id === id2);
     pendingStatusOf = (group) => group.records.map((record) => pendingStatuses.get(record.key)).find(Boolean);
   }

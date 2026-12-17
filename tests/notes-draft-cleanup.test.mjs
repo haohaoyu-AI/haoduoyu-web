@@ -31,16 +31,12 @@ function site(entries = [], legacy = new Map()) {
   return {rows, legacy, calls, fail, hold, before, after, clock,
     async readEntry(id) {
       calls.push(['GET', id]);
+      await hold.read;
       if (fail.read) throw fail.read;
-      if (!rows.has(id)) throw Object.assign(new Error('该条记录不存在'), {status: 404});
-      return view(rows.get(id));
-    },
-    async readDay(category, date) {
-      calls.push(['DAY', category, date]);
-      await hold.day;
-      if (fail.day) throw fail.day;
-      return {category, date, can_edit: true, labels_version: 3,
-        entries: [...rows.values()].filter(row => row.category === category && row.date === date && !row.deleted).map(view)};
+      const found = rows.has(id) ? view(rows.get(id)) : null;
+      after.read?.(id);
+      if (!found) throw Object.assign(new Error('该条记录不存在'), {status: 404});
+      return found;
     },
     async readLegacy(category, date) {
       calls.push(['LEGACY', category, date]);
@@ -67,15 +63,6 @@ function site(entries = [], legacy = new Map()) {
 async function leftovers(db) {
   const page = journal(db, 'page');
   return [...await page.records('note_entry'), ...await page.records('legacy')].filter(record => record.draft_owner !== 'page');
-}
-// 和页面一样：同一条一次只做一件事（后台补传、主人删、主人重传）。
-function lockChain() {
-  const chains = new Map();
-  return (key, work) => {
-    const turn = (chains.get(key) || Promise.resolve()).then(() => work());
-    chains.set(key, turn.then(() => {}, () => {}));
-    return turn;
-  };
 }
 function pageIo(db, net, extra = {}) {
   const page = journal(db, 'page');
@@ -107,21 +94,7 @@ test('已有的条：只有全文一模一样（只统一换行符）才删；�
   assert.equal(result.dropped, 1, '只有换行符不同的那份删了');
 });
 
-test('新条：网站上字一模一样才算有；昨天写的不会被今天更长的那条顶掉，补传到今天', async () => {
-  const db = createMemoryDB(), old = journal(db, 'old');
-  const night = draft({draft: '昨晚写的', date: yesterday}), same = draft({draft: '同一天\r\n的字'}), spaced = draft({draft: '1 23'});
-  await old.capture([night, same, spaced]);
-  const net = site([{id: randomUUID(), text: '昨晚写的，今天又补了一句', version: 1}, {id: randomUUID(), text: '同一天\n的字', version: 1},
-    {id: randomUUID(), text: '123', version: 1}]);
-  const result = await clean(db, net);
-  assert.deepEqual(await leftovers(db), []);
-  assert.deepEqual(puts(net).map(([, id, body]) => [id, body.version, body.date, body.text, body.labels]).sort(),
-    [[night.id, 0, today, '昨晚写的', ['生活']], [spaced.id, 0, today, '1 23', ['生活']]].sort());
-  assert.deepEqual(result.uploaded.map(row => row.id).sort(), [night.id, spaced.id].sort());
-  assert.equal(result.dropped, 3);
-});
-
-test('点发送后又改了字：两版都对上才删；只对上一版、字删光了但发送那版没存上，都留着，也不自动传；↻ 两版都另存', async () => {
+test('点发送后又改了字：两版都要在网站上这一条里对上才删（别的条有一样的字不算）；只对上一版、字删光了但发送那版没存上，都留着，也不自动传；↻ 两版都另存', async () => {
   const db = createMemoryDB(), old = journal(db, 'old');
   const both = draft({draft: '乙一', pending: sendOf('甲一'), phase: 'unknown'});
   const landed = draft({draft: '乙二', pending: sendOf('甲二'), phase: 'unknown'});
@@ -136,7 +109,8 @@ test('点发送后又改了字：两版都对上才删；只对上一版、字�
   assert.equal(puts(net).length, 0);
   assert.deepEqual(await statusesLeft(db, result), {[both.id]: {reason: 'twoVersions', open: ['draft', 'sent']},
     [landed.id]: {reason: 'edited', open: ['draft']}, [blank.id]: {reason: 'sent', open: ['draft', 'sent']},
-    [existing.id]: {reason: 'twoVersions', open: ['draft', 'sent']}, ['work:' + yesterday]: {reason: 'legacy', open: ['draft']}});
+    [existing.id]: {reason: 'twoVersions', open: ['draft', 'sent']}, [done.id]: {reason: 'edited', open: ['draft']},
+    ['work:' + yesterday]: {reason: 'legacy', open: ['draft']}});
   const records = (await leftovers(db)).filter(record => record.data.id === both.id);
   const retry = await retryRetainedDraft(pageIo(db, net), records, 'twoVersions');
   assert.equal(retry.dropped, 1);
@@ -171,95 +145,47 @@ test('「待上传」一行一份：同一条、同样的字、同样的标签�
   const id = randomUUID(), copy = (key, labels) => ({key, saved_at: labels.length, data: draft({id, draft: '同样的字', labels})});
   const groups = displayRetainedDrafts([copy('a', ['生活']), copy('b', ['生活', '想法']), copy('c', ['生活'])]);
   assert.deepEqual(groups.map(group => group.records.map(record => record.key).sort()).sort(), [['a', 'c'], ['b']]);
-  assert.ok(groups.every(group => group.lock === 'note:' + id));
 });
 
-test('同样的字只传一份：同一天两个编号、昨天和今天各一份都只传一份；标签不同的各传各的', async () => {
-  const db = createMemoryDB(), old = journal(db, 'old');
-  await old.capture([draft({draft: '同样的字'}), draft({draft: '同样的字'}), draft({draft: '跨日的字', date: yesterday}),
-    draft({draft: '跨日的字'}), draft({draft: '标签不同'}), draft({draft: '标签不同', labels: ['生活', '想法']})]);
-  const net = site(), result = await clean(db, net);
-  assert.deepEqual(await leftovers(db), []);
-  assert.deepEqual(puts(net).map(([, , body]) => body.date + body.text + body.labels.join()).sort(),
-    [today + '同样的字生活', today + '标签不同生活', today + '标签不同生活,想法', today + '跨日的字生活'].sort());
-  assert.equal(result.dropped, 6);
-});
-
-// 同一组（同分类、同字、同标签）的两份新条，编号固定好排先后；日期都是编的。
-const twinIds = ['00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b'];
-const [d15, d16, d17, d18] = ['2030-01-15', '2030-01-16', '2030-01-17', '2030-01-18'];
-async function twins(db, ids = twinIds) {
-  await journal(db, 'old').capture(ids.map(id => draft({id, date: d15, draft: '跨日同样的字'})));
-  const net = site();
-  net.clock.today = d16;
-  return net;
-}
-const onDay = (net, day) => { net.clock.today = day; return {today: day}; };
-
-test('同一组新条：前一份传上了但回信丢了，另一份按它的编号核实到，整组一起清掉，不再传', async () => {
-  const db = createMemoryDB(), net = await twins(db);
-  net.fail.lostAfterPut = offline();
-  await clean(db, net, onDay(net, d16));
-  assert.deepEqual([puts(net).length, net.rows.size, (await leftovers(db)).length], [1, 1, 0]);
-});
-
-test('回信丢了、另一份这轮又读不到网站：隔天再开，按前一份的编号核实到，第二份不再传', async () => {
-  const db = createMemoryDB(), net = await twins(db);
-  net.fail.lostAfterPut = offline();
-  net.after.put = () => { net.fail.read = offline(); };
-  const first = await clean(db, net, onDay(net, d16));
-  assert.deepEqual(Object.values(await reasonsLeft(db, first)), ['offline', 'offline']);
-  Object.assign(net.fail, {lostAfterPut: null, read: null}); net.after.put = null;
-  await clean(db, net, onDay(net, d17));
-  assert.deepEqual([puts(net).length, net.rows.size, (await leftovers(db)).length], [1, 1, 0], '16 日那条就是它，17 日不再多一条');
-});
-
-test('同一组新条一起清时中途退出：先删靠别的编号核实的，能按编号查到的那份最后删，下次照样认得出', async () => {
-  for (const ids of [twinIds, [...twinIds].reverse()]) {
-    const db = createMemoryDB(), net = await twins(db, ids);
-    net.fail.lostAfterPut = offline();
-    net.after.put = () => { net.fail.read = offline(); };
-    await clean(db, net, onDay(net, d16));
-    const landed = [...net.rows.keys()][0];
-    Object.assign(net.fail, {lostAfterPut: null, read: null}); net.after.put = null;
-    let dropped = 0;
-    const page = journal(db, 'page');
-    await clean(db, net, {...onDay(net, d17), active: () => dropped < 1, drop: async list => { const n = await page.dropSnapshots(list); dropped += n; return n; }});
-    assert.deepEqual((await leftovers(db)).map(record => record.data.id), [landed], '剩下的是能按编号查到的那份');
-    await clean(db, net, onDay(net, d18));
-    assert.deepEqual([puts(net).length, net.rows.size, (await leftovers(db)).length], [1, 1, 0]);
+test('同一条有两份备份、核对途中网站上这条被改了或删了：每份都按编号现读一次，两份都留着', async () => {
+  for (const change of ['edit', 'delete']) {
+    const db = createMemoryDB(), id = randomUUID(), at = (owner, time) => createDraftJournal({db, getScope: () => scope, draftOwner: owner,
+      locks: null, now: () => time});
+    // 旧的一份是网站上原来的「甲」，新的一份在它上面改成了「丙」没发出去；先看新的那份。
+    await at('old1', 1).capture([edit('甲', '甲', {id, version: 1, localVersion: 1, dirty: false, phase: 'error'})]);
+    await at('old2', 2).capture([edit('甲', '丙', {id, version: 1, localVersion: 1})]);
+    const net = site([{id, text: '甲', version: 1}]);
+    // 读完第一份，网站上这条在别处被改成「乙」或删了
+    net.after.read = () => {
+      const row = net.rows.get(id);
+      net.rows.set(id, change === 'edit' ? {...row, text: '乙', version: 2} : {...row, deleted: true, version: 2});
+      net.after.read = null;
+    };
+    const result = await clean(db, net);
+    const left = Object.fromEntries((await leftovers(db)).map(record => [record.data.draft, result.statuses.get(record.key)?.reason]));
+    assert.deepEqual(left, {丙: 'edited', 甲: change === 'edit' ? 'changed' : 'deleted'}, change);
+    assert.deepEqual(net.calls, [['GET', id], ['GET', id]], '每份各读一次，不借前一份读到的');
   }
 });
 
-test('同一组新条：前一份没传上（没到网站），另一份这轮先不传；下次传一份，整组一起清掉', async () => {
-  const db = createMemoryDB(), net = await twins(db);
-  net.fail.put = offline();
-  const first = await clean(db, net, onDay(net, d16));
-  assert.deepEqual([puts(net).length, Object.values(await reasonsLeft(db, first)).sort()], [1, ['later', 'offline']]);
-  net.fail.put = null;
-  await clean(db, net, onDay(net, d17));
-  assert.deepEqual([puts(net).length, net.rows.size, (await leftovers(db)).length], [2, 1, 0]);
-});
-
-test('先读了当天列表、后来那条在网站上改了或删了：以按编号读到的为准，不删手机里的原文；别的条也要按编号核实', async () => {
-  for (const change of ['edit', 'delete']) {
-    const db = createMemoryDB(), first = draft({id: '00000000-0000-4000-8000-000000000001', draft: '先处理的新条'});
-    const kept = draft({id: 'ffffffff-ffff-4fff-bfff-ffffffffffff', version: 1, localVersion: 1, serverText: '甲', draft: '甲', dirty: false,
-      phase: 'error'});
-    const other = edit('旧字', '别的条有的字'), otherId = randomUUID();
-    await journal(db, 'old').capture([first, kept, other]);
-    const net = site([{id: kept.id, text: '甲', version: 1}, {id: other.id, text: '旧字'}, {id: otherId, text: '别的条有的字', version: 1}]);
-    // 第一条传的时候（当天列表已经读过了），网站上那两条在别处被改或删
-    net.before.put = id => {
-      if (id !== first.id) return;
-      for (const target of [kept.id, otherId]) {
-        const row = net.rows.get(target);
-        net.rows.set(target, change === 'edit' ? {...row, text: '乙', version: row.version + 1} : {...row, deleted: true, version: row.version + 1});
-      }
-    };
+test('编号不同、字一样的几份各传各的：别的编号、别的日子有一样的字都不算；已有的条也不因此删掉', async () => {
+  const ids = ['00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b'];
+  for (const [first, second] of [ids, [...ids].reverse()]) {
+    const db = createMemoryDB(), other = randomUUID();
+    // 昨天、今天各一份「吃药」，网站上只有昨天另一个编号的「吃药」；今天还有两份同样的字、一份只差空格
+    const night = draft({id: first, date: yesterday, draft: '吃药'}), noon = draft({id: second, draft: '吃药'});
+    const pair = [draft({draft: '同一天\r\n的字'}), draft({draft: '同一天\n的字'})], spaced = draft({draft: '1 23'});
+    const rewrite = edit('旧字', '别的条有的字');
+    await journal(db, 'old').capture([night, noon, ...pair, spaced, rewrite]);
+    const net = site([{id: other, date: yesterday, text: '吃药', version: 1}, {id: randomUUID(), text: '同一天\n的字', version: 1},
+      {id: randomUUID(), text: '123', version: 1}, {id: rewrite.id, text: '旧字'}, {id: randomUUID(), text: '别的条有的字', version: 1}]);
     const result = await clean(db, net);
-    assert.deepEqual(await reasonsLeft(db, result), {[kept.id]: change === 'edit' ? 'changed' : 'deleted', [other.id]: 'edited'}, change);
-    assert.deepEqual(puts(net).map(([, id]) => id), [first.id], change);
+    assert.deepEqual(puts(net).map(([, id, body]) => [id, body.version, body.date, body.text]).sort(), [[night.id, 0, today, '吃药'],
+      [noon.id, 0, today, '吃药'], [pair[0].id, 0, today, '同一天\n的字'], [pair[1].id, 0, today, '同一天\n的字'],
+      [spaced.id, 0, today, '1 23']].sort(), '每份按自己的编号传一次，昨天的也传到今天');
+    assert.deepEqual(await reasonsLeft(db, result), {[rewrite.id]: 'edited'}, '已有的条：别的条有一样的字也不删');
+    assert.deepEqual([net.rows.get(other).text, net.rows.get(other).version], ['吃药', 1], '别的编号不动');
+    assert.equal(result.dropped, 5);
   }
 });
 
@@ -317,40 +243,28 @@ test('一轮从头走到尾、每组只看一次：前面 40 条要主人看的�
   assert.ok([...result.statuses.values()].every(status => status.reason === 'changed'));
   const gets = net.calls.filter(call => call[0] === 'GET').map(call => call[1]);
   assert.deepEqual([gets.length, new Set(gets).size], [41, 41], '每条只问一次');
-  assert.equal(net.calls.filter(call => call[0] === 'DAY').length, 1, '同一天的列表只读一遍');
+  assert.ok(net.calls.every(call => ['GET', 'PUT'].includes(call[0])), '只按编号读、按编号传');
 });
 
-test('主人先删了：后台读完网站回来一笔不传；后台正在传时删除等它传完，传上了就不删', async () => {
-  const db = createMemoryDB(), old = journal(db, 'old'), page = journal(db, 'page'), lock = lockChain();
-  const first = draft({draft: '删除和补传撞上'});
-  await old.capture([first]);
-  const net = site(), day = pause();
-  net.hold.day = day.gate;
-  const seen = await leftovers(db), running = clean(db, net, {lock});
-  await until(() => net.calls.some(call => call[0] === 'DAY'));
-  assert.equal(await lock('note:' + first.id, () => page.dropSnapshots(seen)), 1, '主人删掉了');
-  day.open();
-  const result = await running;
-  assert.deepEqual([puts(net).length, net.rows.size, result.uploaded.length], [0, 0, 0], '删了就一笔都不传');
-  const second = draft({draft: '正在传的时候点删除'});
-  await old.capture([second]);
-  const put = pause(), shown = await leftovers(db);
-  net.hold.put = put.gate;
-  const next = clean(db, net, {lock});
-  await until(() => puts(net).length === 1);
-  let deleted = null;
-  const deleting = lock('note:' + second.id, () => page.dropSnapshots(shown)).then(count => { deleted = count; });
-  await new Promise(resolve => setTimeout(resolve, 5));
-  assert.equal(deleted, null, '删除在等补传');
-  put.open();
-  await next; await deleting;
-  assert.equal(deleted, 0, '已经传上去了，没得删');
-  assert.equal(net.rows.get(second.id).text, '正在传的时候点删除');
-  assert.deepEqual(await leftovers(db), []);
+test('传之前再看一眼手机里这份：读网站的时候它被删了或又变了，就一笔不传', async () => {
+  for (const change of ['delete', 'edit']) {
+    const db = createMemoryDB(), old = journal(db, 'old'), row = draft({draft: '删除和补传撞上'});
+    await old.capture([row]);
+    const net = site(), read = pause(), seen = await leftovers(db);
+    net.hold.read = read.gate;
+    const running = clean(db, net);
+    await until(() => net.calls.length === 1);
+    if (change === 'delete') assert.equal(await journal(db, 'page').dropSnapshots(seen), 1);
+    else await old.capture([{...row, draft: '又多写了几个字'}]);
+    read.open();
+    const result = await running;
+    assert.deepEqual([puts(net).length, net.rows.size, result.uploaded.length], [0, 0, 0], change);
+    assert.deepEqual((await leftovers(db)).map(record => record.data.draft), change === 'delete' ? [] : ['又多写了几个字'], change);
+  }
 });
 
-test('连不上网站、读不到当天列表或传的时候断了：一份不删，下次再看', async () => {
-  for (const broken of ['read', 'day', 'put']) {
+test('连不上网站、传的时候断了：一份不删，下次再看', async () => {
+  for (const broken of ['read', 'put']) {
     const db = createMemoryDB(), old = journal(db, 'old'), row = draft({draft: '断网时的字'});
     await old.capture([row]);
     const net = site();
