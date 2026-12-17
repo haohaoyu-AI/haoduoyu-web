@@ -383,13 +383,20 @@ test('停在复盘页重登，核验暂不可用和换号都保留待存项，�
     await settle();
     assert.equal(app.run('state.page'),'review');
   }
+  app.context.me = {...LOGIN, recordingScope:scope};
+  const draft = 'diaryDraft(diaryDraftOwner(me),"'+date+'")';
+  app.run(draft+'.write({id:"draft-id",version:1,value:"unsent"})');
   await login(scope);
+  assert.equal(app.run('state.diaryPage'),false);
+  assert.equal(app.run(draft+'.load().value'),'unsent');
   verified = 'b'.repeat(64);
   await login(verified);
+  assert.equal(app.run(draft+'.load()'),undefined);
   assert.deepEqual(puts,[]);
   assert.equal(JSON.stringify(await app.run('localCopies.get('+key+')')),JSON.stringify(waits));
   verified = scope;
   await login(scope);
+  assert.equal(app.run(draft+'.load().value'),'unsent');
   assert.deepEqual(puts,[['/daily-scores/'+date,'score-id'],['/diary-titles/'+date,'title-id']]);
   assert.equal((await app.run('localCopies.get('+key+')')).length,0);
 });

@@ -3,13 +3,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import worker from '../dist/server/index.js';
-import {fixture,USERNAME,PASSWORD} from './harness.mjs';
+import {fixture,applyFixtureMigrations,USERNAME,PASSWORD} from './harness.mjs';
 import {digest} from '../src/security.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 
 const YEAR_SECONDS=365*86400;
-async function setup(t) {
-  const app=await fixture(t);
+async function setup(t,options) {
+  const app=await fixture(t,options);
   const owner=(await app.db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
   const env={DB:app.db,SITE_ORIGIN:app.origin,LOGIN_REQUIRED:'1',DAILY_NOTES_OWNER_ID:owner,MEMOS_OWNER_ID:owner,PUBLIC_BUSINESS_USER_ID:owner,
     PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',RECORDING_LIBRARY:'1',DIARY_PAGE:'1',DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex')};
@@ -584,8 +584,8 @@ test('before the login switch is on, background keys already work, so each progr
   assert.equal(early.status,409);assert.equal(early.json.error.code,'LOGIN_NOT_ON');
 });
 
-async function pairedWorkspace(t) {
-  const app=await setup(t),cookie=await app.signIn(),other=randomUUID(),stamp=new Date().toISOString(),date=stamp.slice(0,10);
+async function pairedWorkspace(t,options) {
+  const app=await setup(t,options),cookie=await app.signIn(),other=randomUUID(),stamp=new Date().toISOString(),date=stamp.slice(0,10);
   const token=randomBytes(32).toString('hex'),foreign='matrix_session='+token;
   const insert=(name,row)=>app.db.prepare('INSERT INTO matrix_'+name+' ('+Object.keys(row).join(',')+') VALUES ('+
     Object.keys(row).map(()=>'?').join(',')+')').bind(...Object.values(row));
@@ -777,7 +777,7 @@ test('an orphan bootstrap still counts in either order before and after restore'
 });
 
 test('日记与旧归档分别授权，双用户、撤销、退闸、0034 越界、0035 重复记录都不能借直链读取',async t=>{
-  const {app,cookie,foreign,other}=await pairedWorkspace(t),db=app.db;
+  const {app,cookie,foreign,other}=await pairedWorkspace(t,{migrationCount:35}),db=app.db; // through 0034
   const day=new Date(Date.now()+28800000).toISOString().slice(0,10);
   const call=(path,options={})=>app.call('/api/v1'+path,{cookie,...options});
   const input='/diary-inputs/'+day,flag='/recordings/enabled',old='/drive-archive/diaries/old';
@@ -841,7 +841,20 @@ test('日记与旧归档分别授权，双用户、撤销、退闸、0034 越界
   assert.equal((await call(flag)).json.error.code,'DIARY_UNVERIFIED');
   await deny({},paths);
   await deny({token:service.token},[old]);
-  await db.prepare("CREATE INDEX IF NOT EXISTS matrix_audit_bootstrap ON matrix_audit(action) WHERE action='auth.bootstrap'").run();
+  await add(2897);
+  const draft={text:'private-fixture',version:1,save_id:randomUUID()};
+  const retry=()=>call(input,{method:'PUT',headers,body:draft});
+  for(const result of [await call(flag),await call(input),await retry()]) {
+    assert.equal(result.status,503);
+    assert.equal(result.json.error.code,'DIARY_UNVERIFIED');
+    assert.doesNotMatch(result.text,/private-fixture/);
+  }
+  await applyFixtureMigrations(db,{through:36}); // 原样执行 0035，仍保留 513 和 2897 两条越界记录。
+  assert.equal((await call(flag)).data.diaryScope,me.recordingScope);
+  assert.equal((await call(flag)).data.diaryPage,true);
+  assert.equal((await call(input)).data.version,1);
+  assert.equal((await retry()).data.version,2);
+  assert.equal((await retry()).data.version,2);
   assert.equal((await call(input)).data.text,'private-fixture');
   assert.equal((await call(old)).data.body,'private-fixture');
   await db.prepare("UPDATE matrix_audit SET action='auth.bootstrap',entity_id=? WHERE rowid=513").bind(randomUUID()).run();
