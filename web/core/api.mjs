@@ -89,7 +89,8 @@ function apiFailure(path, response, payload, epoch, identity, suppressAuthRedire
     runtime.diaryUnavailable?.(payload.error?.code === 'DIARY_UNVERIFIED');
   // The site is open to everyone: in that mode a 401 only means "owner-only", so the page stays as it is.
   const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
-  if (response.status === 401 && path !== "/auth/login" && current && (!suppressAuthRedirect || loginNeeded && state.diaryPage && diaryRequest(path)) && !ownerOnly) {
+  if (response.status === 401 && path !== "/auth/login" && current && !ownerOnly &&
+    (!suppressAuthRedirect || loginNeeded && state.diaryPage && diaryRequest(path))) {
     const me = state.me;
     state.me = null;
     closeModal();

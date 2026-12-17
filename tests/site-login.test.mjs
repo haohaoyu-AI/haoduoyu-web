@@ -851,3 +851,48 @@ test('日记与旧归档分别授权，双用户、撤销、退闸、0034 越界
   await db.prepare('DELETE FROM matrix_sessions WHERE user_id=?').bind(app.owner).run();
   await deny({},paths);
 });
+
+test('登录总闸下 MCP 只可按主人身份读写打分、读小标题，不能读私有归档、打字稿和录音',async t=>{
+  const {app,cookie,other,date}=await pairedWorkspace(t);
+  const owner=await app.key(['mcp','owner:'+app.owner]),foreign=await app.key(['mcp','owner:'+other]);
+  const title='/diary-titles/'+date,score='/daily-scores/'+date,read='/daily-scores?date='+date;
+  const seed={title:'synthetic-title',version:0,save_id:randomUUID()};
+  assert.equal((await app.call('/api/v1'+title,{method:'PUT',cookie,headers:page,body:seed})).data.title,seed.title);
+  async function tool(path,{body,key=owner,settings=app.env}={}) {
+    const args={method:body?'PUT':'GET',path,body};
+    const result=await app.call('/mcp',{method:'POST',token:key.token,settings,
+      body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'api_request',arguments:args}}});
+    assert.equal(result.status,200);
+    return result.json.result;
+  }
+  async function allowed(path,options) {
+    const result=await tool(path,options);
+    assert.equal(result.isError,undefined,result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  }
+  const body={score:7,version:0,save_id:randomUUID()};
+  assert.equal((await allowed(read)).version,0);
+  assert.equal((await allowed(score,{body})).score,7);
+  assert.equal((await allowed(score,{body})).version,1);
+  assert.equal((await allowed(read)).score,7);
+  assert.equal((await allowed('/daily-scores?month='+date.slice(0,7))).items[0].score,7);
+  assert.equal((await allowed(title)).title,seed.title);
+  assert.equal((await tool(title,{body:seed})).isError,true);
+  for(const opts of [{key:foreign},{settings:{...app.env,MEMOS_OWNER_ID:other}}]) {
+    for(const path of [read,title,score]) {
+      const result=await tool(path,{...opts,body:path===score?{score:9,version:1,save_id:randomUUID()}:undefined});
+      assert.equal(result.isError,true);
+      assert.doesNotMatch(result.content[0].text,/synthetic-title/);
+    }
+  }
+  assert.equal((await allowed(read)).score,7);
+  for(const path of ['/drive-archive/diaries','/%2e/drive-archive/diaries','/drive-archive/recordings/voice/audio/file',
+    '/diary-inputs/'+date,'/recordings','/recordings/enabled','/recordings/voice/transcript','/recording-sync/jobs']) {
+    for(const settings of [app.env,{...app.env,LOGIN_REQUIRED:'0'}]) {
+      const result=await tool(path,{settings});
+      assert.equal(result.isError,true,path);
+      assert.match(result.content[0].text,/这个接口不对连接器开放/);
+    }
+  }
+  assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_sessions WHERE expires_at<?").bind(new Date(Date.now()+86400000).toISOString()).first()).n,0);
+});

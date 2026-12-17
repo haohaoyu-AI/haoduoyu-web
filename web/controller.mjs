@@ -19,6 +19,7 @@ import { forgetOfflineLogin, getOfflineRuntime, useSavedOfflineIdentity } from "
 import { refreshFutureTodos } from "./pages/unscheduled-todos.mjs";
 import { hasFloatingNoteDraft, loadDailyNotes, notesSyncBusy, paintDailyNotesPage } from "./daily-notes-controller.mjs";
 import { diaryShell, diarySessionReady, mountDiary, refreshDiary } from "./diary-controller.mjs";
+import { restoreMeta } from "./diary-meta.mjs";
 import { allowBook, forgetBook } from "./diary-book.mjs";
 import { localCopies, withinTime } from "./core/local-first.mjs";
 import { siteLoginKeptNotice, siteLoginListenTabs, siteLoginMarkSeen, siteLoginOnAnswer, siteLoginSeen, siteLoginTellTabs, siteLoginVeil }
@@ -392,6 +393,7 @@ function loadRecordingFlag(initEpoch) {
         if (stopped || !active() || controller.signal.aborted) return;
       }
       state.diaryPage = verified;
+      if (verified) void restoreMeta();
       allowBook(verified && flag.diaryArchive === true, verified && flag.diaryScope);
       // 开关可能比首屏晚回来，只更新导航和标签，保留正在输入的文字。
       if (!saved || saved.diaryPage !== state.diaryPage) rememberSession(state.me, { diaryPage: state.diaryPage });

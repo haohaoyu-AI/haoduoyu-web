@@ -28,6 +28,7 @@ import {handleNotionSnapshot} from './notion-snapshot.mjs';
 import {handleDailyNotes,dailyNotesOwner} from './daily-notes.mjs';
 import {memosOwner} from './memos-validation.mjs';
 import {handleDailyScores} from './daily-scores.mjs';
+import {internalRequests,privateDiaryPath} from './lib/internal-requests.mjs';
 import {handleDiaryTitles} from './diary-titles.mjs';
 import {handleMemos} from './memos.mjs';
 import {validateArticleStatusQuery,validateArticleInputComplexity,rethrowArticlePipelineConflict} from './article-pipeline-io.mjs';
@@ -312,7 +313,8 @@ async function handle(request,env,trace) {
   }
   // No app handlers are registered for dispatch-owned sign-in/callback routes.
   if(path.startsWith(prefix+'/')) {
-    const route=path.slice(prefix.length);
+    const route=path.slice(prefix.length),internal=internalRequests.has(request);
+    if(internal&&privateDiaryPath.test(route))throw fail(403,'FORBIDDEN','这个接口不对连接器开放');
     // 维护接口仍核自己的签名。旧公开开关不能授权读取，退回旧登录也不能打开直链。
     const archiveRead=(route==='/drive-archive'||route.startsWith('/drive-archive/'))&&
       !(route==='/drive-archive/sync'&&(method==='GET'||method==='POST')||route==='/drive-archive/sync/v2'&&method==='POST');
@@ -353,7 +355,9 @@ async function handle(request,env,trace) {
       meta&&!signedTitle&&!admitted?.service&&env.DIARY_PAGE==='1'&&env.PUBLIC_BUSINESS_MODE==='1'||
       request.headers.has('X-Diary-Owner')))throw fail(404,'DIARY_CLOSED','日记未开放');
     if(loginRequired(env)&&(archiveRead||input||recording||diaryFlag||meta&&!signedTitle)&&!admitted.service) {
-      const id=admitted.session?.userId;
+      // 只给打分和读小标题核对连接器本次调用的临时会话，不把内部请求当成网页登录。
+      const connector=internal&&meta&&(route.startsWith('/daily-scores')||method==='GET')?await authenticate(storeFor(db),request):null;
+      const id=connector?.kind==='session'?connector.id:admitted.session?.userId;
       if(!id||id!==await diaryOwner(db,env)||request.headers.has('X-Diary-Owner')&&request.headers.get('X-Diary-Owner')!==recordingScope(id))
         throw fail(403,'FORBIDDEN','日记归属未确认');
       if(diaryFlag)env.verifiedDiaryScope=recordingScope(id);

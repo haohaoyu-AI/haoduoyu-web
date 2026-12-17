@@ -357,3 +357,39 @@ test('password forms say post, and the setup link leaves the address bar as soon
     assert.match(html, /至少 11 位/);
   }
 });
+
+test('停在复盘页重登，核验暂不可用和换号都保留待存项，确认同一主人后自动补发一次', async () => {
+  const app = client({page:'review', seen:true}), scope = 'a'.repeat(64), date = '2026-12-17', puts = [];
+  const waits = [[date,{value:7,base:0,saveId:'score-id'},{value:'synthetic',base:0,saveId:'title-id'}]];
+  let verified;
+  app.context.fakeApi = async (path, options = {}) => {
+    if (path === '/recordings/enabled') {
+      if (!verified) throw Object.assign(new Error('unavailable'),{status:503,code:'DIARY_UNVERIFIED'});
+      return {enabled:true,diaryPage:true,diaryScope:verified,diaryArchive:false};
+    }
+    if (options.method === 'PUT') {
+      puts.push([path, options.body.save_id]);
+      return {date,...options.body,version:1};
+    }
+    return {date,version:0,score:null,title:''};
+  };
+  app.run('api=fakeApi; state.page="review"; paintDiaryEntrance=()=>{}; recordingLibraryHooks=()=>({flushVoices:async()=>{}})');
+  const key = JSON.stringify('diary-pending/'+scope);
+  await app.run('localCopies.put('+key+','+JSON.stringify(waits)+')');
+  async function login(recordingScope) {
+    app.context.me = {...LOGIN, recordingScope};
+    await app.run('state.me=me; loadRecordingFlag(++runtime.sessionEpoch)');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await settle();
+    assert.equal(app.run('state.page'),'review');
+  }
+  await login(scope);
+  verified = 'b'.repeat(64);
+  await login(verified);
+  assert.deepEqual(puts,[]);
+  assert.equal(JSON.stringify(await app.run('localCopies.get('+key+')')),JSON.stringify(waits));
+  verified = scope;
+  await login(scope);
+  assert.deepEqual(puts,[['/daily-scores/'+date,'score-id'],['/diary-titles/'+date,'title-id']]);
+  assert.equal((await app.run('localCopies.get('+key+')')).length,0);
+});

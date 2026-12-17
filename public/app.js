@@ -7148,7 +7148,7 @@ function apiFailure(path, response, payload, epoch, identity6, suppressAuthRedir
   if (current4 && state.me?.login && (["DIARY_UNVERIFIED", "DIARY_CLOSED"].includes(payload.error?.code) || (response.status === 403 || payload.error?.code === "CONFIGURATION") && diaryRequest(path)))
     runtime.diaryUnavailable?.(payload.error?.code === "DIARY_UNVERIFIED");
   const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
-  if (response.status === 401 && path !== "/auth/login" && current4 && (!suppressAuthRedirect || loginNeeded && state.diaryPage && diaryRequest(path)) && !ownerOnly) {
+  if (response.status === 401 && path !== "/auth/login" && current4 && !ownerOnly && (!suppressAuthRedirect || loginNeeded && state.diaryPage && diaryRequest(path))) {
     const me = state.me;
     state.me = null;
     closeModal();
@@ -29201,6 +29201,7 @@ function loadRecordingFlag(initEpoch) {
         if (stopped || !active6() || controller.signal.aborted) return;
       }
       state.diaryPage = verified;
+      if (verified) void restoreMeta();
       allowBook(verified && flag.diaryArchive === true, verified && flag.diaryScope);
       if (!saved || saved.diaryPage !== state.diaryPage) rememberSession(state.me, { diaryPage: state.diaryPage });
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
@@ -29457,6 +29458,7 @@ var init_controller = __esm({
     init_unscheduled_todos();
     init_daily_notes_controller();
     init_diary_controller();
+    init_diary_meta();
     init_diary_book();
     init_local_first();
     init_site_login_local();
