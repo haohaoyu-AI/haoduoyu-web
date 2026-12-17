@@ -18,3 +18,17 @@ export async function frontendSource({initialize = false} = {}) {
   }\n`;
   return source.replace(/init\(\);\s*$/, '') + aliases + (initialize ? 'init();\n' : '');
 }
+// 内容复盘一次读完（GET /review/bundle）在假网站里的样子：照真网站，把原来那一类一页页的假答案从第一页接到最后一页。
+// 在 VM 里先跑这一段，假的 apiNetwork 碰到 /review/bundle 就用 globalThis.__bundled(path, 原来的假答案) 回答。
+export const reviewBundleFake = `globalThis.__bundled=(path,answer)=>{
+  const query=new URL('http://fake'+path).searchParams,resources={};let read_revision;
+  for(const name of query.get('resources').split(',')){
+    const base='/review/'+name+'?'+(name==='playbooks'?'':'account='+encodeURIComponent(query.get('account'))+'&'),items=[];
+    for(let offset=0;;offset+=100){
+      const page=answer(base+'offset='+offset);items.push(...page.items);read_revision??=page.read_revision;
+      if(!page.has_more)break;
+    }
+    resources[name]=items;
+  }
+  return {read_revision:read_revision??0,resources};
+};`;

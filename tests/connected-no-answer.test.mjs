@@ -122,8 +122,9 @@ test('账号列表一直不回应：日记页照样先出来，身份一核实�
   assert.deepEqual([app.context.painted.length,app.context.errors.length],[1,0],'页面没有重画，也没变成打不开');
 });
 
+// 用得到账号列表的页（设置）；内容复盘 2026-12-17 起不等账号列表，见下面「账号列表报错」。
 test('从没存过账号的新手机照旧等，不会 10 秒就报打不开',async()=>{
-  const app=page({href:'http://localhost/?page=review'});let answer;
+  const app=page({href:'http://localhost/?page=settings'});let answer;
   app.context.fakeApi=async path=>path==='/auth/me'?me:path==='/recordings/enabled'?{enabled:true,diaryPage:true}:
     new Promise(resolve=>{answer=resolve;});
   app.run('api=fakeApi');
@@ -179,11 +180,12 @@ test('账号列表报错：身份已核实就留着当前页面，正在打的�
     assert.deepEqual([app.context.painted.length,app.context.errors.length],[1,0]);
     assert.equal(app.run('state.accounts.length'),accounts.length);
   }
-  for(const [opened,result] of [['review',[0,1]],['todos',[1,0]],['notes',[1,0]]]) {
+  // 内容复盘也用不到账号列表（2026-12-17 起第一次打开不等它）；用得到它的页面（比如设置）照旧报打不开。
+  for(const [opened,result] of [['settings',[0,1]],['review',[1,0]],['todos',[1,0]],['notes',[1,0]]]) {
     const fresh=page({href:'http://localhost/?page='+opened});
     fresh.context.fakeApi=async path=>{if(path==='/auth/me')return me;if(path==='/recordings/enabled')return flagOn();throw refused(503);};
     fresh.run('api=fakeApi');await fresh.run('init()');
-    assert.deepEqual([fresh.context.painted.length,fresh.context.errors.length],result,'待办和碎碎念用不到账号列表，不等它');
+    assert.deepEqual([fresh.context.painted.length,fresh.context.errors.length],result,opened+'：待办、碎碎念、内容复盘用不到账号列表，不等它');
   }
   const out=page({saved});
   out.context.fakeApi=async path=>{if(path==='/auth/me')return me;if(path==='/recordings/enabled')return flagOn();throw refused(401);};
