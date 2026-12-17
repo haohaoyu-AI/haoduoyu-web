@@ -5,7 +5,7 @@ import {e, icon, sortButton, tipAttrs} from '../core/dom.mjs';
 import {shiftDate} from '../diary-data.mjs';
 import {diaryHeading,diaryText} from '../diary-text.mjs';
 import {diarySegments, voiceTime} from '../diary-segments.mjs';
-import {cleanSections, isVoiceSegment, segmentText, voiceKey} from '../../shared/diary-voice.mjs';
+import {cleanSections, isVoiceSegment, segmentText, voiceKey, writtenVoice} from '../../shared/diary-voice.mjs';
 import {canPlay, recordingMessage, sourceOf} from '../drive-recordings.mjs';
 import {editableVoice} from '../diary-editor.mjs';
 
@@ -76,12 +76,14 @@ export function metaLine(date, meta, {scoring, titling}) {
 function dateCell(date, label) {
   return `<span class="d"><b>${Number(date.slice(8))}</b><small>${label || week(date)}</small></span>`;
 }
+// 这天有录音（得到大脑的语音速记、网站录的日记录音）：标题后面一个小话筒，点进去能听。
+const djVoiceMark = `<i class="dj-mic" role="img" aria-label="有录音">${icon('mic',14)}</i>`;
 function dayRow(item) {
   if (!item.date) return hit(item,'');
   const title = item.title, score = item.score;
   const text = item.waiting ? '正在读…' : item.missing ? '还没存到手机里' : item.preview;
   return `<button class="dj-day" ${openEntry(item)}>${dateCell(item.date)}
-    <span class="c"><span class="t"><b${title ? '' : ' class="no"'}>${e(title || '无标题')}</b>${item.wait ? waitMark : ''}
+    <span class="c"><span class="t"><b${title ? '' : ' class="no"'}>${e(title || '无标题')}</b>${item.wait ? waitMark : ''}${item.voice ? djVoiceMark : ''}
       ${score == null ? '' : `<em>${e(score)} 分</em>`}</span>
       ${text ? `<span class="p">${e(text)}</span>` : ''}</span></button>`;
 }
@@ -189,6 +191,26 @@ const voiceSource = item => ({app:'手机 App', web:'网页', desktop:'桌面端
 const startMs = item => typeof item.started_at === 'number' ? item.started_at : Date.parse(item.started_at || '') || 0;
 const plainTime = time => time.slice(0,5);
 
+// ---- 归档里的旧录音（得到大脑的语音速记）：写进这天日记的认出来挂原声，没写的单独一段 ----
+// 认法见 shared/diary-voice.mjs 的 writtenVoice（原文或整理稿一半以上在正文里找得到），网站排整理也用它。
+const voiceTexts = item => [item.transcript, item.organized].filter(text => typeof text === 'string' && text.trim());
+// 网站给了原文这一栏（text=1）才算知道写没写过。旧网站没给的，照旧只挂原声。
+const archiveText = item => item.id.startsWith('archive:') && Object.hasOwn(item, 'transcript');
+// 一天只认一次：重画、放录音都不重算。按日记那几篇的编号、指纹和这条录音记着。
+const writtenMemo = new WeakMap();
+function writtenSegment(item, segments, sign) {
+  if (writtenMemo.get(item)?.sign !== sign) writtenMemo.set(item, {sign, at:writtenVoice(voiceTexts(item), segments.map(segmentText))});
+  return segments[writtenMemo.get(item).at];
+}
+// 没写进日记的旧录音：单独一段，有整理版显示整理版（原文折在「原文」里），没有就显示原文。只读，不能改字。
+function archiveSegment(item, index) {
+  const text = (item.transcript || item.organized || '').trim();
+  const segment = {time:'', meta:['录音 · ' + voiceSource(item)], blocks:text ? text.split(/\n\s*\n/).map(line => ({text:line})) : [],
+    extra:'', voice:index, edit:'', plays:[]};
+  const summary = item.voice_summary, key = summary?.key && item.transcript ? voiceKey(item.transcript) : '';
+  return key && key === summary.key ? summed(segment, summary.sections, key) : segment;
+}
+
 /** 把这一天的正文、录音、打字稿排成一段一段。plays 是这段旁边要放的原声（data.recordings 里的序号）。 */
 export function daySegments(data, now) {
   const {entries = [], recordings = [], input} = data;
@@ -200,8 +222,22 @@ export function daySegments(data, now) {
     const segments = state ? [{time:'', meta:[], blocks:[], extra:state}] : withVoices(diarySegments(entry.body, title), entry.voices);
     parts.push({entry, title, segments});
   }
+  // 旧录音写没写进日记，要等这天的正文都到手再认，免得正文还在路上时先单列一遍、读完又收回去。
+  const written = new Map(), settled = entries.every(entry => !entry.waiting);
+  const entrySegments = parts.flatMap(part => part.segments);
+  const sign = entries.map(entry => entry.id + ':' + (entry.mark ?? '') + ':' + (entry.body?.length ?? '-')).join('|');
+  recordings.forEach((item, index) => {
+    if (settled && archiveText(item) && voiceTexts(item).length) {
+      const segment = writtenSegment(item, entrySegments, sign);
+      if (segment) written.set(index, segment);
+    }
+  });
   const voices = [];
   recordings.forEach((item, index) => {
+    if (archiveText(item)) {
+      if (settled && !written.has(index)) voices.push({start:Number.MAX_SAFE_INTEGER, index, segment:archiveSegment(item, index)});
+      return;
+    }
     if (!voiceShown(item, entries, now)) return;
     const busy = item.status === 'transcribing' || item.status === 'recording';
     const text = busy ? '' : item.transcript || item.preview || '';
@@ -218,11 +254,11 @@ export function daySegments(data, now) {
   const loose = voices.map(row => row.segment);
   if (input?.text?.trim()) loose.push({time:'', meta:['打字写的'], blocks:input.text.trim().split(/\n\s*\n/).map(line => ({text:line})), edit:'type', plays:[]});
   if (loose.length) parts.push({entry:null, title:'', segments:loose});
-  // 原声放到对应那段旁边：自己那段 → 时间对得上的那段 → 这天第一段。
+  // 原声放到对应那段旁边：自己那段（旧录音写进日记的，就是写着它的那段） → 时间对得上的那段 → 这天第一段。
   const all = parts.flatMap(part => part.segments);
   recordings.forEach((item, index) => {
-    if (!canPlay(item)) return;
-    const own = all.find(segment => segment.voice === index);
+    if (!canPlay(item) || archiveText(item) && !settled) return;
+    const own = all.find(segment => segment.voice === index) || written.get(index);
     const time = startMs(item) ? voiceTime({started_at:startMs(item)}) : (item.title || '').match(/\d{1,2}:\d{2}/)?.[0]?.padStart(5,'0');
     const target = own || (time && all.find(segment => segment.time && plainTime(segment.time) === time)) || all[0];
     if (target) (target.plays ||= []).push(index);
