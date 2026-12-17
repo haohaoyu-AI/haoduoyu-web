@@ -183,6 +183,19 @@ test('同样的字只传一份：同一天两个编号、昨天和今天各一�
   assert.equal(result.dropped, 6);
 });
 
+test('同样的字前一份没传成、不知道传没传成：另一份这轮先不传，下次看到网站上有了就都清掉', async () => {
+  const db = createMemoryDB(), old = journal(db, 'old');
+  await old.capture([draft({draft: '回信丢了的同样的字'}), draft({draft: '回信丢了的同样的字'})]);
+  const net = site();
+  net.fail.lostAfterPut = offline();
+  const first = await clean(db, net);
+  assert.equal(puts(net).length, 1, '另一份这轮没传');
+  assert.deepEqual(Object.values(await reasonsLeft(db, first)).sort(), ['later', 'offline']);
+  net.fail.lostAfterPut = null;
+  await clean(db, net);
+  assert.deepEqual([puts(net).length, (await leftovers(db)).length, net.rows.size], [1, 0, 1]);
+});
+
 test('点 ↻ 时撞上别处刚写的：重读原编号，一模一样就算存上；不一样就留着，绝不另存到今天', async () => {
   for (const [other, kept] of [['手机上的版本', false], ['别处写的别的字', true]]) {
     const db = createMemoryDB(), old = journal(db, 'old'), row = edit('原文', '手机上的版本');

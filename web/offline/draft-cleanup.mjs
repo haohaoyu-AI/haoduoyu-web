@@ -76,7 +76,8 @@ function createDraftRun(io) {
     const list = days.has(dayKey(value.category, value.date)) ? await days.get(dayKey(value.category, value.date)) : null;
     if (list?.value) list.value = {...list.value, entries: [...(list.value.entries || []).filter(entry => entry?.id !== value.id), value]};
   }
-  return {io, day, remember, statuses: new Map(), uploaded: [], dropped: 0};
+  // 这一轮试过的字（分类、全文、标签）：前一份没传成或不知道传没传成，同样的另一份这轮先不传，下次再看。
+  return {io, day, remember, tried: new Set(), statuses: new Map(), uploaded: [], dropped: 0};
 }
 // 这一版的字网站上有没有：同一条，或同一天同分类的别的条（新条还要看今天，补传都传到今天）。读不到返回 null。
 async function draftOnSite(run, row, version, server) {
@@ -184,6 +185,9 @@ async function settleDraftNote(run, key, records) {
     const verdict = await assessDraft(run, record, entry);
     if (verdict.drop) { await draftDropLocked(run, key, [record]); continue; }
     if (!verdict.auto) { run.statuses.set(record.key, draftStatus(verdict)); continue; }
+    const sign = JSON.stringify([record.data.category, verdict.versions[0].text, draftLabelsKey(record.data.labels)]);
+    if (run.tried.has(sign)) { run.statuses.set(record.key, draftStatus({...verdict, reason: 'later'})); continue; }
+    run.tried.add(sign);
     // 传之前再看一眼：主人刚在这里删了这份，或它变过，就不传了。
     const result = await io.lock(key, async () => {
       if (!io.active() || !await io.current([record])) return {gone: true};

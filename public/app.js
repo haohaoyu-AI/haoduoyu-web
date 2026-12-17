@@ -20252,7 +20252,7 @@ function createDraftRun(io) {
     const list2 = days2.has(dayKey2(value.category, value.date)) ? await days2.get(dayKey2(value.category, value.date)) : null;
     if (list2?.value) list2.value = { ...list2.value, entries: [...(list2.value.entries || []).filter((entry) => entry?.id !== value.id), value] };
   }
-  return { io, day: day11, remember, statuses: /* @__PURE__ */ new Map(), uploaded: [], dropped: 0 };
+  return { io, day: day11, remember, tried: /* @__PURE__ */ new Set(), statuses: /* @__PURE__ */ new Map(), uploaded: [], dropped: 0 };
 }
 async function draftOnSite(run, row, version2, server) {
   if (server && server.deleted !== true && draftText(server.text) === version2.text && draftLabelsOk(row, server)) return true;
@@ -20355,6 +20355,12 @@ async function settleDraftNote(run, key, records) {
       run.statuses.set(record.key, draftStatus(verdict));
       continue;
     }
+    const sign = JSON.stringify([record.data.category, verdict.versions[0].text, draftLabelsKey(record.data.labels)]);
+    if (run.tried.has(sign)) {
+      run.statuses.set(record.key, draftStatus({ ...verdict, reason: "later" }));
+      continue;
+    }
+    run.tried.add(sign);
     const result = await io.lock(key, async () => {
       if (!io.active() || !await io.current([record])) return { gone: true };
       const done3 = await draftCreate(io, record.data, verdict.versions[0]);
