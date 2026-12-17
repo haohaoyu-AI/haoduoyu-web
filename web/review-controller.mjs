@@ -162,34 +162,44 @@ async function readReviewBundle(read, names, selectedAccount, options) {
     return [name, {items:found.items, read_revision:answer.read_revision, foreignIds:found.foreignIds}];
   }));
 }
-/** 两组同时取。手册以外那组先到、手册还在路上时交给 first（页面什么都还没摆着时先画）；手册照旧可以借上一个号读过的。 */
+// 一次读完不成：旧版网站回 404、出错 5xx（比如超了免费版的计算时间）、网关塞回来的页面。
+const reviewBundleBroken = error => error?.status === 404 || error?.status >= 500 || error?.notFromSite === true;
+/** 一组资料：能一次读完就一次读完；不成就只把这一组按原来一页页读，另一组读到的照用（这次打开以后都不再先碰一次读完）。 */
+async function readReviewGroup(read, names, selectedAccount, current, options) {
+  if (!reviewBundleMissing) {
+    try { return await readReviewBundle(read, names, selectedAccount, options); }
+    catch (error) { if (!reviewBundleBroken(error)) throw error; reviewBundleMissing = true; }
+    if (!current()) return null;
+  }
+  const lists = await Promise.all(names.map(name => readReviewCollection(read, name, selectedAccount, current)));
+  return lists.includes(null) ? null : Object.fromEntries(names.map((name, index) => [name, lists[index]]));
+}
+/** 两组同时取。手册以外那组先到、手册还在路上时交给 first（页面什么都还没摆着时先画）；手册照旧可以借上一个号读过的。
+ * 最后照旧核对两组是同一个修改号，对不上才整份重读。 */
 async function readReviewBundles(read, selectedAccount, current, {playbooks: peer, revisionNow} = {}, first) {
-  const main = readReviewBundle(read, REVIEW_MAIN_RESOURCES, selectedAccount);
-  const fetchBooks = () => readReviewBundle(read, ['playbooks'], selectedAccount, {priority:'low'});
+  const main = readReviewGroup(read, REVIEW_MAIN_RESOURCES, selectedAccount, current);
+  const fetchBooks = () => readReviewGroup(read, ['playbooks'], selectedAccount, current, {priority:'low'});
   const books = peer ? Promise.resolve().then(() => revisionNow?.()).catch(() => undefined).then(now => now !== undefined &&
     now === peer.read_revision ? {playbooks:{items:[...peer.items],read_revision:peer.read_revision,foreignIds:new Set()}} : fetchBooks()) : fetchBooks();
   let booksIn = false;
   books.then(() => { booksIn = true; }, () => {});
   const lists = await main;
-  if (!current()) return null;
+  if (!current() || !lists) return null;
   if (!booksIn) first?.(lists);
   const more = await books;
-  if (!current()) return null;
+  if (!current() || !more) return null;
   return assembleReviewData(resources.map(name => (name === 'playbooks' ? more : lists)[name]));
 }
-/** 打开内容复盘时读资料：一次读完；对不上同一个修改号时和原来一样整份重读（借用的手册对不上多给一次）。网站上没有一次读完就一页页读。 */
+/** 打开内容复盘时读资料：两组一次读完（哪组不成就那组一页页读）；对不上同一个修改号时和原来一样整份重读（借用的手册对不上多给一次）。 */
 export async function readReviewDataOnce(read, selectedAccount, current = () => true, options = {}, first) {
   const tries = options.playbooks ? 3 : 2;
-  for (let attempt = 0; attempt < tries && !reviewBundleMissing; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     try { return await readReviewBundles(read, selectedAccount, current, attempt ? {} : options, first); }
     catch (error) {
       if (!current()) return null;
-      // 旧版网站回 404；一次读完出错（5xx，比如超了免费版的计算时间）也退回一页页读，不比原来差。
-      if (error.status === 404 || error.status >= 500 || error.notFromSite) { reviewBundleMissing = true; break; }
-      if (error.code !== 'READ_REVISION_CHANGED' || attempt === tries - 1) throw error;
+      if (error.code !== 'READ_REVISION_CHANGED' || attempt >= tries - 1) throw error;
     }
   }
-  return readContentReviewDataWithRetry(read, selectedAccount, current, options);
 }
 /** 手册以外那组合成的一份（手册先空着），合不上就不先画。 */
 function reviewPartData(lists) {
@@ -375,12 +385,14 @@ export async function loadContentReview(context) {
     Boolean(root());
   const sameLogin = () => epoch === runtime.sessionEpoch && (state.me?.id || '') === me;
   // 内容复盘谁都能读：不等身份核实完就去读。核实出来换了人，页面会重开，这次读到的就作废。
-  // 第一次打开时核实身份那会儿先要的（prefetchContentReview）：同一个地址就接着用，没读到就照常再读。
+  // 第一次打开时核实身份那会儿先要的（prefetchContentReview）：同一个地址就接着用。没读到时，只有身份核实前被拒（401）、
+  // 被取消、网络一时不通才再读一次；网站不能一次读完（404、5xx）就交给退回一页页读，不再碰它。
   const early = reviewEarly?.epoch === runtime.sessionEpoch ? reviewEarly.reads : null; reviewEarly = null;
   const send = (path, options) => apiNetwork(path,{beforeSession:true,...options,...(context ? {context} : {})});
+  const again = error => error?.status === 401 || error?.name === 'AbortError' || error?.code === 'NETWORK_UNAVAILABLE';
   const read = (path, options) => {
     const asked = early?.get(path); early?.delete(path);
-    return asked ? asked.catch(() => send(path, options)) : send(path, options);
+    return asked ? asked.catch(error => again(error) ? send(path, options) : Promise.reject(error)) : send(path, options);
   };
   // 全站修改号：每次保存都会加一，号没变就说明什么都没改。只读一行，很省。
   const revisionNow = () => read('/sync-marker').then(answer => Number.isSafeInteger(answer?.revision) ? answer.revision : undefined);

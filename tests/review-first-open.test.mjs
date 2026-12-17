@@ -26,7 +26,7 @@ function client() {
   nodes.set('#content-review', run('globalThis.__root'));
   // 假网站：一页页的答案；一次读完照它拼（frontend-client.mjs）。__hold 住的请求等 release()，__fail 的那一类读不到。
   run(`globalThis.__seen=[]; globalThis.__opts=[]; globalThis.__hold=()=>false; globalThis.__fail=()=>false; globalThis.__noBundle=false;
-    globalThis.__down=()=>false; globalThis.__waiting=[];
+    globalThis.__down=()=>false; globalThis.__unauth=()=>false; globalThis.__waiting=[];
     ${reviewBundleFake}
     globalThis.__answer=path=>{
       if(path==='/sync-marker') return {revision:1};
@@ -43,6 +43,7 @@ function client() {
       if(!path.startsWith('/review/bundle?')) return globalThis.__answer(path);
       if(globalThis.__noBundle) throw Object.assign(new Error('内容复盘接口不存在'),{status:404,code:'NOT_FOUND'});
       if(globalThis.__down(path)) throw Object.assign(new Error('网站一时出错'),{status:503});
+      if(globalThis.__unauth(path)) throw Object.assign(new Error('请先登录'),{status:401,code:'UNAUTHORIZED'});
       return globalThis.__bundled(path,globalThis.__answer);
     };
     apiNetwork=(path,o={})=>{ path=String(path); globalThis.__seen.push(path); globalThis.__opts.push(o);
@@ -57,6 +58,8 @@ function client() {
   return {run, release, reopen, html:() => nodes.get('#content-review').innerHTML};
 }
 // 看一眼「规则」栏画出来什么样（画完换回原来那栏）。
+const bundleReads = "globalThis.__seen.filter(path=>path.startsWith('/review/bundle?'))";
+const pageReads = kind => `globalThis.__seen.filter(path=>path.startsWith('/review/${kind}?'))`;
 const rulesTab = `(()=>{ const was=vm.secondary; vm.secondary='rules'; paintContentReviewPage(); const html=globalThis.__root.innerHTML;
   vm.secondary=was; paintContentReviewPage(); return html; })()`;
 
@@ -127,13 +130,13 @@ test('一次读完出错（5xx，比如超了计算时间）：退回一页页�
   assert.doesNotMatch(c.html(), /内容复盘读取失败/);
   assert.match(c.run(rulesTab), /合成规则一/);
   assert.ok(c.run('globalThis.__seen').some(path => path.startsWith('/review/playbooks?')));
+  assert.equal(c.run(bundleReads).length, 2, 'each group touched the bundle once');
   c.run("globalThis.__seen=[]");
   await c.run('switchReviewAccount("Z极客")');
   await tick();
   assert.equal(c.run('globalThis.__seen').some(path => path.startsWith('/review/bundle')), false);
 });
 
-const bundleReads = "globalThis.__seen.filter(path=>path.startsWith('/review/bundle?'))";
 test('手机里什么都没存的第一次打开：核实身份那会儿先要的两组，页面开出来接着用，不再重读', async () => {
   const c = client();
   c.run("state.me=null; globalThis.__hold=path=>path.startsWith('/review/bundle?')");
@@ -150,15 +153,16 @@ test('手机里什么都没存的第一次打开：核实身份那会儿先要�
   assert.match(c.run(rulesTab), /合成规则一/);
 });
 
-test('先要的读不到就照常再读；换了一次登录（重开）先要的就作废', async () => {
+test('先要的在身份核实前被拒（401）就照常再读一次；换了一次登录（重开）先要的就作废', async () => {
   const c = client();
-  c.run("globalThis.__down=path=>path.startsWith('/review/bundle?')");
+  c.run("globalThis.__unauth=path=>path.startsWith('/review/bundle?')");
   await c.run('prefetchContentReview()');
   await tick();
-  c.run('globalThis.__down=()=>false');
+  c.run('globalThis.__unauth=()=>false');
   await c.run('loadContentReview(beginPageRequests())');
   await tick();
   assert.equal(c.run(bundleReads).length, 4, 'both asked again: ' + c.run(bundleReads).join(' '));
+  assert.equal(c.run(pageReads('articles')).length, 0);
   assert.match(c.run(rulesTab), /合成规则一/);
   const d = client();
   d.run("globalThis.__hold=path=>path.startsWith('/review/bundle?')");
@@ -168,6 +172,54 @@ test('先要的读不到就照常再读；换了一次登录（重开）先要�
   await tick();
   assert.equal(d.run(bundleReads).length, 4, 'a new login reads for itself');
   assert.match(d.html(), /合成标题甲/);
+});
+
+test('先要的就碰上网站一直不能一次读完（404、503）：每组只碰一次，不再重发，直接一页页读全', async () => {
+  for (const broken of ['globalThis.__noBundle=true', "globalThis.__down=path=>path.startsWith('/review/bundle?')"]) {
+    const c = client();
+    c.run(broken);
+    await c.run('prefetchContentReview()');
+    await tick();
+    await c.run('loadContentReview(beginPageRequests())');
+    await tick();
+    assert.equal(c.run(bundleReads).length, 2, broken + ': ' + c.run(bundleReads).join(' '));
+    assert.equal(c.run(pageReads('articles')).length, 1);
+    assert.equal(c.run(pageReads('playbooks')).length, 1);
+    assert.match(c.html(), /合成标题甲/);
+    assert.match(c.run(rulesTab), /合成规则一/);
+  }
+});
+
+test('只有一组一次读完出错：只把那一组一页页读，另一组读到的照用，合起来照样核对修改号', async () => {
+  const books = client();
+  books.run("globalThis.__down=path=>path.endsWith('resources=playbooks')");
+  await books.run('loadContentReview(beginPageRequests())');
+  await tick();
+  assert.equal(books.run(bundleReads).length, 2);
+  assert.equal(books.run(pageReads('playbooks')).length, 1);
+  for (const kind of ['articles','snapshots','reports','benchmark-accounts','notes','prompts/current'])
+    assert.equal(books.run(pageReads(kind)).length, 0, 'the main group is not read again: ' + kind);
+  assert.match(books.html(), /合成标题甲/);
+  assert.match(books.run(rulesTab), /合成规则一/);
+  assert.equal(books.run('vm.stale'), false);
+  const main = client();
+  main.run("globalThis.__down=path=>path.startsWith('/review/bundle?') && !path.endsWith('resources=playbooks')");
+  await main.run('loadContentReview(beginPageRequests())');
+  await tick();
+  assert.equal(main.run(bundleReads).length, 2);
+  assert.equal(main.run(pageReads('articles')).length, 1);
+  assert.equal(main.run(pageReads('playbooks')).length, 0, 'the playbooks are not read again');
+  assert.match(main.html(), /合成标题甲/);
+  assert.match(main.run(rulesTab), /合成规则一/);
+  // 一页页读的那组和一次读完的那组修改号对不上：整份重读（这时都一页页读），不拿对不上的拼。
+  const mixed = client();
+  mixed.run("globalThis.__down=path=>path.endsWith('resources=playbooks'); globalThis.__answerWas=globalThis.__answer;" +
+    "globalThis.__answer=path=>{ const answer=globalThis.__answerWas(path); return path.startsWith('/review/playbooks?') && !globalThis.__bumped ?" +
+    " (globalThis.__bumped=true, {...answer, read_revision:2}) : answer; }");
+  await mixed.run('loadContentReview(beginPageRequests())');
+  await tick();
+  assert.ok(mixed.run(pageReads('articles')).length >= 1, 'read again in full after the numbers disagreed');
+  assert.match(mixed.run(rulesTab), /合成规则一/);
 });
 
 test('身份还没核实完：内容复盘的读取（beforeSession）马上发出，其余的照旧等；这时读到 401 不当成登录失效', async () => {

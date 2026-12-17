@@ -18,8 +18,8 @@ function fixture(t) {
   const counter={queries:0};
   const db={prepare(text){let values=[];return {
     bind(...args){assert.ok(args.length<=100,`D1 bind parameter limit exceeded: ${args.length}`);values=args;return this;},
-    async first(){counter.queries++;return sql.prepare(text).get(...values)||null;},
-    async all(){counter.queries++;return {results:sql.prepare(text).all(...values)};},
+    async first(){counter.queries++;counter.texts?.push(text);return sql.prepare(text).get(...values)||null;},
+    async all(){counter.queries++;counter.texts?.push(text);return {results:sql.prepare(text).all(...values)};},
     async run(){counter.queries++;const result=sql.prepare(text).run(...values);return {meta:{changes:Number(result.changes)}};}};},
   async batch(statements){sql.exec('BEGIN');try{for(const statement of statements)await statement.run();sql.exec('COMMIT');}catch(error){sql.exec('ROLLBACK');throw error;}}};
   const owner=randomUUID(),token=randomBytes(32).toString('hex'),origin='http://localhost';
@@ -138,16 +138,29 @@ test('review bundle returns only the asked kinds, in the asked order, and change
   assert.equal(app.sql.prepare('SELECT revision FROM matrix_control WHERE id=1').get().revision,answer.data.read_revision);
 });
 
+// 按网页真实的两组量：手册以外八类一起、手册单独。分开数读修改号、认身份，和真正取资料的查询。
+const queryKinds=texts=>{
+  const kinds={revision:0,identity:0,data:0};
+  for(const text of texts)kinds[/FROM matrix_control\b/.test(text)?'revision':/FROM (?:matrix_users|matrix_sessions|matrix_api_keys)\b/.test(text)?'identity':'data']++;
+  return kinds;
+};
 test('review bundle query count stays the same however many records there are',async t=>{
   const small=fixture(t);seed(small,{articles:12,benchmarkArticles:10});
   const large=fixture(t);seed(large,{articles:400,benchmarkArticles:700});
-  const counts=[];
-  for(const app of [small,large])for(const resources of [['articles','snapshots','reports'],['benchmark-accounts','benchmark-articles','notes','account-health',
-    'prompts/current'],['playbooks']]) {
-    app.counter.queries=0;assert.equal((await bundle(app,'V字',resources)).status,200);counts.push(app.counter.queries);
+  const groups=[REVIEW_BUNDLE_RESOURCES.filter(kind=>kind!=='playbooks'),['playbooks']],counts=[];
+  for(const app of [small,large])for(const resources of groups) {
+    app.counter.texts=[];assert.equal((await bundle(app,'V字',resources)).status,200);counts.push(queryKinds(app.counter.texts));
   }
-  assert.deepEqual(counts.slice(3),counts.slice(0,3));
-  assert.ok(counts.every(count=>count<=12),'well under the 50 queries a free-plan request may make: '+counts);
+  assert.deepEqual(counts.slice(2),counts.slice(0,2),'the same for 12 or 400 articles: '+JSON.stringify(counts));
+  const [main,books]=counts;
+  // 修改号：前后各读一次（正式站的 Worker 把前一次带进来，只多读后一次）。认身份：公开访问时查一下内容复盘的主人在不在。
+  assert.deepEqual([main.revision,books.revision],[2,2]);
+  assert.deepEqual([main.identity,books.identity],[1,1]);
+  // 取资料：手册以外八类 11 次（文章、用过的那几版手册规则、快照、报告、对标号、对标文章连同它的对标号和引用共 3 次、笔记、
+  // 账号状况、提示词）；手册 1 次，加上每 80 版查一次修改记录（这里 107 版，两次）。
+  assert.equal(main.data,11,JSON.stringify(main));
+  assert.equal(books.data,1+Math.ceil(107/80),JSON.stringify(books));
+  assert.ok(main.revision+main.identity+main.data<50,'a free-plan request may make at most 50 queries');
 });
 
 test('review bundle checks its query and keeps the list endpoints access rules',async t=>{

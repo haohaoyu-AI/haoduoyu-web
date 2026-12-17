@@ -27568,9 +27568,22 @@ async function readReviewBundle(read2, names, selectedAccount, options3) {
     return [name, { items: found.items, read_revision: answer.read_revision, foreignIds: found.foreignIds }];
   }));
 }
+async function readReviewGroup(read2, names, selectedAccount, current4, options3) {
+  if (!reviewBundleMissing) {
+    try {
+      return await readReviewBundle(read2, names, selectedAccount, options3);
+    } catch (error2) {
+      if (!reviewBundleBroken(error2)) throw error2;
+      reviewBundleMissing = true;
+    }
+    if (!current4()) return null;
+  }
+  const lists = await Promise.all(names.map((name) => readReviewCollection(read2, name, selectedAccount, current4)));
+  return lists.includes(null) ? null : Object.fromEntries(names.map((name, index) => [name, lists[index]]));
+}
 async function readReviewBundles(read2, selectedAccount, current4, { playbooks: peer, revisionNow } = {}, first) {
-  const main = readReviewBundle(read2, REVIEW_MAIN_RESOURCES, selectedAccount);
-  const fetchBooks = () => readReviewBundle(read2, ["playbooks"], selectedAccount, { priority: "low" });
+  const main = readReviewGroup(read2, REVIEW_MAIN_RESOURCES, selectedAccount, current4);
+  const fetchBooks = () => readReviewGroup(read2, ["playbooks"], selectedAccount, current4, { priority: "low" });
   const books = peer ? Promise.resolve().then(() => revisionNow?.()).catch(() => void 0).then((now) => now !== void 0 && now === peer.read_revision ? { playbooks: { items: [...peer.items], read_revision: peer.read_revision, foreignIds: /* @__PURE__ */ new Set() } } : fetchBooks()) : fetchBooks();
   let booksIn = false;
   books.then(() => {
@@ -27578,27 +27591,22 @@ async function readReviewBundles(read2, selectedAccount, current4, { playbooks: 
   }, () => {
   });
   const lists = await main;
-  if (!current4()) return null;
+  if (!current4() || !lists) return null;
   if (!booksIn) first?.(lists);
   const more2 = await books;
-  if (!current4()) return null;
+  if (!current4() || !more2) return null;
   return assembleReviewData(resources.map((name) => (name === "playbooks" ? more2 : lists)[name]));
 }
 async function readReviewDataOnce(read2, selectedAccount, current4 = () => true, options3 = {}, first) {
   const tries = options3.playbooks ? 3 : 2;
-  for (let attempt = 0; attempt < tries && !reviewBundleMissing; attempt++) {
+  for (let attempt = 0; ; attempt++) {
     try {
       return await readReviewBundles(read2, selectedAccount, current4, attempt ? {} : options3, first);
     } catch (error2) {
       if (!current4()) return null;
-      if (error2.status === 404 || error2.status >= 500 || error2.notFromSite) {
-        reviewBundleMissing = true;
-        break;
-      }
-      if (error2.code !== "READ_REVISION_CHANGED" || attempt === tries - 1) throw error2;
+      if (error2.code !== "READ_REVISION_CHANGED" || attempt >= tries - 1) throw error2;
     }
   }
-  return readContentReviewDataWithRetry(read2, selectedAccount, current4, options3);
 }
 function reviewPartData(lists) {
   try {
@@ -27814,10 +27822,11 @@ async function loadContentReview(context) {
   const early = reviewEarly?.epoch === runtime2.sessionEpoch ? reviewEarly.reads : null;
   reviewEarly = null;
   const send2 = (path, options3) => apiNetwork2(path, { beforeSession: true, ...options3, ...context ? { context } : {} });
+  const again = (error2) => error2?.status === 401 || error2?.name === "AbortError" || error2?.code === "NETWORK_UNAVAILABLE";
   const read2 = (path, options3) => {
     const asked = early?.get(path);
     early?.delete(path);
-    return asked ? asked.catch(() => send2(path, options3)) : send2(path, options3);
+    return asked ? asked.catch((error2) => again(error2) ? send2(path, options3) : Promise.reject(error2)) : send2(path, options3);
   };
   const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
   if (!data2.loadedAt && !context?.silent && me) {
@@ -28301,7 +28310,7 @@ function onArticleSearch(event) {
     if (!vm.loading && !vm.error) paintContentReviewPage();
   }, 200);
 }
-var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, REVIEW_MAIN_RESOURCES, reviewBundleMissing, reviewBundlePath, reviewEarly, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, reviewParts, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
+var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, REVIEW_MAIN_RESOURCES, reviewBundleMissing, reviewBundlePath, reviewEarly, reviewBundleBroken, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, reviewParts, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
 var init_review_controller = __esm({
   "web/review-controller.mjs"() {
     init_review_ai_controller();
@@ -28343,6 +28352,7 @@ var init_review_controller = __esm({
     reviewBundleMissing = false;
     reviewBundlePath = (account3, names) => `/review/bundle?account=${encodeURIComponent(account3)}&resources=${names.join(",")}`;
     reviewEarly = null;
+    reviewBundleBroken = (error2) => error2?.status === 404 || error2?.status >= 500 || error2?.notFromSite === true;
     route = () => reviewRoute(location.href);
     returnFocusId = "", returnScroll = 0;
     aiContext = () => ({
