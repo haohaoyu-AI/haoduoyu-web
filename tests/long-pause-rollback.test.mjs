@@ -10,7 +10,9 @@ import {FREE_WAIT} from '../src/native-lecture.mjs';
 
 function audioDb() {
   const db=new DatabaseSync(':memory:');
+  const reads=[];
   const bindable=sql=>{
+    if(/^SELECT/i.test(sql.trim()))reads.push(sql);
     const stmt=db.prepare(sql);
     const bound=params=>({
       bind(...args){return bound(args.map(value=>value instanceof Uint8Array?Buffer.from(value):value));},
@@ -20,7 +22,7 @@ function audioDb() {
     });
     return bound([]);
   };
-  return {prepare:bindable,batch:statements=>Promise.all(statements.map(statement=>statement.run()))};
+  return {reads,prepare:bindable,batch:statements=>Promise.all(statements.map(statement=>statement.run()))};
 }
 
 test('回退包：长录音上传照常、标成等待，收尾、重试、读列表都不调用模型，新版的整理进度和整理好的稿子原样留着',async t=>{
@@ -69,10 +71,15 @@ test('回退包：长录音上传照常、标成等待，收尾、重试、读�
       .bind(rid,seq,(seq-1)*120000,rid+':'+seq,'[0'+(2*seq-2)+':01] '+'这一段讲了供给和需求的关系，价格怎样随着两边变化。'.repeat(3),now-3600000).run();
   }
   // 打开列表（带写入身份，旧版会顺手补转）、点开、收尾、重试：都不调用模型，进度不动。
+  const attempts=async()=>app.db.prepare('SELECT seq,attempts,status FROM matrix_recording_segments WHERE recording_id=? ORDER BY seq').bind(id).all();
+  const before=(await attempts()).results;
+  env.RECORDING_AUDIO.reads.length=0;
   assert.equal((await call('/recordings')).status,200);
   for(const step of [()=>call('/recordings/'+half),()=>call('/recordings/'+half+'/finish',{method:'POST',headers:{Prefer:'return=minimal'}}),
     ()=>call('/recordings/'+half+'/retry',{method:'POST'}),()=>call(path+'/retry/1',{method:'POST'}),()=>call(path+'/retry',{method:'POST'})])
     assert.equal((await step()).status,200);
+  assert.deepEqual(env.RECORDING_AUDIO.reads,[],'暂停期间不重读原声');
+  assert.deepEqual((await attempts()).results,before,'不消耗原有分段的尝试次数');
   const kept=await app.db.prepare('SELECT status,error,organized,transcript FROM matrix_recordings WHERE id=?').bind(half).first();
   assert.equal(kept.organized,progress,'整理到一半的进度一个字不动');
   assert.deepEqual([kept.status,kept.error],['failed',FREE_WAIT]);

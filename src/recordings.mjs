@@ -407,6 +407,7 @@ function incompleteDiary(transcript,activity,endMs,duration) {
 
 // 用网站已存的那份原声重转。和别的请求抢时只有一个能领到；三次都没转成就停在「失败」，卡片上能点重试。
 async function retranscribe(db,env,owner,row,seg,type,options) {
+  if(row.mode==='long'&&longPaused(env))return true;
   const claim=await claimSegment(db,row.id,seg.seq);
   if(!claim)return true;
   const audio=await requireAudioStore(env);
@@ -657,6 +658,8 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=nul
   if(row.status==='done'||row.error===SAVE_NOTE||row.error===SPARSE&&!diaryRetry)return load(db,owner,row.id);
   segments??=await segmentsOf(db,row.id);
   if(row.lecture&&!row.final_count)throw fail(409,'AUDIO_INCOMPLETE','请先在手机上结束录音');
+  // 暂停包连手动重试也不领任务。避免重复读取十分钟原声或消耗新版的尝试次数。
+  if(row.mode==='long'&&longPaused(env))return {row,segments};
   // 网页日记、长录音还没收尾（手机没调 /finish）：只重转这一段，整条留给手机收尾。
   const open=!row.lecture&&row.mode!=='note'&&['recording','transcribing'].includes(row.status);
   // 手机后台重试不一定会打开列表。只回收本课已超时的转写，迟到写入仍按分段次数隔离。
