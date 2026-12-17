@@ -1,0 +1,68 @@
+name: Temporary GET only login diary preflight
+on:
+  push:
+    branches: [ops/preflight-422-314-dec18]
+permissions: {}
+concurrency:
+  group: haoduoyu-cloudflare-production
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.repository == 'haohaoyu-AI/haoduoyu-web' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: cloudflare-production
+    steps:
+      - name: Verify the single deployment and availability of D1 metadata and bookmark without querying business rows
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CF_WORKER: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+        run: |
+          node --input-type=module <<'GETONLY'
+          import {createHash} from 'node:crypto';
+          const {CF_TOKEN,CF_ACCOUNT,CF_WORKER}=process.env;
+          let step='controls';
+          const must=x=>{if(!x)throw new Error()};
+          async function get(path) {
+            const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+CF_ACCOUNT+path,{method:'GET',redirect:'error',
+              signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+CF_TOKEN}});
+            must(r.ok);
+            const body=await r.json();
+            must(body.success===true&&body.result);
+            return body.result;
+          }
+          try {
+            must(CF_TOKEN&&/^[a-f0-9]{32}$/.test(CF_ACCOUNT)&&CF_WORKER==='haoduoyu-prod');
+            const worker='/workers/scripts/haoduoyu-prod';
+            const expected='1918ef86-02df-47e0-a91b-1432d09f58fd';
+            step='deployment';
+            const live=(await get(worker+'/deployments?per_page=1')).deployments[0];
+            must(live.id==='75d3582a-4a4d-4388-a71d-4b3675d43278'&&live.strategy==='percentage'&&
+              live.versions.length===1&&live.versions[0].version_id===expected&&live.versions[0].percentage===100);
+            must((await get(worker+'/versions?page=1&per_page=1')).items[0].id===expected);
+            must((await get(worker+'/subdomain')).previews_enabled===false);
+            step='configuration';
+            const v=await get(worker+'/versions/'+expected);
+            must(v.id===expected&&v.number===314&&v.annotations['workers/commit_sha']==='0a2e60a0f73be1ad6729390d4c63667a5efe67eb');
+            const bindings=v.resources.bindings;
+            must(Array.isArray(bindings)&&new Set(bindings.map(b=>b.name)).size===bindings.length);
+            for(const name of ['PUBLIC_BUSINESS_MODE','DRIVE_ARCHIVE_PUBLIC_READ','DRIVE_ARCHIVE_PRIVATE_READ','LOGIN_REQUIRED'])
+              must(!bindings.some(b=>b.name===name));
+            const owner=bindings.find(b=>b.name==='DAILY_NOTES_OWNER_ID')?.text;
+            must(owner&&['MEMOS_OWNER_ID','PUBLIC_BUSINESS_USER_ID'].every(name=>bindings.some(b=>b.name===name&&b.text===owner)));
+            must(['RECORDING_LIBRARY','DIARY_PAGE'].every(name=>!bindings.some(b=>b.name===name&&b.type!=='plain_text')));
+            step='database identity';
+            const binding=bindings.find(b=>b.name==='DB'&&b.type==='d1'),db=binding.id??binding.database_id;
+            must(/^[a-f0-9-]{36}$/.test(db)&&[binding.id,binding.database_id].every(id=>id==null||id===db));
+            must(createHash('sha256').update(db).digest('hex')==='03c21f9b65dcdea905a8b82ebf21edd882f80d443907ed134952021ab5e48a81');
+            const d1='/d1/database/'+db;
+            step='database metadata';
+            const info=await get(d1);
+            must(info.uuid===db&&info.version==='production'&&typeof info.name==='string'&&info.name.length>0);
+            step='bookmark read';
+            const mark=await get(d1+'/time_travel/bookmark');
+            must(typeof mark.bookmark==='string'&&mark.bookmark.length>20);
+            console.log('READ_ONLY_422_BASELINE_OK');
+          }catch {console.error('Stopped at '+step);process.exitCode=1;}
+          GETONLY
