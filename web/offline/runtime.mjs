@@ -183,7 +183,7 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
   }
   const last = await cache.readIdentity().catch(() => null);
   // 换了范围，或者从公开时期的身份换成登录后的身份（2026-12-17）：上次那份副本不接着用，没传完的留着。
-  const sealed = Boolean(last?.identity) && (last.identity.login === true) !== (identity.login === true);
+  const sealed = Boolean(last?.identity) && identityFingerprint(last.identity) !== identityFingerprint(identity);
   if (last?.scope && (last.scope !== index.scope_id || sealed)) await dropReadCopies(context.db, last.scope).catch(() => {});
   if (generation !== context.generation) throw fail('身份读取已过期。', 'OFFLINE_SCOPE_CHANGED');
   await cache.saveIdentity(identity, index.scope_id);

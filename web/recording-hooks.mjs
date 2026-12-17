@@ -4,7 +4,24 @@ import { state } from './core/state.mjs';
 // 能不能录：网站明确说开着；或这次还没问到，但上次核实过身份时网站说开着（日记页就是跟着它开的）。明确关着才不能。
 export const recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null && state.diaryPage === true;
 // me：默认现在的身份；登录没了那一下身份已经清掉，用清之前的（runtime.loginLost 的 me）。
-export const voiceOwner = (me = state.me) => me?.id ? JSON.stringify([me.id, !!me.publicBusiness]) : '';
+// 公开编辑是共用别名。旧行照留，但它、缺归属的行和未核实的身份都不能交原声。
+export const voiceOwner = (me = state.me) => me?.login && me.recordingScope ? JSON.stringify(['login', me.recordingScope])
+  : me?.id ? JSON.stringify([me.id, !!me.publicBusiness]) : '';
+export function voiceCanSend(owner, me = state.me) {
+  if (!owner || !me?.id || owner !== voiceOwner(me) || me.offlineIdentity) return false;
+  if (me.login === true) return /^[a-f0-9]{64}$/.test(me.recordingScope || '');
+  return !me.publicBusiness && me.id !== 'public-business' && Boolean(me.csrfToken);
+}
+
+// 登录页缓存、公开别名都不能证明当前 cookie 的主人。先向网站核对，再把原归属带给实际写请求复核。
+export async function verifiedVoiceHeaders(owner, request, signal) {
+  const changed = () => Object.assign(new Error('登录身份已变化，原声暂停上传'), {name: 'AbortError'});
+  if (!voiceCanSend(owner)) throw changed();
+  if (!state.me.login) return {}; // 老管理员接口逐次核对会话和 CSRF
+  const me = await request('/auth/me', {cache: 'no-store', signal});
+  if (!voiceCanSend(owner, me) || !voiceCanSend(owner)) throw changed();
+  return { 'X-Recording-Owner': me.recordingScope };
+}
 
 const hooks = {
   openSheet() {},

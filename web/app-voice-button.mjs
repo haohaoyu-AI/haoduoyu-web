@@ -7,8 +7,8 @@ import { navigate } from './controller.mjs';
 import { collapseBlankNoteEditor, notesIdentityNow, openNoteComposer, prepareVoiceNote, saveRecordedNote,
   saveVoiceNote } from './daily-notes-controller.mjs';
 import { dismissMicDenied, micDeniedSignal, recordingLibraryHooks, registerLoginKeepVoice, registerVoicePanel, voiceOwner,
-  voiceSavedSignal } from './recording-hooks.mjs';
-import { siteLoginLost } from './core/api.mjs';
+  verifiedVoiceHeaders, voiceCanSend, voiceSavedSignal } from './recording-hooks.mjs';
+import { apiNetwork, siteLoginLost } from './core/api.mjs';
 import { recordBarSlot } from './record-bar.mjs';
 import { setVoiceDock } from './voice-dock.mjs';
 import { haptic } from './core/touch-feedback.mjs';
@@ -1104,11 +1104,12 @@ async function processNative(id, event, liveText, recover = false) {
         if (row.text) await persistNative(row);
       }
     }
-    if (!row.blob || !row.owner || document.hidden || row.owner !== voiceOwner()) return;
+    if (!row.blob || document.hidden || !voiceCanSend(row.owner)) return;
     nativeFailures.delete(id);
     paintNativeUploads();
     if (!row.text) {
-      const heard = row.blob.size ? await voiceUpload(row.blob, { 'X-Audio-Duration-Ms': String(row.duration) }) : '';
+      const headers = await verifiedVoiceHeaders(row.owner, apiNetwork);
+      const heard = row.blob.size ? await voiceUpload(row.blob, { ...headers, 'X-Audio-Duration-Ms': String(row.duration) }) : '';
       row.text = heard || row.draft || '';
       if (!row.text) {
         dismissNative(id, row.owner);
@@ -1120,6 +1121,7 @@ async function processNative(id, event, liveText, recover = false) {
     if (document.hidden || row.owner !== voiceOwner()) return;
     if (!row.date) { row.date = dailyNotesToday(); await persistNative(row); }
     if (document.hidden || row.owner !== voiceOwner()) return;
+    await verifiedVoiceHeaders(row.owner, apiNetwork);
     await saveRecordedNote(row.id, row.text, row.date);
     await persistNative({ id, owner: row.owner, saved: true });
     recovering.delete(id);
@@ -1464,7 +1466,8 @@ async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) 
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
   // 2026-12-08: the length lets the server send recordings over 55 seconds to file transcription (Google's limit is one minute).
   // endedAt is the moment the finger went up, so the few seconds spent waiting for the last caption are not counted.
-  return voiceUpload(blob, { 'X-Audio-Duration-Ms': String(voiceDuration(s, endedAt)) }, timeoutMs);
+  const headers = await verifiedVoiceHeaders(s.owner, apiNetwork);
+  return voiceUpload(blob, { ...headers, 'X-Audio-Duration-Ms': String(voiceDuration(s, endedAt)) }, timeoutMs);
 }
 
 /** 整段录音转成文字，顺手记下这一步花了多久。 */
@@ -1509,8 +1512,8 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
 async function voiceKeepForLogin() {
   const s = voiceSession;
   if (!s) return false;
-  if (s.nativeId) { await voiceFinish(false); return true; }
-  if (s.done) { await s.holding?.catch(() => null); return Boolean(s.holding); }
+  if (s.nativeId) { await voiceFinish(false); return false; } // 发出停止请求还不能证明音频已经落盘
+  if (s.done) return Boolean((await s.holding?.catch(() => null))?.id);
   s.done = true;
   const held = await voiceHoldAudio(s, Date.now(), voiceStopRecorder(s)).catch(() => null);
   voiceStopAll(s);

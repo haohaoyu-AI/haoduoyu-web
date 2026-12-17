@@ -97,7 +97,19 @@ test('the owner signs in once and the workspace works as before; repeated wrong 
   assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_login_attempts WHERE bucket LIKE 'login-name:%'").first()).n,0);
   const session=cookie.split(';')[0];
   const me=await app.call('/api/v1/auth/me',{cookie:session});
-  assert.equal(me.status,200);assert.deepEqual(me.data,{id:'public-business',username:'公开编辑',publicBusiness:true,login:true});
+  assert.equal(me.status,200);assert.deepEqual(me.data,{id:'public-business',username:'公开编辑',publicBusiness:true,login:true,
+    recordingScope:digest('recording-owner:'+app.owner)});
+  const ownerHeader={'X-Recording-Owner':me.data.recordingScope};
+  assert.equal((await app.call('/api/v1/recordings/enabled',{cookie:session,headers:ownerHeader})).status,200);
+  for(const path of ['/recordings','/recordings/x/segments/1/parts/0','/recordings/x/segments/1','/recordings/x/finish',
+    '/recordings/x/retry','/speech/transcribe']) {
+    const method=path.includes('/segments/')?'PUT':'POST';
+    for(const [settings,headers] of [[app.env,{'X-Recording-Owner':'0'.repeat(64)}],
+      [{...app.env,LOGIN_REQUIRED:'0',PUBLIC_BUSINESS_MODE:'1'},ownerHeader]]) {
+      const response=await app.call('/api/v1'+path,{cookie:session,method,body:{},settings,headers:{...page,...headers}});
+      assert.equal(response.status,403,path);assert.equal(response.json.error.code,'RECORDING_OWNER_CHANGED');
+    }
+  }
   const created=await app.call('/api/v1/todos',{method:'POST',cookie:session,headers:page,body:todo('主人写的')});
   assert.equal(created.status,201,created.text);
   const listed=await app.call('/api/v1/todos?date=2026-12-17',{cookie:session});

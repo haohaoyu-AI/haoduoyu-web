@@ -40,7 +40,7 @@ function labelKit(app) {
     toast = message => shared.notices.push(message);`);
 }
 const sameRealm = value => JSON.parse(JSON.stringify(value)); // 页面那一侧造出来的数组，转成这边的再比
-const noteWithLabels = labels => `finishLibraryNote({startedAt: Date.now(), labels: ${JSON.stringify(labels)}},
+const noteWithLabels = labels => `finishLibraryNote({owner:voiceOwner(), startedAt: Date.now(), labels: ${JSON.stringify(labels)}},
   new Blob(['audio'], {type:'audio/webm'}), 8000, 0.2)`;
 
 test('手机浏览器随手记断网：选的标签留在待传记录里，补传上去后贴到那条碎碎念上', async () => {
@@ -106,7 +106,7 @@ test('日记、长录音不带标签：先在随手记那格点过标签再换�
   const app = await client();
   labelKit(app);
   app.shared.failUpload = true;
-  await assert.rejects(app.run(`uploadOrKeep({ id: 'rec', mode: 'diary', title: '', startedAt: 1, labels: ['读书'] }, 1, new Blob(['a']), 0, 1000, 0.2)`));
+  await assert.rejects(app.run(`uploadOrKeep({owner:voiceOwner(), id: 'rec', mode: 'diary', title: '', startedAt: 1, labels: ['读书'] }, 1, new Blob(['a']), 0, 1000, 0.2)`));
   assert.equal(app.rows.get('rec:1').labels, undefined);
 });
 
@@ -156,8 +156,8 @@ test('已有录音库等到日记开关后重画，筛选时不漏掉只在手�
 test('offline reupload posts finish only after every segment is stored', async () => {
   const app = await client();
   const blob = new Blob(['webm'], { type: 'audio/webm' });
-  app.rows.set('rec:1', { id: 'rec:1', recordingId: 'rec', seq: 1, blob, startMs: 0, durationMs: 1000, localOnly: false });
-  app.rows.set('rec:finish', { id: 'rec:finish', recordingId: 'rec', finish: true, localOnly: false });
+  app.rows.set('rec:1', {owner: '["owner",false]', id: 'rec:1', recordingId: 'rec', seq: 1, blob, startMs: 0, durationMs: 1000, localOnly: false });
+  app.rows.set('rec:finish', {owner: '["owner",false]', id: 'rec:finish', recordingId: 'rec', finish: true, localOnly: false });
   app.shared.failUpload = true;
   await app.run('flushOutbox()');
   assert.deepEqual(app.shared.calls.map(call => call.path), ['/api/v1/recordings/rec/segments/1']);
@@ -199,7 +199,7 @@ test('silent note skips speech recognition and keeps its measured level through 
   app.shared.failUpload = true;
   await assert.rejects(app.run(`(async () => {
     init_recording_library();
-    await finishLibraryNote({startedAt: Date.now()}, new Blob(['audio'], {type:'audio/webm'}), 8000, 0);
+    await finishLibraryNote({owner:voiceOwner(), startedAt: Date.now()}, new Blob(['audio'], {type:'audio/webm'}), 8000, 0);
   })()`));
   const [row] = app.rows.values();
   assert.equal(row.level, 0);
@@ -214,7 +214,7 @@ test('电脑断网结束时，原声入本地队列后才提示中文自动补�
   const app = await client();
   app.run("init_recording_library(); fetch = async () => {throw new TypeError('Failed to fetch')};");
   const blob = new Blob(['original']);
-  await assert.rejects(app.run("uploadOrKeep({id:'rec',mode:'diary',startedAt:1},1,new Blob(['original']),0,8000,0.01)"),
+  await assert.rejects(app.run("uploadOrKeep({owner:voiceOwner(),id:'rec',mode:'diary',startedAt:1},1,new Blob(['original']),0,8000,0.01)"),
     /录音已留在这台设备上，联网后会自动补传/);
   assert.equal(await app.rows.get('rec:1').blob.text(), await blob.text());
 });
@@ -240,7 +240,7 @@ async function recordingClient(mode) {
         this.dispatchEvent(new Event('stop'));
       }
     };
-    rec = { mode: shared.mode, id: shared.mode === 'note' ? '' : 'rec', startedAt: Date.now(),
+    rec = { owner: voiceOwner(), mode: shared.mode, id: shared.mode === 'note' ? '' : 'rec', startedAt: Date.now(),
       seq: 0, savedMs: 0, pausedTotal: 0, contentType: 'audio/webm', stream: { getTracks: () => [] } };
     beginSlice(rec);
     rec.recorder.disconnect();`);
@@ -295,7 +295,7 @@ test('切段时麦克风断开仍只上传一次并结束', async () => {
 
 test('Google 判空在补传后仍保留，轻声识别出的文字照常保存', async () => {
   const app = await client();
-  const finish = `finishLibraryNote({startedAt: Date.now()}, new Blob(['audio'], {type:'audio/webm'}), 8000, 0.004)`;
+  const finish = `finishLibraryNote({owner:voiceOwner(), startedAt: Date.now()}, new Blob(['audio'], {type:'audio/webm'}), 8000, 0.004)`;
   app.run('init_recording_library()');
   app.shared.speechResponse = { data: { text: '' } };
   app.shared.failUpload = true;
@@ -320,7 +320,7 @@ test('offline audio still uploads when the browser cannot measure volume; an inv
   const app = await client();
   app.run("init_recording_library(); window.OfflineAudioContext = undefined; const realFetch = fetch; fetch = async () => new Response('<html>login</html>');");
   const blob = new Blob(['original'], {type:'audio/webm'});
-  app.rows.set('rec:1', {id:'rec:1', recordingId:'rec', mode:'note', seq:1, blob, localOnly:false});
+  app.rows.set('rec:1', {owner: '["owner",false]',id:'rec:1', recordingId:'rec', mode:'note', seq:1, blob, localOnly:false});
   await app.run('flushOutbox()');
   assert.equal(await app.rows.get('rec:1').blob.text(), 'original');
   app.run('fetch = realFetch');
@@ -845,7 +845,7 @@ test('日记换条后前一次 play 拒绝不串入，当前失败与媒体报�
 test('a fully offline list still shows recordings that have not uploaded', async () => {
   const app = await client();
   const blob = new Blob(['webm'], { type: 'audio/webm' });
-  app.rows.set('rec:1', { id: 'rec:1', recordingId: 'rec', seq: 1, blob, startMs: 0, durationMs: 1000, localOnly: false, text: '没传上去的一句' });
+  app.rows.set('rec:1', {owner: '["owner",false]', id: 'rec:1', recordingId: 'rec', seq: 1, blob, startMs: 0, durationMs: 1000, localOnly: false, text: '没传上去的一句' });
   app.shared.failUpload = true;
   const html = await app.run(`(() => {
     init_recording_library();
@@ -1069,7 +1069,7 @@ test('按住说话的原声归档中切换账号，不展示或补传给新账�
     const sendBeforeSwitch = api;
     apiNetwork = async () => ({id:'note', text:'合成终稿', deleted:false});
     api = async () => { state.me.id = 'other'; };
-    archiveHeld({blob:new Blob(['test']), startedAt:1, durationMs:1000, text:'合成终稿', noteId:'note'})`);
+    archiveHeld({owner:voiceOwner(),blob:new Blob(['test']), startedAt:1, durationMs:1000, text:'合成终稿', noteId:'note'})`);
   assert.equal(app.rows.size, 1);
   assert.equal((await app.run('localCards()')).length, 0);
   await app.run('api = sendBeforeSwitch; flushOutbox()');

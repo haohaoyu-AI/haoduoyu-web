@@ -209,10 +209,161 @@ test('没在录、但这台还有这个人没传完的（刚点了结束还在�
   const row = extra => ({id: 'r1:1', recordingId: 'r1', seq: 1, blob: new Blob(['合成声音']), durationMs: 1000, owner: OWNER, ...extra});
   assert.equal(await app.run(`loginKeepRecordings(${who})`), false, '手机里什么都没有');
   for (const [extra, expected] of [[{owner: JSON.stringify(['someone-else', false])}, false], [{refused: {code: 'GONE', message: '已删除'}}, false],
-    [{drop: true}, false], [{}, true], [{owner: undefined}, true]]) {
+    [{drop: true}, false], [{}, true], [{owner: undefined}, false]]) {
     store.rows.clear();
     store.rows.set('r1:1', row(extra));
     assert.equal(await app.run(`loginKeepRecordings(${who})`), expected, JSON.stringify(extra));
   }
   assert.equal(await app.run('loginKeepRecordings()'), false, '不知道登录没了之前是谁，就不说');
+});
+
+// 同一个公开别名背后是不同的主人。网站答复与本地页面分别控制，模拟另一标签页换号。
+const publicMe = {id:'public-business', username:'公开编辑', publicBusiness:true};
+const signed = letter => ({...publicMe, login:true, recordingScope:letter.repeat(64)});
+function identify(app, me, current = me) {
+  app.shared.current = current;
+  app.run(`state.me = ${JSON.stringify(me)}; document.body = {}; paintChoice = () => {};
+    apiNetwork = async path => { if (path !== '/auth/me') throw Error(path); return shared.current; };`);
+}
+function leavingPage(app) {
+  app.run(`siteLoginForgetLocal = async () => {}; closeModal = () => {};
+    document.getElementById = id => id === 'page-content' ? {} : null; document.querySelector = () => ({});
+    siteLoginVeil = on => { shared.covered = on; };
+    location.replace = () => { shared.replaced = true; };
+    sessionStorage = {setItem: () => { shared.notice = true; }, removeItem() {}, getItem: () => null};`);
+}
+
+test('先结束再退出或最终 401：等 stop 尾音和本机事务，不能把第一秒快照当成完整录音', async () => {
+  for (const mode of ['diary','long','note']) for (const expired of [false,true]) {
+    const app = await page({mode});
+    identify(app, signed('a')); leavingPage(app);
+    await app.start(); await app.pass(3000);
+    const recorder = app.shared.recorder;
+    recorder.stop = () => { recorder.state = 'inactive'; };
+    app.run(`const storeTail = outboxPut;
+      outboxPut = async row => {
+        if (row.blob) await new Promise(resolve => { shared.write = resolve; });
+        return storeTail(row);
+      };`);
+    const stopping = app.run('stopRecording()');
+    await app.settle();
+    if (expired) app.run('siteLoginLost()'); else app.run('runtime.loginLost()');
+    await app.settle();
+    assert.ok(app.shared.covered);
+    assert.equal(kept(app.store)[0].durationMs, 1000);
+    assert.ok(!app.shared.replaced && !app.shared.notice);
+    recorder.give('。'); recorder.dispatchEvent(new Event('stop'));
+    await app.settle();
+    assert.equal(app.run('rec'), null);
+    assert.ok(!app.shared.replaced && !app.shared.notice);
+    app.shared.write();
+    await stopping; await app.run('runtime.siteLoginLeaving');
+    assert.ok(app.shared.replaced && app.shared.notice);
+    const [tail] = kept(app.store);
+    assert.equal(tail.durationMs, 3000);
+    assert.equal(await tail.blob.text(), '字'.repeat(12) + '。');
+    assert.equal(app.shared.puts.length, 0);
+    assert.equal(finishes(app, tail.recordingId), 0);
+  }
+});
+
+test('本机没存下或等满八秒：不提示已经保存，也不等网络回执', async () => {
+  for (const kind of ['full','timeout','network']) {
+    const app = await page({mode:'note', put:async () => new Promise(() => {})});
+    identify(app, signed('a')); leavingPage(app);
+    await app.start(); await app.pass(3000);
+    if (kind === 'timeout') app.shared.recorder.stop = () => {};
+    if (kind === 'full') app.store.full = true;
+    app.run('void stopRecording()');
+    if (kind === 'network') { await app.settle(); assert.equal(app.shared.puts.length, 1); }
+    const leaving = app.run('runtime.loginLost()');
+    await app.settle();
+    if (kind === 'timeout') { assert.ok(!app.shared.replaced); await app.pass(8000, false); }
+    assert.ok(app.shared.replaced, kind);
+    await leaving;
+    assert.equal(Boolean(app.shared.notice), kind === 'network');
+  }
+});
+
+test('602 秒首段断回执：公开、缺归属、换主人和旧缓存都不补传，原主人按原编号、原字节收尾一次', async () => {
+  const store = memoryDb(), app = await page({store, mode:'long', put:async () => { throw new Error('断回执'); }});
+  identify(app, signed('a'));
+  await app.start(); await app.pass(602000);
+  const id = app.run('rec.id'), [lost] = segPuts(app);
+  assert.ok(lost);
+  await app.run('state.me = null; loginKeepRecordings()');
+  assert.equal(store.rows.size, 3);
+  assert.equal(kept(store).reduce((n, r) => n + r.durationMs, 0), 602000);
+  for (const [me, current] of [[null], [publicMe], [{...publicMe,login:true}], [signed('b')], [signed('a'),signed('b')],
+    [signed('a'),publicMe], [{...signed('a'),offlineIdentity:true}]]) {
+    const other = await page({store, mode:'long'});
+    identify(other, me, current);
+    await other.run('flushOutbox()');
+    assert.deepEqual([other.created().length,other.shared.puts.length,finishes(other,id),store.rows.size], [0,0,0,3]);
+  }
+  const back = await page({store, mode:'long'});
+  identify(back, signed('a'));
+  await back.run('flushOutbox()'); await back.run('flushOutbox()');
+  assert.deepEqual(segPuts(back).map(part => part.url.split('/').at(-1)), ['1','2']);
+  assert.equal(segPuts(back)[0].url, lost.url);
+  assert.equal(segPuts(back)[0].bytes, lost.bytes);
+  assert.equal(finishes(back,id), 1);
+  assert.equal(store.rows.size, 0);
+});
+
+test('无归属旧行整条隔离，登记、分片和收尾前分别核对同一主人', async () => {
+  const store = memoryDb(), app = await page({store, mode:'note'});
+  identify(app, signed('a'));
+  await app.start(); await app.pass(3000);
+  await app.run('loginKeepRecordings()');
+  const [row] = kept(store);
+  const original = row.owner;
+  for (const owner of [undefined, JSON.stringify(['public-business',true])]) {
+    row.owner = owner;
+    store.rows.set('finish', {id:'finish',recordingId:row.recordingId,finish:true,owner:original});
+    await app.run('flushOutbox()');
+    assert.equal(app.shared.asked.length + app.shared.puts.length, 0);
+    assert.equal(store.rows.size, 2);
+  }
+  row.owner = original;
+  app.shared.current = signed('b');
+  await app.run('flushOutbox()');
+  assert.equal(app.shared.asked.length + app.shared.puts.length, 0);
+  app.shared.current = signed('a');
+  app.shared.site = async () => { app.shared.current = signed('b'); return {}; };
+  await app.run('flushOutbox()');
+  assert.equal(app.created().length, 1);
+  assert.equal(app.shared.puts.length, 0);
+  app.shared.current = signed('a');
+  app.shared.put = async () => { app.shared.current = signed('b'); return Response.json({data:{status:'done'}}); };
+  await app.run('flushOutbox()');
+  assert.equal(app.shared.puts.length, 1);
+  assert.equal(finishes(app,row.recordingId), 0);
+  assert.ok(store.rows.has('finish'));
+});
+
+test('第一片交完后切换主人：不发下一片、整段或收尾；切回原主人可按原编号继续', async () => {
+  const app = await page({mode:'long'});
+  identify(app, signed('a'));
+  const owner = app.run('voiceOwner()'), id = 'large-take';
+  const blob = new Blob([new Uint8Array(65537)], {type:'audio/webm'});
+  app.store.rows.set(id+':1', {id:id+':1',recordingId:id,owner,seq:1,mode:'long',blob,durationMs:1000,level:0.2});
+  app.store.rows.set(id+':finish', {id:id+':finish',recordingId:id,owner,finish:true});
+  app.shared.put = async (url, init) => {
+    assert.equal(init.headers['X-Recording-Owner'], signed('a').recordingScope);
+    if (app.shared.puts.length === 1) app.shared.current = signed('b');
+    return Response.json({data:{status:'done'}});
+  };
+  await app.run('flushOutbox()');
+  assert.equal(app.shared.puts.length, 1);
+  assert.match(app.shared.puts[0].url, /segments\/1\/parts\/0$/);
+  assert.equal(finishes(app,id), 0);
+  assert.equal(app.store.rows.size, 2);
+  app.shared.current = signed('a');
+  await app.run('flushOutbox()');
+  assert.equal(app.shared.puts[1].url, app.shared.puts[0].url);
+  assert.equal(app.shared.puts[1].bytes, app.shared.puts[0].bytes);
+  assert.equal(segPuts(app).length, 1);
+  assert.equal(finishes(app,id), 1);
+  assert.equal(app.store.rows.size, 0);
 });

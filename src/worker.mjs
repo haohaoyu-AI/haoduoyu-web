@@ -52,6 +52,8 @@ import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
 import {loginRequired,admit,admitService,signIn,setUp,accountRoute,handleAccount,ownerId,checkCurrentPassword} from './site-login.mjs';
 
 const prefix='/api/v1';
+// 只标识录音归属，不参与登录。改名、改密码或换设备不会改变它。
+const recordingScope=userId=>digest('recording-owner:'+userId);
 const revalidatedStatic=new Set(['/app.js','/style.css','/memos.css','/favicon.svg','/openapi.json','/sw.js']);
 const writing=new Set(['POST','PUT','PATCH','DELETE']);
 const articleWriting=(method,route)=>(method==='POST'||method==='PATCH')&&route==='/articles'||method==='PUT'&&/^\/articles\/[^/]+$/.test(route);
@@ -317,6 +319,12 @@ async function handle(request,env,trace) {
       admitted=await admitService(db,request,route,env);
       if(admitted){request=admitted.request;env=admitted.env;}
     }
+    // 新网页带上开录时的归属。核实后到交付前若换了 cookie、换主人或退回公开态，拒绝接收。
+    if(request.headers.has('X-Recording-Owner')&&(route.startsWith('/recordings')||route==='/speech/transcribe')) {
+      const userId=admitted?.session?.userId;
+      if(!userId||userId!==dailyNotesOwner(env)||request.headers.get('X-Recording-Owner')!==recordingScope(userId))
+        throw fail(403,'RECORDING_OWNER_CHANGED','录音归属已变化，请重新登录');
+    }
     if(route==='/bootstrap'&&method==='POST') {await ensureControl(db);return bootstrap(db,request,env,origin);}
     if(route==='/snapshot'||route==='/snapshot/index')return handleSnapshot(db,request,route,env);
     if(route==='/workbench-snapshot'||route==='/workbench-snapshot/index'||route==='/workbench-snapshot/scope')return handleWorkbenchSnapshot(db,request,route,env);
@@ -373,7 +381,7 @@ async function handle(request,env,trace) {
     }
     if(access) {
       request=access.request;
-      if(route==='/auth/me') return json({id:'public-business',username:'公开编辑',publicBusiness:true,...(admitted?.session?{login:true}:{})});
+      if(route==='/auth/me') return json({id:'public-business',username:'公开编辑',publicBusiness:true,...(admitted?.session?{login:true,recordingScope:recordingScope(admitted.session.userId)}:{})});
       if(route==='/todos'||route.startsWith('/todos/')) return handleTodos(db,request,route,origin,state.revision);
       if(route==='/unscheduled-todos'||route.startsWith('/unscheduled-todos/')) return handleUnscheduledTodos(db,request,route,origin,state.revision);
       if(route==='/todo-templates'||route.startsWith('/todo-templates/')) return handleTodoTemplates(db,request,route,origin,state.revision);

@@ -511,8 +511,9 @@ async function siteLoginForgetLocal() {
 // me：听到 401 的地方已经先清了身份，带着清之前的那个人来（点退出、别的标签页退出时身份还在）。
 runtime.loginLost = ({fromTab = false, me = null} = {}) => runtime.siteLoginLeaving ||= (async () => {
   const painted = Boolean(document.getElementById("page-content")), who = voiceOwner(me || state.me);
-  state.me = null; closeModal();
   siteLoginVeil(true, {over: true});
+  state.me = null; closeModal();
+  siteLoginKeptNotice(false);
   const kept = await Promise.race([loginKeepRecordings(who).catch(() => false), new Promise(resolve => setTimeout(resolve, 8000, false))]);
   if (kept) siteLoginKeptNotice(true);
   if (painted) $("#app").innerHTML = "";

@@ -5,7 +5,7 @@ import {storage} from './storage.mjs';
 const KEY = 'haoduoyu.session.v1';
 // 网站要登录以后（2026-12-17）：登录后核实的和公开时期的不算同一个身份。
 export const sameIdentity = (a, b) => Boolean(a && b) && a.id === b.id && (a.publicBusiness === true) === (b.publicBusiness === true) &&
-  (a.login === true) === (b.login === true);
+  (a.login === true) === (b.login === true) && a.recordingScope === b.recordingScope;
 
 export function savedSession() {
   try {
@@ -19,7 +19,8 @@ export function rememberSession(me, change) {
   const old = savedSession(), {id, username} = me;
   const kept = sameIdentity(old?.me, me) ? old : {accounts:[]};
   storage.set(KEY, JSON.stringify({...kept, me:{id, username, ...(me.publicBusiness === true ? {publicBusiness:true} : {}),
-    ...(me.login === true ? {login:true} : {})}, ...change}));
+    ...(me.login === true ? {login:true} : {}),
+    ...(me.login === true && /^[a-f0-9]{64}$/.test(me.recordingScope || '') ? {recordingScope:me.recordingScope} : {})}, ...change}));
 }
 export function forgetSession() {
   storage.set(KEY, '');
