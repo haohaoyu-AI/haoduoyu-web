@@ -1215,7 +1215,10 @@ test('desktop reports recordings it already archived to Drive, and the US server
   assert.equal(fromDesktop.bundle.description.transcript_complete,true);
   assert.ok(!diaryDay.items.some(item=>item.id===longId));
 
-  const listed=await desk('/recordings');
+  assert.equal((await desk('/recordings')).status,401);
+  const response=await worker.fetch(new Request(app.origin+'/api/v1/recordings',{headers:{Cookie:session.cookie}}),env);
+  assert.equal(response.status,200);
+  const listed=await response.json();
   const items=listed.data.days.flatMap(day=>day.items);
   for(const id of [diaryId,longId,noteId])assert.ok(items.some(item=>item.id===id));
 
