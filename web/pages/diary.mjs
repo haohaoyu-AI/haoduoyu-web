@@ -57,12 +57,11 @@ function scoreSlot(date, meta) {
   return `<button class="dj-pts${value == null ? ' is-empty' : ''}" data-dj="score" data-date="${e(date)}"
     aria-label="${value == null ? '打分' : '改分数，现在 ' + e(value) + ' 分'}">${shown}</button>`;
 }
-// 打分是一根拖动条（2026-12-17 主人要回碎碎念以前那种）：1 到 10 分，拖的时候旁边的分数跟着变，松手就存。
-// 还没打分时滑块停在 5、颜色淡一点。
 function scoreRow(date, meta) {
-  const value = meta.score;
-  return `<div class="dj-slide${value == null ? ' is-unscored' : ''}"><input class="dj-range" type="range" min="1" max="10" step="1"
-    value="${e(value ?? 5)}" data-date="${e(date)}" aria-label="打分" aria-valuetext="${value == null ? '没打分' : e(value) + ' 分'}"></div>`;
+  return `<div class="dj-scores" role="group" aria-label="打分">${Array.from({length:10},(_,i) => {
+    const n = i + 1, on = meta.score === n;
+    return `<button class="${on ? 'is-on' : ''}" data-dj="setscore" data-date="${e(date)}" data-value="${n}" aria-pressed="${on}">${n}</button>`;
+  }).join('')}</div>`;
 }
 // 外面包一层（不占版面），放录音时只换这一块，不动播放器。
 export function metaLine(date, meta, {scoring, titling}) {
