@@ -3,7 +3,9 @@
 // （从 drive-archive.mjs 原样搬出来，每日录音整理挂上结果时也要换版本号。）
 export const catalogActor='drive-archive-catalog',catalogKept=90;
 // 旧版网站放日记、撤日记时不会换版本号。退回旧版后再升上来，把这个数字加一，所有手机就会整份重取。
-export const catalogEdition='1';
+// 2（2026-12-17）：内容指纹多了整理版长度的后缀。新旧网站之间切换（上线、回退）时手机都整份重取目录，
+// 不会拿着另一版的指纹一直对不上正文、卡在「正在读正文」。
+export const catalogEdition='2';
 // 手机拿来比对的内容指纹：正文指纹的前 16 位；挂上了每日录音整理版的，再加上整理版的长度（只增不减，变了就重取）。
 export const diaryMark="substr(fingerprint,1,16)||coalesce('.'||length(organized),'')";
 export async function catalogState(store) {

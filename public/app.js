@@ -707,11 +707,11 @@ function applyChartStyles(container) {
 }
 function replacePageContent(html, animate = false) {
   stopPageEntry();
-  const content2 = $("#page-content");
-  if (!content2) return;
-  content2.innerHTML = html;
-  applyChartStyles(content2);
-  if (animate) animatePageEntry(content2);
+  const content3 = $("#page-content");
+  if (!content3) return;
+  content3.innerHTML = html;
+  applyChartStyles(content3);
+  if (animate) animatePageEntry(content3);
 }
 var init_entry = __esm({
   "web/ui/entry.mjs"() {
@@ -3761,8 +3761,8 @@ async function snapshotRecords(data3, entities, readBudget, version2 = 2) {
       requireValue(object2(row) && Object.keys(row).every((key) => recordKeys.has(key)) && row.entity_id > previous && expected.has(row.entity_id) && equal(metadata(row), expected.get(row.entity_id)) && typeof row.source === "string" && typeof row.source_id === "string" && Number.isSafeInteger(row.version) && row.version >= 1);
       stamp(row.created_at, true);
       if (row.change_seq !== void 0) requireValue(Number.isSafeInteger(row.change_seq) && row.change_seq >= 0);
-      const { content_hash, ...content2 } = row;
-      requireValue(content_hash === await readBudget.hash(content2));
+      const { content_hash, ...content3 } = row;
+      requireValue(content_hash === await readBudget.hash(content3));
       previous = row.entity_id;
       expected.delete(row.entity_id);
       records.push(row);
@@ -10760,12 +10760,12 @@ function todoCalendarDay(date2, selected) {
   const loaded2 = monthSnapshot.owner === monthOwner() && monthSnapshot.month === date2.slice(0, 7) && monthSnapshot.days.has(date2);
   const done3 = items.filter((item) => item.completed).length;
   const tone = !items.length ? " is-blank" : done3 === items.length ? " is-all-done" : "";
-  const content2 = shown2.slice(0, 4).map((item) => `<span class="todo-calendar-task${item.completed ? " is-complete" : ""}">${item.completed ? "✓" : "○"} ${e(item.text)}</span>`).join("");
+  const content3 = shown2.slice(0, 4).map((item) => `<span class="todo-calendar-task${item.completed ? " is-complete" : ""}">${item.completed ? "✓" : "○"} ${e(item.text)}</span>`).join("");
   const more2 = shown2.length > 4 ? `<span class="todo-calendar-more">还有 ${shown2.length - 4} 项</span>` : "";
   const count3 = loaded2 && items.length ? `${done3}/${items.length}` : "";
   return `<button class="todo-calendar-day${active6 ? " is-selected" : ""}${today2 ? " is-today" : ""}${loaded2 ? tone : ""}" type="button"
 data-action="todo-calendar-date" data-date="${e(date2)}" aria-label="${e(date2)}${count3 ? `，完成 ${count3}` : ""}" aria-pressed="${active6}"
-${today2 ? 'aria-current="date"' : ""}><span class="todo-calendar-day-head"><strong>${Number(date2.slice(-2))}</strong><small>${count3}</small></span>${content2}${more2}</button>`;
+${today2 ? 'aria-current="date"' : ""}><span class="todo-calendar-day-head"><strong>${Number(date2.slice(-2))}</strong><small>${count3}</small></span>${content3}${more2}</button>`;
 }
 function todoCalendar(date2) {
   const month = todoCalendarMonth(date2), first = /* @__PURE__ */ new Date(`${month}-01T00:00:00Z`), last2 = new Date(first);
@@ -14798,8 +14798,8 @@ function cyrb53(text) {
 function voiceKey(text) {
   const raw = String(text || "");
   if (memo.has(raw)) return memo.get(raw);
-  const core = letters(raw);
-  const key = core.length < VOICE_MIN || core.length > VOICE_MAX ? "" : core.length.toString(36) + "-" + cyrb53(core);
+  const core = content2(raw), size = letterCount(core);
+  const key = size < VOICE_MIN || size > VOICE_MAX ? "" : KEY_VERSION + "-" + core.length.toString(36) + "-" + cyrb53(core);
   if (memo.size >= 64) memo.delete(memo.keys().next().value);
   memo.set(raw, key);
   return key;
@@ -14821,13 +14821,15 @@ function cleanSections(value) {
   })).filter((section) => section.points.length);
   return sections2.length ? sections2 : null;
 }
-var VOICE_MIN, VOICE_MAX, letters, memo, isVoiceSegment, segmentText, clip;
+var VOICE_MIN, VOICE_MAX, KEY_VERSION, content2, letterCount, memo, isVoiceSegment, segmentText, clip;
 var init_diary_voice = __esm({
   "shared/diary-voice.mjs"() {
     init_diary_segments();
     VOICE_MIN = 200;
     VOICE_MAX = 4e4;
-    letters = (text) => String(text || "").normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+    KEY_VERSION = "v2";
+    content2 = (text) => String(text || "").normalize("NFC").replace(/\s+/gu, "");
+    letterCount = (text) => text.replace(/[^\p{L}\p{N}]+/gu, "").length;
     memo = /* @__PURE__ */ new Map();
     isVoiceSegment = (segment) => (segment.meta || []).some((item) => item.startsWith("🎙"));
     segmentText = (segment) => segment.blocks.filter((block) => block.text).map((block) => block.text).join("\n");
@@ -23058,12 +23060,12 @@ function renderAiReports() {
   </section>`;
 }
 function reportContent(value) {
-  const content2 = String(value ?? "");
-  const firstLine = content2.split(/\r?\n/, 1)[0];
+  const content3 = String(value ?? "");
+  const firstLine = content3.split(/\r?\n/, 1)[0];
   const date2 = /^\d{4}-\d{2}-\d{2}$/.test(firstLine) ? /* @__PURE__ */ new Date(`${firstLine}T00:00:00Z`) : null;
   if (!date2 || !Number.isFinite(date2.getTime()) || date2.toISOString().slice(0, 10) !== firstLine)
-    return { workDate: null, body: content2 };
-  return { workDate: firstLine, body: content2.slice(firstLine.length).replace(/^\r?\n/, "") };
+    return { workDate: null, body: content3 };
+  return { workDate: firstLine, body: content3.slice(firstLine.length).replace(/^\r?\n/, "") };
 }
 function reportDay(row) {
   const { workDate } = reportContent(row.content);
@@ -23613,8 +23615,8 @@ function inline2(value, depth = 0) {
     }
     const token = text.startsWith("**", pos) ? "**" : text[pos] === "`" ? "`" : "";
     if (token && last2.get(token) > pos + token.length) {
-      const end = text.indexOf(token, pos + token.length), content2 = text.slice(pos + token.length, end);
-      emit2(end + token.length, token === "`" ? `<code>${e(content2)}</code>` : `<strong>${inline2(content2, depth + 1)}</strong>`);
+      const end = text.indexOf(token, pos + token.length), content3 = text.slice(pos + token.length, end);
+      emit2(end + token.length, token === "`" ? `<code>${e(content3)}</code>` : `<strong>${inline2(content3, depth + 1)}</strong>`);
       continue;
     }
     if (text[pos] === "[") {
@@ -25387,8 +25389,8 @@ function playbookPromptBlocks(markdown) {
   const blocks = [];
   let current4 = null, fence = null;
   const flush = () => {
-    const content2 = current4?.lines.join("\n").trim();
-    if (content2) blocks.push({ title: current4.title, content: content2 });
+    const content3 = current4?.lines.join("\n").trim();
+    if (content3) blocks.push({ title: current4.title, content: content3 });
     current4 = null;
   };
   for (const line of lines) {
@@ -25422,21 +25424,21 @@ function promptBadge(title = "", key = "") {
   if (key === "article_diagnosis" || /诊断/.test(title)) return ["AI 诊断", "is-blue"];
   return ["提示词", ""];
 }
-function charCountLabel(content2) {
-  const chars = String(content2 || "").replace(/\s+/g, "").length;
+function charCountLabel(content3) {
+  const chars = String(content3 || "").replace(/\s+/g, "").length;
   return chars ? `约 ${chars.toLocaleString("zh-CN")} 字` : "";
 }
 function copyButton(action, id2 = "", block = "") {
   const marker = (id2 ? ` data-prompt-id="${e(id2)}"` : "") + (block ? ` data-prompt-block="${e(block)}"` : "");
   return `<button type="button" class="btn" data-review-action="${action}"${marker}>复制完整提示词</button>`;
 }
-function card3(title, note, time3, content2, action, key = "") {
-  const long = String(content2).split("\n").length > 10 || String(content2).length > 600;
+function card3(title, note, time3, content3, action, key = "") {
+  const long = String(content3).split("\n").length > 10 || String(content3).length > 600;
   const [since, updated] = Array.isArray(time3) ? time3 : [time3, ""];
   const when = since || updated ? `<p class="review-note">${since ? `生效 ${e(since)}` : ""}${since && updated ? " · " : ""}${updated ? `最后更新 ${e(updated)}` : ""} · 北京时间</p>` : "";
   const [badgeText, tone] = promptBadge(title, key);
-  const chars = charCountLabel(content2);
-  return `<article class="review-prompt-card"><div class="review-prompt-head"><div class="review-prompt-heading"><div class="review-v13-rule-meta"><span class="review-prompt-badge ${tone}">${e(badgeText)}</span><h2>${e(title)}</h2><span class="review-note">${e(note)}</span>${chars ? `<span class="review-prompt-chars">${e(chars)}</span>` : ""}</div>${when}</div><div class="review-prompt-copy-actions">${action}<span class="review-note" role="status" aria-live="polite" data-prompt-copy-status></span></div></div><pre class="review-prompt-source${long ? " is-folded" : ""}">${e(content2)}</pre>` + // Folding only limits what is shown; the element still holds the whole prompt for copying.
+  const chars = charCountLabel(content3);
+  return `<article class="review-prompt-card"><div class="review-prompt-head"><div class="review-prompt-heading"><div class="review-v13-rule-meta"><span class="review-prompt-badge ${tone}">${e(badgeText)}</span><h2>${e(title)}</h2><span class="review-note">${e(note)}</span>${chars ? `<span class="review-prompt-chars">${e(chars)}</span>` : ""}</div>${when}</div><div class="review-prompt-copy-actions">${action}<span class="review-note" role="status" aria-live="polite" data-prompt-copy-status></span></div></div><pre class="review-prompt-source${long ? " is-folded" : ""}">${e(content3)}</pre>` + // Folding only limits what is shown; the element still holds the whole prompt for copying.
   (long ? '<button type="button" class="btn text review-prompt-toggle" data-review-action="toggle-prompt" aria-expanded="false">展开全文</button>' : "") + "</article>";
 }
 function displayedPrompts(data3) {
@@ -26486,8 +26488,8 @@ function renderRuleBook(book2, scope) {
   const firstSection = lines.findIndex((line) => /^##\s/.test(line));
   const titleLines = firstSection < 0 ? lines : lines.slice(0, firstSection);
   const title = titleLines.map((line) => line.match(/^#\s+(.+?)\s*$/)?.[1]?.trim()).find(Boolean) || (ownLayer ? `规则手册 ${book2.version}` : `适用规则`);
-  const content2 = rulesIntroMarkdown(ownLayer ? book2.content_md || "" : "");
-  const intro = content2 ? `<details class="review-v13-intro"><summary>版本说明</summary><div class="review-markdown">${renderReviewMarkdown(content2)}</div></details>` : "";
+  const content3 = rulesIntroMarkdown(ownLayer ? book2.content_md || "" : "");
+  const intro = content3 ? `<details class="review-v13-intro"><summary>版本说明</summary><div class="review-markdown">${renderReviewMarkdown(content3)}</div></details>` : "";
   const groupedCounts = [];
   const groups = v13RuleGroups.map(([id2, label]) => {
     const group = rules2.filter((rule) => rule.section === id2);
@@ -27981,19 +27983,19 @@ async function readAccounts(me, kept) {
 async function readAgain() {
   if (renderedScope === phoneScope()) return;
   renderedScope = phoneScope();
-  const version2 = runtime.renderVersion, content2 = $("#page-content"), here = () => version2 === runtime.renderVersion && content2?.isConnected;
+  const version2 = runtime.renderVersion, content3 = $("#page-content"), here = () => version2 === runtime.renderVersion && content3?.isConnected;
   if (state.page === "todos") {
     refreshFutureTodos();
     void loadTodos();
   }
   if (state.page !== "notes") return;
-  content2?.setAttribute("aria-busy", "true");
+  content3?.setAttribute("aria-busy", "true");
   try {
     await loadDailyNotes();
     if (here()) paintDailyNotesPage();
   } catch {
   } finally {
-    if (here()) content2.setAttribute("aria-busy", "false");
+    if (here()) content3.setAttribute("aria-busy", "false");
   }
 }
 function reopen() {
@@ -28475,12 +28477,12 @@ function pageAnnotation(document2, state2) {
     }
     if (banner.textContent !== label) banner.textContent = label;
   } else banner?.remove();
-  const content2 = document2.querySelector("#page-content");
-  if (content2) {
+  const content3 = document2.querySelector("#page-content");
+  if (content3) {
     const unavailable2 = page === "settings" && !state2.online;
-    content2.inert = unavailable2;
-    if (unavailable2 || content2.dataset.offlineHidden === "true") content2.hidden = unavailable2;
-    content2.dataset.offlineHidden = String(unavailable2);
+    content3.inert = unavailable2;
+    if (unavailable2 || content3.dataset.offlineHidden === "true") content3.hidden = unavailable2;
+    content3.dataset.offlineHidden = String(unavailable2);
   }
 }
 function historyControls(document2, runtime2, history2, refresh2) {
@@ -28758,22 +28760,22 @@ function paintNotes(view4, composing) {
   const fragment = view4.doc.createDocumentFragment();
   for (const record of snap?.entries || []) {
     const row = node3(view4.doc, "li");
-    const content2 = record.legacy ? node3(view4.doc, "div") : node3(view4.doc, "button");
+    const content3 = record.legacy ? node3(view4.doc, "div") : node3(view4.doc, "button");
     if (!record.legacy) {
-      content2.type = "button";
-      content2.dataset.noteId = record.id;
-      content2.dataset.category = record.category;
+      content3.type = "button";
+      content3.dataset.noteId = record.id;
+      content3.dataset.category = record.category;
     }
     const time3 = record.createdAt || record.localCreatedAt || record.updatedAt;
     const caption = time3 && Number.isFinite(Date.parse(time3)) ? new Intl.DateTimeFormat(
       "zh-CN",
       { timeZone: "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
     ).format(new Date(time3)) : "";
-    content2.append(
+    content3.append(
       node3(view4.doc, "small", [caption, record.legacy ? "原有记录 · 只读" : record.dirty ? "草稿" : ""].filter(Boolean).join(" · ")),
       node3(view4.doc, "span", record.dirty ? record.draft : record.draft ?? record.serverText ?? "")
     );
-    row.append(content2);
+    row.append(content3);
     fragment.append(row);
   }
   view4.noteList.replaceChildren(fragment);

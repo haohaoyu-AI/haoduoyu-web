@@ -67,6 +67,10 @@ async function usage(db,owner,settings,now=Date.now()) {
   const date=beijingDay(now),rows=await events(db,owner,entity.runs(date),400);
   return {date,used:rows.filter(row=>row.phase==='started').length,limit:settings.daily_limit};
 }
+/** 今天（北京时间）一共用了几次、上限几次。后台自动整理日记录音用它给主人留余量。 */
+export async function reviewAiUsage(db,owner,now=Date.now()) {
+  return usage(db,owner,await reviewAiSettings(db,owner),now);
+}
 function mergeRuns(rows) {
   const byId=new Map();
   for(const row of [...rows].reverse())byId.set(row.id,{...(byId.get(row.id)||{}),...row,started_at:byId.get(row.id)?.started_at??row.created_at});

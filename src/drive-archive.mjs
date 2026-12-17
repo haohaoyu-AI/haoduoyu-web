@@ -4,7 +4,7 @@ import {roots,driveId,audioName,batchSize,validDate,weekday,safePath,diaryPath,a
 import {audioConfigs,playArchiveAudio} from './drive-archive-audio.mjs';
 import {linkRecordings,recordingVisible,recordingIndex} from './recording-links.mjs';
 import {catalogEdition,catalogState,diaryMark,touchCatalog} from './diary-catalog.mjs';
-import {queueBackfill,queueDiaryVoices,runVoiceQueue,voiceMap,voiceQueueSize} from './diary-voice.mjs';
+import {keptVoices,manualVoice,queueBackfill,queueDiaryVoice,runVoiceQueue,voiceMap,voiceQueueSize} from './diary-voice.mjs';
 
 const json=data=>Response.json({data});
 const validId=id=>typeof id==='string'&&driveId.test(id);
@@ -196,12 +196,13 @@ async function sync(db,request,token,params,includeReflections,env) {
     return json({written:result.written});
   }
   // 补整理旧日记里的每日录音：voice-backfill 把有录音段的日记都排上队，voice-step 整理一段（一次最多一次 AI）。
-  // 平时用不到，见 scripts/diary-voice-backfill.mjs。
+  // 平时用不到，见 scripts/diary-voice-backfill.mjs。回完这两种不再在后台顺手多整理一段，次数和节奏都由脚本控制。
   if(action==='voice-backfill'||action==='voice-step') {
     check(items===undefined&&id===undefined);
-    if(action==='voice-backfill')return json({queued:await queueBackfill(db)});
-    const done=await runVoiceQueue(db,env);
-    return json({done,left:await voiceQueueSize(db)});
+    const response=json(action==='voice-backfill'?{queued:await queueBackfill(db)}:
+      {done:await runVoiceQueue(db,env),left:await voiceQueueSize(db)});
+    manualVoice.add(response);
+    return response;
   }
   check(action===undefined||action==='hide');
   check(Array.isArray(items)&&items.length>0&&items.length<=batchSize);
@@ -210,7 +211,7 @@ async function sync(db,request,token,params,includeReflections,env) {
   const ids=items.map(item=>item.id);
   check(new Set(ids).size===items.length);
   const result=await mutate(db,async store=>{
-    const rows=await store.all(`SELECT id,kind,fingerprint,visibility,source,drive_path,audio_json FROM matrix_drive_archive WHERE id IN (${ids.map(()=>'?').join(',')})`,...ids);
+    const rows=await store.all(`SELECT id,kind,fingerprint,visibility,source,drive_path,audio_json,organized FROM matrix_drive_archive WHERE id IN (${ids.map(()=>'?').join(',')})`,...ids);
     const current=new Map(rows.map(row=>[row.id,row]));
     // 只有条目出现新 ID 时才查跨条目移动。即使来源条目已隐藏，仍不能当全新文件再放行。
     const added=[];
@@ -237,6 +238,11 @@ async function sync(db,request,token,params,includeReflections,env) {
     const {added:linked,conflict,wait=false}=await linkRecordings(store,entries,current,env);
     // 仅此分支可以出具零写证明。mutate 的 replayed 分支复核 revision 后直接返回，不调用 commit。
     if(conflict)return {replayed:true,conflict:items.indexOf(conflict),wait};
+    // 要换正文的日记：按新正文里的录音编号留下还对得上的整理版，旧日记改个标题、删一段，其余段的整理版照旧在。
+    const voices=await keptVoices(store,entries.filter(item=>{
+      const row=current.get(item.id);
+      return !(row?.visibility==='public'&&row.fingerprint===item.fingerprint);
+    }),current);
     const diaryChanged=[];
     let written=0;
     for(const item of items) {
@@ -257,10 +263,11 @@ async function sync(db,request,token,params,includeReflections,env) {
       const diary=item.kind==='diary';
       store.queue(upsert,item.id,item.kind,item.source,item.date,diary?item.weekday??weekday(item.date):weekday(item.date),
         item.title,diary?item.score:null,diary?item.body:null,diary?null:item.category,diary?null:item.duration_ms,
-        diary?null:item.transcript,diary?null:item.organized,item.drive_path,syncedAudio(item,row,known),item.fingerprint);
+        diary?null:item.transcript,diary?voices.get(item.id)?.organized??null:item.organized,item.drive_path,syncedAudio(item,row,known),
+        item.fingerprint);
       if(diary) {
         diaryChanged.push(item.id);
-        queueDiaryVoices(store,item); // 新进来、带每日录音的日记，回完请求后在后台整理
+        queueDiaryVoice(store,item,voices.get(item.id)); // 最近几天的、还有录音段没整理的，回完请求后在后台整理
       }
       written++;
     }

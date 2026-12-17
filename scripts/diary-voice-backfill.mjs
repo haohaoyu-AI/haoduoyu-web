@@ -7,8 +7,9 @@
 //
 // 估算（2026-12-15 冻结包，2334 篇）：带录音段的日记 23 篇，够长要整理的录音段 40 段，合计约 6.7 万字。
 // 用 gpt-6-luna（输入 0.10、输出 0.50 美元/百万 token）约 0.03 美元；换成 gpt-4o-mini 也不到 0.05 美元。
-// 网站设置里每天的 AI 次数有上限（默认 30 次，和别的 AI 功能共用）。到上限它就停，第二天再跑一次接着整理，
-// 整理过的不会再花钱；不再跑也行，排上队的会在之后打开日记时一段一段自己整理完。
+// 自动整理每天最多问 10 次 AI（失败、补整理都算），当天 AI 总用量到「每日上限减 5」（默认 25）也停，留给主人。
+// 所以 40 段大约要 4 天：到线它就停，第二天再跑一次接着整理，整理过的不会再花钱；
+// 不再跑也行，排上队的会在之后打开日记时一段一段自己整理完。同一段话最多试 5 次，试满了照旧显示原文。
 import {readFile} from 'node:fs/promises';
 
 const args=process.argv.slice(2);
@@ -38,10 +39,11 @@ for(let step=1;step<=200;step++) {
     break;
   }
   console.log(`第 ${step} 步：${done.ok?'成了':'没成（'+done.code+'）'}，还剩 ${left} 笔`);
-  if(!done.ok&&done.code==='REVIEW_AI_LIMIT') {
-    console.log('今天的 AI 次数用完了。明天再跑一次接着整理，或者先在设置里把每日上限调高。');
+  if(!done.ok&&(done.code==='REVIEW_AI_LIMIT'||done.code==='VOICE_DAILY_LIMIT')) {
+    console.log('今天给自动整理的 AI 次数用完了（每天最多 10 次，还要给主人留 5 次）。明天再跑一次接着整理。');
     break;
   }
   if(!left)break;
-  await new Promise(resolve=>setTimeout(resolve,1500));
+  // 别的请求刚好在后台整理（同一时间只问一次）：等一分钟再来。
+  await new Promise(resolve=>setTimeout(resolve,done.code==='VOICE_BUSY'?60000:1500));
 }

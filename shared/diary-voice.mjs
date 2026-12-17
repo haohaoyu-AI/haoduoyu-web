@@ -1,12 +1,15 @@
 // 日记里的每日录音（「🎙 录音 · 时间」那几段，和网站里录的日记录音）整理成「小标题 + 一行一条要点」。
-// 网站服务器和手机用这同一份代码认段落、算编号。编号只看字母和数字：换行、标点、空格变了不算变，
-// 所以网站录的那条搬进 Drive 日记以后还是同一个编号，整理过一次就不再花钱整理第二次。
+// 网站服务器和手机用这同一份代码认段落、算编号。编号按内容算，同样的话只整理一次、只花一次钱。
 import {diarySegments} from './diary-segments.mjs';
 
-// 只算字母和数字。太短的（一两句话）不整理，原样显示；太长的也不整理（目前最长的一段两万多字）。
+// 长短只数字母和数字。太短的（一两句话）不整理，原样显示；太长的也不整理（目前最长的一段两万多字）。
 export const VOICE_MIN = 200;
 export const VOICE_MAX = 40000;
-const letters = text => String(text || '').normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase();
+// 编号只抹掉空格和换行（搬进 Drive 日记时可能重新断行）。标点、小数点、正负号、百分号都算内容：
+// 「1.5万」改成「15万」就是另一段话，旧的整理版不再挂上去。前缀 v2：算法再改就换前缀，旧编号一个也对不上。
+const KEY_VERSION = 'v2';
+const content = text => String(text || '').normalize('NFC').replace(/\s+/gu, '');
+const letterCount = text => text.replace(/[^\p{L}\p{N}]+/gu, '').length;
 
 // cyrb53：同步算的 53 位指纹，手机上两万字也只要零点几毫秒。只用来对上内容，不防人伪造。
 function cyrb53(text) {
@@ -27,8 +30,8 @@ const memo = new Map();
 export function voiceKey(text) {
   const raw = String(text || '');
   if (memo.has(raw)) return memo.get(raw);
-  const core = letters(raw);
-  const key = core.length < VOICE_MIN || core.length > VOICE_MAX ? '' : core.length.toString(36) + '-' + cyrb53(core);
+  const core = content(raw), size = letterCount(core);
+  const key = size < VOICE_MIN || size > VOICE_MAX ? '' : KEY_VERSION + '-' + core.length.toString(36) + '-' + cyrb53(core);
   if (memo.size >= 64) memo.delete(memo.keys().next().value);
   memo.set(raw, key);
   return key;
