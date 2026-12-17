@@ -2,12 +2,13 @@
 // 整理被掐断也计次、段都好了的普通失败重新封存、读写次数、哪些请求会推后台。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
 import worker from '../dist/server/index.js';
 import {fixture} from './harness.mjs';
 import {audioSeconds} from '../src/audio-duration.mjs';
-import {FREE_TOMORROW,LECTURE_SUMMARY_RETRY,LECTURE_TRANSCRIBE_RETRY} from '../src/native-lecture.mjs';
+import {ISOLATED_RUN,FREE_TOMORROW,LECTURE_SUMMARY_RETRY,LECTURE_TRANSCRIBE_RETRY} from '../src/native-lecture.mjs';
+import {LONG_WINDOW} from '../src/recording-audio.mjs';
 import {runLongQueue} from '../src/recordings.mjs';
 import {ensureRecordingSchema} from '../src/recording-schema.mjs';
 import {webm} from './audio-fixtures.mjs';
@@ -29,7 +30,7 @@ function audioDb() {
     });
     return bound([]);
   };
-  return {log,prepare:bindable,batch:statements=>Promise.all(statements.map(statement=>statement.run()))};
+  return {db,log,prepare:bindable,batch:statements=>Promise.all(statements.map(statement=>statement.run()))};
 }
 // 主库套一层，记下每条 SQL 和参数。
 function counted(db,log) {
@@ -61,7 +62,7 @@ async function longFixture(t) {
   f.whisper=f.speak;f.glm=f.summary;
   f.env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',RECORDING_AUDIO:audio,
     REVIEW_AI_FETCH:async()=>Response.json({text:'今天下午去公园散步，看到很多人在放风筝。'}),OPENAI_API_KEY:'synthetic-transcription-key',
-    RECORDING_AI_HARD_FREE:'1',RECORDING_FREE_AI:{run:async(model,input)=>{
+    RECORDING_AI_HARD_FREE:'1',RECORDING_FREE_AI:{[ISOLATED_RUN]:async(model,input)=>{
       if(model.includes('whisper')){f.heard.push(Buffer.from(input.audio,'base64').at(-1));return f.whisper(input);}
       f.organized++;return f.glm(input);
     }}};
@@ -239,7 +240,7 @@ test('整理被掐断也计次：三次后停在能点重试的整理失败，�
   assert.equal(f.organized,5);
 });
 
-test('后台一步的读写：开关关着一条 SQL 都不发；没活时只读记账、找活两次；剩 200 不够下一段、剩 150 不够下一块整理时多看一眼分段，不读原声、不写库',async t=>{
+test('后台一步的读写：开关关着一条 SQL 都不发；没活时只读记账、找活两次；剩 200 不够下一段、剩 150 不够下一块整理时直接略过，不读原声、不写库',async t=>{
   const f=await longFixture(t);
   t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-01T15:00:00Z')});
   const log=[],db=counted(f.app.db,log);
@@ -251,7 +252,7 @@ test('后台一步的读写：开关关着一条 SQL 都不发；没活时只读
     assert.deepEqual([f.heard.length,f.organized],before,'没调用模型');
     return {reads:log.filter(isRead).length,writes:log.filter(entry=>!isRead(entry)).length,audio:f.audio.log.length};
   };
-  for(const off of [{RECORDING_AI_HARD_FREE:'0'},{RECORDING_FREE_AI:undefined},{RECORDING_LIBRARY:'0'},{RECORDING_AUDIO:undefined}])
+  for(const off of [{RECORDING_FREE_AI:{run(){throw Error('普通绑定不能调用');}}},{RECORDING_AI_HARD_FREE:'0'},{RECORDING_FREE_AI:undefined},{RECORDING_LIBRARY:'0'},{RECORDING_AUDIO:undefined}])
     assert.deepEqual(await run(off),{reads:0,writes:0,audio:0});
   assert.deepEqual(await run(),{reads:2,writes:0,audio:0},'空队列');
   // 一条 10 分钟一段、在等额度的课；今天别处已经用了 8800。
@@ -262,7 +263,7 @@ test('后台一步的读写：开关关着一条 SQL 都不发；没活时只读
     VALUES('recording-free-ai:2026-12-02','recording-free-ai','recording.free-ai','recording-free-ai',json_object('used',?,'calls',0,'stop',0),?)
     ON CONFLICT(id) DO UPDATE SET detail_json=json_object('used',?,'calls',0,'stop',0)`).bind(used,new Date().toISOString(),used).run();
   await seed(8800);
-  assert.deepEqual(await run(),{reads:3,writes:0,audio:0},'剩 200：不足一段的预留上限');
+  assert.deepEqual(await run(),{reads:2,writes:0,audio:0},'剩 200：不足一段的预留上限');
   // 余额够了照常：读一次原声、问一次模型。
   await seed(0);
   f.whisper=input=>({...f.speak(input),text:'课'.repeat(6200),segments:[{start:1,end:4,text:'课'.repeat(6200)}]});
@@ -275,7 +276,7 @@ test('后台一步的读写：开关关着一条 SQL 都不发；没活时只读
   const rows=await f.app.db.prepare("SELECT status FROM matrix_recordings WHERE mode='long'").all();
   assert.deepEqual(rows.results.map(row=>row.status),['organizing']);
   await seed(8850);
-  assert.deepEqual(await run(),{reads:3,writes:0,audio:0},'剩 150：下一块要约 180');
+  assert.deepEqual(await run(),{reads:2,writes:0,audio:0},'剩 150：下一块要约 180');
   await seed(0);
   await runLongQueue(db,{...f.env,DB:db});
   assert.equal(f.organized,1);
@@ -358,4 +359,99 @@ test('无法确认时长时只等待，不记次数、不重复读原声，也�
   await f.step();
   assert.deepEqual(f.heard,[4,4]);
   assert.equal((await f.detail(old.id)).status,'organizing');
+});
+
+test('余额 150 略过排在前面的转写和五条大块整理，给后面的短稿，不读原声',async t=>{
+  const f=await longFixture(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-01T15:00:00Z')});
+  const runner=f.env.RECORDING_FREE_AI;
+  let external=0;
+  f.env.RECORDING_FREE_AI={run(){external++;}};
+  const waiting=await f.lesson([1]);
+  await f.call(waiting.path+'/retry',{method:'POST'});
+  assert.equal(external,0);
+  assert.equal((await f.detail(waiting.id)).status,'failed');
+  f.env.RECORDING_FREE_AI=runner;
+  f.whisper=()=>({text:'课'.repeat(6200)});
+  for(let i=0;i<5;i++){t.mock.timers.tick(1000);await f.lesson([1]);}
+  f.whisper=f.speak;
+  t.mock.timers.tick(1000);
+  const short=await f.lesson([1]);
+  t.mock.timers.tick(21000);
+  await f.app.db.prepare("UPDATE matrix_audit SET detail_json=json_set(detail_json,'$.used',8850) WHERE id='recording-free-ai:2026-12-01'").run();
+  f.audio.log.length=0;
+  await f.step();
+  assert.equal(f.audio.log.length,0);
+  assert.equal(f.organized,1);
+  assert.equal((await f.detail(short.id)).status,'done');
+  assert.equal((await f.detail(waiting.id)).status,'failed');
+});
+
+test('10 分钟首段、旧大块逐窗准备，掐断后续传，转写失败再试只用已核验的引用',async t=>{
+  const f=await longFixture(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-01T15:00:00Z')});
+  for(const legacy of [false,true]) {
+    const lesson=await f.open({minutes:10}),raw=webm(600,{size:1_304_501,fill:legacy?2:1});
+    const runner=f.env.RECORDING_FREE_AI;
+    f.env.RECORDING_FREE_AI=undefined;
+    const put=await f.call(lesson.path+'/segments/1',{method:'PUT',raw,headers:{'Content-Type':'audio/webm',
+      'X-Segment-Start-Ms':'0','X-Segment-Duration-Ms':'600000','X-Recording-Continues':'1'}});
+    assert.equal(put.status,200);
+    await f.finish(lesson);
+    const key=(await f.app.db.prepare('SELECT audio_key FROM matrix_recording_segments WHERE recording_id=?').bind(lesson.id).first()).audio_key;
+    if(legacy) {
+      // 这里只替换本测试内存库里的布局，保留相同的原声。
+      f.audio.db.prepare('DELETE FROM recording_audio WHERE audio_key=?').run(key);
+      f.audio.db.prepare('INSERT INTO recording_audio VALUES(?,0,?)').run(key,raw);
+    }
+    const received=[],offsets=[],hang=f.hang();
+    let offset=0,calls=0;
+    const run=async(model,input)=>{
+      assert.equal(input.audio_reference,key);
+      if(++calls===1)throw Error('offline interruption');
+      return {text:'这堂课讲了供给和需求的变化。'.repeat(10)};
+    };
+    run.receiver={
+      status(id,size){
+        assert.equal(id,key);assert.equal(size,raw.length);
+        if(offset<size)return {offset};
+        const body=Buffer.concat(received);
+        assert.equal(createHash('sha256').update(body).digest('hex'),key.split(':').at(-1));
+        return {offset,reference:key,seconds:audioSeconds(body)};
+      },
+      append(id,start,payload){
+        assert.equal(id,key);assert.equal(start,offset);
+        const bytes=Buffer.from(payload,'base64');
+        assert.ok(bytes.length<=LONG_WINDOW);
+        received.push(bytes);offsets.push(start);offset+=bytes.length;
+        if(start===0)return hang.run();
+        return offset;
+      },
+    };
+    f.env.RECORDING_FREE_AI={[ISOLATED_RUN]:run};
+    f.audio.log.length=0;
+    await Promise.race([f.step(),hang.entered]);
+    assert.equal(offset,LONG_WINDOW);
+    t.mock.timers.tick(TICK);
+    for(let n=1;offset<raw.length&&n<15;n++) {
+      await f.step();
+      assert.equal(offset,Math.min((n+1)*LONG_WINDOW,raw.length));
+      const detail=(await f.call('/recordings?mode=long&progress='+lesson.id)).data.items[0];
+      assert.equal(detail.next,offset);
+    }
+    assert.deepEqual(offsets,Array.from({length:Math.ceil(raw.length/LONG_WINDOW)},(_,n)=>n*LONG_WINDOW));
+    assert.equal(calls,0);
+    const reads=f.audio.log.length;
+    await f.step();
+    assert.equal(calls,1);
+    t.mock.timers.tick(TICK);
+    await f.step();
+    assert.equal(calls,2);
+    assert.equal(f.audio.log.length,reads);
+    assert.equal((await f.detail(lesson.id)).status,'organizing');
+    assert.deepEqual((await f.call(lesson.path+'/segments/1/audio')).bytes,raw);
+    f.env.RECORDING_FREE_AI=runner;
+    t.mock.timers.tick(21000);
+    await f.step();
+  }
 });

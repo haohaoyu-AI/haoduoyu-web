@@ -1,11 +1,11 @@
-// 长录音（网页、App 里的网页、桌面分段上传、安卓原生长录音）只走 Cloudflare Workers AI 的免费额度：
-// 专用绑定 RECORDING_FREE_AI，加上明文变量 RECORDING_AI_HARD_FREE=1 才算打开。任何情况下都不碰网站付费钥匙。
+// 官方绑定没有逐次强制免费与计费时长上限。普通绑定即使打开变量也只保留原声。
+// 仅隔离回归通过 JS 符号注入本地执行器。部署配置、请求头、站内付费钥匙均不能启用它。
 // 只有安卓原生长录音协议拿更高的分段上限；没有安卓头的旧页面重试时也保留这个标记。
 import {createHash} from 'node:crypto';
 import {fail} from './security.mjs';
 import {formatStamp,stampsIn} from './recording-organize.mjs';
 import {audioSeconds} from './audio-duration.mjs';
-import {toBase64} from './recording-audio.mjs';
+import {LONG_WINDOW,requireAudioStore,toBase64} from './recording-audio.mjs';
 import {AUDIO_WAIT,FREE_TOMORROW,FREE_WAIT} from '../shared/recording-level.mjs';
 
 export {FREE_TOMORROW,FREE_WAIT};
@@ -22,7 +22,8 @@ export const lectureColumns='l.recording_id AS lecture,l.final_count';
 // 网页长录音（2026-12-17 起）头 10 分钟一段、之后每 2 分钟一段，3 小时 86 段，最多收 96 段；原生课堂照旧 64 段。
 export const WEB_FILES=96;
 export const fileLimit=row=>row?.lecture?LECTURE_FILES:WEB_FILES;
-export const freeReady=env=>env.RECORDING_AI_HARD_FREE==='1'&&typeof env.RECORDING_FREE_AI?.run==='function';
+export const ISOLATED_RUN=Symbol.for('recording.offline.run');
+export const freeReady=env=>env.RECORDING_AI_HARD_FREE==='1'&&typeof env.RECORDING_FREE_AI?.[ISOLATED_RUN]==='function';
 
 export function checkLectureFiles(row,segments,count) {
   if(!Number.isInteger(count)||count<1||count>LECTURE_FILES||count!==segments.length||
@@ -41,7 +42,7 @@ export const LECTURE_SUMMARY_RETRY='原文已保留，整理未完成，请稍�
 
 // ---- 每天的免费额度：每个 UTC 日一行审计记录，先按上界记账再调用 ----
 // Cloudflare 免费版每天 10,000 neurons，用完只会报错（3036），不会扣钱；以后升了付费版就会扣钱，所以 9000 要真封顶：
-// 每次调用先按「最多可能花多少」预扣（音频按整段上限，文字按字节数和输出上限），调完再按实际用量退回多扣的。
+// 隔离模拟按整段和整块预扣。请求发出后不依赖媒体时间戳、模型回包或错误码退款。
 // 价目（2026-12 官网）：whisper-large-v3-turbo 每分钟音频 $0.000513 ≈ 46.63 neurons（按秒折算）；
 // glm-4.7-flash 每百万输入 token 5,500、每百万输出 token 36,400 neurons。
 export const FREE_DAILY_NEURONS=9000;
@@ -54,7 +55,7 @@ const budgetId=now=>BUDGET+iso(now).slice(0,10);
 // 调用被掐断、没对上账的，按上界算，宁多不少。
 async function reserve(db,estimate,now=Date.now()) {
   const id=budgetId(now),est=Math.max(1,Math.ceil(estimate));
-  if(est>FREE_DAILY_NEURONS)return null;
+  if(!Number.isFinite(estimate)||estimate<=0||est>FREE_DAILY_NEURONS)return null;
   const row=await db.prepare(`INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at)
     VALUES(?,?,'recording.free-ai',?,json_object('used',?,'calls',1,'stop',0),?)
     ON CONFLICT(id) DO UPDATE SET detail_json=json_object('used',json_extract(detail_json,'$.used')+?,
@@ -62,14 +63,6 @@ async function reserve(db,estimate,now=Date.now()) {
     WHERE json_extract(detail_json,'$.stop')=0 AND json_extract(detail_json,'$.used')+?<=? RETURNING id`)
     .bind(id,BUDGET_ACTOR,BUDGET_ACTOR,est,iso(now),est,est,FREE_DAILY_NEURONS).first();
   return row?{id,est}:null;
-}
-// 调用完按实际用量对账（音频按模型报的时长，文字按 token），记在领票的那一天。
-// 实际比上界还多（不该发生）：照实记上，这一天到此为止，不再调用。
-async function settle(db,ticket,actual) {
-  if(!Number.isFinite(actual)||actual<0)return;
-  const delta=Math.ceil(actual)-ticket.est;
-  if(delta)await db.prepare(`UPDATE matrix_audit SET detail_json=json_set(detail_json,'$.used',max(0,json_extract(detail_json,'$.used')+?),
-    '$.stop',CASE WHEN ?>0 THEN 1 ELSE json_extract(detail_json,'$.stop') END) WHERE id=?`).bind(delta,delta,ticket.id).run();
 }
 // Cloudflare 说某一天的免费额度用完了（别处也在用）：只停那一天，下一天换新的一行自动接着来。
 async function stopDay(db,id) {
@@ -93,24 +86,23 @@ async function freeRun(db,env,model,input,estimate,retry) {
   if(!ticket)throw fail(429,'FREE_TOMORROW',FREE_TOMORROW);
   // 领票和真正调用之间跨过了北京时间早上 8 点（UTC 零点）：这张票记在旧的一天，退掉，按新的一天重领。
   while(budgetId(Date.now())!==ticket.id) {
-    await settle(db,ticket,0);
+    await db.prepare(`UPDATE matrix_audit SET detail_json=json_set(detail_json,'$.used',json_extract(detail_json,'$.used')-?,
+      '$.calls',json_extract(detail_json,'$.calls')-1) WHERE id=?`).bind(ticket.est,ticket.id).run();
     ticket=await reserve(db,estimate);
     if(!ticket)throw fail(429,'FREE_TOMORROW',FREE_TOMORROW);
   }
   try {
-    const result=await env.RECORDING_FREE_AI.run(model,input);
+    const result=await env.RECORDING_FREE_AI[ISOLATED_RUN](model,input,{maxNeurons:ticket.est,maxSeconds:MAX_CALL_SECONDS});
     if(result&&typeof result==='object'&&!result.error)return {result,ticket};
     throw result?.error||new Error('empty result');
   } catch(error) {
     const message=String(error?.message||error);
-    // 明确被拒的没跑模型，不记这一笔；别的失败照估计记着。
     if(Number(error?.code)===3036||/\b3036\b|daily free allocation|used up your daily/i.test(message)) {
       // 只停领票的那一天。回包时已经过了早上 8 点：用完的是旧的一天，新的一天还没试过，当普通等待，马上能接着转。
-      await settle(db,ticket,0);await stopDay(db,ticket.id);
+      await stopDay(db,ticket.id);
       throw budgetId(Date.now())===ticket.id?fail(429,'FREE_TOMORROW',FREE_TOMORROW):fail(429,'FREE_WAIT',FREE_WAIT);
     }
     if(Number(error?.status)===429||Number(error?.code)===3040||/\b(?:3040|429)\b|rate limit|capacity/i.test(message)) {
-      await settle(db,ticket,0);
       throw fail(429,'FREE_WAIT',FREE_WAIT);
     }
     throw fail(503,'LECTURE_MODEL_ERROR',retry);
@@ -122,7 +114,7 @@ const WHISPER='@cf/openai/whisper-large-v3-turbo';
 const WHISPER_PROMPT='以下是普通话的句子，使用简体中文和标点。';
 // 一次最多送 15 分钟：网页头一段 10 分钟、之后 2 分钟，原生课堂 5 分钟，旧网页 10 分钟。再长的、读不出时长的都不送。
 export const MAX_CALL_SECONDS=15*60;
-// 文件时间戳也可能偏短。每个在途请求都占足整段 15 分钟的位置，再按模型实报退差额。
+// 文件时间戳也可能偏短。每个在途请求都占足整段 15 分钟的位置，不退差额。
 // 余额不够时后台连原声都不用读。额外留 2 秒及 2% 给解码帧边界和计价舍入。
 export const SEGMENT_RESERVE=Math.ceil((MAX_CALL_SECONDS+2)*1.02/60*WHISPER_PER_MINUTE);
 // 没说话时模型常编出来的片尾话、提示词回显。夹在真话中间的扔掉；整条只有片尾话的留着，照旧等本人确认（提示词回显直接扔）。
@@ -142,16 +134,36 @@ function timedText(result,seg) {
   const text=String(result.text||'').trim();
   return ECHO.test(bare(text))?'':text;
 }
+// 大段只交给支持持久断点的隔离接收器。接收器以不可变原声键去重，确认完整摘要和时长后返回引用。
+// 每轮只交一窗。即使写入后请求被掐断，下次先问已收位置，转写重试也只用引用。
+async function prepareWindow(env,seg,type) {
+  const receiver=env.RECORDING_FREE_AI[ISOLATED_RUN].receiver;
+  if(!receiver)throw fail(429,'AUDIO_WAIT',AUDIO_WAIT);
+  const {audio_key:key,bytes:size}=seg;
+  const {offset,reference,seconds}=await receiver.status(key,size,type);
+  if(offset===size&&reference&&Number.isFinite(seconds)&&seconds>0&&seconds<=MAX_CALL_SECONDS)
+    return {audio_reference:reference};
+  if(!Number.isSafeInteger(offset)||offset<0||offset>=size)throw fail(429,'AUDIO_WAIT',AUDIO_WAIT);
+  const data=await (await requireAudioStore(env)).window(key,size,offset);
+  const next=await receiver.append(key,offset,toBase64(data));
+  if(next!==offset+data.length)throw fail(409,'AUDIO_INCOMPLETE','分块未确认');
+  throw Object.assign(new Error(FREE_WAIT),{status:429,code:'FREE_WAIT',prepared:next});
+}
 export async function transcribeLong(db,env,bytes,seg,type) {
   if(!freeReady(env))throw fail(429,'FREE_WAIT',FREE_WAIT);
   // 时长不明或过长的只留原声，等手动重试，不让同一段在后台反复占队。
-  const seconds=audioSeconds(bytes,type);
-  if(!seconds||seconds>MAX_CALL_SECONDS)throw fail(429,'AUDIO_WAIT',AUDIO_WAIT);
-  const {result,ticket}=await freeRun(db,env,WHISPER,{audio:toBase64(bytes),language:'zh',vad_filter:true,
+  let input;
+  if(seg?.bytes>LONG_WINDOW)input=await prepareWindow(env,seg,type);
+  else {
+    const seconds=audioSeconds(bytes,type);
+    if(!Number.isFinite(seconds)||seconds<=0||seconds>MAX_CALL_SECONDS)throw fail(429,'AUDIO_WAIT',AUDIO_WAIT);
+    input={audio:toBase64(bytes)};
+  }
+  const {result,ticket}=await freeRun(db,env,WHISPER,{...input,language:'zh',vad_filter:true,
     initial_prompt:WHISPER_PROMPT},SEGMENT_RESERVE,LECTURE_TRANSCRIBE_RETRY);
-  // 按模型报的时长对账；模型报的比整段上限还长，就照模型的记（settle 会让这一天到此为止）。
+  // 回报超长额外熔断。模型回报不能证明实际计费时长。
   const heard=Number(result.transcription_info?.duration);
-  await settle(db,ticket,Number.isFinite(heard)&&heard>0?heard/60*WHISPER_PER_MINUTE:NaN);
+  if(heard>MAX_CALL_SECONDS)await stopDay(db,ticket.id);
   if(typeof result.text!=='string')throw fail(503,'LECTURE_MODEL_ERROR',LECTURE_TRANSCRIBE_RETRY);
   return {text:timedText(result,seg),model:WHISPER};
 }
@@ -208,18 +220,15 @@ export function parseSections(raw,chunk) {
   }).filter(section=>section.points.length);
   return sections.length?{title:clip(data.title,24),sections}:null;
 }
-// 输入的 token 不会比 UTF-8 字节多（按字节切词），再加上对话模板的几百个；输出最多 MAX_OUT。这就是一块最多花多少。
+// 隔离模拟使用字节数、固定模板和输出上限。官方服务没有承诺同样的模板开销，不能凭此放行。
 const TEMPLATE_TOKENS=256,utf8=text=>new TextEncoder().encode(text).length;
 export const chunkNeed=chunk=>(utf8(SECTIONS_SYSTEM)+utf8('逐字稿：\n'+chunk)+TEMPLATE_TOKENS)*GLM_IN+MAX_OUT*GLM_OUT;
 async function organizeChunk(db,env,chunk) {
-  const {result,ticket}=await freeRun(db,env,GLM,{
+  const {result}=await freeRun(db,env,GLM,{
     messages:[{role:'system',content:SECTIONS_SYSTEM},{role:'user',content:'逐字稿：\n'+chunk}],
     max_completion_tokens:MAX_OUT,chat_template_kwargs:{enable_thinking:false},
     response_format:{type:'json_object'},temperature:0.2,
   },chunkNeed(chunk),LECTURE_SUMMARY_RETRY);
-  const usage=result.usage;
-  await settle(db,ticket,usage&&Number.isFinite(usage.prompt_tokens)&&Number.isFinite(usage.completion_tokens)?
-    usage.prompt_tokens*GLM_IN+usage.completion_tokens*GLM_OUT:NaN);
   // Workers AI 用 chat completions 的格式回；有的绑定直接回 response，JSON 模式下也可能已经解析好。
   const choice=result.choices?.[0];
   const content=choice?.message?.content??result.response;
@@ -249,20 +258,21 @@ function finishedSections(state) {
 export async function organizeLong(db,env,transcript,progress,{save,more,manual=false}) {
   const chunks=organizeChunks(transcript);
   let state=organizeState(transcript,progress);
+  const persist=current=>save({...current,need:current.next<chunks.length?Math.ceil(chunkNeed(chunks[current.next])):0});
   if(manual)state={...state,fails:0};
   while(state.next<chunks.length) {
     if((state.fails||0)>=3)throw Object.assign(new Error(LECTURE_SUMMARY_RETRY),{status:503,code:'LECTURE_MODEL_ERROR',fails:state.fails});
     const trying={...state,fails:(state.fails||0)+1};
-    await save(trying);
+    await persist(trying);
     let part;
     try {part=await organizeChunk(db,env,chunks[state.next]);}
     catch(error) {
-      if(FREE_WAITS.includes(error?.message))await save(state);
+      if(FREE_WAITS.includes(error?.message))await persist(state);
       else if(error?.code==='LECTURE_MODEL_ERROR')error.fails=trying.fails;
       throw error;
     }
     state={...state,title:state.title||part.title,sections:[...state.sections,...part.sections].slice(0,MAX_SECTIONS),next:state.next+1,fails:0};
-    await save(state);
+    await persist(state);
     if(state.next<chunks.length&&!more())return {done:false,progress:state};
   }
   return {done:true,organized:finishedSections(state)};

@@ -4,7 +4,7 @@ import {AUDIO_WAIT,NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/r
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
 import {diaryInput,handleDiaryInput} from './diary-inputs.mjs';
 import {createHash} from 'node:crypto';
-import {LECTURE_MS,LECTURE_FILES,WEB_FILES,FREE_WAITS,lectureCapable,lectureJoin,lectureColumns,fileLimit,freeReady,freeBudgetLeft,
+import {FREE_WAIT,FREE_TOMORROW,LECTURE_MS,LECTURE_FILES,WEB_FILES,FREE_WAITS,lectureCapable,lectureJoin,lectureColumns,fileLimit,freeReady,freeBudgetLeft,
   checkLectureFiles,transcribeLong,organizeLong,SEGMENT_RESERVE,waitText,nextChunkNeed,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY} from './native-lecture.mjs';
 import {limitNoteWrites,noteEditor,noteDraftScope} from './public-note-access.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
@@ -15,7 +15,7 @@ import {consistentRead,mutate,storeFor} from './storage.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {ensureRecordingSchema} from './recording-schema.mjs';
 import {confirmRecording,markRecording,mayBeArchived,preventRecordingReplay,visibleRecordingFolders} from './recording-links.mjs';
-import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mjs';
+import {LONG_WINDOW,audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mjs';
 import {organizedMarkdown,stampTranscript} from './recording-organize.mjs';
 import {queueRecordingVoice,recordingVoiceSummary} from './diary-voice.mjs';
 
@@ -410,11 +410,19 @@ async function retranscribe(db,env,owner,row,seg,type,options) {
   return settleSegment(db,env,owner,row,{...seg,claimedAttempts:claim},()=>audio.get(seg.audio_key,seg.bytes),row.audio_type||type,options);
 }
 // 所有上传、补传和重试都先占住分段。Google 已有原话或明确判空时不用再转。
-async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googleEmpty=false,silent=false,activity=null}={}) {
+async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googleEmpty=false,silent=false,activity=null,budgetChecked=false}={}) {
   let transcript='',model=null,error=null,endMs=null;
   try {
-    if(typeof bytes==='function')bytes=await bytes();
-    if(!bytes?.length)throw fail(409,'AUDIO_MISSING','音频还没传上来');
+    if(row.mode==='long'&&(manual||!silent)) {
+      if(!freeReady(env))throw fail(429,'FREE_WAIT',FREE_WAIT);
+      if(!budgetChecked&&(typeof bytes==='function'||seg.bytes>LONG_WINDOW)&&await freeBudgetLeft(db,env)<SEGMENT_RESERVE)
+        throw fail(429,'FREE_TOMORROW',FREE_TOMORROW);
+    }
+    if(row.mode==='long'&&seg.bytes>LONG_WINDOW)bytes=null;
+    else {
+      if(typeof bytes==='function')bytes=await bytes();
+      if(!bytes?.length)throw fail(409,'AUDIO_MISSING','音频还没传上来');
+    }
     // 只有新随手记自带的首段原文来自实时识别。重试或后续段不能重用已经汇总的文字。
     if(!manual&&row.mode==='note'&&seg.seq===1&&row.transcript&&!googleEmpty&&
       (row.note_entry_id||row.status==='recording'&&seg.claimedAttempts===1)) {
@@ -441,7 +449,10 @@ async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googl
       error=row.mode==='diary'?SPARSE:NO_SPEECH;
     } else if(row.mode==='long')transcript=stampTranscript([{...seg,transcript}]);
     if(transcript&&row.mode==='diary'&&incompleteDiary(transcript,activity,endMs,seg.duration_ms))error=PARTIAL;
-  } catch(caught) {error=caught?.status?caught.message:'转写失败，请重试';}
+  } catch(caught) {
+    error=caught?.status?caught.message:'转写失败，请重试';
+    if(caught?.prepared)model='preparing:'+caught.prepared;
+  }
   // 重试超时或返回空时，已有的待确认原文仍可回听、重试或确认。
   if(seg.error===PARTIAL&&!transcript){transcript=seg.transcript;model=seg.model;error=PARTIAL;}
   if(manual&&row.mode==='diary'&&row.error===SPARSE&&!transcript) {
@@ -591,9 +602,10 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   }
   if(seal||request.headers.get('prefer')==='respond-async') {
     // 先封存核对过的原文。若设备此时离线，下一次 /finish 从这里继续。
-    await db.prepare(`UPDATE matrix_recordings SET status='organizing',error=?,duration_ms=?,transcript=?,updated_at=?
+    await db.prepare(`UPDATE matrix_recordings SET status='organizing',error=?,duration_ms=?,transcript=?,updated_at=?,
+      organized=coalesce(organized,json_object('need',?))
       WHERE id=? AND user_id=? AND deleted_at IS NULL AND status NOT IN ('done','organizing')`)
-      .bind(READY,heard,transcript,Date.now(),row.id,owner).run();
+      .bind(READY,heard,transcript,Date.now(),Math.ceil(nextChunkNeed(transcript,null)),row.id,owner).run();
     return afterFinish(db,request,owner,row.id,segments);
   }
   return finishLong(db,request,env,origin,owner,row,segments,transcript,heard,false,{manual});
@@ -738,7 +750,9 @@ async function listRecordings(db,request,env,origin,owner) {
   const progress=url.searchParams.get('progress');
   if(progress&&url.searchParams.get('mode')==='long'&&uuid.test(progress)) {
     const row=await db.prepare(`SELECT id,mode,status,error,updated_at,
-      CASE WHEN json_valid(organized) THEN json_extract(organized,'$.next') END AS next,
+      CASE WHEN json_valid(organized) THEN json_extract(organized,'$.next')
+        ELSE (SELECT sum(cast(substr(model,11) AS integer)) FROM matrix_recording_segments
+          WHERE recording_id=r.id AND model LIKE 'preparing:%') END AS next,
       (SELECT count(*) FROM matrix_recording_segments WHERE recording_id=r.id AND status='done') AS completed
       FROM matrix_recordings r WHERE id=? AND user_id=? AND mode='long' AND deleted_at IS NULL`).bind(progress,owner).first();
     return json({items:row?[{...row,error:waitText(row.error),status_label:recordingStatusLabel(row)}]:[]});
@@ -1251,15 +1265,16 @@ export async function handleRecordings(db,request,route,env,origin) {
 const QUEUE_DAYS=14,QUEUE_IDLE_MS=20000;
 // 这些失败要本人处理（确认、点重试），后台不再自动封存整理。
 const HELD=Object.freeze([NO_SPEECH,SPARSE,PARTIAL,SAVE_NOTE,LECTURE_SUMMARY_RETRY,'没有文字可以整理']);
-async function nextLong(db,owner,now) {
+async function nextLong(db,owner,now,left,skip) {
   const staleAt=now-RETRY_GAP_MS,seg='SELECT 1 FROM matrix_recording_segments s WHERE s.recording_id=r.id AND ';
   const waits=FREE_WAITS.map(()=>'?').join(',');
   return db.prepare(`SELECT r.*,${lectureColumns} FROM matrix_recordings r ${lectureJoin}
     WHERE r.user_id=? AND r.mode='long' AND r.deleted_at IS NULL AND (l.recording_id IS NULL OR l.final_count IS NOT NULL)
-    AND coalesce(r.error,'')<>?
+    AND coalesce(r.error,'')<>? AND r.id NOT IN (SELECT value FROM json_each(?))
     AND (r.updated_at>? OR l.recording_id IS NOT NULL OR r.status NOT IN ('recording','transcribing')) AND (
       r.status='organizing' AND (r.error=? AND r.updated_at<? OR r.updated_at<?)
-      OR r.status IN ('failed','recording','transcribing')
+        AND (CASE WHEN json_valid(r.organized) THEN coalesce(json_extract(r.organized,'$.need'),0) ELSE 0 END)<=?
+      OR ? AND r.status IN ('failed','recording','transcribing')
         AND NOT EXISTS (${seg}s.status='failed' AND s.attempts>=3 AND coalesce(s.error,'') NOT IN (${waits},?))
         AND EXISTS (${seg}(
         s.status='failed' AND (s.error IN (${waits}) OR coalesce(s.error,'')<>? AND s.attempts<3 AND (s.updated_at<? OR s.error=?)) OR s.status='transcribing' AND s.updated_at<?))
@@ -1268,7 +1283,7 @@ async function nextLong(db,owner,now) {
         AND EXISTS (${seg}s.status='failed' AND coalesce(s.error,'') NOT IN (${waits},?) AND s.attempts>=3)
         AND NOT EXISTS (${seg}s.status IN ('recording','transcribing'))
     ) ORDER BY r.updated_at LIMIT 1`)
-    .bind(owner,AUDIO_WAIT,now-QUEUE_DAYS*DAY_MS,READY,now-QUEUE_IDLE_MS,staleAt,...FREE_WAITS,AUDIO_WAIT,...FREE_WAITS,AUDIO_WAIT,staleAt,STALE,staleAt,...HELD,
+    .bind(owner,AUDIO_WAIT,JSON.stringify(skip),now-QUEUE_DAYS*DAY_MS,READY,now-QUEUE_IDLE_MS,staleAt,left,left>=SEGMENT_RESERVE?1:0,...FREE_WAITS,AUDIO_WAIT,...FREE_WAITS,AUDIO_WAIT,staleAt,STALE,staleAt,...HELD,
       LECTURE_TRANSCRIBE_RETRY,...FREE_WAITS,AUDIO_WAIT).first();
 }
 // 做一步。left 是今天还剩的额度：按分段上限、下一块的字节数先估一下，不够就不去领、不读原声。
@@ -1287,13 +1302,10 @@ async function advanceLong(db,env,owner,row,left) {
     const wait=FREE_WAITS.includes(seg.error),claim=await claimSegment(db,row.id,seg.seq,{manual:wait});
     if(!claim)return;
     const audio=await requireAudioStore(env);
-    const settled=await settleSegment(db,env,owner,row,{...seg,claimedAttempts:claim},()=>audio.get(seg.audio_key,seg.bytes),row.audio_type);
+    const settled=await settleSegment(db,env,owner,row,{...seg,claimedAttempts:claim},()=>audio.get(seg.audio_key,seg.bytes),row.audio_type,{budgetChecked:true});
     if(!settled)return;
     segments=segments.map(item=>item.seq===seg.seq?{...item,...settled,attempts:claim-(unattempted(settled.error)?1:0)}:item);
   } else if(row.status==='organizing') {
-    let progress=null;
-    try {progress=JSON.parse(row.organized||'null');} catch {progress=null;}
-    if(left<nextChunkNeed(row.transcript,progress))return;
     await finishLong(db,null,env,null,owner,row,segments,row.transcript,row.duration_ms,true,{until:0});
     return;
   }
@@ -1311,8 +1323,24 @@ export async function runLongQueue(db,env) {
   // waitUntil 接收的是已经开始执行的 Promise。先让出这一轮，避免第一条 D1 查询抢在列表响应前。
   await new Promise(resolve=>setTimeout(resolve,0));
   const left=await freeBudgetLeft(db,env);
-  if(left<100)return;
+  if(left<=0)return;
   await ensureRecordingSchema(db);
-  const owner=dailyNotesOwner(env),row=await nextLong(db,owner,Date.now());
-  if(row)await advanceLong(db,env,owner,row,left);
+  const owner=dailyNotesOwner(env),skip=[];
+  // 额度不够转写时 SQL 直接略过所有待转原声。旧整理稿没有下一块的估算，最多多看三条。
+  while(skip.length<4) {
+    const row=await nextLong(db,owner,Date.now(),left,skip);
+    if(!row)return;
+    if(row.status==='organizing') {
+      let progress=null;
+      try {progress=JSON.parse(row.organized||'null');} catch {progress=null;}
+      const need=Math.ceil(nextChunkNeed(row.transcript,progress));
+      if(left<need) {
+        // 老进度只补一次估算，不动已有文字和时间戳。下一轮 SQL 能跳过整批付不起的任务。
+        await db.prepare(`UPDATE matrix_recordings SET organized=? WHERE id=? AND user_id=? AND status='organizing'
+          AND organized IS ? AND updated_at=?`).bind(JSON.stringify({...progress,need}),row.id,owner,row.organized,row.updated_at).run();
+        skip.push(row.id);continue;
+      }
+    }
+    return advanceLong(db,env,owner,row,left);
+  }
 }
