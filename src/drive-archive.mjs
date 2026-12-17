@@ -4,8 +4,7 @@ import {roots,driveId,audioName,batchSize,validDate,weekday,safePath,diaryPath,a
 import {audioConfigs,playArchiveAudio} from './drive-archive-audio.mjs';
 import {linkRecordings,recordingVisible,recordingIndex} from './recording-links.mjs';
 import {catalogEdition,catalogState,diaryMark,touchCatalog} from './diary-catalog.mjs';
-import {archiveVoiceSummaries,keptVoices,manualVoice,queueBackfill,queueDiaryVoice,runVoiceQueue,voiceMap,voiceQueueSize} from './diary-voice.mjs';
-import {dailyNotesOwner} from './daily-notes.mjs';
+import {keptVoices,manualVoice,queueBackfill,queueDiaryVoice,runVoiceQueue,voiceMap,voiceQueueSize} from './diary-voice.mjs';
 
 const json=data=>Response.json({data});
 const validId=id=>typeof id==='string'&&driveId.test(id);
@@ -409,38 +408,16 @@ async function list(store,kind,params,visible,players,access) {
     hits=cases(field=>"'"+field+"'")+' AS match_field,'+
       cases(field=>'substr('+source(field)+',max(1,'+pos(field)+'-72),length(search.term)+144)')+' AS context';
   }
-  // text=1：日记页点开某一天时，那天的录音连原文一起给（只许按天要，一天就几条）。整理稿只拿来认「日记正文里是不是已经写了这条」，
-  // 原文够长、存过整理版的再带上整理版（按原文算编号，和网站录的日记录音同一套）。不排队、不问 AI。
-  const text=params.get('text');
-  check(text===null||text==='1'&&kind==='recording'&&date!==null);
-  const extra=kind==='diary'?'substr(body,1,1280) AS opening':'drive_path,audio_json'+(text?',transcript,organized':'');
+  const extra=kind==='diary'?'substr(body,1,1280) AS opening':'drive_path,audio_json';
   const rows=await store.all(`SELECT ${summary},${hits},${extra}
     FROM matrix_drive_archive${search} WHERE ${filters.join(' AND ')} ORDER BY date DESC,id DESC LIMIT ? OFFSET ?`,
     ...args,limit+1,offset);
-  const sums=text?await archiveVoiceSummaries(store,rows.slice(0,limit)):null;
   const items=rows.slice(0,limit).map(({context,opening,audio_json,...item})=>{
     const audio=kind==='diary'?[]:playable(item.id,JSON.parse(audio_json),players.has(item.source));
-    const voice=sums?.get(item.id);
     return {...item,snippet:sentence(context,q),audio_count:audio.length,
-      ...(kind==='diary'?{summary:diarySummary(opening)}:{audio}),...(voice?{voice_summary:voice}:{})};
+      ...(kind==='diary'?{summary:diarySummary(opening)}:{audio})};
   });
   return json({items,next:rows.length>limit?offset+limit:null});
-}
-
-// 日记列表上「这天有录音」的小标记：只给日子和条数，不带内容，一次给全（一天一行）。
-// 算日记的录音：得到大脑的语音速记（课堂、长录音不算），加上网站/App 录的日记录音（随手记不算）。
-// 网站自己的录音只认站内那份：搬进 Drive 以后的归档条目可能是桌面端随手记，不从归档这边数。
-const voiceCategory='01-语音速记';
-async function voiceDays(store,visible,ownerArgs,env) {
-  const days=new Map();
-  const add=rows=>{for(const {day,n} of rows)if(validDate(day))days.set(day,(days.get(day)??0)+n);};
-  add(await store.all(`SELECT date AS day,count(*) AS n FROM matrix_drive_archive
-    WHERE ${visible} AND kind='recording' AND source='dedao' AND category=? AND date IS NOT NULL GROUP BY date`,...ownerArgs,voiceCategory));
-  // 录音库关着时网站录的那份看不到，这里也不数；主人没配置时不报错，只是不数。
-  const owner=env.RECORDING_LIBRARY==='1'?(()=>{try {return dailyNotesOwner(env);} catch {return null;}})():null;
-  if(owner)add(await store.all(`SELECT business_day AS day,count(*) AS n FROM matrix_recordings
-    WHERE user_id=? AND business_day IS NOT NULL AND mode='diary' AND deleted_at IS NULL GROUP BY business_day`,owner));
-  return json({days:[...days].sort(([a],[b])=>a<b?-1:a>b?1:0)});
 }
 
 export async function handleDriveArchive(db,request,route,env) {
@@ -465,7 +442,6 @@ export async function handleDriveArchive(db,request,route,env) {
     return diaryCatalog(store,params.get('version'),visible,includeReflections);
   if(kind==='diary'&&id==='texts'&&part===undefined)return diaryTexts(store,params.get('ids'),visible);
   if(kind==='diary'&&id==='months'&&part===undefined)return diaryMonths(store,params.get('year'),visible);
-  if(kind==='recording'&&id==='days'&&part===undefined)return voiceDays(store,visible,ownerArgs,env);
   check(validId(id));
   if(part!==undefined) {
     if(kind!=='recording'||!validPlayId(part))notFound();
