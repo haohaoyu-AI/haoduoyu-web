@@ -16969,8 +16969,18 @@ function rlLongHtml(detail) {
   const sum = organized?.sections?.length ? `<div class="dj-sum rl-sum">${organized.sections.map((section) => `<h4>${esc(section.title || "要点")}${section.at ? timeLink(detail, section.at) : ""}</h4>
       <ul>${(section.points || []).map((point) => `<li>${esc(point)}</li>`).join("")}</ul>`).join("")}</div>` : organized ? rlOldSummary(organized, detail, hint2) : "";
   const busy4 = detail.status === "organizing" ? `<p class="rl-note hdy-wait" role="status">${sum ? "后面还在整理。" : "正在整理。"}</p>` : "";
-  const text = detail.transcript ? `<div class="rl-transcript">${hint2 ? `<p class="rl-note">${hint2}</p>` : ""}<p>${linkTimes(detail)}</p></div>` : "";
-  return sum ? sum + busy4 + (text ? `<details class="dj-orig rl-orig"><summary>逐字稿</summary>${text}</details>` : "") : busy4 + text;
+  if (!sum) return busy4 + rlTextHtml(detail, hint2);
+  const open = ui.orig === detail.id;
+  return sum + busy4 + (detail.transcript ? `<details class="dj-orig rl-orig"${open ? " open" : ""}>
+    <summary data-rl-action="orig">逐字稿</summary>${open ? rlTextHtml(detail, hint2) : ""}</details>` : "");
+}
+function rlToggleOrig(summary3) {
+  const box = summary3.closest("details"), detail = ui.detail;
+  if (!box || !detail) return;
+  const open = !box.open;
+  if (open && !box.querySelector(".rl-transcript")) box.insertAdjacentHTML("beforeend", rlTextHtml(detail, rlTimeHint(detail)));
+  box.open = open;
+  ui.orig = open ? detail.id : "";
 }
 function rlOldSummary(organized, detail, hint2) {
   return `<div class="rl-sec"><h3>一句话</h3><p class="rl-one">${esc(organized.one_line || "")}</p></div>
@@ -17226,6 +17236,7 @@ async function openItem(id2) {
   ui.selected = id2;
   ui.detail = null;
   ui.tab = "ai";
+  ui.orig = "";
   paneKey = "";
   const { current: current4, options: options3 } = beginDetailRequest(id2);
   paintList();
@@ -19140,6 +19151,10 @@ function onClick(event) {
     paintPane();
     return;
   }
+  if (action === "orig") {
+    rlToggleOrig(target);
+    return;
+  }
   if (action === "confirm-content") {
     if (busy) return;
     busy = true;
@@ -19421,7 +19436,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, rlQuotaWait, tabbed, rlLong, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, rlQuotaWait, tabbed, rlLong, rlTextHtml, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -19489,7 +19504,8 @@ var init_recording_library = __esm({
       detail: null,
       tab: "ai",
       speed: 1,
-      playing: false
+      playing: false,
+      orig: ""
     };
     installed = false, badgeStarted = false, ticket = 0, paneKey = "", searchTimer = 0, busy = false;
     draft2 = null, rec = null, pendingDelete = null;
@@ -19504,6 +19520,7 @@ var init_recording_library = __esm({
     rlQuotaWait = (item) => item?.status === "failed" && [FREE_WAIT, FREE_TOMORROW].includes(item.error);
     tabbed = (detail) => detail.readOnly;
     rlLong = (detail) => detail.mode === "long" && !detail.readOnly;
+    rlTextHtml = (detail, hint2) => detail.transcript ? `<div class="rl-transcript">${hint2 ? `<p class="rl-note">${hint2}</p>` : ""}<p>${linkTimes(detail)}</p></div>` : "";
     playbackWait = /* @__PURE__ */ new WeakMap();
     FLUSH_WAIT_MS = 1500;
     onDevice = (item) => item.localOnly || item.localPending && item.version === 0;

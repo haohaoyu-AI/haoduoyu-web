@@ -57,7 +57,7 @@ const MODES = {
 const ui = {
   archive: [], archiveError: false, readError: false, source:'all',
   expanded: new Set(), filter: 'all', query: '', deleted: false, days: [], failed: 0, more: false, before: '',
-  loaded: false, selected: '', detail: null, tab: 'ai', speed: 1, playing: false,
+  loaded: false, selected: '', detail: null, tab: 'ai', speed: 1, playing: false, orig: '',
 };
 let installed = false, badgeStarted = false, ticket = 0, paneKey = '', searchTimer = 0, busy = false;
 let draft = null, rec = null, pendingDelete = null;
@@ -681,8 +681,22 @@ function rlLongHtml(detail) {
       <ul>${(section.points || []).map(point => `<li>${esc(point)}</li>`).join('')}</ul>`).join('')}</div>`
     : organized ? rlOldSummary(organized, detail, hint) : '';
   const busy = detail.status === 'organizing' ? `<p class="rl-note hdy-wait" role="status">${sum ? '后面还在整理。' : '正在整理。'}</p>` : '';
-  const text = detail.transcript ? `<div class="rl-transcript">${hint ? `<p class="rl-note">${hint}</p>` : ''}<p>${linkTimes(detail)}</p></div>` : '';
-  return sum ? sum + busy + (text ? `<details class="dj-orig rl-orig"><summary>逐字稿</summary>${text}</details>` : '') : busy + text;
+  if (!sum) return busy + rlTextHtml(detail, hint);
+  // 逐字稿折着时先不画（三小时的课有几百行），点开才画，打开详情不比原来慢。
+  const open = ui.orig === detail.id;
+  return sum + busy + (detail.transcript ? `<details class="dj-orig rl-orig"${open ? ' open' : ''}>
+    <summary data-rl-action="orig">逐字稿</summary>${open ? rlTextHtml(detail, hint) : ''}</details>` : '');
+}
+const rlTextHtml = (detail, hint) => detail.transcript
+  ? `<div class="rl-transcript">${hint ? `<p class="rl-note">${hint}</p>` : ''}<p>${linkTimes(detail)}</p></div>` : '';
+// 点「逐字稿」：第一次点开才画出全文；记住开着，详情重画时还开着。
+function rlToggleOrig(summary) {
+  const box = summary.closest('details'), detail = ui.detail;
+  if (!box || !detail) return;
+  const open = !box.open;
+  if (open && !box.querySelector('.rl-transcript')) box.insertAdjacentHTML('beforeend', rlTextHtml(detail, rlTimeHint(detail)));
+  box.open = open;
+  ui.orig = open ? detail.id : '';
 }
 // 免费整理上线前的整理稿：一句话 · 要点 · 提纲 · 金句。
 function rlOldSummary(organized, detail, hint) {
@@ -929,6 +943,7 @@ async function openItem(id) {
   ui.selected = id;
   ui.detail = null;
   ui.tab = 'ai';
+  ui.orig = '';
   paneKey = '';
   const {current, options} = beginDetailRequest(id);
   paintList();
@@ -2557,6 +2572,7 @@ function onClick(event) {
   if (action === 'open') { void openItem(target.dataset.id); return; }
   if (action === 'back') { clearSelection(); paintList(); return; }
   if (action === 'tab') { ui.tab = target.dataset.tab === 'text' ? 'text' : 'ai'; paneKey = ''; paintPane(); return; }
+  if (action === 'orig') { rlToggleOrig(target); return; }
   if (action === 'confirm-content') {
     if (busy) return;
     busy = true;
