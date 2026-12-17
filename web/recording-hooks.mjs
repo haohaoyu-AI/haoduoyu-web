@@ -34,6 +34,7 @@ export async function verifiedVoiceHeaders(owner, request, signal) {
 const hooks = {
   openSheet() {},
   taking: () => false,
+  navClock: () => null,
   archiveHeld() {},
   holdVoice() {},
   linkVoice() {},

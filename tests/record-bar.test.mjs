@@ -517,7 +517,7 @@ test('原位计时，超过一小时显示小时数，录完恢复，普通浏�
   const nav = fakeNode(), label = fakeNode(), status = fakeNode();
   nav.querySelector = selector => selector === '.nav-label' ? label : status;
   f.context.document.querySelector = selector => selector === '.nav-record' ? nav : null;
-  f.run('init_recording_library(); paintNavClock({}, 65000)');
+  f.run('init_recording_library(); state.recordingLibrary=true; paintNavClock({}, 65000)');
   assert.equal(label.textContent, '01:05');
   assert.equal(status.textContent, '录音中');
   assert.equal(nav.classList.contains('is-recording'), true);
@@ -527,5 +527,23 @@ test('原位计时，超过一小时显示小时数，录完恢复，普通浏�
   f.run("paintNavClock(null); delete window.HaoduoyuApp; state.recordingLibrary=true; startRecording=()=>calls.push('开录'); toggleNavRecording()");
   assert.equal(label.textContent, '录音');
   assert.equal(nav.classList.contains('is-recording'), false);
+  assert.deepEqual(f.calls, []);
+});
+
+test('切回碎碎念时暂停隐藏的播放器，保留进度，迟到的 ended 不会续播下一段', async () => {
+  const f = await fixture();
+  f.run(`init_recording_library();
+    const section = { hidden: false, classList: { remove() {} } };
+    const player = Object.assign(new EventTarget(), {
+      isConnected: true, paused: false, currentTime: 15, dataset: {seq: '1'},
+      pause() { this.paused = true; }, play() { calls.push('续播'); return Promise.resolve(); }
+    });
+    document.getElementById = id => id === 'rl-audio' ? player : null;
+    document.querySelector = q => q === '#notes-recordings' ? section : null;
+    ui.detail = {segments:[{seq:1},{seq:2}]}; wirePlayer(player); clearHeader();`);
+  assert.equal(f.run('player.paused'), false);
+  f.run("section.hidden = true; clearHeader(); player.dispatchEvent(new Event('ended'))");
+  assert.equal(f.run('player.paused'), true);
+  assert.equal(f.run('player.currentTime'), 15);
   assert.deepEqual(f.calls, []);
 });

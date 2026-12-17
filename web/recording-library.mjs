@@ -329,6 +329,7 @@ function ensureTab(root) {
   let button = tabs.querySelector('[data-notes-view="recordings"]');
   let section = root.querySelector('#notes-recordings');
   if (!state.recordingLibrary) {
+    if (section) stopPlayer();
     button?.remove();
     section?.remove();
     return;
@@ -416,6 +417,8 @@ function paintLectureEntry(section) {
 }
 function clearHeader() {
   detailController?.abort();
+  // 切回碎碎念时详情还在 DOM 里。只暂停，回来仍能从原位置继续。
+  if (libraryRoot()?.hidden) audioNode()?.pause();
   document.querySelector('#page-header')?.removeAttribute('data-rl-detail');
   libraryRoot()?.classList.remove('is-detail');
 }
@@ -768,7 +771,7 @@ function wirePlayer(node) {
   node.addEventListener('pause', bump);
   node.addEventListener('ended', () => {
     const current = index();
-    if (ui.detail !== detail || current < 0 || !node.isConnected) return;
+    if (ui.detail !== detail || current < 0 || !node.isConnected || libraryRoot()?.hidden) return;
     learnDuration(detail,detail.segments[current],node.currentTime);
     if (!detail.segments[current + 1]) { ui.playing = false; paintPlayerTime(); return; }
     armPlayback(node,detail,0,current + 1);
@@ -1046,11 +1049,11 @@ function closeDialog() {
 }
 
 let starting = false;
-// 日记页的大按钮：样子不变，点了直接开录，就算日记（2026-12-16 起手机宽度也不先弹面板）。
 // 底部导航点一次开录，再点一次结束。沿用同一条 pick 保存、归类和退出流程。
 function toggleNavRecording() {
-  if (!phoneRecorder() || runtime.siteLoginLeaving) return;
+  if (runtime.siteLoginLeaving) return;
   if (rec) { void stopRecording(); paintClock(); return; }
+  if (!phoneRecorder() || !recordingOpen()) return;
   if (openingLecture || document.querySelector('.app-voice-button.is-recording')) {
     toast('请先结束当前录音。', true); return;
   }
@@ -1291,7 +1294,7 @@ async function startRecording() {
   }
   catch { draft = null; toast('没拿到麦克风权限，请允许后再录。', true); return; }
   finally { starting = false; }
-  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving) {
+  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving || chosen.mode === 'pick' && !recordingOpen()) {
     stream.getTracks().forEach(track => track.stop());
     return;
   }
@@ -1664,12 +1667,25 @@ function paintOverlay() {
   </div>`;
   paintClock();
 }
-function paintNavClock(session, ms = 0) {
-  const button = document.querySelector('.nav-record');
-  if (!button) return;
+function clockMs(session) {
+  // 没有声音进来就不走表、波形也不动。
+  const from = session.startedAt + session.pausedTotal;
+  return session.opening ? 0 : Math.max(0, (session.quietAt || elapsed(session) + from) - from - (session.leadMs || 0));
+}
+function navClockInfo(session, ms) {
   const time = recClock(ms).slice(ms >= 3600000 ? 1 : 3);
   const status = session?.stopped ? '保存中' : session?.opening ? '准备中' :
     session?.pausedAt ? '已暂停' : session?.quietAt ? '无声音' : session?.storeFull ? '空间不足' : '录音中';
+  return {status, time};
+}
+function navClock() {
+  return rec?.mode === 'pick' && rec.owner === voiceOwner() ? navClockInfo(rec, clockMs(rec)) : null;
+}
+function paintNavClock(session, ms = 0) {
+  const button = document.querySelector('.nav-record');
+  if (!button) return;
+  if (!session && !recordingOpen()) { button.remove(); return; }
+  const {status, time} = navClockInfo(session, ms);
   button.classList.toggle('is-recording', Boolean(session));
   button.setAttribute('aria-label', session ? `${status} ${time}，点按结束录音` : '开始录音');
   button.querySelector('.nav-label').textContent = session ? time : '录音';
@@ -1686,9 +1702,7 @@ function paintClock() {
   const session = rec;
   const layer = document.getElementById('rl-rec-layer');
   if (!session) return;
-  // 没有声音进来就不走表、波形也不动。
-  const from = session.startedAt + session.pausedTotal;
-  const ms = session.opening ? 0 : Math.max(0, (session.quietAt || elapsed(session) + from) - from - (session.leadMs || 0));
+  const ms = clockMs(session);
   if (session.mode === 'pick') paintNavClock(session, ms);
   if (!layer) return;
   const still = Boolean(session.opening || session.pausedAt || session.quietAt);
@@ -1785,7 +1799,7 @@ async function completeRecording(session, failed) {
   void session.wake?.release?.()?.catch?.(() => {}); // 锁已经没了也不要紧
   document.getElementById('rl-rec-layer')?.remove();
   rec = null;
-  if (session.mode === 'pick') paintNavClock(null);
+  if (session.mode === 'pick' && !session.leaving) paintNavClock(null);
   if (failed || session.opening) {
     letTakeGo(session);
     if (!failed) toast('还没有声音进来就结束了，没有录到内容。', true);
@@ -2814,8 +2828,8 @@ async function rename(id) {
 }
 
 export function install() {
-  registerRecordingLibrary({ openSheet, taking: () => Boolean(rec || starting), archiveHeld, holdVoice, linkVoice, releaseVoice, flushVoices: flushOutbox,
-    ensureTab, render, clearHeader, keepForLogin: loginKeepTake });
+  registerRecordingLibrary({ openSheet, navClock, taking: () => Boolean(rec || starting), archiveHeld, holdVoice, linkVoice, releaseVoice,
+    flushVoices: flushOutbox, ensureTab, render, clearHeader, keepForLogin: loginKeepTake });
   if (installed || typeof document === 'undefined') return;
   installed = true;
   if (hasLectureBridge()) {

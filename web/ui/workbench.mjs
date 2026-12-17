@@ -4,12 +4,12 @@ import {state} from '../core/state.mjs';
 import {storage} from '../core/storage.mjs';
 import {dailyNotesRouteCategory} from '../core/daily-notes-state.mjs';
 import {isMobileLayout, activeNavigation} from '../core/router.mjs';
-import {phoneRecorder, recordingOpen} from '../recording-hooks.mjs';
+import {phoneRecorder, recordingLibraryHooks, recordingOpen} from '../recording-hooks.mjs';
 
 const mediaPages = new Set(['review']);
 function navigationLink(item, mobile = false) {
   if (state.diaryPage && item.id === 'ideas') item = diaryNav;
-  const compact = mobile && recordingOpen() && ({review:'复盘', todos:'待办', 'ai-reports':'日报'})[item.id];
+  const compact = mobile && (recordingOpen() || recordingLibraryHooks().taking()) && ({review:'复盘', todos:'待办', 'ai-reports':'日报'})[item.id];
   const selected = item.id === activeNavigation() && (!item.category || item.category === dailyNotesRouteCategory());
   const query = item.id === 'settings' ? '&amp;tab=workspace' : item.id === 'review' ?
     '&amp;account=' + encodeURIComponent(item.account || state.account || 'V字') :
@@ -44,9 +44,13 @@ export function mobileItems() {
   const items = nav.filter(item => item.id !== 'settings')
     .map(item => item.id === 'review' ? mediaNavigation(true) : navigationLink(item, true));
   if (recordingOpen()) items.splice(4, 0, libraryLink(true));
-  if (recordingOpen() && phoneRecorder()) {
-    items.splice(3, 0, `<button type="button" class="mobile-nav-item nav-record" data-rl-action="nav-record"
-      aria-label="开始录音">${icon('mic',18)}<span class="nav-label">录音</span></button>`);
+  // 上次的许可允许先开录。迟到的关闭答复只能收起新录音入口，不能拿走当前这段的结束键。
+  const clock = recordingLibraryHooks().navClock();
+  if (clock || recordingOpen() && phoneRecorder()) {
+    const label = clock ? `${clock.status} ${clock.time}，点按结束录音` : '开始录音';
+    items.splice(3, 0, `<button type="button" class="mobile-nav-item nav-record${clock ? ' is-recording' : ''}"
+      data-rl-action="nav-record" aria-label="${e(label)}">${clock ? `<span class="nav-record-status">${e(clock.status)}</span>` : ''}
+      ${icon('mic',18)}<span class="nav-label">${clock ? e(clock.time) : '录音'}</span></button>`);
   }
   return items.join('');
 }

@@ -11,6 +11,10 @@
 .nav-record.is-recording svg { display:none; }
 .nav-record-status { line-height:18px; font-size:var(--font-size-11,11px); }
 .mobile-nav .nav-record.is-recording .nav-label { white-space:nowrap; font-size:clamp(10px,3vw,12px); }
+/* 录音库已关、当前一段还没结束，左右各占三格，结束键仍居中。 */
+.mobile-nav.workbench-navigation:has(.nav-record):not(:has(.library-link)) {
+  grid-template-columns:repeat(4,minmax(0,1fr)) repeat(2,minmax(0,1.5fr));
+}
 
 /* 手机横过来超过断点后仍在同一处结束录音。只处理带录音键的手机。 */
 @media (min-width:768px) {

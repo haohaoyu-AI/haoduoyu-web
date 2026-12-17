@@ -16937,6 +16937,7 @@ function ensureTab(root3) {
   let button3 = tabs.querySelector('[data-notes-view="recordings"]');
   let section = root3.querySelector("#notes-recordings");
   if (!state.recordingLibrary) {
+    if (section) stopPlayer();
     button3?.remove();
     section?.remove();
     return;
@@ -17028,6 +17029,7 @@ function paintLectureEntry(section) {
 }
 function clearHeader() {
   detailController?.abort();
+  if (libraryRoot()?.hidden) audioNode()?.pause();
   document.querySelector("#page-header")?.removeAttribute("data-rl-detail");
   libraryRoot()?.classList.remove("is-detail");
 }
@@ -17363,7 +17365,7 @@ function wirePlayer(node4) {
   node4.addEventListener("pause", bump);
   node4.addEventListener("ended", () => {
     const current4 = index();
-    if (ui.detail !== detail || current4 < 0 || !node4.isConnected) return;
+    if (ui.detail !== detail || current4 < 0 || !node4.isConnected || libraryRoot()?.hidden) return;
     learnDuration(detail, detail.segments[current4], node4.currentTime);
     if (!detail.segments[current4 + 1]) {
       ui.playing = false;
@@ -17660,12 +17662,13 @@ function closeDialog() {
   document.getElementById("rl-dialog-layer")?.remove();
 }
 function toggleNavRecording() {
-  if (!phoneRecorder() || runtime.siteLoginLeaving) return;
+  if (runtime.siteLoginLeaving) return;
   if (rec) {
     void stopRecording();
     paintClock();
     return;
   }
+  if (!phoneRecorder() || !recordingOpen()) return;
   if (openingLecture || document.querySelector(".app-voice-button.is-recording")) {
     toast2("请先结束当前录音。", true);
     return;
@@ -17922,7 +17925,7 @@ async function startRecording() {
   } finally {
     starting = false;
   }
-  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving) {
+  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving || chosen.mode === "pick" && !recordingOpen()) {
     stream.getTracks().forEach((track) => track.stop());
     return;
   }
@@ -18364,11 +18367,26 @@ function paintOverlay() {
   </div>`;
   paintClock();
 }
+function clockMs(session) {
+  const from = session.startedAt + session.pausedTotal;
+  return session.opening ? 0 : Math.max(0, (session.quietAt || elapsed2(session) + from) - from - (session.leadMs || 0));
+}
+function navClockInfo(session, ms) {
+  const time3 = recClock(ms).slice(ms >= 36e5 ? 1 : 3);
+  const status = session?.stopped ? "保存中" : session?.opening ? "准备中" : session?.pausedAt ? "已暂停" : session?.quietAt ? "无声音" : session?.storeFull ? "空间不足" : "录音中";
+  return { status, time: time3 };
+}
+function navClock() {
+  return rec?.mode === "pick" && rec.owner === voiceOwner() ? navClockInfo(rec, clockMs(rec)) : null;
+}
 function paintNavClock(session, ms = 0) {
   const button3 = document.querySelector(".nav-record");
   if (!button3) return;
-  const time3 = recClock(ms).slice(ms >= 36e5 ? 1 : 3);
-  const status = session?.stopped ? "保存中" : session?.opening ? "准备中" : session?.pausedAt ? "已暂停" : session?.quietAt ? "无声音" : session?.storeFull ? "空间不足" : "录音中";
+  if (!session && !recordingOpen()) {
+    button3.remove();
+    return;
+  }
+  const { status, time: time3 } = navClockInfo(session, ms);
   button3.classList.toggle("is-recording", Boolean(session));
   button3.setAttribute("aria-label", session ? `${status} ${time3}，点按结束录音` : "开始录音");
   button3.querySelector(".nav-label").textContent = session ? time3 : "录音";
@@ -18388,8 +18406,7 @@ function paintClock() {
   const session = rec;
   const layer = document.getElementById("rl-rec-layer");
   if (!session) return;
-  const from = session.startedAt + session.pausedTotal;
-  const ms = session.opening ? 0 : Math.max(0, (session.quietAt || elapsed2(session) + from) - from - (session.leadMs || 0));
+  const ms = clockMs(session);
   if (session.mode === "pick") paintNavClock(session, ms);
   if (!layer) return;
   const still = Boolean(session.opening || session.pausedAt || session.quietAt);
@@ -18497,7 +18514,7 @@ async function completeRecording(session, failed) {
   });
   document.getElementById("rl-rec-layer")?.remove();
   rec = null;
-  if (session.mode === "pick") paintNavClock(null);
+  if (session.mode === "pick" && !session.leaving) paintNavClock(null);
   if (failed || session.opening) {
     letTakeGo(session);
     if (!failed) toast2("还没有声音进来就结束了，没有录到内容。", true);
@@ -19773,6 +19790,7 @@ async function rename(id2) {
 function install() {
   registerRecordingLibrary({
     openSheet,
+    navClock,
     taking: () => Boolean(rec || starting),
     archiveHeld,
     holdVoice,
@@ -20018,6 +20036,7 @@ var init_recording_hooks = __esm({
       openSheet() {
       },
       taking: () => false,
+      navClock: () => null,
       archiveHeld() {
       },
       holdVoice() {
@@ -23531,7 +23550,7 @@ var init_segmented = __esm({
 // web/ui/workbench.mjs
 function navigationLink(item, mobile = false) {
   if (state.diaryPage && item.id === "ideas") item = diaryNav;
-  const compact2 = mobile && recordingOpen() && { review: "复盘", todos: "待办", "ai-reports": "日报" }[item.id];
+  const compact2 = mobile && (recordingOpen() || recordingLibraryHooks().taking()) && { review: "复盘", todos: "待办", "ai-reports": "日报" }[item.id];
   const selected = item.id === activeNavigation() && (!item.category || item.category === dailyNotesRouteCategory());
   const query = item.id === "settings" ? "&amp;tab=workspace" : item.id === "review" ? "&amp;account=" + encodeURIComponent(item.account || state.account || "V字") : item.category ? "&amp;notes_category=" + item.category : "";
   return `<a href="?page=${e(item.id)}${query}" data-nav="${e(item.id)}" ${item.category ? `data-notes-category="${item.category}"` : ""}
@@ -23566,9 +23585,12 @@ function settingsNavigation() {
 function mobileItems() {
   const items = nav.filter((item) => item.id !== "settings").map((item) => item.id === "review" ? mediaNavigation(true) : navigationLink(item, true));
   if (recordingOpen()) items.splice(4, 0, libraryLink(true));
-  if (recordingOpen() && phoneRecorder()) {
-    items.splice(3, 0, `<button type="button" class="mobile-nav-item nav-record" data-rl-action="nav-record"
-      aria-label="开始录音">${icon("mic", 18)}<span class="nav-label">录音</span></button>`);
+  const clock5 = recordingLibraryHooks().navClock();
+  if (clock5 || recordingOpen() && phoneRecorder()) {
+    const label = clock5 ? `${clock5.status} ${clock5.time}，点按结束录音` : "开始录音";
+    items.splice(3, 0, `<button type="button" class="mobile-nav-item nav-record${clock5 ? " is-recording" : ""}"
+      data-rl-action="nav-record" aria-label="${e(label)}">${clock5 ? `<span class="nav-record-status">${e(clock5.status)}</span>` : ""}
+      ${icon("mic", 18)}<span class="nav-label">${clock5 ? e(clock5.time) : "录音"}</span></button>`);
   }
   return items.join("");
 }
