@@ -432,14 +432,19 @@ test('旧录音的原声放在对应那段旁边：自己那段、时间对得�
   assert.match(html,/class="dj-play" data-dj="play" data-index="0"/);
 });
 
-test('标题和分数一行：空着是淡色「起个标题」「打分」，点开分数是 1–10；不能改的人看不到这些按钮',()=>{
+test('标题和分数一行：空着是淡色「起个标题」「打分」，点开分数是一根 1–10 的拖动条；不能改的人看不到这些按钮',()=>{
   const blank={title:'',score:null,canTitle:true,canScore:true};
   const empty=metaLine(date,blank,{});
   assert.match(empty,/dj-ttl is-empty" data-dj="title"[^>]*>\s*起个标题/);
   assert.match(empty,/dj-pts is-empty" data-dj="score"[^>]*>打分/);
+  assert.doesNotMatch(empty,/dj-range/,'没点开不出拖动条');
   const open=metaLine(date,{...blank,score:7},{scoring:date});
-  assert.equal(open.match(/data-dj="setscore"/g).length,10);
-  assert.match(open,/class="is-on" data-dj="setscore" data-date="2026-12-11" data-value="7" aria-pressed="true"/);
+  assert.doesNotMatch(open,/data-dj="setscore"|dj-scores/,'不再是一排数字');
+  assert.match(open,/<div class="dj-slide"><input class="dj-range" type="range" min="1" max="10" step="1"\s+value="7" data-date="2026-12-11" aria-label="打分" aria-valuetext="7 分">/);
+  assert.equal(open.match(/dj-range/g).length,1);
+  const fresh=metaLine(date,blank,{scoring:date});
+  assert.match(fresh,/<div class="dj-slide is-unscored"><input class="dj-range"[^>]*value="5"[^>]*aria-valuetext="没打分"/,'没打分时停在 5、淡一点');
+  assert.doesNotMatch(metaLine(date,{...blank,canScore:false,score:7},{scoring:date}),/dj-range/,'不能打分的人没有拖动条');
   assert.match(metaLine(date,{...blank,title:'海<边'},{titling:date}),/<input class="dj-title-in"[^>]*value="海&lt;边"/);
   const guest=metaLine(date,{title:'海边',score:8,canTitle:false,canScore:false},{});
   assert.doesNotMatch(guest,/data-dj=|起个标题|打分/);

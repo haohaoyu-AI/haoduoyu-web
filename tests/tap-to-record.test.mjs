@@ -410,3 +410,109 @@ test('手机一直存满、选日记：整段传完、收尾成功后，「先�
   assert.equal(app.shared.notice, null, '收尾成功后提示撤掉');
   assert.equal(blocksClose(app), false);
 });
+
+// —— 2026-12-17 录完能丢掉：选种类那块面板上一个垃圾桶，点了先问「不要这段？」，确认才删 ——
+const act = (app, action) => app.run(`choiceAction(${JSON.stringify(action)}, { dataset: {} })`);
+
+test('录完不要这段：先问一句；问着时 15 秒不数，取消回到选种类、重新数；确认后手机里一点不留，网站什么都不知道', async () => {
+  const app = await page();
+  await tap(app);
+  await app.pass(70000);
+  await stop(app);
+  const id = app.run('choice.id');
+  assert.ok(kept(app).length === 1 && [...app.rows.values()].some(row => row.finish), '手机里有一段和收尾标记，等着选');
+  assert.equal(act(app, 'kind-drop'), true);
+  assert.equal(app.run('choice.dropping'), true, '先问「不要这段？」');
+  act(app, 'kind'); // 问着的时候下面那块面板点不到
+  await app.pass(20000, false);
+  assert.equal(app.run('choice?.id'), id, '问着的时候不数 15 秒，不会自己交出去');
+  act(app, 'drop-no');
+  assert.equal(app.run('choice.dropping'), false, '取消：回到选种类');
+  await app.pass(14000, false);
+  assert.equal(app.run('choice?.id'), id, '取消后重新数 15 秒');
+  act(app, 'kind-drop');
+  act(app, 'drop-yes');
+  await app.settle();
+  assert.equal(app.run('choice'), null);
+  assert.equal(app.rows.size, 0, '手机里的录音、收尾标记都删了，没有待上传的');
+  assert.ok(app.shared.toasts.includes('录音已删掉。'), JSON.stringify(app.shared.toasts));
+  await app.run('flushOutbox()');
+  await app.pass(20000, false);
+  const asked = app.shared.asked.filter(one => one.path !== '/note-entries/labels'); // 面板读标签那一下不算
+  assert.deepEqual([app.created().length, app.shared.puts.length, asked.length], [0, 0, 0], '不登记、不上传、不转字，碎碎念里没有：' + JSON.stringify(asked));
+  await tap(app);
+  assert.equal(app.run('rec.mode'), 'pick', '丢掉以后能马上再录一条');
+});
+
+test('「保存」那条路不变：点过垃圾桶又取消，照样按选的种类交，不多一步', async () => {
+  const app = await page();
+  await tap(app);
+  await app.pass(20000);
+  await stop(app);
+  act(app, 'kind-drop');
+  act(app, 'drop-no');
+  app.run(`chooseKind('diary')`);
+  act(app, 'kind-done');
+  await app.settle();
+  await app.run('flushOutbox()');
+  assert.deepEqual(registered(app).map(body => body.mode), ['diary']);
+  assert.equal(segPuts(app).length, 1);
+  assert.equal(app.rows.size, 0);
+});
+
+test('重开后找回的那条也能不要：删了以后不再问、不交', async () => {
+  const store = memoryDb();
+  const first = await page({store});
+  await tap(first);
+  await first.pass(70000);
+  const again = await page({store});
+  again.run('paintChoice = () => {}; document.body = {}');
+  await again.run('flushOutbox()');
+  assert.equal(again.run('choice.recovered'), true);
+  act(again, 'kind-drop');
+  act(again, 'drop-yes');
+  await again.settle();
+  assert.equal(store.rows.size, 0);
+  await again.run('flushOutbox()');
+  await again.pass(20000, false);
+  assert.equal(again.run('choice'), null, '不再问');
+  assert.deepEqual([again.created().length, segPuts(again).length], [0, 0]);
+});
+
+test('手机存满时不要这段：内存里那一截也丢掉，不挂「先别关」、关页面不拦，什么都不传', async () => {
+  const store = memoryDb();
+  const app = await spaceFullAt24s(store);
+  act(app, 'kind-drop');
+  assert.equal(blocksClose(app), true, '问着的时候还没删：关页面照样先问');
+  act(app, 'drop-yes');
+  await app.settle();
+  assert.equal(app.run('choice'), null);
+  assert.equal(app.run('heldRows.size'), 0);
+  assert.equal(store.rows.size, 0);
+  assert.equal(blocksClose(app), false, '删干净了，关页面不用拦');
+  assert.equal(app.shared.notice ?? null, null, '不挂「先别关」');
+  store.full = false;
+  await app.run('flushOutbox()');
+  await app.pass(20000, false);
+  assert.deepEqual([app.created().length, segPuts(app).length], [0, 0]);
+});
+
+test('手机里没删掉（存储出错）：不自己交出去，面板放回来、不再自己收起，录音还在', async () => {
+  const app = await page();
+  await tap(app);
+  await app.pass(30000);
+  await stop(app);
+  const id = app.run('choice.id');
+  app.run(`outboxDeleteRecording = async () => { throw new Error('存储坏了'); }`);
+  act(app, 'kind-drop');
+  act(app, 'drop-yes');
+  await app.settle();
+  assert.equal(app.run('choice?.id'), id, '面板放回来');
+  assert.equal(app.run('choice.dropping'), false);
+  assert.ok(app.shared.toasts.some(text => /没删掉，录音还在这台设备上/.test(text)));
+  await app.pass(30000, false);
+  await app.run('flushOutbox()');
+  assert.equal(app.run('choice?.id'), id, '不会 15 秒后自己交出去');
+  assert.deepEqual([app.created().length, segPuts(app).length], [0, 0]);
+  assert.equal(kept(app).length, 1, '录音还在手机里');
+});

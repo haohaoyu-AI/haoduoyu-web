@@ -1114,7 +1114,7 @@ function choiceHtml(c) {
   const fallback = c.eligible ? '今天的碎碎念' : '当天的日记';
   const head = c.recovered ? '上次录到一半的还在 · ' : '录好了 · ';
   return `<div class="rl-backdrop" data-rl-action="kind-done"></div>
-    <div class="rl-sheet rl-entry rl-after" role="dialog" aria-modal="true" aria-label="录好了，选一下种类">
+    <div class="rl-sheet rl-entry rl-after${c.dropping ? ' is-asking' : ''}" role="dialog" aria-modal="true" aria-label="录好了，选一下种类">
     <div class="rl-grab"></div>
     <div class="rl-sheet-head"><h2>${head}${esc(formatDuration(c.durationMs))}</h2>
       <button type="button" class="rl-x" data-rl-action="kind-done" aria-label="关闭">${icon('x', 18)}</button></div>
@@ -1123,8 +1123,18 @@ function choiceHtml(c) {
     <div class="rl-kinds" role="group" aria-label="录音种类">${['note', 'diary', 'long'].map(mode => kindTile(mode, c)).join('')}</div>
     ${c.mode === 'note' ? `<div class="rl-entry-slot">${labelSlotHtml(c.labels, '标签 · 想贴就点，可多选')}</div>` : ''}
     <div class="rl-take-foot"><span class="rl-take-count"><i></i><span>不点的话 15 秒后自己收起</span></span>
-      <button class="btn primary" type="button" data-rl-action="kind-done">完成</button></div>
-    </div>`;
+      <div class="rl-after-acts"><button type="button" class="rl-drop-btn" data-rl-action="kind-drop" aria-label="不要这段"
+        title="不要这段" data-tip="不要这段">${icon('trash', 20)}</button>
+      <button class="btn primary" type="button" data-rl-action="kind-done">完成</button></div></div>
+    </div>${c.dropping ? dropAskHtml() : ''}`;
+}
+// 点了垃圾桶：先问一句，盖在选种类那块面板上面。「取消」（或点旁边）回到选种类。
+function dropAskHtml() {
+  return `<div class="rl-backdrop rl-drop-back" data-rl-action="drop-no"></div>
+    <div class="rl-dialog rl-drop" role="alertdialog" aria-modal="true" aria-labelledby="rl-drop-title" aria-describedby="rl-drop-text">
+    <h3 id="rl-drop-title">不要这段？</h3><p id="rl-drop-text">这段录音会删掉，不进碎碎念也不进日记，删了找不回。</p>
+    <div class="rl-actions"><button class="btn" type="button" data-rl-action="drop-no">取消</button>
+      <button class="btn rl-solid-danger" type="button" data-rl-action="drop-yes">确认</button></div></div>`;
 }
 function paintChoice() {
   const c = choice;
@@ -1175,6 +1185,46 @@ async function settleKind(c) {
     if (c.session) letTakeGo(c.session);
   }
   void refresh(false);
+}
+/** 录完再选时不要这段（2026-12-17）：不交给网站，手机里存的几段、收尾标记、内存里没存进手机的都删掉，什么都不留。
+ *  这时网站还不知道这一条（录着时只存手机，选好种类才登记、上传、转字），所以网站那边没有要删的。 */
+async function dropChoice(c) {
+  if (choice !== c) return;
+  choice = null;
+  clearTimeout(c.timer);
+  document.getElementById('rl-sheet-layer')?.remove();
+  droppedVoices.add(c.id);
+  settling.add(c.id); // 删的这一会儿，补传那条路别把它当成没选的去问、去交
+  let gone = false;
+  try {
+    await c.session?.keeping;
+    await Promise.allSettled([...(c.session?.uploads || []), ...(c.session?.stores || [])]);
+    c.unsaved?.clear();
+    for (const [id, row] of heldRows) if (row.recordingId === c.id) heldRows.delete(id);
+    await outboxDeleteRecording(c.id);
+    gone = true;
+  } catch { /* 下面重新问 */ }
+  finally {
+    settling.delete(c.id);
+    paintHeldNotice();
+  }
+  if (gone) {
+    if (c.session) letTakeGo(c.session);
+    toast('录音已删掉。');
+    return;
+  }
+  // 手机里没删掉：不能自己交出去，也不能就这么没了。面板放回来，不再自己收起，等本人再点。
+  droppedVoices.delete(c.id);
+  if (!choice) {
+    c.dropping = false;
+    choice = c;
+    paintChoice();
+    toast('没删掉，录音还在这台设备上。可以再点一次垃圾桶。', true);
+    return;
+  }
+  // 这时又开了一块面板（几乎不会）：标回「录着」，下次补传时再问一次，不按默认交。
+  await setStage(c.id, 'rec').catch(() => {});
+  if (c.session) letTakeGo(c.session);
 }
 function closeSheet() {
   // 录完的选择页开着就被关掉（退出登录这类）：按选着的交出去，不丢。
@@ -2335,12 +2385,19 @@ async function sendOutbox(retry = '') {
 
 /** 录完再选那块面板上的几样：换种类、贴标签、完成（关掉也算完成）。 */
 function choiceAction(action, target) {
-  if (!choice) return false;
-  if (action === 'kind') chooseKind(target.dataset.mode);
+  const c = choice;
+  if (!c) return false;
+  // 垃圾桶（2026-12-17）：先问「不要这段？」。问着的时候下面那块面板点不到，15 秒也不数（不能一边问一边自己交出去）；
+  // 「取消」回到选种类，重新数 15 秒；「确认」才删。
+  if (action === 'kind-drop') { c.dropping = true; clearTimeout(c.timer); paintChoice(); return true; }
+  if (action === 'drop-yes') { if (c.dropping) void dropChoice(c); return true; }
+  if (action === 'drop-no') { c.dropping = false; paintChoice(); }
+  else if (!['kind', 'pick-label', 'kind-done'].includes(action)) return false;
+  else if (c.dropping) return true;
+  else if (action === 'kind') chooseKind(target.dataset.mode);
   else if (action === 'pick-label') toggleSheetLabel(target.dataset.label);
-  else if (action === 'kind-done') { void settleKind(choice); return true; }
-  else return false;
-  armChoiceClose(choice);
+  else { void settleKind(c); return true; }
+  armChoiceClose(c);
   return true;
 }
 function onClick(event) {

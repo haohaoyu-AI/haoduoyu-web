@@ -62,12 +62,6 @@ function renderPageHeader() {
   const actions = `<div class="head-actions">${focusChip()}</div>`;
   return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
 }
-// 手机顶栏（2026-12-16 清爽版）：顶栏左边直接写当前页名，代替「好多鱼工作台」和版本号；页里的大标题和小字在手机上收起。
-function paintMobileTitle() {
-  const brand = $(".mobile-brand");
-  const [title] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
-  if (brand && brand.textContent !== title) brand.textContent = title;
-}
 function availableSettingsTabs() {
   const {appearance, todo, ai} = settingsTabs;
   return state.me?.publicBusiness ? {appearance, todo, ai} : settingsTabs;
@@ -80,7 +74,7 @@ function mainContent() {
     (state.page === "settings" ? '<section class="card panel settings-offline-card" aria-label="本地待处理">' +
       '<h2>本地待处理</h2>' +
       '<div id="offline-settings-entry"></div></section>' +
-      // 版本号和更新时间收到设置页最下面（原来在手机顶栏）；点一下照旧能看说话记录。
+      // 设置页最下面也有一行写全的版本号和更新时间（手机顶栏那行是短的）；点一下照旧能看说话记录。
       '<p class="settings-build"><small class="mobile-build-info settings-build-info"></small></p>' : "");
 }
 function reuseShell() {
@@ -96,7 +90,6 @@ function reuseShell() {
   syncWorkbenchNavigation();
   syncReviewAccountLinks(state.account || "V字");
   main.innerHTML = mainContent();
-  paintMobileTitle();
   paintMobileBuildInfo();
   return true;
 }
@@ -119,13 +112,12 @@ href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}
   "close")}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div \
 class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div>\
 </aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">\
-<span class="mobile-brand" role="heading" aria-level="1"></span><span class="mobile-bar-meta">\
+<span class="mobile-brand">好多鱼工作台</span><span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
 <small class="sync-status"></small></span>${focusChip()}\
 <a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" \
 aria-label="设置">${icon("settings", 20)}</a></header>\
 <main id="main" class="content" \
 tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
-  paintMobileTitle();
   paintMobileBuildInfo();
   paintSyncStatus();
   syncMenu();

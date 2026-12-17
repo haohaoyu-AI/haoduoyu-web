@@ -14802,10 +14802,9 @@ function scoreSlot(date2, meta) {
     aria-label="${value == null ? "打分" : "改分数，现在 " + e(value) + " 分"}">${shown2}</button>`;
 }
 function scoreRow(date2, meta) {
-  return `<div class="dj-scores" role="group" aria-label="打分">${Array.from({ length: 10 }, (_, i) => {
-    const n = i + 1, on = meta.score === n;
-    return `<button class="${on ? "is-on" : ""}" data-dj="setscore" data-date="${e(date2)}" data-value="${n}" aria-pressed="${on}">${n}</button>`;
-  }).join("")}</div>`;
+  const value = meta.score;
+  return `<div class="dj-slide${value == null ? " is-unscored" : ""}"><input class="dj-range" type="range" min="1" max="10" step="1"
+    value="${e(value ?? 5)}" data-date="${e(date2)}" aria-label="打分" aria-valuetext="${value == null ? "没打分" : e(value) + " 分"}"></div>`;
 }
 function metaLine(date2, meta, { scoring, titling }) {
   const note = meta.scoreStatus || meta.titleStatus;
@@ -15194,6 +15193,7 @@ function drawView(view4) {
   return true;
 }
 function paintMeta(view4) {
+  if (view4.sliding) return;
   for (const box of view4.results.querySelectorAll(".dj-metabox")) {
     if (!box.isConnected) continue;
     const date2 = box.dataset.meta;
@@ -15482,6 +15482,48 @@ function watchPress(view4) {
   }, { passive: true });
   for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, release, { passive: true, signal: view4.signal });
 }
+function watchSlide(view4) {
+  const { root: root3, signal } = view4;
+  root3.addEventListener("pointerdown", (event) => {
+    const range2 = event.target.closest?.(".dj-range");
+    if (range2) view4.sliding = range2;
+  }, { passive: true });
+  window.addEventListener("pointerup", () => {
+    const range2 = view4.sliding;
+    view4.sliding = null;
+    if (range2?.isConnected && active5(view4)) slideScore(view4, range2, "done");
+  }, { passive: true, signal });
+  window.addEventListener("pointercancel", () => {
+    if (!view4.sliding) return;
+    view4.sliding = null;
+    view4.html = null;
+    if (active5(view4)) redraw(view4);
+  }, { passive: true, signal });
+  root3.addEventListener("input", (event) => {
+    if (event.target.matches?.(".dj-range")) slideScore(view4, event.target, "");
+  });
+  root3.addEventListener("change", (event) => {
+    if (event.target.matches?.(".dj-range") && view4.sliding !== event.target) slideScore(view4, event.target, "save");
+  });
+}
+function slideScore(view4, range2, step) {
+  const date2 = range2.dataset.date, value = Number(range2.value);
+  if (!date2 || !Number.isInteger(value) || value < 1 || value > 10) return;
+  if (!step) {
+    range2.parentElement?.classList.remove("is-unscored");
+    range2.setAttribute("aria-valuetext", value + " 分");
+    const pts = range2.closest(".dj-metabox")?.querySelector(".dj-meta > .dj-pts");
+    if (pts) {
+      pts.classList.remove("is-empty");
+      pts.innerHTML = `<b>${value}</b>分`;
+    }
+    return;
+  }
+  if (step === "done") return metaAction(view4, "setscore", date2, value);
+  const focused = document.activeElement === range2;
+  void saveScore(date2, value);
+  if (focused) view4.results.querySelector(`.dj-range[data-date="${date2}"]`)?.focus();
+}
 function finishTitle(view4, save) {
   const input = $(".dj-title-in", view4.results), date2 = view4.titling;
   if (!date2) return;
@@ -15512,6 +15554,7 @@ function mountDiary(signal) {
   current2 = view4;
   claimView(view4);
   watchPress(view4);
+  watchSlide(view4);
   const stopMeta = onMetaChange(() => {
     if (active5(view4)) redraw(view4);
   });
@@ -17197,7 +17240,7 @@ function choiceHtml(c) {
   const fallback = c.eligible ? "今天的碎碎念" : "当天的日记";
   const head = c.recovered ? "上次录到一半的还在 · " : "录好了 · ";
   return `<div class="rl-backdrop" data-rl-action="kind-done"></div>
-    <div class="rl-sheet rl-entry rl-after" role="dialog" aria-modal="true" aria-label="录好了，选一下种类">
+    <div class="rl-sheet rl-entry rl-after${c.dropping ? " is-asking" : ""}" role="dialog" aria-modal="true" aria-label="录好了，选一下种类">
     <div class="rl-grab"></div>
     <div class="rl-sheet-head"><h2>${head}${esc(formatDuration2(c.durationMs))}</h2>
       <button type="button" class="rl-x" data-rl-action="kind-done" aria-label="关闭">${icon2("x", 18)}</button></div>
@@ -17205,8 +17248,17 @@ function choiceHtml(c) {
     <div class="rl-kinds" role="group" aria-label="录音种类">${["note", "diary", "long"].map((mode) => kindTile(mode, c)).join("")}</div>
     ${c.mode === "note" ? `<div class="rl-entry-slot">${labelSlotHtml(c.labels, "标签 · 想贴就点，可多选")}</div>` : ""}
     <div class="rl-take-foot"><span class="rl-take-count"><i></i><span>不点的话 15 秒后自己收起</span></span>
-      <button class="btn primary" type="button" data-rl-action="kind-done">完成</button></div>
-    </div>`;
+      <div class="rl-after-acts"><button type="button" class="rl-drop-btn" data-rl-action="kind-drop" aria-label="不要这段"
+        title="不要这段" data-tip="不要这段">${icon2("trash", 20)}</button>
+      <button class="btn primary" type="button" data-rl-action="kind-done">完成</button></div></div>
+    </div>${c.dropping ? dropAskHtml() : ""}`;
+}
+function dropAskHtml() {
+  return `<div class="rl-backdrop rl-drop-back" data-rl-action="drop-no"></div>
+    <div class="rl-dialog rl-drop" role="alertdialog" aria-modal="true" aria-labelledby="rl-drop-title" aria-describedby="rl-drop-text">
+    <h3 id="rl-drop-title">不要这段？</h3><p id="rl-drop-text">这段录音会删掉，不进碎碎念也不进日记，删了找不回。</p>
+    <div class="rl-actions"><button class="btn" type="button" data-rl-action="drop-no">取消</button>
+      <button class="btn rl-solid-danger" type="button" data-rl-action="drop-yes">确认</button></div></div>`;
 }
 function paintChoice() {
   const c = choice;
@@ -17261,6 +17313,43 @@ async function settleKind(c) {
     if (c.session) letTakeGo(c.session);
   }
   void refresh(false);
+}
+async function dropChoice(c) {
+  if (choice !== c) return;
+  choice = null;
+  clearTimeout(c.timer);
+  document.getElementById("rl-sheet-layer")?.remove();
+  droppedVoices.add(c.id);
+  settling.add(c.id);
+  let gone = false;
+  try {
+    await c.session?.keeping;
+    await Promise.allSettled([...c.session?.uploads || [], ...c.session?.stores || []]);
+    c.unsaved?.clear();
+    for (const [id2, row] of heldRows) if (row.recordingId === c.id) heldRows.delete(id2);
+    await outboxDeleteRecording(c.id);
+    gone = true;
+  } catch {
+  } finally {
+    settling.delete(c.id);
+    paintHeldNotice();
+  }
+  if (gone) {
+    if (c.session) letTakeGo(c.session);
+    toast2("录音已删掉。");
+    return;
+  }
+  droppedVoices.delete(c.id);
+  if (!choice) {
+    c.dropping = false;
+    choice = c;
+    paintChoice();
+    toast2("没删掉，录音还在这台设备上。可以再点一次垃圾桶。", true);
+    return;
+  }
+  await setStage(c.id, "rec").catch(() => {
+  });
+  if (c.session) letTakeGo(c.session);
 }
 function closeSheet() {
   if (choice) void settleKind(choice);
@@ -18631,14 +18720,30 @@ async function sendOutbox(retry = "") {
   return sent;
 }
 function choiceAction(action, target) {
-  if (!choice) return false;
-  if (action === "kind") chooseKind(target.dataset.mode);
-  else if (action === "pick-label") toggleSheetLabel(target.dataset.label);
-  else if (action === "kind-done") {
-    void settleKind(choice);
+  const c = choice;
+  if (!c) return false;
+  if (action === "kind-drop") {
+    c.dropping = true;
+    clearTimeout(c.timer);
+    paintChoice();
     return true;
-  } else return false;
-  armChoiceClose(choice);
+  }
+  if (action === "drop-yes") {
+    if (c.dropping) void dropChoice(c);
+    return true;
+  }
+  if (action === "drop-no") {
+    c.dropping = false;
+    paintChoice();
+  } else if (!["kind", "pick-label", "kind-done"].includes(action)) return false;
+  else if (c.dropping) return true;
+  else if (action === "kind") chooseKind(target.dataset.mode);
+  else if (action === "pick-label") toggleSheetLabel(target.dataset.label);
+  else {
+    void settleKind(c);
+    return true;
+  }
+  armChoiceClose(c);
   return true;
 }
 function onClick(event) {
@@ -22534,14 +22639,17 @@ function paintMobileBuildInfo() {
   const app = window.HaoduoyuApp;
   const version2 = typeof app?.version === "string" ? app.version.trim() : "";
   document.documentElement?.classList?.toggle("in-haoduoyu-app", Boolean(version2));
-  const label = document.querySelector(".mobile-build-info");
   const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
-  if (!label || !meta?.content || !meta.dataset?.beijing) return;
+  if (!meta?.content || !meta.dataset?.beijing) return;
   const time3 = meta.dataset.beijing;
   const shortVersion = version2.match(/^\d+(?:\.\d+)+/)?.[0] || version2.split(/\s/)[0];
-  label.textContent = (version2 ? `App ${shortVersion} · ` : "") + `网站 ${meta.content} · 更新于 ${time3.slice(5)}`;
   const appTime = typeof app?.buildTime === "string" ? app.buildTime : "";
-  label.title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
+  const title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
+  for (const label of document.querySelectorAll?.(".mobile-build-info") || []) {
+    const text = label.classList?.contains("settings-build-info") ? (version2 ? `App ${shortVersion} · ` : "") + `网站 ${meta.content} · 更新于 ${time3.slice(5)}` : version2 ? `${shortVersion} · ${time3.slice(5)}` : `网站 ${meta.content} · ${time3.slice(5)}`;
+    if (label.textContent !== text) label.textContent = text;
+    if (label.title !== title) label.title = title;
+  }
 }
 var mediaPages, sidebarWidthKey, sidebarPreference, sidebarDrag, sidebarResizeEvents, mobileViewportEvents;
 var init_workbench = __esm({
@@ -27515,11 +27623,6 @@ function renderPageHeader() {
   const actions2 = `<div class="head-actions">${focusChip()}</div>`;
   return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions2}`;
 }
-function paintMobileTitle() {
-  const brand = $(".mobile-brand");
-  const [title] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
-  if (brand && brand.textContent !== title) brand.textContent = title;
-}
 function availableSettingsTabs() {
   const { appearance, todo, ai: ai2 } = settingsTabs;
   return state.me?.publicBusiness ? { appearance, todo, ai: ai2 } : settingsTabs;
@@ -27541,7 +27644,6 @@ function reuseShell() {
   syncWorkbenchNavigation();
   syncReviewAccountLinks(state.account || "V字");
   main.innerHTML = mainContent();
-  paintMobileTitle();
   paintMobileBuildInfo();
   return true;
 }
@@ -27558,8 +27660,7 @@ function renderShell() {
   }
   $("#app").innerHTML = `<div class="shell" data-session="${runtime.sessionEpoch}" data-user="${e(state.me.id)}"><aside id="site-nav" class="sidebar" aria-label="主要导航"><div class="sidebar-brand"><a href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}" class="brand" data-nav="review"><span class="brand-mark">${icon("fish", 27)}</span><span class="brand-title">好多鱼工作台</span></a><button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
     "close"
-  )}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar"><span class="mobile-brand" role="heading" aria-level="1"></span><span class="mobile-bar-meta"><small class="sync-status"></small></span>${focusChip()}<a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
-  paintMobileTitle();
+  )}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar"><span class="mobile-brand">好多鱼工作台</span><span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
   paintSyncStatus();
   syncMenu();
