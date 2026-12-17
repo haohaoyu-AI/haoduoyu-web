@@ -7,6 +7,7 @@ import {fail} from './security.mjs';
 
 // 十六进制参数由原生 Buffer 编码，避免 D1 把每个字节扩成一个 JSON 数字。
 export const AUDIO_CHUNK_BYTES=900_000;
+export const LONG_WINDOW=128*1024;
 export const AUDIO_CACHE_BYTES=400*1024*1024;
 export const AUDIO_DDL=Object.freeze([
   'CREATE TABLE IF NOT EXISTS `recording_audio` (\n'+
@@ -80,10 +81,27 @@ export function audioStoreFor(env) {
     },
     async inventory(id) {
       await ensure(db);
-      const rows=await db.prepare(`SELECT audio_key,sum(length(bytes)) AS size,count(*) AS n,min(part) AS first,max(part) AS last,
+      const rows=await db.prepare(`SELECT audio_key,sum(length(bytes)) AS size,min(length(bytes)) AS smallest,count(*) AS n,min(part) AS first,max(part) AS last,
         max(CASE WHEN substr(audio_key,-7)=':digest' AND length(bytes)=32 THEN lower(hex(bytes)) END) AS digest
         FROM recording_audio WHERE audio_key>=? AND audio_key<? GROUP BY audio_key`).bind(id+':',id+';').all();
       return new Map(rows.results.map(row=>[row.audio_key,row]));
+    },
+    // 旧库可能整段只有一个大 BLOB。只在 D1 算各块起止位置，跨块也只取本轮窗口。
+    async window(key,size,start,limit=LONG_WINDOW) {
+      await ensure(db);
+      const end=Math.min(start+Math.min(limit,LONG_WINDOW),size);
+      if(!Number.isSafeInteger(start)||start<0||end<=start)throw fail(409,'AUDIO_INCOMPLETE','原声位置无效');
+      const row=await db.prepare(`WITH spans AS (
+        SELECT part,length(bytes) AS n,sum(length(bytes)) OVER (ORDER BY part) AS stop FROM recording_audio WHERE audio_key=?
+      ), pieces AS (
+        SELECT hex(substr(a.bytes,1+max(0,?-(s.stop-s.n)),min(?,s.stop)-max(?,s.stop-s.n))) AS piece
+        FROM spans s JOIN recording_audio a ON a.audio_key=? AND a.part=s.part
+        WHERE s.stop>? AND s.stop-s.n<? ORDER BY s.part
+      ) SELECT group_concat(piece,'') AS data FROM pieces
+        WHERE (SELECT min(part)=0 AND min(n)>0 AND count(*)=max(part)+1 AND max(stop)=? FROM spans)`)
+        .bind(key,start,end,start,key,start,end,size).first();
+      if(row?.data?.length!==2*(end-start))throw fail(409,'AUDIO_INCOMPLETE','原声分块还没传齐');
+      return Buffer.from(row.data,'hex');
     },
     async get(key,size) {
       await ensure(db);

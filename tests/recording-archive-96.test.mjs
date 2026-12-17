@@ -19,7 +19,7 @@ function audioDb() {
     });
     return bound([]);
   };
-  return {prepare:bindable,batch:statements=>Promise.all(statements.map(statement=>statement.run()))};
+  return {db,prepare:bindable,batch:statements=>Promise.all(statements.map(statement=>statement.run()))};
 }
 function ed25519Keypair() {
   const {publicKey,privateKey}=generateKeyPairSync('ed25519');
@@ -57,38 +57,76 @@ function counted(db,log) {
 test('签名归档 96 段：清单、逐段下载、摘要、乱序、缺段、归属、超长回执、丢回包重试',async t=>{
   const app=await fixture(t),session=await app.login(),kp=ed25519Keypair();
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
-  const log=[],env={DB:counted(app.db,log),SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',
-    RECORDING_AUDIO:counted(audioDb(),log),DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
+  const rawDb=audioDb(),log=[],env={DB:counted(app.db,log),SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',
+    RECORDING_AUDIO:counted(rawDb,log),DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({'synthetic-archive':kp.pubB64})};
   const audio=audioStoreFor(env);
   let max=0;
-  async function sync(route,body,status=200,extra={}) {
+  async function sync(route,body,status=200,extra={},range=null) {
     const path='/api/v1/recording-sync/'+route,method=body?'POST':'GET',raw=body?Buffer.from(JSON.stringify(body)):undefined;
     const headers=signRecording({privateKey:kp.privateKey,keyid:'synthetic-archive',origin:app.origin,path,method,raw});
+    if(range)headers.Range=range;
     log.length=0;
     const response=await worker.fetch(new Request(app.origin+path,{method,headers,body:raw}),{...env,...extra});
     max=Math.max(max,log.length);
     assert.ok(log.length<40,route+' '+log.length);
     assert.equal(response.status,status,route+' '+(response.status!==status?await response.text():''));
+    if(status===206) {
+      assert.ok(log.some(sql=>sql.includes('WITH spans AS')));
+      assert.ok(!log.some(sql=>sql.includes('group_concat(hex(bytes)')||sql.includes('CASE WHEN length(bytes)<=900000')));
+      return response;
+    }
     return route.endsWith('/audio')&&status===200?Buffer.from(await response.arrayBuffer()):response.json();
   }
   await ensureRecordingSchema(app.db);
   const id='ab'+randomUUID().slice(2),path=id+'/archived',day='2026-12-10',now=Date.parse(day+'T00:00:00Z');
-  const bytes=seq=>Buffer.alloc(400,seq);
+  const large=Buffer.alloc(1304501);
+  for(let i=0;i<large.length;i++)large[i]=i%251;
+  const bytes=seq=>seq===3||seq===4?large:Buffer.alloc(400,seq);
   const segments=Array.from({length:96},(_,i)=>({seq:i+1,sha256:sha(bytes(i+1))}));
   const key=seq=>id+':'+seq+(seq===2?'':':'+segments[seq-1].sha256);
   await app.db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,status,title,business_day,started_at,drive_state,
-    audio_store,audio_type,audio_bytes,transcript,duration_ms) VALUES(?,?,'long','web','done','测试课',?,?,'pending','buffer','audio/webm',38400,'测试原话',9600000)`)
-    .bind(id,owner,day,now).run();
+    audio_store,audio_type,audio_bytes,transcript,duration_ms) VALUES(?,?,'long','web','done','测试课',?,?,'pending','buffer','audio/webm',?,'测试原话',9600000)`)
+    .bind(id,owner,day,now,large.length*2+94*400).run();
   await app.db.batch(segments.map(({seq})=>app.db.prepare(`INSERT INTO matrix_recording_segments(recording_id,seq,bytes,audio_key,status,start_ms,duration_ms)
-    VALUES(?,?,400,?,'done',?,100000)`).bind(id,seq,key(seq),(seq-1)*100000)));
-  for(const {seq} of segments)await audio.put(key(seq),bytes(seq));
+    VALUES(?,?,?,?,'done',?,100000)`).bind(id,seq,bytes(seq).length,key(seq),(seq-1)*100000)));
+  // a465df56^ 的 put 每 900000 字节写一块。同一份原声，旧键 2 块，新键 20 块。
+  for(const {seq} of segments) {
+    if(seq!==3)await audio.put(key(seq),bytes(seq));
+    else for(let part=0,start=0;start<large.length;part++,start+=900000)
+      rawDb.db.prepare('INSERT INTO recording_audio VALUES(?,?,?)').run(key(seq),part,large.subarray(start,start+900000));
+  }
+  const inv=await audio.inventory(id);
+  assert.deepEqual([inv.get(key(3)).n,inv.get(key(4)).n],[2,20]);
   const other=key(1).replace(id,id.toUpperCase());
   await audio.put(other,bytes(1));
   const item=(await sync('pending')).data.items.find(x=>x.id===id);
   assert.deepEqual(item.bundle.segments.map(s=>s.seq),segments.map(s=>s.seq));
   const receipt={drive_path:item.bundle.dir,segments};
   assert.ok(Buffer.byteLength(JSON.stringify(receipt))>8192);
-  for(const {seq} of segments)assert.deepEqual(await sync(id+'/segments/'+seq+'/audio'),bytes(seq));
+  for(const {seq} of segments) {
+    const route=id+'/segments/'+seq+'/audio';
+    if(![3,4].includes(seq)){assert.deepEqual(await sync(route),bytes(seq));continue;}
+    const parts=[];
+    for(let start=0;start<large.length;start+=131072) {
+      const end=Math.min(start+131071,large.length-1);
+      const response=await sync(route,null,206,{},'bytes='+start+'-'+end);
+      assert.equal(response.headers.get('Content-Range'),'bytes '+start+'-'+end+'/'+large.length);
+      assert.equal(response.headers.get('X-Recording-SHA256'),sha(large));
+      parts.push(Buffer.from(await response.arrayBuffer()));
+    }
+    assert.deepEqual(Buffer.concat(parts),large);
+    for(const [range,start,end] of [['bytes=899999-900001',899999,900001],['bytes=-5',large.length-5,large.length-1],['bytes=0-',0,131071]]) {
+      const part=await sync(route,null,206,{},range);
+      assert.deepEqual(Buffer.from(await part.arrayBuffer()),large.subarray(start,end+1));
+    }
+    await sync(route,null,416,{},'bytes=9999999-');
+  }
+  const change=rawDb.db.prepare('UPDATE recording_audio SET part=? WHERE audio_key=? AND part=?');
+  change.run(2,key(3),1);
+  await sync(path,receipt,409);
+  await sync(id+'/segments/3/audio',null,409,{},'bytes=0-10');
+  assert.equal((await audio.inventory(id)).get(key(3)).size,large.length);
+  change.run(1,key(3),2);
   await sync(path,receipt,404,{DAILY_NOTES_OWNER_ID:randomUUID()});
   await sync(path,{...receipt,pad:'x'.repeat(12288)},413);
   await sync(path,{...receipt,segments:segments.slice(1)},409);
