@@ -866,10 +866,8 @@ async function createRecording(db,request,env,origin,owner) {
     audio_store:report?'drive':'none',audio_type:report?'audio/mpeg':null,drive_state:drive,drive_path:report?.drivePath,
     version:1,created_at:now,updated_at:now},[],true));
 }
-function rangeResponse(bytes,type,header) {
-  const total=bytes.byteLength;
-  const headers={'Content-Type':type,'Accept-Ranges':'bytes','Cache-Control':'private, no-store'};
-  if(!header)return new Response(bytes,{status:200,headers:{...headers,'Content-Length':String(total)}});
+function audioRange(total,header) {
+  if(!header)return {start:0,end:total-1};
   const match=/^bytes=(\d*)-(\d*)$/.exec(header.trim());
   if(!match||match[1]===''&&match[2]==='')throw fail(416,'RANGE_NOT_SATISFIABLE','无法按这个范围读取音频');
   let start,end;
@@ -877,9 +875,7 @@ function rangeResponse(bytes,type,header) {
   else {start=Number(match[1]);end=match[2]===''?total-1:Number(match[2]);}
   if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||start>=total||end<start)
     throw fail(416,'RANGE_NOT_SATISFIABLE','无法按这个范围读取音频');
-  end=Math.min(end,total-1);
-  const slice=bytes.subarray(start,end+1);
-  return new Response(slice,{status:206,headers:{...headers,'Content-Length':String(slice.byteLength),'Content-Range':'bytes '+start+'-'+end+'/'+total}});
+  return {start,end:Math.min(end,total-1,start+LONG_WINDOW-1)};
 }
 const audioMissing=()=>fail(409,'AUDIO_MISSING','原声不完整');
 function segmentHash(row,seg) {
@@ -893,15 +889,24 @@ async function readSegment(env,row,seg,header,sync=false) {
   if(row.audio_store==='drive')throw fail(404,'AUDIO_ARCHIVED','音频已经搬到 Drive');
   if(!seg?.audio_key||!row.audio_store||row.audio_store==='none')throw fail(404,'AUDIO_MISSING','音频还没传上来');
   const expected=segmentHash(row,seg);
-  const audio=await requireAudioStore(env),bytes=await audio.get(seg.audio_key,seg.bytes);
+  const total=seg.bytes,{start,end}=audioRange(total,header);
+  const audio=await requireAudioStore(env);
+  const bytes=header?await audio.window(seg.audio_key,total,start,end-start+1):await audio.get(seg.audio_key,total);
   if(!bytes.length)throw fail(404,'AUDIO_MISSING','音频还没传上来');
-  if(sync) {
+  let digest=expected;
+  if(sync&&(!header||bytes.length===total)) {
     // 每个签名下载请求只验这一段，不把一整课搬回同一轮 Worker。
     const hash=createHash('sha256').update(bytes).digest('hex');
     if(bytes.length!==seg.bytes||expected&&hash!==expected)throw fail(409,'AUDIO_HASH_MISMATCH','原声与分段记录不一致');
     if(!expected)await audio.rememberDigest(seg.audio_key,hash);
+    digest=hash;
   }
-  return rangeResponse(bytes,row.audio_type||'application/octet-stream',header);
+  const headers={'Content-Type':row.audio_type||'application/octet-stream','Accept-Ranges':'bytes',
+    'Cache-Control':'private, no-store','Content-Length':String(bytes.length)};
+  if(header)headers['Content-Range']='bytes '+start+'-'+end+'/'+total;
+  // 传整段的可信摘要。美服逐窗核对范围，拼全后验一遍，再签回执。
+  if(sync&&digest)headers['X-Recording-SHA256']=digest;
+  return new Response(bytes,{status:header?206:200,headers});
 }
 async function segmentAudioResponse(db,env,row,seq,header) {
   return readSegment(env,row,(await segmentsOf(db,row.id)).find(item=>item.seq===seq),header);
@@ -1069,9 +1074,9 @@ async function confirmArchived(db,env,owner,row,segments,body) {
   for(const [i,seg] of segments.entries()) {
     const meta=inventory.get(seg.audio_key);
     if(!meta||seg.seq!==i+1||seg.status!=='done'||!Number.isSafeInteger(seg.bytes)||seg.bytes<1||
-        meta.size!==seg.bytes||meta.first!==0||meta.last!==meta.n-1)throw audioMissing();
+        meta.size!==seg.bytes||meta.smallest<1||meta.first!==0||meta.last!==meta.n-1)throw audioMissing();
     let hash=segmentHash(row,seg);
-    if(hash&&meta.n!==Math.ceil(seg.bytes/RECORDING_PART_BYTES))throw audioMissing();
+    // 带摘要的旧整段按 900000 字节写入，新版按 64 KiB 写入。只认连续非空块、总长度和整段摘要。
     if(!hash) {
       hash=inventory.get(seg.audio_key+':digest')?.digest;
       // 旧单段回执可能早于新版下载；仍兼容直接提交。
