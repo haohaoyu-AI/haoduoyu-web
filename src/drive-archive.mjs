@@ -3,8 +3,6 @@ import {mutate,storeFor} from './storage.mjs';
 import {roots,driveId,audioName,batchSize,validDate,weekday,safePath,diaryPath,archiveRisks,recordingFolder} from '../shared/drive-archive.mjs';
 import {audioConfigs,playArchiveAudio} from './drive-archive-audio.mjs';
 import {linkRecordings,recordingVisible,recordingIndex} from './recording-links.mjs';
-import {catalogEdition,catalogState,diaryMark,touchCatalog} from './diary-catalog.mjs';
-import {keptVoices,manualVoice,queueBackfill,queueDiaryVoice,runVoiceQueue,voiceMap,voiceQueueSize} from './diary-voice.mjs';
 
 const json=data=>Response.json({data});
 const validId=id=>typeof id==='string'&&driveId.test(id);
@@ -153,6 +151,23 @@ const upsert=`INSERT INTO matrix_drive_archive(id,${columns.join(',')}) VALUES(?
 // 手动撤下也随业务备份保存一个只有编号和状态的回执，重建 Drive 副本时仍能生效。
 const withdrawalActor='drive-archive-withdrawal';
 
+// 日记目录换过就换一个版本号，并记下最近几次各动了哪几篇。手机带着手上的版本号来问，只回变了的那几篇，
+// 不用每次把两千多行重读一遍。和上面的回执放在同一张表里，不加新表；恢复老备份后对不上版本号，手机就整份重取。
+const catalogActor='drive-archive-catalog',catalogKept=90;
+// 旧版网站放日记、撤日记时不会换版本号。退回旧版后再升上来，把这个数字加一，所有手机就会整份重取。
+const catalogEdition='1';
+async function catalogState(store) {
+  const row=await store.get("SELECT response_json FROM idempotency WHERE actor=? AND key='diary'",catalogActor);
+  return row?JSON.parse(row.response_json):{version:'0',changes:[]};
+}
+async function touchCatalog(store,ids) {
+  const prior=await catalogState(store),changes=[...prior.changes,{from:prior.version,ids}];
+  while(changes.reduce((sum,change)=>sum+change.ids.length,0)>catalogKept)changes.shift();
+  store.queue(`INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,'diary','',?,200,?)
+    ON CONFLICT(actor,key) DO UPDATE SET response_json=excluded.response_json,created_at=excluded.created_at`,
+    catalogActor,JSON.stringify({version:crypto.randomUUID(),changes}),new Date().toISOString());
+}
+
 async function sync(db,request,token,params,includeReflections,env) {
   if(!equalSecret(request.headers.get('authorization'),'Bearer '+token))
     throw fail(401,'UNAUTHORIZED','归档写入凭证无效');
@@ -195,15 +210,6 @@ async function sync(db,request,token,params,includeReflections,env) {
     });
     return json({written:result.written});
   }
-  // 补整理旧日记里的每日录音：voice-backfill 把有录音段的日记都排上队，voice-step 整理一段（一次最多一次 AI）。
-  // 平时用不到，见 scripts/diary-voice-backfill.mjs。回完这两种不再在后台顺手多整理一段，次数和节奏都由脚本控制。
-  if(action==='voice-backfill'||action==='voice-step') {
-    check(items===undefined&&id===undefined);
-    const response=json(action==='voice-backfill'?{queued:await queueBackfill(db)}:
-      {done:await runVoiceQueue(db,env),left:await voiceQueueSize(db)});
-    manualVoice.add(response);
-    return response;
-  }
   check(action===undefined||action==='hide');
   check(Array.isArray(items)&&items.length>0&&items.length<=batchSize);
   if(action==='hide')items.forEach(row=>check(validId(row?.id)&&validHash(row.previous)));
@@ -211,7 +217,7 @@ async function sync(db,request,token,params,includeReflections,env) {
   const ids=items.map(item=>item.id);
   check(new Set(ids).size===items.length);
   const result=await mutate(db,async store=>{
-    const rows=await store.all(`SELECT id,kind,fingerprint,visibility,source,drive_path,audio_json,organized FROM matrix_drive_archive WHERE id IN (${ids.map(()=>'?').join(',')})`,...ids);
+    const rows=await store.all(`SELECT id,kind,fingerprint,visibility,source,drive_path,audio_json FROM matrix_drive_archive WHERE id IN (${ids.map(()=>'?').join(',')})`,...ids);
     const current=new Map(rows.map(row=>[row.id,row]));
     // 只有条目出现新 ID 时才查跨条目移动。即使来源条目已隐藏，仍不能当全新文件再放行。
     const added=[];
@@ -238,11 +244,6 @@ async function sync(db,request,token,params,includeReflections,env) {
     const {added:linked,conflict,wait=false}=await linkRecordings(store,entries,current,env);
     // 仅此分支可以出具零写证明。mutate 的 replayed 分支复核 revision 后直接返回，不调用 commit。
     if(conflict)return {replayed:true,conflict:items.indexOf(conflict),wait};
-    // 要换正文的日记：按新正文里的录音编号留下还对得上的整理版，旧日记改个标题、删一段，其余段的整理版照旧在。
-    const voices=await keptVoices(store,entries.filter(item=>{
-      const row=current.get(item.id);
-      return !(row?.visibility==='public'&&row.fingerprint===item.fingerprint);
-    }),current);
     const diaryChanged=[];
     let written=0;
     for(const item of items) {
@@ -263,12 +264,8 @@ async function sync(db,request,token,params,includeReflections,env) {
       const diary=item.kind==='diary';
       store.queue(upsert,item.id,item.kind,item.source,item.date,diary?item.weekday??weekday(item.date):weekday(item.date),
         item.title,diary?item.score:null,diary?item.body:null,diary?null:item.category,diary?null:item.duration_ms,
-        diary?null:item.transcript,diary?voices.get(item.id)?.organized??null:item.organized,item.drive_path,syncedAudio(item,row,known),
-        item.fingerprint);
-      if(diary) {
-        diaryChanged.push(item.id);
-        queueDiaryVoice(store,item,voices.get(item.id)); // 最近几天的、还有录音段没整理的，回完请求后在后台整理
-      }
+        diary?null:item.transcript,diary?null:item.organized,item.drive_path,syncedAudio(item,row,known),item.fingerprint);
+      if(diary)diaryChanged.push(item.id);
       written++;
     }
     if(diaryChanged.length)await touchCatalog(store,diaryChanged);
@@ -334,7 +331,7 @@ async function diaryCatalog(store,known,visible,includeReflections) {
   const any=await store.get(`SELECT 1 AS yes FROM matrix_drive_archive WHERE ${visible} AND kind='diary' LIMIT 1`);
   const rest='.'+catalogEdition+(includeReflections?'r':'')+'.'+(any?'':'empty'),version=saved.version+rest;
   if(known===version)return json({version,unchanged:true});
-  const fields='id,date,title,score,'+diaryMark+' AS mark';
+  const fields='id,date,title,score,substr(fingerprint,1,16) AS mark';
   const pack=rows=>rows.map(row=>[row.id,row.date,row.title,row.score,row.mark]);
   const at=any?saved.changes.findIndex(change=>change.from+rest===known):-1;
   if(at>=0) {
@@ -354,13 +351,9 @@ async function diaryCatalog(store,known,visible,includeReflections) {
 async function diaryTexts(store,ids,visible) {
   const list=(ids??'').split(',');
   check(list.length<=batchSize*5&&list.every(validId)&&new Set(list).size===list.length);
-  const rows=await store.all(`SELECT id,${diaryMark} AS mark,body,organized FROM matrix_drive_archive
+  const rows=await store.all(`SELECT id,substr(fingerprint,1,16) AS mark,body FROM matrix_drive_archive
     WHERE id IN (${list.map(()=>'?').join(',')}) AND ${visible} AND +kind='diary'`,...list);
-  // 每日录音的整理版跟着正文一起给（按录音段的编号对上），手机存下来，打开日记直接显示，不再现算。
-  return json({items:rows.map(({organized,...row})=>{
-    const voices=voiceMap(organized);
-    return {...row,summary:diarySummary(row.body.slice(0,1280)),...(voices?{voices}:{})};
-  })});
+  return json({items:rows.map(row=>({...row,summary:diarySummary(row.body.slice(0,1280))}))});
 }
 
 async function list(store,kind,params,visible,players,access) {

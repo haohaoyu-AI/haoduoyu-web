@@ -149,7 +149,7 @@ export async function openTexts(rows) {
 
 export function withText(row) {
   const text = textOf(row);
-  return text ? {...row, body:text.body, summary:text.summary, voices:text.voices} : {...row, waiting:true};
+  return text ? {...row, body:text.body, summary:text.summary} : {...row, waiting:true};
 }
 export const rowsOfMonth = month => book ? book.rows.filter(row => row.date?.startsWith(month)) : [];
 export const rowsOfDay = date => book ? book.rows.filter(row => row.date === date) : [];
