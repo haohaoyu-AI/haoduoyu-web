@@ -1,14 +1,13 @@
 import {handleReviewAi,isReviewAiRoute} from './review-ai.mjs';
 import {handleArticleDiagnosis,isArticleDiagnosisRoute} from './article-diagnosis.mjs';
-import {handleReviewPrompts,isReviewPromptRoute,reviewCurrentPromptList} from './review-prompts.mjs';
-import {handleReviewBundle,isReviewBundleRoute} from './review-bundle.mjs';
+import {handleReviewPrompts,isReviewPromptRoute} from './review-prompts.mjs';
 import {bodyFor,authenticate,digest,stable,fail} from './security.mjs';
 import {randomUUID} from 'node:crypto';
 import {noteEditor,limitNoteWrites} from './public-note-access.mjs';
 import {storeFor,consistentRead,mutate} from './storage.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {reviewUuid,reviewHash,reviewSpecs,reviewDate,reviewInput,reviewView,reviewEqual,reviewContentHash,reviewRuleChanges} from './content-review-validation.mjs';
-import {handleReviewResources,isReviewResourceRoute,reviewResourceList} from './review-resources.mjs';
+import {handleReviewResources,isReviewResourceRoute} from './review-resources.mjs';
 import {activityArticles,enrichArticles,enrichArticle,buildOverview} from '../shared/review-analytics.mjs';
 import {matchPublishedDraft,platformArticleId} from '../shared/review-draft-match.mjs';
 import {readReviewReceipt,queueReviewReceipt,reviewReceipt,reviewReceiptJoin,reviewReceiptColumns,reviewCanonicalWhere,reviewReceiptFields,validatedMatchEvidence,validatedDraftRef,mergeMatchEvidence,publicationKeys,publicationReplayKey} from './review-publication-receipts.mjs';
@@ -112,35 +111,6 @@ async function accountData(store,owner,account=null) {
     data[kind]=(await store.all('SELECT * FROM '+reviewSpecs[kind].table+' WHERE user_id=?'+accountWhere+' ORDER BY '+reviewSpecs[kind].order,owner,...args)).map(row=>reviewView(kind,row));
   }
   return data;
-}
-// 内容复盘一次读完（review-bundle.mjs）：要的几类各自全部的记录，各类的查询同时发出。和列表接口一页页读接起来一样：
-// 文章照列表接口那样按本账号全部文章、快照算爆中扑（「命中规则」只用到手册的账号、版本号和规则，不取几百 KB 的正文），
-// 再按活动时间排；快照、报告就是本账号的全部；手册和网页读的一样是全部账号的，带上最后修改时间。
-async function bundleLists(store,owner,account,resources) {
-  const want=new Set(resources),article=want.has('articles'),jobs={};
-  if(article)jobs.articles=store.all(visibleArticles+' AND a.account=?'+articleOrder,owner,account);
-  // 文章只用得上它们写明用过的那几版手册：只取这几版的规则，不把整个手册库搬过来。
-  if(article)jobs.ruleBooks=store.all('SELECT id,account,version,rules_json FROM matrix_review_playbooks WHERE user_id=? AND account=? AND version IN '+
-    '(SELECT playbook_version_used FROM matrix_review_articles WHERE user_id=? AND account=? AND playbook_version_used IS NOT NULL) ORDER BY '+
-    reviewSpecs.playbooks.order,owner,account,owner,account);
-  if(article||want.has('snapshots'))jobs.snapshots=store.all('SELECT * FROM matrix_review_snapshots WHERE user_id=? AND article_id IN '+
-    '(SELECT id FROM matrix_review_articles WHERE user_id=? AND account=?) ORDER BY '+reviewSpecs.snapshots.order,owner,owner,account);
-  if(want.has('reports'))jobs.reports=store.all('SELECT * FROM matrix_review_reports WHERE user_id=? AND account=? ORDER BY '+reviewSpecs.reports.order,owner,account);
-  if(want.has('playbooks'))jobs.playbooks=store.all('SELECT * FROM matrix_review_playbooks WHERE user_id=? ORDER BY '+reviewSpecs.playbooks.order,owner)
-    .then(rows=>withPlaybookTimes(store,rows.map(row=>reviewView('playbooks',row))));
-  for(const kind of ['benchmark-accounts','benchmark-articles','notes','account-health'])if(want.has(kind))jobs[kind]=reviewResourceList(store,owner,kind,account);
-  if(want.has('prompts/current'))jobs['prompts/current']=reviewCurrentPromptList(store,owner,account);
-  const done=Object.fromEntries(await Promise.all(Object.entries(jobs).map(async([key,job])=>[key,await job])));
-  const snapshots=done.snapshots?.map(row=>reviewView('snapshots',row)),found={...done,snapshots};
-  if(article) {
-    const articles=done.articles.map(articleView),playbooks=done.ruleBooks.map(row=>({id:row.id,account:row.account,version:row.version,
-      rules:row.rules_json==null?null:JSON.parse(row.rules_json)}));
-    const enriched=new Map(enrichArticles({articles,snapshots,playbooks},{}).map(row=>[row.id,row]));
-    found.articles=articles.map(row=>enriched.get(row.id)).sort(activityArticles);
-  }
-  if(done.reports)found.reports=done.reports.map(row=>reviewView('reports',row));
-  if(done.playbooks)found.playbooks=done.playbooks.map(row=>publicView('playbooks',row));
-  return found;
 }
 async function readRow(store,kind,owner,id) {
   return reviewView(kind,await store.get('SELECT * FROM '+reviewSpecs[kind].table+' WHERE user_id=? AND id=?',owner,id));
@@ -604,7 +574,6 @@ async function handle(db,request,route,env,origin,initialRevision) {
   if(isReviewAiRoute(route))return handleReviewAi({db,request,route,env,origin,owner,actorFor,writeLimit,accountData,account:reviewSpecs.articles.fields.account});
   if(isArticleDiagnosisRoute(route))return handleArticleDiagnosis({db,request,route,env,origin,owner,actorFor,writeLimit});
   if(isReviewPromptRoute(route))return handleReviewPrompts(db,request,route,env,origin,initialRevision,{owner,actorFor,writeLimit});
-  if(isReviewBundleRoute(route))return handleReviewBundle(db,request,env,origin,initialRevision,{owner,actorFor,lists:bundleLists});
   if(route==='/review/publications/reconcile') {
     if(method!=='POST'||url.search)throw fail(404,'NOT_FOUND','内容复盘接口不存在');
     return reconcilePublication(db,request,owner,await bodyFor(request),env,origin);

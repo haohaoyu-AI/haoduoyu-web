@@ -1,4 +1,4 @@
-import {frontendSource,reviewBundleFake} from './frontend-client.mjs';
+import {frontendSource} from './frontend-client.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -26,12 +26,11 @@ function client() {
   run('globalThis.__root={innerHTML:"",children:[],querySelector(){return null},querySelectorAll(){return []},classList:{contains(){return false}},contains(){return true}}');
   nodes.set('#content-review', run('globalThis.__root'));
   // 合成网站：答案由 globalThis.__answer 决定；没答完的请求跟着自己的那份请求一起取消。
-  run(`globalThis.__seen=[]; globalThis.__hold=()=>false; ${reviewBundleFake}
+  run(`globalThis.__seen=[]; globalThis.__hold=()=>false;
     apiNetwork=(path,o={})=>{ path=String(path); globalThis.__seen.push(path); globalThis.__last=o.context;
       const signal=o.context?.controller?.signal;
       if(signal?.aborted) return Promise.reject(new DOMException('请求已取消','AbortError'));
-      if(!globalThis.__hold(path))
-        return Promise.resolve(path.startsWith('/review/bundle?')?globalThis.__bundled(path,globalThis.__answer):globalThis.__answer(path));
+      if(!globalThis.__hold(path)) return Promise.resolve(globalThis.__answer(path));
       return new Promise((resolve,reject)=>signal?.addEventListener('abort',()=>reject(new DOMException('请求已取消','AbortError'))));
     };`);
   return {run, html:() => nodes.get('#content-review').innerHTML, location};
@@ -59,7 +58,7 @@ test('切回读过的账号、修改号没变：标题分类照样重读，点�
   await tick();
   const back = c.run('globalThis.__seen');
   assert.ok(back.includes('/review/ai/tags?account=' + V), 'tags are read again: ' + back.join(','));
-  assert.equal(back.some(path => path.startsWith('/review/bundle')), false, 'unchanged revision still skips the full read');
+  assert.equal(back.some(path => path.startsWith('/review/articles')), false, 'unchanged revision still skips the full read');
   assert.equal(c.run("JSON.stringify(vm.tags)").includes('新套路'), true);
   c.run("globalThis.__tags['V字']='再改'; globalThis.__seen=[]");
   await c.run('reloadContentReview()');
@@ -74,7 +73,7 @@ test('后台同步那份请求被取消后切到没读过的账号：用新请�
   await c.run('loadContentReview(beginPageRequests())');
   await tick();
   // 后台同步：新开一份页面请求、静悄悄地读，文章慢；这时一按下就被取消。
-  c.run("globalThis.__hold=path=>path.startsWith('/review/bundle'); globalThis.__sync=beginPageRequests(); globalThis.__sync.silent=true;");
+  c.run("globalThis.__hold=path=>path.startsWith('/review/articles'); globalThis.__sync=beginPageRequests(); globalThis.__sync.silent=true;");
   c.run('globalThis.__syncing=loadContentReview(globalThis.__sync)');
   await tick();
   c.run("globalThis.__sync.controller.abort(); globalThis.__hold=()=>false; globalThis.__seen=[]");
@@ -82,7 +81,7 @@ test('后台同步那份请求被取消后切到没读过的账号：用新请�
   await tick();
   assert.doesNotMatch(c.html(), /正在读取完整数据/);
   assert.match(c.html(), /data-review-account="Z极客" aria-pressed="true"/);
-  assert.ok(c.run('globalThis.__seen').some(path => path.startsWith('/review/bundle?account=' + Z)));
+  assert.ok(c.run('globalThis.__seen').some(path => path.startsWith('/review/articles?account=' + Z)));
   assert.equal(c.run('globalThis.__last.controller.signal.aborted'), false);
   c.run("globalThis.__seen=[]");
   await c.run('switchReviewAccount("V字")');
@@ -93,7 +92,7 @@ test('后台同步那份请求被取消后切到没读过的账号：用新请�
 test('「正在读取」时这份请求被别处取消、页面还在：自己用新请求再读一次', async () => {
   const c = client();
   c.run(siteAnswers);
-  c.run("globalThis.__hold=path=>path.startsWith('/review/bundle')");
+  c.run("globalThis.__hold=path=>path.startsWith('/review/articles')");
   const loading = c.run('loadContentReview(beginPageRequests())');
   await tick();
   assert.match(c.html(), /正在读取完整数据/);

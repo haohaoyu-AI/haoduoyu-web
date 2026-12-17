@@ -94,9 +94,7 @@ async function afterBooting(work) {
   if (sessionEpoch !== runtime.sessionEpoch || identity !== (state.me?.id ?? null)) throw new DOMException("请求已取消", "AbortError");
   return work();
 }
-// beforeSession：谁都能读的（比如内容复盘），身份还没核实完也马上去读；这时读到 401 不当成登录失效，交给身份核实去判断。
-function apiNetwork(path, {beforeSession = false, ...options} = {}) {
-  if (runtime.booting && beforeSession) return sendToSite(path, {...options, suppressAuthRedirect: true});
+function apiNetwork(path, options = {}) {
   return runtime.booting ? afterBooting(() => sendToSite(path, options)) : sendToSite(path, options);
 }
 function sendToSite(path, options = {}) {

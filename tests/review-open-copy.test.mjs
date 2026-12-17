@@ -1,4 +1,4 @@
-import {frontendSource,reviewBundleFake} from './frontend-client.mjs';
+import {frontendSource} from './frontend-client.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -39,13 +39,11 @@ function client() {
         has_more:false,read_revision:globalThis.__revision};
       return {items:[],has_more:false,read_revision:globalThis.__revision};
     };
-    ${reviewBundleFake}
-    globalThis.__site=path=>path.startsWith('/review/bundle?')?globalThis.__bundled(path,globalThis.__answer):globalThis.__answer(path);
     apiNetwork=(path,o={})=>{ path=String(path); globalThis.__seen.push(path);
       const signal=o.context?.controller?.signal;
       if(signal?.aborted) return Promise.reject(new DOMException('请求已取消','AbortError'));
-      if(!globalThis.__hold(path)) return Promise.resolve().then(()=>globalThis.__site(path));
-      return new Promise((resolve,reject)=>{ (globalThis.__waiting ||= []).push(()=>{ try { resolve(globalThis.__site(path)); } catch (error) { reject(error); } });
+      if(!globalThis.__hold(path)) return Promise.resolve().then(()=>globalThis.__answer(path));
+      return new Promise((resolve,reject)=>{ (globalThis.__waiting ||= []).push(()=>resolve(globalThis.__answer(path)));
         signal?.addEventListener('abort',()=>reject(new DOMException('请求已取消','AbortError'))); });
     };`);
   // 重开：换一次登录周期，内存里读过的都作废，只剩手机里存的。
@@ -65,14 +63,14 @@ test('重开时先画手机里存的那份，网络一个都没回来也不摆�
   await kept();
   assert.equal(c.run('vm.loading'), false, 'the saved copy is painted without waiting for the site');
   assert.match(c.html(), /合成标题甲/);
-  assert.equal(c.run('globalThis.__seen').some(path => path.startsWith('/review/bundle')), false);
+  assert.equal(c.run('globalThis.__seen').some(path => path.startsWith('/review/articles')), false);
   assert.equal(c.run('pageReadState().open'), true, 'sync status does not claim synced before the copy is checked');
   c.run('globalThis.__hold=()=>false'); c.release();
   await opening; await kept();
   assert.equal(c.run('pageReadState().open'), false);
   const seen = c.run('globalThis.__seen');
   assert.ok(seen.includes('/sync-marker'), 'still asks the site: ' + seen.join(','));
-  assert.equal(seen.some(path => path.startsWith('/review/bundle')), false, 'unchanged revision skips the full read');
+  assert.equal(seen.some(path => path.startsWith('/review/articles')), false, 'unchanged revision skips the full read');
   assert.ok(seen.some(path => path.startsWith('/review/ai/tags')), 'tags are read every time');
 });
 
@@ -84,13 +82,13 @@ test('重开时修改号变了：先摆旧的，读完整份换成新的，并�
   c.run("globalThis.__revision=2; globalThis.__title='合成标题乙'");
   await c.run('loadContentReview(beginPageRequests())');
   await kept();
-  assert.ok(c.run('globalThis.__seen').some(path => path.startsWith('/review/bundle')));
+  assert.ok(c.run('globalThis.__seen').some(path => path.startsWith('/review/articles')));
   assert.match(c.html(), /合成标题乙/);
   assert.doesNotMatch(c.html(), /合成标题甲/);
   c.reopen();
   await c.run('loadContentReview(beginPageRequests())');
   await kept();
-  assert.equal(c.run('globalThis.__seen').some(path => path.startsWith('/review/bundle')), false, 'the new copy was kept');
+  assert.equal(c.run('globalThis.__seen').some(path => path.startsWith('/review/articles')), false, 'the new copy was kept');
   assert.match(c.html(), /合成标题乙/);
 });
 

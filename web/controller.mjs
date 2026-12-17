@@ -39,7 +39,7 @@ import {loadIdeas, renderIdeas} from "./pages/ideas.mjs";
 import {renderContentReview} from "./pages/content-review.mjs";
 const reviewHomeHref = "?page=review&account=V%E5%AD%97";
 import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
-import {loadContentReview, paintContentReviewPage, prefetchContentReview, syncReviewAccountLinks} from "./review-controller.mjs";
+import {loadContentReview, paintContentReviewPage, syncReviewAccountLinks} from "./review-controller.mjs";
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
 import {recordingLibraryHooks} from "./recording-hooks.mjs";
 import {loadWidgetTags} from "./pages/widget-tags.mjs";
@@ -488,8 +488,6 @@ async function init({ freshLogin = false } = {}) {
     state.savedViews = savedViews();
     const asked = api("/auth/me", {beforeSession: true});
     asked.catch(() => {});
-    // 手机里什么都没存、直接开内容复盘：核实身份的同时就去读资料，不等身份。
-    if (!early && openingPage() === "review") prefetchContentReview().catch(() => {});
     const adopted = early && useSavedOfflineIdentity(early.me.id);
     if (early && !early.shown && await adopted && initEpoch === runtime.sessionEpoch) early.show();
     const me = await asked.catch(async error => stillUsable(error) && await adopted ? early.me : Promise.reject(error));
@@ -525,8 +523,8 @@ async function init({ freshLogin = false } = {}) {
       early.release();
       diarySessionReady();
       void readAgain();
-    } else if (pagesByScope.includes(openingPage()) || openingPage() === "review") {
-      // 手机里还没存过的第一次打开：待办、碎碎念和内容复盘用不到账号列表，也不等它。
+    } else if (pagesByScope.includes(openingPage())) {
+      // 手机里还没存过的第一次打开：待办和碎碎念用不到账号列表，也不等它。
       kept = true;
       open();
     }

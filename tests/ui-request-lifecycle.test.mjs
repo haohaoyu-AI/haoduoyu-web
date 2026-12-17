@@ -155,11 +155,7 @@ test('a fast page change aborts the previous page GET without replacing the new 
 });
 test('refresh starts a new GET; late old results cannot fill the new render', async () => {
   let finish, signal, articleReads = 0, todoReads = 0, wave = 0;
-  // 内容复盘一次读完（/review/bundle）：要的每一类都给空的；文章在第一组里。
-  const payloadFor = path => {
-    const resources = new URL(path, 'http://localhost').searchParams.get('resources');
-    return resources ? {read_revision: 1, resources: Object.fromEntries(resources.split(',').map(name => [name, []]))} : {items: [], has_more: false};
-  };
+  const payload = {items: [], has_more: false};
   const c = client((path, options) => {
     if (path.startsWith('/api/v1/todos?')) {
       todoReads++;
@@ -167,12 +163,12 @@ test('refresh starts a new GET; late old results cannot fill the new render', as
       return Promise.resolve(ok({date, today: date, items: []}));
     }
     assert.match(path, /^\/api\/v1\/review\//);
-    if (path.includes('/review/articles?') || /\/review\/bundle\?.*resources=articles/.test(path)) {
+    if (path.includes('/review/articles?')) {
       articleReads++;
       wave++;
-      if (wave > 1) return Promise.resolve(ok(payloadFor(path)));
+      if (wave > 1) return Promise.resolve(ok(payload));
       signal = options.signal;return new Promise((resolve, reject) => {
-        finish = () => resolve(ok(payloadFor(path)));
+        finish = () => resolve(ok(payload));
         signal?.addEventListener('abort', () => reject(new DOMException('Synthetic refresh abort', 'AbortError')));
       });
     }
@@ -181,7 +177,7 @@ test('refresh starts a new GET; late old results cannot fill the new render', as
         options.signal?.addEventListener('abort', () => reject(new DOMException('Synthetic refresh abort', 'AbortError')));
       });
     }
-    return Promise.resolve(ok(payloadFor(path)));
+    return Promise.resolve(ok(payload));
   });
   c.run("state.page='review'");
   const old = c.run('renderPage()');await waitForTransport(() => articleReads > 0);

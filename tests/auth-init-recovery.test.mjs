@@ -18,8 +18,8 @@ function client() {
     querySelector:key=>nodes.get(key)||null,querySelectorAll:()=>[],addEventListener(){}};
   const location={href:'http://localhost/?page=review',search:'?page=review'};
   const context=vm.createContext({document,location,history:{pushState(){},replaceState(){}},
-    localStorage:{getItem(){return null;},setItem(){}},window:{addEventListener(){},dispatchEvent(){},scrollTo(){},setInterval:()=>1,clearInterval(){}},
-    fetch:async()=>{throw new Error('unexpected real transport');},Response,Headers,AbortController,AbortSignal,Event,
+    localStorage:{getItem(){return null;},setItem(){}},window:{addEventListener(){},scrollTo(){},setInterval:()=>1,clearInterval(){}},
+    fetch:async()=>{throw new Error('unexpected real transport');},Response,Headers,AbortController,AbortSignal,
     DOMException,URL,URLSearchParams,Intl,console,structuredClone,crypto:{randomUUID:()=> 'synthetic-id'},
     setTimeout(){return 1;},clearTimeout(){},requestAnimationFrame(){}});
   new vm.Script(source).runInContext(context);
@@ -39,36 +39,6 @@ test('network failure never masquerades as login; retry rechecks identity and ac
   assert.equal(login,0);assert.equal(shown,'network down');assert.equal(typeof retry,'function');assert.equal(shell,0);
   fail=false;retry();await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(calls,['/auth/me','/auth/me','/recordings/enabled','/accounts']);assert.equal(shell,1);assert.equal(login,0);
-});
-
-test('手机里什么都没存、直接开内容复盘：核实身份的同时就去读资料；开别的页、或手机里认得这个人时不这样先读',async()=>{
-  const app=client(),sent=[];let me;
-  app.context.fakeApi=path=>path==='/auth/me'?new Promise(resolve=>{me=resolve;}):Promise.resolve([]);
-  app.context.fakeNetwork=(path,options)=>{sent.push([path,options.beforeSession===true&&options.suppressAuthRedirect===true]);return new Promise(()=>{});};
-  app.run('api=fakeApi;apiNetwork=fakeNetwork;renderLogin=renderShell=renderInitializationError=()=>{}');
-  const opening=app.run('init()');
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(sent.map(([path])=>path.replace(/resources=.*,/,'resources=…,')),
-    ['/review/bundle?account=V%E5%AD%97&resources=…,prompts/current','/review/bundle?account=V%E5%AD%97&resources=playbooks'],'sent before the identity answer');
-  assert.ok(sent.every(([,quiet])=>quiet),'a 401 there never signs anyone out');
-  me({id:'public',username:'public',publicBusiness:true});await opening;
-  const other=client(),seen=[];
-  Object.assign(other.context.location,{href:'http://localhost/?page=settings',search:'?page=settings'});
-  other.context.fakeApi=async path=>path==='/auth/me'?{id:'public',username:'public',publicBusiness:true}:[];
-  other.context.fakeNetwork=path=>{seen.push(path);return new Promise(()=>{});};
-  other.run('api=fakeApi;apiNetwork=fakeNetwork;renderLogin=renderShell=renderInitializationError=()=>{}');
-  await other.run('init()');
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(seen,[]);
-  // 认得这个人：页面马上按手机里的开出来，内容复盘自己去读，不用先读。
-  const known=client(),seenKnown=[];
-  known.context.fakeApi=async path=>path==='/auth/me'?{id:'public',username:'public',publicBusiness:true}:[];
-  known.context.fakeNetwork=path=>{seenKnown.push(path);return new Promise(()=>{});};
-  known.run('api=fakeApi;apiNetwork=fakeNetwork;renderLogin=renderShell=renderInitializationError=()=>{};useSavedOfflineIdentity=async()=>true;'+
-    "savedSession=()=>({me:{id:'public',username:'public'},accounts:[],diaryPage:false})");
-  await known.run('init()');
-  await new Promise(resolve=>setImmediate(resolve));
-  assert.deepEqual(seenKnown,[]);
 });
 
 test('a hanging recordings flag does not block the first shell',async()=>{
@@ -142,12 +112,9 @@ test('actual 401 remains a login boundary; other errors remain retryable',async(
 });
 
 test('a public identity with an unauthorized scope probe shows retry, not login; retry revalidates identity',async t=>{
-  const app=client(), calls=[], early=[];let rejectScope=true, login=0, shell=0;
+  const app=client(), calls=[];let rejectScope=true, login=0, shell=0;
   app.context.fetch=async (url,options={})=>{
-    const path=new URL(url,'http://localhost').pathname;
-    // 直接开内容复盘、手机里什么都没存：核实身份的同时先读资料（这里不答，页面自己会再读）。
-    if(path.startsWith('/api/v1/review/')){early.push(path);return new Promise(()=>{});}
-    calls.push(path);
+    const path=new URL(url,'http://localhost').pathname;calls.push(path);
     if(path==='/api/v1/auth/me')return Response.json({data:{id:'public',username:'public',publicBusiness:true}});
     if(path==='/api/v1/workbench-snapshot/scope') {
       if(rejectScope)return Response.json({error:{code:'UNAUTHORIZED',message:'scope unavailable'}},{status:401});
@@ -170,7 +137,6 @@ test('a public identity with an unauthorized scope probe shows retry, not login;
   assert.equal(shell,1);assert.equal(login,0);assert.equal(offline.state.verifiedScope,'a'.repeat(64));
   assert.deepEqual(calls,['/api/v1/auth/me','/api/v1/workbench-snapshot/scope',
     '/api/v1/auth/me','/api/v1/workbench-snapshot/scope','/api/v1/recordings/enabled','/api/v1/workbench-snapshot/scope','/api/v1/accounts']);
-  assert.deepEqual(early,Array(4).fill('/api/v1/review/bundle'),'two reads alongside each identity check');
 });
 
 test('a genuine auth/me 401 invokes the login boundary through the real transport',async t=>{
@@ -185,10 +151,8 @@ test('a genuine auth/me 401 invokes the login boundary through the real transpor
 });
 
 test('public 429 during initialization preserves the rate-limit message without a login or automatic retry',async t=>{
-  // 内容复盘 2026-12-17 起不等账号列表：账号列表限流的那一种放在用得到它的设置页上看。
-  for (const [limitedPath,opened] of [['/auth/me','review'],['/workbench-snapshot/scope','review'],['/accounts','settings']]) {
+  for (const limitedPath of ['/auth/me','/workbench-snapshot/scope','/accounts']) {
     const app=client(), calls=[];let limited=true, login=0, shell=0, clock=1700000000000;
-    Object.assign(app.context.location,{href:'http://localhost/?page='+opened,search:'?page='+opened});
     app.context.Date=class extends Date {static now(){return clock;}};
     app.context.fetch=async url=>{
       const path=new URL(url,'http://localhost').pathname.replace('/api/v1','');calls.push(path);

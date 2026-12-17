@@ -56,18 +56,6 @@ function staleRead(message = '复盘资料在读取时发生变化，请重新�
   return Object.assign(new Error(message),{code:'READ_REVISION_CHANGED'});
 }
 
-/** 一页（或一次读完的一整类）里的每一条：要有编号、不能重复；不是这个账号的只记下编号，不放进来。 */
-function acceptReviewRows(resource, rows, selectedAccount, {items, seen, foreignIds}) {
-  for (const row of rows) {
-    if (!row || typeof row !== 'object' || row.id === null || row.id === undefined || seen.has(String(row.id)))
-      throw staleRead('复盘资料存在重复或无效记录，请重新读取。');
-    seen.add(String(row.id));
-    if (!['snapshots','playbooks','prompts/current'].includes(resource) && row.account !== selectedAccount) {
-      foreignIds.add(String(row.id)); continue;
-    }
-    items.push(row);
-  }
-}
 /** Pages fetched together once a collection has more than one page; each answer still pins the first page's revision. */
 export const REVIEW_PAGE_AHEAD = 3;
 /** Read-only, offset pagination. An invalid page is an error, never a partial success. */
@@ -85,7 +73,15 @@ export async function readReviewCollection(read, resource, selectedAccount, curr
       if (revision !== undefined && revision !== page.read_revision) throw staleRead();
       revision = page.read_revision;
     }
-    acceptReviewRows(resource, page.items, selectedAccount, {items, seen, foreignIds});
+    for (const row of page.items) {
+      if (!row || typeof row !== 'object' || row.id === null || row.id === undefined || seen.has(String(row.id)))
+        throw staleRead('复盘资料存在重复或无效记录，请重新读取。');
+      seen.add(String(row.id));
+      if (!['snapshots','playbooks','prompts/current'].includes(resource) && row.account !== selectedAccount) {
+        foreignIds.add(String(row.id)); continue;
+      }
+      items.push(row);
+    }
     return page.has_more;
   };
   const first = await fetchPage(0);
@@ -108,11 +104,6 @@ export async function readContentReviewData(read, selectedAccount, current = () 
     readReviewCollection(read,name,selectedAccount,current));
   const results = await Promise.all(tasks);
   if (!current() || results.some(result => result === null)) return null;
-  return assembleReviewData(results);
-}
-/** 九类资料（按 resources 的顺序）合成页面用的一份：核对是同一个修改号、快照都有对应的文章，排好手册和报告。
- * partial：还缺手册、只给页面先画的那份，不记读取时间（不存进手机、不留给切号用、不借出手册）。 */
-function assembleReviewData(results, {partial = false} = {}) {
   const revisions = results.map(result => result.read_revision).filter(value => value !== undefined);
   if (revisions.length && revisions.some(value => value !== revisions[0])) throw staleRead();
   const result = normalizeReviewData(Object.fromEntries(resources.map((key,index) => [key,results[index].items])));
@@ -124,89 +115,12 @@ function assembleReviewData(results, {partial = false} = {}) {
   result.playbooks.sort((a,b) => String(b.published_on || '').localeCompare(String(a.published_on || '')) || 
     String(b.version).localeCompare(String(a.version),undefined,{numeric:true}));
   result.reports.sort((a,b) => String(b.period_end).localeCompare(String(a.period_end)) || String(b.id).localeCompare(String(a.id)));
-  if (partial) return result;
   result.loadedAt = new Date().toISOString();
   result.readRevision = revisions[0];
   const playbooks = results[resources.indexOf('playbooks')];
   // 留一份网站原样顺序的手册，换账号时可以接着用（不可枚举，画页面时看不见）。
   Object.defineProperty(result,'playbooksRead',{value:{items:[...playbooks.items],read_revision:playbooks.read_revision}});
   return result;
-}
-// 一次读完（GET /review/bundle）：每类给的和一页页读接起来一样，一个请求就够。分两组同时取：
-// 手册以外的（驾驶舱、文章库、对标都只靠它）和手册（最大的一份，只有规则、提示词两栏要）。手册那组让一让路（priority low）。
-const REVIEW_MAIN_RESOURCES = resources.filter(name => name !== 'playbooks');
-// 网站上还没有一次读完（比如退回了旧版），或一次读完出了错：这次打开起照旧一页页读，不再每次先碰一下。
-let reviewBundleMissing = false;
-const reviewBundlePath = (account, names) => `/review/bundle?account=${encodeURIComponent(account)}&resources=${names.join(',')}`;
-// 手机里什么都没存的第一次打开：身份还在核实时就先把这一页的两组资料要过来，页面开出来时接着用（用不上就作废）。
-let reviewEarly = null;
-export async function prefetchContentReview() {
-  const [{apiNetwork},{runtime}] = await Promise.all([import('./core/api.mjs'),import('./core/state.mjs')]);
-  const reads = new Map(), {account} = route();
-  for (const [names, options] of [[REVIEW_MAIN_RESOURCES, {}], [['playbooks'], {priority:'low'}]]) {
-    const path = reviewBundlePath(account, names), asked = apiNetwork(path, {beforeSession:true, suppressAuthRedirect:true, ...options});
-    asked.catch(() => {}); reads.set(path, asked);
-  }
-  reviewEarly = {epoch:runtime.sessionEpoch, reads};
-}
-async function readReviewBundle(read, names, selectedAccount, options) {
-  const answer = await read(reviewBundlePath(selectedAccount, names), options);
-  const lists = answer?.resources;
-  // 答的不是一次读完的样子（不认得这个接口的网站）：和旧版网站回 404 一样，退回一页页读。
-  if (!Number.isSafeInteger(answer?.read_revision) || !lists || typeof lists !== 'object')
-    throw Object.assign(new Error('网站不能一次读完内容复盘。'), {status:404});
-  if (names.some(name => !Array.isArray(lists[name]))) throw new Error('复盘资料不完整，请重新读取。');
-  return Object.fromEntries(names.map(name => {
-    const found = {items:[], seen:new Set(), foreignIds:new Set()};
-    acceptReviewRows(name, lists[name], selectedAccount, found);
-    return [name, {items:found.items, read_revision:answer.read_revision, foreignIds:found.foreignIds}];
-  }));
-}
-// 一次读完不成：旧版网站回 404、出错 5xx（比如超了免费版的计算时间）、网关塞回来的页面。
-const reviewBundleBroken = error => error?.status === 404 || error?.status >= 500 || error?.notFromSite === true;
-/** 一组资料：能一次读完就一次读完；不成就只把这一组按原来一页页读，另一组读到的照用（这次打开以后都不再先碰一次读完）。 */
-async function readReviewGroup(read, names, selectedAccount, current, options) {
-  if (!reviewBundleMissing) {
-    try { return await readReviewBundle(read, names, selectedAccount, options); }
-    catch (error) { if (!reviewBundleBroken(error)) throw error; reviewBundleMissing = true; }
-    if (!current()) return null;
-  }
-  const lists = await Promise.all(names.map(name => readReviewCollection(read, name, selectedAccount, current)));
-  return lists.includes(null) ? null : Object.fromEntries(names.map((name, index) => [name, lists[index]]));
-}
-/** 两组同时取。手册以外那组先到、手册还在路上时交给 first（页面什么都还没摆着时先画）；手册照旧可以借上一个号读过的。
- * 最后照旧核对两组是同一个修改号，对不上才整份重读。 */
-async function readReviewBundles(read, selectedAccount, current, {playbooks: peer, revisionNow} = {}, first) {
-  const main = readReviewGroup(read, REVIEW_MAIN_RESOURCES, selectedAccount, current);
-  const fetchBooks = () => readReviewGroup(read, ['playbooks'], selectedAccount, current, {priority:'low'});
-  const books = peer ? Promise.resolve().then(() => revisionNow?.()).catch(() => undefined).then(now => now !== undefined &&
-    now === peer.read_revision ? {playbooks:{items:[...peer.items],read_revision:peer.read_revision,foreignIds:new Set()}} : fetchBooks()) : fetchBooks();
-  let booksIn = false;
-  books.then(() => { booksIn = true; }, () => {});
-  const lists = await main;
-  if (!current() || !lists) return null;
-  if (!booksIn) first?.(lists);
-  const more = await books;
-  if (!current() || !more) return null;
-  return assembleReviewData(resources.map(name => (name === 'playbooks' ? more : lists)[name]));
-}
-/** 打开内容复盘时读资料：两组一次读完（哪组不成就那组一页页读）；对不上同一个修改号时和原来一样整份重读（借用的手册对不上多给一次）。 */
-export async function readReviewDataOnce(read, selectedAccount, current = () => true, options = {}, first) {
-  const tries = options.playbooks ? 3 : 2;
-  for (let attempt = 0; ; attempt++) {
-    try { return await readReviewBundles(read, selectedAccount, current, attempt ? {} : options, first); }
-    catch (error) {
-      if (!current()) return null;
-      if (error.code !== 'READ_REVISION_CHANGED' || attempt >= tries - 1) throw error;
-    }
-  }
-}
-/** 手册以外那组合成的一份（手册先空着），合不上就不先画。 */
-function reviewPartData(lists) {
-  try {
-    return assembleReviewData(resources.map(name => name === 'playbooks' ?
-      {items:[], read_revision:lists.articles.read_revision, foreignIds:new Set()} : lists[name]), {partial:true});
-  } catch { return null; }
 }
 export async function readContentReviewDataWithRetry(read, selectedAccount, current = () => true, options = {}) {
   // 借用的手册对不上号时多给一次机会，之后都整份重读，和原来一样最多重读一次。
@@ -286,7 +200,6 @@ export function paintContentReviewPage() {
   const aiSelection = focused?.dataset?.aiOnce;
   const search = focused?.matches('[data-review-search]') ? focused : null;
   const open = new Set([...node.querySelectorAll('[data-review-keep-open][open]')].map(el => el.dataset.reviewKeepOpen));
-  vm.waiting = reviewParts.has(data);
   node.innerHTML = renderContentReviewContent(data,vm);
   if (!reviewJustPainted && typeof requestAnimationFrame === 'function') {
     reviewJustPainted = true; requestAnimationFrame(() => { reviewJustPainted = false; });
@@ -347,28 +260,6 @@ function keepReviewPlace(paint) {
   }
   if (window.scrollY !== top || window.scrollX !== left) window.scrollTo({top, left, behavior:'instant'});
 }
-/** 读取出错。被取消的：页面还在等（摆着「正在读取」、只画了一部分、摆着手机里那份还没核对上），等一轮，别处没接着读就自己重读。
- * 已经摆着东西（读过的、先画的一部分）就不整页换成出错，只在上面说一声没刷新成功。 */
-function reviewLoadFailed(error, shown, current) {
-  if (error.name === 'AbortError') {
-    const waiting = () => vm.loading || reviewParts.has(data) || unconfirmedReviewCopies.has(data);
-    if (waiting()) setTimeout(() => { if (current() && waiting()) void reloadContentReview(); });
-    return;
-  }
-  reviewReadFailed();
-  if (shown && data.loadedAt || reviewParts.has(data)) { vm.loading = false; vm.stale = true; paintContentReviewPage(); return; }
-  vm.loading = false; vm.error = error.message || '读取失败，请稍后重试。'; paintContentReviewPage();
-}
-// 只画了一部分（手册还在路上）的那份：不当成读过，补齐前规则、提示词两栏先说「正在读取」。
-const reviewParts = new WeakSet();
-/** 什么都还没摆着时，手册以外那组先到就先画出来（驾驶舱、文章库、对标都只靠它）。 */
-function showReviewPart(lists, current, focus) {
-  if (data.loadedAt || !current()) return;
-  const part = reviewPartData(lists);
-  if (!part) return;
-  data = part; reviewParts.add(part); syncViewFromRoute(); paintContentReviewPage();
-  if (focus) focusBenchmark(vm.benchmark);
-}
 export async function loadContentReview(context) {
   registerEvents();
   const [{apiNetwork},{state,runtime}] = await Promise.all([import('./core/api.mjs'),import('./core/state.mjs')]);
@@ -384,18 +275,6 @@ export async function loadContentReview(context) {
   const current = () => ticket === sequence && epoch === runtime.sessionEpoch && state.page === 'review' && route().account === requested.account && 
     Boolean(root());
   const sameLogin = () => epoch === runtime.sessionEpoch && (state.me?.id || '') === me;
-  // 内容复盘谁都能读：不等身份核实完就去读。核实出来换了人，页面会重开，这次读到的就作废。
-  // 第一次打开时核实身份那会儿先要的（prefetchContentReview）：同一个地址就接着用。没读到时，只有身份核实前被拒（401）、
-  // 被取消、网络一时不通才再读一次；网站不能一次读完（404、5xx）就交给退回一页页读，不再碰它。
-  const early = reviewEarly?.epoch === runtime.sessionEpoch ? reviewEarly.reads : null; reviewEarly = null;
-  const send = (path, options) => apiNetwork(path,{beforeSession:true,...options,...(context ? {context} : {})});
-  const again = error => error?.status === 401 || error?.name === 'AbortError' || error?.code === 'NETWORK_UNAVAILABLE';
-  const read = (path, options) => {
-    const asked = early?.get(path); early?.delete(path);
-    return asked ? asked.catch(error => again(error) ? send(path, options) : Promise.reject(error)) : send(path, options);
-  };
-  // 全站修改号：每次保存都会加一，号没变就说明什么都没改。只读一行，很省。
-  const revisionNow = () => read('/sync-marker').then(answer => Number.isSafeInteger(answer?.revision) ? answer.revision : undefined);
   // 这次打开还没读过这个账号：先拿手机里存的上次那份画出来，不等身份核实、不等网络。
   if (!data.loadedAt && !context?.silent && me) {
     const copy = await readReviewCopy(me, requested.account);
@@ -403,12 +282,12 @@ export async function loadContentReview(context) {
     if (ticket !== sequence || identity !== currentIdentity) return;
     if (copy && !data.loadedAt) { data = copy.data; vm.tags ??= copy.tags; }
   }
-  // 读过的直接画出来，不再先摆「正在读取」；没读过的才等。摆着读过的：先问修改号（画的同时等答案），没变就不用再读整份资料。
-  const shown = Boolean(data.loadedAt), checkFirst = shown && !context?.silent && data.readRevision !== undefined;
-  const asking = checkFirst ? revisionNow().catch(() => undefined) : null;
-  if (!context?.silent) {
-    vm = {...vm,...requested,archiveAllowed:false,loading:!shown && !reviewParts.has(data),error:'',stale:false}; paintContentReviewPage();
-  }
+  // 读过的直接画出来，不再先摆「正在读取」；没读过的才等。
+  const shown = Boolean(data.loadedAt);
+  if (!context?.silent) { vm = {...vm,...requested,archiveAllowed:false,loading:!shown,error:'',stale:false}; paintContentReviewPage(); }
+  const read = path => apiNetwork(path,context ? {context} : {});
+  // 全站修改号：每次保存都会加一，号没变就说明什么都没改。只读一行，很省。
+  const revisionNow = () => read('/sync-marker').then(answer => Number.isSafeInteger(answer?.revision) ? answer.revision : undefined);
   // AI 结果不靠主资料，紧跟着主资料的第一批请求一起读，不再等主资料读完。
   const readAi = () => void loadReviewAi(requested.account, {force:true, ...(context?.controller ? {context} : {})});
   // 标题分类存在别处、改了不涨修改号，所以每次都读（很小），和 AI 结果一起，不等修改号。
@@ -420,28 +299,38 @@ export async function loadContentReview(context) {
     void countPageRead(() => checking);
   }
   try {
-    if (checkFirst) {
+    if (shown && !context?.silent && data.readRevision !== undefined) {
+      // 摆着的是读过的：先问修改号，没变就不用再读整份资料。
+      const asking = revisionNow().catch(() => undefined);
       readAi();
       const now = await asking;
       if (!current()) return;
       if (now === data.readRevision) { unconfirmedReviewCopies.delete(data); reviewReadDone(); return; }
     }
     const peer = [...accountViews].find(([key,view]) => key.startsWith(session) && view.data.playbooksRead)?.[1].data.playbooksRead;
-    const reading = readReviewDataOnce(read,requested.account,current,peer ? {playbooks:peer,revisionNow} : {},
-      shown ? undefined : lists => showReviewPart(lists, current, !context?.silent));
+    const reading = readContentReviewDataWithRetry(read,requested.account,current,peer ? {playbooks:peer,revisionNow} : {});
     if (!shown || context?.silent || data.readRevision === undefined) readAi();
     const result = await reading;
     if (!current() || !result) return;
     const same = shown && result.readRevision !== undefined && result.readRevision === data.readRevision && !vm.loading && !vm.error && !vm.stale;
-    const part = reviewParts.has(data);
     data = result; accountViews.set(identity,{data,tags:vm.tags}); keepReviewCopy(me, requested.account, result, sameLogin); reviewReadDone();
-    // 后台核对没变就不重画，免得正在看的地方跳一下。先画了一部分的，补齐时看到哪、哪些展开着都照旧。
+    // 后台核对没变就不重画，免得正在看的地方跳一下。
     if (same) return;
-    syncViewFromRoute();
-    if (part) keepReviewPlace(paintContentReviewPage); else paintContentReviewPage();
-    if (!context?.silent && !shown && !part) focusBenchmark(vm.benchmark);
+    syncViewFromRoute(); paintContentReviewPage(); if (!context?.silent && !shown) focusBenchmark(vm.benchmark);
   } catch (error) {
-    if (current()) reviewLoadFailed(error, shown, current);
+    if (!current()) return;
+    if (error.name === 'AbortError') {
+      // 页面还在、还摆着「正在读取」，读取却被别处（比如后台同步时点了一下）取消了：自己重新读，不卡住。
+      // 等一轮再看：要是别处已经接着读了（换页、后台同步），就不用再读。
+      // 摆着的是手机里那份、还没核对上，也一样。
+      const waiting = () => vm.loading || unconfirmedReviewCopies.has(data);
+      if (waiting()) setTimeout(() => { if (current() && waiting()) void reloadContentReview(); });
+      return;
+    }
+    // 已经摆着刚才读到的资料：不整页换成出错，只在上面说一声没刷新成功。
+    reviewReadFailed();
+    if (shown && data.loadedAt) { vm.loading = false; vm.stale = true; paintContentReviewPage(); return; }
+    vm.loading = false; vm.error = error.message || '读取失败，请稍后重试。'; paintContentReviewPage();
   } finally {
     checked?.();
     if (reviewCheck === checking) reviewCheck = null;
