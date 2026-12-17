@@ -163,7 +163,7 @@ async function keptFixture(mode, store, drafts = new Map()) {
   const f = await fixture(mode, drafts);
   f.context.indexedDB = store.indexedDB;
   Object.assign(f.calls, {sent: [], remote: store.note});
-  f.run(`refresh = async () => {}; navigate = async () => {}; install(); state.me.csrfToken = 'test';
+  f.run(`refresh = async () => {}; navigate = async () => {}; install(); state.me = {id:'one', csrfToken:'test'}; voiceSession = voiceCreateSession();
     const offlineNow = getOfflineRuntime;
     getOfflineRuntime = () => ({...offlineNow(), flushDrafts: async () => {}, confirmRecoveredPut: async () => {},
       discardUnsentNoteDraft: async row => { calls.drafts.delete(row.id); }});
@@ -179,7 +179,7 @@ async function keptFixture(mode, store, drafts = new Map()) {
       return Response.json({data:{status:'done'}});
     };
     const speak = async () => {
-      const held = {blob:new Blob(['原声'], {type:'audio/webm'}), startedAt:Date.now(), durationMs:8000};
+      const held = {owner:voiceOwner(), blob:new Blob(['原声'], {type:'audio/webm'}), startedAt:Date.now(), durationMs:8000};
       held.id = await recordingLibraryHooks().holdVoice(held);
       calls.heldId = held.id;
       if (calls.fullAfterHold) calls.store.full = true;
@@ -629,7 +629,7 @@ for (const mode of ['readFail', 'readonly', 'writeFail', 'unknown', 'queue']) {
 test('面板里录的没转成文字（断网）：选的标签跟着留在本机的原声，重开补传上去后贴到那条碎碎念上', async () => {
   const store = memoryDb(), f = await keptFixture('ok', store);
   const keep = (failed, labels) => f.run(`(async () => {
-    const held = {blob:new Blob(['原声'], {type:'audio/webm'}), startedAt:Date.now(), durationMs:8000};
+    const held = {owner:voiceOwner(), blob:new Blob(['原声'], {type:'audio/webm'}), startedAt:Date.now(), durationMs:8000};
     held.id = await recordingLibraryHooks().holdVoice(held);
     calls.heldId = held.id; calls.asked = 0;
     return voiceKeepWithoutText({tap:true, panel:{labels: () => { calls.asked++; return ${JSON.stringify(labels)}; }}}, held, ${failed});

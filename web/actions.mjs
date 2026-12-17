@@ -12,6 +12,7 @@ import { clearArticleIndexes } from "./core/session-index-state.mjs";
 import { state } from "./core/state.mjs";
 import { renderLogin } from "./pages/login.mjs";
 import { keyModal } from "./pages/settings.mjs";
+import { siteLoginEverywhere, siteLoginRevokeAsk, siteLoginSignOut } from "./pages/site-login-account.mjs";
 import { moveTodoDate, moveTodoMonth, refreshTodos, selectTodoDate, setTodoPanel, retryTodoCreate } from "./pages/todos.mjs";
 import { cancelTodoTemplateEdit, editTodoTemplate, useTodoTemplate, writeTodoTemplate, archiveTodoTemplate } from "./pages/todo-templates.mjs";
 import { markIdea, openIdeaTodo, reloadIdeas, setIdeasFilter, toggleIdea, openIdeaMenu } from "./pages/ideas.mjs";
@@ -141,6 +142,9 @@ const actions = {
   "page-menu": actionPageMenu,
   "key-help": actionKeyHelp,
   "logout": actionLogout,
+  "site-login-sign-out": () => siteLoginSignOut(),
+  "site-login-everywhere": () => siteLoginEverywhere(),
+  "site-login-revoke": siteLoginRevokeAsk,
   "refresh": actionRefresh,
   "new-key": actionNewKey,
   "revoke-key": actionRevokeKey,

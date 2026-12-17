@@ -1,3 +1,4 @@
+import {privateDiary} from './private-diary.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,generateKeyPairSync,randomBytes,sign} from 'node:crypto';
@@ -36,13 +37,14 @@ async function diaryFixture(t) {
   const {db,origin}=await fixture(t);
   const {id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
   const {publicKey,privateKey}=generateKeyPairSync('ed25519');
-  const env={DB:db,SITE_ORIGIN:origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',PUBLIC_BUSINESS_MODE:'1',
+  const diary=await privateDiary(db,owner);
+  const env={...diary.bindings,DB:db,SITE_ORIGIN:origin,RECORDING_LIBRARY:'1',
     DIARY_PAGE:'1',DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({test:publicKey.export({type:'spki',format:'der'}).subarray(-32).toString('base64')})};
   const base=origin+'/api/v1/',day=beijingDay(Date.now()),path='diary-inputs/'+day;
   const sync='recording-sync/diary/'+day;
   const write={Origin:origin,'X-Public-Business':'1','Content-Type':'application/json'};
   const call=async (path,input,settings=env,headers=input?write:{})=>{
-    const response=await worker.fetch(new Request(base+path,{method:input?'PUT':'GET',headers,body:JSON.stringify(input)}),settings);
+    const response=await worker.fetch(diary.request(base+path,{method:input?'PUT':'GET',headers,body:JSON.stringify(input)}),settings);
     return {status:response.status,...await response.json()};
   };
   const signed=async route=>{
@@ -129,7 +131,10 @@ test('日记打字、修订转写、签名归档和 v22 备份恢复',async t=>{
   assert.equal(other.data.tables.idempotency.some(r=>r.actor==='diary-input:'+owner),false);
   const target=await fixture(t,{bootstrap:false});
   await restoreIntoEmptyDatabase(target.db,backup,{allowEmptyRestore:true});
-  assert.equal((await call(path,undefined,{...env,DB:target.db})).data.text,edit.text);
+  assert.equal((await call(path,undefined,{...env,DB:target.db})).status,401,'备份不恢复会话');
+  const restored=await privateDiary(target.db,owner);
+  const response=await worker.fetch(restored.request(env.SITE_ORIGIN+'/api/v1/'+path),{...env,DB:target.db});
+  assert.equal((await response.json()).data.text,edit.text);
   assert.deepEqual(diaryVersions(await exportBackup(target.db),day).map(r=>r.text),[input.text,edit.text]);
 
   const clear={text:'',version:2,save_id:randomUUID()};
@@ -164,10 +169,11 @@ test('日记打字、修订转写、签名归档和 v22 备份恢复',async t=>{
 test('打字稿达到 200 版后可清空一次，旧稿仍在，重试不挤占名额',async t=>{
   const {db,origin,login}=await fixture(t);
   const {id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
-  const env={DB:db,SITE_ORIGIN:origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',PUBLIC_BUSINESS_MODE:'1',DIARY_PAGE:'1'};
+  const diary=await privateDiary(db,owner);
+  const env={...diary.bindings,DB:db,SITE_ORIGIN:origin,RECORDING_LIBRARY:'1',DIARY_PAGE:'1'};
   const day=beijingDay(Date.now()),url=origin+'/api/v1/diary-inputs/'+day;
   const headers={Origin:origin,'X-Public-Business':'1','Content-Type':'application/json'};
-  const save=body=>worker.fetch(new Request(url,{method:'PUT',headers,body:JSON.stringify(body)}),env);
+  const save=body=>worker.fetch(diary.request(url,{method:'PUT',headers,body:JSON.stringify(body)}),env);
   const limit={text:'字'.repeat(21845)+'a',version:0,save_id:randomUUID()};
   assert.equal((await save({...limit,text:limit.text+'b'})).status,413);
   assert.equal((await save(limit)).status,200);

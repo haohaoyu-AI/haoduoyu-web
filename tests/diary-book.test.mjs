@@ -163,3 +163,18 @@ test('存进手机的今天那份不带归档录音的文字和播放地址',()=
   assert.doesNotMatch(JSON.stringify(copy),/归档标题|归档文字|secret/);
   assert.deepEqual(copy.recordings,[site]);
 });
+
+test('同机旧目录及另一窗口写回的旧副本不能替另一位主人打开日记',async()=>{
+  await forgetBook();
+  const catalog={version:'old',fullAt:Date.now(),items:[['id','2026-01-01','synthetic',7,'mark']]};
+  await localCopies.put('diary/catalog',catalog);
+  await localCopies.put('diary/'+'a'.repeat(64)+'/catalog',catalog);
+  allowBook(true,'b'.repeat(64));
+  assert.equal(await openBook(),null);
+  allowBook(false);
+  assert.equal(await openBook(),null);
+  allowBook(true,'a'.repeat(64));
+  assert.equal((await openBook()).version,'old');
+  await forgetBook();
+  allowBook(true);
+});

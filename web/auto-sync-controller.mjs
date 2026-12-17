@@ -3,6 +3,8 @@ import {paintSyncStatus} from "./ui/sync-status.mjs";
 import {parseRetryAfter, retryAfterDelay} from "./core/retry-after.mjs";
 import {runtime, state} from "./core/state.mjs";
 import {withinTime} from "./core/local-first.mjs";
+import {siteLoginPassed} from "./core/site-login-local.mjs";
+import {siteLoginLost} from "./core/api.mjs";
 import {markPageBehind, onPageReads, pageReadState} from "./core/page-reads.mjs";
 import {syncBusy, syncVisiblePage} from "./controller.mjs";
 
@@ -17,9 +19,12 @@ async function readMarker() {
       headers:{Accept:"application/json"}}), 30000);
   } catch { throw new Error("offline"); }
   if (!response.ok) {
+    // 网站要登录、这台的登录没了（在别处退出、过期）：放着没动的页面，下一次问变化号时也回登录框（先存好正在录的）。
+    if (response.status === 401 && (await response.json().catch(() => null))?.error?.code === "LOGIN_REQUIRED") siteLoginLost();
     const wait = response.status === 429 ? retryAfterDelay(parseRetryAfter(response.headers.get("Retry-After"), Date.now())) : 0;
     throw Object.assign(new Error("sync marker " + response.status), {retryAfterMs: wait});
   }
+  siteLoginPassed(); // 打开时页面藏着等认人：这一趟答上来就够了（core/site-login-local.mjs）
   const revision = (await response.json())?.data?.revision;
   if (!Number.isSafeInteger(revision)) throw new Error("sync marker");
   return revision;

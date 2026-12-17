@@ -335,3 +335,53 @@ test('画面刷新出错也不挡住后面的保存', async () => {
   assert.deepEqual(site.puts().map(call => call.body.score ?? call.body.title), [7, '今晚', 9]);
   assert.equal(site.scores.get('2026-08-05').score, 9);
 });
+
+test('关页、目录 404、主人暂时无法核实和撤销后，只有原主人能恢复待存分数、标题与草稿', async () => {
+  const {runtime} = await import('../web/core/state.mjs');
+  const {restoreMeta} = await import('../web/diary-meta.mjs');
+  const {forgetBook,checkBook} = await import('../web/diary-book.mjs');
+  const {diaryDraftOwner,diaryDraft} = await import('../web/diary-drafts.mjs');
+  const date='2026-08-06', site=fakeSite(), scope='a'.repeat(64), pending='diary-pending/'+scope;
+  function enter(id,enabled) {
+    runtime.sessionEpoch++;
+    state.me = id ? {id:'public-business',login:true,publicBusiness:true,recordingScope:id} : null;
+    state.diaryPage = enabled;
+  }
+  enter(scope,true);
+  await restoreMeta();
+  const draft=diaryDraft(diaryDraftOwner(state.me),date);
+  draft.write({id:'synthetic',version:0,value:'draft'});
+  await readMeta(date);
+  site.fail.set('PUT /daily-scores/'+date,503);
+  site.fail.set('PUT /diary-titles/'+date,403);
+  await saveScore(date,7);
+  await saveTitle(date,'pending');
+  const first=site.puts().map(r=>r.body.save_id);
+  await assert.rejects(checkBook({force:true}),e=>e.status===404);
+  await forgetBook();
+  assert.equal((await localCopies.get(pending)).length,1);
+  enter(null,false);
+  retryWaiting();
+  assert.equal(metaOf(date).waitTitle,null);
+  enter('b'.repeat(64),true);
+  await restoreMeta();
+  retryWaiting();
+  assert.equal(metaOf(date).waitScore,null);
+  assert.equal(diaryDraft(diaryDraftOwner(state.me),date).load(),undefined);
+  enter(scope,false);
+  await restoreMeta();
+  retryWaiting();
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(site.puts().length,2);
+  assert.equal((await localCopies.get(pending)).length,1);
+  enter(scope,true);
+  await restoreMeta();
+  assert.equal(metaOf(date).waitTitle,'pending');
+  assert.equal(metaOf(date).waitScore,7);
+  assert.equal(diaryDraft(diaryDraftOwner(state.me),date).load().value,'draft');
+  retryWaiting();
+  await until(()=>!waiting(date));
+  assert.deepEqual(site.puts().slice(2).map(r=>r.body.save_id),first);
+  assert.equal((await localCopies.get(pending)).length,0);
+  enter(null,false);
+});

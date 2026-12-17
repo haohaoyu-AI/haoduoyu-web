@@ -1,0 +1,64 @@
+name: Site login keys
+# 网站要登录以后（2026-12-17）：登记主人的一次性设置链接（第一次 first-setup、以后忘了密码 reset）、后台程序的专用钥匙，或撤销一把。
+# 只收钥匙的 SHA-256；钥匙和链接本身在东京生成，不经过这里（见 docs/site-login.md）。手动运行，不跟发布排队。
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: first-setup = 第一次打开登录（冻住旧密码和旧登录，发设置链接）；reset = 以后忘了密码；service = 后台程序钥匙；revoke = 撤销一把
+        required: true
+        type: choice
+        options: [first-setup, reset, service, revoke]
+      token_sha256:
+        description: first-setup、reset、service 用：钥匙或链接那串字的 SHA-256（64 位小写十六进制）。千万别填钥匙或链接本身
+        required: false
+        type: string
+      hours:
+        description: first-setup、reset 用：设置链接几小时后过期（1 到 24）
+        required: false
+        type: string
+        default: '6'
+      keep:
+        description: first-setup 用：主人核准留下的 AI 连接编号，逗号隔开；一个都不留写 none
+        required: false
+        type: string
+      scope:
+        description: service 用：xiaoxiaoyu = 小小鱼；erha = 二哈写作；server = 美国服务器备份；diary = 东京放日记的工具；archive = 美国服务器归档和工作台镜像
+        required: false
+        type: choice
+        options: [xiaoxiaoyu, erha, server, diary, archive]
+        default: xiaoxiaoyu
+      name:
+        description: service 用：设置 → 安全 里显示的名字
+        required: false
+        type: string
+      key_id:
+        description: revoke 用：要撤销的那一把的编号
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: haoduoyu-site-login-keys
+  cancel-in-progress: false
+jobs:
+  keys:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: cloudflare-production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      # 输入由脚本从事件文件里读，不放进这里的 env（env 会显示在公开的运行记录里）。
+      - name: Write the login row
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+        run: node .github/scripts/site-login-keys.mjs

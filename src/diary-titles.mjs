@@ -1,3 +1,4 @@
+import {diaryOwner,loginRequired} from './site-login.mjs';
 import {noteEditor} from './public-note-access.mjs';
 import {authenticate,bodyFor,digest,fail,requireCsrf,stable} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
@@ -73,6 +74,7 @@ async function signedDiaryTitleRead(db,request,route,env,origin,revision) {
     if(!valid)throw fail(401,'UNAUTHORIZED','签名验真失败');
     const yesterday=beijingDay(nowMs-86_400_000);
     if(date!==yesterday)throw fail(403,'FORBIDDEN','归档服务身份仅允许读取上一已结束日期');
+    if(loginRequired(env))await diaryOwner(db,env);
     const bucket=`diary_nonce:${keyid}:${nonce}`,windowEndMs=(expires+5)*1000;
     let batchResults;
     try {

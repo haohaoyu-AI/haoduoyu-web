@@ -1,3 +1,4 @@
+import {privateDiary} from './private-diary.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
@@ -47,11 +48,12 @@ test('0034 建表和归档副本内容均不改变 v22 备份表清单与校验�
 
 const sha256=value=>createHash('sha256').update(value).digest('hex');
 const siteOrigin='https://synthetic.invalid';
-function linkedSite(db,owner) {
+async function linkedSite(db,owner) {
+  const diary=await privateDiary(db,owner);
   const token=randomBytes(32).toString('hex');
-  const env={DB:db,SITE_ORIGIN:siteOrigin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',
-    PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
-  const send=(url,init)=>worker.fetch(new Request(new URL(url,siteOrigin),init),env);
+  const env={...diary.bindings,DB:db,SITE_ORIGIN:siteOrigin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',
+    PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
+  const send=(url,init)=>worker.fetch(diary.request(new URL(url,siteOrigin),init),env);
   return {send,env,api:apiClient(siteOrigin,token,send)};
 }
 async function original(db,owner,key,state='done') {
@@ -70,7 +72,7 @@ test('按归属导出只含本人的两种录音回执，全量导出仍保留�
     .bind(second,'synthetic-second',first).run();
   const users=[];
   for(const [owner,key] of [[first,'folderA'],[second,'folderB']]) {
-    const {api}=linkedSite(db,owner),{id,files}=await original(db,owner,key);
+    const {api}=await linkedSite(db,owner),{id,files}=await original(db,owner,key);
     const [entry]=inventory('haoduoyu',files);
     await api(null,JSON.stringify({items:[await materialize(entry,null,read)]}));
     const token=randomBytes(32).toString('hex');
@@ -97,7 +99,7 @@ test('按归属导出只含本人的两种录音回执，全量导出仍保留�
 test('混批只跳过等待验收的录音，本轮报错，下轮补齐；找回待验和缺原行均不可展示或核准',async t=>{
   const {db}=await fixture(t);
   const {id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
-  const {send,env,api}=linkedSite(db,owner);
+  const {send,env,api}=await linkedSite(db,owner);
   const ready=await original(db,owner,'ready'),waiting=await original(db,owner,'waiting','pending');
   const rows=[...ready.files,...waiting.files],reports=[],batches=[];
   const run=()=>synchronize({mode:'hourly',apply:true,scanSource:()=>rows,
@@ -220,7 +222,7 @@ test('归档关读先于存储，只有原同步入口可用',async()=>{
   }
   await closed(base+'sync',{method:'HEAD'});
   for(const value of ['0','true','1 ',1,true]) {
-    env.DRIVE_ARCHIVE_PUBLIC_READ=value;
+    env.DRIVE_ARCHIVE_PRIVATE_READ=value;
     await closed(base+'diaries/d1');
     await closed(base+media);
   }
@@ -230,8 +232,9 @@ test('归档关读先于存储，只有原同步入口可用',async()=>{
 test('搜索不认正文开头的元数据，摘要不带原件链接，找到的位置和上下文仍对',async t=>{
   const {db}=await fixture(t);
   const token=randomBytes(32).toString('hex');
-  const env={DB:db,SITE_ORIGIN:siteOrigin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
-  const send=(url,init)=>worker.fetch(new Request(new URL(url,siteOrigin),init),env);
+  const diary=await privateDiary(db);
+  const env={...diary.bindings,DB:db,SITE_ORIGIN:siteOrigin,DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
+  const send=(url,init)=>worker.fetch(diary.request(new URL(url,siteOrigin),init),env);
   const head='---\r\nsource_type: demo_note\r\nimported_on: 2026-10-28\r\n---\r\n';
   const tail='\r\n## 原件\r\n\r\n[[旧\\仿真.note.pdf|仿真]]\r\n\r\n![[旧\\仿真.note.pdf|仿真]]\r\n';
   const rows=[file('m1','2021年5月3日 看海 8.md',head+'早上去看海。\r\n那是2026号船。'+tail),
@@ -250,11 +253,12 @@ test('搜索不认正文开头的元数据，摘要不带原件链接，找到�
   assert.equal((await (await send('/api/v1/drive-archive/diaries/m2')).json()).data.body,rows[1].bytes.toString());
 });
 
-test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权和冲突保护',async t=>{
+test('模拟 Drive → 导入 → 增量更新 → 主人搜索、核对签权和冲突保护',async t=>{
   const {db}=await fixture(t);
   const origin='https://synthetic.invalid',token=randomBytes(32).toString('hex');
-  const env={DB:db,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
-  const send=(url,init,settings=env)=>worker.fetch(new Request(url,init),settings);
+  const diary=await privateDiary(db);
+  const env={...diary.bindings,DB:db,SITE_ORIGIN:origin,DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
+  const send=(url,init,settings=env)=>worker.fetch(diary.request(url,init),settings);
   const base=origin+'/api/v1/drive-archive/';
   const get=async path=>(await (await send(base+path)).json()).data;
   const api=apiClient(origin,token,send);
@@ -272,7 +276,7 @@ test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权�
   assert.equal((await send(base+'diaries',{}, {...env,DRIVE_ARCHIVE_SYNC_TOKEN:''})).status,404);
   await run('import',false);
   assert.deepEqual((await get('diaries')).items,[]);
-  delete env.DRIVE_ARCHIVE_PUBLIC_READ;
+  delete env.DRIVE_ARCHIVE_PRIVATE_READ;
   await run('import',true);
   assert.equal((await send(base+'diaries/d1')).status,404);
   assert.equal((await send(base+'sync',{}, {...env,DRIVE_ARCHIVE_SYNC_TOKEN:undefined})).status,404);
@@ -290,7 +294,7 @@ test('模拟 Drive → 导入 → 增量更新 → 公开搜索、核对签权�
     assert.deepEqual(data.items.map(row=>row.id),path==='sync'?['d1','d2','r1']:['r1']);
     assert.ok(data.items.every(row=>!('body' in row||'transcript' in row||'organized' in row)));
   }
-  env.DRIVE_ARCHIVE_PUBLIC_READ='1';
+  env.DRIVE_ARCHIVE_PRIVATE_READ='1';
   const old=await materialize(inventory('obsidian',rows.obsidian)[0],null,read);
   const post=item=>api(null,JSON.stringify({items:[item]}));
   assert.equal((await post(old)).written,0);
@@ -536,8 +540,9 @@ test('录音先查文字，未放行不探测原声，已放行且未改动不�
 test('反思目录默认排除，双方启用后可同步，关掉网站开关立即停止展示',async t=>{
   const {db}=await fixture(t);
   const origin='https://synthetic.invalid',token=randomBytes(32).toString('hex');
-  const env={DB:db,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
-  const send=(url,init)=>worker.fetch(new Request(url,init),env);
+  const diary=await privateDiary(db);
+  const env={...diary.bindings,DB:db,SITE_ORIGIN:origin,DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token};
+  const send=(url,init)=>worker.fetch(diary.request(url,init),env);
   const api=apiClient(origin,token,send);
   const rows=[file('thought','反思/2020年4月9日 四 练习 8.md','仿真随想'),
     file('unknown','反思/随想.md','没有日期'),file('skip','反思/其他/2020年4月9日.md','忽略')];
@@ -566,7 +571,7 @@ test('反思目录默认排除，双方启用后可同步，关掉网站开关�
 
 test('站内配对只在双向验收且当前可读时附目录编号，公开目录不回显站内身份',async t=>{
   const {db}=await fixture(t),{id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
-  const {env,send,api}=linkedSite(db,owner);
+  const {env,send,api}=await linkedSite(db,owner);
   const {id,files}=await original(db,owner,'shown'),other=randomUUID(),day=beijingDay(Date.now());
   const [entry]=inventory('haoduoyu',files);
   await api(null,JSON.stringify({items:[await materialize(entry,null,read)]}));
@@ -596,11 +601,11 @@ test('站内配对只在双向验收且当前可读时附目录编号，公开�
   assert.equal((await data(url,{method:'PATCH',headers,body:JSON.stringify({version:0,title:'同名新标题'})})).archive_id,'shown');
   await db.prepare("UPDATE matrix_drive_archive SET drive_path='模拟移到别处' WHERE id='shown'").run();
   assert.deepEqual(await links(),{[id]:'shown',[other]:undefined});
-  env.DRIVE_ARCHIVE_PUBLIC_READ='0';
+  env.DRIVE_ARCHIVE_PRIVATE_READ='0';
   await none();
   assert.equal((await send(catalog)).status,404);
   assert.equal((await send(catalog+'/shown')).status,404);
-  env.DRIVE_ARCHIVE_PUBLIC_READ='1';
+  env.DRIVE_ARCHIVE_PRIVATE_READ='1';
   const site=(status,proof,target)=>db.prepare("UPDATE matrix_idempotency SET status=?,request_hash=?,response_json=? WHERE actor='recording-archive-site' AND key=?")
     .bind(status,proof,JSON.stringify(target),key).run();
   for(const values of [[202,hash,'shown'],[410,hash,'shown'],[200,hash,null],[200,hash,'another'],
@@ -651,7 +656,7 @@ async function linkedRows(db,owner,list) {
 
 test('站内列表千条只多一次有界索引查询，关掉任一开关一次都不多',async t=>{
   const {db}=await fixture(t),{id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
-  const {env,send}=linkedSite(db,owner),log=[],token=env.DRIVE_ARCHIVE_SYNC_TOKEN;
+  const {env,send}=await linkedSite(db,owner),log=[],token=env.DRIVE_ARCHIVE_SYNC_TOKEN;
   env.DB=new Proxy(db,{get(target,key){
     if(key==='prepare')return sql=>{log.push(sql);return target.prepare(sql);};
     const value=target[key];
@@ -670,7 +675,7 @@ test('站内列表千条只多一次有界索引查询，关掉任一开关一�
   assert.equal(off.items.length,1000);
   assert.equal(off.items.some(item=>Object.hasOwn(item,'archive_id')),false);
   env.DIARY_PAGE='1';
-  for(const [key,value] of [['DIARY_PAGE','0'],['DRIVE_ARCHIVE_PUBLIC_READ','0'],['DRIVE_ARCHIVE_SYNC_TOKEN','short']]) {
+  for(const [key,value] of [['DIARY_PAGE','0'],['DRIVE_ARCHIVE_PRIVATE_READ','0'],['DRIVE_ARCHIVE_SYNC_TOKEN','short']]) {
     const before=env[key];
     env[key]=value;
     const closed=await list();
@@ -700,12 +705,13 @@ test('站内列表千条只多一次有界索引查询，关掉任一开关一�
 });
 
 test('不属本人、待验收、已删除或类型不对的录音，连归档都不去查',async()=>{
-  const owner=randomUUID(),{env}=linkedSite({},owner);
+  const owner=randomUUID(),env={LOGIN_REQUIRED:'1',DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',PUBLIC_BUSINESS_MODE:'1',
+    DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex')};
   env.DIARY_PAGE='1';
   const row={id:randomUUID(),user_id:owner,mode:'long',source:'app',version:1,deleted_at:null,status:'done',drive_state:'done',audio_store:'drive'};
   let queries=0;
   const store={async all(){queries++;return [];}},find=(rows,who=owner,env2=env)=>visibleRecordingFolders(store,who,rows,env2);
-  for(const key of ['DIARY_PAGE','RECORDING_LIBRARY','PUBLIC_BUSINESS_MODE','DRIVE_ARCHIVE_PUBLIC_READ','DRIVE_ARCHIVE_SYNC_TOKEN','DAILY_NOTES_OWNER_ID'])
+  for(const key of ['LOGIN_REQUIRED','DIARY_PAGE','RECORDING_LIBRARY','PUBLIC_BUSINESS_MODE','DRIVE_ARCHIVE_PRIVATE_READ','DRIVE_ARCHIVE_SYNC_TOKEN','DAILY_NOTES_OWNER_ID'])
     for(const value of ['0',undefined])assert.equal((await find([row],owner,{...env,[key]:value})).size,0,key);
   for(const change of [{deleted_at:1},{user_id:randomUUID()},{drive_state:'pending'},{status:'failed'},{audio_store:'buffer'},
     {mode:'note'},{mode:'note',source:'web'},{source:'dedao'},{id:'folder'}])
@@ -720,7 +726,7 @@ test('不属本人、待验收、已删除或类型不对的录音，连归档�
 
 test('桌面端随手记还没点确认时也带目录编号，网页才能先放原声',async t=>{
   const {db}=await fixture(t),{id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
-  const {env,send}=linkedSite(db,owner),id=randomUUID();
+  const {env,send}=await linkedSite(db,owner),id=randomUUID();
   env.DIARY_PAGE='1';
   await linkedRows(db,owner,[{id,ref:'desktop-note',mode:'note',source:'desktop',category:'01-语音速记',transcript:'合成随手记'}]);
   for(const url of ['/api/v1/recordings','/api/v1/recordings/'+id]) {
@@ -734,7 +740,7 @@ test('桌面端随手记还没点确认时也带目录编号，网页才能先�
 // 安卓要看到非空 drive_path 才清理手机里的原声；已删的只回三个字段。这个约定不能因为配对而变。
 test('原生录课的搬运确认和已删回执不变，配对编号只给网页',async t=>{
   const {db}=await fixture(t),{id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
-  const {env,send}=linkedSite(db,owner),id=randomUUID(),url='/api/v1/recordings/'+id,drive='好多鱼录音/02-长录音/合成';
+  const {env,send}=await linkedSite(db,owner),id=randomUUID(),url='/api/v1/recordings/'+id,drive='好多鱼录音/02-长录音/合成';
   await linkedRows(db,owner,[{id,ref:'lecture',mode:'long',source:'app',category:'02-长录音'}]);
   await db.prepare('UPDATE matrix_recordings SET drive_path=? WHERE id=?').bind(drive,id).run();
   const {started_at}=await db.prepare('SELECT started_at FROM matrix_recordings WHERE id=?').bind(id).first();

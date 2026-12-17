@@ -130,7 +130,7 @@ test('all reviewed error call sites and HTTP error projections retain their base
 });
 
 test('existing helpers throw the same tuples and preserve catch/async propagation', async () => {
-  const password = {status: 400, code: 'INVALID_PASSWORD', message: '密码需要 12 至 256 个字符'};
+  const password = {status: 400, code: 'INVALID_PASSWORD', message: '密码需要 11 至 256 个字符'};
   assert.throws(() => validatePassword(''), error => {assert.deepEqual(tuple(error), password);return true;});
   const origin = {status: 403, code: 'CSRF', message: '请求来源校验失败，请刷新后重试'};
   assert.throws(() => checkOrigin({headers: {origin: 'http://invalid.test'}}, 'http://localhost'),

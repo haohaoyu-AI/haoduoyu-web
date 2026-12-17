@@ -1,3 +1,4 @@
+import { MIN_PASSWORD_LENGTH } from "../../shared/password-length.mjs";
 import { platforms } from "../core/constants.mjs";
 import { e, icon } from "../core/dom.mjs";
 import { accountLabel, accountName, bjtDate, displayTime, num, rowsForAccount, time } from "../core/format.mjs";
@@ -74,11 +75,13 @@ function renderSecurity() {
       `<button class="btn" type="button" data-action="logout">${icon("logout", 14)}退出登录</button></div>`
     : "";
   return `<section class="card panel security-panel"><h2>登录与安全</h2><p class="muted security-context">当前登录：${e(state.me.username)}</p><form ` +
-    `id="password-form"><div class="form-field"><label for="current-password">当前密码</label><input class="input" type="password" ` +
+    `id="password-form" method="post" action="/"><div class="form-field"><label for="current-password">当前密码</label><input class="input" type="password" ` +
     `id="current-password" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label ` +
     `for="new-password">新密码</label><input class="input" type="password" id="new-password" name="newPassword" autocomplete="new-password" ` +
-    `minlength="12" required><span class="hint">至少 12 位</span></div><div class="form-field field-spaced"><label for="confirm-password">再次输入新密码` +
-    `</label><input class="input" type="password" id="confirm-password" name="confirmPassword" autocomplete="new-password" minlength="12" ` +
+    `minlength="${MIN_PASSWORD_LENGTH}" required>` +
+    `<span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位</span></div><div class="form-field field-spaced"><label for="confirm-password">再次输入新密码` +
+    `</label><input class="input" type="password" id="confirm-password" name="confirmPassword" autocomplete="new-password" ` +
+    `minlength="${MIN_PASSWORD_LENGTH}" ` +
     `required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">更新密码</button>` +
     `</div></form><div class="detail-section"><h3>数据导出</h3><a class="btn" href="/api/v1/export" download>${icon("download", 14)}导出发布记录 CSV</a></div>` +
     `${logoutSection}</section>`;
