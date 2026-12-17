@@ -1,0 +1,56 @@
+name: Temporary GET only 427 version flags
+on:
+  push:
+    branches: [ops/verify-427-flags-313-314]
+permissions: {}
+concurrency:
+  group: haoduoyu-cloudflare-production
+  cancel-in-progress: false
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: cloudflare-production
+    steps:
+      - name: Verify both versions without emitting any binding values
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CF_WORKER: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+        run: |
+          node --input-type=module <<'READONLY'
+          const old='75e6b3c1-37d0-42a0-9fce-5dc2a1c12762', candidate='1918ef86-02df-47e0-a91b-1432d09f58fd';
+          const deployment='4f6deaae-968a-4d0f-841b-a999d2f74543';
+          const check=value=>{if(!value)throw Error()};
+          try {
+            const {CF_TOKEN,CF_ACCOUNT,CF_WORKER}=process.env;
+            check(CF_TOKEN&&/^[0-9a-f]{32}$/.test(CF_ACCOUNT)&&CF_WORKER==='haoduoyu-prod');
+            const get=async path=>{
+              const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+CF_ACCOUNT+'/workers/scripts/haoduoyu-prod/'+path,
+                {method:'GET',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+CF_TOKEN}});
+              check(r.ok);
+              const data=await r.json();
+              check(data.success===true&&data.result);
+              return data.result;
+            };
+            const active=(await get('deployments?per_page=1')).deployments[0];
+            check(active.id===deployment&&active.strategy==='percentage'&&active.versions.length===1&&
+              active.versions[0].version_id===old&&active.versions[0].percentage===100);
+            const latest=(await get('versions?page=1&per_page=1')).items[0];
+            check(latest.id===candidate);
+            const result={deployment:active.id,active:old,latest:candidate};
+            for(const [id,number] of [[old,313],[candidate,314]]){
+              const v=await get('versions/'+id);
+              check(v.id===id&&v.number===number);
+              if(number===314)check(v.annotations?.['workers/commit_sha']==='0a2e60a0f73be1ad6729390d4c63667a5efe67eb');
+              const bindings=v.resources.bindings;
+              check(Array.isArray(bindings)&&bindings.length>0&&bindings.every(b=>typeof b.name==='string'&&b.name.length));
+              const names=new Set(bindings.map(b=>b.name));
+              check(names.size===bindings.length&&names.has('DB'));
+              result[number]={PUBLIC_BUSINESS_MODE_absent:!names.has('PUBLIC_BUSINESS_MODE'),
+                DRIVE_ARCHIVE_PUBLIC_READ_absent:!names.has('DRIVE_ARCHIVE_PUBLIC_READ')};
+            }
+            console.log(JSON.stringify(result));
+            check([313,314].every(n=>Object.values(result[n]).every(Boolean)));
+          }catch{process.exitCode=1}
+          READONLY
