@@ -23,9 +23,7 @@ async function setup(t) {
       body:body===undefined?undefined:JSON.stringify(body)}),settings);
     return {status:response.status,headers:response.headers,...await response.json()};
   }
-  // 只读的一份：公开模式关着（2026-12-17 起）没登录读不到了，只读的那一份改用「公开模式开着＋认不出的凭证」来看。
-  const view={headers:{Authorization:'Bearer nonsense'},settings:{...env,PUBLIC_BUSINESS_MODE:'1'}};
-  return {...app,owner,session,env,entry,view};
+  return {...app,owner,session,env,entry};
 }
 async function foreignUser(app) {
   const id=randomUUID(),token=randomBytes(32).toString('hex');
@@ -52,14 +50,12 @@ test('timestamped entries remain distinct by UUID, day and category while old da
   assert.match(first.data.content_hash,/^[a-f0-9]{64}$/);
   await app.entry('/'+ids[1],{method:'PUT',auth:true,body:put('同日第二条')});
   await app.entry('/'+ids[2],{method:'PUT',auth:true,body:put('工作一条',0,'work')});
-  const closed=await app.entry('?category=life&date='+date);
-  assert.equal(closed.status,401);assert.equal(Object.hasOwn(closed,'data'),false);
-  const life=await app.entry('?category=life&date='+date,app.view),work=await app.entry('?category=work&date='+date,app.view);
+  const life=await app.entry('?category=life&date='+date),work=await app.entry('?category=work&date='+date);
   assert.equal(life.data.entries.length,2);assert.equal(work.data.entries.length,1);
   assert.deepEqual(new Set(life.data.entries.map(row=>row.id)),new Set(ids.slice(0,2)));
   assert.equal(life.data.can_edit,false);assert.ok(life.data.entries.every(row=>row.can_edit===false));
-  assert.equal((await app.entry('?category=life&date='+previous,app.view)).data.entries.length,0);
-  const legacy=await worker.fetch(new Request(app.origin+'/api/v1/daily-notes?date='+date,{headers:{Cookie:app.session.cookie}}),app.env);
+  assert.equal((await app.entry('?category=life&date='+previous)).data.entries.length,0);
+  const legacy=await worker.fetch(new Request(app.origin+'/api/v1/daily-notes?date='+date),app.env);
   assert.equal(legacy.status,200);assert.equal((await legacy.json()).data.text,'');
   assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_daily_notes').first()).n,0);
   assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_daily_work_notes').first()).n,0);
@@ -76,12 +72,8 @@ test('fixed-owner reads, tombstones and receipts preserve session, API key and p
   await app.db.prepare('INSERT INTO matrix_note_entries(user_id,id,category,date,text,version,change_seq,created_at,updated_at,deleted_at) VALUES(?,?,?,?,?,1,1,?,?,NULL)')
     .bind(other.id,id,'life','2026-10-22','OTHER-OWNER-ENTRY-CANARY',time,time).run();
   for(const path of ['?date='+date,'/'+id,'/dates']) {
-    // 公开模式关着：别的登录身份读也 403；开着时照旧拿到只读的一份。两种都看不到别人的、也不带主人编号。
-    const denied=await app.entry(path,{headers:other.headers});assert.equal(denied.status,403);
-    const read=await app.entry(path,{headers:other.headers,settings:app.view.settings});assert.equal(read.status,200);
-    for(const result of [denied,read]) {
-      assert.ok(!JSON.stringify(result).includes('OTHER-OWNER-ENTRY-CANARY'));assert.ok(!JSON.stringify(result).includes(app.owner));
-    }
+    const read=await app.entry(path,{headers:other.headers});assert.equal(read.status,200);
+    assert.ok(!JSON.stringify(read).includes('OTHER-OWNER-ENTRY-CANARY'));assert.ok(!JSON.stringify(read).includes(app.owner));
   }
   assert.equal((await app.entry('/operations/'+body.save_id)).status,401);
   assert.equal((await app.entry('/operations/'+body.save_id,{headers:other.headers})).status,403);
@@ -95,8 +87,7 @@ test('fixed-owner reads, tombstones and receipts preserve session, API key and p
   assert.equal((await app.entry('/'+publicId,{method:'PUT',body:publicBody,headers:{'X-Public-Business':'1'},settings:publicEnv})).status,200);
   assert.equal((await app.entry('/'+publicId,{settings:publicEnv})).data.can_edit,true);
   assert.equal((await app.entry('',{settings:{...app.env,DAILY_NOTES_OWNER_ID:undefined}})).status,503);
-  assert.equal((await app.entry('',{settings:{...app.view.settings,DAILY_NOTES_OWNER_ID:randomUUID()}})).status,503);
-  assert.equal((await app.entry('',{auth:true,settings:{...app.env,DAILY_NOTES_OWNER_ID:randomUUID()}})).status,403);
+  assert.equal((await app.entry('',{settings:{...app.env,DAILY_NOTES_OWNER_ID:randomUUID()}})).status,503);
 });
 
 test('CAS and normalized UUID receipts accept exact retries and reject stale or repurposed saves',async t=>{
@@ -129,9 +120,9 @@ test('explicit deletion and restoration retain text and timestamps without expos
   const removal=marker(1),deleted=await app.entry('/'+id,{method:'DELETE',auth:true,body:removal});
   assert.equal(deleted.status,200);assert.equal(deleted.data.version,2);assert.equal(deleted.data.deleted,true);
   assert.equal((await app.entry('/'+id,{method:'DELETE',auth:true,body:removal})).data.version,2);
-  assert.equal((await app.entry('/'+id,app.view)).status,404);
-  assert.equal((await app.entry('?date='+date,app.view)).data.entries.length,0);
-  assert.equal((await app.entry('/dates',app.view)).data.dates.includes(date),false);
+  assert.equal((await app.entry('/'+id)).status,404);
+  assert.equal((await app.entry('?date='+date)).data.entries.length,0);
+  assert.equal((await app.entry('/dates')).data.dates.includes(date),false);
   const tombstone=await app.entry('/'+id,{auth:true});assert.equal(tombstone.data.text,'恢复时保留正文');assert.ok(tombstone.data.deleted_at);
   assert.equal((await app.entry('/'+id,{method:'PUT',auth:true,body:put('must restore',2)})).error.code,'NOTE_ENTRY_DELETED');
   const restored=await app.entry('/'+id+'/restore',{method:'POST',auth:true,body:marker(2)});
@@ -159,7 +150,7 @@ test('unknown committed responses are reconciled by receipt while commit authori
     const value=target[key];return typeof value==='function'?value.bind(target):value;
   }});
   assert.equal((await app.entry('/'+id,{method:'PUT',auth:true,body:next,settings:{...app.env,DB:revokedDb}})).status,401);
-  assert.equal(commits,1);assert.equal((await app.entry('/'+id,app.view)).data.text,body.text);
+  assert.equal(commits,1);assert.equal((await app.entry('/'+id)).data.text,body.text);
   assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_idempotency WHERE key=?').bind('note-entry:'+next.save_id).first()).n,0);
 });
 
@@ -173,13 +164,13 @@ test('input identity and immutable dates reject fabricated timestamps, malformed
   assert.equal((await app.entry('/not-a-uuid',{method:'PUT',auth:true,body:put()})).status,400);
   assert.equal((await app.entry('/'+id,{auth:true})).status,404);
   for(const query of ['?date='+date+'&date='+date,'?category=other','?user_id='+randomUUID(),'/dates?page_size=101','/dates?before=2026-02-30'])
-    assert.equal((await app.entry(query,app.view)).status,400);
+    assert.equal((await app.entry(query)).status,400);
   const first=await app.entry('/'+id,{method:'PUT',auth:true,body:put('CRLF\r\nnormalized\rtext')});
   assert.equal(first.data.text,'CRLF\nnormalized\ntext');
   assert.equal((await app.entry('/'+id,{method:'PUT',auth:true,body:put('move',1,'work')})).status,400);
   assert.equal((await app.entry('/'+id,{method:'PUT',auth:true,body:put('move',1,'life',previous)})).status,400);
   assert.equal((await app.entry('/'+id+'?category=life',{method:'PUT',auth:true,body:put('query',1)})).status,400);
-  assert.equal((await app.entry('/'+id+'?date='+date,app.view)).status,400);
+  assert.equal((await app.entry('/'+id+'?date='+date)).status,400);
   assert.equal((await app.entry('/operations/'+randomUUID()+'?category=life',{auth:true})).status,400);
 });
 
@@ -187,22 +178,22 @@ test('date pagination deduplicates days and complete-day limits guard concurrent
   const app=await setup(t);
   await seed(app,'2026-10-20',2);await seed(app,'2026-10-21',2);await seed(app,'2026-10-22',2);
   await seed(app,'2026-10-23',1,{category:'work'});
-  const dates=await app.entry('/dates?category=life&page_size=2',app.view);
+  const dates=await app.entry('/dates?category=life&page_size=2');
   assert.deepEqual(dates.data.dates,['2026-10-22','2026-10-21']);assert.equal(dates.data.has_more,true);
-  assert.deepEqual((await app.entry('/dates?category=life&page_size=2&before='+dates.data.next_before,app.view)).data.dates,['2026-10-20']);
-  assert.deepEqual((await app.entry('/dates?category=work',app.view)).data.dates,['2026-10-23']);
+  assert.deepEqual((await app.entry('/dates?category=life&page_size=2&before='+dates.data.next_before)).data.dates,['2026-10-20']);
+  assert.deepEqual((await app.entry('/dates?category=work')).data.dates,['2026-10-23']);
   await seed(app,date,199);
   const creates=await Promise.all([randomUUID(),randomUUID()].map(id=>app.entry('/'+id,{method:'PUT',auth:true,body:put()})));
   assert.deepEqual(creates.map(result=>result.status).sort(),[200,409]);
   assert.equal(creates.find(result=>result.status===409).error.code,'NOTES_LIMIT');
-  assert.equal((await app.entry('?date='+date,app.view)).data.entries.length,200);
+  assert.equal((await app.entry('?date='+date)).data.entries.length,200);
   const restoreDay='2026-10-19';await seed(app,restoreDay,199);
   const deleted=await seed(app,restoreDay,2,{deleted:true});
   const restores=await Promise.all(deleted.map(id=>app.entry('/'+id+'/restore',{method:'POST',auth:true,body:marker(1)})));
   assert.deepEqual(restores.map(result=>result.status).sort(),[200,409]);
-  assert.equal((await app.entry('?date='+restoreDay,app.view)).data.entries.length,200);
+  assert.equal((await app.entry('?date='+restoreDay)).data.entries.length,200);
   await seed(app,'2026-10-18',201);
-  const oversized=await app.entry('?date=2026-10-18',app.view);
+  const oversized=await app.entry('?date=2026-10-18');
   assert.equal(oversized.status,503);assert.equal(oversized.error.code,'NOTES_LIMIT');assert.equal(oversized.data,undefined);
 });
 
@@ -210,13 +201,13 @@ test('server timestamps sort deterministically and change sequences survive same
   const app=await setup(t),OriginalDate=Date,stamp=Date.now();
   globalThis.Date=class extends OriginalDate{constructor(...args){super(...(args.length?args:[stamp]));}static now(){return stamp;}};
   t.after(()=>{globalThis.Date=OriginalDate;});
-  assert.equal((await app.entry('',app.view)).data.date,beijingDay(stamp));
+  assert.equal((await app.entry()).data.date,beijingDay(stamp));
   const ids=[randomUUID(),randomUUID()].sort(),one=await app.entry('/'+ids[1],{method:'PUT',auth:true,body:put('later UUID created first')});
   const two=await app.entry('/'+ids[0],{method:'PUT',auth:true,body:put('earlier UUID created second')});
   const three=await app.entry('/'+ids[1],{method:'PUT',auth:true,body:put('same-millisecond update',1)});
   assert.equal(one.data.created_at,two.data.created_at);assert.equal(two.data.updated_at,three.data.updated_at);
   assert.ok(one.data.change_seq<two.data.change_seq);assert.ok(two.data.change_seq<three.data.change_seq);
-  assert.deepEqual((await app.entry('?date='+date,app.view)).data.entries.map(row=>row.id),ids);
+  assert.deepEqual((await app.entry('?date='+date)).data.entries.map(row=>row.id),ids);
   await app.db.prepare('UPDATE matrix_control SET revision=? WHERE id=1').bind(Number.MAX_SAFE_INTEGER).run();
   const unsafe=await app.entry('/'+randomUUID(),{method:'PUT',auth:true,body:put('keep draft')});
   assert.equal(unsafe.status,503);assert.equal(unsafe.error.code,'NOTES_REVISION');

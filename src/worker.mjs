@@ -26,8 +26,6 @@ import {deletePublicBusiness} from './public-business-delete.mjs';
 import {publicBusinessDocs} from './public-business-docs.mjs';
 import {handleNotionSnapshot} from './notion-snapshot.mjs';
 import {handleDailyNotes,dailyNotesOwner} from './daily-notes.mjs';
-import {requireOwnerRead} from './public-note-access.mjs';
-import {memosOwner} from './memos-validation.mjs';
 import {handleDailyScores} from './daily-scores.mjs';
 import {handleDiaryTitles} from './diary-titles.mjs';
 import {handleMemos} from './memos.mjs';
@@ -51,7 +49,6 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
-const OWNER_READS=/^\/(daily-notes|daily-scores|note-entries|memos|work-reminders)(\/|$)/;
 
 const prefix='/api/v1';
 const revalidatedStatic=new Set(['/app.js','/style.css','/memos.css','/favicon.svg','/openapi.json','/sw.js']);
@@ -314,10 +311,6 @@ async function handle(request,env,trace) {
       if(env.PUBLIC_BUSINESS_MODE!=='1') await authenticate(storeFor(db),request);
       return json({revision:state.revision});
     }
-    // 公开模式关着（2026-12-17 主人止血）：碎碎念（连同老的 daily-notes、标签、按月这些）、备忘录、每日打分、工作提醒的读，
-    // 只认主人自己的登录，没登录 401、别的身份 403。公开模式开着时不走这里，和以前一样。
-    if(env.PUBLIC_BUSINESS_MODE!=='1'&&(method==='GET'||method==='HEAD')&&OWNER_READS.test(route))
-      await requireOwnerRead(storeFor(db),request,route.startsWith('/memos')?memosOwner(env):dailyNotesOwner(env));
     if(route.startsWith('/diary-inputs/'))return handleDiaryInput(db,request,route,env,origin);
     if(route.startsWith('/drive-archive/'))return handleDriveArchive(db,request,route,env);
     if(route==='/daily-notes'||route.startsWith('/daily-notes/'))
