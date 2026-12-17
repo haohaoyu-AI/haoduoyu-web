@@ -14,7 +14,9 @@ import {experiments,namedPattern,patternStats,ruleNames,weeklyPeriod,RULE_STATUS
 // AI output lives in the audit log under fixed entity ids. It never rewrites articles, snapshots,
 // rules or benchmark records, so no schema change is needed and bot-owned data keeps its hashes.
 const base='/review/ai';
-export const REVIEW_AI_FEATURES=['weekly','titles','benchmarks','diagnosis','body','todo','recording'];
+export const REVIEW_AI_FEATURES=['weekly','titles','benchmarks','diagnosis','body','todo','recording','diary'];
+// 没在设置里单独选模型时，个别功能有自己的默认：日记录音整理用最便宜、快的小模型（2026-12 OpenAI 价目表最便宜的一档）。
+const FEATURE_MODELS={diary:'gpt-6-luna'};
 const EFFORTS=['','low','medium','high'];
 const modelPattern=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 const json=(data,status=200)=>Response.json({data},{status,headers:{'Cache-Control':'no-store'}});
@@ -54,7 +56,7 @@ export async function reviewAiChoice(db,owner,env,feature,override={}) {
   const settings=await reviewAiSettings(db,owner),server=openaiReviewSettings(env),saved=settings.features[feature];
   if(override.model!==undefined&&override.model!==''&&(typeof override.model!=='string'||!modelPattern.test(override.model)))invalid('模型无效');
   if(override.effort!==undefined&&!EFFORTS.includes(override.effort))invalid('强度无效');
-  const model=override.model||saved.model||server.model||'gpt-4o-mini';
+  const model=override.model||saved.model||FEATURE_MODELS[feature]||server.model||'gpt-4o-mini';
   const preferred=isGeminiModel(model)?'gemini':'openai';
   const keys=await availableKeys(db,env,preferred);
   const first=preferred==='gemini'&&keys.every(k=>k.id.startsWith('env-'))?keys.find(k=>k.type==='gemini'):keys[0];
