@@ -213,4 +213,6 @@ async function onPendingClick(event) {
     finally { busyKey = ''; }
   } else return;
   await paintPendingDrafts();
+  // 手机上确认那一行可能正好在底部录音条下面：挪到看得见的地方。
+  if (confirmKey) deps.root()?.querySelector('#notes-pending .notes-retained-confirm')?.scrollIntoView?.({block: 'center', behavior: 'smooth'});
 }

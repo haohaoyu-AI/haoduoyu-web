@@ -20680,6 +20680,7 @@ async function onPendingClick(event) {
     }
   } else return;
   await paintPendingDrafts();
+  if (confirmKey) deps.root()?.querySelector("#notes-pending .notes-retained-confirm")?.scrollIntoView?.({ block: "center", behavior: "smooth" });
 }
 var STALE_MS, AUTO_GAP_MS, READ_MS2, WRITE_MS, reasons, deps, statuses2, checked3, lastRun, running, timer, forceNext, confirmKey, busyKey, message, shown2, pendingDraftShown;
 var init_notes_pending_drafts = __esm({
