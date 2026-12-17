@@ -10,11 +10,11 @@ const today=beijingDay(Date.now());
 async function site(t, {publicMode=false}={}) {
   const app=await fixture(t),session=await app.login();
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
-  const env={DB:app.db,SITE_ORIGIN:ORIGIN,DAILY_NOTES_OWNER_ID:owner,...(publicMode?{PUBLIC_BUSINESS_MODE:'1',PUBLIC_BUSINESS_USER_ID:owner,PUBLIC_BUSINESS_ACCOUNT_IDS:'[]'}:{})};
-  async function call(path,method='GET',body,{labels=false,cookie=true}={}) {
-    const headers={Origin:ORIGIN,...(cookie?{Cookie:session.cookie,'X-CSRF-Token':session.csrfToken}:{}),...(labels?{'X-Note-Labels-Version':'3'}:{})};
+  const env={DB:app.db,SITE_ORIGIN:ORIGIN,DAILY_NOTES_OWNER_ID:owner,MEMOS_OWNER_ID:owner,...(publicMode?{PUBLIC_BUSINESS_MODE:'1',PUBLIC_BUSINESS_USER_ID:owner,PUBLIC_BUSINESS_ACCOUNT_IDS:'[]'}:{})};
+  async function call(path,method='GET',body,{labels=false,cookie=true,extraHeaders={},settings=env}={}) {
+    const headers={Origin:ORIGIN,...extraHeaders,...(cookie?{Cookie:session.cookie,'X-CSRF-Token':session.csrfToken}:{}),...(labels?{'X-Note-Labels-Version':'3'}:{})};
     if(body!==undefined)headers['Content-Type']='application/json';
-    const response=await worker.fetch(new Request(ORIGIN+'/api/v1'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)}),env);
+    const response=await worker.fetch(new Request(ORIGIN+'/api/v1'+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body)}),settings);
     const text=await response.text();let json;try{json=JSON.parse(text);}catch{}
     return {status:response.status,data:json?.data,text};
   }
@@ -24,7 +24,7 @@ async function site(t, {publicMode=false}={}) {
     return id;
   };
   for(const name of ['想法池','生活'])await call('/note-entries/labels','POST',{name},{labels:true});
-  return {call,note};
+  return {call,note,app,env};
 }
 
 test('想法池 lists every labelled 碎碎念 across days with status and priority, newest first', async t => {
@@ -75,6 +75,52 @@ test('linking checks the idea, the to-do and the input', async t => {
   assert.equal((await call(`/ideas/${idea}/todos`,'POST',{todo_id:todo.id,extra:1})).status,400);
   assert.equal((await call(`/ideas/${idea}/todos`,'POST',{})).status,400);
   assert.equal((await call(`/ideas/not-a-uuid/todos`,'POST',{todo_id:todo.id})).status,404);
+});
+
+test('desktop idea links require the same workspace and a stable pair; retries disclose only the submitted pair',async t=>{
+  const {call,note,app,env}=await site(t,{publicMode:true});
+  const idea=await note('Synthetic idea',['想法池']),plain=await note('Synthetic ordinary note',['生活']);
+  const todo=randomUUID(),future=randomUUID();
+  await call('/todos','POST',{id:todo,date:today,text:'Synthetic task'});
+  await call('/unscheduled-todos','POST',{id:future,text:'Synthetic future task'});
+  const scopePath='/workbench-snapshot/scope';
+  const scope=(await call(scopePath,'GET',undefined,{cookie:false})).data;
+  assert.equal(scope.idea_todo_link_guard,'desktop-idea-todo-link-v1');
+  const index=(await call('/workbench-snapshot?window=recent&version=2','GET',undefined,{cookie:false})).data.index;
+  assert.equal(index.idea_todo_link_guard,scope.idea_todo_link_guard);
+  const ordinary='/ideas/'+idea+'/todos',path='/desktop-sync/v1'+ordinary;
+  const headers={'X-Public-Business':'1','X-Expected-Workspace-Scope':scope.scope_id,'Idempotency-Key':idea+':'+todo};
+  const post=(path,id,extra={},settings=env)=>call(path,'POST',{todo_id:id},{cookie:false,extraHeaders:{...headers,...extra},settings});
+  assert.equal((await post(ordinary,todo)).status,401);
+  assert.equal((await post(path,todo,{'X-Expected-Workspace-Scope':''})).status,412);
+  assert.equal((await post(path,todo,{'Idempotency-Key':''})).status,400);
+  assert.equal((await post(path,todo,{Origin:'https://other.invalid'})).status,403);
+  assert.equal((await post(path,todo,{'X-Public-Business':'0'})).status,403);
+  assert.equal((await post(path,todo,{Authorization:'Bearer synthetic'})).status,403);
+  assert.equal((await post('/desktop-sync/v1/ideas/'+plain+'/todos',todo,{'Idempotency-Key':plain+':'+todo})).status,404);
+  const other=randomUUID();
+  await app.db.prepare('INSERT INTO matrix_users(id,username,password_hash,created_at) SELECT ?,?,password_hash,created_at FROM matrix_users LIMIT 1')
+    .bind(other,'synthetic-'+other).run();
+  const foreignTodo=randomUUID();
+  await app.db.prepare('INSERT INTO matrix_todos(user_id,id,date,text,completed,version,created_at,updated_at) SELECT ?,?,date,text,completed,version,created_at,updated_at FROM matrix_todos WHERE id=?')
+    .bind(other,foreignTodo,todo).run();
+  assert.equal((await post(path,foreignTodo,{'Idempotency-Key':idea+':'+foreignTodo})).status,404);
+  const otherEnv={...env,PUBLIC_BUSINESS_USER_ID:other};
+  assert.equal((await post(path,todo,{},otherEnv)).status,412);
+  const otherScope=(await call(scopePath,'GET',undefined,{cookie:false,settings:otherEnv})).data;
+  assert.equal(otherScope.idea_todo_link_guard,undefined);
+  assert.equal((await post(path,todo,{'X-Expected-Workspace-Scope':otherScope.scope_id},otherEnv)).status,403);
+  const pair={idea_id:idea,todo_id:todo,linked:true};
+  const saved=await post(path,todo);
+  assert.equal(saved.status,201,saved.text);assert.deepEqual(saved.data,pair);
+  const replay=await post(path,todo);
+  assert.equal(replay.status,200);assert.deepEqual(replay.data,pair);
+  assert.equal((await post(path,future,{'Idempotency-Key':idea+':'+future})).status,201);
+  assert.equal((await app.db.prepare("SELECT COUNT(*) AS n FROM matrix_audit WHERE action='idea.todo' AND entity_id=?").bind(idea).first()).n,2);
+  assert.deepEqual((await call('/ideas','GET',undefined,{cookie:false})).data.items[0].todos,[]);
+  assert.deepEqual((await call('/ideas')).data.items[0].todos.map(row=>row.id).sort(),[todo,future].sort());
+  assert.equal((await call('/ideas/todo-text','POST',{text:'Synthetic'},{cookie:false,extraHeaders:headers})).status,401);
+  assert.equal((await post('/desktop-sync/v1/ideas/todo-text',todo)).status,404);
 });
 
 test('status and priority come from the idea text unless linked to-dos decide', () => {

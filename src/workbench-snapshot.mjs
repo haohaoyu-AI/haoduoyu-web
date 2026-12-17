@@ -2,7 +2,7 @@ import {fail} from './security.mjs';
 import {consistentRead} from './storage.mjs';
 import {snapshotDate} from './business-snapshot.mjs';
 import {snapshotAccess} from './snapshot-access.mjs';
-import {desktopTodoGuard,desktopTodoTextGuard,resolveWorkbenchScope} from './workbench-scope.mjs';
+import {desktopIdeaLinkGuard,desktopTodoGuard,desktopTodoTextGuard,resolveWorkbenchScope} from './workbench-scope.mjs';
 import {snapshotBudget,snapshotDatabase} from './snapshot-budget.mjs';
 import {memosOwner} from './memos-validation.mjs';
 import {labelsFor} from './note-entries.mjs';
@@ -197,6 +197,7 @@ export async function handleWorkbenchSnapshot(db,request,route,env,{limits={},no
       const data=await readWorkbenchSnapshotData(store,scope,budget,{version:2,coverage});
       const index=projectWorkbenchSnapshot(data,{scope_id,generated_at:new Date(now()).toISOString(),version:2},budget);
       if(scope.mode==='public') {
+        if(scope.notesOwnerId===scope.ownerId)index.idea_todo_link_guard=desktopIdeaLinkGuard;
         index.write_scope_guard=desktopTodoGuard;
         index.todo_text_write_guard=desktopTodoTextGuard;
         index.workbench_revision=revision;
@@ -217,9 +218,10 @@ async function workbenchScope(db,request,env,limits) {
   const access=snapshotAccess(request,env,db),memosOwnerId=memosOwner(env);
   const budget=snapshotBudget({maxQueries:20,...limits}),database=snapshotDatabase(db,budget);
   const text=await consistentRead(database,async (store,revision)=>{
-    const {scope_id,mode}=await resolveWorkbenchScope(store,access,memosOwnerId,budget);
+    const {scope_id,mode,notesOwnerId,ownerId}=await resolveWorkbenchScope(store,access,memosOwnerId,budget);
     await access.recheck(store);
     return budget.serialize({projection:'current',scope_id,complete:true,scope_only:true,generated_at:new Date().toISOString(),
+      ...(mode==='public'&&notesOwnerId===ownerId?{idea_todo_link_guard:desktopIdeaLinkGuard}:{}),
       ...(mode==='public'?{write_scope_guard:desktopTodoGuard,todo_text_write_guard:desktopTodoTextGuard,workbench_revision:revision}:{})});
   });
   return new Response(text,{headers:{'Content-Type':'application/json','Cache-Control':'private, no-store','Vary':'Cookie, Authorization'}});

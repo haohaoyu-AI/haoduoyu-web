@@ -1,5 +1,6 @@
 import {fail} from './security.mjs';
 
+export const desktopIdeaLinkGuard='desktop-idea-todo-link-v1';
 export const desktopTodoGuard='desktop-todo-expected-scope-v1';
 export const desktopTodoTextGuard='desktop-todo-text-v1';
 
