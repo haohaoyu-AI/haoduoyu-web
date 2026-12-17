@@ -12,7 +12,9 @@ export const LECTURE_DDL=`CREATE TABLE IF NOT EXISTS matrix_recording_lectures (
 export const lectureCapable=env=>env.RECORDING_LIBRARY==='1'&&Boolean(env.RECORDING_AUDIO)&&env.ANDROID_LONG_RECORDING!=='0';
 export const lectureJoin=' LEFT JOIN matrix_recording_lectures l ON l.recording_id=r.id ';
 export const lectureColumns='l.recording_id AS lecture,l.final_count';
-export const fileLimit=row=>row.lecture?LECTURE_FILES:24;
+// 回退包：新版网页长录音 2 分钟一段（3 小时 86 段），手机里还没传完的段照收，所以网页录音也收到 96 段。
+export const WEB_FILES=96;
+export const fileLimit=row=>row.lecture?LECTURE_FILES:WEB_FILES;
 
 export function checkLectureFiles(row,segments,count) {
   if(!Number.isInteger(count)||count<1||count>LECTURE_FILES||count!==segments.length||

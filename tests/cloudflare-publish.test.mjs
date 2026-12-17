@@ -715,3 +715,24 @@ test('only an existing dedicated lecture AI binding may be inherited unchanged',
     assert.equal(writes(blocked).length,0);
   }
 });
+
+test('recording authorization and current version metadata can only be inherited unchanged',async()=>{
+  const mock=mockCloudflare(),bindings=[
+    {type:'version_metadata',name:'CF_VERSION_METADATA'},
+    {type:'secret_text',name:'RECORDING_CF_READ_TOKEN'},
+    {type:'secret_text',name:'RECORDING_FREE_APPROVAL'},
+    {type:'ai',name:'RECORDING_FREE_AI'},
+  ];
+  for(const version of mock.state.versions.values())version.resources.bindings.push(...clone(bindings));
+  const report=await run(mock);
+  assert.equal(report.status,'deployed');
+  for(const {name} of bindings)assert.deepEqual(mock.metadata.bindings.find(x=>x.name===name),{name,type:'inherit'});
+  privateFree(report);
+  for(const extra of [{...bindings[0],name:'OTHER_VERSION'},{...bindings[0],id:OLD},
+    ...bindings.slice(0,3).map(({name})=>({name,type:'plain_text',text:SENTINEL}))]) {
+    const blocked=mockCloudflare();
+    blocked.state.versions.get(OLD).resources.bindings.push(extra);
+    assert.equal((await run(blocked)).status,'blocked');
+    assert.equal(writes(blocked).length,0);
+  }
+});

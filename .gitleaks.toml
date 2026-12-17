@@ -29,4 +29,15 @@ regexes = [
   '''^491b4047ed75838071808d83795f779a7aca01346119ff18c8294c5e1ddd5e7b$''',
   # #407 素描皮肤：public/tokens.css 的 SHA-256，本机 sha256sum 复算一致。
   '''^2e262bbb0302270123260bbaddb8acf54fa714ba3a1fa294310b6d5f030d88e9$''',
+  # #426 素描复盘配色：已按提交中的 public/tokens.css 复算 SHA-256。
+  '''^df0445059c7224750857f456d0b0bbaf187f0838e09d444d6d848546db0b477a$''',
 ]
+
+# #422 公开接口文档的 SHA-256，已用 sha256sum public/openapi.json 独立复算。
+[[allowlists]]
+description = "Public OpenAPI checksum for the 11-character password minimum"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "secret"
+paths = ['''^\.ci/public-assets\.json$''']
+regexes = ['''^4b1b063385c07b9c5b7226358d75d901f31f1fe65f9b138fc3862d8c0ebceaa6$''']
