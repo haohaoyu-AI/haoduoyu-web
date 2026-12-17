@@ -1088,7 +1088,7 @@ var init_popover = __esm({
 });
 
 // web/pages/login.mjs
-function renderLogin() {
+function siteLoginLeave() {
   unbindLecture();
   resetSessionIndexes();
   stopActiveVoiceRecording();
@@ -1096,13 +1096,28 @@ function renderLogin() {
   closePopover({ restoreFocus: false });
   runtime.modalRequestVersion++;
   runtime.renderVersion++;
-  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card"><div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">好多鱼工作台</h1></div><form id="login-form" aria-label="账号登录"><div class="form-field"><label for="username">账号</label><input class="input" id="username" name="username" autocomplete="username" required autofocus></div><div class="form-field"><label for="password">密码</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">登录 ${icon(
+}
+function renderLogin() {
+  siteLoginLeave();
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}<form id="login-form" aria-label="登录"><div class="form-field"><label for="username">用户名</label>${siteLoginNameInput("username", true)}</div><div class="form-field"><label for="password">密码</label><input class="input" id="password" name="password" type="password" autocomplete="current-password" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">登录 ${icon(
     "arrow",
     15
   )}</button></form></section></main>`;
 }
-function sessionEnded() {
+function renderSiteLoginSetup() {
+  siteLoginLeave();
+  siteLoginSetupToken = /^#[a-f0-9]{64}$/.test(location.hash) ? location.hash.slice(1) : siteLoginSetupToken;
+  const body4 = siteLoginSetupToken ? `<form id="setup-form" aria-label="设置用户名和密码"><p class="hint">设一个用户名和密码，以后用它登录。</p><div class="form-field"><label for="setup-username">用户名</label>${siteLoginNameInput("setup-username", true)}</div><div class="form-field"><label for="setup-password">密码</label><input class="input" id="setup-password" name="password" type="password" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位</span></div><div class="form-field"><label for="setup-confirm">再输一次</label><input class="input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">设好，进入 ${icon("arrow", 15)}</button></form>` : `<p role="alert">这个设置链接不完整。请把收到的链接整个复制到浏览器里打开。</p>`;
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}${body4}</section></main>`;
+}
+function sessionEnded(loginNeeded = false) {
+  if (siteLoginSetupWanted()) return;
   unbindLecture();
+  if (loginNeeded) {
+    if (runtime.loginLost) runtime.loginLost();
+    else renderLogin();
+    return;
+  }
   let tried = false;
   try {
     tried = sessionStorage.getItem(SESSION_RETRY) === "1";
@@ -1130,7 +1145,7 @@ function renderInitializationError(message2, onRetry, { status } = {}) {
   $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card" role="alert"><div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">工作台暂时无法打开</h1></div><p>${explanation}</p><p>${e(message2 || "请稍后重试。")}</p><button id="init-retry" class="btn primary" type="button">重新连接</button></section></main>`;
   $("#init-retry")?.addEventListener("click", onRetry);
 }
-var SESSION_RETRY;
+var siteLoginBrand, siteLoginNameInput, siteLoginSetupToken, siteLoginSetupCode, siteLoginSetupWanted, SESSION_RETRY;
 var init_login = __esm({
   "web/pages/login.mjs"() {
     init_native_lecture();
@@ -1140,6 +1155,11 @@ var init_login = __esm({
     init_entry();
     init_voice_input();
     init_popover();
+    siteLoginBrand = () => `<div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">好多鱼工作台</h1></div>`;
+    siteLoginNameInput = (id2, focus2) => `<input class="input" id="${id2}" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required${focus2 ? " autofocus" : ""}>`;
+    siteLoginSetupToken = "";
+    siteLoginSetupCode = () => siteLoginSetupToken;
+    siteLoginSetupWanted = () => new URLSearchParams(location.search).get("page") === "setup";
     SESSION_RETRY = "haoduoyu.sessionEnded";
   }
 });
@@ -6951,7 +6971,8 @@ async function apiTransport(path, opts, alive) {
   }
   alive?.();
   if (response.ok && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
-    if (["/auth/login", "/auth/logout", "/auth/password"].includes(path)) resetSessionIndexes();
+    if (["/auth/login", "/auth/logout", "/auth/password", "/auth/setup", "/auth/sign-out", "/auth/sign-out-everywhere"].includes(path))
+      resetSessionIndexes();
     else clearArticleIndexes();
   }
   const fallback = response.headers?.get?.("X-AI-Fallback");
@@ -6974,11 +6995,12 @@ async function apiTransport(path, opts, alive) {
 }
 function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedirect = false) {
   const current4 = epoch === runtime.sessionEpoch && identity5 === (state.me?.id ?? null);
-  const ownerOnly = response.status === 401 && state.me?.publicBusiness === true;
+  const loginNeeded = response.status === 401 && payload.error?.code === "LOGIN_REQUIRED";
+  const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
   if (response.status === 401 && path !== "/auth/login" && current4 && !suppressAuthRedirect && !ownerOnly) {
     state.me = null;
     closeModal();
-    sessionEnded();
+    sessionEnded(loginNeeded);
   }
   const message2 = ownerOnly ? "这个操作只有网站所有者能用。" : payload.error?.message || (response.status === 409 ? "记录已更新，请刷新后重新编辑。" : "操作失败，请稍后重试。");
   const error2 = new Error(message2);
@@ -9451,6 +9473,61 @@ var init_settings = __esm({
     init_modal();
     init_toast();
     init_account_profiles();
+  }
+});
+
+// web/pages/site-login-account.mjs
+function siteLoginConnectorRow(row) {
+  const used = row.last_used_at ? `最近用过 ${e(time(row.last_used_at))}` : "还没用过";
+  return `<li class="site-login-connector"><div><strong>${e(row.name)}</strong><div class="cell-sub">${e(siteLoginKinds[row.kind] || "")} · ${e(time(row.created_at))} 连上 · ${used}</div></div><button class="btn small danger" type="button" data-action="site-login-revoke" data-id="${e(row.id)}" data-name="${e(row.name)}">撤销</button></li>`;
+}
+function siteLoginAccountHtml(account3) {
+  const connectors = Array.isArray(account3?.connectors) ? account3.connectors : [];
+  return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：<strong>${e(account3?.username || "")}</strong> · 登录着的设备 ${e(String(account3?.devices ?? 0))} 台</p><div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div><form id="site-login-password-form" class="detail-section"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" name="newPassword" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位；改好后别的设备要重新登录</span></div><div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section><section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
+}
+async function siteLoginAccountTab(context) {
+  return siteLoginAccountHtml(await api("/auth/account", { context }));
+}
+async function siteLoginSignOut() {
+  await api("/auth/sign-out", { method: "POST" });
+  runtime.loginLost?.();
+}
+function siteLoginEverywhere() {
+  openModal("退出所有设备", `<p>手机、电脑、App 上的登录都会退出，这台也一样，之后每台都要重新登录。</p><form id="site-login-everywhere-form">${formEnd("全部退出")}</form>`);
+}
+async function siteLoginEverywhereSubmit() {
+  await api("/auth/sign-out-everywhere", { method: "POST" });
+  closeModal();
+  runtime.loginLost?.();
+}
+function siteLoginRevokeAsk({ target, id: id2 }) {
+  openModal("撤销连接", `<p>撤销「${e(target.dataset.name)}」后，它马上就不能再读写网站了。已经写进来的内容保留。</p><form id="site-login-revoke-form" data-id="${e(id2)}">${formEnd("撤销")}</form>`);
+}
+async function siteLoginRevokeSubmit({ form }) {
+  await api(`/auth/connectors/${encodeURIComponent(form.dataset.id)}/revoke`, { method: "POST" });
+  closeModal();
+  toast("已撤销。");
+  runtime.loginRefresh?.();
+}
+async function siteLoginPasswordSubmit({ form, data: data3 }) {
+  if (String(data3.newPassword) !== String(data3.confirmPassword)) throw new Error("两次输入的新密码不一样");
+  if (String(data3.newPassword).length < 12) throw new Error("新密码至少 12 位");
+  await api("/auth/change-password", { method: "POST", body: { currentPassword: data3.currentPassword, newPassword: data3.newPassword } });
+  form.reset();
+  toast("密码改好了，别的设备已退出。");
+  runtime.loginRefresh?.();
+}
+var siteLoginKinds;
+var init_site_login_account = __esm({
+  "web/pages/site-login-account.mjs"() {
+    init_api();
+    init_dom();
+    init_format();
+    init_state();
+    init_components();
+    init_modal();
+    init_toast();
+    siteLoginKinds = { ai: "AI 连接", service: "后台程序" };
   }
 });
 
@@ -28278,8 +28355,9 @@ function renderPageHeader() {
   return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions2}`;
 }
 function availableSettingsTabs() {
-  const { appearance, todo, ai: ai2 } = settingsTabs;
-  return state.me?.publicBusiness ? { appearance, todo, ai: ai2 } : settingsTabs;
+  const { appearance, todo, ai: ai2, security } = settingsTabs;
+  if (state.me?.publicBusiness) return state.me.login === true ? { appearance, todo, ai: ai2, security } : { appearance, todo, ai: ai2 };
+  return settingsTabs;
 }
 function mainContent() {
   const tabs = state.page === "settings" ? segmented("settings-tab", Object.entries(availableSettingsTabs()), state.settingsTab, "设置分类", "tab", "page-tabs") : "";
@@ -28442,7 +28520,7 @@ async function renderPage({ foreground = false, signal } = {}) {
           const keys2 = state.me?.publicBusiness ? null : await api("/api-keys", { context });
           html = `${aiSettingsPage()}${keys2 ? `<div class="settings-keys-card">${renderKeys(keys2)}</div>` : ""}`;
           void loadAiSettings();
-        } else if (state.settingsTab === "security") html = renderSecurity();
+        } else if (state.settingsTab === "security") html = state.me?.publicBusiness ? await siteLoginAccountTab(context) : renderSecurity();
         else {
           const [audit, keys2] = await Promise.all([api("/audit", { context }), api("/api-keys", { context })]);
           html = renderAudit(audit, keys2);
@@ -28678,6 +28756,10 @@ function savedViews() {
   }
 }
 async function init({ freshLogin = false } = {}) {
+  if (siteLoginSetupWanted()) {
+    renderSiteLoginSetup();
+    return;
+  }
   resetSessionIndexes();
   const initEpoch = runtime.sessionEpoch;
   runtime.booting = runtime.identityLost = null;
@@ -28778,6 +28860,7 @@ var init_controller = __esm({
     init_storage();
     init_login();
     init_settings();
+    init_site_login_account();
     init_todos();
     init_todo_preferences();
     init_daily_notes();
@@ -28824,6 +28907,16 @@ var init_controller = __esm({
     localFirstPages = ["diary", "todos", "notes", "review"], pagesByScope = ["todos", "notes"];
     openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
     stillUsable = (error2) => error2?.status === 429 || error2?.status >= 500 || error2?.notFromSite === true;
+    runtime.loginLost = () => {
+      forgetSession();
+      void forgetBook();
+      state.me = null;
+      closeModal();
+      renderLogin();
+    };
+    runtime.loginRefresh = () => {
+      if (state.me) void renderPage();
+    };
   }
 });
 
@@ -29680,6 +29773,7 @@ init_session_index_state();
 init_state();
 init_login();
 init_settings();
+init_site_login_account();
 init_todos();
 init_todo_templates();
 init_ideas();
@@ -29802,6 +29896,9 @@ var actions = {
   "page-menu": actionPageMenu,
   "key-help": actionKeyHelp,
   "logout": actionLogout,
+  "site-login-sign-out": () => siteLoginSignOut(),
+  "site-login-everywhere": () => siteLoginEverywhere(),
+  "site-login-revoke": siteLoginRevokeAsk,
   "refresh": actionRefresh,
   "new-key": actionNewKey,
   "revoke-key": actionRevokeKey,
@@ -29830,14 +29927,39 @@ init_api();
 init_dom();
 init_state();
 init_login();
+init_site_login_account();
 init_todos();
 init_todo_actions();
 init_ideas();
 init_todo_templates();
 init_modal();
 init_toast();
+function siteLoginProblem(error2) {
+  if (error2?.status === 429) {
+    const seconds = Math.max(1, Math.ceil((error2.retryAfterMs || 6e4) / 1e3));
+    return new Error(`试错太多次了，请 ${seconds < 60 ? seconds + " 秒" : Math.ceil(seconds / 60) + " 分钟"}后再试`);
+  }
+  if (error2?.code === "NETWORK_UNAVAILABLE") return new Error("连不上网站，请检查网络后再试");
+  if (error2?.notFromSite || error2?.status >= 500) return new Error("网站暂时出错，请稍后再试");
+  return error2;
+}
 async function submitLoginForm({ data: data3 }) {
-  await api("/auth/login", { method: "POST", body: { username: data3.username, password: data3.password } });
+  try {
+    await api("/auth/login", { method: "POST", body: { username: data3.username, password: data3.password } });
+  } catch (error2) {
+    throw siteLoginProblem(error2);
+  }
+  await init({ freshLogin: true });
+}
+async function siteLoginSetupSubmit({ data: data3 }) {
+  if (String(data3.password) !== String(data3.confirm)) throw new Error("两次输入的密码不一样");
+  if (String(data3.password).length < 12) throw new Error("密码至少 12 位");
+  try {
+    await apiNetwork("/auth/setup", { method: "POST", body: { token: siteLoginSetupCode(), username: String(data3.username).trim(), password: data3.password } });
+  } catch (error2) {
+    throw siteLoginProblem(error2);
+  }
+  history.replaceState(null, "", "/");
   await init({ freshLogin: true });
 }
 async function submitAccountForm({ form, data: data3, values }) {
@@ -29901,6 +30023,10 @@ async function submitPasswordForm({ form, data: data3 }) {
 }
 var forms = {
   "login-form": submitLoginForm,
+  "setup-form": siteLoginSetupSubmit,
+  "site-login-password-form": siteLoginPasswordSubmit,
+  "site-login-everywhere-form": siteLoginEverywhereSubmit,
+  "site-login-revoke-form": siteLoginRevokeSubmit,
   "key-form": submitKeyForm,
   "revoke-form": submitRevokeForm,
   "password-form": submitPasswordForm
@@ -29943,7 +30069,7 @@ async function handleFormSubmit(event) {
     await submitTodo({ form, data: Object.fromEntries(new FormData(form)) });
     return;
   }
-  if (!form.matches("#login-form,#key-form,#password-form,#revoke-form")) return;
+  if (!form.matches("#login-form,#key-form,#password-form,#revoke-form,#setup-form,#site-login-password-form,#site-login-everywhere-form,#site-login-revoke-form")) return;
   event.preventDefault();
   const button3 = $("button[type=submit]", form), message2 = $(".form-message", form), values = new FormData(form), data3 = Object.fromEntries(
     values

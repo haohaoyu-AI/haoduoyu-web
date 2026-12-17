@@ -2,6 +2,8 @@
 
 Private self-media account matrix. Humans sign in with username/password. Authorized AI integrations use scoped Bearer credentials issued by the administrator.
 
+Site login (LOGIN_REQUIRED=1, from 2026-12-17): every /api/v1 route needs the owner's browser login (the matrix_session cookie, valid one year and extended while in use) or a Bearer key; anonymous requests get 401 LOGIN_REQUIRED. Where the sections below describe anonymous access under PUBLIC_BUSINESS_MODE=1, read it as: the signed-in owner or a background key, with the same Origin and X-Public-Business: 1 rules. Background programs get their own keys from the owner: permissions ["service:bots"] open only /review/*, /ai-reports*, /work-reminders* and GET /auth/me; ["service:server"] opens only GET /backup, GET /auth/me and POST /todos. Send Authorization: Bearer hdy_<64 hex> in addition to the headers already used. Unchanged: POST /bootstrap, archive sync with the sync token (which may also read GET /drive-archive/*), signed /recording-sync and /diary-titles requests, and MCP connectors with their OAuth tokens. Approving a new MCP connector requires the owner signed in on the site.
+
 Public documentation: /api-docs
 OpenAPI: /openapi.json
 API base: /api/v1

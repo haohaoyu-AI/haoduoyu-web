@@ -5,7 +5,7 @@ import { runtime } from "../core/state.mjs";
 import { stopPageEntry } from "../ui/entry.mjs";
 import { stopActiveVoiceRecording } from "../core/voice-input.mjs";
 import { closePopover } from "../ui/popover.mjs";
-function renderLogin() {
+function siteLoginLeave() {
   unbindLecture();
   resetSessionIndexes();
   stopActiveVoiceRecording();
@@ -13,19 +13,50 @@ function renderLogin() {
   closePopover({ restoreFocus: false });
   runtime.modalRequestVersion++;
   runtime.renderVersion++;
-  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card"><div class="brand login-brand"><span \
-class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">好多鱼工作台</h1></div><form id="login-form" aria-label="账号登录"><div class="form-field">\
-<label for="username">账号</label><input class="input" id="username" name="username" autocomplete="username" required autofocus></div><div \
+}
+const siteLoginBrand = () => `<div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">好多鱼工作台</h1></div>`;
+const siteLoginNameInput = (id, focus) => `<input class="input" id="${id}" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" ` +
+  `required${focus ? " autofocus" : ""}>`;
+function renderLogin() {
+  siteLoginLeave();
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}<form id="login-form" aria-label="登录">\
+<div class="form-field"><label for="username">用户名</label>${siteLoginNameInput("username", true)}</div><div \
 class="form-field"><label for="password">密码</label><input class="input" id="password" name="password" type="password" \
 autocomplete="current-password" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">登录 ${icon(
   "arrow", 15)}</button></form>\
 </section></main>`;
 }
+// 主人第一次设用户名和密码：打开阿雅私下转来的一次性链接（?page=setup#一串字），设好就直接登录进去。
+// 链接里 # 后面那串字不会发到网站的地址里，只在提交时放进请求正文。
+let siteLoginSetupToken = "";
+const siteLoginSetupCode = () => siteLoginSetupToken;
+const siteLoginSetupWanted = () => new URLSearchParams(location.search).get("page") === "setup";
+function renderSiteLoginSetup() {
+  siteLoginLeave();
+  siteLoginSetupToken = /^#[a-f0-9]{64}$/.test(location.hash) ? location.hash.slice(1) : siteLoginSetupToken;
+  const body = siteLoginSetupToken ? `<form id="setup-form" aria-label="设置用户名和密码"><p class="hint">设一个用户名和密码，以后用它登录。</p>\
+<div class="form-field"><label for="setup-username">用户名</label>${siteLoginNameInput("setup-username", true)}</div>\
+<div class="form-field"><label for="setup-password">密码</label><input class="input" id="setup-password" name="password" type="password" \
+autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位</span></div>\
+<div class="form-field"><label for="setup-confirm">再输一次</label><input class="input" id="setup-confirm" name="confirm" type="password" \
+autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p>\
+<button class="btn primary" type="submit">设好，进入 ${icon("arrow", 15)}</button></form>`
+    : `<p role="alert">这个设置链接不完整。请把收到的链接整个复制到浏览器里打开。</p>`;
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}${body}</section></main>`;
+}
 // A login that ran out: reload once, so a site that is open to everyone simply carries on as the public workspace
 // instead of showing the login box. Only if that does not work (the site requires a login) is the login box shown.
 const SESSION_RETRY = "haoduoyu.sessionEnded";
-function sessionEnded() {
+function sessionEnded(loginNeeded = false) {
+  // 设置链接页本来就是没登录的时候用的：别把正在填的设置表单换成登录框。
+  if (siteLoginSetupWanted()) return;
   unbindLecture();
+  // 网站要登录、这台的登录没了：忘掉手机里存的身份和日记，直接回登录页，不用先刷新一次。
+  if (loginNeeded) {
+    if (runtime.loginLost) runtime.loginLost();
+    else renderLogin();
+    return;
+  }
   let tried = false;
   try { tried = sessionStorage.getItem(SESSION_RETRY) === "1"; sessionStorage.setItem(SESSION_RETRY, "1"); } catch {}
   if (!tried && typeof location !== "undefined" && typeof location.reload === "function") { location.reload(); return; }
@@ -49,5 +80,5 @@ function renderInitializationError(message, onRetry, {status} = {}) {
   $("#init-retry")?.addEventListener("click", onRetry);
 }
 export {
-  renderLogin, renderInitializationError, sessionEnded, sessionStarted
+  renderLogin, renderInitializationError, sessionEnded, sessionStarted, renderSiteLoginSetup, siteLoginSetupWanted, siteLoginSetupCode
 };

@@ -7,6 +7,8 @@ import {authenticate,csrfFor,digest,fail,now,requireAdmin} from './security.mjs'
 import {storeFor} from './storage.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {periodChoices} from '../shared/todo-period.mjs';
+import {markInternal} from './lib/internal-requests.mjs';
+import {loginRequired} from './site-login.mjs';
 
 export const MCP_PATHS=['/mcp','/oauth/register','/oauth/authorize','/oauth/token',
   '/.well-known/oauth-authorization-server','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'];
@@ -31,8 +33,8 @@ export async function handleMcp(request,env,{origin,db,dispatch}) {
       registration_endpoint:origin+'/oauth/register',response_types_supported:['code'],grant_types_supported:['authorization_code'],
       code_challenge_methods_supported:['S256'],token_endpoint_auth_methods_supported:['none'],scopes_supported:['mcp']});
   if(path==='/oauth/register'&&method==='POST')return register(request);
-  if(path==='/oauth/authorize'&&method==='GET')return consent(new URL(request.url).searchParams,origin);
-  if(path==='/oauth/authorize'&&method==='POST')return approve(request,db,origin);
+  if(path==='/oauth/authorize'&&method==='GET')return consent(new URL(request.url).searchParams,origin,loginRequired(env));
+  if(path==='/oauth/authorize'&&method==='POST')return approve(request,db,origin,env);
   if(path==='/oauth/token'&&method==='POST')return token(request,db);
   if(path==='/mcp')return mcp(request,db,origin,dispatch,env);
   throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
@@ -61,24 +63,35 @@ h1{font-size:20px}ul{padding-left:20px}button{font-size:16px;padding:10px 22px;b
 .muted{color:#777;font-size:13px}a{color:#a34a34}</style></head><body>${body}</body></html>`,{headers:{'Content-Type':'text/html; charset=utf-8',
   // The approve form ends in a redirect to Claude, which form-action has to allow.
   'Content-Security-Policy':`default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${[...new Set([...REDIRECTS,...(redirect?[redirect]:[])].map(uri=>new URL(uri).origin))].join(' ')}; frame-ancestors 'none'; base-uri 'none'`}});
-function consent(params,origin) {
+function consent(params,origin,signIn=false) {
   const input=authorizeParams(params);
   const hidden=Object.entries(input).map(([name,value])=>`<input type="hidden" name="${name}" value="${esc(value)}">`).join('');
   const who=clientName(input.redirect_uri);
+  // 网站要登录以后（LOGIN_REQUIRED=1）：登录就是主人登录，撤销在「设置 → 账号」里。
+  const where=signIn?'网站「设置 → 账号」':'网站的 API 凭证';
+  const login=signIn?'需要先在这个浏览器里登录好多鱼工作台（<a href="/" target="_blank" rel="noopener">打开网站</a>）。'
+    :'需要先在这个浏览器里用管理员账号登录（<a href="/?page=login" target="_blank" rel="noopener">登录页</a>）。';
   return page(origin,`<h1>让 ${who} 连接好多鱼工作台？</h1><p>同意后，${who} 可以以你的身份读写网站内容：碎碎念、待办、AI 汇报、复盘数据等。</p>
-<p class="muted">不能登录、改密码、管理 API 凭证或恢复备份。以后可以在网站的 API 凭证里撤销「${who} 连接器」。</p>
+<p class="muted">不能登录、改密码、管理 API 凭证或恢复备份。以后可以在${where}里撤销「${who} 连接器」。</p>
 <form method="post" action="/oauth/authorize">${hidden}<button type="submit">同意并连接</button></form>
-<p class="muted">需要先在这个浏览器里用管理员账号登录（<a href="/?page=login" target="_blank" rel="noopener">登录页</a>）。</p>`,input.redirect_uri);
+<p class="muted">${login}</p>`,input.redirect_uri);
 }
-async function approve(request,db,origin) {
+async function approve(request,db,origin,env={}) {
   // The site sends Referrer-Policy: no-referrer, under which a browser may send "Origin: null" for its own form;
   // Sec-Fetch-Site, which a page cannot forge, then shows that the form was submitted from this site.
   const from=request.headers.get('origin'),site=request.headers.get('sec-fetch-site');
   if(from!==origin&&!((from===null||from==='null')&&site==='same-origin'))throw fail(403,'CSRF','请从授权页面提交');
   const form=new URLSearchParams(await request.text()),input=authorizeParams(form);
   let actor=null;try {actor=await authenticate(storeFor(db),request);requireAdmin(actor);} catch {actor=null;}
+  // 网站要登录以后，只认主人本人的登录。
+  const signIn=loginRequired(env),owner=env.DAILY_NOTES_OWNER_ID;
+  if(actor&&signIn&&typeof owner==='string'&&owner&&actor.id!==owner)actor=null;
   // The site works in public mode without signing in, so "logged in" there is easy to mistake for the admin login needed here.
-  if(!actor)return page(origin,`<h1>需要管理员登录</h1>${form.get('retry')?'<p style="color:#b91c1c">还没检测到管理员登录。</p>':''}
+  if(!actor)return page(origin,signIn?`<h1>需要先登录</h1>${form.get('retry')?'<p style="color:#b91c1c">还没检测到登录。</p>':''}
+<p>请<a href="/" target="_blank" rel="noopener">打开好多鱼工作台</a>，用你的用户名和密码登录，然后回到这一页点下面的按钮。</p>
+<form method="post" action="/oauth/authorize">${Object.entries(input).map(([n,v])=>`<input type="hidden" name="${n}" value="${esc(v)}">`).join('')}
+<input type="hidden" name="retry" value="1"><button>我已登录，继续</button></form>
+<p class="muted">登录要在同一个浏览器里完成。</p>`:`<h1>需要管理员登录</h1>${form.get('retry')?'<p style="color:#b91c1c">还没检测到管理员登录。</p>':''}
 <p>网站平时的公开模式不算登录。请<a href="/?page=login" target="_blank" rel="noopener">打开管理员登录页</a>，用管理员账号和密码登录，然后回到这一页点下面的按钮。</p>
 <form method="post" action="/oauth/authorize">${Object.entries(input).map(([n,v])=>`<input type="hidden" name="${n}" value="${esc(v)}">`).join('')}
 <input type="hidden" name="retry" value="1"><button>我已登录，继续</button></form>
@@ -230,7 +243,7 @@ function ownerDispatch(db,origin,handle,owner) {
       .bind(hash,new Date(Date.now()+120000).toISOString(),owner).run();
     try {
       const headers={Origin:origin,Cookie:'matrix_session='+token,'X-CSRF-Token':csrfFor(token),...extra,...(body?{'Content-Type':'application/json'}:{})};
-      return await read(await handle(new Request(origin+'/api/v1'+path,{method,headers,...(body?{body:JSON.stringify(body)}:{})})));
+      return await read(await handle(markInternal(new Request(origin+'/api/v1'+path,{method,headers,...(body?{body:JSON.stringify(body)}:{})}))));
     } finally {await db.prepare('DELETE FROM matrix_sessions WHERE token_hash=?').bind(hash).run();}
   };
 }
@@ -243,7 +256,7 @@ async function read(response) {
 export function internalDispatch(origin,handle) {
   const dispatch=async(path,method,body=null,extra={})=>{
     const headers={Origin:origin,'X-Public-Business':'1',...extra,...(body?{'Content-Type':'application/json'}:{})};
-    const response=await handle(new Request(origin+'/api/v1'+path,{method,headers,...(body?{body:JSON.stringify(body)}:{})}));
+    const response=await handle(markInternal(new Request(origin+'/api/v1'+path,{method,headers,...(body?{body:JSON.stringify(body)}:{})})));
     return read(response);
   };
   dispatch.handle=handle;

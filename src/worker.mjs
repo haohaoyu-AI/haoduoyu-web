@@ -49,6 +49,7 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
+import {loginRequired,admit,admitService,signIn,setUp,accountRoute,handleAccount,ownerId} from './site-login.mjs';
 
 const prefix='/api/v1';
 const revalidatedStatic=new Set(['/app.js','/style.css','/memos.css','/favicon.svg','/openapi.json','/sw.js']);
@@ -153,7 +154,8 @@ async function protectedRead(db,request,route,query,initialRevision,publicActor=
     }
     if(route==='/audit') {requireAdmin(actor);return json((await store.all("SELECT log.*,article.title AS entity_label FROM audit AS log LEFT JOIN articles AS article ON article.id=log.entity_id AND (log.action IN ('POST /articles','PATCH /articles','article.create','article.update') OR log.action='PUT /articles/'||article.id) ORDER BY log.created_at DESC,log.rowid DESC LIMIT 200")).map(({detail_json,...row})=>({...row,detail:JSON.parse(detail_json)})));}
     if(route==='/backup') {
-      requireAdmin(actor);
+      // 美国服务器每天备份用自己的后台钥匙（登录总闸核过、只开这一个读接口），不再用主人的密码登录。
+      if(!(actor.kind==='service'&&actor.permissions.includes('backup')))requireAdmin(actor);
       const backup=await exportBackupFromRead(store,before,{todoUserId:actor.id});
       return json(backup,200,{'Content-Disposition':'attachment; filename="haoduoyu-matrix-backup.json"'});
     }
@@ -298,12 +300,28 @@ async function handle(request,env,trace) {
     if(!env.DB) throw fail(503,'CONFIGURATION','D1 绑定未配置');
     env={...env,onAiFallback:provider=>{trace.fallbackProvider=provider;}};
     const origin=originFor(env),db=env.DB;
+    // 网站要登录（LOGIN_REQUIRED=1）：先认人，认出来照旧按工作台往下走，认不出来就 401（见 site-login.mjs）。
+    let admitted=null;
+    if(loginRequired(env)) {
+      if(route==='/auth/login'&&method==='POST')return signIn(db,request,env,origin);
+      if(route==='/auth/setup'&&method==='POST')return setUp(db,request,env,origin);
+      admitted=await admit(db,request,route,env,origin);
+      request=admitted.request;env=admitted.env;
+      if(admitted.cookie)trace.setCookie=admitted.cookie;
+      if(accountRoute(route))return handleAccount(db,request,route,env,origin,admitted);
+    }else if(route==='/auth/setup'&&method==='POST') {
+      throw fail(409,'LOGIN_NOT_ON','网站还没打开登录，等打开以后再用这个链接');
+    }else if(/^Bearer hdys_/.test(request.headers.get('authorization')||'')) {
+      // 总闸还没打开：后台钥匙先能用上（别的凭证照旧），上线前就能把各个后台程序换好、核对好。
+      admitted=await admitService(db,request,route,env);
+      if(admitted){request=admitted.request;env=admitted.env;}
+    }
     if(route==='/bootstrap'&&method==='POST') {await ensureControl(db);return bootstrap(db,request,env,origin);}
     if(route==='/snapshot'||route==='/snapshot/index')return handleSnapshot(db,request,route,env);
     if(route==='/workbench-snapshot'||route==='/workbench-snapshot/index'||route==='/workbench-snapshot/scope')return handleWorkbenchSnapshot(db,request,route,env);
     if(route.startsWith(desktopSyncPrefix+'/'))return handleDesktopTodos(db,request,route,env,origin);
     const access=await publicBusinessAccess(db,request,route,env,origin);
-    const state=await db.prepare('SELECT initialized,revision FROM matrix_control WHERE id=1').first();
+    const state=admitted?.state||await db.prepare('SELECT initialized,revision FROM matrix_control WHERE id=1').first();
     if(state?.initialized!==1) throw fail(503,'SETUP_REQUIRED',state?.initialized===2?'数据库恢复未完成，服务保持隔离':'请先完成管理员初始化');
     // Change marker for the pages' auto sync. Every save advances this one global number in the same batch,
     // so an unchanged number means nothing to re-read. Costs the single control-row read above.
@@ -354,7 +372,7 @@ async function handle(request,env,trace) {
     }
     if(access) {
       request=access.request;
-      if(route==='/auth/me') return json({id:'public-business',username:'公开编辑',publicBusiness:true});
+      if(route==='/auth/me') return json({id:'public-business',username:'公开编辑',publicBusiness:true,...(admitted?.session?{login:true}:{})});
       if(route==='/todos'||route.startsWith('/todos/')) return handleTodos(db,request,route,origin,state.revision);
       if(route==='/unscheduled-todos'||route.startsWith('/unscheduled-todos/')) return handleUnscheduledTodos(db,request,route,origin,state.revision);
       if(route==='/todo-templates'||route.startsWith('/todo-templates/')) return handleTodoTemplates(db,request,route,origin,state.revision);
@@ -378,6 +396,9 @@ async function handle(request,env,trace) {
     if(route==='/note-suggest') return handleNoteSuggest(db,request,env,origin);
     if(route==='/todo-command') return handleTodoCommand(db,request,env,origin);
     if(isIdeaRoute(route)) return handleIdeas(db,request,route,env,origin);
+    if(admitted?.service&&route==='/backup'&&method==='GET')
+      return protectedRead(db,request,route,{},state.revision,{kind:'service',id:await ownerId(db,env),actor:'key:'+admitted.service.id,scope:null,
+        permissions:['backup']},env);
     if(method==='GET') {
       return protectedRead(db,request,route,Object.fromEntries(url.searchParams),state.revision,null,env);
     }
@@ -434,6 +455,8 @@ export default {
       }
     }
     response=withRequestId(response,trace);
+    // 登录用着自动顺延：总闸改了到期时间，这里把 cookie 的有效期也续上（回应自己要清 cookie 的不动）。
+    if(trace.setCookie&&!response.headers.has('Set-Cookie'))response.headers.append('Set-Cookie',trace.setCookie);
     if(response.ok&&trace.fallbackProvider)response.headers.set('X-AI-Fallback',trace.fallbackProvider);
     if(!response.headers.has('Cache-Control')) response.headers.set('Cache-Control','no-store');
     for(const [key,value] of Object.entries({

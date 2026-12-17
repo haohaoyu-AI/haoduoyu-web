@@ -49,7 +49,8 @@ async function apiTransport(path, opts, alive) {
   }
   alive?.();
   if (response.ok && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
-    if (["/auth/login", "/auth/logout", "/auth/password"].includes(path)) resetSessionIndexes();
+    if (["/auth/login", "/auth/logout", "/auth/password", "/auth/setup", "/auth/sign-out", "/auth/sign-out-everywhere"].includes(path))
+      resetSessionIndexes();
     else clearArticleIndexes();
   }
   const fallback=response.headers?.get?.('X-AI-Fallback');
@@ -67,12 +68,14 @@ async function apiTransport(path, opts, alive) {
 }
 function apiFailure(path, response, payload, epoch, identity, suppressAuthRedirect = false) {
   const current = epoch === runtime.sessionEpoch && identity === (state.me?.id ?? null);
+  // 网站要登录以后（2026-12-17）：网站说 LOGIN_REQUIRED，就是这台设备的登录没了（退出了、过期了、在别处被退出），直接回登录页。
+  const loginNeeded = response.status === 401 && payload.error?.code === "LOGIN_REQUIRED";
   // The site is open to everyone: in that mode a 401 only means "owner-only", so the page stays as it is.
-  const ownerOnly = response.status === 401 && state.me?.publicBusiness === true;
+  const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
   if (response.status === 401 && path !== "/auth/login" && current && !suppressAuthRedirect && !ownerOnly) {
     state.me = null;
     closeModal();
-    sessionEnded();
+    sessionEnded(loginNeeded);
   }
   const message = ownerOnly ? "这个操作只有网站所有者能用。" : payload.error?.message || (response.status === 409 ? "记录已更新，请刷新后重新编辑。" : "操作失败，请稍后重试。");
   const error = new Error(message);

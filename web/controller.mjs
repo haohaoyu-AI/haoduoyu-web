@@ -9,8 +9,9 @@ import { readRoute, updateRoute, mobilePage, activeNavigation, availablePage } f
 import { resetSessionIndexes } from "./core/session-index-state.mjs";
 import { runtime, state } from "./core/state.mjs";
 import { storage } from "./core/storage.mjs";
-import { renderLogin, renderInitializationError, sessionStarted } from "./pages/login.mjs";
+import { renderLogin, renderInitializationError, sessionStarted, renderSiteLoginSetup, siteLoginSetupWanted } from "./pages/login.mjs";
 import { renderAudit, renderKeys, renderSecurity } from "./pages/settings.mjs";
+import { siteLoginAccountTab } from "./pages/site-login-account.mjs";
 import { loadTodos, paintTodos, renderTodos, syncTodosPage, todosSyncBusy } from "./pages/todos.mjs";
 import { loadTodoPreferences } from "./pages/todo-preferences.mjs";
 import { renderDailyNotes, notesTabs } from "./pages/daily-notes.mjs";
@@ -63,8 +64,10 @@ function renderPageHeader() {
   return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
 }
 function availableSettingsTabs() {
-  const {appearance, todo, ai} = settingsTabs;
-  return state.me?.publicBusiness ? {appearance, todo, ai} : settingsTabs;
+  const {appearance, todo, ai, security} = settingsTabs;
+  // 网站要登录以后（/auth/me 带 login）：「安全」里是退出、改密码和已连接的 AI。
+  if (state.me?.publicBusiness) return state.me.login === true ? {appearance, todo, ai, security} : {appearance, todo, ai};
+  return settingsTabs;
 }
 function mainContent() {
   const tabs = state.page === "settings" ?
@@ -238,7 +241,7 @@ async function renderPage({foreground = false, signal} = {}) {
           const keys = state.me?.publicBusiness ? null : await api("/api-keys", { context });
           html = `${aiSettingsPage()}${keys ? `<div class="settings-keys-card">${renderKeys(keys)}</div>` : ""}`;
           void loadAiSettings();
-        } else if (state.settingsTab === "security") html = renderSecurity();
+        } else if (state.settingsTab === "security") html = state.me?.publicBusiness ? await siteLoginAccountTab(context) : renderSecurity();
         else {
           const [audit, keys] = await Promise.all([api("/audit", { context }), api("/api-keys", { context })]);
           html = renderAudit(audit, keys);
@@ -479,7 +482,16 @@ function savedViews() {
     return [];
   }
 }
+// 登录没了（退出、过期、在别处被退出）：忘掉手机里存的身份和日记，回登录页。改了密码、撤销了连接，就重画当前这页。
+runtime.loginLost = () => {
+  forgetSession(); void forgetBook();
+  state.me = null; closeModal();
+  renderLogin();
+};
+runtime.loginRefresh = () => { if (state.me) void renderPage(); };
 async function init({ freshLogin = false } = {}) {
+  // 主人第一次设用户名密码的那一页，不用先问「我是谁」。
+  if (siteLoginSetupWanted()) { renderSiteLoginSetup(); return; }
   resetSessionIndexes();
   const initEpoch = runtime.sessionEpoch;
   runtime.booting = runtime.identityLost = null;
