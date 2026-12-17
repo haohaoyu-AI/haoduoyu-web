@@ -1185,7 +1185,8 @@ async function settleKind(c) {
   if (c.unsaved?.size) keepingPicks.add(c.id);
   const kept = done => { keepingPicks.delete(c.id); toast(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[done], heldFor(c.id)); };
   try {
-    await setPick(c.id, mode, mode === 'note' ? sheetLabelList(c.labels) : [], [...(c.unsaved?.values() || [])], kept);
+    const done = await setPick(c.id, mode, mode === 'note' ? sheetLabelList(c.labels) : [], [...(c.unsaved?.values() || [])], kept);
+    if (!done) toast('没存上：这台设备上找不到这段录音了。', true);
   } catch { toast('录音留在这台设备上了，下次打开再交给网站。', true); }
   finally {
     keepingPicks.delete(c.id);
@@ -1318,12 +1319,11 @@ function unlockTake(id) {
   takeLocks.get(id)?.();
   takeLocks.delete(id);
 }
-/** 找回的那条要问种类、要按默认交之前（2026-12-17）：别的页面没在管，才拿这一条的锁；拿到了一直拿着，交完、删完才放。
- *  拿不到（别的页面在问、在交，或这一页已经在管）返回假。浏览器没有锁就只管这一页，删的时候再在手机里核对一次。 */
+/** 找回、按默认交、补删「待删」之前（2026-12-17）：先拿这一条的锁；拿到了一直拿着，交完、删完才放。
+ *  拿不到（别的页面在问、在交，这一页已经在管），或浏览器没有锁、申请锁出错，都返回假：这时不碰，留到下次打开再说。 */
 function claimTake(id) {
   const locks = typeof navigator === 'undefined' ? null : navigator.locks;
-  if (takeLocks.has(id)) return Promise.resolve(false);
-  if (!locks?.request) return Promise.resolve(true);
+  if (takeLocks.has(id) || !locks?.request) return Promise.resolve(false);
   let release;
   const held = new Promise(done => { release = done; });
   return new Promise(resolve => {
@@ -1333,8 +1333,8 @@ function claimTake(id) {
         takeLocks.set(id, release);
         resolve(true);
         return held;
-      }).catch(() => resolve(true));
-    } catch { resolve(true); }
+      }).catch(() => resolve(false));
+    } catch { resolve(false); }
   });
 }
 function holdTake(session) {
@@ -2184,14 +2184,13 @@ async function outboxDeleteRecording(recordingId, { picks = false, expect = fals
     });
   } finally { db.close(); }
 }
-/** 记了「待删」、上次没删成的：每次补传前再删一次。这一页正在问的、别的页面拿着锁的先不动。 */
+/** 记了「待删」、上次没删成的：每次补传前再删一次。先拿这一条的锁：这一页、别的页面还开着它，或浏览器没有锁，就留到下次。 */
 async function retryDrops() {
   const marks = (await outboxRows().catch(() => [])).filter(row => row.drop).map(row => row.recordingId);
-  if (!marks.length) return;
-  const locks = await takesElsewhere();
   for (const id of marks) {
-    if (choice?.id === id || settling.has(id) || takeLocks.has(id) || locks.has(takeLock(id))) continue;
-    await outboxDeleteRecording(id, { picks: true }).catch(() => {});
+    if (choice?.id === id || settling.has(id) || !await claimTake(id)) continue;
+    try { await outboxDeleteRecording(id, { picks: true }); } catch { /* 下次再删 */ }
+    finally { unlockTake(id); }
   }
 }
 // —— 点一下就录、还没选种类的（pick）。手机里每段都带着 pick：录着是 rec，录完在等选是 ask。
@@ -2210,6 +2209,7 @@ async function setPick(recordingId, mode, labels = [], memory = [], onKept = () 
   const byId = new Map((await pickRows(recordingId).catch(() => [])).map(row => [row.id, row]));
   for (const row of memory) byId.set(row.id, row);
   const rows = [...byId.values()].sort((a, b) => a.seq - b.seq);
+  if (!rows.length) return ''; // 手机里、内存里都没有这一条的原声了（2026-12-17）：不写收尾，也不说存好了
   if (mode === 'note' && pickDefault(rows) !== 'note') mode = 'diary';
   // 先存：完整原声按选好的种类写回手机（写不进就留在内存待传队列里），再去等转字。等字的时候关掉页面也不丢。
   const kept = [];
@@ -2273,29 +2273,40 @@ function paintHeldNotice() {
     }
   } catch { /* 没有页面（测试、后台）就不画 */ }
 }
-/** 补传时碰上还没选种类的：录到一半被收掉的，问一次；问过不选的，按默认交（10 分钟以内一段的进碎碎念，其余进当天日记）。 */
+/** 补传时碰上还没选种类的：录到一半被收掉的，问一次；问过不选的，按默认交（10 分钟以内一段的进碎碎念，其余进当天日记）；
+ *  点过「完成」、改到一半页面没了的，按已经定的那种补齐。一条出错（比如手机存满）不耽误别的，锁也放开。 */
 async function resolvePicks(rows) {
   const waiting = new Map();
   for (const row of rows) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
     waiting.set(row.recordingId, [...(waiting.get(row.recordingId) || []), row]);
   for (const [id, mine] of waiting) {
-    const canAsk = () => !choice && typeof document !== 'undefined' && document.body;
-    if (mine.some(row => row.pick === 'rec') && !canAsk()) continue; // 已经有一块面板开着：等它收起再问
-    // 先拿这一条的锁、再读一次最新的（2026-12-17）：别的页面正在问、正在交的不碰；拿到时已经交走、删掉的也不碰。
+    if (mine.some(row => row.pick === 'rec') && !pickCanAsk()) continue; // 已经有一块面板开着：等它收起再问
+    // 先拿这一条的锁（2026-12-17）：别的页面正在问、正在交的不碰；浏览器没有锁也不碰，留到下次打开。
     if (!await claimTake(id)) continue;
-    const fresh = await pickRows(id).catch(() => []);
-    if (!fresh.length || fresh.some(row => !row.pick) || choice?.id === id || settling.has(id)) { unlockTake(id); continue; }
-    if (fresh.some(row => row.pick === 'rec')) {
-      if (!canAsk()) { unlockTake(id); continue; }
-      await setStage(id, 'ask');
-      const durationMs = fresh.reduce((sum, row) => sum + (row.durationMs || 0), 0);
-      if (!askKind({ id, owner: fresh[0].owner, durationMs, segments: fresh.length, recovered: true })) unlockTake(id);
-      continue;
-    }
-    settling.add(id);
-    try { toast(KIND_SAVED[await setPick(id, pickDefault(fresh))]); } catch { /* 下次再交 */ }
-    finally { settling.delete(id); unlockTake(id); }
+    let asking = false;
+    try { asking = await resolveOnePick(id); } catch { /* 这一条下次再来，别的照常 */ }
+    finally { if (!asking) unlockTake(id); } // 只有问的面板开着时，锁交给面板：交完、删完才放
   }
+}
+const pickCanAsk = () => !choice && typeof document !== 'undefined' && document.body;
+/** 拿着锁，再读一次手机里最新的：已经交走、删掉的不碰；该问的开面板问（返回真）；其余按定好的或默认的种类交。 */
+async function resolveOnePick(id) {
+  const fresh = await pickRows(id);
+  if (!fresh.some(row => row.pick) || choice?.id === id || settling.has(id)) return false;
+  const chosen = fresh.find(row => !row.pick);
+  if (!chosen && fresh.some(row => row.pick === 'rec')) {
+    if (!pickCanAsk()) return false;
+    await setStage(id, 'ask');
+    const durationMs = fresh.reduce((sum, row) => sum + (row.durationMs || 0), 0);
+    return askKind({ id, owner: fresh[0].owner, durationMs, segments: fresh.length, recovered: true });
+  }
+  // 有段已经定了种类：上次点了「完成」，改到一半页面没了。剩下几段按同一种补齐，不然传一半，剩下的会被当成别的种类拒收。
+  settling.add(id);
+  try {
+    const mode = await setPick(id, chosen ? chosen.mode : pickDefault(fresh), chosen?.labels || []);
+    if (mode) toast(KIND_SAVED[mode]);
+  } finally { settling.delete(id); }
+  return false;
 }
 // 选好种类以后往网站传的进度，画在录音页的卡片上：第几段 / 共几段。
 const uploadProgress = new Map();
@@ -2378,9 +2389,11 @@ async function rowsToSend(retry) {
   let rows = await outboxReady().catch(() => []);
   if (rows.some(row => row.pick)) {
     await resolvePicks(rows).catch(() => {});
-    rows = (await outboxReady().catch(() => [])).filter(row => !row.pick);
+    rows = await outboxReady().catch(() => []);
   }
-  rows = [...rows.filter(row => !heldRows.has(row.id)), ...[...heldRows.values()].filter(row => !row.finish)]
+  // 一条里还有没定种类的段（在问、拿不到锁、定到一半）：整条先不传。传一半就会收尾，剩下的被当成别的种类拒收（2026-12-17）。
+  const unpicked = new Set(rows.filter(row => row.pick).map(row => row.recordingId));
+  rows = [...rows.filter(row => !heldRows.has(row.id) && !unpicked.has(row.recordingId)), ...[...heldRows.values()].filter(row => !row.finish)]
     .filter(row => !settling.has(row.recordingId)); // 正在定种类、等转字的：改写完再传
   for (const row of rows) {
     if (row.finish || row.refused && row.recordingId !== retry) continue;

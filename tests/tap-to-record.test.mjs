@@ -18,6 +18,18 @@ async function stop(app) {
 }
 const kept = app => [...app.rows.values()].filter(row => !row.finish && !row.drop); // 「待删」标记不算录音
 const registered = app => app.created().map(one => plain(one.body));
+// 这一页用上浏览器的锁（navigator.locks）：同一个手机上的几页共用一个（替身在最下面）。
+function withLocks(app, store) {
+  app.shared.locks = store.locks ||= lockManager();
+  app.run('navigator.locks = shared.locks');
+  return app;
+}
+// 重开：同一个手机上再开一页。上一页已经没了，它拿的锁也跟着没了。找回、按默认交、补删都要先拿到锁（2026-12-17）。
+async function reopen(store, options = {}) {
+  const app = withLocks(await page({store, ...options}), store);
+  app.run('paintChoice = () => {}; document.body = {}');
+  return app;
+}
 
 test('点一下就录：马上开麦、走表，不先选种类；录着时网站什么都不知道，原声每 10 秒存进手机', async () => {
   const app = await page({site: never});
@@ -97,8 +109,7 @@ test('录到一半 App 被划掉、手机没电：重开后这条还在，问一
   await first.pass(70000);
   const id = first.run('rec.id');
   // 不点结束，这一页就没了。
-  const again = await page({store});
-  again.run('paintChoice = () => {}; document.body = {}');
+  const again = await reopen(store);
   await again.run('flushOutbox()');
   assert.equal(again.run('choice?.id'), id, '重开后问一次');
   assert.equal(again.run('choice.recovered'), true);
@@ -118,8 +129,7 @@ test('录到一半 App 被划掉、手机没电：重开后这条还在，问一
   await before.pass(11 * MIN);
   await stop(before);
   const askedId = before.run('choice.id');
-  const later = await page({store: asked});
-  later.run('paintChoice = () => {}; document.body = {}');
+  const later = await reopen(asked);
   await later.run('flushOutbox()');
   assert.equal(later.run('choice'), null, '不再问');
   assert.deepEqual(registered(later).map(body => [body.id, body.mode]), [[askedId, 'diary']]);
@@ -190,8 +200,7 @@ test('退回旧版又升回来：旧页面把还没选的当成网站没收，�
   const id = first.run('choice.id');
   // 旧版（129）不认识 pick：拿 mode 'pick' 去登记，网站不收，记下 refused。
   for (const row of store.rows.values()) if (!row.finish) row.refused = {code: 'VALIDATION_ERROR', message: '录音模式无效', at: 1};
-  const back = await page({store});
-  back.run('paintChoice = () => {}; document.body = {}');
+  const back = await reopen(store);
   await back.run('flushOutbox()');
   assert.deepEqual(registered(back).map(body => [body.id, body.mode]), [[id, 'diary']]);
   assert.equal(segPuts(back).length, 2);
@@ -341,8 +350,7 @@ test('先存后转：存满后腾出了空间，默认交以后转字卡着，�
   assert.equal(blocksClose(app), false, '都存好了，关页面不用拦');
   assert.equal(app.shared.notice ?? null, null, '不挂「先别关」');
   // 这时关掉页面再打开：手机里那份整段交上去。
-  const again = await page({store});
-  again.run('paintChoice = () => {}; document.body = {}');
+  const again = await reopen(store);
   await again.run('flushOutbox()');
   const [body] = registered(again);
   assert.equal(body.mode, 'note');
@@ -465,8 +473,7 @@ test('重开后找回的那条也能不要：删了以后不再问、不交', as
   const first = await page({store});
   await tap(first);
   await first.pass(70000);
-  const again = await page({store});
-  again.run('paintChoice = () => {}; document.body = {}');
+  const again = await reopen(store);
   await again.run('flushOutbox()');
   assert.equal(again.run('choice.recovered'), true);
   act(again, 'kind-drop');
@@ -566,15 +573,13 @@ test('删到一半页面没了：重开先把记了「待删」的整条删掉�
   await first.settle();
   assert.ok(store.rows.has(id + ':drop') && kept(first).length === 3, '三段都在，记着「待删」');
   // 这一页没了。再打开时还是删不掉：不问、不交。
-  const stuck = await page({store});
-  stuck.run('paintChoice = () => {}; document.body = {}');
+  const stuck = await reopen(store);
   await stuck.run('flushOutbox()');
   assert.equal(stuck.run('choice'), null, '不再问');
   assert.deepEqual([stuck.created().length, segPuts(stuck).length], [0, 0], '也不按默认交');
   // 又能删了：下次补传整条删掉。
   store.failDelete = false;
-  const later = await page({store});
-  later.run('paintChoice = () => {}; document.body = {}');
+  const later = await reopen(store);
   await later.run('flushOutbox()');
   assert.equal(store.rows.size, 0, '几段、收尾标记、「待删」都没了');
   assert.deepEqual([later.created().length, segPuts(later).length, finishes(later, id)], [0, 0, 0]);
@@ -634,16 +639,128 @@ test('重开找回的那条：问的那一页拿着锁，别的页面不按默�
   assert.deepEqual([b.created().length, segPuts(b).length], [0, 0]);
 });
 
-test('没有锁的浏览器：别的页面先交走了，确认时在手机里再核对一次，不说「已删掉」', async () => {
-  const {store, a, b} = await recoveredTwice();
+test('没有锁的浏览器：找回、按默认交都不做，录音留在手机里；等有锁的页面打开再问', async () => {
+  const {store, id, a, b} = await recoveredTwice();
   await a.run('flushOutbox()');
-  act(a, 'kind-drop');
   await b.run('flushOutbox()');
-  assert.deepEqual([b.created().length, segPuts(b).length], [1, 1], 'B 页按默认交了');
-  act(a, 'drop-yes');
-  await a.settle();
-  assert.equal(a.shared.toasts.includes('录音已删掉。'), false);
-  assert.ok(a.shared.toasts.some(text => /别的页面处理了/.test(text)), JSON.stringify(a.shared.toasts));
-  assert.equal(store.rows.size, 0, '「待删」标记也撤掉了');
-  assert.equal(a.run('choice'), null);
+  await b.pass(20000, false);
+  await b.run('flushOutbox()');
+  assert.deepEqual([a.run('choice'), b.run('choice')], [null, null], '两页都不问');
+  assert.deepEqual([a.created().length, segPuts(a).length, b.created().length, segPuts(b).length], [0, 0, 0, 0], '也不按默认交');
+  assert.equal(kept(a).length, 1, '录音还在手机里');
+  const later = await reopen(store);
+  await later.run('flushOutbox()');
+  assert.equal(later.run('choice?.id'), id, '有锁的页面打开时再问');
+});
+
+test('点「完成」后改种类改到一半页面没了：日记、长录音重开都按原来选的补齐，整条传上去', async () => {
+  for (const mode of ['diary', 'long']) {
+    const store = memoryDb();
+    const first = await page({store});
+    await tap(first);
+    await first.pass(11 * MIN);
+    await stop(first);
+    const id = first.run('choice.id');
+    first.run(`chooseKind('${mode}')`);
+    // 第 1 段改好、存进手机以后页面没了：后面的写入都停在半路。
+    first.run('var __putsLeft = 1, __realPut = outboxPut; outboxPut = row => __putsLeft-- > 0 ? __realPut(row) : new Promise(() => {})');
+    act(first, 'kind-done');
+    await first.settle();
+    assert.deepEqual(kept(first).map(row => [row.seq, row.pick || row.mode]), [[1, mode], [2, 'ask']], mode + '：定到一半');
+    const later = await reopen(store);
+    await later.run('flushOutbox()');
+    assert.deepEqual(registered(later).map(body => [body.id, body.mode]), [[id, mode]], mode + '：沿用原来选的种类，只登记一次');
+    assert.equal(segPuts(later).length, 2, mode + '：两段都传了');
+    assert.equal(finishes(later, id), 1);
+    assert.equal(store.rows.size, 0);
+    assert.equal(later.run('choice'), null, '不再问');
+    assert.ok(later.shared.toasts.includes(later.run(`KIND_SAVED.${mode}`)), JSON.stringify(later.shared.toasts));
+  }
+});
+
+test('定到一半、这一页拿不到锁：整条都先不传，不会只传已经定好的那几段', async () => {
+  const store = memoryDb();
+  const first = await page({store});
+  await tap(first);
+  await first.pass(11 * MIN);
+  await stop(first);
+  const id = first.run('choice.id');
+  first.run('var __putsLeft = 1, __realPut = outboxPut; outboxPut = row => __putsLeft-- > 0 ? __realPut(row) : new Promise(() => {})');
+  act(first, 'kind-done');
+  await first.settle();
+  const nolock = await page({store});
+  nolock.run('paintChoice = () => {}; document.body = {}');
+  await nolock.run('flushOutbox()');
+  assert.deepEqual([nolock.created().length, segPuts(nolock).length, finishes(nolock, id)], [0, 0, 0], '没锁：不补齐，也不先传定好的那段');
+  assert.equal(kept(nolock).length, 2, '两段都还在手机里');
+});
+
+test('找回时手机存满、写不进去：放开锁，不耽误别的录音；腾出空间后照常问', async () => {
+  const store = memoryDb();
+  const first = await page({store});
+  await tap(first);
+  await first.pass(70000);
+  const stuckId = first.run('rec.id'); // 录到一半页面没了
+  const second = await page({store});
+  await tap(second);
+  await second.pass(11 * MIN);
+  await stop(second);
+  const askedId = second.run('choice.id'); // 问过没选，页面没了
+  store.full = true;
+  const app = await reopen(store);
+  await app.run('flushOutbox()');
+  assert.equal(app.run('choice'), null, '「在问」写不进去：先不问');
+  assert.deepEqual((await store.locks.query()).held, [], '锁都放开了');
+  assert.deepEqual(registered(app).map(body => [body.id, body.mode]), [[askedId, 'diary']], '另一条照常按默认交');
+  assert.equal(segPuts(app).length, 2);
+  store.full = false;
+  await app.run('flushOutbox()');
+  assert.equal(app.run('choice?.id'), stuckId, '腾出空间：再补传时照常问');
+});
+
+test('删不掉、面板放回来时，别的页面补传不去删它（有锁时拿不到这一条的锁，没锁时不补删）；回来点「完成」整条存上', async () => {
+  for (const locked of [true, false]) {
+    const store = memoryDb();
+    const a = await page({store});
+    if (locked) withLocks(a, store);
+    await tap(a);
+    await a.pass(70000);
+    await stop(a);
+    const id = a.run('choice.id');
+    store.failDelete = true;
+    act(a, 'kind-drop');
+    act(a, 'drop-yes');
+    await a.settle();
+    assert.equal(a.run('choice?.id'), id, '面板放回来');
+    store.failDelete = false;
+    const b = await page({store});
+    if (locked) withLocks(b, store);
+    b.run('paintChoice = () => {}; document.body = {}');
+    await b.run('flushOutbox()');
+    assert.ok(store.rows.has(id + ':drop') && kept(a).length === 1, (locked ? '有锁' : '没锁') + '：B 页没去删');
+    act(a, 'kind-done');
+    await a.settle();
+    await a.run('flushOutbox()');
+    assert.deepEqual(registered(a).map(body => [body.id, body.mode]), [[id, 'note']]);
+    assert.equal(segPuts(a).length, 1);
+    assert.ok(a.shared.toasts.includes('录音存好了，字稍后进今天的碎碎念。'), JSON.stringify(a.shared.toasts));
+    assert.equal(store.rows.size, 0);
+  }
+});
+
+test('点「完成」时这条在手机里、内存里都没有了：不说存好了，不写收尾，不登记', async () => {
+  const store = memoryDb();
+  const app = await page({store});
+  await tap(app);
+  await app.pass(70000);
+  await stop(app);
+  const id = app.run('choice.id');
+  store.rows.clear(); // 别处把这一条整条删了
+  act(app, 'kind-done');
+  await app.settle();
+  await app.run('flushOutbox()');
+  assert.ok(app.shared.toasts.some(text => /没存上/.test(text) && /找不到/.test(text)), JSON.stringify(app.shared.toasts));
+  assert.equal(app.shared.toasts.some(text => /存好了/.test(text)), false);
+  assert.deepEqual([app.created().length, segPuts(app).length, finishes(app, id)], [0, 0, 0]);
+  assert.equal(store.rows.size, 0, '没写收尾标记');
 });

@@ -17332,7 +17332,8 @@ async function settleKind(c) {
     toast2(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[done3], heldFor(c.id));
   };
   try {
-    await setPick(c.id, mode, mode === "note" ? sheetLabelList(c.labels) : [], [...c.unsaved?.values() || []], kept);
+    const done3 = await setPick(c.id, mode, mode === "note" ? sheetLabelList(c.labels) : [], [...c.unsaved?.values() || []], kept);
+    if (!done3) toast2("没存上：这台设备上找不到这段录音了。", true);
   } catch {
     toast2("录音留在这台设备上了，下次打开再交给网站。", true);
   } finally {
@@ -17501,8 +17502,7 @@ function unlockTake(id2) {
 }
 function claimTake(id2) {
   const locks = typeof navigator === "undefined" ? null : navigator.locks;
-  if (takeLocks.has(id2)) return Promise.resolve(false);
-  if (!locks?.request) return Promise.resolve(true);
+  if (takeLocks.has(id2) || !locks?.request) return Promise.resolve(false);
   let release;
   const held2 = new Promise((done3) => {
     release = done3;
@@ -17517,9 +17517,9 @@ function claimTake(id2) {
         takeLocks.set(id2, release);
         resolve(true);
         return held2;
-      }).catch(() => resolve(true));
+      }).catch(() => resolve(false));
     } catch {
-      resolve(true);
+      resolve(false);
     }
   });
 }
@@ -18506,12 +18506,14 @@ async function outboxDeleteRecording(recordingId, { picks = false, expect = fals
 }
 async function retryDrops() {
   const marks = (await outboxRows().catch(() => [])).filter((row) => row.drop).map((row) => row.recordingId);
-  if (!marks.length) return;
-  const locks = await takesElsewhere();
   for (const id2 of marks) {
-    if (choice?.id === id2 || settling.has(id2) || takeLocks.has(id2) || locks.has(takeLock(id2))) continue;
-    await outboxDeleteRecording(id2, { picks: true }).catch(() => {
-    });
+    if (choice?.id === id2 || settling.has(id2) || !await claimTake(id2)) continue;
+    try {
+      await outboxDeleteRecording(id2, { picks: true });
+    } catch {
+    } finally {
+      unlockTake(id2);
+    }
   }
 }
 async function pickRows(recordingId) {
@@ -18525,6 +18527,7 @@ async function setPick(recordingId, mode, labels4 = [], memory2 = [], onKept = (
   const byId = new Map((await pickRows(recordingId).catch(() => [])).map((row) => [row.id, row]));
   for (const row of memory2) byId.set(row.id, row);
   const rows2 = [...byId.values()].sort((a, b) => a.seq - b.seq);
+  if (!rows2.length) return "";
   if (mode === "note" && pickDefault(rows2) !== "note") mode = "diary";
   const kept = [];
   for (const row of rows2) {
@@ -18602,33 +18605,35 @@ async function resolvePicks(rows2) {
   for (const row of rows2) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
     waiting2.set(row.recordingId, [...waiting2.get(row.recordingId) || [], row]);
   for (const [id2, mine2] of waiting2) {
-    const canAsk = () => !choice && typeof document !== "undefined" && document.body;
-    if (mine2.some((row) => row.pick === "rec") && !canAsk()) continue;
+    if (mine2.some((row) => row.pick === "rec") && !pickCanAsk()) continue;
     if (!await claimTake(id2)) continue;
-    const fresh = await pickRows(id2).catch(() => []);
-    if (!fresh.length || fresh.some((row) => !row.pick) || choice?.id === id2 || settling.has(id2)) {
-      unlockTake(id2);
-      continue;
-    }
-    if (fresh.some((row) => row.pick === "rec")) {
-      if (!canAsk()) {
-        unlockTake(id2);
-        continue;
-      }
-      await setStage(id2, "ask");
-      const durationMs = fresh.reduce((sum, row) => sum + (row.durationMs || 0), 0);
-      if (!askKind({ id: id2, owner: fresh[0].owner, durationMs, segments: fresh.length, recovered: true })) unlockTake(id2);
-      continue;
-    }
-    settling.add(id2);
+    let asking2 = false;
     try {
-      toast2(KIND_SAVED[await setPick(id2, pickDefault(fresh))]);
+      asking2 = await resolveOnePick(id2);
     } catch {
     } finally {
-      settling.delete(id2);
-      unlockTake(id2);
+      if (!asking2) unlockTake(id2);
     }
   }
+}
+async function resolveOnePick(id2) {
+  const fresh = await pickRows(id2);
+  if (!fresh.some((row) => row.pick) || choice?.id === id2 || settling.has(id2)) return false;
+  const chosen = fresh.find((row) => !row.pick);
+  if (!chosen && fresh.some((row) => row.pick === "rec")) {
+    if (!pickCanAsk()) return false;
+    await setStage(id2, "ask");
+    const durationMs = fresh.reduce((sum, row) => sum + (row.durationMs || 0), 0);
+    return askKind({ id: id2, owner: fresh[0].owner, durationMs, segments: fresh.length, recovered: true });
+  }
+  settling.add(id2);
+  try {
+    const mode = await setPick(id2, chosen ? chosen.mode : pickDefault(fresh), chosen?.labels || []);
+    if (mode) toast2(KIND_SAVED[mode]);
+  } finally {
+    settling.delete(id2);
+  }
+  return false;
 }
 function progressLabel(id2) {
   const step = uploadProgress.get(id2);
@@ -18719,9 +18724,10 @@ async function rowsToSend(retry) {
   if (rows2.some((row) => row.pick)) {
     await resolvePicks(rows2).catch(() => {
     });
-    rows2 = (await outboxReady().catch(() => [])).filter((row) => !row.pick);
+    rows2 = await outboxReady().catch(() => []);
   }
-  rows2 = [...rows2.filter((row) => !heldRows.has(row.id)), ...[...heldRows.values()].filter((row) => !row.finish)].filter((row) => !settling.has(row.recordingId));
+  const unpicked = new Set(rows2.filter((row) => row.pick).map((row) => row.recordingId));
+  rows2 = [...rows2.filter((row) => !heldRows.has(row.id) && !unpicked.has(row.recordingId)), ...[...heldRows.values()].filter((row) => !row.finish)].filter((row) => !settling.has(row.recordingId));
   for (const row of rows2) {
     if (row.finish || row.refused && row.recordingId !== retry) continue;
     const step = uploadProgress.get(row.recordingId) || { done: 0, total: 0 };
@@ -19230,7 +19236,7 @@ function install() {
   const root3 = document.querySelector("#daily-notes");
   if (root3 && state.recordingLibrary) ensureTab(root3);
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -19343,6 +19349,7 @@ var init_recording_library = __esm({
     heldFor = (recordingId) => [...heldRows.values()].some((row) => row.recordingId === recordingId);
     keepingPicks = /* @__PURE__ */ new Set();
     mustStay = () => Boolean(heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
+    pickCanAsk = () => !choice && typeof document !== "undefined" && document.body;
     uploadProgress = /* @__PURE__ */ new Map();
     flushing = Promise.resolve();
     againTimer = 0, againMs = 2e4;
