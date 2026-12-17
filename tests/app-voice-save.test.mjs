@@ -202,17 +202,11 @@ test('删掉没发出的语音草稿，本机原声一起作废，重开后不�
       await f.run('flushOutbox()');
       assert.equal(store.rows.size, 1, '文字还没发出去，原声接着留着，也不上传');
       assert.deepEqual(f.calls.sent, []);
-      // 重开后不再摆回编辑框：主人在「n 条待上传」里删掉这一份（删的是本机备份，再交给页面收尾）。
-      assert.equal(f.run('lifeNotes().entries.size'), 0);
-      const [row] = drafts.values();
-      drafts.delete(row.id);
-      await f.run(`pendingDraftHooks.discarded(${JSON.stringify(row)})`);
-    } else {
-      f.calls.mode = 'ok';
-      await f.run('checkNote()');
-      await f.run('lifeNotes().deleteEntry(firstNote().id)');
-      assert.equal(f.run('lifeNotes().entries.size'), 0);
     }
+    f.calls.mode = 'ok';
+    await f.run('checkNote()');
+    await f.run('lifeNotes().deleteEntry(firstNote().id)');
+    assert.equal(f.run('lifeNotes().entries.size'), 0);
     assert.equal(drafts.size, 0);
     assert.equal(store.rows.size, 0);
     const reopened = await keptFixture('ok', store, drafts);
@@ -510,21 +504,18 @@ test('文字已确认时跳页异常单独提示，不改报保存失败', async
   assert.doesNotMatch(calls.notices.join(''), /未确认|合成终稿/);
 });
 
-// 关掉重开后的后台清理（「n 条待上传」用的同一套规则），读写都走这一页的假网站。
-const cleanupUploads = (run, drafts) => run(`cleanRetainedDrafts({today: dailyNotesToday(),
-  records: ${JSON.stringify([...drafts.values()])}.map((data, i) => ({key: 'k' + i, saved_at: i, data})),
-  readEntry: id => apiNetwork('/note-entries/' + id),
-  readLegacy: async () => ({text: ''}), put: (id, body) => apiNetwork('/note-entries/' + id, {method: 'PUT', body}),
-  drop: async list => list.length})`);
-
-test('未确认时关掉重开：不摆回编辑框，后台补传还是同一条，不关联别的录音', async () => {
+test('未确认时刷新只恢复文字和凭据，联网后核对再发，不关联别的录音', async () => {
   const first = await fixture('unknown');
   await first.finish();
   const {run, calls} = await fixture('ok', first.calls.drafts);
   await run('loadFloatingNotes()');
-  assert.equal(run('lifeNotes().entries.size'), 0);
-  await cleanupUploads(run, first.calls.drafts);
-  assert.deepEqual(calls.writes.map(write => [write.id, write.version, write.text]), [[first.calls.writes[0].id, 0, '合成终稿']]);
+  assert.equal(run('firstNote().draft'), '合成终稿');
+  await run('lifeNotes().retryPending(firstNote().id)');
+  assert.equal(calls.writes.length, 0);
+  await run('lifeNotes().reconcile(firstNote().id)');
+  await run('lifeNotes().retryPending(firstNote().id)');
+  assert.deepEqual(calls.writes, first.calls.writes);
+  assert.equal(run('firstNote().phase'), 'saved');
   assert.equal(calls.audio.length, 0);
 });
 
@@ -616,11 +607,15 @@ for (const mode of ['readFail', 'readonly', 'writeFail', 'unknown', 'queue']) {
     assert.ok(calls.notices.some(message => /草稿|未确认|核对/.test(message)), '照旧提示去核对');
     assert.deepEqual(sameRealm(calls.drafts.get(item.id).labels), ['读书', '家里'], '写进本机草稿的那一份也带着标签');
     if (mode !== 'readFail' && mode !== 'readonly') assert.deepEqual(sameRealm(calls.writes[0].labels), ['读书', '家里']);
-    // 关掉重开：不再摆回编辑框，后台把本机这份补传上去。
+    // 关掉重开：新的一页只从本机草稿恢复。
     const again = await fixture('ok', calls.drafts);
     await again.run('loadFloatingNotes()');
-    assert.equal(again.run('lifeNotes().entries.size'), 0);
-    await cleanupUploads(again.run, calls.drafts);
+    assert.equal(again.run('firstNote().draft'), '合成终稿');
+    assert.deepEqual(sameRealm(again.run('firstNote().labels')), ['读书', '家里'], '重开后标签还在这一条上');
+    if (mode === 'readonly') return;
+    if (mode !== 'readFail') await again.run('lifeNotes().reconcile(firstNote().id)');
+    await again.run(mode === 'readFail' ? 'lifeNotes().save(firstNote().id)' : 'lifeNotes().retryPending(firstNote().id)');
+    assert.equal(again.run('firstNote().phase'), 'saved');
     assert.deepEqual(sameRealm(again.calls.writes.at(-1).labels), ['读书', '家里'], '补发出去的那一笔带着标签');
     assert.equal(again.calls.writes.at(-1).id, item.id, '还是同一条');
   });
