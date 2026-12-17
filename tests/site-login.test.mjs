@@ -578,3 +578,81 @@ test('before the login switch is on, background keys already work, so each progr
   const early=await call('/api/v1/auth/setup',{method:'POST',body:{token:'a'.repeat(64),username:'haoduoyu',password:'Synthetic-setup-pass-2026'}});
   assert.equal(early.status,409);assert.equal(early.json.error.code,'LOGIN_NOT_ON');
 });
+
+test('private snapshots check every source owner before serving a window, scope, day or index with either login setting',async t=>{
+  const app=await setup(t),cookie=await app.signIn(),other=randomUUID(),stamp=new Date().toISOString(),date=stamp.slice(0,10);
+  const token=randomBytes(32).toString('hex'),foreign='matrix_session='+token;
+  const insert=(name,row)=>app.db.prepare('INSERT INTO matrix_'+name+' ('+Object.keys(row).join(',')+') VALUES ('+
+    Object.keys(row).map(()=>'?').join(',')+')').bind(...Object.values(row));
+  await app.db.batch([
+    insert('users',{id:other,username:'other-'+other,password_hash:'unused',created_at:stamp}),
+    insert('sessions',{token_hash:digest(token),user_id:other,expires_at:'2099-01-01T00:00:00.000Z'}),
+  ]);
+  for(const [user_id,tag] of [[app.owner,'self-'],[other,'foreign-']]) {
+    const base={user_id,created_at:stamp,updated_at:stamp,version:1},note={...base,change_seq:1};
+    const group_id=randomUUID(),entry_id=randomUUID();
+    await app.db.batch([
+      insert('todos',{...base,id:randomUUID(),date,text:tag+'todo',completed:0}),
+      insert('unscheduled_todos',{...base,id:randomUUID(),text:tag+'later',completed:0}),
+      insert('daily_notes',{...note,date,text:tag+'life'}),
+      insert('daily_work_notes',{...note,date,text:tag+'work'}),
+      insert('note_entries',{...note,id:entry_id,date,category:'life',text:tag+'entry'}),
+      insert('note_entries',{...note,id:randomUUID(),date,category:'work',text:tag+'project'}),
+      insert('note_labels',{user_id,name:'想法池',created_at:stamp}),
+      insert('note_labels',{user_id,name:tag+'label',created_at:stamp}),
+      insert('note_entry_labels',{user_id,entry_id,label:'想法池'}),
+      insert('work_reminders',{...note,id:randomUUID(),date,source_key:'synthetic',summary:tag+'reminder'}),
+      insert('memo_groups',{...note,id:group_id,title:tag+'group',position:0}),
+      insert('memo_notes',{...note,id:randomUUID(),group_id,title:tag+'memo',body:tag+'body',position:0}),
+    ]);
+  }
+  const day='/snapshot?date='+date,daily=[day,day+'&notes=all','/snapshot/index','/snapshot/index?notes=all'];
+  const window='/workbench-snapshot?version=2&window=',workbench=[window+'date&date='+date,window+'recent','/workbench-snapshot/scope'];
+  const archive=await app.key(['service:archive']),server=await app.key(['service:server']);
+  for(const LOGIN_REQUIRED of ['0','1']) {
+    const settings={...app.env,LOGIN_REQUIRED,PUBLIC_BUSINESS_MODE:'0'};
+    const read=(path,options={})=>app.call('/api/v1'+path,{settings,cookie,...options});
+    async function denied(path,options,statuses) {
+      const result=await read(path,options);
+      assert.ok(statuses.includes(result.status),LOGIN_REQUIRED+' '+path+' returned '+result.status);
+      assert.equal(result.data,undefined);assert.doesNotMatch(result.text,/foreign-|self-|scope_id|content_hash/);
+    }
+    for(const path of [...daily,...workbench]) {
+      const own=await read(path);
+      assert.equal(own.status,200,path+' '+own.status);assert.doesNotMatch(own.text,/foreign-/);
+      if(path.startsWith(window))for(const tag of ['todo','later','life','work','entry','project','label','reminder','group','memo','body'])
+        assert.ok(own.text.includes('self-'+tag),tag);
+      if(path.startsWith(day)) {
+        assert.equal(own.data.data.notes[0].text,'self-life');
+        if(path.endsWith('notes=all'))assert.equal(own.data.data.work_notes[0].text,'self-work');
+      }
+      await denied(path,{cookie:undefined},[401]);
+      await denied(path,{cookie:foreign},[401,403]);
+      for(const key of ['DAILY_NOTES_OWNER_ID','PUBLIC_BUSINESS_USER_ID',...(workbench.includes(path)?['MEMOS_OWNER_ID']:[])]) {
+        await denied(path,{settings:{...settings,[key]:other}},[401,403]);
+        await denied(path,{settings:{...settings,[key]:undefined}},[503]);
+      }
+    }
+    const mixed={...settings,MEMOS_OWNER_ID:other};
+    // 先用明确公开的独立归属填入窗口缓存，再走登录总闸。相同的缓存键也不能代替本次归属核验。
+    if(LOGIN_REQUIRED==='1') {
+      const open=await read(workbench[0],{cookie:undefined,settings:{...mixed,LOGIN_REQUIRED:'0',PUBLIC_BUSINESS_MODE:'1'}});
+      assert.equal(open.status,200);assert.match(open.text,/foreign-body/);
+      await denied(workbench[0],{settings:mixed},[403]);
+      await denied(day,{cookie:foreign,settings:{...settings,DAILY_NOTES_OWNER_ID:other,MEMOS_OWNER_ID:other}},[403]);
+    }
+    for(const value of ['invalid',randomUUID()])
+      await denied(workbench[0],{settings:{...settings,MEMOS_OWNER_ID:value}},[403,503]);
+    await denied('/memos',{settings:mixed},[403]);
+    await denied(workbench[0],{settings:mixed,headers:{'X-CSRF-Token':'present'}},[403]);
+    await denied('/ideas',{settings:{...settings,DAILY_NOTES_OWNER_ID:other}},[401,403]);
+    assert.match((await read('/ideas')).text,/self-entry/);
+    if(LOGIN_REQUIRED==='1')await denied('/todos?date='+date,{settings:{...settings,PUBLIC_BUSINESS_USER_ID:other}},[403]);
+    const backup=await read('/backup',{settings:mixed});
+    assert.equal(backup.status,200);assert.doesNotMatch(backup.text,/foreign-/);
+    for(const service of [archive,server])for(const path of [day,workbench[0],workbench[2]])
+      await denied(path,{cookie:undefined,token:service.token},[403]);
+    assert.equal((await read('/memos',{cookie:undefined,token:archive.token})).status,200);
+    assert.equal((await read('/backup',{cookie:undefined,token:server.token})).status,200);
+  }
+});

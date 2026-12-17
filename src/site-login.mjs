@@ -143,6 +143,8 @@ export async function admit(db,request,route,env,origin) {
       if(renew)await db.prepare('UPDATE matrix_sessions SET expires_at=? WHERE token_hash=? AND expires_at>?')
         .bind(new Date(Date.now()+LOGIN_MS).toISOString(),hash,now()).run();
       const keep=ADMIN_ROUTE.test(route)||request.headers.has('x-csrf-token');
+      // 仅在本次请求传递已核实的身份。摘掉 cookie 后，快照和业务读取仍须核对各自的数据归属。
+      workspace.verifiedLoginUserId=session.user_id;
       return pass(keep?request:without(request,'cookie'),{state,session:{hash,userId:session.user_id},
         ...(renew?{cookie:sessionCookie(token,origin,LOGIN_MS)}:{})});
     }
