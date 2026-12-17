@@ -3,32 +3,32 @@
 //   网站上没有 → 传上去，网站回了原样才删；
 //   传不了、拿不准 → 一份不删，留给「n 条待上传」，由主人重试或自己删。
 // 这里不碰网络和页面，读写都由调用方传进来，方便单独测。
-const MAX_TEXT_BYTES = 65536;
-const squeeze = text => typeof text === 'string' ? text.normalize('NFC').replace(/\s+/gu, '') : '';
+const DRAFT_MAX_BYTES = 65536;
+const squeezeDraft = text => typeof text === 'string' ? text.normalize('NFC').replace(/\s+/gu, '') : '';
 // 空白不算内容；part 的字原样出现在 whole 里，就算网站上已经有了。
-export const coveredBy = (whole, part) => !squeeze(part) || typeof whole === 'string' && squeeze(whole).includes(squeeze(part));
-const plain = text => text.replace(/\r\n?/g, '\n');
-const textBytes = text => new TextEncoder().encode(text).length;
-const sorted = labels => JSON.stringify([...labels].sort());
-const validLabel = value => typeof value === 'string' && value.isWellFormed() && value === value.trim().normalize('NFC') &&
+export const coveredBy = (whole, part) => !squeezeDraft(part) || typeof whole === 'string' && squeezeDraft(whole).includes(squeezeDraft(part));
+const plainDraft = text => text.replace(/\r\n?/g, '\n');
+const draftBytes = text => new TextEncoder().encode(text).length;
+const labelsKey = labels => JSON.stringify([...labels].sort());
+const draftLabelValid = value => typeof value === 'string' && value.isWellFormed() && value === value.trim().normalize('NFC') &&
   [...value].length >= 1 && [...value].length <= 32 && !/[\u0000-\u001f\u007f]/.test(value);
-const usableLabels = labels => Array.isArray(labels) && labels.length <= 200 && labels.every(validLabel) && new Set(labels).size === labels.length;
-const unreachable = error => error?.name === 'AbortError' || error?.code === 'NETWORK_UNAVAILABLE' || error?.notFromSite === true ||
+const draftLabelsUsable = labels => Array.isArray(labels) && labels.length <= 200 && labels.every(draftLabelValid) && new Set(labels).size === labels.length;
+const draftUnreachable = error => error?.name === 'AbortError' || error?.code === 'NETWORK_UNAVAILABLE' || error?.notFromSite === true ||
   !(error?.status >= 400) || error.status === 408 || error.status === 429 || error.status >= 500;
 // 网站说「没有这条」和「一时连不上」要分开：前者才可以补传，后者什么都不动。
-async function attempt(work) {
+async function tryDraftRequest(work) {
   try { return {value: await work()}; }
   catch (error) {
     if (error?.status === 404) return {missing: true};
-    return {error, reason: [401, 403].includes(error?.status) ? 'readonly' : unreachable(error) ? 'offline' : 'failed'};
+    return {error, reason: [401, 403].includes(error?.status) ? 'readonly' : draftUnreachable(error) ? 'offline' : 'failed'};
   }
 }
-function failure(error) {
+function draftFailure(error) {
   if (error?.status === 413) return {reason: 'large'};
   if (error?.status === 409 && error.code === 'NOTE_ENTRY_DELETED') return {reason: 'deleted'};
   if (error?.status === 409 && (!error.code || ['VERSION_CONFLICT', 'IDEMPOTENCY_CONFLICT'].includes(error.code))) return {reason: 'changed'};
   if ([401, 403].includes(error?.status)) return {reason: 'readonly'};
-  if (unreachable(error)) return {reason: 'offline'};
+  if (draftUnreachable(error)) return {reason: 'offline'};
   return {reason: 'failed', message: typeof error?.message === 'string' ? error.message : ''};
 }
 // 「另存一条」用的编号由这份备份本身算出来：重试几次都是同一条，网站不会多出重复的。
@@ -40,30 +40,30 @@ export async function copyId(record) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 // 发送那一下其实存上了（网站上正好是那一版、那几个字），后来又接着写的：接在那一版后面。
-function baseVersion(row, server) {
+function draftBaseVersion(row, server) {
   const put = row.pending?.kind === 'put' ? row.pending : null;
   if (put && Number.isSafeInteger(put.version) && server.version === put.version + 1 && server.text === put.text) return server.version;
   return Number.isSafeInteger(row.version) ? row.version : -1;
 }
-const savedAs = (value, id, version, text) => value?.id === id && value.version === version && value.text === text &&
+const draftSavedAs = (value, id, version, text) => value?.id === id && value.version === version && value.text === text &&
   value.deleted !== true && value.labels_version === 3;
-function newBody(row, io) {
-  return {version: 0, save_id: io.uuid(), category: row.category, date: io.today, text: plain(row.draft),
-    ...(row.kind === 'note_entry' && row.labelKnown === true && usableLabels(row.labels) ? {labels: [...row.labels]} : {})};
+function newDraftBody(row, io) {
+  return {version: 0, save_id: io.uuid(), category: row.category, date: io.today, text: plainDraft(row.draft),
+    ...(row.kind === 'note_entry' && row.labelKnown === true && draftLabelsUsable(row.labels) ? {labels: [...row.labels]} : {})};
 }
-async function upload(io, id, body) {
-  const result = await attempt(() => io.put(id, body));
-  if (result.value && savedAs(result.value, id, body.version + 1, body.text)) return {value: result.value};
+async function uploadDraft(io, id, body) {
+  const result = await tryDraftRequest(() => io.put(id, body));
+  if (result.value && draftSavedAs(result.value, id, body.version + 1, body.text)) return {value: result.value};
   if (result.value) return {reason: 'failed', message: '网站回的内容对不上，留着下次再核对。'};
-  return failure(result.error || Object.assign(new Error(''), {status: 404}));
+  return draftFailure(result.error || Object.assign(new Error(''), {status: 404}));
 }
-function createRun(io) {
+function createDraftRun(io) {
   const statuses = new Map(), uploaded = [], drops = [], days = new Map();
   const keep = (records, status) => { for (const record of records) statuses.set(record.key, status); };
   // 同一天的列表一次运行只读一遍。
   const day = (category, date) => {
     const key = category + '|' + date;
-    if (!days.has(key)) days.set(key, attempt(() => io.readDay(category, date)));
+    if (!days.has(key)) days.set(key, tryDraftRequest(() => io.readDay(category, date)));
     return days.get(key);
   };
   async function dayHas(row, dates) {
@@ -76,64 +76,65 @@ function createRun(io) {
   }
   return {io, statuses, uploaded, drops, keep, dayHas};
 }
-const labelsChanged = (row, server) => row.labelKnown === true && usableLabels(row.labels) && sorted(row.labels) !== sorted(server.labels || []);
+const draftLabelsChanged = (row, server) => row.labelKnown === true && draftLabelsUsable(row.labels) &&
+  labelsKey(row.labels) !== labelsKey(server.labels || []);
 // 主人点过发送、网站还停在发送时那一版：这一下没传到，补完它（删过字的也照传）。
-const sentAgainst = (row, server) => row.pending?.kind === 'put' && row.pending.version === server.version &&
-  typeof row.pending.text === 'string' && plain(row.pending.text) === plain(row.draft);
+const draftSentAgainst = (row, server) => row.pending?.kind === 'put' && row.pending.version === server.version &&
+  typeof row.pending.text === 'string' && plainDraft(row.pending.text) === plainDraft(row.draft);
 // 网站上已有这一条时怎么办。返回 'drop' / 'upload' / 不处理的原因。
 // 只有网站上那条还停在这份草稿起笔时的版本，才可能往上传；而且只在「只多不少」或主人点过发送时自动传，
 // 其余删过字、改过字的不自动替换网站上的原文（主人点 ↻ 才替换）。
-function againstServer(row, server, replace) {
-  const sameBase = !server.deleted && server.can_edit && server.version === baseVersion(row, server);
-  if (sameBase && plain(row.draft) === server.text) return labelsChanged(row, server) ? 'upload' : 'drop';
-  if (sameBase && sentAgainst(row, server)) return 'upload';
+function draftAgainstServer(row, server, replace) {
+  const sameBase = !server.deleted && server.can_edit && server.version === draftBaseVersion(row, server);
+  if (sameBase && plainDraft(row.draft) === server.text) return draftLabelsChanged(row, server) ? 'upload' : 'drop';
+  if (sameBase && draftSentAgainst(row, server)) return 'upload';
   if (coveredBy(server.text, row.draft)) return 'drop';
   if (sameBase && (replace || coveredBy(row.draft, server.text))) return 'upload';
   return server.deleted ? 'deleted' : !server.can_edit ? 'readonly' : sameBase ? 'edited' : 'changed';
 }
-async function queued(io, id) {
+async function draftQueueBusy(io, id) {
   try { return await io.queueBusy(id); } catch { return true; }
 }
 // 一条碎碎念（同一个编号）的几份备份，新的在前。
-async function settleNote(run, records) {
+async function settleDraftNote(run, records) {
   const {io, keep, drops, uploaded} = run, id = records[0].data.id;
-  const quick = records.filter(record => io.confirmed.has(record.key) || !squeeze(record.data.draft));
+  const quick = records.filter(record => io.confirmed.has(record.key) || !squeezeDraft(record.data.draft));
   drops.push(...quick);
   const rest = records.filter(record => !quick.includes(record));
   if (!rest.length) return;
-  let entry = await attempt(() => io.readEntry(id));
+  let entry = await tryDraftRequest(() => io.readEntry(id));
   if (!io.active()) return;
   if (entry.error) return keep(rest, {reason: entry.reason, message: entry.reason === 'failed' ? entry.error?.message : ''});
   for (const record of rest) {
     const row = record.data, server = entry.value;
-    const verdict = server ? againstServer(row, server, io.replace) : row.version > 0 ? 'missing' : 'upload';
+    const verdict = server ? draftAgainstServer(row, server, io.replace) : row.version > 0 ? 'missing' : 'upload';
     if (verdict === 'drop') { drops.push(record); continue; }
     // 断网时记进离线队列的修改，队列还没发完：等队列，别另传一遍。
-    if ((row.localQueued || row.localBacked) && await queued(io, id)) { keep([record], {reason: 'queued'}); continue; }
+    if ((row.localQueued || row.localBacked) && await draftQueueBusy(io, id)) { keep([record], {reason: 'queued'}); continue; }
     if (verdict !== 'upload') { keep([record], {reason: verdict}); continue; }
-    if (textBytes(row.draft) > MAX_TEXT_BYTES) { keep([record], {reason: 'large'}); continue; }
+    if (draftBytes(row.draft) > DRAFT_MAX_BYTES) { keep([record], {reason: 'large'}); continue; }
     if (!server) {
       const found = await run.dayHas(row, [row.date, io.today]);
       if (found) { drops.push(record); continue; }
       if (found === null) { keep([record], {reason: 'offline'}); continue; }
     }
     if (!io.active()) return;
-    const body = server ? {version: server.version, save_id: io.uuid(), category: server.category, date: server.date, text: plain(row.draft),
-      ...(labelsChanged(row, server) ? {labels: [...row.labels]} : {})} : newBody(row, io);
-    const result = await upload(io, id, body);
+    const body = server ? {version: server.version, save_id: io.uuid(), category: server.category, date: server.date, text: plainDraft(row.draft),
+      ...(draftLabelsChanged(row, server) ? {labels: [...row.labels]} : {})} : newDraftBody(row, io);
+    const result = await uploadDraft(io, id, body);
     if (!result.value) { keep([record], result); continue; }
     entry = {value: result.value}; drops.push(record);
     uploaded.push({id, category: result.value.category, date: result.value.date});
   }
 }
 // 旧格式的逐日碎碎念只读，没法补传：网站那天的原文或当天的条目里有这些字就删，没有就留给主人。
-async function settleLegacy(run, records) {
+async function settleDraftLegacy(run, records) {
   const {io, keep, drops} = run, {category, date} = records[0].data;
-  const quick = records.filter(record => !squeeze(record.data.draft));
+  const quick = records.filter(record => !squeezeDraft(record.data.draft));
   drops.push(...quick);
   const rest = records.filter(record => !quick.includes(record));
   if (!rest.length) return;
-  const legacy = await attempt(() => io.readLegacy(category, date));
+  const legacy = await tryDraftRequest(() => io.readLegacy(category, date));
   if (!io.active()) return;
   if (legacy.error) return keep(rest, {reason: legacy.reason});
   for (const record of rest) {
@@ -159,7 +160,7 @@ export function groupRetainedDrafts(records) {
  * 返回每份没处理掉的原因（statuses，按 key），传上去的条目，和还有没看完的（more）。
  */
 export async function cleanRetainedDrafts(io) {
-  const run = createRun({uuid: () => crypto.randomUUID(), confirmed: new Set(), busy: () => false,
+  const run = createDraftRun({uuid: () => crypto.randomUUID(), confirmed: new Set(), busy: () => false,
     queueBusy: async () => false, active: () => true, limit: 40, workers: 3, ...io});
   const groups = groupRetainedDrafts(io.records), queue = groups.slice(0, run.io.limit);
   let next = 0;
@@ -167,7 +168,7 @@ export async function cleanRetainedDrafts(io) {
     while (run.io.active() && next < queue.length) {
       const records = queue[next++];
       if (records[0].data.kind === 'note_entry' && run.io.busy(records[0].data.id)) continue;
-      await (records[0].data.kind === 'legacy' ? settleLegacy(run, records) : settleNote(run, records));
+      await (records[0].data.kind === 'legacy' ? settleDraftLegacy(run, records) : settleDraftNote(run, records));
     }
   }));
   const dropped = run.io.active() && run.drops.length ? await run.io.drop(run.drops) : 0;
@@ -183,10 +184,10 @@ export async function retryRetainedDraft(io, records) {
   const reason = left.length ? first.statuses.get(left[0].key).reason : '';
   if (!left.length || !['changed', 'deleted', 'missing', 'legacy'].includes(reason) || !io.active()) return first;
   const record = left[0], id = await copyId(record), statuses = new Map(first.statuses), uploaded = [...first.uploaded];
-  const existing = await attempt(() => io.readEntry(id));
+  const existing = await tryDraftRequest(() => io.readEntry(id));
   let result;
   if (existing.value) result = coveredBy(existing.value.text, record.data.draft) ? {value: existing.value} : {reason: 'failed', message: '另存的那条对不上。'};
-  else if (existing.missing) result = await upload(io, id, newBody(record.data, {uuid: io.uuid || (() => crypto.randomUUID()), today: io.today}));
+  else if (existing.missing) result = await uploadDraft(io, id, newDraftBody(record.data, {uuid: io.uuid || (() => crypto.randomUUID()), today: io.today}));
   else result = {reason: existing.reason};
   if (!result.value) { for (const each of left) statuses.set(each.key, result); return {...first, statuses}; }
   // 同一份字的几份副本一起清掉；别的字（同一条的更早版本）照旧留着。

@@ -7,8 +7,8 @@ import {getOfflineRuntime} from './offline/runtime.mjs';
 import {cleanRetainedDrafts, retryRetainedDraft} from './offline/draft-cleanup.mjs';
 
 // 不支持页面锁的浏览器分不清别的标签页是不是还开着：半小时没动过的才算没人管。
-const STALE_MS = 30 * 60 * 1000, AUTO_GAP_MS = 10 * 60 * 1000, READ_MS = 15000, WRITE_MS = 30000;
-const reasons = {
+const DRAFT_STALE_MS = 30 * 60 * 1000, DRAFT_AUTO_GAP_MS = 10 * 60 * 1000, DRAFT_READ_MS = 15000, DRAFT_WRITE_MS = 30000;
+const pendingReasons = {
   offline: '网站暂时连不上，联网后会自动再传',
   changed: '网站上这条后来改过；↻ 另存成今天的一条',
   deleted: '网站上这条已删；↻ 另存成今天的一条',
@@ -19,88 +19,90 @@ const reasons = {
   large: '超过 64KB，网站存不下',
   readonly: '要用所有者身份登录才能传'
 };
-let deps = null, statuses = new Map(), checked = '', lastRun = {identity: '', at: 0}, running = null, timer = 0, forceNext = false;
-let confirmKey = '', busyKey = '', message = '', shown = [];
+let pendingDeps = null, pendingStatuses = new Map(), pendingChecked = '', pendingLastRun = {identity: '', at: 0};
+let pendingRunning = null, pendingTimer = 0, pendingForceNext = false;
+let pendingConfirmKey = '', pendingBusyKey = '', pendingMessage = '', pendingShown = [];
 // identity()：当前身份；actor()：联网核实过的身份指纹（核不了给空）；inUse(id)：这一页正在改这条；
 // uploaded(list)：补传成功的条目（页面重读那一天）；discarded(row)：主人在这里删掉了一份；
 // root()：碎碎念页面根节点（不在碎碎念页给空）。
 export function configurePendingDrafts(value) {
-  const first = !deps;
-  deps = value;
+  const first = !pendingDeps;
+  pendingDeps = value;
   if (!first) return;
   window.addEventListener('online', () => scheduleDraftCleanup(3000, true));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleDraftCleanup(2000); });
 }
 export function scheduleDraftCleanup(delay = 1500, force = false) {
-  clearTimeout(timer); forceNext ||= force;
-  timer = setTimeout(() => { const forced = forceNext; forceNext = false; void runDraftCleanup(forced); }, delay);
+  clearTimeout(pendingTimer); pendingForceNext ||= force;
+  pendingTimer = setTimeout(() => { const forced = pendingForceNext; pendingForceNext = false; void runDraftCleanup(forced); }, delay);
 }
-async function deadRecords(offline) {
+async function deadDraftRecords(offline) {
   await offline.flushDrafts?.();
   const [entries, legacy, live] = await Promise.all([offline.retainedDraftRecords('note_entry'), offline.retainedDraftRecords('legacy'),
     offline.liveDraftOwners?.() ?? {owners: new Set(), complete: false}]);
   const all = [...entries, ...legacy], now = Date.now();
-  const dead = all.filter(record => !live.owners.has(record.draft_owner) && (live.complete || !(record.saved_at > now - STALE_MS)));
+  const dead = all.filter(record => !live.owners.has(record.draft_owner) && (live.complete || !(record.saved_at > now - DRAFT_STALE_MS)));
   const liveIds = new Set(all.filter(record => !dead.includes(record)).map(record => record.data?.id).filter(Boolean));
   return {dead, liveIds};
 }
-async function within(ms, work) {
+async function withinDraftTimeout(ms, work) {
   const stop = new AbortController(), clock = setTimeout(() => stop.abort(), ms);
   try { return await work(stop.signal); } finally { clearTimeout(clock); }
 }
-function createIo(offline, active, liveIds, records, confirmed) {
+function pendingDraftIo(offline, active, liveIds, records, confirmed) {
   // 自己的一组请求：不亮页面顶上的进度条，换人时一起作废。
   const context = {id: 0, kind: 'background', controller: new AbortController(), pending: new Map(), silent: true};
   const headers = {'X-Note-Labels-Version': '3'}, options = {headers, suppressAuthRedirect: true, context};
-  const read = path => within(READ_MS, signal => apiNetwork(path, {...options, signal}));
+  const read = path => withinDraftTimeout(DRAFT_READ_MS, signal => apiNetwork(path, {...options, signal}));
   return {records, confirmed, active, today: dailyNotesToday(),
-    busy: id => liveIds.has(id) || Boolean(deps?.inUse(id)),
+    busy: id => liveIds.has(id) || Boolean(pendingDeps?.inUse(id)),
     readEntry: id => read('/note-entries/' + encodeURIComponent(id)),
     readDay: (category, date) => read('/note-entries?category=' + category + '&date=' + encodeURIComponent(date)),
     readLegacy: (category, date) => read('/daily-notes?date=' + encodeURIComponent(date) + (category === 'work' ? '&category=work' : '')),
     queueBusy: id => offline.noteQueueBusy ? offline.noteQueueBusy(id) : false,
-    put: (id, body) => within(WRITE_MS, signal => apiNetwork('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body, signal})),
+    put: (id, body) => withinDraftTimeout(DRAFT_WRITE_MS,
+      signal => apiNetwork('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body, signal})),
     drop: list => offline.dropDraftSnapshots(list)};
 }
-async function prepared(offline, identity) {
-  const actor = await Promise.resolve().then(() => deps.actor()).catch(() => '');
-  if (identity !== deps.identity()) return null;
-  const {dead, liveIds} = await deadRecords(offline);
+async function preparePendingRun(offline, identity) {
+  const actor = await Promise.resolve().then(() => pendingDeps.actor()).catch(() => '');
+  if (identity !== pendingDeps.identity()) return null;
+  const {dead, liveIds} = await deadDraftRecords(offline);
   const confirmed = actor && offline.confirmedDraftKeys ? await offline.confirmedDraftKeys(dead, actor) : new Set();
   return {actor, dead, liveIds, confirmed};
 }
 export function runDraftCleanup(force = false) {
-  const offline = getOfflineRuntime(), identity = deps?.identity();
+  const offline = getOfflineRuntime(), identity = pendingDeps?.identity();
   if (!offline?.state.scope || !identity || !offline.dropDraftSnapshots) return Promise.resolve();
-  if (running) return running;
-  if (!force && lastRun.identity === identity && Date.now() - lastRun.at < AUTO_GAP_MS) return paintPendingDrafts();
-  running = (async () => {
-    const active = () => identity === deps.identity();
+  if (pendingRunning) return pendingRunning;
+  if (!force && pendingLastRun.identity === identity && Date.now() - pendingLastRun.at < DRAFT_AUTO_GAP_MS) return paintPendingDrafts();
+  pendingRunning = (async () => {
+    const active = () => identity === pendingDeps.identity();
     try {
-      const ready = await prepared(offline, identity);
+      const ready = await preparePendingRun(offline, identity);
       if (!ready || !active()) return;
       const {actor, dead, liveIds, confirmed} = ready;
-      if (!dead.length) { statuses = new Map(); return; }
+      if (!dead.length) { pendingStatuses = new Map(); return; }
       if (!actor || offline.state.online === false) {
-        statuses = new Map(dead.map(record => [record.key, {reason: 'offline'}])); return;
+        pendingStatuses = new Map(dead.map(record => [record.key, {reason: 'offline'}])); return;
       }
-      lastRun = {identity, at: Date.now()};
-      const result = await cleanRetainedDrafts(createIo(offline, active, liveIds, dead, confirmed));
+      pendingLastRun = {identity, at: Date.now()};
+      const result = await cleanRetainedDrafts(pendingDraftIo(offline, active, liveIds, dead, confirmed));
       if (!active()) return;
-      statuses = result.statuses;
-      if (result.uploaded.length) deps.uploaded(result.uploaded);
+      pendingStatuses = result.statuses;
+      if (result.uploaded.length) pendingDeps.uploaded(result.uploaded);
       if (result.more) scheduleDraftCleanup(60000, true);
     } catch { /* 读不到本机或网站：备份原样留着，下次再看 */ }
     finally {
-      if (active()) checked = identity;
-      running = null;
+      if (active()) pendingChecked = identity;
+      pendingRunning = null;
       void paintPendingDrafts();
     }
   })();
-  return running;
+  return pendingRunning;
 }
 // 同一条、同样的字的几份副本算一条；删和传都一起。
-function displayGroups(records) {
+function pendingDisplayGroups(records) {
   const groups = new Map();
   for (const record of [...records].sort((a, b) => String(b.data?.date).localeCompare(String(a.data?.date)) || (b.saved_at || 0) - (a.saved_at || 0))) {
     const row = record.data;
@@ -111,20 +113,20 @@ function displayGroups(records) {
   }
   return [...groups.values()];
 }
-export const pendingDraftShown = id => shown.some(group => group.row.id === id);
-function why(group) {
-  if (busyKey === group.key) return '正在上传…';
-  const status = group.records.map(record => statuses.get(record.key)).find(Boolean);
-  return status ? reasons[status.reason] || status.message || '没传上，可以再试一次' : '';
+export const pendingDraftShown = id => pendingShown.some(group => group.row.id === id);
+function pendingWhy(group) {
+  if (pendingBusyKey === group.key) return '正在上传…';
+  const status = group.records.map(record => pendingStatuses.get(record.key)).find(Boolean);
+  return status ? pendingReasons[status.reason] || status.message || '没传上，可以再试一次' : '';
 }
-function button(attr, label, name) {
+function pendingButton(attr, label, name) {
   const node = document.createElement('button');
   node.type = 'button'; node.className = 'icon-btn plain'; node.setAttribute(attr, '');
   node.setAttribute('aria-label', label); node.title = label; node.dataset.tip = label; node.innerHTML = icon(name, 18);
-  node.disabled = Boolean(busyKey);
+  node.disabled = Boolean(pendingBusyKey);
   return node;
 }
-function confirmRow() {
+function pendingConfirmRow() {
   const row = document.createElement('div'), text = document.createElement('span');
   row.className = 'notes-retained-confirm'; row.setAttribute('role', 'group');
   text.textContent = '删掉手机里这份？它还没传到网站上，删了就找不回。';
@@ -136,20 +138,20 @@ function confirmRow() {
   row.append(text, accept, cancel);
   return row;
 }
-function itemNode(group) {
+function pendingItemNode(group) {
   const {row} = group, item = document.createElement('li'), head = document.createElement('div'), when = document.createElement('span');
   const reason = document.createElement('span'), text = document.createElement('p'), actions = document.createElement('div');
   item.className = 'notes-pending-item'; item.dataset.pendingKey = group.key;
   head.className = 'notes-pending-head';
   when.textContent = (row.date?.slice(0, 4) === dailyNotesToday().slice(0, 4) ? row.date.slice(5) : row.date) + ' · ' + (row.category === 'work' ? '工作' : '生活');
-  reason.className = 'notes-pending-why'; reason.textContent = why(group);
+  reason.className = 'notes-pending-why'; reason.textContent = pendingWhy(group);
   text.className = 'notes-pending-text'; text.textContent = row.draft;
   actions.className = 'notes-pending-actions';
-  if (statuses.get(group.records[0].key)?.reason !== 'large') actions.append(button('data-pending-retry', '重新上传', 'refresh'));
-  actions.append(button('data-pending-delete', '删除手机里这份', 'trash'));
+  if (pendingStatuses.get(group.records[0].key)?.reason !== 'large') actions.append(pendingButton('data-pending-retry', '重新上传', 'refresh'));
+  actions.append(pendingButton('data-pending-delete', '删除手机里这份', 'trash'));
   head.append(when, reason);
   item.append(head, text, actions);
-  if (confirmKey === group.key) item.append(confirmRow());
+  if (pendingConfirmKey === group.key) item.append(pendingConfirmRow());
   return item;
 }
 function pendingBox(root) {
@@ -163,56 +165,56 @@ function pendingBox(root) {
   return box;
 }
 export async function paintPendingDrafts() {
-  const offline = getOfflineRuntime(), identity = deps?.identity();
-  if (!offline?.state.scope || !identity || checked !== identity || !deps.root()) return;
+  const offline = getOfflineRuntime(), identity = pendingDeps?.identity();
+  if (!offline?.state.scope || !identity || pendingChecked !== identity || !pendingDeps.root()) return;
   let dead;
-  try { ({dead} = await deadRecords(offline)); } catch { return; }
-  const root = deps.root();
-  if (!root || identity !== deps.identity()) return;
-  shown = displayGroups(dead);
-  if (!shown.length) { root.querySelector('#notes-pending')?.remove(); confirmKey = ''; message = ''; return; }
+  try { ({dead} = await deadDraftRecords(offline)); } catch { return; }
+  const root = pendingDeps.root();
+  if (!root || identity !== pendingDeps.identity()) return;
+  pendingShown = pendingDisplayGroups(dead);
+  if (!pendingShown.length) { root.querySelector('#notes-pending')?.remove(); pendingConfirmKey = ''; pendingMessage = ''; return; }
   const box = pendingBox(root);
   box.querySelector('summary').innerHTML = icon('cloud', 16) + '<span></span>';
-  box.querySelector('summary span').textContent = shown.length + ' 条待上传';
-  box.querySelector('.notes-pending-status').textContent = message;
-  box.querySelector('.notes-pending-list').replaceChildren(...shown.map(itemNode));
+  box.querySelector('summary span').textContent = pendingShown.length + ' 条待上传';
+  box.querySelector('.notes-pending-status').textContent = pendingMessage;
+  box.querySelector('.notes-pending-list').replaceChildren(...pendingShown.map(pendingItemNode));
 }
-async function retry(group) {
-  const offline = getOfflineRuntime(), identity = deps.identity();
-  const ready = await prepared(offline, identity);
-  if (!ready || identity !== deps.identity()) return;
-  if (!ready.actor) { message = '没联网或身份还没核实，稍后再试。'; return; }
+async function retryPendingGroup(group) {
+  const offline = getOfflineRuntime(), identity = pendingDeps.identity();
+  const ready = await preparePendingRun(offline, identity);
+  if (!ready || identity !== pendingDeps.identity()) return;
+  if (!ready.actor) { pendingMessage = '没联网或身份还没核实，稍后再试。'; return; }
   // 只传还在手机里、没被别的页面接手的那几份。
   const keys = new Set(ready.dead.map(record => record.key)), records = group.records.filter(record => keys.has(record.key));
   if (!records.length) return;
-  const active = () => identity === deps.identity();
-  const result = await retryRetainedDraft(createIo(offline, active, new Set(), records, ready.confirmed), records);
+  const active = () => identity === pendingDeps.identity();
+  const result = await retryRetainedDraft(pendingDraftIo(offline, active, new Set(), records, ready.confirmed), records);
   if (!active()) return;
-  for (const record of records) statuses.delete(record.key);
-  for (const [key, status] of result.statuses) statuses.set(key, status);
-  if (result.uploaded.length) deps.uploaded(result.uploaded);
-  message = records.some(record => result.statuses.has(record.key)) ? '' : '已传到网站。';
+  for (const record of records) pendingStatuses.delete(record.key);
+  for (const [key, status] of result.statuses) pendingStatuses.set(key, status);
+  if (result.uploaded.length) pendingDeps.uploaded(result.uploaded);
+  pendingMessage = records.some(record => result.statuses.has(record.key)) ? '' : '已传到网站。';
 }
 async function onPendingClick(event) {
   const target = event.target.closest?.('button'), item = target?.closest('[data-pending-key]');
-  const group = item && shown.find(each => each.key === item.dataset.pendingKey);
-  if (!group || busyKey) return;
+  const group = item && pendingShown.find(each => each.key === item.dataset.pendingKey);
+  if (!group || pendingBusyKey) return;
   const offline = getOfflineRuntime();
-  if (target.hasAttribute('data-pending-delete')) { confirmKey = group.key; message = ''; }
-  else if (target.hasAttribute('data-pending-cancel')) confirmKey = '';
+  if (target.hasAttribute('data-pending-delete')) { pendingConfirmKey = group.key; pendingMessage = ''; }
+  else if (target.hasAttribute('data-pending-cancel')) pendingConfirmKey = '';
   else if (target.hasAttribute('data-pending-confirm')) {
-    confirmKey = '';
+    pendingConfirmKey = '';
     try {
       const dropped = await offline.dropDraftSnapshots(group.records);
-      message = dropped ? '已删除。' : '这份刚变过，没删，请再看一眼。';
-      if (dropped) await deps.discarded?.(group.row);
-    } catch { message = '没删掉，请再试一次。'; }
+      pendingMessage = dropped ? '已删除。' : '这份刚变过，没删，请再看一眼。';
+      if (dropped) await pendingDeps.discarded?.(group.row);
+    } catch { pendingMessage = '没删掉，请再试一次。'; }
   } else if (target.hasAttribute('data-pending-retry')) {
-    busyKey = group.key; message = ''; void paintPendingDrafts();
-    try { await retry(group); } catch { message = '没传上，请稍后再试。'; }
-    finally { busyKey = ''; }
+    pendingBusyKey = group.key; pendingMessage = ''; void paintPendingDrafts();
+    try { await retryPendingGroup(group); } catch { pendingMessage = '没传上，请稍后再试。'; }
+    finally { pendingBusyKey = ''; }
   } else return;
   await paintPendingDrafts();
   // 手机上确认那一行可能正好在底部录音条下面：挪到看得见的地方。
-  if (confirmKey) deps.root()?.querySelector('#notes-pending .notes-retained-confirm')?.scrollIntoView?.({block: 'center', behavior: 'smooth'});
+  if (pendingConfirmKey) pendingDeps.root()?.querySelector('#notes-pending .notes-retained-confirm')?.scrollIntoView?.({block: 'center', behavior: 'smooth'});
 }
