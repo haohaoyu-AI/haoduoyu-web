@@ -7,6 +7,7 @@ import {appendFile,readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {repository,privateReadsRelease} from './release-policy.mjs';
+import {PublishFailure} from './cloudflare-publish.mjs';
 import {verifyShell} from './preview-314.mjs';
 
 const workflow='.github/workflows/cloudflare-login-diary.yml';
@@ -152,7 +153,8 @@ async function main(env,action) {
   console.log(JSON.stringify(report));
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)
-  main(process.env,process.argv[2]).catch(()=>{
+  main(process.env,process.argv[2]).catch(error=>{
+    console.error(error instanceof PublishFailure?error.code:error instanceof assert.AssertionError?'GATE_ASSERTION':'GATE_FAILED');
     console.error('Login and diary gate failed. Reconcile any attempted write read-only. Never retry blindly.');
     process.exitCode=1;
   });

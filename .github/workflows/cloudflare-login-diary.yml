@@ -111,6 +111,10 @@ jobs:
           node scripts/frontend-build.mjs --check
           npm run build
           npm run check:artifacts
+      - name: Require untouched release controls before credentials
+        run: |
+          changes=$(git status --porcelain)
+          test -z "$changes"
       - name: Recheck the main tip and the stage evidence
         env:
           GITHUB_TOKEN: ${{ github.token }}

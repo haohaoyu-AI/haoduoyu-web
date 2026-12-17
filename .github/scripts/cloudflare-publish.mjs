@@ -26,7 +26,7 @@ function check(condition,code,location) {if(!condition)throw new PublishFailure(
 function keys(value,allowed,location) {
   check(object(value)&&Object.keys(value).every(key=>allowed.includes(key)),'UNSUPPORTED_CONFIGURATION',location);
 }
-class PublishFailure extends Error {
+export class PublishFailure extends Error {
   // Locations below are fixed source literals. Never include API key names,
   // binding values, server error messages or response bodies in public logs.
   constructor(code,location) {super(code);this.code=code;this.location=location;}
@@ -577,6 +577,7 @@ export async function diaryStage(api,{operation,pin},workerBytes,env=process.env
   if(operation==='upload') {
     const result=await api('/versions?bindings_inherit=strict',{method:'POST',body:form});
     check(identifier(result?.id)&&result.id!==pin.baseline,'API_RESPONSE_INVALID');
+    console.log(JSON.stringify({uploaded_version_id:result.id}));
     const registered={...pin,uploadedVersion:result.id,uploadRun:env.GITHUB_RUN_ID,uploadControls:env.GITHUB_SHA};
     const after=await readDiary(api,registered);
     confirmBeforeWrite(after,before,result.id);
