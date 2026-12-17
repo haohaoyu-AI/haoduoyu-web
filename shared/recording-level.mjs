@@ -7,5 +7,6 @@ export const RECORDING_PART_BYTES = 64 * 1024;
 
 // 长录音等免费额度时的两种说法：网站服务器写进状态，页面照这个显示成「等待」（小钟），不当成失败。
 // 免费额度按 UTC 零点（北京时间每天早上 8 点）刷新；凌晨用完的当天 8 点就能接着转，所以不说「明早」。
+// 前面有小钟、后面有 ↻，话尽量短：手机上一行放得下。
 export const FREE_WAIT = '原声已保留，等待免费额度';
-export const FREE_TOMORROW = '额度用完了，每天早上 8 点刷新后自动接着转';
+export const FREE_TOMORROW = '每天早上 8 点刷新后自动接着转';

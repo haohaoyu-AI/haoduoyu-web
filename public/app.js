@@ -16339,7 +16339,7 @@ var init_recording_level = __esm({
     NO_SPEECH = "没听到说话";
     RECORDING_PART_BYTES = 64 * 1024;
     FREE_WAIT = "原声已保留，等待免费额度";
-    FREE_TOMORROW = "额度用完了，每天早上 8 点刷新后自动接着转";
+    FREE_TOMORROW = "每天早上 8 点刷新后自动接着转";
   }
 });
 
