@@ -301,3 +301,26 @@ test('整理被运行时掐断也算一次：调用前先存「第几次试」�
   assert.equal(again,0);
   assert.deepEqual(final.organized.sections,done.organized.sections);
 });
+
+test('签名任务领票期间授权到期，不发请求，未使用的票退回当天',async t=>{
+  const {signedEnvironment,subscriptionDigest}=await import('../src/recording-free-plan.mjs');
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-17T12:00:00Z')});
+  const page={success:true,result_info:{page:1,count:0,total_count:0},result:[]};
+  const version='11111111-1111-4111-8111-111111111111',account='a'.repeat(32),now=Date.now();
+  const grant={allow:true,account,script:'fixture',keyid:'fixture',plan:'Workers Free',
+    subscriptions:subscriptionDigest(page),verifiedAt:now,expiresAt:now+20};
+  let calls=0;
+  const signed=signedEnvironment({RECORDING_AI_HARD_FREE:'1',RECORDING_SIGNED_TRANSCRIBE:'1',
+    RECORDING_TRANSCRIBE_KEY_ID:'fixture',RECORDING_FREE_AI:{run:()=>{calls++;}},
+    RECORDING_CF_ACCOUNT:account,RECORDING_CF_SCRIPT:'fixture',CF_VERSION_METADATA:{id:version},
+    RECORDING_FREE_APPROVAL:JSON.stringify(grant),RECORDING_CF_READ_TOKEN:'synthetic'},'fixture');
+  t.mock.method(globalThis,'fetch',async url=>Response.json(url.endsWith('/subscriptions')?page:{success:true,
+    result:{id:version,resources:{bindings:[
+      {type:'secret_text',name:'RECORDING_FREE_APPROVAL'},{type:'secret_text',name:'RECORDING_CF_READ_TOKEN'},
+      {type:'ai',name:'RECORDING_FREE_AI'},{type:'version_metadata',name:'CF_VERSION_METADATA'}]}}}));
+  const db=auditDb();
+  db.hooks.afterFirst=sql=>{if(sql.includes('RETURNING id'))t.mock.timers.tick(20);};
+  await assert.rejects(organizeLong(db,signed,'第一段课堂。',null,{save:async()=>{},more:()=>true}),{message:FREE_WAIT});
+  assert.equal(calls,0);
+  assert.deepEqual(db.used(),{used:0,calls:0,stop:0});
+});

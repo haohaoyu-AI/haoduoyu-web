@@ -16,9 +16,13 @@
 
 - 第一次联网打开后，手机只记住当前账号已核准的范围。下次打开立即恢复，遇到超时、连不上、暂时限流时保留。系统重新联网或网络仍显示在线时会再问一次。明确关闭、退出或身份失效后取消。后台上传始终重新核对网站和账号。
 - 独立签名任务只领取已收尾长录音。收齐并核对原声后，按样本切成最长 15 秒的单声道 16 kHz、16 位 PCM WAV。网站验签、核对文件头和样本数，再调用专用绑定。任务版本绑定原声和时间位置，按片号记录摘要和进度。重复提交同一片只回执，换内容、旧租约或越序交片会拒绝。中断或模型失败累计三次转为可重试失败，保留原声和先前片。整理每块不超过 6000 字，按块保存进度。
-- 默认关闭。独立任务要求额外授权的归档签名身份、两个显式开关、专用 AI 绑定及只读套餐校验。通过[版本元数据](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/)比对同一账户的当前 Worker 版本及绑定，再查[账户订阅](https://developers.cloudflare.com/api/accounts/subscriptions/methods/get/)。只接受单一、有效期内、零价、已核实计划编号的 Workers Free 记录。缺项、付费、混合、过期、配置不符或查询失败时停止。官方没有保证免费账户一定返回这种记录，也无法把套餐核验和模型调用合成原子操作。没有确认前保持关闭。
+- 本人确认时核对所有已完成分段拼出的原文，把全文 SHA-256 与整理进度一起保存。隔天、重试和暂停包都沿用相同原文的确认。原文变化须重新核对。无可信摘要的旧音频禁止签发转写任务，保留原声待核验。
+- 默认关闭。账户管理员须先核实该账户的 Workers 套餐确为 Workers Free，确认授权期间无人升级套餐，并单独批准签名身份。只知道域名套餐、查到空清单或看到免费余额都不够。无法确保全程免费时禁止启用。
+- 用只读权限核对[账户订阅](https://developers.cloudflare.com/api/accounts/subscriptions/methods/get/)完整响应，在受控环境用 `src/recording-free-plan.mjs` 的 `subscriptionDigest(page)` 对整份响应计算摘要。结果为空则停止。订阅清单只用于发现变化，允许核验时没有订阅行或有其他产品。不得把响应、令牌或授权内容写进仓库和日志。
+- 限时授权 `RECORDING_FREE_APPROVAL` 仅作 Worker 密文。JSON 中 `allow` 为 true，`plan` 为 Workers Free，`account`、`script`、`keyid` 分别匹配 `RECORDING_CF_ACCOUNT`、`RECORDING_CF_SCRIPT`、`RECORDING_TRANSCRIBE_KEY_ID`，`subscriptions` 为上述摘要。核实时间 `verifiedAt` 和截止时间 `expiresAt` 为 Unix 毫秒整数，期限尽量短且不超过 24 小时，到期需重新核验。只读密文 `RECORDING_CF_READ_TOKEN` 限该账户的 Billing Read 和 Workers Scripts Read。
+- 另需 `RECORDING_SIGNED_TRANSCRIBE`、`RECORDING_AI_HARD_FREE` 同为 1。每次调用前按[版本元数据](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/)核对[脚本版本与绑定](https://developers.cloudflare.com/api/workers/legacy/scripts/versions/methods/get/)和订阅摘要。到期、套餐变化、查询异常或身份不符即停。查询与推理之间仍可能变更套餐。更改套餐前必须停签名任务、关闭两个开关、撤销授权并等在途请求结束。重新启用需重新核验及授权。
 - [官方价格](https://developers.cloudflare.com/workers-ai/platform/pricing/)列出每天 10,000 Neurons 共用免费额度，付费账户超量计费。[Whisper Large V3 Turbo](https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/) 每分钟 46.63 Neurons，[GLM-4.7-Flash](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/) 每百万输入和输出词元分别为 5,500 和 36,400 Neurons。真实路径按 UTC 日最多 9000，每片预扣整分钟再加舍入余量，共 48。整理按模型完整上下文 131072 和输出上限 2000 预扣 794。长课可能需多日完成。请求一旦发出就不退款。实测前必须先核实免费约束，不能直接用 wrangler dev 调模型，[本地推理也会计入用量](https://developers.cloudflare.com/workers-ai/platform/limits/)。
-- 发布器只允许按[公开配置结构](https://developers.cloudflare.com/api/workers/legacy/scripts/versions/methods/get/)严格继承既有的 ai 类型 RECORDING_FREE_AI，不创建绑定，不替换密钥，不开计费。启用前核对生产配置、两个 v23 备份读取器和 96 文件归档端。合并会触发上线。
+- 发布器只允许按[公开配置结构](https://developers.cloudflare.com/api/workers/legacy/scripts/versions/methods/get/)严格继承已有的专用 AI 绑定 RECORDING_FREE_AI、版本元数据 CF_VERSION_METADATA 和上述两项密文，不创建绑定，不替换密钥，不开计费。启用前核对生产配置、两个 v23 备份读取器和 96 文件归档端。合并会触发上线。
 
 ## 使用限制
 

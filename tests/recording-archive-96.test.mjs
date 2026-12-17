@@ -103,6 +103,18 @@ test('签名归档 96 段：清单、逐段下载、摘要、乱序、缺段、�
   assert.deepEqual(item.bundle.segments.map(s=>s.seq),segments.map(s=>s.seq));
   const receipt={drive_path:item.bundle.dir,segments};
   assert.ok(Buffer.byteLength(JSON.stringify(receipt))>8192);
+  // 第 2 段没有历史 SHA。只读一窗不产生摘要，回执不能凭客户端给的值放行。
+  const legacy=id+'/segments/2/audio';
+  assert.equal((await sync(legacy,null,409,{},'bytes=0-9')).error.code,'AUDIO_HASH_MISSING');
+  assert.equal(await audio.savedDigest(key(2)),null);
+  await sync(path,receipt,409);
+  assert.deepEqual(Buffer.from(await audio.get(key(2),400)),bytes(2));
+  assert.deepEqual(await sync(legacy),bytes(2));
+  assert.equal((await sync(legacy,null,206,{},'bytes=0-9')).headers.get('X-Recording-SHA256'),sha(bytes(2)));
+  await audio.put(key(2),bytes(9));
+  await sync(legacy,null,409);
+  assert.equal(await audio.savedDigest(key(2)),sha(bytes(2)));
+  await audio.put(key(2),bytes(2));
   for(const {seq} of segments) {
     const route=id+'/segments/'+seq+'/audio';
     if(![3,4].includes(seq)){assert.deepEqual(await sync(route),bytes(seq));continue;}
@@ -157,7 +169,8 @@ test('签名归档 96 段：清单、逐段下载、摘要、乱序、缺段、�
   t.diagnostic('96 段回执 '+Buffer.byteLength(JSON.stringify(receipt))+' 字节，单请求最多 '+max+' 次 D1');
 });
 
-import {FREE_WAIT,PCM_SAMPLES,PCM_RESERVE,SUMMARY_RESERVE,LECTURE_TRANSCRIBE_RETRY} from '../src/native-lecture.mjs';
+import {subscriptionDigest} from '../src/recording-free-plan.mjs';
+import {FREE_WAIT,PCM_SAMPLES,PCM_RESERVE,SUMMARY_RESERVE,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY} from '../src/native-lecture.mjs';
 
 function wave(samples,value=0) {
   const b=Buffer.alloc(44+2*samples,value);
@@ -172,19 +185,23 @@ async function signedFixture(t) {
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
   await ensureRecordingSchema(app.db);
   const f={app,kp,owner,calls:[],plan:'Workers Free',reads:0};
+  const snapshot=()=>({
+    success:true,result_info:{page:1,count:f.items?.length??0,total_count:f.items?.length??0},result:f.items??[]});
+  f.approval=()=>({account:'f'.repeat(32),script:'fixture',keyid:'fixture',plan:'Workers Free',allow:true,
+    subscriptions:subscriptionDigest(snapshot()),verifiedAt:Date.now()-1000,expiresAt:Date.now()+12*3600000});
   const version=randomUUID();
   const env=f.env={DB:app.db,SITE_ORIGIN:app.origin,DAILY_NOTES_OWNER_ID:owner,RECORDING_LIBRARY:'1',
     RECORDING_AUDIO:audioDb(),DIARY_TITLE_ARCHIVE_KEYS:JSON.stringify({fixture:kp.pubB64}),
     RECORDING_TRANSCRIBE_KEY_ID:'fixture',RECORDING_AI_HARD_FREE:'1',RECORDING_SIGNED_TRANSCRIBE:'1',
     RECORDING_CF_ACCOUNT:'f'.repeat(32),RECORDING_CF_SCRIPT:'fixture',RECORDING_CF_READ_TOKEN:'synthetic',
-    RECORDING_FREE_RATE_ID:'fixture-rate',CF_VERSION_METADATA:{id:version},RECORDING_FREE_AI:{async run(model,input){
+    RECORDING_FREE_APPROVAL:JSON.stringify(f.approval()),CF_VERSION_METADATA:{id:version},RECORDING_FREE_AI:{async run(model,input){
       f.calls.push(model);
       if(f.hold){f.entered.resolve();await f.hold.promise;}
       if(f.throwModel)throw f.throwModel;
       if(model.includes('whisper')){
         const wav=Buffer.from(input.audio,'base64');
         assert.ok(wav.length<=44+PCM_SAMPLES*2);
-        return {text:'供给和需求如何相互影响。'.repeat(6),transcription_info:{duration:0.1}};
+        return {text:f.text||'供给和需求如何相互影响。'.repeat(6),transcription_info:{duration:0.1}};
       }
       return {response:{title:'合成课',sections:[{title:'要点',points:['互相影响。']}]}};
     }}};
@@ -193,12 +210,21 @@ async function signedFixture(t) {
     assert.ok(url.startsWith('https://api.cloudflare.com/client/v4/accounts/'+env.RECORDING_CF_ACCOUNT+'/'));
     if(f.plan==='offline')throw Error('fixture');
     if(url.endsWith('/versions/'+version))return Response.json({success:true,result:{id:version,resources:{bindings:[
-      {name:'CF_VERSION_METADATA',type:'version_metadata'},{name:'RECORDING_FREE_AI',type:'ai'}]}}});
+      {name:'CF_VERSION_METADATA',type:'version_metadata'},{name:'RECORDING_FREE_AI',type:'ai'},
+      {name:'RECORDING_FREE_APPROVAL',type:'secret_text'},{name:'RECORDING_CF_READ_TOKEN',type:'secret_text'}]}}});
     assert.ok(url.endsWith('/subscriptions'));
-    return Response.json({success:true,result_info:{page:1,count:1,total_count:1},result:[
-      {price:0,state:'Provisioned',current_period_start:new Date(Date.now()-86400000),current_period_end:new Date(Date.now()+86400000),
-        rate_plan:{id:'fixture-rate',public_name:f.plan,scope:'account'}}]});
+    if(f.plan==='unknown')return Response.json({success:true,result:[]});
+    if(f.plan==='Workers Paid')return Response.json({success:true,result_info:{page:1,count:1,total_count:1},result:[
+      {id:'paid',price:5,state:'Paid',rate_plan:{id:'workers_paid',public_name:'Workers Paid',scope:'account'}}]});
+    return Response.json(snapshot());
   });
+  f.web=async(id,action,status=200)=>{
+    const headers={Cookie:session.cookie,'X-CSRF-Token':session.csrfToken,Origin:app.origin};
+    const response=await worker.fetch(new Request(app.origin+'/api/v1/recordings/'+id+'/'+action,{method:'POST',headers}),env);
+    const data=await response.json();
+    assert.equal(response.status,status,JSON.stringify(data.error));
+    return data.data;
+  };
   f.audio=audioStoreFor(env);
   f.seed=async(raw=Buffer.alloc(153621,42),type='audio/webm')=>{
     const id=randomUUID(),key=id+':1:'+sha(raw);
@@ -227,7 +253,7 @@ async function signedFixture(t) {
 
 test('签名领取和 PCM 交片只认本账户免费版，核对样本与版本，重复及并发交片只转一次，整理保留全额预扣',async t=>{
   const f=await signedFixture(t),{id,key,raw}=await f.seed();
-  for(const patch of [{RECORDING_SIGNED_TRANSCRIBE:undefined},{RECORDING_TRANSCRIBE_KEY_ID:'other'},
+  for(const patch of [{RECORDING_FREE_APPROVAL:undefined},{RECORDING_SIGNED_TRANSCRIBE:undefined},{RECORDING_TRANSCRIBE_KEY_ID:'other'},
     {CF_VERSION_METADATA:null},{RECORDING_CF_READ_TOKEN:undefined},{RECORDING_FREE_AI:undefined}])
     assert.equal((await f.post('claim',undefined,200,patch)).action,'wait');
   assert.equal(f.reads,0);
@@ -307,4 +333,85 @@ test('签名领取后解码中断，过期租约不能交片，三次后保留�
   assert.equal((await f.detail(id)).error,LECTURE_TRANSCRIBE_RETRY);
   assert.equal(f.calls.length,0);
   assert.deepEqual(Buffer.from(await f.audio.get(key,raw.length)),raw);
+});
+
+test('谢谢观看由本人确认，跨 UTC 日和整理重试仍认同一原文，原文变化须重新确认',async t=>{
+  const f=await signedFixture(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-12-17T23:59:00Z')});
+  f.env.RECORDING_FREE_APPROVAL=JSON.stringify(f.approval());
+  f.text='谢谢观看。';
+  const seed=async()=>{
+    const {id}=await f.seed();
+    await f.submit(await f.claim(),0,2,wave(2));
+    assert.equal((await f.claim()).action,'progress');
+    const held=await f.detail(id);
+    assert.equal(held.error,'可能没录到说话');
+    assert.equal((await f.claim()).action,'idle');
+    const accepted=await f.web(id,'confirm');
+    assert.equal(accepted.status,'organizing');
+    assert.equal(accepted.organized.confirmed_sha256,sha(held.transcript));
+    return {id,fp:accepted.organized.confirmed_sha256};
+  };
+  const {id,fp}=await seed();
+  t.mock.timers.tick(61000);
+  f.throwModel=Error('summary error');
+  for(let i=0;i<3;i++) {
+    assert.equal((await f.claim()).action,'progress');
+    assert.equal(JSON.parse((await f.detail(id)).organized).confirmed_sha256,fp);
+  }
+  assert.equal((await f.detail(id)).error,LECTURE_SUMMARY_RETRY);
+  assert.equal((await f.claim()).action,'idle');
+  f.throwModel=null;
+  await f.web(id,'retry');
+  await f.claim();
+  await f.claim();
+  const done=await f.detail(id);
+  assert.equal(done.status,'done');
+  assert.equal(JSON.parse(done.organized).confirmed_sha256,fp);
+  assert.equal(f.calls.filter(m=>m.includes('whisper')).length,1);
+  assert.equal((await f.used()).used,4*SUMMARY_RESERVE);
+  const next=await seed(),changed='[00:00] 谢谢大家观看。';
+  const calls=f.calls.length;
+  await f.app.db.prepare('UPDATE matrix_recording_segments SET transcript=? WHERE recording_id=?').bind(changed,next.id).run();
+  await f.claim();
+  assert.equal(f.calls.length,calls);
+  assert.equal((await f.detail(next.id)).error,'可能没录到说话');
+  assert.equal((await f.web(next.id,'confirm')).organized.confirmed_sha256,sha(changed));
+  await f.claim();
+  assert.equal((await f.detail(next.id)).status,'done');
+});
+
+test('限时授权要求明确账户、方案和签名身份，订阅变化、关停或到期不再交片，无 SHA 老段不占尝试',async t=>{
+  const f=await signedFixture(t);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()});
+  const {id,key,raw}=await f.seed(),legacy=id+':1';
+  await f.audio.put(legacy,raw);
+  await f.app.db.prepare('UPDATE matrix_recording_segments SET audio_key=? WHERE recording_id=?').bind(legacy,id).run();
+  const other=await f.seed();
+  const item={id:'other-product',price:3,state:'Paid',rate_plan:{id:'zone',scope:'zone',public_name:'Business Plan'}};
+  f.items=[item,{...item,id:'second-product'}];
+  assert.equal((await f.claim()).action,'wait','已核对的空清单发生变化');
+  const verified=f.approval();
+  for(const patch of [{verifiedAt:Date.now()+1},{expiresAt:Date.now()},{expiresAt:Date.now()+86400000},
+    {account:'0'.repeat(32)},{script:'different'},{keyid:'different'},{plan:'Workers Paid'},{allow:false},{subscriptions:''}]) {
+    f.env.RECORDING_FREE_APPROVAL=JSON.stringify({...verified,...patch});
+    assert.equal((await f.claim()).action,'wait');
+  }
+  f.env.RECORDING_FREE_APPROVAL=JSON.stringify(verified);
+  f.items.reverse();
+  await f.app.db.prepare('UPDATE matrix_recordings SET updated_at=1 WHERE id=?').bind(id).run();
+  assert.equal((await f.claim()).action,'progress');
+  assert.equal((await f.detail(id)).error,LECTURE_TRANSCRIBE_RETRY);
+  assert.equal((await f.app.db.prepare('SELECT attempts FROM matrix_recording_segments WHERE recording_id=?').bind(id).first()).attempts,0);
+  assert.deepEqual(Buffer.from(await f.audio.get(legacy,raw.length)),raw);
+  assert.notEqual(key,legacy);
+  const job=await f.claim();
+  assert.equal(job.id,other.id);
+  for(const patch of [{RECORDING_AI_HARD_FREE:'0'},{RECORDING_SIGNED_TRANSCRIBE:'0'}])
+    assert.equal((await f.submit(job,0,2,wave(2),200,patch)).action,'wait');
+  t.mock.timers.setTime(verified.expiresAt);
+  assert.equal((await f.submit(job,0,2,wave(2))).action,'wait');
+  assert.equal((await f.claim()).action,'wait');
+  assert.equal(await f.used(),null);
+  assert.deepEqual(f.calls,[]);
 });

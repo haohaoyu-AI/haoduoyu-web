@@ -3,6 +3,7 @@
 import {AUDIO_WAIT,NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-level.mjs';
 import {NOTE_ENTRY_LIMITS,noteEntryInput} from './note-entry-validation.mjs';
 import {diaryInput,handleDiaryInput} from './diary-inputs.mjs';
+import {confirmLong,completedText,sameConfirmation,confirmedDigest} from './recording-confirmation.mjs';
 import {createHash} from 'node:crypto';
 import {signedEnvironment,verifiedWorkersFree} from './recording-free-plan.mjs';
 import {PCM_RESERVE,PCM_SAMPLES,SUMMARY_RESERVE,MAX_CALL_SECONDS,validatePcm,transcribePcm,
@@ -557,7 +558,7 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   const heard=segments.reduce((max,seg)=>Math.max(max,seg.start_ms+seg.duration_ms),row.duration_ms||0);
   if(row.lecture)checkLectureFiles(row,segments,row.final_count);
   if(heard>(row.lecture?LECTURE_MS:LIMITS[row.mode]))throw fail(400,'TOO_LONG','这段录音超过了这个模式的时长');
-  const transcript=segments.filter(seg=>seg.status==='done').map(seg=>seg.transcript).filter(Boolean).join('\n')||(confirm?row.transcript||'':'');
+  const transcript=completedText(segments)||(confirm?row.transcript||'':'');
   const pending=segments.some(seg=>['recording','transcribing'].includes(seg.status));
   const failed=segments.find(seg=>seg.status==='failed');
   let error=failed?.error||null;
@@ -569,7 +570,9 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
     if(row.mode==='diary'&&segments.some(seg=>seg.error===SPARSE))error=confirm?null:SPARSE;
     else error=NO_SPEECH;
   }
-  if(!error&&!pending&&!confirm) {
+  const accepted=row.mode==='long'&&sameConfirmation(row,transcript);
+  if(!error&&!pending&&!confirm&&!accepted) {
+    if(row.mode==='long'&&confirmedDigest(row))error=SPARSE;
     if(row.mode==='note') {
       const fileText=segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note');
       const noiseLabel=/^[（(【\[]?(?:咳嗽声?|咳{2,}|键盘声|关门声|敲击声)[）)】\]。！.!]?$/u.test(transcript.trim());
@@ -603,7 +606,7 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
     });
     return pending?load(db,owner,row.id):afterFinish(db,request,owner,row.id,segments);
   }
-  if(seal||request.headers.get('prefer')==='respond-async') {
+  if(seal||accepted&&!freeReady(env)||request.headers.get('prefer')==='respond-async') {
     // 先封存核对过的原文。若设备此时离线，下一次 /finish 从这里继续。
     await db.prepare(`UPDATE matrix_recordings SET status='organizing',error=?,duration_ms=?,transcript=?,updated_at=?,
       organized=coalesce(organized,json_object('need',?))
@@ -626,8 +629,10 @@ async function finishLong(db,request,env,origin,owner,row,segments,transcript,he
     .bind(now,...(prepared?[]:[transcript,heard]),row.id,owner,READY,now-RETRY_GAP_MS).first();
   if(!claim)return afterFinish(db,request,owner,row.id,segments);
   // 超过等待期可能已有新请求接手。旧请求迟到时只认自己领的那一次，不覆盖别人。
-  const mine=" WHERE id=? AND user_id=? AND status='organizing' AND deleted_at IS NULL AND attempts=?",ids=[row.id,owner,claim.attempts];
-  const save=state=>db.prepare('UPDATE matrix_recordings SET organized=?,updated_at=?'+mine).bind(JSON.stringify(state),Date.now(),...ids).run();
+  const mine=" WHERE id=? AND user_id=? AND status='organizing' AND deleted_at IS NULL AND attempts=? AND transcript IS ?",ids=[row.id,owner,claim.attempts,claim.transcript];
+  const confirmed=sameConfirmation(claim,claim.transcript)?confirmedDigest(claim):null;
+  const serialize=state=>JSON.stringify(confirmed?{...state,confirmed_sha256:confirmed}:state);
+  const save=state=>db.prepare('UPDATE matrix_recordings SET organized=?,updated_at=?'+mine).bind(serialize(state),Date.now(),...ids).run();
   const release=()=>db.prepare('UPDATE matrix_recordings SET error=?,updated_at=?'+mine).bind(READY,Date.now(),...ids).run();
   let progress=null;
   try {progress=JSON.parse(claim.organized||'null');} catch {progress=null;}
@@ -639,7 +644,7 @@ async function finishLong(db,request,env,origin,owner,row,segments,transcript,he
     if(!result.done)await release();
     else await systemWrite(db,store=>store.queue(`UPDATE matrix_recordings SET status='done',error=NULL,organized=?,
       title=CASE WHEN title IS NULL OR title='' THEN ? ELSE title END,updated_at=?`+mine,
-    JSON.stringify(result.organized),result.organized.title||null,Date.now(),...ids));
+    serialize(result.organized),result.organized.title||null,Date.now(),...ids));
   } catch(caught) {
     // 等免费额度：整条标成等待，额度回来后台接着整理。同一块连着出错三次、没有文字：停下等人点重试。别的错：放开，下次再来。
     const wait=FREE_WAITS.includes(caught?.message);
@@ -907,14 +912,16 @@ async function readSegment(env,row,seg,header,sync=false) {
   const expected=segmentHash(row,seg);
   const total=seg.bytes,{start,end}=audioRange(total,header);
   const audio=await requireAudioStore(env);
+  let digest=expected||(sync?await audio.savedDigest(seg.audio_key):null);
+  // 更早无摘要的原声不能从一个窗口推断整段摘要，完整签名读取后才可分窗核对。
+  if(sync&&!digest&&header&&end-start+1!==total)throw fail(409,'AUDIO_HASH_MISSING','原声还没有完整摘要');
   const bytes=header?await audio.window(seg.audio_key,total,start,end-start+1):await audio.get(seg.audio_key,total);
   if(!bytes.length)throw fail(404,'AUDIO_MISSING','音频还没传上来');
-  let digest=expected;
   if(sync&&(!header||bytes.length===total)) {
     // 每个签名下载请求只验这一段，不把一整课搬回同一轮 Worker。
     const hash=createHash('sha256').update(bytes).digest('hex');
-    if(bytes.length!==seg.bytes||expected&&hash!==expected)throw fail(409,'AUDIO_HASH_MISMATCH','原声与分段记录不一致');
-    if(!expected)await audio.rememberDigest(seg.audio_key,hash);
+    if(bytes.length!==seg.bytes||digest&&hash!==digest)throw fail(409,'AUDIO_HASH_MISMATCH','原声与分段记录不一致');
+    if(!digest)await audio.rememberDigest(seg.audio_key,hash);
     digest=hash;
   }
   const headers={'Content-Type':row.audio_type||'application/octet-stream','Accept-Ranges':'bytes',
@@ -1152,7 +1159,13 @@ async function claimPcm(db,env,owner) {
   const segments=await segmentsOf(db,row.id);
   const seg=segments.find(s=>s.status==='failed'&&!(pcmProgress(s)?.until>now));
   if(!seg) {
-    if(row.status==='organizing')await finishLong(db,null,env,null,owner,row,segments,row.transcript,row.duration_ms,true,{until:0});
+    const current=completedText(segments);
+    if(row.status==='organizing'&&(row.transcript!==current||confirmedDigest(row)&&!sameConfirmation(row,current))) {
+      // 封存后分段或正文变了，旧确认和半成品不能继续用。
+      await db.prepare(`UPDATE matrix_recordings SET status='failed',error=?,organized=NULL,transcript=?,updated_at=?
+        WHERE id=? AND user_id=? AND deleted_at IS NULL AND status='organizing' AND attempts IS ?
+        AND transcript IS ? AND organized IS ?`).bind(current?SPARSE:NO_SPEECH,current,Date.now(),row.id,owner,row.attempts,row.transcript,row.organized).run();
+    } else if(row.status==='organizing')await finishLong(db,null,env,null,owner,row,segments,row.transcript,row.duration_ms,true,{until:0});
     else await summarizeSegments(db,null,env,null,owner,row,true,{segments,write:apply=>systemWrite(db,apply),seal:true});
     return json({action:'progress'});
   }
@@ -1160,7 +1173,13 @@ async function claimPcm(db,env,owner) {
     await blockPcm(db,owner,row.id,seg,row.version);
     return json({action:'progress'});
   }
-  const digest=segmentHash(row,seg);
+  const digest=segmentHash(row,seg)||await (await requireAudioStore(env)).savedDigest(seg.audio_key);
+  if(!digest) {
+    // 不签发无法核验的任务，也不让旧段消耗三次领取或挡住其余任务。
+    await db.prepare(`UPDATE matrix_recordings SET error=?,updated_at=? WHERE id=? AND user_id=? AND status='failed'
+      AND deleted_at IS NULL AND version IS ? AND error IS ?`).bind(LECTURE_TRANSCRIBE_RETRY,Date.now(),row.id,owner,row.version,row.error).run();
+    return json({action:'progress'});
+  }
   const state={...(pcmProgress(seg)||{job:jobVersion(seg),hashes:[]}),version:row.version,lease:crypto.randomUUID(),until:now+LEASE_MS,busy:false};
   const result=await db.prepare(`UPDATE matrix_recording_segments SET model=?,attempts=attempts+1,updated_at=?
     WHERE recording_id=? AND seq=? AND audio_key=? AND status='failed' AND attempts=? AND model IS ? AND ${eligibleOwner}`)
@@ -1286,6 +1305,7 @@ export async function handleRecordings(db,request,route,env,origin) {
     if(row) {
       if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
       if(request.headers.get('content-length')&&request.headers.get('content-length')!=='0')throw fail(400,'VALIDATION_ERROR','结束录音不需要正文');
+      if(!freeReady(env)&&confirmedDigest(row))return longStep(finishReceipt({row,segments:[]},false));
       const saved=await finishLong(db,request,env,origin,owner,row,[],row.transcript,row.duration_ms,true);
       return longStep(finishReceipt(saved,false));
     }
@@ -1328,6 +1348,14 @@ export async function handleRecordings(db,request,route,env,origin) {
     const legacy=row.mode==='note'&&row.status==='done'&&!row.note_entry_id&&row.transcript;
     if(row.status==='done'&&!legacy)return json(view(row,loaded.segments,true));
     if(!legacy&&![SAVE_NOTE,SPARSE,PARTIAL].includes(row.error))throw fail(409,'NOT_READY','这条录音没有待确认的文字');
+    if(row.mode==='long') {
+      await confirmLong(db,owner,row,loaded.segments,'organizing',READY);
+      // 普通确认只封存。已核实的签名任务稍后接手，隔离执行器可按既有同步协议立即完成。
+      const saved=freeReady(env)&&request.headers.get('prefer')!=='respond-async'
+        ?await finishLong(db,request,env,origin,owner,row,loaded.segments,row.transcript,row.duration_ms,true)
+        :await load(db,owner,row.id);
+      return json(view(saved.row,saved.segments,true));
+    }
     const saved=await summarizeSegments(db,request,env,origin,owner,row,true,{confirm:true});
     return json(view(saved.row,saved.segments,true));
   }

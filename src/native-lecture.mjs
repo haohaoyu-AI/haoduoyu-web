@@ -1,7 +1,7 @@
 // 官方绑定没有逐次强制免费与计费时长上限。普通绑定即使打开变量也只保留原声。
 // 真实调用只接受独立签名任务，并逐次核对 Workers Free。隔离回归仍可注入本地执行器。
 // 只有安卓原生长录音协议拿更高的分段上限；没有安卓头的旧页面重试时也保留这个标记。
-import {signedWork,verifiedWorkersFree} from './recording-free-plan.mjs';
+import {authorizationCurrent,signedWork,verifiedWorkersFree} from './recording-free-plan.mjs';
 import {createHash} from 'node:crypto';
 import {fail} from './security.mjs';
 import {formatStamp,stampsIn} from './recording-organize.mjs';
@@ -90,9 +90,10 @@ async function freeRun(db,env,model,input,estimate,retry) {
   let ticket=await reserve(db,estimate);
   if(!ticket)throw fail(429,'FREE_TOMORROW',FREE_TOMORROW);
   // 领票和真正调用之间跨过了北京时间早上 8 点（UTC 零点）：这张票记在旧的一天，退掉，按新的一天重领。
-  while(budgetId(Date.now())!==ticket.id) {
+  while(budgetId(Date.now())!==ticket.id||signedWork(env)&&!authorizationCurrent(env)) {
     await db.prepare(`UPDATE matrix_audit SET detail_json=json_set(detail_json,'$.used',json_extract(detail_json,'$.used')-?,
       '$.calls',json_extract(detail_json,'$.calls')-1) WHERE id=?`).bind(ticket.est,ticket.id).run();
+    if(signedWork(env)&&!await verifiedWorkersFree(env))throw fail(429,'FREE_WAIT',FREE_WAIT);
     ticket=await reserve(db,estimate);
     if(!ticket)throw fail(429,'FREE_TOMORROW',FREE_TOMORROW);
   }
