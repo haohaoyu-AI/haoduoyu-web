@@ -1,11 +1,11 @@
 // 网站登录（Cloudflare 变量 LOGIN_REQUIRED=1 时生效）。
 // 2026-12-17：网站原来谁打开都能看能改（公开模式），有人闯了进来。从此 /api/v1 下的东西都要先认人，网站只有一个主人。
-// 做法：这里先认人——主人的登录 cookie、后台程序的专用钥匙、录音搬运和日记小标题的签名、归档同步密钥——认出来以后
+// 做法：这里先认人——主人的登录 cookie、后台程序的专用钥匙、录音搬运和日记小标题的签名、归档同步接口自己的密钥——认出来以后
 // 照旧按原来的「工作台」规矩往下走，后面各个接口一行不用改。浏览器的 cookie 核对完就摘掉（后面当工作台请求，和以前一样），
 // 只有老的管理员接口和自带 X-CSRF-Token 的请求（美服备份）留着 cookie。认不出来的一律 401 LOGIN_REQUIRED。
 import {randomBytes} from 'node:crypto';
 import {hashPassword,verifyPassword,validatePassword} from '../shared/auth.mjs';
-import {fail,digest,csrfFor,now,bodyFor,requireOrigin,equalSecret,sessionCookie,throttleLogin,recordLoginFailure} from './security.mjs';
+import {fail,digest,csrfFor,now,bodyFor,requireOrigin,sessionCookie,throttleLogin,recordLoginFailure} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
 import {internalRequests} from './lib/internal-requests.mjs';
 import {loginFailureDelay,rejectLogin} from './lib/login-backoff.mjs';
@@ -28,15 +28,47 @@ function selfAuthenticated(route,request) {
   if(route==='/recording-sync'||route.startsWith('/recording-sync/'))return true;
   return route.startsWith('/diary-titles/')&&(request.headers.has('signature-input')||request.headers.has('signature'));
 }
-// 后台钥匙各自能开的接口。钥匙长这样：hdys_ 加 64 位十六进制（和老的 hdy_ 凭证分开，老凭证的流程一点不碰）；
+// 后台钥匙各自能开的接口：按每个调用方实际用到的方法和路径一条条列出来，没列的一律不开（新接口默认也不开）。
+// 永久删除、改规则、管钥匙这些只给主人。钥匙长这样：hdys_ 加 64 位十六进制（和老的 hdy_ 凭证分开，老凭证的流程一点不碰）；
 // 是 matrix_api_keys 里的一行，permissions_json 为 ["service:<种类>"]，库里只存哈希。
+const UUID_PART='[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
+const one=(pattern,...methods)=>({pattern:new RegExp('^'+pattern.replaceAll(':id',UUID_PART)+'$'),methods});
+const allowed=rules=>(route,method)=>method==='GET'&&route==='/auth/me'||rules.some(rule=>rule.methods.includes(method)&&rule.pattern.test(route));
+// 两个机器人都要的 AI 日报：读列表（没有按编号读的接口，改之前要从列表拿 content_hash）、建自己那条、改自己那条；不删、不读修订记录。
+const REPORTS=[one('/ai-reports','GET'),one('/ai-reports/:id','PUT','PATCH')];
 const SERVICES={
-  // 小小鱼、二哈写作：内容复盘、AI 日报、工作提醒。
-  bots:(route,method)=>/^\/(?:review|ai-reports|work-reminders)(?:\/|$)/.test(route)||method==='GET'&&route==='/auth/me',
+  // 小小鱼（Grok）：内容复盘的 V字 数据（读、录对标样本、存草稿、录发布、认回、阅读快照、文章备注、套路标签、改文章、
+  // 每周日的周报），AI 日报，「待拍板」里自己那个方框。
+  xiaoxiaoyu:allowed([...REPORTS,
+    one('/review(?:/.*)?','GET'),
+    one('/review/benchmark-articles/:id','PUT','PATCH'),
+    one('/review/reports/:id','PUT','PATCH'),
+    one('/review/drafts','POST'),one('/review/publications','POST'),one('/review/publications/reconcile','POST'),
+    one('/review/articles/:id','PATCH'),
+    one('/review/snapshots:batch','PUT'),
+    one('/review/notes/:id','PUT','PATCH'),
+    one('/review/ai/tags','PUT'),
+    one('/work-reminders','GET'),one('/work-reminders/:id','PUT')]),
+  // 二哈写作（Claude）：AI 日报，「AI 日报 → 周报」（读同一周那份、新建、改）。
+  erha:allowed([...REPORTS,one('/review/reports','GET'),one('/review/reports/:id','GET','PUT','PATCH')]),
   // 美国服务器：每天备份，出问题时记一条待办。
-  server:(route,method)=>method==='GET'&&(route==='/backup'||route==='/auth/me')||method==='POST'&&route==='/todos',
+  server:allowed([one('/backup','GET'),one('/todos','POST')]),
+  // 东京每天放日记的工具：放完核对一篇（只读这一篇，不碰同步数据和录音）。
+  diary:allowed([one('/drive-archive/diaries/[^/]+','GET')]),
+  // 美国服务器上每天往 Drive 抄的两个任务（日记归档读当天碎碎念和评分；工作台镜像读碎碎念、AI 日报、备忘、待办、提醒）：只读。
+  archive:allowed([one('/note-entries','GET'),one('/note-entries/month','GET'),one('/daily-scores','GET'),one('/ai-reports','GET'),
+    one('/memos','GET'),one('/memos/notes/[^/]+','GET'),one('/todos','GET'),one('/work-reminders','GET')]),
 };
 export const SERVICE_KINDS=Object.freeze(Object.keys(SERVICES));
+// 以前在设置页建的老 API 凭证（hdy_，按运营账号给读或写）：只开原本就按账号范围核对的那几个文章、数据接口。
+// 碎碎念、备忘录、提醒、日记、归档这些接口不核对账号范围，老凭证一律不开。读要有 read，写要有 write。
+const LEGACY_READ=/^\/(?:accounts|account-profiles|article-reconciliation|articles(?:\/[^/]+)?|due-reviews|observations|daily-metrics|dashboard|overview)$/;
+const LEGACY_WRITE=(route,method)=>method==='POST'&&/^\/(?:articles|observations|daily-metrics)$/.test(route)||
+  method==='PUT'&&/^\/articles\/[^/]+$/.test(route)||method==='PATCH'&&route==='/articles';
+function legacyAllowed(route,method,permissions) {
+  if(method==='GET')return permissions.includes('read')&&LEGACY_READ.test(route);
+  return permissions.includes('write')&&LEGACY_WRITE(route,method);
+}
 
 function without(request,...names) {
   const headers=new Headers(request.headers);
@@ -87,19 +119,15 @@ export async function admit(db,request,route,env,origin) {
   if(internalRequests.has(request)||selfAuthenticated(route,request))return pass(request);
   const method=request.method,authorization=request.headers.get('authorization');
   if(authorization!==null) {
-    const sync=env.DRIVE_ARCHIVE_SYNC_TOKEN;
-    // 东京每天放日记的工具读归档时带同步密钥（只读）。
-    if(method==='GET'&&route.startsWith('/drive-archive/')&&typeof sync==='string'&&sync.length>=32&&equalSecret(authorization,'Bearer '+sync))
-      return pass(without(request,'authorization','cookie'));
     const service=SERVICE_BEARER.exec(authorization),match=service||BEARER.exec(authorization);
     if(!match)throw fail(401,'UNAUTHORIZED','授权凭证无效');
     const [key,state]=await lookupKey(db,match[1]);
     const permissions=key?keyPermissions(key):[],kind=serviceKind(permissions);
     if(!key||Boolean(service)!==(kind!==undefined))throw fail(401,'UNAUTHORIZED','授权凭证无效或已撤销');
     if(service)return asService(db,request,route,key,state,kind,workspace);
-    // 以前在设置页建的、按账号范围的 API 凭证，照旧由后面的接口自己核对；连接器的钥匙只能开 /mcp。
-    if(permissions.includes('read')||permissions.includes('write'))return pass(request,{state});
-    throw fail(403,'FORBIDDEN','此凭证没有所需的读写权限');
+    // 以前在设置页建的、按账号范围的 API 凭证：只开那几个文章、数据接口，后面的接口照旧按账号范围核对；连接器的钥匙只能开 /mcp。
+    if(legacyAllowed(route,method,permissions))return pass(request,{state});
+    throw fail(403,'FORBIDDEN','此凭证不能用在这个接口');
   }
   const token=sessionToken(request);
   if(token) {
@@ -182,8 +210,23 @@ export async function signIn(db,request,env,origin) {
   })).response;
 }
 
-// 主人第一次设用户名和密码：东京生成一次性链接（库里只存哈希，几小时过期，用一次就作废），阿雅私下转给主人。
-// 用这个链接设好以后，以前所有设备的登录一起作废。
+// 两套改密码（设置页的新接口、旧的 PUT /auth/password）共用：同一个用户名一起计输错次数、一起等，
+// 在新旧两个入口交替输错也一样要等。
+export async function checkCurrentPassword(db,userId,password,message='当前密码不对') {
+  const user=await db.prepare('SELECT username,password_hash FROM matrix_users WHERE id=?').bind(userId).first();
+  if(!user)throw fail(401,'LOGIN_REQUIRED','请先登录');
+  await nameWait(db,user.username);
+  if(!await verifyPassword(typeof password==='string'?password:'',user.password_hash)) {
+    await nameFailure(db,user.username);
+    throw fail(403,'INVALID_CREDENTIALS',message);
+  }
+  return {...user,bucket:nameBucket(user.username)};
+}
+
+// 设置链接（东京用 .github/workflows/site-login-keys.yml 生成，库里只存哈希，几小时过期，用一次就作废），阿雅私下转给主人。
+// 两种：first 是第一次打开登录用的——生成时已经冻结了旧密码、删光旧登录和没兑换的授权码、只留主人核准的连接；
+// reset 是以后忘了密码用的，不冻结，用的时候才换掉。两种用完都一样：以前所有设备的登录作废，没兑换的授权码作废，登录限速清零。
+const PENDING_CODES=`permissions_json LIKE '["mcp-pending"%'`;
 export async function setUp(db,request,env,origin) {
   requireOrigin(request,origin);
   const input=await bodyFor(request);
@@ -197,6 +240,7 @@ export async function setUp(db,request,env,origin) {
   try {marker=JSON.parse(row?.permissions_json||'null');} catch {}
   if(!Array.isArray(marker)||marker[0]!=='owner-setup')throw fail(404,'SETUP_LINK_INVALID','设置链接无效或已经用过');
   if(!(Date.parse(marker[1])>Date.now()))throw fail(410,'SETUP_LINK_EXPIRED','设置链接已经过期');
+  const kind=marker[2]==='first'?'first':'reset';
   const owner=await ownerId(db,env),passwordHash=await hashPassword(input.password),session=randomBytes(32).toString('hex');
   return (await mutate(db,async store=>{
     if(!await store.get('SELECT id FROM api_keys WHERE id=? AND revoked_at IS NULL',row.id))throw fail(404,'SETUP_LINK_INVALID','设置链接无效或已经用过');
@@ -205,8 +249,10 @@ export async function setUp(db,request,env,origin) {
     store.queue('UPDATE users SET username=?,password_hash=? WHERE id=?',name,passwordHash,owner);store.expectChange();
     store.queue('DELETE FROM sessions WHERE user_id=?',owner);
     store.queue('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)',digest(session),owner,new Date(Date.now()+LOGIN_MS).toISOString());
-    store.queue("DELETE FROM login_attempts WHERE bucket LIKE 'login-name:%' OR bucket LIKE 'login-failure:%'");
-    store.audit('user:'+owner,'auth.setup',null,whereFrom(request));
+    store.queue(`DELETE FROM api_keys WHERE ${PENDING_CODES}`);
+    // 所有登录限速都清零（包括大家共用的那一份），设好就能马上登录。
+    store.queue('DELETE FROM login_attempts');
+    store.audit('user:'+owner,'auth.setup',null,{...whereFrom(request),kind});
     return {response:reply({username:name},200,{'Set-Cookie':sessionCookie(session,origin,LOGIN_MS)})};
   })).response;
 }
@@ -214,7 +260,9 @@ export async function setUp(db,request,env,origin) {
 // 设置页「账号与登录」用的几个接口，只给登录着的浏览器用。
 const ACCOUNT_ROUTES=new Set(['/auth/account','/auth/sign-out','/auth/sign-out-everywhere','/auth/change-password']);
 const REVOKE=/^\/auth\/connectors\/([0-9a-f-]{36})\/revoke$/;
-const CONNECTOR=`(permissions_json LIKE '["mcp"%' OR permissions_json LIKE '["service:%')`;
+// 能读写网站的：AI 连接（MCP）、后台程序钥匙、以前在设置页建的老 API 凭证。
+const CONNECTOR=`(permissions_json LIKE '["mcp"%' OR permissions_json LIKE '["service:%' OR permissions_json LIKE '["read"%' OR permissions_json LIKE '["write"%')`;
+const connectorKind=permissions=>permissions.startsWith('["mcp"')?'ai':permissions.startsWith('["service:')?'service':'key';
 export const accountRoute=route=>ACCOUNT_ROUTES.has(route)||REVOKE.test(route);
 export async function handleAccount(db,request,route,env,origin,admitted) {
   const session=admitted?.session;
@@ -229,7 +277,7 @@ export async function handleAccount(db,request,route,env,origin,admitted) {
       db.prepare(`SELECT id,name,permissions_json,created_at,last_used_at FROM matrix_api_keys WHERE revoked_at IS NULL AND ${CONNECTOR} ORDER BY created_at`),
     ]);
     return reply({username:user.results[0]?.username??'',devices:devices.results[0]?.n??0,
-      connectors:keys.results.map(row=>({id:row.id,name:row.name,kind:row.permissions_json.startsWith('["mcp"')?'ai':'service',
+      connectors:keys.results.map(row=>({id:row.id,name:row.name,kind:connectorKind(row.permissions_json),
         created_at:row.created_at,last_used_at:row.last_used_at}))});
   }
   if(method!=='POST')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
@@ -245,23 +293,17 @@ export async function handleAccount(db,request,route,env,origin,admitted) {
     return {response:reply({signed_out:true},200,cleared)};
   })).response;
   if(route==='/auth/change-password') {
-    const input=await bodyFor(request);
-    validatePassword(input.newPassword);
-    const user=await db.prepare('SELECT username,password_hash FROM matrix_users WHERE id=?').bind(session.userId).first();
-    if(!user)throw fail(401,'LOGIN_REQUIRED','请先登录');
-    await nameWait(db,user.username);
-    if(!await verifyPassword(input.currentPassword,user.password_hash)) {
-      await nameFailure(db,user.username);
-      throw fail(403,'INVALID_CREDENTIALS','当前密码不对');
-    }
-    const next=await hashPassword(input.newPassword);
+    const body=await bodyFor(request);
+    validatePassword(body.newPassword);
+    const user=await checkCurrentPassword(db,session.userId,body.currentPassword);
+    const next=await hashPassword(body.newPassword);
     return (await mutate(db,async store=>{
       const current=await store.get('SELECT password_hash FROM users WHERE id=?',session.userId);
       if(current?.password_hash!==user.password_hash)throw fail(409,'CONFLICT','密码刚被改过，请重新登录');
       store.queue('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?',next,session.userId,user.password_hash);store.expectChange();
       // 别的设备一起退出，这台留着。
       store.queue('DELETE FROM sessions WHERE user_id=? AND token_hash<>?',session.userId,session.hash);
-      store.queue('DELETE FROM login_attempts WHERE bucket=?',nameBucket(user.username));
+      store.queue('DELETE FROM login_attempts WHERE bucket=?',user.bucket);
       store.audit(actor,'auth.password_changed');
       return {response:reply({changed:true})};
     })).response;

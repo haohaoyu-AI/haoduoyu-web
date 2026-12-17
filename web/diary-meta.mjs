@@ -9,6 +9,8 @@ import {localCopies} from './core/local-first.mjs';
 import {toast} from './ui/toast.mjs';
 
 const copyKey = 'diary/meta', OTHER = '另一台设备刚改过，已显示最新', monthKey = month => 'diary/scores/' + month, KEEP_DAYS = 62;
+// 网站要登录以后，登录没了时别的日记副本都删，这一份里还没存上的分数、小标题要留着（controller.mjs）。
+export const diaryMetaCopyKey = copyKey;
 const FRESH_MS = 10 * 60000, OLD_MONTH_MS = 86400000;
 const listeners = new Set();
 let days = new Map(), owner = '', chain = Promise.resolve(), restored = null;

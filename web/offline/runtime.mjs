@@ -12,11 +12,17 @@ import {dropReadCopies} from './forget.mjs';
 import {createMemoOfflineAdapter, memoRoute} from './memos.mjs';
 import {MAX_TIMER_DELAY, retryUntil} from '../core/retry-after.mjs';
 import {answeredFromPhone, siteAnswered} from '../core/page-reads.mjs';
+import {siteLoginOfflineAllowed, siteLoginSeen} from '../core/site-login-local.mjs';
 
 export const OFFLINE_FEATURES = Object.freeze({todos: true, notes: true, memos: true, snapshotV2: true, labelsV1: true});
 const scopePattern = /^[a-f0-9]{64}$/;
 const uuidPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const networkFailure = error => error?.code === 'NETWORK_UNAVAILABLE' || error?.code === 'OFFLINE_NETWORK';
+// 网站要登录以后（这台见过要登录），网站一时出错或太忙也认不出人，和断网一样处理：只有 7 天内登录核实过的身份能先用手机里存的。
+const unverifiable = error => networkFailure(error) ||
+  siteLoginSeen() && (error?.status === 429 || error?.status >= 500 || error?.notFromSite === true);
+// 退出登录的几个接口：成功以后手机里存着的身份和副本一起删，没传完的留着。
+const SIGN_OUT_PATHS = ['/auth/logout', '/auth/sign-out', '/auth/sign-out-everywhere'];
 const fail = (message, code) => Object.assign(new Error(message), {code});
 const today = now => new Date(now() + 8 * 3600000).toISOString().slice(0, 10);
 const offlineError = () => fail('当前离线，此操作需联网；输入内容已保留。', 'OFFLINE_NETWORK');
@@ -176,7 +182,9 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
     throw fail('当前身份范围已变化，原本机内容与队列已保留，请重新打开页面。', 'OFFLINE_SCOPE_CHANGED');
   }
   const last = await cache.readIdentity().catch(() => null);
-  if (last?.scope && last.scope !== index.scope_id) await dropReadCopies(context.db, last.scope).catch(() => {});
+  // 换了范围，或者从公开时期的身份换成登录后的身份（2026-12-17）：上次那份副本不接着用，没传完的留着。
+  const sealed = Boolean(last?.identity) && (last.identity.login === true) !== (identity.login === true);
+  if (last?.scope && (last.scope !== index.scope_id || sealed)) await dropReadCopies(context.db, last.scope).catch(() => {});
   if (generation !== context.generation) throw fail('身份读取已过期。', 'OFFLINE_SCOPE_CHANGED');
   await cache.saveIdentity(identity, index.scope_id);
   if (generation !== context.generation || state.scope && state.scope !== index.scope_id) {
@@ -192,7 +200,8 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
 async function useSavedIdentity(context, id) {
   const {cache, state, emit} = context;
   const generation = context.generation, cached = state.scope ? null : await cache.readIdentity();
-  if (!state.scope && generation === context.generation && cached?.identity?.id === id && scopePattern.test(cached.scope)) {
+  if (!state.scope && generation === context.generation && cached?.identity?.id === id && scopePattern.test(cached.scope) &&
+      siteLoginOfflineAllowed(cached, context.now())) {
     state.scope = cached.scope; state.identity = safeIdentity(cached.identity); emit();
   }
   return Boolean(state.scope) && state.identity?.id === id;
@@ -212,8 +221,9 @@ async function invalidateIdentity(context, {forget = false, drop = false} = {}) 
   if (drop) await dropReadCopies(context.db).catch(() => {});
   emit();
 }
+// 网站要登录以后，公开时期存下的、太久没核实的身份不拿来解锁（core/site-login-local.mjs）。
 const savedIdentity = context => context.cache.readIdentity().then(saved =>
-  saved?.identity && scopePattern.test(saved.scope) ? saved : null, () => null);
+  saved?.identity && scopePattern.test(saved.scope) && siteLoginOfflineAllowed(saved, context.now()) ? saved : null, () => null);
 // 网站没答上来：先按手机里上次核实过的身份用着，算离线，什么也不会发出去。
 function useOffline(context, saved) {
   const {state, emit} = context;
@@ -289,9 +299,10 @@ function identityActions(context) {
         if (signedOut) context.onIdentityLost();
         throw error;
       }
-      if (!networkFailure(error)) throw error;
+      if (!unverifiable(error)) throw error;
       const cached = await cache.readIdentity();
-      if (generation !== context.generation || !cached?.identity || !scopePattern.test(cached.scope)) throw error;
+      if (generation !== context.generation || !cached?.identity || !scopePattern.test(cached.scope) ||
+          !siteLoginOfflineAllowed(cached, context.now())) throw error;
       if (liveIdentity && identityFingerprint(liveIdentity) !== identityFingerprint(cached.identity)) {
         await invalidate({drop: true}); context.onIdentityLost();
         throw fail('当前身份已变化，请联网核实后重新打开。', 'OFFLINE_SCOPE_CHANGED');
@@ -565,9 +576,9 @@ async function offlineDispatch(context, mutate, path, input = {}, readRetried = 
   const noteRoute = noteMutationRoute(path, options, features);
   if (noteRoute) return context.noteMutations.mutate(path, options, noteRoute, guard);
   if (path === '/auth/me' && method === 'GET') return options.context || options.signal ? context.authenticate(options) : identityOrSaved(context);
-  if (['/auth/login', '/auth/logout'].includes(path) && method === 'POST') {
+  if (['/auth/login', ...SIGN_OUT_PATHS].includes(path) && method === 'POST') {
     const value = await context.request(path, labelRequestOptions(path, options, features));
-    await context.invalidate({forget: true, drop: path === '/auth/logout'});
+    await context.invalidate({forget: true, drop: SIGN_OUT_PATHS.includes(path)});
     return value;
   }
   if (route) return mutate(path, options, route, guard);
@@ -868,6 +879,15 @@ export function createOfflineRuntime(options) {
 let singleton = null, initialization = null;
 const readyListeners = new Set();
 export function getOfflineRuntime() { return singleton; }
+// 网站要登录以后（2026-12-17），这台的登录没了：忘掉上次核实过的身份，手机里能从网站再读到的副本一起删；
+// 没传完的修改、草稿、冲突留着，登录回来接着传（offline/forget.mjs）。本机库还没打开过也照样清。
+export async function forgetOfflineLogin() {
+  const opened = initialization ? await initialization.catch(() => null) : null;
+  if (opened) return opened.invalidate({forget: true, drop: true});
+  const db = await openOfflineDB();
+  await createOfflineCache({db, getScope: () => null}).forgetIdentity();
+  await dropReadCopies(db);
+}
 export function captureOfflineRateLimitContext() {
   const token = singleton?.captureRateLimitContext();
   return token ? {runtime: singleton, token} : null;
@@ -906,7 +926,7 @@ export async function offlineRequest(path, options, request, onIdentity, assertA
   }
   assertActive();
   const managed = offlineReadRoute(path) || writableRoute(path, options, OFFLINE_FEATURES) || noteMutationRoute(path, options, OFFLINE_FEATURES) ||
-    ['/auth/me', '/auth/login', '/auth/logout'].includes(path);
+    ['/auth/me', '/auth/login', ...SIGN_OUT_PATHS].includes(path);
   if (!managed) return runtime.call(path, {...options, offlineGuard: assertActive});
   const {envelope = false, ...opts} = options;
   const value = await runtime.call(path, {...opts, offlineGuard: assertActive});

@@ -32,9 +32,11 @@ export function offlineReadRoute(path) {
 export function safeIdentity(value) {
   if (!value || typeof value.id !== 'string' || !value.id || typeof value.username !== 'string')
     throw new Error('身份读取不完整，未启用本机数据。');
-  return {id: value.id, username: value.username, ...(value.publicBusiness === true ? {publicBusiness: true} : {})};
+  return {id: value.id, username: value.username, ...(value.publicBusiness === true ? {publicBusiness: true} : {}),
+    ...(value.login === true ? {login: true} : {})};
 }
-export const identityFingerprint = value => JSON.stringify([value.id, value.publicBusiness === true]);
+// 网站要登录以后（2026-12-17）：登录后核实的身份和公开时期的身份算两个人，公开时期存下的不能接着当登录用。
+export const identityFingerprint = value => JSON.stringify([value.id, value.publicBusiness === true, ...(value.login === true ? ['login'] : [])]);
 function safeAccounts(value) {
   if (!Array.isArray(value)) throw new Error('账户读取不完整。');
   if (value.some(row => !row || ![0, 1].includes(row.active))) throw new Error('账户状态读取不完整。');

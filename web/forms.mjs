@@ -4,7 +4,7 @@ import { init, renderPage, renderShell } from "./controller.mjs";
 import { api, apiNetwork } from "./core/api.mjs";
 import { $, e, icon } from "./core/dom.mjs";
 import { runtime, state } from "./core/state.mjs";
-import { renderLogin, siteLoginSetupCode } from "./pages/login.mjs";
+import { renderLogin, siteLoginSetupCode, siteLoginSetupForget } from "./pages/login.mjs";
 import { siteLoginEverywhereSubmit, siteLoginPasswordSubmit, siteLoginRevokeSubmit } from "./pages/site-login-account.mjs";
 import { submitTodo } from "./pages/todos.mjs";
 import { submitTodoCount, submitTodoNote, submitTodoText } from "./pages/todo-actions.mjs";
@@ -35,7 +35,8 @@ async function siteLoginSetupSubmit({ data }) {
   try {
     await apiNetwork("/auth/setup", { method: "POST", body: { token: siteLoginSetupCode(), username: String(data.username).trim(), password: data.password } });
   } catch (error) { throw siteLoginProblem(error); }
-  // 链接用过就作废了，地址栏里也别留着。
+  // 链接用过就作废了，地址栏和内存里都别留着。
+  siteLoginSetupForget();
   history.replaceState(null, "", "/");
   await init({ freshLogin: true });
 }

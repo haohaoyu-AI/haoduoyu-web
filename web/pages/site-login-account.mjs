@@ -8,7 +8,7 @@ import { formEnd } from "../ui/components.mjs";
 import { closeModal, openModal } from "../ui/modal.mjs";
 import { toast } from "../ui/toast.mjs";
 
-const siteLoginKinds = { ai: "AI 连接", service: "后台程序" };
+const siteLoginKinds = { ai: "AI 连接", service: "后台程序", key: "老 API 凭证" };
 function siteLoginConnectorRow(row) {
   const used = row.last_used_at ? `最近用过 ${e(time(row.last_used_at))}` : "还没用过";
   return `<li class="site-login-connector"><div><strong>${e(row.name)}</strong><div class="cell-sub">${e(siteLoginKinds[row.kind] || "")} · ` +
@@ -21,7 +21,7 @@ function siteLoginAccountHtml(account) {
     `<strong>${e(account?.username || "")}</strong> · 登录着的设备 ${e(String(account?.devices ?? 0))} 台</p>` +
     `<div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出` +
     `</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div>` +
-    `<form id="site-login-password-form" class="detail-section"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码` +
+    `<form id="site-login-password-form" class="detail-section" method="post" action="/"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码` +
     `</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div>` +
     `<div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" ` +
     `name="newPassword" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位；改好后别的设备要重新登录</span></div>` +
@@ -35,7 +35,7 @@ function siteLoginAccountHtml(account) {
 async function siteLoginAccountTab(context) {
   return siteLoginAccountHtml(await api("/auth/account", { context }));
 }
-// 退出以后：忘掉手机里存的身份和日记，回登录页（controller 里的 runtime.loginLost）。
+// 退出以后：这台存着的身份和副本一起删（没传完的留着），别的标签页一起退，回登录页（controller 里的 runtime.loginLost）。
 async function siteLoginSignOut() {
   await api("/auth/sign-out", { method: "POST" });
   runtime.loginLost?.();

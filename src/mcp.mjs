@@ -72,7 +72,7 @@ function consent(params,origin,signIn=false) {
   const login=signIn?'需要先在这个浏览器里登录好多鱼工作台（<a href="/" target="_blank" rel="noopener">打开网站</a>）。'
     :'需要先在这个浏览器里用管理员账号登录（<a href="/?page=login" target="_blank" rel="noopener">登录页</a>）。';
   return page(origin,`<h1>让 ${who} 连接好多鱼工作台？</h1><p>同意后，${who} 可以以你的身份读写网站内容：碎碎念、待办、AI 汇报、复盘数据等。</p>
-<p class="muted">不能登录、改密码、管理 API 凭证或恢复备份。以后可以在${where}里撤销「${who} 连接器」。</p>
+<p class="muted">不能登录、改密码、管理 API 凭证和 AI 钥匙、看审计记录或恢复备份。以后可以在${where}里撤销「${who} 连接器」。</p>
 <form method="post" action="/oauth/authorize">${hidden}<button type="submit">同意并连接</button></form>
 <p class="muted">${login}</p>`,input.redirect_uri);
 }
@@ -232,7 +232,8 @@ async function callTool(name,args,dispatch) {
   }
   throw new Error('没有这个工具：'+name);
 }
-const BLOCKED=/^\/(auth|api-keys|backup|bootstrap|restore|import|snapshot|workbench-snapshot|integrations|review\/archive)(\/|$)/;
+// 连接器碰不到的：登录和钥匙（含网站存的 AI 服务商钥匙 ai-keys）、备份恢复、审计记录、整站快照。
+const BLOCKED=/^\/(auth|api-keys|ai-keys|audit|backup|bootstrap|restore|import|snapshot|workbench-snapshot|integrations|review\/archive)(\/|$)/;
 const HEADERS=['x-note-labels-version','x-note-labels-archive','idempotency-key'];
 /** api_request acts as the owner through a session that lives only for this one call. */
 function ownerDispatch(db,origin,handle,owner) {

@@ -2,6 +2,7 @@ import {toast} from '../ui/toast.mjs';
 import { clearArticleIndexes, resetSessionIndexes } from "./session-index-state.mjs";
 import { runtime, state } from "./state.mjs";
 import { sessionEnded } from "../pages/login.mjs";
+import { siteLoginMarkSeen } from "./site-login-local.mjs";
 import { closeModal } from "../ui/modal.mjs";
 import { assertRequestActive, backgroundRequests, isRequestAbort, pendingGet } from "./requests.mjs";
 import { withinTime } from "./local-first.mjs";
@@ -70,6 +71,8 @@ function apiFailure(path, response, payload, epoch, identity, suppressAuthRedire
   const current = epoch === runtime.sessionEpoch && identity === (state.me?.id ?? null);
   // 网站要登录以后（2026-12-17）：网站说 LOGIN_REQUIRED，就是这台设备的登录没了（退出了、过期了、在别处被退出），直接回登录页。
   const loginNeeded = response.status === 401 && payload.error?.code === "LOGIN_REQUIRED";
+  // 记下这台见过网站要登录：以后打开先等网站认出人再显示内容（core/site-login-local.mjs）。
+  if (loginNeeded) siteLoginMarkSeen();
   // The site is open to everyone: in that mode a 401 only means "owner-only", so the page stays as it is.
   const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
   if (response.status === 401 && path !== "/auth/login" && current && !suppressAuthRedirect && !ownerOnly) {

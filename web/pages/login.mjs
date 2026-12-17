@@ -19,7 +19,9 @@ const siteLoginNameInput = (id, focus) => `<input class="input" id="${id}" name=
   `required${focus ? " autofocus" : ""}>`;
 function renderLogin() {
   siteLoginLeave();
-  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}<form id="login-form" aria-label="登录">\
+  // 表单写明 post：万一脚本没接住提交，密码也只在请求正文里，不会跑进地址栏和日志。
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}<form id="login-form" aria-label="登录" \
+method="post" action="/">\
 <div class="form-field"><label for="username">用户名</label>${siteLoginNameInput("username", true)}</div><div \
 class="form-field"><label for="password">密码</label><input class="input" id="password" name="password" type="password" \
 autocomplete="current-password" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">登录 ${icon(
@@ -30,11 +32,14 @@ autocomplete="current-password" required></div><p class="form-message" role="ale
 // 链接里 # 后面那串字不会发到网站的地址里，只在提交时放进请求正文。
 let siteLoginSetupToken = "";
 const siteLoginSetupCode = () => siteLoginSetupToken;
+function siteLoginSetupForget() { siteLoginSetupToken = ""; }
 const siteLoginSetupWanted = () => new URLSearchParams(location.search).get("page") === "setup";
 function renderSiteLoginSetup() {
   siteLoginLeave();
   siteLoginSetupToken = /^#[a-f0-9]{64}$/.test(location.hash) ? location.hash.slice(1) : siteLoginSetupToken;
-  const body = siteLoginSetupToken ? `<form id="setup-form" aria-label="设置用户名和密码"><p class="hint">设一个用户名和密码，以后用它登录。</p>\
+  // 读完就从地址栏去掉，别留在浏览历史里；只在这一页的内存里记着，设好就清掉（siteLoginSetupForget）。
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  const body = siteLoginSetupToken ? `<form id="setup-form" aria-label="设置用户名和密码" method="post" action="/"><p class="hint">设一个用户名和密码，以后用它登录。</p>\
 <div class="form-field"><label for="setup-username">用户名</label>${siteLoginNameInput("setup-username", true)}</div>\
 <div class="form-field"><label for="setup-password">密码</label><input class="input" id="setup-password" name="password" type="password" \
 autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位</span></div>\
@@ -80,5 +85,6 @@ function renderInitializationError(message, onRetry, {status} = {}) {
   $("#init-retry")?.addEventListener("click", onRetry);
 }
 export {
-  renderLogin, renderInitializationError, sessionEnded, sessionStarted, renderSiteLoginSetup, siteLoginSetupWanted, siteLoginSetupCode
+  renderLogin, renderInitializationError, sessionEnded, sessionStarted, renderSiteLoginSetup, siteLoginSetupWanted, siteLoginSetupCode,
+  siteLoginSetupForget
 };

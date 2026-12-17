@@ -174,15 +174,66 @@ test('the owner sets the username and password from a one-time link that expires
   assert.deepEqual((await app.call('/api/v1/auth/account',{cookie})).data.connectors,[]);
 });
 
-test('background keys open only their own doors and can be revoked',async t=>{
+test('background keys open only the routes each caller actually uses; deleting, rules and keys stay with the owner',async t=>{
   const app=await setup(t);
-  const bots=await app.key(['service:bots'],'小小鱼'),server=await app.key(['service:server'],'美国服务器');
-  assert.equal((await app.call('/api/v1/ai-reports',{token:bots.token})).status,200);
-  assert.equal((await app.call('/api/v1/work-reminders?date=2026-12-17',{token:bots.token})).status,200);
-  assert.equal((await app.call('/api/v1/review/overview?account=V%E5%AD%97',{token:bots.token})).status,200);
-  assert.equal((await app.call('/api/v1/auth/me',{token:bots.token})).data.publicBusiness,true);
-  for(const path of ['/daily-notes','/todos?date=2026-12-17','/backup','/drive-archive/diaries','/memos','/auth/account'])
-    assert.equal((await app.call('/api/v1'+path,{token:bots.token})).status,403,path);
+  const xiao=await app.key(['service:xiaoxiaoyu'],'小小鱼'),erha=await app.key(['service:erha'],'二哈写作');
+  const server=await app.key(['service:server'],'美国服务器'),diary=await app.key(['service:diary'],'东京放日记');
+  const id=()=>randomUUID(),DENIED='这把钥匙不能用在这个接口';
+  // 总闸放过去以后，后面的接口可能因为请求体不全回 400、404，那不算总闸拦的；只看是不是总闸那句「不能用在这个接口」。
+  const gate=async(key,method,path)=>{
+    const result=await app.call('/api/v1'+path,{method,token:key.token,headers:page,...(['PUT','PATCH','POST','DELETE'].includes(method)?{body:{}}:{})});
+    return result.status===403&&result.json?.error?.message===DENIED?'denied':result.status===401?'unauthorized':'open';
+  };
+  const expect=async(key,rows)=>{
+    for(const [method,path,want] of rows)assert.equal(await gate(key,method,path),want,(key===xiao?'小小鱼 ':key===erha?'二哈 ':'')+method+' '+path);
+  };
+  await expect(xiao,[
+    ['GET','/auth/me','open'],['GET','/ai-reports','open'],['PUT','/ai-reports/'+id(),'open'],['PATCH','/ai-reports/'+id(),'open'],
+    ['GET','/review/overview?account=V%E5%AD%97','open'],['GET','/review/notes?account=V%E5%AD%97','open'],['GET','/review/ai/tags?account=V%E5%AD%97','open'],
+    ['PUT','/review/benchmark-articles/'+id(),'open'],['POST','/review/drafts','open'],['POST','/review/publications','open'],
+    ['POST','/review/publications/reconcile','open'],['PATCH','/review/articles/'+id(),'open'],['PUT','/review/snapshots:batch','open'],
+    ['PUT','/review/notes/'+id(),'open'],['PUT','/review/ai/tags','open'],['PUT','/review/reports/'+id(),'open'],
+    ['GET','/work-reminders?date=2026-12-17','open'],['PUT','/work-reminders/'+id(),'open'],
+    // 永久删除、修订记录、改规则、恢复、AI 设置、别人的东西，一律不开。
+    ['DELETE','/ai-reports/'+id(),'denied'],['GET','/ai-reports/'+id()+'/revisions','denied'],['DELETE','/review/notes/'+id(),'denied'],
+    ['DELETE','/review/benchmark-articles/'+id(),'denied'],['DELETE','/review/reports/'+id(),'denied'],['PATCH','/review/rules/r1','denied'],
+    ['PUT','/review/playbooks/2','denied'],['PUT','/review/ai/settings','denied'],['POST','/review/ai/weekly','denied'],
+    ['DELETE','/work-reminders/'+id(),'denied'],['POST','/work-reminders/'+id()+'/restore','denied'],
+    ['GET','/daily-notes','denied'],['GET','/note-entries?date=2026-12-17&category=life','denied'],['GET','/memos','denied'],
+    ['GET','/todos?date=2026-12-17','denied'],['GET','/backup','denied'],['GET','/drive-archive/diaries','denied'],['GET','/ai-keys','denied'],
+    ['GET','/auth/account','denied'],['POST','/auth/sign-out-everywhere','denied'],['GET','/api-keys','denied'],['GET','/audit','denied'],
+    ['GET','/some-future-route','denied']]);
+  await expect(erha,[
+    ['GET','/ai-reports','open'],['PUT','/ai-reports/'+id(),'open'],['PATCH','/ai-reports/'+id(),'open'],
+    ['GET','/review/reports?account=V%E5%AD%97','open'],['GET','/review/reports/'+id(),'open'],['PUT','/review/reports/'+id(),'open'],
+    ['PATCH','/review/reports/'+id(),'open'],
+    ['DELETE','/ai-reports/'+id(),'denied'],['DELETE','/review/reports/'+id(),'denied'],['GET','/review/overview?account=V%E5%AD%97','denied'],
+    ['POST','/review/drafts','denied'],['GET','/work-reminders?date=2026-12-17','denied'],['GET','/daily-notes','denied'],['GET','/backup','denied']]);
+  await expect(server,[['GET','/backup','open'],['GET','/todos?date=2026-12-17','denied'],['GET','/ai-reports','denied'],
+    ['DELETE','/todos/'+id(),'denied'],['GET','/daily-notes','denied']]);
+  await expect(diary,[['GET','/drive-archive/diaries/'+id(),'open'],['GET','/drive-archive/diaries','denied'],
+    ['GET','/drive-archive/recordings/days?from=2026-12-01&to=2026-12-17','denied'],['GET','/daily-notes','denied'],['GET','/backup','denied']]);
+  // 美国服务器的日记归档和工作台镜像：只读那几样，什么都不能写。
+  const archive=await app.key(['service:archive'],'美国服务器归档');
+  await expect(archive,[['GET','/note-entries?date=2026-12-17&category=life','open'],['GET','/note-entries/month?month=2026-12','open'],
+    ['GET','/daily-scores?date=2026-12-16','open'],['GET','/ai-reports?offset=0','open'],['GET','/memos','open'],['GET','/memos/notes/'+id(),'open'],
+    ['GET','/todos?date=2026-12-17','open'],['GET','/work-reminders?date=2026-12-17','open'],
+    ['POST','/todos','denied'],['PUT','/memos/'+id(),'denied'],['POST','/note-entries','denied'],['PUT','/daily-scores/2026-12-16','denied'],
+    ['PUT','/ai-reports/'+id(),'denied'],['GET','/backup','denied'],['GET','/daily-notes','denied'],['GET','/drive-archive/diaries','denied'],
+    ['GET','/recordings','denied'],['GET','/review/overview?account=V%E5%AD%97','denied']]);
+  const archived=await app.call('/api/v1/ai-reports?offset=0',{token:archive.token});
+  assert.equal(archived.status,200);assert.equal(archived.data.items.length,0);
+  // 真写一条：二哈的 AI 日报照旧能建、能改，小小鱼读得到；删不了。
+  const report=id(),put=await app.call('/api/v1/ai-reports/'+report,{method:'PUT',token:erha.token,headers:page,
+    body:{author:'二哈',content:'2026-12-16\n合成汇报'}});
+  assert.equal(put.status,201,put.text);
+  const listed=await app.call('/api/v1/ai-reports',{token:xiao.token});
+  assert.equal(listed.status,200);assert.deepEqual(listed.data.items.map(row=>row.id),[report]);
+  const removal=await app.call('/api/v1/ai-reports/'+report,{method:'DELETE',token:xiao.token,headers:page,
+    body:{expected_hash:listed.data.items[0].content_hash,save_id:id()}});
+  assert.equal(removal.status,403);assert.equal(removal.json.error.message,DENIED);
+  assert.equal((await app.call('/api/v1/ai-reports',{token:erha.token})).data.items.length,1);
+  assert.equal((await app.call('/api/v1/auth/me',{token:xiao.token})).data.publicBusiness,true);
   const backup=await app.call('/api/v1/backup',{token:server.token});
   assert.equal(backup.status,200);
   const session=await app.signIn(),admin=await app.call('/api/v1/backup',{cookie:session,headers:{'X-CSRF-Token':'unused-on-get'}});
@@ -192,15 +243,51 @@ test('background keys open only their own doors and can be revoked',async t=>{
   const alert=await app.call('/api/v1/todos',{method:'POST',token:server.token,headers:page,body:todo('美服提醒')});
   assert.equal(alert.status,201,alert.text);
   assert.equal((await app.call('/api/v1/todos',{method:'POST',token:server.token,body:todo('没带同源标记')})).status,403);
-  assert.equal((await app.call('/api/v1/todos?date=2026-12-17',{token:server.token})).status,403);
-  assert.equal((await app.call('/api/v1/ai-reports',{token:server.token})).status,403);
   const used=await app.db.prepare('SELECT last_used_at FROM matrix_api_keys WHERE id=?').bind(server.id).first();
   assert.ok(used.last_used_at);
-  await app.db.prepare('UPDATE matrix_api_keys SET revoked_at=? WHERE id=?').bind(new Date().toISOString(),bots.id).run();
-  assert.equal((await app.call('/api/v1/ai-reports',{token:bots.token})).status,401);
-  // 设置页建的老 API 凭证照旧按自己的范围；连接器的钥匙不能直接开 /api/v1。
+  await app.db.prepare('UPDATE matrix_api_keys SET revoked_at=? WHERE id=?').bind(new Date().toISOString(),xiao.id).run();
+  assert.equal((await app.call('/api/v1/ai-reports',{token:xiao.token})).status,401);
+  // 连接器的钥匙不能直接开 /api/v1；不认识种类的后台钥匙也不行。
   const mcp=await app.key(['mcp','owner:'+app.owner],'Claude 连接器');
   assert.equal((await app.call('/api/v1/todos?date=2026-12-17',{token:mcp.token})).status,403);
+  const odd=await app.key(['service:bots'],'旧种类');
+  assert.equal((await app.call('/api/v1/ai-reports',{token:odd.token})).status,403);
+});
+
+test('old API keys made in settings only open the article and data routes they were scoped to, and can be listed and revoked',async t=>{
+  const app=await setup(t),session=await app.signIn();
+  const make=async permissions=>{
+    const token='hdy_'+randomBytes(32).toString('hex'),id=randomUUID();
+    await app.db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
+      .bind(id,'老凭证 '+permissions.join('+'),digest(token),JSON.stringify(['toutiao-haoduoyu']),JSON.stringify(permissions),new Date().toISOString()).run();
+    return {id,token};
+  };
+  const reader=await make(['read']),writer=await make(['write']),both=await make(['read','write']);
+  // 先放几条私人内容进去。
+  assert.equal((await app.call('/api/v1/todos',{method:'POST',cookie:session,headers:page,body:todo('私人待办')})).status,201);
+  const article={account_id:'toutiao-haoduoyu',title:'合成文章',url:'https://example.invalid/'+randomUUID(),published_at:'2026-12-01T00:00:00.000Z'};
+  const created=await app.call('/api/v1/articles',{method:'POST',token:writer.token,body:article});
+  assert.equal(created.status,201,created.text);
+  const read=await app.call('/api/v1/articles',{token:reader.token});
+  assert.equal(read.status,200,read.text);
+  assert.equal((await app.call('/api/v1/articles',{token:writer.token})).status,403);
+  assert.equal((await app.call('/api/v1/articles',{method:'POST',token:reader.token,body:{...article,url:'https://example.invalid/'+randomUUID()}})).status,403);
+  for(const key of [reader,writer,both]) {
+    for(const path of ['/daily-notes','/note-entries?date=2026-12-17&category=life','/memos','/work-reminders?date=2026-12-17',
+      '/drive-archive/diaries','/drive-archive/recordings/days?from=2026-12-01&to=2026-12-17','/todos?date=2026-12-17','/daily-scores/2026-12-16',
+      '/ai-reports','/review/overview?account=V%E5%AD%97','/backup','/audit','/ai-keys','/auth/account','/recordings','/workbench-snapshot']) {
+      const result=await app.call('/api/v1'+path,{token:key.token});
+      assert.equal(result.status,403,path);assert.doesNotMatch(result.text,/私人待办/);
+    }
+    for(const [method,path] of [['POST','/todos'],['PUT','/memos/'+randomUUID()],['POST','/note-entries'],['PUT','/daily-scores/2026-12-16'],
+      ['PUT','/ai-reports/'+randomUUID()]])
+      assert.equal((await app.call('/api/v1'+path,{method,token:key.token,headers:page,body:{}})).status,403,method+' '+path);
+  }
+  // 设置 → 账号里能看到、能撤销。
+  const account=await app.call('/api/v1/auth/account',{cookie:session});
+  assert.deepEqual(account.data.connectors.map(row=>row.kind),['key','key','key']);
+  assert.equal((await app.call(`/api/v1/auth/connectors/${reader.id}/revoke`,{method:'POST',cookie:session,headers:page})).status,200);
+  assert.equal((await app.call('/api/v1/articles',{token:reader.token})).status,401);
 });
 
 test('the US backup can keep its old password login until it switches to its key',async t=>{
@@ -220,9 +307,12 @@ test('archive sync, signed services and the diary tool keep working without a lo
   assert.equal((await app.call('/api/v1/drive-archive/sync?kind=diary',{headers:{Authorization:'Bearer '+sync}})).status,200);
   const refused=await app.call('/api/v1/drive-archive/sync?kind=diary');
   assert.equal(refused.status,401);assert.equal(refused.json.error.code,'UNAUTHORIZED');
-  // 每天放日记的工具读归档时带同步密钥。
-  assert.equal((await app.call('/api/v1/drive-archive/diaries',{headers:{Authorization:'Bearer '+sync}})).status,200);
+  // 同步密钥只开同步接口：拿它读日记、读录音都不行（东京放日记的工具核对那一篇改用自己的 diary 钥匙）。
+  for(const path of ['/drive-archive/diaries','/drive-archive/diaries/2026-12-16','/drive-archive/recordings/days?from=2026-12-01&to=2026-12-17'])
+    assert.equal((await app.call('/api/v1'+path,{headers:{Authorization:'Bearer '+sync}})).status,401,path);
   assert.equal((await app.call('/api/v1/drive-archive/diaries',{headers:{Authorization:'Bearer '+'b'.repeat(64)}})).status,401);
+  const diary=await app.key(['service:diary'],'东京放日记');
+  assert.notEqual((await app.call('/api/v1/drive-archive/diaries/2026-12-16',{token:diary.token})).status,401);
   assert.equal((await app.call('/api/v1/drive-archive/sync?kind=diary',{method:'DELETE',headers:{Authorization:'Bearer '+sync}})).status,404);
   // 录音搬运、日记小标题的签名由接口自己核对：没签名就是接口自己的 401，而不是要登录。
   const signed=await app.call('/api/v1/recording-sync/pending');
@@ -235,13 +325,20 @@ test('AI connectors still work behind the login, are listed in settings and can 
   const app=await setup(t),session=await app.signIn();
   const created=await app.call('/api/v1/todos',{method:'POST',cookie:session,headers:page,body:todo('连接器能看到')});
   assert.equal(created.status,201);
-  const connector=await app.key(['mcp','owner:'+app.owner],'Claude 连接器'),service=await app.key(['service:bots'],'二哈写作');
+  const connector=await app.key(['mcp','owner:'+app.owner],'Claude 连接器'),service=await app.key(['service:erha'],'二哈写作');
   await app.key(['mcp-pending','x','y',new Date().toISOString(),app.owner],'Claude 连接器（等待确认）');
   const tool=(name,args={})=>app.call('/mcp',{method:'POST',token:connector.token,body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}});
   const listed=await tool('list_todos',{date:'2026-12-17'});
   assert.equal(listed.status,200);assert.match(listed.json.result.content[0].text,/连接器能看到/);
   const notes=await tool('api_request',{method:'GET',path:'/daily-notes?date=2026-12-17'});
   assert.equal(notes.json.result.isError,undefined,notes.text);
+  // 网站存的 AI 服务商钥匙、审计记录、登录和钥匙管理，连接器一律碰不到；主人自己在网站上照旧能管。
+  for(const [method,path] of [['GET','/ai-keys'],['POST','/ai-keys'],['DELETE','/ai-keys/'+randomUUID()],['GET','/audit'],['GET','/api-keys'],
+    ['POST','/auth/sign-out-everywhere'],['GET','/auth/account'],['GET','/backup']]) {
+    const blocked=await tool('api_request',{method,path,...(method==='POST'?{body:{}}:{})});
+    assert.equal(blocked.json.result.isError,true,method+' '+path);
+  }
+  assert.equal((await app.call('/api/v1/ai-keys',{cookie:session})).status,200);
   assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_sessions WHERE expires_at<?").bind(new Date(Date.now()+86400000).toISOString()).first()).n,0);
   const account=await app.call('/api/v1/auth/account',{cookie:session});
   assert.deepEqual(account.data.connectors.map(row=>[row.name,row.kind]).sort(),[['Claude 连接器','ai'],['二哈写作','service']]);
@@ -270,41 +367,146 @@ test('approving a new AI connection needs the owner signed in on this site',asyn
 });
 
 test('the manual key workflow writes rows the login gate accepts, and checks its inputs first',async t=>{
-  const {plan}=await import('../.github/scripts/site-login-keys.mjs');
+  const {plan,SCOPES}=await import('../.github/scripts/site-login-keys.mjs');
+  const {SERVICE_KINDS}=await import('../src/site-login.mjs');
+  assert.deepEqual([...SCOPES],[...SERVICE_KINDS]);
   const app=await setup(t);
   const run=async input=>{for(const {sql,params} of plan(input).statements)await app.db.prepare(sql).bind(...params).run();};
-  // 主人设置链接：发新的，旧的作废；新的能用。
+  // 以后忘了密码（reset）：发新的，旧的作废；新的能用；不冻结，用之前旧密码照旧能登录。
   const first=randomBytes(32).toString('hex'),second=randomBytes(32).toString('hex'),password='Synthetic-setup-pass-2026';
-  await run({action:'setup',sha256:digest(first),hours:'6'});
-  await run({action:'setup',sha256:digest(second),hours:'6'});
+  await run({action:'reset',sha256:digest(first),hours:'6'});
+  await run({action:'reset',sha256:digest(second),hours:'6'});
+  assert.equal((await app.call('/api/v1/auth/login',{method:'POST',body:{username:USERNAME,password:PASSWORD}})).status,200);
   const redeem=token=>app.call('/api/v1/auth/setup',{method:'POST',body:{token,username:'haoduoyu',password}});
   assert.equal((await redeem(first)).json.error.code,'SETUP_LINK_INVALID');
   assert.equal((await redeem(second)).status,200);
-  // 后台钥匙：只开自己的门；撤销以后不能用。
+  // 后台钥匙：每种只开自己的门；撤销以后不能用。
+  for(const scope of SCOPES) {
+    const key='hdys_'+randomBytes(32).toString('hex');
+    await run({action:'service',sha256:digest(key),scope,name:'合成 '+scope});
+    assert.equal((await app.call('/api/v1/auth/me',{token:key})).status,200,scope);
+    assert.equal((await app.call('/api/v1/daily-notes',{token:key})).status,403,scope);
+  }
   const key='hdys_'+randomBytes(32).toString('hex');
-  await run({action:'service',sha256:digest(key),scope:'bots',name:'小小鱼'});
+  await run({action:'service',sha256:digest(key),scope:'erha',name:'二哈写作'});
   assert.equal((await app.call('/api/v1/ai-reports',{token:key})).status,200);
-  assert.equal((await app.call('/api/v1/daily-notes',{token:key})).status,403);
-  const {id}=await app.db.prepare("SELECT id FROM matrix_api_keys WHERE permissions_json='[\"service:bots\"]'").first();
+  const {id}=await app.db.prepare("SELECT id FROM matrix_api_keys WHERE token_hash=?").bind(digest(key)).first();
   await run({action:'revoke',id});
   assert.equal((await app.call('/api/v1/ai-reports',{token:key})).status,401);
-  const audit=(await app.db.prepare("SELECT action FROM matrix_audit WHERE actor='ops:site-login-keys' ORDER BY created_at,rowid").all()).results;
-  assert.deepEqual(audit.map(row=>row.action),['auth.setup_link_created','auth.setup_link_created','api_key.created','api_key.revoked']);
+  const audit=(await app.db.prepare("SELECT action,detail_json FROM matrix_audit WHERE actor='ops:site-login-keys' ORDER BY created_at,rowid").all()).results;
+  assert.deepEqual(audit.map(row=>row.action),['auth.setup_link_created','auth.setup_link_created',...SCOPES.map(()=>'api_key.created'),
+    'api_key.created','api_key.revoked']);
+  assert.equal(JSON.parse(audit[0].detail_json).kind,'reset');
   // 输入不对就不发请求。
-  for(const [input,code] of [[{action:'setup',sha256:'hdy_x'},'TOKEN_SHA256'],[{action:'setup',sha256:'a'.repeat(64),hours:'48'},'HOURS'],
-    [{action:'service',sha256:'a'.repeat(64),scope:'admin',name:'x'},'SCOPE'],[{action:'service',sha256:'a'.repeat(64),scope:'bots',name:' '},'NAME'],
-    [{action:'revoke',id:'1 OR 1=1'},'KEY_ID'],[{action:'drop'},'ACTION']])
+  for(const [input,code] of [[{action:'reset',sha256:'hdy_x'},'TOKEN_SHA256'],[{action:'reset',sha256:'a'.repeat(64),hours:'48'},'HOURS'],
+    [{action:'first-setup',sha256:'a'.repeat(64),hours:'6'},'KEEP'],[{action:'first-setup',sha256:'a'.repeat(64),keep:'1 OR 1=1'},'KEEP'],
+    [{action:'service',sha256:'a'.repeat(64),scope:'admin',name:'x'},'SCOPE'],[{action:'service',sha256:'a'.repeat(64),scope:'bots',name:'x'},'SCOPE'],
+    [{action:'service',sha256:'a'.repeat(64),scope:'erha',name:' '},'NAME'],[{action:'revoke',id:'1 OR 1=1'},'KEY_ID'],[{action:'setup'},'ACTION'],
+    [{action:'drop'},'ACTION']])
     assert.throws(()=>plan(input),new RegExp('^Error: '+code+'$'));
+});
+
+test('first switch: freezing stops the old password, every old login and pending approvals; only the setup link and approved callers get in',async t=>{
+  const {plan}=await import('../.github/scripts/site-login-keys.mjs');
+  const app=await setup(t),open={...app.env,PUBLIC_BUSINESS_MODE:'1'};
+  delete open.LOGIN_REQUIRED;
+  // 切换前：两条来路不明的旧登录（像 11-27、12-01 那两条），能批准新的 AI 连接。
+  const login=async settings=>{
+    const result=await app.call('/api/v1/auth/login',{method:'POST',body:{username:USERNAME,password:PASSWORD},settings});
+    return {status:result.status,cookie:result.headers.get('set-cookie')?.split(';')[0]};
+  };
+  const [old1,old2]=[(await login(open)).cookie,(await login(open)).cookie];
+  const form=new URLSearchParams({response_type:'code',client_id:'claude-1',redirect_uri:'https://claude.ai/api/mcp/auth_callback',
+    code_challenge:'a'.repeat(43),code_challenge_method:'S256',state:'s'}).toString();
+  const approve=(cookie,settings=app.env)=>app.call('/oauth/authorize',{method:'POST',cookie,settings,
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form});
+  assert.equal((await approve(old1,open)).status,302);
+  const pending=await app.db.prepare("SELECT count(*) AS n FROM matrix_api_keys WHERE permissions_json LIKE '[\"mcp-pending\"%'").first();
+  assert.equal(pending.n,1);
+  const mine=await app.key(['mcp','owner:'+app.owner],'Claude 连接器'),stranger=await app.key(['mcp','owner:'+app.owner],'不认识的连接器');
+  const xiao=await app.key(['service:xiaoxiaoyu'],'小小鱼');
+  const legacy='hdy_'+randomBytes(32).toString('hex');
+  await app.db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
+    .bind(randomUUID(),'老凭证',digest(legacy),JSON.stringify(['toutiao-haoduoyu']),'["read","write"]',new Date().toISOString()).run();
+  // 冻结（总闸还没开，公开模式照旧）：
+  const token=randomBytes(32).toString('hex'),password='Synthetic-setup-pass-2026';
+  const frozen=plan({action:'first-setup',sha256:digest(token),hours:'6',keep:mine.id});
+  for(const {sql,params,expect} of frozen.statements) {
+    const result=await app.db.prepare(sql).bind(...params).run();
+    if(expect!==undefined)assert.equal(result.meta.changes,expect,sql);
+  }
+  for(const settings of [open,app.env]) {
+    assert.equal((await login(settings)).status,401);
+    for(const cookie of [old1,old2])assert.notEqual((await app.call('/api/v1/backup',{cookie,settings})).status,200);
+    assert.match((await approve(old2,settings)).text,/需要/);
+  }
+  assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_sessions').first()).n,0);
+  assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_api_keys WHERE permissions_json LIKE '[\"mcp-pending\"%'").first()).n,0);
+  // 设置链接要等总闸打开。
+  const early=await app.call('/api/v1/auth/setup',{method:'POST',settings:open,body:{token,username:'haoduoyu',password}});
+  assert.equal(early.json.error.code,'LOGIN_NOT_ON');
+  // 总闸打开、主人还没设好：没人能登录；主人核准的连接和后台钥匙照旧能用，其余作废。
+  const tool=key=>app.call('/mcp',{method:'POST',token:key.token,body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'list_todos',arguments:{}}}});
+  assert.equal((await tool(mine)).status,200);
+  assert.equal((await tool(stranger)).status,401);
+  assert.equal((await app.call('/api/v1/articles',{token:legacy})).status,401);
+  assert.equal((await app.call('/api/v1/ai-reports',{token:xiao.token})).status,200);
+  assert.equal((await app.call('/api/v1/auth/me')).status,401);
+  // 主人用链接设好：马上进得去，旧密码仍然不行，链接作废。
+  const done=await app.call('/api/v1/auth/setup',{method:'POST',body:{token,username:'haoduoyu',password}});
+  assert.equal(done.status,200,done.text);
+  assert.equal((await app.call('/api/v1/auth/me',{cookie:done.headers.get('set-cookie').split(';')[0]})).data.login,true);
+  assert.equal((await app.call('/api/v1/auth/login',{method:'POST',body:{username:USERNAME,password:PASSWORD}})).status,401);
+  assert.equal((await app.call('/api/v1/auth/login',{method:'POST',body:{username:'haoduoyu',password}})).status,200);
+  assert.equal((await app.call('/api/v1/auth/setup',{method:'POST',body:{token,username:'haoduoyu',password}})).json.error.code,'SETUP_LINK_INVALID');
+  const audit=(await app.db.prepare("SELECT action,detail_json FROM matrix_audit WHERE action IN ('auth.first_setup_frozen','auth.setup') ORDER BY created_at,rowid").all()).results;
+  assert.deepEqual(audit.map(row=>row.action),['auth.first_setup_frozen','auth.setup']);
+  assert.equal(JSON.parse(audit[0].detail_json).kept_connectors,1);assert.equal(JSON.parse(audit[1].detail_json).kind,'first');
+});
+
+test('wrong current passwords count together on the old and new change-password routes; setup still works after the shared login quota runs out',async t=>{
+  const app=await setup(t),open={...app.env,PUBLIC_BUSINESS_MODE:'1'};
+  delete open.LOGIN_REQUIRED;
+  const old=await app.call('/api/v1/auth/login',{method:'POST',body:{username:USERNAME,password:PASSWORD},settings:open});
+  const oldCookie=old.headers.get('set-cookie').split(';')[0],csrf=old.data.csrfToken;
+  const session=await app.signIn(),next='New-synthetic-password-2026';
+  const viaOld=currentPassword=>app.call('/api/v1/auth/password',{method:'PUT',cookie:oldCookie,settings:open,headers:{'X-CSRF-Token':csrf},
+    body:{currentPassword,newPassword:next}});
+  const viaNew=currentPassword=>app.call('/api/v1/auth/change-password',{method:'POST',cookie:session,headers:page,body:{currentPassword,newPassword:next}});
+  // 新旧两个入口交替输错：第 6 次起要等，不管走哪个入口。
+  for(let i=0;i<5;i++)assert.equal((await (i%2?viaNew:viaOld)('Wrong-current-password-'+i)).status,403,String(i));
+  for(const attempt of [viaOld,viaNew]) {
+    const waiting=await attempt('Wrong-again-password');
+    assert.equal(waiting.status,429);assert.ok(Number(waiting.headers.get('retry-after'))>=1);
+  }
+  // 连对的也要等，等过了再改；老接口请求和回答的格式不变。
+  assert.equal((await viaOld(PASSWORD)).status,429);
+  await app.db.prepare("UPDATE matrix_login_attempts SET window_start=window_start-60000 WHERE bucket LIKE 'login-name:%'").run();
+  const changed=await viaOld(PASSWORD);
+  assert.equal(changed.status,200,changed.text);assert.deepEqual(changed.data,{changed:true,login_required:true});
+  assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_login_attempts WHERE bucket LIKE 'login-name:%'").first()).n,0);
+  // 大家共用的登录额度被人耗光：登录要等，用设置链接照样能设、设好马上能登录。
+  await app.db.prepare('INSERT OR REPLACE INTO matrix_login_attempts(bucket,attempts,window_start) VALUES(?,?,?)')
+    .bind('ip:'+digest('shared-unverified-edge'),500,Date.now()).run();
+  assert.equal((await app.call('/api/v1/auth/login',{method:'POST',body:{username:USERNAME,password:next}})).status,429);
+  const token=randomBytes(32).toString('hex'),password='Synthetic-setup-pass-2026';
+  await app.db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
+    .bind(randomUUID(),'主人设置链接',digest(token),'[]',JSON.stringify(['owner-setup',new Date(Date.now()+3600000).toISOString(),'reset']),
+      new Date().toISOString()).run();
+  const done=await app.call('/api/v1/auth/setup',{method:'POST',body:{token,username:'haoduoyu',password}});
+  assert.equal(done.status,200,done.text);
+  assert.equal((await app.call('/api/v1/auth/login',{method:'POST',body:{username:'haoduoyu',password}})).status,200);
 });
 
 test('before the login switch is on, background keys already work, so each program can move to its key first',async t=>{
   const app=await setup(t),open={...app.env,PUBLIC_BUSINESS_MODE:'1'};
   delete open.LOGIN_REQUIRED;
   const call=(path,options={})=>app.call(path,{...options,settings:open});
-  const bots=await app.key(['service:bots'],'小小鱼'),server=await app.key(['service:server'],'美国服务器');
+  const bots=await app.key(['service:xiaoxiaoyu'],'小小鱼'),server=await app.key(['service:server'],'美国服务器');
   assert.equal((await call('/api/v1/ai-reports',{token:bots.token})).status,200);
   assert.equal((await call('/api/v1/review/overview?account=V%E5%AD%97',{token:bots.token})).status,200);
   assert.equal((await call('/api/v1/daily-notes',{token:bots.token})).status,403);
+  assert.equal((await call('/api/v1/ai-reports/'+randomUUID(),{method:'DELETE',token:bots.token,headers:page,body:{}})).status,403);
   const backup=await call('/api/v1/backup',{token:server.token});
   assert.equal(backup.status,200);assert.ok(backup.data.data.tables);
   const alert=await call('/api/v1/todos',{method:'POST',token:server.token,headers:page,body:todo('美服提醒')});

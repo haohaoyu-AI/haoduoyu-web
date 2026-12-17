@@ -49,7 +49,7 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
-import {loginRequired,admit,admitService,signIn,setUp,accountRoute,handleAccount,ownerId} from './site-login.mjs';
+import {loginRequired,admit,admitService,signIn,setUp,accountRoute,handleAccount,ownerId,checkCurrentPassword} from './site-login.mjs';
 
 const prefix='/api/v1';
 const revalidatedStatic=new Set(['/app.js','/style.css','/memos.css','/favicon.svg','/openapi.json','/sw.js']);
@@ -191,11 +191,11 @@ async function protectedWrite(db,request,route,env,origin,trace,publicActor=null
   })).response;
   const input=request.method==='DELETE'&&/^\/api-keys\/[^/]+$/.test(route)?{}:await bodyFor(request);
   if(articleWriting(request.method,route))validateArticleInputComplexity(input);
-  let passwordProof,newHash;
+  let passwordProof,newHash,passwordBucket;
   if(route==='/auth/password'&&request.method==='PUT') {
     requireAdmin(first);
-    passwordProof=(await storeFor(db).get('SELECT password_hash FROM users WHERE id=?',first.id))?.password_hash;
-    if(!await verifyPassword(input.currentPassword,passwordProof)) throw fail(403,'INVALID_CREDENTIALS','当前密码错误');
+    // 和设置页的新改密码共用输错次数和等待（site-login.mjs），这个老接口的请求和回答格式不变。
+    ({password_hash:passwordProof,bucket:passwordBucket}=await checkCurrentPassword(db,first.id,input.currentPassword,'当前密码错误'));
     newHash=await hashPassword(input.newPassword);
   }
   const key=request.headers.get('idempotency-key');
@@ -210,7 +210,8 @@ async function protectedWrite(db,request,route,env,origin,trace,publicActor=null
       const current=await store.get('SELECT password_hash FROM users WHERE id=?',actor.id);
       if(current?.password_hash!==passwordProof) throw fail(409,'CONFLICT','密码已修改，请重新登录');
       store.queue('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?',newHash,actor.id,passwordProof);store.expectChange();
-      store.queue('DELETE FROM sessions WHERE user_id=?',actor.id);store.audit(actor.actor,'auth.password_changed');
+      store.queue('DELETE FROM sessions WHERE user_id=?',actor.id);store.queue('DELETE FROM login_attempts WHERE bucket=?',passwordBucket);
+      store.audit(actor.actor,'auth.password_changed');
       return {actor,response:json({changed:true,login_required:true},200,{'Set-Cookie':sessionCookie('',origin)})};
     }
     if(route==='/api-keys'&&method==='POST') {

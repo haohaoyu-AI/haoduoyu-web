@@ -15,12 +15,14 @@ import { siteLoginAccountTab } from "./pages/site-login-account.mjs";
 import { loadTodos, paintTodos, renderTodos, syncTodosPage, todosSyncBusy } from "./pages/todos.mjs";
 import { loadTodoPreferences } from "./pages/todo-preferences.mjs";
 import { renderDailyNotes, notesTabs } from "./pages/daily-notes.mjs";
-import { getOfflineRuntime, useSavedOfflineIdentity } from "./offline/runtime.mjs";
+import { forgetOfflineLogin, getOfflineRuntime, useSavedOfflineIdentity } from "./offline/runtime.mjs";
 import { refreshFutureTodos } from "./pages/unscheduled-todos.mjs";
 import { hasFloatingNoteDraft, loadDailyNotes, notesSyncBusy, paintDailyNotesPage } from "./daily-notes-controller.mjs";
 import { diaryShell, diarySessionReady, mountDiary, refreshDiary } from "./diary-controller.mjs";
 import { allowBook, forgetBook } from "./diary-book.mjs";
-import { withinTime } from "./core/local-first.mjs";
+import { localCopies, withinTime } from "./core/local-first.mjs";
+import { siteLoginListenTabs, siteLoginMarkSeen, siteLoginSeen, siteLoginTellTabs } from "./core/site-login-local.mjs";
+import { diaryMetaCopyKey } from "./diary-meta.mjs";
 import { forgetSession, rememberSession, sameIdentity, savedSession } from "./core/saved-session.mjs";
 import { skeleton } from "./ui/components.mjs";
 import { replacePageContent, stopPageEntry } from "./ui/entry.mjs";
@@ -420,6 +422,8 @@ function loadRecordingFlag(initEpoch) {
 const localFirstPages = ["diary", "todos", "notes", "review"], pagesByScope = ["todos", "notes"];
 const openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
 function openFromPhone(freshLogin) {
+  // 网站要登录以后（这台见过要登录）：先等网站认出是谁再显示内容，不按手机里存的先画（core/site-login-local.mjs）。
+  if (siteLoginSeen()) return null;
   const saved = freshLogin ? null : savedSession(), page = openingPage();
   if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
   // 录音开关也还没问到：按「待确认」算，这几秒里说的话照样先在手机里留一份原声。
@@ -482,16 +486,35 @@ function savedViews() {
     return [];
   }
 }
-// 登录没了（退出、过期、在别处被退出）：忘掉手机里存的身份和日记，回登录页。改了密码、撤销了连接，就重画当前这页。
-runtime.loginLost = () => {
-  forgetSession(); void forgetBook();
+// 登录没了（退出、过期、在别处被退出）：先把页面清空，等手机里存的身份和副本删完再回登录页；没传完的修改、草稿、冲突留着，
+// 日记还没存上的分数和小标题也留着（diary-meta.mjs）。页面画过内容的，告诉别的标签页一起退，再整页重新打开，内存里的也不留。
+async function siteLoginForgetLocal() {
+  forgetSession();
+  const meta = await localCopies.get(diaryMetaCopyKey).catch(() => null);
+  await forgetBook().catch(() => {});
+  if (Array.isArray(meta?.waits) && meta.waits.length)
+    await localCopies.put(diaryMetaCopyKey, {who: meta.who, items: [], waits: meta.waits}).catch(() => {});
+  await forgetOfflineLogin().catch(() => {});
+}
+runtime.loginLost = async ({fromTab = false} = {}) => {
+  const painted = Boolean(document.getElementById("page-content"));
   state.me = null; closeModal();
-  renderLogin();
+  if (painted) $("#app").innerHTML = "";
+  await siteLoginForgetLocal();
+  if (painted && !fromTab) siteLoginTellTabs();
+  if (painted) location.replace("/");
+  else renderLogin();
 };
+// 改了密码、撤销了连接，就重画当前这页。
 runtime.loginRefresh = () => { if (state.me) void renderPage(); };
 async function init({ freshLogin = false } = {}) {
   // 主人第一次设用户名密码的那一页，不用先问「我是谁」。
   if (siteLoginSetupWanted()) { renderSiteLoginSetup(); return; }
+  // 同一浏览器里别的标签页退出了：这页画着内容的也一起退。
+  if (!runtime.siteLoginTabsHeard) {
+    runtime.siteLoginTabsHeard = true;
+    siteLoginListenTabs(() => { if (document.getElementById("page-content")) void runtime.loginLost?.({fromTab: true}); });
+  }
   resetSessionIndexes();
   const initEpoch = runtime.sessionEpoch;
   runtime.booting = runtime.identityLost = null;
@@ -510,7 +533,14 @@ async function init({ freshLogin = false } = {}) {
     // 开关查询不挡住首屏。手机用本账号上次核准的录音权限，后台重新核对；直接打开日记地址时才等它。
     const flags = loadRecordingFlag(initEpoch);
     sessionStarted();
-    if (me.publicBusiness && new URLSearchParams(location.search).get("page") === "login") {
+    if (me.login === true) siteLoginMarkSeen();
+    const loginPage = new URLSearchParams(location.search).get("page") === "login";
+    if (loginPage && me.login === true) {
+      // 网站要登录以后已经登录好了，还开着旧的管理员登录地址（收藏的 ?page=login）：去掉它，直接进工作台。
+      const here = new URL(location.href);
+      here.searchParams.delete("page");
+      history.replaceState(null, "", here.pathname + here.search + here.hash);
+    } else if (me.publicBusiness && loginPage) {
       renderLogin();
       return;
     }
@@ -555,7 +585,8 @@ async function init({ freshLogin = false } = {}) {
     if (initEpoch !== runtime.sessionEpoch || err.staleSession || isRequestAbort(err)) return;
     // 手机里存的是另一个人的：忘掉那份，按核实出来的身份重新打开。
     if (early && err.code === "OFFLINE_SCOPE_CHANGED") { forgetSession(); return init(); }
-    if (err.status === 401 && !err.offlineScopeFailure) { forgetSession(); void forgetBook(); renderLogin(); }
+    // 没登录：手机里存的身份、副本删完再画登录框（没传完的留着，见 siteLoginForgetLocal）。
+    if (err.status === 401 && !err.offlineScopeFailure) { await siteLoginForgetLocal(); if (initEpoch === runtime.sessionEpoch) renderLogin(); }
     else {
       // 还没画出来就打不开：别留着「已经是谁」，免得后台当成页面开着。
       if (early && !early.shown) state.me = null;
