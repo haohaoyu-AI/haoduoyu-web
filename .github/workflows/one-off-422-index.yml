@@ -1,0 +1,57 @@
+name: Temporary reviewed 422 index only
+on:
+  push:
+    branches: [ops/one-off-422-index]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: haoduoyu-cloudflare-production
+  cancel-in-progress: false
+jobs:
+  execute:
+    if: github.repository == 'haohaoyu-AI/haoduoyu-web' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: cloudflare-production
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: ./.github/actions/gitleaks
+      - name: Check main, identity freeze, reviewed publisher and prior runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/one-off/verify.mjs
+      - name: Before any schema change verify D1 and encrypt the recovery bookmark
+        id: before
+        env:
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CF_WORKER: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node .github/one-off/index.mjs bookmark
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: saved
+        with:
+          name: sealed-bookmark-${{ github.run_id }}
+          path: ${{ runner.temp }}/bookmark.enc
+          if-no-files-found: error
+          retention-days: 1
+      - name: Check authority again after saving the bookmark
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/one-off/verify.mjs
+      - name: Execute the single approved index operation
+        env:
+          ARTIFACT_ID: ${{ steps.saved.outputs.artifact-id }}
+          EVIDENCE: ${{ steps.before.outputs.evidence }}
+          SEALED: ${{ steps.before.outputs.sealed }}
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CF_WORKER: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: node .github/one-off/index.mjs index
