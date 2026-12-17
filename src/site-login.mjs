@@ -135,8 +135,10 @@ export async function admit(db,request,route,env,origin) {
     const [session,state]=await firstRows(db,[db.prepare(
       'SELECT s.user_id,s.expires_at FROM matrix_sessions s JOIN matrix_users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?')
       .bind(hash,now()),controlRead(db)]);
-    const owner=configuredOwner(env);
-    if(session&&(!owner||session.user_id===owner)) {
+    // 没配主人且有多个用户时不能放行任意登录。摘掉 cookie 前也要核对备忘录的独立归属。
+    if(session&&session.user_id===(configuredOwner(env)||await ownerId(db,env))) {
+      if(/^\/memos(?:\/|$)/.test(route)&&env.MEMOS_OWNER_ID?.toLowerCase()!==session.user_id)
+        throw fail(403,'FORBIDDEN','此登录身份无权查看');
       const renew=Date.parse(session.expires_at)<Date.now()+LOGIN_MS-RENEW_MS;
       if(renew)await db.prepare('UPDATE matrix_sessions SET expires_at=? WHERE token_hash=? AND expires_at>?')
         .bind(new Date(Date.now()+LOGIN_MS).toISOString(),hash,now()).run();
@@ -190,8 +192,7 @@ export async function signIn(db,request,env,origin) {
   const bucket=await throttleLogin(db,name,request,env);
   const user=await storeFor(db).get('SELECT * FROM users WHERE username=?',name);
   const valid=await verifyPassword(input.password,user?.password_hash||DUMMY_HASH);
-  const owner=configuredOwner(env);
-  if(!user||!valid||owner&&user.id!==owner) {
+  if(!user||!valid||user.id!==(configuredOwner(env)||await ownerId(db,env))) {
     await nameFailure(db,name);
     await recordLoginFailure(db,bucket);
     throw fail(401,'INVALID_CREDENTIALS','用户名或密码不对');

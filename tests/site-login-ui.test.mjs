@@ -344,4 +344,15 @@ test('password forms say post, and the setup link leaves the address bar as soon
   const account = setup.run('siteLoginAccountHtml({username:"haoduoyu",devices:1,connectors:[{id:"x",name:"老凭证",kind:"key"}]})');
   assert.match(account, /<form id="site-login-password-form" class="detail-section" method="post" action="\/">/);
   assert.match(account, /老 API 凭证/);
+  const loginHtml = app.nodes.get('#app').innerHTML, setupHtml = setup.nodes.get('#app').innerHTML;
+  const legacy = app.run('state.me={username:"synthetic"}; renderSecurity()');
+  for (const html of [loginHtml, setupHtml]) assert.match(html, /name="username" autocomplete="username"/);
+  for (const html of [loginHtml, account, legacy]) {
+    assert.match(html, /autocomplete="current-password"/);
+    assert.doesNotMatch(html, /<input[^>]*autocomplete="current-password"[^>]*minlength/);
+  }
+  for (const html of [setupHtml, account, legacy]) {
+    assert.equal(html.match(/autocomplete="new-password" minlength="11"/g)?.length, 2);
+    assert.match(html, /至少 11 位/);
+  }
 });

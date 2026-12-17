@@ -41,6 +41,17 @@ async function setup(t) {
 const page={'X-Public-Business':'1'};
 const todo=text=>({id:randomUUID(),date:'2026-12-17',text});
 
+test('bootstrap rejects 10 characters, accepts 11 and keeps 12-character passwords usable',async t=>{
+  for(const length of [11,12]) {
+    const app=await fixture(t,{bootstrap:false});
+    const create=password=>app.request('/api/v1/bootstrap',{method:'POST',token:app.bootstrapSecret,body:{username:USERNAME,password}});
+    assert.equal((await create('x'.repeat(10))).json.error.code,'INVALID_PASSWORD');
+    const password='x'.repeat(length);
+    assert.equal((await create(password)).status,201);
+    await app.login(password);
+  }
+});
+
 test('without a login nothing under /api/v1 opens, reads included; the page shell still loads',async t=>{
   const app=await setup(t);
   for(const path of ['/auth/me','/todos?date=2026-12-17','/daily-notes','/note-entries?date=2026-12-17&category=life','/memos',
@@ -125,10 +136,10 @@ test('settings can sign out this device, change the password and sign out everyw
   assert.equal(out.status,200);assert.match(out.headers.get('set-cookie'),/^matrix_session=; .*Max-Age=0/);
   assert.equal((await app.call('/api/v1/auth/me',{cookie:a})).status,401);
   assert.equal((await app.call('/api/v1/auth/me',{cookie:b})).status,200);
-  const c=await app.signIn(),next='New-synthetic-password-2026';
+  const c=await app.signIn(),next='x'.repeat(11);
   const change=body=>app.call('/api/v1/auth/change-password',{method:'POST',cookie:b,headers:page,body});
   assert.equal((await change({currentPassword:'Not-the-password-2026',newPassword:next})).status,403);
-  assert.equal((await change({currentPassword:PASSWORD,newPassword:'short'})).json.error.code,'INVALID_PASSWORD');
+  assert.equal((await change({currentPassword:PASSWORD,newPassword:'x'.repeat(10)})).json.error.code,'INVALID_PASSWORD');
   assert.equal((await change({currentPassword:PASSWORD,newPassword:next})).status,200);
   // 这台留着，别的设备退出；旧密码不能用了。
   assert.equal((await app.call('/api/v1/auth/me',{cookie:b})).status,200);
@@ -150,11 +161,11 @@ test('the owner sets the username and password from a one-time link that expires
         new Date().toISOString()).run();
     return token;
   };
-  const token=await link(6),password='Synthetic-setup-pass-2026';
+  const token=await link(6),password='s'.repeat(11);
   const redeem=body=>app.call('/api/v1/auth/setup',{method:'POST',body});
   assert.equal((await redeem({token:'0'.repeat(64),username:'haoduoyu',password})).json.error.code,'SETUP_LINK_INVALID');
   assert.equal((await redeem({token,username:'x',password})).json.error.code,'INVALID_USERNAME');
-  assert.equal((await redeem({token,username:'haoduoyu',password:'short'})).json.error.code,'INVALID_PASSWORD');
+  assert.equal((await redeem({token,username:'haoduoyu',password:'x'.repeat(10)})).json.error.code,'INVALID_PASSWORD');
   assert.equal((await app.call('/api/v1/auth/setup',{method:'POST',headers:{Origin:'https://evil.test'},body:{token,username:'haoduoyu',password}})).status,403);
   const done=await redeem({token,username:'haoduoyu',password});
   assert.equal(done.status,200,done.text);assert.equal(done.data.username,'haoduoyu');
@@ -247,6 +258,7 @@ test('background keys open only the routes each caller actually uses; deleting, 
   assert.ok(used.last_used_at);
   await app.db.prepare('UPDATE matrix_api_keys SET revoked_at=? WHERE id=?').bind(new Date().toISOString(),xiao.id).run();
   assert.equal((await app.call('/api/v1/ai-reports',{token:xiao.token})).status,401);
+  assert.equal((await app.call('/api/v1/ai-reports',{token:erha.token})).status,200);
   // 连接器的钥匙不能直接开 /api/v1；不认识种类的后台钥匙也不行。
   const mcp=await app.key(['mcp','owner:'+app.owner],'Claude 连接器');
   assert.equal((await app.call('/api/v1/todos?date=2026-12-17',{token:mcp.token})).status,403);
@@ -288,6 +300,35 @@ test('old API keys made in settings only open the article and data routes they w
   assert.deepEqual(account.data.connectors.map(row=>row.kind),['key','key','key']);
   assert.equal((await app.call(`/api/v1/auth/connectors/${reader.id}/revoke`,{method:'POST',cookie:session,headers:page})).status,200);
   assert.equal((await app.call('/api/v1/articles',{token:reader.token})).status,401);
+});
+
+test('login gate preserves owner and server score receipts and restricts archive to approved reads',async t=>{
+  const app=await setup(t),cookie=await app.signIn(),save_id=randomUUID();
+  const server=await app.key(['service:server']),archive=await app.key(['service:archive']);
+  const score=await app.call('/api/v1/daily-scores/2026-12-16',{method:'PUT',cookie,headers:page,body:{score:4,version:0,save_id}});
+  assert.equal(score.status,200,score.text);
+  const read='/api/v1/daily-scores?date=2026-12-16';
+  assert.equal((await app.call(read,{token:archive.token})).data.score,4);
+  assert.equal((await app.call(read,{token:server.token})).status,403);
+  assert.equal((await app.call('/api/v1/backup',{token:archive.token})).status,403);
+  for(const auth of [{cookie},{token:server.token}]) {
+    const backup=await app.call('/api/v1/backup',auth);
+    assert.equal(backup.status,200);
+    const tables=backup.data.data.tables;
+    assert.equal(tables.daily_scores[0].score,4);
+    assert.ok(tables.idempotency.some(row=>row.key==='daily-scores:'+save_id));
+  }
+  const other=randomUUID(),token=randomBytes(32).toString('hex');
+  await app.db.prepare('INSERT INTO matrix_users(id,username,password_hash,created_at) SELECT ?,?,password_hash,created_at FROM matrix_users LIMIT 1')
+    .bind(other,'other-'+other).run();
+  await app.db.prepare('INSERT INTO matrix_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
+    .bind(digest(token),other,new Date(Date.now()+86400000).toISOString()).run();
+  const foreign={cookie:'matrix_session='+token};
+  for(const path of [read,'/api/v1/note-entries/dates','/api/v1/memos','/api/v1/work-reminders','/api/v1/backup'])
+    assert.equal((await app.call(path,foreign)).status,401,path);
+  assert.equal((await app.call('/api/v1/memos',{cookie,settings:{...app.env,MEMOS_OWNER_ID:other}})).status,403);
+  const unconfigured={...app.env,DAILY_NOTES_OWNER_ID:undefined,PUBLIC_BUSINESS_USER_ID:undefined};
+  assert.equal((await app.call('/api/v1/memos',{...foreign,settings:unconfigured})).status,503);
 });
 
 test('the US backup can keep its old password login until it switches to its key',async t=>{
@@ -373,11 +414,12 @@ test('the manual key workflow writes rows the login gate accepts, and checks its
   const app=await setup(t);
   const run=async input=>{for(const {sql,params} of plan(input).statements)await app.db.prepare(sql).bind(...params).run();};
   // 以后忘了密码（reset）：发新的，旧的作废；新的能用；不冻结，用之前旧密码照旧能登录。
-  const first=randomBytes(32).toString('hex'),second=randomBytes(32).toString('hex'),password='Synthetic-setup-pass-2026';
+  const first=randomBytes(32).toString('hex'),second=randomBytes(32).toString('hex'),password='s'.repeat(11);
   await run({action:'reset',sha256:digest(first),hours:'6'});
   await run({action:'reset',sha256:digest(second),hours:'6'});
   assert.equal((await app.call('/api/v1/auth/login',{method:'POST',body:{username:USERNAME,password:PASSWORD}})).status,200);
-  const redeem=token=>app.call('/api/v1/auth/setup',{method:'POST',body:{token,username:'haoduoyu',password}});
+  const redeem=(token,value=password)=>app.call('/api/v1/auth/setup',{method:'POST',body:{token,username:'haoduoyu',password:value}});
+  assert.equal((await redeem(second,'s'.repeat(10))).json.error.code,'INVALID_PASSWORD');
   assert.equal((await redeem(first)).json.error.code,'SETUP_LINK_INVALID');
   assert.equal((await redeem(second)).status,200);
   // 后台钥匙：每种只开自己的门；撤销以后不能用。
@@ -429,7 +471,7 @@ test('first switch: freezing stops the old password, every old login and pending
   await app.db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
     .bind(randomUUID(),'老凭证',digest(legacy),JSON.stringify(['toutiao-haoduoyu']),'["read","write"]',new Date().toISOString()).run();
   // 冻结（总闸还没开，公开模式照旧）：
-  const token=randomBytes(32).toString('hex'),password='Synthetic-setup-pass-2026';
+  const token=randomBytes(32).toString('hex'),password='s'.repeat(11);
   const frozen=plan({action:'first-setup',sha256:digest(token),hours:'6',keep:mine.id});
   for(const {sql,params,expect} of frozen.statements) {
     const result=await app.db.prepare(sql).bind(...params).run();
@@ -453,6 +495,8 @@ test('first switch: freezing stops the old password, every old login and pending
   assert.equal((await app.call('/api/v1/ai-reports',{token:xiao.token})).status,200);
   assert.equal((await app.call('/api/v1/auth/me')).status,401);
   // 主人用链接设好：马上进得去，旧密码仍然不行，链接作废。
+  const short=await app.call('/api/v1/auth/setup',{method:'POST',body:{token,username:'haoduoyu',password:'s'.repeat(10)}});
+  assert.equal(short.json.error.code,'INVALID_PASSWORD');
   const done=await app.call('/api/v1/auth/setup',{method:'POST',body:{token,username:'haoduoyu',password}});
   assert.equal(done.status,200,done.text);
   assert.equal((await app.call('/api/v1/auth/me',{cookie:done.headers.get('set-cookie').split(';')[0]})).data.login,true);
@@ -469,9 +513,10 @@ test('wrong current passwords count together on the old and new change-password 
   delete open.LOGIN_REQUIRED;
   const old=await app.call('/api/v1/auth/login',{method:'POST',body:{username:USERNAME,password:PASSWORD},settings:open});
   const oldCookie=old.headers.get('set-cookie').split(';')[0],csrf=old.data.csrfToken;
-  const session=await app.signIn(),next='New-synthetic-password-2026';
-  const viaOld=currentPassword=>app.call('/api/v1/auth/password',{method:'PUT',cookie:oldCookie,settings:open,headers:{'X-CSRF-Token':csrf},
-    body:{currentPassword,newPassword:next}});
+  const session=await app.signIn(),next='x'.repeat(11);
+  const viaOld=(currentPassword,newPassword=next)=>app.call('/api/v1/auth/password',{method:'PUT',cookie:oldCookie,settings:open,headers:{'X-CSRF-Token':csrf},
+    body:{currentPassword,newPassword}});
+  assert.equal((await viaOld(PASSWORD,'x'.repeat(10))).json.error.code,'INVALID_PASSWORD');
   const viaNew=currentPassword=>app.call('/api/v1/auth/change-password',{method:'POST',cookie:session,headers:page,body:{currentPassword,newPassword:next}});
   // 新旧两个入口交替输错：第 6 次起要等，不管走哪个入口。
   for(let i=0;i<5;i++)assert.equal((await (i%2?viaNew:viaOld)('Wrong-current-password-'+i)).status,403,String(i));

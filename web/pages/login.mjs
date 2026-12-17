@@ -1,3 +1,4 @@
+import { MIN_PASSWORD_LENGTH } from "../../shared/password-length.mjs";
 import { unbindLecture } from '../native-lecture.mjs';
 import { $, e, icon } from "../core/dom.mjs";
 import { resetSessionIndexes } from "../core/session-index-state.mjs";
@@ -45,9 +46,9 @@ function renderSiteLoginSetup() {
   const body = siteLoginSetupToken ? `<form id="setup-form" aria-label="设置用户名和密码" method="post" action="/"><p class="hint">设一个用户名和密码，以后用它登录。</p>\
 <div class="form-field"><label for="setup-username">用户名</label>${siteLoginNameInput("setup-username", true)}</div>\
 <div class="form-field"><label for="setup-password">密码</label><input class="input" id="setup-password" name="password" type="password" \
-autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位</span></div>\
+autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required><span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位</span></div>\
 <div class="form-field"><label for="setup-confirm">再输一次</label><input class="input" id="setup-confirm" name="confirm" type="password" \
-autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p>\
+autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" role="alert"></p>\
 <button class="btn primary" type="submit">设好，进入 ${icon("arrow", 15)}</button></form>`
     : `<p role="alert">这个设置链接不完整。请把收到的链接整个复制到浏览器里打开。</p>`;
   $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}${body}</section></main>`;

@@ -1,3 +1,4 @@
+import { MIN_PASSWORD_LENGTH } from "../shared/password-length.mjs";
 import {submitUnscheduledTodo} from "./pages/unscheduled-todos.mjs";
 import { isRequestAbort } from "./core/requests.mjs";
 import { init, renderPage, renderShell } from "./controller.mjs";
@@ -30,7 +31,7 @@ async function submitLoginForm({ data }) {
 }
 async function siteLoginSetupSubmit({ data }) {
   if (String(data.password) !== String(data.confirm)) throw new Error("两次输入的密码不一样");
-  if (String(data.password).length < 12) throw new Error("密码至少 12 位");
+  if (String(data.password).length < MIN_PASSWORD_LENGTH) throw new Error(`密码至少 ${MIN_PASSWORD_LENGTH} 位`);
   // 直接发给网站，不经过本机离线那层：那层第一次用时会先问「我是谁」，没登录就会把设置表单换成登录框。
   try {
     await apiNetwork("/auth/setup", { method: "POST", body: { token: siteLoginSetupCode(), username: String(data.username).trim(), password: data.password } });
@@ -85,6 +86,7 @@ async function submitRevokeForm({ form }) {
 }
 async function submitPasswordForm({ form, data }) {
   if (data.newPassword !== data.confirmPassword) throw new Error("两次输入的新密码不一致。");
+  if (String(data.newPassword).length < MIN_PASSWORD_LENGTH) throw new Error(`新密码至少 ${MIN_PASSWORD_LENGTH} 位`);
   await api("/auth/password", { method: "PUT", body: { currentPassword: data.currentPassword, newPassword: data.newPassword } });
   form.reset();
   toast("密码已更新，请使用新密码登录。");

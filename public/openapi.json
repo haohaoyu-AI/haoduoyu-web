@@ -18741,7 +18741,7 @@
             "type": "string",
             "format": "password",
             "writeOnly": true,
-            "minLength": 12,
+            "minLength": 11,
             "maxLength": 256
           }
         },

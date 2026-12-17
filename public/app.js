@@ -587,6 +587,14 @@ var init_session_index_state = __esm({
   }
 });
 
+// shared/password-length.mjs
+var MIN_PASSWORD_LENGTH;
+var init_password_length = __esm({
+  "shared/password-length.mjs"() {
+    MIN_PASSWORD_LENGTH = 11;
+  }
+});
+
 // web/native-lecture.mjs
 function hasLectureBridge() {
   return typeof window !== "undefined" && window.HaoduoyuApp?.nativeLecture === true && typeof window.HaoduoyuVoicePort?.postMessage === "function";
@@ -1194,7 +1202,7 @@ function renderSiteLoginSetup() {
   siteLoginLeave();
   siteLoginSetupToken = /^#[a-f0-9]{64}$/.test(location.hash) ? location.hash.slice(1) : siteLoginSetupToken;
   if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-  const body4 = siteLoginSetupToken ? `<form id="setup-form" aria-label="设置用户名和密码" method="post" action="/"><p class="hint">设一个用户名和密码，以后用它登录。</p><div class="form-field"><label for="setup-username">用户名</label>${siteLoginNameInput("setup-username", true)}</div><div class="form-field"><label for="setup-password">密码</label><input class="input" id="setup-password" name="password" type="password" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位</span></div><div class="form-field"><label for="setup-confirm">再输一次</label><input class="input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">设好，进入 ${icon("arrow", 15)}</button></form>` : `<p role="alert">这个设置链接不完整。请把收到的链接整个复制到浏览器里打开。</p>`;
+  const body4 = siteLoginSetupToken ? `<form id="setup-form" aria-label="设置用户名和密码" method="post" action="/"><p class="hint">设一个用户名和密码，以后用它登录。</p><div class="form-field"><label for="setup-username">用户名</label>${siteLoginNameInput("setup-username", true)}</div><div class="form-field"><label for="setup-password">密码</label><input class="input" id="setup-password" name="password" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required><span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位</span></div><div class="form-field"><label for="setup-confirm">再输一次</label><input class="input" id="setup-confirm" name="confirm" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" role="alert"></p><button class="btn primary" type="submit">设好，进入 ${icon("arrow", 15)}</button></form>` : `<p role="alert">这个设置链接不完整。请把收到的链接整个复制到浏览器里打开。</p>`;
   $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}${body4}</section></main>`;
   siteLoginVeil(false);
 }
@@ -1238,6 +1246,7 @@ function renderInitializationError(message2, onRetry, { status } = {}) {
 var siteLoginBrand, siteLoginNameInput, siteLoginSetupToken, siteLoginSetupCode, siteLoginSetupWanted, SESSION_RETRY;
 var init_login = __esm({
   "web/pages/login.mjs"() {
+    init_password_length();
     init_native_lecture();
     init_dom();
     init_session_index_state();
@@ -9522,7 +9531,7 @@ function auditLabel(action) {
 }
 function renderSecurity() {
   const logoutSection = state.me && !state.me.publicBusiness ? `<div class="detail-section security-logout"><h3>工作台会话</h3><p class="hint">退出当前账号登录状态。</p><button class="btn" type="button" data-action="logout">${icon("logout", 14)}退出登录</button></div>` : "";
-  return `<section class="card panel security-panel"><h2>登录与安全</h2><p class="muted security-context">当前登录：${e(state.me.username)}</p><form id="password-form"><div class="form-field"><label for="current-password">当前密码</label><input class="input" type="password" id="current-password" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="new-password">新密码</label><input class="input" type="password" id="new-password" name="newPassword" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位</span></div><div class="form-field field-spaced"><label for="confirm-password">再次输入新密码</label><input class="input" type="password" id="confirm-password" name="confirmPassword" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">更新密码</button></div></form><div class="detail-section"><h3>数据导出</h3><a class="btn" href="/api/v1/export" download>${icon("download", 14)}导出发布记录 CSV</a></div>${logoutSection}</section>`;
+  return `<section class="card panel security-panel"><h2>登录与安全</h2><p class="muted security-context">当前登录：${e(state.me.username)}</p><form id="password-form" method="post" action="/"><div class="form-field"><label for="current-password">当前密码</label><input class="input" type="password" id="current-password" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="new-password">新密码</label><input class="input" type="password" id="new-password" name="newPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required><span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位</span></div><div class="form-field field-spaced"><label for="confirm-password">再次输入新密码</label><input class="input" type="password" id="confirm-password" name="confirmPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">更新密码</button></div></form><div class="detail-section"><h3>数据导出</h3><a class="btn" href="/api/v1/export" download>${icon("download", 14)}导出发布记录 CSV</a></div>${logoutSection}</section>`;
 }
 function renderAudit(audit, keys2 = []) {
   const actors = [...new Set(audit.map((r) => r.actor))], groups = [];
@@ -9586,6 +9595,7 @@ function keyModal() {
 }
 var init_settings = __esm({
   "web/pages/settings.mjs"() {
+    init_password_length();
     init_constants();
     init_dom();
     init_format();
@@ -9604,7 +9614,7 @@ function siteLoginConnectorRow(row) {
 }
 function siteLoginAccountHtml(account3) {
   const connectors = Array.isArray(account3?.connectors) ? account3.connectors : [];
-  return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：<strong>${e(account3?.username || "")}</strong> · 登录着的设备 ${e(String(account3?.devices ?? 0))} 台</p><div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div><form id="site-login-password-form" class="detail-section" method="post" action="/"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" name="newPassword" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位；改好后别的设备要重新登录</span></div><div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="12" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section><section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
+  return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：<strong>${e(account3?.username || "")}</strong> · 登录着的设备 ${e(String(account3?.devices ?? 0))} 台</p><div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div><form id="site-login-password-form" class="detail-section" method="post" action="/"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" name="newPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required><span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位；改好后别的设备要重新登录</span></div><div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section><section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
 }
 async function siteLoginAccountTab(context) {
   return siteLoginAccountHtml(await api("/auth/account", { context }));
@@ -9632,7 +9642,7 @@ async function siteLoginRevokeSubmit({ form }) {
 }
 async function siteLoginPasswordSubmit({ form, data: data3 }) {
   if (String(data3.newPassword) !== String(data3.confirmPassword)) throw new Error("两次输入的新密码不一样");
-  if (String(data3.newPassword).length < 12) throw new Error("新密码至少 12 位");
+  if (String(data3.newPassword).length < MIN_PASSWORD_LENGTH) throw new Error(`新密码至少 ${MIN_PASSWORD_LENGTH} 位`);
   await api("/auth/change-password", { method: "POST", body: { currentPassword: data3.currentPassword, newPassword: data3.newPassword } });
   form.reset();
   toast("密码改好了，别的设备已退出。");
@@ -9641,6 +9651,7 @@ async function siteLoginPasswordSubmit({ form, data: data3 }) {
 var siteLoginKinds;
 var init_site_login_account = __esm({
   "web/pages/site-login-account.mjs"() {
+    init_password_length();
     init_api();
     init_dom();
     init_format();
@@ -30382,6 +30393,7 @@ var actions = {
 };
 
 // web/forms.mjs
+init_password_length();
 init_unscheduled_todos();
 init_requests();
 init_controller();
@@ -30415,7 +30427,7 @@ async function submitLoginForm({ data: data3 }) {
 }
 async function siteLoginSetupSubmit({ data: data3 }) {
   if (String(data3.password) !== String(data3.confirm)) throw new Error("两次输入的密码不一样");
-  if (String(data3.password).length < 12) throw new Error("密码至少 12 位");
+  if (String(data3.password).length < MIN_PASSWORD_LENGTH) throw new Error(`密码至少 ${MIN_PASSWORD_LENGTH} 位`);
   try {
     await apiNetwork("/auth/setup", { method: "POST", body: { token: siteLoginSetupCode(), username: String(data3.username).trim(), password: data3.password } });
   } catch (error2) {
@@ -30477,6 +30489,7 @@ async function submitRevokeForm({ form }) {
 }
 async function submitPasswordForm({ form, data: data3 }) {
   if (data3.newPassword !== data3.confirmPassword) throw new Error("两次输入的新密码不一致。");
+  if (String(data3.newPassword).length < MIN_PASSWORD_LENGTH) throw new Error(`新密码至少 ${MIN_PASSWORD_LENGTH} 位`);
   await api("/auth/password", { method: "PUT", body: { currentPassword: data3.currentPassword, newPassword: data3.newPassword } });
   form.reset();
   toast("密码已更新，请使用新密码登录。");

@@ -113,13 +113,18 @@ test('one shared time module preserves original behavior for boundary and seeded
   t.diagnostic(`${values.length} stamp inputs; ${shifts.length} shifts per adapter; ${ranges.length} ranges; ${arrays.length} arrays against three original median expressions`);
 });
 
-test('dead auth exports are removed while every live declaration and safety option remains identical', async () => {
+test('auth only lowers the new password minimum, preserving hashing, verification and safety options', async () => {
   const before = old('shared/auth.mjs'), after = await source('shared/auth.mjs');
   const current = await import('../shared/auth.mjs');
   for (const name of ['createUser', 'sessionCookie', 'authenticate', 'createSession', 'audit']) assert.equal(Object.hasOwn(current, name), false, name);
-  for (const name of ['digest', 'csrfFor', 'validatePassword', 'hashPassword', 'verifyPassword', 'checkOrigin', 'checkCsrf', 'options', 'scrypt']) {
+  for (const name of ['digest', 'csrfFor', 'hashPassword', 'verifyPassword', 'checkOrigin', 'checkCsrf', 'options', 'scrypt']) {
     assert.equal(declaration(after, name), declaration(before, name), name + ' exact unchanged live declaration');
   }
+  for (const length of [10, 257]) {
+    assert.throws(() => current.validatePassword('x'.repeat(length)), {code: 'INVALID_PASSWORD'});
+  }
+  for (const length of [11, 12, 256]) current.validatePassword('x'.repeat(length));
+  assert.throws(() => current.validatePassword(Array(11)), {code: 'INVALID_PASSWORD'});
   const imports = parseWeb(after).body.filter(node => node.type === 'ImportDeclaration');
   assert.equal(imports.flatMap(node => node.specifiers).some(node => node.imported?.name === 'randomUUID'), false);
   assert.match(await source('src/records.mjs'), /function coverageForDay\(/);

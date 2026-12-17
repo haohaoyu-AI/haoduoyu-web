@@ -1,3 +1,4 @@
+import { MIN_PASSWORD_LENGTH } from "../../shared/password-length.mjs";
 // 设置 → 安全（网站要登录以后，2026-12-17）：用户名、退出、退出所有设备、改密码，
 // 还有能读写网站的 AI 连接和后台程序，不认识的可以撤销。
 import { api } from "../core/api.mjs";
@@ -25,9 +26,11 @@ function siteLoginAccountHtml(account) {
     `<div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" ` +
     `name="currentPassword" autocomplete="current-password" required></div>` +
     `<div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" ` +
-    `name="newPassword" autocomplete="new-password" minlength="12" required><span class="hint">至少 12 位；改好后别的设备要重新登录</span></div>` +
+    `name="newPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required>` +
+    `<span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位；改好后别的设备要重新登录</span></div>` +
     `<div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" ` +
-    `id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="12" required></div><p class="form-message" ` +
+    `id="site-login-confirm" name="confirmPassword" autocomplete="new-password" ` +
+    `minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" ` +
     `role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section>` +
     `<section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` +
     (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) +
@@ -62,7 +65,7 @@ async function siteLoginRevokeSubmit({ form }) {
 }
 async function siteLoginPasswordSubmit({ form, data }) {
   if (String(data.newPassword) !== String(data.confirmPassword)) throw new Error("两次输入的新密码不一样");
-  if (String(data.newPassword).length < 12) throw new Error("新密码至少 12 位");
+  if (String(data.newPassword).length < MIN_PASSWORD_LENGTH) throw new Error(`新密码至少 ${MIN_PASSWORD_LENGTH} 位`);
   await api("/auth/change-password", { method: "POST", body: { currentPassword: data.currentPassword, newPassword: data.newPassword } });
   form.reset();
   toast("密码改好了，别的设备已退出。");
