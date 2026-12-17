@@ -11,7 +11,7 @@ import {toast} from './ui/toast.mjs';
 import {recordingLibraryHooks} from './recording-hooks.mjs';
 import {dayData, diaryList as siteSearch, inputPath, shiftDate, todayCopy, todayHit, reviewDiaryVoice} from './diary-data.mjs';
 import {bookEra, checkBook, checkVoiceDays, currentBook, hasVoiceDay, loadTexts, openBook, openTexts, openVoiceDays, rowsOfDay, rowsOfMonth,
-  searchBook, rowsOfYear, undatedRows, voiceDayList, withText} from './diary-book.mjs';
+  searchBook, rowsOfYear, undatedRows, voiceDayList, withText, withVoiceOnlyDays} from './diary-book.mjs';
 import {localCopies, localFirst} from './core/local-first.mjs';
 import {announceSlow,audioPosition,audioSource,canPlay,learnDuration,recordingMessage} from './drive-recordings.mjs';
 import {previewMs,wireSeek} from './audio-seek.mjs';
@@ -67,11 +67,13 @@ function tools(view) {
   if (!search) view.field.value = '';
 }
 const allDated = () => currentBook() ? currentBook().rows.filter(row => row.date) : [];
+// 「全部」一页一页往下翻：日记和只有录音、还没有日记的那几天（{date, voiceOnly:true}）合在一起排、一起分页、一起算总数。
+const djAllPage = view => ordered(withVoiceOnlyDays(allDated().filter(row => row.date !== view.today), view.today), view.order);
 // 这一页要用到正文的是哪几篇。
 function shownRows(view) {
   if (view.mode === 'list') {
     if (view.month === 'none') return undatedRows().slice(0,view.limit);
-    if (view.month === 'all') return ordered(allDated().filter(row => row.date !== view.today),view.order).slice(0,view.limit);
+    if (view.month === 'all') return djAllPage(view).slice(0,view.limit).filter(row => !row.voiceOnly);
     return rowsOfMonth(view.month).filter(row => row.date !== view.today);
   }
   if (view.mode !== 'day') return [];
@@ -121,9 +123,10 @@ function listItems(view, row) {
     if (inside(other.date) && !days.has(other.date))
       days.set(other.date, {date:other.date, id:'', title:'', score:null, preview:other.preview || (other.busy ? '正在转文字…' : '只有原声')});
   }
-  // 只有录音、还没有日记的那天也给一行（点进去听）。「全部」是一页一页往下翻的，不往里插。
-  if (view.month !== 'all') for (const date of voiceDayList()) if (inside(date) && !days.has(date))
-    days.set(date, {date, id:'', title:'', score:null, preview:''});
+  // 只有录音、还没有日记的那天也给一行（点进去听）。「全部」按分页里排到的补。
+  const voiceOnly = view.month === 'all' ? djAllPage(view).slice(0,view.limit).filter(row => row.voiceOnly).map(row => row.date) :
+    voiceDayList().filter(inside);
+  for (const date of voiceOnly) if (!days.has(date)) days.set(date, {date, id:'', title:'', score:null, preview:''});
   const items = [...days.values()].map(item => ({...item, title:knownTitle(item.date) ?? item.title, score:knownScore(item.date) ?? item.score ?? null,
     wait:waiting(item.date), voice:heard.has(item.date) || hasVoiceDay(item.date)}));
   return ordered(items.sort(byDate), view.order);
@@ -145,8 +148,8 @@ function composeView(view) {
   // 整个没连上时只说一句，不把每一样没读到的都列出来。
   const warnings = view.warnings.includes(offlineText) ? [offlineText] : [...new Set([...view.warnings, ...view.extra?.warnings || []])];
   if (view.mode === 'list') {
-    const undated = view.month === 'none', items = listItems(view, row), shown = shownRows(view).length;
-    const total = undated ? undatedRows().length : view.month === 'all' ? allDated().filter(item => item.date !== view.today).length : shown;
+    const undated = view.month === 'none', items = listItems(view, row), all = view.month === 'all' ? djAllPage(view).length : 0;
+    const shown = all ? Math.min(view.limit, all) : shownRows(view).length, total = undated ? undatedRows().length : all || shown;
     const todays = rowsOfDay(view.today).map(row);
     const today = {date:view.today, meta:dayMeta(view.today, todays), preview:voicePreview(view.extra) || (todays[0] ? previewOf(todays[0]) : ''),
       line:todayLine(view.extra)};
@@ -348,9 +351,9 @@ async function readView(view,signal,{append,force}) {
     // 手机里有目录就马上画。今天这页连同存下的那份一起画，免得先闪一下空的。
     if (currentBook() && !(view.mode === 'day' && view.date === view.today)) drawView(view);
     const meta = readMetaPart(view,signal,force);
-    // 哪几天有录音：手机里存的已经画上了，过了 10 分钟才问网站，变了再补画。
-    const voiceDays = view.mode === 'list' ? checkVoiceDays().then(changed => { if (changed && !signal.aborted) drawView(view); }).catch(() => {}) : null;
-    await Promise.all([readBookPart(view,signal,force), view.extraJob, meta, voiceDays]);
+    // 哪几天有录音：手机里存的已经画上了，过了 10 分钟才问网站，变了再补画。自己刷新，不拖住存今天这页和预读。
+    if (view.mode === 'list') checkVoiceDays().then(changed => { if (changed && !signal.aborted) drawView(view); }).catch(() => {});
+    await Promise.all([readBookPart(view,signal,force), view.extraJob, meta]);
     if (signal.aborted) return;
     if (view.mode === 'list' && view.extraJob && view.fresh) view.listExtra = {date, at:Date.now(), value:view.extra};
     if (!currentBook() && (view.mode === 'list' || !view.date)) throw new Error('没读到日记');

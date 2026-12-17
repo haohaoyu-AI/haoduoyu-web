@@ -50,25 +50,30 @@ export function voiceParts(body, title = '') {
   return [...parts.values()];
 }
 
-// ---- 归档里的旧录音（得到大脑的语音速记）是不是已经写进了那天的日记 ----
-// 旧日记要么照抄原文（新格式的「🎙 录音」段），要么照抄得到大脑的整理稿（旧格式的「## 录音」）。原文或整理稿按 8 个字一小块，
-// 一半以上在这天正文里找得到就算写过了；标点、空格、换行都不算。网站排整理、手机显示都用这一个认法。
+// ---- 归档里的旧录音（得到大脑的语音速记）是不是已经写进了那天的日记、写在哪一段 ----
+// 旧日记要么照抄原文（新格式的「🎙 录音」段），要么照抄得到大脑的整理稿（旧格式的「## 录音」）。标点、空格、换行都不算。
+// 先找整段原样写在哪一段：只在一段里就是那段，几段都有就不猜。没有原样的（改过几个字），按 8 个字一小块（末尾不足 8 个字的
+// 也取最后 8 个字一块，开头一样、结尾不同的两条才分得开）看每一段各写了多少：一段里超过一半、而且比别的段都多才算写在那段。
+// 认不准就当没写过，单独列出来。网站排整理、手机显示都用这一个认法。
 const VOICE_PIECE = 8;
 const bareVoiceText = text => String(text || '').normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, '');
-/** sources：这条录音的原文、整理稿；texts：那天日记一段一段的文字。返回写着它最多的那一段的序号，没写过返回 -1。 */
+function voicePlace(source, bare) {
+  const plain = bareVoiceText(source);
+  if (plain.length < VOICE_PIECE) return null;
+  const whole = bare.flatMap((text, i) => text.includes(plain) ? [i] : []);
+  if (whole.length) return {at:whole.length === 1 ? whole[0] : -1, full:true, share:1};
+  const pieces = [];
+  for (let i = 0; i + VOICE_PIECE <= plain.length; i += VOICE_PIECE) pieces.push(plain.slice(i, i + VOICE_PIECE));
+  if (plain.length % VOICE_PIECE) pieces.push(plain.slice(-VOICE_PIECE));
+  const counts = bare.map(text => pieces.filter(piece => text.includes(piece)).length), most = Math.max(0, ...counts);
+  if (most * 2 <= pieces.length) return null;
+  return {at:counts.indexOf(most) === counts.lastIndexOf(most) ? counts.indexOf(most) : -1, full:false, share:most / pieces.length};
+}
+/** sources：这条录音的原文、整理稿；texts：那天日记一段一段的文字。返回写着它的那一段的序号，没写过或认不准返回 -1。 */
 export function writtenVoice(sources, texts) {
-  const bare = texts.map(bareVoiceText), whole = bare.join('');
-  let at = -1, most = 0;
-  for (const source of sources) {
-    const plain = bareVoiceText(source), pieces = [];
-    for (let i = 0; i + VOICE_PIECE <= plain.length; i += VOICE_PIECE) pieces.push(plain.slice(i, i + VOICE_PIECE));
-    if (!pieces.length || pieces.filter(piece => whole.includes(piece)).length * 2 < pieces.length) continue;
-    bare.forEach((text, i) => {
-      const count = pieces.filter(piece => text.includes(piece)).length;
-      if (count > most) { most = count; at = i; }
-    });
-  }
-  return at;
+  const bare = texts.map(bareVoiceText), found = sources.map(source => voicePlace(source, bare)).filter(row => row && row.at >= 0);
+  const best = found.find(row => row.full) || found.sort((a, b) => b.share - a.share)[0];
+  return best ? best.at : -1;
 }
 
 const clip = (value, max) => typeof value === 'string' ?

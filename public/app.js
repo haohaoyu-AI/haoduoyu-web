@@ -13598,6 +13598,7 @@ async function forgetBook() {
   era++;
   book = opening2 = checking = null;
   djVoiceDays = djVoiceAsking = null;
+  djVoiceTried = 0;
   checkedAt = 0;
   shelves.clear();
   asking.clear();
@@ -13610,22 +13611,25 @@ async function openVoiceDays() {
 }
 async function checkVoiceDays() {
   await openVoiceDays();
-  if (!allowed || djVoiceAsking || djVoiceDays && Date.now() - djVoiceDays.at < DJ_VOICE_DAYS_MS) return djVoiceAsking || false;
+  const last2 = Math.max(djVoiceTried, djVoiceDays?.at || 0);
+  if (!allowed || djVoiceAsking || Date.now() - last2 < DJ_VOICE_DAYS_MS) return djVoiceAsking || false;
   const mine2 = era, before = JSON.stringify([...djVoiceDays?.days || []]);
+  djVoiceTried = Date.now();
   const job = djVoiceAsking = openRead("/drive-archive/recordings/days").then(async (data3) => {
     const days2 = Array.isArray(data3?.days) ? data3.days.filter((row) => Array.isArray(row) && typeof row[0] === "string") : [];
     if (mine2 !== era) return false;
     djVoiceDays = { at: Date.now(), days: new Map(days2) };
     await localCopies.put(djVoiceDaysKey, { at: djVoiceDays.at, days: days2 });
     return JSON.stringify(days2) !== before;
-  }, (error2) => {
-    if (error2?.status !== 404 || mine2 !== era) throw error2;
-    djVoiceDays = { at: Date.now(), days: djVoiceDays?.days || /* @__PURE__ */ new Map() };
-    return false;
-  }).finally(() => {
+  }, () => false).finally(() => {
     if (djVoiceAsking === job) djVoiceAsking = null;
   });
   return job;
+}
+function withVoiceOnlyDays(rows2, today2) {
+  const have = new Set(rows2.map((row) => row.date));
+  const extra = voiceDayList().filter((date2) => date2 < today2 && !have.has(date2)).map((date2) => ({ date: date2, id: "", voiceOnly: true }));
+  return extra.length ? [...rows2, ...extra].sort((a, b) => b.date.localeCompare(a.date)) : rows2;
 }
 async function shelf(month) {
   if (!shelves.has(month)) {
@@ -13751,7 +13755,7 @@ async function searchBook(query) {
   }
   return { items, complete };
 }
-var bookPath, bookKeys, catalogKey, textPrefix, FULL_MS, RECHECK_MS, BATCH, READ_MS, openAccess, patientRead, openRead, monthOf2, newest, book, opening2, checking, checkedAt, era, bookEra, allowed, shelves, asking, plainBodies, currentBook, djVoiceDaysKey, DJ_VOICE_DAYS_MS, djVoiceDays, djVoiceAsking, hasVoiceDay, voiceDayList, belongs2, textOf, rowsOfMonth, rowsOfDay, rowsOfYear, undatedRows, recentDiaries;
+var bookPath, bookKeys, catalogKey, textPrefix, FULL_MS, RECHECK_MS, BATCH, READ_MS, openAccess, patientRead, openRead, monthOf2, newest, book, opening2, checking, checkedAt, era, bookEra, allowed, shelves, asking, plainBodies, currentBook, djVoiceDaysKey, DJ_VOICE_DAYS_MS, djVoiceDays, djVoiceAsking, djVoiceTried, hasVoiceDay, voiceDayList, belongs2, textOf, rowsOfMonth, rowsOfDay, rowsOfYear, undatedRows, recentDiaries;
 var init_diary_book = __esm({
   "web/diary-book.mjs"() {
     init_api();
@@ -13771,7 +13775,7 @@ var init_diary_book = __esm({
     shelves = /* @__PURE__ */ new Map(), asking = /* @__PURE__ */ new Map(), plainBodies = /* @__PURE__ */ new WeakMap();
     currentBook = () => book;
     djVoiceDaysKey = bookKeys + "voice-days", DJ_VOICE_DAYS_MS = 6e5;
-    djVoiceDays = null, djVoiceAsking = null;
+    djVoiceDays = null, djVoiceAsking = null, djVoiceTried = 0;
     hasVoiceDay = (date2) => Boolean(djVoiceDays?.days.get(date2));
     voiceDayList = () => djVoiceDays ? [...djVoiceDays.days.keys()] : [];
     belongs2 = (from, month, text) => {
@@ -14921,22 +14925,22 @@ function voiceParts(body4, title = "") {
   }
   return [...parts2.values()];
 }
+function voicePlace(source, bare) {
+  const plain2 = bareVoiceText(source);
+  if (plain2.length < VOICE_PIECE) return null;
+  const whole = bare.flatMap((text, i) => text.includes(plain2) ? [i] : []);
+  if (whole.length) return { at: whole.length === 1 ? whole[0] : -1, full: true, share: 1 };
+  const pieces = [];
+  for (let i = 0; i + VOICE_PIECE <= plain2.length; i += VOICE_PIECE) pieces.push(plain2.slice(i, i + VOICE_PIECE));
+  if (plain2.length % VOICE_PIECE) pieces.push(plain2.slice(-VOICE_PIECE));
+  const counts = bare.map((text) => pieces.filter((piece) => text.includes(piece)).length), most = Math.max(0, ...counts);
+  if (most * 2 <= pieces.length) return null;
+  return { at: counts.indexOf(most) === counts.lastIndexOf(most) ? counts.indexOf(most) : -1, full: false, share: most / pieces.length };
+}
 function writtenVoice(sources, texts) {
-  const bare = texts.map(bareVoiceText), whole = bare.join("");
-  let at = -1, most = 0;
-  for (const source of sources) {
-    const plain2 = bareVoiceText(source), pieces = [];
-    for (let i = 0; i + VOICE_PIECE <= plain2.length; i += VOICE_PIECE) pieces.push(plain2.slice(i, i + VOICE_PIECE));
-    if (!pieces.length || pieces.filter((piece) => whole.includes(piece)).length * 2 < pieces.length) continue;
-    bare.forEach((text, i) => {
-      const count3 = pieces.filter((piece) => text.includes(piece)).length;
-      if (count3 > most) {
-        most = count3;
-        at = i;
-      }
-    });
-  }
-  return at;
+  const bare = texts.map(bareVoiceText), found = sources.map((source) => voicePlace(source, bare)).filter((row) => row && row.at >= 0);
+  const best = found.find((row) => row.full) || found.sort((a, b) => b.share - a.share)[0];
+  return best ? best.at : -1;
 }
 function cleanSections(value) {
   if (!Array.isArray(value)) return null;
@@ -15309,7 +15313,7 @@ function tools(view4) {
 function shownRows(view4) {
   if (view4.mode === "list") {
     if (view4.month === "none") return undatedRows().slice(0, view4.limit);
-    if (view4.month === "all") return ordered2(allDated().filter((row) => row.date !== view4.today), view4.order).slice(0, view4.limit);
+    if (view4.month === "all") return djAllPage(view4).slice(0, view4.limit).filter((row) => !row.voiceOnly);
     return rowsOfMonth(view4.month).filter((row) => row.date !== view4.today);
   }
   if (view4.mode !== "day") return [];
@@ -15351,10 +15355,8 @@ function listItems(view4, row) {
     if (inside2(other.date) && !days2.has(other.date))
       days2.set(other.date, { date: other.date, id: "", title: "", score: null, preview: other.preview || (other.busy ? "正在转文字…" : "只有原声") });
   }
-  if (view4.month !== "all") {
-    for (const date2 of voiceDayList()) if (inside2(date2) && !days2.has(date2))
-      days2.set(date2, { date: date2, id: "", title: "", score: null, preview: "" });
-  }
+  const voiceOnly = view4.month === "all" ? djAllPage(view4).slice(0, view4.limit).filter((row2) => row2.voiceOnly).map((row2) => row2.date) : voiceDayList().filter(inside2);
+  for (const date2 of voiceOnly) if (!days2.has(date2)) days2.set(date2, { date: date2, id: "", title: "", score: null, preview: "" });
   const items = [...days2.values()].map((item) => ({
     ...item,
     title: knownTitle(item.date) ?? item.title,
@@ -15377,8 +15379,8 @@ function composeView(view4) {
   };
   const warnings = view4.warnings.includes(offlineText) ? [offlineText] : [.../* @__PURE__ */ new Set([...view4.warnings, ...view4.extra?.warnings || []])];
   if (view4.mode === "list") {
-    const undated = view4.month === "none", items = listItems(view4, row), shown2 = shownRows(view4).length;
-    const total = undated ? undatedRows().length : view4.month === "all" ? allDated().filter((item) => item.date !== view4.today).length : shown2;
+    const undated = view4.month === "none", items = listItems(view4, row), all = view4.month === "all" ? djAllPage(view4).length : 0;
+    const shown2 = all ? Math.min(view4.limit, all) : shownRows(view4).length, total = undated ? undatedRows().length : all || shown2;
     const todays = rowsOfDay(view4.today).map(row);
     const today2 = {
       date: view4.today,
@@ -15613,11 +15615,11 @@ async function readView(view4, signal, { append, force }) {
     view4.extraJob = date2 && !kept ? readExtra(view4, signal, date2) : null;
     if (currentBook() && !(view4.mode === "day" && view4.date === view4.today)) drawView(view4);
     const meta = readMetaPart(view4, signal, force);
-    const voiceDays = view4.mode === "list" ? checkVoiceDays().then((changed4) => {
+    if (view4.mode === "list") checkVoiceDays().then((changed4) => {
       if (changed4 && !signal.aborted) drawView(view4);
     }).catch(() => {
-    }) : null;
-    await Promise.all([readBookPart(view4, signal, force), view4.extraJob, meta, voiceDays]);
+    });
+    await Promise.all([readBookPart(view4, signal, force), view4.extraJob, meta]);
     if (signal.aborted) return;
     if (view4.mode === "list" && view4.extraJob && view4.fresh) view4.listExtra = { date: date2, at: Date.now(), value: view4.extra };
     if (!currentBook() && (view4.mode === "list" || !view4.date)) throw new Error("没读到日记");
@@ -16290,7 +16292,7 @@ function playDiary(view4, button3, event) {
   const start = audioPosition(item, from);
   play(start.index, start.offset);
 }
-var current2, pendingDay, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, allDated, previews2, byDate, driveHref, readOnlyActions;
+var current2, pendingDay, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, allDated, djAllPage, previews2, byDate, driveHref, readOnlyActions;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
     init_api();
@@ -16320,6 +16322,7 @@ var init_diary_controller = __esm({
     RECENT_MS = 6e4;
     draftOwner = () => diaryDraftOwner(state.me, getOfflineRuntime()?.state);
     allDated = () => currentBook() ? currentBook().rows.filter((row) => row.date) : [];
+    djAllPage = (view4) => ordered2(withVoiceOnlyDays(allDated().filter((row) => row.date !== view4.today), view4.today), view4.order);
     previews2 = /* @__PURE__ */ new Map();
     byDate = (a, b) => !a.date - !b.date || (b.date || "").localeCompare(a.date || "");
     driveHref = (id2) => "https://drive.google.com/file/d/" + encodeURIComponent(id2) + "/view";

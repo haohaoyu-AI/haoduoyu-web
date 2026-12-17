@@ -9,8 +9,8 @@ import {fixture} from './harness.mjs';
 import {daySegments,diaryDay,diaryList} from '../web/pages/diary.mjs';
 import {dayData} from '../web/diary-data.mjs';
 import {archiveCard,canPlay,withAudio} from '../web/drive-recordings.mjs';
-import {checkVoiceDays,forgetBook,hasVoiceDay,openVoiceDays,voiceDayList} from '../web/diary-book.mjs';
-import {voiceKey} from '../shared/diary-voice.mjs';
+import {checkVoiceDays,forgetBook,hasVoiceDay,openVoiceDays,voiceDayList,withVoiceOnlyDays} from '../web/diary-book.mjs';
+import {voiceKey,writtenVoice} from '../shared/diary-voice.mjs';
 
 const date='2026-11-20',today='2026-12-17';
 const say=(word,n)=>Array.from({length:n},(_,i)=>word+'第'+i+'句，').join('');
@@ -41,6 +41,37 @@ test('写进日记的旧录音不再单列：抄原文的、抄整理稿的都�
   const edited=older.replace(tidy1.slice(40,60),'改过的字');
   assert.deepEqual(segments({entries:[{id:'e',date,title:'',mark:'m3',body:edited}],recordings:[recordings[0]]}).map(s=>s.plays||[]),
     [[],[],[0],[]]);
+});
+
+// 独审 #419（908bc29）必改 1：两条短录音只有开头八个字一样，原来只取完整的八字块、并列取第一段，晚上那条也挂到了早上。
+test('同一天两条短录音开头一样、结尾不同：各挂各的那段；正文只写了早上那条时，晚上那条单独列出，不硬挂',()=>{
+  const morning='提醒我明天早上去买菜',evening='提醒我明天早上去医院';
+  const voice=(time,text)=>'**🎙 录音 · 11月20日 '+time+'**\n\n- '+text+'\n';
+  const recordings=[old('m',{transcript:morning,organized:null}),old('n',{transcript:evening,organized:null})];
+  const both=segments({entries:[{id:'e',date,title:'',mark:'s1',body:voice('08:30',morning)+'\n'+voice('21:00',evening)}],recordings});
+  assert.deepEqual(both.map(s=>[s.time,s.plays||[]]),[['08:30',[0]],['21:00',[1]]]);
+  assert.equal(both.filter(s=>s.voice!==undefined).length,0,'两条都写过，不单列');
+  const one=segments({entries:[{id:'e',date,title:'',mark:'s2',body:voice('08:30',morning)}],recordings});
+  assert.deepEqual(one.map(s=>[s.time,s.plays||[],s.voice??null,s.blocks.map(b=>b.text).join('')]),
+    [['08:30',[0],null,morning],['',[1],1,evening]]);
+});
+
+test('认写在哪一段：整段原样只在一段里才算那段；几段都原样写着、只有共同开头、两段写得一样多、散在几段凑的都不猜',()=>{
+  const a='提醒我明天早上去买菜',b='提醒我明天早上去医院';
+  assert.equal(writtenVoice([a],[b,a]),1);
+  assert.equal(writtenVoice([a],['早上醒了。'+a,a+'。']),-1,'两段都原样写着');
+  assert.equal(writtenVoice(['提醒我明天早上去'],[a,b]),-1,'只有共同开头');
+  assert.equal(writtenVoice([b],[a]),-1,'只写了开头一样的另一条');
+  assert.equal(writtenVoice(['好的'],['好的。']),-1,'不到八个字的不认');
+  const long=raw3,edited=long.slice(0,60)+'改过几个字'+long.slice(70);
+  assert.equal(writtenVoice([long],['开头一段。',edited]),1,'改过几个字的按小块认');
+  assert.equal(writtenVoice([long],[edited,edited+'。']),-1,'两段写得一样多');
+  // 散着写的要用不重复的句子（上面那段每句开头都一样，哪一段都能找到一大半小块）。
+  const spread=['早上想换一条路线去上班','周末打算去看看海边的日落','要记得给阳台上那盆绿萝换盆','下个月开始每天早起半小时',
+    '路过新开的旧书店进去转了转','突然很想学口琴','想把旧衣服整理出来捐掉','年底前读完那套历史书','和老同学约了下周爬山'];
+  assert.equal(writtenVoice([spread.join('，')],[spread.slice(0,3).join('，'),spread.slice(3,6).join('，'),spread.slice(6).join('，')]),-1,
+    '散在三段，哪段都不到一半');
+  assert.equal(writtenVoice([null,tidy1],['开头',tidy1]),1,'原文没有时按整理稿认');
 });
 
 test('没写进日记的旧录音单独一段：显示原文（够长又存过整理版的显示整理版，原文折起来），只读，原声在这段头上',()=>{
@@ -129,6 +160,31 @@ test('哪几天有录音：手机里存一份，10 分钟内不重问；旧网�
   assert.deepEqual(voiceDayList(),[]);
   assert.equal(await checkVoiceDays(),false);
   assert.equal(seen.length,2,'答过「没有」也 10 分钟内不再问');
+});
+
+// 独审 #419 建议 2：超时、出错以前不记时间，翻一次月就再问一次；现在问成没问成都 10 分钟内不再问，没问到留着原来的标记。
+test('哪几天有录音：没问到（出错）时留着原来的标记，10 分钟内不再问，过了 10 分钟再问；「全部」把只有录音的那天按日子排进去',async t=>{
+  const before=globalThis.fetch,realNow=Date.now;let calls=0,fail=false,shift=0;
+  t.after(async()=>{globalThis.fetch=before;Date.now=realNow;await forgetBook();});
+  Date.now=()=>realNow()+shift;
+  globalThis.fetch=async url=>{
+    assert.equal(decodeURIComponent(String(url)).replace('/api/v1',''),'/drive-archive/recordings/days');
+    calls++;
+    return fail?Response.json({error:{code:'BUSY',message:'忙'}},{status:503}):Response.json({data:{days:[['2026-11-18',1],[date,1],[today,1]]}});
+  };
+  assert.equal(await checkVoiceDays(),true);
+  fail=true;shift=600001;
+  assert.equal(await checkVoiceDays(),false,'出错不报错');
+  assert.deepEqual([calls,voiceDayList()],[2,['2026-11-18',date,today]],'没问到，原来的标记还在');
+  shift+=300000;
+  assert.equal(await checkVoiceDays(),false);
+  assert.equal(calls,2,'出错后 10 分钟内不再问');
+  shift+=300001;fail=false;
+  await checkVoiceDays();
+  assert.equal(calls,3,'过了 10 分钟再问');
+  const rows=[{id:'b',date:'2026-11-21'},{id:'a',date},{id:'c',date:'2026-11-17'}];
+  assert.deepEqual(withVoiceOnlyDays(rows,today).map(row=>[row.date,row.id,Boolean(row.voiceOnly)]),
+    [['2026-11-21','b',false],[date,'a',false],['2026-11-18','',true],['2026-11-17','c',false]],'今天和已经有日记的那天不重复补');
 });
 
 const origin='https://synthetic.invalid';
