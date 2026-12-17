@@ -162,6 +162,8 @@ async function draftCopy(io, record, version) {
   return draftPutChecked(io, id, body, draftMatches(body), 'failed');
 }
 const draftDrop = async (io, records) => io.active() ? io.drop(records) : 0;
+// ↻ 只存上了有字的那一版：手机里这份只留下还没确认的另一版（清空），单独一行留给主人。两版并成那一版，也不会被当成没内容的占位。
+const draftOnly = (row, tag) => tag === 'sent' ? {...row, draft: draftText(row.pending.text) ?? ''} : {...row, pending: null, dirty: true};
 const draftUploaded = value => ({id: value.id, category: value.category, date: value.date});
 // 后台一份一份看：网站上有了就删；从没存上过的简单新条按它自己的编号补传，网站回的对上了才删；其余记下原因。
 async function settleRetainedDraft(io, run, record) {
@@ -203,10 +205,10 @@ export function displayRetainedDrafts(records) {
   return [...groups.values()];
 }
 const draftIo = io => ({uuid: () => crypto.randomUUID(), busy: () => false, queueBusy: async () => false, active: () => true,
-  current: async () => true, ...io});
+  current: async () => true, trim: async () => 0, ...io});
 /**
  * records：早就关掉的页面留下的备份；busy(id)：这条有开着的页面在写，先不动。
- * 读写：readEntry(id)、readLegacy(category, date)、queueBusy(id)、put(id, body)、drop(records)；
+ * 读写：readEntry(id)、readLegacy(category, date)、queueBusy(id)、put(id, body)、drop(records)、trim(records, change)；
  * current(records)：手机里这几份还在、没变；active()：身份没换。调用方拿着那把锁来调，和主人的 ↻、删除互斥。
  * 返回每份没处理掉的原因（statuses，按 key）、传上去的条目、删掉了几份。
  */
@@ -247,10 +249,11 @@ async function draftRetryAction(io, record, verdict, action) {
 /**
  * 主人点「↻」：records 是「待上传」里的一行（同一条、同样的字和标签的几份），expected 是主人看到的原因。
  * 先照常一份一份按自己的编号现读网站，已经在网站上的删掉；剩下的，要做的事和主人看到的一样才做
- * （网站上刚变过就先不动，换上新的原因让主人再看一眼），传成了这几份一起删。调用方拿着那把锁来调。
+ * （网站上刚变过就先不动，换上新的原因让主人再看一眼），传成了这几份一起删。
+ * 只存上了有字的那一版、另一版是还没确认的清空：不删，手机里只留下清空那版（kept 记几份）。调用方拿着那把锁来调。
  */
 export async function retryRetainedDraft(options, records, expected = '') {
-  const io = draftIo(options), outcome = {statuses: new Map(), uploaded: [], dropped: 0, changed: false}, left = [];
+  const io = draftIo(options), outcome = {statuses: new Map(), uploaded: [], dropped: 0, kept: 0, changed: false}, left = [];
   let verdict = null;
   for (const record of records) {
     const each = await checkRetainedDraft(io, record);
@@ -269,8 +272,12 @@ export async function retryRetainedDraft(options, records, expected = '') {
   if (!await io.current(left) || !io.active()) return outcome;
   const done = await draftRetryAction(io, left[0], verdict, action);
   outcome.uploaded = done.saved.map(draftUploaded);
-  // 全都存上了才删手机里这几份；替换后标签对不上的（keep），字虽然存上了也照样留着。
-  if (done.value && !done.keep) outcome.dropped += await draftDrop(io, left);
-  else keep(draftStatus({...verdict, ...done.keep || done}));
+  // 替换后标签对不上的（keep），字虽然存上了也照样留着。
+  if (!done.value || done.keep) { keep(draftStatus({...verdict, ...done.keep || done})); return outcome; }
+  // 每一版都存上了才删手机里这几份；没确认的清空那版留着。
+  const rest = verdict.open.filter(tag => !verdict.versions.some(version => version.tag === tag));
+  if (!rest.length) { outcome.dropped += await draftDrop(io, left); return outcome; }
+  outcome.kept = io.active() ? await io.trim(left, row => draftOnly(row, rest[0])) : 0;
+  if (outcome.kept) keep({reason: 'empty', open: ['draft']});
   return outcome;
 }

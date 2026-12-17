@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createMemoryDB} from '../web/offline/db.mjs';
 import {createDraftJournal} from '../web/offline/drafts.mjs';
-import {cleanRetainedDrafts, retryRetainedDraft, displayRetainedDrafts, copyId} from '../web/offline/draft-cleanup.mjs';
+import {cleanRetainedDrafts, retryRetainedDraft, displayRetainedDrafts, copyId, retainedDraftVersions} from '../web/offline/draft-cleanup.mjs';
 import {dailyNotesToday} from '../web/core/daily-notes-state.mjs';
 
 // 全是合成文字。早就关掉的页面用 old*，这一页用 page。
@@ -66,7 +66,8 @@ async function leftovers(db) {
 }
 function pageIo(db, net, extra = {}) {
   const page = journal(db, 'page');
-  return {today, ...net, drop: list => page.dropSnapshots(list), current: list => page.unchanged(list), ...extra};
+  return {today, ...net, drop: list => page.dropSnapshots(list), trim: (list, change) => page.trimSnapshots(list, change),
+    current: list => page.unchanged(list), ...extra};
 }
 async function clean(db, net, extra = {}) {
   return cleanRetainedDrafts({records: await leftovers(db), ...pageIo(db, net, extra)});
@@ -117,6 +118,38 @@ test('点发送后又改了字：两版都要在网站上这一条里对上才�
   const copies = await Promise.all(['draft', 'sent'].map(tag => copyId(records[0], tag)));
   assert.deepEqual(copies.map(id => [net.rows.get(id)?.text, net.rows.get(id)?.date]), [['乙一', today], ['甲一', today]]);
   assert.ok(!net.rows.has(both.id), '原编号不动');
+});
+
+test('一份备份两版、其中一版是清空（发送时清空后又写字，或发送后又清空）：↻ 只确认存上的有字那版，清空那版单独留着，不整份删', async () => {
+  const db = createMemoryDB(), old = journal(db, 'old'), legacyName = 'work:' + yesterday;
+  const clearedFirst = edit('原文一', '乙一', {pending: sendOf('', 2), phase: 'unknown'});
+  const clearedLater = edit('原文二', '', {pending: sendOf('乙二', 2), phase: 'unknown'});
+  await old.capture([clearedFirst, clearedLater,
+    {kind: 'legacy', category: 'work', date: yesterday, draft: '乙三', pending: sendOf(''), dirty: true, phase: 'unknown'}]);
+  const net = site([{id: clearedFirst.id, text: '原文一'}, {id: clearedLater.id, text: '原文二'}], new Map([[legacyName, '原文三']]));
+  assert.deepEqual(await statusesLeft(db, await clean(db, net)), {[clearedFirst.id]: {reason: 'edited', open: ['draft', 'sent']},
+    [clearedLater.id]: {reason: 'sent', open: ['draft', 'sent']}, [legacyName]: {reason: 'legacy', open: ['draft', 'sent']}});
+  const copies = [];
+  for (const [name, expected, tag] of [[clearedFirst.id, 'edited'], [clearedLater.id, 'sent', 'sent'], [legacyName, 'legacy', 'draft']]) {
+    const records = (await leftovers(db)).filter(record => nameOf(record.data) === name);
+    if (tag) copies.push(await copyId(records[0], tag));
+    const retry = await retryRetainedDraft(pageIo(db, net), records, expected);
+    assert.deepEqual([retry.uploaded.length, retry.dropped, retry.kept, retry.statuses.get(records[0].key)],
+      [1, 0, 1, {reason: 'empty', open: ['draft']}], name);
+  }
+  assert.deepEqual([net.rows.get(clearedFirst.id).text, ...copies.map(id => net.rows.get(id)?.text)], ['乙一', '乙二', '乙三'], '有字的那版都存上了');
+  // 手机里只留下清空那版，各自单独一行；再核对也不再传
+  const left = await leftovers(db);
+  assert.deepEqual(left.map(record => [nameOf(record.data), record.data.draft, ...retainedDraftVersions(record.data).map(version => version.text)]).sort(),
+    [[clearedFirst.id, '', ''], [clearedLater.id, '', ''], [legacyName, '', '']].sort());
+  assert.equal(displayRetainedDrafts(left).length, 3);
+  const again = await clean(db, net);
+  assert.deepEqual(await reasonsLeft(db, again), {[clearedFirst.id]: 'empty', [clearedLater.id]: 'empty', [legacyName]: 'empty'});
+  assert.equal(puts(net).length, 3);
+  // 网站上那条后来真的清空了：清空那版也确认了，才删
+  net.rows.set(clearedFirst.id, {...net.rows.get(clearedFirst.id), text: '', version: 4});
+  await clean(db, net);
+  assert.deepEqual(Object.keys(await reasonsLeft(db, again)).sort(), [clearedLater.id, legacyName].sort());
 });
 
 test('标签：只改了标签的 ↻ 才带标签；网站后来改过的不删也不盖；改字时不拿没把握的标签盖网站，对不上就留着', async () => {

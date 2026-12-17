@@ -85,7 +85,7 @@ function pendingDraftIo(offline, active, liveIds) {
     current: list => offline.draftSnapshotsUnchanged ? offline.draftSnapshotsUnchanged(list) : false,
     put: (id, body) => withinDraftTimeout(DRAFT_WRITE_MS,
       signal => apiNetwork('/note-entries/' + encodeURIComponent(id), {...options, method: 'PUT', body, signal})),
-    drop: list => offline.dropDraftSnapshots(list)};
+    drop: list => offline.dropDraftSnapshots(list), trim: (list, change) => offline.trimDraftSnapshots?.(list, change) ?? 0};
 }
 async function preparePendingRun(offline, identity) {
   const actor = await Promise.resolve().then(() => pendingDeps.actor()).catch(() => '');
@@ -236,7 +236,8 @@ async function retryPendingGroup(group) {
   for (const record of records) pendingStatuses.delete(record.key);
   for (const [key, status] of result.statuses) pendingStatuses.set(key, status);
   if (result.uploaded.length) pendingDeps.uploaded(result.uploaded);
-  if (records.some(record => result.statuses.has(record.key))) pendingMessage = result.changed ? '网站上的情况变了，请再看一眼。' : '没传上，原因见上。';
+  if (result.kept) pendingMessage = '有字的那版已传到网站；清空的那版没确认，单独留着，不需要就删掉。';
+  else if (records.some(record => result.statuses.has(record.key))) pendingMessage = result.changed ? '网站上的情况变了，请再看一眼。' : '没传上，原因见上。';
   else pendingMessage = !result.dropped ? '这份刚变过，请再看一眼。' : result.uploaded.length ? '已传到网站。' : '网站上已经有了，已清掉。';
 }
 async function deletePendingGroup(group) {

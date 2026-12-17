@@ -388,19 +388,23 @@ async function clearPendingFork(tx, snapshot, draftOwner, followingOwner) {
 // 每个打开着的页面拿一把以自己格子编号命名的锁，页面关掉或被系统收掉，锁自动放开。
 // 后台清理靠它分辨「别的页面正在写的」和「早就关掉的页面留下的」。
 const OWNER_LOCK = 'haoduoyu-notes-draft:';
-// 只删和读出来时一模一样的那几份；中途被改过的留着下次再看。
-async function dropSnapshots({db, getScope, getGeneration}, snapshots) {
+// 只动和读出来时一模一样的那几份，中途被改过的留着下次再看。change 给出新内容就换上
+// （↻ 只存上了其中一版时，手机里只留下还没确认的另一版），不给就删掉。
+async function rewriteSnapshots({db, getScope, getGeneration}, snapshots, change = () => null) {
   const owner = getScope(), generation = getGeneration();
   if (!owner || !snapshots.length) return 0;
   return db.transaction(['meta'], 'readwrite', async tx => {
-    let removed = 0;
+    let done = 0;
     for (const snapshot of snapshots) {
       if (owner !== getScope() || generation !== getGeneration()) throw new Error('草稿身份范围已变化。');
       if (snapshot?.scope !== owner || !['legacy', 'note_entry'].includes(snapshot.draft_kind)) continue;
       const current = await tx.get('meta', snapshot.key);
-      if (current && JSON.stringify(current) === JSON.stringify(snapshot)) { await tx.delete('meta', snapshot.key); removed++; }
+      if (!current || JSON.stringify(current) !== JSON.stringify(snapshot)) continue;
+      const data = change(current.data);
+      if (data) await tx.put('meta', {...current, data: safeDraft(data)}); else await tx.delete('meta', snapshot.key);
+      done++;
     }
-    return removed;
+    return done;
   });
 }
 function holdOwner(locks, mine, owner) {
@@ -508,6 +512,6 @@ export function createDraftJournal({db, getScope, getGeneration = () => 0, now =
   const discardUnsent = raw => discardUnsentDraft(tools, raw), discardSelected = snapshot => discardSelectedDraft(tools, snapshot);
   const confirm = (proof, actor, stillActive) => track(confirmPut(tools, records, proof, actor, stillActive));
   return {capture, list, records, confirmPut:confirm, purgeVerified, purgeUserDeleted, discardUnsent, discardSelected,
-    dropSnapshots: snapshots => dropSnapshots(tools, snapshots), unchanged: snapshots => sameSnapshots(tools, snapshots),
-    liveOwners: () => liveOwners(locks, mine), flush: () => Promise.all([...pending])};
+    dropSnapshots: snapshots => rewriteSnapshots(tools, snapshots), trimSnapshots: (snapshots, change) => rewriteSnapshots(tools, snapshots, change),
+    unchanged: snapshots => sameSnapshots(tools, snapshots), liveOwners: () => liveOwners(locks, mine), flush: () => Promise.all([...pending])};
 }

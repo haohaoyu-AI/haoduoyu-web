@@ -57,7 +57,7 @@ async function reopen(db, request, cache = null, {closedLater = false} = {}) {
   const offline = {state:{scope, online:!cache, verifiedScope:cache ? null : scope, identity:{id:'one', publicBusiness:true}},
     retainDrafts:drafts.capture, retainedDraftRecords:drafts.records, retainedDrafts:drafts.list,
     confirmRecoveredPut:drafts.confirmPut, purgeUserDeletedNoteDrafts:drafts.purgeUserDeleted,
-    discardSelectedDraft:drafts.discardSelected, flushDrafts:drafts.flush, dropDraftSnapshots:drafts.dropSnapshots,
+    discardSelectedDraft:drafts.discardSelected, flushDrafts:drafts.flush, dropDraftSnapshots:drafts.dropSnapshots, trimDraftSnapshots:drafts.trimSnapshots,
     liveDraftOwners:drafts.liveOwners, draftSnapshotsUnchanged:drafts.unchanged, noteQueueBusy:async () => false};
   const document = {addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, createElement: element};
   const context = vm.createContext({offline, syntheticRequest:request, syntheticCache:cache, document, window:new EventTarget(), location:{href:'http://localhost/'},
@@ -406,4 +406,23 @@ test('后台核对中「待上传」的 ↻ 和删除是灰的、点了也不做
   await click(parts(after)[0]);
   assert.equal(run('pendingMessage'), '已传到网站。');
   assert.deepEqual([site.puts.length, (await journal(db, 'view').records('note_entry')).length], [3, 0]);
+});
+
+test('点了发送（清空）又接着写字就关了页：↻ 只确认存上的有字那版，清空那版单独留在「待上传」，话说清楚', async () => {
+  const db = createMemoryDB(), {row:base, proof:{value}} = sample();
+  const row = {...base, version:1, localVersion:1, serverText:value.text, contentHash:value.content_hash, draft:'后来写的字', phase:'unknown',
+    pending:{kind:'put', saveId:randomUUID(), version:1, text:'', labels:[], uncertain:true}};
+  await journal(db, 'closed', scope, () => 10).capture([row]);
+  const site = fakeSite([value]), run = await reopen(db, site.request);
+  await run('runDraftCleanup(true)');
+  assert.deepEqual([...run('[...pendingStatuses.values()].map(status => status.reason)')], ['edited']);
+  const message = await run(`(async () => {
+    await retryPendingGroup(displayRetainedDrafts(await getOfflineRuntime().retainedDraftRecords('note_entry'))[0]);
+    return pendingMessage;
+  })()`);
+  assert.equal(message, '有字的那版已传到网站；清空的那版没确认，单独留着，不需要就删掉。');
+  assert.deepEqual(site.puts.map(([id, body]) => [id, body.text]), [[row.id, '后来写的字']]);
+  const left = await journal(db, 'view').records('note_entry');
+  assert.deepEqual(left.map(record => [record.data.draft, record.data.pending?.text]), [['', '']], '手机里只留下清空那版');
+  assert.deepEqual(JSON.parse(run(`JSON.stringify(pendingStatuses.get(${JSON.stringify(left[0].key)}))`)), {reason:'empty', open:['draft']});
 });

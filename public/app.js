@@ -5108,21 +5108,22 @@ async function clearPendingFork(tx, snapshot, draftOwner2, followingOwner) {
   const saved = await tx.get("meta", key);
   if (saved?.data?.phase === "saving" && !saved.confirmed_put && samePendingOperation(saved.data.pending, fork.data.pending)) await tx.delete("meta", forkKey);
 }
-async function dropSnapshots({ db, getScope, getGeneration }, snapshots) {
+async function rewriteSnapshots({ db, getScope, getGeneration }, snapshots, change3 = () => null) {
   const owner3 = getScope(), generation = getGeneration();
   if (!owner3 || !snapshots.length) return 0;
   return db.transaction(["meta"], "readwrite", async (tx) => {
-    let removed4 = 0;
+    let done3 = 0;
     for (const snapshot of snapshots) {
       if (owner3 !== getScope() || generation !== getGeneration()) throw new Error("草稿身份范围已变化。");
       if (snapshot?.scope !== owner3 || !["legacy", "note_entry"].includes(snapshot.draft_kind)) continue;
       const current4 = await tx.get("meta", snapshot.key);
-      if (current4 && JSON.stringify(current4) === JSON.stringify(snapshot)) {
-        await tx.delete("meta", snapshot.key);
-        removed4++;
-      }
+      if (!current4 || JSON.stringify(current4) !== JSON.stringify(snapshot)) continue;
+      const data3 = change3(current4.data);
+      if (data3) await tx.put("meta", { ...current4, data: safeDraft(data3) });
+      else await tx.delete("meta", snapshot.key);
+      done3++;
     }
-    return removed4;
+    return done3;
   });
 }
 function holdOwner(locks, mine2, owner3) {
@@ -5242,7 +5243,8 @@ function createDraftJournal({
     purgeUserDeleted,
     discardUnsent,
     discardSelected,
-    dropSnapshots: (snapshots) => dropSnapshots(tools2, snapshots),
+    dropSnapshots: (snapshots) => rewriteSnapshots(tools2, snapshots),
+    trimSnapshots: (snapshots, change3) => rewriteSnapshots(tools2, snapshots, change3),
     unchanged: (snapshots) => sameSnapshots(tools2, snapshots),
     liveOwners: () => liveOwners(locks, mine2),
     flush: () => Promise.all([...pending])
@@ -6682,6 +6684,7 @@ function createOfflineRuntime(options3) {
     confirmRecoveredPut: drafts.confirmPut,
     flushDrafts: drafts.flush,
     dropDraftSnapshots: drafts.dropSnapshots,
+    trimDraftSnapshots: drafts.trimSnapshots,
     liveDraftOwners: drafts.liveOwners,
     draftSnapshotsUnchanged: drafts.unchanged,
     // 离线队列里这条碎碎念还有没发完或有冲突的修改：交给队列，别另外再传一遍。
@@ -20722,7 +20725,7 @@ async function draftRetryAction(io, record, verdict, action) {
   return { value: saved.at(-1), saved };
 }
 async function retryRetainedDraft(options3, records, expected = "") {
-  const io = draftIo(options3), outcome = { statuses: /* @__PURE__ */ new Map(), uploaded: [], dropped: 0, changed: false }, left = [];
+  const io = draftIo(options3), outcome = { statuses: /* @__PURE__ */ new Map(), uploaded: [], dropped: 0, kept: 0, changed: false }, left = [];
   let verdict = null;
   for (const record of records) {
     const each = await checkRetainedDraft(io, record);
@@ -20746,11 +20749,20 @@ async function retryRetainedDraft(options3, records, expected = "") {
   if (!await io.current(left) || !io.active()) return outcome;
   const done3 = await draftRetryAction(io, left[0], verdict, action);
   outcome.uploaded = done3.saved.map(draftUploaded);
-  if (done3.value && !done3.keep) outcome.dropped += await draftDrop(io, left);
-  else keep(draftStatus({ ...verdict, ...done3.keep || done3 }));
+  if (!done3.value || done3.keep) {
+    keep(draftStatus({ ...verdict, ...done3.keep || done3 }));
+    return outcome;
+  }
+  const rest = verdict.open.filter((tag2) => !verdict.versions.some((version2) => version2.tag === tag2));
+  if (!rest.length) {
+    outcome.dropped += await draftDrop(io, left);
+    return outcome;
+  }
+  outcome.kept = io.active() ? await io.trim(left, (row) => draftOnly(row, rest[0])) : 0;
+  if (outcome.kept) keep({ reason: "empty", open: ["draft"] });
   return outcome;
 }
-var DRAFT_MAX_BYTES, draftText, draftBytes, draftLabelsKey, draftSameLabels, draftLabelValid, draftLabelsUsable, draftLabelsMatter, draftLabelsOk, draftLabelsEdited, retainedDraftVersions, draftPlaceholder, draftSimpleNew, draftUnreachable, draftGroupKey, draftOnSite, draftStatus, draftSavedAs, draftLabelBody, draftMatches, draftDrop, draftUploaded, draftIo, draftTransient, draftAction;
+var DRAFT_MAX_BYTES, draftText, draftBytes, draftLabelsKey, draftSameLabels, draftLabelValid, draftLabelsUsable, draftLabelsMatter, draftLabelsOk, draftLabelsEdited, retainedDraftVersions, draftPlaceholder, draftSimpleNew, draftUnreachable, draftGroupKey, draftOnSite, draftStatus, draftSavedAs, draftLabelBody, draftMatches, draftDrop, draftOnly, draftUploaded, draftIo, draftTransient, draftAction;
 var init_draft_cleanup = __esm({
   "web/offline/draft-cleanup.mjs"() {
     DRAFT_MAX_BYTES = 65536;
@@ -20778,6 +20790,7 @@ var init_draft_cleanup = __esm({
     draftLabelBody = (row) => row.kind === "note_entry" && row.labelKnown === true && draftLabelsUsable(row.labels) ? { labels: [...row.labels] } : {};
     draftMatches = (body4) => (value) => draftText(value.text) === body4.text && (!body4.labels || draftSameLabels(value.labels, body4.labels));
     draftDrop = async (io, records) => io.active() ? io.drop(records) : 0;
+    draftOnly = (row, tag2) => tag2 === "sent" ? { ...row, draft: draftText(row.pending.text) ?? "" } : { ...row, pending: null, dirty: true };
     draftUploaded = (value) => ({ id: value.id, category: value.category, date: value.date });
     draftIo = (io) => ({
       uuid: () => crypto.randomUUID(),
@@ -20785,6 +20798,7 @@ var init_draft_cleanup = __esm({
       queueBusy: async () => false,
       active: () => true,
       current: async () => true,
+      trim: async () => 0,
       ...io
     });
     draftTransient = /* @__PURE__ */ new Set(["offline", "later", "failed", "readonly"]);
@@ -20865,7 +20879,8 @@ function pendingDraftIo(offline, active6, liveIds) {
       DRAFT_WRITE_MS,
       (signal) => apiNetwork("/note-entries/" + encodeURIComponent(id2), { ...options3, method: "PUT", body: body4, signal })
     ),
-    drop: (list2) => offline.dropDraftSnapshots(list2)
+    drop: (list2) => offline.dropDraftSnapshots(list2),
+    trim: (list2, change3) => offline.trimDraftSnapshots?.(list2, change3) ?? 0
   };
 }
 async function preparePendingRun(offline, identity5) {
@@ -21041,7 +21056,8 @@ async function retryPendingGroup(group) {
   for (const record of records) pendingStatuses.delete(record.key);
   for (const [key, status] of result.statuses) pendingStatuses.set(key, status);
   if (result.uploaded.length) pendingDeps.uploaded(result.uploaded);
-  if (records.some((record) => result.statuses.has(record.key))) pendingMessage = result.changed ? "网站上的情况变了，请再看一眼。" : "没传上，原因见上。";
+  if (result.kept) pendingMessage = "有字的那版已传到网站；清空的那版没确认，单独留着，不需要就删掉。";
+  else if (records.some((record) => result.statuses.has(record.key))) pendingMessage = result.changed ? "网站上的情况变了，请再看一眼。" : "没传上，原因见上。";
   else pendingMessage = !result.dropped ? "这份刚变过，请再看一眼。" : result.uploaded.length ? "已传到网站。" : "网站上已经有了，已清掉。";
 }
 async function deletePendingGroup(group) {
