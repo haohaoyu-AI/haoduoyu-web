@@ -993,8 +993,7 @@ test('最近删除只保留受保护项的日期、时间、类型和找回，�
 
 test('从本机移除没成功就留着并说清楚，网站已删但本机没清掉另外提醒',async()=>{
   const {run,shared}=await deleteFixture();
-  // 本机的待传库打不开（2026-12-17 起整条删在一个事务里，不再先读一遍）：
-  run(`outbox=async()=>{throw new Error('The operation failed')};
+  run(`outboxAll=async()=>{throw new Error('The operation failed')};
     ui.days=[{day:row.date,items:[{...site,id:'held',localOnly:true,version:0}]}];show(ui.days[0].items[0])`);
   await run("askDelete('held');removeItem(pendingDelete)");
   assert.equal(run("ui.days[0].items[0].id+'/'+ui.selected"),'held/held');

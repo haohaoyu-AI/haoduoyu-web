@@ -10,8 +10,6 @@ import {diaryText} from '../web/diary-text.mjs';
 import {dayData,otherDays,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
 import {archiveCard,archiveRows,audioPosition,audioSource,canPlay,combineRecordings,learnDuration,
   recordingGroups,recordingMessage,resolveRecordingAudio,transcriptMs,withAudio} from '../web/drive-recordings.mjs';
-import {slideHold} from '../web/diary-controller.mjs';
-import {readFileSync} from 'node:fs';
 
 const today='2026-12-12',date='2026-12-11';
 test('没内容的一天只说一句，今天也不放打字框；前一天、后一天还在',()=>{
@@ -434,46 +432,14 @@ test('旧录音的原声放在对应那段旁边：自己那段、时间对得�
   assert.match(html,/class="dj-play" data-dj="play" data-index="0"/);
 });
 
-// 2026-12-17 独审建议：打分滑块只跟按住它的那根手指（或鼠标左键），按 pointerId 配对松手和取消。
-test('打分滑块只跟按住它的那根手指：第二根手指先抬起、取消都不算；同一根手指竖着滑被取消就不存；跨零点松手存在滑块那天',()=>{
-  const hold=slideHold(),range={date},other={date:today};
-  const press=(pointerId,more={})=>({pointerId,isPrimary:pointerId===1,button:0,...more});
-  hold.down(press(1),range);
-  assert.equal(hold.range,range);
-  hold.down(press(2),other);
-  assert.equal(hold.range,range,'第二根手指按上来：还是第一根手指按着的那根');
-  assert.equal(hold.end(press(2)),null,'第二根手指先抬起：不算松手、不存');
-  assert.equal(hold.range,range,'第一根手指还按着');
-  assert.equal(hold.end(press(1)),range,'按住它的那根手指松开：交回这根滑块去存');
-  assert.equal(hold.range,null);
-  hold.down(press(1),range);
-  assert.equal(hold.end(press(2)),null,'别的手指被取消：不算');
-  assert.equal(hold.end(press(1)),range,'同一根手指被取消（竖着滑去翻页）：配上了');
-  hold.down(press(1,{button:2,pointerType:'mouse'}),range);
-  assert.equal(hold.range,null,'鼠标右键不算');
-  hold.down(press(1),null);
-  assert.equal(hold.range,null,'没按在滑块上不算');
-  const source=readFileSync(new URL('../web/diary-controller.mjs',import.meta.url),'utf8');
-  assert.match(source,/addEventListener\('pointercancel',event => \{\s*if \(!hold\.end\(event\)\) return;[^}]*?view\.html = null;\s*if \(active\(view\)\) redraw\(view\);\s*\}/,
-    '取消：不存，只把显示换回已经存好的分');
-  assert.match(source,/const date = range\.dataset\.date, value = Number\(range\.value\);[\s\S]*?if \(step === 'done'\) return metaAction\(view,'setscore',date,value\);/,
-    '松手存的是滑块自己那天（零点前打开的，过了零点松手还算那天）');
-  assert.match(source,/if \(view\.titling \|\| view\.scoring \|\| playing\(view\)\) \{ view\.rollLater = true; return true; \}/,'滑块开着时先不换日，松手存完再换');
-});
-
-test('标题和分数一行：空着是淡色「起个标题」「打分」，点开分数是一根 1–10 的拖动条；不能改的人看不到这些按钮',()=>{
+test('标题和分数一行：空着是淡色「起个标题」「打分」，点开分数是 1–10；不能改的人看不到这些按钮',()=>{
   const blank={title:'',score:null,canTitle:true,canScore:true};
   const empty=metaLine(date,blank,{});
   assert.match(empty,/dj-ttl is-empty" data-dj="title"[^>]*>\s*起个标题/);
   assert.match(empty,/dj-pts is-empty" data-dj="score"[^>]*>打分/);
-  assert.doesNotMatch(empty,/dj-range/,'没点开不出拖动条');
   const open=metaLine(date,{...blank,score:7},{scoring:date});
-  assert.doesNotMatch(open,/data-dj="setscore"|dj-scores/,'不再是一排数字');
-  assert.match(open,/<div class="dj-slide"><input class="dj-range" type="range" min="1" max="10" step="1"\s+value="7" data-date="2026-12-11" aria-label="打分" aria-valuetext="7 分">/);
-  assert.equal(open.match(/dj-range/g).length,1);
-  const fresh=metaLine(date,blank,{scoring:date});
-  assert.match(fresh,/<div class="dj-slide is-unscored"><input class="dj-range"[^>]*value="5"[^>]*aria-valuetext="没打分"/,'没打分时停在 5、淡一点');
-  assert.doesNotMatch(metaLine(date,{...blank,canScore:false,score:7},{scoring:date}),/dj-range/,'不能打分的人没有拖动条');
+  assert.equal(open.match(/data-dj="setscore"/g).length,10);
+  assert.match(open,/class="is-on" data-dj="setscore" data-date="2026-12-11" data-value="7" aria-pressed="true"/);
   assert.match(metaLine(date,{...blank,title:'海<边'},{titling:date}),/<input class="dj-title-in"[^>]*value="海&lt;边"/);
   const guest=metaLine(date,{title:'海边',score:8,canTitle:false,canScore:false},{});
   assert.doesNotMatch(guest,/data-dj=|起个标题|打分/);

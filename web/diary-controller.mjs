@@ -203,7 +203,6 @@ function drawView(view) {
 // 放着录音时整页不重画（会断声），只换标题和分数那一块。
 // 正在起标题（输入框有焦点）时只换分数那部分，不动输入框：换掉它会失焦、触发保存、再换一次。
 function paintMeta(view) {
-  if (view.slide?.range) return; // 手指还按着打分滑块：松手存的时候再换
   for (const box of view.results.querySelectorAll('.dj-metabox')) {
     if (!box.isConnected) continue;
     const date = box.dataset.meta;
@@ -447,61 +446,6 @@ function watchPress(view) {
   view.root.addEventListener('pointerdown',() => { view.pressed = true; },{passive:true});
   for (const type of ['pointerup','pointercancel']) window.addEventListener(type,release,{passive:true,signal:view.signal});
 }
-/** 按住打分滑块的那一下（2026-12-17）：只认第一根手指或鼠标左键，松手、取消都按同一个 pointerId 配对，
- *  别的手指按下、抬起、取消都不算。end 配上了就交回按住的那个滑块，配不上交回 null。 */
-export function slideHold() {
-  let range = null, pointer = null;
-  return {
-    get range() { return range; },
-    down(event, target) {
-      if (!target || event.isPrimary === false || event.button > 0) return;
-      range = target;
-      pointer = event.pointerId;
-    },
-    end(event) {
-      if (!range || event.pointerId !== pointer) return null;
-      const held = range;
-      range = pointer = null;
-      return held;
-    },
-  };
-}
-// 打分滑块（2026-12-17 改回拖动条，照碎碎念以前的做法）：拖的时候只改旁边的分数，不存、不重画；
-// 松手那一刻按滑块那天存（还是原来那套排队保存），存完收起。键盘左右键改的照样存，不收起。
-function watchSlide(view) {
-  const {root, signal} = view, hold = view.slide = slideHold();
-  root.addEventListener('pointerdown',event => hold.down(event,event.target.closest?.('.dj-range')),{passive:true});
-  window.addEventListener('pointerup',event => {
-    const range = hold.end(event);
-    if (range?.isConnected && active(view)) slideScore(view,range,'done');
-  },{passive:true,signal});
-  window.addEventListener('pointercancel',event => {
-    if (!hold.end(event)) return;
-    // 手指滑去翻页了：不存，显示回已经存好的分。
-    view.html = null;
-    if (active(view)) redraw(view);
-  },{passive:true,signal});
-  root.addEventListener('input',event => { if (event.target.matches?.('.dj-range')) slideScore(view,event.target,''); });
-  root.addEventListener('change',event => {
-    if (event.target.matches?.('.dj-range') && hold.range !== event.target) slideScore(view,event.target,'save');
-  });
-}
-function slideScore(view, range, step) {
-  const date = range.dataset.date, value = Number(range.value);
-  if (!date || !Number.isInteger(value) || value < 1 || value > 10) return;
-  if (!step) {
-    // 只换字，不重画：手指底下的滑块不能被换掉。
-    range.parentElement?.classList.remove('is-unscored');
-    range.setAttribute('aria-valuetext',value + ' 分');
-    const pts = range.closest('.dj-metabox')?.querySelector('.dj-meta > .dj-pts');
-    if (pts) { pts.classList.remove('is-empty'); pts.innerHTML = `<b>${value}</b>分`; }
-    return;
-  }
-  if (step === 'done') return metaAction(view,'setscore',date,value);
-  const focused = document.activeElement === range;
-  void saveScore(date,value);
-  if (focused) view.results.querySelector(`.dj-range[data-date="${date}"]`)?.focus();
-}
 // 小标题：点一下变成输入框，回车或点别处就存，Esc 不改。
 function finishTitle(view, save) {
   const input = $('.dj-title-in', view.results), date = view.titling;
@@ -525,7 +469,6 @@ export function mountDiary(signal) {
   current = view;
   claimView(view);
   watchPress(view);
-  watchSlide(view);
   const stopMeta = onMetaChange(() => { if (active(view)) redraw(view); });
   signal.addEventListener('abort', () => {
     stopMeta();
@@ -790,8 +733,8 @@ async function diaryAction(view,target,event) {
 }
 // 打分、起标题。
 function metaAction(view, dj, date, value) {
-  // 点「今天」起标题、打开打分滑块时再核对一次日期：过了零点就先换到新的一天。
-  // 零点前已经打开的滑块，松手存的分（setscore）仍算原来那天；新点标题、新打开滑块都要重新核对。
+  // 点「今天」起标题、打开分数条时再核对一次日期：过了零点就先换到新的一天。
+  // 零点前已经打开的分数条，点里面的分（setscore）仍算原来那天；新点标题、新打开分数条都要重新核对。
   if ((dj === 'title' || dj === 'score' && view.scoring !== date) && date === view.today && rolled(view)) {
     toast('已经是新的一天了，换到今天');
     view.scoring = null;
