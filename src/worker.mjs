@@ -50,7 +50,7 @@ import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
 import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
-import {loginRequired,admit,admitService,signIn,setUp,accountRoute,handleAccount,checkCurrentPassword} from './site-login.mjs';
+import {loginRequired,diaryOwner,admit,admitService,signIn,setUp,accountRoute,handleAccount,checkCurrentPassword} from './site-login.mjs';
 // 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
 // 没登录、编的 cookie、认不出的钥匙 401；老 API 凭证、别的登录身份 403。公开模式开着时不走这里。
 async function requireOwnerRead(store,request,owner) {
@@ -313,12 +313,11 @@ async function handle(request,env,trace) {
   // No app handlers are registered for dispatch-owned sign-in/callback routes.
   if(path.startsWith(prefix+'/')) {
     const route=path.slice(prefix.length);
-    // 归档先在总入口关读，连控制表也不查。维护请求仍走原鉴权和协议检查。
-    if((route==='/drive-archive'||route.startsWith('/drive-archive/'))&&env.DRIVE_ARCHIVE_PUBLIC_READ!=='1') {
-      const sync=route==='/drive-archive/sync'&&(method==='GET'||method==='POST');
-      const syncV2=route==='/drive-archive/sync/v2'&&method==='POST';
-      if(!sync&&!syncV2) throw fail(404,'NOT_FOUND','归档不存在');
-    }
+    // 维护接口仍核自己的签名。旧公开开关不能授权读取，退回旧登录也不能打开直链。
+    const archiveRead=(route==='/drive-archive'||route.startsWith('/drive-archive/'))&&
+      !(route==='/drive-archive/sync'&&(method==='GET'||method==='POST')||route==='/drive-archive/sync/v2'&&method==='POST');
+    if(archiveRead&&(!loginRequired(env)||env.DRIVE_ARCHIVE_PRIVATE_READ!=='1'||route==='/drive-archive/sync'||route==='/drive-archive/sync/v2'))
+      throw fail(404,'NOT_FOUND','归档不存在');
     if(!env.DB) throw fail(503,'CONFIGURATION','D1 绑定未配置');
     env={...env,onAiFallback:provider=>{trace.fallbackProvider=provider;}};
     const origin=originFor(env),db=env.DB;
@@ -343,6 +342,21 @@ async function handle(request,env,trace) {
       const userId=admitted?.session?.userId;
       if(!userId||userId!==dailyNotesOwner(env)||request.headers.get('X-Recording-Owner')!==recordingScope(userId))
         throw fail(403,'RECORDING_OWNER_CHANGED','录音归属已变化，请重新登录');
+    }
+    const flag=route==='/recordings/enabled', recording=!flag&&(route==='/recordings'||route.startsWith('/recordings/'));
+    const input=route.startsWith('/diary-inputs/')||recording&&route.endsWith('/transcript');
+    const meta=/^\/(daily-scores|diary-titles)(?:\/|$)/.test(route);
+    const signedTitle=route.startsWith('/diary-titles/')&&(request.headers.has('signature-input')||request.headers.has('signature'));
+    const diaryFlag=flag&&env.DIARY_PAGE==='1'&&env.RECORDING_LIBRARY==='1';
+    // 禁止退闸后走公开工作台取音频、读写日记。签名搬运与小标题仍由各自接口核验。
+    if(!loginRequired(env)&&(input||recording&&env.DIARY_PAGE==='1'||
+      meta&&!signedTitle&&!admitted?.service&&env.DIARY_PAGE==='1'&&env.PUBLIC_BUSINESS_MODE==='1'||
+      request.headers.has('X-Diary-Owner')))throw fail(404,'DIARY_CLOSED','日记未开放');
+    if(loginRequired(env)&&(archiveRead||input||recording||diaryFlag||meta&&!signedTitle)&&!admitted.service) {
+      const id=admitted.session?.userId;
+      if(!id||id!==await diaryOwner(db,env)||request.headers.has('X-Diary-Owner')&&request.headers.get('X-Diary-Owner')!==recordingScope(id))
+        throw fail(403,'FORBIDDEN','日记归属未确认');
+      if(diaryFlag)env.verifiedDiaryScope=recordingScope(id);
     }
     if(route==='/bootstrap'&&method==='POST') {await ensureControl(db);return bootstrap(db,request,env,origin);}
     if(route==='/snapshot'||route==='/snapshot/index')return handleSnapshot(db,request,route,env);

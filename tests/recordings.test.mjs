@@ -740,7 +740,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
       const retry=()=>call(path+'/retry/1',{method:'POST'},upstream);
       assert.equal((await retry()).data.status,'failed');
       assert.equal(calls,1);
-      Object.assign(upstream,{DIARY_PAGE:'1',PUBLIC_BUSINESS_MODE:'1'});
+      Object.assign(upstream,{DIARY_PAGE:'1',LOGIN_REQUIRED:'1',MEMOS_OWNER_ID:owner,PUBLIC_BUSINESS_USER_ID:owner});
       answer='';
       const empty=await retry();
       assert.equal(empty.data.status,'failed');

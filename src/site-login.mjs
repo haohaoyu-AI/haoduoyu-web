@@ -55,7 +55,7 @@ const SERVICES={
   // 美国服务器：每天备份，出问题时记一条待办。
   server:allowed([one('/backup','GET'),one('/todos','POST')]),
   // 东京每天放日记的工具：放完核对一篇（只读这一篇，不碰同步数据和录音）。
-  diary:allowed([one('/drive-archive/diaries/[^/]+','GET')]),
+  diary:allowed([one('/drive-archive/diaries/(?!catalog$|months$|texts$)[a-zA-Z0-9_-]+','GET')]),
   // 美国服务器上每天往 Drive 抄的两个任务（日记归档读当天碎碎念和评分；工作台镜像读碎碎念、AI 日报、备忘、待办、提醒）：只读。
   archive:allowed([one('/note-entries','GET'),one('/note-entries/month','GET'),one('/daily-scores','GET'),one('/ai-reports','GET'),
     one('/memos','GET'),one('/memos/notes/:id','GET'),one('/todos','GET'),one('/work-reminders','GET')]),
@@ -106,6 +106,30 @@ async function serviceOwner(db,env) {
   const {results}=await db.prepare(`SELECT u.id,a.actor
     FROM (SELECT entity_id,actor FROM matrix_audit WHERE action='auth.bootstrap' LIMIT 2) a
     LEFT JOIN matrix_users u ON u.id=a.entity_id`).all();
+  return verifiedOwner(results,env);
+}
+
+// 日记每次读取都核实主人。0035 强制走部分索引，旧库只查 512 个 rowid。
+// 两端越界探测和原始记录取样同一快照，不能把截断的结果当作唯一。
+export async function diaryOwner(db,env) {
+  const results=await diaryProof(db).catch(()=>null);
+  if(!results?.length)throw fail(503,'DIARY_UNVERIFIED','暂时无法核实日记归属，待发内容保留在本机');
+  return verifiedOwner(results,env);
+}
+async function diaryProof(db) {
+  const index=await db.prepare(`SELECT 1 AS present FROM pragma_index_list('matrix_audit')
+    WHERE name='matrix_audit_bootstrap' AND partial=1 AND EXISTS
+    (SELECT 1 FROM pragma_index_info('matrix_audit_bootstrap') WHERE seqno=0 AND name='action')`).first();
+  const source=index?'INDEXED BY matrix_audit_bootstrap WHERE':`NOT INDEXED
+    WHERE rowid BETWEEN 1 AND 512
+    AND NOT EXISTS (SELECT 1 FROM matrix_audit WHERE rowid<1)
+    AND NOT EXISTS (SELECT 1 FROM matrix_audit WHERE rowid>512) AND`;
+  const {results}=await db.prepare(`SELECT u.id,a.actor
+    FROM (SELECT entity_id,actor FROM matrix_audit ${source} action='auth.bootstrap' LIMIT 2) a
+    LEFT JOIN matrix_users u ON u.id=a.entity_id`).all();
+  return results;
+}
+function verifiedOwner(results,env) {
   const id=results[0]?.id;
   if(results.length!==1||!userIdPattern.test(id)||results[0].actor!=='user:'+id)
     throw fail(503,'CONFIGURATION','无法核实后台服务的主人');
@@ -118,7 +142,7 @@ async function serviceOwner(db,env) {
 async function asService(db,request,route,key,state,kind,workspace) {
   if(!Object.hasOwn(SERVICES,kind)||!SERVICES[kind](route,request.method))
     throw fail(403,'FORBIDDEN','这把钥匙不能用在这个接口');
-  const userId=await serviceOwner(db,workspace);
+  const userId=await (kind==='diary'?diaryOwner:serviceOwner)(db,workspace);
   await touchKey(db,key);
   return {request:without(request,'authorization','cookie'),env:workspace,state,service:{id:key.id,kind,userId}};
 }

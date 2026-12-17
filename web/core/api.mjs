@@ -77,15 +77,19 @@ export function siteLoginLost() {
   closeModal();
   sessionEnded(true, me); // me：清之前是谁，没传完的录音按它认（刚停下的、早先没传完的）
 }
+const diaryRequest = path => /^\/(?:diary-inputs|daily-scores|diary-titles|recordings|drive-archive)\b/.test(path);
 function apiFailure(path, response, payload, epoch, identity, suppressAuthRedirect = false) {
   const current = epoch === runtime.sessionEpoch && identity === (state.me?.id ?? null);
   // 网站要登录以后（2026-12-17）：网站说 LOGIN_REQUIRED，就是这台设备的登录没了（退出了、过期了、在别处被退出），直接回登录页。
   const loginNeeded = response.status === 401 && payload.error?.code === "LOGIN_REQUIRED";
   // 记下这台见过网站要登录：以后打开先等网站认出人再显示内容（core/site-login-local.mjs）。
   if (loginNeeded) siteLoginMarkSeen();
+  if (current && state.me?.login && (['DIARY_UNVERIFIED','DIARY_CLOSED'].includes(payload.error?.code) ||
+    (response.status === 403 || payload.error?.code === 'CONFIGURATION') && diaryRequest(path)))
+    runtime.diaryUnavailable?.(payload.error?.code === 'DIARY_UNVERIFIED');
   // The site is open to everyone: in that mode a 401 only means "owner-only", so the page stays as it is.
   const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
-  if (response.status === 401 && path !== "/auth/login" && current && !suppressAuthRedirect && !ownerOnly) {
+  if (response.status === 401 && path !== "/auth/login" && current && (!suppressAuthRedirect || loginNeeded && state.diaryPage && diaryRequest(path)) && !ownerOnly) {
     const me = state.me;
     state.me = null;
     closeModal();
@@ -125,6 +129,8 @@ async function readNetwork(path, options = {}) {
   const rateLimitContext = captureOfflineRateLimitContext();
   const { envelope = false, context, suppressAuthRedirect = false, stocked, patient, ...requestOptions } = options;
   const opts = apiOptions(requestOptions), method = (opts.method || "GET").toUpperCase();
+  if (state.me?.login && diaryRequest(path) && path !== '/recordings/enabled')
+    opts.headers['X-Diary-Owner'] = state.me.recordingScope || 'unverified';
   const scope = method === "GET" ? context || backgroundRequests() : null;
   const response = scope ? await pendingGet(
     path,
