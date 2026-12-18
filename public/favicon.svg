@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#FAF7EF"/><path d="M8 38 C19 37 21 20 34 23 C28 27 30 36 40 32 C33 42 20 36 8 38 Z" fill="#EF7546"/><path d="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17" fill="none" stroke="#302E2A" stroke-width="3.5" stroke-linecap="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <rect width="48" height="48" rx="11" fill="#FAF7EF"/>
+  <clipPath id="fishBody"><path d="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17 L17 26Z"/></clipPath>
+  <path clip-path="url(#fishBody)" d="M16 24 C24 33 31 16 41 20 V38 H16Z" fill="#ed7543"/>
+  <path d="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17" fill="none" stroke="#282725" stroke-linecap="round" stroke-width="3.5"/>
+</svg>

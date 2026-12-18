@@ -16,7 +16,7 @@ function siteLoginLeave() {
   runtime.modalRequestVersion++;
   runtime.renderVersion++;
 }
-const siteLoginBrand = () => `<div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">好多鱼工作台</h1></div>`;
+const siteLoginBrand = () => `<div class="brand login-brand"><span class="brand-mark" aria-hidden="true"></span><h1 class="brand-title">好多鱼工作台</h1></div>`;
 const siteLoginNameInput = (id, focus) => `<input class="input" id="${id}" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" ` +
   `required${focus ? " autofocus" : ""}>`;
 function renderLogin() {
@@ -86,7 +86,7 @@ function renderInitializationError(message, onRetry, {status} = {}) {
   runtime.renderVersion++;
   const explanation = status === 429 ? "请求较多，请稍后重试。" : "未能完成连接或读取，请检查网络后重试。";
   $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card" role="alert"><div class="brand login-brand"><span ` +
-    `class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">工作台暂时无法打开</h1></div><p>${explanation}</p><p>${e(message || "请稍后重试。")}</p><button ` +
+    `class="brand-mark" aria-hidden="true"></span><h1 class="brand-title">工作台暂时无法打开</h1></div><p>${explanation}</p><p>${e(message || "请稍后重试。")}</p><button ` +
       `id="init-retry" class="btn primary" type="button">重新连接</button></section></main>`;
   siteLoginVeil(false);
   $("#init-retry")?.addEventListener("click", onRetry);

@@ -7,11 +7,6 @@ const icons = {
   cloud: '<path d="M7.5 18.5h9a4 4 0 0 0 .6-7.95A5.8 5.8 0 0 0 6 10a4.25 4.25 0 0 0 1.5 8.5z"/>',
   play: '<path d="M8.5 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
   pause: '<path d="M8.5 5.5v13M15.5 5.5v13"/>',
-  // 鱼与浪尖，母版见 public/favicon.svg。外层图标统一是 24 单位。
-  fish: '<g transform="scale(.5)" stroke="none"><rect width="48" height="48" rx="11" fill="#FAF7EF"/>' +
-    '<path d="M8 38 C19 37 21 20 34 23 C28 27 30 36 40 32 C33 42 20 36 8 38 Z" fill="#EF7546"/>' +
-    '<path d="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17" fill="none" stroke="#302E2A" stroke-width="3.5" stroke-linecap="round"/>' +
-    '</g>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" \
 height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   articles: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
