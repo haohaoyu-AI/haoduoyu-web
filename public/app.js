@@ -27330,8 +27330,8 @@ function drawer(data2, rows2, vm2) {
   return `<div class="review-drawer-overlay"><button class="review-drawer-backdrop" type="button" data-review-action="close-article" tabindex="-1" aria-label="关闭文章详情"></button><aside class="review-drawer" role="dialog" aria-modal="true" aria-labelledby="review-detail-title" tabindex="-1"><div class="review-drawer-header"><span class="review-note">文章详情</span>${close}</div><div class="review-detail-heading"><span class="review-note">${publishBadge(row)} ${e(reviewPublishState(row) === "pending" ? reviewDateTime(row.draft_saved_at || row.created_at) || "入草稿时间未提供" : reviewDateTime(row.published_at) || "发布时间未提供")} · 上海时间</span><h2 id="review-detail-title">${e(row.title || "未命名文章")}</h2>${originalTitle}${reviewPublishState(row) === "pending" ? '<p class="review-note">这篇还在草稿箱，阅读和点击率不计入统计。发布后会更新这一行。</p>' : reviewPublishState(row) === "unmatched" ? '<p class="review-unmatched-note">这篇没能对上草稿箱里的同一篇，没有计入发文、阅读和点击率。</p>' : ""}<div class="review-detail-links">${tag(row.verdict)}${external(row.url, "查看原文 ↗")}</div></div>${renderTrafficCard(data2.snapshots, row.id)}` + (basis ? `<p class="review-verdict-basis"><strong>判定依据</strong> ${e(basis)}</p>` : "") + renderDetailPatterns(row, vm2.tags) + renderImitation(row, data2, vm2.account) + renderArticleRemarks(row, data2.notes) + legacyArticleRecord(row) + "</aside></div>";
 }
 function reviewAccountTabs(account2 = "V字") {
-  const names = REVIEW_ACCOUNTS.includes(account2) ? REVIEW_ACCOUNTS : [...REVIEW_ACCOUNTS, account2];
-  return `<div class="page-tabs segmented review-account-tabs" role="group" aria-label="账号">${names.map((name) => `<button class="btn" type="button" data-review-account="${e(name)}" aria-pressed="${name === account2}">${e(name)}</button>`).join("")}</div>`;
+  const current4 = REVIEW_ACCOUNTS.includes(account2) ? "" : `<small class="review-note">当前查看：${e(account2)}</small>`;
+  return `<div class="page-tabs segmented review-account-tabs" role="group" aria-label="切换账号">${REVIEW_ACCOUNTS.map((name) => `<button class="btn" type="button" data-review-account="${e(name)}" aria-pressed="${name === account2}">${e(name)}</button>`).join("")}</div>${current4}`;
 }
 function renderContentReview(account2 = "V字") {
   return '<section id="content-review" class="content-review" aria-label="内容复盘">' + reviewAccountTabs(account2) + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取内容复盘…</p></section>';
@@ -28338,6 +28338,7 @@ function paintContentReviewPage() {
   if (!node4) return;
   vm.ai = reviewAiView();
   const focused = document.activeElement;
+  const accountFocus = focused?.dataset?.reviewAccount;
   const aiSelection = focused?.dataset?.aiOnce;
   const search = focused?.matches("[data-review-search]") ? focused : null;
   const open = new Set([...node4.querySelectorAll("[data-review-keep-open][open]")].map((el3) => el3.dataset.reviewKeepOpen));
@@ -28351,6 +28352,10 @@ function paintContentReviewPage() {
   }
   for (const details of node4.querySelectorAll("[data-review-keep-open]")) {
     details.open = open.has(details.dataset.reviewKeepOpen);
+  }
+  if (accountFocus) {
+    const button3 = [...node4.querySelectorAll("[data-review-account]")].find((item) => item.dataset.reviewAccount === accountFocus);
+    button3?.focus({ preventScroll: true });
   }
   if (aiSelection) node4.querySelector(`[data-ai-once="${aiSelection}"]`)?.focus({ preventScroll: true });
   const nextSearch = search && node4.querySelector("[data-review-search]");
