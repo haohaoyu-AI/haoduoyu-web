@@ -25,7 +25,7 @@ body:has(#content-review .review-drawer) { overflow:hidden; }
 body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .shell:has(#content-review.review-list-fullscreen) { z-index:1001; backdrop-filter:none; -webkit-backdrop-filter:none; }
 .content-review.review-list-fullscreen { position:fixed; inset:0; z-index:1000; width:100%; height:100%; max-width:none; padding:20px; overflow:auto; background:var(--color-glass-solid); }
-#content-review.review-list-fullscreen .review-secondary-bar { display:none; }
+.content-review.review-list-fullscreen .review-secondary-tabs { display:none; }
 .content-review.review-list-fullscreen .review-secondary-panel { padding:0; border:0; background:transparent; }
 .content-review.review-list-fullscreen .review-articles-panel { min-height:calc(100vh - 40px); }
 .content-review .review-panel-head { justify-content:space-between; margin-bottom:var(--space-20); }
@@ -313,7 +313,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   .content-review .review-v13-rule-evidence { grid-column:2; grid-row:auto; }
 }
 /* Read-only data trends: headline tiles, two key curves, then collapsed detail. */
-.review-trends { min-width:0; --trend-hit:var(--review-data-hit); --trend-flop:var(--review-data-flop); --trend-middle:var(--review-data-middle); --trend-surface:var(--site-surface-warm); }
+.review-trends { min-width:0; --trend-hit:var(--skin-accent, #c8562a); --trend-flop:var(--site-blue); --trend-middle:var(--skin-muted, #9a948f); --trend-surface:var(--site-surface-warm); }
 .review-trends h2 { margin:0; }
 .content-review .review-trends .review-panel-head { align-items:flex-end; margin-bottom:var(--space-16); }
 .content-review .review-trends .review-panel-head .review-note { display:block; margin-top:var(--space-4); }
@@ -332,7 +332,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .review-trend-key { width:10px; height:10px; border-radius:50%; background:var(--trend-middle); }
 .review-trend-key.hit { background:var(--trend-hit); }
 .review-trend-key.flop { background:var(--trend-flop); }
-.review-trend-key.provisional { background:color-mix(in srgb, var(--trend-middle) 16%, var(--trend-surface)); border:2px solid var(--trend-middle); }
+.review-trend-key.provisional { background:var(--trend-surface); border:2px solid var(--trend-middle); }
 .review-trend-key.line { width:18px; height:3px; border-radius:2px; background:var(--color-text); }
 .review-trend-figure { margin-top:var(--space-20); }
 .review-trend-figure-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--space-4) var(--space-12); }
@@ -347,9 +347,9 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .review-trend-dot { fill:var(--trend-middle); stroke:var(--trend-surface); stroke-width:1.5; cursor:pointer; }
 .review-trend-dot.hit { fill:var(--trend-hit); }
 .review-trend-dot.flop { fill:var(--trend-flop); }
-.review-trend-dot.provisional { fill:color-mix(in srgb, var(--trend-middle) 16%, var(--trend-surface)); stroke:var(--trend-middle); stroke-width:2.25; }
-.review-trend-dot.provisional.hit { fill:color-mix(in srgb, var(--trend-hit) 18%, var(--trend-surface)); stroke:var(--trend-hit); }
-.review-trend-dot.provisional.flop { fill:color-mix(in srgb, var(--trend-flop) 18%, var(--trend-surface)); stroke:var(--trend-flop); }
+.review-trend-dot.provisional { fill:var(--trend-surface); stroke:var(--trend-middle); stroke-width:2; }
+.review-trend-dot.provisional.hit { stroke:var(--trend-hit); }
+.review-trend-dot.provisional.flop { stroke:var(--trend-flop); }
 .review-trend-dot:hover { stroke:var(--color-text); stroke-width:2; }
 .review-trend-readout { min-height:2.9em; margin-top:var(--space-6); padding:var(--space-6) var(--space-12); border-radius:var(--radius-10); background:var(--color-white-a-55); color:var(--color-text-secondary); font-size:var(--font-size-12); line-height:1.5; }
 .review-trend-readout:empty { display:none; }
@@ -684,8 +684,8 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .review-cockpit-rank {
   padding:18px 20px; border-radius:var(--radius-14); background:var(--color-white-a-74); box-shadow:var(--shadow-metric);
 }
-.review-quad-zone.is-hot { fill:var(--trend-hit); opacity:.09; }
-.review-quad-zone.is-cold { fill:var(--trend-flop); opacity:.09; }
+.review-quad-zone.is-hot { fill:var(--trend-hit); opacity:.06; }
+.review-quad-zone.is-cold { fill:var(--trend-flop); opacity:.07; }
 .review-quad-ctr-line { stroke:var(--color-text-muted); stroke-width:1; stroke-dasharray:3 4; }
 .review-trend-chart .review-quad-ctr-label { fill:var(--color-text-secondary); font-size:11px; }
 .review-trend-chart .review-quad-label { fill:var(--color-text-muted); font-size:11.5px; opacity:var(--skin-label-opacity, .85); }
@@ -706,7 +706,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .review-rank-item:hover { background:var(--trend-surface); }
 .review-rank-num { color:var(--color-text-muted); font-size:var(--font-size-12); text-align:right; font-variant-numeric:tabular-nums; }
 .review-rank-chip {
-  display:inline-block; padding:2px 0; border-radius:6px; color:var(--review-data-on-solid, #fff); font-size:12px; font-weight:600; text-align:center;
+  display:inline-block; padding:2px 0; border-radius:6px; color:var(--skin-on-accent, #fff); font-size:12px; font-weight:600; text-align:center;
   background:var(--trend-middle); line-height:1.35;
 }
 .review-rank-chip.hit { background:var(--trend-hit); }
@@ -717,11 +717,11 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   font-size:var(--font-size-14); font-weight:var(--font-weight-medium); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; min-width:0;
 }
 .review-rank-bar { display:block; width:100%; height:8px; }
-.review-rank-bar-track { fill:color-mix(in srgb, var(--color-text) 12%, transparent); }
+.review-rank-bar-track { fill:var(--color-divider); }
 .review-rank-bar-fill { fill:var(--trend-middle); }
 .review-rank-bar-fill.hit { fill:var(--trend-hit); }
 .review-rank-bar-fill.flop { fill:var(--trend-flop); }
-.review-rank-bar-fill.provisional { opacity:.66; }
+.review-rank-bar-fill.provisional { opacity:.45; }
 .review-rank-reads,.review-rank-ctr { text-align:right; font-size:var(--font-size-13); font-variant-numeric:tabular-nums; }
 .review-rank-reads { font-weight:var(--font-weight-semibold); color:var(--color-text); }
 .review-rank-ctr { color:var(--color-text-secondary); }
@@ -766,11 +766,11 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   .review-quadrant-guides :is(.review-quad-guide-hit,.review-quad-guide-median)::before {
     content:''; display:inline-block; width:12px; margin:0 5px 1px 0; border-top:1.5px dashed currentColor;
   }
-  .review-quad-guide-hit { color:var(--review-data-hit-ink); background:var(--review-data-hit-bg); font-weight:600; }
+  .review-quad-guide-hit { color:var(--trend-hit); background:var(--skin-selected, rgba(200,86,42,.08)); font-weight:600; }
   .review-quad-guide-median { color:var(--color-text); font-weight:500; }
   .review-quad-guide-zone { color:var(--color-text-secondary); }
-  .review-quad-guide-zone.is-hot { color:var(--review-data-hit-ink); background:var(--review-data-hit-bg); }
-  .review-quad-guide-zone.is-cold { color:var(--review-data-flop-ink); background:var(--review-data-flop-bg); }
+  .review-quad-guide-zone.is-hot { color:var(--trend-hit); background:var(--skin-selected, rgba(200,86,42,.07)); }
+  .review-quad-guide-zone.is-cold { color:var(--trend-flop); background:var(--skin-info-bg, rgba(47,111,176,.08)); }
   .review-cockpit-trends .review-trend-readout { min-height:0; padding:8px 10px; font-size:11.5px; }
 
   .review-rank-list { display:grid; gap:8px; margin-top:10px; }
@@ -822,7 +822,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 
 /* Article detail list — unified with Cockpit palette, cards, verdict chips and metric bars */
 #content-review .review-articles-panel {
-  --trend-hit:var(--review-data-hit); --trend-flop:var(--review-data-flop); --trend-middle:var(--review-data-middle); --trend-surface:var(--site-surface-warm);
+  --trend-hit:var(--skin-accent, #c8562a); --trend-flop:var(--site-blue); --trend-middle:var(--skin-muted, #9a948f); --trend-surface:var(--site-surface-warm);
   padding:0; border:0; border-radius:0; background:transparent;
 }
 #content-review.review-list-fullscreen .review-articles-panel {
@@ -885,9 +885,9 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   font-size:11.5px; font-variant-numeric:tabular-nums; background:var(--color-segmented); color:var(--color-text-secondary);
 }
 #content-review .review-count-pill b { font-weight:700; }
-#content-review .review-count-pill.hit { background:var(--review-data-hit-bg); color:var(--review-data-hit-ink); border:1px solid color-mix(in srgb, var(--review-data-hit) 24%, transparent); }
-#content-review .review-count-pill.middle { background:var(--review-data-middle-bg); color:var(--review-data-middle-ink); border:1px solid color-mix(in srgb, var(--review-data-middle) 24%, transparent); }
-#content-review .review-count-pill.flop { background:var(--review-data-flop-bg); color:var(--review-data-flop-ink); border:1px solid color-mix(in srgb, var(--review-data-flop) 24%, transparent); }
+#content-review .review-count-pill.hit { background:var(--skin-selected, rgba(200,86,42,.11)); color:var(--trend-hit); }
+#content-review .review-count-pill.middle { background:var(--skin-field, rgba(154,148,143,.14)); color:var(--skin-muted, #665f59); }
+#content-review .review-count-pill.flop { background:var(--skin-info-bg, rgba(47,111,176,.11)); color:var(--trend-flop); }
 #content-review .review-mix-bar { display:block; width:84px; height:6px; border-radius:999px; overflow:hidden; flex:none; }
 #content-review .review-mix-hit { fill:var(--trend-hit); }
 #content-review .review-mix-middle { fill:var(--trend-middle); }
@@ -931,12 +931,12 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 #content-review .review-article-identity { display:flex; align-items:flex-start; gap:10px; min-width:0; }
 #content-review .review-article-verdict {
   flex:none; min-width:34px; margin-top:2px; padding:2px 6px; border-radius:6px; text-align:center;
-  font-size:11.5px; font-weight:600; line-height:1.35; color:var(--review-data-on-solid, #fff); background:var(--trend-middle);
+  font-size:11.5px; font-weight:600; line-height:1.35; color:var(--skin-on-accent, #fff); background:var(--trend-middle);
 }
-#content-review .review-article-verdict.hit { background:var(--trend-hit); color:var(--review-data-on-solid, #fff); }
-#content-review .review-article-verdict.middle { background:var(--trend-middle); color:var(--review-data-on-solid, #fff); }
-#content-review .review-article-verdict.flop { background:var(--trend-flop); color:var(--review-data-on-solid, #fff); }
-#content-review .review-article-verdict.longtail { background:var(--skin-purple, #6b4e8b); color:var(--review-data-on-solid, #fff); }
+#content-review .review-article-verdict.hit { background:var(--trend-hit); color:var(--skin-on-accent, #fff); }
+#content-review .review-article-verdict.middle { background:var(--trend-middle); color:var(--skin-on-accent, #fff); }
+#content-review .review-article-verdict.flop { background:var(--trend-flop); color:var(--skin-on-accent, #fff); }
+#content-review .review-article-verdict.longtail { background:var(--skin-purple, #6b4e8b); color:var(--skin-on-accent, #fff); }
 #content-review .review-article-verdict.unjudged { background:var(--color-segmented); color:var(--color-text-muted); }
 #content-review .review-article-main { flex:1 1 auto; min-width:0; display:grid; gap:4px; }
 #content-review .review-articles-table .review-title-button {
@@ -968,7 +968,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 #content-review [data-review-sort] span { color:var(--color-text-muted); font-size:11px; }
 #content-review [aria-sort] [data-review-sort] { color:var(--trend-hit); font-weight:var(--font-weight-semibold); }
 #content-review .review-week-summary th {
-  padding:9px 14px; background:var(--review-week-bg, rgba(200,86,42,.045)); border-top:1px solid var(--color-divider);
+  padding:9px 14px; background:var(--skin-selected, rgba(200,86,42,.045)); border-top:1px solid var(--color-divider);
 }
 #content-review .review-week-summary th > div {
   display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-weight:400; color:var(--color-text-secondary); font-size:12px;
@@ -1076,7 +1076,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   #content-review .review-articles-table .review-week-summary { display:block; padding:0; background:none; border:0; }
   #content-review .review-week-summary th {
     display:block; padding:8px 10px; margin:8px 0 6px; border:0; border-radius:10px;
-    background:var(--review-week-bg, rgba(200,86,42,.06)); font-size:11.5px; text-align:left;
+    background:var(--skin-selected, rgba(200,86,42,.06)); font-size:11.5px; text-align:left;
   }
   #content-review .review-week-summary th > div { gap:4px 8px; }
 
@@ -1116,7 +1116,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 
 /* Unified Cockpit & Article-Details polish for Benchmarks, Rules, Prompts, and Benchmark Library */
 #content-review :is(.review-benchmarks-panel,.review-rule-hierarchy,.review-prompt-page,.review-benchmark-library) {
-  --trend-hit:var(--review-data-hit); --trend-flop:var(--review-data-flop); --trend-middle:var(--review-data-middle); --trend-surface:var(--site-surface-warm);
+  --trend-hit:var(--skin-accent, #c8562a); --trend-flop:var(--site-blue); --trend-middle:var(--skin-muted, #9a948f); --trend-surface:var(--site-surface-warm);
 }
 #content-review .review-sub-kpis {
   display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:16px;
@@ -1378,7 +1378,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 #content-review .review-lib-chip {
   display:inline-block; min-width:24px; margin-right:6px; padding:1px 6px; border-radius:6px;
   font-size:11px; font-weight:600; line-height:1.35; text-align:center; vertical-align:1px;
-  color:var(--review-data-on-solid, #fff); background:var(--trend-middle);
+  color:var(--skin-on-accent, #fff); background:var(--trend-middle);
 }
 #content-review .review-lib-chip.hit { background:var(--trend-hit); }
 #content-review .review-lib-chip.middle { background:var(--trend-middle); }
@@ -1488,7 +1488,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 }
 #content-review .review-pattern-label.is-article { background:transparent; color:var(--color-text-secondary); }
 #content-review .review-pattern-label:hover { filter:none; color:var(--trend-hit); text-decoration:underline; }
-#content-review .review-article-bar { margin-top:4px; height:5px; }
+#content-review .review-article-bar { margin-top:3px; height:3px; }
 #content-review .review-week-summary th { padding:6px 12px; }
 #content-review .review-week-summary th > div { gap:4px 10px; }
 
@@ -1539,19 +1539,11 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 #content-review .review-updated-line time { color:var(--ink, #1f2937); font-variant-numeric:tabular-nums; }
 #content-review .review-updated-line .review-section-updated { padding-left:14px; border-left:1px solid var(--line, rgba(0,0,0,.12)); }
 
-/* 漏斗诊断「卡在哪」与详情里的流失曲线、流量来源、读者画像（Claude 2026-11-28；2026-12-17 区分点击低/完读低/展现少/正常配色） */
+/* 漏斗诊断「卡在哪」与详情里的流失曲线、流量来源、读者画像（Claude 2026-11-28） */
 #content-review .review-cell-funnel { white-space:nowrap; }
-#content-review .review-funnel-tag {
-  display:inline-block; margin:0 4px 2px 0; padding:1px 8px; border-radius:999px; font-size:var(--font-size-12); font-weight:500;
-  color:var(--review-data-flop-ink); background:var(--review-data-flop-bg); border:1px solid color-mix(in srgb, var(--review-data-flop) 26%, transparent);
-}
-#content-review .review-funnel-tag.is-impressions {
-  color:var(--color-warning); background:var(--color-warning-muted); border-color:color-mix(in srgb, var(--color-warning) 28%, transparent);
-}
-#content-review .review-funnel-tag.is-completion_rate {
-  color:var(--skin-purple, #5f4a80); background:var(--skin-purple-bg, #ece7f3); border-color:color-mix(in srgb, var(--skin-purple, #5f4a80) 26%, transparent);
-}
-#content-review .review-funnel-ok { font-size:var(--font-size-12); font-weight:500; color:var(--color-success); }
+#content-review .review-funnel-tag { display:inline-block; margin:0 4px 2px 0; padding:1px 7px; border-radius:999px; font-size:var(--font-size-12); color:var(--review-verdict-flop); background:var(--review-verdict-flop-bg); }
+#content-review .review-funnel-tag.is-impressions { color:var(--color-text-secondary); background:var(--color-divider); }
+#content-review .review-funnel-ok { font-size:var(--font-size-12); color:var(--review-verdict-hit); }
 #content-review .review-funnel-none { color:var(--color-text-secondary); }
 #content-review .review-traffic-secondary.is-4 { grid-template-columns:repeat(4,minmax(0,1fr)); }
 #content-review .review-traffic-extra { display:grid; gap:20px; border-top:1px solid var(--color-divider); margin-top:20px; padding-top:18px; }
@@ -1574,45 +1566,14 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   background-repeat:no-repeat; background-position:10px 50%; background-size:16px; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8079' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='6'/%3E%3Cpath d='m15 15 5 5'/%3E%3C/svg%3E"); }
 #content-review .review-inline-refresh.icon-btn, #main .review-overview-metrics > .review-filters .review-inline-refresh.icon-btn { padding:0; min-height:40px; }
 
-/* 2026-12-17 账号切换与功能导航分层：顶行带「账号」标识的实心胶囊切换账号，下排底线标签栏切换功能。 */
-#content-review .review-secondary-bar:has(> .review-account-tabs) { flex-direction:column; align-items:stretch; gap:10px; margin-bottom:10px; }
-#content-review > .review-account-tabs { margin-bottom:14px; }
-#content-review .review-account-tabs.page-tabs {
-  align-self:flex-start; display:inline-flex; align-items:center; flex:none; width:fit-content; max-width:100%; gap:3px; padding:3px;
-  border:1px solid var(--color-divider-strong); border-radius:999px; background:var(--color-surface-muted); box-shadow:none;
-}
-#content-review .review-account-tabs::before {
-  content:"账号"; padding:0 7px 0 10px; font-size:12px; font-weight:500; color:var(--color-text-muted); letter-spacing:.02em; white-space:nowrap; user-select:none;
-}
-#content-review .review-secondary-bar > .review-account-tabs { margin:0; }
-#content-review .review-account-tabs.page-tabs > .btn {
-  flex:none; min-height:32px; padding:0 14px; border:0; border-radius:999px; background:transparent;
-  color:var(--color-text-secondary); font-size:13.5px; font-weight:500; box-shadow:none;
-}
-#content-review .review-account-tabs.page-tabs > .btn:hover:not([aria-pressed="true"]) {
-  color:var(--color-text); background:color-mix(in srgb, var(--color-text) 5%, transparent);
-}
-#content-review .review-account-tabs.page-tabs > .btn[aria-pressed="true"] {
-  background:var(--color-primary); color:var(--skin-on-accent, #ffffff); border-color:transparent; font-weight:600; box-shadow:none;
-}
-#content-review .review-secondary-tabs {
-  display:flex; flex-wrap:nowrap; align-items:stretch; gap:4px; width:100%; max-width:100%; padding:0;
-  border:0; border-bottom:1px solid var(--color-divider-strong); border-radius:0; background:transparent; box-shadow:none;
-}
-#content-review .review-secondary-tabs button {
-  position:relative; min-height:42px; padding:0 14px; margin-bottom:-1px; border:0; border-bottom:2.5px solid transparent;
-  border-radius:8px 8px 0 0; background:transparent; color:var(--color-text-secondary); font-size:14.5px; font-weight:500; box-shadow:none;
-}
-#content-review .review-secondary-tabs button:hover:not([aria-selected="true"]) {
-  background:color-mix(in srgb, var(--color-text) 4%, transparent); color:var(--color-text);
-}
-#content-review .review-secondary-tabs button[aria-selected="true"] {
-  background:transparent; border-color:transparent; border-bottom-color:var(--color-primary); color:var(--color-text);
-  font-weight:var(--font-weight-heading); box-shadow:none;
-}
+/* 2026-12-16 V字 / Z极客：和碎碎念「今日 / 时间轴」一样的顶部标签，电脑上和下面那排分区标签同一行、靠左挨着。 */
+.content-review .review-secondary-bar:has(> .review-account-tabs) { justify-content:flex-start; }
+.content-review > .review-account-tabs { margin-bottom:14px; }
+.content-review .review-account-tabs { flex:none; }
+.content-review .review-secondary-bar > .review-account-tabs { margin:0; }
+.content-review .review-account-tabs > .btn { min-height:40px; padding:0 16px; }
+.content-review.review-list-fullscreen .review-account-tabs { display:none; }
 .content-review .review-stale { display:flex; align-items:center; gap:6px; margin:0; font-size:13px; color:var(--color-text-secondary); }
 @media (max-width:767px) {
-  #content-review > .review-account-tabs { margin-bottom:12px; }
-  #content-review .review-secondary-bar:has(> .review-account-tabs) { gap:8px; margin-bottom:8px; }
-  #content-review .review-secondary-tabs button { min-height:40px; padding:0 12px; font-size:14px; }
+  .content-review > .review-account-tabs { margin-bottom:12px; }
 }

@@ -4,12 +4,10 @@ import {state} from '../core/state.mjs';
 import {storage} from '../core/storage.mjs';
 import {dailyNotesRouteCategory} from '../core/daily-notes-state.mjs';
 import {isMobileLayout, activeNavigation} from '../core/router.mjs';
-import {phoneRecorder, recordingLibraryHooks, recordingOpen} from '../recording-hooks.mjs';
 
 const mediaPages = new Set(['review']);
 function navigationLink(item, mobile = false) {
   if (state.diaryPage && item.id === 'ideas') item = diaryNav;
-  const compact = mobile && (recordingOpen() || recordingLibraryHooks().taking()) && ({review:'复盘', todos:'待办', 'ai-reports':'日报'})[item.id];
   const selected = item.id === activeNavigation() && (!item.category || item.category === dailyNotesRouteCategory());
   const query = item.id === 'settings' ? '&amp;tab=workspace' : item.id === 'review' ?
     '&amp;account=' + encodeURIComponent(item.account || state.account || 'V字') :
@@ -17,7 +15,7 @@ function navigationLink(item, mobile = false) {
   return `<a href="?page=${e(item.id)}${query}" data-nav="${e(item.id)}" ${item.category ? `data-notes-category="${item.category}"` : ''}
 title="${e(item.label)}"
 class="${mobile ? 'mobile-nav-item' : 'nav-item'}${selected ? ' active' : ''}" aria-label="${e(item.label)}"
-${selected ? 'aria-current="page"' : ''}>${icon(item.icon, 18)}<span class="nav-label">${e(compact || item.label)}</span></a>`;
+${selected ? 'aria-current="page"' : ''}>${icon(item.icon, 18)}<span class="nav-label">${e(item.label)}</span></a>`;
 }
 export function mediaNavigation(mobile = false) {
   const item = nav.find(entry => entry.id === 'review');
@@ -27,35 +25,15 @@ export function renderMediaTabs() { return ''; }
 export function notesNavigation(mobile = false) {
   return navigationLink({id:'notes',icon:'edit',label:'碎碎念'}, mobile);
 }
-function libraryLink(mobile) {
-  if (!recordingOpen()) return '';
-  return `<button type="button" class="${mobile ? 'mobile-nav-item' : 'nav-item'} library-link"
-    data-rl-action="open-library"${state.recordingLibrary ? '' : ' disabled'}>
-    <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true">
-      <path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
-    <span class="nav-label">录音库</span><i class="rl-new-dot" aria-hidden="true"></i></button>`;
-}
 export function sidebarNavigation() {
   return mediaNavigation() + nav.filter(item => !mediaPages.has(item.id) && item.id !== 'settings')
-    .map(item => item.id === 'notes' ? notesNavigation() : navigationLink(item) + (item.id === 'ideas' ? libraryLink(false) : '')).join('');
+    .map(item => item.id === 'notes' ? notesNavigation() : navigationLink(item)).join('');
 }
 export function settingsNavigation() { return navigationLink(nav.find(item => item.id === 'settings')); }
-export function mobileItems() {
+export function mobileNavigation() {
   const items = nav.filter(item => item.id !== 'settings')
     .map(item => item.id === 'review' ? mediaNavigation(true) : navigationLink(item, true));
-  if (recordingOpen()) items.splice(4, 0, libraryLink(true));
-  // 上次的许可允许先开录。迟到的关闭答复只能收起新录音入口，不能拿走当前这段的结束键。
-  const clock = recordingLibraryHooks().navClock();
-  if (clock || recordingOpen() && phoneRecorder()) {
-    const label = clock ? `${clock.status} ${clock.time}，点按结束录音` : '开始录音';
-    items.splice(3, 0, `<button type="button" class="mobile-nav-item nav-record${clock ? ' is-recording' : ''}"
-      data-rl-action="nav-record" aria-label="${e(label)}">${clock ? `<span class="nav-record-status">${e(clock.status)}</span>` : ''}
-      ${icon('mic',18)}<span class="nav-label">${clock ? e(clock.time) : '录音'}</span></button>`);
-  }
-  return items.join('');
-}
-export function mobileNavigation() {
-  return `<nav class="mobile-nav workbench-navigation" aria-label="切换模块">${mobileItems()}</nav>`;
+  return `<nav class="mobile-nav workbench-navigation" aria-label="切换模块">${items.join('')}</nav>`;
 }
 export function mobileSettingsMenu() {
   return `<nav id="mobile-settings-menu" class="mobile-settings-menu" aria-label="设置菜单" hidden>

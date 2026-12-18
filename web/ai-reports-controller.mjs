@@ -1,3 +1,4 @@
+import {loadExperimentsPanel} from './experiments-panel-controller.mjs';
 import {updateRoute} from './core/router.mjs';
 import {api} from './core/api.mjs';
 import {runtime,state} from './core/state.mjs';
@@ -119,6 +120,7 @@ export async function loadAiReports({resetDate = false, silent = false, signal} 
   }).catch(error => {
     if (current()) paintAiReportTimeline([], visibleMonth, {error:error.message || '读取失败，请稍后重试。'});
   });
+  void loadExperimentsPanel({silent});
   const weekly = silent && state.aiDailyTab === 'weekly' ? loadWeekly({silent}) : null;
   await Promise.all([report, weekly]);
 }

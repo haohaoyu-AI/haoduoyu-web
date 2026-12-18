@@ -302,9 +302,9 @@ function verdictChip(row,observation) {
 function readsBar(readsValue,maxLog,verdictKey,provisional) {
   if (readsValue === null || readsValue <= 0 || maxLog <= 0) return '';
   const pct = Math.max(6, Math.min(100, Math.round(Math.log10(Math.max(readsValue, 1)) / maxLog * 100)));
-  return `<svg class="review-rank-bar review-article-bar" viewBox="0 0 100 5" preserveAspectRatio="none" aria-hidden="true">` +
-    `<rect class="review-rank-bar-track" width="100" height="5" rx="2.5"/>` +
-    `<rect class="review-rank-bar-fill ${verdictKey}${provisional ? ' provisional' : ''}" width="${pct}" height="5" rx="2.5"/></svg>`;
+  return `<svg class="review-rank-bar review-article-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true">` +
+    `<rect class="review-rank-bar-track" width="100" height="4" rx="2"/>` +
+    `<rect class="review-rank-bar-fill ${verdictKey}${provisional ? ' provisional' : ''}" width="${pct}" height="4" rx="2"/></svg>`;
 }
 
 function verdictMixBar(counts) {

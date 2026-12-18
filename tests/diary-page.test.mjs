@@ -23,7 +23,7 @@ test('没内容的一天只说一句，今天也不放打字框；前一天、�
   assert.match(now,/今天还没录/);
   assert.match(now,/aria-label="后一天" disabled/);
   for (const html of [old,now]) assert.doesNotMatch(html,/textarea|打字|data-dj="type"|data-dj="edit"|碎碎念/);
-  assert.doesNotMatch(now,/data-dj="voice"/,'日记页不再单独开录');
+  assert.match(now,/data-dj="voice"/,'今天那页留一个录日记');
   assert.doesNotMatch(old,/data-dj="voice"/);
 });
 

@@ -1,37 +1,3 @@
-/* 桌面 #44 在日记后插入本机录音库，云端旧内容仍能从碎碎念查看。 */
-.nav-list:has([data-desktop-recordings]) .library-link { display:none; }
-.shell:not(:has([data-desktop-recordings])):has(.library-link) .notes-view-tabs [data-notes-view="recordings"] { display:none; }
-#daily-notes:has(#notes-recordings:not([hidden])) > :is(.notes-pin-shortcuts, .notes-view-tabs) { display:none; }
-.library-link, .nav-record { background:transparent; border:0; font:inherit; cursor:pointer; }
-.library-link { position:relative; }
-.library-link .rl-new-dot { position:absolute; right:10%; top:12%; }
-
-.mobile-nav .nav-record { color:var(--site-accent,var(--accent)); }
-.mobile-nav .nav-record.is-recording { color:var(--color-danger); font-weight:600; font-variant-numeric:tabular-nums; }
-.nav-record.is-recording svg { display:none; }
-.nav-record-status { line-height:18px; font-size:var(--font-size-11,11px); }
-.mobile-nav .nav-record.is-recording .nav-label { white-space:nowrap; font-size:clamp(10px,3vw,12px); }
-/* 录音库已关、当前一段还没结束，左右各占三格，结束键仍居中。 */
-.mobile-nav.workbench-navigation:has(.nav-record):not(:has(.library-link)) {
-  grid-template-columns:repeat(4,minmax(0,1fr)) repeat(2,minmax(0,1.5fr));
-}
-
-/* 手机横过来超过断点后仍在同一处结束录音。只处理带录音键的手机。 */
-@media (min-width:768px) {
-  .shell:has(.nav-record) { display:block; }
-  .shell:has(.nav-record) :is(.sidebar,.sidebar-resizer) { display:none; }
-  .shell:has(.nav-record) .mobile-bar { display:flex; align-items:center; justify-content:space-between; padding:8px 16px; }
-  .shell:has(.nav-record) .content { padding-bottom:calc(92px + env(safe-area-inset-bottom)); }
-  .mobile-nav.workbench-navigation:has(.nav-record) {
-    display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); position:fixed; inset:auto 0 0; z-index:20;
-    background:var(--surface); padding:4px 0 calc(4px + env(safe-area-inset-bottom)); border-top:1px solid var(--line);
-  }
-  .mobile-nav:has(.nav-record) .mobile-nav-item {
-    display:flex; flex-direction:column; justify-content:center; align-items:center; gap:4px; min-height:56px; font-size:12px;
-  }
-  .mobile-nav:has(.nav-record) .active { color:var(--accent); background:var(--accent-weak); }
-}
-
 /* One phone layout for browsers and the WebView shell. Load after the shared styles. */
 .mobile-settings-menu { display:none; }
 
@@ -91,8 +57,6 @@
     color:var(--ink-2); white-space:normal; text-align:center;
   }
   .mobile-nav .mobile-nav-item.active { color:var(--accent); background:var(--accent-weak); }
-  .mobile-nav.workbench-navigation:has(.library-link) { grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); }
-  .mobile-nav:has(.library-link) .mobile-nav-item { padding-inline:1px; }
   .mobile-nav .nav-label { max-width:100%; overflow-wrap:anywhere; }
   .media-page-tabs { display:none; }
   .notes-categories { display:flex; width:100%; box-sizing:border-box; margin-bottom:var(--space-16,16px); }
@@ -840,7 +804,7 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 }
 @media (max-width:767px) { #daily-notes #notes-composer { --notes-composer-pad:18px; } }
 
-/* 碎碎念页底部那一条（2026-12-14，主人定的摆法）：排在底部导航上方，「按住说话 · 轻点打字」。
+/* 碎碎念页底部那一条（2026-12-14，主人定的摆法）：排在底部导航上方，左「按住说话 · 轻点打字」，右「录音」。
    只在手机宽度的碎碎念页出现，别的页面没有；打字时（编辑框开着、键盘弹起）由页面收起（web/record-bar.mjs）。
    原来右下角的「＋」并进了左边这个钮；录音详情打开时也不显示。 */
 .record-bar { display:none; }
@@ -854,7 +818,7 @@ body > .app-voice-button:not(.is-floating) { display:none; }
   }
   .record-bar > * { pointer-events:auto; }
   .record-bar-say { flex:1; min-width:0; display:flex; }
-  .record-bar-say:empty, .record-bar-say:not(:empty) + .record-bar-write { display:none; }
+  .record-bar-say:empty, .record-bar-say:not(:empty) + .record-bar-write, .record-bar-rec[hidden] { display:none; }
   .record-bar-cap, .record-bar .app-voice-button {
     display:inline-flex; align-items:center; gap:8px; box-sizing:border-box; height:50px; min-height:50px; padding:0 18px;
     border:1px solid var(--glass-edge,rgba(120,98,86,.16)); border-radius:25px; background:var(--glass-solid,var(--surface,#fff));
@@ -865,6 +829,8 @@ body > .app-voice-button:not(.is-floating) { display:none; }
   .record-bar-write { flex:1; min-width:0; justify-content:flex-start; }
   .record-bar .app-voice-button svg, .record-bar-write svg { flex:none; width:20px; height:20px; color:var(--site-accent,#c8643c); }
   .record-bar .app-voice-label { display:inline; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  .record-bar-rec { flex:none; padding:0 20px; border-color:transparent; background:var(--site-accent,#c8643c);
+    color:var(--skin-on-accent,#fff); font-weight:600; }
   /* 按住时：这个钮变成「松手保存 · 上滑取消」。轻点（打字）很快就抬手，晚一点点再变，免得闪一下。 */
   .record-bar .app-voice-button.is-recording {
     transform:none; background:color-mix(in srgb, var(--site-accent,#c8643c) 14%, var(--glass-solid,#fff));
@@ -883,6 +849,8 @@ body > .app-voice-button:not(.is-floating) { display:none; }
     scroll-padding-bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 96px);
   }
   body:has(.record-bar) #daily-notes .notes-daycard .notes-add-entry { display:none; }
+  /* 「录音」那一页在手机上只当档案柜：要录新的，点底部的「录音」。电脑宽度的「录一段」不动。 */
+  #notes-recordings .rl-toolbar .rl-new { display:none; }
   /* 按住说话的字幕卡片贴在这一条上面。 */
   .app-voice-overlay.is-bar { bottom:calc(var(--mobile-nav-height,76px) + env(safe-area-inset-bottom) + 84px); }
   .app-voice-overlay.is-bar:not(.is-tap) { animation:app-voice-in .12s ease .16s both; }
