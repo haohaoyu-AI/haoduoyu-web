@@ -102,8 +102,8 @@ var init_dom = __esm({
       cloud: '<path d="M7.5 18.5h9a4 4 0 0 0 .6-7.95A5.8 5.8 0 0 0 6 10a4.25 4.25 0 0 0 1.5 8.5z"/>',
       play: '<path d="M8.5 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
       pause: '<path d="M8.5 5.5v13M15.5 5.5v13"/>',
-      // 一笔鱼（和 App 图标同一条鱼，2026-12-17）。等待小标志也是它（public/style.css 的 --hdy-wait-mark）。
-      fish: '<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.05 11.03C16.69 5.77 9.97 5.88 6.72 11.26L2.02 7.45C3.25 10.25 3.25 13.83 2.02 16.63L6.72 12.82C9.97 18.2 16.69 18.31 20.39 12.82"/><circle cx="15.91" cy="10.58" r="1.1" fill="currentColor" stroke="none"/><path d="M20.52 3.53C20.74 3.53 21.46 3.36 21.82 3.53C22.17 3.7 22.64 4.19 22.66 4.55C22.67 4.9 22.27 5.45 21.92 5.66C21.57 5.86 20.89 5.97 20.57 5.78C20.26 5.59 20.01 4.93 20.04 4.52C20.06 4.11 20.6 3.51 20.71 3.31" stroke-width="1.1"/></g>',
+      // 鱼与浪尖，母版见 public/favicon.svg。外层图标统一是 24 单位。
+      fish: '<g transform="scale(.5)" stroke="none"><rect width="48" height="48" rx="11" fill="#FAF7EF"/><path d="M8 38 C19 37 21 20 34 23 C28 27 30 36 40 32 C33 42 20 36 8 38 Z" fill="#EF7546"/><path d="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17" fill="none" stroke="#302E2A" stroke-width="3.5" stroke-linecap="round"/></g>',
       grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
       articles: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
       chart: '<path d="M4 3v17h17M8 15l4-5 4 2 5-7"/>',

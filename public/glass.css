@@ -52,12 +52,10 @@ button:disabled { opacity:.6; }
   border-radius:var(--radius-28) 0 0 var(--radius-28); background:var(--color-sidebar);
 }
 .brand { gap:var(--space-10); font-size:var(--font-size-16); }
-.brand-mark {
-  width:42px; height:42px; border:1px solid var(--color-white-a-9); border-radius:var(--radius-circle);
-  background:linear-gradient(140deg,var(--color-brand-start),var(--color-brand-end)); color:var(--skin-on-accent, var(--color-white));
-  box-shadow:var(--shadow-brand);
+.brand .brand-mark {
+  width:42px; height:42px; border:0; background:transparent; box-shadow:none;
 }
-.brand-mark svg { width:27px; height:27px; }
+.brand-mark svg { width:100%; height:100%; }
 .nav-list { gap:var(--space-8); margin-top:var(--space-38); }
 .nav-item {
   min-height:48px; gap:var(--space-12); padding:var(--space-10) var(--space-14);
@@ -165,7 +163,6 @@ button.badge { min-height:var(--size-control); }
 .popover [role=menuitem] { min-height:var(--size-control); }
 .toast { background:var(--glass-solid); box-shadow:var(--shadow-toast); }
 .login-card { padding:var(--space-36); }
-.login-brand .brand-mark { background:linear-gradient(140deg,var(--color-brand-start),var(--color-brand-end)); }
 
 /* Existing data remains the only source for summaries and charts. */
 .article-ledger-overview .article-ledger-stats { gap:var(--space-16); margin:var(--space-8) 0 var(--space-30); }

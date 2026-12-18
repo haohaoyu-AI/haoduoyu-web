@@ -671,3 +671,10 @@ progress::-moz-progress-bar { background:var(--ink-2); }
 #daily-score.is-open .daily-score-trend { display:none; }
 #todo-count-form .todo-count-open { display:flex; align-items:center; gap:var(--s2); cursor:pointer; }
 #todo-count-form:has([name="open"]:checked) [for="todo-count-target"],#todo-count-form:has([name="open"]:checked) #todo-count-target { display:none; }
+
+
+/* 首屏用完整的双色标志，复用等待动画的延迟与减少动态效果设置。 */
+html .initial-loading .hdy-wait.is-lg::before {
+  -webkit-mask:none; mask:none;
+  background:transparent url("/favicon.svg?v=tide2-20261218") center/contain no-repeat;
+}
