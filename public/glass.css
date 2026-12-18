@@ -52,12 +52,9 @@ button:disabled { opacity:.6; }
   border-radius:var(--radius-28) 0 0 var(--radius-28); background:var(--color-sidebar);
 }
 .brand { gap:var(--space-10); font-size:var(--font-size-16); }
-.brand-mark {
-  width:42px; height:42px; border:1px solid var(--color-white-a-9); border-radius:var(--radius-circle);
-  background:linear-gradient(140deg,var(--color-brand-start),var(--color-brand-end)); color:var(--skin-on-accent, var(--color-white));
-  box-shadow:var(--shadow-brand);
+.brand .brand-mark {
+  width:42px; height:42px; border:0; box-shadow:none;
 }
-.brand-mark svg { width:27px; height:27px; }
 .nav-list { gap:var(--space-8); margin-top:var(--space-38); }
 .nav-item {
   min-height:48px; gap:var(--space-12); padding:var(--space-10) var(--space-14);
@@ -165,7 +162,6 @@ button.badge { min-height:var(--size-control); }
 .popover [role=menuitem] { min-height:var(--size-control); }
 .toast { background:var(--glass-solid); box-shadow:var(--shadow-toast); }
 .login-card { padding:var(--space-36); }
-.login-brand .brand-mark { background:linear-gradient(140deg,var(--color-brand-start),var(--color-brand-end)); }
 
 /* Existing data remains the only source for summaries and charts. */
 .article-ledger-overview .article-ledger-stats { gap:var(--space-16); margin:var(--space-8) 0 var(--space-30); }
@@ -353,7 +349,7 @@ button.badge { min-height:var(--size-control); }
 }
 @media (forced-colors:active) {
   .shell,.sidebar,.mobile-nav,.card,.notes-sheet,.daily-todos-primary { background:Canvas; box-shadow:none; border-color:CanvasText; }
-  .brand-mark,.nav-item.active,.mobile-nav-item.active,.btn.primary { background:Highlight; color:HighlightText; }
+  .nav-item.active,.mobile-nav-item.active,.btn.primary { background:Highlight; color:HighlightText; }
 }
 
 /* Skins keep the same controls, hit areas and touch animation. */
@@ -361,7 +357,6 @@ button.badge { min-height:var(--size-control); }
 :root[data-skin] .shell { border-color:var(--skin-line); }
 :root[data-skin] .sidebar, :root[data-skin] .mobile-bar { border-color:var(--skin-line); }
 :root[data-skin] .mobile-bar { background:var(--skin-card); }
-:root[data-skin] .brand-mark { color:var(--skin-on-accent); }
 :root[data-skin] :is(input,textarea)::placeholder { color:var(--skin-muted); opacity:1; }
 :root[data-skin] #daily-todos .daily-todo-row { padding-block:var(--skin-row-gap); border-radius:0; }
 :root[data-skin] .daily-todo-check input:checked::after { border-color:var(--skin-on-accent); }
@@ -370,7 +365,6 @@ button.badge { min-height:var(--size-control); }
 :root[data-skin] :is(.popover,.modal,.toast) { background-color:var(--skin-card); }
 :root[data-skin="plain"] .shell { border-radius:5px; }
 :root[data-skin="plain"] #page-header { border-bottom:2px solid var(--skin-ink); }
-:root[data-skin="plain"] .brand-mark { border-radius:5px; }
 :root[data-skin="night"] .shell { background-image:linear-gradient(125deg,transparent 50%,#1a3032); }
 :root[data-skin="journal"] .shell { background-image:var(--skin-wallpaper); }
 :root[data-skin="journal"] #page-header { border-bottom:3px double var(--skin-line); }
@@ -381,7 +375,6 @@ button.badge { min-height:var(--size-control); }
   background-position:0 var(--space-8); background-attachment:local;
 }
 :root[data-skin="journal"] #daily-notes .note-entry-editor { background-position:0 12px; }
-:root[data-skin="journal"] .brand-mark { border-radius:9px; transform:rotate(-4deg); }
 /* 素描（默认皮肤）：学 Claude Duet 的感觉——整页一个底色，没有毛玻璃和投影；分页签是发丝线药丸；日期那块直接放在底上；
    圆按钮和说话条只留一圈发丝线。颜色全用 --skin-* 变量，页面里不写死颜色。 */
 :root[data-skin="sketch"] :is(.shell,.sidebar,.mobile-bar,.mobile-nav) { backdrop-filter:none; -webkit-backdrop-filter:none; }

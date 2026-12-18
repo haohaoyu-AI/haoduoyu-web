@@ -1151,7 +1151,7 @@ body.floating-workbench {
 #main:has(.page-tabs) > :is(#page-header,.page-tabs,.hint,.card,#page-content) {
   max-width:980px; width:100%; margin-inline:auto; box-sizing:border-box;
 }
-#main:has(.page-tabs) > .page-tabs { margin-bottom:18px; }
+#main:has(.page-tabs) > .page-tabs { display:flex; margin-bottom:18px; }
 .settings-keys-card { margin-top:16px; }
 .settings-offline-card { margin-top:18px; }
 .security-logout { margin-top:18px; padding-top:16px; border-top:1px dashed var(--color-divider); }

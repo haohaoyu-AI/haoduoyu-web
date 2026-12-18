@@ -11,10 +11,26 @@
 .nav-record.is-recording svg { display:none; }
 .nav-record-status { line-height:18px; font-size:var(--font-size-11,11px); }
 .mobile-nav .nav-record.is-recording .nav-label { white-space:nowrap; font-size:clamp(10px,3vw,12px); }
-/* 录音库已关、当前一段还没结束，左右各占三格，结束键仍居中。 */
-.mobile-nav.workbench-navigation:has(.nav-record):not(:has(.library-link)) {
-  grid-template-columns:repeat(4,minmax(0,1fr)) repeat(2,minmax(0,1.5fr));
+/* 中央键在栏内，两边是空白，不把滑过来的手指算作轻点。 */
+.shell .mobile-nav.workbench-navigation:has(.nav-record) {
+  grid-auto-flow:row; grid-template-columns:1fr 1fr clamp(72px,22vw,104px) 1fr 1fr;
 }
+.mobile-nav .mobile-nav-item.nav-record { justify-self:center; width:clamp(52px,15vw,76px); touch-action:manipulation; }
+.mobile-bar .module-menu { display:none; position:relative; }
+.shell:has(.nav-record) .mobile-brand { display:none; }
+.shell:has(.nav-record) .module-menu { display:block; }
+.mobile-bar .module-menu > summary {
+  flex-direction:row; align-items:center; gap:6px; min-height:44px; padding:0 8px; font-size:15px; cursor:pointer;
+}
+.mobile-bar .module-menu > nav {
+  position:absolute; z-index:36; top:100%; left:0; min-width:156px; padding:6px;
+  border:1px solid var(--line); border-radius:16px; background:var(--glass-solid,var(--surface)); box-shadow:var(--glass-shadow);
+}
+.mobile-bar .module-menu .nav-item {
+  width:100%; height:auto; min-height:48px; justify-content:flex-start; gap:10px; color:var(--ink); font-size:15px;
+}
+.mobile-bar .module-menu .nav-item::after { display:none; }
+.mobile-bar .module-menu .nav-label { display:inline; position:static; clip-path:none; }
 
 /* 手机横过来超过断点后仍在同一处结束录音。只处理带录音键的手机。 */
 @media (min-width:768px) {
@@ -23,7 +39,7 @@
   .shell:has(.nav-record) .mobile-bar { display:flex; align-items:center; justify-content:space-between; padding:8px 16px; }
   .shell:has(.nav-record) .content { padding-bottom:calc(92px + env(safe-area-inset-bottom)); }
   .mobile-nav.workbench-navigation:has(.nav-record) {
-    display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); position:fixed; inset:auto 0 0; z-index:20;
+    display:grid; position:fixed; inset:auto 0 0; z-index:20;
     background:var(--surface); padding:4px 0 calc(4px + env(safe-area-inset-bottom)); border-top:1px solid var(--line);
   }
   .mobile-nav:has(.nav-record) .mobile-nav-item {
@@ -310,7 +326,7 @@
 
 /* 碎碎念 day card (2026-12-04, Claude): date, score slider and 小标题 share one card; 写一条 floats on phones. */
 #daily-notes .notes-daycard {
-  display:grid; grid-template-columns:auto minmax(220px,1fr) minmax(180px,1fr) auto; align-items:center;
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
   gap:12px 24px; padding:14px 20px; margin:0 0 20px; box-sizing:border-box;
   background:var(--site-card-bg); border:1px solid var(--color-divider);
   border-radius:var(--skin-radius-card,16px); box-shadow:var(--shadow-metric);
@@ -370,8 +386,10 @@
 #daily-notes .notes-daycard .notes-add-entry[hidden] { display:none; }
 #daily-notes .notes-daycard .notes-add-icon { font-weight:600; }
 
+@media (min-width:768px) {
+  #daily-notes .notes-daycard { padding-right:0; border-right:0; }
+}
 @media (min-width:768px) and (max-width:1023px) {
-  #daily-notes .notes-daycard { grid-template-columns:auto minmax(0,1fr) auto; }
   #daily-notes .notes-daycard .diary-title-card { grid-column:2 / 4; grid-row:2; }
   #daily-notes .notes-daycard #daily-score { grid-column:2; grid-row:1; }
 }
@@ -979,3 +997,14 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 @media (max-width:767px) {
   #daily-notes .notes-daycard .notes-date-controls { padding-bottom:0; border-bottom:0; }
 }
+
+.rl-rec:has(.rl-captions) {
+  top:max(12px,env(safe-area-inset-top)); padding-bottom:calc(18px + env(safe-area-inset-bottom));
+  gap:10px; overflow-y:auto; grid-template-columns:minmax(0,1fr);
+}
+.rl-rec:has(.rl-captions) .rl-clock { margin:0; font-size:40px; }
+.rl-rec:has(.rl-captions) .rl-wave { height:36px; }
+.rl-captions { padding:12px 16px; background:var(--surface); border-radius:16px; }
+.rl-captions b { font-size:14px; color:var(--color-text-secondary); }
+.rl-captions p { margin:6px 0 0; min-height:3em; max-height:32dvh; overflow:auto; overflow-wrap:anywhere; font-size:18px; line-height:1.6; }
+.rl-rec.is-collapsed :is(.rl-captions,.rl-discard) { display:none; }

@@ -416,12 +416,12 @@ function drawer(data,rows,vm) {
           legacyArticleRecord(row) + '</aside></div>';
 }
 
-// 内容复盘的账号：和碎碎念「今日 / 时间轴」一样的顶部标签。地址里带来别的账号名也照样摆出来。
+// 旧链接仍能显示对应账号的内容，切换器只提供两个常用账号。
 export const REVIEW_ACCOUNTS = ['V字','Z极客'];
 export function reviewAccountTabs(account = 'V字') {
-  const names = REVIEW_ACCOUNTS.includes(account) ? REVIEW_ACCOUNTS : [...REVIEW_ACCOUNTS,account];
-  return `<div class="page-tabs segmented review-account-tabs" role="group" aria-label="账号">${names.map(name =>
-    `<button class="btn" type="button" data-review-account="${e(name)}" aria-pressed="${name === account}">${e(name)}</button>`).join('')}</div>`;
+  const current = REVIEW_ACCOUNTS.includes(account) ? '' : `<small class="review-note">当前查看：${e(account)}</small>`;
+  return `<div class="page-tabs segmented review-account-tabs" role="group" aria-label="切换账号">${REVIEW_ACCOUNTS.map(name =>
+    `<button class="btn" type="button" data-review-account="${e(name)}" aria-pressed="${name === account}">${e(name)}</button>`).join('')}</div>${current}`;
 }
 export function renderContentReview(account = 'V字') { return '<section id="content-review" class="content-review" aria-label="内容复盘">' +
   reviewAccountTabs(account) + '<p class="review-status hdy-wait" role="status" ' +

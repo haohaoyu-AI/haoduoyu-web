@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#f3ece1"/><g transform="translate(24 24.6) scale(1.72) translate(-11.7 -12)"><ellipse cx="13.9" cy="12.6" rx="6.5" ry="4.5" fill="#a44e38" opacity=".2" transform="rotate(-6 11.7 12)"/><path d="M19.6 11.1C16.6 6.4 10.6 6.5 7.7 11.3L3.5 7.9C4.6 10.4 4.6 13.6 3.5 16.1L7.7 12.7C10.6 17.5 16.6 17.6 19.9 12.7" fill="none" stroke="#34302b" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/><circle cx="15.9" cy="10.7" r="1.05" fill="#34302b"/><path d="M19.94 4.55C20.16 4.53 20.93 4.25 21.28 4.41C21.62 4.58 22 5.15 22.02 5.55C22.04 5.94 21.73 6.59 21.39 6.78C21.06 6.98 20.35 6.95 20 6.74C19.65 6.53 19.26 5.91 19.28 5.51C19.3 5.12 19.99 4.55 20.13 4.36" fill="none" stroke="#a44e38" stroke-width="1.15" stroke-linecap="round"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <rect width="48" height="48" rx="11" fill="#FAF7EF"/>
+  <clipPath id="fishBody"><path d="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17 L17 26Z"/></clipPath>
+  <path clip-path="url(#fishBody)" d="M16 24 C24 33 31 16 41 20 V38 H16Z" fill="#ed7543"/>
+  <path d="M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17" fill="none" stroke="#282725" stroke-linecap="round" stroke-width="3.5"/>
+</svg>

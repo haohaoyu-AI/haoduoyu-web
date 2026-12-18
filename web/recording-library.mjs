@@ -12,6 +12,7 @@ import { previewMs, wireSeek } from './audio-seek.mjs';
 import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
+import { mobileItems } from './ui/workbench.mjs';
 import { dismissVoiceSaved, phoneRecorder, recordingOpen, registerRecordingLibrary,
   verifiedVoiceHeaders, voiceCanSend, voiceOwner, voiceSavedSignal } from './recording-hooks.mjs';
 
@@ -1049,21 +1050,45 @@ function closeDialog() {
 }
 
 let starting = false;
-// 底部导航点一次开录，再点一次结束。沿用同一条 pick 保存、归类和退出流程。
+// 指针只判断是否滑动。开录只走冒泡 click，安卓在 window 捕获阶段先接管。
+function guardRecordGesture() {
+  let press;
+  const track = event => {
+    if (press?.id !== event.pointerId) return;
+    if (event.type === 'pointercancel' || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 9)
+      press.block = true;
+  };
+  document.addEventListener('pointerdown', event => {
+    const button = event.target.closest?.('.nav-record');
+    press = { id:event.pointerId, button, x:event.clientX, y:event.clientY, block:!button || !event.isPrimary };
+  }, true);
+  for (const type of ['pointermove','pointerup','pointercancel']) document.addEventListener(type, track, true);
+  document.addEventListener('click', event => {
+    const button = event.target.closest?.('.nav-record');
+    if (button && event.detail && press && (press.block || press.button !== button)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    press = null;
+  }, true);
+}
+let lastNavTap = -Infinity;
 function toggleNavRecording() {
   if (runtime.siteLoginLeaving) return;
-  if (rec) { void stopRecording(); paintClock(); return; }
+  if (window.HaoduoyuApp?.nativeLecture === true || starting || Date.now() - lastNavTap < 500) return;
+  if (rec) { if (!rec.stopped) paintOverlay(); return; }
   if (!phoneRecorder() || !recordingOpen()) return;
   if (openingLecture || document.querySelector('.app-voice-button.is-recording')) {
     toast('请先结束当前录音。', true); return;
   }
+  lastNavTap = Date.now();
   document.querySelector('#main audio')?.pause();
   openSheet();
 }
 function openSheet() {
   if (lecture) { paintLecture(); return; }
   if (rec) { paintOverlay(); return; }
-  if (!recordingOpen() || starting || choice) return;
+  if (window.HaoduoyuApp?.nativeLecture === true || !recordingOpen() || starting || choice) return;
   draft = { mode: 'pick', day: 'today', title: '', labels: new Set() };
   void startRecording();
 }
@@ -1294,7 +1319,7 @@ async function startRecording() {
   }
   catch { draft = null; toast('没拿到麦克风权限，请允许后再录。', true); return; }
   finally { starting = false; }
-  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving || chosen.mode === 'pick' && !recordingOpen()) {
+  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving || chosen.mode === 'pick' && (!recordingOpen() || window.HaoduoyuApp?.nativeLecture === true)) {
     stream.getTracks().forEach(track => track.stop());
     return;
   }
@@ -1303,6 +1328,7 @@ async function startRecording() {
   paintOverlay();
   try { beginSlice(session); }
   catch (error) { toast(error?.message || '没能开始', true); await stopRecording(true); return; }
+  void startCaptions(session);
   session.tick = setInterval(() => tickTake(session), 1000);
   void keepAwake(session);
 }
@@ -1505,6 +1531,7 @@ async function reopenMicrophone(session) {
     session.stream = stream; session.watch = watchMicrophone(stream);
     session.pausedTotal += Date.now() - session.pausedAt;
     session.pausedAt = 0;
+    void startCaptions(session);
     armLimit(session);
   }));
 }
@@ -1638,13 +1665,72 @@ function sliceRow(session, seq, blob, startMs, durationMs, level, noSpeech) {
 function elapsed(session) {
   return (session.pausedAt || Date.now()) - session.startedAt - session.pausedTotal;
 }
+// 仅用设备已有的离线中文识别，不下载模型、不连接云端，不把临时字幕写进录音。
+function paintCaptions(session) {
+  if (session !== rec || session.mode !== 'pick') return;
+  const box = document.querySelector('.rl-captions');
+  if (!box) return;
+  const status = box.querySelector('b'), words = box.querySelector('p');
+  status.textContent = session.pausedAt ? '已暂停' : session.captionStatus || '正在准备本机字幕…';
+  words.textContent = session.captionText || '';
+  words.scrollTop = words.scrollHeight;
+}
+function stopCaptions(session) {
+  const active = session.captions;
+  session.captions = null;
+  clearTimeout(active?.timer);
+  try { active?.recognizer?.abort(); } catch {}
+  active?.track?.stop();
+}
+async function startCaptions(session) {
+  if (session.mode !== 'pick' || session.stopped || session.pausedAt) return;
+  stopCaptions(session);
+  const active = session.captions = {};
+  const fails = () => {
+    if (session.captions !== active) return;
+    stopCaptions(session);
+    session.captionStatus = '本机实时字幕不可用，原声继续录制';
+    paintCaptions(session);
+  };
+  try {
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    active.timer = setTimeout(fails, 8000);
+    const options = { langs:['zh-CN'], processLocally:true };
+    if (!Recognition?.available || !('processLocally' in Recognition.prototype)
+      || await Recognition.available(options) !== 'available') return fails();
+    if (session.captions !== active) return;
+    clearTimeout(active.timer);
+    const recognizer = active.recognizer = new Recognition();
+    recognizer.processLocally = true;
+    recognizer.lang = 'zh-CN';
+    recognizer.continuous = recognizer.interimResults = true;
+    const prefix = session.captionText || '';
+    recognizer.onresult = event => {
+      clearTimeout(active.timer);
+      if (session.captions !== active) return;
+      session.captionStatus = '实时字幕 · 本机识别';
+      session.captionText = (prefix + Array.from(event.results, result => result[0].transcript).join('')).slice(-3000);
+      paintCaptions(session);
+    };
+    recognizer.onerror = recognizer.onend = fails;
+    active.track = session.stream.getAudioTracks()[0].clone();
+    active.timer = setTimeout(() => {
+      if (session.captions !== active) return;
+      session.captionStatus = '还没识别到文字，原声继续录制';
+      paintCaptions(session);
+    }, 12000);
+    recognizer.start(active.track);
+    session.captionStatus = '实时字幕 · 本机识别';
+    paintCaptions(session);
+  } catch { fails(); }
+}
 function paintOverlay() {
   if (!rec) return;
-  if (rec.mode === 'pick' && document.querySelector('.nav-record')) { paintClock(); return; }
   let layer = document.getElementById('rl-rec-layer');
   if (!layer) {
     layer = document.createElement('div');
     layer.id = 'rl-rec-layer';
+    guardPanelTap(layer);
     document.body.append(layer);
   }
   const bars = WAVE.map(height => `<i data-rl-h="${height}"></i>`).join('');
@@ -1660,11 +1746,13 @@ function paintOverlay() {
       <button class="btn text" type="button" data-rl-action="collapse">收起</button></div>
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
     <div class="rl-wave">${bars}</div>
+    ${rec.mode === 'pick' ? '<section class="rl-captions"><b role="status"></b><p></p></section>' : ''}
     <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
     <div class="rl-rec-btns">${pauseButton}
       <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>${rec.mode === 'long' ? '结束并整理' : '结束'}</button></div>
     ${rec.mode === 'pick' ? '<button type="button" class="btn text rl-discard" data-rl-action="discard">不要这条</button>' : ''}
   </div>`;
+  paintCaptions(rec);
   paintClock();
 }
 function clockMs(session) {
@@ -1682,12 +1770,17 @@ function navClock() {
   return rec?.mode === 'pick' && rec.owner === voiceOwner() ? navClockInfo(rec, clockMs(rec)) : null;
 }
 function paintNavClock(session, ms = 0) {
+  // 开录后许可可能已关闭。时钟消失时顶部「更多」也会隐藏，按当前权限把复盘和日报放回底栏。
+  if (!session && (!recordingOpen() || !phoneRecorder())) {
+    const nav = document.querySelector('.mobile-nav');
+    if (nav) nav.innerHTML = mobileItems();
+    return;
+  }
   const button = document.querySelector('.nav-record');
   if (!button) return;
-  if (!session && !recordingOpen()) { button.remove(); return; }
   const {status, time} = navClockInfo(session, ms);
   button.classList.toggle('is-recording', Boolean(session));
-  button.setAttribute('aria-label', session ? `${status} ${time}，点按结束录音` : '开始录音');
+  button.setAttribute('aria-label', session ? `${status} ${time}，点按返回录音` : '开始录音');
   button.querySelector('.nav-label').textContent = session ? time : '录音';
   let label = button.querySelector('.nav-record-status');
   if (!session) { label?.remove(); return; }
@@ -1735,6 +1828,8 @@ function paintClock() {
 }
 function pauseTake(session) {
   session.pausedAt = Date.now();
+  stopCaptions(session);
+  paintCaptions(session);
   clearTimeout(session.rotate);
   clearTimeout(session.limit);
   try { session.recorder.pause(); } catch { /* 继续录也没关系 */ }
@@ -1746,6 +1841,7 @@ function resumeTake(session) {
   session.pausedAt = 0;
   session.dataAt = session.aliveAt = Date.now();
   session.aliveAudio = session.watch?.audioMs() ?? null;
+  void startCaptions(session);
   try { session.recorder.resume(); } catch { /* 有的浏览器没有暂停 */ }
   armRotate(session);
   armLimit(session);
@@ -1774,6 +1870,7 @@ function stopRecording(failed = false, leaving = false) {
   const session = rec;
   if (!session || session.stopped) return Promise.resolve();
   session.stopped = true;
+  stopCaptions(session);
   session.leaving = leaving;
   session.endedAt = Date.now();
   session.localTail = new Promise(resolve => { session.localDone = resolve; }).then(saved => {
@@ -1854,11 +1951,11 @@ async function finishPick(session, blob, timing, level) {
     letTakeGo(session); void flushOutbox();
   }
 }
-/** 「不要这条」：录了一分钟以上先问一句。录音机停掉，手机里存的几段一起删，不交给网站。 */
+/** 「不要这条」：无论时长都先问一句。录音机停掉，手机里存的几段一起删，不交给网站。 */
 async function discardRecording() {
   const session = rec;
   if (!session || session.stopped || session.mode !== 'pick') return;
-  if (elapsed(session) > 60000 && window.confirm?.('这条录音不要了？已录的会删掉。') === false) return;
+  if (!window.confirm?.('这条录音不要了？已录的会删掉。')) return;
   droppedVoices.add(session.id);
   // 先记「待删」：停下录音、放开锁以后，别的页面也不会来问、来交；整条一次删，删不成下次打开再删。
   const marked = markDrop(session.id, session.owner).then(() => true, () => false);
@@ -2645,9 +2742,15 @@ function onClick(event) {
     lectureCommand(action === 'stop' ? 'finish' : lecture.paused ? 'resume' : 'pause', { id: lecture.id });
     return;
   }
+  if (rec?.mode === 'pick' && ['pause','stop','discard'].includes(action) && Date.now() - rec.openedAt < 500) return;
   if (action === 'pause') { void togglePause(); return; }
   if (action === 'stop') { void stopRecording(); return; }
   if (action === 'collapse') {
+    if (rec?.mode === 'pick' && document.querySelector('.nav-record')) {
+      document.getElementById('rl-rec-layer')?.remove();
+      document.querySelector('.nav-record')?.focus();
+      return;
+    }
     const collapsed = document.querySelector('#rl-rec-layer .rl-rec')?.classList.toggle('is-collapsed');
     target.textContent = collapsed ? '展开' : '收起'; return;
   }
@@ -2843,6 +2946,7 @@ export function install() {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) lectureCommand('snapshot'); });
     if (state.lectureScope) lectureCommand('snapshot');
   }
+  guardRecordGesture();
   document.addEventListener('click', onClick);
   window.addEventListener('online', () => { if (state.recordingLibrary) void refresh(false); });
   document.addEventListener('visibilitychange', onTakeVisibility);

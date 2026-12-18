@@ -10,3 +10,14 @@
   }
   if (skin !== "warm") document.documentElement.dataset.skin = skin;
 }
+
+// 只避免重复开屏，不用这里的标记判断权限。桥可能在 HTML 之前或之后到达。
+{
+  const markNativeLaunch = () => {
+    const android = globalThis.HaoduoyuApp?.version || typeof globalThis.HaoduoyuVoicePort?.postMessage === 'function';
+    if (android || globalThis.chrome?.webview)
+      document.documentElement.dataset.nativeLaunch = 'true';
+  };
+  globalThis.addEventListener?.('haoduoyu-app-ready', markNativeLaunch);
+  markNativeLaunch();
+}
