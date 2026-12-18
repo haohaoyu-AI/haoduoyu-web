@@ -5,11 +5,12 @@ import {api} from './core/api.mjs';
 import {withinTime, localCopies} from './core/local-first.mjs';
 import {diaryText} from './diary-text.mjs';
 
-const bookPath = '/drive-archive/diaries', bookKeys = 'diary/', catalogKey = bookKeys + 'catalog', textPrefix = bookKeys + 'text/';
+const bookPath = '/drive-archive/diaries';
+let catalogKey = 'diary/catalog', textPrefix = 'diary/text/', djVoiceDaysKey = 'diary/voice-days';
 const FULL_MS = 7*86400000, RECHECK_MS = 30000, BATCH = 100;
-// 日记页读的都是公开内容，谁来读都一样，不用排在身份核实后面。连着但没回应时最多等 30 秒，到点给出重试。
+// 日记页只在主人核验后打开。连着但没回应时最多等 30 秒，到点给出重试。
 const READ_MS = 30000;
-export const openAccess = {beforeSession:true};
+export const openAccess = {};
 export const patientRead = (work, signal) => withinTime(work, READ_MS, signal);
 export const openRead = (path, signal) => patientRead(stop => api(path,{signal:stop, ...openAccess}), signal);
 const monthOf = row => row.date ? row.date.slice(0,7) : 'none';
@@ -20,7 +21,15 @@ let book = null, opening, checking, checkedAt = 0, era = 0;
 export const bookEra = () => era;
 // 网站明确说日记页关了，就连新的读取也不再发：正要离开的那一页可能还在接着往下读。
 let allowed = true;
-export function allowBook(on) { allowed = on; }
+export const archiveAllowed = () => allowed;
+export function allowBook(on, scope) {
+  allowed = on;
+  // 即使其他窗口又写回了旧副本，本次也只查核实过的主人。
+  const prefix = scope ? 'diary/' + scope + '/' : 'diary/';
+  catalogKey = prefix + 'catalog';
+  textPrefix = prefix + 'text/';
+  djVoiceDaysKey = prefix + 'voice-days';
+}
 const shelves = new Map(), asking = new Map(), plainBodies = new WeakMap();
 
 function bind({version, fullAt, items}) {
@@ -28,6 +37,7 @@ function bind({version, fullAt, items}) {
   return {version, fullAt, rows, byId:new Map(rows.map(row => [row.id,row]))};
 }
 export async function openBook() {
+  if (!allowed) return null;
   if (book) return book;
   const mine = era;
   opening ||= localCopies.get(catalogKey).then(saved => {
@@ -37,7 +47,7 @@ export async function openBook() {
   return book;
 }
 export const currentBook = () => book;
-export async function forgetBook() {
+export async function forgetBook({keepCopies = false} = {}) {
   era++;
   book = opening = checking = null;
   djVoiceDays = djVoiceAsking = null;
@@ -45,16 +55,16 @@ export async function forgetBook() {
   checkedAt = 0;
   shelves.clear();
   asking.clear();
-  await localCopies.clear(bookKeys);
+  if (!keepCopies) await localCopies.clearDiary();
 }
 
 // 哪几天有算日记的录音（列表上那个小话筒）：网站一次给全，只有日子和条数，不带内容。手机里存一份，先用存的画，
 // 10 分钟内问过就不再问（问成没问成都算，没问成时留着原来的标记）。和日记本一起清：归档整个关掉时一起不见。
 // 旧网站没有这个接口、超时、出错，都当这回没问到，10 分钟后再问。
-const djVoiceDaysKey = bookKeys + 'voice-days', DJ_VOICE_DAYS_MS = 600000;
+const DJ_VOICE_DAYS_MS = 600000;
 let djVoiceDays = null, djVoiceAsking = null, djVoiceTried = 0;
 export async function openVoiceDays() {
-  if (djVoiceDays) return;
+  if (!allowed || djVoiceDays) return;
   const mine = era, saved = await localCopies.get(djVoiceDaysKey);
   if (mine === era && !djVoiceDays && Array.isArray(saved?.days)) djVoiceDays = {at:Number(saved.at) || 0, days:new Map(saved.days)};
 }
@@ -131,7 +141,7 @@ async function askCatalog() {
     return mine === era;
   } catch (error) {
     // 整个归档关着，网站对谁都答「不存在」，手机里也不能再留。
-    if (error?.status === 404 && mine === era) await forgetBook();
+    if ([401,403,404].includes(error?.status) && mine === era) await forgetBook();
     throw error;
   }
 }
@@ -151,8 +161,10 @@ const textOf = row => {
 async function askTexts(rows) {
   if (!allowed) return;
   const mine = era, {items} = await openRead(bookPath + '/texts?ids=' + rows.map(row => row.id).join(','));
+  if (mine !== era) return;
   const months = new Set();
   for (const item of items) {
+    if (mine !== era) return;
     const row = book?.byId.get(item.id);
     if (row?.mark !== item.mark) continue;
     (await shelf(monthOf(row))).set(row.id,item);

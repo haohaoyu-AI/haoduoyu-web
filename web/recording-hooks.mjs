@@ -2,7 +2,8 @@
 import { state } from './core/state.mjs';
 
 // 能不能录：网站明确说开着；或这次还没问到，但上次核实过身份时网站说开着（日记页就是跟着它开的）。明确关着才不能。
-export const recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null && state.diaryPage === true;
+export const recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null &&
+  (state.diaryPage === true || Boolean(state.pendingRecordingScope && state.me?.login && state.me.recordingScope === state.pendingRecordingScope));
 // 桌面端有自己的录音机。安装到手机主屏的网页才与安卓 App 共用录音入口。
 export function phoneRecorder() {
   if (typeof window === 'undefined' || window.chrome?.webview) return false;

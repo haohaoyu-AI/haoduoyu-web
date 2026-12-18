@@ -3,6 +3,8 @@ const volatileDrafts = new Map();
 
 // 同一设备可能切换账号、公开访问身份或数据范围。没有范围的旧记录保留原样，不猜归属。
 export function diaryDraftOwner(me, local) {
+  if (me?.login) return !me.offlineIdentity && /^[a-f0-9]{64}$/.test(me.recordingScope || '') ?
+    JSON.stringify(['diary-owner',me.recordingScope]) : null;
   if (!me?.id || !local?.scope || local.identity?.id !== me.id ||
       (local.identity.publicBusiness === true) !== (me.publicBusiness === true)) return null;
   return JSON.stringify([me.id,me.publicBusiness === true,local.scope]);

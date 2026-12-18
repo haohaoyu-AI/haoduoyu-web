@@ -3,15 +3,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import worker from '../dist/server/index.js';
-import {fixture,USERNAME,PASSWORD} from './harness.mjs';
+import {fixture,applyFixtureMigrations,USERNAME,PASSWORD} from './harness.mjs';
 import {digest} from '../src/security.mjs';
+import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 
 const YEAR_SECONDS=365*86400;
-async function setup(t) {
-  const app=await fixture(t);
+async function setup(t,options) {
+  const app=await fixture(t,options);
   const owner=(await app.db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
   const env={DB:app.db,SITE_ORIGIN:app.origin,LOGIN_REQUIRED:'1',DAILY_NOTES_OWNER_ID:owner,MEMOS_OWNER_ID:owner,PUBLIC_BUSINESS_USER_ID:owner,
-    PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',RECORDING_LIBRARY:'1',DIARY_PAGE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex')};
+    PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',RECORDING_LIBRARY:'1',DIARY_PAGE:'1',DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex')};
   async function call(path,{method='GET',body,headers={},cookie,token,settings=env}={}) {
     const h=new Headers(headers);
     if(body!==undefined)h.set('Content-Type','application/json');
@@ -223,7 +224,8 @@ test('background keys open only the routes each caller actually uses; deleting, 
     ['PUT','/review/playbooks/2','denied'],['PUT','/review/ai/settings','denied'],['POST','/review/ai/weekly','denied'],
     ['DELETE','/work-reminders/'+id(),'denied'],['POST','/work-reminders/'+id()+'/restore','denied'],
     ['GET','/daily-notes','denied'],['GET','/note-entries?date=2026-12-17&category=life','denied'],['GET','/memos','denied'],
-    ['GET','/todos?date=2026-12-17','denied'],['GET','/backup','denied'],['GET','/drive-archive/diaries','denied'],['GET','/ai-keys','denied'],
+    ['GET','/todos?date=2026-12-17','denied'],['GET','/backup','denied'],['GET','/drive-archive/diaries','denied'],
+    ...['catalog','months','texts'].map(name=>['GET','/drive-archive/diaries/'+name,'denied']),['GET','/ai-keys','denied'],
     ['GET','/auth/account','denied'],['POST','/auth/sign-out-everywhere','denied'],['GET','/api-keys','denied'],['GET','/audit','denied'],
     ['GET','/some-future-route','denied']]);
   await expect(erha,[
@@ -235,6 +237,7 @@ test('background keys open only the routes each caller actually uses; deleting, 
   await expect(server,[['GET','/backup','open'],['GET','/todos?date=2026-12-17','denied'],['GET','/ai-reports','denied'],
     ['DELETE','/todos/'+id(),'denied'],['GET','/daily-notes','denied']]);
   await expect(diary,[['GET','/drive-archive/diaries/'+id(),'open'],['GET','/drive-archive/diaries','denied'],
+    ...['catalog','months','texts'].map(name=>['GET','/drive-archive/diaries/'+name,'denied']),
     ['GET','/drive-archive/recordings/days?from=2026-12-01&to=2026-12-17','denied'],['GET','/daily-notes','denied'],['GET','/backup','denied']]);
   // 美国服务器的日记归档和工作台镜像：只读那几样，什么都不能写。
   const archive=await app.key(['service:archive'],'美国服务器归档');
@@ -243,6 +246,7 @@ test('background keys open only the routes each caller actually uses; deleting, 
     ['GET','/todos?date=2026-12-17','open'],['GET','/work-reminders?date=2026-12-17','open'],
     ['POST','/todos','denied'],['PUT','/memos/'+id(),'denied'],['POST','/note-entries','denied'],['PUT','/daily-scores/2026-12-16','denied'],
     ['PUT','/ai-reports/'+id(),'denied'],['GET','/backup','denied'],['GET','/daily-notes','denied'],['GET','/drive-archive/diaries','denied'],
+    ...['catalog','months','texts'].map(name=>['GET','/drive-archive/diaries/'+name,'denied']),
     ['GET','/recordings','denied'],['GET','/review/overview?account=V%E5%AD%97','denied']]);
   const archived=await app.call('/api/v1/ai-reports?offset=0',{token:archive.token});
   assert.equal(archived.status,200);assert.equal(archived.data.items.length,0);
@@ -568,13 +572,340 @@ test('before the login switch is on, background keys already work, so each progr
   assert.equal(backup.status,200);assert.ok(backup.data.data.tables);
   const alert=await call('/api/v1/todos',{method:'POST',token:server.token,headers:page,body:todo('美服提醒')});
   assert.equal(alert.status,201,alert.text);
-  // 不带钥匙的照旧是公开模式，也不显示登录那一页；撤销了的钥匙交给原来的流程，打不开。
+  // 不带钥匙的照旧是公开模式，也不显示登录那一页；撤销了的后台钥匙不能退回公开入口。
   const me=await call('/api/v1/auth/me');
   assert.equal(me.status,200);assert.equal(me.data.login,undefined);
   assert.equal((await call('/api/v1/ai-reports')).status,200);
   await app.db.prepare('UPDATE matrix_api_keys SET revoked_at=? WHERE id=?').bind(new Date().toISOString(),bots.id).run();
-  assert.notEqual((await call('/api/v1/ai-reports',{token:bots.token})).status,200);
+  assert.equal((await call('/api/v1/ai-reports',{token:bots.token})).status,401);
+  assert.equal((await call('/api/v1/memos',{token:'hdys_invalid'})).status,401);
   // 设置链接要等总闸打开才能用；提前点了说清楚，链接不作废。
   const early=await call('/api/v1/auth/setup',{method:'POST',body:{token:'a'.repeat(64),username:'haoduoyu',password:'Synthetic-setup-pass-2026'}});
   assert.equal(early.status,409);assert.equal(early.json.error.code,'LOGIN_NOT_ON');
+});
+
+async function pairedWorkspace(t,options) {
+  const app=await setup(t,options),cookie=await app.signIn(),other=randomUUID(),stamp=new Date().toISOString(),date=stamp.slice(0,10);
+  const token=randomBytes(32).toString('hex'),foreign='matrix_session='+token;
+  const insert=(name,row)=>app.db.prepare('INSERT INTO matrix_'+name+' ('+Object.keys(row).join(',')+') VALUES ('+
+    Object.keys(row).map(()=>'?').join(',')+')').bind(...Object.values(row));
+  await app.db.batch([
+    insert('users',{id:other,username:'other-'+other,password_hash:'unused',created_at:stamp}),
+    insert('sessions',{token_hash:digest(token),user_id:other,expires_at:'2099-01-01T00:00:00.000Z'}),
+  ]);
+  for(const [user_id,tag] of [[app.owner,'self-'],[other,'foreign-']]) {
+    const base={user_id,created_at:stamp,updated_at:stamp,version:1},note={...base,change_seq:1};
+    const group_id=randomUUID(),entry_id=randomUUID();
+    await app.db.batch([
+      insert('todos',{...base,id:randomUUID(),date,text:tag+'todo',completed:0}),
+      insert('unscheduled_todos',{...base,id:randomUUID(),text:tag+'later',completed:0}),
+      insert('daily_notes',{...note,date,text:tag+'life'}),
+      insert('daily_work_notes',{...note,date,text:tag+'work'}),
+      insert('note_entries',{...note,id:entry_id,date,category:'life',text:tag+'entry'}),
+      insert('note_entries',{...note,id:randomUUID(),date,category:'work',text:tag+'project'}),
+      insert('note_labels',{user_id,name:'想法池',created_at:stamp}),
+      insert('note_labels',{user_id,name:tag+'label',created_at:stamp}),
+      insert('note_entry_labels',{user_id,entry_id,label:'想法池'}),
+      insert('work_reminders',{...note,id:randomUUID(),date,source_key:'synthetic',summary:tag+'reminder'}),
+      insert('memo_groups',{...note,id:group_id,title:tag+'group',position:0}),
+      insert('memo_notes',{...note,id:randomUUID(),group_id,title:tag+'memo',body:tag+'body',position:0}),
+    ]);
+  }
+  return {app,cookie,foreign,other,date};
+}
+
+test('private snapshots check every source owner before serving a window, scope, day or index with either login setting',async t=>{
+  const {app,cookie,foreign,other,date}=await pairedWorkspace(t);
+  const day='/snapshot?date='+date,daily=[day,day+'&notes=all','/snapshot/index','/snapshot/index?notes=all'];
+  const window='/workbench-snapshot?version=2&window=',workbench=[window+'date&date='+date,window+'recent','/workbench-snapshot/scope'];
+  const archive=await app.key(['service:archive']),server=await app.key(['service:server']);
+  for(const LOGIN_REQUIRED of ['0','1']) {
+    const settings={...app.env,LOGIN_REQUIRED,PUBLIC_BUSINESS_MODE:'0'};
+    const read=(path,options={})=>app.call('/api/v1'+path,{settings,cookie,...options});
+    async function denied(path,options,statuses) {
+      const result=await read(path,options);
+      assert.ok(statuses.includes(result.status),LOGIN_REQUIRED+' '+path+' returned '+result.status);
+      assert.equal(result.data,undefined);assert.doesNotMatch(result.text,/foreign-|self-|scope_id|content_hash/);
+    }
+    for(const path of [...daily,...workbench]) {
+      const own=await read(path);
+      assert.equal(own.status,200,path+' '+own.status);assert.doesNotMatch(own.text,/foreign-/);
+      if(path.startsWith(window))for(const tag of ['todo','later','life','work','entry','project','label','reminder','group','memo','body'])
+        assert.ok(own.text.includes('self-'+tag),tag);
+      if(path.startsWith(day)) {
+        assert.equal(own.data.data.notes[0].text,'self-life');
+        if(path.endsWith('notes=all'))assert.equal(own.data.data.work_notes[0].text,'self-work');
+      }
+      await denied(path,{cookie:undefined},[401]);
+      await denied(path,{cookie:foreign},[401,403]);
+      for(const key of ['DAILY_NOTES_OWNER_ID','PUBLIC_BUSINESS_USER_ID',...(workbench.includes(path)?['MEMOS_OWNER_ID']:[])]) {
+        await denied(path,{settings:{...settings,[key]:other}},[401,403]);
+        await denied(path,{settings:{...settings,[key]:undefined}},[503]);
+      }
+    }
+    const mixed={...settings,MEMOS_OWNER_ID:other};
+    // 先用明确公开的独立归属填入窗口缓存，再走登录总闸。相同的缓存键也不能代替本次归属核验。
+    if(LOGIN_REQUIRED==='1') {
+      const open=await read(workbench[0],{cookie:undefined,settings:{...mixed,LOGIN_REQUIRED:'0',PUBLIC_BUSINESS_MODE:'1'}});
+      assert.equal(open.status,200);assert.match(open.text,/foreign-body/);
+      await denied(workbench[0],{settings:mixed},[403]);
+      await denied(day,{cookie:foreign,settings:{...settings,DAILY_NOTES_OWNER_ID:other,MEMOS_OWNER_ID:other}},[403]);
+    }
+    for(const value of ['invalid',randomUUID()])
+      await denied(workbench[0],{settings:{...settings,MEMOS_OWNER_ID:value}},[403,503]);
+    await denied('/memos',{settings:mixed},[403]);
+    await denied(workbench[0],{settings:mixed,headers:{'X-CSRF-Token':'present'}},[403]);
+    await denied('/ideas',{settings:{...settings,DAILY_NOTES_OWNER_ID:other}},[401,403]);
+    assert.match((await read('/ideas')).text,/self-entry/);
+    if(LOGIN_REQUIRED==='1')await denied('/todos?date='+date,{settings:{...settings,PUBLIC_BUSINESS_USER_ID:other}},[403]);
+    const backup=await read('/backup',{settings:mixed});
+    assert.equal(backup.status,200);assert.doesNotMatch(backup.text,/foreign-/);
+    for(const service of [archive,server])for(const path of [day,workbench[0],workbench[2]])
+      await denied(path,{cookie:undefined,token:service.token},[403]);
+    assert.equal((await read('/memos',{cookie:undefined,token:archive.token})).status,200);
+    assert.equal((await read('/backup',{cookie:undefined,token:server.token})).status,200);
+  }
+});
+
+test('service keys require the original site owner and all three bindings, even before login is required',async t=>{
+  const {app,cookie,foreign,other,date}=await pairedWorkspace(t);
+  const services={};
+  for(const kind of ['archive','server','erha','xiaoxiaoyu','diary'])services[kind]=await app.key(['service:'+kind]);
+  const memo=await app.db.prepare('SELECT id FROM matrix_memo_notes WHERE user_id=?').bind(app.owner).first();
+  const reads=['/memos','/memos/notes/'+memo.id,'/todos?date='+date,'/note-entries?category=life&date='+date,
+    '/note-entries/month?month='+date.slice(0,7),'/daily-scores?date='+date,'/work-reminders?date='+date,'/ai-reports'];
+  const fields=['DAILY_NOTES_OWNER_ID','PUBLIC_BUSINESS_USER_ID','MEMOS_OWNER_ID'];
+  const wrong=Object.fromEntries(fields.map(field=>[field,other]));
+  const mixed=await app.key(['service:archive','service:server']);
+  for(const LOGIN_REQUIRED of ['0','1']) {
+    const call=(key,path,overrides={},options={})=>app.call('/api/v1'+path,{
+      settings:{...app.env,LOGIN_REQUIRED,...overrides},token:key.token,...options});
+    async function denied(key,path,overrides={},options={},status=403) {
+      const r=await call(key,path,overrides,options);
+      assert.equal(r.status,status,LOGIN_REQUIRED+' '+path);assert.equal(r.data,undefined);
+      assert.doesNotMatch(r.text,/foreign-|self-/);
+    }
+    for(const overrides of [...fields.flatMap(field=>[{[field]:undefined},{[field]:other}]),wrong]) {
+      for(const path of reads.slice(0,4))await denied(services.archive,path,overrides,{cookie:foreign});
+      await denied(services.server,'/backup',overrides,{cookie});
+    }
+    for(const key of Object.values(services)) {
+      assert.equal((await call(key,'/auth/me')).status,200);
+      await denied(key,'/auth/me',wrong);
+    }
+    for(const key of [services.erha,services.xiaoxiaoyu]) {
+      assert.equal((await call(key,'/ai-reports')).status,200);
+      await denied(key,'/ai-reports',wrong);
+      await denied(key,'/backup');
+    }
+    await denied(services.diary,'/drive-archive/diaries/2026-12-16',wrong,{},LOGIN_REQUIRED==='1'?403:404);
+    await denied(services.server,'/todos',wrong,{method:'POST',headers:page,body:todo('合成提醒')});
+    for(const path of reads) {
+      const r=await call(services.archive,path,{}, {cookie:foreign});
+      assert.equal(r.status,200,path);assert.doesNotMatch(r.text,/foreign-/);
+      if(reads.indexOf(path)<4)assert.match(r.text,/self-/);
+    }
+    for(const path of ['/daily-notes','/memos/notes/trash','/memos/operations/'+randomUUID(),'/backup','/workbench-snapshot/scope'])
+      await denied(services.archive,path);
+    await denied(services.archive,'/todos',{}, {method:'POST',headers:page,body:todo('禁止写入')});
+    await denied(mixed,'/memos');
+    assert.equal((await call(services.server,'/backup')).status,200);
+    assert.equal((await app.call('/api/v1/memos',{cookie,settings:{...app.env,LOGIN_REQUIRED}})).status,200);
+  }
+  // 所有配置都相同时仍须有独立证据；不能只查到一个存在的用户就放行。
+  const proof=await app.db.prepare("SELECT * FROM matrix_audit WHERE action='auth.bootstrap'").first();
+  await app.db.prepare('INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)')
+    .bind(randomUUID(),'user:'+other,proof.action,other,'{}',proof.created_at).run();
+  async function rejectUnprovenOwner() {
+    for(const LOGIN_REQUIRED of ['0','1'])for(const [key,path] of [[services.server,'/backup'],[services.archive,'/memos']]) {
+      const result=await app.call('/api/v1'+path,{settings:{...app.env,LOGIN_REQUIRED},token:key.token});
+      assert.equal(result.status,503);assert.equal(result.data,undefined);
+    }
+  }
+  await rejectUnprovenOwner(); // 两条初始化记录
+  await app.db.prepare("DELETE FROM matrix_audit WHERE action='auth.bootstrap' AND entity_id=?").bind(other).run();
+  await app.db.prepare('UPDATE matrix_audit SET actor=? WHERE id=?').bind('user:'+other,proof.id).run();
+  await rejectUnprovenOwner(); // 操作者和记录指向不同用户
+  await app.db.prepare('DELETE FROM matrix_audit WHERE id=?').bind(proof.id).run();
+  await rejectUnprovenOwner(); // 无初始化记录
+});
+
+test('server backup restores the owner workspace and receipts while operations restore retains both users',async t=>{
+  const {app,cookie,date}=await pairedWorkspace(t),server=await app.key(['service:server']),save_id=randomUUID();
+  assert.equal((await app.call('/api/v1/daily-scores/'+date,{method:'PUT',headers:page,cookie,body:{score:4,version:0,save_id}})).status,200);
+  const backup=await app.call('/api/v1/backup',{token:server.token});
+  assert.equal(backup.status,200);assert.doesNotMatch(backup.text,/foreign-/);
+  const owner=await app.call('/api/v1/backup',{cookie});
+  assert.equal(owner.status,200);assert.deepEqual(backup.data.data.tables,owner.data.data.tables);
+  for(const [source,expected] of [[backup.data,['self-body']],[await exportBackup(app.db),['self-body','foreign-body']]]) {
+    const {db}=await fixture(t,{bootstrap:false});
+    await restoreIntoEmptyDatabase(db,source,{allowEmptyRestore:true});
+    assert.deepEqual((await db.prepare('SELECT body FROM matrix_memo_notes ORDER BY rowid').all()).results.map(row=>row.body),expected);
+    assert.equal((await db.prepare('SELECT score FROM matrix_daily_scores WHERE user_id=?').bind(app.owner).first()).score,4);
+    assert.ok(await db.prepare('SELECT key FROM matrix_idempotency WHERE key=?').bind('daily-scores:'+save_id).first());
+    assert.deepEqual((await exportBackup(db)).data.tables,source.data.tables);
+    const again=await app.call('/api/v1/backup',{settings:{...app.env,DB:db},token:server.token});
+    assert.equal(again.status,200);assert.doesNotMatch(again.text,/foreign-/);
+  }
+});
+
+test('an orphan bootstrap still counts in either order before and after restore',async t=>{
+  const {app,other,date}=await pairedWorkspace(t),orphan=randomUUID();
+  const archive=await app.key(['service:archive']),server=await app.key(['service:server']);
+  const routes=[[archive,'/memos'],[archive,'/todos?date='+date],[archive,'/note-entries?category=life&date='+date],[server,'/backup']];
+  async function check(DB,ids) {
+    const rows=await DB.prepare("SELECT entity_id FROM matrix_audit WHERE action='auth.bootstrap' ORDER BY rowid").all();
+    assert.deepEqual(rows.results.map(row=>row.entity_id),ids);
+    for(const LOGIN_REQUIRED of ['0','1'])for(const [key,path] of routes) {
+      const settings={...app.env,DB,LOGIN_REQUIRED,DAILY_NOTES_OWNER_ID:other,PUBLIC_BUSINESS_USER_ID:other,MEMOS_OWNER_ID:other};
+      const result=await app.call('/api/v1'+path,{settings,token:key.token});
+      assert.equal(result.status,503,path);assert.equal(result.data,undefined);
+      assert.doesNotMatch(result.text,/foreign-|self-/);
+    }
+  }
+  for(const ids of [[orphan],[orphan,other],[other,orphan]]) {
+    await app.db.batch([app.db.prepare("DELETE FROM matrix_audit WHERE action='auth.bootstrap'"),
+      ...ids.map(id=>app.db.prepare("INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,'auth.bootstrap',?,'{}',?)")
+        .bind(randomUUID(),'user:'+id,id,new Date().toISOString()))]);
+    await check(app.db,ids);
+    if(ids.length===2) {
+      const {db}=await fixture(t,{bootstrap:false});
+      await restoreIntoEmptyDatabase(db,await exportBackup(app.db),{allowEmptyRestore:true});
+      await check(db,ids);
+    }
+  }
+});
+
+test('日记与旧归档分别授权，双用户、撤销、退闸、0034 越界、0035 重复记录都不能借直链读取',async t=>{
+  const {app,cookie,foreign,other}=await pairedWorkspace(t,{migrationCount:35}),db=app.db; // through 0034
+  const day=new Date(Date.now()+28800000).toISOString().slice(0,10);
+  const call=(path,options={})=>app.call('/api/v1'+path,{cookie,...options});
+  const input='/diary-inputs/'+day,flag='/recordings/enabled',old='/drive-archive/diaries/old';
+  const archive='/drive-archive/recordings/voice/audio/'+randomUUID();
+  await db.prepare("INSERT INTO matrix_drive_archive(id,kind,source,date,title,body,drive_path,audio_json,visibility,fingerprint) VALUES('old','diary','obsidian',?,'synthetic','private-fixture','demo','[]','public',?)")
+    .bind(day,'1'.repeat(64)).run();
+  const closed={...app.env,DRIVE_ARCHIVE_PRIVATE_READ:undefined,DRIVE_ARCHIVE_PUBLIC_READ:'1'};
+  const me=(await call('/auth/me')).data;
+  const enabled=await call(flag,{settings:closed});
+  assert.equal(enabled.data.diaryScope,me.recordingScope);
+  assert.equal(enabled.data.diaryArchive,false);
+  assert.equal((await call(old,{settings:closed})).status,404);
+  const headers={...page,'X-Diary-Owner':me.recordingScope};
+  for(const [path,key,value] of [[input,'text','private-fixture'],['/diary-titles/'+day,'title','synthetic'],['/daily-scores/'+day,'score',6]]) {
+    const body={[key]:value,save_id:randomUUID(),version:0};
+    const save=(scope=headers)=>call(path,{settings:closed,headers:scope,method:'PUT',body});
+    assert.equal((await save({...headers,'X-Diary-Owner':'0'.repeat(64)})).status,403);
+    assert.equal((await save()).data[key],value);
+    assert.equal((await save()).data[key],value);
+  }
+  assert.equal((await call(input)).data.text,'private-fixture');
+  assert.equal((await call(old)).data.body,'private-fixture');
+  assert.equal((await call('/drive-archive/diaries?q=private-fixture')).data.items.length,1);
+  assert.equal((await call('/drive-archive/diaries/months?year='+day.slice(0,4))).data.total,1);
+  const service=await app.key(['service:diary']);
+  assert.equal((await call(old,{token:service.token})).data.body,'private-fixture');
+  const fields=['DAILY_NOTES_OWNER_ID','PUBLIC_BUSINESS_USER_ID','MEMOS_OWNER_ID'];
+  const wrong=Object.fromEntries(fields.map(field=>[field,other]));
+  async function deny(options,paths) {
+    for(const path of paths) {
+      const result=await call(path,options);
+      assert.ok([401,403,404,503].includes(result.status),path+' '+result.status);
+      assert.equal(result.data,undefined);
+      assert.doesNotMatch(result.text,/private-fixture/);
+      assert.match(result.headers.get('cache-control'),/no-store/);
+    }
+  }
+  const paths=[flag,input,old,archive,'/recordings/'+randomUUID()+'/audio','/drive-archive/diaries/texts?ids=old'];
+  for(const who of [undefined,foreign])await deny({cookie:who},paths);
+  for(const patch of [...fields.flatMap(field=>[{[field]:undefined},{[field]:other}]),wrong]) {
+    const settings={...app.env,...patch};
+    await deny({cookie:patch===wrong?foreign:cookie,settings},paths);
+    await deny({token:service.token,settings},[old]);
+  }
+  for(const PUBLIC_BUSINESS_MODE of [undefined,'1']) {
+    const settings={...app.env,LOGIN_REQUIRED:'0',DRIVE_ARCHIVE_PUBLIC_READ:'1',PUBLIC_BUSINESS_MODE};
+    for(const who of [undefined,cookie])await deny({settings,cookie:who},paths.slice(1));
+    await deny({settings,token:service.token},[old]);
+  }
+  const add=row=>db.prepare("INSERT INTO matrix_audit(rowid,id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,'test',?,'{}',?)")
+    .bind(row,randomUUID(),'user:'+app.owner,app.owner,new Date().toISOString()).run();
+  const unavailable={...app.env,DB:new Proxy(db,{get(target,key) {
+    if(key==='prepare')return sql=>{if(sql.includes('pragma_index_list'))throw new Error('synthetic unavailable');return db.prepare(sql);};
+    const value=target[key];return typeof value==='function'?value.bind(target):value;
+  }})};
+  assert.equal((await call(flag,{settings:unavailable})).json.error.code,'DIARY_UNVERIFIED');
+  await deny({settings:unavailable},paths);
+  await add(512);
+  assert.equal((await call(input)).status,200);
+  await add(513);
+  assert.equal((await call(flag)).json.error.code,'DIARY_UNVERIFIED');
+  await deny({},paths);
+  await deny({token:service.token},[old]);
+  await add(2897);
+  const draft={text:'private-fixture',version:1,save_id:randomUUID()};
+  const retry=()=>call(input,{method:'PUT',headers,body:draft});
+  for(const result of [await call(flag),await call(input),await retry()]) {
+    assert.equal(result.status,503);
+    assert.equal(result.json.error.code,'DIARY_UNVERIFIED');
+    assert.doesNotMatch(result.text,/private-fixture/);
+  }
+  await applyFixtureMigrations(db,{through:36}); // 原样执行 0035，仍保留 513 和 2897 两条越界记录。
+  assert.equal((await call(flag)).data.diaryScope,me.recordingScope);
+  assert.equal((await call(flag)).data.diaryPage,true);
+  assert.equal((await call(input)).data.version,1);
+  assert.equal((await retry()).data.version,2);
+  assert.equal((await retry()).data.version,2);
+  assert.equal((await call(input)).data.text,'private-fixture');
+  assert.equal((await call(old)).data.body,'private-fixture');
+  await db.prepare("UPDATE matrix_audit SET action='auth.bootstrap',entity_id=? WHERE rowid=513").bind(randomUUID()).run();
+  await deny({},paths);
+  await db.prepare("DELETE FROM matrix_audit WHERE rowid=513").run();
+  assert.equal((await call(old)).status,200);
+  await db.prepare('DELETE FROM matrix_sessions WHERE user_id=?').bind(app.owner).run();
+  await deny({},paths);
+});
+
+test('登录总闸下 MCP 只可按主人身份读写打分、读小标题，不能读私有归档、打字稿和录音',async t=>{
+  const {app,cookie,other,date}=await pairedWorkspace(t);
+  const owner=await app.key(['mcp','owner:'+app.owner]),foreign=await app.key(['mcp','owner:'+other]);
+  const title='/diary-titles/'+date,score='/daily-scores/'+date,read='/daily-scores?date='+date;
+  const seed={title:'synthetic-title',version:0,save_id:randomUUID()};
+  assert.equal((await app.call('/api/v1'+title,{method:'PUT',cookie,headers:page,body:seed})).data.title,seed.title);
+  async function tool(path,{body,key=owner,settings=app.env}={}) {
+    const args={method:body?'PUT':'GET',path,body};
+    const result=await app.call('/mcp',{method:'POST',token:key.token,settings,
+      body:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'api_request',arguments:args}}});
+    assert.equal(result.status,200);
+    return result.json.result;
+  }
+  async function allowed(path,options) {
+    const result=await tool(path,options);
+    assert.equal(result.isError,undefined,result.content[0].text);
+    return JSON.parse(result.content[0].text);
+  }
+  const body={score:7,version:0,save_id:randomUUID()};
+  assert.equal((await allowed(read)).version,0);
+  assert.equal((await allowed(score,{body})).score,7);
+  assert.equal((await allowed(score,{body})).version,1);
+  assert.equal((await allowed(read)).score,7);
+  assert.equal((await allowed('/daily-scores?month='+date.slice(0,7))).items[0].score,7);
+  assert.equal((await allowed(title)).title,seed.title);
+  assert.equal((await tool(title,{body:seed})).isError,true);
+  for(const opts of [{key:foreign},{settings:{...app.env,MEMOS_OWNER_ID:other}}]) {
+    for(const path of [read,title,score]) {
+      const result=await tool(path,{...opts,body:path===score?{score:9,version:1,save_id:randomUUID()}:undefined});
+      assert.equal(result.isError,true);
+      assert.doesNotMatch(result.content[0].text,/synthetic-title/);
+    }
+  }
+  assert.equal((await allowed(read)).score,7);
+  for(const path of ['/drive-archive/diaries','/%2e/drive-archive/diaries','/drive-archive/recordings/voice/audio/file',
+    '/diary-inputs/'+date,'/recordings','/recordings/enabled','/recordings/voice/transcript','/recording-sync/jobs']) {
+    for(const settings of [app.env,{...app.env,LOGIN_REQUIRED:'0'}]) {
+      const result=await tool(path,{settings});
+      assert.equal(result.isError,true,path);
+      assert.match(result.content[0].text,/这个接口不对连接器开放/);
+    }
+  }
+  assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_sessions WHERE expires_at<?").bind(new Date(Date.now()+86400000).toISOString()).first()).n,0);
 });

@@ -122,9 +122,9 @@ export async function handleIdeas(db,request,route,env,origin) {
     if(new URL(request.url).search)invalid('不接受查询参数');
     return consistentRead(db,async store=>{
       const actor=await authenticate(store,request,'read');requireUser(actor);
+      if(actor.id!==owner)throw fail(403,'FORBIDDEN','此身份无权查看想法池');
       if(actor.kind!=='public')return json(await listIdeas(store,owner,actor.id));
       // Only the designated public workspace's tagged ideas, never private links or other notes.
-      if(actor.id!==owner)throw fail(403,'FORBIDDEN','想法池不在当前公开工作区');
       const {items,total,truncated}=await listIdeas(store,owner,actor.id);
       // has_todos (no task text) only says whether 已落地 comes from linked 待办, so the page knows 撤回 would not apply.
       return Response.json({data:{items:items.map(({id,text,date,created_at,status,label,landed_at,priority,priority_label,todos})=>
@@ -136,6 +136,7 @@ export async function handleIdeas(db,request,route,env,origin) {
   if(link&&method==='POST') {
     if(!uuid.test(link[1]))throw fail(404,'NOT_FOUND','这条想法不存在');
     const actor=await authenticate(storeFor(db),request,'write');requireUser(actor);requireCsrf(request,actor,origin);
+    if(actor.id!==owner)throw fail(403,'FORBIDDEN','此身份无权查看想法池');
     return linkTodo(db,request,owner,actor,link[1]);
   }
   throw fail(404,'NOT_FOUND','接口不存在');

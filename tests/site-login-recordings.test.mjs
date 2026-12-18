@@ -369,23 +369,36 @@ test('第一片交完后切换主人：不发下一片、整段或收尾；切�
 });
 
 // 先用同一账号上次核实过的日记许可画底栏，再让 /recordings/enabled 的关闭答复慢一拍。
-async function coldNav(device) {
+async function coldNav(device, prior = 'a') {
   const app = await page({switches:{recordingLibrary:null, diaryPage:false}});
   identify(app, signed('a'));
   app.run(`install();
     ${device === 'app' ? "window.HaoduoyuApp = {version:'test'}" :
       "window.navigator = {userAgent:'Android'}; window.matchMedia = query => ({matches:query.includes('standalone')})"};
     state.page = 'todos';
-    savedSession = () => ({me:state.me, diaryPage:true});
+    savedSession = () => ({me:${JSON.stringify(signed(prior))}, diaryPage:true});
     rememberSession = forgetBook = () => {};
     shared.nav = {};
     document.querySelector = q => q === '.mobile-nav' ? shared.nav : ['.shell','.nav-list'].includes(q) ? {} : null;
     api = path => new Promise(resolve => { if (path === '/recordings/enabled') shared.disable = () => resolve({enabled:false}); });
     shared.probe = loadRecordingFlag(runtime.sessionEpoch);
     paintModuleLinks();`);
-  assert.match(app.shared.nav.innerHTML, /开始录音/);
+  assert.equal(app.run('state.diaryPage'), false, '缓存不能打开日记');
+  assert.doesNotMatch(app.shared.nav.innerHTML, /data-nav="diary"/);
+  if (prior === 'a') {
+    assert.match(app.shared.nav.innerHTML, /开始录音/);
+    assert.match(app.shared.nav.innerHTML, /data-rl-action="open-library" disabled/);
+  }
   return app;
 }
+
+test('缓存的日记许可不授予另一账号开录或读取权限', async () => {
+  const app = await coldNav('app', 'b');
+  assert.doesNotMatch(app.shared.nav.innerHTML, /nav-record|open-library/);
+  app.run('toggleNavRecording()');
+  assert.equal(app.shared.mics, 0);
+  app.shared.disable(); await app.shared.probe;
+});
 
 test('冷启动已开录，晚到的关闭答复只撤开录资格，重画和横竖屏都能结束原来这一段', async () => {
   for (const device of ['app','pwa']) {

@@ -255,6 +255,7 @@ var init_state = __esm({
     state = {
       me: null,
       recordingLibrary: false,
+      pendingRecordingScope: "",
       diaryPage: false,
       focusPanelFromRoute: false,
       savedViews: [],
@@ -1397,6 +1398,23 @@ var init_local_first = __esm({
         memory.delete(key);
       }),
       keys: async (prefix) => await runCopy("readonly", (store) => store.getAllKeys(copyRange(prefix)), () => heldKeys(prefix)) || [],
+      // 同一事务里只保留旧版混存的待发作业，清理中途关页也不会先删后丢。
+      clearDiary: () => {
+        const pending = (row) => row?.waits?.length ? { who: row.who, items: [], waits: row.waits } : null;
+        return runCopy("readwrite", (store) => {
+          const read2 = store.get("diary/meta");
+          read2.onsuccess = () => {
+            const keep = pending(read2.result);
+            store.delete(copyRange("diary/"));
+            if (keep) store.put(keep, "diary/meta");
+          };
+          return read2;
+        }, () => {
+          const keep = pending(memory.get("diary/meta"));
+          heldKeys("diary/").forEach((key) => memory.delete(key));
+          if (keep) memory.set("diary/meta", keep);
+        });
+      },
       clear: (prefix) => runCopy("readwrite", (store) => store.delete(copyRange(prefix)), () => {
         heldKeys(prefix).forEach((key) => memory.delete(key));
       })
@@ -2155,9 +2173,9 @@ function identityMethods(db, now) {
   return {
     readIdentity: () => db.transaction(["meta"], "readonly", (tx) => tx.get("meta", key)),
     async saveIdentity(me, scope) {
-      const identity5 = safeIdentity(me);
-      await db.transaction(["meta"], "readwrite", (tx) => tx.put("meta", { key, identity: identity5, scope, verified_at: now() }));
-      return identity5;
+      const identity6 = safeIdentity(me);
+      await db.transaction(["meta"], "readwrite", (tx) => tx.put("meta", { key, identity: identity6, scope, verified_at: now() }));
+      return identity6;
     },
     forgetIdentity: () => db.transaction(["meta"], "readwrite", (tx) => tx.delete("meta", key))
   };
@@ -5212,8 +5230,8 @@ async function discardSelectedDraft({ db, getScope, getGeneration, pending }, sn
 }
 async function prepareDraft(raw, owner3, draftOwner2) {
   const row = safeDraft(raw), recovered = structuredClone(raw.recoveryProof);
-  const identity5 = row.kind === "legacy" ? row.category + ":" + row.date : row.id;
-  const key = entityKey(owner3, "draft:" + row.kind + ":" + identity5 + ":" + draftOwner2);
+  const identity6 = row.kind === "legacy" ? row.category + ":" + row.date : row.id;
+  const key = entityKey(owner3, "draft:" + row.kind + ":" + identity6 + ":" + draftOwner2);
   const snapshot = { key, scope: owner3, draft_kind: row.kind, draft_owner: draftOwner2, data: row };
   if (unresolved(row)) snapshot.write_id = crypto.randomUUID();
   const { actor, source } = raw.recoverySource || {};
@@ -5487,7 +5505,7 @@ function createMemoConflictDraftGuard({
   return (entity_id) => {
     const id2 = entityId(entity_id, "memo-note:"), store = id2 && getStore();
     if (!store) return null;
-    const identity5 = getIdentity(), owner3 = store.state.draftOwner;
+    const identity6 = getIdentity(), owner3 = store.state.draftOwner;
     const snapshot = () => stable3({
       draft: draftSnapshot(store.drafts.get(id2), "memo"),
       operation: store.state.operation?.pending?.id === id2 ? pendingIntent(store.state.operation.pending) : null,
@@ -5501,7 +5519,7 @@ function createMemoConflictDraftGuard({
       changed();
     }
     return () => {
-      if (store !== getStore() || identity5 !== getIdentity() || owner3 !== store.state.draftOwner) changed();
+      if (store !== getStore() || identity6 !== getIdentity() || owner3 !== store.state.draftOwner) changed();
       try {
         if (snapshot() !== initial) changed();
       } catch {
@@ -5517,7 +5535,7 @@ function createNoteConflictDraftGuard({ getStores, getIdentity, getComposing = (
     const find = () => [...getStores()].filter(([, store]) => store.entries.has(id2));
     const initialStores = find();
     if (!initialStores.length) return null;
-    const identity5 = getIdentity();
+    const identity6 = getIdentity();
     const snapshot = (rows2) => stable3({
       drafts: rows2.map(([category, store]) => [category, draftSnapshot(store.entries.get(id2), "note")]),
       composing: getComposing(id2) === true
@@ -5525,7 +5543,7 @@ function createNoteConflictDraftGuard({ getStores, getIdentity, getComposing = (
     const initial = snapshot(initialStores);
     return () => {
       const current4 = find();
-      if (identity5 !== getIdentity() || current4.length !== initialStores.length || current4.some(([category, store], index) => category !== initialStores[index][0] || store !== initialStores[index][1])) changed();
+      if (identity6 !== getIdentity() || current4.length !== initialStores.length || current4.some(([category, store], index) => category !== initialStores[index][0] || store !== initialStores[index][1])) changed();
       if (snapshot(current4) !== initial) changed();
     };
   };
@@ -6004,28 +6022,28 @@ function runtimeContext(options3) {
 }
 async function adoptIdentity(context, me, index, generation, invalidate) {
   const { cache: cache2, state: state2, emit: emit2, onIdentity } = context;
-  const identity5 = safeIdentity(me);
+  const identity6 = safeIdentity(me);
   if (generation !== context.generation) throw fail4("身份读取已过期。", "OFFLINE_SCOPE_CHANGED");
   if (!scopePattern.test(index?.scope_id) || index.complete !== true || index.projection !== "current")
     throw fail4("身份范围读取不完整，请联网重试。", "OFFLINE_SCOPE_REQUIRED");
-  if (state2.scope && (state2.scope !== index.scope_id || identityFingerprint(state2.identity) !== identityFingerprint(identity5))) {
+  if (state2.scope && (state2.scope !== index.scope_id || identityFingerprint(state2.identity) !== identityFingerprint(identity6))) {
     await invalidate({ drop: true });
     context.onIdentityLost();
     throw fail4("当前身份范围已变化，原本机内容与队列已保留，请重新打开页面。", "OFFLINE_SCOPE_CHANGED");
   }
   const last2 = await cache2.readIdentity().catch(() => null);
-  const sealed = Boolean(last2?.identity) && identityFingerprint(last2.identity) !== identityFingerprint(identity5);
+  const sealed = Boolean(last2?.identity) && identityFingerprint(last2.identity) !== identityFingerprint(identity6);
   if (last2?.scope && (last2.scope !== index.scope_id || sealed)) await dropReadCopies(context.db, last2.scope).catch(() => {
   });
   if (generation !== context.generation) throw fail4("身份读取已过期。", "OFFLINE_SCOPE_CHANGED");
-  await cache2.saveIdentity(identity5, index.scope_id);
+  await cache2.saveIdentity(identity6, index.scope_id);
   if (generation !== context.generation || state2.scope && state2.scope !== index.scope_id) {
     await invalidate({ forget: true });
     throw fail4("身份核实已过期，原本机数据已保留。", "OFFLINE_SCOPE_CHANGED");
   }
   state2.scope = index.scope_id;
   state2.verifiedScope = index.scope_id;
-  state2.identity = identity5;
+  state2.identity = identity6;
   context.scopeCheckedAt = context.now();
   state2.online = true;
   onIdentity(me);
@@ -7124,12 +7142,14 @@ function siteLoginLost() {
   closeModal();
   sessionEnded(true, me);
 }
-function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedirect = false) {
-  const current4 = epoch === runtime.sessionEpoch && identity5 === (state.me?.id ?? null);
+function apiFailure(path, response, payload, epoch, identity6, suppressAuthRedirect = false) {
+  const current4 = epoch === runtime.sessionEpoch && identity6 === (state.me?.id ?? null);
   const loginNeeded = response.status === 401 && payload.error?.code === "LOGIN_REQUIRED";
   if (loginNeeded) siteLoginMarkSeen();
+  if (current4 && state.me?.login && (["DIARY_UNVERIFIED", "DIARY_CLOSED"].includes(payload.error?.code) || (response.status === 403 || payload.error?.code === "CONFIGURATION") && diaryRequest(path)))
+    runtime.diaryUnavailable?.(payload.error?.code === "DIARY_UNVERIFIED");
   const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
-  if (response.status === 401 && path !== "/auth/login" && current4 && !suppressAuthRedirect && !ownerOnly) {
+  if (response.status === 401 && path !== "/auth/login" && current4 && !ownerOnly && (!suppressAuthRedirect || loginNeeded && state.diaryPage && diaryRequest(path))) {
     const me = state.me;
     state.me = null;
     closeModal();
@@ -7149,9 +7169,9 @@ function apiFailure(path, response, payload, epoch, identity5, suppressAuthRedir
   return error2;
 }
 async function afterBooting(work) {
-  const { booting, sessionEpoch } = runtime, identity5 = state.me?.id ?? null;
+  const { booting, sessionEpoch } = runtime, identity6 = state.me?.id ?? null;
   await booting;
-  if (sessionEpoch !== runtime.sessionEpoch || identity5 !== (state.me?.id ?? null)) throw new DOMException("请求已取消", "AbortError");
+  if (sessionEpoch !== runtime.sessionEpoch || identity6 !== (state.me?.id ?? null)) throw new DOMException("请求已取消", "AbortError");
   return work();
 }
 function apiNetwork(path, { beforeSession = false, ...options3 } = {}) {
@@ -7164,10 +7184,12 @@ function sendToSite(path, options3 = {}) {
   return readNetwork(path, options3).finally(finish);
 }
 async function readNetwork(path, options3 = {}) {
-  const epoch = runtime.sessionEpoch, identity5 = state.me?.id ?? null;
+  const epoch = runtime.sessionEpoch, identity6 = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
   const { envelope: envelope2 = false, context, suppressAuthRedirect = false, stocked, patient, ...requestOptions } = options3;
   const opts = apiOptions(requestOptions), method2 = (opts.method || "GET").toUpperCase();
+  if (state.me?.login && diaryRequest(path) && path !== "/recordings/enabled")
+    opts.headers["X-Diary-Owner"] = state.me.recordingScope || "unverified";
   const scope = method2 === "GET" ? context || backgroundRequests() : null;
   const response = scope ? await pendingGet(
     path,
@@ -7190,8 +7212,8 @@ async function readNetwork(path, options3 = {}) {
     else throw Object.assign(new Error("服务暂时不可用，请稍后重试。"), { notFromSite: true }, response.status >= 500 ? { status: response.status } : {});
   }
   if (!response.ok) {
-    const error2 = apiFailure(path, response, payload, epoch, identity5, suppressAuthRedirect);
-    if (error2.status === 429 && epoch === runtime.sessionEpoch && identity5 === (state.me?.id ?? null))
+    const error2 = apiFailure(path, response, payload, epoch, identity6, suppressAuthRedirect);
+    if (error2.status === 429 && epoch === runtime.sessionEpoch && identity6 === (state.me?.id ?? null))
       await recordOfflineRateLimit(rateLimitContext, error2.retryAfterMs);
     throw error2;
   }
@@ -7207,9 +7229,9 @@ function callSite(path, { beforeSession = false, ...options3 } = {}) {
       return queued ? send2() : afterBooting(send2);
     });
   }
-  const epoch = runtime.sessionEpoch, identity5 = state.me?.id ?? null;
+  const epoch = runtime.sessionEpoch, identity6 = state.me?.id ?? null;
   const active6 = () => {
-    if (epoch !== runtime.sessionEpoch || identity5 !== (state.me?.id ?? null) || options3.signal?.aborted || options3.context?.controller.signal.aborted) throw new DOMException("请求已取消", "AbortError");
+    if (epoch !== runtime.sessionEpoch || identity6 !== (state.me?.id ?? null) || options3.signal?.aborted || options3.context?.controller.signal.aborted) throw new DOMException("请求已取消", "AbortError");
   };
   const patient = options3.patient || runtime.checkingPage;
   return offlineRequest(path, patient ? { ...options3, patient } : options3, sendToSite, (me) => {
@@ -7217,7 +7239,7 @@ function callSite(path, { beforeSession = false, ...options3 } = {}) {
     else if (state.me) runtime.identityLost?.();
   }, active6, () => runtime.identityLost?.());
 }
-var QUIET_READ_MS, PATIENT_READ_MS, pageRead;
+var QUIET_READ_MS, PATIENT_READ_MS, diaryRequest, pageRead;
 var init_api = __esm({
   "web/core/api.mjs"() {
     init_toast();
@@ -7234,6 +7256,7 @@ var init_api = __esm({
     init_retry_after();
     init_touch_feedback();
     QUIET_READ_MS = 1e4, PATIENT_READ_MS = 6e4;
+    diaryRequest = (path) => /^\/(?:diary-inputs|daily-scores|diary-titles|recordings|drive-archive)\b/.test(path);
     pageRead = (path, options3) => (options3.method || "GET").toUpperCase() === "GET" && offlineReadRoute(path);
   }
 });
@@ -9433,10 +9456,10 @@ function normalizeAccountProfile(value, expectedPlatform) {
     const actions2 = url.searchParams.getAll("action"), identities = url.searchParams.getAll("__biz");
     if (!/^\/mp\/profile_ext\/?$/.test(url.pathname) || actions2.length !== 1 || actions2[0] !== "home" || identities.length !== 1 || !/^[A-Za-z0-9+/]{4,160}={0,2}$/.test(identities[0])) unsupported();
     platform = "wechat";
-    const identity5 = identities[0];
-    const query = new URLSearchParams({ action: "home", __biz: identity5 });
+    const identity6 = identities[0];
+    const query = new URLSearchParams({ action: "home", __biz: identity6 });
     profile_url = `https://mp.weixin.qq.com/mp/profile_ext?${query}`;
-    platform_identity = `wechat:biz:${identity5}`;
+    platform_identity = `wechat:biz:${identity6}`;
   } else unsupported();
   if (expectedPlatform && expectedPlatform !== platform) invalid3("主页链接与所选平台不一致，请修改平台或主页链接");
   return { platform, profile_url, platform_identity };
@@ -13146,12 +13169,12 @@ var init_notes_month = __esm({
 function renderNotesMonthMarkup() {
   return '<details id="notes-month-panel" class="notes-month-panel"><summary>月历与历史</summary><div class="notes-month-controls"><button class="btn" type="button" data-notes-month-step="-1" aria-label="上个月">‹</button><label>月份 <input id="notes-month-input" class="input" type="month"></label><button class="btn" type="button" data-notes-month-step="1" aria-label="下个月">›</button><label>分类 <select id="notes-month-category" class="input"><option value="">全部</option><option value="life">生活</option><option value="work">工作</option></select></label><button class="btn text" type="button" data-notes-month-refresh>刷新</button></div><p id="notes-month-status" role="status" aria-live="polite"></p><div class="notes-month-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div><div id="notes-month-grid" class="notes-month-grid"></div><h3 id="notes-month-day-title"></h3><div id="notes-month-history" class="notes-entry-list"></div></details>';
 }
-function mountNotesMonth(root3, { request: request2, selectDate, identity: identity5 }) {
+function mountNotesMonth(root3, { request: request2, selectDate, identity: identity6 }) {
   const panel2 = root3.querySelector("#notes-month-panel");
   if (!panel2) return () => {
   };
   const find = (selector) => panel2.querySelector(selector), doc = root3.ownerDocument;
-  const identityNow = typeof identity5 === "function" ? identity5 : () => identity5, expected = identityNow();
+  const identityNow = typeof identity6 === "function" ? identity6 : () => identity6, expected = identityNow();
   let disposed = false, sequence5 = 0, days2 = /* @__PURE__ */ new Map(), loaded2 = "", selected = dailyNotesToday(), month = selected.slice(0, 7), category = "";
   const active6 = () => !disposed && root3.isConnected && identityNow() === expected;
   const visibleRows = (date2) => (days2.get(date2) || []).filter((item) => !category || item.category === category);
@@ -13790,14 +13813,19 @@ var init_diary_text2 = __esm({
 });
 
 // web/diary-book.mjs
-function allowBook(on) {
+function allowBook(on, scope) {
   allowed = on;
+  const prefix = scope ? "diary/" + scope + "/" : "diary/";
+  catalogKey = prefix + "catalog";
+  textPrefix = prefix + "text/";
+  djVoiceDaysKey = prefix + "voice-days";
 }
 function bind({ version: version2, fullAt, items }) {
   const rows2 = items.map(([id2, date2, title, score, mark]) => ({ id: id2, date: date2, title, score, mark })).sort(newest);
   return { version: version2, fullAt, rows: rows2, byId: new Map(rows2.map((row) => [row.id, row])) };
 }
 async function openBook() {
+  if (!allowed) return null;
   if (book) return book;
   const mine2 = era;
   opening2 ||= localCopies.get(catalogKey).then((saved) => {
@@ -13808,7 +13836,7 @@ async function openBook() {
   await opening2;
   return book;
 }
-async function forgetBook() {
+async function forgetBook({ keepCopies = false } = {}) {
   era++;
   book = opening2 = checking = null;
   djVoiceDays = djVoiceAsking = null;
@@ -13816,10 +13844,10 @@ async function forgetBook() {
   checkedAt = 0;
   shelves.clear();
   asking.clear();
-  await localCopies.clear(bookKeys);
+  if (!keepCopies) await localCopies.clearDiary();
 }
 async function openVoiceDays() {
-  if (djVoiceDays) return;
+  if (!allowed || djVoiceDays) return;
   const mine2 = era, saved = await localCopies.get(djVoiceDaysKey);
   if (mine2 === era && !djVoiceDays && Array.isArray(saved?.days)) djVoiceDays = { at: Number(saved.at) || 0, days: new Map(saved.days) };
 }
@@ -13886,7 +13914,7 @@ async function askCatalog() {
     else if (book) await adoptBook(mergeBook(book, data3), mine2);
     return mine2 === era;
   } catch (error2) {
-    if (error2?.status === 404 && mine2 === era) await forgetBook();
+    if ([401, 403, 404].includes(error2?.status) && mine2 === era) await forgetBook();
     throw error2;
   }
 }
@@ -13902,8 +13930,10 @@ async function checkBook({ force = false } = {}) {
 async function askTexts(rows2) {
   if (!allowed) return;
   const mine2 = era, { items } = await openRead(bookPath + "/texts?ids=" + rows2.map((row) => row.id).join(","));
+  if (mine2 !== era) return;
   const months = /* @__PURE__ */ new Set();
   for (const item of items) {
+    if (mine2 !== era) return;
     const row = book?.byId.get(item.id);
     if (row?.mark !== item.mark) continue;
     (await shelf(monthOf2(row))).set(row.id, item);
@@ -13969,16 +13999,17 @@ async function searchBook(query) {
   }
   return { items, complete };
 }
-var bookPath, bookKeys, catalogKey, textPrefix, FULL_MS, RECHECK_MS, BATCH, READ_MS, openAccess, patientRead, openRead, monthOf2, newest, book, opening2, checking, checkedAt, era, bookEra, allowed, shelves, asking, plainBodies, currentBook, djVoiceDaysKey, DJ_VOICE_DAYS_MS, djVoiceDays, djVoiceAsking, djVoiceTried, hasVoiceDay, voiceDayList, belongs2, textOf, rowsOfMonth, rowsOfDay, rowsOfYear, undatedRows, recentDiaries;
+var bookPath, catalogKey, textPrefix, djVoiceDaysKey, FULL_MS, RECHECK_MS, BATCH, READ_MS, openAccess, patientRead, openRead, monthOf2, newest, book, opening2, checking, checkedAt, era, bookEra, allowed, archiveAllowed, shelves, asking, plainBodies, currentBook, DJ_VOICE_DAYS_MS, djVoiceDays, djVoiceAsking, djVoiceTried, hasVoiceDay, voiceDayList, belongs2, textOf, rowsOfMonth, rowsOfDay, rowsOfYear, undatedRows, recentDiaries;
 var init_diary_book = __esm({
   "web/diary-book.mjs"() {
     init_api();
     init_local_first();
     init_diary_text2();
-    bookPath = "/drive-archive/diaries", bookKeys = "diary/", catalogKey = bookKeys + "catalog", textPrefix = bookKeys + "text/";
+    bookPath = "/drive-archive/diaries";
+    catalogKey = "diary/catalog", textPrefix = "diary/text/", djVoiceDaysKey = "diary/voice-days";
     FULL_MS = 7 * 864e5, RECHECK_MS = 3e4, BATCH = 100;
     READ_MS = 3e4;
-    openAccess = { beforeSession: true };
+    openAccess = {};
     patientRead = (work, signal) => withinTime(work, READ_MS, signal);
     openRead = (path, signal) => patientRead((stop) => api(path, { signal: stop, ...openAccess }), signal);
     monthOf2 = (row) => row.date ? row.date.slice(0, 7) : "none";
@@ -13986,9 +14017,10 @@ var init_diary_book = __esm({
     book = null, checkedAt = 0, era = 0;
     bookEra = () => era;
     allowed = true;
+    archiveAllowed = () => allowed;
     shelves = /* @__PURE__ */ new Map(), asking = /* @__PURE__ */ new Map(), plainBodies = /* @__PURE__ */ new WeakMap();
     currentBook = () => book;
-    djVoiceDaysKey = bookKeys + "voice-days", DJ_VOICE_DAYS_MS = 6e5;
+    DJ_VOICE_DAYS_MS = 6e5;
     djVoiceDays = null, djVoiceAsking = null, djVoiceTried = 0;
     hasVoiceDay = (date2) => Boolean(djVoiceDays?.days.get(date2));
     voiceDayList = () => djVoiceDays ? [...djVoiceDays.days.keys()] : [];
@@ -14359,7 +14391,7 @@ async function dayData({ date: date2, today: today2, kept }, signal) {
   const current4 = date2 === today2;
   const [live4, archive, input] = await Promise.all([
     optional(liveDiaries(date2, today2, signal), null, "网站录音没读出来"),
-    optional(archiveVoices({ date: date2 }, signal), [], "归档录音没读出来"),
+    archiveAllowed() ? optional(archiveVoices({ date: date2 }, signal), [], "归档录音没读出来") : [],
     current4 ? optional(openRead(inputPath(date2), signal), void 0, "打字稿没读出来") : null
   ]);
   const dayFolders = new Map(archive.map((row) => [row.archiveId, { ...row, id: row.archiveId }]));
@@ -14490,6 +14522,7 @@ var init_audio_seek = __esm({
 
 // web/diary-drafts.mjs
 function diaryDraftOwner(me, local) {
+  if (me?.login) return !me.offlineIdentity && /^[a-f0-9]{64}$/.test(me.recordingScope || "") ? JSON.stringify(["diary-owner", me.recordingScope]) : null;
   if (!me?.id || !local?.scope || local.identity?.id !== me.id || local.identity.publicBusiness === true !== (me.publicBusiness === true)) return null;
   return JSON.stringify([me.id, me.publicBusiness === true, local.scope]);
 }
@@ -14876,17 +14909,26 @@ function takeTitle(date2, data3) {
   row.canTitle = true;
   return row;
 }
-async function keepCopy() {
+async function keepCopy(changedJobs = false) {
   const since = new Date(Date.now() + 8 * 36e5 - KEEP_DAYS * 864e5).toISOString().slice(0, 10), mark = owner2;
   const items = [...mine()].filter(([date2, row]) => date2 >= since && (row.scoreRead || row.titleRead)).map(([date2, row]) => [date2, row.scoreRead ? row.score : void 0, row.scoreVersion, row.canScore, row.titleRead ? row.title : void 0, row.titleVersion, row.canTitle]);
-  const keep = (job) => held(job) ? { value: job.score ?? job.title, base: job.base, saveId: job.saveId } : null;
-  const waits = [...mine()].filter(([, row]) => held(row.sending) || held(row.titleSending)).map(([date2, row]) => [date2, keep(row.sending), keep(row.titleSending)]);
-  if (mark === owner2) await localCopies.put(copyKey, { who: state.me?.id || "", items, waits });
+  const keep = (job) => job ? { value: job.score ?? job.title, base: job.base, saveId: job.saveId } : null;
+  const waits = [...mine()].filter(([, row]) => row.sending || row.titleSending).map(([date2, row]) => [date2, keep(row.sending), keep(row.titleSending)]);
+  if (mark !== owner2) return;
+  const key = pendingKey();
+  if (state.me?.login && (!key || !state.diaryPage)) return;
+  if (key) {
+    await Promise.all([changedJobs && localCopies.put(key, waits), localCopies.put(syncedKey(), { who: identity4(), items })]);
+  } else await localCopies.put(copyKey, { who: identity4(), items, waits });
 }
 async function restoreMeta() {
   mine();
-  restored ||= localCopies.get(copyKey).then((saved) => {
-    if (!Array.isArray(saved?.items) || saved.who !== (state.me?.id || "")) return;
+  const mark = owner2, key = pendingKey();
+  if (state.me?.login && (!key || !state.diaryPage)) return;
+  restored ||= Promise.all([localCopies.get(syncedKey()), key && localCopies.get(key)]).then(([copy, pending]) => {
+    if (mark !== who()) return;
+    const saved = copy?.who === identity4() && Array.isArray(copy.items) ? copy : { items: [] };
+    if (key) saved.waits = pending;
     for (const [date2, score, scoreVersion, canScore, title, titleVersion, canTitle] of saved.items) {
       const row = day4(date2);
       if (score !== void 0 && !row.scoreRead) Object.assign(row, { score, scoreVersion, canScore, scoreRead: true });
@@ -14903,6 +14945,7 @@ async function restoreMeta() {
   return restored;
 }
 function retryWaiting() {
+  if (state.me?.login && (!pendingKey() || !state.diaryPage)) return;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
   const mark = who();
   for (const [date2, row] of mine()) {
@@ -14942,26 +14985,29 @@ async function readMonthScores(month, today2, signal) {
   const apply = (items2) => {
     for (const [date2, score, version2] of items2) takeScore(date2, { score, version: version2 });
   };
-  if (Array.isArray(saved?.items) && saved.who === (state.me?.id || "")) apply(saved.items);
+  if (Array.isArray(saved?.items) && saved.who === identity4()) apply(saved.items);
   const recent = month >= new Date(Date.parse(today2.slice(0, 7) + "-01") - 864e5).toISOString().slice(0, 7);
   const age = Date.now() - Math.max(saved?.at || 0, monthsAsked.get(mark + month) || 0);
-  if (saved && age < (recent ? FRESH_MS : OLD_MONTH_MS)) return Boolean(saved.items?.length);
+  if (saved && saved.who === identity4() && age < (recent ? FRESH_MS : OLD_MONTH_MS)) return Boolean(saved.items?.length);
   monthsAsked.set(mark + month, Date.now());
   const data3 = await api("/daily-scores?month=" + encodeURIComponent(month), { signal });
   if (mark !== who() || signal?.aborted) return;
   const items = (data3.items || []).map((item) => [item.date, item.score, item.version]);
   apply(items);
-  await localCopies.put(monthKey(month), { who: state.me?.id || "", at: Date.now(), items });
+  await localCopies.put(monthKey(month), { who: identity4(), at: Date.now(), items });
   changed3(month);
   return true;
 }
 async function send(kind, date2, job, mark) {
   const k = KINDS[kind], row = day4(date2);
+  if (state.me?.login && (!state.diaryPage || !pendingKey())) return;
   if (mark !== who() || row[k.job] !== job) return;
   row[k.flight] = job;
   try {
     if (job.base == null || !row[k.read]) {
-      k.take(date2, await k.get(date2));
+      const current4 = await k.get(date2);
+      if (mark !== who()) return;
+      k.take(date2, current4);
       job.base ??= row[k.version];
     }
     if (mark !== who() || row[k.job] !== job) return;
@@ -14981,9 +15027,11 @@ async function send(kind, date2, job, mark) {
     if (mark !== who()) return;
     if (error2.status === 409) {
       try {
-        k.take(date2, await k.get(date2));
+        const latest2 = await k.get(date2);
+        if (mark === who()) k.take(date2, latest2);
       } catch {
       }
+      if (mark !== who()) return;
       const queued = row[k.job];
       row[k.job] = null;
       row[k.status] = queued && !k.same(row, queued) ? OTHER : "";
@@ -14998,7 +15046,7 @@ async function send(kind, date2, job, mark) {
     if (row[k.flight] === job) row[k.flight] = null;
   }
   changed3(date2);
-  void keepCopy();
+  await keepCopy(true);
 }
 function watchShown(read2) {
   shownDates = read2;
@@ -15020,7 +15068,11 @@ function saveScore(date2, value) {
   row.scoreStatus = "";
   changed3(date2);
   const mark = who();
-  return enqueue(() => sendScore(date2, job, mark));
+  const kept = pendingKey() && keepCopy(true);
+  return enqueue(async () => {
+    await kept;
+    return sendScore(date2, job, mark);
+  });
 }
 function titleProblem(value) {
   if ([...value.trim()].length > 40) return "小标题最多 40 个字";
@@ -15044,9 +15096,13 @@ function saveTitle(date2, value) {
   row.titleStatus = "";
   changed3(date2);
   const mark = who();
-  return enqueue(() => sendTitle(date2, job, mark));
+  const kept = pendingKey() && keepCopy(true);
+  return enqueue(async () => {
+    await kept;
+    return sendTitle(date2, job, mark);
+  });
 }
-var copyKey, OTHER, monthKey, KEEP_DAYS, diaryMetaCopyKey, FRESH_MS, OLD_MONTH_MS, listeners, days, owner2, chain, restored, who, changed3, held, live3, titleSet, knownScore, waiting, metaAsked, monthsAsked, RETRY, KINDS, sendScore, sendTitle, shownDates, isShown, baseOf, afterOf;
+var copyKey, OTHER, monthKey, KEEP_DAYS, FRESH_MS, OLD_MONTH_MS, listeners, days, owner2, chain, restored, identity4, who, pendingKey, syncedKey, changed3, held, live3, titleSet, knownScore, waiting, metaAsked, monthsAsked, RETRY, KINDS, sendScore, sendTitle, shownDates, isShown, baseOf, afterOf;
 var init_diary_meta = __esm({
   "web/diary-meta.mjs"() {
     init_api();
@@ -15054,11 +15110,13 @@ var init_diary_meta = __esm({
     init_local_first();
     init_toast();
     copyKey = "diary/meta", OTHER = "另一台设备刚改过，已显示最新", monthKey = (month) => "diary/scores/" + month, KEEP_DAYS = 62;
-    diaryMetaCopyKey = copyKey;
     FRESH_MS = 10 * 6e4, OLD_MONTH_MS = 864e5;
     listeners = /* @__PURE__ */ new Set();
     days = /* @__PURE__ */ new Map(), owner2 = "", chain = Promise.resolve(), restored = null;
-    who = () => JSON.stringify([runtime.sessionEpoch, state.me?.id || ""]);
+    identity4 = () => state.me?.login ? "owner:" + state.me.recordingScope : state.me?.id || "";
+    who = () => JSON.stringify([runtime.sessionEpoch, identity4(), state.me?.login ? state.diaryPage : null]);
+    pendingKey = () => state.me?.login && /^[a-f0-9]{64}$/.test(state.me.recordingScope || "") ? "diary-pending/" + state.me.recordingScope : null;
+    syncedKey = () => pendingKey() ? copyKey + "/" + identity4() : copyKey;
     changed3 = (date2) => {
       for (const listen of listeners) try {
         listen(date2);
@@ -15602,7 +15660,7 @@ function composeView(view4) {
       line: todayLine(view4.extra)
     };
     if (view4.extra) view4.todayData = { entries: [], recordings: view4.extra.recordings || [], input: view4.extra.input, meta: today2.meta };
-    return { month: view4.month, items, today: today2, warnings, pending: !currentBook(), next: total > shown2 ? shown2 : null };
+    return { month: view4.month, items, today: today2, warnings, pending: archiveAllowed() && !currentBook(), next: total > shown2 ? shown2 : null };
   }
   if (view4.mode === "search") {
     const hit2 = todayHit(view4.todayData, view4.today, view4.query), { local, limit, partial, order } = view4;
@@ -15759,7 +15817,7 @@ async function readExtra(view4, signal, date2) {
     setTimeout(resolve, 250);
   });
   if (signal.aborted) return;
-  const copy = now && !view4.extra ? localCopies.get(todayKey) : void 0;
+  const copy = now && !view4.extra ? localCopies.get(todayKey()) : void 0;
   const kept = async () => {
     const saved = await copy;
     return view4.extra || (saved?.date === date2 ? saved : void 0);
@@ -15779,7 +15837,7 @@ async function readExtra(view4, signal, date2) {
       drawView(view4);
     }
   });
-  if (view4.era === bookEra() && view4.fresh && now) void localCopies.put(todayKey, todayCopy(date2, view4.extra));
+  if (view4.era === bookEra() && view4.fresh && now) void localCopies.put(todayKey(), todayCopy(date2, view4.extra));
 }
 async function readSearch(view4, signal, append) {
   if (append) {
@@ -15787,7 +15845,7 @@ async function readSearch(view4, signal, append) {
     view4.found = { ...data3, items: view4.found.items.concat(data3.items), paged: true };
     return;
   }
-  view4.local = await searchBook(view4.query);
+  view4.local = archiveAllowed() ? await searchBook(view4.query) : { items: [], complete: true };
   view4.partial = "loading";
   if (signal.aborted) return;
   if (view4.local) drawView(view4);
@@ -15835,7 +15893,10 @@ async function readView(view4, signal, { append, force }) {
     await Promise.all([readBookPart(view4, signal, force), view4.extraJob, meta]);
     if (signal.aborted) return;
     if (view4.mode === "list" && view4.extraJob && view4.fresh) view4.listExtra = { date: date2, at: Date.now(), value: view4.extra };
-    if (!currentBook() && (view4.mode === "list" || !view4.date)) throw new Error("没读到日记");
+    if (!currentBook() && (view4.mode === "list" || !view4.date)) {
+      if (!view4.extra) throw new Error("没读到日记");
+      if (!archiveAllowed()) view4.warnings.push("历史归档暂未开放");
+    }
   }
   drawView(view4);
   if (view4.mode !== "search") void prefetch(view4, signal);
@@ -15930,11 +15991,11 @@ function claimView(view4) {
   const dismiss = () => {
     if (view4.reader?.isConnected) closeModal();
   };
-  const unsubscribe = getOfflineRuntime().subscribe(() => {
+  const unsubscribe = getOfflineRuntime()?.subscribe(() => {
     if (!sameOwner(view4)) dismiss();
   });
   view4.signal.addEventListener("abort", () => {
-    unsubscribe();
+    unsubscribe?.();
     dismiss();
   }, { once: true });
 }
@@ -16017,10 +16078,17 @@ function finishTitle(view4, save) {
   const input = $(".dj-title-in", view4.results), date2 = view4.titling;
   if (!date2) return;
   view4.titling = null;
-  if (save && input && input.value.trim() !== view4.titleFrom) {
+  const draft3 = view4.titleDraft;
+  if (!save || input?.value.trim() === view4.titleFrom) draft3?.store.acknowledge(draft3.id);
+  if (save && input && sameOwner(view4) && input.value.trim() !== view4.titleFrom) {
     const problem = titleProblem(input.value);
     if (problem) toast(problem + "，没保存", true);
-    else void saveTitle(date2, input.value);
+    else {
+      const sent = saveTitle(date2, input.value);
+      if (sent && draft3) void sent.then(() => {
+        if (sameOwner(view4) && knownTitle(date2) === input.value.trim()) draft3.store.acknowledge(draft3.id);
+      });
+    }
   }
   redraw(view4);
   if (view4.rollLater) rollover(view4);
@@ -16072,6 +16140,12 @@ function mountDiary(signal) {
         finishTitle(view4, true);
       } else if (event.key === "Escape") finishTitle(view4, false);
     } else if (event.key === "Escape" && !$(".dj-sheet", root3).hidden) closePicker(view4);
+  });
+  root3.addEventListener("input", (event) => {
+    if (!event.target.matches(".dj-title-in") || !view4.titleDraft || !sameOwner(view4)) return;
+    const draft3 = view4.titleDraft;
+    draft3.id = crypto.randomUUID();
+    draft3.store.write({ id: draft3.id, value: event.target.value, version: null });
   });
   root3.addEventListener("focusout", (event) => {
     if (event.target.matches(".dj-title-in") && view4.titling) finishTitle(view4, true);
@@ -16229,6 +16303,8 @@ function segmentMenu(view4, key) {
 function dayMenu(view4) {
   const { date: date2 } = view4, rows2 = [];
   const entries = view4.data.entries || [];
+  if (date2 === dailyNotesToday() && sameOwner(view4))
+    rows2.push({ label: "写今天的日记", icon: "edit", run: () => editVoice(view4, null) });
   for (const entry of entries)
     rows2.push({ label: entries.length > 1 ? "原文 · " + (diaryHeading(entry.title) || "无标题") : "原文", icon: "cloud", href: driveHref(entry.id) });
   if (view4.data.hasDraft) rows2.push({ label: "查看本机草稿", icon: "edit", run: () => viewDraft(view4) });
@@ -16237,7 +16313,9 @@ function dayMenu(view4) {
 }
 async function editVoice(view4, voice) {
   if (!await latestDay(view4)) return;
-  if (!voice) return editField(view4, "type");
+  if (!sameOwner(view4)) return;
+  if (!voice && view4.date === dailyNotesToday()) return editField(view4, "type");
+  if (!voice) return;
   const fresh = view4.extra.recordings.find((item) => item.id === voice.id);
   if (!fresh) {
     toast("这条录音已经更新，请重新打开这天", true);
@@ -16324,7 +16402,14 @@ function metaAction(view4, dj, date2, value) {
     view4.titleFrom = (view4.mode === "day" ? dayMeta(date2, view4.data?.entries) : dayMeta(date2, rowsOfDay(date2).map(withText))).title || "";
     redraw(view4);
     const input = $(".dj-title-in", view4.results);
-    if (input) {
+    view4.titleDraft = null;
+    if (input && sameOwner(view4)) {
+      const store = diaryDraft(view4.owner, "/diary-titles/" + date2), saved = store.load();
+      view4.titleDraft = { store, id: saved?.id };
+      if (saved && saved.value !== view4.titleFrom) {
+        input.value = saved.value;
+        toast("已带回本机未提交的小标题，按回车保存，按 Esc 放弃");
+      }
       input.focus();
       input.select();
     }
@@ -16354,8 +16439,9 @@ function editField(view4, kind, voice) {
   openModal(label, diaryEditorBody(`<textarea class="input" rows="9" aria-label="${label}"></textarea>`, field2, date2));
   const root3 = $(".dj-editor");
   $("textarea", root3).value = value;
-  const owner3 = field2 === "text" ? sameOwner(view4) ? view4.owner : null : state.me?.id;
+  const owner3 = sameOwner(view4) ? view4.owner : null;
   wireDiaryEditor({ root: root3, field: field2, path, record, request: api, owner: owner3, onFailed: (message2) => toast(message2, true), onSaved: (message2, saved) => {
+    if (!sameOwner(view4)) return;
     if (root3.isConnected) closeModal();
     toast(message2);
     if (kind === "type") void keepSaved(date2, saved);
@@ -16372,8 +16458,8 @@ function editField(view4, kind, voice) {
   } });
 }
 async function keepSaved(date2, saved) {
-  const era2 = bookEra(), copy = await localCopies.get(todayKey);
-  if (era2 === bookEra() && copy?.date === date2) await localCopies.put(todayKey, { ...copy, input: { ...copy.input, ...saved } });
+  const era2 = bookEra(), copy = await localCopies.get(todayKey());
+  if (era2 === bookEra() && copy?.date === date2) await localCopies.put(todayKey(), { ...copy, input: { ...copy.input, ...saved } });
 }
 function resetRow(row) {
   row.classList.remove("is-on");
@@ -16526,7 +16612,7 @@ var init_diary_controller = __esm({
     init_diary_meta();
     init_diary();
     init_diary();
-    todayKey = "diary/today", PAGE = 50, offlineText = "没连上网站，先看手机里存的", FIRST_YEAR = 2016, ROW = 44;
+    todayKey = () => "diary/today/" + state.me?.recordingScope, PAGE = 50, offlineText = "没连上网站，先看手机里存的", FIRST_YEAR = 2016, ROW = 44;
     RECENT_MS = 6e4;
     draftOwner = () => diaryDraftOwner(state.me, getOfflineRuntime()?.state);
     allDated = () => currentBook() ? currentBook().rows.filter((row) => row.date) : [];
@@ -20030,7 +20116,7 @@ var recordingOpen, voiceOwner, hooks2, loginKeepVoice, panelHooks, savedNotices,
 var init_recording_hooks = __esm({
   "web/recording-hooks.mjs"() {
     init_state();
-    recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null && state.diaryPage === true;
+    recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null && (state.diaryPage === true || Boolean(state.pendingRecordingScope && state.me?.login && state.me.recordingScope === state.pendingRecordingScope));
     voiceOwner = (me = state.me) => me?.login && me.recordingScope ? JSON.stringify(["login", me.recordingScope]) : me?.id ? JSON.stringify([me.id, !!me.publicBusiness]) : "";
     hooks2 = {
       openSheet() {
@@ -21343,23 +21429,23 @@ function pendingDraftIo(offline, active6, liveIds) {
     trim: (list2, change3) => offline.trimDraftSnapshots?.(list2, change3) ?? 0
   };
 }
-async function preparePendingRun(offline, identity5) {
+async function preparePendingRun(offline, identity6) {
   const actor = await Promise.resolve().then(() => pendingDeps.actor()).catch(() => "");
-  if (identity5 !== pendingDeps.identity()) return null;
+  if (identity6 !== pendingDeps.identity()) return null;
   return { actor, ...await deadDraftRecords(offline) };
 }
 function runDraftCleanup(force = false) {
-  const offline = getOfflineRuntime(), identity5 = pendingDeps?.identity();
-  if (!offline?.state.scope || !identity5 || !offline.dropDraftSnapshots) return Promise.resolve();
+  const offline = getOfflineRuntime(), identity6 = pendingDeps?.identity();
+  if (!offline?.state.scope || !identity6 || !offline.dropDraftSnapshots) return Promise.resolve();
   if (pendingRunning) return pendingRunning;
-  if (!force && pendingLastRun.identity === identity5 && Date.now() - pendingLastRun.at < DRAFT_AUTO_GAP_MS) return paintPendingDrafts();
+  if (!force && pendingLastRun.identity === identity6 && Date.now() - pendingLastRun.at < DRAFT_AUTO_GAP_MS) return paintPendingDrafts();
   pendingRunning = (async () => {
-    const active6 = () => identity5 === pendingDeps.identity();
-    pendingChecking = identity5;
+    const active6 = () => identity6 === pendingDeps.identity();
+    pendingChecking = identity6;
     void paintPendingDrafts();
     try {
       await pendingDraftLock(async () => {
-        const ready = await preparePendingRun(offline, identity5);
+        const ready = await preparePendingRun(offline, identity6);
         if (!ready || !active6()) return;
         const { actor, dead, liveIds } = ready;
         if (!dead.length) {
@@ -21370,7 +21456,7 @@ function runDraftCleanup(force = false) {
           pendingStatuses = new Map(dead.map((record) => [record.key, { reason: "offline" }]));
           return;
         }
-        pendingLastRun = { identity: identity5, at: Date.now() };
+        pendingLastRun = { identity: identity6, at: Date.now() };
         const result = await cleanRetainedDrafts({ ...pendingDraftIo(offline, active6, liveIds), records: dead });
         if (!active6()) return;
         pendingStatuses = result.statuses;
@@ -21378,7 +21464,7 @@ function runDraftCleanup(force = false) {
       });
     } catch {
     } finally {
-      if (active6()) pendingChecked = identity5;
+      if (active6()) pendingChecked = identity6;
       pendingChecking = "";
       pendingRunning = null;
       void paintPendingDrafts();
@@ -21473,8 +21559,8 @@ function pendingBox(root3) {
   return box;
 }
 async function paintPendingDrafts() {
-  const offline = getOfflineRuntime(), identity5 = pendingDeps?.identity();
-  if (!offline?.state.scope || !identity5 || pendingChecked !== identity5 && pendingChecking !== identity5 || !pendingDeps.root()) return;
+  const offline = getOfflineRuntime(), identity6 = pendingDeps?.identity();
+  if (!offline?.state.scope || !identity6 || pendingChecked !== identity6 && pendingChecking !== identity6 || !pendingDeps.root()) return;
   let dead;
   try {
     ({ dead } = await deadDraftRecords(offline));
@@ -21482,7 +21568,7 @@ async function paintPendingDrafts() {
     return;
   }
   const root3 = pendingDeps.root();
-  if (!root3 || identity5 !== pendingDeps.identity()) return;
+  if (!root3 || identity6 !== pendingDeps.identity()) return;
   pendingShown = displayRetainedDrafts(dead);
   if (!pendingShown.length) {
     root3.querySelector("#notes-pending")?.remove();
@@ -21497,10 +21583,10 @@ async function paintPendingDrafts() {
   paintPendingList(box);
 }
 async function retryPendingGroup(group) {
-  const offline = getOfflineRuntime(), identity5 = pendingDeps.identity(), active6 = () => identity5 === pendingDeps.identity();
+  const offline = getOfflineRuntime(), identity6 = pendingDeps.identity(), active6 = () => identity6 === pendingDeps.identity();
   const expected = pendingStatusOf(group)?.reason || "";
   const done3 = await pendingDraftLock(async () => {
-    const ready = await preparePendingRun(offline, identity5);
+    const ready = await preparePendingRun(offline, identity6);
     if (!ready || !active6()) return null;
     if (!ready.actor) return { message: "没联网或身份还没核实，稍后再试。" };
     const keys2 = new Set(ready.dead.map((record) => record.key)), records2 = group.records.filter((record) => keys2.has(record.key));
@@ -21677,9 +21763,9 @@ async function hydrateNotesDrafts(legacy2, entries, category) {
   void paintPendingDrafts();
 }
 function localDraftActor(offline) {
-  const { scope, verifiedScope, identity: identity5 } = offline.state;
-  if (!scope || verifiedScope && verifiedScope !== scope || !identity5?.id || !state.me?.id) return "";
-  const actor = identityFingerprint(identity5);
+  const { scope, verifiedScope, identity: identity6 } = offline.state;
+  if (!scope || verifiedScope && verifiedScope !== scope || !identity6?.id || !state.me?.id) return "";
+  const actor = identityFingerprint(identity6);
   return actor === identityFingerprint(state.me) ? actor : "";
 }
 function verifiedDraftActor(offline) {
@@ -27057,13 +27143,13 @@ function funnelCell(observation, stats2) {
 function rowHtml(row, observation, tags, dimensions, maxLog, cols, stats2) {
   const published = articleListDate(row.published_at);
   const patterns = [patternButton(tags, row, dimensions[0], "title"), patternButton(tags, row, dimensions[1], "article")].filter(Boolean);
-  const identity5 = `<div class="review-article-identity">${verdictChip(row, observation)}<div class="review-article-main">${titleButton(row)}<div class="review-article-meta"><span class="review-article-date">${e(published)}</span>${patterns.map((item) => '<span aria-hidden="true">·</span>' + item).join("")}</div></div></div>`;
+  const identity6 = `<div class="review-article-identity">${verdictChip(row, observation)}<div class="review-article-main">${titleButton(row)}<div class="review-article-meta"><span class="review-article-date">${e(published)}</span>${patterns.map((item) => '<span aria-hidden="true">·</span>' + item).join("")}</div></div></div>`;
   const readsFormatted = observation.kind === "immature" ? "未满24h" : e(formatReviewListMetric(observation, "reads"));
   const readsVal = metricValue(observation, "reads");
   const vKey = verdictClass[row.verdict] || "unjudged";
   const provisional = observation.hours !== null && observation.hours < 24;
   const readsCell = (observation.hours === null ? readsFormatted : `<span title="发布后 ${e(reviewObservationHours(observation.hours))} 小时">${readsFormatted}</span>`) + readsBar(readsVal, maxLog, vKey, provisional);
-  const cell = (key) => key === "published" ? identity5 : key === "reads" ? readsCell : key === "funnel" ? funnelCell(observation, stats2) : metricCell(observation, key);
+  const cell = (key) => key === "published" ? identity6 : key === "reads" ? readsCell : key === "funnel" ? funnelCell(observation, stats2) : metricCell(observation, key);
   return `<tr data-review-row="${e(row.id)}">${cols.map(([key, label]) => `<td data-label="${label}" class="review-cell-${key}">${cell(key)}</td>`).join("")}</tr>`;
 }
 function table(headers, bodies, density) {
@@ -28303,15 +28389,15 @@ async function loadContentReview(context) {
   registerEvents();
   const [{ apiNetwork: apiNetwork2 }, { state: state2, runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
   const requested = route(), me = state2.me?.id || "", currentIdentity = `${runtime2.sessionEpoch}:${me}:${requested.account}`;
-  if (identity4 !== currentIdentity) {
+  if (identity5 !== currentIdentity) {
     clearTimeout(searchTimer2);
-    if (identity4 && data2.loadedAt) accountViews.set(identity4, { data: data2, tags: vm.tags });
+    if (identity5 && data2.loadedAt) accountViews.set(identity5, { data: data2, tags: vm.tags });
     for (const key of accountViews.keys()) if (!key.startsWith(`${runtime2.sessionEpoch}:${state2.me?.id || ""}:`)) accountViews.delete(key);
     const saved = accountViews.get(currentIdentity);
     data2 = saved?.data || normalizeReviewData();
     vm.filters = savedArticleView();
     vm.tags = saved?.tags ?? null;
-    identity4 = currentIdentity;
+    identity5 = currentIdentity;
   }
   const ticket3 = ++sequence4, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${me}:`;
   const current4 = () => ticket3 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
@@ -28328,7 +28414,7 @@ async function loadContentReview(context) {
   const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
   if (!data2.loadedAt && !context?.silent && me) {
     const copy = await readReviewCopy(me, requested.account);
-    if (ticket3 !== sequence4 || identity4 !== currentIdentity) return;
+    if (ticket3 !== sequence4 || identity5 !== currentIdentity) return;
     if (copy && !data2.loadedAt) {
       data2 = copy.data;
       vm.tags ??= copy.tags;
@@ -28374,7 +28460,7 @@ async function loadContentReview(context) {
     const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data2.readRevision && !vm.loading && !vm.error && !vm.stale;
     const part = reviewParts.has(data2);
     data2 = result;
-    accountViews.set(identity4, { data: data2, tags: vm.tags });
+    accountViews.set(identity5, { data: data2, tags: vm.tags });
     keepReviewCopy(me, requested.account, result, sameLogin);
     reviewReadDone();
     if (same3) return;
@@ -28430,7 +28516,7 @@ async function loadArticleTags(read2, account3, current4, me, still) {
     const tags = await read2("/review/ai/tags?account=" + encodeURIComponent(account3));
     if (!current4()) return;
     const next = tags && Array.isArray(tags.dimensions) ? tags : null;
-    const saved = accountViews.get(identity4);
+    const saved = accountViews.get(identity5);
     if (saved) saved.tags = next;
     if (JSON.stringify(next) === JSON.stringify(vm.tags)) return;
     keepReviewTagsCopy(me, account3, next, still);
@@ -28439,7 +28525,7 @@ async function loadArticleTags(read2, account3, current4, me, still) {
   } catch (error2) {
     if (error2?.name === "AbortError" || !current4()) return;
     vm.tags = null;
-    const saved = accountViews.get(identity4);
+    const saved = accountViews.get(identity5);
     if (saved) saved.tags = null;
     if (!vm.loading) paintContentReviewPage();
   }
@@ -28807,7 +28893,7 @@ function onArticleSearch(event) {
     if (!vm.loading && !vm.error) paintContentReviewPage();
   }, 200);
 }
-var resources, data2, sequence4, registered4, identity4, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, REVIEW_MAIN_RESOURCES, reviewBundleMissing, reviewBundlePath, reviewEarly, reviewBundleBroken, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, reviewParts, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
+var resources, data2, sequence4, registered4, identity5, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, REVIEW_MAIN_RESOURCES, reviewBundleMissing, reviewBundlePath, reviewEarly, reviewBundleBroken, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, reviewParts, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
 var init_review_controller = __esm({
   "web/review-controller.mjs"() {
     init_review_ai_controller();
@@ -28820,7 +28906,7 @@ var init_review_controller = __esm({
     init_forget();
     init_page_reads();
     resources = ["articles", "snapshots", "reports", "playbooks", "benchmark-accounts", "benchmark-articles", "notes", "account-health", "prompts/current"];
-    data2 = normalizeReviewData(), sequence4 = 0, registered4 = false, identity4 = "";
+    data2 = normalizeReviewData(), sequence4 = 0, registered4 = false, identity5 = "";
     accountViews = /* @__PURE__ */ new Map();
     vm = {
       account: "V字",
@@ -29163,15 +29249,25 @@ function paintDiaryEntrance() {
     if (!$(".ideas-tabs")) $(".ideas-page")?.insertAdjacentHTML("beforebegin", notesTabs("ideas"));
   }
 }
-function closeDiary() {
-  void forgetBook();
+function closeDiary(keepCopies = false) {
+  state.diaryPage = false;
+  allowBook(false);
+  void forgetBook({ keepCopies });
   paintDiaryEntrance();
   if (state.page === "diary") navigate("review");
 }
+function prepareRecordingFlag(me) {
+  if (state.recordingLibrary !== true) state.recordingLibrary = null;
+  const saved = savedSession();
+  state.diaryPage = false;
+  state.pendingRecordingScope = state.recordingLibrary === null && saved?.diaryPage && sameIdentity(saved.me, me) && me?.login === true && /^[a-f0-9]{64}$/.test(me.recordingScope || "") ? me.recordingScope : "";
+  if (state.pendingRecordingScope) paintModuleLinks();
+  return saved;
+}
 function loadRecordingFlag(initEpoch) {
   cancelRecordingProbe?.();
-  const native = hasLectureBridge(), id2 = state.me?.id;
-  const active6 = () => initEpoch === runtime.sessionEpoch && id2 === state.me?.id;
+  const native = hasLectureBridge(), me = state.me;
+  const active6 = () => initEpoch === runtime.sessionEpoch && sameIdentity(me, state.me);
   let pending, asking2, retryTimer, retryMs = 1e4, stopped = false;
   const clearRetry = () => {
     clearTimeout(retryTimer);
@@ -29182,9 +29278,7 @@ function loadRecordingFlag(initEpoch) {
     clearRetry();
     pending?.abort();
   };
-  if (state.recordingLibrary !== true) state.recordingLibrary = null;
-  const saved = savedSession();
-  state.diaryPage = saved?.diaryPage === true && sameIdentity(saved.me, state.me);
+  const saved = prepareRecordingFlag(me);
   if (native) bindLecture(null, true);
   async function probe() {
     clearRetry();
@@ -29200,19 +29294,27 @@ function loadRecordingFlag(initEpoch) {
       if (stopped || !active6() || controller.signal.aborted) return;
       if (typeof flag?.enabled !== "boolean") throw new Error("录音开关暂不可用");
       const hadLibrary = state.recordingLibrary;
+      state.pendingRecordingScope = "";
       state.recordingLibrary = flag?.enabled === true;
       const hadDiary = state.diaryPage;
-      state.diaryPage = state.recordingLibrary && flag?.diaryPage === true;
-      allowBook(state.diaryPage);
+      const verified = state.recordingLibrary && flag?.diaryPage === true && state.me?.login === true && /^[a-f0-9]{64}$/.test(state.me.recordingScope || "") && flag.diaryScope === state.me.recordingScope;
+      if (verified && (!hadDiary || flag.diaryArchive !== true)) {
+        await forgetBook();
+        if (stopped || !active6() || controller.signal.aborted) return;
+      }
+      state.diaryPage = verified;
+      if (verified) void restoreMeta();
+      allowBook(verified && flag.diaryArchive === true, verified && flag.diaryScope);
       if (!saved || saved.diaryPage !== state.diaryPage) rememberSession(state.me, { diaryPage: state.diaryPage });
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
-      else if (hadDiary === state.diaryPage && Boolean(hadLibrary) !== state.recordingLibrary) paintModuleLinks();
-      if (hadDiary && !state.diaryPage) closeDiary();
+      else if ((hadDiary || saved?.diaryPage) && !state.diaryPage) closeDiary();
+      else if (Boolean(hadLibrary) !== state.recordingLibrary) paintModuleLinks();
       if (bindLecture(flag) === false) throw new Error("暂未收到手机录音开关");
       if (state.page === "notes") paintDailyNotesPage();
       else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
     } catch (error2) {
       if (stopped || !active6()) return;
+      if ([403, 503].includes(error2?.status)) runtime.diaryUnavailable(error2.code === "DIARY_UNVERIFIED");
       if (!native) {
         if (state.recordingLibrary === null) window.addEventListener("online", probe, { once: true });
         return;
@@ -29239,10 +29341,11 @@ function loadRecordingFlag(initEpoch) {
 }
 function openFromPhone(freshLogin) {
   const saved = freshLogin ? null : savedSession(), page = openingPage();
-  if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
+  if (page === "diary" && state.recordingLibrary !== true) state.recordingLibrary = null;
+  if (!saved || !localFirstPages.includes(page)) return null;
   const veiled = siteLoginSeen();
   if (veiled && saved.me?.login !== true) return null;
-  Object.assign(state, { me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage, recordingLibrary: state.recordingLibrary || null });
+  Object.assign(state, { me: saved.me, accounts: saved.accounts, diaryPage: false, recordingLibrary: state.recordingLibrary || null });
   let open;
   const booting = new Promise((resolve) => {
     open = resolve;
@@ -29256,7 +29359,7 @@ function openFromPhone(freshLogin) {
       early.shown = true;
       if (veiled && !early.confirmed) siteLoginVeil(true);
       readRoute();
-      if (page !== "diary") updateRoute();
+      updateRoute();
       renderShell();
     },
     release() {
@@ -29316,12 +29419,8 @@ function savedViews() {
 }
 async function siteLoginForgetLocal() {
   forgetSession();
-  const meta = await localCopies.get(diaryMetaCopyKey).catch(() => null);
   await forgetBook().catch(() => {
   });
-  if (Array.isArray(meta?.waits) && meta.waits.length)
-    await localCopies.put(diaryMetaCopyKey, { who: meta.who, items: [], waits: meta.waits }).catch(() => {
-    });
   await forgetOfflineLogin().catch(() => {
   });
 }
@@ -29462,10 +29561,10 @@ var init_controller = __esm({
     init_unscheduled_todos();
     init_daily_notes_controller();
     init_diary_controller();
+    init_diary_meta();
     init_diary_book();
     init_local_first();
     init_site_login_local();
-    init_diary_meta();
     init_saved_session();
     init_components();
     init_entry();
@@ -29500,7 +29599,13 @@ var init_controller = __esm({
     };
     phoneScope = () => getOfflineRuntime()?.state.scope || "";
     renderedScope = "";
-    localFirstPages = ["diary", "todos", "notes", "review"], pagesByScope = ["todos", "notes"];
+    runtime.diaryUnavailable = (temporary) => {
+      if (state.diaryPage) {
+        closeModal();
+        closeDiary(temporary);
+      }
+    };
+    localFirstPages = ["todos", "notes", "review"], pagesByScope = ["todos", "notes"];
     openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
     stillUsable = (error2) => error2?.status === 429 || error2?.status >= 500 || error2?.notFromSite === true;
     runtime.loginLost = ({ fromTab = false, me = null } = {}) => runtime.siteLoginLeaving ||= (async () => {

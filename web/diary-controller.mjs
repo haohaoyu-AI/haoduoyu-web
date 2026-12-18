@@ -9,7 +9,7 @@ import {getOfflineRuntime} from './offline/runtime.mjs';
 import {openModal, closeModal} from './ui/modal.mjs';
 import {toast} from './ui/toast.mjs';
 import {dayData, diaryList as siteSearch, inputPath, shiftDate, todayCopy, todayHit, reviewDiaryVoice} from './diary-data.mjs';
-import {bookEra, checkBook, checkVoiceDays, currentBook, hasVoiceDay, loadTexts, openBook, openTexts, openVoiceDays, rowsOfDay, rowsOfMonth,
+import {archiveAllowed, bookEra, checkBook, checkVoiceDays, currentBook, hasVoiceDay, loadTexts, openBook, openTexts, openVoiceDays, rowsOfDay, rowsOfMonth,
   searchBook, rowsOfYear, undatedRows, voiceDayList, withText, withVoiceOnlyDays} from './diary-book.mjs';
 import {localCopies, localFirst} from './core/local-first.mjs';
 import {announceSlow,audioPosition,audioSource,canPlay,learnDuration,recordingMessage} from './drive-recordings.mjs';
@@ -24,7 +24,7 @@ import {diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, mont
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay;
-const todayKey = 'diary/today', PAGE = 50, offlineText = '没连上网站，先看手机里存的', FIRST_YEAR = 2016, ROW = 44;
+const todayKey = () => 'diary/today/' + state.me?.recordingScope, PAGE = 50, offlineText = '没连上网站，先看手机里存的', FIRST_YEAR = 2016, ROW = 44;
 // 列表换月份时，今天那一行一分钟内读过的就直接用。
 const RECENT_MS = 60000;
 function active(view) {
@@ -154,7 +154,7 @@ function composeView(view) {
       line:todayLine(view.extra)};
     // 搜索时「今天刚说的」也能找到，用的就是这一份。
     if (view.extra) view.todayData = {entries:[], recordings:view.extra.recordings || [], input:view.extra.input, meta:today.meta};
-    return {month:view.month, items, today, warnings, pending:!currentBook(), next:total > shown ? shown : null};
+    return {month:view.month, items, today, warnings, pending:archiveAllowed() && !currentBook(), next:total > shown ? shown : null};
   }
   if (view.mode === 'search') {
     // 手机里找到的一次显示 50 篇，多的点「查看更多」，篇数写全部找到的。
@@ -283,7 +283,7 @@ async function readExtra(view,signal,date) {
   // 连着翻好几天时，中间几天的录音不用去问。
   if (!now) await new Promise(resolve => { setTimeout(resolve,250); });
   if (signal.aborted) return;
-  const copy = now && !view.extra ? localCopies.get(todayKey) : undefined;
+  const copy = now && !view.extra ? localCopies.get(todayKey()) : undefined;
   const kept = async () => {
     const saved = await copy;
     return view.extra || (saved?.date === date ? saved : undefined);
@@ -301,7 +301,7 @@ async function readExtra(view,signal,date) {
       if (!saved) view.hold = false;
       drawView(view);
     }});
-  if (view.era === bookEra() && view.fresh && now) void localCopies.put(todayKey,todayCopy(date,view.extra));
+  if (view.era === bookEra() && view.fresh && now) void localCopies.put(todayKey(),todayCopy(date,view.extra));
 }
 async function readSearch(view,signal,append) {
   if (append) {
@@ -310,7 +310,7 @@ async function readSearch(view,signal,append) {
     view.found = {...data, items:view.found.items.concat(data.items), paged:true};
     return;
   }
-  view.local = await searchBook(view.query);
+  view.local = archiveAllowed() ? await searchBook(view.query) : {items:[],complete:true};
   view.partial = 'loading';
   if (signal.aborted) return;
   if (view.local) drawView(view);
@@ -355,7 +355,10 @@ async function readView(view,signal,{append,force}) {
     await Promise.all([readBookPart(view,signal,force), view.extraJob, meta]);
     if (signal.aborted) return;
     if (view.mode === 'list' && view.extraJob && view.fresh) view.listExtra = {date, at:Date.now(), value:view.extra};
-    if (!currentBook() && (view.mode === 'list' || !view.date)) throw new Error('没读到日记');
+    if (!currentBook() && (view.mode === 'list' || !view.date)) {
+      if (!view.extra) throw new Error('没读到日记');
+      if (!archiveAllowed()) view.warnings.push('历史归档暂未开放');
+    }
   }
   drawView(view);
   if (view.mode !== 'search') void prefetch(view,signal);
@@ -437,8 +440,8 @@ function claimView(view) {
   if (!view.owner || view.claimed) return;
   view.claimed = true;
   const dismiss = () => { if (view.reader?.isConnected) closeModal(); };
-  const unsubscribe = getOfflineRuntime().subscribe(() => { if (!sameOwner(view)) dismiss(); });
-  view.signal.addEventListener('abort',() => { unsubscribe(); dismiss(); },{once:true});
+  const unsubscribe = getOfflineRuntime()?.subscribe(() => { if (!sameOwner(view)) dismiss(); });
+  view.signal.addEventListener('abort',() => { unsubscribe?.(); dismiss(); },{once:true});
 }
 export function diarySessionReady() {
   if (!current || !active(current) || current.signal.aborted) return;
@@ -517,10 +520,17 @@ function finishTitle(view, save) {
   if (!date) return;
   view.titling = null;
   // 没改动就不提交，免得把归档里的篇名当成新起的小标题写上去。
-  if (save && input && input.value.trim() !== view.titleFrom) {
+  const draft = view.titleDraft;
+  if (!save || input?.value.trim() === view.titleFrom) draft?.store.acknowledge(draft.id);
+  if (save && input && sameOwner(view) && input.value.trim() !== view.titleFrom) {
     const problem = titleProblem(input.value);
     if (problem) toast(problem + '，没保存',true);
-    else void saveTitle(date, input.value);
+    else {
+      const sent = saveTitle(date, input.value);
+      if (sent && draft) void sent.then(() => {
+        if (sameOwner(view) && knownTitle(date) === input.value.trim()) draft.store.acknowledge(draft.id);
+      });
+    }
   }
   redraw(view);
   if (view.rollLater) rollover(view);
@@ -557,6 +567,12 @@ export function mountDiary(signal) {
       if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); finishTitle(view,true); }
       else if (event.key === 'Escape') finishTitle(view,false);
     } else if (event.key === 'Escape' && !$('.dj-sheet', root).hidden) closePicker(view);
+  });
+  root.addEventListener('input',event => {
+    if (!event.target.matches('.dj-title-in') || !view.titleDraft || !sameOwner(view)) return;
+    const draft = view.titleDraft;
+    draft.id = crypto.randomUUID();
+    draft.store.write({id:draft.id,value:event.target.value,version:null});
   });
   root.addEventListener('focusout',event => {
     if (event.target.matches('.dj-title-in') && view.titling) finishTitle(view,true);
@@ -712,6 +728,8 @@ function segmentMenu(view, key) {
 function dayMenu(view) {
   const {date} = view, rows = [];
   const entries = view.data.entries || [];
+  if (date === dailyNotesToday() && sameOwner(view))
+    rows.push({label:'写今天的日记',icon:'edit',run:() => editVoice(view,null)});
   for (const entry of entries)
     rows.push({label:entries.length > 1 ? '原文 · ' + (diaryHeading(entry.title) || '无标题') : '原文', icon:'cloud', href:driveHref(entry.id)});
   if (view.data.hasDraft) rows.push({label:'查看本机草稿', icon:'edit', run:() => viewDraft(view)});
@@ -720,7 +738,9 @@ function dayMenu(view) {
 }
 async function editVoice(view, voice) {
   if (!await latestDay(view)) return;
-  if (!voice) return editField(view,'type');
+  if (!sameOwner(view)) return;
+  if (!voice && view.date === dailyNotesToday()) return editField(view,'type');
+  if (!voice) return;
   const fresh = view.extra.recordings.find(item => item.id === voice.id);
   if (!fresh) { toast('这条录音已经更新，请重新打开这天',true); return; }
   editField(view,'transcript',fresh);
@@ -809,7 +829,16 @@ function metaAction(view, dj, date, value) {
     view.titleFrom = (view.mode === 'day' ? dayMeta(date, view.data?.entries) : dayMeta(date, rowsOfDay(date).map(withText))).title || '';
     redraw(view);
     const input = $('.dj-title-in', view.results);
-    if (input) { input.focus(); input.select(); }
+    view.titleDraft = null;
+    if (input && sameOwner(view)) {
+      const store = diaryDraft(view.owner,'/diary-titles/' + date), saved = store.load();
+      view.titleDraft = {store,id:saved?.id};
+      if (saved && saved.value !== view.titleFrom) {
+        input.value = saved.value;
+        toast('已带回本机未提交的小标题，按回车保存，按 Esc 放弃');
+      }
+      input.focus(); input.select();
+    }
     return;
   }
   if (dj === 'score') {
@@ -836,8 +865,9 @@ function editField(view,kind,voice) {
   openModal(label,diaryEditorBody(`<textarea class="input" rows="9" aria-label="${label}"></textarea>`,field,date));
   const root = $('.dj-editor');
   $('textarea',root).value = value;
-  const owner = field === 'text' ? (sameOwner(view) ? view.owner : null) : state.me?.id;
+  const owner = sameOwner(view) ? view.owner : null;
   wireDiaryEditor({root,field,path,record,request:api,owner,onFailed:message => toast(message,true),onSaved:(message,saved) => {
+    if (!sameOwner(view)) return;
     if (root.isConnected) closeModal();
     toast(message);
     // 手机里存的那份也跟着改。关框后才收到回执时先显示已核对的正文，避免慢网下重新打开还是旧字。
@@ -855,8 +885,8 @@ function editField(view,kind,voice) {
   }});
 }
 async function keepSaved(date,saved) {
-  const era = bookEra(), copy = await localCopies.get(todayKey);
-  if (era === bookEra() && copy?.date === date) await localCopies.put(todayKey,{...copy, input:{...copy.input,...saved}});
+  const era = bookEra(), copy = await localCopies.get(todayKey());
+  if (era === bookEra() && copy?.date === date) await localCopies.put(todayKey(),{...copy, input:{...copy.input,...saved}});
 }
 
 function resetRow(row) {

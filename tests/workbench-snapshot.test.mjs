@@ -415,10 +415,22 @@ test('pending builds occupy cache slots and the fifth concurrent build performs 
 
 test('a cached owner response still rejects a revoked session and never supplies its proof to public mode',async t=>{
   const f=fixture(t);f.todo('t');const headers={Cookie:'matrix_session='+TOKEN};
-  const first=await f.request(WINDOW,{headers,environment:{...f.env,PUBLIC_BUSINESS_MODE:'0'}});
-  f.db.exec('DELETE FROM matrix_sessions');f.changed();
-  await assert.rejects(f.request(WINDOW,{headers,environment:{...f.env,PUBLIC_BUSINESS_MODE:'0'}}),error(401));
-  const publicResponse=await f.request();assert.notEqual(publicResponse.value.index.scope_id,first.value.index.scope_id);
+  const environment={...f.env,PUBLIC_BUSINESS_MODE:'0',DAILY_NOTES_OWNER_ID:OWNER,MEMOS_OWNER_ID:OWNER};
+  const first=await f.request(WINDOW,{headers,environment}),hit=await f.request(WINDOW,{headers,environment});
+  assert.equal(first.value.data.todos[0].source_id,'t');
+  assert.deepEqual(hit.value,first.value);assert.ok(!hit.adapter.calls.some(sql=>sql.includes('FROM matrix_todos ')));
+  for(const key of ['PUBLIC_BUSINESS_USER_ID','DAILY_NOTES_OWNER_ID','MEMOS_OWNER_ID']) {
+    await assert.rejects(f.request(WINDOW,{headers,environment:{...environment,[key]:OTHER}}),error(403,'FORBIDDEN'));
+    await assert.rejects(f.request(WINDOW,{headers,environment:{...environment,[key]:undefined}}),error(503));
+  }
+  await assert.rejects(f.request(WINDOW,{headers:{Cookie:'matrix_session='+OTHER_TOKEN},environment}),error(403,'FORBIDDEN'));
+  f.db.exec('DELETE FROM matrix_sessions');
+  await assert.rejects(f.request(WINDOW,{headers,environment}),error(401));
+  const publicResponse=await f.request(WINDOW,{environment:{...environment,PUBLIC_BUSINESS_MODE:'1'}});
+  assert.notEqual(publicResponse.value.index.scope_id,first.value.index.scope_id);
+  assert.ok(publicResponse.adapter.calls.some(sql=>sql.includes('FROM matrix_todos ')));
+  f.changed();
+  await assert.rejects(f.request(WINDOW,{headers,environment}),error(401));
 });
 
 test('window route retains existing owner/account auth and verifies memo owner',async t=>{

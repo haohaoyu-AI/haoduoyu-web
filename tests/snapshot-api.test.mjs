@@ -127,7 +127,9 @@ test('snapshot projects only the configured workspace; owner sessions retain ide
   assert.equal(Object.hasOwn(other.json,'data'),false);
   assert.notEqual(own.scope_id,publicSnapshot.scope_id);
   const privateEnv={...app.env,PUBLIC_BUSINESS_MODE:'0'};
-  assert.equal((await read(app,undefined,{session:app.session,env:privateEnv})).status,200);
+  assert.equal((await read(app,undefined,{session:app.session,env:privateEnv})).status,403);
+  const sameOwner=ok(await read(app,undefined,{session:app.session,env:{...privateEnv,DAILY_NOTES_OWNER_ID:app.owner}}));
+  assert.deepEqual(sameOwner.data.notes.map(row=>row.text),['NONCONFIGURED-NOTE-CANARY']);
   assert.equal((await read(app,undefined,{session:app.session,env:{...privateEnv,PUBLIC_BUSINESS_USER_ID:undefined}})).status,503);
   const deletedDay=ok(await read(app,'/snapshot?date='+shiftDay(DAY,-1)));assert.deepEqual(deletedDay.data.notes,[]);
 });

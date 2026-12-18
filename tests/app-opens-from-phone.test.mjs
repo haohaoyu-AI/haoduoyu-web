@@ -307,7 +307,8 @@ test('刚打开、身份还没核实完：录音开关按待确认算，说的�
     assert.equal(app.run('state.recordingLibrary'),false);
     const opening=app.run('init()');await settle(2);
     assert.equal(app.run('state.recordingLibrary'),null,where);
-    const held=await app.run("voiceHoldAudio({chunks:[new Blob(['合成声音'])],identity:notesIdentityNow(),owner:voiceOwner(),startedAt:1},2,Promise.resolve())");
+    if(where==='diary')assert.equal(app.run('state.me'),null,'日记未核验时不认上次身份');
+    const held=await app.run("voiceHoldAudio({chunks:[new Blob(['合成声音'])],identity:notesIdentityNow(),owner:voiceOwner(me),startedAt:1},2,Promise.resolve())");
     assert.equal(held.id,'合成编号');assert.equal(app.run('kept.length'),1);
     answer();await opening;await settle();
     assert.equal(app.run('state.recordingLibrary'),false,'网站明确说关着才算关');

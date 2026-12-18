@@ -137,7 +137,7 @@ export function recordingVisible(alias,env){
 
 // 查一页站内录音各自对应哪个归档目录，只给站内接口用。公开的归档接口不带站内编号和回执。
 // 条件比上面的公开展示更严，另核来源、类型和归属摘要。任一开关关着，或没有已归档的录音，就不查。
-const pairingOn=env=>['DRIVE_ARCHIVE_PUBLIC_READ','DIARY_PAGE','RECORDING_LIBRARY','PUBLIC_BUSINESS_MODE'].every(key=>env[key]==='1')
+const pairingOn=env=>['LOGIN_REQUIRED','DRIVE_ARCHIVE_PRIVATE_READ','DIARY_PAGE','RECORDING_LIBRARY','PUBLIC_BUSINESS_MODE'].every(key=>env[key]==='1')
   &&typeof env.DRIVE_ARCHIVE_SYNC_TOKEN==='string'&&env.DRIVE_ARCHIVE_SYNC_TOKEN.length>=32;
 const archived=(row,owner)=>row.user_id===owner&&row.deleted_at===null&&row.status==='done'&&row.drive_state==='done'
   &&row.audio_store==='drive'&&uuid.test(row.id)&&['web','app','desktop'].includes(row.source)

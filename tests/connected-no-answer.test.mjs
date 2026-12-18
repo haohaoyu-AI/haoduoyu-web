@@ -76,7 +76,7 @@ test('一直没回应之后恢复：不用等下一轮定时，收到联网通�
 
 // 用打包后的真页面代码跑一遍启动，只把网络和画页面换成替身。
 const source=Buffer.from(await frontendBundle()).toString('utf8').replace(/init\(\);\s*$/,'');
-function page({saved,href='http://localhost/?page=diary'}) {
+function page({saved,href='http://localhost/?page=review'}) {
   const store=new Map(saved?[['haoduoyu.session.v1',JSON.stringify(saved)]]:[]),timers=[];
   const node=()=>({innerHTML:'',dataset:{},style:{},isConnected:true,querySelector(){return null;},querySelectorAll(){return [];},contains(){return false;},
     setAttribute(){},removeAttribute(){},focus(){},addEventListener(){}});
@@ -99,7 +99,7 @@ function page({saved,href='http://localhost/?page=diary'}) {
 const me={id:'public',username:'公开编辑',publicBusiness:true};
 const saved={me,accounts:[{id:'one',platform:'zhihu',name:'存下的',active:1}],diaryPage:true};
 
-test('账号列表一直不回应：日记页照样先出来，身份一核实就放行，10 秒后用存下的账号',async()=>{
+test('账号列表一直不回应：内容复盘照样先出来，身份一核实就放行，10 秒后用存下的账号',async()=>{
   const app=page({saved});let aborted=false,started=0;
   app.context.fakeApi=async(path,{signal}={})=>{
     if(path==='/auth/me'){await new Promise(resolve=>setImmediate(resolve));return me;}
@@ -158,12 +158,12 @@ test('核实前：公开内容直接读，别的先排队，核实完自动继�
   app.context.sent=sent;
   app.run(`offlineRequest=async path=>{sent.push(path);return path;};canQueueEarly=async path=>path==='/todos';
     let open;runtime.booting=new Promise(resolve=>{open=resolve;});state.me={id:'public'};release=()=>{runtime.booting=null;open();};`);
-  const read=app.run("api('/drive-archive/diaries/catalog',{beforeSession:true})"),write=app.run("api('/diary-titles/2026-12-16',{method:'PUT'})");
+  const read=app.run("api('/review/overview',{beforeSession:true})"),write=app.run("api('/diary-titles/2026-12-16',{method:'PUT'})");
   const todo=app.run("api('/todos',{method:'POST'})");
   await read;await todo;await settle();
-  assert.deepEqual([...sent],['/drive-archive/diaries/catalog','/todos']);
+  assert.deepEqual([...sent],['/review/overview','/todos']);
   app.run('release()');await write;
-  assert.deepEqual([...sent],['/drive-archive/diaries/catalog','/todos','/diary-titles/2026-12-16']);
+  assert.deepEqual([...sent],['/review/overview','/todos','/diary-titles/2026-12-16']);
 });
 
 const flagOn=async()=>({enabled:true,diaryPage:true});

@@ -1,3 +1,4 @@
+import {diaryOwner,loginRequired} from './site-login.mjs';
 // 录音库。开关 RECORDING_LIBRARY=1 才挂上这些接口（/recordings/enabled 除外）。
 // 音频不进这张表，走 recording-audio 那一层。随手记若已经带了转写，这里不再转第二次。
 import {NO_SPEECH,RECORDING_PART_BYTES,SILENCE_RMS} from '../shared/recording-level.mjs';
@@ -123,12 +124,15 @@ async function editor(db,request,env,origin,write) {
     const credentials=request.headers.has('authorization')||/(?:^|;\s*)matrix_session=/.test(request.headers.get('cookie')||'');
     throw credentials?fail(403,'FORBIDDEN','录音库只给网站主人用'):fail(401,'UNAUTHORIZED','请先登录');
   }
+  if(!write&&actor.kind==='public'&&env.LOGIN_REQUIRED!=='1')throw fail(401,'UNAUTHORIZED','请先登录');
   return {owner,actor};
 }
 export async function recordingFlag(db,request,env,origin) {
   const flag={enabled:env.RECORDING_LIBRARY==='1'};
-  // 日记页要录音库、公开工作台和日记开关同时打开；关着时不多给这个字段。
-  if(flag.enabled&&env.PUBLIC_BUSINESS_MODE==='1'&&env.DIARY_PAGE==='1')flag.diaryPage=true;
+  // 只有本次登录和建站记录、三项归属一致时，才显示日记。
+  if(flag.enabled&&env.LOGIN_REQUIRED==='1'&&env.DIARY_PAGE==='1'&&env.verifiedDiaryScope)
+    Object.assign(flag,{diaryPage:true,diaryScope:env.verifiedDiaryScope,diaryArchive:env.DRIVE_ARCHIVE_PRIVATE_READ==='1'&&
+      typeof env.DRIVE_ARCHIVE_SYNC_TOKEN==='string'&&env.DRIVE_ARCHIVE_SYNC_TOKEN.length>=32});
   if(request.headers.get('x-recording-client')==='android-v1') {
     if(!lectureCapable(env))return json({...flag,lecture:null});
     const {owner,actor}=await editor(db,request,env,origin,false);
@@ -1060,6 +1064,7 @@ async function handleSync(db,request,route,env,origin) {
   let raw=null;
   if(archived)raw=await readBytes(request,8192);
   await verifySync(db,request,env,origin,route,{post:Boolean(archived),raw});
+  if(loginRequired(env))await diaryOwner(db,env);
   await ensureRecordingSchema(db);
   await expireNoteAudio(db,env,owner);
   if(pending||diary) {

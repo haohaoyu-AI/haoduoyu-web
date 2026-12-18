@@ -9,13 +9,16 @@ import {localCopies} from './core/local-first.mjs';
 import {toast} from './ui/toast.mjs';
 
 const copyKey = 'diary/meta', OTHER = '另一台设备刚改过，已显示最新', monthKey = month => 'diary/scores/' + month, KEEP_DAYS = 62;
-// 网站要登录以后，登录没了时别的日记副本都删，这一份里还没存上的分数、小标题要留着（controller.mjs）。
-export const diaryMetaCopyKey = copyKey;
 const FRESH_MS = 10 * 60000, OLD_MONTH_MS = 86400000;
 const listeners = new Set();
 let days = new Map(), owner = '', chain = Promise.resolve(), restored = null;
 
-const who = () => JSON.stringify([runtime.sessionEpoch, state.me?.id || '']);
+// 登录后不同主人在工作台投影里都有相同的公开别名。用服务端稳定归属隔离待发队列。
+const identity = () => state.me?.login ? 'owner:' + state.me.recordingScope : state.me?.id || '';
+const who = () => JSON.stringify([runtime.sessionEpoch, identity(), state.me?.login ? state.diaryPage : null]);
+const pendingKey = () => state.me?.login && /^[a-f0-9]{64}$/.test(state.me.recordingScope || '') ?
+  'diary-pending/' + state.me.recordingScope : null;
+const syncedKey = () => pendingKey() ? copyKey + '/' + identity() : copyKey;
 function mine() {
   if (who() !== owner) { owner = who(); days = new Map(); chain = Promise.resolve(); restored = null; }
   return days;
@@ -84,20 +87,30 @@ function takeTitle(date, data) {
 }
 
 // 最近两个月读到的存一份在手机里，下次打开先摆上，免得「今天」那条先空一下。
-async function keepCopy() {
+async function keepCopy(changedJobs = false) {
   const since = new Date(Date.now() + 8*3600000 - KEEP_DAYS*86400000).toISOString().slice(0,10), mark = owner;
   const items = [...mine()].filter(([date,row]) => date >= since && (row.scoreRead || row.titleRead)).map(([date,row]) =>
     [date, row.scoreRead ? row.score : undefined, row.scoreVersion, row.canScore, row.titleRead ? row.title : undefined, row.titleVersion, row.canTitle]);
   // 没存上的不限日期都记着，连上网再存。
-  const keep = job => held(job) ? {value:job.score ?? job.title, base:job.base, saveId:job.saveId} : null;
-  const waits = [...mine()].filter(([,row]) => held(row.sending) || held(row.titleSending))
+  const keep = job => job ? {value:job.score ?? job.title, base:job.base, saveId:job.saveId} : null;
+  const waits = [...mine()].filter(([,row]) => row.sending || row.titleSending)
     .map(([date,row]) => [date, keep(row.sending), keep(row.titleSending)]);
-  if (mark === owner) await localCopies.put(copyKey, {who: state.me?.id || '', items, waits});
+  if (mark !== owner) return;
+  const key = pendingKey();
+  if (state.me?.login && (!key || !state.diaryPage)) return;
+  if (key) {
+    // 排队及请求在途时也持久化；只有同一批作业完成才清除。与网页副本分开。
+    await Promise.all([changedJobs && localCopies.put(key, waits),localCopies.put(syncedKey(), {who:identity(), items})]);
+  } else await localCopies.put(copyKey, {who:identity(), items, waits});
 }
 export async function restoreMeta() {
   mine();
-  restored ||= localCopies.get(copyKey).then(saved => {
-    if (!Array.isArray(saved?.items) || saved.who !== (state.me?.id || '')) return;
+  const mark = owner, key = pendingKey();
+  if (state.me?.login && (!key || !state.diaryPage)) return;
+  restored ||= Promise.all([localCopies.get(syncedKey()),key && localCopies.get(key)]).then(([copy, pending]) => {
+    if (mark !== who()) return;
+    const saved = copy?.who === identity() && Array.isArray(copy.items) ? copy : {items:[]};
+    if (key) saved.waits = pending;
     for (const [date, score, scoreVersion, canScore, title, titleVersion, canTitle] of saved.items) {
       const row = day(date);
       if (score !== undefined && !row.scoreRead) Object.assign(row, {score, scoreVersion, canScore, scoreRead:true});
@@ -114,6 +127,7 @@ export async function restoreMeta() {
 }
 /** 断网没存上的，连上网自动再存一次（同一个保存编号、同一个版本；别处改过就显示最新）。 */
 export function retryWaiting() {
+  if (state.me?.login && (!pendingKey() || !state.diaryPage)) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   const mark = who();
   for (const [date,row] of mine()) {
@@ -159,16 +173,16 @@ export async function readMonthScores(month, today, signal) {
   const mark = who(), saved = await localCopies.get(monthKey(month));
   if (mark !== who()) return;
   const apply = items => { for (const [date, score, version] of items) takeScore(date, {score, version}); };
-  if (Array.isArray(saved?.items) && saved.who === (state.me?.id || '')) apply(saved.items);
+  if (Array.isArray(saved?.items) && saved.who === identity()) apply(saved.items);
   const recent = month >= new Date(Date.parse(today.slice(0,7) + '-01') - 86400000).toISOString().slice(0,7);
   const age = Date.now() - Math.max(saved?.at || 0, monthsAsked.get(mark + month) || 0);
-  if (saved && age < (recent ? FRESH_MS : OLD_MONTH_MS)) return Boolean(saved.items?.length);
+  if (saved && saved.who === identity() && age < (recent ? FRESH_MS : OLD_MONTH_MS)) return Boolean(saved.items?.length);
   monthsAsked.set(mark + month, Date.now());
   const data = await api('/daily-scores?month=' + encodeURIComponent(month), {signal});
   if (mark !== who() || signal?.aborted) return;
   const items = (data.items || []).map(item => [item.date, item.score, item.version]);
   apply(items);
-  await localCopies.put(monthKey(month), {who: state.me?.id || '', at: Date.now(), items});
+  await localCopies.put(monthKey(month), {who: identity(), at: Date.now(), items});
   changed(month);
   return true;
 }
@@ -187,10 +201,16 @@ const KINDS = {
 };
 async function send(kind, date, job, mark) {
   const k = KINDS[kind], row = day(date);
+  if (state.me?.login && (!state.diaryPage || !pendingKey())) return;
   if (mark !== who() || row[k.job] !== job) return; // 后来又改了：只存后来的
   row[k.flight] = job;
   try {
-    if (job.base == null || !row[k.read]) { k.take(date, await k.get(date)); job.base ??= row[k.version]; }
+    if (job.base == null || !row[k.read]) {
+      const current = await k.get(date);
+      if (mark !== who()) return;
+      k.take(date, current);
+      job.base ??= row[k.version];
+    }
     if (mark !== who() || row[k.job] !== job) return;
     if (k.same(row, job) && row[k.version] === job.base) { row[k.job] = null; row[k.status] = ''; }
     else {
@@ -204,7 +224,8 @@ async function send(kind, date, job, mark) {
   } catch (error) {
     if (mark !== who()) return;
     if (error.status === 409) { // 别处改过：排着的都丢掉，显示网站上最新的
-      try { k.take(date, await k.get(date)); } catch { /* 下次读到再说 */ }
+      try { const latest = await k.get(date); if (mark === who()) k.take(date, latest); } catch { /* 下次读到再说 */ }
+      if (mark !== who()) return;
       const queued = row[k.job];
       row[k.job] = null;
       row[k.status] = queued && !k.same(row, queued) ? OTHER : '';
@@ -219,7 +240,7 @@ async function send(kind, date, job, mark) {
     if (row[k.flight] === job) row[k.flight] = null;
   }
   changed(date);
-  void keepCopy();
+  await keepCopy(true);
 }
 const sendScore = (date, job, mark) => send('score', date, job, mark);
 const sendTitle = (date, job, mark) => send('title', date, job, mark);
@@ -243,7 +264,8 @@ export function saveScore(date, value) {
   row.scoreStatus = '';
   changed(date);
   const mark = who();
-  return enqueue(() => sendScore(date, job, mark));
+  const kept = pendingKey() && keepCopy(true);
+  return enqueue(async () => { await kept; return sendScore(date, job, mark); });
 }
 
 // 小标题和碎碎念页原来的规矩一样：最多 40 个字，不能有换行和文件名不支持的符号。
@@ -265,5 +287,6 @@ export function saveTitle(date, value) {
   row.titleStatus = '';
   changed(date);
   const mark = who();
-  return enqueue(() => sendTitle(date, job, mark));
+  const kept = pendingKey() && keepCopy(true);
+  return enqueue(async () => { await kept; return sendTitle(date, job, mark); });
 }

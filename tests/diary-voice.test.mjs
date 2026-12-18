@@ -1,3 +1,4 @@
+import {privateDiary} from './private-diary.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
@@ -70,12 +71,13 @@ const item=(id,date,body,previous=null)=>({id,kind:'diary',source:'obsidian',dat
 async function site(t) {
   const {db}=await fixture(t),token=randomBytes(32).toString('hex'),calls=[],pending=[];
   const state={reply:()=>answer(sections)};
-  const env={DB:db,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token,
-    DAILY_NOTES_OWNER_ID:randomUUID(),OPENAI_API_KEY:'synthetic-transcription-key',
+  const diary=await privateDiary(db);
+  const env={...diary.bindings,DB:db,SITE_ORIGIN:origin,DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token,
+    OPENAI_API_KEY:'synthetic-transcription-key',
     REVIEW_AI_FETCH:async(_url,init)=>{const request=JSON.parse(init.body);calls.push(request);return state.reply(request);}};
   const ctx={waitUntil:promise=>pending.push(promise)};
   const send=async(path,init)=>{
-    const response=await worker.fetch(new Request(origin+'/api/v1/drive-archive/'+path,init),env,ctx);
+    const response=await worker.fetch(diary.request(origin+'/api/v1/drive-archive/'+path,init),env,ctx);
     await Promise.all(pending.splice(0));
     return response;
   };

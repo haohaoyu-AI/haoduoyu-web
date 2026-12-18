@@ -96,7 +96,8 @@ const later = () => { let resolve, reject; const promise = new Promise((ok, no) 
 
 test('a device that has seen the login lays the saved page out hidden, and never uses a public-era session', () => {
   const session = {me: LOGIN, accounts: [], diaryPage: true};
-  for (const page of ['diary', 'review']) {
+  for (const seen of [true,false]) assert.equal(client({page:'diary',session,seen}).run('openFromPhone(false)'),null, '日记必须重新核实主人');
+  for (const page of ['review']) {
     const open = client({page, session});
     open.run('renderShell=()=>{}');
     assert.notEqual(open.run('openFromPhone(false)'), null);
@@ -119,7 +120,7 @@ test('a device that has seen the login lays the saved page out hidden, and never
 });
 
 test('the hidden page shows as soon as the site says it is the same person, without waiting for the account list', async () => {
-  const app = client({page: 'diary', seen: true, session: {me: LOGIN, accounts: [{id: 'a'}], diaryPage: true}});
+  const app = client({page: 'review', seen: true, session: {me: LOGIN, accounts: [{id: 'a'}], diaryPage: true}});
   const me = later(), accounts = later();
   let shells = 0;
   app.context.fakeApi = path => path === '/auth/me' ? me.promise : path === '/accounts' ? accounts.promise : Promise.resolve({});
@@ -138,7 +139,7 @@ test('the hidden page shows as soon as the site says it is the same person, with
   assert.ok(shown(app));
   // 本机离线那层核实身份时，网站一答「我是谁」（数据范围还没核对完）就露；答的不是这个人就照旧藏着。
   for (const [answer, expected] of [[LOGIN, true], [{...LOGIN, id: 'someone-else'}, false], [{...LOGIN, login: undefined}, false]]) {
-    const early = client({page: 'diary', seen: true, session: {me: LOGIN, accounts: [], diaryPage: true}});
+    const early = client({page: 'review', seen: true, session: {me: LOGIN, accounts: [], diaryPage: true}});
     early.context.fakeApi = () => new Promise(() => {});
     early.run('api=fakeApi;renderShell=()=>{};renderLogin=()=>{};renderInitializationError=()=>{};useSavedOfflineIdentity=async()=>true');
     void early.run('init()');
@@ -160,7 +161,7 @@ test('the hidden page shows as soon as the site says it is the same person, with
 
 test('the hidden page also shows as soon as the change number answers, which only a signed-in owner can read', async () => {
   for (const [status, expected] of [[200, true], [401, false], [503, false]]) {
-    const app = client({page: 'diary', seen: true, session: {me: LOGIN, accounts: [], diaryPage: true}});
+    const app = client({page: 'review', seen: true, session: {me: LOGIN, accounts: [], diaryPage: true}});
     app.context.fakeApi = () => new Promise(() => {});
     app.context.fetch = async () => new Response(JSON.stringify({data: {revision: 7}}), {status, headers: {'Content-Type': 'application/json'}});
     app.run('api=fakeApi;renderShell=()=>{};renderLogin=()=>{};renderInitializationError=()=>{};useSavedOfflineIdentity=async()=>true');
@@ -182,7 +183,7 @@ test('the hidden page also shows as soon as the change number answers, which onl
 });
 
 test('when the site says nobody is signed in, the hidden page is wiped and only the login box ever shows', async () => {
-  const app = client({page: 'diary', seen: true, session: {me: LOGIN, accounts: [], diaryPage: true}});
+  const app = client({page: 'review', seen: true, session: {me: LOGIN, accounts: [], diaryPage: true}});
   const me = later(), seen = [];
   app.context.fakeApi = path => path === '/auth/me' ? me.promise : Promise.resolve({});
   app.context.fakeForget = async () => {};
@@ -205,7 +206,7 @@ test('when the site says nobody is signed in, the hidden page is wiped and only 
   assert.ok(shown(app));
   assert.equal(app.values.get('haoduoyu.session.v1'), '');
   // 另一个人：重开成新的人的页面，旧的也没露。
-  const other = client({page: 'diary', seen: true, session: {me: LOGIN, accounts: [], diaryPage: true}});
+  const other = client({page: 'review', seen: true, session: {me: LOGIN, accounts: [], diaryPage: true}});
   const shells = [];
   other.context.fakeApi = async path => path === '/auth/me' ? {...LOGIN, id: 'someone-else'} : [];
   other.context.fakeShell = () => shells.push(other.run('state.me.id'));
@@ -300,7 +301,7 @@ test('losing the login covers the page first and waits up to 8 seconds for the r
 });
 
 test('opening without a login wipes what this device kept before showing the login box', async () => {
-  const app = client({page: 'diary', seen: true, session: {me: LOGIN, accounts: []}});
+  const app = client({page: 'review', seen: true, session: {me: LOGIN, accounts: []}});
   let login = 0;
   const offline = [];
   app.context.fakeApi = async () => { throw Object.assign(new Error('请先登录'), {status: 401, code: 'LOGIN_REQUIRED'}); };
@@ -316,7 +317,7 @@ test('opening without a login wipes what this device kept before showing the log
 });
 
 test('the error page also replaces the hidden page before it shows, and a page that was never hidden is left alone', () => {
-  const app = client({page: 'diary', seen: true, session: {me: LOGIN, accounts: [], diaryPage: true}});
+  const app = client({page: 'review', seen: true, session: {me: LOGIN, accounts: [], diaryPage: true}});
   app.context.fakeShell = () => { app.nodes.get('#app').innerHTML = '手机里的日记'; };
   app.run('renderShell=fakeShell');
   app.run('openFromPhone(false)');
@@ -355,4 +356,47 @@ test('password forms say post, and the setup link leaves the address bar as soon
     assert.equal(html.match(/autocomplete="new-password" minlength="11"/g)?.length, 2);
     assert.match(html, /至少 11 位/);
   }
+});
+
+test('停在复盘页重登，核验暂不可用和换号都保留待存项，确认同一主人后自动补发一次', async () => {
+  const app = client({page:'review', seen:true}), scope = 'a'.repeat(64), date = '2026-12-17', puts = [];
+  const waits = [[date,{value:7,base:0,saveId:'score-id'},{value:'synthetic',base:0,saveId:'title-id'}]];
+  let verified;
+  app.context.fakeApi = async (path, options = {}) => {
+    if (path === '/recordings/enabled') {
+      if (!verified) throw Object.assign(new Error('unavailable'),{status:503,code:'DIARY_UNVERIFIED'});
+      return {enabled:true,diaryPage:true,diaryScope:verified,diaryArchive:false};
+    }
+    if (options.method === 'PUT') {
+      puts.push([path, options.body.save_id]);
+      return {date,...options.body,version:1};
+    }
+    return {date,version:0,score:null,title:''};
+  };
+  app.run('api=fakeApi; state.page="review"; paintDiaryEntrance=()=>{}; recordingLibraryHooks=()=>({flushVoices:async()=>{}})');
+  const key = JSON.stringify('diary-pending/'+scope);
+  await app.run('localCopies.put('+key+','+JSON.stringify(waits)+')');
+  async function login(recordingScope) {
+    app.context.me = {...LOGIN, recordingScope};
+    await app.run('state.me=me; loadRecordingFlag(++runtime.sessionEpoch)');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await settle();
+    assert.equal(app.run('state.page'),'review');
+  }
+  app.context.me = {...LOGIN, recordingScope:scope};
+  const draft = 'diaryDraft(diaryDraftOwner(me),"'+date+'")';
+  app.run(draft+'.write({id:"draft-id",version:1,value:"unsent"})');
+  await login(scope);
+  assert.equal(app.run('state.diaryPage'),false);
+  assert.equal(app.run(draft+'.load().value'),'unsent');
+  verified = 'b'.repeat(64);
+  await login(verified);
+  assert.equal(app.run(draft+'.load()'),undefined);
+  assert.deepEqual(puts,[]);
+  assert.equal(JSON.stringify(await app.run('localCopies.get('+key+')')),JSON.stringify(waits));
+  verified = scope;
+  await login(scope);
+  assert.equal(app.run(draft+'.load().value'),'unsent');
+  assert.deepEqual(puts,[['/daily-scores/'+date,'score-id'],['/diary-titles/'+date,'title-id']]);
+  assert.equal((await app.run('localCopies.get('+key+')')).length,0);
 });

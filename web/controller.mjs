@@ -19,11 +19,11 @@ import { forgetOfflineLogin, getOfflineRuntime, useSavedOfflineIdentity } from "
 import { refreshFutureTodos } from "./pages/unscheduled-todos.mjs";
 import { hasFloatingNoteDraft, loadDailyNotes, notesSyncBusy, paintDailyNotesPage } from "./daily-notes-controller.mjs";
 import { diaryShell, diarySessionReady, mountDiary, refreshDiary } from "./diary-controller.mjs";
+import { restoreMeta } from "./diary-meta.mjs";
 import { allowBook, forgetBook } from "./diary-book.mjs";
 import { localCopies, withinTime } from "./core/local-first.mjs";
 import { siteLoginKeptNotice, siteLoginListenTabs, siteLoginMarkSeen, siteLoginOnAnswer, siteLoginSeen, siteLoginTellTabs, siteLoginVeil }
   from "./core/site-login-local.mjs";
-import { diaryMetaCopyKey } from "./diary-meta.mjs";
 import { forgetSession, rememberSession, sameIdentity, savedSession } from "./core/saved-session.mjs";
 import { skeleton } from "./ui/components.mjs";
 import { replacePageContent, stopPageEntry } from "./ui/entry.mjs";
@@ -356,26 +356,39 @@ function paintDiaryEntrance() {
   }
 }
 // 网站明确说日记页关了：手机里存的日记一起清掉，正开着就离开这一页。
-function closeDiary() {
-  void forgetBook();
+function closeDiary(keepCopies = false) {
+  state.diaryPage = false;
+  allowBook(false);
+  void forgetBook({keepCopies});
   paintDiaryEntrance();
   if (state.page === 'diary') navigate('review');
+}
+runtime.diaryUnavailable = temporary => {
+  if (state.diaryPage) { closeModal(); closeDiary(temporary); }
+};
+function prepareRecordingFlag(me) {
+  // 没问到之前先保留本机原声，只有明确关停才算关闭。日记必须重新核实身份。
+  if (state.recordingLibrary !== true) state.recordingLibrary = null;
+  const saved = savedSession();
+  state.diaryPage = false; // 上次显示过日记不能代替本次主人验证。
+  // 同一登录账号上次开过录音，可以在等待新答复时先录到本机。不能用这份许可读日记或打开录音库。
+  state.pendingRecordingScope = state.recordingLibrary === null && saved?.diaryPage && sameIdentity(saved.me, me) &&
+    me?.login === true && /^[a-f0-9]{64}$/.test(me.recordingScope || '') ? me.recordingScope : '';
+  if (state.pendingRecordingScope) paintModuleLinks();
+  return saved;
 }
 let cancelRecordingProbe;
 function loadRecordingFlag(initEpoch) {
   cancelRecordingProbe?.();
-  const native = hasLectureBridge(), id = state.me?.id;
-  const active = () => initEpoch === runtime.sessionEpoch && id === state.me?.id;
+  const native = hasLectureBridge(), me = state.me;
+  const active = () => initEpoch === runtime.sessionEpoch && sameIdentity(me, state.me);
   let pending, asking, retryTimer, retryMs = 10000, stopped = false;
   const clearRetry = () => {
     clearTimeout(retryTimer);
     window.removeEventListener?.('online', probe);
   };
   cancelRecordingProbe = () => { stopped = true; clearRetry(); pending?.abort(); };
-  // 没问到之前先保留本机原声，只有明确关停才算关闭。日记页按上次网站的明确答复显示，断网也能翻手机里存的。
-  if (state.recordingLibrary !== true) state.recordingLibrary = null;
-  const saved = savedSession();
-  state.diaryPage = saved?.diaryPage === true && sameIdentity(saved.me, state.me);
+  const saved = prepareRecordingFlag(me);
   // A working Wi-Fi connection does not imply the site is reachable. Bind the last
   // verified account immediately, even while the request is still waiting on a proxy.
   if (native) bindLecture(null, true);
@@ -391,20 +404,30 @@ function loadRecordingFlag(initEpoch) {
       if (stopped || !active() || controller.signal.aborted) return;
       if (typeof flag?.enabled !== 'boolean') throw new Error('录音开关暂不可用');
       const hadLibrary = state.recordingLibrary;
+      state.pendingRecordingScope = '';
       state.recordingLibrary = flag?.enabled === true;
       const hadDiary = state.diaryPage;
-      state.diaryPage = state.recordingLibrary && flag?.diaryPage === true;
-      allowBook(state.diaryPage);
+      const verified = state.recordingLibrary && flag?.diaryPage === true && state.me?.login === true &&
+        /^[a-f0-9]{64}$/.test(state.me.recordingScope || '') && flag.diaryScope === state.me.recordingScope;
+      if (verified && (!hadDiary || flag.diaryArchive !== true)) {
+        // 新会话先丢弃旧目录及正文，确认本人后重新拉取。未发项另存。
+        await forgetBook();
+        if (stopped || !active() || controller.signal.aborted) return;
+      }
+      state.diaryPage = verified;
+      if (verified) void restoreMeta();
+      allowBook(verified && flag.diaryArchive === true, verified && flag.diaryScope);
       // 开关可能比首屏晚回来，只更新导航和标签，保留正在输入的文字。
       if (!saved || saved.diaryPage !== state.diaryPage) rememberSession(state.me, { diaryPage: state.diaryPage });
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
-      else if (hadDiary === state.diaryPage && Boolean(hadLibrary) !== state.recordingLibrary) paintModuleLinks();
-      if (hadDiary && !state.diaryPage) closeDiary();
+      else if ((hadDiary || saved?.diaryPage) && !state.diaryPage) closeDiary();
+      else if (Boolean(hadLibrary) !== state.recordingLibrary) paintModuleLinks();
       if (bindLecture(flag) === false) throw new Error('暂未收到手机录音开关');
       if (state.page === 'notes') paintDailyNotesPage();
       else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
     } catch (error) {
       if (stopped || !active()) return;
+      if ([403,503].includes(error?.status)) runtime.diaryUnavailable(error.code === 'DIARY_UNVERIFIED');
       if (!native) {
         if (state.recordingLibrary === null) window.addEventListener('online', probe, { once: true });
         return;
@@ -433,18 +456,19 @@ function loadRecordingFlag(initEpoch) {
 }
 // 上次核实过身份、这次又直接开在已经会「先看手机里的」那些页：先画出来，身份在后面核实。
 // 其余页面接进来时，把页面名加到这里就行。
-// 日记、内容复盘自己存着一份，马上就能画；待办和碎碎念按身份分开存，要先认下上次的身份（读一下本机库，很快）再画。
-const localFirstPages = ["diary", "todos", "notes", "review"], pagesByScope = ["todos", "notes"];
+// 内容复盘可先画，日记要重新核验主人。待办和碎碎念先认下上次的身份。
+const localFirstPages = ["todos", "notes", "review"], pagesByScope = ["todos", "notes"];
 const openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
 function openFromPhone(freshLogin) {
   const saved = freshLogin ? null : savedSession(), page = openingPage();
-  if (!saved || !localFirstPages.includes(page) || page === "diary" && !saved.diaryPage) return null;
+  if (page === "diary" && state.recordingLibrary !== true) state.recordingLibrary = null;
+  if (!saved || !localFirstPages.includes(page)) return null;
   // 网站要登录以后（这台见过要登录）：照样按手机里存的先摆好，但先不露出来，等网站认出是同一个人再露（siteLoginVeil）；
   // 存的是公开时期的身份就不用（core/site-login-local.mjs）。
   const veiled = siteLoginSeen();
   if (veiled && saved.me?.login !== true) return null;
   // 录音开关也还没问到：按「待确认」算，这几秒里说的话照样先在手机里留一份原声。
-  Object.assign(state, {me: saved.me, accounts: saved.accounts, diaryPage: saved.diaryPage, recordingLibrary: state.recordingLibrary || null});
+  Object.assign(state, {me: saved.me, accounts: saved.accounts, diaryPage: false, recordingLibrary: state.recordingLibrary || null});
   let open;
   const booting = new Promise(resolve => { open = resolve; });
   runtime.booting = booting;
@@ -453,7 +477,7 @@ function openFromPhone(freshLogin) {
       early.shown = true;
       if (veiled && !early.confirmed) siteLoginVeil(true);
       readRoute();
-      if (page !== "diary") updateRoute();
+      updateRoute();
       renderShell();
     },
     release() { if (runtime.booting === booting) runtime.booting = null; open(); }};
@@ -514,10 +538,7 @@ function savedViews() {
 // 日记还没存上的分数和小标题也留着（diary-meta.mjs）。页面画过内容的，告诉别的标签页一起退，再整页重新打开，内存里的也不留。
 async function siteLoginForgetLocal() {
   forgetSession();
-  const meta = await localCopies.get(diaryMetaCopyKey).catch(() => null);
   await forgetBook().catch(() => {});
-  if (Array.isArray(meta?.waits) && meta.waits.length)
-    await localCopies.put(diaryMetaCopyKey, {who: meta.who, items: [], waits: meta.waits}).catch(() => {});
   await forgetOfflineLogin().catch(() => {});
 }
 // 先遮住整页（录音面板、弹窗都在下面）；正在录的停下、按开录时的身份存进这台设备（最多等 8 秒，recording-hooks.mjs），

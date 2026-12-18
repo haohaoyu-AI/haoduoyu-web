@@ -7,7 +7,7 @@ import {authenticate,csrfFor,digest,fail,now,requireAdmin} from './security.mjs'
 import {storeFor} from './storage.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {periodChoices} from '../shared/todo-period.mjs';
-import {markInternal} from './lib/internal-requests.mjs';
+import {markInternal,privateDiaryPath} from './lib/internal-requests.mjs';
 import {loginRequired} from './site-login.mjs';
 
 export const MCP_PATHS=['/mcp','/oauth/register','/oauth/authorize','/oauth/token',
@@ -218,7 +218,8 @@ async function callTool(name,args,dispatch) {
     if(!['GET','POST','PUT','PATCH','DELETE'].includes(method))throw new Error('method 不支持');
     if(!/^\/[A-Za-z0-9/_.~%-]*(\?[^#\s]*)?$/.test(path)||path.includes('..'))throw new Error('path 需要以 / 开头，例如 /todos?date=2026-11-16');
     const normalized=new URL('/api/v1'+path,'https://internal.invalid').pathname;
-    if(!normalized.startsWith('/api/v1/')||BLOCKED.test(normalized.slice('/api/v1'.length)))
+    const route=normalized.slice('/api/v1'.length);
+    if(!normalized.startsWith('/api/v1/')||BLOCKED.test(route)||privateDiaryPath.test(route))
       throw new Error('这个接口不对连接器开放：'+path.split('?')[0]);
     if(normalized.startsWith('/api/v1/diary-titles/')&&method!=='GET')throw new Error('日记小标题请由本人在网站手动保存');
     if(normalized.startsWith('/api/v1/ai-reports/one-page'))throw new Error('一页纸已停用');

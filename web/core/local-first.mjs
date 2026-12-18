@@ -42,6 +42,23 @@ export const localCopies = {
   put: (key, value) => runCopy('readwrite', store => store.put(value, key), () => { memory.set(key, value); }),
   remove: key => runCopy('readwrite', store => store.delete(key), () => { memory.delete(key); }),
   keys: async prefix => await runCopy('readonly', store => store.getAllKeys(copyRange(prefix)), () => heldKeys(prefix)) || [],
+  // 同一事务里只保留旧版混存的待发作业，清理中途关页也不会先删后丢。
+  clearDiary: () => {
+    const pending = row => row?.waits?.length ? {who:row.who, items:[], waits:row.waits} : null;
+    return runCopy('readwrite', store => {
+      const read = store.get('diary/meta');
+      read.onsuccess = () => {
+        const keep = pending(read.result);
+        store.delete(copyRange('diary/'));
+        if (keep) store.put(keep,'diary/meta');
+      };
+      return read;
+    }, () => {
+      const keep = pending(memory.get('diary/meta'));
+      heldKeys('diary/').forEach(key => memory.delete(key));
+      if (keep) memory.set('diary/meta',keep);
+    });
+  },
   clear: prefix => runCopy('readwrite', store => store.delete(copyRange(prefix)), () => { heldKeys(prefix).forEach(key => memory.delete(key)); }),
 };
 
