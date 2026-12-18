@@ -283,7 +283,6 @@ export function paintContentReviewPage() {
   vm.ai = reviewAiView();
   // Keep an open one-off selector and its focus across the repaint an AI update triggers.
   const focused = document.activeElement;
-  const accountFocus = focused?.dataset?.reviewAccount;
   const aiSelection = focused?.dataset?.aiOnce;
   const search = focused?.matches('[data-review-search]') ? focused : null;
   const open = new Set([...node.querySelectorAll('[data-review-keep-open][open]')].map(el => el.dataset.reviewKeepOpen));
@@ -294,10 +293,6 @@ export function paintContentReviewPage() {
   }
   for (const details of node.querySelectorAll('[data-review-keep-open]')) {
     details.open = open.has(details.dataset.reviewKeepOpen);
-  }
-  if (accountFocus) {
-    const button = [...node.querySelectorAll('[data-review-account]')].find(item => item.dataset.reviewAccount === accountFocus);
-    button?.focus({preventScroll:true});
   }
   if (aiSelection) node.querySelector(`[data-ai-once="${aiSelection}"]`)?.focus({preventScroll:true});
   const nextSearch = search && node.querySelector('[data-review-search]');

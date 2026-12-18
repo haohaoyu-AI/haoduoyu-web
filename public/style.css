@@ -58,7 +58,7 @@ input[type=checkbox] { accent-color:var(--accent); width:var(--s4); height:var(-
 .sidebar { position:fixed; inset:0 auto 0 0; z-index:20; display:flex; flex-direction:column; width:var(--sidebar-w); padding:var(--s5) var(--s4); background:var(--surface); border-right:1px solid var(--line); }
 .brand { min-width:0; color:var(--ink); font-size:var(--fs-lg); }
 .brand:hover { color:var(--ink); text-decoration:none; }
-.brand-mark { display:grid; place-items:center; flex-shrink:0; width:var(--s6); height:var(--s6); background:var(--hdy-brand) center/contain no-repeat; }
+.brand-mark { display:grid; place-items:center; flex-shrink:0; width:var(--s6); height:var(--s6); border-radius:var(--r-sm); background:var(--ink); color:var(--surface); }
 .brand-title { font-weight:var(--font-weight-semibold); white-space:nowrap; }
 .nav-list { display:flex; flex-direction:column; gap:var(--s1); margin-top:var(--s6); }
 .nav-item { display:flex; align-items:center; gap:var(--s3); min-height:var(--control-h); padding:var(--s2) var(--s3); border-radius:var(--r-sm); color:var(--ink-2); font-size:var(--fs-sm); white-space:nowrap; }
@@ -154,40 +154,35 @@ textarea.input { min-height:96px; resize:vertical; padding:var(--s2); }
 .toast { padding:var(--s3) var(--s4); border:1px solid var(--line); border-radius:var(--r-sm); background:var(--surface); color:var(--ink); font-size:var(--fs-sm); }
 .toast.error { color:var(--danger); }
 .spinner { display:inline-block; width:20px; height:20px; border:2px solid var(--line); border-top-color:var(--ink-2); border-radius:var(--radius-circle); }
-.initial-loading { display:flex; align-items:center; justify-content:center; gap:var(--s3); min-height:100dvh; color:var(--ink-2); font-size:var(--fs-sm); }
-/* 登录、侧栏和普通等待提示都使用同一张静态标志。 */
-:root { --hdy-brand:url("/favicon.svg?v=water-within-20261218"); }
+.initial-loading { display:flex; align-items:center; justify-content:center; gap:var(--s3); min-height:160px; color:var(--ink-2); font-size:var(--fs-sm); }
+/* 等待小标志：一笔鱼——铅笔把一条鱼一笔描出来再擦掉，2 秒一轮（动画写在 SVG 里面）。等超过 0.3 秒才淡出来，快的时候不闪；
+   减少动态效果时换成不动的 --hdy-wait-still。颜色在素描皮肤里是陶土色（--skin-fish），别的皮肤跟着各自的主色。 */
+:root { --hdy-wait-mark:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cstyle%3E.a,.b{stroke-dasharray:1 1;animation:d 2s cubic-bezier(.45,.05,.4,1) infinite}.b{opacity:.55;animation-delay:-1.85s}.e{animation:e 2s ease infinite}.u{transform-box:fill-box;transform-origin:center;animation:u 2s ease-out infinite}@keyframes d{0%25{stroke-dashoffset:1}55%25,70%25{stroke-dashoffset:0}100%25{stroke-dashoffset:-1}}@keyframes e{0%25,30%25{opacity:.24}45%25,80%25{opacity:1}100%25{opacity:.24}}@keyframes u{0%25,45%25{opacity:0;transform:translate(-1px,2px) scale(.4)}60%25{opacity:1}100%25{opacity:0;transform:translate(0,-3px) scale(1.1)}}%3C/style%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.05 11.03C16.69 5.77 9.97 5.88 6.72 11.26L2.02 7.45C3.25 10.25 3.25 13.83 2.02 16.63L6.72 12.82C9.97 18.2 16.69 18.31 20.39 12.82' stroke-width='1.2' opacity='.24'/%3E%3Cpath class='a' pathLength='1' d='M20.05 11.03C16.69 5.77 9.97 5.88 6.72 11.26L2.02 7.45C3.25 10.25 3.25 13.83 2.02 16.63L6.72 12.82C9.97 18.2 16.69 18.31 20.39 12.82' stroke-width='1.55'/%3E%3Cpath class='b' pathLength='1' d='M20.36 10.91C17.38 5.17 10.75 5.33 7.54 10.79L2.58 6.81C3.52 10.01 4.06 13.22 2.75 16.07L7.53 12.33C10.17 17.41 16.92 17.9 20.79 12.59' stroke-width='.75'/%3E%3Ccircle class='e' cx='15.91' cy='10.58' r='1' fill='%23000' stroke='none'/%3E%3Cpath class='u' d='M20.52 3.53C20.74 3.53 21.46 3.36 21.82 3.53C22.17 3.7 22.64 4.19 22.66 4.55C22.67 4.9 22.27 5.45 21.92 5.66C21.57 5.86 20.89 5.97 20.57 5.78C20.26 5.59 20.01 4.93 20.04 4.52C20.06 4.11 20.6 3.51 20.71 3.31' stroke-width='.9'/%3E%3C/g%3E%3C/svg%3E");
+  --hdy-wait-still:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.05 11.03C16.69 5.77 9.97 5.88 6.72 11.26L2.02 7.45C3.25 10.25 3.25 13.83 2.02 16.63L6.72 12.82C9.97 18.2 16.69 18.31 20.39 12.82' stroke-width='1.55'/%3E%3Cpath d='M20.36 10.91C17.38 5.17 10.75 5.33 7.54 10.79L2.58 6.81C3.52 10.01 4.06 13.22 2.75 16.07L7.53 12.33C10.17 17.41 16.92 17.9 20.79 12.59' stroke-width='.75' opacity='.55'/%3E%3Ccircle cx='15.91' cy='10.58' r='1' fill='%23000' stroke='none'/%3E%3Cpath d='M20.52 3.53C20.74 3.53 21.46 3.36 21.82 3.53C22.17 3.7 22.64 4.19 22.66 4.55C22.67 4.9 22.27 5.45 21.92 5.66C21.57 5.86 20.89 5.97 20.57 5.78C20.26 5.59 20.01 4.93 20.04 4.52C20.06 4.11 20.6 3.51 20.71 3.31' stroke-width='.9'/%3E%3C/g%3E%3C/svg%3E"); }
 .hdy-wait { display:flex; align-items:center; gap:var(--s2); opacity:0; animation:hdy-wait-in .2s ease-out .3s forwards; }
 :is(span,b,em,small,strong,button,label).hdy-wait { display:inline-flex; }
 .hdy-wait[hidden] { display:none; }
-html .hdy-wait::before { content:""; flex:none; width:1.6em; height:1.6em; background:var(--hdy-brand) center/contain no-repeat; }
+html .hdy-wait::before { content:""; flex:none; width:1.6em; height:1.6em; border-radius:0; background:var(--skin-fish, var(--accent));
+  -webkit-mask:var(--hdy-wait-mark) center/contain no-repeat; mask:var(--hdy-wait-mark) center/contain no-repeat; }
 html .hdy-wait.is-lg::before { width:52px; height:52px; }
 /* 录音库标签里的小图标（2026-12-16）：标签照旧马上出现，只把小钟换成小鱼。同一条录音刚开始等时小鱼等 0.3 秒才淡入（is-new），
    等过 0.3 秒以后列表再重画就直接显示，不会一闪一闪。 */
 .hdy-wait.is-icon { opacity:1; animation:none; }
 .hdy-wait.is-icon.is-new { opacity:0; animation:hdy-wait-in .2s ease-out .3s forwards; }
-html .hdy-wait.is-icon::before { width:13px; height:13px; }
+html .hdy-wait.is-icon::before { width:13px; height:13px; background:currentColor; }
 /* 说话卡片那一句（is-text）：字马上出来，只有前面的小鱼等 0.3 秒。只有一句等待的卡片整张等 0.3 秒（.app-voice-overlay.is-wait），
    里面那句用 is-now，小鱼跟着卡片一起出来。 */
 .hdy-wait:is(.is-text,.is-now) { opacity:1; animation:none; }
 html .hdy-wait.is-text::before { opacity:0; animation:hdy-wait-in .2s ease-out .3s forwards; }
 .app-voice-overlay.is-wait { opacity:0; animation:hdy-wait-in .2s ease-out .3s forwards; }
 @keyframes hdy-wait-in { to { opacity:1; } }
-/* 下面「减少动态效果」那条会关掉所有动画；这里只留「0.3 秒后直接出现」。 */
+/* 下面「减少动态效果」那条会关掉所有动画；这里只留「0.3 秒后直接出现」。SVG 里面的动画管不到，所以换成不动的那张。 */
 @media (prefers-reduced-motion:reduce) {
-  .hdy-wait:not(.is-icon,.is-text,.is-now,.initial-loading .hdy-wait), .hdy-wait.is-new, .app-voice-overlay.is-wait, html .hdy-wait.is-text::before {
+  .hdy-wait:not(.is-icon,.is-text,.is-now), .hdy-wait.is-new, .app-voice-overlay.is-wait, html .hdy-wait.is-text::before {
     animation:hdy-wait-in 1ms linear .3s forwards!important; }
+  html .hdy-wait::before { -webkit-mask-image:var(--hdy-wait-still); mask-image:var(--hdy-wait-still); }
 }
-/* 开屏沿用现有等待位置，不设最短时长。只有水面两个控制点上下移动，鱼身裁剪和墨线固定。 */
-.initial-loading .hdy-wait.is-lg { opacity:1; animation:none; }
-@media (prefers-reduced-motion:no-preference) {
-  html:not([data-native-launch]) .initial-loading .hdy-wait.is-lg::before {
-    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E  %3Crect width='48' height='48' rx='11' fill='%23FAF7EF'/%3E  %3CclipPath id='fishBody'%3E%3Cpath d='M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17 L17 26Z'/%3E%3C/clipPath%3E  %3Cpath clip-path='url(%23fishBody)' d='M16 24 C24 33 31 16 41 20 V38 H16Z' fill='%23ed7543'%3E%3Canimate attributeName='d' dur='2.4s' repeatCount='indefinite' calcMode='spline' keyTimes='0;.25;.75;1' keySplines='.33 .52 .67 1;.33 0 .67 1;.33 0 .67 .48' values='M16 24 C24 33 31 16 41 20 V38 H16Z;M16 24 C24 31.5 31 14.5 41 20 V38 H16Z;M16 24 C24 34.5 31 17.5 41 20 V38 H16Z;M16 24 C24 33 31 16 41 20 V38 H16Z'/%3E%3C/path%3E  %3Cpath d='M8 34 C17 33 21 11 32 11 C45 11 39 35 26 35 C16 35 18 18 9 17' fill='none' stroke='%23282725' stroke-linecap='round' stroke-width='3.5'/%3E%3C/svg%3E");
-  }
-}
-html[data-native-launch] .initial-loading .hdy-wait.is-lg::before { content:none; }
-html[data-native-launch] .initial-loading .hdy-wait.is-lg::after { content:attr(aria-label) "…"; }
-@media (forced-colors:active) { html .hdy-wait::before, .brand .brand-mark { forced-color-adjust:none; } }
+@media (forced-colors:active) { html .hdy-wait::before { forced-color-adjust:none; background:CanvasText; } }
 
 .segmented { display:flex; align-items:center; flex-wrap:wrap; gap:var(--s1); width:fit-content; max-width:100%; padding:var(--s1); border-radius:var(--r-sm); background:var(--line); }
 .segmented>.btn { background:transparent; border-color:transparent; color:var(--ink-2); }
@@ -336,6 +331,7 @@ html[data-native-launch] .initial-loading .hdy-wait.is-lg::after { content:attr(
 .minimal-login { display:grid; grid-template-columns:minmax(0,1fr); place-items:center; min-height:100dvh; padding:var(--s5) var(--s4); }
 .login-card { width:392px; max-width:100%; padding:var(--s6); }
 .login-brand { justify-content:center; margin-bottom:var(--s6); }
+.login-brand .brand-mark { background:var(--accent); }
 .login-card .form-field { margin-bottom:var(--s4); }
 .login-card .btn { width:100%; margin-top:var(--s2); }
 

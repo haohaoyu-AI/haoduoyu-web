@@ -40,22 +40,15 @@ export function sidebarNavigation() {
     .map(item => item.id === 'notes' ? notesNavigation() : navigationLink(item) + (item.id === 'ideas' ? libraryLink(false) : '')).join('');
 }
 export function settingsNavigation() { return navigationLink(nav.find(item => item.id === 'settings')); }
-export function mobileModuleMenu() {
-  return `<details class="mobile-media-nav module-menu">
-    <summary aria-label="复盘和日报" aria-expanded="false">${icon('menu',18)}更多</summary>
-    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find(item => item.id === 'ai-reports'))}</nav>
-  </details>`;
-}
 export function mobileItems() {
-  // 开关晚到时仍给当前这段保留入口。普通浏览器保持原来的导航。
-  const clock = recordingLibraryHooks().navClock();
-  const record = clock || recordingOpen() && phoneRecorder();
-  const items = nav.filter(item => item.id !== 'settings' && !(record && ['review','ai-reports'].includes(item.id)))
+  const items = nav.filter(item => item.id !== 'settings')
     .map(item => item.id === 'review' ? mediaNavigation(true) : navigationLink(item, true));
-  if (recordingOpen()) items.splice(record ? 3 : 4, 0, libraryLink(true));
-  if (record) {
-    const label = clock ? `${clock.status} ${clock.time}，点按返回录音` : '开始录音';
-    items.splice(2, 0, `<button type="button" class="mobile-nav-item nav-record${clock ? ' is-recording' : ''}"
+  if (recordingOpen()) items.splice(4, 0, libraryLink(true));
+  // 上次的许可允许先开录。迟到的关闭答复只能收起新录音入口，不能拿走当前这段的结束键。
+  const clock = recordingLibraryHooks().navClock();
+  if (clock || recordingOpen() && phoneRecorder()) {
+    const label = clock ? `${clock.status} ${clock.time}，点按结束录音` : '开始录音';
+    items.splice(3, 0, `<button type="button" class="mobile-nav-item nav-record${clock ? ' is-recording' : ''}"
       data-rl-action="nav-record" aria-label="${e(label)}">${clock ? `<span class="nav-record-status">${e(clock.status)}</span>` : ''}
       ${icon('mic',18)}<span class="nav-label">${clock ? e(clock.time) : '录音'}</span></button>`);
   }
@@ -84,7 +77,7 @@ export function syncWorkbenchNavigation() {
     if (selected) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
   }
   const mobile = document.querySelector('.mobile-media-nav');
-  if (mobile) { mobile.open = false; mobile.classList.toggle('active', active || state.page === 'ai-reports'); syncMediaExpanded(mobile); }
+  if (mobile) { mobile.open = false; mobile.classList.toggle('active', active); syncMediaExpanded(mobile); }
 }
 export function closeMediaNavigation(target = null) {
   for (const menu of document.querySelectorAll('.mobile-media-nav[open],.mobile-notes-nav[open]'))

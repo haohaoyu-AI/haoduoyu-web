@@ -102,6 +102,8 @@ var init_dom = __esm({
       cloud: '<path d="M7.5 18.5h9a4 4 0 0 0 .6-7.95A5.8 5.8 0 0 0 6 10a4.25 4.25 0 0 0 1.5 8.5z"/>',
       play: '<path d="M8.5 5.5v13l10.5-6.5z" fill="currentColor" stroke="none"/>',
       pause: '<path d="M8.5 5.5v13M15.5 5.5v13"/>',
+      // 一笔鱼（和 App 图标同一条鱼，2026-12-17）。等待小标志也是它（public/style.css 的 --hdy-wait-mark）。
+      fish: '<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.05 11.03C16.69 5.77 9.97 5.88 6.72 11.26L2.02 7.45C3.25 10.25 3.25 13.83 2.02 16.63L6.72 12.82C9.97 18.2 16.69 18.31 20.39 12.82"/><circle cx="15.91" cy="10.58" r="1.1" fill="currentColor" stroke="none"/><path d="M20.52 3.53C20.74 3.53 21.46 3.36 21.82 3.53C22.17 3.7 22.64 4.19 22.66 4.55C22.67 4.9 22.27 5.45 21.92 5.66C21.57 5.86 20.89 5.97 20.57 5.78C20.26 5.59 20.01 4.93 20.04 4.52C20.06 4.11 20.6 3.51 20.71 3.31" stroke-width="1.1"/></g>',
       grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
       articles: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
       chart: '<path d="M4 3v17h17M8 15l4-5 4 2 5-7"/>',
@@ -1238,7 +1240,7 @@ function renderInitializationError(message2, onRetry, { status } = {}) {
   runtime.modalRequestVersion++;
   runtime.renderVersion++;
   const explanation = status === 429 ? "请求较多，请稍后重试。" : "未能完成连接或读取，请检查网络后重试。";
-  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card" role="alert"><div class="brand login-brand"><span class="brand-mark" aria-hidden="true"></span><h1 class="brand-title">工作台暂时无法打开</h1></div><p>${explanation}</p><p>${e(message2 || "请稍后重试。")}</p><button id="init-retry" class="btn primary" type="button">重新连接</button></section></main>`;
+  $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card" role="alert"><div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">工作台暂时无法打开</h1></div><p>${explanation}</p><p>${e(message2 || "请稍后重试。")}</p><button id="init-retry" class="btn primary" type="button">重新连接</button></section></main>`;
   siteLoginVeil(false);
   $("#init-retry")?.addEventListener("click", onRetry);
 }
@@ -1254,7 +1256,7 @@ var init_login = __esm({
     init_voice_input();
     init_popover();
     init_site_login_local();
-    siteLoginBrand = () => `<div class="brand login-brand"><span class="brand-mark" aria-hidden="true"></span><h1 class="brand-title">好多鱼工作台</h1></div>`;
+    siteLoginBrand = () => `<div class="brand login-brand"><span class="brand-mark">${icon("fish", 27)}</span><h1 class="brand-title">好多鱼工作台</h1></div>`;
     siteLoginNameInput = (id2, focus2) => `<input class="input" id="${id2}" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required${focus2 ? " autofocus" : ""}>`;
     siteLoginSetupToken = "";
     siteLoginSetupCode = () => siteLoginSetupToken;
@@ -16768,284 +16770,6 @@ var init_recording_watch = __esm({
   }
 });
 
-// web/ui/workbench.mjs
-function navigationLink(item, mobile = false) {
-  if (state.diaryPage && item.id === "ideas") item = diaryNav;
-  const compact2 = mobile && (recordingOpen() || recordingLibraryHooks().taking()) && { review: "复盘", todos: "待办", "ai-reports": "日报" }[item.id];
-  const selected = item.id === activeNavigation() && (!item.category || item.category === dailyNotesRouteCategory());
-  const query = item.id === "settings" ? "&amp;tab=workspace" : item.id === "review" ? "&amp;account=" + encodeURIComponent(item.account || state.account || "V字") : item.category ? "&amp;notes_category=" + item.category : "";
-  return `<a href="?page=${e(item.id)}${query}" data-nav="${e(item.id)}" ${item.category ? `data-notes-category="${item.category}"` : ""}
-title="${e(item.label)}"
-class="${mobile ? "mobile-nav-item" : "nav-item"}${selected ? " active" : ""}" aria-label="${e(item.label)}"
-${selected ? 'aria-current="page"' : ""}>${icon(item.icon, 18)}<span class="nav-label">${e(compact2 || item.label)}</span></a>`;
-}
-function mediaNavigation(mobile = false) {
-  const item = nav.find((entry) => entry.id === "review");
-  return navigationLink({ ...item, account: state.account || "V字" }, mobile);
-}
-function renderMediaTabs() {
-  return "";
-}
-function notesNavigation(mobile = false) {
-  return navigationLink({ id: "notes", icon: "edit", label: "碎碎念" }, mobile);
-}
-function libraryLink(mobile) {
-  if (!recordingOpen()) return "";
-  return `<button type="button" class="${mobile ? "mobile-nav-item" : "nav-item"} library-link"
-    data-rl-action="open-library"${state.recordingLibrary ? "" : " disabled"}>
-    <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true">
-      <path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
-    <span class="nav-label">录音库</span><i class="rl-new-dot" aria-hidden="true"></i></button>`;
-}
-function sidebarNavigation() {
-  return mediaNavigation() + nav.filter((item) => !mediaPages.has(item.id) && item.id !== "settings").map((item) => item.id === "notes" ? notesNavigation() : navigationLink(item) + (item.id === "ideas" ? libraryLink(false) : "")).join("");
-}
-function settingsNavigation() {
-  return navigationLink(nav.find((item) => item.id === "settings"));
-}
-function mobileModuleMenu() {
-  return `<details class="mobile-media-nav module-menu">
-    <summary aria-label="复盘和日报" aria-expanded="false">${icon("menu", 18)}更多</summary>
-    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find((item) => item.id === "ai-reports"))}</nav>
-  </details>`;
-}
-function mobileItems() {
-  const clock5 = recordingLibraryHooks().navClock();
-  const record = clock5 || recordingOpen() && phoneRecorder();
-  const items = nav.filter((item) => item.id !== "settings" && !(record && ["review", "ai-reports"].includes(item.id))).map((item) => item.id === "review" ? mediaNavigation(true) : navigationLink(item, true));
-  if (recordingOpen()) items.splice(record ? 3 : 4, 0, libraryLink(true));
-  if (record) {
-    const label = clock5 ? `${clock5.status} ${clock5.time}，点按返回录音` : "开始录音";
-    items.splice(2, 0, `<button type="button" class="mobile-nav-item nav-record${clock5 ? " is-recording" : ""}"
-      data-rl-action="nav-record" aria-label="${e(label)}">${clock5 ? `<span class="nav-record-status">${e(clock5.status)}</span>` : ""}
-      ${icon("mic", 18)}<span class="nav-label">${clock5 ? e(clock5.time) : "录音"}</span></button>`);
-  }
-  return items.join("");
-}
-function mobileNavigation() {
-  return `<nav class="mobile-nav workbench-navigation" aria-label="切换模块">${mobileItems()}</nav>`;
-}
-function mobileSettingsMenu() {
-  return `<nav id="mobile-settings-menu" class="mobile-settings-menu" aria-label="设置菜单" hidden>
-${settingsNavigation()}${state.me?.publicBusiness ? "" : `<button class="btn text" data-action="logout">${icon("logout", 18)}退出登录</button>`}</nav>`;
-}
-function syncWorkbenchNavigation() {
-  const active6 = mediaPages.has(state.page);
-  for (const link of document.querySelectorAll("[data-nav=review]")) {
-    link.classList.toggle("active", active6);
-    if (active6) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  }
-  for (const menu2 of document.querySelectorAll(".notes-nav,.mobile-notes-nav")) {
-    menu2.open = state.page === "notes" && menu2.classList.contains("notes-nav");
-    menu2.classList.toggle("active", state.page === "notes");
-    syncMediaExpanded(menu2);
-  }
-  for (const link of document.querySelectorAll("[data-notes-category]")) {
-    const selected = state.page === "notes" && link.dataset.notesCategory === dailyNotesRouteCategory();
-    link.classList.toggle("active", selected);
-    if (selected) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  }
-  const mobile = document.querySelector(".mobile-media-nav");
-  if (mobile) {
-    mobile.open = false;
-    mobile.classList.toggle("active", active6 || state.page === "ai-reports");
-    syncMediaExpanded(mobile);
-  }
-}
-function closeMediaNavigation(target = null) {
-  for (const menu2 of document.querySelectorAll(".mobile-media-nav[open],.mobile-notes-nav[open]"))
-    if (!target || !menu2.contains(target)) {
-      menu2.open = false;
-      syncMediaExpanded(menu2);
-    }
-}
-function syncMediaExpanded(menu2) {
-  menu2?.querySelector?.("summary")?.setAttribute("aria-expanded", String(menu2.open));
-}
-function readSidebarWidth() {
-  if (sidebarPreference === void 0) {
-    const saved = Number(storage.get(sidebarWidthKey));
-    sidebarPreference = Number.isFinite(saved) && saved >= 88 && saved <= 420 ? saved : null;
-  }
-  return sidebarPreference;
-}
-function sidebarWidthLimits(viewport, shellWidth) {
-  if (viewport < 768) return null;
-  const min = viewport < 1200 ? 88 : 200;
-  return { min, max: Math.max(min, Math.min(420, Math.floor(shellWidth - (viewport < 1200 ? 420 : 540)))) };
-}
-function renderSidebarResizer() {
-  return '<div id="sidebar-resizer" class="sidebar-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整导航宽度" aria-controls="site-nav main" aria-valuemin="200" aria-valuemax="420" aria-valuenow="232" title="拖动调整导航宽度；方向键微调，Home / End 调到最小 / 最大"></div>';
-}
-function applySidebarWidth(value = readSidebarWidth(), persist = false) {
-  const shell = document.querySelector(".shell"), handle = document.querySelector("#sidebar-resizer");
-  if (!shell?.style?.setProperty || !handle || typeof window.innerWidth !== "number") return null;
-  const limits = sidebarWidthLimits(window.innerWidth, shell.clientWidth);
-  handle.hidden = !limits;
-  if (!limits) {
-    shell.style.removeProperty("--sidebar-w");
-    delete shell.dataset.sidebarExpanded;
-    return null;
-  }
-  const fallback = window.innerWidth < 1200 ? 88 : 232;
-  const width = Math.round(Math.max(limits.min, Math.min(limits.max, value ?? fallback)));
-  shell.style.setProperty("--sidebar-w", width + "px");
-  shell.dataset.sidebarExpanded = String(width >= 200);
-  for (const [name, number3] of Object.entries({ min: limits.min, max: limits.max, now: width }))
-    handle.setAttribute("aria-value" + name, String(number3));
-  handle.setAttribute("aria-valuetext", "导航宽度 " + width + " 像素");
-  if (persist) {
-    sidebarPreference = width;
-    storage.set(sidebarWidthKey, String(width));
-  }
-  return width;
-}
-function finishSidebarDrag(cancel = false) {
-  const drag = sidebarDrag;
-  if (!drag) return;
-  sidebarDrag = null;
-  if (cancel) {
-    sidebarPreference = drag.preference;
-    applySidebarWidth(drag.width);
-  } else applySidebarWidth(Number(drag.handle.getAttribute("aria-valuenow")), true);
-  drag.shell.classList.remove("sidebar-resizing");
-  if (drag.handle.hasPointerCapture?.(drag.pointer)) drag.handle.releasePointerCapture(drag.pointer);
-}
-function startSidebarDrag(event) {
-  const handle = event.target.closest?.("#sidebar-resizer");
-  if (!handle || event.button !== 0 || event.isPrimary === false || window.innerWidth < 768) return;
-  event.preventDefault();
-  finishSidebarDrag();
-  const shell = handle.closest(".shell");
-  sidebarDrag = {
-    handle,
-    shell,
-    pointer: event.pointerId,
-    x: event.clientX,
-    width: Number(handle.getAttribute("aria-valuenow")),
-    preference: readSidebarWidth()
-  };
-  shell.classList.add("sidebar-resizing");
-  handle.focus({ preventScroll: true });
-  handle.setPointerCapture(event.pointerId);
-}
-function moveSidebarDrag(event) {
-  if (!sidebarDrag || event.pointerId !== sidebarDrag.pointer) return;
-  event.preventDefault();
-  applySidebarWidth(sidebarDrag.width + event.clientX - sidebarDrag.x);
-}
-function keySidebarResize(event) {
-  if (sidebarDrag && event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    finishSidebarDrag(true);
-    return;
-  }
-  const handle = event.target.closest?.("#sidebar-resizer");
-  if (!handle || handle.hidden || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const current4 = Number(handle.getAttribute("aria-valuenow")), step = event.shiftKey ? 32 : 16;
-  const next = event.key === "Home" ? Number(handle.getAttribute("aria-valuemin")) : event.key === "End" ? Number(handle.getAttribute("aria-valuemax")) : current4 + (event.key === "ArrowRight" ? step : -step);
-  applySidebarWidth(next, true);
-}
-function setupSidebarResize() {
-  if (applySidebarWidth() === null && typeof window.innerWidth !== "number") return;
-  if (sidebarResizeEvents) return;
-  sidebarResizeEvents = true;
-  document.addEventListener("toggle", (event) => {
-    if (event.target.matches?.(".media-nav,.mobile-media-nav,.notes-nav,.mobile-notes-nav")) syncMediaExpanded(event.target);
-  }, true);
-  document.addEventListener("pointerdown", startSidebarDrag);
-  document.addEventListener("pointermove", moveSidebarDrag);
-  document.addEventListener("pointerup", (event) => {
-    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag();
-  });
-  document.addEventListener("pointercancel", (event) => {
-    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag(true);
-  });
-  document.addEventListener("lostpointercapture", (event) => {
-    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag();
-  });
-  document.addEventListener("keydown", keySidebarResize, true);
-  window.addEventListener("resize", () => {
-    finishSidebarDrag(true);
-    applySidebarWidth();
-    syncMobileViewport();
-  });
-}
-function keepMobileInputVisible() {
-  const field2 = document.activeElement, viewport = window.visualViewport;
-  if (!isMobileLayout() || !viewport || !field2?.matches?.('input,textarea,select,[contenteditable="true"]')) return;
-  requestAnimationFrame(() => {
-    if (document.activeElement !== field2 || !field2.isConnected) return;
-    const rect = field2.getBoundingClientRect(), top = viewport.offsetTop || 0;
-    if (rect.bottom > top + viewport.height - 16 || rect.top < top + 12) field2.scrollIntoView?.({ block: "nearest" });
-  });
-}
-function syncMobileViewport() {
-  const root2 = document.documentElement;
-  if (!root2?.style?.setProperty) return;
-  if (!isMobileLayout()) {
-    for (const key of ["height", "top", "keyboard"]) root2.style.removeProperty("--mobile-viewport-" + key);
-    delete root2.dataset.mobileKeyboard;
-    return;
-  }
-  const viewport = window.visualViewport, height = viewport?.height || window.innerHeight, top = viewport?.offsetTop || 0;
-  if (!Number.isFinite(height) || height <= 0) return;
-  const editing = document.activeElement?.matches?.('input,textarea,select,[contenteditable="true"]');
-  const keyboard = editing ? Math.max(0, (window.innerHeight || height) - height - top) : 0;
-  root2.style.setProperty("--mobile-viewport-height", Math.round(height) + "px");
-  root2.style.setProperty("--mobile-viewport-top", Math.round(top) + "px");
-  root2.style.setProperty("--mobile-viewport-keyboard", Math.round(keyboard) + "px");
-  root2.dataset.mobileKeyboard = String(keyboard > 80);
-  keepMobileInputVisible();
-}
-function setupMobileViewport() {
-  syncMobileViewport();
-  if (mobileViewportEvents) return;
-  mobileViewportEvents = true;
-  window.visualViewport?.addEventListener("resize", syncMobileViewport);
-  window.visualViewport?.addEventListener("scroll", syncMobileViewport);
-  document.addEventListener("focusin", syncMobileViewport);
-  document.addEventListener("focusout", () => requestAnimationFrame(syncMobileViewport));
-}
-function paintMobileBuildInfo() {
-  const app = window.HaoduoyuApp;
-  const version2 = typeof app?.version === "string" ? app.version.trim() : "";
-  document.documentElement?.classList?.toggle("in-haoduoyu-app", Boolean(version2));
-  const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
-  if (!meta?.content || !meta.dataset?.beijing) return;
-  const time3 = meta.dataset.beijing;
-  const shortVersion = version2.match(/^\d+(?:\.\d+)+/)?.[0] || version2.split(/\s/)[0];
-  const appTime = typeof app?.buildTime === "string" ? app.buildTime : "";
-  const title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
-  const clock5 = time3.slice(5).replace("-", "-⁠").replace(" ", " ");
-  for (const label of document.querySelectorAll?.(".mobile-build-info") || []) {
-    const text = label.classList?.contains("settings-build-info") ? (version2 ? `App ${shortVersion} · ` : "") + `网站 ${meta.content} · 更新于 ${time3.slice(5)}` : version2 ? `${shortVersion} · ${clock5}` : `网站 ${meta.content} · ${clock5}`;
-    if (label.textContent !== text) label.textContent = text;
-    if (label.title !== title) label.title = title;
-  }
-}
-var mediaPages, sidebarWidthKey, sidebarPreference, sidebarDrag, sidebarResizeEvents, mobileViewportEvents;
-var init_workbench = __esm({
-  "web/ui/workbench.mjs"() {
-    init_constants();
-    init_dom();
-    init_state();
-    init_storage();
-    init_daily_notes_state();
-    init_router();
-    init_recording_hooks();
-    mediaPages = /* @__PURE__ */ new Set(["review"]);
-    sidebarWidthKey = "haoduoyu.workbench.sidebar-width.v1";
-    sidebarDrag = null, sidebarResizeEvents = false;
-    mobileViewportEvents = false;
-  }
-});
-
 // web/recording-library.mjs
 var recording_library_exports = {};
 __export(recording_library_exports, {
@@ -18033,32 +17757,11 @@ function closeDialog() {
   pendingDelete = null;
   document.getElementById("rl-dialog-layer")?.remove();
 }
-function guardRecordGesture() {
-  let press;
-  const track = (event) => {
-    if (press?.id !== event.pointerId) return;
-    if (event.type === "pointercancel" || Math.hypot(event.clientX - press.x, event.clientY - press.y) > 9)
-      press.block = true;
-  };
-  document.addEventListener("pointerdown", (event) => {
-    const button3 = event.target.closest?.(".nav-record");
-    press = { id: event.pointerId, button: button3, x: event.clientX, y: event.clientY, block: !button3 || !event.isPrimary };
-  }, true);
-  for (const type of ["pointermove", "pointerup", "pointercancel"]) document.addEventListener(type, track, true);
-  document.addEventListener("click", (event) => {
-    const button3 = event.target.closest?.(".nav-record");
-    if (button3 && event.detail && press && (press.block || press.button !== button3)) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-    press = null;
-  }, true);
-}
 function toggleNavRecording() {
   if (runtime.siteLoginLeaving) return;
-  if (window.HaoduoyuApp?.nativeLecture === true || starting || Date.now() - lastNavTap < 500) return;
   if (rec) {
-    if (!rec.stopped) paintOverlay();
+    void stopRecording();
+    paintClock();
     return;
   }
   if (!phoneRecorder() || !recordingOpen()) return;
@@ -18066,7 +17769,6 @@ function toggleNavRecording() {
     toast2("请先结束当前录音。", true);
     return;
   }
-  lastNavTap = Date.now();
   document.querySelector("#main audio")?.pause();
   openSheet();
 }
@@ -18079,7 +17781,7 @@ function openSheet() {
     paintOverlay();
     return;
   }
-  if (window.HaoduoyuApp?.nativeLecture === true || !recordingOpen() || starting || choice) return;
+  if (!recordingOpen() || starting || choice) return;
   draft2 = { mode: "pick", day: "today", title: "", labels: /* @__PURE__ */ new Set() };
   void startRecording();
 }
@@ -18319,7 +18021,7 @@ async function startRecording() {
   } finally {
     starting = false;
   }
-  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving || chosen.mode === "pick" && (!recordingOpen() || window.HaoduoyuApp?.nativeLecture === true)) {
+  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving || chosen.mode === "pick" && !recordingOpen()) {
     stream.getTracks().forEach((track) => track.stop());
     return;
   }
@@ -18333,7 +18035,6 @@ async function startRecording() {
     await stopRecording(true);
     return;
   }
-  void startCaptions(session);
   session.tick = setInterval(() => tickTake(session), 1e3);
   void keepAwake(session);
 }
@@ -18578,7 +18279,6 @@ async function reopenMicrophone(session) {
     session.watch = watchMicrophone(stream);
     session.pausedTotal += Date.now() - session.pausedAt;
     session.pausedAt = 0;
-    void startCaptions(session);
     armLimit(session);
   }));
 }
@@ -18735,75 +18435,16 @@ function sliceRow(session, seq, blob, startMs2, durationMs, level, noSpeech) {
 function elapsed2(session) {
   return (session.pausedAt || Date.now()) - session.startedAt - session.pausedTotal;
 }
-function paintCaptions(session) {
-  if (session !== rec || session.mode !== "pick") return;
-  const box = document.querySelector(".rl-captions");
-  if (!box) return;
-  const status = box.querySelector("b"), words = box.querySelector("p");
-  status.textContent = session.pausedAt ? "已暂停" : session.captionStatus || "正在准备本机字幕…";
-  words.textContent = session.captionText || "";
-  words.scrollTop = words.scrollHeight;
-}
-function stopCaptions(session) {
-  const active6 = session.captions;
-  session.captions = null;
-  clearTimeout(active6?.timer);
-  try {
-    active6?.recognizer?.abort();
-  } catch {
-  }
-  active6?.track?.stop();
-}
-async function startCaptions(session) {
-  if (session.mode !== "pick" || session.stopped || session.pausedAt) return;
-  stopCaptions(session);
-  const active6 = session.captions = {};
-  const fails = () => {
-    if (session.captions !== active6) return;
-    stopCaptions(session);
-    session.captionStatus = "本机实时字幕不可用，原声继续录制";
-    paintCaptions(session);
-  };
-  try {
-    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    active6.timer = setTimeout(fails, 8e3);
-    const options3 = { langs: ["zh-CN"], processLocally: true };
-    if (!Recognition?.available || !("processLocally" in Recognition.prototype) || await Recognition.available(options3) !== "available") return fails();
-    if (session.captions !== active6) return;
-    clearTimeout(active6.timer);
-    const recognizer = active6.recognizer = new Recognition();
-    recognizer.processLocally = true;
-    recognizer.lang = "zh-CN";
-    recognizer.continuous = recognizer.interimResults = true;
-    const prefix = session.captionText || "";
-    recognizer.onresult = (event) => {
-      clearTimeout(active6.timer);
-      if (session.captions !== active6) return;
-      session.captionStatus = "实时字幕 · 本机识别";
-      session.captionText = (prefix + Array.from(event.results, (result) => result[0].transcript).join("")).slice(-3e3);
-      paintCaptions(session);
-    };
-    recognizer.onerror = recognizer.onend = fails;
-    active6.track = session.stream.getAudioTracks()[0].clone();
-    active6.timer = setTimeout(() => {
-      if (session.captions !== active6) return;
-      session.captionStatus = "还没识别到文字，原声继续录制";
-      paintCaptions(session);
-    }, 12e3);
-    recognizer.start(active6.track);
-    session.captionStatus = "实时字幕 · 本机识别";
-    paintCaptions(session);
-  } catch {
-    fails();
-  }
-}
 function paintOverlay() {
   if (!rec) return;
+  if (rec.mode === "pick" && document.querySelector(".nav-record")) {
+    paintClock();
+    return;
+  }
   let layer = document.getElementById("rl-rec-layer");
   if (!layer) {
     layer = document.createElement("div");
     layer.id = "rl-rec-layer";
-    guardPanelTap(layer);
     document.body.append(layer);
   }
   const bars2 = WAVE.map((height) => `<i data-rl-h="${height}"></i>`).join("");
@@ -18815,13 +18456,11 @@ function paintOverlay() {
       <button class="btn text" type="button" data-rl-action="collapse">收起</button></div>
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
     <div class="rl-wave">${bars2}</div>
-    ${rec.mode === "pick" ? '<section class="rl-captions"><b role="status"></b><p></p></section>' : ""}
     <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
     <div class="rl-rec-btns">${pauseButton}
       <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon2("stop", 30)}</span>${rec.mode === "long" ? "结束并整理" : "结束"}</button></div>
     ${rec.mode === "pick" ? '<button type="button" class="btn text rl-discard" data-rl-action="discard">不要这条</button>' : ""}
   </div>`;
-  paintCaptions(rec);
   paintClock();
 }
 function clockMs(session) {
@@ -18837,16 +18476,15 @@ function navClock() {
   return rec?.mode === "pick" && rec.owner === voiceOwner() ? navClockInfo(rec, clockMs(rec)) : null;
 }
 function paintNavClock(session, ms = 0) {
-  if (!session && (!recordingOpen() || !phoneRecorder())) {
-    const nav2 = document.querySelector(".mobile-nav");
-    if (nav2) nav2.innerHTML = mobileItems();
-    return;
-  }
   const button3 = document.querySelector(".nav-record");
   if (!button3) return;
+  if (!session && !recordingOpen()) {
+    button3.remove();
+    return;
+  }
   const { status, time: time3 } = navClockInfo(session, ms);
   button3.classList.toggle("is-recording", Boolean(session));
-  button3.setAttribute("aria-label", session ? `${status} ${time3}，点按返回录音` : "开始录音");
+  button3.setAttribute("aria-label", session ? `${status} ${time3}，点按结束录音` : "开始录音");
   button3.querySelector(".nav-label").textContent = session ? time3 : "录音";
   let label = button3.querySelector(".nav-record-status");
   if (!session) {
@@ -18898,8 +18536,6 @@ function paintClock() {
 }
 function pauseTake(session) {
   session.pausedAt = Date.now();
-  stopCaptions(session);
-  paintCaptions(session);
   clearTimeout(session.rotate);
   clearTimeout(session.limit);
   try {
@@ -18914,7 +18550,6 @@ function resumeTake(session) {
   session.pausedAt = 0;
   session.dataAt = session.aliveAt = Date.now();
   session.aliveAudio = session.watch?.audioMs() ?? null;
-  void startCaptions(session);
   try {
     session.recorder.resume();
   } catch {
@@ -18944,7 +18579,6 @@ function stopRecording(failed = false, leaving = false) {
   const session = rec;
   if (!session || session.stopped) return Promise.resolve();
   session.stopped = true;
-  stopCaptions(session);
   session.leaving = leaving;
   session.endedAt = Date.now();
   session.localTail = new Promise((resolve) => {
@@ -19049,7 +18683,7 @@ async function finishPick(session, blob, timing, level) {
 async function discardRecording() {
   const session = rec;
   if (!session || session.stopped || session.mode !== "pick") return;
-  if (!window.confirm?.("这条录音不要了？已录的会删掉。")) return;
+  if (elapsed2(session) > 6e4 && window.confirm?.("这条录音不要了？已录的会删掉。") === false) return;
   droppedVoices.add(session.id);
   const marked = markDrop(session.id, session.owner).then(() => true, () => false);
   await stopRecording(true);
@@ -19991,7 +19625,6 @@ function onClick(event) {
     lectureCommand(action === "stop" ? "finish" : lecture.paused ? "resume" : "pause", { id: lecture.id });
     return;
   }
-  if (rec?.mode === "pick" && ["pause", "stop", "discard"].includes(action) && Date.now() - rec.openedAt < 500) return;
   if (action === "pause") {
     void togglePause();
     return;
@@ -20001,11 +19634,6 @@ function onClick(event) {
     return;
   }
   if (action === "collapse") {
-    if (rec?.mode === "pick" && document.querySelector(".nav-record")) {
-      document.getElementById("rl-rec-layer")?.remove();
-      document.querySelector(".nav-record")?.focus();
-      return;
-    }
     const collapsed2 = document.querySelector("#rl-rec-layer .rl-rec")?.classList.toggle("is-collapsed");
     target.textContent = collapsed2 ? "展开" : "收起";
     return;
@@ -20290,7 +19918,6 @@ function install() {
     });
     if (state.lectureScope) lectureCommand("snapshot");
   }
-  guardRecordGesture();
   document.addEventListener("click", onClick);
   window.addEventListener("online", () => {
     if (state.recordingLibrary) void refresh(false);
@@ -20309,7 +19936,7 @@ function install() {
   const root2 = document.querySelector("#daily-notes");
   if (root2 && state.recordingLibrary) ensureTab(root2);
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -20324,7 +19951,6 @@ var init_recording_library = __esm({
     init_state();
     init_daily_notes_state();
     init_toast();
-    init_workbench();
     init_recording_hooks();
     toast2 = (message2, ...args) => toast(recordingMessage(message2), ...args);
     WEEK3 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -20395,7 +20021,6 @@ var init_recording_library = __esm({
     FLUSH_WAIT_MS = 1500;
     onDevice = (item) => item.localOnly || item.localPending && item.version === 0;
     starting = false;
-    lastNavTap = -Infinity;
     CHOICE_CLOSE_MS = 15e3;
     choice = null;
     KIND_SAVED = {
@@ -24018,6 +23643,277 @@ var init_segmented = __esm({
   }
 });
 
+// web/ui/workbench.mjs
+function navigationLink(item, mobile = false) {
+  if (state.diaryPage && item.id === "ideas") item = diaryNav;
+  const compact2 = mobile && (recordingOpen() || recordingLibraryHooks().taking()) && { review: "复盘", todos: "待办", "ai-reports": "日报" }[item.id];
+  const selected = item.id === activeNavigation() && (!item.category || item.category === dailyNotesRouteCategory());
+  const query = item.id === "settings" ? "&amp;tab=workspace" : item.id === "review" ? "&amp;account=" + encodeURIComponent(item.account || state.account || "V字") : item.category ? "&amp;notes_category=" + item.category : "";
+  return `<a href="?page=${e(item.id)}${query}" data-nav="${e(item.id)}" ${item.category ? `data-notes-category="${item.category}"` : ""}
+title="${e(item.label)}"
+class="${mobile ? "mobile-nav-item" : "nav-item"}${selected ? " active" : ""}" aria-label="${e(item.label)}"
+${selected ? 'aria-current="page"' : ""}>${icon(item.icon, 18)}<span class="nav-label">${e(compact2 || item.label)}</span></a>`;
+}
+function mediaNavigation(mobile = false) {
+  const item = nav.find((entry) => entry.id === "review");
+  return navigationLink({ ...item, account: state.account || "V字" }, mobile);
+}
+function renderMediaTabs() {
+  return "";
+}
+function notesNavigation(mobile = false) {
+  return navigationLink({ id: "notes", icon: "edit", label: "碎碎念" }, mobile);
+}
+function libraryLink(mobile) {
+  if (!recordingOpen()) return "";
+  return `<button type="button" class="${mobile ? "mobile-nav-item" : "nav-item"} library-link"
+    data-rl-action="open-library"${state.recordingLibrary ? "" : " disabled"}>
+    <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true">
+      <path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
+    <span class="nav-label">录音库</span><i class="rl-new-dot" aria-hidden="true"></i></button>`;
+}
+function sidebarNavigation() {
+  return mediaNavigation() + nav.filter((item) => !mediaPages.has(item.id) && item.id !== "settings").map((item) => item.id === "notes" ? notesNavigation() : navigationLink(item) + (item.id === "ideas" ? libraryLink(false) : "")).join("");
+}
+function settingsNavigation() {
+  return navigationLink(nav.find((item) => item.id === "settings"));
+}
+function mobileItems() {
+  const items = nav.filter((item) => item.id !== "settings").map((item) => item.id === "review" ? mediaNavigation(true) : navigationLink(item, true));
+  if (recordingOpen()) items.splice(4, 0, libraryLink(true));
+  const clock5 = recordingLibraryHooks().navClock();
+  if (clock5 || recordingOpen() && phoneRecorder()) {
+    const label = clock5 ? `${clock5.status} ${clock5.time}，点按结束录音` : "开始录音";
+    items.splice(3, 0, `<button type="button" class="mobile-nav-item nav-record${clock5 ? " is-recording" : ""}"
+      data-rl-action="nav-record" aria-label="${e(label)}">${clock5 ? `<span class="nav-record-status">${e(clock5.status)}</span>` : ""}
+      ${icon("mic", 18)}<span class="nav-label">${clock5 ? e(clock5.time) : "录音"}</span></button>`);
+  }
+  return items.join("");
+}
+function mobileNavigation() {
+  return `<nav class="mobile-nav workbench-navigation" aria-label="切换模块">${mobileItems()}</nav>`;
+}
+function mobileSettingsMenu() {
+  return `<nav id="mobile-settings-menu" class="mobile-settings-menu" aria-label="设置菜单" hidden>
+${settingsNavigation()}${state.me?.publicBusiness ? "" : `<button class="btn text" data-action="logout">${icon("logout", 18)}退出登录</button>`}</nav>`;
+}
+function syncWorkbenchNavigation() {
+  const active6 = mediaPages.has(state.page);
+  for (const link of document.querySelectorAll("[data-nav=review]")) {
+    link.classList.toggle("active", active6);
+    if (active6) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  for (const menu2 of document.querySelectorAll(".notes-nav,.mobile-notes-nav")) {
+    menu2.open = state.page === "notes" && menu2.classList.contains("notes-nav");
+    menu2.classList.toggle("active", state.page === "notes");
+    syncMediaExpanded(menu2);
+  }
+  for (const link of document.querySelectorAll("[data-notes-category]")) {
+    const selected = state.page === "notes" && link.dataset.notesCategory === dailyNotesRouteCategory();
+    link.classList.toggle("active", selected);
+    if (selected) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  const mobile = document.querySelector(".mobile-media-nav");
+  if (mobile) {
+    mobile.open = false;
+    mobile.classList.toggle("active", active6);
+    syncMediaExpanded(mobile);
+  }
+}
+function closeMediaNavigation(target = null) {
+  for (const menu2 of document.querySelectorAll(".mobile-media-nav[open],.mobile-notes-nav[open]"))
+    if (!target || !menu2.contains(target)) {
+      menu2.open = false;
+      syncMediaExpanded(menu2);
+    }
+}
+function syncMediaExpanded(menu2) {
+  menu2?.querySelector?.("summary")?.setAttribute("aria-expanded", String(menu2.open));
+}
+function readSidebarWidth() {
+  if (sidebarPreference === void 0) {
+    const saved = Number(storage.get(sidebarWidthKey));
+    sidebarPreference = Number.isFinite(saved) && saved >= 88 && saved <= 420 ? saved : null;
+  }
+  return sidebarPreference;
+}
+function sidebarWidthLimits(viewport, shellWidth) {
+  if (viewport < 768) return null;
+  const min = viewport < 1200 ? 88 : 200;
+  return { min, max: Math.max(min, Math.min(420, Math.floor(shellWidth - (viewport < 1200 ? 420 : 540)))) };
+}
+function renderSidebarResizer() {
+  return '<div id="sidebar-resizer" class="sidebar-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整导航宽度" aria-controls="site-nav main" aria-valuemin="200" aria-valuemax="420" aria-valuenow="232" title="拖动调整导航宽度；方向键微调，Home / End 调到最小 / 最大"></div>';
+}
+function applySidebarWidth(value = readSidebarWidth(), persist = false) {
+  const shell = document.querySelector(".shell"), handle = document.querySelector("#sidebar-resizer");
+  if (!shell?.style?.setProperty || !handle || typeof window.innerWidth !== "number") return null;
+  const limits = sidebarWidthLimits(window.innerWidth, shell.clientWidth);
+  handle.hidden = !limits;
+  if (!limits) {
+    shell.style.removeProperty("--sidebar-w");
+    delete shell.dataset.sidebarExpanded;
+    return null;
+  }
+  const fallback = window.innerWidth < 1200 ? 88 : 232;
+  const width = Math.round(Math.max(limits.min, Math.min(limits.max, value ?? fallback)));
+  shell.style.setProperty("--sidebar-w", width + "px");
+  shell.dataset.sidebarExpanded = String(width >= 200);
+  for (const [name, number3] of Object.entries({ min: limits.min, max: limits.max, now: width }))
+    handle.setAttribute("aria-value" + name, String(number3));
+  handle.setAttribute("aria-valuetext", "导航宽度 " + width + " 像素");
+  if (persist) {
+    sidebarPreference = width;
+    storage.set(sidebarWidthKey, String(width));
+  }
+  return width;
+}
+function finishSidebarDrag(cancel = false) {
+  const drag = sidebarDrag;
+  if (!drag) return;
+  sidebarDrag = null;
+  if (cancel) {
+    sidebarPreference = drag.preference;
+    applySidebarWidth(drag.width);
+  } else applySidebarWidth(Number(drag.handle.getAttribute("aria-valuenow")), true);
+  drag.shell.classList.remove("sidebar-resizing");
+  if (drag.handle.hasPointerCapture?.(drag.pointer)) drag.handle.releasePointerCapture(drag.pointer);
+}
+function startSidebarDrag(event) {
+  const handle = event.target.closest?.("#sidebar-resizer");
+  if (!handle || event.button !== 0 || event.isPrimary === false || window.innerWidth < 768) return;
+  event.preventDefault();
+  finishSidebarDrag();
+  const shell = handle.closest(".shell");
+  sidebarDrag = {
+    handle,
+    shell,
+    pointer: event.pointerId,
+    x: event.clientX,
+    width: Number(handle.getAttribute("aria-valuenow")),
+    preference: readSidebarWidth()
+  };
+  shell.classList.add("sidebar-resizing");
+  handle.focus({ preventScroll: true });
+  handle.setPointerCapture(event.pointerId);
+}
+function moveSidebarDrag(event) {
+  if (!sidebarDrag || event.pointerId !== sidebarDrag.pointer) return;
+  event.preventDefault();
+  applySidebarWidth(sidebarDrag.width + event.clientX - sidebarDrag.x);
+}
+function keySidebarResize(event) {
+  if (sidebarDrag && event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    finishSidebarDrag(true);
+    return;
+  }
+  const handle = event.target.closest?.("#sidebar-resizer");
+  if (!handle || handle.hidden || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const current4 = Number(handle.getAttribute("aria-valuenow")), step = event.shiftKey ? 32 : 16;
+  const next = event.key === "Home" ? Number(handle.getAttribute("aria-valuemin")) : event.key === "End" ? Number(handle.getAttribute("aria-valuemax")) : current4 + (event.key === "ArrowRight" ? step : -step);
+  applySidebarWidth(next, true);
+}
+function setupSidebarResize() {
+  if (applySidebarWidth() === null && typeof window.innerWidth !== "number") return;
+  if (sidebarResizeEvents) return;
+  sidebarResizeEvents = true;
+  document.addEventListener("toggle", (event) => {
+    if (event.target.matches?.(".media-nav,.mobile-media-nav,.notes-nav,.mobile-notes-nav")) syncMediaExpanded(event.target);
+  }, true);
+  document.addEventListener("pointerdown", startSidebarDrag);
+  document.addEventListener("pointermove", moveSidebarDrag);
+  document.addEventListener("pointerup", (event) => {
+    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag();
+  });
+  document.addEventListener("pointercancel", (event) => {
+    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag(true);
+  });
+  document.addEventListener("lostpointercapture", (event) => {
+    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag();
+  });
+  document.addEventListener("keydown", keySidebarResize, true);
+  window.addEventListener("resize", () => {
+    finishSidebarDrag(true);
+    applySidebarWidth();
+    syncMobileViewport();
+  });
+}
+function keepMobileInputVisible() {
+  const field2 = document.activeElement, viewport = window.visualViewport;
+  if (!isMobileLayout() || !viewport || !field2?.matches?.('input,textarea,select,[contenteditable="true"]')) return;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== field2 || !field2.isConnected) return;
+    const rect = field2.getBoundingClientRect(), top = viewport.offsetTop || 0;
+    if (rect.bottom > top + viewport.height - 16 || rect.top < top + 12) field2.scrollIntoView?.({ block: "nearest" });
+  });
+}
+function syncMobileViewport() {
+  const root2 = document.documentElement;
+  if (!root2?.style?.setProperty) return;
+  if (!isMobileLayout()) {
+    for (const key of ["height", "top", "keyboard"]) root2.style.removeProperty("--mobile-viewport-" + key);
+    delete root2.dataset.mobileKeyboard;
+    return;
+  }
+  const viewport = window.visualViewport, height = viewport?.height || window.innerHeight, top = viewport?.offsetTop || 0;
+  if (!Number.isFinite(height) || height <= 0) return;
+  const editing = document.activeElement?.matches?.('input,textarea,select,[contenteditable="true"]');
+  const keyboard = editing ? Math.max(0, (window.innerHeight || height) - height - top) : 0;
+  root2.style.setProperty("--mobile-viewport-height", Math.round(height) + "px");
+  root2.style.setProperty("--mobile-viewport-top", Math.round(top) + "px");
+  root2.style.setProperty("--mobile-viewport-keyboard", Math.round(keyboard) + "px");
+  root2.dataset.mobileKeyboard = String(keyboard > 80);
+  keepMobileInputVisible();
+}
+function setupMobileViewport() {
+  syncMobileViewport();
+  if (mobileViewportEvents) return;
+  mobileViewportEvents = true;
+  window.visualViewport?.addEventListener("resize", syncMobileViewport);
+  window.visualViewport?.addEventListener("scroll", syncMobileViewport);
+  document.addEventListener("focusin", syncMobileViewport);
+  document.addEventListener("focusout", () => requestAnimationFrame(syncMobileViewport));
+}
+function paintMobileBuildInfo() {
+  const app = window.HaoduoyuApp;
+  const version2 = typeof app?.version === "string" ? app.version.trim() : "";
+  document.documentElement?.classList?.toggle("in-haoduoyu-app", Boolean(version2));
+  const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
+  if (!meta?.content || !meta.dataset?.beijing) return;
+  const time3 = meta.dataset.beijing;
+  const shortVersion = version2.match(/^\d+(?:\.\d+)+/)?.[0] || version2.split(/\s/)[0];
+  const appTime = typeof app?.buildTime === "string" ? app.buildTime : "";
+  const title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
+  const clock5 = time3.slice(5).replace("-", "-⁠").replace(" ", " ");
+  for (const label of document.querySelectorAll?.(".mobile-build-info") || []) {
+    const text = label.classList?.contains("settings-build-info") ? (version2 ? `App ${shortVersion} · ` : "") + `网站 ${meta.content} · 更新于 ${time3.slice(5)}` : version2 ? `${shortVersion} · ${clock5}` : `网站 ${meta.content} · ${clock5}`;
+    if (label.textContent !== text) label.textContent = text;
+    if (label.title !== title) label.title = title;
+  }
+}
+var mediaPages, sidebarWidthKey, sidebarPreference, sidebarDrag, sidebarResizeEvents, mobileViewportEvents;
+var init_workbench = __esm({
+  "web/ui/workbench.mjs"() {
+    init_constants();
+    init_dom();
+    init_state();
+    init_storage();
+    init_daily_notes_state();
+    init_router();
+    init_recording_hooks();
+    mediaPages = /* @__PURE__ */ new Set(["review"]);
+    sidebarWidthKey = "haoduoyu.workbench.sidebar-width.v1";
+    sidebarDrag = null, sidebarResizeEvents = false;
+    mobileViewportEvents = false;
+  }
+});
+
 // web/core/auto-sync.mjs
 function syncSteps(page, { readMarker: readMarker2, refresh: refresh2, editing, reads: reads3, markBehind, now, defer }) {
   async function apply() {
@@ -25868,10 +25764,10 @@ function scale(values, kind, top, bottom) {
   if (kind === "log") {
     const positive = values.filter((value) => value > 0);
     const floor = Math.floor(Math.log10(positive.length ? Math.min(...positive) : 1));
-    const low = values.includes(0) ? floor - 1 : floor, high = Math.max(low + 1, Math.log10(Math.max(1, ...values)) + 0.12);
+    const low = floor, high = Math.max(low + 1, Math.log10(Math.max(1, ...values)) + 0.12);
     return {
       y: (value) => bottom - (Math.log10(Math.max(value, 10 ** low)) - low) / (high - low) * height,
-      ticks: Array.from({ length: Math.floor(high) - low + 1 }, (_, index) => index === 0 && low < floor ? 0 : 10 ** (low + index))
+      ticks: Array.from({ length: Math.floor(high) - low + 1 }, (_, index) => 10 ** (low + index))
     };
   }
   const max = Math.max(5, Math.ceil(Math.max(...values) / 5) * 5);
@@ -25886,42 +25782,31 @@ function readout(point) {
   const when = point.timed ? reviewDateTime(point.published_at) : point.date;
   return `${when}《${point.title || "未命名"}》阅读 ${reads(point.reads)} · 点击率 ${percent2(point.ctr)}${point.verdict ? ` · ${point.verdict}` : ""}${point.provisional ? " · 不满 24 小时的数据，暂定" : ""}`;
 }
-function trendMarks(points, x, y, large = false) {
-  const order = { 爆: 2, 扑: 1 };
-  let targets = "", dots2 = "";
-  for (const point of [...points].sort((a, b) => (order[a.verdict] || 0) - (order[b.verdict] || 0))) {
-    const pos = `cx="${x(point)}" cy="${y(point)}%"`;
-    const detail = e(readout(point));
-    const attrs = `data-review-row="${e(point.id)}" data-trend-readout="${detail}"`;
-    targets += `<circle class="review-point-target" ${pos} r="20" ${attrs}/>`;
-    dots2 += `<circle class="review-trend-dot ${VERDICT_CLASS[point.verdict] || "unjudged"}${point.provisional ? " provisional" : ""}"
-      ${pos} r="${(point.verdict === "爆" ? 5.5 : 4.5) + (large ? 2 : 0)}" ${attrs}><title>${detail}</title></circle>`;
-  }
-  return targets + dots2;
-}
 function figure(result, { key, rolling, kind, title, hint: hint2, format, tick: tick2, height, threshold, daily = true }) {
   const plotted = result.series.filter((day11) => day11.position !== null);
   const points = result.points.filter((point) => point[key] !== null), curve = plotted.filter((day11) => day11[rolling] !== null);
   const head = `<div class="review-trend-figure-head"><h3>${e(title)}</h3><span class="review-note">${e(hint2)}</span></div>`;
   if (!points.length && !curve.length) return `<section class="review-trend-figure">${head}
     <p class="review-trend-empty" role="status">当前范围没有可绘制的有效数据。缺失值不补零。</p></section>`;
-  const top = 7, bottom = 89;
+  const top = 16, bottom = height - 30;
   const values = [...points.map((point) => point[key]), ...curve.map((day11) => day11[rolling]), ...known(threshold) ? [threshold] : []];
   const { y, ticks } = scale(values, kind, top, bottom), x = (position) => `${(position * 100).toFixed(2)}%`;
-  const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark).toFixed(2)}%" y2="${y(mark).toFixed(2)}%"/>
-    <text x="-8" y="${y(mark).toFixed(2)}%" dy="4" text-anchor="end">${e(tick2(mark))}</text>`).join("");
-  const days2 = dateLabels(result.series).map((day11) => `<text class="review-trend-date" x="${x(day11.position)}" y="97%" text-anchor="middle">${e(day11.date.slice(5))}</text>`).join("");
-  const hitLine = known(threshold) ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${y(threshold).toFixed(2)}%" y2="${y(threshold).toFixed(2)}%"/>` : "";
-  const hitLabel = known(threshold) ? `<text class="review-trend-threshold-label" x="100%" y="${y(threshold).toFixed(2)}%" dy="-6"
+  const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark).toFixed(2)}" y2="${y(mark).toFixed(2)}"/>
+    <text x="-8" y="${(y(mark) + 4).toFixed(2)}" text-anchor="end">${e(tick2(mark))}</text>`).join("");
+  const days2 = dateLabels(result.series).map((day11) => `<text x="${x(day11.position)}" y="${height - 8}" text-anchor="middle">${e(day11.date.slice(5))}</text>`).join("");
+  const hitLine = known(threshold) ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${y(threshold).toFixed(2)}" y2="${y(threshold).toFixed(2)}"/>` : "";
+  const hitLabel = known(threshold) ? `<text class="review-trend-threshold-label" x="100%" y="${(y(threshold) - 6).toFixed(2)}"
     text-anchor="end">爆款线 ${e(format(threshold))}</text>` : "";
-  const dots2 = trendMarks(points, (point) => x(point.position), (point) => y(point[key]).toFixed(2));
+  const order = { 爆: 2, 扑: 1 }, dots2 = [...points].sort((a, b) => (order[a.verdict] || 0) - (order[b.verdict] || 0)).map((point) => `<circle class="review-trend-dot ${VERDICT_CLASS[point.verdict] || "unjudged"}${point.provisional ? " provisional" : ""}"
+      cx="${x(point.position)}" cy="${y(point[key]).toFixed(2)}" r="${point.verdict === "爆" ? 5.5 : 4.5}"
+      data-review-row="${e(point.id)}" data-trend-readout="${e(readout(point))}"><title>${e(readout(point))}</title></circle>`).join("");
   let previous = null, lines = "";
   for (const day11 of plotted) {
     if (day11[rolling] === null) {
       previous = null;
       continue;
     }
-    const now = { x: x(day11.position), y: y(day11[rolling]).toFixed(2) + "%" };
+    const now = { x: x(day11.position), y: y(day11[rolling]).toFixed(2) };
     if (previous) lines += `<line class="review-trend-line" x1="${previous.x}" y1="${previous.y}" x2="${now.x}" y2="${now.y}"/>`;
     previous = now;
   }
@@ -25931,7 +25816,7 @@ function figure(result, { key, rolling, kind, title, hint: hint2, format, tick: 
   const curveLabel = latest2 ? `最新近 ${result.rolling.days} 天中位数 ${format(latest2[rolling])}` : "样本不足以画出走势线";
   return `<section class="review-trend-figure">${head}<div class="review-trend-chart"><svg height="${height}" role="img"
     aria-label="${e(title)}：${points.length} 篇文章按北京时间发布时间排列，${curveLabel}。${daily ? "逐日数字见下方表格。" : ""}"
-    >${grid}${hitLine}${lines}${hitLabel}${dots2}<g>${days2}</g></svg></div>
+    >${grid}${hitLine}${dots2}${lines}${hitLabel}${days2}</svg></div>
     <p class="review-trend-readout" data-trend-readout-target data-default="${e(resting)}">${e(resting)}</p></section>`;
 }
 function legend(result, { showLine = true } = {}) {
@@ -25942,41 +25827,53 @@ function legend(result, { showLine = true } = {}) {
 }
 function quadrantFigure(result) {
   const points = result.points.filter((point) => known(point.reads) && known(point.ctr));
-  const head = '<div class="review-trend-figure-head"><h3>本期每篇文章卡在哪</h3><span class="review-note">点按圆点查看文章详情</span></div>';
+  const head = '<div class="review-trend-figure-head"><h3>本期每篇文章卡在哪</h3><span class="review-note">横轴点击率、纵轴阅读；右上是爆款区，左下说明标题封面没人点</span></div>';
   if (!points.length) return `<section class="review-trend-figure review-quadrant-figure">${head}
     <p class="review-trend-empty" role="status">当前范围没有可绘制的有效数据。缺失值不补零。</p></section>`;
-  const height = 340, top = 6, bottom = 90;
+  const height = 270, top = 18, bottom = height - 34;
   const hitThreshold = result.thresholds?.hit;
   const ctrKpi = (result.kpis || []).find((tile) => tile.key === "median_ctr");
   const ctrLine = known(ctrKpi?.previous) ? ctrKpi.previous : known(result.summary.median_ctr) ? result.summary.median_ctr : null;
   const ctrLineLabel = known(ctrKpi?.previous) ? `上期点击率中位 ${percent2(ctrKpi.previous)}` : known(ctrLine) ? `本期点击率中位 ${percent2(ctrLine)}` : "";
-  const peak = Math.max(...points.map((point) => point.ctr), ctrLine ?? 0);
-  const ctrStep = [0.25, 0.5, 1, 2, 2.5, 3, 4, 5, 10, 15, 20, 25].find((step) => step * 4 >= peak) || Math.ceil(peak / 4);
-  const ctrMax = ctrStep * 4;
+  const ctrMax = Math.max(20, Math.ceil((Math.max(...points.map((point) => point.ctr), ctrLine ?? 0) + 2) / 5) * 5);
   const readValues = [...points.map((point) => point.reads), ...known(hitThreshold) ? [hitThreshold] : []];
   const { y, ticks } = scale(readValues, "log", top, bottom);
   const x = (value) => `${(Math.min(1, Math.max(0, value / ctrMax)) * 100).toFixed(2)}%`;
-  const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark)}%" y2="${y(mark)}%"/>
-    <text x="-8" y="${y(mark)}%" dy="4" text-anchor="end">${e(readsTick(mark))}</text>`).join("");
-  const xLabels = Array.from({ length: 5 }, (_, i) => `<line class="review-trend-grid" x1="${i * 25}%" x2="${i * 25}%" y1="${top}%" y2="${bottom}%"/>
-    <text x="${i * 25}%" y="98%" text-anchor="middle">${percentTick(i * ctrStep)}</text>`).join("");
+  const ctrStep = ctrMax <= 25 ? 5 : 10;
+  const ctrTicks = [];
+  for (let mark = 0; mark <= ctrMax; mark += ctrStep) ctrTicks.push(mark);
+  const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark).toFixed(2)}" y2="${y(mark).toFixed(2)}"/>
+    <text x="-8" y="${(y(mark) + 4).toFixed(2)}" text-anchor="end">${e(readsTick(mark))}</text>`).join("");
+  const xLabels = ctrTicks.map((mark, index) => {
+    const dense = ctrTicks.length > 6 && index % 2 === 1 && index < ctrTicks.length - 1;
+    return `<text${dense ? ' class="review-quad-dense-tick"' : ""} x="${x(mark)}" y="${height - 10}" text-anchor="middle">${e(percentTick(mark))}</text>`;
+  }).join("");
   const hitY = known(hitThreshold) ? y(hitThreshold) : null;
   const ctrPct = known(ctrLine) ? Math.min(100, Math.max(0, ctrLine / ctrMax * 100)) : null;
-  const zones = hitY !== null && ctrPct !== null ? `<rect class="review-quad-zone is-hot" x="${ctrPct.toFixed(2)}%" y="${top}%" width="${(100 - ctrPct).toFixed(2)}%" height="${Math.max(0, hitY - top).toFixed(2)}%"/>
-       <rect class="review-quad-zone is-cold" x="0%" y="${hitY.toFixed(2)}%" width="${ctrPct.toFixed(2)}%" height="${Math.max(0, bottom - hitY).toFixed(2)}%"/>` : "";
-  const hitLine = hitY !== null ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${hitY.toFixed(2)}%" y2="${hitY.toFixed(2)}%"/>` : "";
-  const vLine = ctrPct !== null ? `<line class="review-quad-ctr-line" x1="${ctrPct}%" x2="${ctrPct}%" y1="${top}%" y2="${bottom}%"/>` : "";
-  const dots2 = trendMarks(points, (point) => x(point.ctr), (point) => y(point.reads).toFixed(2), true);
+  const zones = hitY !== null && ctrPct !== null ? `<rect class="review-quad-zone is-hot" x="${ctrPct.toFixed(2)}%" y="${top}" width="${(100 - ctrPct).toFixed(2)}%" height="${Math.max(0, hitY - top).toFixed(2)}"/>
+       <rect class="review-quad-zone is-cold" x="0%" y="${hitY.toFixed(2)}" width="${ctrPct.toFixed(2)}%" height="${Math.max(0, bottom - hitY).toFixed(2)}"/>` : "";
+  const hitLine = hitY !== null ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${hitY.toFixed(2)}" y2="${hitY.toFixed(2)}"/>` : "";
+  const hitLabelAbove = hitY !== null && hitY - top >= 26;
+  const hitLabelY = hitY !== null ? hitLabelAbove ? hitY - 6 : hitY + 14 : top;
+  const hitLabel = hitY !== null ? `<text class="review-trend-threshold-label" x="100%" y="${hitLabelY.toFixed(2)}" text-anchor="end">爆款线 ${e(reads(hitThreshold))}</text>` : "";
+  const vLine = ctrPct !== null ? `<line class="review-quad-ctr-line" x1="${ctrPct.toFixed(2)}%" x2="${ctrPct.toFixed(2)}%" y1="${top}" y2="${bottom}"/>` : "";
+  const vLabelAnchor = ctrPct !== null && ctrPct > 72 ? "end" : "start";
+  const vLabelX = ctrPct !== null ? ctrPct > 72 ? Math.max(8, ctrPct - 1.2) : Math.min(92, ctrPct + 1.2) : 0;
+  const vLabel = ctrPct !== null ? `<text class="review-quad-ctr-label" x="${vLabelX.toFixed(2)}%" y="${top + 12}" text-anchor="${vLabelAnchor}">${e(ctrLineLabel)}</text>` : "";
+  const hotLabelY = hitY !== null ? hitLabelAbove && hitY - top < 48 ? top + 12 : Math.min(hitY - 22, top + 28) : top + 28;
+  const showHotCorner = hitY !== null && hitY - top >= 24 && ctrPct !== null && ctrPct <= 84;
+  const quadLabels = hitY !== null && ctrPct !== null ? `${showHotCorner ? `<text class="review-quad-label is-hot" x="99%" y="${Math.max(top + 12, hotLabelY).toFixed(2)}" text-anchor="end">标题好 · 推得动</text>` : ""}
+       <text class="review-quad-label is-cold" x="1%" y="${bottom - 8}">标题没人点</text>
+       <text class="review-quad-label" x="99%" y="${bottom - 8}" text-anchor="end">有人点 · 没推起来</text>` : "";
+  const order = { 爆: 2, 扑: 1 };
+  const dots2 = [...points].sort((a, b) => (order[a.verdict] || 0) - (order[b.verdict] || 0)).map((point) => `<circle class="review-trend-dot ${VERDICT_CLASS[point.verdict] || "unjudged"}${point.provisional ? " provisional" : ""}"
+      cx="${x(point.ctr)}" cy="${y(point.reads).toFixed(2)}" r="${point.verdict === "爆" ? 6.5 : 5}"
+      data-review-row="${e(point.id)}" data-trend-readout="${e(readout(point))}"><title>${e(readout(point))}</title></circle>`).join("");
   const best = [...points].sort((a, b) => b.reads - a.reads)[0];
   const resting = best ? `最高：${readout(best)}` : "";
-  return `<section class="review-trend-figure review-quadrant-figure">${head}
-    <div class="review-axis-key"><span>↑ 24 小时阅读量（对数刻度）</span><span>点击率 →</span></div>
-    <div class="review-trend-chart"><svg height="${height}" role="img"
+  return `<section class="review-trend-figure review-quadrant-figure">${head}<div class="review-trend-chart"><svg height="${height}" role="img"
     aria-label="本期每篇文章卡在哪：共 ${points.length} 篇有点击率与阅读数据的文章，横轴为点击率，纵轴为 24 小时阅读。"
-    >${zones}${grid}${xLabels}
-      <line class="review-trend-axis" x1="0" x2="0" y1="${top}%" y2="${bottom}%"/>
-      <line class="review-trend-axis" x1="0" x2="100%" y1="${bottom}%" y2="${bottom}%"/>
-      ${hitLine}${vLine}${dots2}</svg></div>
+    >${zones}${grid}${hitLine}${vLine}${quadLabels}${dots2}${hitLabel}${vLabel}${xLabels}</svg></div>
     ${quadrantGuides(hitY, hitThreshold, ctrPct, ctrLineLabel)}
     <p class="review-trend-readout" data-trend-readout-target data-default="${e(resting)}">${e(resting)}</p></section>`;
 }
@@ -27330,8 +27227,8 @@ function drawer(data2, rows2, vm2) {
   return `<div class="review-drawer-overlay"><button class="review-drawer-backdrop" type="button" data-review-action="close-article" tabindex="-1" aria-label="关闭文章详情"></button><aside class="review-drawer" role="dialog" aria-modal="true" aria-labelledby="review-detail-title" tabindex="-1"><div class="review-drawer-header"><span class="review-note">文章详情</span>${close}</div><div class="review-detail-heading"><span class="review-note">${publishBadge(row)} ${e(reviewPublishState(row) === "pending" ? reviewDateTime(row.draft_saved_at || row.created_at) || "入草稿时间未提供" : reviewDateTime(row.published_at) || "发布时间未提供")} · 上海时间</span><h2 id="review-detail-title">${e(row.title || "未命名文章")}</h2>${originalTitle}${reviewPublishState(row) === "pending" ? '<p class="review-note">这篇还在草稿箱，阅读和点击率不计入统计。发布后会更新这一行。</p>' : reviewPublishState(row) === "unmatched" ? '<p class="review-unmatched-note">这篇没能对上草稿箱里的同一篇，没有计入发文、阅读和点击率。</p>' : ""}<div class="review-detail-links">${tag(row.verdict)}${external(row.url, "查看原文 ↗")}</div></div>${renderTrafficCard(data2.snapshots, row.id)}` + (basis ? `<p class="review-verdict-basis"><strong>判定依据</strong> ${e(basis)}</p>` : "") + renderDetailPatterns(row, vm2.tags) + renderImitation(row, data2, vm2.account) + renderArticleRemarks(row, data2.notes) + legacyArticleRecord(row) + "</aside></div>";
 }
 function reviewAccountTabs(account2 = "V字") {
-  const current4 = REVIEW_ACCOUNTS.includes(account2) ? "" : `<small class="review-note">当前查看：${e(account2)}</small>`;
-  return `<div class="page-tabs segmented review-account-tabs" role="group" aria-label="切换账号">${REVIEW_ACCOUNTS.map((name) => `<button class="btn" type="button" data-review-account="${e(name)}" aria-pressed="${name === account2}">${e(name)}</button>`).join("")}</div>${current4}`;
+  const names = REVIEW_ACCOUNTS.includes(account2) ? REVIEW_ACCOUNTS : [...REVIEW_ACCOUNTS, account2];
+  return `<div class="page-tabs segmented review-account-tabs" role="group" aria-label="账号">${names.map((name) => `<button class="btn" type="button" data-review-account="${e(name)}" aria-pressed="${name === account2}">${e(name)}</button>`).join("")}</div>`;
 }
 function renderContentReview(account2 = "V字") {
   return '<section id="content-review" class="content-review" aria-label="内容复盘">' + reviewAccountTabs(account2) + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取内容复盘…</p></section>';
@@ -28338,7 +28235,6 @@ function paintContentReviewPage() {
   if (!node4) return;
   vm.ai = reviewAiView();
   const focused = document.activeElement;
-  const accountFocus = focused?.dataset?.reviewAccount;
   const aiSelection = focused?.dataset?.aiOnce;
   const search = focused?.matches("[data-review-search]") ? focused : null;
   const open = new Set([...node4.querySelectorAll("[data-review-keep-open][open]")].map((el3) => el3.dataset.reviewKeepOpen));
@@ -28352,10 +28248,6 @@ function paintContentReviewPage() {
   }
   for (const details of node4.querySelectorAll("[data-review-keep-open]")) {
     details.open = open.has(details.dataset.reviewKeepOpen);
-  }
-  if (accountFocus) {
-    const button3 = [...node4.querySelectorAll("[data-review-account]")].find((item) => item.dataset.reviewAccount === accountFocus);
-    button3?.focus({ preventScroll: true });
   }
   if (aiSelection) node4.querySelector(`[data-ai-once="${aiSelection}"]`)?.focus({ preventScroll: true });
   const nextSearch = search && node4.querySelector("[data-review-search]");
@@ -29083,9 +28975,9 @@ function renderShell() {
     renderPage();
     return;
   }
-  $("#app").innerHTML = `<div class="shell" data-session="${runtime.sessionEpoch}" data-user="${e(state.me.id)}"><aside id="site-nav" class="sidebar" aria-label="主要导航"><div class="sidebar-brand"><a href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}" class="brand" data-nav="review"><span class="brand-mark" aria-hidden="true"></span><span class="brand-title">好多鱼工作台</span></a><button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
+  $("#app").innerHTML = `<div class="shell" data-session="${runtime.sessionEpoch}" data-user="${e(state.me.id)}"><aside id="site-nav" class="sidebar" aria-label="主要导航"><div class="sidebar-brand"><a href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}" class="brand" data-nav="review"><span class="brand-mark">${icon("fish", 27)}</span><span class="brand-title">好多鱼工作台</span></a><button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
     "close"
-  )}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar"><span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
+  )}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div></aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar"><span class="mobile-brand">好多鱼工作台</span><span class="mobile-bar-meta"><small class="mobile-build-info"></small><small class="sync-status"></small></span>${focusChip()}<a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" aria-label="设置">${icon("settings", 20)}</a></header><main id="main" class="content" tabindex="-1">${mainContent()}</main>${mobileNavigation()}</div></div>`;
   paintMobileBuildInfo();
   paintSyncStatus();
   syncMenu();

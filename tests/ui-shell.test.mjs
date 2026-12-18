@@ -60,7 +60,7 @@ test('内容复盘的 V字 / Z极客 是页里的顶部标签：只换这一块�
  assert.equal(review.run('state.account'),'V字');
  assert.doesNotMatch(review.run('renderPageHeader()'),/review-account|<select|page-account-pill/);
  const first=review.run('renderContentReview(state.account)');
- assert.match(first,/class="page-tabs segmented review-account-tabs" role="group" aria-label="切换账号"/);
+ assert.match(first,/class="page-tabs segmented review-account-tabs" role="group" aria-label="账号"/);
  assert.match(first,/data-review-account="V字" aria-pressed="true">V字<\/button>/);
  assert.match(first,/data-review-account="Z极客" aria-pressed="false">Z极客<\/button>/);
  review.run('globalThis.__root={innerHTML:"",children:[],querySelector(){return null},querySelectorAll(){return []},classList:{contains(){return false}},contains(){return true}}');
@@ -109,8 +109,7 @@ test('内容复盘的 V字 / Z极客 是页里的顶部标签：只换这一块�
  review.run('switchReviewAccount("鱼见")');
  await new Promise(resolve=>setTimeout(resolve,20));
  assert.match(review.nodes.get('#content-review').innerHTML,/正在读取完整数据/);
- assert.match(review.nodes.get('#content-review').innerHTML,/当前查看：鱼见/);
- assert.equal(review.run('state.account'),'鱼见');
+ assert.match(review.nodes.get('#content-review').innerHTML,/data-review-account="鱼见" aria-pressed="true"/);
  const reports=client('?page=ai-reports');
  reports.run('readRoute();renderShell()');
  assert.doesNotMatch(reports.nodes.get('#app').innerHTML,/review-account|<select|page-account-pill/);
@@ -120,7 +119,6 @@ test('内容复盘的 V字 / Z极客 是页里的顶部标签：只换这一块�
  const extra=client('?page=review&account='+encodeURIComponent('鱼见'));
  extra.run('readRoute()');
  const tabs=extra.run('renderContentReview(state.account)');
- assert.match(tabs,/data-review-account="V字" aria-pressed="false"[\s\S]*data-review-account="Z极客" aria-pressed="false"[\s\S]*当前查看：鱼见/);
- assert.equal((tabs.match(/data-review-account=/g)||[]).length,2);
+ assert.match(tabs,/data-review-account="V字" aria-pressed="false"[\s\S]*data-review-account="Z极客" aria-pressed="false"[\s\S]*data-review-account="鱼见" aria-pressed="true"/);
 });
 

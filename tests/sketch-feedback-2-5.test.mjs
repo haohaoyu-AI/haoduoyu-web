@@ -68,14 +68,12 @@ test('第 3 条：内容复盘顶部账号切换与功能导航在排版和样�
   const html = renderContentReviewContent(data, {
     account: 'V字', now: '2026-12-17T02:00:00Z', filters: {}, secondary: 'articles', article: '', loading: false, error: '',
   });
-  assert.match(html, /class="page-tabs segmented review-account-tabs" role="group" aria-label="切换账号"/);
+  assert.match(html, /class="page-tabs segmented review-account-tabs" role="group" aria-label="账号"/);
   assert.match(html, /class="review-secondary-tabs" role="tablist" aria-label="内容复盘"/);
   assert.match(reviewCss, /#content-review\.review-list-fullscreen \.review-secondary-bar\s*\{[^}]*display:none/);
-  // 顶栏纵向分两层：账号切换只显示两个等宽选项与实心选中胶囊，功能导航改为底线标签栏
+  // 顶栏纵向分两层：账号切换带「账号」前缀与实心选中胶囊，功能导航改为底线标签栏
   assert.match(reviewCss, /#content-review \.review-secondary-bar:has\(> \.review-account-tabs\)\s*\{[^}]*flex-direction:column/);
-  assert.doesNotMatch(reviewCss, /\.review-account-tabs::before/);
-  assert.match(reviewCss, /\.review-account-tabs\.page-tabs\s*\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
-  assert.equal((html.match(/data-review-account=/g) || []).length, 2);
+  assert.match(reviewCss, /#content-review \.review-account-tabs::before\s*\{[^}]*content:"账号"/);
   assert.match(reviewCss, /#content-review \.review-secondary-tabs button\[aria-selected="true"\]\s*\{[^}]*border-bottom-color:var\(--color-primary\)/);
 });
 

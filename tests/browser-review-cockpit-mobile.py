@@ -99,7 +99,9 @@ def check_cockpit(page, current, width):
         assert current['bar']['height'] > 0, current['bar']
         expect(first_row.locator('.review-rank-reads')).to_be_visible()
         expect(first_row.locator('.review-rank-ctr')).to_be_visible()
-    expect(page.locator('.review-quadrant-guides')).to_be_visible()
+        expect(page.locator('.review-quadrant-guides')).to_be_visible()
+    else:
+        expect(page.locator('.review-quadrant-guides')).to_be_hidden()
     point = page.locator('.review-quadrant-figure .review-trend-dot').last
     if width < 600:
         point.tap()
