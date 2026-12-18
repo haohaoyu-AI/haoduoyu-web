@@ -89,7 +89,7 @@ test('没写进日记的旧录音单独一段：显示原文（够长又存过�
   // 存过整理版、编号对得上：显示小标题和要点，原文一个字不少折在「原文」里。
   const sum=diaryDay({date,today},{entries:[{id:'e',date,title:'',mark:'m',body}],recordings:[{...plain,voice_summary:summary}],warnings:[]});
   assert.match(sum,/<div class="dj-sum"><h4>散步<\/h4><ul><li>和朋友去公园<\/li><\/ul><\/div><details class="dj-orig"/);
-  assert.match(sum,/<summary>原文<\/summary><p>下午和朋友在公园散步第0句/);
+  assert.match(sum,/<summary>录音原文<\/summary><div class="dj-orig-body"><p>下午和朋友在公园散步第0句/);
   // 原文改过（编号对不上）就不挂旧的整理版。
   const moved=diaryDay({date,today},{entries:[],recordings:[{...plain,transcript:raw3+'补一句',voice_summary:summary}],warnings:[]});
   assert.doesNotMatch(moved,/dj-sum/);
