@@ -1,0 +1,59 @@
+name: Temporary GET only 436 published flags
+on:
+  push:
+    branches: [ops/verify-436-web189-320]
+permissions: {}
+concurrency:
+  group: haoduoyu-cloudflare-production
+  cancel-in-progress: false
+jobs:
+  inspect:
+    if: github.repository == 'haohaoyu-AI/haoduoyu-web' && github.run_attempt == 1 && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: cloudflare-production
+    steps:
+      - name: Verify published version and settings without emitting any binding values
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CF_WORKER: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+        run: |
+          node --input-type=module <<'READONLY'
+          const id='a3764b16-de0d-4814-b8ba-b2e6e1cde0cf',deployment='340cf986-13e8-4dd2-8ac6-08ad382e9843',commit='247fa7ae0ae1f3759fcf02ef71fd44b5d5935445',number=320;
+          const check=value=>{if(!value)throw Error()};
+          let stage='context';
+          try {
+            const {CF_TOKEN,CF_ACCOUNT,CF_WORKER}=process.env;
+            check(CF_TOKEN&&/^[0-9a-f]{32}$/.test(CF_ACCOUNT)&&CF_WORKER==='haoduoyu-prod');
+            const get=async path=>{
+              const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+CF_ACCOUNT+'/workers/scripts/haoduoyu-prod/'+path,
+                {method:'GET',redirect:'error',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+CF_TOKEN}});
+              check(r.ok);
+              const data=await r.json();
+              check(data.success===true&&data.result);
+              return data.result;
+            };
+            stage='deployment';
+            const active=(await get('deployments?per_page=1')).deployments[0];
+            check(active.id===deployment&&active.strategy==='percentage'&&active.versions.length===1&&
+              active.versions[0].version_id===id&&active.versions[0].percentage===100);
+            stage='latest';
+            check((await get('versions?page=1&per_page=1')).items[0].id===id);
+            stage='source';
+            const v=await get('versions/'+id);
+            check(v.id===id&&v.number===number&&v.annotations?.['workers/commit_sha']===commit);
+            stage='bindings';
+            for(const b of [v.resources.bindings,(await get('settings')).bindings]){
+              const map=new Map(b.map(x=>[x.name,x]));
+              check(map.size===b.length);
+              for(const name of ['LOGIN_REQUIRED','DIARY_PAGE','RECORDING_LIBRARY','DRIVE_ARCHIVE_PRIVATE_READ'])
+                check(map.get(name)?.type==='plain_text'&&map.get(name).text==='1');
+              for(const name of ['PUBLIC_BUSINESS_MODE','DRIVE_ARCHIVE_PUBLIC_READ'])check(!map.has(name));
+            }
+            stage='preview';
+            const p=await get('subdomain');
+            check(p.enabled===false&&p.previews_enabled===false);
+            console.log(JSON.stringify({id,number,deployment,commit,percent:100,latest:true,fourFlagsVerified:true,publicAbsent:true,previewsOff:true}));
+          }catch{console.error('check failed at '+stage);process.exitCode=1}
+          READONLY
