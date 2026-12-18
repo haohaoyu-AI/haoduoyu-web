@@ -34,10 +34,10 @@ var init_storage = __esm({
 
 // web/core/skin.mjs
 function paintSkin(doc, skin) {
-  const root3 = doc?.documentElement;
-  if (!root3?.dataset) return;
-  if (skin === "warm") delete root3.dataset.skin;
-  else root3.dataset.skin = skin;
+  const root2 = doc?.documentElement;
+  if (!root2?.dataset) return;
+  if (skin === "warm") delete root2.dataset.skin;
+  else root2.dataset.skin = skin;
 }
 function applySkin(value) {
   currentSkin = Object.hasOwn(skins, value) ? value : "sketch";
@@ -93,8 +93,8 @@ function setSortButton(button3, order) {
 var $, $$, e, icons, icon, tipAttrs, sortLabel, sortButton;
 var init_dom = __esm({
   "web/core/dom.mjs"() {
-    $ = (q, root3 = document) => root3.querySelector(q);
-    $$ = (q, root3 = document) => [...root3.querySelectorAll(q)];
+    $ = (q, root2 = document) => root2.querySelector(q);
+    $$ = (q, root2 = document) => [...root2.querySelectorAll(q)];
     e = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
     icons = {
       diary: '<path d="M6 3.5h10.5A1.5 1.5 0 0 1 18 5v15.5H7.5A1.5 1.5 0 0 1 6 19z"/><path d="M6 17h12M9.5 7.5h5M9.5 11h5"/>',
@@ -482,7 +482,7 @@ var init_format = __esm({
       }
       return raw || {};
     };
-    accountLabel = (account3) => `${platforms[account3.platform] || account3.platform} · ${account3.name}`;
+    accountLabel = (account2) => `${platforms[account2.platform] || account2.platform} · ${account2.name}`;
     accountName = (id2) => {
       const a = state.accounts.find((a2) => a2.id === id2);
       return a ? accountLabel(a) : "未找到账号";
@@ -1788,7 +1788,7 @@ async function readOnlySnapshot({ db, scope, route: route2, getScope, getGenerat
       if (!rows2.some((row) => row.entity_id === expected.entity_id && row.server)) throw missing();
     }
     const active6 = rows2.filter((row) => row.dirty || !row.remote_missing).map((row) => route2.source === "note_entry" && row.dirty ? row.local : row.server).filter((row) => row && !row.deleted && !row.deleted_at);
-    let data3;
+    let data2;
     if (route2.kind === "reminders") {
       const items = active6.filter((row) => row.date === route2.date).map((row) => {
         if (typeof row.summary !== "string" || !Number.isFinite(Date.parse(row.updated_at))) throw missing();
@@ -1801,13 +1801,13 @@ async function readOnlySnapshot({ db, scope, route: route2, getScope, getGenerat
           updated_at: row.updated_at
         };
       });
-      data3 = { date: route2.date, can_edit: false, items, snapshot_complete: true };
+      data2 = { date: route2.date, can_edit: false, items, snapshot_complete: true };
     } else {
       const dates = [...new Set(active6.filter((row) => row.category === route2.category && day(row.date) && (route2.source !== "legacy" || typeof row.text === "string" && row.text !== "") && (!route2.before || row.date < route2.before)).map((row) => row.date))].sort().reverse();
       const selected = dates.slice(0, route2.size), has_more = dates.length > route2.size;
-      data3 = { dates: selected, has_more, next_before: has_more ? selected.at(-1) : null, snapshot_complete: true };
+      data2 = { dates: selected, has_more, next_before: has_more ? selected.at(-1) : null, snapshot_complete: true };
     }
-    return { data: data3, saved_at: snapshot.value.verified_at || null };
+    return { data: data2, saved_at: snapshot.value.verified_at || null };
   });
   if (scope !== getScope() || generation !== getGeneration()) throw missing();
   return result;
@@ -1999,8 +1999,8 @@ function writingMethods(context) {
   async function write2(path, route2, value, { baseline } = {}) {
     route2 ||= noteReadRoute(path);
     if (!route2) throw missing2();
-    const owner3 = capture(), data3 = checkedResponse(route2, value, context.labelsV1);
-    const incoming = route2.kind === "note_entry" ? [data3] : data3.entries;
+    const owner3 = capture(), data2 = checkedResponse(route2, value, context.labelsV1);
+    const incoming = route2.kind === "note_entry" ? [data2] : data2.entries;
     await db.transaction(["entities", "meta"], "readwrite", async (tx) => {
       owner3.active();
       const rows2 = await tx.getAll("entities");
@@ -2038,8 +2038,8 @@ function writingMethods(context) {
           window_exclusion: null
         });
       }
-      await tx.put("meta", { key: entityKey(owner3.scope, "get:" + path), scope: owner3.scope, path, data: data3, saved_at: now() });
-      await tx.put("meta", { key: capabilityKey(owner3.scope), scope: owner3.scope, can_edit: data3.can_edit, verified_at: now() });
+      await tx.put("meta", { key: entityKey(owner3.scope, "get:" + path), scope: owner3.scope, path, data: data2, saved_at: now() });
+      await tx.put("meta", { key: capabilityKey(owner3.scope), scope: owner3.scope, can_edit: data2.can_edit, verified_at: now() });
       owner3.active();
     });
     owner3.active();
@@ -2190,7 +2190,7 @@ async function legacySnapshot(db, owner3, route2) {
     const row = !entity?.remote_missing && (!snapshot.value.partial || matchesSnapshotEntity(represented, entity, route2.date)) && entity?.server;
     if (!row && snapshot.value.index.entities?.some((value) => value.entity_id === "legacy-" + route2.category + ":" + route2.date)) throw missing3();
     if (row && (!Number.isSafeInteger(row.version) || row.version < 1 || !row.deleted_at && typeof row.text !== "string")) throw missing3();
-    const data3 = {
+    const data2 = {
       date: route2.date,
       text: row?.text || "",
       version: row?.version || 0,
@@ -2199,7 +2199,7 @@ async function legacySnapshot(db, owner3, route2) {
       can_edit: false,
       snapshot_complete: true
     };
-    return { data: data3, saved_at: snapshot.value.verified_at || null };
+    return { data: data2, saved_at: snapshot.value.verified_at || null };
   });
 }
 async function todoSnapshot(db, owner3, route2, now) {
@@ -2213,7 +2213,7 @@ async function todoSnapshot(db, owner3, route2, now) {
       if (!entity?.server || entity.remote_missing || entity.snapshot_hash !== expected.content_hash || entity.server.date !== route2.date || entity.server.deleted_at || snapshot.value.partial && !matchesSnapshotEntity(expected, entity, route2.date)) throw missing3();
       return { ...entity.server, id: entity.server.id || entity.server.source_id, completed: Boolean(entity.server.completed) };
     });
-    const data3 = {
+    const data2 = {
       date: route2.date,
       today: new Date(now() + 8 * 36e5).toISOString().slice(0, 10),
       completed_mode: "strike",
@@ -2221,7 +2221,7 @@ async function todoSnapshot(db, owner3, route2, now) {
       items,
       snapshot_complete: true
     };
-    return { data: overlay(data3, route2, rows2, true), saved_at: snapshot.value.verified_at || null };
+    return { data: overlay(data2, route2, rows2, true), saved_at: snapshot.value.verified_at || null };
   });
 }
 async function undatedSnapshot(db, owner3, route2) {
@@ -2265,7 +2265,7 @@ function createOfflineCache({ db, getScope, now = Date.now, getGeneration = () =
     const route2 = offlineReadRoute(path);
     if (!route2) return value;
     if (["note_entries", "note_entry"].includes(route2.kind)) return notes2.write(path, route2, value, { baseline });
-    const owner3 = scope(), generation = getGeneration(), data3 = checkedResponse2(route2, value), key = entityKey(owner3, "get:" + path);
+    const owner3 = scope(), generation = getGeneration(), data2 = checkedResponse2(route2, value), key = entityKey(owner3, "get:" + path);
     const active6 = () => {
       if (scope() !== owner3 || getGeneration() !== generation)
         throw Object.assign(new Error("身份范围已变化，本次读取未保存。"), { code: "OFFLINE_SCOPE_CHANGED" });
@@ -2275,17 +2275,17 @@ function createOfflineCache({ db, getScope, now = Date.now, getGeneration = () =
       const rows2 = await tx.getAll("entities");
       if (baseline !== void 0 && baseline !== serverFence2(rows2, route2, owner3))
         throw Object.assign(new Error("本机刚同步了新版本，请重新读取完整列表。"), { code: "OFFLINE_CACHE_CHANGED" });
-      await tx.put("meta", { key, scope: owner3, path, data: data3, saved_at: now() });
+      await tx.put("meta", { key, scope: owner3, path, data: data2, saved_at: now() });
       if (!["todo", "template", "unscheduled_todo"].includes(route2.kind)) {
         active6();
         return;
       }
-      const found = new Set(data3.items.map((row) => row.id));
+      const found = new Set(data2.items.map((row) => row.id));
       for (const old of rows2) {
         if (old.scope === owner3 && belongs(old, route2) && !found.has(offlineValue(old).id))
           await tx.put("entities", { ...old, remote_missing: true });
       }
-      for (const row of data3.items) {
+      for (const row of data2.items) {
         const entity_id = route2.kind + ":" + row.id, storageKey = entityKey(owner3, entity_id);
         const old = await tx.get("entities", storageKey);
         if (old?.server?.version > row.version)
@@ -2304,7 +2304,7 @@ function createOfflineCache({ db, getScope, now = Date.now, getGeneration = () =
       }
       active6();
     });
-    const result = overlay(route2.kind === "accounts" ? value : data3, route2, await entities(owner3), true);
+    const result = overlay(route2.kind === "accounts" ? value : data2, route2, await entities(owner3), true);
     active6();
     return result;
   }
@@ -2330,7 +2330,7 @@ function createOfflineCache({ db, getScope, now = Date.now, getGeneration = () =
     if (!cached || cached.data === void 0) {
       const local = ["todo", "unscheduled_todo"].includes(route2.kind) ? (await entities(owner3)).filter((row) => row.dirty && belongs(row, route2)) : [];
       if (!local.length) throw missing3();
-      const data3 = route2.kind === "todo" ? {
+      const data2 = route2.kind === "todo" ? {
         date: route2.date,
         today: new Date(now() + 8 * 36e5).toISOString().slice(0, 10),
         completed_mode: "strike",
@@ -2339,7 +2339,7 @@ function createOfflineCache({ db, getScope, now = Date.now, getGeneration = () =
         offline_partial: true
       } : { items: [], offline_partial: true };
       if (scope() !== owner3 || getGeneration() !== generation) throw missing3();
-      return { data: overlay(data3, route2, local, false), saved_at: null };
+      return { data: overlay(data2, route2, local, false), saved_at: null };
     }
     const result = route2.kind === "legacy" ? { ...clone(cached.data), can_edit: false } : route2.kind === "dates" ? { ...clone(cached.data), snapshot_complete: false, offline_partial: true } : overlay(clone(cached.data), route2, await entities(owner3), false);
     if (scope() !== owner3 || getGeneration() !== generation) throw missing3();
@@ -3427,8 +3427,8 @@ function storageMethods(context) {
       throw new Error("Offline edits must use the preceding local version");
     }
     const sequenceKey = entityKey(input.scope, "outbox-sequence");
-    const sequence5 = (await tx.get("meta", sequenceKey))?.value || 0;
-    operation2.seq = sequence5 + 1;
+    const sequence4 = (await tx.get("meta", sequenceKey))?.value || 0;
+    operation2.seq = sequence4 + 1;
     const key = entityKey(input.scope, operation2.entity_id), old = await tx.get("entities", key);
     await noteCapacity(tx, operation2, old);
     const visible3 = old?.dirty ? old.local : old?.server || operation2.base;
@@ -3897,12 +3897,12 @@ async function detailFor(value, date2, index, limits, readBudget, version2) {
   }));
   return records;
 }
-async function snapshotRecords(data3, entities, readBudget, version2 = 2) {
+async function snapshotRecords(data2, entities, readBudget, version2 = 2) {
   const selected = version2 === 2 ? v2Collections : collections;
-  requireValue(object2(data3) && Object.keys(data3).sort().join(",") === [...selected].sort().join(","));
+  requireValue(object2(data2) && Object.keys(data2).sort().join(",") === [...selected].sort().join(","));
   const expected = new Map(entities.map((row) => [row.entity_id, row])), records = [];
   for (const name of selected) {
-    const rows2 = data3[name];
+    const rows2 = data2[name];
     requireValue(Array.isArray(rows2));
     let previous = "";
     for (const row of rows2) {
@@ -4537,12 +4537,12 @@ function createReadingActions(context) {
   const { page, emit: emit2, stopTimer, adopt, schedule } = context;
   const { load: load2 } = context.options;
   async function read2(date2) {
-    const item = page(date2), sequence5 = ++item.sequence, writeEpoch = item.writeEpoch;
+    const item = page(date2), sequence4 = ++item.sequence, writeEpoch = item.writeEpoch;
     item.loading = true;
     emit2();
     try {
       const value = checkedPage(await load2(date2), date2);
-      if (context.disposed || sequence5 !== item.sequence) return;
+      if (context.disposed || sequence4 !== item.sequence) return;
       if (item.pending || writeEpoch !== item.writeEpoch) return;
       if (["conflict", "unknown"].includes(item.phase)) {
         item.remote = value;
@@ -4558,12 +4558,12 @@ function createReadingActions(context) {
         item.error = "";
       }
     } catch (error2) {
-      if (!context.disposed && sequence5 === item.sequence) {
+      if (!context.disposed && sequence4 === item.sequence) {
         item.error = error2.message;
         if (!["conflict", "unknown"].includes(item.phase)) item.phase = "error";
       }
     } finally {
-      if (!context.disposed && sequence5 === item.sequence) {
+      if (!context.disposed && sequence4 === item.sequence) {
         item.loading = false;
         emit2();
         schedule(item);
@@ -5104,9 +5104,9 @@ async function verifiedAncestors(actor, source, rows2) {
 async function recoveryCandidates(rows2, keep, actor) {
   const key = (row) => JSON.stringify([row.category, row.date, row.id]);
   const confirmed2 = /* @__PURE__ */ new Map(), sources = /* @__PURE__ */ new Map();
-  for (const [index, { data: data3, saved_at, confirmed_put }] of rows2.entries()) {
+  for (const [index, { data: data2, saved_at, confirmed_put }] of rows2.entries()) {
     if (keep[index]) continue;
-    const id2 = key(data3), latest2 = confirmed2.get(id2);
+    const id2 = key(data2), latest2 = confirmed2.get(id2);
     if (confirmed_put.source_stamp !== void 0) {
       if (!sources.has(id2)) sources.set(id2, /* @__PURE__ */ new Set());
       sources.get(id2).add(confirmed_put.source_stamp);
@@ -5114,17 +5114,17 @@ async function recoveryCandidates(rows2, keep, actor) {
       continue;
     }
     if (!Number.isSafeInteger(saved_at)) continue;
-    if (!latest2 || latest2.saveId === data3.pending.saveId)
-      confirmed2.set(id2, { saved_at, saveId: data3.pending.saveId, version: data3.pending.version });
+    if (!latest2 || latest2.saveId === data2.pending.saveId)
+      confirmed2.set(id2, { saved_at, saveId: data2.pending.saveId, version: data2.pending.version });
   }
   const visible3 = await Promise.all(rows2.map(async (row, index) => {
-    const { data: data3, saved_at } = row;
+    const { data: data2, saved_at } = row;
     if (!keep[index]) return false;
-    if (!data3 || data3.localBacked || data3.localQueued || data3.deleted || data3.remote || !Number.isSafeInteger(saved_at)) return true;
-    const continuation = pendingContinuation(data3);
-    if (!continuation && !eligible(data3)) return true;
-    const links = sources.get(key(data3));
-    if (links && data3.labelKnown === true && data3.localVersion === data3.version) {
+    if (!data2 || data2.localBacked || data2.localQueued || data2.deleted || data2.remote || !Number.isSafeInteger(saved_at)) return true;
+    const continuation = pendingContinuation(data2);
+    if (!continuation && !eligible(data2)) return true;
+    const links = sources.get(key(data2));
+    if (links && data2.labelKnown === true && data2.localVersion === data2.version) {
       try {
         if (links.has(await sourceStamp(actor, row))) return false;
       } catch {
@@ -5132,8 +5132,8 @@ async function recoveryCandidates(rows2, keep, actor) {
       }
     }
     if (continuation) return true;
-    const saved = confirmed2.get(key(data3));
-    return !saved || saved_at >= saved.saved_at || data3.version > saved.version;
+    const saved = confirmed2.get(key(data2));
+    return !saved || saved_at >= saved.saved_at || data2.version > saved.version;
   }));
   return rows2.filter((row, index) => visible3[index]);
 }
@@ -5203,8 +5203,8 @@ async function discardUnsentDraft({ db, getScope, getGeneration }, raw) {
   await db.transaction(["meta"], "readwrite", async (tx) => {
     active6();
     for (const stored of await tx.getAll("meta")) {
-      const data3 = stored.data;
-      if (stored.scope !== owner3 || stored.draft_kind !== "note_entry" || !data3 || !eligible(data3) || data3.version !== 0 || (data3.localVersion || 0) !== 0 || data3.id !== row.id || data3.category !== row.category || data3.date !== row.date || data3.draft !== row.draft || JSON.stringify([...data3.labels].sort()) !== JSON.stringify([...row.labels].sort())) continue;
+      const data2 = stored.data;
+      if (stored.scope !== owner3 || stored.draft_kind !== "note_entry" || !data2 || !eligible(data2) || data2.version !== 0 || (data2.localVersion || 0) !== 0 || data2.id !== row.id || data2.category !== row.category || data2.date !== row.date || data2.draft !== row.draft || JSON.stringify([...data2.labels].sort()) !== JSON.stringify([...row.labels].sort())) continue;
       await tx.delete("meta", stored.key);
     }
     const key = entityKey(owner3, "deleted-note-proof:" + digest3);
@@ -5266,8 +5266,8 @@ async function rewriteSnapshots({ db, getScope, getGeneration }, snapshots, chan
       if (snapshot?.scope !== owner3 || !["legacy", "note_entry"].includes(snapshot.draft_kind)) continue;
       const current4 = await tx.get("meta", snapshot.key);
       if (!current4 || JSON.stringify(current4) !== JSON.stringify(snapshot)) continue;
-      const data3 = change3(current4.data);
-      if (data3) await tx.put("meta", { ...current4, data: safeDraft(data3) });
+      const data2 = change3(current4.data);
+      if (data2) await tx.put("meta", { ...current4, data: safeDraft(data2) });
       else await tx.delete("meta", snapshot.key);
       done3++;
     }
@@ -5666,14 +5666,14 @@ function memoReads(context) {
         return document2;
       }
       const values = (kind) => entities.filter((row) => row.entity_id.startsWith(kind === "groups" ? "memo-group:" : "memo-note:")).map((row) => memoDocument(row, records, canEdit, true)).filter(Boolean).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
-      const data3 = {
+      const data2 = {
         groups: values("groups"),
         notes: values("notes"),
         can_edit: canEdit,
         ...cap?.draft_scope ? { draft_scope: cap.draft_scope } : {}
       };
       guard.check();
-      return data3;
+      return data2;
     });
     guard.check();
     return result;
@@ -6201,14 +6201,14 @@ function identityActions(context) {
 function stateActions(context) {
   const { state: state2, outbox: outbox2, emit: emit2, online } = context;
   async function refresh2() {
-    const sequence5 = context.refreshSequence = (context.refreshSequence || 0) + 1;
+    const sequence4 = context.refreshSequence = (context.refreshSequence || 0) + 1;
     if (!state2.scope) {
       emit2();
       return { ...state2 };
     }
     const owner3 = state2.scope, generation = context.generation;
     const [pending, conflicts] = await Promise.all([outbox2.list(owner3), outbox2.conflicts.list(owner3)]);
-    if (sequence5 !== context.refreshSequence || owner3 !== state2.scope || generation !== context.generation) return { ...state2 };
+    if (sequence4 !== context.refreshSequence || owner3 !== state2.scope || generation !== context.generation) return { ...state2 };
     state2.pending = pending.length;
     state2.conflicts = conflicts.length;
     state2.online = online() && state2.online;
@@ -6466,9 +6466,9 @@ async function readCachedOffline(context, path, guard) {
   const kind = offlineReadRoute(path).kind;
   if (kind === "overview") state2.cachedAt = cached.saved_at;
   if (kind === "todo") state2.partial = cached.data.offline_partial === true;
-  const data3 = ["legacy", ...!features.notes ? ["note_entries", "note_entry"] : [], "memos", "memo_note"].includes(kind) ? { ...cached.data, can_edit: false, ...Array.isArray(cached.data.entries) ? { entries: cached.data.entries.map((entry) => ({ ...entry, can_edit: false })) } : {} } : cached.data;
+  const data2 = ["legacy", ...!features.notes ? ["note_entries", "note_entry"] : [], "memos", "memo_note"].includes(kind) ? { ...cached.data, can_edit: false, ...Array.isArray(cached.data.entries) ? { entries: cached.data.entries.map((entry) => ({ ...entry, can_edit: false })) } : {} } : cached.data;
   await context.refresh();
-  return answeredFromPhone(data3);
+  return answeredFromPhone(data2);
 }
 function phoneStock(context, path) {
   const memo2 = context.features.memos && memoRoute(path);
@@ -7365,13 +7365,13 @@ function chips(name, options3, selected) {
   return options3.map(([value, label]) => `<button class="btn small${value === selected ? " is-on" : ""}" type="button" data-action="focus-pick" data-field="${name}" data-value="${e(value ?? "")}" aria-pressed="${value === selected}">${e(label)}</button>`).join("");
 }
 function paintFocusPanel() {
-  const root3 = $("#focus-panel");
-  if (!root3) return;
+  const root2 = $("#focus-panel");
+  if (!root2) return;
   const s = focus.session, busy4 = focus.busy ? "disabled" : "";
   if (s) {
     const left = remaining(), paused = s.status === "paused", over = left !== null && left <= 0;
     const big = left !== null ? clock(Math.max(0, left)) : clock(elapsed());
-    root3.innerHTML = `<div class="focus-now${paused ? " is-paused" : ""}">
+    root2.innerHTML = `<div class="focus-now${paused ? " is-paused" : ""}">
 <p class="focus-now-state" aria-live="polite">${over ? "时间到了" : paused ? "已暂停" : "专注中"}</p>
 <p class="focus-now-clock" data-focus-clock>${big}</p>
 <p class="focus-now-meta">${left !== null ? `计划 ${formatDuration(s.planned_seconds)} · ` : ""}已专注 <span data-focus-elapsed>${formatDuration(elapsed())}</span></p>
@@ -7380,39 +7380,39 @@ ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}
 <div class="focus-actions">${paused ? `<button class="btn primary" type="button" data-action="focus-resume" ${busy4}>继续</button>` : `<button class="btn" type="button" data-action="focus-pause" ${busy4}>暂停</button>`}
 <button class="btn${paused ? "" : " primary"}" type="button" data-action="focus-finish" ${busy4}>结束</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
-    applyBarHeights(root3);
+    applyBarHeights(root2);
     return;
   }
-  root3.innerHTML = `<div class="focus-start">
+  root2.innerHTML = `<div class="focus-start">
 ${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.text)}${draft.todo.seconds ? `<small>已累计 ${formatDuration(draft.todo.seconds)}</small>` : ""}</p>` : ""}
 <div class="focus-field"><span class="focus-field-label sr-only">时长</span><div class="focus-chips">
 ${chips("minutes", DURATIONS.map((n) => [String(n), n ? n + " 分钟" : "不限时"]), String(draft.minutes))}</div></div>
 <div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy4}>${icon("timer", 17)}开始专注</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
-  applyBarHeights(root3);
+  applyBarHeights(root2);
 }
 function statsBlock() {
-  const { period, data: data3, error: error2 } = focus.stats;
+  const { period, data: data2, error: error2 } = focus.stats;
   const tabs = [["week", "本周"], ["month", "本月"]].map(([value, label]) => `<button class="btn small${value === period ? " is-on" : ""}" type="button" data-action="focus-stats-period" data-period="${value}" aria-pressed="${value === period}">${label}</button>`).join("");
-  const ready = data3 && data3.period === period;
-  const body4 = ready ? `<p class="focus-stats-sum">${period === "week" ? "本周" : "本月"}合计 <b>${e(formatDuration(data3.total_seconds))}</b></p>${bars(data3)}` : `<p class="muted focus-stats-sum${error2 ? "" : " hdy-wait"}">${error2 ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>`;
+  const ready = data2 && data2.period === period;
+  const body4 = ready ? `<p class="focus-stats-sum">${period === "week" ? "本周" : "本月"}合计 <b>${e(formatDuration(data2.total_seconds))}</b></p>${bars(data2)}` : `<p class="muted focus-stats-sum${error2 ? "" : " hdy-wait"}">${error2 ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>`;
   return `<section class="focus-stats" aria-label="专注统计"><p class="focus-stats-label">今天合计</p>
 <p class="focus-stats-today" data-focus-today>${e(formatDuration(todayTotal()))}</p>
 <div class="focus-chips focus-stats-tabs" role="group" aria-label="统计范围">${tabs}</div>${body4}
 </section>`;
 }
-function bars(data3) {
-  const days2 = Array.isArray(data3.days) ? data3.days : [];
+function bars(data2) {
+  const days2 = Array.isArray(data2.days) ? data2.days : [];
   if (!days2.length) return "";
   const max = Math.max(...days2.map((day11) => day11.seconds), 1800), today2 = bjtDate();
   const cells = days2.map((day11) => {
-    const name = data3.period === "week" ? WEEK[((/* @__PURE__ */ new Date(day11.date + "T00:00:00Z")).getUTCDay() + 6) % 7] : String(+day11.date.slice(8, 10));
+    const name = data2.period === "week" ? WEEK[((/* @__PURE__ */ new Date(day11.date + "T00:00:00Z")).getUTCDay() + 6) % 7] : String(+day11.date.slice(8, 10));
     return `<div class="focus-bar${day11.date === today2 ? " is-today" : ""}" title="${e(day11.date)} ${e(formatDuration(day11.seconds))}"><span class="focus-bar-fill" data-focus-pct="${Math.round(day11.seconds / max * 100)}"></span><small>${e(name)}</small></div>`;
   }).join("");
-  return `<div class="focus-bars is-${data3.period}" role="img" aria-label="每天专注时长">${cells}</div>`;
+  return `<div class="focus-bars is-${data2.period}" role="img" aria-label="每天专注时长">${cells}</div>`;
 }
-function applyBarHeights(root3) {
-  for (const node4 of root3.querySelectorAll("[data-focus-pct]")) {
+function applyBarHeights(root2) {
+  for (const node4 of root2.querySelectorAll("[data-focus-pct]")) {
     const pct2 = Number(node4.dataset.focusPct);
     node4.style.setProperty("--h", Number.isFinite(pct2) ? Math.min(100, Math.max(0, pct2)) + "%" : "0%");
   }
@@ -7421,9 +7421,9 @@ async function loadFocusStats() {
   if (!state.me || !$("#focus-panel")) return;
   const stats2 = focus.stats, seq = ++stats2.seq, period = stats2.period;
   try {
-    const data3 = await api("/focus/summary?" + new URLSearchParams({ period, date: bjtDate() }));
+    const data2 = await api("/focus/summary?" + new URLSearchParams({ period, date: bjtDate() }));
     if (seq !== stats2.seq) return;
-    stats2.data = { ...data3, period };
+    stats2.data = { ...data2, period };
     stats2.error = false;
   } catch {
     if (seq === stats2.seq) stats2.error = true;
@@ -7841,8 +7841,8 @@ async function commandCandidates(dayItems = []) {
   const today2 = dayItems.filter((row) => !row.deleted_at && !row.completed).map((row) => ({ row, item: { id: row.id, text: row.text, where: "today", date: row.date } }));
   let future = [];
   try {
-    const data3 = await api("/unscheduled-todos", { patient: true });
-    future = (data3.items || []).filter((row) => !row.deleted_at && !row.deleted && !row.completed).map((row) => ({ row, item: { id: row.id, text: row.text, where: "future", ...row.period ? { period: row.period } : {} } }));
+    const data2 = await api("/unscheduled-todos", { patient: true });
+    future = (data2.items || []).filter((row) => !row.deleted_at && !row.deleted && !row.completed).map((row) => ({ row, item: { id: row.id, text: row.text, where: "future", ...row.period ? { period: row.period } : {} } }));
   } catch {
   }
   const all = [...today2, ...future].slice(0, 150);
@@ -7939,14 +7939,14 @@ function clearSmartTodo() {
 }
 async function startSmartTodo(day11, sentence, given) {
   hooks = given;
-  const sequence5 = ++smart.sequence;
+  const sequence4 = ++smart.sequence;
   Object.assign(smart, { sentence, date: day11.date, status: "reading", proposal: null, error: "", busy: false });
   hooks.repaint();
   try {
     if (TODO_COMMAND_HINT.test(sentence) && hooks.commandItems) {
       const { rows: rows2, items } = await commandCandidates(hooks.commandItems(day11));
       const reading = items.length ? await api("/todo-command", { method: "POST", body: { text: sentence, items } }) : null;
-      if (sequence5 !== smart.sequence) return;
+      if (sequence4 !== smart.sequence) return;
       if (reading?.needs_model && reading.action !== "none") {
         Object.assign(smart, { status: "ready", proposal: { ...reading, kind: "command" }, rows: rows2 });
         hooks.repaint();
@@ -7960,18 +7960,18 @@ async function startSmartTodo(day11, sentence, given) {
       }
     }
     const context = day11.date === FUTURE_SCOPE ? "future" : "today";
-    const data3 = await api("/todo-parse", { method: "POST", body: { text: sentence, context } });
-    if (sequence5 !== smart.sequence) return;
-    if (!data3.needs_model) {
+    const data2 = await api("/todo-parse", { method: "POST", body: { text: sentence, context } });
+    if (sequence4 !== smart.sequence) return;
+    if (!data2.needs_model) {
       clearSmartTodo();
       hooks.repaint();
-      await hooks.plain(day11, sentence, data3);
+      await hooks.plain(day11, sentence, data2);
       return;
     }
     smart.status = "ready";
-    smart.proposal = data3;
+    smart.proposal = data2;
   } catch (error2) {
-    if (sequence5 !== smart.sequence) return;
+    if (sequence4 !== smart.sequence) return;
     smart.status = "error";
     smart.error = error2?.message || "没能读懂这句话";
   }
@@ -7984,7 +7984,7 @@ async function confirmSmartTodo(day11) {
   smart.error = "";
   hooks.repaint();
   if (proposal.kind === "command") return confirmCommand(day11, proposal);
-  const text = smartTodoText(proposal), note = smartTodoNote(proposal), sequence5 = smart.sequence, target = smartTarget(proposal, day11.date);
+  const text = smartTodoText(proposal), note = smartTodoNote(proposal), sequence4 = smart.sequence, target = smartTarget(proposal, day11.date);
   try {
     if (target === "daily") await hooks.saveDaily(day11, text, note);
     else if (target === "today") {
@@ -7993,9 +7993,9 @@ async function confirmSmartTodo(day11) {
       else await hooks.save(day11, { id: crypto.randomUUID(), date: date2, text }, note);
     } else if (target === "day") await hooks.saveElsewhere(day11, { id: crypto.randomUUID(), date: proposal.date, text }, smartDayLabel(proposal.date), note);
     else await hooks.saveFuture(day11, proposal, smartPlace(proposal, day11.date).replace(/^加到 /, ""));
-    if (sequence5 === smart.sequence) clearSmartTodo();
+    if (sequence4 === smart.sequence) clearSmartTodo();
   } catch (error2) {
-    if (sequence5 === smart.sequence) {
+    if (sequence4 === smart.sequence) {
       smart.busy = false;
       smart.error = error2?.message || "添加失败，请稍后再试";
     }
@@ -8003,10 +8003,10 @@ async function confirmSmartTodo(day11) {
   hooks.repaint();
 }
 async function confirmCommand(day11, proposal) {
-  const sequence5 = smart.sequence;
+  const sequence4 = smart.sequence;
   try {
     const result = await runTodoCommand(proposal, smart.rows);
-    if (sequence5 !== smart.sequence) return;
+    if (sequence4 !== smart.sequence) return;
     hooks.consume?.(day11, smart.sentence);
     Object.assign(smart, { status: "done", busy: false, proposal: null, rows: null, done: result });
     hooks.refresh?.();
@@ -8018,7 +8018,7 @@ async function confirmCommand(day11, proposal) {
       }
     }, result.undo ? 1e4 : 4e3);
   } catch (error2) {
-    if (sequence5 === smart.sequence) {
+    if (sequence4 === smart.sequence) {
       smart.busy = false;
       smart.error = error2?.message || "没能完成，请稍后再试";
     }
@@ -8065,10 +8065,10 @@ function hint(proposal, scope) {
   if (proposal.recurrence) return `做完后会自动出现${proposal.recurrence === "week" ? "下周" : "下个月"}的一条。`;
   return "";
 }
-function paintSmartTodo(root3, day11) {
+function paintSmartTodo(root2, day11) {
   const future = day11.date === FUTURE_SCOPE, id2 = future ? "todo-smart-future" : "todo-smart";
-  const form = root3.querySelector(future ? "#todo-future-form" : "#todo-form");
-  let row = root3.querySelector("#" + id2);
+  const form = root2.querySelector(future ? "#todo-future-form" : "#todo-form");
+  let row = root2.querySelector("#" + id2);
   if (!smart.status || smart.date !== day11.date || !form) {
     row?.remove();
     return;
@@ -8466,10 +8466,10 @@ function paintUnscheduledTodos() {
   }
 }
 function paintFutureList() {
-  const v = current(), root3 = $("#todo-future");
-  if (!root3) return;
-  root3.hidden = !visible();
-  const input = $("#todo-future-text", root3), button3 = $("#todo-future-form button", root3), status = $("#todo-future-status", root3), error2 = $("#todo-future-error", root3), list2 = $("#todo-future-items", root3);
+  const v = current(), root2 = $("#todo-future");
+  if (!root2) return;
+  root2.hidden = !visible();
+  const input = $("#todo-future-text", root2), button3 = $("#todo-future-form button", root2), status = $("#todo-future-status", root2), error2 = $("#todo-future-error", root2), list2 = $("#todo-future-items", root2);
   if (input && document.activeElement !== input && input.value !== v.draft) input.value = v.draft;
   if (button3) button3.disabled = v.pending;
   if (status) status.textContent = v.notice || (v.loading && !v.loaded ? "" : v.loaded && v.items.length === 0 ? "还没有" : "");
@@ -8478,7 +8478,7 @@ function paintFutureList() {
   const keep = live4?.matches?.('[data-todo-note-input][data-future="1"]') && live4.isConnected && v.noteEdit?.id === live4.dataset.id;
   const rows2 = collapseTimes(v.items.filter((x) => !x.deleted_at && !x.deleted)), groups = futureGroups(rows2), only = groups.length === 1 && groups[0][0] === "none";
   if (list2 && !keep) list2.innerHTML = groups.map(([key, items]) => (only ? "" : `<li class="todo-future-group" role="presentation">${GROUP_LABEL[key]}<span class="todo-future-count">${items.length}</span></li>`) + items.map(futureRow).join("")).join("");
-  paintSmartTodo(root3, { date: FUTURE_SCOPE });
+  paintSmartTodo(root2, { date: FUTURE_SCOPE });
 }
 function dueTodos(items, today2 = bjtDate()) {
   return items.filter((x) => !x.deleted_at && !x.deleted && !x.completed && dueSoon(x.due_date, today2)).sort((a, b) => a.due_date < b.due_date ? -1 : 1);
@@ -8512,9 +8512,9 @@ async function loadDueTodos() {
   v.loading = true;
   void showSavedFuture(v, key);
   try {
-    const data3 = await api("/unscheduled-todos");
-    if (v.owner !== key || owner() !== key || !Array.isArray(data3.items)) return;
-    v.items = data3.items;
+    const data2 = await api("/unscheduled-todos");
+    if (v.owner !== key || owner() !== key || !Array.isArray(data2.items)) return;
+    v.items = data2.items;
     v.loaded = true;
   } catch {
   } finally {
@@ -8551,10 +8551,10 @@ async function loadUnscheduledTodos() {
   paintUnscheduledTodos();
   if (!v.loaded) void showSavedFuture(v, key);
   try {
-    const data3 = await api("/unscheduled-todos");
-    if (v.owner !== key || owner() !== key || !Array.isArray(data3.items)) return;
-    const ids = new Set(data3.items.map((item) => item.id));
-    v.items = [...data3.items, ...Object.values(v.uncertain).map((item) => item.row).filter((item) => !ids.has(item.id))];
+    const data2 = await api("/unscheduled-todos");
+    if (v.owner !== key || owner() !== key || !Array.isArray(data2.items)) return;
+    const ids = new Set(data2.items.map((item) => item.id));
+    v.items = [...data2.items, ...Object.values(v.uncertain).map((item) => item.row).filter((item) => !ids.has(item.id))];
     v.loaded = true;
   } catch (error2) {
     if (v.owner === key && owner() === key && !error2.staleSession && error2.name !== "AbortError") v.error = error2.message;
@@ -8769,9 +8769,9 @@ async function scheduleUnscheduledTodo(id2, { complete = false } = {}) {
 function setFutureBridge(given) {
   bridge = given;
 }
-async function submitUnscheduledTodo({ data: data3 }) {
+async function submitUnscheduledTodo({ data: data2 }) {
   if (!visible()) return;
-  const v = current(), typed = String(data3.text || "").trim();
+  const v = current(), typed = String(data2.text || "").trim();
   if (v.pending) return;
   if (!typed || typed.length > 500) {
     v.error = "请填写 1–500 字的内容。";
@@ -8779,14 +8779,14 @@ async function submitUnscheduledTodo({ data: data3 }) {
     return;
   }
   const times = readTimes(typed);
-  if (times && (times.every || readPeriodWords(typed)?.period?.startsWith("every_") || REPEAT_OF[data3.period])) return addTyped(typed, String(data3.period || "none"));
+  if (times && (times.every || readPeriodWords(typed)?.period?.startsWith("every_") || REPEAT_OF[data2.period])) return addTyped(typed, String(data2.period || "none"));
   if (!v.manualPeriod && smartTodoReady(typed, FUTURE_SCOPE)) return confirmSmartTodo(FUTURE_DAY);
   if (!v.manualPeriod && smartTodoWanted(typed)) {
     v.smartTyped = typed;
     v.error = "";
     return startSmartTodo(FUTURE_DAY, typed, futureHooks);
   }
-  return addTyped(typed, String(data3.period || "none"));
+  return addTyped(typed, String(data2.period || "none"));
 }
 async function addTyped(typed, choice2) {
   const v = current(), key = v.owner, heard = readPeriodWords(typed);
@@ -9342,8 +9342,8 @@ function pageHeader() {
   const count3 = state.page === "articles" ? state.articleMeta?.total : state.page === "settings" && state.settingsTab === "accounts" ? rowsForAccount(
     state.accounts
   ).length : null;
-  const account3 = ["dashboard", "articles"].includes(state.page) || state.page === "settings" && state.settingsTab === "accounts";
-  return `<div class="heading-left"><h1>${e(nav.find((n) => n.id === state.page)?.label || "总览")}</h1><span id="page-count" class="page-count" ${count3 == null ? "hidden" : ""}>${count3 == null ? "" : e(num(count3))}</span></div><div class="head-actions">${account3 ? accountFilter() : ""}${headerActions()}<button class="icon-button" data-action="page-menu" aria-label="更多页面操作" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu">⋯</button></div>`;
+  const account2 = ["dashboard", "articles"].includes(state.page) || state.page === "settings" && state.settingsTab === "accounts";
+  return `<div class="heading-left"><h1>${e(nav.find((n) => n.id === state.page)?.label || "总览")}</h1><span id="page-count" class="page-count" ${count3 == null ? "hidden" : ""}>${count3 == null ? "" : e(num(count3))}</span></div><div class="head-actions">${account2 ? accountFilter() : ""}${headerActions()}<button class="icon-button" data-action="page-menu" aria-label="更多页面操作" aria-haspopup="menu" aria-expanded="false" aria-controls="page-menu">⋯</button></div>`;
 }
 function skeleton() {
   return '<div class="skeleton" role="status" aria-label="正在读取数据"><span class="hdy-wait is-lg"></span><span class="sr-only">正在读取数据…</span></div>';
@@ -9479,8 +9479,8 @@ var init_account_profiles = __esm({
 function profileForAccount(id2) {
   return (state.accountProfiles || []).find((profile) => profile.account_id === id2);
 }
-function profileLink(account3) {
-  const profile = profileForAccount(account3.id);
+function profileLink(account2) {
+  const profile = profileForAccount(account2.id);
   if (!profile?.profile_url) return `<div class="cell-sub">尚未关联公开主页</div>`;
   let url;
   try {
@@ -9600,8 +9600,8 @@ function testProfile() {
   if (!input || !result) return;
   try {
     const id2 = document.querySelector("#account-form")?.dataset.id;
-    const account3 = state.accounts.find((a) => a.id === id2);
-    const profile = normalizeAccountProfile(input.value, account3?.platform);
+    const account2 = state.accounts.find((a) => a.id === id2);
+    const profile = normalizeAccountProfile(input.value, account2?.platform);
     result.innerHTML = `格式有效（${e(platforms[profile.platform])}）；访问情况无法自动核验。<a href="${e(profile.profile_url)}" target="_blank" rel="noopener noreferrer">打开官方主页自行核验</a>`;
   } catch (error2) {
     result.textContent = `格式未通过：${error2.message}`;
@@ -9640,9 +9640,9 @@ function siteLoginConnectorRow(row) {
   const used = row.last_used_at ? `最近用过 ${e(time(row.last_used_at))}` : "还没用过";
   return `<li class="site-login-connector"><div><strong>${e(row.name)}</strong><div class="cell-sub">${e(siteLoginKinds[row.kind] || "")} · ${e(time(row.created_at))} 连上 · ${used}</div></div><button class="btn small danger" type="button" data-action="site-login-revoke" data-id="${e(row.id)}" data-name="${e(row.name)}">撤销</button></li>`;
 }
-function siteLoginAccountHtml(account3) {
-  const connectors = Array.isArray(account3?.connectors) ? account3.connectors : [];
-  return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：<strong>${e(account3?.username || "")}</strong> · 登录着的设备 ${e(String(account3?.devices ?? 0))} 台</p><div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div><form id="site-login-password-form" class="detail-section" method="post" action="/"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" name="newPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required><span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位；改好后别的设备要重新登录</span></div><div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section><section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
+function siteLoginAccountHtml(account2) {
+  const connectors = Array.isArray(account2?.connectors) ? account2.connectors : [];
+  return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：<strong>${e(account2?.username || "")}</strong> · 登录着的设备 ${e(String(account2?.devices ?? 0))} 台</p><div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div><form id="site-login-password-form" class="detail-section" method="post" action="/"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" name="newPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required><span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位；改好后别的设备要重新登录</span></div><div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section><section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
 }
 async function siteLoginAccountTab(context) {
   return siteLoginAccountHtml(await api("/auth/account", { context }));
@@ -9668,10 +9668,10 @@ async function siteLoginRevokeSubmit({ form }) {
   toast("已撤销。");
   runtime.loginRefresh?.();
 }
-async function siteLoginPasswordSubmit({ form, data: data3 }) {
-  if (String(data3.newPassword) !== String(data3.confirmPassword)) throw new Error("两次输入的新密码不一样");
-  if (String(data3.newPassword).length < MIN_PASSWORD_LENGTH) throw new Error(`新密码至少 ${MIN_PASSWORD_LENGTH} 位`);
-  await api("/auth/change-password", { method: "POST", body: { currentPassword: data3.currentPassword, newPassword: data3.newPassword } });
+async function siteLoginPasswordSubmit({ form, data: data2 }) {
+  if (String(data2.newPassword) !== String(data2.confirmPassword)) throw new Error("两次输入的新密码不一样");
+  if (String(data2.newPassword).length < MIN_PASSWORD_LENGTH) throw new Error(`新密码至少 ${MIN_PASSWORD_LENGTH} 位`);
+  await api("/auth/change-password", { method: "POST", body: { currentPassword: data2.currentPassword, newPassword: data2.newPassword } });
   form.reset();
   toast("密码改好了，别的设备已退出。");
   runtime.loginRefresh?.();
@@ -9771,9 +9771,9 @@ function createTodoDayRefresh({ selection, read: read2, apply }) {
   async function refresh2() {
     const current4 = selection();
     if (!current4) return false;
-    const data3 = await read2(current4.date);
+    const data2 = await read2(current4.date);
     if (selection()?.key !== current4.key) return false;
-    apply(current4, data3);
+    apply(current4, data2);
     return true;
   }
   return () => flight || (flight = refresh2().finally(() => {
@@ -10003,12 +10003,12 @@ function renderInlineTodoTemplates() {
 aria-busy="${store.loading}" ${inlineTodoTemplatesEmpty(store) ? "hidden" : ""}>${inlineTodoTemplateContent(store)}</div>`;
 }
 function paintInlineTodoTemplates(store) {
-  const root3 = $("#todo-inline-templates");
-  if (!root3) return;
+  const root2 = $("#todo-inline-templates");
+  if (!root2) return;
   const html = inlineTodoTemplateContent(store);
-  if (root3.innerHTML !== html) root3.innerHTML = html;
-  root3.hidden = inlineTodoTemplatesEmpty(store);
-  root3.setAttribute("aria-busy", String(store.loading));
+  if (root2.innerHTML !== html) root2.innerHTML = html;
+  root2.hidden = inlineTodoTemplatesEmpty(store);
+  root2.setAttribute("aria-busy", String(store.loading));
 }
 function todoTemplateRows(store) {
   const day11 = todoDay();
@@ -10052,8 +10052,8 @@ function archivedRows(store) {
 <button class="btn text small" data-action="todo-template-restore-archive" data-id="${e(item.id)}"
 ${store.pending.has(item.id) ? "disabled" : ""}>恢复</button></div>`).join("");
 }
-function syncTemplateForm(root3, id2, value, pending) {
-  const input = $(id2, root3);
+function syncTemplateForm(root2, id2, value, pending) {
+  const input = $(id2, root2);
   if (!input) return;
   if (input.value !== value) input.value = value;
   input.readOnly = pending;
@@ -10068,27 +10068,27 @@ function paintTodoTemplates() {
   if (state.page !== "todos" || !state.me) return;
   const store = templateState();
   paintInlineTodoTemplates(store);
-  const root3 = $("#todo-templates");
-  if (!root3) return;
-  const editor = $("#todo-template-editor", root3), form = $("#todo-template-edit-form", root3);
+  const root2 = $("#todo-templates");
+  if (!root2) return;
+  const editor = $("#todo-template-editor", root2), form = $("#todo-template-edit-form", root2);
   if (editor && (form?.dataset.id || null) !== (store.editing?.id || null)) editor.innerHTML = todoTemplateEditor(store);
-  root3.dataset.loaded = String(store.loaded);
-  const create = $("#todo-template-form", root3);
+  root2.dataset.loaded = String(store.loaded);
+  const create = $("#todo-template-form", root2);
   if (create) create.hidden = Boolean(store.editing);
-  syncTemplateForm(root3, "#todo-template-text", store.draft, store.adding);
-  syncTemplateForm(root3, "#todo-template-edit-text", store.editDraft, store.pending.has(store.editing?.id));
+  syncTemplateForm(root2, "#todo-template-text", store.draft, store.adding);
+  syncTemplateForm(root2, "#todo-template-edit-text", store.editDraft, store.pending.has(store.editing?.id));
   for (const [id2, html] of Object.entries({
     "todo-template-items": todoTemplateRows(store),
     "todo-template-feedback": e(store.error),
     "todo-template-status": "",
     "todo-template-archived": archivedRows(store)
   })) {
-    const node4 = $("#" + id2, root3);
+    const node4 = $("#" + id2, root2);
     if (node4 && node4.innerHTML !== html) node4.innerHTML = html;
   }
 }
-function templateReadActive(store, owner3, sequence5, version2, date2) {
-  return templateSessionActive(owner3) && store.sequence === sequence5 && version2 === runtime.renderVersion && state.page === "todos" && date2 === todoDate();
+function templateReadActive(store, owner3, sequence4, version2, date2) {
+  return templateSessionActive(owner3) && store.sequence === sequence4 && version2 === runtime.renderVersion && state.page === "todos" && date2 === todoDate();
 }
 async function showSavedTemplates(store, owner3) {
   const revision2 = store.revision, saved = await phoneCopy("/todo-templates");
@@ -10101,7 +10101,7 @@ async function loadTodoTemplates({ ensure = false } = {}) {
   if (state.page !== "todos" || !state.me) return;
   const store = templateState(), date2 = todoDate(), version2 = runtime.renderVersion;
   if (ensure && (store.loaded && !store.fromPhone && !store.error && !store.loading || store.loading && store.readDate === date2 && store.readVersion === version2)) return;
-  const owner3 = store.owner, sequence5 = ++store.sequence, revision2 = store.revision;
+  const owner3 = store.owner, sequence4 = ++store.sequence, revision2 = store.revision;
   store.readDate = date2;
   store.readVersion = version2;
   store.loading = true;
@@ -10109,7 +10109,7 @@ async function loadTodoTemplates({ ensure = false } = {}) {
   paintTodoTemplates();
   if (!store.loaded) void showSavedTemplates(store, owner3);
   try {
-    const data3 = await api("/todo-templates");
+    const data2 = await api("/todo-templates");
     let archived;
     try {
       archived = await api("/todo-templates?archived=1");
@@ -10117,16 +10117,16 @@ async function loadTodoTemplates({ ensure = false } = {}) {
     } catch {
       store.archiveError = "归档列表暂时不可用，请联网后重试。";
     }
-    if (!templateReadActive(store, owner3, sequence5, version2, date2)) return;
+    if (!templateReadActive(store, owner3, sequence4, version2, date2)) return;
     if (revision2 !== store.revision) return loadTodoTemplates();
-    store.items = data3.items;
+    store.items = data2.items;
     if (archived) store.archived = archived.items;
     store.loaded = true;
     store.fromPhone = false;
   } catch (error2) {
-    if (templateReadActive(store, owner3, sequence5, version2, date2) && !isRequestAbort(error2) && !error2.staleSession) store.error = error2.message;
+    if (templateReadActive(store, owner3, sequence4, version2, date2) && !isRequestAbort(error2) && !error2.staleSession) store.error = error2.message;
   } finally {
-    if (templateSessionActive(owner3) && store.sequence === sequence5) {
+    if (templateSessionActive(owner3) && store.sequence === sequence4) {
       store.loading = false;
       paintTodoTemplates();
     }
@@ -10176,10 +10176,10 @@ async function templateWriteError(error2, store, owner3, editing = null) {
     if (latest2) editing.version = latest2.version;
   }
 }
-async function submitTodoTemplateForm({ data: data3 }) {
-  const store = templateState(), owner3 = store.owner, text = String(data3.text || "").trim();
+async function submitTodoTemplateForm({ data: data2 }) {
+  const store = templateState(), owner3 = store.owner, text = String(data2.text || "").trim();
   if (store.adding || !state.me) return;
-  store.draft = String(data3.text || "");
+  store.draft = String(data2.text || "");
   if (!text || text.length > 500) {
     store.error = "请填写 1–500 字的常用待办。";
     paintTodoTemplates();
@@ -10257,9 +10257,9 @@ async function writeTodoTemplate(id2, text, remove = false) {
     }
   }
 }
-async function submitTodoTemplateEdit({ form, data: data3 }) {
-  const store = templateState(), text = String(data3.text || "").trim();
-  store.editDraft = String(data3.text || "");
+async function submitTodoTemplateEdit({ form, data: data2 }) {
+  const store = templateState(), text = String(data2.text || "").trim();
+  store.editDraft = String(data2.text || "");
   if (!store.editing || store.editing.id !== form.dataset.id) return;
   if (!text || text.length > 500) {
     store.error = "请填写 1–500 字的常用待办。";
@@ -10357,8 +10357,8 @@ function openTodoCount({ id: id2, date: date2, owner: owner3 }) {
 <p class="form-message" role="alert"></p>
 <div class="form-actions"><button class="btn primary" type="submit">确定</button></div></form>`);
 }
-async function submitTodoCount({ form, data: data3 }) {
-  const target = data3.open ? null : Number(data3.target);
+async function submitTodoCount({ form, data: data2 }) {
+  const target = data2.open ? null : Number(data2.target);
   const message2 = form.querySelector(".form-message"), button3 = form.querySelector("button[type=submit]");
   if (target !== null && (!Number.isInteger(target) || target < 1 || target > TODO_COUNT_MAX)) {
     message2.textContent = `请填 1 到 ${TODO_COUNT_MAX} 之间的整数，或勾选“不限次数”`;
@@ -10599,8 +10599,8 @@ async function storeDailyTodoNote(day11, item, owner3, draft3, text) {
       version: item.version,
       active: active6,
       latest: async () => {
-        const data3 = await api(`/todos?date=${encodeURIComponent(day11.date)}`, { requireNetwork: true });
-        return data3?.items?.find((row) => row.id === item.id);
+        const data2 = await api(`/todos?date=${encodeURIComponent(day11.date)}`, { requireNetwork: true });
+        return data2?.items?.find((row) => row.id === item.id);
       }
     });
     if (!active6()) return false;
@@ -10647,7 +10647,7 @@ async function commitTodoNote(input, { retry = false } = {}) {
   if (day11.noteEdit.error && !retry) return;
   if (await saveDailyTodoNote(day11, item, owner3) && todoSessionActive(owner3)) paintTodos();
 }
-async function submitTodoNote({ form, data: data3 }) {
+async function submitTodoNote({ form, data: data2 }) {
   const context = todoActionContext({ id: form.dataset.id, date: form.dataset.date, owner: form.dataset.owner });
   if (!context) return;
   const button3 = form.querySelector("button[type=submit]"), message2 = form.querySelector(".form-message");
@@ -10657,7 +10657,7 @@ async function submitTodoNote({ form, data: data3 }) {
   try {
     const saved = await api(`/todos/${encodeURIComponent(context.item.id)}/note`, {
       method: "PATCH",
-      body: { note: String(data3.note ?? ""), version: Number(form.dataset.version) }
+      body: { note: String(data2.note ?? ""), version: Number(form.dataset.version) }
     });
     if (!todoSessionActive(context.owner)) return;
     mergeTodo(context.day, saved);
@@ -10714,10 +10714,10 @@ async function sendText({ id: id2, text, base, type, latest: latest2, active: ac
   }
   throw lastError;
 }
-async function submitTodoText({ form, data: data3 }) {
+async function submitTodoText({ form, data: data2 }) {
   const options3 = { ...form.dataset }, target = textTarget(options3);
   const message2 = form.querySelector(".form-message"), button3 = form.querySelector("button[type=submit]");
-  const text = String(data3.text ?? "").replace(/\r?\n/g, " ").trim();
+  const text = String(data2.text ?? "").replace(/\r?\n/g, " ").trim();
   if (!target) {
     message2.textContent = "这项待办暂时不能修改，请稍后再试。";
     return;
@@ -11251,15 +11251,15 @@ function renderTodoHistory(day11) {
 <div id="todo-calendar" class="daily-todo-calendar ui-card" data-month="${todoCalendarMonth(day11.date)}" data-today="${bjtDate()}">
 ${todoCalendar(day11.date)}</div><h3 class="notes-read-title todo-day-title">${e(todoDayTitle(day11.date))}</h3></section>`;
 }
-function paintTodoPanels(root3) {
+function paintTodoPanels(root2) {
   const panel2 = state.todoPanel || "";
   for (const [id2, value] of [["todo-main", ""], ["todo-history", "history"], ["todo-templates", "templates"], ["todo-future", "future"]]) {
-    const node4 = $("#" + id2, root3);
+    const node4 = $("#" + id2, root2);
     if (node4) node4.hidden = id2 === "todo-main" ? ["templates", "future"].includes(panel2) : panel2 !== value;
   }
-  const dateBar = $("#todo-date-bar", root3);
+  const dateBar = $("#todo-date-bar", root2);
   if (dateBar) dateBar.hidden = Boolean(panel2);
-  root3?.querySelectorAll('[data-action="todo-panel"]').forEach((button3) => {
+  root2?.querySelectorAll('[data-action="todo-panel"]').forEach((button3) => {
     button3.setAttribute("aria-current", button3.dataset.panel === panel2 ? "page" : "false");
   });
 }
@@ -11286,9 +11286,9 @@ function todoStatus(day11) {
   if (todoPending(day11) || day11.error || todoPreferences().error) return "";
   return day11.loading && !day11.loaded ? "" : day11.notice;
 }
-function paintTodoSaving(root3, day11) {
+function paintTodoSaving(root2, day11) {
   const busy4 = todoPending(day11);
-  root3.setAttribute("aria-busy", String(busy4));
+  root2.setAttribute("aria-busy", String(busy4));
   if (!busy4) {
     clearTimeout(savingTimers.get(day11));
     savingTimers.delete(day11);
@@ -11300,7 +11300,7 @@ function paintTodoSaving(root3, day11) {
     savingTimers.set(day11, setTimeout(() => {
       if (todosVisible() && todoDay() === day11) paintTodos();
     }, 900));
-  } else if (Date.now() - savingTimes.get(day11) >= 900) $("#todo-status", root3).textContent = "正在同步…";
+  } else if (Date.now() - savingTimes.get(day11) >= 900) $("#todo-status", root2).textContent = "正在同步…";
 }
 function pendingTodo(day11) {
   return day11.adding && day11.submitting ? `<li class="todo-pending-row" aria-label="待添加">
@@ -11350,8 +11350,8 @@ function paintTodos() {
 }
 function paintTodoDom() {
   notifyTodoChanges();
-  const root3 = $("#daily-todos");
-  if (!root3 || !todosVisible()) return;
+  const root2 = $("#daily-todos");
+  if (!root2 || !todosVisible()) return;
   const day11 = todoDay(), checkbox = document.activeElement?.dataset?.todoId;
   const stamp4 = monthDayOwners.get(day11);
   if (day11.loaded && stamp4?.owner === monthOwner()) {
@@ -11365,16 +11365,16 @@ function paintTodoDom() {
     }
   }
   const menu2 = document.activeElement?.dataset?.action === "todo-menu" ? document.activeElement.dataset.id : null;
-  if (root3.dataset.date !== day11.date) {
+  if (root2.dataset.date !== day11.date) {
     const active6 = document.activeElement;
     const action = active6?.dataset?.action;
     const refocus = active6?.closest?.("#todo-date-bar") ? active6.id === "todo-date" ? "#todo-date" : ["todo-prev", "todo-next", "todo-today"].includes(action) ? `#todo-date-bar [data-action="${action}"]` : "" : "";
-    root3.outerHTML = renderTodos();
+    root2.outerHTML = renderTodos();
     if (refocus) $(refocus)?.focus({ preventScroll: true });
     paintTodoTemplates();
     return;
   }
-  const form = $("#todo-form", root3), formSlot = $(state.todoPanel === "history" ? "#todo-form-bottom" : "#todo-form-top", root3);
+  const form = $("#todo-form", root2), formSlot = $(state.todoPanel === "history" ? "#todo-form-bottom" : "#todo-form-top", root2);
   if (form && formSlot && formSlot.nextElementSibling !== form) formSlot.after(form);
   const liveNote = document.activeElement?.matches?.("[data-todo-note-input]:not([data-future])") ? document.activeElement : null;
   const keepNote = liveNote?.isConnected && day11.noteEdit?.id === liveNote.dataset.id;
@@ -11388,12 +11388,12 @@ function paintTodoDom() {
   };
   for (const [id2, html] of Object.entries(parts2)) {
     if (id2 === "todo-items" && keepNote) continue;
-    const node4 = $("#" + id2, root3);
+    const node4 = $("#" + id2, root2);
     if (node4 && node4.innerHTML !== html) node4.innerHTML = html;
   }
   paintTodoCalendar(day11.date);
-  const input = $("#todo-text", root3), button3 = $("#todo-form button[type=submit]", root3);
-  const prompt = day11.date === bjtDate() ? "今天想完成什么？" : "这一天的计划", label = $('label[for="todo-text"]', root3);
+  const input = $("#todo-text", root2), button3 = $("#todo-form button[type=submit]", root2);
+  const prompt = day11.date === bjtDate() ? "今天想完成什么？" : "这一天的计划", label = $('label[for="todo-text"]', root2);
   if (input && input.value !== day11.draft) input.value = day11.draft;
   if (input) {
     input.readOnly = false;
@@ -11404,23 +11404,23 @@ function paintTodoDom() {
     button3.disabled = day11.adding;
     button3.setAttribute("aria-busy", String(day11.adding));
   }
-  const voice = $("#todo-form [data-action=voice-toggle]", root3);
+  const voice = $("#todo-form [data-action=voice-toggle]", root2);
   if (voice) {
     voice.hidden = !state.me;
     if (!voice.classList?.contains?.("is-recording") && !voice.classList?.contains?.("is-transcribing")) {
       voice.disabled = day11.adding;
     }
   }
-  paintTodoSaving(root3, day11);
-  paintTodoPanels(root3);
+  paintTodoSaving(root2, day11);
+  paintTodoPanels(root2);
   paintUnscheduledTodos();
   const focus2 = checkbox ? `[data-todo-id="${CSS.escape(checkbox)}"]` : menu2 ? `[data-action="todo-menu"][data-id="${CSS.escape(menu2)}"]` : "";
-  if (focus2) ($(focus2, root3) || $("[data-todo-id]", root3) || $("#todo-text", root3))?.focus();
+  if (focus2) ($(focus2, root2) || $("[data-todo-id]", root2) || $("#todo-text", root2))?.focus();
   paintTodoTemplates();
-  paintSmartTodo(root3, day11);
+  paintSmartTodo(root2, day11);
 }
-function todoReadActive(owner3, version2, date2, day11, sequence5) {
-  return todoSessionActive(owner3) && version2 === runtime.renderVersion && todoDate() === date2 && day11.sequence === sequence5 && todosVisible();
+function todoReadActive(owner3, version2, date2, day11, sequence4) {
+  return todoSessionActive(owner3) && version2 === runtime.renderVersion && todoDate() === date2 && day11.sequence === sequence4 && todosVisible();
 }
 async function showSavedTodos(day11, owner3) {
   const revision2 = day11.revision, saved = await phoneCopy(`/todos?date=${encodeURIComponent(day11.date)}`);
@@ -11442,31 +11442,31 @@ async function loadTodos(context) {
   void loadTodoTemplates({ ensure: true });
   void loadDueTodos();
   const day11 = todoDay(), date2 = day11.date, owner3 = todoOwner(), priorScope = getOfflineRuntime()?.state.scope || null, version2 = runtime.renderVersion;
-  const sequence5 = ++day11.sequence, revision2 = day11.revision;
+  const sequence4 = ++day11.sequence, revision2 = day11.revision;
   day11.loading = true;
   day11.error = "";
   paintTodos();
   if (!day11.loaded) void showSavedTodos(day11, owner3);
   try {
-    const data3 = await api(`/todos?date=${encodeURIComponent(date2)}`, { context });
-    if (!todoReadActive(owner3, version2, date2, day11, sequence5) || priorScope && priorScope !== getOfflineRuntime()?.state.scope) return;
+    const data2 = await api(`/todos?date=${encodeURIComponent(date2)}`, { context });
+    if (!todoReadActive(owner3, version2, date2, day11, sequence4) || priorScope && priorScope !== getOfflineRuntime()?.state.scope) return;
     if (day11.revision !== revision2) return loadTodos(context);
-    receiveTodoPreferences(data3.completed_mode, data3.preferences_version);
-    day11.items = data3.items;
+    receiveTodoPreferences(data2.completed_mode, data2.preferences_version);
+    day11.items = data2.items;
     day11.loaded = true;
     monthDayOwners.set(day11, { owner: monthOwner(), at: Date.now(), revision: day11.revision });
     if (date2 === bjtDate()) void carryUnfinishedTodos(day11, owner3);
     if (monthSnapshot.owner === monthOwner() && monthSnapshot.month === date2.slice(0, 7) && !monthSnapshot.loading) {
-      monthSnapshot.days.set(date2, data3.items);
+      monthSnapshot.days.set(date2, data2.items);
       const calendar = $("#todo-calendar");
       if (calendar) calendar.dataset.month = "";
     }
     if (state.todoPanel === "templates") paintTodoTemplates();
   } catch (error2) {
-    if (todoReadActive(owner3, version2, date2, day11, sequence5) && !isRequestAbort(error2) && !error2.staleSession) day11.error = error2.message;
+    if (todoReadActive(owner3, version2, date2, day11, sequence4) && !isRequestAbort(error2) && !error2.staleSession) day11.error = error2.message;
   } finally {
-    if (todoSessionActive(owner3) && day11.sequence === sequence5) {
-      const visible3 = todoReadActive(owner3, version2, date2, day11, sequence5);
+    if (todoSessionActive(owner3) && day11.sequence === sequence4) {
+      const visible3 = todoReadActive(owner3, version2, date2, day11, sequence4);
       day11.loading = false;
       paintTodos();
       if (visible3 && state.todoPanel === "history") void loadTodoMonth2(todoCalendarMonth(date2));
@@ -11556,11 +11556,11 @@ async function retryTodoCreate() {
   if (todosVisible() && day11.failedCreate && !day11.adding)
     await saveTodo(day11, day11.failedCreate, day11.failedCreate.template_id || "");
 }
-async function submitTodo({ form, data: data3 }) {
+async function submitTodo({ form, data: data2 }) {
   if (!todosVisible() || !validTodoDate(form.dataset.date)) return;
-  const day11 = todoDay(form.dataset.date), text = String(data3.text || "").trim();
+  const day11 = todoDay(form.dataset.date), text = String(data2.text || "").trim();
   if (day11.adding) return;
-  day11.draft = String(data3.text || "");
+  day11.draft = String(data2.text || "");
   if (day11.date !== todoDate()) {
     paintTodos();
     return;
@@ -11688,20 +11688,20 @@ async function toggleTodo(target, { floating = false } = {}) {
 async function loadFloatingToday() {
   if (!state.me) return;
   const date2 = bjtDate(), day11 = todoDay(date2), owner3 = todoOwner();
-  const sequence5 = ++day11.sequence, revision2 = day11.revision;
-  const current4 = () => todoSessionActive(owner3) && date2 === bjtDate() && day11.sequence === sequence5;
+  const sequence4 = ++day11.sequence, revision2 = day11.revision;
+  const current4 = () => todoSessionActive(owner3) && date2 === bjtDate() && day11.sequence === sequence4;
   day11.loading = true;
   day11.error = "";
   paintTodos();
   try {
-    const data3 = await api(`/todos?date=${encodeURIComponent(date2)}`);
+    const data2 = await api(`/todos?date=${encodeURIComponent(date2)}`);
     if (!current4()) return;
     if (day11.revision !== revision2) {
       void loadFloatingToday();
       return;
     }
-    receiveTodoPreferences(data3.completed_mode, data3.preferences_version);
-    day11.items = data3.items;
+    receiveTodoPreferences(data2.completed_mode, data2.preferences_version);
+    day11.items = data2.items;
     day11.loaded = true;
   } catch (error2) {
     if (current4() && !isRequestAbort(error2) && !error2.staleSession) day11.error = error2.message;
@@ -11918,11 +11918,11 @@ var init_todos = __esm({
     refreshVisibleDay = createTodoDayRefresh({
       selection: todoDaySelection,
       read: (date2) => api("/todos?date=" + encodeURIComponent(date2)),
-      apply({ date: date2, day: day11 }, data3) {
-        if (!Array.isArray(data3?.items) || JSON.stringify(day11.items) === JSON.stringify(data3.items)) return;
-        day11.items = data3.items;
+      apply({ date: date2, day: day11 }, data2) {
+        if (!Array.isArray(data2?.items) || JSON.stringify(day11.items) === JSON.stringify(data2.items)) return;
+        day11.items = data2.items;
         monthDayOwners.set(day11, { owner: monthOwner(), at: Date.now(), revision: day11.revision });
-        if (monthSnapshot.owner === monthOwner() && monthSnapshot.month === date2.slice(0, 7)) monthSnapshot.days.set(date2, data3.items);
+        if (monthSnapshot.owner === monthOwner() && monthSnapshot.month === date2.slice(0, 7)) monthSnapshot.days.set(date2, data2.items);
         paintTodos();
       }
     });
@@ -12265,20 +12265,20 @@ function createEntryReadingActions(context) {
     return true;
   }
   async function read2(date2, options3 = {}) {
-    const current4 = page(date2), sequence5 = ++current4.sequence;
+    const current4 = page(date2), sequence4 = ++current4.sequence;
     const epochs = current4.epochs = new Map(current4.ids.map((id2) => [id2, entry(id2)?.writeEpoch]));
     current4.loading = true;
     current4.error = "";
     emit2();
     try {
       const value = checkedCollection(await load2(date2, options3), category, date2);
-      if (context.disposed || sequence5 !== current4.sequence) return;
+      if (context.disposed || sequence4 !== current4.sequence) return;
       const found = receive(current4, value, epochs);
       await Promise.all(current4.ids.filter((id2) => !found.has(id2) && persistedVersion(entry(id2)) > 0 && (entry(id2).dirty || entry(id2).localBacked) && !entry(id2).pending).map((id2) => readOne(id2, options3)));
     } catch (error2) {
-      if (!context.disposed && sequence5 === current4.sequence) current4.error = error2.message;
+      if (!context.disposed && sequence4 === current4.sequence) current4.error = error2.message;
     } finally {
-      if (!context.disposed && sequence5 === current4.sequence) {
+      if (!context.disposed && sequence4 === current4.sequence) {
         current4.loading = false;
         emit2();
         for (const id2 of current4.ids) schedule(entry(id2));
@@ -12288,19 +12288,19 @@ function createEntryReadingActions(context) {
   async function readOne(id2, options3 = {}) {
     const item = entry(id2);
     if (!item || context.disposed) return;
-    const sequence5 = ++item.sequence, epoch = item.writeEpoch;
+    const sequence4 = ++item.sequence, epoch = item.writeEpoch;
     item.loading = true;
     emit2();
     try {
       const value = checkedEntry(await loadEntry(id2, options3), category, item.date, id2);
-      if (!context.disposed && sequence5 === item.sequence && !item.pending && epoch === item.writeEpoch) merge(item, value);
+      if (!context.disposed && sequence4 === item.sequence && !item.pending && epoch === item.writeEpoch) merge(item, value);
     } catch (error2) {
-      if (!context.disposed && sequence5 === item.sequence) {
+      if (!context.disposed && sequence4 === item.sequence) {
         item.error = error2.message;
         if (!blocked(item)) item.phase = "error";
       }
     } finally {
-      if (!context.disposed && sequence5 === item.sequence) {
+      if (!context.disposed && sequence4 === item.sequence) {
         item.loading = false;
         emit2();
         schedule(item);
@@ -12905,11 +12905,11 @@ async function suggestForNote(item, labels4) {
   readings.set(item.id, reading);
   repaint();
   try {
-    const data3 = await api("/note-suggest", { method: "POST", body: { text, labels: labels4, current: item.labels || [] } });
+    const data2 = await api("/note-suggest", { method: "POST", body: { text, labels: labels4, current: item.labels || [] } });
     if (readings.get(item.id) !== reading) return;
-    const todos = Array.isArray(data3.todos) ? data3.todos.filter((todo) => todo?.text) : data3.todo ? [data3.todo] : [];
-    const idea = typeof data3.idea === "string" && !(item.labels || []).includes(IDEA_LABEL) ? data3.idea.trim() : "";
-    if (!data3.needs_model || !todos.length && !data3.labels?.length && !idea) {
+    const todos = Array.isArray(data2.todos) ? data2.todos.filter((todo) => todo?.text) : data2.todo ? [data2.todo] : [];
+    const idea = typeof data2.idea === "string" && !(item.labels || []).includes(IDEA_LABEL) ? data2.idea.trim() : "";
+    if (!data2.needs_model || !todos.length && !data2.labels?.length && !idea) {
       readings.delete(item.id);
       repaint();
       return;
@@ -12919,7 +12919,7 @@ async function suggestForNote(item, labels4) {
       todo: todos.length === 1 ? todos[0] : null,
       todos: todos.length > 1 ? todos : [],
       picked: todos.map(() => true),
-      labels: data3.labels || [],
+      labels: data2.labels || [],
       idea
     });
   } catch {
@@ -13137,20 +13137,20 @@ function noteMonthWeeks(month) {
     weeks[Math.floor((offset + day11 - 1) / 7)][(offset + day11 - 1) % 7] = month + "-" + String(day11).padStart(2, "0");
   return weeks;
 }
-function checkedNoteMonth(data3, month) {
+function checkedNoteMonth(data2, month) {
   const fail6 = () => {
     throw new Error("月记录不完整，请联网重试。");
   };
-  if (!validNoteMonth(month) || !data3 || data3.month !== month || data3.complete !== true || ![1, 2, 3].includes(data3.labels_version) || !Array.isArray(data3.days) || data3.days.length > 31) fail6();
+  if (!validNoteMonth(month) || !data2 || data2.month !== month || data2.complete !== true || ![1, 2, 3].includes(data2.labels_version) || !Array.isArray(data2.days) || data2.days.length > 31) fail6();
   const result = /* @__PURE__ */ new Map(), ids = /* @__PURE__ */ new Set();
   let total = 0;
-  for (const day11 of data3.days) {
+  for (const day11 of data2.days) {
     if (!day11 || !validDailyNotesDate(day11.date) || !day11.date.startsWith(month + "-") || result.has(day11.date) || !Array.isArray(day11.items)) fail6();
     const items = day11.items.map((item) => {
-      if (!item || typeof item.entity_id !== "string" || ids.has(item.entity_id) || !["note_entry", "legacy_daily_note"].includes(item.source) || !["life", "work"].includes(item.category) || data3.labels_version === 1 && (!Object.hasOwn(item, "label") || item.label !== null && (item.category !== "life" || !validCustomNoteLabel(item.label))) || data3.labels_version >= 2 && (!Array.isArray(item.labels) || item.labels.some((label) => data3.labels_version === 3 ? !validNoteLabel(label) : item.category !== "life" || !validCustomNoteLabel(label)) || new Set(item.labels).size !== item.labels.length) || typeof item.text !== "string" || !item.text || !Object.hasOwn(item, "created_at") || item.created_at !== null && !Number.isFinite(Date.parse(item.created_at)) || item.source === "legacy_daily_note" && item.created_at !== null || !Number.isFinite(Date.parse(item.updated_at))) fail6();
+      if (!item || typeof item.entity_id !== "string" || ids.has(item.entity_id) || !["note_entry", "legacy_daily_note"].includes(item.source) || !["life", "work"].includes(item.category) || data2.labels_version === 1 && (!Object.hasOwn(item, "label") || item.label !== null && (item.category !== "life" || !validCustomNoteLabel(item.label))) || data2.labels_version >= 2 && (!Array.isArray(item.labels) || item.labels.some((label) => data2.labels_version === 3 ? !validNoteLabel(label) : item.category !== "life" || !validCustomNoteLabel(label)) || new Set(item.labels).size !== item.labels.length) || typeof item.text !== "string" || !item.text || !Object.hasOwn(item, "created_at") || item.created_at !== null && !Number.isFinite(Date.parse(item.created_at)) || item.source === "legacy_daily_note" && item.created_at !== null || !Number.isFinite(Date.parse(item.updated_at))) fail6();
       ids.add(item.entity_id);
       total++;
-      const displayLabels = data3.labels_version === 3 ? item.labels : item.labels?.length ? item.labels : item.label ? [item.label] : [item.category === "work" ? "工作" : "生活"];
+      const displayLabels = data2.labels_version === 3 ? item.labels : item.labels?.length ? item.labels : item.label ? [item.label] : [item.category === "work" ? "工作" : "生活"];
       return { ...item, displayLabels, displayLabel: displayLabels.join("、") };
     });
     result.set(day11.date, items);
@@ -13169,14 +13169,14 @@ var init_notes_month = __esm({
 function renderNotesMonthMarkup() {
   return '<details id="notes-month-panel" class="notes-month-panel"><summary>月历与历史</summary><div class="notes-month-controls"><button class="btn" type="button" data-notes-month-step="-1" aria-label="上个月">‹</button><label>月份 <input id="notes-month-input" class="input" type="month"></label><button class="btn" type="button" data-notes-month-step="1" aria-label="下个月">›</button><label>分类 <select id="notes-month-category" class="input"><option value="">全部</option><option value="life">生活</option><option value="work">工作</option></select></label><button class="btn text" type="button" data-notes-month-refresh>刷新</button></div><p id="notes-month-status" role="status" aria-live="polite"></p><div class="notes-month-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div><div id="notes-month-grid" class="notes-month-grid"></div><h3 id="notes-month-day-title"></h3><div id="notes-month-history" class="notes-entry-list"></div></details>';
 }
-function mountNotesMonth(root3, { request: request2, selectDate, identity: identity6 }) {
-  const panel2 = root3.querySelector("#notes-month-panel");
+function mountNotesMonth(root2, { request: request2, selectDate, identity: identity6 }) {
+  const panel2 = root2.querySelector("#notes-month-panel");
   if (!panel2) return () => {
   };
-  const find = (selector) => panel2.querySelector(selector), doc = root3.ownerDocument;
+  const find = (selector) => panel2.querySelector(selector), doc = root2.ownerDocument;
   const identityNow = typeof identity6 === "function" ? identity6 : () => identity6, expected = identityNow();
-  let disposed = false, sequence5 = 0, days2 = /* @__PURE__ */ new Map(), loaded2 = "", selected = dailyNotesToday(), month = selected.slice(0, 7), category = "";
-  const active6 = () => !disposed && root3.isConnected && identityNow() === expected;
+  let disposed = false, sequence4 = 0, days2 = /* @__PURE__ */ new Map(), loaded2 = "", selected = dailyNotesToday(), month = selected.slice(0, 7), category = "";
+  const active6 = () => !disposed && root2.isConnected && identityNow() === expected;
   const visibleRows = (date2) => (days2.get(date2) || []).filter((item) => !category || item.category === category);
   find("#notes-month-input").value = month;
   function node4(tag2, text, className = "") {
@@ -13206,7 +13206,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
     }
     if (!rows2.length) list2.append(node4("p", "这一天没有符合分类的已同步记录。", "notes-empty"));
   }
-  function paint6() {
+  function paint5() {
     const grid = find("#notes-month-grid");
     grid.replaceChildren();
     for (const date2 of noteMonthWeeks(month).flat()) {
@@ -13226,7 +13226,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
   }
   async function load2(force = false) {
     if (!active6() || !panel2.open || !validNoteMonth(month) || !force && loaded2 === month) return;
-    const current4 = ++sequence5, target = month;
+    const current4 = ++sequence4, target = month;
     loaded2 = "";
     days2 = /* @__PURE__ */ new Map();
     find("#notes-month-grid").replaceChildren();
@@ -13234,15 +13234,15 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
     find("#notes-month-day-title").textContent = "";
     find("#notes-month-status").textContent = "";
     try {
-      const data3 = await request2("/note-entries/month?month=" + target);
-      if (!active6() || current4 !== sequence5 || target !== month) return;
-      days2 = checkedNoteMonth(data3, target);
+      const data2 = await request2("/note-entries/month?month=" + target);
+      if (!active6() || current4 !== sequence4 || target !== month) return;
+      days2 = checkedNoteMonth(data2, target);
       loaded2 = target;
       if (!selected.startsWith(target + "-")) selected = [...days2.keys()][0] || target + "-01";
       find("#notes-month-status").textContent = "仅展示已同步记录；待同步草稿请在原日期查看。";
-      paint6();
+      paint5();
     } catch (error2) {
-      if (!active6() || current4 !== sequence5) return;
+      if (!active6() || current4 !== sequence4) return;
       find("#notes-month-status").textContent = error2.message || "月记录读取失败，请重试。";
     }
   }
@@ -13260,7 +13260,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
       void load2();
     } else if (event.target.id === "notes-month-category") {
       category = event.target.value;
-      if (loaded2 === month) paint6();
+      if (loaded2 === month) paint5();
     }
   }
   function click(event) {
@@ -13278,7 +13278,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
       }
     } else if (target.dataset.notesMonthDate) {
       selected = target.dataset.notesMonthDate;
-      paint6();
+      paint5();
     } else void load2(true);
   }
   panel2.addEventListener("toggle", toggle);
@@ -13286,7 +13286,7 @@ function mountNotesMonth(root3, { request: request2, selectDate, identity: ident
   panel2.addEventListener("click", click);
   return () => {
     disposed = true;
-    sequence5++;
+    sequence4++;
     panel2.removeEventListener("toggle", toggle);
     panel2.removeEventListener("change", change3);
     panel2.removeEventListener("click", click);
@@ -13368,12 +13368,12 @@ function paintEditorValue(editor, text) {
     editor.scrollTop = scroll;
   }
 }
-function paintDailyNotes(root3, item, { compatibility = false, editing = false } = {}) {
-  if (!root3) return;
-  const find = (selector) => root3.querySelector(selector), editor = find("#notes-editor"), reader = find("#notes-reader");
+function paintDailyNotes(root2, item, { compatibility = false, editing = false } = {}) {
+  if (!root2) return;
+  const find = (selector) => root2.querySelector(selector), editor = find("#notes-editor"), reader = find("#notes-reader");
   const retained = retainedLegacy(item);
   editor.dataset.date = item.date;
-  editor.dataset.category = root3.dataset.category || dailyNotesRouteCategory();
+  editor.dataset.category = root2.dataset.category || dailyNotesRouteCategory();
   editor.hidden = !editing || !item.loaded || item.deleted && !retained;
   editor.readOnly = true;
   editor.disabled = false;
@@ -13503,10 +13503,10 @@ function paintEntryEditor(node4, item, confirmId, labels4, labelsVerified) {
   find(".note-entry-conflict pre").textContent = item.remote?.deleted ? "（这条记录已删除）" : item.remote?.text || "（空白）";
   find('[data-note-entry-action="use-draft"]').disabled = !item.remote?.can_edit || item.remote?.deleted;
 }
-function paintActiveEditor(root3, store, active6, legacy2, confirmId, labels4, labelsVerified) {
-  const host = root3.querySelector("#notes-active-entry");
-  if (!editorNodes.has(root3)) editorNodes.set(root3, /* @__PURE__ */ new Map());
-  const nodes = editorNodes.get(root3), item = store.entry(active6);
+function paintActiveEditor(root2, store, active6, legacy2, confirmId, labels4, labelsVerified) {
+  const host = root2.querySelector("#notes-active-entry");
+  if (!editorNodes.has(root2)) editorNodes.set(root2, /* @__PURE__ */ new Map());
+  const nodes = editorNodes.get(root2), item = store.entry(active6);
   host.hidden = !item;
   if (item) {
     if (!nodes.has(active6)) nodes.set(active6, createEntryElement(item, true));
@@ -13515,18 +13515,18 @@ function paintActiveEditor(root3, store, active6, legacy2, confirmId, labels4, l
     paintEntryEditor(node4, item, confirmId, labels4, labelsVerified);
   }
   dockVoiceButton(item ? nodes.get(active6).querySelector(".note-entry-actions") : null);
-  root3.querySelector("#notes-legacy-card").hidden = active6 !== "legacy";
-  paintDailyNotes(root3, legacy2, { compatibility: true, editing: active6 === "legacy" });
+  root2.querySelector("#notes-legacy-card").hidden = active6 !== "legacy";
+  paintDailyNotes(root2, legacy2, { compatibility: true, editing: active6 === "legacy" });
 }
-function paintLegacySummary(root3, legacy2, active6) {
-  const node4 = root3.querySelector("#notes-legacy-saved"), draft3 = retainedLegacy(legacy2);
+function paintLegacySummary(root2, legacy2, active6) {
+  const node4 = root2.querySelector("#notes-legacy-saved"), draft3 = retainedLegacy(legacy2);
   let label = node4.querySelector(".note-entry-label");
   if (!label) {
     label = document.createElement("span");
     label.className = "note-entry-label";
     node4.querySelector(".note-entry-head").prepend(label);
   }
-  label.textContent = root3.dataset.category === "work" ? "工作" : "生活";
+  label.textContent = root2.dataset.category === "work" ? "工作" : "生活";
   node4.hidden = active6 === "legacy" || !(legacy2.version > 0 || draft3);
   paintTime(node4.querySelector("time"), legacy2.updatedAt);
   node4.querySelector(".note-entry-reader").textContent = draft3 ? legacy2.draft : legacy2.deleted ? "原有记录已删除。" : legacy2.serverText;
@@ -13539,8 +13539,8 @@ function paintLegacySummary(root3, legacy2, active6) {
   edit.textContent = draft3 ? "查看保留的原有草稿" : "查看原有记录";
   node4.querySelector('[data-notes-action="export-legacy"]').hidden = !draft3;
 }
-function paintRetainedDrafts(root3, current4, drafts) {
-  const box = root3.querySelector("#notes-drafts");
+function paintRetainedDrafts(root2, current4, drafts) {
+  const box = root2.querySelector("#notes-drafts");
   const retained = [...new Set(drafts.filter((value) => value.date !== current4.date || value.category !== current4.category).map((value) => value.category + ":" + value.date))];
   box.hidden = !retained.length;
   box.innerHTML = "<span>保留的草稿：</span>" + retained.map((key) => {
@@ -13548,8 +13548,8 @@ function paintRetainedDrafts(root3, current4, drafts) {
     return '<button class="btn text" type="button" data-notes-draft-category="' + e(category) + '" data-notes-date="' + e(date2) + '">' + (category === "work" ? "工作 " : "生活 ") + e(date2) + "</button>";
   }).join("");
 }
-function paintOtherLegacy(root3, list2, legacy2, category) {
-  let node4 = root3.querySelector("#notes-legacy-other");
+function paintOtherLegacy(root2, list2, legacy2, category) {
+  let node4 = root2.querySelector("#notes-legacy-other");
   if (!node4) {
     node4 = document.createElement("article");
     node4.id = "notes-legacy-other";
@@ -13579,7 +13579,7 @@ function notesDayTitle(date2) {
   const label = Number(date2.slice(5, 7)) + "月" + Number(date2.slice(8)) + "日 " + NOTES_WEEKDAYS[(/* @__PURE__ */ new Date(date2 + "T00:00:00Z")).getUTCDay()];
   return (date2 === dailyNotesToday() ? "今天 · " : "") + (date2.slice(0, 4) === dailyNotesToday().slice(0, 4) ? label : date2.slice(0, 4) + "年" + label);
 }
-function paintNoteEntries(root3, store, current4, legacy2, {
+function paintNoteEntries(root2, store, current4, legacy2, {
   drafts = [],
   confirmId = "",
   active: active6 = "",
@@ -13588,8 +13588,8 @@ function paintNoteEntries(root3, store, current4, legacy2, {
   labels: labels4 = [],
   labelsVerified = true
 } = {}) {
-  const find = (selector) => root3.querySelector(selector), list2 = find("#notes-entry-list");
-  root3.dataset.date = current4.date;
+  const find = (selector) => root2.querySelector(selector), list2 = find("#notes-entry-list");
+  root2.dataset.date = current4.date;
   const dateInput = find("#notes-date");
   if (dateInput.value !== current4.date) dateInput.value = current4.date;
   const dayTitle2 = find("#notes-day-title"), isToday = current4.date === dailyNotesToday();
@@ -13613,13 +13613,13 @@ function paintNoteEntries(root3, store, current4, legacy2, {
     paintSavedEntry(node4, item);
     node4.dataset.sortTime = item.createdAt || item.localCreatedAt || "";
   }
-  paintActiveEditor(root3, store, active6, legacy2, confirmId, labels4, labelsVerified);
-  paintLegacySummary(root3, legacy2, active6);
-  (retainedLegacy(legacy2) ? unpublished2 : list2).append(root3.querySelector("#notes-legacy-saved"));
-  root3.querySelector("#notes-legacy-saved").dataset.sortTime = legacy2.updatedAt || "";
-  paintOtherLegacy(root3, list2, otherLegacy, otherCategory);
-  root3.querySelector("#notes-legacy-other").dataset.sortTime = otherLegacy?.updatedAt || "";
-  if (otherLegacy && retainedLegacy(otherLegacy)) unpublished2.append(root3.querySelector("#notes-legacy-other"));
+  paintActiveEditor(root2, store, active6, legacy2, confirmId, labels4, labelsVerified);
+  paintLegacySummary(root2, legacy2, active6);
+  (retainedLegacy(legacy2) ? unpublished2 : list2).append(root2.querySelector("#notes-legacy-saved"));
+  root2.querySelector("#notes-legacy-saved").dataset.sortTime = legacy2.updatedAt || "";
+  paintOtherLegacy(root2, list2, otherLegacy, otherCategory);
+  root2.querySelector("#notes-legacy-other").dataset.sortTime = otherLegacy?.updatedAt || "";
+  if (otherLegacy && retainedLegacy(otherLegacy)) unpublished2.append(root2.querySelector("#notes-legacy-other"));
   const composer = find("#notes-composer"), activeItem = active6 === "legacy" ? legacy2 : store.entry(active6);
   composer.hidden = !activeItem;
   composer.dataset.active = active6;
@@ -13634,7 +13634,7 @@ function paintNoteEntries(root3, store, current4, legacy2, {
   const status = find("#notes-status");
   status.textContent = !current4.loaded && current4.loading ? "" : current4.error ? "读取失败" : unresolved2 ? "有未发送内容" : canEdit ? "" : current4.loaded ? "公开只读" : "";
   status.hidden = canEdit && !current4.error && !unresolved2;
-  paintRetainedDrafts(root3, current4, drafts);
+  paintRetainedDrafts(root2, current4, drafts);
 }
 var statuses, IDEA_LABEL2, editorNodes, NOTES_WEEKDAYS;
 var init_daily_notes = __esm({
@@ -13857,8 +13857,8 @@ async function checkVoiceDays() {
   if (!allowed || djVoiceAsking || Date.now() - last2 < DJ_VOICE_DAYS_MS) return djVoiceAsking || false;
   const mine2 = era, before = JSON.stringify([...djVoiceDays?.days || []]);
   djVoiceTried = Date.now();
-  const job = djVoiceAsking = openRead("/drive-archive/recordings/days").then(async (data3) => {
-    const days2 = Array.isArray(data3?.days) ? data3.days.filter((row) => Array.isArray(row) && typeof row[0] === "string") : [];
+  const job = djVoiceAsking = openRead("/drive-archive/recordings/days").then(async (data2) => {
+    const days2 = Array.isArray(data2?.days) ? data2.days.filter((row) => Array.isArray(row) && typeof row[0] === "string") : [];
     if (mine2 !== era) return false;
     djVoiceDays = { at: Date.now(), days: new Map(days2) };
     await localCopies.put(djVoiceDaysKey, { at: djVoiceDays.at, days: days2 });
@@ -13881,8 +13881,8 @@ async function shelf(month) {
   }
   return shelves.get(month);
 }
-async function adoptBook(data3, mine2) {
-  const next = bind(data3);
+async function adoptBook(data2, mine2) {
+  const next = bind(data2);
   for (const key of await localCopies.keys(textPrefix)) {
     const month = key.slice(textPrefix.length), texts = await localCopies.get(key) || [];
     if (mine2 !== era) return;
@@ -13893,7 +13893,7 @@ async function adoptBook(data3, mine2) {
   if (mine2 !== era) return;
   for (const [month, texts] of shelves) for (const [id2, text] of texts) if (!belongs2(next, month, text)) texts.delete(id2);
   book = next;
-  await localCopies.put(catalogKey, data3);
+  await localCopies.put(catalogKey, data2);
 }
 function mergeBook(from, { version: version2, changed: changed4, removed: removed4 }) {
   const gone = /* @__PURE__ */ new Set([...removed4, ...changed4.map(([id2]) => id2)]);
@@ -13906,12 +13906,12 @@ async function askCatalog() {
   if (mine2 !== era) return false;
   const whole = !book || Date.now() - book.fullAt > FULL_MS;
   try {
-    const data3 = await openRead(bookPath + "/catalog" + (whole ? "" : "?version=" + encodeURIComponent(book.version)));
+    const data2 = await openRead(bookPath + "/catalog" + (whole ? "" : "?version=" + encodeURIComponent(book.version)));
     if (mine2 !== era) return false;
     checkedAt = Date.now();
-    if (data3.unchanged) return false;
-    if (data3.items) await adoptBook({ version: data3.version, items: data3.items, fullAt: Date.now() }, mine2);
-    else if (book) await adoptBook(mergeBook(book, data3), mine2);
+    if (data2.unchanged) return false;
+    if (data2.items) await adoptBook({ version: data2.version, items: data2.items, fullAt: Date.now() }, mine2);
+    else if (book) await adoptBook(mergeBook(book, data2), mine2);
     return mine2 === era;
   } catch (error2) {
     if ([401, 403, 404].includes(error2?.status) && mine2 === era) await forgetBook();
@@ -14364,17 +14364,17 @@ async function diaryList(params, signal) {
 async function liveDiaries(date2, today2, signal) {
   const params = new URLSearchParams({ mode: "diary" });
   if (date2 < shiftDate(today2, -29)) params.set("before", shiftDate(date2, 1));
-  const data3 = await openRead("/recordings?" + params, signal);
-  return data3.days.flatMap((day11) => day11.items);
+  const data2 = await openRead("/recordings?" + params, signal);
+  return data2.days.flatMap((day11) => day11.items);
 }
-function todayHit(data3, date2, query) {
-  if (!data3 || !query || data3.entries.length) return null;
-  const title = data3.meta?.title || "";
-  const text = [data3.input?.text, ...data3.recordings.map((row) => row.transcript)].filter(Boolean).join("\n");
+function todayHit(data2, date2, query) {
+  if (!data2 || !query || data2.entries.length) return null;
+  const title = data2.meta?.title || "";
+  const text = [data2.input?.text, ...data2.recordings.map((row) => row.transcript)].filter(Boolean).join("\n");
   if (!text && !title) return null;
   const at = text.toLowerCase().indexOf(query.toLowerCase());
   if (at < 0 && !title.toLowerCase().includes(query.toLowerCase())) return null;
-  return { date: date2, title, score: data3.meta?.score ?? null, snippet: text.slice(Math.max(0, at - 36), at + query.length + 52) };
+  return { date: date2, title, score: data2.meta?.score ?? null, snippet: text.slice(Math.max(0, at - 36), at + query.length + 52) };
 }
 function archiveVoices(filters, signal) {
   return patientRead((stop) => archiveRows({ ...filters, category: voiceCategory, text: 1 }, stop, openAccess), signal);
@@ -14438,7 +14438,7 @@ var init_diary_data = __esm({
 });
 
 // web/audio-seek.mjs
-function wireSeek(bar, { keys: keys2 = bar, duration: duration3, position, paused, paint: paint6, seek }) {
+function wireSeek(bar, { keys: keys2 = bar, duration: duration3, position, paused, paint: paint5, seek }) {
   const listeners3 = new AbortController();
   const { signal } = listeners3;
   let press, blockClick = false;
@@ -14455,7 +14455,7 @@ function wireSeek(bar, { keys: keys2 = bar, duration: duration3, position, pause
     if (cancel || ms != null) blockClick = true;
     if (ms == null) return;
     if (!cancel && duration3()) seek(ms, wasPaused);
-    else paint6();
+    else paint5();
   }
   const abort = () => finish(true);
   function move(event) {
@@ -14468,7 +14468,7 @@ function wireSeek(bar, { keys: keys2 = bar, duration: duration3, position, pause
     const length = duration3(), { left, width } = bar.getBoundingClientRect();
     if (!length || !width) return abort();
     previews.set(bar, Math.min(1, Math.max(0, (event.clientX - left) / width)) * length);
-    paint6();
+    paint5();
   }
   bar.addEventListener("pointerdown", (event) => {
     if (!event.isPrimary || event.button !== 0) return;
@@ -14581,15 +14581,15 @@ function diaryEditorBody(editor, field2, date2) {
       <button type="button" class="btn" data-keep>保留我的文字</button>
       <button type="button" class="btn" data-use>改用网站版本</button></div>${recovery}</div>`;
 }
-function wireDraftReader({ root: root3, row, read: read2, close }) {
-  const input = $("textarea", root3), button3 = $("button", root3), status = $('[role="status"]', root3);
+function wireDraftReader({ root: root2, row, read: read2, close }) {
+  const input = $("textarea", root2), button3 = $("button", root2), status = $('[role="status"]', root2);
   input.value = row.value;
   function valid3(event) {
-    const latest2 = root3.isConnected && read2();
+    const latest2 = root2.isConnected && read2();
     if (latest2?.id === row.id && latest2.value === row.value) return true;
     event?.preventDefault();
     input.value = "";
-    if (root3.isConnected) close();
+    if (root2.isConnected) close();
     return false;
   }
   input.oncopy = input.oncut = input.ondragstart = input.onfocus = valid3;
@@ -14616,9 +14616,9 @@ function saveProblem(err, record) {
   if ([401, 403, 404, 405].includes(err.status)) return "暂时无法保存，写好的文字请先复制保留。";
   return "未确认保存。" + err.message;
 }
-function compareLatest({ root: root3, field: field2 }, choose2, latest2) {
-  const error2 = $('[role="alert"]', root3);
-  if (!root3.isConnected) return;
+function compareLatest({ root: root2, field: field2 }, choose2, latest2) {
+  const error2 = $('[role="alert"]', root2);
+  if (!root2.isConnected) return;
   if (!Number.isSafeInteger(latest2?.version) || typeof latest2[field2] !== "string") {
     error2.textContent = "文字已在别处更新，暂时读不到新版。请先复制保留输入，再刷新核对。";
     return;
@@ -14628,8 +14628,8 @@ function compareLatest({ root: root3, field: field2 }, choose2, latest2) {
     return;
   }
   error2.textContent = "文字已在别处更新，这次没保存。你的输入还在上面，请先核对再选择。";
-  const panel2 = $(".dj-conflict", root3);
-  $(".primary", root3).hidden = $(".primary", root3).disabled = true;
+  const panel2 = $(".dj-conflict", root2);
+  $(".primary", root2).hidden = $(".primary", root2).disabled = true;
   $(".dj-latest", panel2).textContent = latest2[field2] || "（已清空）";
   panel2.hidden = false;
   $("[data-keep]", panel2).onclick = () => choose2(latest2, false);
@@ -14637,10 +14637,10 @@ function compareLatest({ root: root3, field: field2 }, choose2, latest2) {
   error2.scrollIntoView({ block: "nearest" });
 }
 function wireDiaryEditor(options3) {
-  const { root: root3, field: field2, path, request: request2, onSaved, owner: owner3, onFailed } = options3;
+  const { root: root2, field: field2, path, request: request2, onSaved, owner: owner3, onFailed } = options3;
   let record = options3.record, attempt;
   const writing = field2 === "text" || field2 === "transcript";
-  const input = $(".input", root3), button3 = $(".primary", root3), error2 = $('[role="alert"]', root3), panel2 = $(".dj-conflict", root3);
+  const input = $(".input", root2), button3 = $(".primary", root2), error2 = $('[role="alert"]', root2), panel2 = $(".dj-conflict", root2);
   const draft3 = writing && owner3 ? diaryDraft(owner3, path) : null;
   let row = draft3?.load();
   if (row) {
@@ -14702,13 +14702,13 @@ function wireDiaryEditor(options3) {
       if (saved?.[field2] !== value || writing && saved.version !== record.version + 1)
         throw new Error("没有收到保存确认，请再试一次");
       draft3?.acknowledge(draftId);
-      if (writing || root3.isConnected) await onSaved(clearing() ? "已清空打字稿" : "已保存", saved);
+      if (writing || root2.isConnected) await onSaved(clearing() ? "已清空打字稿" : "已保存", saved);
     } catch (err) {
       if (writing && ["VERSION_CONFLICT", "IDEMPOTENCY_CONFLICT"].includes(err.code)) {
         const latest2 = await request2(path.replace(/\/transcript$/, "")).catch(() => null);
         compareLatest(options3, choose2, latest2);
       } else error2.textContent = writing ? saveProblem(err, record) : "未确认保存。" + err.message;
-      if (writing && !root3.isConnected) onFailed?.("日记还没确认保存，重新打开编辑框可核对草稿。");
+      if (writing && !root2.isConnected) onFailed?.("日记还没确认保存，重新打开编辑框可核对草稿。");
     } finally {
       input.disabled = false;
       button3.hidden = button3.disabled = !panel2.hidden;
@@ -14891,19 +14891,19 @@ function knownTitle(date2) {
 function knownTitles() {
   return [...mine()].filter(([, row]) => titleSet(row) && row.title).map(([date2, row]) => ({ date: date2, title: row.title, score: row.scoreRead ? row.score : null }));
 }
-function takeScore(date2, data3) {
-  const row = day4(date2), version2 = Number(data3?.version) || 0;
+function takeScore(date2, data2) {
+  const row = day4(date2), version2 = Number(data2?.version) || 0;
   if (version2 < row.scoreVersion) return row;
-  row.score = Number.isInteger(data3?.score) ? data3.score : null;
+  row.score = Number.isInteger(data2?.score) ? data2.score : null;
   row.scoreVersion = version2;
   row.scoreRead = true;
-  if (typeof data3?.can_edit === "boolean") row.canScore = data3.can_edit;
+  if (typeof data2?.can_edit === "boolean") row.canScore = data2.can_edit;
   return row;
 }
-function takeTitle(date2, data3) {
-  const row = day4(date2), version2 = Number(data3?.version) || 0;
-  if (version2 < row.titleVersion || typeof data3?.title !== "string") return row;
-  row.title = data3.title;
+function takeTitle(date2, data2) {
+  const row = day4(date2), version2 = Number(data2?.version) || 0;
+  if (version2 < row.titleVersion || typeof data2?.title !== "string") return row;
+  row.title = data2.title;
   row.titleVersion = version2;
   row.titleRead = true;
   row.canTitle = true;
@@ -14961,14 +14961,14 @@ function retryWaiting() {
 async function readMeta(date2, signal, { within = 0 } = {}) {
   const mark = who();
   if (within && Date.now() - (metaAsked.get(mark + date2) || 0) < within) return;
-  const score = api("/daily-scores?date=" + encodeURIComponent(date2), { signal }).then((data3) => {
-    if (mark === who()) takeScore(date2, data3);
+  const score = api("/daily-scores?date=" + encodeURIComponent(date2), { signal }).then((data2) => {
+    if (mark === who()) takeScore(date2, data2);
   }, (error2) => {
     if (mark !== who() || signal?.aborted) return;
     if ([401, 403].includes(error2.status)) day4(date2).canScore = false;
   });
-  const title = api("/diary-titles/" + date2, { signal, suppressAuthRedirect: true }).then((data3) => {
-    if (mark === who() && data3?.date === date2) takeTitle(date2, data3);
+  const title = api("/diary-titles/" + date2, { signal, suppressAuthRedirect: true }).then((data2) => {
+    if (mark === who() && data2?.date === date2) takeTitle(date2, data2);
   }, (error2) => {
     if (mark !== who() || signal?.aborted) return;
     if ([401, 403].includes(error2.status)) day4(date2).canTitle = false;
@@ -14990,9 +14990,9 @@ async function readMonthScores(month, today2, signal) {
   const age = Date.now() - Math.max(saved?.at || 0, monthsAsked.get(mark + month) || 0);
   if (saved && saved.who === identity4() && age < (recent ? FRESH_MS : OLD_MONTH_MS)) return Boolean(saved.items?.length);
   monthsAsked.set(mark + month, Date.now());
-  const data3 = await api("/daily-scores?month=" + encodeURIComponent(month), { signal });
+  const data2 = await api("/daily-scores?month=" + encodeURIComponent(month), { signal });
   if (mark !== who() || signal?.aborted) return;
-  const items = (data3.items || []).map((item) => [item.date, item.score, item.version]);
+  const items = (data2.items || []).map((item) => [item.date, item.score, item.version]);
   apply(items);
   await localCopies.put(monthKey(month), { who: identity4(), at: Date.now(), items });
   changed3(month);
@@ -15300,23 +15300,23 @@ function todayRow(today2, view4) {
   return `<div class="dj-day is-today">${dateCell(date2, "今天")}<span class="c">${metaLine(date2, meta, view4)}
     <button class="p${preview2 ? "" : " no"}" data-dj="day" data-date="${e(date2)}" aria-label="打开今天的日记">${e(line)}${icon("chev", 15)}</button></span></div>`;
 }
-function diaryList2(view4, data3) {
-  const { items, month } = data3;
+function diaryList2(view4, data2) {
+  const { items, month } = data2;
   let last2 = "";
   const rows2 = items.map((item) => {
     const head = month === "all" && item.date && item.date.slice(0, 7) !== last2 ? `<div class="dj-mh">${monthLabel(last2 = item.date.slice(0, 7))}</div>` : "";
     return head + dayRow(item);
   }).join("");
-  const empty3 = !items.length && !data3.pending ? `<p class="dj-empty">${month === "none" ? "没有没日期的日记" : "这个月没有日记"}</p>` : !items.length ? '<p class="muted hdy-wait">正在读日记…</p>' : "";
-  return todayRow(data3.today, view4) + `<div class="dj-tl">${rows2}</div>` + empty3 + more(data3) + retryLine(data3);
+  const empty3 = !items.length && !data2.pending ? `<p class="dj-empty">${month === "none" ? "没有没日期的日记" : "这个月没有日记"}</p>` : !items.length ? '<p class="muted hdy-wait">正在读日记…</p>' : "";
+  return todayRow(data2.today, view4) + `<div class="dj-tl">${rows2}</div>` + empty3 + more(data2) + retryLine(data2);
 }
-function dayHead(view4, data3) {
+function dayHead(view4, data2) {
   const { date: date2, today: today2 } = view4, now = date2 === today2;
   const year = date2 && date2.slice(0, 4) !== today2.slice(0, 4) ? date2.slice(0, 4) + "." : "";
   const label = date2 ? `${year}${date2.slice(5, 7)}.${date2.slice(8)} <small>${now ? "今天" : week(date2)}</small>` : "没日期";
   const nav2 = date2 ? `<button class="dj-icon" data-dj="day" data-date="${shiftDate(date2, -1)}" aria-label="前一天">‹</button>
     <button class="dj-icon" data-dj="day" data-date="${shiftDate(date2, 1)}" aria-label="后一天"${now ? " disabled" : ""}>›</button>` : "";
-  const menu2 = data3.dayMenu ? `<button class="dj-icon" data-dj="daymenu" ${tipAttrs("更多")}>${dots}</button>` : "";
+  const menu2 = data2.dayMenu ? `<button class="dj-icon" data-dj="daymenu" ${tipAttrs("更多")}>${dots}</button>` : "";
   return `<div class="dj-dayhead"><button class="dj-icon dj-back" data-dj="back" ${tipAttrs("回到列表")}>${icon("arrow", 20)}</button>
     <strong>${label}</strong><span class="dj-sp"></span>${menu2}${nav2}</div>`;
 }
@@ -15333,12 +15333,13 @@ function blockHtml(block) {
 }
 function sumHtml({ sum, sumKey, blocks }) {
   const list2 = sum.map(({ title, points }) => (title ? `<h4>${e(title)}</h4>` : "") + `<ul>${points.map((point) => `<li>${e(point)}</li>`).join("")}</ul>`).join("");
-  return `<div class="dj-sum">${list2}</div><details class="dj-orig" data-orig="${e(sumKey)}"><summary>原文</summary>${blocks.map(blockHtml).join("")}</details>`;
+  return `<div class="dj-sum">${list2}</div><details class="dj-orig" data-orig="${e(sumKey)}"><summary>录音原文</summary><div class="dj-orig-body">${blocks.map(blockHtml).join("")}</div></details>`;
 }
 function segmentHtml(segment, key, recordings2) {
   const plays = (segment.plays || []).map((index) => playButton(recordings2[index], index)).join("");
+  const sumTag = segment.sum ? voiceSumTag : "";
   const menu2 = segment.meta?.length || segment.edit ? `<button class="dj-icon dj-more-btn" data-dj="seg" data-seg="${key}" ${tipAttrs("这一段")}>${dots}</button>` : "";
-  const head = segment.time || plays || menu2 ? `<div class="dj-seg-h">${segment.time ? `<time>${e(segment.time)}</time>` : ""}${plays}${menu2}</div>` : "";
+  const head = segment.time || sumTag || plays || menu2 ? `<div class="dj-seg-h">${segment.time ? `<time>${e(segment.time)}</time>` : ""}${sumTag}${plays}${menu2}</div>` : "";
   const body4 = segment.sum ? sumHtml(segment) : segment.blocks.map(blockHtml).join("");
   return `<section class="dj-seg">${head}${body4}${segment.extra || ""}</section>`;
 }
@@ -15391,8 +15392,8 @@ function archiveSegment(item, index) {
   const summary3 = item.voice_summary, key = summary3?.key && item.transcript ? voiceKey(item.transcript) : "";
   return key && key === summary3.key ? summed(segment, summary3.sections, key) : segment;
 }
-function daySegments(data3, now) {
-  const { entries = [], recordings: recordings2 = [], input } = data3;
+function daySegments(data2, now) {
+  const { entries = [], recordings: recordings2 = [], input } = data2;
   const parts2 = [];
   for (const entry of entries) {
     const title = diaryHeading(entry.title);
@@ -15448,19 +15449,25 @@ function daySegments(data3, now) {
   });
   return parts2;
 }
-function diaryDay(view4, data3) {
+function diaryDay(view4, data2) {
   const now = view4.date === view4.today;
-  const parts2 = data3.parts || daySegments(data3, now);
-  const meta = data3.meta;
+  const parts2 = data2.parts || daySegments(data2, now);
+  const meta = data2.meta;
   let count3 = 0;
   const body4 = parts2.map((part) => {
     const heading2 = part.entry && part.title && (!view4.date || part.title !== meta?.title && parts2.filter((p) => p.entry).length > 1) ? `<h2 class="dj-etitle">${e(part.title)}</h2>` : "";
-    const html = part.segments.map((segment) => segmentHtml(segment, count3++, data3.recordings || [])).join("");
+    let inNotes = false;
+    const html = part.segments.map((segment) => {
+      if (isVoiceSegment(segment) || segment.sum || segment.voice !== void 0) inNotes = false;
+      const enterNotes = !inNotes && (segment.meta || []).some((item) => NOTES_META.test(item));
+      if (enterNotes) inNotes = true;
+      return (enterNotes ? notesDivider : "") + segmentHtml(segment, count3++, data2.recordings || []);
+    }).join("");
     return part.entry ? `<article data-entry="${e(part.entry.id)}">${heading2}${html}</article>` : html;
   }).join("");
-  const empty3 = !body4.trim() && !data3.warnings?.length ? data3.pending ? `<p class="muted hdy-wait">${now ? "正在看今天写过的内容…" : "正在看这天有没有内容…"}</p>` : `<p class="dj-empty">${now ? "今天还没录" : "这天还没有日记"}</p>` : "";
-  const player = (data3.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : "";
-  return dayHead(view4, data3) + (view4.date && meta ? metaLine(view4.date, meta, view4) : "") + `<div class="dj-read">${body4}${empty3}</div>${player}` + retryLine(data3);
+  const empty3 = !body4.trim() && !data2.warnings?.length ? data2.pending ? `<p class="muted hdy-wait">${now ? "正在看今天写过的内容…" : "正在看这天有没有内容…"}</p>` : `<p class="dj-empty">${now ? "今天还没录" : "这天还没有日记"}</p>` : "";
+  const player = (data2.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : "";
+  return dayHead(view4, data2) + (view4.date && meta ? metaLine(view4.date, meta, view4) : "") + `<div class="dj-read">${body4}${empty3}</div>${player}` + retryLine(data2);
 }
 function markMatch(text, query) {
   if (!text || !query) return e(text);
@@ -15480,12 +15487,12 @@ function hit(item, query) {
     <b>${markMatch(title || "无标题", query)}</b><span class="p">${markMatch(line, query)}</span>
     </button>`;
 }
-function diarySearch({ query, order }, data3) {
-  const { items, next, partial, total = items.length } = data3;
+function diarySearch({ query, order }, data2) {
+  const { items, next, partial, total = items.length } = data2;
   const years = items.filter((item) => item.date).map((item) => item.date.slice(0, 4));
   const span = [...years].sort(), range2 = span.length && next == null && !partial ? [.../* @__PURE__ */ new Set([span[0], span.at(-1)])].join("—") + " 年" : "";
-  const [found, hint2] = partial === "loading" ? ["先找到 " + total + " 篇", "正在找其余的…"] : partial ? ["手机里找到 " + total + " 篇", "没连上网站，没找全"] : ["找到 " + total + (next == null || data3.total != null ? "" : "+") + " 篇", range2];
-  return heading(found, hint2, data3.sortable === false ? "" : orderButton(data3.order || order, items.length)) + items.map((item) => hit(item, query)).join("") + more(data3) + retryLine(data3);
+  const [found, hint2] = partial === "loading" ? ["先找到 " + total + " 篇", "正在找其余的…"] : partial ? ["手机里找到 " + total + " 篇", "没连上网站，没找全"] : ["找到 " + total + (next == null || data2.total != null ? "" : "+") + " 篇", range2];
+  return heading(found, hint2, data2.sortable === false ? "" : orderButton(data2.order || order, items.length)) + items.map((item) => hit(item, query)).join("") + more(data2) + retryLine(data2);
 }
 function pickerSheet({ years, year, month, hasUndated }) {
   const yearList = [...years, ...hasUndated ? ["没日期"] : []];
@@ -15500,7 +15507,7 @@ function pickerSheet({ years, year, month, hasUndated }) {
       ${col("month", Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, "0"), i + 1 + "月"]), month, "月")}</div>
     <div class="dj-sheet-f"><button class="dj-btn" data-dj="allmonths">全部</button><button class="dj-btn dj-ok" data-dj="pickok">确认</button></div></div>`;
 }
-var week, dayLabel, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, djVoiceMark, withVoices, voiceSource, startMs, plainTime, voiceTexts, archiveText, writtenMemo, heading;
+var week, dayLabel, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, djVoiceMark, NOTES_META, voiceSumTag, notesDivider, withVoices, voiceSource, startMs, plainTime, voiceTexts, archiveText, writtenMemo, heading;
 var init_diary = __esm({
   "web/pages/diary.mjs"() {
     init_dom();
@@ -15515,12 +15522,15 @@ var init_diary = __esm({
     scoreLabel = (score) => score == null ? "没打分" : e(score) + " 分";
     orderButton = (order, count3) => count3 > 1 ? sortButton(order, 'data-dj="order"') : "";
     openEntry = (item) => `data-dj="day" data-date="${e(item.date || "")}" data-id="${e(item.id || "")}"`;
-    more = (data3) => data3.next == null ? "" : '<button class="dj-btn dj-more" data-dj="more">查看更多</button>';
+    more = (data2) => data2.next == null ? "" : '<button class="dj-btn dj-more" data-dj="more">查看更多</button>';
     retryLine = ({ warnings }) => warnings?.length ? `<button class="dj-btn" data-dj="retry">${e(warnings.join("，"))}，重试</button>` : "";
     down = '<svg class="dj-down" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
     dots = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>';
     waitMark = '<i class="dj-wait-save">待存</i>';
     djVoiceMark = `<i class="dj-mic" role="img" aria-label="有录音">${icon("mic", 14)}</i>`;
+    NOTES_META = /^(?:网站)?(?:当天)?碎碎念汇总$/;
+    voiceSumTag = `<span class="dj-voice-tag">${icon("mic", 14)}录音总结</span>`;
+    notesDivider = '<div class="dj-notes-div" role="separator" aria-label="碎碎念"><span>碎碎念</span></div>';
     withVoices = (segments, voices) => voices ? segments.map((segment) => {
       if (!isVoiceSegment(segment)) return segment;
       const key = voiceKey(segmentText(segment));
@@ -15565,12 +15575,12 @@ function viewDraft(view4) {
   openModal(date2 + " · 本机草稿", `<div class="dj-editor" data-draft-reader>
     <textarea class="input" rows="9" aria-label="本机草稿" readonly></textarea>
     <button type="button" class="btn primary">复制草稿</button><p class="form-message" role="status"></p></div>`);
-  const root3 = $("[data-draft-reader]");
+  const root2 = $("[data-draft-reader]");
   const { signal } = beginModalRequests().controller;
-  view4.reader = root3;
-  wireDraftReader({ root: root3, row, read: read2, close: closeModal });
+  view4.reader = root2;
+  wireDraftReader({ root: root2, row, read: read2, close: closeModal });
   signal.addEventListener("abort", () => {
-    $("textarea", root3).value = "";
+    $("textarea", root2).value = "";
     view4.reader = null;
   }, { once: true });
 }
@@ -15674,7 +15684,7 @@ function composeView(view4) {
   const now = view4.date === view4.today, { recordings: recordings2 = [], input = null } = view4.extra || {};
   const entries = (view4.date ? rowsOfDay(view4.date) : shownRows(view4)).map(row);
   const meta = view4.date ? dayMeta(view4.date, entries) : null;
-  const data3 = {
+  const data2 = {
     entries,
     recordings: recordings2,
     input,
@@ -15683,10 +15693,10 @@ function composeView(view4) {
     pending: Boolean(view4.date) && (!view4.extra || Boolean(view4.extra.reading)),
     hasDraft: Boolean(pastDraft(view4, view4.date))
   };
-  data3.parts = daySegments(data3, now);
-  data3.dayMenu = Boolean(entries.length || data3.hasDraft || view4.date);
-  if (now) view4.todayData = data3;
-  return data3;
+  data2.parts = daySegments(data2, now);
+  data2.dayMenu = Boolean(entries.length || data2.hasDraft || view4.date);
+  if (now) view4.todayData = data2;
+  return data2;
 }
 function drawView(view4) {
   if (!active5(view4) || view4.hold) return false;
@@ -15696,25 +15706,25 @@ function drawView(view4) {
     return false;
   }
   view4.late = false;
-  const data3 = composeView(view4);
-  const html = { day: diaryDay, list: diaryList2, search: diarySearch }[view4.mode](view4, data3);
-  view4.data = data3;
+  const data2 = composeView(view4);
+  const html = { day: diaryDay, list: diaryList2, search: diarySearch }[view4.mode](view4, data2);
+  view4.data = data2;
   if (html !== view4.html) {
     view4.player?.dispose();
     view4.results.innerHTML = view4.html = html;
     for (const node4 of view4.results.querySelectorAll("details[data-orig]")) if (view4.opened.has(node4.dataset.orig)) node4.open = true;
   }
-  const order = view4.mode === "list" && view4.month !== "none" ? orderButton(view4.order, data3.items.length) : "";
+  const order = view4.mode === "list" && view4.month !== "none" ? orderButton(view4.order, data2.items.length) : "";
   const slot = $(".dj-order", view4.root);
   if (slot.innerHTML !== order) slot.innerHTML = order;
   if (view4.titling) $(".dj-title-in", view4.results)?.focus();
   view4.seen();
-  if (view4.id && data3.entries?.length > 1 && !data3.entries.some((item) => item.waiting)) {
+  if (view4.id && data2.entries?.length > 1 && !data2.entries.some((item) => item.waiting)) {
     const target = [...view4.results.querySelectorAll("[data-entry]")].find((node4) => node4.dataset.entry === view4.id);
     if (target && target !== view4.results.querySelector("[data-entry]")) target.scrollIntoView({ block: "center" });
     view4.id = "";
   }
-  if (view4.restore != null && view4.mode === "list" && data3.items.length) {
+  if (view4.restore != null && view4.mode === "list" && data2.items.length) {
     window.scrollTo({ top: view4.restore, behavior: "instant" });
     view4.restore = null;
   }
@@ -15841,8 +15851,8 @@ async function readExtra(view4, signal, date2) {
 }
 async function readSearch(view4, signal, append) {
   if (append) {
-    const data3 = await diaryList({ q: view4.query, offset: view4.found.next }, signal);
-    view4.found = { ...data3, items: view4.found.items.concat(data3.items), paged: true };
+    const data2 = await diaryList({ q: view4.query, offset: view4.found.next }, signal);
+    view4.found = { ...data2, items: view4.found.items.concat(data2.items), paged: true };
     return;
   }
   view4.local = archiveAllowed() ? await searchBook(view4.query) : { items: [], complete: true };
@@ -16038,8 +16048,8 @@ function slideHold() {
   };
 }
 function watchSlide(view4) {
-  const { root: root3, signal } = view4, hold = view4.slide = slideHold();
-  root3.addEventListener("pointerdown", (event) => hold.down(event, event.target.closest?.(".dj-range")), { passive: true });
+  const { root: root2, signal } = view4, hold = view4.slide = slideHold();
+  root2.addEventListener("pointerdown", (event) => hold.down(event, event.target.closest?.(".dj-range")), { passive: true });
   window.addEventListener("pointerup", (event) => {
     const range2 = hold.end(event);
     if (range2?.isConnected && active5(view4)) slideScore(view4, range2, "done");
@@ -16049,10 +16059,10 @@ function watchSlide(view4) {
     view4.html = null;
     if (active5(view4)) redraw(view4);
   }, { passive: true, signal });
-  root3.addEventListener("input", (event) => {
+  root2.addEventListener("input", (event) => {
     if (event.target.matches?.(".dj-range")) slideScore(view4, event.target, "");
   });
-  root3.addEventListener("change", (event) => {
+  root2.addEventListener("change", (event) => {
     if (event.target.matches?.(".dj-range") && hold.range !== event.target) slideScore(view4, event.target, "save");
   });
 }
@@ -16096,12 +16106,12 @@ function finishTitle(view4, save) {
 function mountDiary(signal) {
   current2?.player?.dispose();
   current2?.request?.abort();
-  const root3 = $("#diary"), today2 = dailyNotesToday();
+  const root2 = $("#diary"), today2 = dailyNotesToday();
   const view4 = {
-    root: root3,
+    root: root2,
     signal,
-    field: $(".dj-tools input", root3),
-    results: $(".dj-results", root3),
+    field: $(".dj-tools input", root2),
+    results: $(".dj-results", root2),
     today: today2,
     month: today2.slice(0, 7),
     mode: "list",
@@ -16128,29 +16138,29 @@ function mountDiary(signal) {
     if (!event.isComposing) searchDiary(view4);
   });
   view4.field.addEventListener("compositionend", () => searchDiary(view4));
-  root3.addEventListener("click", (event) => {
+  root2.addEventListener("click", (event) => {
     const target = event.target.closest("[data-dj]");
     view4.pressed = false;
     if (target && active5(view4)) void diaryAction(view4, target, event).catch((error2) => toast(error2.message, true));
   });
-  root3.addEventListener("keydown", (event) => {
+  root2.addEventListener("keydown", (event) => {
     if (event.target.matches(".dj-title-in")) {
       if (event.key === "Enter" && !event.isComposing) {
         event.preventDefault();
         finishTitle(view4, true);
       } else if (event.key === "Escape") finishTitle(view4, false);
-    } else if (event.key === "Escape" && !$(".dj-sheet", root3).hidden) closePicker(view4);
+    } else if (event.key === "Escape" && !$(".dj-sheet", root2).hidden) closePicker(view4);
   });
-  root3.addEventListener("input", (event) => {
+  root2.addEventListener("input", (event) => {
     if (!event.target.matches(".dj-title-in") || !view4.titleDraft || !sameOwner(view4)) return;
     const draft3 = view4.titleDraft;
     draft3.id = crypto.randomUUID();
     draft3.store.write({ id: draft3.id, value: event.target.value, version: null });
   });
-  root3.addEventListener("focusout", (event) => {
+  root2.addEventListener("focusout", (event) => {
     if (event.target.matches(".dj-title-in") && view4.titling) finishTitle(view4, true);
   });
-  root3.addEventListener("toggle", ({ target }) => {
+  root2.addEventListener("toggle", ({ target }) => {
     const id2 = target.dataset?.orig;
     if (id2) view4.opened[target.open ? "add" : "delete"](id2);
   }, { capture: true, signal });
@@ -16430,19 +16440,19 @@ function metaAction(view4, dj, date2, value) {
   }
 }
 function editField(view4, kind, voice) {
-  const { date: date2, extra: data3 } = view4;
+  const { date: date2, extra: data2 } = view4;
   const [label, path, field2, record] = {
-    type: ["改字", inputPath(date2), "text", data3.input],
+    type: ["改字", inputPath(date2), "text", data2.input],
     transcript: ["改字", "/recordings/" + voice?.id + "/transcript", "transcript", voice]
   }[kind];
   const value = record?.[field2] ?? "";
   openModal(label, diaryEditorBody(`<textarea class="input" rows="9" aria-label="${label}"></textarea>`, field2, date2));
-  const root3 = $(".dj-editor");
-  $("textarea", root3).value = value;
+  const root2 = $(".dj-editor");
+  $("textarea", root2).value = value;
   const owner3 = sameOwner(view4) ? view4.owner : null;
-  wireDiaryEditor({ root: root3, field: field2, path, record, request: api, owner: owner3, onFailed: (message2) => toast(message2, true), onSaved: (message2, saved) => {
+  wireDiaryEditor({ root: root2, field: field2, path, record, request: api, owner: owner3, onFailed: (message2) => toast(message2, true), onSaved: (message2, saved) => {
     if (!sameOwner(view4)) return;
-    if (root3.isConnected) closeModal();
+    if (root2.isConnected) closeModal();
     toast(message2);
     if (kind === "type") void keepSaved(date2, saved);
     if (!active5(view4) || view4.mode !== "day" || view4.date !== date2) return;
@@ -16773,10 +16783,10 @@ function checkLibraryOwner() {
     clearSelection();
     if (pendingDelete) closeDialog();
     Object.assign(ui, { days: [], archive: [], archiveError: false, query: "", deleted: false, loaded: false, more: false, before: "", failed: 0 });
-    const root3 = libraryRoot();
-    if (root3) {
-      delete root3.dataset.rlReady;
-      root3.innerHTML = "";
+    const root2 = libraryRoot();
+    if (root2) {
+      delete root2.dataset.rlReady;
+      root2.innerHTML = "";
     }
     badgeStarted = false;
   }
@@ -16937,19 +16947,19 @@ function paintLecture() {
   updateLecture();
 }
 function updateLecture() {
-  const root3 = document.getElementById("rl-rec-layer");
+  const root2 = document.getElementById("rl-rec-layer");
   const { paused, duration_ms: ms, saved, uploaded, tip } = lecture;
-  root3.querySelector(".rl-clock-num").textContent = recClock(ms);
-  root3.querySelector(".rl-clock small").textContent = paused ? "已暂停" : "正在录音";
-  root3.querySelector(".rl-progress i").dataset.rlPct = String(Math.round(ms / 108e3));
-  root3.querySelectorAll(".rl-wave i").forEach((el3, i) => {
+  root2.querySelector(".rl-clock-num").textContent = recClock(ms);
+  root2.querySelector(".rl-clock small").textContent = paused ? "已暂停" : "正在录音";
+  root2.querySelector(".rl-progress i").dataset.rlPct = String(Math.round(ms / 108e3));
+  root2.querySelectorAll(".rl-wave i").forEach((el3, i) => {
     el3.dataset.rlH = paused ? "3" : WAVE[i];
   });
-  applyRecordingMetrics(root3);
+  applyRecordingMetrics(root2);
   const offline = navigator.onLine === false;
-  root3.querySelector(".rl-segs p").textContent = (saved ? "手机已存 " + playerClock(saved) : "正在保存到手机") + (uploaded ? " · 已上传 " + playerClock(uploaded) : offline ? " · 联网后自动上传" : "");
-  root3.querySelector(".rl-rec-tip").textContent = tip || (paused ? "休息结束后点继续，仍是同一堂课。" : offline ? "现在没网，可以继续录。" : "可以锁屏或切到课件，点录音通知就能回来。");
-  const button3 = root3.querySelector('[data-rl-action="pause"]');
+  root2.querySelector(".rl-segs p").textContent = (saved ? "手机已存 " + playerClock(saved) : "正在保存到手机") + (uploaded ? " · 已上传 " + playerClock(uploaded) : offline ? " · 联网后自动上传" : "");
+  root2.querySelector(".rl-rec-tip").textContent = tip || (paused ? "休息结束后点继续，仍是同一堂课。" : offline ? "现在没网，可以继续录。" : "可以锁屏或切到课件，点录音通知就能回来。");
+  const button3 = root2.querySelector('[data-rl-action="pause"]');
   if (button3.dataset.paused !== String(paused)) {
     button3.dataset.paused = String(paused);
     button3.innerHTML = paused ? `<span>${icon2("play", 26)}</span>继续` : `<span>${icon2("pause", 26)}</span>暂停`;
@@ -17008,20 +17018,20 @@ function setDot(on) {
 }
 function applyDetailChrome() {
   const header = document.querySelector("#page-header");
-  const root3 = libraryRoot();
-  const open = Boolean(root3 && !root3.hidden && !wide() && ui.selected && ui.detail);
-  root3?.classList.toggle("is-detail", open);
-  root3?.classList.toggle("is-wide", wide());
+  const root2 = libraryRoot();
+  const open = Boolean(root2 && !root2.hidden && !wide() && ui.selected && ui.detail);
+  root2?.classList.toggle("is-detail", open);
+  root2?.classList.toggle("is-wide", wide());
   if (open) header?.setAttribute("data-rl-detail", "");
   else header?.removeAttribute("data-rl-detail");
 }
-function ensureTab(root3) {
-  if (!root3) return;
+function ensureTab(root2) {
+  if (!root2) return;
   checkLibraryOwner();
-  const tabs = root3.querySelector(":scope > .notes-view-tabs");
+  const tabs = root2.querySelector(":scope > .notes-view-tabs");
   if (!tabs) return;
   let button3 = tabs.querySelector('[data-notes-view="recordings"]');
-  let section = root3.querySelector("#notes-recordings");
+  let section = root2.querySelector("#notes-recordings");
   if (!state.recordingLibrary) {
     if (section) stopPlayer();
     button3?.remove();
@@ -17045,19 +17055,19 @@ function ensureTab(root3) {
     section.id = "notes-recordings";
     section.hidden = true;
     section.setAttribute("aria-label", "录音库");
-    root3.append(section);
+    root2.append(section);
   }
   if (!badgeStarted) {
     badgeStarted = true;
     void refresh(false);
   }
-  paintConfirmHint(root3);
+  paintConfirmHint(root2);
 }
-function paintConfirmHint(root3 = document.querySelector("#daily-notes")) {
-  if (!root3 || ui.deleted || !ui.loaded) return;
+function paintConfirmHint(root2 = document.querySelector("#daily-notes")) {
+  if (!root2 || ui.deleted || !ui.loaded) return;
   const count3 = state.recordingLibrary ? ui.days.flatMap((day11) => day11.items || []).filter((item) => item.confirmation === "save-note" && !item.deleted_at).length : 0;
-  let hint2 = root3.querySelector(".rl-confirm-hint");
-  const anchor = root3.querySelector("#notes-today .notes-daycard") || root3.querySelector(".notes-daycard");
+  let hint2 = root2.querySelector(".rl-confirm-hint");
+  const anchor = root2.querySelector("#notes-today .notes-daycard") || root2.querySelector(".notes-daycard");
   if (!count3 || !anchor) {
     hint2?.remove();
     return;
@@ -17077,9 +17087,9 @@ function lectureEntry() {
     <button type="button" class="btn rl-lecture-start" data-rl-action="lecture-start">${icon2("mic", 16, 2.2)}锁屏录长的</button>
     <span>上课、开会：可以锁屏，最长 3 小时，录完整理成长录音</span></div>` : "";
 }
-function render(root3) {
+function render(root2) {
   checkLibraryOwner();
-  const section = root3?.querySelector?.("#notes-recordings");
+  const section = root2?.querySelector?.("#notes-recordings");
   if (!section || !state.recordingLibrary) return;
   if (ui.detail && renameSignal?.aborted && renameSignal === detailController?.signal) {
     clearSelection();
@@ -17166,12 +17176,12 @@ function metricPercent(value) {
   const n = Number(value);
   return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 0;
 }
-function applyRecordingMetrics(root3) {
-  if (!root3?.querySelectorAll) return;
-  for (const node4 of root3.querySelectorAll("[data-rl-pct]")) {
+function applyRecordingMetrics(root2) {
+  if (!root2?.querySelectorAll) return;
+  for (const node4 of root2.querySelectorAll("[data-rl-pct]")) {
     node4.style.setProperty("--w", metricPercent(node4.dataset.rlPct) + "%");
   }
-  for (const node4 of root3.querySelectorAll("[data-rl-h]")) {
+  for (const node4 of root2.querySelectorAll("[data-rl-h]")) {
     const n = Number(node4.dataset.rlH);
     node4.style.setProperty("--h", Number.isFinite(n) && n >= 0 && n <= 80 ? n + "px" : "0px");
   }
@@ -17216,15 +17226,15 @@ function groupHtml(groups, desktop) {
   }).join("");
 }
 function paintList(withDetail = true) {
-  const root3 = libraryRoot();
-  const list2 = root3?.querySelector(".rl-list");
+  const root2 = libraryRoot();
+  const list2 = root2?.querySelector(".rl-list");
   if (!list2) return;
-  root3.classList.toggle("is-wide", wide());
+  root2.classList.toggle("is-wide", wide());
   const items = allItems();
   const counts = items.length;
-  const total = root3.querySelector('.rl-chip[data-mode="all"] small');
+  const total = root2.querySelector('.rl-chip[data-mode="all"] small');
   if (total) total.textContent = String(counts);
-  root3.querySelectorAll(".rl-chip[data-mode]").forEach((button3) => {
+  root2.querySelectorAll(".rl-chip[data-mode]").forEach((button3) => {
     button3.setAttribute("aria-pressed", String(button3.dataset.mode === ui.filter));
   });
   const desktop = wide();
@@ -17247,12 +17257,12 @@ function paintList(withDetail = true) {
     }).join("");
     applyRecordingMetrics(list2);
   }
-  const foot = root3.querySelector(".rl-foot");
+  const foot = root2.querySelector(".rl-foot");
   if (foot) {
     if (state.diaryPage) foot.innerHTML = ui.more && ui.source !== "dedao" && !ui.deleted ? '<button type="button" class="btn text" data-rl-action="more">更早的网站录音</button>' : "";
     else foot.innerHTML = ui.deleted ? "" : `只显示最近 30 天${ui.more ? ' · <button type="button" class="btn text" data-rl-action="more">更早的往下翻</button>' : " · 更早的往下翻"}`;
   }
-  const quiet = root3.querySelector(".rl-quiet");
+  const quiet = root2.querySelector(".rl-quiet");
   if (quiet) {
     quiet.innerHTML = `<button type="button" class="btn text" data-rl-action="deleted">${ui.deleted ? "返回录音库" : "最近删除"}</button>`;
   }
@@ -17504,7 +17514,7 @@ async function refresh(append, active6) {
     if (q) params.set("q", q);
     if (append && ui.before) params.set("before", ui.before);
     const catalog = state.diaryPage && !ui.deleted && !append && libraryRoot()?.dataset.rlReady === "1";
-    const [data3, archive] = await Promise.all([
+    const [data2, archive] = await Promise.all([
       api("/recordings" + (params.toString() ? "?" + params : ""), { headers: authHeaders(), cache: "no-store" }),
       catalog ? archiveRows(q ? { q } : {}).catch(() => null) : void 0
     ]);
@@ -17517,10 +17527,10 @@ async function refresh(append, active6) {
     }
     ui.loaded = true;
     ui.readError = false;
-    ui.failed = Number(data3.failed_count) || 0;
-    ui.more = Boolean(data3.more);
-    ui.before = data3.before || ui.before;
-    const incoming = data3.days || [];
+    ui.failed = Number(data2.failed_count) || 0;
+    ui.more = Boolean(data2.more);
+    ui.before = data2.before || ui.before;
+    const incoming = data2.days || [];
     if (deleted2 && q) for (const group of incoming) group.items = group.items.filter((item) => !protectedDelete(item));
     if (!append && locals.length && !ui.deleted && !q) {
       const today2 = dailyNotesToday();
@@ -17570,8 +17580,8 @@ function beginDetailRequest(id2) {
   detailController?.abort();
   detailController = new AbortController();
   const { signal } = detailController;
-  const owner3 = recordingOwner(), root3 = libraryRoot(), detail = ui.detail, { page, diaryPage, recordingLibrary } = state;
-  const current4 = (expected = detail) => !signal.aborted && owner3 === recordingOwner() && ui.selected === id2 && ui.detail === expected && state.page === page && state.diaryPage === diaryPage && state.recordingLibrary === recordingLibrary && root3 === libraryRoot() && !root3?.hidden && root3?.isConnected !== false;
+  const owner3 = recordingOwner(), root2 = libraryRoot(), detail = ui.detail, { page, diaryPage, recordingLibrary } = state;
+  const current4 = (expected = detail) => !signal.aborted && owner3 === recordingOwner() && ui.selected === id2 && ui.detail === expected && state.page === page && state.diaryPage === diaryPage && state.recordingLibrary === recordingLibrary && root2 === libraryRoot() && !root2?.hidden && root2?.isConnected !== false;
   return { current: current4, options: { headers: authHeaders(), signal } };
 }
 function displayDetail(detail) {
@@ -19431,7 +19441,7 @@ async function sendOutbox(retry = "") {
   }
   const rows2 = await rowsToSend(retry);
   let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
-  const registered5 = /* @__PURE__ */ new Map();
+  const registered4 = /* @__PURE__ */ new Map();
   const missed = async (error2, row) => {
     if (isRequestAbort(error2) || error2?.code === "RECORDING_OWNER_CHANGED") return;
     noteLimit(error2);
@@ -19457,8 +19467,8 @@ async function sendOutbox(retry = "") {
         soonMs = Math.min(soonMs, busySince.get(row.id) + BUSY_STALE_MS - Date.now());
         continue;
       }
-      if (row.localOnly && registered5.has(row.recordingId) && !registered5.get(row.recordingId)) continue;
-      if (row.localOnly && !registered5.get(row.recordingId)) {
+      if (row.localOnly && registered4.has(row.recordingId) && !registered4.get(row.recordingId)) continue;
+      if (row.localOnly && !registered4.get(row.recordingId)) {
         const body4 = {
           id: row.recordingId,
           mode: row.mode || "note",
@@ -19473,9 +19483,9 @@ async function sendOutbox(retry = "") {
           body4.business_day = row.businessDay;
           body4.day_basis = "manual";
         }
-        registered5.set(row.recordingId, false);
+        registered4.set(row.recordingId, false);
         await inTime(REGISTER_MS, (signal) => recordingPost(row.owner, "/recordings", { body: body4, signal }));
-        registered5.set(row.recordingId, true);
+        registered4.set(row.recordingId, true);
       }
       row.localOnly = false;
       const level = row.level ?? (row.noteId ? void 0 : null);
@@ -19923,8 +19933,8 @@ function install() {
     }
   });
   window.addEventListener("resize", applyDetailChrome);
-  const root3 = document.querySelector("#daily-notes");
-  if (root3 && state.recordingLibrary) ensureTab(root3);
+  const root2 = document.querySelector("#daily-notes");
+  if (root2 && state.recordingLibrary) ensureTab(root2);
 }
 var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
 var init_recording_library = __esm({
@@ -20194,7 +20204,7 @@ function barWatchNav() {
   barNavWatch = new MutationObserver(() => syncRecordBar());
   barNavWatch.observe(nav2, { attributes: true, attributeFilter: ["style"] });
 }
-function barKeyboardUp(view4 = window, root3 = document.documentElement, nav2 = barNav) {
+function barKeyboardUp(view4 = window, root2 = document.documentElement, nav2 = barNav) {
   const width = view4.innerWidth, height = view4.innerHeight;
   if (width !== barWidth) {
     barWidth = width;
@@ -20206,7 +20216,7 @@ function barKeyboardUp(view4 = window, root3 = document.documentElement, nav2 = 
     barSawShrink = false;
     barFocus = false;
   }
-  return shrunk || barFocus || root3?.dataset?.mobileKeyboard === "true" || nav2?.style?.display === "none";
+  return shrunk || barFocus || root2?.dataset?.mobileKeyboard === "true" || nav2?.style?.display === "none";
 }
 function recordBarSlot() {
   if (!isMobileLayout()) return null;
@@ -20326,12 +20336,12 @@ function paint2() {
 async function loadIdeas(context) {
   view.error = "";
   try {
-    const data3 = await api("/ideas", { context });
+    const data2 = await api("/ideas", { context });
     Object.assign(view, {
-      items: data3.items || [],
-      total: data3.total || 0,
-      truncated: Boolean(data3.truncated),
-      readOnly: data3.readOnly === true,
+      items: data2.items || [],
+      total: data2.total || 0,
+      truncated: Boolean(data2.truncated),
+      readOnly: data2.readOnly === true,
       loaded: true
     });
   } catch (error2) {
@@ -20425,11 +20435,11 @@ async function condense(id2, text) {
   const start = form()?.querySelector("#idea-todo-text")?.value;
   let note = "";
   try {
-    const data3 = await api("/ideas/todo-text", { method: "POST", body: { text } });
-    if (data3?.needs_model && data3.todo) {
+    const data2 = await api("/ideas/todo-text", { method: "POST", body: { text } });
+    if (data2?.needs_model && data2.todo) {
       const input = form()?.querySelector("#idea-todo-text");
       if (input && input.value === start) {
-        input.value = data3.todo;
+        input.value = data2.todo;
         note = "AI 精简过了，可以直接改。";
       } else note = "";
     }
@@ -20460,10 +20470,10 @@ function openNoteTodo(text) {
 <div class="form-actions"><button class="btn primary" type="submit">转成待办</button></div></form>`);
   void condense("", text);
 }
-async function submitIdeaTodo({ form, data: data3 }) {
+async function submitIdeaTodo({ form, data: data2 }) {
   const id2 = form.dataset.id, message2 = form.querySelector(".form-message"), button3 = form.querySelector("button[type=submit]");
-  const text = String(data3.text ?? "").replace(/\r?\n/g, " ").trim();
-  const date2 = data3.when === "pick" ? data3.date : data3.when;
+  const text = String(data2.text ?? "").replace(/\r?\n/g, " ").trim();
+  const date2 = data2.when === "pick" ? data2.date : data2.when;
   if (!text || text.length > 500) {
     message2.textContent = "待办内容需要 1 至 500 个字";
     return;
@@ -20531,8 +20541,8 @@ var init_ideas = __esm({
 });
 
 // web/body-summary-controller.mjs
-function paintBodySummary(root3, label) {
-  const section = root3.querySelector("#body-summary");
+function paintBodySummary(root2, label) {
+  const section = root2.querySelector("#body-summary");
   if (!section) return;
   const wasHidden = section.hidden;
   section.hidden = label !== BODY_SUMMARY_LABEL;
@@ -20586,8 +20596,8 @@ async function saveContext(section, text) {
     draw(card2(section));
   }
 }
-function shown(data3) {
-  const current4 = data3?.current, last2 = data3?.last;
+function shown(data2) {
+  const current4 = data2?.current, last2 = data2?.last;
   return current4 && !current4.empty ? current4 : last2;
 }
 function stats(summary3) {
@@ -20640,19 +20650,19 @@ function contextEditor(section) {
   return details;
 }
 function draw(section) {
-  const data3 = view2.data, summary3 = shown(data3);
+  const data2 = view2.data, summary3 = shown(data2);
   const head = el2("div", "body-summary-head"), title = el2("h3", "", "大小便周小结");
   const meta = el2("span", "body-summary-meta", summary3 ? `${short(summary3.week_start)}–${short(summary3.week_end)}${summary3.complete ? "" : " · 本周未完"}` : "");
   head.append(title, meta);
   const parts2 = [head];
-  if (data3?.configured) parts2.push(el2("p", "body-summary-how", "AI 每周自动整理一次，打开就有，不用点；点「更新到今天」会重新生成本周的。"));
-  if (view2.loading && !data3) parts2.push(el2("p", "body-summary-note hdy-wait", "正在读取…"));
-  else if (data3 && !data3.configured) parts2.push(el2("p", "body-summary-note", "服务器还没有配置 AI，暂时不能生成小结。"));
+  if (data2?.configured) parts2.push(el2("p", "body-summary-how", "AI 每周自动整理一次，打开就有，不用点；点「更新到今天」会重新生成本周的。"));
+  if (view2.loading && !data2) parts2.push(el2("p", "body-summary-note hdy-wait", "正在读取…"));
+  else if (data2 && !data2.configured) parts2.push(el2("p", "body-summary-note", "服务器还没有配置 AI，暂时不能生成小结。"));
   else if (view2.busy === "last" || view2.busy === "current") parts2.push(el2("p", "body-summary-note hdy-wait", "正在整理记录，大约需要半分钟…"));
   else if (summary3?.empty) parts2.push(el2("p", "body-summary-note", "这一周没有相关记录。"));
   else if (summary3) parts2.push(...body2(summary3));
   if (view2.error) parts2.push(el2("p", "body-summary-error", view2.error));
-  if (data3?.configured) {
+  if (data2?.configured) {
     const actions2 = el2("div", "body-summary-actions");
     const refresh2 = el2("button", "btn text", "更新到今天");
     refresh2.type = "button";
@@ -20946,11 +20956,11 @@ async function findOldNotes(label) {
   current3 = reading;
   repaint2();
   try {
-    const data3 = await api("/note-entries/label-backfill", { method: "POST", body: { label } });
+    const data2 = await api("/note-entries/label-backfill", { method: "POST", body: { label } });
     if (current3 !== reading) return;
-    reading.items = Array.isArray(data3.items) ? data3.items : [];
+    reading.items = Array.isArray(data2.items) ? data2.items : [];
     reading.picked = reading.items.map(() => true);
-    reading.status = data3.off ? "off" : reading.items.length ? "ready" : "empty";
+    reading.status = data2.off ? "off" : reading.items.length ? "ready" : "empty";
   } catch (error2) {
     if (current3 !== reading) return;
     reading.status = "error";
@@ -20958,8 +20968,8 @@ async function findOldNotes(label) {
   }
   repaint2();
 }
-function paintLabelBackfill(root3) {
-  const box = root3.querySelector("#notes-label-backfill");
+function paintLabelBackfill(root2) {
+  const box = root2.querySelector("#notes-label-backfill");
   if (!box) return;
   const reading = current3;
   box.hidden = !reading;
@@ -21544,8 +21554,8 @@ function pendingItemNode(group) {
 function paintPendingList(box) {
   box.querySelector(".notes-pending-list").replaceChildren(...box.open ? pendingShown.map(pendingItemNode) : []);
 }
-function pendingBox(root3) {
-  let box = root3.querySelector("#notes-pending");
+function pendingBox(root2) {
+  let box = root2.querySelector("#notes-pending");
   if (box) return box;
   box = document.createElement("details");
   box.id = "notes-pending";
@@ -21553,9 +21563,9 @@ function pendingBox(root3) {
   box.innerHTML = '<summary></summary><p class="notes-pending-status" role="status"></p><ul class="notes-pending-list"></ul>';
   box.addEventListener("click", (event) => void onPendingClick(event));
   box.addEventListener("toggle", () => paintPendingList(box));
-  const anchor = root3.querySelector("#notes-drafts");
+  const anchor = root2.querySelector("#notes-drafts");
   if (anchor) anchor.after(box);
-  else root3.querySelector("#notes-today")?.prepend(box);
+  else root2.querySelector("#notes-today")?.prepend(box);
   return box;
 }
 async function paintPendingDrafts() {
@@ -21567,16 +21577,16 @@ async function paintPendingDrafts() {
   } catch {
     return;
   }
-  const root3 = pendingDeps.root();
-  if (!root3 || identity6 !== pendingDeps.identity()) return;
+  const root2 = pendingDeps.root();
+  if (!root2 || identity6 !== pendingDeps.identity()) return;
   pendingShown = displayRetainedDrafts(dead);
   if (!pendingShown.length) {
-    root3.querySelector("#notes-pending")?.remove();
+    root2.querySelector("#notes-pending")?.remove();
     pendingConfirmKey = "";
     pendingMessage = "";
     return;
   }
-  const box = pendingBox(root3);
+  const box = pendingBox(root2);
   box.querySelector("summary").innerHTML = icon("cloud", 16) + "<span></span>";
   box.querySelector("summary span").textContent = pendingShown.length + " 条待上传" + (pendingCheckingNow() ? " · 核对中…" : "");
   box.querySelector(".notes-pending-status").textContent = pendingMessage;
@@ -22086,14 +22096,14 @@ function joinNotesErrors(values) {
   const messages = values.filter(Boolean).map(String);
   return messages.map((message2, index) => index < messages.length - 1 ? message2.replace(/[。；]+$/u, "") : message2).join("；");
 }
-function paintNotesLibrary(root3) {
-  recordingLibraryHooks().ensureTab(root3);
-  if (!root3?.querySelector("#notes-today")) return;
+function paintNotesLibrary(root2) {
+  recordingLibraryHooks().ensureTab(root2);
+  if (!root2?.querySelector("#notes-today")) return;
   const libraryOn = notesView === "recordings";
-  root3.querySelector("#notes-today").hidden = notesView !== "today";
-  root3.querySelector("#notes-history").hidden = notesView !== "history";
-  root3.querySelector("#notes-labels").hidden = notesView !== "labels";
-  const library = root3.querySelector("#notes-recordings");
+  root2.querySelector("#notes-today").hidden = notesView !== "today";
+  root2.querySelector("#notes-history").hidden = notesView !== "history";
+  root2.querySelector("#notes-labels").hidden = notesView !== "labels";
+  const library = root2.querySelector("#notes-recordings");
   if (library) library.hidden = !libraryOn;
   syncLibraryHeading(libraryOn);
   for (const link of document.querySelectorAll('.library-link, .nav-list [data-nav="notes"], .mobile-nav [data-nav="notes"]')) {
@@ -22103,9 +22113,9 @@ function paintNotesLibrary(root3) {
     else link.removeAttribute("aria-current");
   }
   const pressed = notesView === "labels" ? "history" : notesView;
-  for (const button3 of root3.querySelectorAll("[data-notes-view]"))
+  for (const button3 of root2.querySelectorAll("[data-notes-view]"))
     button3.setAttribute("aria-pressed", String(button3.dataset.notesView === pressed));
-  if (libraryOn) recordingLibraryHooks().render(root3);
+  if (libraryOn) recordingLibraryHooks().render(root2);
   else recordingLibraryHooks().clearHeader();
 }
 function paintDailyNotesPage() {
@@ -22114,17 +22124,17 @@ function paintDailyNotesPage() {
   if (notesView === "recordings" && !state.recordingLibrary) notesView = "today";
   recordingLibraryHooks().ensureTab(earlyRoot);
   if (!notesVisible() || notesRefreshPaused) return;
-  const root3 = document.querySelector("#daily-notes");
-  if (!root3 || !notesStore || !entryStore) return;
-  paintNotesLibrary(root3);
-  paintPinShortcuts(root3.querySelector("#notes-pin-shortcuts"), notesView === "history" ? root3.querySelector("#notes-history-label").value : "");
+  const root2 = document.querySelector("#daily-notes");
+  if (!root2 || !notesStore || !entryStore) return;
+  paintNotesLibrary(root2);
+  paintPinShortcuts(root2.querySelector("#notes-pin-shortcuts"), notesView === "history" ? root2.querySelector("#notes-history-label").value : "");
   const date2 = dailyNotesRouteDate(), category = dailyNotesRouteCategory(), legacy2 = notesStore.page(date2), current4 = entryStore.page(date2);
-  root3.querySelector("#notes-label-status").textContent = notesLabelMessage;
+  root2.querySelector("#notes-label-status").textContent = notesLabelMessage;
   const archivedNames = new Set(notesArchivedLabels.map((row) => row.name));
   const activeLabels = [.../* @__PURE__ */ new Set(["生活", "工作", ...notesLabels])].filter((name) => !archivedNames.has(name));
   if (notesLabelsVerified) prunePins(new Set(activeLabels));
   const paintLabels = (selector, names, action, buttonText) => {
-    const list2 = root3.querySelector(selector);
+    const list2 = root2.querySelector(selector);
     list2.replaceChildren(...names.map((name) => {
       const item = document.createElement("li"), text = document.createElement("span"), button3 = document.createElement("button");
       text.textContent = name;
@@ -22153,8 +22163,8 @@ function paintDailyNotesPage() {
     }));
   };
   paintLabels("#notes-label-list", activeLabels, "delete-label", "删除");
-  paintLabelBackfill(root3);
-  root3.querySelector('[data-notes-action="create-label"]').disabled = notesLabelBusy || !notesLabelsVerified;
+  paintLabelBackfill(root2);
+  root2.querySelector('[data-notes-action="create-label"]').disabled = notesLabelBusy || !notesLabelsVerified;
   const otherCategory = category === "life" ? "work" : "life";
   const otherStore = entryStores.get(otherCategory), otherLegacy = notesStores.get(otherCategory)?.page(date2);
   const otherPage = otherStore?.page(date2);
@@ -22175,8 +22185,8 @@ function paintDailyNotesPage() {
     const first = mixedStore.entry(a), second = mixedStore.entry(b);
     return String(first?.createdAt || first?.localCreatedAt || "").localeCompare(String(second?.createdAt || second?.localCreatedAt || "")) || a.localeCompare(b);
   });
-  const host = root3.querySelector("#notes-composer"), view4 = editorViews.page(category, date2), active6 = view4.active;
-  const field2 = active6 === "legacy" ? root3.querySelector("#notes-editor") : host.querySelector('[data-note-entry-editor="' + active6 + '"]');
+  const host = root2.querySelector("#notes-composer"), view4 = editorViews.page(category, date2), active6 = view4.active;
+  const field2 = active6 === "legacy" ? root2.querySelector("#notes-editor") : host.querySelector('[data-note-entry-editor="' + active6 + '"]');
   const selected = editorViews.sync(
     category,
     date2,
@@ -22185,7 +22195,7 @@ function paintDailyNotesPage() {
     { focused: host.contains(document.activeElement), composing: field2?.dataset.composing === "true" }
   );
   paintNoteEntries(
-    root3,
+    root2,
     mixedStore,
     mixed,
     legacy2,
@@ -22193,39 +22203,39 @@ function paintDailyNotesPage() {
   );
   syncRecordBar({
     canEdit: current4.loaded ? Boolean(current4.canEdit) : void 0,
-    editing: notesView === "recordings" || notesView === "today" && !root3.querySelector("#notes-composer").hidden
+    editing: notesView === "recordings" || notesView === "today" && !root2.querySelector("#notes-composer").hidden
   });
   if (notesDraftError) {
-    const message2 = root3.querySelector("#notes-entry-message");
+    const message2 = root2.querySelector("#notes-entry-message");
     message2.textContent = notesDraftError;
     message2.hidden = false;
   }
   if (mixed.ids.some((id2) => mixedStore.entry(id2)?.category === "life" && !mixedStore.entry(id2)?.labelKnown)) {
-    const message2 = root3.querySelector("#notes-entry-message");
+    const message2 = root2.querySelector("#notes-entry-message");
     if (message2.hidden) {
       message2.textContent = "部分记录标签尚未核实，请联网读取后查看。";
       message2.hidden = false;
     }
   }
-  root3.querySelector("#notes-delete-confirm").hidden = true;
+  root2.querySelector("#notes-delete-confirm").hidden = true;
 }
 async function readNoteLabels({ afterWrite = false } = {}) {
   if (notesLabelBusy && !afterWrite) return false;
-  const expected = notesIdentityNow(), sequence5 = ++notesLabelSequence;
+  const expected = notesIdentityNow(), sequence4 = ++notesLabelSequence;
   try {
-    const data3 = await apiNetwork("/note-entries/labels", { headers: { "X-Note-Labels-Version": "3", "X-Note-Labels-Archive": "1" } });
-    if (expected !== notesIdentityNow() || sequence5 !== notesLabelSequence) return;
-    if (data3?.labels_version !== 3 || !Array.isArray(data3?.labels) || !Array.isArray(data3?.archived_labels) || data3.labels.some((row) => !validCustomNoteLabel(row?.name)) || data3.archived_labels.some((row) => typeof row?.name !== "string" || !(row.name === "生活" || row.name === "工作" || validCustomNoteLabel(row.name)) || typeof row.archived_at !== "string" || !Number.isFinite(Date.parse(row.archived_at))))
+    const data2 = await apiNetwork("/note-entries/labels", { headers: { "X-Note-Labels-Version": "3", "X-Note-Labels-Archive": "1" } });
+    if (expected !== notesIdentityNow() || sequence4 !== notesLabelSequence) return;
+    if (data2?.labels_version !== 3 || !Array.isArray(data2?.labels) || !Array.isArray(data2?.archived_labels) || data2.labels.some((row) => !validCustomNoteLabel(row?.name)) || data2.archived_labels.some((row) => typeof row?.name !== "string" || !(row.name === "生活" || row.name === "工作" || validCustomNoteLabel(row.name)) || typeof row.archived_at !== "string" || !Number.isFinite(Date.parse(row.archived_at))))
       throw new Error("服务器未提供可核实的归档状态。");
-    notesLabels = [...new Set(data3.labels.map((row) => row.name))];
-    notesArchivedLabels = [...new Map(data3.archived_labels.map((row) => [row.name, row])).values()];
+    notesLabels = [...new Set(data2.labels.map((row) => row.name))];
+    notesArchivedLabels = [...new Map(data2.archived_labels.map((row) => [row.name, row])).values()];
     notesLabelsVerified = true;
     notesLabelMessage = "";
     keepLabelNames(getOfflineRuntime()?.state.scope, notesLabels, notesArchivedLabels);
     paintDailyNotesPage();
     return true;
   } catch (error2) {
-    if (expected !== notesIdentityNow() || sequence5 !== notesLabelSequence) return;
+    if (expected !== notesIdentityNow() || sequence4 !== notesLabelSequence) return;
     notesLabelsVerified = false;
     notesLabelMessage = "标签状态读取失败，请联网后重新打开标签管理：" + (error2.message || "请稍后重试。");
   }
@@ -22275,9 +22285,9 @@ async function deleteNoteLabel(name) {
     if (expected === notesIdentityNow()) paintDailyNotesPage();
   }
 }
-async function createNoteLabel(root3) {
+async function createNoteLabel(root2) {
   if (notesLabelBusy || !notesLabelsVerified) return;
-  const input = root3.querySelector("#notes-new-label"), label = input.value.trim().normalize("NFC");
+  const input = root2.querySelector("#notes-new-label"), label = input.value.trim().normalize("NFC");
   if (!validCustomNoteLabel(label)) {
     notesLabelMessage = "标签须为 1–32 个字符，且不能叫生活或工作。";
     paintDailyNotesPage();
@@ -22419,12 +22429,12 @@ function olderFooter(list2) {
   }
   return foot;
 }
-function liveNotesRoot(root3) {
-  return root3.isConnected ? root3 : globalThis.document?.querySelector?.("#daily-notes") || null;
+function liveNotesRoot(root2) {
+  return root2.isConnected ? root2 : globalThis.document?.querySelector?.("#daily-notes") || null;
 }
-async function loadOlderMonth(root3) {
+async function loadOlderMonth(root2) {
   const state2 = historyOlderState;
-  if (!root3 || state2.loading || state2.done) return;
+  if (!root2 || state2.loading || state2.done) return;
   let target;
   try {
     target = shiftNoteMonth([...historyOlder.keys()].at(-1) || historyMonth, -1);
@@ -22436,7 +22446,7 @@ async function loadOlderMonth(root3) {
   const same3 = () => base === historyMonth && older === historyOlder && expected === notesIdentityNow();
   state2.loading = target;
   state2.error = "";
-  if (notesVisible() && notesView === "history") paintHistoryRows(root3);
+  if (notesVisible() && notesView === "history") paintHistoryRows(root2);
   try {
     const value = await apiNetwork("/note-entries/month?month=" + encodeURIComponent(target), { headers: { "X-Note-Labels-Version": "3" } });
     const days2 = checkedNoteMonth(value, target);
@@ -22453,7 +22463,7 @@ async function loadOlderMonth(root3) {
     if (same3()) state2.error = `${Number(target.slice(5))}月读取失败：` + (error2.message || "请联网重试。");
   } finally {
     if (same3()) state2.loading = "";
-    const live4 = liveNotesRoot(root3);
+    const live4 = liveNotesRoot(root2);
     if (same3() && notesVisible() && notesView === "history" && live4) paintHistoryRows(live4);
   }
 }
@@ -22461,7 +22471,7 @@ function neighborMonths(month) {
   const today2 = dailyNotesToday().slice(0, 7);
   return [shiftNoteMonth(month, -1), shiftNoteMonth(month, 1)].filter((value) => value <= today2);
 }
-async function loadHistoryNeighbors(root3, months) {
+async function loadHistoryNeighbors(root2, months) {
   const cache2 = historyNeighbors;
   for (const month of months) cache2.set(month, "loading");
   const results = await Promise.all(months.map(async (month) => {
@@ -22474,17 +22484,17 @@ async function loadHistoryNeighbors(root3, months) {
   }));
   if (cache2 !== historyNeighbors) return;
   for (const [month, days2] of results) cache2.set(month, days2);
-  const live4 = liveNotesRoot(root3);
+  const live4 = liveNotesRoot(root2);
   if (notesVisible() && notesView === "history" && live4) paintHistoryRows(live4);
 }
-function paintHistoryCards(root3, list2, label, shown2, order) {
+function paintHistoryCards(root2, list2, label, shown2, order) {
   const rows2 = [...historyDays].flatMap(([date2, items]) => items.filter(shown2).map((item) => ({ ...item, date: date2 })));
   const weekly = noteCardKind(label) === "weekly" || !label && rows2.some((row) => cardLabels(row).some((tag2) => noteCardKind(tag2) === "weekly"));
   const monthDays = new Map(historyDays), knownMonths = /* @__PURE__ */ new Set([historyMonth]);
   if (weekly) {
     const months = neighborMonths(historyMonth);
     const missing4 = months.filter((month) => !historyNeighbors.has(month));
-    if (missing4.length) void loadHistoryNeighbors(root3, missing4);
+    if (missing4.length) void loadHistoryNeighbors(root2, missing4);
     for (const month of months) {
       const days2 = historyNeighbors.get(month);
       if (days2 === "loading") {
@@ -22511,31 +22521,31 @@ function paintHistoryCards(root3, list2, label, shown2, order) {
     mark: markUnlabel
   });
 }
-function paintHistoryRows(root3) {
-  const label = root3.querySelector("#notes-history-label").value;
+function paintHistoryRows(root2) {
+  const label = root2.querySelector("#notes-history-label").value;
   const mode = historyModeFor();
-  paintBodySummary(root3, mode === "timeline" ? label : "");
-  historyDate = root3.querySelector("#notes-history-date").value;
-  const list2 = root3.querySelector("#notes-history-list");
+  paintBodySummary(root2, mode === "timeline" ? label : "");
+  historyDate = root2.querySelector("#notes-history-date").value;
+  const list2 = root2.querySelector("#notes-history-list");
   const shown2 = (item) => mode === "timeline" ? labelMatches(rowLabels(item), label) : label ? labelMatches(cardLabels(item), label) : cardLabels(item).length > 0;
-  const order = root3.dataset.historySort === "asc" || !root3.dataset.historySort && savedOrder(notesOrderKey) === "asc" ? "asc" : "desc";
-  const orderButton2 = root3.querySelector("[data-history-order]");
+  const order = root2.dataset.historySort === "asc" || !root2.dataset.historySort && savedOrder(notesOrderKey) === "asc" ? "asc" : "desc";
+  const orderButton2 = root2.querySelector("[data-history-order]");
   orderButton2.dataset.historyOrder = order;
   setSortButton(orderButton2, order);
-  const date2 = root3.dataset.historyOpenDay || "";
+  const date2 = root2.dataset.historyOpenDay || "";
   const days2 = date2.startsWith(historyMonth) ? historyDays : historyOlder.get(date2.slice(0, 7)) || historyNeighbors.get(date2.slice(0, 7));
   const open = days2 instanceof Map && days2.has(date2) ? date2 : "";
   orderButton2.hidden = Boolean(open);
-  const modeSwitch = root3.querySelector(".notes-mode-switch");
+  const modeSwitch = root2.querySelector(".notes-mode-switch");
   if (modeSwitch) {
     modeSwitch.hidden = Boolean(open);
     for (const button3 of modeSwitch.querySelectorAll("[data-history-mode]"))
       button3.setAttribute("aria-pressed", String(button3.dataset.historyMode === mode));
   }
   const more2 = mode === "timeline" && !open && order === "desc";
-  const rows2 = mode === "cards" && !open ? paintHistoryCards(root3, list2, label, shown2, order) : paintTimeline(
+  const rows2 = mode === "cards" && !open ? paintHistoryCards(root2, list2, label, shown2, order) : paintTimeline(
     list2,
-    mode === "cards" && open ? (item) => cardLabels(item).includes(root3.dataset.openLabel) : shown2,
+    mode === "cards" && open ? (item) => cardLabels(item).includes(root2.dataset.openLabel) : shown2,
     order,
     open,
     mode === "cards" ? "卡片" : "时间轴",
@@ -22546,41 +22556,41 @@ function paintHistoryRows(root3) {
   const total = loaded2.flatMap((map) => [...map.values()].flat()).filter(shown2).length;
   const lastMonth = more2 ? [...historyOlder.keys()].at(-1) : "";
   const span = lastMonth ? `${Number(lastMonth.slice(5))}月–${Number(historyMonth.slice(5))}月` : `${Number(historyMonth.slice(5))}月`;
-  root3.querySelector("#notes-history-summary").textContent = `${span}${label ? `「${label}」` : mode === "cards" ? "有标签的记录" : ""}共 ${total} 条`;
-  root3.querySelector("#notes-history-status").textContent = rows2.length || more2 && !historyOlderState.done ? "" : mode === "cards" && !label ? "这个月没有带标签的记录。" : label ? "这个月没有这个标签的记录。" : "这个月还没有记录（未同步的内容在当天页面查看）。";
+  root2.querySelector("#notes-history-summary").textContent = `${span}${label ? `「${label}」` : mode === "cards" ? "有标签的记录" : ""}共 ${total} 条`;
+  root2.querySelector("#notes-history-status").textContent = rows2.length || more2 && !historyOlderState.done ? "" : mode === "cards" && !label ? "这个月没有带标签的记录。" : label ? "这个月没有这个标签的记录。" : "这个月还没有记录（未同步的内容在当天页面查看）。";
 }
-function applyHistoryMonth(root3, month, days2, chosenDate) {
+function applyHistoryMonth(root2, month, days2, chosenDate) {
   const weeks = noteMonthWeeks(month), dates = weeks.flat().filter(Boolean);
-  const dateSelect = root3.querySelector("#notes-history-date"), labelSelect = root3.querySelector("#notes-history-label");
+  const dateSelect = root2.querySelector("#notes-history-date"), labelSelect = root2.querySelector("#notes-history-label");
   const oldLabel = labelSelect.value, oldDate = dateSelect.value;
   const picked = dates.includes(chosenDate) ? chosenDate : dates.includes(oldDate) ? oldDate : dates[0];
   const withNotes = dates.filter((date2) => (days2.get(date2) || []).length);
   const selected = (days2.get(picked) || []).length || !withNotes.length ? picked : withNotes.filter((date2) => date2 <= picked).at(-1) || withNotes[0];
   if (historyMonth !== month) {
-    root3.dataset.historyOpenDay = "";
+    root2.dataset.historyOpenDay = "";
     historyOlder = /* @__PURE__ */ new Map();
     historyOlderState = { loading: "", empty: 0, done: false, error: "" };
   }
   historyMonth = month;
   historyDays = days2;
   historyNeighbors = /* @__PURE__ */ new Map();
-  root3.dataset.historyLoadedMonth = month;
-  root3.querySelector("#notes-history-month").value = month;
+  root2.dataset.historyLoadedMonth = month;
+  root2.querySelector("#notes-history-month").value = month;
   monthOptions(dateSelect, dates, selected, "");
-  monthOptions(root3.querySelector("#notes-history-week"), ["", ...weeks.map((_, index) => String(index + 1))], "", "全部周次");
+  monthOptions(root2.querySelector("#notes-history-week"), ["", ...weeks.map((_, index) => String(index + 1))], "", "全部周次");
   const labels4 = ["", .../* @__PURE__ */ new Set(["生活", "工作", ...[...days2.values()].flat().flatMap((row) => row.displayLabels || [row.displayLabel])])];
   monthOptions(labelSelect, [.../* @__PURE__ */ new Set([...labels4, ...readPins()])], oldLabel, "全部标签");
-  paintHistoryRows(root3);
+  paintHistoryRows(root2);
 }
 async function loadHistory(month = "", chosenDate = "") {
-  const root3 = document.querySelector("#daily-notes"), expected = notesIdentityNow();
-  if (!root3) return;
+  const root2 = document.querySelector("#daily-notes"), expected = notesIdentityNow();
+  if (!root2) return;
   const target = month || historyMonth || dailyNotesToday().slice(0, 7);
-  if (coalesceNoteMonthFlight(historyActiveLoad, { root: root3, target, expected, sequence: historySequence, chosenDate })) return;
-  const sequence5 = ++historySequence;
-  historyActiveLoad = { root: root3, target, expected, sequence: sequence5, chosenDate };
-  const active6 = () => notesVisible() && notesView === "history" && sequence5 === historySequence && expected === notesIdentityNow();
-  const status = root3.querySelector("#notes-history-status");
+  if (coalesceNoteMonthFlight(historyActiveLoad, { root: root2, target, expected, sequence: historySequence, chosenDate })) return;
+  const sequence4 = ++historySequence;
+  historyActiveLoad = { root: root2, target, expected, sequence: sequence4, chosenDate };
+  const active6 = () => notesVisible() && notesView === "history" && sequence4 === historySequence && expected === notesIdentityNow();
+  const status = root2.querySelector("#notes-history-status");
   status.textContent = "";
   try {
     const value = await apiNetwork(
@@ -22596,13 +22606,13 @@ async function loadHistory(month = "", chosenDate = "") {
     } catch {
     }
     if (!active6()) return;
-    applyHistoryMonth(root3, target, days2, historyActiveLoad.chosenDate || historyDate || dailyNotesRouteDate());
+    applyHistoryMonth(root2, target, days2, historyActiveLoad.chosenDate || historyDate || dailyNotesRouteDate());
   } catch (error2) {
     if (!active6()) return;
     status.textContent = "月记录读取失败，保留当前内容：" + (error2.message || "请联网重试。");
-    if (historyMonth) root3.querySelector("#notes-history-month").value = historyMonth;
+    if (historyMonth) root2.querySelector("#notes-history-month").value = historyMonth;
   } finally {
-    if (historyActiveLoad?.sequence === sequence5) historyActiveLoad = null;
+    if (historyActiveLoad?.sequence === sequence4) historyActiveLoad = null;
   }
 }
 async function selectDailyNotesDate(value) {
@@ -22653,19 +22663,19 @@ function registerNotesInputEvents() {
       if (!source?.relabelDraft(itemId, selected)) paintDailyNotesPage();
     } else if (notesVisible() && event.target.id === "notes-date") void selectDailyNotesDate(event.target.value);
     else if (notesVisible() && event.target.id === "notes-history-date") {
-      const root3 = event.target.closest("#daily-notes"), week2 = root3.querySelector("#notes-history-week");
+      const root2 = event.target.closest("#daily-notes"), week2 = root2.querySelector("#notes-history-week");
       if (week2.value && !noteMonthWeeks(historyMonth)[Number(week2.value) - 1]?.includes(event.target.value)) week2.value = "";
-      paintHistoryRows(root3);
+      paintHistoryRows(root2);
     } else if (notesVisible() && event.target.id === "notes-history-week") {
-      const root3 = event.target.closest("#daily-notes"), week2 = Number(event.target.value);
-      const date2 = root3.querySelector("#notes-history-date"), dates = noteMonthWeeks(historyMonth)[week2 - 1];
+      const root2 = event.target.closest("#daily-notes"), week2 = Number(event.target.value);
+      const date2 = root2.querySelector("#notes-history-date"), dates = noteMonthWeeks(historyMonth)[week2 - 1];
       if (dates && !dates.includes(date2.value)) date2.value = dates.find(Boolean);
-      paintHistoryRows(root3);
+      paintHistoryRows(root2);
     } else if (notesVisible() && event.target.id === "notes-history-label") {
-      const root3 = event.target.closest("#daily-notes");
-      root3.dataset.historyOpenDay = "";
-      paintHistoryRows(root3);
-      paintPinShortcuts(root3.querySelector("#notes-pin-shortcuts"), event.target.value);
+      const root2 = event.target.closest("#daily-notes");
+      root2.dataset.historyOpenDay = "";
+      paintHistoryRows(root2);
+      paintPinShortcuts(root2.querySelector("#notes-pin-shortcuts"), event.target.value);
     } else if (notesVisible() && event.target.id === "notes-history-month" && validNoteMonth(event.target.value)) void loadHistory(event.target.value);
   });
 }
@@ -22712,22 +22722,22 @@ async function handleEntryAction(target, entries) {
   else if (action === "use-server") entries.useServer(id2);
   else if (action === "use-draft") await entries.useDraft(id2);
 }
-function historyViewClick(root3, target) {
+function historyViewClick(root2, target) {
   const { historyOpen, historyBack, historyOrder, historyMode } = target.dataset;
   if (!historyOpen && !historyBack && !historyOrder && !historyMode) return false;
   if (historyMode) rememberHistoryMode(historyMode);
-  if (historyOpen) root3.dataset.openLabel = target.closest("[data-card-label]")?.dataset.cardLabel || "";
-  const previousDay = /^\d{4}-\d{2}-\d{2}$/.test(root3.dataset.historyOpenDay || "") ? root3.dataset.historyOpenDay : "";
-  if (historyOpen || historyBack) root3.dataset.historyOpenDay = historyOpen || "";
-  if (historyOrder) root3.dataset.historySort = saveOrder(notesOrderKey, historyOrder === "asc" ? "desc" : "asc");
-  if (historyMonth) paintHistoryRows(root3);
-  const day11 = historyBack && previousDay ? root3.querySelector(`#notes-history-list [data-history-open="${previousDay}"]`) : null;
+  if (historyOpen) root2.dataset.openLabel = target.closest("[data-card-label]")?.dataset.cardLabel || "";
+  const previousDay = /^\d{4}-\d{2}-\d{2}$/.test(root2.dataset.historyOpenDay || "") ? root2.dataset.historyOpenDay : "";
+  if (historyOpen || historyBack) root2.dataset.historyOpenDay = historyOpen || "";
+  if (historyOrder) root2.dataset.historySort = saveOrder(notesOrderKey, historyOrder === "asc" ? "desc" : "asc");
+  if (historyMonth) paintHistoryRows(root2);
+  const day11 = historyBack && previousDay ? root2.querySelector(`#notes-history-list [data-history-open="${previousDay}"]`) : null;
   if (day11) day11.scrollIntoView?.({ block: "center" });
-  else if (historyOpen || historyBack) root3.querySelector("#notes-history-list")?.scrollIntoView?.({ block: "start" });
+  else if (historyOpen || historyBack) root2.querySelector("#notes-history-list")?.scrollIntoView?.({ block: "start" });
   return true;
 }
-async function openPinnedLabel(root3, name) {
-  const select = root3.querySelector("#notes-history-label");
+async function openPinnedLabel(root2, name) {
+  const select = root2.querySelector("#notes-history-label");
   if (![...select.options].some((option) => option.value === name)) {
     const option = document.createElement("option");
     option.value = name;
@@ -22735,7 +22745,7 @@ async function openPinnedLabel(root3, name) {
     select.append(option);
   }
   select.value = name;
-  root3.dataset.historyOpenDay = "";
+  root2.dataset.historyOpenDay = "";
   notesView = "history";
   historySequence++;
   paintDailyNotesPage();
@@ -22747,10 +22757,10 @@ async function openLabelManager() {
   paintDailyNotesPage();
   await readNoteLabels();
 }
-function tapToEdit(event, root3) {
-  if (!root3 || !isMobileLayout()) return false;
+function tapToEdit(event, root2) {
+  if (!root2 || !isMobileLayout()) return false;
   const reader = event.target.closest?.("#notes-entry-list > .note-entry-saved > .note-entry-reader");
-  if (!reader || !root3.contains(reader) || String(window.getSelection?.() || "")) return false;
+  if (!reader || !root2.contains(reader) || String(window.getSelection?.() || "")) return false;
   const edit = reader.parentElement.querySelector(':scope > [data-note-entry-action="edit"]');
   if (!edit || edit.hidden || edit.disabled) return false;
   event.preventDefault();
@@ -22759,23 +22769,23 @@ function tapToEdit(event, root3) {
 }
 async function handleNotesClick(event) {
   if (!notesVisible() || notesRefreshPaused) return;
-  const root3 = document.querySelector("#daily-notes");
+  const root2 = document.querySelector("#daily-notes");
   const target = event.target.closest("[data-notes-action],[data-notes-date],[data-notes-category],[data-note-entry-action],[data-notes-view],[data-notes-month],[data-history-order],[data-history-mode],[data-history-open],[data-history-back],[data-pin-label]");
-  if (!target && tapToEdit(event, root3)) return;
-  if (!target || !root3?.contains(target)) return;
+  if (!target && tapToEdit(event, root2)) return;
+  if (!target || !root2?.contains(target)) return;
   event.preventDefault();
   if (target.dataset.dailyScore) {
     await saveDailyScore(dailyNotesRouteDate(), Number(target.dataset.dailyScore));
     return;
   }
-  if (historyViewClick(root3, target)) return;
+  if (historyViewClick(root2, target)) return;
   if (target.dataset.notesMonth) {
     const month = historyMonth || dailyNotesToday().slice(0, 7);
     await loadHistory(shiftNoteMonth(month, target.dataset.notesMonth === "prev" ? -1 : 1));
     return;
   }
   if (target.dataset.pinLabel) {
-    await openPinnedLabel(root3, target.dataset.pinLabel);
+    await openPinnedLabel(root2, target.dataset.pinLabel);
     return;
   }
   if (target.dataset.notesView === "ideas") return;
@@ -22825,7 +22835,7 @@ async function handleNotesClick(event) {
     setDailyNotesRouteCategory(category);
     updateRoute(true);
     ensureDailyNotesStore();
-    root3.dataset.category = category;
+    root2.dataset.category = category;
     openEditor("legacy");
     return;
   }
@@ -22839,7 +22849,7 @@ async function handleNotesClick(event) {
     const item = entries.start(date2);
     if (item) openEditor(item.id);
   } else if (action === "manage-labels") await openLabelManager();
-  else if (action === "create-label") await createNoteLabel(root3);
+  else if (action === "create-label") await createNoteLabel(root2);
   else if (action === "pin-label" && target.dataset.labelName) {
     notesLabelMessage = togglePin(target.dataset.labelName);
     paintDailyNotesPage();
@@ -22991,19 +23001,19 @@ function registerDailyNotesEvents() {
   }));
   window.addEventListener("haoduoyu:before-refresh", (event) => {
     if (typeof event.detail?.waitUntil !== "function" || notesIdentity !== notesIdentityNow()) return;
-    const resumes = [], expected = notesIdentityNow(), root3 = document.querySelector("#daily-notes");
-    const controls2 = [...root3?.querySelectorAll("button,input,select") || []].map((control) => [control, control.disabled]);
-    const field2 = root3?.querySelector("#notes-active-entry textarea"), readOnly = field2?.readOnly;
-    const wasInert = root3?.inert;
+    const resumes = [], expected = notesIdentityNow(), root2 = document.querySelector("#daily-notes");
+    const controls2 = [...root2?.querySelectorAll("button,input,select") || []].map((control) => [control, control.disabled]);
+    const field2 = root2?.querySelector("#notes-active-entry textarea"), readOnly = field2?.readOnly;
+    const wasInert = root2?.inert;
     notesRefreshPaused = true;
-    if (root3) root3.inert = true;
+    if (root2) root2.inert = true;
     for (const [control] of controls2) control.disabled = true;
     if (field2) field2.readOnly = true;
     event.detail.onFailure?.(() => {
       for (const resume of resumes) resume();
       if (expected !== notesIdentityNow()) return;
       notesRefreshPaused = false;
-      if (root3) root3.inert = wasInert;
+      if (root2) root2.inert = wasInert;
       for (const [control, disabled] of controls2) control.disabled = disabled;
       if (field2) field2.readOnly = readOnly;
       paintDailyNotesPage();
@@ -23086,9 +23096,9 @@ function openUnlabelMenu(article) {
 }
 async function dropHistoryLabel(button3) {
   const { unlabelName: label, unlabelFor: id2, unlabelDate: date2 } = button3.dataset;
-  const root3 = document.querySelector("#daily-notes"), row = findHistoryRow(id2, date2);
-  if (!root3 || !row) return;
-  const status = root3.querySelector("#notes-history-status");
+  const root2 = document.querySelector("#daily-notes"), row = findHistoryRow(id2, date2);
+  if (!root2 || !row) return;
+  const status = root2.querySelector("#notes-history-status");
   status.textContent = `正在去掉「${label}」…`;
   const error2 = await removeLabelFromOldNote({ id: id2.replace(/^note-entry:/, ""), category: row.category, date: date2 }, label);
   if (error2) {
@@ -23098,7 +23108,7 @@ async function dropHistoryLabel(button3) {
   row.labels = cardLabels(row).filter((name) => name !== label);
   row.displayLabels = row.labels;
   row.displayLabel = row.labels.join("、");
-  if (notesVisible() && notesView === "history") paintHistoryRows(root3);
+  if (notesVisible() && notesView === "history") paintHistoryRows(root2);
   status.textContent = `已去掉「${label}」。`;
 }
 async function removeLabelFromOldNote(row, label) {
@@ -23844,21 +23854,21 @@ function keepMobileInputVisible() {
   });
 }
 function syncMobileViewport() {
-  const root3 = document.documentElement;
-  if (!root3?.style?.setProperty) return;
+  const root2 = document.documentElement;
+  if (!root2?.style?.setProperty) return;
   if (!isMobileLayout()) {
-    for (const key of ["height", "top", "keyboard"]) root3.style.removeProperty("--mobile-viewport-" + key);
-    delete root3.dataset.mobileKeyboard;
+    for (const key of ["height", "top", "keyboard"]) root2.style.removeProperty("--mobile-viewport-" + key);
+    delete root2.dataset.mobileKeyboard;
     return;
   }
   const viewport = window.visualViewport, height = viewport?.height || window.innerHeight, top = viewport?.offsetTop || 0;
   if (!Number.isFinite(height) || height <= 0) return;
   const editing = document.activeElement?.matches?.('input,textarea,select,[contenteditable="true"]');
   const keyboard = editing ? Math.max(0, (window.innerHeight || height) - height - top) : 0;
-  root3.style.setProperty("--mobile-viewport-height", Math.round(height) + "px");
-  root3.style.setProperty("--mobile-viewport-top", Math.round(top) + "px");
-  root3.style.setProperty("--mobile-viewport-keyboard", Math.round(keyboard) + "px");
-  root3.dataset.mobileKeyboard = String(keyboard > 80);
+  root2.style.setProperty("--mobile-viewport-height", Math.round(height) + "px");
+  root2.style.setProperty("--mobile-viewport-top", Math.round(top) + "px");
+  root2.style.setProperty("--mobile-viewport-keyboard", Math.round(keyboard) + "px");
+  root2.dataset.mobileKeyboard = String(keyboard > 80);
   keepMobileInputVisible();
 }
 function setupMobileViewport() {
@@ -24149,14 +24159,14 @@ var init_sync_status = __esm({
 async function loadWidgetTags(context, { force = false } = {}) {
   if (view3.loaded && dirty() && !force) return true;
   try {
-    const data3 = await api("/widget-settings", { context }), good = (list2) => Array.isArray(list2) && list2.every((tag2) => typeof tag2 === "string");
-    if (!good(data3?.tags) || !good(data3?.available) || !data3.tags.length) throw new Error("挂件设置读取失败，请稍后再试");
+    const data2 = await api("/widget-settings", { context }), good = (list2) => Array.isArray(list2) && list2.every((tag2) => typeof tag2 === "string");
+    if (!good(data2?.tags) || !good(data2?.available) || !data2.tags.length) throw new Error("挂件设置读取失败，请稍后再试");
     Object.assign(view3, {
       loaded: true,
-      tags: [...data3.tags],
-      available: [...data3.available],
-      version: Number(data3.version) || 0,
-      saved: JSON.stringify(data3.tags),
+      tags: [...data2.tags],
+      available: [...data2.available],
+      version: Number(data2.version) || 0,
+      saved: JSON.stringify(data2.tags),
       error: ""
     });
     return true;
@@ -24222,8 +24232,8 @@ async function saveWidgetTags() {
   view3.error = "";
   repaint3();
   try {
-    const data3 = await api("/widget-settings", { method: "PUT", body: { tags: view3.tags, version: view3.version } });
-    Object.assign(view3, { tags: data3.tags, available: data3.available, version: data3.version, saved: JSON.stringify(data3.tags) });
+    const data2 = await api("/widget-settings", { method: "PUT", body: { tags: view3.tags, version: view3.version } });
+    Object.assign(view3, { tags: data2.tags, available: data2.available, version: data2.version, saved: JSON.stringify(data2.tags) });
     toast("挂件标签已保存，挂件下次同步时更新");
   } catch (error2) {
     if (error2.code === "VERSION_CONFLICT") {
@@ -24305,7 +24315,7 @@ function renderAiReports() {
         <div class="ai-calendar-body"><h2 id="ai-report-date-title" aria-live="polite"></h2><div id="ai-report-calendar"></div></div>
         <button class="btn ai-calendar-step" type="button" data-ai-report-month="1" aria-label="下个月">›</button></div>
       <p id="ai-report-list-status" role="status"></p>
-      <div id="ai-report-dayhead"></div><div id="ai-report-list" aria-live="polite"></div><div id="ai-experiments" class="content-review ai-experiments"></div>
+      <div id="ai-report-dayhead"></div><div id="ai-report-list" aria-live="polite"></div>
       </section>
       <section data-ai-daily-panel="weekly" hidden><p id="ai-weekly-status" role="status"></p>
         <div id="ai-weekly-list" class="content-review"></div></section>
@@ -24350,9 +24360,9 @@ function reportAuthorClass(author) {
   return `ai-report-author ai-report-author--${colors[reportGroup(author)]}`;
 }
 function paintAiCalendar(selectedDate2, visibleMonth2 = selectedDate2.slice(0, 7), selector = "#ai-reports") {
-  const root3 = document.querySelector(selector);
-  if (!root3) return;
-  root3.querySelector("#ai-report-date-title").textContent = `${Number(visibleMonth2.slice(0, 4))}年${Number(visibleMonth2.slice(5, 7))}月`;
+  const root2 = document.querySelector(selector);
+  if (!root2) return;
+  root2.querySelector("#ai-report-date-title").textContent = `${Number(visibleMonth2.slice(0, 4))}年${Number(visibleMonth2.slice(5, 7))}月`;
   const first = /* @__PURE__ */ new Date(`${visibleMonth2}-01T00:00:00Z`);
   const days2 = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
   let calendar = '<div class="ai-calendar-grid">' + ["日", "一", "二", "三", "四", "五", "六"].map((d) => `<span>${d}</span>`).join("");
@@ -24361,12 +24371,12 @@ function paintAiCalendar(selectedDate2, visibleMonth2 = selectedDate2.slice(0, 7
     const date2 = `${visibleMonth2}-${String(day11).padStart(2, "0")}`;
     calendar += `<button type="button" class="btn text" data-ai-report-select="${date2}" aria-label="${date2}" ${date2 === selectedDate2 ? 'aria-current="date"' : ""}>${day11}</button>`;
   }
-  root3.querySelector("#ai-report-calendar").innerHTML = calendar + "</div>";
+  root2.querySelector("#ai-report-calendar").innerHTML = calendar + "</div>";
 }
 function paintAiReports(items, error2 = "", loading2 = false, selectedDate2 = dailyNotesToday(), visibleMonth2 = selectedDate2.slice(0, 7)) {
-  const root3 = document.querySelector("#ai-reports");
-  if (!root3) return;
-  const status = root3.querySelector("#ai-report-list-status");
+  const root2 = document.querySelector("#ai-reports");
+  if (!root2) return;
+  const status = root2.querySelector("#ai-report-list-status");
   status.textContent = error2 || (loading2 || items.length ? "" : "暂无汇报");
   paintAiCalendar(selectedDate2, visibleMonth2);
   const rows2 = [];
@@ -24386,7 +24396,7 @@ function paintAiReports(items, error2 = "", loading2 = false, selectedDate2 = da
     const heading2 = name === "其他作者" ? `<h3 class="${reportAuthorClass(name)}">${name}</h3>` : "";
     rows2.push(`<section>${heading2}${entries.length ? entries.join("") : "<p>暂无汇报</p>"}</section>`);
   }
-  root3.querySelector("#ai-report-list").innerHTML = loading2 || error2 ? "" : rows2.join("");
+  root2.querySelector("#ai-report-list").innerHTML = loading2 || error2 ? "" : rows2.join("");
 }
 function reportDayTitle(date2) {
   return `${Number(date2.slice(5, 7))}月${Number(date2.slice(8))}日 ${WEEKDAYS3[(/* @__PURE__ */ new Date(date2 + "T00:00:00Z")).getUTCDay()]}`;
@@ -24395,16 +24405,16 @@ function reportPreview(markdown) {
   return String(markdown ?? "").replace(/```[\s\S]*?```/g, "").replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^[\s#>*+-]+/gm, "").replace(/[*_`~|]/g, "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).slice(0, 2).join(" ");
 }
 function paintAiReportTimeline(items, month, { loading: loading2 = false, error: error2 = "" } = {}) {
-  const root3 = document.querySelector("#ai-reports");
-  if (!root3) return;
+  const root2 = document.querySelector("#ai-reports");
+  if (!root2) return;
   paintAiCalendar(`${month}-01`, month);
   const days2 = /* @__PURE__ */ new Map();
   for (const row of items) {
     const day11 = reportShownDay(row);
     if (day11.startsWith(month)) days2.set(day11, [...days2.get(day11) || [], row]);
   }
-  root3.querySelector("#ai-report-list-status").textContent = error2 || (loading2 ? "" : days2.size ? "" : "这个月还没有汇报");
-  const head = root3.querySelector("#ai-report-dayhead");
+  root2.querySelector("#ai-report-list-status").textContent = error2 || (loading2 ? "" : days2.size ? "" : "这个月还没有汇报");
+  const head = root2.querySelector("#ai-report-dayhead");
   if (head) head.innerHTML = "";
   const today2 = dailyNotesToday(), pinned = days2.get(today2) || [];
   days2.delete(today2);
@@ -24415,8 +24425,8 @@ function paintAiReportTimeline(items, month, { loading: loading2 = false, error:
     return `<button type="button" class="notes-tl-day" data-ai-report-open="${date2}" aria-label="${e(reportDayTitle(date2))}的汇报，打开"><span class="notes-tl-date"><span class="notes-tl-num">${Number(date2.slice(8))}</span><span class="notes-tl-week">${reportDayTitle(date2).split(" ")[1]}</span></span><span class="notes-tl-dot"></span><span class="notes-tl-card"><span class="notes-tl-preview">${e(preview2)}</span><span class="notes-tl-foot">汇报 ${e(covered)} · ${e(authors)} · ${list2.length} 份</span></span></button>`;
   });
   const top = month === today2.slice(0, 7) ? todayReports(today2, pinned) : "";
-  root3.querySelector("#ai-report-list").innerHTML = loading2 || error2 ? "" : top + (rows2.length ? `${top ? '<h3 class="ai-today-more">更早</h3>' : ""}<div class="notes-tl">${rows2.join("")}</div>` : "");
-  if (!loading2 && !error2 && top) root3.querySelector("#ai-report-list-status").textContent = "";
+  root2.querySelector("#ai-report-list").innerHTML = loading2 || error2 ? "" : top + (rows2.length ? `${top ? '<h3 class="ai-today-more">更早</h3>' : ""}<div class="notes-tl">${rows2.join("")}</div>` : "");
+  if (!loading2 && !error2 && top) root2.querySelector("#ai-report-list-status").textContent = "";
 }
 function todayReports(today2, list2) {
   const yesterday = new Date(Date.parse(today2 + "T00:00:00Z") - 864e5).toISOString().slice(0, 10);
@@ -24450,390 +24460,6 @@ var init_ai_reports = __esm({
     });
     shortDay2 = (date2) => `${Number(date2.slice(5, 7))}月${Number(date2.slice(8))}日`;
     WEEKDAYS3 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-  }
-});
-
-// shared/review-publish-state.mjs
-function reviewPublishState(row) {
-  if (row?.publish_status === "pending") return "pending";
-  if (row?.publish_status === "unmatched") return "unmatched";
-  return "published";
-}
-function reviewPublishLabel(row) {
-  return { pending: "待发布", published: "已发布", unmatched: "未能对上" }[reviewPublishState(row)];
-}
-var init_review_publish_state = __esm({
-  "shared/review-publish-state.mjs"() {
-  }
-});
-
-// shared/review-analytics.mjs
-function parsed(value, fallback) {
-  if (typeof value !== "string") return value ?? fallback;
-  try {
-    return JSON.parse(value);
-  } catch {
-    return fallback;
-  }
-}
-function finiteNumber(value) {
-  if (!["number", "string"].includes(typeof value) || typeof value === "string" && !value.trim()) return null;
-  const number3 = Number(value);
-  return Number.isFinite(number3) ? number3 : null;
-}
-function calendarDate(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
-  const stamp4 = Date.parse(`${value}T00:00:00Z`);
-  return Number.isFinite(stamp4) && new Date(stamp4).toISOString().slice(0, 10) === value ? value : "";
-}
-function parts(value) {
-  if (typeof value !== "string") return null;
-  const hit2 = partsMemo.get(value);
-  if (hit2 !== void 0) return hit2;
-  const result = splitParts(value);
-  if (partsMemo.size >= 5e3) partsMemo.clear();
-  partsMemo.set(value, result);
-  return result;
-}
-function splitParts(value) {
-  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(value);
-  if (!match || !calendarDate(match[1]) || +match[2] > 23 || +match[3] > 59 || +match[4] > 59 || match[5] !== "Z" && (+match[5].slice(1, 3) > 23 || +match[5].slice(4, 6) > 59)) return null;
-  const stamp4 = Date.parse(value);
-  return Number.isFinite(stamp4) ? Object.freeze(Object.fromEntries(clock4.formatToParts(stamp4).map((part) => [part.type, part.value]))) : null;
-}
-function day7(value) {
-  if (calendarDate(value)) return value;
-  const p = parts(value);
-  return p ? calendarDate(`${p.year.padStart(4, "0")}-${p.month}-${p.day}`) : "";
-}
-function reviewDateTime(value) {
-  if (calendarDate(value)) return value;
-  const p = parts(value);
-  return p ? `${day7(value)} ${p.hour}:${p.minute}` : "";
-}
-function shiftDay4(value, amount) {
-  const date2 = day7(value);
-  return date2 && Number.isInteger(amount) ? new Date(Date.parse(`${date2}T00:00:00Z`) + amount * 864e5).toISOString().slice(0, 10) : "";
-}
-function median(values = []) {
-  const sorted = values.map(finiteNumber).filter((value) => value !== null).sort((a, b) => a - b);
-  const middle2 = Math.floor(sorted.length / 2);
-  return sorted.length ? sorted.length % 2 ? sorted[middle2] : (sorted[middle2 - 1] + sorted[middle2]) / 2 : null;
-}
-function select24hSnapshot(snapshots = [], articleId) {
-  return array(snapshots).filter((snapshot) => snapshot && (articleId === void 0 || id(snapshot.article_id) === id(articleId)) && validAge(snapshot)).sort((a, b) => Math.abs(Number(a.age_hours) - 24) - Math.abs(Number(b.age_hours) - 24) || Number(a.age_hours) - Number(b.age_hours) || compare(id(a.snapshot_date), id(b.snapshot_date)) || compare(id(a.id), id(b.id)))[0] ?? null;
-}
-function normalizeRule(rule) {
-  return rule && typeof rule === "object" && !Array.isArray(rule) ? { ...rule, status: rule.status ?? "candidate" } : null;
-}
-function normalizeRules(rules2) {
-  return array(parsed(rules2, [])).map(normalizeRule).filter(Boolean);
-}
-function normalizePlaybook(playbook2) {
-  return { ...playbook2, rules: normalizeRules(playbook2?.rules ?? playbook2?.rules_json) };
-}
-function appliedRules(article, playbooks = []) {
-  const version2 = finiteNumber(article?.playbook_version_used);
-  const specified = parsed(article?.applied_rule_ids, null);
-  if (version2 === null || !Array.isArray(specified)) return [];
-  const playbook2 = array(playbooks).filter((item) => item.account === article.account && finiteNumber(item.version) === version2).sort((a, b) => compare(id(a.id), id(b.id)))[0];
-  if (!playbook2) return [];
-  const rules2 = normalizeRules(playbook2.rules ?? playbook2.rules_json);
-  return rules2.filter((rule) => specified.includes(rule.rule_id));
-}
-function newestFirst(a, b, when) {
-  const x = when(a), y = when(b);
-  const dateOrder = compare(day7(y), day7(x));
-  if (dateOrder) return dateOrder;
-  const aTimed = Boolean(parts(x)), bTimed = Boolean(parts(y));
-  return (aTimed && bTimed ? Date.parse(y) - Date.parse(x) : Number(bTimed) - Number(aTimed)) || compare(id(a.id), id(b.id));
-}
-function recentArticles(a, b) {
-  return newestFirst(a, b, (row) => row.published_at);
-}
-function activityTime(row) {
-  return reviewPublishState(row) === "pending" ? row?.draft_saved_at || row?.created_at || null : row?.published_at ?? null;
-}
-function activityArticles(a, b) {
-  return newestFirst(a, b, activityTime);
-}
-function quantile(sorted, fraction) {
-  return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)] ?? null;
-}
-function enrichArticles(data3 = {}, { account: account3, baselineData } = {}) {
-  const articles = array(data3.articles).filter((article) => article && (account3 === void 0 || article.account === account3));
-  const snapshotsByArticle = /* @__PURE__ */ new Map();
-  for (const snapshot of array(data3.snapshots)) {
-    if (!snapshot) continue;
-    const key = id(snapshot.article_id), list2 = snapshotsByArticle.get(key);
-    if (list2) list2.push(snapshot);
-    else snapshotsByArticle.set(key, [snapshot]);
-  }
-  const rows2 = articles.map((article) => {
-    const sample24h = select24hSnapshot(snapshotsByArticle.get(id(article.id)) || [], article.id);
-    return {
-      ...article,
-      sample24h,
-      reads_24h: nonnegative(sample24h?.reads),
-      ctr_24h: rate(sample24h?.ctr),
-      completion_24h: rate(sample24h?.completion_rate),
-      applied_rules: appliedRules(article, data3.playbooks)
-    };
-  });
-  const baselineRows = baselineData === void 0 ? rows2 : enrichArticles(baselineData, { account: account3 });
-  const cohorts = /* @__PURE__ */ new Map();
-  for (const row of rows2) {
-    if (!cohorts.has(row.account)) {
-      const samples = baselineRows.filter((item) => item.account === row.account && item.reads_24h !== null && reviewPublishState(item) === "published").sort(recentArticles).slice(0, 30);
-      const values = samples.map((item) => item.reads_24h).sort((a, b) => a - b);
-      cohorts.set(row.account, { sample_count: values.length, low: quantile(values, 0.3), high: quantile(values, 0.8), sample_ids: samples.map((item) => item.id) });
-    }
-    const cohort = cohorts.get(row.account), reliable = cohort.sample_count >= 10 && row.reads_24h !== null;
-    let verdict = null;
-    if (row.reads_24h !== null) verdict = reliable ? row.reads_24h > cohort.high ? "爆" : row.reads_24h <= cohort.low && row.reads_24h < cohort.high ? "扑" : "中" : row.reads_24h >= 1e3 ? "爆" : row.reads_24h <= 100 ? "扑" : "中";
-    Object.assign(row, { verdict, reliable, verdict_reliable: reliable, verdict_basis: {
-      method: cohort.sample_count >= 10 ? "recent30_quantiles" : "fixed_thresholds",
-      sample_count: cohort.sample_count,
-      sample_ids: cohort.sample_ids,
-      high_threshold: cohort.sample_count >= 10 ? cohort.high : 1e3,
-      low_threshold: cohort.sample_count >= 10 ? cohort.low : 100,
-      high_inclusive: cohort.sample_count < 10,
-      low_inclusive: true,
-      ties: "never_split",
-      missing_reads: row.reads_24h === null
-    } });
-  }
-  return rows2.sort(recentArticles);
-}
-function enrichArticle(article, snapshots = [], playbooks = [], reports = [], articles = [article]) {
-  const cohort = [...array(articles).filter((item) => id(item.id) !== id(article.id)), article];
-  return enrichArticles({ articles: cohort, snapshots, playbooks, reports }).find((item) => id(item.id) === id(article.id));
-}
-function weekBounds(now = (/* @__PURE__ */ new Date()).toISOString(), week2 = "this") {
-  const today2 = day7(now instanceof Date ? now.toISOString() : now);
-  if (!today2) throw new TypeError("now must be a valid date or explicit ISO timestamp");
-  if (!["this", "last"].includes(week2)) throw new TypeError("week must be this or last");
-  const weekday3 = (/* @__PURE__ */ new Date(`${today2}T00:00:00Z`)).getUTCDay();
-  const start = shiftDay4(today2, -(weekday3 + 6) % 7 - (week2 === "last" ? 7 : 0));
-  return { today: today2, start, end: shiftDay4(start, 6), previousStart: shiftDay4(start, -7), previousEnd: shiftDay4(start, -1) };
-}
-function summarizeArticles(rows2 = []) {
-  const judged = rows2.filter((row) => nonnegative(row.reads_24h) !== null && ["爆", "中", "扑"].includes(row.verdict));
-  const ctrs = rows2.map((row) => rate(row.ctr_24h)).filter((value) => value !== null);
-  const hits = judged.filter((row) => row.verdict === "爆").length, flops = judged.filter((row) => row.verdict === "扑").length;
-  return {
-    count: rows2.length,
-    published_count: rows2.length,
-    hits,
-    flops,
-    judged_count: judged.length,
-    hit_rate: judged.length ? hits / judged.length * 100 : null,
-    flop_rate: judged.length ? flops / judged.length * 100 : null,
-    miss_rate: judged.length ? flops / judged.length * 100 : null,
-    median_ctr: median(ctrs),
-    ctr_median: median(ctrs),
-    ctr_count: ctrs.length,
-    missing_24h_count: rows2.filter((row) => !row.sample24h).length,
-    reliable_count: judged.filter((row) => row.reliable).length,
-    rate_denominator: "Articles in this publication week with valid reads_24h and a computed verdict; includes provisional fixed-threshold judgments."
-  };
-}
-function summarySentence(current4, week2) {
-  const label = week2 === "last" ? "上周" : "本周";
-  const judged = current4.judged_count;
-  return `${label}发布 ${current4.count} 篇，${judged ? `可判定 ${judged} 篇，爆款 ${current4.hits} 篇、扑街 ${current4.flops} 篇` : "暂无有效 24h 阅读样本"}。`;
-}
-function firstSentence(markdown) {
-  if (typeof markdown !== "string") return "";
-  const text = markdown.replace(/^\s{0,3}(?:#{1,6}\s+|>\s?)/gm, "").replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/<[^>]*>/g, "").replace(/[*_`~]/g, "").replace(/\s+/g, " ").trim();
-  const ending = /[。！？!?][”’"')）]*|\.(?=\s|$)/.exec(text);
-  return ending ? text.slice(0, ending.index + ending[0].length) : text;
-}
-function weeklyConclusion(reports, account3, bounds, week2) {
-  const report = array(reports).filter((item) => item?.account === account3 && item.period_type === "weekly" && day7(item.period_start) === bounds.start && day7(item.period_end) === bounds.end).sort((a, b) => compare(id(b.created_at), id(a.created_at)) || compare(id(a.id), id(b.id)))[0];
-  return firstSentence(report?.summary_md) || `${week2 === "last" ? "上周" : "本周"}尚未生成周报`;
-}
-function buildOverview(data3 = {}, options3 = {}) {
-  const { account: account3, week: week2 = "this", range: range2 = "7d", now = (/* @__PURE__ */ new Date()).toISOString() } = options3;
-  if (!["7d", "30d"].includes(range2)) throw new TypeError("range must be 7d or 30d");
-  const bounds = weekBounds(now, week2), allRows = enrichArticles(data3, { account: account3 });
-  const counted = (row) => reviewPublishState(row) === "published";
-  const cohort = (start, end) => allRows.filter((row) => {
-    if (!counted(row)) return false;
-    const published = day7(row.published_at);
-    return published && published >= start && published <= end;
-  });
-  const rows2 = cohort(bounds.start, bounds.end), previousRows = cohort(bounds.previousStart, bounds.previousEnd);
-  const current4 = summarizeArticles(rows2), previous = summarizeArticles(previousRows), changes = {};
-  for (const field2 of ["count", "published_count", "hits", "flops", "hit_rate", "flop_rate", "miss_rate", "median_ctr", "ctr_median"]) {
-    changes[field2] = {
-      current: current4[field2],
-      previous: previous[field2],
-      delta: current4[field2] !== null && previous[field2] !== null ? current4[field2] - previous[field2] : null,
-      unit: ["hit_rate", "flop_rate", "miss_rate", "median_ctr", "ctr_median"].includes(field2) ? "percentage_points" : "count"
-    };
-  }
-  const trendDays = range2 === "30d" ? 30 : 7;
-  const trend = Array.from({ length: trendDays }, (_, index) => {
-    const date2 = shiftDay4(bounds.today, index - trendDays + 1), daily = cohort(date2, date2), result = { date: date2, count: daily.length, published_count: daily.length };
-    for (const field2 of ["reads_24h", "ctr_24h", "completion_24h"]) {
-      const values = daily.map((row) => row[field2]).filter((value) => value !== null);
-      result[field2] = median(values);
-      result[`${field2}_count`] = values.length;
-    }
-    return { ...result, reads_median: result.reads_24h, ctr_median: result.ctr_24h, completion_median: result.completion_24h };
-  });
-  const alerts = [];
-  if (current4.missing_24h_count) alerts.push({
-    code: "missing_24h",
-    count: current4.missing_24h_count,
-    last_snapshot_date: null,
-    days_since_snapshot: null,
-    message: `${current4.missing_24h_count} 篇缺少已记录年龄 12–72 小时的快照；24h 指标暂缺。`
-  });
-  const articleIds = new Set(allRows.filter(counted).map((row) => id(row.id)));
-  const dates = array(data3.snapshots).filter((snapshot) => articleIds.has(id(snapshot.article_id))).map((snapshot) => day7(snapshot.snapshot_date)).filter(Boolean).sort();
-  const latest2 = dates.at(-1) ?? null;
-  const elapsed3 = latest2 ? Math.round((Date.parse(`${bounds.today}T00:00:00Z`) - Date.parse(`${latest2}T00:00:00Z`)) / 864e5) : null;
-  const publishedRows = allRows.filter(counted);
-  if (publishedRows.length && (latest2 === null || elapsed3 > 2)) alerts.push({
-    code: "collection_interruption",
-    count: publishedRows.length,
-    last_snapshot_date: latest2,
-    days_since_snapshot: elapsed3,
-    message: latest2 ? `最近快照为 ${latest2}，距今 ${elapsed3} 个上海日历日，已超过 2 日采集间隔。` : "已有文章但尚无有效日期的采集快照，无法确认采集连续性。"
-  });
-  const summary3 = summarySentence(current4, week2);
-  const conclusion = weeklyConclusion(data3.reports, account3, bounds, week2);
-  return { account: account3 ?? null, week: week2, range: range2, ...bounds, rows: rows2, previousRows, current: current4, previous, changes, trend, alerts, summary: summary3, conclusion };
-}
-var array, id, compare, clock4, partsMemo, nonnegative, rate, validAge, selectSample24h;
-var init_review_analytics = __esm({
-  "shared/review-analytics.mjs"() {
-    init_review_publish_state();
-    array = (value) => Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : [];
-    id = (value) => String(value ?? "");
-    compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-    clock4 = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-    partsMemo = /* @__PURE__ */ new Map();
-    nonnegative = (value) => {
-      const n = finiteNumber(value);
-      return n !== null && n >= 0 ? n : null;
-    };
-    rate = (value) => {
-      const n = nonnegative(value);
-      return n !== null && n <= 100 ? n : null;
-    };
-    validAge = (snapshot) => {
-      const n = finiteNumber(snapshot.age_hours);
-      return n !== null && Number.isInteger(n) && n >= 12 && n <= 72;
-    };
-    selectSample24h = select24hSnapshot;
-  }
-});
-
-// shared/review-experiments.mjs
-function experimentEvidence(ruleId, rows2 = []) {
-  const using = rows2.filter((row) => (row.applied_rule_ids || []).includes(ruleId));
-  const first = using.map((row) => day7(row.published_at)).filter(Boolean).sort()[0] || null;
-  const withRows = using.filter(measured);
-  const others = first ? rows2.filter((row) => !(row.applied_rule_ids || []).includes(ruleId) && measured(row) && day7(row.published_at) >= first) : [];
-  return {
-    rule_id: ruleId,
-    first_day: first,
-    tagged: using.length,
-    n_with: withRows.length,
-    n_without: others.length,
-    reads_with: mid(withRows.map((row) => row.reads_24h)),
-    reads_without: mid(others.map((row) => row.reads_24h)),
-    ctr_with: mid(withRows.map((row) => row.ctr_24h)),
-    ctr_without: mid(others.map((row) => row.ctr_24h)),
-    hits_with: withRows.filter((row) => row.verdict === "爆").length,
-    needed: EXPERIMENT_SAMPLES,
-    ready: withRows.length >= EXPERIMENT_SAMPLES
-  };
-}
-function experiments(playbooks = [], rows2 = [], { explicit = null } = {}) {
-  const rules2 = [];
-  for (const book2 of playbooks) for (const rule of book2.rules || []) {
-    if (!rule || typeof rule.rule_id !== "string" || rule.overriddenByScope) continue;
-    const proposed = explicit ? (explicit[book2.id] || []).includes(rule.rule_id) && (rule.status ?? "candidate") === "candidate" : rule.status === "candidate";
-    if (rule.status !== "trial" && !proposed) continue;
-    rules2.push({
-      ...rule,
-      status: rule.status === "trial" ? "trial" : "candidate",
-      live: experimentEvidence(rule.rule_id, rows2),
-      playbook: { id: book2.id, account: book2.account, version: book2.version, content_hash: book2.content_hash }
-    });
-  }
-  return rules2;
-}
-function splitPattern(label) {
-  const text = String(label ?? "").trim(), match = /^([A-Za-z]{1,3}\d{1,3})[\s·:：.、-]+(\S[\s\S]*)$/.exec(text);
-  return match ? { code: match[1], name: match[2].trim() } : { code: "", name: text };
-}
-function patternStats(rows2 = [], labels4 = {}) {
-  const groups = /* @__PURE__ */ new Map();
-  for (const row of rows2) {
-    const label = row.title_pattern || labels4[row.id];
-    if (!label || !measured(row)) continue;
-    const { code, name } = splitPattern(label);
-    if (!groups.has(name)) groups.set(name, { code: "", items: [] });
-    const group = groups.get(name);
-    group.items.push(row);
-    group.code ||= code;
-  }
-  for (const [name, group] of [...groups]) {
-    const full = name.length >= 8 && [...groups.keys()].filter((other) => other !== name && other.startsWith(name));
-    if (!full || full.length !== 1) continue;
-    const target = groups.get(full[0]);
-    target.items.push(...group.items);
-    target.code ||= group.code;
-    groups.delete(name);
-  }
-  return [...groups.entries()].map(([pattern, { code, items }]) => ({
-    pattern,
-    code,
-    count: items.length,
-    reads: mid(items.map((row) => row.reads_24h)),
-    ctr: mid(items.map((row) => row.ctr_24h)),
-    hits: items.filter((row) => row.verdict === "爆").length,
-    articles: [...items].sort((x, y) => y.reads_24h - x.reads_24h).map((row) => ({ id: row.id, title: row.title || "", reads: row.reads_24h, verdict: row.verdict || "" }))
-  })).sort((x, y) => y.count - x.count || (y.reads ?? 0) - (x.reads ?? 0));
-}
-function weeklyPeriod(today2) {
-  const at = /* @__PURE__ */ new Date(today2 + "T00:00:00Z"), weekday3 = at.getUTCDay();
-  let back = (weekday3 - 5 + 7) % 7;
-  if (back < 2) back += 7;
-  const end = new Date(at.getTime() - back * 864e5), start = new Date(end.getTime() - 6 * 864e5);
-  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
-}
-function ruleShortName(text, max = 22) {
-  const line = String(text ?? "").split("\n").map((part) => part.replace(/[*_`#>]/g, "").replace(/^[\s\-·•\d.、)）]+/, "").trim()).find(Boolean) || "";
-  const sentence = line.split(/[。；;！!？?]/)[0].trim();
-  return sentence.length > max ? sentence.slice(0, max) + "…" : sentence;
-}
-function ruleNames(playbooks = []) {
-  const names = /* @__PURE__ */ new Map();
-  for (const book2 of playbooks) for (const rule of book2.rules || []) {
-    if (!rule || typeof rule.rule_id !== "string" || names.has(rule.rule_id)) continue;
-    const name = ruleShortName(rule.text);
-    if (name && name !== rule.rule_id) names.set(rule.rule_id, name);
-  }
-  return names;
-}
-var EXPERIMENT_SAMPLES, RULE_STATUS_LABELS, measured, mid, namedPattern;
-var init_review_experiments = __esm({
-  "shared/review-experiments.mjs"() {
-    init_review_analytics();
-    EXPERIMENT_SAMPLES = 6;
-    RULE_STATUS_LABELS = { candidate: "待确认", trial: "试验中", kept: "已采纳", dropped: "已放弃", hold: "暂缓" };
-    measured = (row) => row.reads_24h !== null && row.reads_24h !== void 0;
-    mid = (values) => {
-      const known3 = values.filter((value) => value !== null && value !== void 0);
-      return known3.length ? median(known3) : null;
-    };
-    namedPattern = (pattern, names) => names?.has(pattern) ? `${names.get(pattern)}（${pattern}）` : pattern;
   }
 });
 
@@ -24932,483 +24558,6 @@ var init_review_markdown = __esm({
   }
 });
 
-// web/pages/review-ai.mjs
-function namesOf(data3) {
-  const books = data3?.playbooks;
-  if (!Array.isArray(books)) return /* @__PURE__ */ new Map();
-  if (!nameCache.has(books)) nameCache.set(books, ruleNames(books));
-  return nameCache.get(books);
-}
-function patternHtml(pattern, names) {
-  return names.has(pattern) ? `${e(names.get(pattern))} <small class="review-pattern-code">${e(pattern)}</small>` : e(pattern);
-}
-function onceOptions(ai2, feature) {
-  if (ai2?.options !== feature) return "";
-  const models = ai2.models?.length ? ai2.models : [];
-  return `<div class="review-ai-once" role="group" aria-label="仅这一次的模型和强度"><label>模型<select class="input" data-ai-once="model">
-    <option value="">按设置</option>${models.map((id2) => `<option value="${e(id2)}"${ai2.once?.model === id2 ? " selected" : ""}>${e(id2)}</option>`).join("")}</select></label>
-    <label>强度<select class="input" data-ai-once="effort"><option value="">按设置</option>${AI_EFFORT_LABELS.slice(1).map(([id2, label]) => `<option value="${id2}"${ai2.once?.effort === id2 ? " selected" : ""}>${label}</option>`).join("")}</select></label>
-    <span class="review-note">${ai2.modelsError ? e(ai2.modelsError) : models.length ? "只对这一次生效" : "正在读取模型列表…"}</span></div>`;
-}
-function runControls(ai2, feature, label) {
-  const working = busy2(ai2, feature);
-  return `<div class="review-ai-run">${button(
-    working ? "正在生成…" : label,
-    "run",
-    `data-ai-feature="${feature}"${working || ai2?.busy ? " disabled" : ""}`,
-    "btn small primary"
-  )}
-    ${button("⚙", "options", `data-ai-feature="${feature}" aria-label="这一次用别的模型或强度" aria-expanded="${ai2?.options === feature}"`, "btn small review-ai-gear")}
-    ${onceOptions(ai2, feature)}</div>`;
-}
-function notice(ai2, feature) {
-  const message2 = ai2?.messages?.[feature];
-  return message2 ? `<p class="review-ai-message${message2.error ? " is-error" : ""}" role="${message2.error ? "alert" : "status"}">${e(message2.text)}</p>` : "";
-}
-function unavailable(ai2) {
-  if (!ai2 || ai2.status === "loading") return '<p class="review-note hdy-wait" role="status">正在读取 AI 结果…</p>';
-  if (ai2.status === "error") return `<p class="review-ai-message is-error" role="alert">${e(ai2.error || "AI 结果读取失败")} ${button("重试", "reload")}</p>`;
-  if (!ai2.data?.configured) return '<p class="review-note">服务器还没有配置 API 密钥和默认模型，AI 功能暂不可用。</p>';
-  return "";
-}
-function evidenceLine(live4) {
-  if (!live4.n_with) return live4.tagged ? `已有 ${live4.tagged} 篇用了这条，数据还没满 24 小时。` : "还没有文章标明用了这条。";
-  const compare3 = live4.n_without ? `；同期没用的 ${live4.n_without} 篇：阅读 ${reads(live4.reads_without)}，点击率 ${rate2(live4.ctr_without)}` : "";
-  return `用了的 ${live4.n_with} 篇：阅读中位数 ${reads(live4.reads_with)}，点击率 ${rate2(live4.ctr_with)}${compare3}。`;
-}
-function ruleCard(rule, ai2) {
-  const working = ai2?.busy === "rule:" + rule.rule_id, canWrite = Boolean(rule.playbook.content_hash);
-  const attrs = `data-rule-id="${e(rule.rule_id)}" data-playbook-id="${e(rule.playbook.id)}"${working || ai2?.busy || !canWrite ? " disabled" : ""}`;
-  const trial = rule.status === "trial", live4 = rule.live;
-  const actions2 = trial ? `${button("采纳", "rule-status", `data-status="kept" ${attrs}`, "btn small primary")}
-      ${button("放弃", "rule-status", `data-status="dropped" ${attrs}`)}${live4.ready ? "" : '<span class="review-note">样本还少，建议先继续观察</span>'}` : `${button("同意试验", "rule-status", `data-status="trial" ${attrs}`, "btn small primary")}${button("不采纳", "rule-status", `data-status="dropped" ${attrs}`)}`;
-  const progress = trial ? `<div class="review-exp-progress"><span class="review-exp-bar"><i class="review-exp-fill review-exp-fill-${Math.min(
-    6,
-    live4.n_with
-  )}"></i></span>
-      <strong>${live4.n_with}/${live4.needed} 篇</strong>${live4.ready ? '<span class="review-exp-ready">可以下结论</span>' : ""}</div>
-      <p class="review-exp-evidence">${e(evidenceLine(live4))}</p>` : "";
-  return `<article class="review-exp-card${trial ? " is-trial" : ""}"><p class="review-exp-text">${e(rule.text || rule.rule_id)}</p>${progress}
-    <div class="review-exp-actions">${actions2}</div><span
-      class="review-exp-id">${e(rule.rule_id)} · ${e(rule.playbook.account)} v${e(rule.playbook.version)}</span></article>`;
-}
-function renderExperiments(data3, vm2, { compact: compact2 = false } = {}) {
-  const ai2 = vm2.ai, rows2 = enrichArticles(data3, { account: vm2.account });
-  const rules2 = experiments(data3.playbooks, rows2, { explicit: ai2?.data?.candidates || {} });
-  const waiting2 = rules2.filter((rule) => rule.status === "candidate").slice(0, 8), running = rules2.filter((rule) => rule.status === "trial");
-  if (compact2 && !waiting2.length && !running.length) return "";
-  const message2 = ai2?.messages?.rules;
-  const group = (title, hint2, items, none) => `<div class="review-exp-group"><h3>${title} <small>${items.length} 条</small></h3>${items.length ? `<p class="review-note">${hint2}</p><div class="review-exp-list">${items.map((rule) => ruleCard(
-    rule,
-    ai2
-  )).join("")}</div>` : `<p class="review-note">${none}</p>`}</div>`;
-  return `<section class="review-exp" aria-label="小改试验"><div class="review-exp-head"><h2>小改试验</h2></div>
-    ${message2 ? `<p class="review-ai-message${message2.error ? " is-error" : ""}" role="${message2.error ? "alert" : "status"}">${e(message2.text)}</p>` : ""}
-    ${group("待你确认", "同意后进入试验；之后的文章标明用了它，数据会自动对比。", waiting2, ai2?.status === "ready" ? "没有新的小改建议。" : "正在读取…")}
-    ${group("进行中的试验", `每条攒够 ${running[0]?.live.needed ?? 6} 篇有数据的文章再下结论；阅读取发布后约 24 小时。`, running, "没有进行中的试验。")}</section>`;
-}
-function weeklySection(vm2) {
-  const ai2 = vm2.ai;
-  if (!ai2 || ai2.status === "loading") return '<p class="review-note hdy-wait">正在读取历史周报…</p>';
-  if (ai2.status === "error") return `<p class="review-ai-message is-error" role="alert">${e(ai2.error || "历史周报读取失败")} ${button("重试", "reload")}</p>`;
-  const reports = ai2.data?.weekly || [];
-  const body4 = (report) => `<div class="review-markdown review-weekly-body">${renderReviewMarkdown(report.summary_md || "")}</div>
-    <p class="review-note">${e(report.period_start)} 至 ${e(report.period_end)} · ${e(report.model || "")}${report.effort ? " · 强度" + e(AI_EFFORT_LABELS.find(([id2]) => id2 === report.effort)?.[1] || "") : ""}</p>`;
-  return `<details class="review-ai-block review-weekly-old"><summary>历史周报</summary>${reports.length ? reports.map((report) => `<details
-      class="review-weekly-old"><summary>${e(report.period_start)} 至 ${e(report.period_end)}</summary>${body4(report)}</details>`).join("") : '<p class="review-note">暂无历史周报。</p>'}</details>`;
-}
-function patternSection(data3, vm2) {
-  const ai2 = vm2.ai, gate = unavailable(ai2), rows2 = enrichArticles(data3, { account: vm2.account });
-  const labels4 = ai2?.data?.titles || {}, stats2 = patternStats(rows2, labels4), pending = ai2?.data?.pending?.titles || 0, names = namesOf(data3);
-  const article = (item) => `<li><a class="review-title-button" href="?${e(new URLSearchParams({
-    page: "review",
-    account: vm2.account,
-    review_section: "articles",
-    review_article: item.id
-  }))}">${e(item.title || "未命名文章")}</a>
-    <span class="review-note">阅读 ${e(reads(item.reads))}${item.verdict ? " · " + e(item.verdict) : ""}</span></li>`;
-  const block = (item) => {
-    const best = item.articles[0], few = item.count < 3;
-    const code = item.code && !names.has(item.pattern);
-    return `<details class="review-pattern-item"><summary><span class="review-pattern-name">${patternHtml(item.pattern, names)}${code ? ` <small class="review-pattern-code">${e(item.code)}</small>` : ""}${few ? ' <small class="review-pattern-code">样本少</small>' : ""}</span>
-      <span class="review-pattern-figures"><span><b>${item.count}</b> 篇</span><span>阅读中位数 <b>${e(reads(item.reads))}</b></span>
-      <span>点击率 <b>${e(rate2(item.ctr))}</b></span><span>爆款 <b>${item.hits}</b></span></span>
-      <span class="review-pattern-example">例：${e(best?.title || "未命名文章")}<span class="review-note">（阅读 ${e(reads(best?.reads))}）</span></span></summary>
-      <ul class="review-pattern-articles">${item.articles.map(article).join("")}</ul></details>`;
-  };
-  const table2 = stats2.length ? `<div class="review-pattern-list">${stats2.map(block).join("")}</div>
-    <p class="review-note">每个套路下面的“例”是其中阅读最高的一篇，点开可以看全部文章。只统计有 24 小时数据的文章；少于 3 篇的套路仅供参考。</p>` : '<p class="review-note">还没有归类好的标题。</p>';
-  return `<section class="review-ai-block" aria-label="标题套路"><div class="review-ai-head"><h2>标题套路</h2>
-    <span class="review-note">${pending ? `${pending} 篇还没归类` : "全部已归类"}</span></div>
-    ${gate || (pending ? runControls(ai2, "titles", `归类 ${Math.min(pending, 60)} 篇`) : "")}${notice(ai2, "titles")}${table2}</section>`;
-}
-function renderReportReview(data3, vm2) {
-  return `<div class="review-weekly-page">${weeklySection(vm2)}</div>`;
-}
-function benchmarkAiBar(vm2) {
-  const ai2 = vm2.ai, gate = unavailable(ai2), pending = ai2?.data?.pending?.benchmarks || 0;
-  return `<div class="review-ai-block review-ai-bar"><div class="review-ai-head"><h2>爆文拆解</h2>
-    <span class="review-note">${gate ? "" : pending ? `${pending} 篇未拆解` : "全部已拆解"}</span></div>
-    ${gate || (pending ? runControls(ai2, "benchmarks", `拆解 ${Math.min(pending, 30)} 篇`) : "")}${notice(ai2, "benchmarks")}</div>`;
-}
-function renderBenchmarkBreakdown(data3, vm2) {
-  const notes2 = vm2.ai?.data?.benchmarks || {}, accounts = new Map((data3.benchmarkAccounts || []).map((item) => [String(item.id), item.name]));
-  const used = new Set((data3.articles || []).map((row) => row.reference_article_id).filter(Boolean).map(String));
-  const items = (data3.benchmarkArticles || []).filter((item) => notes2[item.id]).sort((a, b) => (b.reads ?? 0) - (a.reads ?? 0)).slice(0, 30);
-  const safe = (value) => {
-    try {
-      const url = new URL(String(value));
-      return ["http:", "https:"].includes(url.protocol) ? url.href : "";
-    } catch {
-      return "";
-    }
-  };
-  const list2 = items.map((item) => {
-    const url = safe(item.url), title = e(item.title || "未命名文章");
-    return `<li class="review-breakdown-item"><div class="review-breakdown-title">${url ? `<a href="${e(url)}" target="_blank"
-      rel="noopener noreferrer">${title}</a>` : title}
-      <span class="review-note">${e(accounts.get(String(item.benchmark_account_id)) || "")} · 阅读 ${e(reads(item.reads))}${used.has(String(item.id)) ? " · 已仿写" : ""}</span></div>
-      ${benchmarkAiNote(vm2, item.id)}</li>`;
-  }).join("");
-  return `${benchmarkAiBar(vm2)}${list2 ? `<ul class="review-breakdown-list">${list2}</ul>` : ""}`;
-}
-function benchmarkAiNote(vm2, id2) {
-  const note = vm2.ai?.data?.benchmarks?.[id2];
-  if (!note) return "";
-  const part = (label, value) => value ? `<span><b>${label}</b>${e(value)}</span>` : "";
-  return `<div class="review-ai-note">${part("套路", note.pattern)}${part("钩子", note.hook)}${part("题材", note.topic)}${part("可套用", note.template)}</div>`;
-}
-function titlePattern(vm2, row, data3) {
-  const own3 = row.title_pattern, label = own3 || vm2.ai?.data?.titles?.[row.id], names = namesOf(data3);
-  const shown2 = names.has(label) ? names.get(label) : label, origin = own3 ? "已登记的标题套路" : "AI 归类";
-  return label ? `<span class="review-pattern-tag${own3 ? "" : " is-ai"}" title="${e(origin + (shown2 === label ? "" : "：" + label))}">${e(shown2)}</span>` : "";
-}
-function smallHint(chosen, models) {
-  if (chosen === "off" || chosen && SMALL_MODEL.test(chosen)) return "";
-  const pick = models.find((id2) => SMALL_MODEL.test(id2));
-  return pick ? ` 建议选小模型，比如 ${e(pick)}，更快也更省。` : " 建议选名字带 mini 的小模型，更快也更省。";
-}
-function renderAiSettings(ai2) {
-  if (!ai2 || ai2.status === "loading") return '<section id="ai-settings" class="ai-settings"><p class="hdy-wait" role="status">正在读取 AI 设置…</p></section>';
-  if (ai2.status === "error") return `<section id="ai-settings" class="ai-settings"><p role="alert">${e(ai2.error || "读取失败")}</p>${button(
-    "重试",
-    "reload"
-  )}</section>`;
-  const data3 = ai2.data, draft3 = ai2.draft || data3.settings, models = ai2.models || [];
-  const modelSelect = (feature, value) => {
-    const list2 = [.../* @__PURE__ */ new Set([...value && value !== "off" ? [value] : [], ...models])];
-    const off = feature === "todo" ? `<option value="off"${value === "off" ? " selected" : ""}>关闭（按原文添加）</option>` : "";
-    return `<select class="input" data-ai-setting="model" data-ai-feature="${feature}" aria-label="${AI_FEATURE_LABELS[feature]}的模型">
-      <option value="">服务器默认${data3.default_model ? `（${e(data3.default_model)}）` : ""}</option>${list2.map((id2) => `<option value="${e(id2)}"${id2 === value ? " selected" : ""}>${providerOf(id2)}${e(id2)}</option>`).join("")}${off}</select>`;
-  };
-  const effortSelect = (feature, value) => `<select class="input" data-ai-setting="effort" data-ai-feature="${feature}"
-    aria-label="${AI_FEATURE_LABELS[feature]}的强度">
-    ${AI_EFFORT_LABELS.map(([id2, label]) => `<option value="${id2}"${id2 === value ? " selected" : ""}>${label}</option>`).join("")}</select>`;
-  const rows2 = AI_FEATURES_SHOWN.filter(([feature]) => draft3.features[feature]).map(([feature]) => `<tr><th scope="row">${AI_FEATURE_LABELS[feature]}
-    ${feature === "todo" && smallHint(draft3.features.todo.model, models) ? `<span class="ai-feature-note">${smallHint(draft3.features.todo.model, models).trim()}</span>` : ""}</th>
-    <td data-label="模型">${modelSelect(feature, draft3.features[feature].model)}</td><td data-label="强度">${effortSelect(
-    feature,
-    draft3.features[feature].effort
-  )}</td></tr>`).join("");
-  const status = { succeeded: "成功", failed: "失败", running: "进行中" };
-  const time3 = (value) => value ? new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23"
-  }).format(new Date(value)) : "";
-  const runs = (data3.runs || []).map((run) => `<tr><td>${e(time3(run.started_at))}</td><td>${e(AI_FEATURE_LABELS[run.feature] || run.feature)}</td><td>${e(run.model || "")}${run.effort ? " · " + e(run.effort) : ""}</td>
-    <td class="${run.status === "failed" ? "ai-run-failed" : ""}">${status[run.status] || run.status}${run.effort_ignored ? "（该模型不支持强度，已忽略）" : ""}${run.message ? "：" + e(run.message) : ""}</td>
-    <td>${known(run.input_tokens) ? `${run.input_tokens} / ${run.output_tokens ?? "—"}` : "—"}</td></tr>`).join("");
-  const message2 = ai2.messages?.settings;
-  return `<section id="ai-settings" class="ai-settings" aria-label="AI 设置">
-    ${data3.configured ? "" : '<p role="alert">服务器还没有配置 API 密钥和默认模型。密钥只保存在服务器后台，不会出现在网页里。</p>'}
-    <form id="ai-settings-form"><h2>每个功能用哪个模型</h2>
-    <p class="ai-default-model">默认模型：<b>${e(data3.default_model || "未设置")}</b><span class="muted">没单独选的功能都用它；它在服务器后台设置。</span></p>
-    <div class="ai-settings-table-wrap"><table class="ai-settings-table"><thead><tr><th>功能</th><th>模型</th><th>强度</th></tr></thead>
-    <tbody>${rows2}</tbody></table></div>
-    <p class="muted">${ai2.modelsError ? e(ai2.modelsError) : models.length ? MODELS_NOTE : "正在读取模型列表…"}</p>
-    ${data3.gemini_configured ? "" : `<p class="muted">${GEMINI_MISSING}</p>`}
-    <label class="ai-settings-limit">每日最多调用次数<input class="input" type="number" min="0" max="200" step="1" inputmode="numeric"
-      data-ai-setting="daily_limit" value="${draft3.daily_limit}"></label>
-    <p class="muted">今天 ${data3.usage.used} / ${data3.usage.limit} 次（文章分析每天最多 20 篇）</p>
-    <div class="form-actions"><button class="btn primary" type="submit"${ai2.busy === "settings" || !ai2.dirty ? " disabled" : ""}>${ai2.busy === "settings" ? "正在保存…" : "保存"}</button>
-    <span role="${message2?.error ? "alert" : "status"}" class="${message2?.error ? "ai-run-failed" : "muted"}">${e(message2?.text || (ai2.dirty ? "有未保存的修改" : ""))}</span></div></form>
-    <h2>最近运行</h2>${runs ? `<div class="ai-settings-table-wrap"><table
-      class="ai-runs-table"><thead><tr><th>时间</th><th>功能</th><th>模型</th><th>结果</th><th>输入 / 输出 token</th></tr></thead><tbody>${runs}</tbody></table></div>
-    <p class="muted">这里显示 token 用量；折合金额请以 OpenAI 或 Google 后台账单为准。</p>` : '<p class="muted">最近三天没有运行记录。</p>'}</section>`;
-}
-var AI_FEATURE_LABELS, AI_FEATURES_SHOWN, MODELS_NOTE, GEMINI_MISSING, providerOf, SMALL_MODEL, AI_EFFORT_LABELS, known, reads, rate2, busy2, nameCache, button;
-var init_review_ai = __esm({
-  "web/pages/review-ai.mjs"() {
-    init_dom();
-    init_review_analytics();
-    init_review_experiments();
-    init_review_markdown();
-    AI_FEATURE_LABELS = {
-      weekly: "周报",
-      titles: "标题归类",
-      benchmarks: "爆文拆解",
-      diagnosis: "单篇文章分析",
-      body: "大小便周小结",
-      todo: "一句话加待办",
-      recording: "录音整理",
-      diary: "日记录音整理"
-    };
-    AI_FEATURES_SHOWN = [
-      ["body", "每周把碎碎念里的大小便记录整理成一段小结。"],
-      ["todo", "把“明天下午取快递”这样的一句话拆成日期和事项，确认后才添加。"],
-      ["diagnosis", "内容复盘里，对单篇文章做一次分析。"],
-      ["recording", "桌面录音先转成文字，再按钥匙顺序整理要点。"]
-    ];
-    MODELS_NOTE = "模型列表来自你的 API 账号。每个功能都可以选 OpenAI 或 Gemini 的模型。强度只对支持推理强度的模型有效，不支持时会自动忽略。";
-    GEMINI_MISSING = "还没有放 Gemini 密钥。可以在 AI 钥匙里添加一把。";
-    providerOf = (id2) => /^gemini-/i.test(id2) ? "Gemini · " : "OpenAI · ";
-    SMALL_MODEL = /(?:^|[-_.])mini|nano|lite|flash|small/i;
-    AI_EFFORT_LABELS = [["", "模型默认"], ["low", "低"], ["medium", "中"], ["high", "高"]];
-    known = (value) => value !== null && value !== void 0 && Number.isFinite(value);
-    reads = (value) => !known(value) ? "—" : value >= 1e4 ? `${(value / 1e4).toFixed(1)} 万` : Math.round(value).toLocaleString("zh-CN");
-    rate2 = (value) => known(value) ? `${value.toFixed(1)}%` : "—";
-    busy2 = (ai2, key) => ai2?.busy === key;
-    nameCache = /* @__PURE__ */ new WeakMap();
-    button = (label, action, attrs = "", kind = "btn small") => `<button class="${kind}" type="button" data-ai-action="${action}" ${attrs}>${e(label)}</button>`;
-  }
-});
-
-// web/review-ai-controller.mjs
-function watchReviewAi(listener) {
-  listeners2.add(listener);
-  return () => listeners2.delete(listener);
-}
-function resetReviewAi() {
-  ticket2++;
-  ai = { status: "idle", messages: {} };
-  account = "";
-  aiReadDone = false;
-  aiReadContext = null;
-  aiByAccount.clear();
-}
-async function loadReviewAi(nextAccount = "V字", { force = false, silent = false, context } = {}) {
-  const mine2 = ai.data?.account === nextAccount;
-  const inFlight = ai.status === "loading" && !aiReadContext?.controller?.signal.aborted;
-  if (!force && account === nextAccount && (inFlight || ai.status === "ready" && mine2 && aiReadDone)) return;
-  if (!mine2) {
-    const saved = aiByAccount.get(nextAccount);
-    ai = saved ? { ...ai, status: "ready", data: saved, error: "" } : { ...ai, status: "idle", data: void 0, error: "" };
-  }
-  account = nextAccount;
-  aiReadDone = false;
-  aiReadContext = context || null;
-  const current4 = ++ticket2, quiet = ai.status === "ready";
-  if (!quiet) ai = { ...ai, status: "loading" };
-  if (!quiet || !mine2) emit();
-  try {
-    const data3 = await request("/review/ai?account=" + encodeURIComponent(nextAccount), context ? { context } : {});
-    if (current4 !== ticket2) return;
-    aiReadDone = true;
-    if (data3?.account) aiByAccount.set(data3.account, data3);
-    if (silent && quiet && JSON.stringify(data3) === JSON.stringify(ai.data)) return;
-    ai = { ...ai, status: "ready", data: data3, error: "", ...ai.dirty ? {} : { draft: structuredClone(data3.settings) } };
-  } catch (error2) {
-    if (current4 !== ticket2) return;
-    if (error2.name === "AbortError") {
-      if (!quiet) {
-        ai = { ...ai, status: "idle" };
-        emit();
-      }
-      return;
-    }
-    ai = quiet ? ai : { ...ai, status: "error", error: error2.message || "AI 结果读取失败" };
-  }
-  emit();
-}
-async function loadModels() {
-  if (ai.models?.length || ai.modelsLoading) return;
-  ai = { ...ai, modelsLoading: true, modelsError: "" };
-  emit();
-  try {
-    const data3 = await request("/review/ai/models");
-    ai = { ...ai, models: data3.models || [], modelsLoading: false };
-  } catch (error2) {
-    ai = { ...ai, models: [], modelsLoading: false, modelsError: error2.message || "模型列表读取失败，可稍后再试" };
-  }
-  emit();
-}
-function loadReviewAiModels() {
-  return loadModels();
-}
-async function runFeature(feature, once = {}) {
-  if (ai.busy || !done2[feature]) return;
-  ai = { ...ai, busy: feature, options: "" };
-  say(feature, "");
-  emit();
-  try {
-    const body4 = { account, ...once.model ? { model: once.model } : {}, ...once.effort ? { effort: once.effort } : {} };
-    const result = await request("/review/ai/" + feature, { method: "POST", body: body4 });
-    say(feature, done2[feature](result));
-  } catch (error2) {
-    say(feature, error2.message || "没有完成，请稍后重试。", true);
-  }
-  ai = { ...ai, busy: "", once: {} };
-  await loadReviewAi(account, { force: true });
-}
-async function changeRule(target, context) {
-  const id2 = target.dataset.ruleId, status = target.dataset.status;
-  const playbook2 = context.playbooks().find((item) => String(item.id) === target.dataset.playbookId);
-  if (!playbook2?.content_hash || ai.busy) return;
-  ai = { ...ai, busy: "rule:" + id2 };
-  say("rules", "");
-  emit();
-  try {
-    const saved = await request("/review/rules/" + encodeURIComponent(id2), {
-      method: "PATCH",
-      body: { account: playbook2.account, playbook_id: playbook2.id, expected_hash: playbook2.content_hash, save_id: crypto.randomUUID(), status }
-    });
-    context.applyPlaybook(saved);
-    say("rules", status === "trial" ? "已进入试验。之后用了这条的文章会自动对比。" : status === "kept" ? "已采纳，记入规则。" : "已放弃这条。");
-  } catch (error2) {
-    say("rules", error2.status === 409 ? "规则刚刚被更新过，已重新读取，请再点一次。" : error2.message || "没有保存，请重试。", true);
-    if (error2.status === 409) context.reload?.();
-  }
-  ai = { ...ai, busy: "" };
-  emit();
-}
-function reviewAiClick(target, context = {}) {
-  const action = target.dataset.aiAction, feature = target.dataset.aiFeature;
-  if (action === "reload") {
-    void loadReviewAi(account || context.account, { force: true });
-    return true;
-  }
-  if (action === "options") {
-    ai = { ...ai, options: ai.options === feature ? "" : feature, once: {} };
-    emit();
-    void loadModels();
-    return true;
-  }
-  if (action === "run") {
-    void runFeature(feature, ai.options === feature ? ai.once : {});
-    return true;
-  }
-  if (action === "rule-status") {
-    void changeRule(target, context);
-    return true;
-  }
-  return false;
-}
-function reviewAiInput(target) {
-  if (target.dataset.aiOnce) {
-    ai = { ...ai, once: { ...ai.once, [target.dataset.aiOnce]: target.value } };
-    return true;
-  }
-  const key = target.dataset.aiSetting;
-  if (!key || !ai.data) return false;
-  const draft3 = structuredClone(ai.draft || ai.data.settings);
-  if (key === "daily_limit") draft3.daily_limit = Number(target.value);
-  else draft3.features[target.dataset.aiFeature][key] = target.value;
-  ai = { ...ai, draft: draft3, dirty: true };
-  say("settings", "");
-  return true;
-}
-async function saveReviewAiSettings() {
-  if (!ai.draft || ai.busy) return;
-  if (!Number.isInteger(ai.draft.daily_limit) || ai.draft.daily_limit < 0 || ai.draft.daily_limit > 200) {
-    say("settings", "每日上限请填 0 到 200 的整数", true);
-    emit();
-    return;
-  }
-  ai = { ...ai, busy: "settings" };
-  say("settings", "");
-  emit();
-  try {
-    const saved = await request("/review/ai/settings", { method: "PUT", body: ai.draft });
-    const withSettings = (data3) => ({ ...data3, settings: saved.settings, usage: { ...data3?.usage, limit: saved.settings.daily_limit } });
-    for (const [name, data3] of aiByAccount) aiByAccount.set(name, withSettings(data3));
-    ai = { ...ai, dirty: false, draft: structuredClone(saved.settings), data: withSettings(ai.data) };
-    say("settings", "已保存");
-  } catch (error2) {
-    say("settings", error2.message || "保存失败，请重试", true);
-  }
-  ai = { ...ai, busy: "" };
-  emit();
-}
-var ai, account, ticket2, aiReadDone, aiReadContext, aiByAccount, listeners2, emit, request, reviewAiView, say, done2;
-var init_review_ai_controller = __esm({
-  "web/review-ai-controller.mjs"() {
-    init_api();
-    ai = { status: "idle", messages: {} }, account = "", ticket2 = 0, aiReadDone = false, aiReadContext = null;
-    aiByAccount = /* @__PURE__ */ new Map();
-    listeners2 = /* @__PURE__ */ new Set();
-    emit = () => {
-      for (const listener of listeners2) listener();
-    };
-    request = (path, options3 = {}) => apiNetwork(path, { ...options3, suppressAuthRedirect: true });
-    reviewAiView = () => ai;
-    say = (key, text, error2 = false) => {
-      ai = { ...ai, messages: { ...ai.messages, [key]: text ? { text, error: error2 } : null } };
-    };
-    done2 = {
-      titles: (data3) => data3.labelled ? `已归类 ${data3.labelled} 篇${data3.remaining ? `，还剩 ${data3.remaining} 篇` : ""}。` : "没有需要归类的标题。",
-      benchmarks: (data3) => data3.done ? `已拆解 ${data3.done} 篇${data3.remaining ? `，还剩 ${data3.remaining} 篇` : ""}。` : "没有需要拆解的爆文。"
-    };
-  }
-});
-
-// web/experiments-panel-controller.mjs
-function paint3() {
-  const node4 = root();
-  if (!node4 || state.page !== "ai-reports") return;
-  node4.innerHTML = data ? renderReportReview(data, { account: account2(), ai: reviewAiView() }) : panelError ? '<p role="alert">复盘资料读取失败。 <button type="button" class="btn small" data-retry-review>重试</button></p>' : '<p class="hdy-wait" role="status">正在读取复盘资料…</p>';
-}
-function register() {
-  if (registered) return;
-  registered = true;
-  watchReviewAi(paint3);
-  document.addEventListener("change", (event) => {
-    if (state.page === "ai-reports" && event.target.closest?.("#ai-experiments")) reviewAiInput(event.target);
-  });
-  document.addEventListener("click", (event) => {
-    if (event.target.closest?.("#ai-experiments [data-retry-review]")) {
-      void loadExperimentsPanel();
-      return;
-    }
-    const target = event.target.closest?.("#ai-experiments [data-ai-action]");
-    if (!target || state.page !== "ai-reports" || !data) return;
-    reviewAiClick(target, {
-      account: account2(),
-      playbooks: () => data.playbooks,
-      reload: () => void loadExperimentsPanel(),
-      applyPlaybook: (saved) => {
-        data = { ...data, playbooks: data.playbooks.map((item) => String(item.id) === String(saved.id) ? { ...item, ...saved } : item) };
-      }
-    });
-  });
-}
-async function loadExperimentsPanel({ silent = false } = {}) {
-  if (silent) return loadReviewAi(account2(), { force: true, silent: true });
-  register();
-  const ticket3 = ++sequence2, session = runtime.sessionEpoch;
-  data = null;
-  panelError = false;
-  paint3();
-  void loadReviewAi(account2());
-  const current4 = () => ticket3 === sequence2 && session === runtime.sessionEpoch && state.page === "ai-reports";
-  data = {};
-  if (current4()) paint3();
-}
-var data, sequence2, registered, panelError, account2, root;
-var init_experiments_panel_controller = __esm({
-  "web/experiments-panel-controller.mjs"() {
-    init_state();
-    init_review_ai();
-    init_review_ai_controller();
-    data = null, sequence2 = 0, registered = false, panelError = false;
-    account2 = () => state.account || "V字";
-    root = () => document.querySelector("#ai-experiments");
-  }
-});
-
 // web/core/review-data.mjs
 function parseJson(value, fallback = null) {
   if (value === null || value === void 0 || value === "") return fallback;
@@ -25419,13 +24568,13 @@ function parseJson(value, fallback = null) {
     return fallback;
   }
 }
-function finiteNumber2(value) {
+function finiteNumber(value) {
   if (typeof value !== "number" && typeof value !== "string" || value === "") return null;
   if (typeof value === "string" && !value.trim()) return null;
   const number3 = Number(value);
   return Number.isFinite(number3) ? number3 : null;
 }
-function calendarDate2(date2) {
+function calendarDate(date2) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date2)) return "";
   const stamp4 = Date.parse(`${date2}T00:00:00Z`);
   return Number.isFinite(stamp4) && new Date(stamp4).toISOString().slice(0, 10) === date2 ? date2 : "";
@@ -25441,25 +24590,25 @@ function shanghaiParts(value) {
 }
 function splitShanghai(value) {
   const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
-  if (!match || !calendarDate2(match[1]) || Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4] || 0) > 59 || match[6] !== "Z" && (Number(match[6].slice(1, 3)) > 23 || Number(match[6].slice(4, 6)) > 59)) return null;
+  if (!match || !calendarDate(match[1]) || Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4] || 0) > 59 || match[6] !== "Z" && (Number(match[6].slice(1, 3)) > 23 || Number(match[6].slice(4, 6)) > 59)) return null;
   const stamp4 = Date.parse(value);
   if (!Number.isFinite(stamp4)) return null;
   return Object.freeze(Object.fromEntries(shanghaiClock.formatToParts(stamp4).map((part) => [part.type, part.value])));
 }
-function day8(value) {
+function day7(value) {
   if (typeof value !== "string") return "";
-  if (calendarDate2(value)) return value;
+  if (calendarDate(value)) return value;
   const parts2 = shanghaiParts(value);
-  return parts2 ? calendarDate2(`${parts2.year.padStart(4, "0")}-${parts2.month}-${parts2.day}`) : "";
+  return parts2 ? calendarDate(`${parts2.year.padStart(4, "0")}-${parts2.month}-${parts2.day}`) : "";
 }
-function reviewDateTime2(value) {
+function reviewDateTime(value) {
   if (typeof value !== "string") return "";
-  if (calendarDate2(value)) return value;
-  const parts2 = shanghaiParts(value), date2 = day8(value);
+  if (calendarDate(value)) return value;
+  const parts2 = shanghaiParts(value), date2 = day7(value);
   return parts2 && date2 ? `${date2} ${parts2.hour}:${parts2.minute}` : "";
 }
-function shiftDay5(value, amount) {
-  const date2 = day8(value);
+function shiftDay4(value, amount) {
+  const date2 = day7(value);
   if (!date2 || !Number.isFinite(amount)) return "";
   return new Date(Date.parse(`${date2}T00:00:00Z`) + amount * 864e5).toISOString().slice(0, 10);
 }
@@ -25478,10 +24627,10 @@ function normalizeReviewData(input = {}) {
     benchmarkArticles: list(input.benchmarkArticles || input["benchmark-articles"]).filter(Boolean),
     notes: list(input.notes).filter(Boolean),
     accountHealth: list(input.accountHealth || input["account-health"]).filter(Boolean),
-    articles: list(input.articles).filter(Boolean).map((article) => ({ ...article, image_count: finiteNumber2(article.image_count) })),
+    articles: list(input.articles).filter(Boolean).map((article) => ({ ...article, image_count: finiteNumber(article.image_count) })),
     snapshots: list(input.snapshots).filter(Boolean).map((snapshot) => {
       const normalized = { ...snapshot };
-      for (const field2 of SNAPSHOT_NUMBERS) normalized[field2] = finiteNumber2(snapshot[field2]);
+      for (const field2 of SNAPSHOT_NUMBERS) normalized[field2] = finiteNumber(snapshot[field2]);
       for (const field2 of SNAPSHOT_JSON) normalized[field2] = parseJson(snapshot[field2]);
       return normalized;
     }),
@@ -25498,17 +24647,17 @@ function normalizeReviewData(input = {}) {
 function latestSnapshots(snapshots = [], cutoff = "9999-12-31") {
   const result = /* @__PURE__ */ new Map();
   for (const snapshot of list(snapshots)) {
-    const date2 = day8(snapshot.snapshot_date);
+    const date2 = day7(snapshot.snapshot_date);
     if (!date2 || date2 > cutoff || snapshot.article_id === null || snapshot.article_id === void 0) continue;
     const key = String(snapshot.article_id);
     const previous = result.get(key);
-    if (!previous || date2 > day8(previous.snapshot_date) || date2 === day8(previous.snapshot_date) && String(snapshot.id || "") > String(previous.id || "")) result.set(key, snapshot);
+    if (!previous || date2 > day7(previous.snapshot_date) || date2 === day7(previous.snapshot_date) && String(snapshot.id || "") > String(previous.id || "")) result.set(key, snapshot);
   }
   return result;
 }
 function verdictMap(reports = [], { end = "9999-12-31", periodType } = {}) {
   const result = /* @__PURE__ */ new Map();
-  const ordered3 = list(reports).filter((report) => (!periodType || report.period_type === periodType) && day8(report.period_end) && day8(report.period_end) <= end).sort((a, b) => day8(a.period_end).localeCompare(day8(b.period_end)) || String(a.id || "").localeCompare(String(b.id || "")));
+  const ordered3 = list(reports).filter((report) => (!periodType || report.period_type === periodType) && day7(report.period_end) && day7(report.period_end) <= end).sort((a, b) => day7(a.period_end).localeCompare(day7(b.period_end)) || String(a.id || "").localeCompare(String(b.id || "")));
   for (const report of ordered3) {
     for (const [id2, raw] of Object.entries(object3(parseJson(report.verdicts, {})))) {
       const entry = typeof raw === "string" ? { verdict: raw } : object3(raw);
@@ -25518,11 +24667,11 @@ function verdictMap(reports = [], { end = "9999-12-31", periodType } = {}) {
   }
   return result;
 }
-function articleRows(data3 = {}, { start = "", end = "9999-12-31", periodType } = {}) {
-  const snapshots = latestSnapshots(data3.snapshots, end);
-  const verdicts2 = verdictMap(data3.reports, { end, periodType });
-  return list(data3.articles).filter((article) => {
-    const published = day8(article.published_at);
+function articleRows(data2 = {}, { start = "", end = "9999-12-31", periodType } = {}) {
+  const snapshots = latestSnapshots(data2.snapshots, end);
+  const verdicts2 = verdictMap(data2.reports, { end, periodType });
+  return list(data2.articles).filter((article) => {
+    const published = day7(article.published_at);
     return published && (!start || published >= start) && published <= end;
   }).map((article) => ({
     ...article,
@@ -25534,7 +24683,7 @@ function articleRows(data3 = {}, { start = "", end = "9999-12-31", periodType } 
 function aggregate(rows2 = []) {
   const result = { count: rows2.length, hits: 0, flops: 0, judged_count: 0, hit_rate: null, coverage: {}, partial: {} };
   for (const field2 of [...SUM_FIELDS, ...AVG_FIELDS]) {
-    const values = rows2.map((row) => finiteNumber2(row.snapshot?.[field2])).filter((value) => value !== null);
+    const values = rows2.map((row) => finiteNumber(row.snapshot?.[field2])).filter((value) => value !== null);
     result.coverage[field2] = values.length;
     result.partial[field2] = values.length > 0 && values.length < rows2.length;
     result[field2] = values.length ? values.reduce((sum, value) => sum + value, 0) / (AVG_FIELDS.includes(field2) ? values.length : 1) : null;
@@ -25555,8 +24704,8 @@ function aggregate(rows2 = []) {
 function compareMetrics(current4 = {}, previous = {}) {
   const result = {};
   for (const field2 of ["count", ...SUM_FIELDS, ...AVG_FIELDS, "hits", "flops", "hit_rate", "published_count", "total_reads", "average_ctr", "recent_hits"]) {
-    const now = finiteNumber2(current4[field2]);
-    const before = finiteNumber2(previous[field2]);
+    const now = finiteNumber(current4[field2]);
+    const before = finiteNumber(previous[field2]);
     result[field2] = {
       current: now,
       previous: before,
@@ -25566,20 +24715,20 @@ function compareMetrics(current4 = {}, previous = {}) {
   }
   return result;
 }
-function periodSummary(data3, { start, end, periodType } = {}) {
-  const duration3 = day8(start) && day8(end) ? Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 864e5) + 1 : 0;
-  const previousEnd = duration3 > 0 ? shiftDay5(start, -1) : "";
-  const previousStart = duration3 > 0 ? shiftDay5(start, -duration3) : "";
-  const rows2 = articleRows(data3, { start, end, periodType });
-  const previousRows = duration3 > 0 ? articleRows(data3, { start: previousStart, end: previousEnd, periodType }) : [];
+function periodSummary(data2, { start, end, periodType } = {}) {
+  const duration3 = day7(start) && day7(end) ? Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 864e5) + 1 : 0;
+  const previousEnd = duration3 > 0 ? shiftDay4(start, -1) : "";
+  const previousStart = duration3 > 0 ? shiftDay4(start, -duration3) : "";
+  const rows2 = articleRows(data2, { start, end, periodType });
+  const previousRows = duration3 > 0 ? articleRows(data2, { start: previousStart, end: previousEnd, periodType }) : [];
   const current4 = aggregate(rows2), previous = aggregate(previousRows);
   return { start, end, previousStart, previousEnd, rows: rows2, previousRows, current: current4, previous, changes: compareMetrics(current4, previous) };
 }
-function dailySummary(data3, date2) {
-  const previousDate = shiftDay5(date2, -1);
-  const result = periodSummary(data3, { start: date2, end: date2, periodType: "daily" });
-  const recentRows = articleRows(data3, { start: shiftDay5(date2, -2), end: date2 });
-  const previousRecentRows = articleRows(data3, { start: shiftDay5(date2, -3), end: previousDate });
+function dailySummary(data2, date2) {
+  const previousDate = shiftDay4(date2, -1);
+  const result = periodSummary(data2, { start: date2, end: date2, periodType: "daily" });
+  const recentRows = articleRows(data2, { start: shiftDay4(date2, -2), end: date2 });
+  const previousRecentRows = articleRows(data2, { start: shiftDay4(date2, -3), end: previousDate });
   const recent = aggregate(recentRows), previousRecent = aggregate(previousRecentRows);
   const stats2 = { published_count: result.current.count, total_reads: result.current.reads, average_ctr: result.current.ctr, recent_hits: recent.hits };
   const previousStats = { published_count: result.previous.count, total_reads: result.previous.reads, average_ctr: result.previous.ctr, recent_hits: previousRecent.hits };
@@ -25597,11 +24746,11 @@ function groupPerformance(rows2 = [], field2 = "topic_category") {
     return { name, ...summary3, average_reads: summary3.coverage.reads ? summary3.reads / summary3.coverage.reads : null, rows: members };
   }).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
-function dailySeries(data3 = {}, { start = "", end = "9999-12-31" } = {}) {
-  const dates = [...new Set(list(data3.snapshots).map((snapshot) => day8(snapshot.snapshot_date)).filter((date2) => date2 && date2 >= start && date2 <= end))].sort();
-  const articles = new Map(list(data3.articles).map((article) => [String(article.id), article]));
+function dailySeries(data2 = {}, { start = "", end = "9999-12-31" } = {}) {
+  const dates = [...new Set(list(data2.snapshots).map((snapshot) => day7(snapshot.snapshot_date)).filter((date2) => date2 && date2 >= start && date2 <= end))].sort();
+  const articles = new Map(list(data2.articles).map((article) => [String(article.id), article]));
   return dates.map((date2) => {
-    const sameDay = list(data3.snapshots).filter((snapshot) => day8(snapshot.snapshot_date) === date2);
+    const sameDay = list(data2.snapshots).filter((snapshot) => day7(snapshot.snapshot_date) === date2);
     const snapshots = latestSnapshots(sameDay, date2);
     const rows2 = [...snapshots.entries()].filter(([id2]) => articles.has(id2)).map(([id2, snapshot]) => ({ ...articles.get(id2), snapshot }));
     return { date: date2, ...aggregate(rows2) };
@@ -25640,7 +24789,7 @@ function metricDiscrepancies(report = {}, computed = {}) {
   };
   return Object.entries(metrics2).map(([key, value]) => {
     const field2 = aliases2[key] || key;
-    const authorValue = finiteNumber2(value), calculated = finiteNumber2(computed[field2]);
+    const authorValue = finiteNumber(value), calculated = finiteNumber(computed[field2]);
     const comparable = authorValue !== null && calculated !== null;
     return {
       key,
@@ -25653,19 +24802,19 @@ function metricDiscrepancies(report = {}, computed = {}) {
     };
   });
 }
-function periodsFor(data3 = {}, type = "daily") {
+function periodsFor(data2 = {}, type = "daily") {
   const periods = /* @__PURE__ */ new Map();
-  for (const report of list(data3.reports)) {
+  for (const report of list(data2.reports)) {
     if (report.period_type !== type) continue;
-    const start = day8(report.period_start), end = day8(report.period_end);
+    const start = day7(report.period_start), end = day7(report.period_end);
     if (!start || !end || start > end) continue;
     periods.set(`${start}/${end}`, { start, end, label: start === end ? end : `${start} — ${end}`, report });
   }
   if (!periods.size) {
-    const dates = [...new Set([...list(data3.snapshots).map((snapshot) => day8(snapshot.snapshot_date)), ...list(data3.articles).map((article) => day8(article.published_at))].filter(Boolean))].sort().reverse();
+    const dates = [...new Set([...list(data2.snapshots).map((snapshot) => day7(snapshot.snapshot_date)), ...list(data2.articles).map((article) => day7(article.published_at))].filter(Boolean))].sort().reverse();
     const duration3 = type === "weekly" ? 7 : type === "three_day" ? 3 : 1;
     for (const end of dates) {
-      const start = shiftDay5(end, -(duration3 - 1));
+      const start = shiftDay4(end, -(duration3 - 1));
       periods.set(`${start}/${end}`, { start, end, label: start === end ? end : `${start} — ${end}`, report: null });
     }
   }
@@ -25699,22 +24848,22 @@ var init_review_data = __esm({
 
 // web/pages/review-weekly.mjs
 function currentWeekStart(now) {
-  const today2 = day8(now || (/* @__PURE__ */ new Date()).toISOString());
+  const today2 = day7(now || (/* @__PURE__ */ new Date()).toISOString());
   if (!today2) return "";
   const weekday3 = (/* @__PURE__ */ new Date(`${today2}T00:00:00Z`)).getUTCDay();
   const offset = weekday3 === 0 ? -6 : 1 - weekday3;
-  return shiftDay5(today2, offset);
+  return shiftDay4(today2, offset);
 }
-function weeklyReviews(reports = [], account3) {
-  return reports.filter((report) => report && report.period_type === "weekly" && report.account === account3 && !report.deleted_at).sort((a, b) => String(b.period_end).localeCompare(String(a.period_end)) || String(b.created_at).localeCompare(String(a.created_at)));
+function weeklyReviews(reports = [], account2) {
+  return reports.filter((report) => report && report.period_type === "weekly" && report.account === account2 && !report.deleted_at).sort((a, b) => String(b.period_end).localeCompare(String(a.period_end)) || String(b.created_at).localeCompare(String(a.created_at)));
 }
 function weeklyPreview(markdown) {
   const line = String(markdown ?? "").split(/\r?\n/).map((text) => text.trim()).find((text) => text && !/^#{1,6}\s/.test(text)) || "";
   const plain2 = line.replace(/[*_`>#]/g, "").replace(/^[-\d.、\s]+/, "").trim();
   return plain2.length > 90 ? plain2.slice(0, 90) + "…" : plain2;
 }
-function renderWeeklyReview(data3, vm2) {
-  const [latest2, ...older] = weeklyReviews(data3.reports, vm2.account);
+function renderWeeklyReview(data2, vm2) {
+  const [latest2, ...older] = weeklyReviews(data2.reports, vm2.account);
   if (!latest2) return "";
   const weekStart3 = currentWeekStart(vm2.now);
   const isCurrentWeek = weekStart3 && String(latest2.period_end || "") >= weekStart3;
@@ -25723,14 +24872,14 @@ function renderWeeklyReview(data3, vm2) {
   const earlier = older.length ? `<details class="review-weekly-older"><summary>往期周复盘（${older.length} 份）</summary><div class="review-weekly-tl">${older.map((report) => `<details class="review-weekly-week"><summary><span class="review-weekly-date">${e(range(report))}</span><span class="review-weekly-preview">${e(weeklyPreview(report.summary_md))}</span></summary>${body3(report)}</details>`).join("")}</div></details>` : "";
   return `<section class="review-weekly" aria-label="周复盘"><div class="review-weekly-latest"><div class="review-weekly-head"><h3 class="review-weekly-title">${e(heading2)}</h3><span class="review-weekly-date">${e(range(latest2))}</span>${pendingBadge}</div>${body3(latest2)}${earlier}</div></section>`;
 }
-var day9, range, body3;
+var day8, range, body3;
 var init_review_weekly = __esm({
   "web/pages/review-weekly.mjs"() {
     init_review_markdown();
     init_dom();
     init_review_data();
-    day9 = (date2) => /^\d{4}-\d{2}-\d{2}$/.test(String(date2)) ? `${Number(date2.slice(5, 7))}月${Number(date2.slice(8))}日` : String(date2 ?? "");
-    range = (report) => `${day9(report.period_start)} 至 ${day9(report.period_end)}`;
+    day8 = (date2) => /^\d{4}-\d{2}-\d{2}$/.test(String(date2)) ? `${Number(date2.slice(5, 7))}月${Number(date2.slice(8))}日` : String(date2 ?? "");
+    range = (report) => `${day8(report.period_start)} 至 ${day8(report.period_end)}`;
     body3 = (report) => `<div class="review-markdown review-weekly-body">${renderReviewMarkdown(report.summary_md || "")}</div>`;
   }
 });
@@ -25739,28 +24888,28 @@ var init_review_weekly = __esm({
 function selectDailyTab(name) {
   if (!AI_DAILY_TABS.includes(name)) name = "reports";
   state.aiDailyTab = name;
-  const root3 = document.querySelector("#ai-reports");
-  if (!root3) return;
-  root3.dataset.aiTab = name;
-  for (const button3 of root3.querySelectorAll("[data-ai-daily-tab]"))
+  const root2 = document.querySelector("#ai-reports");
+  if (!root2) return;
+  root2.dataset.aiTab = name;
+  for (const button3 of root2.querySelectorAll("[data-ai-daily-tab]"))
     button3.setAttribute("aria-pressed", String(button3.dataset.aiDailyTab === name));
-  for (const panel2 of root3.querySelectorAll("[data-ai-daily-panel]"))
+  for (const panel2 of root2.querySelectorAll("[data-ai-daily-panel]"))
     panel2.hidden = panel2.dataset.aiDailyPanel !== name;
   if (name === "weekly") void loadWeekly();
 }
 async function readAllReviewReports(current4) {
   const items = [];
   for (let offset = 0; ; offset += 100) {
-    const data3 = await api("/review/reports?offset=" + offset);
+    const data2 = await api("/review/reports?offset=" + offset);
     if (!current4()) return null;
-    if (!Array.isArray(data3?.items) || typeof data3.has_more !== "boolean") throw new Error("周报读取不完整，请稍后重试。");
-    items.push(...data3.items);
-    if (!data3.has_more || !data3.items.length) return items;
+    if (!Array.isArray(data2?.items) || typeof data2.has_more !== "boolean") throw new Error("周报读取不完整，请稍后重试。");
+    items.push(...data2.items);
+    if (!data2.has_more || !data2.items.length) return items;
   }
 }
 async function loadWeekly({ silent = false } = {}) {
-  const root3 = document.querySelector("#ai-reports");
-  const box = root3?.querySelector("#ai-weekly-list"), status = root3?.querySelector("#ai-weekly-status");
+  const root2 = document.querySelector("#ai-reports");
+  const box = root2?.querySelector("#ai-weekly-list"), status = root2?.querySelector("#ai-weekly-status");
   if (!box || !silent && weeklyRead?.session === runtime.sessionEpoch && weeklyRead.loaded) return;
   const session = runtime.sessionEpoch, current4 = () => session === runtime.sessionEpoch && state.page === "ai-reports";
   const previous = weeklyRead;
@@ -25810,15 +24959,15 @@ function reportsForDailyDate(items, date2) {
 async function readAllAiReports(read2, current4 = () => true) {
   const items = [], seen = /* @__PURE__ */ new Set();
   for (let offset = 0; ; offset += 100) {
-    const data3 = await read2("/ai-reports?offset=" + offset);
+    const data2 = await read2("/ai-reports?offset=" + offset);
     if (!current4()) return null;
-    if (!Array.isArray(data3?.items) || typeof data3.has_more !== "boolean" || data3.items.length > 100 || data3.has_more && data3.items.length !== 100)
+    if (!Array.isArray(data2?.items) || typeof data2.has_more !== "boolean" || data2.items.length > 100 || data2.has_more && data2.items.length !== 100)
       throw new Error("汇报读取不完整，请稍后重试。");
-    for (const row of data3.items) if (!seen.has(row.id)) {
+    for (const row of data2.items) if (!seen.has(row.id)) {
       seen.add(row.id);
       items.push(row);
     }
-    if (!data3.has_more) return items;
+    if (!data2.has_more) return items;
   }
 }
 async function loadAiReports({ resetDate = false, silent = false, signal } = {}) {
@@ -25834,8 +24983,8 @@ async function loadAiReports({ resetDate = false, silent = false, signal } = {})
   }
   if (!selectedDate) selectedDate = dailyNotesToday();
   if (!visibleMonth) visibleMonth = selectedDate.slice(0, 7);
-  const ticket3 = ++sequence3;
-  const current4 = () => !signal?.aborted && ticket3 === sequence3 && session === runtime.sessionEpoch && state.page === "ai-reports";
+  const ticket3 = ++sequence2;
+  const current4 = () => !signal?.aborted && ticket3 === sequence2 && session === runtime.sessionEpoch && state.page === "ai-reports";
   if (!silent && !allReports) paintAiReportTimeline([], visibleMonth, { loading: true });
   if (!silent) selectDailyTab(state.aiDailyTab);
   const report = readAllAiReports(api, current4).then((items) => {
@@ -25846,14 +24995,13 @@ async function loadAiReports({ resetDate = false, silent = false, signal } = {})
   }).catch((error2) => {
     if (current4()) paintAiReportTimeline([], visibleMonth, { error: error2.message || "读取失败，请稍后重试。" });
   });
-  void loadExperimentsPanel({ silent });
   const weekly = silent && state.aiDailyTab === "weekly" ? loadWeekly({ silent }) : null;
   await Promise.all([report, weekly]);
 }
 function paintReports() {
   if (!allReports) return;
-  const root3 = document.querySelector("#ai-reports");
-  root3?.classList.toggle("ai-report-day-open", Boolean(openReportDay));
+  const root2 = document.querySelector("#ai-reports");
+  root2?.classList.toggle("ai-report-day-open", Boolean(openReportDay));
   if (!openReportDay) {
     paintAiReportDayHead("");
     paintAiReportTimeline(allReports, visibleMonth);
@@ -25875,8 +25023,8 @@ function moveMonth(offset) {
   }
 }
 function registerAiReportEvents() {
-  if (registered2) return;
-  registered2 = true;
+  if (registered) return;
+  registered = true;
   document.addEventListener("click", (event) => {
     if (state.page !== "ai-reports") return;
     const tab = event.target.closest?.("[data-ai-daily-tab]")?.dataset.aiDailyTab;
@@ -25901,10 +25049,9 @@ function registerAiReportEvents() {
     }
   });
 }
-var AI_DAILY_TABS, sequence3, registered2, selectedDate, visibleMonth, pageSession, allReports, openReportDay, weeklyRead, compareText;
+var AI_DAILY_TABS, sequence2, registered, selectedDate, visibleMonth, pageSession, allReports, openReportDay, weeklyRead, compareText;
 var init_ai_reports_controller = __esm({
   "web/ai-reports-controller.mjs"() {
-    init_experiments_panel_controller();
     init_router();
     init_api();
     init_state();
@@ -25912,7 +25059,7 @@ var init_ai_reports_controller = __esm({
     init_review_weekly();
     init_ai_reports();
     AI_DAILY_TABS = Object.freeze(["reports", "weekly"]);
-    sequence3 = 0, registered2 = false, selectedDate = "", visibleMonth = "", pageSession = null;
+    sequence2 = 0, registered = false, selectedDate = "", visibleMonth = "", pageSession = null;
     allReports = null, openReportDay = "";
     weeklyRead = null;
     compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -25920,8 +25067,8 @@ var init_ai_reports_controller = __esm({
 });
 
 // web/core/review-rule-scopes.mjs
-function applicableScopes(account3) {
-  const scope = scopeOf(account3);
+function applicableScopes(account2) {
+  const scope = scopeOf(account2);
   if (["vzi", "yujian"].includes(scope)) return ["global", "toutiao", scope];
   if (scope === "wechat") return ["wechat"];
   return scope === "global" ? ["global"] : ["global", scope];
@@ -25929,8 +25076,8 @@ function applicableScopes(account3) {
 function newest2(a, b) {
   return String(b.version ?? "").localeCompare(String(a.version ?? ""), void 0, { numeric: true }) || String(b.published_on || b.updated_at || "").localeCompare(String(a.published_on || a.updated_at || "")) || String(b.id).localeCompare(String(a.id));
 }
-function currentPlaybooks(books = [], account3) {
-  const latest2 = /* @__PURE__ */ new Map(), scopes = applicableScopes(account3);
+function currentPlaybooks(books = [], account2) {
+  const latest2 = /* @__PURE__ */ new Map(), scopes = applicableScopes(account2);
   for (const book2 of [...books].filter((book3) => book3.status === "active").sort(newest2)) {
     const scope = scopeOf(book2.account);
     if (!latest2.has(scope)) latest2.set(scope, book2);
@@ -25939,10 +25086,10 @@ function currentPlaybooks(books = [], account3) {
     ...book2,
     rules: (book2.rules || []).filter((rule) => scopes.includes(scopeOf(rule.scope ?? book2.account)))
   })).filter((book2) => scopes.includes(scopeOf(book2.account)) || book2.rules.length);
-  return resolveRuleOverrides(current4, account3);
+  return resolveRuleOverrides(current4, account2);
 }
-function resolveRuleOverrides(books, account3) {
-  const scopes = applicableScopes(account3), occurrences = /* @__PURE__ */ new Map();
+function resolveRuleOverrides(books, account2) {
+  const scopes = applicableScopes(account2), occurrences = /* @__PURE__ */ new Map();
   for (const book2 of books) for (const rule of book2.rules) {
     const scope = scopeOf(rule.scope ?? book2.account);
     if (typeof rule.rule_id !== "string" || !rule.rule_id || !scopes.includes(scope)) continue;
@@ -25962,8 +25109,8 @@ function ruleCountLabel(rules2) {
   const overridden = rules2.filter((rule) => rule.overriddenByScope).length;
   return `${rules2.length} 条规则 · ${rules2.length - overridden} 条当前生效${overridden ? ` · ${overridden} 条被覆盖` : ""}`;
 }
-function currentPrompts(prompts = [], account3) {
-  const scopes = applicableScopes(account3), latest2 = /* @__PURE__ */ new Map();
+function currentPrompts(prompts = [], account2) {
+  const scopes = applicableScopes(account2), latest2 = /* @__PURE__ */ new Map();
   for (const prompt of [...prompts].filter((prompt2) => prompt2.status === "active" && scopes.includes(prompt2.scope)).sort(newest2)) {
     const key = `${prompt.scope}:${prompt.prompt_key}`;
     if (!latest2.has(key)) latest2.set(key, prompt);
@@ -26034,7 +25181,7 @@ function sourcesSection(list2) {
 }
 function shareOf(map, pick) {
   if (!map || typeof map !== "object" || Array.isArray(map)) return null;
-  const entries = Object.entries(map).map(([k, v]) => [k, finiteNumber2(v)]).filter(([, v]) => v !== null && v >= 0);
+  const entries = Object.entries(map).map(([k, v]) => [k, finiteNumber(v)]).filter(([, v]) => v !== null && v >= 0);
   const total = entries.reduce((sum, [, v]) => sum + v, 0);
   if (!total) return null;
   return pick(entries, total);
@@ -26087,7 +25234,7 @@ var init_review_traffic_card = __esm({
     init_dom();
     init_review_data();
     valid2 = (value, max = Infinity) => {
-      const n = finiteNumber2(value);
+      const n = finiteNumber(value);
       return n !== null && n >= 0 && n <= max ? n : null;
     };
     count = (value) => {
@@ -26109,11 +25256,11 @@ var init_review_traffic_card = __esm({
       return n === null ? "—" : `¥${n.toFixed(2)}`;
     };
     scaleOf = (values) => {
-      const numbers = values.map(finiteNumber2).filter((n) => n !== null && n >= 0);
+      const numbers = values.map(finiteNumber).filter((n) => n !== null && n >= 0);
       return numbers.length && numbers.every((n) => n <= 1) ? 100 : 1;
     };
     pct = (value, scale2) => {
-      const n = finiteNumber2(value);
+      const n = finiteNumber(value);
       if (n === null || n < 0) return null;
       const scaled = n * scale2;
       return scaled <= 100 ? scaled : null;
@@ -26121,14 +25268,293 @@ var init_review_traffic_card = __esm({
   }
 });
 
+// shared/review-publish-state.mjs
+function reviewPublishState(row) {
+  if (row?.publish_status === "pending") return "pending";
+  if (row?.publish_status === "unmatched") return "unmatched";
+  return "published";
+}
+function reviewPublishLabel(row) {
+  return { pending: "待发布", published: "已发布", unmatched: "未能对上" }[reviewPublishState(row)];
+}
+var init_review_publish_state = __esm({
+  "shared/review-publish-state.mjs"() {
+  }
+});
+
+// shared/review-analytics.mjs
+function parsed(value, fallback) {
+  if (typeof value !== "string") return value ?? fallback;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}
+function finiteNumber2(value) {
+  if (!["number", "string"].includes(typeof value) || typeof value === "string" && !value.trim()) return null;
+  const number3 = Number(value);
+  return Number.isFinite(number3) ? number3 : null;
+}
+function calendarDate2(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
+  const stamp4 = Date.parse(`${value}T00:00:00Z`);
+  return Number.isFinite(stamp4) && new Date(stamp4).toISOString().slice(0, 10) === value ? value : "";
+}
+function parts(value) {
+  if (typeof value !== "string") return null;
+  const hit2 = partsMemo.get(value);
+  if (hit2 !== void 0) return hit2;
+  const result = splitParts(value);
+  if (partsMemo.size >= 5e3) partsMemo.clear();
+  partsMemo.set(value, result);
+  return result;
+}
+function splitParts(value) {
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+  if (!match || !calendarDate2(match[1]) || +match[2] > 23 || +match[3] > 59 || +match[4] > 59 || match[5] !== "Z" && (+match[5].slice(1, 3) > 23 || +match[5].slice(4, 6) > 59)) return null;
+  const stamp4 = Date.parse(value);
+  return Number.isFinite(stamp4) ? Object.freeze(Object.fromEntries(clock4.formatToParts(stamp4).map((part) => [part.type, part.value]))) : null;
+}
+function day9(value) {
+  if (calendarDate2(value)) return value;
+  const p = parts(value);
+  return p ? calendarDate2(`${p.year.padStart(4, "0")}-${p.month}-${p.day}`) : "";
+}
+function reviewDateTime2(value) {
+  if (calendarDate2(value)) return value;
+  const p = parts(value);
+  return p ? `${day9(value)} ${p.hour}:${p.minute}` : "";
+}
+function shiftDay5(value, amount) {
+  const date2 = day9(value);
+  return date2 && Number.isInteger(amount) ? new Date(Date.parse(`${date2}T00:00:00Z`) + amount * 864e5).toISOString().slice(0, 10) : "";
+}
+function median(values = []) {
+  const sorted = values.map(finiteNumber2).filter((value) => value !== null).sort((a, b) => a - b);
+  const middle2 = Math.floor(sorted.length / 2);
+  return sorted.length ? sorted.length % 2 ? sorted[middle2] : (sorted[middle2 - 1] + sorted[middle2]) / 2 : null;
+}
+function select24hSnapshot(snapshots = [], articleId) {
+  return array(snapshots).filter((snapshot) => snapshot && (articleId === void 0 || id(snapshot.article_id) === id(articleId)) && validAge(snapshot)).sort((a, b) => Math.abs(Number(a.age_hours) - 24) - Math.abs(Number(b.age_hours) - 24) || Number(a.age_hours) - Number(b.age_hours) || compare(id(a.snapshot_date), id(b.snapshot_date)) || compare(id(a.id), id(b.id)))[0] ?? null;
+}
+function normalizeRule(rule) {
+  return rule && typeof rule === "object" && !Array.isArray(rule) ? { ...rule, status: rule.status ?? "candidate" } : null;
+}
+function normalizeRules(rules2) {
+  return array(parsed(rules2, [])).map(normalizeRule).filter(Boolean);
+}
+function normalizePlaybook(playbook2) {
+  return { ...playbook2, rules: normalizeRules(playbook2?.rules ?? playbook2?.rules_json) };
+}
+function appliedRules(article, playbooks = []) {
+  const version2 = finiteNumber2(article?.playbook_version_used);
+  const specified = parsed(article?.applied_rule_ids, null);
+  if (version2 === null || !Array.isArray(specified)) return [];
+  const playbook2 = array(playbooks).filter((item) => item.account === article.account && finiteNumber2(item.version) === version2).sort((a, b) => compare(id(a.id), id(b.id)))[0];
+  if (!playbook2) return [];
+  const rules2 = normalizeRules(playbook2.rules ?? playbook2.rules_json);
+  return rules2.filter((rule) => specified.includes(rule.rule_id));
+}
+function newestFirst(a, b, when) {
+  const x = when(a), y = when(b);
+  const dateOrder = compare(day9(y), day9(x));
+  if (dateOrder) return dateOrder;
+  const aTimed = Boolean(parts(x)), bTimed = Boolean(parts(y));
+  return (aTimed && bTimed ? Date.parse(y) - Date.parse(x) : Number(bTimed) - Number(aTimed)) || compare(id(a.id), id(b.id));
+}
+function recentArticles(a, b) {
+  return newestFirst(a, b, (row) => row.published_at);
+}
+function activityTime(row) {
+  return reviewPublishState(row) === "pending" ? row?.draft_saved_at || row?.created_at || null : row?.published_at ?? null;
+}
+function activityArticles(a, b) {
+  return newestFirst(a, b, activityTime);
+}
+function quantile(sorted, fraction) {
+  return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)] ?? null;
+}
+function enrichArticles(data2 = {}, { account: account2, baselineData } = {}) {
+  const articles = array(data2.articles).filter((article) => article && (account2 === void 0 || article.account === account2));
+  const snapshotsByArticle = /* @__PURE__ */ new Map();
+  for (const snapshot of array(data2.snapshots)) {
+    if (!snapshot) continue;
+    const key = id(snapshot.article_id), list2 = snapshotsByArticle.get(key);
+    if (list2) list2.push(snapshot);
+    else snapshotsByArticle.set(key, [snapshot]);
+  }
+  const rows2 = articles.map((article) => {
+    const sample24h = select24hSnapshot(snapshotsByArticle.get(id(article.id)) || [], article.id);
+    return {
+      ...article,
+      sample24h,
+      reads_24h: nonnegative(sample24h?.reads),
+      ctr_24h: rate(sample24h?.ctr),
+      completion_24h: rate(sample24h?.completion_rate),
+      applied_rules: appliedRules(article, data2.playbooks)
+    };
+  });
+  const baselineRows = baselineData === void 0 ? rows2 : enrichArticles(baselineData, { account: account2 });
+  const cohorts = /* @__PURE__ */ new Map();
+  for (const row of rows2) {
+    if (!cohorts.has(row.account)) {
+      const samples = baselineRows.filter((item) => item.account === row.account && item.reads_24h !== null && reviewPublishState(item) === "published").sort(recentArticles).slice(0, 30);
+      const values = samples.map((item) => item.reads_24h).sort((a, b) => a - b);
+      cohorts.set(row.account, { sample_count: values.length, low: quantile(values, 0.3), high: quantile(values, 0.8), sample_ids: samples.map((item) => item.id) });
+    }
+    const cohort = cohorts.get(row.account), reliable = cohort.sample_count >= 10 && row.reads_24h !== null;
+    let verdict = null;
+    if (row.reads_24h !== null) verdict = reliable ? row.reads_24h > cohort.high ? "爆" : row.reads_24h <= cohort.low && row.reads_24h < cohort.high ? "扑" : "中" : row.reads_24h >= 1e3 ? "爆" : row.reads_24h <= 100 ? "扑" : "中";
+    Object.assign(row, { verdict, reliable, verdict_reliable: reliable, verdict_basis: {
+      method: cohort.sample_count >= 10 ? "recent30_quantiles" : "fixed_thresholds",
+      sample_count: cohort.sample_count,
+      sample_ids: cohort.sample_ids,
+      high_threshold: cohort.sample_count >= 10 ? cohort.high : 1e3,
+      low_threshold: cohort.sample_count >= 10 ? cohort.low : 100,
+      high_inclusive: cohort.sample_count < 10,
+      low_inclusive: true,
+      ties: "never_split",
+      missing_reads: row.reads_24h === null
+    } });
+  }
+  return rows2.sort(recentArticles);
+}
+function enrichArticle(article, snapshots = [], playbooks = [], reports = [], articles = [article]) {
+  const cohort = [...array(articles).filter((item) => id(item.id) !== id(article.id)), article];
+  return enrichArticles({ articles: cohort, snapshots, playbooks, reports }).find((item) => id(item.id) === id(article.id));
+}
+function weekBounds(now = (/* @__PURE__ */ new Date()).toISOString(), week2 = "this") {
+  const today2 = day9(now instanceof Date ? now.toISOString() : now);
+  if (!today2) throw new TypeError("now must be a valid date or explicit ISO timestamp");
+  if (!["this", "last"].includes(week2)) throw new TypeError("week must be this or last");
+  const weekday3 = (/* @__PURE__ */ new Date(`${today2}T00:00:00Z`)).getUTCDay();
+  const start = shiftDay5(today2, -(weekday3 + 6) % 7 - (week2 === "last" ? 7 : 0));
+  return { today: today2, start, end: shiftDay5(start, 6), previousStart: shiftDay5(start, -7), previousEnd: shiftDay5(start, -1) };
+}
+function summarizeArticles(rows2 = []) {
+  const judged = rows2.filter((row) => nonnegative(row.reads_24h) !== null && ["爆", "中", "扑"].includes(row.verdict));
+  const ctrs = rows2.map((row) => rate(row.ctr_24h)).filter((value) => value !== null);
+  const hits = judged.filter((row) => row.verdict === "爆").length, flops = judged.filter((row) => row.verdict === "扑").length;
+  return {
+    count: rows2.length,
+    published_count: rows2.length,
+    hits,
+    flops,
+    judged_count: judged.length,
+    hit_rate: judged.length ? hits / judged.length * 100 : null,
+    flop_rate: judged.length ? flops / judged.length * 100 : null,
+    miss_rate: judged.length ? flops / judged.length * 100 : null,
+    median_ctr: median(ctrs),
+    ctr_median: median(ctrs),
+    ctr_count: ctrs.length,
+    missing_24h_count: rows2.filter((row) => !row.sample24h).length,
+    reliable_count: judged.filter((row) => row.reliable).length,
+    rate_denominator: "Articles in this publication week with valid reads_24h and a computed verdict; includes provisional fixed-threshold judgments."
+  };
+}
+function summarySentence(current4, week2) {
+  const label = week2 === "last" ? "上周" : "本周";
+  const judged = current4.judged_count;
+  return `${label}发布 ${current4.count} 篇，${judged ? `可判定 ${judged} 篇，爆款 ${current4.hits} 篇、扑街 ${current4.flops} 篇` : "暂无有效 24h 阅读样本"}。`;
+}
+function firstSentence(markdown) {
+  if (typeof markdown !== "string") return "";
+  const text = markdown.replace(/^\s{0,3}(?:#{1,6}\s+|>\s?)/gm, "").replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/<[^>]*>/g, "").replace(/[*_`~]/g, "").replace(/\s+/g, " ").trim();
+  const ending = /[。！？!?][”’"')）]*|\.(?=\s|$)/.exec(text);
+  return ending ? text.slice(0, ending.index + ending[0].length) : text;
+}
+function weeklyConclusion(reports, account2, bounds, week2) {
+  const report = array(reports).filter((item) => item?.account === account2 && item.period_type === "weekly" && day9(item.period_start) === bounds.start && day9(item.period_end) === bounds.end).sort((a, b) => compare(id(b.created_at), id(a.created_at)) || compare(id(a.id), id(b.id)))[0];
+  return firstSentence(report?.summary_md) || `${week2 === "last" ? "上周" : "本周"}尚未生成周报`;
+}
+function buildOverview(data2 = {}, options3 = {}) {
+  const { account: account2, week: week2 = "this", range: range2 = "7d", now = (/* @__PURE__ */ new Date()).toISOString() } = options3;
+  if (!["7d", "30d"].includes(range2)) throw new TypeError("range must be 7d or 30d");
+  const bounds = weekBounds(now, week2), allRows = enrichArticles(data2, { account: account2 });
+  const counted = (row) => reviewPublishState(row) === "published";
+  const cohort = (start, end) => allRows.filter((row) => {
+    if (!counted(row)) return false;
+    const published = day9(row.published_at);
+    return published && published >= start && published <= end;
+  });
+  const rows2 = cohort(bounds.start, bounds.end), previousRows = cohort(bounds.previousStart, bounds.previousEnd);
+  const current4 = summarizeArticles(rows2), previous = summarizeArticles(previousRows), changes = {};
+  for (const field2 of ["count", "published_count", "hits", "flops", "hit_rate", "flop_rate", "miss_rate", "median_ctr", "ctr_median"]) {
+    changes[field2] = {
+      current: current4[field2],
+      previous: previous[field2],
+      delta: current4[field2] !== null && previous[field2] !== null ? current4[field2] - previous[field2] : null,
+      unit: ["hit_rate", "flop_rate", "miss_rate", "median_ctr", "ctr_median"].includes(field2) ? "percentage_points" : "count"
+    };
+  }
+  const trendDays = range2 === "30d" ? 30 : 7;
+  const trend = Array.from({ length: trendDays }, (_, index) => {
+    const date2 = shiftDay5(bounds.today, index - trendDays + 1), daily = cohort(date2, date2), result = { date: date2, count: daily.length, published_count: daily.length };
+    for (const field2 of ["reads_24h", "ctr_24h", "completion_24h"]) {
+      const values = daily.map((row) => row[field2]).filter((value) => value !== null);
+      result[field2] = median(values);
+      result[`${field2}_count`] = values.length;
+    }
+    return { ...result, reads_median: result.reads_24h, ctr_median: result.ctr_24h, completion_median: result.completion_24h };
+  });
+  const alerts = [];
+  if (current4.missing_24h_count) alerts.push({
+    code: "missing_24h",
+    count: current4.missing_24h_count,
+    last_snapshot_date: null,
+    days_since_snapshot: null,
+    message: `${current4.missing_24h_count} 篇缺少已记录年龄 12–72 小时的快照；24h 指标暂缺。`
+  });
+  const articleIds = new Set(allRows.filter(counted).map((row) => id(row.id)));
+  const dates = array(data2.snapshots).filter((snapshot) => articleIds.has(id(snapshot.article_id))).map((snapshot) => day9(snapshot.snapshot_date)).filter(Boolean).sort();
+  const latest2 = dates.at(-1) ?? null;
+  const elapsed3 = latest2 ? Math.round((Date.parse(`${bounds.today}T00:00:00Z`) - Date.parse(`${latest2}T00:00:00Z`)) / 864e5) : null;
+  const publishedRows = allRows.filter(counted);
+  if (publishedRows.length && (latest2 === null || elapsed3 > 2)) alerts.push({
+    code: "collection_interruption",
+    count: publishedRows.length,
+    last_snapshot_date: latest2,
+    days_since_snapshot: elapsed3,
+    message: latest2 ? `最近快照为 ${latest2}，距今 ${elapsed3} 个上海日历日，已超过 2 日采集间隔。` : "已有文章但尚无有效日期的采集快照，无法确认采集连续性。"
+  });
+  const summary3 = summarySentence(current4, week2);
+  const conclusion = weeklyConclusion(data2.reports, account2, bounds, week2);
+  return { account: account2 ?? null, week: week2, range: range2, ...bounds, rows: rows2, previousRows, current: current4, previous, changes, trend, alerts, summary: summary3, conclusion };
+}
+var array, id, compare, clock4, partsMemo, nonnegative, rate, validAge, selectSample24h;
+var init_review_analytics = __esm({
+  "shared/review-analytics.mjs"() {
+    init_review_publish_state();
+    array = (value) => Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : [];
+    id = (value) => String(value ?? "");
+    compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+    clock4 = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    partsMemo = /* @__PURE__ */ new Map();
+    nonnegative = (value) => {
+      const n = finiteNumber2(value);
+      return n !== null && n >= 0 ? n : null;
+    };
+    rate = (value) => {
+      const n = nonnegative(value);
+      return n !== null && n <= 100 ? n : null;
+    };
+    validAge = (snapshot) => {
+      const n = finiteNumber2(snapshot.age_hours);
+      return n !== null && Number.isInteger(n) && n >= 12 && n <= 72;
+    };
+    selectSample24h = select24hSnapshot;
+  }
+});
+
 // web/core/review-trends.mjs
 function trendBounds({ range: range2 = "30d", from = "", to = "", now = (/* @__PURE__ */ new Date()).toISOString() } = {}) {
-  const today2 = day8(now);
+  const today2 = day7(now);
   if (!today2 || stamp3(now) === null) throw new TypeError("趋势需要带时区的当前时间。");
   if (!["7d", "30d", "custom"].includes(range2)) throw new TypeError("请选择近 7 天、近 30 天或自定义日期。");
-  const start = range2 === "custom" ? from : shiftDay5(today2, range2 === "30d" ? -29 : -6);
+  const start = range2 === "custom" ? from : shiftDay4(today2, range2 === "30d" ? -29 : -6);
   const end = range2 === "custom" ? to : today2;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || day8(start) !== start || !/^\d{4}-\d{2}-\d{2}$/.test(end) || day8(end) !== end)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || day7(start) !== start || !/^\d{4}-\d{2}-\d{2}$/.test(end) || day7(end) !== end)
     throw new TypeError("请选择有效的开始日期和结束日期。");
   const days2 = (Date.parse(end) - Date.parse(start)) / DAY_MS + 1;
   if (days2 < 1) throw new TypeError("结束日期不能早于开始日期。");
@@ -26143,7 +25569,7 @@ function summarize(rows2) {
   const judged = rows2.filter((row) => row.verdict), verdicts2 = (name) => judged.filter((row) => row.verdict === name).length;
   const hits = verdicts2("爆");
   const unknown = rows2.filter((row) => !confirmed(row)).length;
-  const dates = rows2.map((row) => day8(row.sample24h?.snapshot_date)).filter(Boolean).sort();
+  const dates = rows2.map((row) => day7(row.sample24h?.snapshot_date)).filter(Boolean).sort();
   const ages = rows2.map((row) => number(row.sample24h?.age_hours)).filter((value) => value !== null);
   return {
     record_count: rows2.length,
@@ -26200,42 +25626,42 @@ function headline(current4, previous) {
     tile("median_ctr", "points", { sample: current4.coverage.average_ctr })
   ];
 }
-function reviewTrends(data3 = {}, options3 = {}) {
-  const { account: account3 = "V字", verdict = "", now = (/* @__PURE__ */ new Date()).toISOString() } = options3;
+function reviewTrends(data2 = {}, options3 = {}) {
+  const { account: account2 = "V字", verdict = "", now = (/* @__PURE__ */ new Date()).toISOString() } = options3;
   const bounds = trendBounds({ ...options3, now }), nowMs = stamp3(now);
-  const source = (data3.articles || []).filter((row) => row.account === account3);
-  const past = (row) => day8(row.published_at) && day8(row.published_at) <= bounds.today && (stamp3(row.published_at) === null || stamp3(row.published_at) <= nowMs);
+  const source = (data2.articles || []).filter((row) => row.account === account2);
+  const past = (row) => day7(row.published_at) && day7(row.published_at) <= bounds.today && (stamp3(row.published_at) === null || stamp3(row.published_at) <= nowMs);
   const articles = source.filter((row) => !unpublished(row) && past(row));
   const byId = new Map(articles.map((row) => [String(row.id), row]));
-  const snapshots = (data3.snapshots || []).filter((snapshot) => {
-    const row = byId.get(String(snapshot.article_id)), date2 = day8(snapshot.snapshot_date);
-    if (!row || !date2 || date2 > bounds.today || date2 < day8(row.published_at)) return false;
+  const snapshots = (data2.snapshots || []).filter((snapshot) => {
+    const row = byId.get(String(snapshot.article_id)), date2 = day7(snapshot.snapshot_date);
+    if (!row || !date2 || date2 > bounds.today || date2 < day7(row.published_at)) return false;
     const published = stamp3(row.published_at), hours = number(snapshot.age_hours);
     return published === null || hours === null || hours <= (nowMs - published) / 36e5 + 1;
   });
-  const rows2 = enrichArticles({ ...data3, articles, snapshots }, { account: account3, baselineData: data3 }).map((row) => {
+  const rows2 = enrichArticles({ ...data2, articles, snapshots }, { account: account2, baselineData: data2 }).map((row) => {
     const published = stamp3(row.published_at), age = number(row.sample24h?.age_hours);
     const elapsed3 = published === null ? null : (nowMs - published) / 36e5;
     return {
       ...row,
       trend_provisional: elapsed3 !== null && elapsed3 < 24 || age !== null && age < 24,
-      trend_unknown_age: published === null && age === null && day8(row.published_at) >= shiftDay5(bounds.today, -1)
+      trend_unknown_age: published === null && age === null && day7(row.published_at) >= shiftDay4(bounds.today, -1)
     };
   });
   const pool = rows2.filter((row) => !verdict || row.verdict === verdict);
-  const between = (start, end) => pool.filter((row) => day8(row.published_at) >= start && day8(row.published_at) <= end);
+  const between = (start, end) => pool.filter((row) => day7(row.published_at) >= start && day7(row.published_at) <= end);
   const selected = between(bounds.start, bounds.end);
-  const previous = { start: shiftDay5(bounds.start, -bounds.days), end: shiftDay5(bounds.start, -1) };
+  const previous = { start: shiftDay4(bounds.start, -bounds.days), end: shiftDay4(bounds.start, -1) };
   const rolling = (date2, key) => {
-    const values = between(shiftDay5(date2, 1 - ROLLING_DAYS), date2).map((row) => row[key]).filter((value) => value !== null);
+    const values = between(shiftDay4(date2, 1 - ROLLING_DAYS), date2).map((row) => row[key]).filter((value) => value !== null);
     return values.length >= ROLLING_MIN_SAMPLES ? median(values) : null;
   };
-  const first = selected.map((row) => day8(row.published_at)).sort()[0];
+  const first = selected.map((row) => day7(row.published_at)).sort()[0];
   const plot = { start: first || bounds.start, end: bounds.end };
   const startMs2 = Date.parse(`${plot.start}T00:00:00Z`);
   plot.days = (Date.parse(`${plot.end}T00:00:00Z`) - startMs2) / DAY_MS + 1;
   const series = Array.from({ length: bounds.days }, (_, index) => {
-    const date2 = shiftDay5(bounds.start, index);
+    const date2 = shiftDay4(bounds.start, index);
     return {
       date: date2,
       position: date2 < plot.start ? null : ((Date.parse(`${date2}T00:00:00Z`) - startMs2) / DAY_MS + 0.5) / plot.days,
@@ -26245,7 +25671,7 @@ function reviewTrends(data3 = {}, options3 = {}) {
     };
   });
   const points = selected.map((row) => {
-    const date2 = day8(row.published_at), published = stamp3(row.published_at);
+    const date2 = day7(row.published_at), published = stamp3(row.published_at);
     const position = published === null ? ((Date.parse(`${date2}T00:00:00Z`) - startMs2) / DAY_MS + 0.5) / plot.days : (published + BEIJING_OFFSET_MS - startMs2) / (plot.days * DAY_MS);
     return {
       id: row.id,
@@ -26264,7 +25690,7 @@ function reviewTrends(data3 = {}, options3 = {}) {
   const summary3 = summarize(selected);
   return {
     ...bounds,
-    account: account3,
+    account: account2,
     verdict,
     previous,
     plot,
@@ -26280,10 +25706,10 @@ function reviewTrends(data3 = {}, options3 = {}) {
       unpublished: source.filter(unpublished).length,
       pending: source.filter((row) => statusOf(row) === "pending").length,
       unmatched: source.filter((row) => statusOf(row) === "unmatched").length,
-      undated: source.filter((row) => !unpublished(row) && !day8(row.published_at)).length,
-      future: source.filter((row) => !unpublished(row) && day8(row.published_at) && !past(row)).length
+      undated: source.filter((row) => !unpublished(row) && !day7(row.published_at)).length,
+      future: source.filter((row) => !unpublished(row) && day7(row.published_at) && !past(row)).length
     },
-    loaded_at: data3.loadedAt || null,
+    loaded_at: data2.loadedAt || null,
     generated_at: now
   };
 }
@@ -26295,10 +25721,10 @@ var init_review_trends = __esm({
     ROLLING_DAYS = 7;
     ROLLING_MIN_SAMPLES = 3;
     DAY_MS = 864e5, BEIJING_OFFSET_MS = 8 * 36e5;
-    instant = (value) => typeof value === "string" && value.includes("T") && day8(value) ? Date.parse(value) : null;
+    instant = (value) => typeof value === "string" && value.includes("T") && day7(value) ? Date.parse(value) : null;
     stamp3 = (value) => Number.isFinite(instant(value)) ? instant(value) : null;
     number = (value, max = Infinity) => {
-      const n = finiteNumber2(value);
+      const n = finiteNumber(value);
       return n !== null && n >= 0 && n <= max ? n : null;
     };
     statusOf = (row) => row.publication_status ?? row.publish_status ?? row.status;
@@ -26318,8 +25744,8 @@ function controls({ range: range2, from, to, today: today2 }) {
     <button class="btn text" type="button" data-review-action="refresh">刷新数据</button></div>`;
 }
 function change2(tile) {
-  if (!known2(tile.previous)) return "";
-  if (!known2(tile.delta)) return '<small class="review-trend-delta">较上期 —</small>';
+  if (!known(tile.previous)) return "";
+  if (!known(tile.delta)) return '<small class="review-trend-delta">较上期 —</small>';
   const size = Math.abs(tile.delta), flat = size < 0.05;
   const amount = tile.unit === "relative" ? `${size.toFixed(1)}%` : tile.unit === "points" ? `${size.toFixed(1)} 个百分点` : `${count2(size)} 篇`;
   const tone = flat || tile.unit === "count" ? "" : tile.delta > 0 ? " up" : " down";
@@ -26327,7 +25753,7 @@ function change2(tile) {
 }
 function tiles(result) {
   return `<div class="review-trend-stats">${result.kpis.map((tile) => {
-    const value = tile.key === "record_count" ? count2(tile.value) : tile.key === "median_reads" ? reads2(tile.value) : percent2(tile.value);
+    const value = tile.key === "record_count" ? count2(tile.value) : tile.key === "median_reads" ? reads(tile.value) : percent2(tile.value);
     const basis = tile.key === "record_count" ? "篇" : tile.key === "hit_rate" ? `爆 ${count2(tile.hits)} / 可判定 ${tile.sample} 篇` : `${tile.sample} 篇有数据`;
     return `<article class="review-trend-stat"><span>${KPI_LABELS[tile.key]}</span>
       <strong>${e(value)}</strong><small>${e(basis)}</small>${change2(tile)}</article>`;
@@ -26353,8 +25779,8 @@ function dateLabels(series) {
 }
 function readout(point) {
   if (!point) return "";
-  const when = point.timed ? reviewDateTime2(point.published_at) : point.date;
-  return `${when}《${point.title || "未命名"}》阅读 ${reads2(point.reads)} · 点击率 ${percent2(point.ctr)}${point.verdict ? ` · ${point.verdict}` : ""}${point.provisional ? " · 不满 24 小时的数据，暂定" : ""}`;
+  const when = point.timed ? reviewDateTime(point.published_at) : point.date;
+  return `${when}《${point.title || "未命名"}》阅读 ${reads(point.reads)} · 点击率 ${percent2(point.ctr)}${point.verdict ? ` · ${point.verdict}` : ""}${point.provisional ? " · 不满 24 小时的数据，暂定" : ""}`;
 }
 function figure(result, { key, rolling, kind, title, hint: hint2, format, tick: tick2, height, threshold, daily = true }) {
   const plotted = result.series.filter((day11) => day11.position !== null);
@@ -26363,13 +25789,13 @@ function figure(result, { key, rolling, kind, title, hint: hint2, format, tick: 
   if (!points.length && !curve.length) return `<section class="review-trend-figure">${head}
     <p class="review-trend-empty" role="status">当前范围没有可绘制的有效数据。缺失值不补零。</p></section>`;
   const top = 16, bottom = height - 30;
-  const values = [...points.map((point) => point[key]), ...curve.map((day11) => day11[rolling]), ...known2(threshold) ? [threshold] : []];
+  const values = [...points.map((point) => point[key]), ...curve.map((day11) => day11[rolling]), ...known(threshold) ? [threshold] : []];
   const { y, ticks } = scale(values, kind, top, bottom), x = (position) => `${(position * 100).toFixed(2)}%`;
   const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark).toFixed(2)}" y2="${y(mark).toFixed(2)}"/>
     <text x="-8" y="${(y(mark) + 4).toFixed(2)}" text-anchor="end">${e(tick2(mark))}</text>`).join("");
   const days2 = dateLabels(result.series).map((day11) => `<text x="${x(day11.position)}" y="${height - 8}" text-anchor="middle">${e(day11.date.slice(5))}</text>`).join("");
-  const hitLine = known2(threshold) ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${y(threshold).toFixed(2)}" y2="${y(threshold).toFixed(2)}"/>` : "";
-  const hitLabel = known2(threshold) ? `<text class="review-trend-threshold-label" x="100%" y="${(y(threshold) - 6).toFixed(2)}"
+  const hitLine = known(threshold) ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${y(threshold).toFixed(2)}" y2="${y(threshold).toFixed(2)}"/>` : "";
+  const hitLabel = known(threshold) ? `<text class="review-trend-threshold-label" x="100%" y="${(y(threshold) - 6).toFixed(2)}"
     text-anchor="end">爆款线 ${e(format(threshold))}</text>` : "";
   const order = { 爆: 2, 扑: 1 }, dots2 = [...points].sort((a, b) => (order[a.verdict] || 0) - (order[b.verdict] || 0)).map((point) => `<circle class="review-trend-dot ${VERDICT_CLASS[point.verdict] || "unjudged"}${point.provisional ? " provisional" : ""}"
       cx="${x(point.position)}" cy="${y(point[key]).toFixed(2)}" r="${point.verdict === "爆" ? 5.5 : 4.5}"
@@ -26400,17 +25826,17 @@ function legend(result, { showLine = true } = {}) {
     ${showLine ? item("line", `近 ${result.rolling.days} 天中位数`) : ""}</ul>`;
 }
 function quadrantFigure(result) {
-  const points = result.points.filter((point) => known2(point.reads) && known2(point.ctr));
+  const points = result.points.filter((point) => known(point.reads) && known(point.ctr));
   const head = '<div class="review-trend-figure-head"><h3>本期每篇文章卡在哪</h3><span class="review-note">横轴点击率、纵轴阅读；右上是爆款区，左下说明标题封面没人点</span></div>';
   if (!points.length) return `<section class="review-trend-figure review-quadrant-figure">${head}
     <p class="review-trend-empty" role="status">当前范围没有可绘制的有效数据。缺失值不补零。</p></section>`;
   const height = 270, top = 18, bottom = height - 34;
   const hitThreshold = result.thresholds?.hit;
   const ctrKpi = (result.kpis || []).find((tile) => tile.key === "median_ctr");
-  const ctrLine = known2(ctrKpi?.previous) ? ctrKpi.previous : known2(result.summary.median_ctr) ? result.summary.median_ctr : null;
-  const ctrLineLabel = known2(ctrKpi?.previous) ? `上期点击率中位 ${percent2(ctrKpi.previous)}` : known2(ctrLine) ? `本期点击率中位 ${percent2(ctrLine)}` : "";
+  const ctrLine = known(ctrKpi?.previous) ? ctrKpi.previous : known(result.summary.median_ctr) ? result.summary.median_ctr : null;
+  const ctrLineLabel = known(ctrKpi?.previous) ? `上期点击率中位 ${percent2(ctrKpi.previous)}` : known(ctrLine) ? `本期点击率中位 ${percent2(ctrLine)}` : "";
   const ctrMax = Math.max(20, Math.ceil((Math.max(...points.map((point) => point.ctr), ctrLine ?? 0) + 2) / 5) * 5);
-  const readValues = [...points.map((point) => point.reads), ...known2(hitThreshold) ? [hitThreshold] : []];
+  const readValues = [...points.map((point) => point.reads), ...known(hitThreshold) ? [hitThreshold] : []];
   const { y, ticks } = scale(readValues, "log", top, bottom);
   const x = (value) => `${(Math.min(1, Math.max(0, value / ctrMax)) * 100).toFixed(2)}%`;
   const ctrStep = ctrMax <= 25 ? 5 : 10;
@@ -26422,14 +25848,14 @@ function quadrantFigure(result) {
     const dense = ctrTicks.length > 6 && index % 2 === 1 && index < ctrTicks.length - 1;
     return `<text${dense ? ' class="review-quad-dense-tick"' : ""} x="${x(mark)}" y="${height - 10}" text-anchor="middle">${e(percentTick(mark))}</text>`;
   }).join("");
-  const hitY = known2(hitThreshold) ? y(hitThreshold) : null;
-  const ctrPct = known2(ctrLine) ? Math.min(100, Math.max(0, ctrLine / ctrMax * 100)) : null;
+  const hitY = known(hitThreshold) ? y(hitThreshold) : null;
+  const ctrPct = known(ctrLine) ? Math.min(100, Math.max(0, ctrLine / ctrMax * 100)) : null;
   const zones = hitY !== null && ctrPct !== null ? `<rect class="review-quad-zone is-hot" x="${ctrPct.toFixed(2)}%" y="${top}" width="${(100 - ctrPct).toFixed(2)}%" height="${Math.max(0, hitY - top).toFixed(2)}"/>
        <rect class="review-quad-zone is-cold" x="0%" y="${hitY.toFixed(2)}" width="${ctrPct.toFixed(2)}%" height="${Math.max(0, bottom - hitY).toFixed(2)}"/>` : "";
   const hitLine = hitY !== null ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${hitY.toFixed(2)}" y2="${hitY.toFixed(2)}"/>` : "";
   const hitLabelAbove = hitY !== null && hitY - top >= 26;
   const hitLabelY = hitY !== null ? hitLabelAbove ? hitY - 6 : hitY + 14 : top;
-  const hitLabel = hitY !== null ? `<text class="review-trend-threshold-label" x="100%" y="${hitLabelY.toFixed(2)}" text-anchor="end">爆款线 ${e(reads2(hitThreshold))}</text>` : "";
+  const hitLabel = hitY !== null ? `<text class="review-trend-threshold-label" x="100%" y="${hitLabelY.toFixed(2)}" text-anchor="end">爆款线 ${e(reads(hitThreshold))}</text>` : "";
   const vLine = ctrPct !== null ? `<line class="review-quad-ctr-line" x1="${ctrPct.toFixed(2)}%" x2="${ctrPct.toFixed(2)}%" y1="${top}" y2="${bottom}"/>` : "";
   const vLabelAnchor = ctrPct !== null && ctrPct > 72 ? "end" : "start";
   const vLabelX = ctrPct !== null ? ctrPct > 72 ? Math.max(8, ctrPct - 1.2) : Math.min(92, ctrPct + 1.2) : 0;
@@ -26453,7 +25879,7 @@ function quadrantFigure(result) {
 }
 function quadrantGuides(hitY, hitThreshold, ctrPct, ctrLineLabel) {
   const lines = [
-    hitY === null ? "" : `<li class="review-quad-guide-hit">爆款线 ${e(reads2(hitThreshold))}</li>`,
+    hitY === null ? "" : `<li class="review-quad-guide-hit">爆款线 ${e(reads(hitThreshold))}</li>`,
     ctrPct === null ? "" : `<li class="review-quad-guide-median">${e(ctrLineLabel)}</li>`
   ].join("");
   if (!lines) return "";
@@ -26461,7 +25887,7 @@ function quadrantGuides(hitY, hitThreshold, ctrPct, ctrLineLabel) {
   return `<ul class="review-quadrant-guides" aria-label="象限图标注">${lines}${zones}</ul>`;
 }
 function rankedList(result) {
-  const items = [...result.points].sort((a, b) => (known2(b.reads) ? 1 : 0) - (known2(a.reads) ? 1 : 0) || (b.reads ?? -1) - (a.reads ?? -1));
+  const items = [...result.points].sort((a, b) => (known(b.reads) ? 1 : 0) - (known(a.reads) ? 1 : 0) || (b.reads ?? -1) - (a.reads ?? -1));
   const head = '<div class="review-trend-figure-head"><h3>本期文章排行</h3><span class="review-note">按 24 小时阅读排序 · 点击任意一行打开详情</span></div>';
   if (!items.length) return `<section class="review-cockpit-rank">${head}
     <p class="review-trend-empty" role="status">当前范围没有已发布文章。</p></section>`;
@@ -26470,14 +25896,14 @@ function rankedList(result) {
   const rows2 = items.map((item, index) => {
     const verdictKey = VERDICT_CLASS[item.verdict] || "unjudged";
     const verdictLabel = item.verdict || "未判";
-    const pct2 = known2(item.reads) && item.reads > 0 ? Math.max(4, Math.min(100, Math.round(Math.log10(Math.max(item.reads, 1)) / maxLog * 100))) : 0;
-    const when = item.timed ? reviewDateTime2(item.published_at).slice(5) : item.date.slice(5);
+    const pct2 = known(item.reads) && item.reads > 0 ? Math.max(4, Math.min(100, Math.round(Math.log10(Math.max(item.reads, 1)) / maxLog * 100))) : 0;
+    const when = item.timed ? reviewDateTime(item.published_at).slice(5) : item.date.slice(5);
     return `<li class="review-rank-item" data-review-row="${e(item.id)}">
       <span class="review-rank-num">${index + 1}</span>
       <span class="review-rank-chip ${verdictKey}">${e(verdictLabel)}</span>
       <button type="button" class="review-rank-title" data-review-article="${e(item.id)}" title="${e(item.title || "未命名")}">${e(item.title || "未命名")}</button>
       <svg class="review-rank-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="review-rank-bar-track" width="100" height="8" rx="4"/><rect class="review-rank-bar-fill ${verdictKey}${item.provisional ? " provisional" : ""}" width="${pct2}" height="8" rx="4"/></svg>
-      <span class="review-rank-reads"><small class="review-rank-metric-label">阅读 </small>${e(reads2(item.reads))}</span>
+      <span class="review-rank-reads"><small class="review-rank-metric-label">阅读 </small>${e(reads(item.reads))}</span>
       <span class="review-rank-ctr"><small class="review-rank-metric-label">点击 </small>${e(percent2(item.ctr))}</span>
       <span class="review-rank-meta">${e(when)}${item.provisional ? " · 不满 24h 暂定" : ""}</span>
     </li>`;
@@ -26495,30 +25921,30 @@ function method(result) {
     <p>爆款沿用账号最近 30 篇有效阅读样本：至少 10 篇时高于 80% 分位数判爆；不足 10 篇时暂用阅读 ≥ 1000。
     爆款率分母为可判定篇数：可判定 ${s.coverage.hits} 篇，未判定 ${s.unjudged_count} 篇，其中暂定判定 ${s.provisional_judged_count} 篇。
     “较上期”对比 ${result.previous.start} 至 ${result.previous.end}。${status}</p>
-    <p>所用快照日期：${dates}。${ages}资料读取时间：${e(reviewDateTime2(result.loaded_at) || "未记录")}（北京时间）。
+    <p>所用快照日期：${dates}。${ages}资料读取时间：${e(reviewDateTime(result.loaded_at) || "未记录")}（北京时间）。
     已排除：明确未发布 ${result.excluded.unpublished} 篇，发布时间缺失 ${result.excluded.undated} 篇，未来发布时间 ${result.excluded.future} 篇。</p></details>`;
 }
 function dailyTable(result) {
   const rows2 = result.series.map((point) => `<tr><th scope="row">${e(point.date)}</th><td>${point.record_count}</td>
-    <td>${point.hits ?? 0} / ${point.middles} / ${point.flops}</td><td>${e(reads2(point.median_reads))}</td>
-    <td>${e(percent2(point.median_ctr))}</td><td>${e(reads2(point.rolling_reads))}</td></tr>`).join("");
+    <td>${point.hits ?? 0} / ${point.middles} / ${point.flops}</td><td>${e(reads(point.median_reads))}</td>
+    <td>${e(percent2(point.median_ctr))}</td><td>${e(reads(point.rolling_reads))}</td></tr>`).join("");
   return `<details class="review-trend-details"><summary>逐日数据</summary>
     <div class="review-trend-table-wrap"><table class="review-trend-table">
     <caption class="review-sr-only">趋势逐日数据，缺失为横线</caption>
     <thead><tr><th>日期</th><th>发文</th><th>爆 / 中 / 扑</th><th>阅读中位数</th><th>点击率中位数</th>
     <th>近 ${result.rolling.days} 天阅读中位数</th></tr></thead><tbody>${rows2}</tbody></table></div></details>`;
 }
-function renderCockpitMethod(data3, vm2, window2) {
+function renderCockpitMethod(data2, vm2, window2) {
   const now = vm2.now || (/* @__PURE__ */ new Date()).toISOString();
-  return method(reviewTrends(data3, { account: vm2.account, range: "custom", from: window2.start, to: window2.end, now }));
+  return method(reviewTrends(data2, { account: vm2.account, range: "custom", from: window2.start, to: window2.end, now }));
 }
-function renderCockpitTrends(data3, vm2, window2) {
+function renderCockpitTrends(data2, vm2, window2) {
   const now = vm2.now || (/* @__PURE__ */ new Date()).toISOString();
-  const result = reviewTrends(data3, { account: vm2.account, range: "custom", from: window2.start, to: window2.end, now });
-  const pending = result.points.filter((point) => point.provisional && (known2(point.reads) || known2(point.ctr))).length;
+  const result = reviewTrends(data2, { account: vm2.account, range: "custom", from: window2.start, to: window2.end, now });
+  const pending = result.points.filter((point) => point.provisional && (known(point.reads) || known(point.ctr))).length;
   const held2 = (result.excluded?.pending || 0) + (result.excluded?.unmatched || 0);
   const shortWindow = result.days <= 14;
-  const note = `按发布日期统计，阅读取发布后约 24 小时的数据。${pending ? `空心点 ${pending} 篇只有发布后不满 24 小时的数据，为暂定。` : ""}${held2 ? `另有 ${held2} 篇待发布或未能对上，不进入阅读和点击率。` : ""}${result.end === day8(now) ? "今天尚未结束。" : ""}${shortWindow ? "缺失不补零；切换到「近30天」可看中位数走势线。" : `缺失不补零；黑线为当天及此前共 7 天中位数，不足 ${result.rolling.min_samples} 篇时断开。`}`;
+  const note = `按发布日期统计，阅读取发布后约 24 小时的数据。${pending ? `空心点 ${pending} 篇只有发布后不满 24 小时的数据，为暂定。` : ""}${held2 ? `另有 ${held2} 篇待发布或未能对上，不进入阅读和点击率。` : ""}${result.end === day7(now) ? "今天尚未结束。" : ""}${shortWindow ? "缺失不补零；切换到「近30天」可看中位数走势线。" : `缺失不补零；黑线为当天及此前共 7 天中位数，不足 ${result.rolling.min_samples} 篇时断开。`}`;
   if (shortWindow) {
     return `<section class="review-trends review-cockpit-trends" aria-label="本期文章表现分析">${legend(result, { showLine: false })}
       ${quadrantFigure(result)}
@@ -26532,7 +25958,7 @@ function renderCockpitTrends(data3, vm2, window2) {
     kind: "log",
     title: "阅读走势",
     height: 260,
-    format: reads2,
+    format: reads,
     tick: readsTick,
     hint: "每个点是一篇文章，线越往上整体越好",
     threshold: result.thresholds?.hit,
@@ -26551,21 +25977,21 @@ function renderCockpitTrends(data3, vm2, window2) {
   })}
     <p class="review-note review-trend-note">${e(note)}</p></section>`;
 }
-function renderReviewTrends(data3, vm2) {
-  const now = vm2.now || (/* @__PURE__ */ new Date()).toISOString(), today2 = day8(now), t = vm2.trends || {};
+function renderReviewTrends(data2, vm2) {
+  const now = vm2.now || (/* @__PURE__ */ new Date()).toISOString(), today2 = day7(now), t = vm2.trends || {};
   const range2 = RANGES.some(([id2]) => id2 === t.range) ? t.range : "30d";
-  const from = range2 === "custom" ? t.from || "" : shiftDay5(today2, range2 === "30d" ? -29 : -6);
+  const from = range2 === "custom" ? t.from || "" : shiftDay4(today2, range2 === "30d" ? -29 : -6);
   const to = range2 === "custom" ? t.to || "" : today2;
   const filters = controls({ range: range2, from, to, today: today2 });
   let result;
   try {
-    result = reviewTrends(data3, { account: vm2.account, range: range2, from, to, now });
+    result = reviewTrends(data2, { account: vm2.account, range: range2, from, to, now });
   } catch (error2) {
     return `<section class="review-trends" aria-label="数据趋势"><div class="review-panel-head"><h2>数据趋势</h2></div>${filters}
       <p role="alert">${e(error2.message)}</p></section>`;
   }
   const s = result.summary, pending = s.provisional_count + s.unknown_age_count;
-  const note = `按发布日期统计，阅读取发布后约 24 小时的数据。${pending ? `空心点 ${pending} 篇只有发布后不满 24 小时的数据，为暂定。` : ""}${result.end === today2 ? "今天尚未结束。" : ""}${result.kpis.some((tile) => known2(tile.previous)) ? "" : "上一个同样长的周期还没有数据，暂不对比。"}`;
+  const note = `按发布日期统计，阅读取发布后约 24 小时的数据。${pending ? `空心点 ${pending} 篇只有发布后不满 24 小时的数据，为暂定。` : ""}${result.end === today2 ? "今天尚未结束。" : ""}${result.kpis.some((tile) => known(tile.previous)) ? "" : "上一个同样长的周期还没有数据，暂不对比。"}`;
   return `<section class="review-trends" aria-label="数据趋势"><div class="review-panel-head"><div><h2>数据趋势</h2>
     <span class="review-note">${e(vm2.account)} · ${result.start} 至 ${result.end}</span></div>${filters}</div>
     ${tiles(result)}${legend(result)}
@@ -26575,7 +26001,7 @@ function renderReviewTrends(data3, vm2) {
     kind: "log",
     title: "阅读走势",
     height: 260,
-    format: reads2,
+    format: reads,
     tick: readsTick,
     hint: "每个点是一篇文章，线越往上整体越好",
     threshold: result.thresholds?.hit
@@ -26592,7 +26018,7 @@ function renderReviewTrends(data3, vm2) {
   })}
     <p class="review-note review-trend-note">${e(note)}</p>${dailyTable(result)}${method(result)}</section>`;
 }
-var RANGES, KPI_LABELS, VERDICT_CLASS, known2, reads2, percent2, readsTick, percentTick, count2, options;
+var RANGES, KPI_LABELS, VERDICT_CLASS, known, reads, percent2, readsTick, percentTick, count2, options;
 var init_review_trends2 = __esm({
   "web/pages/review-trends.mjs"() {
     init_dom();
@@ -26601,12 +26027,12 @@ var init_review_trends2 = __esm({
     RANGES = [["7d", "近 7 天"], ["30d", "近 30 天"], ["custom", "自定义"]];
     KPI_LABELS = { record_count: "发文数", median_reads: "阅读中位数", hit_rate: "爆款率", median_ctr: "点击率中位数" };
     VERDICT_CLASS = { 爆: "hit", 中: "middle", 扑: "flop" };
-    known2 = (value) => value !== null && value !== void 0 && Number.isFinite(value);
-    reads2 = (value) => !known2(value) ? "—" : value >= 1e4 ? `${(value / 1e4).toFixed(1)} 万` : value.toLocaleString("zh-CN", { maximumFractionDigits: 1 });
-    percent2 = (value) => known2(value) ? `${value.toFixed(1)}%` : "—";
+    known = (value) => value !== null && value !== void 0 && Number.isFinite(value);
+    reads = (value) => !known(value) ? "—" : value >= 1e4 ? `${(value / 1e4).toFixed(1)} 万` : value.toLocaleString("zh-CN", { maximumFractionDigits: 1 });
+    percent2 = (value) => known(value) ? `${value.toFixed(1)}%` : "—";
     readsTick = (value) => value >= 1e4 ? `${value / 1e4} 万` : value.toLocaleString("zh-CN");
     percentTick = (value) => `${value}%`;
-    count2 = (value) => known2(value) ? value.toLocaleString("zh-CN") : "—";
+    count2 = (value) => known(value) ? value.toLocaleString("zh-CN") : "—";
     options = (values, selected) => values.map(([value, label]) => `<option value="${e(value)}"${value === selected ? " selected" : ""}>${e(label)}</option>`).join("");
   }
 });
@@ -26695,26 +26121,26 @@ function card3(title, note, time3, content3, action, key = "") {
   return `<article class="review-prompt-card"><div class="review-prompt-head"><div class="review-prompt-heading"><div class="review-v13-rule-meta"><span class="review-prompt-badge ${tone}">${e(badgeText)}</span><h2>${e(title)}</h2><span class="review-note">${e(note)}</span>${chars ? `<span class="review-prompt-chars">${e(chars)}</span>` : ""}</div>${when}</div><div class="review-prompt-copy-actions">${action}<span class="review-note" role="status" aria-live="polite" data-prompt-copy-status></span></div></div><pre class="review-prompt-source${long ? " is-folded" : ""}">${e(content3)}</pre>` + // Folding only limits what is shown; the element still holds the whole prompt for copying.
   (long ? '<button type="button" class="btn text review-prompt-toggle" data-review-action="toggle-prompt" aria-expanded="false">展开全文</button>' : "") + "</article>";
 }
-function displayedPrompts(data3) {
+function displayedPrompts(data2) {
   const order = ["longform_write", "image", "weitoutiao_write", "transfer_chat"];
-  const prompts = (data3.prompts || []).filter((row) => row.prompt_key !== "article_diagnosis").slice().sort((a, b) => {
+  const prompts = (data2.prompts || []).filter((row) => row.prompt_key !== "article_diagnosis").slice().sort((a, b) => {
     const ai2 = order.indexOf(a.prompt_key), bi = order.indexOf(b.prompt_key);
     return Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0) || (ai2 < 0 ? order.length : ai2) - (bi < 0 ? order.length : bi) || String(a.prompt_key).localeCompare(String(b.prompt_key), "zh");
   });
   const shown2 = new Set(prompts.map((row) => String(row.content_md || "").trim()));
-  const extras = (data3.playbooks || []).flatMap((book2) => playbookPromptBlocks(book2.content_md).map((block, index) => ({ ...block, book: book2, index })).filter((block) => !shown2.has(block.content)));
+  const extras = (data2.playbooks || []).flatMap((book2) => playbookPromptBlocks(book2.content_md).map((block, index) => ({ ...block, book: book2, index })).filter((block) => !shown2.has(block.content)));
   return { prompts, extras };
 }
-function promptPageUpdateRows(data3) {
-  const { prompts, extras } = displayedPrompts(data3);
+function promptPageUpdateRows(data2) {
+  const { prompts, extras } = displayedPrompts(data2);
   return [...prompts, ...new Set(extras.map((block) => block.book))];
 }
-function renderPromptPage(data3, vm2) {
-  const { prompts, extras } = displayedPrompts(data3);
+function renderPromptPage(data2, vm2) {
+  const { prompts, extras } = displayedPrompts(data2);
   const cards = prompts.map((prompt) => card3(
     labels3[prompt.prompt_key] || prompt.title || prompt.prompt_key,
     [prompt.title, "v" + prompt.version, scopeLabel(prompt.scope)].filter(Boolean).join(" · "),
-    [reviewDateTime2(prompt.created_at) || "未记录", reviewDateTime2(prompt.updated_at)],
+    [reviewDateTime(prompt.created_at) || "未记录", reviewDateTime(prompt.updated_at)],
     prompt.content_md || "",
     copyButton("copy-prompt", prompt.id),
     prompt.prompt_key
@@ -26743,12 +26169,12 @@ var init_review_prompt_page = __esm({
 
 // web/core/review-overview-metrics.mjs
 function instant2(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !day8(value)) return null;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !day7(value)) return null;
   const stamp4 = Date.parse(value);
   return Number.isFinite(stamp4) ? stamp4 : null;
 }
 function metricSample(rows2, valueOf, maximum = Infinity) {
-  const entries = rows2.map((row) => ({ value: finiteNumber2(valueOf(row)), hours: finiteNumber2(row.sample24h?.age_hours) })).filter(({ value, hours: hours2 }) => value !== null && value >= 0 && value <= maximum && hours2 !== null);
+  const entries = rows2.map((row) => ({ value: finiteNumber(valueOf(row)), hours: finiteNumber(row.sample24h?.age_hours) })).filter(({ value, hours: hours2 }) => value !== null && value >= 0 && value <= maximum && hours2 !== null);
   const hours = entries.map((entry) => entry.hours);
   return { values: entries.map((entry) => entry.value), sample: {
     count: entries.length,
@@ -26761,28 +26187,28 @@ function average(values) {
 }
 function mondayOf(today2) {
   const weekday3 = (/* @__PURE__ */ new Date(`${today2}T00:00:00Z`)).getUTCDay();
-  return shiftDay5(today2, -((weekday3 + 6) % 7));
+  return shiftDay4(today2, -((weekday3 + 6) % 7));
 }
 function metricWindow(range2, today2) {
   const monday = mondayOf(today2);
   if (range2 === "24h") return { rolling: true };
   if (range2 === "30d") return {
-    start: shiftDay5(today2, -29),
+    start: shiftDay4(today2, -29),
     end: today2,
     label: "较前30天",
-    previous: { start: shiftDay5(today2, -59), end: shiftDay5(today2, -30), closed: true }
+    previous: { start: shiftDay4(today2, -59), end: shiftDay4(today2, -30), closed: true }
   };
   if (range2 === "last") return {
-    start: shiftDay5(monday, -7),
-    end: shiftDay5(monday, -1),
+    start: shiftDay4(monday, -7),
+    end: shiftDay4(monday, -1),
     closed: true,
     label: "较上上周",
-    previous: { start: shiftDay5(monday, -14), end: shiftDay5(monday, -8), closed: true }
+    previous: { start: shiftDay4(monday, -14), end: shiftDay4(monday, -8), closed: true }
   };
-  return { start: monday, end: today2, label: "较上周", previous: { start: shiftDay5(monday, -7), end: shiftDay5(monday, -1), closed: true } };
+  return { start: monday, end: today2, label: "较上周", previous: { start: shiftDay4(monday, -7), end: shiftDay4(monday, -1), closed: true } };
 }
 function publishedIn(row, bounds, nowMs) {
-  const publishedDay = day8(row.published_at);
+  const publishedDay = day7(row.published_at);
   const publishedMs = instant2(row.published_at);
   if (bounds.rolling) return publishedMs !== null && publishedMs >= nowMs - 864e5 && publishedMs <= nowMs;
   return Boolean(publishedDay && publishedDay >= bounds.start && publishedDay <= bounds.end && (bounds.closed || publishedMs === null || publishedMs <= nowMs));
@@ -26820,17 +26246,17 @@ function metricDelta(current4, previous) {
 function dailySeries2(rows2, bounds, nowMs) {
   if (!bounds.start || !bounds.end) return [];
   const days2 = [];
-  for (let date2 = bounds.start; date2 <= bounds.end; date2 = shiftDay5(date2, 1)) {
+  for (let date2 = bounds.start; date2 <= bounds.end; date2 = shiftDay4(date2, 1)) {
     const dayRows = rows2.filter((row) => publishedIn(row, { start: date2, end: date2, closed: true }, nowMs));
     days2.push({ date: date2, ...summarize2(dayRows) });
   }
   return days2;
 }
-function reviewOverviewMetrics(data3, { account: account3, range: range2 = "24h", now = (/* @__PURE__ */ new Date()).toISOString() } = {}) {
+function reviewOverviewMetrics(data2, { account: account2, range: range2 = "24h", now = (/* @__PURE__ */ new Date()).toISOString() } = {}) {
   const nowMs = instant2(now);
   if (nowMs === null) throw new TypeError("now must be an explicit ISO timestamp");
-  const bounds = metricWindow(range2, day8(now));
-  const rows2 = enrichArticles(data3, { account: account3 });
+  const bounds = metricWindow(range2, day7(now));
+  const rows2 = enrichArticles(data2, { account: account2 });
   const published = rows2.filter((row) => reviewPublishState(row) === "published");
   const pendingCount = rows2.filter((row) => reviewPublishState(row) === "pending" && publishedIn({ published_at: row.draft_saved_at || row.created_at }, bounds, nowMs)).length;
   const unmatchedCount = rows2.filter((row) => reviewPublishState(row) === "unmatched").length;
@@ -26848,7 +26274,7 @@ function reviewOverviewMetrics(data3, { account: account3, range: range2 = "24h"
   };
 }
 function reviewDuration(value) {
-  const n = finiteNumber2(value);
+  const n = finiteNumber(value);
   if (n === null || n < 0) return "—";
   const seconds = Math.round(n);
   return `${Math.floor(seconds / 60)}分${String(seconds % 60).padStart(2, "0")}秒`;
@@ -26865,7 +26291,7 @@ var init_review_overview_metrics = __esm({
 function formatReviewListMetric(observation, key) {
   if (!REVIEW_LIST_METRICS.some((metric) => metric.key === key)) return "—";
   if (observation?.kind === "immature" && key === "reads") return "未满24h";
-  const number3 = finiteNumber2(observation?.snapshot?.[key]);
+  const number3 = finiteNumber(observation?.snapshot?.[key]);
   if (number3 === null || number3 < 0) return "—";
   if (key === "ctr" || key === "completion_rate") return number3 <= 100 ? `${number3.toFixed(1)}%` : "—";
   if (key === "avg_read_seconds") return reviewDuration(number3);
@@ -26890,19 +26316,19 @@ var init_review_list_metrics = __esm({
 
 // web/core/review-list-observation.mjs
 function instant3(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !day8(value)) return null;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !day7(value)) return null;
   const stamp4 = Date.parse(value);
   return Number.isFinite(stamp4) ? stamp4 : null;
 }
 function reviewListObservation(row, snapshots = [], now = (/* @__PURE__ */ new Date()).toISOString()) {
-  if (row.sample24h) return { kind: "sample", snapshot: row.sample24h, reads: row.reads_24h, hours: finiteNumber2(row.sample24h.age_hours) };
+  if (row.sample24h) return { kind: "sample", snapshot: row.sample24h, reads: row.reads_24h, hours: finiteNumber(row.sample24h.age_hours) };
   const published = instant3(row.published_at);
   const candidates = (Array.isArray(snapshots) ? snapshots : []).filter((snapshot) => String(snapshot?.article_id) === String(row.id)).map((snapshot) => {
-    const explicitAge = finiteNumber2(snapshot.age_hours);
+    const explicitAge = finiteNumber(snapshot.age_hours);
     const observed = instant3(snapshot.observed_at) ?? instant3(snapshot.snapshot_date);
     const computedAge = published !== null && observed !== null ? (observed - published) / 36e5 : null;
     const hours = explicitAge !== null && Number.isInteger(explicitAge) && explicitAge >= 0 ? explicitAge : explicitAge === null ? computedAge : null;
-    const reads3 = finiteNumber2(snapshot.reads);
+    const reads3 = finiteNumber(snapshot.reads);
     return { snapshot, hours, observed, reads: reads3 !== null && reads3 >= 0 ? reads3 : null };
   }).filter((candidate) => candidate.hours !== null && candidate.hours > 72).sort((a, b) => a.hours - b.hours || (a.observed ?? Infinity) - (b.observed ?? Infinity) || compare2(String(a.snapshot.id ?? ""), String(b.snapshot.id ?? "")));
   const first = candidates.find((candidate) => candidate.reads !== null) || candidates[0];
@@ -26917,7 +26343,7 @@ function reviewListObservation(row, snapshots = [], now = (/* @__PURE__ */ new D
   return { kind: "missing", snapshot: null, reads: null, hours: null };
 }
 function reviewObservationHours(value) {
-  const hours = finiteNumber2(value);
+  const hours = finiteNumber(value);
   return hours === null ? "" : String(Number(hours.toFixed(4)));
 }
 var compare2;
@@ -26933,7 +26359,7 @@ function weekday2(date2) {
   return (/* @__PURE__ */ new Date(date2 + "T00:00:00Z")).getUTCDay();
 }
 function articleListDate(value) {
-  const when = reviewDateTime2(value);
+  const when = reviewDateTime(value);
   if (!when) return "—";
   return [when.slice(5, 10), weekdays[weekday2(when.slice(0, 10))], when.slice(11)].filter(Boolean).join(" ");
 }
@@ -26965,11 +26391,11 @@ function availableDimensions(tags, rows2) {
   return articlePatternDimensions(tags).map((dimension) => rows2.some((row) => patternValue(tags, row.id, dimension)) ? dimension : "");
 }
 function metricSnapshot(observation, key) {
-  if (!LATEST_METRICS.has(key) || finiteNumber2(observation?.snapshot?.[key]) !== null) return observation?.snapshot;
+  if (!LATEST_METRICS.has(key) || finiteNumber(observation?.snapshot?.[key]) !== null) return observation?.snapshot;
   return observation?.latest?.snapshot || observation?.snapshot;
 }
 function metricValue(observation, key) {
-  const value = finiteNumber2(metricSnapshot(observation, key)?.[key]);
+  const value = finiteNumber(metricSnapshot(observation, key)?.[key]);
   if (value === null || value < 0) return null;
   return percentageKeys.has(key) && value > 100 ? null : value;
 }
@@ -26979,7 +26405,7 @@ function summary2(rows2, observations) {
   const pick = (key, fallback) => middle(rows2.map((row) => {
     const observed = observations ? metricValue(observations.get(row.id), key) : null;
     if (observed !== null) return observed;
-    return fallback ? finiteNumber2(row[fallback]) : null;
+    return fallback ? finiteNumber(row[fallback]) : null;
   }));
   return {
     counts,
@@ -27025,17 +26451,17 @@ function articlePatternGroups(rows2, tags, dimension, observations) {
 }
 function articleWeekGroups(rows2, observations) {
   return [...groupBy(rows2, (row) => {
-    const date2 = day8(row.published_at);
-    return date2 ? shiftDay5(date2, -((weekday2(date2) + 6) % 7)) : "";
-  })].map(([start, rows3]) => ({ start, end: shiftDay5(start, 6), rows: rows3, ...summary2(rows3, observations) }));
+    const date2 = day7(row.published_at);
+    return date2 ? shiftDay4(date2, -((weekday2(date2) + 6) % 7)) : "";
+  })].map(([start, rows3]) => ({ start, end: shiftDay4(start, 6), rows: rows3, ...summary2(rows3, observations) }));
 }
 function filterDate(value, from, today2) {
-  const date2 = day8(value);
+  const date2 = day7(value);
   return !from || Boolean(date2 && date2 >= from && date2 <= today2);
 }
 function filterArticles(rows2, filters, tags, now) {
   const range2 = ["7d", "30d", "all"].includes(filters.range) ? filters.range : "30d";
-  const today2 = day8(now), from = range2 === "all" ? "" : shiftDay5(today2, range2 === "7d" ? -6 : -29);
+  const today2 = day7(now), from = range2 === "all" ? "" : shiftDay4(today2, range2 === "7d" ? -6 : -29);
   const query = (filters.query || "").trim().toLocaleLowerCase();
   const matchesTitle = (row) => !query || (row.title || "").toLocaleLowerCase().includes(query);
   const pattern = filters.pattern;
@@ -27057,7 +26483,7 @@ function sortReviewArticles(rows2, observations, sort) {
   const direction = sort?.direction === "ascending" ? 1 : -1;
   const key = sort?.key || "published";
   if (key === "published") {
-    return [...rows2].sort((a, b) => Number(!day8(a.published_at)) - Number(!day8(b.published_at)) || -direction * recentArticles(a, b));
+    return [...rows2].sort((a, b) => Number(!day7(a.published_at)) - Number(!day7(b.published_at)) || -direction * recentArticles(a, b));
   }
   return [...rows2].sort((a, b) => compareNullable(metricValue(observations.get(a.id), key), metricValue(observations.get(b.id), key), direction) || recentArticles(a, b));
 }
@@ -27109,7 +26535,7 @@ function verdictChip(row, observation) {
 function readsBar(readsValue, maxLog, verdictKey, provisional) {
   if (readsValue === null || readsValue <= 0 || maxLog <= 0) return "";
   const pct2 = Math.max(6, Math.min(100, Math.round(Math.log10(Math.max(readsValue, 1)) / maxLog * 100)));
-  return `<svg class="review-rank-bar review-article-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect class="review-rank-bar-track" width="100" height="4" rx="2"/><rect class="review-rank-bar-fill ${verdictKey}${provisional ? " provisional" : ""}" width="${pct2}" height="4" rx="2"/></svg>`;
+  return `<svg class="review-rank-bar review-article-bar" viewBox="0 0 100 5" preserveAspectRatio="none" aria-hidden="true"><rect class="review-rank-bar-track" width="100" height="5" rx="2.5"/><rect class="review-rank-bar-fill ${verdictKey}${provisional ? " provisional" : ""}" width="${pct2}" height="5" rx="2.5"/></svg>`;
 }
 function verdictMixBar(counts) {
   const total = counts.reduce((sum, n) => sum + n, 0);
@@ -27129,7 +26555,7 @@ function metricCell(observation, key) {
 }
 function funnelDiagnosis(observation, stats2) {
   if (!observation || observation.kind === "immature") return null;
-  const checked3 = FUNNEL_STEPS.filter(([key]) => finiteNumber2(stats2?.[key]) !== null && metricValue(observation, key) !== null);
+  const checked3 = FUNNEL_STEPS.filter(([key]) => finiteNumber(stats2?.[key]) !== null && metricValue(observation, key) !== null);
   if (!checked3.length) return null;
   const weak = checked3.filter(([key, , ratio]) => metricValue(observation, key) < stats2[key] * ratio);
   return { weak: weak.map(([key, label, , reason]) => ({ key, label, reason })) };
@@ -27183,8 +26609,8 @@ function patternGroup(group, dimension, headers, lines, density) {
 function latestObservation(snapshots) {
   let best = null;
   for (const snapshot of snapshots || []) {
-    if (finiteNumber2(snapshot?.completion_rate) === null && finiteNumber2(snapshot?.avg_read_seconds) === null) continue;
-    const hours = finiteNumber2(snapshot.age_hours);
+    if (finiteNumber(snapshot?.completion_rate) === null && finiteNumber(snapshot?.avg_read_seconds) === null) continue;
+    const hours = finiteNumber(snapshot.age_hours);
     const rank = [hours ?? -1, String(snapshot.snapshot_date || ""), String(snapshot.id || "")];
     if (!best || rank[0] > best.rank[0] || rank[0] === best.rank[0] && (rank[1] > best.rank[1] || rank[1] === best.rank[1] && rank[2] > best.rank[2]))
       best = { snapshot, hours, rank };
@@ -27308,13 +26734,13 @@ function safeUrl(value) {
     return "";
   }
 }
-function renderImitation(row, data3, account3) {
-  if (!row || row.account !== account3) return "";
-  const reference = row.reference_article_id == null ? null : (data3.benchmarkArticles || []).find((item) => item.account === account3 && String(item.id) === String(row.reference_article_id));
+function renderImitation(row, data2, account2) {
+  if (!row || row.account !== account2) return "";
+  const reference = row.reference_article_id == null ? null : (data2.benchmarkArticles || []).find((item) => item.account === account2 && String(item.id) === String(row.reference_article_id));
   let value;
   if (reference) {
     const id2 = String(reference.id);
-    const query = new URLSearchParams({ page: "review", account: account3, review_section: "benchmarks", review_benchmark: id2 });
+    const query = new URLSearchParams({ page: "review", account: account2, review_section: "benchmarks", review_benchmark: id2 });
     value = `<a href="?${e(query.toString())}" data-review-benchmark="${e(id2)}">${e(reference.title || "未命名文章")}</a>`;
   } else {
     const title = String(row?.sample_title || "").trim();
@@ -27365,13 +26791,13 @@ function safeUrl2(value) {
   }
 }
 function number2(value) {
-  const n = finiteNumber2(value);
+  const n = finiteNumber(value);
   if (n === null || n < 0) return "";
   return n >= 1e4 ? `${(n / 1e4).toFixed(1)} 万` : n.toLocaleString("zh-CN", { maximumFractionDigits: 1 });
 }
-function articleLink(article, account3) {
+function articleLink(article, account2) {
   const external2 = safeUrl2(article.url);
-  const local = `?page=review&account=${encodeURIComponent(account3)}&review_article=${encodeURIComponent(article.id)}`;
+  const local = `?page=review&account=${encodeURIComponent(account2)}&review_article=${encodeURIComponent(article.id)}`;
   return `<a href="${e(external2 || local)}"${external2 ? ' target="_blank" rel="noopener noreferrer"' : ""}>${e(article.title || "未命名文章")}</a>`;
 }
 function latestSnapshot(snapshots, articleId) {
@@ -27384,17 +26810,17 @@ function metricText(snapshot) {
     const text = number2(snapshot[key]);
     if (text) parts2.push(`${label} ${text}`);
   }
-  const ctr = finiteNumber2(snapshot.ctr);
+  const ctr = finiteNumber(snapshot.ctr);
   if (ctr !== null && ctr >= 0) parts2.push(`点击率 ${ctr.toFixed(1)}%`);
   return parts2.length ? parts2.join(" · ") : "—";
 }
-function renderBenchmarkLibrary(data3 = {}, account3 = "") {
-  const accounts = new Map((data3.benchmarkAccounts || []).filter((item) => item.account === account3).map((item) => [String(item.id), item]));
-  const ownArticles = (data3.articles || []).filter((item) => item.account === account3);
-  const verdictById = new Map(enrichArticles(data3, { account: account3 }).map((row) => [String(row.id), row.verdict]));
-  const samples = (data3.benchmarkArticles || []).filter((item) => item.account === account3 && accounts.has(String(item.benchmark_account_id))).map((item) => ({
+function renderBenchmarkLibrary(data2 = {}, account2 = "") {
+  const accounts = new Map((data2.benchmarkAccounts || []).filter((item) => item.account === account2).map((item) => [String(item.id), item]));
+  const ownArticles = (data2.articles || []).filter((item) => item.account === account2);
+  const verdictById = new Map(enrichArticles(data2, { account: account2 }).map((row) => [String(row.id), row.verdict]));
+  const samples = (data2.benchmarkArticles || []).filter((item) => item.account === account2 && accounts.has(String(item.benchmark_account_id))).map((item) => ({
     item,
-    published: reviewDateTime2(item.published_at),
+    published: reviewDateTime(item.published_at),
     used: ownArticles.filter((article) => article.reference_article_id != null && String(article.reference_article_id) === String(item.id))
   })).filter((row) => row.used.length).sort((a, b) => {
     const dayOrder = b.published.slice(0, 10).localeCompare(a.published.slice(0, 10));
@@ -27412,10 +26838,10 @@ function renderBenchmarkLibrary(data3 = {}, account3 = "") {
   const judged = hits + middles + flops;
   const hitRate = judged ? `${(100 * hits / judged).toFixed(1)}%` : "—";
   const sampleReadsMed = number2(median(samples.map((entry) => entry.item.reads))) || "—";
-  const ownSnapshots = usedPairs.filter((article) => reviewPublishState(article) === "published").map((article) => latestSnapshot(data3.snapshots, article.id)).filter(Boolean);
+  const ownSnapshots = usedPairs.filter((article) => reviewPublishState(article) === "published").map((article) => latestSnapshot(data2.snapshots, article.id)).filter(Boolean);
   const ownReadsMed = number2(median(ownSnapshots.map((snapshot) => snapshot.reads))) || "—";
   const ownCtrRaw = median(ownSnapshots.map((snapshot) => snapshot.ctr).filter((value) => {
-    const n = finiteNumber2(value);
+    const n = finiteNumber(value);
     return n !== null && n >= 0 && n <= 100;
   }));
   const ownCtrMed = ownCtrRaw !== null ? `${ownCtrRaw.toFixed(1)}%` : "—";
@@ -27440,14 +26866,14 @@ function renderBenchmarkLibrary(data3 = {}, account3 = "") {
     const verdict = verdictOf(article);
     const verdictClass2 = verdict === "爆" ? "hit" : verdict === "扑" ? "flop" : "middle";
     const chip = state2 === "pending" ? '<span class="review-lib-chip is-pending">待发布</span>' : state2 === "unmatched" ? '<span class="review-lib-chip is-unmatched">未对上</span>' : ["爆", "中", "扑"].includes(verdict) ? `<span class="review-lib-chip ${verdictClass2}">${e(verdict)}</span>` : "";
-    const imitation = state2 === "pending" ? "待发布" : state2 === "unmatched" ? "未能对上" : metricText(latestSnapshot(data3.snapshots, article.id));
+    const imitation = state2 === "pending" ? "待发布" : state2 === "unmatched" ? "未能对上" : metricText(latestSnapshot(data2.snapshots, article.id));
     const cells = [
       e(owner3.name || "未命名账号"),
       target ? `<a href="${e(target)}" target="_blank" rel="noopener noreferrer">${title}</a>` : title,
       e(published || "未记录"),
       e(reads3 || "—"),
-      `${chip}${articleLink(article, account3)}`,
-      e(reviewDateTime2(article.draft_saved_at || article.created_at) || "未记录"),
+      `${chip}${articleLink(article, account2)}`,
+      e(reviewDateTime(article.draft_saved_at || article.created_at) || "未记录"),
       e(imitation)
     ];
     const id2 = index === 0 ? ` id="review-benchmark-${e(encodeURIComponent(item.id))}"` : "";
@@ -27466,7 +26892,7 @@ var init_review_benchmark_library = __esm({
 
 // web/pages/content-review.mjs
 function reviewNumber(value, key = "") {
-  const n = finiteNumber2(value);
+  const n = finiteNumber(value);
   if (n === null) return "—";
   if (percentageKeys2.has(key)) return `${n.toFixed(1)}%`;
   return Math.abs(n) >= 1e4 ? `${(n / 1e4).toFixed(1)} 万` : n.toLocaleString("zh-CN", { maximumFractionDigits: 1 });
@@ -27485,14 +26911,14 @@ function tag(verdict) {
   return `<span class="review-tag ${css}">${e(verdict)}</span>`;
 }
 function delta(value, key) {
-  const n = finiteNumber2(typeof value === "object" && value ? value.delta : value);
+  const n = finiteNumber(typeof value === "object" && value ? value.delta : value);
   return n === null ? '<span class="review-change">较前一周 —</span>' : `<span class="review-change">较前一周 ${n > 0 ? "+" : n < 0 ? "−" : ""}${e(percentageKeys2.has(key) ? Math.abs(n).toFixed(1) : reviewNumber(Math.abs(n)))}${percentageKeys2.has(key) ? " 个百分点" : ""}</span>`;
 }
 function chart(points, { small = false } = {}) {
-  if (!points.some((p) => finiteNumber2(p.ctr_24h) !== null || finiteNumber2(p.reads_24h) !== null)) return empty2("暂无趋势数据", "采集后显示阅读与 CTR 中位数。");
+  if (!points.some((p) => finiteNumber(p.ctr_24h) !== null || finiteNumber(p.reads_24h) !== null)) return empty2("暂无趋势数据", "采集后显示阅读与 CTR 中位数。");
   const width = 720, height = small ? 120 : 180, left = 28, right = 692, top = 18, bottom = top + height;
   const x = (i) => left + (points.length < 2 ? (right - left) / 2 : i / (points.length - 1) * (right - left));
-  const max = (key) => Math.max(1, ...points.map((p) => finiteNumber2(p[key]) ?? 0));
+  const max = (key) => Math.max(1, ...points.map((p) => finiteNumber(p[key]) ?? 0));
   let lines = "", dots2 = "";
   for (const [key, css, label] of [["reads_24h", "reads", "阅读"], ["ctr_24h", "ctr", "CTR"]]) {
     let segment = [];
@@ -27501,7 +26927,7 @@ function chart(points, { small = false } = {}) {
       segment = [];
     };
     points.forEach((p, i) => {
-      const n = finiteNumber2(p[key]);
+      const n = finiteNumber(p[key]);
       if (n === null) {
         flush();
         return;
@@ -27520,15 +26946,15 @@ function chart(points, { small = false } = {}) {
   const hover = small ? "" : points.map((p, i) => `<rect class="review-hover-band" x="${Math.max(left, x(i) - bandWidth / 2).toFixed(2)}" y="${top}" width="${(i === 0 || i === points.length - 1 ? bandWidth / 2 : bandWidth).toFixed(2)}" height="${height}" tabindex="0"><title>${e(p.date)} · 当日 ${e(p.count ?? 0)} 篇 · 阅读中位数 ${e(reviewNumber(p.reads_24h))} · CTR 中位数 ${e(reviewNumber(p.ctr_24h, "ctr"))}</title></rect>`).join("");
   return `<div class="review-chart"><div class="review-chart-legend"><span class="reads">${small ? "阅读" : "阅读中位数"}</span><span class="ctr">${small ? "CTR" : "CTR 中位数"}</span>${small ? "" : '<span class="review-note">独立纵轴 · 悬停或聚焦查看当日篇数</span>'}</div><svg viewBox="0 0 ${width} ${bottom + 36}" role="img" aria-label="阅读和 CTR 趋势，两条线分别按各自纵轴绘制"><line class="review-axis" x1="${left}" x2="${right}" y1="${bottom}" y2="${bottom}"/>${lines}${dots2}${hover}${labels4}</svg><div class="review-chart-scale"><span>阅读轴 0 – ${e(reviewNumber(max("reads_24h")))}</span><span>CTR 轴 0 – ${e(reviewNumber(max("ctr_24h"), "ctr"))}</span></div></div>`;
 }
-function articleReason(row, data3, account3) {
-  return (data3.reports || []).filter((report) => report.account === account3).map((report) => report.verdicts?.[row.id]).filter(Boolean).map((v) => typeof v === "object" ? v.reason : "").find(Boolean) || "";
+function articleReason(row, data2, account2) {
+  return (data2.reports || []).filter((report) => report.account === account2).map((report) => report.verdicts?.[row.id]).filter(Boolean).map((v) => typeof v === "object" ? v.reason : "").find(Boolean) || "";
 }
 function reasonPreview(value) {
   const chars = Array.from(firstSentence2(value));
   return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : chars.join("");
 }
-function healthRows(data3, account3) {
-  return (data3.accountHealth || []).filter((row) => row.account === account3).sort((a, b) => String(b.observed_on || "").localeCompare(String(
+function healthRows(data2, account2) {
+  return (data2.accountHealth || []).filter((row) => row.account === account2).sort((a, b) => String(b.observed_on || "").localeCompare(String(
     a.observed_on || ""
   )) || String(b.updated_at || "").localeCompare(String(a.updated_at || "")) || String(b.id || "").localeCompare(String(a.id || "")));
 }
@@ -27547,11 +26973,11 @@ function activeSection(vm2) {
   if (vm2.view === "playbook") return "rules";
   return "cockpit";
 }
-function v13Accounts(data3) {
-  const accounts = data3.benchmarkAccounts || [];
+function v13Accounts(data2) {
+  const accounts = data2.benchmarkAccounts || [];
   if (!accounts.length) return empty2("暂无对标账号");
-  const benchmarkArticles = data3.benchmarkArticles || [];
-  const ownArticles = data3.articles || [];
+  const benchmarkArticles = data2.benchmarkArticles || [];
+  const ownArticles = data2.articles || [];
   const accountBySampleId = new Map(benchmarkArticles.map((item) => [String(item.id), String(item.benchmark_account_id)]));
   const imitatedByAccount = /* @__PURE__ */ new Map();
   for (const article of ownArticles) {
@@ -27560,18 +26986,18 @@ function v13Accounts(data3) {
     if (ownerId) imitatedByAccount.set(ownerId, (imitatedByAccount.get(ownerId) || 0) + 1);
   }
   const totalImitations = [...imitatedByAccount.values()].reduce((sum, count3) => sum + count3, 0);
-  const topAccount = accounts.map((account3) => ({ name: account3.name || "未命名账号", count: imitatedByAccount.get(String(account3.id)) || 0 })).filter((item) => item.count > 0).sort((a, b) => b.count - a.count)[0] || null;
+  const topAccount = accounts.map((account2) => ({ name: account2.name || "未命名账号", count: imitatedByAccount.get(String(account2.id)) || 0 })).filter((item) => item.count > 0).sort((a, b) => b.count - a.count)[0] || null;
   const kpis = [
     `<article class="review-sub-kpi"><span>对标账号</span><strong>${e(reviewNumber(accounts.length))} 个</strong><small>当前账号参考库</small></article>`,
     `<article class="review-sub-kpi"><span>已仿写篇数</span><strong>${e(reviewNumber(totalImitations))} 篇</strong><small>已关联样本引用</small></article>`,
     topAccount ? `<article class="review-sub-kpi"><span>主力对标</span><strong>${e(topAccount.name)}</strong><small>仿写 ${e(reviewNumber(topAccount.count))} 篇</small></article>` : "",
     benchmarkArticles.length ? `<article class="review-sub-kpi"><span>已建档样本</span><strong>${e(reviewNumber(benchmarkArticles.length))} 篇</strong><small>爆文库可复用样本</small></article>` : ""
   ].filter(Boolean).join("");
-  const cards = accounts.map((account3) => {
-    const topic = String(account3.topic_focus || "").trim();
-    const rawPatterns = parseJson(account3.title_patterns, []);
+  const cards = accounts.map((account2) => {
+    const topic = String(account2.topic_focus || "").trim();
+    const rawPatterns = parseJson(account2.title_patterns, []);
     const patterns = Array.isArray(rawPatterns) ? rawPatterns.filter((item) => typeof item === "string" && item.trim()) : [];
-    const structure = String(account3.structure_notes_md || "").trim();
+    const structure = String(account2.structure_notes_md || "").trim();
     const structureParts = structure.includes("\n") ? [structure] : structure.split(/(?<=。)(?=\S)/u);
     const details = [
       topic ? `<section class="review-account-feature is-topic"><h4>选题方向</h4><div class="review-markdown">${renderReviewMarkdown(topic)}</div></section>` : "",
@@ -27579,15 +27005,15 @@ function v13Accounts(data3) {
       structure ? `<details class="review-account-feature review-account-more"><summary><h4>其他特点</h4></summary><div
         class="review-markdown">${structureParts.map((part) => renderReviewMarkdown(part)).join("")}</div></details>` : ""
     ].join("");
-    const profile = safeReviewUrl(account3.profile_url);
-    const name = e(account3.name || "未命名账号");
-    const fans = finiteNumber2(account3.fans);
-    const imitated = imitatedByAccount.get(String(account3.id)) || 0;
+    const profile = safeReviewUrl(account2.profile_url);
+    const name = e(account2.name || "未命名账号");
+    const fans = finiteNumber(account2.fans);
+    const imitated = imitatedByAccount.get(String(account2.id)) || 0;
     const pills = [
       fans !== null && fans > 0 ? `<span class="review-account-pill">${e(reviewNumber(fans))} 粉</span>` : "",
       imitated > 0 ? `<span class="review-account-pill is-hit">已仿写 ${e(reviewNumber(imitated))} 篇</span>` : ""
     ].filter(Boolean).join("");
-    const cadence = String(account3.posting_cadence || "").trim();
+    const cadence = String(account2.posting_cadence || "").trim();
     const cadenceHtml = cadence ? `<p class="review-account-cadence${/封号|停用/.test(cadence) ? " is-stopped" : ""}">${e(cadence)}</p>` : "";
     const link = profile ? `<a class="review-account-link" href="${e(profile)}" target="_blank" rel="noopener noreferrer">${name}</a>` : name;
     const pillRow = pills ? `<div class="review-account-pills">${pills}</div>` : "";
@@ -27596,14 +27022,14 @@ function v13Accounts(data3) {
   }).join("");
   return `<div class="review-benchmarks-panel"><div class="review-sub-kpis review-benchmarks-kpis">${kpis}</div><div class="review-benchmark-cards">${cards}</div></div>`;
 }
-function sectionBody(selected, data3, vm2, rows2) {
+function sectionBody(selected, data2, vm2, rows2) {
   if (vm2.waiting && REVIEW_BOOK_SECTIONS.includes(selected)) return reviewWaitBody(vm2);
-  if (selected === "articles") return articleListPanel(rows2, vm2, data3);
-  if (selected === "benchmarks") return v13Accounts(data3);
-  if (selected === "rules") return playbook(data3, vm2);
-  if (selected === "prompts") return promptPage(data3, vm2);
-  if (selected === "library") return renderBenchmarkLibrary(data3, vm2.account);
-  return overview(data3, vm2);
+  if (selected === "articles") return articleListPanel(rows2, vm2, data2);
+  if (selected === "benchmarks") return v13Accounts(data2);
+  if (selected === "rules") return playbook(data2, vm2);
+  if (selected === "prompts") return promptPage(data2, vm2);
+  if (selected === "library") return renderBenchmarkLibrary(data2, vm2.account);
+  return overview(data2, vm2);
 }
 function lastUpdated(rows2 = []) {
   let best = "";
@@ -27613,23 +27039,23 @@ function lastUpdated(rows2 = []) {
   }
   return best;
 }
-function sectionUpdated(data3, id2) {
-  return lastUpdated(SECTION_ROWS[id2]?.(data3) || []);
+function sectionUpdated(data2, id2) {
+  return lastUpdated(SECTION_ROWS[id2]?.(data2) || []);
 }
-function updatedLine(data3, selected) {
-  const times = REVIEW_SECTIONS.map(([id2, label2]) => [label2, sectionUpdated(data3, id2)]).filter(([, time4]) => time4);
+function updatedLine(data2, selected) {
+  const times = REVIEW_SECTIONS.map(([id2, label2]) => [label2, sectionUpdated(data2, id2)]).filter(([, time4]) => time4);
   if (!times.length) return "";
   const [label, time3] = times.reduce((a, b) => Date.parse(b[1]) > Date.parse(a[1]) ? b : a);
-  const own3 = sectionUpdated(data3, selected);
-  return `<p class="review-updated-line"><span>内容复盘最近更新 <time datetime="${e(time3)}">${e(reviewDateTime2(time3))}</time><span class="review-note">（${e(label)}）</span></span>` + (own3 ? `<span class="review-section-updated">本页最近更新 <time datetime="${e(own3)}">${e(reviewDateTime2(own3))}</time></span>` : "") + `<span class="review-note">北京时间</span></p>`;
+  const own3 = sectionUpdated(data2, selected);
+  return `<p class="review-updated-line"><span>内容复盘最近更新 <time datetime="${e(time3)}">${e(reviewDateTime(time3))}</time><span class="review-note">（${e(label)}）</span></span>` + (own3 ? `<span class="review-section-updated">本页最近更新 <time datetime="${e(own3)}">${e(reviewDateTime(own3))}</time></span>` : "") + `<span class="review-note">北京时间</span></p>`;
 }
-function archives(data3, vm2, rows2, override, archive = "", lead = "") {
+function archives(data2, vm2, rows2, override, archive = "", lead = "") {
   const selected = activeSection(vm2);
-  const body4 = override ?? sectionBody(selected, data3, vm2, rows2);
+  const body4 = override ?? sectionBody(selected, data2, vm2, rows2);
   const labelById = new Map(REVIEW_SECTIONS);
   const tabHtml = (id2) => `<button type="button" id="review-secondary-${id2}" role="tab" data-review-secondary="${id2}" aria-controls="review-secondary-panel" aria-selected="${selected === id2}" tabindex="${selected === id2 ? "0" : "-1"}">${e(labelById.get(id2) || id2)}</button>`;
   const groupsHtml = REVIEW_SECTION_GROUPS.flatMap(([, , ids]) => ids).map(tabHtml).join("");
-  return `<section class="review-secondary"><div class="review-secondary-bar">${lead}<div class="review-secondary-tabs" role="tablist" aria-label="内容复盘">${groupsHtml}</div>${archive}</div>${updatedLine(data3, selected)}<div class="review-secondary-panel" id="review-secondary-panel" role="tabpanel" aria-labelledby="review-secondary-${selected}">${body4}</div></section>`;
+  return `<section class="review-secondary"><div class="review-secondary-bar">${lead}<div class="review-secondary-tabs" role="tablist" aria-label="内容复盘">${groupsHtml}</div>${archive}</div>${updatedLine(data2, selected)}<div class="review-secondary-panel" id="review-secondary-panel" role="tabpanel" aria-labelledby="review-secondary-${selected}">${body4}</div></section>`;
 }
 function metricChange(label, current4, previous, prefix = "") {
   const delta2 = metricDelta(current4, previous);
@@ -27642,9 +27068,9 @@ function metricChange(label, current4, previous, prefix = "") {
 function statCard(label, body4, change3) {
   return `<article class="review-stat"><span>${label}</span>${body4}${change3}</article>`;
 }
-function overview(data3, vm2) {
+function overview(data2, vm2) {
   const range2 = ["this", "last", "30d"].includes(vm2.filters?.metricsRange) ? vm2.filters.metricsRange : "this";
-  const current4 = reviewOverviewMetrics(data3, { account: vm2.account, range: range2, now: vm2.now || (/* @__PURE__ */ new Date()).toISOString() });
+  const current4 = reviewOverviewMetrics(data2, { account: vm2.account, range: range2, now: vm2.now || (/* @__PURE__ */ new Date()).toISOString() });
   const noSample = range2 !== "last" && current4.observedCount === 0;
   const value = (formatted) => noSample ? '<strong class="review-stat-empty">数据未满24h</strong>' : `<strong>${e(formatted)}</strong>`;
   const earlier = current4.previous || {};
@@ -27666,24 +27092,24 @@ function overview(data3, vm2) {
     statCard("平均阅读时长", value(reviewDuration(current4.avgReadSeconds)), change3(current4.avgReadSeconds, earlier.avgReadSeconds)),
     statCard("平均阅读完成率", value(reviewNumber(current4.completion, "completion_rate")), change3(current4.completion, earlier.completion))
   ].join("");
-  return `<section class="review-overview-metrics" aria-label="文章指标"><div class="review-filters"><label>统计时间<select class="input" data-review-filter="metricsRange">${options2([["this", "本周"], ["last", "上周"], ["30d", "近30天"]], range2)}</select></label><button class="icon-btn plain review-inline-refresh" type="button" data-review-action="refresh" ${tipAttrs("刷新")}>${icon("refresh", 20)}</button></div><div class="review-stats">${cards}</div>${publishSummary}${renderCockpitTrends(data3, vm2, current4.window)}</section>` + weeklyLink(data3, vm2);
+  return `<section class="review-overview-metrics" aria-label="文章指标"><div class="review-filters"><label>统计时间<select class="input" data-review-filter="metricsRange">${options2([["this", "本周"], ["last", "上周"], ["30d", "近30天"]], range2)}</select></label><button class="icon-btn plain review-inline-refresh" type="button" data-review-action="refresh" ${tipAttrs("刷新")}>${icon("refresh", 20)}</button></div><div class="review-stats">${cards}</div>${publishSummary}${renderCockpitTrends(data2, vm2, current4.window)}</section>` + weeklyLink(data2, vm2);
 }
-function weeklyLink(data3, vm2) {
-  const [latest2] = weeklyReviews(data3.reports, vm2.account);
+function weeklyLink(data2, vm2) {
+  const [latest2] = weeklyReviews(data2.reports, vm2.account);
   if (!latest2) return "";
   const week2 = `${String(latest2.period_start || "").slice(5).replace("-", "月")}日–${String(latest2.period_end || "").slice(5).replace("-", "月")}日`;
   return `<p class="review-weekly-link"><a href="?page=ai-reports&amp;ai_tab=weekly&amp;account=${encodeURIComponent(vm2.account)}">看周复盘（${e(week2)}）→</a></p>`;
 }
-function articleListPanel(rows2, vm2, data3) {
+function articleListPanel(rows2, vm2, data2) {
   return `<section class="review-panel review-articles-panel" data-review-articles-expanded="true">
 <h2 class="review-articles-heading review-sr-only">文章列表</h2>
-<div id="review-article-library" class="review-article-library">${articleLibrary(rows2, vm2, data3)}</div></section>`;
+<div id="review-article-library" class="review-article-library">${articleLibrary(rows2, vm2, data2)}</div></section>`;
 }
-function articleLibrary(rows2, vm2, data3) {
+function articleLibrary(rows2, vm2, data2) {
   const unmatchedRows = rows2.filter((row) => reviewPublishState(row) === "unmatched");
   const flaggedItem = (row) => `<li><button type="button" class="review-title-button" data-review-article="${e(row.id)}" aria-haspopup="dialog">${publishBadge(row)} ${e(row.title || "未命名文章")}</button></li>`;
   const flagged = unmatchedRows.length ? `<details class="review-unmatched" data-review-keep-open="unmatched"><summary>未能对上 ${e(unmatchedRows.length)} 篇</summary><p>这些记录对不上草稿箱里的同一篇，没有计入发文、阅读和点击率。</p><ul>${unmatchedRows.map(flaggedItem).join("")}</ul></details>` : "";
-  return renderArticleList(rows2, vm2, data3.snapshots, flagged, tag);
+  return renderArticleList(rows2, vm2, data2.snapshots, flagged, tag);
 }
 function evidence(value) {
   if (value === null || value === void 0 || value === "") return "—";
@@ -27693,7 +27119,7 @@ function evidence(value) {
   const key = value.metric, label = labels4[key] || key;
   return `命中 ${reviewNumber(value.n_with)} 篇，${label} ${reviewNumber(value.with_median, key)}；未命中 ${reviewNumber(value.n_without)} 篇，${label} ${reviewNumber(value.without_median, key)}`;
 }
-function ruleCard2(rule, index = "", historical = false) {
+function ruleCard(rule, index = "", historical = false) {
   const attributes = historical ? "" : ` id="review-rule-${e(encodeURIComponent(rule.rule_id))}" tabindex="-1"`;
   return `<article class="review-rule"${attributes}>
     <div class="review-rule-head"><span class="review-rule-id">${e(rule.rule_id || index)}</span></div>
@@ -27710,7 +27136,7 @@ function articleRules(row) {
   const resolved = row.applied_rules || [];
   const known3 = new Set(resolved.map((rule) => String(rule.rule_id)));
   const missing4 = ids.filter((id2) => !known3.has(String(id2)));
-  return `<p class="review-note">已记录 ${ids.length} 条命中规则。</p>${resolved.length ? `<div class="review-rule-list">${resolved.map((rule, i) => ruleCard2(
+  return `<p class="review-note">已记录 ${ids.length} 条命中规则。</p>${resolved.length ? `<div class="review-rule-list">${resolved.map((rule, i) => ruleCard(
     rule,
     i,
     true
@@ -27761,14 +27187,14 @@ function renderRuleBook(book2, scope) {
     ${chips2}${intro}${groups}${other}</section>`;
 }
 function ruleBookTimes(book2) {
-  const since = reviewDateTime2(book2.created_at) || day8(book2.published_on) || "—", updated = reviewDateTime2(book2.updated_at || book2.created_at);
+  const since = reviewDateTime(book2.created_at) || day7(book2.published_on) || "—", updated = reviewDateTime(book2.updated_at || book2.created_at);
   return `<span class="review-note review-rule-meta-pill">生效 ${e(since)}</span>` + (updated ? `<span class="review-note review-rule-meta-pill">最后更新 ${e(updated)}</span>` : "");
 }
-function promptPage(data3, vm2) {
-  return renderPromptPage(data3, vm2);
+function promptPage(data2, vm2) {
+  return renderPromptPage(data2, vm2);
 }
-function playbook(data3, vm2) {
-  const books = currentPlaybooks(data3.playbooks, vm2.account);
+function playbook(data2, vm2) {
+  const books = currentPlaybooks(data2.playbooks, vm2.account);
   const layers = applicableScopes(vm2.account).map((scope) => {
     const matches3 = books.filter((book2) => book2.rules.some((rule) => scopeOf(rule.scope ?? book2.account) === scope) || scopeOf(book2.account) === scope);
     if (!matches3.length) return "";
@@ -27791,46 +27217,46 @@ function legacyArticleRecord(row) {
   const values = fields4.filter(([key]) => row[key] != null && String(row[key]).trim());
   return values.length ? `<details class="review-article-legacy"><summary>旧记录</summary><dl>${values.map(([key, label]) => `<div><dt>${label}</dt><dd>${e(row[key])}</dd></div>`).join("")}</dl></details>` : "";
 }
-function drawer(data3, rows2, vm2) {
+function drawer(data2, rows2, vm2) {
   if (!vm2.article) return "";
   const row = rows2.find((r) => String(r.id) === String(vm2.article));
   const close = '<button class="btn text review-drawer-close" type="button" data-review-action="close-article" aria-label="关闭文章详情">关闭 <span aria-hidden="true">×</span></button>';
   if (!row) return `<div class="review-drawer-overlay"><aside class="review-drawer" role="dialog" aria-modal="true" aria-labelledby="review-detail-title" tabindex="-1">${close}<h2 id="review-detail-title">未找到文章</h2><p>文章可能已移除或不属于当前账号。</p></aside></div>`;
   const basis = verdictBasis(row);
   const originalTitle = row.original_draft_title && row.original_draft_title !== row.title ? `<p class="review-note"><strong>原稿标题</strong> ${e(row.original_draft_title)}</p>` : "";
-  return `<div class="review-drawer-overlay"><button class="review-drawer-backdrop" type="button" data-review-action="close-article" tabindex="-1" aria-label="关闭文章详情"></button><aside class="review-drawer" role="dialog" aria-modal="true" aria-labelledby="review-detail-title" tabindex="-1"><div class="review-drawer-header"><span class="review-note">文章详情</span>${close}</div><div class="review-detail-heading"><span class="review-note">${publishBadge(row)} ${e(reviewPublishState(row) === "pending" ? reviewDateTime2(row.draft_saved_at || row.created_at) || "入草稿时间未提供" : reviewDateTime2(row.published_at) || "发布时间未提供")} · 上海时间</span><h2 id="review-detail-title">${e(row.title || "未命名文章")}</h2>${originalTitle}${reviewPublishState(row) === "pending" ? '<p class="review-note">这篇还在草稿箱，阅读和点击率不计入统计。发布后会更新这一行。</p>' : reviewPublishState(row) === "unmatched" ? '<p class="review-unmatched-note">这篇没能对上草稿箱里的同一篇，没有计入发文、阅读和点击率。</p>' : ""}<div class="review-detail-links">${tag(row.verdict)}${external(row.url, "查看原文 ↗")}</div></div>${renderTrafficCard(data3.snapshots, row.id)}` + (basis ? `<p class="review-verdict-basis"><strong>判定依据</strong> ${e(basis)}</p>` : "") + renderDetailPatterns(row, vm2.tags) + renderImitation(row, data3, vm2.account) + renderArticleRemarks(row, data3.notes) + legacyArticleRecord(row) + "</aside></div>";
+  return `<div class="review-drawer-overlay"><button class="review-drawer-backdrop" type="button" data-review-action="close-article" tabindex="-1" aria-label="关闭文章详情"></button><aside class="review-drawer" role="dialog" aria-modal="true" aria-labelledby="review-detail-title" tabindex="-1"><div class="review-drawer-header"><span class="review-note">文章详情</span>${close}</div><div class="review-detail-heading"><span class="review-note">${publishBadge(row)} ${e(reviewPublishState(row) === "pending" ? reviewDateTime(row.draft_saved_at || row.created_at) || "入草稿时间未提供" : reviewDateTime(row.published_at) || "发布时间未提供")} · 上海时间</span><h2 id="review-detail-title">${e(row.title || "未命名文章")}</h2>${originalTitle}${reviewPublishState(row) === "pending" ? '<p class="review-note">这篇还在草稿箱，阅读和点击率不计入统计。发布后会更新这一行。</p>' : reviewPublishState(row) === "unmatched" ? '<p class="review-unmatched-note">这篇没能对上草稿箱里的同一篇，没有计入发文、阅读和点击率。</p>' : ""}<div class="review-detail-links">${tag(row.verdict)}${external(row.url, "查看原文 ↗")}</div></div>${renderTrafficCard(data2.snapshots, row.id)}` + (basis ? `<p class="review-verdict-basis"><strong>判定依据</strong> ${e(basis)}</p>` : "") + renderDetailPatterns(row, vm2.tags) + renderImitation(row, data2, vm2.account) + renderArticleRemarks(row, data2.notes) + legacyArticleRecord(row) + "</aside></div>";
 }
-function reviewAccountTabs(account3 = "V字") {
-  const names = REVIEW_ACCOUNTS.includes(account3) ? REVIEW_ACCOUNTS : [...REVIEW_ACCOUNTS, account3];
-  return `<div class="page-tabs segmented review-account-tabs" role="group" aria-label="账号">${names.map((name) => `<button class="btn" type="button" data-review-account="${e(name)}" aria-pressed="${name === account3}">${e(name)}</button>`).join("")}</div>`;
+function reviewAccountTabs(account2 = "V字") {
+  const names = REVIEW_ACCOUNTS.includes(account2) ? REVIEW_ACCOUNTS : [...REVIEW_ACCOUNTS, account2];
+  return `<div class="page-tabs segmented review-account-tabs" role="group" aria-label="账号">${names.map((name) => `<button class="btn" type="button" data-review-account="${e(name)}" aria-pressed="${name === account2}">${e(name)}</button>`).join("")}</div>`;
 }
-function renderContentReview(account3 = "V字") {
-  return '<section id="content-review" class="content-review" aria-label="内容复盘">' + reviewAccountTabs(account3) + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取内容复盘…</p></section>';
+function renderContentReview(account2 = "V字") {
+  return '<section id="content-review" class="content-review" aria-label="内容复盘">' + reviewAccountTabs(account2) + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取内容复盘…</p></section>';
 }
-function scopedReviewData(data3, account3) {
-  const result = { ...data3 };
-  for (const key of ["articles", "reports", "benchmarkAccounts", "notes", "accountHealth"]) result[key] = (data3[key] || []).filter((row) => row.account === account3);
-  result.playbooks = currentPlaybooks(data3.playbooks, account3);
-  result.prompts = currentPrompts(data3.prompts, account3);
+function scopedReviewData(data2, account2) {
+  const result = { ...data2 };
+  for (const key of ["articles", "reports", "benchmarkAccounts", "notes", "accountHealth"]) result[key] = (data2[key] || []).filter((row) => row.account === account2);
+  result.playbooks = currentPlaybooks(data2.playbooks, account2);
+  result.prompts = currentPrompts(data2.prompts, account2);
   const benchmarkIds = new Set(result.benchmarkAccounts.map((row) => String(row.id)));
-  result.benchmarkArticles = (data3.benchmarkArticles || []).filter((row) => benchmarkIds.has(String(row.benchmark_account_id)) && (row.account == null || row.account === account3));
+  result.benchmarkArticles = (data2.benchmarkArticles || []).filter((row) => benchmarkIds.has(String(row.benchmark_account_id)) && (row.account == null || row.account === account2));
   const ids = new Set(result.articles.map((row) => String(row.id)));
-  result.snapshots = (data3.snapshots || []).filter((row) => ids.has(String(row.article_id)));
+  result.snapshots = (data2.snapshots || []).filter((row) => ids.has(String(row.article_id)));
   return result;
 }
-function renderContentReviewContent(data3, vm2) {
-  data3 = scopedReviewData(data3, vm2.account);
+function renderContentReviewContent(data2, vm2) {
+  data2 = scopedReviewData(data2, vm2.account);
   const archive = "";
   const tabs = reviewAccountTabs(vm2.account);
   if (vm2.loading) return tabs + '<p class="review-status hdy-wait" role="status" aria-live="polite">正在读取完整数据…</p>';
   if (vm2.error) return tabs + `<div class="review-empty" role="alert"><strong>内容复盘读取失败</strong><p>${e(vm2.error)}</p><button class="btn" type="button" data-review-action="refresh">重新读取</button></div>`;
-  const rows2 = enrichArticles(data3, { account: vm2.account });
-  const hasData = ["articles", "snapshots", "reports", "playbooks", "benchmarkAccounts", "benchmarkArticles", "notes", "prompts"].some((key) => (data3[key] || []).length);
+  const rows2 = enrichArticles(data2, { account: vm2.account });
+  const hasData = ["articles", "snapshots", "reports", "playbooks", "benchmarkAccounts", "benchmarkArticles", "notes", "prompts"].some((key) => (data2[key] || []).length);
   const selected = activeSection(vm2);
   const quiet = !hasData && !["articles", "trends"].includes(selected);
-  const body4 = archives(data3, vm2, rows2, !hasData && vm2.waiting ? reviewWaitBody(vm2) : quiet ? empty2("暂无内容复盘数据") + `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("刷新")}>${icon("refresh", 20)}</button>` : void 0, archive, tabs);
+  const body4 = archives(data2, vm2, rows2, !hasData && vm2.waiting ? reviewWaitBody(vm2) : quiet ? empty2("暂无内容复盘数据") + `<button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("刷新")}>${icon("refresh", 20)}</button>` : void 0, archive, tabs);
   const stale = vm2.stale ? `<p class="review-stale" role="alert">没刷新成功，先显示刚才读到的 <button class="icon-btn" type="button" data-review-action="refresh" ${tipAttrs("重新读取")}>${icon("refresh", 18)}</button></p>` : "";
-  return `<div class="review-body"${vm2.article ? " inert" : ""}>${stale}${body4}</div>${drawer(data3, rows2, vm2)}`;
+  return `<div class="review-body"${vm2.article ? " inert" : ""}>${stale}${body4}</div>${drawer(data2, rows2, vm2)}`;
 }
 var REVIEW_VIEWS, percentageKeys2, empty2, panel, options2, firstSentence2, REVIEW_SECTIONS, REVIEW_SECTION_GROUPS, REVIEW_BOOK_SECTIONS, reviewWaitBody, SECTION_ROWS, sections, statuses2, v13RuleGroups, byLastUpdate, REVIEW_ACCOUNTS;
 var init_content_review = __esm({
@@ -27882,8 +27308,8 @@ var init_content_review = __esm({
 // web/ai-key-settings.mjs
 function contents() {
   const rows2 = keys.map((k, i) => `<li><strong>${e(types2[k.type])}</strong> · ${e(k.note)} <small>•••• ${e(k.last4)}</small>
-    <div>${button2("上移", "up", k.id, i === 0)} ${button2("下移", "down", k.id, i === keys.length - 1)}
-    ${button2("替换", "replace", k.id)} ${button2("删除", "delete", k.id)}</div></li>`).join("");
+    <div>${button("上移", "up", k.id, i === 0)} ${button("下移", "down", k.id, i === keys.length - 1)}
+    ${button("替换", "replace", k.id)} ${button("删除", "delete", k.id)}</div></li>`).join("");
   return `<h2>AI 钥匙</h2><p class="muted">从上往下用，没额度换下一把。</p>
     ${rows2 ? `<ol>${rows2}</ol>` : loaded ? `<p>${serverDefault ? "正在使用服务器内置 OpenAI 钥匙" : "还没有添加钥匙"}</p>` : ""}
     <form id="ai-key-form" autocomplete="off"><label>类型<select class="input" name="type">
@@ -27894,38 +27320,38 @@ function contents() {
     <label>钥匙<input class="input" type="password" name="key" autocomplete="new-password" required></label>
     <button class="btn primary">添加钥匙</button></form><small role="status">${e(message)}</small>`;
 }
-function paint4() {
+function paint3() {
   const node4 = document.querySelector("#ai-key-settings");
   if (node4) node4.innerHTML = contents();
 }
-function update(data3) {
-  keys = data3.keys;
-  serverDefault = data3.serverDefaultOpenAi;
+function update(data2) {
+  keys = data2.keys;
+  serverDefault = data2.serverDefaultOpenAi;
   loaded = true;
-  paint4();
+  paint3();
 }
 async function loadKeyList() {
   try {
     update(await apiNetwork("/ai-keys"));
   } catch (error2) {
     message = error2.message;
-    paint4();
+    paint3();
   }
 }
 async function saveAiKey(route2, body4) {
-  if (busy3) return;
-  busy3 = true;
+  if (busy2) return;
+  busy2 = true;
   try {
-    const data3 = await apiNetwork("/ai-keys/" + route2, { method: "POST", body: body4 });
+    const data2 = await apiNetwork("/ai-keys/" + route2, { method: "POST", body: body4 });
     message = "已保存";
-    update(data3);
+    update(data2);
     void settingsChanged();
   } catch (error2) {
     message = error2.message;
     const status = document.querySelector("#ai-key-settings [role=status]");
     if (status) status.textContent = message;
   } finally {
-    busy3 = false;
+    busy2 = false;
   }
 }
 function registerKeySettings(onChanged) {
@@ -27958,7 +27384,7 @@ function registerKeySettings(onChanged) {
     } else void saveAiKey("move", { id: id2, direction: action === "up" ? -1 : 1 });
   });
 }
-var types2, settingsChanged, keys, serverDefault, loaded, message, busy3, button2, aiKeyPanel;
+var types2, settingsChanged, keys, serverDefault, loaded, message, busy2, button, aiKeyPanel;
 var init_ai_key_settings = __esm({
   "web/ai-key-settings.mjs"() {
     init_api();
@@ -27966,14 +27392,542 @@ var init_ai_key_settings = __esm({
     types2 = { openai: "OpenAI", gemini: "Gemini", compatible: "OpenAI 兼容" };
     settingsChanged = () => {
     };
-    keys = [], serverDefault = false, loaded = false, message = "", busy3 = false;
-    button2 = (label, action, id2, disabled = false) => `<button type="button" class="btn small" data-key-action="${action}" data-id="${e(id2)}" ${disabled ? "disabled" : ""}>${label}</button>`;
+    keys = [], serverDefault = false, loaded = false, message = "", busy2 = false;
+    button = (label, action, id2, disabled = false) => `<button type="button" class="btn small" data-key-action="${action}" data-id="${e(id2)}" ${disabled ? "disabled" : ""}>${label}</button>`;
     aiKeyPanel = () => `<section class="ai-settings" id="ai-key-settings">${contents()}</section>`;
   }
 });
 
+// shared/review-experiments.mjs
+function experimentEvidence(ruleId, rows2 = []) {
+  const using = rows2.filter((row) => (row.applied_rule_ids || []).includes(ruleId));
+  const first = using.map((row) => day9(row.published_at)).filter(Boolean).sort()[0] || null;
+  const withRows = using.filter(measured);
+  const others = first ? rows2.filter((row) => !(row.applied_rule_ids || []).includes(ruleId) && measured(row) && day9(row.published_at) >= first) : [];
+  return {
+    rule_id: ruleId,
+    first_day: first,
+    tagged: using.length,
+    n_with: withRows.length,
+    n_without: others.length,
+    reads_with: mid(withRows.map((row) => row.reads_24h)),
+    reads_without: mid(others.map((row) => row.reads_24h)),
+    ctr_with: mid(withRows.map((row) => row.ctr_24h)),
+    ctr_without: mid(others.map((row) => row.ctr_24h)),
+    hits_with: withRows.filter((row) => row.verdict === "爆").length,
+    needed: EXPERIMENT_SAMPLES,
+    ready: withRows.length >= EXPERIMENT_SAMPLES
+  };
+}
+function experiments(playbooks = [], rows2 = [], { explicit = null } = {}) {
+  const rules2 = [];
+  for (const book2 of playbooks) for (const rule of book2.rules || []) {
+    if (!rule || typeof rule.rule_id !== "string" || rule.overriddenByScope) continue;
+    const proposed = explicit ? (explicit[book2.id] || []).includes(rule.rule_id) && (rule.status ?? "candidate") === "candidate" : rule.status === "candidate";
+    if (rule.status !== "trial" && !proposed) continue;
+    rules2.push({
+      ...rule,
+      status: rule.status === "trial" ? "trial" : "candidate",
+      live: experimentEvidence(rule.rule_id, rows2),
+      playbook: { id: book2.id, account: book2.account, version: book2.version, content_hash: book2.content_hash }
+    });
+  }
+  return rules2;
+}
+function splitPattern(label) {
+  const text = String(label ?? "").trim(), match = /^([A-Za-z]{1,3}\d{1,3})[\s·:：.、-]+(\S[\s\S]*)$/.exec(text);
+  return match ? { code: match[1], name: match[2].trim() } : { code: "", name: text };
+}
+function patternStats(rows2 = [], labels4 = {}) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const row of rows2) {
+    const label = row.title_pattern || labels4[row.id];
+    if (!label || !measured(row)) continue;
+    const { code, name } = splitPattern(label);
+    if (!groups.has(name)) groups.set(name, { code: "", items: [] });
+    const group = groups.get(name);
+    group.items.push(row);
+    group.code ||= code;
+  }
+  for (const [name, group] of [...groups]) {
+    const full = name.length >= 8 && [...groups.keys()].filter((other) => other !== name && other.startsWith(name));
+    if (!full || full.length !== 1) continue;
+    const target = groups.get(full[0]);
+    target.items.push(...group.items);
+    target.code ||= group.code;
+    groups.delete(name);
+  }
+  return [...groups.entries()].map(([pattern, { code, items }]) => ({
+    pattern,
+    code,
+    count: items.length,
+    reads: mid(items.map((row) => row.reads_24h)),
+    ctr: mid(items.map((row) => row.ctr_24h)),
+    hits: items.filter((row) => row.verdict === "爆").length,
+    articles: [...items].sort((x, y) => y.reads_24h - x.reads_24h).map((row) => ({ id: row.id, title: row.title || "", reads: row.reads_24h, verdict: row.verdict || "" }))
+  })).sort((x, y) => y.count - x.count || (y.reads ?? 0) - (x.reads ?? 0));
+}
+function weeklyPeriod(today2) {
+  const at = /* @__PURE__ */ new Date(today2 + "T00:00:00Z"), weekday3 = at.getUTCDay();
+  let back = (weekday3 - 5 + 7) % 7;
+  if (back < 2) back += 7;
+  const end = new Date(at.getTime() - back * 864e5), start = new Date(end.getTime() - 6 * 864e5);
+  return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
+}
+function ruleShortName(text, max = 22) {
+  const line = String(text ?? "").split("\n").map((part) => part.replace(/[*_`#>]/g, "").replace(/^[\s\-·•\d.、)）]+/, "").trim()).find(Boolean) || "";
+  const sentence = line.split(/[。；;！!？?]/)[0].trim();
+  return sentence.length > max ? sentence.slice(0, max) + "…" : sentence;
+}
+function ruleNames(playbooks = []) {
+  const names = /* @__PURE__ */ new Map();
+  for (const book2 of playbooks) for (const rule of book2.rules || []) {
+    if (!rule || typeof rule.rule_id !== "string" || names.has(rule.rule_id)) continue;
+    const name = ruleShortName(rule.text);
+    if (name && name !== rule.rule_id) names.set(rule.rule_id, name);
+  }
+  return names;
+}
+var EXPERIMENT_SAMPLES, RULE_STATUS_LABELS, measured, mid, namedPattern;
+var init_review_experiments = __esm({
+  "shared/review-experiments.mjs"() {
+    init_review_analytics();
+    EXPERIMENT_SAMPLES = 6;
+    RULE_STATUS_LABELS = { candidate: "待确认", trial: "试验中", kept: "已采纳", dropped: "已放弃", hold: "暂缓" };
+    measured = (row) => row.reads_24h !== null && row.reads_24h !== void 0;
+    mid = (values) => {
+      const known3 = values.filter((value) => value !== null && value !== void 0);
+      return known3.length ? median(known3) : null;
+    };
+    namedPattern = (pattern, names) => names?.has(pattern) ? `${names.get(pattern)}（${pattern}）` : pattern;
+  }
+});
+
+// web/pages/review-ai.mjs
+function namesOf(data2) {
+  const books = data2?.playbooks;
+  if (!Array.isArray(books)) return /* @__PURE__ */ new Map();
+  if (!nameCache.has(books)) nameCache.set(books, ruleNames(books));
+  return nameCache.get(books);
+}
+function patternHtml(pattern, names) {
+  return names.has(pattern) ? `${e(names.get(pattern))} <small class="review-pattern-code">${e(pattern)}</small>` : e(pattern);
+}
+function onceOptions(ai2, feature) {
+  if (ai2?.options !== feature) return "";
+  const models = ai2.models?.length ? ai2.models : [];
+  return `<div class="review-ai-once" role="group" aria-label="仅这一次的模型和强度"><label>模型<select class="input" data-ai-once="model">
+    <option value="">按设置</option>${models.map((id2) => `<option value="${e(id2)}"${ai2.once?.model === id2 ? " selected" : ""}>${e(id2)}</option>`).join("")}</select></label>
+    <label>强度<select class="input" data-ai-once="effort"><option value="">按设置</option>${AI_EFFORT_LABELS.slice(1).map(([id2, label]) => `<option value="${id2}"${ai2.once?.effort === id2 ? " selected" : ""}>${label}</option>`).join("")}</select></label>
+    <span class="review-note">${ai2.modelsError ? e(ai2.modelsError) : models.length ? "只对这一次生效" : "正在读取模型列表…"}</span></div>`;
+}
+function runControls(ai2, feature, label) {
+  const working = busy3(ai2, feature);
+  return `<div class="review-ai-run">${button2(
+    working ? "正在生成…" : label,
+    "run",
+    `data-ai-feature="${feature}"${working || ai2?.busy ? " disabled" : ""}`,
+    "btn small primary"
+  )}
+    ${button2("⚙", "options", `data-ai-feature="${feature}" aria-label="这一次用别的模型或强度" aria-expanded="${ai2?.options === feature}"`, "btn small review-ai-gear")}
+    ${onceOptions(ai2, feature)}</div>`;
+}
+function notice(ai2, feature) {
+  const message2 = ai2?.messages?.[feature];
+  return message2 ? `<p class="review-ai-message${message2.error ? " is-error" : ""}" role="${message2.error ? "alert" : "status"}">${e(message2.text)}</p>` : "";
+}
+function unavailable(ai2) {
+  if (!ai2 || ai2.status === "loading") return '<p class="review-note hdy-wait" role="status">正在读取 AI 结果…</p>';
+  if (ai2.status === "error") return `<p class="review-ai-message is-error" role="alert">${e(ai2.error || "AI 结果读取失败")} ${button2("重试", "reload")}</p>`;
+  if (!ai2.data?.configured) return '<p class="review-note">服务器还没有配置 API 密钥和默认模型，AI 功能暂不可用。</p>';
+  return "";
+}
+function evidenceLine(live4) {
+  if (!live4.n_with) return live4.tagged ? `已有 ${live4.tagged} 篇用了这条，数据还没满 24 小时。` : "还没有文章标明用了这条。";
+  const compare3 = live4.n_without ? `；同期没用的 ${live4.n_without} 篇：阅读 ${reads2(live4.reads_without)}，点击率 ${rate2(live4.ctr_without)}` : "";
+  return `用了的 ${live4.n_with} 篇：阅读中位数 ${reads2(live4.reads_with)}，点击率 ${rate2(live4.ctr_with)}${compare3}。`;
+}
+function ruleCard2(rule, ai2) {
+  const working = ai2?.busy === "rule:" + rule.rule_id, canWrite = Boolean(rule.playbook.content_hash);
+  const attrs = `data-rule-id="${e(rule.rule_id)}" data-playbook-id="${e(rule.playbook.id)}"${working || ai2?.busy || !canWrite ? " disabled" : ""}`;
+  const trial = rule.status === "trial", live4 = rule.live;
+  const actions2 = trial ? `${button2("采纳", "rule-status", `data-status="kept" ${attrs}`, "btn small primary")}
+      ${button2("放弃", "rule-status", `data-status="dropped" ${attrs}`)}${live4.ready ? "" : '<span class="review-note">样本还少，建议先继续观察</span>'}` : `${button2("同意试验", "rule-status", `data-status="trial" ${attrs}`, "btn small primary")}${button2("不采纳", "rule-status", `data-status="dropped" ${attrs}`)}`;
+  const progress = trial ? `<div class="review-exp-progress"><span class="review-exp-bar"><i class="review-exp-fill review-exp-fill-${Math.min(
+    6,
+    live4.n_with
+  )}"></i></span>
+      <strong>${live4.n_with}/${live4.needed} 篇</strong>${live4.ready ? '<span class="review-exp-ready">可以下结论</span>' : ""}</div>
+      <p class="review-exp-evidence">${e(evidenceLine(live4))}</p>` : "";
+  return `<article class="review-exp-card${trial ? " is-trial" : ""}"><p class="review-exp-text">${e(rule.text || rule.rule_id)}</p>${progress}
+    <div class="review-exp-actions">${actions2}</div><span
+      class="review-exp-id">${e(rule.rule_id)} · ${e(rule.playbook.account)} v${e(rule.playbook.version)}</span></article>`;
+}
+function renderExperiments(data2, vm2, { compact: compact2 = false } = {}) {
+  const ai2 = vm2.ai, rows2 = enrichArticles(data2, { account: vm2.account });
+  const rules2 = experiments(data2.playbooks, rows2, { explicit: ai2?.data?.candidates || {} });
+  const waiting2 = rules2.filter((rule) => rule.status === "candidate").slice(0, 8), running = rules2.filter((rule) => rule.status === "trial");
+  if (compact2 && !waiting2.length && !running.length) return "";
+  const message2 = ai2?.messages?.rules;
+  const group = (title, hint2, items, none) => `<div class="review-exp-group"><h3>${title} <small>${items.length} 条</small></h3>${items.length ? `<p class="review-note">${hint2}</p><div class="review-exp-list">${items.map((rule) => ruleCard2(
+    rule,
+    ai2
+  )).join("")}</div>` : `<p class="review-note">${none}</p>`}</div>`;
+  return `<section class="review-exp" aria-label="小改试验"><div class="review-exp-head"><h2>小改试验</h2></div>
+    ${message2 ? `<p class="review-ai-message${message2.error ? " is-error" : ""}" role="${message2.error ? "alert" : "status"}">${e(message2.text)}</p>` : ""}
+    ${group("待你确认", "同意后进入试验；之后的文章标明用了它，数据会自动对比。", waiting2, ai2?.status === "ready" ? "没有新的小改建议。" : "正在读取…")}
+    ${group("进行中的试验", `每条攒够 ${running[0]?.live.needed ?? 6} 篇有数据的文章再下结论；阅读取发布后约 24 小时。`, running, "没有进行中的试验。")}</section>`;
+}
+function weeklySection(vm2) {
+  const ai2 = vm2.ai;
+  if (!ai2 || ai2.status === "loading") return '<p class="review-note hdy-wait">正在读取历史周报…</p>';
+  if (ai2.status === "error") return `<p class="review-ai-message is-error" role="alert">${e(ai2.error || "历史周报读取失败")} ${button2("重试", "reload")}</p>`;
+  const reports = ai2.data?.weekly || [];
+  const body4 = (report) => `<div class="review-markdown review-weekly-body">${renderReviewMarkdown(report.summary_md || "")}</div>
+    <p class="review-note">${e(report.period_start)} 至 ${e(report.period_end)} · ${e(report.model || "")}${report.effort ? " · 强度" + e(AI_EFFORT_LABELS.find(([id2]) => id2 === report.effort)?.[1] || "") : ""}</p>`;
+  return `<details class="review-ai-block review-weekly-old"><summary>历史周报</summary>${reports.length ? reports.map((report) => `<details
+      class="review-weekly-old"><summary>${e(report.period_start)} 至 ${e(report.period_end)}</summary>${body4(report)}</details>`).join("") : '<p class="review-note">暂无历史周报。</p>'}</details>`;
+}
+function patternSection(data2, vm2) {
+  const ai2 = vm2.ai, gate = unavailable(ai2), rows2 = enrichArticles(data2, { account: vm2.account });
+  const labels4 = ai2?.data?.titles || {}, stats2 = patternStats(rows2, labels4), pending = ai2?.data?.pending?.titles || 0, names = namesOf(data2);
+  const article = (item) => `<li><a class="review-title-button" href="?${e(new URLSearchParams({
+    page: "review",
+    account: vm2.account,
+    review_section: "articles",
+    review_article: item.id
+  }))}">${e(item.title || "未命名文章")}</a>
+    <span class="review-note">阅读 ${e(reads2(item.reads))}${item.verdict ? " · " + e(item.verdict) : ""}</span></li>`;
+  const block = (item) => {
+    const best = item.articles[0], few = item.count < 3;
+    const code = item.code && !names.has(item.pattern);
+    return `<details class="review-pattern-item"><summary><span class="review-pattern-name">${patternHtml(item.pattern, names)}${code ? ` <small class="review-pattern-code">${e(item.code)}</small>` : ""}${few ? ' <small class="review-pattern-code">样本少</small>' : ""}</span>
+      <span class="review-pattern-figures"><span><b>${item.count}</b> 篇</span><span>阅读中位数 <b>${e(reads2(item.reads))}</b></span>
+      <span>点击率 <b>${e(rate2(item.ctr))}</b></span><span>爆款 <b>${item.hits}</b></span></span>
+      <span class="review-pattern-example">例：${e(best?.title || "未命名文章")}<span class="review-note">（阅读 ${e(reads2(best?.reads))}）</span></span></summary>
+      <ul class="review-pattern-articles">${item.articles.map(article).join("")}</ul></details>`;
+  };
+  const table2 = stats2.length ? `<div class="review-pattern-list">${stats2.map(block).join("")}</div>
+    <p class="review-note">每个套路下面的“例”是其中阅读最高的一篇，点开可以看全部文章。只统计有 24 小时数据的文章；少于 3 篇的套路仅供参考。</p>` : '<p class="review-note">还没有归类好的标题。</p>';
+  return `<section class="review-ai-block" aria-label="标题套路"><div class="review-ai-head"><h2>标题套路</h2>
+    <span class="review-note">${pending ? `${pending} 篇还没归类` : "全部已归类"}</span></div>
+    ${gate || (pending ? runControls(ai2, "titles", `归类 ${Math.min(pending, 60)} 篇`) : "")}${notice(ai2, "titles")}${table2}</section>`;
+}
+function renderReportReview(data2, vm2) {
+  return `<div class="review-weekly-page">${weeklySection(vm2)}</div>`;
+}
+function benchmarkAiBar(vm2) {
+  const ai2 = vm2.ai, gate = unavailable(ai2), pending = ai2?.data?.pending?.benchmarks || 0;
+  return `<div class="review-ai-block review-ai-bar"><div class="review-ai-head"><h2>爆文拆解</h2>
+    <span class="review-note">${gate ? "" : pending ? `${pending} 篇未拆解` : "全部已拆解"}</span></div>
+    ${gate || (pending ? runControls(ai2, "benchmarks", `拆解 ${Math.min(pending, 30)} 篇`) : "")}${notice(ai2, "benchmarks")}</div>`;
+}
+function renderBenchmarkBreakdown(data2, vm2) {
+  const notes2 = vm2.ai?.data?.benchmarks || {}, accounts = new Map((data2.benchmarkAccounts || []).map((item) => [String(item.id), item.name]));
+  const used = new Set((data2.articles || []).map((row) => row.reference_article_id).filter(Boolean).map(String));
+  const items = (data2.benchmarkArticles || []).filter((item) => notes2[item.id]).sort((a, b) => (b.reads ?? 0) - (a.reads ?? 0)).slice(0, 30);
+  const safe = (value) => {
+    try {
+      const url = new URL(String(value));
+      return ["http:", "https:"].includes(url.protocol) ? url.href : "";
+    } catch {
+      return "";
+    }
+  };
+  const list2 = items.map((item) => {
+    const url = safe(item.url), title = e(item.title || "未命名文章");
+    return `<li class="review-breakdown-item"><div class="review-breakdown-title">${url ? `<a href="${e(url)}" target="_blank"
+      rel="noopener noreferrer">${title}</a>` : title}
+      <span class="review-note">${e(accounts.get(String(item.benchmark_account_id)) || "")} · 阅读 ${e(reads2(item.reads))}${used.has(String(item.id)) ? " · 已仿写" : ""}</span></div>
+      ${benchmarkAiNote(vm2, item.id)}</li>`;
+  }).join("");
+  return `${benchmarkAiBar(vm2)}${list2 ? `<ul class="review-breakdown-list">${list2}</ul>` : ""}`;
+}
+function benchmarkAiNote(vm2, id2) {
+  const note = vm2.ai?.data?.benchmarks?.[id2];
+  if (!note) return "";
+  const part = (label, value) => value ? `<span><b>${label}</b>${e(value)}</span>` : "";
+  return `<div class="review-ai-note">${part("套路", note.pattern)}${part("钩子", note.hook)}${part("题材", note.topic)}${part("可套用", note.template)}</div>`;
+}
+function titlePattern(vm2, row, data2) {
+  const own3 = row.title_pattern, label = own3 || vm2.ai?.data?.titles?.[row.id], names = namesOf(data2);
+  const shown2 = names.has(label) ? names.get(label) : label, origin = own3 ? "已登记的标题套路" : "AI 归类";
+  return label ? `<span class="review-pattern-tag${own3 ? "" : " is-ai"}" title="${e(origin + (shown2 === label ? "" : "：" + label))}">${e(shown2)}</span>` : "";
+}
+function smallHint(chosen, models) {
+  if (chosen === "off" || chosen && SMALL_MODEL.test(chosen)) return "";
+  const pick = models.find((id2) => SMALL_MODEL.test(id2));
+  return pick ? ` 建议选小模型，比如 ${e(pick)}，更快也更省。` : " 建议选名字带 mini 的小模型，更快也更省。";
+}
+function renderAiSettings(ai2) {
+  if (!ai2 || ai2.status === "loading") return '<section id="ai-settings" class="ai-settings"><p class="hdy-wait" role="status">正在读取 AI 设置…</p></section>';
+  if (ai2.status === "error") return `<section id="ai-settings" class="ai-settings"><p role="alert">${e(ai2.error || "读取失败")}</p>${button2(
+    "重试",
+    "reload"
+  )}</section>`;
+  const data2 = ai2.data, draft3 = ai2.draft || data2.settings, models = ai2.models || [];
+  const modelSelect = (feature, value) => {
+    const list2 = [.../* @__PURE__ */ new Set([...value && value !== "off" ? [value] : [], ...models])];
+    const off = feature === "todo" ? `<option value="off"${value === "off" ? " selected" : ""}>关闭（按原文添加）</option>` : "";
+    return `<select class="input" data-ai-setting="model" data-ai-feature="${feature}" aria-label="${AI_FEATURE_LABELS[feature]}的模型">
+      <option value="">服务器默认${data2.default_model ? `（${e(data2.default_model)}）` : ""}</option>${list2.map((id2) => `<option value="${e(id2)}"${id2 === value ? " selected" : ""}>${providerOf(id2)}${e(id2)}</option>`).join("")}${off}</select>`;
+  };
+  const effortSelect = (feature, value) => `<select class="input" data-ai-setting="effort" data-ai-feature="${feature}"
+    aria-label="${AI_FEATURE_LABELS[feature]}的强度">
+    ${AI_EFFORT_LABELS.map(([id2, label]) => `<option value="${id2}"${id2 === value ? " selected" : ""}>${label}</option>`).join("")}</select>`;
+  const rows2 = AI_FEATURES_SHOWN.filter(([feature]) => draft3.features[feature]).map(([feature]) => `<tr><th scope="row">${AI_FEATURE_LABELS[feature]}
+    ${feature === "todo" && smallHint(draft3.features.todo.model, models) ? `<span class="ai-feature-note">${smallHint(draft3.features.todo.model, models).trim()}</span>` : ""}</th>
+    <td data-label="模型">${modelSelect(feature, draft3.features[feature].model)}</td><td data-label="强度">${effortSelect(
+    feature,
+    draft3.features[feature].effort
+  )}</td></tr>`).join("");
+  const status = { succeeded: "成功", failed: "失败", running: "进行中" };
+  const time3 = (value) => value ? new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).format(new Date(value)) : "";
+  const runs = (data2.runs || []).map((run) => `<tr><td>${e(time3(run.started_at))}</td><td>${e(AI_FEATURE_LABELS[run.feature] || run.feature)}</td><td>${e(run.model || "")}${run.effort ? " · " + e(run.effort) : ""}</td>
+    <td class="${run.status === "failed" ? "ai-run-failed" : ""}">${status[run.status] || run.status}${run.effort_ignored ? "（该模型不支持强度，已忽略）" : ""}${run.message ? "：" + e(run.message) : ""}</td>
+    <td>${known2(run.input_tokens) ? `${run.input_tokens} / ${run.output_tokens ?? "—"}` : "—"}</td></tr>`).join("");
+  const message2 = ai2.messages?.settings;
+  return `<section id="ai-settings" class="ai-settings" aria-label="AI 设置">
+    ${data2.configured ? "" : '<p role="alert">服务器还没有配置 API 密钥和默认模型。密钥只保存在服务器后台，不会出现在网页里。</p>'}
+    <form id="ai-settings-form"><h2>每个功能用哪个模型</h2>
+    <p class="ai-default-model">默认模型：<b>${e(data2.default_model || "未设置")}</b><span class="muted">没单独选的功能都用它；它在服务器后台设置。</span></p>
+    <div class="ai-settings-table-wrap"><table class="ai-settings-table"><thead><tr><th>功能</th><th>模型</th><th>强度</th></tr></thead>
+    <tbody>${rows2}</tbody></table></div>
+    <p class="muted">${ai2.modelsError ? e(ai2.modelsError) : models.length ? MODELS_NOTE : "正在读取模型列表…"}</p>
+    ${data2.gemini_configured ? "" : `<p class="muted">${GEMINI_MISSING}</p>`}
+    <label class="ai-settings-limit">每日最多调用次数<input class="input" type="number" min="0" max="200" step="1" inputmode="numeric"
+      data-ai-setting="daily_limit" value="${draft3.daily_limit}"></label>
+    <p class="muted">今天 ${data2.usage.used} / ${data2.usage.limit} 次（文章分析每天最多 20 篇）</p>
+    <div class="form-actions"><button class="btn primary" type="submit"${ai2.busy === "settings" || !ai2.dirty ? " disabled" : ""}>${ai2.busy === "settings" ? "正在保存…" : "保存"}</button>
+    <span role="${message2?.error ? "alert" : "status"}" class="${message2?.error ? "ai-run-failed" : "muted"}">${e(message2?.text || (ai2.dirty ? "有未保存的修改" : ""))}</span></div></form>
+    <h2>最近运行</h2>${runs ? `<div class="ai-settings-table-wrap"><table
+      class="ai-runs-table"><thead><tr><th>时间</th><th>功能</th><th>模型</th><th>结果</th><th>输入 / 输出 token</th></tr></thead><tbody>${runs}</tbody></table></div>
+    <p class="muted">这里显示 token 用量；折合金额请以 OpenAI 或 Google 后台账单为准。</p>` : '<p class="muted">最近三天没有运行记录。</p>'}</section>`;
+}
+var AI_FEATURE_LABELS, AI_FEATURES_SHOWN, MODELS_NOTE, GEMINI_MISSING, providerOf, SMALL_MODEL, AI_EFFORT_LABELS, known2, reads2, rate2, busy3, nameCache, button2;
+var init_review_ai = __esm({
+  "web/pages/review-ai.mjs"() {
+    init_dom();
+    init_review_analytics();
+    init_review_experiments();
+    init_review_markdown();
+    AI_FEATURE_LABELS = {
+      weekly: "周报",
+      titles: "标题归类",
+      benchmarks: "爆文拆解",
+      diagnosis: "单篇文章分析",
+      body: "大小便周小结",
+      todo: "一句话加待办",
+      recording: "录音整理",
+      diary: "日记录音整理"
+    };
+    AI_FEATURES_SHOWN = [
+      ["body", "每周把碎碎念里的大小便记录整理成一段小结。"],
+      ["todo", "把“明天下午取快递”这样的一句话拆成日期和事项，确认后才添加。"],
+      ["diagnosis", "内容复盘里，对单篇文章做一次分析。"],
+      ["recording", "桌面录音先转成文字，再按钥匙顺序整理要点。"]
+    ];
+    MODELS_NOTE = "模型列表来自你的 API 账号。每个功能都可以选 OpenAI 或 Gemini 的模型。强度只对支持推理强度的模型有效，不支持时会自动忽略。";
+    GEMINI_MISSING = "还没有放 Gemini 密钥。可以在 AI 钥匙里添加一把。";
+    providerOf = (id2) => /^gemini-/i.test(id2) ? "Gemini · " : "OpenAI · ";
+    SMALL_MODEL = /(?:^|[-_.])mini|nano|lite|flash|small/i;
+    AI_EFFORT_LABELS = [["", "模型默认"], ["low", "低"], ["medium", "中"], ["high", "高"]];
+    known2 = (value) => value !== null && value !== void 0 && Number.isFinite(value);
+    reads2 = (value) => !known2(value) ? "—" : value >= 1e4 ? `${(value / 1e4).toFixed(1)} 万` : Math.round(value).toLocaleString("zh-CN");
+    rate2 = (value) => known2(value) ? `${value.toFixed(1)}%` : "—";
+    busy3 = (ai2, key) => ai2?.busy === key;
+    nameCache = /* @__PURE__ */ new WeakMap();
+    button2 = (label, action, attrs = "", kind = "btn small") => `<button class="${kind}" type="button" data-ai-action="${action}" ${attrs}>${e(label)}</button>`;
+  }
+});
+
+// web/review-ai-controller.mjs
+function watchReviewAi(listener) {
+  listeners2.add(listener);
+  return () => listeners2.delete(listener);
+}
+function resetReviewAi() {
+  ticket2++;
+  ai = { status: "idle", messages: {} };
+  account = "";
+  aiReadDone = false;
+  aiReadContext = null;
+  aiByAccount.clear();
+}
+async function loadReviewAi(nextAccount = "V字", { force = false, silent = false, context } = {}) {
+  const mine2 = ai.data?.account === nextAccount;
+  const inFlight = ai.status === "loading" && !aiReadContext?.controller?.signal.aborted;
+  if (!force && account === nextAccount && (inFlight || ai.status === "ready" && mine2 && aiReadDone)) return;
+  if (!mine2) {
+    const saved = aiByAccount.get(nextAccount);
+    ai = saved ? { ...ai, status: "ready", data: saved, error: "" } : { ...ai, status: "idle", data: void 0, error: "" };
+  }
+  account = nextAccount;
+  aiReadDone = false;
+  aiReadContext = context || null;
+  const current4 = ++ticket2, quiet = ai.status === "ready";
+  if (!quiet) ai = { ...ai, status: "loading" };
+  if (!quiet || !mine2) emit();
+  try {
+    const data2 = await request("/review/ai?account=" + encodeURIComponent(nextAccount), context ? { context } : {});
+    if (current4 !== ticket2) return;
+    aiReadDone = true;
+    if (data2?.account) aiByAccount.set(data2.account, data2);
+    if (silent && quiet && JSON.stringify(data2) === JSON.stringify(ai.data)) return;
+    ai = { ...ai, status: "ready", data: data2, error: "", ...ai.dirty ? {} : { draft: structuredClone(data2.settings) } };
+  } catch (error2) {
+    if (current4 !== ticket2) return;
+    if (error2.name === "AbortError") {
+      if (!quiet) {
+        ai = { ...ai, status: "idle" };
+        emit();
+      }
+      return;
+    }
+    ai = quiet ? ai : { ...ai, status: "error", error: error2.message || "AI 结果读取失败" };
+  }
+  emit();
+}
+async function loadModels() {
+  if (ai.models?.length || ai.modelsLoading) return;
+  ai = { ...ai, modelsLoading: true, modelsError: "" };
+  emit();
+  try {
+    const data2 = await request("/review/ai/models");
+    ai = { ...ai, models: data2.models || [], modelsLoading: false };
+  } catch (error2) {
+    ai = { ...ai, models: [], modelsLoading: false, modelsError: error2.message || "模型列表读取失败，可稍后再试" };
+  }
+  emit();
+}
+function loadReviewAiModels() {
+  return loadModels();
+}
+async function runFeature(feature, once = {}) {
+  if (ai.busy || !done2[feature]) return;
+  ai = { ...ai, busy: feature, options: "" };
+  say(feature, "");
+  emit();
+  try {
+    const body4 = { account, ...once.model ? { model: once.model } : {}, ...once.effort ? { effort: once.effort } : {} };
+    const result = await request("/review/ai/" + feature, { method: "POST", body: body4 });
+    say(feature, done2[feature](result));
+  } catch (error2) {
+    say(feature, error2.message || "没有完成，请稍后重试。", true);
+  }
+  ai = { ...ai, busy: "", once: {} };
+  await loadReviewAi(account, { force: true });
+}
+async function changeRule(target, context) {
+  const id2 = target.dataset.ruleId, status = target.dataset.status;
+  const playbook2 = context.playbooks().find((item) => String(item.id) === target.dataset.playbookId);
+  if (!playbook2?.content_hash || ai.busy) return;
+  ai = { ...ai, busy: "rule:" + id2 };
+  say("rules", "");
+  emit();
+  try {
+    const saved = await request("/review/rules/" + encodeURIComponent(id2), {
+      method: "PATCH",
+      body: { account: playbook2.account, playbook_id: playbook2.id, expected_hash: playbook2.content_hash, save_id: crypto.randomUUID(), status }
+    });
+    context.applyPlaybook(saved);
+    say("rules", status === "trial" ? "已进入试验。之后用了这条的文章会自动对比。" : status === "kept" ? "已采纳，记入规则。" : "已放弃这条。");
+  } catch (error2) {
+    say("rules", error2.status === 409 ? "规则刚刚被更新过，已重新读取，请再点一次。" : error2.message || "没有保存，请重试。", true);
+    if (error2.status === 409) context.reload?.();
+  }
+  ai = { ...ai, busy: "" };
+  emit();
+}
+function reviewAiClick(target, context = {}) {
+  const action = target.dataset.aiAction, feature = target.dataset.aiFeature;
+  if (action === "reload") {
+    void loadReviewAi(account || context.account, { force: true });
+    return true;
+  }
+  if (action === "options") {
+    ai = { ...ai, options: ai.options === feature ? "" : feature, once: {} };
+    emit();
+    void loadModels();
+    return true;
+  }
+  if (action === "run") {
+    void runFeature(feature, ai.options === feature ? ai.once : {});
+    return true;
+  }
+  if (action === "rule-status") {
+    void changeRule(target, context);
+    return true;
+  }
+  return false;
+}
+function reviewAiInput(target) {
+  if (target.dataset.aiOnce) {
+    ai = { ...ai, once: { ...ai.once, [target.dataset.aiOnce]: target.value } };
+    return true;
+  }
+  const key = target.dataset.aiSetting;
+  if (!key || !ai.data) return false;
+  const draft3 = structuredClone(ai.draft || ai.data.settings);
+  if (key === "daily_limit") draft3.daily_limit = Number(target.value);
+  else draft3.features[target.dataset.aiFeature][key] = target.value;
+  ai = { ...ai, draft: draft3, dirty: true };
+  say("settings", "");
+  return true;
+}
+async function saveReviewAiSettings() {
+  if (!ai.draft || ai.busy) return;
+  if (!Number.isInteger(ai.draft.daily_limit) || ai.draft.daily_limit < 0 || ai.draft.daily_limit > 200) {
+    say("settings", "每日上限请填 0 到 200 的整数", true);
+    emit();
+    return;
+  }
+  ai = { ...ai, busy: "settings" };
+  say("settings", "");
+  emit();
+  try {
+    const saved = await request("/review/ai/settings", { method: "PUT", body: ai.draft });
+    const withSettings = (data2) => ({ ...data2, settings: saved.settings, usage: { ...data2?.usage, limit: saved.settings.daily_limit } });
+    for (const [name, data2] of aiByAccount) aiByAccount.set(name, withSettings(data2));
+    ai = { ...ai, dirty: false, draft: structuredClone(saved.settings), data: withSettings(ai.data) };
+    say("settings", "已保存");
+  } catch (error2) {
+    say("settings", error2.message || "保存失败，请重试", true);
+  }
+  ai = { ...ai, busy: "" };
+  emit();
+}
+var ai, account, ticket2, aiReadDone, aiReadContext, aiByAccount, listeners2, emit, request, reviewAiView, say, done2;
+var init_review_ai_controller = __esm({
+  "web/review-ai-controller.mjs"() {
+    init_api();
+    ai = { status: "idle", messages: {} }, account = "", ticket2 = 0, aiReadDone = false, aiReadContext = null;
+    aiByAccount = /* @__PURE__ */ new Map();
+    listeners2 = /* @__PURE__ */ new Set();
+    emit = () => {
+      for (const listener of listeners2) listener();
+    };
+    request = (path, options3 = {}) => apiNetwork(path, { ...options3, suppressAuthRedirect: true });
+    reviewAiView = () => ai;
+    say = (key, text, error2 = false) => {
+      ai = { ...ai, messages: { ...ai.messages, [key]: text ? { text, error: error2 } : null } };
+    };
+    done2 = {
+      titles: (data2) => data2.labelled ? `已归类 ${data2.labelled} 篇${data2.remaining ? `，还剩 ${data2.remaining} 篇` : ""}。` : "没有需要归类的标题。",
+      benchmarks: (data2) => data2.done ? `已拆解 ${data2.done} 篇${data2.remaining ? `，还剩 ${data2.remaining} 篇` : ""}。` : "没有需要拆解的爆文。"
+    };
+  }
+});
+
 // web/ai-settings-controller.mjs
-function paint5() {
+function paint4() {
   const node4 = document.querySelector("#ai-settings");
   if (!visible2() || !node4) return;
   const active6 = document.activeElement, focus2 = node4.contains(active6) && active6.dataset.aiSetting ? [
@@ -27983,13 +27937,13 @@ function paint5() {
   node4.outerHTML = renderAiSettings(reviewAiView());
   if (focus2) document.querySelector(`#ai-settings [data-ai-setting="${focus2[0]}"]${focus2[1] ? `[data-ai-feature="${focus2[1]}"]` : ""}`)?.focus({ preventScroll: true });
 }
-function register2() {
-  if (registered3) return;
-  registered3 = true;
+function register() {
+  if (registered2) return;
+  registered2 = true;
   registerKeySettings(refreshModels);
-  watchReviewAi(paint5);
+  watchReviewAi(paint4);
   document.addEventListener("change", (event) => {
-    if (visible2() && event.target.closest?.("#ai-settings") && reviewAiInput(event.target)) paint5();
+    if (visible2() && event.target.closest?.("#ai-settings") && reviewAiInput(event.target)) paint4();
   });
   document.addEventListener("submit", (event) => {
     if (event.target.id !== "ai-settings-form") return;
@@ -28002,11 +27956,11 @@ function register2() {
   });
 }
 function aiSettingsPage() {
-  register2();
+  register();
   return aiKeyPanel() + renderAiSettings(reviewAiView().status === "idle" ? { status: "loading" } : reviewAiView());
 }
 async function loadAiSettings() {
-  register2();
+  register();
   void loadKeyList();
   await refreshModels();
 }
@@ -28014,14 +27968,14 @@ async function refreshModels() {
   await loadReviewAi(state.account || "V字", { force: true });
   if (reviewAiView().data?.configured) void loadReviewAiModels();
 }
-var registered3, visible2;
+var registered2, visible2;
 var init_ai_settings_controller = __esm({
   "web/ai-settings-controller.mjs"() {
     init_ai_key_settings();
     init_state();
     init_review_ai();
     init_review_ai_controller();
-    registered3 = false;
+    registered2 = false;
     visible2 = () => state.page === "settings" && state.settingsTab === "ai";
   }
 });
@@ -28037,8 +27991,8 @@ function reviewReadDone() {
     markPageBehind(false);
   }
 }
-async function readReviewCopy(me, account3) {
-  const key = reviewCopyKey(me, account3);
+async function readReviewCopy(me, account2) {
+  const key = reviewCopyKey(me, account2);
   let timer;
   const late = new Promise((resolve) => {
     timer = setTimeout(resolve, 400, []);
@@ -28050,9 +28004,9 @@ async function readReviewCopy(me, account3) {
   unconfirmedReviewCopies.add(saved);
   return { data: saved, tags: tags && typeof tags === "object" && Array.isArray(tags.dimensions) ? tags : null };
 }
-function keepReviewCopy(me, account3, read2, still) {
+function keepReviewCopy(me, account2, read2, still) {
   if (!me || !read2?.loadedAt) return;
-  const keep = () => still() && void localCopies.put(reviewCopyKey(me, account3), {
+  const keep = () => still() && void localCopies.put(reviewCopyKey(me, account2), {
     format: REVIEW_COPY_FORMAT,
     data: { ...read2 },
     playbooksRead: read2.playbooksRead
@@ -28061,8 +28015,8 @@ function keepReviewCopy(me, account3, read2, still) {
   if (typeof requestIdleCallback === "function") requestIdleCallback(keep, { timeout: 3e3 });
   else setTimeout(keep, 200);
 }
-function keepReviewTagsCopy(me, account3, tags, still) {
-  if (me && still()) void localCopies.put(reviewCopyKey(me, account3) + "#tags", tags).catch(() => {
+function keepReviewTagsCopy(me, account2, tags, still) {
+  if (me && still()) void localCopies.put(reviewCopyKey(me, account2) + "#tags", tags).catch(() => {
   });
 }
 function staleRead(message2 = "复盘资料在读取时发生变化，请重新读取。") {
@@ -28130,9 +28084,9 @@ function assembleReviewData(results, { partial = false } = {}) {
 }
 async function prefetchContentReview() {
   const [{ apiNetwork: apiNetwork2 }, { runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
-  const reads3 = /* @__PURE__ */ new Map(), { account: account3 } = route();
+  const reads3 = /* @__PURE__ */ new Map(), { account: account2 } = route();
   for (const [names, options3] of [[REVIEW_MAIN_RESOURCES, {}], [["playbooks"], { priority: "low" }]]) {
-    const path = reviewBundlePath(account3, names), asked = apiNetwork2(path, { beforeSession: true, suppressAuthRedirect: true, ...options3 });
+    const path = reviewBundlePath(account2, names), asked = apiNetwork2(path, { beforeSession: true, suppressAuthRedirect: true, ...options3 });
     asked.catch(() => {
     });
     reads3.set(path, asked);
@@ -28251,19 +28205,19 @@ function syncViewFromRoute() {
 function focusBenchmark(id2) {
   if (!id2) return;
   const node4 = document.getElementById(`review-benchmark-${encodeURIComponent(id2)}`);
-  if (!node4 || !root2()?.contains(node4)) return;
+  if (!node4 || !root()?.contains(node4)) return;
   node4.scrollIntoView({ block: "start" });
   node4.focus({ preventScroll: true });
 }
 function syncReviewFullscreen() {
-  const node4 = root2(), button3 = node4?.querySelector('[data-review-action="toggle-fullscreen"]');
+  const node4 = root(), button3 = node4?.querySelector('[data-review-action="toggle-fullscreen"]');
   if (!button3) return;
   const active6 = node4.classList.contains("review-list-fullscreen");
   button3.textContent = active6 ? "退出全屏" : "全屏展示";
   button3.setAttribute("aria-pressed", String(active6));
 }
 async function toggleReviewFullscreen() {
-  const node4 = root2();
+  const node4 = root();
   if (!node4) return;
   if (node4.classList.contains("review-list-fullscreen")) {
     node4.classList.remove("review-list-fullscreen");
@@ -28277,15 +28231,15 @@ async function toggleReviewFullscreen() {
   syncReviewFullscreen();
 }
 function paintContentReviewPage() {
-  const node4 = root2();
+  const node4 = root();
   if (!node4) return;
   vm.ai = reviewAiView();
   const focused = document.activeElement;
   const aiSelection = focused?.dataset?.aiOnce;
   const search = focused?.matches("[data-review-search]") ? focused : null;
   const open = new Set([...node4.querySelectorAll("[data-review-keep-open][open]")].map((el3) => el3.dataset.reviewKeepOpen));
-  vm.waiting = reviewParts.has(data2);
-  node4.innerHTML = renderContentReviewContent(data2, vm);
+  vm.waiting = reviewParts.has(data);
+  node4.innerHTML = renderContentReviewContent(data, vm);
   if (!reviewJustPainted && typeof requestAnimationFrame === "function") {
     reviewJustPainted = true;
     requestAnimationFrame(() => {
@@ -28320,12 +28274,12 @@ function findPlace(scope, { tag: tag2, name, index }, extra) {
   for (const node4 of scope.getElementsByTagName(tag2)) if (placeName(node4, extra) === name && seen++ === index) return node4;
   return null;
 }
-function keepReviewPlace(paint6) {
+function keepReviewPlace(paint5) {
   if (reviewJustPainted) {
-    paint6();
+    paint5();
     return;
   }
-  const node4 = root2(), top = window.scrollY, left = window.scrollX, plain2 = () => "";
+  const node4 = root(), top = window.scrollY, left = window.scrollX, plain2 = () => "";
   const kept = [
     ...[...node4.querySelectorAll("*")].filter((el3) => el3.scrollLeft || el3.scrollTop).map((el3) => [placeOf(node4, el3, plain2), plain2, { x: el3.scrollLeft, y: el3.scrollTop }]),
     ...[...node4.querySelectorAll("details")].map((el3) => [placeOf(node4, el3, summaryOf), summaryOf, { open: el3.open }]),
@@ -28335,8 +28289,8 @@ function keepReviewPlace(paint6) {
       { folded: el3.classList.contains("is-folded") }
     ])
   ];
-  paint6();
-  const after = root2();
+  paint5();
+  const after = root();
   if (!after) return;
   for (const [place2, extra, was] of kept) {
     const el3 = findPlace(after, place2, extra);
@@ -28358,14 +28312,14 @@ function keepReviewPlace(paint6) {
 }
 function reviewLoadFailed(error2, shown2, current4) {
   if (error2.name === "AbortError") {
-    const waiting2 = () => vm.loading || reviewParts.has(data2) || unconfirmedReviewCopies.has(data2);
+    const waiting2 = () => vm.loading || reviewParts.has(data) || unconfirmedReviewCopies.has(data);
     if (waiting2()) setTimeout(() => {
       if (current4() && waiting2()) void reloadContentReview();
     });
     return;
   }
   reviewReadFailed();
-  if (shown2 && data2.loadedAt || reviewParts.has(data2)) {
+  if (shown2 && data.loadedAt || reviewParts.has(data)) {
     vm.loading = false;
     vm.stale = true;
     paintContentReviewPage();
@@ -28376,10 +28330,10 @@ function reviewLoadFailed(error2, shown2, current4) {
   paintContentReviewPage();
 }
 function showReviewPart(lists, current4, focus2) {
-  if (data2.loadedAt || !current4()) return;
+  if (data.loadedAt || !current4()) return;
   const part = reviewPartData(lists);
   if (!part) return;
-  data2 = part;
+  data = part;
   reviewParts.add(part);
   syncViewFromRoute();
   paintContentReviewPage();
@@ -28391,16 +28345,16 @@ async function loadContentReview(context) {
   const requested = route(), me = state2.me?.id || "", currentIdentity = `${runtime2.sessionEpoch}:${me}:${requested.account}`;
   if (identity5 !== currentIdentity) {
     clearTimeout(searchTimer2);
-    if (identity5 && data2.loadedAt) accountViews.set(identity5, { data: data2, tags: vm.tags });
+    if (identity5 && data.loadedAt) accountViews.set(identity5, { data, tags: vm.tags });
     for (const key of accountViews.keys()) if (!key.startsWith(`${runtime2.sessionEpoch}:${state2.me?.id || ""}:`)) accountViews.delete(key);
     const saved = accountViews.get(currentIdentity);
-    data2 = saved?.data || normalizeReviewData();
+    data = saved?.data || normalizeReviewData();
     vm.filters = savedArticleView();
     vm.tags = saved?.tags ?? null;
     identity5 = currentIdentity;
   }
-  const ticket3 = ++sequence4, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${me}:`;
-  const current4 = () => ticket3 === sequence4 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root2());
+  const ticket3 = ++sequence3, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${me}:`;
+  const current4 = () => ticket3 === sequence3 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root());
   const sameLogin = () => epoch === runtime2.sessionEpoch && (state2.me?.id || "") === me;
   const early = reviewEarly?.epoch === runtime2.sessionEpoch ? reviewEarly.reads : null;
   reviewEarly = null;
@@ -28412,24 +28366,24 @@ async function loadContentReview(context) {
     return asked ? asked.catch((error2) => again(error2) ? send2(path, options3) : Promise.reject(error2)) : send2(path, options3);
   };
   const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
-  if (!data2.loadedAt && !context?.silent && me) {
+  if (!data.loadedAt && !context?.silent && me) {
     const copy = await readReviewCopy(me, requested.account);
-    if (ticket3 !== sequence4 || identity5 !== currentIdentity) return;
-    if (copy && !data2.loadedAt) {
-      data2 = copy.data;
+    if (ticket3 !== sequence3 || identity5 !== currentIdentity) return;
+    if (copy && !data.loadedAt) {
+      data = copy.data;
       vm.tags ??= copy.tags;
     }
   }
-  const shown2 = Boolean(data2.loadedAt), checkFirst = shown2 && !context?.silent && data2.readRevision !== void 0;
+  const shown2 = Boolean(data.loadedAt), checkFirst = shown2 && !context?.silent && data.readRevision !== void 0;
   const asking2 = checkFirst ? revisionNow().catch(() => void 0) : null;
   if (!context?.silent) {
-    vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown2 && !reviewParts.has(data2), error: "", stale: false };
+    vm = { ...vm, ...requested, archiveAllowed: false, loading: !shown2 && !reviewParts.has(data), error: "", stale: false };
     paintContentReviewPage();
   }
   const readAi = () => void loadReviewAi(requested.account, { force: true, ...context?.controller ? { context } : {} });
   void loadArticleTags(read2, requested.account, current4, me, sameLogin);
   let checked3, checking2;
-  if (unconfirmedReviewCopies.has(data2)) {
+  if (unconfirmedReviewCopies.has(data)) {
     checking2 = reviewCheck = new Promise((resolve) => {
       checked3 = resolve;
     });
@@ -28440,8 +28394,8 @@ async function loadContentReview(context) {
       readAi();
       const now = await asking2;
       if (!current4()) return;
-      if (now === data2.readRevision) {
-        unconfirmedReviewCopies.delete(data2);
+      if (now === data.readRevision) {
+        unconfirmedReviewCopies.delete(data);
         reviewReadDone();
         return;
       }
@@ -28454,13 +28408,13 @@ async function loadContentReview(context) {
       peer ? { playbooks: peer, revisionNow } : {},
       shown2 ? void 0 : (lists) => showReviewPart(lists, current4, !context?.silent)
     );
-    if (!shown2 || context?.silent || data2.readRevision === void 0) readAi();
+    if (!shown2 || context?.silent || data.readRevision === void 0) readAi();
     const result = await reading;
     if (!current4() || !result) return;
-    const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data2.readRevision && !vm.loading && !vm.error && !vm.stale;
-    const part = reviewParts.has(data2);
-    data2 = result;
-    accountViews.set(identity5, { data: data2, tags: vm.tags });
+    const same3 = shown2 && result.readRevision !== void 0 && result.readRevision === data.readRevision && !vm.loading && !vm.error && !vm.stale;
+    const part = reviewParts.has(data);
+    data = result;
+    accountViews.set(identity5, { data, tags: vm.tags });
     keepReviewCopy(me, requested.account, result, sameLogin);
     reviewReadDone();
     if (same3) return;
@@ -28495,7 +28449,7 @@ async function reloadContentReview() {
   context.silent = false;
   await loadContentReview(context);
 }
-function syncReviewAccountLinks(account3) {
+function syncReviewAccountLinks(account2) {
   if (typeof location === "undefined" || !location.href || typeof document === "undefined") return;
   for (const link of document.querySelectorAll("[data-nav=review]")) {
     const href = link.getAttribute("href");
@@ -28506,20 +28460,20 @@ function syncReviewAccountLinks(account3) {
     } catch {
       continue;
     }
-    if (url.searchParams.get("account") === account3) continue;
-    url.searchParams.set("account", account3);
+    if (url.searchParams.get("account") === account2) continue;
+    url.searchParams.set("account", account2);
     link.setAttribute("href", `?${url.searchParams.toString()}${url.hash}`);
   }
 }
-async function loadArticleTags(read2, account3, current4, me, still) {
+async function loadArticleTags(read2, account2, current4, me, still) {
   try {
-    const tags = await read2("/review/ai/tags?account=" + encodeURIComponent(account3));
+    const tags = await read2("/review/ai/tags?account=" + encodeURIComponent(account2));
     if (!current4()) return;
     const next = tags && Array.isArray(tags.dimensions) ? tags : null;
     const saved = accountViews.get(identity5);
     if (saved) saved.tags = next;
     if (JSON.stringify(next) === JSON.stringify(vm.tags)) return;
-    keepReviewTagsCopy(me, account3, next, still);
+    keepReviewTagsCopy(me, account2, next, still);
     vm.tags = next;
     if (!vm.loading) paintContentReviewPage();
   } catch (error2) {
@@ -28534,25 +28488,25 @@ function closeArticle() {
   vm.article = "";
   writeRoute({ article: "" });
   paintContentReviewPage();
-  const node4 = [...root2()?.querySelectorAll("[data-review-article]") || []].find((el3) => el3.dataset.reviewArticle === returnFocusId);
+  const node4 = [...root()?.querySelectorAll("[data-review-article]") || []].find((el3) => el3.dataset.reviewArticle === returnFocusId);
   node4?.focus({ preventScroll: true });
   window.scrollTo({ top: returnScroll, behavior: "instant" });
 }
 function changeTrend(target) {
   const key = target.dataset.reviewTrend;
   if (!["range", "from", "to"].includes(key)) return;
-  const today2 = day8((/* @__PURE__ */ new Date()).toISOString());
+  const today2 = day7((/* @__PURE__ */ new Date()).toISOString());
   vm.trends = { ...vm.trends, [key]: target.value };
   if (key === "range" && vm.trends.range === "custom") {
-    vm.trends.from ||= shiftDay5(today2, -6);
+    vm.trends.from ||= shiftDay4(today2, -6);
     vm.trends.to ||= today2;
   }
   writeRoute({ ...Object.fromEntries(Object.entries(vm.trends).map(([name, value]) => [`trend_${name}`, value])), trend_metric: "" });
   paintContentReviewPage();
-  root2()?.querySelector(`[data-review-trend="${key}"]`)?.focus({ preventScroll: true });
+  root()?.querySelector(`[data-review-trend="${key}"]`)?.focus({ preventScroll: true });
 }
-async function copyReviewPrompt(prompts, account3, id2, clipboard = globalThis.navigator?.clipboard) {
-  const prompt = currentPrompts(prompts, account3).find((row) => String(row.id) === String(id2));
+async function copyReviewPrompt(prompts, account2, id2, clipboard = globalThis.navigator?.clipboard) {
+  const prompt = currentPrompts(prompts, account2).find((row) => String(row.id) === String(id2));
   if (!prompt) throw new Error("提示词已更新，请重新读取后复制。");
   if (!clipboard?.writeText) throw new Error("当前浏览器不支持剪贴板，请从页面上的全文手动复制。");
   try {
@@ -28586,23 +28540,23 @@ function tellPromptCopy(button3, message2) {
   });
 }
 async function afterReviewCheck(button3, relocate) {
-  if (!unconfirmedReviewCopies.has(data2)) return button3;
-  const status = promptCopyStatus(button3), account3 = vm.account;
+  if (!unconfirmedReviewCopies.has(data)) return button3;
+  const status = promptCopyStatus(button3), account2 = vm.account;
   button3.disabled = true;
   if (status) {
     status.textContent = "正在核对最新内容…";
     status.classList.add("hdy-wait");
   }
-  while (reviewCheck && unconfirmedReviewCopies.has(data2)) await reviewCheck;
+  while (reviewCheck && unconfirmedReviewCopies.has(data)) await reviewCheck;
   button3.disabled = false;
   status?.classList.remove("hdy-wait");
   if (status) status.textContent = "";
   const now = button3.isConnected ? button3 : relocate();
-  if (unconfirmedReviewCopies.has(data2)) {
+  if (unconfirmedReviewCopies.has(data)) {
     tellPromptCopy(now || button3, "还没和网站核对上，请稍后再复制。");
     return null;
   }
-  if (!now || vm.account !== account3) {
+  if (!now || vm.account !== account2) {
     tellPromptCopy(now || button3, "提示词刚更新过，请重新点一下复制。");
     return null;
   }
@@ -28618,10 +28572,10 @@ async function copyPromptBlock(button3) {
   if (button3) await copyPromptText(button3, button3.closest(".review-prompt-card")?.querySelector("pre")?.textContent || "");
 }
 async function copyPromptButton(button3) {
-  const id2 = String(button3.dataset.promptId), account3 = vm.account;
-  const before = currentPrompts(data2.prompts, account3).find((row) => String(row.id) === id2);
+  const id2 = String(button3.dataset.promptId), account2 = vm.account;
+  const before = currentPrompts(data.prompts, account2).find((row) => String(row.id) === id2);
   const newest3 = () => {
-    const rows2 = currentPrompts(data2.prompts, account3);
+    const rows2 = currentPrompts(data.prompts, account2);
     if (rows2.some((row) => String(row.id) === id2)) return id2;
     const same3 = before ? rows2.filter((row) => row.scope === before.scope && row.prompt_key === before.prompt_key) : [];
     return same3.length === 1 ? String(same3[0].id) : "";
@@ -28635,7 +28589,7 @@ async function copyPromptButton(button3) {
   button3.disabled = true;
   if (status) status.textContent = "正在复制…";
   try {
-    await copyReviewPrompt(data2.prompts, vm.account, button3.dataset.promptId);
+    await copyReviewPrompt(data.prompts, vm.account, button3.dataset.promptId);
     if (status?.isConnected) status.textContent = "已复制完整提示词。";
   } catch (error2) {
     if (status?.isConnected) status.textContent = error2.message;
@@ -28646,10 +28600,10 @@ async function copyPromptButton(button3) {
 function describeTrendPoint(event, leaving) {
   const point = event.target.closest?.("[data-trend-readout]");
   const target = point?.closest(".review-trend-figure")?.querySelector("[data-trend-readout-target]");
-  if (target && root2()?.contains(target)) target.textContent = leaving ? target.dataset.default : point.dataset.trendReadout;
+  if (target && root()?.contains(target)) target.textContent = leaving ? target.dataset.default : point.dataset.trendReadout;
 }
 function onReviewClick(event) {
-  const node4 = root2();
+  const node4 = root();
   const benchmarkLink = event.target.closest?.("a[data-review-benchmark]");
   if (benchmarkLink && node4?.contains(benchmarkLink)) {
     event.preventDefault();
@@ -28716,14 +28670,14 @@ function onReviewClick(event) {
     vm.benchmark = "";
     writeRoute({ section: vm.secondary, benchmark: "" });
     paintContentReviewPage();
-    root2()?.querySelector(`#review-secondary-${vm.secondary}`)?.focus({ preventScroll: true });
+    root()?.querySelector(`#review-secondary-${vm.secondary}`)?.focus({ preventScroll: true });
     return;
   }
   if (target.dataset.reviewWeek) {
     vm.week = target.dataset.reviewWeek;
     writeRoute({ week: vm.week });
     paintContentReviewPage();
-    root2()?.querySelector(`[data-review-week="${vm.week}"]`)?.focus({ preventScroll: true });
+    root()?.querySelector(`[data-review-week="${vm.week}"]`)?.focus({ preventScroll: true });
     return;
   }
   if (target.dataset.reviewAction === "close-article") {
@@ -28741,7 +28695,7 @@ function onReviewClick(event) {
   }
 }
 function onReviewKeydown(event) {
-  const node4 = root2();
+  const node4 = root();
   if (!node4?.contains(event.target)) return;
   const dialog = node4.querySelector('[role="dialog"]');
   if (dialog) {
@@ -28776,7 +28730,7 @@ function onReviewKeydown(event) {
     vm.benchmark = "";
     writeRoute({ section: vm.secondary, benchmark: "" });
     paintContentReviewPage();
-    root2()?.querySelector(`#review-secondary-${vm.secondary}`)?.focus({ preventScroll: true });
+    root()?.querySelector(`#review-secondary-${vm.secondary}`)?.focus({ preventScroll: true });
     return;
   }
   if (event.target.matches("[data-review-view]") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
@@ -28788,13 +28742,13 @@ function onReviewKeydown(event) {
   }
 }
 function registerEvents() {
-  if (registered4 || typeof document === "undefined") return;
-  registered4 = true;
+  if (registered3 || typeof document === "undefined") return;
+  registered3 = true;
   watchReviewAi(() => {
-    if (root2() && !vm.loading) keepReviewPlace(paintContentReviewPage);
+    if (root() && !vm.loading) keepReviewPlace(paintContentReviewPage);
   });
   document.addEventListener("fullscreenchange", () => {
-    const node4 = root2();
+    const node4 = root();
     if (node4?.classList.contains("review-list-fullscreen") && !document.fullscreenElement && node4.dataset.nativeFullscreen === "true") {
       node4.classList.remove("review-list-fullscreen");
       node4.dataset.nativeFullscreen = "";
@@ -28808,7 +28762,7 @@ function registerEvents() {
   document.addEventListener("mouseout", (event) => describeTrendPoint(event, true));
   document.addEventListener("change", (event) => {
     const target = event.target;
-    const node4 = root2();
+    const node4 = root();
     if (!node4?.contains(target) || vm.loading || vm.error) return;
     if (reviewAiInput(target)) return;
     if (target.dataset.reviewTrend) {
@@ -28819,12 +28773,12 @@ function registerEvents() {
     const key = target.dataset.reviewFilter;
     vm.filters[key] = target.value;
     paintContentReviewPage();
-    const filterRoot = target.closest(".review-trends") ? root2()?.querySelector(".review-trends") : root2();
+    const filterRoot = target.closest(".review-trends") ? root()?.querySelector(".review-trends") : root();
     filterRoot?.querySelector(`[data-review-filter="${key}"]`)?.focus({ preventScroll: true });
   });
   document.addEventListener("keydown", onReviewKeydown);
   window.addEventListener("popstate", () => {
-    if (!root2()) return;
+    if (!root()) return;
     const next = route();
     if (next.account !== vm.account) void reloadContentReview();
     else {
@@ -28848,7 +28802,7 @@ function chooseArticleDensity(value) {
   } catch {
   }
   paintContentReviewPage();
-  root2()?.querySelector(`[data-review-density="${CSS.escape(vm.filters.density)}"]`)?.focus({ preventScroll: true });
+  root()?.querySelector(`[data-review-density="${CSS.escape(vm.filters.density)}"]`)?.focus({ preventScroll: true });
 }
 function chooseArticleView(value) {
   vm.filters.group = value;
@@ -28857,7 +28811,7 @@ function chooseArticleView(value) {
   } catch {
   }
   paintContentReviewPage();
-  root2()?.querySelector(`[data-review-view="${CSS.escape(value)}"]`)?.focus({ preventScroll: true });
+  root()?.querySelector(`[data-review-view="${CSS.escape(value)}"]`)?.focus({ preventScroll: true });
 }
 function changeArticleList(target) {
   const { reviewSort, reviewPattern, reviewDimension, reviewPatternClear, reviewDensity } = target.dataset;
@@ -28871,7 +28825,7 @@ function changeArticleList(target) {
     const group = target.closest("[data-review-keep-open]")?.dataset.reviewKeepOpen;
     vm.filters.sort = { key: reviewSort, direction: ascending ? "ascending" : "descending" };
     paintContentReviewPage();
-    const container = group ? [...root2().querySelectorAll("[data-review-keep-open]")].find((el3) => el3.dataset.reviewKeepOpen === group) : root2();
+    const container = group ? [...root().querySelectorAll("[data-review-keep-open]")].find((el3) => el3.dataset.reviewKeepOpen === group) : root();
     container?.querySelector(`[data-review-sort="${reviewSort}"]`)?.focus({ preventScroll: true });
     return true;
   }
@@ -28879,12 +28833,12 @@ function changeArticleList(target) {
   vm.filters.pattern = reviewPattern === void 0 ? null : { dimension: reviewDimension, name: reviewPattern };
   paintContentReviewPage();
   const selector = vm.filters.pattern ? "[data-review-pattern-clear]" : "[data-review-search]";
-  root2()?.querySelector(selector)?.focus({ preventScroll: true });
+  root()?.querySelector(selector)?.focus({ preventScroll: true });
   return true;
 }
 function onArticleSearch(event) {
   const target = event.target;
-  if (!target.matches?.("[data-review-search]") || !root2()?.contains(target)) return;
+  if (!target.matches?.("[data-review-search]") || !root()?.contains(target)) return;
   clearTimeout(searchTimer2);
   if (event.isComposing) return;
   const query = target.value;
@@ -28893,7 +28847,7 @@ function onArticleSearch(event) {
     if (!vm.loading && !vm.error) paintContentReviewPage();
   }, 200);
 }
-var resources, data2, sequence4, registered4, identity5, accountViews, vm, root2, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, REVIEW_MAIN_RESOURCES, reviewBundleMissing, reviewBundlePath, reviewEarly, reviewBundleBroken, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, reviewParts, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
+var resources, data, sequence3, registered3, identity5, accountViews, vm, root, REVIEW_COPY_FORMAT, reviewCopyKey, unconfirmedReviewCopies, reviewCheck, reviewBehind, REVIEW_PAGE_AHEAD, REVIEW_MAIN_RESOURCES, reviewBundleMissing, reviewBundlePath, reviewEarly, reviewBundleBroken, route, searchTimer2, returnFocusId, returnScroll, aiContext, summaryOf, promptTitleOf, placeName, reviewJustPainted, reviewParts, promptCopyStatus, promptButtons, ARTICLE_VIEW_KEY, ARTICLE_DENSITY_KEY;
 var init_review_controller = __esm({
   "web/review-controller.mjs"() {
     init_review_ai_controller();
@@ -28906,7 +28860,7 @@ var init_review_controller = __esm({
     init_forget();
     init_page_reads();
     resources = ["articles", "snapshots", "reports", "playbooks", "benchmark-accounts", "benchmark-articles", "notes", "account-health", "prompts/current"];
-    data2 = normalizeReviewData(), sequence4 = 0, registered4 = false, identity5 = "";
+    data = normalizeReviewData(), sequence3 = 0, registered3 = false, identity5 = "";
     accountViews = /* @__PURE__ */ new Map();
     vm = {
       account: "V字",
@@ -28924,26 +28878,26 @@ var init_review_controller = __esm({
       loading: true,
       error: ""
     };
-    root2 = () => typeof document === "undefined" ? null : document.querySelector("#content-review");
+    root = () => typeof document === "undefined" ? null : document.querySelector("#content-review");
     REVIEW_COPY_FORMAT = 1;
-    reviewCopyKey = (me, account3) => `${REVIEW_COPIES}${REVIEW_COPY_FORMAT}/${me}/${account3}`;
+    reviewCopyKey = (me, account2) => `${REVIEW_COPIES}${REVIEW_COPY_FORMAT}/${me}/${account2}`;
     unconfirmedReviewCopies = /* @__PURE__ */ new WeakSet();
     reviewCheck = null;
     reviewBehind = false;
     REVIEW_PAGE_AHEAD = 3;
     REVIEW_MAIN_RESOURCES = resources.filter((name) => name !== "playbooks");
     reviewBundleMissing = false;
-    reviewBundlePath = (account3, names) => `/review/bundle?account=${encodeURIComponent(account3)}&resources=${names.join(",")}`;
+    reviewBundlePath = (account2, names) => `/review/bundle?account=${encodeURIComponent(account2)}&resources=${names.join(",")}`;
     reviewEarly = null;
     reviewBundleBroken = (error2) => error2?.status === 404 || error2?.status >= 500 || error2?.notFromSite === true;
     route = () => reviewRoute(location.href);
     returnFocusId = "", returnScroll = 0;
     aiContext = () => ({
       account: vm.account,
-      playbooks: () => data2.playbooks,
+      playbooks: () => data.playbooks,
       reload: () => void reloadContentReview(),
       applyPlaybook: (saved) => {
-        data2 = { ...data2, playbooks: data2.playbooks.map((item) => String(item.id) === String(saved.id) ? { ...item, ...saved } : item) };
+        data = { ...data, playbooks: data.playbooks.map((item) => String(item.id) === String(saved.id) ? { ...item, ...saved } : item) };
       }
     });
     summaryOf = (el3) => el3.querySelector(":scope > summary")?.textContent || "";
@@ -28952,7 +28906,7 @@ var init_review_controller = __esm({
     reviewJustPainted = false;
     reviewParts = /* @__PURE__ */ new WeakSet();
     promptCopyStatus = (button3) => button3?.closest(".review-prompt-card, .review-current-prompt")?.querySelector("[data-prompt-copy-status]");
-    promptButtons = (action) => [...root2()?.querySelectorAll(`[data-review-action="${action}"]`) || []];
+    promptButtons = (action) => [...root()?.querySelectorAll(`[data-review-action="${action}"]`) || []];
     ARTICLE_VIEW_KEY = "haoduoyu-review-article-view";
     ARTICLE_DENSITY_KEY = "haoduoyu-review-article-density";
   }
@@ -29877,8 +29831,8 @@ function conflictEvidence(document2, conflict) {
   return history2;
 }
 function queueRows(document2, queue, runtime2, refresh2, requests) {
-  const root3 = document2.createDocumentFragment();
-  if (!queue.operations.length && !queue.conflicts.length) root3.append(textNode(document2, "p", "暂无待处理内容。"));
+  const root2 = document2.createDocumentFragment();
+  if (!queue.operations.length && !queue.conflicts.length) root2.append(textNode(document2, "p", "暂无待处理内容。"));
   const labels4 = {
     queued: "等待同步",
     sending: "待同步",
@@ -29895,7 +29849,7 @@ function queueRows(document2, queue, runtime2, refresh2, requests) {
       "offline-queue-row"
     );
     if (operation2.error) item.append(textNode(document2, "span", " · " + operation2.error));
-    root3.append(item);
+    root2.append(item);
   }
   for (const conflict of queue.conflicts) {
     const item = document2.createElement("article");
@@ -29912,7 +29866,7 @@ function queueRows(document2, queue, runtime2, refresh2, requests) {
     if (requests.message(conflict.key)) item.append(textNode(document2, "p", requests.message(conflict.key)));
     if (conflict.needs_upgrade) {
       item.append(textNode(document2, "p", "此本机操作需新版页面处理，原内容已保留。"));
-      root3.append(item);
+      root2.append(item);
       continue;
     }
     if (conflict.resolution) {
@@ -29923,15 +29877,15 @@ function queueRows(document2, queue, runtime2, refresh2, requests) {
         paused: "需联网核实后继续，原文与选择仍保留。"
       };
       item.append(textNode(document2, "p", labels5[conflict.resolution.state] || "正在核对线上结果。"));
-      root3.append(item);
+      root2.append(item);
       continue;
     }
     if (conflictLocalChoiceLabel(conflict) === "另存本地副本")
       item.append(textNode(document2, "p", "副本会使用新记录，原记录保持原状。"));
     item.append(conflictActions(document2, conflict, runtime2, refresh2, requests));
-    root3.append(item);
+    root2.append(item);
   }
-  return root3;
+  return root2;
 }
 function pageAnnotation(document2, state2) {
   const page = new URL(document2.defaultView.location.href).searchParams.get("page") || "dashboard";
@@ -29958,8 +29912,8 @@ function pageAnnotation(document2, state2) {
   }
 }
 function historyControls(document2, runtime2, history2, refresh2) {
-  const root3 = document2.createDocumentFragment();
-  root3.append(textNode(document2, "p", "手机里只存最近 60 天"));
+  const root2 = document2.createDocumentFragment();
+  root2.append(textNode(document2, "p", "手机里只存最近 60 天"));
   const input = document2.createElement("input");
   input.type = "date";
   input.value = history2.date;
@@ -29987,8 +29941,8 @@ function historyControls(document2, runtime2, history2, refresh2) {
       await refresh2();
     }
   });
-  root3.append(input, download, message2);
-  return root3;
+  root2.append(input, download, message2);
+  return root2;
 }
 function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
   let state2 = { ...runtime2.state }, expanded = false, rendering = 0;
@@ -30012,9 +29966,9 @@ function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
       for (const controller of pending.values()) controller.abort();
     }
   };
-  const root3 = document2.createElement("section");
-  root3.className = "offline-settings-panel";
-  root3.setAttribute("aria-label", "本地待处理");
+  const root2 = document2.createElement("section");
+  root2.className = "offline-settings-panel";
+  root2.setAttribute("aria-label", "本地待处理");
   const button3 = textNode(document2, "button", "", "btn text offline-settings-toggle");
   button3.type = "button";
   button3.setAttribute("aria-controls", "offline-queue");
@@ -30024,11 +29978,11 @@ function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
   panel2.className = "offline-queue";
   panel2.setAttribute("aria-label", "本机待同步内容与冲突");
   panel2.hidden = true;
-  root3.append(button3, panel2);
+  root2.append(button3, panel2);
   async function refreshQueue() {
     if (!expanded) return;
-    const sequence5 = ++rendering, queue = await runtime2.queue();
-    if (sequence5 !== rendering || !expanded) return;
+    const sequence4 = ++rendering, queue = await runtime2.queue();
+    if (sequence4 !== rendering || !expanded) return;
     const title = textNode(document2, "h2", "同步状态");
     const details = document2.createDocumentFragment();
     if (state2.historyIncomplete) details.append(historyControls(document2, runtime2, history2, refreshQueue));
@@ -30046,12 +30000,12 @@ function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
   }
   function mount() {
     const host = document2.querySelector("#offline-settings-entry");
-    if (host && !host.contains(root3)) host.append(root3);
-    else if (!host && root3.isConnected) root3.remove();
+    if (host && !host.contains(root2)) host.append(root2);
+    else if (!host && root2.isConnected) root2.remove();
     const label = state2.conflicts ? `查看待处理项（${state2.conflicts} 项冲突）` : state2.pending ? `查看待处理项（${state2.pending} 项）` : "查看待处理项";
-    root3.hidden = !state2.identity;
+    root2.hidden = !state2.identity;
     if (button3.textContent !== label) button3.textContent = label;
-    root3.dataset.phase = state2.conflicts ? "conflict" : state2.phase;
+    root2.dataset.phase = state2.conflicts ? "conflict" : state2.phase;
     pageAnnotation(document2, state2);
   }
   button3.addEventListener("click", () => {
@@ -30076,7 +30030,7 @@ function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
     unsubscribe();
     observer.disconnect();
     stop();
-    root3.remove();
+    root2.remove();
   };
 }
 function startOfflineUI({ document: document2 = globalThis.document, window: window2 = globalThis.window } = {}) {
@@ -30305,13 +30259,13 @@ function mountFloating(pip) {
   const view4 = makeView(pip), owner3 = todoOwner();
   let alive = true, tab = "todos", notesLoaded = false, composing = false, date2 = bjtDate();
   const active6 = () => alive && !pip.closed && todoSessionActive(owner3);
-  const paint6 = () => {
+  const paint5 = () => {
     if (active6()) {
       paintTodo(view4);
       if (tab === "notes") paintNotes(view4, composing);
     }
   };
-  const stopTodos = observeTodoChanges(paint6), stopNotes = observeFloatingNotes(paint6);
+  const stopTodos = observeTodoChanges(paint5), stopNotes = observeFloatingNotes(paint5);
   const stopRuntime = bindOfflineStatus(view4, active6);
   const beforeUnload = (event) => {
     if (active6() && hasFloatingNoteDraft()) {
@@ -30328,10 +30282,10 @@ function mountFloating(pip) {
     const current4 = floatingNotesSnapshot()?.item;
     if (tab === "notes" && view4.notesInput.value !== (current4?.draft || "")) editFloatingNote(view4.notesInput.value);
     view4.frozen = true;
-    paint6();
+    paint5();
     event.detail.onFailure?.(() => {
       view4.frozen = false;
-      if (active6()) paint6();
+      if (active6()) paint5();
     });
   };
   const reset = () => {
@@ -30390,7 +30344,7 @@ function mountFloating(pip) {
       notesLoaded = true;
       void loadFloatingNotes();
     }
-    paint6();
+    paint5();
   });
   view4.todoList.addEventListener("change", (event) => {
     const input = event.target;
@@ -30398,7 +30352,7 @@ function mountFloating(pip) {
   });
   view4.newNote.addEventListener("click", () => {
     newFloatingNote();
-    paint6();
+    paint5();
     view4.notesInput.focus();
   });
   view4.noteList.addEventListener("click", (event) => {
@@ -30420,7 +30374,7 @@ function mountFloating(pip) {
   });
   view4.options.addEventListener("change", () => {
     labelFloatingNote([...view4.options.querySelectorAll("input:checked")].map((input) => input.value));
-    paint6();
+    paint5();
   });
   view4.send.addEventListener("click", () => {
     void sendFloatingNote();
@@ -30437,7 +30391,7 @@ function mountFloating(pip) {
   pip.addEventListener("focus", focus2);
   pip.addEventListener("pagehide", cleanup, { once: true });
   view4.tabs.querySelector('[data-tab="todos"]').setAttribute("aria-pressed", "true");
-  paint6();
+  paint5();
   void loadFloatingToday();
 }
 async function openFloatingWorkbench() {
@@ -30660,19 +30614,19 @@ function siteLoginProblem(error2) {
   if (error2?.notFromSite || error2?.status >= 500) return new Error("网站暂时出错，请稍后再试");
   return error2;
 }
-async function submitLoginForm({ data: data3 }) {
+async function submitLoginForm({ data: data2 }) {
   try {
-    await api("/auth/login", { method: "POST", body: { username: data3.username, password: data3.password } });
+    await api("/auth/login", { method: "POST", body: { username: data2.username, password: data2.password } });
   } catch (error2) {
     throw siteLoginProblem(error2);
   }
   await init({ freshLogin: true });
 }
-async function siteLoginSetupSubmit({ data: data3 }) {
-  if (String(data3.password) !== String(data3.confirm)) throw new Error("两次输入的密码不一样");
-  if (String(data3.password).length < MIN_PASSWORD_LENGTH) throw new Error(`密码至少 ${MIN_PASSWORD_LENGTH} 位`);
+async function siteLoginSetupSubmit({ data: data2 }) {
+  if (String(data2.password) !== String(data2.confirm)) throw new Error("两次输入的密码不一样");
+  if (String(data2.password).length < MIN_PASSWORD_LENGTH) throw new Error(`密码至少 ${MIN_PASSWORD_LENGTH} 位`);
   try {
-    await apiNetwork("/auth/setup", { method: "POST", body: { token: siteLoginSetupCode(), username: String(data3.username).trim(), password: data3.password } });
+    await apiNetwork("/auth/setup", { method: "POST", body: { token: siteLoginSetupCode(), username: String(data2.username).trim(), password: data2.password } });
   } catch (error2) {
     throw siteLoginProblem(error2);
   }
@@ -30680,10 +30634,10 @@ async function siteLoginSetupSubmit({ data: data3 }) {
   history.replaceState(null, "", "/");
   await init({ freshLogin: true });
 }
-async function submitAccountForm({ form, data: data3, values }) {
+async function submitAccountForm({ form, data: data2, values }) {
   const id2 = form.dataset.id, epoch = runtime.sessionEpoch, ticket3 = runtime.modalRequestVersion;
-  const profile = String(data3.profile_url || "").trim();
-  const body4 = id2 ? { name: data3.name.trim(), active: values.has("active") } : {};
+  const profile = String(data2.profile_url || "").trim();
+  const body4 = id2 ? { name: data2.name.trim(), active: values.has("active") } : {};
   if (profile || id2 && (state.accountProfiles || []).some((row) => row.account_id === id2)) body4.profile_url = profile;
   const signature2 = JSON.stringify(body4);
   if (form.accountSaveSignature !== signature2) {
@@ -30711,11 +30665,11 @@ async function submitAccountForm({ form, data: data3, values }) {
   renderShell();
   return;
 }
-async function submitKeyForm({ form, data: data3, values }) {
+async function submitKeyForm({ form, data: data2, values }) {
   const ids = values.getAll("account_ids"), permissions = values.getAll("permissions");
   if (!ids.length) throw new Error("请至少选择一个允许访问的账号。");
   if (!permissions.length) throw new Error("请至少选择一种操作权限。");
-  const result = await api("/api-keys", { method: "POST", body: { name: data3.name.trim(), account_ids: ids, permissions } });
+  const result = await api("/api-keys", { method: "POST", body: { name: data2.name.trim(), account_ids: ids, permissions } });
   openModal("凭证已创建 · 请立即保存", `<div class="info-line warn">${icon("key", 15)}<span>凭证仅显示一次，请安全保存。</span></div><pre class="token-box" id="created-token">${e(result.token)}</pre><div class="form-actions"><button class="btn" data-action="copy-token">${icon(
     "copy",
     14
@@ -30730,10 +30684,10 @@ async function submitRevokeForm({ form }) {
   await renderPage();
   return;
 }
-async function submitPasswordForm({ form, data: data3 }) {
-  if (data3.newPassword !== data3.confirmPassword) throw new Error("两次输入的新密码不一致。");
-  if (String(data3.newPassword).length < MIN_PASSWORD_LENGTH) throw new Error(`新密码至少 ${MIN_PASSWORD_LENGTH} 位`);
-  await api("/auth/password", { method: "PUT", body: { currentPassword: data3.currentPassword, newPassword: data3.newPassword } });
+async function submitPasswordForm({ form, data: data2 }) {
+  if (data2.newPassword !== data2.confirmPassword) throw new Error("两次输入的新密码不一致。");
+  if (String(data2.newPassword).length < MIN_PASSWORD_LENGTH) throw new Error(`新密码至少 ${MIN_PASSWORD_LENGTH} 位`);
+  await api("/auth/password", { method: "PUT", body: { currentPassword: data2.currentPassword, newPassword: data2.newPassword } });
   form.reset();
   toast("密码已更新，请使用新密码登录。");
   state.me = null;
@@ -30790,7 +30744,7 @@ async function handleFormSubmit(event) {
   }
   if (!form.matches("#login-form,#key-form,#password-form,#revoke-form,#setup-form,#site-login-password-form,#site-login-everywhere-form,#site-login-revoke-form")) return;
   event.preventDefault();
-  const button3 = $("button[type=submit]", form), message2 = $(".form-message", form), values = new FormData(form), data3 = Object.fromEntries(
+  const button3 = $("button[type=submit]", form), message2 = $(".form-message", form), values = new FormData(form), data2 = Object.fromEntries(
     values
   );
   if (button3?.disabled) return;
@@ -30798,7 +30752,7 @@ async function handleFormSubmit(event) {
   if (button3) button3.disabled = true;
   try {
     const handler = forms[form.id];
-    if (handler) await handler({ form, data: data3, values });
+    if (handler) await handler({ form, data: data2, values });
   } catch (err) {
     if (err.staleSession || isRequestAbort(err)) return;
     if (message2 && message2.isConnected) message2.textContent = err.message;
@@ -30895,7 +30849,7 @@ if (typeof registerProcessor === "function") {
     constructor() {
       super();
       this.queue = new NativePcmQueue();
-      this.port.onmessage = ({ data: data3 }) => this.queue.blocks.push(data3);
+      this.port.onmessage = ({ data: data2 }) => this.queue.blocks.push(data2);
     }
     process(_inputs, outputs) {
       const completed = this.queue.read(outputs[0][0]);
@@ -30953,7 +30907,7 @@ function nativePcmStream(onStateChange) {
           await context.audioWorklet.addModule(worklet);
           if (closed) return;
           node4 = new AudioWorkletNode(context, "haoduoyu-native-pcm", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
-          node4.port.onmessage = ({ data: data3 }) => consumed(data3);
+          node4.port.onmessage = ({ data: data2 }) => consumed(data2);
           write2 = (block) => node4.port.postMessage(block, [block.buffer]);
         } catch {
         }
