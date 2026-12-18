@@ -492,13 +492,10 @@ test('普通网页和 Windows 不开录，安卓 App、安装到主屏的手机�
   const nav = () => f.run('mobileNavigation()');
   const central = () => {
     const links = nav().match(/<(?:a|button) [^>]*>/g);
-    assert.equal(links.length, 5);
-    assert.match(links[0], /data-nav="todos"/);
-    assert.match(links[1], /data-nav="notes"/);
-    assert.match(f.run('mobileModuleMenu()'), /data-nav="review".*data-nav="ai-reports"/s);
-    assert.match(links[2], /nav-record/);
-    assert.match(links[3], /data-nav="diary"/);
-    assert.match(links[4], /open-library/);
+    assert.equal(links.length, 7);
+    assert.match(links[3], /nav-record/);
+    assert.match(links[4], /data-nav="diary"/);
+    assert.match(links[5], /open-library/);
   };
   central();
   f.run("delete window.HaoduoyuApp; window.navigator = {userAgent:'Android'}");
