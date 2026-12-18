@@ -1,0 +1,12 @@
+{
+  "registration": "d45d24d61a8ae286472936a41eb15d2a24e28bcf",
+  "purpose": "archive317",
+  "lockHash": "0170c1068adaaeb479801ae292f86cbe3dc6cec2ae0e5d29aeb73ff43714941b",
+  "verifiedRun": "50158329249",
+  "deployment": "36e377a7-f0a6-4e24-a9ec-485bdfeda339",
+  "promoteRun": "50163531235",
+  "approval": "71fb37c3d0a177458f5e7b22484462432dad20acdae097d728a786607a9cef36",
+  "candidate": null,
+  "archiveRun": null,
+  "archiveCommit": null
+}
