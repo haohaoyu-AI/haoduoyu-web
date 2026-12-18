@@ -131,23 +131,18 @@ function blockHtml(block) {
   if (block.heading) return `<h3>${e(block.heading)}</h3>`;
   return `<p>${e(block.text)}</p>`;
 }
-// 每日录音的整理版：时间旁标「录音总结」默认展开；原文一个字不少，折在带箭头的「录音原文」折叠行里，展开后左侧加细竖线。
-const NOTES_META = /^(?:网站)?(?:当天)?碎碎念汇总$/;
-const voiceSumTag = `<span class="dj-voice-tag">${icon('mic',14)}录音总结</span>`;
-const notesDivider = '<div class="dj-notes-div" role="separator" aria-label="碎碎念"><span>碎碎念</span></div>';
+// 每日录音的整理版：小标题 + 一行一条要点；原文一个字不少，折在「原文」里，点了才展开。
 function sumHtml({sum, sumKey, blocks}) {
   const list = sum.map(({title, points}) => (title ? `<h4>${e(title)}</h4>` : '') +
     `<ul>${points.map(point => `<li>${e(point)}</li>`).join('')}</ul>`).join('');
-  return `<div class="dj-sum">${list}</div><details class="dj-orig" data-orig="${e(sumKey)}"><summary>录音原文</summary>` +
-    `<div class="dj-orig-body">${blocks.map(blockHtml).join('')}</div></details>`;
+  return `<div class="dj-sum">${list}</div><details class="dj-orig" data-orig="${e(sumKey)}"><summary>原文</summary>` +
+    `${blocks.map(blockHtml).join('')}</details>`;
 }
 function segmentHtml(segment, key, recordings) {
   const plays = (segment.plays || []).map(index => playButton(recordings[index], index)).join('');
-  const sumTag = segment.sum ? voiceSumTag : '';
   const menu = segment.meta?.length || segment.edit ?
     `<button class="dj-icon dj-more-btn" data-dj="seg" data-seg="${key}" ${tipAttrs('这一段')}>${dots}</button>` : '';
-  const head = segment.time || sumTag || plays || menu ?
-    `<div class="dj-seg-h">${segment.time ? `<time>${e(segment.time)}</time>` : ''}${sumTag}${plays}${menu}</div>` : '';
+  const head = segment.time || plays || menu ? `<div class="dj-seg-h">${segment.time ? `<time>${e(segment.time)}</time>` : ''}${plays}${menu}</div>` : '';
   const body = segment.sum ? sumHtml(segment) : segment.blocks.map(blockHtml).join('');
   return `<section class="dj-seg">${head}${body}${segment.extra || ''}</section>`;
 }
@@ -280,13 +275,7 @@ export function diaryDay(view, data) {
     // 同一天几篇时各写篇名；没日期的单篇没有标题行，也写上篇名。
     const heading = part.entry && part.title && (!view.date || part.title !== meta?.title && parts.filter(p => p.entry).length > 1) ?
       `<h2 class="dj-etitle">${e(part.title)}</h2>` : '';
-    let inNotes = false;
-    const html = part.segments.map(segment => {
-      if (isVoiceSegment(segment) || segment.sum || segment.voice !== undefined) inNotes = false;
-      const enterNotes = !inNotes && (segment.meta || []).some(item => NOTES_META.test(item));
-      if (enterNotes) inNotes = true;
-      return (enterNotes ? notesDivider : '') + segmentHtml(segment, count++, data.recordings || []);
-    }).join('');
+    const html = part.segments.map(segment => segmentHtml(segment, count++, data.recordings || [])).join('');
     return part.entry ? `<article data-entry="${e(part.entry.id)}">${heading}${html}</article>` : html;
   }).join('');
   const empty = !body.trim() && !data.warnings?.length ? (data.pending ? `<p class="muted hdy-wait">${now ? '正在看今天写过的内容…' : '正在看这天有没有内容…'}</p>` :
