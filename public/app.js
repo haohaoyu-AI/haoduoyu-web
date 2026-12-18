@@ -16770,6 +16770,284 @@ var init_recording_watch = __esm({
   }
 });
 
+// web/ui/workbench.mjs
+function navigationLink(item, mobile = false) {
+  if (state.diaryPage && item.id === "ideas") item = diaryNav;
+  const compact2 = mobile && (recordingOpen() || recordingLibraryHooks().taking()) && { review: "复盘", todos: "待办", "ai-reports": "日报" }[item.id];
+  const selected = item.id === activeNavigation() && (!item.category || item.category === dailyNotesRouteCategory());
+  const query = item.id === "settings" ? "&amp;tab=workspace" : item.id === "review" ? "&amp;account=" + encodeURIComponent(item.account || state.account || "V字") : item.category ? "&amp;notes_category=" + item.category : "";
+  return `<a href="?page=${e(item.id)}${query}" data-nav="${e(item.id)}" ${item.category ? `data-notes-category="${item.category}"` : ""}
+title="${e(item.label)}"
+class="${mobile ? "mobile-nav-item" : "nav-item"}${selected ? " active" : ""}" aria-label="${e(item.label)}"
+${selected ? 'aria-current="page"' : ""}>${icon(item.icon, 18)}<span class="nav-label">${e(compact2 || item.label)}</span></a>`;
+}
+function mediaNavigation(mobile = false) {
+  const item = nav.find((entry) => entry.id === "review");
+  return navigationLink({ ...item, account: state.account || "V字" }, mobile);
+}
+function renderMediaTabs() {
+  return "";
+}
+function notesNavigation(mobile = false) {
+  return navigationLink({ id: "notes", icon: "edit", label: "碎碎念" }, mobile);
+}
+function libraryLink(mobile) {
+  if (!recordingOpen()) return "";
+  return `<button type="button" class="${mobile ? "mobile-nav-item" : "nav-item"} library-link"
+    data-rl-action="open-library"${state.recordingLibrary ? "" : " disabled"}>
+    <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true">
+      <path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
+    <span class="nav-label">录音库</span><i class="rl-new-dot" aria-hidden="true"></i></button>`;
+}
+function sidebarNavigation() {
+  return mediaNavigation() + nav.filter((item) => !mediaPages.has(item.id) && item.id !== "settings").map((item) => item.id === "notes" ? notesNavigation() : navigationLink(item) + (item.id === "ideas" ? libraryLink(false) : "")).join("");
+}
+function settingsNavigation() {
+  return navigationLink(nav.find((item) => item.id === "settings"));
+}
+function mobileModuleMenu() {
+  return `<details class="mobile-media-nav module-menu">
+    <summary aria-label="复盘和日报" aria-expanded="false">${icon("menu", 18)}更多</summary>
+    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find((item) => item.id === "ai-reports"))}</nav>
+  </details>`;
+}
+function mobileItems() {
+  const clock5 = recordingLibraryHooks().navClock();
+  const record = clock5 || recordingOpen() && phoneRecorder();
+  const items = nav.filter((item) => item.id !== "settings" && !(record && ["review", "ai-reports"].includes(item.id))).map((item) => item.id === "review" ? mediaNavigation(true) : navigationLink(item, true));
+  if (recordingOpen()) items.splice(record ? 3 : 4, 0, libraryLink(true));
+  if (record) {
+    const label = clock5 ? `${clock5.status} ${clock5.time}，点按返回录音` : "开始录音";
+    items.splice(2, 0, `<button type="button" class="mobile-nav-item nav-record${clock5 ? " is-recording" : ""}"
+      data-rl-action="nav-record" aria-label="${e(label)}">${clock5 ? `<span class="nav-record-status">${e(clock5.status)}</span>` : ""}
+      ${icon("mic", 18)}<span class="nav-label">${clock5 ? e(clock5.time) : "录音"}</span></button>`);
+  }
+  return items.join("");
+}
+function mobileNavigation() {
+  return `<nav class="mobile-nav workbench-navigation" aria-label="切换模块">${mobileItems()}</nav>`;
+}
+function mobileSettingsMenu() {
+  return `<nav id="mobile-settings-menu" class="mobile-settings-menu" aria-label="设置菜单" hidden>
+${settingsNavigation()}${state.me?.publicBusiness ? "" : `<button class="btn text" data-action="logout">${icon("logout", 18)}退出登录</button>`}</nav>`;
+}
+function syncWorkbenchNavigation() {
+  const active6 = mediaPages.has(state.page);
+  for (const link of document.querySelectorAll("[data-nav=review]")) {
+    link.classList.toggle("active", active6);
+    if (active6) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  for (const menu2 of document.querySelectorAll(".notes-nav,.mobile-notes-nav")) {
+    menu2.open = state.page === "notes" && menu2.classList.contains("notes-nav");
+    menu2.classList.toggle("active", state.page === "notes");
+    syncMediaExpanded(menu2);
+  }
+  for (const link of document.querySelectorAll("[data-notes-category]")) {
+    const selected = state.page === "notes" && link.dataset.notesCategory === dailyNotesRouteCategory();
+    link.classList.toggle("active", selected);
+    if (selected) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  const mobile = document.querySelector(".mobile-media-nav");
+  if (mobile) {
+    mobile.open = false;
+    mobile.classList.toggle("active", active6 || state.page === "ai-reports");
+    syncMediaExpanded(mobile);
+  }
+}
+function closeMediaNavigation(target = null) {
+  for (const menu2 of document.querySelectorAll(".mobile-media-nav[open],.mobile-notes-nav[open]"))
+    if (!target || !menu2.contains(target)) {
+      menu2.open = false;
+      syncMediaExpanded(menu2);
+    }
+}
+function syncMediaExpanded(menu2) {
+  menu2?.querySelector?.("summary")?.setAttribute("aria-expanded", String(menu2.open));
+}
+function readSidebarWidth() {
+  if (sidebarPreference === void 0) {
+    const saved = Number(storage.get(sidebarWidthKey));
+    sidebarPreference = Number.isFinite(saved) && saved >= 88 && saved <= 420 ? saved : null;
+  }
+  return sidebarPreference;
+}
+function sidebarWidthLimits(viewport, shellWidth) {
+  if (viewport < 768) return null;
+  const min = viewport < 1200 ? 88 : 200;
+  return { min, max: Math.max(min, Math.min(420, Math.floor(shellWidth - (viewport < 1200 ? 420 : 540)))) };
+}
+function renderSidebarResizer() {
+  return '<div id="sidebar-resizer" class="sidebar-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整导航宽度" aria-controls="site-nav main" aria-valuemin="200" aria-valuemax="420" aria-valuenow="232" title="拖动调整导航宽度；方向键微调，Home / End 调到最小 / 最大"></div>';
+}
+function applySidebarWidth(value = readSidebarWidth(), persist = false) {
+  const shell = document.querySelector(".shell"), handle = document.querySelector("#sidebar-resizer");
+  if (!shell?.style?.setProperty || !handle || typeof window.innerWidth !== "number") return null;
+  const limits = sidebarWidthLimits(window.innerWidth, shell.clientWidth);
+  handle.hidden = !limits;
+  if (!limits) {
+    shell.style.removeProperty("--sidebar-w");
+    delete shell.dataset.sidebarExpanded;
+    return null;
+  }
+  const fallback = window.innerWidth < 1200 ? 88 : 232;
+  const width = Math.round(Math.max(limits.min, Math.min(limits.max, value ?? fallback)));
+  shell.style.setProperty("--sidebar-w", width + "px");
+  shell.dataset.sidebarExpanded = String(width >= 200);
+  for (const [name, number3] of Object.entries({ min: limits.min, max: limits.max, now: width }))
+    handle.setAttribute("aria-value" + name, String(number3));
+  handle.setAttribute("aria-valuetext", "导航宽度 " + width + " 像素");
+  if (persist) {
+    sidebarPreference = width;
+    storage.set(sidebarWidthKey, String(width));
+  }
+  return width;
+}
+function finishSidebarDrag(cancel = false) {
+  const drag = sidebarDrag;
+  if (!drag) return;
+  sidebarDrag = null;
+  if (cancel) {
+    sidebarPreference = drag.preference;
+    applySidebarWidth(drag.width);
+  } else applySidebarWidth(Number(drag.handle.getAttribute("aria-valuenow")), true);
+  drag.shell.classList.remove("sidebar-resizing");
+  if (drag.handle.hasPointerCapture?.(drag.pointer)) drag.handle.releasePointerCapture(drag.pointer);
+}
+function startSidebarDrag(event) {
+  const handle = event.target.closest?.("#sidebar-resizer");
+  if (!handle || event.button !== 0 || event.isPrimary === false || window.innerWidth < 768) return;
+  event.preventDefault();
+  finishSidebarDrag();
+  const shell = handle.closest(".shell");
+  sidebarDrag = {
+    handle,
+    shell,
+    pointer: event.pointerId,
+    x: event.clientX,
+    width: Number(handle.getAttribute("aria-valuenow")),
+    preference: readSidebarWidth()
+  };
+  shell.classList.add("sidebar-resizing");
+  handle.focus({ preventScroll: true });
+  handle.setPointerCapture(event.pointerId);
+}
+function moveSidebarDrag(event) {
+  if (!sidebarDrag || event.pointerId !== sidebarDrag.pointer) return;
+  event.preventDefault();
+  applySidebarWidth(sidebarDrag.width + event.clientX - sidebarDrag.x);
+}
+function keySidebarResize(event) {
+  if (sidebarDrag && event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    finishSidebarDrag(true);
+    return;
+  }
+  const handle = event.target.closest?.("#sidebar-resizer");
+  if (!handle || handle.hidden || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const current4 = Number(handle.getAttribute("aria-valuenow")), step = event.shiftKey ? 32 : 16;
+  const next = event.key === "Home" ? Number(handle.getAttribute("aria-valuemin")) : event.key === "End" ? Number(handle.getAttribute("aria-valuemax")) : current4 + (event.key === "ArrowRight" ? step : -step);
+  applySidebarWidth(next, true);
+}
+function setupSidebarResize() {
+  if (applySidebarWidth() === null && typeof window.innerWidth !== "number") return;
+  if (sidebarResizeEvents) return;
+  sidebarResizeEvents = true;
+  document.addEventListener("toggle", (event) => {
+    if (event.target.matches?.(".media-nav,.mobile-media-nav,.notes-nav,.mobile-notes-nav")) syncMediaExpanded(event.target);
+  }, true);
+  document.addEventListener("pointerdown", startSidebarDrag);
+  document.addEventListener("pointermove", moveSidebarDrag);
+  document.addEventListener("pointerup", (event) => {
+    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag();
+  });
+  document.addEventListener("pointercancel", (event) => {
+    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag(true);
+  });
+  document.addEventListener("lostpointercapture", (event) => {
+    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag();
+  });
+  document.addEventListener("keydown", keySidebarResize, true);
+  window.addEventListener("resize", () => {
+    finishSidebarDrag(true);
+    applySidebarWidth();
+    syncMobileViewport();
+  });
+}
+function keepMobileInputVisible() {
+  const field2 = document.activeElement, viewport = window.visualViewport;
+  if (!isMobileLayout() || !viewport || !field2?.matches?.('input,textarea,select,[contenteditable="true"]')) return;
+  requestAnimationFrame(() => {
+    if (document.activeElement !== field2 || !field2.isConnected) return;
+    const rect = field2.getBoundingClientRect(), top = viewport.offsetTop || 0;
+    if (rect.bottom > top + viewport.height - 16 || rect.top < top + 12) field2.scrollIntoView?.({ block: "nearest" });
+  });
+}
+function syncMobileViewport() {
+  const root2 = document.documentElement;
+  if (!root2?.style?.setProperty) return;
+  if (!isMobileLayout()) {
+    for (const key of ["height", "top", "keyboard"]) root2.style.removeProperty("--mobile-viewport-" + key);
+    delete root2.dataset.mobileKeyboard;
+    return;
+  }
+  const viewport = window.visualViewport, height = viewport?.height || window.innerHeight, top = viewport?.offsetTop || 0;
+  if (!Number.isFinite(height) || height <= 0) return;
+  const editing = document.activeElement?.matches?.('input,textarea,select,[contenteditable="true"]');
+  const keyboard = editing ? Math.max(0, (window.innerHeight || height) - height - top) : 0;
+  root2.style.setProperty("--mobile-viewport-height", Math.round(height) + "px");
+  root2.style.setProperty("--mobile-viewport-top", Math.round(top) + "px");
+  root2.style.setProperty("--mobile-viewport-keyboard", Math.round(keyboard) + "px");
+  root2.dataset.mobileKeyboard = String(keyboard > 80);
+  keepMobileInputVisible();
+}
+function setupMobileViewport() {
+  syncMobileViewport();
+  if (mobileViewportEvents) return;
+  mobileViewportEvents = true;
+  window.visualViewport?.addEventListener("resize", syncMobileViewport);
+  window.visualViewport?.addEventListener("scroll", syncMobileViewport);
+  document.addEventListener("focusin", syncMobileViewport);
+  document.addEventListener("focusout", () => requestAnimationFrame(syncMobileViewport));
+}
+function paintMobileBuildInfo() {
+  const app = window.HaoduoyuApp;
+  const version2 = typeof app?.version === "string" ? app.version.trim() : "";
+  document.documentElement?.classList?.toggle("in-haoduoyu-app", Boolean(version2));
+  const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
+  if (!meta?.content || !meta.dataset?.beijing) return;
+  const time3 = meta.dataset.beijing;
+  const shortVersion = version2.match(/^\d+(?:\.\d+)+/)?.[0] || version2.split(/\s/)[0];
+  const appTime = typeof app?.buildTime === "string" ? app.buildTime : "";
+  const title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
+  const clock5 = time3.slice(5).replace("-", "-⁠").replace(" ", " ");
+  for (const label of document.querySelectorAll?.(".mobile-build-info") || []) {
+    const text = label.classList?.contains("settings-build-info") ? (version2 ? `App ${shortVersion} · ` : "") + `网站 ${meta.content} · 更新于 ${time3.slice(5)}` : version2 ? `${shortVersion} · ${clock5}` : `网站 ${meta.content} · ${clock5}`;
+    if (label.textContent !== text) label.textContent = text;
+    if (label.title !== title) label.title = title;
+  }
+}
+var mediaPages, sidebarWidthKey, sidebarPreference, sidebarDrag, sidebarResizeEvents, mobileViewportEvents;
+var init_workbench = __esm({
+  "web/ui/workbench.mjs"() {
+    init_constants();
+    init_dom();
+    init_state();
+    init_storage();
+    init_daily_notes_state();
+    init_router();
+    init_recording_hooks();
+    mediaPages = /* @__PURE__ */ new Set(["review"]);
+    sidebarWidthKey = "haoduoyu.workbench.sidebar-width.v1";
+    sidebarDrag = null, sidebarResizeEvents = false;
+    mobileViewportEvents = false;
+  }
+});
+
 // web/recording-library.mjs
 var recording_library_exports = {};
 __export(recording_library_exports, {
@@ -18561,12 +18839,13 @@ function navClock() {
   return rec?.mode === "pick" && rec.owner === voiceOwner() ? navClockInfo(rec, clockMs(rec)) : null;
 }
 function paintNavClock(session, ms = 0) {
-  const button3 = document.querySelector(".nav-record");
-  if (!button3) return;
-  if (!session && !recordingOpen()) {
-    button3.remove();
+  if (!session && (!recordingOpen() || !phoneRecorder())) {
+    const nav2 = document.querySelector(".mobile-nav");
+    if (nav2) nav2.innerHTML = mobileItems();
     return;
   }
+  const button3 = document.querySelector(".nav-record");
+  if (!button3) return;
   const { status, time: time3 } = navClockInfo(session, ms);
   button3.classList.toggle("is-recording", Boolean(session));
   button3.setAttribute("aria-label", session ? `${status} ${time3}，点按返回录音` : "开始录音");
@@ -20047,6 +20326,7 @@ var init_recording_library = __esm({
     init_state();
     init_daily_notes_state();
     init_toast();
+    init_workbench();
     init_recording_hooks();
     toast2 = (message2, ...args) => toast(recordingMessage(message2), ...args);
     WEEK3 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -23737,284 +24017,6 @@ var init_segmented = __esm({
   "web/ui/segmented.mjs"() {
     init_constants();
     init_dom();
-  }
-});
-
-// web/ui/workbench.mjs
-function navigationLink(item, mobile = false) {
-  if (state.diaryPage && item.id === "ideas") item = diaryNav;
-  const compact2 = mobile && (recordingOpen() || recordingLibraryHooks().taking()) && { review: "复盘", todos: "待办", "ai-reports": "日报" }[item.id];
-  const selected = item.id === activeNavigation() && (!item.category || item.category === dailyNotesRouteCategory());
-  const query = item.id === "settings" ? "&amp;tab=workspace" : item.id === "review" ? "&amp;account=" + encodeURIComponent(item.account || state.account || "V字") : item.category ? "&amp;notes_category=" + item.category : "";
-  return `<a href="?page=${e(item.id)}${query}" data-nav="${e(item.id)}" ${item.category ? `data-notes-category="${item.category}"` : ""}
-title="${e(item.label)}"
-class="${mobile ? "mobile-nav-item" : "nav-item"}${selected ? " active" : ""}" aria-label="${e(item.label)}"
-${selected ? 'aria-current="page"' : ""}>${icon(item.icon, 18)}<span class="nav-label">${e(compact2 || item.label)}</span></a>`;
-}
-function mediaNavigation(mobile = false) {
-  const item = nav.find((entry) => entry.id === "review");
-  return navigationLink({ ...item, account: state.account || "V字" }, mobile);
-}
-function renderMediaTabs() {
-  return "";
-}
-function notesNavigation(mobile = false) {
-  return navigationLink({ id: "notes", icon: "edit", label: "碎碎念" }, mobile);
-}
-function libraryLink(mobile) {
-  if (!recordingOpen()) return "";
-  return `<button type="button" class="${mobile ? "mobile-nav-item" : "nav-item"} library-link"
-    data-rl-action="open-library"${state.recordingLibrary ? "" : " disabled"}>
-    <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2" aria-hidden="true">
-      <path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>
-    <span class="nav-label">录音库</span><i class="rl-new-dot" aria-hidden="true"></i></button>`;
-}
-function sidebarNavigation() {
-  return mediaNavigation() + nav.filter((item) => !mediaPages.has(item.id) && item.id !== "settings").map((item) => item.id === "notes" ? notesNavigation() : navigationLink(item) + (item.id === "ideas" ? libraryLink(false) : "")).join("");
-}
-function settingsNavigation() {
-  return navigationLink(nav.find((item) => item.id === "settings"));
-}
-function mobileModuleMenu() {
-  return `<details class="mobile-media-nav module-menu">
-    <summary aria-label="复盘和日报" aria-expanded="false">${icon("menu", 18)}更多</summary>
-    <nav aria-label="更多模块">${mediaNavigation()}${navigationLink(nav.find((item) => item.id === "ai-reports"))}</nav>
-  </details>`;
-}
-function mobileItems() {
-  const clock5 = recordingLibraryHooks().navClock();
-  const record = clock5 || recordingOpen() && phoneRecorder();
-  const items = nav.filter((item) => item.id !== "settings" && !(record && ["review", "ai-reports"].includes(item.id))).map((item) => item.id === "review" ? mediaNavigation(true) : navigationLink(item, true));
-  if (recordingOpen()) items.splice(record ? 3 : 4, 0, libraryLink(true));
-  if (record) {
-    const label = clock5 ? `${clock5.status} ${clock5.time}，点按返回录音` : "开始录音";
-    items.splice(2, 0, `<button type="button" class="mobile-nav-item nav-record${clock5 ? " is-recording" : ""}"
-      data-rl-action="nav-record" aria-label="${e(label)}">${clock5 ? `<span class="nav-record-status">${e(clock5.status)}</span>` : ""}
-      ${icon("mic", 18)}<span class="nav-label">${clock5 ? e(clock5.time) : "录音"}</span></button>`);
-  }
-  return items.join("");
-}
-function mobileNavigation() {
-  return `<nav class="mobile-nav workbench-navigation" aria-label="切换模块">${mobileItems()}</nav>`;
-}
-function mobileSettingsMenu() {
-  return `<nav id="mobile-settings-menu" class="mobile-settings-menu" aria-label="设置菜单" hidden>
-${settingsNavigation()}${state.me?.publicBusiness ? "" : `<button class="btn text" data-action="logout">${icon("logout", 18)}退出登录</button>`}</nav>`;
-}
-function syncWorkbenchNavigation() {
-  const active6 = mediaPages.has(state.page);
-  for (const link of document.querySelectorAll("[data-nav=review]")) {
-    link.classList.toggle("active", active6);
-    if (active6) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  }
-  for (const menu2 of document.querySelectorAll(".notes-nav,.mobile-notes-nav")) {
-    menu2.open = state.page === "notes" && menu2.classList.contains("notes-nav");
-    menu2.classList.toggle("active", state.page === "notes");
-    syncMediaExpanded(menu2);
-  }
-  for (const link of document.querySelectorAll("[data-notes-category]")) {
-    const selected = state.page === "notes" && link.dataset.notesCategory === dailyNotesRouteCategory();
-    link.classList.toggle("active", selected);
-    if (selected) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  }
-  const mobile = document.querySelector(".mobile-media-nav");
-  if (mobile) {
-    mobile.open = false;
-    mobile.classList.toggle("active", active6 || state.page === "ai-reports");
-    syncMediaExpanded(mobile);
-  }
-}
-function closeMediaNavigation(target = null) {
-  for (const menu2 of document.querySelectorAll(".mobile-media-nav[open],.mobile-notes-nav[open]"))
-    if (!target || !menu2.contains(target)) {
-      menu2.open = false;
-      syncMediaExpanded(menu2);
-    }
-}
-function syncMediaExpanded(menu2) {
-  menu2?.querySelector?.("summary")?.setAttribute("aria-expanded", String(menu2.open));
-}
-function readSidebarWidth() {
-  if (sidebarPreference === void 0) {
-    const saved = Number(storage.get(sidebarWidthKey));
-    sidebarPreference = Number.isFinite(saved) && saved >= 88 && saved <= 420 ? saved : null;
-  }
-  return sidebarPreference;
-}
-function sidebarWidthLimits(viewport, shellWidth) {
-  if (viewport < 768) return null;
-  const min = viewport < 1200 ? 88 : 200;
-  return { min, max: Math.max(min, Math.min(420, Math.floor(shellWidth - (viewport < 1200 ? 420 : 540)))) };
-}
-function renderSidebarResizer() {
-  return '<div id="sidebar-resizer" class="sidebar-resizer" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整导航宽度" aria-controls="site-nav main" aria-valuemin="200" aria-valuemax="420" aria-valuenow="232" title="拖动调整导航宽度；方向键微调，Home / End 调到最小 / 最大"></div>';
-}
-function applySidebarWidth(value = readSidebarWidth(), persist = false) {
-  const shell = document.querySelector(".shell"), handle = document.querySelector("#sidebar-resizer");
-  if (!shell?.style?.setProperty || !handle || typeof window.innerWidth !== "number") return null;
-  const limits = sidebarWidthLimits(window.innerWidth, shell.clientWidth);
-  handle.hidden = !limits;
-  if (!limits) {
-    shell.style.removeProperty("--sidebar-w");
-    delete shell.dataset.sidebarExpanded;
-    return null;
-  }
-  const fallback = window.innerWidth < 1200 ? 88 : 232;
-  const width = Math.round(Math.max(limits.min, Math.min(limits.max, value ?? fallback)));
-  shell.style.setProperty("--sidebar-w", width + "px");
-  shell.dataset.sidebarExpanded = String(width >= 200);
-  for (const [name, number3] of Object.entries({ min: limits.min, max: limits.max, now: width }))
-    handle.setAttribute("aria-value" + name, String(number3));
-  handle.setAttribute("aria-valuetext", "导航宽度 " + width + " 像素");
-  if (persist) {
-    sidebarPreference = width;
-    storage.set(sidebarWidthKey, String(width));
-  }
-  return width;
-}
-function finishSidebarDrag(cancel = false) {
-  const drag = sidebarDrag;
-  if (!drag) return;
-  sidebarDrag = null;
-  if (cancel) {
-    sidebarPreference = drag.preference;
-    applySidebarWidth(drag.width);
-  } else applySidebarWidth(Number(drag.handle.getAttribute("aria-valuenow")), true);
-  drag.shell.classList.remove("sidebar-resizing");
-  if (drag.handle.hasPointerCapture?.(drag.pointer)) drag.handle.releasePointerCapture(drag.pointer);
-}
-function startSidebarDrag(event) {
-  const handle = event.target.closest?.("#sidebar-resizer");
-  if (!handle || event.button !== 0 || event.isPrimary === false || window.innerWidth < 768) return;
-  event.preventDefault();
-  finishSidebarDrag();
-  const shell = handle.closest(".shell");
-  sidebarDrag = {
-    handle,
-    shell,
-    pointer: event.pointerId,
-    x: event.clientX,
-    width: Number(handle.getAttribute("aria-valuenow")),
-    preference: readSidebarWidth()
-  };
-  shell.classList.add("sidebar-resizing");
-  handle.focus({ preventScroll: true });
-  handle.setPointerCapture(event.pointerId);
-}
-function moveSidebarDrag(event) {
-  if (!sidebarDrag || event.pointerId !== sidebarDrag.pointer) return;
-  event.preventDefault();
-  applySidebarWidth(sidebarDrag.width + event.clientX - sidebarDrag.x);
-}
-function keySidebarResize(event) {
-  if (sidebarDrag && event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    finishSidebarDrag(true);
-    return;
-  }
-  const handle = event.target.closest?.("#sidebar-resizer");
-  if (!handle || handle.hidden || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  const current4 = Number(handle.getAttribute("aria-valuenow")), step = event.shiftKey ? 32 : 16;
-  const next = event.key === "Home" ? Number(handle.getAttribute("aria-valuemin")) : event.key === "End" ? Number(handle.getAttribute("aria-valuemax")) : current4 + (event.key === "ArrowRight" ? step : -step);
-  applySidebarWidth(next, true);
-}
-function setupSidebarResize() {
-  if (applySidebarWidth() === null && typeof window.innerWidth !== "number") return;
-  if (sidebarResizeEvents) return;
-  sidebarResizeEvents = true;
-  document.addEventListener("toggle", (event) => {
-    if (event.target.matches?.(".media-nav,.mobile-media-nav,.notes-nav,.mobile-notes-nav")) syncMediaExpanded(event.target);
-  }, true);
-  document.addEventListener("pointerdown", startSidebarDrag);
-  document.addEventListener("pointermove", moveSidebarDrag);
-  document.addEventListener("pointerup", (event) => {
-    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag();
-  });
-  document.addEventListener("pointercancel", (event) => {
-    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag(true);
-  });
-  document.addEventListener("lostpointercapture", (event) => {
-    if (event.pointerId === sidebarDrag?.pointer) finishSidebarDrag();
-  });
-  document.addEventListener("keydown", keySidebarResize, true);
-  window.addEventListener("resize", () => {
-    finishSidebarDrag(true);
-    applySidebarWidth();
-    syncMobileViewport();
-  });
-}
-function keepMobileInputVisible() {
-  const field2 = document.activeElement, viewport = window.visualViewport;
-  if (!isMobileLayout() || !viewport || !field2?.matches?.('input,textarea,select,[contenteditable="true"]')) return;
-  requestAnimationFrame(() => {
-    if (document.activeElement !== field2 || !field2.isConnected) return;
-    const rect = field2.getBoundingClientRect(), top = viewport.offsetTop || 0;
-    if (rect.bottom > top + viewport.height - 16 || rect.top < top + 12) field2.scrollIntoView?.({ block: "nearest" });
-  });
-}
-function syncMobileViewport() {
-  const root2 = document.documentElement;
-  if (!root2?.style?.setProperty) return;
-  if (!isMobileLayout()) {
-    for (const key of ["height", "top", "keyboard"]) root2.style.removeProperty("--mobile-viewport-" + key);
-    delete root2.dataset.mobileKeyboard;
-    return;
-  }
-  const viewport = window.visualViewport, height = viewport?.height || window.innerHeight, top = viewport?.offsetTop || 0;
-  if (!Number.isFinite(height) || height <= 0) return;
-  const editing = document.activeElement?.matches?.('input,textarea,select,[contenteditable="true"]');
-  const keyboard = editing ? Math.max(0, (window.innerHeight || height) - height - top) : 0;
-  root2.style.setProperty("--mobile-viewport-height", Math.round(height) + "px");
-  root2.style.setProperty("--mobile-viewport-top", Math.round(top) + "px");
-  root2.style.setProperty("--mobile-viewport-keyboard", Math.round(keyboard) + "px");
-  root2.dataset.mobileKeyboard = String(keyboard > 80);
-  keepMobileInputVisible();
-}
-function setupMobileViewport() {
-  syncMobileViewport();
-  if (mobileViewportEvents) return;
-  mobileViewportEvents = true;
-  window.visualViewport?.addEventListener("resize", syncMobileViewport);
-  window.visualViewport?.addEventListener("scroll", syncMobileViewport);
-  document.addEventListener("focusin", syncMobileViewport);
-  document.addEventListener("focusout", () => requestAnimationFrame(syncMobileViewport));
-}
-function paintMobileBuildInfo() {
-  const app = window.HaoduoyuApp;
-  const version2 = typeof app?.version === "string" ? app.version.trim() : "";
-  document.documentElement?.classList?.toggle("in-haoduoyu-app", Boolean(version2));
-  const meta = document.querySelector('meta[name="haoduoyu-web-build"]');
-  if (!meta?.content || !meta.dataset?.beijing) return;
-  const time3 = meta.dataset.beijing;
-  const shortVersion = version2.match(/^\d+(?:\.\d+)+/)?.[0] || version2.split(/\s/)[0];
-  const appTime = typeof app?.buildTime === "string" ? app.buildTime : "";
-  const title = `网站第 ${meta.content} 版 · 北京时间 ${time3}` + (version2 && appTime ? ` · App ${version2} ${appTime}` : "");
-  const clock5 = time3.slice(5).replace("-", "-⁠").replace(" ", " ");
-  for (const label of document.querySelectorAll?.(".mobile-build-info") || []) {
-    const text = label.classList?.contains("settings-build-info") ? (version2 ? `App ${shortVersion} · ` : "") + `网站 ${meta.content} · 更新于 ${time3.slice(5)}` : version2 ? `${shortVersion} · ${clock5}` : `网站 ${meta.content} · ${clock5}`;
-    if (label.textContent !== text) label.textContent = text;
-    if (label.title !== title) label.title = title;
-  }
-}
-var mediaPages, sidebarWidthKey, sidebarPreference, sidebarDrag, sidebarResizeEvents, mobileViewportEvents;
-var init_workbench = __esm({
-  "web/ui/workbench.mjs"() {
-    init_constants();
-    init_dom();
-    init_state();
-    init_storage();
-    init_daily_notes_state();
-    init_router();
-    init_recording_hooks();
-    mediaPages = /* @__PURE__ */ new Set(["review"]);
-    sidebarWidthKey = "haoduoyu.workbench.sidebar-width.v1";
-    sidebarDrag = null, sidebarResizeEvents = false;
-    mobileViewportEvents = false;
   }
 });
 

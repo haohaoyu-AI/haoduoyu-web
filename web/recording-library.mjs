@@ -12,6 +12,7 @@ import { previewMs, wireSeek } from './audio-seek.mjs';
 import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
+import { mobileItems } from './ui/workbench.mjs';
 import { dismissVoiceSaved, phoneRecorder, recordingOpen, registerRecordingLibrary,
   verifiedVoiceHeaders, voiceCanSend, voiceOwner, voiceSavedSignal } from './recording-hooks.mjs';
 
@@ -1769,9 +1770,14 @@ function navClock() {
   return rec?.mode === 'pick' && rec.owner === voiceOwner() ? navClockInfo(rec, clockMs(rec)) : null;
 }
 function paintNavClock(session, ms = 0) {
+  // 开录后许可可能已关闭。时钟消失时顶部「更多」也会隐藏，按当前权限把复盘和日报放回底栏。
+  if (!session && (!recordingOpen() || !phoneRecorder())) {
+    const nav = document.querySelector('.mobile-nav');
+    if (nav) nav.innerHTML = mobileItems();
+    return;
+  }
   const button = document.querySelector('.nav-record');
   if (!button) return;
-  if (!session && !recordingOpen()) { button.remove(); return; }
   const {status, time} = navClockInfo(session, ms);
   button.classList.toggle('is-recording', Boolean(session));
   button.setAttribute('aria-label', session ? `${status} ${time}，点按返回录音` : '开始录音');
