@@ -32,7 +32,7 @@ import { setMenu, syncMenu } from "./ui/menu.mjs";
 import { closeModal } from "./ui/modal.mjs";
 import { closePopover } from "./ui/popover.mjs";
 import { segmented } from "./ui/segmented.mjs";
-import {mobileNavigation, mobileItems, sidebarNavigation, settingsNavigation, syncWorkbenchNavigation, renderSidebarResizer, setupSidebarResize,
+import {mobileNavigation, mobileItems, mobileModuleMenu, sidebarNavigation, settingsNavigation, syncWorkbenchNavigation, renderSidebarResizer, setupSidebarResize,
   syncMobileViewport, setupMobileViewport, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {skinSetting} from "./core/skin.mjs";
 import {paintSyncStatus} from "./ui/sync-status.mjs";
@@ -126,7 +126,7 @@ href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}
   "close")}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div \
 class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div>\
 </aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">\
-<span class="mobile-brand">好多鱼工作台</span><span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
+<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
 <small class="sync-status"></small></span>${focusChip()}\
 <a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" \
 aria-label="设置">${icon("settings", 20)}</a></header>\

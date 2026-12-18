@@ -764,3 +764,59 @@ test('点「完成」时这条在手机里、内存里都没有了：不说存�
   assert.deepEqual([app.created().length, segPuts(app).length, finishes(app, id)], [0, 0, 0]);
   assert.equal(store.rows.size, 0, '没写收尾标记');
 });
+
+test('中央键不接管原生，网页拒绝滑动和连点，短录音也先确认丢弃', async () => {
+  const app = await page();
+  app.run(`window.HaoduoyuApp = { version: '5.3.3', nativeLecture:true };
+    toggleNavRecording(); openSheet();`);
+  await app.settle();
+  assert.equal(app.shared.mics, 0);
+  app.run(`window.HaoduoyuApp.nativeLecture = false;
+    const navTarget = {classList:{contains:()=>false},dataset:{rlAction:'nav-record'},closest:s => ['.nav-record','[data-rl-action]'].includes(s) ? navTarget : null};
+    const gesture = (type,x) => {
+      const ev = Object.assign(new Event(type,{cancelable:true}), {detail:1,pointerId:1,isPrimary:true,clientX:x,clientY:1});
+      Object.defineProperty(ev,'target',{value:navTarget}); document.dispatchEvent(ev);
+    };
+
+    gesture('pointerdown',20); gesture('pointermove',36); gesture('pointerup',20); gesture('click',20);`);
+  assert.equal(app.shared.mics, 0);
+  app.run(`gesture('pointerdown',20); gesture('pointerup',20); gesture('click',20); gesture('click',20);`);
+  await app.settle();
+  assert.equal(app.shared.mics, 1);
+  assert.match(app.run('rec.captionStatus'), /实时字幕不可用/);
+  await app.run('window.confirm = () => false; discardRecording()');
+  assert.equal(app.shared.recorder.state, 'recording');
+});
+
+test('字幕只用本机现有模型和克隆音轨，暂停和识别失败不影响原声', async () => {
+  const app = await page();
+  app.run(`const mic = navigator.mediaDevices.getUserMedia;
+    navigator.mediaDevices.getUserMedia = async () => {
+      const stream = await mic();
+      stream.one.clone = () => ({stop(){ this.ended = true; }});
+      return stream;
+    };
+    window.SpeechRecognition = class {
+      static async available(options) { return options.processLocally ? 'available' : 'unavailable'; }
+      set processLocally(value) { this.local = value; }
+      start(track) { if (this.local) shared.speech = this; this.track = track; }
+      abort() { this.onend(); }
+    };`);
+  await tap(app);
+  await app.pass(2000);
+  const first = app.shared.speech;
+  first.onresult({results:[[{transcript:'示例文字'}]]});
+  assert.equal(app.run('rec.captionText'), '示例文字');
+  await app.run('togglePause()');
+  assert.ok(first.track.ended);
+  assert.equal(app.shared.recorder.state, 'paused');
+  await app.run('togglePause()');
+  await app.settle();
+  assert.notEqual(app.shared.speech, first);
+  app.shared.speech.onerror();
+  assert.equal(app.shared.mics, 1);
+  assert.equal(app.shared.recorder.stream.one.readyState, 'live');
+  assert.equal(app.shared.recorder.state, 'recording');
+  assert.match(app.run('rec.captionStatus'), /原声继续录制/);
+  assert.equal(app.shared.puts.length, 0);
+});

@@ -409,11 +409,13 @@ test('冷启动已开录，晚到的关闭答复只撤开录资格，重画和�
     app.shared.disable(); await app.shared.probe;
     for (const width of [320,844,390]) {
       assert.equal((app.shared.nav.innerHTML.match(/data-rl-action="nav-record"/g) || []).length, 1);
-      assert.match(app.shared.nav.innerHTML, /录音中 00:03，点按结束录音/);
+      assert.match(app.shared.nav.innerHTML, /录音中 00:03，点按返回录音/);
       assert.doesNotMatch(app.shared.nav.innerHTML, /开始录音|open-library/);
       app.run(`window.innerWidth = ${width}; paintModuleLinks()`);
     }
     app.run('toggleNavRecording()'); await app.settle();
+    assert.equal(app.shared.recorder.stream.one.readyState, "live", "返回录音面板不结束");
+    app.run("void stopRecording()"); await app.settle();
     assert.equal(app.shared.recorder.stream.one.readyState, 'ended');
     assert.equal(app.run('rec'), null);
     const [row] = kept(app.store);
