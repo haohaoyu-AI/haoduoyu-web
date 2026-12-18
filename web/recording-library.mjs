@@ -12,7 +12,7 @@ import { previewMs, wireSeek } from './audio-seek.mjs';
 import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
-import { dismissVoiceSaved, recordingOpen, registerRecordingLibrary,
+import { dismissVoiceSaved, phoneRecorder, recordingOpen, registerRecordingLibrary,
   verifiedVoiceHeaders, voiceCanSend, voiceOwner, voiceSavedSignal } from './recording-hooks.mjs';
 
 // 老服务返回的进度或错误中也可能含有内部的文件编号。
@@ -97,9 +97,6 @@ function clip(text, max) {
 }
 function wide() {
   return window.matchMedia('(min-width: 900px)').matches;
-}
-function phoneWidth() {
-  return window.matchMedia('(max-width: 767px)').matches;
 }
 function sourceNow() {
   return typeof window.HaoduoyuApp?.version === 'string' ? 'app' : 'web';
@@ -312,7 +309,7 @@ function modeChip(mode) {
   return `<span class="rl-mode ${esc(mode)}">${icon(mark, 13, 2.3)}${esc(name)}</span>`;
 }
 function setDot(on) {
-  document.querySelectorAll('[data-notes-view="recordings"] .rl-new-dot').forEach(dot => dot.classList.toggle('is-on', on));
+  document.querySelectorAll('[data-notes-view="recordings"] .rl-new-dot, .library-link .rl-new-dot').forEach(dot => dot.classList.toggle('is-on', on));
 }
 function applyDetailChrome() {
   const header = document.querySelector('#page-header');
@@ -332,6 +329,7 @@ function ensureTab(root) {
   let button = tabs.querySelector('[data-notes-view="recordings"]');
   let section = root.querySelector('#notes-recordings');
   if (!state.recordingLibrary) {
+    if (section) stopPlayer();
     button?.remove();
     section?.remove();
     return;
@@ -419,6 +417,8 @@ function paintLectureEntry(section) {
 }
 function clearHeader() {
   detailController?.abort();
+  // 切回碎碎念时详情还在 DOM 里。只暂停，回来仍能从原位置继续。
+  if (libraryRoot()?.hidden) audioNode()?.pause();
   document.querySelector('#page-header')?.removeAttribute('data-rl-detail');
   libraryRoot()?.classList.remove('is-detail');
 }
@@ -431,8 +431,7 @@ function archiveTools() {
   return `<div class="dj-tools"><label class="dj-search">${icon('search')}
     <input type="search" class="rl-search" maxlength="40" placeholder="搜标题和录音里说的话" aria-label="搜标题和录音里说的话" value="${esc(ui.query)}">
     </label><select class="dj-btn" aria-label="录音来源">${options}</select></div>
-    <div class="rl-toolbar"><div class="rl-filters" role="group" aria-label="按种类筛选">${filters}</div>
-      <button class="btn primary rl-new" type="button" data-rl-action="record">${icon('plus', 16, 2.4)}录一段</button></div>`;
+    <div class="rl-toolbar"><div class="rl-filters" role="group" aria-label="按种类筛选">${filters}</div></div>`;
 }
 function paintShell(section) {
   section.classList.toggle('is-wide', wide());
@@ -446,7 +445,6 @@ function paintShell(section) {
         <button type="button" class="rl-chip" data-rl-action="filter" data-mode="long" aria-pressed="false">长录音</button>
       </div>
       <input class="input rl-search" placeholder="搜标题和原文" aria-label="搜标题和原文" value="${esc(ui.query)}">
-      <button class="btn primary rl-new" type="button" data-rl-action="record">${icon('plus', 16, 2.4)}录一段</button>
     </div>`}
     <div class="rl-lecture-slot"></div>
     <div class="rl-body"><div class="rl-list"></div><div class="rl-pane"></div></div>
@@ -543,8 +541,7 @@ function paintList(withDetail = true) {
     if (ui.archiveError) list.innerHTML += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
     applyRecordingMetrics(list);
   } else if (!items.length) {
-    list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。' + (phoneWidth()
-      ? '点底部的「录音」录一段，或按住「按住说话」说一条。' : '点「录一段」，或在 App 的碎碎念点「＋ 写一条」，再点话筒。')}</p>`;
+    list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。'}</p>`;
   } else {
     list.innerHTML = groups.map(day => {
       const visible = (day.items || []).filter(item => ui.filter === 'all' || item.mode === ui.filter);
@@ -774,7 +771,7 @@ function wirePlayer(node) {
   node.addEventListener('pause', bump);
   node.addEventListener('ended', () => {
     const current = index();
-    if (ui.detail !== detail || current < 0 || !node.isConnected) return;
+    if (ui.detail !== detail || current < 0 || !node.isConnected || libraryRoot()?.hidden) return;
     learnDuration(detail,detail.segments[current],node.currentTime);
     if (!detail.segments[current + 1]) { ui.playing = false; paintPlayerTime(); return; }
     armPlayback(node,detail,0,current + 1);
@@ -1052,14 +1049,17 @@ function closeDialog() {
 }
 
 let starting = false;
-// 日记页的大按钮：样子不变，点了直接开录，就算日记（2026-12-16 起手机宽度也不先弹面板）。
-function startDiary() {
-  if (!state.diaryPage || rec || starting || choice) return;
-  if (state.lectureActive) return openSheet();
-  draft = { mode: 'diary', day: 'today', title: '', labels: new Set() };
-  return startRecording();
+// 底部导航点一次开录，再点一次结束。沿用同一条 pick 保存、归类和退出流程。
+function toggleNavRecording() {
+  if (runtime.siteLoginLeaving) return;
+  if (rec) { void stopRecording(); paintClock(); return; }
+  if (!phoneRecorder() || !recordingOpen()) return;
+  if (openingLecture || document.querySelector('.app-voice-button.is-recording')) {
+    toast('请先结束当前录音。', true); return;
+  }
+  document.querySelector('#main audio')?.pause();
+  openSheet();
 }
-// 碎碎念页右下「录音」、录音页「录一段」：点一下就开录，录完再选种类（2026-12-16 点一下就录）。
 function openSheet() {
   if (lecture) { paintLecture(); return; }
   if (rec) { paintOverlay(); return; }
@@ -1262,7 +1262,12 @@ function closeSheet() {
 async function openLibrary() {
   closeSheet();
   const { navigate } = await import('./controller.mjs');
-  if (state.page !== 'notes') await navigate('notes');
+  if (state.page !== 'notes') {
+    const { selectNotesView } = await import('./daily-notes-controller.mjs');
+    selectNotesView('recordings');
+    await navigate('notes');
+    return;
+  }
   document.querySelector('#daily-notes [data-notes-view="recordings"]')?.click();
 }
 
@@ -1273,6 +1278,7 @@ function pickMime() {
 }
 /** 安卓 App 的锁屏长录音（原生，最长 3 小时）：录前就定成长录音，入口在「录音」页顶上。 */
 function startLecture() {
+  if (starting || document.querySelector('.app-voice-button.is-recording')) return;
   if (rec || choice || lecture || !state.lectureScope || !hasLectureBridge() || openingLecture) return;
   openingLecture = true;
   lectureCommand('start', { title: '', id: crypto.randomUUID() });
@@ -1288,7 +1294,7 @@ async function startRecording() {
   }
   catch { draft = null; toast('没拿到麦克风权限，请允许后再录。', true); return; }
   finally { starting = false; }
-  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving) {
+  if (chosen.owner !== voiceOwner() || runtime.siteLoginLeaving || chosen.mode === 'pick' && !recordingOpen()) {
     stream.getTracks().forEach(track => track.stop());
     return;
   }
@@ -1634,6 +1640,7 @@ function elapsed(session) {
 }
 function paintOverlay() {
   if (!rec) return;
+  if (rec.mode === 'pick' && document.querySelector('.nav-record')) { paintClock(); return; }
   let layer = document.getElementById('rl-rec-layer');
   if (!layer) {
     layer = document.createElement('div');
@@ -1660,13 +1667,44 @@ function paintOverlay() {
   </div>`;
   paintClock();
 }
+function clockMs(session) {
+  // 没有声音进来就不走表、波形也不动。
+  const from = session.startedAt + session.pausedTotal;
+  return session.opening ? 0 : Math.max(0, (session.quietAt || elapsed(session) + from) - from - (session.leadMs || 0));
+}
+function navClockInfo(session, ms) {
+  const time = recClock(ms).slice(ms >= 3600000 ? 1 : 3);
+  const status = session?.stopped ? '保存中' : session?.opening ? '准备中' :
+    session?.pausedAt ? '已暂停' : session?.quietAt ? '无声音' : session?.storeFull ? '空间不足' : '录音中';
+  return {status, time};
+}
+function navClock() {
+  return rec?.mode === 'pick' && rec.owner === voiceOwner() ? navClockInfo(rec, clockMs(rec)) : null;
+}
+function paintNavClock(session, ms = 0) {
+  const button = document.querySelector('.nav-record');
+  if (!button) return;
+  if (!session && !recordingOpen()) { button.remove(); return; }
+  const {status, time} = navClockInfo(session, ms);
+  button.classList.toggle('is-recording', Boolean(session));
+  button.setAttribute('aria-label', session ? `${status} ${time}，点按结束录音` : '开始录音');
+  button.querySelector('.nav-label').textContent = session ? time : '录音';
+  let label = button.querySelector('.nav-record-status');
+  if (!session) { label?.remove(); return; }
+  if (!label) {
+    label = document.createElement('span');
+    label.className = 'nav-record-status';
+    button.prepend(label);
+  }
+  label.textContent = status;
+}
 function paintClock() {
   const session = rec;
   const layer = document.getElementById('rl-rec-layer');
-  if (!session || !layer) return;
-  // 没有声音进来就不走表、波形也不动。
-  const from = session.startedAt + session.pausedTotal;
-  const ms = session.opening ? 0 : Math.max(0, (session.quietAt || elapsed(session) + from) - from - (session.leadMs || 0));
+  if (!session) return;
+  const ms = clockMs(session);
+  if (session.mode === 'pick') paintNavClock(session, ms);
+  if (!layer) return;
   const still = Boolean(session.opening || session.pausedAt || session.quietAt);
   const clockNode = layer.querySelector('.rl-clock-num');
   const small = layer.querySelector('.rl-clock small');
@@ -1761,6 +1799,7 @@ async function completeRecording(session, failed) {
   void session.wake?.release?.()?.catch?.(() => {}); // 锁已经没了也不要紧
   document.getElementById('rl-rec-layer')?.remove();
   rec = null;
+  if (session.mode === 'pick' && !session.leaving) paintNavClock(null);
   if (failed || session.opening) {
     letTakeGo(session);
     if (!failed) toast('还没有声音进来就结束了，没有录到内容。', true);
@@ -2595,7 +2634,7 @@ function onClick(event) {
     paintList();
     return;
   }
-  if (action === 'record' || action === 'open-sheet') { openSheet(); return; }
+  if (action === 'nav-record') { toggleNavRecording(); return; }
   if (action === 'close-sheet' || action === 'cancel') { closeSheet(); closeDialog(); return; }
   if (choiceAction(action, target)) return;
   if (action === 'lecture-start') { if (lecture) paintLecture(); else startLecture(); return; }
@@ -2789,8 +2828,8 @@ async function rename(id) {
 }
 
 export function install() {
-  registerRecordingLibrary({ openSheet, startDiary, archiveHeld, holdVoice, linkVoice, releaseVoice, flushVoices: flushOutbox,
-    ensureTab, render, clearHeader, keepForLogin: loginKeepTake });
+  registerRecordingLibrary({ openSheet, navClock, taking: () => Boolean(rec || starting), archiveHeld, holdVoice, linkVoice, releaseVoice,
+    flushVoices: flushOutbox, ensureTab, render, clearHeader, keepForLogin: loginKeepTake });
   if (installed || typeof document === 'undefined') return;
   installed = true;
   if (hasLectureBridge()) {

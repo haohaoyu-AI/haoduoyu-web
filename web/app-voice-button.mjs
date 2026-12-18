@@ -23,7 +23,7 @@ import { pickVoiceMimeType } from './core/voice-input.mjs';
 // Tap mode (2026-12-07, Claude): a quick tap (shorter than VOICE_TAP_MS) keeps recording with a running clock instead;
 // tap the button again to save, or 取消 on the overlay to drop it. Up to VOICE_TAP_MAX_MS; leaving the App saves what was said.
 // 2026-12-13：录音库打开后，点一下曾改成弹出选择面板，那条路没有边说边出字。现在点一下仍走这里，原声照样进录音库；
-// 日记和长录音从「碎碎念 → 录音 → 录一段」进。
+// 日记和长录音从底部导航录好再选。
 // 2026-12-14：按钮不再浮在页面上（主人反馈它盖着内容，打字不方便）。它待在碎碎念编辑框那一行、发送的左边；
 // 没有打开的编辑框时不显示。按住说话、点一下开录、再点一下保存，都和原来一样。
 // 2026-12-14 晚：主人定了新摆法。手机宽度下按钮待在碎碎念页底部那一条的左边（web/record-bar.mjs），写着
@@ -1207,6 +1207,7 @@ async function onNativeRecord(event) {
 
 async function voiceStart(event) {
   if (voiceSession || !appVoiceAvailable()) return;
+  if (recordingLibraryHooks().taking()) { toast('请先结束底栏的录音。', true); return; }
   if (state.lectureActive) { recordingLibraryHooks().openSheet(); return; }
   const headers = voiceAuthHeaders();
   if (!state.me || !headers) { toast(runtime.booting ? '正在连接网站，请过几秒再按。' : '请刷新页面后再试。', true); return; }

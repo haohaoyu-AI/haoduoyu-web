@@ -8,7 +8,6 @@ import {beginModalRequests} from './core/requests.mjs';
 import {getOfflineRuntime} from './offline/runtime.mjs';
 import {openModal, closeModal} from './ui/modal.mjs';
 import {toast} from './ui/toast.mjs';
-import {recordingLibraryHooks} from './recording-hooks.mjs';
 import {dayData, diaryList as siteSearch, inputPath, shiftDate, todayCopy, todayHit, reviewDiaryVoice} from './diary-data.mjs';
 import {archiveAllowed, bookEra, checkBook, checkVoiceDays, currentBook, hasVoiceDay, loadTexts, openBook, openTexts, openVoiceDays, rowsOfDay, rowsOfMonth,
   searchBook, rowsOfYear, undatedRows, voiceDayList, withText, withVoiceOnlyDays} from './diary-book.mjs';
@@ -58,7 +57,7 @@ function viewDraft(view) {
     view.reader = null;
   },{once:true});
 }
-// 顶上那一行：列表时是「2026年12月 ⌄」和排序、搜索、录日记；搜索时换成搜索框；某一天的页面自己有一行。
+// 顶上那一行：列表时是「2026年12月 ⌄」和排序、搜索；搜索时换成搜索框；某一天的页面自己有一行。
 function tools(view) {
   const search = view.mode === 'search';
   view.root.dataset.mode = view.mode;
@@ -749,7 +748,7 @@ async function editVoice(view, voice) {
 
 // 说日记是新录一条，不改旧的，马上开录。
 // 要动手改的，先等这次读到网站最新的再打开，免得在旧版本上改。没连上就用手机里存的，保存时网站会按版本核对。
-const readOnlyActions = ['voice','day','back','play','more','retry','order','pick','unpick','pickok','allmonths','find','cancel','seg','daymenu'];
+const readOnlyActions = ['day','back','play','more','retry','order','pick','unpick','pickok','allmonths','find','cancel','seg','daymenu'];
 async function latestDay(view) {
   const {date} = view;
   const hint = setTimeout(() => toast(runtime.booting ? '正在连接网站，连上就打开' : '正在读最新的内容，马上打开'),400);
@@ -766,10 +765,6 @@ async function diaryAction(view,target,event) {
   // 过了零点再点「今天」那行：打开的是新的今天。
   if (dj === 'day') return showDay(view,date === view.today && rolled(view) ? dailyNotesToday() : date,id);
   if (dj === 'back') return showList(view,null,{restore:true});
-  if (dj === 'voice') {
-    $('audio',view.root)?.pause();
-    return recordingLibraryHooks().startDiary();
-  }
   if (dj === 'play') return playDiary(view,target,event);
   if (dj === 'confirm' || dj === 'transcribe') return reviewVoice(view,target,dj === 'confirm');
   if (dj === 'pick') return openPicker(view);

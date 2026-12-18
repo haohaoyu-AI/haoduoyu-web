@@ -32,7 +32,7 @@ import { setMenu, syncMenu } from "./ui/menu.mjs";
 import { closeModal } from "./ui/modal.mjs";
 import { closePopover } from "./ui/popover.mjs";
 import { segmented } from "./ui/segmented.mjs";
-import {mobileNavigation, sidebarNavigation, settingsNavigation, syncWorkbenchNavigation, renderSidebarResizer, setupSidebarResize,
+import {mobileNavigation, mobileItems, sidebarNavigation, settingsNavigation, syncWorkbenchNavigation, renderSidebarResizer, setupSidebarResize,
   syncMobileViewport, setupMobileViewport, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {skinSetting} from "./core/skin.mjs";
 import {paintSyncStatus} from "./ui/sync-status.mjs";
@@ -58,6 +58,14 @@ const PAGE_HEADERS = {
   "ai-reports": ["AI 日报", "日报和周报"],
   settings: ["设置", "外观、待办偏好、AI 配置与账号安全"]
 };
+export function syncLibraryHeading(open) {
+  const heading = $('#page-header .page-head-titles');
+  if (!heading || state.page !== 'notes') return;
+  const [title, subtitle] = open ? ['录音库', '查看文字、回听原声'] : PAGE_HEADERS.notes;
+  const h1 = $('h1', heading), sub = $('.page-head-sub', heading);
+  if (h1 && h1.textContent !== title) h1.textContent = title;
+  if (sub && sub.textContent !== subtitle) sub.textContent = subtitle;
+}
 function renderPageHeader() {
   const [defaultTitle, defaultSub] = PAGE_HEADERS[activeNavigation()] || PAGE_HEADERS.review;
   const title = defaultTitle, subtitle = defaultSub;
@@ -332,10 +340,14 @@ function editingOutsideTodos() {
   return Boolean($("#overlay")?.firstChild || $(".is-recording,.is-transcribing") || runtime.activePopover || hasFloatingNoteDraft());
 }
 // 日记开关晚于首屏回来时，换上日记入口和碎碎念里的想法池标签。
-function paintDiaryEntrance() {
+function paintModuleLinks() {
   if (!$('.shell')) return;
   $('.nav-list').innerHTML = sidebarNavigation();
-  $('.mobile-nav').outerHTML = mobileNavigation();
+  $('.mobile-nav').innerHTML = mobileItems();
+}
+function paintDiaryEntrance() {
+  if (!$('.shell')) return;
+  paintModuleLinks();
   const tabs = $('#daily-notes > .notes-view-tabs');
   if (tabs) tabs.outerHTML = notesTabs();
   if (state.page === 'ideas') {
@@ -354,6 +366,17 @@ function closeDiary(keepCopies = false) {
 runtime.diaryUnavailable = temporary => {
   if (state.diaryPage) { closeModal(); closeDiary(temporary); }
 };
+function prepareRecordingFlag(me) {
+  // 没问到之前先保留本机原声，只有明确关停才算关闭。日记必须重新核实身份。
+  if (state.recordingLibrary !== true) state.recordingLibrary = null;
+  const saved = savedSession();
+  state.diaryPage = false; // 上次显示过日记不能代替本次主人验证。
+  // 同一登录账号上次开过录音，可以在等待新答复时先录到本机。不能用这份许可读日记或打开录音库。
+  state.pendingRecordingScope = state.recordingLibrary === null && saved?.diaryPage && sameIdentity(saved.me, me) &&
+    me?.login === true && /^[a-f0-9]{64}$/.test(me.recordingScope || '') ? me.recordingScope : '';
+  if (state.pendingRecordingScope) paintModuleLinks();
+  return saved;
+}
 let cancelRecordingProbe;
 function loadRecordingFlag(initEpoch) {
   cancelRecordingProbe?.();
@@ -365,10 +388,7 @@ function loadRecordingFlag(initEpoch) {
     window.removeEventListener?.('online', probe);
   };
   cancelRecordingProbe = () => { stopped = true; clearRetry(); pending?.abort(); };
-  // 没问到之前先保留本机原声，只有明确关停才算关闭。日记必须重新核实身份。
-  if (state.recordingLibrary !== true) state.recordingLibrary = null;
-  const saved = savedSession();
-  state.diaryPage = false; // 上次显示过日记不能代替本次主人验证。
+  const saved = prepareRecordingFlag(me);
   // A working Wi-Fi connection does not imply the site is reachable. Bind the last
   // verified account immediately, even while the request is still waiting on a proxy.
   if (native) bindLecture(null, true);
@@ -383,6 +403,8 @@ function loadRecordingFlag(initEpoch) {
         headers: native ? { 'X-Recording-Client': 'android-v1' } : {} });
       if (stopped || !active() || controller.signal.aborted) return;
       if (typeof flag?.enabled !== 'boolean') throw new Error('录音开关暂不可用');
+      const hadLibrary = state.recordingLibrary;
+      state.pendingRecordingScope = '';
       state.recordingLibrary = flag?.enabled === true;
       const hadDiary = state.diaryPage;
       const verified = state.recordingLibrary && flag?.diaryPage === true && state.me?.login === true &&
@@ -398,7 +420,8 @@ function loadRecordingFlag(initEpoch) {
       // 开关可能比首屏晚回来，只更新导航和标签，保留正在输入的文字。
       if (!saved || saved.diaryPage !== state.diaryPage) rememberSession(state.me, { diaryPage: state.diaryPage });
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
-      if ((hadDiary || saved?.diaryPage) && !state.diaryPage) closeDiary();
+      else if ((hadDiary || saved?.diaryPage) && !state.diaryPage) closeDiary();
+      else if (Boolean(hadLibrary) !== state.recordingLibrary) paintModuleLinks();
       if (bindLecture(flag) === false) throw new Error('暂未收到手机录音开关');
       if (state.page === 'notes') paintDailyNotesPage();
       else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();
