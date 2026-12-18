@@ -1156,6 +1156,17 @@ body.floating-workbench {
 .settings-offline-card { margin-top:18px; }
 .security-logout { margin-top:18px; padding-top:16px; border-top:1px dashed var(--color-divider); }
 .security-logout .btn { margin-top:8px; }
+/* 网站要登录以后的「安全」：退出、改密码、已连接 */
+.site-login-actions { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:8px; margin:4px 0 18px; }
+.site-login-panel #site-login-password-form { padding-top:16px; border-top:1px dashed var(--color-divider); }
+.site-login-connectors { max-width:560px; margin-top:16px; }
+.site-login-connector-list { list-style:none; margin:8px 0 0; padding:0; }
+.site-login-connector {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px dashed var(--color-divider);
+}
+.site-login-connector:first-child { border-top:0; }
+.site-login-connector .btn { flex:none; }
+.login-card #setup-form > .hint { margin:0 0 14px; }
 .audit-item {
   padding:12px 14px; margin-bottom:10px; border:1px solid var(--color-divider); border-radius:var(--skin-radius-control, 12px);
   background:var(--site-surface-warm);

@@ -2,6 +2,7 @@ import {toast} from '../ui/toast.mjs';
 import { clearArticleIndexes, resetSessionIndexes } from "./session-index-state.mjs";
 import { runtime, state } from "./state.mjs";
 import { sessionEnded } from "../pages/login.mjs";
+import { siteLoginMarkSeen } from "./site-login-local.mjs";
 import { closeModal } from "../ui/modal.mjs";
 import { assertRequestActive, backgroundRequests, isRequestAbort, pendingGet } from "./requests.mjs";
 import { withinTime } from "./local-first.mjs";
@@ -49,7 +50,8 @@ async function apiTransport(path, opts, alive) {
   }
   alive?.();
   if (response.ok && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
-    if (["/auth/login", "/auth/logout", "/auth/password"].includes(path)) resetSessionIndexes();
+    if (["/auth/login", "/auth/logout", "/auth/password", "/auth/setup", "/auth/sign-out", "/auth/sign-out-everywhere"].includes(path))
+      resetSessionIndexes();
     else clearArticleIndexes();
   }
   const fallback=response.headers?.get?.('X-AI-Fallback');
@@ -65,14 +67,34 @@ async function apiTransport(path, opts, alive) {
   return { ok: response.ok, status: response.status, text, retryAfter: response.headers?.get?.("Retry-After") ?? null,
     serverDate: response.headers?.get?.("Date") ?? null };
 }
+// 不经过 api() 的请求（录音分段、转文字这些直接发的）也听到网站说「请先登录」（401 LOGIN_REQUIRED）：和下面一样
+// 清身份、回登录页，只做一次（身份已经清了就是已经在办）。正在录的先停下、存进手机（controller 的 runtime.loginLost）。
+export function siteLoginLost() {
+  siteLoginMarkSeen();
+  const me = state.me;
+  if (!me) return;
+  state.me = null;
+  closeModal();
+  sessionEnded(true, me); // me：清之前是谁，没传完的录音按它认（刚停下的、早先没传完的）
+}
+const diaryRequest = path => /^\/(?:diary-inputs|daily-scores|diary-titles|recordings|drive-archive)\b/.test(path);
 function apiFailure(path, response, payload, epoch, identity, suppressAuthRedirect = false) {
   const current = epoch === runtime.sessionEpoch && identity === (state.me?.id ?? null);
+  // 网站要登录以后（2026-12-17）：网站说 LOGIN_REQUIRED，就是这台设备的登录没了（退出了、过期了、在别处被退出），直接回登录页。
+  const loginNeeded = response.status === 401 && payload.error?.code === "LOGIN_REQUIRED";
+  // 记下这台见过网站要登录：以后打开先等网站认出人再显示内容（core/site-login-local.mjs）。
+  if (loginNeeded) siteLoginMarkSeen();
+  if (current && state.me?.login && (['DIARY_UNVERIFIED','DIARY_CLOSED'].includes(payload.error?.code) ||
+    (response.status === 403 || payload.error?.code === 'CONFIGURATION') && diaryRequest(path)))
+    runtime.diaryUnavailable?.(payload.error?.code === 'DIARY_UNVERIFIED');
   // The site is open to everyone: in that mode a 401 only means "owner-only", so the page stays as it is.
-  const ownerOnly = response.status === 401 && state.me?.publicBusiness === true;
-  if (response.status === 401 && path !== "/auth/login" && current && !suppressAuthRedirect && !ownerOnly) {
+  const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
+  if (response.status === 401 && path !== "/auth/login" && current && !ownerOnly &&
+    (!suppressAuthRedirect || loginNeeded && state.diaryPage && diaryRequest(path))) {
+    const me = state.me;
     state.me = null;
     closeModal();
-    sessionEnded();
+    sessionEnded(loginNeeded, me);
   }
   const message = ownerOnly ? "这个操作只有网站所有者能用。" : payload.error?.message || (response.status === 409 ? "记录已更新，请刷新后重新编辑。" : "操作失败，请稍后重试。");
   const error = new Error(message);
@@ -108,6 +130,8 @@ async function readNetwork(path, options = {}) {
   const rateLimitContext = captureOfflineRateLimitContext();
   const { envelope = false, context, suppressAuthRedirect = false, stocked, patient, ...requestOptions } = options;
   const opts = apiOptions(requestOptions), method = (opts.method || "GET").toUpperCase();
+  if (state.me?.login && diaryRequest(path) && path !== '/recordings/enabled')
+    opts.headers['X-Diary-Owner'] = state.me.recordingScope || 'unverified';
   const scope = method === "GET" ? context || backgroundRequests() : null;
   const response = scope ? await pendingGet(
     path,

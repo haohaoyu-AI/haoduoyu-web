@@ -1,18 +1,44 @@
+import { MIN_PASSWORD_LENGTH } from "../shared/password-length.mjs";
 import {submitUnscheduledTodo} from "./pages/unscheduled-todos.mjs";
 import { isRequestAbort } from "./core/requests.mjs";
 import { init, renderPage, renderShell } from "./controller.mjs";
-import { api } from "./core/api.mjs";
+import { api, apiNetwork } from "./core/api.mjs";
 import { $, e, icon } from "./core/dom.mjs";
 import { runtime, state } from "./core/state.mjs";
-import { renderLogin } from "./pages/login.mjs";
+import { renderLogin, siteLoginSetupCode, siteLoginSetupForget } from "./pages/login.mjs";
+import { siteLoginEverywhereSubmit, siteLoginPasswordSubmit, siteLoginRevokeSubmit } from "./pages/site-login-account.mjs";
 import { submitTodo } from "./pages/todos.mjs";
 import { submitTodoCount, submitTodoNote, submitTodoText } from "./pages/todo-actions.mjs";
 import { submitIdeaTodo } from "./pages/ideas.mjs";
 import { submitTodoTemplateEdit, submitTodoTemplateForm } from "./pages/todo-templates.mjs";
 import { closeModal, openModal } from "./ui/modal.mjs";
 import { toast } from "./ui/toast.mjs";
+// 登录、设密码出错时说清楚是哪种情况：输错了、试太多次要等多久、连不上网站、网站出错。
+function siteLoginProblem(error) {
+  if (error?.status === 429) {
+    const seconds = Math.max(1, Math.ceil((error.retryAfterMs || 60000) / 1000));
+    return new Error(`试错太多次了，请 ${seconds < 60 ? seconds + " 秒" : Math.ceil(seconds / 60) + " 分钟"}后再试`);
+  }
+  if (error?.code === "NETWORK_UNAVAILABLE") return new Error("连不上网站，请检查网络后再试");
+  if (error?.notFromSite || error?.status >= 500) return new Error("网站暂时出错，请稍后再试");
+  return error;
+}
 async function submitLoginForm({ data }) {
-  await api("/auth/login", { method: "POST", body: { username: data.username, password: data.password } });
+  try {
+    await api("/auth/login", { method: "POST", body: { username: data.username, password: data.password } });
+  } catch (error) { throw siteLoginProblem(error); }
+  await init({ freshLogin: true });
+}
+async function siteLoginSetupSubmit({ data }) {
+  if (String(data.password) !== String(data.confirm)) throw new Error("两次输入的密码不一样");
+  if (String(data.password).length < MIN_PASSWORD_LENGTH) throw new Error(`密码至少 ${MIN_PASSWORD_LENGTH} 位`);
+  // 直接发给网站，不经过本机离线那层：那层第一次用时会先问「我是谁」，没登录就会把设置表单换成登录框。
+  try {
+    await apiNetwork("/auth/setup", { method: "POST", body: { token: siteLoginSetupCode(), username: String(data.username).trim(), password: data.password } });
+  } catch (error) { throw siteLoginProblem(error); }
+  // 链接用过就作废了，地址栏和内存里都别留着。
+  siteLoginSetupForget();
+  history.replaceState(null, "", "/");
   await init({ freshLogin: true });
 }
 async function submitAccountForm({ form, data, values }) {
@@ -60,6 +86,7 @@ async function submitRevokeForm({ form }) {
 }
 async function submitPasswordForm({ form, data }) {
   if (data.newPassword !== data.confirmPassword) throw new Error("两次输入的新密码不一致。");
+  if (String(data.newPassword).length < MIN_PASSWORD_LENGTH) throw new Error(`新密码至少 ${MIN_PASSWORD_LENGTH} 位`);
   await api("/auth/password", { method: "PUT", body: { currentPassword: data.currentPassword, newPassword: data.newPassword } });
   form.reset();
   toast("密码已更新，请使用新密码登录。");
@@ -69,6 +96,10 @@ async function submitPasswordForm({ form, data }) {
 }
 const forms = {
   "login-form": submitLoginForm,
+  "setup-form": siteLoginSetupSubmit,
+  "site-login-password-form": siteLoginPasswordSubmit,
+  "site-login-everywhere-form": siteLoginEverywhereSubmit,
+  "site-login-revoke-form": siteLoginRevokeSubmit,
   "key-form": submitKeyForm,
   "revoke-form": submitRevokeForm,
   "password-form": submitPasswordForm
@@ -95,7 +126,8 @@ async function handleFormSubmit(event) {
     await submitTodo({ form, data: Object.fromEntries(new FormData(form)) });
     return;
   }
-  if (!form.matches("#login-form,#key-form,#password-form,#revoke-form")) return;
+  if (!form.matches("#login-form,#key-form,#password-form,#revoke-form,#setup-form,#site-login-password-form,#site-login-everywhere-form," +
+    "#site-login-revoke-form")) return;
   event.preventDefault();
   const button = $("button[type=submit]", form), message = $(".form-message", form), values = new FormData(form), data = Object.fromEntries(
   values);

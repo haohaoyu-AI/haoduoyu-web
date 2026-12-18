@@ -169,7 +169,7 @@ test('整个应用被冻住：醒来把那一截扣掉；只是页面卡了一�
 test('声音比记的时长还长时按声音报，不然网站每次都不收', async () => {
   const app = await page();
   app.run(`recordingActivity = async () => ({peak: 0.2, voicedMs: 9000, endMs: 9000})`);
-  await app.run(`uploadSegment('one', 1, new Blob(['x']), 0, 3000, 0.2, false, 'diary', '')`);
+  await app.run(`uploadSegment('one', 1, new Blob(['x']), 0, 3000, 0.2, false, 'diary', voiceOwner())`);
   assert.deepEqual([app.shared.puts[0].duration, app.shared.puts[0].end], ['9000', '9000']);
 });
 
@@ -222,7 +222,7 @@ test('刚打开、录音开关还没问到：点「录音」照样能开始；�
 
 test('按住说话：录着约每 10 秒留一份，同一个编号；取消就都拿掉；麦克风被打断先存下', async () => {
   const app = await page({mode: 'note'});
-  app.run(`globalThis.one = {chunks: [new Blob(['一二三'])], identity: notesIdentityNow(), recordingAt: Date.now(), keptAt: Date.now(), startedAt: Date.now()};`);
+  app.run(`globalThis.one = {chunks: [new Blob(['一二三'])], identity: notesIdentityNow(), owner: voiceOwner(), recordingAt: Date.now(), keptAt: Date.now(), startedAt: Date.now()};`);
   app.run('voiceKeepChunks(one)');
   await app.settle();
   assert.equal(app.rows.size, 0, '还没到 10 秒');

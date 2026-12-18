@@ -1,3 +1,4 @@
+import {privateDiary} from './private-diary.mjs';
 // 2026-12-17 以前月份的录音并进日记：得到大脑的语音速记（归档里 01-语音速记）挂到日记那天，列表上那天标一个小话筒。
 // 写进日记正文的（新格式「🎙 录音」段抄原文、旧格式「## 录音」抄整理稿）认出来，原声挂那段旁边；没写的单独一段显示原文或整理版。
 // 全是编的内容。
@@ -190,10 +191,11 @@ test('哪几天有录音：没问到（出错）时留着原来的标记，10 �
 const origin='https://synthetic.invalid';
 async function archiveSite(t) {
   const {db}=await fixture(t),{id:owner}=await db.prepare('SELECT id FROM matrix_users LIMIT 1').first();
-  const env={DB:db,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',RECORDING_LIBRARY:'1',
+  const diary=await privateDiary(db);
+  const env={...diary.bindings,DB:db,SITE_ORIGIN:origin,DRIVE_ARCHIVE_PRIVATE_READ:'1',RECORDING_LIBRARY:'1',
     DAILY_NOTES_OWNER_ID:owner,DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex')};
   const get=async path=>{
-    const response=await worker.fetch(new Request(origin+'/api/v1/drive-archive/recordings'+path),env);
+    const response=await worker.fetch(diary.request(origin+'/api/v1/drive-archive/recordings'+path),env);
     return {status:response.status,data:(await response.json()).data};
   };
   const add=(id,day,{source='dedao',category='01-语音速记',visibility='public',transcript=null,organized=null}={})=>db.prepare(
@@ -222,7 +224,7 @@ test('网站：哪几天有算日记的录音，只给日子和条数；课堂�
   assert.deepEqual(data,{days:[[date,3],['2026-12-02',1]]});
   delete env.RECORDING_LIBRARY;
   assert.deepEqual((await get('/days')).data.days,[[date,2]],'录音库关着时网站自己的不数');
-  env.DRIVE_ARCHIVE_PUBLIC_READ='0';
+  env.DRIVE_ARCHIVE_PRIVATE_READ='0';
   assert.equal((await get('/days')).status,404,'归档关着时一样答没有');
 });
 
@@ -246,12 +248,13 @@ test('网站：按天要语音速记时连原文和整理稿一起给，存过�
 test('补整理：得到大脑旧语音速记里没写进日记正文、又够长的才排队，整理一次存下，日记页按原文编号带上；写过的不花钱',async t=>{
   const {db}=await fixture(t),token=randomBytes(32).toString('hex'),calls=[],pending=[];
   const sections=[{title:'散步',points:['和朋友去公园']}];
-  const env={DB:db,SITE_ORIGIN:origin,PUBLIC_BUSINESS_MODE:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token,
-    DAILY_NOTES_OWNER_ID:'11111111-1111-4111-9111-0000000000aa',OPENAI_API_KEY:'synthetic-transcription-key',
+  const diary=await privateDiary(db);
+  const env={...diary.bindings,DB:db,SITE_ORIGIN:origin,DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:token,
+    OPENAI_API_KEY:'synthetic-transcription-key',
     REVIEW_AI_FETCH:async(_url,init)=>{calls.push(JSON.parse(init.body));return Response.json({status:'completed',usage:{input_tokens:9,output_tokens:9},
       output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({sections})}]}]});}};
   const send=async(path,init)=>{
-    const response=await worker.fetch(new Request(origin+'/api/v1/drive-archive/'+path,init),env,{waitUntil:promise=>pending.push(promise)});
+    const response=await worker.fetch(diary.request(origin+'/api/v1/drive-archive/'+path,init),env,{waitUntil:promise=>pending.push(promise)});
     await Promise.all(pending.splice(0));
     return (await response.json()).data;
   };

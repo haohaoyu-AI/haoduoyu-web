@@ -853,7 +853,16 @@ const driveArchiveRelease=Object.freeze({
   ci:49070734860,bytes:4173678,sha256:'a783b8f5cc57dca14db1af502189a1deb1f53c97a05da2ad161948dc61b617d5',
   label:'production-drive-archive-345'});
 const ciRelease=commit=>commit===driveArchiveRelease.commit?driveArchiveRelease:releases[commit];
-const acceptedRelease=commit=>commit===recordingLibraryRelease.commit?recordingLibraryRelease:
+// #427: run 50093789134 stopped after upload. Read-only run 50094082140 verified 313 -> 314.
+export const privateReadsRelease=Object.freeze({
+  commit:'0a2e60a0f73be1ad6729390d4c63667a5efe67eb',
+  tree:'9fef78394bad8759f931402f5a509548a352ff67',
+  baseline:'75e6b3c1-37d0-42a0-9fce-5dc2a1c12762',
+  uploadedVersion:'1918ef86-02df-47e0-a91b-1432d09f58fd',
+  bytes:4585173,sha256:'10e2ce694f97ff42b2c5b80cc6c50e605273d5b42b4d7e92a7e4abe2e9e8b6f6',
+  label:'production-private-reads-427'});
+const acceptedRelease=commit=>commit===privateReadsRelease.commit?privateReadsRelease:
+  commit===recordingLibraryRelease.commit?recordingLibraryRelease:
   commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
   commit===desktopTextRelease.commit?desktopTextRelease:
@@ -1025,9 +1034,28 @@ export function verifyWorker(bytes,commit) {
     deny('Built Worker does not match the accepted release bytes and SHA-256.');
   return release;
 }
+// Item 98, 2026-12-18 01:54 Beijing. Only this exact promotion uses the
+// reviewed local alternative. No operator-supplied switch or generic exemption.
+export const deployment313='4f6deaae-968a-4d0f-841b-a999d2f74543';
+export function receipt314(env) {
+  const release=validateRequest(env);
+  if(release!==privateReadsRelease||env.GITHUB_RUN_ATTEMPT!=='1'||!/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID||'')||
+    env.GITHUB_WORKFLOW_REF!==repository+'/.github/workflows/cloudflare-manual-release.yml@refs/heads/main'||
+    !/^[0-9a-f]{40}$/.test(env.GITHUB_SHA||'')||env.GITHUB_WORKFLOW_SHA!==env.GITHUB_SHA||
+    !['true','false'].includes(env.RUN_REGRESSION_TESTS))
+    deny('Isolated verification requires the approved first manual run.');
+  return createHash('sha256').update(JSON.stringify(['item-98/20261218-0154/314',deployment313,release,
+    env.GITHUB_WORKFLOW_REF,env.GITHUB_SHA,env.GITHUB_RUN_ID,env.GITHUB_RUN_ATTEMPT,env.RUN_REGRESSION_TESTS])).digest('hex');
+}
+export function requireReceipt314(env) {
+  if(env.TARGET_COMMIT===privateReadsRelease.commit && (env.GITHUB_JOB!=='release'||
+    env.PREVIEW_REQUIRED!=='true'||env.PREVIEW_314_RECEIPT!==receipt314(env)))
+    deny('Missing or mismatched isolated preview result.');
+}
 async function main() {
   const env=process.env,release=validateRequest(env);
   if(process.argv[2]==='verify') {
+    requireReceipt314(env);
     await verifyEligibility(env.TARGET_COMMIT,{token:env.GITHUB_TOKEN});
     if(!env.GITHUB_OUTPUT)deny('GitHub output path is required.');
     await appendFile(env.GITHUB_OUTPUT,`target_commit=${env.TARGET_COMMIT}\nworker_sha256=${release.sha256}\nworker_bytes=${release.bytes}\n`);

@@ -1,3 +1,4 @@
+import { MIN_PASSWORD_LENGTH } from "./password-length.mjs";
 import { fail } from '../src/lib/errors.mjs';
 export { fail } from '../src/lib/errors.mjs';
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual, createHash } from 'node:crypto';
@@ -7,8 +8,8 @@ export const digest = value => createHash('sha256').update(value).digest('hex');
 export const csrfFor = token => digest('matrix-csrf:' + token);
 const options = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 export function validatePassword(password) {
-  if (typeof password !== 'string' || password.length < 12 || password.length > 256)
-    throw fail(400, 'INVALID_PASSWORD', '密码需要 12 至 256 个字符');
+  if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH || password.length > 256)
+    throw fail(400, 'INVALID_PASSWORD', '密码需要 11 至 256 个字符');
 }
 export async function hashPassword(password) {
   validatePassword(password);

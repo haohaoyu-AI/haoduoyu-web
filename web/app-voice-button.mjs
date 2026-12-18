@@ -6,8 +6,9 @@ import { dailyNotesToday, setDailyNotesRouteDate } from './core/daily-notes-stat
 import { navigate } from './controller.mjs';
 import { collapseBlankNoteEditor, notesIdentityNow, openNoteComposer, prepareVoiceNote, saveRecordedNote,
   saveVoiceNote } from './daily-notes-controller.mjs';
-import { dismissMicDenied, micDeniedSignal, recordingLibraryHooks, registerVoicePanel, voiceOwner,
-  voiceSavedSignal } from './recording-hooks.mjs';
+import { dismissMicDenied, micDeniedSignal, recordingLibraryHooks, registerLoginKeepVoice, registerVoicePanel, voiceOwner,
+  verifiedVoiceHeaders, voiceCanSend, voiceSavedSignal } from './recording-hooks.mjs';
+import { apiNetwork, siteLoginLost } from './core/api.mjs';
 import { recordBarSlot } from './record-bar.mjs';
 import { setVoiceDock } from './voice-dock.mjs';
 import { haptic } from './core/touch-feedback.mjs';
@@ -457,7 +458,7 @@ function voiceStopRecorder(s) {
 
 function voiceCreateSession() {
   const s = {
-    identity: notesIdentityNow(),
+    identity: notesIdentityNow(), owner: voiceOwner(), // owner：开口时的身份，原声按它存（登录中途没了也不丢、别人也拿不走）
     startedAt: Date.now(), order: [], parts: new Map(), finals: new Map(), committed: new Set(), chunks: [],
     live: false, failedLive: false, cancelling: false, saving: false, done: false, waiters: [],
     text() { return s.order.map(id => s.finals.get(id) ?? s.parts.get(id) ?? '').join('').trim(); },
@@ -1103,11 +1104,12 @@ async function processNative(id, event, liveText, recover = false) {
         if (row.text) await persistNative(row);
       }
     }
-    if (!row.blob || !row.owner || document.hidden || row.owner !== voiceOwner()) return;
+    if (!row.blob || document.hidden || !voiceCanSend(row.owner)) return;
     nativeFailures.delete(id);
     paintNativeUploads();
     if (!row.text) {
-      const heard = row.blob.size ? await voiceUpload(row.blob, { 'X-Audio-Duration-Ms': String(row.duration) }) : '';
+      const headers = await verifiedVoiceHeaders(row.owner, apiNetwork);
+      const heard = row.blob.size ? await voiceUpload(row.blob, { ...headers, 'X-Audio-Duration-Ms': String(row.duration) }) : '';
       row.text = heard || row.draft || '';
       if (!row.text) {
         dismissNative(id, row.owner);
@@ -1119,6 +1121,7 @@ async function processNative(id, event, liveText, recover = false) {
     if (document.hidden || row.owner !== voiceOwner()) return;
     if (!row.date) { row.date = dailyNotesToday(); await persistNative(row); }
     if (document.hidden || row.owner !== voiceOwner()) return;
+    await verifiedVoiceHeaders(row.owner, apiNetwork);
     await saveRecordedNote(row.id, row.text, row.date);
     await persistNative({ id, owner: row.owner, saved: true });
     recovering.delete(id);
@@ -1271,11 +1274,11 @@ function voiceLiveStillOpen(s) {
 
 /** 录着的时候约每 10 秒在本机留一次，同一个编号越存越长。App 被系统收掉，重开后从这里补传。 */
 function voiceKeepChunks(s) {
-  if (s.done || s.keeping || state.recordingLibrary === false || Date.now() - s.keptAt < VOICE_KEEP_MS || s.identity !== notesIdentityNow()) return;
+  if (s.done || s.keeping || state.recordingLibrary === false || Date.now() - s.keptAt < VOICE_KEEP_MS || !s.owner) return;
   s.keptAt = Date.now();
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
   s.keeping = Promise.resolve(recordingLibraryHooks().holdVoice({ id: s.heldId, blob, startedAt: s.recordingAt,
-    durationMs: voiceDuration(s, s.keptAt) })).then(id => { if (id) s.heldId = id; }, () => {}).finally(() => { s.keeping = null; });
+    durationMs: voiceDuration(s, s.keptAt), owner: s.owner })).then(id => { if (id) s.heldId = id; }, () => {}).finally(() => { s.keeping = null; });
 }
 /** 不要这一条了（取消、太短）：路上留的那几份也拿掉。 */
 async function voiceDropKept(s) {
@@ -1434,10 +1437,11 @@ async function voiceHoldAudio(s, endedAt, recorderStopped) {
   await s.keeping;
   if (state.recordingLibrary === false) { await voiceDropKept(s); return null; }
   await recorderStopped;
-  if (!s.chunks?.length || s.identity !== notesIdentityNow()) return null;
+  // 登录在说话中途没了（身份已经清掉）也照样按开口时的身份存：原声不丢，只有同一个人登录回来才会传。
+  if (!s.chunks?.length || !s.owner) return null;
   const held = { id: s.heldId,
     blob: new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' }),
-    startedAt: s.recordingAt || s.startedAt, durationMs: voiceDuration(s, endedAt),
+    startedAt: s.recordingAt || s.startedAt, durationMs: voiceDuration(s, endedAt), owner: s.owner,
   };
   held.id = await recordingLibraryHooks().holdVoice(held);
   if (!held.id) await voiceDropKept(s); // 整段存不下：路上留的半截也不要，免得另外补成一条
@@ -1462,7 +1466,8 @@ async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) 
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
   // 2026-12-08: the length lets the server send recordings over 55 seconds to file transcription (Google's limit is one minute).
   // endedAt is the moment the finger went up, so the few seconds spent waiting for the last caption are not counted.
-  return voiceUpload(blob, { 'X-Audio-Duration-Ms': String(voiceDuration(s, endedAt)) }, timeoutMs);
+  const headers = await verifiedVoiceHeaders(s.owner, apiNetwork);
+  return voiceUpload(blob, { ...headers, 'X-Audio-Duration-Ms': String(voiceDuration(s, endedAt)) }, timeoutMs);
 }
 
 /** 整段录音转成文字，顺手记下这一步花了多久。 */
@@ -1489,6 +1494,7 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   }
   const payload = await res.json().catch(() => null);
   if (!res.ok) {
+    if (res.status === 401 && payload?.error?.code === 'LOGIN_REQUIRED') siteLoginLost(); // 先停录、存进手机，再回登录页
     const reason = payload?.error?.message;
     throw new Error(typeof reason === 'string' && /[㐀-鿿]/u.test(reason) ? reason : '语音识别失败，请稍后重试。');
   }
@@ -1498,6 +1504,23 @@ async function voiceUpload(blob, extraHeaders = {}, timeoutMs = 0) {
   if (typeof text !== 'string') throw new Error('语音识别失败，请稍后重试。');
   if(payload?.data?.notice)toast(payload.data.notice,false,true);
   return text.trim();
+}
+
+/** 登录没了（recording-hooks 的 loginKeepRecordings）：正在说的这一条停下，说到这里的原声按开口时的身份存进这台设备、
+ *  放行补传；重新登录同一个人后照「没转成文字」那样补传、转字，换了人不发。已经松手在收尾的，等它把原声存好。
+ *  App 原生录的：照松手那样叫 App 停下，那段由 App 留着，登录回来再交给网页。 */
+async function voiceKeepForLogin() {
+  const s = voiceSession;
+  if (!s) return false;
+  if (s.nativeId) { await voiceFinish(false); return false; } // 发出停止请求还不能证明音频已经落盘
+  if (s.done) return Boolean((await s.holding?.catch(() => null))?.id);
+  s.done = true;
+  const held = await voiceHoldAudio(s, Date.now(), voiceStopRecorder(s)).catch(() => null);
+  voiceStopAll(s);
+  if (voiceSession === s) voiceSession = null;
+  voicePaint();
+  if (held?.id) await recordingLibraryHooks().releaseVoice(held.id, { noSpeech: false });
+  return Boolean(held?.id);
 }
 
 async function voiceFinish(cancel) {
@@ -1530,7 +1553,7 @@ async function voiceFinish(cancel) {
   // Press-to-release length. Waiting for the last caption must not push a 53-second take over 55 seconds.
   const endedAt = s.stopAt = Date.now();
   const recorderStopped = voiceStopRecorder(s);
-  const holding = voiceHoldAudio(s, endedAt, recorderStopped);
+  const holding = s.holding = voiceHoldAudio(s, endedAt, recorderStopped);
   let text = '';
   try {
     let liveText = s.text();
@@ -1584,7 +1607,12 @@ async function voiceFinish(cancel) {
 async function voiceSaveText(text, held = null) {
   const session = voiceSession, active = () => session?.identity === notesIdentityNow();
   try {
-    if (!active()) { toast('登录状态已变化，本次录音未保存。', true); return; }
+    if (!active()) {
+      // 登录没了、换了人：文字不存，原声已按开口时的身份留在这台设备上，放行补传（同一个人登录回来再传、再转字）。
+      if (held?.id) await recordingLibraryHooks().releaseVoice(held.id, { noSpeech: false });
+      toast(held?.id ? '登录状态已变化。原声留在这台设备上，重新登录后自动补传。' : '登录状态已变化，本次录音未保存。', true);
+      return;
+    }
     if (!text) { voiceNoteTake(session, 'no-speech'); toast('没有听清，请再说一次。', true); return; }
     // A receipt can arrive before navigation finishes or while this entry's warning is still visible.
     // 面板里先选好的标签跟着文字一起进同一条草稿，第一次保存就带上；没存成、断网待同步时标签也留在那一条上。
@@ -1802,6 +1830,7 @@ export function mountAppVoiceButton() {
   voiceButtonEl = button;
   setVoiceDock(voiceDock, voiceHome);
   registerVoicePanel({ available: () => appVoiceAvailable() && !hasNativeRecording(), start: voicePanelStart, stop: voicePanelStop });
+  registerLoginKeepVoice(voiceKeepForLogin);
   voiceDock(document.querySelector?.('#notes-active-entry:not([hidden]) .note-entry-actions'));
   button.setAttribute('aria-label', voiceIdleLabel());
   voiceWatchButton(button);

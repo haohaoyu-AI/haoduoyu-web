@@ -1,3 +1,4 @@
+import {privateDiary} from './private-diary.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -52,7 +53,15 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
   await db.batch(sql.split('--> statement-breakpoint').map(stmt=>db.prepare(stmt.trim())));
   await db.prepare("INSERT INTO matrix_drive_archive(id,kind,source,title,drive_path,audio_json,fingerprint) VALUES('r1','recording','dedao','','得到大脑备份/01-语音速记/2024-01/模拟',?,'test')").bind(
     JSON.stringify([{id:'a1',name:names[0],state:'approved',md5:'a'.repeat(32),playId,approvedSha256}])).run();
-  const get=range=>mf.dispatchFetch(origin+path,{headers:range?{Range:range}:{}});
+  const owner='11111111-1111-4111-9111-000000000001';
+  await db.prepare('CREATE TABLE matrix_sessions(token_hash TEXT,user_id TEXT,expires_at TEXT)').run();
+  await db.prepare('CREATE TABLE matrix_users(id TEXT PRIMARY KEY)').run();
+  await db.prepare('CREATE TABLE matrix_audit(action TEXT,actor TEXT,entity_id TEXT)').run();
+  await db.prepare('INSERT INTO matrix_users VALUES(?)').bind(owner).run();
+  await db.prepare("INSERT INTO matrix_audit VALUES('auth.bootstrap',?,?)").bind('user:'+owner,owner).run();
+  await db.prepare('CREATE TABLE matrix_recordings(id TEXT PRIMARY KEY,user_id TEXT,deleted_at INTEGER,status TEXT,drive_state TEXT)').run();
+  const {bindings,cookie}=await privateDiary(db,owner);
+  const get=range=>mf.dispatchFetch(origin+path,{headers:{Cookie:cookie,...range?{Range:range}:{}}});
   // 即使库里已有核准的段，默认仍关读。授权回读可以核对同一条记录。
   const base=origin+'/api/v1/drive-archive/';
   assert.equal((await mf.dispatchFetch(base+'recordings')).status,404);
@@ -63,7 +72,8 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
   assert.equal(review.status,200);
   assert.equal((await review.json()).data.items[0].audio[0].state,'approved');
   assert.equal(upstream,0);
-  await mf.setOptions({...options,bindings:{...options.bindings,DRIVE_ARCHIVE_PUBLIC_READ:'1'}});
+  await mf.setOptions({...options,bindings:{...options.bindings,...bindings,DRIVE_ARCHIVE_PRIVATE_READ:'1'}});
+  assert.equal((await mf.dispatchFetch(origin+path,{headers:{Range:'bytes=1-2'}})).status,401);
   const all=await get();
   assert.equal(all.status,416,'不分块的整份请求不给');
   assert.equal(await all.text(),'');
@@ -73,9 +83,17 @@ test('workerd 真实请求经授权、目录核验、下载跳转和范围转发
   assert.equal(part.status,206);
   assert.equal(part.headers.get('Content-Range'),'bytes 1-2/3');
   assert.equal(await part.text(),'bc');
+  assert.match(part.headers.get('cache-control'),/no-store/);
   assert.equal((await get('bytes=5-')).status,416);
   mode='reject';
   assert.equal((await get('bytes=1-2')).status,503);
+  const before=upstream;
+  await (await mf.getD1Database('DB')).prepare('DELETE FROM matrix_sessions').run();
+  assert.equal((await get('bytes=1-2')).status,401);
+  await mf.setOptions({...options,bindings:{...options.bindings,...bindings,LOGIN_REQUIRED:'0',
+    DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_PUBLIC_READ:'1'}});
+  assert.equal((await get('bytes=1-2')).status,404);
+  assert.equal(upstream,before,'撤销或退闸后，先前成功过的音频也不能访问上游');
   assert.equal(leaked,false);
   assert.equal(downloads,1,'越界的不去取声音');
 });

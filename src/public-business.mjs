@@ -63,6 +63,8 @@ export async function publicBusinessAccess(db,request,route,env,origin,{desktopT
     }
   }
   const id=env.PUBLIC_BUSINESS_USER_ID;
+  if(env.verifiedLoginUserId&&env.verifiedLoginUserId!==id)
+    throw fail(403,'FORBIDDEN','此登录身份无权查看该工作区');
   let scope;
   try {scope=JSON.parse(env.PUBLIC_BUSINESS_ACCOUNT_IDS);} catch {}
   if(typeof id!=='string'||!/^[0-9a-f-]{36}$/i.test(id)||!Array.isArray(scope)||scope.length>50||

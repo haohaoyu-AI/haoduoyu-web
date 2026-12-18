@@ -30,7 +30,7 @@ export function snapshotAccess(request,env,cacheKey) {
   if(env.PUBLIC_BUSINESS_MODE==='1'&&!/(?:^|;\s*)matrix_session=/.test(request.headers.get('cookie')||'')) {
     limitPublicBusiness(env.SITE_ORIGIN+':'+ownerId,false);limited=true;
   }
-  async function resolve(store) {
+  async function resolve(store,...additionalOwners) {
     let actor;
     try {actor=await authenticate(store,request);}catch(error) {
       if(error.status!==401||authenticated||env.PUBLIC_BUSINESS_MODE!=='1')throw error;
@@ -41,7 +41,12 @@ export function snapshotAccess(request,env,cacheKey) {
     }else if(!limited) {
       limitPublicBusiness(env.SITE_ORIGIN+':'+ownerId,false);limited=true;
     }
-    const required=[...new Set([ownerId,notesOwnerId])];
+    const required=[...new Set([ownerId,notesOwnerId,...additionalOwners])];
+    // 登录总闸也会启用工作台的公开投影。私人快照先逐项核对归属，再读正文、索引或窗口缓存。
+    if(env.LOGIN_REQUIRED==='1'||env.PUBLIC_BUSINESS_MODE!=='1') {
+      const userId=env.LOGIN_REQUIRED==='1'?env.verifiedLoginUserId:actor?.id;
+      if(required.some(id=>id!==userId))fail(403,'FORBIDDEN','此登录身份无权查看组合快照');
+    }
     const owners=await store.all('SELECT id FROM matrix_users WHERE id IN (SELECT value FROM json_each(?))',JSON.stringify(required));
     if(owners.length!==required.length)fail(503,'SNAPSHOT_CONFIG','快照数据归属无法核实');
     const accountIds=actor?(await store.all('SELECT id FROM matrix_accounts ORDER BY id LIMIT 51')).map(row=>row.id):

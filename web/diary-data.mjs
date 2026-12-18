@@ -1,5 +1,5 @@
 import {api} from './core/api.mjs';
-import {openAccess, openRead, patientRead} from './diary-book.mjs';
+import {archiveAllowed, openAccess, openRead, patientRead} from './diary-book.mjs';
 import {archiveRows, combineRecordings, resolveRecording, voiceCategory, withAudio} from './drive-recordings.mjs';
 
 const diaries = '/drive-archive/diaries';
@@ -61,7 +61,7 @@ export async function dayData({date, today, kept}, signal) {
   const current = date === today;
   const [live, archive, input] = await Promise.all([
     optional(liveDiaries(date, today, signal), null, '网站录音没读出来'),
-    optional(archiveVoices({date}, signal), [], '归档录音没读出来'),
+    archiveAllowed() ? optional(archiveVoices({date}, signal), [], '归档录音没读出来') : [],
     current ? optional(openRead(inputPath(date), signal), undefined, '打字稿没读出来') : null
   ]);
   // 这次刚读到的目录已带当前许可，不再逐条查。改过日期的录音，归档仍在原来那天，缺的才单独按编号查。

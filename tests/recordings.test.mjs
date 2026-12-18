@@ -740,7 +740,7 @@ test('recording library flag, audio, retry, archive and backup',async t=>{
       const retry=()=>call(path+'/retry/1',{method:'POST'},upstream);
       assert.equal((await retry()).data.status,'failed');
       assert.equal(calls,1);
-      Object.assign(upstream,{DIARY_PAGE:'1',PUBLIC_BUSINESS_MODE:'1'});
+      Object.assign(upstream,{DIARY_PAGE:'1',LOGIN_REQUIRED:'1',MEMOS_OWNER_ID:owner,PUBLIC_BUSINESS_USER_ID:owner});
       answer='';
       const empty=await retry();
       assert.equal(empty.data.status,'failed');
@@ -1215,7 +1215,10 @@ test('desktop reports recordings it already archived to Drive, and the US server
   assert.equal(fromDesktop.bundle.description.transcript_complete,true);
   assert.ok(!diaryDay.items.some(item=>item.id===longId));
 
-  const listed=await desk('/recordings');
+  assert.equal((await desk('/recordings')).status,401);
+  const response=await worker.fetch(new Request(app.origin+'/api/v1/recordings',{headers:{Cookie:session.cookie}}),env);
+  assert.equal(response.status,200);
+  const listed=await response.json();
   const items=listed.data.days.flatMap(day=>day.items);
   for(const id of [diaryId,longId,noteId])assert.ok(items.some(item=>item.id===id));
 
