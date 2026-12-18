@@ -25764,10 +25764,10 @@ function scale(values, kind, top, bottom) {
   if (kind === "log") {
     const positive = values.filter((value) => value > 0);
     const floor = Math.floor(Math.log10(positive.length ? Math.min(...positive) : 1));
-    const low = floor, high = Math.max(low + 1, Math.log10(Math.max(1, ...values)) + 0.12);
+    const low = values.includes(0) ? floor - 1 : floor, high = Math.max(low + 1, Math.log10(Math.max(1, ...values)) + 0.12);
     return {
       y: (value) => bottom - (Math.log10(Math.max(value, 10 ** low)) - low) / (high - low) * height,
-      ticks: Array.from({ length: Math.floor(high) - low + 1 }, (_, index) => 10 ** (low + index))
+      ticks: Array.from({ length: Math.floor(high) - low + 1 }, (_, index) => index === 0 && low < floor ? 0 : 10 ** (low + index))
     };
   }
   const max = Math.max(5, Math.ceil(Math.max(...values) / 5) * 5);
@@ -25782,31 +25782,42 @@ function readout(point) {
   const when = point.timed ? reviewDateTime(point.published_at) : point.date;
   return `${when}《${point.title || "未命名"}》阅读 ${reads(point.reads)} · 点击率 ${percent2(point.ctr)}${point.verdict ? ` · ${point.verdict}` : ""}${point.provisional ? " · 不满 24 小时的数据，暂定" : ""}`;
 }
+function trendMarks(points, x, y, large = false) {
+  const order = { 爆: 2, 扑: 1 };
+  let targets = "", dots2 = "";
+  for (const point of [...points].sort((a, b) => (order[a.verdict] || 0) - (order[b.verdict] || 0))) {
+    const pos = `cx="${x(point)}" cy="${y(point)}%"`;
+    const detail = e(readout(point));
+    const attrs = `data-review-row="${e(point.id)}" data-trend-readout="${detail}"`;
+    targets += `<circle class="review-point-target" ${pos} r="20" ${attrs}/>`;
+    dots2 += `<circle class="review-trend-dot ${VERDICT_CLASS[point.verdict] || "unjudged"}${point.provisional ? " provisional" : ""}"
+      ${pos} r="${(point.verdict === "爆" ? 5.5 : 4.5) + (large ? 2 : 0)}" ${attrs}><title>${detail}</title></circle>`;
+  }
+  return targets + dots2;
+}
 function figure(result, { key, rolling, kind, title, hint: hint2, format, tick: tick2, height, threshold, daily = true }) {
   const plotted = result.series.filter((day11) => day11.position !== null);
   const points = result.points.filter((point) => point[key] !== null), curve = plotted.filter((day11) => day11[rolling] !== null);
   const head = `<div class="review-trend-figure-head"><h3>${e(title)}</h3><span class="review-note">${e(hint2)}</span></div>`;
   if (!points.length && !curve.length) return `<section class="review-trend-figure">${head}
     <p class="review-trend-empty" role="status">当前范围没有可绘制的有效数据。缺失值不补零。</p></section>`;
-  const top = 16, bottom = height - 30;
+  const top = 7, bottom = 89;
   const values = [...points.map((point) => point[key]), ...curve.map((day11) => day11[rolling]), ...known(threshold) ? [threshold] : []];
   const { y, ticks } = scale(values, kind, top, bottom), x = (position) => `${(position * 100).toFixed(2)}%`;
-  const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark).toFixed(2)}" y2="${y(mark).toFixed(2)}"/>
-    <text x="-8" y="${(y(mark) + 4).toFixed(2)}" text-anchor="end">${e(tick2(mark))}</text>`).join("");
-  const days2 = dateLabels(result.series).map((day11) => `<text x="${x(day11.position)}" y="${height - 8}" text-anchor="middle">${e(day11.date.slice(5))}</text>`).join("");
-  const hitLine = known(threshold) ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${y(threshold).toFixed(2)}" y2="${y(threshold).toFixed(2)}"/>` : "";
-  const hitLabel = known(threshold) ? `<text class="review-trend-threshold-label" x="100%" y="${(y(threshold) - 6).toFixed(2)}"
+  const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark).toFixed(2)}%" y2="${y(mark).toFixed(2)}%"/>
+    <text x="-8" y="${y(mark).toFixed(2)}%" dy="4" text-anchor="end">${e(tick2(mark))}</text>`).join("");
+  const days2 = dateLabels(result.series).map((day11) => `<text class="review-trend-date" x="${x(day11.position)}" y="97%" text-anchor="middle">${e(day11.date.slice(5))}</text>`).join("");
+  const hitLine = known(threshold) ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${y(threshold).toFixed(2)}%" y2="${y(threshold).toFixed(2)}%"/>` : "";
+  const hitLabel = known(threshold) ? `<text class="review-trend-threshold-label" x="100%" y="${y(threshold).toFixed(2)}%" dy="-6"
     text-anchor="end">爆款线 ${e(format(threshold))}</text>` : "";
-  const order = { 爆: 2, 扑: 1 }, dots2 = [...points].sort((a, b) => (order[a.verdict] || 0) - (order[b.verdict] || 0)).map((point) => `<circle class="review-trend-dot ${VERDICT_CLASS[point.verdict] || "unjudged"}${point.provisional ? " provisional" : ""}"
-      cx="${x(point.position)}" cy="${y(point[key]).toFixed(2)}" r="${point.verdict === "爆" ? 5.5 : 4.5}"
-      data-review-row="${e(point.id)}" data-trend-readout="${e(readout(point))}"><title>${e(readout(point))}</title></circle>`).join("");
+  const dots2 = trendMarks(points, (point) => x(point.position), (point) => y(point[key]).toFixed(2));
   let previous = null, lines = "";
   for (const day11 of plotted) {
     if (day11[rolling] === null) {
       previous = null;
       continue;
     }
-    const now = { x: x(day11.position), y: y(day11[rolling]).toFixed(2) };
+    const now = { x: x(day11.position), y: y(day11[rolling]).toFixed(2) + "%" };
     if (previous) lines += `<line class="review-trend-line" x1="${previous.x}" y1="${previous.y}" x2="${now.x}" y2="${now.y}"/>`;
     previous = now;
   }
@@ -25816,7 +25827,7 @@ function figure(result, { key, rolling, kind, title, hint: hint2, format, tick: 
   const curveLabel = latest2 ? `最新近 ${result.rolling.days} 天中位数 ${format(latest2[rolling])}` : "样本不足以画出走势线";
   return `<section class="review-trend-figure">${head}<div class="review-trend-chart"><svg height="${height}" role="img"
     aria-label="${e(title)}：${points.length} 篇文章按北京时间发布时间排列，${curveLabel}。${daily ? "逐日数字见下方表格。" : ""}"
-    >${grid}${hitLine}${dots2}${lines}${hitLabel}${days2}</svg></div>
+    >${grid}${hitLine}${lines}${hitLabel}${dots2}<g>${days2}</g></svg></div>
     <p class="review-trend-readout" data-trend-readout-target data-default="${e(resting)}">${e(resting)}</p></section>`;
 }
 function legend(result, { showLine = true } = {}) {
@@ -25827,53 +25838,41 @@ function legend(result, { showLine = true } = {}) {
 }
 function quadrantFigure(result) {
   const points = result.points.filter((point) => known(point.reads) && known(point.ctr));
-  const head = '<div class="review-trend-figure-head"><h3>本期每篇文章卡在哪</h3><span class="review-note">横轴点击率、纵轴阅读；右上是爆款区，左下说明标题封面没人点</span></div>';
+  const head = '<div class="review-trend-figure-head"><h3>本期每篇文章卡在哪</h3><span class="review-note">点按圆点查看文章详情</span></div>';
   if (!points.length) return `<section class="review-trend-figure review-quadrant-figure">${head}
     <p class="review-trend-empty" role="status">当前范围没有可绘制的有效数据。缺失值不补零。</p></section>`;
-  const height = 270, top = 18, bottom = height - 34;
+  const height = 340, top = 6, bottom = 90;
   const hitThreshold = result.thresholds?.hit;
   const ctrKpi = (result.kpis || []).find((tile) => tile.key === "median_ctr");
   const ctrLine = known(ctrKpi?.previous) ? ctrKpi.previous : known(result.summary.median_ctr) ? result.summary.median_ctr : null;
   const ctrLineLabel = known(ctrKpi?.previous) ? `上期点击率中位 ${percent2(ctrKpi.previous)}` : known(ctrLine) ? `本期点击率中位 ${percent2(ctrLine)}` : "";
-  const ctrMax = Math.max(20, Math.ceil((Math.max(...points.map((point) => point.ctr), ctrLine ?? 0) + 2) / 5) * 5);
+  const peak = Math.max(...points.map((point) => point.ctr), ctrLine ?? 0);
+  const ctrStep = [0.25, 0.5, 1, 2, 2.5, 3, 4, 5, 10, 15, 20, 25].find((step) => step * 4 >= peak) || Math.ceil(peak / 4);
+  const ctrMax = ctrStep * 4;
   const readValues = [...points.map((point) => point.reads), ...known(hitThreshold) ? [hitThreshold] : []];
   const { y, ticks } = scale(readValues, "log", top, bottom);
   const x = (value) => `${(Math.min(1, Math.max(0, value / ctrMax)) * 100).toFixed(2)}%`;
-  const ctrStep = ctrMax <= 25 ? 5 : 10;
-  const ctrTicks = [];
-  for (let mark = 0; mark <= ctrMax; mark += ctrStep) ctrTicks.push(mark);
-  const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark).toFixed(2)}" y2="${y(mark).toFixed(2)}"/>
-    <text x="-8" y="${(y(mark) + 4).toFixed(2)}" text-anchor="end">${e(readsTick(mark))}</text>`).join("");
-  const xLabels = ctrTicks.map((mark, index) => {
-    const dense = ctrTicks.length > 6 && index % 2 === 1 && index < ctrTicks.length - 1;
-    return `<text${dense ? ' class="review-quad-dense-tick"' : ""} x="${x(mark)}" y="${height - 10}" text-anchor="middle">${e(percentTick(mark))}</text>`;
-  }).join("");
+  const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark)}%" y2="${y(mark)}%"/>
+    <text x="-8" y="${y(mark)}%" dy="4" text-anchor="end">${e(readsTick(mark))}</text>`).join("");
+  const xLabels = Array.from({ length: 5 }, (_, i) => `<line class="review-trend-grid" x1="${i * 25}%" x2="${i * 25}%" y1="${top}%" y2="${bottom}%"/>
+    <text x="${i * 25}%" y="98%" text-anchor="middle">${percentTick(i * ctrStep)}</text>`).join("");
   const hitY = known(hitThreshold) ? y(hitThreshold) : null;
   const ctrPct = known(ctrLine) ? Math.min(100, Math.max(0, ctrLine / ctrMax * 100)) : null;
-  const zones = hitY !== null && ctrPct !== null ? `<rect class="review-quad-zone is-hot" x="${ctrPct.toFixed(2)}%" y="${top}" width="${(100 - ctrPct).toFixed(2)}%" height="${Math.max(0, hitY - top).toFixed(2)}"/>
-       <rect class="review-quad-zone is-cold" x="0%" y="${hitY.toFixed(2)}" width="${ctrPct.toFixed(2)}%" height="${Math.max(0, bottom - hitY).toFixed(2)}"/>` : "";
-  const hitLine = hitY !== null ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${hitY.toFixed(2)}" y2="${hitY.toFixed(2)}"/>` : "";
-  const hitLabelAbove = hitY !== null && hitY - top >= 26;
-  const hitLabelY = hitY !== null ? hitLabelAbove ? hitY - 6 : hitY + 14 : top;
-  const hitLabel = hitY !== null ? `<text class="review-trend-threshold-label" x="100%" y="${hitLabelY.toFixed(2)}" text-anchor="end">爆款线 ${e(reads(hitThreshold))}</text>` : "";
-  const vLine = ctrPct !== null ? `<line class="review-quad-ctr-line" x1="${ctrPct.toFixed(2)}%" x2="${ctrPct.toFixed(2)}%" y1="${top}" y2="${bottom}"/>` : "";
-  const vLabelAnchor = ctrPct !== null && ctrPct > 72 ? "end" : "start";
-  const vLabelX = ctrPct !== null ? ctrPct > 72 ? Math.max(8, ctrPct - 1.2) : Math.min(92, ctrPct + 1.2) : 0;
-  const vLabel = ctrPct !== null ? `<text class="review-quad-ctr-label" x="${vLabelX.toFixed(2)}%" y="${top + 12}" text-anchor="${vLabelAnchor}">${e(ctrLineLabel)}</text>` : "";
-  const hotLabelY = hitY !== null ? hitLabelAbove && hitY - top < 48 ? top + 12 : Math.min(hitY - 22, top + 28) : top + 28;
-  const showHotCorner = hitY !== null && hitY - top >= 24 && ctrPct !== null && ctrPct <= 84;
-  const quadLabels = hitY !== null && ctrPct !== null ? `${showHotCorner ? `<text class="review-quad-label is-hot" x="99%" y="${Math.max(top + 12, hotLabelY).toFixed(2)}" text-anchor="end">标题好 · 推得动</text>` : ""}
-       <text class="review-quad-label is-cold" x="1%" y="${bottom - 8}">标题没人点</text>
-       <text class="review-quad-label" x="99%" y="${bottom - 8}" text-anchor="end">有人点 · 没推起来</text>` : "";
-  const order = { 爆: 2, 扑: 1 };
-  const dots2 = [...points].sort((a, b) => (order[a.verdict] || 0) - (order[b.verdict] || 0)).map((point) => `<circle class="review-trend-dot ${VERDICT_CLASS[point.verdict] || "unjudged"}${point.provisional ? " provisional" : ""}"
-      cx="${x(point.ctr)}" cy="${y(point.reads).toFixed(2)}" r="${point.verdict === "爆" ? 6.5 : 5}"
-      data-review-row="${e(point.id)}" data-trend-readout="${e(readout(point))}"><title>${e(readout(point))}</title></circle>`).join("");
+  const zones = hitY !== null && ctrPct !== null ? `<rect class="review-quad-zone is-hot" x="${ctrPct.toFixed(2)}%" y="${top}%" width="${(100 - ctrPct).toFixed(2)}%" height="${Math.max(0, hitY - top).toFixed(2)}%"/>
+       <rect class="review-quad-zone is-cold" x="0%" y="${hitY.toFixed(2)}%" width="${ctrPct.toFixed(2)}%" height="${Math.max(0, bottom - hitY).toFixed(2)}%"/>` : "";
+  const hitLine = hitY !== null ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${hitY.toFixed(2)}%" y2="${hitY.toFixed(2)}%"/>` : "";
+  const vLine = ctrPct !== null ? `<line class="review-quad-ctr-line" x1="${ctrPct}%" x2="${ctrPct}%" y1="${top}%" y2="${bottom}%"/>` : "";
+  const dots2 = trendMarks(points, (point) => x(point.ctr), (point) => y(point.reads).toFixed(2), true);
   const best = [...points].sort((a, b) => b.reads - a.reads)[0];
   const resting = best ? `最高：${readout(best)}` : "";
-  return `<section class="review-trend-figure review-quadrant-figure">${head}<div class="review-trend-chart"><svg height="${height}" role="img"
+  return `<section class="review-trend-figure review-quadrant-figure">${head}
+    <div class="review-axis-key"><span>↑ 24 小时阅读量（对数刻度）</span><span>点击率 →</span></div>
+    <div class="review-trend-chart"><svg height="${height}" role="img"
     aria-label="本期每篇文章卡在哪：共 ${points.length} 篇有点击率与阅读数据的文章，横轴为点击率，纵轴为 24 小时阅读。"
-    >${zones}${grid}${hitLine}${vLine}${quadLabels}${dots2}${hitLabel}${vLabel}${xLabels}</svg></div>
+    >${zones}${grid}${xLabels}
+      <line class="review-trend-axis" x1="0" x2="0" y1="${top}%" y2="${bottom}%"/>
+      <line class="review-trend-axis" x1="0" x2="100%" y1="${bottom}%" y2="${bottom}%"/>
+      ${hitLine}${vLine}${dots2}</svg></div>
     ${quadrantGuides(hitY, hitThreshold, ctrPct, ctrLineLabel)}
     <p class="review-trend-readout" data-trend-readout-target data-default="${e(resting)}">${e(resting)}</p></section>`;
 }

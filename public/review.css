@@ -338,7 +338,18 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .review-trend-figure-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:var(--space-4) var(--space-12); }
 .content-review .review-trend-figure-head h3 { margin:0; font-size:var(--font-size-15); font-weight:var(--font-weight-semibold); }
 .review-trend-chart { width:100%; padding:0 var(--space-18) 0 52px; margin-top:var(--space-8); }
-.review-trend-chart svg { display:block; width:100%; overflow:visible; }
+.review-trend-figure { container-type:inline-size; min-width:0; }
+.review-trend-chart svg { display:block; width:100%; height:clamp(240px,38cqi,380px); overflow:visible; }
+.review-quadrant-figure .review-trend-chart svg { height:clamp(300px,52cqi,480px); }
+.review-axis-key { display:flex; flex-wrap:wrap; justify-content:space-between; gap:6px; margin-top:14px;
+  color:var(--color-text-secondary); font-size:13px; }
+.review-trend-axis { stroke:var(--color-text-muted); opacity:.6; }
+.review-point-target { fill:transparent; cursor:pointer; }
+.review-trend-chart .review-quad-ctr-line { stroke:var(--color-text-secondary); stroke-width:1.5; }
+.review-trend-chart .review-trend-threshold { stroke:var(--trend-hit); stroke-width:1.5; }
+@container (max-width:360px) {
+  .review-trend-date:nth-child(even):not(:last-child) { display:none; }
+}
 .review-trend-chart text { fill:var(--color-text-muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .review-trend-grid { stroke:var(--color-divider); stroke-width:1; }
 .review-trend-threshold { stroke:var(--trend-hit); stroke-width:1; stroke-dasharray:4 4; }
@@ -687,10 +698,7 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .review-quad-zone.is-hot { fill:var(--trend-hit); opacity:.09; }
 .review-quad-zone.is-cold { fill:var(--trend-flop); opacity:.09; }
 .review-quad-ctr-line { stroke:var(--color-text-muted); stroke-width:1; stroke-dasharray:3 4; }
-.review-trend-chart .review-quad-ctr-label { fill:var(--color-text-secondary); font-size:11px; }
-.review-trend-chart .review-quad-label { fill:var(--color-text-muted); font-size:11.5px; opacity:var(--skin-label-opacity, .85); }
-.review-trend-chart .review-quad-label.is-hot { fill:var(--trend-hit); opacity:var(--skin-label-opacity, .78); }
-.review-trend-chart .review-quad-label.is-cold { fill:var(--trend-flop); opacity:var(--skin-label-opacity, .85); }
+
 .review-cockpit-trends .review-trend-readout {
   margin-top:var(--space-10); padding:8px 12px;
   border-radius:var(--radius-8); background:var(--trend-surface);
@@ -728,7 +736,21 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
 .review-rank-metric-label { display:none; }
 .review-rank-meta { grid-column:3 / 7; font-size:11.5px; color:var(--color-text-muted); margin-top:-4px; }
 /* Keep the chart annotations structured outside the plot when the cockpit is narrow. */
-.review-quadrant-guides { display:none; }
+.review-quadrant-guides {
+  display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 8px; padding:0; list-style:none;
+  color:var(--color-text-secondary); font-size:13px; line-height:1.35;
+}
+.review-quadrant-guides li {
+  display:inline-flex; align-items:center; padding:3px 8px; border-radius:999px; background:var(--trend-surface);
+}
+.review-quadrant-guides :is(.review-quad-guide-hit,.review-quad-guide-median)::before {
+  content:''; display:inline-block; width:12px; margin:0 5px 1px 0; border-top:1.5px dashed currentColor;
+}
+.review-quad-guide-hit { color:var(--review-data-hit-ink); background:var(--review-data-hit-bg); font-weight:600; }
+.review-quad-guide-median { color:var(--color-text); font-weight:500; }
+.review-quad-guide-zone { color:var(--color-text-secondary); }
+.review-quad-guide-zone.is-hot { color:var(--review-data-hit-ink); background:var(--review-data-hit-bg); }
+.review-quad-guide-zone.is-cold { color:var(--review-data-flop-ink); background:var(--review-data-flop-bg); }
 @media (max-width:767px) {
   #content-review .review-secondary-panel { padding:14px 12px; gap:14px; }
   .content-review .review-overview-metrics > .review-filters {
@@ -752,26 +774,8 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   .review-cockpit-trends .review-trend-figure-head { gap:2px 8px; }
   .review-cockpit-trends .review-trend-figure-head .review-note { font-size:11.5px; line-height:1.4; }
   .review-quadrant-figure .review-trend-chart,
-  .review-cockpit-trends .review-trend-chart { padding:0 10px 0 42px; margin-top:6px; }
-  .review-quadrant-figure :is(.review-quad-dense-tick,.review-quad-label,.review-quad-ctr-label,.review-trend-threshold-label) {
-    display:none;
-  }
-  .review-quadrant-guides {
-    display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 8px; padding:0; list-style:none;
-    color:var(--color-text-secondary); font-size:11.5px; line-height:1.35;
-  }
-  .review-quadrant-guides li {
-    display:inline-flex; align-items:center; padding:3px 8px; border-radius:999px; background:var(--trend-surface);
-  }
-  .review-quadrant-guides :is(.review-quad-guide-hit,.review-quad-guide-median)::before {
-    content:''; display:inline-block; width:12px; margin:0 5px 1px 0; border-top:1.5px dashed currentColor;
-  }
-  .review-quad-guide-hit { color:var(--review-data-hit-ink); background:var(--review-data-hit-bg); font-weight:600; }
-  .review-quad-guide-median { color:var(--color-text); font-weight:500; }
-  .review-quad-guide-zone { color:var(--color-text-secondary); }
-  .review-quad-guide-zone.is-hot { color:var(--review-data-hit-ink); background:var(--review-data-hit-bg); }
-  .review-quad-guide-zone.is-cold { color:var(--review-data-flop-ink); background:var(--review-data-flop-bg); }
-  .review-cockpit-trends .review-trend-readout { min-height:0; padding:8px 10px; font-size:11.5px; }
+  .review-cockpit-trends .review-trend-chart { padding:0 19px 0 46px; margin-top:6px; }
+  .review-cockpit-trends .review-trend-readout { min-height:0; padding:8px 10px; font-size:13px; }
 
   .review-rank-list { display:grid; gap:8px; margin-top:10px; }
   .review-rank-item {
