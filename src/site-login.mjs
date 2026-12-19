@@ -332,15 +332,22 @@ export async function handleAccount(db,request,route,env,origin,admitted) {
     if(method!=='GET')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
     // 连接器调用时临时开的两分钟会话不算设备。
     const binding=driveBinding(env,session.userId);
-    const [user,devices,keys,writes]=await db.batch([
+    const [user,devices,keys]=await db.batch([
       db.prepare('SELECT username FROM matrix_users WHERE id=?').bind(session.userId),
       db.prepare('SELECT count(*) AS n FROM matrix_sessions WHERE user_id=? AND expires_at>?').bind(session.userId,new Date(Date.now()+86400000).toISOString()),
       db.prepare(`SELECT id,name,permissions_json,created_at,last_used_at FROM matrix_api_keys WHERE revoked_at IS NULL AND ${CONNECTOR} ORDER BY created_at`),
-      db.prepare(`SELECT entity_id,created_at,detail_json FROM matrix_audit WHERE action='assistant.write' ORDER BY rowid DESC LIMIT 200`),
     ]);
+    const active=keys.results.filter(row=>{
+      const info=assistantInfo(keyPermissions(row)[0]?.slice?.(8));
+      return info?.userId===session.userId&&(!info.expires||info.expires>Date.now());
+    });
+    const writes=active.length?(await db.prepare(`SELECT entity_id,created_at,detail_json FROM matrix_audit
+      WHERE rowid IN (SELECT (SELECT rowid FROM matrix_audit INDEXED BY matrix_audit_entity_time
+        WHERE entity_id=ids.value AND action='assistant.write' ORDER BY created_at DESC,rowid DESC LIMIT 1)
+        FROM json_each(?) ids)`).bind(JSON.stringify(active.map(row=>row.id))).all()).results:[];
     return reply({driveReady:binding!=='-',username:user.results[0]?.username??'',devices:devices.results[0]?.n??0,
       connectors:keys.results.map(row=>{
-        const info=assistantInfo(keyPermissions(row)[0]?.slice?.(8)),last=writes.results.find(entry=>entry.entity_id===row.id);
+        const info=assistantInfo(keyPermissions(row)[0]?.slice?.(8)),last=writes.find(entry=>entry.entity_id===row.id);
         return {id:row.id,name:row.name,kind:connectorKind(row.permissions_json),
           created_at:row.created_at,last_used_at:row.last_used_at,
           ...(info?{expires_at:info.expires?new Date(info.expires).toISOString():null,expired:!!info.expires&&info.expires<=Date.now(),
