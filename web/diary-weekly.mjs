@@ -17,8 +17,8 @@ const weeklyUnsaved=new Map();
 let weeklyUnsavedEpoch;
 // 日期一律显示成「2026年12月13日」，不跟着手机或浏览器的语言变成月/日/年。真正的日期框透明地盖在上面，点了照常弹系统的日期选择。
 const weeklyChinese=date=>date?date.replace('-','年').replace('-','月')+'日':'请选择日期';
-const weeklyDateField=(label,value,max)=>`<span class="input move-date"><span aria-hidden="true"></span>
-  <input aria-label="${label}" type="date" max="${e(max)}" required value="${e(value)}"></span>`;
+const weeklyDateField=(label,value,max,min='')=>`<span class="input move-date"><span aria-hidden="true"></span>
+  <input aria-label="${label}" type="date" ${min?`min="${e(min)}" `:''}max="${e(max)}" required value="${e(value)}"></span>`;
 function weeklyWireDate(field) {
   const update=()=>{field.previousElementSibling.textContent=weeklyChinese(field.value);};
   field.oninput=field.onchange=update;
@@ -81,14 +81,16 @@ export async function openWeekly(week='') {
   } catch(error) {if(active())box.textContent=error.message;}
 }
 
-export function moveVoice(item,done) {
+// 只能记在录制当天或前一天：和录音时的规则一样，归档到 Drive 的程序也只认这两天。
+export function moveVoice(item,done,written=false) {
   const started=typeof item.started_at==='number'?item.started_at:Date.parse(item.started_at);
   if(!Number.isFinite(started))return;
   const recorded=new Date(started+8*3600000).toISOString().slice(0,10);
   const epoch=runtime.sessionEpoch;
   openModal('改归属日期',`<form id="move-voice">
-    <label class="form-field">归属日期${weeklyDateField('归属日期',item.business_day,dailyNotesToday())}</label>
+    <label class="form-field">归属日期${weeklyDateField('归属日期',item.business_day,recorded,shiftDate(recorded,-1))}</label>
     <button type="button" class="btn small">选回录制当天 · ${weeklyChinese(recorded)}</button>
+    <p class="hint">只能记在录制当天或前一天。${written?'这段已经写进这天的日记正文，改期后正文里那份不会搬走，两天都会看到。':''}</p>
     <p role="alert"></p><div class="form-actions"><button class="btn primary">保存</button></div></form>`);
   const form=document.querySelector('#move-voice'),field=form.querySelector('input'),save=form.querySelector('.primary');
   const update=weeklyWireDate(field);

@@ -17672,14 +17672,15 @@ async function openWeekly(week2 = "") {
     if (active6()) box.textContent = error2.message;
   }
 }
-function moveVoice(item, done3) {
+function moveVoice(item, done3, written = false) {
   const started = typeof item.started_at === "number" ? item.started_at : Date.parse(item.started_at);
   if (!Number.isFinite(started)) return;
   const recorded = new Date(started + 8 * 36e5).toISOString().slice(0, 10);
   const epoch = runtime.sessionEpoch;
   openModal("改归属日期", `<form id="move-voice">
-    <label class="form-field">归属日期${weeklyDateField("归属日期", item.business_day, dailyNotesToday())}</label>
+    <label class="form-field">归属日期${weeklyDateField("归属日期", item.business_day, recorded, shiftDate(recorded, -1))}</label>
     <button type="button" class="btn small">选回录制当天 · ${weeklyChinese(recorded)}</button>
+    <p class="hint">只能记在录制当天或前一天。${written ? "这段已经写进这天的日记正文，改期后正文里那份不会搬走，两天都会看到。" : ""}</p>
     <p role="alert"></p><div class="form-actions"><button class="btn primary">保存</button></div></form>`);
   const form = document.querySelector("#move-voice"), field2 = form.querySelector("input"), save = form.querySelector(".primary");
   const update2 = weeklyWireDate(field2);
@@ -17722,8 +17723,8 @@ var init_diary_weekly = __esm({
     weeklyPath = "/assistant/weekly";
     weeklyUnsaved = /* @__PURE__ */ new Map();
     weeklyChinese = (date2) => date2 ? date2.replace("-", "年").replace("-", "月") + "日" : "请选择日期";
-    weeklyDateField = (label, value, max) => `<span class="input move-date"><span aria-hidden="true"></span>
-  <input aria-label="${label}" type="date" max="${e(max)}" required value="${e(value)}"></span>`;
+    weeklyDateField = (label, value, max, min = "") => `<span class="input move-date"><span aria-hidden="true"></span>
+  <input aria-label="${label}" type="date" ${min ? `min="${e(min)}" ` : ""}max="${e(max)}" required value="${e(value)}"></span>`;
   }
 });
 
@@ -18497,7 +18498,7 @@ function segmentMenu(view4, key) {
         view4.todayData = null;
         void showDay(view4, date2);
       }
-    }) });
+    }, segment.voice === void 0) });
   }
   menu(view4, segment.time || "这一段", rows2);
 }

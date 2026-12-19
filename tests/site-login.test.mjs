@@ -1285,20 +1285,26 @@ test('owner weekly summaries and recording dates preserve revisions and recordin
   assert.deepEqual((await app.call(path+'?week='+week,{cookie})).data,{...second,version:2});
   await post(path,{...first,week:'2025-01-06'});
   assert.deepEqual((await app.call(path,{cookie})).data.items,[{week:'2025-01-06',version:1},{week,version:2}]);
-  const id=randomUUID(),started=Date.parse('2025-01-02T00:12:00+08:00');
+  const id=randomUUID(),started=Date.parse('2025-01-02T00:12:00+08:00'),eve='2025-01-01';
   await app.db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,started_at,business_day,day_basis,status,transcript,organized,drive_path,version)
     VALUES(?,?,'diary','app',?,'2025-01-02','recording','done','原文','{}','demo',1)`).bind(id,app.owner,started).run();
   const get=()=>app.db.prepare('SELECT started_at,transcript,organized,drive_path FROM matrix_recordings WHERE id=?').bind(id).first();
+  const day=()=>app.db.prepare('SELECT business_day,day_basis,version FROM matrix_recordings WHERE id=?').bind(id).first();
   const before=await get();
-  assert.equal((await post(move,{id,version:1,date:'2025-02-30'})).status,400);
-  assert.equal((await post(move,{id,version:1,date:week})).data.recorded,'2025-01-02');
+  // 只能是开录那天或前一天；别的日期（更早、后一天、不存在的日子）一律不收，录音原样不动。
+  for(const date of ['2025-02-30','2024-12-31',week,'2025-01-03'])assert.equal((await post(move,{id,version:1,date})).status,400,date);
+  assert.deepEqual(await day(),{business_day:'2025-01-02',day_basis:'recording',version:1});
+  assert.deepEqual((await post(move,{id,version:1,date:eve})).data,{id,date:eve,recorded:'2025-01-02',version:2});
+  assert.deepEqual(await day(),{business_day:eve,day_basis:'manual',version:2});
+  assert.equal((await post(move,{id,version:1,date:eve})).data.version,2);
   const {data:backup}=await exportBackup(app.db);
   assert.equal(backup.format,'haoduoyu-matrix-d1-v22');
-  assert.equal(backup.tables.recordings.find(row=>row.id===id).business_day,week);
+  assert.equal(backup.tables.recordings.find(row=>row.id===id).business_day,eve);
   assert.deepEqual(backup.tables.audit.filter(row=>row.action==='diary.weekly'&&row.entity_id===week)
     .map(row=>JSON.parse(row.detail_json).markdown),[first.markdown,second.markdown]);
   assert.equal((await post(move,{id,version:1,date:'2025-01-02'})).status,409);
   assert.equal((await post(move,{id,version:2,date:'2025-01-02'})).data.version,3);
+  assert.deepEqual(await day(),{business_day:'2025-01-02',day_basis:'recording',version:3});
   assert.deepEqual(await get(),before);
   // 恢复到空库后，周总结各版、改期记录和改后的日期都还在。
   const target=await fixture(t,{bootstrap:false}),kept="SELECT id,detail_json FROM matrix_audit WHERE action LIKE 'diary.%' ORDER BY id";
@@ -1315,7 +1321,7 @@ test('owner weekly summaries and recording dates preserve revisions and recordin
   const outside=(url,method,body)=>app.call(url,{token:issued.data.token,external:true,method,body});
   assert.equal((await outside(path)).status,403);
   assert.equal((await outside(path,'POST',{...first,week:'2025-01-20'})).status,403);
-  assert.equal((await outside(move,'POST',{id,version:3,date:week})).status,403);
+  assert.equal((await outside(move,'POST',{id,version:3,date:eve})).status,403);
   assert.equal((await app.call(path+'?week=2025-01-20',{cookie})).data.version,0);
   assert.equal((await get()).started_at,started);
 });

@@ -731,7 +731,7 @@ function segmentMenu(view, key) {
   if (item?.mode === 'diary' && item.started_at && !item.id.startsWith('archive:')) {
     rows.push({label:'改归属日期', run:() => moveVoice(item,date => {
       if (active(view)) { view.todayData = null; void showDay(view,date); }
-    })});
+    }, segment.voice === undefined)});
   }
   menu(view, segment.time || '这一段', rows);
 }

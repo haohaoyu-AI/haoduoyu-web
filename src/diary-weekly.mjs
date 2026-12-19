@@ -1,7 +1,7 @@
 import {bodyFor,fail,now} from './security.mjs';
 import {storeFor,mutate} from './storage.mjs';
 import {diaryActor} from './muse.mjs';
-import {beijingDay} from './lib/time.mjs';
+import {beijingDay,shift} from './lib/time.mjs';
 import {validDate} from '../shared/drive-archive.mjs';
 import {markdownSections} from '../shared/diary-voice.mjs';
 
@@ -53,6 +53,9 @@ export async function recordingDate(db,request,grant) {
       WHERE id=? AND user_id=? AND mode='diary' AND deleted_at IS NULL`,id,grant.userId);
     if(!row||!row.started_at)throw fail(404,'NOT_FOUND','找不到日记录音');
     const recorded=beijingDay(row.started_at);
+    // 和录音时、录音库里改日期的规则一样：只能是开录那天或前一天。美国服务器归档也只认这两天，
+    // 放开成任意日期，那条录音的文字和原声就都进不了 Drive。
+    if(date!==recorded&&date!==shift(recorded,-1))throw fail(400,'INVALID_RECORDING_DATE','只能记在开录那天，或前一天');
     if(row.business_day===date)return {replayed:true,data:{id,date,recorded,version:row.version}};
     if(row.version!==version)throw stale();
     store.queue(`UPDATE matrix_recordings SET business_day=?,day_basis=?,version=version+1,updated_at=?

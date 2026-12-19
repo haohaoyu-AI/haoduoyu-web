@@ -20,13 +20,13 @@
 {"week":"2026-12-07","version":0,"markdown":"## 本周\n\n- [绿:完成] 读完第一章。\n- [橙:下周] 整理笔记。"}
 ```
 
-**改归属日期**　日记 → 录音原文旁的「⋯」→ 改归属日期。仅适用于站内日记录音（含手机、桌面端上传），独立的得到归档只读。先用 `GET /recordings/{id}` 核对 mode 为 diary、原始 started_at、当前 business_day 和 version。再向 `POST /assistant/recording-date` 发以下内容，日期不能晚于北京时间今天。
+**改归属日期**　日记 → 录音原文旁的「⋯」→ 改归属日期。仅适用于站内日记录音（含手机、桌面端上传），独立的得到归档只读。先用 `GET /recordings/{id}` 核对 mode 为 diary、原始 started_at、当前 business_day 和 version。再向 `POST /assistant/recording-date` 发以下内容。日期只能是录制当天或前一天（按原始 started_at 的北京时间算），例如凌晨录的挪到昨天；别的日期返回 400。
 
 ```json
 {"id":"11111111-1111-4111-8111-111111111111","date":"2026-12-13","version":1}
 ```
 
-返回 date、原始录制日 recorded、id 和新 version。回读核对；改回时用刚读到的版本和 recorded。已经写入 Drive 的正文不会随之重写，请另行核对两天的归档，勿移动声音文件。
+返回 date、原始录制日 recorded、id 和新 version。回读核对；改回时用刚读到的版本和 recorded。最好在录音当天改：次日清晨这条已经写进 Drive 日记以后再改，Drive 里那份原文仍留在原来那天，不会搬到新日期，网站上两天都会看到。勿移动声音文件。
 
 ## 可选的独立 HTTP 连接器
 
