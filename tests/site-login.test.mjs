@@ -1285,14 +1285,6 @@ test('owner weekly summaries and recording dates preserve revisions and recordin
   assert.deepEqual((await app.call(path+'?week='+week,{cookie})).data,{...second,version:2});
   await post(path,{...first,week:'2025-01-06'});
   assert.deepEqual((await app.call(path,{cookie})).data.items,[{week:'2025-01-06',version:1},{week,version:2}]);
-  // 日记列表一次取齐：每周只给最新一版，范围外的不带，没登录、范围不对都不给。
-  const span=(from,to)=>app.call(path+'?from='+from+'&to='+to,{cookie});
-  assert.deepEqual((await span('2024-12-01','2025-01-31')).data.items,[{...first,week:'2025-01-06',version:1},{...second,version:2}]);
-  assert.deepEqual((await span('2025-01-01','2025-01-06')).data.items.map(row=>row.week),['2025-01-06']);
-  assert.deepEqual((await span('2025-01-07','2025-01-31')).data.items,[]);
-  assert.equal((await app.call(path+'?from=2024-12-01&to=2025-01-31')).status,401);
-  for(const query of ['from=2025-01-01','from=2025-02-01&to=2025-01-01','from=2024-01-01&to=2025-01-03','from=2025-01-01&to=2025-01-31&week='+week])
-    assert.equal((await app.call(path+'?'+query,{cookie})).status,400,query);
   const id=randomUUID(),started=Date.parse('2025-01-02T00:12:00+08:00'),eve='2025-01-01';
   await app.db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,started_at,business_day,day_basis,status,transcript,organized,drive_path,version)
     VALUES(?,?,'diary','app',?,'2025-01-02','recording','done','原文','{}','demo',1)`).bind(id,app.owner,started).run();

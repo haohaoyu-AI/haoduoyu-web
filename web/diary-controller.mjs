@@ -1,3 +1,4 @@
+import {openDiaryWeek} from './diary-week.mjs';
 import {api} from './core/api.mjs';
 import {$, e, icon} from './core/dom.mjs';
 import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
@@ -21,7 +22,7 @@ import {diaryPreview} from './diary-segments.mjs';
 import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
   waiting, watchShown} from './diary-meta.mjs';
 import {diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
-import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween} from './diary-weekly.mjs';
+import {openWeekly,moveVoice} from './diary-weekly.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay;
@@ -131,35 +132,7 @@ function listItems(view, row) {
   for (const date of voiceOnly) if (!days.has(date)) days.set(date, {date, id:'', title:'', score:null, preview:''});
   const items = [...days.values()].map(item => ({...item, title:knownTitle(item.date) ?? item.title, score:knownScore(item.date) ?? item.score ?? null,
     wait:waiting(item.date), voice:heard.has(item.date) || hasVoiceDay(item.date)}));
-  // 周总结排在前面再按日期排：同一天时它在周日那条的上面（旧的在上时倒过来，在周日下面）。
-  return ordered([...djWeekItems(view, rows), ...items].sort(byDate), view.order);
-}
-// 周总结在列表里算哪一天：那一周的周日；这一周还没过完就先算今天。跨月的周归周日所在的月。
-const djWeekEnd = (week, today) => { const end = shiftDate(week,6); return end > today ? today : end; };
-// 这一页要哪些周（周一的范围）：某个月是和这个月沾边的那几周；「全部」是从眼前最早那篇到今天。「没日期」和搜索不放周总结。
-function djWeekSpan(view, rows = shownRows(view)) {
-  const {month, today} = view;
-  if (view.mode !== 'list' || !state.me?.login) return null;
-  if (/^\d{4}-\d{2}$/.test(month)) {
-    const [year, mon] = month.split('-').map(Number), last = new Date(Date.UTC(year,mon,0)).toISOString().slice(0,10);
-    return month + '-01' > today ? null : {from:shiftDate(month + '-01',-6), to:last > today ? today : last, month};
-  }
-  if (month !== 'all') return null;
-  const page = djAllPage(view), more = page.length > view.limit;
-  const oldest = more ? page.slice(0,view.limit).reduce((min,row) => row.date < min ? row.date : min, today) :
-    rows.reduce((min,row) => row.date && row.date < min ? row.date : min, shiftDate(today,-360));
-  return {from:shiftDate(oldest,-6), to:today, oldest:more ? oldest : ''};
-}
-function djWeekItems(view, rows) {
-  const span = djWeekSpan(view, rows);
-  if (!span) return [];
-  return weeklyBetween(span.from,span.to).map(weekly => ({weekly, date:djWeekEnd(weekly.week,view.today), id:'', preview:weekly.preview}))
-    .filter(item => span.month ? item.date.startsWith(span.month) : !span.oldest || item.date >= span.oldest);
-}
-function readWeekPart(view,signal) {
-  const span = djWeekSpan(view);
-  if (!span) return;
-  void readWeeklies(span.from,span.to).then(changed => { if (changed && !signal.aborted) drawView(view); });
+  return ordered(items.sort(byDate), view.order);
 }
 // 搜索：网站上起过的小标题也能搜到；搜到的日子显示网站上存好的标题和分数。
 function withSiteMeta(items, query) {
@@ -383,8 +356,6 @@ async function readView(view,signal,{append,force}) {
     const meta = readMetaPart(view,signal,force);
     // 哪几天有录音：手机里存的已经画上了，过了 10 分钟才问网站，变了再补画。自己刷新，不拖住存今天这页和预读。
     if (view.mode === 'list') checkVoiceDays().then(changed => { if (changed && !signal.aborted) drawView(view); }).catch(() => {});
-    // 周总结：这个月的一次取齐，五分钟内读过的不再问；读到了再补画，不挡着日记先出来。
-    readWeekPart(view,signal);
     await Promise.all([readBookPart(view,signal,force), view.extraJob, meta]);
     if (signal.aborted) return;
     if (view.mode === 'list' && view.extraJob && view.fresh) view.listExtra = {date, at:Date.now(), value:view.extra};
@@ -579,10 +550,8 @@ export function mountDiary(signal) {
   watchPress(view);
   watchSlide(view);
   const stopMeta = onMetaChange(() => { if (active(view)) redraw(view); });
-  const stopWeekly = onWeeklyChange(() => { if (active(view)) redraw(view); });
   signal.addEventListener('abort', () => {
     stopMeta();
-    stopWeekly();
     // 开着年月滚轮就离开：别把整个网站的滚动锁住，也别再取那一年的正文。
     document.body.classList.remove('dj-picking');
     view.warm = null;
@@ -789,7 +758,7 @@ async function editVoice(view, voice) {
 
 // 说日记是新录一条，不改旧的，马上开录。
 // 要动手改的，先等这次读到网站最新的再打开，免得在旧版本上改。没连上就用手机里存的，保存时网站会按版本核对。
-const readOnlyActions = ['day','back','play','more','retry','order','pick','unpick','pickok','allmonths','find','cancel','seg','daymenu','weekly'];
+const readOnlyActions = ['day','back','play','more','retry','order','pick','unpick','pickok','allmonths','find','cancel','seg','daymenu'];
 async function latestDay(view) {
   const {date} = view;
   const hint = setTimeout(() => toast(runtime.booting ? '正在连接网站，连上就打开' : '正在读最新的内容，马上打开'),400);
@@ -808,11 +777,10 @@ async function diaryAction(view,target,event) {
   if (dj === 'back') return showList(view,null,{restore:true});
   if (dj === 'play') return playDiary(view,target,event);
   if (dj === 'confirm' || dj === 'transcribe') return reviewVoice(view,target,dj === 'confirm');
-  // 列表里的周总结：点开看全文，能编辑。用列表已经读到的那一版，不再问网站。
-  if (dj === 'weekly') {
-    const known = weeklyBetween(target.dataset.week,target.dataset.week)[0];
-    return known ? openWeekly(known.week,known) : undefined;
-  }
+  if (dj === 'weekly') return openWeekly();
+  if (dj === 'week') return openDiaryWeek(view.date || view.today, date => {
+    if (active(view)) void showDay(view,date);
+  });
   if (dj === 'pick') return openPicker(view);
   if (dj === 'unpick') return closePicker(view);
   if (dj === 'pickok' || dj === 'allmonths') {
@@ -840,7 +808,6 @@ async function diaryAction(view,target,event) {
   if (dj === 'more' && (view.mode === 'list' || !view.found)) {
     view.limit += PAGE;
     drawView(view);
-    if (view.mode === 'list' && view.request) readWeekPart(view,view.request.signal);
     return view.mode === 'list' ? paint(view,{quiet:true}) : undefined;
   }
   if (dj === 'more') {

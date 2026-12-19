@@ -1,4 +1,5 @@
 import {apiNetwork} from './core/api.mjs';
+import {dailyNotesToday} from './core/daily-notes-state.mjs';
 import {runtime} from './core/state.mjs';
 import {e} from './core/dom.mjs';
 import {openModal,closeModal} from './ui/modal.mjs';
@@ -8,7 +9,8 @@ import {renderVoiceSummary} from './summary-markdown.mjs';
 import {markdownSections} from '../shared/diary-voice.mjs';
 
 // 顶层名字都带前缀：打包成一个文件后，和别的模块重名会让对方的变量被改号。
-const weeklyRange=week=>week.slice(5).replace('-','.')+' – '+shiftDate(week,6).slice(5).replace('-','.');
+const weeklyMonday=date=>shiftDate(date,-((new Date(date).getUTCDay()+6)%7));
+const weeklyRange=week=>week+' 至 '+shiftDate(week,6);
 const weeklyPath='/assistant/weekly';
 // 没保存的字只留在这一页的内存里：误点空白处关掉后再打开同一周还在，刷新或换账号就没了。
 const weeklyUnsaved=new Map();
@@ -25,74 +27,27 @@ function weeklyWireDate(field) {
   return update;
 }
 
-// ---- 日记列表里的周总结：一次取齐一段时间里各周的最新一版，只记在这一页的内存里 ----
-const WEEKLY_FRESH_MS=5*60000,WEEKLY_SPAN=360;
-const weeklyRows=new Map(),weeklyWatchers=new Set();
-let weeklyRowsEpoch,weeklyCovered=null,weeklyAsking=null;
-function weeklySession() {
-  if(weeklyRowsEpoch===runtime.sessionEpoch)return;
-  weeklyRowsEpoch=runtime.sessionEpoch; weeklyRows.clear(); weeklyCovered=weeklyAsking=null;
-}
-// 列表里那两三行：去掉 Markdown 记号和五色标记，只留字。
-const weeklyPlain=text=>text.replace(/\[[红橙绿蓝紫][:：]([^\]\n]+)\]/g,'$1').replace(/<[^>\n]+>/g,'')
-  .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/g,'$1').replace(/^\s*(?:#{1,6}|[-*+•>]|\d+[.、])\s+/gm,'').replace(/[*_`~|]+/g,'')
-  .replace(/\s+/g,' ').trim().slice(0,160);
-function weeklyKeep(row) {
-  const {week,markdown,version}=row||{};
-  if(version&&typeof markdown==='string')weeklyRows.set(week,{week,markdown,version,preview:weeklyPlain(markdown)});
-}
-/** 周一在 from 到 to 之间、已经写了的周总结，新的在前。没读过就是空的。 */
-export function weeklyBetween(from,to) {
-  weeklySession();
-  return [...weeklyRows.values()].filter(row=>row.week>=from&&row.week<=to).sort((a,b)=>b.week.localeCompare(a.week));
-}
-/** 保存以后、读到新的以后叫一声，日记列表跟着重画。返回取消。 */
-export function onWeeklyChange(listener) {
-  weeklyWatchers.add(listener);
-  return ()=>weeklyWatchers.delete(listener);
-}
-/** 把周一在 from 到 to 之间的周总结读回来，五分钟内读过的不再问。有变化返回 true；没登录、没连上返回 false，不报错。
- *  「全部」往下翻时只补问新露出来的那一截；一次最多问 360 天，长了分几次。 */
-export function readWeeklies(from,to) {
-  weeklySession();
-  const epoch=runtime.sessionEpoch,had=weeklyCovered&&Date.now()-weeklyCovered.at<WEEKLY_FRESH_MS?weeklyCovered:null;
-  if(had&&had.from<=from&&had.to>=to)return Promise.resolve(false);
-  if(weeklyAsking)return weeklyAsking.then(()=>readWeeklies(from,to));
-  const grow=had&&had.to>=to&&from<had.from&&to>=shiftDate(had.from,-1);
-  const end=grow?shiftDate(had.from,-1):to,before=JSON.stringify([...weeklyRows]);
-  const job=weeklyAsking=(async()=>{
-    const found=[];
-    for(let last=end;last>=from;last=shiftDate(last,-WEEKLY_SPAN-1)) {
-      const first=shiftDate(last,-WEEKLY_SPAN)>from?shiftDate(last,-WEEKLY_SPAN):from;
-      found.push(...(await apiNetwork(weeklyPath+'?from='+first+'&to='+last)).items);
-    }
-    if(epoch!==runtime.sessionEpoch)return false;
-    // 这一段里网站上没有的（换了账号以外不会发生）也不留，免得显示已经不在的。
-    for(const week of [...weeklyRows.keys()])if(week>=from&&week<=end)weeklyRows.delete(week);
-    found.forEach(weeklyKeep);
-    weeklyCovered={from,to:grow?had.to:to,at:grow?had.at:Date.now()};
-    return JSON.stringify([...weeklyRows])!==before;
-  })().catch(()=>false).finally(()=>{if(weeklyAsking===job)weeklyAsking=null;});
-  return job;
-}
-function weeklySaved(row) {
-  weeklySession();
-  weeklyKeep(row);
-  for(const listener of weeklyWatchers)listener();
-}
-
-// 从日记列表点开的那一条周总结：先看全文，点「编辑」能改。known 是列表已经读到的那一版，有它就不再问网站。
-// 写周总结、挑往期的面板 2026-12-20 起不放在网页上，助理走接口。
-export async function openWeekly(week,known=null) {
-  openModal('周总结 · '+weeklyRange(week),'<div id="weekly">正在读取…</div>');
+export async function openWeekly(week='') {
+  const today=dailyNotesToday();
+  openModal(week?weeklyRange(week):'周总结','<div id="weekly">正在读取…</div>');
   const box=document.querySelector('#weekly'),epoch=runtime.sessionEpoch;
   const active=()=>box.isConnected&&epoch===runtime.sessionEpoch;
   if(weeklyUnsavedEpoch!==epoch) { weeklyUnsaved.clear(); weeklyUnsavedEpoch=epoch; }
   try {
-    const data=known?{week,markdown:known.markdown,version:known.version}:await apiNetwork(weeklyPath+'?week='+week);
+    const data=await apiNetwork(weeklyPath+(week?'?week='+week:''));
     if(!active())return;
-    // 刚读到的和列表里记着的不是同一版：列表跟着换。
-    if(!known&&data.version&&(weeklySession(),weeklyRows.get(week)?.version!==data.version))weeklySaved(data);
+    if(!week) {
+      box.innerHTML=`<form class="form-actions">${weeklyDateField('选这一周的任一天',today,today)}
+        <button class="btn primary">查看或写总结</button></form>
+        <div class="dj-menu">${data.items.map(row=>`<button class="dj-menu-item" data-week="${row.week}">${weeklyRange(row.week)}</button>`).join('')}</div>`;
+      weeklyWireDate(box.querySelector('input'));
+      box.querySelector('form').onsubmit=event=>{
+        event.preventDefault();
+        void openWeekly(weeklyMonday(box.querySelector('input').value));
+      };
+      box.onclick=event=>{if(event.target.dataset.week)void openWeekly(event.target.dataset.week);};
+      return;
+    }
     function edit() {
       box.innerHTML=`<form><textarea class="input" rows="12" aria-label="周总结" placeholder="写下这一周，支持 Markdown" required></textarea>
         <p role="alert"></p><div class="form-actions"><button type="button" class="btn">取消</button><button class="btn primary">保存</button></div></form>`;
@@ -101,11 +56,7 @@ export async function openWeekly(week,known=null) {
       field.value=kept?kept.text:data.markdown;
       if(kept&&kept.version!==data.version)box.querySelector('[role=alert]').textContent='这是上次没存上的字。网站上已有更新的一版，核对后再保存。';
       field.oninput=()=>weeklyUnsaved.set(week,{version:data.version,text:field.value});
-      box.querySelector('button').onclick=()=>{
-        weeklyUnsaved.delete(week);
-        if(data.version)show(data);
-        else closeModal();
-      };
+      box.querySelector('button').onclick=()=>{weeklyUnsaved.delete(week);void openWeekly(data.version?week:'');};
       box.querySelector('form').onsubmit=async event=>{
         event.preventDefault();
         if(!active()||save.disabled)return;
@@ -113,19 +64,17 @@ export async function openWeekly(week,known=null) {
         try {
           const saved=await apiNetwork(weeklyPath,{method:'POST',body:{week,markdown:field.value,version:data.version}});
           weeklyUnsaved.delete(week);
-          weeklySaved(saved);
           if(active())show(saved);
         } catch(error) {
-          if(!active())return;
-          // 列表里那一版旧了（别处刚改过）：重新读最新的，没存上的字留着，核对后再存。
-          if(known&&error.status===409)void openWeekly(week);
-          else box.querySelector('[role=alert]').textContent=error.message;
+          if(active())box.querySelector('[role=alert]').textContent=error.message;
         } finally {save.disabled=field.readOnly=false;}
       };
     }
     function show(row) {
       Object.assign(data,row);
-      box.innerHTML=renderVoiceSummary(markdownSections(data.markdown))+'<div class="form-actions"><button class="btn primary">编辑</button></div>';
+      box.innerHTML=renderVoiceSummary(markdownSections(data.markdown))+
+        '<div class="form-actions"><button class="btn">往期</button><button class="btn primary">编辑</button></div>';
+      box.querySelector('.form-actions .btn').onclick=()=>openWeekly();
       box.querySelector('.primary').onclick=edit;
     }
     if(data.version&&!weeklyUnsaved.has(week))show(data);else edit();
