@@ -1,7 +1,7 @@
 import {withKeys,checkedFetch,availableKeys} from './ai-keys.mjs';
 import {randomUUID} from 'node:crypto';
-import {bodyFor,fail} from './security.mjs';
-import {storeFor,statement} from './storage.mjs';
+import {bodyFor,fail,digest,stable} from './security.mjs';
+import {storeFor,statement,mutate} from './storage.mjs';
 import {openaiReviewSettings} from './openai-review.mjs';
 import {askGemini,geminiModels,geminiSettings,isGeminiModel} from './gemini-ai.mjs';
 import {beijingDay} from './lib/time.mjs';
@@ -331,20 +331,26 @@ async function models(db,env) {
   finally{clearTimeout(timer);}
 }
 /* Article pattern tags: free dimensions ("标题套路", "文章套路", later "文风套路") filled by the bot, one value per article.
- * Stored as the latest whole map in the audit log (backed up with it), so dimensions and categories can change without a migration. */
+ * The versioned map lives alongside publication receipts. Read historical audit entries only until the first save. */
 export const TAG_LIMITS=Object.freeze({dimensions:8,name:12,value:20});
 const tagText=(value,max)=>typeof value==='string'&&value.trim()&&value.trim().length<=max&&!/[\u0000-\u001f]/.test(value)?value.trim():null;
 async function readTags(db,owner,account) {
-  const latest=(await events(db,owner,entity.tags(account),1))[0];
+  const saved=await statement(db,'SELECT response_json FROM idempotency WHERE actor=? AND key=?',
+    'review-publication:'+owner,entity.tags(account)).first();
+  const latest=saved?JSON.parse(saved.response_json):(await events(db,owner,entity.tags(account),1))[0];
   const values=latest?.tags&&typeof latest.tags==='object'?latest.tags:{};
   const tags=await canonicalLabels(db,owner,account,values,(archived,current)=>({...archived,...current}));
   return {account,dimensions:Array.isArray(latest?.dimensions)?latest.dimensions:[],tags,
     updated_at:latest?.created_at||null};
 }
-async function writeTags(db,owner,account,input) {
-  if(Object.keys(input).some(key=>!['account','tags','dimensions'].includes(key)))invalid('请求字段无效');
+const tagVersion=data=>digest(JSON.stringify(stable(data)));
+const tagView=(data,actor)=>actor.grant?{...data,content_hash:tagVersion(data)}:data;
+async function writeTags(db,owner,account,input,actor,store) {
+  if(Object.keys(input).some(key=>!['account','tags','dimensions','expected_hash'].includes(key)))invalid('请求字段无效');
   if(!input.tags||typeof input.tags!=='object'||Array.isArray(input.tags))invalid('tags 必须是 {文章id: {维度: 分类}}');
   const current=await readTags(db,owner,account),tags=structuredClone(current.tags);
+  if((actor.grant||input.expected_hash!==undefined)&&input.expected_hash!==tagVersion(current))
+    throw fail(409,'VERSION_CONFLICT','复盘标签已变化，请重新读取后核对');
   const ids=new Set((await statement(db,`SELECT a.id FROM matrix_review_articles a ${reviewReceiptJoin}
     WHERE a.user_id=? AND a.account=? AND ${reviewCanonicalWhere}`,owner,account).all()).results.map(row=>String(row.id)));
   for(const [id,values] of Object.entries(input.tags)) {
@@ -364,21 +370,24 @@ async function writeTags(db,owner,account,input) {
   // The given order wins; dimensions still in use but not listed keep their old place, then new ones follow.
   const order=[...new Set([...(input.dimensions||[]).map(name=>name.trim()),...current.dimensions,...used])].filter(name=>used.includes(name));
   if(order.length>TAG_LIMITS.dimensions)invalid(`最多 ${TAG_LIMITS.dimensions} 个维度`);
-  await record(db,owner,'tags',entity.tags(account),{dimensions:order,tags});
-  return readTags(db,owner,account);
+  const created_at=new Date().toISOString(),next={account,dimensions:order,tags,updated_at:created_at};
+  store.queue(`INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)
+    ON CONFLICT(actor,key) DO UPDATE SET request_hash=excluded.request_hash,response_json=excluded.response_json,created_at=excluded.created_at`,
+    'review-publication:'+owner,entity.tags(account),tagVersion(next),JSON.stringify({dimensions:order,tags,created_at}),created_at);
+  return {actor,response:json(tagView(next,actor))};
 }
 export async function handleReviewAi({db,request,route,env,origin,owner,actorFor,writeLimit,accountData,account:accountOf}) {
   const method=request.method,url=new URL(request.url),store=storeFor(db);
   if(route===base+'/tags'&&method==='GET') {
     if([...url.searchParams.keys()].some(key=>key!=='account'))invalid('查询参数无效');
-    await actorFor(store,request,owner,env,origin);
-    return json(await readTags(db,owner,accountOf(url.searchParams.get('account')||'V字')));
+    const reader=await actorFor(store,request,owner,env,origin);
+    return json(tagView(await readTags(db,owner,accountOf(url.searchParams.get('account')||'V字')),reader));
   }
   if(route===base+'/tags'&&method==='PUT'&&!url.search) {
     const actor=await actorFor(store,request,owner,env,origin,true);writeLimit(actor,owner);
     const input=await bodyFor(request);
     if(!input||typeof input!=='object'||Array.isArray(input))invalid();
-    return json(await writeTags(db,owner,accountOf(input.account||'V字'),input));
+    return (await mutate(db,store=>writeTags(db,owner,accountOf(input.account||'V字'),input,actor,store))).response;
   }
   if(route===base&&method==='GET') {
     if([...url.searchParams.keys()].some(key=>key!=='account'))invalid('查询参数无效');
