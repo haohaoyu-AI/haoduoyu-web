@@ -25,7 +25,7 @@ export async function museWeek(db,request,env,grant) {
   const legacy=table=>byOwner(table,'date',"AND deleted_at IS NULL AND text<>''");
   const [entries,titles,notes,life,work,todos,scores,recordings,archive,input]=(await db.batch([
     db.prepare('SELECT id,date,title,score,fingerprint FROM matrix_drive_archive WHERE '+visibleDiary(env)+
-      ' AND date BETWEEN ? AND ? ORDER BY date,id DESC LIMIT 501').bind(from,to),
+      ' AND date BETWEEN ? AND ? ORDER BY date,title LIKE \'补记 %\',id DESC LIMIT 501').bind(from,to),
     byOwner('matrix_diary_titles','date,title,version'),
     byOwner('matrix_note_entries','date,category,count(*) AS n','AND deleted_at IS NULL GROUP BY date,category'),
     legacy('matrix_daily_notes'),legacy('matrix_daily_work_notes'),
@@ -38,6 +38,12 @@ export async function museWeek(db,request,env,grant) {
       .bind('diary-input:'+owner,today),
   ])).map(result=>result.results);
   if(entries.length>500)throw fail(413,'RANGE_LIMIT','请缩小日期范围');
+  const deliveries=grant.session?(await db.prepare(
+    "SELECT key,created_at,json_extract(response_json,'$.status') AS status,json_extract(response_json,'$.correction') AS correction "+
+    "FROM matrix_idempotency WHERE actor=? AND (key=? OR (key>=? AND key<?)) LIMIT 501")
+    .bind('diary-input:'+owner,'delivery:heartbeat','delivery-day:'+from+':','delivery-day:'+to+';').all()).results:[];
+  if(deliveries.length>500)throw fail(413,'RANGE_LIMIT','请缩小日期范围');
+  const delivery=deliveries.some(row=>row.key==='delivery:heartbeat'&&Date.parse(row.created_at)>Date.now()-1800000);
   const days=[];
   for(let at=Date.parse(from);at<=Date.parse(to);at+=86400000) {
     const date=new Date(at).toISOString().slice(0,10),same=row=>row.date===date;
@@ -45,12 +51,13 @@ export async function museWeek(db,request,env,grant) {
     const title=titles.find(same),hasInput=date===today&&input.length>0;
     const count=rows=>rows.find(same)?.n??0;
     const heading=title?.title??diaryHeading(diaries[0]?.title);
-    days.push({date,diaries,has_input:hasInput,day_title:heading,title_version:title?.version??0,
+    const receipts=deliveries.filter(r=>r.key.startsWith('delivery-day:'+date+':')).map(r=>({status:r.status,correction:!!r.correction}));
+    days.push({date,diaries,...(grant.session?{receipts}:{}),has_input:hasInput,day_title:heading,title_version:title?.version??0,
       no_visible_diary:!diaries.length&&!hasInput,
       no_visible_title:!heading.trim(),
       life:count(notes.filter(r=>r.category==='life'))+Number(life.some(same)),
       work:count(notes.filter(r=>r.category==='work'))+Number(work.some(same)),
       todos:count(todos),score:scores.find(same)?.score??diaries[0]?.score??null,recordings:count(recordings),archive_recordings:count(archive)});
   }
-  return Response.json({data:{timezone:'Asia/Shanghai',drive:grant.binding!=='-'&&grant.binding===driveBinding(env,owner),days}});
+  return Response.json({data:{timezone:'Asia/Shanghai',...(grant.session?{delivery}:{}),drive:grant.binding!=='-'&&grant.binding===driveBinding(env,owner),days}});
 }
