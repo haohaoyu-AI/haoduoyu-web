@@ -78,9 +78,22 @@ export function writtenVoice(sources, texts) {
 
 const clip = (value, max) => typeof value === 'string' ?
   Array.from(value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, max).join('') : '';
-/** 整理结果只认 [{title, points:[…]}]：多的截掉，空的去掉，一条要点都没有就当没整理。 */
+// 用带格式标记的一节保存整篇 Markdown，旧客户端仍可按标题、要点读取。
+// 回读、归档重导和提交共用同一边界，避免走旧的单条截断规则。
+export function markdownSections(text) {
+  if (typeof text !== 'string' || !text.trim() || Array.from(text).length > 6000 ||
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) return null;
+  return [{format:'markdown', title:'录音总结', points:[text]}];
+}
+export function summaryMarkdown(sections) {
+  const first = sections?.[0];
+  return sections?.length === 1 && first?.format === 'markdown' && Array.isArray(first.points) &&
+    first.points.length === 1 && typeof first.points[0] === 'string' ? first.points[0] : null;
+}
+/** 旧整理结果只认 [{title, points:[…]}]：多的截掉，空的去掉，一条要点都没有就当没整理。 */
 export function cleanSections(value) {
   if (!Array.isArray(value)) return null;
+  if (value.some(s => s?.format === 'markdown')) return markdownSections(summaryMarkdown(value));
   const sections = value.slice(0, 8).map(section => ({
     title: clip(section?.title, 24),
     points: (Array.isArray(section?.points) ? section.points : []).map(point => clip(point, 100)).filter(Boolean).slice(0, 10),

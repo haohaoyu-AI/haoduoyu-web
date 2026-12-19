@@ -270,3 +270,17 @@ test('日记和归档同文合并，其他语音独立领取，课堂排除，�
   assert.equal((await api({action:'submit',date,id:a.data.id,sections})).status,409);
   assert.equal(calls.length,0);
 });
+
+test('回退 202 仍可读取网站 201 的长总结并在重导时保留整段',async()=>{
+  const {keptVoices}=await import('../src/diary-voice.mjs');
+  const text=said('蓝天'),key=voiceKey(text);
+  const long='## 旧总结\n\n'+('保留原样。'.repeat(75));
+  const value=[{format:'markdown',title:'录音总结',points:[long]}];
+  const body=diary(block('a'.repeat(8),'07:50',text));
+  const current=new Map([['old',{organized:JSON.stringify({v:1,voices:{[key]:value}})}]]);
+  const plans=await keptVoices({},[{id:'old',kind:'diary',body,title:'仿真'}],current);
+  assert.deepEqual(JSON.parse(plans.get('old').organized).voices[key],value);
+  const date='2026-12-16';
+  const html=diaryDay({date,today:date},{entries:[{id:'old',date,title:'仿真',body,voices:{[key]:value}}],recordings:[]});
+  assert.ok(html.includes(long));
+});
