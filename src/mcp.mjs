@@ -13,14 +13,12 @@ import {driveBinding,lifeRequest,lifeRoute} from './muse.mjs';
 
 export const MCP_PATHS=['/mcp','/oauth/register','/oauth/authorize','/oauth/token',
   '/.well-known/oauth-authorization-server','/.well-known/oauth-protected-resource','/.well-known/oauth-protected-resource/mcp'];
-// Muse（Meta 的助理）的回调只认这一整串，一个字符都不能多不能少：不按域名、不按前缀放行。
-const MUSE_REDIRECT='https://agent.meta.ai/api/hatch/oauth/callback';
-const REDIRECTS=['https://claude.ai/api/mcp/auth_callback','https://claude.com/api/mcp/auth_callback',MUSE_REDIRECT];
+const REDIRECTS=['https://claude.ai/api/mcp/auth_callback','https://claude.com/api/mcp/auth_callback'];
 // Also ChatGPT's connectors and Codex on the owner's own computer (a loopback callback, RFC 8252); PKCE is required either way.
 const allowed=uri=>REDIRECTS.includes(uri)||/^https:\/\/chatgpt\.com\/connector[A-Za-z0-9_/-]*$/.test(uri)||
   /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?\/[A-Za-z0-9_/-]*$/.test(uri);
 /** Who is asking, from where the answer goes back to. */
-const clientName=uri=>uri===MUSE_REDIRECT?'Muse':/^https:\/\/claude\./.test(uri)?'Claude':/^https:\/\/chatgpt\./.test(uri)?'ChatGPT':'Codex（本机）';
+const clientName=uri=>/^https:\/\/claude\./.test(uri)?'Claude':/^https:\/\/chatgpt\./.test(uri)?'ChatGPT':'Codex（本机）';
 const CODE_MINUTES=10,PENDING='mcp-pending';
 // 「生活助理」范围：授权时主人在同意页上看到并同意的才有。冒号后面是当时 Drive 补记的绑定（没开通是 -）。
 const LIFE=/^life:(?:-|[a-f0-9]{64})$/;
@@ -50,7 +48,7 @@ export async function handleMcp(request,env,{origin,db,dispatch}) {
 async function register(request) {
   let input;try {input=await request.json();} catch {return oauthError('invalid_client_metadata','JSON 格式无效');}
   const uris=Array.isArray(input?.redirect_uris)?input.redirect_uris:[];
-  if(!uris.length||uris.some(uri=>!allowed(uri)))return oauthError('invalid_redirect_uri','只接受 Claude、ChatGPT、Muse 或本机 Codex 的回调地址');
+  if(!uris.length||uris.some(uri=>!allowed(uri)))return oauthError('invalid_redirect_uri','只接受 Claude、ChatGPT 或本机 Codex 的回调地址');
   return Response.json({client_id:'claude-'+hex(8),client_id_issued_at:Math.floor(Date.now()/1000),client_name:String(input.client_name||'Claude').slice(0,80),
     redirect_uris:uris,grant_types:['authorization_code'],response_types:['code'],token_endpoint_auth_method:'none'},{status:201});
 }
@@ -58,7 +56,7 @@ function authorizeParams(params) {
   const value=name=>params.get(name)||'';
   const out={client_id:value('client_id'),redirect_uri:value('redirect_uri'),state:value('state'),code_challenge:value('code_challenge'),
     code_challenge_method:value('code_challenge_method'),response_type:value('response_type')};
-  if(!allowed(out.redirect_uri))throw fail(400,'VALIDATION_ERROR','回调地址不是 Claude、ChatGPT、Muse 或本机 Codex 的');
+  if(!allowed(out.redirect_uri))throw fail(400,'VALIDATION_ERROR','回调地址不是 Claude、ChatGPT 或本机 Codex 的');
   if(out.response_type!=='code'||out.code_challenge_method!=='S256'||!/^[A-Za-z0-9_-]{43,128}$/.test(out.code_challenge)||
     !out.client_id||out.client_id.length>100||out.state.length>500)throw fail(400,'VALIDATION_ERROR','授权参数不完整');
   return out;
@@ -73,26 +71,13 @@ function consent(params,origin,signIn=false) {
   const input=authorizeParams(params);
   const hidden=Object.entries(input).map(([name,value])=>`<input type="hidden" name="${name}" value="${esc(value)}">`).join('');
   const who=clientName(input.redirect_uri);
-  // 网站要登录以后（LOGIN_REQUIRED=1）：登录就是主人登录，撤销在「设置 → 安全」的已连接里。
-  const where=signIn?'网站「设置 → 安全」的已连接':'网站的 API 凭证';
+  // 网站要登录以后（LOGIN_REQUIRED=1）：登录就是主人登录，撤销在「设置 → 账号」里。
+  const where=signIn?'网站「设置 → 账号」':'网站的 API 凭证';
   const login=signIn?'需要先在这个浏览器里登录好多鱼工作台（<a href="/" target="_blank" rel="noopener">打开网站</a>）。'
     :'需要先在这个浏览器里用管理员账号登录（<a href="/?page=login" target="_blank" rel="noopener">登录页</a>）。';
   // 网站要登录以后，新的授权带「生活助理」范围（日记、录音文字和总结）。以前的授权不会自动多出这一项，要重新连接一次。
-  // 下面列的要和 TOOLS 里「生活助理」那 18 个工具实际能做的对得上，改工具时一起改。
-  const life=signIn?`<p>这次连接还带「生活助理」范围。</p>
-<p><b>能读：</b></p><ul>
-<li>你的日记正文（归档的，和今天还没归档的打字稿）、每天的小标题和打分</li>
-<li>录音的文字：站内录音的转写、得到大脑语音速记的原文</li>
-<li>碎碎念、录音总结、周总结</li></ul>
-<p><b>能写：</b></p><ul>
-<li>录音总结：领一段录音来写，交了以后不能再改</li>
-<li>周总结：每改一次存成新的一版，旧版都留着</li>
-<li>日记小标题：只能给还没有小标题的那天补一个，已经有的不改</li>
-<li>把日记录音改记到开录那天或前一天（只改归属日期，不动文字和声音）</li>
-<li>把碎碎念挪到另一天，或在生活和工作之间换类（原文不变）</li>
-<li>给过去某天补记一段、更正归档日记的日期和篇名：都是另存一份（会在云盘里多一份文件），原来的日记文件不动；更正后网站上那篇显示的日期和篇名跟着变</li>
-<li>写 AI 日报；只能撤回（永久删除）这个连接自己写的那几条</li></ul>
-<p class="muted">不能删除、覆盖或改写日记原文、今天的打字稿、录音原文和转写，拿不到声音文件；不能删录音总结和周总结。</p>`:'';
+  const life=signIn?`<p>还可以<b>读你的日记、录音的文字和碎碎念</b>，写录音总结和周总结，补日记小标题，把日记录音改记到前一天。</p>
+<p class="muted">不能删除或改写日记原文、录音原文和转写，拿不到声音文件。</p>`:'';
   return page(origin,`<h1>让 ${who} 连接好多鱼工作台？</h1><p>同意后，${who} 可以以你的身份读写网站内容：碎碎念、待办、AI 汇报、复盘数据等。</p>${life}
 <p class="muted">不能登录、改密码、管理 API 凭证和 AI 钥匙、看审计记录或恢复备份。以后可以在${where}里撤销「${who} 连接器」。</p>
 <form method="post" action="/oauth/authorize">${hidden}
@@ -206,7 +191,7 @@ const TOOLS=[
     inputSchema:{type:'object',properties:{date:{type:'string',description:'那一周里的任一天'},version:{type:'integer',description:'刚读到的 version'},markdown:{type:'string'}},required:['date','version','markdown']}},
   {name:'move_recording_date',description:'把一条站内日记录音改记到另一天。只能是开录那天或前一天（比如凌晨录的记到昨天），别的日期会被拒绝；改回去就把 date 填成开录那天。id、version 和开录那天 recorded 从 read_diary_day 的 recording 项里拿。只改归属日期，不动录音文字和声音。返回新的 version。',
     inputSchema:{type:'object',properties:{id:{type:'string'},date:{type:'string',description:'要记到的日期 YYYY-MM-DD'},version:{type:'integer'}},required:['id','date','version']}},
-  {name:'set_diary_title',description:'给还没有小标题的那一天补一个小标题（最多 40 字，不能有换行和 / \\ : * ? " < > |）。只补空的：那天已经有小标题（主人手写的、别的助理写的、自己以前补的都算）就会被拒绝，不覆盖，也不能清空；要改请主人自己在网站上改。version 用 list_diary_week 里那天的 title_version（从没写过是 0；主人清空过的会大于 0，照样可以补）。只动显示的小标题，不动日记正文。',
+  {name:'set_diary_title',description:'补或改某一天日记的小标题（最多 40 字，不能有换行和 / \\ : * ? " < > |）。version 用 list_diary_week 里那天的 title_version（没有标题时是 0）。不能清空标题。只改显示的小标题，不动日记正文。',
     inputSchema:{type:'object',properties:{date:{type:'string'},title:{type:'string'},version:{type:'integer'}},required:['date','title','version']}},
   {name:'move_note',description:'把一条碎碎念改到另一天、或在生活和工作之间换类（纠正记错的归属）。原文和自定义标签不变，编号不变。id 和 version 从 read_diary_day 的 note 项里拿；date 不能晚于今天。老式的整日记录（id 以 legacy- 开头）挪不了。',
     inputSchema:{type:'object',properties:{id:{type:'string'},date:{type:'string',description:'要改到的日期 YYYY-MM-DD'},category:{type:'string',enum:['life','work']},

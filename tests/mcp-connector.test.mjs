@@ -41,51 +41,6 @@ test('ChatGPT and Codex on this computer may connect too; other callbacks may no
   assert.match(await page.text(),/让 Codex（本机） 连接/);assert.match(page.headers.get('content-security-policy'),/http:\/\/localhost:1455/);
 });
 
-test('Muse may connect through its one exact callback; anything merely close to it may not',async()=>{
-  const muse='https://agent.meta.ai/api/hatch/oauth/callback';
-  const register=uris=>call('/oauth/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({redirect_uris:uris})});
-  const query=uri=>'/oauth/authorize?'+new URLSearchParams({response_type:'code',client_id:'c',redirect_uri:uri,code_challenge:'a'.repeat(43),code_challenge_method:'S256',state:'s'});
-  const ok=await register([muse]);
-  assert.equal(ok.status,201);assert.deepEqual((await ok.json()).redirect_uris,[muse]);
-  const page=await call(query(muse)),html=await page.text();
-  assert.equal(page.status,200);assert.match(html,/让 Muse 连接好多鱼工作台/);assert.match(html,/撤销「Muse 连接器」/);
-  assert.match(page.headers.get('content-security-policy'),/form-action 'self'[^;]* https:\/\/agent\.meta\.ai[ ;]/);
-  const near=[
-    muse+'/',muse+'/extra',muse+'/../callback',muse+'2',muse.slice(0,-1),                       // 结尾多斜杠、多一段路径、多或少一个字符
-    'https://agent.meta.ai/api/hatch/oauth','https://agent.meta.ai/api/hatch/oauth/','https://agent.meta.ai/','https://agent.meta.ai', // 只到前缀或域名
-    'https://agent.meta.ai/api/hatch/oauth/callback/','https://agent.meta.ai//api/hatch/oauth/callback','https://agent.meta.ai/api/hatch/oauth/./callback',
-    muse+'?',muse+'?x=1',muse+'?code=1',muse+'#',muse+'#frag',muse+'?x=1#frag',                     // 查询串、片段
-    'http://agent.meta.ai/api/hatch/oauth/callback',                                              // http
-    'https://www.agent.meta.ai/api/hatch/oauth/callback','https://meta.ai/api/hatch/oauth/callback','https://agent2.meta.ai/api/hatch/oauth/callback',
-    'https://evil.agent.meta.ai/api/hatch/oauth/callback','https://agent.meta.ai.evil.test/api/hatch/oauth/callback','https://agent-meta.ai/api/hatch/oauth/callback',
-    'https://agent.meta.ai.:443/api/hatch/oauth/callback','https://agent.meta.ai./api/hatch/oauth/callback','https://agent.meta.ai:443/api/hatch/oauth/callback',
-    'https://agent.meta.ai:8443/api/hatch/oauth/callback','https://user@agent.meta.ai/api/hatch/oauth/callback','https://agent.meta.ai@evil.test/api/hatch/oauth/callback',
-    'HTTPS://agent.meta.ai/api/hatch/oauth/callback','https://Agent.Meta.ai/api/hatch/oauth/callback','https://AGENT.META.AI/api/hatch/oauth/callback', // 大小写
-    'https://agent.meta.ai/API/hatch/oauth/callback','https://agent.meta.ai/api/hatch/oauth/Callback','https://agent.meta.ai/api/Hatch/OAuth/callback',
-    'https://agent.meta.ai/api/hatch/oauth/callbac%6b','https://agent.meta.ai/api/hatch/oauth%2Fcallback',' '+muse,muse+' ',muse+'\n',muse+'\t','\u200b'+muse,
-    'https://аgent.meta.ai/api/hatch/oauth/callback',                                             // 第一个字母是西里尔字母
-  ];
-  for(const uri of near) {
-    assert.equal((await register([uri])).status,400,JSON.stringify(uri));
-    await assert.rejects(call(query(uri)),error=>error.status===400,JSON.stringify(uri));
-    // 和合规的地址一起报上来也整批拒绝。
-    assert.equal((await register([muse,uri])).status,400,JSON.stringify(uri));
-  }
-  // 不是字符串的也不收。
-  for(const uri of [[muse],{href:muse},null,0])assert.equal((await register([uri])).status,400,JSON.stringify(uri));
-  // 原有的三家照旧。
-  for(const [uri,who] of [['https://claude.ai/api/mcp/auth_callback','Claude'],['https://claude.com/api/mcp/auth_callback','Claude'],
-    ['https://chatgpt.com/connector_platform_oauth_redirect','ChatGPT'],['http://localhost:1455/callback','Codex（本机）'],['http://127.0.0.1:5555/callback','Codex（本机）'],
-    ['http://[::1]:9/cb','Codex（本机）']]) {
-    assert.equal((await register([uri])).status,201,uri);
-    assert.match(await (await call(query(uri))).text(),new RegExp('让 '+who.replace(/[（）]/g,'.')+' 连接好多鱼工作台'),uri);
-  }
-  for(const uri of ['https://claude.ai/api/mcp/auth_callback/','https://claude.ai/api/mcp/auth_callback?x=1','https://claude.ai.evil.test/api/mcp/auth_callback',
-    'https://evil.test/callback','https://chatgpt.com.evil.test/connector','http://localhost.evil.test/cb'])assert.equal((await register([uri])).status,400,uri);
-  // 被拒时的说明里带上 Muse。
-  assert.match((await (await register(['https://evil.test/cb'])).json()).error_description,/Claude、ChatGPT、Muse 或本机 Codex/);
-});
-
 test('an owner MCP token cannot dispatch archive calls but can still dispatch legacy review', async () => {
   const token = 'hdy_' + 'a'.repeat(64);
   const owner = 'synthetic-owner';
