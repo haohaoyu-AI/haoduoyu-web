@@ -45,6 +45,7 @@ export async function diaryDays(db,request,env,grant) {
     byOwner('matrix_daily_notes','date,text',"AND deleted_at IS NULL AND text<>''"),
     byOwner('matrix_daily_work_notes','date,text',"AND deleted_at IS NULL AND text<>''"),
     // 只有日记录音带原文；录课、随手记只列出来（随手记的字已经在碎碎念里）。
+    // 录音总结接口只认转写完成的日记录音，这里给 summary_id 也只给这些。
     db.prepare(`SELECT id,mode,source,title,started_at,duration_ms,business_day AS date,status,version,
       CASE WHEN mode='diary' THEN transcript END AS transcript FROM matrix_recordings
       WHERE user_id=? AND deleted_at IS NULL AND business_day BETWEEN ? AND ? ORDER BY business_day,started_at,id LIMIT ?`).bind(owner,start,to,ROWS+1),
@@ -74,7 +75,7 @@ export async function diaryDays(db,request,env,grant) {
   if(to===today&&typeof typed?.text==='string'&&typed.text.trim())push(today,'diary_input','today',{version:typed.version},typed.text);
   for(const row of recordings)push(row.date,'recording',row.id,{mode:row.mode,source:row.source,title:row.title||'',started_at:row.started_at,
     recorded:row.started_at?beijingDay(row.started_at):null,duration_ms:row.duration_ms||0,status:row.status,version:row.version,
-    voices:[voice(row.date,row.transcript||'')].filter(Boolean)},row.transcript);
+    voices:row.status==='done'?[voice(row.date,row.transcript||'')].filter(Boolean):[]},row.transcript);
   for(const row of archives)push(row.date,'archive_recording',row.id,{title:row.title,voices:[voice(row.date,row.transcript||'')].filter(Boolean)},row.transcript);
   for(const row of notes)push(row.date,'note',row.id,{category:row.category,created_at:row.created_at,version:row.version},row.text);
   for(const [category,rows] of [['life',life],['work',work]])
