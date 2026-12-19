@@ -78,7 +78,8 @@ function dateCell(date, label) {
 }
 // 这天有录音（得到大脑的语音速记、网站录的日记录音）：标题后面一个小话筒，点进去能听。
 const djVoiceMark = `<i class="dj-mic" role="img" aria-label="有录音">${icon('mic',14)}</i>`;
-// 周总结（2026-12-20）：时间线里独立的一条，排在那一周周日的上面。日期那格写「周」和「12月第2周」（按周日算是这个月第几周），
+// 周总结（2026-12-20）：时间线里独立的一条，排在那一周周日的上面。日期那格写「周」和「12月第1周」（按这一周的周一算：周一在几月、是那个月第几个周一；
+// 11.30–12.06 就是「11月第5周」。只改这格的字，这一条排在哪不变），
 // 标题是这一周的起止日期，下面两三行开头，底下一行小字。没写的周不占位置。
 const djWeekDay = date => Number(date.slice(5,7)) + '月' + Number(date.slice(8)) + '日';
 const djWeekDot = date => date.slice(5,7) + '.' + date.slice(8);
@@ -86,7 +87,7 @@ function weekRow({week}, item) {
   const end = shiftDate(week,6), sameYear = week.slice(0,4) === end.slice(0,4);
   const title = week.slice(0,4) + '年' + djWeekDay(week) + ' – ' + (sameYear ? '' : end.slice(0,4) + '年') + djWeekDay(end);
   return `<button class="dj-day dj-week" data-dj="weekly" data-week="${e(week)}" aria-label="周总结 ${e(title)}">
-    <span class="d"><b>周</b><small>${Number(end.slice(5,7))}月<br>第${Math.ceil(Number(end.slice(8)) / 7)}周</small></span>
+    <span class="d"><b>周</b><small>${Number(week.slice(5,7))}月<br>第${Math.ceil(Number(week.slice(8)) / 7)}周</small></span>
     <span class="c"><span class="t"><b>${e(title)}</b></span>
       ${item.preview ? `<span class="p">${e(item.preview)}</span>` : ''}
       <span class="dj-week-f">周总结 · ${djWeekDot(week)} – ${djWeekDot(end)}</span></span></button>`;

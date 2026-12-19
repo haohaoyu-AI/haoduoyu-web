@@ -3,7 +3,7 @@
 // 做法：这里先认人——主人的登录 cookie、后台程序的专用钥匙、录音搬运和日记小标题的签名、归档同步接口自己的密钥——认出来以后
 // 照旧按原来的「工作台」规矩往下走，后面各个接口一行不用改。浏览器的 cookie 核对完就摘掉（后面当工作台请求，和以前一样），
 // 只有老的管理员接口和自带 X-CSRF-Token 的请求（美服备份）留着 cookie。认不出来的一律 401 LOGIN_REQUIRED。
-import {museRequest,assistantInfo,driveBinding} from './muse.mjs';
+import {museRequest,museGrant,assistantInfo,driveBinding} from './muse.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {hashPassword,verifyPassword,validatePassword} from '../shared/auth.mjs';
 import {fail,digest,csrfFor,now,bodyFor,requireOrigin,sessionCookie,throttleLogin,recordLoginFailure} from './security.mjs';
@@ -173,6 +173,9 @@ export async function admitService(db,request,route,env) {
 export async function admit(db,request,route,env,origin) {
   const workspace={...env,PUBLIC_BUSINESS_MODE:'1'};
   const pass=(next,extra={})=>({request:next,env:workspace,...extra});
+  // 连接器带「生活助理」范围的调用（mcp.mjs 核过钥匙、范围和主人后在进程里登记，见 muse.mjs 的 lifeRequest）：按助理钥匙对待。
+  const life=museGrant(request);
+  if(life?.mcp)return pass(request,{service:{id:life.id,kind:'assistant',userId:life.userId}});
   if(internalRequests.has(request)||selfAuthenticated(route,request))return pass(request);
   const method=request.method,authorization=request.headers.get('authorization');
   if(authorization!==null) {
