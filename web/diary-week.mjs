@@ -8,14 +8,19 @@ import {toast} from './ui/toast.mjs';
 
 const button = (action,text) => `<button type="button" class="btn small" data-week="${action}">${e(text)}</button>`;
 const dayField = date => `<input class="input" type="date" name="date" required max="${dailyNotesToday()}" value="${e(date)}">`;
+function stateText(status) {
+  return status === 'stored' ? '已存入云盘' : status === 'pending' ? '待存入云盘' : '待核对，请勿重复提交';
+}
 function weekDay(row,drive) {
+  const states = (row.receipts || []).map(r => (r.correction ? '更正' : '补记') + ' · ' + stateText(r.status));
   const title = row.no_visible_title ? '未见标题' : row.day_title;
   const corrections = drive ? row.diaries.map((item,index) => button(index,'更正第 ' + (index+1) + ' 篇 · ' + (item.title || '无标题'))).join('') : '';
   return `<section class="detail-section" data-day="${row.date}">
     <h3>${row.date} · ${e(title)}</h3>
-    <p>${row.no_visible_diary ? '未见日记' : '日记 ' + row.diaries.length + ' 篇'}${row.has_input ? ' · 有打字稿' : ''}
-    · ${row.score == null ? '未见评分' : row.score + ' 分'} · 待办 ${row.todos}</p>
+    <p>${row.no_visible_diary ? (states.length ? '日记列表尚未收录' : '未见日记') : '日记 ' + row.diaries.length + ' 篇'}${row.has_input ? ' · 有打字稿' : ''} ·
+    ${row.score == null ? '未见评分' : row.score + ' 分'} · 待办 ${row.todos}</p>
     <p>生活 ${row.life} · 工作 ${row.work} · 录音 ${row.recordings} · 归档录音 ${row.archive_recordings}</p>
+    ${states.length ? '<p role="status">' + e(states.join('，')) + '</p>' : ''}
     ${button('open','查看日记 / 改标题')} ${row.life || row.work ? button('notes','整理碎碎念') : ''}
     ${drive ? button('add','补记') : ''} ${corrections}</section>`;
 }
@@ -34,17 +39,18 @@ export function openDiaryWeek(end,openDay) {
     box.replaceChildren();
     info.textContent = '正在读取…';
     try {
-      const {days,drive} = await apiNetwork('/assistant/week?from=' + shiftDate(to,-6) + '&to=' + to);
+      const {days,drive,delivery} = await apiNetwork('/assistant/week?from=' + shiftDate(to,-6) + '&to=' + to);
       if (epoch !== runtime.sessionEpoch || !form.isConnected || request !== sequence) return;
-      info.textContent = drive ? '补记和更正会另存到 Drive，保留原文。' : '未开通 Drive 历史补记与归档更正。';
-      box.innerHTML = days.reverse().map(row => weekDay(row,drive)).join('');
+      info.textContent = delivery ? '补记和更正另存到云盘，保留原文。再次查询可查看保存进度。' :
+        drive ? '补记和更正会另存到 Drive，保留原文。' : '未开通 Drive 历史补记与归档更正。';
+      box.innerHTML = days.reverse().map(row => weekDay(row,delivery ? row.date < today : drive)).join('');
       box.onclick = event => {
         const target = event.target.closest('[data-week]');
         if (!target) return;
         const row = days.find(item => item.date === target.closest('[data-day]').dataset.day), action = target.dataset.week;
         if (action === 'open') { closeModal(); openDay(row.date); return; }
         if (action === 'notes') { void weekNotes(row.date); return; }
-        if (drive) editRecord({date:row.date,source:row.diaries[action]});
+        if (drive || delivery) editRecord({date:row.date,source:row.diaries[action],delivery,reload:to => openDiaryWeek(to,openDay)});
       };
     } catch (error) { if (sequence === request) info.textContent = error.message; }
   }
@@ -68,7 +74,7 @@ async function weekNotes(date) {
   } catch (error) { box.textContent = error.message; }
 }
 
-function editRecord({date,source,note}) {
+function editRecord({date,source,note,delivery,reload}) {
   const epoch = runtime.sessionEpoch, save_id = crypto.randomUUID();
   const content = note ? `<p>${e(note.text)}</p><label class="form-field">分类<select name="category" class="input">
       <option value="life">生活</option><option value="work" ${note.category === 'work' ? 'selected' : ''}>工作</option></select></label>` :
@@ -76,19 +82,25 @@ function editRecord({date,source,note}) {
       '<label class="form-field">补记内容<textarea class="input" rows="7" name="text" required></textarea></label>';
   openModal(note ? '移动碎碎念' : source ? '更正归档' : '历史补记', `<form id="week-edit" method="post" autocomplete="off">
     <label class="form-field">日期${dayField(date)}</label>${content}
-    <p class="hint">${note ? '保留原文和自定义标签。' : '另存到 Drive，不改原文。补记在下次归档同步后可见。'}</p>
+    <p class="hint">${note ? '保留原文和自定义标签。' : delivery ? '网站暂存，服务器另存到云盘。保留原文，补记在归档同步后可见。' : '另存到 Drive，不改原文。补记在下次归档同步后可见。'}</p>
     <p role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">确认保存</button></div></form>`);
   const form = document.querySelector('#week-edit'), submit = form.querySelector('button');
+  if (delivery) form.elements.date.max = shiftDate(dailyNotesToday(),-1);
   form.onsubmit = async event => {
     event.preventDefault();
     if (submit.disabled || epoch !== runtime.sessionEpoch) return;
     submit.disabled = true;
-    const path = note ? '/note-entries/' + note.id + '/move' : '/assistant/diary-additions';
+    const path = note ? '/note-entries/' + note.id + '/move' : delivery ? '/assistant/diary-delivery' : '/assistant/diary-additions';
     const proof = note ? {version:note.version} : source ? {save_id,source_id:source.id,expected_hash:source.expected_hash} : {save_id};
     try {
-      await apiNetwork(path,{method:'POST',body:{...Object.fromEntries(new FormData(form)),...proof}});
+      const result = await apiNetwork(path,{method:'POST',body:{...Object.fromEntries(new FormData(form)),...proof}});
       if (!form.isConnected || epoch !== runtime.sessionEpoch) return;
       closeModal();
+      if (delivery) {
+        reload(result.date);
+        toast(stateText(result.status));
+        return;
+      }
       toast(note ? '已移动碎碎念' : source ? '已保存更正，请重新打开日记核对。' : '已保存到 Drive，等待归档同步。');
     } catch (error) {
       form.querySelector('[role=alert]').textContent = error.message;

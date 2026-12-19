@@ -1,3 +1,4 @@
+import {enqueueDiary,dispatchDiary} from './diary-delivery.mjs';
 import {driveBinding,museGrant} from './muse.mjs';
 import {museWeek} from './muse-week.mjs';
 import {addDiary} from './muse-diary.mjs';
@@ -375,11 +376,15 @@ async function handle(request,env,trace) {
     if(state?.initialized!==1) throw fail(503,'SETUP_REQUIRED',state?.initialized===2?'数据库恢复未完成，服务保持隔离':'请先完成管理员初始化');
     // Change marker for the pages' auto sync. Every save advances this one global number in the same batch,
     // so an unchanged number means nothing to re-read. Costs the single control-row read above.
+    if(route==='/drive-archive/sync/v2'&&method==='POST'&&request.headers.has('X-Diary-Delivery')) {
+      if(internal||!loginRequired(env))throw fail(403,'FORBIDDEN','未开放代存');
+      return dispatchDiary(db,request,env,diaryOwner);
+    }
     if(route==='/assistant/me'&&method==='GET'&&museGrant(request)) {
       const {name,expires,binding,userId}=museGrant(request);
       return json({name,expires_at:expires?new Date(expires).toISOString():null,drive:binding!=='-'&&binding===driveBinding(env,userId)});
     }
-    if(route==='/assistant/week'&&method==='GET'||route==='/assistant/diary-additions'&&method==='POST') {
+    if(route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
       let grant=museGrant(request);
       if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
       if(!grant) {
@@ -391,6 +396,7 @@ async function handle(request,env,trace) {
         }
         grant={userId,session:admitted.session.hash,binding:driveBinding(env,userId)};
       }
+      if(route==='/assistant/diary-delivery')return enqueueDiary(db,request,env,grant);
       return method==='GET'?museWeek(db,request,env,grant):addDiary(db,request,env,grant);
     }
     if(route==='/sync-marker'&&method==='GET') {

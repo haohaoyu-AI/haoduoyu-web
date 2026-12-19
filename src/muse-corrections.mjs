@@ -25,8 +25,10 @@ export async function checkCorrection(db,env,grant,body) {
 // The correction itself is a separate Drive document. This owner-scoped receipt
 // projects its date/title onto the existing entry without touching body or path.
 export async function applyCorrection(db,env,grant,body,fileId) {
-  const {source_id:id,date,title,save_id}=body,actor=scope(grant.userId);
-  await mutate(db,async store=>{
+  await mutate(db,store=>queueCorrection(store,env,grant,body,fileId));
+}
+export async function queueCorrection(store,env,grant,body,fileId) {
+    const {source_id:id,date,title,save_id}=body,actor=scope(grant.userId);
     const row=await original(store,env,id);
     const prior=await store.get('SELECT request_hash FROM idempotency WHERE actor=? AND key=?',actor,key(id));
     if(prior?.request_hash===save_id)return {replayed:true};
@@ -40,7 +42,6 @@ export async function applyCorrection(db,env,grant,body,fileId) {
       created_at=excluded.created_at`,actor,key(id),save_id,receipt,now());
     await touchCatalog(store,[id]);
     return {actor:diaryActor(grant)};
-  });
 }
 
 // One lookup per sync batch, including a rebuild after restoring a backup.

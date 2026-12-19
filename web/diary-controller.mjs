@@ -94,7 +94,8 @@ function previewOf(row) {
 // 网站上的分数和小标题优先（碎碎念页以前存的、日记页刚改的），没有才用归档里那份。
 // 小标题：网站上起过的（含主动清空）就用网站的；从没起过的用归档篇名。
 function dayMeta(date, entries = []) {
-  const meta = metaOf(date), first = entries.find(row => !row.waiting && !row.missing) || entries[0];
+  const meta = metaOf(date), first = entries.find(row => !row.waiting && !row.missing && !/^补记 /.test(row.title))
+    || entries.find(row => !row.waiting && !row.missing) || entries[0];
   return {...meta, title:meta.title !== undefined ? meta.title : first ? diaryHeading(first.title) : '', score:meta.score ?? first?.score ?? null};
 }
 function voicePreview(extra) {
@@ -117,7 +118,8 @@ function listItems(view, row) {
   if (view.month === 'none') return rows.map(item => ({...item, title:diaryHeading(item.title), preview:previewOf(item)}));
   const days = new Map(), heard = new Set();
   const inside = date => (view.month === 'all' || date.startsWith(view.month)) && date < view.today;
-  for (const item of rows) if (!days.has(item.date)) days.set(item.date, {...item, id:'', title:diaryHeading(item.title), preview:previewOf(item)});
+  for (const item of rows) if (!days.has(item.date) || (/^补记 /.test(days.get(item.date).title) && !/^补记 /.test(item.title)))
+    days.set(item.date, {...item, id:'', title:diaryHeading(item.title), preview:previewOf(item)});
   for (const other of view.extra?.others || []) {
     heard.add(other.date);
     if (inside(other.date) && !days.has(other.date))

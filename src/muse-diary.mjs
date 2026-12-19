@@ -52,17 +52,8 @@ export async function addDiary(db,request,env,grant) {
   const config=diaryDrive(env,grant.userId);
   if(!config)throw fail(503,'DIARY_DRIVE_DISABLED','未单独开通 Drive 补记，未保存');
   if(grant.binding!==driveBinding(env,grant.userId))throw fail(403,'DRIVE_RECONSENT','请由主人重新确认 Drive 补记授权');
-  const body=await bodyFor(request),{date,text,save_id}=body;
-  const correction=Object.hasOwn(body,'source_id');
-  const keys=correction?'date,expected_hash,save_id,source_id,title':'date,save_id,text';
-  const value=correction?body.title:text;
-  if(Object.keys(body).sort().join(',')!==keys||!validDate(date)||date>beijingDay(Date.now())||
-    typeof save_id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(save_id)||
-    typeof value!=='string'||!value.trim()||!value.isWellFormed()||Buffer.byteLength(value)>65536||
-    /[\0-\x08\x0b\x0c\x0e-\x1f]|<!--|\bhdys?_[a-f0-9]{64}/i.test(value)||sensitiveTypes(value).length||inputRisks(value).length||
-    correction&&(diaryTitleText(value)!==value||typeof body.source_id!=='string'||!driveId.test(body.source_id)||
-      typeof body.expected_hash!=='string'||!/^[a-f0-9]{64}$/.test(body.expected_hash)))
-    throw fail(400,'INVALID_DIARY','请核对日期、保存编号、敏感内容和正文');
+  const body=await bodyFor(request);
+  const {date,text,save_id,correction}=validateAddition(body);
   if(correction)await checkCorrection(db,env,grant,body);
   limitNoteWrites('muse-diary:'+grant.userId,'notes');
   const send=env.MUSE_DIARY_FETCH||fetch;
@@ -114,4 +105,19 @@ export async function addDiary(db,request,env,grant) {
   }
   if(!grant.session&&created)await mutate(db,async()=>({actor:diaryActor(grant)}));
   return Response.json({data:{id,date,stored:'drive',archive:'check_after_sync'}},{status:created?201:200});
+}
+
+export function validateAddition(body) {
+  const {date,text,save_id}=body;
+  const correction=Object.hasOwn(body,'source_id');
+  const keys=correction?'date,expected_hash,save_id,source_id,title':'date,save_id,text';
+  const value=correction?body.title:text;
+  if(Object.keys(body).sort().join(',')!==keys||!validDate(date)||date>beijingDay(Date.now())||
+    typeof save_id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(save_id)||
+    typeof value!=='string'||!value.trim()||!value.isWellFormed()||Buffer.byteLength(value)>65536||
+    /[\0-\x08\x0b\x0c\x0e-\x1f]|<!--|\bhdys?_[a-f0-9]{64}/i.test(value)||sensitiveTypes(value).length||inputRisks(value).length||
+    correction&&(diaryTitleText(value)!==value||typeof body.source_id!=='string'||!driveId.test(body.source_id)||
+      typeof body.expected_hash!=='string'||!/^[a-f0-9]{64}$/.test(body.expected_hash)))
+    throw fail(400,'INVALID_DIARY','请核对日期、保存编号、敏感内容和正文');
+  return {date,text,save_id,correction};
 }

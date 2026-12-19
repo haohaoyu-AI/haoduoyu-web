@@ -14466,14 +14466,19 @@ var init_diary_data = __esm({
 });
 
 // web/diary-week.mjs
+function stateText(status) {
+  return status === "stored" ? "已存入云盘" : status === "pending" ? "待存入云盘" : "待核对，请勿重复提交";
+}
 function weekDay(row, drive) {
+  const states = (row.receipts || []).map((r) => (r.correction ? "更正" : "补记") + " · " + stateText(r.status));
   const title = row.no_visible_title ? "未见标题" : row.day_title;
   const corrections = drive ? row.diaries.map((item, index) => button(index, "更正第 " + (index + 1) + " 篇 · " + (item.title || "无标题"))).join("") : "";
   return `<section class="detail-section" data-day="${row.date}">
     <h3>${row.date} · ${e(title)}</h3>
-    <p>${row.no_visible_diary ? "未见日记" : "日记 " + row.diaries.length + " 篇"}${row.has_input ? " · 有打字稿" : ""}
-    · ${row.score == null ? "未见评分" : row.score + " 分"} · 待办 ${row.todos}</p>
+    <p>${row.no_visible_diary ? states.length ? "日记列表尚未收录" : "未见日记" : "日记 " + row.diaries.length + " 篇"}${row.has_input ? " · 有打字稿" : ""} ·
+    ${row.score == null ? "未见评分" : row.score + " 分"} · 待办 ${row.todos}</p>
     <p>生活 ${row.life} · 工作 ${row.work} · 录音 ${row.recordings} · 归档录音 ${row.archive_recordings}</p>
+    ${states.length ? '<p role="status">' + e(states.join("，")) + "</p>" : ""}
     ${button("open", "查看日记 / 改标题")} ${row.life || row.work ? button("notes", "整理碎碎念") : ""}
     ${drive ? button("add", "补记") : ""} ${corrections}</section>`;
 }
@@ -14491,10 +14496,10 @@ function openDiaryWeek(end, openDay) {
     box.replaceChildren();
     info.textContent = "正在读取…";
     try {
-      const { days: days2, drive } = await apiNetwork("/assistant/week?from=" + shiftDate(to, -6) + "&to=" + to);
+      const { days: days2, drive, delivery } = await apiNetwork("/assistant/week?from=" + shiftDate(to, -6) + "&to=" + to);
       if (epoch !== runtime.sessionEpoch || !form.isConnected || request2 !== sequence4) return;
-      info.textContent = drive ? "补记和更正会另存到 Drive，保留原文。" : "未开通 Drive 历史补记与归档更正。";
-      box.innerHTML = days2.reverse().map((row) => weekDay(row, drive)).join("");
+      info.textContent = delivery ? "补记和更正另存到云盘，保留原文。再次查询可查看保存进度。" : drive ? "补记和更正会另存到 Drive，保留原文。" : "未开通 Drive 历史补记与归档更正。";
+      box.innerHTML = days2.reverse().map((row) => weekDay(row, delivery ? row.date < today2 : drive)).join("");
       box.onclick = (event2) => {
         const target = event2.target.closest("[data-week]");
         if (!target) return;
@@ -14508,7 +14513,7 @@ function openDiaryWeek(end, openDay) {
           void weekNotes(row.date);
           return;
         }
-        if (drive) editRecord({ date: row.date, source: row.diaries[action] });
+        if (drive || delivery) editRecord({ date: row.date, source: row.diaries[action], delivery, reload: (to2) => openDiaryWeek(to2, openDay) });
       };
     } catch (error2) {
       if (sequence4 === request2) info.textContent = error2.message;
@@ -14533,25 +14538,31 @@ async function weekNotes(date2) {
     box.textContent = error2.message;
   }
 }
-function editRecord({ date: date2, source, note }) {
+function editRecord({ date: date2, source, note, delivery, reload }) {
   const epoch = runtime.sessionEpoch, save_id = crypto.randomUUID();
   const content3 = note ? `<p>${e(note.text)}</p><label class="form-field">分类<select name="category" class="input">
       <option value="life">生活</option><option value="work" ${note.category === "work" ? "selected" : ""}>工作</option></select></label>` : source ? `<label class="form-field">篇名<input class="input" name="title" required maxlength="40" value="${e(source.title)}"></label>` : '<label class="form-field">补记内容<textarea class="input" rows="7" name="text" required></textarea></label>';
   openModal(note ? "移动碎碎念" : source ? "更正归档" : "历史补记", `<form id="week-edit" method="post" autocomplete="off">
     <label class="form-field">日期${dayField(date2)}</label>${content3}
-    <p class="hint">${note ? "保留原文和自定义标签。" : "另存到 Drive，不改原文。补记在下次归档同步后可见。"}</p>
+    <p class="hint">${note ? "保留原文和自定义标签。" : delivery ? "网站暂存，服务器另存到云盘。保留原文，补记在归档同步后可见。" : "另存到 Drive，不改原文。补记在下次归档同步后可见。"}</p>
     <p role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">确认保存</button></div></form>`);
   const form = document.querySelector("#week-edit"), submit = form.querySelector("button");
+  if (delivery) form.elements.date.max = shiftDate(dailyNotesToday(), -1);
   form.onsubmit = async (event) => {
     event.preventDefault();
     if (submit.disabled || epoch !== runtime.sessionEpoch) return;
     submit.disabled = true;
-    const path = note ? "/note-entries/" + note.id + "/move" : "/assistant/diary-additions";
+    const path = note ? "/note-entries/" + note.id + "/move" : delivery ? "/assistant/diary-delivery" : "/assistant/diary-additions";
     const proof = note ? { version: note.version } : source ? { save_id, source_id: source.id, expected_hash: source.expected_hash } : { save_id };
     try {
-      await apiNetwork(path, { method: "POST", body: { ...Object.fromEntries(new FormData(form)), ...proof } });
+      const result = await apiNetwork(path, { method: "POST", body: { ...Object.fromEntries(new FormData(form)), ...proof } });
       if (!form.isConnected || epoch !== runtime.sessionEpoch) return;
       closeModal();
+      if (delivery) {
+        reload(result.date);
+        toast(stateText(result.status));
+        return;
+      }
       toast(note ? "已移动碎碎念" : source ? "已保存更正，请重新打开日记核对。" : "已保存到 Drive，等待归档同步。");
     } catch (error2) {
       form.querySelector("[role=alert]").textContent = error2.message;
@@ -15779,7 +15790,7 @@ function previewOf(row) {
   return previews2.get(key);
 }
 function dayMeta(date2, entries = []) {
-  const meta = metaOf(date2), first = entries.find((row) => !row.waiting && !row.missing) || entries[0];
+  const meta = metaOf(date2), first = entries.find((row) => !row.waiting && !row.missing && !/^补记 /.test(row.title)) || entries.find((row) => !row.waiting && !row.missing) || entries[0];
   return { ...meta, title: meta.title !== void 0 ? meta.title : first ? diaryHeading(first.title) : "", score: meta.score ?? first?.score ?? null };
 }
 function voicePreview(extra) {
@@ -15798,7 +15809,8 @@ function listItems(view4, row) {
   if (view4.month === "none") return rows2.map((item) => ({ ...item, title: diaryHeading(item.title), preview: previewOf(item) }));
   const days2 = /* @__PURE__ */ new Map(), heard = /* @__PURE__ */ new Set();
   const inside2 = (date2) => (view4.month === "all" || date2.startsWith(view4.month)) && date2 < view4.today;
-  for (const item of rows2) if (!days2.has(item.date)) days2.set(item.date, { ...item, id: "", title: diaryHeading(item.title), preview: previewOf(item) });
+  for (const item of rows2) if (!days2.has(item.date) || /^补记 /.test(days2.get(item.date).title) && !/^补记 /.test(item.title))
+    days2.set(item.date, { ...item, id: "", title: diaryHeading(item.title), preview: previewOf(item) });
   for (const other of view4.extra?.others || []) {
     heard.add(other.date);
     if (inside2(other.date) && !days2.has(other.date))
