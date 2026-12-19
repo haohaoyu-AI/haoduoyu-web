@@ -60,7 +60,6 @@ export async function handleDiaryInput(db,request,route,env,origin,recordingView
   limitNoteWrites(editor.kind==='session'?'diary-owner:'+owner:owner,'notes');
   const input=await bodyFor(request),field=id?'transcript':'text';
   validate(input,field);
-  if(editor.grant&&!input[field].trim())throw fail(403,'FORBIDDEN','生活助理不能清空日记');
   const key='save:'+input.save_id.toLowerCase(),scope=actorKey(owner);
   const hash=digest(JSON.stringify([field,date??id,input.version,input[field]]));
   return (await mutate(db,async tx=>{

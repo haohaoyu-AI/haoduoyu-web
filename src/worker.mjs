@@ -1,6 +1,3 @@
-import {driveBinding,museGrant} from './muse.mjs';
-import {museWeek} from './muse-week.mjs';
-import {addDiary} from './muse-diary.mjs';
 import {handleAiKeys} from './ai-keys.mjs';
 import {readArticleReconciliation} from './article-reconciliation.mjs';
 import {MCP_PATHS,handleMcp,internalDispatch} from './mcp.mjs';
@@ -333,7 +330,6 @@ async function handle(request,env,trace) {
       if(route==='/auth/setup'&&method==='POST')return setUp(db,request,env,origin);
       admitted=await admit(db,request,route,env,origin);
       request=admitted.request;env=admitted.env;
-      if(admitted.service?.kind==='assistant')trace.muse=true;
       if(admitted.cookie)trace.setCookie=admitted.cookie;
       if(accountRoute(route))return handleAccount(db,request,route,env,origin,admitted);
     }else if(route==='/auth/setup'&&method==='POST') {
@@ -375,24 +371,6 @@ async function handle(request,env,trace) {
     if(state?.initialized!==1) throw fail(503,'SETUP_REQUIRED',state?.initialized===2?'数据库恢复未完成，服务保持隔离':'请先完成管理员初始化');
     // Change marker for the pages' auto sync. Every save advances this one global number in the same batch,
     // so an unchanged number means nothing to re-read. Costs the single control-row read above.
-    if(route==='/assistant/me'&&method==='GET'&&museGrant(request)) {
-      const {name,expires,binding,userId}=museGrant(request);
-      return json({name,expires_at:expires?new Date(expires).toISOString():null,drive:binding!=='-'&&binding===driveBinding(env,userId)});
-    }
-    if(route==='/assistant/week'&&method==='GET'||route==='/assistant/diary-additions'&&method==='POST') {
-      let grant=museGrant(request);
-      if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
-      if(!grant) {
-        const userId=admitted?.session?.userId;
-        if(!userId||userId!==await diaryOwner(db,env))throw fail(403,'FORBIDDEN','请由主人登录');
-        if(method==='POST') {
-          requireOrigin(request,origin);
-          if(request.headers.get('x-public-business')!=='1')throw fail(403,'CSRF','请从网站页面操作');
-        }
-        grant={userId,session:admitted.session.hash,binding:driveBinding(env,userId)};
-      }
-      return method==='GET'?museWeek(db,request,env,grant):addDiary(db,request,env,grant);
-    }
     if(route==='/sync-marker'&&method==='GET') {
       if(env.PUBLIC_BUSINESS_MODE!=='1') await authenticate(storeFor(db),request);
       return json({revision:state.revision});
@@ -410,7 +388,7 @@ async function handle(request,env,trace) {
     if(route.startsWith('/diary-titles/'))return handleDiaryTitles(db,request,route,env,origin,state.revision);
     if(BODY_SUMMARY_ROUTES.includes(route))return handleBodySummary(db,request,route,dailyNotesOwner(env),env,origin);
     if(route==='/note-entries'||route.startsWith('/note-entries/'))
-      return handleNoteEntries(db,request,route,env,origin,state.revision,admitted?.session);
+      return handleNoteEntries(db,request,route,env,origin,state.revision);
     if(route==='/speech/transcribe')
       return handleSpeechTranscribe(db,request,env,origin);
     if(route==='/speech/realtime')
@@ -539,7 +517,7 @@ export default {
     })) response.headers.set(key,value);
     if(response.status===500) logServerFailure(trace,caughtError,!didThrow);
     // 先看路径再碰数据库：隐私页这类静态页一次也不读 D1（claude-robots 测试守着）。手动补整理那两步不再顺手多整理。
-    if(response.ok&&typeof ctx?.waitUntil==='function'&&!trace.muse&&voiceTurn(request)&&!manualVoice.has(response)&&env.DB)
+    if(response.ok&&typeof ctx?.waitUntil==='function'&&voiceTurn(request)&&!manualVoice.has(response)&&env.DB)
       ctx.waitUntil(runVoiceQueue(env.DB,env).catch(()=>{}));
     return response;
   },

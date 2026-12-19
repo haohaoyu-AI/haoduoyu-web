@@ -43,13 +43,6 @@ export async function commit(db,expected,store,actor=null) {
   if(actor?.kind==='key') statements.push(statement(db,
     'UPDATE matrix_control SET auth_guard=CASE WHEN EXISTS(SELECT 1 FROM api_keys WHERE id=? AND token_hash=? AND revoked_at IS NULL AND account_ids_json=? AND permissions_json=?) THEN 1 ELSE 0 END WHERE id=1',
     actor.id,actor.tokenHash,actor.scopeJson,actor.permissionsJson));
-  if(actor?.grant) {
-    const {id,permissions,expires,method,route}=actor.grant;
-    statements.push(statement(db,
-      "UPDATE matrix_control SET auth_guard=CASE WHEN EXISTS(SELECT 1 FROM api_keys WHERE id=? AND permissions_json=? AND revoked_at IS NULL AND (?=0 OR unixepoch('subsec')*1000<?)) THEN 1 ELSE 0 END WHERE id=1",
-      id,permissions,expires,expires));
-    if(!actor.reservation)store.audit('key:'+id,'assistant.write',id,{method,route});
-  }
   if(actor?.kind==='public') statements.push(statement(db,
     'UPDATE matrix_control SET auth_guard=CASE WHEN EXISTS(SELECT 1 FROM users WHERE id=?) THEN 1 ELSE 0 END WHERE id=1',actor.id));
   try { await db.batch([...statements,...store.pending]); }

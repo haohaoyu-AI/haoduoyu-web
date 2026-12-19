@@ -1,4 +1,3 @@
-import {museGrant} from './muse.mjs';
 import {authenticate,requireAdmin,requireCsrf,requireOrigin,digest,fail} from './security.mjs';
 
 const buckets=new Map();
@@ -25,13 +24,11 @@ export async function noteEditor(store,request,owner,env,module,origin,{write=fa
     if(write)throw fail(401,'UNAUTHORIZED','请先登录');
     return null;
   }
-  const grant=museGrant(request);
-  if(grant&&grant.userId!==owner)throw fail(403,'FORBIDDEN','工作区归属不符');
-  if(write&&!grant) {
+  if(write) {
     requireOrigin(request,origin);
     if(request.headers.get('X-Public-Business')!=='1')throw fail(403,'CSRF','公开写入需要同源业务请求');
   }
-  return Object.freeze({id:owner,grant,actor:'public-'+module+':'+owner,kind:'public',scope:Object.freeze([]),
+  return Object.freeze({id:owner,actor:'public-'+module+':'+owner,kind:'public',scope:Object.freeze([]),
     permissions:Object.freeze(['read','write'])});
 }
 export function noteDraftScope(owner) {

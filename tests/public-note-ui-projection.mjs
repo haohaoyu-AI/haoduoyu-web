@@ -34,11 +34,6 @@ export async function projectPublicNoteFrontend(file,source) {
 export async function projectPublicNoteBackend(file,source) {
   const expected=manifest.backend[file];
   if(!expected)return source;
-  // Replay only the reviewed assistant change before checking the historical public actor.
-  if(file==='src/public-note-access.mjs'&&hash(source)==='d2889270e569a2b6dfba0e1a11db972ea7588e5b45f9a4587d8db39ab943a192') {
-    source=execFileSync('git',['show','247fa7ae0ae1f3759fcf02ef71fd44b5d5935445:'+file],{cwd:root,encoding:'utf8'});
-    assert.equal(hash(source),'70bddf4960df9010e033c0d1c6b4e3786b4e599bfd3811b86c21728530c9ac6b');
-  }
   source=projectWorkbenchRound4(file,source);
   if(hash(source)!==expected.after_sha256)source=projectWorkbenchRound3(file,source);
   assert.equal(hash(source),expected.after_sha256,'exact approved public note backend delta: '+file);
