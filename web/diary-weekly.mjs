@@ -61,14 +61,20 @@ export async function openWeekly(week='') {
 }
 
 export function moveVoice(item,done) {
+  const chinese=date=>date?date.replace("-", "年").replace("-", "月")+"日":"请选择日期";
   const recorded=new Date(item.started_at+8*3600000).toISOString().slice(0,10);
   const epoch=runtime.sessionEpoch;
   openModal('改归属日期',`<form id="move-voice">
-    <label class="form-field">归属日期<input class="input" type="date" max="${dailyNotesToday()}" required value="${e(item.business_day)}"></label>
-    <button type="button" class="btn small">选回录制当天 · ${recorded}</button>
+    <label class="form-field">归属日期<span class="input move-date"><span aria-hidden="true"></span>
+      <input aria-label="归属日期" type="date" max="${dailyNotesToday()}" required value="${e(item.business_day)}"></span></label>
+    <button type="button" class="btn small">选回录制当天 · ${chinese(recorded)}</button>
     <p role="alert"></p><div class="form-actions"><button class="btn primary">保存</button></div></form>`);
   const form=document.querySelector('#move-voice'),field=form.querySelector('input'),save=form.querySelector('.primary');
-  form.querySelector('button').onclick=()=>{field.value=recorded;};
+  const update=()=>{field.previousElementSibling.textContent=chinese(field.value);};
+  field.oninput=field.onchange=update;
+  field.onclick=()=>{try {field.showPicker?.();} catch { /* 系统自行打开日期选择器。 */ }};
+  update();
+  form.querySelector('button').onclick=()=>{field.value=recorded;update();};
   form.onsubmit=async event=>{
     event.preventDefault();
     if(save.disabled||epoch!==runtime.sessionEpoch)return;

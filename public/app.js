@@ -16412,15 +16412,29 @@ async function openWeekly(week2 = "") {
   }
 }
 function moveVoice(item, done3) {
+  const chinese = (date2) => date2 ? date2.replace("-", "年").replace("-", "月") + "日" : "请选择日期";
   const recorded = new Date(item.started_at + 8 * 36e5).toISOString().slice(0, 10);
   const epoch = runtime.sessionEpoch;
   openModal("改归属日期", `<form id="move-voice">
-    <label class="form-field">归属日期<input class="input" type="date" max="${dailyNotesToday()}" required value="${e(item.business_day)}"></label>
-    <button type="button" class="btn small">选回录制当天 · ${recorded}</button>
+    <label class="form-field">归属日期<span class="input move-date"><span aria-hidden="true"></span>
+      <input aria-label="归属日期" type="date" max="${dailyNotesToday()}" required value="${e(item.business_day)}"></span></label>
+    <button type="button" class="btn small">选回录制当天 · ${chinese(recorded)}</button>
     <p role="alert"></p><div class="form-actions"><button class="btn primary">保存</button></div></form>`);
   const form = document.querySelector("#move-voice"), field2 = form.querySelector("input"), save = form.querySelector(".primary");
+  const update2 = () => {
+    field2.previousElementSibling.textContent = chinese(field2.value);
+  };
+  field2.oninput = field2.onchange = update2;
+  field2.onclick = () => {
+    try {
+      field2.showPicker?.();
+    } catch {
+    }
+  };
+  update2();
   form.querySelector("button").onclick = () => {
     field2.value = recorded;
+    update2();
   };
   form.onsubmit = async (event) => {
     event.preventDefault();

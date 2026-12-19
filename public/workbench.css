@@ -2217,3 +2217,7 @@ body.dj-picking { overflow:hidden; }
   .dj-acts .dj-btn.dj-icon { width:34px; }
   .dj-top .dj-when { font-size:17px; gap:2px; white-space:nowrap; }
 }
+#move-voice .move-date { position:relative; display:flex; align-items:center; }
+#move-voice .move-date::after { content:"⌄"; margin-left:auto; }
+#move-voice .move-date:focus-within { outline:2px solid currentColor; }
+#move-voice .move-date input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }

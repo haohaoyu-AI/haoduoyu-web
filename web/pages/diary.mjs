@@ -32,7 +32,8 @@ export function monthLabel(month) {
 export function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记" data-mode="list">
     <div class="dj-top"><button class="dj-when" data-dj="pick" aria-haspopup="dialog"><b></b>${down}</button>
-      <span class="dj-acts"><button class="dj-btn plain" type="button" data-dj="weekly">周总结</button><button class="dj-btn plain" type="button" data-dj="week">查一周</button><span class="dj-order"></span>
+      <span class="dj-acts"><button class="dj-btn plain" type="button" data-dj="weekly">周总结</button>\
+<button class="dj-btn plain" type="button" data-dj="week">查一周</button><span class="dj-order"></span>
       <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs('搜日记')}>${icon('search',20)}</button></span></div>
     <div class="dj-tools" hidden><label class="dj-search">${icon('search',18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
@@ -166,7 +167,8 @@ function orderedDayBody(view, data, parts) {
       const index = key++;
       if (voice) voiceCount++;
       const moved = data.recordings?.[segment.voice ?? segment.recordingIndex]?.day_basis === 'manual';
-      const label = (segment.time ? `<time>${e(segment.time)}</time>` : voice ? `<time>第 ${voiceCount} 段</time>` : '') + (moved ? '<small class="muted">已改期</small>' : '');
+      const label = (segment.time ? `<time>${e(segment.time)}</time>` : voice ? `<time>第 ${voiceCount} 段</time>` : '') +
+        (moved ? '<small class="muted">已改期</small>' : '');
       if (segment.sum) rows[0].push(summaryRow(segment,label));
       const id = voice && !segment.extra ? [view.date,part.entry?.id,index,segment.sumKey || segment.voice].join(':') : '';
       rows[voice ? 1 : notes ? 2 : 3].push(segmentHtml(segment,index,data.recordings || [],label,id));
