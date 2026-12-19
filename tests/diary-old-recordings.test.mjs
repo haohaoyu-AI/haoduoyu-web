@@ -245,7 +245,7 @@ test('网站：按天要语音速记时连原文和整理稿一起给，存过�
   for(const path of ['?text=1','?year=2026&text=1','?date='+date+'&text=2'])assert.equal((await get(path)).status,400,path);
 });
 
-test('补整理：得到大脑旧语音速记里没写进日记正文、又够长的才排队，整理一次存下，日记页按原文编号带上；写过的不花钱',async t=>{
+test('归档录音不再触发自动整理，旧总结仍可回读',async t=>{
   const {db}=await fixture(t),token=randomBytes(32).toString('hex'),calls=[],pending=[];
   const sections=[{title:'散步',points:['和朋友去公园']}];
   const diary=await privateDiary(db);
@@ -268,18 +268,13 @@ test('补整理：得到大脑旧语音速记里没写进日记正文、又够�
   await add('a2','recording',{category:'01-语音速记',transcript:raw3});
   await add('a3','recording',{category:'01-语音速记',transcript:'太短不整理'});
   await add('a4','recording',{category:'02-课堂录音',transcript:raw2});
-  assert.equal((await post({action:'voice-backfill'})).queued,1);
-  const todos=(await db.prepare("SELECT id FROM matrix_audit WHERE id LIKE 'diary-voice-todo:%' ORDER BY id").all()).results.map(row=>row.id);
-  assert.deepEqual(todos,['diary-voice-todo:a:a2']);
-  const step=await post({action:'voice-step'});
-  assert.deepEqual([step.done.source,step.done.ok,step.left],['a:a2',true,0]);
-  assert.equal(calls.length,1);
-  assert.match(calls[0].input[1].content,/^转写：\n下午和朋友在公园散步第0句/);
+  assert.equal((await post({action:'voice-backfill'})).disabled,true);
+  assert.equal((await post({action:'voice-step'})).disabled,true);
+  const key='diary-voice:'+voiceKey(raw3);
+  await db.prepare("INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,'diary-voice','diary-voice.summary',?,?,?)")
+    .bind(key,key,JSON.stringify({v:1,sections}),new Date().toISOString()).run();
   const day=(await send('recordings?date='+date+'&category=01-语音速记&text=1')).items;
   assert.deepEqual(day.find(row=>row.id==='a2').voice_summary,{key:voiceKey(raw3),sections});
   assert.equal(day.find(row=>row.id==='a1').voice_summary,undefined);
-  // 再排一次：整理过的直接出队，不再问 AI。
-  assert.equal((await post({action:'voice-backfill'})).queued,1);
-  assert.equal((await post({action:'voice-step'})).left,0);
-  assert.equal(calls.length,1);
+  assert.equal(calls.length,0);
 });
