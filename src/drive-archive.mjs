@@ -5,7 +5,7 @@ import {roots,driveId,audioName,batchSize,validDate,weekday,safePath,diaryPath,a
 import {audioConfigs,playArchiveAudio} from './drive-archive-audio.mjs';
 import {linkRecordings,recordingVisible,recordingIndex} from './recording-links.mjs';
 import {catalogEdition,catalogState,diaryMark,touchCatalog} from './diary-catalog.mjs';
-import {archiveVoiceSummaries,keptVoices,manualVoice,queueBackfill,queueDiaryVoice,runVoiceQueue,voiceMap,voiceQueueSize} from './diary-voice.mjs';
+import {archiveVoiceSummaries,keptVoices,voiceMap} from './diary-voice.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 
 const json=data=>Response.json({data});
@@ -197,14 +197,10 @@ async function sync(db,request,token,params,includeReflections,env) {
     });
     return json({written:result.written});
   }
-  // 补整理旧日记里的每日录音：voice-backfill 把有录音段的日记都排上队，voice-step 整理一段（一次最多一次 AI）。
-  // 平时用不到，见 scripts/diary-voice-backfill.mjs。回完这两种不再在后台顺手多整理一段，次数和节奏都由脚本控制。
+  // 兼容旧同步脚本，不再排队、调用模型或消费旧队列。
   if(action==='voice-backfill'||action==='voice-step') {
     check(items===undefined&&id===undefined);
-    const response=json(action==='voice-backfill'?{queued:await queueBackfill(db)}:
-      {done:await runVoiceQueue(db,env),left:await voiceQueueSize(db)});
-    manualVoice.add(response);
-    return response;
+    return json({disabled:true,queued:0,done:null,left:0});
   }
   check(action===undefined||action==='hide');
   check(Array.isArray(items)&&items.length>0&&items.length<=batchSize);
@@ -272,7 +268,6 @@ async function sync(db,request,token,params,includeReflections,env) {
         item.fingerprint);
       if(diary) {
         diaryChanged.push(item.id);
-        queueDiaryVoice(store,item,voices.get(item.id)); // 最近几天的、还有录音段没整理的，回完请求后在后台整理
       }
       written++;
     }

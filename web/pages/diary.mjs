@@ -232,7 +232,11 @@ export function daySegments(data, now) {
   recordings.forEach((item, index) => {
     if (settled && archiveText(item) && voiceTexts(item).length) {
       const segment = writtenSegment(item, entrySegments, sign);
-      if (segment) written.set(index, segment);
+      if (segment) {
+        written.set(index, segment);
+        const summary = item.voice_summary;
+        if (!segment.sum && summary?.key && voiceKey(item.transcript) === summary.key) summed(segment, summary.sections, summary.key);
+      }
     }
   });
   const voices = [];
