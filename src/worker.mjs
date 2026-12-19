@@ -54,7 +54,7 @@ import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
-import {manualVoice,runVoiceQueue} from './diary-voice.mjs';
+import {voiceSummaries} from './external-voice.mjs';
 import {loginRequired,diaryOwner,admit,admitService,signIn,setUp,accountRoute,handleAccount,checkCurrentPassword} from './site-login.mjs';
 // 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
 // 没登录、编的 cookie、认不出的钥匙 401；老 API 凭证、别的登录身份 403。公开模式开着时不走这里。
@@ -334,7 +334,6 @@ async function handle(request,env,trace) {
       if(route==='/auth/setup'&&method==='POST')return setUp(db,request,env,origin);
       admitted=await admit(db,request,route,env,origin);
       request=admitted.request;env=admitted.env;
-      if(admitted.service?.kind==='assistant')trace.muse=true;
       if(admitted.cookie)trace.setCookie=admitted.cookie;
       if(accountRoute(route))return handleAccount(db,request,route,env,origin,admitted);
     }else if(route==='/auth/setup'&&method==='POST') {
@@ -384,7 +383,8 @@ async function handle(request,env,trace) {
       const {name,expires,binding,userId}=museGrant(request);
       return json({name,expires_at:expires?new Date(expires).toISOString():null,drive:binding!=='-'&&binding===driveBinding(env,userId)});
     }
-    if(route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
+    if(route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
+      route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
       let grant=museGrant(request);
       if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
       if(!grant) {
@@ -396,6 +396,7 @@ async function handle(request,env,trace) {
         }
         grant={userId,session:admitted.session.hash,binding:driveBinding(env,userId)};
       }
+      if(route==='/assistant/voice-summaries')return voiceSummaries(db,request,env,grant);
       if(route==='/assistant/diary-delivery')return enqueueDiary(db,request,env,grant);
       return method==='GET'?museWeek(db,request,env,grant):addDiary(db,request,env,grant);
     }
@@ -506,14 +507,6 @@ async function handle(request,env,trace) {
   const content=name==='api-docs'&&env.PUBLIC_BUSINESS_MODE==='1'?publicBusinessDocs(asset.content):asset.content;
   return new Response(method==='HEAD'?null:asset.encoding==='base64'?Uint8Array.from(atob(content),c=>c.charCodeAt(0)):content,{headers});
 }
-// 每日录音整理在回完这几类请求以后顺手做一段（见 diary-voice.mjs）：日记同步和读日记、录音转好或改字、录音列表。
-// 没有待整理的只多一次很小的查询，不让页面等。
-function voiceTurn(request) {
-  const {pathname}=new URL(request.url);
-  return pathname.startsWith(prefix+'/drive-archive/')&&!pathname.includes('/audio/')||
-    pathname===prefix+'/recordings'||
-    request.method!=='GET'&&/^\/api\/v1\/recordings\/[\w-]+\/(?:finish|retry|confirm|transcript)(?:\/\d+)?$/.test(pathname);
-}
 export default {
   async fetch(request,env,ctx) {
     const trace=requestTrace(request.method);
@@ -544,9 +537,6 @@ export default {
       'Permissions-Policy':'camera=(), microphone=(self), geolocation=()',
     })) response.headers.set(key,value);
     if(response.status===500) logServerFailure(trace,caughtError,!didThrow);
-    // 先看路径再碰数据库：隐私页这类静态页一次也不读 D1（claude-robots 测试守着）。手动补整理那两步不再顺手多整理。
-    if(response.ok&&typeof ctx?.waitUntil==='function'&&!trace.muse&&voiceTurn(request)&&!manualVoice.has(response)&&env.DB)
-      ctx.waitUntil(runVoiceQueue(env.DB,env).catch(()=>{}));
     return response;
   },
 };

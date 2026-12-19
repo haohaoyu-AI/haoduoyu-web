@@ -10,8 +10,8 @@ import {cleanSections,voiceKey,voiceParts} from '../shared/diary-voice.mjs';
 import {diarySegments} from '../web/diary-segments.mjs';
 import {diaryDay} from '../web/pages/diary.mjs';
 import {beijingDay} from '../src/lib/time.mjs';
-import {queueRecordingVoice,recordingVoiceSummary,runVoiceQueue} from '../src/diary-voice.mjs';
-import {runReviewAi} from '../src/review-ai.mjs';
+import {recordingVoiceSummary} from '../src/diary-voice.mjs';
+
 
 // 全是合成的话，不碰任何真日记。
 const said=(topic,count=24)=>Array.from({length:count},(_,i)=>`${topic}第${i+1}件小事，记下来以后再想。`).join('');
@@ -88,200 +88,8 @@ async function site(t) {
     assert.equal(response.status,200,await response.clone().text());
     return (await response.json()).data;
   };
-  const row=id=>db.prepare('SELECT detail_json,created_at FROM matrix_audit WHERE id=?').bind(id).first();
-  const todo=id=>row('diary-voice-todo:d:'+id);
-  const tries=async key=>JSON.parse((await row('diary-voice-try:'+key))?.detail_json??'{"tries":0}').tries;
-  const autoToday=async()=>JSON.parse((await row('diary-voice-day:'+beijingDay(Date.now())))?.detail_json??'{"n":0}').n;
-  // 主人今天自己用过的 AI 次数（只记「开始」那一行，和设置页的计数一样）。
-  const used=count=>Promise.all(Array.from({length:count},()=>db.prepare(`INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at)
-    VALUES(?,?,?,?,?,?)`).bind(randomUUID(),'review-ai:'+env.DAILY_NOTES_OWNER_ID,'review-ai.run','review-ai:runs:'+beijingDay(Date.now()),
-    JSON.stringify({id:randomUUID(),feature:'todo',phase:'started'}),new Date().toISOString()).run()));
-  return {db,env,calls,state,get,post,todo,tries,autoToday,used};
+  return {db,env,calls,get,post,diary};
 }
-
-test('同步进来的新日记：回完请求后在后台整理一次，跟正文一起给手机；改了正文不重复花钱',async t=>{
-  const {calls,get,post,todo}=await site(t),today=beijingDay(Date.now()),long=said('海边'),key=voiceKey(long);
-  const first=item('a',today,diary(block('a'.repeat(8),'07:50',long),block('b'.repeat(8),'09:10','短的一句。')));
-  await post({items:[first]});
-  assert.equal(calls.length,1,'只有够长的那段问了 AI');
-  assert.equal(calls[0].model,'gpt-6-luna');
-  assert.deepEqual(calls[0].reasoning,{effort:'low'});
-  assert.match(calls[0].input[0].content,/不添加、不推测/);
-  assert.match(calls[0].input[1].content,/^转写：\n海边第1件小事/);
-  assert.equal(await todo('a'),null,'整理完就不在队里了');
-  const [text]=(await get('diaries/texts?ids=a')).items;
-  assert.deepEqual(text.voices,{[key]:sections});
-  const catalog=await get('diaries/catalog');
-  assert.equal(catalog.items[0][4],text.mark);
-  assert.match(text.mark,new RegExp('^'+first.fingerprint.slice(0,16)+'\\.\\d+$'),'挂上整理版后指纹变了，手机会重取');
-
-  // 正文改了（加了一条碎碎念），录音段没变：同步时按编号留下整理版，不再问 AI。
-  const second=item('a',today,first.body+'\n**11:00**\n\n- 又一条。\n',first.fingerprint);
-  await post({items:[second]});
-  assert.equal(calls.length,1);
-  const delta=await get('diaries/catalog?version='+encodeURIComponent(catalog.version));
-  assert.deepEqual(delta.changed.map(row=>row[0]),['a']);
-  assert.match(delta.changed[0][4],new RegExp('^'+second.fingerprint.slice(0,16)+'\\.\\d+$'));
-  assert.deepEqual((await get('diaries/texts?ids=a')).items[0].voices,{[key]:sections});
-
-  // 旧日记先不补：同步进来也不排队、不花钱。
-  await post({items:[item('old','2021-05-01',diary(block('c'.repeat(8),'08:00',said('山里'))))]});
-  assert.equal(calls.length,1);
-  assert.equal(await todo('old'),null);
-  assert.equal((await get('diaries/texts?ids=old')).items[0].voices,undefined);
-});
-
-test('改了数字（1.5万→15万）：旧的整理版不再挂上，没整理好以前照旧显示原文',async t=>{
-  const {calls,state,get,post}=await site(t),today=beijingDay(Date.now());
-  const before=said('结账')+'今天结算了1.5万元。',after=said('结账')+'今天结算了15万元。';
-  const first=item('m',today,diary(block('a'.repeat(8),'08:00',before)));
-  await post({items:[first]});
-  assert.equal(calls.length,1);
-  assert.deepEqual(Object.keys((await get('diaries/texts?ids=m')).items[0].voices),[voiceKey(before)]);
-  state.reply=()=>answer('这不是 JSON');
-  await post({items:[item('m',today,diary(block('a'.repeat(8),'08:00',after)),first.fingerprint)]});
-  assert.equal(calls.length,2,'改过数字的那段重新问了 AI，没拿旧的顶替');
-  assert.match(calls[1].input[1].content,/今天结算了15万元/);
-  const [text]=(await get('diaries/texts?ids=m')).items;
-  assert.equal(text.voices,undefined,'旧整理版不挂了');
-  const html=diaryDay({date:today,today},{entries:[{id:'m',title:'仿真',date:today,body:text.body,voices:text.voices}],recordings:[],warnings:[]});
-  assert.doesNotMatch(html,/dj-sum/);
-  assert.match(html,/今天结算了15万元/,'原文照旧显示');
-});
-
-test('旧日记改标题、删一段：还对得上的段照旧有整理版，删掉的段不留，不再问 AI；近期日记新加的段没整理成，旧段的照旧在',async t=>{
-  const {calls,state,get,post,todo}=await site(t);
-  const date=beijingDay(Date.now()-10*86400000),one=said('湖边'),two=said('林间'),keys=[voiceKey(one),voiceKey(two)];
-  const body=diary(block('a'.repeat(8),'07:00',one),block('b'.repeat(8),'08:00',two));
-  const first=item('o',date,body);
-  await post({items:[first]});
-  assert.equal(calls.length,0,'十天前的日记不自动整理');
-  assert.equal((await post({action:'voice-backfill'})).queued,1);
-  for(let step=0;step<3&&(await post({action:'voice-step'})).left;step++);
-  assert.equal(calls.length,2);
-  const voicesOf=async id=>Object.keys((await get('diaries/texts?ids='+id)).items[0].voices??{}).sort();
-  assert.deepEqual(await voicesOf('o'),[...keys].sort());
-  const renamed={...item('o',date,body,first.fingerprint),title:'改过的标题',fingerprint:hash('o-renamed')};
-  await post({items:[renamed]});
-  assert.deepEqual(await voicesOf('o'),[...keys].sort(),'改了标题，两段的整理版都在');
-  const trimmed={...item('o',date,diary(block('a'.repeat(8),'07:00',one)),renamed.fingerprint),title:'改过的标题'};
-  await post({items:[trimmed]});
-  assert.deepEqual(await voicesOf('o'),[keys[0]],'删掉的那段不留');
-  assert.equal(calls.length,2,'都没再问 AI');
-  assert.equal(await todo('o'),null,'旧日记不排队');
-
-  // 近期日记：已经整理过的话（上面那篇的第一段）直接挂上；新加一段整理失败，原来那段照旧在。
-  const today=beijingDay(Date.now()),recent=item('n',today,diary(block('c'.repeat(8),'07:00',one)));
-  await post({items:[recent]});
-  assert.equal(calls.length,2,'整理过的话不再花钱');
-  assert.deepEqual(await voicesOf('n'),[keys[0]]);
-  state.reply=()=>answer('这不是 JSON');
-  await post({items:[item('n',today,diary(block('c'.repeat(8),'07:00',one),block('d'.repeat(8),'09:00',said('桥上'))),recent.fingerprint)]});
-  assert.equal(calls.length,3,'新加的那段问了一次，没成');
-  assert.deepEqual(await voicesOf('n'),[keys[0]],'原来那段的整理版还在');
-});
-
-test('一篇两段、第一段一直整理不成：第二段照样整理；每段最多试 5 次，重新导入不清零；写回不碰新排的那笔',async t=>{
-  const {db,env,calls,state,get,post,todo,tries}=await site(t),today=beijingDay(Date.now());
-  const bad=said('河边'),good=said('树下'),[badKey,goodKey]=[voiceKey(bad),voiceKey(good)];
-  state.reply=request=>request.input[1].content.includes('河边')?answer('这不是 JSON'):answer(sections);
-  const first=item('q',today,diary(block('a'.repeat(8),'07:00',bad),block('b'.repeat(8),'08:00',good)));
-  await post({items:[first]});
-  assert.equal(calls.length,1);
-  assert.equal(await tries(badKey),1);
-  const more=await runVoiceQueue(db,env);
-  assert.deepEqual([more.ok,calls.length],[true,2],'第二段接着就整理了');
-  assert.deepEqual(Object.keys((await get('diaries/texts?ids=q')).items[0].voices),[goodKey]);
-
-  // 重新导入同一篇（加了一条碎碎念）：第一段试过的次数不清零，也不提前重试。
-  await post({items:[item('q',today,first.body+'\n**11:00**\n\n- 又一条。\n',first.fingerprint)]});
-  assert.deepEqual([calls.length,await tries(badKey)],[2,1]);
-  assert.deepEqual(Object.keys((await get('diaries/texts?ids=q')).items[0].voices),[goodKey]);
-
-  for(let round=2;round<=5;round++) {
-    const now=Date.parse((await todo('q')).created_at)+1000;
-    assert.equal(await runVoiceQueue(db,env,now-2000),null,'没到时候不试');
-    let requeued=null;
-    // 第 5 次问到一半，同步口又把这篇排了一次：试完写回时不能删掉新排的那笔。
-    if(round===5)state.reply=async()=>{
-      requeued=new Date(now+5000).toISOString();
-      await db.prepare("UPDATE matrix_audit SET created_at=? WHERE id='diary-voice-todo:d:q'").bind(requeued).run();
-      return answer('这不是 JSON');
-    };
-    const done=await runVoiceQueue(db,env,now);
-    assert.deepEqual([done.ok,done.tries,done.code],[false,round,'REVIEW_AI_FAILED']);
-    if(round===5)assert.equal((await todo('q')).created_at,requeued,'新排的那笔还在');
-  }
-  assert.equal(calls.length,6,'第一段 5 次，第二段 1 次');
-  const last=await runVoiceQueue(db,env,Date.parse((await todo('q')).created_at)+1000);
-  assert.deepEqual([last.ok,calls.length,await todo('q')],[true,6,null],'试满 5 次就算了，不领第 6 次');
-  assert.deepEqual(Object.keys((await get('diaries/texts?ids=q')).items[0].voices),[goodKey]);
-});
-
-test('第 5 次领取后被掐断：过了占用时间也不领第 6 次，跳过这段接着整理下一段',async t=>{
-  const {db,calls,get,post,todo,tries}=await site(t),today=beijingDay(Date.now());
-  const stuck=said('雨里'),next=said('窗前'),id='diary-voice-try:'+voiceKey(stuck);
-  await db.prepare('INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)').bind(id,'diary-voice',
-    'diary-voice.try',id,JSON.stringify({tries:5,next:new Date(Date.now()-180000).toISOString()}),new Date().toISOString()).run();
-  await post({items:[item('s',today,diary(block('a'.repeat(8),'07:00',stuck),block('b'.repeat(8),'08:00',next)))]});
-  assert.equal(calls.length,1,'只问了第二段');
-  assert.match(calls[0].input[1].content,/窗前/);
-  assert.equal(await tries(voiceKey(stuck)),5,'没有第 6 次');
-  assert.equal(await todo('s'),null,'第一段试满了，这篇不再排队');
-  assert.deepEqual(Object.keys((await get('diaries/texts?ids=s')).items[0].voices),[voiceKey(next)]);
-});
-
-test('自动整理每天最多问 10 次：失败、补整理都算；手动补整理每一步只问一次，回完不在后台多问',async t=>{
-  const {calls,state,post,todo,autoToday}=await site(t);
-  state.reply=()=>answer('这不是 JSON');
-  const date=beijingDay(Date.now()-30*86400000);
-  const blocks=Array.from({length:11},(_,i)=>block('f'+String(i).padStart(7,'0'),'07:'+String(10+i),said('第'+(i+1)+'段话')));
-  await post({items:[item('p',date,diary(...blocks))]});
-  assert.equal((await post({action:'voice-backfill'})).queued,1);
-  assert.equal(calls.length,0,'排队这一步不问 AI，回完也不在后台顺手整理');
-  const codes=[];
-  for(let step=0;step<11;step++)codes.push((await post({action:'voice-step'})).done.code);
-  assert.deepEqual(codes,[...Array(10).fill('REVIEW_AI_FAILED'),'VOICE_DAILY_LIMIT']);
-  assert.equal(calls.length,10,'每一步只问一次，第 11 步没问');
-  assert.equal(await autoToday(),10);
-  const waiting=await todo('p');
-  assert.ok(Date.parse(waiting.created_at)>Date.now()+3600000||new Date(Date.now()+8*3600000).getUTCHours()>=23,'到线就等北京时间明天');
-});
-
-test('给主人留次数：今天已用 29 次（上限 30），后台不问、这次不算；主人自己还能用最后一次',async t=>{
-  const {db,env,calls,post,todo,tries,autoToday,used}=await site(t),today=beijingDay(Date.now()),text=said('街角');
-  await used(29);
-  await post({items:[item('r',today,diary(block('a'.repeat(8),'07:00',text)))]});
-  assert.equal(calls.length,0,'后台没问');
-  assert.ok(Date.parse((await todo('r')).created_at)>Date.now(),'明天再来');
-  assert.deepEqual([await tries(voiceKey(text)),await autoToday()],[0,0],'这段不算试过，今天自动整理的次数也还回去了');
-  const mine=await runReviewAi(db,env.DAILY_NOTES_OWNER_ID,env,'todo',{},async()=>({text:'好',input_tokens:1,output_tokens:1}));
-  assert.equal(mine.text,'好','主人自己还能用最后一次');
-  await assert.rejects(runReviewAi(db,env.DAILY_NOTES_OWNER_ID,env,'todo',{},async()=>({text:'好'})),error=>error.code==='REVIEW_AI_LIMIT');
-
-  // 抢在主人后面撞上总上限（后台查的时候还有，真问时已经用完）：这次没真问，段和次数都不算，明天再来。
-  const later=Date.now()+2*86400000,done=await runVoiceQueue(db,env,later);
-  assert.deepEqual([done.ok,done.code,calls.length,await tries(voiceKey(text))],[false,'REVIEW_AI_LIMIT',0,0]);
-  assert.ok(Date.parse((await todo('r')).created_at)>later);
-});
-
-test('几个请求一起来：同一时间只问一次 AI，另一个这次让开、不扣次数',async t=>{
-  const {db,env,calls,state,post,autoToday}=await site(t),date=beijingDay(Date.now()-30*86400000);
-  await post({items:[item('u',date,diary(block('a'.repeat(8),'07:00',said('门口')))),item('v',date,diary(block('b'.repeat(8),'08:00',said('楼下'))))]});
-  assert.equal((await post({action:'voice-backfill'})).queued,2);
-  let entered,release;
-  const inside=new Promise(resolve=>{entered=resolve;}),gate=new Promise(resolve=>{release=resolve;});
-  state.reply=async()=>{entered();await gate;return answer(sections);};
-  const first=runVoiceQueue(db,env);
-  await inside;
-  const second=await runVoiceQueue(db,env);
-  assert.deepEqual([second.ok,second.code],[false,'VOICE_BUSY']);
-  release();
-  assert.equal((await first).ok,true);
-  assert.deepEqual([calls.length,await autoToday()],[1,1],'让开的那次不问、不扣');
-  assert.equal((await runVoiceQueue(db,env,Date.now()+61000)).ok,true,'过一分钟接着整理');
-  assert.equal(calls.length,2);
-});
 
 test('目录版本号升到 2：手机拿着旧版网站给的版本号来问，整份重取目录',async t=>{
   const {get,post}=await site(t),today=beijingDay(Date.now());
@@ -309,7 +117,7 @@ function audioDb() {
   return {prepare:bindable,batch:statements=>Promise.all(statements.map(statement=>statement.run()))};
 }
 
-test('网站里录的日记录音：转好后整理一次，打开那条录音时带上整理版；改过字的对不上就不带',async t=>{
+test('网站里录的日记录音：转好后不自动整理，打开那条录音时带上已存整理版；改过字的对不上就不带',async t=>{
   const app=await fixture(t),session=await app.login();
   const owner=(await app.request('/api/v1/auth/me',{session})).data.id;
   const long=said('阳台'),calls=[],pending=[];
@@ -333,12 +141,132 @@ test('网站里录的日记录音：转好后整理一次，打开那条录音�
     headers:{'Content-Type':'audio/webm','X-Segment-Max-Rms':'0.02','X-Segment-Duration-Ms':'120000'}});
   const finished=await call(path+'/finish',{method:'POST'});
   assert.equal(finished.status,'done');
-  assert.equal(calls.filter(url=>url.endsWith('/responses')).length,1,'转好后整理了一次');
+  assert.equal(calls.filter(url=>url.endsWith('/responses')).length,0,'录音转写保留，不调用总结');
+  const key='diary-voice:'+voiceKey(long);
+  await app.db.prepare("INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,'diary-voice','diary-voice.summary',?,?,?)")
+    .bind(key,key,JSON.stringify({v:1,sections}),new Date().toISOString()).run();
   const detail=await call(path);
   assert.deepEqual(detail.voice_summary,{key:voiceKey(long),sections});
   assert.equal(detail.transcript,long,'原文不动');
   assert.equal(await recordingVoiceSummary(app.db,{mode:'diary',status:'done',deleted_at:null,transcript:long+'后来又补了一句。'}),null);
-  const queued=[];
-  queueRecordingVoice({queue:(...args)=>queued.push(args)},id,'短的一句。');
-  assert.deepEqual(queued,[],'太短的不排队');
+});
+
+async function external(t) {
+  const app=await site(t);
+  Object.assign(app.env,{DIARY_PAGE:'1',RECORDING_LIBRARY:'1'});
+  const path=origin+'/api/v1/assistant/voice-summaries';
+  const first=app.diary.cookie,second=(await privateDiary(app.db)).cookie;
+  const api=async(input,cookie=first,extra={})=>{
+    const headers={...(cookie?{cookie}:{}),...(typeof input==='string'?{}:{'Content-Type':'application/json','X-Public-Business':'1',Origin:origin}),...extra};
+    const request=typeof input==='string'?new Request(path+'?'+input,{headers}):new Request(path,{method:'POST',headers,body:JSON.stringify(input)});
+    const r=await worker.fetch(request,app.env);
+    const json=await r.json();return {status:r.status,...json};
+  };
+  return {...app,api,first,second};
+}
+test('外部录音总结：不调用 OpenAI，登录、领取、幂等、拒绝覆盖、原文换版与目录刷新',async t=>{
+  const {api,post,get,db,first,second,calls}=await external(t);
+  const date=beijingDay(Date.now()),long=said('海边');
+  const body=diary(block('a'.repeat(8),'07:50',long),block('b'.repeat(8),'09:10','短句'));
+  const original=item('original',date,body);
+  await post({items:[original]});
+  assert.equal((await post({action:'voice-step'})).disabled,true);
+  assert.equal((await post({action:'voice-backfill'})).disabled,true);
+  const list='date='+date;
+  assert.equal((await api(list,null)).status,401);
+  const entries=await api(list);
+  assert.equal(entries.status,200,JSON.stringify(entries.error));
+  assert.equal(entries.data.items.length,1);assert.ok(!JSON.stringify(entries).includes(long));
+  const {id}=entries.data.items[0],claim={action:'claim',date,id},submit={action:'submit',date,id,sections};
+  const catalog=await get('diaries/catalog');
+  assert.equal((await api(claim,first,{Origin:'https://example.invalid'})).status,403);
+  assert.equal((await api(claim,first,{'X-Public-Business':'0'})).status,403);
+  assert.equal((await api(submit)).status,409);
+  const claims=await Promise.all([api(claim),api(claim,second)]);
+  assert.deepEqual(claims.map(c=>c.status).sort(),[200,409]);
+  const winner=claims[0].status===200?first:second,other=winner===first?second:first;
+  assert.equal((await api(claim,winner)).data.text,long);
+  assert.equal((await api(list+'&id='+id,other)).data.text,undefined);
+  assert.equal((await api(submit,other)).status,409);
+  assert.equal((await api({...claim,action:'release'},winner)).status,200);
+  assert.equal((await api(claim)).status,200);
+  for(const invalid of [[],[{title:'',points:['要点']}],[{title:'标题',points:['密码 abc12345']}],[{title:'标题',points:['长'.repeat(101)]}]])
+    assert.equal((await api({...submit,sections:invalid})).status,400);
+  assert.equal((await api(submit)).status,200);
+  assert.equal((await api(submit)).status,200);
+  assert.equal((await api({...submit,sections:[{title:'重写',points:['另一版']}]},second)).status,409);
+  assert.deepEqual((await api(list+'&id='+id)).data.sections,sections);
+  assert.notEqual((await get('diaries/catalog')).version,catalog.version);
+  const detail=(await get('diaries/texts?ids=original')).items[0];
+  assert.equal(detail.body,body);assert.deepEqual(detail.voices[voiceKey(long)],sections);
+  const kept=item('original',date,body+'\n\n新的碎碎念',original.fingerprint);
+  await post({items:[kept]});assert.deepEqual(((await get('diaries/texts?ids=original')).items[0]).voices,detail.voices);
+  const edited=item('original',date,body.replace('海边','下午'),kept.fingerprint);
+  await post({items:[edited]});assert.equal(((await get('diaries/texts?ids=original')).items[0]).voices,undefined);
+  assert.equal((await api(submit)).status,409);
+  assert.equal(calls.length,0);
+  assert.equal((await db.prepare("SELECT count(*) n FROM matrix_audit WHERE action='diary-voice.summary'").first()).n,1);
+});
+
+test('助理凭证在站外可交付超过十段，撤销和隐藏后不能再交，普通后台身份被拒',async t=>{
+  const {api,post,db,env,calls}=await external(t);
+  const token='hdys_'+randomBytes(32).toString('hex'),kid=randomUUID(),date='2020-05-01';
+  const owner=env.DAILY_NOTES_OWNER_ID;
+  await db.prepare("INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,'[]',?,?)")
+    .bind(kid,'测试助理',hash(token),JSON.stringify(['service:assistant:'+owner+':0:-']),new Date().toISOString()).run();
+  const base='date='+date;
+  const byKey=async body=>{
+    const url=origin+'/api/v1/assistant/voice-summaries';
+    const headers={Authorization:'Bearer '+token,'Content-Type':'application/json'};
+    const req=body?new Request(url,{method:'POST',headers,body:JSON.stringify(body)}):new Request(url+'?'+base,{headers});
+    const r=await worker.fetch(req,env);return {status:r.status,...await r.json()};
+  };
+  const items=Array.from({length:12},(_,n)=>item('day'+n,date,diary(block('a'.repeat(8),'07:50',said('版本'+n)))));
+  await post({items});
+  const restricted='hdys_'+randomBytes(32).toString('hex');
+  await db.prepare("INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,'[]',?,?)")
+    .bind(randomUUID(),'只读核对',hash(restricted),JSON.stringify(['service:diary']),new Date().toISOString()).run();
+  assert.equal((await api(base,null,{Authorization:'Bearer '+restricted})).status,403);
+  const list=await byKey();
+  assert.equal(list.status,200,JSON.stringify(list.error));assert.equal(list.data.items.length,12);
+  const next=await byKey({action:'next',date});
+  assert.equal(next.data.id,list.data.items[0].id);
+  assert.equal((await byKey({action:'next',date})).data.id,next.data.id);
+  for(const {id} of list.data.items.slice(0,11)){
+    assert.equal((await byKey({action:'claim',date,id})).status,200);
+    assert.equal((await byKey({action:'submit',date,id,sections})).status,200);
+  }
+  assert.equal((await api(base)).data.items.filter(x=>x.status==='done').length,11);
+  const last={id:list.data.items[11].id,date};
+  await byKey({...last,action:'claim'});
+  await db.prepare('UPDATE matrix_api_keys SET revoked_at=? WHERE id=?').bind(new Date().toISOString(),kid).run();
+  assert.equal((await byKey({...last,action:'submit',sections})).status,401);
+  await db.prepare("UPDATE matrix_drive_archive SET visibility='hidden' WHERE date=?").bind(date).run();
+  assert.equal((await api({...last,action:'claim'})).status,409);
+  assert.equal((await api(base)).data.items.length,0);
+  assert.equal(calls.length,0);
+});
+
+test('跨午夜的创建时间是录音头的一部分，不混入转写',()=>{
+  const text=said('夜间');
+  const parts=voiceParts(diary(block('a'.repeat(8),'01:24 · 创建 2026-12-18T01:24:00+08:00',text)));
+  assert.deepEqual(parts,[{key:voiceKey(text),text}]);
+});
+
+test('日记和归档同文合并，其他语音独立领取，课堂排除，过期可接续',async t=>{
+  const {api,post,db,second,calls}=await external(t),date='2021-05-01',text=said('山谷');
+  await post({items:[item('source',date,diary(block('b'.repeat(8),'12:30',text)))]});
+  for(const [id,category,transcript] of [['dup','01-语音速记',text],['old','01-语音速记',text+'尾声'],['class','02-课堂录音',said('课堂')]])
+    await db.prepare("INSERT INTO matrix_drive_archive(id,kind,source,date,title,category,transcript,drive_path,audio_json,fingerprint) VALUES(?,'recording','dedao',?,'测试',?,?,?,'[]',?)")
+      .bind(id,date,category,transcript,id+'.md',hash(id)).run();
+  const list=await api('date='+date);
+  assert.deepEqual(list.data.items.map(x=>x.source),['diary','archive']);
+  const next={action:'next',date},a=await api(next),b=await api(next,second);
+  assert.notEqual(a.data.id,b.data.id);
+  assert.equal(b.data.text,text+'尾声');
+  assert.equal((await api({action:'submit',date,id:b.data.id,sections},second)).data.status,'done');
+  await db.prepare("UPDATE matrix_idempotency SET created_at='2020-01-01T00:00:00Z' WHERE key LIKE 'external-voice:%'").run();
+  assert.equal((await api(next,second)).data.id,a.data.id);
+  assert.equal((await api({action:'submit',date,id:a.data.id,sections})).status,409);
+  assert.equal(calls.length,0);
 });
