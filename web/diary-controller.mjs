@@ -1,4 +1,3 @@
-import {openWeekly,moveVoice} from './diary-weekly.mjs';
 import {openDiaryWeek} from './diary-week.mjs';
 import {api} from './core/api.mjs';
 import {$, e, icon} from './core/dom.mjs';
@@ -23,6 +22,7 @@ import {diaryPreview} from './diary-segments.mjs';
 import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
   waiting, watchShown} from './diary-meta.mjs';
 import {diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
+import {openWeekly,moveVoice} from './diary-weekly.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay;

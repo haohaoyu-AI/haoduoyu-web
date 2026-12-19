@@ -1300,4 +1300,22 @@ test('owner weekly summaries and recording dates preserve revisions and recordin
   assert.equal((await post(move,{id,version:1,date:'2025-01-02'})).status,409);
   assert.equal((await post(move,{id,version:2,date:'2025-01-02'})).data.version,3);
   assert.deepEqual(await get(),before);
+  // 恢复到空库后，周总结各版、改期记录和改后的日期都还在。
+  const target=await fixture(t,{bootstrap:false}),kept="SELECT id,detail_json FROM matrix_audit WHERE action LIKE 'diary.%' ORDER BY id";
+  await restoreIntoEmptyDatabase(target.db,await exportBackup(app.db),{allowEmptyRestore:true});
+  const rows=(await app.db.prepare(kept).all()).results;
+  assert.equal(rows.length,5);
+  assert.deepEqual((await target.db.prepare(kept).all()).results,rows);
+  assert.equal((await target.db.prepare('SELECT business_day FROM matrix_recordings WHERE id=?').bind(id).first()).business_day,'2025-01-02');
+  // 同时并发写同一周：只留一版，另一份得到 409，不会互相盖掉。
+  const race=await Promise.all(['甲','乙'].map(markdown=>post(path,{week:'2025-01-13',version:0,markdown})));
+  assert.deepEqual(race.map(row=>row.status).sort(),[200,409]);
+  // 助理的外部连接密钥不能写周总结，也不能改录音日期；只有登录后的网页可以。
+  const issued=await post('/api/v1/auth/assistants',{currentPassword:PASSWORD,confirm:'assistant',name:'Muse 1',term:'long',drive:false});
+  const outside=(url,method,body)=>app.call(url,{token:issued.data.token,external:true,method,body});
+  assert.equal((await outside(path)).status,403);
+  assert.equal((await outside(path,'POST',{...first,week:'2025-01-20'})).status,403);
+  assert.equal((await outside(move,'POST',{id,version:3,date:week})).status,403);
+  assert.equal((await app.call(path+'?week=2025-01-20',{cookie})).data.version,0);
+  assert.equal((await get()).started_at,started);
 });
