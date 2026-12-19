@@ -22,7 +22,7 @@ export function parseSummary(value) {
   }
   return sections;
 }
-function display(date,sections,back) {
+function showSavedRecordingSummary(date,sections,back) {
   openModal('录音总结',`<p class="hint">${e(date)} · 已保存</p>
     ${sections.map(s => '<h3>' + e(s.title) + '</h3><ul>' + s.points.map(p => '<li>' + e(p) + '</li>').join('') + '</ul>').join('')}
     <button class="btn" id="summary-back">返回列表</button>`);
@@ -48,7 +48,7 @@ function editor(task,back) {
       if (action === 'release') return back();
       const check = await apiNetwork(base + '?date=' + date + '&id=' + id);
       if (asText(check.sections) !== asText(sections)) throw new Error('回读未核实，请刷新核对。');
-      if (form.isConnected && epoch === runtime.sessionEpoch) display(date,check.sections,back);
+      if (form.isConnected && epoch === runtime.sessionEpoch) showSavedRecordingSummary(date,check.sections,back);
     } catch (err) {
       alert.textContent = err instanceof SyntaxError ? '请核对总结格式。' : err.message;
     } finally { delete form.dataset.busy; }
@@ -81,7 +81,7 @@ export async function openVoiceSummaries(date,week) {
       try {
         if (status === 'done') {
           const task = await apiNetwork(base + '?date=' + date + '&id=' + id);
-          if (active()) display(date,task.sections,back);
+          if (active()) showSavedRecordingSummary(date,task.sections,back);
         } else {
           const task = await post({date,id,action:'claim'});
           if (active()) editor(task,back);
