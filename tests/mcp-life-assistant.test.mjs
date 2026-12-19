@@ -183,7 +183,7 @@ test('读一天、读一周：看得见的都在，撤下和删掉的不在，�
   for(const [method,path,body] of [['GET','/recordings/'+made.recording+'/audio'],['DELETE','/recordings/'+made.recording,{version:1}],
     ['PUT','/recordings/'+made.recording+'/transcript',{transcript:'改写',version:1,save_id:randomUUID()}],
     ['PUT','/diary-inputs/'+today,{text:'改写',version:0,save_id:randomUUID()}],['POST','/recordings/'+made.recording+'/restore',{}],
-    ['POST','/drive-archive/sync',{}],['GET','/recording-sync'],['POST','/assistant/diary-delivery',{}],['GET','/backup'],['GET','/api-keys']]) {
+    ['POST','/drive-archive/sync',{}],['GET','/recording-sync'],['GET','/backup'],['GET','/api-keys']]) {
     const refused=await app.tool(token,'api_request',{method,path,...(body?{body}:{})});
     assert.match(refused.error??'',/不对连接器开放|未开放日记/,method+' '+path+' '+JSON.stringify(refused).slice(0,160));
   }
@@ -265,8 +265,20 @@ test('录音总结、周总结、改归属日期、小标题：沿用原有规�
   assert.match((await app.tool(first.token,'move_note',{id:note.id,date:shift(today,1),category:'life',version:note.version+1})).error,/核对|日期/);
   assert.deepEqual(await app.db.prepare('SELECT date,category,text FROM matrix_note_entries WHERE id=?').bind(note.id).first(),{date:eve,category:'work',text:'合成碎碎念甲'});
   // 归档更正要另开通 Drive 补记，没开通时明确说没保存。
-  assert.match((await app.tool(first.token,'correct_diary_entry',{source_id:'diary1',expected_hash:'a'.repeat(64),date,title:'更正'})).error,/未单独开通/);
-  assert.match((await app.tool(first.token,'add_diary_addition',{date,text:'补一段'})).error,/未单独开通/);
+  assert.match((await app.tool(first.token,'correct_diary_entry',{source_id:'diary1',expected_hash:'a'.repeat(64),date,title:'更正'})).error,/没有保存/);
+  assert.match((await app.tool(first.token,'add_diary_addition',{date,text:'补一段'})).error,/没有保存/);
+  // 代存服务在线时（和网页原来一样）交给它：收下待存，同一个编号重试不重复，换了内容不收；撤销后的旧授权照旧进不来。
+  await app.db.prepare("INSERT INTO matrix_idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,'delivery:heartbeat','-','{}',200,?)")
+    .bind('diary-input:'+app.owner,new Date().toISOString()).run();
+  const added=await app.tool(first.token,'add_diary_addition',{date,text:'合成补记：那天还去了书店。'});
+  assert.equal(added.status,'pending');assert.equal(added.via,'delivery');
+  assert.equal((await app.tool(first.token,'add_diary_addition',{date,text:'合成补记：那天还去了书店。',save_id:added.save_id})).status,'pending');
+  assert.match((await app.tool(first.token,'add_diary_addition',{date,text:'换了内容',save_id:added.save_id})).error,/已变化/);
+  const fixed=await app.tool(first.token,'correct_diary_entry',{source_id:'diary1',expected_hash:day.items[0].expected_hash,date:eve,title:'更正后的篇名'});
+  assert.equal(fixed.status,'pending',JSON.stringify(fixed));
+  assert.match((await app.tool(first.token,'correct_diary_entry',{source_id:'diary1',expected_hash:'a'.repeat(64),date:eve,title:'旧版本'})).error??'',/./);
+  assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_idempotency WHERE actor=? AND key LIKE 'outbox:%'").bind('diary-input:'+app.owner).first()).n,2);
+  assert.equal((await app.db.prepare("SELECT body FROM matrix_drive_archive WHERE id='diary1'").first()).body.includes('早上写了几句'),true,'原文不动');
 
   // 每次写入都记下是哪个连接；撤销以后正在用的令牌立刻写不进去。
   const writes=(await app.db.prepare("SELECT actor FROM matrix_audit WHERE action='assistant.write'").all()).results.map(row=>row.actor);

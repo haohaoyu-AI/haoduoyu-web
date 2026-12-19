@@ -196,10 +196,10 @@ const TOOLS=[
   {name:'move_note',description:'把一条碎碎念改到另一天、或在生活和工作之间换类（纠正记错的归属）。原文和自定义标签不变，编号不变。id 和 version 从 read_diary_day 的 note 项里拿；date 不能晚于今天。老式的整日记录（id 以 legacy- 开头）挪不了。',
     inputSchema:{type:'object',properties:{id:{type:'string'},date:{type:'string',description:'要改到的日期 YYYY-MM-DD'},category:{type:'string',enum:['life','work']},
       version:{type:'integer'}},required:['id','date','category','version']}},
-  {name:'correct_diary_entry',description:'纠正一篇已归档日记记错的日期或篇名（记录归属）。source_id 和 expected_hash 从 list_diary_week 或 read_diary_day 的 diary 项里拿，date 和 title 填更正后的完整值。做法是在 Drive 里新建一份更正记录，原文件不动；只有网站开通了 Drive 补记才能用，没开通会明确报「未单独开通」。重试时带同一个 save_id。',
+  {name:'correct_diary_entry',description:'纠正一篇已归档日记记错的日期或篇名（记录归属）。source_id 和 expected_hash 从 list_diary_week 或 read_diary_day 的 diary 项里拿，date 和 title 填更正后的完整值。做法是另存一份更正记录，原文件不动。返回 status 为 pending 表示已收下、等服务器存进云盘，stored 表示已存好；可用 list_diary_week 之后核对标题。没保存会明确说。重试时带同一个 save_id（返回里有）。',
     inputSchema:{type:'object',properties:{source_id:{type:'string'},expected_hash:{type:'string'},date:{type:'string'},title:{type:'string'},
       save_id:{type:'string',description:'小写 UUID；重试同一次更正时沿用'}},required:['source_id','expected_hash','date','title']}},
-  {name:'add_diary_addition',description:'给过去某一天补记一段日记（新建一份「补记」，不改原来的日记）。只有网站开通了 Drive 补记才能用；次日同步后才会出现在日记里。重试时带同一个 save_id 和原文。',
+  {name:'add_diary_addition',description:'给过去某一天（今天之前）补记一段日记：另存一份「补记」，不改原来的日记，归档同步后才出现在日记里。返回 status 为 pending 表示已收下、等服务器存进云盘，stored 表示已存好。没保存会明确说。重试时带同一个 save_id（返回里有）和原文，不要换编号重发。',
     inputSchema:{type:'object',properties:{date:{type:'string'},text:{type:'string'},save_id:{type:'string',description:'小写 UUID；重试时沿用'}},required:['date','text']}},
   {name:'write_ai_report',description:'写一条 AI 日报（署名固定是这个连接的名称）。返回 id；同一个 id 同样内容重试不会重复。只有用这个工具写的日报，之后才能用 delete_my_ai_report 撤回。',
     inputSchema:{type:'object',properties:{content:{type:'string'},id:{type:'string',description:'小写 UUID；重试时沿用，不给就新建'}},required:['content']}},
@@ -334,9 +334,9 @@ async function callTool(name,args,dispatch) {
     if(!UUID.test(String(args.id||'')))throw new Error('需要 id（碎碎念的编号）');
     return life(dispatch)('/note-entries/'+args.id+'/move','POST',{date:need(args.date,'date'),category:args.category==='work'?'work':'life',version:whole(args.version,'version')});
   }
-  if(name==='correct_diary_entry')return life(dispatch)('/assistant/diary-additions','POST',{source_id:String(args.source_id||''),expected_hash:String(args.expected_hash||''),
+  if(name==='correct_diary_entry')return addition(life(dispatch),{source_id:String(args.source_id||''),expected_hash:String(args.expected_hash||''),
     date:need(args.date,'date'),title:str(args.title),save_id:saveId(args.save_id)});
-  if(name==='add_diary_addition')return life(dispatch)('/assistant/diary-additions','POST',{date:need(args.date,'date'),text:str(args.text),save_id:saveId(args.save_id)});
+  if(name==='add_diary_addition')return addition(life(dispatch),{date:need(args.date,'date'),text:str(args.text),save_id:saveId(args.save_id)});
   if(name==='write_ai_report') {
     const id=saveId(args.id);
     // 署名由服务器换成这个连接的名称；同时记下是哪个连接写的，之后只有它能撤回。
@@ -356,6 +356,17 @@ async function callTool(name,args,dispatch) {
     return send('/ai-reports/'+id,'DELETE',{expected_hash:row.content_hash,save_id:randomUUID()});
   }
   throw new Error('没有这个工具：'+name);
+}
+/** 历史补记和归档更正，和网页原来的做法一样：代存服务在线就交给它（网站暂存、服务器另存到云盘），不在线再试直接存 Drive。
+ *  两条路都不通时说清楚没保存。返回里带 save_id，重试要用同一个。 */
+async function addition(send,body) {
+  try {return {...await send('/assistant/diary-delivery','POST',body),via:'delivery',save_id:body.save_id};}
+  catch(error) {if(!['DELIVERY_OFFLINE','BAD_DATE','FORBIDDEN'].includes(error.code))throw error;}
+  try {return {...await send('/assistant/diary-additions','POST',body),via:'drive',save_id:body.save_id};}
+  catch(error) {
+    if(error.code!=='DIARY_DRIVE_DISABLED')throw error;
+    throw new Error('没有保存：代存服务现在不在线，网站也没有单独开通 Drive 补记。稍后用同一个 save_id（'+body.save_id+'）和原文重试。');
+  }
 }
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 /** 没有「生活助理」范围的授权（这次上线前建的连接都没有）：明确告诉它要重新连接，不悄悄放行。 */
@@ -391,7 +402,7 @@ function ownerDispatch(db,origin,handle,owner) {
 }
 async function read(response) {
   const data=await response.json().catch(()=>({}));
-  if(!response.ok)throw new Error(data?.error?.message||`请求失败（${response.status}）`);
+  if(!response.ok)throw Object.assign(new Error(data?.error?.message||`请求失败（${response.status}）`),{code:data?.error?.code});
   return data.data??data;
 }
 /** Tool calls go through the site's own /api/v1 routes as a same-origin public-business request. */

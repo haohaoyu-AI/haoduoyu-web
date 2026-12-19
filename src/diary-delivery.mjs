@@ -23,7 +23,8 @@ const render=body=>body.source_id?
   '## 工作台 补记\n\n'+body.text+'\n';
 
 export async function enqueueDiary(db,request,env,grant) {
-  if(!grant?.session||!available(env)||new URL(request.url).search)throw denied();
+  // 主人登录，或连接器里带「生活助理」范围的授权。
+  if(!grant?.session&&!grant?.mcp||!available(env)||new URL(request.url).search)throw denied();
   const body=await bodyFor(request);
   const {date,correction,save_id}=validateAddition(body);
   if(date>=beijingDay(Date.now()))throw fail(400,'BAD_DATE','请选择今天之前的日期');
