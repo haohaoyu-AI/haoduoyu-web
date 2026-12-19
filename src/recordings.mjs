@@ -1,3 +1,4 @@
+import {museGrant} from './muse.mjs';
 import {diaryOwner,loginRequired} from './site-login.mjs';
 // 录音库。开关 RECORDING_LIBRARY=1 才挂上这些接口（/recordings/enabled 除外）。
 // 音频不进这张表，走 recording-audio 那一层。随手记若已经带了转写，这里不再转第二次。
@@ -719,17 +720,9 @@ async function expireNoteAudio(db,env,owner) {
     } catch {/* 音频还在，不能标成已经删掉 */}
   }
 }
-async function listRecordings(db,request,env,origin,owner) {
+async function maintainRecordings(db,request,env,origin,owner) {
   await purgeOld(db,env,owner);
   await expireNoteAudio(db,env,owner);
-  const url=new URL(request.url);
-  const mode=url.searchParams.get('mode')||'';
-  const q=(url.searchParams.get('q')||'').trim();
-  const before=url.searchParams.get('before')||'';
-  const deleted=url.searchParams.get('deleted')==='1';
-  if(mode&&!MODES.has(mode))throw fail(400,'VALIDATION_ERROR','没有这种录音');
-  if(q.length>40)throw fail(400,'VALIDATION_ERROR','搜索词太长');
-  if(before&&!/^\d{4}-\d{2}-\d{2}$/.test(before))throw fail(400,'VALIDATION_ERROR','翻页日期无效');
   // 自动重试必须发生在列表查询之前，否则这次响应还是旧的失败状态。
   // 只有带了 CSRF 或公开写入头才转写：普通跨站 GET 不能拿着 cookie 去花钥匙的钱。
   const staleAt=Date.now()-RETRY_GAP_MS;
@@ -753,6 +746,17 @@ async function listRecordings(db,request,env,origin,owner) {
       try {await retryRecording(db,retryReq,env,origin,owner,(await load(db,owner,due.id)).row,{one:true});} catch {/* 列表照样返回，下一轮再试 */}
     }
   }
+}
+async function listRecordings(db,request,env,origin,owner) {
+  if(!museGrant(request))await maintainRecordings(db,request,env,origin,owner);
+  const url=new URL(request.url);
+  const mode=url.searchParams.get('mode')||'';
+  const q=(url.searchParams.get('q')||'').trim();
+  const before=url.searchParams.get('before')||'';
+  const deleted=url.searchParams.get('deleted')==='1';
+  if(mode&&!MODES.has(mode))throw fail(400,'VALIDATION_ERROR','没有这种录音');
+  if(q.length>40)throw fail(400,'VALIDATION_ERROR','搜索词太长');
+  if(before&&!/^\d{4}-\d{2}-\d{2}$/.test(before))throw fail(400,'VALIDATION_ERROR','翻页日期无效');
   const today=beijingDay(Date.now());
   const end=before?shiftDay(before,-1):today;
   const start=shiftDay(end,-29);
@@ -1119,6 +1123,7 @@ export async function handleRecordings(db,request,route,env,origin) {
     }
   }
   const loaded=await load(db,owner,id,segment?Number(segment[2]):undefined);
+  if(museGrant(request)&&loaded.row.deleted_at)throw fail(404,'NOT_FOUND','没有这条录音');
   if(protectedDelete(loaded.row)&&action?.[2]!=='restore') {
     // editor 已授权，load 已限定站内归属。安卓补传先核对开录时间，再检查删除标志。
     if(one&&request.method==='GET'&&appLecture(loaded.row)&&request.headers.get('origin')===origin&&

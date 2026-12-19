@@ -1,3 +1,4 @@
+import {applyDiaryIndex} from './muse-corrections.mjs';
 import {bodyFor,equalSecret,fail,digest} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
 import {roots,driveId,audioName,batchSize,validDate,weekday,safePath,diaryPath,archiveRisks,recordingFolder} from '../shared/drive-archive.mjs';
@@ -244,6 +245,7 @@ async function sync(db,request,token,params,includeReflections,env) {
       const row=current.get(item.id);
       return !(row?.visibility==='public'&&row.fingerprint===item.fingerprint);
     }),current);
+    const corrections=await applyDiaryIndex(store,env.DAILY_NOTES_OWNER_ID,entries);
     const diaryChanged=[];
     let written=0;
     for(const item of items) {
@@ -262,8 +264,10 @@ async function sync(db,request,token,params,includeReflections,env) {
         continue;
       }
       const diary=item.kind==='diary';
-      store.queue(upsert,item.id,item.kind,item.source,item.date,diary?item.weekday??weekday(item.date):weekday(item.date),
-        item.title,diary?item.score:null,diary?item.body:null,diary?null:item.category,diary?null:item.duration_ms,
+      const correction=diary&&corrections.get(item.id);
+      store.queue(upsert,item.id,item.kind,item.source,correction?.date??item.date,
+        correction?weekday(correction.date):diary?item.weekday??weekday(item.date):weekday(item.date),
+        correction?.title??item.title,diary?item.score:null,diary?item.body:null,diary?null:item.category,diary?null:item.duration_ms,
         diary?null:item.transcript,diary?voices.get(item.id)?.organized??null:item.organized,item.drive_path,syncedAudio(item,row,known),
         item.fingerprint);
       if(diary) {

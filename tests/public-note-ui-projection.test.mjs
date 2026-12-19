@@ -26,5 +26,10 @@ test('public note backend projection pins the dedicated public actor implementat
   const {projectPublicNoteBackend}=await import('./public-note-ui-projection.mjs');
   const file='src/public-note-access.mjs',source=await readFile(new URL('../'+file,import.meta.url),'utf8');
   assert.equal(await projectPublicNoteBackend(file,source),'');
+  assert.equal(await projectPublicNoteBackend(file,historicalTree('247fa7ae0ae1f3759fcf02ef71fd44b5d5935445').read(file)),'');
+  for(const guard of ['grant.userId!==owner','requireOrigin(request,origin)','requireCsrf(request,actor,origin)']) {
+    assert.ok(source.includes(guard));
+    await assert.rejects(projectPublicNoteBackend(file,source.replace(guard,'false')),/exact approved public note backend delta/);
+  }
   await assert.rejects(projectPublicNoteBackend(file,source.replace("kind:'public'","kind:'session'")),/exact approved public note backend delta/);
 });

@@ -1,3 +1,4 @@
+import {state} from '../core/state.mjs';
 import {e} from '../core/dom.mjs';
 import {dailyNotesToday} from '../core/daily-notes-state.mjs';
 import {renderSafeMarkdown} from '../core/safe-markdown.mjs';
@@ -13,6 +14,7 @@ export function renderAiReports() {
         <button class="btn" type="button" data-ai-daily-tab="weekly" aria-pressed="false">周报</button>
       </div></header>
       <section data-ai-daily-panel="reports">
+      ${state.me?.login ? '<button class="btn primary" type="button" data-report-new>新增日报</button>' : ''}
       <div class="ai-calendar-layout"><button class="btn ai-calendar-step" type="button" data-ai-report-month="-1" aria-label="上个月">‹</button>
         <div class="ai-calendar-body"><h2 id="ai-report-date-title" aria-live="polite"></h2><div id="ai-report-calendar"></div></div>
         <button class="btn ai-calendar-step" type="button" data-ai-report-month="1" aria-label="下个月">›</button></div>
@@ -90,6 +92,11 @@ export function paintAiCalendar(selectedDate, visibleMonth = selectedDate.slice(
   root.querySelector('#ai-report-calendar').innerHTML = calendar + '</div>';
 }
 
+function editReport(row) {
+  return state.me?.login && row.content_hash ?
+    `<button type="button" class="btn small" data-report-edit="${e(row.id)}" aria-label="编辑 ${e(row.author)} 的日报">编辑</button>` : '';
+}
+
 export function paintAiReports(items, error = '', loading = false, selectedDate = dailyNotesToday(), visibleMonth = selectedDate.slice(0,7)) {
   const root = document.querySelector('#ai-reports');
   if (!root) return;
@@ -107,7 +114,7 @@ export function paintAiReports(items, error = '', loading = false, selectedDate 
     const author = String(row.author ?? '');
     const group = reportGroup(author);
     groups[group].push(`<article class="card field-spaced ai-report-card" title="提交于 ${e(stamp)}">` +
-      `<p><strong class="${reportAuthorClass(author)}">${e(author)}：</strong></p>` +
+      `<p><strong class="${reportAuthorClass(author)}">${e(author)}：</strong>${editReport(row)}</p>` +
       `<div class="ai-report-markdown">${renderSafeMarkdown(body)}</div></article>`);
   }
   for (const [name, entries] of Object.entries(groups)) {
@@ -169,7 +176,7 @@ function todayReports(today, list) {
   const sorted = [...list].sort((a, b) => order.indexOf(reportGroup(a.author)) - order.indexOf(reportGroup(b.author)) ||
     String(a.created_at).localeCompare(String(b.created_at)));
   return `<section class="ai-today">${head}${sorted.map(row => `<article class="ai-today-report">` +
-    `<p><strong class="${reportAuthorClass(row.author)}">${e(String(row.author ?? ''))}：</strong></p>` +
+    `<p><strong class="${reportAuthorClass(row.author)}">${e(String(row.author ?? ''))}：</strong>${editReport(row)}</p>` +
     `<div class="ai-report-markdown">${renderSafeMarkdown(reportContent(row.content).body)}</div></article>`).join('')}</section>`;
 }
 /** Back link and title above one opened day. */
