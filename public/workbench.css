@@ -2209,3 +2209,11 @@ body.dj-picking { overflow:hidden; }
 .dj-markdown th { font-weight:650;background:var(--color-surface-muted); }
 .dj-markdown > :first-child { margin-top:0; }
 .dj-markdown > :last-child { margin-bottom:0; }
+#weekly .form-actions { flex-wrap:wrap; }
+#weekly input[type=date] { width:auto; flex:1; min-width:140px; }
+#weekly .dj-markdown { overflow-wrap:anywhere; }
+@media (max-width:440px) {
+  .dj-acts [data-dj="weekly"], .dj-acts [data-dj="week"] { padding-inline:5px; font-size:14px; white-space:nowrap; }
+  .dj-acts .dj-btn.dj-icon { width:34px; }
+  .dj-top .dj-when { font-size:17px; gap:2px; white-space:nowrap; }
+}

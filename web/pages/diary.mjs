@@ -32,7 +32,7 @@ export function monthLabel(month) {
 export function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记" data-mode="list">
     <div class="dj-top"><button class="dj-when" data-dj="pick" aria-haspopup="dialog"><b></b>${down}</button>
-      <span class="dj-acts"><button class="dj-btn plain" type="button" data-dj="week">查一周</button><span class="dj-order"></span>
+      <span class="dj-acts"><button class="dj-btn plain" type="button" data-dj="weekly">周总结</button><button class="dj-btn plain" type="button" data-dj="week">查一周</button><span class="dj-order"></span>
       <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs('搜日记')}>${icon('search',20)}</button></span></div>
     <div class="dj-tools" hidden><label class="dj-search">${icon('search',18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
@@ -139,7 +139,7 @@ function summaryRow(segment, label) {
 }
 function segmentHtml(segment, key, recordings, label, originalId) {
   const plays = (segment.plays || []).map(index => playButton(recordings[index], index)).join('');
-  const menu = segment.meta?.length || segment.edit ?
+  const menu = segment.meta?.length || segment.edit || segment.recordingIndex !== undefined ?
     `<button class="dj-icon dj-more-btn" data-dj="seg" data-seg="${key}" ${tipAttrs('这一段')}>${dots}</button>` : '';
   const head = label || plays || menu ? `<div class="dj-seg-h">${label}${plays}${menu}</div>` : '';
   const blocks = segment.blocks.map(blockHtml).join('');
@@ -165,7 +165,8 @@ function orderedDayBody(view, data, parts) {
       else if (segment.blocks.some(b => b.heading)) notes = false;
       const index = key++;
       if (voice) voiceCount++;
-      const label = segment.time ? `<time>${e(segment.time)}</time>` : voice ? `<time>第 ${voiceCount} 段</time>` : '';
+      const moved = data.recordings?.[segment.voice ?? segment.recordingIndex]?.day_basis === 'manual';
+      const label = (segment.time ? `<time>${e(segment.time)}</time>` : voice ? `<time>第 ${voiceCount} 段</time>` : '') + (moved ? '<small class="muted">已改期</small>' : '');
       if (segment.sum) rows[0].push(summaryRow(segment,label));
       const id = voice && !segment.extra ? [view.date,part.entry?.id,index,segment.sumKey || segment.voice].join(':') : '';
       rows[voice ? 1 : notes ? 2 : 3].push(segmentHtml(segment,index,data.recordings || [],label,id));
@@ -272,6 +273,14 @@ export function daySegments(data, now) {
         const summary = item.voice_summary;
         if (!segment.sum && summary?.key && voiceKey(item.transcript) === summary.key) summed(segment, summary.sections, summary.key);
       }
+    }
+  });
+  // 已经写进正文的站内录音仍从对应段落操作，不依赖是否有可播放的音频。
+  recordings.forEach((item, index) => {
+    if (item.mode !== 'diary' || !item.transcript || item.id.startsWith('archive:') || voiceShown(item,entries,now)) return;
+    const segment = entrySegments.find(row => segmentText(row).includes(item.transcript.trim()));
+    if (segment && segment.recordingIndex === undefined) {
+      segment.recordingIndex = index;
     }
   });
   const voices = [];

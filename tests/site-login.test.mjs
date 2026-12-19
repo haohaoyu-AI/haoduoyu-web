@@ -1265,3 +1265,39 @@ test('diary delivery needs the owner session, live server and both service ident
   await app.db.prepare('UPDATE matrix_api_keys SET revoked_at=? WHERE id=?').bind(new Date().toISOString(),reader.id).run();
   assert.equal((await poll()).status,403);
 });
+
+test('owner weekly summaries and recording dates preserve revisions and recording content',async t=>{
+  const app=await setup(t),cookie=await app.signIn(),week='2024-12-30';
+  const path='/api/v1/assistant/weekly',move='/api/v1/assistant/recording-date';
+  const post=(url,body)=>app.call(url,{method:'POST',headers:page,cookie,body});
+  const first={week,version:0,markdown:'## 跨年\n[绿:完成]'};
+  for(const url of [path,path+'?week='+week,move]) {
+    assert.equal((await app.call(url)).status,401);
+    assert.equal((await app.call(url,{method:'POST',body:first,headers:page})).status,401);
+  }
+  assert.equal((await app.call(path,{method:'POST',cookie,body:first})).status,403);
+  assert.equal((await post(path,{...first,week:'2025-01-01'})).status,400);
+  assert.equal((await post(path,first)).data?.version,1);
+  assert.equal((await post(path,first)).data.version,1);
+  assert.equal((await post(path,{...first,markdown:'冲突'})).status,409);
+  const second={...first,version:1,markdown:'新稿'};
+  assert.equal((await post(path,second)).data.version,2);
+  assert.deepEqual((await app.call(path+'?week='+week,{cookie})).data,{...second,version:2});
+  await post(path,{...first,week:'2025-01-06'});
+  assert.deepEqual((await app.call(path,{cookie})).data.items,[{week:'2025-01-06',version:1},{week,version:2}]);
+  const id=randomUUID(),started=Date.parse('2025-01-02T00:12:00+08:00');
+  await app.db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,started_at,business_day,day_basis,status,transcript,organized,drive_path,version)
+    VALUES(?,?,'diary','app',?,'2025-01-02','recording','done','原文','{}','demo',1)`).bind(id,app.owner,started).run();
+  const get=()=>app.db.prepare('SELECT started_at,transcript,organized,drive_path FROM matrix_recordings WHERE id=?').bind(id).first();
+  const before=await get();
+  assert.equal((await post(move,{id,version:1,date:'2025-02-30'})).status,400);
+  assert.equal((await post(move,{id,version:1,date:week})).data.recorded,'2025-01-02');
+  const {data:backup}=await exportBackup(app.db);
+  assert.equal(backup.format,'haoduoyu-matrix-d1-v22');
+  assert.equal(backup.tables.recordings.find(row=>row.id===id).business_day,week);
+  assert.deepEqual(backup.tables.audit.filter(row=>row.action==='diary.weekly'&&row.entity_id===week)
+    .map(row=>JSON.parse(row.detail_json).markdown),[first.markdown,second.markdown]);
+  assert.equal((await post(move,{id,version:1,date:'2025-01-02'})).status,409);
+  assert.equal((await post(move,{id,version:2,date:'2025-01-02'})).data.version,3);
+  assert.deepEqual(await get(),before);
+});
