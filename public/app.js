@@ -15510,8 +15510,17 @@ function writtenVoice(sources, texts) {
   const best = found.find((row) => row.full) || found.sort((a, b) => b.share - a.share)[0];
   return best ? best.at : -1;
 }
+function markdownSections(text) {
+  if (typeof text !== "string" || !text.trim() || Array.from(text).length > 6e3 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) return null;
+  return [{ format: "markdown", title: "录音总结", points: [text] }];
+}
+function summaryMarkdown(sections2) {
+  const first = sections2?.[0];
+  return sections2?.length === 1 && first?.format === "markdown" && Array.isArray(first.points) && first.points.length === 1 && typeof first.points[0] === "string" ? first.points[0] : null;
+}
 function cleanSections(value) {
   if (!Array.isArray(value)) return null;
+  if (value.some((s) => s?.format === "markdown")) return markdownSections(summaryMarkdown(value));
   const sections2 = value.slice(0, 8).map((section) => ({
     title: clip(section?.title, 24),
     points: (Array.isArray(section?.points) ? section.points : []).map((point) => clip(point, 100)).filter(Boolean).slice(0, 10)
