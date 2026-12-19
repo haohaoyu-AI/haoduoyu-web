@@ -105,7 +105,7 @@ async function readEntries(db,request,route,owner,env,origin,initialRevision) {
     const detail=/^\/note-entries\/([^/]+)$/.exec(route);
     if(!detail)throw fail(404,'NOT_FOUND','碎碎念接口不存在');
     const id=noteEntryId(detail[1]),canEdit=Boolean(await noteEditor(store,request,owner,env,'notes',origin)),row=await rowFor(store,owner,id);
-    if(!row||!canEdit&&row.deleted_at!==null)throw fail(404,'NOT_FOUND','该条记录不存在');
+    if(!row||(!canEdit||museGrant(request))&&row.deleted_at!==null)throw fail(404,'NOT_FOUND','该条记录不存在');
     const labels=await labelsFor(store,owner,[row],aware);
     return json(view(row,canEdit,labelsForView(row,labels,aware),aware));
   },initialRevision);
@@ -119,6 +119,7 @@ async function writeEntry(db,request,route,owner,env,origin) {
   await noteEditor(storeFor(db),request,owner,env,'notes',origin,{write:true});
   limitNoteWrites(owner,'notes');
   const protocol=labelVersion(request),input=noteEntryInput(await bodyFor(request),method,protocol),key='note-entry:'+input.save_id;
+  if(museGrant(request)&&!input.text.trim())throw fail(403,'FORBIDDEN','生活助理不能清空记录');
   const hash=digest(JSON.stringify(stable({method,id,restore,...input})));
   return (await mutate(db,async store=>{
     await ownerExists(store,owner);

@@ -123,12 +123,13 @@ export async function handleDiaryTitles(db,request,route,env,origin,revision) {
     await titleActor(store,request,owner,env,origin,false);
     return json(view(date,await read(store,owner,date)));
   },revision);
-  await titleActor(storeFor(db),request,owner,env,origin,true);
+  const editor=await titleActor(storeFor(db),request,owner,env,origin,true);
   const input=await bodyFor(request);
   if(Object.keys(input).sort().join(',')!=='save_id,title,version'||typeof input.save_id!=='string'||!uuid.test(input.save_id)||
     !Number.isSafeInteger(input.version)||input.version<0||input.version>=Number.MAX_SAFE_INTEGER)
     throw fail(400,'VALIDATION_ERROR','请提供有效的保存标识和版本');
   const title=diaryTitleText(input.title),key='diary-title:'+input.save_id.toLowerCase();
+  if(editor.grant&&!title)throw fail(403,'FORBIDDEN','生活助理不能清空标题');
   const hash=digest(JSON.stringify(stable({date,title,version:input.version})));
   return (await mutate(db,async store=>{
     const actor=await titleActor(store,request,owner,env,origin,true);

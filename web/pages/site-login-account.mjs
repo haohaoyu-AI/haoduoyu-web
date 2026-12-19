@@ -34,13 +34,13 @@ function siteLoginAccountHtml(account) {
     `role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section>` +
     `<section class="card panel security-panel"><h2>Muse · 生活助理</h2>` +
     `<p>可读写待办（含未来）、碎碎念、日记、AI 日报和内容复盘。录音原声和转写只读。不能删除或管理账号和钥匙。</p>` +
-    `<p class="hint">历史日记只追加补记，需要另开 Drive 写入。改密码不会断开，随时可在「已连接」撤销。</p>` +
+    `<p class="hint">历史补记和归档更正需另开 Drive 写入，保留原文。改密码不会断开，随时可在「已连接」撤销。</p>` +
     (connectors.some(row => row.kind === "muse") ? `<p>已授权</p>` :
       `<form id="site-login-muse-form" method="post" action="/"><div class="form-field field-spaced">` +
       `<label for="muse-password">用当前密码确认身份</label><input type="password" autocomplete="current-password" ` +
       `class="input" id="muse-password" name="currentPassword" required></div>` +
-      `<p><label><input type="checkbox" name="confirm" value="Muse" required> 我同意将以上权限长期授予 Muse</label></p>` +
-      `<p class="form-message" role="alert"></p><button class="btn primary" type="submit">授权 Muse</button></form>`) +
+      `<p class="field-spaced"><label><input type="checkbox" name="confirm" value="Muse" required> 我同意将以上权限长期授予 Muse</label></p>` +
+      `<p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">授权 Muse</button></div></form>`) +
     `</section>` +
     `<section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` +
     (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) +
