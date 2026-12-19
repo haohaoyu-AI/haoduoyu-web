@@ -2,7 +2,6 @@ import {weekly,recordingDate} from './diary-weekly.mjs';
 import {enqueueDiary,dispatchDiary} from './diary-delivery.mjs';
 import {driveBinding,museGrant} from './muse.mjs';
 import {museWeek} from './muse-week.mjs';
-import {diaryDays} from './mcp-diary.mjs';
 import {addDiary} from './muse-diary.mjs';
 import {handleAiKeys} from './ai-keys.mjs';
 import {readArticleReconciliation} from './article-reconciliation.mjs';
@@ -387,8 +386,7 @@ async function handle(request,env,trace) {
     }
     const weeklyRoute=route==='/assistant/weekly'&&['GET','POST'].includes(method);
     const moveRoute=route==='/assistant/recording-date'&&method==='POST';
-    const daysRoute=route==='/assistant/days'&&method==='GET';
-    if(weeklyRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
+    if(weeklyRoute||moveRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
       route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
       let grant=museGrant(request);
       if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
@@ -401,14 +399,8 @@ async function handle(request,env,trace) {
         }
         grant={userId,session:admitted.session.hash,binding:driveBinding(env,userId)};
       }
-      // 按天读日记只给连接器里带「生活助理」范围的授权（网页自己有日记页）。
-      if(daysRoute) {
-        if(!grant.mcp)throw fail(404,'NOT_FOUND','接口不存在');
-        return diaryDays(db,request,env,grant);
-      }
       if(weeklyRoute||moveRoute) {
-        // 主人登录，或连接器里带「生活助理」范围的授权；助理钥匙（hdys_）照旧不行。
-        if(!grant.session&&!grant.mcp||moveRoute&&env.RECORDING_LIBRARY!=='1')throw fail(403,'FORBIDDEN','请由主人登录');
+        if(!grant.session||moveRoute&&env.RECORDING_LIBRARY!=='1')throw fail(403,'FORBIDDEN','请由主人登录');
         return weeklyRoute?weekly(db,request,grant):recordingDate(db,request,grant);
       }
       if(route==='/assistant/voice-summaries')return voiceSummaries(db,request,env,grant);

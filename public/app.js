@@ -17071,7 +17071,7 @@ function weekRow({ week: week2 }, item) {
   const end = shiftDate(week2, 6), sameYear = week2.slice(0, 4) === end.slice(0, 4);
   const title = week2.slice(0, 4) + "年" + djWeekDay(week2) + " – " + (sameYear ? "" : end.slice(0, 4) + "年") + djWeekDay(end);
   return `<button class="dj-day dj-week" data-dj="weekly" data-week="${e(week2)}" aria-label="周总结 ${e(title)}">
-    <span class="d"><b>周</b><small>${Number(week2.slice(5, 7))}月<br>第${Math.ceil(Number(week2.slice(8)) / 7)}周</small></span>
+    <span class="d"><b>周</b><small>${Number(end.slice(5, 7))}月<br>第${Math.ceil(Number(end.slice(8)) / 7)}周</small></span>
     <span class="c"><span class="t"><b>${e(title)}</b></span>
       ${item.preview ? `<span class="p">${e(item.preview)}</span>` : ""}
       <span class="dj-week-f">周总结 · ${djWeekDot(week2)} – ${djWeekDot(end)}</span></span></button>`;

@@ -24,39 +24,15 @@ const methods=new Map([
   ['PATCH',['todos/:id(?:/(?:note|text))?','unscheduled-todos/:id(?:/period)?',
     'ai-reports/:id',review+'/:id'].map(path)],
 ]);
-// 连接器（MCP）带「生活助理」范围的授权能走的接口，一条条列出来，没列的一律不开。规矩和上面的助理钥匙一样，
-// 另加周总结、改归属日期、按天读日记、删 AI 日报（mcp.mjs 先核是不是这把钥匙自己写的）。挪碎碎念（note-entries/:id/move）助理钥匙本来就有。
-// 不在里面的：改今天的打字稿（PUT diary-inputs）、改录音转写、原声文件、删除日记或录音。
-const life=new Map([
-  ['GET',['assistant/week','assistant/days','assistant/weekly','assistant/voice-summaries',
-    'diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','diary-inputs/[0-9]{4}-[0-9]{2}-[0-9]{2}','daily-scores',
-    'drive-archive/diaries(?:/[A-Za-z0-9_-]+)?','drive-archive/recordings(?:/[A-Za-z0-9_-]+)?','recordings(?:/:id)?','ai-reports'].map(path)],
-  ['POST',['assistant/weekly','assistant/recording-date','assistant/voice-summaries','assistant/diary-additions','assistant/diary-delivery','note-entries/:id/move'].map(path)],
-  ['PUT',['diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','ai-reports/:id'].map(path)],
-  ['PATCH',['ai-reports/:id'].map(path)],
-  ['DELETE',['ai-reports/:id'].map(path)],
-]);
-export const lifeRoute=(method,route)=>Boolean(life.get(method)?.some(rule=>rule.test(route)));
-function closed(request,route,env,open) {
+export function museRequest(request,route,env,key,info) {
   const url=new URL(request.url);
-  return env.LOGIN_REQUIRED!=='1'||url.origin!==env.SITE_ORIGIN||request.headers.has('cookie')||
-    request.headers.has('origin')||!open||
+  if(env.LOGIN_REQUIRED!=='1'||url.origin!==env.SITE_ORIGIN||request.headers.has('cookie')||
+    request.headers.has('origin')||!methods.get(request.method)?.some(rule=>rule.test(route))||
     url.searchParams.has('deleted')||url.searchParams.has('include_deleted')||
     (/^\/(?:drive-archive|diary-inputs|diary-titles)\//.test(route)&&env.DIARY_PAGE!=='1')||
     (route.startsWith('/assistant/')&&route!=='/assistant/me'&&env.DIARY_PAGE!=='1')||
     (route==='/daily-scores'&&env.DIARY_PAGE!=='1')||
-    (route.startsWith('/drive-archive/recordings')&&env.RECORDING_LIBRARY!=='1');
-}
-/** 只有 mcp.mjs 在核过连接器钥匙、范围和主人以后调用。请求是进程里新建的，外面发来的请求拿不到这个登记。 */
-export function lifeRequest(url,init,env,key,userId,binding) {
-  const request=new Request(url,init),route=new URL(url).pathname.slice('/api/v1'.length);
-  if(closed(request,route,env,lifeRoute(request.method,route)))throw fail(403,'FORBIDDEN','这个接口不对生活助理开放');
-  grants.set(request,Object.freeze({userId,expires:0,binding,id:key.id,name:key.name,permissions:key.permissionsJson,
-    method:request.method,route,mcp:true}));
-  return request;
-}
-export function museRequest(request,route,env,key,info) {
-  if(closed(request,route,env,methods.get(request.method)?.some(rule=>rule.test(route))))
+    (route.startsWith('/drive-archive/recordings')&&env.RECORDING_LIBRARY!=='1'))
     throw fail(403,'FORBIDDEN','助理未获此权限，请用独立服务请求');
   const headers=new Headers();
   for(const name of ['content-type','range','x-note-labels-version'])
