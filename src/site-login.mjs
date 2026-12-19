@@ -320,7 +320,7 @@ const ACCOUNT_ROUTES=new Set(['/auth/account','/auth/muse','/auth/sign-out','/au
 const REVOKE=/^\/auth\/connectors\/([0-9a-f-]{36})\/revoke$/;
 // 能读写网站的：AI 连接（MCP）、后台程序钥匙、以前在设置页建的老 API 凭证。
 const CONNECTOR=`(permissions_json LIKE '["mcp"%' OR permissions_json LIKE '["service:%' OR permissions_json LIKE '["read"%' OR permissions_json LIKE '["write"%')`;
-const connectorKind=permissions=>permissions.startsWith('["mcp"')?'ai':permissions.startsWith('["service:')?'service':'key';
+const connectorKind=permissions=>permissions.startsWith('["service:muse:')?'muse':permissions.startsWith('["mcp"')?'ai':permissions.startsWith('["service:')?'service':'key';
 export const accountRoute=route=>ACCOUNT_ROUTES.has(route)||REVOKE.test(route);
 export async function handleAccount(db,request,route,env,origin,admitted) {
   const session=admitted?.session;
