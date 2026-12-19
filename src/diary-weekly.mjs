@@ -21,6 +21,14 @@ export async function weekly(db,request,grant) {
       WHERE id>=? AND id<? GROUP BY entity_id ORDER BY entity_id DESC`,prefix,prefix+'~');
     return reply({items});
   }
+  // 日记列表一次取齐一段时间里各周的最新一版（from、to 是周一的范围，最多跨 366 天），不用每周问一次。
+  if(read&&(query.has('from')||query.has('to'))) {
+    const from=query.get('from'),to=query.get('to');
+    if(query.size!==2||!validDate(from)||!validDate(to)||from>to||shift(from,366)<to)throw invalid();
+    const rows=await storeFor(db).all(`SELECT detail_json FROM audit WHERE id IN
+      (SELECT MAX(id) FROM audit WHERE id>=? AND id<? GROUP BY entity_id) ORDER BY id DESC`,prefix+from+':',prefix+to+':~');
+    return reply({items:rows.map(row=>JSON.parse(row.detail_json))});
+  }
   const body=read?Object.fromEntries(query):await bodyFor(request);
   const {week,markdown,version}=body;
   if(!monday(week)||(read?query.size!==1:query.size||Object.keys(body).sort().join()!=='markdown,version,week'||
