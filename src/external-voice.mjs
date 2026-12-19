@@ -6,11 +6,11 @@ import {diaryActor} from './muse.mjs';
 import {visibleDiary} from './muse-week.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {validDate,inputRisks,sensitiveTypes} from '../shared/drive-archive.mjs';
-import {cleanSections,voiceKey,voiceParts} from '../shared/diary-voice.mjs';
+import {cleanSections,voiceKey,voiceParts,markdownSections,summaryMarkdown} from '../shared/diary-voice.mjs';
 import {saved,voiceMap} from './diary-voice.mjs';
 import {touchCatalog} from './diary-catalog.mjs';
 
-const bad=()=>fail(400,'INVALID_VOICE_SUMMARY','请核对日期、录音编号和小标题、要点格式');
+const bad=()=>fail(400,'INVALID_VOICE_SUMMARY','请核对日期、录音编号和总结格式，Markdown 最多 6000 字');
 const stale=()=>fail(409,'VOICE_CHANGED','原文或任务状态已变化，请刷新核对');
 const busy=()=>fail(409,'VOICE_CLAIMED','已有助理在整理，请稍后刷新');
 const reply=data=>Response.json({data},{headers:{'Cache-Control':'private, no-store'}});
@@ -28,9 +28,23 @@ function validate(value) {
       JSON.stringify(part.points)!==JSON.stringify(points))throw bad();
   }
   const text=sections.flatMap(part=>[part.title,...part.points]).join('\n');
+  checkText(text);
+  return sections;
+}
+function checkText(text) {
   if(inputRisks(text).length||sensitiveTypes(text).length||/<!--|\bhdys?_[a-f0-9]{64}/i.test(text))
     throw fail(400,'SENSITIVE_SUMMARY','总结可能含敏感信息，未保存，请核对');
+}
+function submission(body) {
+  if(!Object.hasOwn(body,'markdown'))return validate(body.sections);
+  const sections=markdownSections(body.markdown);
+  if(!sections)throw bad();
+  checkText(body.markdown);
   return sections;
+}
+function summaryFields(sections) {
+  const markdown=summaryMarkdown(sections);
+  return markdown===null?{sections}:{sections,markdown};
 }
 
 async function tasks(store,env,grant,date) {
@@ -104,14 +118,15 @@ export async function voiceSummaries(db,request,env,grant) {
     if(!id)return reply({date,items:entries.map(metadata)});
     const part=entries.find(p=>p.id===id);
     if(!part)throw stale();
-    return reply({...metadata(part),date,sections:part.sections??null,...(part.status==='mine'?{text:part.text}:{})});
+    return reply({...metadata(part),date,...summaryFields(part.sections??null),...(part.status==='mine'?{text:part.text}:{})});
   }
   const next=action==='next';
   if(next&&(query.size||Object.keys(body).sort().join(',')!=='action,date'))throw bad();
+  const payload=Object.hasOwn(body,'markdown')?'markdown':'sections';
   if(!next&&(query.size||!['claim','release','submit'].includes(action)||
-    Object.keys(body).sort().join(',')!==(action==='submit'?'action,date,id,sections':'action,date,id')||
+    Object.keys(body).sort().join(',')!==(action==='submit'?'action,date,id,'+payload:'action,date,id')||
     typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id)))throw bad();
-  const sections=action==='submit'?validate(body.sections):null;
+  const sections=action==='submit'?submission(body):null;
   const result=await mutate(db,async store=>{
     const entries=await tasks(store,env,grant,date);
     const part=next?(entries.find(p=>p.status==='mine')||entries.find(p=>p.status==='available')):entries.find(p=>p.id===body.id);
@@ -121,7 +136,7 @@ export async function voiceSummaries(db,request,env,grant) {
     const key=leaseKey(part.key),actor=diaryActor(grant);
     if(part.sections) {
       if(action==='submit'&&JSON.stringify(part.sections)===JSON.stringify(sections))
-        return {replayed:true,data:{id,date,status:'done',sections}};
+        return {replayed:true,data:{id,date,status:'done',...summaryFields(sections)}};
       throw fail(409,'VOICE_EXISTS','这段已有总结，请刷新核对，不会覆盖');
     }
     if(part.status==='busy')throw busy();
@@ -138,7 +153,7 @@ export async function voiceSummaries(db,request,env,grant) {
     store.expectChange();
     if(action==='release')return {actor,data:{id,date,status:'available'}};
     await writeSummary(store,part,sections,grant);
-    return {actor,data:{id,date,status:'done',sections}};
+    return {actor,data:{id,date,status:'done',...summaryFields(sections)}};
   });
   return reply(result.data);
 }

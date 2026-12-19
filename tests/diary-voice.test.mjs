@@ -42,19 +42,20 @@ test('录音段编号：重新断行、多了空格还是同一段；数字和�
   assert.equal(cleanSections('不是列表'),null);
 });
 
-test('日记页：对得上编号的录音段显示小标题和要点，原文折在「原文」里；对不上就照旧',()=>{
+test('日记页：对得上编号的录音段显示小标题和要点，原文折在「原文」里；对不上时仅保留折叠原文',()=>{
   const today='2026-12-17',date='2026-12-16',long=said('海边'),key=voiceKey(long);
   const body=diary(block('a'.repeat(8),'07:50',long),block('b'.repeat(8),'09:10','短的一句。'));
   const page=voices=>diaryDay({date,today},{entries:[{id:'x',title:'仿真',date,body,voices}],recordings:[],warnings:[]});
   const html=page({[key]:sections});
-  assert.match(html,/录音总结<\/span>[\s\S]*<div class="dj-sum"><h4>早上<\/h4><ul><li>去海边走了走<\/li><li>想起一件旧事<\/li><\/ul><\/div><details class="dj-orig" data-orig="[^"]+"><summary>录音原文<\/summary><div class="dj-orig-body"><p>海边第1件小事/);
+  assert.match(html,/录音总结<\/span>[\s\S]*<div class="dj-sum"><h4>早上<\/h4><ul><li>去海边走了走<\/li><li>想起一件旧事<\/li><\/ul><\/div>[\s\S]*?<details class="dj-orig" data-orig="[^"]+"><summary>录音原文<\/summary><div class="dj-orig-body"><p>海边第1件小事/);
   assert.equal(html.split('dj-sum').length,2,'短的那段和碎碎念照旧');
   assert.match(html,/<p>短的一句。<\/p>/);
   assert.match(html,/合成碎碎念一条/);
   assert.doesNotMatch(html,/得到大脑当天语音速记原文/);
   for (const voices of [undefined,{['x'+key]:sections},{[key]:[{title:'坏的'}]}]) {
     const plain=page(voices);
-    assert.doesNotMatch(plain,/dj-sum|dj-orig/);
+    assert.doesNotMatch(plain,/dj-sum/);
+    assert.equal(plain.match(/<details class="dj-orig"/g).length,2);
     assert.match(plain,/<p>海边第1件小事/);
   }
   // 网站里录、还没搬进 Drive 的：详情带的整理版编号要和现在的原文对得上，改过字就不显示。
@@ -269,4 +270,25 @@ test('日记和归档同文合并，其他语音独立领取，课堂排除，�
   assert.equal((await api(next,second)).data.id,a.data.id);
   assert.equal((await api({action:'submit',date,id:a.data.id,sections})).status,409);
   assert.equal(calls.length,0);
+});
+
+test('整篇 Markdown 总结走原有领取、复查、冲突与敏感内容筛查，重导不截断',async t=>{
+  const {api,post,get,second}=await external(t);
+  const date=beijingDay(Date.now()),long=said('小城'),body=diary(block('c'.repeat(8),'09:00',long));
+  const original=item('markdown',date,body);
+  await post({items:[original]});
+  const {id}= (await api({action:'next',date})).data;
+  const markdown='## **下午**\n\n| 甲 | 乙 |\n|---|---|\n| [蓝:湖水] | 书 |\n\n'+'一段长话。'.repeat(45);
+  const submit={action:'submit',date,id,markdown};
+  for(const bad of [' ','甲'.repeat(6001),'密码 123456',false,null,'<!-- 别保存 -->'])
+    assert.equal((await api({...submit,markdown:bad})).status,400);
+  assert.equal((await api({...submit,sections})).status,400);
+  assert.equal((await api(submit,second)).status,409);
+  for(let pass=0;pass<2;pass++)assert.equal((await api(submit)).data.markdown,markdown);
+  assert.equal((await api({...submit,markdown:'改写'})).status,409);
+  assert.equal((await api('date='+date+'&id='+id)).data.markdown,markdown);
+  await post({items:[item('markdown',date,body+'\n\n新内容',original.fingerprint)]});
+  const detail=(await get('diaries/texts?ids=markdown')).items[0];
+  assert.equal(detail.body,body+'\n\n新内容');
+  assert.equal(detail.voices[voiceKey(long)][0].points[0],markdown);
 });

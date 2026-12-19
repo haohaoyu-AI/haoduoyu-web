@@ -2166,3 +2166,46 @@ body.dj-picking { overflow:hidden; }
   .dj-when { font-size:21px; }
   .dj-seg p { font-size:17px; }
 }
+
+/* 同一套总结排版用于日记正文和查一周的保存回读。 */
+.dj-other-div { display:flex;align-items:center;gap:12px;color:var(--color-text-muted);font-size:13px;font-weight:500; }
+.dj-other-div::after { content:"";flex:1;border-top:1px solid var(--color-divider); }
+.dj-seg .dj-orig { margin-top:0; }
+.dj-read > .dj-notes-div { margin-top:0; }
+.dj-compact-orig .dj-seg-h { display:contents; }
+.dj-compact-orig .dj-seg-h time { float:left;line-height:34px;margin-right:14px; }
+.dj-compact-orig .dj-more-btn { float:right; }
+.dj-compact-orig .dj-orig-body { clear:both; }
+.dj-sum { min-width:0;max-width:100%;overflow-wrap:anywhere;color:var(--color-text);line-height:1.72; }
+.dj-sum strong { font-weight:750;color:inherit; }
+.dj-sum .dj-tone-red { color:#ac3537; }
+.dj-sum .dj-tone-orange { color:#a4470c; }
+.dj-sum .dj-tone-green { color:#217051; }
+.dj-sum .dj-tone-blue { color:#225f9f; }
+.dj-sum .dj-tone-purple { color:#7943a0; }
+:root[data-skin="night"] .dj-sum .dj-tone-red { color:#ff9c9a; }
+:root[data-skin="night"] .dj-sum .dj-tone-orange { color:#ffb377; }
+:root[data-skin="night"] .dj-sum .dj-tone-green { color:#86d9b1; }
+:root[data-skin="night"] .dj-sum .dj-tone-blue { color:#9ecaff; }
+:root[data-skin="night"] .dj-sum .dj-tone-purple { color:#d7b3ff; }
+.dj-sum a { color:inherit;text-decoration:underline;text-underline-offset:3px; }
+.dj-sum code { font-size:.91em;background:var(--color-surface-muted);padding:.1em .25em;border-radius:4px; }
+.dj-markdown { font-size:17px; }
+.dj-markdown :is(h1,h2,h3,h4,h5,h6) { margin:1.1em 0 .34em;color:var(--color-text);font-weight:680;font-size:1em;line-height:1.45; }
+.dj-markdown h1 { font-size:1.3em; }
+.dj-markdown h2 { font-size:1.15em; }
+.dj-markdown h3 { font-size:1.06em; }
+.dj-markdown :is(p,li) { white-space:normal;line-height:1.72;font-size:inherit;color:inherit; }
+.dj-markdown p { margin:0 0 .55em; }
+.dj-markdown :is(ul,ol) { padding-inline-start:1.35em;margin:.2em 0 .6em; }
+.dj-markdown li:has(>input[type="checkbox"]:first-child) { list-style:none; }
+.dj-markdown input[type="checkbox"] { width:1em;height:1em;display:inline-block;margin:0 .34em 0 -1.25em;vertical-align:middle; }
+.dj-markdown blockquote { border-inline-start:3px solid var(--color-divider-strong);padding-left:.8em;margin:.75em 0;color:var(--color-text-secondary); }
+.dj-markdown hr { margin:1em 0;border:0;border-top:1px solid var(--color-divider); }
+.dj-markdown pre { white-space:pre;overflow-x:auto;max-width:100%;padding:.65em;border:1px solid var(--color-divider);border-radius:9px; }
+.dj-markdown pre code { padding:0;background:none; }
+.dj-markdown table { display:block;overflow-x:auto;width:max-content;max-width:100%;border-collapse:collapse;margin:.65em 0;font-size:.94em; }
+.dj-markdown :is(th,td) { padding:.32em .62em;min-width:4em;border:1px solid var(--color-divider-strong); }
+.dj-markdown th { font-weight:650;background:var(--color-surface-muted); }
+.dj-markdown > :first-child { margin-top:0; }
+.dj-markdown > :last-child { margin-bottom:0; }
