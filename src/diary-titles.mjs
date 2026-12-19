@@ -140,6 +140,10 @@ export async function handleDiaryTitles(db,request,route,env,origin,revision) {
       if(JSON.parse(saved.response_json).version!==current.version)throw fail(409,'VERSION_CONFLICT','小标题已更新，请重新核对');
       return {replayed:true,response:json(current)};
     }
+    // 连接器（MCP）的生活助理只补空标题：这一天已经有小标题（谁写的都算）就不覆盖。放在事务里核，两边同时写也盖不掉。
+    // 网页上的主人和原有的助理钥匙（hdys_）不走这一条，行为不变。
+    if(actor.grant?.mcp&&current.title&&current.title!==title)
+      throw fail(409,'TITLE_EXISTS','这一天已经有小标题了，没有改动。生活助理只能给还没有小标题的日子补，已有的不覆盖；要改请主人自己在网站上改。');
     if(current.version!==input.version)throw fail(409,'VERSION_CONFLICT','小标题已在别处更新，请重新核对');
     if(current.title===title)return {replayed:true,response:json(current)};
     const time=new Date().toISOString(),version=current.version+1;

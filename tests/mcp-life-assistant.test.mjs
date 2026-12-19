@@ -32,8 +32,8 @@ async function setup(t) {
   assert.equal(login.status,200,login.text);
   const cookie=login.headers.get('set-cookie').split(';')[0];
   /** 走一遍真的 OAuth：同意页 → 授权码 → 令牌。 */
-  async function connect(label,settings=env) {
-    const verifier=randomBytes(32).toString('hex'),redirect='https://claude.ai/api/mcp/auth_callback';
+  async function connect(label,settings=env,redirect='https://claude.ai/api/mcp/auth_callback') {
+    const verifier=randomBytes(32).toString('hex');
     const challenge=createHash('sha256').update(verifier).digest('base64url');
     const approved=await call('/oauth/authorize',{method:'POST',cookie,headers:{Origin:app.origin},settings,form:{response_type:'code',client_id:'claude-1',
       redirect_uri:redirect,code_challenge:challenge,code_challenge_method:'S256',...(label?{label}:{})}});
@@ -83,8 +83,17 @@ test('以前的连接不会自动多出日记权限，新连接在同意页上�
   await seed(app,date);
   const consent=await app.call('/oauth/authorize?'+new URLSearchParams({response_type:'code',client_id:'claude-1',redirect_uri:'https://claude.ai/api/mcp/auth_callback',
     code_challenge:'a'.repeat(43),code_challenge_method:'S256'}));
-  assert.match(consent.text,/读你的日记、录音的文字和碎碎念/);
-  assert.match(consent.text,/不能删除或改写日记原文/);
+  // 同意页要把「生活助理」范围实际能做的事列全（和 18 个工具对得上），撤销的位置写对。
+  for(const line of [/日记正文/,/今天还没归档的打字稿/,/小标题和打分/,/站内录音的转写、得到大脑语音速记的原文/,/碎碎念、录音总结、周总结/,
+    /录音总结：领一段录音来写，交了以后不能再改/,/周总结：每改一次存成新的一版/,/只能给还没有小标题的那天补一个，已经有的不改/,/改记到开录那天或前一天/,
+    /把碎碎念挪到另一天/,/补记一段、更正归档日记的日期和篇名/,/原来的日记文件不动/,/只能撤回（永久删除）这个连接自己写的那几条/,
+    /不能删除、覆盖或改写日记原文、今天的打字稿、录音原文和转写，拿不到声音文件；不能删录音总结和周总结/,/「设置 → 安全」的已连接/])
+    assert.match(consent.text,line);
+  assert.doesNotMatch(consent.text,/设置 → 账号/);
+  // 没开登录的网站不签这个范围，同意页也不列。
+  const plain=await app.call('/oauth/authorize?'+new URLSearchParams({response_type:'code',client_id:'claude-1',redirect_uri:'https://claude.ai/api/mcp/auth_callback',
+    code_challenge:'a'.repeat(43),code_challenge_method:'S256'}),{settings:{...app.env,LOGIN_REQUIRED:'0'}});
+  assert.equal(plain.status,200);assert.doesNotMatch(plain.text,/生活助理|日记正文/);
   // 这次上线以前签发的令牌长这样：只有 mcp 和主人。
   const old='hdy_'+randomBytes(32).toString('hex');
   await app.db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
@@ -253,11 +262,32 @@ test('录音总结、周总结、改归属日期、小标题：沿用原有规�
   assert.match((await app.tool(first.token,'move_recording_date',{id:made.lesson,date:eve,version:1})).error,/找不到日记录音/);
   assert.equal((await app.db.prepare('SELECT transcript FROM matrix_recordings WHERE id=?').bind(made.recording).first()).transcript,made.loose);
 
-  // 小标题：能补能改，不能清空。
+  // 小标题：只补空的。已经有了（谁写的都算）就拒绝、说清楚、不改动；也不能清空。
+  const titleRow=day=>app.db.prepare('SELECT title,version FROM matrix_diary_titles WHERE user_id=? AND date=?').bind(app.owner,day).first();
   assert.equal((await app.tool(first.token,'set_diary_title',{date,title:'海边的一天',version:0})).version,1);
-  assert.match((await app.tool(second.token,'set_diary_title',{date,title:'盖掉',version:0})).error,/更新/);
+  assert.equal((await app.tool(first.token,'set_diary_title',{date,title:'海边的一天',version:1})).version,1,'同样的标题再交一次不算覆盖，也不涨版本');
+  for(const [token,version] of [[second.token,0],[second.token,1],[first.token,1],[first.token,7]]) {
+    const refused=await app.tool(token,'set_diary_title',{date,title:'盖掉',version});
+    assert.match(refused.error??'',/已经有小标题了，没有改动.*不覆盖/,JSON.stringify(refused));
+  }
+  // 通用的 api_request 本来就不让写小标题，绕不过去。
+  for(const title of ['盖掉',''])assert.match((await app.tool(second.token,'api_request',{method:'PUT',path:'/diary-titles/'+date,
+    body:{title,version:1,save_id:randomUUID()}})).error??'',/请由本人在网站手动保存/);
   assert.match((await app.tool(first.token,'set_diary_title',{date,title:'   ',version:1})).error,/text|清空/);
+  assert.deepEqual(await titleRow(date),{title:'海边的一天',version:1});
   assert.equal((await app.tool(first.token,'list_diary_week',{from:date,to:date})).days[0].day_title,'海边的一天');
+  // 主人手写的小标题：助理带着对的版本号也盖不掉。
+  const handDay=shift(date,-3),stamp=new Date().toISOString();
+  await app.db.prepare('INSERT INTO matrix_diary_titles(user_id,date,title,version,created_at,updated_at) VALUES(?,?,?,?,?,?)').bind(app.owner,handDay,'主人手写的标题',2,stamp,stamp).run();
+  assert.equal((await app.tool(first.token,'list_diary_week',{from:handDay,to:handDay})).days[0].title_version,2);
+  assert.match((await app.tool(first.token,'set_diary_title',{date:handDay,title:'助理想换的',version:2})).error??'',/已经有小标题了，没有改动/);
+  assert.deepEqual(await titleRow(handDay),{title:'主人手写的标题',version:2});
+  // 主人清空过的那天（版本大于 0、标题是空的）算空的，可以补；版本不对照旧不收。
+  const clearedDay=shift(date,-4);
+  await app.db.prepare('INSERT INTO matrix_diary_titles(user_id,date,title,version,created_at,updated_at) VALUES(?,?,?,?,?,?)').bind(app.owner,clearedDay,'',2,stamp,stamp).run();
+  assert.match((await app.tool(first.token,'set_diary_title',{date:clearedDay,title:'补上的',version:0})).error??'',/更新/);
+  assert.equal((await app.tool(first.token,'set_diary_title',{date:clearedDay,title:'补上的',version:2})).version,3);
+  assert.deepEqual(await titleRow(clearedDay),{title:'补上的',version:3});
   // 碎碎念改归属：换日期、换类，原文不动；版本不对不收。
   const note=day.items.find(item=>item.kind==='note'&&item.category==='life');
   assert.deepEqual(await app.tool(first.token,'move_note',{id:note.id,date:eve,category:'work',version:note.version}),{id:note.id,date:eve,category:'work',version:note.version+1});
@@ -303,4 +333,45 @@ test('AI 日报：只能撤回这个连接自己写的那条',async t=>{
   const left=(await app.db.prepare('SELECT id FROM matrix_ai_reports ORDER BY id').all()).results.map(row=>row.id);
   assert.deepEqual(left,[theirs.id,owners].sort());
   assert.equal(voiceKey('短'),'');
+});
+
+test('Muse 的回调地址：能注册、同意页写的是 Muse、走完授权拿到带生活助理范围的令牌并能调用工具',async t=>{
+  const app=await setup(t),date=shift(beijingDay(Date.now()),-1),muse='https://agent.meta.ai/api/hatch/oauth/callback';
+  await seed(app,date);
+  const registered=await app.call('/oauth/register',{method:'POST',body:{client_name:'Muse',redirect_uris:[muse]}});
+  assert.equal(registered.status,201,registered.text);assert.deepEqual(registered.json.redirect_uris,[muse]);
+  const query={response_type:'code',client_id:registered.json.client_id,redirect_uri:muse,code_challenge:'a'.repeat(43),code_challenge_method:'S256',state:'st'};
+  const consent=await app.call('/oauth/authorize?'+new URLSearchParams(query));
+  assert.equal(consent.status,200);assert.match(consent.text,/让 Muse 连接好多鱼工作台/);assert.match(consent.text,/placeholder="Muse 连接器"/);
+  assert.match(consent.headers.get('content-security-policy'),/form-action 'self'[^;]* https:\/\/agent\.meta\.ai[ ;]/);
+  // 没登录点同意：不发授权码，停在「需要先登录」。
+  const anonymous=await app.call('/oauth/authorize',{method:'POST',headers:{Origin:app.origin},form:query});
+  assert.equal(anonymous.status,200);assert.match(anonymous.text,/需要先登录/);
+  // 同意页和提交同意两处，相近的地址一律不收。
+  for(const near of [muse+'/',muse+'/x',muse+'?a=1',muse+'#f','http://agent.meta.ai/api/hatch/oauth/callback','https://evil.agent.meta.ai/api/hatch/oauth/callback']) {
+    assert.equal((await app.call('/oauth/authorize?'+new URLSearchParams({...query,redirect_uri:near}))).status,400,near);
+    assert.equal((await app.call('/oauth/authorize',{method:'POST',cookie:app.cookie,headers:{Origin:app.origin},form:{...query,redirect_uri:near}})).status,400,near);
+  }
+  assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_api_keys').first()).n,0,'被拒的没有留下任何授权记录');
+  // 主人登录后同意：带着授权码和 state 跳回 Muse 的那一个地址。
+  const verifier=randomBytes(32).toString('hex'),challenge=createHash('sha256').update(verifier).digest('base64url');
+  const approved=await app.call('/oauth/authorize',{method:'POST',cookie:app.cookie,headers:{Origin:app.origin},form:{...query,code_challenge:challenge}});
+  assert.equal(approved.status,302,approved.text);
+  const back=new URL(approved.headers.get('location')),code=back.searchParams.get('code');
+  assert.equal(back.origin+back.pathname,muse);assert.equal(back.searchParams.get('state'),'st');assert.match(code,/^[a-f0-9]{64}$/);
+  // 换令牌时回调地址对不上不给，也不把授权码用掉。
+  const exchange=redirect=>app.call('/oauth/token',{method:'POST',form:{grant_type:'authorization_code',code,code_verifier:verifier,redirect_uri:redirect}});
+  assert.equal((await exchange(muse+'/')).status,400);
+  assert.equal((await exchange('https://claude.ai/api/mcp/auth_callback')).status,400);
+  const issued=await exchange(muse);
+  assert.equal(issued.status,200,issued.text);
+  assert.equal((await exchange(muse)).status,400,'授权码只能用一次');
+  const token=issued.json.access_token,row=await app.db.prepare('SELECT name,permissions_json FROM matrix_api_keys WHERE token_hash=?').bind(digest(token)).first();
+  assert.equal(row.name,'Muse 连接器');
+  assert.deepEqual(JSON.parse(row.permissions_json),['mcp','owner:'+app.owner,'life:-']);
+  assert.equal((await app.tool(token,'list_diary_week',{from:date,to:date})).days[0].date,date);
+  assert.ok((await app.tool(token,'list_todos',{date})).items);
+  // 走 connect() 那条整路也一样，主人起的名字照用。
+  const named=await app.connect('我的 Muse',app.env,muse);
+  assert.equal(named.name,'我的 Muse');assert.ok(named.permissions.includes('life:-'));
 });
