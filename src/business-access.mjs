@@ -1,3 +1,4 @@
+import {museGrant} from './muse.mjs';
 // A public actor is attached only after the explicit business-route allowlist.
 // Private authentication/admin checks never consult this request-local context.
 import {authenticate, requireAdmin, requireCsrf, requireOrigin, fail} from './security.mjs';
@@ -13,6 +14,7 @@ export async function authenticateBusiness(store,request,permission='read') {
 export function requireBusinessUser(actor) {if(!actors.has(actor)) requireAdmin(actor);}
 export function requireBusinessCsrf(request,actor,origin) {
   if(!actors.has(actor)) return requireCsrf(request,actor,origin);
+  if(actor.grant&&actor.grant===museGrant(request))return;
   requireOrigin(request,origin);
   if(request.headers.get('X-Public-Business')!=='1') throw fail(403,'CSRF','公开写入需要同源业务请求');
 }

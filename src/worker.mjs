@@ -330,6 +330,7 @@ async function handle(request,env,trace) {
       if(route==='/auth/setup'&&method==='POST')return setUp(db,request,env,origin);
       admitted=await admit(db,request,route,env,origin);
       request=admitted.request;env=admitted.env;
+      if(admitted.service?.kind==='muse')trace.muse=true;
       if(admitted.cookie)trace.setCookie=admitted.cookie;
       if(accountRoute(route))return handleAccount(db,request,route,env,origin,admitted);
     }else if(route==='/auth/setup'&&method==='POST') {
@@ -517,7 +518,7 @@ export default {
     })) response.headers.set(key,value);
     if(response.status===500) logServerFailure(trace,caughtError,!didThrow);
     // 先看路径再碰数据库：隐私页这类静态页一次也不读 D1（claude-robots 测试守着）。手动补整理那两步不再顺手多整理。
-    if(response.ok&&typeof ctx?.waitUntil==='function'&&voiceTurn(request)&&!manualVoice.has(response)&&env.DB)
+    if(response.ok&&typeof ctx?.waitUntil==='function'&&!trace.muse&&voiceTurn(request)&&!manualVoice.has(response)&&env.DB)
       ctx.waitUntil(runVoiceQueue(env.DB,env).catch(()=>{}));
     return response;
   },

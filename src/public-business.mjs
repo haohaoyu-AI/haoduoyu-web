@@ -1,3 +1,4 @@
+import {museGrant} from './muse.mjs';
 import {authenticate,fail,requireOrigin} from './security.mjs';
 import {registerPublicBusiness} from './business-access.mjs';
 import {storeFor} from './storage.mjs';
@@ -47,7 +48,8 @@ async function boundedRequest(request) {
 export async function publicBusinessAccess(db,request,route,env,origin,{desktopTodoText=false}={}) {
   // Desktop text writes apply an atomic workspace precondition in their handler.
   // The ordinary public routes keep their existing authorization.
-  const guardedText=desktopTodoText && request.method==='PATCH' && /^\/todos\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/text$/.test(route);
+  const grant=museGrant(request);
+  const guardedText=(desktopTodoText||grant) && request.method==='PATCH' && /^\/todos\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/text$/.test(route);
   if(env.PUBLIC_BUSINESS_MODE!=='1'||!guardedText&&!publicBusinessRoute(route,request.method)) return null;
   // Preserve valid pre-existing identities and token scopes. Never silently
   // rebind another logged-in user's write to the anonymous workspace owner.
@@ -63,7 +65,7 @@ export async function publicBusinessAccess(db,request,route,env,origin,{desktopT
     }
   }
   const id=env.PUBLIC_BUSINESS_USER_ID;
-  if(env.verifiedLoginUserId&&env.verifiedLoginUserId!==id)
+  if(grant&&grant.userId!==id||env.verifiedLoginUserId&&env.verifiedLoginUserId!==id)
     throw fail(403,'FORBIDDEN','此登录身份无权查看该工作区');
   let scope;
   try {scope=JSON.parse(env.PUBLIC_BUSINESS_ACCOUNT_IDS);} catch {}
@@ -71,12 +73,12 @@ export async function publicBusinessAccess(db,request,route,env,origin,{desktopT
     scope.some(value=>typeof value!=='string'||!value||value.length>100)||new Set(scope).size!==scope.length)
     throw fail(503,'CONFIGURATION','公开业务的数据归属尚未确认');
   const write=request.method!=='GET';
-  if(write) {
+  if(write&&!grant) {
     requireOrigin(request,origin);
     if(request.headers.get('X-Public-Business')!=='1') throw fail(403,'CSRF','公开写入需要同源业务请求');
   }
   limitPublicBusiness(origin+':'+id,write);
-  if(write) request=await boundedRequest(request);
+  if(write&&!grant) request=await boundedRequest(request);
   if(!await db.prepare('SELECT id FROM matrix_users WHERE id=?').bind(id).first())
     throw fail(503,'CONFIGURATION','公开业务的数据归属尚未确认');
   const actorName='public:'+id;
@@ -91,7 +93,7 @@ export async function publicBusinessAccess(db,request,route,env,origin,{desktopT
     const found=(await db.prepare('SELECT id FROM matrix_accounts WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(scope)).all()).results;
     if(found.length!==scope.length) throw fail(503,'CONFIGURATION','公开业务账号范围尚未确认');
   }
-  const actor=Object.freeze({id,actor:actorName,kind:'public',scope:Object.freeze(scope),permissions:Object.freeze(['read','write'])});
+  const actor=Object.freeze({id,grant,actor:actorName,kind:'public',scope:Object.freeze(scope),permissions:Object.freeze(['read','write'])});
   registerPublicBusiness(request,actor);
   return {request,actor};
 }

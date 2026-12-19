@@ -13,12 +13,12 @@ async function setup(t,options) {
   const owner=(await app.db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
   const env={DB:app.db,SITE_ORIGIN:app.origin,LOGIN_REQUIRED:'1',DAILY_NOTES_OWNER_ID:owner,MEMOS_OWNER_ID:owner,PUBLIC_BUSINESS_USER_ID:owner,
     PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',RECORDING_LIBRARY:'1',DIARY_PAGE:'1',DRIVE_ARCHIVE_PRIVATE_READ:'1',DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex')};
-  async function call(path,{method='GET',body,headers={},cookie,token,settings=env}={}) {
+  async function call(path,{method='GET',body,headers={},cookie,token,settings=env,external=false}={}) {
     const h=new Headers(headers);
     if(body!==undefined)h.set('Content-Type','application/json');
     if(cookie)h.set('Cookie',cookie);
     if(token)h.set('Authorization','Bearer '+token);
-    if(method!=='GET'&&!h.has('Origin'))h.set('Origin',app.origin);
+    if(!external&&method!=='GET'&&!h.has('Origin'))h.set('Origin',app.origin);
     const response=await worker.fetch(new Request(app.origin+path,{method,headers:h,redirect:'manual',
       body:body===undefined?undefined:typeof body==='string'?body:JSON.stringify(body)}),settings);
     const text=await response.text();let json;
@@ -908,4 +908,75 @@ test('登录总闸下 MCP 只可按主人身份读写打分、读小标题，不
     }
   }
   assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_sessions WHERE expires_at<?").bind(new Date(Date.now()+86400000).toISOString()).first()).n,0);
+});
+
+async function reportRoundTrip(app,auth) {
+  const list='/api/v1/ai-reports',id=randomUUID(),url=list+'/'+id;
+  const send=(method,body)=>app.call(url,{...auth,method,body});
+  const read=async()=> (await app.call(list,auth)).data.items.find(row=>row.id===id);
+  assert.equal((await send('PUT',{author:'Muse',content:'合成日报'})).status,201);
+  assert.equal((await send('PUT',{author:'Muse',content:'合成日报'})).status,200);
+  assert.equal((await app.call(list,auth)).data.items.length,1);
+  const row=await read();
+  assert.equal(row.content,'合成日报');
+  const edit={content:'合成修订',save_id:randomUUID(),expected_hash:row.content_hash};
+  assert.equal((await send('PATCH',edit)).status,200);
+  assert.equal((await read()).content,edit.content);
+  assert.equal((await send('PATCH',{...edit,save_id:randomUUID()})).status,409);
+  if(auth.token)assert.equal((await send('DELETE',{})).status,403);
+}
+test('owner browser can submit and revise reports with the same-origin workspace header',async t=>{
+  const app=await setup(t),cookie=await app.signIn();
+  const path='/api/v1/ai-reports/'+randomUUID(),write={method:'PUT',body:{author:'Muse',content:'样例'}};
+  assert.equal((await app.call(path,{...write,headers:page})).status,401);
+  assert.equal((await app.call(path,{...write,cookie})).status,403);
+  assert.equal((await app.call(path,{...write,cookie,headers:{...page,Origin:'https://other.invalid'}})).status,403);
+  await reportRoundTrip(app,{cookie,headers:page});
+});
+
+test('Muse external connector requires owner consent, works without cookies or Origin and revokes separately',async t=>{
+  const app=await setup(t),cookie=await app.signIn(),issue='/api/v1/auth/muse';
+  const consent={method:'POST',cookie,headers:page,body:{currentPassword:PASSWORD,confirm:'Muse'}};
+  assert.equal((await app.call(issue,{...consent,cookie:null})).status,401);
+  for(const change of [{headers:{}},{body:{currentPassword:PASSWORD}},{body:{confirm:'Muse',currentPassword:'wrong'}}])
+    assert.equal((await app.call(issue,{...consent,...change})).status,403);
+  const issued=await app.call(issue,consent);
+  assert.equal(issued.status,201);
+  assert.equal(issued.headers.get('cache-control'),'no-store');
+  const token=issued.data.token,auth={token,external:true};
+  const account=await app.call('/api/v1/auth/account',{cookie}),id=account.data.connectors[0].id;
+  assert.ok(!account.text.includes(token));
+  assert.equal((await app.call(issue,consent)).status,409);
+  const call=(path,method='GET',body,opts={})=>app.call('/api/v1'+path,{...auth,method,body,...opts});
+  assert.equal((await call('/ai-reports','PUT',{}, {cookie})).status,403);
+  await reportRoundTrip(app,auth);
+  const date=new Date(Date.now()+28800000).toISOString().slice(0,10);
+  const future=randomUUID(),scheduled=randomUUID(),note=randomUUID(),review=randomUUID();
+  for(const [path,method,body] of [
+    ['/todos','POST',{id:scheduled,date,text:'合成待办'}],['/todos/'+scheduled+'/text','PATCH',{text:'修改',version:1}],
+    ['/unscheduled-todos','POST',{id:future,text:'未来'}],['/todos/'+future+'/note','PATCH',{note:'备注',version:1}],
+    ['/note-entries/'+note,'PUT',{date,category:'life',text:'碎碎念',save_id:randomUUID(),version:0}],
+    ['/diary-inputs/'+date,'PUT',{text:'合成日记',version:0,save_id:randomUUID()}],
+    ['/review/notes/'+review,'PUT',{account:'合成',note_date:date,kind:'insight',title:'复盘'}],
+    ['/todos'],['/unscheduled-todos'],['/note-entries/'+note],['/review/notes/'+review],
+    ['/diary-inputs/'+date],['/recordings'],['/drive-archive/diaries'],['/drive-archive/recordings']
+  ]) {
+    const result=await call(path,method,body);
+    assert.ok([200,201].includes(result.status),path+' '+result.status+' '+result.json?.error?.code);
+  }
+  for(const path of ['/auth/account','/auth/muse','/auth/change-password','/api-keys','/ai-keys','/audit','/backup','/restore',
+    '/drive-archive/sync-other','/review/ai/settings','/review/rules/'+review,'/memos','/recordings?deleted=1','/accounts',
+    '/recordings/'+note+'/transcript','/recordings/'+note+'/finish','/auth/connectors/'+id+'/revoke','/unknown']) {
+    for(const method of ['GET','POST','PUT'])assert.equal((await call(path,method)).status,403,path);
+  }
+  for(const url of ['/todos/'+scheduled,'/note-entries/'+note,'/recordings/'+note,'/review/notes/'+review])
+    assert.equal((await call(url,'DELETE')).status,403);
+  for(const settings of [{LOGIN_REQUIRED:'0'},{DAILY_NOTES_OWNER_ID:randomUUID()}])
+    assert.equal((await call('/ai-reports','GET',undefined,{settings:{...app.env,...settings}})).status,403);
+  assert.equal((await app.call('/api/v1/auth/change-password',{...consent,body:{currentPassword:PASSWORD,newPassword:randomUUID()}})).status,200);
+  assert.equal((await call('/ai-reports')).status,200);
+  assert.equal((await app.call('/api/v1/auth/connectors/'+id+'/revoke',{cookie,method:'POST',headers:page})).status,200);
+  assert.equal((await call('/ai-reports')).status,401);
+  assert.equal((await call('/ai-reports/'+randomUUID(),'PUT',{author:'Muse',content:'禁止写入'})).status,401);
+  assert.equal((await app.call('/api/v1/ai-reports',{cookie})).data.items.length,1);
 });
