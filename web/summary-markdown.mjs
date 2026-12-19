@@ -1,4 +1,4 @@
-import {Marked} from 'marked';
+import {Marked} from './vendor/marked.esm.js';
 import {e} from './core/dom.mjs';
 import {summaryMarkdown} from '../shared/diary-voice.mjs';
 

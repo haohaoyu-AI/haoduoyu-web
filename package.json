@@ -20,10 +20,9 @@
     "check:web": "node scripts/check-web.mjs"
   },
   "devDependencies": {
-    "drizzle-kit": "0.31.5",
-    "drizzle-orm": "0.44.7",
     "esbuild": "0.28.2",
-    "marked": "18.4.2",
-    "miniflare": "4.20260730.0"
+    "miniflare": "4.20260730.0",
+    "drizzle-orm": "0.44.7",
+    "drizzle-kit": "0.31.5"
   }
 }

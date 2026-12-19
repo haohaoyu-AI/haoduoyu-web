@@ -13816,7 +13816,7 @@ var init_note_label_pins = __esm({
   }
 });
 
-// node_modules/marked/lib/marked.esm.js
+// web/vendor/marked.esm.js
 function ne() {
   return { async: false, breaks: false, extensions: null, gfm: true, hooks: null, pedantic: false, renderer: null, silent: false, tokenizer: null, walkTokens: null };
 }
@@ -14125,7 +14125,7 @@ function An(...a3) {
 }
 var E, J, _e, Ve, O, Tt, wt, Pt, ce, yt, he, Ce, $e, de, Je, Ye, Qe, Ue, Le, St, Ae, _t, It, Ee, Ct, ze, $t, Me, Lt, Ke, et, At, Be, Et, zt, tt, Mt, Bt, Dt, qt, nt, Ht, W, re, se, jt, Nt, rt, Zt, vt, Wt, st, Ft, Gt, Qt, Ut, it, Kt, Xt, Vt, Jt, Yt, en, tn, nn, rn, sn, on, an, ln, un, pn, ot, ke, xe, cn, hn, dn, gn, fn, kn, xn, Xe, mn, bn, De, at, lt, Rn, qe, On, pe, ct, Ie, Tn, ge, ie, wn, dt, oe, L, _, j, F, I, B, In, Cn, $n, fe, ee, Tr, wr, Pr, yr, Sr, _r, Ir;
 var init_marked_esm = __esm({
-  "node_modules/marked/lib/marked.esm.js"() {
+  "web/vendor/marked.esm.js"() {
     E = ne();
     J = { exec: () => null };
     _e = ((a3 = "") => {
