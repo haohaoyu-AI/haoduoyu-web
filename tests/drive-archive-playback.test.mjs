@@ -314,7 +314,7 @@ test('Muse external bearer reads only approved Drive audio, cannot edit transcri
   const owner=(await db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
   const secret='hdys_'+randomBytes(32).toString('hex'),playId=crypto.randomUUID();
   await db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
-    .bind(crypto.randomUUID(),'test',hash(secret),'[]',JSON.stringify(['service:muse:'+owner]),new Date().toISOString()).run();
+    .bind(crypto.randomUUID(),'test',hash(secret),'[]',JSON.stringify(['service:assistant:'+owner+':0:-']),new Date().toISOString()).run();
   const approved={...item.audio[0],state:'approved',playId,approvedSha256:sha256,folders};
   await db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,title,drive_path,audio_json,visibility,fingerprint,transcript)
     VALUES(?,'recording','dedao',?,?,?,'public',?,?)`).bind(item.id,item.title,item.drive_path,JSON.stringify([approved]),item.fingerprint,item.transcript).run();

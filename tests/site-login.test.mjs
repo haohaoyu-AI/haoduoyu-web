@@ -935,10 +935,10 @@ test('owner browser can submit and revise reports with the same-origin workspace
 });
 
 test('Muse external connector requires owner consent, works without cookies or Origin and revokes separately',async t=>{
-  const app=await setup(t),cookie=await app.signIn(),issue='/api/v1/auth/muse';
-  const consent={method:'POST',cookie,headers:page,body:{currentPassword:PASSWORD,confirm:'Muse'}};
+  const app=await setup(t),cookie=await app.signIn(),issue='/api/v1/auth/assistants';
+  const consent={method:'POST',cookie,headers:page,body:{currentPassword:PASSWORD,confirm:'assistant',name:'Muse 1',term:'long',drive:false}};
   assert.equal((await app.call(issue,{...consent,cookie:null})).status,401);
-  for(const change of [{headers:{}},{body:{currentPassword:PASSWORD}},{body:{confirm:'Muse',currentPassword:'wrong'}}])
+  for(const change of [{headers:{}},{body:{currentPassword:PASSWORD}},{body:{confirm:'assistant',name:'Muse 1',term:'long',drive:false,currentPassword:'wrong'}}])
     assert.equal((await app.call(issue,{...consent,...change})).status,403);
   const issued=await app.call(issue,consent);
   assert.equal(issued.status,201);
@@ -970,7 +970,7 @@ test('Muse external connector requires owner consent, works without cookies or O
   assert.equal(moved.date,'2020-01-03');assert.equal(moved.category,'work');assert.equal(moved.text,'碎碎念');
   assert.equal((await call('/note-entries?date=2020-01-03&category=work')).data.entries[0].id,note);
   assert.equal((await call('/diary-titles/'+date)).data.title,'合成标题');
-  for(const path of ['/auth/account','/auth/muse','/auth/change-password','/api-keys','/ai-keys','/audit','/backup','/restore',
+  for(const path of ['/auth/account','/auth/assistants','/auth/change-password','/api-keys','/ai-keys','/audit','/backup','/restore',
     '/drive-archive/sync-other','/review/ai/settings','/review/rules/'+review,'/memos','/recordings?deleted=1','/accounts',
     '/recordings/'+note+'/transcript','/recordings/'+note+'/finish','/auth/connectors/'+id+'/revoke','/unknown']) {
     for(const method of ['GET','POST','PUT'])assert.equal((await call(path,method)).status,403,path);
@@ -991,10 +991,11 @@ test('Muse week, private Drive create-only retries and original-linked correctio
   const {inventory,materialize}=await import('../scripts/drive-archive-files.mjs');
   const {createHash}=await import('node:crypto');
   const {diaryDay}=await import('../web/pages/diary.mjs');
-  const app=await setup(t),key=await app.key(['service:muse:'+app.owner]),day='2020-01-02';
+  const app=await setup(t),cookie=await app.signIn(),day='2020-01-02';
+  let key=await app.key(['service:assistant:'+app.owner+':0:-']);
   const api=(path,body,settings=app.env)=>app.call('/api/v1'+path,{token:key.token,external:true,settings,
     method:body?'POST':'GET',body});
-  const save=body=>api('/muse/diary-additions',body);
+  const save=body=>api('/assistant/diary-additions',body);
   const input={date:day,text:'一篇合成补记',save_id:randomUUID()};
   assert.equal((await save(input)).status,503);
   const folder='demo_folder',config={owner:app.owner,folder,reader_email:'approved@example.invalid',client_id:'synthetic',client_secret:'synthetic',refresh_token:'synthetic'};
@@ -1002,6 +1003,11 @@ test('Muse week, private Drive create-only retries and original-linked correctio
   const reader={type:'user',role:'reader',emailAddress:config.reader_email};
   let seq=0,lose=true,shared=true,extra=[],nextPageToken;
   app.env.MUSE_DIARY_DRIVE=JSON.stringify(config);
+  assert.equal((await save(input)).json.error.code,'DRIVE_RECONSENT');
+  const consent={method:'POST',cookie,headers:page,body:{currentPassword:PASSWORD,confirm:'assistant',name:'Muse 1',term:'long',drive:true}};
+  const issued=await app.call('/api/v1/auth/assistants',consent);
+  assert.equal(issued.status,201);
+  key=issued.data;
   app.env.MUSE_DIARY_FETCH=async(url,opts)=>{
     const {pathname}=new URL(url);
     if(opts.redirect!=='manual')throw Error();
@@ -1055,7 +1061,7 @@ test('Muse week, private Drive create-only retries and original-linked correctio
   };
   const first=await sync('原文甲');
   const week=async()=>{
-    const result=await api('/muse/week?from=2020-01-01&to=2020-01-07');
+    const result=await api('/assistant/week?from=2020-01-01&to=2020-01-07');
     assert.equal(result.status,200);
     assert.equal(result.data.days.length,7);
     return result.data.days;
@@ -1063,6 +1069,12 @@ test('Muse week, private Drive create-only retries and original-linked correctio
   const days=await week();
   assert.equal(days[0].no_visible_diary,true);
   assert.equal(days[1].diaries.length,2);
+  assert.equal(days[1].diaries[0].id,'source');
+  await app.db.prepare("UPDATE matrix_drive_archive SET title='.note.pdf',score=8 WHERE id='source'").run();
+  const summary=(await week())[1];
+  assert.equal(summary.no_visible_title,true);
+  assert.equal(summary.score,8);
+  await app.db.prepare("UPDATE matrix_drive_archive SET title=?,score=NULL WHERE id='source'").bind(days[1].diaries[0].title).run();
   const entries=await Promise.all(days[1].diaries.map(async row=>(await api('/drive-archive/diaries/'+row.id)).data));
   const html=diaryDay({date:day,today:'2020-01-08'},{entries,recordings:[],warnings:[]});
   assert.match(html,/原文甲/);assert.match(html,/一篇合成补记/);
@@ -1078,5 +1090,109 @@ test('Muse week, private Drive create-only retries and original-linked correctio
   assert.equal(after[1].diaries.length,1);assert.equal(after[2].diaries[0].title,correction.title);
   const detail=(await api('/drive-archive/diaries/source')).data;
   assert.equal(detail.date,correction.date);assert.equal(detail.body,'原文乙');assert.equal(detail.title,correction.title);
-  assert.equal((await api('/muse/week?from=2020-01-01&to=2020-01-08')).status,400);
+  assert.equal((await api('/assistant/week?from=2020-01-01&to=2020-01-08')).status,400);
+});
+
+test('assistant grants share business access, bind attribution and guard concurrent writes, expiry and revocation',async t=>{
+  const app=await setup(t),cookie=await app.signIn(),names=['Muse 1','Muse 2','Cue','Claude Duet'],keys=[];
+  const call=(i,path,method='GET',body)=>app.call('/api/v1'+path,{external:true,token:keys[i],method,body});
+  const account=async()=> (await app.call('/api/v1/auth/account',{cookie})).data.connectors;
+  for(const [i,name] of names.entries()){
+    const term=i===0||i===3?'long':'day';
+    const issue=await app.call('/api/v1/auth/assistants',{method:'POST',cookie,headers:page,
+      body:{currentPassword:PASSWORD,confirm:'assistant',term,name,drive:false}});
+    assert.equal(issue.status,201);
+    keys.push(issue.data.token);
+    const me=(await call(i,'/assistant/me')).data;
+    assert.equal(me.name,name);assert.equal(!!me.expires_at,term==='day');
+    const path='/ai-reports/'+randomUUID(),body={author:names[(i+1)%4],content:'合成日报'};
+    const first=await call(i,path,'PUT',body);
+    assert.equal(first.status,201);
+    assert.equal(first.data.author,name);
+    assert.equal((await call(i,path,'PUT',body)).status,200);
+    assert.equal((await call(i,'/todos','POST',{id:randomUUID(),date:'2020-01-01',text:'示例'})).status,201);
+    assert.equal((await call(i,'/auth/account')).status,403);
+    assert.equal((await call(i,'/assistant/diary-additions','POST',{})).json.error.code,'DIARY_DRIVE_DISABLED');
+  }
+  assert.equal(new Set(keys).size,4);
+  const list=await account();
+  assert.ok(list.every(row=>row.kind==='assistant'&&row.last_used_at&&row.last_write?.route==='/todos'&&!row.drive));
+  const rows=(await call(0,'/ai-reports')).data.items;
+  assert.equal(rows.length,4);
+  const row=rows[0],path='/ai-reports/'+row.id;
+  const edits=await Promise.all([0,1].map(i=>call(i,path,'PATCH',{content:names[i],save_id:randomUUID(),expected_hash:row.content_hash})));
+  assert.deepEqual(edits.map(s=>s.status).sort(),[200,409]);
+  const writer=list.find(r=>r.name===names[edits.findIndex(s=>s.status===200)]);
+  assert.equal((await app.db.prepare("SELECT actor FROM matrix_audit WHERE action='ai-reports.revise' AND entity_id=?").bind(row.id).first()).actor,'key:'+writer.id);
+  assert.equal((await call(0,'/ai-reports')).data.items[0].author,row.author);
+  const second=list.find(r=>r.name===names[1]),third=list.find(r=>r.name===names[2]);
+  assert.equal((await app.call('/api/v1/auth/connectors/'+second.id+'/revoke',{cookie,method:'POST',headers:page})).status,200);
+  assert.equal((await call(1,'/todos')).status,401);
+  assert.equal((await call(2,'/todos')).status,200);
+  await app.db.prepare('UPDATE matrix_api_keys SET permissions_json=? WHERE id=?')
+    .bind(JSON.stringify(['service:assistant:'+app.owner+':1000000000000:-']),third.id).run();
+  assert.equal((await call(2,'/todos')).status,401);
+  assert.ok((await account()).find(row=>row.id===third.id).expired);
+  for(const i of [0,3])assert.equal((await call(i,'/todos')).status,200);
+});
+
+test('assistant review hides deleted details and commits owned tags with version and grant checks',async t=>{
+  const app=await setup(t),permissions=['service:assistant:'+app.owner+':0:-'],key=await app.key(permissions);
+  const call=(path,method='GET',body,settings=app.env)=>app.call('/api/v1/review/'+path,{external:true,token:key.token,method,body,settings});
+  const account='V字',day='2020-01-02',benchmark=randomUUID();
+  const resources=[
+    ['benchmark-accounts',benchmark,{account,platform:'sample',name:'样例'}],
+    ['benchmark-articles',randomUUID(),{benchmark_account_id:benchmark,title:'示例',url:'https://example.invalid/item'}],
+    ['notes',randomUUID(),{account,note_date:day,kind:'insight',title:'示例'}],
+    ['account-health',randomUUID(),{account,platform:'sample',observed_on:day}]
+  ];
+  for(const [name,id,value] of resources)assert.equal((await call(name+'/'+id,'PUT',value)).status,201,name);
+  for(const [name,id] of resources.reverse()){
+    await app.db.prepare('UPDATE matrix_review_'+name.replace('-','_')+' SET deleted_at=? WHERE id=?').bind(new Date().toISOString(),id).run();
+    assert.equal((await call(name+'/'+id)).status,404);
+    assert.equal((await call(name+'?include_deleted=1')).status,403);
+  }
+  const article=randomUUID(),time=new Date().toISOString();
+  await app.db.prepare('INSERT INTO matrix_review_articles(user_id,id,account,platform,title,published_at,applied_rule_ids_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
+    .bind(app.owner,article,account,'toutiao','示例',time,'[]',time,time).run();
+  const tag='ai/tags',read=async()=> (await call(tag)).data;
+  const before=await read(),body={account,tags:{[article]:{类型:'示例'}},expected_hash:before.content_hash};
+  assert.equal((await call(tag,'PUT',{...body,expected_hash:undefined})).status,409);
+  const results=await Promise.all([body,{...body,tags:{[article]:{类型:'合成'}}}].map(input=>call(tag,'PUT',input)));
+  assert.deepEqual(results.map(row=>row.status).sort(),[200,409]);
+  const saved=await read();
+  assert.deepEqual(saved.tags,results.find(row=>row.status===200).data.tags);
+  assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_audit WHERE action='review-ai.tags'").first()).n,0);
+  let revoked=false;
+  const DB={prepare:sql=>app.db.prepare(sql),async batch(statements){
+    if(!revoked&&statements.length>2){
+      revoked=true;
+      await app.db.prepare('UPDATE matrix_api_keys SET revoked_at=? WHERE id=?').bind(time,key.id).run();
+    }
+    return app.db.batch(statements);
+  }};
+  assert.equal((await call(tag,'PUT',{...body,expected_hash:saved.content_hash,tags:{[article]:{类型:'失败'}}},{...app.env,DB})).status,401);
+  assert.ok(revoked);
+  const stored=await app.db.prepare('SELECT response_json FROM matrix_idempotency WHERE actor=? AND key=?')
+    .bind('review-publication:'+app.owner,'review-tags:'+account).first();
+  assert.deepEqual(JSON.parse(stored.response_json).tags,saved.tags);
+});
+
+test('assistant browser week, title, note move, Drive configuration and same-origin gate use login only',async t=>{
+  const app=await setup(t),cookie=await app.signIn(),today=new Date(Date.now()+28800000).toISOString().slice(0,10);
+  const call=(path,method='GET',body,headers=page)=>app.call('/api/v1'+path,{cookie,method,body,headers});
+  const addition='/assistant/diary-additions',week='/assistant/week?from='+today+'&to='+today;
+  assert.equal((await app.call('/api/v1'+week)).status,401);
+  assert.equal((await call(addition,'POST',{},{})).status,403);
+  assert.equal((await call(addition,'POST',{},{...page,Origin:'https://example.invalid'})).status,403);
+  assert.equal((await call(addition,'POST',{})).json.error.code,'DIARY_DRIVE_DISABLED');
+  const title='/diary-titles/'+today,note='/note-entries/'+randomUUID();
+  assert.equal((await call(title,'PUT',{title:'合成标题',version:0,save_id:randomUUID()})).status,200);
+  assert.equal((await call(title)).data.title,'合成标题');
+  assert.ok((await call(note,'PUT',{category:'life',date:today,text:'核对分类',version:0,save_id:randomUUID()})).status<300);
+  assert.equal((await call(note+'/move','POST',{date:today,category:'work',version:1})).status,200);
+  const result=(await call(week)).data;
+  assert.equal(result.drive,false);assert.equal(result.days[0].work,1);assert.equal(result.days[0].life,0);
+  assert.equal(result.days[0].no_visible_title,false);
+  assert.equal((await call('/auth/account')).data.connectors.length,0);
 });

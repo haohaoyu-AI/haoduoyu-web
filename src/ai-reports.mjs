@@ -81,7 +81,7 @@ export async function handleAiReports(db,request,route,env,origin,initialRevisio
     })).response;
   }
   if(Object.keys(input).sort().join(',')!=='author,content')throw fail(400,'VALIDATION_ERROR','汇报字段无效');
-  const author=reportText(input.author,'author'),content=reportText(input.content,'content');
+  const author=reportText(preflightActor.grant?.name??input.author,'author'),content=reportText(input.content,'content');
   if(author.startsWith('一页纸'))throw fail(400,'VALIDATION_ERROR','一页纸已停用，不能作为普通汇报发布');
   return (await mutate(db,async store=>{
     const actor=await reportActor(store,request,owner,env,origin,true);
@@ -92,6 +92,7 @@ export async function handleAiReports(db,request,route,env,origin,initialRevisio
       if(existing.author!==author||existing.content!==content)throw fail(409,'IDEMPOTENCY_CONFLICT','汇报标识已用于其他内容');
       return {replayed:true,response:Response.json({data:existing})};
     }
+    if(actor.grant)store.audit('key:'+actor.grant.id,'ai-reports.create',id);
     const row={id,author,content,created_at:new Date().toISOString()};
     store.queue('INSERT INTO matrix_ai_reports(user_id,id,author,content,created_at) VALUES(?,?,?,?,?)',owner,id,author,content,row.created_at);
     return {actor,response:Response.json({data:row}, {status:201})};
@@ -139,7 +140,7 @@ async function reviseReport(db,request,owner,env,origin,id,input) {
     if(content!==row.content) {
       store.queue('UPDATE matrix_ai_reports SET content=? WHERE user_id=? AND id=? AND content=?',content,owner,id,row.content);
       store.expectChange();
-      store.audit(actor.actor,REVISE,id,{previous_content:row.content,previous_hash:input.expected_hash,content_hash:body.data.content_hash,
+      store.audit(actor.grant?'key:'+actor.grant.id:actor.actor,REVISE,id,{previous_content:row.content,previous_hash:input.expected_hash,content_hash:body.data.content_hash,
         save_id:input.save_id,...(input.replace?{replace:input.replace}:{})});
     }
     store.queue('INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)',

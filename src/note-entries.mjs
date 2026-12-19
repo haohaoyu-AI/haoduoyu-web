@@ -1,5 +1,5 @@
-import {museGrant} from './muse.mjs';
-import {bodyFor,digest,stable,fail} from './security.mjs';
+import {museGrant,diaryActor} from './muse.mjs';
+import {bodyFor,digest,stable,fail,requireOrigin} from './security.mjs';
 import {storeFor,consistentRead,mutate} from './storage.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {snapshotDate} from './business-snapshot.mjs';
@@ -181,8 +181,13 @@ async function writeEntry(db,request,route,owner,env,origin) {
 }
 // Keep the same entry and text. Legacy labels are valid only on life rows, so
 // carry their effective values into the v3 label set in the same transaction.
-async function moveNote(db,request,owner,id) {
-  const grant=museGrant(request);
+async function moveNote(db,request,owner,id,session,origin) {
+  let grant=museGrant(request);
+  if(!grant&&session) {
+    requireOrigin(request,origin);
+    if(request.headers.get('x-public-business')!=='1')throw fail(403,'CSRF','请从网站页面操作');
+    grant={userId:session.userId,session:session.hash};
+  }
   if(grant?.userId!==owner||new URL(request.url).search)throw fail(403,'FORBIDDEN','没有整理权限');
   const input=await bodyFor(request);
   if(Object.keys(input).sort().join(',')!=='category,date,version'||!Number.isSafeInteger(input.version)||
@@ -212,14 +217,14 @@ async function moveNote(db,request,owner,id) {
     store.queue(`UPDATE matrix_note_entries SET date=?,category=?,version=version+1,updated_at=?,change_seq=?
       WHERE user_id=? AND id=? AND version=? AND deleted_at IS NULL`,date,category,updated_at,change_seq,owner,id,row.version);
     store.expectChange();
-    store.audit('key:'+grant.id,'muse.note.move',id,{before:{date:row.date,category:row.category},date,category});
-    return {actor:{kind:'public',id:owner,grant},response:json({id,date,category,version:row.version+1})};
+    store.audit(grant.session?'user:'+owner:'key:'+grant.id,'note.move',id,{before:{date:row.date,category:row.category},date,category});
+    return {actor:diaryActor(grant),response:json({id,date,category,version:row.version+1})};
   })).response;
 }
-export async function handleNoteEntries(db,request,route,env,origin,initialRevision) {
+export async function handleNoteEntries(db,request,route,env,origin,initialRevision,session) {
   const owner=dailyNotesOwner(env);
   const move=/^\/note-entries\/([^/]+)\/move$/.exec(route);
-  if(move&&request.method==='POST'&&museGrant(request))return moveNote(db,request,owner,noteEntryId(move[1]));
+  if(move&&request.method==='POST'&&(museGrant(request)||session))return moveNote(db,request,owner,noteEntryId(move[1]),session,origin);
   if(route==='/note-entries/labels')return handleNoteLabels(db,request,owner,env,origin,initialRevision);
   if(route==='/note-entries/month')return handleNoteMonth(db,request,owner,initialRevision);
   if(route==='/note-entries/label-backfill')return handleLabelBackfill(db,request,owner,env,origin);

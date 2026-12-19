@@ -1,3 +1,4 @@
+import {openDiaryWeek} from './diary-week.mjs';
 import {api} from './core/api.mjs';
 import {$, e, icon} from './core/dom.mjs';
 import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
@@ -767,6 +768,9 @@ async function diaryAction(view,target,event) {
   if (dj === 'back') return showList(view,null,{restore:true});
   if (dj === 'play') return playDiary(view,target,event);
   if (dj === 'confirm' || dj === 'transcribe') return reviewVoice(view,target,dj === 'confirm');
+  if (dj === 'week') return openDiaryWeek(view.date || view.today, date => {
+    if (active(view)) void showDay(view,date);
+  });
   if (dj === 'pick') return openPicker(view);
   if (dj === 'unpick') return closePicker(view);
   if (dj === 'pickok' || dj === 'allmonths') {

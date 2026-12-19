@@ -1,3 +1,4 @@
+import {diaryActor} from './muse.mjs';
 import {fail,now} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
 import {diaryVersion,visibleDiary} from './muse-week.mjs';
@@ -38,7 +39,7 @@ export async function applyCorrection(db,env,grant,body,fileId) {
       ON CONFLICT(actor,key) DO UPDATE SET request_hash=excluded.request_hash,response_json=excluded.response_json,
       created_at=excluded.created_at`,actor,key(id),save_id,receipt,now());
     await touchCatalog(store,[id]);
-    return {actor:{kind:'public',id:grant.userId,grant}};
+    return {actor:diaryActor(grant)};
   });
 }
 

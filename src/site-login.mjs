@@ -3,7 +3,7 @@
 // 做法：这里先认人——主人的登录 cookie、后台程序的专用钥匙、录音搬运和日记小标题的签名、归档同步接口自己的密钥——认出来以后
 // 照旧按原来的「工作台」规矩往下走，后面各个接口一行不用改。浏览器的 cookie 核对完就摘掉（后面当工作台请求，和以前一样），
 // 只有老的管理员接口和自带 X-CSRF-Token 的请求（美服备份）留着 cookie。认不出来的一律 401 LOGIN_REQUIRED。
-import {museRequest} from './muse.mjs';
+import {museRequest,assistantInfo,driveBinding} from './muse.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {hashPassword,verifyPassword,validatePassword} from '../shared/auth.mjs';
 import {fail,digest,csrfFor,now,bodyFor,requireOrigin,sessionCookie,throttleLogin,recordLoginFailure} from './security.mjs';
@@ -99,7 +99,7 @@ function serviceKind(permissions) {
   return scope.slice(8);
 }
 async function lookupKey(db,token) {
-  return firstRows(db,[db.prepare('SELECT id,permissions_json,last_used_at FROM matrix_api_keys WHERE token_hash=? AND revoked_at IS NULL')
+  return firstRows(db,[db.prepare('SELECT id,name,permissions_json,last_used_at FROM matrix_api_keys WHERE token_hash=? AND revoked_at IS NULL')
     .bind(digest(token)),controlRead(db)]);
 }
 // 先核实原始建站记录唯一。即使关联的用户已不存在，这条记录也必须计入。
@@ -141,12 +141,14 @@ function verifiedOwner(results,env) {
 
 // 后台钥匙：只开自己那几个接口；核对完摘掉凭证，照旧按工作台处理。
 async function asService(db,request,route,key,state,kind,workspace) {
-  if(kind.startsWith('muse:')) {
+  if(kind.startsWith('assistant:')) {
+    const info=assistantInfo(kind);
+    if(!info||info.expires&&Date.now()>=info.expires)throw fail(401,'UNAUTHORIZED','助理授权已失效');
     const userId=await diaryOwner(db,workspace);
-    if(kind!=='muse:'+userId||state?.initialized!==1)throw fail(403,'FORBIDDEN','Muse 授权归属不符');
-    const clean=museRequest(request,route,workspace,key,userId);
+    if(info.userId!==userId||state?.initialized!==1)throw fail(403,'FORBIDDEN','助理授权归属不符');
+    const clean=museRequest(request,route,workspace,key,info);
     await touchKey(db,key);
-    return {request:clean,env:workspace,state,service:{id:key.id,kind:'muse',userId}};
+    return {request:clean,env:workspace,state,service:{id:key.id,kind:'assistant',userId}};
   }
   if(!Object.hasOwn(SERVICES,kind)||!SERVICES[kind](route,request.method))
     throw fail(403,'FORBIDDEN','这把钥匙不能用在这个接口');
@@ -316,11 +318,11 @@ export async function setUp(db,request,env,origin) {
 }
 
 // 设置页「账号与登录」用的几个接口，只给登录着的浏览器用。
-const ACCOUNT_ROUTES=new Set(['/auth/account','/auth/muse','/auth/sign-out','/auth/sign-out-everywhere','/auth/change-password']);
+const ACCOUNT_ROUTES=new Set(['/auth/account','/auth/assistants','/auth/sign-out','/auth/sign-out-everywhere','/auth/change-password']);
 const REVOKE=/^\/auth\/connectors\/([0-9a-f-]{36})\/revoke$/;
 // 能读写网站的：AI 连接（MCP）、后台程序钥匙、以前在设置页建的老 API 凭证。
 const CONNECTOR=`(permissions_json LIKE '["mcp"%' OR permissions_json LIKE '["service:%' OR permissions_json LIKE '["read"%' OR permissions_json LIKE '["write"%')`;
-const connectorKind=permissions=>permissions.startsWith('["service:muse:')?'muse':permissions.startsWith('["mcp"')?'ai':permissions.startsWith('["service:')?'service':'key';
+const connectorKind=permissions=>permissions.startsWith('["service:assistant:')?'assistant':permissions.startsWith('["mcp"')?'ai':permissions.startsWith('["service:')?'service':'key';
 export const accountRoute=route=>ACCOUNT_ROUTES.has(route)||REVOKE.test(route);
 export async function handleAccount(db,request,route,env,origin,admitted) {
   const session=admitted?.session;
@@ -329,34 +331,47 @@ export async function handleAccount(db,request,route,env,origin,admitted) {
   if(route==='/auth/account') {
     if(method!=='GET')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
     // 连接器调用时临时开的两分钟会话不算设备。
-    const [user,devices,keys]=await db.batch([
+    const binding=driveBinding(env,session.userId);
+    const [user,devices,keys,writes]=await db.batch([
       db.prepare('SELECT username FROM matrix_users WHERE id=?').bind(session.userId),
       db.prepare('SELECT count(*) AS n FROM matrix_sessions WHERE user_id=? AND expires_at>?').bind(session.userId,new Date(Date.now()+86400000).toISOString()),
       db.prepare(`SELECT id,name,permissions_json,created_at,last_used_at FROM matrix_api_keys WHERE revoked_at IS NULL AND ${CONNECTOR} ORDER BY created_at`),
+      db.prepare(`SELECT entity_id,created_at,detail_json FROM matrix_audit WHERE action='assistant.write' ORDER BY rowid DESC LIMIT 200`),
     ]);
-    return reply({username:user.results[0]?.username??'',devices:devices.results[0]?.n??0,
-      connectors:keys.results.map(row=>({id:row.id,name:row.name,kind:connectorKind(row.permissions_json),
-        created_at:row.created_at,last_used_at:row.last_used_at}))});
+    return reply({driveReady:binding!=='-',username:user.results[0]?.username??'',devices:devices.results[0]?.n??0,
+      connectors:keys.results.map(row=>{
+        const info=assistantInfo(keyPermissions(row)[0]?.slice?.(8)),last=writes.results.find(entry=>entry.entity_id===row.id);
+        return {id:row.id,name:row.name,kind:connectorKind(row.permissions_json),
+          created_at:row.created_at,last_used_at:row.last_used_at,
+          ...(info?{expires_at:info.expires?new Date(info.expires).toISOString():null,expired:!!info.expires&&info.expires<=Date.now(),
+            drive:binding!=='-'&&binding===info.binding,last_write:last?{at:last.created_at,...JSON.parse(last.detail_json)}:null}:{})};
+      })});
   }
   if(method!=='POST')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
   requireOrigin(request,origin);
   if(request.headers.get('x-public-business')!=='1')throw fail(403,'CSRF','请从网站页面操作');
-  if(route==='/auth/muse') {
+  if(route==='/auth/assistants') {
     const body=await bodyFor(request);
-    if(body.confirm!=='Muse'||session.userId!==await diaryOwner(db,env)||admitted.state?.initialized!==1||
+    const binding=driveBinding(env,session.userId);
+    if(body.confirm!=='assistant'||!['day','long'].includes(body.term)||body.drive!==(binding!=='-')||session.userId!==await diaryOwner(db,env)||admitted.state?.initialized!==1||
        new URL(request.url).origin!==origin||new URL(request.url).search)
       throw fail(403,'FORBIDDEN','请由主人确认授权');
     const user=await checkCurrentPassword(db,session.userId,body.currentPassword);
     const token='hdys_'+randomBytes(32).toString('hex'),id=randomUUID();
-    const scope=JSON.stringify(['service:muse:'+session.userId]);
+    const name=(typeof body.name==='string'?body.name.normalize('NFKC').trim():'')||'助理 '+id.slice(0,6);
+    if(!/^[\p{L}\p{M}\p{N} ._-]{1,32}$/u.test(name)||name.startsWith('一页纸')||/^hdys?_/i.test(name)||name===body.currentPassword)
+      throw fail(400,'INVALID_NAME','请使用 1 到 32 个字的助理名称');
+    const expires=body.term==='day'?Date.now()+86400000:0;
+    const scope=JSON.stringify(['service:assistant:'+session.userId+':'+expires+':'+binding]);
     return (await mutate(db,async store=>{
       const current=await store.get('SELECT password_hash FROM users WHERE id=?',session.userId);
       if(current?.password_hash!==user.password_hash)throw fail(409,'CONFLICT','请重新登录');
-      if(await store.get('SELECT id FROM api_keys WHERE permissions_json=? AND revoked_at IS NULL',scope))
-        throw fail(409,'ALREADY_CONNECTED','Muse 已连接，请先撤销原连接');
+      const others=await store.all('SELECT permissions_json FROM api_keys WHERE name=? COLLATE NOCASE AND revoked_at IS NULL',name);
+      if(others.some(row=>{const info=assistantInfo(keyPermissions(row)[0]?.slice?.(8));return !info?.expires||info.expires>Date.now();}))
+        throw fail(409,'ALREADY_CONNECTED','名称已使用，请换个名称或撤销原连接');
       store.queue('INSERT INTO api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)',
-        id,'Muse · 生活助理',digest(token),'[]',scope,now());
-      store.audit(actor,'api_key.muse_created',id);
+        id,name,digest(token),'[]',scope,now());
+      store.audit(actor,'api_key.assistant_created',id);
       return {actor:{kind:'session',id:session.userId,tokenHash:session.hash},
         response:reply({token},201,{'Cache-Control':'no-store'})};
     })).response;

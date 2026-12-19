@@ -1,4 +1,5 @@
-import {fail} from './security.mjs';
+import {driveId} from '../shared/drive-archive.mjs';
+import {digest,fail} from './security.mjs';
 
 // Only the login gate can register a request, after checking the owner-bound service key.
 // No browser session, synthetic Origin, CSRF header or permission inherited by a nested request.
@@ -9,7 +10,7 @@ const path=pattern=>new RegExp('^/'+pattern.replaceAll(':id',id)+'$');
 const review='review/(?:articles|snapshots|reports|benchmark-accounts|benchmark-articles|notes|account-health)';
 const methods=new Map([
   ['GET',[
-    'muse/week','diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','daily-scores','todos','unscheduled-todos(?:/:id)?','note-entries(?:/(?:dates|month|labels|:id))?',
+    'assistant/me','assistant/week','diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','daily-scores','todos','unscheduled-todos(?:/:id)?','note-entries(?:/(?:dates|month|labels|:id))?',
     'ai-reports','review/overview',review+'(?:/:id)?','review/ai/tags',
     'diary-inputs/[0-9]{4}-[0-9]{2}-[0-9]{2}',
     'drive-archive/diaries(?:/[A-Za-z0-9_-]+)?',
@@ -17,25 +18,47 @@ const methods=new Map([
     'recordings(?:/:id(?:/(?:segments/[0-9]+/)?audio)?)?',
   ].map(path)],
   ['POST',['note-entries/:id/move','todos','unscheduled-todos','unscheduled-todos/:id/(?:move|complete-today)',
-    'review/(?:drafts|publications|articles)','muse/diary-additions'].map(path)],
+    'review/(?:drafts|publications|articles)','assistant/diary-additions'].map(path)],
   ['PUT',['diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','note-entries/:id','ai-reports/:id',review+'/:id','review/ai/tags',
     'review/(?:snapshots|benchmark-articles):batch','diary-inputs/[0-9]{4}-[0-9]{2}-[0-9]{2}'].map(path)],
   ['PATCH',['todos/:id(?:/(?:note|text))?','unscheduled-todos/:id(?:/period)?',
     'ai-reports/:id',review+'/:id'].map(path)],
 ]);
-export function museRequest(request,route,env,key,userId) {
+export function museRequest(request,route,env,key,info) {
   const url=new URL(request.url);
   if(env.LOGIN_REQUIRED!=='1'||url.origin!==env.SITE_ORIGIN||request.headers.has('cookie')||
     request.headers.has('origin')||!methods.get(request.method)?.some(rule=>rule.test(route))||
     url.searchParams.has('deleted')||url.searchParams.has('include_deleted')||
-    (/^\/(?:drive-archive|diary-inputs|diary-titles|muse)\//.test(route)&&env.DIARY_PAGE!=='1')||
+    (/^\/(?:drive-archive|diary-inputs|diary-titles)\//.test(route)&&env.DIARY_PAGE!=='1')||
+    (route.startsWith('/assistant/')&&route!=='/assistant/me'&&env.DIARY_PAGE!=='1')||
     (route==='/daily-scores'&&env.DIARY_PAGE!=='1')||
     (route.startsWith('/drive-archive/recordings')&&env.RECORDING_LIBRARY!=='1'))
-    throw fail(403,'FORBIDDEN','Muse 未获此权限，请用独立服务请求');
+    throw fail(403,'FORBIDDEN','助理未获此权限，请用独立服务请求');
   const headers=new Headers();
   for(const name of ['content-type','range','x-note-labels-version'])
     if(request.headers.has(name))headers.set(name,request.headers.get(name));
   const clean=new Request(request,{headers});
-  grants.set(clean,Object.freeze({id:key.id,userId,permissions:key.permissions_json}));
+  grants.set(clean,Object.freeze({...info,id:key.id,name:key.name,permissions:key.permissions_json,method:request.method,route}));
   return clean;
 }
+
+export function assistantInfo(kind) {
+  const parsed=/^assistant:([a-f0-9-]{36}):(0|[1-9]\d{12}):(-|[a-f0-9]{64})$/.exec(kind);
+  return parsed && {userId:parsed[1],expires:Number(parsed[2]),binding:parsed[3]};
+}
+
+export function diaryDrive(env,owner) {
+  let config;
+  try {config=JSON.parse(env.MUSE_DIARY_DRIVE);} catch {}
+  if(env.DIARY_PAGE!=='1'||env.DRIVE_ARCHIVE_PRIVATE_READ!=='1'||!(env.DRIVE_ARCHIVE_SYNC_TOKEN?.length>=32)||
+    config?.owner!==owner||!['client_id','client_secret','refresh_token','folder'].every(
+      name=>typeof config[name]==='string'&&config[name].trim())||!driveId.test(config.folder)||
+      (config.reader_email!==undefined&&!/^[^@\s]+@[^@\s]+$/.test(config.reader_email)))return null;
+  return config;
+}
+export function driveBinding(env,owner) {
+  const config=diaryDrive(env,owner);
+  return config?digest(JSON.stringify([owner,config.folder,config.client_id,config.reader_email??null])):'-';
+}
+export const diaryActor=grant=>grant.session?
+  {kind:'session',id:grant.userId,tokenHash:grant.session}:{kind:'public',id:grant.userId,grant};

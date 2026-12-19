@@ -1,5 +1,6 @@
 import {fail,digest} from './security.mjs';
-import {museGrant} from './muse.mjs';
+import {diaryHeading} from '../shared/diary-text.mjs';
+import {driveBinding} from './muse.mjs';
 import {beijingDay} from './lib/time.mjs';
 import {validDate} from '../shared/drive-archive.mjs';
 import {recordingVisible} from './recording-links.mjs';
@@ -10,8 +11,8 @@ export const visibleDiary=env=>"kind='diary' AND visibility='public'"+
 
 // Seven complete calendar buckets, even when no visible data exists. Counts are
 // independent signals, not a claim that every source contains distinct events.
-export async function museWeek(db,request,env) {
-  const owner=museGrant(request)?.userId;
+export async function museWeek(db,request,env,grant) {
+  const owner=grant.userId;
   if(!owner||env.DRIVE_ARCHIVE_PRIVATE_READ!=='1'||!(env.DRIVE_ARCHIVE_SYNC_TOKEN?.length>=32)||
     env.RECORDING_LIBRARY!=='1')throw fail(403,'FORBIDDEN','无法完整读取日记与录音');
   const query=new URL(request.url).searchParams,from=query.get('from'),to=query.get('to');
@@ -23,8 +24,8 @@ export async function museWeek(db,request,env) {
     ' WHERE user_id=? AND date BETWEEN ? AND ? '+where).bind(owner,from,to);
   const legacy=table=>byOwner(table,'date',"AND deleted_at IS NULL AND text<>''");
   const [entries,titles,notes,life,work,todos,scores,recordings,archive,input]=(await db.batch([
-    db.prepare('SELECT id,date,title,fingerprint FROM matrix_drive_archive WHERE '+visibleDiary(env)+
-      ' AND date BETWEEN ? AND ? ORDER BY date,id LIMIT 501').bind(from,to),
+    db.prepare('SELECT id,date,title,score,fingerprint FROM matrix_drive_archive WHERE '+visibleDiary(env)+
+      ' AND date BETWEEN ? AND ? ORDER BY date,id DESC LIMIT 501').bind(from,to),
     byOwner('matrix_diary_titles','date,title,version'),
     byOwner('matrix_note_entries','date,category,count(*) AS n','AND deleted_at IS NULL GROUP BY date,category'),
     legacy('matrix_daily_notes'),legacy('matrix_daily_work_notes'),
@@ -40,15 +41,16 @@ export async function museWeek(db,request,env) {
   const days=[];
   for(let at=Date.parse(from);at<=Date.parse(to);at+=86400000) {
     const date=new Date(at).toISOString().slice(0,10),same=row=>row.date===date;
-    const diaries=entries.filter(same).map(row=>({id:row.id,title:row.title,expected_hash:diaryVersion(row)}));
+    const diaries=entries.filter(same).map(row=>({id:row.id,title:row.title,score:row.score,expected_hash:diaryVersion(row)}));
     const title=titles.find(same),hasInput=date===today&&input.length>0;
     const count=rows=>rows.find(same)?.n??0;
-    days.push({date,diaries,has_input:hasInput,day_title:title?.title??null,title_version:title?.version??0,
+    const heading=title?.title??diaryHeading(diaries[0]?.title);
+    days.push({date,diaries,has_input:hasInput,day_title:heading,title_version:title?.version??0,
       no_visible_diary:!diaries.length&&!hasInput,
-      no_visible_title:!(title?title.title:diaries.some(entry=>entry.title.trim())),
+      no_visible_title:!heading.trim(),
       life:count(notes.filter(r=>r.category==='life'))+Number(life.some(same)),
       work:count(notes.filter(r=>r.category==='work'))+Number(work.some(same)),
-      todos:count(todos),score:scores.find(same)?.score??null,recordings:count(recordings),archive_recordings:count(archive)});
+      todos:count(todos),score:scores.find(same)?.score??diaries[0]?.score??null,recordings:count(recordings),archive_recordings:count(archive)});
   }
-  return Response.json({data:{timezone:'Asia/Shanghai',days}});
+  return Response.json({data:{timezone:'Asia/Shanghai',drive:grant.binding!=='-'&&grant.binding===driveBinding(env,owner),days}});
 }
