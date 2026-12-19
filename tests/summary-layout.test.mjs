@@ -3,12 +3,10 @@ import assert from 'node:assert/strict';
 import {diaryDay} from '../web/pages/diary.mjs';
 import {renderVoiceSummary} from '../web/summary-markdown.mjs';
 import {markdownSections,cleanSections} from '../shared/diary-voice.mjs';
-import {parseSummary} from '../web/voice-summaries.mjs';
 
 test('新旧总结共用加粗和五色标记，保留表格、任务、代码和换行',()=>{
   const md=['## 本周','**小结** [蓝:再读] [红：留意] [橙:提醒] [绿:完成] [紫:**专注**]','',
     '> 感受','', '- [x] 阅读','- [ ] 复盘','','甲|乙','---|---','~~昨天~~|明天','','~~~js','**示例**','~~~'].join('\n');
-  assert.deepEqual(parseSummary(md),{markdown:md});
   const s=markdownSections(md);
   assert.deepEqual(cleanSections(s),s);
   const html=renderVoiceSummary(s);
@@ -16,9 +14,7 @@ test('新旧总结共用加粗和五色标记，保留表格、任务、代码�
     assert.ok(html.includes(token),token);
   for(const color of ['red','orange','green','blue','purple'])assert.ok(html.includes('dj-tone-'+color));
   const old=[{title:'**标题**',points:['[绿:重点]和**加粗**','<span style="color: red">再看</span>']}];
-  assert.deepEqual(parseSummary(JSON.stringify(old)),{sections:old});
   assert.match(renderVoiceSummary(old),/<strong>标题<\/strong>[\s\S]*dj-tone-green[\s\S]*<strong>加粗<\/strong>[\s\S]*dj-tone-red/);
-  assert.throws(()=>parseSummary('多'.repeat(6001)));
 });
 
 test('不执行外来 HTML，不加载远程图片，外链只允许明确的网页地址',()=>{

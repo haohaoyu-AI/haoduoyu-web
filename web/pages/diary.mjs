@@ -32,8 +32,7 @@ export function monthLabel(month) {
 export function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记" data-mode="list">
     <div class="dj-top"><button class="dj-when" data-dj="pick" aria-haspopup="dialog"><b></b>${down}</button>
-      <span class="dj-acts"><button class="dj-btn plain" type="button" data-dj="weekly">周总结</button>\
-<button class="dj-btn plain" type="button" data-dj="week">查一周</button><span class="dj-order"></span>
+      <span class="dj-acts"><span class="dj-order"></span>
       <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs('搜日记')}>${icon('search',20)}</button></span></div>
     <div class="dj-tools" hidden><label class="dj-search">${icon('search',18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
@@ -79,7 +78,21 @@ function dateCell(date, label) {
 }
 // 这天有录音（得到大脑的语音速记、网站录的日记录音）：标题后面一个小话筒，点进去能听。
 const djVoiceMark = `<i class="dj-mic" role="img" aria-label="有录音">${icon('mic',14)}</i>`;
+// 周总结（2026-12-20）：时间线里独立的一条，排在那一周周日的上面。日期那格写「周」和「12月第2周」（按周日算是这个月第几周），
+// 标题是这一周的起止日期，下面两三行开头，底下一行小字。没写的周不占位置。
+const djWeekDay = date => Number(date.slice(5,7)) + '月' + Number(date.slice(8)) + '日';
+const djWeekDot = date => date.slice(5,7) + '.' + date.slice(8);
+function weekRow({week}, item) {
+  const end = shiftDate(week,6), sameYear = week.slice(0,4) === end.slice(0,4);
+  const title = week.slice(0,4) + '年' + djWeekDay(week) + ' – ' + (sameYear ? '' : end.slice(0,4) + '年') + djWeekDay(end);
+  return `<button class="dj-day dj-week" data-dj="weekly" data-week="${e(week)}" aria-label="周总结 ${e(title)}">
+    <span class="d"><b>周</b><small>${Number(end.slice(5,7))}月<br>第${Math.ceil(Number(end.slice(8)) / 7)}周</small></span>
+    <span class="c"><span class="t"><b>${e(title)}</b></span>
+      ${item.preview ? `<span class="p">${e(item.preview)}</span>` : ''}
+      <span class="dj-week-f">周总结 · ${djWeekDot(week)} – ${djWeekDot(end)}</span></span></button>`;
+}
 function dayRow(item) {
+  if (item.weekly) return weekRow(item.weekly,item);
   if (!item.date) return hit(item,'');
   const title = item.title, score = item.score;
   const text = item.waiting ? '正在读…' : item.missing ? '还没存到手机里' : item.preview;
