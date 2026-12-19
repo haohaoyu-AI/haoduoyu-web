@@ -1,3 +1,5 @@
+import {museWeek} from './muse-week.mjs';
+import {addDiary} from './muse-diary.mjs';
 import {handleAiKeys} from './ai-keys.mjs';
 import {readArticleReconciliation} from './article-reconciliation.mjs';
 import {MCP_PATHS,handleMcp,internalDispatch} from './mcp.mjs';
@@ -372,6 +374,8 @@ async function handle(request,env,trace) {
     if(state?.initialized!==1) throw fail(503,'SETUP_REQUIRED',state?.initialized===2?'数据库恢复未完成，服务保持隔离':'请先完成管理员初始化');
     // Change marker for the pages' auto sync. Every save advances this one global number in the same batch,
     // so an unchanged number means nothing to re-read. Costs the single control-row read above.
+    if(route==='/muse/week')return museWeek(db,request,env);
+    if(route==='/muse/diary-additions')return addDiary(db,request,env);
     if(route==='/sync-marker'&&method==='GET') {
       if(env.PUBLIC_BUSINESS_MODE!=='1') await authenticate(storeFor(db),request);
       return json({revision:state.revision});

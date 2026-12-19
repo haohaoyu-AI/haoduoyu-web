@@ -956,6 +956,8 @@ test('Muse external connector requires owner consent, works without cookies or O
     ['/todos','POST',{id:scheduled,date,text:'合成待办'}],['/todos/'+scheduled+'/text','PATCH',{text:'修改',version:1}],
     ['/unscheduled-todos','POST',{id:future,text:'未来'}],['/todos/'+future+'/note','PATCH',{note:'备注',version:1}],
     ['/note-entries/'+note,'PUT',{date,category:'life',text:'碎碎念',save_id:randomUUID(),version:0}],
+    ['/note-entries/'+note+'/move','POST',{date:'2020-01-03',category:'work',version:1}],
+    ['/diary-titles/'+date,'PUT',{title:'合成标题',version:0,save_id:randomUUID()}],
     ['/diary-inputs/'+date,'PUT',{text:'合成日记',version:0,save_id:randomUUID()}],
     ['/review/notes/'+review,'PUT',{account:'合成',note_date:date,kind:'insight',title:'复盘'}],
     ['/todos'],['/unscheduled-todos'],['/note-entries/'+note],['/review/notes/'+review],
@@ -964,6 +966,10 @@ test('Muse external connector requires owner consent, works without cookies or O
     const result=await call(path,method,body);
     assert.ok([200,201].includes(result.status),path+' '+result.status+' '+result.json?.error?.code);
   }
+  const moved=(await call('/note-entries/'+note)).data;
+  assert.equal(moved.date,'2020-01-03');assert.equal(moved.category,'work');assert.equal(moved.text,'碎碎念');
+  assert.equal((await call('/note-entries?date=2020-01-03&category=work')).data.entries[0].id,note);
+  assert.equal((await call('/diary-titles/'+date)).data.title,'合成标题');
   for(const path of ['/auth/account','/auth/muse','/auth/change-password','/api-keys','/ai-keys','/audit','/backup','/restore',
     '/drive-archive/sync-other','/review/ai/settings','/review/rules/'+review,'/memos','/recordings?deleted=1','/accounts',
     '/recordings/'+note+'/transcript','/recordings/'+note+'/finish','/auth/connectors/'+id+'/revoke','/unknown']) {
@@ -979,4 +985,98 @@ test('Muse external connector requires owner consent, works without cookies or O
   assert.equal((await call('/ai-reports')).status,401);
   assert.equal((await call('/ai-reports/'+randomUUID(),'PUT',{author:'Muse',content:'禁止写入'})).status,401);
   assert.equal((await app.call('/api/v1/ai-reports',{cookie})).data.items.length,1);
+});
+
+test('Muse week, private Drive create-only retries and original-linked corrections survive reimport',async t=>{
+  const {inventory,materialize}=await import('../scripts/drive-archive-files.mjs');
+  const {createHash}=await import('node:crypto');
+  const {diaryDay}=await import('../web/pages/diary.mjs');
+  const app=await setup(t),key=await app.key(['service:muse:'+app.owner]),day='2020-01-02';
+  const api=(path,body,settings=app.env)=>app.call('/api/v1'+path,{token:key.token,external:true,settings,
+    method:body?'POST':'GET',body});
+  const save=body=>api('/muse/diary-additions',body);
+  const input={date:day,text:'一篇合成补记',save_id:randomUUID()};
+  assert.equal((await save(input)).status,503);
+  const folder='demo_folder',config={owner:app.owner,folder,reader_email:'approved@example.invalid',client_id:'synthetic',client_secret:'synthetic',refresh_token:'synthetic'};
+  const files=new Map(),flags={ownedByMe:true,shared:false,trashed:false},scope='https://www.googleapis.com/auth/drive.file';
+  const reader={type:'user',role:'reader',emailAddress:config.reader_email};
+  let seq=0,lose=true,shared=true,extra=[],nextPageToken;
+  app.env.MUSE_DIARY_DRIVE=JSON.stringify(config);
+  app.env.MUSE_DIARY_FETCH=async(url,opts)=>{
+    const {pathname}=new URL(url);
+    if(opts.redirect!=='manual')throw Error();
+    if(url==='https://oauth2.googleapis.com/token')return Response.json({access_token:randomUUID(),scope});
+    if(opts.method==='POST'&&pathname==='/upload/drive/v3/files') {
+      const parts=opts.body.split('\r\n'),meta=JSON.parse(parts[3]),content=parts[7];
+      if(meta.parents.length!==1||meta.parents[0]!==folder||!meta.id.startsWith('new-'))throw Error();
+      if(files.has(meta.id))return new Response(null,{status:409});
+      const item={...meta,...flags,sha256Checksum:digest(content)};
+      files.set(meta.id,{item,content});
+      if(lose){lose=false;throw Error();}
+      return Response.json(item);
+    }
+    if(opts.method)throw Error();
+    if(pathname.endsWith('/permissions'))return Response.json({nextPageToken,permissions:[
+      {type:'user',role:'owner',emailAddress:'owner@example.invalid'},...extra]});
+    if(pathname.endsWith('/generateIds'))return Response.json({ids:['new-'+(++seq)]});
+    if(pathname.endsWith('/'+folder))return Response.json({...flags,id:folder,shared,name:'日记',mimeType:'application/vnd.google-apps.folder'});
+    return Response.json(files.get(pathname.split('/').at(-1)).item);
+  };
+  assert.equal((await save(input)).status,503);
+  for(const wrong of [[{...reader,emailAddress:'other@example.invalid'}],[{...reader,role:'writer'}],
+    [reader,reader],[{...reader,type:'group'}],[{type:'anyone',role:'reader'}]]) {
+    extra=wrong;
+    assert.equal((await save(input)).status,503);
+  }
+  extra=[reader];nextPageToken='more';
+  assert.equal((await save(input)).status,503);
+  assert.equal(seq,0);
+  nextPageToken=undefined;
+  flags.shared=true;
+  for(const change of [{text:'密码：12345678'},{folder:'other'},{text:'<!-- diary-block -->'}])
+    assert.equal((await save({...input,...change})).status,400);
+  assert.equal((await save(input)).status,503);
+  assert.equal((await save(input)).status,200);
+  assert.equal((await save({...input,save_id:randomUUID()})).status,200);
+  assert.equal((await save({...input,text:'其他'})).status,409);
+  assert.equal(files.size,1);
+  const file=(ID,Name,content)=>{
+    const bytes=Buffer.from(content);
+    return {ID,Path:Name,Name,bytes,Size:bytes.length,Hashes:{md5:createHash('md5').update(bytes).digest('hex')}};
+  };
+  const sync=async(content,previous=null)=>{
+    const rows=[file('source',day+' 原稿.md',content),...[...files.values()].map(({item,content})=>file(item.id,item.name,content))];
+    const items=await Promise.all(inventory('obsidian',rows).map(entry=>materialize(entry,entry.id==='source'?previous:null,f=>f.bytes)));
+    assert.equal(items.length,2);
+    const result=await app.call('/api/v1/drive-archive/sync',{token:app.env.DRIVE_ARCHIVE_SYNC_TOKEN,method:'POST',
+      headers:{'X-Archive-Audio-Version':'2'},body:{items}});
+    assert.equal(result.status,200);
+    return items[0].fingerprint;
+  };
+  const first=await sync('原文甲');
+  const week=async()=>{
+    const result=await api('/muse/week?from=2020-01-01&to=2020-01-07');
+    assert.equal(result.status,200);
+    assert.equal(result.data.days.length,7);
+    return result.data.days;
+  };
+  const days=await week();
+  assert.equal(days[0].no_visible_diary,true);
+  assert.equal(days[1].diaries.length,2);
+  const entries=await Promise.all(days[1].diaries.map(async row=>(await api('/drive-archive/diaries/'+row.id)).data));
+  const html=diaryDay({date:day,today:'2020-01-08'},{entries,recordings:[],warnings:[]});
+  assert.match(html,/原文甲/);assert.match(html,/一篇合成补记/);
+  flags.shared=shared=false;extra=[];
+  const correction={source_id:'source',date:'2020-01-03',title:'合成标题',save_id:randomUUID(),
+    expected_hash:days[1].diaries.find(item=>item.id==='source').expected_hash};
+  assert.equal((await save(correction)).status,201);
+  assert.equal((await save(correction)).status,200);
+  assert.equal((await save({...correction,save_id:randomUUID()})).status,409);
+  assert.equal(files.size,2);
+  await sync('原文乙',first);
+  const after=await week();
+  assert.equal(after[1].diaries.length,1);assert.equal(after[2].diaries[0].title,correction.title);
+  const detail=(await api('/drive-archive/diaries/source')).data;
+  assert.equal(detail.date,correction.date);assert.equal(detail.body,'原文乙');assert.equal(detail.title,correction.title);
+  assert.equal((await api('/muse/week?from=2020-01-01&to=2020-01-08')).status,400);
 });
