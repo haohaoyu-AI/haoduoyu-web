@@ -15875,10 +15875,11 @@ async function openVoiceDays() {
   const mine2 = era, saved = await localCopies.get(djVoiceDaysKey);
   if (mine2 === era && !djVoiceDays && Array.isArray(saved?.days)) djVoiceDays = { at: Number(saved.at) || 0, days: new Map(saved.days) };
 }
-async function checkVoiceDays() {
+async function checkVoiceDays(force = false) {
+  if (force && djVoiceAsking) await djVoiceAsking;
   await openVoiceDays();
   const last2 = Math.max(djVoiceTried, djVoiceDays?.at || 0);
-  if (!allowed || djVoiceAsking || Date.now() - last2 < DJ_VOICE_DAYS_MS) return djVoiceAsking || false;
+  if (!allowed || djVoiceAsking || !force && Date.now() - last2 < DJ_VOICE_DAYS_MS) return djVoiceAsking || false;
   const mine2 = era, before = JSON.stringify([...djVoiceDays?.days || []]);
   djVoiceTried = Date.now();
   const job = djVoiceAsking = openRead("/drive-archive/recordings/days").then(async (data2) => {
@@ -17261,7 +17262,7 @@ function monthLabel(month) {
 function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记" data-mode="list">
     <div class="dj-top"><button class="dj-when" data-dj="pick" aria-haspopup="dialog"><b></b>${down}</button>
-      <span class="dj-acts"><button class="dj-btn plain" type="button" data-dj="week">查一周</button><span class="dj-order"></span>
+      <span class="dj-acts"><button class="dj-btn plain" type="button" data-dj="weekly">周总结</button><button class="dj-btn plain" type="button" data-dj="week">查一周</button><span class="dj-order"></span>
       <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs("搜日记")}>${icon("search", 20)}</button></span></div>
     <div class="dj-tools" hidden><label class="dj-search">${icon("search", 18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
@@ -17347,7 +17348,7 @@ function summaryRow(segment, label) {
 }
 function segmentHtml(segment, key, recordings2, label, originalId) {
   const plays = (segment.plays || []).map((index) => playButton(recordings2[index], index)).join("");
-  const menu2 = segment.meta?.length || segment.edit ? `<button class="dj-icon dj-more-btn" data-dj="seg" data-seg="${key}" ${tipAttrs("这一段")}>${dots}</button>` : "";
+  const menu2 = segment.meta?.length || segment.edit || segment.recordingIndex !== void 0 ? `<button class="dj-icon dj-more-btn" data-dj="seg" data-seg="${key}" ${tipAttrs("这一段")}>${dots}</button>` : "";
   const head = label || plays || menu2 ? `<div class="dj-seg-h">${label}${plays}${menu2}</div>` : "";
   const blocks = segment.blocks.map(blockHtml).join("");
   const body4 = originalId && blocks ? `<details class="dj-orig" data-orig="${e(originalId)}"><summary>录音原文</summary><div class="dj-orig-body">${blocks}</div></details>` : blocks;
@@ -17369,7 +17370,8 @@ function orderedDayBody(view4, data2, parts2) {
       else if (segment.blocks.some((b) => b.heading)) notes3 = false;
       const index = key++;
       if (voice) voiceCount++;
-      const label = segment.time ? `<time>${e(segment.time)}</time>` : voice ? `<time>第 ${voiceCount} 段</time>` : "";
+      const moved2 = data2.recordings?.[segment.voice ?? segment.recordingIndex]?.day_basis === "manual";
+      const label = (segment.time ? `<time>${e(segment.time)}</time>` : voice ? `<time>第 ${voiceCount} 段</time>` : "") + (moved2 ? '<small class="muted">已改期</small>' : "");
       if (segment.sum) rows2[0].push(summaryRow(segment, label));
       const id2 = voice && !segment.extra ? [view4.date, part.entry?.id, index, segment.sumKey || segment.voice].join(":") : "";
       rows2[voice ? 1 : notes3 ? 2 : 3].push(segmentHtml(segment, index, data2.recordings || [], label, id2));
@@ -17456,6 +17458,13 @@ function daySegments(data2, now) {
         const summary3 = item.voice_summary;
         if (!segment.sum && summary3?.key && voiceKey(item.transcript) === summary3.key) summed(segment, summary3.sections, summary3.key);
       }
+    }
+  });
+  recordings2.forEach((item, index) => {
+    if (item.mode !== "diary" || !item.transcript || item.id.startsWith("archive:") || voiceShown(item, entries, now)) return;
+    const segment = entrySegments.find((row) => segmentText(row).includes(item.transcript.trim()));
+    if (segment && segment.recordingIndex === void 0) {
+      segment.recordingIndex = index;
     }
   });
   const voices = [];
@@ -17581,6 +17590,141 @@ var init_diary = __esm({
     archiveText = (item) => item.id.startsWith("archive:") && Object.hasOwn(item, "transcript");
     writtenMemo = /* @__PURE__ */ new WeakMap();
     heading = (title, hint2 = "", extra = "") => `<div class="dj-h"><b>${e(title)}</b><small>${e(hint2)}</small>${extra}</div>`;
+  }
+});
+
+// web/diary-weekly.mjs
+function weeklyWireDate(field2) {
+  const update2 = () => {
+    field2.previousElementSibling.textContent = weeklyChinese(field2.value);
+  };
+  field2.oninput = field2.onchange = update2;
+  field2.onclick = () => {
+    try {
+      field2.showPicker?.();
+    } catch {
+    }
+  };
+  update2();
+  return update2;
+}
+async function openWeekly(week2 = "") {
+  const today2 = dailyNotesToday();
+  openModal(week2 ? weeklyRange(week2) : "周总结", '<div id="weekly">正在读取…</div>');
+  const box = document.querySelector("#weekly"), epoch = runtime.sessionEpoch;
+  const active6 = () => box.isConnected && epoch === runtime.sessionEpoch;
+  if (weeklyUnsavedEpoch !== epoch) {
+    weeklyUnsaved.clear();
+    weeklyUnsavedEpoch = epoch;
+  }
+  try {
+    let edit = function() {
+      box.innerHTML = `<form><textarea class="input" rows="12" aria-label="周总结" placeholder="写下这一周，支持 Markdown" required></textarea>
+        <p role="alert"></p><div class="form-actions"><button type="button" class="btn">取消</button><button class="btn primary">保存</button></div></form>`;
+      const field2 = box.querySelector("textarea"), save = box.querySelector(".primary");
+      const kept = weeklyUnsaved.get(week2);
+      field2.value = kept ? kept.text : data2.markdown;
+      if (kept && kept.version !== data2.version) box.querySelector("[role=alert]").textContent = "这是上次没存上的字。网站上已有更新的一版，核对后再保存。";
+      field2.oninput = () => weeklyUnsaved.set(week2, { version: data2.version, text: field2.value });
+      box.querySelector("button").onclick = () => {
+        weeklyUnsaved.delete(week2);
+        void openWeekly(data2.version ? week2 : "");
+      };
+      box.querySelector("form").onsubmit = async (event) => {
+        event.preventDefault();
+        if (!active6() || save.disabled) return;
+        save.disabled = field2.readOnly = true;
+        try {
+          const saved = await apiNetwork(weeklyPath, { method: "POST", body: { week: week2, markdown: field2.value, version: data2.version } });
+          weeklyUnsaved.delete(week2);
+          if (active6()) show(saved);
+        } catch (error2) {
+          if (active6()) box.querySelector("[role=alert]").textContent = error2.message;
+        } finally {
+          save.disabled = field2.readOnly = false;
+        }
+      };
+    }, show = function(row) {
+      Object.assign(data2, row);
+      box.innerHTML = renderVoiceSummary(markdownSections(data2.markdown)) + '<div class="form-actions"><button class="btn">往期</button><button class="btn primary">编辑</button></div>';
+      box.querySelector(".form-actions .btn").onclick = () => openWeekly();
+      box.querySelector(".primary").onclick = edit;
+    };
+    const data2 = await apiNetwork(weeklyPath + (week2 ? "?week=" + week2 : ""));
+    if (!active6()) return;
+    if (!week2) {
+      box.innerHTML = `<form class="form-actions">${weeklyDateField("选这一周的任一天", today2, today2)}
+        <button class="btn primary">查看或写总结</button></form>
+        <div class="dj-menu">${data2.items.map((row) => `<button class="dj-menu-item" data-week="${row.week}">${weeklyRange(row.week)}</button>`).join("")}</div>`;
+      weeklyWireDate(box.querySelector("input"));
+      box.querySelector("form").onsubmit = (event) => {
+        event.preventDefault();
+        void openWeekly(weeklyMonday(box.querySelector("input").value));
+      };
+      box.onclick = (event) => {
+        if (event.target.dataset.week) void openWeekly(event.target.dataset.week);
+      };
+      return;
+    }
+    if (data2.version && !weeklyUnsaved.has(week2)) show(data2);
+    else edit();
+  } catch (error2) {
+    if (active6()) box.textContent = error2.message;
+  }
+}
+function moveVoice(item, done3, written = false) {
+  const started = typeof item.started_at === "number" ? item.started_at : Date.parse(item.started_at);
+  if (!Number.isFinite(started)) return;
+  const recorded = new Date(started + 8 * 36e5).toISOString().slice(0, 10);
+  const epoch = runtime.sessionEpoch;
+  openModal("改归属日期", `<form id="move-voice">
+    <label class="form-field">归属日期${weeklyDateField("归属日期", item.business_day, recorded, shiftDate(recorded, -1))}</label>
+    <button type="button" class="btn small">选回录制当天 · ${weeklyChinese(recorded)}</button>
+    <p class="hint">只能记在录制当天或前一天。${written ? "这段已经写进这天的日记正文，改期后正文里那份不会搬走，两天都会看到。" : ""}</p>
+    <p role="alert"></p><div class="form-actions"><button class="btn primary">保存</button></div></form>`);
+  const form = document.querySelector("#move-voice"), field2 = form.querySelector("input"), save = form.querySelector(".primary");
+  const update2 = weeklyWireDate(field2);
+  form.querySelector("button").onclick = () => {
+    field2.value = recorded;
+    update2();
+  };
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (save.disabled || epoch !== runtime.sessionEpoch) return;
+    save.disabled = true;
+    try {
+      const { date: date2 } = await apiNetwork("/assistant/recording-date", { method: "POST", body: { id: item.id, version: item.version, date: field2.value } });
+      if (!form.isConnected || epoch !== runtime.sessionEpoch) return;
+      closeModal();
+      void checkVoiceDays(true).catch(() => {
+      });
+      done3(date2);
+    } catch (error2) {
+      form.querySelector("[role=alert]").textContent = error2.message;
+    } finally {
+      save.disabled = false;
+    }
+  };
+}
+var weeklyMonday, weeklyRange, weeklyPath, weeklyUnsaved, weeklyUnsavedEpoch, weeklyChinese, weeklyDateField;
+var init_diary_weekly = __esm({
+  "web/diary-weekly.mjs"() {
+    init_api();
+    init_daily_notes_state();
+    init_state();
+    init_dom();
+    init_modal();
+    init_diary_data();
+    init_diary_book();
+    init_summary_markdown();
+    init_diary_voice();
+    weeklyMonday = (date2) => shiftDate(date2, -((new Date(date2).getUTCDay() + 6) % 7));
+    weeklyRange = (week2) => week2 + " 至 " + shiftDate(week2, 6);
+    weeklyPath = "/assistant/weekly";
+    weeklyUnsaved = /* @__PURE__ */ new Map();
+    weeklyChinese = (date2) => date2 ? date2.replace("-", "年").replace("-", "月") + "日" : "请选择日期";
+    weeklyDateField = (label, value, max, min = "") => `<span class="input move-date"><span aria-hidden="true"></span>
+  <input aria-label="${label}" type="date" ${min ? `min="${e(min)}" ` : ""}max="${e(max)}" required value="${e(value)}"></span>`;
   }
 });
 
@@ -18342,11 +18486,20 @@ function menu(view4, title, rows2) {
 function segmentMenu(view4, key) {
   const segments = (view4.data.parts || []).flatMap((part) => part.segments), segment = segments[key];
   if (!segment) return;
-  const rows2 = segment.meta.map((note) => ({ note }));
+  const rows2 = (segment.meta || []).map((note) => ({ note }));
   if (segment.edit === "transcript") {
     const voice = view4.data.recordings[segment.voice];
     rows2.push({ label: "改字", icon: "edit", run: () => editVoice(view4, voice) });
   } else if (segment.edit === "type") rows2.push({ label: "改字", icon: "edit", run: () => editVoice(view4, null) });
+  const item = view4.data.recordings?.[segment.voice ?? segment.recordingIndex];
+  if (item?.mode === "diary" && item.started_at && !item.id.startsWith("archive:")) {
+    rows2.push({ label: "改归属日期", run: () => moveVoice(item, (date2) => {
+      if (active5(view4)) {
+        view4.todayData = null;
+        void showDay(view4, date2);
+      }
+    }, segment.voice === void 0) });
+  }
   menu(view4, segment.time || "这一段", rows2);
 }
 function dayMenu(view4) {
@@ -18392,6 +18545,7 @@ async function diaryAction(view4, target, event) {
   if (dj === "back") return showList(view4, null, { restore: true });
   if (dj === "play") return playDiary(view4, target, event);
   if (dj === "confirm" || dj === "transcribe") return reviewVoice(view4, target, dj === "confirm");
+  if (dj === "weekly") return openWeekly();
   if (dj === "week") return openDiaryWeek(view4.date || view4.today, (date3) => {
     if (active5(view4)) void showDay(view4, date3);
   });
@@ -18664,6 +18818,7 @@ var init_diary_controller = __esm({
     init_diary_segments2();
     init_diary_meta();
     init_diary();
+    init_diary_weekly();
     init_diary();
     todayKey = () => "diary/today/" + state.me?.recordingScope, PAGE = 50, offlineText = "没连上网站，先看手机里存的", FIRST_YEAR = 2016, ROW = 44;
     RECENT_MS = 6e4;

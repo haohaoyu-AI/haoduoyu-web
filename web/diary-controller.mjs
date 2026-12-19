@@ -22,6 +22,7 @@ import {diaryPreview} from './diary-segments.mjs';
 import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
   waiting, watchShown} from './diary-meta.mjs';
 import {diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
+import {openWeekly,moveVoice} from './diary-weekly.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay;
@@ -721,11 +722,17 @@ const driveHref = id => 'https://drive.google.com/file/d/' + encodeURIComponent(
 function segmentMenu(view, key) {
   const segments = (view.data.parts || []).flatMap(part => part.segments), segment = segments[key];
   if (!segment) return;
-  const rows = segment.meta.map(note => ({note}));
+  const rows = (segment.meta || []).map(note => ({note}));
   if (segment.edit === 'transcript') {
     const voice = view.data.recordings[segment.voice];
     rows.push({label:'改字', icon:'edit', run:() => editVoice(view, voice)});
   } else if (segment.edit === 'type') rows.push({label:'改字', icon:'edit', run:() => editVoice(view, null)});
+  const item = view.data.recordings?.[segment.voice ?? segment.recordingIndex];
+  if (item?.mode === 'diary' && item.started_at && !item.id.startsWith('archive:')) {
+    rows.push({label:'改归属日期', run:() => moveVoice(item,date => {
+      if (active(view)) { view.todayData = null; void showDay(view,date); }
+    }, segment.voice === undefined)});
+  }
   menu(view, segment.time || '这一段', rows);
 }
 function dayMenu(view) {
@@ -770,6 +777,7 @@ async function diaryAction(view,target,event) {
   if (dj === 'back') return showList(view,null,{restore:true});
   if (dj === 'play') return playDiary(view,target,event);
   if (dj === 'confirm' || dj === 'transcribe') return reviewVoice(view,target,dj === 'confirm');
+  if (dj === 'weekly') return openWeekly();
   if (dj === 'week') return openDiaryWeek(view.date || view.today, date => {
     if (active(view)) void showDay(view,date);
   });

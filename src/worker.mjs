@@ -1,3 +1,4 @@
+import {weekly,recordingDate} from './diary-weekly.mjs';
 import {enqueueDiary,dispatchDiary} from './diary-delivery.mjs';
 import {driveBinding,museGrant} from './muse.mjs';
 import {museWeek} from './muse-week.mjs';
@@ -383,7 +384,9 @@ async function handle(request,env,trace) {
       const {name,expires,binding,userId}=museGrant(request);
       return json({name,expires_at:expires?new Date(expires).toISOString():null,drive:binding!=='-'&&binding===driveBinding(env,userId)});
     }
-    if(route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
+    const weeklyRoute=route==='/assistant/weekly'&&['GET','POST'].includes(method);
+    const moveRoute=route==='/assistant/recording-date'&&method==='POST';
+    if(weeklyRoute||moveRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
       route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
       let grant=museGrant(request);
       if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
@@ -395,6 +398,10 @@ async function handle(request,env,trace) {
           if(request.headers.get('x-public-business')!=='1')throw fail(403,'CSRF','请从网站页面操作');
         }
         grant={userId,session:admitted.session.hash,binding:driveBinding(env,userId)};
+      }
+      if(weeklyRoute||moveRoute) {
+        if(!grant.session||moveRoute&&env.RECORDING_LIBRARY!=='1')throw fail(403,'FORBIDDEN','请由主人登录');
+        return weeklyRoute?weekly(db,request,grant):recordingDate(db,request,grant);
       }
       if(route==='/assistant/voice-summaries')return voiceSummaries(db,request,env,grant);
       if(route==='/assistant/diary-delivery')return enqueueDiary(db,request,env,grant);
