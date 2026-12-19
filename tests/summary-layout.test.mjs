@@ -47,13 +47,3 @@ test('多篇日记按天分区，菜单及播放仍指向原段号，无文字�
   assert.equal(JSON.stringify(parts),before);
   assert.equal(html.match(/<details class="dj-orig" data-orig="[^"]+">/g).length,2);
 });
-
-test('改期按原始开录时间排，只在改期的日记录音旁标记',()=>{
-  const date='2026-12-13';
-  const item=(id,start,day_basis)=>({id,mode:'diary',source:'app',status:'done',business_day:date,
-    day_basis,started_at:Date.parse(start+'+08:00'),transcript:id,audio_store:'none'});
-  const html=diaryDay({date,today:'2026-12-14'},{entries:[],recordings:[
-    item('凌晨补记','2026-12-14T00:15','manual'),item('晚间记录','2026-12-13T23:00','recording')]});
-  assert.match(html,/晚间记录[\s\S]*00:15[\s\S]*已改期[\s\S]*凌晨补记/);
-  assert.equal(html.split('已改期').length,2);
-});

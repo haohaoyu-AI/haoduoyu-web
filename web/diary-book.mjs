@@ -69,11 +69,10 @@ export async function openVoiceDays() {
   if (mine === era && !djVoiceDays && Array.isArray(saved?.days)) djVoiceDays = {at:Number(saved.at) || 0, days:new Map(saved.days)};
 }
 /** 过了 10 分钟就问网站一次；哪几天变了返回 true，没问到返回 false（不报错）。 */
-export async function checkVoiceDays(force=false) {
-  if(force && djVoiceAsking) await djVoiceAsking;
+export async function checkVoiceDays() {
   await openVoiceDays();
   const last = Math.max(djVoiceTried, djVoiceDays?.at || 0);
-  if (!allowed || djVoiceAsking || !force && Date.now() - last < DJ_VOICE_DAYS_MS) return djVoiceAsking || false;
+  if (!allowed || djVoiceAsking || Date.now() - last < DJ_VOICE_DAYS_MS) return djVoiceAsking || false;
   const mine = era, before = JSON.stringify([...djVoiceDays?.days || []]);
   djVoiceTried = Date.now();
   const job = djVoiceAsking = openRead('/drive-archive/recordings/days').then(async data => {
