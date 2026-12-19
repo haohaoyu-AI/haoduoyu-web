@@ -193,6 +193,9 @@ const TOOLS=[
     inputSchema:{type:'object',properties:{id:{type:'string'},date:{type:'string',description:'要记到的日期 YYYY-MM-DD'},version:{type:'integer'}},required:['id','date','version']}},
   {name:'set_diary_title',description:'补或改某一天日记的小标题（最多 40 字，不能有换行和 / \\ : * ? " < > |）。version 用 list_diary_week 里那天的 title_version（没有标题时是 0）。不能清空标题。只改显示的小标题，不动日记正文。',
     inputSchema:{type:'object',properties:{date:{type:'string'},title:{type:'string'},version:{type:'integer'}},required:['date','title','version']}},
+  {name:'move_note',description:'把一条碎碎念改到另一天、或在生活和工作之间换类（纠正记错的归属）。原文和自定义标签不变，编号不变。id 和 version 从 read_diary_day 的 note 项里拿；date 不能晚于今天。老式的整日记录（id 以 legacy- 开头）挪不了。',
+    inputSchema:{type:'object',properties:{id:{type:'string'},date:{type:'string',description:'要改到的日期 YYYY-MM-DD'},category:{type:'string',enum:['life','work']},
+      version:{type:'integer'}},required:['id','date','category','version']}},
   {name:'correct_diary_entry',description:'纠正一篇已归档日记记错的日期或篇名（记录归属）。source_id 和 expected_hash 从 list_diary_week 或 read_diary_day 的 diary 项里拿，date 和 title 填更正后的完整值。做法是在 Drive 里新建一份更正记录，原文件不动；只有网站开通了 Drive 补记才能用，没开通会明确报「未单独开通」。重试时带同一个 save_id。',
     inputSchema:{type:'object',properties:{source_id:{type:'string'},expected_hash:{type:'string'},date:{type:'string'},title:{type:'string'},
       save_id:{type:'string',description:'小写 UUID；重试同一次更正时沿用'}},required:['source_id','expected_hash','date','title']}},
@@ -327,6 +330,10 @@ async function callTool(name,args,dispatch) {
   if(name==='save_weekly_summary')return life(dispatch)('/assistant/weekly','POST',{week:monday(need(args.date,'date')),version:whole(args.version,'version'),markdown:str(args.markdown)});
   if(name==='move_recording_date')return life(dispatch)('/assistant/recording-date','POST',{id:String(args.id||''),date:need(args.date,'date'),version:whole(args.version,'version')});
   if(name==='set_diary_title')return life(dispatch)('/diary-titles/'+need(args.date,'date'),'PUT',{title:str(args.title),version:whole(args.version,'version'),save_id:randomUUID()});
+  if(name==='move_note') {
+    if(!UUID.test(String(args.id||'')))throw new Error('需要 id（碎碎念的编号）');
+    return life(dispatch)('/note-entries/'+args.id+'/move','POST',{date:need(args.date,'date'),category:args.category==='work'?'work':'life',version:whole(args.version,'version')});
+  }
   if(name==='correct_diary_entry')return life(dispatch)('/assistant/diary-additions','POST',{source_id:String(args.source_id||''),expected_hash:String(args.expected_hash||''),
     date:need(args.date,'date'),title:str(args.title),save_id:saveId(args.save_id)});
   if(name==='add_diary_addition')return life(dispatch)('/assistant/diary-additions','POST',{date:need(args.date,'date'),text:str(args.text),save_id:saveId(args.save_id)});
@@ -353,7 +360,7 @@ async function callTool(name,args,dispatch) {
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 /** 没有「生活助理」范围的授权（这次上线前建的连接都没有）：明确告诉它要重新连接，不悄悄放行。 */
 function life(dispatch) {
-  if(!dispatch.life)throw new Error('这个连接没有「生活助理」范围（日记、录音、周总结）。请主人在网站「设置 → 账号」撤销这个连接后重新连接一次，同意页上会列出新的范围。');
+  if(!dispatch.life)throw new Error('这个连接没有「生活助理」范围（日记、录音、周总结）。请主人在网站「设置 → 安全」的已连接里撤销这个连接，再重新连接一次，同意页上会列出新的范围。');
   return dispatch.life;
 }
 /** 带「生活助理」范围的调用：不借主人的登录会话，按这把连接器钥匙自己的身份走助理那一套接口（每次写入都重新核钥匙没被撤销）。 */

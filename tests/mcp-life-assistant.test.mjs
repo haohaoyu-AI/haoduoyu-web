@@ -92,7 +92,7 @@ test('以前的连接不会自动多出日记权限，新连接在同意页上�
   assert.ok((await app.tool(old,'list_todos',{date})).items,'原有工具照旧');
   for(const [name,args] of [['read_diary_day',{date}],['read_diary_week',{date}],['list_diary_week',{date}],['list_voice_summaries',{date}],
     ['claim_voice_summary',{date}],['list_weekly_summaries',{}],['get_weekly_summary',{date}],['save_weekly_summary',{date,version:0,markdown:'x'}],
-    ['move_recording_date',{id:randomUUID(),date,version:1}],['set_diary_title',{date,title:'x',version:0}],['write_ai_report',{content:'x'}],
+    ['move_recording_date',{id:randomUUID(),date,version:1}],['move_note',{id:randomUUID(),date,category:'life',version:1}],['set_diary_title',{date,title:'x',version:0}],['write_ai_report',{content:'x'}],
     ]) {
     const reply=await app.tool(old,name,args);
     assert.match(reply.error??'',/重新连接/,name+' '+JSON.stringify(reply).slice(0,200));
@@ -258,6 +258,12 @@ test('录音总结、周总结、改归属日期、小标题：沿用原有规�
   assert.match((await app.tool(second.token,'set_diary_title',{date,title:'盖掉',version:0})).error,/更新/);
   assert.match((await app.tool(first.token,'set_diary_title',{date,title:'   ',version:1})).error,/text|清空/);
   assert.equal((await app.tool(first.token,'list_diary_week',{from:date,to:date})).days[0].day_title,'海边的一天');
+  // 碎碎念改归属：换日期、换类，原文不动；版本不对不收。
+  const note=day.items.find(item=>item.kind==='note'&&item.category==='life');
+  assert.deepEqual(await app.tool(first.token,'move_note',{id:note.id,date:eve,category:'work',version:note.version}),{id:note.id,date:eve,category:'work',version:note.version+1});
+  assert.match((await app.tool(second.token,'move_note',{id:note.id,date,category:'life',version:note.version})).error,/重新读取/);
+  assert.match((await app.tool(first.token,'move_note',{id:note.id,date:shift(today,1),category:'life',version:note.version+1})).error,/核对|日期/);
+  assert.deepEqual(await app.db.prepare('SELECT date,category,text FROM matrix_note_entries WHERE id=?').bind(note.id).first(),{date:eve,category:'work',text:'合成碎碎念甲'});
   // 归档更正要另开通 Drive 补记，没开通时明确说没保存。
   assert.match((await app.tool(first.token,'correct_diary_entry',{source_id:'diary1',expected_hash:'a'.repeat(64),date,title:'更正'})).error,/未单独开通/);
   assert.match((await app.tool(first.token,'add_diary_addition',{date,text:'补一段'})).error,/未单独开通/);
