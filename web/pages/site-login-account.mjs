@@ -1,7 +1,7 @@
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-length.mjs";
 // 设置 → 安全（网站要登录以后，2026-12-17）：用户名、退出、退出所有设备、改密码，
 // 还有能读写网站的 AI 连接和后台程序，不认识的可以撤销。
-import { api, apiNetwork } from "../core/api.mjs";
+import { api } from "../core/api.mjs";
 import { e, icon } from "../core/dom.mjs";
 import { time } from "../core/format.mjs";
 import { runtime } from "../core/state.mjs";
@@ -9,7 +9,7 @@ import { formEnd } from "../ui/components.mjs";
 import { closeModal, openModal } from "../ui/modal.mjs";
 import { toast } from "../ui/toast.mjs";
 
-const siteLoginKinds = { muse: "生活助理", ai: "AI 连接", service: "后台程序", key: "老 API 凭证" };
+const siteLoginKinds = { ai: "AI 连接", service: "后台程序", key: "老 API 凭证" };
 function siteLoginConnectorRow(row) {
   const used = row.last_used_at ? `最近用过 ${e(time(row.last_used_at))}` : "还没用过";
   return `<li class="site-login-connector"><div><strong>${e(row.name)}</strong><div class="cell-sub">${e(siteLoginKinds[row.kind] || "")} · ` +
@@ -32,16 +32,6 @@ function siteLoginAccountHtml(account) {
     `id="site-login-confirm" name="confirmPassword" autocomplete="new-password" ` +
     `minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" ` +
     `role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section>` +
-    `<section class="card panel security-panel"><h2>Muse · 生活助理</h2>` +
-    `<p>可读写待办（含未来）、碎碎念、日记、AI 日报和内容复盘。录音原声和转写只读。不能删除或管理账号和钥匙。</p>` +
-    `<p class="hint">历史补记和归档更正需另开 Drive 写入，保留原文。改密码不会断开，随时可在「已连接」撤销。</p>` +
-    (connectors.some(row => row.kind === "muse") ? `<p>已授权</p>` :
-      `<form id="site-login-muse-form" method="post" action="/"><div class="form-field field-spaced">` +
-      `<label for="muse-password">用当前密码确认身份</label><input type="password" autocomplete="current-password" ` +
-      `class="input" id="muse-password" name="currentPassword" required></div>` +
-      `<p class="field-spaced"><label><input type="checkbox" name="confirm" value="Muse" required> 我同意将以上权限长期授予 Muse</label></p>` +
-      `<p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">授权 Muse</button></div></form>`) +
-    `</section>` +
     `<section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` +
     (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) +
     `</section>`;
@@ -73,38 +63,6 @@ async function siteLoginRevokeSubmit({ form }) {
   toast("已撤销。");
   runtime.loginRefresh?.();
 }
-async function siteLoginMuseSubmit({ form, data }) {
-  if (!navigator.clipboard?.writeText) throw new Error("请在支持安全复制的浏览器中打开网站");
-  const epoch = runtime.sessionEpoch;
-  const { token } = await apiNetwork("/auth/muse", { method: "POST", redirect: "error", cache: "no-store",
-    body: { currentPassword: data.currentPassword, confirm: data.confirm } });
-  form.reset();
-  if (epoch !== runtime.sessionEpoch || !form.isConnected) return;
-  openModal("Muse 已授权", `<p>请先打开 Muse 的安全凭据输入框。关闭剪贴板同步和历史记录，再复制并直接粘贴。不要发到聊天里。</p>` +
-    `<p class="hint">两分钟内可复制一次。关闭后无法再取，请在「已连接」撤销后重新授权。</p>` +
-    `<p role="status" id="muse-status"></p><button class="btn primary" type="button" id="muse-copy">复制一次</button>`);
-  const button = document.getElementById("muse-copy"), status = document.getElementById("muse-status");
-  const expires = Date.now() + 120000;
-  const end = message => {
-    button.disabled = true;
-    button.onclick = null;
-    status.textContent = message;
-  };
-  const timer = setTimeout(() => end("复制已过期"), 120000);
-  button.onclick = async () => {
-    if (epoch !== runtime.sessionEpoch || Date.now() >= expires) return end("复制已过期");
-    button.disabled = true;
-    try {
-      await navigator.clipboard.writeText(token);
-      clearTimeout(timer);
-      end("已复制。填入安全凭据框后请清空剪贴板。");
-    } catch {
-      button.disabled = false;
-      status.textContent = "复制失败，请允许浏览器复制后重试。";
-    }
-  };
-  runtime.loginRefresh?.();
-}
 async function siteLoginPasswordSubmit({ form, data }) {
   if (String(data.newPassword) !== String(data.confirmPassword)) throw new Error("两次输入的新密码不一样");
   if (String(data.newPassword).length < MIN_PASSWORD_LENGTH) throw new Error(`新密码至少 ${MIN_PASSWORD_LENGTH} 位`);
@@ -115,5 +73,5 @@ async function siteLoginPasswordSubmit({ form, data }) {
 }
 export {
   siteLoginAccountTab, siteLoginSignOut, siteLoginEverywhere, siteLoginEverywhereSubmit, siteLoginRevokeAsk, siteLoginRevokeSubmit,
-  siteLoginPasswordSubmit, siteLoginMuseSubmit
+  siteLoginPasswordSubmit
 };

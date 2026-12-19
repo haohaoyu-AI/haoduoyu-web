@@ -305,30 +305,3 @@ test('得到大脑的录音先知道总时长，文字里的时间能跳；整�
   const html=archiveMarkdown('### 小节\n![图](https://example.invalid/a.png?Signature=x)\n- 要点 [00:01:00](https://getnotes.seek:60) <b>');
   assert.equal(html,'<h5>小节</h5><ul><li>要点 [00:01:00] &lt;b&gt;</li></ul>');
 });
-
-test('Muse external bearer reads only approved Drive audio, cannot edit transcript or bypass withdrawal',async t=>{
-  const {default:worker}=await import('../dist/server/index.js');
-  const {fixture}=await import('./harness.mjs');
-  const {db}=await fixture(t);
-  const {env}=await setup(t);
-  const owner=(await db.prepare('SELECT id FROM matrix_users LIMIT 1').first()).id;
-  const secret='hdys_'+randomBytes(32).toString('hex'),playId=crypto.randomUUID();
-  await db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
-    .bind(crypto.randomUUID(),'test',hash(secret),'[]',JSON.stringify(['service:muse:'+owner]),new Date().toISOString()).run();
-  const approved={...item.audio[0],state:'approved',playId,approvedSha256:sha256,folders};
-  await db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,title,drive_path,audio_json,visibility,fingerprint,transcript)
-    VALUES(?,'recording','dedao',?,?,?,'public',?,?)`).bind(item.id,item.title,item.drive_path,JSON.stringify([approved]),item.fingerprint,item.transcript).run();
-  const settings={...env,PUBLIC_BUSINESS_MODE:undefined,DB:db,SITE_ORIGIN:origin,LOGIN_REQUIRED:'1',DAILY_NOTES_OWNER_ID:owner,
-    MEMOS_OWNER_ID:owner,PUBLIC_BUSINESS_USER_ID:owner,RECORDING_LIBRARY:'1',DIARY_PAGE:'1',DRIVE_ARCHIVE_PRIVATE_READ:'1'};
-  const path='/api/v1/drive-archive/recordings/'+item.id;
-  const call=(path,method='GET')=>worker.fetch(new Request(origin+path,{method,headers:{Authorization:'Bearer '+secret,Range:'bytes=0-1'}}),settings);
-  const {data}=await (await call(path)).json();
-  assert.equal(data.transcript,item.transcript);
-  const url=data.audio[0].url;
-  const response=await call(url);
-  assert.equal(response.status,206);
-  assert.deepEqual(Buffer.from(await response.arrayBuffer()),audio.subarray(0,2));
-  assert.equal((await call(path,'PATCH')).status,403);
-  await db.prepare("UPDATE matrix_drive_archive SET visibility='withdrawn' WHERE id=?").bind(item.id).run();
-  assert.equal((await call(url)).status,404);
-});

@@ -3,8 +3,7 @@
 // 做法：这里先认人——主人的登录 cookie、后台程序的专用钥匙、录音搬运和日记小标题的签名、归档同步接口自己的密钥——认出来以后
 // 照旧按原来的「工作台」规矩往下走，后面各个接口一行不用改。浏览器的 cookie 核对完就摘掉（后面当工作台请求，和以前一样），
 // 只有老的管理员接口和自带 X-CSRF-Token 的请求（美服备份）留着 cookie。认不出来的一律 401 LOGIN_REQUIRED。
-import {museRequest} from './muse.mjs';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {hashPassword,verifyPassword,validatePassword} from '../shared/auth.mjs';
 import {fail,digest,csrfFor,now,bodyFor,requireOrigin,sessionCookie,throttleLogin,recordLoginFailure} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
@@ -141,13 +140,6 @@ function verifiedOwner(results,env) {
 
 // 后台钥匙：只开自己那几个接口；核对完摘掉凭证，照旧按工作台处理。
 async function asService(db,request,route,key,state,kind,workspace) {
-  if(kind.startsWith('muse:')) {
-    const userId=await diaryOwner(db,workspace);
-    if(kind!=='muse:'+userId||state?.initialized!==1)throw fail(403,'FORBIDDEN','Muse 授权归属不符');
-    const clean=museRequest(request,route,workspace,key,userId);
-    await touchKey(db,key);
-    return {request:clean,env:workspace,state,service:{id:key.id,kind:'muse',userId}};
-  }
   if(!Object.hasOwn(SERVICES,kind)||!SERVICES[kind](route,request.method))
     throw fail(403,'FORBIDDEN','这把钥匙不能用在这个接口');
   const userId=await (kind==='diary'?diaryOwner:serviceOwner)(db,workspace);
@@ -316,11 +308,11 @@ export async function setUp(db,request,env,origin) {
 }
 
 // 设置页「账号与登录」用的几个接口，只给登录着的浏览器用。
-const ACCOUNT_ROUTES=new Set(['/auth/account','/auth/muse','/auth/sign-out','/auth/sign-out-everywhere','/auth/change-password']);
+const ACCOUNT_ROUTES=new Set(['/auth/account','/auth/sign-out','/auth/sign-out-everywhere','/auth/change-password']);
 const REVOKE=/^\/auth\/connectors\/([0-9a-f-]{36})\/revoke$/;
 // 能读写网站的：AI 连接（MCP）、后台程序钥匙、以前在设置页建的老 API 凭证。
 const CONNECTOR=`(permissions_json LIKE '["mcp"%' OR permissions_json LIKE '["service:%' OR permissions_json LIKE '["read"%' OR permissions_json LIKE '["write"%')`;
-const connectorKind=permissions=>permissions.startsWith('["service:muse:')?'muse':permissions.startsWith('["mcp"')?'ai':permissions.startsWith('["service:')?'service':'key';
+const connectorKind=permissions=>permissions.startsWith('["mcp"')?'ai':permissions.startsWith('["service:')?'service':'key';
 export const accountRoute=route=>ACCOUNT_ROUTES.has(route)||REVOKE.test(route);
 export async function handleAccount(db,request,route,env,origin,admitted) {
   const session=admitted?.session;
@@ -341,26 +333,6 @@ export async function handleAccount(db,request,route,env,origin,admitted) {
   if(method!=='POST')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
   requireOrigin(request,origin);
   if(request.headers.get('x-public-business')!=='1')throw fail(403,'CSRF','请从网站页面操作');
-  if(route==='/auth/muse') {
-    const body=await bodyFor(request);
-    if(body.confirm!=='Muse'||session.userId!==await diaryOwner(db,env)||admitted.state?.initialized!==1||
-       new URL(request.url).origin!==origin||new URL(request.url).search)
-      throw fail(403,'FORBIDDEN','请由主人确认授权');
-    const user=await checkCurrentPassword(db,session.userId,body.currentPassword);
-    const token='hdys_'+randomBytes(32).toString('hex'),id=randomUUID();
-    const scope=JSON.stringify(['service:muse:'+session.userId]);
-    return (await mutate(db,async store=>{
-      const current=await store.get('SELECT password_hash FROM users WHERE id=?',session.userId);
-      if(current?.password_hash!==user.password_hash)throw fail(409,'CONFLICT','请重新登录');
-      if(await store.get('SELECT id FROM api_keys WHERE permissions_json=? AND revoked_at IS NULL',scope))
-        throw fail(409,'ALREADY_CONNECTED','Muse 已连接，请先撤销原连接');
-      store.queue('INSERT INTO api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)',
-        id,'Muse · 生活助理',digest(token),'[]',scope,now());
-      store.audit(actor,'api_key.muse_created',id);
-      return {actor:{kind:'session',id:session.userId,tokenHash:session.hash},
-        response:reply({token},201,{'Cache-Control':'no-store'})};
-    })).response;
-  }
   const cleared={'Set-Cookie':sessionCookie('',origin)};
   if(route==='/auth/sign-out')return (await mutate(db,async store=>{
     store.queue('DELETE FROM sessions WHERE token_hash=?',session.hash);store.audit(actor,'auth.logout');

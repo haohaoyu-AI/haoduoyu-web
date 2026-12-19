@@ -165,7 +165,7 @@ export async function handleUnscheduledTodos(db,request,route,origin,initialRevi
     const actor=await authenticate(store,request);requireUser(actor);
     if(single) {
       const row=await find(store,actor.id,idOf(single[1]));
-      if(!row||actor.grant&&row.deleted_at)throw fail(404,'NOT_FOUND','待办不存在');
+      if(!row)throw fail(404,'NOT_FOUND','待办不存在');
       return json(item(row));
     }
     const rows=await store.all('SELECT '+await selectedFields(store)+' FROM matrix_unscheduled_todos WHERE user_id=? AND deleted_at IS NULL ORDER BY created_at,id',actor.id);

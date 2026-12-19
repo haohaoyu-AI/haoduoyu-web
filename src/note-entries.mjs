@@ -1,4 +1,3 @@
-import {museGrant} from './muse.mjs';
 import {bodyFor,digest,stable,fail} from './security.mjs';
 import {storeFor,consistentRead,mutate} from './storage.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
@@ -105,7 +104,7 @@ async function readEntries(db,request,route,owner,env,origin,initialRevision) {
     const detail=/^\/note-entries\/([^/]+)$/.exec(route);
     if(!detail)throw fail(404,'NOT_FOUND','碎碎念接口不存在');
     const id=noteEntryId(detail[1]),canEdit=Boolean(await noteEditor(store,request,owner,env,'notes',origin)),row=await rowFor(store,owner,id);
-    if(!row||(!canEdit||museGrant(request))&&row.deleted_at!==null)throw fail(404,'NOT_FOUND','该条记录不存在');
+    if(!row||!canEdit&&row.deleted_at!==null)throw fail(404,'NOT_FOUND','该条记录不存在');
     const labels=await labelsFor(store,owner,[row],aware);
     return json(view(row,canEdit,labelsForView(row,labels,aware),aware));
   },initialRevision);
@@ -119,7 +118,6 @@ async function writeEntry(db,request,route,owner,env,origin) {
   await noteEditor(storeFor(db),request,owner,env,'notes',origin,{write:true});
   limitNoteWrites(owner,'notes');
   const protocol=labelVersion(request),input=noteEntryInput(await bodyFor(request),method,protocol),key='note-entry:'+input.save_id;
-  if(museGrant(request)&&!input.text.trim())throw fail(403,'FORBIDDEN','生活助理不能清空记录');
   const hash=digest(JSON.stringify(stable({method,id,restore,...input})));
   return (await mutate(db,async store=>{
     await ownerExists(store,owner);
@@ -179,47 +177,8 @@ async function writeEntry(db,request,route,owner,env,origin) {
     return {actor,response:json(view(value,true,labels,protocol))};
   })).response;
 }
-// Keep the same entry and text. Legacy labels are valid only on life rows, so
-// carry their effective values into the v3 label set in the same transaction.
-async function moveNote(db,request,owner,id) {
-  const grant=museGrant(request);
-  if(grant?.userId!==owner||new URL(request.url).search)throw fail(403,'FORBIDDEN','没有整理权限');
-  const input=await bodyFor(request);
-  if(Object.keys(input).sort().join(',')!=='category,date,version'||!Number.isSafeInteger(input.version)||
-    input.version<1||snapshotDate(input.date)>beijingDay(Date.now()))
-    throw fail(400,'VALIDATION_ERROR','请核对分类、日期和版本');
-  const category=noteEntryCategory(input.category),date=input.date;
-  limitNoteWrites(owner,'notes');
-  return (await mutate(db,async store=>{
-    const row=await rowFor(store,owner,id);
-    if(!row||row.deleted_at)throw fail(404,'NOT_FOUND','没有这条碎碎念');
-    if(row.version!==input.version)throw fail(409,'VERSION_CONFLICT','请重新读取原条目');
-    if(row.category===category&&row.date===date)return {replayed:true,response:json(row)};
-    await ensureDaySpace(store,owner,category,date);
-    const updated_at=new Date().toISOString(),change_seq=(await store.get('SELECT revision FROM matrix_control WHERE id=1')).revision+1;
-    if(category!==row.category) {
-      const labels=labelsForView(row,await labelsFor(store,owner,[row],3),3);
-      const custom=labels.filter(value=>!['生活','工作'].includes(value)),builtin=category==='life'?'生活':'工作';
-      if(category==='work') {
-        store.queue('DELETE FROM matrix_note_entry_labels WHERE user_id=? AND entry_id=?',owner,id);
-        store.queue('DELETE FROM matrix_note_entry_label_overrides WHERE user_id=? AND entry_id=?',owner,id);
-      }else store.queue('INSERT INTO matrix_note_entry_label_overrides(user_id,entry_id,labels_json) VALUES(?,?,?)',
-        owner,id,JSON.stringify(custom));
-      store.queue(`INSERT INTO matrix_note_entry_label_sets(user_id,entry_id,labels_json) VALUES(?,?,?)
-        ON CONFLICT(user_id,entry_id) DO UPDATE SET labels_json=excluded.labels_json`,
-        owner,id,JSON.stringify(category==='life'?[builtin]:[builtin,...custom]));
-    }
-    store.queue(`UPDATE matrix_note_entries SET date=?,category=?,version=version+1,updated_at=?,change_seq=?
-      WHERE user_id=? AND id=? AND version=? AND deleted_at IS NULL`,date,category,updated_at,change_seq,owner,id,row.version);
-    store.expectChange();
-    store.audit('key:'+grant.id,'muse.note.move',id,{before:{date:row.date,category:row.category},date,category});
-    return {actor:{kind:'public',id:owner,grant},response:json({id,date,category,version:row.version+1})};
-  })).response;
-}
 export async function handleNoteEntries(db,request,route,env,origin,initialRevision) {
   const owner=dailyNotesOwner(env);
-  const move=/^\/note-entries\/([^/]+)\/move$/.exec(route);
-  if(move&&request.method==='POST'&&museGrant(request))return moveNote(db,request,owner,noteEntryId(move[1]));
   if(route==='/note-entries/labels')return handleNoteLabels(db,request,owner,env,origin,initialRevision);
   if(route==='/note-entries/month')return handleNoteMonth(db,request,owner,initialRevision);
   if(route==='/note-entries/label-backfill')return handleLabelBackfill(db,request,owner,env,origin);
