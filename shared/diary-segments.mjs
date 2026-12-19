@@ -10,13 +10,10 @@ const imageLine = /^!\[([^\]\n]{0,80})\]\(((?:https:\/\/|\/)[^\s)]+)\)$/;
 const tidy = time => time.replace('：',':').replace(/^(\d):/,'0$1:');
 
 export function timeHead(line) {
-  const raw = line.trim();
-  const created = raw.startsWith('🎙') && / · 创建 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.exec(raw);
-  const match = headLine.exec(created ? raw.slice(0,created.index) : raw);
+  const match = headLine.exec(line.trim());
   if (!match) return null;
   const [, voice, start, end, tags] = match;
   const meta = [voice?.trim(), ...(tags || '').trim().split(/\s+/)].filter(Boolean);
-  if (created) meta.push(created[0].slice(3));
   return {time: tidy(start) + (end ? '–' + tidy(end) : ''), meta};
 }
 

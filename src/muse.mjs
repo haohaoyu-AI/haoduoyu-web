@@ -10,7 +10,7 @@ const path=pattern=>new RegExp('^/'+pattern.replaceAll(':id',id)+'$');
 const review='review/(?:articles|snapshots|reports|benchmark-accounts|benchmark-articles|notes|account-health)';
 const methods=new Map([
   ['GET',[
-    'assistant/me','assistant/week','assistant/voice-summaries','diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','daily-scores','todos','unscheduled-todos(?:/:id)?','note-entries(?:/(?:dates|month|labels|:id))?',
+    'assistant/me','assistant/week','diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','daily-scores','todos','unscheduled-todos(?:/:id)?','note-entries(?:/(?:dates|month|labels|:id))?',
     'ai-reports','review/overview',review+'(?:/:id)?','review/ai/tags',
     'diary-inputs/[0-9]{4}-[0-9]{2}-[0-9]{2}',
     'drive-archive/diaries(?:/[A-Za-z0-9_-]+)?',
@@ -18,7 +18,7 @@ const methods=new Map([
     'recordings(?:/:id(?:/(?:segments/[0-9]+/)?audio)?)?',
   ].map(path)],
   ['POST',['note-entries/:id/move','todos','unscheduled-todos','unscheduled-todos/:id/(?:move|complete-today)',
-    'review/(?:drafts|publications|articles)','assistant/diary-additions','assistant/voice-summaries'].map(path)],
+    'review/(?:drafts|publications|articles)','assistant/diary-additions'].map(path)],
   ['PUT',['diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','note-entries/:id','ai-reports/:id',review+'/:id','review/ai/tags',
     'review/(?:snapshots|benchmark-articles):batch','diary-inputs/[0-9]{4}-[0-9]{2}-[0-9]{2}'].map(path)],
   ['PATCH',['todos/:id(?:/(?:note|text))?','unscheduled-todos/:id(?:/period)?',

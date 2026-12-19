@@ -54,7 +54,6 @@ import {handleRecordingProcess,RECORDING_ROUTE} from './recording-process.mjs';
 import {handleDiaryInput} from './diary-inputs.mjs';
 import {handleDriveArchive} from './drive-archive.mjs';
 import {handleRecordings,recordingFlag} from './recordings.mjs';
-import {voiceSummaries} from './external-voice.mjs';
 import {loginRequired,diaryOwner,admit,admitService,signIn,setUp,accountRoute,handleAccount,checkCurrentPassword} from './site-login.mjs';
 // 公开模式关着（2026-12-17 主人止血）：碎碎念、备忘录、每日打分、工作提醒的读只认主人自己的登录。
 // 没登录、编的 cookie、认不出的钥匙 401；老 API 凭证、别的登录身份 403。公开模式开着时不走这里。
@@ -334,6 +333,7 @@ async function handle(request,env,trace) {
       if(route==='/auth/setup'&&method==='POST')return setUp(db,request,env,origin);
       admitted=await admit(db,request,route,env,origin);
       request=admitted.request;env=admitted.env;
+      if(admitted.service?.kind==='assistant')trace.muse=true;
       if(admitted.cookie)trace.setCookie=admitted.cookie;
       if(accountRoute(route))return handleAccount(db,request,route,env,origin,admitted);
     }else if(route==='/auth/setup'&&method==='POST') {
@@ -383,8 +383,7 @@ async function handle(request,env,trace) {
       const {name,expires,binding,userId}=museGrant(request);
       return json({name,expires_at:expires?new Date(expires).toISOString():null,drive:binding!=='-'&&binding===driveBinding(env,userId)});
     }
-    if(route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
-      route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
+    if(route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
       let grant=museGrant(request);
       if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
       if(!grant) {
@@ -396,7 +395,6 @@ async function handle(request,env,trace) {
         }
         grant={userId,session:admitted.session.hash,binding:driveBinding(env,userId)};
       }
-      if(route==='/assistant/voice-summaries')return voiceSummaries(db,request,env,grant);
       if(route==='/assistant/diary-delivery')return enqueueDiary(db,request,env,grant);
       return method==='GET'?museWeek(db,request,env,grant):addDiary(db,request,env,grant);
     }

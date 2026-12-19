@@ -1,4 +1,3 @@
-import {openVoiceSummaries} from './voice-summaries.mjs';
 import {apiNetwork} from './core/api.mjs';
 import {dailyNotesToday} from './core/daily-notes-state.mjs';
 import {e} from './core/dom.mjs';
@@ -22,7 +21,7 @@ function weekDay(row,drive) {
     ${row.score == null ? '未见评分' : row.score + ' 分'} · 待办 ${row.todos}</p>
     <p>生活 ${row.life} · 工作 ${row.work} · 录音 ${row.recordings} · 归档录音 ${row.archive_recordings}</p>
     ${states.length ? '<p role="status">' + e(states.join('，')) + '</p>' : ''}
-    ${button('open','查看日记 / 改标题')} ${button('summaries','录音总结')} ${row.life || row.work ? button('notes','整理碎碎念') : ''}
+    ${button('open','查看日记 / 改标题')} ${row.life || row.work ? button('notes','整理碎碎念') : ''}
     ${drive ? button('add','补记') : ''} ${corrections}</section>`;
 }
 
@@ -50,7 +49,6 @@ export function openDiaryWeek(end,openDay) {
         if (!target) return;
         const row = days.find(item => item.date === target.closest('[data-day]').dataset.day), action = target.dataset.week;
         if (action === 'open') { closeModal(); openDay(row.date); return; }
-        if (action === 'summaries') { void openVoiceSummaries(row.date,() => openDiaryWeek(to,openDay)); return; }
         if (action === 'notes') { void weekNotes(row.date); return; }
         if (drive || delivery) editRecord({date:row.date,source:row.diaries[action],delivery,reload:to => openDiaryWeek(to,openDay)});
       };
