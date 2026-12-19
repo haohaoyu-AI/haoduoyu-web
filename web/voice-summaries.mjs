@@ -1,30 +1,25 @@
 import {apiNetwork} from './core/api.mjs';
 import {runtime} from './core/state.mjs';
 import {e} from './core/dom.mjs';
+import {renderVoiceSummary} from './summary-markdown.mjs';
 import {openModal} from './ui/modal.mjs';
 
 const base = '/assistant/voice-summaries';
 const post = body => apiNetwork(base,{method:'POST',body});
 const titles = {diary:'日记',archive:'旧录音',recording:'日记录音'};
 const actions = {done:'查看总结',available:'领取整理',mine:'继续整理',busy:'整理中'};
-const asText = sections => sections.map(s => ['# ' + s.title,...s.points.map(p => '- ' + p)].join('\n')).join('\n\n');
 export function parseSummary(value) {
   const text = value.trim();
-  if (text.startsWith('[') || text.startsWith('{')) {
+  if (/^\[\s*\{|^\{\s*"sections"\s*:/.test(text)) {
     const data = JSON.parse(text);
-    return data.sections || data;
+    return {sections:data.sections || data};
   }
-  const sections = [];
-  for (const line of text.split(/\r?\n/).map(x => x.trim()).filter(Boolean)) {
-    if (/^#{1,3}\s+/.test(line)) sections.push({title:line.replace(/^#+\s+/,''),points:[]});
-    else if (/^[-*•]\s+/.test(line) && sections.length) sections.at(-1).points.push(line.slice(1).trim());
-    else throw new Error('小标题前加 # 和空格，每条要点前加 - 和空格。');
-  }
-  return sections;
+  if (!text || Array.from(value).length > 6000) throw new Error('请输入 1 至 6000 字的总结。');
+  return {markdown:value};
 }
 function showSavedRecordingSummary(date,sections,back) {
   openModal('录音总结',`<p class="hint">${e(date)} · 已保存</p>
-    ${sections.map(s => '<h3>' + e(s.title) + '</h3><ul>' + s.points.map(p => '<li>' + e(p) + '</li>').join('') + '</ul>').join('')}
+    ${renderVoiceSummary(sections)}
     <button class="btn" id="summary-back">返回列表</button>`);
   document.querySelector('#summary-back').onclick = back;
 }
@@ -33,7 +28,7 @@ function editor(task,back) {
   openModal('整理录音',`<form id="summary-edit" method="post" autocomplete="off">
     <label class="form-field">${e(date)} · 录音原文<textarea class="input" rows="6" readonly>${e(text)}</textarea></label>
     <label class="form-field">录音总结<textarea name="summary" class="input" required rows="7" placeholder="# 小标题&#10;- 第一条要点&#10;- 第二条要点"></textarea></label>
-    <p class="hint">只保存总结，保留原文。领取后 30 分钟内提交。</p><p role="alert"></p>
+    <p class="hint">支持 Markdown，如 **加粗**、[蓝:重点]。30 分钟内提交，原文不变。</p><p role="alert"></p>
     <div class="form-actions"><button class="btn" type="button">放回</button><button class="btn primary" type="submit">保存总结</button></div></form>`);
   const form = document.querySelector('#summary-edit');
   async function send(action) {
@@ -42,12 +37,14 @@ function editor(task,back) {
     const alert = form.querySelector('[role=alert]');
     alert.textContent = '';
     try {
-      const sections = action === 'submit' ? parseSummary(form.elements.summary.value) : undefined;
-      await post({date,id,action,sections});
+      const payload = action === 'submit' ? parseSummary(form.elements.summary.value) : {};
+      await post({date,id,action,...payload});
       if (!form.isConnected || epoch !== runtime.sessionEpoch) return;
       if (action === 'release') return back();
       const check = await apiNetwork(base + '?date=' + date + '&id=' + id);
-      if (asText(check.sections) !== asText(sections)) throw new Error('回读未核实，请刷新核对。');
+      const same = payload.markdown !== undefined ? check.markdown === payload.markdown :
+        JSON.stringify(check.sections) === JSON.stringify(payload.sections.map(({title,points}) => ({title,points})));
+      if (!same) throw new Error('回读未核实，请刷新核对。');
       if (form.isConnected && epoch === runtime.sessionEpoch) showSavedRecordingSummary(date,check.sections,back);
     } catch (err) {
       alert.textContent = err instanceof SyntaxError ? '请核对总结格式。' : err.message;

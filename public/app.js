@@ -1,9 +1,9 @@
 var __defProp = Object.defineProperty;
 var __getOwnPropNames = Object.getOwnPropertyNames;
-var __esm = (fn, res, err) => function __init() {
+var __esm = (fn2, res, err) => function __init() {
   if (err) throw err[0];
   try {
-    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
+    return fn2 && (res = (0, fn2[__getOwnPropNames(fn2)[0]])(fn2 = 0)), res;
   } catch (e2) {
     throw err = [e2], e2;
   }
@@ -353,7 +353,7 @@ function requestKey(path, options3, envelope2) {
   for (const key of Object.keys(options3).sort()) {
     if (key === "signal") continue;
     const value = options3[key];
-    if (key === "headers") settings.headers = [...new Headers(value)].sort(([a], [b]) => a.localeCompare(b));
+    if (key === "headers") settings.headers = [...new Headers(value)].sort(([a3], [b]) => a3.localeCompare(b));
     else if (value == null || ["string", "number", "boolean", "undefined"].includes(typeof value)) settings[key] = value;
     else return null;
   }
@@ -482,11 +482,11 @@ var init_format = __esm({
     };
     accountLabel = (account2) => `${platforms[account2.platform] || account2.platform} · ${account2.name}`;
     accountName = (id2) => {
-      const a = state.accounts.find((a2) => a2.id === id2);
-      return a ? accountLabel(a) : "未找到账号";
+      const a3 = state.accounts.find((a22) => a22.id === id2);
+      return a3 ? accountLabel(a3) : "未找到账号";
     };
     selectedQuery = () => state.account ? `account_id=${encodeURIComponent(state.account)}` : "";
-    rowsForAccount = (rows2) => state.account ? rows2.filter((a) => a.account_id === state.account) : rows2;
+    rowsForAccount = (rows2) => state.account ? rows2.filter((a3) => a3.account_id === state.account) : rows2;
   }
 });
 
@@ -1100,19 +1100,19 @@ function siteLoginMarkSeen() {
 }
 function siteLoginOfflineAllowed(saved, now = Date.now()) {
   if (!siteLoginSeen()) return true;
-  const at = Number(saved?.verified_at);
-  return saved?.identity?.login === true && Number.isFinite(at) && at <= now + 6e4 && now - at < SITE_LOGIN_OFFLINE_MS;
+  const at2 = Number(saved?.verified_at);
+  return saved?.identity?.login === true && Number.isFinite(at2) && at2 <= now + 6e4 && now - at2 < SITE_LOGIN_OFFLINE_MS;
 }
-function siteLoginVeil(on, { over = false } = {}) {
-  if (!on && !siteLoginVeiled) return;
+function siteLoginVeil(on2, { over = false } = {}) {
+  if (!on2 && !siteLoginVeiled) return;
   const app = typeof document === "undefined" ? null : document.getElementById?.("app");
   if (!app) return;
-  siteLoginVeiled = on;
-  app.style.visibility = on ? "hidden" : "";
-  if (on) app.setAttribute("aria-hidden", "true");
+  siteLoginVeiled = on2;
+  app.style.visibility = on2 ? "hidden" : "";
+  if (on2) app.setAttribute("aria-hidden", "true");
   else app.removeAttribute("aria-hidden");
   document.getElementById("site-login-wait")?.remove();
-  if (!on) return;
+  if (!on2) return;
   const wait = document.createElement("div");
   wait.id = "site-login-wait";
   wait.className = "initial-loading";
@@ -1123,9 +1123,9 @@ function siteLoginVeil(on, { over = false } = {}) {
 function siteLoginOnAnswer(listener) {
   siteLoginAnswerListener = listener;
 }
-function siteLoginAnswered(me) {
+function siteLoginAnswered(me2) {
   try {
-    siteLoginAnswerListener?.(me);
+    siteLoginAnswerListener?.(me2);
   } catch {
   }
 }
@@ -1205,11 +1205,11 @@ function renderSiteLoginSetup() {
   $("#app").innerHTML = `<main id="main" class="minimal-login"><section class="login-card">${siteLoginBrand()}${body4}</section></main>`;
   siteLoginVeil(false);
 }
-function sessionEnded(loginNeeded = false, me = null) {
+function sessionEnded(loginNeeded = false, me2 = null) {
   if (siteLoginSetupWanted()) return;
   unbindLecture();
   if (loginNeeded) {
-    if (runtime.loginLost) runtime.loginLost({ me });
+    if (runtime.loginLost) runtime.loginLost({ me: me2 });
     else renderLogin();
     return;
   }
@@ -1334,7 +1334,7 @@ async function withinTime(work, ms, signal, { stocked, patient = ms } = {}) {
   if (signal?.aborted) stop();
   else signal?.addEventListener("abort", stop, { once: true });
   let timer, giveUp;
-  const expired = new Promise((_, reject) => {
+  const expired = new Promise((_2, reject) => {
     giveUp = () => {
       reject(Object.assign(new Error("暂时无法连接网站，请检查网络后重试。"), { code: "NETWORK_UNAVAILABLE" }));
       stop();
@@ -1818,7 +1818,7 @@ var init_read_only = __esm({
     hash = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
     legacyNames = ["snapshot", "snapshot-v2", "snapshot-progress", "snapshot-v2-progress"];
     valid = (row, scope) => row?.value?.index?.complete === true && row.value.index.scope_id === scope;
-    latest = (rows2) => rows2.sort((a, b) => (b.value.verified_at || 0) - (a.value.verified_at || 0))[0] || null;
+    latest = (rows2) => rows2.sort((a3, b) => (b.value.verified_at || 0) - (a3.value.verified_at || 0))[0] || null;
   }
 });
 
@@ -1858,7 +1858,7 @@ function inRoute(entity, route2) {
   return row?.category === route2.category && row?.date === route2.date;
 }
 function serverFence(rows2, route2, owner3) {
-  return JSON.stringify(rows2.filter((row) => row.scope === owner3 && inRoute(row, route2)).map((row) => [row.entity_id, row.server || null, row.api_server || null, row.remote_missing === true]).sort((a, b) => a[0].localeCompare(b[0])));
+  return JSON.stringify(rows2.filter((row) => row.scope === owner3 && inRoute(row, route2)).map((row) => [row.entity_id, row.server || null, row.api_server || null, row.remote_missing === true]).sort((a3, b) => a3[0].localeCompare(b[0])));
 }
 function localValue(entity, capability) {
   const row = entity.dirty ? entity.local : entity.server;
@@ -1894,7 +1894,7 @@ function projectEntity(entity, capability, operations, conflicts) {
       can_edit: capability === true
     };
   }
-  const pending = operations.filter((row) => row.entity_id === entity.entity_id && liveOperation(row)).sort((a, b) => a.seq - b.seq).at(-1);
+  const pending = operations.filter((row) => row.entity_id === entity.entity_id && liveOperation(row)).sort((a3, b) => a3.seq - b.seq).at(-1);
   const conflict = conflicts.find((row) => row.key === entity.conflict && row.resolved_at === null) || conflicts.filter((row) => row.entity_id === entity.entity_id && row.resolved_at === null).at(-1) || null;
   return localDocument({
     local,
@@ -1967,7 +1967,7 @@ function readingMethods(context) {
       }
       const entries = entities.filter((row) => !removed(row.dirty ? row.local : row.server)).map((row) => projectEntity(row, capability2, rows2.outbox, rows2.conflicts));
       if (entries.length > 200) throw fail("本机当日记录较多，原文已保留，请联网核对。", "OFFLINE_CACHE_LIMIT");
-      entries.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")) || a.id.localeCompare(b.id));
+      entries.sort((a3, b) => String(a3.created_at || "").localeCompare(String(b.created_at || "")) || a3.id.localeCompare(b.id));
       owner3.active();
       return {
         data: {
@@ -2153,7 +2153,7 @@ function todoFence(value) {
 }
 function serverFence2(rows2, route2, owner3) {
   if (!["todo", "template", "unscheduled_todo"].includes(route2.kind)) return null;
-  return JSON.stringify(rows2.filter((row) => row.scope === owner3 && belongs(row, route2)).map((row) => [row.entity_id, route2.kind === "todo" ? todoFence(row.server) : row.server || null, row.remote_missing === true]).sort((a, b) => a[0].localeCompare(b[0])));
+  return JSON.stringify(rows2.filter((row) => row.scope === owner3 && belongs(row, route2)).map((row) => [row.entity_id, route2.kind === "todo" ? todoFence(row.server) : row.server || null, row.remote_missing === true]).sort((a3, b) => a3[0].localeCompare(b[0])));
 }
 function overlay(value, route2, entities, dirtyOnly) {
   if (!["todo", "template", "unscheduled_todo"].includes(route2.kind)) return value;
@@ -2164,14 +2164,14 @@ function overlay(value, route2, entities, dirtyOnly) {
     if (active(row) && !entity.remote_missing || entity.dirty && active(row)) items.set(row.id, clone(row));
     else items.delete(row.id);
   }
-  return { ...value, items: [...items.values()].filter(active).sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")) || a.id.localeCompare(b.id)) };
+  return { ...value, items: [...items.values()].filter(active).sort((a3, b) => String(a3.created_at || "").localeCompare(String(b.created_at || "")) || a3.id.localeCompare(b.id)) };
 }
 function identityMethods(db, now) {
   const key = JSON.stringify(["haoduoyu-offline", "last-verified-identity"]);
   return {
     readIdentity: () => db.transaction(["meta"], "readonly", (tx) => tx.get("meta", key)),
-    async saveIdentity(me, scope) {
-      const identity6 = safeIdentity(me);
+    async saveIdentity(me2, scope) {
+      const identity6 = safeIdentity(me2);
       await db.transaction(["meta"], "readwrite", (tx) => tx.put("meta", { key, identity: identity6, scope, verified_at: now() }));
       return identity6;
     },
@@ -2663,7 +2663,7 @@ function memoOperation(context, id2, body4, value, base2 = null) {
   return result;
 }
 function memoParentCopy(context, value, groups) {
-  const live4 = groups.filter(liveMemoGroup).sort((a, b) => (a.position || 0) - (b.position || 0) || a.id.localeCompare(b.id));
+  const live4 = groups.filter(liveMemoGroup).sort((a3, b) => (a3.position || 0) - (b.position || 0) || a3.id.localeCompare(b.id));
   const operations = [];
   let parent = live4[0]?.id.toLowerCase();
   if (!parent) {
@@ -2761,7 +2761,7 @@ async function storedState(tx, scope, key) {
   const conflict = await tx.get("conflicts", key);
   if (!conflict || conflict.scope !== scope) throw failure("冲突不属于当前身份。", "OFFLINE_SCOPE_CHANGED");
   const entity = await tx.get("entities", entityKey(scope, conflict.entity_id));
-  const operations = (await tx.getAll("outbox")).filter((row) => row.scope === scope && row.entity_id === conflict.entity_id && live(row)).sort((a, b) => a.seq - b.seq);
+  const operations = (await tx.getAll("outbox")).filter((row) => row.scope === scope && row.entity_id === conflict.entity_id && live(row)).sort((a3, b) => a3.seq - b.seq);
   const id2 = conflict.operation.source_id;
   const drafts = (await tx.getAll("meta")).filter((row) => row.scope === scope && row.draft_kind && row.data?.id === id2);
   return { conflict, entity, operations, drafts, signature: branchState(conflict, entity, operations, drafts) };
@@ -3081,8 +3081,8 @@ function parseRetryAfter(value, now = Date.now()) {
     return Number.isFinite(seconds) ? Math.min(Number.MAX_SAFE_INTEGER, seconds * 1e3) : Number.MAX_SAFE_INTEGER;
   }
   if (!/[a-z]/i.test(text) || !/^(?:[a-z]{3},|[a-z]+,|[a-z]{3}\s)/i.test(text)) return DEFAULT_RETRY_AFTER;
-  const at = Date.parse(text);
-  return Number.isFinite(at) && Number.isFinite(now) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, at - now)) : DEFAULT_RETRY_AFTER;
+  const at2 = Date.parse(text);
+  return Number.isFinite(at2) && Number.isFinite(now) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, at2 - now)) : DEFAULT_RETRY_AFTER;
 }
 function retryAfterDelay(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(DEFAULT_RETRY_AFTER, Math.ceil(value))) : DEFAULT_RETRY_AFTER;
@@ -3303,7 +3303,7 @@ function createContext(options3) {
     const controller = new AbortController();
     let timer;
     try {
-      const expired = new Promise((_, reject) => {
+      const expired = new Promise((_2, reject) => {
         timer = setTimeout(() => {
           controller.abort();
           reject(Object.assign(new Error("Offline request outcome is unknown"), { code: "OFFLINE_TIMEOUT" }));
@@ -3778,7 +3778,7 @@ var init_outbox = __esm({
     uuidPattern4 = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
     active2 = (operation2) => !["acked", "archived"].includes(operation2.status);
     deleted = (value) => Boolean(value && (value.deleted || value.deleted_at));
-    ordered = (rows2) => rows2.sort((a, b) => a.seq - b.seq);
+    ordered = (rows2) => rows2.sort((a3, b) => a3.seq - b.seq);
     needsUpgrade = () => Object.assign(new Error("此本机操作需新版页面处理，原内容已保留。"), { code: "OFFLINE_UPGRADE_REQUIRED" });
   }
 });
@@ -3876,8 +3876,8 @@ async function indexFor(value, scope, limits, readBudget, version2) {
   requireValue(value.global_content_hash === await readBudget.hash({ scope_id: scope, entities: value.entities.filter((row) => row.date === null) }));
   return value;
 }
-function sameIndex(a, b) {
-  return a.scope_id === b.scope_id && a.manifest_hash === b.manifest_hash && a.global_content_hash === b.global_content_hash && equal(a.entities, b.entities) && equal(a.dates, b.dates);
+function sameIndex(a3, b) {
+  return a3.scope_id === b.scope_id && a3.manifest_hash === b.manifest_hash && a3.global_content_hash === b.global_content_hash && equal(a3.entities, b.entities) && equal(a3.dates, b.dates);
 }
 async function detailFor(value, date2, index, limits, readBudget, version2) {
   envelope(value, index.scope_id, limits, version2);
@@ -4218,7 +4218,7 @@ var init_sync = __esm({
     });
     stable2 = (value) => Array.isArray(value) ? value.map(stable2) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, stable2(value[key])])) : value;
     canonical2 = (value) => JSON.stringify(stable2(value));
-    equal = (a, b) => canonical2(a) === canonical2(b);
+    equal = (a3, b) => canonical2(a3) === canonical2(b);
     object2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
   }
 });
@@ -4405,7 +4405,7 @@ var init_window_sync = __esm({
     WINDOW_REFRESH_MS = 15 * 60 * 1e3;
     RETRY_MS = 5 * 60 * 1e3, LEASE_MS = 12e4;
     legacy = ["snapshot", "snapshot-v2", "snapshot-progress", "snapshot-v2-progress"];
-    same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    same = (a3, b) => JSON.stringify(a3 ?? null) === JSON.stringify(b ?? null);
     error = (code, message2) => Object.assign(new Error(message2), { code });
     check = (condition, message2 = "近期离线快照不完整，原本机内容已保留。") => {
       if (!condition) throw error("OFFLINE_SNAPSHOT_INVALID", message2);
@@ -5364,7 +5364,7 @@ function createDraftJournal({
   async function records(kind, recoveryActor = "", covered = null) {
     const owner3 = getScope(), generation = getGeneration();
     if (!owner3) return [];
-    const rows2 = await db.transaction(["meta"], "readonly", async (tx) => (await tx.getAll("meta")).filter((row) => row.scope === owner3 && row.draft_kind === kind).sort((a, b) => b.saved_at - a.saved_at));
+    const rows2 = await db.transaction(["meta"], "readonly", async (tx) => (await tx.getAll("meta")).filter((row) => row.scope === owner3 && row.draft_kind === kind).sort((a3, b) => b.saved_at - a3.saved_at));
     if (recoveryActor && kind === "note_entry") {
       const keep = await Promise.all(rows2.map((row) => covered && !covered(row) || needsRecovery(row, recoveryActor)));
       const candidates = await recoveryCandidates(rows2, keep, recoveryActor);
@@ -5430,7 +5430,7 @@ var init_drafts = __esm({
     unresolved = (row) => row.dirty || row.pending || ["unknown", "conflict", "error", "oversize"].includes(row.phase);
     noteDigest = (row) => digest2(JSON.stringify([row.id, row.category, row.date, row.draft, [...row.labels].sort()]));
     saveIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-    sameLabels = (a, b) => Array.isArray(a) && Array.isArray(b) && JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+    sameLabels = (a3, b) => Array.isArray(a3) && Array.isArray(b) && JSON.stringify([...a3].sort()) === JSON.stringify([...b].sort());
     sourceStamp = (actor, source) => digest2(JSON.stringify([actor, source]));
     validStamp = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
     eligible = (row) => row.kind === "note_entry" && Array.isArray(row.labels) && Number.isSafeInteger(row.version) && row.version >= 0 && !row.pending && !row.remote && !row.localQueued && (!Number.isSafeInteger(row.localVersion) || row.localVersion <= row.version) && row.labelKnown !== false && !["unknown", "conflict"].includes(row.phase);
@@ -5475,9 +5475,9 @@ function privateMemoJournals(storage2, owner3, id2) {
       const raw = JSON.parse(storage2.getItem(key) || "{}");
       if (!Array.isArray(raw.drafts)) changed();
       const drafts = raw.drafts.filter((draft3) => draft3?.id === id2).map((draft3) => draftSnapshot(draft3, "memo"));
-      if (drafts.length) rows2.push([key, drafts.sort((a, b) => stable3(a).localeCompare(stable3(b)))]);
+      if (drafts.length) rows2.push([key, drafts.sort((a3, b) => stable3(a3).localeCompare(stable3(b)))]);
     }
-    return rows2.sort((a, b) => a[0].localeCompare(b[0]));
+    return rows2.sort((a3, b) => a3[0].localeCompare(b[0]));
   } catch {
     changed();
   }
@@ -5663,7 +5663,7 @@ function memoReads(context) {
         guard.check();
         return document2;
       }
-      const values = (kind) => entities.filter((row) => row.entity_id.startsWith(kind === "groups" ? "memo-group:" : "memo-note:")).map((row) => memoDocument(row, records, canEdit, true)).filter(Boolean).sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+      const values = (kind) => entities.filter((row) => row.entity_id.startsWith(kind === "groups" ? "memo-group:" : "memo-note:")).map((row) => memoDocument(row, records, canEdit, true)).filter(Boolean).sort((a3, b) => a3.position - b.position || a3.id.localeCompare(b.id));
       const data2 = {
         groups: values("groups"),
         notes: values("notes"),
@@ -5679,7 +5679,7 @@ function memoReads(context) {
   return { project };
 }
 function memoCache(context) {
-  const serverFence3 = (rows2, route2) => JSON.stringify(rows2.filter((row) => row.server && row.entity_id.startsWith("memo-") && (route2.kind === "index" || row.entity_id === "memo-note:" + route2.id)).map((row) => [row.entity_id, Object.fromEntries(fields3.map((field2) => [field2, row.server[field2]]))]).sort((a, b) => a[0].localeCompare(b[0])));
+  const serverFence3 = (rows2, route2) => JSON.stringify(rows2.filter((row) => row.server && row.entity_id.startsWith("memo-") && (route2.kind === "index" || row.entity_id === "memo-note:" + route2.id)).map((row) => [row.entity_id, Object.fromEntries(fields3.map((field2) => [field2, row.server[field2]]))]).sort((a3, b) => a3[0].localeCompare(b[0])));
   async function fence(path) {
     const guard = scoped(context), route2 = memoRoute(path);
     const rows2 = await context.db.transaction(["entities"], "readonly", (tx) => tx.getAll("entities"));
@@ -5836,7 +5836,7 @@ async function identityProbe(context, path, options3 = {}) {
   else external2?.addEventListener("abort", abort, { once: true });
   let timer;
   try {
-    const expired = new Promise((_, reject) => {
+    const expired = new Promise((_2, reject) => {
       timer = setTimeout(() => {
         reject(fail4("身份范围核实暂未完成，本机内容已保留。", "OFFLINE_NETWORK"));
         controller.abort();
@@ -6018,9 +6018,9 @@ function runtimeContext(options3) {
   });
   return context;
 }
-async function adoptIdentity(context, me, index, generation, invalidate) {
+async function adoptIdentity(context, me2, index, generation, invalidate) {
   const { cache: cache2, state: state2, emit: emit2, onIdentity } = context;
-  const identity6 = safeIdentity(me);
+  const identity6 = safeIdentity(me2);
   if (generation !== context.generation) throw fail4("身份读取已过期。", "OFFLINE_SCOPE_CHANGED");
   if (!scopePattern.test(index?.scope_id) || index.complete !== true || index.projection !== "current")
     throw fail4("身份范围读取不完整，请联网重试。", "OFFLINE_SCOPE_REQUIRED");
@@ -6044,10 +6044,10 @@ async function adoptIdentity(context, me, index, generation, invalidate) {
   state2.identity = identity6;
   context.scopeCheckedAt = context.now();
   state2.online = true;
-  onIdentity(me);
+  onIdentity(me2);
   emit2();
   siteAnswered();
-  return me;
+  return me2;
 }
 async function useSavedIdentity(context, id2) {
   const { cache: cache2, state: state2, emit: emit2 } = context;
@@ -6097,8 +6097,8 @@ function useOffline(context, saved) {
 async function identityOrSaved(context) {
   const generation = context.generation;
   let saved;
-  const me = await orStock(context, context.verify(), async () => Boolean(saved = await savedIdentity(context)));
-  if (me !== LATE) return me;
+  const me2 = await orStock(context, context.verify(), async () => Boolean(saved = await savedIdentity(context)));
+  if (me2 !== LATE) return me2;
   if (generation !== context.generation) throw fail4("身份核实已过期。", "OFFLINE_SCOPE_CHANGED");
   return useOffline(context, saved);
 }
@@ -6127,7 +6127,7 @@ async function checkScope(context, verify, invalidate) {
 function identityActions(context) {
   const { cache: cache2, state: state2, emit: emit2, request: request2, onIdentity } = context;
   const invalidate = (options3) => invalidateIdentity(context, options3);
-  const adopt = (me, index, generation) => adoptIdentity(context, me, index, generation, invalidate);
+  const adopt = (me2, index, generation) => adoptIdentity(context, me2, index, generation, invalidate);
   async function authenticate(options3 = {}) {
     const generation = context.generation, scoped2 = new AbortController();
     let liveIdentity = null;
@@ -6136,9 +6136,9 @@ function identityActions(context) {
       const scopeAnswer = scopeProbe(context, { suppressAuthRedirect: true, signal: scoped2.signal });
       scopeAnswer.catch(() => {
       });
-      const me = await meAnswer;
-      liveIdentity = safeIdentity(me);
-      siteLoginAnswered(me);
+      const me2 = await meAnswer;
+      liveIdentity = safeIdentity(me2);
+      siteLoginAnswered(me2);
       let index;
       try {
         index = await scopeAnswer;
@@ -6146,7 +6146,7 @@ function identityActions(context) {
         error2.offlineScopeFailure = true;
         throw error2;
       }
-      return await adopt(me, index, generation);
+      return await adopt(me2, index, generation);
     } catch (error2) {
       scoped2.abort();
       const signedOut = error2.status === 401 && !error2.offlineScopeFailure;
@@ -7134,11 +7134,11 @@ async function apiTransport(path, opts, alive) {
 }
 function siteLoginLost() {
   siteLoginMarkSeen();
-  const me = state.me;
-  if (!me) return;
+  const me2 = state.me;
+  if (!me2) return;
   state.me = null;
   closeModal();
-  sessionEnded(true, me);
+  sessionEnded(true, me2);
 }
 function apiFailure(path, response, payload, epoch, identity6, suppressAuthRedirect = false) {
   const current4 = epoch === runtime.sessionEpoch && identity6 === (state.me?.id ?? null);
@@ -7148,10 +7148,10 @@ function apiFailure(path, response, payload, epoch, identity6, suppressAuthRedir
     runtime.diaryUnavailable?.(payload.error?.code === "DIARY_UNVERIFIED");
   const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
   if (response.status === 401 && path !== "/auth/login" && current4 && !ownerOnly && (!suppressAuthRedirect || loginNeeded && state.diaryPage && diaryRequest(path))) {
-    const me = state.me;
+    const me2 = state.me;
     state.me = null;
     closeModal();
-    sessionEnded(loginNeeded, me);
+    sessionEnded(loginNeeded, me2);
   }
   const message2 = ownerOnly ? "这个操作只有网站所有者能用。" : payload.error?.message || (response.status === 409 ? "记录已更新，请刷新后重新编辑。" : "操作失败，请稍后重试。");
   const error2 = new Error(message2);
@@ -7232,8 +7232,8 @@ function callSite(path, { beforeSession = false, ...options3 } = {}) {
     if (epoch !== runtime.sessionEpoch || identity6 !== (state.me?.id ?? null) || options3.signal?.aborted || options3.context?.controller.signal.aborted) throw new DOMException("请求已取消", "AbortError");
   };
   const patient = options3.patient || runtime.checkingPage;
-  return offlineRequest(path, patient ? { ...options3, patient } : options3, sendToSite, (me) => {
-    if (state.me && state.me.id === me.id) state.me = me;
+  return offlineRequest(path, patient ? { ...options3, patient } : options3, sendToSite, (me2) => {
+    if (state.me && state.me.id === me2.id) state.me = me2;
     else if (state.me) runtime.identityLost?.();
   }, active6, () => runtime.identityLost?.());
 }
@@ -8252,7 +8252,7 @@ var init_todo_period_words = __esm({
       ]
     };
     PERIOD_WORDS = WORDS;
-    ENTRIES = Object.entries(WORDS).flatMap(([key, words]) => words.map((word) => [word, key])).sort((a, b) => b[0].length - a[0].length);
+    ENTRIES = Object.entries(WORDS).flatMap(([key, words]) => words.map((word) => [word, key])).sort((a3, b) => b[0].length - a3[0].length);
     PATTERN = new RegExp(`(${ENTRIES.map(([word]) => word).join("|")})(?:之前|以前|之内|以内|前|内)?`, "g");
     DAY_AFTER = /^[一二三四五六日天1-7]/;
     EDGE = /^[\s,，.。、;；:：!！~～-]+|[\s,，.。、;；:：!！~～-]+$/g;
@@ -8280,7 +8280,7 @@ function repeatGroups(items, today2) {
     const now = currentPeriod(group.recurrence, today2);
     group.current = now;
     group.done = group.copies.filter((item) => item.period > now);
-    group.open = group.copies.filter((item) => item.period <= now).sort((a, b) => a.period < b.period ? -1 : a.period > b.period ? 1 : 0);
+    group.open = group.copies.filter((item) => item.period <= now).sort((a3, b) => a3.period < b.period ? -1 : a3.period > b.period ? 1 : 0);
     group.times = group.copies.length;
     group.extras = items.filter((item) => extraOf(item, group.recurrence) && item.text.trim() === group.text);
     group.extra = group.extras.filter((item) => item.period === now).length;
@@ -8387,12 +8387,12 @@ function futurePanel(item, v, off) {
     return `<button class="btn small" type="button" data-action="todo-future-quick" data-id="${id2}" data-date="${date2}" aria-label="把 ${e(item.text)} 移到${name}（${shortDay(date2)}）" ${off}>${name} <span class="todo-future-day">${shortDay(date2)}</span></button>`;
   }).join("") + `<button class="btn small text" type="button" data-action="todo-future-pick" data-id="${id2}" ${off}>选日期…</button>`;
   const repeats = [["", "不重复"], ["week", "每周"], ["month", "每月"]].map(([value, label]) => {
-    const on = (item.recurrence || "") === value;
-    return `<button class="btn small${on ? " is-on" : ""}" type="button" data-action="todo-future-repeat" data-id="${id2}" data-repeat="${value}" aria-pressed="${on}" ${off}>${label}</button>`;
+    const on2 = (item.recurrence || "") === value;
+    return `<button class="btn small${on2 ? " is-on" : ""}" type="button" data-action="todo-future-repeat" data-id="${id2}" data-repeat="${value}" aria-pressed="${on2}" ${off}>${label}</button>`;
   }).join("");
   const periods = PERIOD_GROUPS.map(([key, label]) => {
-    const value = key === "none" ? "" : choices[key], on = (mine2 || "") === value;
-    return `<button class="btn small${on ? " is-on" : ""}" type="button" data-action="todo-future-period" data-id="${id2}" data-period="${value}" aria-pressed="${on}" ${off}>${label}</button>`;
+    const value = key === "none" ? "" : choices[key], on2 = (mine2 || "") === value;
+    return `<button class="btn small${on2 ? " is-on" : ""}" type="button" data-action="todo-future-period" data-id="${id2}" data-period="${value}" aria-pressed="${on2}" ${off}>${label}</button>`;
   }).join("");
   return `<div class="todo-future-panel" id="todo-future-panel-${id2}"><div class="todo-future-panel-row"><span class="todo-future-panel-label">内容</span><div class="todo-future-chips"><button class="btn small" type="button" data-action="todo-edit-text" data-id="${id2}" data-future="1" ${off}>修改文字</button><button class="btn small" type="button" data-action="todo-focus-start" data-id="${id2}" data-text="${e(item.text)}" ${off}>开始专注</button><button class="btn small" type="button" data-action="todo-tag" data-id="${id2}" data-text="${e(item.text)}" ${off}>设置标签</button></div></div><div class="todo-future-panel-row"><span class="todo-future-panel-label">定具体日子</span><div class="todo-future-chips">${days2}</div></div>` + (v.picking[item.id] ? dateField(item, v, off) : "") + `<div class="todo-future-panel-row"><span class="todo-future-panel-label">大概什么时候</span><div class="todo-future-chips">${periods}</div></div><div class="todo-future-panel-row"><span class="todo-future-panel-label">重复</span><div class="todo-future-chips">${repeats}</div></div>` + (item.recurrence ? timesRow(item, 1, off) : "") + `<div class="todo-future-panel-row"><span class="todo-future-panel-label">截止日（前三天起每天出现在今日）</span><div class="todo-future-schedule"><input class="input" type="date" data-future-due-id="${id2}" value="${e(v.dues[item.id] ?? item.due_date ?? "")}" aria-label="${e(item.text)} 的截止日" ${off}><button class="btn small" type="button" data-action="todo-future-due" data-id="${id2}" ${off}>设为截止日</button>` + (item.due_date ? `<button class="btn small text" type="button" data-action="todo-future-due-clear" data-id="${id2}" ${off}>去掉</button>` : "") + `</div></div><div class="todo-future-panel-foot"><button class="btn small text danger" type="button" data-action="todo-future-delete" data-id="${id2}" ${off}>删除</button></div></div>`;
 }
@@ -8413,7 +8413,7 @@ function toggleUnscheduledTodoPanel(id2) {
 }
 function timesRow(item, times, off) {
   const span = item.recurrence === "week" ? "每周" : "每月", id2 = e(item.id);
-  const chips2 = Array.from({ length: MAX_TIMES }, (_, i) => i + 1).map((n) => `<button class="btn small${n === times ? " is-on" : ""}" type="button" data-action="todo-future-times" data-id="${id2}" data-times="${n}" aria-pressed="${n === times}" ${off}>${n} 次</button>`).join("");
+  const chips2 = Array.from({ length: MAX_TIMES }, (_2, i) => i + 1).map((n) => `<button class="btn small${n === times ? " is-on" : ""}" type="button" data-action="todo-future-times" data-id="${id2}" data-times="${n}" aria-pressed="${n === times}" ${off}>${n} 次</button>`).join("");
   return `<div class="todo-future-panel-row"><span class="todo-future-panel-label">${span}做几次（日子不固定，做一次勾一次）</span><div class="todo-future-chips">${chips2}</div></div>`;
 }
 function groupRow(group) {
@@ -8434,7 +8434,7 @@ function futureRow(item) {
 function futureGroups(items, today2 = bjtDate()) {
   const groups = new Map(PERIOD_GROUPS.map(([key]) => [key, []]));
   for (const item of items) groups.get(item.due_date ? dueGroup(item.due_date, today2) : periodGroup(item.period, today2)).push(item);
-  for (const rows2 of groups.values()) rows2.sort((a, b) => (a.due_date || "9999") < (b.due_date || "9999") ? -1 : (a.due_date || "9999") > (b.due_date || "9999") ? 1 : 0);
+  for (const rows2 of groups.values()) rows2.sort((a3, b) => (a3.due_date || "9999") < (b.due_date || "9999") ? -1 : (a3.due_date || "9999") > (b.due_date || "9999") ? 1 : 0);
   return [...groups].filter(([, rows2]) => rows2.length);
 }
 function collapseTimes(rows2, today2 = bjtDate()) {
@@ -8479,7 +8479,7 @@ function paintFutureList() {
   paintSmartTodo(root2, { date: FUTURE_SCOPE });
 }
 function dueTodos(items, today2 = bjtDate()) {
-  return items.filter((x) => !x.deleted_at && !x.deleted && !x.completed && dueSoon(x.due_date, today2)).sort((a, b) => a.due_date < b.due_date ? -1 : 1);
+  return items.filter((x) => !x.deleted_at && !x.deleted && !x.completed && dueSoon(x.due_date, today2)).sort((a3, b) => a3.due_date < b.due_date ? -1 : 1);
 }
 function paintDueList() {
   const list2 = $("#todo-due");
@@ -8960,7 +8960,7 @@ async function savePeriod(id2, change3) {
 async function setUnscheduledTodoTimes(id2, times) {
   const v = current(), key = v.owner, row = v.items.find((x) => x.id === id2);
   if (!row || !row.recurrence || v.pending || !Number.isInteger(times) || times < 1 || times > MAX_TIMES) return;
-  const group = repeatGroups(v.items, bjtDate()).find((g) => g.copies.some((x) => x.id === id2));
+  const group = repeatGroups(v.items, bjtDate()).find((g2) => g2.copies.some((x) => x.id === id2));
   if (!group) return;
   if (times === group.times) {
     v.open = "";
@@ -9002,7 +9002,7 @@ async function removeCopy(copy, key) {
 async function deleteUnscheduledTodoTimes(id2) {
   const v = current(), key = v.owner;
   if (v.pending) return;
-  const group = repeatGroups(v.items, bjtDate()).find((g) => g.copies.some((x) => x.id === id2));
+  const group = repeatGroups(v.items, bjtDate()).find((g2) => g2.copies.some((x) => x.id === id2));
   if (!group) return deleteUnscheduledTodo(id2);
   v.pending = true;
   v.error = "";
@@ -9021,7 +9021,7 @@ async function deleteUnscheduledTodoTimes(id2) {
 }
 async function addUnscheduledTodoExtra(el3) {
   const v = current(), key = v.owner, id2 = el3.dataset.futureExtraId, today2 = bjtDate();
-  const group = repeatGroups(v.items, today2).find((g) => g.copies.some((x) => x.id === id2));
+  const group = repeatGroups(v.items, today2).find((g2) => g2.copies.some((x) => x.id === id2));
   if (!group || group.open.length || v.pending) {
     el3.checked = false;
     return;
@@ -9323,7 +9323,7 @@ function headerActions() {
   return `<button class="btn" data-action="refresh">${icon("refresh")}刷新</button>`;
 }
 function accountOptions(selected = "", all = true, activeOnly = false) {
-  return `${all ? '<option value="">全部账号</option>' : ""}${state.accounts.filter((a) => !activeOnly || a.active || a.id === selected).map((a) => `<option value="${e(a.id)}" ${a.id === selected ? "selected" : ""}>${e(accountLabel(a))}${a.active ? "" : "（已停用）"}</option>`).join("")}`;
+  return `${all ? '<option value="">全部账号</option>' : ""}${state.accounts.filter((a3) => !activeOnly || a3.active || a3.id === selected).map((a3) => `<option value="${e(a3.id)}" ${a3.id === selected ? "selected" : ""}>${e(accountLabel(a3))}${a3.active ? "" : "（已停用）"}</option>`).join("")}`;
 }
 function accountFilter() {
   return `<label class="account-select"><span class="sr-only">切换运营账号</span><select id="global-account" aria-label="切换运营账号">${accountOptions(
@@ -9375,9 +9375,9 @@ function metricCoverageHTML(article, key) {
   const expected = Number(article.coverage?.expected_days || 0), recorded = Number(article.coverage?.metric_days?.[key] || 0);
   return article.period_metrics?.[key] != null && expected > 0 && recorded < expected ? `<span class="metric-coverage">部分数据 ${recorded}/${expected} 天</span>` : "";
 }
-function metricSummary(a) {
-  return `<dl class="detail-stats">${["reads", "likes", "comments", ...a.latest_metrics?.approvals != null ? ["approvals"] : []].map((key) => `<div class="stat"><dt>${e(metrics[key])}${key === "likes" ? dashboardInfo("metrics", "指标口径", "detail") : ""}</dt><dd>${dashboardMetric(
-    a,
+function metricSummary(a3) {
+  return `<dl class="detail-stats">${["reads", "likes", "comments", ...a3.latest_metrics?.approvals != null ? ["approvals"] : []].map((key) => `<div class="stat"><dt>${e(metrics[key])}${key === "likes" ? dashboardInfo("metrics", "指标口径", "detail") : ""}</dt><dd>${dashboardMetric(
+    a3,
     key
   )}</dd></div>`).join("")}</dl>`;
 }
@@ -9491,9 +9491,9 @@ function profileLink(account2) {
 }
 function renderAccounts() {
   const accounts = state.accounts;
-  return `<section class="card"><div class="section-heading"><div><h2>运营账号</h2><p class="hint">只需填写公开主页链接即可添加账号。</p></div><button type="button" class="btn primary" data-action="new-account">${icon("plus")}添加账号</button></div>${accounts.length ? `<div class="table-scroll"><table class="data-table accounts-table"><thead><tr><th>账号</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>${accounts.map((a) => `<tr><td><span class="account-title">${platformLogo(
-    a.platform
-  )}${e(a.name)}</span><div class="cell-sub">${e(platforms[a.platform] || a.platform)}</div>${profileLink(a)}</td><td><span class="badge ${a.active ? "up" : ""}">${a.active ? "使用中" : "已停用"}</span></td><td>${e(time(a.created_at))}</td><td><button class="btn small" data-action="edit-account" data-id="${e(a.id)}">${icon("edit", 13)}编辑</button></td></tr>`).join("")}</tbody></table></div>` : empty("暂无账号")}</section>`;
+  return `<section class="card"><div class="section-heading"><div><h2>运营账号</h2><p class="hint">只需填写公开主页链接即可添加账号。</p></div><button type="button" class="btn primary" data-action="new-account">${icon("plus")}添加账号</button></div>${accounts.length ? `<div class="table-scroll"><table class="data-table accounts-table"><thead><tr><th>账号</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead><tbody>${accounts.map((a3) => `<tr><td><span class="account-title">${platformLogo(
+    a3.platform
+  )}${e(a3.name)}</span><div class="cell-sub">${e(platforms[a3.platform] || a3.platform)}</div>${profileLink(a3)}</td><td><span class="badge ${a3.active ? "up" : ""}">${a3.active ? "使用中" : "已停用"}</span></td><td>${e(time(a3.created_at))}</td><td><button class="btn small" data-action="edit-account" data-id="${e(a3.id)}">${icon("edit", 13)}编辑</button></td></tr>`).join("")}</tbody></table></div>` : empty("暂无账号")}</section>`;
 }
 function renderKeys(keys2) {
   const head = `<div class="section-heading"><div><h2>AI 接入凭证</h2><p class="hint">供自动化工具按账号范围读取或录入数据；凭据创建后仅显示一次。</p></div><div class="head-actions"><a href="/api-docs" class="btn small" target="_blank" rel="noopener noreferrer">${icon("link", 14)}接入文档</a><button type="button" class="btn primary small" data-action="new-key">${icon("plus", 14)}创建凭证</button></div></div>`;
@@ -9570,24 +9570,24 @@ function renderAudit(audit, keys2 = []) {
     else groups.push({ day: day22, actor: row.actor, label, rows: [row] });
   }
   let day11 = "";
-  return `<section class="card panel"><h2>最近操作</h2><div class="audit-list">${groups.map((g) => {
-    const heading2 = day11 === g.day ? "" : `<h3>${e(g.day === bjtDate() ? "今天" : g.day === bjtDate(Date.now() - 864e5) ? "昨天" : g.day)}</h3>`;
-    day11 = g.day;
-    return `${heading2}<details class="audit-item"><summary><div><strong>${e(g.label)} ×${e(num(g.rows.length))}</strong><div class="audit-meta">${e(actor(g.actor))} · ${e(time(g.rows.at(-1).created_at, true))}${g.rows.length > 1 ? " — " + e(time(g.rows[0].created_at, true)) : ""}</div></div></summary><ol class="snapshot-timeline">${g.rows.map((r) => {
+  return `<section class="card panel"><h2>最近操作</h2><div class="audit-list">${groups.map((g2) => {
+    const heading2 = day11 === g2.day ? "" : `<h3>${e(g2.day === bjtDate() ? "今天" : g2.day === bjtDate(Date.now() - 864e5) ? "昨天" : g2.day)}</h3>`;
+    day11 = g2.day;
+    return `${heading2}<details class="audit-item"><summary><div><strong>${e(g2.label)} ×${e(num(g2.rows.length))}</strong><div class="audit-meta">${e(actor(g2.actor))} · ${e(time(g2.rows.at(-1).created_at, true))}${g2.rows.length > 1 ? " — " + e(time(g2.rows[0].created_at, true)) : ""}</div></div></summary><ol class="snapshot-timeline">${g2.rows.map((r) => {
       const article = r.entity_id && typeof r.entity_label === "string" && r.entity_label ? r : null;
       return `<li>${e(auditLabel(r.action))} · <time datetime="${e(r.created_at)}" title="${e(time(r.created_at))}">${e(displayTime(r.created_at))}</time>${article ? `<br><span class="article-title">${e(article.entity_label)}</span>` : ""}</li>`;
     }).join("")}</ol></details>`;
   }).join("") || empty("暂无操作记录")}</div></section>`;
 }
 function accountModal(id2 = "") {
-  const a = state.accounts.find((a2) => a2.id === id2) || { platform: "", name: "", active: true };
+  const a3 = state.accounts.find((a22) => a22.id === id2) || { platform: "", name: "", active: true };
   const profile = profileForAccount(id2);
   const homepage = `<div class="form-field full"><label for="field-profile-url">公开主页链接</label><input class="input" type="url" id="field-profile-url" name="profile_url" value="${e(profile?.profile_url || "")}" maxlength="2048" placeholder="粘贴今日头条、知乎或微信公众号主页" ${id2 ? "" : "required"}><span class="hint">只校验和保存主页地址，不自动访问平台。支持知乎 /people/ 或 /org/ 主页、今日头条用户主页，以及微信公众平台 profile_ext?action=home&amp;__biz=… 主页；文章链接不可用。知乎的动态、回答等子页面会规范化为对应主页；后台统计仍需另行录入。</span><button type="button" class="btn small" data-action="test-profile">测试链接格式</button><div id="profile-test-result" class="hint" role="status" aria-live="polite"></div></div>`;
   openModal(id2 ? "管理运营账号" : "添加运营账号", `<form id="account-form" data-id="${e(id2)}"><div class="form-grid">${homepage}<div class="form-field"><label for="field-platform">所属平台</label><select class="input" id="field-platform" name="platform" disabled>${Object.entries(
     id2 ? platforms : { "": "根据主页自动识别", ...platforms }
-  ).map(([key, label]) => `<option value="${key}" ${a.platform === key ? "selected" : ""}>${label}</option>`).join(
+  ).map(([key, label]) => `<option value="${key}" ${a3.platform === key ? "selected" : ""}>${label}</option>`).join(
     ""
-  )}</select></div>${id2 ? field("name", '账号名称 <span class="required">*</span>', "text", a.name, 'required maxlength="100"') : '<p class="hint full">平台自动识别，账号名称暂用主页标识，可在保存后编辑。</p>'}${id2 ? `<div class="form-field full"><label class="check-option"><input type="checkbox" name="active" ${a.active ? "checked" : ""}>启用此账号</label><span class="hint">停用保留历史数据。</span></div>` : ""}</div>${formEnd(id2 ? "保存账号" : "添加账号")}</form>`);
+  )}</select></div>${id2 ? field("name", '账号名称 <span class="required">*</span>', "text", a3.name, 'required maxlength="100"') : '<p class="hint full">平台自动识别，账号名称暂用主页标识，可在保存后编辑。</p>'}${id2 ? `<div class="form-field full"><label class="check-option"><input type="checkbox" name="active" ${a3.active ? "checked" : ""}>启用此账号</label><span class="hint">停用保留历史数据。</span></div>` : ""}</div>${formEnd(id2 ? "保存账号" : "添加账号")}</form>`);
   document.querySelector("#field-profile-url")?.addEventListener?.("input", () => {
     const result = document.querySelector("#profile-test-result");
     if (result) result.textContent = "";
@@ -9598,7 +9598,7 @@ function testProfile() {
   if (!input || !result) return;
   try {
     const id2 = document.querySelector("#account-form")?.dataset.id;
-    const account2 = state.accounts.find((a) => a.id === id2);
+    const account2 = state.accounts.find((a3) => a3.id === id2);
     const profile = normalizeAccountProfile(input.value, account2?.platform);
     result.innerHTML = `格式有效（${e(platforms[profile.platform])}）；访问情况无法自动核验。<a href="${e(profile.profile_url)}" target="_blank" rel="noopener noreferrer">打开官方主页自行核验</a>`;
   } catch (error2) {
@@ -9606,7 +9606,7 @@ function testProfile() {
   }
 }
 function keyModal() {
-  if (!state.accounts.some((a) => a.active)) {
+  if (!state.accounts.some((a3) => a3.active)) {
     toast("请先添加一个启用的运营账号。", true);
     return;
   }
@@ -9617,7 +9617,7 @@ function keyModal() {
     "",
     'required maxlength="80"',
     true
-  )}<fieldset class="form-field permission-fields"><legend class="field-label">允许访问的账号 <span class="required">*</span></legend><div class="checkboxes">${state.accounts.filter((a) => a.active).map((a) => `<label class="check-option"><input type="checkbox" name="account_ids" value="${e(a.id)}" ${state.account === a.id ? "checked" : ""}>${e(accountLabel(a))}</label>`).join("")}</div></fieldset><fieldset class="form-field permission-fields"><legend class="field-label">允许的操作</legend><div class="checkboxes"><label class="check-option"><input type="checkbox" name="permissions" value="read" checked>读取文章与数据</label><label class="check-option"><input type="checkbox" name="permissions" value="write">新增与更新数据</label></div></fieldset></div>${formEnd("创建凭证")}</form>`);
+  )}<fieldset class="form-field permission-fields"><legend class="field-label">允许访问的账号 <span class="required">*</span></legend><div class="checkboxes">${state.accounts.filter((a3) => a3.active).map((a3) => `<label class="check-option"><input type="checkbox" name="account_ids" value="${e(a3.id)}" ${state.account === a3.id ? "checked" : ""}>${e(accountLabel(a3))}</label>`).join("")}</div></fieldset><fieldset class="form-field permission-fields"><legend class="field-label">允许的操作</legend><div class="checkboxes"><label class="check-option"><input type="checkbox" name="permissions" value="read" checked>读取文章与数据</label><label class="check-option"><input type="checkbox" name="permissions" value="write">新增与更新数据</label></div></fieldset></div>${formEnd("创建凭证")}</form>`);
 }
 var init_settings = __esm({
   "web/pages/settings.mjs"() {
@@ -9870,7 +9870,7 @@ async function loadTodoMonth(snapshot, controller, expired, deps) {
   const { monthDays, seed, active: active6, now, limits, isCurrent, changed: changed4 } = deps;
   const valid3 = () => snapshot.controller === controller && !controller.signal.aborted && active6(snapshot.owner);
   const count3 = monthDays(snapshot.month);
-  const dates = Array.from({ length: count3 }, (_, i) => `${snapshot.month}-${String(i + 1).padStart(2, "0")}`);
+  const dates = Array.from({ length: count3 }, (_2, i) => `${snapshot.month}-${String(i + 1).padStart(2, "0")}`);
   const revisions = new Map(snapshot.revisions);
   try {
     const initial = await seed(snapshot.month, snapshot.owner, { refresh: expired });
@@ -11147,13 +11147,13 @@ function todoCalendar(date2) {
   last2.setUTCMonth(last2.getUTCMonth() + 1);
   last2.setUTCDate(0);
   const blanks = (first.getUTCDay() + 6) % 7;
-  const days2 = Array.from({ length: last2.getUTCDate() }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
+  const days2 = Array.from({ length: last2.getUTCDate() }, (_2, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
   const cells = [...Array(blanks).fill(null), ...days2];
   while (cells.length % 7) cells.push(null);
   const index = Math.max(0, cells.indexOf(date2));
   const weekIndex = Math.floor(index / 7);
   const visible3 = todosState.calendarView === "week" ? cells.slice(weekIndex * 7, weekIndex * 7 + 7) : cells;
-  const weeks = Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7).filter(Boolean));
+  const weeks = Array.from({ length: cells.length / 7 }, (_2, i) => cells.slice(i * 7, i * 7 + 7).filter(Boolean));
   const all = [...monthSnapshot.days.values()].flat().filter((item) => !item.deleted_at), done3 = all.filter((item) => item.completed).length;
   const currentSnapshot = monthSnapshot.month === month && monthSnapshot.owner === monthOwner();
   const activeDays = [...monthSnapshot.days.values()].filter((items) => items.some((item) => !item.deleted_at)).length;
@@ -12939,7 +12939,7 @@ var init_note_entries_state = __esm({
     savedText = (item) => item.localBacked ? item.durableText : item.serverText;
     savedPhase = (item) => item.localBacked ? item.localQueued ? "queued" : "cached" : item.version ? "saved" : "empty";
     labelsOf = (value) => Array.isArray(value?.labels) ? value.labels : value?.label ? [value.label] : [];
-    equalLabels = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+    equalLabels = (a3, b) => JSON.stringify([...a3].sort()) === JSON.stringify([...b].sort());
     validLabels = (labels4) => Array.isArray(labels4) && labels4.every(validNoteLabel) && new Set(labels4).size === labels4.length;
     validLegacyLabels = (labels4, category) => validLabels(labels4) && (category === "life" || labels4.length === 0) && labels4.every(validCustomNoteLabel);
     localFailure = (error2) => error2.localNotSaved === true || /^OFFLINE_(?:STORAGE|CACHE|INVALID|SCOPE)/.test(error2.code || "");
@@ -13046,14 +13046,14 @@ function paintNoteSuggestion(node4, item) {
       const list2 = make("div", "note-suggest-list");
       reading.todos.forEach((todo, index) => {
         const line = make("div", "note-suggest-item note-suggest-pick");
-        const on = reading.picked[index] !== false, added = reading.done.todos?.[index];
+        const on2 = reading.picked[index] !== false, added = reading.done.todos?.[index];
         if (added) line.append(make("span", "note-suggest-done", "✓"));
         else {
-          const pick = make("button", "note-suggest-check", on ? "☑" : "☐");
+          const pick = make("button", "note-suggest-check", on2 ? "☑" : "☐");
           pick.type = "button";
           pick.disabled = Boolean(reading.busy || reading.done.todos);
-          pick.setAttribute("aria-pressed", String(on));
-          pick.setAttribute("aria-label", (on ? "不要 " : "要 ") + todo.text);
+          pick.setAttribute("aria-pressed", String(on2));
+          pick.setAttribute("aria-label", (on2 ? "不要 " : "要 ") + todo.text);
           pick.dataset.noteSuggest = "pick";
           pick.dataset.noteSuggestId = item.id;
           pick.dataset.noteSuggestIndex = String(index);
@@ -13123,7 +13123,7 @@ async function actOnNoteSuggestion(target, { relabel, current: current4 }) {
   if (action === "pick") {
     const index = Number(target.dataset.noteSuggestIndex);
     if (reading.done.todos || !Number.isInteger(index) || !reading.todos[index]) return;
-    reading.picked = reading.picked.map((on, at) => at === index ? !on : on);
+    reading.picked = reading.picked.map((on2, at2) => at2 === index ? !on2 : on2);
     repaint();
     return;
   }
@@ -13686,7 +13686,7 @@ function paintNoteEntries(root2, store, current4, legacy2, {
   unpublished2.hidden = Boolean(activeItem);
   find('[data-notes-action="new"]').hidden = !canEdit || current4.date !== dailyNotesToday() || Boolean(activeItem);
   find('[data-notes-action="collapse"]').disabled = Boolean(activeItem?.pending && !noteSendWaiting(activeItem) || activeItem?.composing);
-  const ordered3 = [...list2.children].sort((a, b) => String(a.dataset.sortTime || "").localeCompare(String(b.dataset.sortTime || "")));
+  const ordered3 = [...list2.children].sort((a3, b) => String(a3.dataset.sortTime || "").localeCompare(String(b.dataset.sortTime || "")));
   list2.append(...ordered3);
   find("#notes-entry-empty").hidden = !(current4.allLoaded ?? current4.loaded) || Boolean(activeItem) || saved.length > 0 || legacy2.version > 0 || noteDraftNeedsAttention(legacy2) || Boolean(otherLegacy && (otherLegacy.version > 0 || noteDraftNeedsAttention(otherLegacy)));
   const unresolved2 = items.some(noteDraftNeedsAttention) || noteDraftNeedsAttention(legacy2);
@@ -13816,24 +13816,1928 @@ var init_note_label_pins = __esm({
   }
 });
 
+// web/vendor/marked.esm.js
+function ne() {
+  return { async: false, breaks: false, extensions: null, gfm: true, hooks: null, pedantic: false, renderer: null, silent: false, tokenizer: null, walkTokens: null };
+}
+function Se(a3) {
+  E = a3;
+}
+function V(a3) {
+  let e2 = [];
+  return (t) => {
+    let n = Math.max(0, Math.min(3, t - 1)), r = e2[n];
+    return r || (r = a3(n), e2[n] = r), r;
+  };
+}
+function g(a3, e2 = "") {
+  let t = typeof a3 == "string" ? a3 : a3.source, n = { replace: (r, s) => {
+    let i = typeof s == "string" ? s : s.source;
+    return i = i.replace(O.caret, "$1"), t = t.replace(r, i), n;
+  }, getRegex: () => new RegExp(t, e2) };
+  return n;
+}
+function ut(a3) {
+  return g(/^(?:emailHead[^a-zA-Z0-9](?=emailProtocol)|(`+|~+|[^`~])(?:(?=[`~])|(?= {2,}\n)|emailAhead[\s\S]*?(?:(?=[\\<!\[`*~_]|\b_|protocolStart(?:protocol):\/\/|wwwStart|$)|[^ ](?= {2,}\n)|[^a-zA-Z0-9](?=emailProtocol)emailTail)))/).replace("emailHead", a3 ? /[A-Za-z0-9.+-]+(?=@)|/ : "").replace("emailAhead", a3 ? /(?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)|/ : "").replace("emailTail", a3 ? /|[^a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-](?=[a-zA-Z0-9.!#$%&'*+\/=?_`{\|}~-]+@)/ : "").replace("protocolStart", _e ? "(?<![a-zA-Z])" : "").replace("protocol", De).replace(/emailProtocol/g, /(?:mailto|xmpp):/).replace("wwwStart", _e ? "(?<![^\\s*_~(])www\\." : "www\\.").getRegex();
+}
+function pt(a3) {
+  return g(a3).replace("\\b_", "\\b_| {2,}\\n").replace(/\{2,\}/g, "*").getRegex();
+}
+function ht(a3) {
+  if (a3.url === pe.url) {
+    if (a3.text === pe.text) return Ie;
+    if (a3.text === ct.text) return Tn;
+  }
+}
+function S(a3, e2) {
+  if (e2) {
+    if (O.escapeTest.test(a3)) return a3.replace(O.escapeReplace, dt);
+  } else if (O.escapeTestNoEncode.test(a3)) return a3.replace(O.escapeReplaceNoEncode, dt);
+  return a3;
+}
+function ft(a3) {
+  return O.numericCharacterReference.test(a3) ? a3.replace(O.numericCharacterReferenceOrAmpersand, (e2, t, n) => {
+    if (t === void 0 && n === void 0) return "&amp;";
+    let r = t === void 0 ? Number.parseInt(n, 16) : Number.parseInt(t, 10);
+    return r === 0 || r > 1114111 || r >= 55296 && r <= 57343 ? "�" : r === 38 ? "&amp;" : String.fromCodePoint(r);
+  }) : a3;
+}
+function He(a3) {
+  try {
+    a3 = encodeURI(a3).replace(O.percentDecode, "%");
+  } catch {
+    return null;
+  }
+  return a3;
+}
+function me(a3, e2) {
+  let n = a3.replace(O.findPipe, (r, s, i) => {
+    let o = false, l = s;
+    for (; --l >= 0 && i[l] === "\\"; ) o = !o;
+    return o ? "|" : " |";
+  }).split(O.splitPipe);
+  if (O.tableContent.test(n[0]) || n.shift(), n.length > 0 && !O.tableContent.test(n[n.length - 1]) && n.pop(), e2) if (n.length > e2) n.splice(e2);
+  else for (; n.length < e2; ) n.push("");
+  for (let r = 0; r < n.length; r++) {
+    let s = n[r], i = s.search(O.tableContent);
+    if (i === -1) {
+      n[r] = "";
+      continue;
+    }
+    let o = s.length;
+    for (; !O.tableContent.test(s[o - 1]); ) o--;
+    n[r] = s.slice(i, o).replace(O.slashPipe, "|");
+  }
+  return n;
+}
+function H(a3, e2, t) {
+  let n = a3.length;
+  if (n === 0) return "";
+  let r = 0;
+  for (; r < n; ) {
+    let s = a3.charAt(n - r - 1);
+    if (s === e2 && !t) r++;
+    else if (s !== e2 && t) r++;
+    else break;
+  }
+  return a3.slice(0, n - r);
+}
+function be(a3) {
+  let e2 = a3.length;
+  for (; e2 > 0; ) {
+    let t = a3.charCodeAt(e2 - 1);
+    if (t !== 32 && t !== 9 && t !== 10) break;
+    e2--;
+  }
+  return a3.slice(0, e2);
+}
+function je(a3) {
+  let e2 = a3.split(`
+`), t = e2.length - 1;
+  for (; t >= 0 && O.blankLine.test(e2[t]); ) t--;
+  return e2.length - t <= 2 ? a3 : e2.slice(0, t + 1).join(`
+`);
+}
+function ae(a3, e2 = false) {
+  let t = e2 ? O.multipleSpaceGlobal : O.multipleSpaceTabGlobal;
+  return a3.trim().replace(t, " ").toLowerCase().toUpperCase().toLowerCase();
+}
+function Ne(a3, e2) {
+  if (a3.indexOf(e2[0]) === -1 && a3.indexOf(e2[1]) === -1) return -1;
+  let t = 0;
+  for (let n = 0; n < a3.length; n++) if (a3[n] === "\\") n++;
+  else if (a3[n] === e2[0]) t++;
+  else if (a3[n] === e2[1] && (t--, t < 0)) return n;
+  return t > 0 ? -2 : -1;
+}
+function Ze(a3) {
+  let e2 = { "*": -1, _: -1 }, t = -1, n = a3.length;
+  for (let r = 0; r < n; r++) {
+    let s = a3[r];
+    if (s !== "*" && s !== "_" && s !== "~") continue;
+    let i = r === 0 ? `
+` : a3[r - 1], o = r + 1;
+    for (; o < n && a3[o] === s; ) o++;
+    i !== " " && i !== "	" && i !== `
+` && i !== "\r" && i !== "\f" && (s === "~" ? t = r : e2[s] = r), r = o - 1;
+  }
+  return { maskedSrc: a3, lastPossibleEmStrongCloserIndex: e2, lastPossibleDelCloserIndex: t };
+}
+function kt(a3, e2) {
+  let t = Ze(e2), n = oe.get(a3);
+  n ? n.push(t) : oe.set(a3, [t]);
+}
+function xt(a3) {
+  let e2 = oe.get(a3);
+  e2 && (e2.pop(), e2.length === 0 && oe.delete(a3));
+}
+function Re(a3, e2, t) {
+  let n = oe.get(a3)?.at(-1);
+  return n && n.maskedSrc === e2 ? n.lastPossibleEmStrongCloserIndex[t] : Ze(e2).lastPossibleEmStrongCloserIndex[t];
+}
+function Oe(a3, e2) {
+  let t = oe.get(a3)?.at(-1);
+  return t && t.maskedSrc === e2 ? t.lastPossibleDelCloserIndex : Ze(e2).lastPossibleDelCloserIndex;
+}
+function Y(a3, e2 = 0) {
+  let t = e2, n = "";
+  for (let r of a3) if (r === "	") {
+    let s = 4 - t % 4;
+    n += " ".repeat(s), t += s;
+  } else n += r, t++;
+  return n;
+}
+function mt(a3) {
+  let e2, t = false;
+  return a3.map((n) => {
+    if (t) return n;
+    let { depth: r, expanded: s, keptIndent: i, content: o } = Pn(n, e2?.depth ?? 1 / 0);
+    if (e2?.depth !== r && (e2 = void 0), e2) {
+      let c = O.blockquoteFenceClose.exec(o)?.[1];
+      return !c || c[0] !== e2.marker[0] || c.length < e2.marker.length ? i : (e2 = void 0, s);
+    }
+    if (t = O.blockquoteListItemStart.test(o), t) return n;
+    let l = O.blockquoteFenceOpen.exec(o)?.[1];
+    return l && (e2 = { marker: l, depth: r }), s;
+  }).join(`
+`);
+}
+function Pn(a3, e2) {
+  let t = 0, n = 0, r = 0, s = 0, i = "";
+  for (; r < e2; ) {
+    let p = t, u = n;
+    for (; a3[p] === " " || a3[p] === "	"; ) u += gt(a3[p], u), p++;
+    if (a3[p] !== ">" || u - s > 3) break;
+    i += " ".repeat(u - n) + ">", r++, t = p + 1, n = u + 1, s = a3[t] === " " || a3[t] === "	" ? n + 1 : n;
+  }
+  if (r === 0) return { depth: r, expanded: a3, keptIndent: a3, content: a3 };
+  let o = "", l = "";
+  for (; (a3[t] === " " || a3[t] === "	") && n < s + 4; ) {
+    let p = gt(a3[t], n);
+    o += " ".repeat(p), l += n < s && p > 1 ? " ".repeat(p) : a3[t], n += p, t++;
+  }
+  let c = a3.slice(t);
+  return { depth: r, expanded: i + o + c, keptIndent: i + l + c, content: " ".repeat(Math.max(0, n - s)) + c };
+}
+function gt(a3, e2) {
+  return a3 === "	" ? 4 - e2 % 4 : 1;
+}
+function yn(a3, e2) {
+  let t = "";
+  for (let n = 0; n < a3.length; n++) {
+    if (a3[n] === "`") {
+      let r = e2.inline.code.exec(a3.slice(n));
+      if (r) {
+        t += r[0], n += r[0].length - 1;
+        continue;
+      }
+    }
+    if (a3[n] === "\\" && (a3[n + 1] === "[" || a3[n + 1] === "]")) {
+      t += a3[n + 1], n++;
+      continue;
+    }
+    t += a3[n];
+  }
+  return t;
+}
+function bt(a3, e2, t, n, r) {
+  let s = e2.href, i = e2.title || null, o = yn(a3[1], r), l = a3[0].charAt(0) === "!", c = n.state.inLink, p = n.state.linkEmitted, u = n.state.inRawBlock;
+  n.state.inLink = true, n.state.linkEmitted = false;
+  let x = n.inlineTokens(a3[1]), b = n.state.linkEmitted;
+  if (n.state.linkEmitted = p, n.state.inLink = c, !l) {
+    if (b) {
+      n.state.inRawBlock = u;
+      return;
+    }
+    n.state.linkEmitted = true;
+  }
+  return { type: l ? "image" : "link", raw: t, href: s, title: i, text: o, tokens: x };
+}
+function Sn(a3, e2, t, n) {
+  let r = t.other.indentCodeCompensation.exec(a3);
+  if (r === null) return e2;
+  let s = r[1].length;
+  return e2.split(`
+`).map((i) => {
+    let o = t.other.beginningSpace.exec(i);
+    if (o === null) return i;
+    let [l] = o, c = l.indexOf("	");
+    if (c !== -1 && c < s) {
+      if (n) return " ".repeat(4 - s) + i.slice(c + 1);
+      if (a3[s] === "~") return i;
+    }
+    return i.slice(Math.min(l.length, s));
+  }).join(`
+`);
+}
+function _n(a3, e2, t) {
+  if (a3 === "?") return a3;
+  if (a3) {
+    let r = t.other.blockquoteFenceClose.exec(e2);
+    return r && r[1][0] === a3[0] && r[1].length >= a3.length ? "" : a3;
+  }
+  let n = 0;
+  for (; n < 3 && e2[n] === " "; ) n++;
+  return e2[n] === "<" || t.other.blockquoteStart.test(e2) || t.other.blockquoteListItemStart.test(e2) ? "?" : e2[n] !== "`" && e2[n] !== "~" ? "" : t.other.blockquoteFenceOpen.exec(e2)?.[1] ?? "";
+}
+function Rt(a3, e2, t) {
+  let n = a3, r;
+  for (; !e2.test(n) && (r = t.other.nestedBlockMarker.exec(n)); ) n = n.slice(r[0].length);
+  return n;
+}
+function Ot(a3, e2, t, n) {
+  if (!e2.includes("<")) return false;
+  for (let r = 0; r < e2.length; r++) {
+    if (e2[r] === "\\") {
+      r++;
+      continue;
+    }
+    if (e2[r] === "`") {
+      let o = n.inline.code.exec(e2.slice(r));
+      if (o) {
+        r += o[0].length - 1;
+        continue;
+      }
+    }
+    if (e2[r] !== "<") continue;
+    let s = a3.slice(t + r), i = n.inline.tag.exec(s) || n.inline.autolink.exec(s);
+    if (i) {
+      if (i[0].length > e2.length - r) return true;
+      r += i[0].length - 1;
+    }
+  }
+  return false;
+}
+function ve(a3, e2, t) {
+  let n = e2.exec(a3);
+  if (n) return { type: "text", raw: n[0], text: t ? n[0] : ft(n[0]), escaped: t };
+}
+function We(a3, e2 = false) {
+  let t;
+  for (let n = 0; n < a3.length; n++) {
+    let r = a3[n], s = r;
+    if (r.type === "codespan" || r.type === "escape" || e2 && r.type === "text") {
+      let i = S(r.text, true);
+      i !== r.text && (s = { ...r, text: i });
+    } else if (r.type === "link" && r.autolink) {
+      let i = S(r.text, true), o = r.tokens, l = o && (o.length === 1 && o[0].type === "text" && o[0].text === r.text ? i !== r.text ? [{ ...o[0], text: i }] : o : We(o, true));
+      (i !== r.text || l !== o) && (s = l !== o ? { ...r, text: i, tokens: l } : { ...r, text: i });
+    } else if ("tokens" in r && r.tokens) {
+      let i = We(r.tokens, e2);
+      i !== r.tokens && (s = { ...r, tokens: i });
+    }
+    s !== r ? (t || (t = a3.slice(0, n)), t.push(s)) : t && t.push(r);
+  }
+  return t || a3;
+}
+function X(a3, e2) {
+  if (Array.isArray(e2)) for (let t = 0; t < e2.length; t++) a3.push(e2[t]);
+  else a3.push(e2);
+}
+function P(a3, e2) {
+  return ee.parse(a3, e2);
+}
+function Ln(a3, e2) {
+  return ee.parseInline(a3, e2);
+}
+function An(...a3) {
+  return ee.use(...a3), P.defaults = ee.defaults, Se(P.defaults), P;
+}
+var E, J, _e, Ve, O, Tt, wt, Pt, ce, yt, he, Ce, $e, de, Je, Ye, Qe, Ue, Le, St, Ae, _t, It, Ee, Ct, ze, $t, Me, Lt, Ke, et, At, Be, Et, zt, tt, Mt, Bt, Dt, qt, nt, Ht, W, re, se, jt, Nt, rt, Zt, vt, Wt, st, Ft, Gt, Qt, Ut, it, Kt, Xt, Vt, Jt, Yt, en, tn, nn, rn, sn, on, an, ln, un, pn, ot, ke, xe, cn, hn, dn, gn, fn, kn, xn, Xe, mn, bn, De, at, lt, Rn, qe, On, pe, ct, Ie, Tn, ge, ie, wn, dt, oe, L, _, j, F, I, B, In, Cn, $n, fe, ee, Tr, wr, Pr, yr, Sr, _r, Ir;
+var init_marked_esm = __esm({
+  "web/vendor/marked.esm.js"() {
+    E = ne();
+    J = { exec: () => null };
+    _e = ((a3 = "") => {
+      try {
+        return !!new RegExp("(?<=1)(?<!1)" + a3);
+      } catch {
+        return false;
+      }
+    })(), Ve = "^ *([^\\n ].*)\\n {0,3}((?:\\| *)?:?-+:? *(?:\\| *:?-+:? *)*(?:\\| *)?)", O = { codeRemoveIndent: /^(?: {0,3}\t| {1,4})/gm, listInterruptsParagraph: /^ {0,3}(?:[*+-]|0{0,8}1[.)])[ \t]+[^ \t\n]/, indentCodeCompensation: /^( {1,3})(?:`{3}|~{3})/, beginningSpace: /^[ \t]{1,3}/, endingHash: /#$/, startingSpaceChar: /^ /, endingSpaceChar: / $/, endingSpaceTabChar: /[ \t]$/, nonSpaceChar: /[^ ]/, newLineCharGlobal: /\n/g, tabCharGlobal: /\t/g, leadingSpaceTab: /^[ \t]+/, leadingSpaceTabGlobal: /^[ \t]+/gm, multipleSpaceGlobal: /\s+/g, multipleSpaceTabGlobal: /[ \t\r\n]+/g, blankLine: /^[ \t]*$/, doubleBlankLine: /\n[ \t]*\n[ \t]*$/, textIndentedContinuation: /^(?:\n(?: {4}| {0,3}\t)[ \t]*[^ \t\n][^\n]*)+/, blockquoteStart: /^ {0,3}>/, blockquoteSetextReplace: /\n {0,3}((?:=+|-+)[ \t]*)(?=\n|$)/g, blockquoteSetextReplace2: /^ {0,3}>[ \t]?/gm, blockquoteMarkerWhitespace: /^( {0,3}>)(\t[ \t]*)/gm, blockquoteFenceOpen: /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/, blockquoteFenceClose: /^ {0,3}(`{3,}|~{3,})[ \t]*$/, blockquoteListItemStart: /^ {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)/, nestedBlockMarker: /^ {0,3}(?:(?:[*+-]|\d{1,9}[.)])(?: |$)|> ?)/, listSetextUnderline: /^ {0,3}(?:=+|-+)[ \t]*$/, setextContinuationIndent: /\n[ \t]+/g, listReplaceNesting: /^ {1,4}(?=( {4})*[^ ])/g, listIsTask: /^\[[ xX]\][ \t]+\S/, listReplaceTask: /^\[[ xX]\][ \t]+/, listTaskCheckbox: /\[[ xX]\]/, anyLine: /\n.*\n/, hrefBrackets: /^<(.*)>$/, tableHeader: new RegExp(Ve + "(?:\\n|$)"), tableDelimiter: /[:|]/, tableContent: /[^ \t\r\n]/, tableAlignChars: /^\||\| *$/g, tableRowBlankLine: /\n[ \t]*$/, tableAlignRight: /^ *-+: *$/, tableAlignCenter: /^ *:-+: *$/, tableAlignLeft: /^ *:-+ *$/, startATag: /^<a /i, endATag: /^<\/a>/i, startPreScriptTag: /^<(pre|code|kbd|script)(\s|>)/i, endPreScriptTag: /^<\/(pre|code|kbd|script)(\s|>)/i, startAngleBracket: /^</, endAngleBracket: />$/, pedanticHrefTitle: /^([^'"]*[^\s])\s+(['"])(.*)\2/, unicodeAlphaNumeric: /[\p{L}\p{N}]/u, numericCharacterReference: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));/, numericCharacterReferenceOrAmpersand: /&#(?:(\d{1,7})|[Xx]([A-Fa-f0-9]{1,6}));|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, escapeTest: /[&<>"']/, escapeReplace: /[&<>"']/g, escapeTestNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/, escapeReplaceNoEncode: /[<>"']|&(?!(#\d{1,7}|#[Xx][a-fA-F0-9]{1,6}|\w+);)/g, caret: /(^|[^\[])\^/g, percentDecode: /%25/g, findPipe: /\|/g, splitPipe: / \|/, slashPipe: /\\\|/g, carriageReturn: /\r\n|\r/g, spaceLine: /^ +$/gm, notSpaceStart: /^\S*/, endingNewline: /\n$/, listItemRegex: (a3) => new RegExp(`^( {0,3}${a3})((?:[	 ][^\\n]*)?(?:\\n|$))`), nextBulletRegex: V((a3) => new RegExp(`^ {0,${a3}}(?:[*+-]|\\d{1,9}[.)])((?:[ 	][^\\n]*)?(?:\\n|$))`)), hrRegex: V((a3) => new RegExp(`^ {0,${a3}}((?:-[ 	]*){3,}|(?:_[ 	]*){3,}|(?:\\*[ 	]*){3,})(?:\\n+|$)`)), fencesBeginRegex: V((a3) => new RegExp(`^ {0,${a3}}(?:\`{3,}(?=[^\`\\n]*(?:\\n|$))|~~~)`)), headingBeginRegex: V((a3) => new RegExp(`^ {0,${a3}}#{1,6}(?:[ \\t\\n]|$)`)), pedanticHeadingBeginRegex: V((a3) => new RegExp(`^ {0,${a3}}#`)), htmlBeginRegex: V((a3) => new RegExp(`^ {0,${a3}}(?:</?(?:${$e})(?:[ \\t]+|\\n|$|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)`, "i")), blockquoteBeginRegex: V((a3) => new RegExp(`^ {0,${a3}}>`)), nestedContainerMarkers: /^(?: {0,3}(?:(?:[*+-]|\d{1,9}[.)])[ \t]+|>[ \t]?))+/, listTextInterrupt: /^(?:[><]|#{1,6}(?:[ \t]|$)|```|~~~|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|(?:=+|-+)[ \t]*$|(?:[-*_][ \t]*){3,}$)|\|/ }, Tt = /^(?:[ \t]*(?:\n|$))+/, wt = /^((?: {4}| {0,3}\t)[^\n]+(?:\n(?:[ \t]*(?:\n|$))*)?)+/, Pt = /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?:(?=`)\1`*|(?=~)\1~*)[ \t]*(?=\n|$)|$)/, ce = /^ {0,3}((?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/, yt = /^ {0,3}(#{1,6})(?=[ \t\n]|$)(.*)(?:\n+|$)/, he = / {0,3}#{1,6}(?:[ \t\n]|$)/, Ce = / {0,3}(?:[*+-]|\d{1,9}[.)])/, $e = "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|meta|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul", de = g(" {0,3}(?:</?(?:tag)(?:[ \\t]+|\\n|/?>)|<(?:(?:script|pre|style|textarea)(?:[\\s>]|$)|!--)|<\\?|<![A-Za-z]|<!\\[CDATA\\[)").replace("tag", $e).getRegex(), Je = /^(?!bull |blockCode|fences|blockquote|heading|html|table)((?:.|\n(?![ \t]*\n|listInterrupt|fences|blockquote|heading|hr|html|table))+?)\n {0,3}(=+|-+)[ \t]*(?:\n+|$)/, Ye = (a3, e2 = O.listInterruptsParagraph) => g(Je).replace("listInterrupt", e2).replace(/bull/g, Ce).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, a3).replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/).replace(/\|table/g, "").replace(/html/g, de).getRegex(), Qe = Ye(he), Ue = g(Je).replace("listInterrupt", O.listInterruptsParagraph).replace(/bull/g, Ce).replace(/blockCode/g, /(?: {4}| {0,3}\t)/).replace(/fences/g, / {0,3}(?:`{3,}(?=[^`\n]*(?:\n|$))|~{3,})/).replace(/blockquote/g, / {0,3}>/).replace(/heading/g, he).replace(/hr/g, / {0,3}(?:(?:-[\t ]*){3,}|(?:_[ \t]*){3,}|(?:\*[ \t]*){3,})(?:\n+|$)/).replace(/table/g, / {0,3}\|?(?:[:\- ]*\|)+[\:\- ]*\n/).replace(/html/g, de).getRegex(), Le = /^([^\n]+(?:\n(?!hr|heading|lheading|blockquote|fences|list|html|table|[ \t]+\n)[^\n]+)*)/, St = /^[^\n]+/, Ae = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\\n]|\n(?![ \t]*\n))+/, _t = g(/^ {0,3}\[(label)\]: *(?:\n[ \t]*)?([^<\s][^\s]*|<(?:\\.|[^\n<>\\])*>)(?:(?: +(?:\n[ \t]*)?| *\n[ \t]*)(title))? *(?:\n+|$)/).replace("label", Ae).replace("title", /(?:"(?:\\[^\n]|\\(?=\n)|[^"\\\n]|\n(?![ \t]*\n))*"|'(?:\\[^\n]|\\(?=\n)|[^'\\\n]|\n(?![ \t]*\n))*'|\((?:\\[^\n]|\\(?=\n)|[^()\\\n]|\n(?![ \t]*\n))*\))/).getRegex(), It = g(/^(bull)([ \t][^\n]*?)?(?:\n|$)/).replace(/bull/g, Ce).getRegex(), Ee = /<!--(?:-?>|[\s\S]*?(?:-->|$))/, Ct = g("^ {0,3}(?:<(script|pre|style|textarea)(?:[\\s>]|$)[\\s\\S]*?(?:</(?:script|pre|style|textarea)>[^\\n]*\\n*|$)|comment[^\\n]*(\\n+|$)|<(?=\\?)[\\s\\S]*?(?:\\?>[^\\n]*\\n*|$)|<![A-Z][\\s\\S]*?(?:>[^\\n]*\\n*|$)|<!\\[CDATA\\[[\\s\\S]*?(?:\\]\\]>[^\\n]*\\n*|$)|</?(tag)(?:[ \\t]+|\\n|/?>|$)[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|<(?!(?:script|pre|style|textarea)(?![a-z0-9-]))([a-z][a-z0-9-]*)(?:attribute)*?[ \\t]*/?>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$)|</[a-z][a-z0-9-]*[ \\t]*>(?=[ \\t]*(?:\\n|$))[\\s\\S]*?(?:(?:\\n[ 	]*)+\\n|$))", "i").replace("comment", Ee).replace("tag", $e).replace("attribute", /[ \t]+[a-zA-Z:_][\w.:-]*(?:[ \t]*=[ \t]*"[^"\n]*"|[ \t]*=[ \t]*'[^'\n]*'|[ \t]*=[ \t]*[^\s"'=<>`]+)?/).getRegex(), ze = (a3, e2 = he) => g(Le).replace("hr", ce).replace("heading", e2).replace("|lheading", "").replace("|table", "").replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", a3).replace("html", de).getRegex(), $t = ze(O.listInterruptsParagraph), Me = / {0,3}(?:[*+-]|\d{1,9}[.)])(?:[ \t]|\n|$)/, Lt = ze(Me), Ke = / {0,3}> ?(?:(?!blank)(paragraph)|[^\n]*)(?:\n|$)/, et = (a3) => g(/^(first)(?:next)*/).replace("first", g(Ke).replace("blank", /[ \t]*(?:\n|$)| {4}/).getRegex()).replace("next", g(Ke).replace("blank", /[ \t]*(?:\n|$)/).getRegex()).replace(/paragraph/g, a3).getRegex(), At = et(Lt), Be = { blockquote: At, code: wt, def: _t, fences: Pt, heading: yt, hr: ce, html: Ct, lheading: Qe, lheadingAfterDef: g(Qe).replace("(?: {4}| {0,3}\\t)|", "").getRegex(), list: It, newline: Tt, paragraph: $t, table: J, text: St }, Et = g(Ve + "(?:\\n((?:(?! *\\n|hr|heading|blockquote|code|fences|list|html).*(?:\\n|$))*)\\n*|$)").replace("hr", ce).replace("heading", he).replace("blockquote", " {0,3}>").replace("code", "(?: {4}| {0,3}	)[^\\n]").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", Me).replace("html", de).getRegex(), zt = { ...Be, lheading: Ue, lheadingAfterDef: g(Ue).replace("(?: {4}| {0,3}\\t)|", "").getRegex(), table: Et, paragraph: g(Le).replace("hr", ce).replace("heading", he).replace("|lheading", "").replace("table", O.tableHeader).replace("blockquote", " {0,3}>").replace("fences", " {0,3}(?:`{3,}(?=[^`\\n]*(?:\\n|$))|~~~)[^\\n]*(?:\\n|$)").replace("list", O.listInterruptsParagraph).replace("html", de).getRegex() }, tt = / {0,3}#{1,6}(?:\s|$)/, Mt = Ye(tt, /bull /), Bt = { ...Be, blockquote: et(ze(Me, tt)), html: g(`^ *(?:comment(?: *\\n|\\s*$)|<(tag)[\\s\\S]+?</\\1>(?: *\\n{2,}|\\s*$)|<tag(?:"[^"]*"|'[^']*'|\\s[^'"/>\\s]*)*?/?>(?: *\\n{2,}|\\s*$))`).replace("comment", Ee).replace(/tag/g, "(?!(?:a|em|strong|small|s|cite|q|dfn|abbr|data|time|code|var|samp|kbd|sub|sup|i|b|u|mark|ruby|rt|rp|bdi|bdo|span|br|wbr|ins|del|img)\\b)\\w+(?!:|[^\\w\\s@]*@)\\b").getRegex(), def: /^ *\[([^\]]+)\]: *<?([^\s>]+)>?(?: +(["(][^\n]+[")]))? *(?:\n+|$)/, heading: /^(#{1,6})(.*)(?:\n+|$)/, fences: J, lheading: /^(.+?)\n {0,3}(=+|-+) *(?:\n+|$)/, paragraph: g(Le).replace("hr", ce).replace("heading", ` *#{1,6} *[^
+]`).replace("|table", "").replace("blockquote", " {0,3}>").replace("|fences", "").replace("|list", "").replace("|html", "").replace("lheading", Mt).getRegex() }, Dt = /^\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/, qt = /^(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/, nt = /^( {2,}|\\)\n(?!\s*$)[ \t]*/, Ht = /^(`+|[^`])(?:(?= {2,}\n)|[\s\S]*?(?:(?=[\\<!\[`*_]|\b_|$)|[^ ](?= {2,}\n)))/, W = /[\p{P}\p{S}]/u, re = /[\s\p{P}\p{S}]/u, se = /[^\s\p{P}\p{S}]/u, jt = g(/^((?![*_])punctSpace)/, "u").replace(/punctSpace/g, re).getRegex(), Nt = /[\p{Pi}\p{Ps}"']/u, rt = /(?!~)[\p{P}\p{S}]/u, Zt = /(?!~)[\s\p{P}\p{S}]/u, vt = /(?:[^\s\p{P}\p{S}]|~)/u, Wt = g(/link|precode-code|html/, "g").replace("link", /\[(?:[^\[\]`]|(?<a>`+)[^`]+\k<a>(?!`))*?\]\((?:\\[\s\S]|[^\\\(\)]|\((?:\\[\s\S]|[^\\\(\)])*\))*\)/).replace("precode-", _e ? "(?<!`)()" : "(^^|[^`])").replace("code", /(?<b>`+)[^`]+\k<b>(?!`)/).replace("html", /<(?! )(?:[^<>]*?>|(?=[^<>]*<))/).getRegex(), st = /^(?:\*+(?:((?!\*)punct)|([^\s*]))?)|^_+(?:((?!_)punct)|([^\s_]))?/, Ft = g(st, "u").replace(/punct/g, W).getRegex(), Gt = g(st, "u").replace(/punct/g, rt).getRegex(), Qt = /^(?:\*+(?:((?!\*)(?!openQuote)punct)|([^\s*]))?)|^_+(?:((?!_)(?!openQuote)punct)|([^\s_]))?/, Ut = g(Qt, "u").replace(/openQuote/g, Nt).replace(/punct/g, W).getRegex(), it = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)punctSpace(\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|notPunctSpace(\\*+)(?=notPunctSpace)", Kt = g(it, "gu").replace(/notPunctSpace/g, se).replace(/punctSpace/g, re).replace(/punct/g, W).getRegex(), Xt = g(it, "gu").replace(/\(\?=\[\\s\]\|\$\)/g, "(?=~*(?:[\\s]|$))").replace(/\(\?=punctSpace\|\$\)/g, "(?=~*(?:punctSpace|$))").replace(/\(\?=notPunctSpace\)/g, `(?=~*${se.source})`).replace(/\(\?=punct\)/g, "(?=~*punct)").replace(/notPunctSpace/g, vt).replace(/punctSpace/g, Zt).replace(/punct/g, rt).getRegex(), Vt = "^[^_*]*?__[^_*]*?\\*[^_*]*?(?=__)|[^*]+(?=[^*])|(?!\\*)punct(\\*+)(?=[\\s]|$)|notPunctSpace(\\*+)(?!\\*)(?=punctSpace|$)|(?!\\*)[\\s](\\*+)(?=notPunctSpace)|[\\s](\\*+)(?!\\*)(?=punct)|(?!\\*)punct(\\*+)(?!\\*)(?=punct)|(?:(?!\\*)punct|notPunctSpace)(\\*+)(?!\\*)(?=notPunctSpace)", Jt = g(Vt, "gu").replace(/notPunctSpace/g, se).replace(/punctSpace/g, re).replace(/punct/g, W).getRegex(), Yt = g("^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)punctSpace(_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)", "gu").replace(/notPunctSpace/g, se).replace(/punctSpace/g, re).replace(/punct/g, W).getRegex(), en = "^[^_*]*?\\*\\*[^_*]*?_[^_*]*?(?=\\*\\*)|[^_]+(?=[^_])|(?!_)punct(_+)(?=[\\s]|$)|notPunctSpace(_+)(?!_)(?=punctSpace|$)|(?!_)[\\s](_+)(?=notPunctSpace)|[\\s](_+)(?!_)(?=punct)|(?!_)punct(_+)(?!_)(?=punct)|(?:(?!_)punct|notPunctSpace)(_+)(?!_)(?=notPunctSpace)", tn = g(en, "gu").replace(/notPunctSpace/g, se).replace(/punctSpace/g, re).replace(/punct/g, W).getRegex(), nn = g(/^~~?(?:((?!~)punct)|[^\s~])/, "u").replace(/punct/g, W).getRegex(), rn = "^[^~]+(?=[^~])|(?!~)punct(~~?)(?=[\\s]|$)|notPunctSpace(~~?)(?!~)(?=punctSpace|$)|(?!~)punctSpace(~~?)(?=notPunctSpace)|[\\s](~~?)(?!~)(?=punct)|(?!~)punct(~~?)(?!~)(?=punct)|notPunctSpace(~~?)(?=notPunctSpace)", sn = g(rn, "gu").replace(/notPunctSpace/g, se).replace(/punctSpace/g, re).replace(/punct/g, W).getRegex(), on = /\\([!"#$%&'()*+,\-./:;<=>?@\[\]\\^_`{|}~])/g, an = g(/(`+)(?:[^`]|[^`][\s\S]*?[^`])\1(?!`)|`+|\\(punct)/, "gu").replace(/punct/g, W).getRegex(), ln = g(/^<(scheme:[^ \x00-\x1f<>]*|email)>/).replace("scheme", /[a-zA-Z][a-zA-Z0-9+.-]{1,31}/).replace("email", /[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_])/).getRegex(), un = g(Ee).replace("(?:-->|$)", "-->").getRegex(), pn = g("^comment|^</[a-zA-Z][a-zA-Z0-9-]*\\s*>|^<[a-zA-Z][a-zA-Z0-9-]*(?:attribute)*?\\s*/?>|^<\\?[\\s\\S]*?\\?>|^<![a-zA-Z]+\\s[\\s\\S]*?>|^<!\\[CDATA\\[[\\s\\S]*?\\]\\]>").replace("comment", un).replace("attribute", /\s+[a-zA-Z:_][\w.:-]*(?:\s*=\s*"[^"]*"|\s*=\s*'[^']*'|\s*=\s*[^\s"'=<>`]+)?/).getRegex(), ot = /\[(?:\\[\s\S]|[^\[\]\\])*\]/, ke = g(/(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\])|[^\[\]\\`])*?/).replace("brackets", ot).getRegex(), xe = /\\[^ \t\n\x00-\x1f]|\\(?=[ \t\n])|[^ \t\n\x00-\x1f\\()]/, cn = g(/\((?:char)*\)/).replace("char", xe).getRegex(), hn = g(/\((?:char|p1)*\)/).replace("char", xe).replace("p1", cn).getRegex(), dn = g(/\((?:char|p2)*\)/).replace("char", xe).replace("p2", hn).getRegex(), gn = g(/(?!<)(?:char|p3)+/).replace("char", xe).replace("p3", dn).getRegex(), fn = g(/^!?\[(label)\]\([ \t\n]*(href)(?:(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)(title))?[ \t\n]*\)/).replace("label", ke).replace("href", g(/<(?:\\.|[^\n<>\\])*>|bareHref|(?=\))/).replace("bareHref", gn).getRegex()).replace("title", /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/).getRegex(), kn = g(/^!?\[(label)\]\[(ref)\]/).replace("label", ke).replace("ref", Ae).getRegex(), xn = g(/^!?\[(ref)\](?:\[\])?/).replace("ref", Ae).getRegex(), Xe = /(?!\s*\])(?:\\[\s\S]|[^\[\]\\]){1,999}/, mn = g(/(?:[^\[\]\\`]*(?:\[(?:brackets|\\[\s\S]|[^\[\]\\])*\]|\\[\s\S]|`+(?!`)[^`]*?`+(?!`)|``+(?=\]))){0,999}?[^\[\]\\`]*?/).replace("brackets", ot).getRegex(), bn = g("reflink|nolink(?!\\()", "g").replace("reflink", g(/^!?\[(label)\]\[(ref)\]/).replace("label", mn).replace("ref", Xe).getRegex()).replace("nolink", g(/^!?\[(ref)\](?:\[\])?/).replace("ref", Xe).getRegex()).getRegex(), De = /[hH][tT][tT][pP][sS]?|[fF][tT][pP]/, at = /[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![\w-])/, lt = g(/[A-Za-z0-9._+-]+@domain/).replace("domain", at).getRegex(), Rn = g(/(?:mailto:email|xmpp:email(?:\/[A-Za-z0-9@.]+)?)/).replace(/email/g, lt).getRegex(), qe = { _backpedal: J, anyPunctuation: on, anyPunctuationOutsideCode: an, autolink: ln, blockSkip: Wt, br: nt, code: qt, del: J, delLDelim: J, delRDelim: J, emStrongLDelim: Ft, emStrongRDelimAst: Kt, emStrongRDelimUnd: Yt, escape: Dt, link: fn, nolink: xn, punctuation: jt, reflink: kn, reflinkSearch: bn, tag: pn, text: Ht, url: J }, On = { ...qe, emStrongLDelim: Ut, emStrongRDelimAst: Jt, emStrongRDelimUnd: tn, link: g(/^!?\[(label)\]\((.*?)\)/).replace("label", ke).getRegex(), reflink: g(/^!?\[(label)\]\s*\[([^\]]*)\]/).replace("label", ke).getRegex() };
+    pe = { ...qe, emStrongRDelimAst: Xt, emStrongLDelim: Gt, delLDelim: nn, delRDelim: sn, url: g(/^emailProtocol|^((?:protocol):\/\/|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^email/).replace("emailProtocol", Rn).replace("protocol", De).replace("email", g(lt).replace("@", "(@)").getRegex()).getRegex(), _backpedal: /(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+/, del: /^(~~?)(?=[^\s~])((?:\\[\s\S]|[^\\])*?(?:\\[\s\S]|[^\s~\\]))\1(?=[^~]|$)/, text: ut(true) }, ct = { ...pe, br: g(nt).replace("{2,}", "*").getRegex(), text: pt(pe.text) }, Ie = { bare: g(/(^|[^A-Za-z0-9._+-])[A-Za-z0-9._+-]+(?=@domain)/, "g").replace("domain", at).getRegex(), urlStart: g(/^(?:(?:protocol):\/\/|www\.[a-zA-Z0-9-]|(?:mailto|xmpp):)/).replace("protocol", De).getRegex(), text: ut(false) }, Tn = { ...Ie, text: pt(Ie.text) };
+    ge = { normal: Be, gfm: zt, pedantic: Bt }, ie = { normal: qe, gfm: pe, breaks: ct, pedantic: On };
+    wn = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }, dt = (a3) => wn[a3];
+    oe = /* @__PURE__ */ new WeakMap();
+    L = class {
+      options;
+      rules;
+      lexer;
+      constructor(e2) {
+        this.options = e2 || E;
+      }
+      space(e2) {
+        let t = this.rules.block.newline.exec(e2);
+        if (t && t[0].length > 0) return { type: "space", raw: t[0] };
+      }
+      code(e2) {
+        if (!this.options.pedantic && this.lexer?.state.lastToken?.type === "def") return;
+        let t = this.rules.block.code.exec(e2);
+        if (t) {
+          let n = this.options.pedantic ? t[0] : je(t[0]), r = n.replace(this.rules.other.codeRemoveIndent, "");
+          return { type: "code", raw: n, codeBlockStyle: "indented", text: r };
+        }
+      }
+      fences(e2) {
+        let t = this.rules.block.fences.exec(e2);
+        if (t) {
+          let n = t[0], r = Sn(n, t[3] || "", this.rules, this.lexer.state.top && !this.lexer.state.inBlockquote);
+          t[3] !== void 0 && (r === "" || r.endsWith(`
+`)) && (r += `
+`);
+          let s = t[2];
+          if (s) {
+            let i = 0, o = s.length;
+            for (; i < o && (s[i] === " " || s[i] === "	"); ) i++;
+            for (; o > i && (s[o - 1] === " " || s[o - 1] === "	"); ) o--;
+            s = s.slice(i, o).replace(this.rules.inline.anyPunctuation, "$1");
+          }
+          return { type: "code", raw: n, lang: s, text: r };
+        }
+      }
+      heading(e2) {
+        let t = this.rules.block.heading.exec(e2);
+        if (t) {
+          let n = t[2].trim();
+          if (this.rules.other.endingHash.test(n)) {
+            let r = H(n, "#");
+            (this.options.pedantic || !r || this.rules.other.endingSpaceTabChar.test(r)) && (n = r.trim());
+          }
+          return { type: "heading", raw: H(t[0], `
+`), depth: t[1].length, text: n, tokens: this.lexer.inline(n) };
+        }
+      }
+      hr(e2) {
+        let t = this.rules.block.hr.exec(e2);
+        if (t) return { type: "hr", raw: H(t[0], `
+`) };
+      }
+      blockquote(e2) {
+        let t = this.rules.block.blockquote.exec(e2);
+        if (t) {
+          let n = H(t[0], `
+`).split(`
+`), r = "", s = "", i = [];
+          for (; n.length > 0; ) {
+            let o = false, l = [], c;
+            for (c = 0; c < n.length; c++) if (this.rules.other.blockquoteStart.test(n[c])) l.push(n[c]), o = true;
+            else if (!o) l.push(n[c]);
+            else break;
+            n = n.slice(c);
+            let p = l.join(`
+`), x = (this.lexer.state.top && !this.lexer.state.inBlockquote && p.includes("	") ? mt(l) : p).replace(this.rules.other.blockquoteMarkerWhitespace, (m, w, T) => T.startsWith(" ") ? w + " " + T.slice(1) : w + Y(T, w.length)).replace(this.rules.other.blockquoteSetextReplace, `
+    $1`).replace(this.rules.other.blockquoteSetextReplace2, "");
+            r = r ? `${r}
+${p}` : p, s = s ? `${s}
+${x}` : x;
+            let b = this.lexer.state.top, f = this.lexer.state.inBlockquote, k = this.lexer.state.lastToken;
+            if (this.lexer.state.top = true, this.lexer.state.inBlockquote = true, this.lexer.blockTokens(x, i, true), this.lexer.state.top = b, this.lexer.state.inBlockquote = f, n.length === 0) break;
+            let h = i.length - 1;
+            for (; !this.options.pedantic && h >= 0 && i[h].type === "space"; ) h--;
+            let R = i[h], d = i.slice(h + 1).map((m) => m.raw).join("");
+            if (R?.type === "code" || R?.type === "heading" || R?.type === "hr" || R?.type === "html" || R?.type === "table") break;
+            if (R?.type === "blockquote") {
+              let m = R, w = n.join(`
+`), T = m.raw + d + `
+` + w.replace(this.rules.other.blockquoteSetextReplace2, "");
+              this.lexer.state.inBlockquote = true, this.lexer.state.lastToken = i[h - 1];
+              let z = this.blockquote(T);
+              this.lexer.state.inBlockquote = f, this.lexer.state.lastToken = k, i.splice(h, i.length - h, z);
+              let M = T.slice(z.raw.length), A = M.startsWith(`
+`) ? M.slice(1) : M, $2 = A ? A.split(`
+`).length : 0, q = $2 ? n.slice(0, -$2) : n;
+              if (q.length > 0 && (r = `${r}
+${q.join(`
+`)}`), s = s.substring(0, s.length - d.length - m.text.length) + z.text, n = n.slice(q.length), n.length > 0 && this.rules.other.blockquoteStart.test(n[0])) continue;
+              break;
+            } else if (R?.type === "list") {
+              let m = R, w = ($2) => ($2.includes("	") ? $2.replace(this.rules.other.blockquoteMarkerWhitespace, (le, G, C) => C.startsWith(" ") ? G + " " + C.slice(1) : G + Y(C, G.length)) : $2).replace(this.rules.other.blockquoteSetextReplace2, ""), T = m.raw + d + `
+` + w(n.join(`
+`));
+              this.lexer.state.inBlockquote = true, this.lexer.state.lastToken = i[h - 1];
+              let z = this.list(T);
+              this.lexer.state.top = b, this.lexer.state.inBlockquote = f, this.lexer.state.lastToken = k, i.splice(h, i.length - h, z);
+              let M = m.raw.length + d.length, A = z.raw.length > M ? T.slice(M + 1, z.raw.length).split(`
+`).length : 0;
+              if (A > 0) {
+                let $2 = n.slice(0, A).join(`
+`);
+                r = `${r}
+${$2}`, s = `${s}
+${w($2)}`;
+              }
+              if (n = n.slice(A), n.length > 0 && !this.rules.other.blockquoteStart.test(n[0])) break;
+              continue;
+            }
+          }
+          return { type: "blockquote", raw: r, tokens: i, text: s };
+        }
+      }
+      list(e2) {
+        let t = this.rules.block.list.exec(e2);
+        if (t) {
+          if (!this.options.pedantic && this.lexer.state.lastToken?.type === "text" && !this.rules.other.listInterruptsParagraph.test(e2)) return;
+          let n = e2, r = () => n.length - e2.length, s = t[1].trim(), i = s.length > 1, o = { type: "list", raw: "", ordered: i, start: i ? +s.slice(0, -1) : "", loose: false, items: [] };
+          s = i ? `\\d{1,9}\\${s.slice(-1)}` : `\\${s}`, this.options.pedantic && (s = i ? s : "[*+-]");
+          let l = this.rules.other.listItemRegex(s), c = false;
+          for (; e2; ) {
+            let b = false, f = "";
+            if (!(t = l.exec(e2)) || this.rules.block.hr.test(e2)) break;
+            let k = r();
+            e2 = e2.substring(t[0].length);
+            let h = t[2].split(`
+`, 1)[0], R = t[1].length, d = this.options.pedantic ? Y(h, R) : h.replace(this.rules.other.leadingSpaceTab, (M) => Y(M, R)), m = e2.split(`
+`, 1)[0], w = this.rules.other.blankLine.test(d), T = 0;
+            if (this.options.pedantic ? (T = 2, f = d.replace(this.rules.other.leadingSpaceTab, "")) : w ? T = R + 1 : (T = d.search(this.rules.other.nonSpaceChar), T = T > 4 ? 1 : T, f = d.slice(T), d = f, T += R), w && this.rules.other.blankLine.test(m)) {
+              do
+                e2 = e2.substring(m.length + 1), m = e2.split(`
+`, 1)[0];
+              while (e2 && this.rules.other.blankLine.test(m));
+              b = true;
+            }
+            if (!b) {
+              let M = this.rules.other.nextBulletRegex(T), A = this.rules.other.hrRegex(T), $2 = this.rules.other.fencesBeginRegex(T), q = this.options.pedantic ? this.rules.other.pedanticHeadingBeginRegex(T) : this.rules.other.headingBeginRegex(T), le = this.rules.other.htmlBeginRegex(T), G = this.rules.other.blockquoteBeginRegex(T), C = false, D = this.options.pedantic ? -2 : -1, Q = 0, U = 0, K = "", Te = 0;
+              for (; e2; ) {
+                let Fe = e2.split(`
+`, 1)[0], N;
+                if (m = Fe, this.options.pedantic ? (m = m.replace(this.rules.other.listReplaceNesting, "  "), N = m) : N = m.replace(this.rules.other.leadingSpaceTab, (Z) => Y(Z)), $2.test(m) || q.test(m) || le.test(m) || G.test(m) || M.test(m) || A.test(m)) break;
+                if (N.search(this.rules.other.nonSpaceChar) >= T || this.rules.other.blankLine.test(m)) f += `
+` + N.slice(T), C = false;
+                else {
+                  if (w) break;
+                  if (!this.options.pedantic && !C && K !== "?") {
+                    for (let y of f.slice(Te).split(`
+`)) K = _n(K, y, this.rules);
+                    if (Te = f.length + 1, K && K !== "?") break;
+                  }
+                  if (D > -2 && U <= f.length) {
+                    for (let y of f.slice(U).split(`
+`)) {
+                      let te = y.search(this.rules.other.nonSpaceChar);
+                      if (D >= 0 && te >= 0 && (te >= D + 4 || !this.rules.other.listTextInterrupt.test(y.slice(te)))) continue;
+                      D = -1;
+                      let v = y.includes("	") ? y : Rt(y, A, this.rules), ue = v.search(this.rules.other.nonSpaceChar);
+                      if (ue < 0 || ue > 3) continue;
+                      let ye = v.slice(ue);
+                      if (!this.rules.other.listTextInterrupt.test(ye)) D = y.length - ye.length, Q = v === y ? D + 4 : 0;
+                      else if ("`~<".includes(ye[0])) {
+                        D = -2;
+                        break;
+                      }
+                    }
+                    U = f.length + 1;
+                  }
+                  let Z = d;
+                  if (!this.options.pedantic && !f.includes(`
+`) && !d.includes("	") && (Z = Rt(d, A, this.rules), this.rules.other.blankLine.test(Z))) break;
+                  let we = !C && Z.replace(this.rules.other.tabCharGlobal, "    ").search(this.rules.other.nonSpaceChar) >= 4;
+                  if (!C) {
+                    if (we && D < 0 || $2.test(Z) || q.test(Z) || le.test(Z) || A.test(Z)) break;
+                    if (!this.options.pedantic) {
+                      let y = d.replace(this.rules.other.nestedContainerMarkers, "");
+                      if (this.rules.block.fences.test(y) || this.rules.block.heading.test(y) || this.rules.block.hr.test(y)) break;
+                    }
+                  }
+                  let Ge = !this.options.pedantic && this.rules.other.listSetextUnderline.test(m) && (we || C || !m.includes("	") && this.rules.block.lheading.test(`${d}
+${m}`)) ? " ".repeat(we ? Q : D >= 0 && !Q ? 0 : 4) + m.trimStart() : m, Pe = !this.options.pedantic && !C && N.startsWith("    ") ? this.rules.block.list.exec(d) : null;
+                  if (Pe?.[2]) {
+                    let y = Pe[1].length, te = Pe[2].replace(this.rules.other.leadingSpaceTab, (ue) => Y(ue, y)), v = te.search(this.rules.other.nonSpaceChar);
+                    v > 0 && v <= 4 && !this.rules.other.nestedBlockMarker.test(te.slice(v)) && N.search(this.rules.other.nonSpaceChar) >= y + v && this.rules.other.listInterruptsParagraph.test(N.slice(y + v)) && (Ge = `    ${N}`);
+                  }
+                  f += `
+` + Ge, U = f.length + 1, Te = U, C = true;
+                }
+                w = this.rules.other.blankLine.test(m), e2 = e2.substring(Fe.length + 1), d = N.slice(T);
+              }
+            }
+            let z = n.slice(k, r());
+            o.loose || (c ? o.loose = true : this.rules.other.doubleBlankLine.test(z) && (c = true)), o.items.push({ type: "list_item", raw: z, task: !!this.options.gfm && this.rules.other.listIsTask.test(f), loose: false, text: f, tokens: [] });
+          }
+          let p = o.items.at(-1);
+          if (p) p.raw = be(p.raw), p.text = be(p.text);
+          else return;
+          o.raw = be(n.slice(0, r()));
+          let u = [], x = this.lexer.state.top;
+          for (let b of o.items) if (this.lexer.state.top = false, u.push(this.lexer.inlineQueue.length), b.tokens = this.lexer.blockTokens(b.text, []), !o.loose) {
+            let f = b.tokens.filter((h) => h.type === "space"), k = f.length > 0 && f.some((h) => this.rules.other.anyLine.test(h.raw));
+            o.loose = k;
+          }
+          this.lexer.state.top = x;
+          for (let b = 0; b < o.items.length; b++) {
+            let f = o.items[b], k = f.tokens[0];
+            if (f.task && (k?.type === "text" || k?.type === "paragraph")) {
+              f.text = f.text.replace(this.rules.other.listReplaceTask, ""), k.raw = k.raw.replace(this.rules.other.listReplaceTask, ""), k.text = k.text.replace(this.rules.other.listReplaceTask, "");
+              let h = this.lexer.inlineQueue;
+              for (let d = u[b]; d < h.length; d++) if (h[d].tokens === k.tokens) {
+                h[d].src = h[d].src.replace(this.rules.other.listReplaceTask, "");
+                break;
+              }
+              let R = this.rules.other.listTaskCheckbox.exec(f.raw);
+              if (R) {
+                let d = { type: "checkbox", raw: R[0] + " ", checked: R[0] !== "[ ]" };
+                f.checked = d.checked, o.loose ? k.tokens ? (k.raw = d.raw + k.raw, k.text = d.raw + k.text, k.tokens.unshift(d)) : f.tokens.unshift({ type: "paragraph", raw: d.raw, text: d.raw, tokens: [d] }) : f.tokens.unshift(d);
+              }
+            } else f.task && (f.task = false);
+          }
+          if (o.loose) for (let b of o.items) {
+            b.loose = true;
+            for (let f of b.tokens) f.type === "text" && (f.type = "paragraph");
+          }
+          return o;
+        }
+      }
+      html(e2) {
+        let t = this.rules.block.html.exec(e2);
+        if (t) {
+          let n = this.lexer.state.lastToken?.type;
+          if (!this.options.pedantic && (n === "paragraph" || n === "text") && !this.rules.other.htmlBeginRegex(4).test(e2)) return;
+          let r = je(t[0]);
+          return { type: "html", block: true, raw: r, pre: t[1] === "pre" || t[1] === "script" || t[1] === "style", text: r };
+        }
+      }
+      def(e2) {
+        let t = this.rules.block.def.exec(e2);
+        if (t) {
+          if (!this.rules.other.startAngleBracket.test(t[2]) && Ne(t[2], "()") !== -1) return;
+          let n = ae(t[1], this.options.pedantic), r = t[2] ? t[2].replace(this.rules.other.hrefBrackets, "$1").replace(this.rules.inline.anyPunctuation, "$1") : "", s = t[3] ? t[3].substring(1, t[3].length - 1).replace(this.rules.inline.anyPunctuation, "$1") : t[3];
+          return { type: "def", tag: n, raw: H(t[0], `
+`), href: r, title: s };
+        }
+      }
+      table(e2) {
+        let t, n;
+        if (this.options.gfm && !this.options.pedantic) {
+          let o = this.rules.other.tableHeader.exec(e2);
+          if (!o || !this.rules.other.tableDelimiter.test(o[2]) || (t = me(o[1]), n = o[2].replace(this.rules.other.tableAlignChars, "").split("|"), t.length !== n.length)) return;
+        }
+        let r = this.rules.block.table.exec(e2);
+        if (!r || !this.rules.other.tableDelimiter.test(r[2])) return;
+        t ??= me(r[1]), n ??= r[2].replace(this.rules.other.tableAlignChars, "").split("|");
+        let s = this.rules.other.tableContent.test(r[3] ?? "") ? r[3].replace(this.rules.other.tableRowBlankLine, "").split(`
+`) : [], i = { type: "table", raw: H(r[0], `
+`), header: [], align: [], rows: [] };
+        if (t.length === n.length) {
+          for (let o of n) this.rules.other.tableAlignRight.test(o) ? i.align.push("right") : this.rules.other.tableAlignCenter.test(o) ? i.align.push("center") : this.rules.other.tableAlignLeft.test(o) ? i.align.push("left") : i.align.push(null);
+          for (let o = 0; o < t.length; o++) i.header.push({ text: t[o], tokens: this.lexer.inline(t[o]), header: true, align: i.align[o] });
+          for (let o of s) i.rows.push(me(o, i.header.length).map((l, c) => ({ text: l, tokens: this.lexer.inline(l), header: false, align: i.align[c] })));
+          return i;
+        }
+      }
+      lheading(e2) {
+        let n = (!this.options.pedantic && this.lexer?.state.lastToken?.type === "def" ? this.rules.block.lheadingAfterDef : this.rules.block.lheading).exec(e2);
+        if (n) {
+          let r = n[1].trim();
+          return !this.options.pedantic && r.includes(`
+`) && (r = r.replace(this.rules.other.setextContinuationIndent, `
+`)), { type: "heading", raw: H(n[0], `
+`), depth: n[2].charAt(0) === "=" ? 1 : 2, text: r, tokens: this.lexer.inline(r) };
+        }
+      }
+      paragraph(e2) {
+        let t = this.rules.block.paragraph.exec(e2);
+        if (t) {
+          let n = t[1].charAt(t[1].length - 1) === `
+` ? t[1].slice(0, -1) : t[1], r = n.indexOf(`
+`) === -1 && n.charCodeAt(0) > 32 ? n : n.replace(this.rules.other.leadingSpaceTabGlobal, "");
+          return { type: "paragraph", raw: t[0], text: r, tokens: this.lexer.inline(r) };
+        }
+      }
+      text(e2) {
+        let t = this.rules.block.text.exec(e2);
+        if (t) {
+          let n = t[0], r = t[0], s = this.rules.other.textIndentedContinuation.exec(e2.slice(n.length));
+          return s && (n += s[0], r += s[0].replace(this.rules.other.codeRemoveIndent, "")), { type: "text", raw: n, text: r, tokens: this.lexer.inline(r) };
+        }
+      }
+      escape(e2) {
+        if (e2.charCodeAt(0) !== 92) return;
+        let t = this.rules.inline.escape.exec(e2);
+        if (t) return { type: "escape", raw: t[0], text: t[1] };
+      }
+      tag(e2) {
+        if (e2.charCodeAt(0) !== 60) return;
+        let t = this.rules.inline.tag.exec(e2);
+        if (t) return !this.lexer.state.inLink && this.rules.other.startATag.test(t[0]) ? this.lexer.state.inLink = true : this.lexer.state.inLink && this.rules.other.endATag.test(t[0]) && (this.lexer.state.inLink = false), !this.lexer.state.inRawBlock && this.rules.other.startPreScriptTag.test(t[0]) ? this.lexer.state.inRawBlock = true : this.lexer.state.inRawBlock && this.rules.other.endPreScriptTag.test(t[0]) && (this.lexer.state.inRawBlock = false), { type: "html", raw: t[0], inLink: this.lexer.state.inLink, inRawBlock: this.lexer.state.inRawBlock, block: false, text: t[0] };
+      }
+      link(e2) {
+        if (this.lexer.state.linkParenPossible === false) return;
+        let t = e2.charCodeAt(0);
+        if (t !== 91 && t !== 33) return;
+        let n = this.rules.inline.link.exec(e2);
+        if (n) {
+          let r = n[0].charAt(0) === "!" ? 2 : 1;
+          if (!this.options.pedantic && Ot(e2, n[1], r, this.rules)) return;
+          let s = n[2].trim();
+          if (!this.options.pedantic && this.rules.other.startAngleBracket.test(s)) {
+            if (!this.rules.other.endAngleBracket.test(s)) return;
+            let c = H(s.slice(0, -1), "\\");
+            if ((s.length - c.length) % 2 === 0) return;
+          } else {
+            let c = Ne(n[2], "()");
+            if (c === -2) return;
+            if (c > -1) {
+              let u = (n[0].charAt(0) === "!" ? 5 : 4) + n[1].length + c;
+              n[2] = n[2].substring(0, c), n[0] = n[0].substring(0, u).trim(), n[3] = "";
+            }
+          }
+          let i = H(n[0].slice(0, -1), "\\");
+          if ((n[0].length - i.length) % 2 === 0) return;
+          let o = n[2], l = "";
+          if (this.options.pedantic) {
+            let c = this.rules.other.pedanticHrefTitle.exec(o);
+            c && (o = c[1], l = c[3]);
+          } else l = n[3] ? n[3].slice(1, -1) : "";
+          return this.options.pedantic && (o = o.trim()), this.rules.other.startAngleBracket.test(o) && (this.options.pedantic && !this.rules.other.endAngleBracket.test(s) ? o = o.slice(1) : o = o.slice(1, -1)), bt(n, { href: o && o.replace(this.rules.inline.anyPunctuation, "$1"), title: l && l.replace(this.rules.inline.anyPunctuation, "$1") }, n[0], this.lexer, this.rules);
+        }
+      }
+      reflink(e2, t) {
+        let n = e2.charCodeAt(0);
+        if (n !== 91 && n !== 33) return;
+        let r;
+        if ((r = this.rules.inline.reflink.exec(e2)) || (r = this.rules.inline.nolink.exec(e2))) {
+          let s = r[0].charAt(0) === "!" ? 2 : 1;
+          if (!this.options.pedantic && Ot(e2, r[1], s, this.rules)) return;
+          let i = t[ae(r[2] || r[1], this.options.pedantic)];
+          if (!i) {
+            let o = r[0].charAt(0);
+            return { type: "text", raw: o, text: o };
+          }
+          return bt(r, i, r[0], this.lexer, this.rules);
+        }
+      }
+      emStrong(e2, t, n = "") {
+        let r = this.rules.inline.emStrongLDelim.exec(e2);
+        if (!r || !r[1] && !r[2] && !r[3] && !r[4]) return;
+        let s = r[0][0], i = n === s, o = t.length - e2.length, l = o;
+        for (; !this.options.pedantic && l > 0 && t[l - 1] === s; ) l--;
+        let c = [...t.slice(Math.max(0, l - 2), l)].at(-1) ?? "", p = c === "*" || c === "_" || this.rules.inline.punctuation.test(c);
+        l < o && (n = c);
+        let u = l < o ? p : n === "*" || n === "_" || this.rules.inline.punctuation.test(n);
+        if (r[4] && this.rules.other.unicodeAlphaNumeric.test(n)) return;
+        let x = r[1] || r[3] || "";
+        if (!x || !n || u) {
+          let b = [...r[0]].length - 1, f, k, h = b, R = 0, d = 0, m = 0, w = 0, T = s === "*" ? "_" : "*", z = o - l + b, M = !this.options.pedantic && !!c.trim() && (!!x || s === "*" && !p);
+          if (s !== "*" && s !== "_") return;
+          let A = s === "*" ? this.rules.inline.emStrongRDelimAst : this.rules.inline.emStrongRDelimUnd, $2 = Re(this, t, s), q = t.length - e2.length + b;
+          if ($2 < q) return;
+          t = t.slice(-1 * e2.length + b);
+          let le = $2 - q;
+          for (A.lastIndex = 0; (r = A.exec(t)) !== null && !(r.index > le); ) {
+            if (f = r[1] || r[2] || r[3] || r[4] || r[5] || r[6], !f) continue;
+            k = [...f].length;
+            let G = k > h - b, C = k <= d && !!((m + k) % 3 || !(m % 3 || k % 3));
+            if (C) {
+              for (; w < r.index && t[w] !== T; ) w++;
+              C = w >= r.index;
+            }
+            if (r[3] || r[4]) {
+              h += k;
+              continue;
+            } else if ((r[5] || r[6] || M && G) && z % 3 && !((z + k) % 3)) {
+              if (i && (r[5] || r[6])) break;
+              C ? (R -= k, d -= k) : (R += k, !this.options.pedantic && (r[5] || r[6]) && (d += k, m = k));
+              continue;
+            }
+            if (C && h <= k) break;
+            if (h -= k, G && (d = 0), h > 0) continue;
+            k = Math.min(k, k + h + R);
+            let D = [...r[0]][0].length, Q = e2.slice(0, b + r.index + D + k);
+            if (Math.min(b, k) % 2) {
+              let K = Q.slice(1, -1);
+              return { type: "em", raw: Q, text: K, tokens: this.lexer.inlineTokens(K) };
+            }
+            let U = Q.slice(2, -2);
+            return { type: "strong", raw: Q, text: U, tokens: this.lexer.inlineTokens(U) };
+          }
+        }
+      }
+      codespan(e2) {
+        if (e2.charCodeAt(0) !== 96) return;
+        let t = this.rules.inline.code.exec(e2);
+        if (t) {
+          let n = t[2].replace(this.rules.other.newLineCharGlobal, " "), r = this.rules.other.nonSpaceChar.test(n), s = this.rules.other.startingSpaceChar.test(n) && this.rules.other.endingSpaceChar.test(n);
+          return r && s && (n = n.substring(1, n.length - 1)), { type: "codespan", raw: t[0], text: n };
+        }
+      }
+      br(e2) {
+        let t = e2.charCodeAt(0);
+        if (t !== 32 && t !== 92 && t !== 10) return;
+        let n = this.rules.inline.br.exec(e2);
+        if (n) return { type: "br", raw: n[0] };
+      }
+      del(e2, t, n = "") {
+        if (e2.charCodeAt(0) !== 126) return;
+        let r = this.rules.inline.delLDelim.exec(e2);
+        if (!r) return;
+        if (!(r[1] || "") || !n || this.rules.inline.punctuation.test(n)) {
+          let i = [...r[0]].length - 1, o, l, c = i, p = this.rules.inline.delRDelim, u = Oe(this, t), x = t.length - e2.length + i;
+          if (u < x) return;
+          t = t.slice(-1 * e2.length + i);
+          let b = u - x;
+          for (p.lastIndex = 0; (r = p.exec(t)) !== null && !(r.index > b); ) {
+            if (o = r[1] || r[2] || r[3] || r[4] || r[5] || r[6], !o || (l = [...o].length, l !== i)) continue;
+            if (r[3] || r[4]) {
+              c += l;
+              continue;
+            }
+            if (c -= l, c > 0) continue;
+            l = Math.min(l, l + c);
+            let f = [...r[0]][0].length, k = e2.slice(0, i + r.index + f + l), h = k.slice(i, -i);
+            return { type: "del", raw: k, text: h, tokens: this.lexer.inlineTokens(h) };
+          }
+        }
+      }
+      autolink(e2) {
+        if (e2.charCodeAt(0) !== 60) return;
+        let t = this.rules.inline.autolink.exec(e2);
+        if (t) {
+          let n, r;
+          return t[2] === "@" ? (n = t[1], r = "mailto:" + n) : (n = t[1], r = n), { type: "link", raw: t[0], text: n, href: r, autolink: true, tokens: [{ type: "text", raw: n, text: n }] };
+        }
+      }
+      url(e2) {
+        let t;
+        if (t = this.rules.inline.url.exec(e2)) {
+          let n, r;
+          if (t[2] === "@") n = t[0], r = "mailto:" + n;
+          else {
+            let s;
+            do
+              s = t[0], t[0] = this.rules.inline._backpedal.exec(t[0])?.[0] ?? "";
+            while (s !== t[0]);
+            n = t[0], t[1] === "www." ? r = "http://" + t[0] : r = t[0];
+          }
+          return { type: "link", raw: t[0], text: n, href: r, autolink: true, tokens: [{ type: "text", raw: n, text: n }] };
+        }
+      }
+      inlineText(e2) {
+        return ve(e2, this.rules.inline.text, this.lexer.state.inRawBlock);
+      }
+    };
+    _ = class a {
+      tokens;
+      options;
+      state;
+      inlineQueue;
+      tokenizer;
+      constructor(e2) {
+        this.tokens = [], this.tokens.links = /* @__PURE__ */ Object.create(null), this.options = e2 || E, this.options.tokenizer = this.options.tokenizer || new L(), this.tokenizer = this.options.tokenizer, this.tokenizer.options = this.options, this.tokenizer.lexer = this, this.inlineQueue = [], this.state = { inLink: false, inRawBlock: false, linkEmitted: false, linkParenPossible: true, top: true, inBlockquote: false };
+        let t = { other: O, block: ge.normal, inline: ie.normal };
+        this.options.pedantic ? (t.block = ge.pedantic, t.inline = ie.pedantic) : this.options.gfm && (t.block = ge.gfm, this.options.breaks ? t.inline = ie.breaks : t.inline = ie.gfm), this.tokenizer.rules = t;
+      }
+      static get rules() {
+        return { block: ge, inline: ie };
+      }
+      static lex(e2, t) {
+        return new a(t).lex(e2);
+      }
+      static lexInline(e2, t) {
+        let n = new a(t);
+        return e2.includes("\r") && (e2 = e2.replace(O.carriageReturn, `
+`)), n.inlineTokens(e2);
+      }
+      lex(e2) {
+        e2 = e2.replace(O.carriageReturn, `
+`), this.blockTokens(e2, this.tokens);
+        for (let t = 0; t < this.inlineQueue.length; t++) {
+          let n = this.inlineQueue[t];
+          this.state.inRawBlock = false, this.inlineTokens(n.src, n.tokens);
+        }
+        return this.inlineQueue = [], this.tokens;
+      }
+      blockTokens(e2, t = [], n = false) {
+        this.tokenizer.lexer = this;
+        let r = this.state.lastToken;
+        this.options.pedantic && (e2 = e2.replace(O.tabCharGlobal, "    ").replace(O.spaceLine, ""));
+        let s = 1 / 0, i, o = this.options.gfm && !this.options.pedantic && this.tokenizer.paragraph === L.prototype.paragraph;
+        for (; e2; ) {
+          if (e2.length < s) s = e2.length;
+          else {
+            this.#r(e2.charCodeAt(0));
+            break;
+          }
+          this.state.lastToken = t.at(-1);
+          let l;
+          if (this.options.extensions?.block?.some((p) => (l = p.call({ lexer: this }, e2, t)) ? (e2 = e2.substring(l.raw.length), t.push(l), true) : false)) continue;
+          if (l = this.tokenizer.space(e2)) {
+            e2 = e2.substring(l.raw.length);
+            let p = t.at(-1);
+            l.raw.length === 1 && p !== void 0 ? p.raw += `
+` : t.push(l);
+            continue;
+          }
+          if (l = this.tokenizer.code(e2)) {
+            e2 = e2.substring(l.raw.length);
+            let p = t.at(-1);
+            p?.type === "paragraph" || p?.type === "text" ? (p.raw += (p.raw.endsWith(`
+`) ? "" : `
+`) + l.raw, p.text += `
+` + l.text, this.inlineQueue.at(-1).src = p.text) : t.push(l);
+            continue;
+          }
+          if (l = this.tokenizer.fences(e2)) {
+            e2 = e2.substring(l.raw.length), t.push(l);
+            continue;
+          }
+          if (l = this.tokenizer.heading(e2)) {
+            e2 = e2.substring(l.raw.length), t.push(l);
+            continue;
+          }
+          if (l = this.tokenizer.hr(e2)) {
+            e2 = e2.substring(l.raw.length), t.push(l);
+            continue;
+          }
+          if (l = this.tokenizer.blockquote(e2)) {
+            e2 = e2.substring(l.raw.length), t.push(l);
+            continue;
+          }
+          if (l = this.tokenizer.list(e2)) {
+            e2 = e2.substring(l.raw.length), t.push(l);
+            continue;
+          }
+          if (l = this.tokenizer.html(e2)) {
+            e2 = e2.substring(l.raw.length), t.push(l);
+            continue;
+          }
+          if (l = this.tokenizer.def(e2)) {
+            e2 = e2.substring(l.raw.length);
+            let p = t.at(-1);
+            p?.type === "paragraph" || p?.type === "text" ? (p.raw += (p.raw.endsWith(`
+`) ? "" : `
+`) + l.raw, p.text += `
+` + l.raw, this.inlineQueue.at(-1).src = p.text) : (this.tokens.links[l.tag] || (this.tokens.links[l.tag] = { href: l.href, title: l.title }), t.push(l));
+            continue;
+          }
+          if (l = this.tokenizer.table(e2)) {
+            e2 = e2.substring(l.raw.length), t.push(l);
+            continue;
+          }
+          if (l = this.tokenizer.lheading(e2)) {
+            e2 = e2.substring(l.raw.length), t.push(l);
+            continue;
+          }
+          let c = e2;
+          if (this.options.extensions?.startBlock) {
+            let p = 1 / 0, u = e2.slice(1), x;
+            this.options.extensions.startBlock.forEach((b) => {
+              x = b.call({ lexer: this }, u), typeof x == "number" && x >= 0 && (p = Math.min(p, x));
+            }), p < 1 / 0 && p >= 0 && (c = e2.substring(0, p + 1));
+          }
+          if (this.state.top && (l = this.tokenizer.paragraph(c))) {
+            let p = t.at(-1);
+            (n || p === i && o) && p?.type === "paragraph" ? (p.raw += (p.raw.endsWith(`
+`) ? "" : `
+`) + l.raw, p.text += `
+` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text, i = p) : (t.push(l), i = l), n = c.length !== e2.length, e2 = e2.substring(l.raw.length);
+            continue;
+          }
+          if (l = this.tokenizer.text(e2)) {
+            e2 = e2.substring(l.raw.length);
+            let p = t.at(-1);
+            p?.type === "text" ? (p.raw += (p.raw.endsWith(`
+`) ? "" : `
+`) + l.raw, p.text += `
+` + l.text, this.inlineQueue.pop(), this.inlineQueue.at(-1).src = p.text) : t.push(l);
+            continue;
+          }
+          if (e2) {
+            this.#r(e2.charCodeAt(0));
+            break;
+          }
+        }
+        return this.state.top = true, this.state.lastToken = r, t;
+      }
+      inline(e2, t = []) {
+        return this.inlineQueue.push({ src: e2, tokens: t }), t;
+      }
+      #e(e2) {
+        if (!e2.includes("[")) return false;
+        let t = this.tokenizer.rules.inline.link;
+        for (let n of e2.matchAll(this.tokenizer.rules.inline.blockSkip)) if (t.test(n[0]) && e2.charAt(n.index - 1) !== "!") return true;
+        for (let n of e2.matchAll(this.tokenizer.rules.inline.reflinkSearch)) {
+          let r = n[0], s = r.lastIndexOf("[");
+          if (!(r.charAt(0) === "!" || !Object.hasOwn(this.tokens.links, ae(r.slice(s + 1, -1), this.options.pedantic))) && !(s > 1 && this.#e(r.slice(1, s - 1)))) return true;
+        }
+        return false;
+      }
+      inlineTokens(e2, t = []) {
+        this.tokenizer.lexer = this;
+        let n = this.state.linkParenPossible;
+        this.state.linkParenPossible = e2.includes(")");
+        try {
+          return this.#t(e2, t);
+        } finally {
+          this.state.linkParenPossible = n;
+        }
+      }
+      #t(e2, t) {
+        let n = e2.includes("*") || e2.includes("_") || e2.includes("~"), r = n || this.options.hooks?.emStrongMask || this.tokenizer.emStrong !== L.prototype.emStrong || this.tokenizer.del !== L.prototype.del ? this.#i(e2) : e2;
+        if (!n) return this.#n(e2, r, t);
+        kt(this.tokenizer, r);
+        try {
+          return this.#n(e2, r, t);
+        } finally {
+          xt(this.tokenizer);
+        }
+      }
+      #n(e2, t, n) {
+        let r = this.tokenizer.url === L.prototype.url && this.tokenizer.inlineText === L.prototype.inlineText && ht(this.tokenizer.rules.inline), s = e2.length, i = r && e2.includes("@") ? e2.matchAll(r.bare) : void 0, o = i?.next().value, l = false, c = "", p = 1 / 0;
+        for (; e2; ) {
+          if (e2.length < p) p = e2.length;
+          else {
+            this.#r(e2.charCodeAt(0));
+            break;
+          }
+          l || (c = ""), l = false;
+          let u;
+          if (this.options.extensions?.inline?.some((h) => (u = h.call({ lexer: this }, e2, n)) ? (e2 = e2.substring(u.raw.length), n.push(u), true) : false)) continue;
+          if (u = this.tokenizer.escape(e2)) {
+            e2 = e2.substring(u.raw.length), n.push(u);
+            continue;
+          }
+          if (u = this.tokenizer.tag(e2)) {
+            e2 = e2.substring(u.raw.length), n.push(u);
+            continue;
+          }
+          if (u = this.tokenizer.link(e2)) {
+            e2 = e2.substring(u.raw.length), n.push(u);
+            continue;
+          }
+          if (u = this.tokenizer.reflink(e2, this.tokens.links)) {
+            e2 = e2.substring(u.raw.length);
+            let h = n.at(-1);
+            u.type === "text" && h?.type === "text" ? (h.raw += u.raw, h.text += u.text) : n.push(u);
+            continue;
+          }
+          let x = e2[0];
+          if (x === "*" || x === "_") {
+            let h = t.length - e2.length;
+            if (Re(this.tokenizer, t, x) <= h) {
+              let d = 1;
+              for (; d < e2.length && e2.charCodeAt(d) === x.charCodeAt(0); ) d++;
+              let m = e2.substring(0, d), w = n.at(-1);
+              w?.type === "text" && !!w.escaped === this.state.inRawBlock ? (w.raw += m, w.text += m) : n.push({ type: "text", raw: m, text: m, escaped: this.state.inRawBlock }), e2 = e2.substring(d), c = x, l = true;
+              continue;
+            }
+          } else if (x === "~") {
+            let h = t.length - e2.length;
+            if (Oe(this.tokenizer, t) <= h) {
+              let d = 1;
+              for (; d < e2.length && e2.charCodeAt(d) === 126; ) d++;
+              let m = e2.substring(0, d), w = n.at(-1);
+              w?.type === "text" && !!w.escaped === this.state.inRawBlock ? (w.raw += m, w.text += m) : n.push({ type: "text", raw: m, text: m, escaped: this.state.inRawBlock }), e2 = e2.substring(d), c = x, l = true;
+              continue;
+            }
+          }
+          if (u = this.tokenizer.emStrong(e2, t, c)) {
+            e2 = e2.substring(u.raw.length), n.push(u);
+            continue;
+          }
+          if (u = this.tokenizer.codespan(e2)) {
+            e2 = e2.substring(u.raw.length), n.push(u);
+            continue;
+          }
+          if (u = this.tokenizer.br(e2)) {
+            e2 = e2.substring(u.raw.length), n.push(u);
+            continue;
+          }
+          if (u = this.tokenizer.del(e2, t, c)) {
+            e2 = e2.substring(u.raw.length), n.push(u);
+            continue;
+          }
+          if (u = this.tokenizer.autolink(e2)) {
+            e2 = e2.substring(u.raw.length), n.push(u);
+            continue;
+          }
+          let b = 1 / 0, f = 1 / 0;
+          if (i && !this.state.inLink) {
+            let h = s - e2.length;
+            for (; o && o.index + o[0].length <= h; ) o = i.next().value;
+            o && (b = o.index + o[1].length - h, f = o.index + o[0].length - h);
+          }
+          if (!this.state.inLink && (!r || b <= 0 || r.urlStart.test(e2)) && (u = this.tokenizer.url(e2))) {
+            e2 = e2.substring(u.raw.length), n.push(u);
+            continue;
+          }
+          let k = e2;
+          if (this.options.extensions?.startInline) {
+            let h = 1 / 0, R = e2.slice(1), d;
+            this.options.extensions.startInline.forEach((m) => {
+              d = m.call({ lexer: this }, R), typeof d == "number" && d >= 0 && (h = Math.min(h, d));
+            }), h < 1 / 0 && h >= 0 && (k = e2.substring(0, h + 1));
+          }
+          if (b > 0 && f < k.length && (k = k.slice(0, b)), u = r ? ve(k, r.text, this.state.inRawBlock) : this.tokenizer.inlineText(k), u) {
+            if (e2 = e2.substring(u.raw.length), u.raw.slice(-1) !== "_") {
+              let R = u.raw, d = R.charCodeAt(R.length - 1);
+              c = d >= 56320 && d <= 57343 && R.length >= 2 && R.charCodeAt(R.length - 2) >= 55296 && R.charCodeAt(R.length - 2) <= 56319 ? R.slice(-2) : R.slice(-1);
+            }
+            l = true;
+            let h = n.at(-1);
+            h?.type === "text" ? (h.raw += u.raw, h.text += u.text) : n.push(u);
+            continue;
+          }
+          if (e2) {
+            this.#r(e2.charCodeAt(0));
+            break;
+          }
+        }
+        return n;
+      }
+      #s(e2, t) {
+        let { blockSkip: n, tag: r, autolink: s } = this.tokenizer.rules.inline, i = "", o = 0, l, c = t.lastIndexOf(">"), p;
+        for (n.lastIndex = 0; l = n.exec(e2); ) {
+          let u = l.index + (l[2] ? l[2].length : 0), x = l.index + l[0].length;
+          if (e2.charAt(u) === "<") {
+            if (l[0] === "<" && (p ??= [t.lastIndexOf("-->"), t.lastIndexOf("?>"), t.lastIndexOf("]]>")]), u > c || p && l[0] === "<" && (t.startsWith("<!--", u) && p[0] < u || t.startsWith("<?", u) && p[1] < u || t.startsWith("<![CDATA[", u) && p[2] < u)) {
+              n.lastIndex = u + 1;
+              continue;
+            }
+            let b = t.slice(u), f = r.exec(b) || s.exec(b);
+            if (!f) {
+              n.lastIndex = u + 1;
+              continue;
+            }
+            x = u + f[0].length, n.lastIndex = x;
+          }
+          i += e2.slice(o, u) + "[" + "a".repeat(x - u - 2) + "]", o = x;
+        }
+        return i + e2.slice(o);
+      }
+      #i(e2) {
+        let t = e2;
+        if (this.tokens.links && e2.includes("[")) {
+          let n = this.tokenizer.rules.inline.reflinkSearch, r = (s) => {
+            let i = s.lastIndexOf("[");
+            if (!Object.hasOwn(this.tokens.links, ae(s.slice(i + 1, -1), this.options.pedantic))) return s;
+            if (i > 1 && s.charAt(0) !== "!") {
+              let o = s.slice(1, i - 1);
+              if (this.#e(o)) return "[" + o.replace(n, r) + "][" + "a".repeat(s.length - i - 2) + "]";
+            }
+            return "[" + "a".repeat(s.length - 2) + "]";
+          };
+          t = t.replace(n, r);
+        }
+        return t = t.replace(this.tokenizer.rules.inline.anyPunctuationOutsideCode, (n, r, s) => s ? "+".repeat(n.length) : r ? r + n.slice(r.length, -r.length).replaceAll("`", "+") + r : n), t = this.#s(t, e2), t = this.options.hooks?.emStrongMask?.call({ lexer: this }, t) ?? t, t;
+      }
+      #r(e2) {
+        let t = "Infinite loop on byte: " + e2;
+        if (this.options.silent) console.error(t);
+        else throw new Error(t);
+      }
+    };
+    j = class {
+      options;
+      parser;
+      constructor(e2) {
+        this.options = e2 || E;
+      }
+      space(e2) {
+        return "";
+      }
+      code({ text: e2, lang: t, escaped: n }) {
+        let r = (t || "").trim().match(O.notSpaceStart)?.[0], s = e2 ? e2.replace(O.endingNewline, "") + `
+` : "";
+        return r ? '<pre><code class="language-' + S(r) + '">' + (n ? s : S(s, true)) + `</code></pre>
+` : "<pre><code>" + (n ? s : S(s, true)) + `</code></pre>
+`;
+      }
+      blockquote({ tokens: e2 }) {
+        return `<blockquote>
+${this.parser.parse(e2)}</blockquote>
+`;
+      }
+      html({ text: e2 }) {
+        return e2;
+      }
+      def(e2) {
+        return "";
+      }
+      heading({ tokens: e2, depth: t }) {
+        return `<h${t}>${this.parser.parseInline(e2)}</h${t}>
+`;
+      }
+      hr(e2) {
+        return `<hr>
+`;
+      }
+      list(e2) {
+        let t = e2.ordered, n = e2.start, r = "";
+        for (let o = 0; o < e2.items.length; o++) {
+          let l = e2.items[o];
+          r += this.listitem(l);
+        }
+        let s = t ? "ol" : "ul", i = t && n !== 1 ? ' start="' + n + '"' : "";
+        return "<" + s + i + `>
+` + r + "</" + s + `>
+`;
+      }
+      listitem(e2) {
+        return `<li>${this.parser.parse(e2.tokens)}</li>
+`;
+      }
+      checkbox({ checked: e2 }) {
+        return "<input " + (e2 ? 'checked="" ' : "") + 'disabled="" type="checkbox"> ';
+      }
+      paragraph({ tokens: e2 }) {
+        return `<p>${this.parser.parseInline(e2)}</p>
+`;
+      }
+      table(e2) {
+        let t = "", n = "";
+        for (let s = 0; s < e2.header.length; s++) n += this.tablecell(e2.header[s]);
+        t += this.tablerow({ text: n });
+        let r = "";
+        for (let s = 0; s < e2.rows.length; s++) {
+          let i = e2.rows[s];
+          n = "";
+          for (let o = 0; o < i.length; o++) n += this.tablecell(i[o]);
+          r += this.tablerow({ text: n });
+        }
+        return r && (r = `<tbody>${r}</tbody>`), `<table>
+<thead>
+` + t + `</thead>
+` + r + `</table>
+`;
+      }
+      tablerow({ text: e2 }) {
+        return `<tr>
+${e2}</tr>
+`;
+      }
+      tablecell(e2) {
+        let t = this.parser.parseInline(e2.tokens), n = e2.header ? "th" : "td";
+        return (e2.align ? `<${n} align="${e2.align}">` : `<${n}>`) + t + `</${n}>
+`;
+      }
+      strong({ tokens: e2 }) {
+        return `<strong>${this.parser.parseInline(e2)}</strong>`;
+      }
+      em({ tokens: e2 }) {
+        return `<em>${this.parser.parseInline(e2)}</em>`;
+      }
+      codespan({ text: e2 }) {
+        return `<code>${S(e2, true)}</code>`;
+      }
+      br(e2) {
+        return "<br>";
+      }
+      del({ tokens: e2 }) {
+        return `<del>${this.parser.parseInline(e2)}</del>`;
+      }
+      link({ href: e2, title: t, text: n, tokens: r, autolink: s }) {
+        let i = s ? S(n, true) : this.parser.parseInline(r), o = He(e2);
+        if (o === null) return i;
+        e2 = S(o, s);
+        let l = '<a href="' + e2 + '"';
+        return t && (l += ' title="' + S(t) + '"'), l += ">" + i + "</a>", l;
+      }
+      image({ href: e2, title: t, text: n, tokens: r }) {
+        r && (n = this.parser.parseInline(We(r), this.parser.textRenderer));
+        let s = He(e2);
+        if (s === null) return S(n);
+        e2 = s;
+        let i = `<img src="${S(e2)}" alt="${S(n)}"`;
+        return t && (i += ` title="${S(t)}"`), i += ">", i;
+      }
+      text(e2) {
+        return "tokens" in e2 && e2.tokens ? this.parser.parseInline(e2.tokens) : "escaped" in e2 && e2.escaped ? e2.text : S(e2.text);
+      }
+    };
+    F = class {
+      parser;
+      strong({ text: e2, tokens: t }) {
+        return t ? this.parser.parseInline(t, this) : e2;
+      }
+      em({ text: e2, tokens: t }) {
+        return t ? this.parser.parseInline(t, this) : e2;
+      }
+      codespan({ text: e2 }) {
+        return e2;
+      }
+      del({ text: e2, tokens: t }) {
+        return t ? this.parser.parseInline(t, this) : e2;
+      }
+      html({ text: e2 }) {
+        return e2;
+      }
+      text({ text: e2 }) {
+        return e2;
+      }
+      link({ text: e2, tokens: t }) {
+        return t ? this.parser.parseInline(t, this) : e2;
+      }
+      image({ text: e2, tokens: t }) {
+        return t ? this.parser.parseInline(t, this) : e2;
+      }
+      br() {
+        return `
+`;
+      }
+      checkbox({ raw: e2 }) {
+        return e2;
+      }
+    };
+    I = class a2 {
+      options;
+      renderer;
+      textRenderer;
+      constructor(e2) {
+        this.options = e2 || E, this.options.renderer = this.options.renderer || new j(), this.renderer = this.options.renderer, this.renderer.options = this.options, this.renderer.parser = this, this.textRenderer = new F(), this.textRenderer.parser = this;
+      }
+      static parse(e2, t) {
+        return new a2(t).parse(e2);
+      }
+      static parseInline(e2, t) {
+        return new a2(t).parseInline(e2);
+      }
+      parse(e2) {
+        this.renderer.parser = this;
+        let t = "";
+        for (let n = 0; n < e2.length; n++) {
+          let r = e2[n], s = this.options.extensions?.renderers;
+          if (s && Object.hasOwn(s, r.type) && s[r.type]) {
+            let o = r, l = s[o.type].call({ parser: this }, o);
+            if (l !== false || !["space", "hr", "heading", "code", "table", "blockquote", "list", "checkbox", "html", "def", "paragraph", "text"].includes(o.type)) {
+              t += l === false ? "" : l ?? "";
+              continue;
+            }
+          }
+          let i = r;
+          switch (i.type) {
+            case "space": {
+              t += this.renderer.space(i);
+              break;
+            }
+            case "hr": {
+              t += this.renderer.hr(i);
+              break;
+            }
+            case "heading": {
+              t += this.renderer.heading(i);
+              break;
+            }
+            case "code": {
+              t += this.renderer.code(i);
+              break;
+            }
+            case "table": {
+              t += this.renderer.table(i);
+              break;
+            }
+            case "blockquote": {
+              t += this.renderer.blockquote(i);
+              break;
+            }
+            case "list": {
+              t += this.renderer.list(i);
+              break;
+            }
+            case "checkbox": {
+              t += this.renderer.checkbox(i);
+              break;
+            }
+            case "html": {
+              t += this.renderer.html(i);
+              break;
+            }
+            case "def": {
+              t += this.renderer.def(i);
+              break;
+            }
+            case "paragraph": {
+              t += this.renderer.paragraph(i);
+              break;
+            }
+            case "text": {
+              t += this.renderer.text(i);
+              break;
+            }
+            default: {
+              let o = 'Token with "' + i.type + '" type was not found.';
+              if (this.options.silent) return console.error(o), "";
+              throw new Error(o);
+            }
+          }
+        }
+        return t;
+      }
+      parseInline(e2, t = this.renderer) {
+        t.parser = this;
+        let n = "";
+        for (let r = 0; r < e2.length; r++) {
+          let s = e2[r], i = this.options.extensions?.renderers;
+          if (i && Object.hasOwn(i, s.type) && i[s.type]) {
+            let l = i[s.type].call({ parser: this }, s);
+            if (l !== false || !["escape", "html", "link", "image", "checkbox", "strong", "em", "codespan", "br", "del", "text"].includes(s.type)) {
+              n += l === false ? "" : l ?? "";
+              continue;
+            }
+          }
+          let o = s;
+          switch (o.type) {
+            case "escape": {
+              n += t.text(o);
+              break;
+            }
+            case "html": {
+              n += t.html(o);
+              break;
+            }
+            case "link": {
+              n += t.link(o);
+              break;
+            }
+            case "image": {
+              n += t.image(o);
+              break;
+            }
+            case "checkbox": {
+              n += t.checkbox(o);
+              break;
+            }
+            case "strong": {
+              n += t.strong(o);
+              break;
+            }
+            case "em": {
+              n += t.em(o);
+              break;
+            }
+            case "codespan": {
+              n += t.codespan(o);
+              break;
+            }
+            case "br": {
+              n += t.br(o);
+              break;
+            }
+            case "del": {
+              n += t.del(o);
+              break;
+            }
+            case "text": {
+              n += t.text(o);
+              break;
+            }
+            default: {
+              let l = 'Token with "' + o.type + '" type was not found.';
+              if (this.options.silent) return console.error(l), "";
+              throw new Error(l);
+            }
+          }
+        }
+        return n;
+      }
+    };
+    B = class {
+      options;
+      block;
+      constructor(e2) {
+        this.options = e2 || E;
+      }
+      static passThroughHooks = /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens", "emStrongMask"]);
+      static passThroughHooksRespectAsync = /* @__PURE__ */ new Set(["preprocess", "postprocess", "processAllTokens"]);
+      preprocess(e2) {
+        return e2;
+      }
+      postprocess(e2) {
+        return e2;
+      }
+      processAllTokens(e2) {
+        return e2;
+      }
+      emStrongMask(e2) {
+        return e2;
+      }
+      provideLexer(e2 = this.block) {
+        return e2 ? _.lex : _.lexInline;
+      }
+      provideParser(e2 = this.block) {
+        return e2 ? I.parse : I.parseInline;
+      }
+    };
+    In = /* @__PURE__ */ new Set(["options", "parser"]), Cn = /* @__PURE__ */ new Set(["options", "rules", "lexer"]), $n = /* @__PURE__ */ new Set(["options", "block"]);
+    fe = class {
+      #e = 0;
+      defaults = ne();
+      options = this.setOptions;
+      parse = this.#t(true);
+      parseInline = this.#t(false);
+      Parser = I;
+      Renderer = j;
+      TextRenderer = F;
+      Lexer = _;
+      Tokenizer = L;
+      Hooks = B;
+      constructor(...e2) {
+        this.use(...e2);
+      }
+      walkTokens(e2, t) {
+        return this.walkTokensWithExtensions(e2, t, this.defaults.extensions);
+      }
+      walkTokensWithExtensions(e2, t, n) {
+        let r = [];
+        for (let s of e2) switch (X(r, t.call(this, s)), s.type) {
+          case "table": {
+            let i = s;
+            for (let o of i.header) X(r, this.walkTokensWithExtensions(o.tokens, t, n));
+            for (let o of i.rows) for (let l of o) X(r, this.walkTokensWithExtensions(l.tokens, t, n));
+            break;
+          }
+          case "list": {
+            let i = s;
+            X(r, this.walkTokensWithExtensions(i.items, t, n));
+            break;
+          }
+          default: {
+            let i = s, o = n?.childTokens && Object.hasOwn(n.childTokens, i.type) ? n.childTokens[i.type] : void 0;
+            o ? o.forEach((l) => {
+              if (i[l]) {
+                let c = i[l].flat(1 / 0);
+                X(r, this.walkTokensWithExtensions(c, t, n));
+              }
+            }) : i.tokens && X(r, this.walkTokensWithExtensions(i.tokens, t, n));
+          }
+        }
+        return r;
+      }
+      use(...e2) {
+        let t = this.defaults.extensions || { renderers: /* @__PURE__ */ Object.create(null), childTokens: /* @__PURE__ */ Object.create(null) };
+        return e2.forEach((n) => {
+          let r = { ...n };
+          if (r.async = this.defaults.async || r.async || false, n.extensions && (n.extensions.forEach((s) => {
+            if (!s.name) throw new Error("extension name required");
+            if ("renderer" in s && s.renderer) {
+              let i = s.renderer, o = t.renderers[s.name];
+              o ? t.renderers[s.name] = function(...l) {
+                let c = i.apply(this, l);
+                return c === false && (c = o.apply(this, l)), c;
+              } : t.renderers[s.name] = i;
+            }
+            if ("tokenizer" in s && s.tokenizer) {
+              if (!s.level || s.level !== "block" && s.level !== "inline") throw new Error("extension level must be 'block' or 'inline'");
+              let i = t[s.level];
+              i ? i.unshift(s.tokenizer) : t[s.level] = [s.tokenizer], s.start && (s.level === "block" ? t.startBlock ? t.startBlock.push(s.start) : t.startBlock = [s.start] : s.level === "inline" && (t.startInline ? t.startInline.push(s.start) : t.startInline = [s.start]));
+            }
+            "childTokens" in s && s.childTokens && (t.childTokens[s.name] = s.childTokens);
+          }), r.extensions = t), n.renderer) {
+            let s = this.defaults.renderer || new j(this.defaults);
+            for (let i in n.renderer) {
+              if (!(i in s) || i in Object.prototype) throw new Error(`renderer '${i}' does not exist`);
+              if (In.has(i)) continue;
+              let o = i, l = n.renderer[o];
+              if (l === void 0) continue;
+              let c = s[o];
+              s[o] = (...p) => {
+                let u = l.apply(s, p);
+                return u === false && (u = c.apply(s, p)), u === false ? "" : u ?? "";
+              };
+            }
+            r.renderer = s;
+          }
+          if (n.tokenizer) {
+            let s = this.defaults.tokenizer || new L(this.defaults);
+            for (let i in n.tokenizer) {
+              if (!(i in s) || i in Object.prototype) throw new Error(`tokenizer '${i}' does not exist`);
+              if (Cn.has(i)) continue;
+              let o = i, l = n.tokenizer[o];
+              if (l === void 0) continue;
+              let c = s[o];
+              s[o] = (...p) => {
+                let u = l.apply(s, p);
+                return u === false && (u = c.apply(s, p)), u;
+              };
+            }
+            r.tokenizer = s;
+          }
+          if (n.hooks) {
+            let s = this.defaults.hooks || new B();
+            for (let i in n.hooks) {
+              if (!(i in s) || i in Object.prototype) throw new Error(`hook '${i}' does not exist`);
+              if ($n.has(i)) continue;
+              let o = i, l = n.hooks[o];
+              if (l === void 0) continue;
+              let c = s[o];
+              if (B.passThroughHooks.has(i)) {
+                let p = B.passThroughHooksRespectAsync.has(i);
+                s[o] = function(u) {
+                  let x = (this && typeof this == "object" ? "options" in this && this.options ? this : "lexer" in this ? this.lexer?.options?.hooks : void 0 : void 0) ?? s;
+                  if (p && x.options.async) return (async () => {
+                    let f = await l.call(x, u);
+                    return c.call(x, f);
+                  })();
+                  let b = l.call(x, u);
+                  return c.call(x, b);
+                };
+              } else s[o] = function(...p) {
+                let u = this && typeof this == "object" && this.options ? this : s;
+                if (u.options.async) return (async () => {
+                  let b = await l.apply(u, p);
+                  return b === false && (b = await c.apply(u, p)), b;
+                })();
+                let x = l.apply(u, p);
+                return x === false && (x = c.apply(u, p)), x;
+              };
+            }
+            r.hooks = s;
+          }
+          if (n.walkTokens) {
+            let s = this.defaults.walkTokens, i = n.walkTokens;
+            r.walkTokens = function(o) {
+              let l = [];
+              return X(l, i.call(this, o)), s && X(l, s.call(this, o)), l;
+            };
+          }
+          this.defaults = { ...this.defaults, ...r };
+        }), this;
+      }
+      setOptions(e2) {
+        return this.defaults = { ...this.defaults, ...e2 }, this;
+      }
+      lexer(e2, t) {
+        return _.lex(e2, t ?? this.defaults);
+      }
+      parser(e2, t) {
+        return I.parse(e2, t ?? this.defaults);
+      }
+      #t(e2) {
+        return (n, r) => {
+          let s = { ...r }, i = { ...this.defaults, ...s }, o = this.#n(!!i.silent, !!i.async);
+          if (this.defaults.async === true && s.async === false) return o(new Error("marked(): The async option was set to true by an extension. Remove async: false from the parse options object to return a Promise."));
+          if (typeof n > "u" || n === null) return o(new Error("marked(): input parameter is undefined or null"));
+          if (typeof n != "string") return o(new Error("marked(): input parameter is of type " + Object.prototype.toString.call(n) + ", string expected"));
+          if (i.hooks && ((i.async || this.#e || i.hooks !== this.defaults.hooks) && Object.getPrototypeOf(i.hooks) === B.prototype && (i.hooks = Object.assign(Object.create(B.prototype), i.hooks)), i.hooks.options = i, i.hooks.block = e2), i.async) return (async () => {
+            let c = i.hooks ? await i.hooks.preprocess(n) : n, u = await (i.hooks ? await i.hooks.provideLexer(e2) : e2 ? _.lex : _.lexInline)(c, i), x = i.hooks ? await i.hooks.processAllTokens(u) : u;
+            i.walkTokens && await Promise.all(this.walkTokensWithExtensions(x, i.walkTokens, i.extensions));
+            let f = await (i.hooks ? await i.hooks.provideParser(e2) : e2 ? I.parse : I.parseInline)(x, i);
+            return i.hooks ? await i.hooks.postprocess(f) : f;
+          })().catch(o);
+          let l = i.hooks;
+          try {
+            l && (this.#e++, n = l.preprocess(n));
+            let p = (i.hooks ? i.hooks.provideLexer(e2) : e2 ? _.lex : _.lexInline)(n, i);
+            i.hooks && (p = i.hooks.processAllTokens(p)), i.walkTokens && this.walkTokensWithExtensions(p, i.walkTokens, i.extensions);
+            let x = (i.hooks ? i.hooks.provideParser(e2) : e2 ? I.parse : I.parseInline)(p, i);
+            return i.hooks && (x = i.hooks.postprocess(x)), x;
+          } catch (c) {
+            return o(c);
+          } finally {
+            l && this.#e--;
+          }
+        };
+      }
+      #n(e2, t) {
+        return (n) => {
+          let r = n instanceof Error ? n : new Error(String(n)), s = r.message + `
+Please report this to https://github.com/markedjs/marked.`;
+          if (e2) {
+            let i = "<p>An error occurred:</p><pre>" + S(s, true) + "</pre>";
+            return t ? Promise.resolve(i) : i;
+          }
+          try {
+            r.message = s;
+          } catch {
+          }
+          if (t) return Promise.reject(r);
+          throw r;
+        };
+      }
+    };
+    ee = new fe();
+    P.options = P.setOptions = function(a3) {
+      return ee.setOptions(a3), P.defaults = ee.defaults, Se(P.defaults), P;
+    };
+    P.getDefaults = ne;
+    P.defaults = E;
+    P.use = An;
+    P.walkTokens = function(a3, e2) {
+      return ee.walkTokens(a3, e2);
+    };
+    P.parseInline = Ln;
+    P.Parser = I;
+    P.parser = I.parse;
+    P.Renderer = j;
+    P.TextRenderer = F;
+    P.Lexer = _;
+    P.lexer = _.lex;
+    P.Tokenizer = L;
+    P.Hooks = B;
+    P.parse = P;
+    Tr = P.options, wr = P.setOptions, Pr = P.walkTokens, yr = P.parseInline, Sr = P, _r = I.parse, Ir = _.lex;
+  }
+});
+
+// shared/diary-text.mjs
+function diaryText(text, title = "") {
+  const heading2 = diaryHeading(title);
+  return (text || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/, "").replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/(?:^|\n)## 原件\n\n\[\[((?:[^\]|\n]*[\\/])?([^\]|\\/\n]+)\.note\.pdf)\|\2\]\]\n\n!\[\[\1\|\2\]\]\s*$/, "").replace(/!\[\[[^\]\n]*\]\]/g, "").replace(/^[ \t]*\[原件\]\([^\n]*\)[ \t]*$/gm, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/^(#{1,6})[ \t]+(.+)$/gm, (_2, marks, line) => {
+    const name = line.trim();
+    if (name === heading2 || /\.note\.pdf$/i.test(name)) return "";
+    if (marks === "#" && /^\d{4}年\d{1,2}月\d{1,2}日/.test(name) && (!heading2 || name.endsWith(heading2) || name.split(/\s*·\s*/).includes(heading2))) return "";
+    return name;
+  }).replace(/^- /gm, "").trim();
+}
+var diaryHeading;
+var init_diary_text = __esm({
+  "shared/diary-text.mjs"() {
+    diaryHeading = (title) => (title || "").replace(/\.note\.pdf$/i, "").trim();
+  }
+});
+
+// shared/diary-segments.mjs
+function timeHead(line) {
+  const raw = line.trim();
+  const created = raw.startsWith("🎙") && / · 创建 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.exec(raw);
+  const match = headLine.exec(created ? raw.slice(0, created.index) : raw);
+  if (!match) return null;
+  const [, voice, start, end, tags] = match;
+  const meta = [voice?.trim(), ...(tags || "").trim().split(/\s+/)].filter(Boolean);
+  if (created) meta.push(created[0].slice(3));
+  return { time: tidy(start) + (end ? "–" + tidy(end) : ""), meta };
+}
+function headingNames(raw) {
+  const names = /* @__PURE__ */ new Set();
+  for (const match of (raw || "").matchAll(/^#{2,6}[ \t]+(.+)$/gm)) names.add(match[1].trim().replace(/\*\*([^*\n]+)\*\*/g, "$1"));
+  return names;
+}
+function diarySegments(body4, title = "") {
+  const text = diaryText(body4, title), headings = headingNames(body4);
+  const segments = [];
+  let segment = null, para = [], carry = [];
+  const start = (time3 = "", meta = []) => {
+    segment = { time: time3, meta: [...carry, ...meta], blocks: [] };
+    carry = [];
+    segments.push(segment);
+  };
+  const open = (time3, meta) => {
+    flush();
+    start(time3, meta);
+  };
+  function flush() {
+    if (!para.length) return;
+    if (!segment) start();
+    segment.blocks.push({ text: para.join("\n") });
+    para = [];
+  }
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flush();
+      continue;
+    }
+    const head = timeHead(trimmed);
+    if (head) {
+      open(head.time, head.meta);
+      continue;
+    }
+    const image = imageLine.exec(trimmed);
+    if (image) {
+      flush();
+      if (!segment || carry.length) start();
+      segment.blocks.push({ image: image[2], alt: image[1] });
+      continue;
+    }
+    if (headings.has(trimmed) && !para.length) {
+      if (SYSTEM_HEADING.test(trimmed)) {
+        carry.push(trimmed);
+        continue;
+      }
+      if (!segment || segment.blocks.length || carry.length) start();
+      segment.blocks.push({ heading: trimmed });
+      continue;
+    }
+    if (carry.length && !para.length) {
+      flush();
+      start();
+    }
+    para.push(line);
+  }
+  if (carry.length && !para.length && segment) segment.meta.push(...carry);
+  else if (carry.length) start();
+  flush();
+  return segments.filter((item) => item.blocks.length || item.time);
+}
+function diaryPreview(body4, title = "", length = 90) {
+  const parts2 = [];
+  for (const segment of diarySegments(body4, title)) for (const block of segment.blocks) if (block.text) parts2.push(block.text.replace(/\s+/g, " "));
+  return parts2.join(" ").slice(0, length);
+}
+function clockOf(ms) {
+  return Number.isFinite(ms) ? new Date(ms + 8 * 36e5).toISOString().slice(11, 16) : "";
+}
+function voiceTime(item) {
+  const start = typeof item.started_at === "number" ? item.started_at : Date.parse(item.started_at || "");
+  if (!Number.isFinite(start)) return "";
+  const length = Number(item.duration_ms) || 0;
+  return clockOf(start) + (length >= 3e5 ? "–" + clockOf(start + length) : "");
+}
+var clock2, headLine, imageLine, tidy, SYSTEM_HEADING;
+var init_diary_segments = __esm({
+  "shared/diary-segments.mjs"() {
+    init_diary_text();
+    clock2 = String.raw`(\d{1,2}[:：]\d{2})(?:\s*[-–—~～至]\s*(\d{1,2}[:：]\d{2}))?`;
+    headLine = new RegExp(String.raw`^(?:(🎙️?[^·\n]{0,20}?)\s*·\s*)?(?:\d{1,2}月\d{1,2}日\s*)?${clock2}((?:\s+#[^\s#]{1,24})*)\s*$`);
+    imageLine = /^!\[([^\]\n]{0,80})\]\(((?:https:\/\/|\/)[^\s)]+)\)$/;
+    tidy = (time3) => time3.replace("：", ":").replace(/^(\d):/, "0$1:");
+    SYSTEM_HEADING = /^(?:日记|今日日记|网站当天碎碎念汇总|当天碎碎念汇总|碎碎念汇总|(?:得到大脑)?(?:当天)?语音速记原文)$/;
+  }
+});
+
+// shared/diary-voice.mjs
+function cyrb53(text) {
+  let h1 = 3735928559, h2 = 1103547991;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ h1 >>> 16, 2246822507) ^ Math.imul(h2 ^ h2 >>> 13, 3266489909);
+  h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507) ^ Math.imul(h1 ^ h1 >>> 13, 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+function voiceKey(text) {
+  const raw = String(text || "");
+  if (memo.has(raw)) return memo.get(raw);
+  const core = content2(raw), size = letterCount(core);
+  const key = size < VOICE_MIN || size > VOICE_MAX ? "" : KEY_VERSION + "-" + core.length.toString(36) + "-" + cyrb53(core);
+  if (memo.size >= 64) memo.delete(memo.keys().next().value);
+  memo.set(raw, key);
+  return key;
+}
+function voiceParts(body4, title = "") {
+  const parts2 = /* @__PURE__ */ new Map();
+  for (const segment of diarySegments(body4, title)) {
+    if (!isVoiceSegment(segment)) continue;
+    const text = segmentText(segment), key = voiceKey(text);
+    if (key && !parts2.has(key)) parts2.set(key, { key, text });
+  }
+  return [...parts2.values()];
+}
+function voicePlace(source, bare) {
+  const plain2 = bareVoiceText(source);
+  if (plain2.length < VOICE_PIECE) return null;
+  const whole = bare.flatMap((text, i) => text.includes(plain2) ? [i] : []);
+  if (whole.length) return { at: whole.length === 1 ? whole[0] : -1, full: true, share: 1 };
+  const pieces = [];
+  for (let i = 0; i + VOICE_PIECE <= plain2.length; i += VOICE_PIECE) pieces.push(plain2.slice(i, i + VOICE_PIECE));
+  if (plain2.length % VOICE_PIECE) pieces.push(plain2.slice(-VOICE_PIECE));
+  const counts = bare.map((text) => pieces.filter((piece) => text.includes(piece)).length), most = Math.max(0, ...counts);
+  if (most * 2 <= pieces.length) return null;
+  return { at: counts.indexOf(most) === counts.lastIndexOf(most) ? counts.indexOf(most) : -1, full: false, share: most / pieces.length };
+}
+function writtenVoice(sources, texts) {
+  const bare = texts.map(bareVoiceText), found = sources.map((source) => voicePlace(source, bare)).filter((row) => row && row.at >= 0);
+  const best = found.find((row) => row.full) || found.sort((a3, b) => b.share - a3.share)[0];
+  return best ? best.at : -1;
+}
+function markdownSections(text) {
+  if (typeof text !== "string" || !text.trim() || Array.from(text).length > 6e3 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text)) return null;
+  return [{ format: "markdown", title: "录音总结", points: [text] }];
+}
+function summaryMarkdown(sections2) {
+  const first = sections2?.[0];
+  return sections2?.length === 1 && first?.format === "markdown" && Array.isArray(first.points) && first.points.length === 1 && typeof first.points[0] === "string" ? first.points[0] : null;
+}
+function cleanSections(value) {
+  if (!Array.isArray(value)) return null;
+  if (value.some((s) => s?.format === "markdown")) return markdownSections(summaryMarkdown(value));
+  const sections2 = value.slice(0, 8).map((section) => ({
+    title: clip(section?.title, 24),
+    points: (Array.isArray(section?.points) ? section.points : []).map((point) => clip(point, 100)).filter(Boolean).slice(0, 10)
+  })).filter((section) => section.points.length);
+  return sections2.length ? sections2 : null;
+}
+var VOICE_MIN, VOICE_MAX, KEY_VERSION, content2, letterCount, memo, isVoiceSegment, segmentText, VOICE_PIECE, bareVoiceText, clip;
+var init_diary_voice = __esm({
+  "shared/diary-voice.mjs"() {
+    init_diary_segments();
+    VOICE_MIN = 200;
+    VOICE_MAX = 4e4;
+    KEY_VERSION = "v2";
+    content2 = (text) => String(text || "").normalize("NFC").replace(/\s+/gu, "");
+    letterCount = (text) => text.replace(/[^\p{L}\p{N}]+/gu, "").length;
+    memo = /* @__PURE__ */ new Map();
+    isVoiceSegment = (segment) => (segment.meta || []).some((item) => item.startsWith("🎙"));
+    segmentText = (segment) => segment.blocks.filter((block) => block.text).map((block) => block.text).join("\n");
+    VOICE_PIECE = 8;
+    bareVoiceText = (text) => String(text || "").normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
+    clip = (value, max) => typeof value === "string" ? Array.from(value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, max).join("") : "";
+  }
+});
+
+// web/summary-markdown.mjs
+function summaryMarkup(text, inline3) {
+  try {
+    return inline3 ? summaryParser.parseInline(text) : summaryParser.parse(text);
+  } catch {
+    return e(text);
+  }
+}
+function renderVoiceSummary(sections2) {
+  const md2 = summaryMarkdown(sections2);
+  if (md2 !== null) return '<div class="dj-sum dj-markdown">' + summaryMarkup(md2, false) + "</div>";
+  const list2 = sections2.map(({ title, points }) => (title ? "<h4>" + summaryMarkup(title.replace(/^#{1,6}\s+/, ""), true) + "</h4>" : "") + "<ul>" + points.map((point) => "<li>" + summaryMarkup(point.replace(/^[-*•]\s+/, ""), true) + "</li>").join("") + "</ul>").join("");
+  return '<div class="dj-sum">' + list2 + "</div>";
+}
+var tones, toneExtension, summaryParser;
+var init_summary_markdown = __esm({
+  "web/summary-markdown.mjs"() {
+    init_marked_esm();
+    init_dom();
+    init_diary_voice();
+    tones = new Map(Object.entries({
+      红: "red",
+      橙: "orange",
+      绿: "green",
+      蓝: "blue",
+      紫: "purple",
+      red: "red",
+      orange: "orange",
+      green: "green",
+      blue: "blue",
+      purple: "purple"
+    }));
+    toneExtension = {
+      name: "summaryTone",
+      level: "inline",
+      start(src) {
+        return src.search(/\[(?:红|橙|绿|蓝|紫)[:：]|<(?:font|span)\s/i);
+      },
+      tokenizer(src) {
+        const m = /^\[([红橙绿蓝紫])[:：]([^\]\n]+)\]/.exec(src) || /^<font +color=["']?([a-z]+)["']?>([^\n<]+)<\/font>/i.exec(src) || /^<span +style=["']color: *([a-z]+);?["']>([^\n<]+)<\/span>/i.exec(src);
+        const tone = m && tones.get(m[1].toLowerCase());
+        if (tone) return { type: "summaryTone", raw: m[0], tone, tokens: this.lexer.inlineTokens(m[2]) };
+      },
+      renderer({ tone, tokens }) {
+        return '<span class="dj-tone-' + tone + '">' + this.parser.parseInline(tokens) + "</span>";
+      }
+    };
+    summaryParser = new fe({
+      gfm: true,
+      breaks: true,
+      async: false,
+      extensions: [toneExtension],
+      renderer: {
+        html({ text }) {
+          return e(text);
+        },
+        text({ text, tokens }) {
+          return tokens ? this.parser.parseInline(tokens) : e(text).replace(/&amp;(#\d{1,7}|#x[\da-f]{1,6}|[a-z][a-z0-9]{1,30});/gi, "&$1;");
+        },
+        image({ text }) {
+          return e(text || "图片");
+        },
+        link({ href, tokens }) {
+          const label = this.parser.parseInline(tokens);
+          if (!/^https?:\/\//i.test(href) || /[\s\\]/.test(href)) return label;
+          let url;
+          try {
+            url = new URL(href);
+          } catch {
+            return label;
+          }
+          if (url.username || url.password) return label;
+          return '<a target="_blank" rel="noopener noreferrer" href="' + e(url.href) + '">' + label + "</a>";
+        }
+      }
+    });
+  }
+});
+
 // web/voice-summaries.mjs
 function parseSummary(value) {
   const text = value.trim();
-  if (text.startsWith("[") || text.startsWith("{")) {
+  if (/^\[\s*\{|^\{\s*"sections"\s*:/.test(text)) {
     const data2 = JSON.parse(text);
-    return data2.sections || data2;
+    return { sections: data2.sections || data2 };
   }
-  const sections2 = [];
-  for (const line of text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)) {
-    if (/^#{1,3}\s+/.test(line)) sections2.push({ title: line.replace(/^#+\s+/, ""), points: [] });
-    else if (/^[-*•]\s+/.test(line) && sections2.length) sections2.at(-1).points.push(line.slice(1).trim());
-    else throw new Error("小标题前加 # 和空格，每条要点前加 - 和空格。");
-  }
-  return sections2;
+  if (!text || Array.from(value).length > 6e3) throw new Error("请输入 1 至 6000 字的总结。");
+  return { markdown: value };
 }
 function showSavedRecordingSummary(date2, sections2, back) {
   openModal("录音总结", `<p class="hint">${e(date2)} · 已保存</p>
-    ${sections2.map((s) => "<h3>" + e(s.title) + "</h3><ul>" + s.points.map((p) => "<li>" + e(p) + "</li>").join("") + "</ul>").join("")}
+    ${renderVoiceSummary(sections2)}
     <button class="btn" id="summary-back">返回列表</button>`);
   document.querySelector("#summary-back").onclick = back;
 }
@@ -13842,7 +15746,7 @@ function editor(task, back) {
   openModal("整理录音", `<form id="summary-edit" method="post" autocomplete="off">
     <label class="form-field">${e(date2)} · 录音原文<textarea class="input" rows="6" readonly>${e(text)}</textarea></label>
     <label class="form-field">录音总结<textarea name="summary" class="input" required rows="7" placeholder="# 小标题&#10;- 第一条要点&#10;- 第二条要点"></textarea></label>
-    <p class="hint">只保存总结，保留原文。领取后 30 分钟内提交。</p><p role="alert"></p>
+    <p class="hint">支持 Markdown，如 **加粗**、[蓝:重点]。30 分钟内提交，原文不变。</p><p role="alert"></p>
     <div class="form-actions"><button class="btn" type="button">放回</button><button class="btn primary" type="submit">保存总结</button></div></form>`);
   const form = document.querySelector("#summary-edit");
   async function send2(action) {
@@ -13851,12 +15755,13 @@ function editor(task, back) {
     const alert = form.querySelector("[role=alert]");
     alert.textContent = "";
     try {
-      const sections2 = action === "submit" ? parseSummary(form.elements.summary.value) : void 0;
-      await post({ date: date2, id: id2, action, sections: sections2 });
+      const payload = action === "submit" ? parseSummary(form.elements.summary.value) : {};
+      await post({ date: date2, id: id2, action, ...payload });
       if (!form.isConnected || epoch !== runtime.sessionEpoch) return;
       if (action === "release") return back();
       const check2 = await apiNetwork(base + "?date=" + date2 + "&id=" + id2);
-      if (asText(check2.sections) !== asText(sections2)) throw new Error("回读未核实，请刷新核对。");
+      const same3 = payload.markdown !== void 0 ? check2.markdown === payload.markdown : JSON.stringify(check2.sections) === JSON.stringify(payload.sections.map(({ title, points }) => ({ title, points })));
+      if (!same3) throw new Error("回读未核实，请刷新核对。");
       if (form.isConnected && epoch === runtime.sessionEpoch) showSavedRecordingSummary(date2, check2.sections, back);
     } catch (err) {
       alert.textContent = err instanceof SyntaxError ? "请核对总结格式。" : err.message;
@@ -13909,35 +15814,18 @@ async function openVoiceSummaries(date2, week2) {
     if (active6()) box.textContent = err.message;
   }
 }
-var base, post, titles, actions, asText;
+var base, post, titles, actions;
 var init_voice_summaries = __esm({
   "web/voice-summaries.mjs"() {
     init_api();
     init_state();
     init_dom();
+    init_summary_markdown();
     init_modal();
     base = "/assistant/voice-summaries";
     post = (body4) => apiNetwork(base, { method: "POST", body: body4 });
     titles = { diary: "日记", archive: "旧录音", recording: "日记录音" };
     actions = { done: "查看总结", available: "领取整理", mine: "继续整理", busy: "整理中" };
-    asText = (sections2) => sections2.map((s) => ["# " + s.title, ...s.points.map((p) => "- " + p)].join("\n")).join("\n\n");
-  }
-});
-
-// shared/diary-text.mjs
-function diaryText(text, title = "") {
-  const heading2 = diaryHeading(title);
-  return (text || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*(?:\n|$)/, "").replace(/<!--[\s\S]*?(?:-->|$)/g, "").replace(/(?:^|\n)## 原件\n\n\[\[((?:[^\]|\n]*[\\/])?([^\]|\\/\n]+)\.note\.pdf)\|\2\]\]\n\n!\[\[\1\|\2\]\]\s*$/, "").replace(/!\[\[[^\]\n]*\]\]/g, "").replace(/^[ \t]*\[原件\]\([^\n]*\)[ \t]*$/gm, "").replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/^(#{1,6})[ \t]+(.+)$/gm, (_, marks, line) => {
-    const name = line.trim();
-    if (name === heading2 || /\.note\.pdf$/i.test(name)) return "";
-    if (marks === "#" && /^\d{4}年\d{1,2}月\d{1,2}日/.test(name) && (!heading2 || name.endsWith(heading2) || name.split(/\s*·\s*/).includes(heading2))) return "";
-    return name;
-  }).replace(/^- /gm, "").trim();
-}
-var diaryHeading;
-var init_diary_text = __esm({
-  "shared/diary-text.mjs"() {
-    diaryHeading = (title) => (title || "").replace(/\.note\.pdf$/i, "").trim();
   }
 });
 
@@ -13949,8 +15837,8 @@ var init_diary_text2 = __esm({
 });
 
 // web/diary-book.mjs
-function allowBook(on, scope) {
-  allowed = on;
+function allowBook(on2, scope) {
+  allowed = on2;
   const prefix = scope ? "diary/" + scope + "/" : "diary/";
   catalogKey = prefix + "catalog";
   textPrefix = prefix + "text/";
@@ -14007,7 +15895,7 @@ async function checkVoiceDays() {
 function withVoiceOnlyDays(rows2, today2) {
   const have = new Set(rows2.map((row) => row.date));
   const extra = voiceDayList().filter((date2) => date2 < today2 && !have.has(date2)).map((date2) => ({ date: date2, id: "", voiceOnly: true }));
-  return extra.length ? [...rows2, ...extra].sort((a, b) => b.date.localeCompare(a.date)) : rows2;
+  return extra.length ? [...rows2, ...extra].sort((a3, b) => b.date.localeCompare(a3.date)) : rows2;
 }
 async function shelf(month) {
   if (!shelves.has(month)) {
@@ -14106,15 +15994,15 @@ function withText(row) {
 function monthCounts(year) {
   const counts = /* @__PURE__ */ new Map();
   for (const row of rowsOfYear(year)) counts.set(monthOf2(row), (counts.get(monthOf2(row)) || 0) + 1);
-  return Array.from({ length: 12 }, (_, i) => {
+  return Array.from({ length: 12 }, (_2, i) => {
     const month = year + "-" + String(i + 1).padStart(2, "0");
     return { month, count: counts.get(month) || 0 };
   });
 }
-function matchLine(text, at, length) {
-  const before = text.slice(Math.max(0, at - 72), at).split(/[。！？!?；\n]/).at(-1);
-  const after = text.slice(at + length, at + length + 72).match(/^[^。！？!?；\n]*[。！？!?；]?/)[0];
-  return (before + text.slice(at, at + length) + after).trim();
+function matchLine(text, at2, length) {
+  const before = text.slice(Math.max(0, at2 - 72), at2).split(/[。！？!?；\n]/).at(-1);
+  const after = text.slice(at2 + length, at2 + length + 72).match(/^[^。！？!?；\n]*[。！？!?；]?/)[0];
+  return (before + text.slice(at2, at2 + length) + after).trim();
 }
 async function searchBook(query) {
   if (!await openBook()) return null;
@@ -14130,8 +16018,8 @@ async function searchBook(query) {
     }
     if (!text) continue;
     if (!plainBodies.has(text)) plainBodies.set(text, diaryText(text.body, row.title));
-    const body4 = plainBodies.get(text), at = body4.toLowerCase().indexOf(words);
-    if (at >= 0) items.push({ ...withText(row), match_field: "body", snippet: matchLine(body4, at, query.length) });
+    const body4 = plainBodies.get(text), at2 = body4.toLowerCase().indexOf(words);
+    if (at2 >= 0) items.push({ ...withText(row), match_field: "body", snippet: matchLine(body4, at2, query.length) });
   }
   return { items, complete };
 }
@@ -14149,7 +16037,7 @@ var init_diary_book = __esm({
     patientRead = (work, signal) => withinTime(work, READ_MS, signal);
     openRead = (path, signal) => patientRead((stop) => api(path, { signal: stop, ...openAccess }), signal);
     monthOf2 = (row) => row.date ? row.date.slice(0, 7) : "none";
-    newest = (a, b) => (b.date || "").localeCompare(a.date || "") || (a.id < b.id ? 1 : -1);
+    newest = (a3, b) => (b.date || "").localeCompare(a3.date || "") || (a3.id < b.id ? 1 : -1);
     book = null, checkedAt = 0, era = 0;
     bookEra = () => era;
     allowed = true;
@@ -14355,7 +16243,7 @@ function recordingGroups(days2, archive, source, mode) {
     if (!groups.has(day11)) groups.set(day11, { day: day11, label: labels4.get(day11), items: [] });
     groups.get(day11).items.push(item);
   }
-  return [...groups.values()].sort((a, b) => b.day.localeCompare(a.day));
+  return [...groups.values()].sort((a3, b) => b.day.localeCompare(a3.day));
 }
 async function resolveRecording(item, options3 = {}, dayFolders) {
   if (item.id.startsWith("archive:")) {
@@ -14508,9 +16396,9 @@ function todayHit(data2, date2, query) {
   const title = data2.meta?.title || "";
   const text = [data2.input?.text, ...data2.recordings.map((row) => row.transcript)].filter(Boolean).join("\n");
   if (!text && !title) return null;
-  const at = text.toLowerCase().indexOf(query.toLowerCase());
-  if (at < 0 && !title.toLowerCase().includes(query.toLowerCase())) return null;
-  return { date: date2, title, score: data2.meta?.score ?? null, snippet: text.slice(Math.max(0, at - 36), at + query.length + 52) };
+  const at2 = text.toLowerCase().indexOf(query.toLowerCase());
+  if (at2 < 0 && !title.toLowerCase().includes(query.toLowerCase())) return null;
+  return { date: date2, title, score: data2.meta?.score ?? null, snippet: text.slice(Math.max(0, at2 - 36), at2 + query.length + 52) };
 }
 function archiveVoices(filters, signal) {
   return patientRead((stop) => archiveRows({ ...filters, category: voiceCategory, text: 1 }, stop, openAccess), signal);
@@ -14793,8 +16681,8 @@ function wireSeek(bar, { keys: keys2 = bar, duration: duration3, position, pause
     if (event.key === "Escape") return abort();
     const length = duration3();
     if (press || !length || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const at = position(), step = Math.min(5e3, Math.max(1e3, length / 20));
-    const to = { Home: 0, End: length, ArrowLeft: at - step, ArrowDown: at - step, ArrowRight: at + step, ArrowUp: at + step };
+    const at2 = position(), step = Math.min(5e3, Math.max(1e3, length / 20));
+    const to = { Home: 0, End: length, ArrowLeft: at2 - step, ArrowDown: at2 - step, ArrowRight: at2 + step, ArrowUp: at2 + step };
     if (!Object.hasOwn(to, event.key)) return;
     event.preventDefault();
     seek(Math.min(length, Math.max(0, to[event.key])), paused());
@@ -14813,10 +16701,10 @@ var init_audio_seek = __esm({
 });
 
 // web/diary-drafts.mjs
-function diaryDraftOwner(me, local) {
-  if (me?.login) return !me.offlineIdentity && /^[a-f0-9]{64}$/.test(me.recordingScope || "") ? JSON.stringify(["diary-owner", me.recordingScope]) : null;
-  if (!me?.id || !local?.scope || local.identity?.id !== me.id || local.identity.publicBusiness === true !== (me.publicBusiness === true)) return null;
-  return JSON.stringify([me.id, me.publicBusiness === true, local.scope]);
+function diaryDraftOwner(me2, local) {
+  if (me2?.login) return !me2.offlineIdentity && /^[a-f0-9]{64}$/.test(me2.recordingScope || "") ? JSON.stringify(["diary-owner", me2.recordingScope]) : null;
+  if (!me2?.id || !local?.scope || local.identity?.id !== me2.id || local.identity.publicBusiness === true !== (me2.publicBusiness === true)) return null;
+  return JSON.stringify([me2.id, me2.publicBusiness === true, local.scope]);
 }
 function diaryDraft(owner3, path) {
   const key = "haoduoyu:diary-draft:" + JSON.stringify([owner3, path]);
@@ -15014,105 +16902,6 @@ var init_diary_editor = __esm({
     init_diary_drafts();
     recoveryGuide = "https://github.com/haohaoyu-AI/haoduoyu-web/blob/493d27a627409bf11f92bf5f3c3d0caf20a97f47/docs/drive-archive-operations.md";
     editableVoice = (row) => row.transcript && row.status === "done" && row.audio_store !== "drive" && row.drive_state !== "done";
-  }
-});
-
-// shared/diary-segments.mjs
-function timeHead(line) {
-  const raw = line.trim();
-  const created = raw.startsWith("🎙") && / · 创建 \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.exec(raw);
-  const match = headLine.exec(created ? raw.slice(0, created.index) : raw);
-  if (!match) return null;
-  const [, voice, start, end, tags] = match;
-  const meta = [voice?.trim(), ...(tags || "").trim().split(/\s+/)].filter(Boolean);
-  if (created) meta.push(created[0].slice(3));
-  return { time: tidy(start) + (end ? "–" + tidy(end) : ""), meta };
-}
-function headingNames(raw) {
-  const names = /* @__PURE__ */ new Set();
-  for (const match of (raw || "").matchAll(/^#{2,6}[ \t]+(.+)$/gm)) names.add(match[1].trim().replace(/\*\*([^*\n]+)\*\*/g, "$1"));
-  return names;
-}
-function diarySegments(body4, title = "") {
-  const text = diaryText(body4, title), headings = headingNames(body4);
-  const segments = [];
-  let segment = null, para = [], carry = [];
-  const start = (time3 = "", meta = []) => {
-    segment = { time: time3, meta: [...carry, ...meta], blocks: [] };
-    carry = [];
-    segments.push(segment);
-  };
-  const open = (time3, meta) => {
-    flush();
-    start(time3, meta);
-  };
-  function flush() {
-    if (!para.length) return;
-    if (!segment) start();
-    segment.blocks.push({ text: para.join("\n") });
-    para = [];
-  }
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      flush();
-      continue;
-    }
-    const head = timeHead(trimmed);
-    if (head) {
-      open(head.time, head.meta);
-      continue;
-    }
-    const image = imageLine.exec(trimmed);
-    if (image) {
-      flush();
-      if (!segment || carry.length) start();
-      segment.blocks.push({ image: image[2], alt: image[1] });
-      continue;
-    }
-    if (headings.has(trimmed) && !para.length) {
-      if (SYSTEM_HEADING.test(trimmed)) {
-        carry.push(trimmed);
-        continue;
-      }
-      if (!segment || segment.blocks.length || carry.length) start();
-      segment.blocks.push({ heading: trimmed });
-      continue;
-    }
-    if (carry.length && !para.length) {
-      flush();
-      start();
-    }
-    para.push(line);
-  }
-  if (carry.length && !para.length && segment) segment.meta.push(...carry);
-  else if (carry.length) start();
-  flush();
-  return segments.filter((item) => item.blocks.length || item.time);
-}
-function diaryPreview(body4, title = "", length = 90) {
-  const parts2 = [];
-  for (const segment of diarySegments(body4, title)) for (const block of segment.blocks) if (block.text) parts2.push(block.text.replace(/\s+/g, " "));
-  return parts2.join(" ").slice(0, length);
-}
-function clockOf(ms) {
-  return Number.isFinite(ms) ? new Date(ms + 8 * 36e5).toISOString().slice(11, 16) : "";
-}
-function voiceTime(item) {
-  const start = typeof item.started_at === "number" ? item.started_at : Date.parse(item.started_at || "");
-  if (!Number.isFinite(start)) return "";
-  const length = Number(item.duration_ms) || 0;
-  return clockOf(start) + (length >= 3e5 ? "–" + clockOf(start + length) : "");
-}
-var clock2, headLine, imageLine, tidy, SYSTEM_HEADING;
-var init_diary_segments = __esm({
-  "shared/diary-segments.mjs"() {
-    init_diary_text();
-    clock2 = String.raw`(\d{1,2}[:：]\d{2})(?:\s*[-–—~～至]\s*(\d{1,2}[:：]\d{2}))?`;
-    headLine = new RegExp(String.raw`^(?:(🎙️?[^·\n]{0,20}?)\s*·\s*)?(?:\d{1,2}月\d{1,2}日\s*)?${clock2}((?:\s+#[^\s#]{1,24})*)\s*$`);
-    imageLine = /^!\[([^\]\n]{0,80})\]\(((?:https:\/\/|\/)[^\s)]+)\)$/;
-    tidy = (time3) => time3.replace("：", ":").replace(/^(\d):/, "0$1:");
-    SYSTEM_HEADING = /^(?:日记|今日日记|网站当天碎碎念汇总|当天碎碎念汇总|碎碎念汇总|(?:得到大脑)?(?:当天)?语音速记原文)$/;
   }
 });
 
@@ -15463,79 +17252,6 @@ var init_diary_meta = __esm({
   }
 });
 
-// shared/diary-voice.mjs
-function cyrb53(text) {
-  let h1 = 3735928559, h2 = 1103547991;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ h1 >>> 16, 2246822507) ^ Math.imul(h2 ^ h2 >>> 13, 3266489909);
-  h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507) ^ Math.imul(h1 ^ h1 >>> 13, 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
-}
-function voiceKey(text) {
-  const raw = String(text || "");
-  if (memo.has(raw)) return memo.get(raw);
-  const core = content2(raw), size = letterCount(core);
-  const key = size < VOICE_MIN || size > VOICE_MAX ? "" : KEY_VERSION + "-" + core.length.toString(36) + "-" + cyrb53(core);
-  if (memo.size >= 64) memo.delete(memo.keys().next().value);
-  memo.set(raw, key);
-  return key;
-}
-function voiceParts(body4, title = "") {
-  const parts2 = /* @__PURE__ */ new Map();
-  for (const segment of diarySegments(body4, title)) {
-    if (!isVoiceSegment(segment)) continue;
-    const text = segmentText(segment), key = voiceKey(text);
-    if (key && !parts2.has(key)) parts2.set(key, { key, text });
-  }
-  return [...parts2.values()];
-}
-function voicePlace(source, bare) {
-  const plain2 = bareVoiceText(source);
-  if (plain2.length < VOICE_PIECE) return null;
-  const whole = bare.flatMap((text, i) => text.includes(plain2) ? [i] : []);
-  if (whole.length) return { at: whole.length === 1 ? whole[0] : -1, full: true, share: 1 };
-  const pieces = [];
-  for (let i = 0; i + VOICE_PIECE <= plain2.length; i += VOICE_PIECE) pieces.push(plain2.slice(i, i + VOICE_PIECE));
-  if (plain2.length % VOICE_PIECE) pieces.push(plain2.slice(-VOICE_PIECE));
-  const counts = bare.map((text) => pieces.filter((piece) => text.includes(piece)).length), most = Math.max(0, ...counts);
-  if (most * 2 <= pieces.length) return null;
-  return { at: counts.indexOf(most) === counts.lastIndexOf(most) ? counts.indexOf(most) : -1, full: false, share: most / pieces.length };
-}
-function writtenVoice(sources, texts) {
-  const bare = texts.map(bareVoiceText), found = sources.map((source) => voicePlace(source, bare)).filter((row) => row && row.at >= 0);
-  const best = found.find((row) => row.full) || found.sort((a, b) => b.share - a.share)[0];
-  return best ? best.at : -1;
-}
-function cleanSections(value) {
-  if (!Array.isArray(value)) return null;
-  const sections2 = value.slice(0, 8).map((section) => ({
-    title: clip(section?.title, 24),
-    points: (Array.isArray(section?.points) ? section.points : []).map((point) => clip(point, 100)).filter(Boolean).slice(0, 10)
-  })).filter((section) => section.points.length);
-  return sections2.length ? sections2 : null;
-}
-var VOICE_MIN, VOICE_MAX, KEY_VERSION, content2, letterCount, memo, isVoiceSegment, segmentText, VOICE_PIECE, bareVoiceText, clip;
-var init_diary_voice = __esm({
-  "shared/diary-voice.mjs"() {
-    init_diary_segments();
-    VOICE_MIN = 200;
-    VOICE_MAX = 4e4;
-    KEY_VERSION = "v2";
-    content2 = (text) => String(text || "").normalize("NFC").replace(/\s+/gu, "");
-    letterCount = (text) => text.replace(/[^\p{L}\p{N}]+/gu, "").length;
-    memo = /* @__PURE__ */ new Map();
-    isVoiceSegment = (segment) => (segment.meta || []).some((item) => item.startsWith("🎙"));
-    segmentText = (segment) => segment.blocks.filter((block) => block.text).map((block) => block.text).join("\n");
-    VOICE_PIECE = 8;
-    bareVoiceText = (text) => String(text || "").normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, "");
-    clip = (value, max) => typeof value === "string" ? Array.from(value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()).slice(0, max).join("") : "";
-  }
-});
-
 // web/pages/diary.mjs
 function monthLabel(month) {
   if (month === "all") return "全部";
@@ -15626,17 +17342,50 @@ function blockHtml(block) {
   if (block.heading) return `<h3>${e(block.heading)}</h3>`;
   return `<p>${e(block.text)}</p>`;
 }
-function sumHtml({ sum, sumKey, blocks }) {
-  const list2 = sum.map(({ title, points }) => (title ? `<h4>${e(title)}</h4>` : "") + `<ul>${points.map((point) => `<li>${e(point)}</li>`).join("")}</ul>`).join("");
-  return `<div class="dj-sum">${list2}</div><details class="dj-orig" data-orig="${e(sumKey)}"><summary>录音原文</summary><div class="dj-orig-body">${blocks.map(blockHtml).join("")}</div></details>`;
+function summaryRow(segment, label) {
+  return `<section class="dj-seg"><div class="dj-seg-h">${label}${voiceSumTag}</div>${renderVoiceSummary(segment.sum)}</section>`;
 }
-function segmentHtml(segment, key, recordings2) {
+function segmentHtml(segment, key, recordings2, label, originalId) {
   const plays = (segment.plays || []).map((index) => playButton(recordings2[index], index)).join("");
-  const sumTag = segment.sum ? voiceSumTag : "";
   const menu2 = segment.meta?.length || segment.edit ? `<button class="dj-icon dj-more-btn" data-dj="seg" data-seg="${key}" ${tipAttrs("这一段")}>${dots}</button>` : "";
-  const head = segment.time || sumTag || plays || menu2 ? `<div class="dj-seg-h">${segment.time ? `<time>${e(segment.time)}</time>` : ""}${sumTag}${plays}${menu2}</div>` : "";
-  const body4 = segment.sum ? sumHtml(segment) : segment.blocks.map(blockHtml).join("");
-  return `<section class="dj-seg">${head}${body4}${segment.extra || ""}</section>`;
+  const head = label || plays || menu2 ? `<div class="dj-seg-h">${label}${plays}${menu2}</div>` : "";
+  const blocks = segment.blocks.map(blockHtml).join("");
+  const body4 = originalId && blocks ? `<details class="dj-orig" data-orig="${e(originalId)}"><summary>录音原文</summary><div class="dj-orig-body">${blocks}</div></details>` : blocks;
+  const style = originalId && blocks && !plays ? "dj-seg dj-compact-orig" : "dj-seg";
+  return `<section class="${style}">${head}${body4}${segment.extra || ""}</section>`;
+}
+function orderedDayBody(view4, data2, parts2) {
+  const groups = [[], [], [], []];
+  const many = parts2.filter((p) => p.entry).length > 1;
+  let key = 0, voiceCount = 0;
+  for (const part of parts2) {
+    const rows2 = [[], [], [], []];
+    let notes3 = false;
+    for (const segment of part.segments) {
+      const meta = segment.meta || [];
+      const voice = isVoiceSegment(segment) || segment.sum || segment.voice !== void 0;
+      if (voice || meta.some((m) => /^(今?日记|(?:得到大脑)?(?:当天)?语音速记原文)$/.test(m))) notes3 = false;
+      else if (meta.some((m) => NOTES_META.test(m))) notes3 = true;
+      else if (segment.blocks.some((b) => b.heading)) notes3 = false;
+      const index = key++;
+      if (voice) voiceCount++;
+      const label = segment.time ? `<time>${e(segment.time)}</time>` : voice ? `<time>第 ${voiceCount} 段</time>` : "";
+      if (segment.sum) rows2[0].push(summaryRow(segment, label));
+      const id2 = voice && !segment.extra ? [view4.date, part.entry?.id, index, segment.sumKey || segment.voice].join(":") : "";
+      rows2[voice ? 1 : notes3 ? 2 : 3].push(segmentHtml(segment, index, data2.recordings || [], label, id2));
+    }
+    let showTitle = !view4.date || part.title !== data2.meta?.title && many;
+    for (const [group, lines] of rows2.entries()) {
+      if (!lines.length) continue;
+      const heading2 = part.entry && part.title && showTitle ? `<h2 class="dj-etitle">${e(part.title)}</h2>` : "";
+      showTitle = false;
+      const html = lines.join("");
+      groups[group].push(part.entry ? `<article data-entry="${e(part.entry.id)}">${heading2}${html}</article>` : html);
+    }
+  }
+  const [sums, originals, notes2, rest] = groups.map((group) => group.join(""));
+  const other = rest && (originals || notes2) ? '<div class="dj-other-div" role="separator">其他日记内容</div>' : "";
+  return sums + originals + (notes2 ? notesDivider : "") + notes2 + other + rest;
 }
 function summed(segment, sections2, key) {
   const sum = key && cleanSections(sections2);
@@ -15733,7 +17482,7 @@ function daySegments(data2, now) {
     const summary3 = item.voice_summary, key = text && !extra && summary3?.key ? voiceKey(text) : "";
     voices.push({ start: startMs(item), index, segment: key === summary3?.key ? summed(segment, summary3.sections, key) : segment });
   });
-  voices.sort((a, b) => a.start - b.start);
+  voices.sort((a3, b) => a3.start - b.start);
   const loose = voices.map((row) => row.segment);
   if (input?.text?.trim()) loose.push({ time: "", meta: ["打字写的"], blocks: input.text.trim().split(/\n\s*\n/).map((line) => ({ text: line })), edit: "type", plays: [] });
   if (loose.length) parts2.push({ entry: null, title: "", segments: loose });
@@ -15752,28 +17501,17 @@ function diaryDay(view4, data2) {
   const now = view4.date === view4.today;
   const parts2 = data2.parts || daySegments(data2, now);
   const meta = data2.meta;
-  let count3 = 0;
-  const body4 = parts2.map((part) => {
-    const heading2 = part.entry && part.title && (!view4.date || part.title !== meta?.title && parts2.filter((p) => p.entry).length > 1) ? `<h2 class="dj-etitle">${e(part.title)}</h2>` : "";
-    let inNotes = false;
-    const html = part.segments.map((segment) => {
-      if (isVoiceSegment(segment) || segment.sum || segment.voice !== void 0) inNotes = false;
-      const enterNotes = !inNotes && (segment.meta || []).some((item) => NOTES_META.test(item));
-      if (enterNotes) inNotes = true;
-      return (enterNotes ? notesDivider : "") + segmentHtml(segment, count3++, data2.recordings || []);
-    }).join("");
-    return part.entry ? `<article data-entry="${e(part.entry.id)}">${heading2}${html}</article>` : html;
-  }).join("");
+  const body4 = orderedDayBody(view4, data2, parts2);
   const empty3 = !body4.trim() && !data2.warnings?.length ? data2.pending ? `<p class="muted hdy-wait">${now ? "正在看今天写过的内容…" : "正在看这天有没有内容…"}</p>` : `<p class="dj-empty">${now ? "今天还没录" : "这天还没有日记"}</p>` : "";
   const player = (data2.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : "";
   return dayHead(view4, data2) + (view4.date && meta ? metaLine(view4.date, meta, view4) : "") + `<div class="dj-read">${body4}${empty3}</div>${player}` + retryLine(data2);
 }
 function markMatch(text, query) {
   if (!text || !query) return e(text);
-  const at = text.toLowerCase().indexOf(query.toLowerCase());
-  if (at < 0) return e(text);
-  const end = at + query.length;
-  return e(text.slice(0, at)) + "<mark>" + e(text.slice(at, end)) + "</mark>" + e(text.slice(end));
+  const at2 = text.toLowerCase().indexOf(query.toLowerCase());
+  if (at2 < 0) return e(text);
+  const end = at2 + query.length;
+  return e(text.slice(0, at2)) + "<mark>" + e(text.slice(at2, end)) + "</mark>" + e(text.slice(end));
 }
 function hit(item, query) {
   const { date: date2, score, snippet, summary: summary3 } = item;
@@ -15795,21 +17533,22 @@ function diarySearch({ query, order }, data2) {
 }
 function pickerSheet({ years, year, month, hasUndated }) {
   const yearList = [...years, ...hasUndated ? ["没日期"] : []];
-  const col = (name, list2, on, label) => `<div class="dj-wheel" data-wheel="${name}" role="listbox" aria-label="${label}" tabindex="0">
-    <div class="dj-wheel-pad"></div>${list2.map(([value, text]) => `<div class="dj-wheel-item${value === on ? " is-on" : ""}" role="option" data-value="${e(value)}"
-        aria-selected="${value === on}">${e(text)}</div>`).join("")}
+  const col = (name, list2, on2, label) => `<div class="dj-wheel" data-wheel="${name}" role="listbox" aria-label="${label}" tabindex="0">
+    <div class="dj-wheel-pad"></div>${list2.map(([value, text]) => `<div class="dj-wheel-item${value === on2 ? " is-on" : ""}" role="option" data-value="${e(value)}"
+        aria-selected="${value === on2}">${e(text)}</div>`).join("")}
     <div class="dj-wheel-pad"></div></div>`;
   return `<div class="dj-sheet-back" data-dj="unpick"></div><div class="dj-sheet-box" role="dialog" aria-modal="true" aria-label="按时间查看">
     <div class="dj-sheet-h"><b>按时间查看</b><button class="dj-icon" data-dj="unpick" ${tipAttrs("关闭")}>${icon("close", 20)}</button></div>
     <div class="dj-wheels"><div class="dj-wheel-mark" aria-hidden="true"></div>
       ${col("year", yearList.map((y) => [y, y === "没日期" ? y : y + "年"]), year, "年")}
-      ${col("month", Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, "0"), i + 1 + "月"]), month, "月")}</div>
+      ${col("month", Array.from({ length: 12 }, (_2, i) => [String(i + 1).padStart(2, "0"), i + 1 + "月"]), month, "月")}</div>
     <div class="dj-sheet-f"><button class="dj-btn" data-dj="allmonths">全部</button><button class="dj-btn dj-ok" data-dj="pickok">确认</button></div></div>`;
 }
 var week, dayLabel, scoreLabel, orderButton, openEntry, more, retryLine, down, dots, waitMark, djVoiceMark, NOTES_META, voiceSumTag, notesDivider, withVoices, voiceSource, startMs, plainTime, voiceTexts, archiveText, writtenMemo, heading;
 var init_diary = __esm({
   "web/pages/diary.mjs"() {
     init_dom();
+    init_summary_markdown();
     init_diary_data();
     init_diary_text2();
     init_diary_segments2();
@@ -16524,25 +18263,25 @@ function wheelValue(wheel) {
   return items[index];
 }
 function markWheel(wheel) {
-  const on = wheelValue(wheel);
+  const on2 = wheelValue(wheel);
   for (const item of wheel.querySelectorAll(".dj-wheel-item")) {
-    item.classList.toggle("is-on", item === on);
-    item.setAttribute("aria-selected", String(item === on));
+    item.classList.toggle("is-on", item === on2);
+    item.setAttribute("aria-selected", String(item === on2));
   }
-  if (wheel.dataset.wheel === "year") wheel.parentElement.classList.toggle("is-undated", on?.dataset.value === "没日期");
+  if (wheel.dataset.wheel === "year") wheel.parentElement.classList.toggle("is-undated", on2?.dataset.value === "没日期");
 }
 function openPicker(view4) {
   const sheet = $(".dj-sheet", view4.root), last2 = Number(view4.today.slice(0, 4));
-  const years = Array.from({ length: last2 - FIRST_YEAR + 1 }, (_, i) => String(last2 - i));
+  const years = Array.from({ length: last2 - FIRST_YEAR + 1 }, (_2, i) => String(last2 - i));
   const month = /^\d{4}-\d{2}$/.test(view4.month) ? view4.month : view4.today.slice(0, 7);
   const year = view4.month === "none" ? "没日期" : month.slice(0, 4);
   sheet.innerHTML = pickerSheet({ years, year, month: month.slice(5), hasUndated: undatedRows().length > 0 });
   sheet.hidden = false;
   document.body.classList.add("dj-picking");
   for (const wheel of sheet.querySelectorAll(".dj-wheel")) {
-    const on = wheel.querySelector(".is-on");
+    const on2 = wheel.querySelector(".is-on");
     const items = [...wheel.querySelectorAll(".dj-wheel-item")];
-    wheel.scrollTop = Math.max(0, items.indexOf(on)) * ROW;
+    wheel.scrollTop = Math.max(0, items.indexOf(on2)) * ROW;
     markWheel(wheel);
     let timer;
     const settle = () => {
@@ -16932,7 +18671,7 @@ var init_diary_controller = __esm({
     allDated = () => currentBook() ? currentBook().rows.filter((row) => row.date) : [];
     djAllPage = (view4) => ordered2(withVoiceOnlyDays(allDated().filter((row) => row.date !== view4.today), view4.today), view4.order);
     previews2 = /* @__PURE__ */ new Map();
-    byDate = (a, b) => !a.date - !b.date || (b.date || "").localeCompare(a.date || "");
+    byDate = (a3, b) => !a3.date - !b.date || (b.date || "").localeCompare(a3.date || "");
     driveHref = (id2) => "https://drive.google.com/file/d/" + encodeURIComponent(id2) + "/view";
     readOnlyActions = ["day", "back", "play", "more", "retry", "order", "pick", "unpick", "pickok", "allmonths", "find", "cancel", "seg", "daymenu"];
   }
@@ -16982,7 +18721,7 @@ async function recordingActivity(blob) {
   const decoder = new Decoder(1, 1, 8e3);
   const audio = await decoder.decodeAudioData(await blob.arrayBuffer());
   const windowSize = Math.round(audio.sampleRate * 0.05);
-  const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+  const channels = Array.from({ length: audio.numberOfChannels }, (_2, i) => audio.getChannelData(i));
   let peak = 0, voicedMs = 0, endMs = 0;
   for (let i = 0; i < channels[0].length; i += windowSize) {
     const end = Math.min(i + windowSize, channels[0].length);
@@ -17436,8 +19175,8 @@ function formatDuration2(ms) {
 function durationSuffix(ms, separator) {
   return Number.isFinite(ms) && ms > 0 ? separator + esc(formatDuration2(ms)) : "";
 }
-function stampToSeconds(at) {
-  const parts2 = String(at || "").split(":").map(Number);
+function stampToSeconds(at2) {
+  const parts2 = String(at2 || "").split(":").map(Number);
   if (!parts2.length || parts2.some((part) => !Number.isFinite(part))) return 0;
   if (parts2.length === 3) return parts2[0] * 3600 + parts2[1] * 60 + parts2[2];
   return parts2[0] * 60 + parts2[1];
@@ -17478,7 +19217,7 @@ function libraryDays() {
     else if (group) group.items.unshift(card4);
     else days2.push({ day: row.business_day, label: monthDay(row.business_day) + " " + weekday(row.business_day), items: [card4] });
   }
-  return days2.sort((a, b) => b.day.localeCompare(a.day));
+  return days2.sort((a3, b) => b.day.localeCompare(a3.day));
 }
 function receiveLecture(snapshot) {
   if (snapshot.account !== state.me?.id || snapshot.scope !== state.lectureScope) return;
@@ -17562,9 +19301,9 @@ function itemTitle(item) {
   if (item.mode === "note") return item.preview || "随手记";
   return "长录音";
 }
-function fishIcon(item, on) {
+function fishIcon(item, on2) {
   const key = item.id || "";
-  if (!on) {
+  if (!on2) {
     fishSince.delete(key);
     return "";
   }
@@ -17595,8 +19334,8 @@ function modeChip(mode) {
   const [name, mark] = MODES[mode] || MODES.note;
   return `<span class="rl-mode ${esc(mode)}">${icon2(mark, 13, 2.3)}${esc(name)}</span>`;
 }
-function setDot(on) {
-  document.querySelectorAll('[data-notes-view="recordings"] .rl-new-dot, .library-link .rl-new-dot').forEach((dot) => dot.classList.toggle("is-on", on));
+function setDot(on2) {
+  document.querySelectorAll('[data-notes-view="recordings"] .rl-new-dot, .library-link .rl-new-dot').forEach((dot) => dot.classList.toggle("is-on", on2));
 }
 function applyDetailChrome() {
   const header = document.querySelector("#page-header");
@@ -17973,17 +19712,17 @@ function linkTimes(detail) {
   return timeLinks(esc(detail.transcript), detail);
 }
 function timeLinks(html, detail) {
-  return html.replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]/g, (_all, at) => timeLink(detail, at));
+  return html.replace(/\[(\d{1,3}:\d{2}(?::\d{2})?)\]/g, (_all, at2) => timeLink(detail, at2));
 }
-function timeLink(detail, at) {
-  const ms = /^\d{1,3}:[0-5]\d(?::[0-5]\d)?$/.test(at) ? transcriptMs(detail, stampToSeconds(at) * 1e3) : null;
-  return ms == null ? `<span class="rl-time">${esc(at)}</span>` : `<button type="button" class="rl-time" data-rl-action="outline" data-offset="${ms}">${esc(at)}</button>`;
+function timeLink(detail, at2) {
+  const ms = /^\d{1,3}:[0-5]\d(?::[0-5]\d)?$/.test(at2) ? transcriptMs(detail, stampToSeconds(at2) * 1e3) : null;
+  return ms == null ? `<span class="rl-time">${esc(at2)}</span>` : `<button type="button" class="rl-time" data-rl-action="outline" data-offset="${ms}">${esc(at2)}</button>`;
 }
 function placedMs(audio, detail) {
   const seq = Number(audio?.dataset?.seq || 0);
   const seg = (detail?.segments || []).find((item) => item.seq === seq);
-  const at = audio && Number.isFinite(audio.currentTime) ? audio.currentTime * 1e3 : 0;
-  return (seg?.start_ms || 0) + at;
+  const at2 = audio && Number.isFinite(audio.currentTime) ? audio.currentTime * 1e3 : 0;
+  return (seg?.start_ms || 0) + at2;
 }
 function armPlayback(audio, detail, ms, nextIndex) {
   if (!audio || !canPlay(detail)) return;
@@ -18404,9 +20143,9 @@ function sheetLabelList(chosen) {
 }
 function labelSlotHtml(chosen, head) {
   const chips2 = noteLabels.labels.map((name) => {
-    const on = chosen.has(name);
-    return `<button type="button" class="rl-chip rl-label" data-rl-action="pick-label" data-label="${esc(name)}" aria-pressed="${on}"
-      ${noteLabels.verified ? "" : "disabled"}>${on ? icon2("check", 13, 3) : ""}${esc(name)}</button>`;
+    const on2 = chosen.has(name);
+    return `<button type="button" class="rl-chip rl-label" data-rl-action="pick-label" data-label="${esc(name)}" aria-pressed="${on2}"
+      ${noteLabels.verified ? "" : "disabled"}>${on2 ? icon2("check", 13, 3) : ""}${esc(name)}</button>`;
   }).join("");
   const count3 = sheetLabelList(chosen).length;
   return `<div class="rl-entry-head"><span>${noteLabels.verified ? head : "标签暂时读不到，联网后再贴"}</span>
@@ -18437,8 +20176,8 @@ function kindTile(mode, c) {
     diary: ["进当天的", "日记"],
     long: ["开会、上课", "只进「录音」"]
   }[mode];
-  const on = mode === c.mode;
-  return `<button type="button" class="rl-kind${on ? " is-on" : ""}" data-rl-action="kind" data-mode="${mode}" aria-pressed="${on}"${off ? " disabled" : ""}>
+  const on2 = mode === c.mode;
+  return `<button type="button" class="rl-kind${on2 ? " is-on" : ""}" data-rl-action="kind" data-mode="${mode}" aria-pressed="${on2}"${off ? " disabled" : ""}>
     <span class="rl-mode-icon ${mode}">${icon2(MODES[mode][1], 22)}</span><b>${MODES[mode][0]}</b><small>${top}</small><small>${bottom}</small>
     </button>`;
 }
@@ -19530,7 +21269,7 @@ async function sendLibraryNote(session, id2, blob, durationMs, level) {
 async function inTime(ms, work) {
   const controller = new AbortController();
   let timer;
-  const late = new Promise((_, reject) => {
+  const late = new Promise((_2, reject) => {
     timer = setTimeout(() => {
       reject(Object.assign(new Error("暂时无法连接网站"), { code: "NETWORK_UNAVAILABLE" }));
       controller.abort();
@@ -19615,12 +21354,12 @@ async function uploadSegment(id2, seq, blob, startMs2, durationMs, level, noSpee
       "X-Segment-Start-Ms": String(startMs2),
       "X-Segment-Duration-Ms": String(durationMs)
     };
-    for (let at = 0; at < blob.size; at += RECORDING_PART_BYTES) {
+    for (let at2 = 0; at2 < blob.size; at2 += RECORDING_PART_BYTES) {
       Object.assign(headers, await recordingHeaders(owner3));
       checkSend();
       await recordingCall(
-        url + "/parts/" + at / RECORDING_PART_BYTES,
-        { method: "PUT", credentials: "same-origin", headers, body: blob.slice(at, at + RECORDING_PART_BYTES) },
+        url + "/parts/" + at2 / RECORDING_PART_BYTES,
+        { method: "PUT", credentials: "same-origin", headers, body: blob.slice(at2, at2 + RECORDING_PART_BYTES) },
         "原声没传上去"
       );
     }
@@ -19896,7 +21635,7 @@ async function setPick(recordingId, mode, labels4 = [], memory2 = [], onKept = (
 }) {
   const byId = new Map((await pickRows(recordingId).catch(() => [])).map((row) => [row.id, row]));
   for (const row of memory2) byId.set(row.id, row);
-  const rows2 = [...byId.values()].sort((a, b) => a.seq - b.seq);
+  const rows2 = [...byId.values()].sort((a3, b) => a3.seq - b.seq);
   if (!rows2.length) return "";
   if (mode === "note" && pickDefault(rows2) !== "note") mode = "diary";
   const kept = [];
@@ -20507,8 +22246,8 @@ async function downloadAudio() {
       }
       setTimeout(() => URL.revokeObjectURL(link.href), 6e4);
     }
-    const at = many && !detail.unknownTiming ? "-" + recClock(seg.start_ms).replaceAll(":", "-") : "";
-    link.download = (itemTitle(detail) || "录音") + at + (detail.driveAudio ? seg.extension : ext);
+    const at2 = many && !detail.unknownTiming ? "-" + recClock(seg.start_ms).replaceAll(":", "-") : "";
+    link.download = (itemTitle(detail) || "录音") + at2 + (detail.driveAudio ? seg.extension : ext);
     document.body.append(link);
     link.click();
     link.remove();
@@ -20747,18 +22486,18 @@ function phoneRecorder() {
   const device = window.navigator;
   return Boolean((device?.standalone || window.matchMedia?.("(display-mode: standalone)").matches) && (device?.userAgentData?.mobile || /Android|iPhone|iPod/i.test(device?.userAgent || "")));
 }
-function voiceCanSend(owner3, me = state.me) {
-  if (!owner3 || !me?.id || owner3 !== voiceOwner(me) || me.offlineIdentity) return false;
-  if (me.login === true) return /^[a-f0-9]{64}$/.test(me.recordingScope || "");
-  return !me.publicBusiness && me.id !== "public-business" && Boolean(me.csrfToken);
+function voiceCanSend(owner3, me2 = state.me) {
+  if (!owner3 || !me2?.id || owner3 !== voiceOwner(me2) || me2.offlineIdentity) return false;
+  if (me2.login === true) return /^[a-f0-9]{64}$/.test(me2.recordingScope || "");
+  return !me2.publicBusiness && me2.id !== "public-business" && Boolean(me2.csrfToken);
 }
 async function verifiedVoiceHeaders(owner3, request2, signal) {
   const changed4 = () => Object.assign(new Error("登录身份已变化，原声暂停上传"), { name: "AbortError" });
   if (!voiceCanSend(owner3)) throw changed4();
   if (!state.me.login) return {};
-  const me = await request2("/auth/me", { cache: "no-store", signal });
-  if (!voiceCanSend(owner3, me) || !voiceCanSend(owner3)) throw changed4();
-  return { "X-Recording-Owner": me.recordingScope };
+  const me2 = await request2("/auth/me", { cache: "no-store", signal });
+  if (!voiceCanSend(owner3, me2) || !voiceCanSend(owner3)) throw changed4();
+  return { "X-Recording-Owner": me2.recordingScope };
 }
 function registerLoginKeepVoice(keep) {
   loginKeepVoice = keep;
@@ -20808,7 +22547,7 @@ var init_recording_hooks = __esm({
   "web/recording-hooks.mjs"() {
     init_state();
     recordingOpen = () => state.recordingLibrary === true || state.recordingLibrary === null && (state.diaryPage === true || Boolean(state.pendingRecordingScope && state.me?.login && state.me.recordingScope === state.pendingRecordingScope));
-    voiceOwner = (me = state.me) => me?.login && me.recordingScope ? JSON.stringify(["login", me.recordingScope]) : me?.id ? JSON.stringify([me.id, !!me.publicBusiness]) : "";
+    voiceOwner = (me2 = state.me) => me2?.login && me2.recordingScope ? JSON.stringify(["login", me2.recordingScope]) : me2?.id ? JSON.stringify([me2.id, !!me2.publicBusiness]) : "";
     hooks2 = {
       openSheet() {
       },
@@ -21463,7 +23202,7 @@ function weekStart2(date2) {
 }
 function weekDates(monday) {
   const ms = Date.parse(monday + "T12:00:00Z");
-  return Array.from({ length: 7 }, (_, i) => toDate(ms + i * dayMs));
+  return Array.from({ length: 7 }, (_2, i) => toDate(ms + i * dayMs));
 }
 function weeklyTally(days2, shown2, month, knownMonths = /* @__PURE__ */ new Set([month]), today2 = "") {
   const count3 = (date2) => (days2.get(date2) || []).filter(shown2).length;
@@ -21477,8 +23216,8 @@ function weeklyTally(days2, shown2, month, knownMonths = /* @__PURE__ */ new Set
       monday,
       dates,
       perDay,
-      total: perDay.includes(null) ? null : perDay.reduce((a, b) => a + b, 0),
-      previous: previousKnown ? previous.map(count3).reduce((a, b) => a + b, 0) : null
+      total: perDay.includes(null) ? null : perDay.reduce((a3, b) => a3 + b, 0),
+      previous: previousKnown ? previous.map(count3).reduce((a3, b) => a3 + b, 0) : null
     };
   });
 }
@@ -21535,7 +23274,7 @@ function paintNoteCards(list2, { label, rows: rows2, monthDays, knownMonths, mon
   const direction = order === "asc" ? 1 : -1;
   const rank = (tag2) => ["pinned", "weekly", "plain"].indexOf(noteCardKind(tag2));
   const sections2 = [];
-  for (const tag2 of [...groups.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, "zh-CN"))) {
+  for (const tag2 of [...groups.keys()].sort((a3, b) => rank(a3) - rank(b) || a3.localeCompare(b, "zh-CN"))) {
     const kind = noteCardKind(tag2), section = node("section", "notes-card-group");
     section.dataset.cardLabel = tag2;
     const wrap = node("div", "notes-cards notes-cards-" + kind);
@@ -21544,7 +23283,7 @@ function paintNoteCards(list2, { label, rows: rows2, monthDays, knownMonths, mon
       if (direction < 0) weeks.reverse();
       wrap.append(...weeks.map(weekCard));
     } else {
-      const sorted = groups.get(tag2).sort((a, b) => direction * (a.date.localeCompare(b.date) || String(a.updated_at || "").localeCompare(String(b.updated_at || ""))));
+      const sorted = groups.get(tag2).sort((a3, b) => direction * (a3.date.localeCompare(b.date) || String(a3.updated_at || "").localeCompare(String(b.updated_at || ""))));
       wrap.append(...sorted.map((row) => noteCard(row, { kind, dayTitle: dayTitle2, time: time3, labels: labels4, mark })));
     }
     if (wrap.childElementCount) {
@@ -21701,11 +23440,11 @@ function paintLabelBackfill(root2) {
       const line = make("li");
       if (reading.done[index] === true) line.append(make("span", "note-suggest-done", "✓"));
       else {
-        const on = reading.picked[index] !== false;
-        const pick = button4("note-suggest-check", on ? "☑" : "☐", "pick", { labelBackfillIndex: String(index) });
+        const on2 = reading.picked[index] !== false;
+        const pick = button4("note-suggest-check", on2 ? "☑" : "☐", "pick", { labelBackfillIndex: String(index) });
         pick.disabled = reading.busy || added > 0;
-        pick.setAttribute("aria-pressed", String(on));
-        pick.setAttribute("aria-label", (on ? "不贴 " : "贴 ") + short2(item.text));
+        pick.setAttribute("aria-pressed", String(on2));
+        pick.setAttribute("aria-label", (on2 ? "不贴 " : "贴 ") + short2(item.text));
         line.append(pick);
       }
       const body4 = make("span", "note-suggest-text", short2(item.text));
@@ -21730,7 +23469,7 @@ async function actOnLabelBackfill(target, { addLabel }) {
   if (action === "pick") {
     const index = Number(target.dataset.labelBackfillIndex);
     if (!Number.isInteger(index) || !reading.items[index] || reading.done.some(Boolean)) return;
-    reading.picked = reading.picked.map((on, at) => at === index ? !on : on);
+    reading.picked = reading.picked.map((on2, at2) => at2 === index ? !on2 : on2);
     repaint2();
     return;
   }
@@ -21908,18 +23647,18 @@ async function settleRetainedDraft(io, run, record) {
 }
 function groupRetainedDrafts(records) {
   const groups = /* @__PURE__ */ new Map();
-  for (const record of [...records].sort((a, b) => (b.saved_at || 0) - (a.saved_at || 0))) {
+  for (const record of [...records].sort((a3, b) => (b.saved_at || 0) - (a3.saved_at || 0))) {
     const row = record?.data;
     if (!row || !["note_entry", "legacy"].includes(row.kind)) continue;
     const key = draftGroupKey(row);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(record);
   }
-  return [...groups].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, list2]) => list2);
+  return [...groups].sort(([a3], [b]) => a3 < b ? -1 : a3 > b ? 1 : 0).map(([, list2]) => list2);
 }
 function displayRetainedDrafts(records) {
   const groups = /* @__PURE__ */ new Map();
-  const order = (a, b) => String(b.data?.date).localeCompare(String(a.data?.date)) || (b.saved_at || 0) - (a.saved_at || 0);
+  const order = (a3, b) => String(b.data?.date).localeCompare(String(a3.data?.date)) || (b.saved_at || 0) - (a3.saved_at || 0);
   for (const record of [...records].sort(order)) {
     const row = record.data;
     if (!row || !["note_entry", "legacy"].includes(row.kind)) continue;
@@ -22006,7 +23745,7 @@ var init_draft_cleanup = __esm({
     draftText = (text) => typeof text === "string" ? text.replace(/\r\n?/g, "\n") : null;
     draftBytes = (text) => new TextEncoder().encode(text).length;
     draftLabelsKey = (labels4) => JSON.stringify([...labels4].sort());
-    draftSameLabels = (a, b) => Array.isArray(a) && Array.isArray(b) && draftLabelsKey(a) === draftLabelsKey(b);
+    draftSameLabels = (a3, b) => Array.isArray(a3) && Array.isArray(b) && draftLabelsKey(a3) === draftLabelsKey(b);
     draftLabelValid = (value) => typeof value === "string" && value.isWellFormed() && value === value.trim().normalize("NFC") && [...value].length >= 1 && [...value].length <= 32 && !/[\u0000-\u001f\u007f]/.test(value);
     draftLabelsUsable = (labels4) => Array.isArray(labels4) && labels4.length <= 202 && labels4.every(draftLabelValid) && new Set(labels4).size === labels4.length;
     draftLabelsMatter = (row) => row.version === 0 || row.dirty === true || Array.isArray(row.pending?.labels);
@@ -22862,9 +24601,9 @@ function paintDailyNotesPage() {
     loading: current4.loading || Boolean(otherPage?.loading) || legacy2.loading || Boolean(otherLegacy?.loading),
     allLoaded: current4.loaded && Boolean(otherPage?.loaded) && legacy2.loaded && Boolean(otherLegacy?.loaded) && !current4.error && !otherPage?.error && !legacy2.error && !otherLegacy?.error
   };
-  mixed.ids.sort((a, b) => {
-    const first = mixedStore.entry(a), second = mixedStore.entry(b);
-    return String(first?.createdAt || first?.localCreatedAt || "").localeCompare(String(second?.createdAt || second?.localCreatedAt || "")) || a.localeCompare(b);
+  mixed.ids.sort((a3, b) => {
+    const first = mixedStore.entry(a3), second = mixedStore.entry(b);
+    return String(first?.createdAt || first?.localCreatedAt || "").localeCompare(String(second?.createdAt || second?.localCreatedAt || "")) || a3.localeCompare(b);
   });
   const host = root2.querySelector("#notes-composer"), view4 = editorViews.page(category, date2), active6 = view4.active;
   const field2 = active6 === "legacy" ? root2.querySelector("#notes-editor") : host.querySelector('[data-note-entry-editor="' + active6 + '"]');
@@ -23069,7 +24808,7 @@ function paintTimeline(list2, shown2, order, open, backTo = "时间轴", days2 =
   const sources = [[historyMonth, historyDays], ...more2 ? historyOlder : []];
   const wrap = node2("div", "notes-tl"), shownRows2 = [];
   for (const [month, monthDays] of sources) {
-    const groups = [...monthDays.entries()].sort(([a], [b]) => direction * a.localeCompare(b)).map(([date2, items]) => [date2, items.filter(shown2).sort(byTime(1))]).filter(([, items]) => items.length);
+    const groups = [...monthDays.entries()].sort(([a3], [b]) => direction * a3.localeCompare(b)).map(([date2, items]) => [date2, items.filter(shown2).sort(byTime(1))]).filter(([, items]) => items.length);
     if (!groups.length) continue;
     if (more2) wrap.append(node2("h3", "notes-tl-month", `${Number(month.slice(0, 4))}年${Number(month.slice(5))}月`));
     wrap.append(...groups.map(([date2, items]) => timelineDay(date2, items)));
@@ -23258,7 +24997,7 @@ function applyHistoryMonth(root2, month, days2, chosenDate) {
   root2.dataset.historyLoadedMonth = month;
   root2.querySelector("#notes-history-month").value = month;
   monthOptions(dateSelect, dates, selected, "");
-  monthOptions(root2.querySelector("#notes-history-week"), ["", ...weeks.map((_, index) => String(index + 1))], "", "全部周次");
+  monthOptions(root2.querySelector("#notes-history-week"), ["", ...weeks.map((_2, index) => String(index + 1))], "", "全部周次");
   const labels4 = ["", .../* @__PURE__ */ new Set(["生活", "工作", ...[...days2.values()].flat().flatMap((row) => row.displayLabels || [row.displayLabel])])];
   monthOptions(labelSelect, [.../* @__PURE__ */ new Set([...labels4, ...readPins()])], oldLabel, "全部标签");
   paintHistoryRows(root2);
@@ -23868,7 +25607,7 @@ function floatingNotesSnapshot() {
         updatedAt: legacy2.updatedAt
       });
   }
-  entries.sort((a, b) => String(a.createdAt || a.localCreatedAt || a.updatedAt || "").localeCompare(
+  entries.sort((a3, b) => String(a3.createdAt || a3.localCreatedAt || a3.updatedAt || "").localeCompare(
     String(b.createdAt || b.localCreatedAt || b.updatedAt || "")
   ));
   const archived = new Set(notesArchivedLabels.map((row) => row.name));
@@ -24198,8 +25937,8 @@ var init_daily_notes_controller = __esm({
       return (known3?.entries || [known3]).some((row) => row && !(rows2.get(row.id) >= row.version));
     };
     onlyScopeArrived = (before, next) => {
-      const [a, b] = [before, next].map((value) => value ? JSON.parse(value) : []);
-      return a.length > 0 && a[3] === "" && a.slice(0, 3).join() === b.slice(0, 3).join();
+      const [a3, b] = [before, next].map((value) => value ? JSON.parse(value) : []);
+      return a3.length > 0 && a3[3] === "" && a3.slice(0, 3).join() === b.slice(0, 3).join();
     };
     WEEKDAYS2 = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
     node2 = (tag2, className, text) => {
@@ -24209,7 +25948,7 @@ var init_daily_notes_controller = __esm({
       return value;
     };
     rowLabels = (row) => (row.displayLabels || [row.displayLabel]).filter(Boolean);
-    byTime = (direction) => (a, b) => direction * String(a.updated_at || "").localeCompare(String(b.updated_at || ""));
+    byTime = (direction) => (a3, b) => direction * String(a3.updated_at || "").localeCompare(String(b.updated_at || ""));
     findNote = (id2) => [...entryStores.values()].map((source) => [source, source.entry(id2)]).find(([, row]) => row) || [];
     VOICE_PREPARE_START_MS = 3e3, VOICE_PREPARE_REUSE_MS = 2e4, VOICE_PREPARE_FRESH_MS = 3e4;
     voicePrepared = null;
@@ -24226,16 +25965,16 @@ function savedSession() {
     return null;
   }
 }
-function rememberSession(me, change3) {
-  if (!me?.id) return;
-  const old = savedSession(), { id: id2, username } = me;
-  const kept = sameIdentity(old?.me, me) ? old : { accounts: [] };
+function rememberSession(me2, change3) {
+  if (!me2?.id) return;
+  const old = savedSession(), { id: id2, username } = me2;
+  const kept = sameIdentity(old?.me, me2) ? old : { accounts: [] };
   storage.set(KEY, JSON.stringify({ ...kept, me: {
     id: id2,
     username,
-    ...me.publicBusiness === true ? { publicBusiness: true } : {},
-    ...me.login === true ? { login: true } : {},
-    ...me.login === true && /^[a-f0-9]{64}$/.test(me.recordingScope || "") ? { recordingScope: me.recordingScope } : {}
+    ...me2.publicBusiness === true ? { publicBusiness: true } : {},
+    ...me2.login === true ? { login: true } : {},
+    ...me2.login === true && /^[a-f0-9]{64}$/.test(me2.recordingScope || "") ? { recordingScope: me2.recordingScope } : {}
   }, ...change3 }));
 }
 function forgetSession() {
@@ -24246,7 +25985,7 @@ var init_saved_session = __esm({
   "web/core/saved-session.mjs"() {
     init_storage();
     KEY = "haoduoyu.session.v1";
-    sameIdentity = (a, b) => Boolean(a && b) && a.id === b.id && a.publicBusiness === true === (b.publicBusiness === true) && a.login === true === (b.login === true) && a.recordingScope === b.recordingScope;
+    sameIdentity = (a3, b) => Boolean(a3 && b) && a3.id === b.id && a3.publicBusiness === true === (b.publicBusiness === true) && a3.login === true === (b.login === true) && a3.recordingScope === b.recordingScope;
   }
 });
 
@@ -24404,8 +26143,8 @@ function createAutoSync({
   interval = AUTO_SYNC_INTERVAL_MS,
   timers = window2
 }) {
-  const later = (fn, ms) => {
-    const id2 = timers.setTimeout(fn, ms);
+  const later = (fn2, ms) => {
+    const id2 = timers.setTimeout(fn2, ms);
     id2?.unref?.();
     return id2;
   };
@@ -24832,7 +26571,7 @@ function paintAiReportTimeline(items, month, { loading: loading2 = false, error:
   if (head) head.innerHTML = "";
   const today2 = dailyNotesToday(), pinned = days2.get(today2) || [];
   days2.delete(today2);
-  const rows2 = [...days2.entries()].sort(([a], [b]) => b.localeCompare(a)).map(([date2, list2]) => {
+  const rows2 = [...days2.entries()].sort(([a3], [b]) => b.localeCompare(a3)).map(([date2, list2]) => {
     const preview2 = list2.map((row) => `${reportGroup(row.author)}：${reportPreview(reportContent(row.content).body)}`).join("\n");
     const authors = [...new Set(list2.map((row) => reportGroup(row.author)))].join(" · ");
     const covered = [...new Set(list2.map(reportDay))].sort().map(shortDay2).join("、");
@@ -24847,7 +26586,7 @@ function todayReports(today2, list2) {
   const head = `<h3 class="ai-today-title">今天 · ${e(reportDayTitle(today2))}</h3><p class="notes-read-sub">说的是昨天（${e(reportDayTitle(yesterday))}）</p>`;
   if (!list2.length) return `<section class="ai-today">${head}<p class="muted">今天的汇报还没到。</p></section>`;
   const order = ["Grok bot", "Gemini", "GPT", "其他作者"];
-  const sorted = [...list2].sort((a, b) => order.indexOf(reportGroup(a.author)) - order.indexOf(reportGroup(b.author)) || String(a.created_at).localeCompare(String(b.created_at)));
+  const sorted = [...list2].sort((a3, b) => order.indexOf(reportGroup(a3.author)) - order.indexOf(reportGroup(b.author)) || String(a3.created_at).localeCompare(String(b.created_at)));
   return `<section class="ai-today">${head}${sorted.map((row) => `<article class="ai-today-report"><p><strong class="${reportAuthorClass(row.author)}">${e(String(row.author ?? ""))}：</strong>${editReport(row)}</p><div class="ai-report-markdown">${renderSafeMarkdown(reportContent(row.content).body)}</div></article>`).join("")}</section>`;
 }
 function paintAiReportDayHead(date2) {
@@ -25072,7 +26811,7 @@ function latestSnapshots(snapshots = [], cutoff = "9999-12-31") {
 }
 function verdictMap(reports = [], { end = "9999-12-31", periodType } = {}) {
   const result = /* @__PURE__ */ new Map();
-  const ordered3 = list(reports).filter((report) => (!periodType || report.period_type === periodType) && day7(report.period_end) && day7(report.period_end) <= end).sort((a, b) => day7(a.period_end).localeCompare(day7(b.period_end)) || String(a.id || "").localeCompare(String(b.id || "")));
+  const ordered3 = list(reports).filter((report) => (!periodType || report.period_type === periodType) && day7(report.period_end) && day7(report.period_end) <= end).sort((a3, b) => day7(a3.period_end).localeCompare(day7(b.period_end)) || String(a3.id || "").localeCompare(String(b.id || "")));
   for (const report of ordered3) {
     for (const [id2, raw] of Object.entries(object3(parseJson(report.verdicts, {})))) {
       const entry = typeof raw === "string" ? { verdict: raw } : object3(raw);
@@ -25093,7 +26832,7 @@ function articleRows(data2 = {}, { start = "", end = "9999-12-31", periodType } 
     snapshot: snapshots.get(String(article.id)) || null,
     verdict: verdicts2.get(String(article.id))?.verdict || "",
     reason: verdicts2.get(String(article.id))?.reason || ""
-  })).sort((a, b) => String(b.published_at).localeCompare(String(a.published_at)) || String(a.id).localeCompare(String(b.id)));
+  })).sort((a3, b) => String(b.published_at).localeCompare(String(a3.published_at)) || String(a3.id).localeCompare(String(b.id)));
 }
 function aggregate(rows2 = []) {
   const result = { count: rows2.length, hits: 0, flops: 0, judged_count: 0, hit_rate: null, coverage: {}, partial: {} };
@@ -25159,7 +26898,7 @@ function groupPerformance(rows2 = [], field2 = "topic_category") {
   return [...groups].map(([name, members]) => {
     const summary3 = aggregate(members);
     return { name, ...summary3, average_reads: summary3.coverage.reads ? summary3.reads / summary3.coverage.reads : null, rows: members };
-  }).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  }).sort((a3, b) => b.count - a3.count || a3.name.localeCompare(b.name));
 }
 function dailySeries(data2 = {}, { start = "", end = "9999-12-31" } = {}) {
   const dates = [...new Set(list(data2.snapshots).map((snapshot) => day7(snapshot.snapshot_date)).filter((date2) => date2 && date2 >= start && date2 <= end))].sort();
@@ -25233,7 +26972,7 @@ function periodsFor(data2 = {}, type = "daily") {
       periods.set(`${start}/${end}`, { start, end, label: start === end ? end : `${start} — ${end}`, report: null });
     }
   }
-  return [...periods.values()].sort((a, b) => b.end.localeCompare(a.end) || b.start.localeCompare(a.start));
+  return [...periods.values()].sort((a3, b) => b.end.localeCompare(a3.end) || b.start.localeCompare(a3.start));
 }
 var SNAPSHOT_NUMBERS, SNAPSHOT_JSON, SUM_FIELDS, AVG_FIELDS, shanghaiClock, shanghaiMemo;
 var init_review_data = __esm({
@@ -25270,7 +27009,7 @@ function currentWeekStart(now) {
   return shiftDay4(today2, offset);
 }
 function weeklyReviews(reports = [], account2) {
-  return reports.filter((report) => report && report.period_type === "weekly" && report.account === account2 && !report.deleted_at).sort((a, b) => String(b.period_end).localeCompare(String(a.period_end)) || String(b.created_at).localeCompare(String(a.created_at)));
+  return reports.filter((report) => report && report.period_type === "weekly" && report.account === account2 && !report.deleted_at).sort((a3, b) => String(b.period_end).localeCompare(String(a3.period_end)) || String(b.created_at).localeCompare(String(a3.created_at)));
 }
 function weeklyPreview(markdown) {
   const line = String(markdown ?? "").split(/\r?\n/).map((text) => text.trim()).find((text) => text && !/^#{1,6}\s/.test(text)) || "";
@@ -25366,7 +27105,7 @@ function reportRank(author) {
   return 3;
 }
 function sortAiReports(items) {
-  return [...items].sort((a, b) => reportRank(a.author) - reportRank(b.author) || compareText(String(a.author ?? "").toLowerCase(), String(b.author ?? "").toLowerCase()) || compareText(String(a.created_at ?? ""), String(b.created_at ?? "")) || compareText(String(a.id ?? ""), String(b.id ?? "")));
+  return [...items].sort((a3, b) => reportRank(a3.author) - reportRank(b.author) || compareText(String(a3.author ?? "").toLowerCase(), String(b.author ?? "").toLowerCase()) || compareText(String(a3.created_at ?? ""), String(b.created_at ?? "")) || compareText(String(a3.id ?? ""), String(b.id ?? "")));
 }
 function reportsForDailyDate(items, date2) {
   return sortAiReports(items.filter((row) => reportDay(row) === aiReportsYesterday(date2)));
@@ -25530,7 +27269,7 @@ var init_ai_reports_controller = __esm({
     sequence2 = 0, registered = false, selectedDate = "", visibleMonth = "", pageSession = null;
     allReports = null, openReportDay = "";
     weeklyRead = null;
-    compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+    compareText = (a3, b) => a3 < b ? -1 : a3 > b ? 1 : 0;
   }
 });
 
@@ -25541,8 +27280,8 @@ function applicableScopes(account2) {
   if (scope === "wechat") return ["wechat"];
   return scope === "global" ? ["global"] : ["global", scope];
 }
-function newest2(a, b) {
-  return String(b.version ?? "").localeCompare(String(a.version ?? ""), void 0, { numeric: true }) || String(b.published_on || b.updated_at || "").localeCompare(String(a.published_on || a.updated_at || "")) || String(b.id).localeCompare(String(a.id));
+function newest2(a3, b) {
+  return String(b.version ?? "").localeCompare(String(a3.version ?? ""), void 0, { numeric: true }) || String(b.published_on || b.updated_at || "").localeCompare(String(a3.published_on || a3.updated_at || "")) || String(b.id).localeCompare(String(a3.id));
 }
 function currentPlaybooks(books = [], account2) {
   const latest2 = /* @__PURE__ */ new Map(), scopes = applicableScopes(account2);
@@ -25583,7 +27322,7 @@ function currentPrompts(prompts = [], account2) {
     const key = `${prompt.scope}:${prompt.prompt_key}`;
     if (!latest2.has(key)) latest2.set(key, prompt);
   }
-  return [...latest2.values()].sort((a, b) => scopes.indexOf(a.scope) - scopes.indexOf(b.scope) || String(a.prompt_key).localeCompare(String(b.prompt_key)));
+  return [...latest2.values()].sort((a3, b) => scopes.indexOf(a3.scope) - scopes.indexOf(b.scope) || String(a3.prompt_key).localeCompare(String(b.prompt_key)));
 }
 var aliases, scopeOf, labels2, scopeLabel;
 var init_review_rule_scopes = __esm({
@@ -25617,18 +27356,18 @@ function trafficSourceList(value) {
   if (!value || typeof value !== "object") return [];
   const pairs = Array.isArray(value) ? value.map((item) => [item?.name, item?.rate ?? item?.value]) : Object.entries(value);
   const scale2 = scaleOf(pairs.map(([, rate3]) => rate3));
-  return pairs.map(([name, rate3]) => [typeof name === "string" ? name.trim() : "", pct(rate3, scale2)]).filter(([name, rate3]) => name && rate3 !== null).sort((a, b) => b[1] - a[1]);
+  return pairs.map(([name, rate3]) => [typeof name === "string" ? name.trim() : "", pct(rate3, scale2)]).filter(([name, rate3]) => name && rate3 !== null).sort((a3, b) => b[1] - a3[1]);
 }
 function completionCurvePoints(value) {
   if (!Array.isArray(value)) return [];
   const raw = value.map((item) => Array.isArray(item) ? [item[0], item[1]] : [item?.at ?? item?.read_rate ?? item?.x, item?.remain ?? item?.jump_rate ?? item?.y]);
   const xScale = scaleOf(raw.map(([x]) => x)), yScale = scaleOf(raw.map(([, y]) => y));
-  const points = raw.map(([x, y]) => [pct(x, xScale), pct(y, yScale)]).filter(([x, y]) => x !== null && y !== null).sort((a, b) => a[0] - b[0]);
+  const points = raw.map(([x, y]) => [pct(x, xScale), pct(y, yScale)]).filter(([x, y]) => x !== null && y !== null).sort((a3, b) => a3[0] - b[0]);
   return points.length >= 2 ? points : [];
 }
-function remainAt(points, at) {
+function remainAt(points, at2) {
   let best = null;
-  for (const point of points) if (!best || Math.abs(point[0] - at) < Math.abs(best[0] - at)) best = point;
+  for (const point of points) if (!best || Math.abs(point[0] - at2) < Math.abs(best[0] - at2)) best = point;
   return best ? best[1] : null;
 }
 function curveSection(points) {
@@ -25664,7 +27403,7 @@ function audienceFacts(value) {
   });
   if (male !== null) facts.push(`男性 ${male.toFixed(0)}%`);
   const topAge = shareOf(age, (entries, total) => {
-    const [name, v] = [...entries].sort((a, b) => b[1] - a[1])[0];
+    const [name, v] = [...entries].sort((a3, b) => b[1] - a3[1])[0];
     return { name, share: v / total * 100 };
   });
   if (topAge) {
@@ -25672,7 +27411,7 @@ function audienceFacts(value) {
     const label = raw.startsWith(">") ? `${raw.slice(1)} 岁以上` : raw.startsWith("<") ? `${raw.slice(1)} 岁以下` : `${raw} 岁`;
     facts.push(`${label}最多（${topAge.share.toFixed(0)}%）`);
   }
-  const provinces = shareOf(province, (entries) => [...entries].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k));
+  const provinces = shareOf(province, (entries) => [...entries].sort((a3, b) => b[1] - a3[1]).slice(0, 3).map(([k]) => k));
   if (provinces?.length) facts.push(`${provinces.join("、")}读者最多`);
   return facts;
 }
@@ -25799,12 +27538,12 @@ function shiftDay5(value, amount) {
   return date2 && Number.isInteger(amount) ? new Date(Date.parse(`${date2}T00:00:00Z`) + amount * 864e5).toISOString().slice(0, 10) : "";
 }
 function median(values = []) {
-  const sorted = values.map(finiteNumber2).filter((value) => value !== null).sort((a, b) => a - b);
+  const sorted = values.map(finiteNumber2).filter((value) => value !== null).sort((a3, b) => a3 - b);
   const middle2 = Math.floor(sorted.length / 2);
   return sorted.length ? sorted.length % 2 ? sorted[middle2] : (sorted[middle2 - 1] + sorted[middle2]) / 2 : null;
 }
 function select24hSnapshot(snapshots = [], articleId) {
-  return array(snapshots).filter((snapshot) => snapshot && (articleId === void 0 || id(snapshot.article_id) === id(articleId)) && validAge(snapshot)).sort((a, b) => Math.abs(Number(a.age_hours) - 24) - Math.abs(Number(b.age_hours) - 24) || Number(a.age_hours) - Number(b.age_hours) || compare(id(a.snapshot_date), id(b.snapshot_date)) || compare(id(a.id), id(b.id)))[0] ?? null;
+  return array(snapshots).filter((snapshot) => snapshot && (articleId === void 0 || id(snapshot.article_id) === id(articleId)) && validAge(snapshot)).sort((a3, b) => Math.abs(Number(a3.age_hours) - 24) - Math.abs(Number(b.age_hours) - 24) || Number(a3.age_hours) - Number(b.age_hours) || compare(id(a3.snapshot_date), id(b.snapshot_date)) || compare(id(a3.id), id(b.id)))[0] ?? null;
 }
 function normalizeRule(rule) {
   return rule && typeof rule === "object" && !Array.isArray(rule) ? { ...rule, status: rule.status ?? "candidate" } : null;
@@ -25819,26 +27558,26 @@ function appliedRules(article, playbooks = []) {
   const version2 = finiteNumber2(article?.playbook_version_used);
   const specified = parsed(article?.applied_rule_ids, null);
   if (version2 === null || !Array.isArray(specified)) return [];
-  const playbook2 = array(playbooks).filter((item) => item.account === article.account && finiteNumber2(item.version) === version2).sort((a, b) => compare(id(a.id), id(b.id)))[0];
+  const playbook2 = array(playbooks).filter((item) => item.account === article.account && finiteNumber2(item.version) === version2).sort((a3, b) => compare(id(a3.id), id(b.id)))[0];
   if (!playbook2) return [];
   const rules2 = normalizeRules(playbook2.rules ?? playbook2.rules_json);
   return rules2.filter((rule) => specified.includes(rule.rule_id));
 }
-function newestFirst(a, b, when) {
-  const x = when(a), y = when(b);
+function newestFirst(a3, b, when) {
+  const x = when(a3), y = when(b);
   const dateOrder = compare(day9(y), day9(x));
   if (dateOrder) return dateOrder;
   const aTimed = Boolean(parts(x)), bTimed = Boolean(parts(y));
-  return (aTimed && bTimed ? Date.parse(y) - Date.parse(x) : Number(bTimed) - Number(aTimed)) || compare(id(a.id), id(b.id));
+  return (aTimed && bTimed ? Date.parse(y) - Date.parse(x) : Number(bTimed) - Number(aTimed)) || compare(id(a3.id), id(b.id));
 }
-function recentArticles(a, b) {
-  return newestFirst(a, b, (row) => row.published_at);
+function recentArticles(a3, b) {
+  return newestFirst(a3, b, (row) => row.published_at);
 }
 function activityTime(row) {
   return reviewPublishState(row) === "pending" ? row?.draft_saved_at || row?.created_at || null : row?.published_at ?? null;
 }
-function activityArticles(a, b) {
-  return newestFirst(a, b, activityTime);
+function activityArticles(a3, b) {
+  return newestFirst(a3, b, activityTime);
 }
 function quantile(sorted, fraction) {
   return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)] ?? null;
@@ -25868,7 +27607,7 @@ function enrichArticles(data2 = {}, { account: account2, baselineData } = {}) {
   for (const row of rows2) {
     if (!cohorts.has(row.account)) {
       const samples = baselineRows.filter((item) => item.account === row.account && item.reads_24h !== null && reviewPublishState(item) === "published").sort(recentArticles).slice(0, 30);
-      const values = samples.map((item) => item.reads_24h).sort((a, b) => a - b);
+      const values = samples.map((item) => item.reads_24h).sort((a3, b) => a3 - b);
       cohorts.set(row.account, { sample_count: values.length, low: quantile(values, 0.3), high: quantile(values, 0.8), sample_ids: samples.map((item) => item.id) });
     }
     const cohort = cohorts.get(row.account), reliable = cohort.sample_count >= 10 && row.reads_24h !== null;
@@ -25933,7 +27672,7 @@ function firstSentence(markdown) {
   return ending ? text.slice(0, ending.index + ending[0].length) : text;
 }
 function weeklyConclusion(reports, account2, bounds, week2) {
-  const report = array(reports).filter((item) => item?.account === account2 && item.period_type === "weekly" && day9(item.period_start) === bounds.start && day9(item.period_end) === bounds.end).sort((a, b) => compare(id(b.created_at), id(a.created_at)) || compare(id(a.id), id(b.id)))[0];
+  const report = array(reports).filter((item) => item?.account === account2 && item.period_type === "weekly" && day9(item.period_start) === bounds.start && day9(item.period_end) === bounds.end).sort((a3, b) => compare(id(b.created_at), id(a3.created_at)) || compare(id(a3.id), id(b.id)))[0];
   return firstSentence(report?.summary_md) || `${week2 === "last" ? "上周" : "本周"}尚未生成周报`;
 }
 function buildOverview(data2 = {}, options3 = {}) {
@@ -25957,7 +27696,7 @@ function buildOverview(data2 = {}, options3 = {}) {
     };
   }
   const trendDays = range2 === "30d" ? 30 : 7;
-  const trend = Array.from({ length: trendDays }, (_, index) => {
+  const trend = Array.from({ length: trendDays }, (_2, index) => {
     const date2 = shiftDay5(bounds.today, index - trendDays + 1), daily = cohort(date2, date2), result = { date: date2, count: daily.length, published_count: daily.length };
     for (const field2 of ["reads_24h", "ctr_24h", "completion_24h"]) {
       const values = daily.map((row) => row[field2]).filter((value) => value !== null);
@@ -25996,7 +27735,7 @@ var init_review_analytics = __esm({
     init_review_publish_state();
     array = (value) => Array.isArray(value) ? value : Array.isArray(value?.items) ? value.items : [];
     id = (value) => String(value ?? "");
-    compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+    compare = (a3, b) => a3 < b ? -1 : a3 > b ? 1 : 0;
     clock4 = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
     partsMemo = /* @__PURE__ */ new Map();
     nonnegative = (value) => {
@@ -26128,7 +27867,7 @@ function reviewTrends(data2 = {}, options3 = {}) {
   const plot = { start: first || bounds.start, end: bounds.end };
   const startMs2 = Date.parse(`${plot.start}T00:00:00Z`);
   plot.days = (Date.parse(`${plot.end}T00:00:00Z`) - startMs2) / DAY_MS + 1;
-  const series = Array.from({ length: bounds.days }, (_, index) => {
+  const series = Array.from({ length: bounds.days }, (_2, index) => {
     const date2 = shiftDay4(bounds.start, index);
     return {
       date: date2,
@@ -26153,7 +27892,7 @@ function reviewTrends(data2 = {}, options3 = {}) {
       verdict: row.verdict,
       provisional: row.trend_provisional || row.trend_unknown_age
     };
-  }).sort((a, b) => a.position - b.position);
+  }).sort((a3, b) => a3.position - b.position);
   const basis = rows2[0]?.verdict_basis;
   const summary3 = summarize(selected);
   return {
@@ -26165,7 +27904,7 @@ function reviewTrends(data2 = {}, options3 = {}) {
     kpis: headline(summary3, summarize(between(previous.start, previous.end))),
     points,
     series,
-    top: points.filter((point) => point.reads !== null).sort((a, b) => b.reads - a.reads)[0] || null,
+    top: points.filter((point) => point.reads !== null).sort((a3, b) => b.reads - a3.reads)[0] || null,
     thresholds: basis ? { hit: basis.high_threshold, flop: basis.low_threshold, method: basis.method, sample_count: basis.sample_count } : null,
     rolling: { days: ROLLING_DAYS, min_samples: ROLLING_MIN_SAMPLES },
     rows: selected,
@@ -26235,7 +27974,7 @@ function scale(values, kind, top, bottom) {
     const low = values.includes(0) ? floor - 1 : floor, high = Math.max(low + 1, Math.log10(Math.max(1, ...values)) + 0.12);
     return {
       y: (value) => bottom - (Math.log10(Math.max(value, 10 ** low)) - low) / (high - low) * height,
-      ticks: Array.from({ length: Math.floor(high) - low + 1 }, (_, index) => index === 0 && low < floor ? 0 : 10 ** (low + index))
+      ticks: Array.from({ length: Math.floor(high) - low + 1 }, (_2, index) => index === 0 && low < floor ? 0 : 10 ** (low + index))
     };
   }
   const max = Math.max(5, Math.ceil(Math.max(...values) / 5) * 5);
@@ -26243,7 +27982,7 @@ function scale(values, kind, top, bottom) {
 }
 function dateLabels(series) {
   const plotted = series.filter((day11) => day11.position !== null), step = Math.ceil(plotted.length / 6);
-  return plotted.filter((_, index) => (plotted.length - 1 - index) % step === 0);
+  return plotted.filter((_2, index) => (plotted.length - 1 - index) % step === 0);
 }
 function readout(point) {
   if (!point) return "";
@@ -26253,7 +27992,7 @@ function readout(point) {
 function trendMarks(points, x, y, large = false) {
   const order = { 爆: 2, 扑: 1 };
   let targets = "", dots2 = "";
-  for (const point of [...points].sort((a, b) => (order[a.verdict] || 0) - (order[b.verdict] || 0))) {
+  for (const point of [...points].sort((a3, b) => (order[a3.verdict] || 0) - (order[b.verdict] || 0))) {
     const pos = `cx="${x(point)}" cy="${y(point)}%"`;
     const detail = e(readout(point));
     const attrs = `data-review-row="${e(point.id)}" data-trend-readout="${detail}"`;
@@ -26289,7 +28028,7 @@ function figure(result, { key, rolling, kind, title, hint: hint2, format, tick: 
     if (previous) lines += `<line class="review-trend-line" x1="${previous.x}" y1="${previous.y}" x2="${now.x}" y2="${now.y}"/>`;
     previous = now;
   }
-  const best = [...points].sort((a, b) => b[key] - a[key])[0];
+  const best = [...points].sort((a3, b) => b[key] - a3[key])[0];
   const resting = best ? `最高：${readout(best)}` : "";
   const latest2 = curve.at(-1);
   const curveLabel = latest2 ? `最新近 ${result.rolling.days} 天中位数 ${format(latest2[rolling])}` : "样本不足以画出走势线";
@@ -26322,7 +28061,7 @@ function quadrantFigure(result) {
   const x = (value) => `${(Math.min(1, Math.max(0, value / ctrMax)) * 100).toFixed(2)}%`;
   const grid = ticks.map((mark) => `<line class="review-trend-grid" x1="0" x2="100%" y1="${y(mark)}%" y2="${y(mark)}%"/>
     <text x="-8" y="${y(mark)}%" dy="4" text-anchor="end">${e(readsTick(mark))}</text>`).join("");
-  const xLabels = Array.from({ length: 5 }, (_, i) => `<line class="review-trend-grid" x1="${i * 25}%" x2="${i * 25}%" y1="${top}%" y2="${bottom}%"/>
+  const xLabels = Array.from({ length: 5 }, (_2, i) => `<line class="review-trend-grid" x1="${i * 25}%" x2="${i * 25}%" y1="${top}%" y2="${bottom}%"/>
     <text x="${i * 25}%" y="98%" text-anchor="middle">${percentTick(i * ctrStep)}</text>`).join("");
   const hitY = known(hitThreshold) ? y(hitThreshold) : null;
   const ctrPct = known(ctrLine) ? Math.min(100, Math.max(0, ctrLine / ctrMax * 100)) : null;
@@ -26331,7 +28070,7 @@ function quadrantFigure(result) {
   const hitLine = hitY !== null ? `<line class="review-trend-threshold" x1="0" x2="100%" y1="${hitY.toFixed(2)}%" y2="${hitY.toFixed(2)}%"/>` : "";
   const vLine = ctrPct !== null ? `<line class="review-quad-ctr-line" x1="${ctrPct}%" x2="${ctrPct}%" y1="${top}%" y2="${bottom}%"/>` : "";
   const dots2 = trendMarks(points, (point) => x(point.ctr), (point) => y(point.reads).toFixed(2), true);
-  const best = [...points].sort((a, b) => b.reads - a.reads)[0];
+  const best = [...points].sort((a3, b) => b.reads - a3.reads)[0];
   const resting = best ? `最高：${readout(best)}` : "";
   return `<section class="review-trend-figure review-quadrant-figure">${head}
     <div class="review-axis-key"><span>↑ 24 小时阅读量（对数刻度）</span><span>点击率 →</span></div>
@@ -26354,7 +28093,7 @@ function quadrantGuides(hitY, hitThreshold, ctrPct, ctrLineLabel) {
   return `<ul class="review-quadrant-guides" aria-label="象限图标注">${lines}${zones}</ul>`;
 }
 function rankedList(result) {
-  const items = [...result.points].sort((a, b) => (known(b.reads) ? 1 : 0) - (known(a.reads) ? 1 : 0) || (b.reads ?? -1) - (a.reads ?? -1));
+  const items = [...result.points].sort((a3, b) => (known(b.reads) ? 1 : 0) - (known(a3.reads) ? 1 : 0) || (b.reads ?? -1) - (a3.reads ?? -1));
   const head = '<div class="review-trend-figure-head"><h3>本期文章排行</h3><span class="review-note">按 24 小时阅读排序 · 点击任意一行打开详情</span></div>';
   if (!items.length) return `<section class="review-cockpit-rank">${head}
     <p class="review-trend-empty" role="status">当前范围没有已发布文章。</p></section>`;
@@ -26590,9 +28329,9 @@ function card3(title, note, time3, content3, action, key = "") {
 }
 function displayedPrompts(data2) {
   const order = ["longform_write", "image", "weitoutiao_write", "transfer_chat"];
-  const prompts = (data2.prompts || []).filter((row) => row.prompt_key !== "article_diagnosis").slice().sort((a, b) => {
-    const ai2 = order.indexOf(a.prompt_key), bi = order.indexOf(b.prompt_key);
-    return Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0) || (ai2 < 0 ? order.length : ai2) - (bi < 0 ? order.length : bi) || String(a.prompt_key).localeCompare(String(b.prompt_key), "zh");
+  const prompts = (data2.prompts || []).filter((row) => row.prompt_key !== "article_diagnosis").slice().sort((a3, b) => {
+    const ai2 = order.indexOf(a3.prompt_key), bi = order.indexOf(b.prompt_key);
+    return Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a3.updated_at || a3.created_at || 0) || (ai2 < 0 ? order.length : ai2) - (bi < 0 ? order.length : bi) || String(a3.prompt_key).localeCompare(String(b.prompt_key), "zh");
   });
   const shown2 = new Set(prompts.map((row) => String(row.content_md || "").trim()));
   const extras = (data2.playbooks || []).flatMap((book2) => playbookPromptBlocks(book2.content_md).map((block, index) => ({ ...block, book: book2, index })).filter((block) => !shown2.has(block.content)));
@@ -26797,7 +28536,7 @@ function reviewListObservation(row, snapshots = [], now = (/* @__PURE__ */ new D
     const hours = explicitAge !== null && Number.isInteger(explicitAge) && explicitAge >= 0 ? explicitAge : explicitAge === null ? computedAge : null;
     const reads3 = finiteNumber(snapshot.reads);
     return { snapshot, hours, observed, reads: reads3 !== null && reads3 >= 0 ? reads3 : null };
-  }).filter((candidate) => candidate.hours !== null && candidate.hours > 72).sort((a, b) => a.hours - b.hours || (a.observed ?? Infinity) - (b.observed ?? Infinity) || compare2(String(a.snapshot.id ?? ""), String(b.snapshot.id ?? "")));
+  }).filter((candidate) => candidate.hours !== null && candidate.hours > 72).sort((a3, b) => a3.hours - b.hours || (a3.observed ?? Infinity) - (b.observed ?? Infinity) || compare2(String(a3.snapshot.id ?? ""), String(b.snapshot.id ?? "")));
   const first = candidates.find((candidate) => candidate.reads !== null) || candidates[0];
   if (first) return { kind: "longtail", snapshot: first.snapshot, reads: first.reads, hours: first.hours };
   const nowMs = instant3(now);
@@ -26817,7 +28556,7 @@ var compare2;
 var init_review_list_observation = __esm({
   "web/core/review-list-observation.mjs"() {
     init_review_data();
-    compare2 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+    compare2 = (a3, b) => a3 < b ? -1 : a3 > b ? 1 : 0;
   }
 });
 
@@ -26950,9 +28689,9 @@ function sortReviewArticles(rows2, observations, sort) {
   const direction = sort?.direction === "ascending" ? 1 : -1;
   const key = sort?.key || "published";
   if (key === "published") {
-    return [...rows2].sort((a, b) => Number(!day7(a.published_at)) - Number(!day7(b.published_at)) || -direction * recentArticles(a, b));
+    return [...rows2].sort((a3, b) => Number(!day7(a3.published_at)) - Number(!day7(b.published_at)) || -direction * recentArticles(a3, b));
   }
-  return [...rows2].sort((a, b) => compareNullable(metricValue(observations.get(a.id), key), metricValue(observations.get(b.id), key), direction) || recentArticles(a, b));
+  return [...rows2].sort((a3, b) => compareNullable(metricValue(observations.get(a3.id), key), metricValue(observations.get(b.id), key), direction) || recentArticles(a3, b));
 }
 function viewControls(dimensions, group, count3, density) {
   const views = [[TABLE_VIEW, "全部文章"], [dimensions[0], "标题套路"], [dimensions[1], "文章套路"]];
@@ -27174,13 +28913,13 @@ var init_review_article_list = __esm({
     RETIRED_PATTERNS = new Set(PATTERN_RETIRED);
     ORPHAN_PATTERNS = new Set(PATTERN_ORPHANS);
     middle = (values) => {
-      const list2 = values.filter(Number.isFinite).sort((a, b) => a - b);
+      const list2 = values.filter(Number.isFinite).sort((a3, b) => a3 - b);
       const center = Math.floor(list2.length / 2);
       if (!list2.length) return null;
       return list2.length % 2 ? list2[center] : (list2[center - 1] + list2[center]) / 2;
     };
     tailRank = (name) => name === "未分类" ? 2 : name === PATTERN_OTHER ? 1 : 0;
-    byPerformance = (a, b) => tailRank(a.name) - tailRank(b.name) || (a.rows.length < 5) - (b.rows.length < 5) || (b.hitRate ?? -1) - (a.hitRate ?? -1) || (b.reads ?? -1) - (a.reads ?? -1) || a.name.localeCompare(b.name, "zh-CN");
+    byPerformance = (a3, b) => tailRank(a3.name) - tailRank(b.name) || (a3.rows.length < 5) - (b.rows.length < 5) || (b.hitRate ?? -1) - (a3.hitRate ?? -1) || (b.reads ?? -1) - (a3.reads ?? -1) || a3.name.localeCompare(b.name, "zh-CN");
     choose = (choices, value) => choices.map(([id2, label]) => `<option value="${e(id2)}"${id2 === value ? " selected" : ""}>${e(label)}</option>`).join("");
     medianText = (value, key) => formatReviewListMetric({ snapshot: { [key]: value } }, key);
     countsHtml = (counts) => verdicts.map((label, i) => `<span class="review-count-pill ${verdictClass[label]}">${label} <b>${counts[i]}</b></span>`).join("");
@@ -27226,7 +28965,7 @@ var init_review_imitation = __esm({
 
 // web/pages/review-remarks.mjs
 function articleRemarks(notes2 = [], id2) {
-  return notes2.filter((note) => note && note.kind === ARTICLE_REMARK_KIND && !note.deleted_at && linked(note, id2)).sort((a, b) => String(b.note_date).localeCompare(String(a.note_date)) || String(b.created_at).localeCompare(String(a.created_at)));
+  return notes2.filter((note) => note && note.kind === ARTICLE_REMARK_KIND && !note.deleted_at && linked(note, id2)).sort((a3, b) => String(b.note_date).localeCompare(String(a3.note_date)) || String(b.created_at).localeCompare(String(a3.created_at)));
 }
 function renderArticleRemarks(row, notes2) {
   const items = articleRemarks(notes2, row.id);
@@ -27268,7 +29007,7 @@ function articleLink(article, account2) {
   return `<a href="${e(external2 || local)}"${external2 ? ' target="_blank" rel="noopener noreferrer"' : ""}>${e(article.title || "未命名文章")}</a>`;
 }
 function latestSnapshot(snapshots, articleId) {
-  return (snapshots || []).filter((row) => String(row.article_id) === String(articleId)).sort((a, b) => String(b.snapshot_date || "").localeCompare(String(a.snapshot_date || "")))[0] || null;
+  return (snapshots || []).filter((row) => String(row.article_id) === String(articleId)).sort((a3, b) => String(b.snapshot_date || "").localeCompare(String(a3.snapshot_date || "")))[0] || null;
 }
 function metricText(snapshot) {
   if (!snapshot) return "—";
@@ -27289,11 +29028,11 @@ function renderBenchmarkLibrary(data2 = {}, account2 = "") {
     item,
     published: reviewDateTime(item.published_at),
     used: ownArticles.filter((article) => article.reference_article_id != null && String(article.reference_article_id) === String(item.id))
-  })).filter((row) => row.used.length).sort((a, b) => {
-    const dayOrder = b.published.slice(0, 10).localeCompare(a.published.slice(0, 10));
+  })).filter((row) => row.used.length).sort((a3, b) => {
+    const dayOrder = b.published.slice(0, 10).localeCompare(a3.published.slice(0, 10));
     if (dayOrder) return dayOrder;
-    const aTimed = a.published.length > 10, bTimed = b.published.length > 10;
-    return Number(bTimed) - Number(aTimed) || (aTimed && bTimed ? Date.parse(b.item.published_at) - Date.parse(a.item.published_at) : 0) || String(a.item.id).localeCompare(String(b.item.id));
+    const aTimed = a3.published.length > 10, bTimed = b.published.length > 10;
+    return Number(bTimed) - Number(aTimed) || (aTimed && bTimed ? Date.parse(b.item.published_at) - Date.parse(a3.item.published_at) : 0) || String(a3.item.id).localeCompare(String(b.item.id));
   });
   if (!samples.length) return '<section class="review-benchmark-library"><h2>爆文库</h2><p class="review-note">暂无已仿写爆文</p></section>';
   const usedPairs = samples.flatMap((entry) => entry.used);
@@ -27421,9 +29160,9 @@ function reasonPreview(value) {
   return chars.length > 40 ? `${chars.slice(0, 40).join("")}…` : chars.join("");
 }
 function healthRows(data2, account2) {
-  return (data2.accountHealth || []).filter((row) => row.account === account2).sort((a, b) => String(b.observed_on || "").localeCompare(String(
-    a.observed_on || ""
-  )) || String(b.updated_at || "").localeCompare(String(a.updated_at || "")) || String(b.id || "").localeCompare(String(a.id || "")));
+  return (data2.accountHealth || []).filter((row) => row.account === account2).sort((a3, b) => String(b.observed_on || "").localeCompare(String(
+    a3.observed_on || ""
+  )) || String(b.updated_at || "").localeCompare(String(a3.updated_at || "")) || String(b.id || "").localeCompare(String(a3.id || "")));
 }
 function healthLabel(row) {
   return { normal: "正常", "限流": "限流", "降权": "降权", "封禁": "封禁" }[row?.judgement] || "未记录";
@@ -27453,7 +29192,7 @@ function v13Accounts(data2) {
     if (ownerId) imitatedByAccount.set(ownerId, (imitatedByAccount.get(ownerId) || 0) + 1);
   }
   const totalImitations = [...imitatedByAccount.values()].reduce((sum, count3) => sum + count3, 0);
-  const topAccount = accounts.map((account2) => ({ name: account2.name || "未命名账号", count: imitatedByAccount.get(String(account2.id)) || 0 })).filter((item) => item.count > 0).sort((a, b) => b.count - a.count)[0] || null;
+  const topAccount = accounts.map((account2) => ({ name: account2.name || "未命名账号", count: imitatedByAccount.get(String(account2.id)) || 0 })).filter((item) => item.count > 0).sort((a3, b) => b.count - a3.count)[0] || null;
   const kpis = [
     `<article class="review-sub-kpi"><span>对标账号</span><strong>${e(reviewNumber(accounts.length))} 个</strong><small>当前账号参考库</small></article>`,
     `<article class="review-sub-kpi"><span>已仿写篇数</span><strong>${e(reviewNumber(totalImitations))} 篇</strong><small>已关联样本引用</small></article>`,
@@ -27512,7 +29251,7 @@ function sectionUpdated(data2, id2) {
 function updatedLine(data2, selected) {
   const times = REVIEW_SECTIONS.map(([id2, label2]) => [label2, sectionUpdated(data2, id2)]).filter(([, time4]) => time4);
   if (!times.length) return "";
-  const [label, time3] = times.reduce((a, b) => Date.parse(b[1]) > Date.parse(a[1]) ? b : a);
+  const [label, time3] = times.reduce((a3, b) => Date.parse(b[1]) > Date.parse(a3[1]) ? b : a3);
   const own3 = sectionUpdated(data2, selected);
   return `<p class="review-updated-line"><span>内容复盘最近更新 <time datetime="${e(time3)}">${e(reviewDateTime(time3))}</time><span class="review-note">（${e(label)}）</span></span>` + (own3 ? `<span class="review-section-updated">本页最近更新 <time datetime="${e(own3)}">${e(reviewDateTime(own3))}</time></span>` : "") + `<span class="review-note">北京时间</span></p>`;
 }
@@ -27767,7 +29506,7 @@ var init_content_review = __esm({
     sections = [["keep_topic", "保留选题"], ["drop_topic", "放弃选题"], ["title", "标题"], ["body", "正文"], ["audience", "读者"], ["checklist", "发布检查"]];
     statuses2 = [["candidate", "待验证"], ["trial", "试用中"], ["kept", "有效"], ["dropped", "无效"], ["hold", "观察中"]];
     v13RuleGroups = [["keep_topic", "选题"], ["drop_topic", "放弃选题"], ["title", "标题"], ["body", "正文"], ["audience", "读者"], ["checklist", "自检清单"]];
-    byLastUpdate = (a, b) => Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0);
+    byLastUpdate = (a3, b) => Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a3.updated_at || a3.created_at || 0);
     REVIEW_ACCOUNTS = ["V字", "Z极客"];
   }
 });
@@ -27935,10 +29674,10 @@ function patternStats(rows2 = [], labels4 = {}) {
   })).sort((x, y) => y.count - x.count || (y.reads ?? 0) - (x.reads ?? 0));
 }
 function weeklyPeriod(today2) {
-  const at = /* @__PURE__ */ new Date(today2 + "T00:00:00Z"), weekday3 = at.getUTCDay();
+  const at2 = /* @__PURE__ */ new Date(today2 + "T00:00:00Z"), weekday3 = at2.getUTCDay();
   let back = (weekday3 - 5 + 7) % 7;
   if (back < 2) back += 7;
-  const end = new Date(at.getTime() - back * 864e5), start = new Date(end.getTime() - 6 * 864e5);
+  const end = new Date(at2.getTime() - back * 864e5), start = new Date(end.getTime() - 6 * 864e5);
   return { start: start.toISOString().slice(0, 10), end: end.toISOString().slice(0, 10) };
 }
 function ruleShortName(text, max = 22) {
@@ -28092,7 +29831,7 @@ function benchmarkAiBar(vm2) {
 function renderBenchmarkBreakdown(data2, vm2) {
   const notes2 = vm2.ai?.data?.benchmarks || {}, accounts = new Map((data2.benchmarkAccounts || []).map((item) => [String(item.id), item.name]));
   const used = new Set((data2.articles || []).map((row) => row.reference_article_id).filter(Boolean).map(String));
-  const items = (data2.benchmarkArticles || []).filter((item) => notes2[item.id]).sort((a, b) => (b.reads ?? 0) - (a.reads ?? 0)).slice(0, 30);
+  const items = (data2.benchmarkArticles || []).filter((item) => notes2[item.id]).sort((a3, b) => (b.reads ?? 0) - (a3.reads ?? 0)).slice(0, 30);
   const safe = (value) => {
     try {
       const url = new URL(String(value));
@@ -28458,8 +30197,8 @@ function reviewReadDone() {
     markPageBehind(false);
   }
 }
-async function readReviewCopy(me, account2) {
-  const key = reviewCopyKey(me, account2);
+async function readReviewCopy(me2, account2) {
+  const key = reviewCopyKey(me2, account2);
   let timer;
   const late = new Promise((resolve) => {
     timer = setTimeout(resolve, 400, []);
@@ -28471,9 +30210,9 @@ async function readReviewCopy(me, account2) {
   unconfirmedReviewCopies.add(saved);
   return { data: saved, tags: tags && typeof tags === "object" && Array.isArray(tags.dimensions) ? tags : null };
 }
-function keepReviewCopy(me, account2, read2, still) {
-  if (!me || !read2?.loadedAt) return;
-  const keep = () => still() && void localCopies.put(reviewCopyKey(me, account2), {
+function keepReviewCopy(me2, account2, read2, still) {
+  if (!me2 || !read2?.loadedAt) return;
+  const keep = () => still() && void localCopies.put(reviewCopyKey(me2, account2), {
     format: REVIEW_COPY_FORMAT,
     data: { ...read2 },
     playbooksRead: read2.playbooksRead
@@ -28482,8 +30221,8 @@ function keepReviewCopy(me, account2, read2, still) {
   if (typeof requestIdleCallback === "function") requestIdleCallback(keep, { timeout: 3e3 });
   else setTimeout(keep, 200);
 }
-function keepReviewTagsCopy(me, account2, tags, still) {
-  if (me && still()) void localCopies.put(reviewCopyKey(me, account2) + "#tags", tags).catch(() => {
+function keepReviewTagsCopy(me2, account2, tags, still) {
+  if (me2 && still()) void localCopies.put(reviewCopyKey(me2, account2) + "#tags", tags).catch(() => {
   });
 }
 function staleRead(message2 = "复盘资料在读取时发生变化，请重新读取。") {
@@ -28519,7 +30258,7 @@ async function readReviewCollection(read2, resource, selectedAccount, current4 =
   const first = await fetchPage(0);
   if (!current4()) return null;
   for (let offset = 100, more2 = accept2(first); more2; offset += 100 * REVIEW_PAGE_AHEAD) {
-    const pages = await Promise.all(Array.from({ length: REVIEW_PAGE_AHEAD }, (_, index) => fetchPage(offset + index * 100)));
+    const pages = await Promise.all(Array.from({ length: REVIEW_PAGE_AHEAD }, (_2, index) => fetchPage(offset + index * 100)));
     if (!current4()) return null;
     for (const page of pages) if (more2) more2 = accept2(page);
   }
@@ -28540,8 +30279,8 @@ function assembleReviewData(results, { partial = false } = {}) {
   if (result.snapshots.some((row) => !articles.has(String(row.article_id)) && !foreignArticles.has(String(row.article_id))))
     throw staleRead("快照对应的文章不完整，请重新读取。");
   result.snapshots = result.snapshots.filter((row) => articles.has(String(row.article_id)));
-  result.playbooks.sort((a, b) => String(b.published_on || "").localeCompare(String(a.published_on || "")) || String(b.version).localeCompare(String(a.version), void 0, { numeric: true }));
-  result.reports.sort((a, b) => String(b.period_end).localeCompare(String(a.period_end)) || String(b.id).localeCompare(String(a.id)));
+  result.playbooks.sort((a3, b) => String(b.published_on || "").localeCompare(String(a3.published_on || "")) || String(b.version).localeCompare(String(a3.version), void 0, { numeric: true }));
+  result.reports.sort((a3, b) => String(b.period_end).localeCompare(String(a3.period_end)) || String(b.id).localeCompare(String(a3.id)));
   if (partial) return result;
   result.loadedAt = (/* @__PURE__ */ new Date()).toISOString();
   result.readRevision = revisions[0];
@@ -28814,7 +30553,7 @@ function showReviewPart(lists, current4, focus2) {
 async function loadContentReview(context) {
   registerEvents();
   const [{ apiNetwork: apiNetwork2 }, { state: state2, runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
-  const requested = route(), me = state2.me?.id || "", currentIdentity = `${runtime2.sessionEpoch}:${me}:${requested.account}`;
+  const requested = route(), me2 = state2.me?.id || "", currentIdentity = `${runtime2.sessionEpoch}:${me2}:${requested.account}`;
   if (identity5 !== currentIdentity) {
     clearTimeout(searchTimer2);
     if (identity5 && data.loadedAt) accountViews.set(identity5, { data, tags: vm.tags });
@@ -28825,9 +30564,9 @@ async function loadContentReview(context) {
     vm.tags = saved?.tags ?? null;
     identity5 = currentIdentity;
   }
-  const ticket3 = ++sequence3, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${me}:`;
+  const ticket3 = ++sequence3, epoch = runtime2.sessionEpoch, session = `${runtime2.sessionEpoch}:${me2}:`;
   const current4 = () => ticket3 === sequence3 && epoch === runtime2.sessionEpoch && state2.page === "review" && route().account === requested.account && Boolean(root());
-  const sameLogin = () => epoch === runtime2.sessionEpoch && (state2.me?.id || "") === me;
+  const sameLogin = () => epoch === runtime2.sessionEpoch && (state2.me?.id || "") === me2;
   const early = reviewEarly?.epoch === runtime2.sessionEpoch ? reviewEarly.reads : null;
   reviewEarly = null;
   const send2 = (path, options3) => apiNetwork2(path, { beforeSession: true, ...options3, ...context ? { context } : {} });
@@ -28838,8 +30577,8 @@ async function loadContentReview(context) {
     return asked ? asked.catch((error2) => again(error2) ? send2(path, options3) : Promise.reject(error2)) : send2(path, options3);
   };
   const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
-  if (!data.loadedAt && !context?.silent && me) {
-    const copy = await readReviewCopy(me, requested.account);
+  if (!data.loadedAt && !context?.silent && me2) {
+    const copy = await readReviewCopy(me2, requested.account);
     if (ticket3 !== sequence3 || identity5 !== currentIdentity) return;
     if (copy && !data.loadedAt) {
       data = copy.data;
@@ -28853,7 +30592,7 @@ async function loadContentReview(context) {
     paintContentReviewPage();
   }
   const readAi = () => void loadReviewAi(requested.account, { force: true, ...context?.controller ? { context } : {} });
-  void loadArticleTags(read2, requested.account, current4, me, sameLogin);
+  void loadArticleTags(read2, requested.account, current4, me2, sameLogin);
   let checked3, checking2;
   if (unconfirmedReviewCopies.has(data)) {
     checking2 = reviewCheck = new Promise((resolve) => {
@@ -28887,7 +30626,7 @@ async function loadContentReview(context) {
     const part = reviewParts.has(data);
     data = result;
     accountViews.set(identity5, { data, tags: vm.tags });
-    keepReviewCopy(me, requested.account, result, sameLogin);
+    keepReviewCopy(me2, requested.account, result, sameLogin);
     reviewReadDone();
     if (same3) return;
     syncViewFromRoute();
@@ -28937,7 +30676,7 @@ function syncReviewAccountLinks(account2) {
     link.setAttribute("href", `?${url.searchParams.toString()}${url.hash}`);
   }
 }
-async function loadArticleTags(read2, account2, current4, me, still) {
+async function loadArticleTags(read2, account2, current4, me2, still) {
   try {
     const tags = await read2("/review/ai/tags?account=" + encodeURIComponent(account2));
     if (!current4()) return;
@@ -28945,7 +30684,7 @@ async function loadArticleTags(read2, account2, current4, me, still) {
     const saved = accountViews.get(identity5);
     if (saved) saved.tags = next;
     if (JSON.stringify(next) === JSON.stringify(vm.tags)) return;
-    keepReviewTagsCopy(me, account2, next, still);
+    keepReviewTagsCopy(me2, account2, next, still);
     vm.tags = next;
     if (!vm.loading) paintContentReviewPage();
   } catch (error2) {
@@ -29352,7 +31091,7 @@ var init_review_controller = __esm({
     };
     root = () => typeof document === "undefined" ? null : document.querySelector("#content-review");
     REVIEW_COPY_FORMAT = 1;
-    reviewCopyKey = (me, account2) => `${REVIEW_COPIES}${REVIEW_COPY_FORMAT}/${me}/${account2}`;
+    reviewCopyKey = (me2, account2) => `${REVIEW_COPIES}${REVIEW_COPY_FORMAT}/${me2}/${account2}`;
     unconfirmedReviewCopies = /* @__PURE__ */ new WeakSet();
     reviewCheck = null;
     reviewBehind = false;
@@ -29682,18 +31421,18 @@ function closeDiary(keepCopies = false) {
   paintDiaryEntrance();
   if (state.page === "diary") navigate("review");
 }
-function prepareRecordingFlag(me) {
+function prepareRecordingFlag(me2) {
   if (state.recordingLibrary !== true) state.recordingLibrary = null;
   const saved = savedSession();
   state.diaryPage = false;
-  state.pendingRecordingScope = state.recordingLibrary === null && saved?.diaryPage && sameIdentity(saved.me, me) && me?.login === true && /^[a-f0-9]{64}$/.test(me.recordingScope || "") ? me.recordingScope : "";
+  state.pendingRecordingScope = state.recordingLibrary === null && saved?.diaryPage && sameIdentity(saved.me, me2) && me2?.login === true && /^[a-f0-9]{64}$/.test(me2.recordingScope || "") ? me2.recordingScope : "";
   if (state.pendingRecordingScope) paintModuleLinks();
   return saved;
 }
 function loadRecordingFlag(initEpoch) {
   cancelRecordingProbe?.();
-  const native = hasLectureBridge(), me = state.me;
-  const active6 = () => initEpoch === runtime.sessionEpoch && sameIdentity(me, state.me);
+  const native = hasLectureBridge(), me2 = state.me;
+  const active6 = () => initEpoch === runtime.sessionEpoch && sameIdentity(me2, state.me);
   let pending, asking2, retryTimer, retryMs = 1e4, stopped = false;
   const clearRetry = () => {
     clearTimeout(retryTimer);
@@ -29704,7 +31443,7 @@ function loadRecordingFlag(initEpoch) {
     clearRetry();
     pending?.abort();
   };
-  const saved = prepareRecordingFlag(me);
+  const saved = prepareRecordingFlag(me2);
   if (native) bindLecture(null, true);
   async function probe() {
     clearRetry();
@@ -29793,15 +31532,15 @@ function openFromPhone(freshLogin) {
       open();
     }
   };
-  if (veiled) siteLoginOnAnswer((me) => {
-    early.confirmed = me?.siteLoginPassed === true || sameIdentity(early.me, me);
+  if (veiled) siteLoginOnAnswer((me2) => {
+    early.confirmed = me2?.siteLoginPassed === true || sameIdentity(early.me, me2);
     if (early.confirmed && early.shown) siteLoginVeil(false);
   });
   if (!pagesByScope.includes(page)) early.show();
   return early;
 }
-async function readAccounts(me, kept) {
-  const saved = savedSession(), known3 = sameIdentity(saved?.me, me) ? saved.accounts : [];
+async function readAccounts(me2, kept) {
+  const saved = savedSession(), known3 = sameIdentity(saved?.me, me2) ? saved.accounts : [];
   const read2 = (signal) => api("/accounts", { beforeSession: true, signal });
   if (!known3.length && !kept) return read2();
   return (known3.length ? withinTime(read2, 1e4) : read2()).catch((error2) => {
@@ -29863,16 +31602,16 @@ function siteLoginBeforeInit() {
   }
   return false;
 }
-function siteLoginAfterIdentity(me) {
-  if (me.login === true) siteLoginMarkSeen();
+function siteLoginAfterIdentity(me2) {
+  if (me2.login === true) siteLoginMarkSeen();
   if (new URLSearchParams(location.search).get("page") !== "login") return false;
-  if (me.login === true) {
+  if (me2.login === true) {
     const here = new URL(location.href);
     here.searchParams.delete("page");
     history.replaceState(null, "", here.pathname + here.search + here.hash);
     return false;
   }
-  if (!me.publicBusiness) return false;
+  if (!me2.publicBusiness) return false;
   renderLogin();
   return true;
 }
@@ -29891,14 +31630,14 @@ async function init({ freshLogin = false } = {}) {
     });
     const adopted = early && useSavedOfflineIdentity(early.me.id);
     if (early && !early.shown && await adopted && initEpoch === runtime.sessionEpoch) early.show();
-    const me = await asked.catch(async (error2) => stillUsable(error2) && await adopted ? early.me : Promise.reject(error2));
+    const me2 = await asked.catch(async (error2) => stillUsable(error2) && await adopted ? early.me : Promise.reject(error2));
     if (initEpoch !== runtime.sessionEpoch) return;
-    let kept = Boolean(early?.shown) && sameIdentity(early.me, me);
-    state.me = me;
+    let kept = Boolean(early?.shown) && sameIdentity(early.me, me2);
+    state.me = me2;
     runtime.identityLost = reopen;
     const flags = loadRecordingFlag(initEpoch);
     sessionStarted();
-    if (siteLoginAfterIdentity(me)) return;
+    if (siteLoginAfterIdentity(me2)) return;
     const open = () => {
       early?.release();
       readRoute();
@@ -29925,16 +31664,16 @@ async function init({ freshLogin = false } = {}) {
       open();
     }
     if (kept) ready();
-    const accounts = await readAccounts(me, kept);
+    const accounts = await readAccounts(me2, kept);
     if (!state.diaryPage && new URLSearchParams(location.search).get("page") === "diary") await flags;
     if (initEpoch !== runtime.sessionEpoch) return;
-    state.accounts = accounts.sort((a, b) => ["toutiao", "zhihu", "wechat", "other"].indexOf(a.platform) - [
+    state.accounts = accounts.sort((a3, b) => ["toutiao", "zhihu", "wechat", "other"].indexOf(a3.platform) - [
       "toutiao",
       "zhihu",
       "wechat",
       "other"
     ].indexOf(b.platform));
-    rememberSession(me, { accounts: state.accounts });
+    rememberSession(me2, { accounts: state.accounts });
     if (!kept) {
       open();
       ready();
@@ -30034,8 +31773,8 @@ var init_controller = __esm({
     localFirstPages = ["todos", "notes", "review"], pagesByScope = ["todos", "notes"];
     openingPage = () => mobilePage(new URLSearchParams(location.search).get("page"));
     stillUsable = (error2) => error2?.status === 429 || error2?.status >= 500 || error2?.notFromSite === true;
-    runtime.loginLost = ({ fromTab = false, me = null } = {}) => runtime.siteLoginLeaving ||= (async () => {
-      const painted = Boolean(document.getElementById("page-content")), who2 = voiceOwner(me || state.me);
+    runtime.loginLost = ({ fromTab = false, me: me2 = null } = {}) => runtime.siteLoginLeaving ||= (async () => {
+      const painted = Boolean(document.getElementById("page-content")), who2 = voiceOwner(me2 || state.me);
       siteLoginVeil(true, { over: true });
       state.me = null;
       closeModal();
@@ -31125,7 +32864,7 @@ async function submitAccountForm({ form, data: data2, values }) {
   const [accounts, profiles] = await Promise.all([api("/accounts"), api("/account-profiles")]);
   if (epoch !== runtime.sessionEpoch || ticket3 !== runtime.modalRequestVersion) return;
   state.accountProfiles = profiles;
-  state.accounts = accounts.sort((a, b) => ["toutiao", "zhihu", "wechat", "other"].indexOf(a.platform) - [
+  state.accounts = accounts.sort((a3, b) => ["toutiao", "zhihu", "wechat", "other"].indexOf(a3.platform) - [
     "toutiao",
     "zhihu",
     "wechat",
@@ -31751,7 +33490,7 @@ function noteLive(s, outcome) {
   }
 }
 function voiceNoteTake(s, result, saveMs = null) {
-  const since = (at) => at ? at - s.startedAt : null;
+  const since = (at2) => at2 ? at2 - s.startedAt : null;
   let web = null, takes = [];
   try {
     web = document.querySelector('meta[name="haoduoyu-web-build"]')?.content || null;
@@ -31805,7 +33544,7 @@ function voicePhaseText(phases) {
 }
 function voiceTakeText(take) {
   const sec = (ms) => (ms / 1e3).toFixed(1) + " 秒", has = (ms) => Number.isFinite(ms);
-  const at = new Date(take.at), clock5 = String(at.getHours()).padStart(2, "0") + ":" + String(at.getMinutes()).padStart(2, "0");
+  const at2 = new Date(take.at), clock5 = String(at2.getHours()).padStart(2, "0") + ":" + String(at2.getMinutes()).padStart(2, "0");
   const models = {
     live: "边说边出字的新模型",
     refused: `新模型没换成（${take.modelCode || "被拒"}），用的是老模型`,

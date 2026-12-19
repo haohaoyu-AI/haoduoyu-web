@@ -2,6 +2,7 @@
 // 下面这个月每天一条，最上面固定一条「今天」，能直接打分、起标题。点进某天只看正文：按时间分段，
 // 来源、标签这些小字收进「⋯」，旧录音的原声放在对应那段旁边一个小播放符号。日记页不放打字框。
 import {e, icon, sortButton, tipAttrs} from '../core/dom.mjs';
+import {renderVoiceSummary} from '../summary-markdown.mjs';
 import {shiftDate} from '../diary-data.mjs';
 import {diaryHeading,diaryText} from '../diary-text.mjs';
 import {diarySegments, voiceTime} from '../diary-segments.mjs';
@@ -133,21 +134,55 @@ function blockHtml(block) {
 const NOTES_META = /^(?:网站)?(?:当天)?碎碎念汇总$/;
 const voiceSumTag = `<span class="dj-voice-tag">${icon('mic',14)}录音总结</span>`;
 const notesDivider = '<div class="dj-notes-div" role="separator" aria-label="碎碎念"><span>碎碎念</span></div>';
-function sumHtml({sum, sumKey, blocks}) {
-  const list = sum.map(({title, points}) => (title ? `<h4>${e(title)}</h4>` : '') +
-    `<ul>${points.map(point => `<li>${e(point)}</li>`).join('')}</ul>`).join('');
-  return `<div class="dj-sum">${list}</div><details class="dj-orig" data-orig="${e(sumKey)}"><summary>录音原文</summary>` +
-    `<div class="dj-orig-body">${blocks.map(blockHtml).join('')}</div></details>`;
+function summaryRow(segment, label) {
+  return `<section class="dj-seg"><div class="dj-seg-h">${label}${voiceSumTag}</div>${renderVoiceSummary(segment.sum)}</section>`;
 }
-function segmentHtml(segment, key, recordings) {
+function segmentHtml(segment, key, recordings, label, originalId) {
   const plays = (segment.plays || []).map(index => playButton(recordings[index], index)).join('');
-  const sumTag = segment.sum ? voiceSumTag : '';
   const menu = segment.meta?.length || segment.edit ?
     `<button class="dj-icon dj-more-btn" data-dj="seg" data-seg="${key}" ${tipAttrs('这一段')}>${dots}</button>` : '';
-  const head = segment.time || sumTag || plays || menu ?
-    `<div class="dj-seg-h">${segment.time ? `<time>${e(segment.time)}</time>` : ''}${sumTag}${plays}${menu}</div>` : '';
-  const body = segment.sum ? sumHtml(segment) : segment.blocks.map(blockHtml).join('');
-  return `<section class="dj-seg">${head}${body}${segment.extra || ''}</section>`;
+  const head = label || plays || menu ? `<div class="dj-seg-h">${label}${plays}${menu}</div>` : '';
+  const blocks = segment.blocks.map(blockHtml).join('');
+  const body = originalId && blocks ?
+    `<details class="dj-orig" data-orig="${e(originalId)}"><summary>录音原文</summary><div class="dj-orig-body">${blocks}</div></details>` : blocks;
+  const style = originalId && blocks && !plays ? 'dj-seg dj-compact-orig' : 'dj-seg';
+  return `<section class="${style}">${head}${body}${segment.extra || ''}</section>`;
+}
+
+// 先按源顺序固定菜单序号，再只对显示结果分组。每篇重置碎碎念标记，跨篇时仍让所有总结排在所有原文之前。
+function orderedDayBody(view, data, parts) {
+  const groups = [[],[],[],[]];
+  const many = parts.filter(p => p.entry).length > 1;
+  let key = 0, voiceCount = 0;
+  for (const part of parts) {
+    const rows = [[],[],[],[]];
+    let notes = false;
+    for (const segment of part.segments) {
+      const meta = segment.meta || [];
+      const voice = isVoiceSegment(segment) || segment.sum || segment.voice !== undefined;
+      if (voice || meta.some(m => /^(今?日记|(?:得到大脑)?(?:当天)?语音速记原文)$/.test(m))) notes = false;
+      else if (meta.some(m => NOTES_META.test(m))) notes = true;
+      else if (segment.blocks.some(b => b.heading)) notes = false;
+      const index = key++;
+      if (voice) voiceCount++;
+      const label = segment.time ? `<time>${e(segment.time)}</time>` : voice ? `<time>第 ${voiceCount} 段</time>` : '';
+      if (segment.sum) rows[0].push(summaryRow(segment,label));
+      const id = voice && !segment.extra ? [view.date,part.entry?.id,index,segment.sumKey || segment.voice].join(':') : '';
+      rows[voice ? 1 : notes ? 2 : 3].push(segmentHtml(segment,index,data.recordings || [],label,id));
+    }
+    let showTitle = !view.date || part.title !== data.meta?.title && many;
+    for (const [group,lines] of rows.entries()) {
+      if (!lines.length) continue;
+      const heading = part.entry && part.title && showTitle ?
+        `<h2 class="dj-etitle">${e(part.title)}</h2>` : '';
+      showTitle = false;
+      const html = lines.join('');
+      groups[group].push(part.entry ? `<article data-entry="${e(part.entry.id)}">${heading}${html}</article>` : html);
+    }
+  }
+  const [sums, originals, notes, rest] = groups.map(group => group.join(''));
+  const other = rest && (originals || notes) ? '<div class="dj-other-div" role="separator">其他日记内容</div>' : '';
+  return sums + originals + (notes ? notesDivider : '') + notes + other + rest;
 }
 // 存好了整理版、而且编号和现在的原文对得上，才显示整理版；改过字、还没整理好的照旧显示原文。
 function summed(segment, sections, key) {
@@ -277,20 +312,7 @@ export function diaryDay(view, data) {
   const now = view.date === view.today;
   const parts = data.parts || daySegments(data, now);
   const meta = data.meta;
-  let count = 0;
-  const body = parts.map(part => {
-    // 同一天几篇时各写篇名；没日期的单篇没有标题行，也写上篇名。
-    const heading = part.entry && part.title && (!view.date || part.title !== meta?.title && parts.filter(p => p.entry).length > 1) ?
-      `<h2 class="dj-etitle">${e(part.title)}</h2>` : '';
-    let inNotes = false;
-    const html = part.segments.map(segment => {
-      if (isVoiceSegment(segment) || segment.sum || segment.voice !== undefined) inNotes = false;
-      const enterNotes = !inNotes && (segment.meta || []).some(item => NOTES_META.test(item));
-      if (enterNotes) inNotes = true;
-      return (enterNotes ? notesDivider : '') + segmentHtml(segment, count++, data.recordings || []);
-    }).join('');
-    return part.entry ? `<article data-entry="${e(part.entry.id)}">${heading}${html}</article>` : html;
-  }).join('');
+  const body = orderedDayBody(view, data, parts);
   const empty = !body.trim() && !data.warnings?.length ? (data.pending ? `<p class="muted hdy-wait">${now ? '正在看今天写过的内容…' : '正在看这天有没有内容…'}</p>` :
     `<p class="dj-empty">${now ? '今天还没录' : '这天还没有日记'}</p>`) : '';
   // 离线功能转发时，没有 crossorigin 的音频请求会丢掉 Range，分块播放就打不开。
