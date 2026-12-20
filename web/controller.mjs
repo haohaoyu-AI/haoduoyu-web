@@ -32,7 +32,7 @@ import { setMenu, syncMenu } from "./ui/menu.mjs";
 import { closeModal } from "./ui/modal.mjs";
 import { closePopover } from "./ui/popover.mjs";
 import { segmented } from "./ui/segmented.mjs";
-import {mobileNavigation, paintNavigation, mobileModuleMenu, sidebarNavigation, settingsNavigation, syncWorkbenchNavigation,
+import {mobileNavigation, mobileItems, mobileModuleMenu, sidebarNavigation, settingsNavigation, syncWorkbenchNavigation,
   renderSidebarResizer, setupSidebarResize,
   syncMobileViewport, setupMobileViewport, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {skinSetting} from "./core/skin.mjs";
@@ -343,8 +343,8 @@ function editingOutsideTodos() {
 // 日记开关晚于首屏回来时，换上日记入口和碎碎念里的想法池标签。
 function paintModuleLinks() {
   if (!$('.shell')) return;
-  paintNavigation($('.nav-list'), sidebarNavigation);
-  paintNavigation($('.mobile-nav'));
+  $('.nav-list').innerHTML = sidebarNavigation();
+  $('.mobile-nav').innerHTML = mobileItems();
 }
 function paintDiaryEntrance() {
   if (!$('.shell')) return;
@@ -435,7 +435,6 @@ function loadRecordingFlag(initEpoch) {
       }
       if (error?.status === 401 || error?.status === 403) {
         unbindLecture();
-        paintModuleLinks();
         if (state.page === 'notes') paintDailyNotesPage();
         return;
       }
