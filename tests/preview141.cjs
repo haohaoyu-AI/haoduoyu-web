@@ -6,20 +6,25 @@ const {execFileSync}=require('node:child_process');
 const assert=require('node:assert/strict');
 let old=false;
 const scope='a'.repeat(64);
-function data(path){
+function data(path,req){
+ const params = new URL(req.url,'http://localhost').searchParams;
+ const date=params.get('date'),category=params.get('category')||'life';
+ if(path.endsWith('/daily-notes'))return {date,category,version:0,text:'',deleted:false,can_edit:false};
+ if(path.endsWith('/note-entries'))return {date,category,entries:[],can_edit:true,labels_version:3};
+ if(path.endsWith('/note-entries/labels'))return {labels:[],labels_version:3,archived:[]};
  if(path.endsWith('/auth/me')) return {id:'fixture',username:'合成测试',login:true,csrfToken:'fixture',recordingScope:scope};
  if(path.endsWith('/accounts'))return [];
  if(path.endsWith('/recordings/enabled'))return {enabled:true,diaryPage:true,diaryScope:scope,diaryArchive:true};
  if(path.includes('/workbench-snapshot/'))return {scope_id:scope,complete:true,projection:'current'};
  if(path.endsWith('/diaries/catalog'))return {version:'1',items:[['a','2026-09-16','秋天的第一阵桂花香',9,'1'],['b','2026-09-15','把书搬到了窗边',8,'1']]};
- if(path.endsWith('/diaries/texts'))return {items:[['a','1','早上绕着小区走了一圈。'],['b','1','把桌面整理干净。']]};
+ if(path.endsWith('/diaries/texts'))return {items:[{id:'a',mark:'1',body:'早上绕着小区走了一圈。'},{id:'b',mark:'1',body:'把桌面整理干净。'}]};
  if(path.endsWith('/focus/current')) return {session:null,today:{total_seconds:0}};
  return {items:[],days:[],entries:[],has_more:false};
 }
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://localhost').pathname;
  res.setHeader('Cache-Control','no-store');
- if(path.startsWith('/api/')) {res.setHeader('Content-Type','application/json'); res.end(JSON.stringify({data:data(path)}));return;}
+ if(path.startsWith('/api/')) {res.setHeader('Content-Type','application/json'); res.end(JSON.stringify({data:data(path,req)}));return;}
  const name='public/'+(path==='/'?'index.html':path.slice(1));
  try{ const buf=old?execFileSync('git',['show','0cba31e1:'+name],{maxBuffer:5000000}):readFileSync(name);
  res.setHeader('Content-Type',({'js':'application/javascript','css':'text/css','html':'text/html','webmanifest':'application/manifest+json','svg':'image/svg+xml'})[name.split('.').pop()]||'image/png');res.end(buf);}
@@ -32,9 +37,17 @@ const server=createServer((req,res)=>{
  const browser=await chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
  try {for(const upgrade of [false,true]){
  old=upgrade;
- const ctx=await browser.newContext({...devices['Pixel 7'],permissions:['microphone']});
+ const ctx=await browser.newContext({...devices['Pixel 7'],deviceScaleFactor:1,permissions:['microphone']});
+ await ctx.addInitScript(()=>{
+  class Captions {static async available(){return 'available'} get processLocally(){return true} set processLocally(v){} abort(){}
+    start(){setTimeout(()=>this.onresult?.({results:[[{transcript:'今天早上我又去河边走了。冬天的风吹过来，河面上的雾才刚刚散开。'}]]}),300)}
+  }
+  window.SpeechRecognition=Captions;
+  navigator.mediaDevices.getUserMedia=async()=>{const ac=new AudioContext(),osc=ac.createOscillator(),out=ac.createMediaStreamDestination();
+   osc.connect(out);osc.start();await ac.resume();return out.stream;}
+ });
  const page=await ctx.newPage();page.on('pageerror',e=>console.log(e.message));
- const shot=key=>page.screenshot({path:'shots/'+(upgrade?'upgrade':'new')+'-'+key+'.png'});
+ const shot=key=>console.log(upgrade,key)||page.screenshot({path:'shots/'+(upgrade?'upgrade':'new')+'-'+key+'.png'});
  page.setDefaultTimeout(9000);
  try{
  await page.goto(origin+'/?page=todos');
@@ -49,14 +62,6 @@ const server=createServer((req,res)=>{
  assert.equal(await page.locator('meta[name=haoduoyu-web-build]').getAttribute('content'),'212');
  await page.locator('.mobile-nav [data-nav=notes]').click();await page.waitForTimeout(650);
  await shot('notes');
- await page.locator('.nav-record').click();
- await page.locator('.rl-full').waitFor();
- await page.waitForTimeout(1800);await shot('record');
- await page.locator('.rl-full-fold').click();await shot('folded');
- await page.locator('.nav-record').click();
- await page.locator('.rl-full-done').click();
- await page.locator('.rl-after').waitFor();await shot('choice');
- await page.locator('[data-rl-action=kind-done]').click();
  await page.locator('.mobile-nav [data-nav=diary]').click();
  await page.locator('[aria-label=打开日历]').click();
  await page.locator('[data-value=year]').click();
@@ -65,7 +70,18 @@ const server=createServer((req,res)=>{
  await page.locator('[data-value="2026-09-16"]').click();
  await page.locator('.dj-picked').waitFor();await shot('jump');
  await page.setViewportSize({width:1300,height:860});await page.locator('[aria-label=打开日历]').click();await shot('desktop');
- }catch(e){console.log(e.message,await page.locator('body').innerText());await shot('error');process.exitCode=1}
+ await page.locator('.dj-calendar [data-dj=unpick]').click();
+ await page.setViewportSize({width:412,height:839});
+ await page.waitForTimeout(400);
+ await page.locator('.nav-record').click();
+ await page.locator('.rl-full').waitFor();
+ await page.waitForTimeout(1800);await shot('record');
+ await page.locator('.rl-full-fold').click();await shot('folded');
+ await page.locator('.nav-record').click();
+ await page.locator('.rl-full-done').click();
+ await page.locator('.rl-after').waitFor();await shot('choice');
+ await page.locator('[data-rl-action=kind-done]').click();
+ }catch(e){console.log(e.message);await shot('error').catch(()=>{});process.exitCode=1}
  await ctx.close();
  }}finally{await browser.close();server.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
