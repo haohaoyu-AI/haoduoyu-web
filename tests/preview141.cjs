@@ -92,6 +92,7 @@ const server=createServer((req,res)=>{
     }
     if(req.method()!=='GET'){
      posts.push([path,owner,req.postDataJSON()?.text]);
+     if(path==='/todo-carry'){assert.equal(req.method(),'POST');assert.deepEqual(req.postDataJSON(),{});return send({carried:[]});}
      const stamp=new Date().toISOString();
      return send({...req.postDataJSON(),completed:false,version:1,created_at:stamp,updated_at:stamp,deleted_at:null});
     }
@@ -118,7 +119,7 @@ const server=createServer((req,res)=>{
   await signIn(1);
   await page.locator('#todo-text').fill('乙的新合成待办');
   await Promise.all([page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/todos')&&r.ok()),page.locator('#todo-form button[type=submit]').click()]);
-  assert.deepEqual(posts,[['/todos',1,'乙的新合成待办']]);
+  assert.deepEqual(posts,[['/todo-carry',0,undefined],['/todo-carry',1,undefined],['/todos',1,'乙的新合成待办']]);
   console.log('Reauthentication, identical public alias, different verified owners',access,posts);
  }catch(err){
    console.log('Auth flow',access,posts,await page.evaluate(()=>document.body.innerText.slice(0,200)));
