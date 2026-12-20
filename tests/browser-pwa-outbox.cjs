@@ -43,8 +43,8 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
       if (req.method!=='GET' && /\/(speech|recordings|note-entries)(\/|$)/.test(path)) {
         attempts.push(req.method+' '+path);
         // 登记成功后才会发音频。让错误版本走到上传请求，以免假服务提前挡住误传。
-        if (path==='/api/v1/recordings' && req.method==='POST') {
-          res.end(JSON.stringify({data:{status:'recording'}}));return;
+        if (path.startsWith('/api/v1/recordings')) {
+          res.end(JSON.stringify({data:{status:'done'}}));return;
         }
         res.writeHead(503).end(JSON.stringify({error:{code:'NETWORK_UNAVAILABLE',message:'合成断网'}}));return;
       }
@@ -138,8 +138,75 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     assert.deepEqual(attempts.filter(path=>path.includes('/recordings')||path.includes('/note-entries')),[]);
     assert.deepEqual(await old.evaluate(readQueue,legacy),[]);
     assert.deepEqual(await old.evaluate(readQueue,modern),before);
+    await recoverOld(page,old,context,attempts);
     assert.deepEqual(errors,[]);
   } finally {
     await context.close(); server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
   }
 };
+
+// 从本次合成录音复制可解码的完整片段，按 211 的格式预置两条各两段的中断录音。
+async function seedOld({modern,legacy,ids}) {
+  const open=name=>new Promise((resolve,reject)=>{
+    const r=indexedDB.open(name,1);
+    r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+  });
+  const db=await open(modern);
+  const sample=await new Promise(resolve=>{
+    const get=db.transaction('pending').objectStore('pending').getAll();
+    get.onsuccess=()=>resolve(get.result.find(row=>row.pick==='hold'));
+  });
+  db.close();
+  const old=await open(legacy);
+  await new Promise((resolve,reject)=>{
+    const tx=old.transaction('pending','readwrite'), store=tx.objectStore('pending');
+    for (const [i,id] of ids.entries()) {
+      for (const seq of [1,2]) store.put({...sample,id:id+':'+seq,recordingId:id,seq,pick:i?'ask':'rec',
+        mode:'pick',localOnly:true,title:'合成分段'+i,startMs:(seq-1)*sample.durationMs});
+      store.put({id:id+':finish',recordingId:id,owner:sample.owner,finish:true,localOnly:false});
+    }
+    tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+  });
+  old.close();
+}
+async function recoverOld(page,old,context,attempts) {
+  const ids=await page.evaluate(()=>[crypto.randomUUID(),crypto.randomUUID()]);
+  await context.setOffline(true);
+  await page.bringToFront();
+  await page.evaluate(seedOld,{modern,legacy,ids});
+  await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await page.locator('.rl-after').waitFor();
+  await page.locator('[data-rl-action=kind-done]').click();
+  await page.locator('.rl-after').waitFor({state:'detached'});
+  await page.waitForTimeout(600);
+  const before=await page.evaluate(readQueue,legacy);
+  console.log('Recovered 211 multi-segment rec and ask',before);
+  assert.equal(before.filter(row=>row.size>0).length,4);
+  attempts.length=0;
+  await context.setOffline(false);
+  await old.bringToFront();
+  await old.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await old.waitForTimeout(1700);
+  console.log('211 after new page parked recovered audio',attempts);
+  const writes=()=>attempts.filter(path=>path.includes('/recordings')||path.includes('/note-entries'));
+  assert.deepEqual(writes(),[]);
+  await page.bringToFront();
+  await page.reload();
+  await page.locator('.mobile-nav .library-link').click();
+  const card=id=>page.locator('.rl-item[data-id="'+id+'"]');
+  for(const id of ids) await card(id).waitFor();
+  await card(ids[0]).locator('.rl-title').click();
+  await page.locator('[data-rl-action=listen-local]').click();
+  for (const seq of [1,2]) await page.getByText('暂停回听 · 第 '+seq+' 段').waitFor();
+  await old.evaluate(()=>window.dispatchEvent(new Event('online')));
+  assert.deepEqual(await page.evaluate(readQueue,legacy),before);
+  assert.deepEqual(writes(),[]);
+  await page.locator('[data-rl-action=classify][data-id="'+ids[0]+'"][data-mode=long]:visible').last().click();
+  for(let i=0;i<60 && !writes().some(path=>path.endsWith('/finish'));i++) await page.waitForTimeout(150);
+  await old.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await page.waitForTimeout(800);
+  console.log('Explicit long classification',writes());
+  const base='/api/v1/recordings/'+ids[0];
+  assert.deepEqual(writes(),['POST /api/v1/recordings','PUT '+base+'/segments/1','PUT '+base+'/segments/2','POST '+base+'/finish']);
+  assert.deepEqual(await page.evaluate(readQueue,legacy),before.filter(row=>row.id.startsWith(ids[1]+':')));
+}
