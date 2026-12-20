@@ -382,13 +382,8 @@ async function handle(request,env,trace) {
       return dispatchDiary(db,request,env,diaryOwner);
     }
     if(route==='/assistant/me'&&method==='GET'&&museGrant(request)) {
-      const {name,expires,binding,userId,mcp}=museGrant(request);
-      const info={name,expires_at:expires?new Date(expires).toISOString():null,drive:binding!=='-'&&binding===driveBinding(env,userId)};
-      // 已连接的客户端也能通过 api_request 只读核对权限，无需重新授权或试删数据。
-      if(mcp)info.permissions={business:'read_write_delete',all_authors:true,article_delete:true,
-        recording_trash:env.RECORDING_LIBRARY==='1',recording_restore_days:env.RECORDING_LIBRARY==='1'?30:0,
-        edit_originals:false,manage_credentials:false};
-      return json(info);
+      const {name,expires,binding,userId}=museGrant(request);
+      return json({name,expires_at:expires?new Date(expires).toISOString():null,drive:binding!=='-'&&binding===driveBinding(env,userId)});
     }
     const weeklyRoute=route==='/assistant/weekly'&&['GET','POST'].includes(method);
     const moveRoute=route==='/assistant/recording-date'&&method==='POST';
@@ -412,7 +407,7 @@ async function handle(request,env,trace) {
         return diaryDays(db,request,env,grant);
       }
       if(weeklyRoute||moveRoute) {
-        // 主人登录或经核实的 MCP 连接。独立服务钥匙仍不可用。
+        // 主人登录，或连接器里带「生活助理」范围的授权；助理钥匙（hdys_）照旧不行。
         if(!grant.session&&!grant.mcp||moveRoute&&env.RECORDING_LIBRARY!=='1')throw fail(403,'FORBIDDEN','请由主人登录');
         return weeklyRoute?weekly(db,request,grant):recordingDate(db,request,grant);
       }
