@@ -1121,7 +1121,8 @@ export async function handleRecordings(db,request,route,env,origin) {
     }
   }
   const loaded=await load(db,owner,id,segment?Number(segment[2]):undefined);
-  if(museGrant(request)&&loaded.row.deleted_at)throw fail(404,'NOT_FOUND','没有这条录音');
+  const grant=museGrant(request);
+  if(grant&&loaded.row.deleted_at&&!(grant.mcp&&action?.[2]==='restore'&&request.method==='POST'))throw fail(404,'NOT_FOUND','没有这条录音');
   if(protectedDelete(loaded.row)&&action?.[2]!=='restore') {
     // editor 已授权，load 已限定站内归属。安卓补传先核对开录时间，再检查删除标志。
     if(one&&request.method==='GET'&&appLecture(loaded.row)&&request.headers.get('origin')===origin&&
