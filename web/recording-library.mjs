@@ -2415,7 +2415,7 @@ async function heldNoteSaved(row) {
   if (!voiceCanSend(row.owner)) return false;
   if (note?.id !== row.noteId) throw new Error('碎碎念没读出来');
   if (!note.deleted && note.text === row.text && (!row.textOnly || note.version >= 1)) return true;
-  if (row.textOnly && !note.deleted) return false;
+  if (row.textOnly && !(note.version >= 1)) return false;
   await outboxDelete(row.id);
   return false;
 }
@@ -2789,7 +2789,8 @@ async function rowsToSend(retry) {
     rows = await outboxReady().catch(() => []);
   }
   // 一条里还有没定种类的段（在问、拿不到锁、定到一半）：整条先不传。传一半就会收尾，剩下的被当成别的种类拒收（2026-12-17）。
-  const unpicked = new Set([...rows,...heldRows.values()].filter(row => row.pick).map(row => row.recordingId));
+  const unpicked = new Set([
+    ...rows.filter(row => !heldRows.has(row.id)),...heldRows.values()].filter(row => row.pick).map(row => row.recordingId));
   rows = [...rows.filter(row => !heldRows.has(row.id) && !unpicked.has(row.recordingId)), ...[...heldRows.values()].filter(row => !row.finish)]
     .filter(row => !unpicked.has(row.recordingId) && !settling.has(row.recordingId)); // 正在定种类、等转字的：改写完再传
   for (const row of rows) {

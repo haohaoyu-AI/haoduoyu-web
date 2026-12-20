@@ -1088,7 +1088,6 @@ async function processNative(id, event, liveText, recover = false) {
     delete row.awaitingAudio;
     delete row.requesting;
     if (row.dismissed && !row.remote) return;
-    if (row.textOnly && !row.remote && event && row.blob && nativeFailures.has(id)) return;
     if (row.saved) { sendNativeRecord(id, 'ack'); return; }
     if (!row.blob && typeof event?.base64 === 'string') {
       const decoded = atob(event.base64), bytes = new Uint8Array(decoded.length);

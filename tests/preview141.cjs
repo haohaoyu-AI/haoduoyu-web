@@ -40,12 +40,12 @@ const server=createServer((req,res)=>{
  await page.goto(origin+'/?page=todos');
  await page.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
  if(upgrade){
- await shot('211'); old=false;
+ await shot('211'); await page.reload(); old=false;
  await page.evaluate(async()=>{const reg=await navigator.serviceWorker.ready;await reg.update()});
  await page.waitForFunction(async()=>{const c=await caches.open('haoduoyu-shell-clients-v1'),r=await c.match('/__haoduoyu_sw_internal__/active');
  return r && (await r.json()).version!==document.querySelector('meta[name=haoduoyu-shell-version]').content});
  }
- await page.reload();await page.locator('.nav-record').waitFor();
+ await page.reload(); if(upgrade && await page.locator('meta[name=haoduoyu-web-build]').getAttribute('content') === '211') await page.locator('[aria-label="有新版本，点此更新"]').click();await page.locator('.nav-record').waitFor();
  assert.equal(await page.locator('meta[name=haoduoyu-web-build]').getAttribute('content'),'212');
  await page.locator('.mobile-nav [data-nav=notes]').click();await page.waitForTimeout(650);
  await shot('notes');

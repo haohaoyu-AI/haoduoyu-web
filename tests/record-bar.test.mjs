@@ -282,7 +282,7 @@ test('上一条的成功提示：手机录音面板一打开就撤掉；面板�
     saveVoiceNote = async (text, held, expected, warning, into) => { into.id = 'note-1'; return result; };
     var result = 'saved';
     init_recording_library(); state.recordingLibrary = true; loadSheetLabels = async () => {};
-    settleKind = async () => { choice = null; document.getElementById('rl-sheet-layer')?.remove(); };
+    stashChoice = async () => { choice = null; document.getElementById('rl-sheet-layer')?.remove(); };
     var openPanel = () => askKind({ id: 'r1', durationMs: 5000, segments: 1 });
     document.querySelector = selector => selector === '#rl-sheet-layer .rl-entry' && document.body.children.some(node =>
       node.id === 'rl-sheet-layer' && node.isConnected && /rl-entry/.test(node.innerHTML)) ? {} : null;`);

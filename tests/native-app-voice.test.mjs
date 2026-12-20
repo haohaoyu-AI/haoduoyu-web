@@ -919,3 +919,24 @@ test('native path (switched back on): a refused release commit keeps the live wo
   assert.equal(f.run('window.__haoduoyuVoiceLive.outcome'), 'connected', 'not a caption failure');
   assert.equal(f.messages.at(-1).action, 'ack');
 });
+
+test('原生能力晚到，空数组启用；只取当前账户待重试编号，重复回调只存一次', async () => {
+  const f = await voiceFixture(true,{nativeSwitch:false});
+  mountPage(f);
+  f.run('registerAppVoiceButton(); window.__haoduoyuTextPending = []');
+  assert.equal(f.run('hasNativeRecording()'),true);
+  f.run(`window.__haoduoyuTextPending = ['one'];
+    window.dispatchEvent(new Event('haoduoyu:text-pending'))`);
+  await until(() => f.run("nativeFailures.has('one')"),'pending');
+  assert.equal(f.uploads.length,0);
+  f.run(`state.me.id = 'other'; retryNative(recordings.get('one'))`);
+  assert.equal(f.messages.length,0);
+  f.run(`state.me.id = 'owner'; retryNative(recordings.get('one')); retryNative(recordings.get('one'))`);
+  assert.deepEqual(f.messages.map(m => [m.action,m.id]),[['retry','one']]);
+  assert.equal(f.uploads.length,0);
+  await Promise.all([f.signal('finished',{base64:'AQID'}),f.signal('finished',{base64:'AQID'})]);
+  assert.deepEqual(f.saved,['合成测试']);
+  assert.equal(f.uploads.length,1);
+  assert.equal(f.messages.at(-1).action,'ack');
+  assert.ok(f.disk.get('one').saved);
+});
