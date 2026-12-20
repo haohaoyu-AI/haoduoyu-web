@@ -61,6 +61,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
   context.setDefaultTimeout(12000);
   try {
     await context.addInitScript(()=>{
+      if (location.protocol==='about:') return;
       if (location.search.includes('retained')) Object.defineProperty(navigator,'standalone',{value:true});
       window.SpeechRecognition=class {
         static async available(){return 'available'}
@@ -139,7 +140,22 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     assert.deepEqual(attempts.filter(path=>path.includes('/recordings')||path.includes('/note-entries')),[]);
     assert.deepEqual(await old.evaluate(readQueue,legacy),[]);
     assert.deepEqual(await old.evaluate(readQueue,modern),before);
-    await recoverOld(page,old,context,attempts,async()=>{
+    await recoverOld(page,old,context,attempts,async(legacyBefore,writes)=>{
+      const checkRestart=async label=>{
+        await old.evaluate(()=>window.dispatchEvent(new Event('online')));
+        await old.waitForTimeout(900);
+        const rows=await old.evaluate(readQueue,legacy);
+        console.log(label,await build(old),rows.filter(row=>row.size).map(row=>row.id),writes());
+        assert.deepEqual(rows,legacyBefore);
+        assert.deepEqual(await old.evaluate(readQueue,modern),before);
+        assert.deepEqual(writes(),[]);
+      };
+      // 原 211 标签页自然刷新后进入当前活动版本。
+      await old.reload();
+      await old.locator('.mobile-nav .library-link').waitFor();
+      assert.equal(await build(old),await build(page));
+      await checkRestart('Natural update');
+
       // 旧宿主彻底重载 211，仍用同一浏览器的真实本地库。
       // 普通重载会跟随活动的 212 外壳。模拟旧宿主重新打开 211 时只注销此隔离源的 worker，保留 IndexedDB。
       await old.evaluate(async()=>{for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();});
@@ -151,8 +167,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
         await old.locator('.mobile-nav .library-link').click();
         assert.equal(await build(old),'211');
       } finally { current=fixed; }
-      await old.evaluate(()=>window.dispatchEvent(new Event('online')));
-      await old.waitForTimeout(900);
+      await checkRestart('Restart release');
     });
     assert.deepEqual(errors,[]);
   } finally {
@@ -210,7 +225,7 @@ async function recoverOld(page,old,context,attempts,restartOld) {
   await page.locator('.mobile-nav .library-link').click();
   const card=id=>page.locator('.rl-item[data-id="'+id+'"]');
   for(const id of ids) await card(id).waitFor();
-  await restartOld();
+  await restartOld(before,writes);
   await page.bringToFront();
   await card(ids[0]).locator('.rl-title').click();
   await page.locator('[data-rl-action=listen-local]').click();
