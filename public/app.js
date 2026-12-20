@@ -19521,7 +19521,7 @@ function paintConfirmHint(root2 = document.querySelector("#daily-notes")) {
   if (hint2.textContent !== text) hint2.textContent = text;
 }
 function lectureEntry() {
-  return state.lectureScope && hasLectureBridge() ? `<div class="rl-lecture-entry">
+  return state.lectureScope && hasLectureBridge() && !window.HaoduoyuApp?.nativeTextOnly ? `<div class="rl-lecture-entry">
     <button type="button" class="btn rl-lecture-start" data-rl-action="lecture-start">${icon2("mic", 16, 2.2)}锁屏录长的</button>
     <span>上课、开会：可以锁屏，最长 3 小时，录完整理成长录音</span></div>` : "";
 }
@@ -19563,7 +19563,10 @@ function paintLectureEntry(section) {
 }
 function clearHeader() {
   detailController?.abort();
-  if (libraryRoot()?.hidden) audioNode()?.pause();
+  if (libraryRoot()?.hidden) {
+    audioNode()?.pause();
+    releaseLocalPlayer();
+  }
   document.querySelector("#page-header")?.removeAttribute("data-rl-detail");
   libraryRoot()?.classList.remove("is-detail");
 }
@@ -19625,7 +19628,82 @@ function applyRecordingMetrics(root2) {
     node4.style.setProperty("--h", Number.isFinite(n) && n >= 0 && n <= 80 ? n + "px" : "0px");
   }
 }
+function releaseLocalPlayer() {
+  const player = localPlayer;
+  localPlayer = null;
+  if (!player) return;
+  player.button.textContent = "回听本机原声";
+  player.button.disabled = false;
+  void player.context.close().catch(() => {
+  });
+}
+function localCurrent(player) {
+  return player === localPlayer && player.item === ui.detail && player.owner === voiceOwner() && player.button.isConnected;
+}
+async function playLocalPart(player, index) {
+  const { context, button: button3, parts: parts2 } = player;
+  if (!localCurrent(player) || !parts2[index]) {
+    if (player === localPlayer) releaseLocalPlayer();
+    return;
+  }
+  button3.disabled = true;
+  button3.textContent = "正在读取原声…";
+  try {
+    const buffer = await context.decodeAudioData(await parts2[index].blob.arrayBuffer());
+    if (!localCurrent(player)) {
+      if (player === localPlayer) releaseLocalPlayer();
+      return;
+    }
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.onended = () => {
+      source.disconnect();
+      void playLocalPart(player, index + 1);
+    };
+    source.start();
+    button3.textContent = "暂停回听" + (parts2.length > 1 ? " · 第 " + (index + 1) + " 段" : "");
+    button3.disabled = false;
+  } catch {
+    if (player !== localPlayer) return;
+    releaseLocalPlayer();
+    toast2("这台设备未能播放本机原声，原文件仍在。", true);
+  }
+}
+async function listenLocal(button3) {
+  const item = ui.detail, owner3 = voiceOwner();
+  if (!item?.pendingKind || button3.disabled || !owner3) return;
+  try {
+    if (localPlayer && localCurrent(localPlayer)) {
+      const { context: context2 } = localPlayer;
+      const pause2 = context2.state === "running";
+      await (pause2 ? context2.suspend() : context2.resume());
+      button3.textContent = pause2 ? "继续回听" : "暂停回听";
+      return;
+    }
+    releaseLocalPlayer();
+    const context = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16e3 });
+    const player = localPlayer = { context, button: button3, item, owner: owner3 };
+    button3.disabled = true;
+    await context.resume();
+    const rows2 = await pickRows(item.id).catch(() => []);
+    if (player !== localPlayer) return;
+    const byId = new Map(rows2.map((row) => [row.id, row]));
+    for (const row of heldRows.values()) if (row.recordingId === item.id) byId.set(row.id, row);
+    player.parts = [...byId.values()].filter((row) => row.owner === owner3 && row.pick && row.blob?.size).sort((a3, b) => a3.seq - b.seq);
+    if (!player.parts.length) {
+      releaseLocalPlayer();
+      toast2("没找到本机原声，请刷新录音库。", true);
+      return;
+    }
+    await playLocalPart(player, 0);
+  } catch {
+    if (localPlayer?.button === button3) releaseLocalPlayer();
+    if (item === ui.detail) toast2("这台设备未能播放本机原声，原文件仍在。", true);
+  }
+}
 function stopPlayer() {
+  releaseLocalPlayer();
   const node4 = document.getElementById?.("rl-audio");
   if (!node4) return;
   if (playbackWait.has(node4)) node4.removeEventListener("loadedmetadata", playbackWait.get(node4));
@@ -19715,6 +19793,12 @@ function recordingMeta(item) {
 function protectedDelete(item) {
   return item?.deleted_at && (item.title == null || item.audio_store === "drive" || item.drive_state === "done" || item.source === "app" && item.mode === "long" || item.status === "done" && ["diary", "long"].includes(item.mode) && ["pending", "failed"].includes(item.drive_state));
 }
+function classification(item) {
+  return `<div class="rl-actions rl-classify" role="group" aria-label="归到哪一类">
+      <button class="btn" type="button" data-rl-action="classify" data-mode="diary" data-id="${esc(item.id)}">${icon2("diary", 16)}日记</button>
+      <button class="btn" type="button" data-rl-action="classify" data-mode="long" data-id="${esc(item.id)}">${icon2("long", 16)}长录音</button>
+      <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(item.id)}">${icon2("trash", 16)}删除</button></div>`;
+}
 function cardHtml(item, desktop) {
   if (protectedDelete(item)) return `<article class="rl-item">
     <div class="rl-item-top">${modeChip(item.mode)}<span class="rl-meta">${esc(monthDay(item.business_day))} ${esc(clock3(item.started_at))}</span></div>
@@ -19732,10 +19816,7 @@ function cardHtml(item, desktop) {
     ${item.preview && !desktop && !(state.diaryPage && item.mode === "diary" && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ""}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ""}
     <div class="rl-status">${tagHtml(tagsFor(item))}</div>
-    ${item.pendingKind ? `<div class="rl-actions rl-classify" role="group" aria-label="归到哪一类">
-      <button class="btn" type="button" data-rl-action="classify" data-mode="diary" data-id="${esc(item.id)}">${icon2("diary", 16)}日记</button>
-      <button class="btn" type="button" data-rl-action="classify" data-mode="long" data-id="${esc(item.id)}">${icon2("long", 16)}长录音</button>
-      <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(item.id)}">${icon2("trash", 16)}删除</button></div>` : ""}
+    ${item.pendingKind ? classification(item) : ""}
     ${(failed || item.phone && !item.active && !item.deleting) && !item.confirmation && (!desktop || item.phone) && !item.deleted_at ? `<div class="rl-actions">
       <button class="btn" type="button" data-rl-action="retry" data-id="${esc(item.id)}">${icon2("retry", 16)}重试</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(item.id)}">${icon2("trash", 16)}删除</button></div>` : ""}
@@ -19760,6 +19841,7 @@ function paintPane() {
     return;
   }
   paneKey = key;
+  releaseLocalPlayer();
   const when = detail.category ? recordingMeta(detail) : `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock3(detail.started_at)}`;
   const audio = canPlay(detail);
   const failed = detail.status === "failed";
@@ -19772,7 +19854,7 @@ function paintPane() {
       ${durationSuffix(detail.duration_ms, " · ")}
       ${detail.category ? "" : " · " + esc(sourceLabel(detail.source, true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
-    ${audio ? playerHtml(detail) : '<p class="rl-note">暂无原声</p>'}
+    ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>' : audio ? playerHtml(detail) : '<p class="rl-note">暂无原声</p>'}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail)}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === "partial" ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ""}
@@ -19782,7 +19864,7 @@ function paintPane() {
     <div class="rl-actions">
       ${(detail.readOnly ? detail[ui.tab === "text" ? "transcript" : "markdown"] : detail.transcript) ? `<button class="btn" type="button" data-rl-action="copy">${icon2("copy", 16)}${ui.tab === "text" || !tabbed(detail) ? "复制全文" : "复制整理"}</button>` : ""}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon2("down", 16)}下载音频</button>` : ""}
-      ${detail.readOnly ? "" : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
+      ${detail.readOnly || detail.pendingKind ? "" : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>` : failed && !detail.confirmation ? "" : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除</button>`}`}
     </div>
@@ -19976,12 +20058,13 @@ async function refresh(append, active6) {
     ui.before = data2.before || ui.before;
     const incoming = data2.days || [];
     if (deleted2 && q) for (const group of incoming) group.items = group.items.filter((item) => !protectedDelete(item));
-    if (!append && locals.length && !ui.deleted && !q) {
+    if (!append && locals.length && !ui.deleted) {
       const today2 = dailyNotesToday();
       const group = incoming.find((day11) => day11.day === today2) || { day: today2, label: "今天 · " + monthDay(today2) + " " + weekday(today2), items: [] };
       if (!incoming.includes(group)) incoming.unshift(group);
       const known3 = new Map(incoming.flatMap((day11) => day11.items.map((item) => [item.id, item])));
       for (const local of locals) {
+        if (q && !(local.title + " " + local.preview).toLowerCase().includes(q.toLowerCase())) continue;
         const found = known3.get(local.id);
         if (!found) group.items.unshift(local);
         else {
@@ -20146,13 +20229,17 @@ async function removeItem(request2) {
   droppedVoices.add(item.id);
   try {
     let version2 = item.version;
-    if (local) await outboxDeleteRecording(item.id, item.pendingKind ? { picks: true } : {});
-    else {
+    if (local) {
+      await outboxDeleteRecording(item.id, item.pendingKind ? { picks: true } : {});
+      for (const [key, row] of heldRows) if (row.recordingId === item.id && row.owner === voiceOwner()) heldRows.delete(key);
+      paintHeldNotice();
+    } else {
       const saved = await api("/recordings/" + item.id, { method: "DELETE", body: { version: version2 } });
       if (saved?.id !== item.id || !Number.isSafeInteger(saved.version) || !(saved.version > version2) || !Number.isSafeInteger(saved.deleted_at) || saved.deleted_at <= 0) throw new Error("没能确认删除，请刷新后核对。");
       version2 = saved.version;
     }
     if (owner3 !== recordingOwner()) return;
+    desktopCache = null;
     removeFromView(item, version2);
     if (pendingDelete === request2) closeDialog();
     toast2(local ? "已从这台设备拿掉" : "已放进最近删除");
@@ -20412,6 +20499,8 @@ async function classifyPending(id2, mode) {
     settling.delete(id2);
     if (locked) unlockTake(id2);
   }
+  if (done3 && ui.selected === id2) clearSelection();
+  if (done3) desktopCache = null;
   toast2(done3 ? KIND_SAVED[done3] : "没存上，录音还在这台设备上，可以再点一次。", !done3);
   void refresh(false);
 }
@@ -22275,7 +22364,8 @@ function choiceAction(action, target) {
   return true;
 }
 function screenAction(action, target) {
-  if (action === "captions-retry") retryCaptions();
+  if (action === "listen-local") void listenLocal(target);
+  else if (action === "captions-retry") retryCaptions();
   else if (action === "captions-toggle") toggleCaptionText(target);
   else if (action === "rec-rename") void nameTake();
   else if (action === "classify") void classifyPending(target.dataset.id, target.dataset.mode);
@@ -22661,7 +22751,7 @@ function install() {
   if (root2 && state.recordingLibrary) ensureTab(root2);
 }
 function catalogScope() {
-  if (!state.me?.id || !state.recordingLibrary) throw new Error("录音库未就绪");
+  if (!state.me?.id || !state.recordingLibrary || runtime.siteLoginLeaving) throw new Error("录音库未就绪");
   return recordingOwner() + ":" + Boolean(state.diaryPage);
 }
 async function desktopCatalog(scope) {
@@ -22737,14 +22827,14 @@ async function openRecordingTools() {
 async function openRecording({ id: id2 } = {}) {
   const scope = catalogScope();
   await recordingIndex();
-  const row = (await desktopCache.job).rows.find((item) => item.id === id2);
+  const row = (await desktopCache?.job)?.rows.find((item) => item.id === id2);
   if (!row || scope !== catalogScope()) throw new Error("请刷新录音库");
   await openRecordingTools();
   if (scope !== catalogScope()) throw new Error("身份已变化");
   await openItem(id2, row);
   return { opened: ui.detail?.id === id2 && scope === catalogScope() };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, localPlayer, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -36180,19 +36270,34 @@ function bridgeExtras(workspace, updateTodo) {
     }
   };
 }
-function installDesktopBridge(page) {
-  if (page !== page.top || page.location.origin !== "https://haoduoyu.xyz" || page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== "function") return;
-  const snapshot = installDraftCapture(page);
+function installHostEvents(page) {
   const settings = () => {
     const button3 = page.document?.querySelector?.('[data-rl-action="desktop-settings"]');
     if (button3) button3.hidden = page.__haoduoyuRecordingSettings !== true;
   };
+  settings();
   page.addEventListener?.("haoduoyu-app-ready", settings);
   page.addEventListener?.("focus", settings);
   page.chrome.webview.addEventListener?.("message", (event) => {
-    if (event.data === "focus-changed") void refreshFocus();
+    if (event.data === "focus-changed") void refreshFocus(true);
     if (event.data === "recording-settings-ready") settings();
   });
+}
+function installDesktopBridge(page) {
+  if (page !== page.top || page.location.origin !== "https://haoduoyu.xyz" || page.haoduoyuDesktop) return;
+  if (page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== "function") {
+    const retry = () => {
+      if (page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== "function") return;
+      page.removeEventListener?.("haoduoyu-app-ready", retry);
+      page.removeEventListener?.("focus", retry);
+      installDesktopBridge(page);
+    };
+    page.addEventListener?.("haoduoyu-app-ready", retry);
+    page.addEventListener?.("focus", retry);
+    return;
+  }
+  const snapshot = installDraftCapture(page);
+  installHostEvents(page);
   let changedTimer;
   function changed4() {
     if (changedTimer) return;

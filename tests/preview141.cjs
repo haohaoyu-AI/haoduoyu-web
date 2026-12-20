@@ -84,12 +84,18 @@ const server=createServer((req,res)=>{
  await page.locator('.rl-after').waitFor();await shot('choice');
  await page.locator('[data-rl-action=kind-done]').click();
  await page.locator('.mobile-nav .library-link').click();
- await page.locator('.rl-classify').first().waitFor();await shot('pending');
+ await page.locator('.rl-classify').first().waitFor();await page.waitForTimeout(4800);await shot('pending');
  await page.locator('.rl-item').first().click();
  await page.locator('[data-rl-action=listen-local]').click();
  await page.getByText('暂停回听').waitFor();await shot('listen');
  await page.getByText('暂停回听').click();await page.getByText('继续回听').click();
  await page.getByText('暂停回听').waitFor();
+ await page.locator('.mobile-nav [data-nav=diary]').click();
+ await page.waitForTimeout(550);
+ await ctx.setOffline(true);await page.locator('[data-action=focus-open]:visible').first().click();
+ await page.locator('[data-action=focus-start]').click();await page.waitForTimeout(1200);await shot('local-focus');
+ await page.locator('[data-action=focus-pause]').click();await page.locator('[data-action=focus-resume]').click();
+ await ctx.setOffline(false);await page.locator('[data-action=focus-finish]').click();await page.locator('[data-action=focus-start]').waitFor();
  }catch(e){console.log(e.message);await shot('error').catch(()=>{});process.exitCode=1}
  await ctx.close();
  }
@@ -99,6 +105,9 @@ const server=createServer((req,res)=>{
  await desktop.locator('.sidebar [data-nav=diary]').first().click();
  await desktop.locator('[aria-label=打开日历]').click();
  await desktop.locator('.sidebar-record').waitFor();
+ await desktop.locator('[data-value=year]').click();
+ await desktop.locator('[data-dj=calendar][data-value="9"]').click();
+ await desktop.waitForTimeout(500);
  await desktop.screenshot({path:'shots/desktop-mouse.png'});
  }finally{await browser.close();server.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
