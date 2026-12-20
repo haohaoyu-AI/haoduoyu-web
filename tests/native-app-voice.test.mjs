@@ -966,3 +966,33 @@ for (const committed of [true,false]) test('原生 textOnly 跨日保留同一�
   assert.deepEqual(f.messages,[{type:'native-record',action:'ack',id:'cross'}]);
   assert.equal(f.disk.get('cross').saved,true);
 });
+
+test('原生短语音在回执信息无法落盘时不发 PUT，腾空间后保存遇到回执丢失，次日重开只重放原请求',async()=>{
+  const f=await voiceFixture(true);
+  f.run(`const writeNative=nativeRecordStorage;
+    let full=true;
+    nativeRecordStorage=async(method,value)=>{
+      if(full && method==='put' && value.date) throw new Error('QuotaExceededError');
+      return writeNative(method,value);
+    };
+    dailyNotesToday=()=> '2026-12-16';
+    recordings.set('quota',{id:'quota',textOnly:true,remote:true,owner:voiceOwner()});
+    saveRecordedNote=async(id,text,date)=>{
+      saved.push([id,text,date]);
+      if(saved.length===1) throw new Error('已写回执丢失');
+    };`);
+  await f.run("processNative('quota',{base64:'AQID'})");
+  await f.run("processNative('quota')");
+  assert.equal(f.saved.length,0);
+  assert.match(f.run("nativeFailures.get('quota')"),/腾出空间/);
+  assert.equal(f.disk.get('quota').blob.size,3);
+  assert.equal(f.messages.length,0);
+  await f.run("full=false;processNative('quota')");
+  assert.equal(f.disk.get('quota').date,'2026-12-16');
+  assert.equal(f.messages.length,0);
+  await f.run("recordings.clear();dailyNotesToday=()=> '2026-12-17';processNative('quota')");
+  assert.deepEqual(f.saved.map(row=>[...row]),Array(2).fill(['quota','合成测试','2026-12-16']));
+  assert.equal(f.uploads.length,1);
+  assert.deepEqual(f.messages,[{type:'native-record',action:'ack',id:'quota'}]);
+  assert.equal(f.disk.get('quota').saved,true);
+});

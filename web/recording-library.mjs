@@ -1307,7 +1307,7 @@ async function settleKind(c, fallback = '') {
   try {
     const done = await setPick(c.id, mode, [], [...(c.unsaved?.values() || [])], kept);
     if (!done) toast('没存上：这台设备上找不到这段录音了。', true);
-  } catch { toast('录音留在这台设备上了，下次打开再交给网站。', true); }
+  } catch { toast('未能保存选择，原声仍在，请腾出空间后到录音库重试。', true); }
   finally {
     keepingPicks.delete(c.id);
     settling.delete(c.id);
@@ -1323,9 +1323,9 @@ async function parkChoice(c) {
   if (!await unmarkChoice(c) || choice !== c) return;
   choice = null;
   document.getElementById('rl-sheet-layer')?.remove();
-  const parked = await setStage(c.id, 'hold').then(() => true, () => false);
+  const parked = await setStage(c.id, 'hold', c).then(() => true, () => false);
   releaseChoice(c);
-  toast(parked ? PARKED : '录音还在这台设备上，下次打开会再问一次。', !parked);
+  toast(parked ? PARKED : '未能确认归类状态，原声仍在，请到录音库核对。', !parked);
   void refresh(false);
 }
 /** 录音库里给「待归类」的定种类：只有日记、长录音；选了才登记、上传，原声都留着。别的页面正拿着这一条就先不动。 */
@@ -2239,7 +2239,7 @@ async function loginKeepTake(owner = '') {
 }
 async function loginOutboxRows() {
   const [current, previous] = await Promise.all([readOutbox(false),readOutbox(true)]);
-  return [...current,...previous.map(row => ({...row,[legacyQueue]:true}))];
+  return [...current,...readLegacyRows(previous)];
 }
 async function readOutbox(legacy) {
   const db = await outbox(legacy);
@@ -2594,6 +2594,92 @@ async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, note
 // 211 旧标签会自动给不认识的待归类分段定种类，还会归档短语音。新数据一律另存，绝不升级或迁移旧库。
 // 旧行在原库更新和确认。Symbol 随展开保留，IndexedDB 结构化克隆时不会写进数据。
 const legacyQueue = Symbol('211');
+// 211 对有一行无法核对归属的录音会整条跳过。只改原库收尾标记，将原归属和阶段一起写入保护信息。
+// 原声原位保留，不升级库，不跨库复制。只有新版在读出时还原归属，仍须通过整组账号核对。
+const legacyGuard = Symbol('protected in 211'), unsafeLegacy = new Map();
+const legacyWarning = '旧录音尚未安全隔离。请保持此页打开、关闭旧版页面，腾出空间后重新打开录音库。';
+function readLegacyRows(rows) {
+  const guards = new Map(rows.filter(row => row.finish && row.id === row.recordingId + ':finish' && row.guard212 && !row.owner)
+    .map(row => [row.recordingId,row.guard212]));
+  return rows.map(raw => {
+    const row = {...raw,[legacyQueue]:true}, guard = guards.get(row.recordingId);
+    if (!guard) return row;
+    row[legacyGuard] = guard;
+    if (row.finish) row.owner = guard.owner;
+    else if (row.pick && KIND_CHOICES.includes(guard.stage)) {
+      delete row.pick;
+      delete row.refused;
+      row.mode = guard.stage;
+      row.localOnly = true;
+    } else if (row.pick) row.pick = ['rec','ask','hold'].includes(guard.stage) ? guard.stage : 'incomplete';
+    return row;
+  });
+}
+function legacySizes(rows) {
+  const sorted = rows.slice().sort((a,b) => a.seq - b.seq);
+  if (!sorted.length || !sorted.every((row,i) => row.seq === i+1 && row.id === row.recordingId + ':' + row.seq &&
+    row.blob?.size && ['rec','ask','hold'].includes(row.pick))) return '';
+  return sorted.map(row => row.blob.size).join(',');
+}
+// 先拿录音锁，再在同一读写事务内检查每段和旧保护标记。只需写一个小标记，即使断电也不会改到一半。
+async function protectLegacy(id, stage, expected) {
+  if (!takeLocks.has(id)) throw new Error(legacyWarning);
+  const owner = voiceOwner(), db = await outbox(true);
+  try {
+    await new Promise((resolve,reject) => {
+      const tx = db.transaction('pending','readwrite'), store = tx.objectStore('pending');
+      const get = store.getAll(globalThis.IDBKeyRange?.bound(id + ':',id + ':\uffff'));
+      let valid = false, protectedNow = false;
+      get.onsuccess = () => {
+        const mine = get.result.filter(row => row.recordingId === id);
+        const finish = mine.find(row => row.id === id + ':finish'), guard = finish?.guard212;
+        if (!voiceCanSend(owner) || mine.some(row => row.drop || (row === finish
+          ? !row.finish || (guard ? guard.owner !== owner || row.owner : row.owner !== owner)
+          : row.finish || row.owner !== owner || !row.pick))) return;
+        if (guard && KIND_CHOICES.includes(guard.stage)) return;
+        const parts = mine.filter(row => !row.finish);
+        if (!parts.length) return;
+        const sizes = legacySizes(parts);
+        valid = Boolean(sizes && sizes === legacySizes(expected) && (!guard || sizes === guard.sizes));
+        const next = { ...finish, id:id + ':finish', recordingId:id, finish:true, localOnly:false,
+          guard212:{owner,stage:valid ? stage : 'incomplete',sizes:guard?.sizes ?? sizes} };
+        delete next.owner;
+        store.put(next);
+        protectedNow = true;
+      };
+      tx.oncomplete = () => valid ? resolve() : reject(Object.assign(new Error('旧录音分段无法核对，已保留原声，未归类。'),{protectedNow}));
+      tx.onabort = tx.onerror = () => reject(new Error(legacyWarning));
+    });
+  } finally { db.close(); }
+}
+async function recoverLegacy(id, parts) {
+  const asking = parts.some(row => row.pick === 'rec');
+  const stage = asking ? (pickCanAsk() ? 'ask' : 'rec') : 'hold';
+  try {
+    await protectLegacy(id,stage,parts);
+    unsafeLegacy.delete(id);
+  } catch (error) {
+    // 保护标记存不下时不能向用户承诺待归类，也不能主动交还给旧页。
+    if (error.protectedNow || parts.every(row => row[legacyGuard])) {
+      unsafeLegacy.delete(id);
+      toast(error.protectedNow ? error.message : '原声已隔离，未能更新状态，请腾出空间后重试。',true);
+      return false;
+    }
+    unsafeLegacy.set(id,parts[0].owner);
+    toast(legacyWarning,true);
+    return true;
+  }
+  if (stage !== 'ask') return false;
+  const durationMs = parts.reduce((sum,row) => sum + (row.durationMs || 0),0);
+  return askKind({id,[legacyQueue]:true,owner:parts[0].owner,durationMs,segments:parts.length,recovered:true});
+}
+async function retryLegacyProtection() {
+  for (const [id,owner] of unsafeLegacy) {
+    if (!voiceCanSend(owner)) continue;
+    const parts = await pickRows(id).catch(() => []);
+    if (parts.length && parts.every(row => row.pick && row[legacyQueue]) && !await recoverLegacy(id,parts)) unlockTake(id);
+  }
+}
 function outbox(legacy = false) {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(legacy ? 'haoduoyu-recording-outbox' : 'haoduoyu-recording-outbox-212', 1);
@@ -2607,7 +2693,9 @@ async function outboxPut(row) {
   try {
     await new Promise((resolve,reject) => {
       const tx = db.transaction('pending', 'readwrite');
-      tx.objectStore('pending').put(row);
+      const saved = {...row};
+      if (row.finish && row.guard212 && row[legacyQueue]) delete saved.owner;
+      tx.objectStore('pending').put(saved);
       tx.oncomplete = resolve;
       tx.onerror = tx.onabort = () => reject(tx.error);
     });
@@ -2694,8 +2782,10 @@ const settling = new Set();
 async function pickRows(recordingId) {
   return (await outboxAll()).filter(row => row.recordingId === recordingId && !row.finish);
 }
-async function setStage(recordingId, stage) {
-  for (const row of await pickRows(recordingId)) if (row.pick) await outboxPut({ ...row, pick: stage });
+async function setStage(recordingId, stage, source) {
+  const rows = await pickRows(recordingId);
+  if (source?.[legacyQueue] || rows[0]?.[legacyQueue]) return protectLegacy(recordingId,stage,rows);
+  for (const row of rows) if (row.pick) await outboxPut({ ...row, pick: stage });
 }
 const pickDefault = rows => rows.length === 1 && (rows[0].durationMs || 0) <= LIMITS.note ? 'note' : 'diary';
 /** 定了种类：每段改成这一种。随手记只有一段：55 秒以内先在这台设备上转字（快，转好的直接进碎碎念）。
@@ -2705,6 +2795,12 @@ async function setPick(recordingId, mode, labels = [], memory = [], onKept = () 
   for (const row of memory) byId.set(row.id, row);
   const rows = [...byId.values()].sort((a, b) => a.seq - b.seq);
   if (!rows.length) return ''; // 手机里、内存里都没有这一条的原声了（2026-12-17）：不写收尾，也不说存好了
+  if (rows[0][legacyQueue] && rows.every(row => row.pick)) {
+    if (!KIND_CHOICES.includes(mode) || unsafeLegacy.has(recordingId)) return '';
+    await protectLegacy(recordingId,mode,rows);
+    onKept(mode);
+    return mode;
+  }
   if (mode === 'note' && pickDefault(rows) !== 'note') mode = 'diary';
   // 先存：完整原声按选好的种类写回手机（写不进就留在内存待传队列里），再去等转字。等字的时候关掉页面也不丢。
   const kept = [];
@@ -2757,7 +2853,7 @@ async function storeHeld() {
 }
 // 选好种类到存好之间（keepingPicks）、还有声音只在内存里（heldRows）：关页面先问一句，屏幕上一直挂着「先别关」。
 const keepingPicks = new Set();
-const mustStay = () => Boolean(heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
+const mustStay = () => Boolean(unsafeLegacy.size || heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
 function paintHeldNotice() {
   try {
     let bar = document.getElementById('rl-held-notice');
@@ -2777,10 +2873,15 @@ async function resolvePicks(rows) {
   for (const row of rows) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
     waiting.set(row.recordingId, [...(waiting.get(row.recordingId) || []), row]);
   for (const [id, mine] of waiting) {
-    if (mine.every(row => row.pick === 'hold') && !rows.some(row => row.recordingId === id && !row.pick && !row.finish)) continue; // 待归类：等本人在录音库里选
-    if (mine.some(row => row.pick === 'rec') && !pickCanAsk()) continue; // 已经有一块面板开着：等它收起再问
+    if (mine.every(row => row.pick === 'incomplete')) continue;
+    if (mine.every(row => row.pick === 'hold' && (!row[legacyQueue] || row[legacyGuard])) &&
+      !rows.some(row => row.recordingId === id && !row.pick && !row.finish)) continue; // 待归类：等本人在录音库里选
+    if (mine.some(row => row.pick === 'rec') && !pickCanAsk() && (!mine[0][legacyQueue] || mine[0][legacyGuard])) continue; // 已经有一块面板开着：等它收起再问
     // 先拿这一条的锁（2026-12-17）：别的页面正在问、正在交的不碰；浏览器没有锁也不碰，留到下次打开。
-    if (!await claimTake(id)) continue;
+    if (!await claimTake(id)) {
+      if (mine[0][legacyQueue] && !mine[0][legacyGuard]) toast('旧录音正在别处处理或无法加锁，请关闭旧版后重试。',true);
+      continue;
+    }
     let asking = false;
     try { asking = await resolveOnePick(id); } catch { /* 这一条下次再来，别的照常 */ }
     finally { if (!asking) unlockTake(id); } // 只有问的面板开着时，锁交给面板：交完、删完才放
@@ -2792,6 +2893,7 @@ async function resolveOnePick(id) {
   const fresh = await pickRows(id);
   if (!fresh.some(row => row.pick) || choice?.id === id || settling.has(id)) return false;
   const chosen = fresh.find(row => !row.pick);
+  if (!chosen && fresh[0][legacyQueue]) return recoverLegacy(id,fresh);
   if (!chosen && fresh.some(row => row.pick === 'rec')) {
     if (!pickCanAsk()) return false;
     await setStage(id, 'ask');
@@ -2835,14 +2937,18 @@ async function localCards() {
     const known = byId.get(row.recordingId);
     if (known) { known.duration_ms += row.durationMs || 0; continue; }
     const sending = liveTakes.has(row.recordingId) || uploadProgress.has(row.recordingId);
-    const parked = Boolean(row.pick) && !sending && choice?.id !== row.recordingId && !settling.has(row.recordingId);
+    const unsafe = row.pick && row[legacyQueue] && (!row[legacyGuard] || row.pick === 'incomplete');
+    const parked = Boolean(row.pick) && !unsafe && !sending && choice?.id !== row.recordingId && !settling.has(row.recordingId);
     const waitText = row.textOnly && !row.noteId; // 按住说话没转成字的：原声只在这台设备暂存，转好、存进碎碎念就清掉
     byId.set(row.recordingId, {
       [legacyQueue]:row[legacyQueue], id: row.recordingId,
       mode: row.pick ? 'other' : row.mode || 'note', source: sourceNow(), title: row.title || (row.pick ? '录音' : ''),
       started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: row.businessDay || dailyNotesToday(),
       status: sending || row.pick ? 'transcribing' : 'failed',
-      status_label: parked ? '待归类 · 原声在这台设备上' : row.pick ? '录好了，正在选种类' : sending ? progressLabel(row.recordingId) || '正在上传'
+      status_label: row.pick === 'incomplete' ? '旧录音分段不完整，原声已保留，未归类'
+        : unsafe ? '旧录音未能确认隔离，请关闭旧版、腾出空间后重试'
+        : parked ? '待归类 · 原声在这台设备上'
+        : row.pick ? '录好了，正在选种类' : sending ? progressLabel(row.recordingId) || '正在上传'
         : row.snapshot ? '只有中断前的部分原声，可点重试转文字'
         : heldRows.has(row.id) && row.textOnly ? '原声未完整存入本机，请腾出空间后重试'
         : row.refused ? '网站没收：' + (row.refused.message || '原因不明') + '。原声在这台设备上，可点重试'
@@ -2926,6 +3032,7 @@ async function settleTextOnly(row, retry = '') {
 /** 这一轮要补传的：还没选种类的先定下来（问一次或按默认），再数每条有几段要传，好在卡片上画进度。 */
 async function rowsToSend(retry) {
   if (heldRows.size) await storeHeld();
+  await retryLegacyProtection();
   await retryDrops();
   let rows = await outboxReady().catch(() => []);
   if (rows.some(row => row.pick)) {
@@ -2949,6 +3056,18 @@ async function sendOutbox(retry = '') {
   // 网站限流说了要等：等到点再来，人点了重试的那一条除外。
   if (limitLeft() && !retry) { flushAgain(true, limitLeft()); return 0; }
   const rows = await rowsToSend(retry);
+  // 旧库已明确选好的保护记录也要拿锁后重读，防止两个新版页同时登记和上传。
+  const locked = new Set();
+  try {
+    for (const id of new Set(rows.filter(row => row[legacyGuard]).map(row => row.recordingId))) {
+      if (await claimTake(id)) locked.add(id);
+    }
+    const fresh = locked.size ? await outboxAll() : [];
+    const selected = fresh.filter(row => locked.has(row.recordingId) && KIND_CHOICES.includes(row[legacyGuard]?.stage));
+    return await sendRows(retry,[...rows.filter(row => !row[legacyGuard]),...selected],locked);
+  } finally { for (const id of locked) unlockTake(id); }
+}
+async function sendRows(retry,rows,locked) {
   let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
   // 同一轮里一个编号只登记一次；登记没成的，这条后面几段这一轮就不再试。
   const registered = new Map();
@@ -3008,7 +3127,8 @@ async function sendOutbox(retry = '') {
       await missed(error, row); /* 下次再传 */
     }
   }
-  const stored = await outboxReady().catch(() => []);
+  const stored = (await outboxReady().catch(() => [])).filter(row => !row[legacyGuard]);
+  if (locked.size) stored.push(...(await outboxAll()).filter(row => locked.has(row.recordingId) && KIND_CHOICES.includes(row[legacyGuard]?.stage)));
   const left = [...stored.filter(row => !heldRows.has(row.id)), ...heldRows.values()]; // 内存里还没传的段也算没传完，不拿残缺的收尾
   const pending = new Set(left.filter(row => !row.finish).map(row => row.recordingId));
   for (const row of left) {
@@ -3330,14 +3450,15 @@ async function desktopCatalog(scope) {
     } while (before && !seen.has(before) && seen.size < 2);
     partial = true;
   }
+  const budget = {remaining:2};
   const [,archive,local] = await Promise.all([
     readSite().catch(() => { partial = failed = true; }),
-    state.diaryPage ? archiveRows({}).catch(() => { partial = failed = true; return []; }) : [],
+    state.diaryPage ? archiveRows({},undefined,undefined,budget).catch(() => { partial = failed = true; return []; }) : [],
     localCards()
   ]);
   if (scope !== catalogScope()) throw new Error('身份已变化');
   for (const row of local) if (!site.has(row.id)) site.set(row.id,row);
-  return {rows:combineRecordings([...site.values()],archive), partial,failed};
+  return {rows:combineRecordings([...site.values()],archive), partial:partial || Boolean(budget.partial),failed};
 }
 export async function recordingIndex() {
   const scope = catalogScope();

@@ -151,3 +151,24 @@ test('桌面首次读摘要限制页数并标明不全，日记默认列表不�
   await app.run("prefetch({mode:'list',month:'2026-12'}, {aborted:false})");
   assert.equal(app.shared.loaded,undefined);
 });
+
+test('桌面首读非空归档到第二页即停，保留本机待传，完整目录和搜索仍可查到更早记录',async()=>{
+  const app=await page();
+  app.run(`shared.requests=[];
+    localCards=async()=>[{id:'offline',localOnly:true,pendingKind:true,title:'本机待传'}];
+    api=async path=>{
+      if(!path.includes('drive-archive'))return {days:[],more:false};
+      shared.requests.push(path);
+      const params=new URLSearchParams(path.split('?')[1]),offset=Number(params.get('offset'));
+      return {items:[{id:'drive'+offset,category:'02-长录音',source:'dedao',title:'归档'+offset}],next:offset<300?offset+100:null};
+    };`);
+  const initial=await app.run('recordingIndex()');
+  assert.equal(initial.partial,true);
+  assert.deepEqual(plain(initial.items).map(row=>row.id),['offline','archive:drive0','archive:drive100']);
+  await app.run('recordingIndex()');
+  assert.equal(app.shared.requests.length,2);
+  const complete=await app.run("archiveRows({q:'归档'})");
+  assert.equal(complete.length,4);
+  assert.equal(complete.at(-1).id,'archive:drive300');
+  assert.ok(app.shared.requests.slice(2).every(path=>new URLSearchParams(path.split('?')[1]).get('q')==='归档'));
+});

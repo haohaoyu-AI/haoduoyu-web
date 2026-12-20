@@ -1078,7 +1078,7 @@ function paintNativeUploads() {
 async function persistNative(row,source = row) {
   recordings.set(row.id, row);
   // Android retains its copy until ack even when browser storage is full.
-  await nativeRecordStorage('put', row,source).catch(() => {});
+  return nativeRecordStorage('put', row,source).then(() => true, () => false);
 }
 
 async function processNative(id, event, liveText, recover = false) {
@@ -1118,7 +1118,9 @@ async function processNative(id, event, liveText, recover = false) {
       await persistNative(row);
     }
     if (document.hidden || row.owner !== voiceOwner()) return;
-    if (!row.date) { row.date = dailyNotesToday(); await persistNative(row); }
+    // 先落盘原始请求，失败时 App 仍持有原声。上次写失败后即使内存已有日期，也要再写一次才允许 PUT。
+    row.date ||= dailyNotesToday();
+    if (!await persistNative(row)) throw new Error('重试信息没存好，原声仍在本机，请腾出空间后重试。');
     if (document.hidden || row.owner !== voiceOwner()) return;
     await verifiedVoiceHeaders(row.owner, apiNetwork);
     if (!voiceCanSend(row.owner) || !row.text.trim()) return;
