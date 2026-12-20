@@ -88,7 +88,7 @@ function bridgeExtras(workspace, updateTodo) {
   async function focusWrite(path, body) {
     const row = await api('/focus' + path, {method: 'POST', body});
     notifyFocusHost();
-    void refreshFocus();
+    void refreshFocus(true);
     return row;
   }
   const focusId = id => '/sessions/' + checkedId(id);

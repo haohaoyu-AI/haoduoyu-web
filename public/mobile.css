@@ -1066,3 +1066,6 @@ body:has(.rl-full) { overflow:hidden; }
 .rl-full-btns .rl-round > span { width:70px; height:70px; background:#f5713a; outline:1px solid #f5713a66; outline-offset:5px; color:white; }
 .rl-full-btns .btn { font-size:17px; }
 .rl-full-btns .rl-full-done { font-weight:700; }
+.sidebar-record { cursor:pointer; font:inherit; border:1px solid var(--line); background:var(--surface); }
+.sidebar-record.is-recording { color:var(--site-accent); font-variant-numeric:tabular-nums; }
+[data-rl-action="desktop-settings"][hidden] { display:none; }

@@ -87,14 +87,17 @@ test('手机宽度：说话按钮待在底部那一条的左边，编辑框开�
   assert.match(f.button.innerHTML, /app-voice-label">按住说话 · 轻点打字</);
 });
 
-test('电脑宽度的 App：没有那一条，按钮照旧待在编辑框那一行，点一下照旧开录', async () => {
+test('电脑宽度的 App：没有那一条，按钮照旧待在编辑框那一行，轻点打字、长按开麦', async () => {
   const f = await fixture({ phone: false });
   assert.equal(f.button.parentNode, f.body);
   f.run('dockVoiceButton(row)');
   assert.equal(f.button.parentNode, f.row);
-  f.run(press.replace('HELD', '120') + `voiceOnUp({ pointerId: 7, type: 'pointerup' })`);
-  assert.equal(f.run('voiceSession.tap'), true, '点一下进入点按录音');
-  assert.deepEqual(f.calls, []);
+  const k = barPressKit(f);
+  k.down(); k.up(); k.click({detail:1}); k.after(400);
+  assert.equal(k.mic(),0);
+  assert.deepEqual(f.calls,['写一条']);
+  k.down(); k.after(400);
+  assert.equal(k.mic(),1);
 });
 
 // 独审第 1 条：轻点绝不碰麦克风。这里走按钮上真的那几个监听，计时器由测试自己拨。

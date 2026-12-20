@@ -1027,8 +1027,8 @@ function transcriptionHint(duration) {
 // 关闭只收起提示。持久化副本留到文字保存成功，旧版 dismissed 也不能冒充保存回执。
 const hiddenNative = new Set();
 function retryNative(row) {
-  if (row.owner !== voiceOwner() || nativeBusy.has(row.id) || row.requesting) return;
-  if (!row.remote) { void processNative(row.id); return; }
+  if (row.owner !== voiceOwner() || nativeBusy.has(row.id) || row.requesting || recordings.get(row.id)?.saved) return;
+  if (!row.remote || !window.__haoduoyuTextPending?.includes(row.id)) { void processNative(row.id); return; }
   row.requesting = true;
   sendNativeRecord(row.id, 'retry');
   setTimeout(() => { row.requesting = false; }, 5000);
@@ -1088,6 +1088,7 @@ async function processNative(id, event, liveText, recover = false) {
     delete row.awaitingAudio;
     delete row.requesting;
     if (row.dismissed && !row.remote) return;
+    if (row.textOnly && !row.remote && event && row.blob && nativeFailures.has(id)) return;
     if (row.saved) { sendNativeRecord(id, 'ack'); return; }
     if (!row.blob && typeof event?.base64 === 'string') {
       const decoded = atob(event.base64), bytes = new Uint8Array(decoded.length);
@@ -1100,7 +1101,10 @@ async function processNative(id, event, liveText, recover = false) {
         if (row.text) await persistNative(row);
       }
     }
-    if (!row.blob || document.hidden || !voiceCanSend(row.owner)) return;
+    if (!row.blob || document.hidden || !voiceCanSend(row.owner)) {
+      if (row.remote || row.blob) nativeFailures.set(id, '原声暂存在本机，可以重试。');
+      return;
+    }
     nativeFailures.delete(id);
     paintNativeUploads();
     if (!row.text) {
@@ -1157,7 +1161,8 @@ async function resumeNative() {
   for (const row of [...recordings.values()]) {
     if (row.owner !== owner || nativeBusy.has(row.id)) continue;
     if (row.remote) {
-      if (!pending.has(row.id) && !row.blob) { recordings.delete(row.id); nativeFailures.delete(row.id); }
+      if (!pending.has(row.id) && !row.blob && !row.awaitingAudio && row.id !== voiceSession?.nativeId) {
+        recordings.delete(row.id); nativeFailures.delete(row.id); }
       continue;
     }
     if (row.blob && !row.textOnly) await processNative(row.id, undefined, undefined, true);

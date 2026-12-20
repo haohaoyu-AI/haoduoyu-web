@@ -1065,7 +1065,7 @@ test('最近删除没读出来时给重试，不说成空的；重试读到了�
 
 test('按住说话的原声归档中切换账号，不展示或补传给新账号', async () => {
   const app = await client();
-  await app.run(`init_recording_library(); state.recordingLibrary = true; refresh = async () => {};
+  await app.run(`init_recording_library(); VOICE_TEXT_ONLY = false; state.recordingLibrary = true; refresh = async () => {};
     const sendBeforeSwitch = api;
     apiNetwork = async () => ({id:'note', text:'合成终稿', deleted:false});
     api = async () => { state.me.id = 'other'; };
@@ -1117,7 +1117,7 @@ test('没出字幕又断网，再点一下后原声留在本机；联网后只�
     const reopened = await voiceClient(store);
     reopened.shared.offline = false;
     await reopened.run('Promise.all([flushOutbox(), flushOutbox()])');
-    assert.deepEqual(reopened.paths(), ['POST /api/v1/speech/transcribe', 'PUT /note-entries/ID']);
+    assert.deepEqual(reopened.paths().filter(path => !path.startsWith('GET ')), ['POST /api/v1/speech/transcribe', 'PUT /note-entries/ID']);
     assert.equal(reopened.shared.calls[1].path, '/note-entries/'+row.recordingId);
     assert.equal(reopened.shared.calls[0].bytes, '原声');
     assert.equal(store.rows.size, 0);
@@ -1136,7 +1136,7 @@ test('等转写时页面还在处理，不抢着补传；被关掉后重开再�
   const reopened = await voiceClient(waiting);
   reopened.shared.offline = false;
   await reopened.run('flushOutbox()');
-  assert.deepEqual(reopened.paths(), ['POST /api/v1/speech/transcribe', 'PUT /note-entries/ID']);
+  assert.deepEqual(reopened.paths().filter(path => !path.startsWith('GET ')), ['POST /api/v1/speech/transcribe', 'PUT /note-entries/ID']);
   assert.equal(waiting.rows.size, 0);
 });
 
@@ -1164,7 +1164,7 @@ test('录满 10 分钟自动停，定时器晚了也按 10 分钟上报；到点
   app.shared.saved = [];
   app.run(`saveVoiceNote = async (text, held) => {
       shared.saved.push(held.durationMs);
-      await recordingLibraryHooks().archiveHeld({ ...held, text, noteId: 'note-1' });
+      await recordingLibraryHooks().archiveHeld({ ...held, text, noteId: held.id });
       return 'saved';
     };
     voiceSession.recorder = { state: 'inactive', mimeType: 'audio/webm' };
