@@ -2597,12 +2597,16 @@ const legacyQueue = Symbol('211');
 // 211 对有一行无法核对归属的录音会整条跳过。只改原库收尾标记，将原归属和阶段一起写入保护信息。
 // 原声原位保留，不升级库，不跨库复制。只有新版在读出时还原归属，仍须通过整组账号核对。
 const legacyGuard = Symbol('protected in 211'), unsafeLegacy = new Map();
-const legacyWarning = '旧录音尚未安全隔离。请保持此页打开、关闭旧版页面，腾出空间后重新打开录音库。';
+const legacyWarning = '旧录音尚未安全隔离，关掉此页可能被旧版自动上传。请保持此页打开，先关闭旧版，再腾出空间重试。';
+// 账号总是 JSON 数组的序列化文本。空间紧张时改用一个字符隔离，省去收尾行冗余的 localOnly:false。
+// 该状态仅阻止旧版接管，不代表已核实完整性或完成归类。下次仍要拿锁并写入完整标记。
+const compactOwner = row => row?.finish && typeof row.owner === 'string' && row.owner.startsWith('![') ? row.owner.slice(1) : '';
 function readLegacyRows(rows) {
   const guards = new Map(rows.filter(row => row.finish && row.id === row.recordingId + ':finish' && row.guard212 && !row.owner)
     .map(row => [row.recordingId,row.guard212]));
   return rows.map(raw => {
     const row = {...raw,[legacyQueue]:true}, guard = guards.get(row.recordingId);
+    if (compactOwner(raw)) row.owner = compactOwner(raw);
     if (!guard) return row;
     row[legacyGuard] = guard;
     if (row.finish) row.owner = guard.owner;
@@ -2622,7 +2626,7 @@ function legacySizes(rows) {
   return sorted.map(row => row.blob.size).join(',');
 }
 // 先拿录音锁，再在同一读写事务内检查每段和旧保护标记。只需写一个小标记，即使断电也不会改到一半。
-async function protectLegacy(id, stage, expected) {
+async function protectLegacy(id, stage, expected, compact = false) {
   if (!takeLocks.has(id)) throw new Error(legacyWarning);
   const owner = voiceOwner(), db = await outbox(true);
   try {
@@ -2634,11 +2638,20 @@ async function protectLegacy(id, stage, expected) {
         const mine = get.result.filter(row => row.recordingId === id);
         const finish = mine.find(row => row.id === id + ':finish'), guard = finish?.guard212;
         if (!voiceCanSend(owner) || mine.some(row => row.drop || (row === finish
-          ? !row.finish || (guard ? guard.owner !== owner || row.owner : row.owner !== owner)
+          ? !row.finish || (guard ? guard.owner !== owner || row.owner : (compactOwner(row) || row.owner) !== owner)
           : row.finish || row.owner !== owner || !row.pick))) return;
         if (guard && KIND_CHOICES.includes(guard.stage)) return;
         const parts = mine.filter(row => !row.finish);
         if (!parts.length) return;
+        if (compact && !guard) {
+          if (!compactOwner(finish)) {
+            const minimal = {...finish,id:id + ':finish',recordingId:id,finish:true,owner:'!' + owner};
+            if (minimal.localOnly === false) delete minimal.localOnly;
+            store.put(minimal);
+          }
+          valid = true;
+          return;
+        }
         const sizes = legacySizes(parts);
         valid = Boolean(sizes && sizes === legacySizes(expected) && (!guard || sizes === guard.sizes));
         const next = { ...finish, id:id + ':finish', recordingId:id, finish:true, localOnly:false,
@@ -2665,10 +2678,16 @@ async function recoverLegacy(id, parts) {
       toast(error.protectedNow ? error.message : '原声已隔离，未能更新状态，请腾出空间后重试。',true);
       return false;
     }
+    try {
+      await protectLegacy(id,stage,parts,true);
+      unsafeLegacy.delete(id);
+      toast('已阻止旧版接管，未能保存归类状态，请腾出空间后重试。',true);
+      return false;
+    } catch { /* 本机连最小标记也写不下，保留当前页的锁和常驻提醒。 */ }
     unsafeLegacy.set(id,parts[0].owner);
     toast(legacyWarning,true);
     return true;
-  }
+  } finally { paintHeldNotice(); }
   if (stage !== 'ask') return false;
   const durationMs = parts.reduce((sum,row) => sum + (row.durationMs || 0),0);
   return askKind({id,[legacyQueue]:true,owner:parts[0].owner,durationMs,segments:parts.length,recovered:true});
@@ -2857,13 +2876,14 @@ const mustStay = () => Boolean(unsafeLegacy.size || heldRows.size || keepingPick
 function paintHeldNotice() {
   try {
     let bar = document.getElementById('rl-held-notice');
-    if (!heldRows.size) { bar?.remove(); return; }
+    const risk = [...unsafeLegacy.values()].includes(voiceOwner());
+    if (!heldRows.size && !risk) { bar?.remove(); return; }
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'rl-held-notice'; bar.className = 'rl-held-notice'; bar.setAttribute('role', 'alert');
-      bar.textContent = '本机空间不足，原声还没完整存好。请保持页面打开，腾出空间后再重试。';
       document.body.append(bar);
     }
+    bar.textContent = risk ? legacyWarning : '本机空间不足，原声还没完整存好。请保持页面打开，腾出空间后再重试。';
   } catch { /* 没有页面（测试、后台）就不画 */ }
 }
 /** 补传时碰上还没选种类的：录到一半被收掉的，问一次；问着的时候页面没了的，放进待归类；待归类的不碰；
