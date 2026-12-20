@@ -1,3 +1,4 @@
+import {calendarGrid} from './diary-calendar.mjs';
 import {api} from './core/api.mjs';
 import {$, e, icon} from './core/dom.mjs';
 import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
@@ -10,7 +11,7 @@ import {openModal, closeModal} from './ui/modal.mjs';
 import {toast} from './ui/toast.mjs';
 import {dayData, diaryList as siteSearch, inputPath, shiftDate, todayCopy, todayHit, reviewDiaryVoice} from './diary-data.mjs';
 import {archiveAllowed, bookEra, checkBook, checkVoiceDays, currentBook, hasVoiceDay, loadTexts, openBook, openTexts, openVoiceDays, rowsOfDay, rowsOfMonth,
-  searchBook, rowsOfYear, undatedRows, voiceDayList, withText, withVoiceOnlyDays} from './diary-book.mjs';
+  searchBook, undatedRows, voiceDayList, withText, withVoiceOnlyDays} from './diary-book.mjs';
 import {localCopies, localFirst} from './core/local-first.mjs';
 import {announceSlow,audioPosition,audioSource,canPlay,learnDuration,recordingMessage} from './drive-recordings.mjs';
 import {previewMs,wireSeek} from './audio-seek.mjs';
@@ -226,6 +227,15 @@ function drawView(view) {
   const slot = $('.dj-order', view.root);
   if (slot.innerHTML !== order) slot.innerHTML = order;
   if (view.titling) $('.dj-title-in', view.results)?.focus();
+  if (view.calendar && view.calendar.book !== currentBook()) renderCalendar(view);
+  if (view.jump && view.mode === 'list') {
+    const node = view.results.querySelector(`[data-dj="day"][data-date="${view.jump}"]`);
+    if (node) {
+      node.classList.add('dj-picked');
+      if (!view.jumped) node.scrollIntoView({block:'center',behavior:'instant'});
+      view.jumped = true;
+    }
+  }
   view.seen();
   if (view.id && data.entries?.length > 1 && !data.entries.some(item => item.waiting)) {
     const target = [...view.results.querySelectorAll('[data-entry]')].find(node => node.dataset.entry === view.id);
@@ -396,15 +406,9 @@ async function readView(view,signal,{append,force}) {
   drawView(view);
   if (view.mode !== 'search') void prefetch(view,signal);
 }
-// 趁空把接下来多半会点开的正文先取回来：列表时取这个月所在的一年，翻到某天时取当月和相邻那天所在的月。每篇只取一次。
+// 列表和日历只读当前列表所需正文；点进某天才预读相邻日期。
 async function prefetch(view,signal) {
-  if (view.mode === 'list') {
-    if (!/^\d{4}-\d{2}$/.test(view.month)) return;
-    const rows = rowsOfYear(view.month.slice(0,4));
-    try { for (let i = 0; i < rows.length && !signal.aborted; i += 100) await loadTexts(rows.slice(i,i + 100)); }
-    catch { /* 没取到就等点开时再取。 */ }
-    return;
-  }
+  if (view.mode === 'list') return;
   const {date} = view;
   if (!date) return;
   const months = new Set([date, shiftDate(date,-1), shiftDate(date,1)].map(day => day.slice(0,7)));
@@ -454,7 +458,7 @@ function showDay(view, date, id='', options) {
 function showList(view, month, {restore = false} = {}) {
   const today = dailyNotesToday();
   if (today !== view.today) { view.todayData = null; view.today = today; }
-  if (month) view.month = month;
+  if (month) { view.month = month; view.jump = ''; }
   view.restore = restore ? view.listScroll ?? null : null;
   view.keepLimit = restore;
   Object.assign(view,{mode:'list', date:'', id:''});
@@ -682,6 +686,38 @@ function markWheel(wheel) {
   }
   if (wheel.dataset.wheel === 'year') wheel.parentElement.classList.toggle('is-undated', on?.dataset.value === '没日期');
 }
+function renderCalendar(view) {
+  const c = view.calendar, sheet = $('.dj-sheet',view.root);
+  c.book = currentBook();
+  sheet.innerHTML = calendarGrid(c.book?.rows,c.month,c.year,view.today,view.jump);
+  sheet.hidden = false;
+  document.body.classList.add('dj-picking');
+  const buttons = [...sheet.querySelectorAll('button')];
+  (buttons.find(b => b.dataset.value === c.focus) || buttons[0]).focus({preventScroll:true});
+}
+function calendarAction(view,value) {
+  if (!value) {
+    view.calendar = {month:/^\d{4}-\d{2}$/.test(view.month) ? view.month : view.today.slice(0,7), year:false};
+  } else if (!view.calendar) return;
+  const c = view.calendar;
+  c.focus = value;
+  if (value === 'year' || value === 'month') c.year = value === 'year';
+  else if (value === 'prev' || value === 'next') {
+    const d = new Date(c.month+'-01T00:00:00Z');
+    d.setUTCMonth(d.getUTCMonth() + (value === 'prev' ? -1 : 1)*(c.year ? 12 : 1));
+    if (d.getUTCFullYear() >= 1000 && d.getUTCFullYear() <= 9999) c.month = d.toISOString().slice(0,7);
+  } else if (value && validDailyNotesDate(value)) {
+    closePicker(view);
+    view.month = value.slice(0,7);
+    view.jump = value;
+    view.jumped = false;
+    return showList(view);
+  } else if (value && Number(value) >= 1 && Number(value) <= 12) {
+    c.month = c.month.slice(0,5) + value.padStart(2,'0');
+    c.year = false;
+  }
+  renderCalendar(view);
+}
 function openPicker(view) {
   const sheet = $('.dj-sheet', view.root), last = Number(view.today.slice(0,4));
   const years = Array.from({length:last - FIRST_YEAR + 1}, (_,i) => String(last - i));
@@ -716,17 +752,17 @@ function closePicker(view) {
   sheet.hidden = true;
   sheet.innerHTML = '';
   document.body.classList.remove('dj-picking');
-  $('[data-dj="pick"]', view.root)?.focus({preventScroll:true});
+  const trigger = view.calendar ? 'calendar' : 'pick';
+  view.calendar = null;
+  $(`[data-dj="${trigger}"]`, view.root)?.focus({preventScroll:true});
 }
-// 滚轮一停就先把那个月、再把那一年的正文取回来，点「确认」时多半已经在手机里了。每篇只取一次。
+// 滚轮一停只预读选中的月，点「确认」时多半已经在手机里了。每篇只取一次。
 async function warmPicked(view) {
   const month = pickedMonth(view);
   if (!/^\d{4}-\d{2}$/.test(month) || view.warm === month) return;
   view.warm = month;
-  const rest = rowsOfYear(month.slice(0,4)).filter(row => !row.date.startsWith(month));
   try {
     await loadTexts(rowsOfMonth(month));
-    for (let i = 0; i < rest.length && view.warm === month; i += 100) await loadTexts(rest.slice(i,i + 100));
   } catch { /* 没取到就等点开时再取。 */ }
 }
 function pickedMonth(view) {
@@ -789,7 +825,7 @@ async function editVoice(view, voice) {
 
 // 说日记是新录一条，不改旧的，马上开录。
 // 要动手改的，先等这次读到网站最新的再打开，免得在旧版本上改。没连上就用手机里存的，保存时网站会按版本核对。
-const readOnlyActions = ['day','back','play','more','retry','order','pick','unpick','pickok','allmonths','find','cancel','seg','daymenu','weekly'];
+const readOnlyActions = ['calendar','day','back','play','more','retry','order','pick','unpick','pickok','allmonths','find','cancel','seg','daymenu','weekly'];
 async function latestDay(view) {
   const {date} = view;
   const hint = setTimeout(() => toast(runtime.booting ? '正在连接网站，连上就打开' : '正在读最新的内容，马上打开'),400);
@@ -813,6 +849,7 @@ async function diaryAction(view,target,event) {
     const known = weeklyBetween(target.dataset.week,target.dataset.week)[0];
     return known ? openWeekly(known.week,known) : undefined;
   }
+  if (dj === 'calendar') return calendarAction(view,value);
   if (dj === 'pick') return openPicker(view);
   if (dj === 'unpick') return closePicker(view);
   if (dj === 'pickok' || dj === 'allmonths') {

@@ -87,14 +87,17 @@ test('手机宽度：说话按钮待在底部那一条的左边，编辑框开�
   assert.match(f.button.innerHTML, /app-voice-label">按住说话 · 轻点打字</);
 });
 
-test('电脑宽度的 App：没有那一条，按钮照旧待在编辑框那一行，点一下照旧开录', async () => {
+test('电脑宽度的 App：没有那一条，按钮照旧待在编辑框那一行，轻点打字、长按开麦', async () => {
   const f = await fixture({ phone: false });
   assert.equal(f.button.parentNode, f.body);
   f.run('dockVoiceButton(row)');
   assert.equal(f.button.parentNode, f.row);
-  f.run(press.replace('HELD', '120') + `voiceOnUp({ pointerId: 7, type: 'pointerup' })`);
-  assert.equal(f.run('voiceSession.tap'), true, '点一下进入点按录音');
-  assert.deepEqual(f.calls, []);
+  const k = barPressKit(f);
+  k.down(); k.up(); k.click({detail:1}); k.after(400);
+  assert.equal(k.mic(),0);
+  assert.deepEqual(f.calls,['写一条']);
+  k.down(); k.after(400);
+  assert.equal(k.mic(),1);
 });
 
 // 独审第 1 条：轻点绝不碰麦克风。这里走按钮上真的那几个监听，计时器由测试自己拨。
@@ -279,7 +282,7 @@ test('上一条的成功提示：手机录音面板一打开就撤掉；面板�
     saveVoiceNote = async (text, held, expected, warning, into) => { into.id = 'note-1'; return result; };
     var result = 'saved';
     init_recording_library(); state.recordingLibrary = true; loadSheetLabels = async () => {};
-    settleKind = async () => { choice = null; document.getElementById('rl-sheet-layer')?.remove(); };
+    stashChoice = async () => { choice = null; document.getElementById('rl-sheet-layer')?.remove(); };
     var openPanel = () => askKind({ id: 'r1', durationMs: 5000, segments: 1 });
     document.querySelector = selector => selector === '#rl-sheet-layer .rl-entry' && document.body.children.some(node =>
       node.id === 'rl-sheet-layer' && node.isConnected && /rl-entry/.test(node.innerHTML)) ? {} : null;`);
@@ -372,48 +375,25 @@ const choiceKit = `init_recording_library(); state.recordingLibrary = true; stat
   var settled = []; setPick = async (id, mode, labels, memory, onKept) => { settled.push([id, mode, labels]); onKept(mode); return mode; };
   toast = message => calls.push(['提示', message]); refresh = async () => {}; var sheet = () => document.getElementById('rl-sheet-layer');`;
 
-test('录完再选的面板：三种一排，10 分钟以内一段的默认随手记、能贴标签；超过的随手记灰掉、默认日记', async () => {
+test('结束只有日记和长录音，默认待归类，任何时长都不自动交', async () => {
   const f = await fixture();
   f.run(choiceKit + `askKind({ id: 'r1', durationMs: 84000, segments: 1 });`);
   let html = f.run('sheet().innerHTML');
-  for (const mode of ['note', 'diary', 'long']) assert.match(html, new RegExp(`data-rl-action="kind" data-mode="${mode}"`));
-  assert.match(html, /录好了 · 1分24秒/);
-  assert.match(html, /不选也行，默认进今天的碎碎念/);
-  assert.match(html, /rl-kind is-on" data-rl-action="kind" data-mode="note"/);
-  assert.match(html, /data-rl-action="pick-label" data-label="读书"/, '随手记能贴标签');
-  assert.match(html, /15 秒后自己收起/);
-  f.run(`toggleSheetLabel('读书'); chooseKind('diary')`);
-  html = f.run('sheet().innerHTML');
-  assert.match(html, /rl-kind is-on" data-rl-action="kind" data-mode="diary"/);
-  assert.doesNotMatch(html, /pick-label/, '日记、长录音不出标签');
-  f.run(`chooseKind('note')`);
-  assert.match(f.run('sheet().innerHTML'), /data-label="读书" aria-pressed="true"/, '换回随手记，先点的标签还在');
-  await f.run('settleKind(choice)');
-  assert.deepEqual(plain(f.run('settled')), [['r1', 'note', ['读书']]]);
-  assert.equal(f.run('sheet()'), null, '交出去面板就收起');
-  assert.deepEqual(plain(f.calls.at(-1)), ['提示', '录音存好了，字稍后进今天的碎碎念。']);
-
-  for (const [durationMs, segments, why] of [[12 * 60 * 1000, 2, '超过 10 分钟'], [9 * 60 * 1000, 2, '中途断过一下']]) {
-    f.run(`settled.length = 0; askKind({ id: 'r2', durationMs: ${durationMs}, segments: ${segments} })`);
-    html = f.run('sheet().innerHTML');
-    assert.match(html, /data-mode="note" aria-pressed="false" disabled/, '超过 10 分钟、或分成了几段：随手记那格灰掉');
-    assert.match(html, new RegExp(why), '灰掉的原因照实说：太长，还是中途断过分成了几段');
-    assert.match(html, /默认进当天的日记/);
-    assert.match(html, /rl-kind is-on" data-rl-action="kind" data-mode="diary"/);
-    f.run(`chooseKind('note')`);
-    assert.match(f.run('sheet().innerHTML'), /rl-kind is-on" data-rl-action="kind" data-mode="diary"/, '灰掉的点了也不算');
-    f.run('closeSheet()');
-    await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(plain(f.run('settled')), [['r2', 'diary', []]], '直接关掉：按默认交出去，不丢');
-  }
+  for (const mode of ['diary','long']) assert.ok(html.includes('data-mode="'+mode+'"'));
+  assert.doesNotMatch(html,/随手记|15 秒|pick-label/);
+  assert.match(html,/先放待归类/);
+  f.run("chooseKind('long')");
+  assert.match(f.run('sheet().innerHTML'),/存为长录音/);
+  f.run("chooseKind('long')");
+  assert.equal(f.run('choice.mode'),'');
 });
 
-test('录完再选：点种类、点标签、点完成都在这块面板上；面板开着不能再开一条；底栏点一次开录', async () => {
+test('录完再选：点种类、点完成都在这块面板上；面板开着不能再开一条；底栏点一次开录', async () => {
   const f = await fixture();
   f.run(choiceKit + `askKind({ id: 'r1', durationMs: 30000, segments: 1, recovered: true });`);
   assert.match(f.run('sheet().innerHTML'), /上次录到一半的还在 · 30秒/, '重开后找回的那条也问一次');
   const click = (action, data = {}) => f.run(`choiceAction(${JSON.stringify(action)}, { dataset: ${JSON.stringify(data)} })`);
-  assert.equal(click('pick-label', { label: '工作' }), true);
+  assert.equal(click('pick-label', { label: '工作' }), false);
   assert.equal(click('kind', { mode: 'long' }), true);
   assert.equal(click('kind', { mode: 'note' }), true);
   assert.equal(f.run('askKind({ id: "r9", durationMs: 1000, segments: 1 })'), false, '一次只问一条');
@@ -421,7 +401,7 @@ test('录完再选：点种类、点标签、点完成都在这块面板上；�
   assert.equal(f.calls.includes('开录'), false, '还在选的时候「录音」钮不开新的一条');
   assert.equal(click('kind-done'), true);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(plain(f.run('settled')), [['r1', 'note', ['工作']]]);
+  assert.deepEqual(plain(f.run('settled')), [['r1', 'long', []]]);
   assert.equal(click('kind-done'), false, '交出去以后再点不算');
   f.run('toggleNavRecording()');
   assert.equal(f.calls.at(-1), '开录');
@@ -450,7 +430,7 @@ test('录完再选的面板：「完成」左边有垃圾桶，点了先问「�
     askKind({ id: 'r1', durationMs: 84000, segments: 1 });`);
   const click = (action, data = {}) => f.run(`choiceAction(${JSON.stringify(action)}, { dataset: ${JSON.stringify(data)} })`);
   let html = f.run('sheet().innerHTML');
-  assert.match(html, /<div class="rl-after-acts"><button type="button" class="rl-drop-btn" data-rl-action="kind-drop" aria-label="不要这段"[^>]*>[\s\S]*<svg[\s\S]*data-rl-action="kind-done">完成<\/button><\/div>/,
+  assert.match(html, /<div class="rl-after-acts"><button type="button" class="rl-drop-btn" data-rl-action="kind-drop" aria-label="不要这段"[^>]*>[\s\S]*<svg[\s\S]*data-rl-action="kind-done">先放待归类<\/button><\/div>/,
     '垃圾桶是个符号钮，排在「完成」左边');
   assert.doesNotMatch(html, /不要这段？/, '没点之前不问');
   assert.equal(click('kind-drop'), true);
@@ -464,13 +444,13 @@ test('录完再选的面板：「完成」左边有垃圾桶，点了先问「�
     /\.rl-after\.is-asking \.rl-take-count i::before \{ animation-play-state:paused; \}/);
   click('kind', { mode: 'diary' });
   click('pick-label', { label: '读书' });
-  assert.equal(f.run('choice.mode'), 'note', '问着的时候下面那块点不到');
+  assert.equal(f.run('choice.mode'), '', '问着的时候下面那块点不到');
   assert.equal(f.run('choice.labels.size'), 0);
   assert.equal(click('drop-no'), true);
   html = f.run('sheet().innerHTML');
   assert.doesNotMatch(html, /不要这段？/, '取消：回到选种类');
   assert.match(html, /class="rl-sheet rl-entry rl-after"/, '倒数条重新走');
-  assert.match(html, /rl-kind is-on" data-rl-action="kind" data-mode="note"/);
+  assert.match(html, /先放待归类/);
   click('kind-drop');
   assert.equal(click('drop-yes'), true);
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
@@ -481,9 +461,10 @@ test('录完再选的面板：「完成」左边有垃圾桶，点了先问「�
   assert.deepEqual(plain(f.calls.at(-1)), ['提示', '录音已删掉。']);
   assert.equal(click('drop-yes'), false, '删完再点不算');
   f.run(`askKind({ id: 'r2', durationMs: 5000, segments: 1 })`);
+  click('kind',{mode:'diary'});
   assert.equal(click('kind-done'), true);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(plain(f.run('settled')), [['r2', 'note', []]], '「完成」还是一下就交');
+  assert.deepEqual(plain(f.run('settled')), [['r2', 'diary', []]], '「完成」还是一下就交');
 });
 
 test('普通网页和 Windows 不开录，安卓 App、安装到主屏的手机独占中央录音位', async () => {
