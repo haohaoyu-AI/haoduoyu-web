@@ -861,7 +861,18 @@ export const privateReadsRelease=Object.freeze({
   uploadedVersion:'1918ef86-02df-47e0-a91b-1432d09f58fd',
   bytes:4585173,sha256:'10e2ce694f97ff42b2c5b80cc6c50e605273d5b42b4d7e92a7e4abe2e9e8b6f6',
   label:'production-private-reads-427'});
-const acceptedRelease=commit=>commit===privateReadsRelease.commit?privateReadsRelease:
+// PR #460: reviewed private diary section; require exact pull-request Foundation
+// CI in addition to the remote tree and rebuilt Worker. Blank candidate = upload only.
+export const heartDialogueRelease=Object.freeze({
+  commit:'b18c5c9181606361bc5f22dc2c6bee20aff9020b',
+  tree:'9964f193e930de576270a55b34046c5ae8ed9e9e',
+  baseline:'86271272-36db-4006-b7ad-3521b1b1c878',
+  ci:50623793507,
+  bytes:4847330,sha256:'973201e6bfb0e0455e05e1cf6aabd12928c3ad68c1fa6dcb30b9f303ea150723',
+  uploadedVersion:null,migrationAttestation:null,
+  label:'production-heart-dialogue-460'});
+const acceptedRelease=commit=>commit===heartDialogueRelease.commit?heartDialogueRelease:
+  commit===privateReadsRelease.commit?privateReadsRelease:
   commit===recordingLibraryRelease.commit?recordingLibraryRelease:
   commit===pwaFeedbackRelease.commit?pwaFeedbackRelease:
   commit===pwaTouchRelease.commit?pwaTouchRelease:
@@ -995,6 +1006,9 @@ export function validateRequest(env) {
     deny('The exact production rollback baseline must be pinned before this release can run.');
   if(release.baseline&&env.EXPECTED_CURRENT_VERSION!==release.baseline)
     deny('The production restore requires its exact independently verified baseline version.');
+  if(release===heartDialogueRelease&&release.uploadedVersion&&
+    !/^[0-9a-f]{64}$/.test(release.migrationAttestation||''))
+    deny('The reviewed D1 backup, migration, and schema verification receipt must be registered before promotion.');
   if(release.uploadedVersion?env.UPLOADED_VERSION!==release.uploadedVersion:Boolean(env.UPLOADED_VERSION))
     deny('Only the exact already-uploaded candidate registered for this release may be resumed.');
   return release;
@@ -1011,6 +1025,21 @@ export async function verifyCI(commit,{request=fetch,token}={}) {
     deny('The exact approved Foundation CI run has not succeeded for this commit.');
   return release;
 }
+async function verifyHeartDialogueCI(release,request,token) {
+  const response=await request(`https://api.github.com/repos/${repository}/actions/runs/${release.ci}`,{
+    headers:{Accept:'application/vnd.github+json',...(token?{Authorization:`Bearer ${token}`}:{})},
+    redirect:'error',signal:AbortSignal.timeout(30000)});
+  if(!response.ok)deny(`Feature CI run lookup failed: HTTP ${response.status}.`);
+  const data=await response.json();
+  if(data.id!==release.ci||data.head_sha!==release.commit||data.status!=='completed'||data.conclusion!=='success'||
+    data.path!=='.github/workflows/ci.yml'||data.event!=='pull_request'||data.repository?.full_name!==repository||
+    !data.pull_requests?.some(pr=>pr.number===460&&pr.head?.sha===release.commit&&pr.base?.ref==='main'))
+    deny('The exact Foundation CI run for PR #460 has not succeeded.');
+}
+export function requireHeartDialoguePreview(env) {
+  if(env.TARGET_COMMIT===heartDialogueRelease.commit&&(env.GITHUB_JOB!=='release'||env.PREVIEW_REQUIRED!=='true'))
+    deny('PR #460 requires upload only followed by the exact guarded candidate preview.');
+}
 // This reviewed production-source candidate uses the full-history scan and exact build
 // in the release job, rather than the unrelated historical quality-test gate.
 // All other releases retain their exact successful Foundation CI requirement.
@@ -1025,6 +1054,7 @@ export async function verifyEligibility(commit,{request=fetch,token}={}) {
   const data=await response.json();
   if(data.sha!==commit||data.tree?.sha!==release.tree)
     deny('The exact recovered production source commit and tree are required.');
+  if(release===heartDialogueRelease)await verifyHeartDialogueCI(release,request,token);
   return release;
 }
 export function verifyWorker(bytes,commit) {
@@ -1056,10 +1086,11 @@ async function main() {
   const env=process.env,release=validateRequest(env);
   if(process.argv[2]==='verify') {
     requireReceipt314(env);
+    requireHeartDialoguePreview(env);
     await verifyEligibility(env.TARGET_COMMIT,{token:env.GITHUB_TOKEN});
     if(!env.GITHUB_OUTPUT)deny('GitHub output path is required.');
     await appendFile(env.GITHUB_OUTPUT,`target_commit=${env.TARGET_COMMIT}\nworker_sha256=${release.sha256}\nworker_bytes=${release.bytes}\n`);
-    console.log(`Approved ${release.label}: ${env.TARGET_COMMIT}; ${release.tree?'in-run full-history scan and exact artifact required':`CI ${release.ci}`}.`);
+    console.log(`Approved ${release.label}: ${env.TARGET_COMMIT}; ${release===heartDialogueRelease?`PR CI ${release.ci}, remote tree and exact artifact required`:release.tree?'in-run full-history scan and exact artifact required':`CI ${release.ci}`}.`);
   }else if(process.argv[2]==='artifact') {
     verifyWorker(await readFile('source/dist/server/index.js'),env.TARGET_COMMIT);
     console.log(`Worker verified: ${release.bytes} bytes; SHA-256 ${release.sha256}.`);
