@@ -298,7 +298,7 @@ async function quotaRestart(page,old,attempts) {
 }
 
 // 不改 211 脚本。观察旧页实际发起的 pending 读取和提交，区别没扫描、跳过和已归类。
-async function observeQueue({legacy,blocked,compact}) {
+function observeQueue({legacy,blocked,compact}) {
   const probe=window.queueProbe={online:0,reads:0,committed:[],rows:[]};
   window.addEventListener('online',()=>probe.online++);
   const {getAll,put}=IDBObjectStore.prototype;
@@ -325,7 +325,7 @@ async function queueState() {
   const {held}=await navigator.locks.query();
   const root=document.getElementById('notes-recordings');
   return {build:document.querySelector('meta[name=haoduoyu-web-build]')?.content,
-    visible:document.visibilityState,online:navigator.onLine,ready:root?.dataset.rlReady,verified:root?.dataset.rlDiary,
+    visibility:document.visibilityState,connected:navigator.onLine,ready:root?.dataset.rlReady,verified:root?.dataset.rlDiary,
     locks:held.map(lock=>lock.name).filter(name=>name.startsWith('haoduoyu-recording:')),...window.queueProbe};
 }
 async function checkOldQueue(old,page,blocked,compact,attempts) {
@@ -358,13 +358,16 @@ async function checkOldQueue(old,page,blocked,compact,attempts) {
     const before=await page.evaluate(readQueue,legacy);
     assert.equal(before.filter(row=>row.pick==='ask' && row.size && [compact,blocked].includes(row.id.split(':')[0])).length,4);
     await page.close({runBeforeUnload:false});
-    await old.bringToFront();
+    // query() 只是瞬时快照。实际排队拿到同一把锁再立即归还，确认浏览器已清理被关页的持锁者。
+    await old.evaluate(name=>navigator.locks.request(name,{signal:AbortSignal.timeout(10000)},()=>{}),lock);
     await old.waitForFunction(async name=>document.visibilityState==='visible' && navigator.onLine &&
       !(await navigator.locks.query()).held.some(row=>row.name===name),lock);
     const released=await log('After forced close');
     assert.equal(released.build,'211');
+    assert.ok(!released.locks.includes(lock));
+    assert.deepEqual(writes(),[]);
     // 旧页按默认归类，真正走过账号复核、登记和分段。服务拒收分段，避免销毁本机原声。
-    const [auth,registration,...result]=await Promise.all([
+    const [auth,registration,first,second]=await Promise.all([
       old.waitForResponse(r=>pathOf(r)==='/api/v1/auth/me' && r.ok()),
       old.waitForRequest(r=>pathOf(r)===base && r.method()==='POST'),
       ...[1,2].map(seq=>old.waitForResponse(r=>pathOf(r)===base+'/'+blocked+'/segments/'+seq && r.request().method()==='PUT')),
@@ -377,7 +380,8 @@ async function checkOldQueue(old,page,blocked,compact,attempts) {
     assert.ok(me.login && me.recordingScope===scope);
     assert.equal(registration.postDataJSON().id,blocked);
     assert.equal(registration.postDataJSON().mode,'diary');
-    assert.deepEqual(result.slice(0,2).map(r=>r.status()),[503,503]);
+    assert.deepEqual([first.status(),second.status()],[503,503]);
+    console.log('Verified 211 account, registration and both rejected segment responses',registration.postDataJSON().mode,first.status(),second.status());
     const processed=await log('Old page processed unprotected recording '+blocked+' only, protected '+compact);
     assert.equal(processed.build,'211');
     assert.ok(!processed.committed.some(([key])=>key.startsWith(compact+':')));
