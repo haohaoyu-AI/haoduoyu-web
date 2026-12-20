@@ -221,8 +221,8 @@ const TOOLS=[
     inputSchema:{type:'object',properties:{date:{type:'string'},text:{type:'string'},save_id:{type:'string',description:'小写 UUID；重试时沿用'}},required:['date','text']}},
   {name:'list_heart_dialogue',description:'按北京时间日期读取私有日记中独立的「心灵交流」条目。仅在主人要求查看或回读确认时使用；不要纳入自动日报或周总结。'+NOTICE,
     inputSchema:{type:'object',properties:{date:{type:'string',description:'YYYY-MM-DD'}},required:['date']}},
-  {name:'add_heart_dialogue',description:'仅在主人明确要求时，把整理后的交流摘要按北京时间日期新增到「心灵交流」，不存逐字原话。可以补记过去；永不覆盖日记、原声、转写、录音总结或碎碎念。不要定时调用。调用前生成一个小写 UUID 作为 save_id；如果保存结果不明，先用 list_heart_dialogue 按日期回读；再试时必须复用同一 save_id。日期不可晚于今天，标题可空、最多 80 字，正文最多 8000 字。',
-    inputSchema:{type:'object',properties:{date:{type:'string'},title:{type:'string'},text:{type:'string'},save_id:{type:'string'}},required:['date','text','save_id']}},
+  {name:'add_heart_dialogue',description:'仅在主人明确要求时，把整理后的交流摘要按北京时间日期新增到「心灵交流」，不存逐字原话。可以补记过去；永不覆盖日记、原声、转写、录音总结或碎碎念。不要定时调用。调用前生成一个小写 UUID 作为 save_id；如果保存结果不明，先用 list_heart_dialogue 按日期回读；再试时必须复用同一 save_id。日期不可晚于今天，标题可空、最多 80 字，正文最多 8000 字。可传 author（最多 40 字）；留空用已核实的连接名称。署名仅用于显示，不代表授权，保存后不能通过 MCP 改。',
+    inputSchema:{type:'object',properties:{date:{type:'string'},title:{type:'string'},text:{type:'string'},author:{type:'string'},save_id:{type:'string'}},required:['date','text','save_id']}},
   {name:'write_ai_report',description:'写一条 AI 日报（署名固定是这个连接的名称）。返回 id；同一个 id 同样内容重试不会重复。只有用这个工具写的日报，之后才能用 delete_my_ai_report 撤回。',
     inputSchema:{type:'object',properties:{content:{type:'string'},id:{type:'string',description:'小写 UUID；重试时沿用，不给就新建'}},required:['content']}},
   {name:'delete_my_ai_report',description:'撤回（永久删除）这个连接自己用 write_ai_report 写的一条 AI 日报。只处理本连接写的日报。按主人要求删除其他日报用 api_request。',
@@ -379,7 +379,7 @@ async function callTool(name,args,dispatch) {
   if(name==='list_heart_dialogue')return life(dispatch)('/assistant/heart-dialogue?date='+need(args.date,'date'),'GET');
   if(name==='add_heart_dialogue') {
     if(args.save_id===undefined)throw new Error('需要 save_id，小写 UUID；同一次提交要沿用');
-    return life(dispatch)('/assistant/heart-dialogue','POST',{date:need(args.date,'date'),title:args.title,text:args.text,save_id:saveId(args.save_id)});
+    return life(dispatch)('/assistant/heart-dialogue','POST',{date:need(args.date,'date'),title:args.title,text:args.text,author:args.author,save_id:saveId(args.save_id)});
   }
   if(name==='write_ai_report') {
     const id=saveId(args.id);

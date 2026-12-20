@@ -17359,18 +17359,24 @@ function daySegments(data2, now) {
   });
   return parts2;
 }
-function heartDialogue(items = []) {
+function heartEntry({ id: id2, title, text, author }, canSign) {
+  const heading2 = title ? `<h3>${e(title)}</h3>` : "";
+  const byline = author ? `<div class="dj-heart-author">作者：<b>${e(author)}</b></div>` : "";
+  const action = !author && canSign && id2 ? `<button class="btn small dj-heart-sign" type="button" data-dj="heart-sign" data-entry-id="${e(id2)}">补署名</button>` : "";
+  return `<article class="dj-heart-entry">${heading2}${byline}<p>${e(text)}</p>${action}</article>`;
+}
+function heartDialogue(items = [], canSign) {
   if (!items.length) return "";
   return `<section class="dj-heart" aria-labelledby="dj-heart-title">
     <h2 class="dj-notes-div" id="dj-heart-title">心灵交流</h2>
-    ${items.map(({ title, text }) => `<article class="dj-heart-entry">${title ? `<h3>${e(title)}</h3>` : ""}<p>${e(text)}</p></article>`).join("")}
+    ${items.map((item) => heartEntry(item, canSign)).join("")}
   </section>`;
 }
 function diaryDay(view4, data2) {
   const now = view4.date === view4.today;
   const parts2 = data2.parts || daySegments(data2, now);
   const meta = data2.meta;
-  const body4 = orderedDayBody(view4, data2, parts2) + heartDialogue(data2.heart);
+  const body4 = orderedDayBody(view4, data2, parts2) + heartDialogue(data2.heart, data2.canAddHeart);
   const emptyMessage = data2.pending ? `<p class="muted hdy-wait">${now ? "正在看今天写过的内容…" : "正在看这天有没有内容…"}</p>` : `<p class="dj-empty">${now ? "今天还没录" : "这天还没有日记"}</p>`;
   const empty3 = !body4.trim() && !data2.heartUnavailable && !data2.warnings?.length ? emptyMessage : "";
   const player = (data2.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : "";
@@ -17634,18 +17640,20 @@ var init_diary_weekly = __esm({
 function openHeartEditor({ date: date2, active: active6, pending, keep, accept: accept2 }) {
   openModal(date2 + " · 添加心灵交流", `<form id="heart-editor">
     <label class="form-field">标题（可选）<input class="input" name="title" maxlength="80" autocomplete="off"></label>
+    <label class="form-field">作者（可选）<input class="input" name="author" maxlength="40" autocomplete="off"></label>
     <label class="form-field">内容<textarea class="input" name="text" rows="8" maxlength="8000" required></textarea></label>
     <p class="hint">单独记在这一天，不会修改日记原文。</p>
     <p role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">保存</button></div>
   </form>`);
-  const form = document.querySelector("#heart-editor"), { title, text } = form.elements, save = form.querySelector(".primary");
+  const form = document.querySelector("#heart-editor"), { title, text, author } = form.elements, save = form.querySelector(".primary");
   const errorLine = form.querySelector("[role=alert]");
   const here = () => form.isConnected && active6();
   let attempt = pending;
   if (attempt) {
     title.value = attempt.title;
     text.value = attempt.text;
-    title.readOnly = text.readOnly = true;
+    author.value = attempt.author || "";
+    title.readOnly = text.readOnly = author.readOnly = true;
     save.textContent = "核对并重试";
   }
   form.onsubmit = async (event) => {
@@ -17658,9 +17666,10 @@ function openHeartEditor({ date: date2, active: active6, pending, keep, accept: 
         return;
       }
       attempt = { date: date2, title: title.value.trim(), text: text.value.trim(), save_id: crypto.randomUUID() };
+      if (author.value.trim()) attempt.author = author.value.trim();
       keep(attempt);
     }
-    save.disabled = title.readOnly = text.readOnly = true;
+    save.disabled = title.readOnly = text.readOnly = author.readOnly = true;
     errorLine.textContent = "";
     try {
       const entry = await apiNetwork(path, { method: "POST", body: attempt, headers: headers() });
@@ -17674,7 +17683,7 @@ function openHeartEditor({ date: date2, active: active6, pending, keep, accept: 
       if (error2.status === 400 || error2.status === 413) {
         keep(null);
         attempt = null;
-        title.readOnly = text.readOnly = false;
+        title.readOnly = text.readOnly = author.readOnly = false;
         save.textContent = "保存";
         errorLine.textContent = error2.message;
       } else {
@@ -17683,6 +17692,54 @@ function openHeartEditor({ date: date2, active: active6, pending, keep, accept: 
       }
     } finally {
       if (here()) save.disabled = false;
+    }
+  };
+  return form;
+}
+function openHeartAuthorEditor({ date: date2, id: id2, active: active6, accept: accept2 }) {
+  openModal(date2 + " · 补署名", `<form id="heart-author-editor">
+    <label class="form-field">作者<input class="input" name="author" maxlength="40" autocomplete="off" required></label>
+    <p class="hint">只补作者，不改这条记录的日期、标题或正文。</p>
+    <p role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">保存署名</button></div>
+  </form>`);
+  const form = document.querySelector("#heart-author-editor"), { author } = form.elements, save = form.querySelector(".primary");
+  const errorLine = form.querySelector("[role=alert]");
+  const here = () => form.isConnected && active6();
+  let attempt, blocked2 = false;
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (!here() || save.disabled || blocked2) return;
+    if (!author.value.trim()) {
+      errorLine.textContent = "请填写作者。";
+      author.focus();
+      return;
+    }
+    attempt ??= { date: date2, id: id2, author: author.value.trim() };
+    save.disabled = author.readOnly = true;
+    errorLine.textContent = "";
+    try {
+      const entry = await apiNetwork(path + "-author", { method: "POST", body: attempt, headers: headers() });
+      if (!active6()) return;
+      if (entry?.id !== id2 || entry.date !== date2 || entry.author !== attempt.author) throw new Error("没收到完整回执");
+      if (here()) closeModal();
+      accept2(entry);
+    } catch (error2) {
+      if (!here()) return;
+      if (error2.status === 400 || error2.status === 413) {
+        attempt = null;
+        author.readOnly = false;
+        save.textContent = "保存署名";
+        errorLine.textContent = error2.message;
+      } else if (error2.status === 409 || error2.status === 404) {
+        blocked2 = true;
+        errorLine.textContent = "无法补署名，请关闭窗口并刷新后核对这条记录。";
+        return;
+      } else {
+        save.textContent = "核对并重试";
+        errorLine.textContent = "还没确认署名。请联网后用同一个名字重试。";
+      }
+    } finally {
+      if (here()) save.disabled = blocked2;
     }
   };
   return form;
@@ -17764,6 +17821,21 @@ function addHeart(view4) {
       toast("已添加到 " + date2);
     }
   });
+}
+function signHeart(view4, id2) {
+  if (view4.mode !== "day" || !canAddHeart(view4) || view4.heartDay?.date !== view4.date || !view4.heartDay.items.some((entry) => entry.id === id2 && !entry.author)) return;
+  const { date: date2, epoch } = view4;
+  const same3 = () => active5(view4) && canReadHeart(view4) && epoch === runtime.sessionEpoch;
+  view4.heartEditor = openHeartAuthorEditor({ date: date2, id: id2, active: same3, accept: (entry) => {
+    ++view4.heartVersion;
+    if (view4.heartDay?.date === date2) {
+      view4.heartDay = { date: date2, items: view4.heartDay.items.map((row) => row.id === entry.id ? entry : row) };
+      view4.heartFailure = "";
+    }
+    redraw(view4);
+    readHeartPart(view4, view4.request?.signal);
+    toast("已补署名");
+  } });
 }
 function pastDraft(view4, date2) {
   if (!active5(view4) || !sameOwner(view4) || view4.mode !== "day" || view4.date !== date2 || !validDailyNotesDate(date2) || date2 >= dailyNotesToday()) return;
@@ -18681,6 +18753,7 @@ async function diaryAction(view4, target, event) {
   if (dj === "seg") return segmentMenu(view4, Number(target.dataset.seg));
   if (dj === "daymenu") return dayMenu(view4);
   if (dj === "heart-add") return addHeart(view4);
+  if (dj === "heart-sign") return signHeart(view4, target.dataset.entryId);
   if (dj === "heart-retry") return readHeartPart(view4, view4.request?.signal);
   if (["title", "score", "setscore"].includes(dj)) return metaAction(view4, dj, date2, value);
   if (dj === "more" && (view4.mode === "list" || !view4.found)) {

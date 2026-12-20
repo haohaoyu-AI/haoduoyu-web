@@ -23,7 +23,7 @@ import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, rea
   waiting, watchShown} from './diary-meta.mjs';
 import {diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
 import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween} from './diary-weekly.mjs';
-import {readHeart,readHeartDates,openHeartEditor} from './diary-heart.mjs';
+import {readHeart,readHeartDates,openHeartEditor,openHeartAuthorEditor} from './diary-heart.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay;
@@ -85,6 +85,22 @@ function addHeart(view) {
       toast('已添加到 '+date);
     }
   });
+}
+function signHeart(view,id) {
+  if (view.mode !== 'day' || !canAddHeart(view) || view.heartDay?.date !== view.date ||
+      !view.heartDay.items.some(entry => entry.id === id && !entry.author)) return;
+  const {date,epoch} = view;
+  const same = () => active(view) && canReadHeart(view) && epoch === runtime.sessionEpoch;
+  view.heartEditor = openHeartAuthorEditor({date,id,active:same,accept:entry => {
+    ++view.heartVersion;
+    if (view.heartDay?.date === date) {
+      view.heartDay = {date,items:view.heartDay.items.map(row => row.id === entry.id ? entry : row)};
+      view.heartFailure = '';
+    }
+    redraw(view);
+    readHeartPart(view,view.request?.signal);
+    toast('已补署名');
+  }});
 }
 function pastDraft(view,date) {
   if (!active(view) || !sameOwner(view) || view.mode !== 'day' || view.date !== date ||
@@ -942,6 +958,7 @@ async function diaryAction(view,target,event) {
   if (dj === 'seg') return segmentMenu(view, Number(target.dataset.seg));
   if (dj === 'daymenu') return dayMenu(view);
   if (dj === 'heart-add') return addHeart(view);
+  if (dj === 'heart-sign') return signHeart(view,target.dataset.entryId);
   if (dj === 'heart-retry') return readHeartPart(view,view.request?.signal);
   if (['title','score','setscore'].includes(dj)) return metaAction(view, dj, date, value);
   if (dj === 'more' && (view.mode === 'list' || !view.found)) {

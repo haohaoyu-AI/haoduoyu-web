@@ -550,3 +550,18 @@ test('心灵交流只在有条目时独立展示，不伪装成日记原文；�
   assert.equal(html.split('class="dj-heart-entry"').length-1,2);
   assert.doesNotMatch(html,/<img|这天还没有日记/);
 });
+
+test('心灵交流作者独立显示并转义；历史无署名仅显示主人的补署名操作',()=>{
+  const view={date,today};
+  const data={entries:[],recordings:[],warnings:[],heart:[
+    {id:'legacy-test-id',title:'旧测试标题',text:'旧测试正文'},
+    {id:'signed-test-id',title:'新测试标题',text:'新测试正文',author:'<img src=x>'},
+  ]};
+  const html=diaryDay(view,{...data,canAddHeart:true});
+  assert.match(html,/作者：<b>&lt;img src=x&gt;<\/b>/);
+  assert.doesNotMatch(html,/<img/);
+  assert.match(html,/data-dj="heart-sign" data-entry-id="legacy-test-id"/);
+  assert.doesNotMatch(html,/data-entry-id="signed-test-id"/);
+  assert.equal((html.match(/作者：/g)||[]).length,1);
+  assert.doesNotMatch(diaryDay(view,data),/data-dj="heart-sign"/);
+});
