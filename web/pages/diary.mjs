@@ -33,7 +33,9 @@ export function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记" data-mode="list">
     <div class="dj-top"><button class="dj-when" data-dj="pick" aria-haspopup="dialog"><b></b>${down}</button>
       <span class="dj-acts"><button class="dj-btn dj-icon plain" data-dj="calendar" aria-label="打开日历" aria-haspopup="dialog">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 10h18M7 14h2m2 0h2m2 0h2M7 17h2m2 0h2"/></svg></button><span class="dj-order"></span>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+      <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 10h18M7 14h2m2 0h2m2 0h2M7 17h2m2 0h2"/></svg></button>
+      <span class="dj-order"></span>
       <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs('搜日记')}>${icon('search',20)}</button></span></div>
     <div class="dj-tools" hidden><label class="dj-search">${icon('search',18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>

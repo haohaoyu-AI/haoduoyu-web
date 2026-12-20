@@ -7279,7 +7279,7 @@ function remaining() {
   return s?.planned_seconds ? s.planned_seconds - elapsed() : null;
 }
 function todayTotal() {
-  return focus.todaySeconds + liveSeconds();
+  return focus.todaySeconds + (focus.session?.local ? 0 : liveSeconds());
 }
 function onFocusChange(callback) {
   focus.listeners.add(callback);
@@ -7305,18 +7305,60 @@ function notifyFocusHost() {
   } catch {
   }
 }
-async function refreshFocus() {
-  if (!state.me) return;
-  const seq = ++refreshSeq;
-  try {
-    const current4 = await api("/focus/current");
-    if (seq !== refreshSeq || !accept(current4)) return;
-  } catch {
-    return;
+function checkFocusOwner() {
+  const owner3 = focusOwner();
+  if (focus.owner !== owner3) {
+    ++refreshSeq;
+    Object.assign(focus, { owner: owner3, session: null, todaySeconds: 0, loaded: false, message: "" });
+    readingFocus = null;
+    lastFocusRead = 0;
   }
+  return owner3;
+}
+async function refreshFocus(force = false) {
+  const owner3 = checkFocusOwner();
+  if (!state.me || navigator.onLine === false || focus.session?.local) return;
+  if (!force && readingFocus) return readingFocus;
+  const seq = ++refreshSeq;
+  lastFocusRead = Date.now();
+  const job = api("/focus/current").then((current4) => {
+    if (owner3 !== focusOwner() || seq !== refreshSeq || focus.session?.local) return;
+    const next = current4?.session, prev = focus.session;
+    if (prev && next?.id === prev.id && next.version < prev.version) return;
+    if (accept(current4)) changed2();
+  }).catch(() => {
+  }).finally(() => {
+    if (seq === refreshSeq) readingFocus = null;
+  });
+  readingFocus = job;
+  return job;
+}
+function localFocus(action) {
+  ++refreshSeq;
+  readingFocus = null;
+  const seconds = Math.floor(elapsed());
+  if (action === "start") {
+    focus.session = {
+      id: crypto.randomUUID(),
+      local: true,
+      focused_seconds: 0,
+      status: "running",
+      planned_seconds: draft.minutes * 60,
+      started_at: (/* @__PURE__ */ new Date()).toISOString(),
+      todo_text: draft.todo?.text
+    };
+  } else if (action === "finish") {
+    focus.session = null;
+    toast("本机计时结束，" + formatDuration(seconds) + "，未计入共享统计");
+    void refreshFocus(true);
+  } else {
+    Object.assign(focus.session, { focused_seconds: seconds, status: action === "pause" ? "paused" : "running" });
+  }
+  focus.fetchedAt = Date.now();
   changed2();
 }
 function focusChip() {
+  checkFocusOwner();
   return `<button class="focus-chip${focus.session ? "" : " is-idle"}" type="button" data-action="focus-open" aria-haspopup="dialog"${focus.session ? "" : ' aria-label="开始专注" title="专注" data-tip="专注"'}>${chipInner()}</button>`;
 }
 function chipInner() {
@@ -7324,7 +7366,8 @@ function chipInner() {
   if (!s) return `${icon("timer", 18)}<span class="sr-only">专注</span>`;
   const left = remaining(), paused = s.status === "paused";
   const time3 = left !== null ? clock(Math.max(0, left)) : clock(elapsed());
-  return `${icon("timer", 16)}<span class="focus-chip-text"><span class="focus-chip-label">${paused ? "已暂停" : "专注中"} </span><b>${time3}</b></span>`;
+  return `${icon("timer", 16)}<span class="focus-chip-text"><span class="focus-chip-label">
+  ${s.local ? "仅本机 " : ""}${paused ? "已暂停" : "专注中"} </span><b>${time3}</b></span>`;
 }
 function paintFocusChips() {
   for (const chip of $$(".focus-chip")) {
@@ -7380,7 +7423,8 @@ function paintFocusPanel() {
 <p class="focus-now-clock" data-focus-clock>${big}</p>
 <p class="focus-now-meta">${left !== null ? `计划 ${formatDuration(s.planned_seconds)} · ` : ""}已专注 <span data-focus-elapsed>${formatDuration(elapsed())}</span></p>
 ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}</p>` : ""}
-<p class="muted focus-now-device">开始于 ${e(beijingTime(s.started_at))}${s.device ? `，最近在${e(s.device)}上操作` : ""}。任何设备都能接着操作</p>
+<p class="muted focus-now-device">开始于 ${e(beijingTime(s.started_at))}${s.device ? `，最近在${e(s.device)}上操作` : ""}。
+  ${s.local ? "仅本机，关闭页面后停止，不计入共享统计" : navigator.onLine === false ? "已离线，联网后可操作" : "任何设备都能接着操作"}</p>
 <div class="focus-actions">${paused ? `<button class="btn primary" type="button" data-action="focus-resume" ${busy4}>继续</button>` : `<button class="btn" type="button" data-action="focus-pause" ${busy4}>暂停</button>`}
 <button class="btn${paused ? "" : " primary"}" type="button" data-action="focus-finish" ${busy4}>结束</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
@@ -7391,7 +7435,8 @@ ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}
 ${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.text)}${draft.todo.seconds ? `<small>已累计 ${formatDuration(draft.todo.seconds)}</small>` : ""}</p>` : ""}
 <div class="focus-field"><span class="focus-field-label sr-only">时长</span><div class="focus-chips">
 ${chips("minutes", DURATIONS.map((n) => [String(n), n ? n + " 分钟" : "不限时"]), String(draft.minutes))}</div></div>
-<div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy4}>${icon("timer", 17)}开始专注</button></div>
+<div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy4}>
+  ${icon("timer", 17)}${navigator.onLine === false ? "开始计时（仅本机）" : "开始专注"}</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
   applyBarHeights(root2);
 }
@@ -7474,7 +7519,7 @@ async function write(path, body4, method2 = "POST") {
     return row;
   } catch (error2) {
     if (error2.code === "VERSION_CONFLICT" || error2.code === "FOCUS_ACTIVE" || error2.code === "FOCUS_FINISHED") {
-      await refreshFocus();
+      await refreshFocus(true);
       panelMessage(error2.code === "FOCUS_ACTIVE" ? "另一台设备已经开始了专注，可以在这里接着操作。" : "专注在其他设备上有变化，已刷新。");
     } else panelMessage(error2.message || "没有保存，请重试");
     return null;
@@ -7484,6 +7529,9 @@ async function write(path, body4, method2 = "POST") {
   }
 }
 async function startFocus() {
+  checkFocusOwner();
+  if (focus.session || focus.busy || focus.finishing) return;
+  if (navigator.onLine === false) return localFocus("start");
   const body4 = { id: crypto.randomUUID(), device: deviceName() };
   if (draft.minutes) body4.planned_minutes = draft.minutes;
   if (draft.todo) {
@@ -7491,21 +7539,25 @@ async function startFocus() {
     body4.todo_text = draft.todo.text.slice(0, 500);
   }
   const row = await write("/focus/sessions", body4);
-  if (row) await refreshFocus();
+  if (row) await refreshFocus(true);
   else changed2();
 }
 async function act(action, extra = {}) {
   const s = focus.session;
-  if (!s) return;
+  if (!s || focus.busy || focus.finishing || focus.owner !== focusOwner()) return;
+  if (s.local) return localFocus(action);
+  if (navigator.onLine === false) return panelMessage("已离线，联网后再操作共享专注。");
   const row = await write(`/focus/sessions/${s.id}/${action}`, { version: s.version, device: deviceName(), ...extra });
   if (row && action === "finish") toast(`专注结束，本次 ${formatDuration(row.focused_seconds)}`);
-  await refreshFocus();
+  await refreshFocus(true);
 }
 async function finishOnTime() {
   const s = focus.session;
   if (!s || s.status !== "running" || focus.finishing || focus.busy) return;
   const left = remaining();
-  if (left === null || left > 0) return;
+  if (left === null || left > 0 || focus.owner !== focusOwner()) return;
+  if (s.local) return localFocus("finish");
+  if (navigator.onLine === false) return;
   if (focus.finishFailed?.id === s.id && Date.now() - focus.finishFailed.at < 6e4) return;
   focus.finishing = true;
   try {
@@ -7519,7 +7571,7 @@ async function finishOnTime() {
       } catch {
       }
     } else focus.finishFailed = { id: s.id, at: Date.now() };
-    await refreshFocus();
+    await refreshFocus(true);
   } finally {
     focus.finishing = false;
   }
@@ -7541,21 +7593,19 @@ function tick() {
 function startFocusClock() {
   if (ticking) return;
   ticking = window.setInterval(tick, 1e3);
-  let last2 = 0;
-  const poll = () => {
-    if (document.visibilityState !== "visible" || !state.me) return;
-    const gap = focus.session ? 3e4 : 12e4;
-    if (Date.now() - last2 < gap) return;
-    last2 = Date.now();
-    void refreshFocus();
+  const poll = (wake = false) => {
+    if (document.visibilityState !== "visible" || !state.me || focus.busy || focus.finishing) return;
+    const gap = wake ? 1e3 : focus.session ? 1e4 : 2e4;
+    if (Date.now() - lastFocusRead >= gap) void refreshFocus();
   };
   polling = window.setInterval(poll, 5e3);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") {
-      last2 = 0;
-      poll();
-    }
+  document.addEventListener("visibilitychange", () => poll(true));
+  window.addEventListener("online", () => {
+    paintFocusPanel();
+    poll(true);
   });
+  window.addEventListener("offline", paintFocusPanel);
+  window.addEventListener("focus", () => poll(true));
   setTimeout(poll, 1500);
 }
 function focusSnapshot() {
@@ -7648,7 +7698,7 @@ function rememberTodoTag(id2, tag2) {
 function todoTagOf(id2) {
   return focus.todoTags.get(id2) ?? null;
 }
-var focus, DURATIONS, deviceName, clock, capSeconds, refreshSeq, draft, WEEK, statsKey, pauseFocus, resumeFocus, finishFocus, ticking, polling, metaTimer, liveTodo;
+var focus, DURATIONS, deviceName, clock, capSeconds, refreshSeq, readingFocus, lastFocusRead, focusOwner, draft, WEEK, statsKey, pauseFocus, resumeFocus, finishFocus, ticking, polling, metaTimer, liveTodo;
 var init_focus_controller = __esm({
   "web/focus-controller.mjs"() {
     init_api();
@@ -7687,7 +7737,8 @@ var init_focus_controller = __esm({
       return (h ? h + ":" + String(m).padStart(2, "0") : String(m).padStart(2, "0")) + ":" + String(r).padStart(2, "0");
     };
     capSeconds = (s) => s?.planned_seconds || 86400;
-    refreshSeq = 0;
+    refreshSeq = 0, lastFocusRead = 0;
+    focusOwner = () => JSON.stringify([runtime.sessionEpoch, state.me?.id, state.me?.recordingScope]);
     draft = { minutes: 25, todo: null };
     WEEK = ["一", "二", "三", "四", "五", "六", "日"];
     statsKey = "";
@@ -13802,8 +13853,11 @@ function calendarGrid(rows2, month, yearView, today2, selected) {
     }
   }
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
-    <header><button data-dj="unpick" aria-label="关闭日历">×</button><div>${button3("month", "月历", chosen(!yearView))}${button3("year", "全年", chosen(yearView))}</div>${button3(today2, "今天")}</header>
-    <header>${button3("prev", "‹", 'aria-label="上一页"')}<strong aria-live="polite">${title}<small>${count3(yearView ? totals.reduce((a3, b) => a3 + b, 0) : totals[m - 1])}</small></strong>${button3("next", "›", 'aria-label="下一页"')}</header>
+    <header><button data-dj="unpick" aria-label="关闭日历">×</button>
+      <div>${button3("month", "月历", chosen(!yearView))}${button3("year", "全年", chosen(yearView))}</div>${button3(today2, "今天")}</header>
+    <header>${button3("prev", "‹", 'aria-label="上一页"')}
+      <strong aria-live="polite">${title}<small>${count3(yearView ? totals.reduce((a3, b) => a3 + b, 0) : totals[m - 1])}</small></strong>
+      ${button3("next", "›", 'aria-label="下一页"')}</header>
     <div class="${yearView ? "dj-months" : "dj-days"}">${cells}</div></section>`;
 }
 var init_diary_calendar = __esm({
@@ -17029,7 +17083,9 @@ function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记" data-mode="list">
     <div class="dj-top"><button class="dj-when" data-dj="pick" aria-haspopup="dialog"><b></b>${down}</button>
       <span class="dj-acts"><button class="dj-btn dj-icon plain" data-dj="calendar" aria-label="打开日历" aria-haspopup="dialog">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 10h18M7 14h2m2 0h2m2 0h2M7 17h2m2 0h2"/></svg></button><span class="dj-order"></span>
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+      <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 10h18M7 14h2m2 0h2m2 0h2M7 17h2m2 0h2"/></svg></button>
+      <span class="dj-order"></span>
       <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs("搜日记")}>${icon("search", 20)}</button></span></div>
     <div class="dj-tools" hidden><label class="dj-search">${icon("search", 18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
@@ -18896,7 +18952,10 @@ function libraryLink(mobile) {
     <span class="nav-label">录音库</span><i class="rl-new-dot" aria-hidden="true"></i></button>`;
 }
 function sidebarNavigation() {
-  return mediaNavigation() + nav.filter((item) => !mediaPages.has(item.id) && item.id !== "settings").map((item) => item.id === "notes" ? notesNavigation() : navigationLink(item) + (item.id === "ideas" ? libraryLink(false) : "")).join("");
+  const clock5 = recordingLibraryHooks().navClock();
+  const recorder = (clock5 || recordingOpen() && phoneRecorder()) && !window.HaoduoyuApp?.nativeLecture ? `<button type="button" class="nav-item sidebar-record${clock5 ? " is-recording" : ""}" data-rl-action="nav-record">
+      ${icon("mic", 18)}<span class="nav-label">${clock5 ? e(clock5.time) : "开始录音"}</span></button>` : "";
+  return mediaNavigation() + nav.filter((item) => !mediaPages.has(item.id) && item.id !== "settings").map((item) => item.id === "notes" ? notesNavigation() : navigationLink(item) + (item.id === "ideas" ? libraryLink(false) : "")).join("") + recorder;
 }
 function settingsNavigation() {
   return navigationLink(nav.find((item) => item.id === "settings"));
@@ -18916,7 +18975,8 @@ function mobileItems() {
     const label = clock5 ? `${clock5.status} ${clock5.time}，点按返回录音` : "开始录音";
     items.splice(2, 0, `<button type="button" class="mobile-nav-item nav-record${clock5 ? " is-recording" : ""}"
       data-rl-action="nav-record" aria-label="${e(label)}">${clock5 ? `<span class="nav-record-status">${e(clock5.status)}</span>` : ""}
-      ${icon("mic", 18)}<span class="nav-label">${clock5 ? e(clock5.time) : "录音"}</span></button>`);
+      <svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2.6" aria-hidden="true">
+        <path d="M2 10v4m5-9v14m5-17v20m5-16v12m5-9v6"/></svg><span class="nav-label">${clock5 ? e(clock5.time) : "录音"}</span></button>`);
   }
   return items.join("");
 }
@@ -19662,7 +19722,7 @@ function cardHtml(item, desktop) {
   </article>`;
   const selected = desktop && item.id === ui.selected;
   const failed = item.status === "failed";
-  const progress = item.uploadPct != null ? Math.min(96, Math.max(4, item.uploadPct)) : item.mode !== "long" && (item.status === "transcribing" || item.status === "recording") ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
+  const progress = item.pendingKind ? null : item.uploadPct != null ? Math.min(96, Math.max(4, item.uploadPct)) : item.mode !== "long" && (item.status === "transcribing" || item.status === "recording") ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
   return `<article class="rl-item${failed ? " is-failed" : ""}${selected ? " is-selected" : ""}"
     data-rl-action="open" data-id="${esc(item.id)}">
     <div class="rl-item-top">${modeChip(item.pendingKind ? "pending" : item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span>
@@ -20164,12 +20224,12 @@ function guardRecordGesture() {
 }
 function toggleNavRecording() {
   if (runtime.siteLoginLeaving) return;
-  if (window.HaoduoyuApp?.nativeLecture === true || starting || Date.now() - lastNavTap < 500) return;
+  if (window.HaoduoyuApp?.nativeLecture === true || starting) return;
   if (rec) {
     if (!rec.stopped) paintOverlay();
     return;
   }
-  if (!phoneRecorder() || !recordingOpen()) return;
+  if (!phoneRecorder() || !recordingOpen() || Date.now() - lastNavTap < 500) return;
   if (openingLecture || document.querySelector(".app-voice-button.is-recording")) {
     toast2("请先结束当前录音。", true);
     return;
@@ -20298,7 +20358,7 @@ async function settleKind(c, fallback = "") {
   if (choice !== c) return;
   const mode = KIND_CHOICES.includes(c.mode) ? c.mode : fallback;
   if (!mode) return parkChoice(c);
-  if (!await unmarkChoice(c)) return;
+  if (!await unmarkChoice(c) || choice !== c) return;
   choice = null;
   document.getElementById("rl-sheet-layer")?.remove();
   settling.add(c.id);
@@ -20325,7 +20385,7 @@ async function parkChoice(c) {
     toast2("手机空间不够，这段没法先放着：请选「日记」或「长录音」直接传上去。", true);
     return;
   }
-  if (!await unmarkChoice(c)) return;
+  if (!await unmarkChoice(c) || choice !== c) return;
   choice = null;
   document.getElementById("rl-sheet-layer")?.remove();
   const parked = await setStage(c.id, "hold").then(() => true, () => false);
@@ -20335,15 +20395,18 @@ async function parkChoice(c) {
 }
 async function classifyPending(id2, mode) {
   if (!KIND_CHOICES.includes(mode) || settling.has(id2) || choice?.id === id2) return;
+  settling.add(id2);
   const locked = await claimTake(id2);
   if (!locked && (takeLocks.has(id2) || typeof navigator !== "undefined" && navigator.locks?.request)) {
+    settling.delete(id2);
     toast2("这条正在别的页面处理，稍后再试。", true);
     return;
   }
-  settling.add(id2);
   let done3 = "";
   try {
-    done3 = await setPick(id2, mode);
+    const memory2 = [...heldRows.values()].filter((row) => row.recordingId === id2 && row.pick && row.owner === voiceOwner());
+    const rows2 = await pickRows(id2);
+    if (rows2.every((row) => row.pick) && (rows2.length || memory2.length)) done3 = await setPick(id2, mode, [], memory2);
   } catch {
   } finally {
     settling.delete(id2);
@@ -20397,8 +20460,18 @@ async function dropChoice(c) {
   });
   releaseChoice(c);
 }
+async function stashChoice(c) {
+  if (!c.unsaved?.size) return parkChoice(c);
+  if (choice !== c) return;
+  choice = null;
+  for (const row of c.unsaved.values()) await putOrHold({ ...row, pick: "hold" });
+  await setStage(c.id, "hold").catch(() => {
+  });
+  releaseChoice(c);
+  paintHeldNotice();
+}
 function closeSheet() {
-  if (choice) void settleKind(choice, choice.unsaved?.size ? "diary" : "");
+  if (choice) void stashChoice(choice);
   draft2 = null;
   document.getElementById("rl-sheet-layer")?.remove();
 }
@@ -20875,7 +20948,7 @@ function paintCaptions(session) {
   status.textContent = session.pausedAt ? "已暂停" : session.captionStatus || "正在准备本机字幕…";
   const rows2 = captionParagraphs(session.captionParts || []);
   const html = rows2.map((row, i) => `<section class="rl-cap${i === rows2.length - 1 && !session.captionDown ? " is-now" : ""}">
-    <time>${esc(recClock(row.at).slice(3))}</time><p>${esc(row.text)}</p></section>`).join("") || '<p class="rl-cap-empty">说话以后，文字会一段一段出现在这里。</p>';
+    <time>${esc(recClock(row.at).replace(/^00:/, ""))}</time><p>${esc(row.text)}</p></section>`).join("") || '<p class="rl-cap-empty">说话以后，文字会一段一段出现在这里。</p>';
   if (list2.innerHTML !== html) {
     list2.innerHTML = html;
     list2.scrollTop = list2.scrollHeight;
@@ -20988,7 +21061,7 @@ function fullScreenHtml(session, bars2) {
       <button class="btn text rl-full-hide" type="button" data-rl-action="captions-toggle" aria-pressed="${hidden}">${hidden ? "显示文字" : "隐藏文字"}</button>
     </div>
     <section class="rl-captions rl-full-text" aria-label="实时字幕"><b role="status"></b><div class="rl-cap-list" aria-live="polite"></div></section>
-    <div class="rl-cap-alert" role="alert" hidden><span><b>${icon2("alert", 16)}转写暂时中断</b><small>录音正常，原声已存本机。</small></span>
+    <div class="rl-cap-alert" role="alert" hidden><span><b>${icon2("alert", 16)}转写暂时中断</b><small>录音仍在继续，请保持页面打开。</small></span>
       <button class="btn" type="button" data-rl-action="captions-retry">重试转写</button></div>
     <div class="rl-wave">${bars2}</div>
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
@@ -21046,6 +21119,11 @@ function paintNavClock(session, ms = 0) {
     if (nav2) nav2.innerHTML = mobileItems();
     return;
   }
+  const side = document.querySelector(".sidebar-record");
+  if (side) {
+    side.classList.toggle("is-recording", Boolean(session));
+    side.querySelector(".nav-label").textContent = session ? navClockInfo(session, ms).time : "开始录音";
+  }
   const button3 = document.querySelector(".nav-record");
   if (!button3) return;
   const { status, time: time3 } = navClockInfo(session, ms);
@@ -21074,7 +21152,7 @@ function paintClock() {
   const still = Boolean(session.opening || session.pausedAt || session.quietAt);
   const clockNode = layer.querySelector(".rl-clock-num");
   const small = layer.querySelector(".rl-clock small");
-  if (clockNode) clockNode.textContent = recClock(ms);
+  if (clockNode) clockNode.textContent = session.mode === "pick" ? recClock(ms).replace(/^00:/, "") : recClock(ms);
   const cap = LIMITS[session.mode];
   const left = Math.max(0, cap - ms);
   const capLabel = session.mode === "note" ? "最长 10 分钟" : "最长 3 小时";
@@ -21251,10 +21329,10 @@ async function finishPick(session, blob, timing, level) {
   });
   const durationMs = session.savedMs + (seq ? timing.duration : 0);
   if (!askKind({ id: session.id, owner: session.owner, session, durationMs, segments: session.seq, unsaved: session.unsaved })) {
-    if (session.unsaved.size) await setPick(session.id, "diary", [], [...session.unsaved.values()]).catch(() => {
+    for (const row of session.unsaved.values()) await putOrHold({ ...row, pick: "hold" });
+    await setStage(session.id, "hold").catch(() => {
     });
-    else await setStage(session.id, "hold").catch(() => {
-    });
+    paintHeldNotice();
     letTakeGo(session);
     void flushOutbox();
   }
@@ -21643,12 +21721,14 @@ async function heldNoteSaved(row) {
   const note = await apiNetwork("/note-entries/" + row.noteId, { headers: { "X-Note-Labels-Version": "3" } });
   if (!voiceCanSend(row.owner)) return false;
   if (note?.id !== row.noteId) throw new Error("碎碎念没读出来");
-  if (!note.deleted && note.text === row.text) return true;
+  if (!note.deleted && note.text === row.text && (!row.textOnly || note.version >= 1)) return true;
+  if (row.textOnly && !(note.version >= 1)) return false;
   await outboxDelete(row.id);
   return false;
 }
 async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId, owner: owner3 } = {}) {
-  if (VOICE_TEXT_ONLY && heldId && text && noteId) {
+  if (VOICE_TEXT_ONLY) {
+    if (!heldId || heldId !== noteId || !text) return;
     await outboxDelete(heldId + ":1").catch(() => {
     });
     dropHeld(heldId);
@@ -21889,7 +21969,7 @@ async function resolvePicks(rows2) {
   for (const row of rows2) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
     waiting2.set(row.recordingId, [...waiting2.get(row.recordingId) || [], row]);
   for (const [id2, mine2] of waiting2) {
-    if (mine2.every((row) => row.pick === "hold")) continue;
+    if (mine2.every((row) => row.pick === "hold") && !rows2.some((row) => row.recordingId === id2 && !row.pick && !row.finish)) continue;
     if (mine2.some((row) => row.pick === "rec") && !pickCanAsk()) continue;
     if (!await claimTake(id2)) continue;
     let asking2 = false;
@@ -21943,7 +22023,7 @@ async function localCards() {
   const rows2 = [...stored.filter((row) => !heldRows.has(row.id)), ...heldRows.values()];
   const byId = /* @__PURE__ */ new Map();
   for (const row of rows2) {
-    if (row.finish || heldVoices.has(row.recordingId) || rec?.id === row.recordingId) continue;
+    if (row.owner !== voiceOwner() || row.finish || heldVoices.has(row.recordingId) || rec?.id === row.recordingId) continue;
     const known3 = byId.get(row.recordingId);
     if (known3) {
       known3.duration_ms += row.durationMs || 0;
@@ -22015,7 +22095,7 @@ async function settleTextOnly(row, retry = "") {
     return true;
   }
   if (row.noSpeech && row.recordingId !== retry) return false;
-  const text = await inTime(REGISTER_MS, () => transcribeBlob(row.blob, row.durationMs || 1, row.owner));
+  const text = row.retryText || await inTime(REGISTER_MS, () => transcribeBlob(row.blob, row.durationMs || 1, row.owner));
   if (!voiceCanSend(row.owner) || droppedVoices.has(row.recordingId)) return false;
   if (!text) {
     await outboxPut({ ...row, noSpeech: true }).catch(() => {
@@ -22025,7 +22105,11 @@ async function settleTextOnly(row, retry = "") {
   }
   const notes2 = await Promise.resolve().then(() => (init_daily_notes_controller(), daily_notes_controller_exports));
   await recordingHeaders(row.owner);
-  await notes2.saveRecordedNote(row.recordingId, text, dailyNotesToday());
+  const date2 = row.retryDay || dailyNotesToday();
+  Object.assign(row, { retryText: text, retryDay: date2 });
+  await outboxPut(row);
+  if (!voiceCanSend(row.owner) || droppedVoices.has(row.recordingId)) return false;
+  await notes2.saveRecordedNote(row.recordingId, text, date2);
   await outboxDelete(row.id);
   if (voiceCanSend(row.owner)) await labelRecordedNote(row.recordingId, row.labels || []);
   toast2("刚才那段话转好了，已存进碎碎念。", false, false, voiceSavedSignal());
@@ -22040,8 +22124,11 @@ async function rowsToSend(retry) {
     });
     rows2 = await outboxReady().catch(() => []);
   }
-  const unpicked = new Set(rows2.filter((row) => row.pick).map((row) => row.recordingId));
-  rows2 = [...rows2.filter((row) => !heldRows.has(row.id) && !unpicked.has(row.recordingId)), ...[...heldRows.values()].filter((row) => !row.finish)].filter((row) => !settling.has(row.recordingId));
+  const unpicked = new Set([
+    ...rows2.filter((row) => !heldRows.has(row.id)),
+    ...heldRows.values()
+  ].filter((row) => row.pick).map((row) => row.recordingId));
+  rows2 = [...rows2.filter((row) => !heldRows.has(row.id) && !unpicked.has(row.recordingId)), ...[...heldRows.values()].filter((row) => !row.finish)].filter((row) => !unpicked.has(row.recordingId) && !settling.has(row.recordingId));
   for (const row of rows2) {
     if (row.finish || row.refused && row.recordingId !== retry) continue;
     const step = uploadProgress.get(row.recordingId) || { done: 0, total: 0 };
@@ -22195,16 +22282,16 @@ function screenAction(action, target) {
   else return false;
   return true;
 }
+function recordingSettings(event) {
+  if (event.isTrusted && window.__haoduoyuRecordingSettings === true) window.chrome?.webview?.postMessage("recording-settings");
+}
 function onClick(event) {
   const target = event.target.closest?.("[data-rl-action]");
   if (!target) return;
   event.preventDefault();
   event.stopPropagation();
   const action = target.dataset.rlAction;
-  if (action === "desktop-settings") {
-    if (event.isTrusted && window.__haoduoyuRecordingSettings === true) window.chrome?.webview?.postMessage("recording-settings");
-    return;
-  }
+  if (action === "desktop-settings") return recordingSettings(event);
   const id2 = target.dataset.id || ui.selected;
   if (action === "notes") {
     const day11 = target.dataset.day;
@@ -22242,10 +22329,6 @@ function onClick(event) {
     void openLibrary();
     return;
   }
-  if (action === "discard") {
-    void discardRecording();
-    return;
-  }
   if (screenAction(action, target)) return;
   if (action === "open-library") {
     void openLibrary();
@@ -22255,7 +22338,11 @@ function onClick(event) {
     lectureCommand(action === "stop" ? "finish" : lecture.paused ? "resume" : "pause", { id: lecture.id });
     return;
   }
-  if (rec?.mode === "pick" && ["pause", "stop", "discard"].includes(action) && Date.now() - rec.openedAt < 500) return;
+  if (rec?.mode === "pick" && ["pause", "stop", "discard"].includes(action) && !target.closest(".rl-full")) return;
+  if (action === "discard") {
+    void discardRecording();
+    return;
+  }
   if (action === "pause") {
     void togglePause();
     return;
@@ -22265,9 +22352,9 @@ function onClick(event) {
     return;
   }
   if (action === "collapse") {
-    if (rec?.mode === "pick" && document.querySelector(".nav-record")) {
+    if (rec?.mode === "pick" && document.querySelector(".nav-record,.sidebar-record")) {
       document.getElementById("rl-rec-layer")?.remove();
-      document.querySelector(".nav-record")?.focus();
+      (document.querySelector(".sidebar-record")?.offsetWidth ? document.querySelector(".sidebar-record") : document.querySelector(".nav-record"))?.focus();
       return;
     }
     const collapsed2 = document.querySelector("#rl-rec-layer .rl-rec")?.classList.toggle("is-collapsed");
@@ -22793,6 +22880,7 @@ function phoneRecorder() {
   if (typeof window === "undefined" || window.chrome?.webview) return false;
   if (typeof window.HaoduoyuApp?.version === "string") return true;
   const device = window.navigator;
+  if (window.MediaRecorder && device?.mediaDevices?.getUserMedia) return true;
   return Boolean((device?.standalone || window.matchMedia?.("(display-mode: standalone)").matches) && (device?.userAgentData?.mobile || /Android|iPhone|iPod/i.test(device?.userAgent || "")));
 }
 function voiceCanSend(owner3, me2 = state.me) {
@@ -26749,7 +26837,8 @@ var init_widget_tags = __esm({
 // web/pages/workbench-settings.mjs
 function renderTodoSettings() {
   return `<section class="card panel todo-settings" aria-label="今日待办设置">${renderTodoPreferences()}${vibrationSetting()}<button type="button" class="btn" data-rl-action="desktop-settings"
-    ${typeof window !== "undefined" && window.__haoduoyuRecordingSettings === true && window.chrome?.webview?.postMessage ? "" : "hidden"}>Windows 录音设置与用量</button></section><section class="card panel widget-tags-card">${renderWidgetTags()}</section>`;
+    ${typeof window !== "undefined" && window.__haoduoyuRecordingSettings === true && window.chrome?.webview?.postMessage ? "" : "hidden"}>
+      Windows 录音设置与用量</button></section><section class="card panel widget-tags-card">${renderWidgetTags()}</section>`;
 }
 var init_workbench_settings = __esm({
   "web/pages/workbench-settings.mjs"() {
@@ -34641,8 +34730,8 @@ function transcriptionHint(duration3) {
 }
 var hiddenNative = /* @__PURE__ */ new Set();
 function retryNative(row) {
-  if (row.owner !== voiceOwner() || nativeBusy.has(row.id) || row.requesting) return;
-  if (!row.remote) {
+  if (row.owner !== voiceOwner() || nativeBusy.has(row.id) || row.requesting || recordings.get(row.id)?.saved) return;
+  if (!row.remote || !window.__haoduoyuTextPending?.includes(row.id)) {
     void processNative(row.id);
     return;
   }
@@ -34725,7 +34814,10 @@ async function processNative(id2, event, liveText, recover = false) {
         if (row.text) await persistNative(row);
       }
     }
-    if (!row.blob || document.hidden || !voiceCanSend(row.owner)) return;
+    if (!row.blob || document.hidden || !voiceCanSend(row.owner)) {
+      if (row.remote || row.blob) nativeFailures.set(id2, "原声暂存在本机，可以重试。");
+      return;
+    }
     nativeFailures.delete(id2);
     paintNativeUploads();
     if (!row.text) {
@@ -34793,7 +34885,7 @@ async function resumeNative() {
   for (const row of [...recordings.values()]) {
     if (row.owner !== owner3 || nativeBusy.has(row.id)) continue;
     if (row.remote) {
-      if (!pending.has(row.id) && !row.blob) {
+      if (!pending.has(row.id) && !row.blob && !row.awaitingAudio && row.id !== voiceSession?.nativeId) {
         recordings.delete(row.id);
         nativeFailures.delete(row.id);
       }
@@ -36006,7 +36098,7 @@ function bridgeExtras(workspace, updateTodo) {
   async function focusWrite(path, body4) {
     const row = await api("/focus" + path, { method: "POST", body: body4 });
     notifyFocusHost();
-    void refreshFocus();
+    void refreshFocus(true);
     return row;
   }
   const focusId = (id2) => "/sessions/" + checkedId(id2);

@@ -242,12 +242,37 @@ test('改过字再发，或存好后又删了，重开都不上传原来的文�
   }
 });
 
+// 旧版归档兼容测试专用，模拟升级前创建的队列。新录音另按 textOnly 测试。
+async function legacyVoiceFixture(...args) {
+  const f = await keptFixture(...args);
+  f.run('VOICE_TEXT_ONLY = false');
+  return f;
+}
+
+test('新短语音只存文字，失败重开后确认同编号文字才清除本机音频',async () => {
+  for (const mode of ['ok','unknown']) {
+    const store = memoryDb(), f = await keptFixture(mode,store);
+    await f.run('speak()');
+    await settle();
+    assert.equal(f.calls.sent.length,0);
+    if (mode === 'unknown') {
+      assert.equal(store.rows.size,1);
+      assert.ok([...store.rows.values()][0].textOnly);
+      store.note = {id:f.calls.heldId,text:'合成终稿',version:1,deleted:false};
+      const again = await keptFixture('ok',store);
+      await again.run('flushOutbox()');
+      assert.equal(again.calls.sent.length,0);
+    }
+    assert.equal(store.rows.size,0);
+  }
+});
+
 test('文字按原样存好了但页面被关掉，重开后归档到原来那条', async () => {
-  const store = memoryDb(), first = await keptFixture('unknown', store);
+  const store = memoryDb(), first = await legacyVoiceFixture('unknown', store);
   await first.run('speak()');
   assert.equal(first.calls.writes[0].id, first.calls.heldId, '原声和碎碎念是同一个编号');
   store.note = {id:first.calls.heldId, text:'合成终稿', version:1, deleted:false};
-  const reopened = await keptFixture('ok', store);
+  const reopened = await legacyVoiceFixture('ok', store);
   await reopened.run('flushOutbox()');
   assert.deepEqual(reopened.calls.sent.map(row => [...row]), [['建档', first.calls.heldId, '合成终稿'], ['原声', '原声']]);
   assert.equal(reopened.calls.writes.length, 0);
@@ -255,13 +280,13 @@ test('文字按原样存好了但页面被关掉，重开后归档到原来那�
 });
 
 test('第二次写本机失败，原来那份还在；重开后用同一个编号补传', async () => {
-  const store = memoryDb(), first = await keptFixture('unknown', store);
+  const store = memoryDb(), first = await legacyVoiceFixture('unknown', store);
   first.calls.fullAfterHold = true;
   await first.run('speak()');
   assert.equal(store.rows.size, 1, '唯一一份没有被删掉');
   assert.match(first.calls.notices.join(''), /保存未确认/);
   store.full = false;
-  const reopened = await keptFixture('ok', store);
+  const reopened = await legacyVoiceFixture('ok', store);
   reopened.run(`const listed = api; api = async (path, options) => {
     if (path === '/recordings') calls.recordingId = options.body.id;
     return listed(path, options);
@@ -274,7 +299,7 @@ test('第二次写本机失败，原来那份还在；重开后用同一个编�
 for (const failed of ['建档', '原声']) {
   test('文字存好但' + failed + '没传上，删掉这条碎碎念后重开不再上传；没删的照常补传', async () => {
     for (const remove of ['当页删', '在别处删', '不删']) {
-      const store = memoryDb(), f = await keptFixture('ok', store);
+      const store = memoryDb(), f = await legacyVoiceFixture('ok', store);
       f.calls.failed = failed;
       f.run(`const saving = api, sending = fetch;
         api = async (path, options) => {
@@ -301,7 +326,7 @@ for (const failed of ['建档', '原声']) {
         assert.equal(f.run('firstNote().deleted'), true);
         assert.equal(store.rows.size, 0, '本机那份跟着作废');
       }
-      const reopened = await keptFixture('ok', store);
+      const reopened = await legacyVoiceFixture('ok', store);
       await reopened.run('flushOutbox()');
       assert.deepEqual(reopened.calls.sent.map(row => row[0]), remove === '不删' ? ['建档', '原声'] : [], remove);
       assert.equal(store.rows.size, 0);
@@ -310,7 +335,7 @@ for (const failed of ['建档', '原声']) {
 }
 
 test('在录音库删掉待传的原声后，同一页按原文发出草稿，只存文字不再上传', async () => {
-  const store = memoryDb(), f = await keptFixture('readFail', store);
+  const store = memoryDb(), f = await legacyVoiceFixture('readFail', store);
   await f.run('speak()');
   f.calls.mode = 'ok';
   await f.run('checkNote()');
@@ -337,7 +362,7 @@ const holdCreate = f => f.run(`const create = api;
 
 test('首次归档等建档答复时删掉碎碎念，之后不再发原声；不删的照常上传一次', async () => {
   for (const remove of [true, false]) {
-    const store = memoryDb(), f = await keptFixture('ok', store);
+    const store = memoryDb(), f = await legacyVoiceFixture('ok', store);
     holdCreate(f);
     await f.run('speak()');
     await settle();
@@ -362,11 +387,11 @@ test('首次归档等建档答复时删掉碎碎念，之后不再发原声；�
 
 test('重开补传等建档答复时在录音库删掉，之后不再发原声；不删的照常上传一次', async () => {
   for (const remove of [true, false]) {
-    const store = memoryDb(), first = await keptFixture('unknown', store);
+    const store = memoryDb(), first = await legacyVoiceFixture('unknown', store);
     await first.run('speak()');
     assert.equal(store.rows.size, 1);
     store.note = {id:first.calls.heldId, text:'合成终稿', version:1, deleted:false};
-    const f = await keptFixture('ok', store);
+    const f = await legacyVoiceFixture('ok', store);
     holdCreate(f);
     const sending = f.run('flushOutbox()');
     await settle();
@@ -641,10 +666,11 @@ test('面板里录的没转成文字（断网）：选的标签跟着留在本�
   // 关掉重开，联网后补传
   const again = await keptFixture('ok', store);
   again.run(`var labelled = []; showRecordedNote = async () => {};
+    saveRecordedNote = async (id,text) => { calls.saved = {id,text}; };
     relabelSavedNote = async (id, labels) => { labelled.push([id, [...labels]]); return true; };
-    fetch = async (url, init) => { calls.sent.push(['原声', await init.body.text()]); return Response.json({data:{status:'done', note_entry_id:'note-3'}}); };`);
+    fetch = async (url, init) => { calls.sent.push(['原声', await init.body.text()]); return Response.json({data:{text:'测试'}}); };`);
   await again.run('flushOutbox()');
-  assert.deepEqual(sameRealm(again.run('labelled')), [['note-3', ['读书', '家里']]]);
+  assert.deepEqual(sameRealm(again.run('labelled')), [[f.calls.heldId, ['读书', '家里']]]);
   assert.equal(store.rows.size, 0);
   // 没听清的那种不会有字：标签不跟过去，留在面板上
   assert.equal(await keep(false, ['读书']), true);

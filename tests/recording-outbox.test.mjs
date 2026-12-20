@@ -1065,7 +1065,7 @@ test('最近删除没读出来时给重试，不说成空的；重试读到了�
 
 test('按住说话的原声归档中切换账号，不展示或补传给新账号', async () => {
   const app = await client();
-  await app.run(`init_recording_library(); state.recordingLibrary = true; refresh = async () => {};
+  await app.run(`init_recording_library(); VOICE_TEXT_ONLY = false; state.recordingLibrary = true; refresh = async () => {};
     const sendBeforeSwitch = api;
     apiNetwork = async () => ({id:'note', text:'合成终稿', deleted:false});
     api = async () => { state.me.id = 'other'; };
@@ -1087,6 +1087,7 @@ async function voiceClient(store, { text = '', tap = true, ageMs = 8000 } = {}) 
   app.run(`document.querySelector = () => null; init_daily_notes_controller(); init_recording_library(); install(); state.recordingLibrary = true;
     voicePaint = voiceScheduleWarm = haptic = () => {}; refresh = async () => {}; navigate = async () => {};
     toast = message => { shared.notices.push(message); };
+    saveRecordedNote = async (id,text) => { shared.calls.push({method:'PUT',path:'/note-entries/'+id,body:{text}}); };
     const online = fetch, onlineApi = api;
     fetch = async (...args) => { if (shared.offline) throw new TypeError('Failed to fetch'); return online(...args); };
     api = async (...args) => { if (shared.offline) throw Object.assign(new Error('断网'), { code: 'NETWORK_UNAVAILABLE' }); return onlineApi(...args); };
@@ -1110,15 +1111,15 @@ test('没出字幕又断网，再点一下后原声留在本机；联网后只�
     const [row] = store.rows.values();
     assert.equal(await row.blob.text(), '原声');
     assert.equal(row.noteId, undefined);
-    assert.match(app.shared.notices.join(''), /原声已留在这台设备上/);
+    assert.match(app.shared.notices.join(''), /原声先暂存在这台设备上/);
     await app.run('flushOutbox()');
     assert.equal(store.rows.size, 1, '还断着网就继续留着');
     const reopened = await voiceClient(store);
     reopened.shared.offline = false;
     await reopened.run('Promise.all([flushOutbox(), flushOutbox()])');
-    assert.deepEqual(reopened.paths(), ['POST /recordings', 'PUT /api/v1/recordings/ID/segments/1']);
-    assert.equal(reopened.shared.calls[0].body.id, row.recordingId);
-    assert.equal(reopened.shared.calls[1].bytes, '原声');
+    assert.deepEqual(reopened.paths().filter(path => !path.startsWith('GET ')), ['POST /api/v1/speech/transcribe', 'PUT /note-entries/ID']);
+    assert.equal(reopened.shared.calls[1].path, '/note-entries/'+row.recordingId);
+    assert.equal(reopened.shared.calls[0].bytes, '原声');
     assert.equal(store.rows.size, 0);
   }
 });
@@ -1135,11 +1136,11 @@ test('等转写时页面还在处理，不抢着补传；被关掉后重开再�
   const reopened = await voiceClient(waiting);
   reopened.shared.offline = false;
   await reopened.run('flushOutbox()');
-  assert.deepEqual(reopened.paths(), ['POST /recordings', 'PUT /api/v1/recordings/ID/segments/1']);
+  assert.deepEqual(reopened.paths().filter(path => !path.startsWith('GET ')), ['POST /api/v1/speech/transcribe', 'PUT /note-entries/ID']);
   assert.equal(waiting.rows.size, 0);
 });
 
-test('服务器听不出文字：点一下录的留着原声，按住说话仍不留；本机存不下时不卡住', async () => {
+test('服务器听不出文字：点一下录的留着原声，按住说话也保留；本机存不下时不卡住', async () => {
   for (const tap of [true, false]) {
     const store = memoryDb(), app = await voiceClient(store, { tap });
     app.shared.offline = false;
@@ -1147,7 +1148,7 @@ test('服务器听不出文字：点一下录的留着原声，按住说话仍�
     await app.run('voiceFinish(false)');
     assert.equal(app.run('voiceSession'), null);
     assert.match(app.shared.notices.join(''), /没有听清/);
-    assert.equal(store.rows.size, tap ? 1 : 0);
+    assert.equal(store.rows.size, 1);
     if (tap) assert.equal([...store.rows.values()][0].noSpeech, true);
   }
   const store = memoryDb(), app = await voiceClient(store);
@@ -1163,7 +1164,7 @@ test('录满 10 分钟自动停，定时器晚了也按 10 分钟上报；到点
   app.shared.saved = [];
   app.run(`saveVoiceNote = async (text, held) => {
       shared.saved.push(held.durationMs);
-      await recordingLibraryHooks().archiveHeld({ ...held, text, noteId: 'note-1' });
+      await recordingLibraryHooks().archiveHeld({ ...held, text, noteId: held.id });
       return 'saved';
     };
     voiceSession.recorder = { state: 'inactive', mimeType: 'audio/webm' };
@@ -1175,8 +1176,8 @@ test('录满 10 分钟自动停，定时器晚了也按 10 分钟上报；到点
   for (let i = 0; i < 50 && app.run('!!voiceSession'); i++) await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(app.shared.saved, [600000]);
   assert.equal(app.shared.sentMs, '600000');
-  assert.equal(app.shared.calls.find(call => call.path === '/recordings').body.duration_ms, 600000);
-  assert.equal(app.shared.calls.filter(call => call.path === '/recordings').length, 1);
+  assert.equal(app.shared.calls.filter(call => call.path === '/recordings').length, 0);
+
   assert.equal(store.rows.size, 0);
 
   app.run(`take(); voiceSession.recordingAt = Date.now() - 300; const waits = [], timer = setTimeout;
