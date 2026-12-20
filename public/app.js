@@ -348,7 +348,7 @@ function backgroundRequests() {
 function assertRequestActive(context, signal) {
   if (context.controller.signal.aborted || signal?.aborted) throw requestAbort();
 }
-function requestKey(path2, options3, envelope2) {
+function requestKey(path, options3, envelope2) {
   const settings = {};
   for (const key of Object.keys(options3).sort()) {
     if (key === "signal") continue;
@@ -357,7 +357,7 @@ function requestKey(path2, options3, envelope2) {
     else if (value == null || ["string", "number", "boolean", "undefined"].includes(typeof value)) settings[key] = value;
     else return null;
   }
-  return JSON.stringify([runtime.sessionEpoch, runtime.articleIndexGeneration, state.me, path2, envelope2, settings]);
+  return JSON.stringify([runtime.sessionEpoch, runtime.articleIndexGeneration, state.me, path, envelope2, settings]);
 }
 function forgetRequest(entry) {
   if (entry.context.pending.get(entry.key) === entry) entry.context.pending.delete(entry.key);
@@ -394,9 +394,9 @@ function subscribeRequest(entry, signal) {
     if (contextSignal.aborted || signal?.aborted) abort();
   });
 }
-function pendingGet(path2, options3, envelope2, context, factory) {
+function pendingGet(path, options3, envelope2, context, factory) {
   assertRequestActive(context, options3.signal);
-  const key = requestKey(path2, options3, envelope2) ?? /* @__PURE__ */ Symbol("unshared request");
+  const key = requestKey(path, options3, envelope2) ?? /* @__PURE__ */ Symbol("unshared request");
   let entry = context.pending.get(key);
   if (!entry) {
     entry = { key, context, controller: new AbortController(), consumers: /* @__PURE__ */ new Set(), done: false };
@@ -1754,8 +1754,8 @@ function snapshotHasUnverifiedRows(snapshot, rows2, date2) {
   const expected = new Set(snapshot.value.index.entities.map((row) => row.entity_id));
   return rows2.some((row) => !row.dirty && !row.remote_missing && row.server && (row.server.entity_type === "unscheduled_todo" ? null : row.server.date) === date2 && !expected.has(row.entity_id) && !snapshotExcludesEntity(snapshot, row));
 }
-function readOnlyRoute(path2) {
-  const url = new URL(path2, "https://offline.invalid"), query = url.searchParams;
+function readOnlyRoute(path) {
+  const url = new URL(path, "https://offline.invalid"), query = url.searchParams;
   if (url.origin !== "https://offline.invalid" || url.hash) return null;
   if (url.pathname === "/work-reminders" && [...query.keys()].every((key) => key === "date") && query.getAll("date").length === 1 && day(query.get("date"))) return { kind: "reminders", date: query.get("date") };
   if (!["/note-entries/dates", "/daily-notes/dates"].includes(url.pathname) || [...query.keys()].some((key) => !["category", "before", "page_size"].includes(key) || query.getAll(key).length !== 1) || query.has("category") && !["life", "work"].includes(query.get("category")) || query.has("before") && !day(query.get("before"))) return null;
@@ -1823,8 +1823,8 @@ var init_read_only = __esm({
 });
 
 // web/offline/notes.mjs
-function noteReadRoute(path2) {
-  const url = new URL(path2, "https://offline.invalid"), query = url.searchParams;
+function noteReadRoute(path) {
+  const url = new URL(path, "https://offline.invalid"), query = url.searchParams;
   if (url.origin !== "https://offline.invalid" || url.hash) return null;
   if (url.pathname === "/note-entries" && [...query.keys()].every((key) => ["category", "date"].includes(key)) && query.getAll("category").length === 1 && query.getAll("date").length === 1 && ["life", "work"].includes(query.get("category")) && validDay(query.get("date")))
     return { kind: "note_entries", date: query.get("date"), category: query.get("category") };
@@ -1929,14 +1929,14 @@ function readingMethods(context) {
     owner3.active();
     return record?.scope === owner3.scope && typeof record.can_edit === "boolean" ? record.can_edit : null;
   }
-  async function read2(path2, route2 = noteReadRoute(path2)) {
+  async function read2(path, route2 = noteReadRoute(path)) {
     if (!route2) throw missing2();
     const owner3 = capture();
     const result = await db.transaction(["entities", "outbox", "conflicts", "meta"], "readonly", async (tx) => {
       owner3.active();
       const rows2 = await load2(tx, owner3.scope), cap = await tx.get("meta", capabilityKey(owner3.scope));
       const capability2 = cap?.scope === owner3.scope ? cap.can_edit : null;
-      const cached = await tx.get("meta", entityKey(owner3.scope, "get:" + path2));
+      const cached = await tx.get("meta", entityKey(owner3.scope, "get:" + path));
       const evidence2 = await latestCompleteSnapshot(tx, owner3.scope, route2.date);
       const snapshot = evidence2?.value?.partial && cached?.saved_at >= evidence2.value.verified_at ? null : evidence2;
       const complete = snapshot?.value?.index?.complete === true && snapshot.value.index.scope_id === owner3.scope;
@@ -1994,8 +1994,8 @@ function readingMethods(context) {
 }
 function writingMethods(context) {
   const { db, capture, capabilityKey, now } = context;
-  async function write2(path2, route2, value, { baseline } = {}) {
-    route2 ||= noteReadRoute(path2);
+  async function write2(path, route2, value, { baseline } = {}) {
+    route2 ||= noteReadRoute(path);
     if (!route2) throw missing2();
     const owner3 = capture(), data2 = checkedResponse(route2, value, context.labelsV1);
     const incoming = route2.kind === "note_entry" ? [data2] : data2.entries;
@@ -2036,12 +2036,12 @@ function writingMethods(context) {
           window_exclusion: null
         });
       }
-      await tx.put("meta", { key: entityKey(owner3.scope, "get:" + path2), scope: owner3.scope, path: path2, data: data2, saved_at: now() });
+      await tx.put("meta", { key: entityKey(owner3.scope, "get:" + path), scope: owner3.scope, path, data: data2, saved_at: now() });
       await tx.put("meta", { key: capabilityKey(owner3.scope), scope: owner3.scope, can_edit: data2.can_edit, verified_at: now() });
       owner3.active();
     });
     owner3.active();
-    const result = await context.read(path2, route2);
+    const result = await context.read(path, route2);
     owner3.active();
     return result.data;
   }
@@ -2089,11 +2089,11 @@ var init_notes = __esm({
 });
 
 // web/offline/cache.mjs
-function offlineReadRoute(path2) {
-  const url = new URL(path2, "https://offline.invalid");
+function offlineReadRoute(path) {
+  const url = new URL(path, "https://offline.invalid");
   if (url.origin !== "https://offline.invalid" || url.hash) return null;
   const route2 = url.pathname, query = url.searchParams;
-  if (["/work-reminders", "/note-entries/dates", "/daily-notes/dates"].includes(route2)) return readOnlyRoute(path2);
+  if (["/work-reminders", "/note-entries/dates", "/daily-notes/dates"].includes(route2)) return readOnlyRoute(path);
   if (route2 === "/todos" && [...query.keys()].every((key) => key === "date") && query.getAll("date").length === 1 && dayPattern.test(query.get("date"))) return { kind: "todo", date: query.get("date") };
   if (route2 === "/unscheduled-todos" && !url.search) return { kind: "unscheduled_todo" };
   if (route2 === "/todo-templates" && !url.search) return { kind: "template" };
@@ -2101,7 +2101,7 @@ function offlineReadRoute(path2) {
   if (route2 === "/overview") return { kind: "overview" };
   if (route2 === "/daily-notes" && query.getAll("date").length === 1 && dayPattern.test(query.get("date")) && [...query.keys()].every((key) => ["date", "category"].includes(key)) && query.getAll("category").length <= 1 && (!query.has("category") || ["life", "work"].includes(query.get("category"))))
     return { kind: "legacy", date: query.get("date"), category: query.get("category") || "life" };
-  if (route2 === "/note-entries" || route2.startsWith("/note-entries/")) return noteReadRoute(path2);
+  if (route2 === "/note-entries" || route2.startsWith("/note-entries/")) return noteReadRoute(path);
   if (route2 === "/memos" && !url.search) return { kind: "memos" };
   if (/^\/memos\/notes\/[a-f0-9-]{36}$/i.test(route2)) return { kind: "memo_note" };
   return null;
@@ -2259,11 +2259,11 @@ function createOfflineCache({ db, getScope, now = Date.now, getGeneration = () =
     if (!value) throw Object.assign(new Error("请先联网核实当前身份，本机内容已保留。"), { code: "OFFLINE_SCOPE_REQUIRED" });
     return value;
   };
-  async function write2(path2, value, { baseline } = {}) {
-    const route2 = offlineReadRoute(path2);
+  async function write2(path, value, { baseline } = {}) {
+    const route2 = offlineReadRoute(path);
     if (!route2) return value;
-    if (["note_entries", "note_entry"].includes(route2.kind)) return notes2.write(path2, route2, value, { baseline });
-    const owner3 = scope(), generation = getGeneration(), data2 = checkedResponse2(route2, value), key = entityKey(owner3, "get:" + path2);
+    if (["note_entries", "note_entry"].includes(route2.kind)) return notes2.write(path, route2, value, { baseline });
+    const owner3 = scope(), generation = getGeneration(), data2 = checkedResponse2(route2, value), key = entityKey(owner3, "get:" + path);
     const active6 = () => {
       if (scope() !== owner3 || getGeneration() !== generation)
         throw Object.assign(new Error("身份范围已变化，本次读取未保存。"), { code: "OFFLINE_SCOPE_CHANGED" });
@@ -2273,7 +2273,7 @@ function createOfflineCache({ db, getScope, now = Date.now, getGeneration = () =
       const rows2 = await tx.getAll("entities");
       if (baseline !== void 0 && baseline !== serverFence2(rows2, route2, owner3))
         throw Object.assign(new Error("本机刚同步了新版本，请重新读取完整列表。"), { code: "OFFLINE_CACHE_CHANGED" });
-      await tx.put("meta", { key, scope: owner3, path: path2, data: data2, saved_at: now() });
+      await tx.put("meta", { key, scope: owner3, path, data: data2, saved_at: now() });
       if (!["todo", "template", "unscheduled_todo"].includes(route2.kind)) {
         active6();
         return;
@@ -2307,12 +2307,12 @@ function createOfflineCache({ db, getScope, now = Date.now, getGeneration = () =
     return result;
   }
   const entities = (owner3) => db.transaction(["entities"], "readonly", async (tx) => (await tx.getAll("entities")).filter((row) => row.scope === owner3));
-  async function read2(path2) {
-    const route2 = offlineReadRoute(path2);
+  async function read2(path) {
+    const route2 = offlineReadRoute(path);
     if (!route2) throw missing3();
-    if (["note_entries", "note_entry"].includes(route2.kind)) return notes2.read(path2, route2);
+    if (["note_entries", "note_entry"].includes(route2.kind)) return notes2.read(path, route2);
     const owner3 = scope(), generation = getGeneration();
-    const cached = await db.transaction(["meta"], "readonly", (tx) => tx.get("meta", entityKey(owner3, "get:" + path2)));
+    const cached = await db.transaction(["meta"], "readonly", (tx) => tx.get("meta", entityKey(owner3, "get:" + path)));
     if (["reminders", "dates"].includes(route2.kind)) {
       try {
         return await readOnlySnapshot({ db, scope: owner3, route: route2, getScope, getGeneration });
@@ -2344,8 +2344,8 @@ function createOfflineCache({ db, getScope, now = Date.now, getGeneration = () =
     return { data: result, saved_at: cached.saved_at };
   }
   const entity = (id2) => db.transaction(["entities"], "readonly", (tx) => tx.get("entities", entityKey(scope(), id2)));
-  const fence = async (path2) => {
-    const route2 = offlineReadRoute(path2);
+  const fence = async (path) => {
+    const route2 = offlineReadRoute(path);
     return ["note_entries", "note_entry"].includes(route2?.kind) ? notes2.fence(route2) : serverFence2(await entities(scope()), route2, scope());
   };
   return {
@@ -2577,14 +2577,14 @@ function contextFor({ conflict, remote, choice: choice2, uuid: uuid6 }) {
   };
   return { type, scope, id: id2, local, remote, choice: choice2, fresh, reserve };
 }
-function operation(context, id2, method2, path2, body4, value, base = null, deleted2 = false) {
+function operation(context, id2, method2, path, body4, value, base = null, deleted2 = false) {
   const local = { ...value, id: id2, version: (body4.version || 0) + 1, can_edit: true, deleted: deleted2, deleted_at: null };
   return {
     scope: context.scope,
     entity_type: context.type,
     entity_id: id2,
     method: method2,
-    path: path2,
+    path,
     body: body4,
     base: base ? structuredClone(base) : null,
     local
@@ -2599,14 +2599,14 @@ function copyResult(context, id2, operations) {
   };
 }
 function todoPlan(context, value) {
-  const { id: id2, remote, local, choice: choice2, fresh } = context, path2 = "/todos/" + id2;
+  const { id: id2, remote, local, choice: choice2, fresh } = context, path = "/todos/" + id2;
   if (choice2 === "use-local" && remote && !removed2(remote) && remote.date === value.date && remote.text === value.text) {
     const method2 = removed2(local) ? "DELETE" : "PATCH";
     const body4 = method2 === "DELETE" ? { date: value.date, version: remote.version } : { completed: value.completed, version: remote.version };
     return {
       mode: "replace",
       target_id: id2,
-      operations: [operation(context, id2, method2, path2, body4, value, remote, method2 === "DELETE")]
+      operations: [operation(context, id2, method2, path, body4, value, remote, method2 === "DELETE")]
     };
   }
   const target = fresh(), created = { ...value, completed: false };
@@ -2615,11 +2615,11 @@ function todoPlan(context, value) {
   return copyResult(context, target, operations);
 }
 function undatedPlan(context, value) {
-  const { id: id2, remote, local, choice: choice2, fresh } = context, path2 = "/unscheduled-todos/" + id2;
+  const { id: id2, remote, local, choice: choice2, fresh } = context, path = "/unscheduled-todos/" + id2;
   if (choice2 === "use-local" && remote && !removed2(remote) && remote.text === value.text) {
     const method2 = removed2(local) ? "DELETE" : "PATCH";
     const body4 = method2 === "DELETE" ? { version: remote.version } : { completed: value.completed, version: remote.version };
-    return { mode: "replace", target_id: id2, operations: [operation(context, id2, method2, path2, body4, value, remote, method2 === "DELETE")] };
+    return { mode: "replace", target_id: id2, operations: [operation(context, id2, method2, path, body4, value, remote, method2 === "DELETE")] };
   }
   const target = fresh(), created = { ...value, completed: false };
   const operations = [operation(context, target, "POST", "/unscheduled-todos", { id: target, text: value.text }, created)];
@@ -3041,8 +3041,8 @@ function createConflictPreparation({ readRemote, network }) {
     if (type === "note_entry") {
       const local = own2(conflict, "review_local") ? conflict.review_local : conflict.local;
       if (!object(local) || !["life", "work"].includes(local.category) || !day2(local.date)) invalid2();
-      const path2 = "/note-entries?category=" + local.category + "&date=" + local.date;
-      noteAbsence(await guarded(() => network(scope, path2), assertActive), local, id2);
+      const path = "/note-entries?category=" + local.category + "&date=" + local.date;
+      noteAbsence(await guarded(() => network(scope, path), assertActive), local, id2);
     }
     return { remote: null, groups: [] };
   };
@@ -3100,14 +3100,14 @@ var init_retry_after = __esm({
 
 // web/offline/outbox.mjs
 function canonicalRoute(operation2) {
-  const { entity_type: type, source_id: id2, entity_id, method: method2, path: path2 } = operation2;
+  const { entity_type: type, source_id: id2, entity_id, method: method2, path } = operation2;
   if (!uuidPattern4.test(id2) || entity_id !== prefixes3[type] + id2) return false;
   const base = type === "todo" ? "/todos" : type === "template" ? "/todo-templates" : type === "note_entry" ? "/note-entries" : type === "unscheduled_todo" ? "/unscheduled-todos" : "/memos/" + (type === "memo_note" ? "notes" : "groups");
   if (["todo", "template", "unscheduled_todo"].includes(type)) {
-    if (method2 === "POST") return path2 === base || ["todo", "unscheduled_todo"].includes(type) && path2 === base + "/" + id2 + "/restore";
-    return ["PATCH", "DELETE"].includes(method2) && path2 === base + "/" + id2;
+    if (method2 === "POST") return path === base || ["todo", "unscheduled_todo"].includes(type) && path === base + "/" + id2 + "/restore";
+    return ["PATCH", "DELETE"].includes(method2) && path === base + "/" + id2;
   }
-  return (method2 === "PUT" || type === "note_entry" && method2 === "DELETE") && path2 === base + "/" + id2;
+  return (method2 === "PUT" || type === "note_entry" && method2 === "DELETE") && path === base + "/" + id2;
 }
 function dispatchCapabilities(options3) {
   const types3 = new Set(options3.enabledTypes || Object.keys(prefixes3));
@@ -3152,8 +3152,8 @@ function operationFor(input, uuid6, time3) {
   const create = ["todo", "template", "unscheduled_todo"].includes(type) && method2 === "POST" && !restore;
   const allowed2 = ["todo", "unscheduled_todo"].includes(type) ? ["POST", "PATCH", "DELETE"] : type === "template" ? ["POST", "PATCH", "DELETE"] : type === "note_entry" ? ["PUT", "DELETE"] : ["PUT"];
   if (!allowed2.includes(method2)) throw new TypeError("Unsupported offline mutation");
-  const path2 = create ? base : base + "/" + id2 + (restore ? "/restore" : "");
-  if (input.path && input.path !== path2) throw new TypeError("Offline mutation path does not match its entity");
+  const path = create ? base : base + "/" + id2 + (restore ? "/restore" : "");
+  if (input.path && input.path !== path) throw new TypeError("Offline mutation path does not match its entity");
   const body4 = structuredClone(input.body || {});
   if (typeof body4.text === "string") {
     body4.text = ["todo", "template", "unscheduled_todo"].includes(type) ? body4.text.trim() : body4.text.replace(/\r\n?/g, "\n");
@@ -3180,7 +3180,7 @@ function operationFor(input, uuid6, time3) {
     source_id: id2,
     protocol: input.protocol === void 0 ? 1 : input.protocol,
     method: method2,
-    path: path2,
+    path,
     body: body4,
     expected_version: expected,
     save_id: saveId.toLowerCase(),
@@ -3296,7 +3296,7 @@ function createContext(options3) {
       return true;
     });
   }
-  async function network(scope, path2, opts = {}, claim = true) {
+  async function network(scope, path, opts = {}, claim = true) {
     checkScope2(scope);
     if (claim && !await lease(scope)) throw new Error("Offline sync lease changed");
     checkScope2(scope);
@@ -3309,16 +3309,16 @@ function createContext(options3) {
           reject(Object.assign(new Error("Offline request outcome is unknown"), { code: "OFFLINE_TIMEOUT" }));
         }, timeout);
       });
-      const result = await Promise.race([request2(path2, { ...opts, signal: controller.signal }), expired]);
+      const result = await Promise.race([request2(path, { ...opts, signal: controller.signal }), expired]);
       checkScope2(scope);
       return result;
     } finally {
       clearTimeout(timer);
     }
   }
-  const readNetwork2 = (scope, path2, opts = {}) => {
+  const readNetwork2 = (scope, path, opts = {}) => {
     if (!["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) throw new TypeError("Conflict preparation is read-only");
-    return network(scope, path2, opts, false);
+    return network(scope, path, opts, false);
   };
   return {
     db,
@@ -3482,9 +3482,9 @@ function remoteMethods(context) {
   async function readRemote(operation2) {
     const scope = operation2.scope, type = operation2.entity_type;
     if (type === "note_entry" || type === "memo_note" || type === "unscheduled_todo") {
-      const path3 = type === "unscheduled_todo" ? "/unscheduled-todos/" + operation2.source_id : operation2.path;
+      const path2 = type === "unscheduled_todo" ? "/unscheduled-todos/" + operation2.source_id : operation2.path;
       try {
-        return await network(scope, path3);
+        return await network(scope, path2);
       } catch (error2) {
         if (error2.status === 404) return null;
         throw error2;
@@ -3496,8 +3496,8 @@ function remoteMethods(context) {
       const row2 = index2.groups.find((value) => value.id === operation2.source_id);
       return row2 ? { ...row2, can_edit: true } : null;
     }
-    const path2 = type === "template" ? "/todo-templates" : "/todos?date=" + (operation2.body.date || operation2.base?.date || operation2.local.date);
-    const index = await network(scope, path2);
+    const path = type === "template" ? "/todo-templates" : "/todos?date=" + (operation2.body.date || operation2.base?.date || operation2.local.date);
+    const index = await network(scope, path);
     if (!Array.isArray(index?.items)) throw new Error("Incomplete offline entity index");
     const row = index.items.find((value) => value.id === operation2.source_id);
     if (row || type === "template") return row || null;
@@ -3530,8 +3530,8 @@ function receiptMethods(context) {
       return { result: "conflict", remote };
     }
     if (!remote && operation2.expected_version === 0) {
-      const path2 = note ? "/note-entries?category=" + operation2.body.category + "&date=" + operation2.body.date : "/memos";
-      const index = await network(scope, path2);
+      const path = note ? "/note-entries?category=" + operation2.body.category + "&date=" + operation2.body.date : "/memos";
+      const index = await network(scope, path);
       if (index?.can_edit !== true) throw new Error("Offline editor capability could not be verified");
       const rows2 = note ? index.entries : operation2.entity_type === "memo_note" ? index.notes : index.groups;
       if (!Array.isArray(rows2) || rows2.some((value) => value.id === operation2.source_id)) {
@@ -4028,10 +4028,10 @@ async function pullSnapshotBatch({ db, request: request2, getScope, now, crypto:
     entities: (await tx.getAll("entities")).filter((row) => row.scope === scope)
   }));
   identity3(scope, getScope);
-  async function get(path2) {
+  async function get(path) {
     identity3(scope, getScope);
     readBudget.request();
-    const value = await request2(path2);
+    const value = await request2(path);
     identity3(scope, getScope);
     readBudget.response(value);
     return value;
@@ -4079,8 +4079,8 @@ async function pullSnapshotBatch({ db, request: request2, getScope, now, crypto:
   const remaining2 = changed4.size - selected.length;
   const records = /* @__PURE__ */ new Map();
   await readDates(selected, async (date2) => {
-    const path2 = "/workbench-snapshot?date=" + encodeURIComponent(date2) + (version2 === 2 ? "&version=2" : "") + (progressive ? "&manifest_hash=" + index.manifest_hash : "");
-    const value = await get(path2);
+    const path = "/workbench-snapshot?date=" + encodeURIComponent(date2) + (version2 === 2 ? "&version=2" : "") + (progressive ? "&manifest_hash=" + index.manifest_hash : "");
+    const value = await get(path);
     const rows2 = await detailFor(
       progressive && !Object.hasOwn(value, "entities") ? { ...value, entities: index.entities } : value,
       date2,
@@ -4363,8 +4363,8 @@ async function pullWindow(context, { historyDate: historyDate2 } = {}) {
   const initial = await acquire(context, scope, generation, historyDate2);
   if (!initial) return { status: "throttled", scope, remaining_dates: 0, history_incomplete: true };
   try {
-    const path2 = "/workbench-snapshot?window=" + (historyDate2 ? "date&date=" + historyDate2 : "recent") + "&version=2";
-    const value = await context.request(path2);
+    const path = "/workbench-snapshot?window=" + (historyDate2 ? "date&date=" + historyDate2 : "recent") + "&version=2";
+    const value = await context.request(path);
     active3(context, scope, generation);
     const batch = await verifiedBatch(context, value, scope, historyDate2);
     active3(context, scope, generation);
@@ -4740,8 +4740,8 @@ var init_daily_notes_state = __esm({
 });
 
 // web/offline/note-mutations.mjs
-function noteMutationRoute(path2, options3, features) {
-  const match = /^\/note-entries\/([a-f0-9-]{36})$/i.exec(path2), method2 = (options3.method || "GET").toUpperCase();
+function noteMutationRoute(path, options3, features) {
+  const match = /^\/note-entries\/([a-f0-9-]{36})$/i.exec(path), method2 = (options3.method || "GET").toUpperCase();
   return features.notes && match && uuid2.test(match[1]) && ["PUT", "DELETE"].includes(method2) ? { type: "note_entry", id: match[1].toLowerCase(), method: method2 } : null;
 }
 function checked(body4, method2, labelsV1) {
@@ -4768,7 +4768,7 @@ function checked(body4, method2, labelsV1) {
   return structuredClone(body4);
 }
 function createNoteMutations(context) {
-  async function mutate(path2, options3, route2, guard) {
+  async function mutate(path, options3, route2, guard) {
     const { state: state2, cache: cache2, outbox: outbox2, now } = context, owner3 = state2.scope, generation = context.generation;
     const active6 = () => {
       guard();
@@ -4822,7 +4822,7 @@ function createNoteMutations(context) {
         entity_type: "note_entry",
         entity_id: route2.id,
         method: route2.method,
-        path: path2,
+        path,
         body: body4,
         base: stored?.server || null,
         local,
@@ -5589,9 +5589,9 @@ var init_forget = __esm({
 });
 
 // web/offline/memos.mjs
-function memoRoute(path2) {
-  if (path2 === "/memos") return { kind: "index" };
-  const match = /^\/memos\/(notes|groups)\/([a-f0-9-]{36})$/i.exec(path2);
+function memoRoute(path) {
+  if (path === "/memos") return { kind: "index" };
+  const match = /^\/memos\/(notes|groups)\/([a-f0-9-]{36})$/i.exec(path);
   return match && uuid4.test(match[2]) ? { kind: match[1], id: match[2].toLowerCase() } : null;
 }
 function checked2(row, kind, detail = false) {
@@ -5643,8 +5643,8 @@ function checkedInput(raw, kind, createId) {
   return body4;
 }
 function memoReads(context) {
-  async function project(path2) {
-    const route2 = memoRoute(path2), guard = scoped(context);
+  async function project(path) {
+    const route2 = memoRoute(path), guard = scoped(context);
     if (!route2 || route2.kind === "groups") throw fail3("此备忘录尚未缓存。", "OFFLINE_CACHE_MISS");
     const result = await context.db.transaction(["entities", "outbox", "conflicts", "meta"], "readonly", async (tx) => {
       guard.check();
@@ -5680,14 +5680,14 @@ function memoReads(context) {
 }
 function memoCache(context) {
   const serverFence3 = (rows2, route2) => JSON.stringify(rows2.filter((row) => row.server && row.entity_id.startsWith("memo-") && (route2.kind === "index" || row.entity_id === "memo-note:" + route2.id)).map((row) => [row.entity_id, Object.fromEntries(fields3.map((field2) => [field2, row.server[field2]]))]).sort((a3, b) => a3[0].localeCompare(b[0])));
-  async function fence(path2) {
-    const guard = scoped(context), route2 = memoRoute(path2);
+  async function fence(path) {
+    const guard = scoped(context), route2 = memoRoute(path);
     const rows2 = await context.db.transaction(["entities"], "readonly", (tx) => tx.getAll("entities"));
     guard.check();
     return serverFence3(rows2.filter((row) => row.scope === guard.scope), route2);
   }
-  async function remember(path2, value, { baseline } = {}) {
-    const route2 = memoRoute(path2), guard = scoped(context);
+  async function remember(path, value, { baseline } = {}) {
+    const route2 = memoRoute(path), guard = scoped(context);
     if (!route2) return value;
     if (route2.kind === "index" && (!Array.isArray(value?.groups) || !Array.isArray(value.notes) || typeof value.can_edit !== "boolean")) throw fail3("备忘录索引不完整，未覆盖本机内容。");
     await context.db.transaction(["entities", "meta"], "readwrite", async (tx) => {
@@ -5721,13 +5721,13 @@ function memoCache(context) {
       guard.check();
     });
     guard.check();
-    return context.project(path2);
+    return context.project(path);
   }
   return { remember, fence };
 }
 function memoWrites(context) {
-  async function mutate(path2, options3, assertActive) {
-    const route2 = memoRoute(path2), guard = scoped(context, assertActive);
+  async function mutate(path, options3, assertActive) {
+    const route2 = memoRoute(path), guard = scoped(context, assertActive);
     if (!route2 || !["notes", "groups"].includes(route2.kind) || options3.method?.toUpperCase() !== "PUT") {
       throw fail3("备忘录删除和恢复需联网确认。", "OFFLINE_UNSUPPORTED");
     }
@@ -5754,7 +5754,7 @@ function memoWrites(context) {
       entity_type: route2.kind === "notes" ? "memo_note" : "memo_group",
       entity_id: route2.id,
       method: "PUT",
-      path: path2,
+      path,
       body: body4,
       base: old?.server || null,
       local,
@@ -5820,7 +5820,7 @@ function recentScope({ scopeReuseMs, scopeCheckedAt, now, state: state2 }) {
   const age = now() - scopeCheckedAt;
   return Boolean(scopeReuseMs && state2.identity && state2.verifiedScope && state2.verifiedScope === state2.scope && scopeCheckedAt && age >= 0 && age < scopeReuseMs);
 }
-async function identityProbe(context, path2, options3 = {}) {
+async function identityProbe(context, path, options3 = {}) {
   const scope = context.state.scope, generation = context.generation;
   if (scope) {
     const deadline = Math.max(context.cooldownUntil || 0, await context.outbox.cooldown(scope));
@@ -5842,18 +5842,18 @@ async function identityProbe(context, path2, options3 = {}) {
         controller.abort();
       }, PATIENT_PROBE_MS);
     });
-    return await Promise.race([context.request(path2, { ...options3, signal: controller.signal }), expired]);
+    return await Promise.race([context.request(path, { ...options3, signal: controller.signal }), expired]);
   } finally {
     clearTimeout(timer);
     external2?.removeEventListener("abort", abort);
   }
 }
-function writableRoute(path2, options3, features) {
+function writableRoute(path, options3, features) {
   if (!features.todos) return null;
   const method2 = (options3.method || "GET").toUpperCase();
-  if (["/todos", "/todo-templates", "/unscheduled-todos"].includes(path2) && method2 === "POST")
-    return { type: path2 === "/todos" ? "todo" : path2 === "/unscheduled-todos" ? "unscheduled_todo" : "template", create: true };
-  const match = /^\/(todos|todo-templates|unscheduled-todos)\/([a-f0-9-]{36})(\/restore)?$/i.exec(path2);
+  if (["/todos", "/todo-templates", "/unscheduled-todos"].includes(path) && method2 === "POST")
+    return { type: path === "/todos" ? "todo" : path === "/unscheduled-todos" ? "unscheduled_todo" : "template", create: true };
+  const match = /^\/(todos|todo-templates|unscheduled-todos)\/([a-f0-9-]{36})(\/restore)?$/i.exec(path);
   if (!match || !uuidPattern5.test(match[2])) return null;
   if (match[3] && (method2 !== "POST" || !["todos", "unscheduled-todos"].includes(match[1])) || !match[3] && !["PATCH", "DELETE"].includes(method2)) return null;
   return {
@@ -5953,8 +5953,8 @@ function runtimeContext(options3) {
     scopeCheckedAt: 0,
     pulledAt: 0
   };
-  const send2 = async (path2, opts) => {
-    if (opts?.method && !["GET", "HEAD"].includes(opts.method.toUpperCase()) && !writableRoute(path2, opts, features) && !noteMutationRoute(path2, opts, features) && !(features.memos && memoRoute(path2) && opts.method.toUpperCase() === "PUT"))
+  const send2 = async (path, opts) => {
+    if (opts?.method && !["GET", "HEAD"].includes(opts.method.toUpperCase()) && !writableRoute(path, opts, features) && !noteMutationRoute(path, opts, features) && !(features.memos && memoRoute(path) && opts.method.toUpperCase() === "PUT"))
       throw fail4("此本机操作需新版页面处理，原内容已保留。", "OFFLINE_UPGRADE_REQUIRED");
     if (!online() || !state2.verifiedScope || state2.verifiedScope !== state2.scope) throw offlineError();
     const owner3 = state2.scope, generation = context.generation;
@@ -5971,8 +5971,8 @@ function runtimeContext(options3) {
       if (opts?.method && !["GET", "HEAD"].includes(opts.method.toUpperCase())) await context.verifyScope();
       if (!state2.verifiedScope || owner3 !== state2.scope || generation !== context.generation) throw offlineError();
       await checkCooldown();
-      const labelOpts = features.labelsV1 && path2.startsWith("/note-entries") ? { ...opts, headers: { ...opts?.headers, "X-Note-Labels-Version": "1" } } : opts;
-      const result = await request2(path2, labelOpts);
+      const labelOpts = features.labelsV1 && path.startsWith("/note-entries") ? { ...opts, headers: { ...opts?.headers, "X-Note-Labels-Version": "1" } } : opts;
+      const result = await request2(path, labelOpts);
       if (owner3 !== state2.scope || generation !== context.generation) throw fail4("身份范围已变化。", "OFFLINE_SCOPE_CHANGED");
       return result;
     } catch (error2) {
@@ -6417,14 +6417,14 @@ function syncActions(context) {
   }
   return { sync, scheduleRetry, scheduleHistory };
 }
-async function unmanaged(context, path2, options3, guard) {
+async function unmanaged(context, path, options3, guard) {
   const { generation, state: state2 } = context;
-  const lectureProbe = path2 === "/recordings/enabled" && (options3.method || "GET").toUpperCase() === "GET" && options3.headers?.["X-Recording-Client"] === "android-v1";
+  const lectureProbe = path === "/recordings/enabled" && (options3.method || "GET").toUpperCase() === "GET" && options3.headers?.["X-Recording-Client"] === "android-v1";
   const verifiedPublic = () => state2.identity?.publicBusiness === true && !state2.identity.login && Boolean(state2.scope) && state2.verifiedScope === state2.scope;
   const publicProbe = lectureProbe && verifiedPublic();
   try {
     guard();
-    return await context.request(path2, options3);
+    return await context.request(path, options3);
   } catch (error2) {
     if (lectureProbe && (generation !== context.generation || error2.staleSession)) throw error2;
     if (publicProbe && verifiedPublic() && (error2.status === 401 && error2.code === "UNAUTHORIZED" || error2.status === 403 && error2.code === "FORBIDDEN")) throw error2;
@@ -6432,18 +6432,18 @@ async function unmanaged(context, path2, options3, guard) {
     throw error2;
   }
 }
-async function mutateMemo(context, path2, options3, guard) {
-  const value = await context.memos.mutate(path2, options3, guard);
+async function mutateMemo(context, path, options3, guard) {
+  const value = await context.memos.mutate(path, options3, guard);
   guard();
   await context.refresh();
   context.broadcast();
   if (context.online()) context.scheduleRetry();
   return value;
 }
-async function rememberRead(context, path2, value, baseline, memo2) {
-  if (memo2) return context.memos.remember(path2, value, { baseline });
+async function rememberRead(context, path, value, baseline, memo2) {
+  if (memo2) return context.memos.remember(path, value, { baseline });
   try {
-    return await context.cache.write(path2, value, { baseline });
+    return await context.cache.write(path, value, { baseline });
   } catch (error2) {
     if (["OFFLINE_RESPONSE_INVALID", "OFFLINE_SCOPE_CHANGED", "OFFLINE_CACHE_CHANGED"].includes(error2.code)) throw error2;
     context.state.error = error2.message;
@@ -6452,74 +6452,74 @@ async function rememberRead(context, path2, value, baseline, memo2) {
     return value;
   }
 }
-function labelRequestOptions(path2, options3, features) {
-  return features.labelsV1 && path2.startsWith("/note-entries") ? { ...options3, headers: { ...options3.headers, "X-Note-Labels-Version": "1" } } : options3;
+function labelRequestOptions(path, options3, features) {
+  return features.labelsV1 && path.startsWith("/note-entries") ? { ...options3, headers: { ...options3.headers, "X-Note-Labels-Version": "1" } } : options3;
 }
-async function readCachedOffline(context, path2, guard) {
+async function readCachedOffline(context, path, guard) {
   const { state: state2, cache: cache2, features } = context;
   state2.verifiedScope = null;
   state2.online = false;
-  const memo2 = features.memos && memoRoute(path2);
+  const memo2 = features.memos && memoRoute(path);
   if (memo2) {
-    const value = await context.memos.project(path2);
+    const value = await context.memos.project(path);
     guard();
     await context.refresh();
     return answeredFromPhone(value);
   }
-  const cached = await cache2.read(path2);
-  const kind = offlineReadRoute(path2).kind;
+  const cached = await cache2.read(path);
+  const kind = offlineReadRoute(path).kind;
   if (kind === "overview") state2.cachedAt = cached.saved_at;
   if (kind === "todo") state2.partial = cached.data.offline_partial === true;
   const data2 = ["legacy", ...!features.notes ? ["note_entries", "note_entry"] : [], "memos", "memo_note"].includes(kind) ? { ...cached.data, can_edit: false, ...Array.isArray(cached.data.entries) ? { entries: cached.data.entries.map((entry) => ({ ...entry, can_edit: false })) } : {} } : cached.data;
   await context.refresh();
   return answeredFromPhone(data2);
 }
-function phoneStock(context, path2) {
-  const memo2 = context.features.memos && memoRoute(path2);
-  return (memo2 ? context.memos.project(path2) : context.cache.read(path2).then((row) => row.data)).then((value) => Boolean(value) && !value.offline_partial, () => false);
+function phoneStock(context, path) {
+  const memo2 = context.features.memos && memoRoute(path);
+  return (memo2 ? context.memos.project(path) : context.cache.read(path).then((row) => row.data)).then((value) => Boolean(value) && !value.offline_partial, () => false);
 }
-async function offlineDispatch(context, mutate, path2, input = {}, readRetried = false) {
+async function offlineDispatch(context, mutate, path, input = {}, readRetried = false) {
   const { state: state2, features } = context;
   const { offlineGuard: guard = () => {
   }, requireNetwork = false, patient = false, ...options3 } = input;
   guard();
-  const method2 = (options3.method || "GET").toUpperCase(), route2 = writableRoute(path2, options3, features);
-  const memo2 = features.memos && memoRoute(path2);
-  const noteRoute = noteMutationRoute(path2, options3, features);
-  if (noteRoute) return context.noteMutations.mutate(path2, options3, noteRoute, guard);
-  if (path2 === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context.authenticate(options3) : identityOrSaved(context);
-  if (["/auth/login", ...SIGN_OUT_PATHS].includes(path2) && method2 === "POST") {
-    const value = await context.request(path2, labelRequestOptions(path2, options3, features));
-    await context.invalidate({ forget: true, drop: SIGN_OUT_PATHS.includes(path2) });
+  const method2 = (options3.method || "GET").toUpperCase(), route2 = writableRoute(path, options3, features);
+  const memo2 = features.memos && memoRoute(path);
+  const noteRoute = noteMutationRoute(path, options3, features);
+  if (noteRoute) return context.noteMutations.mutate(path, options3, noteRoute, guard);
+  if (path === "/auth/me" && method2 === "GET") return options3.context || options3.signal ? context.authenticate(options3) : identityOrSaved(context);
+  if (["/auth/login", ...SIGN_OUT_PATHS].includes(path) && method2 === "POST") {
+    const value = await context.request(path, labelRequestOptions(path, options3, features));
+    await context.invalidate({ forget: true, drop: SIGN_OUT_PATHS.includes(path) });
     return value;
   }
-  if (route2) return mutate(path2, options3, route2, guard);
-  if (memo2 && method2 === "PUT") return mutateMemo(context, path2, options3, guard);
-  if (method2 !== "GET" || !offlineReadRoute(path2)) return unmanaged(context, path2, options3, guard);
-  if (offlineReadRoute(path2).kind === "todo") context.lastTodoPath = path2;
-  return managedRead(context, path2, options3, guard, { requireNetwork, patient }, () => readRetried ? null : offlineDispatch(context, mutate, path2, input, true));
+  if (route2) return mutate(path, options3, route2, guard);
+  if (memo2 && method2 === "PUT") return mutateMemo(context, path, options3, guard);
+  if (method2 !== "GET" || !offlineReadRoute(path)) return unmanaged(context, path, options3, guard);
+  if (offlineReadRoute(path).kind === "todo") context.lastTodoPath = path;
+  return managedRead(context, path, options3, guard, { requireNetwork, patient }, () => readRetried ? null : offlineDispatch(context, mutate, path, input, true));
 }
-async function managedRead(context, path2, options3, guard, { requireNetwork, patient }, again) {
-  const { state: state2, cache: cache2, features } = context, memo2 = features.memos && memoRoute(path2);
-  const stocked = requireNetwork || patient ? void 0 : () => phoneStock(context, path2);
+async function managedRead(context, path, options3, guard, { requireNetwork, patient }, again) {
+  const { state: state2, cache: cache2, features } = context, memo2 = features.memos && memoRoute(path);
+  const stocked = requireNetwork || patient ? void 0 : () => phoneStock(context, path);
   try {
     if (context.online() && state2.identity) {
       const flight = context.verifyScope();
       if (await (stocked ? orStock(context, flight, stocked) : flight) === LATE) {
         guard();
-        return readCachedOffline(context, path2, guard);
+        return readCachedOffline(context, path, guard);
       }
     }
     guard();
     const owner3 = state2.scope, generation = context.generation;
-    const baseline = owner3 ? await (memo2 ? context.memos.fence(path2) : cache2.fence(path2)) : void 0;
+    const baseline = owner3 ? await (memo2 ? context.memos.fence(path) : cache2.fence(path)) : void 0;
     guard();
-    const value = await context.request(path2, { ...labelRequestOptions(path2, options3, features), ...stocked ? { stocked } : {} });
+    const value = await context.request(path, { ...labelRequestOptions(path, options3, features), ...stocked ? { stocked } : {} });
     guard();
     if (owner3 !== state2.scope || generation !== context.generation) throw fail4("身份范围已变化，本次读取已取消。", "OFFLINE_SCOPE_CHANGED");
-    if (offlineReadRoute(path2).kind === "todo") state2.partial = false;
+    if (offlineReadRoute(path).kind === "todo") state2.partial = false;
     if (!state2.scope) return value;
-    const projection = await rememberRead(context, path2, value, baseline, memo2);
+    const projection = await rememberRead(context, path, value, baseline, memo2);
     return requireNetwork ? value : projection;
   } catch (error2) {
     if ([401, 403].includes(error2.status)) {
@@ -6531,12 +6531,12 @@ async function managedRead(context, path2, options3, guard, { requireNetwork, pa
       if (retried) return retried;
     }
     if (requireNetwork || !networkFailure(error2)) throw error2;
-    return readCachedOffline(context, path2, guard);
+    return readCachedOffline(context, path, guard);
   }
 }
 function mutationActions(context) {
   const { state: state2, cache: cache2, now, uuid: uuid6, outbox: outbox2 } = context;
-  async function mutate(path2, options3, route2, guard) {
+  async function mutate(path, options3, route2, guard) {
     guard();
     if (!state2.scope || !state2.identity) throw fail4("请先联网读取此工作台，再保存离线内容。", "OFFLINE_SCOPE_REQUIRED");
     const owner3 = state2.scope, generation = context.generation;
@@ -6577,7 +6577,7 @@ function mutationActions(context) {
       entity_type: route2.type,
       entity_id: id2,
       method: method2,
-      path: path2,
+      path,
       body: body4,
       base,
       local,
@@ -6591,7 +6591,7 @@ function mutationActions(context) {
     if (context.online()) context.scheduleRetry();
     return structuredClone(entity.local);
   }
-  const call = (path2, input, readRetried) => offlineDispatch(context, mutate, path2, input, readRetried);
+  const call = (path, input, readRetried) => offlineDispatch(context, mutate, path, input, readRetried);
   return { call, mutate };
 }
 function lifecycleActions(context) {
@@ -6785,10 +6785,10 @@ function createOfflineRuntime(options3) {
     } catch {
     }
   }
-  async function callWithRateLimit(path2, options4) {
+  async function callWithRateLimit(path, options4) {
     const token = captureRateLimitContext();
     try {
-      return await context.call(path2, options4);
+      return await context.call(path, options4);
     } catch (error2) {
       if (error2.status === 429) await recordRateLimit(token, error2.retryAfterMs);
       throw error2;
@@ -6809,7 +6809,7 @@ function createOfflineRuntime(options3) {
     },
     captureRateLimitContext,
     recordRateLimit,
-    readMemo: (path2) => context.memos.project(path2),
+    readMemo: (path) => context.memos.project(path),
     readTodoMonthSnapshot: (month) => readTodoMonthSnapshot(context, month),
     async findTodo(id2) {
       const owner3 = context.state.scope, generation = context.generation;
@@ -6827,7 +6827,7 @@ function createOfflineRuntime(options3) {
     invalidate: context.invalidate,
     state: context.state,
     useSavedIdentity: context.useSavedIdentity,
-    localRead: async (path2) => (await context.cache.read(path2)).data,
+    localRead: async (path) => (await context.cache.read(path)).data,
     retainDrafts: drafts.capture,
     retainedDrafts: drafts.list,
     retainedDraftRecords: drafts.records,
@@ -6873,8 +6873,8 @@ function onOfflineRuntime(callback) {
   if (singleton) callback(singleton);
   return () => readyListeners.delete(callback);
 }
-async function canQueueEarly(path2, options3, id2) {
-  return queuedWrite(path2, options3) && useSavedOfflineIdentity(id2);
+async function canQueueEarly(path, options3, id2) {
+  return queuedWrite(path, options3) && useSavedOfflineIdentity(id2);
 }
 async function useSavedOfflineIdentity(id2) {
   try {
@@ -6883,7 +6883,7 @@ async function useSavedOfflineIdentity(id2) {
     return false;
   }
 }
-async function offlineRequest(path2, options3, request2, onIdentity, assertActive = () => {
+async function offlineRequest(path, options3, request2, onIdentity, assertActive = () => {
 }, onIdentityLost = () => {
 }) {
   if (!initialization) initialization = openOfflineDB().then((db) => {
@@ -6896,15 +6896,15 @@ async function offlineRequest(path2, options3, request2, onIdentity, assertActiv
     runtime2 = await initialization;
   } catch {
     assertActive();
-    if (queuedWrite(path2, options3))
+    if (queuedWrite(path, options3))
       throw fail4("浏览器无法保存本机数据，本次修改未保存；输入已保留。", "OFFLINE_STORAGE_UNAVAILABLE");
-    return request2(path2, options3);
+    return request2(path, options3);
   }
   assertActive();
-  const managed = offlineReadRoute(path2) || writableRoute(path2, options3, OFFLINE_FEATURES) || noteMutationRoute(path2, options3, OFFLINE_FEATURES) || ["/auth/me", "/auth/login", ...SIGN_OUT_PATHS].includes(path2);
-  if (!managed) return runtime2.call(path2, { ...options3, offlineGuard: assertActive });
+  const managed = offlineReadRoute(path) || writableRoute(path, options3, OFFLINE_FEATURES) || noteMutationRoute(path, options3, OFFLINE_FEATURES) || ["/auth/me", "/auth/login", ...SIGN_OUT_PATHS].includes(path);
+  if (!managed) return runtime2.call(path, { ...options3, offlineGuard: assertActive });
   const { envelope: envelope2 = false, ...opts } = options3;
-  const value = await runtime2.call(path2, { ...opts, offlineGuard: assertActive });
+  const value = await runtime2.call(path, { ...opts, offlineGuard: assertActive });
   return envelope2 ? { data: value } : value;
 }
 var READ_PAUSE_MAX_MS, OFFLINE_FEATURES, scopePattern, uuidPattern5, networkFailure, unverifiable, SIGN_OUT_PATHS, fail4, today, offlineError, SCOPE_INDEX, SCOPE_ONLY, PATIENT_PROBE_MS, PAGE_WAIT_MS, LATE, savedIdentity, singleton, initialization, readyListeners, queuedWrite;
@@ -6938,7 +6938,7 @@ var init_runtime = __esm({
     savedIdentity = (context) => context.cache.readIdentity().then((saved) => saved?.identity && scopePattern.test(saved.scope) && siteLoginOfflineAllowed(saved, context.now()) ? saved : null, () => null);
     singleton = null, initialization = null;
     readyListeners = /* @__PURE__ */ new Set();
-    queuedWrite = (path2, options3) => Boolean(writableRoute(path2, options3, OFFLINE_FEATURES) || noteMutationRoute(path2, options3, OFFLINE_FEATURES) || OFFLINE_FEATURES.memos && memoRoute(path2) && options3.method?.toUpperCase() === "PUT");
+    queuedWrite = (path, options3) => Boolean(writableRoute(path, options3, OFFLINE_FEATURES) || noteMutationRoute(path, options3, OFFLINE_FEATURES) || OFFLINE_FEATURES.memos && memoRoute(path) && options3.method?.toUpperCase() === "PUT");
   }
 });
 
@@ -7106,17 +7106,17 @@ async function readingText(response, alive) {
     text += decoder.decode(value, { stream: true });
   }
 }
-async function apiTransport(path2, opts, alive) {
+async function apiTransport(path, opts, alive) {
   let response;
   try {
-    response = await fetch(`/api/v1${path2}`, opts);
+    response = await fetch(`/api/v1${path}`, opts);
   } catch (error2) {
     if (isRequestAbort(error2)) throw error2;
     throw Object.assign(new Error("暂时无法连接网站，请检查网络后重试。"), { code: "NETWORK_UNAVAILABLE" });
   }
   alive?.();
   if (response.ok && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
-    if (["/auth/login", "/auth/logout", "/auth/password", "/auth/setup", "/auth/sign-out", "/auth/sign-out-everywhere"].includes(path2))
+    if (["/auth/login", "/auth/logout", "/auth/password", "/auth/setup", "/auth/sign-out", "/auth/sign-out-everywhere"].includes(path))
       resetSessionIndexes();
     else clearArticleIndexes();
   }
@@ -7146,14 +7146,14 @@ function siteLoginLost() {
   closeModal();
   sessionEnded(true, me2);
 }
-function apiFailure(path2, response, payload, epoch, identity6, suppressAuthRedirect = false) {
+function apiFailure(path, response, payload, epoch, identity6, suppressAuthRedirect = false) {
   const current4 = epoch === runtime.sessionEpoch && identity6 === (state.me?.id ?? null);
   const loginNeeded = response.status === 401 && payload.error?.code === "LOGIN_REQUIRED";
   if (loginNeeded) siteLoginMarkSeen();
-  if (current4 && state.me?.login && (["DIARY_UNVERIFIED", "DIARY_CLOSED"].includes(payload.error?.code) || (response.status === 403 || payload.error?.code === "CONFIGURATION") && diaryRequest(path2)))
+  if (current4 && state.me?.login && (["DIARY_UNVERIFIED", "DIARY_CLOSED"].includes(payload.error?.code) || (response.status === 403 || payload.error?.code === "CONFIGURATION") && diaryRequest(path)))
     runtime.diaryUnavailable?.(payload.error?.code === "DIARY_UNVERIFIED");
   const ownerOnly = response.status === 401 && state.me?.publicBusiness === true && !loginNeeded;
-  if (response.status === 401 && path2 !== "/auth/login" && current4 && !ownerOnly && (!suppressAuthRedirect || loginNeeded && state.diaryPage && diaryRequest(path2))) {
+  if (response.status === 401 && path !== "/auth/login" && current4 && !ownerOnly && (!suppressAuthRedirect || loginNeeded && state.diaryPage && diaryRequest(path))) {
     const me2 = state.me;
     state.me = null;
     closeModal();
@@ -7178,35 +7178,35 @@ async function afterBooting(work) {
   if (sessionEpoch !== runtime.sessionEpoch || identity6 !== (state.me?.id ?? null)) throw new DOMException("请求已取消", "AbortError");
   return work();
 }
-function apiNetwork(path2, { beforeSession = false, ...options3 } = {}) {
-  if (runtime.booting && beforeSession) return sendToSite(path2, { ...options3, suppressAuthRedirect: true });
-  return runtime.booting ? afterBooting(() => sendToSite(path2, options3)) : sendToSite(path2, options3);
+function apiNetwork(path, { beforeSession = false, ...options3 } = {}) {
+  if (runtime.booting && beforeSession) return sendToSite(path, { ...options3, suppressAuthRedirect: true });
+  return runtime.booting ? afterBooting(() => sendToSite(path, options3)) : sendToSite(path, options3);
 }
-function sendToSite(path2, options3 = {}) {
+function sendToSite(path, options3 = {}) {
   const finish = options3.context?.silent ? () => {
   } : beginTouchProgress();
-  return readNetwork(path2, options3).finally(finish);
+  return readNetwork(path, options3).finally(finish);
 }
-async function readNetwork(path2, options3 = {}) {
+async function readNetwork(path, options3 = {}) {
   const epoch = runtime.sessionEpoch, identity6 = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
   const { envelope: envelope2 = false, context, suppressAuthRedirect = false, stocked, patient, ...requestOptions } = options3;
   const opts = apiOptions(requestOptions), method2 = (opts.method || "GET").toUpperCase();
-  if (state.me?.login && diaryRequest(path2) && path2 !== "/recordings/enabled")
+  if (state.me?.login && diaryRequest(path) && path !== "/recordings/enabled")
     opts.headers["X-Diary-Owner"] = state.me.recordingScope || "unverified";
   const scope = method2 === "GET" ? context || backgroundRequests() : null;
   const response = scope ? await pendingGet(
-    path2,
+    path,
     { ...opts, stocked: Boolean(stocked) },
     envelope2,
     scope,
     (signal) => withinTime(
-      (stop, alive) => apiTransport(path2, { ...opts, signal: stop }, alive),
+      (stop, alive) => apiTransport(path, { ...opts, signal: stop }, alive),
       stocked ? QUIET_READ_MS : PATIENT_READ_MS,
       signal,
       { stocked, patient: PATIENT_READ_MS }
     )
-  ) : await apiTransport(path2, opts);
+  ) : await apiTransport(path, opts);
   if (scope) assertRequestActive(scope, opts.signal);
   let payload;
   try {
@@ -7216,20 +7216,20 @@ async function readNetwork(path2, options3 = {}) {
     else throw Object.assign(new Error("服务暂时不可用，请稍后重试。"), { notFromSite: true }, response.status >= 500 ? { status: response.status } : {});
   }
   if (!response.ok) {
-    const error2 = apiFailure(path2, response, payload, epoch, identity6, suppressAuthRedirect);
+    const error2 = apiFailure(path, response, payload, epoch, identity6, suppressAuthRedirect);
     if (error2.status === 429 && epoch === runtime.sessionEpoch && identity6 === (state.me?.id ?? null))
       await recordOfflineRateLimit(rateLimitContext, error2.retryAfterMs);
     throw error2;
   }
   return envelope2 ? payload : payload.data;
 }
-function api(path2, options3 = {}) {
-  return pageRead(path2, options3) ? countPageRead(() => callSite(path2, options3)) : callSite(path2, options3);
+function api(path, options3 = {}) {
+  return pageRead(path, options3) ? countPageRead(() => callSite(path, options3)) : callSite(path, options3);
 }
-function callSite(path2, { beforeSession = false, ...options3 } = {}) {
+function callSite(path, { beforeSession = false, ...options3 } = {}) {
   if (runtime.booting && !beforeSession) {
-    return canQueueEarly(path2, options3, state.me?.id).then((queued) => {
-      const send2 = () => callSite(path2, { ...options3, beforeSession: queued });
+    return canQueueEarly(path, options3, state.me?.id).then((queued) => {
+      const send2 = () => callSite(path, { ...options3, beforeSession: queued });
       return queued ? send2() : afterBooting(send2);
     });
   }
@@ -7238,7 +7238,7 @@ function callSite(path2, { beforeSession = false, ...options3 } = {}) {
     if (epoch !== runtime.sessionEpoch || identity6 !== (state.me?.id ?? null) || options3.signal?.aborted || options3.context?.controller.signal.aborted) throw new DOMException("请求已取消", "AbortError");
   };
   const patient = options3.patient || runtime.checkingPage;
-  return offlineRequest(path2, patient ? { ...options3, patient } : options3, sendToSite, (me2) => {
+  return offlineRequest(path, patient ? { ...options3, patient } : options3, sendToSite, (me2) => {
     if (state.me && state.me.id === me2.id) state.me = me2;
     else if (state.me) runtime.identityLost?.();
   }, active6, () => runtime.identityLost?.());
@@ -7260,8 +7260,8 @@ var init_api = __esm({
     init_retry_after();
     init_touch_feedback();
     QUIET_READ_MS = 1e4, PATIENT_READ_MS = 6e4;
-    diaryRequest = (path2) => /^\/(?:diary-inputs|daily-scores|diary-titles|recordings|drive-archive)\b/.test(path2);
-    pageRead = (path2, options3) => (options3.method || "GET").toUpperCase() === "GET" && offlineReadRoute(path2);
+    diaryRequest = (path) => /^\/(?:diary-inputs|daily-scores|diary-titles|recordings|drive-archive)\b/.test(path);
+    pageRead = (path, options3) => (options3.method || "GET").toUpperCase() === "GET" && offlineReadRoute(path);
   }
 });
 
@@ -7522,12 +7522,12 @@ function panelMessage(text) {
   if (node4) node4.textContent = focus.message;
   else if (text) toast(text, true);
 }
-async function write(path2, body4, method2 = "POST") {
+async function write(path, body4, method2 = "POST") {
   if (focus.busy) return null;
   focus.busy = true;
   paintFocusPanel();
   try {
-    const row = await api(path2, { method: method2, body: body4 });
+    const row = await api(path, { method: method2, body: body4 });
     focus.message = "";
     notifyFocusHost();
     return row;
@@ -7780,11 +7780,11 @@ var init_focus_controller = __esm({
 });
 
 // web/core/phone-read.mjs
-async function phoneCopy(path2) {
+async function phoneCopy(path) {
   const offline = getOfflineRuntime();
   if (!offline?.state.scope) return null;
   try {
-    const value = await offline.localRead(path2);
+    const value = await offline.localRead(path);
     return value?.offline_partial && !(value.items || value.entries)?.length ? null : value;
   } catch {
     return null;
@@ -8728,9 +8728,9 @@ async function planFutureMove(row, date2, { checkReady, move, readSource, readDa
   const result = await verifyFutureMove(row, date2, { readSource, readDay, guard, complete });
   return result.state === "retryable" ? { state: "unknown" } : result;
 }
-function timedNetwork(path2, options3 = {}) {
+function timedNetwork(path, options3 = {}) {
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), options3.method ? 12e3 : 3e4);
-  return apiNetwork(path2, { ...options3, signal: controller.signal }).finally(() => clearTimeout(timer));
+  return apiNetwork(path, { ...options3, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
 function formatMovedDate(date2) {
   const [, month, day11] = date2.split("-");
@@ -13841,7 +13841,7 @@ var init_note_label_pins = __esm({
 });
 
 // web/diary-calendar.mjs
-function calendarGrid(rows2, month, yearView, today2, selected, { heartDates: heartDates2 = [], canOpenEmpty = false } = {}) {
+function calendarGrid(rows2, month, yearView, today2, selected) {
   const year = Number(month.slice(0, 4)), m = Number(month.slice(5));
   const totals = Array(12).fill(0), days2 = /* @__PURE__ */ new Set();
   for (const { date: date2 } of rows2 || []) {
@@ -13849,7 +13849,6 @@ function calendarGrid(rows2, month, yearView, today2, selected, { heartDates: he
     totals[Number(date2.slice(5, 7)) - 1]++;
     days2.add(date2);
   }
-  const heart = new Set(heartDates2);
   const count3 = (n) => rows2 ? n + " 篇" : "目录未就绪";
   const button3 = (value, text, attrs = "") => `<button type="button" data-dj="calendar" data-value="${value}" ${attrs}>${text}</button>`;
   const chosen = (on2) => `aria-pressed="${on2}"`;
@@ -13862,10 +13861,9 @@ function calendarGrid(rows2, month, yearView, today2, selected, { heartDates: he
     cells += "<i></i>".repeat((new Date(Date.UTC(year, m - 1, 1)).getUTCDay() + 6) % 7);
     for (let i = 1; i <= new Date(Date.UTC(year, m, 0)).getUTCDate(); i++) {
       const date2 = month + "-" + String(i).padStart(2, "0");
-      const has = days2.has(date2), hasHeart = heart.has(date2);
-      const availability = date2 === today2 ? 'aria-current="date"' : date2 > today2 || !has && !hasHeart && !canOpenEmpty ? "disabled" : "";
-      cells += button3(date2, i, `${chosen(date2 === selected)} aria-label="${date2}${has ? " 有日记" : hasHeart ? " 有心灵交流" : ""}"
-        class="${has || hasHeart ? "has-entry" : ""}" ${availability}`);
+      const has = days2.has(date2);
+      cells += button3(date2, i, `${chosen(date2 === selected)} aria-label="${date2}${has ? " 有日记" : ""}"
+        class="${has ? "has-entry" : ""}" ${date2 === today2 ? 'aria-current="date"' : !has ? "disabled" : ""}`);
     }
   }
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
@@ -14136,7 +14134,7 @@ var init_diary_book = __esm({
     READ_MS = 3e4;
     openAccess = {};
     patientRead = (work, signal) => withinTime(work, READ_MS, signal);
-    openRead = (path2, signal) => patientRead((stop) => api(path2, { signal: stop, ...openAccess }), signal);
+    openRead = (path, signal) => patientRead((stop) => api(path, { signal: stop, ...openAccess }), signal);
     monthOf2 = (row) => row.date ? row.date.slice(0, 7) : "none";
     newest = (a3, b) => (b.date || "").localeCompare(a3.date || "") || (a3.id < b.id ? 1 : -1);
     book = null, checkedAt = 0, era = 0;
@@ -14474,15 +14472,15 @@ var init_drive_recordings = __esm({
 
 // web/diary-data.mjs
 async function reviewDiaryVoice(item, confirm2, request2 = api) {
-  const path2 = "/recordings/" + encodeURIComponent(item.id);
-  if (confirm2) return request2(path2 + "/confirm", { method: "POST" });
-  let detail = await request2(path2);
+  const path = "/recordings/" + encodeURIComponent(item.id);
+  if (confirm2) return request2(path + "/confirm", { method: "POST" });
+  let detail = await request2(path);
   if (detail.status !== "failed") return detail;
   const parts2 = detail.segments.filter((part) => part.status === "failed" || ["可能没转全", "没听到说话", "可能没录到说话"].includes(part.error));
   const targets = parts2.length ? parts2 : detail.confirmation === "content" ? detail.segments : [];
-  if (!targets.length) return request2(path2 + "/retry", { method: "POST" });
+  if (!targets.length) return request2(path + "/retry", { method: "POST" });
   for (const part of targets) {
-    detail = await request2(path2 + "/retry/" + part.seq, { method: "POST" });
+    detail = await request2(path + "/retry/" + part.seq, { method: "POST" });
     if (detail.status === "done") break;
   }
   return detail;
@@ -14655,8 +14653,8 @@ function diaryDraftOwner(me2, local) {
   if (!me2?.id || !local?.scope || local.identity?.id !== me2.id || local.identity.publicBusiness === true !== (me2.publicBusiness === true)) return null;
   return JSON.stringify([me2.id, me2.publicBusiness === true, local.scope]);
 }
-function diaryDraft(owner3, path2) {
-  const key = "haoduoyu:diary-draft:" + JSON.stringify([owner3, path2]);
+function diaryDraft(owner3, path) {
+  const key = "haoduoyu:diary-draft:" + JSON.stringify([owner3, path]);
   function read2(store) {
     try {
       const row = JSON.parse(globalThis[store].getItem(key));
@@ -14766,11 +14764,11 @@ function compareLatest({ root: root2, field: field2 }, choose2, latest2) {
   error2.scrollIntoView({ block: "nearest" });
 }
 function wireDiaryEditor(options3) {
-  const { root: root2, field: field2, path: path2, request: request2, onSaved, owner: owner3, onFailed } = options3;
+  const { root: root2, field: field2, path, request: request2, onSaved, owner: owner3, onFailed } = options3;
   let record = options3.record, attempt;
   const writing = field2 === "text" || field2 === "transcript";
   const input = $(".input", root2), button3 = $(".primary", root2), error2 = $('[role="alert"]', root2), panel2 = $(".dj-conflict", root2);
-  const draft3 = writing && owner3 ? diaryDraft(owner3, path2) : null;
+  const draft3 = writing && owner3 ? diaryDraft(owner3, path) : null;
   let row = draft3?.load();
   if (row) {
     input.value = row.value;
@@ -14827,14 +14825,14 @@ function wireDiaryEditor(options3) {
       if (draft3 && row?.value !== input.value) remember();
       if (attempt?.[field2] !== value) attempt = { [field2]: value, version: record.version, save_id: row?.id || crypto.randomUUID() };
       const draftId = row?.id;
-      const saved = await request2(path2, { method: "PUT", body: attempt });
+      const saved = await request2(path, { method: "PUT", body: attempt });
       if (saved?.[field2] !== value || writing && saved.version !== record.version + 1)
         throw new Error("没有收到保存确认，请再试一次");
       draft3?.acknowledge(draftId);
       if (writing || root2.isConnected) await onSaved(clearing() ? "已清空打字稿" : "已保存", saved);
     } catch (err) {
       if (writing && ["VERSION_CONFLICT", "IDEMPOTENCY_CONFLICT"].includes(err.code)) {
-        const latest2 = await request2(path2.replace(/\/transcript$/, "")).catch(() => null);
+        const latest2 = await request2(path.replace(/\/transcript$/, "")).catch(() => null);
         compareLatest(options3, choose2, latest2);
       } else error2.textContent = writing ? saveProblem(err, record) : "未确认保存。" + err.message;
       if (writing && !root2.isConnected) onFailed?.("日记还没确认保存，重新打开编辑框可核对草稿。");
@@ -17359,24 +17357,14 @@ function daySegments(data2, now) {
   });
   return parts2;
 }
-function heartDialogue(items = []) {
-  if (!items.length) return "";
-  return `<section class="dj-heart" aria-labelledby="dj-heart-title">
-    <h2 class="dj-notes-div" id="dj-heart-title">心灵交流</h2>
-    ${items.map(({ title, text }) => `<article class="dj-heart-entry">${title ? `<h3>${e(title)}</h3>` : ""}<p>${e(text)}</p></article>`).join("")}
-  </section>`;
-}
 function diaryDay(view4, data2) {
   const now = view4.date === view4.today;
   const parts2 = data2.parts || daySegments(data2, now);
   const meta = data2.meta;
-  const body4 = orderedDayBody(view4, data2, parts2) + heartDialogue(data2.heart);
-  const emptyMessage = data2.pending ? `<p class="muted hdy-wait">${now ? "正在看今天写过的内容…" : "正在看这天有没有内容…"}</p>` : `<p class="dj-empty">${now ? "今天还没录" : "这天还没有日记"}</p>`;
-  const empty3 = !body4.trim() && !data2.heartUnavailable && !data2.warnings?.length ? emptyMessage : "";
+  const body4 = orderedDayBody(view4, data2, parts2);
+  const empty3 = !body4.trim() && !data2.warnings?.length ? data2.pending ? `<p class="muted hdy-wait">${now ? "正在看今天写过的内容…" : "正在看这天有没有内容…"}</p>` : `<p class="dj-empty">${now ? "今天还没录" : "这天还没有日记"}</p>` : "";
   const player = (data2.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : "";
-  const readIssue = data2.heartUnavailable ? '<p class="muted">心灵交流暂未读到。<button class="btn small" data-dj="heart-retry">重试</button></p>' : "";
-  const action = data2.canAddHeart ? '<div class="dj-heart-action"><button class="btn small" data-dj="heart-add">添加心灵交流</button></div>' : "";
-  return dayHead(view4, data2) + (view4.date && meta ? metaLine(view4.date, meta, view4) : "") + `<div class="dj-read">${body4}${empty3}${readIssue}</div>${action}${player}` + retryLine(data2);
+  return dayHead(view4, data2) + (view4.date && meta ? metaLine(view4.date, meta, view4) : "") + `<div class="dj-read">${body4}${empty3}</div>${player}` + retryLine(data2);
 }
 function markMatch(text, query) {
   if (!text || !query) return e(text);
@@ -17630,76 +17618,6 @@ var init_diary_weekly = __esm({
   }
 });
 
-// web/diary-heart.mjs
-function openHeartEditor({ date: date2, active: active6, pending, keep, accept: accept2 }) {
-  openModal(date2 + " · 添加心灵交流", `<form id="heart-editor">
-    <label class="form-field">标题（可选）<input class="input" name="title" maxlength="80" autocomplete="off"></label>
-    <label class="form-field">内容<textarea class="input" name="text" rows="8" maxlength="8000" required></textarea></label>
-    <p class="hint">单独记在这一天，不会修改日记原文。</p>
-    <p role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">保存</button></div>
-  </form>`);
-  const form = document.querySelector("#heart-editor"), { title, text } = form.elements, save = form.querySelector(".primary");
-  const errorLine = form.querySelector("[role=alert]");
-  const here = () => form.isConnected && active6();
-  let attempt = pending;
-  if (attempt) {
-    title.value = attempt.title;
-    text.value = attempt.text;
-    title.readOnly = text.readOnly = true;
-    save.textContent = "核对并重试";
-  }
-  form.onsubmit = async (event) => {
-    event.preventDefault();
-    if (!here() || save.disabled) return;
-    if (!attempt) {
-      if (!text.value.trim()) {
-        errorLine.textContent = "请先写下内容。";
-        text.focus();
-        return;
-      }
-      attempt = { date: date2, title: title.value.trim(), text: text.value.trim(), save_id: crypto.randomUUID() };
-      keep(attempt);
-    }
-    save.disabled = title.readOnly = text.readOnly = true;
-    errorLine.textContent = "";
-    try {
-      const entry = await apiNetwork(path, { method: "POST", body: attempt, headers: headers() });
-      if (!active6()) return;
-      if (entry?.id !== attempt.save_id || entry.date !== date2) throw new Error("没收到完整回执");
-      keep(null);
-      if (here()) closeModal();
-      accept2(entry);
-    } catch (error2) {
-      if (!here()) return;
-      if (error2.status === 400 || error2.status === 413) {
-        keep(null);
-        attempt = null;
-        title.readOnly = text.readOnly = false;
-        save.textContent = "保存";
-        errorLine.textContent = error2.message;
-      } else {
-        save.textContent = "核对并重试";
-        errorLine.textContent = "还没确认保存结果。请联网后用原内容重试，不会重复添加。";
-      }
-    } finally {
-      if (here()) save.disabled = false;
-    }
-  };
-  return form;
-}
-var path, headers, readHeart, readHeartDates;
-var init_diary_heart = __esm({
-  "web/diary-heart.mjs"() {
-    init_api();
-    init_state();
-    init_modal();
-    path = "/assistant/heart-dialogue";
-    headers = () => ({ "X-Diary-Owner": state.me?.recordingScope || "unverified" });
-    readHeart = (date2, signal) => apiNetwork(path + "?date=" + date2, { signal, headers: headers() });
-    readHeartDates = (signal) => apiNetwork(path + "?index=1", { signal, headers: headers() });
-  }
-});
-
 // web/diary-controller.mjs
 var diary_controller_exports = {};
 __export(diary_controller_exports, {
@@ -17715,55 +17633,6 @@ function active5(view4) {
 }
 function sameOwner(view4) {
   return view4.owner && state.diaryPage && view4.epoch === runtime.sessionEpoch && view4.owner === draftOwner();
-}
-function readHeartPart(view4, signal) {
-  if (!canReadHeart(view4) || !signal || signal.aborted) return;
-  const version2 = view4.heartVersion;
-  const current4 = () => active5(view4) && !signal.aborted && canReadHeart(view4) && version2 === view4.heartVersion;
-  if (view4.mode === "list") {
-    void readHeartDates(signal).then(({ dates }) => {
-      if (!current4()) return;
-      view4.heartDates = dates;
-      redraw(view4);
-      if (view4.calendar) renderCalendar(view4);
-    }).catch(() => {
-    });
-  } else if (view4.mode === "day" && canAddHeart(view4)) {
-    const { date: date2 } = view4;
-    void readHeart(date2, signal).then(({ items }) => {
-      if (!current4() || view4.date !== date2) return;
-      view4.heartDay = { date: date2, items };
-      view4.heartFailure = "";
-      redraw(view4);
-    }).catch(() => {
-      if (!current4() || view4.date !== date2) return;
-      view4.heartFailure = date2;
-      redraw(view4);
-    });
-  }
-}
-function addHeart(view4) {
-  if (view4.mode !== "day" || !canAddHeart(view4)) return;
-  const { date: date2, epoch } = view4;
-  const same3 = () => active5(view4) && canReadHeart(view4) && epoch === runtime.sessionEpoch;
-  view4.heartEditor = openHeartEditor({
-    date: date2,
-    active: same3,
-    pending: view4.heartAttempts.get(date2),
-    keep: (attempt) => attempt ? view4.heartAttempts.set(date2, attempt) : view4.heartAttempts.delete(date2),
-    accept: (entry) => {
-      ++view4.heartVersion;
-      if (!view4.heartDates.includes(date2)) view4.heartDates.push(date2);
-      if (view4.mode === "day" && view4.date === date2) {
-        const items = view4.heartDay?.date === date2 ? view4.heartDay.items : [];
-        view4.heartDay = { date: date2, items: [...items.filter((row) => row.id !== entry.id), entry] };
-        view4.heartFailure = "";
-      }
-      redraw(view4);
-      readHeartPart(view4, view4.request?.signal);
-      toast("已添加到 " + date2);
-    }
-  });
 }
 function pastDraft(view4, date2) {
   if (!active5(view4) || !sameOwner(view4) || view4.mode !== "day" || view4.date !== date2 || !validDailyNotesDate(date2) || date2 >= dailyNotesToday()) return;
@@ -17794,16 +17663,10 @@ function tools(view4) {
   $(".dj-when b", view4.root).textContent = monthLabel(view4.month);
   if (!search) view4.field.value = "";
 }
-function djAllPage(view4) {
-  const rows2 = withVoiceOnlyDays(allDated().filter((row) => row.date !== view4.today), view4.today);
-  const have = new Set(rows2.map((row) => row.date));
-  for (const date2 of heartDates(view4)) if (date2 < view4.today && !have.has(date2)) rows2.push({ date: date2, heartOnly: true });
-  return ordered2(rows2.sort(byDate), view4.order);
-}
 function shownRows(view4) {
   if (view4.mode === "list") {
     if (view4.month === "none") return undatedRows().slice(0, view4.limit);
-    if (view4.month === "all") return djAllPage(view4).slice(0, view4.limit).filter((row) => !row.voiceOnly && !row.heartOnly);
+    if (view4.month === "all") return djAllPage(view4).slice(0, view4.limit).filter((row) => !row.voiceOnly);
     return rowsOfMonth(view4.month).filter((row) => row.date !== view4.today);
   }
   if (view4.mode !== "day") return [];
@@ -17848,8 +17711,6 @@ function listItems(view4, row) {
   }
   const voiceOnly = view4.month === "all" ? djAllPage(view4).slice(0, view4.limit).filter((row2) => row2.voiceOnly).map((row2) => row2.date) : voiceDayList().filter(inside2);
   for (const date2 of voiceOnly) if (!days2.has(date2)) days2.set(date2, { date: date2, id: "", title: "", score: null, preview: "" });
-  const hearts = view4.month === "all" ? djAllPage(view4).slice(0, view4.limit).filter((row2) => row2.heartOnly).map((row2) => row2.date) : heartDates(view4).filter(inside2);
-  for (const date2 of hearts) if (!days2.has(date2)) days2.set(date2, { date: date2, id: "", title: "心灵交流", score: null, preview: "" });
   const items = [...days2.values()].map((item) => ({
     ...item,
     title: knownTitle(item.date) ?? item.title,
@@ -17903,7 +17764,7 @@ function composeView(view4) {
       date: view4.today,
       meta: dayMeta(view4.today, todays),
       preview: voicePreview(view4.extra) || (todays[0] ? previewOf(todays[0]) : ""),
-      line: heartDates(view4).includes(view4.today) && !view4.extra?.recordings?.length ? "心灵交流" : todayLine(view4.extra)
+      line: todayLine(view4.extra)
     };
     if (view4.extra) view4.todayData = { entries: [], recordings: view4.extra.recordings || [], input: view4.extra.input, meta: today2.meta };
     return { month: view4.month, items, today: today2, warnings, pending: archiveAllowed() && !currentBook(), next: total > shown2 ? shown2 : null };
@@ -17927,10 +17788,7 @@ function composeView(view4) {
     warnings,
     meta,
     pending: Boolean(view4.date) && (!view4.extra || Boolean(view4.extra.reading)),
-    hasDraft: Boolean(pastDraft(view4, view4.date)),
-    canAddHeart: canAddHeart(view4),
-    heart: canReadHeart(view4) && view4.heartDay?.date === view4.date ? view4.heartDay.items : [],
-    heartUnavailable: canAddHeart(view4) && view4.heartFailure === view4.date
+    hasDraft: Boolean(pastDraft(view4, view4.date))
   };
   data2.parts = daySegments(data2, now);
   data2.dayMenu = Boolean(entries.length || data2.hasDraft || view4.date);
@@ -18131,7 +17989,6 @@ function readMetaPart(view4, signal, force) {
   })));
 }
 async function readView(view4, signal, { append, force }) {
-  readHeartPart(view4, signal);
   await Promise.all([openBook(), restoreMeta(), view4.mode === "list" ? openVoiceDays().catch(() => {
   }) : null]);
   if (signal.aborted) return;
@@ -18258,7 +18115,6 @@ function diarySessionReady() {
   if (!current2 || !active5(current2) || current2.signal.aborted) return;
   claimView(current2);
   if (current2.mode !== "search") void readMetaPart(current2, current2.request?.signal);
-  readHeartPart(current2, current2.request?.signal);
   drawView(current2);
 }
 function watchPress(view4) {
@@ -18363,10 +18219,7 @@ function mountDiary(signal) {
     mode: "list",
     epoch: runtime.sessionEpoch,
     order: savedOrder(diaryOrderKey),
-    opened: /* @__PURE__ */ new Set(),
-    heartDates: [],
-    heartVersion: 0,
-    heartAttempts: /* @__PURE__ */ new Map()
+    opened: /* @__PURE__ */ new Set()
   };
   current2 = view4;
   claimView(view4);
@@ -18381,10 +18234,6 @@ function mountDiary(signal) {
   signal.addEventListener("abort", () => {
     stopMeta();
     stopWeekly();
-    if (view4.heartEditor?.isConnected) closeModal();
-    view4.heartAttempts.clear();
-    view4.heartDay = null;
-    view4.heartDates = [];
     document.body.classList.remove("dj-picking");
     view4.warm = null;
     view4.request?.abort();
@@ -18491,7 +18340,7 @@ function markWheel(wheel) {
 function renderCalendar(view4) {
   const c = view4.calendar, sheet = $(".dj-sheet", view4.root);
   c.book = currentBook();
-  sheet.innerHTML = calendarGrid(c.book?.rows, c.month, c.year, view4.today, view4.jump, { heartDates: heartDates(view4), canOpenEmpty: canReadHeart(view4) });
+  sheet.innerHTML = calendarGrid(c.book?.rows, c.month, c.year, view4.today, view4.jump);
   sheet.hidden = false;
   document.body.classList.add("dj-picking");
   const buttons = [...sheet.querySelectorAll("button")];
@@ -18511,7 +18360,6 @@ function calendarAction(view4, value) {
   } else if (value && validDailyNotesDate(value)) {
     closePicker(view4);
     view4.month = value.slice(0, 7);
-    if (canReadHeart(view4) && !rowsOfDay(value).length && value !== view4.today && !hasVoiceDay(value)) return showDay(view4, value);
     view4.jump = value;
     view4.jumped = false;
     return showList(view4);
@@ -18680,8 +18528,6 @@ async function diaryAction(view4, target, event) {
   }
   if (dj === "seg") return segmentMenu(view4, Number(target.dataset.seg));
   if (dj === "daymenu") return dayMenu(view4);
-  if (dj === "heart-add") return addHeart(view4);
-  if (dj === "heart-retry") return readHeartPart(view4, view4.request?.signal);
   if (["title", "score", "setscore"].includes(dj)) return metaAction(view4, dj, date2, value);
   if (dj === "more" && (view4.mode === "list" || !view4.found)) {
     view4.limit += PAGE;
@@ -18748,7 +18594,7 @@ function metaAction(view4, dj, date2, value) {
 }
 function editField(view4, kind, voice) {
   const { date: date2, extra: data2 } = view4;
-  const [label, path2, field2, record] = {
+  const [label, path, field2, record] = {
     type: ["改字", inputPath(date2), "text", data2.input],
     transcript: ["改字", "/recordings/" + voice?.id + "/transcript", "transcript", voice]
   }[kind];
@@ -18757,7 +18603,7 @@ function editField(view4, kind, voice) {
   const root2 = $(".dj-editor");
   $("textarea", root2).value = value;
   const owner3 = sameOwner(view4) ? view4.owner : null;
-  wireDiaryEditor({ root: root2, field: field2, path: path2, record, request: api, owner: owner3, onFailed: (message2) => toast(message2, true), onSaved: (message2, saved) => {
+  wireDiaryEditor({ root: root2, field: field2, path, record, request: api, owner: owner3, onFailed: (message2) => toast(message2, true), onSaved: (message2, saved) => {
     if (!sameOwner(view4)) return;
     if (root2.isConnected) closeModal();
     toast(message2);
@@ -18904,7 +18750,7 @@ function playDiary(view4, button3, event) {
   const start = audioPosition(item, from);
   play(start.index, start.offset);
 }
-var current2, pendingDay, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, canReadHeart, canAddHeart, heartDates, allDated, previews2, byDate, djWeekEnd, driveHref, readOnlyActions;
+var current2, pendingDay, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, allDated, djAllPage, previews2, byDate, djWeekEnd, driveHref, readOnlyActions;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
     init_diary_calendar();
@@ -18930,15 +18776,12 @@ var init_diary_controller = __esm({
     init_diary_meta();
     init_diary();
     init_diary_weekly();
-    init_diary_heart();
     init_diary();
     todayKey = () => "diary/today/" + state.me?.recordingScope, PAGE = 50, offlineText = "没连上网站，先看手机里存的", FIRST_YEAR = 2016, ROW = 44;
     RECENT_MS = 6e4;
     draftOwner = () => diaryDraftOwner(state.me, getOfflineRuntime()?.state);
-    canReadHeart = (view4) => sameOwner(view4) && state.me?.login && !state.me.offlineIdentity;
-    canAddHeart = (view4) => canReadHeart(view4) && validDailyNotesDate(view4.date) && view4.date <= view4.today;
-    heartDates = (view4) => canReadHeart(view4) ? view4.heartDates : [];
     allDated = () => currentBook() ? currentBook().rows.filter((row) => row.date) : [];
+    djAllPage = (view4) => ordered2(withVoiceOnlyDays(allDated().filter((row) => row.date !== view4.today), view4.today), view4.order);
     previews2 = /* @__PURE__ */ new Map();
     byDate = (a3, b) => !a3.date - !b.date || (b.date || "").localeCompare(a3.date || "");
     djWeekEnd = (week2, today2) => {
@@ -19561,10 +19404,10 @@ async function recordingHeaders(owner3, signal) {
   if (!voiceCanSend(owner3)) throw Object.assign(new Error("账号已切换"), { name: "AbortError" });
   return { ...authHeaders(), ...verified };
 }
-async function recordingPost(owner3, path2, options3 = {}) {
-  const headers2 = await recordingHeaders(owner3, options3.signal);
+async function recordingPost(owner3, path, options3 = {}) {
+  const headers = await recordingHeaders(owner3, options3.signal);
   if (!voiceCanSend(owner3)) throw Object.assign(new Error("账号已切换"), { name: "AbortError" });
-  return api(path2, { method: "POST", ...options3, headers: { ...options3.headers, ...headers2 } });
+  return api(path, { method: "POST", ...options3, headers: { ...options3.headers, ...headers } });
 }
 function authHeaders() {
   if (state.me?.publicBusiness) return { "X-Public-Business": "1" };
@@ -19697,8 +19540,8 @@ function tagsFor(item, detail = false) {
   }
   if (item.mode === "long" && item.status === "done" && item.drive_state === "pending") tags.push(["wait", "cloud", "等待存入 Drive"]);
   if (item.drive_state === "done" && item.mode === "long" && !item.category) {
-    const path2 = detail && item.drive_path ? "已存 Drive：" + item.drive_path : "已存 Drive";
-    tags.push(["ok", "cloud", path2]);
+    const path = detail && item.drive_path ? "已存 Drive：" + item.drive_path : "已存 Drive";
+    tags.push(["ok", "cloud", path]);
   }
   return tags;
 }
@@ -21820,8 +21663,8 @@ async function finishUploaded(session, blob, timing, level) {
   return saved;
 }
 async function finishOnServer(id2, owner3) {
-  const path2 = "/recordings/" + id2 + "/finish";
-  const finish = (preference) => inTime(FINISH_MS, (signal) => recordingPost(owner3, path2, { headers: { Prefer: preference }, signal }));
+  const path = "/recordings/" + id2 + "/finish";
+  const finish = (preference) => inTime(FINISH_MS, (signal) => recordingPost(owner3, path, { headers: { Prefer: preference }, signal }));
   const saved = await finish("respond-async");
   return saved?.status === "organizing" ? finish("return=minimal") : saved;
 }
@@ -21953,11 +21796,11 @@ function passing(error2) {
 }
 async function transcribeBlob(blob, durationMs, owner3) {
   if (!Object.keys(authHeaders()).length) await runtime.booting;
-  const headers2 = await recordingHeaders(owner3);
+  const headers = await recordingHeaders(owner3);
   const payload = await recordingCall("/api/v1/speech/transcribe", {
     method: "POST",
     credentials: "same-origin",
-    headers: { Accept: "application/json", "Content-Type": contentTypeOf(blob), "X-Audio-Duration-Ms": String(Math.max(1, durationMs)), ...headers2 },
+    headers: { Accept: "application/json", "Content-Type": contentTypeOf(blob), "X-Audio-Duration-Ms": String(Math.max(1, durationMs)), ...headers },
     body: blob
   }, "语音识别失败");
   const text = payload?.data?.text ?? payload?.text;
@@ -21979,7 +21822,7 @@ async function uploadSegment(id2, seq, blob, startMs2, durationMs, level, noSpee
   if (staged) {
     const digest3 = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
     const hash2 = Array.from(digest3, (byte) => byte.toString(16).padStart(2, "0")).join("");
-    const headers2 = {
+    const headers = {
       "Content-Type": contentTypeOf(blob),
       "X-Audio-Sha256": hash2,
       "X-Audio-Bytes": String(blob.size),
@@ -21987,11 +21830,11 @@ async function uploadSegment(id2, seq, blob, startMs2, durationMs, level, noSpee
       "X-Segment-Duration-Ms": String(durationMs)
     };
     for (let at2 = 0; at2 < blob.size; at2 += RECORDING_PART_BYTES) {
-      Object.assign(headers2, await recordingHeaders(owner3));
+      Object.assign(headers, await recordingHeaders(owner3));
       checkSend();
       await recordingCall(
         url + "/parts/" + at2 / RECORDING_PART_BYTES,
-        { method: "PUT", credentials: "same-origin", headers: headers2, body: blob.slice(at2, at2 + RECORDING_PART_BYTES) },
+        { method: "PUT", credentials: "same-origin", headers, body: blob.slice(at2, at2 + RECORDING_PART_BYTES) },
         "原声没传上去"
       );
     }
@@ -24780,8 +24623,8 @@ async function withinDraftTimeout(ms, work) {
 }
 function pendingDraftIo(offline, active6, liveIds) {
   const context = { id: 0, kind: "background", controller: new AbortController(), pending: /* @__PURE__ */ new Map(), silent: true };
-  const headers2 = { "X-Note-Labels-Version": "3" }, options3 = { headers: headers2, suppressAuthRedirect: true, context };
-  const read2 = (path2) => withinDraftTimeout(DRAFT_READ_MS, (signal) => apiNetwork(path2, { ...options3, signal }));
+  const headers = { "X-Note-Labels-Version": "3" }, options3 = { headers, suppressAuthRedirect: true, context };
+  const read2 = (path) => withinDraftTimeout(DRAFT_READ_MS, (signal) => apiNetwork(path, { ...options3, signal }));
   return {
     active: active6,
     today: dailyNotesToday(),
@@ -25167,13 +25010,13 @@ function exportLegacyDraft(item, category) {
 }
 function dailyNotesTransport(category, expected, active6) {
   let v3At = 0;
-  const request2 = async (path2, options3) => {
+  const request2 = async (path, options3) => {
     active6();
-    const value = await api(path2, options3);
+    const value = await api(path, options3);
     active6();
     return value;
   };
-  const noteRequest = async (path2, { recentV3 = false, waiting: waiting2 = null, ...options3 } = {}) => {
+  const noteRequest = async (path, { recentV3 = false, waiting: waiting2 = null, ...options3 } = {}) => {
     active6();
     if (options3.method && options3.method !== "GET" && !(recentV3 && Date.now() - v3At < NOTE_V3_TRUST_MS)) {
       const date2 = options3.body?.date || dailyNotesRouteDate();
@@ -25181,7 +25024,7 @@ function dailyNotesTransport(category, expected, active6) {
       active6();
     }
     waiting2?.leave();
-    const value = await apiNetwork(path2, { ...options3, headers: { ...options3.headers, "X-Note-Labels-Version": "3" } });
+    const value = await apiNetwork(path, { ...options3, headers: { ...options3.headers, "X-Note-Labels-Version": "3" } });
     active6();
     if (value?.labels_version !== 3) throw Object.assign(
       new Error("服务器尚不支持多标签，草稿已保留。"),
@@ -25190,19 +25033,19 @@ function dailyNotesTransport(category, expected, active6) {
     v3At = Date.now();
     return value;
   };
-  const noteRead = async (path2) => {
-    const stop = new AbortController(), complete = noteRequest(path2, { signal: stop.signal });
+  const noteRead = async (path) => {
+    const stop = new AbortController(), complete = noteRequest(path, { signal: stop.signal });
     complete.catch(() => {
     });
-    const cached = await request2(path2, { headers: { "X-Note-Labels-Version": "1" } });
+    const cached = await request2(path, { headers: { "X-Note-Labels-Version": "1" } });
     if (isPhoneAnswer(cached)) stop.abort();
     if (isLocalDocument(cached) || cached?.entries?.some(isLocalDocument)) return cached;
-    const offline = getOfflineRuntime()?.state, date2 = new URLSearchParams(path2.split("?")[1]).get("date");
+    const offline = getOfflineRuntime()?.state, date2 = new URLSearchParams(path.split("?")[1]).get("date");
     const fromPhone = () => date2 && Array.isArray(cached?.entries) ? withKeptLabels(offline?.scope, category, date2, cached) : cached;
     if (isPhoneAnswer(cached)) return fromPhone();
     try {
       let value = await complete;
-      if (olderThan(value, cached)) value = await noteRequest(path2);
+      if (olderThan(value, cached)) value = await noteRequest(path);
       if (date2 && date2 === dailyNotesToday()) keepNotesAnswer(offline?.scope, category, date2, value);
       return value;
     } catch (error2) {
@@ -25210,9 +25053,9 @@ function dailyNotesTransport(category, expected, active6) {
       throw error2;
     }
   };
-  const noteWrite = async (path2, options3) => {
+  const noteWrite = async (path, options3) => {
     try {
-      return await noteRequest(path2, options3);
+      return await noteRequest(path, options3);
     } catch (error2) {
       if (error2.code !== "NETWORK_UNAVAILABLE") throw error2;
       const body4 = options3.body || {}, labels4 = body4.labels;
@@ -25220,10 +25063,10 @@ function dailyNotesTransport(category, expected, active6) {
         throw Object.assign(new Error("多标签修改需要联网，草稿已保留。"), { code: "OFFLINE_MULTI_LABEL", localNotSaved: true });
       const { labels: ignored, ...legacyBody } = body4, { waiting: waiting2, ...rest } = options3;
       waiting2?.leave();
-      return request2(path2, { ...rest, offlineUnknown: true, body: legacyBody, headers: { "X-Note-Labels-Version": "1" } });
+      return request2(path, { ...rest, offlineUnknown: true, body: legacyBody, headers: { "X-Note-Labels-Version": "1" } });
     }
   };
-  return { request: request2, noteRequest, noteRead: (path2) => countPageRead(() => noteRead(path2)), noteWrite };
+  return { request: request2, noteRequest, noteRead: (path) => countPageRead(() => noteRead(path)), noteWrite };
 }
 function publishNotesChange(expected, category, stores) {
   if (expected !== notesIdentityNow()) return;
@@ -28277,14 +28120,14 @@ function remainAt(points, at2) {
 }
 function curveSection(points) {
   if (!points.length) return "";
-  const path2 = points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${(100 - y).toFixed(1)}`).join(" ");
+  const path = points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)} ${(100 - y).toFixed(1)}`).join(" ");
   const early = remainAt(points, 10), half = remainAt(points, 50), end = points[points.length - 1][1];
   const facts = [
     early !== null ? `读到 10% 已走 <b>${(100 - early).toFixed(0)}%</b>` : "",
     half !== null ? `读到一半还剩 <b>${half.toFixed(0)}%</b>` : "",
     `读到结尾还剩 <b>${end.toFixed(0)}%</b>`
   ].filter(Boolean).join('<span aria-hidden="true">·</span>');
-  return `<div class="review-traffic-block"><h4>读者在哪里走的</h4><svg class="review-retention" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="读者流失曲线"><line x1="50" y1="0" x2="50" y2="100" class="review-retention-mid"/><path d="${path2}" class="review-retention-line"/></svg><div class="review-retention-axis"><span>开头</span><span>一半</span><span>结尾</span></div><p class="review-traffic-facts">${facts}</p></div>`;
+  return `<div class="review-traffic-block"><h4>读者在哪里走的</h4><svg class="review-retention" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="读者流失曲线"><line x1="50" y1="0" x2="50" y2="100" class="review-retention-mid"/><path d="${path}" class="review-retention-line"/></svg><div class="review-retention-axis"><span>开头</span><span>一半</span><span>结尾</span></div><p class="review-traffic-facts">${facts}</p></div>`;
 }
 function sourcesSection(list2) {
   if (!list2.length) return "";
@@ -29689,8 +29532,8 @@ function rowHtml(row, observation, tags, dimensions, maxLog, cols, stats2) {
   const cell = (key) => key === "published" ? identity6 : key === "reads" ? readsCell : key === "funnel" ? funnelCell(observation, stats2) : metricCell(observation, key);
   return `<tr data-review-row="${e(row.id)}">${cols.map(([key, label]) => `<td data-label="${label}" class="review-cell-${key}">${cell(key)}</td>`).join("")}</tr>`;
 }
-function table(headers2, bodies, density) {
-  return `<div class="review-table-wrap"><table class="review-table review-articles-table is-${density}"><caption class="review-sr-only">文章表现</caption><thead><tr>${headers2}</tr></thead>${bodies}</table></div>`;
+function table(headers, bodies, density) {
+  return `<div class="review-table-wrap"><table class="review-table review-articles-table is-${density}"><caption class="review-sr-only">文章表现</caption><thead><tr>${headers}</tr></thead>${bodies}</table></div>`;
 }
 function columnHeaders(sort, cols) {
   return cols.map(([key, label, sortable]) => {
@@ -29706,7 +29549,7 @@ function weekBody(week2, lines, cols) {
   const date2 = week2.start ? `${week2.start.slice(5).replace("-", "月")}日 – ${week2.end.slice(5).replace("-", "月")}日` : "发布时间未提供";
   return `<tbody><tr class="review-week-summary"><th scope="rowgroup" colspan="${cols.length}"><div><strong class="review-week-label">${date2}</strong><span class="review-week-count">${week2.rows.length} 篇</span>${countsHtml(week2.counts)}<span class="review-week-stat">阅读中位 <b>${e(medianText(week2.reads, "reads"))}</b></span><span class="review-week-stat">点击中位 <b>${e(medianText(week2.ctr, "ctr"))}</b></span></div></th></tr>${lines(week2.rows)}</tbody>`;
 }
-function patternGroup(group, dimension, headers2, lines, density) {
+function patternGroup(group, dimension, headers, lines, density) {
   const few = group.rows.length > 0 && group.rows.length < 5 ? '<span class="review-sample-badge" title="少于 5 篇，结论先别当真">样本少</span>' : "";
   const rate3 = group.hitRate === null ? "—" : `${group.hitRate.toFixed(1)}%`;
   const annotations = [
@@ -29715,7 +29558,7 @@ function patternGroup(group, dimension, headers2, lines, density) {
   ].filter(Boolean).map((note) => `<span class="review-group-count">${e(note)}</span>`).join("");
   const figure2 = (label, value, css = "") => `<div${css ? ` class="${css}"` : ""}><dt>${label}</dt><dd>${e(value)}</dd></div>`;
   const full = density === "full" ? figure2("展现中位", medianText(group.impressions, "impressions")) + figure2("粉丝阅读中位", medianText(group.fan_reads, "fan_reads")) + figure2("粉丝展现中位", medianText(group.fan_impressions, "fan_impressions")) : "";
-  return `<details class="review-article-group" data-review-keep-open="${e(JSON.stringify([dimension, group.name]))}"><summary><span class="review-article-group-name">${e(group.name)}</span>${annotations}<span class="review-group-count">${group.rows.length} 篇</span>${few}<span class="review-group-mix">${verdictMixBar(group.counts)}${countsHtml(group.counts)}</span><dl class="review-article-group-figures">${figure2("爆率", rate3, group.hitRate > 0 ? "is-hitrate is-positive" : "is-hitrate")}${figure2("阅读中位", medianText(group.reads, "reads"))}${figure2("点击中位", medianText(group.ctr, "ctr"))}${figure2("完读中位", medianText(group.completion_rate, "completion_rate"))}${figure2("时长中位", medianText(group.avg_read_seconds, "avg_read_seconds"))}${full}</dl></summary>${group.rows.length ? table(headers2, `<tbody>${lines(group.rows)}</tbody>`, density) : ""}</details>`;
+  return `<details class="review-article-group" data-review-keep-open="${e(JSON.stringify([dimension, group.name]))}"><summary><span class="review-article-group-name">${e(group.name)}</span>${annotations}<span class="review-group-count">${group.rows.length} 篇</span>${few}<span class="review-group-mix">${verdictMixBar(group.counts)}${countsHtml(group.counts)}</span><dl class="review-article-group-figures">${figure2("爆率", rate3, group.hitRate > 0 ? "is-hitrate is-positive" : "is-hitrate")}${figure2("阅读中位", medianText(group.reads, "reads"))}${figure2("点击中位", medianText(group.ctr, "ctr"))}${figure2("完读中位", medianText(group.completion_rate, "completion_rate"))}${figure2("时长中位", medianText(group.avg_read_seconds, "avg_read_seconds"))}${full}</dl></summary>${group.rows.length ? table(headers, `<tbody>${lines(group.rows)}</tbody>`, density) : ""}</details>`;
 }
 function latestObservation(snapshots) {
   let best = null;
@@ -29754,16 +29597,16 @@ function renderArticleList(rows2, vm2, snapshots, flagged, tag2) {
   const maxLog = Math.log10(maxReads);
   const stats2 = summary2(ordered3, observations);
   const lines = (list2) => list2.map((row) => rowHtml(row, observations.get(row.id), vm2.tags, dimensions, maxLog, cols, stats2)).join("");
-  const headers2 = columnHeaders(filters.sort, cols);
+  const headers = columnHeaders(filters.sort, cols);
   const note = '<p class="review-latest-note">「卡在哪」和当前筛选里所有文章的中位数比：点击率不到七成标「点击低」（看标题封面），完读率不到八成标「完读低」（看正文），展现量不到一半标「展现少」（平台没怎么推）。鼠标停在标签上看原因。</p><p class="review-latest-note">* 头条 24 小时数据常常还没有完读率和阅读时长，缺的时候取最近一次采集（鼠标停在数字上看是发布后几小时）；其余指标都是发布后 24 小时。</p>';
   const head = summaryStrip(stats2, ordered3.length, density);
   if (group !== TABLE_VIEW) {
     const groups = articlePatternGroups(ordered3, vm2.tags, group, observations);
     const shown2 = filters.pattern ? groups.filter((entry) => entry.rows.length) : groups;
-    return top + head + `<div class="review-article-groups">${shown2.map((entry) => patternGroup(entry, group, headers2, lines, density)).join("")}</div>` + note;
+    return top + head + `<div class="review-article-groups">${shown2.map((entry) => patternGroup(entry, group, headers, lines, density)).join("")}</div>` + note;
   }
   const bodies = filters.sort ? `<tbody>${lines(ordered3)}</tbody>` : articleWeekGroups(ordered3, observations).map((week2) => weekBody(week2, lines, cols)).join("");
-  return top + head + table(headers2, bodies, density) + note;
+  return top + head + table(headers, bodies, density) + note;
 }
 var weekdays, verdicts, verdictClass, percentageKeys, LATEST_METRICS, metricColumns, DENSITIES, columnsFor, columns, TABLE_VIEW, reviewSortKeys, PATTERN_ORDER, PATTERN_PRESENTATION, PATTERN_RETIRED, PATTERN_ORPHANS, PATTERN_OTHER, PATTERN_ALIASES, RETIRED_PATTERNS, ORPHAN_PATTERNS, middle, tailRank, byPerformance, choose, medianText, countsHtml, FUNNEL_STEPS;
 var init_review_article_list = __esm({
@@ -29958,7 +29801,7 @@ function renderBenchmarkLibrary(data2 = {}, account2 = "") {
   const ownCtrMed = ownCtrRaw !== null ? `${ownCtrRaw.toFixed(1)}%` : "—";
   const verdictPills = judged ? `<div class="review-lib-kpi-pills"><span class="review-count-pill hit">爆 <b>${e(hits)}</b></span><span class="review-count-pill middle">中 <b>${e(middles)}</b></span><span class="review-count-pill flop">扑 <b>${e(flops)}</b></span></div>` : "<strong>—</strong>";
   const kpis = `<div class="review-sub-kpis review-library-kpis"><article class="review-sub-kpi"><span>已仿写篇数</span><strong>${e(usedPairs.length)} 篇</strong><small>对应 ${e(samples.length)} 篇对标样本${pendingCount ? ` · 待发布 ${e(pendingCount)} 篇` : ""}</small></article><article class="review-sub-kpi"><span>仿写表现</span>${verdictPills}<small>${judged ? `爆率 ${e(hitRate)} · 已判定 ${e(judged)} 篇` : "暂无已判定样本"}</small></article><article class="review-sub-kpi"><span>样本阅读中位</span><strong>${e(sampleReadsMed)}</strong><small>参考爆文基准</small></article><article class="review-sub-kpi"><span>仿写阅读中位</span><strong>${e(ownReadsMed)}</strong><small>${ownCtrMed !== "—" ? `点击率中位 ${e(ownCtrMed)}` : "按最新已采快照"}</small></article></div>`;
-  const headers2 = ["对标账号", "样本标题", "样本发布时间", "样本阅读", "仿写标题", "仿写发布时间", "仿写数据"];
+  const headers = ["对标账号", "样本标题", "样本发布时间", "样本阅读", "仿写标题", "仿写发布时间", "仿写数据"];
   const cellClasses = [
     "review-lib-cell-account",
     "review-lib-cell-sample",
@@ -29988,9 +29831,9 @@ function renderBenchmarkLibrary(data2 = {}, account2 = "") {
       e(imitation)
     ];
     const id2 = index === 0 ? ` id="review-benchmark-${e(encodeURIComponent(item.id))}"` : "";
-    return `<tr${id2} tabindex="-1">${cells.map((cell, cellIndex) => `<td class="${cellClasses[cellIndex]}" data-label="${headers2[cellIndex]}">${cell}</td>`).join("")}</tr>`;
+    return `<tr${id2} tabindex="-1">${cells.map((cell, cellIndex) => `<td class="${cellClasses[cellIndex]}" data-label="${headers[cellIndex]}">${cell}</td>`).join("")}</tr>`;
   })).join("");
-  return `<section class="review-benchmark-library"><div class="review-library-head"><h2>爆文库</h2><span class="review-note">已仿写样本与我方表现对照</span></div>${kpis}<div class="review-benchmark-table-wrap"><table class="review-benchmark-table"><thead><tr>${headers2.map((label, cellIndex) => `<th scope="col" class="${cellClasses[cellIndex]}">${label}</th>`).join("")}</tr></thead><tbody>${body4}</tbody></table></div></section>`;
+  return `<section class="review-benchmark-library"><div class="review-library-head"><h2>爆文库</h2><span class="review-note">已仿写样本与我方表现对照</span></div>${kpis}<div class="review-benchmark-table-wrap"><table class="review-benchmark-table"><thead><tr>${headers.map((label, cellIndex) => `<th scope="col" class="${cellClasses[cellIndex]}">${label}</th>`).join("")}</tr></thead><tbody>${body4}</tbody></table></div></section>`;
 }
 var init_review_benchmark_library = __esm({
   "web/pages/review-benchmark-library.mjs"() {
@@ -31025,7 +30868,7 @@ var init_review_ai_controller = __esm({
     emit = () => {
       for (const listener of listeners2) listener();
     };
-    request = (path2, options3 = {}) => apiNetwork(path2, { ...options3, suppressAuthRedirect: true });
+    request = (path, options3 = {}) => apiNetwork(path, { ...options3, suppressAuthRedirect: true });
     reviewAiView = () => ai;
     say = (key, text, error2 = false) => {
       ai = { ...ai, messages: { ...ai.messages, [key]: text ? { text, error: error2 } : null } };
@@ -31197,10 +31040,10 @@ async function prefetchContentReview() {
   const [{ apiNetwork: apiNetwork2 }, { runtime: runtime2 }] = await Promise.all([Promise.resolve().then(() => (init_api(), api_exports)), Promise.resolve().then(() => (init_state(), state_exports))]);
   const reads3 = /* @__PURE__ */ new Map(), { account: account2 } = route();
   for (const [names, options3] of [[REVIEW_MAIN_RESOURCES, {}], [["playbooks"], { priority: "low" }]]) {
-    const path2 = reviewBundlePath(account2, names), asked = apiNetwork2(path2, { beforeSession: true, suppressAuthRedirect: true, ...options3 });
+    const path = reviewBundlePath(account2, names), asked = apiNetwork2(path, { beforeSession: true, suppressAuthRedirect: true, ...options3 });
     asked.catch(() => {
     });
-    reads3.set(path2, asked);
+    reads3.set(path, asked);
   }
   reviewEarly = { epoch: runtime2.sessionEpoch, reads: reads3 };
 }
@@ -31474,12 +31317,12 @@ async function loadContentReview(context) {
   const sameLogin = () => epoch === runtime2.sessionEpoch && (state2.me?.id || "") === me2;
   const early = reviewEarly?.epoch === runtime2.sessionEpoch ? reviewEarly.reads : null;
   reviewEarly = null;
-  const send2 = (path2, options3) => apiNetwork2(path2, { beforeSession: true, ...options3, ...context ? { context } : {} });
+  const send2 = (path, options3) => apiNetwork2(path, { beforeSession: true, ...options3, ...context ? { context } : {} });
   const again = (error2) => error2?.status === 401 || error2?.name === "AbortError" || error2?.code === "NETWORK_UNAVAILABLE";
-  const read2 = (path2, options3) => {
-    const asked = early?.get(path2);
-    early?.delete(path2);
-    return asked ? asked.catch((error2) => again(error2) ? send2(path2, options3) : Promise.reject(error2)) : send2(path2, options3);
+  const read2 = (path, options3) => {
+    const asked = early?.get(path);
+    early?.delete(path);
+    return asked ? asked.catch((error2) => again(error2) ? send2(path, options3) : Promise.reject(error2)) : send2(path, options3);
   };
   const revisionNow = () => read2("/sync-marker").then((answer) => Number.isSafeInteger(answer?.revision) ? answer.revision : void 0);
   if (!data.loadedAt && !context?.silent && me2) {
@@ -31631,9 +31474,9 @@ async function copyReviewPrompt(prompts, account2, id2, clipboard = globalThis.n
     throw new Error("复制失败，请允许剪贴板访问，或从页面上的全文手动复制。");
   }
 }
-async function reviewWrite(path2, options3) {
+async function reviewWrite(path, options3) {
   const { apiNetwork: apiNetwork2 } = await Promise.resolve().then(() => (init_api(), api_exports));
-  return apiNetwork2(path2, options3 || {});
+  return apiNetwork2(path, options3 || {});
 }
 async function copyPromptText(button3, text) {
   const status = button3.closest(".review-prompt-card")?.querySelector("[data-prompt-copy-status]");
@@ -34952,9 +34795,9 @@ async function voiceWarmRun(flight, replace) {
     holder.preconnect = true;
     holder.stream = silent.stream;
     holder.liveAbort = flight.abort;
-    const headers2 = voiceAuthHeaders();
-    if (!headers2) throw liveFailure("N1");
-    await voiceConnectLive(holder, headers2);
+    const headers = voiceAuthHeaders();
+    if (!headers) throw liveFailure("N1");
+    await voiceConnectLive(holder, headers);
     try {
       silent.close();
     } catch {
@@ -35027,7 +34870,7 @@ async function voiceNoteRoute(peer, phases) {
   } catch {
   }
 }
-async function voiceConnectLive(s, headers2) {
+async function voiceConnectLive(s, headers) {
   const begun = Date.now();
   const peer = new RTCPeerConnection();
   s.peer = peer;
@@ -35059,7 +34902,7 @@ async function voiceConnectLive(s, headers2) {
     res = await fetch("/api/v1/speech/realtime", {
       method: "POST",
       credentials: "same-origin",
-      headers: { "Content-Type": "application/sdp", ...headers2 },
+      headers: { "Content-Type": "application/sdp", ...headers },
       body: offer.sdp,
       signal: s.liveAbort?.signal
     });
@@ -35337,8 +35180,8 @@ async function processNative(id2, event, liveText, recover = false) {
     nativeFailures.delete(id2);
     paintNativeUploads();
     if (!row.text) {
-      const headers2 = await verifiedVoiceHeaders(row.owner, apiNetwork);
-      const heard = row.blob.size ? await voiceUpload(row.blob, { ...headers2, "X-Audio-Duration-Ms": String(row.duration) }) : "";
+      const headers = await verifiedVoiceHeaders(row.owner, apiNetwork);
+      const heard = row.blob.size ? await voiceUpload(row.blob, { ...headers, "X-Audio-Duration-Ms": String(row.duration) }) : "";
       row.text = heard || row.draft || "";
       if (!row.text.trim()) {
         row.text = "";
@@ -35476,8 +35319,8 @@ async function voiceStart(event) {
     recordingLibraryHooks().openSheet();
     return;
   }
-  const headers2 = voiceAuthHeaders();
-  if (!state.me || !headers2) {
+  const headers = voiceAuthHeaders();
+  if (!state.me || !headers) {
     toast(runtime.booting ? "正在连接网站，请过几秒再按。" : "请刷新页面后再试。", true);
     return;
   }
@@ -35522,7 +35365,7 @@ async function voiceStart(event) {
     if (voiceSession !== s) return;
   } else if (voicePreconnectOn() && !voiceJoinable()) voiceCancelWarm();
   if (!s.recordingAt) voicePaint();
-  await voiceBeginFresh(s, headers2);
+  await voiceBeginFresh(s, headers);
 }
 function voiceFailMic(s) {
   try {
@@ -35638,10 +35481,10 @@ function voiceJoinable() {
   if (!VOICE_WARM_KEEP_ENABLED || !voicePreconnectOn()) return false;
   return voiceWarming && Boolean(voiceWarmFlight?.promise) || voiceWarmReady();
 }
-async function voiceJoinWarm(s, headers2) {
+async function voiceJoinWarm(s, headers) {
   if (!voiceWarmReady()) await voiceWarmFlight?.promise;
   if (s.done || voiceSession !== s) return;
-  if (!voiceWarmReady()) return voiceConnectLive(s, headers2);
+  if (!voiceWarmReady()) return voiceConnectLive(s, headers);
   const w = voiceTakeWarm();
   try {
     await voiceAdoptWarm(s, w);
@@ -35704,7 +35547,7 @@ async function voiceUseWarm(s) {
     return false;
   }
 }
-async function voiceBeginFresh(s, headers2) {
+async function voiceBeginFresh(s, headers) {
   if (!s.stream) {
     try {
       s.stream = await navigator.mediaDevices.getUserMedia(voiceMicConstraints());
@@ -35721,7 +35564,7 @@ async function voiceBeginFresh(s, headers2) {
   voicePaint();
   voiceArmLimit(s);
   s.connecting = true;
-  (voiceJoinable() ? voiceJoinWarm(s, headers2) : voiceConnectLive(s, headers2)).catch((error2) => {
+  (voiceJoinable() ? voiceJoinWarm(s, headers) : voiceConnectLive(s, headers)).catch((error2) => {
     if (voiceRateLimited(error2)) voiceWarmPaused = true;
     if (s.done) return;
     s.failedLive = true;
@@ -35776,8 +35619,8 @@ async function voiceTranscribeRecording(s, endedAt = Date.now(), timeoutMs = 0) 
   if (s.recorder && s.recorder.state !== "inactive") await voiceStopRecorder(s);
   if (!s.chunks.length || s.identity !== notesIdentityNow()) return "";
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || "audio/webm" });
-  const headers2 = await verifiedVoiceHeaders(s.owner, apiNetwork);
-  return voiceUpload(blob, { ...headers2, "X-Audio-Duration-Ms": String(voiceDuration(s, endedAt)) }, timeoutMs);
+  const headers = await verifiedVoiceHeaders(s.owner, apiNetwork);
+  return voiceUpload(blob, { ...headers, "X-Audio-Duration-Ms": String(voiceDuration(s, endedAt)) }, timeoutMs);
 }
 async function voiceRetranscribe(s, endedAt, timeoutMs = 0) {
   const began = Date.now();
@@ -36591,12 +36434,12 @@ function installDraftCapture(page) {
 async function processRecording({ audio }) {
   if (typeof audio !== "string" || !audio || audio.length > 17 * 1024 * 1024) return { error: "录音片段无效", status: 400 };
   const bytes = Uint8Array.from(atob(audio), (char) => char.charCodeAt(0));
-  const headers2 = { Accept: "application/json", "Content-Type": "audio/mpeg" };
-  if (state.me?.csrfToken) headers2["X-CSRF-Token"] = state.me.csrfToken;
-  if (state.me?.publicBusiness) headers2["X-Public-Business"] = "1";
+  const headers = { Accept: "application/json", "Content-Type": "audio/mpeg" };
+  if (state.me?.csrfToken) headers["X-CSRF-Token"] = state.me.csrfToken;
+  if (state.me?.publicBusiness) headers["X-Public-Business"] = "1";
   let response;
   try {
-    response = await fetch("/api/v1/recording/process", { method: "POST", credentials: "same-origin", headers: headers2, body: bytes });
+    response = await fetch("/api/v1/recording/process", { method: "POST", credentials: "same-origin", headers, body: bytes });
   } catch {
     return { error: "暂时连不上网站，请检查网络", status: 0 };
   }
@@ -36619,8 +36462,8 @@ function bridgeExtras(workspace, updateTodo) {
     rememberTodoTag(id2, saved.tag);
     return saved.tag;
   }
-  async function focusWrite(path2, body4) {
-    const row = await api("/focus" + path2, { method: "POST", body: body4 });
+  async function focusWrite(path, body4) {
+    const row = await api("/focus" + path, { method: "POST", body: body4 });
     notifyFocusHost();
     void refreshFocus(true);
     return row;

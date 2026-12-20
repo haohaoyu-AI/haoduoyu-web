@@ -336,27 +336,17 @@ export function daySegments(data, now) {
   });
   return parts;
 }
-function heartDialogue(items = []) {
-  if (!items.length) return '';
-  return `<section class="dj-heart" aria-labelledby="dj-heart-title">
-    <h2 class="dj-notes-div" id="dj-heart-title">心灵交流</h2>
-    ${items.map(({title,text}) => `<article class="dj-heart-entry">${title ? `<h3>${e(title)}</h3>` : ''}<p>${e(text)}</p></article>`).join('')}
-  </section>`;
-}
 export function diaryDay(view, data) {
   const now = view.date === view.today;
   const parts = data.parts || daySegments(data, now);
   const meta = data.meta;
-  const body = orderedDayBody(view, data, parts) + heartDialogue(data.heart);
-  const emptyMessage = data.pending ? `<p class="muted hdy-wait">${now ? '正在看今天写过的内容…' : '正在看这天有没有内容…'}</p>` :
-    `<p class="dj-empty">${now ? '今天还没录' : '这天还没有日记'}</p>`;
-  const empty = !body.trim() && !data.heartUnavailable && !data.warnings?.length ? emptyMessage : '';
+  const body = orderedDayBody(view, data, parts);
+  const empty = !body.trim() && !data.warnings?.length ? (data.pending ? `<p class="muted hdy-wait">${now ? '正在看今天写过的内容…' : '正在看这天有没有内容…'}</p>` :
+    `<p class="dj-empty">${now ? '今天还没录' : '这天还没有日记'}</p>`) : '';
   // 离线功能转发时，没有 crossorigin 的音频请求会丢掉 Range，分块播放就打不开。
   const player = (data.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : '';
-  const readIssue = data.heartUnavailable ? '<p class="muted">心灵交流暂未读到。<button class="btn small" data-dj="heart-retry">重试</button></p>' : '';
-  const action = data.canAddHeart ? '<div class="dj-heart-action"><button class="btn small" data-dj="heart-add">添加心灵交流</button></div>' : '';
   return dayHead(view, data) + (view.date && meta ? metaLine(view.date, meta, view) : '') +
-    `<div class="dj-read">${body}${empty}${readIssue}</div>${action}${player}` + retryLine(data);
+    `<div class="dj-read">${body}${empty}</div>${player}` + retryLine(data);
 }
 
 // ---- 搜索 ----
