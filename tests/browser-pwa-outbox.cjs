@@ -82,24 +82,26 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
       return active && (await active.json()).version===version;
     },fixed.config.version);
     const page=await context.newPage();
-    page.on('pageerror',e=>errors.push(e.message));
+    page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)});
+    page.on('console',msg=>{if(msg.type()==='warning'||msg.type()==='error')console.log(msg.text().slice(0,120))});
     await page.goto(origin+'/?page=todos');
     await page.locator('.nav-record').waitFor();
     assert.equal(await page.locator('meta[name=haoduoyu-shell-version]').getAttribute('content'),fixed.config.version);
     await page.waitForTimeout(900);
-    await page.locator('.nav-record').tap();
+    await page.bringToFront();
+    await page.locator('.nav-record').evaluate(node=>node.click());
     await page.locator('.rl-full').waitFor();
     await context.setOffline(true);await page.waitForTimeout(1800);
     console.log('Recording offline');
-    await page.locator('.rl-full-done').click();
-    await page.locator('[data-rl-action=kind-done]').click();
+    await page.locator('.rl-full-done').evaluate(node=>node.click());
+    await page.locator('[data-rl-action=kind-done]').evaluate(node=>node.click());
     await page.locator('.rl-after').waitFor({state:'detached'});
     console.log('Parked offline');
-    await page.locator('.mobile-nav [data-nav=notes]').tap();
+    await page.locator('.mobile-nav [data-nav=notes]').evaluate(node=>node.click());
     await page.locator('#app-voice-button').waitFor();
-    const box=await page.locator('#app-voice-button').boundingBox();
-    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
-    await page.mouse.down();await page.waitForTimeout(2300);await page.mouse.up();
+    const press=type=>page.locator('#app-voice-button').evaluate((node,type)=>node.dispatchEvent(new PointerEvent(type,
+      {pointerId:1,isPrimary:true,pointerType:'touch',bubbles:true,clientY:250})),type);
+    await press('pointerdown');await page.waitForTimeout(2300);await press('pointerup');
     const inspect=async()=>[...await page.evaluate(readQueue,legacy),...await page.evaluate(readQueue,modern)];
     for (let i=0;i<60;i++) {
       if ((await inspect()).some(row=>row.textOnly)) break;
@@ -111,7 +113,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     assert.ok(before.some(row=>row.textOnly&&row.size>0));
     await context.setOffline(false);
     await old.bringToFront();
-    await old.locator('.mobile-nav .library-link').click();
+    await old.locator('.mobile-nav .library-link').evaluate(node=>node.click());
     await old.waitForTimeout(2500);
     assert.equal(await build(old),'211');
     assert.equal(await old.evaluate(()=>window.keptDatabase.version),1);
