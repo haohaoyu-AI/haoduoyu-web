@@ -58,6 +58,9 @@ function accept(current) {
   return true;
 }
 
+export function notifyFocusHost() {
+  try { window.chrome?.webview?.postMessage('focus-changed'); } catch {}
+}
 let refreshSeq = 0;
 export async function refreshFocus() {
   if (!state.me) return;
@@ -233,6 +236,7 @@ async function write(path, body, method = "POST") {
   try {
     const row = await api(path, {method, body});
     focus.message = "";
+    notifyFocusHost();
     return row;
   } catch (error) {
     if (error.code === "VERSION_CONFLICT" || error.code === "FOCUS_ACTIVE" || error.code === "FOCUS_FINISHED") {
@@ -275,6 +279,7 @@ async function finishOnTime() {
     const body = {version: s.version, device: deviceName()};
     const row = await api(`/focus/sessions/${s.id}/finish`, {method: "POST", body}).catch(() => null);
     if (row) {
+      notifyFocusHost();
       toast(`专注时间到，本次 ${formatDuration(row.focused_seconds)}`);
       try { navigator.vibrate?.([200, 100, 200]); } catch {}
     } else focus.finishFailed = {id: s.id, at: Date.now()};

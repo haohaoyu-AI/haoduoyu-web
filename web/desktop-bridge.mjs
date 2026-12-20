@@ -1,3 +1,4 @@
+import {recordingIndex, openRecording, openRecordingTools} from './recording-library.mjs';
 import {api, apiNetwork} from './core/api.mjs';
 import {state} from './core/state.mjs';
 import {todoCountChange} from './core/todo-count.mjs';
@@ -8,7 +9,7 @@ import {navigate} from './controller.mjs';
 import {mergeTodo, todoDay} from './core/todos-state.mjs';
 import {paintTodos, observeTodoChanges} from './pages/todos.mjs';
 import {beforeRefresh} from './offline/sw-client.mjs';
-import {refreshFocus, rememberTodoTag, todoTagOf} from './focus-controller.mjs';
+import {notifyFocusHost, refreshFocus, rememberTodoTag, todoTagOf} from './focus-controller.mjs';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 function checkedId(id) {
@@ -86,6 +87,7 @@ function bridgeExtras(workspace, updateTodo) {
   }
   async function focusWrite(path, body) {
     const row = await api('/focus' + path, {method: 'POST', body});
+    notifyFocusHost();
     void refreshFocus();
     return row;
   }
@@ -152,6 +154,16 @@ export function installDesktopBridge(page) {
   if (page !== page.top || page.location.origin !== 'https://haoduoyu.xyz' || page.__haoduoyuDesktopVersion !== 1 ||
       typeof page.chrome?.webview?.postMessage !== 'function') return;
   const snapshot = installDraftCapture(page);
+  const settings = () => {
+    const button = page.document?.querySelector?.('[data-rl-action="desktop-settings"]');
+    if (button) button.hidden = page.__haoduoyuRecordingSettings !== true;
+  };
+  page.addEventListener?.('haoduoyu-app-ready', settings);
+  page.addEventListener?.('focus', settings);
+  page.chrome.webview.addEventListener?.('message', event => {
+    if (event.data === 'focus-changed') void refreshFocus();
+    if (event.data === 'recording-settings-ready') settings();
+  });
   let changedTimer;
   function changed() {
     if (changedTimer) return;
@@ -175,7 +187,7 @@ export function installDesktopBridge(page) {
     return row;
   }
   Object.defineProperty(page, 'haoduoyuDesktop', {value: Object.freeze({
-    version: 1, snapshot,
+    version: 1, snapshot, recordingIndex, openRecording, openRecordingTools,
     async flushDrafts() {
       const resume = await beforeRefresh(page);
       await resume();
