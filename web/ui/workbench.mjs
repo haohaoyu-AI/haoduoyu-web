@@ -36,12 +36,8 @@ function libraryLink(mobile) {
     <span class="nav-label">录音库</span><i class="rl-new-dot" aria-hidden="true"></i></button>`;
 }
 export function sidebarNavigation() {
-  const clock = recordingLibraryHooks().navClock();
-  const recorder = (clock || recordingOpen() && phoneRecorder()) && !window.HaoduoyuApp?.nativeLecture ?
-    `<button type="button" class="nav-item sidebar-record${clock ? ' is-recording' : ''}" data-rl-action="nav-record">
-      ${icon('mic',18)}<span class="nav-label">${clock ? e(clock.time) : '开始录音'}</span></button>` : '';
   return mediaNavigation() + nav.filter(item => !mediaPages.has(item.id) && item.id !== 'settings')
-    .map(item => item.id === 'notes' ? notesNavigation() : navigationLink(item) + (item.id === 'ideas' ? libraryLink(false) : '')).join('') + recorder;
+    .map(item => item.id === 'notes' ? notesNavigation() : navigationLink(item) + (item.id === 'ideas' ? libraryLink(false) : '')).join('');
 }
 export function settingsNavigation() { return navigationLink(nav.find(item => item.id === 'settings')); }
 export function mobileModuleMenu() {
@@ -61,8 +57,7 @@ export function mobileItems() {
     const label = clock ? `${clock.status} ${clock.time}，点按返回录音` : '开始录音';
     items.splice(2, 0, `<button type="button" class="mobile-nav-item nav-record${clock ? ' is-recording' : ''}"
       data-rl-action="nav-record" aria-label="${e(label)}">${clock ? `<span class="nav-record-status">${e(clock.status)}</span>` : ''}
-      <svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2.6" aria-hidden="true">
-        <path d="M2 10v4m5-9v14m5-17v20m5-16v12m5-9v6"/></svg><span class="nav-label">${clock ? e(clock.time) : '录音'}</span></button>`);
+      ${icon('mic',18)}<span class="nav-label">${clock ? e(clock.time) : '录音'}</span></button>`);
   }
   return items.join('');
 }
