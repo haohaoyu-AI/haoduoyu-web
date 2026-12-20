@@ -7317,7 +7317,7 @@ function checkFocusOwner() {
 }
 async function refreshFocus(force = false) {
   const owner3 = checkFocusOwner();
-  if (!state.me || navigator.onLine === false || focus.session?.local) return;
+  if (!state.me || globalThis.navigator?.onLine === false || focus.session?.local) return;
   if (!force && readingFocus) return readingFocus;
   const seq = ++refreshSeq;
   lastFocusRead = Date.now();
@@ -7424,7 +7424,7 @@ function paintFocusPanel() {
 <p class="focus-now-meta">${left !== null ? `计划 ${formatDuration(s.planned_seconds)} · ` : ""}已专注 <span data-focus-elapsed>${formatDuration(elapsed())}</span></p>
 ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}</p>` : ""}
 <p class="muted focus-now-device">开始于 ${e(beijingTime(s.started_at))}${s.device ? `，最近在${e(s.device)}上操作` : ""}。
-  ${s.local ? "仅本机，关闭页面后停止，不计入共享统计" : navigator.onLine === false ? "已离线，联网后可操作" : "任何设备都能接着操作"}</p>
+  ${s.local ? "仅本机，关闭页面后停止，不计入共享统计" : globalThis.navigator?.onLine === false ? "已离线，联网后可操作" : "任何设备都能接着操作"}</p>
 <div class="focus-actions">${paused ? `<button class="btn primary" type="button" data-action="focus-resume" ${busy4}>继续</button>` : `<button class="btn" type="button" data-action="focus-pause" ${busy4}>暂停</button>`}
 <button class="btn${paused ? "" : " primary"}" type="button" data-action="focus-finish" ${busy4}>结束</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
@@ -7436,7 +7436,7 @@ ${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.tex
 <div class="focus-field"><span class="focus-field-label sr-only">时长</span><div class="focus-chips">
 ${chips("minutes", DURATIONS.map((n) => [String(n), n ? n + " 分钟" : "不限时"]), String(draft.minutes))}</div></div>
 <div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy4}>
-  ${icon("timer", 17)}${navigator.onLine === false ? "开始计时（仅本机）" : "开始专注"}</button></div>
+  ${icon("timer", 17)}${globalThis.navigator?.onLine === false ? "开始计时（仅本机）" : "开始专注"}</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
   applyBarHeights(root2);
 }
@@ -7531,7 +7531,7 @@ async function write(path, body4, method2 = "POST") {
 async function startFocus() {
   checkFocusOwner();
   if (focus.session || focus.busy || focus.finishing) return;
-  if (navigator.onLine === false) return localFocus("start");
+  if (globalThis.navigator?.onLine === false) return localFocus("start");
   const body4 = { id: crypto.randomUUID(), device: deviceName() };
   if (draft.minutes) body4.planned_minutes = draft.minutes;
   if (draft.todo) {
@@ -7546,7 +7546,7 @@ async function act(action, extra = {}) {
   const s = focus.session;
   if (!s || focus.busy || focus.finishing || focus.owner !== focusOwner()) return;
   if (s.local) return localFocus(action);
-  if (navigator.onLine === false) return panelMessage("已离线，联网后再操作共享专注。");
+  if (globalThis.navigator?.onLine === false) return panelMessage("已离线，联网后再操作共享专注。");
   const row = await write(`/focus/sessions/${s.id}/${action}`, { version: s.version, device: deviceName(), ...extra });
   if (row && action === "finish") toast(`专注结束，本次 ${formatDuration(row.focused_seconds)}`);
   await refreshFocus(true);
@@ -7557,7 +7557,7 @@ async function finishOnTime() {
   const left = remaining();
   if (left === null || left > 0 || focus.owner !== focusOwner()) return;
   if (s.local) return localFocus("finish");
-  if (navigator.onLine === false) return;
+  if (globalThis.navigator?.onLine === false) return;
   if (focus.finishFailed?.id === s.id && Date.now() - focus.finishFailed.at < 6e4) return;
   focus.finishing = true;
   try {
@@ -7726,7 +7726,7 @@ var init_focus_controller = __esm({
     };
     DURATIONS = [15, 25, 45, 60, 90, 0];
     deviceName = () => {
-      const ua = navigator.userAgent || "";
+      const ua = globalThis.navigator?.userAgent || "";
       if (window.__haoduoyuDesktopVersion || window.chrome?.webview) return "桌面端";
       if (/Android/i.test(ua)) return "安卓手机";
       if (/iPhone|iPad/i.test(ua)) return "苹果手机";

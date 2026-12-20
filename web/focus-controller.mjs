@@ -14,7 +14,7 @@ const focus = {session: null, todaySeconds: 0, fetchedAt: 0, loaded: false, busy
   stats: {period: "week", data: null, error: false, seq: 0}};
 const DURATIONS = [15, 25, 45, 60, 90, 0];
 const deviceName = () => {
-  const ua = navigator.userAgent || "";
+  const ua = globalThis.navigator?.userAgent || "";
   if (window.__haoduoyuDesktopVersion || window.chrome?.webview) return "桌面端";
   if (/Android/i.test(ua)) return "安卓手机";
   if (/iPhone|iPad/i.test(ua)) return "苹果手机";
@@ -75,7 +75,7 @@ function checkFocusOwner() {
 }
 export async function refreshFocus(force = false) {
   const owner = checkFocusOwner();
-  if (!state.me || navigator.onLine === false || focus.session?.local) return;
+  if (!state.me || globalThis.navigator?.onLine === false || focus.session?.local) return;
   if (!force && readingFocus) return readingFocus;
   const seq = ++refreshSeq;
   lastFocusRead = Date.now();
@@ -171,7 +171,7 @@ function paintFocusPanel() {
   formatDuration(elapsed())}</span></p>
 ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}</p>` : ""}
 <p class="muted focus-now-device">开始于 ${e(beijingTime(s.started_at))}${s.device ? `，最近在${e(s.device)}上操作` : ""}。
-  ${s.local ? '仅本机，关闭页面后停止，不计入共享统计' : navigator.onLine === false ? '已离线，联网后可操作' : '任何设备都能接着操作'}</p>
+  ${s.local ? '仅本机，关闭页面后停止，不计入共享统计' : globalThis.navigator?.onLine === false ? '已离线，联网后可操作' : '任何设备都能接着操作'}</p>
 <div class="focus-actions">${paused ? `<button class="btn primary" type="button" data-action="focus-resume" ${busy}>继续</button>` :
   `<button class="btn" type="button" data-action="focus-pause" ${busy}>暂停</button>`}
 <button class="btn${paused ? "" : " primary"}" type="button" data-action="focus-finish" ${busy}>结束</button></div>
@@ -185,7 +185,7 @@ ${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.tex
 <div class="focus-field"><span class="focus-field-label sr-only">时长</span><div class="focus-chips">
 ${chips("minutes", DURATIONS.map(n => [String(n), n ? n + " 分钟" : "不限时"]), String(draft.minutes))}</div></div>
 <div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy}>
-  ${icon("timer", 17)}${navigator.onLine === false ? "开始计时（仅本机）" : "开始专注"}</button></div>
+  ${icon("timer", 17)}${globalThis.navigator?.onLine === false ? "开始计时（仅本机）" : "开始专注"}</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
   applyBarHeights(root);
 }
@@ -287,7 +287,7 @@ async function write(path, body, method = "POST") {
 export async function startFocus() {
   checkFocusOwner();
   if (focus.session || focus.busy || focus.finishing) return;
-  if (navigator.onLine === false) return localFocus("start");
+  if (globalThis.navigator?.onLine === false) return localFocus("start");
   const body = {id: crypto.randomUUID(), device: deviceName()};
   if (draft.minutes) body.planned_minutes = draft.minutes;
   if (draft.todo) { body.todo_id = draft.todo.id; body.todo_text = draft.todo.text.slice(0, 500); }
@@ -299,7 +299,7 @@ async function act(action, extra = {}) {
   const s = focus.session;
   if (!s || focus.busy || focus.finishing || focus.owner !== focusOwner()) return;
   if (s.local) return localFocus(action);
-  if (navigator.onLine === false) return panelMessage("已离线，联网后再操作共享专注。");
+  if (globalThis.navigator?.onLine === false) return panelMessage("已离线，联网后再操作共享专注。");
   const row = await write(`/focus/sessions/${s.id}/${action}`, {version: s.version, device: deviceName(), ...extra});
   if (row && action === "finish") toast(`专注结束，本次 ${formatDuration(row.focused_seconds)}`);
   await refreshFocus(true);
@@ -315,7 +315,7 @@ async function finishOnTime() {
   const left = remaining();
   if (left === null || left > 0 || focus.owner !== focusOwner()) return;
   if (s.local) return localFocus("finish");
-  if (navigator.onLine === false) return;
+  if (globalThis.navigator?.onLine === false) return;
   // 失败（断网、限流）后同一次专注一分钟内不再重试，免得每秒都发请求。
   if (focus.finishFailed?.id === s.id && Date.now() - focus.finishFailed.at < 60000) return;
   focus.finishing = true;
