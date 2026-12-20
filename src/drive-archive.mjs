@@ -51,7 +51,7 @@ function validate(item,includeReflections) {
 
 // 旧 #345 的未审核段可以首次制单。旧试验版无法区分撤回和待核的记录一律转入明确复核。
 const validPlayId=id=>typeof id==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
-function audioState(file) {
+export function audioState(file) {
   if(file.state==='missing')return 'missing';
   if(file.state==='approved'&&validPlayId(file.playId)&&validMd5(file.md5)&&validHash(file.approvedSha256))return 'approved';
   if(file.state==='pending'||(!file.state&&!Object.hasOwn(file,'approvedSha256')))return 'pending';
