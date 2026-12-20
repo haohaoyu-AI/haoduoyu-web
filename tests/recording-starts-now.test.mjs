@@ -548,3 +548,33 @@ test('说正忙、可网站上其实没有这一段：照常再传，不干等',
   assert.equal(app.rows.size, 0);
   assert.equal(finishes(app, id), 1);
 });
+
+test('整段和转写同时失败，旧快照留在原位，释放空间后同编号重试完整原声',async()=>{
+  const app=await page({mode:'note'});await app.settle();
+  app.run(`globalThis.one={chunks:[new Blob(['前半'])],owner:voiceOwner(),recordingAt:Date.now()-10000,keptAt:0,startedAt:Date.now()-10000};
+    voiceKeepChunks(one)`);
+  await app.settle();
+  const [snapshot]=app.rows.values();
+  assert.equal(snapshot.snapshot,true);
+  app.store.full=true;
+  await app.run(`one.chunks.push(new Blob(['尾声']));
+    voiceHoldAudio(one,Date.now(),Promise.resolve()).then(async held=>{
+      shared.held=held; await voiceKeepWithoutText(one,held,true);
+    });`);
+  assert.equal(app.shared.held.memoryOnly,true);
+  assert.equal(app.shared.held.id,snapshot.recordingId);
+  assert.equal(await app.rows.get(snapshot.id).blob.text(),'前半');
+  assert.equal(app.run('mustStay()'),true);
+  assert.match((await app.run('localCards()'))[0].status_label,/未完整/);
+  const reopened=await page({store:app.store});
+  await reopened.run('flushOutbox()');
+  assert.equal(reopened.shared.puts.length,0,'重开不能自动拿半段补传');
+  assert.match((await reopened.run('localCards()'))[0].status_label,/部分原声/);
+  app.store.full=false;
+  await app.run(`transcribeBlob=async blob=>await blob.text();saveRecordedNote=async(id,text)=>{shared.saved=[id,text]};
+    flushOutbox(one.heldId)`);
+  assert.deepEqual([...app.shared.saved],[snapshot.recordingId,'前半尾声']);
+  assert.equal(app.run('mustStay()'),false);
+  assert.equal(app.rows.size,0);
+  assert.equal(app.shared.puts.length,0);
+});

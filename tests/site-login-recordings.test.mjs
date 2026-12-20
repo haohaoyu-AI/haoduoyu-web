@@ -159,9 +159,19 @@ test('按住说话说到一半登录没了：头 10 秒还没留过也照样按�
   await other.run('flushOutbox()');
   assert.deepEqual([other.created().length, other.shared.puts.length], [0, 0], '换了人不发');
   const back = await reopen(store, 'owner', {mode: 'note'});
+  assert.equal(rows[0].textOnly,true);
+  back.run(`transcribeBlob = async () => '合成文字';
+    saveRecordedNote = async () => { throw Object.assign(new Error('断网'),{code:'NETWORK_UNAVAILABLE'}); };`);
   await back.run('flushOutbox()');
-  assert.equal(back.created().length, 1);
-  assert.equal(segPuts(back).length, 1);
+  assert.equal(await store.rows.get(rows[0].id).blob.text(),'一二三','保存失败仍可重试同一次音频');
+  assert.equal(back.created().length,0);
+  assert.equal(segPuts(back).length,0);
+  back.run(`saveRecordedNote = async (id, text) => { shared.saved = [id,text]; };`);
+  await back.run(`flushOutbox('${rows[0].recordingId}')`);
+  assert.deepEqual([...back.shared.saved],[rows[0].recordingId,'合成文字']);
+  assert.equal(back.created().length,0);
+  assert.equal(segPuts(back).length,0);
+
   assert.equal(store.rows.size, 0);
 });
 

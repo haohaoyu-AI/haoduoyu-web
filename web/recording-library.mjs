@@ -6,7 +6,7 @@ import { takeStatus, watchMicrophone } from './recording-watch.mjs';
 import { api, apiNetwork, siteLoginLost } from './core/api.mjs';
 import { isRequestAbort } from './core/requests.mjs';
 import { parseRetryAfter } from './core/retry-after.mjs';
-import { announceSlow, archiveCategory, archiveMarkdown, archiveRows, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
+import { announceSlow, archiveCategory, archiveMarkdown, archiveRows, combineRecordings, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
   recordingGroups, recordingMessage, resolveRecording, resolveRecordingAudio, sourceOf, transcriptMs } from './drive-recordings.mjs';
 import { previewMs, wireSeek } from './audio-seek.mjs';
 import { runtime, state } from './core/state.mjs';
@@ -44,6 +44,8 @@ const ICONS = {
   down: '<path d="M12 4.5v10.5M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  pen: '<path d="M12 20h8"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  wave: '<path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/>',
   hand: '<path d="M9 11.5V5.8a1.6 1.6 0 0 1 3.2 0v5.2m0-1.2a1.6 1.6 0 0 1 3.2 0V12'
     + 'm0-.6a1.6 1.6 0 0 1 3.2 0v3.4a6.2 6.2 0 0 1-6.2 6.2h-.8a6.2 6.2 0 0 1-5-2.6'
     + 'l-2.3-3.3a1.6 1.6 0 0 1 2.6-1.9L9 15"/>',
@@ -51,6 +53,7 @@ const ICONS = {
 };
 const MODES = {
   other: ['其他录音','mic'],
+  pending: ['待归类', 'clock'],
   note: ['随手记', 'mic', '最长 10 分钟', '转成文字，存进今天的碎碎念'],
   diary: ['日记', 'diary', '最长 3 小时', '转成文字，第二天早上整理进那天的日记'],
   long: ['长录音', 'long', '最长 3 小时', '上课、讲座：录完 AI 整理要点、提纲、金句，存一份到 Drive'],
@@ -286,7 +289,7 @@ function tagsFor(item, detail = false) {
   const label = state.diaryPage && item.mode === 'diary' && !item.category && item.drive_state === 'done'
     && item.status === 'done' && !item.deleted_at ? '已存 Drive' : recordingMessage(item.status_label);
   const bad = item.status === 'failed' || label.includes('没转') || label.includes('还没传');
-  const wait = !bad && (item.status === 'recording' || item.status === 'transcribing' || item.status === 'organizing' || label.startsWith('已存好，之后'));
+  const wait = !bad && (item.pendingKind || ['recording', 'transcribing', 'organizing'].includes(item.status) || label.startsWith('已存好，之后'));
   const tags = [], fish = fishIcon(item, wait && label.startsWith('正在'));
   if (label) {
     let text = label;
@@ -364,22 +367,22 @@ function ensureTab(root) {
 // 点了去录音页，别让它悄悄躺着（2026-12-16）。
 function paintConfirmHint(root = document.querySelector('#daily-notes')) {
   if (!root || ui.deleted || !ui.loaded) return;
-  const count = state.recordingLibrary ? ui.days.flatMap(day => day.items || [])
-    .filter(item => item.confirmation === 'save-note' && !item.deleted_at).length : 0;
+  const waiting = state.recordingLibrary ? ui.days.flatMap(day => day.items || []).filter(item => !item.deleted_at) : [];
+  const count = waiting.filter(item => item.confirmation === 'save-note').length, parked = waiting.filter(item => item.pendingKind).length;
   let hint = root.querySelector('.rl-confirm-hint');
   const anchor = root.querySelector('#notes-today .notes-daycard') || root.querySelector('.notes-daycard');
-  if (!count || !anchor) { hint?.remove(); return; }
+  if (!(count + parked) || !anchor) { hint?.remove(); return; }
   if (!hint) {
     hint = document.createElement('button');
     hint.type = 'button'; hint.className = 'rl-confirm-hint'; hint.dataset.rlAction = 'confirm-hint';
   }
   if (anchor.nextElementSibling !== hint) anchor.after(hint);
-  const text = `有 ${count} 条录音等你确认`;
+  const text = [count ? `有 ${count} 条录音等你确认` : '', parked ? `${count ? '' : '有 '}${parked} 条录音待归类` : ''].filter(Boolean).join('，');
   if (hint.textContent !== text) hint.textContent = text;
 }
 /** 安卓 App 能锁屏录课时，录音页顶上的入口（原生长录音，录前就定成长录音）。 */
 function lectureEntry() {
-  return state.lectureScope && hasLectureBridge() ? `<div class="rl-lecture-entry">
+  return state.lectureScope && hasLectureBridge() && !window.HaoduoyuApp?.nativeTextOnly ? `<div class="rl-lecture-entry">
     <button type="button" class="btn rl-lecture-start" data-rl-action="lecture-start">${icon('mic', 16, 2.2)}锁屏录长的</button>
     <span>上课、开会：可以锁屏，最长 3 小时，录完整理成长录音</span></div>` : '';
 }
@@ -419,7 +422,10 @@ function paintLectureEntry(section) {
 function clearHeader() {
   detailController?.abort();
   // 切回碎碎念时详情还在 DOM 里。只暂停，回来仍能从原位置继续。
-  if (libraryRoot()?.hidden) audioNode()?.pause();
+  if (libraryRoot()?.hidden) {
+    audioNode()?.pause();
+    releaseLocalPlayer();
+  }
   document.querySelector('#page-header')?.removeAttribute('data-rl-detail');
   libraryRoot()?.classList.remove('is-detail');
 }
@@ -427,7 +433,7 @@ function clearHeader() {
 function archiveTools() {
   const options = [['all','全部来源'],['haoduoyu','好多鱼'],['dedao','得到大脑']].map(([value,label]) =>
     `<option value="${value}"${value === ui.source ? ' selected' : ''}>${label}</option>`).join('');
-  const filters = [['all','全部'],['long','长录音'],['diary','日记'],['note','随手记']].map(([mode,label]) =>
+  const filters = [['all','全部'],['pending','待归类'],['long','长录音'],['diary','日记'],['note','随手记']].map(([mode,label]) =>
     `<button type="button" class="rl-chip" data-rl-action="filter" data-mode="${mode}">${label}</button>`).join('');
   return `<div class="dj-tools"><label class="dj-search">${icon('search')}
     <input type="search" class="rl-search" maxlength="40" placeholder="搜标题和录音里说的话" aria-label="搜标题和录音里说的话" value="${esc(ui.query)}">
@@ -441,6 +447,7 @@ function paintShell(section) {
     <div class="rl-toolbar">
       <div class="rl-filters" role="group" aria-label="按种类筛选">
         <button type="button" class="rl-chip" data-rl-action="filter" data-mode="all" aria-pressed="true">全部 <small>0</small></button>
+        <button type="button" class="rl-chip" data-rl-action="filter" data-mode="pending" aria-pressed="false">待归类</button>
         <button type="button" class="rl-chip" data-rl-action="filter" data-mode="note" aria-pressed="false">随手记</button>
         <button type="button" class="rl-chip" data-rl-action="filter" data-mode="diary" aria-pressed="false">日记</button>
         <button type="button" class="rl-chip" data-rl-action="filter" data-mode="long" aria-pressed="false">长录音</button>
@@ -480,7 +487,76 @@ function applyRecordingMetrics(root) {
     node.style.setProperty('--h', Number.isFinite(n) && n >= 0 && n <= 80 ? n + 'px' : '0px');
   }
 }
+// 不放宽网站的媒体来源限制。点回听才解码，最多保留一段，离开详情就停。
+let localPlayer;
+function releaseLocalPlayer() {
+  const player = localPlayer;
+  localPlayer = null;
+  if (!player) return;
+  player.button.textContent = '回听本机原声';
+  player.button.disabled = false;
+  void player.context.close().catch(() => {});
+}
+function localCurrent(player) {
+  return player === localPlayer && player.item === ui.detail && player.owner === voiceOwner() && player.button.isConnected;
+}
+async function playLocalPart(player, index) {
+  const {context,button,parts} = player;
+  if (!localCurrent(player) || !parts[index]) {
+    if (player === localPlayer) releaseLocalPlayer();
+    return;
+  }
+  button.disabled = true;
+  button.textContent = '正在读取原声…';
+  try {
+    const buffer = await context.decodeAudioData(await parts[index].blob.arrayBuffer());
+    if (!localCurrent(player)) {
+      if (player === localPlayer) releaseLocalPlayer();
+      return;
+    }
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.onended = () => { source.disconnect(); void playLocalPart(player,index+1); };
+    source.start();
+    button.textContent = '暂停回听' + (parts.length > 1 ? ' · 第 ' + (index+1) + ' 段' : '');
+    button.disabled = false;
+  } catch {
+    if (player !== localPlayer) return;
+    releaseLocalPlayer();
+    toast('这台设备未能播放本机原声，原文件仍在。',true);
+  }
+}
+async function listenLocal(button) {
+  const item = ui.detail, owner = voiceOwner();
+  if (!item?.pendingKind || button.disabled || !owner) return;
+  try {
+    if (localPlayer && localCurrent(localPlayer)) {
+      const {context} = localPlayer;
+      const pause = context.state === 'running';
+      await (pause ? context.suspend() : context.resume());
+      button.textContent = pause ? '继续回听' : '暂停回听';
+      return;
+    }
+    releaseLocalPlayer();
+    const context = new (window.AudioContext || window.webkitAudioContext)({sampleRate:16000});
+    const player = localPlayer = {context,button,item,owner};
+    button.disabled = true;
+    await context.resume();
+    const rows = await pickRows(item.id).catch(() => []);
+    if (player !== localPlayer) return;
+    const byId = new Map(rows.map(row => [row.id,row]));
+    for (const row of heldRows.values()) if (row.recordingId === item.id) byId.set(row.id,row);
+    player.parts = [...byId.values()].filter(row => row.owner === owner && row.pick && row.blob?.size).sort((a,b) => a.seq-b.seq);
+    if (!player.parts.length) { releaseLocalPlayer(); toast('没找到本机原声，请刷新录音库。',true); return; }
+    await playLocalPart(player,0);
+  } catch {
+    if (localPlayer?.button === button) releaseLocalPlayer();
+    if (item === ui.detail) toast('这台设备未能播放本机原声，原文件仍在。',true);
+  }
+}
 function stopPlayer() {
+  releaseLocalPlayer();
   const node = document.getElementById?.('rl-audio');
   if (!node) return;
   if (playbackWait.has(node)) node.removeEventListener('loadedmetadata', playbackWait.get(node));
@@ -501,6 +577,7 @@ function clearSelection() {
 function visibleGroups() {
   const days = libraryDays();
   if (!state.diaryPage || ui.deleted) return days;
+  if (ui.filter === 'pending') return recordingGroups(days.map(day => ({...day, items:day.items.filter(item => item.pendingKind)})), [], ui.source, 'all');
   return recordingGroups(days, ui.archive, ui.source, ui.filter);
 }
 function groupHtml(groups, desktop) {
@@ -545,7 +622,7 @@ function paintList(withDetail = true) {
     list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。'}</p>`;
   } else {
     list.innerHTML = groups.map(day => {
-      const visible = (day.items || []).filter(item => ui.filter === 'all' || item.mode === ui.filter);
+      const visible = (day.items || []).filter(item => ui.filter === 'all' || (ui.filter === 'pending' ? item.pendingKind : item.mode === ui.filter));
       if (!visible.length) return '';
       return `<div class="rl-day">${esc(day.label || day.day)}</div>` + visible.map(item => cardHtml(item, desktop)).join('');
     }).join('');
@@ -574,6 +651,12 @@ function protectedDelete(item) {
     (item.source === 'app' && item.mode === 'long') ||
     (item.status === 'done' && ['diary','long'].includes(item.mode) && ['pending','failed'].includes(item.drive_state)));
 }
+function classification(item) {
+  return `<div class="rl-actions rl-classify" role="group" aria-label="归到哪一类">
+      <button class="btn" type="button" data-rl-action="classify" data-mode="diary" data-id="${esc(item.id)}">${icon('diary', 16)}日记</button>
+      <button class="btn" type="button" data-rl-action="classify" data-mode="long" data-id="${esc(item.id)}">${icon('long', 16)}长录音</button>
+      <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(item.id)}">${icon('trash', 16)}删除</button></div>`;
+}
 function cardHtml(item, desktop) {
   if (protectedDelete(item)) return `<article class="rl-item">
     <div class="rl-item-top">${modeChip(item.mode)}<span class="rl-meta">${esc(monthDay(item.business_day))} ${esc(clock(item.started_at))}</span></div>
@@ -581,18 +664,19 @@ function cardHtml(item, desktop) {
   </article>`;
   const selected = desktop && item.id === ui.selected;
   const failed = item.status === 'failed';
-  const progress = item.uploadPct != null ? Math.min(96, Math.max(4, item.uploadPct))
+  const progress = item.pendingKind ? null : item.uploadPct != null ? Math.min(96, Math.max(4, item.uploadPct))
     : item.mode !== 'long' && (item.status === 'transcribing' || item.status === 'recording')
       ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
   return `<article class="rl-item${failed ? ' is-failed' : ''}${selected ? ' is-selected' : ''}"
     data-rl-action="open" data-id="${esc(item.id)}">
-    <div class="rl-item-top">${modeChip(item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span>
+    <div class="rl-item-top">${modeChip(item.pendingKind ? 'pending' : item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span>
       <span class="rl-dur">${item.duration_ms == null ? '' : esc(formatDuration(item.duration_ms))}</span></div>
     <div class="rl-meta">${esc(recordingMeta(item))}
     </div>
     ${item.preview && !desktop && !(state.diaryPage && item.mode === 'diary' && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ''}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ''}
     <div class="rl-status">${tagHtml(tagsFor(item))}</div>
+    ${item.pendingKind ? classification(item) : ''}
     ${(failed || (item.phone && !item.active && !item.deleting)) && !item.confirmation && (!desktop || item.phone)
       && !item.deleted_at ? `<div class="rl-actions">
       <button class="btn" type="button" data-rl-action="retry" data-id="${esc(item.id)}">${icon('retry', 16)}重试</button>
@@ -618,19 +702,21 @@ function paintPane() {
     return;
   }
   paneKey = key;
+  releaseLocalPlayer();
   const when = detail.category ? recordingMeta(detail) : `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock(detail.started_at)}`;
   const audio = canPlay(detail);
   const failed = detail.status === 'failed';
   const confirmLabel = detail.confirmation === 'save-note' ? '存进碎碎念' : detail.confirmation === 'partial' ? '确实就这些' : '确实有内容';
   pane.innerHTML = `<section class="rl-detail">
     ${wide() ? '' : `<button type="button" class="rl-back" data-rl-action="back">${icon('back', 18)}录音</button>`}
-    <div class="rl-item-top">${modeChip(detail.mode)}</div>
+    <div class="rl-item-top">${modeChip(detail.pendingKind ? 'pending' : detail.mode)}</div>
     <h2>${esc(itemTitle(detail))}</h2>
     <div class="rl-detail-meta">${esc(when)}
       ${durationSuffix(detail.duration_ms, ' · ')}
       ${detail.category ? '' : ' · ' + esc(sourceLabel(detail.source,true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
-    ${audio ? playerHtml(detail) : '<p class="rl-note">暂无原声</p>'}
+    ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>'
+      : audio ? playerHtml(detail) : '<p class="rl-note">暂无原声</p>'}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail)}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === 'partial' ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ''}
@@ -642,7 +728,7 @@ function paintPane() {
         `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
         ui.tab === 'text' || !tabbed(detail) ? '复制全文' : '复制整理'}</button>` : ''}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon('down', 16)}下载音频</button>` : ''}
-      ${detail.readOnly ? '' : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
+      ${detail.readOnly || detail.pendingKind ? '' : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>`
         : failed && !detail.confirmation ? '' : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除</button>`}`}
@@ -839,15 +925,16 @@ async function refresh(append, active) {
     ui.before = data.before || ui.before;
     const incoming = data.days || [];
     if (deleted && q) for (const group of incoming) group.items = group.items.filter(item => !protectedDelete(item));
-    if (!append && locals.length && !ui.deleted && !q) {
+    if (!append && locals.length && !ui.deleted) {
       const today = dailyNotesToday();
       const group = incoming.find(day => day.day === today) || { day: today, label: '今天 · ' + monthDay(today) + ' ' + weekday(today), items: [] };
       if (!incoming.includes(group)) incoming.unshift(group);
       const known = new Map(incoming.flatMap(day => day.items.map(item => [item.id, item])));
       for (const local of locals) {
+        if (q && !(local.title + ' ' + local.preview).toLowerCase().includes(q.toLowerCase())) continue;
         const found = known.get(local.id);
         if (!found) group.items.unshift(local);
-        else { found.status_label = progressLabel(local.id) || '还没传上去'; found.localPending = true; }
+        else { found.status_label = progressLabel(local.id) || '还没传上去'; found.localPending = true; found[legacyQueue] = local[legacyQueue]; }
       }
     }
     ui.days = append ? mergeDays(ui.days, incoming) : incoming;
@@ -911,10 +998,10 @@ function displayDetail(detail) {
   }
   paintPane();
 }
-async function openItem(id) {
+async function openItem(id, indexed) {
   if (phoneRow(id)?.active) { paintLecture(); return; }
   if (findItem(id)?.phone && !phoneRow(id)?.site) { toast(phoneRow(id).status_label); return; }
-  const local = findItem(id);
+  const local = findItem(id) || indexed;
   if (protectedDelete(local) || (id.startsWith('archive:') && (!state.diaryPage || !local?.readOnly))) return;
   stopPlayer();
   ui.selected = id;
@@ -993,7 +1080,11 @@ async function removeItem(request) {
   droppedVoices.add(item.id);
   try {
     let version = item.version;
-    if (local) await outboxDeleteRecording(item.id);
+    if (local) {
+      await outboxDeleteRecording(item.id, item.pendingKind ? { picks: true } : {},item);
+      for (const [key,row] of heldRows) if (row.recordingId === item.id && row.owner === voiceOwner()) heldRows.delete(key);
+      paintHeldNotice();
+    }
     else {
       const saved = await api('/recordings/' + item.id, {method:'DELETE', body:{version}});
       if (saved?.id !== item.id || !Number.isSafeInteger(saved.version) || !(saved.version > version) ||
@@ -1001,10 +1092,11 @@ async function removeItem(request) {
       version = saved.version;
     }
     if (owner !== recordingOwner()) return;
+    desktopCache = null;
     removeFromView(item,version);
     if (pendingDelete === request) closeDialog();
     toast(local ? '已从这台设备拿掉' : '已放进最近删除');
-    if (!local) await outboxDeleteRecording(item.id).catch(() => {
+    if (!local) await outboxDeleteRecording(item.id,{},item).catch(() => {
       if (owner === recordingOwner()) toast('网站已删除，本机待上传的录音未能移除',true);
     });
     if (owner === recordingOwner()) await refresh(false);
@@ -1075,9 +1167,9 @@ function guardRecordGesture() {
 let lastNavTap = -Infinity;
 function toggleNavRecording() {
   if (runtime.siteLoginLeaving) return;
-  if (window.HaoduoyuApp?.nativeLecture === true || starting || Date.now() - lastNavTap < 500) return;
+  if (window.HaoduoyuApp?.nativeLecture === true || starting) return;
   if (rec) { if (!rec.stopped) paintOverlay(); return; }
-  if (!phoneRecorder() || !recordingOpen()) return;
+  if (!phoneRecorder() || !recordingOpen() || Date.now() - lastNavTap < 500) return;
   if (openingLecture || document.querySelector('.app-voice-button.is-recording')) {
     toast('请先结束当前录音。', true); return;
   }
@@ -1129,46 +1221,43 @@ function toggleSheetLabel(name) {
   if (c.labels.has(name)) c.labels.delete(name); else c.labels.add(name);
   paintChoice();
 }
-// —— 录完再选（2026-12-16）：原声已经全在手机里，这里只定交给网站时按哪一种。
-// 随手记在网站上只有一段、最长 10 分钟，超过的（或中途断过、分成了几段的）那格灰掉，不选就进当天日记。
-// 不选也行：15 秒不动就按默认交出去；关掉页面再打开，也按默认交，不会一直挂着。
-const CHOICE_CLOSE_MS = 15000;
+// —— 录完再选（2026-12-16；2026-12-20 改）：原声已经全在这台设备里，这里只定交给网站时按哪一种。
+// 只有「日记」「长录音」两种，都留着原声；「随手记」那格拿掉了（碎碎念用按住说话，只存文字）。
+// 现在不选也行：这条先标成「待归类」留在这台设备上，不交给网站、不按默认归类，以后在录音库里再选。
 let choice = null;
 const KIND_SAVED = { note: '录音存好了，字稍后进今天的碎碎念。', diary: '录音存好了，稍后整理进当天的日记。',
   long: '录音存好了，在「录音」里转文字、整理。' };
+const KIND_CHOICES = ['diary', 'long'];
+const PARKED = '已放进「待归类」，原声在这台设备上，可以到录音库里再选。';
 function kindTile(mode, c) {
-  const off = mode === 'note' && !c.eligible;
-  const why = c.durationMs > LIMITS.note ? '超过 10 分钟' : '中途断过一下'; // 随手记只收一段：分成几段的也选不了
-  const [top, bottom] = { note: off ? [why, '选不了'] : ['进今天的', '碎碎念'], diary: ['进当天的', '日记'],
-    long: ['开会、上课', '只进「录音」'] }[mode];
+  const [top, bottom] = { diary: ['整理进当天的', '日记'], long: ['开会、上课', '只进录音库'] }[mode];
   const on = mode === c.mode;
-  return `<button type="button" class="rl-kind${on ? ' is-on' : ''}" data-rl-action="kind" data-mode="${mode}" aria-pressed="${on}"${off ? ' disabled' : ''}>
+  return `<button type="button" class="rl-kind${on ? ' is-on' : ''}" data-rl-action="kind" data-mode="${mode}" aria-pressed="${on}">
     <span class="rl-mode-icon ${mode}">${icon(MODES[mode][1], 22)}</span><b>${MODES[mode][0]}</b><small>${top}</small><small>${bottom}</small>
     </button>`;
 }
 function choiceHtml(c) {
-  const fallback = c.eligible ? '今天的碎碎念' : '当天的日记';
   const head = c.recovered ? '上次录到一半的还在 · ' : '录好了 · ';
-  return `<div class="rl-backdrop" data-rl-action="kind-done"></div>
-    <div class="rl-sheet rl-entry rl-after${c.dropping ? ' is-asking' : ''}" role="dialog" aria-modal="true" aria-label="录好了，选一下种类">
+  const done = c.mode ? '存为' + MODES[c.mode][0] : c.unsaved?.size ? '请先选一种' : '先放待归类';
+  return `<div class="rl-backdrop" data-rl-action="kind-later"></div>
+    <div class="rl-sheet rl-entry rl-after${c.dropping ? ' is-asking' : ''}" role="dialog" aria-modal="true" aria-label="录好了，选日记还是长录音">
     <div class="rl-grab"></div>
     <div class="rl-sheet-head"><h2>${head}${esc(formatDuration(c.durationMs))}</h2>
-      <button type="button" class="rl-x" data-rl-action="kind-done" aria-label="关闭">${icon('x', 18)}</button></div>
-    ${c.unsaved?.size ? `<p class="rl-after-note is-warn">手机空间不够，有一段还没存进手机，先别关这个页面。选好种类会直接传上去；腾出手机空间也会再存。默认进${fallback}。</p>`
-    : `<p class="rl-after-note">已经存在手机里了。不选也行，默认进${fallback}，字稍后自动出来。</p>`}
-    <div class="rl-kinds" role="group" aria-label="录音种类">${['note', 'diary', 'long'].map(mode => kindTile(mode, c)).join('')}</div>
-    ${c.mode === 'note' ? `<div class="rl-entry-slot">${labelSlotHtml(c.labels, '标签 · 想贴就点，可多选')}</div>` : ''}
-    <div class="rl-take-foot">${c.stay ? '' : '<span class="rl-take-count"><i></i><span>不点的话 15 秒后自己收起</span></span>'}
+      <button type="button" class="rl-x" data-rl-action="kind-later" aria-label="稍后再选">${icon('x', 18)}</button></div>
+    ${c.unsaved?.size ? '<p class="rl-after-note is-warn">手机空间不够，有一段还没存进手机，先别关这个页面。选好种类会直接传上去；腾出手机空间也会再存。</p>'
+    : '<p class="rl-after-note">原声已经存在这台设备上，选哪种都留着原声。现在不选就先放进「待归类」，以后在录音库里再选。</p>'}
+    <div class="rl-kinds rl-kinds-two" role="group" aria-label="录音种类">${KIND_CHOICES.map(mode => kindTile(mode, c)).join('')}</div>
+    <div class="rl-take-foot">
       <div class="rl-after-acts"><button type="button" class="rl-drop-btn" data-rl-action="kind-drop" aria-label="不要这段"
         title="不要这段" data-tip="不要这段">${icon('trash', 20)}</button>
-      <button class="btn primary" type="button" data-rl-action="kind-done">完成</button></div></div>
+      <button class="btn primary" type="button" data-rl-action="kind-done"${!c.mode && c.unsaved?.size ? ' disabled' : ''}>${done}</button></div></div>
     </div>${c.dropping ? dropAskHtml() : ''}`;
 }
 // 点了垃圾桶：先问一句，盖在选种类那块面板上面。「取消」（或点旁边）回到选种类。
 function dropAskHtml() {
   return `<div class="rl-backdrop rl-drop-back" data-rl-action="drop-no"></div>
     <div class="rl-dialog rl-drop" role="alertdialog" aria-modal="true" aria-labelledby="rl-drop-title" aria-describedby="rl-drop-text">
-    <h3 id="rl-drop-title">不要这段？</h3><p id="rl-drop-text">这段录音会删掉，不进碎碎念也不进日记，删了找不回。</p>
+    <h3 id="rl-drop-title">不要这段？</h3><p id="rl-drop-text">这段录音会删掉，不进日记也不进录音库，删了找不回。</p>
     <div class="rl-actions"><button class="btn" type="button" data-rl-action="drop-no">取消</button>
       <button class="btn rl-solid-danger" type="button" data-rl-action="drop-yes">确认</button></div></div>`;
 }
@@ -1179,56 +1268,85 @@ function paintChoice() {
   layer.dataset.stage = 'after';
   layer.innerHTML = choiceHtml(c);
 }
-/** 不点的话 15 秒后按选着的交出去；每点一下重新数。 */
-function armChoiceClose(c) {
-  clearTimeout(c.timer);
-  if (c.stay) { c.stay = false; paintChoice(); } // 删不掉后又点了种类、标签、取消：照常数 15 秒，那一行放回来
-  c.timer = setTimeout(() => { void settleKind(c); }, CHOICE_CLOSE_MS);
-}
 function askKind(c) {
   if (choice) return false;
-  c.eligible = c.segments === 1 && c.durationMs <= LIMITS.note;
-  c.mode = c.eligible ? 'note' : 'diary';
+  c.mode = '';
   c.labels = new Set();
   choice = c;
   dismissVoiceSaved(); // 上一条的成功提示别盖住这块面板
   paintChoice();
-  armChoiceClose(c);
-  void loadSheetLabels();
   return true;
 }
 function chooseKind(mode) {
   const c = choice;
-  if (!c || !MODES[mode] || mode === 'other' || mode === 'note' && !c.eligible) return;
-  c.mode = mode;
+  if (!c || !KIND_CHOICES.includes(mode)) return;
+  c.mode = c.mode === mode ? '' : mode; // 再点一下同一格就是先不选
   paintChoice();
 }
-/** 定下种类：手机里那几段改成这一种，放开，交给补传那条路去登记、上传、收尾（进度在录音页的卡片上）。 */
-async function settleKind(c) {
+/** 点过垃圾桶、没删成，又要留下：先撤掉「待删」（不然补传只会删它）。撤不掉就先不动，录音照样在。 */
+async function unmarkChoice(c) {
+  if (!c.marked) return true;
+  const kept = await outboxDelete(dropMark(c.id),c).then(() => true, () => false);
+  if (choice !== c) return false;
+  if (!kept) { toast('没存上，录音还在这台设备上。可以再点一次。', true); return false; }
+  c.marked = false;
+  return true;
+}
+/** 定下种类：手机里那几段改成这一种，放开，交给补传那条路去登记、上传、收尾（进度在录音页的卡片上）。
+ *  fallback：面板被别处关掉（退出登录这类）、又有声音只在内存里时用的种类，平时不给。 */
+async function settleKind(c, fallback = '') {
   if (choice !== c) return;
-  if (c.marked) {
-    // 点过垃圾桶、没删成，又要留下：先撤掉「待删」（不然补传只会删它），撤不掉就先不交，录音照样在。
-    const kept = await outboxDelete(dropMark(c.id)).then(() => true, () => false);
-    if (choice !== c) return;
-    if (!kept) { toast('没存上，录音还在这台设备上。可以再点一次「完成」。', true); return; }
-    c.marked = false;
-  }
+  const mode = KIND_CHOICES.includes(c.mode) ? c.mode : fallback;
+  if (!mode) return parkChoice(c);
+  if (!await unmarkChoice(c) || choice !== c) return;
   choice = null;
-  clearTimeout(c.timer);
   document.getElementById('rl-sheet-layer')?.remove();
-  const mode = c.mode === 'note' && !c.eligible ? 'diary' : c.mode;
   settling.add(c.id);
   if (c.unsaved?.size) keepingPicks.add(c.id);
   const kept = done => { keepingPicks.delete(c.id); toast(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[done], heldFor(c.id)); };
   try {
-    const done = await setPick(c.id, mode, mode === 'note' ? sheetLabelList(c.labels) : [], [...(c.unsaved?.values() || [])], kept);
+    const done = await setPick(c.id, mode, [], [...(c.unsaved?.values() || [])], kept);
     if (!done) toast('没存上：这台设备上找不到这段录音了。', true);
-  } catch { toast('录音留在这台设备上了，下次打开再交给网站。', true); }
+  } catch { toast('未能保存选择，原声仍在，请腾出空间后到录音库重试。', true); }
   finally {
     keepingPicks.delete(c.id);
     settling.delete(c.id);
     releaseChoice(c);
   }
+  void refresh(false);
+}
+/** 现在不选（2026-12-20）：标成「待归类」，原声留在这台设备上，不交给网站，也不会过一阵自己按默认归类。
+ *  有声音只在内存里（手机存不进去）时放不了：关掉页面那一截就没了，这时必须选一种直接传。 */
+async function parkChoice(c) {
+  if (choice !== c) return;
+  if (c.unsaved?.size) { toast('手机空间不够，这段没法先放着：请选「日记」或「长录音」直接传上去。', true); return; }
+  if (!await unmarkChoice(c) || choice !== c) return;
+  choice = null;
+  document.getElementById('rl-sheet-layer')?.remove();
+  const parked = await setStage(c.id, 'hold', c).then(() => true, () => false);
+  releaseChoice(c);
+  toast(parked ? PARKED : '未能确认归类状态，原声仍在，请到录音库核对。', !parked);
+  void refresh(false);
+}
+/** 录音库里给「待归类」的定种类：只有日记、长录音；选了才登记、上传，原声都留着。别的页面正拿着这一条就先不动。 */
+async function classifyPending(id, mode) {
+  if (!KIND_CHOICES.includes(mode) || settling.has(id) || choice?.id === id) return;
+  settling.add(id);
+  const locked = await claimTake(id);
+  if (!locked && (takeLocks.has(id) || typeof navigator !== 'undefined' && navigator.locks?.request)) {
+    settling.delete(id); toast('这条正在别的页面处理，稍后再试。', true); return;
+  }
+  let done = '';
+  try {
+    const memory = [...heldRows.values()].filter(row => row.recordingId === id && row.pick && row.owner === voiceOwner());
+    const rows = await pickRows(id);
+    if (rows.every(row => row.pick) && (rows.length || memory.length)) done = await setPick(id, mode, [], memory);
+  }
+  catch { /* 下面说一句 */ }
+  finally { settling.delete(id); if (locked) unlockTake(id); }
+  if (done && ui.selected === id) clearSelection();
+  if (done) desktopCache = null;
+  toast(done ? KIND_SAVED[done] : '没存上，录音还在这台设备上，可以再点一次。', !done);
   void refresh(false);
 }
 // 交完、删完：放开这一条（刚录完的放开录音那把锁；重开找回的放开问之前拿的锁）。
@@ -1241,7 +1359,6 @@ function releaseChoice(c) {
 async function dropChoice(c) {
   if (choice !== c) return;
   choice = null;
-  clearTimeout(c.timer);
   document.getElementById('rl-sheet-layer')?.remove();
   droppedVoices.add(c.id);
   settling.add(c.id); // 删的这一会儿，补传那条路别把它当成没选的去问、去交
@@ -1249,8 +1366,8 @@ async function dropChoice(c) {
   try {
     await c.session?.keeping;
     await Promise.allSettled([...(c.session?.uploads || []), ...(c.session?.stores || [])]);
-    if (!c.marked) c.marked = await markDrop(c.id, c.owner).then(() => true, () => false); // 记不下（手机存满）也照样去删
-    result = await outboxDeleteRecording(c.id, { picks: true, expect: !c.session }); // 找回的那条：删之前再核对一次还在不在
+    if (!c.marked) c.marked = await markDrop(c.id, c.owner,c).then(() => true, () => false); // 记不下（手机存满）也照样去删
+    result = await outboxDeleteRecording(c.id, { picks: true, expect: !c.session },c); // 找回的那条：删之前再核对一次还在不在
   } catch { /* 下面放回面板 */ }
   finally { settling.delete(c.id); }
   if (result) {
@@ -1267,7 +1384,6 @@ async function dropChoice(c) {
   droppedVoices.delete(c.id);
   if (!choice) {
     c.dropping = false;
-    c.stay = true; // 不再自己收起（收起就是交出去），「15 秒后自己收起」那一行也不显示
     choice = c;
     paintChoice();
     toast(c.marked ? '没删掉，录音还在这台设备上。可以再点一次垃圾桶；关掉页面的话，下次打开会再删。'
@@ -1278,9 +1394,18 @@ async function dropChoice(c) {
   if (!c.marked) await setStage(c.id, 'rec').catch(() => {});
   releaseChoice(c);
 }
+async function stashChoice(c) {
+  if (!c.unsaved?.size) return parkChoice(c);
+  if (choice !== c) return;
+  choice = null;
+  for (const row of c.unsaved.values()) await putOrHold({...row,pick:'hold'});
+  await setStage(c.id,'hold').catch(() => {});
+  releaseChoice(c);
+  paintHeldNotice();
+}
 function closeSheet() {
-  // 录完的选择页开着就被关掉（退出登录这类）：按选着的交出去，不丢。
-  if (choice) void settleKind(choice);
+  // 关闭未确认的选择页只暂存，不替用户决定归属。
+  if (choice) void stashChoice(choice);
   draft = null;
   document.getElementById('rl-sheet-layer')?.remove();
 }
@@ -1666,63 +1791,180 @@ function elapsed(session) {
   return (session.pausedAt || Date.now()) - session.startedAt - session.pausedTotal;
 }
 // 仅用设备已有的离线中文识别，不下载模型、不连接云端，不把临时字幕写进录音。
+// 全屏录音页（2026-12-20）：字幕按时间分成一段一段的大字，最新一段加粗；断了自己恢复几次，恢复不了给「重试转写」。
+const CAPTION_GAP_MS = 12000, CAPTION_AUTO_TRIES = 3;
+/** 把识别结果排成带时间的段落：离上一段开头不到 12 秒的接在同一段里。 */
+function captionParagraphs(parts) {
+  const out = [];
+  for (const part of parts) {
+    const text = String(part.text || '').trim(), last = out.at(-1);
+    if (!text) continue;
+    if (last && part.at - last.at < CAPTION_GAP_MS && [...last.text].length < 120) last.text += text;
+    else out.push({ at: part.at, text });
+  }
+  return out.slice(-40);
+}
 function paintCaptions(session) {
   if (session !== rec || session.mode !== 'pick') return;
-  const box = document.querySelector('.rl-captions');
+  const layer = document.getElementById('rl-rec-layer'), box = layer?.querySelector?.('.rl-captions');
   if (!box) return;
-  const status = box.querySelector('b'), words = box.querySelector('p');
+  const status = box.querySelector('b'), list = box.querySelector('.rl-cap-list'), alert = layer.querySelector('.rl-cap-alert');
   status.textContent = session.pausedAt ? '已暂停' : session.captionStatus || '正在准备本机字幕…';
-  words.textContent = session.captionText || '';
-  words.scrollTop = words.scrollHeight;
+  const rows = captionParagraphs(session.captionParts || []);
+  const html = rows.map((row, i) => `<section class="rl-cap${i === rows.length - 1 && !session.captionDown ? ' is-now' : ''}">
+    <time>${esc(recClock(row.at).replace(/^00:/,''))}</time><p>${esc(row.text)}</p></section>`).join('')
+    || '<p class="rl-cap-empty">说话以后，文字会一段一段出现在这里。</p>';
+  if (list.innerHTML !== html) { list.innerHTML = html; list.scrollTop = list.scrollHeight; }
+  if (alert) alert.hidden = !session.captionDown || Boolean(session.pausedAt);
 }
 function stopCaptions(session) {
   const active = session.captions;
   session.captions = null;
+  clearTimeout(session.captionRetry);
   clearTimeout(active?.timer);
   try { active?.recognizer?.abort(); } catch {}
   active?.track?.stop();
+}
+/** 字幕断了：原声照常录。还没试满就过一会儿自己再连；试满了、或这台设备根本没有本机识别，就亮出「重试转写」。 */
+function captionsDown(session, active, unavailable = false) {
+  if (session.captions !== active) return;
+  stopCaptions(session);
+  const tries = session.captionTries = (session.captionTries || 0) + 1;
+  if (!unavailable && tries <= CAPTION_AUTO_TRIES && !session.stopped && !session.pausedAt) {
+    session.captionStatus = '字幕断了一下，正在恢复…';
+    session.captionRetry = setTimeout(() => { if (rec === session) void startCaptions(session); }, 800 * tries);
+  } else {
+    session.captionDown = true;
+    session.captionStatus = '本机实时字幕不可用，原声继续录制';
+  }
+  paintCaptions(session);
+}
+// 识别服务可能一直不回调，也可能重复回送同一句。以麦克风实际有声时间判断，安静时不重启。
+function watchCaptions(session,active) {
+  clearTimeout(active.timer);
+  const start = session.watch?.voicedMs?.() || 0;
+  active.timer = setTimeout(() => {
+    if (session.captions !== active) return;
+    if ((session.watch?.voicedMs?.() || 0) - start >= 1000) return captionsDown(session,active);
+    watchCaptions(session,active);
+  },CAPTION_GAP_MS);
 }
 async function startCaptions(session) {
   if (session.mode !== 'pick' || session.stopped || session.pausedAt) return;
   stopCaptions(session);
   const active = session.captions = {};
-  const fails = () => {
-    if (session.captions !== active) return;
-    stopCaptions(session);
-    session.captionStatus = '本机实时字幕不可用，原声继续录制';
-    paintCaptions(session);
-  };
+  const fails = () => captionsDown(session, active);
   try {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     active.timer = setTimeout(fails, 8000);
     const options = { langs:['zh-CN'], processLocally:true };
     if (!Recognition?.available || !('processLocally' in Recognition.prototype)
-      || await Recognition.available(options) !== 'available') return fails();
+      || await Recognition.available(options) !== 'available') return captionsDown(session, active, true);
     if (session.captions !== active) return;
     clearTimeout(active.timer);
     const recognizer = active.recognizer = new Recognition();
     recognizer.processLocally = true;
     recognizer.lang = 'zh-CN';
     recognizer.continuous = recognizer.interimResults = true;
-    const prefix = session.captionText || '';
+    const prefix = session.captionText || '', before = (session.captionParts || []).slice(), times = [];
     recognizer.onresult = event => {
-      clearTimeout(active.timer);
       if (session.captions !== active) return;
+      const heard = Array.from(event.results || [], (result,i) => ({at:times[i] ??= clockMs(session),text:result?.[0]?.transcript || ''}));
+      const words = heard.map(part => part.text).join('').trim();
+      if (!words || words === active.words || !active.words && words === session.lastWords) return;
+      active.words = session.lastWords = words;
+      watchCaptions(session,active);
+      session.captionTries = 0;
+      session.captionDown = false;
       session.captionStatus = '实时字幕 · 本机识别';
-      session.captionText = (prefix + Array.from(event.results, result => result[0].transcript).join('')).slice(-3000);
+      session.captionParts = [...before, ...heard].slice(-400);
+      session.captionText = (prefix + heard.map(part => part.text).join('')).slice(-3000);
       paintCaptions(session);
     };
     recognizer.onerror = recognizer.onend = fails;
     active.track = session.stream.getAudioTracks()[0].clone();
-    active.timer = setTimeout(() => {
-      if (session.captions !== active) return;
-      session.captionStatus = '还没识别到文字，原声继续录制';
-      paintCaptions(session);
-    }, 12000);
+    watchCaptions(session,active);
     recognizer.start(active.track);
     session.captionStatus = '实时字幕 · 本机识别';
     paintCaptions(session);
   } catch { fails(); }
+}
+/** 「重试转写」：只重新请求字幕，录音机、计时、已存的原声都不动。 */
+function retryCaptions() {
+  const session = rec;
+  if (!session || session.stopped || session.mode !== 'pick') return;
+  session.captionTries = 0;
+  session.captionDown = false;
+  session.captionStatus = '正在重新连接字幕…';
+  paintCaptions(session);
+  void startCaptions(session);
+}
+function toggleCaptionText(target) {
+  const session = rec, layer = document.getElementById('rl-rec-layer');
+  if (!session || !layer) return;
+  session.hideText = !session.hideText;
+  layer.querySelector('.rl-rec')?.classList.toggle('is-text-hidden', session.hideText);
+  target.textContent = session.hideText ? '显示文字' : '隐藏文字';
+  target.setAttribute('aria-pressed', String(session.hideText));
+}
+/** 录着的时候起个名字：以后切下来的段带着它；已经存进这台设备的几段也改过来，登记时用的就是这个名字。 */
+async function nameTake() {
+  const session = rec;
+  if (!session || session.stopped || session.mode !== 'pick') return;
+  const typed = window.prompt?.('给这段录音起个名字（可以不起）', session.title || '');
+  if (typed == null || rec !== session) return;
+  session.title = clip(typed, 40);
+  const name = document.querySelector('#rl-rec-layer .rl-rec-name span');
+  if (name) name.textContent = session.title || '新录音';
+  for (const row of session.unsaved.values()) row.title = session.title;
+  // 和十秒快照、停止时写尾段共用同一条保存队列。在写事务内读最新值，只改标题。
+  const previous = [session.keeping,...(session.stores || [])];
+  session.keeping = Promise.allSettled(previous).then(() => renameParts(session)).catch(() => {
+    toast('部分录音段的名字没存好，原声仍在。',true);
+  });
+  await session.keeping;
+}
+async function renameParts(session) {
+  for (const row of session.unsaved.values()) row.title = session.title;
+  const db = await outbox();
+  try {
+    await new Promise((resolve,reject) => {
+      const tx = db.transaction('pending','readwrite'), store = tx.objectStore('pending');
+      for (let seq = 1; seq <= session.seq + 1; seq++) {
+        const request = store.get(session.id + ':' + seq);
+        request.onsuccess = () => {
+          const row = request.result;
+          if (row?.owner === session.owner && row?.recordingId === session.id && row.pick === 'rec')
+            store.put({...row,title:session.title});
+        };
+      }
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+/** 全屏录音页（点一下就录的那种）：上面大字字幕，下面波形、计时；取消、暂停、完成只在这一页里。
+ *  「收起」后只剩底栏（电脑是侧栏）那一格计时，点计时回到这一页，别的什么都不做。 */
+function fullScreenHtml(session, bars) {
+  const hidden = Boolean(session.hideText);
+  return `<div class="rl-backdrop"></div><div class="rl-rec rl-full${hidden ? ' is-text-hidden' : ''}" role="dialog" aria-modal="true" aria-label="正在录音">
+    <div class="rl-rec-head rl-full-head">
+      <button class="btn text rl-full-fold" type="button" data-rl-action="collapse">${icon('chev', 16)}收起</button>
+      <h2 class="rl-rec-name"><span>${esc(session.title || '新录音')}</span>
+        <button type="button" class="rl-full-name" data-rl-action="rec-rename" aria-label="改名字" title="改名字">${icon('pen', 15)}</button></h2>
+      <button class="btn text rl-full-hide" type="button" data-rl-action="captions-toggle" aria-pressed="${hidden}">${hidden ? '显示文字' : '隐藏文字'}</button>
+    </div>
+    <section class="rl-captions rl-full-text" aria-label="实时字幕"><b role="status"></b><div class="rl-cap-list" aria-live="polite"></div></section>
+    <div class="rl-cap-alert" role="alert" hidden><span><b>${icon('alert', 16)}转写暂时中断</b><small>录音仍在继续，请保持页面打开。</small></span>
+      <button class="btn" type="button" data-rl-action="captions-retry">重试转写</button></div>
+    <div class="rl-wave">${bars}</div>
+    <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
+    <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
+    <div class="rl-rec-btns rl-full-btns">
+      <button type="button" class="btn text rl-full-cancel rl-discard" data-rl-action="discard">取消</button>
+      <button type="button" class="rl-round rl-full-pause" data-rl-action="pause"><span>${icon('pause', 26, 2.6)}</span>暂停</button>
+      <button type="button" class="btn text rl-full-done" data-rl-action="stop">完成</button></div>
+  </div>`;
 }
 function paintOverlay() {
   if (!rec) return;
@@ -1734,25 +1976,25 @@ function paintOverlay() {
     document.body.append(layer);
   }
   const bars = WAVE.map(height => `<i data-rl-h="${height}"></i>`).join('');
+  if (rec.mode === 'pick') {
+    layer.innerHTML = fullScreenHtml(rec, bars);
+    paintCaptions(rec);
+    paintClock();
+    return;
+  }
   // 随手记没有暂停：中断了就存好这一条，再录是新的一条。
   const pauseButton = rec.mode === 'note' ? ''
     : `<button type="button" class="rl-round" data-rl-action="pause"><span>${icon('pause', 26, 2.6)}</span>暂停</button>`;
-  // 点一下就录的（pick）：还没有种类，顶上写「正在录音」；点错了可以「不要这条」。
-  const head = rec.mode === 'pick' ? '<h2 class="rl-rec-name">正在录音</h2>'
-    : `${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>`;
   layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
     <div class="rl-grab"></div>
-    <div class="rl-rec-head">${head}
+    <div class="rl-rec-head">${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>
       <button class="btn text" type="button" data-rl-action="collapse">收起</button></div>
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
     <div class="rl-wave">${bars}</div>
-    ${rec.mode === 'pick' ? '<section class="rl-captions"><b role="status"></b><p></p></section>' : ''}
     <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
     <div class="rl-rec-btns">${pauseButton}
       <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>${rec.mode === 'long' ? '结束并整理' : '结束'}</button></div>
-    ${rec.mode === 'pick' ? '<button type="button" class="btn text rl-discard" data-rl-action="discard">不要这条</button>' : ''}
   </div>`;
-  paintCaptions(rec);
   paintClock();
 }
 function clockMs(session) {
@@ -1775,6 +2017,11 @@ function paintNavClock(session, ms = 0) {
     const nav = document.querySelector('.mobile-nav');
     if (nav) nav.innerHTML = mobileItems();
     return;
+  }
+  const side = document.querySelector('.sidebar-record');
+  if (side) {
+    side.classList.toggle('is-recording', Boolean(session));
+    side.querySelector('.nav-label').textContent = session ? navClockInfo(session, ms).time : '开始录音';
   }
   const button = document.querySelector('.nav-record');
   if (!button) return;
@@ -1801,7 +2048,7 @@ function paintClock() {
   const still = Boolean(session.opening || session.pausedAt || session.quietAt);
   const clockNode = layer.querySelector('.rl-clock-num');
   const small = layer.querySelector('.rl-clock small');
-  if (clockNode) clockNode.textContent = recClock(ms);
+  if (clockNode) clockNode.textContent = session.mode === 'pick' ? recClock(ms).replace(/^00:/,'') : recClock(ms);
   const cap = LIMITS[session.mode];
   const left = Math.max(0, cap - ms);
   const capLabel = session.mode === 'note' ? '最长 10 分钟' : '最长 3 小时';
@@ -1824,7 +2071,15 @@ function paintClock() {
     applyRecordingMetrics(layer);
   }
   const pause = layer.querySelector('[data-rl-action="pause"]');
-  if (pause) pause.lastChild.textContent = session.pausedAt || session.quietAt ? '继续' : '暂停';
+  if (pause) {
+    const held = Boolean(session.pausedAt || session.quietAt);
+    pause.lastChild.textContent = held ? '继续' : '暂停';
+    // 全屏那一页的圆钮：暂停着就换成「继续」的三角。
+    if (session.mode === 'pick' && pause.dataset.held !== String(held)) {
+      pause.dataset.held = String(held);
+      pause.firstElementChild.innerHTML = icon(held ? 'play' : 'pause', 26, 2.6);
+    }
+  }
 }
 function pauseTake(session) {
   session.pausedAt = Date.now();
@@ -1946,8 +2201,9 @@ async function finishPick(session, blob, timing, level) {
   await setStage(session.id, 'ask').catch(() => {});
   const durationMs = session.savedMs + (seq ? timing.duration : 0);
   if (!askKind({ id: session.id, owner: session.owner, session, durationMs, segments: session.seq, unsaved: session.unsaved })) {
-    // 已经有一块面板开着（几乎不会）：这条按默认交，内存里没存进手机的段也一起交
-    await setPick(session.id, 'note', [], [...session.unsaved.values()]).catch(() => {});
+    for (const row of session.unsaved.values()) await putOrHold({...row,pick:'hold'});
+    await setStage(session.id, 'hold').catch(() => {});
+    paintHeldNotice();
     letTakeGo(session); void flushOutbox();
   }
 }
@@ -1982,7 +2238,11 @@ async function loginKeepTake(owner = '') {
   return rows.some(row => row.owner === owner && !row.drop && !row.refused && !incompleteTakes.has(row.recordingId));
 }
 async function loginOutboxRows() {
-  const db = await outbox();
+  const [current, previous] = await Promise.all([readOutbox(false),readOutbox(true)]);
+  return [...current,...readLegacyRows(previous)];
+}
+async function readOutbox(legacy) {
+  const db = await outbox(legacy);
   try {
     return await new Promise((resolve, reject) => {
       const request = db.transaction('pending', 'readonly').objectStore('pending').getAll();
@@ -2236,15 +2496,26 @@ const heldVoices = new Map();
 // 本人在这一页删掉的。页面里还拿着的那份音频也不能再传。
 const droppedVoices = new Set();
 const heldTitle = text => clip(text || '随手记', 40);
+// 按住说话（2026-12-20 三端共用约定）：只要文字。这一次的原声只是临时的，文字确认存进碎碎念后就清掉，不再归档进录音库；
+// 没转成字的只在这台设备上暂存，联网后重试（转字、存碎碎念、清掉），也可以在录音库里点「重试」。
+// 只管带 textOnly 的新行：升级前留下的待传（没有这个标记）照旧按原来的路归档，一条不动。
+const VOICE_TEXT_ONLY = true;
 // owner：开口时的身份（说话按钮带着）。登录在说话中途没了，也按那时的身份存，别人登录后不会拿去传。
-async function holdVoice({ id = crypto.randomUUID(), blob, startedAt, durationMs, owner }) {
+async function holdVoice(input) {
+  const {id = crypto.randomUUID(),blob,startedAt,durationMs,owner,snapshot} = input;
   if (!blob?.size) return '';
   const row = { id: id + ':1', recordingId: id, seq: 1, blob, startMs: 0, durationMs, mode: 'note', title: heldTitle(),
-    startedAt, owner, localOnly: true };
+    startedAt, owner, localOnly: true, ...(snapshot ? {snapshot:true} : {}), ...(VOICE_TEXT_ONLY ? { textOnly: true } : {}) };
   heldVoices.set(id, row);
   lockTake(id); // 还会变长，别的标签页先别传
-  try { await outboxPut(row); return id; }
-  catch { dropHeld(id); return ''; }
+  try { await outboxPut(row); heldRows.delete(row.id); }
+  catch {
+    // 不删上一次成功的快照。整段留在当前页，待空间恢复后用同一个编号覆盖快照。
+    input.memoryOnly = true;
+    heldRows.set(row.id,row);
+    paintHeldNotice();
+  }
+  return id;
 }
 function dropHeld(id) {
   heldVoices.delete(id);
@@ -2254,16 +2525,19 @@ function dropHeld(id) {
 async function linkVoice(id, text) {
   const row = heldVoices.get(id);
   if (!row) return;
-  try {
-    await outboxPut({ ...row, text, title: heldTitle(text), noteId: id, waiting: true });
-    dropHeld(id);
-  } catch { /* 原来那份还在，页面里照常等确认 */ }
+  await putOrHold({ ...row, text, title: heldTitle(text), noteId: id, waiting: true });
+  dropHeld(id);
+  paintHeldNotice();
 }
 /** patch 为空表示不要这份原声了，否则放行补传。 */
 async function releaseVoice(id, patch) {
   const row = heldVoices.get(id);
-  if (!patch) { droppedVoices.add(id); await outboxDelete(id + ':1').catch(() => {}); }
-  else if (row && (patch.noSpeech || patch.labels)) await outboxPut({ ...row, ...patch }).catch(() => {});
+  if (!patch) {
+    droppedVoices.add(id);
+    heldRows.delete(id + ':1');
+    await outboxDelete(id + ':1').catch(() => {});
+  } else if (row && (patch.noSpeech || patch.labels || heldRows.has(row.id))) await putOrHold({ ...row, ...patch });
+  paintHeldNotice();
   dropHeld(id);
   if (patch && state.recordingLibrary) void refresh(false);
 }
@@ -2273,11 +2547,21 @@ async function heldNoteSaved(row) {
   const note = await apiNetwork('/note-entries/' + row.noteId, { headers: { 'X-Note-Labels-Version': '3' } });
   if (!voiceCanSend(row.owner)) return false;
   if (note?.id !== row.noteId) throw new Error('碎碎念没读出来');
-  if (!note.deleted && note.text === row.text) return true;
-  await outboxDelete(row.id);
+  if (!note.deleted && note.text === row.text && (!row.textOnly || note.version >= 1)) return true;
+  if (row.textOnly && !(note.version >= 1)) return false;
+  await outboxDelete(row.id,row);
   return false;
 }
 async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId, owner } = {}) {
+  if (VOICE_TEXT_ONLY) {
+    if (!heldId || heldId !== noteId || !text) return;
+    // 文字已经确认存进碎碎念：这一次的临时原声清掉。清不掉也不要紧，补传那条路核对到碎碎念存好后会再清。
+    heldRows.delete(heldId + ':1');
+    paintHeldNotice();
+    await outboxDelete(heldId + ':1').catch(() => {});
+    dropHeld(heldId);
+    return;
+  }
   if (!owner || !state.recordingLibrary || !blob || !text || !noteId || droppedVoices.has(heldId)) { dropHeld(heldId); return; }
   const id = heldId || crypto.randomUUID();
   const body = {
@@ -2307,26 +2591,137 @@ async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, note
   if (owner === voiceOwner()) void refresh(false);
 }
 
-function outbox() {
+// 211 旧标签会自动给不认识的待归类分段定种类，还会归档短语音。新数据一律另存，绝不升级或迁移旧库。
+// 旧行在原库更新和确认。Symbol 随展开保留，IndexedDB 结构化克隆时不会写进数据。
+const legacyQueue = Symbol('211');
+// 211 对有一行无法核对归属的录音会整条跳过。只改原库收尾标记，将原归属和阶段一起写入保护信息。
+// 原声原位保留，不升级库，不跨库复制。只有新版在读出时还原归属，仍须通过整组账号核对。
+const legacyGuard = Symbol('protected in 211'), unsafeLegacy = new Map();
+const legacyWarning = '旧录音尚未安全隔离，关掉此页可能被旧版自动上传。请保持此页打开，先关闭旧版，再腾出空间重试。';
+// 账号总是 JSON 数组的序列化文本。空间紧张时改用一个字符隔离，省去收尾行冗余的 localOnly:false。
+// 该状态仅阻止旧版接管，不代表已核实完整性或完成归类。下次仍要拿锁并写入完整标记。
+const compactOwner = row => row?.finish && typeof row.owner === 'string' && row.owner.startsWith('![') ? row.owner.slice(1) : '';
+function readLegacyRows(rows) {
+  const guards = new Map(rows.filter(row => row.finish && row.id === row.recordingId + ':finish' && row.guard212 && !row.owner)
+    .map(row => [row.recordingId,row.guard212]));
+  return rows.map(raw => {
+    const row = {...raw,[legacyQueue]:true}, guard = guards.get(row.recordingId);
+    if (compactOwner(raw)) row.owner = compactOwner(raw);
+    if (!guard) return row;
+    row[legacyGuard] = guard;
+    if (row.finish) row.owner = guard.owner;
+    else if (row.pick && KIND_CHOICES.includes(guard.stage)) {
+      delete row.pick;
+      delete row.refused;
+      row.mode = guard.stage;
+      row.localOnly = true;
+    } else if (row.pick) row.pick = ['rec','ask','hold'].includes(guard.stage) ? guard.stage : 'incomplete';
+    return row;
+  });
+}
+function legacySizes(rows) {
+  const sorted = rows.slice().sort((a,b) => a.seq - b.seq);
+  if (!sorted.length || !sorted.every((row,i) => row.seq === i+1 && row.id === row.recordingId + ':' + row.seq &&
+    row.blob?.size && ['rec','ask','hold'].includes(row.pick))) return '';
+  return sorted.map(row => row.blob.size).join(',');
+}
+// 先拿录音锁，再在同一读写事务内检查每段和旧保护标记。只需写一个小标记，即使断电也不会改到一半。
+async function protectLegacy(id, stage, expected, compact = false) {
+  if (!takeLocks.has(id)) throw new Error(legacyWarning);
+  const owner = voiceOwner(), db = await outbox(true);
+  try {
+    await new Promise((resolve,reject) => {
+      const tx = db.transaction('pending','readwrite'), store = tx.objectStore('pending');
+      const get = store.getAll(globalThis.IDBKeyRange?.bound(id + ':',id + ':\uffff'));
+      let valid = false, protectedNow = false;
+      get.onsuccess = () => {
+        const mine = get.result.filter(row => row.recordingId === id);
+        const finish = mine.find(row => row.id === id + ':finish'), guard = finish?.guard212;
+        if (!voiceCanSend(owner) || mine.some(row => row.drop || (row === finish
+          ? !row.finish || (guard ? guard.owner !== owner || row.owner : (compactOwner(row) || row.owner) !== owner)
+          : row.finish || row.owner !== owner || !row.pick))) return;
+        if (guard && KIND_CHOICES.includes(guard.stage)) return;
+        const parts = mine.filter(row => !row.finish);
+        if (!parts.length) return;
+        if (compact && !guard) {
+          if (!compactOwner(finish)) {
+            const minimal = {...finish,id:id + ':finish',recordingId:id,finish:true,owner:'!' + owner};
+            if (minimal.localOnly === false) delete minimal.localOnly;
+            store.put(minimal);
+          }
+          valid = true;
+          return;
+        }
+        const sizes = legacySizes(parts);
+        valid = Boolean(sizes && sizes === legacySizes(expected) && (!guard || sizes === guard.sizes));
+        const next = { ...finish, id:id + ':finish', recordingId:id, finish:true, localOnly:false,
+          guard212:{owner,stage:valid ? stage : 'incomplete',sizes:guard?.sizes ?? sizes} };
+        delete next.owner;
+        store.put(next);
+        protectedNow = true;
+      };
+      tx.oncomplete = () => valid ? resolve() : reject(Object.assign(new Error('旧录音分段无法核对，已保留原声，未归类。'),{protectedNow}));
+      tx.onabort = tx.onerror = () => reject(new Error(legacyWarning));
+    });
+  } finally { db.close(); }
+}
+async function recoverLegacy(id, parts) {
+  const asking = parts.some(row => row.pick === 'rec');
+  const stage = asking ? (pickCanAsk() ? 'ask' : 'rec') : 'hold';
+  try {
+    await protectLegacy(id,stage,parts);
+    unsafeLegacy.delete(id);
+  } catch (error) {
+    // 保护标记存不下时不能向用户承诺待归类，也不能主动交还给旧页。
+    if (error.protectedNow || parts.every(row => row[legacyGuard])) {
+      unsafeLegacy.delete(id);
+      toast(error.protectedNow ? error.message : '原声已隔离，未能更新状态，请腾出空间后重试。',true);
+      return false;
+    }
+    try {
+      await protectLegacy(id,stage,parts,true);
+      unsafeLegacy.delete(id);
+      toast('已阻止旧版接管，未能保存归类状态，请腾出空间后重试。',true);
+      return false;
+    } catch { /* 本机连最小标记也写不下，保留当前页的锁和常驻提醒。 */ }
+    unsafeLegacy.set(id,parts[0].owner);
+    toast(legacyWarning,true);
+    return true;
+  } finally { paintHeldNotice(); }
+  if (stage !== 'ask') return false;
+  const durationMs = parts.reduce((sum,row) => sum + (row.durationMs || 0),0);
+  return askKind({id,[legacyQueue]:true,owner:parts[0].owner,durationMs,segments:parts.length,recovered:true});
+}
+async function retryLegacyProtection() {
+  for (const [id,owner] of unsafeLegacy) {
+    if (!voiceCanSend(owner)) continue;
+    const parts = await pickRows(id).catch(() => []);
+    if (parts.length && parts.every(row => row.pick && row[legacyQueue]) && !await recoverLegacy(id,parts)) unlockTake(id);
+  }
+}
+function outbox(legacy = false) {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('haoduoyu-recording-outbox', 1);
+    const request = indexedDB.open(legacy ? 'haoduoyu-recording-outbox' : 'haoduoyu-recording-outbox-212', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('pending', { keyPath: 'id' });
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 async function outboxPut(row) {
-  const db = await outbox();
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction('pending', 'readwrite');
-    tx.objectStore('pending').put(row);
-    tx.oncomplete = resolve;
-    tx.onerror = tx.onabort = () => reject(tx.error);
-  });
-  db.close();
+  const db = await outbox(row[legacyQueue]);
+  try {
+    await new Promise((resolve,reject) => {
+      const tx = db.transaction('pending', 'readwrite');
+      const saved = {...row};
+      if (row.finish && row.guard212 && row[legacyQueue]) delete saved.owner;
+      tx.objectStore('pending').put(saved);
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
 }
-async function outboxDelete(id) {
-  const db = await outbox();
+async function outboxDelete(id, source) {
+  const db = await outbox(source?.[legacyQueue]);
   try {
     await new Promise((resolve, reject) => {
       const tx = db.transaction('pending', 'readwrite');
@@ -2338,18 +2733,11 @@ async function outboxDelete(id) {
 }
 /** 手机里存的（只看本人的），连「待删」标记一起。 */
 async function outboxRows() {
-  const db = await outbox();
-  try {
-    const rows = await new Promise((resolve, reject) => {
-      const tx = db.transaction('pending', 'readonly');
-      const request = tx.objectStore('pending').getAll();
-      request.onsuccess = () => resolve(request.result || []);
-      request.onerror = () => reject(request.error);
-    });
-    // 同一编号混入无归属旧段时整条隔离，不能拿残缺的段收尾。
-    const blocked = new Set(rows.filter(row => !voiceCanSend(row.owner)).map(row => row.recordingId));
-    return rows.filter(row => !blocked.has(row.recordingId));
-  } finally { db.close(); }
+  const rows = await loginOutboxRows();
+  // 整条录音必须属于同一人、同一个库。碰到冲突保留原件，不拼段、不上传。
+  const current = new Set(rows.filter(row => !row[legacyQueue]).map(row => row.recordingId));
+  const blocked = new Set(rows.filter(row => !voiceCanSend(row.owner) || row[legacyQueue] && current.has(row.recordingId)).map(row => row.recordingId));
+  return rows.filter(row => !blocked.has(row.recordingId));
 }
 /** 补传、找回、列表用的：记了「待删」的那条整条不算，只等着再删，不会交给网站。 */
 async function outboxAll() {
@@ -2371,14 +2759,14 @@ async function hasPendingSegment(recordingId) {
 }
 // 「待删」标记（2026-12-17）：确认不要以后、真删之前先记一笔。删到一半出错、页面被关掉，补传看见它只会再删，不会交出去。
 const dropMark = recordingId => recordingId + ':drop';
-async function markDrop(recordingId, owner) {
-  await outboxPut({ id: dropMark(recordingId), recordingId, drop: true, ...(owner ? { owner } : {}) });
+async function markDrop(recordingId, owner,source) {
+  await outboxPut({ [legacyQueue]:source?.[legacyQueue], id: dropMark(recordingId), recordingId, drop: true, ...(owner ? { owner } : {}) });
 }
 /** 整条一次删（2026-12-17 起）：几段、收尾标记、「待删」标记在同一个事务里删，要么全删，要么一行不动。
  *  picks（还没选种类的那种）：删之前在同一个事务里再看一眼，有段已经定了种类（别的页面在交），
  *  或 expect 时一段也没有了（别的页面交完了），就不删，只撤掉「待删」标记，返回 taken。 */
-async function outboxDeleteRecording(recordingId, { picks = false, expect = false } = {}) {
-  const db = await outbox();
+async function outboxDeleteRecording(recordingId, { picks = false, expect = false } = {},source) {
+  const db = await outbox(source?.[legacyQueue]);
   try {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction('pending', 'readwrite'), store = tx.objectStore('pending');
@@ -2398,21 +2786,25 @@ async function outboxDeleteRecording(recordingId, { picks = false, expect = fals
 }
 /** 记了「待删」、上次没删成的：每次补传前再删一次。先拿这一条的锁：这一页、别的页面还开着它，或浏览器没有锁，就留到下次。 */
 async function retryDrops() {
-  const marks = (await outboxRows().catch(() => [])).filter(row => row.drop).map(row => row.recordingId);
-  for (const id of marks) {
+  const marks = (await outboxRows().catch(() => [])).filter(row => row.drop);
+  for (const mark of marks) {
+    const id = mark.recordingId;
     if (choice?.id === id || settling.has(id) || !await claimTake(id)) continue;
-    try { await outboxDeleteRecording(id, { picks: true }); } catch { /* 下次再删 */ }
+    try { await outboxDeleteRecording(id, { picks: true },mark); } catch { /* 下次再删 */ }
     finally { unlockTake(id); }
   }
 }
-// —— 点一下就录、还没选种类的（pick）。手机里每段都带着 pick：录着是 rec，录完在等选是 ask。
-// 正在选的、正在改的先不补传；页面被关掉、手机没电过的，下次打开时：录到一半的（rec）再问一次，问过还不选的（ask）按默认交。
+// —— 点一下就录、还没选种类的（pick）。手机里每段都带着 pick：录着是 rec，录完在等选是 ask，说了先不选是 hold（待归类）。
+// 正在选的、正在改的先不补传；页面被关掉、手机没电过的，下次打开时：录到一半的（rec）再问一次；
+// 问着的时候页面没了的（ask）放进待归类；待归类的（hold）一直留在这台设备上，等本人在录音库里选，不按默认交（2026-12-20）。
 const settling = new Set();
 async function pickRows(recordingId) {
   return (await outboxAll()).filter(row => row.recordingId === recordingId && !row.finish);
 }
-async function setStage(recordingId, stage) {
-  for (const row of await pickRows(recordingId)) if (row.pick) await outboxPut({ ...row, pick: stage });
+async function setStage(recordingId, stage, source) {
+  const rows = await pickRows(recordingId);
+  if (source?.[legacyQueue] || rows[0]?.[legacyQueue]) return protectLegacy(recordingId,stage,rows);
+  for (const row of rows) if (row.pick) await outboxPut({ ...row, pick: stage });
 }
 const pickDefault = rows => rows.length === 1 && (rows[0].durationMs || 0) <= LIMITS.note ? 'note' : 'diary';
 /** 定了种类：每段改成这一种。随手记只有一段：55 秒以内先在这台设备上转字（快，转好的直接进碎碎念）。
@@ -2422,6 +2814,12 @@ async function setPick(recordingId, mode, labels = [], memory = [], onKept = () 
   for (const row of memory) byId.set(row.id, row);
   const rows = [...byId.values()].sort((a, b) => a.seq - b.seq);
   if (!rows.length) return ''; // 手机里、内存里都没有这一条的原声了（2026-12-17）：不写收尾，也不说存好了
+  if (rows[0][legacyQueue] && rows.every(row => row.pick)) {
+    if (!KIND_CHOICES.includes(mode) || unsafeLegacy.has(recordingId)) return '';
+    await protectLegacy(recordingId,mode,rows);
+    onKept(mode);
+    return mode;
+  }
   if (mode === 'note' && pickDefault(rows) !== 'note') mode = 'diary';
   // 先存：完整原声按选好的种类写回手机（写不进就留在内存待传队列里），再去等转字。等字的时候关掉页面也不丢。
   const kept = [];
@@ -2434,8 +2832,9 @@ async function setPick(recordingId, mode, labels = [], memory = [], onKept = () 
     kept.push(next);
     await putOrHold(next);
   }
-  const finish = { id: recordingId + ':finish', recordingId, finish: true, localOnly: false, ...(rows[0]?.owner ? { owner: rows[0].owner } : {}) };
-  if (mode === 'note') { heldRows.delete(finish.id); await outboxDelete(finish.id).catch(() => {}); } // 随手记不用收尾
+  const finish = { [legacyQueue]:rows[0]?.[legacyQueue], id: recordingId + ':finish', recordingId,
+    finish: true, localOnly: false, ...(rows[0]?.owner ? { owner: rows[0].owner } : {}) };
+  if (mode === 'note') { heldRows.delete(finish.id); await outboxDelete(finish.id,finish).catch(() => {}); } // 随手记不用收尾
   else await putOrHold(finish);
   paintHeldNotice();
   onKept(mode);
@@ -2466,35 +2865,43 @@ async function putOrHold(row) {
 }
 async function storeHeld() {
   for (const row of [...heldRows.values()]) {
+    if (heldVoices.has(row.recordingId)) continue;
     try { await outboxPut(row); heldRows.delete(row.id); } catch { break; }
   }
   paintHeldNotice();
 }
 // 选好种类到存好之间（keepingPicks）、还有声音只在内存里（heldRows）：关页面先问一句，屏幕上一直挂着「先别关」。
 const keepingPicks = new Set();
-const mustStay = () => Boolean(heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
+const mustStay = () => Boolean(unsafeLegacy.size || heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
 function paintHeldNotice() {
   try {
     let bar = document.getElementById('rl-held-notice');
-    if (!heldRows.size) { bar?.remove(); return; }
+    const risk = [...unsafeLegacy.values()].includes(voiceOwner());
+    if (!heldRows.size && !risk) { bar?.remove(); return; }
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'rl-held-notice'; bar.className = 'rl-held-notice'; bar.setAttribute('role', 'alert');
-      bar.textContent = '手机空间不够，有录音还在这个页面里没存好，先别关。腾出空间或传完后这条会自己消失。';
       document.body.append(bar);
     }
+    bar.textContent = risk ? legacyWarning : '本机空间不足，原声还没完整存好。请保持页面打开，腾出空间后再重试。';
   } catch { /* 没有页面（测试、后台）就不画 */ }
 }
-/** 补传时碰上还没选种类的：录到一半被收掉的，问一次；问过不选的，按默认交（10 分钟以内一段的进碎碎念，其余进当天日记）；
+/** 补传时碰上还没选种类的：录到一半被收掉的，问一次；问着的时候页面没了的，放进待归类；待归类的不碰；
  *  点过「完成」、改到一半页面没了的，按已经定的那种补齐。一条出错（比如手机存满）不耽误别的，锁也放开。 */
 async function resolvePicks(rows) {
   const waiting = new Map();
   for (const row of rows) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
     waiting.set(row.recordingId, [...(waiting.get(row.recordingId) || []), row]);
   for (const [id, mine] of waiting) {
-    if (mine.some(row => row.pick === 'rec') && !pickCanAsk()) continue; // 已经有一块面板开着：等它收起再问
+    if (mine.every(row => row.pick === 'incomplete')) continue;
+    if (mine.every(row => row.pick === 'hold' && (!row[legacyQueue] || row[legacyGuard])) &&
+      !rows.some(row => row.recordingId === id && !row.pick && !row.finish)) continue; // 待归类：等本人在录音库里选
+    if (mine.some(row => row.pick === 'rec') && !pickCanAsk() && (!mine[0][legacyQueue] || mine[0][legacyGuard])) continue; // 已经有一块面板开着：等它收起再问
     // 先拿这一条的锁（2026-12-17）：别的页面正在问、正在交的不碰；浏览器没有锁也不碰，留到下次打开。
-    if (!await claimTake(id)) continue;
+    if (!await claimTake(id)) {
+      if (mine[0][legacyQueue] && !mine[0][legacyGuard]) toast('旧录音正在别处处理或无法加锁，请关闭旧版后重试。',true);
+      continue;
+    }
     let asking = false;
     try { asking = await resolveOnePick(id); } catch { /* 这一条下次再来，别的照常 */ }
     finally { if (!asking) unlockTake(id); } // 只有问的面板开着时，锁交给面板：交完、删完才放
@@ -2506,16 +2913,22 @@ async function resolveOnePick(id) {
   const fresh = await pickRows(id);
   if (!fresh.some(row => row.pick) || choice?.id === id || settling.has(id)) return false;
   const chosen = fresh.find(row => !row.pick);
+  if (!chosen && fresh[0][legacyQueue]) return recoverLegacy(id,fresh);
   if (!chosen && fresh.some(row => row.pick === 'rec')) {
     if (!pickCanAsk()) return false;
     await setStage(id, 'ask');
     const durationMs = fresh.reduce((sum, row) => sum + (row.durationMs || 0), 0);
-    return askKind({ id, owner: fresh[0].owner, durationMs, segments: fresh.length, recovered: true });
+    return askKind({ id, [legacyQueue]:fresh[0][legacyQueue], owner: fresh[0].owner, durationMs, segments: fresh.length, recovered: true });
+  }
+  if (!chosen) {
+    // 问着的时候页面没了（ask），或已经是待归类（hold）：都留在这台设备上等本人选，不按默认交。
+    if (fresh.some(row => row.pick !== 'hold')) await setStage(id, 'hold');
+    return false;
   }
   // 有段已经定了种类：上次点了「完成」，改到一半页面没了。剩下几段按同一种补齐，不然传一半，剩下的会被当成别的种类拒收。
   settling.add(id);
   try {
-    const mode = await setPick(id, chosen ? chosen.mode : pickDefault(fresh), chosen?.labels || []);
+    const mode = await setPick(id, chosen.mode, chosen.labels || []);
     if (mode) toast(KIND_SAVED[mode]);
   } finally { settling.delete(id); }
   return false;
@@ -2540,17 +2953,28 @@ async function localCards() {
   const rows = [...stored.filter(row => !heldRows.has(row.id)), ...heldRows.values()];
   const byId = new Map();
   for (const row of rows) {
-    if (row.finish || heldVoices.has(row.recordingId) || rec?.id === row.recordingId) continue;
+    if (row.owner !== voiceOwner() || row.finish || heldVoices.has(row.recordingId) || rec?.id === row.recordingId) continue;
     const known = byId.get(row.recordingId);
     if (known) { known.duration_ms += row.durationMs || 0; continue; }
     const sending = liveTakes.has(row.recordingId) || uploadProgress.has(row.recordingId);
+    const unsafe = row.pick && row[legacyQueue] && (!row[legacyGuard] || row.pick === 'incomplete');
+    const parked = Boolean(row.pick) && !unsafe && !sending && choice?.id !== row.recordingId && !settling.has(row.recordingId);
+    const waitText = row.textOnly && !row.noteId; // 按住说话没转成字的：原声只在这台设备暂存，转好、存进碎碎念就清掉
     byId.set(row.recordingId, {
-      id: row.recordingId, mode: row.pick ? 'other' : row.mode || 'note', source: sourceNow(), title: row.title || (row.pick ? '录音' : ''),
+      [legacyQueue]:row[legacyQueue], id: row.recordingId,
+      mode: row.pick ? 'other' : row.mode || 'note', source: sourceNow(), title: row.title || (row.pick ? '录音' : ''),
       started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: row.businessDay || dailyNotesToday(),
       status: sending || row.pick ? 'transcribing' : 'failed',
-      status_label: row.pick ? '录好了，还没选种类' : sending ? progressLabel(row.recordingId) || '正在上传'
+      status_label: row.pick === 'incomplete' ? '旧录音分段不完整，原声已保留，未归类'
+        : unsafe ? '旧录音未能确认隔离，请关闭旧版、腾出空间后重试'
+        : parked ? '待归类 · 原声在这台设备上'
+        : row.pick ? '录好了，正在选种类' : sending ? progressLabel(row.recordingId) || '正在上传'
+        : row.snapshot ? '只有中断前的部分原声，可点重试转文字'
+        : heldRows.has(row.id) && row.textOnly ? '原声未完整存入本机，请腾出空间后重试'
         : row.refused ? '网站没收：' + (row.refused.message || '原因不明') + '。原声在这台设备上，可点重试'
-        : row.waiting ? '等碎碎念存好再归档' : '还没传上去',
+        : row.waiting ? (row.textOnly ? '文字存好就清掉这段临时原声' : '等碎碎念存好再归档')
+        : waitText ? (row.noSpeech ? '没听清，原声暂存在这台设备上' : '还没转成文字，原声暂存在这台设备上，可点重试') : '还没传上去',
+      ...(parked ? { pendingKind: true } : {}),
       preview: row.text || '', audio_store: 'none', audio_bytes: 0,
       drive_state: 'none', segment_count: 0, version: 0, localOnly: Boolean(row.localOnly),
       localPending: !row.localOnly,
@@ -2594,9 +3018,41 @@ async function stillBusy(row) {
     return ['recording', 'transcribing'].includes(item.segments.find(one => one.seq === row.seq)?.status);
   } catch (error) { return passing(error); }
 }
+/** 按住说话留下的临时原声（textOnly）。文字已经存好的（带碎碎念编号、上面核对过）：清掉。
+ *  还没有文字的：在这里重试转字，转好就存进今天的碎碎念（编号就是这次说话的编号，重试多少次都是同一条），存好才清掉原声。
+ *  没听清的（noSpeech）不自己重试，等本人点「重试」或删掉。转不了、存不上的抛出去，照补传的规矩过一会儿再试。 */
+async function settleTextOnly(row, retry = '') {
+  if (heldRows.has(row.id)) throw new Error('请腾出本机空间再重试');
+  if (row.noteId) { await outboxDelete(row.id,row); return true; }
+  if ((row.noSpeech || row.snapshot) && row.recordingId !== retry) return false;
+  const text = row.retryText || await inTime(REGISTER_MS, () => transcribeBlob(row.blob, row.durationMs || 1, row.owner));
+  if (!voiceCanSend(row.owner) || droppedVoices.has(row.recordingId)) return false;
+  if (!text) {
+    await outboxPut({ ...row, noSpeech: true }).catch(() => {});
+    if (row.recordingId === retry) toast('还是没听清。原声还暂存在这台设备上，不要了可以删掉。', true);
+    return false;
+  }
+  const notes = await import('./daily-notes-controller.mjs');
+  await recordingHeaders(row.owner);
+  const date = row.retryDay || dailyNotesToday();
+  Object.assign(row,{retryText:text,retryDay:date});
+  await outboxPut(row);
+  if (!voiceCanSend(row.owner) || droppedVoices.has(row.recordingId)) return false;
+  try { await notes.saveRecordedNote(row.recordingId, text, date); }
+  catch (error) {
+    // 网站先核对相同 save_id 的原请求，才检查新增日期。网络错误必须原样重放，明确未新增才允许下次改用今天。
+    if (error?.code === 'NOTES_TODAY_ONLY') delete row.retryDay;
+    throw error;
+  }
+  await outboxDelete(row.id,row);
+  if (voiceCanSend(row.owner)) await labelRecordedNote(row.recordingId, row.labels || []);
+  toast('刚才那段话转好了，已存进碎碎念。', false, false, voiceSavedSignal());
+  return true;
+}
 /** 这一轮要补传的：还没选种类的先定下来（问一次或按默认），再数每条有几段要传，好在卡片上画进度。 */
 async function rowsToSend(retry) {
   if (heldRows.size) await storeHeld();
+  await retryLegacyProtection();
   await retryDrops();
   let rows = await outboxReady().catch(() => []);
   if (rows.some(row => row.pick)) {
@@ -2604,9 +3060,10 @@ async function rowsToSend(retry) {
     rows = await outboxReady().catch(() => []);
   }
   // 一条里还有没定种类的段（在问、拿不到锁、定到一半）：整条先不传。传一半就会收尾，剩下的被当成别的种类拒收（2026-12-17）。
-  const unpicked = new Set(rows.filter(row => row.pick).map(row => row.recordingId));
+  const unpicked = new Set([
+    ...rows.filter(row => !heldRows.has(row.id)),...heldRows.values()].filter(row => row.pick).map(row => row.recordingId));
   rows = [...rows.filter(row => !heldRows.has(row.id) && !unpicked.has(row.recordingId)), ...[...heldRows.values()].filter(row => !row.finish)]
-    .filter(row => !settling.has(row.recordingId)); // 正在定种类、等转字的：改写完再传
+    .filter(row => !unpicked.has(row.recordingId) && !settling.has(row.recordingId) && !heldVoices.has(row.recordingId)); // 正在定种类、等转字的：改写完再传
   for (const row of rows) {
     if (row.finish || row.refused && row.recordingId !== retry) continue;
     const step = uploadProgress.get(row.recordingId) || { done: 0, total: 0 };
@@ -2619,6 +3076,18 @@ async function sendOutbox(retry = '') {
   // 网站限流说了要等：等到点再来，人点了重试的那一条除外。
   if (limitLeft() && !retry) { flushAgain(true, limitLeft()); return 0; }
   const rows = await rowsToSend(retry);
+  // 旧库已明确选好的保护记录也要拿锁后重读，防止两个新版页同时登记和上传。
+  const locked = new Set();
+  try {
+    for (const id of new Set(rows.filter(row => row[legacyGuard]).map(row => row.recordingId))) {
+      if (await claimTake(id)) locked.add(id);
+    }
+    const fresh = locked.size ? await outboxAll() : [];
+    const selected = fresh.filter(row => locked.has(row.recordingId) && KIND_CHOICES.includes(row[legacyGuard]?.stage));
+    return await sendRows(retry,[...rows.filter(row => !row[legacyGuard]),...selected],locked);
+  } finally { for (const id of locked) unlockTake(id); }
+}
+async function sendRows(retry,rows,locked) {
   let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
   // 同一轮里一个编号只登记一次；登记没成的，这条后面几段这一轮就不再试。
   const registered = new Map();
@@ -2639,6 +3108,7 @@ async function sendOutbox(retry = '') {
     try {
       // 带着碎碎念编号的都先核对那一条，存的时候没归档成功的也一样。
       if (row.noteId && !await heldNoteSaved(row) || droppedVoices.has(row.recordingId)) continue;
+      if (row.textOnly) { if (await settleTextOnly(row, retry)) sent++; continue; }
       if (await stillBusy(row)) { again = true; soonMs = Math.min(soonMs, busySince.get(row.id) + BUSY_STALE_MS - Date.now()); continue; }
       if (row.localOnly && registered.has(row.recordingId) && !registered.get(row.recordingId)) continue;
       if (row.localOnly && !registered.get(row.recordingId)) {
@@ -2662,8 +3132,8 @@ async function sendOutbox(retry = '') {
       if (uploadProgress.has(row.recordingId)) showProgress(row.recordingId);
       const saved = await uploadSegment(row.recordingId, row.seq, row.blob, row.startMs || 0, row.durationMs || 1, level, row.noSpeech, row.mode, row.owner,
         row.direct);
-      if (heldRows.delete(row.id)) { paintHeldNotice(); await outboxDelete(row.id).catch(() => {}); } // 只在内存里的：手机里多半没有这一行
-      else await outboxDelete(row.id);
+      if (heldRows.delete(row.id)) { paintHeldNotice(); await outboxDelete(row.id,row).catch(() => {}); } // 只在内存里的：手机里多半没有这一行
+      else await outboxDelete(row.id,row);
       busySince.delete(row.id);
       sent++;
       const step = uploadProgress.get(row.recordingId);
@@ -2677,14 +3147,15 @@ async function sendOutbox(retry = '') {
       await missed(error, row); /* 下次再传 */
     }
   }
-  const stored = await outboxReady().catch(() => []);
+  const stored = (await outboxReady().catch(() => [])).filter(row => !row[legacyGuard]);
+  if (locked.size) stored.push(...(await outboxAll()).filter(row => locked.has(row.recordingId) && KIND_CHOICES.includes(row[legacyGuard]?.stage)));
   const left = [...stored.filter(row => !heldRows.has(row.id)), ...heldRows.values()]; // 内存里还没传的段也算没传完，不拿残缺的收尾
   const pending = new Set(left.filter(row => !row.finish).map(row => row.recordingId));
   for (const row of left) {
     if (!row.finish || !voiceCanSend(row.owner) || pending.has(row.recordingId) || row.refused && row.recordingId !== retry) continue;
     try {
       const saved = await finishOnServer(row.recordingId, row.owner);
-      if (finished(saved)) { await outboxDelete(row.id); heldRows.delete(row.id); paintHeldNotice(); } // 收尾标记也在内存里时，收完撤掉「先别关」
+      if (finished(saved)) { await outboxDelete(row.id,row); heldRows.delete(row.id); paintHeldNotice(); } // 收尾标记也在内存里时，收完撤掉「先别关」
       else if (saved?.status !== 'organizing') again = true;
       sent++;
     } catch (error) { await missed(error, row); /* 下次再结束 */ }
@@ -2698,18 +3169,29 @@ async function sendOutbox(retry = '') {
 function choiceAction(action, target) {
   const c = choice;
   if (!c) return false;
-  // 垃圾桶（2026-12-17）：先问「不要这段？」。问着的时候下面那块面板点不到，15 秒也不数（不能一边问一边自己交出去）；
-  // 「取消」回到选种类，重新数 15 秒；「确认」才删。
-  if (action === 'kind-drop') { c.dropping = true; clearTimeout(c.timer); paintChoice(); return true; }
+  // 垃圾桶（2026-12-17）：先问「不要这段？」。问着的时候下面那块面板点不到；「取消」回到选种类；「确认」才删。
+  if (action === 'kind-drop') { c.dropping = true; paintChoice(); return true; }
   if (action === 'drop-yes') { if (c.dropping) void dropChoice(c); return true; }
-  if (action === 'drop-no') { c.dropping = false; paintChoice(); }
-  else if (!['kind', 'pick-label', 'kind-done'].includes(action)) return false;
-  else if (c.dropping) return true;
-  else if (action === 'kind') chooseKind(target.dataset.mode);
-  else if (action === 'pick-label') toggleSheetLabel(target.dataset.label);
-  else { void settleKind(c); return true; }
-  armChoiceClose(c);
+  if (action === 'drop-no') { c.dropping = false; paintChoice(); return true; }
+  if (!['kind', 'kind-done', 'kind-later'].includes(action)) return false;
+  if (c.dropping) return true;
+  if (action === 'kind') chooseKind(target.dataset.mode);
+  else if (action === 'kind-done' && c.mode) void settleKind(c);
+  else void parkChoice(c);
   return true;
+}
+/** 全屏录音页和待归类卡片上的几样（2026-12-20）。 */
+function screenAction(action, target) {
+  if (action === 'listen-local') void listenLocal(target);
+  else if (action === 'captions-retry') retryCaptions();
+  else if (action === 'captions-toggle') toggleCaptionText(target);
+  else if (action === 'rec-rename') void nameTake();
+  else if (action === 'classify') void classifyPending(target.dataset.id, target.dataset.mode);
+  else return false;
+  return true;
+}
+function recordingSettings(event) {
+  if (event.isTrusted && window.__haoduoyuRecordingSettings === true) window.chrome?.webview?.postMessage('recording-settings');
 }
 function onClick(event) {
   const target = event.target.closest?.('[data-rl-action]');
@@ -2717,6 +3199,7 @@ function onClick(event) {
   event.preventDefault();
   event.stopPropagation();
   const action = target.dataset.rlAction;
+  if (action === 'desktop-settings') return recordingSettings(event);
   const id = target.dataset.id || ui.selected;
   if (action === 'notes') {
     const day = target.dataset.day;
@@ -2736,19 +3219,20 @@ function onClick(event) {
   if (choiceAction(action, target)) return;
   if (action === 'lecture-start') { if (lecture) paintLecture(); else startLecture(); return; }
   if (action === 'confirm-hint') { void openLibrary(); return; }
-  if (action === 'discard') { void discardRecording(); return; }
+  if (screenAction(action, target)) return;
   if (action === 'open-library') { void openLibrary(); return; }
   if (lecture && ['pause', 'stop'].includes(action)) {
     lectureCommand(action === 'stop' ? 'finish' : lecture.paused ? 'resume' : 'pause', { id: lecture.id });
     return;
   }
-  if (rec?.mode === 'pick' && ['pause','stop','discard'].includes(action) && Date.now() - rec.openedAt < 500) return;
+  if (rec?.mode === 'pick' && ['pause','stop','discard'].includes(action) && !target.closest('.rl-full')) return;
+  if (action === 'discard') { void discardRecording(); return; }
   if (action === 'pause') { void togglePause(); return; }
   if (action === 'stop') { void stopRecording(); return; }
   if (action === 'collapse') {
-    if (rec?.mode === 'pick' && document.querySelector('.nav-record')) {
+    if (rec?.mode === 'pick' && document.querySelector('.nav-record,.sidebar-record')) {
       document.getElementById('rl-rec-layer')?.remove();
-      document.querySelector('.nav-record')?.focus();
+      (document.querySelector('.sidebar-record')?.offsetWidth ? document.querySelector('.sidebar-record') : document.querySelector('.nav-record'))?.focus();
       return;
     }
     const collapsed = document.querySelector('#rl-rec-layer .rl-rec')?.classList.toggle('is-collapsed');
@@ -2958,4 +3442,74 @@ export function install() {
   window.addEventListener('resize', applyDetailChrome);
   const root = document.querySelector('#daily-notes');
   if (root && state.recordingLibrary) ensureTab(root);
+}
+
+// Windows 只在打开宿主录音库时读取摘要，不把播放地址、正文或本机文件传给宿主。
+let desktopCache;
+function catalogScope() {
+  if (!state.me?.id || !state.recordingLibrary || runtime.siteLoginLeaving) throw new Error('录音库未就绪');
+  return recordingOwner() + ':' + Boolean(state.diaryPage);
+}
+async function desktopCatalog(scope) {
+  const site = new Map();
+  let partial = false, failed = false;
+  async function readSite() {
+    let before = '';
+    // 宿主首次打开最多读两页；更早的记录可在完整录音库里查找和翻页。
+    const seen = new Set();
+    do {
+      if (scope !== catalogScope()) throw new Error('身份已变化');
+      seen.add(before);
+      const data = await api('/recordings' + (before ? '?before=' + encodeURIComponent(before) : ''),
+        {headers:authHeaders(), cache:'no-store'});
+      for (const day of data.days) for (const item of day.items) {
+        if (!item.deleted_at && !site.has(item.id)) site.set(item.id,item);
+      }
+      if (!data.more) return;
+      before = data.before;
+    } while (before && !seen.has(before) && seen.size < 2);
+    partial = true;
+  }
+  const budget = {remaining:2};
+  const [,archive,local] = await Promise.all([
+    readSite().catch(() => { partial = failed = true; }),
+    state.diaryPage ? archiveRows({},undefined,undefined,budget).catch(() => { partial = failed = true; return []; }) : [],
+    localCards()
+  ]);
+  if (scope !== catalogScope()) throw new Error('身份已变化');
+  for (const row of local) if (!site.has(row.id)) site.set(row.id,row);
+  return {rows:combineRecordings([...site.values()],archive), partial:partial || Boolean(budget.partial),failed};
+}
+export async function recordingIndex() {
+  const scope = catalogScope();
+  if (desktopCache?.scope !== scope || desktopCache.until < Date.now()) {
+    const entry = desktopCache = {scope,until:Infinity,job:desktopCatalog(scope)};
+    entry.job.then(data => { entry.until = Date.now() + (data.failed ? 3000 : 30000); }, () => { entry.until = 0; });
+  }
+  const {rows,partial} = await desktopCache.job;
+  if (scope !== catalogScope()) throw new Error('身份已变化');
+  return {partial,items:rows.map(row => ({
+    id:row.id,source:row.source,mode:row.pendingKind ? 'pending' : row.mode,title:itemTitle(row),
+    business_day:row.business_day,created_at:row.created_at ?? row.started_at,duration_ms:row.duration_ms,
+    status:row.status,status_label:row.status_label || '',preview:String(row.preview || '').slice(0,180),
+    localOnly:Boolean(row.localOnly),archive_id:row.archiveId || linkedFolder(row) || ''
+  }))};
+}
+export async function openRecordingTools() {
+  const scope = catalogScope();
+  clearSelection();
+  Object.assign(ui,{filter:'all',source:'all',query:'',deleted:false});
+  await openLibrary();
+  if (scope !== catalogScope() || !libraryRoot() || libraryRoot().hidden) throw new Error('请重新打开录音库');
+  return {opened:true};
+}
+export async function openRecording({id} = {}) {
+  const scope = catalogScope();
+  await recordingIndex();
+  const row = (await desktopCache?.job)?.rows.find(item => item.id === id);
+  if (!row || scope !== catalogScope()) throw new Error('请刷新录音库');
+  await openRecordingTools();
+  if (scope !== catalogScope()) throw new Error('身份已变化');
+  await openItem(id,row);
+  return {opened:ui.detail?.id === id && scope === catalogScope()};
 }
