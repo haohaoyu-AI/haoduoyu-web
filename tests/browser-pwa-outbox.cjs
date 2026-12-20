@@ -53,6 +53,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
   const origin='http://127.0.0.1:'+server.address().port;
   const context=await browser.newContext({...devices['Pixel 7'],permissions:['microphone']});
   context.setDefaultTimeout(12000);
+  const timeout=setTimeout(()=>{console.error('Timed out testing concurrent recording queues',attempts.slice(-10),errors.slice(-5));process.exit(1)},60000);
   try {
     await context.addInitScript(()=>{
       Object.defineProperty(navigator,"standalone",{value:true});
@@ -81,6 +82,9 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
       const active=await pins.match('/__haoduoyu_sw_internal__/active');
       return active && (await active.json()).version===version;
     },fixed.config.version);
+    // 旧标签页留在后台，持有 211 的连接，恢复时再处理联网事件。
+    const oldSession=await context.newCDPSession(old);
+    await oldSession.send('Page.setWebLifecycleState',{state:'frozen'});
     const page=await context.newPage();
     page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)});
     page.on('console',msg=>{if(msg.type()==='warning'||msg.type()==='error')console.log(msg.text().slice(0,120))});
@@ -89,7 +93,8 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     assert.equal(await page.locator('meta[name=haoduoyu-shell-version]').getAttribute('content'),fixed.config.version);
     await page.waitForTimeout(900);
     await page.bringToFront();
-    await page.locator('.nav-record').evaluate(node=>node.click());
+    console.log('Start recording');
+    await page.locator('.nav-record').click();
     await page.locator('.rl-full').waitFor();
     await context.setOffline(true);await page.waitForTimeout(1800);
     console.log('Recording offline');
@@ -111,6 +116,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     console.log('Offline before reconnect',before);
     assert.ok(before.some(row=>row.pick==='hold'&&row.size>0));
     assert.ok(before.some(row=>row.textOnly&&row.size>0));
+    await oldSession.send('Page.setWebLifecycleState',{state:'active'});
     await context.setOffline(false);
     await old.bringToFront();
     await old.locator('.mobile-nav .library-link').evaluate(node=>node.click());
@@ -123,6 +129,6 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     assert.deepEqual(await old.evaluate(readQueue,modern),before);
     assert.deepEqual(errors,[]);
   } finally {
-    await context.close(); server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
+    clearTimeout(timeout);await context.close(); server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
   }
 };

@@ -940,3 +940,29 @@ test('原生能力晚到，空数组启用；只取当前账户待重试编号�
   assert.equal(f.messages.at(-1).action,'ack');
   assert.ok(f.disk.get('one').saved);
 });
+
+for (const committed of [true,false]) test('原生 textOnly 跨日保留同一编号和文字，仅明确拒绝旧日期才改日 '+committed,async()=>{
+  const f=await voiceFixture(true);
+  f.run(`dailyNotesToday=()=> '2026-12-16';
+    recordings.set('cross',{id:'cross',textOnly:true,remote:true,owner:voiceOwner()});
+    saveRecordedNote=async(id,text,date)=>{
+      saved.push([id,text,date]);
+      if(saved.length===1) throw new Error('无回执');
+      if(!${committed} && date==='2026-12-16') throw Object.assign(new Error('仅今天'),{code:'NOTES_TODAY_ONLY'});
+    };`);
+  await f.run("processNative('cross',{base64:'AQID'})");
+  assert.equal(f.disk.get('cross').date,'2026-12-16');
+  assert.equal(f.messages.length,0);
+  await f.run("recordings.clear();dailyNotesToday=()=> '2026-12-17'; processNative('cross')");
+  assert.deepEqual([...f.saved[1]],['cross','合成测试','2026-12-16']);
+  if (!committed) {
+    assert.equal(f.messages.length,0);
+    assert.ok(f.disk.get('cross').blob);
+    assert.equal(f.disk.get('cross').date,undefined);
+    await f.run("recordings.clear();processNative('cross')");
+    assert.deepEqual([...f.saved[2]],['cross','合成测试','2026-12-17']);
+  }
+  assert.equal(f.uploads.length,1);
+  assert.deepEqual(f.messages,[{type:'native-record',action:'ack',id:'cross'}]);
+  assert.equal(f.disk.get('cross').saved,true);
+});
