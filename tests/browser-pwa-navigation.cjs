@@ -102,8 +102,13 @@ exports.checkNavigation = async (browser, origin) => {
         assert.equal(new URL(page.url()).searchParams.get('page'),'todos');
         assert.deepEqual(reads,[]);
       } else {
-        await page.locator('#app-voice-button').waitFor();
         assert.equal(new URL(page.url()).searchParams.get('page'),'notes');
+        // 电脑没有手机底部输入栏。一次导航进入碎碎念后，语音按钮在「写一条」编辑框里。
+        if (mouse) {
+          await page.locator('#daily-notes [data-notes-action=new]').click();
+          await page.locator('#notes-active-entry #app-voice-button').waitFor();
+        }
+        await page.locator('#app-voice-button').waitFor();
         if (!revoke) assert.ok(reads.length);
       }
       assert.deepEqual(await page.evaluate(() => window.starts),[]);
