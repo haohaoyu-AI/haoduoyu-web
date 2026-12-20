@@ -161,13 +161,12 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
       // 普通重载会跟随活动的 212 外壳。模拟旧宿主重新打开 211 时只注销此隔离源的 worker，保留 IndexedDB。
       await old.evaluate(async()=>{for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();});
       await old.goto('about:blank');
+      // 旧页还会在 online 时检查更新。让服务端继续提供 211，避免后台升级和负对照并发。
       current=released;
-      try {
-        await checkLoaded(old,released,()=>old.goto(origin+'/?page=todos&retained=1'));
-        assert.equal(await build(old),'211');
-        await old.locator('.mobile-nav .library-link').click();
-        assert.equal(await build(old),'211');
-      } finally { current=fixed; }
+      await checkLoaded(old,released,()=>old.goto(origin+'/?page=todos&retained=1'));
+      assert.equal(await build(old),'211');
+      await old.locator('.mobile-nav .library-link').click();
+      assert.equal(await build(old),'211');
       await checkRestart('Restart release');
     });
     refuseAudio=true;
@@ -293,23 +292,100 @@ async function quotaRestart(page,old,attempts) {
     };
   }),{compact,legacy});
   assert.equal(await page.locator('[data-rl-action=classify][data-id="'+blocked+'"]').count(),0);
-  await old.evaluate(()=>window.dispatchEvent(new Event('online')));
-  await old.waitForTimeout(800);
-  const writes=()=>attempts.filter(path=>path.includes('/recordings')||path.includes('/note-entries'));
-  console.log('First protection failed, still open',warnings,writes());
-  assert.deepEqual(writes(),[]);
   assert.deepEqual(await page.evaluate(readQueue,legacy),before);
-  // 模拟硬杀新版。旧页没有任何新版逻辑，合成服务器拒绝分段 PUT，不确认接收、不销毁本地原声。
-  await page.close({runBeforeUnload:false});
-  await old.bringToFront();
-  await old.waitForFunction(async id=>!(await navigator.locks.query()).held.some(row=>row.name.endsWith(id)),blocked);
-  await old.evaluate(()=>window.dispatchEvent(new Event('online')));
-  await old.waitForTimeout(2000);
-  console.log('Forced close, compact shield',compact,'all writes refused',blocked,writes());
-  const parts=()=>writes().filter(path=>path.includes('/segments/'));
-  assert.ok(parts().every(path=>path.includes('/'+blocked+'/')),'旧页不能接管已写入最小保护的录音');
-  // 复现 211 自身的行为边界。若设备拒绝每次写入，强关后 211 看不到任何隔离记录。
-  for(const seq of [1,2]) assert.ok(parts().some(path=>path.endsWith('/'+blocked+'/segments/'+seq)));
-  const audio=rows=>rows.filter(row=>row.size).map(({id,size})=>({id,size}));
-  assert.deepEqual(audio(await old.evaluate(readQueue,legacy)),audio(before));
+  console.log('First protection failed, still open',warnings);
+  await checkOldQueue(old,page,blocked,compact,attempts);
+}
+
+// 不改 211 脚本。观察旧页实际发起的 pending 读取和提交，区别没扫描、跳过和已归类。
+async function observeQueue({legacy,blocked,compact}) {
+  const probe=window.queueProbe={online:0,reads:0,committed:[],rows:[]};
+  window.addEventListener('online',()=>probe.online++);
+  const {getAll,put}=IDBObjectStore.prototype;
+  const isPending=store=>store.transaction.db.name===legacy && store.name==='pending';
+  const relevant=row=>[blocked,compact].includes(row.recordingId);
+  IDBObjectStore.prototype.getAll=function(...args) {
+    const request=getAll.apply(this,args);
+    if (isPending(this)) request.addEventListener('success',()=>{
+      const rows=request.result.filter(relevant);
+      probe.rows=rows.map(row=>[row.id,row.pick||row.mode||'finish',row.blob?.size]);
+      if (rows.some(row=>row.recordingId===blocked && row.pick==='ask')) probe.reads++;
+    });
+    return request;
+  };
+  IDBObjectStore.prototype.put=function(row,...args) {
+    const request=put.call(this,row,...args);
+    if (isPending(this) && relevant(row)) {
+      this.transaction.addEventListener('complete',()=>probe.committed.push([row.id,row.mode||'finish']));
+    }
+    return request;
+  };
+}
+async function queueState() {
+  const {held}=await navigator.locks.query();
+  const root=document.getElementById('notes-recordings');
+  return {build:document.querySelector('meta[name=haoduoyu-web-build]')?.content,
+    visible:document.visibilityState,online:navigator.onLine,ready:root?.dataset.rlReady,verified:root?.dataset.rlDiary,
+    locks:held.map(lock=>lock.name).filter(name=>name.startsWith('haoduoyu-recording:')),...window.queueProbe};
+}
+async function checkOldQueue(old,page,blocked,compact,attempts) {
+  const writes=()=>attempts.filter(path=>path.includes('/recordings')||path.includes('/note-entries'));
+  const base='/api/v1/recordings', lock='haoduoyu-recording:'+blocked;
+  const pathOf=r=>new URL(r.url()).pathname;
+  const log=async phase=>{
+    const state=await old.evaluate(queueState);
+    console.log(phase,JSON.stringify(state),writes());
+    return state;
+  };
+  try {
+    await old.bringToFront();
+    await old.locator('#notes-recordings[data-rl-ready="1"][data-rl-diary="true"]').waitFor();
+    await old.waitForFunction(async name=>document.visibilityState==='visible' && navigator.onLine &&
+      (await navigator.locks.query()).held.some(row=>row.name===name),lock);
+    await old.evaluate(observeQueue,{legacy,blocked,compact});
+    // 211 收到 online 后先处理待传再读录音列表。必须看到实际读到未选的段，不能只断言暂时没有写入。
+    await Promise.all([
+      old.waitForResponse(r=>pathOf(r)===base && r.request().method()==='GET' && r.ok()),
+      old.waitForFunction(()=>window.queueProbe.online>0 && window.queueProbe.reads>0),
+      old.evaluate(()=>window.dispatchEvent(new Event('online')))
+    ]);
+    const guarded=await log('Locked 211 queue');
+    assert.equal(guarded.build,'211');
+    assert.ok(guarded.locks.includes(lock));
+    assert.deepEqual(guarded.committed,[]);
+    assert.deepEqual(writes(),[]);
+    // 此处在新版中读库，避免把测试自身的读取当成 211 处理队列的证据。
+    const before=await page.evaluate(readQueue,legacy);
+    assert.equal(before.filter(row=>row.pick==='ask' && row.size && [compact,blocked].includes(row.id.split(':')[0])).length,4);
+    await page.close({runBeforeUnload:false});
+    await old.bringToFront();
+    await old.waitForFunction(async name=>document.visibilityState==='visible' && navigator.onLine &&
+      !(await navigator.locks.query()).held.some(row=>row.name===name),lock);
+    const released=await log('After forced close');
+    assert.equal(released.build,'211');
+    // 旧页按默认归类，真正走过账号复核、登记和分段。服务拒收分段，避免销毁本机原声。
+    const [auth,registration,...result]=await Promise.all([
+      old.waitForResponse(r=>pathOf(r)==='/api/v1/auth/me' && r.ok()),
+      old.waitForRequest(r=>pathOf(r)===base && r.method()==='POST'),
+      ...[1,2].map(seq=>old.waitForResponse(r=>pathOf(r)===base+'/'+blocked+'/segments/'+seq && r.request().method()==='PUT')),
+      old.waitForFunction(({online,reads,id})=>window.queueProbe.online>online && window.queueProbe.reads>reads &&
+        [1,2].every(seq=>window.queueProbe.committed.some(([key,mode])=>key===id+':'+seq && mode==='diary')),
+        {online:released.online,reads:released.reads,id:blocked}),
+      old.evaluate(()=>window.dispatchEvent(new Event('online')))
+    ]);
+    const {data:me}=await auth.json();
+    assert.ok(me.login && me.recordingScope===scope);
+    assert.equal(registration.postDataJSON().id,blocked);
+    assert.equal(registration.postDataJSON().mode,'diary');
+    assert.deepEqual(result.slice(0,2).map(r=>r.status()),[503,503]);
+    const processed=await log('Old page processed unprotected recording '+blocked+' only, protected '+compact);
+    assert.equal(processed.build,'211');
+    assert.ok(!processed.committed.some(([key])=>key.startsWith(compact+':')));
+    assert.deepEqual(writes(),['POST '+base,'PUT '+base+'/'+blocked+'/segments/1','PUT '+base+'/'+blocked+'/segments/2']);
+    const audio=rows=>rows.filter(row=>row.size).map(({id,size})=>({id,size}));
+    assert.deepEqual(audio(await old.evaluate(readQueue,legacy)),audio(before));
+  } catch(error) {
+    await log('Old-page queue failure');
+    throw error;
+  }
 }
