@@ -372,24 +372,42 @@ async function checkOldQueue(old,page,blocked,compact,attempts) {
     assert.equal(released.build,'211');
     assert.ok(!released.locks.includes(lock));
     assert.deepEqual(writes(),[]);
+    // 211 每次写入前都会复核登录。直接在旧页读取响应副本，保留原响应给应用。
+    // 等两次上传结束再让 Chromium 用请求编号找正文时，正文可能已被释放。
+    await old.evaluate(expected=>{
+      const fetch=window.fetch;
+      const accounts=window.queueProbe.accounts=[];
+      window.fetch=async function(...args) {
+        const response=await fetch.apply(this,args);
+        if (new URL(response.url).pathname==='/api/v1/auth/me') {
+          response.clone().json().then(({data})=>{
+            accounts.push(response.ok && data?.login===true && data.recordingScope===expected);
+          }).catch(()=>accounts.push(false));
+        }
+        return response;
+      };
+    },scope);
     // 旧页按默认归类，真正走过账号复核、登记和分段。服务拒收分段，避免销毁本机原声。
-    const [auth,registration,first,second]=await Promise.all([
-      old.waitForResponse(r=>pathOf(r)==='/api/v1/auth/me' && r.ok()),
+    const [registration,first,second]=await Promise.all([
       old.waitForRequest(r=>pathOf(r)===base && r.method()==='POST'),
       ...[1,2].map(seq=>old.waitForResponse(r=>pathOf(r)===base+'/'+blocked+'/segments/'+seq && r.request().method()==='PUT')),
+      old.waitForResponse(r=>pathOf(r)==='/api/v1/auth/me' && r.request().method()==='GET' && r.ok()),
+      old.waitForFunction(()=>window.queueProbe.accounts.length>=3),
       old.waitForFunction(({online,reads,id})=>window.queueProbe.online>online && window.queueProbe.reads>reads &&
         [1,2].every(seq=>window.queueProbe.committed.some(([key,mode])=>key===id+':'+seq && mode==='diary')),
         {online:released.online,reads:released.reads,id:blocked}),
       old.evaluate(()=>window.dispatchEvent(new Event('online')))
     ]);
-    const {data:me}=await auth.json();
-    assert.ok(me.login && me.recordingScope===scope);
+    for (const request of [registration,first.request(),second.request()]) {
+      assert.equal(request.headers()['x-recording-owner'],scope);
+    }
     assert.equal(registration.postDataJSON().id,blocked);
     assert.equal(registration.postDataJSON().mode,'diary');
     assert.deepEqual([first.status(),second.status()],[503,503]);
     console.log('Verified 211 account, registration and both rejected segment responses',registration.postDataJSON().mode,first.status(),second.status());
     const processed=await log('Old page processed unprotected recording '+blocked+' only, protected '+compact);
     assert.equal(processed.build,'211');
+    assert.ok(processed.accounts.length>=3 && processed.accounts.every(Boolean));
     assert.ok(!processed.committed.some(([key])=>key.startsWith(compact+':')));
     assert.deepEqual(writes(),['POST '+base,'PUT '+base+'/'+blocked+'/segments/1','PUT '+base+'/'+blocked+'/segments/2']);
     const audio=rows=>rows.filter(row=>row.size).map(({id,size})=>({id,size}));
