@@ -882,3 +882,86 @@ test('字幕无回调、空串或重复同句不能续命，静音不重连，�
   assert.equal(app.shared.mics,1);
   assert.ok(kept(app)[0].blob.size>0);
 });
+
+async function seededOld(pick='ask') {
+  const store=memoryDb(), app=await reopen(store), owner=app.run('voiceOwner()');
+  for(const seq of [1,2]) store.legacyRows.set('old:'+seq,{id:'old:'+seq,recordingId:'old',owner,seq,mode:'pick',
+    localOnly:true,pick,level:.2,startMs:(seq-1)*500,durationMs:500,blob:new Blob(['分段'+seq])});
+  store.legacyRows.set('old:finish',{id:'old:finish',recordingId:'old',owner,finish:true,localOnly:false});
+  return {store,app,owner};
+}
+test('211 找回时满盘，保持锁且不承诺成功，腾空间后能守住旧段，改类别写失败也不提交',async()=>{
+  const {store,app,owner}=await seededOld();
+  const original=[...store.legacyRows.values()];
+  store.full=true;
+  await app.run('flushOutbox()');
+  assert.deepEqual([...store.legacyRows.values()],original);
+  assert.equal(app.run('mustStay()'),true);
+  assert.ok(app.shared.toasts.some(message=>message.includes('尚未安全隔离')));
+  assert.equal((await store.locks.query()).held.length,1);
+  assert.equal((await app.run('localCards()'))[0].pendingKind,undefined);
+  const peer=await reopen(store);
+  await peer.run('flushOutbox()');
+  assert.equal(peer.created().length,0);
+  store.full=false;
+  await app.run('flushOutbox()');
+  assert.equal(app.run('mustStay()'),false);
+  const marker=store.legacyRows.get('old:finish');
+  assert.equal(marker.owner,undefined);
+  assert.equal(marker.guard212.owner,owner);
+  assert.equal(marker.guard212.stage,'hold');
+  assert.deepEqual([...store.legacyRows.values()].slice(0,2),original.slice(0,2));
+  store.full=true;
+  await peer.run("classifyPending('old','long')");
+  assert.equal(store.legacyRows.get('old:finish').guard212.stage,'hold');
+  assert.ok(peer.shared.toasts.some(message=>message.includes('没存上')));
+  assert.equal(peer.created().length,0);
+  store.full=false;
+  await Promise.all([peer.run("classifyPending('old','long')"),app.run("classifyPending('old','diary')")]);
+  await Promise.all([peer.run('flushOutbox()'),app.run('flushOutbox()')]);
+  assert.equal(app.created().length+peer.created().length,1);
+  assert.deepEqual([...app.shared.puts,...peer.shared.puts].map(row=>row.bytes),['分段1','分段2']);
+  assert.equal(finishes(app,'old')+finishes(peer,'old'),1);
+  assert.equal(store.legacyRows.size,0);
+  assert.equal(store.rows.size,0);
+});
+test('211 多段找回后跨页、超时和重启均留待归类，缺尾段时阻止归类并保留原件',async()=>{
+  const {store,app}=await seededOld('rec');
+  await app.run('flushOutbox()');
+  assert.equal(app.run('choice?.id'),'old');
+  await app.run('parkChoice(choice)');
+  await app.pass(180000,false);
+  const next=await reopen(store);
+  await next.run('flushOutbox()');
+  assert.equal((await next.run('localCards()'))[0].pendingKind,true);
+  assert.equal(app.created().length+next.created().length,0);
+  store.legacyRows.delete('old:2');
+  await next.run("classifyPending('old','diary');");
+  await next.run('flushOutbox()');
+  assert.equal(next.created().length,0);
+  assert.equal(store.legacyRows.get('old:finish').guard212.stage,'incomplete');
+  assert.equal(await store.legacyRows.get('old:1').blob.text(),'分段1');
+  assert.equal(store.rows.size,0);
+});
+
+test('已选旧长录音第一段上传后中断，重启只补尾段，旧页始终无法接管',async()=>{
+  const {store,app}=await seededOld('hold');
+  await app.run('flushOutbox()');
+  await app.run("classifyPending('old','long')");
+  app.shared.put=async url=>{
+    if(url.endsWith('/2')) throw new TypeError('offline');
+    return Response.json({data:{status:'done'}});
+  };
+  await app.run('flushOutbox()');
+  assert.equal(app.created().length,1);
+  assert.equal(finishes(app,'old'),0);
+  assert.equal(store.legacyRows.has('old:1'),false);
+  assert.equal(await store.legacyRows.get('old:2').blob.text(),'分段2');
+  assert.equal(store.legacyRows.get('old:finish').owner,undefined);
+  const again=await reopen(store);
+  await again.run("flushOutbox('old')");
+  assert.equal(again.created().length,0);
+  assert.deepEqual(again.shared.puts.map(row=>row.bytes),['分段2']);
+  assert.equal(finishes(again,'old'),1);
+  assert.equal(store.legacyRows.size,0);
+});

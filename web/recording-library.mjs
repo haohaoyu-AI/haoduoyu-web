@@ -2604,14 +2604,14 @@ function readLegacyRows(rows) {
   return rows.map(raw => {
     const row = {...raw,[legacyQueue]:true}, guard = guards.get(row.recordingId);
     if (!guard) return row;
-    row[legacyGuard] = true;
+    row[legacyGuard] = guard;
     if (row.finish) row.owner = guard.owner;
     else if (row.pick && KIND_CHOICES.includes(guard.stage)) {
       delete row.pick;
       delete row.refused;
       row.mode = guard.stage;
       row.localOnly = true;
-    } else if (row.pick) row.pick = guard.stage;
+    } else if (row.pick) row.pick = ['rec','ask','hold'].includes(guard.stage) ? guard.stage : 'incomplete';
     return row;
   });
 }
@@ -2627,8 +2627,9 @@ async function protectLegacy(id, stage, expected) {
   const owner = voiceOwner(), db = await outbox(true);
   try {
     await new Promise((resolve,reject) => {
-      const tx = db.transaction('pending','readwrite'), store = tx.objectStore('pending'), get = store.getAll();
-      let valid = false;
+      const tx = db.transaction('pending','readwrite'), store = tx.objectStore('pending');
+      const get = store.getAll(globalThis.IDBKeyRange?.bound(id + ':',id + ':\uffff'));
+      let valid = false, protectedNow = false;
       get.onsuccess = () => {
         const mine = get.result.filter(row => row.recordingId === id);
         const finish = mine.find(row => row.id === id + ':finish'), guard = finish?.guard212;
@@ -2644,8 +2645,9 @@ async function protectLegacy(id, stage, expected) {
           guard212:{owner,stage:valid ? stage : 'incomplete',sizes:guard?.sizes ?? sizes} };
         delete next.owner;
         store.put(next);
+        protectedNow = true;
       };
-      tx.oncomplete = () => valid ? resolve() : reject(new Error('旧录音分段无法核对，已保留原声，未归类。'));
+      tx.oncomplete = () => valid ? resolve() : reject(Object.assign(new Error('旧录音分段无法核对，已保留原声，未归类。'),{protectedNow}));
       tx.onabort = tx.onerror = () => reject(new Error(legacyWarning));
     });
   } finally { db.close(); }
@@ -2658,8 +2660,13 @@ async function recoverLegacy(id, parts) {
     unsafeLegacy.delete(id);
   } catch (error) {
     // 保护标记存不下时不能向用户承诺待归类，也不能主动交还给旧页。
-    unsafeLegacy.set(id,voiceOwner());
-    toast(error.message === legacyWarning ? legacyWarning : '旧录音分段无法核对，已保留原声，未归类。',true);
+    if (error.protectedNow || parts.every(row => row[legacyGuard])) {
+      unsafeLegacy.delete(id);
+      toast(error.protectedNow ? error.message : '原声已隔离，未能更新状态，请腾出空间后重试。',true);
+      return false;
+    }
+    unsafeLegacy.set(id,parts[0].owner);
+    toast(legacyWarning,true);
     return true;
   }
   if (stage !== 'ask') return false;
@@ -2871,7 +2878,10 @@ async function resolvePicks(rows) {
       !rows.some(row => row.recordingId === id && !row.pick && !row.finish)) continue; // 待归类：等本人在录音库里选
     if (mine.some(row => row.pick === 'rec') && !pickCanAsk() && (!mine[0][legacyQueue] || mine[0][legacyGuard])) continue; // 已经有一块面板开着：等它收起再问
     // 先拿这一条的锁（2026-12-17）：别的页面正在问、正在交的不碰；浏览器没有锁也不碰，留到下次打开。
-    if (!await claimTake(id)) continue;
+    if (!await claimTake(id)) {
+      if (mine[0][legacyQueue] && !mine[0][legacyGuard]) toast('旧录音正在别处处理或无法加锁，请关闭旧版后重试。',true);
+      continue;
+    }
     let asking = false;
     try { asking = await resolveOnePick(id); } catch { /* 这一条下次再来，别的照常 */ }
     finally { if (!asking) unlockTake(id); } // 只有问的面板开着时，锁交给面板：交完、删完才放
@@ -2935,7 +2945,9 @@ async function localCards() {
       mode: row.pick ? 'other' : row.mode || 'note', source: sourceNow(), title: row.title || (row.pick ? '录音' : ''),
       started_at: row.startedAt || Date.now(), duration_ms: row.durationMs || 0, business_day: row.businessDay || dailyNotesToday(),
       status: sending || row.pick ? 'transcribing' : 'failed',
-      status_label: unsafe ? '旧录音未能确认完整隔离，请关闭旧版、腾出空间后重试' : parked ? '待归类 · 原声在这台设备上'
+      status_label: row.pick === 'incomplete' ? '旧录音分段不完整，原声已保留，未归类'
+        : unsafe ? '旧录音未能确认隔离，请关闭旧版、腾出空间后重试'
+        : parked ? '待归类 · 原声在这台设备上'
         : row.pick ? '录好了，正在选种类' : sending ? progressLabel(row.recordingId) || '正在上传'
         : row.snapshot ? '只有中断前的部分原声，可点重试转文字'
         : heldRows.has(row.id) && row.textOnly ? '原声未完整存入本机，请腾出空间后重试'
@@ -3051,7 +3063,7 @@ async function sendOutbox(retry = '') {
       if (await claimTake(id)) locked.add(id);
     }
     const fresh = locked.size ? await outboxAll() : [];
-    const selected = fresh.filter(row => locked.has(row.recordingId) && row[legacyGuard]);
+    const selected = fresh.filter(row => locked.has(row.recordingId) && KIND_CHOICES.includes(row[legacyGuard]?.stage));
     return await sendRows(retry,[...rows.filter(row => !row[legacyGuard]),...selected],locked);
   } finally { for (const id of locked) unlockTake(id); }
 }
@@ -3116,7 +3128,7 @@ async function sendRows(retry,rows,locked) {
     }
   }
   const stored = (await outboxReady().catch(() => [])).filter(row => !row[legacyGuard]);
-  if (locked.size) stored.push(...(await outboxAll()).filter(row => row[legacyGuard] && locked.has(row.recordingId)));
+  if (locked.size) stored.push(...(await outboxAll()).filter(row => locked.has(row.recordingId) && KIND_CHOICES.includes(row[legacyGuard]?.stage)));
   const left = [...stored.filter(row => !heldRows.has(row.id)), ...heldRows.values()]; // 内存里还没传的段也算没传完，不拿残缺的收尾
   const pending = new Set(left.filter(row => !row.finish).map(row => row.recordingId));
   for (const row of left) {

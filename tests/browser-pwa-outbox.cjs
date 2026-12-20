@@ -32,7 +32,8 @@ async function readQueue(name) {
   });
 }
 exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
-  let current=shell(previous), offline=false;
+  const released=shell(previous);
+  let current=released, offline=false;
   const fixed=shell(), attempts=[], errors=[];
   const server=createServer((req,res)=>{
     const path = new URL(req.url,'http://localhost').pathname;
@@ -138,7 +139,19 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     assert.deepEqual(attempts.filter(path=>path.includes('/recordings')||path.includes('/note-entries')),[]);
     assert.deepEqual(await old.evaluate(readQueue,legacy),[]);
     assert.deepEqual(await old.evaluate(readQueue,modern),before);
-    await recoverOld(page,old,context,attempts);
+    await recoverOld(page,old,context,attempts,async()=>{
+      // 旧宿主彻底重载 211，仍用同一浏览器的真实本地库。
+      const client=await context.newCDPSession(old);
+      await client.send('Network.setBypassServiceWorker',{bypass:true});
+      current=released;
+      try {
+        await old.goto(origin+'/?page=todos&retained=1');
+        await old.locator('.mobile-nav .library-link').click();
+        assert.equal(await build(old),'211');
+      } finally { current=fixed; }
+      await old.evaluate(()=>window.dispatchEvent(new Event('online')));
+      await old.waitForTimeout(900);
+    });
     assert.deepEqual(errors,[]);
   } finally {
     await context.close(); server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
@@ -169,7 +182,7 @@ async function seedOld({modern,legacy,ids}) {
   });
   old.close();
 }
-async function recoverOld(page,old,context,attempts) {
+async function recoverOld(page,old,context,attempts,restartOld) {
   const ids=await page.evaluate(()=>[crypto.randomUUID(),crypto.randomUUID()]);
   await context.setOffline(true);
   await page.bringToFront();
@@ -195,6 +208,8 @@ async function recoverOld(page,old,context,attempts) {
   await page.locator('.mobile-nav .library-link').click();
   const card=id=>page.locator('.rl-item[data-id="'+id+'"]');
   for(const id of ids) await card(id).waitFor();
+  await restartOld();
+  await page.bringToFront();
   await card(ids[0]).locator('.rl-title').click();
   await page.locator('[data-rl-action=listen-local]').click();
   for (const seq of [1,2]) await page.getByText('暂停回听 · 第 '+seq+' 段').waitFor();
