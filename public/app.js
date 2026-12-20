@@ -6418,10 +6418,16 @@ function syncActions(context) {
   return { sync, scheduleRetry, scheduleHistory };
 }
 async function unmanaged(context, path, options3, guard) {
+  const { generation, state: state2 } = context;
+  const lectureProbe = path === "/recordings/enabled" && (options3.method || "GET").toUpperCase() === "GET" && options3.headers?.["X-Recording-Client"] === "android-v1";
+  const verifiedPublic = () => state2.identity?.publicBusiness === true && !state2.identity.login && Boolean(state2.scope) && state2.verifiedScope === state2.scope;
+  const publicProbe = lectureProbe && verifiedPublic();
   try {
     guard();
     return await context.request(path, options3);
   } catch (error2) {
+    if (lectureProbe && (generation !== context.generation || error2.staleSession)) throw error2;
+    if (publicProbe && verifiedPublic() && (error2.status === 401 && error2.code === "UNAUTHORIZED" || error2.status === 403 && error2.code === "FORBIDDEN")) throw error2;
     if ([401, 403].includes(error2.status)) await context.invalidate({ forget: true });
     throw error2;
   }
