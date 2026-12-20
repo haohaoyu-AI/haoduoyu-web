@@ -595,6 +595,10 @@ for(const version of [22,23])test('心灵交流使用 v'+version+' 私人备份�
   assert.deepEqual(pair.map(r=>r.status).sort(),[200,201]);
   assert.deepEqual(pair[0].data,pair[1].data);
   const made=pair[0];
+  const author='合成作者丙',authorInput={id:body.save_id,date,author};
+  const add=await source.call(path+'-author',{...write,body:authorInput});
+  assert.equal(add.status,200,add.text);
+  assert.deepEqual(add.data,{...made.data,author});
   assert.equal((await source.call('/api/v1/backup')).status,401);
   const http=await source.call('/api/v1/backup',{cookie:source.cookie});
   assert.equal(http.status,200,http.text);
@@ -611,6 +615,10 @@ for(const version of [22,23])test('心灵交流使用 v'+version+' 私人备份�
   incomplete.data.tables.idempotency=incomplete.data.tables.idempotency.filter(row=>!row.key.startsWith('heart-save:'));
   incomplete.sha256=digest(JSON.stringify(stable(incomplete.data)));
   await assert.rejects(restoreIntoEmptyDatabase(target.db,incomplete,{allowEmptyRestore:true}),/心灵交流/);
+  const orphan=structuredClone(http.data);
+  orphan.data.tables.idempotency=orphan.data.tables.idempotency.filter(row=>!row.key.startsWith('heart-entry:')&&!row.key.startsWith('heart-save:'));
+  orphan.sha256=digest(JSON.stringify(stable(orphan.data)));
+  await assert.rejects(restoreIntoEmptyDatabase(target.db,orphan,{allowEmptyRestore:true}),/心灵交流/);
   await restoreIntoEmptyDatabase(target.db,http.data,{allowEmptyRestore:true});
   if(version===23)assert.equal((await target.db.prepare('SELECT final_count FROM matrix_recording_lectures WHERE recording_id=?')
     .bind(lecture).first()).final_count,36);
@@ -620,8 +628,55 @@ for(const version of [22,23])test('心灵交流使用 v'+version+' 私人备份�
   const login=await source.call('/api/v1/auth/login',{method:'POST',headers:{Origin:source.origin},body:{username:USERNAME,password:PASSWORD},settings});
   const cookie=login.headers.get('set-cookie').split(';')[0];
   const restored=await source.call(path+'?date='+date,{cookie,settings});
-  assert.deepEqual(restored.data,{date,items:[made.data]});
+  assert.deepEqual(restored.data,{date,items:[add.data]});
   const replay=await source.call(path,{...write,cookie,settings});
   assert.equal(replay.status,200);
-  assert.deepEqual(replay.data,made.data);
+  assert.deepEqual(replay.data,add.data);
+});
+
+test('心灵交流署名：旧条目不猜署名，主人只补作者，已授权连接可新写不能补写旧记录',async t=>{
+  const app=await setup(t),date=shift(beijingDay(Date.now()),-1),key=await app.connect('合成连接乙');
+  const old='/assistant/heart-dialogue',authorPath='/assistant/heart-dialogue-author';
+  const csrf={Origin:app.origin,'X-Public-Business':'1'};
+  const owner=(route,body,headers=csrf)=>app.call('/api/v1'+route,{method:'POST',body,headers,cookie:app.cookie});
+  const item={date,title:'旧条目',text:'旧正文。\n第二段。',save_id:randomUUID()};
+  const other={...item,title:'未选择补署名',save_id:randomUUID()};
+  const saved=await owner(old,item);assert.equal(saved.status,201,saved.text);
+  await owner(old,other);
+  assert.ok(!Object.hasOwn(saved.data,'author'));
+  const readOld=async()=>app.db.prepare('SELECT key,request_hash,response_json,created_at FROM matrix_idempotency WHERE actor=? AND key IN (?,?) ORDER BY key')
+    .bind('diary-input:'+app.owner,'heart-entry:'+date+':'+item.save_id,'heart-save:'+item.save_id).all();
+  const before=(await readOld()).results;
+  const details={date,id:item.save_id,author:'合成作者甲'};
+  assert.equal((await app.call('/api/v1'+authorPath,{method:'POST',body:details,headers:csrf})).status,401);
+  assert.equal((await owner(authorPath,details,{})).status,403);
+  assert.equal((await owner(authorPath,details,{...csrf,'X-Diary-Owner':'wrong'})).status,403);
+  assert.ok((await api(app,key,'POST',authorPath,details)).error);
+  assert.equal((await owner(authorPath,{...details,text:'禁改正文'})).status,400);
+  assert.equal((await owner(authorPath,{...details,date:shift(date,-1)})).status,404);
+  assert.equal((await owner(authorPath,{...details,author:'插入\n换行'})).status,400);
+  assert.equal((await owner(authorPath,{...details,author:'插入\u202E控制符'})).status,400);
+  const one=await owner(authorPath,details);
+  assert.equal(one.status,200,one.text);
+  assert.deepEqual(one.data,{...saved.data,author:details.author});
+  assert.deepEqual((await owner(authorPath,details)).data,one.data);
+  assert.equal((await owner(authorPath,{...details,author:'别的作者'})).status,409);
+  assert.deepEqual((await readOld()).results,before);
+  assert.deepEqual((await owner(old,item)).data,one.data);
+
+  const fromAi={date,text:'合成连接正文',save_id:randomUUID()};
+  const named=await app.tool(key.token,'add_heart_dialogue',fromAi);
+  assert.equal(named.author,'合成连接乙',JSON.stringify(named));
+  const explicit={...fromAi,save_id:randomUUID(),author:'<另一个虚构作者>'};
+  assert.equal((await app.tool(key.token,'add_heart_dialogue',explicit)).author,explicit.author);
+  assert.match((await api(app,key,'POST',old,{...explicit,author:'改署名'})).error,/署名未改动/);
+  const list=await app.tool(key.token,'list_heart_dialogue',{date});
+  assert.equal(list.items.length,4);
+  assert.deepEqual(list.items.find(row=>row.id===item.save_id),one.data);
+  assert.ok(!Object.hasOwn(list.items.find(row=>row.id===other.save_id),'author'));
+  assert.ok(!Object.hasOwn(list.items.find(row=>row.id===named.id),'connection'));
+  assert.doesNotMatch((await app.call('/api/v1/audit',{cookie:app.cookie})).text,/合成作者甲|合成连接正文/);
+  const tag=await app.db.prepare('SELECT response_json FROM matrix_idempotency WHERE actor=? AND key=?')
+    .bind('diary-input:'+app.owner,'heart-author:'+date+':'+explicit.save_id).first();
+  assert.deepEqual(JSON.parse(tag.response_json),{author:explicit.author,source:'mcp',connection:key.id});
 });

@@ -37,6 +37,35 @@ try:
                 dialog.get_by_role('textbox',name='内容').fill('今天的合成交流')
                 dialog.get_by_role('button',name='保存',exact=True).click()
             expect(section.get_by_text('今天的合成交流')).to_be_visible()
+            endpoint = origin+'/api/v1/assistant/heart-dialogue'
+            sign_endpoint = endpoint+'-author'
+            if width == 375:
+                add.click()
+                dialog = page.get_by_role('dialog')
+                dialog.get_by_role('textbox',name='标题（可选）').fill('手机添加的合成标题')
+                dialog.get_by_role('textbox',name='内容').fill('手机添加的合成交流')
+                dialog.get_by_role('button',name='保存',exact=True).click()
+            legacy_text = '今天的合成交流' if width == 1440 else '手机添加的合成交流'
+            legacy = section.locator('article').filter(has_text=legacy_text)
+            expect(legacy).to_be_visible()
+            expect(legacy.locator('.dj-heart-author')).to_have_count(0)
+            before_rows = page.request.get(endpoint+'?date='+day).json()['data']['items']
+            before = next(row for row in before_rows if row['text'] == legacy_text)
+            assert 'author' not in before or before['author'] is None or before['author'] == ''
+            legacy.get_by_role('button',name='补署名').click()
+            dialog = page.get_by_role('dialog')
+            expect(dialog.get_by_role('textbox')).to_have_count(1)
+            name = '合成作者甲' if width == 1440 else '合成作者乙'
+            dialog.get_by_role('textbox',name='作者').fill(name)
+            with page.expect_response(lambda response: response.url == sign_endpoint and response.request.method == 'POST') as recorded:
+                dialog.get_by_role('button',name='保存署名').click()
+            assert recorded.value.ok, recorded.value.text()
+            expect(legacy.locator('.dj-heart-author')).to_have_text('作者：'+name)
+            expect(legacy.get_by_role('button',name='补署名')).to_have_count(0)
+            after_rows = page.request.get(endpoint+'?date='+day).json()['data']['items']
+            after = next(row for row in after_rows if row['id'] == before['id'])
+            assert list(row['id'] for row in before_rows) == list(row['id'] for row in after_rows)
+            assert all(after[field] == before[field] for field in ('id','date','title','text','created_at'))
             expect(page.get_by_text('录音总结',exact=True)).to_be_visible()
             expect(page.get_by_text('录音原文',exact=True)).to_be_visible()
             expect(page.get_by_role('separator',name='碎碎念')).to_be_visible()
@@ -46,6 +75,8 @@ try:
             if snapshot:
                 target = Path(snapshot)
                 target.mkdir(parents=True,exist_ok=True)
+                expect(page.locator('#toasts .toast')).to_have_count(0,timeout=10000)
+                section.scroll_into_view_if_needed()
                 page.screenshot(path=target/f'heart-siblings-{width}.png',animations='disabled')
             page.get_by_role('button',name='前一天').click()
             if width == 1440:
@@ -54,6 +85,7 @@ try:
                 dialog = page.get_by_role('dialog')
                 expect(dialog.get_by_role('heading')).to_have_text(previous+' · 添加心灵交流')
                 dialog.get_by_role('textbox',name='标题（可选）').fill('合成标题一')
+                dialog.get_by_role('textbox',name='作者（可选）').fill('<img src=x> 合成作者')
                 dialog.get_by_role('textbox',name='内容').fill('合成段落 A\n<img src=x> & 安全转义')
                 endpoint = origin+'/api/v1/assistant/heart-dialogue'
                 attempts = []
@@ -79,7 +111,9 @@ try:
                 expect(section.get_by_text('第二次手动加的合成内容')).to_be_visible()
             expect(section.locator('article')).to_have_count(2)
             expect(section.get_by_text('<img src=x> & 安全转义',exact=False)).to_be_visible()
+            expect(section.locator('.dj-heart-author')).to_have_text('作者：<img src=x> 合成作者')
             expect(section.locator('img')).to_have_count(0)
+            expect(section.get_by_role('button',name='补署名')).to_have_count(1)
             assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
             screenshot = os.environ.get('HEART_SCREENSHOT_DIR')
             if screenshot:
@@ -95,8 +129,11 @@ try:
                 page.get_by_role('button',name='前一天').click()
             expect(section.locator('article')).to_have_count(2)
             expect(page.get_by_text('全人工合成的日记原文。')).to_have_count(0)
+            expect(section.locator('.dj-heart-author')).to_have_text('作者：<img src=x> 合成作者')
+            page.get_by_role('button',name='后一天').click()
+            expect(section.locator('article').filter(has_text=legacy_text).locator('.dj-heart-author')).to_have_text('作者：'+name)
             assert not errors, errors
-            print(f'{width}px: signed-in diary, separate dated section, retained on reload, safe plain text, no overflow')
+            print(f'{width}px: signed-in diary, separate dated section, authors retained on reload, unsigned backfill preserves records, safe plain text, no overflow')
             ctx.close()
         browser.close()
 finally:

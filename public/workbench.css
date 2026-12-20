@@ -2224,8 +2224,11 @@ body.dj-picking { overflow:hidden; }
 .dj-heart { min-width:0; margin-top:16px; }
 .dj-heart:first-child { margin-top:0; }
 .dj-heart > h2 { margin:0 0 10px; }
-.dj-heart-entry { overflow-wrap:anywhere; min-width:0; padding-block:8px; }
+.dj-read .dj-heart-entry { overflow-wrap:anywhere; gap:8px; min-width:0; padding-block:8px; }
 .dj-heart-entry + .dj-heart-entry { border-top:1px solid var(--color-divider); }
-.dj-heart-entry h3 { font-size:16px; margin:0 0 6px; }
+.dj-heart-entry h3 { font-size:16px; margin:0; }
 .dj-heart-entry p { margin:0; white-space:pre-wrap; font-size:16px; line-height:1.8; }
+.dj-heart-author { color:var(--color-text-secondary, inherit); font-size:14px; }
+.dj-heart-author b { font-weight:600; }
+.dj-heart-sign { justify-self:start; }
 .dj-heart-action { margin-top:16px; }
