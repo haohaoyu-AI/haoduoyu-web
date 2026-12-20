@@ -1,4 +1,3 @@
-import {transferFor} from './mcp-transfer-tools.mjs';
 import {driveId} from '../shared/drive-archive.mjs';
 import {digest,fail} from './security.mjs';
 
@@ -37,7 +36,7 @@ const life=new Map([
   ['DELETE',['recordings/:id','ai-reports/:id',review+'/:id','review/playbooks/:id',
     '(?:accounts|articles|observations|daily-metrics)/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*'].map(path)],
 ]);
-export const lifeRoute=(method,route)=>Boolean(method==='POST'&&transferFor(route)||life.get(method)?.some(rule=>rule.test(route)));
+export const lifeRoute=(method,route)=>Boolean(life.get(method)?.some(rule=>rule.test(route)));
 function closed(request,route,env,open) {
   const url=new URL(request.url);
   return env.LOGIN_REQUIRED!=='1'||url.origin!==env.SITE_ORIGIN||request.headers.has('cookie')||

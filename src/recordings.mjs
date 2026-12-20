@@ -959,7 +959,7 @@ function organizedOf(row) {
     return parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:null;
   } catch {return null;}
 }
-export function syncItem(row,segments=[]) {
+function syncItem(row,segments=[]) {
   const organized=organizedOf(row);
   const count=segments.length;
   const named=segments.map(seg=>({seq:seg.seq,start_ms:seg.start_ms||0,duration_ms:seg.duration_ms||0,bytes:Number(seg.bytes)||0,filename:audioName(row.audio_type,seg.seq,count)}));
