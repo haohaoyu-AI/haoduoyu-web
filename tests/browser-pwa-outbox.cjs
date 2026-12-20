@@ -39,7 +39,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     res.setHeader('Cache-Control','no-store');
     if (path.startsWith('/api/')) {
       res.setHeader('Content-Type','application/json');
-      if (req.method!=='GET') {
+      if (req.method!=='GET' && /\/(speech|recordings|note-entries)(\/|$)/.test(path)) {
         attempts.push(req.method+' '+path);
         res.writeHead(503).end(JSON.stringify({error:{code:'NETWORK_UNAVAILABLE',message:'合成断网'}}));return;
       }
@@ -56,7 +56,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
   const timeout=setTimeout(()=>{console.error('Timed out testing concurrent recording queues',attempts.slice(-10),errors.slice(-5));process.exit(1)},60000);
   try {
     await context.addInitScript(()=>{
-      Object.defineProperty(navigator,"standalone",{value:true});
+      if (location.search.includes("retained")) Object.defineProperty(navigator,"standalone",{value:true});
       navigator.mediaDevices.getUserMedia=async()=>{
         const ac=new AudioContext(), oscillator=ac.createOscillator(), out=ac.createMediaStreamDestination();
         oscillator.connect(out);oscillator.start();await ac.resume();return out.stream;
@@ -64,9 +64,9 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     });
     const old=await context.newPage();
     old.on('pageerror',e=>errors.push(e.message));
-    await old.goto(origin+'/?page=todos');
+    await old.goto(origin+'/?page=todos&retained=1');
     await old.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
-    await old.reload();await old.locator('.nav-record').waitFor();
+    await old.reload();await old.locator('.mobile-nav .library-link').waitFor();
     const build=page=>page.locator('meta[name=haoduoyu-web-build]').getAttribute('content');
     assert.equal(await build(old),'211');
     await old.evaluate(name=>new Promise((resolve,reject)=>{
@@ -88,13 +88,21 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     const page=await context.newPage();
     page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)});
     page.on('console',msg=>{if(msg.type()==='warning'||msg.type()==='error')console.log(msg.text().slice(0,120))});
-    await page.goto(origin+'/?page=todos');
+    await page.goto(origin+'/?page=diary');
+    await page.reload();
     await page.locator('.nav-record').waitFor();
     assert.equal(await page.locator('meta[name=haoduoyu-shell-version]').getAttribute('content'),fixed.config.version);
     await page.waitForTimeout(900);
     await page.bringToFront();
     console.log('Start recording');
-    await page.locator('.nav-record').click();
+    const inspectSession=await context.newCDPSession(page);
+    await inspectSession.send('Debugger.enable');
+    inspectSession.on('Debugger.paused', e=>{
+      console.log('paused stack',e.callFrames.slice(0,12).map(f=>f.functionName+' '+f.location.lineNumber));
+      void inspectSession.send('Debugger.resume');
+    });
+    const debugTimer=setInterval(()=>{void inspectSession.send('Debugger.pause').catch(()=>{});},2500);
+    try { await page.locator('.nav-record').click(); } finally { clearInterval(debugTimer); }
     await page.locator('.rl-full').waitFor();
     await context.setOffline(true);await page.waitForTimeout(1800);
     console.log('Recording offline');
@@ -102,7 +110,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     await page.locator('[data-rl-action=kind-done]').evaluate(node=>node.click());
     await page.locator('.rl-after').waitFor({state:'detached'});
     console.log('Parked offline');
-    await page.locator('.mobile-nav [data-nav=notes]').evaluate(node=>node.click());
+    await page.locator('.mobile-nav [data-nav=notes]').click();
     await page.locator('#app-voice-button').waitFor();
     const press=type=>page.locator('#app-voice-button').evaluate((node,type)=>node.dispatchEvent(new PointerEvent(type,
       {pointerId:1,isPrimary:true,pointerType:'touch',bubbles:true,clientY:250})),type);

@@ -11,7 +11,7 @@ import {openModal, closeModal} from './ui/modal.mjs';
 import {toast} from './ui/toast.mjs';
 import {dayData, diaryList as siteSearch, inputPath, shiftDate, todayCopy, todayHit, reviewDiaryVoice} from './diary-data.mjs';
 import {archiveAllowed, bookEra, checkBook, checkVoiceDays, currentBook, hasVoiceDay, loadTexts, openBook, openTexts, openVoiceDays, rowsOfDay, rowsOfMonth,
-  searchBook, undatedRows, voiceDayList, withText, withVoiceOnlyDays} from './diary-book.mjs';
+  searchBook, rowsOfYear, undatedRows, voiceDayList, withText, withVoiceOnlyDays} from './diary-book.mjs';
 import {localCopies, localFirst} from './core/local-first.mjs';
 import {announceSlow,audioPosition,audioSource,canPlay,learnDuration,recordingMessage} from './drive-recordings.mjs';
 import {previewMs,wireSeek} from './audio-seek.mjs';
@@ -406,9 +406,16 @@ async function readView(view,signal,{append,force}) {
   drawView(view);
   if (view.mode !== 'search') void prefetch(view,signal);
 }
-// 列表和日历只读当前列表所需正文；点进某天才预读相邻日期。
+// 趁空把接下来多半会点开的正文先取回来：列表时取这个月所在的一年，翻到某天时取当月和相邻那天所在的月。每篇只取一次。
 async function prefetch(view,signal) {
-  if (view.mode === 'list') return;
+  if (view.mode === 'list') {
+    if (!/^\d{4}-\d{2}$/.test(view.month)) return;
+    if (view.jump) return;
+    const rows = rowsOfYear(view.month.slice(0,4));
+    try { for (let i = 0; i < rows.length && !signal.aborted; i += 100) await loadTexts(rows.slice(i,i + 100)); }
+    catch { /* 没取到就等点开时再取。 */ }
+    return;
+  }
   const {date} = view;
   if (!date) return;
   const months = new Set([date, shiftDate(date,-1), shiftDate(date,1)].map(day => day.slice(0,7)));
@@ -756,13 +763,15 @@ function closePicker(view) {
   view.calendar = null;
   $(`[data-dj="${trigger}"]`, view.root)?.focus({preventScroll:true});
 }
-// 滚轮一停只预读选中的月，点「确认」时多半已经在手机里了。每篇只取一次。
+// 滚轮一停就先把那个月、再把那一年的正文取回来，点「确认」时多半已经在手机里了。每篇只取一次。
 async function warmPicked(view) {
   const month = pickedMonth(view);
   if (!/^\d{4}-\d{2}$/.test(month) || view.warm === month) return;
   view.warm = month;
+  const rest = rowsOfYear(month.slice(0,4)).filter(row => !row.date.startsWith(month));
   try {
     await loadTexts(rowsOfMonth(month));
+    for (let i = 0; i < rest.length && view.warm === month; i += 100) await loadTexts(rest.slice(i,i + 100));
   } catch { /* 没取到就等点开时再取。 */ }
 }
 function pickedMonth(view) {

@@ -578,10 +578,9 @@ test('打开录音面板时不能顺带点中新弹出的开始按钮，第二�
 const offScreen = f => f.shared.observer.cb([{ isIntersecting: false, intersectionRatio: 0 }]);
 const onScreen = f => f.shared.observer.cb([{ isIntersecting: true, intersectionRatio: 1 }]);
 
-test('显式打开旧开关时，话筒看不见也预连（它平时收在页面里）：编辑框收起不拆，哪一页都一样；连不上不会反复重试；开关关掉回到原样', async () => {
+test('话筒看不见也预连（它平时收在页面里）：编辑框收起不拆，哪一页都一样；连不上不会反复重试；开关关掉回到原样', async () => {
   const f = await preconnectFixture();
   await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm') && f.shared.observer, 'warm connection');
-  f.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(f); // 话筒收在页面里，看不见
   assert.equal(f.run('!!voiceWarm'), true, '备好的连接留着');
   assert.equal(f.shared.peers[0].connectionState, 'connected');
@@ -595,7 +594,6 @@ test('显式打开旧开关时，话筒看不见也预连（它平时收在页�
   // 存好、编辑框收起（话筒又看不见了）：下一次的连接照样备上。
   const again = await preconnectFixture();
   await until(() => again.shared.posts.length === 1 && again.run('!!voiceWarm') && again.shared.observer, 'warm connection');
-  again.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(again);
   again.run('voiceAllowWarm(); voiceCancelWarm(); voiceScheduleWarm()');
   await until(() => again.shared.posts.length === 2 && again.run('!!voiceWarm'), 'the next connection is prepared with the button hidden');
@@ -604,7 +602,6 @@ test('显式打开旧开关时，话筒看不见也预连（它平时收在页�
   const elsewhere = await preconnectFixture({ holdOpen: true });
   await until(() => elsewhere.shared.posts.length === 1 && elsewhere.shared.observer, 'handshake started');
   elsewhere.run("state.page = 'todos'");
-  elsewhere.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(elsewhere);
   elsewhere.shared.openChannel();
   await until(() => elsewhere.run('!!voiceWarm'), 'prepared on another page');
@@ -613,7 +610,6 @@ test('显式打开旧开关时，话筒看不见也预连（它平时收在页�
 
   const failing = await preconnectFixture({ statusReason: 'S0' });
   await until(() => failing.shared.posts.length === 1 && failing.run('voiceWarming === false') && failing.shared.observer, 'the first attempt failed');
-  failing.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(failing);
   failing.run('voiceDock(null); voiceDock(null); voiceTouchNotes(); voiceTouchNotes()');
   await tick(); await tick();
@@ -637,7 +633,6 @@ test('空闲到点断开后：点开编辑框或在碎碎念页上动手就重�
   };
   const f = await preconnectFixture();
   await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm') && f.shared.observer, 'warm connection');
-  f.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(f);
   idle(f);
   assert.equal(f.run('voiceWarm === null && voiceWarmHold === true'), true);
@@ -658,7 +653,6 @@ test('空闲到点断开后：点开编辑框或在碎碎念页上动手就重�
 
   // 连接还在时点开编辑框：不新连，只把 2 分钟重新算起。
   f.run('voiceWarm.readyAt -= 110000; voiceWarmDeadline -= 110000');
-  f.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(f); onScreen(f);
   assert.equal(f.shared.posts.length, 3);
   assert.equal(f.run('Date.now() - voiceWarm.readyAt < 1000 && voiceWarmDeadline - Date.now() > 110000'), true);
@@ -666,7 +660,6 @@ test('空闲到点断开后：点开编辑框或在碎碎念页上动手就重�
 
   const away = await preconnectFixture();
   await until(() => away.shared.posts.length === 1 && away.run('!!voiceWarm') && away.shared.observer, 'warm connection');
-  away.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(away);
   idle(away);
   away.run("state.page = 'todos'; voiceTouchNotes()");
@@ -989,19 +982,4 @@ test('计时记录带上建连各段：出请求、网站应答（连同网站�
   assert.doesNotMatch(f.run(`voiceTakeText(${JSON.stringify({ at: take.at, web: '106', path: 'warm', model: 'live', live: 'connected', connectMs: 3200, result: 'saved' })})`), /建连分段/);
   assert.match(f.run(`voiceTakeText(${JSON.stringify({ at: take.at, web: '108', path: 'joined', model: 'live', live: 'connected', connectMs: 9000, liveMs: 4000, result: 'saved' })})`),
     /按下时连接正备到一半，接着用 · 边说边出字的新模型 · 预连用了 9\.0 秒 · 按下 4\.0 秒字幕接上/);
-});
-
-test('默认只在碎碎念话筒可见时预连，隐藏和离开后不重连',async()=>{
-  const f=await preconnectFixture();
-  await until(()=>f.run('!!voiceWarm') && f.shared.observer,'visible');
-  offScreen(f);
-  assert.equal(f.run('voiceWarm'),null);
-  f.run('voiceAllowWarm();voiceScheduleWarm();voiceTouchNotes()');
-  await tick();await tick();
-  assert.equal(f.shared.posts.length,1);
-  f.run("state.page='diary'");onScreen(f);
-  await tick();await tick();
-  assert.equal(f.shared.posts.length,1);
-  f.run("state.page='notes';voiceScheduleWarm()");
-  await until(()=>f.shared.posts.length===2,'visible again');
 });
