@@ -1,12 +1,63 @@
 import {nav, diaryNav} from '../core/constants.mjs';
 import {e, icon} from '../core/dom.mjs';
-import {state} from '../core/state.mjs';
+import {runtime, state} from '../core/state.mjs';
+import {sameIdentity} from '../core/saved-session.mjs';
 import {storage} from '../core/storage.mjs';
 import {dailyNotesRouteCategory} from '../core/daily-notes-state.mjs';
 import {isMobileLayout, activeNavigation} from '../core/router.mjs';
 import {phoneRecorder, recordingLibraryHooks, recordingOpen} from '../recording-hooks.mjs';
 
 const mediaPages = new Set(['review']);
+// 冷启动时，范围和录音开关可能在按下和松手之间返回。此时替换底栏会把“碎碎念”换成“录音”。
+let navPress;
+export function paintNavigation(nav, render = mobileItems) {
+  if (!nav) return;
+  if (navPress?.nav === nav && navPress.epoch === runtime.sessionEpoch && sameIdentity(navPress.me, state.me)) {
+    // 只保留位置。撤权立即让旧入口不可用，正在录音的计时仍可打开。
+    const revoke = selector => {
+      for (const item of nav.querySelectorAll(selector)) {
+        item.inert = true;
+        item.style.visibility = 'hidden';
+        if (item.tagName === 'BUTTON') item.disabled = true;
+      }
+    };
+    if (!state.diaryPage) revoke('[data-nav=diary]');
+    if (!recordingOpen()) {
+      revoke('.library-link');
+      if (!recordingLibraryHooks().navClock()) revoke('[data-rl-action=nav-record]');
+    }
+    navPress.render = render;
+    return;
+  }
+  nav.innerHTML = render();
+}
+export function registerNavigationPress() {
+  function finish(press) {
+    if (!press || press !== navPress) return;
+    navPress = null;
+    if (press.render && press.nav.isConnected && press.epoch === runtime.sessionEpoch && sameIdentity(press.me, state.me))
+      press.nav.innerHTML = press.render();
+  }
+  const clear = () => finish(navPress);
+  const capture = {capture:true, passive:true};
+  document.addEventListener('pointerdown', event => {
+    if (!event.isPrimary) return;
+    clear();
+    const nav = event.target.closest?.('.mobile-nav,.nav-list');
+    if (nav && event.button === 0) navPress = {nav, id:event.pointerId, epoch:runtime.sessionEpoch, me:state.me};
+  }, capture);
+  document.addEventListener('pointercancel', event => { if (event.pointerId === navPress?.id) clear(); }, capture);
+  document.addEventListener('pointerup', event => {
+    const press = navPress;
+    if (!press || press.id !== event.pointerId) return;
+    // 正常单击在 click 分派时完成。若拖出后没有 click，下一帧也能收尾。
+    requestAnimationFrame(() => finish(press));
+  }, capture);
+  document.addEventListener('click', event => { if (event.isTrusted) clear(); });
+  window.addEventListener('blur', clear);
+  window.addEventListener('pagehide', clear);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
+}
 function navigationLink(item, mobile = false) {
   if (state.diaryPage && item.id === 'ideas') item = diaryNav;
   const compact = mobile && (recordingOpen() || recordingLibraryHooks().taking()) && ({review:'复盘', todos:'待办', 'ai-reports':'日报'})[item.id];
