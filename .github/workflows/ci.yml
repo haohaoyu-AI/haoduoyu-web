@@ -27,10 +27,11 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
-          sed -i '/^run().catch/d' tests/browser-pwa-press.cjs
-          echo 'module.exports={shell,waitForWorker,mime};' >> tests/browser-pwa-press.cjs
-          echo 'module.exports={response,checkLoaded,scope,legacy,modern};' >> tests/browser-pwa-outbox.cjs
-          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/rb456.cjs
+          sed -i "/const {x,y}=point/i\      const shot=phase=>page.screenshot({path:'shots/'+(mobile?'mobile':'desktop')+'-continue-'+phase+'.png'});await shot('before');" tests/browser-pwa-focus.cjs
+          sed -i "/assert.ok(redraw.connected/i\      await shot('after');" tests/browser-pwa-focus.cjs
+          sed -i "/assert.equal(await input.inputValue/a\    await page.screenshot({path:'shots/public-input.png'});" tests/browser-pwa-public.cjs
+          sed -i "/assert.deepEqual(writes,\['\/todos'\])/a\    await page.screenshot({path:'shots/public-saved.png'});" tests/browser-pwa-public.cjs
+          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/preview141.cjs
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
