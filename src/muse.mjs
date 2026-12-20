@@ -24,17 +24,17 @@ const methods=new Map([
   ['PATCH',['todos/:id(?:/(?:note|text))?','unscheduled-todos/:id(?:/period)?',
     'ai-reports/:id',review+'/:id'].map(path)],
 ]);
-// 连接器（MCP）带「生活助理」范围的授权能走的接口，一条条列出来，没列的一律不开。规矩和上面的助理钥匙一样，
-// 另加周总结、改归属日期、按天读日记、删 AI 日报（mcp.mjs 先核是不是这把钥匙自己写的）。挪碎碎念（note-entries/:id/move）助理钥匙本来就有。
-// 不在里面的：改今天的打字稿（PUT diary-inputs）、改录音转写、原声文件、删除日记或录音。
+// 已登录模式下，MCP 的新旧连接共用业务权限。独立服务钥匙仍只走上面的 methods。
+// 删除站内录音只能移到最近删除，不开放永久清除、改写转写、原声文件或 Drive 删除。
 const life=new Map([
-  ['GET',['assistant/week','assistant/days','assistant/weekly','assistant/voice-summaries',
+  ['GET',['assistant/me','assistant/week','assistant/days','assistant/weekly','assistant/voice-summaries',
     'diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','diary-inputs/[0-9]{4}-[0-9]{2}-[0-9]{2}','daily-scores',
     'drive-archive/diaries(?:/[A-Za-z0-9_-]+)?','drive-archive/recordings(?:/[A-Za-z0-9_-]+)?','recordings(?:/:id)?','ai-reports'].map(path)],
-  ['POST',['assistant/weekly','assistant/recording-date','assistant/voice-summaries','assistant/diary-additions','assistant/diary-delivery','note-entries/:id/move'].map(path)],
+  ['POST',['recordings/:id/restore','assistant/weekly','assistant/recording-date','assistant/voice-summaries','assistant/diary-additions','assistant/diary-delivery','note-entries/:id/move'].map(path)],
   ['PUT',['diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','ai-reports/:id'].map(path)],
-  ['PATCH',['ai-reports/:id'].map(path)],
-  ['DELETE',['ai-reports/:id'].map(path)],
+  ['PATCH',['recordings/:id','ai-reports/:id'].map(path)],
+  ['DELETE',['recordings/:id','ai-reports/:id',review+'/:id','review/playbooks/:id',
+    '(?:accounts|articles|observations|daily-metrics)/[A-Za-z0-9_~-][A-Za-z0-9_.~-]*'].map(path)],
 ]);
 export const lifeRoute=(method,route)=>Boolean(life.get(method)?.some(rule=>rule.test(route)));
 function closed(request,route,env,open) {
