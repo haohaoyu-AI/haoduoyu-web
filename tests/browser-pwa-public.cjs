@@ -34,6 +34,10 @@ exports.checkPublicWorkbench=async(browser,origin)=>{
         data={date,today:date,completed_mode:'strike',preferences_version:1,items:[{
           id:'00000000-0000-4000-8000-000000000001',date,text:sample,completed:false,version:1,created_at:stamp,updated_at:stamp,deleted_at:null}]};
       }
+      if(req.method()==='POST'&&path==='/todos'){
+        const stamp=new Date().toISOString();
+        data={...req.postDataJSON(),completed:false,version:1,created_at:stamp,updated_at:stamp,deleted_at:null};
+      }
       if(req.method()!=='GET'&&/^\/(todos|recordings|diary-inputs|note-entries)/.test(path))writes.push(path);
       await route.fulfill({json:{data}});
     });
@@ -51,6 +55,14 @@ exports.checkPublicWorkbench=async(browser,origin)=>{
     assert.deepEqual(probes,[['android-v1',200],['android-v1',401]]);
     assert.deepEqual(writes,[]);
     assert.equal(await page.locator('.nav-record:visible,[data-nav=diary]:visible').count(),0);
+    const [sent]=await Promise.all([
+      page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/todos'&&r.request().method()==='POST'&&r.ok()),
+      page.locator('#todo-form button[type=submit]').click()
+    ]);
+    assert.equal(sent.request().headers()['x-public-business'],'1');
+    assert.equal(sent.request().postDataJSON().text,'挂件返回后可输入');
+    await page.getByText('挂件返回后可输入',{exact:true}).waitFor();
+    assert.deepEqual(writes,['/todos']);
     console.log('Public Android after optional recording denial: verified workbench, editable input, recording unbound',probes);
   } catch(error) {
     console.log('Public fixture',probes,await page.evaluate(()=>({lecture:window.lecture,ui:document.body.innerText.slice(0,400)})));
