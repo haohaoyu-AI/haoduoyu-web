@@ -4,7 +4,7 @@ const SAMPLE_MS = 100, ZERO_HERE_MS = 8000, ZERO_AWAY_MS = 3000, NO_DATA_MS = 40
 
 export function watchMicrophone(stream) {
   const track = stream?.getAudioTracks?.()[0];
-  let context = null, timer = 0, zeroSince = 0, heard = false, voicedMs = 0;
+  let context = null, timer = 0, zeroSince = 0, heard = false;
   try {
     context = new (window.AudioContext || window.webkitAudioContext)();
     const analyser = context.createAnalyser();
@@ -14,9 +14,6 @@ export function watchMicrophone(stream) {
     timer = setInterval(() => {
       if (context.state !== 'running') { zeroSince = 0; return; } // 量不了就不下结论
       analyser.getFloatTimeDomainData(samples);
-      let energy = 0;
-      for (const value of samples) energy += value * value;
-      if (energy / samples.length >= 0.0056 ** 2) voicedMs += SAMPLE_MS;
       if (samples.some(value => value !== 0)) { heard = true; zeroSince = 0; }
       else zeroSince ||= Date.now();
     }, SAMPLE_MS);
@@ -34,7 +31,6 @@ export function watchMicrophone(stream) {
       return now - dataAt >= NO_DATA_MS ? 'stalled' : '';
     },
     silentSince: () => zeroSince,
-    voicedMs: () => voicedMs,
     /** 声音那边自己的钟，量不了就是空。页面卡住时它照走，整个应用被冻住时它也停。 */
     audioMs: () => measuring() ? context.currentTime * 1000 : null,
     stop() { clearInterval(timer); void context?.close?.().catch(() => {}); },
