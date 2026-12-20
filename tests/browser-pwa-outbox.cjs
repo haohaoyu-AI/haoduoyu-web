@@ -86,12 +86,15 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     await page.goto(origin+'/?page=notes');
     await page.locator('#app-voice-button').waitFor();
     assert.equal(await page.locator('meta[name=haoduoyu-shell-version]').getAttribute('content'),fixed.config.version);
-    await context.setOffline(true);
+    await page.waitForTimeout(900);
     await page.locator('.nav-record').click();
-    await page.locator('.rl-full').waitFor();await page.waitForTimeout(1800);
+    await page.locator('.rl-full').waitFor();
+    await context.setOffline(true);await page.waitForTimeout(1800);
+    console.log('Recording offline');
     await page.locator('.rl-full-done').click();
     await page.locator('[data-rl-action=kind-done]').click();
     await page.locator('.rl-after').waitFor({state:'detached'});
+    console.log('Parked offline');
     const box=await page.locator('#app-voice-button').boundingBox();
     await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
     await page.mouse.down();await page.waitForTimeout(2300);await page.mouse.up();
