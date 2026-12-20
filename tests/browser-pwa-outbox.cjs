@@ -63,7 +63,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     });
     const old=await context.newPage();
     old.on('pageerror',e=>errors.push(e.message));
-    await old.goto(origin+'/?page=notes');
+    await old.goto(origin+'/?page=todos');
     await old.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
     await old.reload();await old.locator('.nav-record').waitFor();
     const build=page=>page.locator('meta[name=haoduoyu-web-build]').getAttribute('content');
@@ -83,11 +83,11 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     },fixed.config.version);
     const page=await context.newPage();
     page.on('pageerror',e=>errors.push(e.message));
-    await page.goto(origin+'/?page=notes');
-    await page.locator('#app-voice-button').waitFor();
+    await page.goto(origin+'/?page=todos');
+    await page.locator('.nav-record').waitFor();
     assert.equal(await page.locator('meta[name=haoduoyu-shell-version]').getAttribute('content'),fixed.config.version);
     await page.waitForTimeout(900);
-    await page.locator('.nav-record').click();
+    await page.locator('.nav-record').tap();
     await page.locator('.rl-full').waitFor();
     await context.setOffline(true);await page.waitForTimeout(1800);
     console.log('Recording offline');
@@ -95,6 +95,8 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     await page.locator('[data-rl-action=kind-done]').click();
     await page.locator('.rl-after').waitFor({state:'detached'});
     console.log('Parked offline');
+    await page.locator('.mobile-nav [data-nav=notes]').tap();
+    await page.locator('#app-voice-button').waitFor();
     const box=await page.locator('#app-voice-button').boundingBox();
     await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
     await page.mouse.down();await page.waitForTimeout(2300);await page.mouse.up();

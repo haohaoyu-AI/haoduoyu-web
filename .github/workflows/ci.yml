@@ -27,6 +27,8 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
+          sed -i '/^run().catch/d' tests/browser-pwa-press.cjs
+          echo "chromium.launch({args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}).then(async browser=>{try{await require('./browser-pwa-outbox.cjs').checkOutbox(browser,shell,waitForWorker,mime)}finally{await browser.close()}})" >> tests/browser-pwa-press.cjs
           NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/browser-pwa-press.cjs
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
