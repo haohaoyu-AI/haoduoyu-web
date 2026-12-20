@@ -10,7 +10,7 @@ const API='https://api.cloudflare.com/client/v4';
 const HASH=/^[a-f0-9]{64}$/,ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const SETUP_NAME='主人设置链接';
 // 和 src/site-login.mjs 的 SERVICE_KINDS 一致（测试核对）：小小鱼、二哈写作、美国服务器备份、东京放日记的工具、美国服务器归档和工作台镜像。
-export const SCOPES=Object.freeze(['xiaoxiaoyu','erha','server','diary','recording','archive']);
+export const SCOPES=Object.freeze(['xiaoxiaoyu','erha','server','diary','archive']);
 const INSERT="INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,'[]',?,?)";
 const audit=(at,action,id,detail)=>({sql:'INSERT INTO matrix_audit(id,actor,action,entity_id,detail_json,created_at) VALUES(?,?,?,?,?,?)',
   params:[randomUUID(),'ops:site-login-keys',action,id,JSON.stringify(detail),at]});
