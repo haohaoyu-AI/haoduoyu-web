@@ -537,3 +537,16 @@ test('别的日子录过、还没归档成日记的，一天一行补进列表�
   assert.deepEqual([hit.date,hit.title,hit.score],[today,'看海',7]);
   assert.equal(todayHit({entries:[],recordings:[],input:null,meta:{title:''}},today,'看海'),null);
 });
+
+test('心灵交流只在有条目时独立展示，不伪装成日记原文；按纯文本显示',()=>{
+  const view={date,today}, empty={entries:[],recordings:[],warnings:[]};
+  assert.doesNotMatch(diaryDay(view,{...empty,canAddHeart:true}),/id="dj-heart-title"/);
+  assert.match(diaryDay(view,{...empty,canAddHeart:true}),/data-dj="heart-add"/);
+  assert.doesNotMatch(diaryDay(view,empty),/data-dj="heart-add"/);
+  const body='<img src=x>\n合成内容';
+  const html=diaryDay(view,{...empty,heart:[{title:'<标题>',text:body},{title:'',text:'第二条'}]});
+  assert.match(html,/<section class="dj-heart" aria-labelledby="dj-heart-title">/);
+  assert.match(html,/&lt;标题&gt;[\s\S]+&lt;img src=x&gt;\n合成内容[\s\S]+第二条/);
+  assert.equal(html.split('class="dj-heart-entry"').length-1,2);
+  assert.doesNotMatch(html,/<img|这天还没有日记/);
+});

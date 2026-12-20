@@ -23,6 +23,7 @@ import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, rea
   waiting, watchShown} from './diary-meta.mjs';
 import {diaryDay, diaryList, diarySearch, audioTime, daySegments, metaLine, monthLabel, orderButton, pickerSheet} from './pages/diary.mjs';
 import {openWeekly,moveVoice,onWeeklyChange,readWeeklies,weeklyBetween} from './diary-weekly.mjs';
+import {readHeart,readHeartDates,openHeartEditor} from './diary-heart.mjs';
 export {diaryShell} from './pages/diary.mjs';
 
 let current, pendingDay;
@@ -35,6 +36,55 @@ function active(view) {
 const draftOwner = () => diaryDraftOwner(state.me,getOfflineRuntime()?.state);
 function sameOwner(view) {
   return view.owner && state.diaryPage && view.epoch === runtime.sessionEpoch && view.owner === draftOwner();
+}
+const canReadHeart = view => sameOwner(view) && state.me?.login && !state.me.offlineIdentity;
+const canAddHeart = view => canReadHeart(view) && validDailyNotesDate(view.date) && view.date <= view.today;
+const heartDates = view => canReadHeart(view) ? view.heartDates : [];
+function readHeartPart(view,signal) {
+  if (!canReadHeart(view) || !signal || signal.aborted) return;
+  const version = view.heartVersion;
+  const current = () => active(view) && !signal.aborted && canReadHeart(view) && version === view.heartVersion;
+  if (view.mode === 'list') {
+    void readHeartDates(signal).then(({dates}) => {
+      if (!current()) return;
+      view.heartDates = dates;
+      redraw(view);
+      if (view.calendar) renderCalendar(view);
+    }).catch(() => {});
+  } else if (view.mode === 'day' && canAddHeart(view)) {
+    const {date} = view;
+    void readHeart(date,signal).then(({items}) => {
+      if (!current() || view.date !== date) return;
+      view.heartDay = {date,items};
+      view.heartFailure = '';
+      redraw(view);
+    }).catch(() => {
+      if (!current() || view.date !== date) return;
+      view.heartFailure = date;
+      redraw(view);
+    });
+  }
+}
+function addHeart(view) {
+  if (view.mode !== 'day' || !canAddHeart(view)) return;
+  const {date, epoch} = view;
+  const same = () => active(view) && canReadHeart(view) && epoch === runtime.sessionEpoch;
+  view.heartEditor = openHeartEditor({
+    date,active:same,pending:view.heartAttempts.get(date),
+    keep:attempt => attempt ? view.heartAttempts.set(date,attempt) : view.heartAttempts.delete(date),
+    accept:entry => {
+      ++view.heartVersion;
+      if (!view.heartDates.includes(date)) view.heartDates.push(date);
+      if (view.mode === 'day' && view.date === date) {
+        const items = view.heartDay?.date === date ? view.heartDay.items : [];
+        view.heartDay = {date,items:[...items.filter(row => row.id !== entry.id),entry]};
+        view.heartFailure = '';
+      }
+      redraw(view);
+      readHeartPart(view,view.request?.signal);
+      toast('已添加到 '+date);
+    }
+  });
 }
 function pastDraft(view,date) {
   if (!active(view) || !sameOwner(view) || view.mode !== 'day' || view.date !== date ||
@@ -69,12 +119,17 @@ function tools(view) {
 }
 const allDated = () => currentBook() ? currentBook().rows.filter(row => row.date) : [];
 // 「全部」一页一页往下翻：日记和只有录音、还没有日记的那几天（{date, voiceOnly:true}）合在一起排、一起分页、一起算总数。
-const djAllPage = view => ordered(withVoiceOnlyDays(allDated().filter(row => row.date !== view.today), view.today), view.order);
+function djAllPage(view) {
+  const rows = withVoiceOnlyDays(allDated().filter(row => row.date !== view.today), view.today);
+  const have = new Set(rows.map(row => row.date));
+  for (const date of heartDates(view)) if (date < view.today && !have.has(date)) rows.push({date,heartOnly:true});
+  return ordered(rows.sort(byDate),view.order);
+}
 // 这一页要用到正文的是哪几篇。
 function shownRows(view) {
   if (view.mode === 'list') {
     if (view.month === 'none') return undatedRows().slice(0,view.limit);
-    if (view.month === 'all') return djAllPage(view).slice(0,view.limit).filter(row => !row.voiceOnly);
+    if (view.month === 'all') return djAllPage(view).slice(0,view.limit).filter(row => !row.voiceOnly && !row.heartOnly);
     return rowsOfMonth(view.month).filter(row => row.date !== view.today);
   }
   if (view.mode !== 'day') return [];
@@ -130,6 +185,9 @@ function listItems(view, row) {
   const voiceOnly = view.month === 'all' ? djAllPage(view).slice(0,view.limit).filter(row => row.voiceOnly).map(row => row.date) :
     voiceDayList().filter(inside);
   for (const date of voiceOnly) if (!days.has(date)) days.set(date, {date, id:'', title:'', score:null, preview:''});
+  const hearts = view.month === 'all' ? djAllPage(view).slice(0,view.limit).filter(row => row.heartOnly).map(row => row.date) :
+    heartDates(view).filter(inside);
+  for (const date of hearts) if (!days.has(date)) days.set(date, {date, id:'', title:'心灵交流', score:null, preview:''});
   const items = [...days.values()].map(item => ({...item, title:knownTitle(item.date) ?? item.title, score:knownScore(item.date) ?? item.score ?? null,
     wait:waiting(item.date), voice:heard.has(item.date) || hasVoiceDay(item.date)}));
   // 周总结排在前面再按日期排：同一天时它在周日那条的上面（旧的在上时倒过来，在周日下面）。
@@ -183,7 +241,7 @@ function composeView(view) {
     const shown = all ? Math.min(view.limit, all) : shownRows(view).length, total = undated ? undatedRows().length : all || shown;
     const todays = rowsOfDay(view.today).map(row);
     const today = {date:view.today, meta:dayMeta(view.today, todays), preview:voicePreview(view.extra) || (todays[0] ? previewOf(todays[0]) : ''),
-      line:todayLine(view.extra)};
+      line:heartDates(view).includes(view.today) && !view.extra?.recordings?.length ? '心灵交流' : todayLine(view.extra)};
     // 搜索时「今天刚说的」也能找到，用的就是这一份。
     if (view.extra) view.todayData = {entries:[], recordings:view.extra.recordings || [], input:view.extra.input, meta:today.meta};
     return {month:view.month, items, today, warnings, pending:archiveAllowed() && !currentBook(), next:total > shown ? shown : null};
@@ -202,7 +260,9 @@ function composeView(view) {
   const entries = (view.date ? rowsOfDay(view.date) : shownRows(view)).map(row);
   const meta = view.date ? dayMeta(view.date, entries) : null;
   const data = {entries, recordings, input, warnings, meta, pending:Boolean(view.date) && (!view.extra || Boolean(view.extra.reading)),
-    hasDraft:Boolean(pastDraft(view,view.date))};
+    hasDraft:Boolean(pastDraft(view,view.date)),canAddHeart:canAddHeart(view),
+    heart:canReadHeart(view) && view.heartDay?.date === view.date ? view.heartDay.items : [],
+    heartUnavailable:canAddHeart(view) && view.heartFailure === view.date};
   data.parts = daySegments(data, now);
   data.dayMenu = Boolean(entries.length || data.hasDraft || view.date);
   if (now) view.todayData = data;
@@ -377,6 +437,7 @@ function readMetaPart(view,signal,force) {
   return Promise.all(jobs.map(job => job.catch(() => {})));
 }
 async function readView(view,signal,{append,force}) {
+  readHeartPart(view,signal);
   await Promise.all([openBook(), restoreMeta(), view.mode === 'list' ? openVoiceDays().catch(() => {}) : null]);
   if (signal.aborted) return;
   if (view.mode === 'search') await readSearch(view,signal,append);
@@ -485,6 +546,7 @@ export function diarySessionReady() {
   claimView(current);
   // 换了人，分数和小标题要按新身份重读。
   if (current.mode !== 'search') void readMetaPart(current,current.request?.signal);
+  readHeartPart(current,current.request?.signal);
   drawView(current);
 }
 function watchPress(view) {
@@ -577,7 +639,8 @@ export function mountDiary(signal) {
   current?.request?.abort();
   const root = $('#diary'), today = dailyNotesToday();
   const view = {root, signal, field:$('.dj-tools input',root), results:$('.dj-results',root), today, month:today.slice(0,7), mode:'list',
-    epoch:runtime.sessionEpoch, order:savedOrder(diaryOrderKey), opened:new Set()};
+    epoch:runtime.sessionEpoch, order:savedOrder(diaryOrderKey), opened:new Set(),
+    heartDates:[], heartVersion:0, heartAttempts:new Map()};
   current = view;
   claimView(view);
   watchPress(view);
@@ -587,6 +650,10 @@ export function mountDiary(signal) {
   signal.addEventListener('abort', () => {
     stopMeta();
     stopWeekly();
+    if (view.heartEditor?.isConnected) closeModal();
+    view.heartAttempts.clear();
+    view.heartDay = null;
+    view.heartDates = [];
     // 开着年月滚轮就离开：别把整个网站的滚动锁住，也别再取那一年的正文。
     document.body.classList.remove('dj-picking');
     view.warm = null;
@@ -689,7 +756,7 @@ function markWheel(wheel) {
 function renderCalendar(view) {
   const c = view.calendar, sheet = $('.dj-sheet',view.root);
   c.book = currentBook();
-  sheet.innerHTML = calendarGrid(c.book?.rows,c.month,c.year,view.today,view.jump);
+  sheet.innerHTML = calendarGrid(c.book?.rows,c.month,c.year,view.today,view.jump,{heartDates:heartDates(view),canOpenEmpty:canReadHeart(view)});
   sheet.hidden = false;
   document.body.classList.add('dj-picking');
   const buttons = [...sheet.querySelectorAll('button')];
@@ -709,6 +776,7 @@ function calendarAction(view,value) {
   } else if (value && validDailyNotesDate(value)) {
     closePicker(view);
     view.month = value.slice(0,7);
+    if (canReadHeart(view) && !rowsOfDay(value).length && value !== view.today && !hasVoiceDay(value)) return showDay(view,value);
     view.jump = value;
     view.jumped = false;
     return showList(view);
@@ -873,6 +941,8 @@ async function diaryAction(view,target,event) {
   }
   if (dj === 'seg') return segmentMenu(view, Number(target.dataset.seg));
   if (dj === 'daymenu') return dayMenu(view);
+  if (dj === 'heart-add') return addHeart(view);
+  if (dj === 'heart-retry') return readHeartPart(view,view.request?.signal);
   if (['title','score','setscore'].includes(dj)) return metaAction(view, dj, date, value);
   if (dj === 'more' && (view.mode === 'list' || !view.found)) {
     view.limit += PAGE;
