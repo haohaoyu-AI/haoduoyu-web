@@ -150,20 +150,34 @@ function bridgeExtras(workspace, updateTodo) {
     },
   };
 }
-export function installDesktopBridge(page) {
-  if (page !== page.top || page.location.origin !== 'https://haoduoyu.xyz' || page.__haoduoyuDesktopVersion !== 1 ||
-      typeof page.chrome?.webview?.postMessage !== 'function') return;
-  const snapshot = installDraftCapture(page);
+function installHostEvents(page) {
   const settings = () => {
     const button = page.document?.querySelector?.('[data-rl-action="desktop-settings"]');
     if (button) button.hidden = page.__haoduoyuRecordingSettings !== true;
   };
+  settings();
   page.addEventListener?.('haoduoyu-app-ready', settings);
   page.addEventListener?.('focus', settings);
   page.chrome.webview.addEventListener?.('message', event => {
-    if (event.data === 'focus-changed') void refreshFocus();
+    if (event.data === 'focus-changed') void refreshFocus(true);
     if (event.data === 'recording-settings-ready') settings();
   });
+}
+export function installDesktopBridge(page) {
+  if (page !== page.top || page.location.origin !== 'https://haoduoyu.xyz' || page.haoduoyuDesktop) return;
+  if (page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== 'function') {
+    const retry = () => {
+      if (page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== 'function') return;
+      page.removeEventListener?.('haoduoyu-app-ready',retry);
+      page.removeEventListener?.('focus',retry);
+      installDesktopBridge(page);
+    };
+    page.addEventListener?.('haoduoyu-app-ready',retry);
+    page.addEventListener?.('focus',retry);
+    return;
+  }
+  const snapshot = installDraftCapture(page);
+  installHostEvents(page);
   let changedTimer;
   function changed() {
     if (changedTimer) return;
