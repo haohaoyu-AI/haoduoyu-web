@@ -7,6 +7,8 @@ import worker from '../dist/server/index.js';
 import {fixture,USERNAME,PASSWORD} from './harness.mjs';
 import {digest} from '../src/security.mjs';
 import {beijingDay,shift} from '../src/lib/time.mjs';
+import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
+import {verifyRestoredInventory,createSourceInventory} from '../scripts/migration-inventory.mjs';
 import {voiceKey} from '../shared/diary-voice.mjs';
 
 const said=word=>('今天去了'+word+'，走了很久，想起很多以前的事情。').repeat(40);
@@ -487,4 +489,82 @@ test('Muse 的回调地址：能注册、同意页写的是 Muse、走完授权�
   // 走 connect() 那条整路也一样，主人起的名字照用。
   const named=await app.connect('我的 Muse',app.env,muse);
   assert.equal(named.name,'我的 Muse');assert.ok(named.permissions.includes('life:-'));
+});
+
+test('心灵交流：主人和生活助理按天增量写入，重试幂等，公开态、旧连接和其他用户不读取',async t=>{
+  const app=await setup(t),date=beijingDay(Date.now()),history=shift(date,-9),prior=shift(date,-10);
+  const key=await app.connect('合成测试'),route='/assistant/heart-dialogue',api='/api/v1'+route;
+  const item={date,title:'合成标题',text:'合成正文\n第二段。',save_id:randomUUID()};
+  const csrf={Origin:app.origin,'X-Public-Business':'1'};
+  const fetchAsOwner=(path,options={})=>app.call(path,{cookie:app.cookie,...options});
+  assert.equal((await app.call(api+'?date='+date)).status,401);
+  assert.equal((await app.call(api+'?date='+date,{cookie:app.cookie,settings:{...app.env,LOGIN_REQUIRED:'0'}})).status,403);
+  assert.equal((await fetchAsOwner(api,{method:'POST',body:item})).status,403);
+  assert.equal((await fetchAsOwner(api,{method:'POST',body:item,headers:{...csrf,'X-Diary-Owner':'malformed'}})).status,403);
+  assert.deepEqual((await fetchAsOwner(api+'?date='+date)).data,{date,items:[]});
+
+  const created=await fetchAsOwner(api,{method:'POST',body:item,headers:csrf});
+  assert.equal(created.status,201,created.text);
+  assert.equal(created.headers.get('cache-control'),'private, no-store');
+  assert.equal(created.data.id,item.save_id);
+  assert.equal(created.data.text,item.text);
+  const replay=await fetchAsOwner(api,{method:'POST',body:item,headers:csrf});
+  assert.equal(replay.status,200);assert.deepEqual(replay.data,created.data);
+  const conflict=await fetchAsOwner(api,{method:'POST',body:{...item,text:'另一个文本'},headers:csrf});
+  assert.equal(conflict.status,409);
+  const future=await fetchAsOwner(api,{method:'POST',body:{...item,date:shift(date,1)},headers:csrf});
+  assert.equal(future.status,400);
+
+  const next={...item,title:'同一天的第二条',save_id:randomUUID()};
+  const named=await app.tool(key.token,'add_heart_dialogue',next);
+  assert.equal(named.id,next.save_id,JSON.stringify(named));
+  const again=await app.tool(key.token,'api_request',{method:'POST',path:route,body:next});
+  assert.deepEqual(again,named);
+  const older={date:history,text:'只属于历史日期的合成内容',save_id:randomUUID()};
+  assert.equal((await app.tool(key.token,'api_request',{method:'POST',path:route,body:older})).date,history);
+  const read=await app.tool(key.token,'api_request',{method:'GET',path:route+'?date='+date});
+  assert.deepEqual(new Set(read.items.map(row=>row.id)),new Set([item.save_id,next.save_id]));
+  assert.deepEqual((await app.tool(key.token,'list_heart_dialogue',{date:history})).items.map(row=>row.text),[older.text]);
+  assert.deepEqual((await app.tool(key.token,'list_heart_dialogue',{date:prior})).items,[]);
+  assert.deepEqual((await fetchAsOwner(api+'?index=1')).data,{dates:[date,history]});
+  assert.match((await app.tool(key.token,'api_request',{method:'GET',path:route+'?index=1'})).error,/日记页面/);
+  assert.doesNotMatch(JSON.stringify(await app.tool(key.token,'read_diary_day',{date})),/合成正文/);
+  assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_drive_archive').first()).n,0);
+
+  // No other owner can use this connection, and legacy tokens lacking the life marker
+  // remain usable for their established tools but cannot access this private stream.
+  const other=randomUUID(),token=randomBytes(32).toString('hex');
+  await app.db.prepare("INSERT INTO matrix_users(id,username,password_hash,created_at) VALUES(?,?,'unused',?)")
+    .bind(other,'other-heart-owner',new Date().toISOString()).run();
+  await app.db.prepare('INSERT INTO matrix_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
+    .bind(digest(token),other,new Date(Date.now()+600000).toISOString()).run();
+  await app.db.prepare('INSERT INTO matrix_heart_dialogue(user_id,id,date,title,text,created_at) VALUES(?,?,?,?,?,?)')
+    .bind(other,randomUUID(),date,'其他账号','不可读',new Date().toISOString()).run();
+  assert.equal((await app.call(api+'?date='+date,{cookie:'matrix_session='+token})).status,401);
+  assert.doesNotMatch(JSON.stringify((await fetchAsOwner(api+'?date='+date)).data),/不可读/);
+  assert.match((await app.tool(key.token,'list_heart_dialogue',{date},{...app.env,DAILY_NOTES_OWNER_ID:other})).error,/站主/);
+
+  await app.db.prepare('UPDATE matrix_api_keys SET permissions_json=? WHERE id=?').bind(JSON.stringify(['mcp','owner:'+app.owner]),key.id).run();
+  const legacyTools=await app.rpc(key.token,'tools/list',{});
+  assert.ok(!legacyTools.json.result.tools.some(tool=>tool.name.endsWith('_heart_dialogue')));
+  assert.match((await app.tool(key.token,'api_request',{method:'GET',path:route+'?date='+date})).error,/归属|权限/);
+  assert.match((await app.tool(key.token,'add_heart_dialogue',next)).error,/归属|权限/);
+});
+
+test('心灵交流进入独立的私有备份，恢复保留内容和幂等编号',async t=>{
+  const source=await setup(t),target=await fixture(t,{bootstrap:false}),date=beijingDay(Date.now());
+  const path='/api/v1/assistant/heart-dialogue',body={date,title:'备份合成标题',text:'只为测试准备的正文',save_id:randomUUID()};
+  const made=await source.call(path,{cookie:source.cookie,method:'POST',body,headers:{Origin:source.origin,'X-Public-Business':'1'}});
+  assert.equal(made.status,201,made.text);
+  assert.equal((await source.call('/api/v1/backup')).status,401);
+  const http=await source.call('/api/v1/backup',{cookie:source.cookie});
+  assert.equal(http.status,200,http.text);
+  assert.equal(http.data.data.format,'haoduoyu-matrix-d1-v24');
+  assert.equal(http.data.data.tables.heart_dialogue[0].id,body.save_id);
+  const backup=await exportBackup(source.db);
+  const inventory=await createSourceInventory(source.db);
+  await restoreIntoEmptyDatabase(target.db,backup,{allowEmptyRestore:true});
+  await verifyRestoredInventory(target.db,backup,inventory);
+  const restored=await target.db.prepare('SELECT id,date,title,text,created_at FROM matrix_heart_dialogue WHERE user_id=?').bind(source.owner).first();
+  assert.deepEqual(restored,made.data);
 });

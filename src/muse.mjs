@@ -27,10 +27,10 @@ const methods=new Map([
 // 已登录模式下，MCP 的新旧连接共用业务权限。独立服务钥匙仍只走上面的 methods。
 // 删除站内录音只能移到最近删除，不开放永久清除、改写转写、原声文件或 Drive 删除。
 const life=new Map([
-  ['GET',['assistant/me','assistant/week','assistant/days','assistant/weekly','assistant/voice-summaries',
+  ['GET',['assistant/me','assistant/week','assistant/days','assistant/heart-dialogue','assistant/weekly','assistant/voice-summaries',
     'diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','diary-inputs/[0-9]{4}-[0-9]{2}-[0-9]{2}','daily-scores',
     'drive-archive/diaries(?:/[A-Za-z0-9_-]+)?','drive-archive/recordings(?:/[A-Za-z0-9_-]+)?','recordings(?:/:id)?','ai-reports'].map(path)],
-  ['POST',['recordings/:id/restore','assistant/weekly','assistant/recording-date','assistant/voice-summaries','assistant/diary-additions','assistant/diary-delivery','note-entries/:id/move'].map(path)],
+  ['POST',['recordings/:id/restore','assistant/heart-dialogue','assistant/weekly','assistant/recording-date','assistant/voice-summaries','assistant/diary-additions','assistant/diary-delivery','note-entries/:id/move'].map(path)],
   ['PUT',['diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','ai-reports/:id'].map(path)],
   ['PATCH',['recordings/:id','ai-reports/:id'].map(path)],
   ['DELETE',['recordings/:id','ai-reports/:id',review+'/:id','review/playbooks/:id',
@@ -52,7 +52,7 @@ export function lifeRequest(url,init,env,key,userId,binding) {
   const request=new Request(url,init),route=new URL(url).pathname.slice('/api/v1'.length);
   if(closed(request,route,env,lifeRoute(request.method,route)))throw fail(403,'FORBIDDEN','这个接口不对生活助理开放');
   grants.set(request,Object.freeze({userId,expires:0,binding,id:key.id,name:key.name,permissions:key.permissionsJson,
-    method:request.method,route,mcp:true}));
+    method:request.method,route,mcp:true,lifeScope:key.permissions[2]?.startsWith('life:')===true}));
   return request;
 }
 export function museRequest(request,route,env,key,info) {
