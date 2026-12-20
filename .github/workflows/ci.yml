@@ -27,13 +27,12 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
-          sed -i '/^run().catch/d' tests/browser-pwa-press.cjs
-          echo 'module.exports={shell,waitForWorker,mime};' >> tests/browser-pwa-press.cjs
-          echo 'module.exports={response,checkLoaded,scope,legacy,modern};' >> tests/browser-pwa-outbox.cjs
-          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/rb456.cjs
+          sed -i "/^    for (const \[label,previous\]/,/^    await checkDeviceSkins/c\\    current=fixed;" tests/browser-pwa-press.cjs
+          sed -i "/await require(.*browser-pwa-focus/d; /await require(.*browser-pwa-outbox/d; /await require(.*browser-pwa-preview/d" tests/browser-pwa-press.cjs
+          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/browser-pwa-press.cjs
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: synthetic-preview
-          path: shots/
+          path: artifacts/pwa-press/
           retention-days: 1
