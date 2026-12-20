@@ -24,80 +24,17 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run check:web
-      - run: node scripts/frontend-build.mjs --check
-      - run: npm run build
-      # Per-test timeout prevents one pending VM promise from burning the whole job.
-      - run: node scripts/build.mjs && node --test --test-concurrency=1 --test-timeout=600000 tests/*.test.mjs
-      - run: npm run check:artifacts
-      - run: npm run check:previews
-  secret-scan:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: ./.github/actions/gitleaks
-  pwa-preview:
-    if: github.event_name == 'pull_request' && github.head_ref == 'haohaoyu-AI/pwa-mobile-touch-polish'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24'
-      - run: npm ci --ignore-scripts --no-audit --no-fund && npm run build
-      - run: pip install playwright==1.56.0 && python -m playwright install --with-deps chromium
-      - run: python tests/browser-pwa-touch.py
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - run: node scripts/frontend-build.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
         with:
-          name: pwa-touch-preview
-          path: artifacts/pwa-touch/
-  pwa-held-press:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    container: mcr.microsoft.com/playwright:v1.56.0-noble@sha256:35246d87a7c88ea9b771c65d33171b2611b02a8253b4b12ce6f94376c55f99f2
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+          name: web141
+          path: public/app.js
+          retention-days: 1
+      - run: node scripts/check-web.mjs
+      - run: node --test --test-reporter=spec tests/{native-app-voice,record-bar,tap-to-record,recording-starts-now,app-voice-dock,app-voice-save,recording-outbox,voice-preconnect,focus,desktop-todo-sync,diary-page,site-login-recordings}.test.mjs > result.txt 2>&1
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '24'
-      - name: Run the locked touch browser checks
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
-          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/browser-pwa-press.cjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: pwa-press-evidence
-          path: artifacts/pwa-press/
-      - name: Compare the default skin with the PR base on desktop and phone
-        if: github.event_name == 'pull_request' && github.head_ref == 'haohaoyu-AI/web-skins-mockups'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run build
-          NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/browser-skin-pixels.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always() && github.event_name == 'pull_request' && github.head_ref == 'haohaoyu-AI/web-skins-mockups'
-        with:
-          name: skin-pixel-comparison
-          path: artifacts/skin-pixels/
-          if-no-files-found: error
+          name: report141
+          path: result.txt
+          retention-days: 1

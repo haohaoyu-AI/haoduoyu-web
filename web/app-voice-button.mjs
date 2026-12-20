@@ -106,7 +106,8 @@ let voiceButtonOnScreen = true;
 let voiceButtonEl = null, voiceRow = null, voicePanel = null, voiceTypePending = false, voiceTypeTimer = 0, voiceUpAt = 0;
 
 export function appVoiceAvailable() {
-  return typeof window !== 'undefined' && typeof window.HaoduoyuApp?.version === 'string';
+  return typeof window !== 'undefined' && (typeof window.HaoduoyuApp?.version === 'string' ||
+    Boolean(window.MediaRecorder && window.navigator?.mediaDevices?.getUserMedia));
 }
 
 /** App 5.2.5 and later: it can record by itself and hands back recordings it still holds, until the page confirms them. */
@@ -115,7 +116,7 @@ function nativeBridge() {
 }
 
 function hasNativeRecording() {
-  return NATIVE_RECORDING_ENABLED && nativeBridge();
+  return (NATIVE_RECORDING_ENABLED || Array.isArray(window.__haoduoyuTextPending)) && nativeBridge();
 }
 
 function voicePreconnectOn() {
@@ -237,7 +238,7 @@ function voiceInBar() {
   return Boolean(voiceButtonEl?.parentNode?.classList?.contains?.('record-bar-say'));
 }
 function voiceIdleLabel() {
-  return voiceInBar() ? '按住说话，轻点打字' : '按住说话，或点一下开始录音、再点一下保存，存进碎碎念';
+  return '按住说话，轻点打字';
 }
 /** 底部那一条上按钮里的那行字。编辑框那一行里的话筒不显示字。 */
 function voicePaintLabel(button, s) {
@@ -306,7 +307,7 @@ function voiceTypeNow() {
  *  手指长按后浏览器补发的那一下点击 detail 也是 0，它紧跟在抬手后面，不能当成键盘触发，否则按住说完又弹出编辑框。 */
 function voiceOnClick(event) {
   if (voiceTypePending) voiceOpenComposer();
-  else if (!event.detail && voiceInBar() && Date.now() - voiceUpAt > VOICE_FINGER_CLICK_MS) voiceTypeNow();
+  else if (!event.detail && Date.now() - voiceUpAt > VOICE_FINGER_CLICK_MS) voiceTypeNow();
 }
 
 /** The single hint line. A failed live connection names its reason code so a screenshot is enough to diagnose it. */
@@ -908,7 +909,9 @@ function voiceWaitChannel(channel, signal, waitMs = LIVE_CONNECT_MS) {
 
 function sendNativeRecord(id, action, stream = false) {
   const detail = { type: 'native-record', action, id };
-  if (action === 'start') detail.maxMs = VOICE_TAP_MAX_MS;
+  // 2026-12-20 三端共用约定：按住说话只要文字（textOnly）。App 那份临时原声等这页确认文字存好（ack）才清；
+  // 没存成的留在 App 里，人点「重试」时先发同一个编号的 retry，再照原来的路转字、保存。旧版 App 不认识的字段和动作会忽略。
+  if (action === 'start') { detail.maxMs = VOICE_TAP_MAX_MS; detail.textOnly = true; }
   if (stream) detail.stream = true;
   window.dispatchEvent(new CustomEvent('haoduoyu:native-record', { detail }));
 }
@@ -1021,23 +1024,20 @@ function transcriptionHint(duration) {
   return Number.isFinite(duration) && duration <= SHORT_RECORDING_MS ? '说完一两秒后出字' : '录音较长，转文字要稍等一会儿';
 }
 
-/**
- * Done with a recording that will not become a note: it was empty, or the person closed its card (2026-12-08, Claude).
- * The audio goes; a small receipt stays, as for a saved one, so an App replay of it is only confirmed. The App deletes
- * its own copy on the ack and stops handing it back.
- */
-function dismissNative(id, owner) {
-  nativeFailures.delete(id);
-  recovering.delete(id);
-  recordings.delete(id);
-  void nativeRecordStorage('put', { id, owner, dismissed: true }).catch(() => {});
-  sendNativeRecord(id, 'ack');
+// 关闭只收起提示。持久化副本留到文字保存成功，旧版 dismissed 也不能冒充保存回执。
+const hiddenNative = new Set();
+function retryNative(row) {
+  if (row.owner !== voiceOwner() || nativeBusy.has(row.id) || row.requesting) return;
+  if (!row.remote) { void processNative(row.id); return; }
+  row.requesting = true;
+  sendNativeRecord(row.id, 'retry');
+  setTimeout(() => { row.requesting = false; }, 5000);
 }
 
 function paintNativeUploads() {
   const owner = voiceOwner();
   // Recordings the App hands back by itself are retried out of sight; only a real problem shows their card.
-  const rows = [...recordings.values()].filter(row => row.owner === owner && (row.awaitingAudio || row.blob)
+  const rows = [...recordings.values()].filter(row => row.owner === owner && !hiddenNative.has(row.id) && (row.awaitingAudio || row.blob || row.remote)
     && (!recovering.has(row.id) || nativeFailures.has(row.id)));
   const failed = rows.find(row => nativeFailures.has(row.id));
   let panel = document.getElementById('app-voice-uploads');
@@ -1064,11 +1064,10 @@ function paintNativeUploads() {
   if (message) panel.append(voiceEl('p', 'app-voice-state', message));
   const retry = voiceEl('button', 'btn primary app-voice-retry', '点这里重试');
   retry.type = 'button';
-  retry.onclick = () => void processNative(failed.id);
-  // 2026-12-08: every card can be closed. 关闭 lets this recording go for good, on the page and in the App.
+  retry.onclick = () => retryNative(failed);
   const close = voiceEl('button', 'btn text app-voice-dismiss', '关闭');
   close.type = 'button';
-  close.onclick = () => { dismissNative(failed.id, failed.owner); paintNativeUploads(); };
+  close.onclick = () => { hiddenNative.add(failed.id); paintNativeUploads(); };
   panel.append(retry, close);
 }
 
@@ -1078,11 +1077,6 @@ async function persistNative(row) {
   await nativeRecordStorage('put', row).catch(() => {});
 }
 
-// A recording arrives fresh (the person just let go on this page) or recovered: at start, on return to the App, or
-// when the App hands back one it still holds. 2026-12-08 (Claude): one that is empty (no bytes, or transcribed as
-// nothing) is let go at once, with a toast only when fresh, so 「没有听清录音内容。」 can no longer come back on every
-// start. Network or server trouble keeps the recording; its card offers 点这里重试 and 关闭.
-// Answers 'saved' or 'cleared' when the recording is done with.
 async function processNative(id, event, liveText, recover = false) {
   if (nativeBusy.has(id)) return;
   nativeBusy.add(id);
@@ -1090,9 +1084,11 @@ async function processNative(id, event, liveText, recover = false) {
   let row;
   try {
     row = recordings.get(id) || await nativeRecordStorage('get', id).catch(() => null);
-    if (!row) return;
+    if (!row || row.owner !== voiceOwner()) return;
     delete row.awaitingAudio;
-    if (row.saved || row.dismissed) { sendNativeRecord(id, 'ack'); return; }
+    delete row.requesting;
+    if (row.dismissed && !row.remote) return;
+    if (row.saved) { sendNativeRecord(id, 'ack'); return; }
     if (!row.blob && typeof event?.base64 === 'string') {
       const decoded = atob(event.base64), bytes = new Uint8Array(decoded.length);
       for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
@@ -1111,20 +1107,19 @@ async function processNative(id, event, liveText, recover = false) {
       const headers = await verifiedVoiceHeaders(row.owner, apiNetwork);
       const heard = row.blob.size ? await voiceUpload(row.blob, { ...headers, 'X-Audio-Duration-Ms': String(row.duration) }) : '';
       row.text = heard || row.draft || '';
-      if (!row.text) {
-        dismissNative(id, row.owner);
-        if (!recover) toast('没有听清，请再说一次。', true);
-        return 'cleared';
-      }
+      if (!row.text.trim()) { row.text = ''; throw new Error('没听清，原声暂存在本机，可以重试。'); }
       await persistNative(row);
     }
     if (document.hidden || row.owner !== voiceOwner()) return;
     if (!row.date) { row.date = dailyNotesToday(); await persistNative(row); }
     if (document.hidden || row.owner !== voiceOwner()) return;
     await verifiedVoiceHeaders(row.owner, apiNetwork);
+    if (!voiceCanSend(row.owner) || !row.text.trim()) return;
     await saveRecordedNote(row.id, row.text, row.date);
     await persistNative({ id, owner: row.owner, saved: true });
     recovering.delete(id);
+    nativeFailures.delete(id);
+    if (row.owner !== voiceOwner()) return;
     sendNativeRecord(id, 'ack');
     haptic();
     toast('已存进碎碎念');
@@ -1135,11 +1130,8 @@ async function processNative(id, event, liveText, recover = false) {
     if (row?.blob && !recordings.get(id)?.saved) {
       if (error.code === 'NOTES_TODAY_ONLY') { delete row.date; await persistNative(row); }
       nativeFailures.set(id, /[㐀-鿿]/u.test(error.message) ? error.message : '录音还在，可以稍后再试。');
-    } else if (row && !row.blob && recover) {
-      // The App handed back audio that cannot be read: nothing to keep.
-      dismissNative(id, row.owner);
-      return 'cleared';
-    } else if (!row?.blob) toast('录音读取失败，请返回 App 再试一次。', true);
+    } else if (row?.remote) nativeFailures.set(id, '录音读取失败，原声暂存在本机。');
+    else if (!row?.blob) toast('录音读取失败，请返回 App 再试一次。', true);
   } finally {
     nativeBusy.delete(id);
     paintNativeUploads();
@@ -1152,11 +1144,25 @@ async function resumeNative() {
   const stored = await nativeRecordStorage('list', owner).catch(() => []);
   if (owner !== voiceOwner()) return;
   for (const row of stored) if (row.blob && !recordings.has(row.id)) recordings.set(row.id, row);
-  let cleared = 0;
-  for (const row of [...recordings.values()]) {
-    if (row.owner === owner && row.blob && await processNative(row.id, undefined, undefined, true) === 'cleared') cleared++;
+  const pending = new Set(Array.isArray(window.__haoduoyuTextPending) ? window.__haoduoyuTextPending : []);
+  const disk = new Map(stored.map(row => [row.id,row]));
+  for (const id of pending) {
+    if (typeof id !== 'string' || !id || nativeBusy.has(id) || voiceSession?.nativeId === id) continue;
+    const old = recordings.get(id) || disk.get(id);
+    if (old && (old.owner !== owner || old.awaitingAudio)) continue;
+    if (old?.saved) { sendNativeRecord(id,'ack'); continue; }
+    recordings.set(id, {...old, id, owner, remote:true});
+    nativeFailures.set(id,'有一段碎碎念还没存好，原声暂存在本机。');
   }
-  if (cleared) console.info(`[好多鱼录音] 自动清理了 ${cleared} 段没有内容的旧录音`);
+  for (const row of [...recordings.values()]) {
+    if (row.owner !== owner || nativeBusy.has(row.id)) continue;
+    if (row.remote) {
+      if (!pending.has(row.id) && !row.blob) { recordings.delete(row.id); nativeFailures.delete(row.id); }
+      continue;
+    }
+    if (row.blob && !row.textOnly) await processNative(row.id, undefined, undefined, true);
+    else if (row.blob) nativeFailures.set(row.id,'原声暂存在本机，可以重试。');
+  }
   paintNativeUploads();
 }
 
@@ -1180,9 +1186,7 @@ async function onNativeRecord(event) {
     // Anything but the recording this page just ended is the App handing back one it still holds.
     const fresh = Boolean(s || recordings.get(event.id)?.awaitingAudio);
     if (s) { s.done = true; nativeRelease(s); }
-    const result = await processNative(event.id, event, active && finishNativeLive(active, event), !fresh);
-    if (result === 'cleared' && !fresh) console.info('[好多鱼录音] 自动清理了 App 交回的 1 段没有内容的旧录音');
-    return result;
+    return processNative(event.id, event, active && finishNativeLive(active, event), !fresh);
   }
   if (event.event === 'started' && s && !s.recordingAt) {
     clearTimeout(s.limit);
@@ -1216,12 +1220,12 @@ async function voiceStart(event) {
   const s = voiceCreateSession(); voiceSession = s;
   s.pointerY = event.clientY; s.pointerId = event.pointerId;
   // 底部那一条上是按满了才走到这里：时间从手指按下算起，计时记录里的「按下几秒」才是人等的那么久。
-  if (event.pressedAt) s.startedAt = event.pressedAt;
+  if (event.pressedAt) s.startedAt = s.pressedAt = event.pressedAt;
   if (native) {
     s.nativeId = crypto.randomUUID();
     window.__haoduoyuNativeRecord = onNativeRecord;
     voicePaint();
-    const row = { id: s.nativeId, owner: voiceOwner() };
+    const row = { id: s.nativeId, owner: voiceOwner(), textOnly:true, remote:Array.isArray(window.__haoduoyuTextPending) };
     void persistNative(row);
     s.limit = setTimeout(() => cancelNative(s, '麦克风还没准备好，请再按一次。'), 2000);
     s.streamRequested = window.HaoduoyuApp.nativeRecordStream === true;
@@ -1452,8 +1456,8 @@ async function voiceHoldAudio(s, endedAt, recorderStopped) {
 /** 没拿到文字时怎么处理留下的那份。返回真表示原声还在，稍后补传。 */
 async function voiceKeepWithoutText(s, held, failed) {
   if (!held?.id) return false;
-  // 按住说话听不清，仍和原来一样不留。点一下录的（可能很长）留着原声，可以回听和重试。
-  const keep = failed || s.tap;
+  // 没拿到文字时保留这次临时音频，供手动重试。
+  const keep = true;
   // 没转成文字（多半是断网）：面板里先选好的标签跟着这份原声一起留着，补传上去、字进了碎碎念再贴，不留给下一条。
   // 没听清的那种不会有字，标签留在面板上，接着再说一遍就行。
   const labels = failed ? s.panel?.labels?.() || [] : [];
@@ -1590,7 +1594,7 @@ async function voiceFinish(cancel) {
     voiceNoteTake(s, 'no-text');
     const kept = await voiceKeepWithoutText(s, await holding, true);
     voiceStopAll(s); voiceSession = null; voicePaint();
-    toast(kept ? '没转成文字。原声已留在这台设备上，联网后自动补传，到「录音」里看。' : error?.message || '语音识别失败，请稍后重试。', true);
+    toast(kept ? '没转成文字。原声先暂存在这台设备上，联网后自动重试，也可以到录音库里点「重试」。' : error?.message || '语音识别失败，请稍后重试。', true);
     voiceScheduleWarm();
     return;
   }
@@ -1599,7 +1603,7 @@ async function voiceFinish(cancel) {
   if (!text && s.identity === notesIdentityNow() && await voiceKeepWithoutText(s, held, false)) {
     voiceNoteTake(s, 'no-speech');
     voiceSession = null; voicePaint(); voiceScheduleWarm();
-    toast('没有听清。原声已留在「录音」里，可以回听。', true);
+    toast('没有听清。原声先暂存在这台设备上，可以到录音库里重试或删掉。', true);
     return;
   }
   await voiceSaveText(text, held);
@@ -1611,7 +1615,7 @@ async function voiceSaveText(text, held = null) {
     if (!active()) {
       // 登录没了、换了人：文字不存，原声已按开口时的身份留在这台设备上，放行补传（同一个人登录回来再传、再转字）。
       if (held?.id) await recordingLibraryHooks().releaseVoice(held.id, { noSpeech: false });
-      toast(held?.id ? '登录状态已变化。原声留在这台设备上，重新登录后自动补传。' : '登录状态已变化，本次录音未保存。', true);
+      toast(held?.id ? '登录状态已变化。原声先暂存在这台设备上，重新登录后自动重试。' : '登录状态已变化，本次录音未保存。', true);
       return;
     }
     if (!text) { voiceNoteTake(session, 'no-speech'); toast('没有听清，请再说一次。', true); return; }
@@ -1733,7 +1737,7 @@ function voiceOnUp(event) {
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   s.pcm?.resume();
   // 编辑框那一行里的话筒（电脑宽度的 App）点一下开录。底部那一条上能走到这里的都是按满了的，松手就是说完。
-  if (!voiceInBar() && voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) { voiceEnterTap(s); return; }
+  if (!s.pressedAt && !voiceInBar() && voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) { voiceEnterTap(s); return; }
   void voiceFinish(s.cancelling || event.type === 'pointercancel');
 }
 function voiceNearButton(event) {
@@ -1794,31 +1798,17 @@ function voiceOnPageShow() {
 export function mountAppVoiceButton() {
   if (voiceMounted || !appVoiceAvailable() || typeof document === 'undefined') return;
   voiceMounted = true;
-  // Kept while native recording is off: the App asks for this receiver every second while it still holds recordings,
-  // and hands each one over once it exists. Each is then saved, or let go when empty, and confirmed with an ack.
-  if (nativeBridge()) {
-    window.__haoduoyuNativeRecord = onNativeRecord;
-    window.addEventListener('haoduoyu:session-ready', resumeNative);
-    document.addEventListener('visibilitychange', resumeNative);
-    void resumeNative();
-  }
+  installNativeReceiver();
   const button = voiceEl('button', 'app-voice-button');
   button.id = 'app-voice-button'; button.type = 'button';
-  button.setAttribute('aria-label', '按住说话，或点一下开始录音、再点一下保存，存进碎碎念');
+  button.setAttribute('aria-label', voiceIdleLabel());
   button.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" '
     + 'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/>'
     + '<path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg><span class="app-voice-label">' + VOICE_BAR_IDLE + '</span>';
   button.addEventListener('pointerdown', event => {
     event.preventDefault();
-    if (voiceInBar()) {
-      try { button.setPointerCapture(event.pointerId); } catch {}
-      voiceBarDown(event);
-      return;
-    }
-    if (voiceSession?.tap && !voiceSession.done) { if (!voiceSession.nativeId) haptic(); void voiceFinish(false); return; }
     try { button.setPointerCapture(event.pointerId); } catch {}
-    if (state.recordingLibrary && !hasNativeRecording()) voiceArmLibraryPress(event);
-    void voiceStart(event);
+    voiceBarDown(event);
   });
   button.addEventListener('pointermove', voiceOnMove);
   button.addEventListener('pointerup', voiceOnUp);
@@ -1848,7 +1838,20 @@ export function mountAppVoiceButton() {
   voiceScheduleWarm();
 }
 
+let nativeReceiverReady = false;
+function installNativeReceiver() {
+  if (nativeReceiverReady || !nativeBridge()) return;
+  nativeReceiverReady = true;
+  window.__haoduoyuNativeRecord = onNativeRecord;
+  window.addEventListener('haoduoyu:session-ready', () => { hiddenNative.clear(); void resumeNative(); });
+  document.addEventListener('visibilitychange', resumeNative);
+  void resumeNative();
+}
 export function registerAppVoiceButton() {
+  window.addEventListener('haoduoyu-app-ready', installNativeReceiver);
+  window.addEventListener('haoduoyu:text-pending', () => {
+    if (nativeReceiverReady) void resumeNative(); else installNativeReceiver();
+  });
   mountAppVoiceButton();
   window.addEventListener('haoduoyu-app-ready', mountAppVoiceButton);
 }
