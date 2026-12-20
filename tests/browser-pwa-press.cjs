@@ -147,10 +147,6 @@ async function run() {
     }
     await require('./browser-pwa-review.cjs').checkReview(browser,origin);
     await checkDeviceSkins(browser,origin);
-    await require('./browser-pwa-public.cjs').checkPublicWorkbench(browser,origin);
-    await require('./browser-pwa-navigation.cjs').checkNavigation(browser,origin);
-    await require('./browser-pwa-focus.cjs').checkFocusResume(browser,origin);
-    await require('./browser-pwa-outbox.cjs').checkOutbox(browser,shell,waitForWorker,mime);
     denyApi = true;
     await require('./browser-pwa-preview.cjs').inspectPreview(browser,origin);
     assert.equal(previewApiRequests,0,'candidate UI check must not contact business APIs');

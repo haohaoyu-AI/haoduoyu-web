@@ -21,7 +21,7 @@ import { openFocusFromRoute } from "./focus-controller.mjs";
 import { handleFormSubmit } from "./forms.mjs";
 import {librarySelected, selectNotesView} from "./daily-notes-controller.mjs";
 import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from "./core/daily-notes-state.mjs";
-import {paintNavigation, registerNavigationPress, closeMediaNavigation, paintMobileBuildInfo} from "./ui/workbench.mjs";
+import {mobileItems, closeMediaNavigation, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {registerAppVoiceButton} from "./app-voice-button.mjs";
 import {installRecordingLibrary} from "./recording-hooks.mjs";
 import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
@@ -184,7 +184,7 @@ function registerEvents() {
   window.addEventListener("haoduoyu-app-ready", () => {
     paintMobileBuildInfo();
     const nav = $(".mobile-nav");
-    if (nav && !nav.querySelector(".nav-record")) paintNavigation(nav);
+    if (nav && !nav.querySelector(".nav-record")) nav.innerHTML = mobileItems();
   });
   installRecordingLibrary();
   registerAppVoiceButton();
@@ -193,7 +193,6 @@ function registerEvents() {
   startAutoSync();
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);
   document.addEventListener("click", handleClick);
-  registerNavigationPress();
   document.addEventListener("change", handleChange);
   document.addEventListener("toggle", handleToggle, true);
   document.addEventListener("input", handleInput);

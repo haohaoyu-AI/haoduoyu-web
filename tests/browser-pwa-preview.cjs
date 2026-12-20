@@ -56,14 +56,7 @@ async function inspectPreview(browser,origin) {
     await page.locator('.mobile-nav-item[data-nav=ideas]').tap();await page.locator('.ideas-page').waitFor();
     assert.ok(await page.evaluate(()=>window.previewTransitions>0));
     console.log('Verified candidate shell '+expected+', held feedback and navigation with synthetic data.');
-  } finally {
-    // Stop new requests while the synthetic API routes are still in place.
-    // Closing the context first disposes fetch responses still used by fulfill().
-    try {
-      for (const page of context.pages()) await page.close();
-      await context.unrouteAll({behavior:'wait'});
-    } finally {await context.close();}
-  }
+  } finally {await context.close();}
 }
 async function main() {
   const origin=candidateOrigin(), browser=await chromium.launch();
