@@ -39,7 +39,7 @@ async function snapshot({ids,scope,tables,create}) {
  const restored={config:next.config,assets:new Map(fixed.assets)};
  restored.assets.set('/',Buffer.from(next.indexHtml));restored.assets.set('/sw.js',Buffer.from(next.swSource));
  let current=fixed;
- const writes=[],saved=[],events=[];
+ const writes=[],saved=[],events=[],receipt=Promise.withResolvers();
  const server=createServer(async(req,res)=>{
   const path=new URL(req.url,'http://localhost').pathname;
   res.setHeader('Cache-Control','no-store');
@@ -58,7 +58,7 @@ async function snapshot({ids,scope,tables,create}) {
     if (path.endsWith('/speech/transcribe'))data={text:'本机合成测试'};
     if (req.method==='PUT'&&path.includes('/note-entries/')){
      const note=JSON.parse(Buffer.concat(body)); saved.push([path,note.save_id,note.text]);
-     data={...note,id:note.save_id,version:1};
+     if(note.save_id===native) await receipt.promise; data={...note,id:note.save_id,version:1};
     }
    }
    return res.end(JSON.stringify({data}));
@@ -118,7 +118,7 @@ async function snapshot({ids,scope,tables,create}) {
   await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/recordings'&&r.ok()),page.waitForFunction(before=>window.scans>before,scans),context.setOffline(false)]);
   const visible=await page.locator('.rl-item').evaluateAll(rows=>rows.map(r=>r.dataset.id));
   console.log('214 after reconnect',JSON.stringify({visible,writes,events,scans:await page.evaluate(()=>window.scans)}));
-  assert.deepEqual(visible,[]);assert.equal(await page.locator('.app-voice-retry:visible').count(),0);
+  assert.deepEqual(visible,[]);assert.equal(await page.locator('.rl-notes-toggle').count(),0);assert.equal(await page.locator('.app-voice-retry:visible').count(),0);
   assert.deepEqual(events,[]);assert.deepEqual(writes,[]);assert.deepEqual(await page.evaluate(snapshot,inputs),initial);
   await page.screenshot({path:'shots/214.png'});
   await update(restored);await loaded(215);await pending();
@@ -126,12 +126,18 @@ async function snapshot({ids,scope,tables,create}) {
   await page.waitForFunction(()=>window.signals.some(([a])=>a==='retry'));
   assert.deepEqual(await page.evaluate(()=>window.signals),[['retry',native]]);
   assert.deepEqual(writes,[]);
-  await page.evaluate(id=>window.__haoduoyuNativeRecord({event:'finished',id,base64:'AQID',durationMs:1000}),native);
+  const noteRequest=page.waitForRequest(r=>r.method()==='PUT'&&r.url().endsWith('/note-entries/'+native));
+  const nativeDone=page.evaluate(id=>window.__haoduoyuNativeRecord({event:'finished',id,base64:'AQID',durationMs:1000}),native);
+  await noteRequest;
+  assert.deepEqual(await page.evaluate(()=>window.signals),[['retry',native]]);
+  console.log('215 receipt deliberately held, no early ack');
+  receipt.resolve();await nativeDone;
   await page.waitForFunction(()=>window.signals.some(([a])=>a==='ack'));
   assert.deepEqual(await page.evaluate(()=>window.signals),[['retry',native],['ack',native]]);
   assert.deepEqual(saved,[['/api/v1/note-entries/'+native,native,'本机合成测试']]);
   console.log('215 native retry',events,saved);
   await list();
+  await page.locator('.rl-notes-toggle[aria-expanded=false]').click();
   for(const id of ids.slice(0,4))await card(id).waitFor();
   assert.equal(await card(ids[5]).count(),0);
   await page.screenshot({path:'shots/215.png'});
@@ -142,6 +148,7 @@ async function snapshot({ids,scope,tables,create}) {
    await page.locator('.rl-back').click();
   }
   const web=ids[3];
+  if(!await card(web).count())await page.locator('.rl-notes-toggle[aria-expanded=false]').click();
   await card(web).locator('[data-rl-action=retry]').click();
   await card(web).waitFor({state:'detached'});
   assert.deepEqual(saved,[native,web].map(id=>['/api/v1/note-entries/'+id,id,'本机合成测试']));
@@ -155,5 +162,5 @@ async function snapshot({ids,scope,tables,create}) {
  }catch(error){
   console.log('diagnostics',events,writes,await page.evaluate(()=>({signals:window.signals,reads:window.scans,ui:document.body.innerText.slice(-390)})));
   throw error;
- }finally{await browser.close();server.closeAllConnections();server.close()}
+ }finally{receipt.resolve();await browser.close();server.closeAllConnections();server.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
