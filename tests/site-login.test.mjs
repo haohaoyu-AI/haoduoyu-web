@@ -866,7 +866,7 @@ test('日记与旧归档分别授权，双用户、撤销、退闸、0034 越界
   await deny({},paths);
 });
 
-test('登录总闸下 MCP 只按主人身份读写打分、读取小标题和录音，关闭登录时私有接口仍受限',async t=>{
+test('登录总闸下 MCP 只可按主人身份读写打分、读小标题，不能读私有归档、打字稿和录音',async t=>{
   const {app,cookie,other,date}=await pairedWorkspace(t);
   const owner=await app.key(['mcp','owner:'+app.owner]),foreign=await app.key(['mcp','owner:'+other]);
   const title='/diary-titles/'+date,score='/daily-scores/'+date,read='/daily-scores?date='+date;
@@ -902,13 +902,11 @@ test('登录总闸下 MCP 只按主人身份读写打分、读取小标题和录
   assert.equal((await allowed(read)).score,7);
   for(const path of ['/drive-archive/diaries','/%2e/drive-archive/diaries','/drive-archive/recordings/voice/audio/file',
     '/diary-inputs/'+date,'/recordings','/recordings/enabled','/recordings/voice/transcript','/recording-sync/jobs']) {
-    if(['/drive-archive/diaries','/%2e/drive-archive/diaries','/diary-inputs/'+date,'/recordings'].includes(path)) {
-      assert.equal((await tool(path,{key:foreign})).isError,true,path);
-      assert.equal((await tool(path,{settings:{...app.env,MEMOS_OWNER_ID:other}})).isError,true,path);
-    } else assert.equal((await tool(path)).isError,true,path);
-    const result=await tool(path,{settings:{...app.env,LOGIN_REQUIRED:'0'}});
-    assert.equal(result.isError,true,path);
-    assert.match(result.content[0].text,/这个接口不对连接器开放/);
+    for(const settings of [app.env,{...app.env,LOGIN_REQUIRED:'0'}]) {
+      const result=await tool(path,{settings});
+      assert.equal(result.isError,true,path);
+      assert.match(result.content[0].text,/这个接口不对连接器开放/);
+    }
   }
   assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_sessions WHERE expires_at<?").bind(new Date(Date.now()+86400000).toISOString()).first()).n,0);
 });
