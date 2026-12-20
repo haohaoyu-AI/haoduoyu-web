@@ -93,7 +93,7 @@ const LIVE_MODEL_SESSION = { type: 'transcription', audio: { input: {
 // 存之前还要把整段录音重新转一遍。开着时：话筒看不见也预连，和它还浮在每一页上时（网站 97 及以前）一样——
 // App 回到前台就备好，2 分钟没用断开；之后点开编辑框、或在碎碎念页上动一下手，再备一次。
 // 空闲仍不开麦、不送音频。改成 false 再发一版网站，就回到「话筒看得见才预连」。
-let VOICE_WARM_BUTTON_HIDDEN = true;
+let VOICE_WARM_BUTTON_HIDDEN = false;
 // 每次说话留一条不带文字的记录（最近 5 条，只在这台手机上）：走的哪条路、用的哪个模型、各段花了几秒。
 // 在 App 里点一下左上角的版本号就能看到，方便截图。
 const VOICE_TAKES_KEY = 'haoduoyu:voice-takes', VOICE_TAKES_MAX = 5;
@@ -585,14 +585,18 @@ function voiceSilentStream() {
 
 /** 可以备着连接：话筒已经装好，并且看得见；开关开着时看不见也算（它平时收在页面里，点开编辑框才露出来）。 */
 function voiceButtonVisible() {
-  try { return Boolean(document.getElementById('app-voice-button')) && (voiceButtonOnScreen !== false || VOICE_WARM_BUTTON_HIDDEN); }
+  try {
+    const button = document.getElementById('app-voice-button');
+    return Boolean(button) && (VOICE_WARM_BUTTON_HIDDEN ||
+      state.page === 'notes' && voiceButtonOnScreen !== false && button.getClientRects?.().length !== 0);
+  }
   catch { return false; }
 }
 
 /** 话筒刚露出来（点开了编辑框）：算一次明确要用，重新给 2 分钟。已有的连接顺延，没有就现在连。 */
 function voiceRenewWarm() {
   voiceWarmHold = false;
-  if (!VOICE_WARM_BUTTON_HIDDEN) { voiceScheduleWarm(); return; }
+  if (!voiceButtonVisible()) return;
   voiceWarmDeadline = 0;
   const w = voiceWarm;
   if (!w) { voiceScheduleWarm(); return; }
@@ -620,7 +624,7 @@ function voiceArmWarmTimers(w, left) {
 function voiceKeepRolling() {
   if (!VOICE_WARM_KEEP_ENABLED || !voicePreconnectOn() || voiceWarmPaused || !voiceAuthHeaders()) return false;
   if (typeof document !== 'undefined' && document.hidden) return false;
-  return state.page === 'notes' && Date.now() - voiceTouchedAt < VOICE_WARM_ROLL_MS;
+  return state.page === 'notes' && voiceButtonVisible() && Date.now() - voiceTouchedAt < VOICE_WARM_ROLL_MS;
 }
 
 function voiceCloseFlight(flight) {
@@ -684,7 +688,7 @@ function voiceAllowWarm() {
 }
 
 function voiceScheduleWarm() {
-  if (!voicePreconnectOn() || voiceWarmHold || voiceWarmPaused) return;
+  if (!voicePreconnectOn() || voiceWarmHold || voiceWarmPaused || globalThis.navigator?.onLine === false) return;
   // 正在说的这一条自己还在连（按下才连的那条路）时先不备：两条一起连会互相拖慢。它连上或没连上以后再备下一条。
   if (voiceSession && (!VOICE_WARM_KEEP_ENABLED || voiceSession.connecting || voiceSession.nativeId)) return;
   if (typeof document !== 'undefined' && document.hidden) return;
@@ -1071,10 +1075,10 @@ function paintNativeUploads() {
   panel.append(retry, close);
 }
 
-async function persistNative(row) {
+async function persistNative(row,source = row) {
   recordings.set(row.id, row);
   // Android retains its copy until ack even when browser storage is full.
-  await nativeRecordStorage('put', row).catch(() => {});
+  await nativeRecordStorage('put', row,source).catch(() => {});
 }
 
 async function processNative(id, event, liveText, recover = false) {
@@ -1118,8 +1122,12 @@ async function processNative(id, event, liveText, recover = false) {
     if (document.hidden || row.owner !== voiceOwner()) return;
     await verifiedVoiceHeaders(row.owner, apiNetwork);
     if (!voiceCanSend(row.owner) || !row.text.trim()) return;
-    await saveRecordedNote(row.id, row.text, row.date);
-    await persistNative({ id, owner: row.owner, saved: true });
+    try { await saveRecordedNote(row.id, row.text, row.date); }
+    catch (error) {
+      if (error?.code === 'NOTES_TODAY_ONLY') { delete row.date; await persistNative(row); }
+      throw error;
+    }
+    await persistNative({ id, owner: row.owner, saved: true },row);
     recovering.delete(id);
     nativeFailures.delete(id);
     if (row.owner !== voiceOwner()) return;
@@ -1131,7 +1139,6 @@ async function processNative(id, event, liveText, recover = false) {
     return 'saved';
   } catch (error) {
     if (row?.blob && !recordings.get(id)?.saved) {
-      if (error.code === 'NOTES_TODAY_ONLY') { delete row.date; await persistNative(row); }
       nativeFailures.set(id, /[㐀-鿿]/u.test(error.message) ? error.message : '录音还在，可以稍后再试。');
     } else if (row?.remote) nativeFailures.set(id, '录音读取失败，原声暂存在本机。');
     else if (!row?.blob) toast('录音读取失败，请返回 App 再试一次。', true);
@@ -1154,7 +1161,7 @@ async function resumeNative() {
     const old = recordings.get(id) || disk.get(id);
     if (old && (old.owner !== owner || old.awaitingAudio)) continue;
     if (old?.saved) { sendNativeRecord(id,'ack'); continue; }
-    recordings.set(id, {...old, id, owner, remote:true});
+    recordings.set(id, {...old, id, owner, remote:true,textOnly:true});
     nativeFailures.set(id,'有一段碎碎念还没存好，原声暂存在本机。');
   }
   for (const row of [...recordings.values()]) {
@@ -1286,7 +1293,7 @@ function voiceKeepChunks(s) {
   if (s.done || s.keeping || state.recordingLibrary === false || Date.now() - s.keptAt < VOICE_KEEP_MS || !s.owner) return;
   s.keptAt = Date.now();
   const blob = new Blob(s.chunks, { type: s.recorder?.mimeType || 'audio/webm' });
-  s.keeping = Promise.resolve(recordingLibraryHooks().holdVoice({ id: s.heldId, blob, startedAt: s.recordingAt,
+  s.keeping = Promise.resolve(recordingLibraryHooks().holdVoice({ id: s.heldId, blob, snapshot:true, startedAt: s.recordingAt,
     durationMs: voiceDuration(s, s.keptAt), owner: s.owner })).then(id => { if (id) s.heldId = id; }, () => {}).finally(() => { s.keeping = null; });
 }
 /** 不要这一条了（取消、太短）：路上留的那几份也拿掉。 */
@@ -1444,7 +1451,7 @@ const voiceDuration = (s, endedAt) => Math.min(VOICE_TAP_MAX_MS, Math.max(1, end
 /** 最后一块音频一到就先在这台设备留一份，再等字幕、转写和碎碎念确认。录音库明确关着时不留。 */
 async function voiceHoldAudio(s, endedAt, recorderStopped) {
   await s.keeping;
-  if (state.recordingLibrary === false) { await voiceDropKept(s); return null; }
+  if (state.recordingLibrary === false && !s.heldId) return null;
   await recorderStopped;
   // 登录在说话中途没了（身份已经清掉）也照样按开口时的身份存：原声不丢，只有同一个人登录回来才会传。
   if (!s.chunks?.length || !s.owner) return null;
@@ -1453,7 +1460,7 @@ async function voiceHoldAudio(s, endedAt, recorderStopped) {
     startedAt: s.recordingAt || s.startedAt, durationMs: voiceDuration(s, endedAt), owner: s.owner,
   };
   held.id = await recordingLibraryHooks().holdVoice(held);
-  if (!held.id) await voiceDropKept(s); // 整段存不下：路上留的半截也不要，免得另外补成一条
+  if (!held.id && s.heldId) { held.id = s.heldId; held.memoryOnly = true; }
   return held;
 }
 
@@ -1522,35 +1529,35 @@ async function voiceKeepForLogin() {
   const s = voiceSession;
   if (!s) return false;
   if (s.nativeId) { await voiceFinish(false); return false; } // 发出停止请求还不能证明音频已经落盘
-  if (s.done) return Boolean((await s.holding?.catch(() => null))?.id);
+  if (s.done) { const kept = await s.holding?.catch(() => null); return Boolean(kept?.id && !kept.memoryOnly); }
   s.done = true;
   const held = await voiceHoldAudio(s, Date.now(), voiceStopRecorder(s)).catch(() => null);
   voiceStopAll(s);
   if (voiceSession === s) voiceSession = null;
   voicePaint();
   if (held?.id) await recordingLibraryHooks().releaseVoice(held.id, { noSpeech: false });
-  return Boolean(held?.id);
+  return Boolean(held?.id && !held.memoryOnly);
 }
 
+function finishNativePress(s,cancel) {
+  if (cancel || !s.recordingAt || Date.now() - s.recordingAt < VOICE_MIN_MS) {
+    cancelNative(s, cancel ? '录音已取消' : s.recordingAt ? shortMessage : '麦克风还没准备好，请再按一次。');
+  } else {
+    recordings.get(s.nativeId).awaitingAudio = true;
+    if (nativeStreams.has(s.nativeId)) {
+      if (s.live && s.pcm.canDrain) s.streamTimeout = setTimeout(() => closeNativeStream(s), 10000);
+      else closeNativeStream(s);
+    }
+    nativeRelease(s);
+    sendNativeRecord(s.nativeId, 'stop');
+  }
+}
 async function voiceFinish(cancel) {
   if (voiceSession) stopPhonePreview(voiceSession);
   const s = voiceSession;
   if (!s || s.done) return;
   s.done = true;
-  if (s.nativeId) {
-    if (cancel || !s.recordingAt || Date.now() - s.recordingAt < VOICE_MIN_MS) {
-      cancelNative(s, cancel ? '录音已取消' : s.recordingAt ? shortMessage : '麦克风还没准备好，请再按一次。');
-    } else {
-      recordings.get(s.nativeId).awaitingAudio = true;
-      if (nativeStreams.has(s.nativeId)) {
-        if (s.live && s.pcm.canDrain) s.streamTimeout = setTimeout(() => closeNativeStream(s), 10000);
-        else closeNativeStream(s);
-      }
-      nativeRelease(s);
-      sendNativeRecord(s.nativeId, 'stop');
-    }
-    return;
-  }
+  if (s.nativeId) return finishNativePress(s,cancel);
   const tooShort = Date.now() - s.startedAt < VOICE_MIN_MS;
   if (cancel || tooShort || !s.stream) {
     voiceStopAll(s); voiceSession = null; voicePaint(); void voiceDropKept(s);
@@ -1596,9 +1603,11 @@ async function voiceFinish(cancel) {
     }
   } catch (error) {
     voiceNoteTake(s, 'no-text');
-    const kept = await voiceKeepWithoutText(s, await holding, true);
+    const audio = await holding;
+    const kept = await voiceKeepWithoutText(s, audio, true);
     voiceStopAll(s); voiceSession = null; voicePaint();
-    toast(kept ? '没转成文字。原声先暂存在这台设备上，联网后自动重试，也可以到录音库里点「重试」。' : error?.message || '语音识别失败，请稍后重试。', true);
+    toast(audio?.memoryOnly ? '转写失败，原声还没完整存入本机。先别关页面，请腾出空间后重试。'
+      : kept ? '没转成文字。原声先暂存在这台设备上，联网后自动重试，也可以到录音库里点「重试」。' : error?.message || '语音识别失败，请稍后重试。', true);
     voiceScheduleWarm();
     return;
   }
@@ -1607,7 +1616,8 @@ async function voiceFinish(cancel) {
   if (!text && s.identity === notesIdentityNow() && await voiceKeepWithoutText(s, held, false)) {
     voiceNoteTake(s, 'no-speech');
     voiceSession = null; voicePaint(); voiceScheduleWarm();
-    toast('没有听清。原声先暂存在这台设备上，可以到录音库里重试或删掉。', true);
+    toast(held?.memoryOnly ? '没听清，原声还没完整存入本机。先别关页面，请腾出空间后重试。'
+      : '没有听清。原声先暂存在这台设备上，可以到录音库里重试或删掉。', true);
     return;
   }
   await voiceSaveText(text, held);
@@ -1760,7 +1770,7 @@ function voiceNearButton(event) {
 function voiceTouchNotes() {
   voiceTouchedAt = Date.now();
   if (!voiceWarmHold || voiceWarmPaused || voiceWarm || voiceWarming || voiceSession) return;
-  if (!VOICE_WARM_BUTTON_HIDDEN || state.page !== 'notes' || !voicePreconnectOn()) return;
+  if (state.page !== 'notes' || !voicePreconnectOn() || !voiceButtonVisible()) return;
   voiceRenewWarm();
 }
 
