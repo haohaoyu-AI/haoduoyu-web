@@ -1,3 +1,5 @@
+import {transfers,transferEnabled,transferFor} from './mcp-transfer-tools.mjs';
+import {diaryTransfer} from './mcp-transfer.mjs';
 import {weekly,recordingDate} from './diary-weekly.mjs';
 import {enqueueDiary,dispatchDiary} from './diary-delivery.mjs';
 import {driveBinding,museGrant} from './muse.mjs';
@@ -389,7 +391,14 @@ async function handle(request,env,trace) {
       if(mcp)info.permissions={business:'read_write_delete',all_authors:true,article_delete:true,
         recording_trash:env.RECORDING_LIBRARY==='1',recording_restore_days:env.RECORDING_LIBRARY==='1'?30:0,
         edit_originals:false,manage_credentials:false};
+      if(mcp)info.transfer_tools=transfers.filter(item=>transferEnabled(env,item));
       return json(info);
+    }
+    if(method==='POST'&&transferFor(route)) {
+      const grant=museGrant(request);
+      if(!grant?.mcp||internal||!transferEnabled(env,transferFor(route))||new URL(request.url).search)
+        throw fail(403,'FORBIDDEN','仅限已授权连接');
+      return diaryTransfer(db,request,env,grant);
     }
     const weeklyRoute=route==='/assistant/weekly'&&['GET','POST'].includes(method);
     const moveRoute=route==='/assistant/recording-date'&&method==='POST';

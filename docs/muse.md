@@ -64,7 +64,7 @@
 
 ### 做不了的
 
-- 不能删除归档日记、改写日记正文、今天的打字稿或录音转写，不能下载声音文件或删除云盘原件。
+- 不能删除归档日记、改写日记正文、今天的打字稿或录音转写，不能删除云盘原件，原声只按下述普通日记录音范围逐段读取。
 - 不能改掉已有的日记小标题，只能补空的。
 - 录音总结交了以后不能删、不能覆盖；周总结只能写新的一版，旧版不能删。
 - 登录、密码、API 凭证、AI 钥匙、备份恢复、初始化、私有档案仍然不开放。
@@ -172,3 +172,19 @@ owner 必须与唯一站主及三个站内归属绑定一致，folder 固定为�
 ```
 
 按原编号和日期回读，逐字对比返回的 `data.markdown`，保留换行。历史结构化总结继续使用 `data.sections` 核验。日记页自动把总结放在录音原文、碎碎念及其他内容之前，无需调整原始顺序或另加补记。
+
+## 网站 222 的普通日记录音和原文副本
+
+已授权站主的新旧 MCP 连接共用这三项权限。无需再授权。客户端没有新工具时刷新工具列表，或用已有 api_request 调 GET /assistant/me，在 transfer_tools 里看工具名、POST 路径和参数。按名调用和 POST 的 body 一致。设置 → 安全可单独撤销连接，后续块立即停发，已经下载的文件需要在接收端自行保管。独立服务钥匙没有这些新权限。不要在聊天、日志或代码里粘贴音频、私密目录和凭证。
+
+### 给 Muse 的操作步骤
+
+1. 仅按主人指定的那条操作。调用 read_diary_day，确认站内 recording 的 mode 为 diary、status 为 done，取 id、version。长时间的普通日记也按此操作。课堂、敏感、歧义、已删除或未核准的资料停下，不猜配对。
+2. 调 read_diary_audio（POST /assistant/diary-audio），只传 id、version 读 parts。每段从 offset 0 开始，传同样的 id、version 加 seq、offset。把每块 base64 在私有文件工具中解码，校验 chunk_sha256 后按字节偏移写入，按 next_offset 继续到 null。逐段比对 total 和清单 sha256，分开保存每个 name。中途清单改变、缺块或摘要不同就停下。客户端不能在私有环境处理字节时不要让语言模型抄写 Base64。
+3. storage 为 drive 表示已有关联。buffer 表示网站暂存。只有主人要求新增归档且有独立的私人 Drive 写权限时，按 dir 在既有好多鱼录音目录创建唯一的新条目目录，原样上传每个音频，再把 sidecar 字符串按 UTF-8 无 BOM、无额外换行保存为 本条说明.md。已有同名目录、搬运正在进行或发现其他文件就停止核对，不覆盖、不共享、不改权限。
+4. 调 link_diary_audio（POST /assistant/diary-audio-link），传 id、version 和新条目目录的 folder_id。网站从已配置的录音根逐级查唯一目录，核对全部文件名、大小、SHA-256 和说明。只为新目录登记回听，保留暂存字节，不调用清缓存接口。重复相同配对只确认，其他配对拒绝。网站本身没有新增 Drive 写权限。
+5. 再查清单，确认 storage 为 drive。登录日记页验听首段、段间衔接和末段。发现问题立即停止，站主可先将该录音移入最近删除阻止回听，并由归档管理员按 drive-archive-operations.md 的 audio-revoke 流程暂停对应原声，核对后再恢复。撤销连接会阻止它继续操作，已登记的关联保留。没有让助理重绑、删除原件或跳过复核的入口。
+
+### 整篇原文只存独立副本
+
+submit_diary_copy（POST /assistant/diary-copy）先传 source_id（Drive 文件编号）、date（北京时间 YYYY-MM-DD）。仅当返回 absent 时，原样带回 expected_hash，再加原文 text 和 UTF-8 字节的 sha256，最多 65536 字节。重复提交同一来源和原文不重复写，冲突停止。来源是助理声明，网站没有用录音账号读取日记目录。副本在 read_diary_day 和 read_diary_week 中单列为 assistant_copy、verified=false，不参与原件标题和总结。可信同步原件到达后按原件展示，按同一来源和日期再查可得 matched 或 conflict。撤下的来源不再展示。独立副本随原有按账号日记备份保存，不写入 Drive 原件或网页的原件目录。

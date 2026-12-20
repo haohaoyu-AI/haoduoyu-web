@@ -11,7 +11,7 @@ import {diaryHeading,diaryText} from '../shared/diary-text.mjs';
 import {cleanSections,summaryMarkdown,voiceKey,voiceParts} from '../shared/diary-voice.mjs';
 
 const DEFAULT_CHARS=20000,MIN_CHARS=2000,MAX_CHARS=60000,ROWS=200;
-const ORDER=['diary','diary_input','recording','archive_recording','note'];
+const ORDER=['diary','assistant_copy','diary_input','recording','archive_recording','note'];
 const bad=()=>fail(400,'INVALID_RANGE','请提供截至北京时间今天、最多七天的日期范围');
 const changed=()=>fail(409,'CURSOR_CHANGED','内容已变化，请去掉 cursor 从头再读');
 const summaryText=sections=>summaryMarkdown(sections)??sections.map(part=>'## '+part.title+'\n\n'+part.points.map(point=>'- '+point).join('\n')).join('\n\n');
@@ -36,7 +36,7 @@ export async function diaryDays(db,request,env,grant) {
   }
   const start=cursor?.date??from;
   const byOwner=(table,select,rest)=>db.prepare('SELECT '+select+' FROM '+table+' WHERE user_id=? AND date BETWEEN ? AND ? '+rest).bind(owner,start,to);
-  const [diaries,titles,scores,notes,life,work,recordings,archives,input]=(await db.batch([
+  const [diaries,titles,scores,notes,life,work,recordings,archives,input,copies]=(await db.batch([
     db.prepare('SELECT id,date,title,score,fingerprint,body,organized FROM matrix_drive_archive WHERE '+visibleDiary(env)+
       " AND date BETWEEN ? AND ? ORDER BY date,title LIKE '补记 %',id DESC LIMIT ?").bind(start,to,ROWS+1),
     byOwner('matrix_diary_titles','date,title,version',''),
@@ -52,8 +52,16 @@ export async function diaryDays(db,request,env,grant) {
     db.prepare(`SELECT id,date,title,transcript FROM matrix_drive_archive WHERE kind='recording' AND source='dedao'
       AND category='01-语音速记' AND visibility='public' AND date BETWEEN ? AND ? ORDER BY date,id LIMIT ?`).bind(start,to,ROWS+1),
     db.prepare("SELECT response_json FROM matrix_idempotency WHERE actor=? AND key=?").bind('diary-input:'+owner,today),
+    // 同步原件到达后只显示原件。提交记录留在独立位置，可按来源核对差异。
+    db.prepare(`SELECT substr(d.key,10,10) AS date,json_extract(d.response_json,'$') AS id,c.response_json
+      FROM matrix_idempotency d JOIN matrix_idempotency c ON c.actor=d.actor
+        AND c.key='copy-source:'||json_extract(d.response_json,'$') AND c.request_hash=d.request_hash
+      WHERE d.actor=? AND d.key>=? AND d.key<? AND NOT EXISTS
+        (SELECT 1 FROM matrix_drive_archive a WHERE a.id=json_extract(d.response_json,'$'))
+        AND NOT EXISTS (SELECT 1 FROM matrix_idempotency w WHERE w.actor='drive-archive-withdrawal' AND w.key=json_extract(d.response_json,'$'))
+      ORDER BY d.key LIMIT ?`).bind('diary-input:'+owner,'copy-day:'+start+':','copy-day:'+to+';',ROWS+1),
   ])).map(result=>result.results);
-  if([diaries,recordings,archives].some(rows=>rows.length>ROWS)||notes.length>7*400)throw fail(413,'RANGE_LIMIT','内容太多，请缩小日期范围');
+  if([diaries,recordings,archives,copies].some(rows=>rows.length>ROWS)||notes.length>7*400)throw fail(413,'RANGE_LIMIT','内容太多，请缩小日期范围');
 
   // 每段够长的录音文字算一个编号，先看日记那行里带的总结，没有再成批查存好的。
   const voices=new Map(),wanted=new Set();
@@ -69,6 +77,10 @@ export async function diaryDays(db,request,env,grant) {
   for(const row of diaries) {
     const parts=voiceParts(row.body,row.title).map(part=>voice(row.date,part.text,voiceMap(row.organized)));
     push(row.date,'diary',row.id,{title:row.title,expected_hash:diaryVersion(row),voices:parts},diaryText(row.body,row.title));
+  }
+  for(const row of copies){
+    const entry=JSON.parse(row.response_json);
+    push(row.date,'assistant_copy',row.id,{verified:false,sha256:entry.sha256},entry.text);
   }
   let typed=null;
   try {typed=input[0]?JSON.parse(input[0].response_json):null;} catch {}

@@ -188,3 +188,11 @@ export async function recordingIndex(store,after,env,kind=null){
   }
   return {items,links};
 }
+
+// 新上传且由本站逐段核对过的目录。只插入，绝不改写已有配对、删除标记或撤回回执。
+export function insertDiaryPair(store,row,folder){
+  const key=siteKey(row.id),stamp=new Date().toISOString();
+  const insert='INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)';
+  store.queue(insert,siteActor,key,identity(row.user_id,row),JSON.stringify(folder),stamp);
+  store.queue(insert,folderActor,folder,key,JSON.stringify({id:row.id}),stamp);
+}

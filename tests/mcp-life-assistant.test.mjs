@@ -90,7 +90,7 @@ test('新旧连接共用站主业务权限，同意页列明删除和找回范�
   for(const line of [/日记正文/,/今天还没归档的打字稿/,/小标题和打分/,/站内录音的转写、得到大脑语音速记的原文/,/碎碎念、录音总结、周总结/,
     /领取一段录音后可写总结，提交后不能修改/,/周总结每改一次存成新的一版/,/只能给还没有小标题的那天补一个，已经有的不改/,/改记到开录那天或前一天/,
     /把碎碎念挪到另一天/,/补记一段、更正归档日记的日期和篇名/,/原来的日记文件不动/,/可永久删除文章记录、相关数据和 AI 日报/,/站内录音移入最近删除，30 天内可找回/,
-    /不能改写日记正文、今天的打字稿和录音转写，不能删除归档日记、录音总结和周总结，不能下载声音文件/,/「设置 → 安全」的已连接/])
+    /不能改写日记正文、今天的打字稿和录音转写，不能删除归档日记、录音总结和周总结。可按要求分段备份普通日记录音/,/「设置 → 安全」的已连接/])
     assert.match(consent.text,line);
   assert.doesNotMatch(consent.text,/设置 → 账号/);
   // 没开登录的网站不签这个范围，同意页也不列。
@@ -624,4 +624,140 @@ for(const version of [22,23])test('心灵交流使用 v'+version+' 私人备份�
   const replay=await source.call(path,{...write,cookie,settings});
   assert.equal(replay.status,200);
   assert.deepEqual(replay.data,made.data);
+});
+
+test('日记原声：旧连接逐段备份，新连接核对私人目录，站内回听、撤销和冲突保护',async t=>{
+  const app=await setup(t),{db,owner,env}=app,day='2026-01-12',id=randomUUID(),base={id,version:1};
+  const legacy=await oldKey(app,['mcp']),old=await oldKey(app),fresh=await app.connect(),wrong=await oldKey(app,['mcp','owner:'+randomUUID()]);
+  const {audioStoreFor}=await import('../src/recording-audio.mjs');
+  env.RECORDING_AUDIO=db;
+  env.DRIVE_ARCHIVE_AUDIO=JSON.stringify({haoduoyu:'root',client_id:'synthetic',client_secret:'test',refresh_token:'test'});
+  const local=audioStoreFor(env),files=[randomBytes(100003),randomBytes(1209)],voice='合成的散步记录';
+  await db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,title,business_day,status,transcript,audio_store,audio_type,audio_bytes,drive_state,version,duration_ms)
+    VALUES(?,?,'diary','web','散步',?,'done',?,'buffer','audio/webm',?,'pending',1,3600000)`)
+    .bind(id,owner,day,voice,files[0].length+files[1].length).run();
+  for(const [i,data] of files.entries()){
+    const key=id+':'+(i+1)+':'+digest(data);
+    await local.put(key,data);
+    await db.prepare("INSERT INTO matrix_recording_segments(recording_id,seq,audio_key,bytes,status,transcript) VALUES(?,?,?,?,'done',?)")
+      .bind(id,i+1,key,data.length,voice).run();
+  }
+  const read=args=>api(app,legacy,'POST','/assistant/diary-audio',args);
+  const link=folder_id=>app.tool(fresh.token,'link_diary_audio',{...base,folder_id});
+  for(const key of [old,legacy,fresh]){
+    const listed=(await app.rpc(key.token,'tools/list')).json.result.tools;
+    const info=await api(app,key,'GET','/assistant/me');
+    assert.equal(info.transfer_tools.length,3);
+    for(const {path,...tool} of info.transfer_tools)assert.deepEqual(listed.find(x=>x.name===tool.name),tool);
+  }
+  assert.ok((await app.tool(wrong.token,'read_diary_audio',base)).error);
+  assert.ok((await app.call('/api/v1/assistant/diary-audio',{body:base,method:'POST',cookie:app.cookie})).status>=400);
+  for(const invalid of [{version:2},{seq:0,offset:0},{seq:1,offset:-1},{seq:1,offset:1.5},{seq:2,offset:1209},{file_id:'other'}])
+    assert.ok((await read({...base,...invalid})).error);
+  for(const [field,value,restore] of [['mode','long','diary'],['transcript','银行卡',voice],['deleted_at',123,null]]){
+    const change=v=>db.prepare('UPDATE matrix_recordings SET '+field+'=? WHERE id=?').bind(v,id).run();
+    await change(value);assert.ok((await read(base)).error);await change(restore);
+  }
+  const plan=await read(base);
+  assert.equal(plan.storage,'buffer',plan.error);
+  const verify=async()=>{
+    for(const [i,original] of files.entries()){
+      const chunks=[];
+      let offset=0;
+      do{
+        const block=await read({...base,seq:i+1,offset});
+        assert.equal(block.error,undefined,block.error);
+        assert.equal(block.sha256,digest(original));
+        const data=Buffer.from(block.base64,'base64');
+        assert.equal(block.chunk_sha256,digest(data));
+        chunks.push(data);offset=block.next_offset;
+      }while(offset!==null);
+      assert.deepEqual(Buffer.concat(chunks),original);
+    }
+  };
+  await verify();
+  const nodes=new Map(),bodies=new Map();
+  let parent;
+  for(const [i,name] of plan.dir.split('/').entries()){
+    const key=['root','category','month','home'][i];
+    nodes.set(key,{id:key,name,parents:parent?[parent]:[],trashed:false,mimeType:'application/vnd.google-apps.folder'});
+    parent=key;
+  }
+  for(const [i,data] of [...files,Buffer.from(plan.sidecar)].entries()){
+    const key='part'+i;
+    nodes.set(key,{id:key,name:plan.parts[i]?.name??'本条说明.md',parents:['home'],trashed:false,version:'1',
+      mimeType:i===2?'text/markdown':'audio/webm',size:String(data.length),sha256Checksum:digest(data),
+      md5Checksum:createHash('md5').update(data).digest('hex'),capabilities:{canDownload:true}});
+    bodies.set(key,data);
+  }
+  const originalFetch=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=originalFetch;});
+  let revoke=false;
+  globalThis.fetch=async(url,init)=>{
+    const u=new URL(url);
+    if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'test',expires_in:3600});
+    assert.equal(u.origin,'https://www.googleapis.com');
+    const key=u.pathname.split('/').at(-1);
+    if(key==='files'){
+      const folder=u.searchParams.get('q').split("'")[1];
+      return Response.json({files:[...nodes.values()].filter(x=>x.parents[0]===folder)});
+    }
+    if(!u.searchParams.has('alt'))return Response.json(nodes.get(key));
+    if(revoke)await db.prepare("UPDATE matrix_api_keys SET revoked_at='now' WHERE id=?").bind(legacy.id).run();
+    const [,start,end]=/bytes=(\d+)-(\d+)/.exec(init.headers.Range),data=bodies.get(key),last=Math.min(+end,data.length-1);
+    return new Response(data.subarray(+start,last+1),{status:206,headers:{'Content-Range':'bytes '+start+'-'+last+'/'+data.length}});
+  };
+  assert.ok((await link('other')).error);
+  nodes.get('part1').sha256Checksum=digest('wrong');
+  assert.ok((await link('home')).error);
+  nodes.get('part1').sha256Checksum=digest(files[1]);
+  assert.equal((await read(base)).storage,'buffer');
+  const result=await link('home');
+  assert.equal(result.linked,true,result.error);
+  assert.equal((await link('home')).replayed,true);
+  assert.ok((await link('other')).error);
+  assert.equal((await read(base)).storage,'drive');
+  await verify();
+  assert.deepEqual(Buffer.from(await local.get(id+':1:'+digest(files[0]),files[0].length)),files[0]);
+  const detail=await app.call('/api/v1/recordings/'+id,{cookie:app.cookie});
+  assert.equal(detail.data.archive_id,'home');
+  assert.equal(detail.data.transcript,voice);
+  const archive=await app.call('/api/v1/drive-archive/recordings/home',{cookie:app.cookie});
+  assert.equal(archive.data.audio.length,2);
+  for(const [i,file] of archive.data.audio.entries()){
+    const get=cookie=>worker.fetch(new Request(app.origin+file.url,{headers:{Cookie:cookie,Range:'bytes=0-999999'}}),env);
+    assert.equal((await get('')).status,401);
+    const response=await get(app.cookie);
+    assert.equal(response.status,206);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),files[i]);
+  }
+  nodes.get('part0').parents=['elsewhere'];
+  assert.ok((await read({...base,seq:1,offset:0})).error);
+  nodes.get('part0').parents=['home'];
+  revoke=true;
+  assert.ok((await read({...base,seq:1,offset:0})).error);
+  assert.equal((await app.rpc(legacy.token,'tools/list')).status,401);
+  assert.equal((await app.tool(old.token,'read_diary_audio',base)).storage,'drive');
+});
+
+test('独立助理副本：先查版本，逐字保留，并发只新增一次，原件到达后可核对',async t=>{
+  const app=await setup(t),key=await oldKey(app,['mcp']),other=await app.connect();
+  const date='2026-01-12',source_id='test-file',base={date,source_id};
+  const submit=body=>api(app,key,'POST','/assistant/diary-copy',body);
+  const {expected_hash}=await submit(base);
+  const draft=text=>({...base,expected_hash,text,sha256:digest(text)});
+  const body=draft('  合成测试\r\n\n留白。  \n');
+  for(const invalid of [{...body,expected_hash:'stale'},{...body,title:'覆盖'},draft('课堂录音'),draft('我的密码'),{...body,sha256:digest('错')}])
+    assert.ok((await submit(invalid)).error);
+  const results=await Promise.all([submit(body),app.tool(other.token,'submit_diary_copy',body)]);
+  assert.ok(results.every(r=>r.status==='assistant_copy'),JSON.stringify(results));
+  assert.ok((await submit(draft('改写'))).error);
+  const read=()=>app.tool(key.token,'read_diary_day',{date});
+  const copies=(await read()).items.filter(x=>x.kind==='assistant_copy');
+  assert.equal(copies.length,1);assert.equal(copies[0].text,body.text);assert.equal(copies[0].verified,false);
+  await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,body,drive_path,audio_json,fingerprint)
+    VALUES(?,'diary','obsidian',?,'原题','原件','合成','[]',?)`).bind(source_id,date,digest('原件')).run();
+  assert.equal((await submit(base)).status,'conflict');
+  assert.deepEqual((await read()).items.map(x=>x.kind),['diary']);
+  assert.equal((await read()).items[0].title,'原题');
 });

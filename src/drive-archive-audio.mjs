@@ -8,6 +8,9 @@ const folderType='application/vnd.google-apps.folder';
 const types={mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'audio/mp4',webm:'audio/webm',ogg:'audio/ogg',
   opus:'audio/ogg',wav:'audio/wav',aac:'audio/aac'};
 const audioType=file=>types[audioName.exec(file.name)?.[1].toLowerCase()];
+const compatibleAudio=(mime,type)=>Boolean(type)&&(mime?.startsWith('audio/')||mime==='application/octet-stream'||
+      type==='audio/webm'&&mime==='video/webm'||type==='audio/mp4'&&mime==='video/mp4'||
+      type==='audio/ogg'&&mime==='application/ogg');
 const unavailable=()=>fail(503,'DRIVE_UNAVAILABLE','Google Drive 暂时没给出声音，请稍后再试');
 const missing=()=>fail(404,'AUDIO_NOT_FOUND','原声不存在或位置已变更');
 const fileUrl=id=>'https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id);
@@ -137,9 +140,7 @@ export async function playArchiveAudio(request,env,row,file,send=fetch) {
     const info=await read(file.id,'name,parents,trashed,mimeType,size,version,sha256Checksum,capabilities(canDownload)');
     // WebM、MP4 容器可能被 Drive 标成视频，二进制上传也可能保留通用类型。
     const mime=info.mimeType,size=Number(info.size);
-    const compatible=mime?.startsWith('audio/')||mime==='application/octet-stream'||
-      type==='audio/webm'&&mime==='video/webm'||type==='audio/mp4'&&mime==='video/mp4'||
-      type==='audio/ogg'&&mime==='application/ogg';
+    const compatible=compatibleAudio(mime,type);
     if(info.trashed!==false||info.name!==file.name||info.parents?.length!==1||info.parents[0]!==home||!compatible||
       info.capabilities?.canDownload!==true||info.sha256Checksum!==approved||!Number.isSafeInteger(size)||size<1||
       typeof info.version!=='string'||!/^\d+$/.test(info.version))throw missing();
@@ -172,4 +173,48 @@ export async function playArchiveAudio(request,env,row,file,send=fetch) {
     if(part?.range!==content||part.data.byteLength!==end-start+1)throw unavailable();
     return new Response(part.data,{status:206,headers:{...headers,'Content-Length':String(part.data.byteLength),'Content-Range':content}});
   } finally {stop.abort();}
+}
+
+// 绑定时从配置的根向下走。客户端只能确认最后的目录编号，不能指定查询目标或 URL。
+// 同名、分页、快捷方式和额外文件均留给人工核对。只看元数据，播放时另行逐块复核。
+export async function verifyDiaryUpload(env,path,folderId,expected,send=fetch) {
+  const config=audioConfigs(env).get('haoduoyu');
+  if(!config)throw unavailable();
+  const authorization=await readToken(env,config,send);
+  const ask=async url=>{
+    const response=await googleRequest(send,url,{headers:{authorization},signal:AbortSignal.timeout(patience)});
+    if(!response.ok)throw unavailable();
+    return response.json();
+  };
+  const root=await ask(fileUrl(config.haoduoyu)+'?fields=name,mimeType,trashed');
+  const parts=path.split('/');
+  if(root.name!==roots.haoduoyu||root.trashed!==false||root.mimeType!==folderType||
+     parts.shift()!==root.name||parts.length!==3||parts[0]!=='01-语音速记')throw missing();
+  const children=async(parent,name)=>{
+    if(!driveId.test(parent))throw missing();
+    const q="'"+parent+"' in parents and trashed = false"+(name?" and name = '"+name.replaceAll('\\','\\\\').replaceAll("'","\\'")+"'":'');
+    const fields='nextPageToken,incompleteSearch,files(id,name,parents,mimeType,trashed,size,sha256Checksum,md5Checksum,capabilities(canDownload))';
+    const result=await ask('https://www.googleapis.com/drive/v3/files?'+new URLSearchParams({q,fields,pageSize:'100',spaces:'drive'}));
+    if(result.nextPageToken||result.incompleteSearch||!Array.isArray(result.files)||result.files.some(file=>
+      typeof file.id!=='string'||!driveId.test(file.id)||file.trashed!==false||file.parents?.length!==1||file.parents[0]!==parent))throw missing();
+    return result.files;
+  };
+  const folders=[];
+  let parent=config.haoduoyu;
+  for(const name of parts){
+    const matches=await children(parent,name);
+    if(matches.length!==1||matches[0].name!==name||matches[0].mimeType!==folderType)throw missing();
+    parent=matches[0].id;
+    folders.unshift(parent);
+  }
+  if(parent!==folderId)throw missing();
+  const files=await children(parent);
+  if(files.length!==expected.length||new Set(files.map(file=>file.id)).size!==files.length)throw missing();
+  return expected.map(part=>{
+    const file=files.find(f=>f.name===part.name);
+    if(!file||file.capabilities?.canDownload!==true||file.sha256Checksum!==part.sha256||
+       Number(file.size)!==part.bytes||!/^[a-f0-9]{32}$/.test(file.md5Checksum)||
+       (part.seq?!compatibleAudio(file.mimeType,audioType(file)):!['text/markdown','text/plain','application/octet-stream'].includes(file.mimeType)))throw missing();
+    return {id:file.id,name:file.name,md5:file.md5Checksum,folders};
+  });
 }
