@@ -55,6 +55,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
   context.setDefaultTimeout(12000);
   try {
     await context.addInitScript(()=>{
+      Object.defineProperty(navigator,"standalone",{value:true});
       navigator.mediaDevices.getUserMedia=async()=>{
         const ac=new AudioContext(), oscillator=ac.createOscillator(), out=ac.createMediaStreamDestination();
         oscillator.connect(out);oscillator.start();await ac.resume();return out.stream;
