@@ -1,5 +1,5 @@
 // 只读日记目录。一天多篇分别计数，录音占位和周总结不算日记。
-export function calendarGrid(rows, month, yearView, today, selected) {
+export function calendarGrid(rows, month, yearView, today, selected, {heartDates=[], canOpenEmpty=false} = {}) {
   const year = Number(month.slice(0,4)), m = Number(month.slice(5));
   const totals = Array(12).fill(0), days = new Set();
   for (const {date} of rows || []) {
@@ -7,6 +7,7 @@ export function calendarGrid(rows, month, yearView, today, selected) {
     totals[Number(date.slice(5,7)) - 1]++;
     days.add(date);
   }
+  const heart = new Set(heartDates);
   const count = n => rows ? n + ' 篇' : '目录未就绪';
   const button = (value, text, attrs = '') => `<button type="button" data-dj="calendar" data-value="${value}" ${attrs}>${text}</button>`;
   const chosen = on => `aria-pressed="${on}"`;
@@ -19,9 +20,10 @@ export function calendarGrid(rows, month, yearView, today, selected) {
     cells += '<i></i>'.repeat((new Date(Date.UTC(year,m-1,1)).getUTCDay()+6)%7);
     for (let i=1; i<=new Date(Date.UTC(year,m,0)).getUTCDate(); i++) {
       const date = month + '-' + String(i).padStart(2,'0');
-      const has = days.has(date);
-      cells += button(date,i,`${chosen(date === selected)} aria-label="${date}${has ? ' 有日记' : ''}"
-        class="${has ? 'has-entry' : ''}" ${date === today ? 'aria-current="date"' : !has ? 'disabled' : ''}`);
+      const has = days.has(date), hasHeart = heart.has(date);
+      const availability = date === today ? 'aria-current="date"' : date > today || !has && !hasHeart && !canOpenEmpty ? 'disabled' : '';
+      cells += button(date,i,`${chosen(date === selected)} aria-label="${date}${has ? ' 有日记' : hasHeart ? ' 有心灵交流' : ''}"
+        class="${has || hasHeart ? 'has-entry' : ''}" ${availability}`);
     }
   }
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">

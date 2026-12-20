@@ -36,6 +36,7 @@ import {memosOwner} from './memos-validation.mjs';
 import {handleDailyScores} from './daily-scores.mjs';
 import {internalRequests,privateDiaryPath} from './lib/internal-requests.mjs';
 import {handleDiaryTitles} from './diary-titles.mjs';
+import {heartDialogue} from './heart-dialogue.mjs';
 import {handleMemos} from './memos.mjs';
 import {validateArticleStatusQuery,validateArticleInputComplexity,rethrowArticlePipelineConflict} from './article-pipeline-io.mjs';
 import {upsertArticle,authorizeArticleUpsert} from './article-upsert.mjs';
@@ -393,7 +394,8 @@ async function handle(request,env,trace) {
     const weeklyRoute=route==='/assistant/weekly'&&['GET','POST'].includes(method);
     const moveRoute=route==='/assistant/recording-date'&&method==='POST';
     const daysRoute=route==='/assistant/days'&&method==='GET';
-    if(weeklyRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
+    const heartRoute=route==='/assistant/heart-dialogue'&&['GET','POST'].includes(method);
+    if(heartRoute||weeklyRoute||moveRoute||daysRoute||route==='/assistant/voice-summaries'&&['GET','POST'].includes(method)||
       route==='/assistant/week'&&method==='GET'||['/assistant/diary-additions','/assistant/diary-delivery'].includes(route)&&method==='POST') {
       let grant=museGrant(request);
       if(!loginRequired(env)||env.DIARY_PAGE!=='1'||internal)throw fail(403,'FORBIDDEN','未开放日记');
@@ -405,6 +407,13 @@ async function handle(request,env,trace) {
           if(request.headers.get('x-public-business')!=='1')throw fail(403,'CSRF','请从网站页面操作');
         }
         grant={userId,session:admitted.session.hash,binding:driveBinding(env,userId)};
+      }
+      if(heartRoute) {
+        // 只认已核实的主人会话和生活助理，不接受独立服务钥匙或通用代理。
+        if(!grant.session&&(!grant.lifeScope)||request.headers.has('X-Diary-Owner')&&
+          request.headers.get('X-Diary-Owner')!==recordingScope(grant.userId))
+          throw fail(403,'FORBIDDEN','日记归属未确认');
+        return heartDialogue(db,request,grant);
       }
       // 按天读日记只给连接器里带「生活助理」范围的授权（网页自己有日记页）。
       if(daysRoute) {

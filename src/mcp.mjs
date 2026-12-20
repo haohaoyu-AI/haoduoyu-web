@@ -88,6 +88,7 @@ function consent(params,origin,signIn=false) {
 <li>领取一段录音后可写总结，提交后不能修改。周总结每改一次存成新的一版，旧版都留着。</li>
 <li>只能给还没有小标题的那天补一个，已经有的不改。可把日记录音改记到开录那天或前一天。</li>
 <li>可把碎碎念挪到另一天或更改分类。给过去某天补记一段、更正归档日记的日期和篇名时另存一份，原来的日记文件不动。</li>
+<li>可在主人明确要求时按日期查看、新增独立的「心灵交流」。不加入自动总结、不修改日记原件。</li>
 <li>不能改写日记正文、今天的打字稿和录音转写，不能删除归档日记、录音总结和周总结，不能下载声音文件。</li></ul></details>`
     :'<p>可以读写碎碎念、待办、AI 汇报、复盘数据等。不能删除内容复盘和运营数据，AI 日报只能删这个连接自己写的。</p>';
   return page(origin,`<h1>让 ${who} 连接好多鱼工作台？</h1>${life}
@@ -218,6 +219,10 @@ const TOOLS=[
       save_id:{type:'string',description:'小写 UUID；重试同一次更正时沿用'}},required:['source_id','expected_hash','date','title']}},
   {name:'add_diary_addition',description:'给过去某一天（今天之前）补记一段日记：另存一份「补记」，不改原来的日记，归档同步后才出现在日记里。返回 status 为 pending 表示已收下、等服务器存进云盘，stored 表示已存好。没保存会明确说。重试时带同一个 save_id（返回里有）和原文，不要换编号重发。',
     inputSchema:{type:'object',properties:{date:{type:'string'},text:{type:'string'},save_id:{type:'string',description:'小写 UUID；重试时沿用'}},required:['date','text']}},
+  {name:'list_heart_dialogue',description:'按北京时间日期读取私有日记中独立的「心灵交流」条目。仅在主人要求查看或回读确认时使用；不要纳入自动日报或周总结。'+NOTICE,
+    inputSchema:{type:'object',properties:{date:{type:'string',description:'YYYY-MM-DD'}},required:['date']}},
+  {name:'add_heart_dialogue',description:'仅在主人明确要求时，把整理后的交流摘要按北京时间日期新增到「心灵交流」，不存逐字原话。可以补记过去；永不覆盖日记、原声、转写、录音总结或碎碎念。不要定时调用。调用前生成一个小写 UUID 作为 save_id；如果保存结果不明，先用 list_heart_dialogue 按日期回读；再试时必须复用同一 save_id。日期不可晚于今天，标题可空、最多 80 字，正文最多 8000 字。',
+    inputSchema:{type:'object',properties:{date:{type:'string'},title:{type:'string'},text:{type:'string'},save_id:{type:'string'}},required:['date','text','save_id']}},
   {name:'write_ai_report',description:'写一条 AI 日报（署名固定是这个连接的名称）。返回 id；同一个 id 同样内容重试不会重复。只有用这个工具写的日报，之后才能用 delete_my_ai_report 撤回。',
     inputSchema:{type:'object',properties:{content:{type:'string'},id:{type:'string',description:'小写 UUID；重试时沿用，不给就新建'}},required:['content']}},
   {name:'delete_my_ai_report',description:'撤回（永久删除）这个连接自己用 write_ai_report 写的一条 AI 日报。只处理本连接写的日报。按主人要求删除其他日报用 api_request。',
@@ -245,6 +250,7 @@ async function mcp(request,db,origin,dispatch,env) {
   dispatch.ownerMismatch=loginRequired(env)&&(!owner||owner!==env.DAILY_NOTES_OWNER_ID);
   dispatch.owner=ownerDispatch(db,origin,dispatch.handle,owner);
   dispatch.life=loginRequired(env)&&owner?lifeDispatch(db,origin,dispatch.handle,env,key,owner,permissions[2]?.slice(5)??'-'):null;
+  dispatch.heart=dispatch.life&&permissions.length===3;
   dispatch.wroteReport=async id=>Boolean(await db.prepare("SELECT 1 AS yes FROM matrix_audit WHERE entity_id=? AND action='ai-reports.create' AND actor=? LIMIT 1")
     .bind(id,'key:'+key.id).first());
   if(request.method!=='POST')return new Response(null,{status:405,headers:{Allow:'POST'}});
@@ -261,7 +267,7 @@ async function rpc(item,origin,dispatch) {
   if(item.method==='initialize')return ok({protocolVersion:item.params?.protocolVersion||'2025-06-18',capabilities:{tools:{}},
     serverInfo:{name:'haoduoyu',version:'1.2.0'},instructions:INSTRUCTIONS});
   if(item.method==='ping')return ok({});
-  if(item.method==='tools/list')return ok({tools:TOOLS});
+  if(item.method==='tools/list')return ok({tools:dispatch.heart?TOOLS:TOOLS.filter(tool=>!tool.name.endsWith('_heart_dialogue'))});
   if(item.method==='tools/call') {
     try {return ok(text(await callTool(item.params?.name,item.params?.arguments||{},dispatch)));}
     catch(error) {return ok(text(error?.message||'操作失败',true));}
@@ -371,6 +377,11 @@ async function callTool(name,args,dispatch) {
   if(name==='correct_diary_entry')return addition(life(dispatch),{source_id:String(args.source_id||''),expected_hash:String(args.expected_hash||''),
     date:need(args.date,'date'),title:str(args.title),save_id:saveId(args.save_id)});
   if(name==='add_diary_addition')return addition(life(dispatch),{date:need(args.date,'date'),text:str(args.text),save_id:saveId(args.save_id)});
+  if(name==='list_heart_dialogue')return life(dispatch)('/assistant/heart-dialogue?date='+need(args.date,'date'),'GET');
+  if(name==='add_heart_dialogue') {
+    if(args.save_id===undefined)throw new Error('需要 save_id，小写 UUID；同一次提交要沿用');
+    return life(dispatch)('/assistant/heart-dialogue','POST',{date:need(args.date,'date'),title:args.title,text:args.text,save_id:saveId(args.save_id)});
+  }
   if(name==='write_ai_report') {
     const id=saveId(args.id);
     // 署名由服务器换成这个连接的名称；同时记下是哪个连接写的，之后只有它能撤回。
