@@ -5,6 +5,7 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import worker from '../dist/server/index.js';
 import {fixture,applyFixtureMigrations,USERNAME,PASSWORD} from './harness.mjs';
 import {digest} from '../src/security.mjs';
+import {driveBinding} from '../src/muse.mjs';
 import {exportBackup,restoreIntoEmptyDatabase} from '../src/backup.mjs';
 
 const YEAR_SECONDS=365*86400;
@@ -934,19 +935,20 @@ test('owner browser can submit and revise reports with the same-origin workspace
   await reportRoundTrip(app,{cookie,headers:page});
 });
 
-test('Muse external connector requires owner consent, works without cookies or Origin and revokes separately',async t=>{
+// 网站 211：签钥匙的接口和网页入口一起拿掉了；已经签出去的钥匙（这里直接往库里放一把）照旧能用、能单独撤销。
+test('Muse external connector key can no longer be issued; an existing one works without cookies or Origin and revokes separately',async t=>{
   const app=await setup(t),cookie=await app.signIn(),issue='/api/v1/auth/assistants';
   const consent={method:'POST',cookie,headers:page,body:{currentPassword:PASSWORD,confirm:'assistant',name:'Muse 1',term:'long',drive:false}};
   assert.equal((await app.call(issue,{...consent,cookie:null})).status,401);
-  for(const change of [{headers:{}},{body:{currentPassword:PASSWORD}},{body:{confirm:'assistant',name:'Muse 1',term:'long',drive:false,currentPassword:'wrong'}}])
-    assert.equal((await app.call(issue,{...consent,...change})).status,403);
-  const issued=await app.call(issue,consent);
-  assert.equal(issued.status,201);
-  assert.equal(issued.headers.get('cache-control'),'no-store');
-  const token=issued.data.token,auth={token,external:true};
+  const gone=await app.call(issue,consent);
+  assert.equal(gone.status,410,gone.text);assert.equal(gone.json.error.code,'FEATURE_RETIRED');
+  assert.ok(!/hdys_/.test(gone.text));
+  assert.equal((await app.db.prepare("SELECT count(*) AS n FROM matrix_api_keys WHERE permissions_json LIKE '[\"service:assistant:%'").first()).n,0);
+  const made=await app.key(['service:assistant:'+app.owner+':0:-'],'Muse 1');
+  const token=made.token,auth={token,external:true};
   const account=await app.call('/api/v1/auth/account',{cookie}),id=account.data.connectors[0].id;
+  assert.equal(id,made.id);
   assert.ok(!account.text.includes(token));
-  assert.equal((await app.call(issue,consent)).status,409);
   const call=(path,method='GET',body,opts={})=>app.call('/api/v1'+path,{...auth,method,body,...opts});
   assert.equal((await call('/ai-reports','PUT',{}, {cookie})).status,403);
   await reportRoundTrip(app,auth);
@@ -1004,10 +1006,7 @@ test('Muse week, private Drive create-only retries and original-linked correctio
   let seq=0,lose=true,shared=true,extra=[],nextPageToken;
   app.env.MUSE_DIARY_DRIVE=JSON.stringify(config);
   assert.equal((await save(input)).json.error.code,'DRIVE_RECONSENT');
-  const consent={method:'POST',cookie,headers:page,body:{currentPassword:PASSWORD,confirm:'assistant',name:'Muse 1',term:'long',drive:true}};
-  const issued=await app.call('/api/v1/auth/assistants',consent);
-  assert.equal(issued.status,201);
-  key=issued.data;
+  key=await app.key(['service:assistant:'+app.owner+':0:'+driveBinding(app.env,app.owner)],'Muse 1');
   app.env.MUSE_DIARY_FETCH=async(url,opts)=>{
     const {pathname}=new URL(url);
     if(opts.redirect!=='manual')throw Error();
@@ -1099,10 +1098,7 @@ test('assistant grants share business access, bind attribution and guard concurr
   const account=async()=> (await app.call('/api/v1/auth/account',{cookie})).data.connectors;
   for(const [i,name] of names.entries()){
     const term=i===0||i===3?'long':'day';
-    const issue=await app.call('/api/v1/auth/assistants',{method:'POST',cookie,headers:page,
-      body:{currentPassword:PASSWORD,confirm:'assistant',term,name,drive:false}});
-    assert.equal(issue.status,201);
-    keys.push(issue.data.token);
+    keys.push((await app.key(['service:assistant:'+app.owner+':'+(term==='day'?Date.now()+86400000:0)+':-'],name)).token);
     const me=(await call(i,'/assistant/me')).data;
     assert.equal(me.name,name);assert.equal(!!me.expires_at,term==='day');
     const path='/ai-reports/'+randomUUID(),body={author:names[(i+1)%4],content:'合成日报'};
@@ -1325,8 +1321,8 @@ test('owner weekly summaries and recording dates preserve revisions and recordin
   const race=await Promise.all(['甲','乙'].map(markdown=>post(path,{week:'2025-01-13',version:0,markdown})));
   assert.deepEqual(race.map(row=>row.status).sort(),[200,409]);
   // 助理的外部连接密钥不能写周总结，也不能改录音日期；只有登录后的网页可以。
-  const issued=await post('/api/v1/auth/assistants',{currentPassword:PASSWORD,confirm:'assistant',name:'Muse 1',term:'long',drive:false});
-  const outside=(url,method,body)=>app.call(url,{token:issued.data.token,external:true,method,body});
+  const issued=await app.key(['service:assistant:'+app.owner+':0:-'],'Muse 1');
+  const outside=(url,method,body)=>app.call(url,{token:issued.token,external:true,method,body});
   assert.equal((await outside(path)).status,403);
   assert.equal((await outside(path,'POST',{...first,week:'2025-01-20'})).status,403);
   assert.equal((await outside(move,'POST',{id,version:3,date:eve})).status,403);

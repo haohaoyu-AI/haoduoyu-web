@@ -69,6 +69,9 @@ export async function handleAiReports(db,request,route,env,origin,initialRevisio
         return {replayed:true,response:Response.json({data:{deleted:true,id}})};
       }
       if(!row)throw fail(404,'NOT_FOUND','汇报不存在');
+      // 网站 211：带授权钥匙来的删除（连接器、助理钥匙），只能删这把钥匙自己新建的那条。凭的是新建时服务器记下的审计记录，不看署名。
+      if(actor.grant&&!await store.get("SELECT 1 AS yes FROM audit WHERE entity_id=? AND action='ai-reports.create' AND actor=? LIMIT 1",id,'key:'+actor.grant.id))
+        throw fail(403,'FORBIDDEN','只能删除这个连接自己写的汇报');
       if(reportHash(row)!==input.expected_hash)throw fail(409,'VERSION_CONFLICT','汇报已发生变化，请刷新后核对');
       store.queue('DELETE FROM matrix_ai_reports WHERE user_id=? AND id=? AND author=? AND content=? AND created_at=?',owner,id,row.author,row.content,row.created_at);
       store.expectChange();

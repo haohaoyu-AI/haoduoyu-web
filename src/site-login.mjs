@@ -4,7 +4,7 @@
 // 照旧按原来的「工作台」规矩往下走，后面各个接口一行不用改。浏览器的 cookie 核对完就摘掉（后面当工作台请求，和以前一样），
 // 只有老的管理员接口和自带 X-CSRF-Token 的请求（美服备份）留着 cookie。认不出来的一律 401 LOGIN_REQUIRED。
 import {museRequest,museGrant,assistantInfo,driveBinding} from './muse.mjs';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {hashPassword,verifyPassword,validatePassword} from '../shared/auth.mjs';
 import {fail,digest,csrfFor,now,bodyFor,requireOrigin,sessionCookie,throttleLogin,recordLoginFailure} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
@@ -357,35 +357,12 @@ export async function handleAccount(db,request,route,env,origin,admitted) {
             drive:binding!=='-'&&binding===info.binding,last_write:last?{at:last.created_at,...JSON.parse(last.detail_json)}:null}:{})};
       })});
   }
+  // 网站 211：签外部助理钥匙的接口随网页入口一起拿掉了，只留一句明白话（还开着旧页面的浏览器会看到）。
+  // 已签的钥匙照旧在 asService 里核对、在「已连接」里撤销。
+  if(route==='/auth/assistants')throw fail(410,'FEATURE_RETIRED','外部助理钥匙不再新签了，请在助理里添加 MCP 连接器');
   if(method!=='POST')throw fail(405,'METHOD_NOT_ALLOWED','不支持的请求方法');
   requireOrigin(request,origin);
   if(request.headers.get('x-public-business')!=='1')throw fail(403,'CSRF','请从网站页面操作');
-  if(route==='/auth/assistants') {
-    const body=await bodyFor(request);
-    const binding=driveBinding(env,session.userId);
-    if(body.confirm!=='assistant'||!['day','long'].includes(body.term)||body.drive!==(binding!=='-')||session.userId!==await diaryOwner(db,env)||admitted.state?.initialized!==1||
-       new URL(request.url).origin!==origin||new URL(request.url).search)
-      throw fail(403,'FORBIDDEN','请由主人确认授权');
-    const user=await checkCurrentPassword(db,session.userId,body.currentPassword);
-    const token='hdys_'+randomBytes(32).toString('hex'),id=randomUUID();
-    const name=(typeof body.name==='string'?body.name.normalize('NFKC').trim():'')||'助理 '+id.slice(0,6);
-    if(!/^[\p{L}\p{M}\p{N} ._-]{1,32}$/u.test(name)||name.startsWith('一页纸')||/^hdys?_/i.test(name)||name===body.currentPassword)
-      throw fail(400,'INVALID_NAME','请使用 1 到 32 个字的助理名称');
-    const expires=body.term==='day'?Date.now()+86400000:0;
-    const scope=JSON.stringify(['service:assistant:'+session.userId+':'+expires+':'+binding]);
-    return (await mutate(db,async store=>{
-      const current=await store.get('SELECT password_hash FROM users WHERE id=?',session.userId);
-      if(current?.password_hash!==user.password_hash)throw fail(409,'CONFLICT','请重新登录');
-      const others=await store.all('SELECT permissions_json FROM api_keys WHERE name=? COLLATE NOCASE AND revoked_at IS NULL',name);
-      if(others.some(row=>{const info=assistantInfo(keyPermissions(row)[0]?.slice?.(8));return !info?.expires||info.expires>Date.now();}))
-        throw fail(409,'ALREADY_CONNECTED','名称已使用，请换个名称或撤销原连接');
-      store.queue('INSERT INTO api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)',
-        id,name,digest(token),'[]',scope,now());
-      store.audit(actor,'api_key.assistant_created',id);
-      return {actor:{kind:'session',id:session.userId,tokenHash:session.hash},
-        response:reply({token},201,{'Cache-Control':'no-store'})};
-    })).response;
-  }
   const cleared={'Set-Cookie':sessionCookie('',origin)};
   if(route==='/auth/sign-out')return (await mutate(db,async store=>{
     store.queue('DELETE FROM sessions WHERE token_hash=?',session.hash);store.audit(actor,'auth.logout');
