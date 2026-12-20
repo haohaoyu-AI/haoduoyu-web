@@ -85,7 +85,7 @@ const server=createServer((req,res)=>{
  }
  }
  await page.reload(); if(upgrade && await page.locator('meta[name=haoduoyu-web-build]').getAttribute('content') === '211') await page.locator('[aria-label="有新版本，点此更新"]').click();await page.locator('.nav-record').waitFor();
- assert.equal(await page.locator('meta[name=haoduoyu-web-build]').getAttribute('content'),'212');
+ assert.equal(await page.locator('meta[name=haoduoyu-web-build]').getAttribute('content'),'213');
  await page.locator('.mobile-nav [data-nav=notes]').click();await page.waitForTimeout(650);
  await page.locator('#app-voice-button').waitFor();await shot('notes');
  await page.locator('#app-voice-button').click();await page.waitForTimeout(320);await shot('type');
