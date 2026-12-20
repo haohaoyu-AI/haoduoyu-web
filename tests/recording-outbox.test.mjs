@@ -1155,7 +1155,15 @@ test('服务器听不出文字：点一下录的留着原声，按住说话也�
   store.full = true;
   await app.run('voiceFinish(false)');
   assert.equal(app.run('voiceSession'), null);
-  assert.deepEqual(app.shared.notices, ['录音没传上去，请检查网络后重试。']);
+  assert.deepEqual(app.shared.notices, ['转写失败，原声还没完整存入本机。先别关页面，请腾出空间后重试。']);
+  assert.equal(app.run('mustStay()'),true);
+  assert.equal(await app.run('[...heldRows.values()][0].blob.text()'),'原声');
+  assert.equal(store.rows.size,0);
+  store.full=false;
+  app.shared.offline=false;
+  await app.run('flushOutbox()');
+  assert.equal(app.run('mustStay()'),false);
+  assert.deepEqual(app.paths().filter(path=>!path.startsWith('GET ')), ['POST /api/v1/speech/transcribe','PUT /note-entries/ID']);
 });
 
 test('录满 10 分钟自动停，定时器晚了也按 10 分钟上报；到点同时手点只存一次', async () => {
