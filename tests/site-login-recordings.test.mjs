@@ -159,9 +159,12 @@ test('按住说话说到一半登录没了：头 10 秒还没留过也照样按�
   await other.run('flushOutbox()');
   assert.deepEqual([other.created().length, other.shared.puts.length], [0, 0], '换了人不发');
   const back = await reopen(store, 'owner', {mode: 'note'});
+  back.run(`transcribeBlob = async () => '合成文字'; saveRecordedNote = async (id, text) => { shared.saved = [id,text]; };`);
   await back.run('flushOutbox()');
-  assert.equal(back.created().length, 1);
-  assert.equal(segPuts(back).length, 1);
+  assert.deepEqual([...back.shared.saved],[rows[0].recordingId,'合成文字']);
+  assert.equal(back.created().length,0);
+  assert.equal(segPuts(back).length,0);
+
   assert.equal(store.rows.size, 0);
 });
 

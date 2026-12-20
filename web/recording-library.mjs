@@ -1084,9 +1084,9 @@ function guardRecordGesture() {
 let lastNavTap = -Infinity;
 function toggleNavRecording() {
   if (runtime.siteLoginLeaving) return;
-  if (window.HaoduoyuApp?.nativeLecture === true || starting || Date.now() - lastNavTap < 500) return;
+  if (window.HaoduoyuApp?.nativeLecture === true || starting) return;
   if (rec) { if (!rec.stopped) paintOverlay(); return; }
-  if (!phoneRecorder() || !recordingOpen()) return;
+  if (!phoneRecorder() || !recordingOpen() || Date.now() - lastNavTap < 500) return;
   if (openingLecture || document.querySelector('.app-voice-button.is-recording')) {
     toast('请先结束当前录音。', true); return;
   }
@@ -1886,6 +1886,11 @@ function paintNavClock(session, ms = 0) {
     if (nav) nav.innerHTML = mobileItems();
     return;
   }
+  const side = document.querySelector('.sidebar-record');
+  if (side) {
+    side.classList.toggle('is-recording', Boolean(session));
+    side.querySelector('.nav-label').textContent = session ? navClockInfo(session, ms).time : '开始录音';
+  }
   const button = document.querySelector('.nav-record');
   if (!button) return;
   const {status, time} = navClockInfo(session, ms);
@@ -2401,7 +2406,8 @@ async function heldNoteSaved(row) {
   return false;
 }
 async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId, owner } = {}) {
-  if (VOICE_TEXT_ONLY && heldId && text && noteId) {
+  if (VOICE_TEXT_ONLY) {
+    if (!heldId || heldId !== noteId || !text) return;
     // 文字已经确认存进碎碎念：这一次的临时原声清掉。清不掉也不要紧，补传那条路核对到碎碎念存好后会再清。
     await outboxDelete(heldId + ':1').catch(() => {});
     dropHeld(heldId);
@@ -2676,7 +2682,7 @@ async function localCards() {
   const rows = [...stored.filter(row => !heldRows.has(row.id)), ...heldRows.values()];
   const byId = new Map();
   for (const row of rows) {
-    if (row.finish || heldVoices.has(row.recordingId) || rec?.id === row.recordingId) continue;
+    if (row.owner !== voiceOwner() || row.finish || heldVoices.has(row.recordingId) || rec?.id === row.recordingId) continue;
     const known = byId.get(row.recordingId);
     if (known) { known.duration_ms += row.durationMs || 0; continue; }
     const sending = liveTakes.has(row.recordingId) || uploadProgress.has(row.recordingId);
@@ -2740,7 +2746,7 @@ async function stillBusy(row) {
 async function settleTextOnly(row, retry = '') {
   if (row.noteId) { await outboxDelete(row.id); return true; }
   if (row.noSpeech && row.recordingId !== retry) return false;
-  const text = await inTime(REGISTER_MS, () => transcribeBlob(row.blob, row.durationMs || 1, row.owner));
+  const text = row.retryText || await inTime(REGISTER_MS, () => transcribeBlob(row.blob, row.durationMs || 1, row.owner));
   if (!voiceCanSend(row.owner) || droppedVoices.has(row.recordingId)) return false;
   if (!text) {
     await outboxPut({ ...row, noSpeech: true }).catch(() => {});
@@ -2749,7 +2755,10 @@ async function settleTextOnly(row, retry = '') {
   }
   const notes = await import('./daily-notes-controller.mjs');
   await recordingHeaders(row.owner);
-  await notes.saveRecordedNote(row.recordingId, text, dailyNotesToday());
+  const date = row.retryDay || dailyNotesToday();
+  await outboxPut({...row,retryText:text,retryDay:date});
+  if (!voiceCanSend(row.owner) || droppedVoices.has(row.recordingId)) return false;
+  await notes.saveRecordedNote(row.recordingId, text, date);
   await outboxDelete(row.id);
   if (voiceCanSend(row.owner)) await labelRecordedNote(row.recordingId, row.labels || []);
   toast('刚才那段话转好了，已存进碎碎念。', false, false, voiceSavedSignal());
@@ -2880,16 +2889,16 @@ function screenAction(action, target) {
   else return false;
   return true;
 }
+function recordingSettings(event) {
+  if (event.isTrusted && window.__haoduoyuRecordingSettings === true) window.chrome?.webview?.postMessage('recording-settings');
+}
 function onClick(event) {
   const target = event.target.closest?.('[data-rl-action]');
   if (!target) return;
   event.preventDefault();
   event.stopPropagation();
   const action = target.dataset.rlAction;
-  if (action === 'desktop-settings') {
-    if (event.isTrusted && window.__haoduoyuRecordingSettings === true) window.chrome?.webview?.postMessage('recording-settings');
-    return;
-  }
+  if (action === 'desktop-settings') return recordingSettings(event);
   const id = target.dataset.id || ui.selected;
   if (action === 'notes') {
     const day = target.dataset.day;
@@ -2920,9 +2929,9 @@ function onClick(event) {
   if (action === 'pause') { void togglePause(); return; }
   if (action === 'stop') { void stopRecording(); return; }
   if (action === 'collapse') {
-    if (rec?.mode === 'pick' && document.querySelector('.nav-record')) {
+    if (rec?.mode === 'pick' && document.querySelector('.nav-record,.sidebar-record')) {
       document.getElementById('rl-rec-layer')?.remove();
-      document.querySelector('.nav-record')?.focus();
+      (document.querySelector('.sidebar-record')?.offsetWidth ? document.querySelector('.sidebar-record') : document.querySelector('.nav-record'))?.focus();
       return;
     }
     const collapsed = document.querySelector('#rl-rec-layer .rl-rec')?.classList.toggle('is-collapsed');

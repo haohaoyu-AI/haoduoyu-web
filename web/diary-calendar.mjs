@@ -25,7 +25,10 @@ export function calendarGrid(rows, month, yearView, today, selected) {
     }
   }
   return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
-    <header><button data-dj="unpick" aria-label="关闭日历">×</button><div>${button('month','月历',chosen(!yearView))}${button('year','全年',chosen(yearView))}</div>${button(today,'今天')}</header>
-    <header>${button('prev','‹','aria-label="上一页"')}<strong aria-live="polite">${title}<small>${count(yearView ? totals.reduce((a,b)=>a+b,0) : totals[m-1])}</small></strong>${button('next','›','aria-label="下一页"')}</header>
+    <header><button data-dj="unpick" aria-label="关闭日历">×</button>
+      <div>${button('month','月历',chosen(!yearView))}${button('year','全年',chosen(yearView))}</div>${button(today,'今天')}</header>
+    <header>${button('prev','‹','aria-label="上一页"')}
+      <strong aria-live="polite">${title}<small>${count(yearView ? totals.reduce((a,b)=>a+b,0) : totals[m-1])}</small></strong>
+      ${button('next','›','aria-label="下一页"')}</header>
     <div class="${yearView ? 'dj-months' : 'dj-days'}">${cells}</div></section>`;
 }

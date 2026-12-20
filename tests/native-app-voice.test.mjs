@@ -45,7 +45,7 @@ test('native recording starts on callback and uploads the finished m4a once with
   const f = await voiceFixture(true);
   await f.start();
   const { id } = f.messages[0];
-  assert.deepEqual(f.messages, [{ type: 'native-record', id, action: 'start', maxMs: 600000 }]);
+  assert.deepEqual(f.messages, [{ type: 'native-record', id, action: 'start', textOnly:true, maxMs: 600000 }]);
   assert.equal(f.mic(), 0);
   assert.equal(f.buzz(), 0);
   await f.signal('started', { id: 'old-session' });
@@ -125,11 +125,11 @@ test('background delivery, failed upload and reload retain the audio until a con
   assert.equal(f.uploads.length, 0);
   assert.equal(f.disk.get(id).blob.size, 3);
   f.run("recordings.clear(); document.hidden = false; const okFetch = fetch; fetch = async () => { throw Error('Failed to fetch'); }");
-  await f.run('resumeNative()');
+  await f.run('resumeNative().then(() => processNative([...recordings.keys()][0]))');
   assert.match(f.run('[...nativeFailures.values()][0]'), /检查网络/);
   assert.equal(f.messages.some(e => e.action === 'ack'), false);
   f.run("fetch = okFetch; const saveOK = saveRecordedNote; saveRecordedNote = () => { throw Error('保存失败'); }");
-  await f.run('resumeNative()');
+  await f.run('resumeNative().then(() => processNative([...recordings.keys()][0]))');
   assert.equal(f.messages.some(e => e.action === 'ack'), false);
   assert.equal(f.disk.get(id).text, '合成测试');
   f.run('recordings.clear(); saveRecordedNote = saveOK');
@@ -501,12 +501,10 @@ test('an empty whole-recording transcript keeps the words already shown live ins
   g.run("channel.dispatchEvent(new Event('close'))");
   await g.signal('finished', {base64:'AQID', durationMs:1000});
   assert.deepEqual(g.saved, []);
-  // 2026-12-08: no 「没有听清录音内容。」 card that comes back on every start; a toast, an ack and a small receipt.
-  assert.equal(g.run('nativeFailures.size'), 0);
-  assert.equal(g.notices.at(-1), '没有听清，请再说一次。');
-  const {id, action} = g.messages.at(-1);
-  assert.equal(action, 'ack');
-  assert.deepEqual({...g.disk.get(id)}, {id, owner:'["owner",false]', dismissed:true});
+  assert.equal(g.run('nativeFailures.size'), 1);
+  assert.ok(!g.messages.some(message => message.action === 'ack'));
+  assert.ok([...g.disk.values()].some(row => row.blob));
+
 });
 
 // ===== 2026-12-08 (Claude): website switch off — the App records on the page again, and old App recordings are settled =====
@@ -821,22 +819,22 @@ function stuckRecordings(f) {
     };`);
 }
 
-test('start with the switch off: empty recordings are let go with an ack, real ones saved, trouble kept with 重试 and 关闭', async () => {
+test('空结果和关闭失败提示保留临时音频，只有文字存好发 ack', async () => {
   const f = await voiceFixture('stream', {nativeSwitch:false});
   stuckRecordings(f);
   mountPage(f);
   assert.equal(f.run('typeof window.__haoduoyuNativeRecord'), 'function', 'the App receiver stays, so the App stops asking every second');
-  await until(() => f.infos.length === 1, 'the start-up pass');
-  assert.deepEqual(f.infos, ['[好多鱼录音] 自动清理了 2 段没有内容的旧录音']);
+  await until(() => f.run('nativeFailures.size === 4'), 'the start-up pass');
+
   assert.deepEqual(plain(f.run('uploadsSeen')), ['silence', 'speech', 'offline', 'server'], 'a zero-byte file is not even sent');
   assert.deepEqual(f.saved, ['下午三点开会']);
-  assert.deepEqual(f.messages.map(m => m.action + ' ' + m.id), ['ack r-empty', 'ack r-zero', 'ack r-speech']);
+  assert.deepEqual(f.messages.map(m => m.action + ' ' + m.id), ['ack r-speech']);
   const owner = f.run('voiceOwner()');
-  assert.deepEqual(plain(f.disk.get('r-empty')), {id:'r-empty', owner, dismissed:true});
-  assert.deepEqual(plain(f.disk.get('r-zero')), {id:'r-zero', owner, dismissed:true});
+  for (const id of ['r-empty','r-zero']) assert.ok(f.disk.get(id).blob);
+
   assert.deepEqual(plain(f.disk.get('r-speech')), {id:'r-speech', owner, saved:true});
   for (const id of ['r-offline', 'r-server', 'r-other']) assert.ok(f.disk.get(id).blob, id + ' keeps its audio');
-  assert.deepEqual(plain(f.run('[...nativeFailures]')), [['r-offline', '录音没传上去，请检查网络后重试。'],
+  assert.deepEqual(plain(f.run('[...nativeFailures].slice(-2)')), [['r-offline', '录音没传上去，请检查网络后重试。'],
     ['r-server', '语音识别服务暂时不可用（HTTP 503）']]);
   assert.ok(!f.notices.some(text => /没有听清/.test(text)), f.notices.join(' / '));
   // The card for kept recordings has 点这里重试 and 关闭; 关闭 lets each one go for good.
@@ -844,16 +842,14 @@ test('start with the switch off: empty recordings are let go with an ack, real o
     document.getElementById = () => startPanel; document.createElement = () => ({});
     paintNativeUploads = originalPaintNativeUploads; paintNativeUploads(); startPanel`);
   assert.equal(panel.hidden, false);
-  assert.deepEqual([...panel.children].map(el => el.textContent), ['录音没传上去，请检查网络后重试。', '点这里重试', '关闭']);
-  panel.children[2].onclick();
-  assert.deepEqual(f.messages.at(-1), {type:'native-record', action:'ack', id:'r-offline'});
-  assert.deepEqual(plain(f.disk.get('r-offline')), {id:'r-offline', owner, dismissed:true});
-  assert.deepEqual([...panel.children].map(el => el.textContent), ['语音识别服务暂时不可用（HTTP 503）', '点这里重试', '关闭']);
-  panel.children[2].onclick();
-  assert.equal(f.messages.at(-1).id, 'r-server');
-  assert.equal(panel.hidden, true, 'no card is left');
-  assert.equal(f.run('nativeFailures.size'), 0);
-  assert.ok(!f.messages.some(m => m.action !== 'ack'), 'nothing but acks reaches the App recorder');
+  for (let i=0;i<4;i++) {
+    assert.equal(panel.children[1].textContent,'点这里重试');
+    panel.children[2].onclick();
+  }
+  assert.equal(panel.hidden,true);
+  assert.deepEqual(f.messages.map(m => m.id),['r-speech']);
+  assert.ok(f.disk.get('r-offline').blob);
+
 });
 
 test('a 200 answer that is not this site\'s (a Wi-Fi sign-in page) keeps the recording: only a real empty transcript lets one go', async () => {
@@ -876,7 +872,7 @@ test('a 200 answer that is not this site\'s (a Wi-Fi sign-in page) keeps the rec
   assert.equal(await f.run(`fetch = async () => Response.json({data:{text:'  '}}); voiceUpload(new Blob(['x'], {type:'audio/webm'}))`), '');
 });
 
-test('App replays with the switch off: saved or closed ones are only confirmed, empty ones let go, real ones saved', async () => {
+test('原生重放只确认已保存项，关闭、空转写和未知编号不确认', async () => {
   const f = await voiceFixture('stream', {nativeSwitch:false});
   f.run(`let replyText = ''; const replayUploads = [];
     for (const row of [{id:'r-saved', saved:true}, {id:'r-closed', dismissed:true}, {id:'r-silent'}, {id:'r-words'}])
@@ -888,13 +884,13 @@ test('App replays with the switch off: saved or closed ones are only confirmed, 
   await replay('r-saved');
   await replay('r-closed');
   assert.equal(f.run('replayUploads.length'), 0, 'confirmed again without another upload');
-  assert.deepEqual(f.messages.map(m => m.action + ' ' + m.id), ['ack r-saved', 'ack r-closed']);
+  assert.deepEqual(f.messages.map(m => m.action + ' ' + m.id), ['ack r-saved']);
   await replay('r-silent');
   assert.equal(f.run('replayUploads.length'), 1);
-  assert.deepEqual(f.messages.at(-1), {type:'native-record', action:'ack', id:'r-silent'});
-  assert.equal(f.disk.get('r-silent').dismissed, true);
-  assert.deepEqual(f.infos, ['[好多鱼录音] 自动清理了 App 交回的 1 段没有内容的旧录音']);
-  assert.equal(f.run('nativeFailures.size'), 0);
+  assert.ok(!f.messages.some(m => m.id === 'r-silent'));
+  assert.ok(f.disk.get('r-silent').blob);
+  assert.equal(f.run('nativeFailures.size'),1);
+
   assert.ok(!f.notices.some(text => /没有听清/.test(text)), 'a replay never shows 没有听清');
   f.run(`replyText = '记得给妈妈打电话'`);
   await replay('r-words');
