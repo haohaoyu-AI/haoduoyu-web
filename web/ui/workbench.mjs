@@ -1,67 +1,12 @@
 import {nav, diaryNav} from '../core/constants.mjs';
 import {e, icon} from '../core/dom.mjs';
-import {runtime, state} from '../core/state.mjs';
-import {sameIdentity} from '../core/saved-session.mjs';
+import {state} from '../core/state.mjs';
 import {storage} from '../core/storage.mjs';
 import {dailyNotesRouteCategory} from '../core/daily-notes-state.mjs';
 import {isMobileLayout, activeNavigation} from '../core/router.mjs';
 import {phoneRecorder, recordingLibraryHooks, recordingOpen} from '../recording-hooks.mjs';
 
 const mediaPages = new Set(['review']);
-// 冷启动时，范围和录音开关可能在按下和松手之间返回。此时替换底栏会把“碎碎念”换成“录音”。
-let navPress;
-export function paintNavigation(nav, render = mobileItems) {
-  if (!nav) return;
-  if (navPress?.nav === nav && navPress.epoch === runtime.sessionEpoch && sameIdentity(navPress.me, state.me)) {
-    // 只保留位置。撤权立即让旧入口不可用，正在录音的计时仍可打开。
-    const revoke = selector => {
-      for (const item of nav.querySelectorAll(selector)) {
-        item.inert = true;
-        item.style.visibility = 'hidden';
-        if (item.tagName === 'BUTTON') item.disabled = true;
-      }
-    };
-    if (!state.diaryPage) revoke('[data-nav=diary]');
-    if (!recordingOpen()) {
-      revoke('.library-link');
-      if (!recordingLibraryHooks().navClock()) revoke('[data-rl-action=nav-record]');
-    }
-    navPress.render = render;
-    return;
-  }
-  nav.innerHTML = render();
-}
-export function registerNavigationPress() {
-  function finish(press) {
-    if (!press || press !== navPress) return;
-    navPress = null;
-    if (press.render && press.nav.isConnected && press.epoch === runtime.sessionEpoch && sameIdentity(press.me, state.me))
-      press.nav.innerHTML = press.render();
-  }
-  const clear = () => finish(navPress);
-  const capture = {capture:true, passive:true};
-  document.addEventListener('pointerdown', event => {
-    if (!event.isPrimary) return;
-    const nav = event.target.closest?.('.mobile-nav,.nav-list');
-    if (nav !== navPress?.nav || event.button !== 0) clear();
-    if (nav && event.button === 0)
-      navPress = {nav, id:event.pointerId, epoch:runtime.sessionEpoch, me:state.me, render:navPress?.render};
-  }, capture);
-  document.addEventListener('pointercancel', event => { if (event.pointerId === navPress?.id) clear(); }, capture);
-  document.addEventListener('pointerup', event => {
-    const press = navPress;
-    if (!press || press.id !== event.pointerId) return;
-    // 触屏的兼容 click 可能晚于下一帧。拖出导航直接收尾，正常抬手等实际点击完成。
-    if (!press.nav.contains(document.elementFromPoint(event.clientX, event.clientY))) clear();
-    else press.released = true;
-  }, capture);
-  document.addEventListener('click', event => { if (navPress?.released && event.isTrusted) clear(); });
-  document.addEventListener('contextmenu', clear, capture);
-  document.addEventListener('keydown', clear, capture);
-  window.addEventListener('blur', clear);
-  window.addEventListener('pagehide', clear);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
-}
 function navigationLink(item, mobile = false) {
   if (state.diaryPage && item.id === 'ideas') item = diaryNav;
   const compact = mobile && (recordingOpen() || recordingLibraryHooks().taking()) && ({review:'复盘', todos:'待办', 'ai-reports':'日报'})[item.id];
@@ -91,12 +36,8 @@ function libraryLink(mobile) {
     <span class="nav-label">录音库</span><i class="rl-new-dot" aria-hidden="true"></i></button>`;
 }
 export function sidebarNavigation() {
-  const clock = recordingLibraryHooks().navClock();
-  const recorder = (clock || recordingOpen() && phoneRecorder()) && !window.HaoduoyuApp?.nativeLecture ?
-    `<button type="button" class="nav-item sidebar-record${clock ? ' is-recording' : ''}" data-rl-action="nav-record">
-      ${icon('mic',18)}<span class="nav-label">${clock ? e(clock.time) : '开始录音'}</span></button>` : '';
   return mediaNavigation() + nav.filter(item => !mediaPages.has(item.id) && item.id !== 'settings')
-    .map(item => item.id === 'notes' ? notesNavigation() : navigationLink(item) + (item.id === 'ideas' ? libraryLink(false) : '')).join('') + recorder;
+    .map(item => item.id === 'notes' ? notesNavigation() : navigationLink(item) + (item.id === 'ideas' ? libraryLink(false) : '')).join('');
 }
 export function settingsNavigation() { return navigationLink(nav.find(item => item.id === 'settings')); }
 export function mobileModuleMenu() {
@@ -116,8 +57,7 @@ export function mobileItems() {
     const label = clock ? `${clock.status} ${clock.time}，点按返回录音` : '开始录音';
     items.splice(2, 0, `<button type="button" class="mobile-nav-item nav-record${clock ? ' is-recording' : ''}"
       data-rl-action="nav-record" aria-label="${e(label)}">${clock ? `<span class="nav-record-status">${e(clock.status)}</span>` : ''}
-      <svg width="24" height="24" viewBox="0 0 24 24" stroke="currentColor" stroke-linecap="round" stroke-width="2.6" aria-hidden="true">
-        <path d="M2 10v4m5-9v14m5-17v20m5-16v12m5-9v6"/></svg><span class="nav-label">${clock ? e(clock.time) : '录音'}</span></button>`);
+      ${icon('mic',18)}<span class="nav-label">${clock ? e(clock.time) : '录音'}</span></button>`);
   }
   return items.join('');
 }
