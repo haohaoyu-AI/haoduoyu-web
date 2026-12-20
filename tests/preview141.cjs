@@ -10,8 +10,8 @@ function data(path,req){
  const params = new URL(req.url,'http://localhost').searchParams;
  const date=params.get('date'),category=params.get('category')||'life';
  if(path.endsWith('/daily-notes'))return {date,category,version:0,text:'',deleted:false,can_edit:false};
- if(path.endsWith('/note-entries'))return {date,category,entries:[],can_edit:true,labels_version:3};
- if(path.endsWith('/note-entries/labels'))return {labels:[],labels_version:3,archived:[]};
+ if(path.endsWith('/note-entries'))return {date,category,entries:[],can_edit:true,labels_version:Number(req.headers['x-note-labels-version'])||3};
+ if(path.endsWith('/note-entries/labels'))return {labels:[],labels_version:3,archived_labels:[]};
  if(path.endsWith('/auth/me')) return {id:'fixture',username:'合成测试',login:true,csrfToken:'fixture',recordingScope:scope};
  if(path.endsWith('/accounts'))return [];
  if(path.endsWith('/recordings/enabled'))return {enabled:true,diaryPage:true,diaryScope:scope,diaryArchive:true};
@@ -23,6 +23,7 @@ function data(path,req){
 }
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://localhost').pathname;
+ res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
  res.setHeader('Cache-Control','no-store');
  if(path.startsWith('/api/')) {res.setHeader('Content-Type','application/json'); res.end(JSON.stringify({data:data(path,req)}));return;}
  const name='public/'+(path==='/'?'index.html':path.slice(1));
@@ -61,7 +62,8 @@ const server=createServer((req,res)=>{
  await page.reload(); if(upgrade && await page.locator('meta[name=haoduoyu-web-build]').getAttribute('content') === '211') await page.locator('[aria-label="有新版本，点此更新"]').click();await page.locator('.nav-record').waitFor();
  assert.equal(await page.locator('meta[name=haoduoyu-web-build]').getAttribute('content'),'212');
  await page.locator('.mobile-nav [data-nav=notes]').click();await page.waitForTimeout(650);
- await shot('notes');
+ await page.locator('#app-voice-button').waitFor();await shot('notes');
+ await page.locator('#app-voice-button').click();await page.waitForTimeout(320);await shot('type');
  await page.locator('.mobile-nav [data-nav=diary]').click();
  await page.locator('[aria-label=打开日历]').click();
  await page.locator('[data-value=year]').click();
@@ -75,13 +77,26 @@ const server=createServer((req,res)=>{
  await page.waitForTimeout(400);
  await page.locator('.nav-record').click();
  await page.locator('.rl-full').waitFor();
- await page.waitForTimeout(1800);await shot('record');
+ await page.waitForTimeout(3200);await shot('record');
  await page.locator('.rl-full-fold').click();await shot('folded');
  await page.locator('.nav-record').click();
  await page.locator('.rl-full-done').click();
  await page.locator('.rl-after').waitFor();await shot('choice');
  await page.locator('[data-rl-action=kind-done]').click();
+ await page.locator('.mobile-nav .library-link').click();
+ await page.locator('.rl-classify').first().waitFor();await shot('pending');
+ await page.locator('.rl-item').first().click();
+ await page.locator('[data-rl-action=listen-local]').click();
+ await page.locator('.rl-local-audio audio').first().evaluate(node=>node.play());await shot('listen');
  }catch(e){console.log(e.message);await shot('error').catch(()=>{});process.exitCode=1}
  await ctx.close();
- }}finally{await browser.close();server.close()}
+ }
+ const desktop=await browser.newPage({viewport:{width:1300,height:860}});
+ desktop.setDefaultTimeout(7500);
+ await desktop.goto(origin+'/?page=todos');
+ await desktop.locator('.sidebar [data-nav=diary]').first().click();
+ await desktop.locator('[aria-label=打开日历]').click();
+ await desktop.locator('.sidebar-record').waitFor();
+ await desktop.screenshot({path:'shots/desktop-mouse.png'});
+ }finally{await browser.close();server.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
