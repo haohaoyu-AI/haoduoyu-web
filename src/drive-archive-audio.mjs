@@ -186,7 +186,19 @@ export async function verifyDiaryUpload(env,path,folderId,expected,send=fetch) {
     if(!response.ok)throw unavailable();
     return response.json();
   };
+  // 所有者必须和受保护配置的根相同；只允许该所有者和原只读服务账号。
+  // permissions 在只读身份的文件元数据中可能缺失，改查权限列表。列表不完整就停。
+  const acl=async id=>{
+    const page=await ask(fileUrl(id)+'/permissions?pageSize=100&fields=nextPageToken,permissions(id,type,role,emailAddress,deleted,pendingOwner,expirationTime)');
+    const permissions=page.permissions;
+    if(page.nextPageToken||!Array.isArray(permissions)||permissions.filter(p=>p.role==='owner').length!==1||
+      permissions.some(p=>p.type!=='user'||!p.id||p.deleted||p.pendingOwner||p.expirationTime||
+        p.role!=='owner'&&(p.role!=='reader'||config.type!=='service_account'||p.emailAddress!==config.client_email)))throw missing();
+    return permissions.find(p=>p.role==='owner').id;
+  };
+  if(expected.length>25)throw unavailable();
   const root=await ask(fileUrl(config.haoduoyu)+'?fields=name,mimeType,trashed');
+  const owner=await acl(config.haoduoyu);
   const parts=path.split('/');
   if(root.name!==roots.haoduoyu||root.trashed!==false||root.mimeType!==folderType||
      parts.shift()!==root.name||parts.length!==3||parts[0]!=='01-语音速记')throw missing();
@@ -210,6 +222,11 @@ export async function verifyDiaryUpload(env,path,folderId,expected,send=fetch) {
   if(parent!==folderId)throw missing();
   const files=await children(parent);
   if(files.length!==expected.length||new Set(files.map(file=>file.id)).size!==files.length)throw missing();
+  const targets=[...folders,...files.map(f=>f.id)];
+  for(let i=0;i<targets.length;i+=4){
+    const owners=await Promise.all(targets.slice(i,i+4).map(acl));
+    if(owners.some(id=>id!==owner))throw missing();
+  }
   return expected.map(part=>{
     const file=files.find(f=>f.name===part.name);
     if(!file||file.capabilities?.canDownload!==true||file.sha256Checksum!==part.sha256||

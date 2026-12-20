@@ -629,16 +629,44 @@ for(const version of [22,23])test('心灵交流使用 v'+version+' 私人备份�
 test('日记原声：旧连接逐段备份，新连接核对私人目录，站内回听、撤销和冲突保护',async t=>{
   const app=await setup(t),{db,owner,env}=app,day='2026-01-12',id=randomUUID(),base={id,version:1};
   const legacy=await oldKey(app,['mcp']),old=await oldKey(app),fresh=await app.connect(),wrong=await oldKey(app,['mcp','owner:'+randomUUID()]);
-  const {audioStoreFor}=await import('../src/recording-audio.mjs');
-  env.RECORDING_AUDIO=db;
+  const {DatabaseSync}=await import('node:sqlite');
+  const {createServer}=await import('node:http');
+  const {mkdtemp,readFile,rm}=await import('node:fs/promises');
+  const {tmpdir}=await import('node:os');
+  const {download}=await import('../scripts/mcp-diary-download.mjs');
+  const {AUDIO_DDL}=await import('../src/recording-audio.mjs');
+  const disk=new DatabaseSync(':memory:');
+  disk.exec(AUDIO_DDL[0]);
+  const scratch=await mkdtemp(tmpdir()+'/synthetic-diary-');
+  t.after(async()=>{disk.close();await rm(scratch,{recursive:true,force:true});});
+  let readBytes=0;
+  env.RECORDING_AUDIO={prepare(sql){
+    const statement=disk.prepare(sql);
+    return {bind:(...args)=>({first:async()=>{
+      const row=statement.get(...args);
+      if(row?.data)readBytes+=row.data.length/2;
+      return row;
+    }})};
+  }};
   env.DRIVE_ARCHIVE_AUDIO=JSON.stringify({haoduoyu:'root',client_id:'synthetic',client_secret:'test',refresh_token:'test'});
-  const local=audioStoreFor(env),files=[randomBytes(100003),randomBytes(1209)],voice='合成的散步记录';
+  // 每段 300 秒，单声道 6000 Hz、8 bit PCM，合计一小时。每段频率不同。
+  const files=Array.from({length:12},(_,i)=>{
+    const size=300*6000,data=Buffer.alloc(size+44);
+    data.write('RIFF');data.writeUInt32LE(size+36,4);data.write('WAVEfmt ',8);
+    data.writeUInt32LE(16,16);data.writeUInt16LE(1,20);data.writeUInt16LE(1,22);
+    data.writeUInt32LE(6000,24);data.writeUInt32LE(6000,28);data.writeUInt16LE(1,32);data.writeUInt16LE(8,34);
+    data.write('data',36);data.writeUInt32LE(size,40);
+    for(let j=0;j<size;j++)data[44+j]=128+((j%(20+i))<10?15:-15);
+    return data;
+  }),voice='合成的散步记录',size=files.reduce((sum,file)=>sum+file.length,0);
+  const insert=disk.prepare('INSERT INTO recording_audio(audio_key,part,bytes) VALUES(?,?,?)');
   await db.prepare(`INSERT INTO matrix_recordings(id,user_id,mode,source,title,business_day,status,transcript,audio_store,audio_type,audio_bytes,drive_state,version,duration_ms)
-    VALUES(?,?,'diary','web','散步',?,'done',?,'buffer','audio/webm',?,'pending',1,3600000)`)
-    .bind(id,owner,day,voice,files[0].length+files[1].length).run();
+    VALUES(?,?,'diary','web','散步',?,'done',?,'buffer','audio/wav',?,'pending',1,3600000)`)
+    .bind(id,owner,day,voice,size).run();
   for(const [i,data] of files.entries()){
     const key=id+':'+(i+1)+':'+digest(data);
-    await local.put(key,data);
+    const width=i===0?900000:65536;
+    for(let pos=0;pos<data.length;pos+=width)insert.run(key,pos/width,data.subarray(pos,pos+width));
     await db.prepare("INSERT INTO matrix_recording_segments(recording_id,seq,audio_key,bytes,status,transcript) VALUES(?,?,?,?,'done',?)")
       .bind(id,i+1,key,data.length,voice).run();
   }
@@ -647,7 +675,7 @@ test('日记原声：旧连接逐段备份，新连接核对私人目录，站�
   for(const key of [old,legacy,fresh]){
     const listed=(await app.rpc(key.token,'tools/list')).json.result.tools;
     const info=await api(app,key,'GET','/assistant/me');
-    assert.equal(info.transfer_tools.length,3);
+    assert.equal(info.transfer_tools.length,2);
     for(const {path,...tool} of info.transfer_tools)assert.deepEqual(listed.find(x=>x.name===tool.name),tool);
   }
   assert.ok((await app.tool(wrong.token,'read_diary_audio',base)).error);
@@ -656,26 +684,68 @@ test('日记原声：旧连接逐段备份，新连接核对私人目录，站�
     assert.ok((await read({...base,...invalid})).error);
   for(const [field,value,restore] of [['mode','long','diary'],['transcript','银行卡',voice],['deleted_at',123,null]]){
     const change=v=>db.prepare('UPDATE matrix_recordings SET '+field+'=? WHERE id=?').bind(v,id).run();
-    await change(value);assert.ok((await read(base)).error);await change(restore);
+    await change(value);
+    const failure=await read(base);
+    assert.ok(failure.error);
+    if(field==='transcript')assert.match(failure.error,/DIARY_AUDIO_RESTRICTED/);
+    await change(restore);
   }
+  const originalFetch=globalThis.fetch;
+  const http=createServer(async(req,res)=>{
+    const reply=await worker.fetch(new Request(app.origin+req.url,{headers:req.headers}),env);
+    res.writeHead(reply.status,Object.fromEntries(reply.headers));
+    res.end(Buffer.from(await reply.arrayBuffer()));
+  });
+  await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));
+  t.after(()=>http.close());
+  const endpoint='http://127.0.0.1:'+http.address().port+'/mcp/diary-audio';
+  const get=(ticket,extra={})=>originalFetch(endpoint,{headers:{Authorization:'Bearer '+ticket,
+    'X-Audio-Segment':'1',Range:'bytes=0-',...extra}});
+  assert.equal((await originalFetch(endpoint)).status,401);
+  assert.equal((await get(legacy.token)).status,401);
+  const prior=(await read({...base,download:true})).download.ticket;
+  assert.equal((await get(prior+'X')).status,401);
+  assert.equal((await get(prior.replace(id,randomUUID()))).status,401);
+  assert.equal((await get(prior,{Cookie:app.cookie})).status,401);
+  const clock=Date.now;
+  try{
+    Date.now=()=>clock()+601000;
+    assert.equal((await get(prior)).status,401);
+  }finally{Date.now=clock;}
+  const priorOwner=env.MEMOS_OWNER_ID;
+  env.MEMOS_OWNER_ID=randomUUID();
+  assert.equal((await get(prior)).status,403);
+  env.MEMOS_OWNER_ID=priorOwner;
+  assert.equal((await get(prior,{Range:'bytes=1-'})).status,416);
+  assert.equal((await get(prior,{'X-Audio-Segment':'13'})).status,401);
+  assert.ok((await api(app,legacy,'DELETE','/recordings/'+id,{version:1})).deleted_at);
+  assert.equal((await get(prior)).ok,false);
+  const restored=await api(app,fresh,'POST','/recordings/'+id+'/restore');
+  assert.equal(restored.version,3);
+  base.version=3;
+  assert.equal((await get(prior)).ok,false);
   const plan=await read(base);
   assert.equal(plan.storage,'buffer',plan.error);
-  const verify=async()=>{
-    for(const [i,original] of files.entries()){
-      const chunks=[];
-      let offset=0;
-      do{
-        const block=await read({...base,seq:i+1,offset});
-        assert.equal(block.error,undefined,block.error);
-        assert.equal(block.sha256,digest(original));
-        const data=Buffer.from(block.base64,'base64');
-        assert.equal(block.chunk_sha256,digest(data));
-        chunks.push(data);offset=block.next_offset;
-      }while(offset!==null);
-      assert.deepEqual(Buffer.concat(chunks),original);
-    }
+  assert.ok(!plan.download);
+  const verify=async storage=>{
+    const start=performance.now();
+    const signed=await read({...base,download:true});
+    assert.equal(signed.storage,storage,signed.error);
+    const dir=scratch+'/'+storage;
+    const result=await download(signed,dir,async(url,init)=>{
+      assert.equal(url,'https://haoduoyu.xyz/mcp/diary-audio');
+      const reply=await originalFetch(endpoint,init);
+      assert.equal(reply.status,206);
+      assert.match(reply.headers.get('cache-control'),/no-store/);
+      return reply;
+    });
+    assert.deepEqual(result,{segments:12,verified:true,requests:48,bytes:size});
+    for(const [i,file] of files.entries())assert.deepEqual(await readFile(dir+'/'+signed.parts[i].name),file);
+    t.diagnostic(storage+' '+size+' bytes, 1 MCP + 48 HTTP, '+Math.round(performance.now()-start)+' ms');
+    return signed.download.ticket;
   };
-  await verify();
+  const bufferTicket=await verify('buffer');
+  assert.equal(readBytes,size);
   const nodes=new Map(),bodies=new Map();
   let parent;
   for(const [i,name] of plan.dir.split('/').entries()){
@@ -686,18 +756,22 @@ test('日记原声：旧连接逐段备份，新连接核对私人目录，站�
   for(const [i,data] of [...files,Buffer.from(plan.sidecar)].entries()){
     const key='part'+i;
     nodes.set(key,{id:key,name:plan.parts[i]?.name??'本条说明.md',parents:['home'],trashed:false,version:'1',
-      mimeType:i===2?'text/markdown':'audio/webm',size:String(data.length),sha256Checksum:digest(data),
+      mimeType:i===files.length?'text/markdown':'audio/wav',size:String(data.length),sha256Checksum:digest(data),
       md5Checksum:createHash('md5').update(data).digest('hex'),capabilities:{canDownload:true}});
     bodies.set(key,data);
   }
-  const originalFetch=globalThis.fetch;
   t.after(()=>{globalThis.fetch=originalFetch;});
-  let revoke=false;
+  let revoke=false,foreign=false,shared=false;
   globalThis.fetch=async(url,init)=>{
     const u=new URL(url);
     if(u.hostname==='oauth2.googleapis.com')return Response.json({access_token:'test',expires_in:3600});
     assert.equal(u.origin,'https://www.googleapis.com');
     const key=u.pathname.split('/').at(-1);
+    if(key==='permissions'){
+      const bad=foreign&&u.pathname.includes('/part0/');
+      return Response.json({permissions:[{type:'user',role:'owner',id:bad?'other':'owner'},
+        ...(shared?[{type:'anyone',role:'reader',id:'all'}]:[])]});
+    }
     if(key==='files'){
       const folder=u.searchParams.get('q').split("'")[1];
       return Response.json({files:[...nodes.values()].filter(x=>x.parents[0]===folder)});
@@ -708,6 +782,8 @@ test('日记原声：旧连接逐段备份，新连接核对私人目录，站�
     return new Response(data.subarray(+start,last+1),{status:206,headers:{'Content-Range':'bytes '+start+'-'+last+'/'+data.length}});
   };
   assert.ok((await link('other')).error);
+  shared=true;assert.ok((await link('home')).error);shared=false;
+  foreign=true;assert.ok((await link('home')).error);foreign=false;
   nodes.get('part1').sha256Checksum=digest('wrong');
   assert.ok((await link('home')).error);
   nodes.get('part1').sha256Checksum=digest(files[1]);
@@ -717,47 +793,27 @@ test('日记原声：旧连接逐段备份，新连接核对私人目录，站�
   assert.equal((await link('home')).replayed,true);
   assert.ok((await link('other')).error);
   assert.equal((await read(base)).storage,'drive');
-  await verify();
-  assert.deepEqual(Buffer.from(await local.get(id+':1:'+digest(files[0]),files[0].length)),files[0]);
+  assert.equal((await get(bufferTicket)).ok,false);
+  const driveTicket=await verify('drive');
+  assert.equal(disk.prepare('SELECT sum(length(bytes)) AS n FROM recording_audio').get().n,size);
   const detail=await app.call('/api/v1/recordings/'+id,{cookie:app.cookie});
   assert.equal(detail.data.archive_id,'home');
   assert.equal(detail.data.transcript,voice);
   const archive=await app.call('/api/v1/drive-archive/recordings/home',{cookie:app.cookie});
-  assert.equal(archive.data.audio.length,2);
+  assert.equal(archive.data.audio.length,12);
   for(const [i,file] of archive.data.audio.entries()){
-    const get=cookie=>worker.fetch(new Request(app.origin+file.url,{headers:{Cookie:cookie,Range:'bytes=0-999999'}}),env);
+    const get=cookie=>worker.fetch(new Request(app.origin+file.url,{headers:{Cookie:cookie,Range:'bytes=0-1023'}}),env);
     assert.equal((await get('')).status,401);
     const response=await get(app.cookie);
     assert.equal(response.status,206);
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()),files[i]);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),files[i].subarray(0,1024));
   }
   nodes.get('part0').parents=['elsewhere'];
-  assert.ok((await read({...base,seq:1,offset:0})).error);
+  assert.equal((await get(driveTicket)).ok,false);
   nodes.get('part0').parents=['home'];
   revoke=true;
-  assert.ok((await read({...base,seq:1,offset:0})).error);
+  assert.equal((await get(driveTicket)).ok,false);
   assert.equal((await app.rpc(legacy.token,'tools/list')).status,401);
+  assert.equal((await get(driveTicket)).status,401);
   assert.equal((await app.tool(old.token,'read_diary_audio',base)).storage,'drive');
-});
-
-test('独立助理副本：先查版本，逐字保留，并发只新增一次，原件到达后可核对',async t=>{
-  const app=await setup(t),key=await oldKey(app,['mcp']),other=await app.connect();
-  const date='2026-01-12',source_id='test-file',base={date,source_id};
-  const submit=body=>api(app,key,'POST','/assistant/diary-copy',body);
-  const {expected_hash}=await submit(base);
-  const draft=text=>({...base,expected_hash,text,sha256:digest(text)});
-  const body=draft('  合成测试\r\n\n留白。  \n');
-  for(const invalid of [{...body,expected_hash:'stale'},{...body,title:'覆盖'},draft('课堂录音'),draft('我的密码'),{...body,sha256:digest('错')}])
-    assert.ok((await submit(invalid)).error);
-  const results=await Promise.all([submit(body),app.tool(other.token,'submit_diary_copy',body)]);
-  assert.ok(results.every(r=>r.status==='assistant_copy'),JSON.stringify(results));
-  assert.ok((await submit(draft('改写'))).error);
-  const read=()=>app.tool(key.token,'read_diary_day',{date});
-  const copies=(await read()).items.filter(x=>x.kind==='assistant_copy');
-  assert.equal(copies.length,1);assert.equal(copies[0].text,body.text);assert.equal(copies[0].verified,false);
-  await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,body,drive_path,audio_json,fingerprint)
-    VALUES(?,'diary','obsidian',?,'原题','原件','合成','[]',?)`).bind(source_id,date,digest('原件')).run();
-  assert.equal((await submit(base)).status,'conflict');
-  assert.deepEqual((await read()).items.map(x=>x.kind),['diary']);
-  assert.equal((await read()).items[0].title,'原题');
 });

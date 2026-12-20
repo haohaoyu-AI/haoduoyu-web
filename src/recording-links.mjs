@@ -189,10 +189,18 @@ export async function recordingIndex(store,after,env,kind=null){
   return {items,links};
 }
 
-// 新上传且由本站逐段核对过的目录。只插入，绝不改写已有配对、删除标记或撤回回执。
-export function insertDiaryPair(store,row,folder){
+// 仅接纳首次绑定，或同一站主找回后待验收的空回执。
+export async function insertDiaryPair(store,row,folder){
   const key=siteKey(row.id),stamp=new Date().toISOString();
   const insert='INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)';
-  store.queue(insert,siteActor,key,identity(row.user_id,row),JSON.stringify(folder),stamp);
+  const prior=await store.get('SELECT request_hash,response_json,status FROM idempotency WHERE actor=? AND key=?',siteActor,key);
+  if(prior){
+    if(prior.status!==202||prior.response_json!=='null'||!verified(prior.request_hash,row.user_id,row))
+      throw fail(409,'ARCHIVE_LINK_CONFLICT','存在其他归档回执，请人工核对');
+    store.queue(`UPDATE idempotency SET status=200,request_hash=?,response_json=?,created_at=?
+      WHERE actor=? AND key=? AND request_hash=? AND status=202 AND response_json='null'`,
+      identity(row.user_id,row),JSON.stringify(folder),stamp,siteActor,key,prior.request_hash);
+    store.expectChange();
+  }else store.queue(insert,siteActor,key,identity(row.user_id,row),JSON.stringify(folder),stamp);
   store.queue(insert,folderActor,folder,key,JSON.stringify({id:row.id}),stamp);
 }
