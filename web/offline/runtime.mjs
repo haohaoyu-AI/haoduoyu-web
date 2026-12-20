@@ -523,8 +523,19 @@ function syncActions(context) {
   return {sync, scheduleRetry, scheduleHistory};
 }
 async function unmanaged(context, path, options, guard) {
+  const {generation, state} = context;
+  const lectureProbe = path === '/recordings/enabled' && (options.method || 'GET').toUpperCase() === 'GET' &&
+    options.headers?.['X-Recording-Client'] === 'android-v1';
+  // 登录后也可能使用 public-business 这个别名。只有已核实且未登录的公开工作台可单独拒绝录音能力。
+  const verifiedPublic = () => state.identity?.publicBusiness === true && !state.identity.login &&
+    Boolean(state.scope) && state.verifiedScope === state.scope;
+  const publicProbe = lectureProbe && verifiedPublic();
   try { guard(); return await context.request(path, options); }
   catch (error) {
+    if (lectureProbe && (generation !== context.generation || error.staleSession)) throw error;
+    // 仍将拒绝交给调用方撤销录音授权。LOGIN_REQUIRED 和身份、范围核实失败照常失效。
+    if (publicProbe && verifiedPublic() && (error.status === 401 && error.code === 'UNAUTHORIZED' ||
+      error.status === 403 && error.code === 'FORBIDDEN')) throw error;
     if ([401, 403].includes(error.status)) await context.invalidate({forget: true});
     throw error;
   }

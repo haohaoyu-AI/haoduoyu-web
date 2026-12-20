@@ -443,25 +443,26 @@ function armLibrary(f) {
     saveVoiceNote = async () => { shared.saved = (shared.saved || 0) + 1; return 'saved'; };`);
 }
 
-test('录音库开着时，点一下就开始录、边说边出字，再点一下存好并带上原声', async () => {
+test('录音库开着时，按住才开麦、边说边出字，松手存文字', async () => {
   const f = await preconnectFixture();
   await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm'), 'warm connection');
   armLibrary(f);
   f.run(`saveVoiceNote = async (text, held) => { shared.note = { text, held }; return 'saved'; };`);
   pressButton(f, 'pointerdown');
+  f.timers.get(400)();
   await until(() => f.shared.mics === 1 && f.shared.recorders === 1
     && f.shared.peers[0].getSenders()[0].track === f.shared.mic, 'press opens the microphone on the warm connection');
   assert.equal(f.run('voiceSession.peer === shared.peers[0] && voiceSession.warm === true'), true, 'the press reuses the warm connection');
-  pressButton(f, 'pointerup');
+
   assert.equal(f.shared.opened || 0, 0, 'a tap does not open the mode sheet');
-  assert.equal(f.run('!!(voiceSession?.tap && !voiceSession.done)'), true, 'a tap keeps recording');
+
   assert.equal(f.shared.stops, 0, 'the microphone stays on');
   const say = event => f.shared.peers[0].channel.dispatchEvent(
     Object.assign(new Event('message'), { data: JSON.stringify({ item_id: 'one', ...event }) }));
   say({ type: 'conversation.item.input_audio_transcription.delta', delta: '合成字幕' });
   assert.equal(f.run('voiceSession.text()'), '合成字幕', 'words appear while recording');
   f.run('voiceSession.startedAt -= 2000; voiceSession.chunks.push(new Blob(["audio"]))');
-  pressButton(f, 'pointerdown', { pointerId: 8 });
+  pressButton(f, 'pointerup');
   say({ type: 'input_audio_buffer.committed' });
   say({ type: 'conversation.item.input_audio_transcription.completed', transcript: '合成字幕。' });
   await until(() => f.shared.note && f.run('!voiceSession'), 'the second tap saves');
@@ -475,6 +476,7 @@ test('录音库开着时，上滑取消、切后台和按住说话都不变', as
   await until(() => slide.shared.posts.length === 1 && slide.run('!!voiceWarm'), 'warm connection');
   armLibrary(slide);
   pressButton(slide, 'pointerdown', { pointerId: 3, clientY: 400 });
+  slide.timers.get(400)();
   await until(() => slide.shared.mics === 1, 'slide press opens the microphone');
   pressButton(slide, 'pointermove', { pointerId: 3, clientY: 300 });
   pressButton(slide, 'pointerup', { pointerId: 3, clientY: 300 });
@@ -490,7 +492,7 @@ test('录音库开着时，上滑取消、切后台和按住说话都不变', as
   await until(() => hidden.shared.posts.length === 1 && hidden.run('!!voiceWarm'), 'warm connection');
   armLibrary(hidden);
   pressButton(hidden, 'pointerdown', { pointerId: 9 });
-  await until(() => hidden.shared.mics === 1, 'background press opens the microphone');
+  assert.equal(hidden.shared.mics,0);
   const pending = hidden.timers.get(400);
   assert.equal(typeof pending, 'function');
   hidden.document.hidden = true;
@@ -507,7 +509,7 @@ test('录音库开着时，上滑取消、切后台和按住说话都不变', as
   await until(() => page.shared.posts.length === 1 && page.run('!!voiceWarm'), 'warm connection');
   armLibrary(page);
   pressButton(page, 'pointerdown', { pointerId: 11 });
-  await until(() => page.shared.mics === 1, 'pagehide press opens the microphone');
+  assert.equal(page.shared.mics,0);
   assert.equal(typeof page.timers.get(400), 'function');
   page.run('voiceOnPageHide()');
   assert.equal(page.timers.has(400), false);
@@ -518,8 +520,8 @@ test('录音库开着时，上滑取消、切后台和按住说话都不变', as
   await until(() => stay.shared.posts.length === 1 && stay.run('!!voiceWarm'), 'warm connection');
   armLibrary(stay);
   pressButton(stay, 'pointerdown', { pointerId: 12 });
-  await until(() => stay.shared.recorders === 1, 'a committed hold is already recording');
   stay.timers.get(400)();
+  await until(() => stay.shared.recorders === 1, 'a committed hold is already recording');
   assert.equal(stay.run('libraryPress'), null);
   stay.document.hidden = true;
   stay.document.visibilityState = 'hidden';
@@ -528,17 +530,17 @@ test('录音库开着时，上滑取消、切后台和按住说话都不变', as
   assert.equal(stay.shared.opened || 0, 0);
 });
 
-test('录音库关着时，按下马上开麦，和现在的按住说话一样', async () => {
+test('录音库关着时，按满才开麦，和现在的按住说话一样', async () => {
   const f = await preconnectFixture();
   await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm'), 'warm connection');
   f.run('state.recordingLibrary = false');
   pressButton(f, 'pointerdown', { pointerId: 4 });
+  f.timers.get(400)();
   await until(() => f.shared.mics === 1, 'flag off starts the microphone on pointerdown');
   assert.equal(f.shared.posts.length, 1, 'the press still reuses the warm connection');
   assert.equal(f.run('!!voiceSession'), true);
-  assert.equal(f.timers.has(400), false, 'the library delay is not armed when the flag is off');
+  assert.equal(f.run('barPress'),null);
 });
-
 
 test('录课时暂停预连，点大按钮只回到课程，结束后恢复预连', async () => {
   const f = await preconnectFixture();
@@ -547,6 +549,7 @@ test('录课时暂停预连，点大按钮只回到课程，结束后恢复预�
   f.run("state.lectureActive = true; window.dispatchEvent(new Event('haoduoyu:lecture-change'))");
   assert.equal(f.run('!!voiceWarm || voicePreconnectOn()'), false);
   pressButton(f, 'pointerdown');
+  f.timers.get(400)();
   pressButton(f, 'pointerup');
   assert.equal(f.shared.opened, 1);
   assert.equal(f.shared.mics, 0);
@@ -575,9 +578,10 @@ test('打开录音面板时不能顺带点中新弹出的开始按钮，第二�
 const offScreen = f => f.shared.observer.cb([{ isIntersecting: false, intersectionRatio: 0 }]);
 const onScreen = f => f.shared.observer.cb([{ isIntersecting: true, intersectionRatio: 1 }]);
 
-test('话筒看不见也预连（它平时收在页面里）：编辑框收起不拆，哪一页都一样；连不上不会反复重试；开关关掉回到原样', async () => {
+test('显式打开旧开关时，话筒看不见也预连（它平时收在页面里）：编辑框收起不拆，哪一页都一样；连不上不会反复重试；开关关掉回到原样', async () => {
   const f = await preconnectFixture();
   await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm') && f.shared.observer, 'warm connection');
+  f.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(f); // 话筒收在页面里，看不见
   assert.equal(f.run('!!voiceWarm'), true, '备好的连接留着');
   assert.equal(f.shared.peers[0].connectionState, 'connected');
@@ -591,6 +595,7 @@ test('话筒看不见也预连（它平时收在页面里）：编辑框收起�
   // 存好、编辑框收起（话筒又看不见了）：下一次的连接照样备上。
   const again = await preconnectFixture();
   await until(() => again.shared.posts.length === 1 && again.run('!!voiceWarm') && again.shared.observer, 'warm connection');
+  again.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(again);
   again.run('voiceAllowWarm(); voiceCancelWarm(); voiceScheduleWarm()');
   await until(() => again.shared.posts.length === 2 && again.run('!!voiceWarm'), 'the next connection is prepared with the button hidden');
@@ -599,6 +604,7 @@ test('话筒看不见也预连（它平时收在页面里）：编辑框收起�
   const elsewhere = await preconnectFixture({ holdOpen: true });
   await until(() => elsewhere.shared.posts.length === 1 && elsewhere.shared.observer, 'handshake started');
   elsewhere.run("state.page = 'todos'");
+  elsewhere.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(elsewhere);
   elsewhere.shared.openChannel();
   await until(() => elsewhere.run('!!voiceWarm'), 'prepared on another page');
@@ -607,6 +613,7 @@ test('话筒看不见也预连（它平时收在页面里）：编辑框收起�
 
   const failing = await preconnectFixture({ statusReason: 'S0' });
   await until(() => failing.shared.posts.length === 1 && failing.run('voiceWarming === false') && failing.shared.observer, 'the first attempt failed');
+  failing.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(failing);
   failing.run('voiceDock(null); voiceDock(null); voiceTouchNotes(); voiceTouchNotes()');
   await tick(); await tick();
@@ -630,6 +637,7 @@ test('空闲到点断开后：点开编辑框或在碎碎念页上动手就重�
   };
   const f = await preconnectFixture();
   await until(() => f.shared.posts.length === 1 && f.run('!!voiceWarm') && f.shared.observer, 'warm connection');
+  f.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(f);
   idle(f);
   assert.equal(f.run('voiceWarm === null && voiceWarmHold === true'), true);
@@ -650,6 +658,7 @@ test('空闲到点断开后：点开编辑框或在碎碎念页上动手就重�
 
   // 连接还在时点开编辑框：不新连，只把 2 分钟重新算起。
   f.run('voiceWarm.readyAt -= 110000; voiceWarmDeadline -= 110000');
+  f.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(f); onScreen(f);
   assert.equal(f.shared.posts.length, 3);
   assert.equal(f.run('Date.now() - voiceWarm.readyAt < 1000 && voiceWarmDeadline - Date.now() > 110000'), true);
@@ -657,6 +666,7 @@ test('空闲到点断开后：点开编辑框或在碎碎念页上动手就重�
 
   const away = await preconnectFixture();
   await until(() => away.shared.posts.length === 1 && away.run('!!voiceWarm') && away.shared.observer, 'warm connection');
+  away.run('VOICE_WARM_BUTTON_HIDDEN = true');
   offScreen(away);
   idle(away);
   away.run("state.page = 'todos'; voiceTouchNotes()");
@@ -670,12 +680,13 @@ test('每次说话留一条不带文字的记录：哪条路、哪个模型、�
   const take = async (f, answer) => {
     armLibrary(f);
     pressButton(f, 'pointerdown');
+  f.timers.get(400)();
     await until(() => f.run('!!(voiceSession && voiceSession.live)'), 'live captions');
-    pressButton(f, 'pointerup');
+
     hear(f, answer);
     hear(f, { type: 'conversation.item.input_audio_transcription.delta', item_id: 'one', delta: '合成字幕' });
     f.run('voiceSession.startedAt -= 2000; voiceSession.recordingAt -= 2000; voiceSession.liveAt -= 2000; voiceSession.chunks.push(new Blob(["audio"]))');
-    pressButton(f, 'pointerdown', { pointerId: 8 });
+    pressButton(f, 'pointerup');
     hear(f, { type: 'input_audio_buffer.committed', item_id: 'one' });
     hear(f, { type: 'conversation.item.input_audio_transcription.completed', item_id: 'one', transcript: '合成字幕。' });
     await until(() => f.shared.saved === 1 && f.run('!voiceSession'), 'saved');
@@ -712,11 +723,12 @@ test('每次说话留一条不带文字的记录：哪条路、哪个模型、�
     ? Response.json({ data: { text: '合成字幕。' } }) : previous(url, init))(fetch)`);
   armLibrary(cold);
   pressButton(cold, 'pointerdown');
+  cold.timers.get(400)();
   await until(() => cold.run('!!(voiceSession && voiceSession.live)'), 'fresh live captions');
-  pressButton(cold, 'pointerup');
+
   hear(cold, { type: 'session.updated' });
   cold.run('voiceSession.startedAt -= 2000; voiceSession.recordingAt -= 2000; voiceSession.chunks.push(new Blob(["audio"]))');
-  pressButton(cold, 'pointerdown', { pointerId: 8 });
+  pressButton(cold, 'pointerup');
   hear(cold, { type: 'input_audio_buffer.committed', item_id: 'one' });
   hear(cold, { type: 'conversation.item.input_audio_transcription.completed', item_id: 'one', transcript: '字幕。' });
   await until(() => cold.shared.saved === 1 && cold.run('!voiceSession'), 'saved');
@@ -742,15 +754,16 @@ test('备好的连接一用掉就备下一条，不等说完、存完；连着�
   f.run(`saveVoiceNote = () => new Promise(resolve => { shared.finishSave = () => resolve('saved'); });
     AudioContext.prototype.suspend = function () { shared.suspends = (shared.suspends || 0) + 1; return Promise.resolve(); };`);
   pressButton(f, 'pointerdown');
+  f.timers.get(400)();
   await until(() => f.run('!!(voiceSession && voiceSession.live)') && f.shared.posts.length === 2 && f.run('!!voiceWarm'), 'next one ready while speaking');
   assert.equal(f.shared.suspends, 1, '说话时备下一条用的那路静音，一建好就叫它停着，不多开一路声音输出');
   assert.equal(f.run('voiceSession.peer === shared.peers[0] && voiceWarm.peer === shared.peers[1]'), true);
   assert.equal(f.shared.mics, 1, '备下一条不开第二次麦');
   assert.equal(f.shared.peers[1].getSenders()[0].track, null, '备着的那条不送音频');
   assert.deepEqual(f.shared.sent.map(event => event.type), ['session.update'], '只有正在说的这一条换了模型，备着的那条什么都没发');
-  pressButton(f, 'pointerup');
+
   f.run('voiceSession.startedAt -= 2000; voiceSession.chunks.push(new Blob(["audio"]))');
-  pressButton(f, 'pointerdown', { pointerId: 8 });
+  pressButton(f, 'pointerup');
   const say = (peer, event) => peer.channel.dispatchEvent(Object.assign(new Event('message'), { data: JSON.stringify({ item_id: 'one', ...event }) }));
   say(f.shared.peers[0], { type: 'input_audio_buffer.committed' });
   say(f.shared.peers[0], { type: 'conversation.item.input_audio_transcription.completed', transcript: '第一条。' });
@@ -760,6 +773,7 @@ test('备好的连接一用掉就备下一条，不等说完、存完；连着�
   f.shared.finishSave();
   await until(() => f.run('!voiceSession'), 'first take saved');
   pressButton(f, 'pointerdown', { pointerId: 9 });
+  f.timers.get(400)();
   await until(() => f.run('!!(voiceSession && voiceSession.live)'), 'second take live');
   assert.equal(f.run('voiceSession.warm === true && voiceSession.peer === shared.peers[1]'), true, '第二条直接用备好的那条，不现连');
   await until(() => f.shared.posts.length === 3 && f.run('!!voiceWarm'), 'a third one is prepared for the take after that');
@@ -975,4 +989,19 @@ test('计时记录带上建连各段：出请求、网站应答（连同网站�
   assert.doesNotMatch(f.run(`voiceTakeText(${JSON.stringify({ at: take.at, web: '106', path: 'warm', model: 'live', live: 'connected', connectMs: 3200, result: 'saved' })})`), /建连分段/);
   assert.match(f.run(`voiceTakeText(${JSON.stringify({ at: take.at, web: '108', path: 'joined', model: 'live', live: 'connected', connectMs: 9000, liveMs: 4000, result: 'saved' })})`),
     /按下时连接正备到一半，接着用 · 边说边出字的新模型 · 预连用了 9\.0 秒 · 按下 4\.0 秒字幕接上/);
+});
+
+test('默认只在碎碎念话筒可见时预连，隐藏和离开后不重连',async()=>{
+  const f=await preconnectFixture();
+  await until(()=>f.run('!!voiceWarm') && f.shared.observer,'visible');
+  offScreen(f);
+  assert.equal(f.run('voiceWarm'),null);
+  f.run('voiceAllowWarm();voiceScheduleWarm();voiceTouchNotes()');
+  await tick();await tick();
+  assert.equal(f.shared.posts.length,1);
+  f.run("state.page='diary'");onScreen(f);
+  await tick();await tick();
+  assert.equal(f.shared.posts.length,1);
+  f.run("state.page='notes';voiceScheduleWarm()");
+  await until(()=>f.shared.posts.length===2,'visible again');
 });

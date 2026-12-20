@@ -4,7 +4,7 @@
 import {api} from "./core/api.mjs";
 import {$, $$, e, icon} from "./core/dom.mjs";
 import {bjtDate} from "./core/format.mjs";
-import {state} from "./core/state.mjs";
+import {state, runtime} from "./core/state.mjs";
 import {storage} from "./core/storage.mjs";
 import {openModal, closeModal} from "./ui/modal.mjs";
 import {toast} from "./ui/toast.mjs";
@@ -14,7 +14,7 @@ const focus = {session: null, todaySeconds: 0, fetchedAt: 0, loaded: false, busy
   stats: {period: "week", data: null, error: false, seq: 0}};
 const DURATIONS = [15, 25, 45, 60, 90, 0];
 const deviceName = () => {
-  const ua = navigator.userAgent || "";
+  const ua = globalThis.navigator?.userAgent || "";
   if (window.__haoduoyuDesktopVersion || window.chrome?.webview) return "桌面端";
   if (/Android/i.test(ua)) return "安卓手机";
   if (/iPhone|iPad/i.test(ua)) return "苹果手机";
@@ -45,7 +45,7 @@ function remaining() {
   return s?.planned_seconds ? s.planned_seconds - elapsed() : null;
 }
 function todayTotal() {
-  return focus.todaySeconds + liveSeconds();
+  return focus.todaySeconds + (focus.session?.local ? 0 : liveSeconds());
 }
 export function onFocusChange(callback) { focus.listeners.add(callback); return () => focus.listeners.delete(callback); }
 function changed() { paintFocusChips(); paintFocusPanel(); for (const callback of focus.listeners) callback(focus.session); }
@@ -58,18 +58,56 @@ function accept(current) {
   return true;
 }
 
-let refreshSeq = 0;
-export async function refreshFocus() {
-  if (!state.me) return;
-  // 好几处会同时刷新（自动同步、轮询、操作之后）：只认最后发出的那一次，旧回复晚到也不会把状态改回去。
+export function notifyFocusHost() {
+  try { window.chrome?.webview?.postMessage('focus-changed'); } catch {}
+}
+let refreshSeq = 0, readingFocus, lastFocusRead = 0;
+const focusOwner = () => JSON.stringify([runtime.sessionEpoch,state.me?.id,state.me?.recordingScope]);
+function checkFocusOwner() {
+  const owner = focusOwner();
+  if (focus.owner !== owner) {
+    ++refreshSeq;
+    Object.assign(focus,{owner,session:null,todaySeconds:0,loaded:false,message:""});
+    readingFocus = null;
+    lastFocusRead = 0;
+  }
+  return owner;
+}
+export async function refreshFocus(force = false) {
+  const owner = checkFocusOwner();
+  if (!state.me || globalThis.navigator?.onLine === false || focus.session?.local) return;
+  if (!force && readingFocus) return readingFocus;
   const seq = ++refreshSeq;
-  try {
-    const current = await api("/focus/current");
-    if (seq !== refreshSeq || !accept(current)) return;
-  } catch { return; }
+  lastFocusRead = Date.now();
+  const job = api("/focus/current").then(current => {
+    if (owner !== focusOwner() || seq !== refreshSeq || focus.session?.local) return;
+    const next = current?.session, prev = focus.session;
+    if (prev && next?.id === prev.id && next.version < prev.version) return;
+    if (accept(current)) changed();
+  }).catch(() => {}).finally(() => { if (seq === refreshSeq) readingFocus = null; });
+  readingFocus = job;
+  return job;
+}
+// 断网新开的计时留在这一页。绝不把本机暂停、继续、结束写到别的设备已开始的那一轮。
+function localFocus(action) {
+  ++refreshSeq;
+  readingFocus = null;
+  const seconds = Math.floor(elapsed());
+  if (action === 'start') {
+    focus.session = {id:crypto.randomUUID(),local:true,focused_seconds:0,status:'running',planned_seconds:draft.minutes*60,
+      started_at:new Date().toISOString(),todo_text:draft.todo?.text};
+  } else if (action === 'finish') {
+    focus.session = null;
+    toast('本机计时结束，' + formatDuration(seconds) + '，未计入共享统计');
+    void refreshFocus(true);
+  } else {
+    Object.assign(focus.session,{focused_seconds:seconds,status:action === 'pause' ? 'paused' : 'running'});
+  }
+  focus.fetchedAt = Date.now();
   changed();
 }
 export function focusChip() {
+  checkFocusOwner();
   return `<button class="focus-chip${focus.session ? "" : " is-idle"}" type="button" data-action="focus-open" aria-haspopup="dialog"` +
     `${focus.session ? "" : ' aria-label="开始专注" title="专注" data-tip="专注"'}>${chipInner()}</button>`;
 }
@@ -79,7 +117,8 @@ function chipInner() {
   if (!s) return `${icon("timer", 18)}<span class="sr-only">专注</span>`;
   const left = remaining(), paused = s.status === "paused";
   const time = left !== null ? clock(Math.max(0, left)) : clock(elapsed());
-  return `${icon("timer", 16)}<span class="focus-chip-text"><span class="focus-chip-label">${paused ? "已暂停" : "专注中"} </span><b>${time}</b></span>`;
+  return `${icon("timer", 16)}<span class="focus-chip-text"><span class="focus-chip-label">
+  ${s.local ? "仅本机 " : ""}${paused ? "已暂停" : "专注中"} </span><b>${time}</b></span>`;
 }
 function paintFocusChips() {
   for (const chip of $$(".focus-chip")) {
@@ -131,7 +170,8 @@ function paintFocusPanel() {
 <p class="focus-now-meta">${left !== null ? `计划 ${formatDuration(s.planned_seconds)} · ` : ""}已专注 <span data-focus-elapsed>${
   formatDuration(elapsed())}</span></p>
 ${s.todo_text ? `<p class="focus-now-todo">${icon("check", 15)}${e(s.todo_text)}</p>` : ""}
-<p class="muted focus-now-device">开始于 ${e(beijingTime(s.started_at))}${s.device ? `，最近在${e(s.device)}上操作` : ""}。任何设备都能接着操作</p>
+<p class="muted focus-now-device">开始于 ${e(beijingTime(s.started_at))}${s.device ? `，最近在${e(s.device)}上操作` : ""}。
+  ${s.local ? '仅本机，关闭页面后停止，不计入共享统计' : globalThis.navigator?.onLine === false ? '已离线，联网后可操作' : '任何设备都能接着操作'}</p>
 <div class="focus-actions">${paused ? `<button class="btn primary" type="button" data-action="focus-resume" ${busy}>继续</button>` :
   `<button class="btn" type="button" data-action="focus-pause" ${busy}>暂停</button>`}
 <button class="btn${paused ? "" : " primary"}" type="button" data-action="focus-finish" ${busy}>结束</button></div>
@@ -144,7 +184,8 @@ ${draft.todo ? `<p class="focus-now-todo">${icon("check", 15)}${e(draft.todo.tex
   draft.todo.seconds ? `<small>已累计 ${formatDuration(draft.todo.seconds)}</small>` : ""}</p>` : ""}
 <div class="focus-field"><span class="focus-field-label sr-only">时长</span><div class="focus-chips">
 ${chips("minutes", DURATIONS.map(n => [String(n), n ? n + " 分钟" : "不限时"]), String(draft.minutes))}</div></div>
-<div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy}>${icon("timer", 17)}开始专注</button></div>
+<div class="focus-actions"><button class="btn primary focus-go" type="button" data-action="focus-start" ${busy}>
+  ${icon("timer", 17)}${globalThis.navigator?.onLine === false ? "开始计时（仅本机）" : "开始专注"}</button></div>
 <p class="form-message" role="alert">${e(focus.message)}</p></div>${statsBlock()}`;
   applyBarHeights(root);
 }
@@ -157,11 +198,19 @@ function statsBlock() {
     `type="button" data-action="focus-stats-period" data-period="${value}" aria-pressed="${value === period}">${label}</button>`).join("");
   const ready = data && data.period === period;
   const body = ready ? `<p class="focus-stats-sum">${period === "week" ? "本周" : "本月"}合计 <b>${e(formatDuration(data.total_seconds))}</b></p>${bars(data)}`
-    : `<p class="muted focus-stats-sum${error ? "" : " hdy-wait"}">${error ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>`;
+    : `<p class="muted focus-stats-sum${error ? "" : " hdy-wait"}">${error ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>
+<div class="focus-bars" aria-hidden="true"></div>`;
   return `<section class="focus-stats" aria-label="专注统计"><p class="focus-stats-label">今天合计</p>
 <p class="focus-stats-today" data-focus-today>${e(formatDuration(todayTotal()))}</p>
 <div class="focus-chips focus-stats-tabs" role="group" aria-label="统计范围">${tabs}</div>${body}
 </section>`;
+}
+// 统计返回时保留手指下的操作按钮。读数期间用同高的空图表占位，防止底部面板上移。
+function paintFocusStats() {
+  const root = $("#focus-panel"), stats = root?.querySelector(".focus-stats");
+  if (!stats) return;
+  stats.outerHTML = statsBlock();
+  applyBarHeights(root);
 }
 function bars(data) {
   const days = Array.isArray(data.days) ? data.days : [];
@@ -189,8 +238,8 @@ async function loadFocusStats() {
     const data = await api("/focus/summary?" + new URLSearchParams({period, date: bjtDate()}));
     if (seq !== stats.seq) return; // 点得快时只认最后一次
     stats.data = {...data, period}; stats.error = false;
-  } catch { if (seq === stats.seq) stats.error = true; }
-  paintFocusPanel();
+  } catch { if (seq !== stats.seq) return; stats.error = true; }
+  paintFocusStats();
 }
 // 开始、暂停、结束（本机或别的设备）后，开着的面板里的统计跟着重读。
 let statsKey = "";
@@ -208,7 +257,7 @@ export function openFocusFromRoute() {
 export function setFocusStatsPeriod(period) {
   if (period !== "week" && period !== "month") return;
   focus.stats.period = period;
-  paintFocusPanel();
+  paintFocusStats();
   return loadFocusStats();
 }
 function beijingTime(stamp) {
@@ -233,29 +282,35 @@ async function write(path, body, method = "POST") {
   try {
     const row = await api(path, {method, body});
     focus.message = "";
+    notifyFocusHost();
     return row;
   } catch (error) {
     if (error.code === "VERSION_CONFLICT" || error.code === "FOCUS_ACTIVE" || error.code === "FOCUS_FINISHED") {
-      await refreshFocus();
+      await refreshFocus(true);
       panelMessage(error.code === "FOCUS_ACTIVE" ? "另一台设备已经开始了专注，可以在这里接着操作。" : "专注在其他设备上有变化，已刷新。");
     } else panelMessage(error.message || "没有保存，请重试");
     return null;
   } finally { focus.busy = false; paintFocusPanel(); } // 失败（断网）时按钮也要恢复可点
 }
 export async function startFocus() {
+  checkFocusOwner();
+  if (focus.session || focus.busy || focus.finishing) return;
+  if (globalThis.navigator?.onLine === false) return localFocus("start");
   const body = {id: crypto.randomUUID(), device: deviceName()};
   if (draft.minutes) body.planned_minutes = draft.minutes;
   if (draft.todo) { body.todo_id = draft.todo.id; body.todo_text = draft.todo.text.slice(0, 500); }
   const row = await write("/focus/sessions", body);
-  if (row) await refreshFocus();
+  if (row) await refreshFocus(true);
   else changed();
 }
 async function act(action, extra = {}) {
   const s = focus.session;
-  if (!s) return;
+  if (!s || focus.busy || focus.finishing || focus.owner !== focusOwner()) return;
+  if (s.local) return localFocus(action);
+  if (globalThis.navigator?.onLine === false) return panelMessage("已离线，联网后再操作共享专注。");
   const row = await write(`/focus/sessions/${s.id}/${action}`, {version: s.version, device: deviceName(), ...extra});
   if (row && action === "finish") toast(`专注结束，本次 ${formatDuration(row.focused_seconds)}`);
-  await refreshFocus();
+  await refreshFocus(true);
 }
 export const pauseFocus = () => act("pause");
 export const resumeFocus = () => act("resume");
@@ -266,7 +321,9 @@ async function finishOnTime() {
   const s = focus.session;
   if (!s || s.status !== "running" || focus.finishing || focus.busy) return;
   const left = remaining();
-  if (left === null || left > 0) return;
+  if (left === null || left > 0 || focus.owner !== focusOwner()) return;
+  if (s.local) return localFocus("finish");
+  if (globalThis.navigator?.onLine === false) return;
   // 失败（断网、限流）后同一次专注一分钟内不再重试，免得每秒都发请求。
   if (focus.finishFailed?.id === s.id && Date.now() - focus.finishFailed.at < 60000) return;
   focus.finishing = true;
@@ -275,10 +332,11 @@ async function finishOnTime() {
     const body = {version: s.version, device: deviceName()};
     const row = await api(`/focus/sessions/${s.id}/finish`, {method: "POST", body}).catch(() => null);
     if (row) {
+      notifyFocusHost();
       toast(`专注时间到，本次 ${formatDuration(row.focused_seconds)}`);
       try { navigator.vibrate?.([200, 100, 200]); } catch {}
     } else focus.finishFailed = {id: s.id, at: Date.now()};
-    await refreshFocus();
+    await refreshFocus(true);
   } finally { focus.finishing = false; }
 }
 
@@ -297,19 +355,20 @@ function tick() {
   }
   void finishOnTime();
 }
-/** 启动后常驻：每秒走表；页面可见时每 30 秒（有进行中的专注）或 2 分钟和网站对一次。 */
+/** 启动后常驻：每秒走表；页面可见时每 10 秒（专注中）或 20 秒和网站对一次。 */
 export function startFocusClock() {
   if (ticking) return;
   ticking = window.setInterval(tick, 1000);
-  let last = 0;
-  const poll = () => {
-    if (document.visibilityState !== "visible" || !state.me) return;
-    const gap = focus.session ? 30000 : 120000;
-    if (Date.now() - last < gap) return;
-    last = Date.now(); void refreshFocus();
+  const poll = (wake = false) => {
+    if (document.visibilityState !== "visible" || !state.me || focus.busy || focus.finishing) return;
+    const gap = wake ? 1000 : focus.session ? 10000 : 20000;
+    if (Date.now() - lastFocusRead >= gap) void refreshFocus();
   };
   polling = window.setInterval(poll, 5000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { last = 0; poll(); } });
+  document.addEventListener("visibilitychange", () => poll(true));
+  window.addEventListener("online", () => { paintFocusPanel(); poll(true); });
+  window.addEventListener("offline", paintFocusPanel);
+  window.addEventListener("focus", () => poll(true));
   // 页面先画完、启动时的请求都发完，再读专注状态。
   setTimeout(poll, 1500);
 }
