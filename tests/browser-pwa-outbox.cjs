@@ -20,6 +20,7 @@ function response(path,req) {
   if (path.endsWith('/focus/current')) return {session:null,today:{total_seconds:0}};
   return {items:[],days:[],entries:[],has_more:false};
 }
+exports.response = response;
 async function readQueue(name) {
   if (!(await indexedDB.databases()).some(db=>db.name===name)) return [];
   return new Promise((resolve,reject)=>{

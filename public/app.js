@@ -18933,7 +18933,97 @@ var init_recording_watch = __esm({
   }
 });
 
+// web/core/saved-session.mjs
+function savedSession() {
+  try {
+    const row = JSON.parse(storage.get(KEY));
+    if (typeof row?.me?.id !== "string" || typeof row.me.username !== "string" || !Array.isArray(row.accounts)) return null;
+    return { ...row, diaryPage: row.diaryPage === true };
+  } catch {
+    return null;
+  }
+}
+function rememberSession(me2, change3) {
+  if (!me2?.id) return;
+  const old = savedSession(), { id: id2, username } = me2;
+  const kept = sameIdentity(old?.me, me2) ? old : { accounts: [] };
+  storage.set(KEY, JSON.stringify({ ...kept, me: {
+    id: id2,
+    username,
+    ...me2.publicBusiness === true ? { publicBusiness: true } : {},
+    ...me2.login === true ? { login: true } : {},
+    ...me2.login === true && /^[a-f0-9]{64}$/.test(me2.recordingScope || "") ? { recordingScope: me2.recordingScope } : {}
+  }, ...change3 }));
+}
+function forgetSession() {
+  storage.set(KEY, "");
+}
+var KEY, sameIdentity;
+var init_saved_session = __esm({
+  "web/core/saved-session.mjs"() {
+    init_storage();
+    KEY = "haoduoyu.session.v1";
+    sameIdentity = (a3, b) => Boolean(a3 && b) && a3.id === b.id && a3.publicBusiness === true === (b.publicBusiness === true) && a3.login === true === (b.login === true) && a3.recordingScope === b.recordingScope;
+  }
+});
+
 // web/ui/workbench.mjs
+function paintNavigation(nav2, render2 = mobileItems) {
+  if (!nav2) return;
+  if (navPress?.nav === nav2 && navPress.epoch === runtime.sessionEpoch && sameIdentity(navPress.me, state.me)) {
+    const revoke = (selector) => {
+      for (const item of nav2.querySelectorAll(selector)) {
+        item.inert = true;
+        item.style.visibility = "hidden";
+        if (item.tagName === "BUTTON") item.disabled = true;
+      }
+    };
+    if (!state.diaryPage) revoke("[data-nav=diary]");
+    if (!recordingOpen()) {
+      revoke(".library-link");
+      if (!recordingLibraryHooks().navClock()) revoke("[data-rl-action=nav-record]");
+    }
+    navPress.render = render2;
+    return;
+  }
+  nav2.innerHTML = render2();
+}
+function registerNavigationPress() {
+  function finish(press) {
+    if (!press || press !== navPress) return;
+    navPress = null;
+    if (press.render && press.nav.isConnected && press.epoch === runtime.sessionEpoch && sameIdentity(press.me, state.me))
+      press.nav.innerHTML = press.render();
+  }
+  const clear = () => finish(navPress);
+  const capture = { capture: true, passive: true };
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary) return;
+    const nav2 = event.target.closest?.(".mobile-nav,.nav-list");
+    if (nav2 !== navPress?.nav || event.button !== 0) clear();
+    if (nav2 && event.button === 0)
+      navPress = { nav: nav2, id: event.pointerId, epoch: runtime.sessionEpoch, me: state.me, render: navPress?.render };
+  }, capture);
+  document.addEventListener("pointercancel", (event) => {
+    if (event.pointerId === navPress?.id) clear();
+  }, capture);
+  document.addEventListener("pointerup", (event) => {
+    const press = navPress;
+    if (!press || press.id !== event.pointerId) return;
+    if (!press.nav.contains(document.elementFromPoint(event.clientX, event.clientY))) clear();
+    else press.released = true;
+  }, capture);
+  document.addEventListener("click", (event) => {
+    if (navPress?.released && event.isTrusted) clear();
+  });
+  document.addEventListener("contextmenu", clear, capture);
+  document.addEventListener("keydown", clear, capture);
+  window.addEventListener("blur", clear);
+  window.addEventListener("pagehide", clear);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) clear();
+  });
+}
 function navigationLink(item, mobile = false) {
   if (state.diaryPage && item.id === "ideas") item = diaryNav;
   const compact2 = mobile && (recordingOpen() || recordingLibraryHooks().taking()) && { review: "复盘", todos: "待办", "ai-reports": "日报" }[item.id];
@@ -19198,12 +19288,13 @@ function paintMobileBuildInfo() {
     if (label.title !== title) label.title = title;
   }
 }
-var mediaPages, sidebarWidthKey, sidebarPreference, sidebarDrag, sidebarResizeEvents, mobileViewportEvents;
+var mediaPages, navPress, sidebarWidthKey, sidebarPreference, sidebarDrag, sidebarResizeEvents, mobileViewportEvents;
 var init_workbench = __esm({
   "web/ui/workbench.mjs"() {
     init_constants();
     init_dom();
     init_state();
+    init_saved_session();
     init_storage();
     init_daily_notes_state();
     init_router();
@@ -21250,7 +21341,7 @@ function navClock() {
 function paintNavClock(session, ms = 0) {
   if (!session && (!recordingOpen() || !phoneRecorder())) {
     const nav2 = document.querySelector(".mobile-nav");
-    if (nav2) nav2.innerHTML = mobileItems();
+    paintNavigation(nav2);
     return;
   }
   const side = document.querySelector(".sidebar-record");
@@ -26643,40 +26734,6 @@ var init_daily_notes_controller = __esm({
     findNote = (id2) => [...entryStores.values()].map((source) => [source, source.entry(id2)]).find(([, row]) => row) || [];
     VOICE_PREPARE_START_MS = 3e3, VOICE_PREPARE_REUSE_MS = 2e4, VOICE_PREPARE_FRESH_MS = 3e4;
     voicePrepared = null;
-  }
-});
-
-// web/core/saved-session.mjs
-function savedSession() {
-  try {
-    const row = JSON.parse(storage.get(KEY));
-    if (typeof row?.me?.id !== "string" || typeof row.me.username !== "string" || !Array.isArray(row.accounts)) return null;
-    return { ...row, diaryPage: row.diaryPage === true };
-  } catch {
-    return null;
-  }
-}
-function rememberSession(me2, change3) {
-  if (!me2?.id) return;
-  const old = savedSession(), { id: id2, username } = me2;
-  const kept = sameIdentity(old?.me, me2) ? old : { accounts: [] };
-  storage.set(KEY, JSON.stringify({ ...kept, me: {
-    id: id2,
-    username,
-    ...me2.publicBusiness === true ? { publicBusiness: true } : {},
-    ...me2.login === true ? { login: true } : {},
-    ...me2.login === true && /^[a-f0-9]{64}$/.test(me2.recordingScope || "") ? { recordingScope: me2.recordingScope } : {}
-  }, ...change3 }));
-}
-function forgetSession() {
-  storage.set(KEY, "");
-}
-var KEY, sameIdentity;
-var init_saved_session = __esm({
-  "web/core/saved-session.mjs"() {
-    init_storage();
-    KEY = "haoduoyu.session.v1";
-    sameIdentity = (a3, b) => Boolean(a3 && b) && a3.id === b.id && a3.publicBusiness === true === (b.publicBusiness === true) && a3.login === true === (b.login === true) && a3.recordingScope === b.recordingScope;
   }
 });
 
@@ -32092,8 +32149,8 @@ function editingOutsideTodos() {
 }
 function paintModuleLinks() {
   if (!$(".shell")) return;
-  $(".nav-list").innerHTML = sidebarNavigation();
-  $(".mobile-nav").innerHTML = mobileItems();
+  paintNavigation($(".nav-list"), sidebarNavigation);
+  paintNavigation($(".mobile-nav"));
 }
 function paintDiaryEntrance() {
   if (!$(".shell")) return;
@@ -32177,6 +32234,7 @@ function loadRecordingFlag(initEpoch) {
       }
       if (error2?.status === 401 || error2?.status === 403) {
         unbindLecture();
+        paintModuleLinks();
         if (state.page === "notes") paintDailyNotesPage();
         return;
       }
@@ -36159,7 +36217,7 @@ function registerEvents2() {
   window.addEventListener("haoduoyu-app-ready", () => {
     paintMobileBuildInfo();
     const nav2 = $(".mobile-nav");
-    if (nav2 && !nav2.querySelector(".nav-record")) nav2.innerHTML = mobileItems();
+    if (nav2 && !nav2.querySelector(".nav-record")) paintNavigation(nav2);
   });
   installRecordingLibrary();
   registerAppVoiceButton();
@@ -36168,6 +36226,7 @@ function registerEvents2() {
   startAutoSync();
   registerTodoGestures(openTodoMenu, canOpenTodoMenu);
   document.addEventListener("click", handleClick);
+  registerNavigationPress();
   document.addEventListener("change", handleChange);
   document.addEventListener("toggle", handleToggle, true);
   document.addEventListener("input", handleInput);
