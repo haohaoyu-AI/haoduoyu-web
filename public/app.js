@@ -17375,7 +17375,7 @@ function diaryDay(view4, data2) {
   const empty3 = !body4.trim() && !data2.heartUnavailable && !data2.warnings?.length ? emptyMessage : "";
   const player = (data2.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : "";
   const readIssue = data2.heartUnavailable ? '<p class="muted">心灵交流暂未读到。<button class="btn small" data-dj="heart-retry">重试</button></p>' : "";
-  const action = data2.canAddHeart ? '<div class="dj-heart-action"><button class="btn small" data-dj="heart-add">添加心灵交流</button></div>' : "";
+  const action = data2.canAddHeart && data2.heart?.length ? '<div class="dj-heart-action"><button class="btn small" data-dj="heart-add">添加心灵交流</button></div>' : "";
   return dayHead(view4, data2) + (view4.date && meta ? metaLine(view4.date, meta, view4) : "") + `<div class="dj-read">${body4}${empty3}${readIssue}</div>${action}${player}` + retryLine(data2);
 }
 function markMatch(text, query) {
