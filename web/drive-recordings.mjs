@@ -49,7 +49,7 @@ export function archiveCard(row) {
     audio, audio_count:audio.length, duration_ms:wholeDuration(row,audio), status_label:audio.length ? '能听' : '暂无原声'
   };
 }
-export async function archiveRows(filters, signal, options) {
+export async function archiveRows(filters, signal, options, budget) {
   // 翻页时目录可能刚好增减，同一编号会出现两次，只留一张卡。
   const rows = new Map();
   let offset = 0;
@@ -58,6 +58,7 @@ export async function archiveRows(filters, signal, options) {
     const page = await api(archivePath + '?' + params, {...options,signal,cache:'no-store'});
     for (const row of page.items) rows.set(row.id,archiveCard(row));
     if (!(page.next > offset)) break;
+    if (budget && --budget.remaining <= 0) { budget.partial = true; break; }
     offset = page.next;
   } while (!signal?.aborted);
   return [...rows.values()];
