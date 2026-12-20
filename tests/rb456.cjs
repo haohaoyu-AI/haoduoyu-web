@@ -46,6 +46,12 @@ async function snapshot({ids,scope,tables,create}) {
   if (path.startsWith('/api/')){
    res.setHeader('Content-Type','application/json');
    let data=response(path,req);
+   if (path==='/api/v1/speech/realtime'){
+    let raw='';for await(const ch of req)raw+=ch;
+    assert.equal(req.method,'POST');assert.equal(req.headers['content-type'],'application/sdp');assert.match(raw,/^v=0\r?\n/);
+    assert.ok(!ids.some(id=>raw.includes(id)));console.log('Verified SDP offer only, no queued ID; mock refused WebRTC.');
+    return res.writeHead(503).end(JSON.stringify({error:{code:'NETWORK_UNAVAILABLE'}}));
+   }
    if(req.method!=='GET'&&/\/(recordings|speech|note-entries)(\/|$)/.test(path)){
     writes.push(req.method+' '+path);
     const body=[];for await (const chunk of req)body.push(chunk);
@@ -108,11 +114,8 @@ async function snapshot({ids,scope,tables,create}) {
   await page.waitForFunction(()=>typeof window.__haoduoyuNativeRecord==='function');
   await page.evaluate(id=>window.__haoduoyuNativeRecord({event:'finished',id,base64:'AQID',durationMs:1000}),native);
   const scans=await page.evaluate(()=>window.scans);
-  await context.setOffline(true);await context.setOffline(false);
-  await page.waitForFunction(before=>window.scans>before,scans);
-  await page.waitForResponse(r=>r.url().includes('/recordings')&&r.ok(),{timeout:7000}).catch(async()=>{
-    await Promise.all([page.waitForResponse(r=>r.url().includes('/recordings')&&r.ok()),page.evaluate(()=>window.dispatchEvent(new Event('online')))]);
-  });
+  await context.setOffline(true);
+  await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/recordings'&&r.ok()),page.waitForFunction(before=>window.scans>before,scans),context.setOffline(false)]);
   const visible=await page.locator('.rl-item').evaluateAll(rows=>rows.map(r=>r.dataset.id));
   console.log('214 after reconnect',JSON.stringify({visible,writes,events,scans:await page.evaluate(()=>window.scans)}));
   assert.deepEqual(visible,[]);assert.equal(await page.locator('.app-voice-retry:visible').count(),0);
