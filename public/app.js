@@ -9638,24 +9638,9 @@ function siteLoginConnectorRow(row) {
   const used = row.last_used_at ? `最近用过 ${e(time(row.last_used_at))}` : "还没用过";
   return `<li class="site-login-connector"><div><strong>${e(row.name)}</strong><div class="cell-sub">${e(siteLoginKinds[row.kind] || "")} · ${e(time(row.created_at))} 连上 · ${used}</div>${assistantStatus(row)}</div><button class="btn small danger" type="button" data-action="site-login-revoke" data-id="${e(row.id)}" data-name="${e(row.name)}">撤销</button></li>`;
 }
-function assistantAccess(connectors, drive) {
-  const first = !connectors.some((row) => row.kind === "assistant" && !row.expired);
+function assistantAccess() {
   return `<section class="card panel security-panel"><h2>AI 助理管理</h2>
-    <p>云电脑用浏览器登录后就能直接办事。只有从网页外调用时，才需要单独授权。</p>
-    <details><summary>授权外部助理</summary>
-    <p>可读写待办（含未来）、碎碎念、日记、AI 日报和内容复盘。录音原声和转写只读。不能删除或管理账号和钥匙。</p>
-    <p class="hint">${drive ? "含 Drive 历史补记和归档更正，保留原文。" : "未开通 Drive 历史补记。开通后需重新授权才可补记。"}
-      每个助理单独授权，改密码或退出浏览器不会断开，可在「已连接」撤销。</p>
-    <form id="site-login-assistant-form" method="post" action="/" data-drive="${drive ? "yes" : "no"}">
-      <label class="form-field field-spaced">名称（选填）<input class="input" name="name" value="${first ? "Muse 1" : ""}"
-        placeholder="留空自动命名" maxlength="32" autocomplete="off"></label>
-      <label class="form-field field-spaced">有效期<select class="input" name="term">
-        <option value="day">24 小时</option><option value="long" ${first ? "selected" : ""}>长期，直到撤销</option></select></label>
-      <label class="form-field field-spaced">用当前密码确认身份<input type="password" autocomplete="current-password"
-        class="input" name="currentPassword" required></label>
-      <p class="field-spaced"><label><input type="checkbox" name="confirm" value="assistant" required> 同意在所选期限内授予以上权限</label></p>
-      <p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">确认授权</button></div>
-    </form></details></section>`;
+    <p>在助理里添加 MCP 连接器，地址 <code>https://haoduoyu.xyz/mcp</code> 。</p></section>`;
 }
 function assistantStatus(row) {
   if (row.kind !== "assistant") return "";
@@ -9667,7 +9652,7 @@ function assistantStatus(row) {
 }
 function siteLoginAccountHtml(account2) {
   const connectors = Array.isArray(account2?.connectors) ? account2.connectors : [];
-  return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：<strong>${e(account2?.username || "")}</strong> · 登录着的设备 ${e(String(account2?.devices ?? 0))} 台</p><div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div><form id="site-login-password-form" class="detail-section" method="post" action="/"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" name="newPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required><span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位；改好后别的设备要重新登录</span></div><div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section>` + assistantAccess(connectors, account2?.driveReady) + `<section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
+  return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：<strong>${e(account2?.username || "")}</strong> · 登录着的设备 ${e(String(account2?.devices ?? 0))} 台</p><div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div><form id="site-login-password-form" class="detail-section" method="post" action="/"><h3>改密码</h3><div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" name="newPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required><span class="hint">至少 ${MIN_PASSWORD_LENGTH} 位；改好后别的设备要重新登录</span></div><div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" id="site-login-confirm" name="confirmPassword" autocomplete="new-password" minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section>` + assistantAccess() + `<section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` + (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) + `</section>`;
 }
 async function siteLoginAccountTab(context) {
   return siteLoginAccountHtml(await api("/auth/account", { context }));
@@ -9691,40 +9676,6 @@ async function siteLoginRevokeSubmit({ form }) {
   await api(`/auth/connectors/${encodeURIComponent(form.dataset.id)}/revoke`, { method: "POST" });
   closeModal();
   toast("已撤销。");
-  runtime.loginRefresh?.();
-}
-async function siteLoginAssistantSubmit({ form, data: data2 }) {
-  if (!navigator.clipboard?.writeText) throw new Error("请在支持安全复制的浏览器中打开网站");
-  const epoch = runtime.sessionEpoch;
-  const { token } = await apiNetwork("/auth/assistants", {
-    method: "POST",
-    redirect: "error",
-    cache: "no-store",
-    body: { currentPassword: data2.currentPassword, confirm: data2.confirm, term: data2.term, name: data2.name, drive: form.dataset.drive === "yes" }
-  });
-  form.reset();
-  if (epoch !== runtime.sessionEpoch || !form.isConnected) return;
-  openModal("外部助理已授权", `<p>请先打开该助理的安全凭据输入框。关闭剪贴板同步和历史记录，再复制并直接粘贴。不要发到聊天里。</p><p class="hint">两分钟内可复制一次。关闭后无法再取，请在「已连接」撤销后重新授权。</p><p role="status" id="assistant-status"></p><button class="btn primary" type="button" id="assistant-copy">复制一次</button>`);
-  const button3 = document.getElementById("assistant-copy"), status = document.getElementById("assistant-status");
-  const expires = Date.now() + 12e4;
-  const end = (message2) => {
-    button3.disabled = true;
-    button3.onclick = null;
-    status.textContent = message2;
-  };
-  const timer = setTimeout(() => end("复制已过期"), 12e4);
-  button3.onclick = async () => {
-    if (epoch !== runtime.sessionEpoch || Date.now() >= expires) return end("复制已过期");
-    button3.disabled = true;
-    try {
-      await navigator.clipboard.writeText(token);
-      clearTimeout(timer);
-      end("已复制。填入安全凭据框后请清空剪贴板。");
-    } catch {
-      button3.disabled = false;
-      status.textContent = "复制失败，请允许浏览器复制后重试。";
-    }
-  };
   runtime.loginRefresh?.();
 }
 async function siteLoginPasswordSubmit({ form, data: data2 }) {
@@ -26468,7 +26419,6 @@ function renderAiReports() {
         <button class="btn" type="button" data-ai-daily-tab="weekly" aria-pressed="false">周报</button>
       </div></header>
       <section data-ai-daily-panel="reports">
-      ${state.me?.login ? '<button class="btn primary" type="button" data-report-new>新增日报</button>' : ""}
       <div class="ai-calendar-layout"><button class="btn ai-calendar-step" type="button" data-ai-report-month="-1" aria-label="上个月">‹</button>
         <div class="ai-calendar-body"><h2 id="ai-report-date-title" aria-live="polite"></h2><div id="ai-report-calendar"></div></div>
         <button class="btn ai-calendar-step" type="button" data-ai-report-month="1" aria-label="下个月">›</button></div>
@@ -27189,7 +27139,6 @@ function registerAiReportEvents() {
   registered = true;
   document.addEventListener("click", (event) => {
     if (state.page !== "ai-reports") return;
-    if (state.me?.login && event.target.closest?.("[data-report-new]")) return editDailyReport();
     const edit = event.target.closest?.("[data-report-edit]");
     if (state.me?.login && edit) {
       const row = allReports?.find((item) => item.id === edit.dataset.reportEdit);
@@ -27219,19 +27168,19 @@ function registerAiReportEvents() {
   });
 }
 function editDailyReport(row) {
-  const epoch = runtime.sessionEpoch, id2 = row?.id || crypto.randomUUID(), saveId = crypto.randomUUID();
-  const day11 = row ? reportDay(row) : aiReportsYesterday(openReportDay || dailyNotesToday());
-  openModal(row ? "编辑日报" : "新增日报", `<form id="report-editor" method="post" action="/" autocomplete="off">
+  const epoch = runtime.sessionEpoch, id2 = row.id, saveId = crypto.randomUUID();
+  const day11 = reportDay(row);
+  openModal("编辑日报", `<form id="report-editor" method="post" action="/" autocomplete="off">
     <label class="form-field">工作日期<input class="input" name="day" type="date" value="${e(day11)}" max="9999-12-30" required></label>
     <p class="hint">按北京时间，日报显示在工作日期的次日。</p>
     <label class="form-field field-spaced">署名<input class="input" name="author" maxlength="120"
-      value="${e(row?.author || "")}" ${row ? "readonly" : ""} required></label>
+      value="${e(row.author || "")}" readonly required></label>
     <label class="form-field field-spaced">工作内容<textarea class="input" name="content" rows="9" required></textarea></label>
     <p class="form-message" role="alert"></p>
     <div class="form-actions"><button type="button" class="btn" data-action="close-modal">取消</button>
       <button class="btn primary" type="submit">保存日报</button></div></form>`);
   const form = document.querySelector("#report-editor"), fields4 = form.elements;
-  fields4.content.value = reportContent(row?.content).body;
+  fields4.content.value = reportContent(row.content).body;
   const submit = form.querySelector("[type=submit]"), error2 = form.querySelector("[role=alert]");
   form.onsubmit = async (event) => {
     event.preventDefault();
@@ -27241,11 +27190,11 @@ function editDailyReport(row) {
       return;
     }
     const content3 = fields4.day.value + "\n" + fields4.content.value.trim();
-    const body4 = row ? { content: content3, expected_hash: row.content_hash, save_id: saveId } : { author: fields4.author.value, content: content3 };
+    const body4 = { content: content3, expected_hash: row.content_hash, save_id: saveId };
     submit.disabled = true;
     error2.textContent = "";
     try {
-      const saved = await apiNetwork("/ai-reports/" + id2, { method: row ? "PATCH" : "PUT", body: body4 });
+      const saved = await apiNetwork("/ai-reports/" + id2, { method: "PATCH", body: body4 });
       if (epoch !== runtime.sessionEpoch || !form.isConnected) return;
       const shown2 = reportShownDay(saved);
       selectedDate = state.aiDailyDate = shown2;
@@ -32916,7 +32865,6 @@ async function submitPasswordForm({ form, data: data2 }) {
 var forms = {
   "login-form": submitLoginForm,
   "setup-form": siteLoginSetupSubmit,
-  "site-login-assistant-form": siteLoginAssistantSubmit,
   "site-login-password-form": siteLoginPasswordSubmit,
   "site-login-everywhere-form": siteLoginEverywhereSubmit,
   "site-login-revoke-form": siteLoginRevokeSubmit,
@@ -32962,7 +32910,7 @@ async function handleFormSubmit(event) {
     await submitTodo({ form, data: Object.fromEntries(new FormData(form)) });
     return;
   }
-  if (!form.matches("#login-form,#key-form,#password-form,#revoke-form,#setup-form,#site-login-password-form,#site-login-everywhere-form,#site-login-assistant-form,#site-login-revoke-form")) return;
+  if (!form.matches("#login-form,#key-form,#password-form,#revoke-form,#setup-form,#site-login-password-form,#site-login-everywhere-form,#site-login-revoke-form")) return;
   event.preventDefault();
   const button3 = $("button[type=submit]", form), message2 = $(".form-message", form), values = new FormData(form), data2 = Object.fromEntries(
     values

@@ -86,7 +86,7 @@ test('以前的连接不会自动多出日记权限，新连接在同意页上�
   // 同意页要把「生活助理」范围实际能做的事列全（和 18 个工具对得上），撤销的位置写对。
   for(const line of [/日记正文/,/今天还没归档的打字稿/,/小标题和打分/,/站内录音的转写、得到大脑语音速记的原文/,/碎碎念、录音总结、周总结/,
     /录音总结：领一段录音来写，交了以后不能再改/,/周总结：每改一次存成新的一版/,/只能给还没有小标题的那天补一个，已经有的不改/,/改记到开录那天或前一天/,
-    /把碎碎念挪到另一天/,/补记一段、更正归档日记的日期和篇名/,/原来的日记文件不动/,/只能撤回（永久删除）这个连接自己写的那几条/,
+    /把碎碎念挪到另一天/,/补记一段、更正归档日记的日期和篇名/,/原来的日记文件不动/,/只能撤回（永久删除）这个连接自己用「写日报」工具写的那几条/,
     /不能删除、覆盖或改写日记原文、今天的打字稿、录音原文和转写，拿不到声音文件；不能删录音总结和周总结/,/「设置 → 安全」的已连接/])
     assert.match(consent.text,line);
   assert.doesNotMatch(consent.text,/设置 → 账号/);
@@ -333,6 +333,69 @@ test('AI 日报：只能撤回这个连接自己写的那条',async t=>{
   const left=(await app.db.prepare('SELECT id FROM matrix_ai_reports ORDER BY id').all()).results.map(row=>row.id);
   assert.deepEqual(left,[theirs.id,owners].sort());
   assert.equal(voiceKey('短'),'');
+});
+
+// 网站 211：AI 日报、内容复盘、运营数据删了找不回。连接经通用的 api_request 也只能删自己用 write_ai_report 写的日报，
+// 别的连接写的、主人写的、来源不明的（包括它自己用 api_request 写的，网站没记是谁写的）都删不了；内容复盘和运营数据一律删不了。
+test('网站 211：连接用 api_request 也只能删自己写的日报，内容复盘和运营数据删不了；主人登录后照旧能删',async t=>{
+  const app=await setup(t),web={Origin:app.origin,'X-Public-Business':'1'};
+  const first=await app.connect('Muse'),second=await app.connect('Cue');
+  // 网站 207 以前连的旧连接：没有「生活助理」范围。
+  const oldToken='hdy_'+randomBytes(32).toString('hex');
+  await app.db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
+    .bind(randomUUID(),'旧连接',digest(oldToken),'[]',JSON.stringify(['mcp','owner:'+app.owner]),new Date().toISOString()).run();
+  const mine=await app.tool(first.token,'write_ai_report',{content:'合成日报：自己写的第一条。'});
+  const mine2=await app.tool(first.token,'write_ai_report',{content:'合成日报：自己写的第二条。'});
+  const theirs=await app.tool(second.token,'write_ai_report',{content:'合成日报：另一个连接写的。'});
+  const owners=randomUUID(),loose=randomUUID(),loose2=randomUUID();
+  assert.equal((await app.call('/api/v1/ai-reports/'+owners,{method:'PUT',cookie:app.cookie,headers:web,body:{author:'主人',content:'主人自己写的'}})).status,201);
+  // 用 api_request 写的日报没有「谁写的」记录，署名随便填也没用。
+  assert.equal((await app.tool(first.token,'api_request',{method:'PUT',path:'/ai-reports/'+loose,body:{author:'Muse',content:'通用工具写的'}})).id,loose);
+  assert.equal((await app.tool(oldToken,'api_request',{method:'PUT',path:'/ai-reports/'+loose2,body:{author:'旧连接',content:'旧连接写的'}})).id,loose2);
+  const hashes=Object.fromEntries((await app.call('/api/v1/ai-reports',{cookie:app.cookie})).data.items.map(row=>[row.id,row.content_hash]));
+  const reports=async()=>(await app.db.prepare('SELECT id FROM matrix_ai_reports ORDER BY id').all()).results.map(row=>row.id);
+  const all=[mine.id,mine2.id,theirs.id,owners,loose,loose2].sort();
+  assert.deepEqual(await reports(),all);
+  const drop=(token,id,path='/ai-reports/'+id)=>app.tool(token,'api_request',{method:'DELETE',path,body:{expected_hash:hashes[id],save_id:randomUUID()}});
+  for(const [token,ids] of [[first.token,[theirs.id,owners,loose,loose2]],[second.token,[mine.id,owners,loose]],[oldToken,[mine.id,theirs.id,owners,loose,loose2]]])
+    for(const id of ids)assert.match((await drop(token,id)).error,/不是这个连接用 write_ai_report 写的，不能删/,id);
+  // 换着写地址也绕不过去：要么被拦，要么根本到不了删除。
+  for(const path of ['/ai-reports/'+owners+'?x=1','/./ai-reports/'+owners,'/ai-reports/./'+owners,'//ai-reports/'+owners,'/ai-reports//'+owners,'/ai-reports/'+owners+'/',
+    '/AI-REPORTS/'+owners,'/ai%2Dreports/'+owners,'/ai-reports%2F'+owners,'/ai-reports/'+owners.toUpperCase(),'/ai-reports','/ai-reports/'])
+    assert.ok((await drop(first.token,owners,path)).error,path);
+  assert.deepEqual(await reports(),all);
+  assert.match((await app.tool(first.token,'delete_my_ai_report',{id:loose})).error,/不是这个连接/);
+  // 自己用 write_ai_report 写的：两条路都能删。
+  assert.deepEqual(await drop(first.token,mine.id),{deleted:true,id:mine.id});
+  assert.deepEqual(await app.tool(first.token,'delete_my_ai_report',{id:mine2.id}),{deleted:true,id:mine2.id});
+  // 内容复盘：别人写的、自己写的都不让连接删（没有来源记录）。
+  const note=randomUUID(),own=randomUUID(),body={account:'合成',note_date:'2020-01-02',kind:'insight',title:'复盘'};
+  assert.equal((await app.call('/api/v1/review/notes/'+note,{method:'PUT',cookie:app.cookie,headers:web,body})).status,201);
+  const made=await app.tool(first.token,'api_request',{method:'PUT',path:'/review/notes/'+own,body});
+  assert.equal(made.id,own);
+  const noteHash=(await app.call('/api/v1/review/notes/'+note,{cookie:app.cookie})).data.content_hash;
+  for(const token of [first.token,oldToken])
+    for(const path of ['/review/notes/'+note,'/review/notes/'+own,'/review/articles/'+randomUUID(),'/review/snapshots/'+randomUUID(),'/review/reports/'+randomUUID(),
+      '/review/benchmark-accounts/'+randomUUID(),'/review/benchmark-articles/'+randomUUID(),'/review/account-health/'+randomUUID(),'/review/playbooks/'+randomUUID(),
+      '/accounts/'+randomUUID(),'/articles/'+randomUUID(),'/observations/'+randomUUID(),'/daily-metrics/'+randomUUID(),'/./review/notes/'+note,'/Review/notes/'+note])
+      assert.match((await app.tool(token,'api_request',{method:'DELETE',path,body:{expected_hash:noteHash,save_id:randomUUID()}})).error,/连接不能删除内容复盘和运营数据/,path);
+  assert.equal((await app.db.prepare('SELECT count(*) AS n FROM matrix_review_notes WHERE deleted_at IS NULL').first()).n,2);
+  // 读和改不受影响；能恢复的删除（这里是未来待办）也照旧。
+  assert.equal((await app.tool(first.token,'api_request',{method:'GET',path:'/review/notes/'+note})).id,note);
+  assert.equal((await app.tool(oldToken,'api_request',{method:'PATCH',path:'/ai-reports/'+owners,body:{content:'改一下',expected_hash:hashes[owners],save_id:randomUUID()}})).content,'改一下');
+  const todo=await app.tool(oldToken,'add_future_todo',{text:'合成待办'});
+  assert.ok((await app.tool(oldToken,'api_request',{method:'DELETE',path:'/unscheduled-todos/'+todo.id,body:{version:todo.version}})).deleted_at);
+  // 主人自己登录后的删除不受影响。
+  const fresh=(await app.call('/api/v1/ai-reports',{cookie:app.cookie})).data.items.find(row=>row.id===owners).content_hash;
+  assert.equal((await app.call('/api/v1/ai-reports/'+owners,{method:'DELETE',cookie:app.cookie,headers:web,body:{expected_hash:fresh,save_id:randomUUID()}})).status,200);
+  assert.equal((await app.call('/api/v1/ai-reports/'+theirs.id,{method:'DELETE',cookie:app.cookie,headers:web,body:{expected_hash:hashes[theirs.id],save_id:randomUUID()}})).status,200);
+  assert.equal((await app.call('/api/v1/review/notes/'+note,{method:'DELETE',cookie:app.cookie,headers:web,body:{expected_hash:noteHash,save_id:randomUUID()}})).status,200);
+  assert.deepEqual(await reports(),[loose,loose2].sort());
+  // 同意页和工具说明跟实际一致。
+  const consent=await app.call('/oauth/authorize?'+new URLSearchParams({response_type:'code',client_id:'claude-1',redirect_uri:'https://claude.ai/api/mcp/auth_callback',
+    code_challenge:'a'.repeat(43),code_challenge_method:'S256'}));
+  assert.match(consent.text,/只能撤回（永久删除）这个连接自己用「写日报」工具写的那几条，别人写的、你自己写的都删不了/);
+  assert.match(consent.text,/不能删除内容复盘和运营数据；AI 日报只能删这个连接自己写的/);
 });
 
 test('Muse 的回调地址：能注册、同意页写的是 Muse、走完授权拿到带生活助理范围的令牌并能调用工具',async t=>{
