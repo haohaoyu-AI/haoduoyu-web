@@ -59,3 +59,23 @@ test('共享专注读请求合并、旧回复不能覆盖新版本，离线本�
   assert.equal(app.run('focusSnapshot().session'),null);
   assert.equal(app.shared.reads.length,2);
 });
+
+test('桌面宿主晚注入也只挂一次，未声明录音设置时不显示入口',async()=>{
+  const app=await page();
+  app.run(`shared.button = {hidden:true}; shared.listeners = {};
+    shared.host = {location:{origin:'https://haoduoyu.xyz'},document:{querySelector:()=>shared.button,addEventListener(){}},
+      MutationObserver:class {observe(){}},addEventListener:(name,fn)=>{shared.listeners[name]=fn;}};
+    shared.host.top=shared.host;
+    installDesktopBridge(shared.host);`);
+  assert.equal(app.shared.host.haoduoyuDesktop,undefined);
+  app.run(`shared.host.__haoduoyuDesktopVersion=1;
+    shared.host.chrome={webview:{postMessage(){},addEventListener(name,fn){shared.listeners[name]=fn;}}};
+    shared.listeners['haoduoyu-app-ready']();`);
+  const desktop=app.shared.host.haoduoyuDesktop;
+  for (const name of ['recordingIndex','openRecording','openRecordingTools']) assert.equal(typeof desktop[name],'function');
+  assert.equal(app.shared.button.hidden,true);
+  app.run(`shared.host.__haoduoyuRecordingSettings=true;
+    shared.listeners.message({data:'recording-settings-ready'});installDesktopBridge(shared.host)`);
+  assert.equal(app.shared.button.hidden,false);
+  assert.equal(app.shared.host.haoduoyuDesktop,desktop);
+});

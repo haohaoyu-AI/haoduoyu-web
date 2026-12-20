@@ -424,7 +424,7 @@ function clearHeader() {
   // 切回碎碎念时详情还在 DOM 里。只暂停，回来仍能从原位置继续。
   if (libraryRoot()?.hidden) {
     audioNode()?.pause();
-    for (const node of localPlayers) node.pause();
+    releaseLocalPlayer();
   }
   document.querySelector('#page-header')?.removeAttribute('data-rl-detail');
   libraryRoot()?.classList.remove('is-detail');
@@ -487,42 +487,76 @@ function applyRecordingMetrics(root) {
     node.style.setProperty('--h', Number.isFinite(n) && n >= 0 && n <= 80 ? n + 'px' : '0px');
   }
 }
-// 只在本人点回听后读取待归类的音频。每段独立播放，离开详情立即释放临时地址。
-const localPlayers = new Set();
-function releaseLocalPlayers() {
-  for (const node of localPlayers) {
-    node.pause();
-    URL.revokeObjectURL(node.src);
-    node.remove();
+// 不放宽网站的媒体来源限制。点回听才解码，最多保留一段，离开详情就停。
+let localPlayer;
+function releaseLocalPlayer() {
+  const player = localPlayer;
+  localPlayer = null;
+  if (!player) return;
+  player.button.textContent = '回听本机原声';
+  player.button.disabled = false;
+  void player.context.close().catch(() => {});
+}
+function localCurrent(player) {
+  return player === localPlayer && player.item === ui.detail && player.owner === voiceOwner() && player.button.isConnected;
+}
+async function playLocalPart(player, index) {
+  const {context,button,parts} = player;
+  if (!localCurrent(player) || !parts[index]) {
+    if (player === localPlayer) releaseLocalPlayer();
+    return;
   }
-  localPlayers.clear();
+  button.disabled = true;
+  button.textContent = '正在读取原声…';
+  try {
+    const buffer = await context.decodeAudioData(await parts[index].blob.arrayBuffer());
+    if (!localCurrent(player)) {
+      if (player === localPlayer) releaseLocalPlayer();
+      return;
+    }
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.onended = () => { source.disconnect(); void playLocalPart(player,index+1); };
+    source.start();
+    button.textContent = '暂停回听' + (parts.length > 1 ? ' · 第 ' + (index+1) + ' 段' : '');
+    button.disabled = false;
+  } catch {
+    if (player !== localPlayer) return;
+    releaseLocalPlayer();
+    toast('这台设备未能播放本机原声，原文件仍在。',true);
+  }
 }
 async function listenLocal(button) {
-  const item = ui.detail, owner = recordingOwner();
-  if (!item?.pendingKind || button.disabled) return;
-  button.disabled = true;
-  const rows = await pickRows(item.id).catch(() => []);
-  const byId = new Map(rows.map(row => [row.id,row]));
-  for (const row of heldRows.values()) if (row.recordingId === item.id) byId.set(row.id,row);
-  if (item !== ui.detail || owner !== recordingOwner() || !button.isConnected) return;
-  const segments = [...byId.values()].filter(row => row.owner === voiceOwner() && row.pick && row.blob?.size);
-  if (!segments.length) { button.disabled = false; toast('没找到本机原声，请刷新录音库。',true); return; }
-  releaseLocalPlayers();
-  for (const row of segments.sort((a,b) => a.seq-b.seq)) {
-    const node = document.createElement('audio');
-    node.controls = true;
-    node.preload = 'none';
-    node.src = URL.createObjectURL(row.blob);
-    node.setAttribute('aria-label','本机原声第 ' + row.seq + ' 段');
-    node.onplay = () => { for (const other of localPlayers) if (other !== node) other.pause(); };
-    node.onerror = () => toast('这台设备未能播放本机原声，原文件仍在。',true);
-    localPlayers.add(node);
-    button.before(node);
+  const item = ui.detail, owner = voiceOwner();
+  if (!item?.pendingKind || button.disabled || !owner) return;
+  try {
+    if (localPlayer && localCurrent(localPlayer)) {
+      const {context} = localPlayer;
+      const pause = context.state === 'running';
+      await (pause ? context.suspend() : context.resume());
+      button.textContent = pause ? '继续回听' : '暂停回听';
+      return;
+    }
+    releaseLocalPlayer();
+    const context = new (window.AudioContext || window.webkitAudioContext)({sampleRate:16000});
+    const player = localPlayer = {context,button,item,owner};
+    button.disabled = true;
+    await context.resume();
+    const rows = await pickRows(item.id).catch(() => []);
+    if (player !== localPlayer) return;
+    const byId = new Map(rows.map(row => [row.id,row]));
+    for (const row of heldRows.values()) if (row.recordingId === item.id) byId.set(row.id,row);
+    player.parts = [...byId.values()].filter(row => row.owner === owner && row.pick && row.blob?.size).sort((a,b) => a.seq-b.seq);
+    if (!player.parts.length) { releaseLocalPlayer(); toast('没找到本机原声，请刷新录音库。',true); return; }
+    await playLocalPart(player,0);
+  } catch {
+    if (localPlayer?.button === button) releaseLocalPlayer();
+    if (item === ui.detail) toast('这台设备未能播放本机原声，原文件仍在。',true);
   }
-  button.remove();
 }
 function stopPlayer() {
-  releaseLocalPlayers();
+  releaseLocalPlayer();
   const node = document.getElementById?.('rl-audio');
   if (!node) return;
   if (playbackWait.has(node)) node.removeEventListener('loadedmetadata', playbackWait.get(node));
@@ -668,7 +702,7 @@ function paintPane() {
     return;
   }
   paneKey = key;
-  releaseLocalPlayers();
+  releaseLocalPlayer();
   const when = detail.category ? recordingMeta(detail) : `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock(detail.started_at)}`;
   const audio = canPlay(detail);
   const failed = detail.status === 'failed';

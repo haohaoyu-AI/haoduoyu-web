@@ -87,7 +87,9 @@ const server=createServer((req,res)=>{
  await page.locator('.rl-classify').first().waitFor();await shot('pending');
  await page.locator('.rl-item').first().click();
  await page.locator('[data-rl-action=listen-local]').click();
- await page.locator('.rl-local-audio audio').first().evaluate(node=>node.play());await shot('listen');
+ await page.getByText('暂停回听').waitFor();await shot('listen');
+ await page.getByText('暂停回听').click();await page.getByText('继续回听').click();
+ await page.getByText('暂停回听').waitFor();
  }catch(e){console.log(e.message);await shot('error').catch(()=>{});process.exitCode=1}
  await ctx.close();
  }

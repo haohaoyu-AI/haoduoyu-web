@@ -1069,7 +1069,7 @@ body:has(.rl-full) { overflow:hidden; }
 .sidebar-record { cursor:pointer; font:inherit; border:1px solid var(--line); background:var(--surface); }
 .sidebar-record.is-recording { color:var(--site-accent); font-variant-numeric:tabular-nums; }
 [data-rl-action="desktop-settings"][hidden] { display:none; }
-.rl-local-audio audio { display:block; width:100%; margin:8px auto; }
+.rl-local-audio .btn { width:100%; margin:8px auto; }
 .rl-full .rl-cap-list .is-now time { color:#c65726; }
 .rl-full-fold svg { transform:rotate(90deg); }
 .rl-full .rl-saved:not(.is-warn) small { text-align:center; }
