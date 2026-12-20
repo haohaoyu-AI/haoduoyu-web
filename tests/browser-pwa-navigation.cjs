@@ -86,9 +86,11 @@ exports.checkNavigation = async (browser, origin) => {
         await page.locator(other+' .library-link:disabled').waitFor({state:'attached'});
       }
       const during = await page.evaluate(() => window.hit());
+      const requested = !cancel && !revoke && page.waitForRequest(req => new URL(req.url()).pathname.endsWith('/note-entries'));
       if (mouse) await page.mouse.up();
       else await cdp.send('Input.dispatchTouchEvent',{type:cancel?'touchCancel':'touchEnd',touchPoints:[]});
       flag.resolve();
+      if (requested) await requested;
       if (!revoke) await page.locator(tabs+' [data-nav=diary]').waitFor();
       else await page.locator(tabs+' .library-link').waitFor({state:'detached'});
       const trace = await page.evaluate(() => ({events:window.gestures,starts:window.starts,route:location.search}));

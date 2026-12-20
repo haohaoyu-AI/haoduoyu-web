@@ -42,18 +42,22 @@ export function registerNavigationPress() {
   const capture = {capture:true, passive:true};
   document.addEventListener('pointerdown', event => {
     if (!event.isPrimary) return;
-    clear();
     const nav = event.target.closest?.('.mobile-nav,.nav-list');
-    if (nav && event.button === 0) navPress = {nav, id:event.pointerId, epoch:runtime.sessionEpoch, me:state.me};
+    if (nav !== navPress?.nav || event.button !== 0) clear();
+    if (nav && event.button === 0)
+      navPress = {nav, id:event.pointerId, epoch:runtime.sessionEpoch, me:state.me, render:navPress?.render};
   }, capture);
   document.addEventListener('pointercancel', event => { if (event.pointerId === navPress?.id) clear(); }, capture);
   document.addEventListener('pointerup', event => {
     const press = navPress;
     if (!press || press.id !== event.pointerId) return;
-    // 正常单击在 click 分派时完成。若拖出后没有 click，下一帧也能收尾。
-    requestAnimationFrame(() => finish(press));
+    // 触屏的兼容 click 可能晚于下一帧。拖出导航直接收尾，正常抬手等实际点击完成。
+    if (!press.nav.contains(document.elementFromPoint(event.clientX, event.clientY))) clear();
+    else press.released = true;
   }, capture);
-  document.addEventListener('click', event => { if (event.isTrusted) clear(); });
+  document.addEventListener('click', event => { if (navPress?.released && event.isTrusted) clear(); });
+  document.addEventListener('contextmenu', clear, capture);
+  document.addEventListener('keydown', clear, capture);
   window.addEventListener('blur', clear);
   window.addEventListener('pagehide', clear);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
