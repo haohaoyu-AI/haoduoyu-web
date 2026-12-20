@@ -272,6 +272,9 @@ async function quotaRestart(page,old,attempts) {
         window.failedGuards.push([row.recordingId,Boolean(row.guard212)]);
         this.transaction.abort();return;
       }
+      if (this.name==='pending' && row.recordingId===compact && row.finish) {
+        this.transaction.addEventListener('complete',()=>{window.compactCommitted=true;});
+      }
       return put.call(this,row,...args);
     };
     window.dispatchEvent(new Event('online'));
@@ -284,13 +287,17 @@ async function quotaRestart(page,old,attempts) {
   const rejected=await page.evaluate(()=>window.failedGuards);
   for (const id of ids) assert.ok(rejected.some(([key,full])=>key===id && full));
   assert.ok(rejected.some(([key,full])=>key===blocked && !full));
-  await page.waitForFunction(async({compact,legacy})=>new Promise(resolve=>{
+  await page.waitForFunction(()=>window.compactCommitted);
+  const shielded=await page.evaluate(({compact,legacy})=>new Promise((resolve,reject)=>{
     const open=indexedDB.open(legacy);
+    open.onerror=()=>reject(open.error);
     open.onsuccess=()=>{
       const db=open.result,get=db.transaction('pending').objectStore('pending').get(compact+':finish');
-      get.onsuccess=()=>resolve(get.result.owner.startsWith('!'));db.close();
+      get.onerror=()=>reject(get.error);
+      get.onsuccess=()=>resolve(get.result?.owner?.startsWith('!'));db.close();
     };
   }),{compact,legacy});
+  assert.equal(shielded,true);
   assert.equal(await page.locator('[data-rl-action=classify][data-id="'+blocked+'"]').count(),0);
   assert.deepEqual(await page.evaluate(readQueue,legacy),before);
   console.log('First protection failed, still open',warnings);
@@ -340,8 +347,8 @@ async function checkOldQueue(old,page,blocked,compact,attempts) {
   try {
     await old.bringToFront();
     await old.locator('#notes-recordings[data-rl-ready="1"][data-rl-diary="true"]').waitFor();
-    await old.waitForFunction(async name=>document.visibilityState==='visible' && navigator.onLine &&
-      (await navigator.locks.query()).held.some(row=>row.name===name),lock);
+    await old.waitForFunction(()=>document.visibilityState==='visible' && navigator.onLine);
+    assert.ok((await old.evaluate(queueState)).locks.includes(lock));
     await old.evaluate(observeQueue,{legacy,blocked,compact});
     // 211 收到 online 后先处理待传再读录音列表。必须看到实际读到未选的段，不能只断言暂时没有写入。
     await Promise.all([
@@ -360,8 +367,7 @@ async function checkOldQueue(old,page,blocked,compact,attempts) {
     await page.close({runBeforeUnload:false});
     // query() 只是瞬时快照。实际排队拿到同一把锁再立即归还，确认浏览器已清理被关页的持锁者。
     await old.evaluate(name=>navigator.locks.request(name,{signal:AbortSignal.timeout(10000)},()=>{}),lock);
-    await old.waitForFunction(async name=>document.visibilityState==='visible' && navigator.onLine &&
-      !(await navigator.locks.query()).held.some(row=>row.name===name),lock);
+    await old.waitForFunction(()=>document.visibilityState==='visible' && navigator.onLine);
     const released=await log('After forced close');
     assert.equal(released.build,'211');
     assert.ok(!released.locks.includes(lock));
