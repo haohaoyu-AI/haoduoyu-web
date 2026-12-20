@@ -7299,6 +7299,12 @@ function accept(current4) {
   focus.loaded = true;
   return true;
 }
+function notifyFocusHost() {
+  try {
+    window.chrome?.webview?.postMessage("focus-changed");
+  } catch {
+  }
+}
 async function refreshFocus() {
   if (!state.me) return;
   const seq = ++refreshSeq;
@@ -7464,6 +7470,7 @@ async function write(path, body4, method2 = "POST") {
   try {
     const row = await api(path, { method: method2, body: body4 });
     focus.message = "";
+    notifyFocusHost();
     return row;
   } catch (error2) {
     if (error2.code === "VERSION_CONFLICT" || error2.code === "FOCUS_ACTIVE" || error2.code === "FOCUS_FINISHED") {
@@ -7505,6 +7512,7 @@ async function finishOnTime() {
     const body4 = { version: s.version, device: deviceName() };
     const row = await api(`/focus/sessions/${s.id}/finish`, { method: "POST", body: body4 }).catch(() => null);
     if (row) {
+      notifyFocusHost();
       toast(`专注时间到，本次 ${formatDuration(row.focused_seconds)}`);
       try {
         navigator.vibrate?.([200, 100, 200]);
@@ -13767,6 +13775,42 @@ var init_note_label_pins = __esm({
   }
 });
 
+// web/diary-calendar.mjs
+function calendarGrid(rows2, month, yearView, today2, selected) {
+  const year = Number(month.slice(0, 4)), m = Number(month.slice(5));
+  const totals = Array(12).fill(0), days2 = /* @__PURE__ */ new Set();
+  for (const { date: date2 } of rows2 || []) {
+    if (!date2?.startsWith(year + "-")) continue;
+    totals[Number(date2.slice(5, 7)) - 1]++;
+    days2.add(date2);
+  }
+  const count3 = (n) => rows2 ? n + " 篇" : "目录未就绪";
+  const button3 = (value, text, attrs = "") => `<button type="button" data-dj="calendar" data-value="${value}" ${attrs}>${text}</button>`;
+  const chosen = (on2) => `aria-pressed="${on2}"`;
+  const title = yearView ? year + " 年" : year + " 年 " + m + " 月";
+  let cells = "";
+  if (yearView) {
+    cells = totals.map((n, i) => button3(i + 1, `${i + 1} 月<small>${count3(n)}</small>`, chosen(m === i + 1))).join("");
+  } else {
+    cells = [..."一二三四五六日"].map((s) => "<span>" + s + "</span>").join("");
+    cells += "<i></i>".repeat((new Date(Date.UTC(year, m - 1, 1)).getUTCDay() + 6) % 7);
+    for (let i = 1; i <= new Date(Date.UTC(year, m, 0)).getUTCDate(); i++) {
+      const date2 = month + "-" + String(i).padStart(2, "0");
+      const has = days2.has(date2);
+      cells += button3(date2, i, `${chosen(date2 === selected)} aria-label="${date2}${has ? " 有日记" : ""}"
+        class="${has ? "has-entry" : ""}" ${date2 === today2 ? 'aria-current="date"' : !has ? "disabled" : ""}`);
+    }
+  }
+  return `<div class="dj-sheet-back" data-dj="unpick"></div><section class="dj-calendar" role="dialog" aria-modal="true" aria-label="日记日历">
+    <header><button data-dj="unpick" aria-label="关闭日历">×</button><div>${button3("month", "月历", chosen(!yearView))}${button3("year", "全年", chosen(yearView))}</div>${button3(today2, "今天")}</header>
+    <header>${button3("prev", "‹", 'aria-label="上一页"')}<strong aria-live="polite">${title}<small>${count3(yearView ? totals.reduce((a3, b) => a3 + b, 0) : totals[m - 1])}</small></strong>${button3("next", "›", 'aria-label="下一页"')}</header>
+    <div class="${yearView ? "dj-months" : "dj-days"}">${cells}</div></section>`;
+}
+var init_diary_calendar = __esm({
+  "web/diary-calendar.mjs"() {
+  }
+});
+
 // web/diary-order.mjs
 function localSearchPage({ items = [], complete = false, partial = "", hit: hit2 = null, order = "desc", limit }) {
   const shown2 = complete ? order : "desc", all = ordered2(withHit(items, hit2), shown2), asking2 = !complete && partial === "loading";
@@ -16984,7 +17028,8 @@ function monthLabel(month) {
 function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记" data-mode="list">
     <div class="dj-top"><button class="dj-when" data-dj="pick" aria-haspopup="dialog"><b></b>${down}</button>
-      <span class="dj-acts"><span class="dj-order"></span>
+      <span class="dj-acts"><button class="dj-btn dj-icon plain" data-dj="calendar" aria-label="打开日历" aria-haspopup="dialog">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 10h18M7 14h2m2 0h2m2 0h2M7 17h2m2 0h2"/></svg></button><span class="dj-order"></span>
       <button class="dj-btn dj-icon plain" data-dj="find" ${tipAttrs("搜日记")}>${icon("search", 20)}</button></span></div>
     <div class="dj-tools" hidden><label class="dj-search">${icon("search", 18)}
       <input type="search" maxlength="120" aria-label="搜日记" placeholder="搜日记"></label>
@@ -17696,6 +17741,15 @@ function drawView(view4) {
   const slot = $(".dj-order", view4.root);
   if (slot.innerHTML !== order) slot.innerHTML = order;
   if (view4.titling) $(".dj-title-in", view4.results)?.focus();
+  if (view4.calendar && view4.calendar.book !== currentBook()) renderCalendar(view4);
+  if (view4.jump && view4.mode === "list") {
+    const node4 = view4.results.querySelector(`[data-dj="day"][data-date="${view4.jump}"]`);
+    if (node4) {
+      node4.classList.add("dj-picked");
+      if (!view4.jumped) node4.scrollIntoView({ block: "center", behavior: "instant" });
+      view4.jumped = true;
+    }
+  }
   view4.seen();
   if (view4.id && data2.entries?.length > 1 && !data2.entries.some((item) => item.waiting)) {
     const target = [...view4.results.querySelectorAll("[data-entry]")].find((node4) => node4.dataset.entry === view4.id);
@@ -17893,6 +17947,7 @@ async function readView(view4, signal, { append, force }) {
 async function prefetch(view4, signal) {
   if (view4.mode === "list") {
     if (!/^\d{4}-\d{2}$/.test(view4.month)) return;
+    if (view4.jump) return;
     const rows2 = rowsOfYear(view4.month.slice(0, 4));
     try {
       for (let i = 0; i < rows2.length && !signal.aborted; i += 100) await loadTexts(rows2.slice(i, i + 100));
@@ -17957,7 +18012,10 @@ function showList(view4, month, { restore = false } = {}) {
     view4.todayData = null;
     view4.today = today2;
   }
-  if (month) view4.month = month;
+  if (month) {
+    view4.month = month;
+    view4.jump = "";
+  }
   view4.restore = restore ? view4.listScroll ?? null : null;
   view4.keepLimit = restore;
   Object.assign(view4, { mode: "list", date: "", id: "" });
@@ -18214,6 +18272,38 @@ function markWheel(wheel) {
   }
   if (wheel.dataset.wheel === "year") wheel.parentElement.classList.toggle("is-undated", on2?.dataset.value === "没日期");
 }
+function renderCalendar(view4) {
+  const c = view4.calendar, sheet = $(".dj-sheet", view4.root);
+  c.book = currentBook();
+  sheet.innerHTML = calendarGrid(c.book?.rows, c.month, c.year, view4.today, view4.jump);
+  sheet.hidden = false;
+  document.body.classList.add("dj-picking");
+  const buttons = [...sheet.querySelectorAll("button")];
+  (buttons.find((b) => b.dataset.value === c.focus) || buttons[0]).focus({ preventScroll: true });
+}
+function calendarAction(view4, value) {
+  if (!value) {
+    view4.calendar = { month: /^\d{4}-\d{2}$/.test(view4.month) ? view4.month : view4.today.slice(0, 7), year: false };
+  } else if (!view4.calendar) return;
+  const c = view4.calendar;
+  c.focus = value;
+  if (value === "year" || value === "month") c.year = value === "year";
+  else if (value === "prev" || value === "next") {
+    const d = /* @__PURE__ */ new Date(c.month + "-01T00:00:00Z");
+    d.setUTCMonth(d.getUTCMonth() + (value === "prev" ? -1 : 1) * (c.year ? 12 : 1));
+    if (d.getUTCFullYear() >= 1e3 && d.getUTCFullYear() <= 9999) c.month = d.toISOString().slice(0, 7);
+  } else if (value && validDailyNotesDate(value)) {
+    closePicker(view4);
+    view4.month = value.slice(0, 7);
+    view4.jump = value;
+    view4.jumped = false;
+    return showList(view4);
+  } else if (value && Number(value) >= 1 && Number(value) <= 12) {
+    c.month = c.month.slice(0, 5) + value.padStart(2, "0");
+    c.year = false;
+  }
+  renderCalendar(view4);
+}
 function openPicker(view4) {
   const sheet = $(".dj-sheet", view4.root), last2 = Number(view4.today.slice(0, 4));
   const years = Array.from({ length: last2 - FIRST_YEAR + 1 }, (_2, i) => String(last2 - i));
@@ -18255,7 +18345,9 @@ function closePicker(view4) {
   sheet.hidden = true;
   sheet.innerHTML = "";
   document.body.classList.remove("dj-picking");
-  $('[data-dj="pick"]', view4.root)?.focus({ preventScroll: true });
+  const trigger = view4.calendar ? "calendar" : "pick";
+  view4.calendar = null;
+  $(`[data-dj="${trigger}"]`, view4.root)?.focus({ preventScroll: true });
 }
 async function warmPicked(view4) {
   const month = pickedMonth(view4);
@@ -18349,6 +18441,7 @@ async function diaryAction(view4, target, event) {
     const known3 = weeklyBetween(target.dataset.week, target.dataset.week)[0];
     return known3 ? openWeekly(known3.week, known3) : void 0;
   }
+  if (dj === "calendar") return calendarAction(view4, value);
   if (dj === "pick") return openPicker(view4);
   if (dj === "unpick") return closePicker(view4);
   if (dj === "pickok" || dj === "allmonths") {
@@ -18597,6 +18690,7 @@ function playDiary(view4, button3, event) {
 var current2, pendingDay, todayKey, PAGE, offlineText, FIRST_YEAR, ROW, RECENT_MS, draftOwner, allDated, djAllPage, previews2, byDate, djWeekEnd, driveHref, readOnlyActions;
 var init_diary_controller = __esm({
   "web/diary-controller.mjs"() {
+    init_diary_calendar();
     init_api();
     init_dom();
     init_daily_notes_state();
@@ -18632,7 +18726,7 @@ var init_diary_controller = __esm({
       return end > today2 ? today2 : end;
     };
     driveHref = (id2) => "https://drive.google.com/file/d/" + encodeURIComponent(id2) + "/view";
-    readOnlyActions = ["day", "back", "play", "more", "retry", "order", "pick", "unpick", "pickok", "allmonths", "find", "cancel", "seg", "daymenu", "weekly"];
+    readOnlyActions = ["calendar", "day", "back", "play", "more", "retry", "order", "pick", "unpick", "pickok", "allmonths", "find", "cancel", "seg", "daymenu", "weekly"];
   }
 });
 
@@ -19053,7 +19147,10 @@ var init_workbench = __esm({
 // web/recording-library.mjs
 var recording_library_exports = {};
 __export(recording_library_exports, {
-  install: () => install
+  install: () => install,
+  openRecording: () => openRecording,
+  openRecordingTools: () => openRecordingTools,
+  recordingIndex: () => recordingIndex
 });
 function checkLibraryOwner() {
   const owner3 = recordingOwner();
@@ -19272,7 +19369,7 @@ function fishIcon(item, on2) {
 function tagsFor(item, detail = false) {
   const label = state.diaryPage && item.mode === "diary" && !item.category && item.drive_state === "done" && item.status === "done" && !item.deleted_at ? "已存 Drive" : recordingMessage(item.status_label);
   const bad = item.status === "failed" || label.includes("没转") || label.includes("还没传");
-  const wait = !bad && (item.status === "recording" || item.status === "transcribing" || item.status === "organizing" || label.startsWith("已存好，之后"));
+  const wait = !bad && (item.pendingKind || ["recording", "transcribing", "organizing"].includes(item.status) || label.startsWith("已存好，之后"));
   const tags = [], fish = fishIcon(item, wait && label.startsWith("正在"));
   if (label) {
     let text = label;
@@ -19345,10 +19442,11 @@ function ensureTab(root2) {
 }
 function paintConfirmHint(root2 = document.querySelector("#daily-notes")) {
   if (!root2 || ui.deleted || !ui.loaded) return;
-  const count3 = state.recordingLibrary ? ui.days.flatMap((day11) => day11.items || []).filter((item) => item.confirmation === "save-note" && !item.deleted_at).length : 0;
+  const waiting2 = state.recordingLibrary ? ui.days.flatMap((day11) => day11.items || []).filter((item) => !item.deleted_at) : [];
+  const count3 = waiting2.filter((item) => item.confirmation === "save-note").length, parked = waiting2.filter((item) => item.pendingKind).length;
   let hint2 = root2.querySelector(".rl-confirm-hint");
   const anchor = root2.querySelector("#notes-today .notes-daycard") || root2.querySelector(".notes-daycard");
-  if (!count3 || !anchor) {
+  if (!(count3 + parked) || !anchor) {
     hint2?.remove();
     return;
   }
@@ -19359,7 +19457,7 @@ function paintConfirmHint(root2 = document.querySelector("#daily-notes")) {
     hint2.dataset.rlAction = "confirm-hint";
   }
   if (anchor.nextElementSibling !== hint2) anchor.after(hint2);
-  const text = `有 ${count3} 条录音等你确认`;
+  const text = [count3 ? `有 ${count3} 条录音等你确认` : "", parked ? `${count3 ? "" : "有 "}${parked} 条录音待归类` : ""].filter(Boolean).join("，");
   if (hint2.textContent !== text) hint2.textContent = text;
 }
 function lectureEntry() {
@@ -19411,7 +19509,7 @@ function clearHeader() {
 }
 function archiveTools() {
   const options3 = [["all", "全部来源"], ["haoduoyu", "好多鱼"], ["dedao", "得到大脑"]].map(([value, label]) => `<option value="${value}"${value === ui.source ? " selected" : ""}>${label}</option>`).join("");
-  const filters = [["all", "全部"], ["long", "长录音"], ["diary", "日记"], ["note", "随手记"]].map(([mode, label]) => `<button type="button" class="rl-chip" data-rl-action="filter" data-mode="${mode}">${label}</button>`).join("");
+  const filters = [["all", "全部"], ["pending", "待归类"], ["long", "长录音"], ["diary", "日记"], ["note", "随手记"]].map(([mode, label]) => `<button type="button" class="rl-chip" data-rl-action="filter" data-mode="${mode}">${label}</button>`).join("");
   return `<div class="dj-tools"><label class="dj-search">${icon2("search")}
     <input type="search" class="rl-search" maxlength="40" placeholder="搜标题和录音里说的话" aria-label="搜标题和录音里说的话" value="${esc(ui.query)}">
     </label><select class="dj-btn" aria-label="录音来源">${options3}</select></div>
@@ -19424,6 +19522,7 @@ function paintShell(section) {
     <div class="rl-toolbar">
       <div class="rl-filters" role="group" aria-label="按种类筛选">
         <button type="button" class="rl-chip" data-rl-action="filter" data-mode="all" aria-pressed="true">全部 <small>0</small></button>
+        <button type="button" class="rl-chip" data-rl-action="filter" data-mode="pending" aria-pressed="false">待归类</button>
         <button type="button" class="rl-chip" data-rl-action="filter" data-mode="note" aria-pressed="false">随手记</button>
         <button type="button" class="rl-chip" data-rl-action="filter" data-mode="diary" aria-pressed="false">日记</button>
         <button type="button" class="rl-chip" data-rl-action="filter" data-mode="long" aria-pressed="false">长录音</button>
@@ -19487,6 +19586,7 @@ function clearSelection() {
 function visibleGroups() {
   const days2 = libraryDays();
   if (!state.diaryPage || ui.deleted) return days2;
+  if (ui.filter === "pending") return recordingGroups(days2.map((day11) => ({ ...day11, items: day11.items.filter((item) => item.pendingKind) })), [], ui.source, "all");
   return recordingGroups(days2, ui.archive, ui.source, ui.filter);
 }
 function groupHtml(groups, desktop) {
@@ -19531,7 +19631,7 @@ function paintList(withDetail = true) {
     list2.innerHTML = `<p class="rl-note">${ui.deleted ? "最近删除里是空的。" : ui.query ? "没有找到这样的录音。" : "还没有录音。"}</p>`;
   } else {
     list2.innerHTML = groups.map((day11) => {
-      const visible3 = (day11.items || []).filter((item) => ui.filter === "all" || item.mode === ui.filter);
+      const visible3 = (day11.items || []).filter((item) => ui.filter === "all" || (ui.filter === "pending" ? item.pendingKind : item.mode === ui.filter));
       if (!visible3.length) return "";
       return `<div class="rl-day">${esc(day11.label || day11.day)}</div>` + visible3.map((item) => cardHtml(item, desktop)).join("");
     }).join("");
@@ -19565,13 +19665,17 @@ function cardHtml(item, desktop) {
   const progress = item.uploadPct != null ? Math.min(96, Math.max(4, item.uploadPct)) : item.mode !== "long" && (item.status === "transcribing" || item.status === "recording") ? Math.min(92, Math.max(8, (item.segment_count || 0) * 15)) : null;
   return `<article class="rl-item${failed ? " is-failed" : ""}${selected ? " is-selected" : ""}"
     data-rl-action="open" data-id="${esc(item.id)}">
-    <div class="rl-item-top">${modeChip(item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span>
+    <div class="rl-item-top">${modeChip(item.pendingKind ? "pending" : item.mode)}<span class="rl-title">${esc(itemTitle(item))}</span>
       <span class="rl-dur">${item.duration_ms == null ? "" : esc(formatDuration2(item.duration_ms))}</span></div>
     <div class="rl-meta">${esc(recordingMeta(item))}
     </div>
     ${item.preview && !desktop && !(state.diaryPage && item.mode === "diary" && !ui.query) ? `<div class="rl-preview">${esc(item.preview)}</div>` : ""}
     ${progress != null ? `<div class="rl-progress"><i data-rl-pct="${progress}"></i></div>` : ""}
     <div class="rl-status">${tagHtml(tagsFor(item))}</div>
+    ${item.pendingKind ? `<div class="rl-actions rl-classify" role="group" aria-label="归到哪一类">
+      <button class="btn" type="button" data-rl-action="classify" data-mode="diary" data-id="${esc(item.id)}">${icon2("diary", 16)}日记</button>
+      <button class="btn" type="button" data-rl-action="classify" data-mode="long" data-id="${esc(item.id)}">${icon2("long", 16)}长录音</button>
+      <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(item.id)}">${icon2("trash", 16)}删除</button></div>` : ""}
     ${(failed || item.phone && !item.active && !item.deleting) && !item.confirmation && (!desktop || item.phone) && !item.deleted_at ? `<div class="rl-actions">
       <button class="btn" type="button" data-rl-action="retry" data-id="${esc(item.id)}">${icon2("retry", 16)}重试</button>
       <button class="btn text rl-danger" type="button" data-rl-action="delete" data-id="${esc(item.id)}">${icon2("trash", 16)}删除</button></div>` : ""}
@@ -19602,7 +19706,7 @@ function paintPane() {
   const confirmLabel = detail.confirmation === "save-note" ? "存进碎碎念" : detail.confirmation === "partial" ? "确实就这些" : "确实有内容";
   pane.innerHTML = `<section class="rl-detail">
     ${wide() ? "" : `<button type="button" class="rl-back" data-rl-action="back">${icon2("back", 18)}录音</button>`}
-    <div class="rl-item-top">${modeChip(detail.mode)}</div>
+    <div class="rl-item-top">${modeChip(detail.pendingKind ? "pending" : detail.mode)}</div>
     <h2>${esc(itemTitle(detail))}</h2>
     <div class="rl-detail-meta">${esc(when)}
       ${durationSuffix(detail.duration_ms, " · ")}
@@ -19884,7 +19988,7 @@ function displayDetail(detail) {
   }
   paintPane();
 }
-async function openItem(id2) {
+async function openItem(id2, indexed) {
   if (phoneRow(id2)?.active) {
     paintLecture();
     return;
@@ -19893,7 +19997,7 @@ async function openItem(id2) {
     toast2(phoneRow(id2).status_label);
     return;
   }
-  const local = findItem(id2);
+  const local = findItem(id2) || indexed;
   if (protectedDelete(local) || id2.startsWith("archive:") && (!state.diaryPage || !local?.readOnly)) return;
   stopPlayer();
   ui.selected = id2;
@@ -19982,7 +20086,7 @@ async function removeItem(request2) {
   droppedVoices.add(item.id);
   try {
     let version2 = item.version;
-    if (local) await outboxDeleteRecording(item.id);
+    if (local) await outboxDeleteRecording(item.id, item.pendingKind ? { picks: true } : {});
     else {
       const saved = await api("/recordings/" + item.id, { method: "DELETE", body: { version: version2 } });
       if (saved?.id !== item.id || !Number.isSafeInteger(saved.version) || !(saved.version > version2) || !Number.isSafeInteger(saved.deleted_at) || saved.deleted_at <= 0) throw new Error("没能确认删除，请刷新后核对。");
@@ -20128,39 +20232,32 @@ function toggleSheetLabel(name) {
   paintChoice();
 }
 function kindTile(mode, c) {
-  const off = mode === "note" && !c.eligible;
-  const why = c.durationMs > LIMITS.note ? "超过 10 分钟" : "中途断过一下";
-  const [top, bottom] = {
-    note: off ? [why, "选不了"] : ["进今天的", "碎碎念"],
-    diary: ["进当天的", "日记"],
-    long: ["开会、上课", "只进「录音」"]
-  }[mode];
+  const [top, bottom] = { diary: ["整理进当天的", "日记"], long: ["开会、上课", "只进录音库"] }[mode];
   const on2 = mode === c.mode;
-  return `<button type="button" class="rl-kind${on2 ? " is-on" : ""}" data-rl-action="kind" data-mode="${mode}" aria-pressed="${on2}"${off ? " disabled" : ""}>
+  return `<button type="button" class="rl-kind${on2 ? " is-on" : ""}" data-rl-action="kind" data-mode="${mode}" aria-pressed="${on2}">
     <span class="rl-mode-icon ${mode}">${icon2(MODES[mode][1], 22)}</span><b>${MODES[mode][0]}</b><small>${top}</small><small>${bottom}</small>
     </button>`;
 }
 function choiceHtml(c) {
-  const fallback = c.eligible ? "今天的碎碎念" : "当天的日记";
   const head = c.recovered ? "上次录到一半的还在 · " : "录好了 · ";
-  return `<div class="rl-backdrop" data-rl-action="kind-done"></div>
-    <div class="rl-sheet rl-entry rl-after${c.dropping ? " is-asking" : ""}" role="dialog" aria-modal="true" aria-label="录好了，选一下种类">
+  const done3 = c.mode ? "存为" + MODES[c.mode][0] : c.unsaved?.size ? "请先选一种" : "先放待归类";
+  return `<div class="rl-backdrop" data-rl-action="kind-later"></div>
+    <div class="rl-sheet rl-entry rl-after${c.dropping ? " is-asking" : ""}" role="dialog" aria-modal="true" aria-label="录好了，选日记还是长录音">
     <div class="rl-grab"></div>
     <div class="rl-sheet-head"><h2>${head}${esc(formatDuration2(c.durationMs))}</h2>
-      <button type="button" class="rl-x" data-rl-action="kind-done" aria-label="关闭">${icon2("x", 18)}</button></div>
-    ${c.unsaved?.size ? `<p class="rl-after-note is-warn">手机空间不够，有一段还没存进手机，先别关这个页面。选好种类会直接传上去；腾出手机空间也会再存。默认进${fallback}。</p>` : `<p class="rl-after-note">已经存在手机里了。不选也行，默认进${fallback}，字稍后自动出来。</p>`}
-    <div class="rl-kinds" role="group" aria-label="录音种类">${["note", "diary", "long"].map((mode) => kindTile(mode, c)).join("")}</div>
-    ${c.mode === "note" ? `<div class="rl-entry-slot">${labelSlotHtml(c.labels, "标签 · 想贴就点，可多选")}</div>` : ""}
-    <div class="rl-take-foot">${c.stay ? "" : '<span class="rl-take-count"><i></i><span>不点的话 15 秒后自己收起</span></span>'}
+      <button type="button" class="rl-x" data-rl-action="kind-later" aria-label="稍后再选">${icon2("x", 18)}</button></div>
+    ${c.unsaved?.size ? '<p class="rl-after-note is-warn">手机空间不够，有一段还没存进手机，先别关这个页面。选好种类会直接传上去；腾出手机空间也会再存。</p>' : '<p class="rl-after-note">原声已经存在这台设备上，选哪种都留着原声。现在不选就先放进「待归类」，以后在录音库里再选。</p>'}
+    <div class="rl-kinds rl-kinds-two" role="group" aria-label="录音种类">${KIND_CHOICES.map((mode) => kindTile(mode, c)).join("")}</div>
+    <div class="rl-take-foot">
       <div class="rl-after-acts"><button type="button" class="rl-drop-btn" data-rl-action="kind-drop" aria-label="不要这段"
         title="不要这段" data-tip="不要这段">${icon2("trash", 20)}</button>
-      <button class="btn primary" type="button" data-rl-action="kind-done">完成</button></div></div>
+      <button class="btn primary" type="button" data-rl-action="kind-done"${!c.mode && c.unsaved?.size ? " disabled" : ""}>${done3}</button></div></div>
     </div>${c.dropping ? dropAskHtml() : ""}`;
 }
 function dropAskHtml() {
   return `<div class="rl-backdrop rl-drop-back" data-rl-action="drop-no"></div>
     <div class="rl-dialog rl-drop" role="alertdialog" aria-modal="true" aria-labelledby="rl-drop-title" aria-describedby="rl-drop-text">
-    <h3 id="rl-drop-title">不要这段？</h3><p id="rl-drop-text">这段录音会删掉，不进碎碎念也不进日记，删了找不回。</p>
+    <h3 id="rl-drop-title">不要这段？</h3><p id="rl-drop-text">这段录音会删掉，不进日记也不进录音库，删了找不回。</p>
     <div class="rl-actions"><button class="btn" type="button" data-rl-action="drop-no">取消</button>
       <button class="btn rl-solid-danger" type="button" data-rl-action="drop-yes">确认</button></div></div>`;
 }
@@ -20171,49 +20268,39 @@ function paintChoice() {
   layer.dataset.stage = "after";
   layer.innerHTML = choiceHtml(c);
 }
-function armChoiceClose(c) {
-  clearTimeout(c.timer);
-  if (c.stay) {
-    c.stay = false;
-    paintChoice();
-  }
-  c.timer = setTimeout(() => {
-    void settleKind(c);
-  }, CHOICE_CLOSE_MS);
-}
 function askKind(c) {
   if (choice) return false;
-  c.eligible = c.segments === 1 && c.durationMs <= LIMITS.note;
-  c.mode = c.eligible ? "note" : "diary";
+  c.mode = "";
   c.labels = /* @__PURE__ */ new Set();
   choice = c;
   dismissVoiceSaved();
   paintChoice();
-  armChoiceClose(c);
-  void loadSheetLabels();
   return true;
 }
 function chooseKind(mode) {
   const c = choice;
-  if (!c || !MODES[mode] || mode === "other" || mode === "note" && !c.eligible) return;
-  c.mode = mode;
+  if (!c || !KIND_CHOICES.includes(mode)) return;
+  c.mode = c.mode === mode ? "" : mode;
   paintChoice();
 }
-async function settleKind(c) {
-  if (choice !== c) return;
-  if (c.marked) {
-    const kept2 = await outboxDelete(dropMark(c.id)).then(() => true, () => false);
-    if (choice !== c) return;
-    if (!kept2) {
-      toast2("没存上，录音还在这台设备上。可以再点一次「完成」。", true);
-      return;
-    }
-    c.marked = false;
+async function unmarkChoice(c) {
+  if (!c.marked) return true;
+  const kept = await outboxDelete(dropMark(c.id)).then(() => true, () => false);
+  if (choice !== c) return false;
+  if (!kept) {
+    toast2("没存上，录音还在这台设备上。可以再点一次。", true);
+    return false;
   }
+  c.marked = false;
+  return true;
+}
+async function settleKind(c, fallback = "") {
+  if (choice !== c) return;
+  const mode = KIND_CHOICES.includes(c.mode) ? c.mode : fallback;
+  if (!mode) return parkChoice(c);
+  if (!await unmarkChoice(c)) return;
   choice = null;
-  clearTimeout(c.timer);
   document.getElementById("rl-sheet-layer")?.remove();
-  const mode = c.mode === "note" && !c.eligible ? "diary" : c.mode;
   settling.add(c.id);
   if (c.unsaved?.size) keepingPicks.add(c.id);
   const kept = (done3) => {
@@ -20221,7 +20308,7 @@ async function settleKind(c) {
     toast2(heldFor(c.id) ? SPACE_HELD : KIND_SAVED[done3], heldFor(c.id));
   };
   try {
-    const done3 = await setPick(c.id, mode, mode === "note" ? sheetLabelList(c.labels) : [], [...c.unsaved?.values() || []], kept);
+    const done3 = await setPick(c.id, mode, [], [...c.unsaved?.values() || []], kept);
     if (!done3) toast2("没存上：这台设备上找不到这段录音了。", true);
   } catch {
     toast2("录音留在这台设备上了，下次打开再交给网站。", true);
@@ -20232,6 +20319,39 @@ async function settleKind(c) {
   }
   void refresh(false);
 }
+async function parkChoice(c) {
+  if (choice !== c) return;
+  if (c.unsaved?.size) {
+    toast2("手机空间不够，这段没法先放着：请选「日记」或「长录音」直接传上去。", true);
+    return;
+  }
+  if (!await unmarkChoice(c)) return;
+  choice = null;
+  document.getElementById("rl-sheet-layer")?.remove();
+  const parked = await setStage(c.id, "hold").then(() => true, () => false);
+  releaseChoice(c);
+  toast2(parked ? PARKED : "录音还在这台设备上，下次打开会再问一次。", !parked);
+  void refresh(false);
+}
+async function classifyPending(id2, mode) {
+  if (!KIND_CHOICES.includes(mode) || settling.has(id2) || choice?.id === id2) return;
+  const locked = await claimTake(id2);
+  if (!locked && (takeLocks.has(id2) || typeof navigator !== "undefined" && navigator.locks?.request)) {
+    toast2("这条正在别的页面处理，稍后再试。", true);
+    return;
+  }
+  settling.add(id2);
+  let done3 = "";
+  try {
+    done3 = await setPick(id2, mode);
+  } catch {
+  } finally {
+    settling.delete(id2);
+    if (locked) unlockTake(id2);
+  }
+  toast2(done3 ? KIND_SAVED[done3] : "没存上，录音还在这台设备上，可以再点一次。", !done3);
+  void refresh(false);
+}
 function releaseChoice(c) {
   if (c.session) letTakeGo(c.session);
   else unlockTake(c.id);
@@ -20239,7 +20359,6 @@ function releaseChoice(c) {
 async function dropChoice(c) {
   if (choice !== c) return;
   choice = null;
-  clearTimeout(c.timer);
   document.getElementById("rl-sheet-layer")?.remove();
   droppedVoices.add(c.id);
   settling.add(c.id);
@@ -20269,7 +20388,6 @@ async function dropChoice(c) {
   droppedVoices.delete(c.id);
   if (!choice) {
     c.dropping = false;
-    c.stay = true;
     choice = c;
     paintChoice();
     toast2(c.marked ? "没删掉，录音还在这台设备上。可以再点一次垃圾桶；关掉页面的话，下次打开会再删。" : "没删掉，录音还在这台设备上（手机存储出错）。现在关掉页面的话，下次打开会按默认存上去；可以再点一次垃圾桶。", true);
@@ -20280,7 +20398,7 @@ async function dropChoice(c) {
   releaseChoice(c);
 }
 function closeSheet() {
-  if (choice) void settleKind(choice);
+  if (choice) void settleKind(choice, choice.unsaved?.size ? "diary" : "");
   draft2 = null;
   document.getElementById("rl-sheet-layer")?.remove();
 }
@@ -20739,18 +20857,35 @@ function sliceRow(session, seq, blob, startMs2, durationMs, level, noSpeech) {
 function elapsed2(session) {
   return (session.pausedAt || Date.now()) - session.startedAt - session.pausedTotal;
 }
+function captionParagraphs(parts2) {
+  const out = [];
+  for (const part of parts2) {
+    const text = String(part.text || "").trim(), last2 = out.at(-1);
+    if (!text) continue;
+    if (last2 && part.at - last2.at < CAPTION_GAP_MS && [...last2.text].length < 120) last2.text += text;
+    else out.push({ at: part.at, text });
+  }
+  return out.slice(-40);
+}
 function paintCaptions(session) {
   if (session !== rec || session.mode !== "pick") return;
-  const box = document.querySelector(".rl-captions");
+  const layer = document.getElementById("rl-rec-layer"), box = layer?.querySelector?.(".rl-captions");
   if (!box) return;
-  const status = box.querySelector("b"), words = box.querySelector("p");
+  const status = box.querySelector("b"), list2 = box.querySelector(".rl-cap-list"), alert = layer.querySelector(".rl-cap-alert");
   status.textContent = session.pausedAt ? "已暂停" : session.captionStatus || "正在准备本机字幕…";
-  words.textContent = session.captionText || "";
-  words.scrollTop = words.scrollHeight;
+  const rows2 = captionParagraphs(session.captionParts || []);
+  const html = rows2.map((row, i) => `<section class="rl-cap${i === rows2.length - 1 && !session.captionDown ? " is-now" : ""}">
+    <time>${esc(recClock(row.at).slice(3))}</time><p>${esc(row.text)}</p></section>`).join("") || '<p class="rl-cap-empty">说话以后，文字会一段一段出现在这里。</p>';
+  if (list2.innerHTML !== html) {
+    list2.innerHTML = html;
+    list2.scrollTop = list2.scrollHeight;
+  }
+  if (alert) alert.hidden = !session.captionDown || Boolean(session.pausedAt);
 }
 function stopCaptions(session) {
   const active6 = session.captions;
   session.captions = null;
+  clearTimeout(session.captionRetry);
   clearTimeout(active6?.timer);
   try {
     active6?.recognizer?.abort();
@@ -20758,33 +20893,47 @@ function stopCaptions(session) {
   }
   active6?.track?.stop();
 }
+function captionsDown(session, active6, unavailable2 = false) {
+  if (session.captions !== active6) return;
+  stopCaptions(session);
+  const tries = session.captionTries = (session.captionTries || 0) + 1;
+  if (!unavailable2 && tries <= CAPTION_AUTO_TRIES && !session.stopped && !session.pausedAt) {
+    session.captionStatus = "字幕断了一下，正在恢复…";
+    session.captionRetry = setTimeout(() => {
+      if (rec === session) void startCaptions(session);
+    }, 800 * tries);
+  } else {
+    session.captionDown = true;
+    session.captionStatus = "本机实时字幕不可用，原声继续录制";
+  }
+  paintCaptions(session);
+}
 async function startCaptions(session) {
   if (session.mode !== "pick" || session.stopped || session.pausedAt) return;
   stopCaptions(session);
   const active6 = session.captions = {};
-  const fails = () => {
-    if (session.captions !== active6) return;
-    stopCaptions(session);
-    session.captionStatus = "本机实时字幕不可用，原声继续录制";
-    paintCaptions(session);
-  };
+  const fails = () => captionsDown(session, active6);
   try {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     active6.timer = setTimeout(fails, 8e3);
     const options3 = { langs: ["zh-CN"], processLocally: true };
-    if (!Recognition?.available || !("processLocally" in Recognition.prototype) || await Recognition.available(options3) !== "available") return fails();
+    if (!Recognition?.available || !("processLocally" in Recognition.prototype) || await Recognition.available(options3) !== "available") return captionsDown(session, active6, true);
     if (session.captions !== active6) return;
     clearTimeout(active6.timer);
     const recognizer = active6.recognizer = new Recognition();
     recognizer.processLocally = true;
     recognizer.lang = "zh-CN";
     recognizer.continuous = recognizer.interimResults = true;
-    const prefix = session.captionText || "";
+    const prefix = session.captionText || "", before = (session.captionParts || []).slice(), times = [];
     recognizer.onresult = (event) => {
       clearTimeout(active6.timer);
       if (session.captions !== active6) return;
+      session.captionTries = 0;
+      session.captionDown = false;
       session.captionStatus = "实时字幕 · 本机识别";
-      session.captionText = (prefix + Array.from(event.results, (result) => result[0].transcript).join("")).slice(-3e3);
+      const heard = Array.from(event.results, (result, i) => ({ at: times[i] ??= clockMs(session), text: result[0].transcript }));
+      session.captionParts = [...before, ...heard].slice(-400);
+      session.captionText = (prefix + heard.map((part) => part.text).join("")).slice(-3e3);
       paintCaptions(session);
     };
     recognizer.onerror = recognizer.onend = fails;
@@ -20801,6 +20950,55 @@ async function startCaptions(session) {
     fails();
   }
 }
+function retryCaptions() {
+  const session = rec;
+  if (!session || session.stopped || session.mode !== "pick") return;
+  session.captionTries = 0;
+  session.captionDown = false;
+  session.captionStatus = "正在重新连接字幕…";
+  paintCaptions(session);
+  void startCaptions(session);
+}
+function toggleCaptionText(target) {
+  const session = rec, layer = document.getElementById("rl-rec-layer");
+  if (!session || !layer) return;
+  session.hideText = !session.hideText;
+  layer.querySelector(".rl-rec")?.classList.toggle("is-text-hidden", session.hideText);
+  target.textContent = session.hideText ? "显示文字" : "隐藏文字";
+  target.setAttribute("aria-pressed", String(session.hideText));
+}
+async function nameTake() {
+  const session = rec;
+  if (!session || session.stopped || session.mode !== "pick") return;
+  const typed = window.prompt?.("给这段录音起个名字（可以不起）", session.title || "");
+  if (typed == null || rec !== session) return;
+  session.title = clip2(typed, 40);
+  const name = document.querySelector("#rl-rec-layer .rl-rec-name span");
+  if (name) name.textContent = session.title || "新录音";
+  for (const row of await pickRows(session.id).catch(() => [])) await outboxPut({ ...row, title: session.title }).catch(() => {
+  });
+}
+function fullScreenHtml(session, bars2) {
+  const hidden = Boolean(session.hideText);
+  return `<div class="rl-backdrop"></div><div class="rl-rec rl-full${hidden ? " is-text-hidden" : ""}" role="dialog" aria-modal="true" aria-label="正在录音">
+    <div class="rl-rec-head rl-full-head">
+      <button class="btn text rl-full-fold" type="button" data-rl-action="collapse">${icon2("chev", 16)}收起</button>
+      <h2 class="rl-rec-name"><span>${esc(session.title || "新录音")}</span>
+        <button type="button" class="rl-full-name" data-rl-action="rec-rename" aria-label="改名字" title="改名字">${icon2("pen", 15)}</button></h2>
+      <button class="btn text rl-full-hide" type="button" data-rl-action="captions-toggle" aria-pressed="${hidden}">${hidden ? "显示文字" : "隐藏文字"}</button>
+    </div>
+    <section class="rl-captions rl-full-text" aria-label="实时字幕"><b role="status"></b><div class="rl-cap-list" aria-live="polite"></div></section>
+    <div class="rl-cap-alert" role="alert" hidden><span><b>${icon2("alert", 16)}转写暂时中断</b><small>录音正常，原声已存本机。</small></span>
+      <button class="btn" type="button" data-rl-action="captions-retry">重试转写</button></div>
+    <div class="rl-wave">${bars2}</div>
+    <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
+    <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
+    <div class="rl-rec-btns rl-full-btns">
+      <button type="button" class="btn text rl-full-cancel rl-discard" data-rl-action="discard">取消</button>
+      <button type="button" class="rl-round rl-full-pause" data-rl-action="pause"><span>${icon2("pause", 26, 2.6)}</span>暂停</button>
+      <button type="button" class="btn text rl-full-done" data-rl-action="stop">完成</button></div>
+  </div>`;
+}
 function paintOverlay() {
   if (!rec) return;
   let layer = document.getElementById("rl-rec-layer");
@@ -20811,21 +21009,23 @@ function paintOverlay() {
     document.body.append(layer);
   }
   const bars2 = WAVE.map((height) => `<i data-rl-h="${height}"></i>`).join("");
+  if (rec.mode === "pick") {
+    layer.innerHTML = fullScreenHtml(rec, bars2);
+    paintCaptions(rec);
+    paintClock();
+    return;
+  }
   const pauseButton = rec.mode === "note" ? "" : `<button type="button" class="rl-round" data-rl-action="pause"><span>${icon2("pause", 26, 2.6)}</span>暂停</button>`;
-  const head = rec.mode === "pick" ? '<h2 class="rl-rec-name">正在录音</h2>' : `${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>`;
   layer.innerHTML = `<div class="rl-backdrop"></div><div class="rl-rec" role="dialog" aria-modal="true">
     <div class="rl-grab"></div>
-    <div class="rl-rec-head">${head}
+    <div class="rl-rec-head">${modeChip(rec.mode)}<span class="rl-title">${esc(rec.title || MODES[rec.mode][0])}</span>
       <button class="btn text" type="button" data-rl-action="collapse">收起</button></div>
     <div class="rl-clock"><span class="rl-clock-num">00:00:00</span><small></small></div>
     <div class="rl-wave">${bars2}</div>
-    ${rec.mode === "pick" ? '<section class="rl-captions"><b role="status"></b><p></p></section>' : ""}
     <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
     <div class="rl-rec-btns">${pauseButton}
       <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon2("stop", 30)}</span>${rec.mode === "long" ? "结束并整理" : "结束"}</button></div>
-    ${rec.mode === "pick" ? '<button type="button" class="btn text rl-discard" data-rl-action="discard">不要这条</button>' : ""}
   </div>`;
-  paintCaptions(rec);
   paintClock();
 }
 function clockMs(session) {
@@ -20898,7 +21098,14 @@ function paintClock() {
     applyRecordingMetrics(layer);
   }
   const pause2 = layer.querySelector('[data-rl-action="pause"]');
-  if (pause2) pause2.lastChild.textContent = session.pausedAt || session.quietAt ? "继续" : "暂停";
+  if (pause2) {
+    const held2 = Boolean(session.pausedAt || session.quietAt);
+    pause2.lastChild.textContent = held2 ? "继续" : "暂停";
+    if (session.mode === "pick" && pause2.dataset.held !== String(held2)) {
+      pause2.dataset.held = String(held2);
+      pause2.firstElementChild.innerHTML = icon2(held2 ? "play" : "pause", 26, 2.6);
+    }
+  }
 }
 function pauseTake(session) {
   session.pausedAt = Date.now();
@@ -21044,7 +21251,9 @@ async function finishPick(session, blob, timing, level) {
   });
   const durationMs = session.savedMs + (seq ? timing.duration : 0);
   if (!askKind({ id: session.id, owner: session.owner, session, durationMs, segments: session.seq, unsaved: session.unsaved })) {
-    await setPick(session.id, "note", [], [...session.unsaved.values()]).catch(() => {
+    if (session.unsaved.size) await setPick(session.id, "diary", [], [...session.unsaved.values()]).catch(() => {
+    });
+    else await setStage(session.id, "hold").catch(() => {
     });
     letTakeGo(session);
     void flushOutbox();
@@ -21392,7 +21601,8 @@ async function holdVoice({ id: id2 = crypto.randomUUID(), blob, startedAt, durat
     title: heldTitle(),
     startedAt,
     owner: owner3,
-    localOnly: true
+    localOnly: true,
+    ...VOICE_TEXT_ONLY ? { textOnly: true } : {}
   };
   heldVoices.set(id2, row);
   lockTake(id2);
@@ -21438,6 +21648,12 @@ async function heldNoteSaved(row) {
   return false;
 }
 async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, noteId, owner: owner3 } = {}) {
+  if (VOICE_TEXT_ONLY && heldId && text && noteId) {
+    await outboxDelete(heldId + ":1").catch(() => {
+    });
+    dropHeld(heldId);
+    return;
+  }
   if (!owner3 || !state.recordingLibrary || !blob || !text || !noteId || droppedVoices.has(heldId)) {
     dropHeld(heldId);
     return;
@@ -21673,6 +21889,7 @@ async function resolvePicks(rows2) {
   for (const row of rows2) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
     waiting2.set(row.recordingId, [...waiting2.get(row.recordingId) || [], row]);
   for (const [id2, mine2] of waiting2) {
+    if (mine2.every((row) => row.pick === "hold")) continue;
     if (mine2.some((row) => row.pick === "rec") && !pickCanAsk()) continue;
     if (!await claimTake(id2)) continue;
     let asking2 = false;
@@ -21694,9 +21911,13 @@ async function resolveOnePick(id2) {
     const durationMs = fresh.reduce((sum, row) => sum + (row.durationMs || 0), 0);
     return askKind({ id: id2, owner: fresh[0].owner, durationMs, segments: fresh.length, recovered: true });
   }
+  if (!chosen) {
+    if (fresh.some((row) => row.pick !== "hold")) await setStage(id2, "hold");
+    return false;
+  }
   settling.add(id2);
   try {
-    const mode = await setPick(id2, chosen ? chosen.mode : pickDefault(fresh), chosen?.labels || []);
+    const mode = await setPick(id2, chosen.mode, chosen.labels || []);
     if (mode) toast2(KIND_SAVED[mode]);
   } finally {
     settling.delete(id2);
@@ -21729,6 +21950,8 @@ async function localCards() {
       continue;
     }
     const sending = liveTakes.has(row.recordingId) || uploadProgress.has(row.recordingId);
+    const parked = Boolean(row.pick) && !sending && choice?.id !== row.recordingId && !settling.has(row.recordingId);
+    const waitText = row.textOnly && !row.noteId;
     byId.set(row.recordingId, {
       id: row.recordingId,
       mode: row.pick ? "other" : row.mode || "note",
@@ -21738,7 +21961,8 @@ async function localCards() {
       duration_ms: row.durationMs || 0,
       business_day: row.businessDay || dailyNotesToday(),
       status: sending || row.pick ? "transcribing" : "failed",
-      status_label: row.pick ? "录好了，还没选种类" : sending ? progressLabel(row.recordingId) || "正在上传" : row.refused ? "网站没收：" + (row.refused.message || "原因不明") + "。原声在这台设备上，可点重试" : row.waiting ? "等碎碎念存好再归档" : "还没传上去",
+      status_label: parked ? "待归类 · 原声在这台设备上" : row.pick ? "录好了，正在选种类" : sending ? progressLabel(row.recordingId) || "正在上传" : row.refused ? "网站没收：" + (row.refused.message || "原因不明") + "。原声在这台设备上，可点重试" : row.waiting ? row.textOnly ? "文字存好就清掉这段临时原声" : "等碎碎念存好再归档" : waitText ? row.noSpeech ? "没听清，原声暂存在这台设备上" : "还没转成文字，原声暂存在这台设备上，可点重试" : "还没传上去",
+      ...parked ? { pendingKind: true } : {},
       preview: row.text || "",
       audio_store: "none",
       audio_bytes: 0,
@@ -21784,6 +22008,28 @@ async function stillBusy(row) {
   } catch (error2) {
     return passing(error2);
   }
+}
+async function settleTextOnly(row, retry = "") {
+  if (row.noteId) {
+    await outboxDelete(row.id);
+    return true;
+  }
+  if (row.noSpeech && row.recordingId !== retry) return false;
+  const text = await inTime(REGISTER_MS, () => transcribeBlob(row.blob, row.durationMs || 1, row.owner));
+  if (!voiceCanSend(row.owner) || droppedVoices.has(row.recordingId)) return false;
+  if (!text) {
+    await outboxPut({ ...row, noSpeech: true }).catch(() => {
+    });
+    if (row.recordingId === retry) toast2("还是没听清。原声还暂存在这台设备上，不要了可以删掉。", true);
+    return false;
+  }
+  const notes2 = await Promise.resolve().then(() => (init_daily_notes_controller(), daily_notes_controller_exports));
+  await recordingHeaders(row.owner);
+  await notes2.saveRecordedNote(row.recordingId, text, dailyNotesToday());
+  await outboxDelete(row.id);
+  if (voiceCanSend(row.owner)) await labelRecordedNote(row.recordingId, row.labels || []);
+  toast2("刚才那段话转好了，已存进碎碎念。", false, false, voiceSavedSignal());
+  return true;
 }
 async function rowsToSend(retry) {
   if (heldRows.size) await storeHeld();
@@ -21832,6 +22078,10 @@ async function sendOutbox(retry = "") {
     const wasLocal = row.localOnly;
     try {
       if (row.noteId && !await heldNoteSaved(row) || droppedVoices.has(row.recordingId)) continue;
+      if (row.textOnly) {
+        if (await settleTextOnly(row, retry)) sent++;
+        continue;
+      }
       if (await stillBusy(row)) {
         again = true;
         soonMs = Math.min(soonMs, busySince.get(row.id) + BUSY_STALE_MS - Date.now());
@@ -21918,7 +22168,6 @@ function choiceAction(action, target) {
   if (!c) return false;
   if (action === "kind-drop") {
     c.dropping = true;
-    clearTimeout(c.timer);
     paintChoice();
     return true;
   }
@@ -21929,15 +22178,21 @@ function choiceAction(action, target) {
   if (action === "drop-no") {
     c.dropping = false;
     paintChoice();
-  } else if (!["kind", "pick-label", "kind-done"].includes(action)) return false;
-  else if (c.dropping) return true;
-  else if (action === "kind") chooseKind(target.dataset.mode);
-  else if (action === "pick-label") toggleSheetLabel(target.dataset.label);
-  else {
-    void settleKind(c);
     return true;
   }
-  armChoiceClose(c);
+  if (!["kind", "kind-done", "kind-later"].includes(action)) return false;
+  if (c.dropping) return true;
+  if (action === "kind") chooseKind(target.dataset.mode);
+  else if (action === "kind-done" && c.mode) void settleKind(c);
+  else void parkChoice(c);
+  return true;
+}
+function screenAction(action, target) {
+  if (action === "captions-retry") retryCaptions();
+  else if (action === "captions-toggle") toggleCaptionText(target);
+  else if (action === "rec-rename") void nameTake();
+  else if (action === "classify") void classifyPending(target.dataset.id, target.dataset.mode);
+  else return false;
   return true;
 }
 function onClick(event) {
@@ -21946,6 +22201,10 @@ function onClick(event) {
   event.preventDefault();
   event.stopPropagation();
   const action = target.dataset.rlAction;
+  if (action === "desktop-settings") {
+    if (event.isTrusted && window.__haoduoyuRecordingSettings === true) window.chrome?.webview?.postMessage("recording-settings");
+    return;
+  }
   const id2 = target.dataset.id || ui.selected;
   if (action === "notes") {
     const day11 = target.dataset.day;
@@ -21987,6 +22246,7 @@ function onClick(event) {
     void discardRecording();
     return;
   }
+  if (screenAction(action, target)) return;
   if (action === "open-library") {
     void openLibrary();
     return;
@@ -22313,7 +22573,91 @@ function install() {
   const root2 = document.querySelector("#daily-notes");
   if (root2 && state.recordingLibrary) ensureTab(root2);
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, CHOICE_CLOSE_MS, choice, KIND_SAVED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince;
+function catalogScope() {
+  if (!state.me?.id || !state.recordingLibrary) throw new Error("录音库未就绪");
+  return recordingOwner() + ":" + Boolean(state.diaryPage);
+}
+async function desktopCatalog(scope) {
+  const site = /* @__PURE__ */ new Map();
+  let partial = false;
+  async function readSite() {
+    let before = "";
+    const seen = /* @__PURE__ */ new Set();
+    do {
+      if (scope !== catalogScope()) throw new Error("身份已变化");
+      seen.add(before);
+      const data2 = await api(
+        "/recordings" + (before ? "?before=" + encodeURIComponent(before) : ""),
+        { headers: authHeaders(), cache: "no-store" }
+      );
+      for (const day11 of data2.days) for (const item of day11.items) {
+        if (!item.deleted_at && !site.has(item.id)) site.set(item.id, item);
+      }
+      if (!data2.more) return;
+      before = data2.before;
+    } while (before && !seen.has(before));
+    partial = true;
+  }
+  const [, archive, local] = await Promise.all([
+    readSite().catch(() => {
+      partial = true;
+    }),
+    state.diaryPage ? archiveRows({}).catch(() => {
+      partial = true;
+      return [];
+    }) : [],
+    localCards()
+  ]);
+  if (scope !== catalogScope()) throw new Error("身份已变化");
+  for (const row of local) if (!site.has(row.id)) site.set(row.id, row);
+  return { rows: combineRecordings([...site.values()], archive), partial };
+}
+async function recordingIndex() {
+  const scope = catalogScope();
+  if (desktopCache?.scope !== scope || desktopCache.until < Date.now()) {
+    const entry = desktopCache = { scope, until: Infinity, job: desktopCatalog(scope) };
+    entry.job.then((data2) => {
+      entry.until = Date.now() + (data2.partial ? 3e3 : 3e4);
+    }, () => {
+      entry.until = 0;
+    });
+  }
+  const { rows: rows2, partial } = await desktopCache.job;
+  if (scope !== catalogScope()) throw new Error("身份已变化");
+  return { partial, items: rows2.map((row) => ({
+    id: row.id,
+    source: row.source,
+    mode: row.pendingKind ? "pending" : row.mode,
+    title: itemTitle(row),
+    business_day: row.business_day,
+    created_at: row.created_at ?? row.started_at,
+    duration_ms: row.duration_ms,
+    status: row.status,
+    status_label: row.status_label || "",
+    preview: String(row.preview || "").slice(0, 180),
+    localOnly: Boolean(row.localOnly),
+    archive_id: row.archiveId || linkedFolder(row) || ""
+  })) };
+}
+async function openRecordingTools() {
+  const scope = catalogScope();
+  clearSelection();
+  Object.assign(ui, { filter: "all", source: "all", query: "", deleted: false });
+  await openLibrary();
+  if (scope !== catalogScope() || !libraryRoot() || libraryRoot().hidden) throw new Error("请重新打开录音库");
+  return { opened: true };
+}
+async function openRecording({ id: id2 } = {}) {
+  const scope = catalogScope();
+  await recordingIndex();
+  const row = (await desktopCache.job).rows.find((item) => item.id === id2);
+  if (!row || scope !== catalogScope()) throw new Error("请刷新录音库");
+  await openRecordingTools();
+  if (scope !== catalogScope()) throw new Error("身份已变化");
+  await openItem(id2, row);
+  return { opened: ui.detail?.id === id2 && scope === catalogScope() };
+}
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -22355,11 +22699,14 @@ var init_recording_library = __esm({
       down: '<path d="M12 4.5v10.5M7.5 10.5L12 15l4.5-4.5M5 19.5h14"/>',
       plus: '<path d="M12 5v14M5 12h14"/>',
       x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+      pen: '<path d="M12 20h8"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+      wave: '<path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/>',
       hand: '<path d="M9 11.5V5.8a1.6 1.6 0 0 1 3.2 0v5.2m0-1.2a1.6 1.6 0 0 1 3.2 0V12m0-.6a1.6 1.6 0 0 1 3.2 0v3.4a6.2 6.2 0 0 1-6.2 6.2h-.8a6.2 6.2 0 0 1-5-2.6l-2.3-3.3a1.6 1.6 0 0 1 2.6-1.9L9 15"/>',
       search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/>'
     };
     MODES = {
       other: ["其他录音", "mic"],
+      pending: ["待归类", "clock"],
       note: ["随手记", "mic", "最长 10 分钟", "转成文字，存进今天的碎碎念"],
       diary: ["日记", "diary", "最长 3 小时", "转成文字，第二天早上整理进那天的日记"],
       long: ["长录音", "long", "最长 3 小时", "上课、讲座：录完 AI 整理要点、提纲、金句，存一份到 Drive"]
@@ -22400,13 +22747,14 @@ var init_recording_library = __esm({
     onDevice = (item) => item.localOnly || item.localPending && item.version === 0;
     starting = false;
     lastNavTap = -Infinity;
-    CHOICE_CLOSE_MS = 15e3;
     choice = null;
     KIND_SAVED = {
       note: "录音存好了，字稍后进今天的碎碎念。",
       diary: "录音存好了，稍后整理进当天的日记。",
       long: "录音存好了，在「录音」里转文字、整理。"
     };
+    KIND_CHOICES = ["diary", "long"];
+    PARKED = "已放进「待归类」，原声在这台设备上，可以到录音库里再选。";
     liveTakes = /* @__PURE__ */ new Set();
     takeLocks = /* @__PURE__ */ new Map();
     REGISTER_MS = 45e3, REGISTER_AGAIN_MS = 15e3;
@@ -22414,6 +22762,7 @@ var init_recording_library = __esm({
     limitLeft = () => Math.max(0, limitUntil - Date.now());
     registersLive = (session) => session.mode === "diary" || session.mode === "long";
     CHUNK_MS = 250, FROZEN_MS = 5e3, KEEP_EVERY_MS = 1e4;
+    CAPTION_GAP_MS = 12e3, CAPTION_AUTO_TRIES = 3;
     closingTakes = /* @__PURE__ */ new Set(), incompleteTakes = /* @__PURE__ */ new Set();
     finished = (saved) => !["organizing", "transcribing", "recording"].includes(saved?.status);
     SLOW_SAVE_MS = 4e3, FINISH_MS = 5 * 60 * 1e3, UPLOAD_MS = 2 * 60 * 1e3;
@@ -22421,6 +22770,7 @@ var init_recording_library = __esm({
     heldVoices = /* @__PURE__ */ new Map();
     droppedVoices = /* @__PURE__ */ new Set();
     heldTitle = (text) => clip2(text || "随手记", 40);
+    VOICE_TEXT_ONLY = true;
     dropMark = (recordingId) => recordingId + ":drop";
     settling = /* @__PURE__ */ new Set();
     pickDefault = (rows2) => rows2.length === 1 && (rows2[0].durationMs || 0) <= LIMITS.note ? "note" : "diary";
@@ -26398,7 +26748,8 @@ var init_widget_tags = __esm({
 
 // web/pages/workbench-settings.mjs
 function renderTodoSettings() {
-  return `<section class="card panel todo-settings" aria-label="今日待办设置">${renderTodoPreferences()}${vibrationSetting()}</section><section class="card panel widget-tags-card">${renderWidgetTags()}</section>`;
+  return `<section class="card panel todo-settings" aria-label="今日待办设置">${renderTodoPreferences()}${vibrationSetting()}<button type="button" class="btn" data-rl-action="desktop-settings"
+    ${typeof window !== "undefined" && window.__haoduoyuRecordingSettings === true && window.chrome?.webview?.postMessage ? "" : "hidden"}>Windows 录音设置与用量</button></section><section class="card panel widget-tags-card">${renderWidgetTags()}</section>`;
 }
 var init_workbench_settings = __esm({
   "web/pages/workbench-settings.mjs"() {
@@ -33211,13 +33562,13 @@ var voiceTouchedAt = 0;
 var voiceButtonOnScreen = true;
 var voiceButtonEl = null, voiceRow = null, voicePanel = null, voiceTypePending = false, voiceTypeTimer = 0, voiceUpAt = 0;
 function appVoiceAvailable() {
-  return typeof window !== "undefined" && typeof window.HaoduoyuApp?.version === "string";
+  return typeof window !== "undefined" && (typeof window.HaoduoyuApp?.version === "string" || Boolean(window.MediaRecorder && window.navigator?.mediaDevices?.getUserMedia));
 }
 function nativeBridge() {
   return window.HaoduoyuApp?.nativeRecord === true || window.HaoduoyuApp?.nativeRecordStream === true;
 }
 function hasNativeRecording() {
-  return NATIVE_RECORDING_ENABLED && nativeBridge();
+  return (NATIVE_RECORDING_ENABLED || Array.isArray(window.__haoduoyuTextPending)) && nativeBridge();
 }
 function voicePreconnectOn() {
   return !state.lectureActive && VOICE_PRECONNECT_ENABLED && !hasNativeRecording() && appVoiceAvailable();
@@ -33351,7 +33702,7 @@ function voiceInBar() {
   return Boolean(voiceButtonEl?.parentNode?.classList?.contains?.("record-bar-say"));
 }
 function voiceIdleLabel() {
-  return voiceInBar() ? "按住说话，轻点打字" : "按住说话，或点一下开始录音、再点一下保存，存进碎碎念";
+  return "按住说话，轻点打字";
 }
 function voicePaintLabel(button3, s) {
   const label = button3?.querySelector?.(".app-voice-label");
@@ -33417,7 +33768,7 @@ function voiceTypeNow() {
 }
 function voiceOnClick(event) {
   if (voiceTypePending) voiceOpenComposer();
-  else if (!event.detail && voiceInBar() && Date.now() - voiceUpAt > VOICE_FINGER_CLICK_MS) voiceTypeNow();
+  else if (!event.detail && Date.now() - voiceUpAt > VOICE_FINGER_CLICK_MS) voiceTypeNow();
 }
 function voiceHint(s, ready, tap) {
   if (s.cancelling) return "松手取消";
@@ -34163,7 +34514,10 @@ function voiceWaitChannel(channel, signal, waitMs = LIVE_CONNECT_MS) {
 }
 function sendNativeRecord(id2, action, stream = false) {
   const detail = { type: "native-record", action, id: id2 };
-  if (action === "start") detail.maxMs = VOICE_TAP_MAX_MS;
+  if (action === "start") {
+    detail.maxMs = VOICE_TAP_MAX_MS;
+    detail.textOnly = true;
+  }
   if (stream) detail.stream = true;
   window.dispatchEvent(new CustomEvent("haoduoyu:native-record", { detail }));
 }
@@ -34285,17 +34639,22 @@ function cancelNative(s, message2) {
 function transcriptionHint(duration3) {
   return Number.isFinite(duration3) && duration3 <= SHORT_RECORDING_MS ? "说完一两秒后出字" : "录音较长，转文字要稍等一会儿";
 }
-function dismissNative(id2, owner3) {
-  nativeFailures.delete(id2);
-  recovering.delete(id2);
-  recordings.delete(id2);
-  void nativeRecordStorage("put", { id: id2, owner: owner3, dismissed: true }).catch(() => {
-  });
-  sendNativeRecord(id2, "ack");
+var hiddenNative = /* @__PURE__ */ new Set();
+function retryNative(row) {
+  if (row.owner !== voiceOwner() || nativeBusy.has(row.id) || row.requesting) return;
+  if (!row.remote) {
+    void processNative(row.id);
+    return;
+  }
+  row.requesting = true;
+  sendNativeRecord(row.id, "retry");
+  setTimeout(() => {
+    row.requesting = false;
+  }, 5e3);
 }
 function paintNativeUploads() {
   const owner3 = voiceOwner();
-  const rows2 = [...recordings.values()].filter((row) => row.owner === owner3 && (row.awaitingAudio || row.blob) && (!recovering.has(row.id) || nativeFailures.has(row.id)));
+  const rows2 = [...recordings.values()].filter((row) => row.owner === owner3 && !hiddenNative.has(row.id) && (row.awaitingAudio || row.blob || row.remote) && (!recovering.has(row.id) || nativeFailures.has(row.id)));
   const failed = rows2.find((row) => nativeFailures.has(row.id));
   let panel2 = document.getElementById("app-voice-uploads");
   if (!panel2 && !rows2.length) return;
@@ -34325,11 +34684,11 @@ function paintNativeUploads() {
   if (message2) panel2.append(voiceEl("p", "app-voice-state", message2));
   const retry = voiceEl("button", "btn primary app-voice-retry", "点这里重试");
   retry.type = "button";
-  retry.onclick = () => void processNative(failed.id);
+  retry.onclick = () => retryNative(failed);
   const close = voiceEl("button", "btn text app-voice-dismiss", "关闭");
   close.type = "button";
   close.onclick = () => {
-    dismissNative(failed.id, failed.owner);
+    hiddenNative.add(failed.id);
     paintNativeUploads();
   };
   panel2.append(retry, close);
@@ -34347,9 +34706,11 @@ async function processNative(id2, event, liveText, recover = false) {
   let row;
   try {
     row = recordings.get(id2) || await nativeRecordStorage("get", id2).catch(() => null);
-    if (!row) return;
+    if (!row || row.owner !== voiceOwner()) return;
     delete row.awaitingAudio;
-    if (row.saved || row.dismissed) {
+    delete row.requesting;
+    if (row.dismissed && !row.remote) return;
+    if (row.saved) {
       sendNativeRecord(id2, "ack");
       return;
     }
@@ -34371,10 +34732,9 @@ async function processNative(id2, event, liveText, recover = false) {
       const headers = await verifiedVoiceHeaders(row.owner, apiNetwork);
       const heard = row.blob.size ? await voiceUpload(row.blob, { ...headers, "X-Audio-Duration-Ms": String(row.duration) }) : "";
       row.text = heard || row.draft || "";
-      if (!row.text) {
-        dismissNative(id2, row.owner);
-        if (!recover) toast("没有听清，请再说一次。", true);
-        return "cleared";
+      if (!row.text.trim()) {
+        row.text = "";
+        throw new Error("没听清，原声暂存在本机，可以重试。");
       }
       await persistNative(row);
     }
@@ -34385,9 +34745,12 @@ async function processNative(id2, event, liveText, recover = false) {
     }
     if (document.hidden || row.owner !== voiceOwner()) return;
     await verifiedVoiceHeaders(row.owner, apiNetwork);
+    if (!voiceCanSend(row.owner) || !row.text.trim()) return;
     await saveRecordedNote(row.id, row.text, row.date);
     await persistNative({ id: id2, owner: row.owner, saved: true });
     recovering.delete(id2);
+    nativeFailures.delete(id2);
+    if (row.owner !== voiceOwner()) return;
     sendNativeRecord(id2, "ack");
     haptic();
     toast("已存进碎碎念");
@@ -34401,10 +34764,8 @@ async function processNative(id2, event, liveText, recover = false) {
         await persistNative(row);
       }
       nativeFailures.set(id2, /[㐀-鿿]/u.test(error2.message) ? error2.message : "录音还在，可以稍后再试。");
-    } else if (row && !row.blob && recover) {
-      dismissNative(id2, row.owner);
-      return "cleared";
-    } else if (!row?.blob) toast("录音读取失败，请返回 App 再试一次。", true);
+    } else if (row?.remote) nativeFailures.set(id2, "录音读取失败，原声暂存在本机。");
+    else if (!row?.blob) toast("录音读取失败，请返回 App 再试一次。", true);
   } finally {
     nativeBusy.delete(id2);
     paintNativeUploads();
@@ -34416,11 +34777,31 @@ async function resumeNative() {
   const stored = await nativeRecordStorage("list", owner3).catch(() => []);
   if (owner3 !== voiceOwner()) return;
   for (const row of stored) if (row.blob && !recordings.has(row.id)) recordings.set(row.id, row);
-  let cleared = 0;
-  for (const row of [...recordings.values()]) {
-    if (row.owner === owner3 && row.blob && await processNative(row.id, void 0, void 0, true) === "cleared") cleared++;
+  const pending = new Set(Array.isArray(window.__haoduoyuTextPending) ? window.__haoduoyuTextPending : []);
+  const disk = new Map(stored.map((row) => [row.id, row]));
+  for (const id2 of pending) {
+    if (typeof id2 !== "string" || !id2 || nativeBusy.has(id2) || voiceSession?.nativeId === id2) continue;
+    const old = recordings.get(id2) || disk.get(id2);
+    if (old && (old.owner !== owner3 || old.awaitingAudio)) continue;
+    if (old?.saved) {
+      sendNativeRecord(id2, "ack");
+      continue;
+    }
+    recordings.set(id2, { ...old, id: id2, owner: owner3, remote: true });
+    nativeFailures.set(id2, "有一段碎碎念还没存好，原声暂存在本机。");
   }
-  if (cleared) console.info(`[好多鱼录音] 自动清理了 ${cleared} 段没有内容的旧录音`);
+  for (const row of [...recordings.values()]) {
+    if (row.owner !== owner3 || nativeBusy.has(row.id)) continue;
+    if (row.remote) {
+      if (!pending.has(row.id) && !row.blob) {
+        recordings.delete(row.id);
+        nativeFailures.delete(row.id);
+      }
+      continue;
+    }
+    if (row.blob && !row.textOnly) await processNative(row.id, void 0, void 0, true);
+    else if (row.blob) nativeFailures.set(row.id, "原声暂存在本机，可以重试。");
+  }
   paintNativeUploads();
 }
 async function onNativeRecord(event) {
@@ -34452,9 +34833,7 @@ async function onNativeRecord(event) {
       s.done = true;
       nativeRelease(s);
     }
-    const result = await processNative(event.id, event, active6 && finishNativeLive(active6, event), !fresh);
-    if (result === "cleared" && !fresh) console.info("[好多鱼录音] 自动清理了 App 交回的 1 段没有内容的旧录音");
-    return result;
+    return processNative(event.id, event, active6 && finishNativeLive(active6, event), !fresh);
   }
   if (event.event === "started" && s && !s.recordingAt) {
     clearTimeout(s.limit);
@@ -34501,12 +34880,12 @@ async function voiceStart(event) {
   voiceSession = s;
   s.pointerY = event.clientY;
   s.pointerId = event.pointerId;
-  if (event.pressedAt) s.startedAt = event.pressedAt;
+  if (event.pressedAt) s.startedAt = s.pressedAt = event.pressedAt;
   if (native) {
     s.nativeId = crypto.randomUUID();
     window.__haoduoyuNativeRecord = onNativeRecord;
     voicePaint();
-    const row = { id: s.nativeId, owner: voiceOwner() };
+    const row = { id: s.nativeId, owner: voiceOwner(), textOnly: true, remote: Array.isArray(window.__haoduoyuTextPending) };
     void persistNative(row);
     s.limit = setTimeout(() => cancelNative(s, "麦克风还没准备好，请再按一次。"), 2e3);
     s.streamRequested = window.HaoduoyuApp.nativeRecordStream === true;
@@ -34777,7 +35156,7 @@ async function voiceHoldAudio(s, endedAt, recorderStopped) {
 }
 async function voiceKeepWithoutText(s, held2, failed) {
   if (!held2?.id) return false;
-  const keep = failed || s.tap;
+  const keep = true;
   const labels4 = failed ? s.panel?.labels?.() || [] : [];
   await recordingLibraryHooks().releaseVoice(held2.id, keep ? { noSpeech: !failed, ...labels4.length ? { labels: labels4 } : {} } : null);
   return keep;
@@ -34913,7 +35292,7 @@ async function voiceFinish(cancel) {
     voiceStopAll(s);
     voiceSession = null;
     voicePaint();
-    toast(kept ? "没转成文字。原声已留在这台设备上，联网后自动补传，到「录音」里看。" : error2?.message || "语音识别失败，请稍后重试。", true);
+    toast(kept ? "没转成文字。原声先暂存在这台设备上，联网后自动重试，也可以到录音库里点「重试」。" : error2?.message || "语音识别失败，请稍后重试。", true);
     voiceScheduleWarm();
     return;
   }
@@ -34924,7 +35303,7 @@ async function voiceFinish(cancel) {
     voiceSession = null;
     voicePaint();
     voiceScheduleWarm();
-    toast("没有听清。原声已留在「录音」里，可以回听。", true);
+    toast("没有听清。原声先暂存在这台设备上，可以到录音库里重试或删掉。", true);
     return;
   }
   await voiceSaveText(text, held2);
@@ -34934,7 +35313,7 @@ async function voiceSaveText(text, held2 = null) {
   try {
     if (!active6()) {
       if (held2?.id) await recordingLibraryHooks().releaseVoice(held2.id, { noSpeech: false });
-      toast(held2?.id ? "登录状态已变化。原声留在这台设备上，重新登录后自动补传。" : "登录状态已变化，本次录音未保存。", true);
+      toast(held2?.id ? "登录状态已变化。原声先暂存在这台设备上，重新登录后自动重试。" : "登录状态已变化，本次录音未保存。", true);
       return;
     }
     if (!text) {
@@ -35056,7 +35435,7 @@ function voiceOnUp(event) {
   const s = voiceSession;
   if (!s || s.done || s.tap || event.pointerId !== s.pointerId) return;
   s.pcm?.resume();
-  if (!voiceInBar() && voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) {
+  if (!s.pressedAt && !voiceInBar() && voiceIsTap(Date.now() - s.startedAt, s.cancelling, event.type)) {
     voiceEnterTap(s);
     return;
   }
@@ -35122,38 +35501,19 @@ function voiceOnPageShow() {
 function mountAppVoiceButton() {
   if (voiceMounted || !appVoiceAvailable() || typeof document === "undefined") return;
   voiceMounted = true;
-  if (nativeBridge()) {
-    window.__haoduoyuNativeRecord = onNativeRecord;
-    window.addEventListener("haoduoyu:session-ready", resumeNative);
-    document.addEventListener("visibilitychange", resumeNative);
-    void resumeNative();
-  }
+  installNativeReceiver();
   const button3 = voiceEl("button", "app-voice-button");
   button3.id = "app-voice-button";
   button3.type = "button";
-  button3.setAttribute("aria-label", "按住说话，或点一下开始录音、再点一下保存，存进碎碎念");
+  button3.setAttribute("aria-label", voiceIdleLabel());
   button3.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg><span class="app-voice-label">' + VOICE_BAR_IDLE + "</span>";
   button3.addEventListener("pointerdown", (event) => {
     event.preventDefault();
-    if (voiceInBar()) {
-      try {
-        button3.setPointerCapture(event.pointerId);
-      } catch {
-      }
-      voiceBarDown(event);
-      return;
-    }
-    if (voiceSession?.tap && !voiceSession.done) {
-      if (!voiceSession.nativeId) haptic();
-      void voiceFinish(false);
-      return;
-    }
     try {
       button3.setPointerCapture(event.pointerId);
     } catch {
     }
-    if (state.recordingLibrary && !hasNativeRecording()) voiceArmLibraryPress(event);
-    void voiceStart(event);
+    voiceBarDown(event);
   });
   button3.addEventListener("pointermove", voiceOnMove);
   button3.addEventListener("pointerup", voiceOnUp);
@@ -35188,7 +35548,24 @@ function mountAppVoiceButton() {
   voiceTouchedAt = Date.now();
   voiceScheduleWarm();
 }
+var nativeReceiverReady = false;
+function installNativeReceiver() {
+  if (nativeReceiverReady || !nativeBridge()) return;
+  nativeReceiverReady = true;
+  window.__haoduoyuNativeRecord = onNativeRecord;
+  window.addEventListener("haoduoyu:session-ready", () => {
+    hiddenNative.clear();
+    void resumeNative();
+  });
+  document.addEventListener("visibilitychange", resumeNative);
+  void resumeNative();
+}
 function registerAppVoiceButton() {
+  window.addEventListener("haoduoyu-app-ready", installNativeReceiver);
+  window.addEventListener("haoduoyu:text-pending", () => {
+    if (nativeReceiverReady) void resumeNative();
+    else installNativeReceiver();
+  });
   mountAppVoiceButton();
   window.addEventListener("haoduoyu-app-ready", mountAppVoiceButton);
 }
@@ -35541,6 +35918,7 @@ async function startServiceWorker({
 }
 
 // web/desktop-bridge.mjs
+init_recording_library();
 init_api();
 init_state();
 init_todo_count();
@@ -35627,6 +36005,7 @@ function bridgeExtras(workspace, updateTodo) {
   }
   async function focusWrite(path, body4) {
     const row = await api("/focus" + path, { method: "POST", body: body4 });
+    notifyFocusHost();
     void refreshFocus();
     return row;
   }
@@ -35712,6 +36091,16 @@ function bridgeExtras(workspace, updateTodo) {
 function installDesktopBridge(page) {
   if (page !== page.top || page.location.origin !== "https://haoduoyu.xyz" || page.__haoduoyuDesktopVersion !== 1 || typeof page.chrome?.webview?.postMessage !== "function") return;
   const snapshot = installDraftCapture(page);
+  const settings = () => {
+    const button3 = page.document?.querySelector?.('[data-rl-action="desktop-settings"]');
+    if (button3) button3.hidden = page.__haoduoyuRecordingSettings !== true;
+  };
+  page.addEventListener?.("haoduoyu-app-ready", settings);
+  page.addEventListener?.("focus", settings);
+  page.chrome.webview.addEventListener?.("message", (event) => {
+    if (event.data === "focus-changed") void refreshFocus();
+    if (event.data === "recording-settings-ready") settings();
+  });
   let changedTimer;
   function changed4() {
     if (changedTimer) return;
@@ -35740,6 +36129,9 @@ function installDesktopBridge(page) {
   Object.defineProperty(page, "haoduoyuDesktop", { value: Object.freeze({
     version: 1,
     snapshot,
+    recordingIndex,
+    openRecording,
+    openRecordingTools,
     async flushDrafts() {
       const resume = await beforeRefresh(page);
       await resume();
