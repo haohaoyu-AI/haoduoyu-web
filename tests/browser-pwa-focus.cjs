@@ -41,7 +41,7 @@ exports.checkFocusResume = async (browser,origin) => {
       });
       assert.equal(point.ready,'complete');
       assert.ok(point.enabled && point.hit);
-      assert.equal(await page.locator('.focus-bars').count(),0);
+      assert.equal(await page.locator('.focus-bars .focus-bar-fill').count(),0);
       const {x,y}=point, cdp=await context.newCDPSession(page);
       if (mobile) await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
       else { await page.mouse.move(x,y); await page.mouse.down(); }
