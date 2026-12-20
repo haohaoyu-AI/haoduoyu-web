@@ -19,7 +19,7 @@ export function memoryDb() {
             waiting: 0,
             objectStore() {
               return {
-                put(row) { if (memory.full) tx.failed = true; else rows.set(row.id, { ...row }); },
+                put(row) { if (memory.full || (memory.failGuard && row.guard212)) tx.failed = true; else rows.set(row.id, { ...row }); },
                 delete(id) { if (memory.failDelete) tx.failed = true; else deletes.push(id); },
                 get(id) {
                   const req = { result: rows.has(id) ? {...rows.get(id)} : undefined };

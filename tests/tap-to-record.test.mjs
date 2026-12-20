@@ -965,3 +965,22 @@ test('已选旧长录音第一段上传后中断，重启只补尾段，旧页�
   assert.equal(finishes(again,'old'),1);
   assert.equal(store.legacyRows.size,0);
 });
+
+test('完整保护写入失败时只替换收尾行的最小标记，强关丢锁重开后旧版仍无法核对归属',async()=>{
+  const {store,app,owner}=await seededOld();
+  store.failGuard=true;
+  await app.run('flushOutbox()');
+  assert.equal((await store.locks.query()).held.length,0);
+  const minimal=store.legacyRows.get('old:finish');
+  assert.equal(minimal.owner,'!'+owner);
+  assert.equal(minimal.guard212,undefined);
+  assert.ok(app.shared.toasts.some(msg=>msg.includes('未能保存归类状态')));
+  assert.equal(app.run('mustStay()'),false);
+  assert.equal((await app.run('localCards()'))[0].pendingKind,undefined);
+  const reopened=await reopen(store);
+  store.failGuard=false;
+  await reopened.run('flushOutbox()');
+  assert.equal(store.legacyRows.get('old:finish').guard212.stage,'hold');
+  assert.equal((await reopened.run('localCards()'))[0].pendingKind,true);
+  assert.equal(app.created().length+reopened.created().length,0);
+});

@@ -1,6 +1,7 @@
 // Real 211 and current bundles, same origin, separate service-worker client pins.
 // No external accounts, microphones or speech services.
 const assert = require('node:assert/strict');
+const {createHash}=require('node:crypto');
 const {createServer} = require('node:http');
 const {devices} = require('playwright-core');
 const previous = '0cba31e1b2ea282c4e0f3aa16eca27962091b43b';
@@ -33,7 +34,7 @@ async function readQueue(name) {
 }
 exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
   const released=shell(previous);
-  let current=released, offline=false;
+  let current=released, offline=false, refuseAudio=false;
   const fixed=shell(), attempts=[], errors=[];
   const server=createServer((req,res)=>{
     const path = new URL(req.url,'http://localhost').pathname;
@@ -44,7 +45,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
       if (req.method!=='GET' && /\/(speech|recordings|note-entries)(\/|$)/.test(path)) {
         attempts.push(req.method+' '+path);
         // 登记成功后才会发音频。让错误版本走到上传请求，以免假服务提前挡住误传。
-        if (path.startsWith('/api/v1/recordings')) {
+        if (path.startsWith('/api/v1/recordings') && !(refuseAudio && path.includes('/segments/'))) {
           res.end(JSON.stringify({data:{status:'done'}}));return;
         }
         res.writeHead(503).end(JSON.stringify({error:{code:'NETWORK_UNAVAILABLE',message:'合成断网'}}));return;
@@ -61,6 +62,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
   context.setDefaultTimeout(12000);
   try {
     await context.addInitScript(()=>{
+      if (location.protocol==='about:') return;
       if (location.search.includes('retained')) Object.defineProperty(navigator,'standalone',{value:true});
       window.SpeechRecognition=class {
         static async available(){return 'available'}
@@ -78,7 +80,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     old.on('pageerror',e=>errors.push(e.message));
     await old.goto(origin+'/?page=todos&retained=1');
     await old.evaluate(()=>navigator.serviceWorker.ready.then(()=>true));
-    await old.reload();await old.locator('.mobile-nav .library-link').waitFor();
+    await checkLoaded(old,released,()=>old.reload());await old.locator('.mobile-nav .library-link').waitFor();
     const build=page=>page.locator('meta[name=haoduoyu-web-build]').getAttribute('content');
     assert.equal(await build(old),'211');
     await old.evaluate(name=>new Promise((resolve,reject)=>{
@@ -97,7 +99,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     const page=await context.newPage();
     page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)});
     await page.goto(origin+'/?page=diary');
-    await page.reload();
+    await checkLoaded(page,fixed,()=>page.reload());
     await page.locator('.nav-record').waitFor();
     assert.notEqual(await build(page),'211');
     assert.equal(await page.locator('meta[name=haoduoyu-shell-version]').getAttribute('content'),fixed.config.version);
@@ -139,19 +141,37 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     assert.deepEqual(attempts.filter(path=>path.includes('/recordings')||path.includes('/note-entries')),[]);
     assert.deepEqual(await old.evaluate(readQueue,legacy),[]);
     assert.deepEqual(await old.evaluate(readQueue,modern),before);
-    await recoverOld(page,old,context,attempts,async()=>{
+    await recoverOld(page,old,context,attempts,async(legacyBefore,writes)=>{
+      const checkRestart=async label=>{
+        await old.evaluate(()=>window.dispatchEvent(new Event('online')));
+        await old.waitForTimeout(900);
+        const rows=await old.evaluate(readQueue,legacy);
+        console.log(label,await build(old),rows.filter(row=>row.size).map(row=>row.id),writes());
+        assert.deepEqual(rows,legacyBefore);
+        assert.deepEqual(await old.evaluate(readQueue,modern),before);
+        assert.deepEqual(writes(),[]);
+      };
+      // 原 211 标签页自然刷新后进入当前活动版本。
+      await checkLoaded(old,fixed,()=>old.reload());
+      await old.locator('.mobile-nav .library-link').waitFor();
+      assert.equal(await build(old),await build(page));
+      await checkRestart('Natural update');
+
       // 旧宿主彻底重载 211，仍用同一浏览器的真实本地库。
-      const client=await context.newCDPSession(old);
-      await client.send('Network.setBypassServiceWorker',{bypass:true});
+      // 普通重载会跟随活动的 212 外壳。模拟旧宿主重新打开 211 时只注销此隔离源的 worker，保留 IndexedDB。
+      await old.evaluate(async()=>{for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();});
+      await old.goto('about:blank');
       current=released;
       try {
-        await old.goto(origin+'/?page=todos&retained=1');
+        await checkLoaded(old,released,()=>old.goto(origin+'/?page=todos&retained=1'));
+        assert.equal(await build(old),'211');
         await old.locator('.mobile-nav .library-link').click();
         assert.equal(await build(old),'211');
       } finally { current=fixed; }
-      await old.evaluate(()=>window.dispatchEvent(new Event('online')));
-      await old.waitForTimeout(900);
+      await checkRestart('Restart release');
     });
+    refuseAudio=true;
+    await quotaRestart(page,old,attempts);
     assert.deepEqual(errors,[]);
   } finally {
     await context.close(); server.closeAllConnections(); await new Promise(resolve=>server.close(resolve));
@@ -159,7 +179,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
 };
 
 // 从本次合成录音复制可解码的完整片段，按 211 的格式预置两条各两段的中断录音。
-async function seedOld({modern,legacy,ids}) {
+async function seedOld({modern,legacy,ids,askOnly}) {
   const open=name=>new Promise((resolve,reject)=>{
     const r=indexedDB.open(name,1);
     r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
@@ -174,7 +194,7 @@ async function seedOld({modern,legacy,ids}) {
   await new Promise((resolve,reject)=>{
     const tx=old.transaction('pending','readwrite'), store=tx.objectStore('pending');
     for (const [i,id] of ids.entries()) {
-      for (const seq of [1,2]) store.put({...sample,id:id+':'+seq,recordingId:id,seq,pick:i?'ask':'rec',
+      for (const seq of [1,2]) store.put({...sample,id:id+':'+seq,recordingId:id,seq,pick:i||askOnly?'ask':'rec',
         mode:'pick',localOnly:true,title:'合成分段'+i,startMs:(seq-1)*sample.durationMs});
       store.put({id:id+':finish',recordingId:id,owner:sample.owner,finish:true,localOnly:false});
     }
@@ -208,7 +228,7 @@ async function recoverOld(page,old,context,attempts,restartOld) {
   await page.locator('.mobile-nav .library-link').click();
   const card=id=>page.locator('.rl-item[data-id="'+id+'"]');
   for(const id of ids) await card(id).waitFor();
-  await restartOld();
+  await restartOld(before,writes);
   await page.bringToFront();
   await card(ids[0]).locator('.rl-title').click();
   await page.locator('[data-rl-action=listen-local]').click();
@@ -224,4 +244,72 @@ async function recoverOld(page,old,context,attempts,restartOld) {
   const base='/api/v1/recordings/'+ids[0];
   assert.deepEqual(writes(),['POST /api/v1/recordings','PUT '+base+'/segments/1','PUT '+base+'/segments/2','POST '+base+'/finish']);
   assert.deepEqual(await page.evaluate(readQueue,legacy),before.filter(row=>row.id.startsWith(ids[1]+':')));
+}
+
+async function checkLoaded(tab,expected,navigate) {
+  const [html,js]=await Promise.all([navigate(),tab.waitForResponse(r=>new URL(r.url()).pathname==='/app.js')]);
+  assert.equal(new URL(js.url()).searchParams.get('__shell'),expected.config.version);
+  assert.equal(await tab.locator('meta[name=haoduoyu-shell-version]').getAttribute('content'),expected.config.version);
+  for (const [path,response] of [['/',html],['/app.js',js]]) {
+    const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+    const digest=hash(await response.body());
+    assert.equal(digest,hash(expected.assets.get(path)),path);
+    console.log('Verified actual response',await tab.locator('meta[name=haoduoyu-web-build]').getAttribute('content'),path,digest);
+  }
+}
+
+// 两条旧 ask 第一次恢复，尚未写过任何保护。模拟浏览器中止首次保护事务和拒绝所有写入两种情况。
+async function quotaRestart(page,old,attempts) {
+  const [compact,blocked]=await page.evaluate(()=>[crypto.randomUUID(),crypto.randomUUID()]);
+  const ids=[compact,blocked];
+  await page.evaluate(seedOld,{modern,legacy,ids,askOnly:true});
+  const before=await page.evaluate(readQueue,legacy);
+  attempts.length=0;
+  await page.evaluate(({compact,blocked})=>{
+    window.failedGuards=[];
+    const put=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(row,...args) {
+      if (this.name==='pending' && (row.recordingId===blocked || (row.recordingId===compact && row.guard212))) {
+        window.failedGuards.push([row.recordingId,Boolean(row.guard212)]);
+        this.transaction.abort();return;
+      }
+      return put.call(this,row,...args);
+    };
+    window.dispatchEvent(new Event('online'));
+  },{compact,blocked});
+  await page.locator('#rl-held-notice').filter({hasText:'尚未安全隔离'}).waitFor();
+  await page.waitForFunction(id=>window.failedGuards.some(([key])=>key===id),compact);
+  const warnings=await page.locator('#rl-held-notice').innerText();
+  assert.match(warnings,/关闭旧版/);
+  assert.match(warnings,/自动上传/);
+  const rejected=await page.evaluate(()=>window.failedGuards);
+  for (const id of ids) assert.ok(rejected.some(([key,full])=>key===id && full));
+  assert.ok(rejected.some(([key,full])=>key===blocked && !full));
+  await page.waitForFunction(async({compact,legacy})=>new Promise(resolve=>{
+    const open=indexedDB.open(legacy);
+    open.onsuccess=()=>{
+      const db=open.result,get=db.transaction('pending').objectStore('pending').get(compact+':finish');
+      get.onsuccess=()=>resolve(get.result.owner.startsWith('!'));db.close();
+    };
+  }),{compact,legacy});
+  assert.equal(await page.locator('[data-rl-action=classify][data-id="'+blocked+'"]').count(),0);
+  await old.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await old.waitForTimeout(800);
+  const writes=()=>attempts.filter(path=>path.includes('/recordings')||path.includes('/note-entries'));
+  console.log('First protection failed, still open',warnings,writes());
+  assert.deepEqual(writes(),[]);
+  assert.deepEqual(await page.evaluate(readQueue,legacy),before);
+  // 模拟硬杀新版。旧页没有任何新版逻辑，合成服务器拒绝分段 PUT，不确认接收、不销毁本地原声。
+  await page.close({runBeforeUnload:false});
+  await old.bringToFront();
+  await old.waitForFunction(async id=>!(await navigator.locks.query()).held.some(row=>row.name.endsWith(id)),blocked);
+  await old.evaluate(()=>window.dispatchEvent(new Event('online')));
+  await old.waitForTimeout(2000);
+  console.log('Forced close, compact shield',compact,'all writes refused',blocked,writes());
+  const parts=()=>writes().filter(path=>path.includes('/segments/'));
+  assert.ok(parts().every(path=>path.includes('/'+blocked+'/')),'旧页不能接管已写入最小保护的录音');
+  // 复现 211 自身的行为边界。若设备拒绝每次写入，强关后 211 看不到任何隔离记录。
+  for(const seq of [1,2]) assert.ok(parts().some(path=>path.endsWith('/'+blocked+'/segments/'+seq)));
+  const audio=rows=>rows.filter(row=>row.size).map(({id,size})=>({id,size}));
+  assert.deepEqual(audio(await old.evaluate(readQueue,legacy)),audio(before));
 }

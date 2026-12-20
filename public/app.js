@@ -21915,6 +21915,7 @@ function readLegacyRows(rows2) {
   const guards = new Map(rows2.filter((row) => row.finish && row.id === row.recordingId + ":finish" && row.guard212 && !row.owner).map((row) => [row.recordingId, row.guard212]));
   return rows2.map((raw) => {
     const row = { ...raw, [legacyQueue]: true }, guard = guards.get(row.recordingId);
+    if (compactOwner(raw)) row.owner = compactOwner(raw);
     if (!guard) return row;
     row[legacyGuard] = guard;
     if (row.finish) row.owner = guard.owner;
@@ -21932,7 +21933,7 @@ function legacySizes(rows2) {
   if (!sorted.length || !sorted.every((row, i) => row.seq === i + 1 && row.id === row.recordingId + ":" + row.seq && row.blob?.size && ["rec", "ask", "hold"].includes(row.pick))) return "";
   return sorted.map((row) => row.blob.size).join(",");
 }
-async function protectLegacy(id2, stage, expected) {
+async function protectLegacy(id2, stage, expected, compact2 = false) {
   if (!takeLocks.has(id2)) throw new Error(legacyWarning);
   const owner3 = voiceOwner(), db = await outbox(true);
   try {
@@ -21943,10 +21944,19 @@ async function protectLegacy(id2, stage, expected) {
       get.onsuccess = () => {
         const mine2 = get.result.filter((row) => row.recordingId === id2);
         const finish = mine2.find((row) => row.id === id2 + ":finish"), guard = finish?.guard212;
-        if (!voiceCanSend(owner3) || mine2.some((row) => row.drop || (row === finish ? !row.finish || (guard ? guard.owner !== owner3 || row.owner : row.owner !== owner3) : row.finish || row.owner !== owner3 || !row.pick))) return;
+        if (!voiceCanSend(owner3) || mine2.some((row) => row.drop || (row === finish ? !row.finish || (guard ? guard.owner !== owner3 || row.owner : (compactOwner(row) || row.owner) !== owner3) : row.finish || row.owner !== owner3 || !row.pick))) return;
         if (guard && KIND_CHOICES.includes(guard.stage)) return;
         const parts2 = mine2.filter((row) => !row.finish);
         if (!parts2.length) return;
+        if (compact2 && !guard) {
+          if (!compactOwner(finish)) {
+            const minimal = { ...finish, id: id2 + ":finish", recordingId: id2, finish: true, owner: "!" + owner3 };
+            if (minimal.localOnly === false) delete minimal.localOnly;
+            store.put(minimal);
+          }
+          valid3 = true;
+          return;
+        }
         const sizes = legacySizes(parts2);
         valid3 = Boolean(sizes && sizes === legacySizes(expected) && (!guard || sizes === guard.sizes));
         const next = {
@@ -21980,9 +21990,18 @@ async function recoverLegacy(id2, parts2) {
       toast2(error2.protectedNow ? error2.message : "原声已隔离，未能更新状态，请腾出空间后重试。", true);
       return false;
     }
+    try {
+      await protectLegacy(id2, stage, parts2, true);
+      unsafeLegacy.delete(id2);
+      toast2("已阻止旧版接管，未能保存归类状态，请腾出空间后重试。", true);
+      return false;
+    } catch {
+    }
     unsafeLegacy.set(id2, parts2[0].owner);
     toast2(legacyWarning, true);
     return true;
+  } finally {
+    paintHeldNotice();
   }
   if (stage !== "ask") return false;
   const durationMs = parts2.reduce((sum, row) => sum + (row.durationMs || 0), 0);
@@ -22175,7 +22194,8 @@ async function storeHeld() {
 function paintHeldNotice() {
   try {
     let bar = document.getElementById("rl-held-notice");
-    if (!heldRows.size) {
+    const risk = [...unsafeLegacy.values()].includes(voiceOwner());
+    if (!heldRows.size && !risk) {
       bar?.remove();
       return;
     }
@@ -22184,9 +22204,9 @@ function paintHeldNotice() {
       bar.id = "rl-held-notice";
       bar.className = "rl-held-notice";
       bar.setAttribute("role", "alert");
-      bar.textContent = "本机空间不足，原声还没完整存好。请保持页面打开，腾出空间后再重试。";
       document.body.append(bar);
     }
+    bar.textContent = risk ? legacyWarning : "本机空间不足，原声还没完整存好。请保持页面打开，腾出空间后再重试。";
   } catch {
   }
 }
@@ -23000,7 +23020,7 @@ async function openRecording({ id: id2 } = {}) {
   await openItem(id2, row);
   return { opened: ui.detail?.id === id2 && scope === catalogScope() };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, localPlayer, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, localPlayer, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -23116,7 +23136,8 @@ var init_recording_library = __esm({
     VOICE_TEXT_ONLY = true;
     legacyQueue = /* @__PURE__ */ Symbol("211");
     legacyGuard = /* @__PURE__ */ Symbol("protected in 211"), unsafeLegacy = /* @__PURE__ */ new Map();
-    legacyWarning = "旧录音尚未安全隔离。请保持此页打开、关闭旧版页面，腾出空间后重新打开录音库。";
+    legacyWarning = "旧录音尚未安全隔离，关掉此页可能被旧版自动上传。请保持此页打开，先关闭旧版，再腾出空间重试。";
+    compactOwner = (row) => row?.finish && typeof row.owner === "string" && row.owner.startsWith("![") ? row.owner.slice(1) : "";
     dropMark = (recordingId) => recordingId + ":drop";
     settling = /* @__PURE__ */ new Set();
     pickDefault = (rows2) => rows2.length === 1 && (rows2[0].durationMs || 0) <= LIMITS.note ? "note" : "diary";
