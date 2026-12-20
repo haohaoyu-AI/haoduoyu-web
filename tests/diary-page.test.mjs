@@ -540,9 +540,14 @@ test('别的日子录过、还没归档成日记的，一天一行补进列表�
 
 test('心灵交流只在有条目时独立展示，不伪装成日记原文；按纯文本显示',()=>{
   const view={date,today}, empty={entries:[],recordings:[],warnings:[]};
-  assert.doesNotMatch(diaryDay(view,{...empty,canAddHeart:true}),/id="dj-heart-title"/);
-  assert.match(diaryDay(view,{...empty,canAddHeart:true}),/data-dj="heart-add"/);
-  assert.doesNotMatch(diaryDay(view,empty),/data-dj="heart-add"/);
+  for (const state of [{}, {heart:[]}, {pending:true}, {heartUnavailable:true}]) {
+    const day=diaryDay(view,{...empty,canAddHeart:true,...state});
+    assert.doesNotMatch(day,/dj-heart|heart-add/);
+    if (state.heartUnavailable) assert.match(day,/data-dj="heart-retry"/);
+  }
+  const saved={...empty,heart:[{title:'',text:'合成内容'}]};
+  assert.doesNotMatch(diaryDay(view,saved),/data-dj="heart-add"/);
+  assert.match(diaryDay(view,{...saved,canAddHeart:true}),/data-dj="heart-add"/);
   const body='<img src=x>\n合成内容';
   const html=diaryDay(view,{...empty,heart:[{title:'<标题>',text:body},{title:'',text:'第二条'}]});
   assert.match(html,/<section class="dj-heart" aria-labelledby="dj-heart-title">/);

@@ -354,7 +354,7 @@ export function diaryDay(view, data) {
   // 离线功能转发时，没有 crossorigin 的音频请求会丢掉 Range，分块播放就打不开。
   const player = (data.recordings || []).some(canPlay) ? '<audio crossorigin="anonymous" preload="none"></audio>' : '';
   const readIssue = data.heartUnavailable ? '<p class="muted">心灵交流暂未读到。<button class="btn small" data-dj="heart-retry">重试</button></p>' : '';
-  const action = data.canAddHeart ? '<div class="dj-heart-action"><button class="btn small" data-dj="heart-add">添加心灵交流</button></div>' : '';
+  const action = data.canAddHeart && data.heart?.length ? '<div class="dj-heart-action"><button class="btn small" data-dj="heart-add">添加心灵交流</button></div>' : '';
   return dayHead(view, data) + (view.date && meta ? metaLine(view.date, meta, view) : '') +
     `<div class="dj-read">${body}${empty}${readIssue}</div>${action}${player}` + retryLine(data);
 }
