@@ -14284,7 +14284,7 @@ function archiveCard(row) {
     status_label: audio.length ? "能听" : "暂无原声"
   };
 }
-async function archiveRows(filters, signal, options3) {
+async function archiveRows(filters, signal, options3, budget2) {
   const rows2 = /* @__PURE__ */ new Map();
   let offset = 0;
   do {
@@ -14292,6 +14292,10 @@ async function archiveRows(filters, signal, options3) {
     const page = await api(archivePath + "?" + params, { ...options3, signal, cache: "no-store" });
     for (const row of page.items) rows2.set(row.id, archiveCard(row));
     if (!(page.next > offset)) break;
+    if (budget2 && --budget2.remaining <= 0) {
+      budget2.partial = true;
+      break;
+    }
     offset = page.next;
   } while (!signal?.aborted);
   return [...rows2.values()];
@@ -20452,7 +20456,7 @@ async function settleKind(c, fallback = "") {
     const done3 = await setPick(c.id, mode, [], [...c.unsaved?.values() || []], kept);
     if (!done3) toast2("没存上：这台设备上找不到这段录音了。", true);
   } catch {
-    toast2("录音留在这台设备上了，下次打开再交给网站。", true);
+    toast2("未能保存选择，原声仍在，请腾出空间后到录音库重试。", true);
   } finally {
     keepingPicks.delete(c.id);
     settling.delete(c.id);
@@ -20469,9 +20473,9 @@ async function parkChoice(c) {
   if (!await unmarkChoice(c) || choice !== c) return;
   choice = null;
   document.getElementById("rl-sheet-layer")?.remove();
-  const parked = await setStage(c.id, "hold").then(() => true, () => false);
+  const parked = await setStage(c.id, "hold", c).then(() => true, () => false);
   releaseChoice(c);
-  toast2(parked ? PARKED : "录音还在这台设备上，下次打开会再问一次。", !parked);
+  toast2(parked ? PARKED : "未能确认归类状态，原声仍在，请到录音库核对。", !parked);
   void refresh(false);
 }
 async function classifyPending(id2, mode) {
@@ -21484,7 +21488,7 @@ async function loginKeepTake(owner3 = "") {
 }
 async function loginOutboxRows() {
   const [current4, previous] = await Promise.all([readOutbox(false), readOutbox(true)]);
-  return [...current4, ...previous.map((row) => ({ ...row, [legacyQueue]: true }))];
+  return [...current4, ...readLegacyRows(previous)];
 }
 async function readOutbox(legacy2) {
   const db = await outbox(legacy2);
@@ -21907,6 +21911,90 @@ async function archiveHeld({ id: heldId, blob, startedAt, durationMs, text, note
   dropHeld(id2);
   if (owner3 === voiceOwner()) void refresh(false);
 }
+function readLegacyRows(rows2) {
+  const guards = new Map(rows2.filter((row) => row.finish && row.id === row.recordingId + ":finish" && row.guard212 && !row.owner).map((row) => [row.recordingId, row.guard212]));
+  return rows2.map((raw) => {
+    const row = { ...raw, [legacyQueue]: true }, guard = guards.get(row.recordingId);
+    if (!guard) return row;
+    row[legacyGuard] = guard;
+    if (row.finish) row.owner = guard.owner;
+    else if (row.pick && KIND_CHOICES.includes(guard.stage)) {
+      delete row.pick;
+      delete row.refused;
+      row.mode = guard.stage;
+      row.localOnly = true;
+    } else if (row.pick) row.pick = ["rec", "ask", "hold"].includes(guard.stage) ? guard.stage : "incomplete";
+    return row;
+  });
+}
+function legacySizes(rows2) {
+  const sorted = rows2.slice().sort((a3, b) => a3.seq - b.seq);
+  if (!sorted.length || !sorted.every((row, i) => row.seq === i + 1 && row.id === row.recordingId + ":" + row.seq && row.blob?.size && ["rec", "ask", "hold"].includes(row.pick))) return "";
+  return sorted.map((row) => row.blob.size).join(",");
+}
+async function protectLegacy(id2, stage, expected) {
+  if (!takeLocks.has(id2)) throw new Error(legacyWarning);
+  const owner3 = voiceOwner(), db = await outbox(true);
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("pending", "readwrite"), store = tx.objectStore("pending");
+      const get = store.getAll(globalThis.IDBKeyRange?.bound(id2 + ":", id2 + ":￿"));
+      let valid3 = false, protectedNow = false;
+      get.onsuccess = () => {
+        const mine2 = get.result.filter((row) => row.recordingId === id2);
+        const finish = mine2.find((row) => row.id === id2 + ":finish"), guard = finish?.guard212;
+        if (!voiceCanSend(owner3) || mine2.some((row) => row.drop || (row === finish ? !row.finish || (guard ? guard.owner !== owner3 || row.owner : row.owner !== owner3) : row.finish || row.owner !== owner3 || !row.pick))) return;
+        if (guard && KIND_CHOICES.includes(guard.stage)) return;
+        const parts2 = mine2.filter((row) => !row.finish);
+        if (!parts2.length) return;
+        const sizes = legacySizes(parts2);
+        valid3 = Boolean(sizes && sizes === legacySizes(expected) && (!guard || sizes === guard.sizes));
+        const next = {
+          ...finish,
+          id: id2 + ":finish",
+          recordingId: id2,
+          finish: true,
+          localOnly: false,
+          guard212: { owner: owner3, stage: valid3 ? stage : "incomplete", sizes: guard?.sizes ?? sizes }
+        };
+        delete next.owner;
+        store.put(next);
+        protectedNow = true;
+      };
+      tx.oncomplete = () => valid3 ? resolve() : reject(Object.assign(new Error("旧录音分段无法核对，已保留原声，未归类。"), { protectedNow }));
+      tx.onabort = tx.onerror = () => reject(new Error(legacyWarning));
+    });
+  } finally {
+    db.close();
+  }
+}
+async function recoverLegacy(id2, parts2) {
+  const asking2 = parts2.some((row) => row.pick === "rec");
+  const stage = asking2 ? pickCanAsk() ? "ask" : "rec" : "hold";
+  try {
+    await protectLegacy(id2, stage, parts2);
+    unsafeLegacy.delete(id2);
+  } catch (error2) {
+    if (error2.protectedNow || parts2.every((row) => row[legacyGuard])) {
+      unsafeLegacy.delete(id2);
+      toast2(error2.protectedNow ? error2.message : "原声已隔离，未能更新状态，请腾出空间后重试。", true);
+      return false;
+    }
+    unsafeLegacy.set(id2, parts2[0].owner);
+    toast2(legacyWarning, true);
+    return true;
+  }
+  if (stage !== "ask") return false;
+  const durationMs = parts2.reduce((sum, row) => sum + (row.durationMs || 0), 0);
+  return askKind({ id: id2, [legacyQueue]: true, owner: parts2[0].owner, durationMs, segments: parts2.length, recovered: true });
+}
+async function retryLegacyProtection() {
+  for (const [id2, owner3] of unsafeLegacy) {
+    if (!voiceCanSend(owner3)) continue;
+    const parts2 = await pickRows(id2).catch(() => []);
+    if (parts2.length && parts2.every((row) => row.pick && row[legacyQueue]) && !await recoverLegacy(id2, parts2)) unlockTake(id2);
+  }
+}
 function outbox(legacy2 = false) {
   return new Promise((resolve, reject) => {
     const request2 = indexedDB.open(legacy2 ? "haoduoyu-recording-outbox" : "haoduoyu-recording-outbox-212", 1);
@@ -21920,7 +22008,9 @@ async function outboxPut(row) {
   try {
     await new Promise((resolve, reject) => {
       const tx = db.transaction("pending", "readwrite");
-      tx.objectStore("pending").put(row);
+      const saved = { ...row };
+      if (row.finish && row.guard212 && row[legacyQueue]) delete saved.owner;
+      tx.objectStore("pending").put(saved);
       tx.oncomplete = resolve;
       tx.onerror = tx.onabort = () => reject(tx.error);
     });
@@ -22003,8 +22093,10 @@ async function retryDrops() {
 async function pickRows(recordingId) {
   return (await outboxAll()).filter((row) => row.recordingId === recordingId && !row.finish);
 }
-async function setStage(recordingId, stage) {
-  for (const row of await pickRows(recordingId)) if (row.pick) await outboxPut({ ...row, pick: stage });
+async function setStage(recordingId, stage, source) {
+  const rows2 = await pickRows(recordingId);
+  if (source?.[legacyQueue] || rows2[0]?.[legacyQueue]) return protectLegacy(recordingId, stage, rows2);
+  for (const row of rows2) if (row.pick) await outboxPut({ ...row, pick: stage });
 }
 async function setPick(recordingId, mode, labels4 = [], memory2 = [], onKept = () => {
 }) {
@@ -22012,6 +22104,12 @@ async function setPick(recordingId, mode, labels4 = [], memory2 = [], onKept = (
   for (const row of memory2) byId.set(row.id, row);
   const rows2 = [...byId.values()].sort((a3, b) => a3.seq - b.seq);
   if (!rows2.length) return "";
+  if (rows2[0][legacyQueue] && rows2.every((row) => row.pick)) {
+    if (!KIND_CHOICES.includes(mode) || unsafeLegacy.has(recordingId)) return "";
+    await protectLegacy(recordingId, mode, rows2);
+    onKept(mode);
+    return mode;
+  }
   if (mode === "note" && pickDefault(rows2) !== "note") mode = "diary";
   const kept = [];
   for (const row of rows2) {
@@ -22097,9 +22195,13 @@ async function resolvePicks(rows2) {
   for (const row of rows2) if (row.pick && !row.finish && choice?.id !== row.recordingId && !settling.has(row.recordingId) && !heldFor(row.recordingId))
     waiting2.set(row.recordingId, [...waiting2.get(row.recordingId) || [], row]);
   for (const [id2, mine2] of waiting2) {
-    if (mine2.every((row) => row.pick === "hold") && !rows2.some((row) => row.recordingId === id2 && !row.pick && !row.finish)) continue;
-    if (mine2.some((row) => row.pick === "rec") && !pickCanAsk()) continue;
-    if (!await claimTake(id2)) continue;
+    if (mine2.every((row) => row.pick === "incomplete")) continue;
+    if (mine2.every((row) => row.pick === "hold" && (!row[legacyQueue] || row[legacyGuard])) && !rows2.some((row) => row.recordingId === id2 && !row.pick && !row.finish)) continue;
+    if (mine2.some((row) => row.pick === "rec") && !pickCanAsk() && (!mine2[0][legacyQueue] || mine2[0][legacyGuard])) continue;
+    if (!await claimTake(id2)) {
+      if (mine2[0][legacyQueue] && !mine2[0][legacyGuard]) toast2("旧录音正在别处处理或无法加锁，请关闭旧版后重试。", true);
+      continue;
+    }
     let asking2 = false;
     try {
       asking2 = await resolveOnePick(id2);
@@ -22113,6 +22215,7 @@ async function resolveOnePick(id2) {
   const fresh = await pickRows(id2);
   if (!fresh.some((row) => row.pick) || choice?.id === id2 || settling.has(id2)) return false;
   const chosen = fresh.find((row) => !row.pick);
+  if (!chosen && fresh[0][legacyQueue]) return recoverLegacy(id2, fresh);
   if (!chosen && fresh.some((row) => row.pick === "rec")) {
     if (!pickCanAsk()) return false;
     await setStage(id2, "ask");
@@ -22158,7 +22261,8 @@ async function localCards() {
       continue;
     }
     const sending = liveTakes.has(row.recordingId) || uploadProgress.has(row.recordingId);
-    const parked = Boolean(row.pick) && !sending && choice?.id !== row.recordingId && !settling.has(row.recordingId);
+    const unsafe = row.pick && row[legacyQueue] && (!row[legacyGuard] || row.pick === "incomplete");
+    const parked = Boolean(row.pick) && !unsafe && !sending && choice?.id !== row.recordingId && !settling.has(row.recordingId);
     const waitText = row.textOnly && !row.noteId;
     byId.set(row.recordingId, {
       [legacyQueue]: row[legacyQueue],
@@ -22170,7 +22274,7 @@ async function localCards() {
       duration_ms: row.durationMs || 0,
       business_day: row.businessDay || dailyNotesToday(),
       status: sending || row.pick ? "transcribing" : "failed",
-      status_label: parked ? "待归类 · 原声在这台设备上" : row.pick ? "录好了，正在选种类" : sending ? progressLabel(row.recordingId) || "正在上传" : row.snapshot ? "只有中断前的部分原声，可点重试转文字" : heldRows.has(row.id) && row.textOnly ? "原声未完整存入本机，请腾出空间后重试" : row.refused ? "网站没收：" + (row.refused.message || "原因不明") + "。原声在这台设备上，可点重试" : row.waiting ? row.textOnly ? "文字存好就清掉这段临时原声" : "等碎碎念存好再归档" : waitText ? row.noSpeech ? "没听清，原声暂存在这台设备上" : "还没转成文字，原声暂存在这台设备上，可点重试" : "还没传上去",
+      status_label: row.pick === "incomplete" ? "旧录音分段不完整，原声已保留，未归类" : unsafe ? "旧录音未能确认隔离，请关闭旧版、腾出空间后重试" : parked ? "待归类 · 原声在这台设备上" : row.pick ? "录好了，正在选种类" : sending ? progressLabel(row.recordingId) || "正在上传" : row.snapshot ? "只有中断前的部分原声，可点重试转文字" : heldRows.has(row.id) && row.textOnly ? "原声未完整存入本机，请腾出空间后重试" : row.refused ? "网站没收：" + (row.refused.message || "原因不明") + "。原声在这台设备上，可点重试" : row.waiting ? row.textOnly ? "文字存好就清掉这段临时原声" : "等碎碎念存好再归档" : waitText ? row.noSpeech ? "没听清，原声暂存在这台设备上" : "还没转成文字，原声暂存在这台设备上，可点重试" : "还没传上去",
       ...parked ? { pendingKind: true } : {},
       preview: row.text || "",
       audio_store: "none",
@@ -22252,6 +22356,7 @@ async function settleTextOnly(row, retry = "") {
 }
 async function rowsToSend(retry) {
   if (heldRows.size) await storeHeld();
+  await retryLegacyProtection();
   await retryDrops();
   let rows2 = await outboxReady().catch(() => []);
   if (rows2.some((row) => row.pick)) {
@@ -22278,6 +22383,19 @@ async function sendOutbox(retry = "") {
     return 0;
   }
   const rows2 = await rowsToSend(retry);
+  const locked = /* @__PURE__ */ new Set();
+  try {
+    for (const id2 of new Set(rows2.filter((row) => row[legacyGuard]).map((row) => row.recordingId))) {
+      if (await claimTake(id2)) locked.add(id2);
+    }
+    const fresh = locked.size ? await outboxAll() : [];
+    const selected = fresh.filter((row) => locked.has(row.recordingId) && KIND_CHOICES.includes(row[legacyGuard]?.stage));
+    return await sendRows(retry, [...rows2.filter((row) => !row[legacyGuard]), ...selected], locked);
+  } finally {
+    for (const id2 of locked) unlockTake(id2);
+  }
+}
+async function sendRows(retry, rows2, locked) {
   let sent = 0, again = false, waitMs = 0, soonMs = Infinity;
   const registered4 = /* @__PURE__ */ new Map();
   const missed = async (error2, row) => {
@@ -22364,7 +22482,8 @@ async function sendOutbox(retry = "") {
       await missed(error2, row);
     }
   }
-  const stored = await outboxReady().catch(() => []);
+  const stored = (await outboxReady().catch(() => [])).filter((row) => !row[legacyGuard]);
+  if (locked.size) stored.push(...(await outboxAll()).filter((row) => locked.has(row.recordingId) && KIND_CHOICES.includes(row[legacyGuard]?.stage)));
   const left = [...stored.filter((row) => !heldRows.has(row.id)), ...heldRows.values()];
   const pending = new Set(left.filter((row) => !row.finish).map((row) => row.recordingId));
   for (const row of left) {
@@ -22821,11 +22940,12 @@ async function desktopCatalog(scope) {
     } while (before && !seen.has(before) && seen.size < 2);
     partial = true;
   }
+  const budget2 = { remaining: 2 };
   const [, archive, local] = await Promise.all([
     readSite().catch(() => {
       partial = failed = true;
     }),
-    state.diaryPage ? archiveRows({}).catch(() => {
+    state.diaryPage ? archiveRows({}, void 0, void 0, budget2).catch(() => {
       partial = failed = true;
       return [];
     }) : [],
@@ -22833,7 +22953,7 @@ async function desktopCatalog(scope) {
   ]);
   if (scope !== catalogScope()) throw new Error("身份已变化");
   for (const row of local) if (!site.has(row.id)) site.set(row.id, row);
-  return { rows: combineRecordings([...site.values()], archive), partial, failed };
+  return { rows: combineRecordings([...site.values()], archive), partial: partial || Boolean(budget2.partial), failed };
 }
 async function recordingIndex() {
   const scope = catalogScope();
@@ -22880,7 +23000,7 @@ async function openRecording({ id: id2 } = {}) {
   await openItem(id2, row);
   return { opened: ui.detail?.id === id2 && scope === catalogScope() };
 }
-var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, localPlayer, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, desktopCache;
+var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, localPlayer, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
     init_native_lecture();
@@ -22995,6 +23115,8 @@ var init_recording_library = __esm({
     heldTitle = (text) => clip2(text || "随手记", 40);
     VOICE_TEXT_ONLY = true;
     legacyQueue = /* @__PURE__ */ Symbol("211");
+    legacyGuard = /* @__PURE__ */ Symbol("protected in 211"), unsafeLegacy = /* @__PURE__ */ new Map();
+    legacyWarning = "旧录音尚未安全隔离。请保持此页打开、关闭旧版页面，腾出空间后重新打开录音库。";
     dropMark = (recordingId) => recordingId + ":drop";
     settling = /* @__PURE__ */ new Set();
     pickDefault = (rows2) => rows2.length === 1 && (rows2[0].durationMs || 0) <= LIMITS.note ? "note" : "diary";
@@ -23002,7 +23124,7 @@ var init_recording_library = __esm({
     SPACE_HELD = "手机空间不够：这条正在直接上传，传完之前先别关这个页面。";
     heldFor = (recordingId) => [...heldRows.values()].some((row) => row.recordingId === recordingId);
     keepingPicks = /* @__PURE__ */ new Set();
-    mustStay = () => Boolean(heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
+    mustStay = () => Boolean(unsafeLegacy.size || heldRows.size || keepingPicks.size || rec?.unsaved?.size || choice?.unsaved?.size);
     pickCanAsk = () => !choice && typeof document !== "undefined" && document.body;
     uploadProgress = /* @__PURE__ */ new Map();
     flushing = Promise.resolve();
@@ -34929,8 +35051,7 @@ function paintNativeUploads() {
 }
 async function persistNative(row, source = row) {
   recordings.set(row.id, row);
-  await nativeRecordStorage("put", row, source).catch(() => {
-  });
+  return nativeRecordStorage("put", row, source).then(() => true, () => false);
 }
 async function processNative(id2, event, liveText, recover = false) {
   if (nativeBusy.has(id2)) return;
@@ -34976,10 +35097,8 @@ async function processNative(id2, event, liveText, recover = false) {
       await persistNative(row);
     }
     if (document.hidden || row.owner !== voiceOwner()) return;
-    if (!row.date) {
-      row.date = dailyNotesToday();
-      await persistNative(row);
-    }
+    row.date ||= dailyNotesToday();
+    if (!await persistNative(row)) throw new Error("重试信息没存好，原声仍在本机，请腾出空间后重试。");
     if (document.hidden || row.owner !== voiceOwner()) return;
     await verifiedVoiceHeaders(row.owner, apiNetwork);
     if (!voiceCanSend(row.owner) || !row.text.trim()) return;

@@ -141,11 +141,13 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     assert.deepEqual(await old.evaluate(readQueue,modern),before);
     await recoverOld(page,old,context,attempts,async()=>{
       // 旧宿主彻底重载 211，仍用同一浏览器的真实本地库。
-      const client=await context.newCDPSession(old);
-      await client.send('Network.setBypassServiceWorker',{bypass:true});
+      // 普通重载会跟随活动的 212 外壳。模拟旧宿主重新打开 211 时只注销此隔离源的 worker，保留 IndexedDB。
+      await old.evaluate(async()=>{for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister();});
+      await old.goto('about:blank');
       current=released;
       try {
         await old.goto(origin+'/?page=todos&retained=1');
+        assert.equal(await build(old),'211');
         await old.locator('.mobile-nav .library-link').click();
         assert.equal(await build(old),'211');
       } finally { current=fixed; }
