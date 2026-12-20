@@ -77,6 +77,17 @@ export function audioStoreFor(env) {
         FROM recording_audio WHERE audio_key>=? AND audio_key<? GROUP BY audio_key`).bind(id+':',id+';').all();
       return new Map(rows.results.map(row=>[row.audio_key,row]));
     },
+    // 按数据库原块定位。早期录音的块更大，仍只把请求窗口传给 Worker。
+    async slice(key,offset,count) {
+      const first=await db.prepare('SELECT length(bytes) AS n FROM recording_audio WHERE audio_key=? AND part=0').bind(key).first();
+      if(!first?.n)return Buffer.alloc(0);
+      const width=first.n,start=Math.floor(offset/width),end=Math.floor((offset+count-1)/width);
+      const row=await db.prepare(`SELECT group_concat(data,'') AS data FROM (
+        SELECT hex(substr(bytes,max(1,?-part*?+1),min(?,(part+1)*?)-max(?,part*?))) AS data
+        FROM recording_audio WHERE audio_key=? AND part BETWEEN ? AND ? ORDER BY part)`)
+        .bind(offset,width,offset+count,width,offset,width,key,start,end).first();
+      return Buffer.from(row?.data||'','hex');
+    },
     async get(key,size) {
       await ensure(db);
       if(size>0&&size<=AUDIO_CHUNK_BYTES) {
