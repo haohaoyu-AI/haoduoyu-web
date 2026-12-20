@@ -415,7 +415,7 @@ test('approving a new AI connection needs the owner signed in on this site',asyn
   const form=new URLSearchParams({response_type:'code',client_id:'claude-1',redirect_uri:'https://claude.ai/api/mcp/auth_callback',
     code_challenge:'a'.repeat(43),code_challenge_method:'S256',state:'s'}).toString();
   const consent=await app.call('/oauth/authorize?'+form);
-  assert.equal(consent.status,200);assert.match(consent.text,/设置 → 账号/);assert.doesNotMatch(consent.text,/管理员/);
+  assert.equal(consent.status,200);assert.match(consent.text,/设置 → 安全/);assert.doesNotMatch(consent.text,/管理员/);
   const post=cookie=>app.call('/oauth/authorize',{method:'POST',cookie,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form});
   const anonymous=await post();
   assert.equal(anonymous.status,200);assert.match(anonymous.text,/需要先登录/);assert.doesNotMatch(anonymous.text,/公开模式/);
