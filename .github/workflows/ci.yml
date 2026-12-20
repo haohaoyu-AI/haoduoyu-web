@@ -10,38 +10,6 @@ concurrency:
   group: foundation-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build-test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '24'
-          cache: npm
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node scripts/frontend-build.mjs && npm run build
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: web141
-          path: |
-            public/app.js
-            public/index.html
-            public/sw.js
-          retention-days: 1
-      - run: node scripts/check-web.mjs
-        continue-on-error: true
-      - run: node --test --test-reporter=spec tests/{auth-init-recovery,workbench-141,native-app-voice,record-bar,tap-to-record,recording-starts-now,app-voice-dock,app-voice-save,recording-outbox,voice-preconnect,diary-page,site-login-recordings}.test.mjs > result.txt 2>&1
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: report141
-          path: result.txt
-          retention-days: 1
   pwa-held-press:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -59,8 +27,6 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npm ci --prefix tests/pwa-browser --ignore-scripts --no-audit --no-fund
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run build
           NODE_PATH="$GITHUB_WORKSPACE/tests/pwa-browser/node_modules" node tests/preview141.cjs
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

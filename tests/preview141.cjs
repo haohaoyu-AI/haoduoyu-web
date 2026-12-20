@@ -4,7 +4,14 @@ const {createServer}=require('node:http');
 const {readFileSync,mkdirSync}=require('node:fs');
 const {execFileSync}=require('node:child_process');
 const assert=require('node:assert/strict');
-let old=false;
+let old=false,session=null;
+const writes=[];
+const head='8df9c3230539ba67761c9690ac724e24127afdbb';
+for(const folder of ['public','web']){
+ const tree=rev=>execFileSync('git',['rev-parse',rev+':'+folder]).toString().trim();
+ assert.equal(tree('HEAD'),tree(head));
+ console.log('verified tree',head,folder,tree(head));
+}
 const scope='a'.repeat(64);
 function data(path,req){
  const params = new URL(req.url,'http://localhost').searchParams;
@@ -18,13 +25,27 @@ function data(path,req){
  if(path.includes('/workbench-snapshot/'))return {scope_id:scope,complete:true,projection:'current'};
  if(path.endsWith('/diaries/catalog'))return {version:'1',items:[['a','2026-09-16','秋天的第一阵桂花香',9,'1'],['b','2026-09-15','把书搬到了窗边',8,'1']]};
  if(path.endsWith('/diaries/texts'))return {items:[{id:'a',mark:'1',body:'早上绕着小区走了一圈。'},{id:'b',mark:'1',body:'把桌面整理干净。'}]};
- if(path.endsWith('/focus/current')) return {session:null,today:{total_seconds:0}};
+ if(path.endsWith('/focus/current')) return {session,today:{total_seconds:0}};
  return {items:[],days:[],entries:[],has_more:false};
 }
 const server=createServer((req,res)=>{
  const path=new URL(req.url,'http://localhost').pathname;
  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
  res.setHeader('Cache-Control','no-store');
+ if(req.method==='POST'&&path.includes('/focus/sessions')){
+ let raw='';req.on('data',ch=>raw+=ch);req.on('end',()=>{
+ const body=JSON.parse(raw), action=path.split('/').at(-1);writes.push(action);
+ if(action==='sessions'){
+ assert.equal(session,null);session={id:body.id,started_at:new Date().toISOString(),planned_seconds:body.planned_minutes*60,
+ status:'running',focused_seconds:0,version:1,device:body.device};
+ }else{
+ assert.equal(body.version,session.version);assert.equal(session.id,path.split('/').at(-2));
+ session={...session,version:session.version+1,device:body.device,status:action==='pause'?'paused':action==='resume'?'running':'finished'};
+ }
+ res.setHeader('Content-Type','application/json');res.end(JSON.stringify({data:session}));
+ if(action==='finish')session=null;
+ });return;
+ }
  if(path.startsWith('/api/')) {res.setHeader('Content-Type','application/json'); res.end(JSON.stringify({data:data(path,req)}));return;}
  const name='public/'+(path==='/'?'index.html':path.slice(1));
  try{ const buf=old?execFileSync('git',['show','0cba31e1:'+name],{maxBuffer:5000000}):readFileSync(name);
@@ -109,5 +130,21 @@ const server=createServer((req,res)=>{
  await desktop.locator('[data-dj=calendar][data-value="9"]').click();
  await desktop.waitForTimeout(500);
  await desktop.screenshot({path:'shots/desktop-mouse.png'});
+ await desktop.locator('.dj-calendar [data-dj=unpick]').click();
+ const phone=await browser.newPage({...devices['Pixel 7'],deviceScaleFactor:1});
+ phone.setDefaultTimeout(8000);
+ await phone.goto(origin+'/?page=todos');
+ const action=(p,key)=>p.locator('[data-action=focus-'+key+']:visible').first();
+ const wake=async(p,key)=>{
+ await p.waitForTimeout(1150);await p.evaluate(()=>window.dispatchEvent(new Event('focus')));await action(p,key).waitFor();
+ };
+ await action(phone,'open').click();await action(phone,'start').click();await action(phone,'pause').waitFor();
+ await action(desktop,'open').click();await action(desktop,'pause').click();await action(desktop,'resume').waitFor();
+ await wake(phone,'resume');await phone.screenshot({path:'shots/relay-paused-phone.png'});
+ await action(phone,'resume').click();await action(phone,'pause').waitFor();
+ await wake(desktop,'pause');await desktop.screenshot({path:'shots/relay-resumed-desktop.png'});
+ await action(desktop,'finish').click();await action(desktop,'start').waitFor();
+ await wake(phone,'start');assert.deepEqual(writes,['sessions','pause','resume','finish']);
+ console.log('focus writes',writes);
  }finally{await browser.close();server.close()}
 })().catch(e=>{console.error(e);process.exit(1)});
