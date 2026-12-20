@@ -253,13 +253,6 @@
       "when": 1797555000000,
       "tag": "0035_audit_bootstrap_index",
       "breakpoints": true
-    },
-    {
-      "idx": 36,
-      "version": "6",
-      "when": 1797811200000,
-      "tag": "0036_heart_dialogue",
-      "breakpoints": true
     }
   ]
 }

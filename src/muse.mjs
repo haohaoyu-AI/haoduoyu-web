@@ -52,7 +52,7 @@ export function lifeRequest(url,init,env,key,userId,binding) {
   const request=new Request(url,init),route=new URL(url).pathname.slice('/api/v1'.length);
   if(closed(request,route,env,lifeRoute(request.method,route)))throw fail(403,'FORBIDDEN','这个接口不对生活助理开放');
   grants.set(request,Object.freeze({userId,expires:0,binding,id:key.id,name:key.name,permissions:key.permissionsJson,
-    method:request.method,route,mcp:true,lifeScope:key.permissions[2]?.startsWith('life:')===true}));
+    method:request.method,route,mcp:true}));
   return request;
 }
 export function museRequest(request,route,env,key,info) {

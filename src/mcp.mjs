@@ -172,7 +172,7 @@ const TOOLS=[
     '常用：/todos?date= · /unscheduled-todos ·（改待办文字：PATCH /todos/{id}/text，body {text,version}，日期和未来待办都适用，id、勾选、备注不变）· /note-entries?date=&category=（写入用 PUT /note-entries/{新uuid}，头 X-Note-Labels-Version: 3）·',
     '/daily-scores/{date} · /ai-reports · /work-reminders?date= · /focus/current · /focus/summary?period=day|week|month&date=&label= · /review/articles · /review/playbooks · /review/notes · /review/ai ·',
     '/articles · /accounts · /observations · /daily-metrics。开启登录的网站还支持：GET /recordings/{id}（一条站内录音的转写和版本）· GET /drive-archive/diaries/{id}（一篇归档日记）· GET /drive-archive/recordings?date=&text=1 · ',
-    'GET /diary-inputs/{今天} · GET /assistant/week?from=&to= · /assistant/weekly · /assistant/voice-summaries · POST /assistant/recording-date（优先用上面有名字的工具）。',
+    'GET /diary-inputs/{今天} · GET /assistant/week?from=&to= · /assistant/weekly · /assistant/heart-dialogue · /assistant/voice-summaries · POST /assistant/recording-date（优先用上面有名字的工具）。',
     'GET /assistant/me 可核对当前连接的权限。PATCH /recordings/{id} 带 {title,version} 改录音标题。',
     '在开启登录的网站，按主人明确要求可删除任何作者的业务记录。先读再删，遇到冲突停止核对。DELETE /recordings/{id} 带 {version}，30 天内 POST /recordings/{id}/restore 找回。云盘原件不动。',
     '永久删除 AI 日报 /ai-reports/{id}、复盘文章 /review/articles/{id} 等用 DELETE，带 {expected_hash:content_hash,save_id:新UUID}。有快照时须确认后才加 cascade_snapshots:true。',
@@ -250,7 +250,6 @@ async function mcp(request,db,origin,dispatch,env) {
   dispatch.ownerMismatch=loginRequired(env)&&(!owner||owner!==env.DAILY_NOTES_OWNER_ID);
   dispatch.owner=ownerDispatch(db,origin,dispatch.handle,owner);
   dispatch.life=loginRequired(env)&&owner?lifeDispatch(db,origin,dispatch.handle,env,key,owner,permissions[2]?.slice(5)??'-'):null;
-  dispatch.heart=dispatch.life&&permissions.length===3;
   dispatch.wroteReport=async id=>Boolean(await db.prepare("SELECT 1 AS yes FROM matrix_audit WHERE entity_id=? AND action='ai-reports.create' AND actor=? LIMIT 1")
     .bind(id,'key:'+key.id).first());
   if(request.method!=='POST')return new Response(null,{status:405,headers:{Allow:'POST'}});
@@ -267,7 +266,7 @@ async function rpc(item,origin,dispatch) {
   if(item.method==='initialize')return ok({protocolVersion:item.params?.protocolVersion||'2025-06-18',capabilities:{tools:{}},
     serverInfo:{name:'haoduoyu',version:'1.2.0'},instructions:INSTRUCTIONS});
   if(item.method==='ping')return ok({});
-  if(item.method==='tools/list')return ok({tools:dispatch.heart?TOOLS:TOOLS.filter(tool=>!tool.name.endsWith('_heart_dialogue'))});
+  if(item.method==='tools/list')return ok({tools:dispatch.life&&!dispatch.ownerMismatch?TOOLS:TOOLS.filter(tool=>!tool.name.endsWith('_heart_dialogue'))});
   if(item.method==='tools/call') {
     try {return ok(text(await callTool(item.params?.name,item.params?.arguments||{},dispatch)));}
     catch(error) {return ok(text(error?.message||'操作失败',true));}

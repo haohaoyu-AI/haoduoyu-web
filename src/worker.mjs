@@ -409,9 +409,9 @@ async function handle(request,env,trace) {
         grant={userId,session:admitted.session.hash,binding:driveBinding(env,userId)};
       }
       if(heartRoute) {
-        // 只认已核实的主人会话和生活助理，不接受独立服务钥匙或通用代理。
-        if(!grant.session&&(!grant.lifeScope)||request.headers.has('X-Diary-Owner')&&
-          request.headers.get('X-Diary-Owner')!==recordingScope(grant.userId))
+        // 与周总结共用主人会话和已核实的 MCP 身份。独立服务钥匙不可用。
+        if((!grant.session&&!grant.mcp)||(request.headers.has('X-Diary-Owner')&&
+          request.headers.get('X-Diary-Owner')!==recordingScope(grant.userId)))
           throw fail(403,'FORBIDDEN','日记归属未确认');
         return heartDialogue(db,request,grant);
       }

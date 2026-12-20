@@ -435,15 +435,3 @@ export const matrixDiaryTitles=sqliteTable('matrix_diary_titles',{
   check('matrix_diary_titles_version',sql`typeof(${t.version})='integer' AND ${t.version} >= 1`),
   check('matrix_diary_titles_date',sql`${t.date} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(${t.date},'+0 days') IS NOT NULL AND date(${t.date},'+0 days') = ${t.date}`),
 ]);
-
-export const matrixHeartDialogue=sqliteTable('matrix_heart_dialogue',{
-  user_id:text('user_id').notNull().references(()=>matrixUsers.id,{onDelete:'cascade'}),
-  id:text('id').notNull(),date:text('date').notNull(),title:text('title').notNull(),
-  text:text('text').notNull(),created_at:text('created_at').notNull(),
-},t=>[
-  primaryKey({columns:[t.user_id,t.id]}),
-  index('matrix_heart_dialogue_day').on(t.user_id,t.date,t.created_at,t.id),
-  check('matrix_heart_dialogue_date',sql`${t.date} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date(${t.date},'+0 days') IS NOT NULL AND date(${t.date},'+0 days') = ${t.date}`),
-  check('matrix_heart_dialogue_title',sql`length(${t.title}) <= 80`),
-  check('matrix_heart_dialogue_text',sql`length(${t.text}) BETWEEN 1 AND 8000`),
-]);

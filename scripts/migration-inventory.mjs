@@ -26,13 +26,12 @@ const v19RestoredTables = Object.freeze([...v18RestoredTables,
 const v20RestoredTables=Object.freeze([...v19RestoredTables,'diary_titles']);
 export const v21RestoredTables=Object.freeze([...v20RestoredTables,'focus_sessions','widget_settings','todo_tags']);
 const v22RestoredTables=Object.freeze([...v21RestoredTables,'recordings','recording_segments']);
-const v23RestoredTables=Object.freeze([...v22RestoredTables,'recording_lectures']);
-export const restoredTables=Object.freeze([...v23RestoredTables,'heart_dialogue']);
+export const restoredTables=Object.freeze([...v22RestoredTables,'recording_lectures']);
 export const resetTables = Object.freeze(['sessions', 'login_attempts', 'control']);
 const tableSets = new Map([['haoduoyu-matrix-d1-v6', v6RestoredTables], ['haoduoyu-matrix-d1-v7', v7RestoredTables],
   ['haoduoyu-matrix-d1-v8', v8RestoredTables], ['haoduoyu-matrix-d1-v9', v9RestoredTables],
   ['haoduoyu-matrix-d1-v10', v10RestoredTables], ['haoduoyu-matrix-d1-v11', v11RestoredTables],
-  ['haoduoyu-matrix-d1-v12', v12RestoredTables], ['haoduoyu-matrix-d1-v13', v13RestoredTables], ['haoduoyu-matrix-d1-v14', v14RestoredTables], ['haoduoyu-matrix-d1-v15', v14RestoredTables], ['haoduoyu-matrix-d1-v16', v16RestoredTables], ['haoduoyu-matrix-d1-v17', v17RestoredTables], ['haoduoyu-matrix-d1-v18', v18RestoredTables], ['haoduoyu-matrix-d1-v19', v19RestoredTables], ['haoduoyu-matrix-d1-v20', v20RestoredTables], ['haoduoyu-matrix-d1-v21', v21RestoredTables], ['haoduoyu-matrix-d1-v22', v22RestoredTables], ['haoduoyu-matrix-d1-v23', v23RestoredTables], ['haoduoyu-matrix-d1-v24',restoredTables]]);
+  ['haoduoyu-matrix-d1-v12', v12RestoredTables], ['haoduoyu-matrix-d1-v13', v13RestoredTables], ['haoduoyu-matrix-d1-v14', v14RestoredTables], ['haoduoyu-matrix-d1-v15', v14RestoredTables], ['haoduoyu-matrix-d1-v16', v16RestoredTables], ['haoduoyu-matrix-d1-v17', v17RestoredTables], ['haoduoyu-matrix-d1-v18', v18RestoredTables], ['haoduoyu-matrix-d1-v19', v19RestoredTables], ['haoduoyu-matrix-d1-v20', v20RestoredTables], ['haoduoyu-matrix-d1-v21', v21RestoredTables], ['haoduoyu-matrix-d1-v22', v22RestoredTables], ['haoduoyu-matrix-d1-v23', restoredTables]]);
 /** Format-scoped restore inventory; live HEAD may expose later tables via restoredTables. */
 export function restoredTablesForFormat(format) {
   const tables = tableSets.get(format);
@@ -50,9 +49,7 @@ export async function createSourceInventory(db) {
     // Empty optional Android table produces a v22 backup, just as before Android support.
     const hasLectures = schema.some(row => row.name === 'matrix_recording_lectures') &&
       !!await store.get('SELECT recording_id FROM matrix_recording_lectures LIMIT 1');
-    const hasHeart = schema.some(row => row.name === 'matrix_heart_dialogue') &&
-      !!await store.get('SELECT id FROM matrix_heart_dialogue LIMIT 1');
-    const restored = hasHeart ? restoredTables : hasLectures ? v23RestoredTables : schema.some(row => row.name === 'matrix_recordings') && schema.some(row => row.name === 'matrix_recording_segments') ? v22RestoredTables :
+    const restored = hasLectures ? restoredTables : schema.some(row => row.name === 'matrix_recordings') && schema.some(row => row.name === 'matrix_recording_segments') ? v22RestoredTables :
       schema.some(row => row.name === 'matrix_focus_sessions') ? v21RestoredTables :
       schema.some(row => row.name === 'matrix_diary_titles') ? v20RestoredTables :
       schema.some(row => row.name === 'matrix_review_archive_items') ? v19RestoredTables :
@@ -73,14 +70,11 @@ export async function createSourceInventory(db) {
     // Drive mirrors stay outside business backups. Only populated lectures require v23.
     const exported = schema.map(row => row.name).filter(name =>
       name !== 'matrix_private_one_page' && name !== 'matrix_drive_archive' &&
-      (hasHeart || name !== 'matrix_heart_dialogue') && (hasHeart || hasLectures || name !== 'matrix_recording_lectures'));
-    // v24 includes the optional Android lecture projection even before Android has created its table.
-    const virtualLectures=hasHeart&&!exported.includes('matrix_recording_lectures');
-    if(virtualLectures)exported.push('matrix_recording_lectures');
+      (hasLectures || name !== 'matrix_recording_lectures'));
     assert.deepEqual(exported.sort(), tables.map(name => 'matrix_' + name).sort(), 'Unexpected source schema');
     const result = {};
     for (const name of tables) {
-      const rows = name==='recording_lectures'&&virtualLectures?[]:(await db.prepare('SELECT * FROM matrix_' + name).all()).results;
+      const rows = (await db.prepare('SELECT * FROM matrix_' + name).all()).results;
       result[name] = {policy: restored.includes(name) ? 'restore' : 'reset',
         count: rows.length, sha256: checksum(rows)};
     }
