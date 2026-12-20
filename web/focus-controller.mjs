@@ -198,11 +198,19 @@ function statsBlock() {
     `type="button" data-action="focus-stats-period" data-period="${value}" aria-pressed="${value === period}">${label}</button>`).join("");
   const ready = data && data.period === period;
   const body = ready ? `<p class="focus-stats-sum">${period === "week" ? "本周" : "本月"}合计 <b>${e(formatDuration(data.total_seconds))}</b></p>${bars(data)}`
-    : `<p class="muted focus-stats-sum${error ? "" : " hdy-wait"}">${error ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>`;
+    : `<p class="muted focus-stats-sum${error ? "" : " hdy-wait"}">${error ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>
+<div class="focus-bars" aria-hidden="true"></div>`;
   return `<section class="focus-stats" aria-label="专注统计"><p class="focus-stats-label">今天合计</p>
 <p class="focus-stats-today" data-focus-today>${e(formatDuration(todayTotal()))}</p>
 <div class="focus-chips focus-stats-tabs" role="group" aria-label="统计范围">${tabs}</div>${body}
 </section>`;
+}
+// 统计返回时保留手指下的操作按钮。读数期间用同高的空图表占位，防止底部面板上移。
+function paintFocusStats() {
+  const root = $("#focus-panel"), stats = root?.querySelector(".focus-stats");
+  if (!stats) return;
+  stats.outerHTML = statsBlock();
+  applyBarHeights(root);
 }
 function bars(data) {
   const days = Array.isArray(data.days) ? data.days : [];
@@ -230,8 +238,8 @@ async function loadFocusStats() {
     const data = await api("/focus/summary?" + new URLSearchParams({period, date: bjtDate()}));
     if (seq !== stats.seq) return; // 点得快时只认最后一次
     stats.data = {...data, period}; stats.error = false;
-  } catch { if (seq === stats.seq) stats.error = true; }
-  paintFocusPanel();
+  } catch { if (seq !== stats.seq) return; stats.error = true; }
+  paintFocusStats();
 }
 // 开始、暂停、结束（本机或别的设备）后，开着的面板里的统计跟着重读。
 let statsKey = "";
@@ -249,7 +257,7 @@ export function openFocusFromRoute() {
 export function setFocusStatsPeriod(period) {
   if (period !== "week" && period !== "month") return;
   focus.stats.period = period;
-  paintFocusPanel();
+  paintFocusStats();
   return loadFocusStats();
 }
 function beijingTime(stamp) {

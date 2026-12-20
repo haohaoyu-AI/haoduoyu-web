@@ -7444,11 +7444,18 @@ function statsBlock() {
   const { period, data: data2, error: error2 } = focus.stats;
   const tabs = [["week", "本周"], ["month", "本月"]].map(([value, label]) => `<button class="btn small${value === period ? " is-on" : ""}" type="button" data-action="focus-stats-period" data-period="${value}" aria-pressed="${value === period}">${label}</button>`).join("");
   const ready = data2 && data2.period === period;
-  const body4 = ready ? `<p class="focus-stats-sum">${period === "week" ? "本周" : "本月"}合计 <b>${e(formatDuration(data2.total_seconds))}</b></p>${bars(data2)}` : `<p class="muted focus-stats-sum${error2 ? "" : " hdy-wait"}">${error2 ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>`;
+  const body4 = ready ? `<p class="focus-stats-sum">${period === "week" ? "本周" : "本月"}合计 <b>${e(formatDuration(data2.total_seconds))}</b></p>${bars(data2)}` : `<p class="muted focus-stats-sum${error2 ? "" : " hdy-wait"}">${error2 ? "统计没读到，稍后再打开看看" : "正在读取…"}</p>
+<div class="focus-bars" aria-hidden="true"></div>`;
   return `<section class="focus-stats" aria-label="专注统计"><p class="focus-stats-label">今天合计</p>
 <p class="focus-stats-today" data-focus-today>${e(formatDuration(todayTotal()))}</p>
 <div class="focus-chips focus-stats-tabs" role="group" aria-label="统计范围">${tabs}</div>${body4}
 </section>`;
+}
+function paintFocusStats() {
+  const root2 = $("#focus-panel"), stats2 = root2?.querySelector(".focus-stats");
+  if (!stats2) return;
+  stats2.outerHTML = statsBlock();
+  applyBarHeights(root2);
 }
 function bars(data2) {
   const days2 = Array.isArray(data2.days) ? data2.days : [];
@@ -7475,9 +7482,10 @@ async function loadFocusStats() {
     stats2.data = { ...data2, period };
     stats2.error = false;
   } catch {
-    if (seq === stats2.seq) stats2.error = true;
+    if (seq !== stats2.seq) return;
+    stats2.error = true;
   }
-  paintFocusPanel();
+  paintFocusStats();
 }
 function openFocusFromRoute() {
   if (!state.focusPanelFromRoute) return;
@@ -7487,7 +7495,7 @@ function openFocusFromRoute() {
 function setFocusStatsPeriod(period) {
   if (period !== "week" && period !== "month") return;
   focus.stats.period = period;
-  paintFocusPanel();
+  paintFocusStats();
   return loadFocusStats();
 }
 function beijingTime(stamp4) {
