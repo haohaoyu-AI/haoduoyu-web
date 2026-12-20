@@ -11,7 +11,11 @@ async function snapshot({ids,scope,tables,create}) {
  str(0,'RIFF');v.setUint32(4,16036,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);
  v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,16000,true);
  for (let i=0;i<8000;i++) v.setInt16(44+i*2,3000*Math.sin(i*0.34),true);
- const blob=new Blob([wav],{type:'audio/wav'}),slice=(recordingId,seq,pick)=>({id:recordingId+':'+seq,recordingId,seq,owner,pick,blob,mode:'pick',localOnly:true,title:'合成片段'+recordingId.at(-1),startedAt:new Date().toISOString(),durationMs:1000,startMs:(seq-1)*1000});
+ const tone=(id,n)=>{
+  for(let i=0;i<8000;i++)v.setInt16(44+i*2,3000*Math.sin(i*(.21+.066*Number(id.at(-1))+.025*n)),true);
+  return new Blob([wav],{type:'audio/wav'});
+ };
+ const blob=new Blob([wav],{type:'audio/wav'}),slice=(recordingId,seq,pick)=>({id:recordingId+':'+seq,recordingId,seq,owner,pick,blob:tone(recordingId,seq),mode:'pick',localOnly:true,title:'合成片段'+recordingId.at(-1),startedAt:new Date().toISOString(),durationMs:1000,startMs:(seq-1)*1000});
  const group=(id,stage,extra)=>[slice(id,1,stage),slice(id,2,stage),{id:id+':finish',finish:true,recordingId:id,...extra}];
  const seed=[
  [...group(full,'ask',{guard212:{owner,stage:'hold',sizes:'16044,16044'}}),...group(compact,'ask',{owner:'!'+owner}),{...slice(other,1,'ask'),owner:JSON.stringify(['login','b'.repeat(64)])}],
@@ -120,8 +124,16 @@ async function snapshot({ids,scope,tables,create}) {
   console.log('214 after reconnect',JSON.stringify({visible,writes,events,scans:await page.evaluate(()=>window.scans)}));
   assert.deepEqual(visible,[]);assert.equal(await page.locator('.rl-notes-toggle').count(),0);assert.equal(await page.locator('.app-voice-retry:visible').count(),0);
   assert.deepEqual(events,[]);assert.deepEqual(writes,[]);assert.deepEqual(await page.evaluate(snapshot,inputs),initial);
+  await loaded(214);await pending();await list();
+  const prior=await page.evaluate(()=>window.scans);
+  await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/recordings'&&r.ok()),page.waitForFunction(before=>window.scans>before,prior),page.evaluate(()=>window.dispatchEvent(new Event('online')))]);
+  await page.waitForFunction(()=>navigator.onLine && document.visibilityState==='visible'&&!document.body.innerText.includes('离线，会自动重试'));
+  assert.equal(await page.locator('.rl-item, .rl-notes-toggle, .app-voice-retry:visible').count(),0);
+  assert.deepEqual(events,[]);assert.deepEqual(writes,[]);assert.deepEqual(await page.evaluate(snapshot,inputs),initial);
+  console.log('214 restarted online, no native receipt, no writes, all records and per-segment digests unchanged');
   await page.screenshot({path:'shots/214.png'});
   await update(restored);await loaded(215);await pending();
+  await page.locator('.app-voice-retry').waitFor();await page.screenshot({path:'shots/215-retry.png'});
   await page.locator('.app-voice-retry').click();
   await page.waitForFunction(()=>window.signals.some(([a])=>a==='retry'));
   assert.deepEqual(await page.evaluate(()=>window.signals),[['retry',native]]);
@@ -145,6 +157,7 @@ async function snapshot({ids,scope,tables,create}) {
    await card(id).locator('.rl-title').click();await page.locator('[data-rl-action=listen-local]').click();
    for(const seq of [1,2])await page.getByText('暂停回听 · 第 '+seq+' 段').waitFor();
    console.log('215 decoded segments 1,2 original ID',id);
+   await page.screenshot({path:'shots/215-listen-'+id.at(-1)+'.png'});
    await page.locator('.rl-back').click();
   }
   const web=ids[3];
