@@ -40,7 +40,7 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     if (path.startsWith('/api/')) {
       res.setHeader('Content-Type','application/json');
       if (req.method!=='GET' && /\/(speech|recordings|note-entries)(\/|$)/.test(path)) {
-        attempts.push(req.method+' '+path);
+        console.log('POST',path); attempts.push(req.method+' '+path);
         res.writeHead(503).end(JSON.stringify({error:{code:'NETWORK_UNAVAILABLE',message:'合成断网'}}));return;
       }
       res.end(JSON.stringify({data:response(path,req)}));return;
@@ -57,6 +57,13 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
   try {
     await context.addInitScript(()=>{
       if (location.search.includes("retained")) Object.defineProperty(navigator,"standalone",{value:true});
+      window.SpeechRecognition=class {
+        static async available(){return 'available'}
+        get processLocally(){return true}
+        set processLocally(value){}
+        start(){}
+        abort(){}
+      };
       navigator.mediaDevices.getUserMedia=async()=>{
         const ac=new AudioContext(), oscillator=ac.createOscillator(), out=ac.createMediaStreamDestination();
         oscillator.connect(out);oscillator.start();await ac.resume();return out.stream;
@@ -82,9 +89,6 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
       const active=await pins.match('/__haoduoyu_sw_internal__/active');
       return active && (await active.json()).version===version;
     },fixed.config.version);
-    // 旧标签页留在后台，持有 211 的连接，恢复时再处理联网事件。
-    const oldSession=await context.newCDPSession(old);
-    await oldSession.send('Page.setWebLifecycleState',{state:'frozen'});
     const page=await context.newPage();
     page.on('pageerror',e=>{errors.push(e.message);console.log(e.message)});
     page.on('console',msg=>{if(msg.type()==='warning'||msg.type()==='error')console.log(msg.text().slice(0,120))});
@@ -94,15 +98,11 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     assert.equal(await page.locator('meta[name=haoduoyu-shell-version]').getAttribute('content'),fixed.config.version);
     await page.waitForTimeout(900);
     await page.bringToFront();
+    await page.locator('.mobile-nav [data-nav=notes]').click();
+    await page.locator('#app-voice-button').waitFor();
+    await page.locator('.mobile-nav [data-nav=diary]').click();
     console.log('Start recording');
-    const inspectSession=await context.newCDPSession(page);
-    await inspectSession.send('Debugger.enable');
-    inspectSession.on('Debugger.paused', e=>{
-      console.log('paused stack',e.callFrames.slice(0,12).map(f=>f.functionName+' '+f.location.lineNumber));
-      void inspectSession.send('Debugger.resume');
-    });
-    const debugTimer=setInterval(()=>{void inspectSession.send('Debugger.pause').catch(()=>{});},2500);
-    try { await page.locator('.nav-record').click(); } finally { clearInterval(debugTimer); }
+    await page.locator('.nav-record').click();
     await page.locator('.rl-full').waitFor();
     await context.setOffline(true);await page.waitForTimeout(1800);
     console.log('Recording offline');
@@ -124,9 +124,10 @@ exports.checkOutbox = async (browser,shell,waitForWorker,mime) => {
     console.log('Offline before reconnect',before);
     assert.ok(before.some(row=>row.pick==='hold'&&row.size>0));
     assert.ok(before.some(row=>row.textOnly&&row.size>0));
-    await oldSession.send('Page.setWebLifecycleState',{state:'active'});
+    await old.evaluate(()=>window.addEventListener('online',()=>{window.onlineProbe=true}));
     await context.setOffline(false);
     await old.bringToFront();
+    await old.waitForFunction(()=>window.onlineProbe);
     await old.locator('.mobile-nav .library-link').evaluate(node=>node.click());
     await old.waitForTimeout(2500);
     assert.equal(await build(old),'211');
