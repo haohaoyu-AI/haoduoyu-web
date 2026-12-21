@@ -1081,3 +1081,65 @@ body:has(.rl-full) { overflow:hidden; }
   #phone-pause > strong { font-size:30px !important; }
   #phone-pause #phone-words { line-height:1.4 !important; }
 }
+
+/* 实时字幕只占中间六行。回看按钮预留位置，显隐时不推移控制区。 */
+#phone-pause .live-cap-stack, .rl-full .live-cap-stack {
+  display:flex; flex-direction:column; justify-content:center; align-items:stretch;
+  min-height:0; min-width:0; gap:6px;
+}
+.live-cap-stack.live-cap-hidden { visibility:hidden; }
+.live-cap-window {
+  flex:0 1 9.6em; min-height:0; margin:0; overflow:auto; overflow-x:hidden;
+  font-size:24px; line-height:1.6; overflow-wrap:anywhere; text-align:left;
+  overscroll-behavior:contain; overflow-anchor:none; touch-action:pan-y pinch-zoom;
+}
+#phone-pause .live-cap-window { white-space:pre-wrap; }
+#phone-pause .live-cap-window #phone-words:not([hidden]) { display:inline; }
+.rl-full-text .live-cap-window { font-size:clamp(24px,2.2vw,28px); }
+.rl-full-text .rl-cap-list p { display:inline; font:inherit; margin:0; overflow:visible; }
+.rl-full-text .rl-cap-list time { margin-inline-end:8px; line-height:1; }
+.rl-full-text .rl-cap-list .is-now p { font-weight:600; }
+.live-cap-stack .live-cap-latest {
+  flex:none; align-self:center; min-height:40px; padding:0 16px; cursor:pointer;
+  font:inherit; font-size:15px; font-weight:600; border-radius:22px;
+  border:1px solid var(--line,#8886); color:inherit; background:var(--surface,#fff);
+}
+.live-cap-stack .live-cap-latest[hidden] { display:block !important; visibility:hidden; pointer-events:none; }
+@media (orientation:landscape) and (max-height:480px) {
+  #phone-pause .live-cap-stack, .rl-full .live-cap-stack { gap:2px; }
+  .live-cap-stack .live-cap-latest { min-height:32px; }
+  .live-cap-window { flex-basis:8.4em; line-height:1.4; }
+  #rl-rec-layer .rl-full { gap:3px; padding-block:calc(4px + env(safe-area-inset-top)) calc(4px + env(safe-area-inset-bottom)); }
+  .rl-full .rl-full-text { padding:0; }
+  .rl-rec.rl-full .rl-wave { height:16px; }
+  .rl-rec.rl-full .rl-clock { font-size:28px; }
+}
+@media (max-height:700px) and (orientation:portrait) {
+  #rl-rec-layer .rl-full { padding-block:calc(6px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-bottom)); gap:4px; }
+  .rl-full .rl-full-text { padding-block:0; }
+  .rl-rec.rl-full .rl-wave { height:26px; }
+  .rl-rec.rl-full .rl-clock { font-size:32px; }
+}
+/* 在矮横屏上让计时、操作与字幕并排，仍由宿主控制全屏何时关闭。 */
+@media (orientation:landscape) and (max-height:540px) and (min-width:530px) {
+  #phone-pause[style*="display: flex"]:has(.live-cap-stack), #rl-rec-layer .rl-full {
+    display:grid !important; grid-template-columns:minmax(0,1fr) clamp(224px,36vw,320px);
+    grid-template-rows:auto 1fr auto auto auto auto; gap:4px 18px !important;
+    padding-inline:max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-right)) !important;
+  }
+  #phone-pause > header, .rl-full .rl-full-head { grid-column:1/-1; grid-row:1; }
+  #phone-pause > .live-cap-stack, .rl-full .live-cap-stack { grid-column:1; grid-row:2/-1; }
+  #phone-pause > :is(#phone-level,strong,span,div:last-child,[data-phone=retry-captions]),
+  .rl-full > :is(.rl-wave,.rl-clock,.rl-saved,.rl-full-btns,.rl-cap-alert) { grid-column:2; align-self:center; }
+  #phone-pause > div:last-child, .rl-full .rl-full-btns { grid-row:6; }
+  #phone-pause > span, .rl-full .rl-saved { grid-row:5; }
+  #phone-pause > strong, .rl-full .rl-clock { grid-row:4; }
+  #phone-pause #phone-level, .rl-full .rl-wave { grid-row:3; }
+  .rl-full .rl-cap-alert:not([hidden]) { grid-row:2; padding:4px; font-size:13px; }
+  .rl-full .rl-full-btns { margin-top:0; }
+  .rl-full .rl-full-btns .btn { padding-inline:6px; }
+  .rl-full .rl-full-btns .rl-round > span { width:54px; height:54px; }
+}
+@media (orientation:portrait) and (max-height:660px) {
+  .rl-full-text .live-cap-window { flex-basis:8em; }
+}

@@ -1,4 +1,5 @@
 // 录音库页面。开关关掉时不插入标签。开关打开时，随手记由服务端确认后写入。
+import { captionWindow, observePhoneCaptions } from './caption-scroll.mjs';
 import { lectureCommand, hasLectureBridge, guardPanelTap } from './native-lecture.mjs';
 import { RECORDING_PART_BYTES, SILENCE_RMS } from '../shared/recording-level.mjs';
 import { monitorRecording, recordingActivity, recordingLevel } from './recording-level.mjs';
@@ -1805,7 +1806,7 @@ function captionParagraphs(parts) {
     if (last && part.at - last.at < CAPTION_GAP_MS && [...last.text].length < 120) last.text += text;
     else out.push({ at: part.at, text });
   }
-  return out.slice(-40);
+  return out;
 }
 function paintCaptions(session) {
   if (session !== rec || session.mode !== 'pick') return;
@@ -1814,10 +1815,31 @@ function paintCaptions(session) {
   const status = box.querySelector('b'), list = box.querySelector('.rl-cap-list'), alert = layer.querySelector('.rl-cap-alert');
   status.textContent = session.pausedAt ? '已暂停' : session.captionStatus || '正在准备本机字幕…';
   const rows = captionParagraphs(session.captionParts || []);
-  const html = rows.map((row, i) => `<section class="rl-cap${i === rows.length - 1 && !session.captionDown ? ' is-now' : ''}">
-    <time>${esc(recClock(row.at).replace(/^00:/,''))}</time><p>${esc(row.text)}</p></section>`).join('')
-    || '<p class="rl-cap-empty">说话以后，文字会一段一段出现在这里。</p>';
-  if (list.innerHTML !== html) { list.innerHTML = html; list.scrollTop = list.scrollHeight; }
+  // Only the interim tail changes while reading earlier lines. Leave the rest
+  // of the DOM, including the user's scroll position, in place.
+  if (!session.captionView && list?.addEventListener) {
+    session.captionView = captionWindow(list,box.querySelector('.live-cap-latest'),session.captionPosition ??= {});
+  }
+  if (!rows.length) {
+    if (!list.firstChild) list.innerHTML = '<p class="rl-cap-empty">说话以后，文字会一段一段出现在这里。</p>';
+  } else {
+    list.querySelector('.rl-cap-empty')?.remove();
+    while (list.children.length > rows.length) list.lastChild.remove();
+    rows.forEach((row, i) => {
+      let item = list.children[i];
+      if (!item) {
+        item = document.createElement('section');
+        item.className = 'rl-cap';
+        item.append(document.createElement('time'), document.createElement('p'));
+        list.append(item);
+      }
+      const stamp = recClock(row.at).replace(/^00:/,'');
+      if (item.firstChild.textContent !== stamp) item.firstChild.textContent = stamp;
+      if (item.lastChild.textContent !== row.text) item.lastChild.textContent = row.text;
+      item.classList.toggle('is-now',i === rows.length - 1 && !session.captionDown);
+    });
+  }
+  session.captionView?.refresh();
   if (alert) alert.hidden = !session.captionDown || Boolean(session.pausedAt);
 }
 function stopCaptions(session) {
@@ -1880,7 +1902,7 @@ async function startCaptions(session) {
       session.captionTries = 0;
       session.captionDown = false;
       session.captionStatus = '实时字幕 · 本机识别';
-      session.captionParts = [...before, ...heard].slice(-400);
+      session.captionParts = [...before, ...heard];
       session.captionText = (prefix + heard.map(part => part.text).join('')).slice(-3000);
       paintCaptions(session);
     };
@@ -1901,6 +1923,17 @@ function retryCaptions() {
   session.captionStatus = '正在重新连接字幕…';
   paintCaptions(session);
   void startCaptions(session);
+}
+function collapseTakePanel(target) {
+  if (rec?.mode === 'pick' && document.querySelector('.nav-record,.sidebar-record')) {
+    rec.captionView?.disconnect();
+    rec.captionView = null;
+    document.getElementById('rl-rec-layer')?.remove();
+    (document.querySelector('.sidebar-record')?.offsetWidth ? document.querySelector('.sidebar-record') : document.querySelector('.nav-record'))?.focus();
+    return;
+  }
+  const collapsed = document.querySelector('#rl-rec-layer .rl-rec')?.classList.toggle('is-collapsed');
+  target.textContent = collapsed ? '展开' : '收起'; return;
 }
 function toggleCaptionText(target) {
   const session = rec, layer = document.getElementById('rl-rec-layer');
@@ -1957,7 +1990,10 @@ function fullScreenHtml(session, bars) {
         <button type="button" class="rl-full-name" data-rl-action="rec-rename" aria-label="改名字" title="改名字">${icon('pen', 15)}</button></h2>
       <button class="btn text rl-full-hide" type="button" data-rl-action="captions-toggle" aria-pressed="${hidden}">${hidden ? '显示文字' : '隐藏文字'}</button>
     </div>
-    <section class="rl-captions rl-full-text" aria-label="实时字幕"><b role="status"></b><div class="rl-cap-list" aria-live="polite"></div></section>
+    <section class="rl-captions rl-full-text live-cap-stack" aria-label="实时字幕">
+      <b role="status"></b>
+      <div class="rl-cap-list live-cap-window" tabindex="0" aria-live="polite"></div>
+      <button type="button" class="live-cap-latest" hidden>↓ 回到最新</button></section>
     <div class="rl-cap-alert" role="alert" hidden><span><b>${icon('alert', 16)}转写暂时中断</b><small>录音仍在继续，请保持页面打开。</small></span>
       <button class="btn" type="button" data-rl-action="captions-retry">重试转写</button></div>
     <div class="rl-wave">${bars}</div>
@@ -1980,6 +2016,8 @@ function paintOverlay() {
   }
   const bars = WAVE.map(height => `<i data-rl-h="${height}"></i>`).join('');
   if (rec.mode === 'pick') {
+    rec.captionView?.disconnect();
+    rec.captionView = null;
     layer.innerHTML = fullScreenHtml(rec, bars);
     paintCaptions(rec);
     paintClock();
@@ -2152,6 +2190,8 @@ async function completeRecording(session, failed) {
   session.stream?.getTracks?.().forEach(track => track.stop());
   session.watch?.stop();
   void session.wake?.release?.()?.catch?.(() => {}); // 锁已经没了也不要紧
+  session.captionView?.disconnect();
+  session.captionView = null;
   document.getElementById('rl-rec-layer')?.remove();
   rec = null;
   if (session.mode === 'pick' && !session.leaving) paintNavClock(null);
@@ -3232,15 +3272,7 @@ function onClick(event) {
   if (action === 'discard') { void discardRecording(); return; }
   if (action === 'pause') { void togglePause(); return; }
   if (action === 'stop') { void stopRecording(); return; }
-  if (action === 'collapse') {
-    if (rec?.mode === 'pick' && document.querySelector('.nav-record,.sidebar-record')) {
-      document.getElementById('rl-rec-layer')?.remove();
-      (document.querySelector('.sidebar-record')?.offsetWidth ? document.querySelector('.sidebar-record') : document.querySelector('.nav-record'))?.focus();
-      return;
-    }
-    const collapsed = document.querySelector('#rl-rec-layer .rl-rec')?.classList.toggle('is-collapsed');
-    target.textContent = collapsed ? '展开' : '收起'; return;
-  }
+  if (action === 'collapse') { collapseTakePanel(target); return; }
   if (action === 'open') { void openItem(target.dataset.id); return; }
   if (action === 'back') { clearSelection(); paintList(); return; }
   if (action === 'tab') { ui.tab = target.dataset.tab === 'text' ? 'text' : 'ai'; paneKey = ''; paintPane(); return; }
@@ -3423,6 +3455,7 @@ export function install() {
   if (installed || typeof document === 'undefined') return;
   installed = true;
   if (hasLectureBridge()) {
+    observePhoneCaptions();
     window.__haoduoyuLecture = receiveLecture;
     window.addEventListener('haoduoyu:lecture-reset', () => {
       clearTimeout(phoneTimer);
