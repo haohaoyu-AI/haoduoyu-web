@@ -20170,6 +20170,8 @@ function failHtml(detail) {
     <p class="rl-note">${tries > 1 ? "已经试过 " + tries + " 次。" : ""}${onDevice(detail) ? "不想要了可以从本机移除，移除后找不回。" : "不想要了可以直接删除，30 天内还能在「最近删除」里找回。"}</p>`;
 }
 function tabsHtml(detail) {
+  if (detail.status === "transcribing" && !detail.transcript && !detail.readOnly)
+    return '<p class="rl-note">原声已保存，后台正在转文字。可以先离开，稍后再打开查看。</p>';
   const organized = detail.organized;
   const hint2 = canPlay(detail) && !detail.unknownTiming && (!detail.driveAudio || detail.segments.some((seg) => Number.isFinite(seg.sourceStart))) ? detail.readOnly ? "点文字里的时间，从那里开始听" : "时间是估算的，点带链接的时间回听" : "";
   const ai2 = detail.readOnly ? detail.markdown ? `<div class="rl-transcript rl-markdown">${timeLinks(archiveMarkdown(detail.markdown), detail)}</div>` : '<p class="rl-note">这条没有整理稿。</p>' : organized ? `<div class="rl-sec"><h3>一句话</h3><p class="rl-one">${esc(organized.one_line || "")}</p></div>
@@ -20390,6 +20392,7 @@ function beginDetailRequest(id2) {
 }
 function displayDetail(detail) {
   if (ui.detail && ui.detail !== detail) stopPlayer();
+  if (detail.mode === "long" && detail.transcript && !detail.organized && !detail.markdown) ui.tab = "text";
   ui.detail = detail;
   paneKey = "";
   if (detail.audio_store === "drive" && state.diaryPage) {
@@ -20467,7 +20470,7 @@ async function retryItem(id2) {
       ui.detail = saved;
       paneKey = "";
     }
-    toast2(saved.status === "failed" ? saved.error || "还是没转成文字" : "转好了", saved.status === "failed");
+    toast2(saved.status === "failed" ? saved.error || "还是没转成文字" : saved.status === "transcribing" ? "正在后台转文字" : "转好了", saved.status === "failed");
     await refresh(false);
     if (ui.selected === id2) paintPane();
   } catch (error2) {

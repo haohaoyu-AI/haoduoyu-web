@@ -1,3 +1,4 @@
+import {QUEUED,queuedLong,completeLong} from './long-transcription.mjs';
 import {museGrant} from './muse.mjs';
 import {diaryOwner,loginRequired} from './site-login.mjs';
 // 录音库。开关 RECORDING_LIBRARY=1 才挂上这些接口（/recordings/enabled 除外）。
@@ -56,7 +57,7 @@ export function recordingStatusLabel(row,segmentCount=0) {
   if(row.deleted_at)return '在最近删除里，30 天内能找回';
   if(row.status==='recording')return '正在录';
   if(row.status==='organizing')return '正在整理';
-  if(row.status==='transcribing')return '正在转文字';
+  if(row.status==='transcribing')return row.error===QUEUED?QUEUED:'正在转文字';
   if(row.status==='failed'&&[FREE_WAIT,LECTURE_TRANSCRIBE_RETRY,LECTURE_SUMMARY_RETRY].includes(row.error))return row.error;
   if(row.status==='failed'&&[NO_SPEECH,SPARSE,PARTIAL,SAVE_NOTE].includes(row.error))return row.error;
   if(row.status==='failed')return row.audio_bytes>0||row.audio_store==='buffer'||row.audio_store==='drive'?'没转成文字，音频已存好':'还没传上去';
@@ -66,7 +67,7 @@ export function recordingStatusLabel(row,segmentCount=0) {
     return '已存好，之后整理进 '+day+' 日记';
   }
   if(row.mode==='long'&&(row.status==='transcribing'||row.status==='recording'))return '正在转文字';
-  if(row.mode==='long'&&row.status==='done')return 'AI 整理好了';
+  if(row.mode==='long'&&row.status==='done')return row.organized===null&&row.source!=='desktop'?'已转成文字':'AI 整理好了';
   return row.status==='done'?'已完成':'';
 }
 function text(value,max,empty) {
@@ -177,11 +178,18 @@ async function recordingFolders(db,request,owner,rows,env) {
   try{return await visibleRecordingFolders(storeFor(db),owner,rows,env);}
   catch{return undefined;}
 }
+// Android 5.3.6 的上传器只接受 done/failed 才能停止补传。done 只表示网站接收完原声，
+// 列表和普通详情仍显示后台转写，未获得 Drive 回执前不改变归档状态。
+function uploadReceipt(request,item) {
+  if(request?.headers.get('x-recording-client')==='android-v1'&&item.status==='transcribing'&&item.error===QUEUED)
+    return {...item,status:'done',transcription_status:'transcribing',error:''};
+  return item;
+}
 async function linkedDetail(db,request,owner,env,{row,segments}) {
   const item=view(row,segments,true,await recordingFolders(db,request,owner,[row],env));
   // 日记录音整理好的小标题和要点（按现在的原文对上的才带）。这一查失败也只是少了整理版，原文照给。
   const voice=await recordingVoiceSummary(db,row).catch(()=>null);
-  return json(voice?{...item,voice_summary:voice}:item);
+  return json(uploadReceipt(request,voice?{...item,voice_summary:voice}:item));
 }
 async function load(db,owner,id,seq) {
   const [recording,segments]=await db.batch([
@@ -411,6 +419,13 @@ async function retranscribe(db,env,owner,row,seg,type,options) {
 }
 // 所有上传、补传和重试都先占住分段。Google 已有原话或明确判空时不用再转。
 async function settleSegment(db,env,owner,row,seg,bytes,type,{manual=false,googleEmpty=false,silent=false,activity=null}={}) {
+  // 登录站长录音只交给私有转写机。上传成功后保留分段，收尾前不对外派发。
+  if(row.mode==='long'&&loginRequired(env)&&!seg.transcript) {
+    const result=await db.prepare(`UPDATE matrix_recording_segments SET status='done',error=?,updated_at=?
+      WHERE recording_id=? AND seq=? AND status='transcribing' AND attempts=? AND coalesce(transcript,'')=''`)
+      .bind(QUEUED,Date.now(),row.id,seg.seq,seg.claimedAttempts).run();
+    return result.meta.changes?{status:'done',error:QUEUED,transcript:null}:null;
+  }
   let transcript='',model=null,error=null,endMs=null;
   try {
     if(typeof bytes==='function')bytes=await bytes();
@@ -540,9 +555,9 @@ async function finishRecording(db,request,env,origin,owner,loaded) {
   }
   return summarizeSegments(db,request,env,origin,owner,row,true,{segments});
 }
-function finishReceipt({row,segments},detail) {
-  if(detail)return json(view(row,segments,true));
-  return json({id:row.id,status:row.status,status_label:recordingStatusLabel(row,segments.length),error:row.error||''});
+function finishReceipt({row,segments},detail,request) {
+  if(detail)return json(uploadReceipt(request,view(row,segments,true)));
+  return json(uploadReceipt(request,{id:row.id,status:row.status,status_label:recordingStatusLabel(row,segments.length),error:row.error||''}));
 }
 async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm=false,segments}={}) {
   if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
@@ -551,6 +566,16 @@ async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm
   const heard=segments.reduce((max,seg)=>Math.max(max,seg.start_ms+seg.duration_ms),row.duration_ms||0);
   if(row.lecture)checkLectureFiles(row,segments,row.final_count);
   if(heard>(row.lecture?LECTURE_MS:LIMITS[row.mode]))throw fail(400,'TOO_LONG','这段录音超过了这个模式的时长');
+  if(finish&&loginRequired(env)&&row.mode==='long'&&!row.transcript&&segments.length&&
+      segments.every(s=>!s.transcript&&(s.status==='done'&&s.error===QUEUED||s.status==='failed'&&s.error===FREE_WAIT))) {
+    if(row.error!==QUEUED)await writeRow(db,request,env,origin,store=>{
+      store.queue(`UPDATE matrix_recordings SET status='transcribing',error=?,duration_ms=?,updated_at=?
+        WHERE id=? AND user_id=? AND deleted_at IS NULL AND status NOT IN ('done','organizing')
+        AND coalesce(transcript,'')='' AND audio_store='buffer'`,QUEUED,heard,Date.now(),row.id,owner);
+      store.expectChange();
+    });
+    return load(db,owner,row.id);
+  }
   const transcript=segments.filter(seg=>seg.status==='done').map(seg=>seg.transcript).filter(Boolean).join('\n')||(confirm?row.transcript||'':'');
   const pending=segments.some(seg=>['recording','transcribing'].includes(seg.status));
   const failed=segments.find(seg=>seg.status==='failed');
@@ -657,6 +682,20 @@ async function retryRecording(db,request,env,origin,owner,row,{one=false,seq=nul
     segments=await segmentsOf(db,row.id);
   }
   // 整理重试无需再次识别课间静音。保留指定分段和整课无字时的手动重转。
+  if(row.mode==='long'&&loginRequired(env)) {
+    if(row.error===QUEUED)return load(db,owner,row.id);
+    if(!one&&row.error===NO_SPEECH&&!row.transcript&&segments.length&&
+        segments.every(s=>s.model==='sensevoice-local'&&s.status==='done'&&!s.transcript)) {
+      await writeRow(db,request,env,origin,store=>{
+        store.queue(`UPDATE matrix_recordings SET status='transcribing',error=?,updated_at=?,version=version+1
+          WHERE id=? AND user_id=? AND version=? AND deleted_at IS NULL AND status='failed' AND error=?
+          AND coalesce(transcript,'')='' AND audio_store='buffer'`,QUEUED,Date.now(),row.id,owner,row.version,NO_SPEECH);
+        store.expectChange();
+        store.queue("UPDATE matrix_recording_segments SET error=? WHERE recording_id=? AND model='sensevoice-local' AND coalesce(transcript,'')=''",QUEUED,row.id);
+      });
+      return load(db,owner,row.id);
+    }
+  }
   const retrySilence=row.mode==='note'||row.lecture&&(seq!==null||row.error===NO_SPEECH&&!row.transcript);
   // 一次请求最多重转一段。网页逐段推进，补传和打开列表不会消耗已完成段的次数。
   const seg=segments.find(item=>(seq===null||item.seq===seq)&&(item.status==='failed'||
@@ -1056,6 +1095,16 @@ async function confirmArchived(db,env,owner,row,body) {
 }
 async function handleSync(db,request,route,env,origin) {
   const owner=dailyNotesOwner(env);
+  const queue=route==='/recording-sync/long-queue'&&request.method==='GET';
+  const result=request.method==='POST'&&/^\/recording-sync\/([0-9a-f-]{36})\/long-result$/.exec(route);
+  if(queue||result) {
+    if(!loginRequired(env))throw fail(404,'NOT_FOUND','未开放');
+    const raw=result?await readBytes(request,450000):null;
+    await verifySync(db,request,env,origin,route,{post:Boolean(result),raw});
+    await diaryOwner(db,env);
+    await ensureRecordingSchema(db);
+    return json(queue?await queuedLong(db,owner):await completeLong(db,owner,result[1],raw));
+  }
   const pending=route==='/recording-sync/pending'&&request.method==='GET';
   const diary=/^\/recording-sync\/diary\/(\d{4}-\d{2}-\d{2})$/.exec(route);
   const syncAudio=/^\/recording-sync\/([0-9a-f-]{36})\/segments\/(\d+)\/audio$/i.exec(route);
@@ -1145,12 +1194,12 @@ export async function handleRecordings(db,request,route,env,origin) {
   if(action?.[2]==='finish'&&request.method==='POST') {
     const saved=await finishRecording(db,request,env,origin,owner,loaded);
     const detail=!['return=minimal','respond-async'].includes(request.headers.get('prefer'));
-    return finishReceipt(saved,detail);
+    return finishReceipt(saved,detail,request);
   }
   if(action?.[2]==='retry'&&request.method==='POST') {
     if(loaded.row.status==='done')return json(view(loaded.row,loaded.segments,true));
     const saved=await retryRecording(db,request,env,origin,owner,loaded.row,{seq:action[3]?Number(action[3]):null,segments:loaded.segments});
-    return json(view(saved.row,saved.segments,true));
+    return json(uploadReceipt(request,view(saved.row,saved.segments,true)));
   }
   if(action?.[2]==='confirm'&&request.method==='POST') {
     const {row}=loaded;
