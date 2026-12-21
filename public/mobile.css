@@ -1075,3 +1075,9 @@ body:has(.rl-full) { overflow:hidden; }
 .rl-full .rl-cap-list .is-now time { color:#c65726; }
 .rl-full-fold svg { transform:rotate(90deg); }
 .rl-full .rl-saved:not(.is-warn) small { text-align:center; }
+/* 小屏横放时给字幕留出多行，顶部仍由安卓按存储告警高度动态留白。 */
+@media (orientation:landscape) and (max-height:480px) {
+  #phone-pause { gap:3px !important; padding-bottom:calc(6px + env(safe-area-inset-bottom)) !important; overflow:auto; }
+  #phone-pause > strong { font-size:30px !important; }
+  #phone-pause #phone-words { line-height:1.4 !important; }
+}
