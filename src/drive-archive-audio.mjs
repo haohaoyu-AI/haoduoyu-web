@@ -1,4 +1,4 @@
-import {fail} from './security.mjs';
+import {digest,fail} from './security.mjs';
 import {audioName,driveId,roots,recordingFolder} from '../shared/drive-archive.mjs';
 
 // 一次最多给 512 KB，24 kbps 的录音约 3 分钟。播放器会接着要下一块，每一块都重新核对许可，撤下后就要不到了。
@@ -175,6 +175,30 @@ export async function playArchiveAudio(request,env,row,file,send=fetch) {
   } finally {stop.abort();}
 }
 
+// 固定两个已核实的 Drive 身份（同步和回听），不公开账号或原始权限编号。
+// 身份由 Google 返回的 permission.id 决定，不信任显示名、邮箱前缀或调用方参数。
+const uploadReaders=new Set([
+  '03ff67cfd1eab0b475405caf820d05f153ae868c96783a4282ae9a0c9ca27ab3',
+  '87affca56eb2273237481146713e8368f0067f20bcb7d6970e56388a6689b96c',
+]);
+
+export function uploadOwner(page,readers=uploadReaders){
+  const permissions=page?.permissions;
+  if(page?.nextPageToken||!Array.isArray(permissions)||permissions.length>3)throw missing();
+  let owner;
+  const seen=new Set();
+  for(const p of permissions){
+    if(p?.type!=='user'||typeof p.id!=='string'||!p.id||seen.has(p.id)||
+       p.deleted||p.pendingOwner||p.expirationTime)throw missing();
+    seen.add(p.id);
+    const trusted=readers.has(digest('diary-upload-reader:'+p.id));
+    if(p.role==='owner'&&!owner&&!trusted)owner=p.id;
+    else if(p.role!=='reader'||!trusted)throw missing();
+  }
+  if(!owner)throw missing();
+  return owner;
+}
+
 // 绑定时从配置的根向下走。客户端只能确认最后的目录编号，不能指定查询目标或 URL。
 // 同名、分页、快捷方式和额外文件均留给人工核对。只看元数据，播放时另行逐块复核。
 export async function verifyDiaryUpload(env,path,folderId,expected,send=fetch) {
@@ -186,16 +210,9 @@ export async function verifyDiaryUpload(env,path,folderId,expected,send=fetch) {
     if(!response.ok)throw unavailable();
     return response.json();
   };
-  // 所有者必须和受保护配置的根相同；只允许该所有者和原只读服务账号。
-  // permissions 在只读身份的文件元数据中可能缺失，改查权限列表。列表不完整就停。
-  const acl=async id=>{
-    const page=await ask(fileUrl(id)+'/permissions?pageSize=100&fields=nextPageToken,permissions(id,type,role,emailAddress,deleted,pendingOwner,expirationTime)');
-    const permissions=page.permissions;
-    if(page.nextPageToken||!Array.isArray(permissions)||permissions.filter(p=>p.role==='owner').length!==1||
-      permissions.some(p=>p.type!=='user'||!p.id||p.deleted||p.pendingOwner||p.expirationTime||
-        p.role!=='owner'&&(p.role!=='reader'||config.type!=='service_account'||p.emailAddress!==config.client_email)))throw missing();
-    return permissions.find(p=>p.role==='owner').id;
-  };
+  // 对根、各级目录和每个文件使用相同规则。只读身份必须能列出完整权限。
+  const fields='nextPageToken,permissions(id,type,role,deleted,pendingOwner,expirationTime)';
+  const acl=async id=>uploadOwner(await ask(fileUrl(id)+'/permissions?pageSize=100&fields='+fields));
   if(expected.length>25)throw unavailable();
   const root=await ask(fileUrl(config.haoduoyu)+'?fields=name,mimeType,trashed');
   const owner=await acl(config.haoduoyu);
