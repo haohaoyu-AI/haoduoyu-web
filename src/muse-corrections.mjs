@@ -41,9 +41,9 @@ export async function queueCorrection(store,env,grant,body,fileId) {
     store.queue(`INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)
       ON CONFLICT(actor,key) DO UPDATE SET request_hash=excluded.request_hash,response_json=excluded.response_json,
       created_at=excluded.created_at`,actor,key(id),save_id,receipt,now());
-    const changed=[id];
-    await reconcileBodies(store,grant.userId,[{...row,date,title}],changed);
-    await touchCatalog(store,changed);
+    const touched=[id];
+    await reconcileBodies(store,grant.userId,[{...row,date,title}],touched);
+    await touchCatalog(store,touched);
     return {actor:diaryActor(grant)};
 }
 
