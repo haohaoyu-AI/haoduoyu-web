@@ -817,3 +817,95 @@ test('日记原声：旧连接逐段备份，新连接核对私人目录，站�
   assert.equal((await get(driveTicket)).status,401);
   assert.equal((await app.tool(old.token,'read_diary_audio',base)).storage,'drive');
 });
+
+test('整篇日记只补空日，三代连接共用读写版本，列表详情、重放、并发与撤销',async t=>{
+  const app=await setup(t),today=beijingDay(Date.now()),date=shift(today,-1);
+  const key=await app.connect('合成站主'),old=await oldKey(app),first=await oldKey(app,['mcp']);
+  const read=()=>app.tool(key.token,'read_diary_day',{date});
+  const post=body=>api(app,old,'POST','/assistant/diary-body',body);
+  assert.equal((await api(app,first,'GET','/assistant/me')).diary_body.mode,'create_only');
+  const empty=await read();
+  assert.equal(empty.days?.[0].body_state,'empty',empty.error);
+  const body={date,source_id:'fake-drive-id',save_id:randomUUID(),text:'第一段。\n\n第二段。',body_version:empty.days[0].body_version};
+  assert.ok((await post({...body,body_version:undefined})).error);
+  assert.ok((await post({...body,date:shift(today,1)})).error);
+  assert.ok((await post({...body,title:'越权'})).error);
+  assert.equal((await app.call('/api/v1/assistant/diary-body',{method:'POST',body})).status,401);
+  assert.equal((await app.tool(key.token,'set_diary_title',{date,title:'保留标题',version:0})).title,'保留标题');
+  assert.match((await post(body)).error,/变化/);
+  body.body_version=(await read()).days[0].body_version;
+  const other={...body,save_id:randomUUID(),text:'另一篇'};
+  const results=await Promise.all([post(body),app.tool(first.token,'add_diary_body',other)]);
+  assert.equal(results.filter(row=>row.error).length,1,JSON.stringify(results));
+  const saved=results[0].error?other:body;
+  assert.equal((await app.tool(key.token,'add_diary_body',saved)).replayed,true);
+  assert.match((await post({...saved,text:'改动'})).error,/编号/);
+  const day=await read();
+  assert.equal(day.days[0].day_title,'保留标题');
+  assert.equal(day.items[0].text,saved.text);
+  assert.equal(day.items[0].verified,false);
+  assert.match((await post({...saved,save_id:randomUUID(),body_version:day.days[0].body_version})).error,/已有/);
+  assert.equal((await app.tool(key.token,'read_diary_week',{from:date,to:date})).items[0].text,saved.text);
+  assert.equal((await app.tool(key.token,'list_diary_week',{from:date,to:date})).days[0].diaries[0].source,'assistant');
+  const site=async path=>app.call('/api/v1/drive-archive/diaries'+path,{cookie:app.cookie});
+  for(const path of ['/catalog','?date='+date,'/texts?ids='+day.items[0].id,'/'+day.items[0].id]) {
+    const response=await site(path);
+    assert.equal(response.status,200,response.text);
+    assert.ok(response.text.includes(day.items[0].id),response.text);
+  }
+  assert.ok((await api(app,key,'POST','/assistant/withdraw-body',saved)).error);
+  await app.db.prepare('UPDATE matrix_api_keys SET revoked_at=? WHERE id=?').bind(new Date().toISOString(),old.id).run();
+  assert.equal((await app.rpc(old.token,'tools/call',{name:'add_diary_body',arguments:saved})).status,401);
+});
+
+test('整篇日记与 Drive 先后到达、来源改期、内容冲突、补记、独立凭证和私人备份恢复',async t=>{
+  const app=await setup(t),key=await oldKey(app),today=beijingDay(Date.now()),route='/assistant/diary-body';
+  const read=date=>app.tool(key.token,'read_diary_day',{date});
+  const post=body=>api(app,key,'POST',route,body);
+  const draft=async(date,id)=>({date,source_id:id,text:'完整的合成正文',save_id:randomUUID(),body_version:(await read(date)).days[0].body_version});
+  const sync=async({date,source_id:id,text:body},title='合成日记')=>{
+    const item={id,date,body,title,weekday:null,score:7,kind:'diary',source:'obsidian',previous:null,
+      drive_path:'Obsidian知识库/日记/'+date+' 合成.md',fingerprint:digest(body)};
+    const response=await app.call('/api/v1/drive-archive/sync/v2',{method:'POST',token:app.env.DRIVE_ARCHIVE_SYNC_TOKEN,
+      headers:{'X-Archive-Audio-Version':'2'},body:{items:[item]}});
+    assert.equal(response.status,200,response.text);
+  };
+  const first=await draft(today,'first');
+  for(const expires of [0,Date.now()-10000]) {
+    const service='hdys_'+randomBytes(32).toString('hex');
+    await app.db.prepare('INSERT INTO matrix_api_keys(id,name,token_hash,account_ids_json,permissions_json,created_at) VALUES(?,?,?,?,?,?)')
+      .bind(randomUUID(),'合成服务',digest(service),'[]',JSON.stringify(['service:assistant:'+app.owner+':'+expires+':-']),new Date().toISOString()).run();
+    assert.ok([401,403].includes((await app.call('/api/v1'+route,{method:'POST',token:service,body:first})).status));
+  }
+  assert.ok((await api(app,await oldKey(app,['mcp','owner:'+randomUUID()]),'POST',route,first)).error);
+  await sync(first);
+  assert.match((await post(first)).error,/变化/);
+  assert.match((await post(await draft(today,'other'))).error,/已有/);
+  assert.match((await post(await draft(shift(today,-1),'first'))).error,/来源/);
+  for(const [i,expected] of ['matched','conflict','conflict','conflict'].entries()) {
+    const date=shift(today,-i-2),body=await draft(date,'file'+i);
+    assert.equal((await post(body)).save_id,body.save_id);
+    assert.match((await post(await draft(shift(today,-1),body.source_id))).error,/来源/);
+    const original={...body,...[{}, {text:'内容不同'}, {source_id:'another'}, {date:shift(today,-9)}][i]};
+    await sync(original);
+    await sync(original);
+    const after=await read(date);
+    assert.equal(after.days[0].body_state,expected);
+    assert.equal(after.items.length,i===3?0:1);
+    assert.equal((await read(original.date)).items[0].text,original.text);
+    assert.equal((await post(body)).replayed,true);
+  }
+  const day=shift(today,-10);
+  await sync({source_id:'addition',date:day,text:'手写补记'},'补记 合成');
+  const saved=await draft(day,'independent');
+  assert.equal((await post(saved)).save_id,saved.save_id);
+  assert.equal((await read(day)).items.length,2);
+  const target=await fixture(t,{bootstrap:false});
+  const backup=await app.call('/api/v1/backup',{cookie:app.cookie});
+  await restoreIntoEmptyDatabase(target.db,backup.data,{allowEmptyRestore:true});
+  const settings={...app.env,DB:target.db};
+  const login=await app.call('/api/v1/auth/login',{method:'POST',headers:{Origin:app.origin},body:{username:USERNAME,password:PASSWORD},settings});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const restored=await app.call('/api/v1/drive-archive/diaries/local_'+saved.save_id,{settings,cookie});
+  assert.equal(restored.data?.body,saved.text,restored.text);
+});

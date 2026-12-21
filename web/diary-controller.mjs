@@ -1,5 +1,5 @@
 import {calendarGrid} from './diary-calendar.mjs';
-import {api} from './core/api.mjs';
+import {api,apiNetwork} from './core/api.mjs';
 import {$, e, icon} from './core/dom.mjs';
 import {dailyNotesToday,validDailyNotesDate} from './core/daily-notes-state.mjs';
 import {runtime,state} from './core/state.mjs';
@@ -937,6 +937,15 @@ async function diaryAction(view,target,event) {
     $('.dj-tools', view.root).hidden = true;
     if (view.mode === 'search') return showList(view,null,{restore:true});
     view.root.dataset.mode = view.mode;
+    return;
+  }
+  if (dj === 'withdraw-body') {
+    if (!sameOwner(view) || date !== view.date || !confirm('撤回这一天的助理副本？原提交保留，Drive 原件不会改动。')) return;
+    try {
+      await apiNetwork('/assistant/withdraw-body',{method:'POST',body:{date,save_id:id},headers:{'X-Diary-Owner':state.me.recordingScope}});
+      await checkBook({force:true});
+      if (active(view)) location.reload();
+    } catch (error) {toast(error.message);}
     return;
   }
   if (dj === 'seg') return segmentMenu(view, Number(target.dataset.seg));

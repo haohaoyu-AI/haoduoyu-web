@@ -1,3 +1,4 @@
+import {reconcileBodies} from './diary-body.mjs';
 import {diaryActor} from './muse.mjs';
 import {fail,now} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
@@ -9,7 +10,7 @@ const key=id=>'muse-index:'+id;
 const scope=owner=>'diary-input:'+owner;
 const changed=()=>fail(409,'DIARY_CHANGED','原篇已变化，请回读再核对。若已生成 Drive 更正文件，请保留核对');
 async function original(store,env,id) {
-  const row=await store.get('SELECT id,date,title,fingerprint FROM matrix_drive_archive WHERE '+visibleDiary(env)+' AND id=?',id);
+  const row=await store.get('SELECT id,date,title,fingerprint,body FROM matrix_drive_archive WHERE '+visibleDiary(env)+' AND id=?',id);
   if(!row)throw fail(404,'NOT_FOUND','原篇不可用');
   return row;
 }
@@ -40,7 +41,9 @@ export async function queueCorrection(store,env,grant,body,fileId) {
     store.queue(`INSERT INTO idempotency(actor,key,request_hash,response_json,status,created_at) VALUES(?,?,?,?,200,?)
       ON CONFLICT(actor,key) DO UPDATE SET request_hash=excluded.request_hash,response_json=excluded.response_json,
       created_at=excluded.created_at`,actor,key(id),save_id,receipt,now());
-    await touchCatalog(store,[id]);
+    const changed=[id];
+    await reconcileBodies(store,grant.userId,[{...row,date,title}],changed);
+    await touchCatalog(store,changed);
     return {actor:diaryActor(grant)};
 }
 

@@ -1,3 +1,4 @@
+import {diaryReader,reconcileBodies} from './diary-body.mjs';
 import {applyDiaryIndex} from './muse-corrections.mjs';
 import {bodyFor,equalSecret,fail,digest} from './security.mjs';
 import {mutate,storeFor} from './storage.mjs';
@@ -242,7 +243,7 @@ async function sync(db,request,token,params,includeReflections,env) {
       return !(row?.visibility==='public'&&row.fingerprint===item.fingerprint);
     }),current);
     const corrections=await applyDiaryIndex(store,env.DAILY_NOTES_OWNER_ID,entries);
-    const diaryChanged=[];
+    const diaryChanged=[],incoming=[];
     let written=0;
     for(const item of items) {
       const row=current.get(item.id),before=row?.fingerprint??null;
@@ -268,9 +269,11 @@ async function sync(db,request,token,params,includeReflections,env) {
         item.fingerprint);
       if(diary) {
         diaryChanged.push(item.id);
+        incoming.push({...item,date:correction?.date??item.date,title:correction?.title??item.title});
       }
       written++;
     }
+    await reconcileBodies(store,env.DAILY_NOTES_OWNER_ID,incoming,diaryChanged);
     if(diaryChanged.length)await touchCatalog(store,diaryChanged);
     return {written,replayed:written===0};
   });
@@ -452,7 +455,7 @@ export async function handleDriveArchive(db,request,route,env) {
   const match=/^\/drive-archive\/(diaries|recordings)(?:\/([\w-]+)(?:\/audio\/([a-f0-9-]{36}))?)?$/.exec(route);
   if(!match||request.method!=='GET')notFound();
   const [,collection,id,part]=match,kind=collection==='diaries'?'diary':'recording';
-  const store=storeFor(db);
+  const store=kind==='diary'&&env.DAILY_NOTES_OWNER_ID?diaryReader(storeFor(db),env.DAILY_NOTES_OWNER_ID):storeFor(db);
   // 在下一轮全量核对前，网站关掉开关也要立即停止展示。
   const access=recordingVisible('matrix_drive_archive',env);
   const visible=kind==='recording'?"visibility='public' AND "+access.where:

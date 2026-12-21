@@ -31,7 +31,7 @@ const life=new Map([
   ['GET',['assistant/me','assistant/week','assistant/days','assistant/heart-dialogue','assistant/weekly','assistant/voice-summaries',
     'diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','diary-inputs/[0-9]{4}-[0-9]{2}-[0-9]{2}','daily-scores',
     'drive-archive/diaries(?:/[A-Za-z0-9_-]+)?','drive-archive/recordings(?:/[A-Za-z0-9_-]+)?','recordings(?:/:id)?','ai-reports'].map(path)],
-  ['POST',['recordings/:id/restore','assistant/heart-dialogue','assistant/weekly','assistant/recording-date','assistant/voice-summaries','assistant/diary-additions','assistant/diary-delivery','note-entries/:id/move'].map(path)],
+  ['POST',['recordings/:id/restore','assistant/diary-body','assistant/heart-dialogue','assistant/weekly','assistant/recording-date','assistant/voice-summaries','assistant/diary-additions','assistant/diary-delivery','note-entries/:id/move'].map(path)],
   ['PUT',['diary-titles/[0-9]{4}-[0-9]{2}-[0-9]{2}','ai-reports/:id'].map(path)],
   ['PATCH',['recordings/:id','ai-reports/:id'].map(path)],
   ['DELETE',['recordings/:id','ai-reports/:id',review+'/:id','review/playbooks/:id',
