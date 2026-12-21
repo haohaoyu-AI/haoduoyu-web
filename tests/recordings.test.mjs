@@ -1569,3 +1569,77 @@ test('暂停多次仍核对全课时长与顺序，保留旧客户端上限',asy
     assert.throws(()=>checkLectureFiles(row,files,n));
   }
 });
+
+test('登录站长录音收尾后才进入私有队列，回执验签、版本及每段摘要，旧稿不可覆盖',async t=>{
+  const {owner,env,ai,call}=await lectureFixture(t);
+  Object.assign(env,{LOGIN_REQUIRED:'1',MEMOS_OWNER_ID:owner,PUBLIC_BUSINESS_USER_ID:owner});
+  const queue='/recording-sync/long-queue';
+  assert.equal((await call(queue,'GET',undefined,{signature:'bad'})).status,401);
+  for(const native of [true,false]) {
+    const id=randomUUID(),base='/recordings/'+id,path='/recording-sync/'+id+'/long-result';
+    const create=await call('/recordings','POST',JSON.stringify({id,mode:'long',source:native?'app':'web',
+      ...(native?{native_lecture:true}:{}),started_at:Date.now(),duration_ms:0}),{'content-type':'application/json'});
+    assert.equal(create.status,200,JSON.stringify(create.error));
+    const segments=[];
+    for(let seq=1;seq<=2;seq++) {
+      const raw=Buffer.alloc(5000,seq);
+      const sha256=createHash('sha256').update(raw).digest('hex');
+      const put=await call(base+'/segments/'+seq,'PUT',raw,{'content-type':'audio/mp4','X-Segment-Start-Ms':String((seq-1)*300000),'X-Segment-Duration-Ms':'300000','X-Audio-Sha256':sha256,'X-Audio-Bytes':String(raw.length)});
+      assert.equal(put.status,200,JSON.stringify(put.error));
+      segments.push({seq,sha256,text:seq===1?'[00:01] 清晨开课':'[05:00] 下面是练习'});
+    }
+    const before=await call(queue);
+    assert.deepEqual(before.data?.items,[],JSON.stringify(before));
+    const finish=()=>call(base+'/finish','POST',undefined,native?{'X-Recording-Files':'2'}:{});
+    assert.equal((await finish()).data.status,'transcribing');
+    const jobs=(await call(queue)).data.items;
+    assert.equal(jobs.length,1);
+    assert.equal(jobs[0].id,id);
+    assert.deepEqual(jobs[0].segments.map(x=>x.sha256),segments.map(x=>x.sha256));
+    const version=jobs[0].version;
+    const send=(list,v=version)=>call(path,'POST',Buffer.from(JSON.stringify({version:v,segments:list})),{'content-type':'application/json'});
+    assert.equal((await send(segments,version+1)).status,409);
+    assert.equal((await send(segments.slice(1))).status,409);
+    assert.equal((await send([...segments].reverse())).status,409);
+    assert.equal((await send([segments[0],{...segments[1],sha256:segments[0].sha256}])).status,409);
+    assert.equal((await call(base)).data.transcript,'');
+    const result=await send(segments);
+    assert.equal(result.status,200,JSON.stringify(result));
+    assert.equal((await send(segments)).status,409);
+    const detail=(await call(base)).data;
+    assert.equal(detail.transcript,segments.map(s=>s.text).join('\n'));
+    assert.equal(detail.status,'done');
+    assert.equal(detail.audio_bytes,10000);
+    assert.equal((await finish()).data.status,'done');
+    assert.deepEqual((await call(queue)).data.items,[]);
+    assert.ok((await call('/recording-sync/pending')).data.items.some(x=>x.id===id));
+  }
+  assert.deepEqual(ai.calls,[]);
+});
+
+test('旧版等待免费额度的原生录音只有指定编号可以补写，保留原声与标题，未完课不可接管',async t=>{
+  const {env,ai,owner,call}=await lectureFixture(t);
+  const id=randomUUID(),base='/recordings/'+id,path='/recording-sync/'+id+'/long-result';
+  const raw=Buffer.alloc(1500,8),sha256=createHash('sha256').update(raw).digest('hex');
+  const create=await call('/recordings','POST',JSON.stringify({id,mode:'long',source:'app',native_lecture:true,
+    title:'最后一节',started_at:Date.now(),duration_ms:0}),{'content-type':'application/json'});
+  const put=await call(base+'/segments/1','PUT',raw,{'content-type':'audio/mp4','X-Segment-Start-Ms':'0',
+    'X-Segment-Duration-Ms':'21000','X-Audio-Sha256':sha256,'X-Audio-Bytes':String(raw.length)});
+  assert.equal(put.data.segments[0].error,FREE_WAIT);
+  const submit=()=>call(path,'POST',Buffer.from(JSON.stringify({version:create.data.version,
+    segments:[{seq:1,sha256,text:'[00:01] 旧录音补转。'}]})),{'content-type':'application/json'});
+  assert.equal((await submit()).status,404);
+  Object.assign(env,{LOGIN_REQUIRED:'1',MEMOS_OWNER_ID:owner,PUBLIC_BUSINESS_USER_ID:owner});
+  assert.equal((await submit()).status,409);
+  delete env.LOGIN_REQUIRED;
+  assert.equal((await call(base+'/finish','POST',undefined,{'X-Recording-Files':'1'})).data.error,FREE_WAIT);
+  env.LOGIN_REQUIRED='1';
+  assert.deepEqual((await call('/recording-sync/long-queue')).data.items,[]);
+  assert.equal((await submit()).status,200);
+  const detail=(await call(base)).data;
+  assert.equal(detail.title,'最后一节');
+  assert.equal(detail.transcript,'[00:01] 旧录音补转。');
+  assert.equal(detail.audio_bytes,raw.length);
+  assert.equal(detail.status_label,'已转成文字');
+  assert.deepEqual(ai.calls,[]);
+});
