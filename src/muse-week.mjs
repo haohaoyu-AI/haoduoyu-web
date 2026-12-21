@@ -1,4 +1,3 @@
-import {diaryView} from './diary-body.mjs';
 import {fail,digest} from './security.mjs';
 import {diaryHeading} from '../shared/diary-text.mjs';
 import {driveBinding} from './muse.mjs';
@@ -25,8 +24,8 @@ export async function museWeek(db,request,env,grant) {
     ' WHERE user_id=? AND date BETWEEN ? AND ? '+where).bind(owner,from,to);
   const legacy=table=>byOwner(table,'date',"AND deleted_at IS NULL AND text<>''");
   const [entries,titles,notes,life,work,todos,scores,recordings,archive,input]=(await db.batch([
-    db.prepare(diaryView+'SELECT id,date,title,score,fingerprint,source FROM diary_rows WHERE '+visibleDiary(env)+
-      ' AND date BETWEEN ? AND ? ORDER BY date,title LIKE \'补记 %\',id DESC LIMIT 501').bind('diary-input:'+owner,from,to),
+    db.prepare('SELECT id,date,title,score,fingerprint FROM matrix_drive_archive WHERE '+visibleDiary(env)+
+      ' AND date BETWEEN ? AND ? ORDER BY date,title LIKE \'补记 %\',id DESC LIMIT 501').bind(from,to),
     byOwner('matrix_diary_titles','date,title,version'),
     byOwner('matrix_note_entries','date,category,count(*) AS n','AND deleted_at IS NULL GROUP BY date,category'),
     legacy('matrix_daily_notes'),legacy('matrix_daily_work_notes'),
@@ -48,7 +47,7 @@ export async function museWeek(db,request,env,grant) {
   const days=[];
   for(let at=Date.parse(from);at<=Date.parse(to);at+=86400000) {
     const date=new Date(at).toISOString().slice(0,10),same=row=>row.date===date;
-    const diaries=entries.filter(same).map(row=>({id:row.id,title:row.title,score:row.score,...(row.source==='assistant'?{source:row.source,verified:false}:{expected_hash:diaryVersion(row)})}));
+    const diaries=entries.filter(same).map(row=>({id:row.id,title:row.title,score:row.score,expected_hash:diaryVersion(row)}));
     const title=titles.find(same),hasInput=date===today&&input.length>0;
     const count=rows=>rows.find(same)?.n??0;
     const heading=title?.title??diaryHeading(diaries[0]?.title);
