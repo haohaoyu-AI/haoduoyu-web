@@ -762,6 +762,8 @@ function failHtml(detail) {
 // 旧录音不分种类，整理稿和文字稿都能看。
 const tabbed = detail => detail.mode === 'long' || detail.readOnly;
 function tabsHtml(detail) {
+  if (detail.status === 'transcribing' && !detail.transcript && !detail.readOnly)
+    return '<p class="rl-note">原声已保存，后台正在转文字。可以先离开，稍后再打开查看。</p>';
   const organized = detail.organized;
   const hint = canPlay(detail) && !detail.unknownTiming && (!detail.driveAudio ||
     detail.segments.some(seg => Number.isFinite(seg.sourceStart))) ? detail.readOnly ? '点文字里的时间，从那里开始听' : '时间是估算的，点带链接的时间回听' : '';
@@ -980,6 +982,7 @@ function beginDetailRequest(id) {
 }
 function displayDetail(detail) {
   if (ui.detail && ui.detail !== detail) stopPlayer();
+  if (detail.mode === 'long' && detail.transcript && !detail.organized && !detail.markdown) ui.tab = 'text';
   ui.detail = detail;
   paneKey = '';
   if (detail.audio_store === 'drive' && state.diaryPage) {
@@ -1045,7 +1048,7 @@ async function retryItem(id) {
       saved = await recordingPost(owner, '/recordings/' + id + '/retry' + seq);
     }
     if (ui.detail?.id === id) { ui.detail = saved; paneKey = ''; }
-    toast(saved.status === 'failed' ? (saved.error || '还是没转成文字') : '转好了', saved.status === 'failed');
+    toast(saved.status === 'failed' ? (saved.error || '还是没转成文字') : saved.status === 'transcribing' ? '正在后台转文字' : '转好了', saved.status === 'failed');
     await refresh(false);
     if (ui.selected === id) paintPane();
   } catch (error) {

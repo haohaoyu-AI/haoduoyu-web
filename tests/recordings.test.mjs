@@ -1592,6 +1592,15 @@ test('登录站长录音收尾后才进入私有队列，回执验签、版本�
     assert.deepEqual(before.data?.items,[],JSON.stringify(before));
     const finish=()=>call(base+'/finish','POST',undefined,native?{'X-Recording-Files':'2'}:{});
     assert.equal((await finish()).data.status,'transcribing');
+    if(native) {
+      const headers={'X-Recording-Client':'android-v1','X-Recording-Files':'2',Prefer:'respond-async'};
+      for(const ack of [await call(base+'/finish','POST',undefined,headers),await call(base,'GET',undefined,headers)]) {
+        assert.equal(ack.data.status,'done');
+        assert.equal(ack.data.transcription_status,'transcribing');
+        assert.match(ack.data.status_label,/等待后台/);
+      }
+      assert.equal((await call(base)).data.status,'transcribing');
+    }
     const jobs=(await call(queue)).data.items;
     assert.equal(jobs.length,1);
     assert.equal(jobs[0].id,id);

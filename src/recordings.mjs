@@ -178,11 +178,18 @@ async function recordingFolders(db,request,owner,rows,env) {
   try{return await visibleRecordingFolders(storeFor(db),owner,rows,env);}
   catch{return undefined;}
 }
+// Android 5.3.6 的上传器只接受 done/failed 才能停止补传。done 只表示网站接收完原声，
+// 列表和普通详情仍显示后台转写，未获得 Drive 回执前不改变归档状态。
+function uploadReceipt(request,item) {
+  if(request?.headers.get('x-recording-client')==='android-v1'&&item.status==='transcribing'&&item.error===QUEUED)
+    return {...item,status:'done',transcription_status:'transcribing',error:''};
+  return item;
+}
 async function linkedDetail(db,request,owner,env,{row,segments}) {
   const item=view(row,segments,true,await recordingFolders(db,request,owner,[row],env));
   // 日记录音整理好的小标题和要点（按现在的原文对上的才带）。这一查失败也只是少了整理版，原文照给。
   const voice=await recordingVoiceSummary(db,row).catch(()=>null);
-  return json(voice?{...item,voice_summary:voice}:item);
+  return json(uploadReceipt(request,voice?{...item,voice_summary:voice}:item));
 }
 async function load(db,owner,id,seq) {
   const [recording,segments]=await db.batch([
@@ -548,9 +555,9 @@ async function finishRecording(db,request,env,origin,owner,loaded) {
   }
   return summarizeSegments(db,request,env,origin,owner,row,true,{segments});
 }
-function finishReceipt({row,segments},detail) {
-  if(detail)return json(view(row,segments,true));
-  return json({id:row.id,status:row.status,status_label:recordingStatusLabel(row,segments.length),error:row.error||''});
+function finishReceipt({row,segments},detail,request) {
+  if(detail)return json(uploadReceipt(request,view(row,segments,true)));
+  return json(uploadReceipt(request,{id:row.id,status:row.status,status_label:recordingStatusLabel(row,segments.length),error:row.error||''}));
 }
 async function summarizeSegments(db,request,env,origin,owner,row,finish,{confirm=false,segments}={}) {
   if(row.deleted_at)throw fail(409,'DELETED','这条录音在最近删除里');
@@ -1187,12 +1194,12 @@ export async function handleRecordings(db,request,route,env,origin) {
   if(action?.[2]==='finish'&&request.method==='POST') {
     const saved=await finishRecording(db,request,env,origin,owner,loaded);
     const detail=!['return=minimal','respond-async'].includes(request.headers.get('prefer'));
-    return finishReceipt(saved,detail);
+    return finishReceipt(saved,detail,request);
   }
   if(action?.[2]==='retry'&&request.method==='POST') {
     if(loaded.row.status==='done')return json(view(loaded.row,loaded.segments,true));
     const saved=await retryRecording(db,request,env,origin,owner,loaded.row,{seq:action[3]?Number(action[3]):null,segments:loaded.segments});
-    return json(view(saved.row,saved.segments,true));
+    return json(uploadReceipt(request,view(saved.row,saved.segments,true)));
   }
   if(action?.[2]==='confirm'&&request.method==='POST') {
     const {row}=loaded;

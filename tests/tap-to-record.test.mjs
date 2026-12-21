@@ -984,3 +984,10 @@ test('完整保护写入失败时只替换收尾行的最小标记，强关丢�
   assert.equal((await reopened.run('localCards()'))[0].pendingKind,true);
   assert.equal(app.created().length+reopened.created().length,0);
 });
+
+test('长录音后台转写可以先离开，只有文字稿时打开即看原文',async()=>{
+  const app=await page();
+  assert.match(app.run("tabsHtml({mode:'long',status:'transcribing'})"),/后台正在转文字/);
+  app.run("paintPane=()=>{};ui.tab='ai';displayDetail({id:'new',mode:'long',transcript:'[00:01] 上课了。',status:'done'})");
+  assert.equal(app.run("ui.tab"),'text');
+});
