@@ -18967,108 +18967,6 @@ var init_diary_controller = __esm({
   }
 });
 
-// web/caption-scroll.mjs
-function captionWindow(view4, latest2, state2 = {}) {
-  let touching = false;
-  const atEnd = () => view4.scrollHeight - view4.clientHeight - view4.scrollTop <= 2;
-  function indicate() {
-    latest2.hidden = !state2.reading;
-  }
-  function refresh2() {
-    if (!view4.clientHeight) return;
-    if (!state2.reading && !touching) view4.scrollTop = view4.scrollHeight;
-    else if (state2.reading && !touching) view4.scrollTop = state2.top;
-    indicate();
-  }
-  function track() {
-    if (!view4.clientHeight) return;
-    state2.top = view4.scrollTop;
-    state2.reading = !atEnd();
-    indicate();
-  }
-  view4.addEventListener("scroll", track, { passive: true });
-  view4.addEventListener("touchstart", () => {
-    touching = true;
-  }, { passive: true });
-  const end = () => {
-    touching = false;
-    track();
-  };
-  view4.addEventListener("touchend", end, { passive: true });
-  view4.addEventListener("touchcancel", end, { passive: true });
-  latest2.addEventListener("click", () => {
-    state2.reading = false;
-    touching = false;
-    refresh2();
-  });
-  const size = typeof ResizeObserver === "function" ? new ResizeObserver(refresh2) : null;
-  size?.observe(view4);
-  indicate();
-  return { refresh: refresh2, disconnect: () => size?.disconnect() };
-}
-function displacedCaption(previous, next) {
-  if (next.length < 1200 || previous.length < 32 || next.startsWith(previous)) return "";
-  const end = previous.lastIndexOf("\n");
-  const stable4 = end < 0 ? previous : previous.slice(0, end);
-  if (!stable4 || next.startsWith(stable4)) return "";
-  const key = next.slice(0, 32);
-  for (let offset = stable4.indexOf(key, 1); offset > 0; offset = stable4.indexOf(key, offset + 1)) {
-    if (next.startsWith(stable4.slice(offset))) return stable4.slice(0, offset);
-  }
-  return "";
-}
-function attachPhone(words) {
-  const stack = words.parentElement;
-  const view4 = document.createElement("div");
-  view4.className = "live-cap-window";
-  view4.tabIndex = 0;
-  view4.setAttribute("aria-label", "实时字幕");
-  const prior = document.createTextNode("");
-  const latest2 = document.createElement("button");
-  latest2.type = "button";
-  latest2.className = "live-cap-latest";
-  latest2.textContent = "↓ 回到最新";
-  stack.classList.add("live-cap-stack");
-  stack.append(view4, latest2);
-  view4.append(prior, words);
-  const position = captionWindow(view4, latest2);
-  let previous = "";
-  function sync() {
-    const next = words.textContent;
-    if (previous !== next) {
-      const removed4 = displacedCaption(previous, next);
-      if (removed4) prior.appendData(removed4);
-      previous = next;
-    }
-    stack.classList.toggle("live-cap-hidden", words.hidden);
-    position.refresh();
-  }
-  const observer = new MutationObserver(sync);
-  observer.observe(words, { attributes: true, attributeFilter: ["hidden"], childList: true, characterData: true, subtree: true });
-  sync();
-  return () => {
-    observer.disconnect();
-    position.disconnect();
-  };
-}
-function observePhoneCaptions() {
-  if (typeof MutationObserver !== "function" || !document.body) return;
-  let current4, release;
-  const update2 = () => {
-    const words = document.getElementById("phone-pause")?.querySelector("#phone-words");
-    if (words === current4) return;
-    release?.();
-    current4 = words;
-    release = words ? attachPhone(words) : null;
-  };
-  new MutationObserver(update2).observe(document.body, { childList: true });
-  update2();
-}
-var init_caption_scroll = __esm({
-  "web/caption-scroll.mjs"() {
-  }
-});
-
 // shared/recording-level.mjs
 var SILENCE_RMS, NO_SPEECH, RECORDING_PART_BYTES;
 var init_recording_level = __esm({
@@ -21409,7 +21307,7 @@ function captionParagraphs(parts2) {
     if (last2 && part.at - last2.at < CAPTION_GAP_MS && [...last2.text].length < 120) last2.text += text;
     else out.push({ at: part.at, text });
   }
-  return out;
+  return out.slice(-40);
 }
 function paintCaptions(session) {
   if (session !== rec || session.mode !== "pick") return;
@@ -21418,29 +21316,12 @@ function paintCaptions(session) {
   const status = box.querySelector("b"), list2 = box.querySelector(".rl-cap-list"), alert = layer.querySelector(".rl-cap-alert");
   status.textContent = session.pausedAt ? "已暂停" : session.captionStatus || "正在准备本机字幕…";
   const rows2 = captionParagraphs(session.captionParts || []);
-  if (!session.captionView && list2?.addEventListener) {
-    session.captionView = captionWindow(list2, box.querySelector(".live-cap-latest"), session.captionPosition ??= {});
+  const html = rows2.map((row, i) => `<section class="rl-cap${i === rows2.length - 1 && !session.captionDown ? " is-now" : ""}">
+    <time>${esc(recClock(row.at).replace(/^00:/, ""))}</time><p>${esc(row.text)}</p></section>`).join("") || '<p class="rl-cap-empty">说话以后，文字会一段一段出现在这里。</p>';
+  if (list2.innerHTML !== html) {
+    list2.innerHTML = html;
+    list2.scrollTop = list2.scrollHeight;
   }
-  if (!rows2.length) {
-    if (!list2.firstChild) list2.innerHTML = '<p class="rl-cap-empty">说话以后，文字会一段一段出现在这里。</p>';
-  } else {
-    list2.querySelector(".rl-cap-empty")?.remove();
-    while (list2.children.length > rows2.length) list2.lastChild.remove();
-    rows2.forEach((row, i) => {
-      let item = list2.children[i];
-      if (!item) {
-        item = document.createElement("section");
-        item.className = "rl-cap";
-        item.append(document.createElement("time"), document.createElement("p"));
-        list2.append(item);
-      }
-      const stamp4 = recClock(row.at).replace(/^00:/, "");
-      if (item.firstChild.textContent !== stamp4) item.firstChild.textContent = stamp4;
-      if (item.lastChild.textContent !== row.text) item.lastChild.textContent = row.text;
-      item.classList.toggle("is-now", i === rows2.length - 1 && !session.captionDown);
-    });
-  }
-  session.captionView?.refresh();
   if (alert) alert.hidden = !session.captionDown || Boolean(session.pausedAt);
 }
 function stopCaptions(session) {
@@ -21505,7 +21386,7 @@ async function startCaptions(session) {
       session.captionTries = 0;
       session.captionDown = false;
       session.captionStatus = "实时字幕 · 本机识别";
-      session.captionParts = [...before, ...heard];
+      session.captionParts = [...before, ...heard].slice(-400);
       session.captionText = (prefix + heard.map((part) => part.text).join("")).slice(-3e3);
       paintCaptions(session);
     };
@@ -21527,18 +21408,6 @@ function retryCaptions() {
   session.captionStatus = "正在重新连接字幕…";
   paintCaptions(session);
   void startCaptions(session);
-}
-function collapseTakePanel(target) {
-  if (rec?.mode === "pick" && document.querySelector(".nav-record,.sidebar-record")) {
-    rec.captionView?.disconnect();
-    rec.captionView = null;
-    document.getElementById("rl-rec-layer")?.remove();
-    (document.querySelector(".sidebar-record")?.offsetWidth ? document.querySelector(".sidebar-record") : document.querySelector(".nav-record"))?.focus();
-    return;
-  }
-  const collapsed2 = document.querySelector("#rl-rec-layer .rl-rec")?.classList.toggle("is-collapsed");
-  target.textContent = collapsed2 ? "展开" : "收起";
-  return;
 }
 function toggleCaptionText(target) {
   const session = rec, layer = document.getElementById("rl-rec-layer");
@@ -21593,10 +21462,7 @@ function fullScreenHtml(session, bars2) {
         <button type="button" class="rl-full-name" data-rl-action="rec-rename" aria-label="改名字" title="改名字">${icon2("pen", 15)}</button></h2>
       <button class="btn text rl-full-hide" type="button" data-rl-action="captions-toggle" aria-pressed="${hidden}">${hidden ? "显示文字" : "隐藏文字"}</button>
     </div>
-    <section class="rl-captions rl-full-text live-cap-stack" aria-label="实时字幕">
-      <b role="status"></b>
-      <div class="rl-cap-list live-cap-window" tabindex="0" aria-live="polite"></div>
-      <button type="button" class="live-cap-latest" hidden>↓ 回到最新</button></section>
+    <section class="rl-captions rl-full-text" aria-label="实时字幕"><b role="status"></b><div class="rl-cap-list" aria-live="polite"></div></section>
     <div class="rl-cap-alert" role="alert" hidden><span><b>${icon2("alert", 16)}转写暂时中断</b><small>录音仍在继续，请保持页面打开。</small></span>
       <button class="btn" type="button" data-rl-action="captions-retry">重试转写</button></div>
     <div class="rl-wave">${bars2}</div>
@@ -21619,8 +21485,6 @@ function paintOverlay() {
   }
   const bars2 = WAVE.map((height) => `<i data-rl-h="${height}"></i>`).join("");
   if (rec.mode === "pick") {
-    rec.captionView?.disconnect();
-    rec.captionView = null;
     layer.innerHTML = fullScreenHtml(rec, bars2);
     paintCaptions(rec);
     paintClock();
@@ -21801,8 +21665,6 @@ async function completeRecording(session, failed) {
   session.watch?.stop();
   void session.wake?.release?.()?.catch?.(() => {
   });
-  session.captionView?.disconnect();
-  session.captionView = null;
   document.getElementById("rl-rec-layer")?.remove();
   rec = null;
   if (session.mode === "pick" && !session.leaving) paintNavClock(null);
@@ -23047,7 +22909,13 @@ function onClick(event) {
     return;
   }
   if (action === "collapse") {
-    collapseTakePanel(target);
+    if (rec?.mode === "pick" && document.querySelector(".nav-record,.sidebar-record")) {
+      document.getElementById("rl-rec-layer")?.remove();
+      (document.querySelector(".sidebar-record")?.offsetWidth ? document.querySelector(".sidebar-record") : document.querySelector(".nav-record"))?.focus();
+      return;
+    }
+    const collapsed2 = document.querySelector("#rl-rec-layer .rl-rec")?.classList.toggle("is-collapsed");
+    target.textContent = collapsed2 ? "展开" : "收起";
     return;
   }
   if (action === "open") {
@@ -23313,7 +23181,6 @@ function install() {
   if (installed || typeof document === "undefined") return;
   installed = true;
   if (hasLectureBridge()) {
-    observePhoneCaptions();
     window.__haoduoyuLecture = receiveLecture;
     window.addEventListener("haoduoyu:lecture-reset", () => {
       clearTimeout(phoneTimer);
@@ -23438,7 +23305,6 @@ async function openRecording({ id: id2 } = {}) {
 var toast2, WEEK3, LIMITS, SEGMENT_MS, SPEEDS, WAVE, ICONS, MODES, ui, installed, badgeStarted, ticket, paneKey, searchTimer, busy, draft2, rec, pendingDelete, noteLabels, LABEL_FAILED, NOTE_CUT, LABEL_LATER, detailController, renameSignal, libraryOwner, recordingOwner, lecture, phoneRows, phoneTimer, openingLecture, fishSince, localPlayer, tabbed, playbackWait, FLUSH_WAIT_MS, onDevice, starting, lastNavTap, choice, KIND_SAVED, KIND_CHOICES, PARKED, liveTakes, takeLocks, REGISTER_MS, REGISTER_AGAIN_MS, limitUntil, limitLeft, registersLive, CHUNK_MS, FROZEN_MS, KEEP_EVERY_MS, CAPTION_GAP_MS, CAPTION_AUTO_TRIES, closingTakes, incompleteTakes, finished, SLOW_SAVE_MS, FINISH_MS, UPLOAD_MS, BUSY_CODES, heldVoices, droppedVoices, heldTitle, VOICE_TEXT_ONLY, legacyQueue, legacyGuard, unsafeLegacy, legacyWarning, compactOwner, dropMark, settling, pickDefault, heldRows, SPACE_HELD, heldFor, keepingPicks, mustStay, pickCanAsk, uploadProgress, flushing, againTimer, againMs, BUSY_STALE_MS, busySince, desktopCache;
 var init_recording_library = __esm({
   "web/recording-library.mjs"() {
-    init_caption_scroll();
     init_native_lecture();
     init_recording_level();
     init_recording_level2();
