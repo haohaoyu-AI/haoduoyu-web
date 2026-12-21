@@ -1,3 +1,4 @@
+import {bodyEnabled,bodyTool} from './diary-body.mjs';
 // Claude 连接器 (Claude 修改 2026-11-16): a remote MCP server so Claude can read and write 碎碎念 and 待办 from any device.
 // Sign-in is OAuth with PKCE. The owner approves once on a page of this site while logged in; the access token is an
 // ordinary api_keys row whose only permission is "mcp", so it opens /mcp and nothing else, and it can be revoked there.
@@ -174,7 +175,7 @@ const TOOLS=[
     '/daily-scores/{date} · /ai-reports · /work-reminders?date= · /focus/current · /focus/summary?period=day|week|month&date=&label= · /review/articles · /review/playbooks · /review/notes · /review/ai ·',
     '/articles · /accounts · /observations · /daily-metrics。开启登录的网站还支持：GET /recordings/{id}（一条站内录音的转写和版本）· GET /drive-archive/diaries/{id}（一篇归档日记）· GET /drive-archive/recordings?date=&text=1 · ',
     'GET /diary-inputs/{今天} · GET /assistant/week?from=&to= · /assistant/weekly · /assistant/heart-dialogue · /assistant/voice-summaries · POST /assistant/recording-date（优先用上面有名字的工具）。',
-    'GET /assistant/me 可核对当前连接的权限及 transfer_tools。POST /assistant/diary-audio、/assistant/diary-audio-link 使用对应工具参数。PATCH /recordings/{id} 带 {title,version} 改录音标题。',
+    'GET /assistant/me 可核对当前连接的权限、diary_body 和 transfer_tools。POST /assistant/diary-audio、/assistant/diary-audio-link 使用对应工具参数。PATCH /recordings/{id} 带 {title,version} 改录音标题。',
     '在开启登录的网站，按主人明确要求可删除任何作者的业务记录。先读再删，遇到冲突停止核对。DELETE /recordings/{id} 带 {version}，30 天内 POST /recordings/{id}/restore 找回。云盘原件不动。',
     '永久删除 AI 日报 /ai-reports/{id}、复盘文章 /review/articles/{id} 等用 DELETE，带 {expected_hash:content_hash,save_id:新UUID}。有快照时须确认后才加 cascade_snapshots:true。',
     '运营文章 DELETE /articles/{id} 带 {version}，会同时删除关联观察和每日数据。删除 /accounts、/observations、/daily-metrics 单条分别带 {id}、{created_at}、{updated_at}。',
@@ -183,7 +184,7 @@ const TOOLS=[
       body:{type:'object'},headers:{type:'object',description:'只接受 X-Note-Labels-Version、X-Note-Labels-Archive、Idempotency-Key'}},required:['method','path']}},
   {name:'delete_future_todo',description:'删除一条未来待办（可在网站上恢复）。',inputSchema:{type:'object',properties:{id:{type:'string'}},required:['id']}},
   // ---- 生活助理（已开启登录的网站，所有有效 MCP 连接）----
-  {name:'read_diary_day',description:'读某一天的完整日记内容（北京时间）：归档进 Drive 的日记正文（diary）、今天还没归档的打字稿（diary_input）、站内录音的原文转写（recording，只有日记录音带原文）、得到大脑的语音速记原文（archive_recording）、碎碎念（note）。每段录音下面的 voices 给出录音总结（summarized 为真时带 summary）和它的 summary_id。'+NOTICE+
+  {name:'read_diary_day',description:'days 含 body_version 和 body_state，只有 empty 可用 add_diary_body 新增。读某一天的完整日记内容（北京时间）：归档进 Drive 的日记正文（diary）、今天还没归档的打字稿（diary_input）、站内录音的原文转写（recording，只有日记录音带原文）、得到大脑的语音速记原文（archive_recording）、碎碎念（note）。每段录音下面的 voices 给出录音总结（summarized 为真时带 summary）和它的 summary_id。'+NOTICE+
     '内容多时分页：返回 next 不为空就把它原样作为 cursor 再调一次，直到 next 为 null；某一项带 more:true 表示这段文字还没完，下一页接着给。同一段话可能既在日记正文里、又在录音里出现。',
     inputSchema:{type:'object',properties:{date:{type:'string',description:'YYYY-MM-DD，默认今天'},cursor:{type:'string',description:'上一页返回的 next'},
       max_chars:{type:'integer',description:'这一页最多多少字，2000–60000，默认 20000'}}}},
@@ -251,6 +252,7 @@ async function mcp(request,db,origin,dispatch,env) {
   dispatch.ownerMismatch=loginRequired(env)&&(!owner||owner!==env.DAILY_NOTES_OWNER_ID);
   dispatch.owner=ownerDispatch(db,origin,dispatch.handle,owner);
   dispatch.life=loginRequired(env)&&owner?lifeDispatch(db,origin,dispatch.handle,env,key,owner,permissions[2]?.slice(5)??'-'):null;
+  dispatch.bodyEnabled=bodyEnabled(env);
   dispatch.transfers=dispatch.life&&!dispatch.ownerMismatch&&transferEnabled(env)?transfers:[];
   dispatch.wroteReport=async id=>Boolean(await db.prepare("SELECT 1 AS yes FROM matrix_audit WHERE entity_id=? AND action='ai-reports.create' AND actor=? LIMIT 1")
     .bind(id,'key:'+key.id).first());
@@ -268,7 +270,7 @@ async function rpc(item,origin,dispatch) {
   if(item.method==='initialize')return ok({protocolVersion:item.params?.protocolVersion||'2025-06-18',capabilities:{tools:{}},
     serverInfo:{name:'haoduoyu',version:'1.2.0'},instructions:INSTRUCTIONS});
   if(item.method==='ping')return ok({});
-  if(item.method==='tools/list')return ok({tools:dispatch.life&&!dispatch.ownerMismatch?[...TOOLS,...dispatch.transfers.map(({path,...tool})=>tool)]:TOOLS.filter(tool=>!tool.name.endsWith('_heart_dialogue'))});
+  if(item.method==='tools/list')return ok({tools:dispatch.life&&!dispatch.ownerMismatch?[...TOOLS,...[...(dispatch.bodyEnabled?[bodyTool]:[]),...dispatch.transfers].map(({path,...tool})=>tool)]:TOOLS.filter(tool=>!tool.name.endsWith('_heart_dialogue'))});
   if(item.method==='tools/call') {
     try {return ok(text(await callTool(item.params?.name,item.params?.arguments||{},dispatch)));}
     catch(error) {return ok(text((error.code==='DIARY_AUDIO_RESTRICTED'?error.code+' ':'')+(error?.message||'操作失败'),true));}
@@ -277,6 +279,7 @@ async function rpc(item,origin,dispatch) {
 }
 async function callTool(name,args,dispatch) {
   if(dispatch.ownerMismatch)throw new Error('连接与当前站主不符');
+  if(name===bodyTool.name&&dispatch.bodyEnabled)return life(dispatch)(bodyTool.path,'POST',args);
   const transfer=dispatch.transfers.find(item=>item.name===name);
   if(transfer)return life(dispatch)(transfer.path,'POST',args);
   const today=beijingDay(Date.now()),day=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)?value:today;

@@ -1002,6 +1002,12 @@ test('Muse external connector key can no longer be issued; an existing one works
   assert.equal((await app.call('/api/v1/ai-reports',{cookie})).data.items.length,1);
 });
 
+// 核对通过后模拟另一人改名。比较冲突发生时的全套本地状态，包含待确认任务、目录和更正回执。
+async function correctionSnapshot(db) {
+  return (await db.batch(['drive_archive','control','idempotency','audit'].map(table=>
+    db.prepare('SELECT * FROM matrix_'+table+' ORDER BY rowid')))).map(result=>result.results);
+}
+
 test('Muse week, private Drive create-only retries and original-linked corrections survive reimport',async t=>{
   const {inventory,materialize}=await import('../scripts/drive-archive-files.mjs');
   const {createHash}=await import('node:crypto');
@@ -1103,6 +1109,24 @@ test('Muse week, private Drive create-only retries and original-linked correctio
   const detail=(await api('/drive-archive/diaries/source')).data;
   assert.equal(detail.date,correction.date);assert.equal(detail.body,'原文乙');assert.equal(detail.title,correction.title);
   assert.equal((await api('/assistant/week?from=2020-01-01&to=2020-01-08')).status,400);
+
+  // Drive 已创建单独的更正文件，提交站内索引之前原篇发生变化。
+  const drive=app.env.MUSE_DIARY_FETCH;
+  let before;
+  app.env.MUSE_DIARY_FETCH=async(url,opts)=>{
+    const response=await drive(url,opts);
+    if(new URL(url).pathname==='/upload/drive/v3/files') {
+      await app.db.prepare("UPDATE matrix_drive_archive SET title='并发改名' WHERE id='source'").run();
+      before=await correctionSnapshot(app.db);
+    }
+    return response;
+  };
+  const stale=await save({...correction,date:'2020-01-04',title:'过时更正',save_id:randomUUID(),
+    expected_hash:after[2].diaries[0].expected_hash});
+  assert.ok(before);
+  assert.deepEqual([stale.status,stale.json.error.code],[409,'DIARY_CHANGED']);
+  assert.deepEqual(await correctionSnapshot(app.db),before);
+  assert.equal((await api('/drive-archive/diaries/source')).data.body,'原文乙');
 });
 
 test('assistant grants share business access, bind attribution and guard concurrent writes, expiry and revocation',async t=>{
@@ -1271,6 +1295,19 @@ test('diary delivery needs the owner session, live server and both service ident
   assert.equal(detail.title,change.title);
   assert.equal(detail.body,'保留原文');
   assert.equal((await save({...change,title:'旧版本',save_id:randomUUID()})).status,409);
+
+  // 美服已领取任务，回执到达前原篇被改名。不能确认、出队或写入更正记录。
+  const latest=(await week()).data.days[0].diaries.find(row=>row.id==='aaa');
+  assert.equal((await save({...change,title:'过时更正',save_id:randomUUID(),expected_hash:latest.expected_hash})).status,202);
+  const pending=(await poll()).data;
+  assert.equal(pending.correction,true);
+  await app.db.prepare("UPDATE matrix_drive_archive SET title='并发改名' WHERE id='aaa'").run();
+  const before=await correctionSnapshot(app.db);
+  const stale=await poll({...confirm,id:pending.id,sha256:pending.sha256,file:'synthetic_stale'});
+  assert.deepEqual([stale.status,stale.json.error.code],[409,'DIARY_CHANGED']);
+  assert.deepEqual(await correctionSnapshot(app.db),before);
+  assert.deepEqual((await poll()).data,pending);
+  assert.equal((await app.call('/api/v1/drive-archive/diaries/aaa',{cookie})).data.body,'保留原文');
   await app.db.prepare('UPDATE matrix_api_keys SET revoked_at=? WHERE id=?').bind(new Date().toISOString(),reader.id).run();
   assert.equal((await poll()).status,403);
 });

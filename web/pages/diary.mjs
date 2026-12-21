@@ -277,7 +277,11 @@ export function daySegments(data, now) {
     const title = diaryHeading(entry.title);
     const state = entry.waiting ? '<p class="muted hdy-wait">正在读正文…</p>' :
       entry.missing ? '<p class="muted">这篇正文还没存到手机里，连上网再看。</p>' : '';
-    const segments = state ? [{time:'', meta:[], blocks:[], extra:state}] : withVoices(diarySegments(entry.body, title), entry.voices);
+    const local = entry.mark?.startsWith('local_') && entry.id.startsWith('local_');
+    const segments = local && !state ? [{time:'',meta:[],blocks:[{text:entry.body}],
+      extra:`<p class="muted">助理提交 · 原件未核实 <button class="dj-btn" data-dj="withdraw-body" data-date="${
+        e(entry.date)}" data-id="${e(entry.id.slice(6))}">撤回副本</button></p>`}] :
+      state ? [{time:'', meta:[], blocks:[], extra:state}] : withVoices(diarySegments(entry.body, title), entry.voices);
     parts.push({entry, title, segments});
   }
   // 旧录音写没写进日记，要等这天的正文都到手再认，免得正文还在路上时先单列一遍、读完又收回去。
