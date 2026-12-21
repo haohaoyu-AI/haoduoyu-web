@@ -1,4 +1,3 @@
-import {diaryView,stateQuery,stateArgs,bodyState} from './diary-body.mjs';
 // 连接器（MCP）按天读日记：一天或一周（最多七天）的全部内容一次查出来，按字数分页。
 // 只读。看得见什么，照日记页和录音总结接口的规矩：已撤下的日记、删掉的碎碎念和录音、没公开的归档都不给。
 // 一页最多读库两次（一次成批查各张表，一次查存好的录音总结），翻页时从上一页停下的那天接着查。
@@ -37,9 +36,9 @@ export async function diaryDays(db,request,env,grant) {
   }
   const start=cursor?.date??from;
   const byOwner=(table,select,rest)=>db.prepare('SELECT '+select+' FROM '+table+' WHERE user_id=? AND date BETWEEN ? AND ? '+rest).bind(owner,start,to);
-  const [diaries,titles,scores,notes,life,work,recordings,archives,input,states]=(await db.batch([
-    db.prepare(diaryView+'SELECT id,date,title,score,fingerprint,body,organized,source FROM diary_rows WHERE '+visibleDiary(env)+
-      " AND date BETWEEN ? AND ? ORDER BY date,title LIKE '补记 %',id DESC LIMIT ?").bind('diary-input:'+owner,start,to,ROWS+1),
+  const [diaries,titles,scores,notes,life,work,recordings,archives,input]=(await db.batch([
+    db.prepare('SELECT id,date,title,score,fingerprint,body,organized FROM matrix_drive_archive WHERE '+visibleDiary(env)+
+      " AND date BETWEEN ? AND ? ORDER BY date,title LIKE '补记 %',id DESC LIMIT ?").bind(start,to,ROWS+1),
     byOwner('matrix_diary_titles','date,title,version',''),
     byOwner('matrix_daily_scores','date,score',''),
     byOwner('matrix_note_entries','id,date,category,text,version,created_at','AND deleted_at IS NULL ORDER BY date,category,created_at,id LIMIT '+(7*400+1)),
@@ -53,7 +52,6 @@ export async function diaryDays(db,request,env,grant) {
     db.prepare(`SELECT id,date,title,transcript FROM matrix_drive_archive WHERE kind='recording' AND source='dedao'
       AND category='01-语音速记' AND visibility='public' AND date BETWEEN ? AND ? ORDER BY date,id LIMIT ?`).bind(start,to,ROWS+1),
     db.prepare("SELECT response_json FROM matrix_idempotency WHERE actor=? AND key=?").bind('diary-input:'+owner,today),
-    db.prepare(stateQuery).bind(...stateArgs(owner,start,to)),
   ])).map(result=>result.results);
   if([diaries,recordings,archives].some(rows=>rows.length>ROWS)||notes.length>7*400)throw fail(413,'RANGE_LIMIT','内容太多，请缩小日期范围');
 
@@ -69,10 +67,6 @@ export async function diaryDays(db,request,env,grant) {
   const pieces=[];
   const push=(date,kind,id,fields,text)=>pieces.push({date,kind,id:String(id),...fields,text:String(text??'')});
   for(const row of diaries) {
-    if(row.source==='assistant') {
-      push(row.date,'diary',row.id,{title:row.title,source:'assistant',verified:false,voices:[]},row.body);
-      continue;
-    }
     const parts=voiceParts(row.body,row.title).map(part=>voice(row.date,part.text,voiceMap(row.organized)));
     push(row.date,'diary',row.id,{title:row.title,expected_hash:diaryVersion(row),voices:parts},diaryText(row.body,row.title));
   }
@@ -123,7 +117,7 @@ export async function diaryDays(db,request,env,grant) {
   for(let time=Date.parse(start);time<=Date.parse(to);time+=86400000) {
     const date=new Date(time).toISOString().slice(0,10),same=row=>row.date===date;
     const title=titles.find(same),first=diaries.find(same);
-    days.push({date,...bodyState(owner,states.find(same)),day_title:title?.title??diaryHeading(first?.title),title_version:title?.version??0,
+    days.push({date,day_title:title?.title??diaryHeading(first?.title),title_version:title?.version??0,
       score:scores.find(same)?.score??first?.score??null,
       diaries:diaries.filter(same).length,recordings:recordings.filter(same).length,archive_recordings:archives.filter(same).length,
       notes:notes.filter(same).length+Number(life.some(same))+Number(work.some(same)),has_input:date===today&&pieces.some(piece=>piece.kind==='diary_input')});

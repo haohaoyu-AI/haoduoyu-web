@@ -1,4 +1,3 @@
-import {validateBodyBackup} from './diary-body.mjs';
 import {validateHeartBackup} from './heart-dialogue.mjs';
 import {diaryTitleText} from './diary-titles.mjs';
 import { digest,fail } from '../shared/auth.mjs';
@@ -617,7 +616,6 @@ export async function restoreIntoEmptyDatabase(db,backup,{allowEmptyRestore=fals
   validateReviewPrompts(tables);
   validateDailyScores(tables);
   validateHeartBackup(tables);
-  validateBodyBackup(tables);
   const titleOwners=new Set(tables.users.map(row=>row.id)),titleKeys=new Set();
   const stamp=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
   for(const row of tables.diary_titles) {

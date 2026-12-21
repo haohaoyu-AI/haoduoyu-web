@@ -17297,13 +17297,7 @@ function daySegments(data2, now) {
   for (const entry of entries) {
     const title = diaryHeading(entry.title);
     const state2 = entry.waiting ? '<p class="muted hdy-wait">正在读正文…</p>' : entry.missing ? '<p class="muted">这篇正文还没存到手机里，连上网再看。</p>' : "";
-    const local = entry.mark?.startsWith("local_") && entry.id.startsWith("local_");
-    const segments = local && !state2 ? [{
-      time: "",
-      meta: [],
-      blocks: [{ text: entry.body }],
-      extra: `<p class="muted">助理提交 · 原件未核实 <button class="dj-btn" data-dj="withdraw-body" data-date="${e(entry.date)}" data-id="${e(entry.id.slice(6))}">撤回副本</button></p>`
-    }] : state2 ? [{ time: "", meta: [], blocks: [], extra: state2 }] : withVoices(diarySegments(entry.body, title), entry.voices);
+    const segments = state2 ? [{ time: "", meta: [], blocks: [], extra: state2 }] : withVoices(diarySegments(entry.body, title), entry.voices);
     parts2.push({ entry, title, segments });
   }
   const written = /* @__PURE__ */ new Map(), settled2 = entries.every((entry) => !entry.waiting);
@@ -18682,17 +18676,6 @@ async function diaryAction(view4, target, event) {
     $(".dj-tools", view4.root).hidden = true;
     if (view4.mode === "search") return showList(view4, null, { restore: true });
     view4.root.dataset.mode = view4.mode;
-    return;
-  }
-  if (dj === "withdraw-body") {
-    if (!sameOwner(view4) || date2 !== view4.date || !confirm("撤回这一天的助理副本？原提交保留，Drive 原件不会改动。")) return;
-    try {
-      await apiNetwork("/assistant/withdraw-body", { method: "POST", body: { date: date2, save_id: id2 }, headers: { "X-Diary-Owner": state.me.recordingScope } });
-      await checkBook({ force: true });
-      if (active5(view4)) location.reload();
-    } catch (error2) {
-      toast(error2.message);
-    }
     return;
   }
   if (dj === "seg") return segmentMenu(view4, Number(target.dataset.seg));
