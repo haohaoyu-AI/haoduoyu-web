@@ -798,7 +798,7 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 .app-voice-overlay .app-voice-dismiss { margin-top:10px; margin-left:8px; min-height:44px; } /* 2026-12-08: every card can be closed */
 .app-voice-overlay p { margin:0; }
 .app-voice-overlay .app-voice-state { font-size:13px; color:var(--ink-2); }
-.app-voice-overlay .app-voice-text { margin-top:8px; font-size:18px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
+.app-voice-overlay .app-voice-text { margin-top:8px; font-size:22px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
 .app-voice-overlay .app-voice-hint { margin-top:10px; font-size:12px; color:var(--ink-2); }
 .app-voice-overlay.is-cancel { border-color:var(--color-danger,#c0392b); }
 .app-voice-overlay.is-cancel .app-voice-state { color:var(--color-danger,#c0392b); }
@@ -1053,7 +1053,9 @@ body:has(.rl-full) { overflow:hidden; }
 .rl-full .rl-full-text { flex:1; min-height:110px; display:flex; flex-direction:column; padding:8px; }
 .rl-full.is-text-hidden .rl-full-text { visibility:hidden; }
 .rl-cap-list { overflow:auto; overscroll-behavior:contain; margin-top:10px; }
-.rl-full-text .rl-cap-list p { font-size:clamp(18px,2vw,24px); line-height:1.75; max-height:none; min-height:0; margin:6px 0 24px; }
+.rl-full-text .rl-cap-list p { font-size:clamp(24px,2.2vw,28px); line-height:1.6; max-height:none; min-height:0; margin:6px 0 24px; }
+/* 安卓 5.3.6 由宿主写入内联字号，字幕区独立滚动，按钮位置不变。 */
+#phone-pause #phone-words { font-size:24px !important; line-height:1.6 !important; max-height:100% !important; }
 .rl-cap time { font-size:14px; color:var(--color-text-muted); }
 .rl-cap.is-now time { color:var(--site-accent); }
 .rl-cap.is-now p { font-weight:650; }
@@ -1073,3 +1075,9 @@ body:has(.rl-full) { overflow:hidden; }
 .rl-full .rl-cap-list .is-now time { color:#c65726; }
 .rl-full-fold svg { transform:rotate(90deg); }
 .rl-full .rl-saved:not(.is-warn) small { text-align:center; }
+/* 小屏横放时给字幕留出多行，顶部仍由安卓按存储告警高度动态留白。 */
+@media (orientation:landscape) and (max-height:480px) {
+  #phone-pause { gap:3px !important; padding-bottom:calc(6px + env(safe-area-inset-bottom)) !important; overflow:auto; }
+  #phone-pause > strong { font-size:30px !important; }
+  #phone-pause #phone-words { line-height:1.4 !important; }
+}
