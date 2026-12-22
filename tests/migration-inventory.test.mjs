@@ -91,6 +91,7 @@ test('0034 archive stays outside both v22 and v23 inventories when Android lectu
     const inventory = await createSourceInventory(db);
     assert.equal(backup.data.format, format);
     assert.equal(Object.hasOwn(inventory.tables, 'drive_archive'), false);
+    assert.equal(Object.hasOwn(inventory.tables, "lecture_previews"), false);
     assert.equal(verifyBackupInventory(backup, inventory).verified, true);
   };
   await check('haoduoyu-matrix-d1-v22');

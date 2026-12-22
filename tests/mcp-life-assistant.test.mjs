@@ -909,3 +909,34 @@ test('整篇日记与 Drive 先后到达、来源改期、内容冲突、补记�
   const restored=await app.call('/api/v1/drive-archive/diaries/local_'+saved.save_id,{settings,cookie});
   assert.equal(restored.data?.body,saved.text,restored.text);
 });
+
+test('手机长录音初稿只在本人录音详情可见，既有助理可先读，不能当作最终转写',async t=>{
+  const app=await setup(t),lesson=randomUUID(),cookie=app.cookie;
+  app.env.RECORDING_AUDIO=app.db;
+  const key=await oldKey(app,['mcp']),path='/recordings/'+lesson;
+  const draft='教室里的光线和构图。'.repeat(2400);
+  const start=performance.now();
+  const me=(await app.call('/api/v1/auth/me',{cookie})).data;
+  const headers={Origin:app.origin,'X-Recording-Client':'android-v1','X-Recording-Owner':me.recordingScope,
+    ...(me.publicBusiness?{'X-Public-Business':'1'}:{'X-CSRF-Token':me.csrfToken})};
+  const flag=await app.call('/api/v1/recordings/enabled',{cookie,headers});
+  assert.equal(flag.data.lecture.caption_draft,true);
+  const body={id:lesson,source:'app',started_at:Date.now(),native_lecture:true,mode:'long',caption_draft:draft};
+  const submit=body=>app.call('/api/v1/recordings',{method:'POST',body,cookie,headers});
+  const created=await submit(body);
+  assert.equal(created.status,200,created.text);
+  const sent=performance.now();
+  const list=await api(app,key,'GET','/recordings?mode=long');
+  assert.equal(list.days[0].items[0].id,lesson);
+  const early=await api(app,key,'GET',path);
+  assert.equal(early.caption_draft,draft);
+  console.log('Synthetic local worker, ms to create and MCP list + read',Math.round(sent-start),Math.round(performance.now()-sent));
+  assert.equal(early.segment_count,0);
+  assert.equal(early.transcript,'');
+  assert.equal((await submit({...body,caption_draft:'不能覆盖'})).status,200);
+  assert.equal((await api(app,key,'GET',path)).caption_draft,draft);
+  assert.equal((await submit({...body,native_lecture:false,mode:'diary'})).status,403);
+  assert.equal((await app.call('/api/v1'+path)).status,401);
+  await app.db.prepare("UPDATE matrix_recordings SET deleted_at=? WHERE id=?").bind(Date.now(),lesson).run();
+  assert.ok((await api(app,key,'GET',path)).error);
+});
