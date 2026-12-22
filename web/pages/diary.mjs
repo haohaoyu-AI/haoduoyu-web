@@ -1,10 +1,10 @@
 // 日记页（2026-12-16 照得到大脑的排版思路重排）：顶上「2026年12月 ⌄」点开从底部弹出年、月两个滚轮；
-// 下面这个月每天一条，当月最上面一条「今天」，能直接打分、起标题。点进某天只看正文：按时间分段，
+// 下面这个月每天一条，最上面固定一条「今天」，能直接打分、起标题。点进某天只看正文：按时间分段，
 // 来源、标签这些小字收进「⋯」，旧录音的原声放在对应那段旁边一个小播放符号。日记页不放打字框。
 import {e, icon, sortButton, tipAttrs} from '../core/dom.mjs';
 import {renderVoiceSummary} from '../summary-markdown.mjs';
 import {shiftDate} from '../diary-data.mjs';
-import {diaryHeading,diaryText,readingBody} from '../diary-text.mjs';
+import {diaryHeading,diaryText} from '../diary-text.mjs';
 import {diarySegments, voiceTime} from '../diary-segments.mjs';
 import {cleanSections, isVoiceSegment, segmentText, voiceKey, writtenVoice} from '../../shared/diary-voice.mjs';
 import {canPlay, recordingMessage, sourceOf} from '../drive-recordings.mjs';
@@ -32,7 +32,6 @@ export function monthLabel(month) {
 export function diaryShell() {
   return `<section id="diary" class="dj" aria-label="日记" data-mode="list">
     <div class="dj-top"><button class="dj-when" data-dj="pick" aria-haspopup="dialog"><b></b>${down}</button>
-      <button class="dj-return" data-dj="today" hidden>回到今天</button>
       <span class="dj-acts"><button class="dj-btn dj-icon plain" data-dj="calendar" aria-label="打开日历" aria-haspopup="dialog">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
       <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 10h18M7 14h2m2 0h2m2 0h2M7 17h2m2 0h2"/></svg></button>
@@ -123,8 +122,7 @@ export function diaryList(view, data) {
   }).join('');
   const empty = !items.length && !data.pending ? `<p class="dj-empty">${month === 'none' ? '没有没日期的日记' : '这个月没有日记'}</p>` :
     !items.length ? '<p class="muted hdy-wait">正在读日记…</p>' : '';
-  const current = month === 'all' || month === data.today?.date.slice(0,7);
-  return (current ? todayRow(data.today, view) : '') + `<div class="dj-tl">${rows}</div>` + empty + more(data) + retryLine(data);
+  return todayRow(data.today, view) + `<div class="dj-tl">${rows}</div>` + empty + more(data) + retryLine(data);
 }
 
 // ---- 某一天 ----
@@ -280,10 +278,10 @@ export function daySegments(data, now) {
     const state = entry.waiting ? '<p class="muted hdy-wait">正在读正文…</p>' :
       entry.missing ? '<p class="muted">这篇正文还没存到手机里，连上网再看。</p>' : '';
     const local = entry.mark?.startsWith('local_') && entry.id.startsWith('local_');
-    const segments = local && !state ? [{time:'',meta:[],blocks:[{text:readingBody(entry.body)}],
+    const segments = local && !state ? [{time:'',meta:[],blocks:[{text:entry.body}],
       extra:`<p class="muted">助理提交 · 原件未核实 <button class="dj-btn" data-dj="withdraw-body" data-date="${
         e(entry.date)}" data-id="${e(entry.id.slice(6))}">撤回副本</button></p>`}] :
-      state ? [{time:'', meta:[], blocks:[], extra:state}] : withVoices(diarySegments(readingBody(entry.body), title), entry.voices);
+      state ? [{time:'', meta:[], blocks:[], extra:state}] : withVoices(diarySegments(entry.body, title), entry.voices);
     parts.push({entry, title, segments});
   }
   // 旧录音写没写进日记，要等这天的正文都到手再认，免得正文还在路上时先单列一遍、读完又收回去。

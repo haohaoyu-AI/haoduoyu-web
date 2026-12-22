@@ -6,7 +6,7 @@ import {mobileNavigation,sidebarNavigation} from '../web/ui/workbench.mjs';
 import {markedIdeaText,renderIdeas} from '../web/pages/ideas.mjs';
 import {renderDailyNotes} from '../web/pages/daily-notes.mjs';
 import {diaryList,diaryDay,diarySearch,daySegments,metaLine,orderButton,pickerSheet} from '../web/pages/diary.mjs';
-import {diaryText,readingBody} from '../web/diary-text.mjs';
+import {diaryText} from '../web/diary-text.mjs';
 import {dayData,otherDays,todayHit,reviewDiaryVoice} from '../web/diary-data.mjs';
 import {archiveCard,archiveRows,audioPosition,audioSource,canPlay,combineRecordings,learnDuration,
   recordingGroups,recordingMessage,resolveRecordingAudio,transcriptMs,withAudio} from '../web/drive-recordings.mjs';
@@ -456,9 +456,9 @@ test('打分滑块只跟按住它的那根手指：第二根手指先抬起、�
   const source=readFileSync(new URL('../web/diary-controller.mjs',import.meta.url),'utf8');
   assert.match(source,/addEventListener\('pointercancel',event => \{\s*if \(!hold\.end\(event\)\) return;[^}]*?view\.html = null;\s*if \(active\(view\)\) redraw\(view\);\s*\}/,
     '取消：不存，只把显示换回已经存好的分');
-  assert.match(source,/const date = range\.dataset\.date, value = Number\(range\.value\);[\s\S]*?if \(step === 'done'\) view\.pressed = false;[^}]*void saveScore\(date,value\);/,
+  assert.match(source,/const date = range\.dataset\.date, value = Number\(range\.value\);[\s\S]*?if \(step === 'done'\) return metaAction\(view,'setscore',date,value\);/,
     '松手存的是滑块自己那天（零点前打开的，过了零点松手还算那天）');
-  assert.match(source,/if \(view\.titling \|\| view\.scoring \|\| playing\(view\)\) \{ view\.rollLater = true; return true; \}/,'滑块开着时先不换日，收起再换');
+  assert.match(source,/if \(view\.titling \|\| view\.scoring \|\| playing\(view\)\) \{ view\.rollLater = true; return true; \}/,'滑块开着时先不换日，松手存完再换');
 });
 
 test('标题和分数一行：空着是淡色「起个标题」「打分」，点开分数是一根 1–10 的拖动条；不能改的人看不到这些按钮',()=>{
@@ -554,23 +554,4 @@ test('心灵交流只在有条目时独立展示，不伪装成日记原文；�
   assert.match(html,/&lt;标题&gt;[\s\S]+&lt;img src=x&gt;\n合成内容[\s\S]+第二条/);
   assert.equal(html.split('class="dj-heart-entry"').length-1,2);
   assert.doesNotMatch(html,/<img|这天还没有日记/);
-});
-
-test('仅隐藏正文末尾的机器来源，保留原文、正文中的引用及普通分隔线',()=>{
-  const text='游记\n\n来源：旅行笔记。', tail='\r\n---\r\n\r\n来源：得到 note_id 1234567890123456789、\r\n987654321；网站碎碎念 2025-09-01\r\n';
-  assert.equal(readingBody(text+tail),text);
-  assert.equal(readingBody(text+'\n---\n来源: 网站碎碎念 2025-09-01'),text);
-  assert.equal(readingBody(text+'\n---\n来源：得到 note_id 1234'),text);
-  for (const rest of ['\n---','\n---\n来源：朋友','\n来源：得到 note_id 1234',tail+'更多内容',tail+'\n---\n正文']) {
-    assert.equal(readingBody(text+rest),text+rest);
-  }
-  const entry={id:'test',body:text+tail,title:'游记'};
-  assert.doesNotMatch(JSON.stringify(daySegments({entries:[entry]},false)[0].segments),/note_id/);
-  assert.equal(entry.body,text+tail);
-});
-
-test('历史月份及没日期不夹今天，当月和全部中保留今天',()=>{
-  const render=month=>diaryList({today},{month,today:{date:today,meta:{}},items:[],next:null});
-  for(const month of ['2025-09','none'])assert.doesNotMatch(render(month),/is-today/);
-  for(const month of [today.slice(0,7),'all'])assert.equal(render(month).match(/is-today/g).length,1);
 });
