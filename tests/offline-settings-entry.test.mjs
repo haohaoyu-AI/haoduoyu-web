@@ -39,12 +39,12 @@ function fixture(){
   const local={id:'a',date:'2026-11-01',text:'local pending',completed:false,version:1};
   const conflict={key:'conflict-1',local,remote:{...local,text:'remote version',version:2},
     operation:{entity_type:'todo',source_id:'a'},resolved_at:null};
-  let starts=0,syncs=0;const resolved=[];
+  let starts=0,syncs=0;const resolved=[],blocked=[];
   const runtime={state:{identity:{id:'synthetic'},online:false,pending:1,conflicts:1,phase:'offline'},
-    subscribe(callback){callback(this.state);return ()=>{};},start(){starts++;return ()=>{};},
+    subscribe(callback){callback(this.state);return ()=>{};},blockedOffline(value){blocked.push(value);},start(){starts++;return ()=>{};},
     queue:async()=>({operations:[{status:'queued',local}],conflicts:[conflict]}),
     resolve:async(key,choice)=>{resolved.push([key,choice]);return {};},sync(){syncs++;}};
-  return {body,host,content,window,document,runtime,resolved,get starts(){return starts;},get syncs(){return syncs;}};
+  return {body,host,content,window,document,runtime,resolved,blocked,get starts(){return starts;},get syncs(){return syncs;}};
 }
 
 test('settings entry retains offline queue and conflict actions without a global or manual sync button',async()=>{
@@ -59,6 +59,16 @@ test('settings entry retains offline queue and conflict actions without a global
   const actions=find('offline-conflict-actions');assert.equal(actions.children.length,3,'all three existing conflict choices remain available');
   await actions.children[1].events.click();assert.deepEqual(f.resolved,[['conflict-1','use-server']]);assert.equal(f.syncs,0);
   stop();assert.equal(f.host.children.length,0);
+});
+
+test('只有设置页正挡着「需联网」时才告诉离线那边去核实，连上了或换到别的页就撤掉',()=>{
+  const f=fixture();let tell;f.runtime.subscribe=callback=>{tell=callback;callback(f.runtime.state);return ()=>{};};
+  const stop=mountRuntimeUI(f.runtime,{document:f.document,window:f.window});
+  assert.equal(f.blocked.at(-1),true);
+  tell({...f.runtime.state,online:true});assert.equal(f.blocked.at(-1),false);assert.equal(f.content.hidden,false);assert.equal(f.content.inert,false);
+  f.window.location.href='https://test.invalid/?page=todos';
+  tell({...f.runtime.state,online:false});assert.equal(f.blocked.at(-1),false);assert.equal(f.content.hidden,false);
+  stop();
 });
 
 test('settings queue host is outside the content disabled while offline',async()=>{

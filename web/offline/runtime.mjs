@@ -7,6 +7,7 @@ import {createWindowSnapshotSync,WINDOW_REFRESH_MS} from './window-sync.mjs';
 export const READ_PAUSE_MAX_MS = 15 * 60000;
 import {createNoteMutations, noteMutationRoute} from './note-mutations.mjs';
 import {createDraftJournal} from './drafts.mjs';
+import {createReconnect} from './reconnect.mjs';
 import {captureConflictDraftGuard} from './conflict-draft-guards.mjs';
 import {dropReadCopies} from './forget.mjs';
 import {searchRows} from './search-rows.mjs';
@@ -126,7 +127,7 @@ function runtimeContext(options) {
   const cache = createOfflineCache({db, getScope: () => state.scope, getGeneration: () => context.generation, now,
     labelsV1: features.labelsV1 === true});
   const context = {db, request, now, uuid, online, onIdentity, onIdentityLost, features, state, cache, emit, listeners,
-    generation: 0, authFlight: null, scopeFlight: null, syncFlight: null, timer: null, channel: null, stopped: false,
+    visible: () => true, generation: 0, authFlight: null, scopeFlight: null, syncFlight: null, timer: null, channel: null, stopped: false,
     windowedSnapshot,syncNotBefore:0,
     scopeProbe: scopeProbe === true, scopeReuseMs: Math.max(0, Math.min(Number(scopeReuseMs) || 0, 60000)), scopeCheckedAt: 0, pulledAt: 0};
   const send = async (path, opts) => {
@@ -679,11 +680,12 @@ function lifecycleActions(context) {
   const broadcast = () => context.channel?.postMessage({type: 'changed', scope: context.state.scope});
   function start({window = globalThis.window, document = globalThis.document, BroadcastChannel = globalThis.BroadcastChannel} = {}) {
     stop(); context.stopped = false;
-    const sync = () => { if (document?.visibilityState !== 'hidden') void context.sync(); };
+    context.visible = () => document?.visibilityState !== 'hidden';
+    const sync = () => { if (context.visible()) { void context.sync(); context.reconnect.wake(); } };
     const offline = () => { context.state.verifiedScope = null; void context.refresh(); };
     // 网络恢复时，还有没传的就马上传，不受读取间隔限制。
     const online = () => {
-      if (context.state.pending) { context.readPauseUntil = 0; if (document?.visibilityState !== 'hidden') void context.sync({rerun: true}); }
+      if (context.state.pending) { context.readPauseUntil = 0; if (context.visible()) void context.sync({rerun: true}); context.reconnect.wake(); }
       else sync();
     };
     window?.addEventListener('online', online); window?.addEventListener('focus', sync);
@@ -697,7 +699,7 @@ function lifecycleActions(context) {
       };
     }
     stop = () => {
-      context.stopped = true; clearTimeout(context.timer); clearTimeout(context.historyTimer);
+      context.stopped = true; clearTimeout(context.timer); clearTimeout(context.historyTimer); context.reconnect.rest();
       clearInterval(timer); context.channel?.close(); context.channel = null;
       window?.removeEventListener('online', online); window?.removeEventListener('focus', sync);
       window?.removeEventListener('haoduoyu:sync-request', sync); window?.removeEventListener('offline', offline);
@@ -706,7 +708,7 @@ function lifecycleActions(context) {
     sync(); return stop;
   }
   return {start, stop: () => {
-    context.stopped=true;clearTimeout(context.historyTimer);stop();
+    context.stopped=true;clearTimeout(context.historyTimer);context.reconnect.rest();stop();
   }, broadcast};
 }
 async function readTodoMonthSnapshot(context, month) {
@@ -841,7 +843,7 @@ export function createOfflineRuntime(options) {
   const context = runtimeContext(options);
   Object.assign(context, identityActions(context), stateActions(context), syncActions(context), lifecycleActions(context));
   Object.assign(context, mutationActions(context));
-  context.noteMutations = createNoteMutations(context);
+  context.noteMutations = createNoteMutations(context); context.reconnect = createReconnect(context);
   const drafts = createDraftJournal({db: context.db, getScope: () => context.state.scope, getGeneration: () => context.generation, now: context.now});
   function captureRateLimitContext() {
     const scope = context.state.scope;
@@ -876,7 +878,7 @@ export function createOfflineRuntime(options) {
       const result=await context.snapshotV2.pull({historyDate:date});
       await context.refresh();return result;
     },
-    captureRateLimitContext, recordRateLimit,
+    captureRateLimitContext, recordRateLimit, blockedOffline: context.reconnect.block, siteAnswered: context.reconnect.answered,
     readMemo: path => context.memos.project(path),
     readTodoMonthSnapshot: month => readTodoMonthSnapshot(context, month),
     async findTodo(id) {

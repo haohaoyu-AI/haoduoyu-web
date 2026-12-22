@@ -5607,6 +5607,62 @@ var init_drafts = __esm({
   }
 });
 
+// web/offline/reconnect.mjs
+function createReconnect(context, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  const { state: state2 } = context;
+  let blocked2 = false, asking3 = false, tries = 0, timer = null;
+  const useful = () => blocked2 && !context.stopped && !state2.online && Boolean(state2.scope) && context.online() && context.visible();
+  function rest() {
+    clearTimer(timer);
+    timer = null;
+  }
+  async function ask2() {
+    rest();
+    if (asking3 || !useful()) return;
+    asking3 = true;
+    try {
+      await context.verify();
+    } catch {
+    }
+    try {
+      await context.refresh();
+    } finally {
+      asking3 = false;
+    }
+    if (!useful() || tries >= RECONNECT_WAITS_MS.length) return;
+    timer = setTimer(() => {
+      void ask2();
+    }, RECONNECT_WAITS_MS[tries++]);
+    timer?.unref?.();
+  }
+  const quietly = () => {
+    void ask2().catch(() => {
+    });
+  };
+  const wake = () => {
+    tries = 0;
+    quietly();
+  };
+  return {
+    wake,
+    answered: quietly,
+    rest,
+    // 页面说现在有没有东西正挡着等联网；没有就什么也不做。
+    block(value) {
+      if (value === blocked2) return;
+      blocked2 = value;
+      if (blocked2) wake();
+      else rest();
+    }
+  };
+}
+var RECONNECT_WAITS_MS;
+var init_reconnect = __esm({
+  "web/offline/reconnect.mjs"() {
+    RECONNECT_WAITS_MS = [3e3, 1e4];
+  }
+});
+
 // web/offline/conflict-draft-guards.mjs
 function pendingIntent(value) {
   if (!value) return null;
@@ -6154,6 +6210,7 @@ function runtimeContext(options3) {
     cache: cache2,
     emit: emit2,
     listeners: listeners3,
+    visible: () => true,
     generation: 0,
     authFlight: null,
     scopeFlight: null,
@@ -6816,8 +6873,12 @@ function lifecycleActions(context) {
   function start({ window: window2 = globalThis.window, document: document2 = globalThis.document, BroadcastChannel: BroadcastChannel2 = globalThis.BroadcastChannel } = {}) {
     stop();
     context.stopped = false;
+    context.visible = () => document2?.visibilityState !== "hidden";
     const sync = () => {
-      if (document2?.visibilityState !== "hidden") void context.sync();
+      if (context.visible()) {
+        void context.sync();
+        context.reconnect.wake();
+      }
     };
     const offline = () => {
       context.state.verifiedScope = null;
@@ -6826,7 +6887,8 @@ function lifecycleActions(context) {
     const online = () => {
       if (context.state.pending) {
         context.readPauseUntil = 0;
-        if (document2?.visibilityState !== "hidden") void context.sync({ rerun: true });
+        if (context.visible()) void context.sync({ rerun: true });
+        context.reconnect.wake();
       } else sync();
     };
     window2?.addEventListener("online", online);
@@ -6846,6 +6908,7 @@ function lifecycleActions(context) {
       context.stopped = true;
       clearTimeout(context.timer);
       clearTimeout(context.historyTimer);
+      context.reconnect.rest();
       clearInterval(timer);
       context.channel?.close();
       context.channel = null;
@@ -6861,6 +6924,7 @@ function lifecycleActions(context) {
   return { start, stop: () => {
     context.stopped = true;
     clearTimeout(context.historyTimer);
+    context.reconnect.rest();
     stop();
   }, broadcast };
 }
@@ -6993,6 +7057,7 @@ function createOfflineRuntime(options3) {
   Object.assign(context, identityActions(context), stateActions(context), syncActions(context), lifecycleActions(context));
   Object.assign(context, mutationActions(context));
   context.noteMutations = createNoteMutations(context);
+  context.reconnect = createReconnect(context);
   const drafts = createDraftJournal({ db: context.db, getScope: () => context.state.scope, getGeneration: () => context.generation, now: context.now });
   function captureRateLimitContext() {
     const scope = context.state.scope;
@@ -7036,6 +7101,8 @@ function createOfflineRuntime(options3) {
     },
     captureRateLimitContext,
     recordRateLimit,
+    blockedOffline: context.reconnect.block,
+    siteAnswered: context.reconnect.answered,
     readMemo: (path2) => context.memos.project(path2),
     readTodoMonthSnapshot: (month) => readTodoMonthSnapshot(context, month),
     async findTodo(id2) {
@@ -7146,6 +7213,7 @@ var init_runtime = __esm({
     init_window_sync();
     init_note_mutations();
     init_drafts();
+    init_reconnect();
     init_conflict_draft_guards();
     init_forget();
     init_search_rows();
@@ -30083,6 +30151,7 @@ async function renderPage({ foreground = false, signal } = {}) {
         break;
       case "settings":
         paintSettingsBadge();
+        if (!foreground && getOfflineRuntime()?.state.online === false) markPageBehind(true);
         html = await renderSettingsTab(context);
         break;
     }
@@ -30490,6 +30559,7 @@ var init_controller = __esm({
     init_diary_meta();
     init_diary_book();
     init_local_first();
+    init_page_reads();
     init_site_login_local();
     init_saved_session();
     init_components();
@@ -34850,6 +34920,7 @@ init_local_first();
 init_site_login_local();
 init_api();
 init_page_reads();
+init_runtime();
 init_controller();
 var ticker = 0;
 async function readMarker() {
@@ -34873,6 +34944,7 @@ async function readMarker() {
   siteLoginPassed();
   const revision2 = (await response.json().catch(() => null))?.data?.revision;
   if (!Number.isSafeInteger(revision2)) throw Object.assign(new Error("sync marker"), { notFromSite: true });
+  getOfflineRuntime()?.siteAnswered();
   return revision2;
 }
 function startAutoSync() {
@@ -35158,13 +35230,13 @@ function pageAnnotation(document2, state2) {
     }
     if (banner.textContent !== label) banner.textContent = label;
   } else banner?.remove();
-  const content3 = document2.querySelector("#page-content");
+  const content3 = document2.querySelector("#page-content"), unavailable2 = page === "settings" && !state2.online;
   if (content3) {
-    const unavailable2 = page === "settings" && !state2.online;
     content3.inert = unavailable2;
     if (unavailable2 || content3.dataset.offlineHidden === "true") content3.hidden = unavailable2;
     content3.dataset.offlineHidden = String(unavailable2);
   }
+  return unavailable2;
 }
 function paintConflictChips(document2, state2, open) {
   const label = state2.identity && state2.conflicts ? `${state2.conflicts} 处冲突` : "";
@@ -35284,7 +35356,7 @@ function mountRuntimeUI(runtime2, { document: document2, window: window2 }) {
     if (button3.textContent !== label) button3.textContent = label;
     root2.dataset.phase = state2.conflicts ? "conflict" : state2.phase;
     paintConflictChips(document2, state2, openConflicts);
-    pageAnnotation(document2, state2);
+    runtime2.blockedOffline(pageAnnotation(document2, state2));
   }
   function expand(value) {
     expanded = value;
