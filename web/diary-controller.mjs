@@ -17,7 +17,7 @@ import {announceSlow,audioPosition,audioSource,canPlay,learnDuration,recordingMe
 import {previewMs,wireSeek} from './audio-seek.mjs';
 import {diaryDraft,diaryDraftOwner} from './diary-drafts.mjs';
 import {diaryEditorBody,wireDiaryEditor,wireDraftReader} from './diary-editor.mjs';
-import {diaryHeading,readingBody} from './diary-text.mjs';
+import {diaryHeading} from './diary-text.mjs';
 import {diaryPreview} from './diary-segments.mjs';
 import {knownScore, knownTitle, knownTitles, metaOf, onMetaChange, readMeta, readMonthScores, restoreMeta, saveScore, saveTitle, titleProblem,
   waiting, watchShown} from './diary-meta.mjs';
@@ -115,7 +115,6 @@ function tools(view) {
   view.root.dataset.mode = view.mode;
   $('.dj-tools', view.root).hidden = !search;
   $('.dj-when b', view.root).textContent = monthLabel(view.month);
-  $('.dj-return',view.root).hidden = view.mode !== 'list' || view.month === 'all' || view.month === view.today.slice(0,7);
   if (!search) view.field.value = '';
 }
 const allDated = () => currentBook() ? currentBook().rows.filter(row => row.date) : [];
@@ -140,11 +139,11 @@ function shownRows(view) {
 // 列表那一两行：正文开头。长的只看前 3000 字，算过的记着。
 const previews = new Map();
 function previewOf(row) {
-  if (!row.body) return readingBody(row.summary) || '';
+  if (!row.body) return row.summary || '';
   const key = row.id + ':' + row.mark;
   if (!previews.has(key)) {
     if (previews.size > 600) previews.clear();
-    previews.set(key, diaryPreview(readingBody(row.body).slice(0,3000), row.title));
+    previews.set(key, diaryPreview(row.body.slice(0,3000), row.title));
   }
   return previews.get(key);
 }
@@ -273,7 +272,7 @@ function composeView(view) {
 function drawView(view) {
   if (!active(view) || view.hold) return false;
   const typing = view.titling && document.activeElement?.matches?.('.dj-title-in');
-  if (view.pressed || view.slide?.range || playing(view) || typing) { view.late = true; return false; }
+  if (view.pressed || playing(view) || typing) { view.late = true; return false; }
   view.late = false;
   const data = composeView(view);
   const html = {day:diaryDay, list:diaryList, search:diarySearch}[view.mode](view,data);
@@ -321,17 +320,6 @@ function paintMeta(view) {
     const holder = document.createElement('div');
     holder.innerHTML = metaLine(date, dayMeta(date, entries), view);
     const next = holder.firstElementChild, input = $('.dj-title-in', box);
-    const range = $('.dj-range',box), freshRange = $('.dj-range',next);
-    if (range && freshRange) {
-      range.value = freshRange.value;
-      range.setAttribute('aria-valuetext',freshRange.getAttribute('aria-valuetext'));
-      range.parentElement.className = freshRange.parentElement.className;
-      $('.dj-meta',box).replaceWith($('.dj-meta',next));
-      $('.dj-note',box)?.remove();
-      const note = $('.dj-note',next);
-      if (note) box.append(note);
-      continue;
-    }
     if (!input || input !== document.activeElement) { box.replaceWith(next); continue; }
     const line = $('.dj-meta', box), pts = $('.dj-meta > .dj-pts', box), fresh = $('.dj-meta > .dj-pts', next);
     if (pts && fresh) pts.replaceWith(fresh); else if (fresh) line.append(fresh); else pts?.remove();
@@ -626,24 +614,9 @@ export function slideHold() {
   };
 }
 // 打分滑块（2026-12-17 改回拖动条，照碎碎念以前的做法）：拖的时候只改旁边的分数，不存、不重画；
-// 松手后保留滑块，点别处或按 Esc 再收起。
+// 松手那一刻按滑块那天存（还是原来那套排队保存），存完收起。键盘左右键改的照样存，不收起。
 function watchSlide(view) {
   const {root, signal} = view, hold = view.slide = slideHold();
-  function dismiss() {
-    if (!view.scoring || !active(view) || hold.range) return;
-    view.scoring = null;
-    redraw(view);
-    if (view.rollLater) rollover(view);
-  }
-  document.addEventListener('click',event => {
-    if (!event.target.closest?.('.dj-slide,[data-dj="score"]')) dismiss();
-  },{signal});
-  root.addEventListener('keydown',event => {
-    if (event.key === 'Escape' && event.target.matches('.dj-range')) {
-      dismiss();
-      view.results.querySelector('[data-dj="score"]')?.focus();
-    }
-  });
   root.addEventListener('pointerdown',event => hold.down(event,event.target.closest?.('.dj-range')),{passive:true});
   window.addEventListener('pointerup',event => {
     const range = hold.end(event);
@@ -671,7 +644,7 @@ function slideScore(view, range, step) {
     if (pts) { pts.classList.remove('is-empty'); pts.innerHTML = `<b>${value}</b>分`; }
     return;
   }
-  if (step === 'done') view.pressed = false;
+  if (step === 'done') return metaAction(view,'setscore',date,value);
   const focused = document.activeElement === range;
   void saveScore(date,value);
   if (focused) view.results.querySelector(`.dj-range[data-date="${date}"]`)?.focus();
@@ -708,11 +681,7 @@ export function mountDiary(signal) {
   claimView(view);
   watchPress(view);
   watchSlide(view);
-  const stopMeta = onMetaChange(date => {
-    if (!active(view)) return;
-    if (view.scoring === date && !view.hold && !view.pressed && view.results.querySelector('.dj-range')) paintMeta(view);
-    else redraw(view);
-  });
+  const stopMeta = onMetaChange(() => { if (active(view)) redraw(view); });
   const stopWeekly = onWeeklyChange(() => { if (active(view)) redraw(view); });
   signal.addEventListener('abort', () => {
     stopMeta();
@@ -824,7 +793,7 @@ function renderCalendar(view) {
   const c = view.calendar, sheet = $('.dj-sheet',view.root);
   c.book = currentBook();
   sheet.innerHTML = calendarGrid(c.book?.rows,c.month,c.year,view.today,view.jump,
-    {heartDates:heartDates(view),canOpenEmpty:canReadHeart(view),scoreFor:knownScore,titleFor:knownTitle});
+    {heartDates:heartDates(view),canOpenEmpty:canReadHeart(view),scoreFor:knownScore});
   const month = c.month;
   clearTimeout(c.timer);
   if (!c.year && c.scored !== month) c.timer = setTimeout(async () => {
@@ -972,8 +941,7 @@ async function editVoice(view, voice) {
 
 // 说日记是新录一条，不改旧的，马上开录。
 // 要动手改的，先等这次读到网站最新的再打开，免得在旧版本上改。没连上就用手机里存的，保存时网站会按版本核对。
-const readOnlyActions = ['today','calendar','day','back','play','more','retry','order','pick','unpick','pickok','allmonths',
-  'find','cancel','seg','daymenu','weekly'];
+const readOnlyActions = ['calendar','day','back','play','more','retry','order','pick','unpick','pickok','allmonths','find','cancel','seg','daymenu','weekly'];
 async function latestDay(view) {
   const {date} = view;
   const hint = setTimeout(() => toast(runtime.booting ? '正在连接网站，连上就打开' : '正在读最新的内容，马上打开'),400);
@@ -997,7 +965,6 @@ async function diaryAction(view,target,event) {
     const known = weeklyBetween(target.dataset.week,target.dataset.week)[0];
     return known ? openWeekly(known.week,known) : undefined;
   }
-  if (dj === 'today') return showList(view,dailyNotesToday().slice(0,7));
   if (dj === 'calendar') return calendarAction(view,value);
   if (dj === 'pick') return openPicker(view);
   if (dj === 'unpick') return closePicker(view);
@@ -1033,7 +1000,7 @@ async function diaryAction(view,target,event) {
   if (dj === 'daymenu') return dayMenu(view);
   if (dj === 'heart-add') return addHeart(view);
   if (dj === 'heart-retry') return readHeartPart(view,view.request?.signal);
-  if (['title','score'].includes(dj)) return metaAction(view, dj, date);
+  if (['title','score','setscore'].includes(dj)) return metaAction(view, dj, date, value);
   if (dj === 'more' && (view.mode === 'list' || !view.found)) {
     view.limit += PAGE;
     drawView(view);
@@ -1058,9 +1025,9 @@ async function diaryAction(view,target,event) {
   }
 }
 // 打分、起标题。
-function metaAction(view, dj, date) {
+function metaAction(view, dj, date, value) {
   // 点「今天」起标题、打开打分滑块时再核对一次日期：过了零点就先换到新的一天。
-  // 零点前已经打开的滑块，松手存的分仍算原来那天；新点标题、新打开滑块都要重新核对。
+  // 零点前已经打开的滑块，松手存的分（setscore）仍算原来那天；新点标题、新打开滑块都要重新核对。
   if ((dj === 'title' || dj === 'score' && view.scoring !== date) && date === view.today && rolled(view)) {
     toast('已经是新的一天了，换到今天');
     view.scoring = null;
@@ -1089,6 +1056,13 @@ function metaAction(view, dj, date) {
     view.scoring = view.scoring === date ? null : date;
     redraw(view);
     if (!view.scoring && view.rollLater) rollover(view);
+    return;
+  }
+  if (dj === 'setscore') {
+    view.scoring = null;
+    void saveScore(date, Number(value));
+    redraw(view);
+    if (view.rollLater) rollover(view);
     return;
   }
 }

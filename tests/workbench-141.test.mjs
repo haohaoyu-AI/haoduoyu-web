@@ -176,20 +176,9 @@ test('桌面首读非空归档到第二页即停，保留本机待传，完整�
 test('日历按日显示评分，网站读数优先，不把没打分的日子标成低分',()=>{
   const rows = [2,6,10,0,11].map((score,i)=>({date:'2025-09-0'+(i+1),score}));
   const grid = calendarGrid(rows,'2025-09',false,'2026-12-22',null,{scoreFor:date=>date==='2025-09-01'?3:undefined});
-  assert.match(grid,/data-points="3"/);
-  assert.match(grid,/data-points="6"/);
-  assert.match(grid,/data-points="10"/);
-  assert.equal(grid.match(/dj-rating"/g).length,3);
+  assert.match(grid,/dj-rating low">3分/);
+  assert.match(grid,/dj-rating mid">6分/);
+  assert.match(grid,/dj-rating high">10分/);
+  assert.equal(grid.match(/dj-rating /g).length,3);
   assert.match(grid,/aria-label="2025-09-01 有日记 3分"/);
-});
-
-test('月历按天计算平均、最高分和最近一次有分的日期及标题，未打分和跨月不混入',()=>{
-  const rows=[{date:'2025-09-01',score:6},{date:'2025-09-01',score:2},{date:'2025-09-03',score:8},
-    {date:'2025-09-07',score:8,title:'<雪>'},{date:'2025-09-08'},{date:'2025-10-01',score:10}];
-  const grid=calendarGrid(rows,'2025-09',false,'2026-12-22');
-  assert.match(grid,/7\.33/);
-  assert.match(grid,/3 天有分 · 最高 8 分<span>（2天）/);
-  assert.match(grid,/最近评分 · 9月7日 周日/);
-  assert.match(grid,/「&lt;雪&gt;」/);
-  assert.doesNotMatch(calendarGrid([],'2025-09',false,'2026-12-22'),/dj-stats|NaN/);
 });
