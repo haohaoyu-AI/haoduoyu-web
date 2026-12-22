@@ -1,5 +1,5 @@
 /* Build replaces only the marked configuration. This file never caches itself. */
-const SHELL_CONFIG = /* HAODUOYU_SHELL_START */ {"version":"5f078baef7853a6a739f2fe9eed334f751499dcb738164c4b598819ab0e0e581","assets":[{"url":"/","sha256":"c28cc1117f579568a29bac416aaf83bd15040c67ee4b77eb2f25fc35e5983a2d"},{"url":"/app.js","sha256":"fa69a183f1413d38e1f96a0582364b111764556a9f8dcc50b71c37bb02df6536"},{"url":"/favicon.svg","sha256":"0add2ece5e8921e902546e380695cf4b7f4ed689f0d72cec41cf352bb46be56b"},{"url":"/glass.css","sha256":"ccf8ffcc0ba39c5501b47ca4ad691acb191e1c017c26fefc6e39d6eed8bfdde9"},{"url":"/manifest.webmanifest","sha256":"45ee2a86c9a5a0c3b630e257e6c999e38d8cfc707158346100bc1a78a8cbefc7"},{"url":"/memos.css","sha256":"4cf73e31139972728b0565453fbdd912ecc367bb80a361e98301cd00b6dd1293"},{"url":"/mobile.css","sha256":"921c0e06c46822938356772c731289527410e7b406527881193456abd6508d45"},{"url":"/native-record-pcm.js","sha256":"dd7fa157a119632fe9ea2a0e6456b5917adb32b8ed467a95f08ccf70b30360a1"},{"url":"/offline.css","sha256":"4b9aebdc7c676e434f21d36ce5c1a2b19af68d182cd6aa0d7e4db385aa9fed87"},{"url":"/review.css","sha256":"910a1d720b48bdd689ad9594ccdb7f2ed5bdca3c4aff7f175720151e08934569"},{"url":"/skin-init.js","sha256":"d0b655c0101b82c9c074005b05709ecb5c86a61e78a7ee80f165683b7cfe3747"},{"url":"/style.css","sha256":"0f63ec1b0651396592377d9cbb9ea22a3ae6798df1ca439ec844e0f5815ae4db"},{"url":"/sw-update.css","sha256":"8a9500d0a0b8cdb2543704b28e1dba99b029afb0af3725434b3448bd3239cd23"},{"url":"/tokens.css","sha256":"df0445059c7224750857f456d0b0bbaf187f0838e09d444d6d848546db0b477a"},{"url":"/workbench.css","sha256":"e0c6b7cb37e76731567fffb362bcf063851594bcfd932cfc59c5d5f31e1ef64d"}]} /* HAODUOYU_SHELL_END */;
+const SHELL_CONFIG = /* HAODUOYU_SHELL_START */ {"version":"2b4672b594751d97e69b1e1f205e0663e4cee27eb248685eb1e62782b305a591","assets":[{"url":"/","sha256":"faebee207706c499683754615c8cb7034c30f52a4e0f6cb24db4652077f9aee1"},{"url":"/app.js","sha256":"fa69a183f1413d38e1f96a0582364b111764556a9f8dcc50b71c37bb02df6536"},{"url":"/favicon.svg","sha256":"0add2ece5e8921e902546e380695cf4b7f4ed689f0d72cec41cf352bb46be56b"},{"url":"/glass.css","sha256":"ccf8ffcc0ba39c5501b47ca4ad691acb191e1c017c26fefc6e39d6eed8bfdde9"},{"url":"/manifest.webmanifest","sha256":"45ee2a86c9a5a0c3b630e257e6c999e38d8cfc707158346100bc1a78a8cbefc7"},{"url":"/memos.css","sha256":"4cf73e31139972728b0565453fbdd912ecc367bb80a361e98301cd00b6dd1293"},{"url":"/mobile.css","sha256":"921c0e06c46822938356772c731289527410e7b406527881193456abd6508d45"},{"url":"/native-record-pcm.js","sha256":"dd7fa157a119632fe9ea2a0e6456b5917adb32b8ed467a95f08ccf70b30360a1"},{"url":"/offline.css","sha256":"4b9aebdc7c676e434f21d36ce5c1a2b19af68d182cd6aa0d7e4db385aa9fed87"},{"url":"/review.css","sha256":"910a1d720b48bdd689ad9594ccdb7f2ed5bdca3c4aff7f175720151e08934569"},{"url":"/skin-init.js","sha256":"d0b655c0101b82c9c074005b05709ecb5c86a61e78a7ee80f165683b7cfe3747"},{"url":"/style.css","sha256":"0f63ec1b0651396592377d9cbb9ea22a3ae6798df1ca439ec844e0f5815ae4db"},{"url":"/sw-update.css","sha256":"8a9500d0a0b8cdb2543704b28e1dba99b029afb0af3725434b3448bd3239cd23"},{"url":"/tokens.css","sha256":"df0445059c7224750857f456d0b0bbaf187f0838e09d444d6d848546db0b477a"},{"url":"/workbench.css","sha256":"e0c6b7cb37e76731567fffb362bcf063851594bcfd932cfc59c5d5f31e1ef64d"}]} /* HAODUOYU_SHELL_END */;
 
 (() => {
   'use strict';
@@ -125,9 +125,23 @@ const SHELL_CONFIG = /* HAODUOYU_SHELL_START */ {"version":"5f078baef7853a6a739f
     // No clients.claim(): installing for the first time must not take over a
     // document that has already loaded some files from the network.
   }
+  async function intact(asset, generation) {
+    try {
+      const response = await (await caches.open(cacheName(generation))).match(requestKey(asset.url));
+      return Boolean(response) && await digest(await response.arrayBuffer()) === asset.sha256;
+    } catch { return false; } // An unreadable copy is downloaded again, like a damaged one.
+  }
   let updating = false;
   async function refresh(asset, generation) {
     try {
+      // Every release changes "/" because it carries the shell version, so this small page alone tells
+      // whether anything is new. Other files are downloaded again only when their cached bytes are wrong.
+      if (asset.url !== '/' && await intact(asset, generation)) {
+        if (asset.url !== '/app.js') return;
+        // Every page loads app.js, including the Windows cached page that is never navigated through here.
+        asset = config.assets.find(item => item.url === '/');
+        generation = config.version;
+      }
       const response = await verifiedAsset(asset);
       await (await caches.open(cacheName(generation))).put(requestKey(asset.url), response);
     } catch (error) {
