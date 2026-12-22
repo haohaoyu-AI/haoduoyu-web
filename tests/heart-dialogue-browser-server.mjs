@@ -42,7 +42,7 @@ if(process.argv.includes('--calendar')) {
     const date='2025-09-'+String(index+1).padStart(2,'0'), time=date+'T12:00:00Z';
     await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,body,drive_path,audio_json,visibility,fingerprint)
       VALUES(?, 'diary','obsidian',?,?,?,?,'[]','public',?)`)
-      .bind('test-'+date,date,date+' 九月漫步','仿真日记，湖边有风。'.repeat(50),'synthetic/'+date+'.md',randomBytes(32).toString('hex')).run();
+      .bind('test-'+date,date,'九月漫步','仿真日记，湖边有风。\n\n来源：旅行笔记。\n\n---\n来源：得到 note_id 123456、789012；网站碎碎念 '+date,'synthetic/'+date+'.md',randomBytes(32).toString('hex')).run();
     await app.db.prepare('INSERT INTO matrix_daily_scores(user_id,date,score,version,created_at,updated_at) VALUES(?,?,?,1,?,?)')
       .bind(owner,date,score,time,time).run();
   }
