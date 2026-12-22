@@ -22,6 +22,7 @@ import {ensureRecordingSchema} from './recording-schema.mjs';
 import {confirmRecording,markRecording,mayBeArchived,preventRecordingReplay,visibleRecordingFolders} from './recording-links.mjs';
 import {audioStoreFor,cacheCeiling,requireAudioStore} from './recording-audio.mjs';
 import {ORGANIZE_SYSTEM,organizedMarkdown,parseOrganized,stampTranscript} from './recording-organize.mjs';
+import {autoOrganizeOn,handleOrganize,organizeJobId,organizeView} from './recording-organizer.mjs';
 import {recordingVoiceSummary} from './diary-voice.mjs';
 
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -136,6 +137,8 @@ export async function recordingFlag(db,request,env,origin) {
   if(flag.enabled&&env.LOGIN_REQUIRED==='1'&&env.DIARY_PAGE==='1'&&env.verifiedDiaryScope)
     Object.assign(flag,{diaryPage:true,diaryScope:env.verifiedDiaryScope,diaryArchive:env.DRIVE_ARCHIVE_PRIVATE_READ==='1'&&
       typeof env.DRIVE_ARCHIVE_SYNC_TOKEN==='string'&&env.DRIVE_ARCHIVE_SYNC_TOKEN.length>=32});
+  // 打开了「长录音录完自动整理」才多这一项，网页看到才去问有没有要整理的。
+  if(flag.enabled&&await autoOrganizeOn(db,request,env,env.verifiedLoginUserId).catch(()=>false))flag.auto_organize=true;
   if(request.headers.get('x-recording-client')==='android-v1') {
     if(!lectureCapable(env))return json({...flag,lecture:null});
     const {owner,actor}=await editor(db,request,env,origin,false);
@@ -198,6 +201,9 @@ async function linkedDetail(db,request,owner,env,{row,segments}) {
     if(preview)item.caption_draft=preview.draft;
   }
   const voice=await recordingVoiceSummary(db,row).catch(()=>null);
+  // 能不能「AI 整理」、上次做到哪。没读到就是少一个按钮。
+  const organize=await organizeView(db,request,env,owner,row).catch(()=>null);
+  if(organize)item.organize=organize;
   return json(uploadReceipt(request,voice?{...item,voice_summary:voice}:item));
 }
 async function load(db,owner,id,seq) {
@@ -741,6 +747,7 @@ async function purgeOld(db,env,owner) {
     if(!await dropAudio(env,row.id))continue;
     try {
       await mutate(db,async store=>{
+        store.queue('DELETE FROM audit WHERE id=?',organizeJobId(row.id));
         markRecording(store,row,true); // 兼顾升级前已经放进最近删除的记录。
         store.queue('DELETE FROM matrix_recording_segments WHERE recording_id=?',row.id);
         store.queue('DELETE FROM matrix_recordings WHERE id=? AND user_id=? AND deleted_at<?',row.id,owner,cutoff);
@@ -835,7 +842,8 @@ async function listRecordings(db,request,env,origin,owner) {
   }
   const failed=(await db.prepare("SELECT count(*) AS n FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND status='failed'").bind(owner).first()).n;
   const more=!deleted&&(await db.prepare('SELECT id FROM matrix_recordings WHERE user_id=? AND deleted_at IS NULL AND business_day<? LIMIT 1').bind(owner,start).first());
-  return json({days,failed_count:Number(failed)||0,more:Boolean(more),before:start});
+  const auto=!deleted&&!before&&await autoOrganizeOn(db,request,env,owner).catch(()=>false);
+  return json({days,failed_count:Number(failed)||0,more:Boolean(more),before:start,...(auto?{auto_organize:true}:{})});
 }
 async function createRecording(db,request,env,origin,owner) {
   const input=await bodyFor(request);
@@ -1166,6 +1174,10 @@ export async function handleRecordings(db,request,route,env,origin) {
   await ensureRecordingSchema(db);
   if(route.endsWith('/transcript'))return handleDiaryInput(db,request,route,env,origin,view);
   const {owner}=await editor(db,request,env,origin,!['GET','HEAD'].includes(request.method));
+  if(route==='/recordings/auto-organize'||/^\/recordings\/[0-9a-f-]{36}\/organize$/i.test(route)) {
+    if(new URL(request.url).search)throw fail(400,'VALIDATION_ERROR','不接受查询参数');
+    return handleOrganize(db,request,route,env,owner,apply=>writeRow(db,request,env,origin,apply));
+  }
   if(route==='/recordings'&&request.method==='GET')return listRecordings(db,request,env,origin,owner);
   if(route==='/recordings'&&request.method==='POST')return createRecording(db,request,env,origin,owner);
   const part=/^\/recordings\/([0-9a-f-]{36})\/segments\/(\d+)\/parts\/(\d+)$/i.exec(route);

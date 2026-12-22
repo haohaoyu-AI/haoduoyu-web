@@ -122,14 +122,15 @@ function apiNetwork(path, {beforeSession = false, ...options} = {}) {
   if (runtime.booting && beforeSession) return sendToSite(path, {...options, suppressAuthRedirect: true});
   return runtime.booting ? afterBooting(() => sendToSite(path, options)) : sendToSite(path, options);
 }
+// silent：在后台慢慢做的（整理录音），顶上不出加载条。
 function sendToSite(path, options = {}) {
-  const finish = options.context?.silent ? () => {} : beginTouchProgress();
+  const finish = options.silent || options.context?.silent ? () => {} : beginTouchProgress();
   return readNetwork(path, options).finally(finish);
 }
 async function readNetwork(path, options = {}) {
   const epoch = runtime.sessionEpoch, identity = state.me?.id ?? null;
   const rateLimitContext = captureOfflineRateLimitContext();
-  const { envelope = false, context, suppressAuthRedirect = false, stocked, patient, ...requestOptions } = options;
+  const { envelope = false, context, suppressAuthRedirect = false, stocked, patient, silent, ...requestOptions } = options;
   const opts = apiOptions(requestOptions), method = (opts.method || "GET").toUpperCase();
   if (state.me?.login && diaryRequest(path) && path !== '/recordings/enabled')
     opts.headers['X-Diary-Owner'] = state.me.recordingScope || 'unverified';

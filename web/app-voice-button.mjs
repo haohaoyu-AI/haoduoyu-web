@@ -87,7 +87,7 @@ const COMMIT_EVENT_ID = 'haoduoyu_release_commit';
 // 计费：gpt-live-transcribe 按送进去的音频算，每分钟约 0.017 美元。改成 false 再发一版网站，就回到原来的走法。
 let VOICE_LIVE_MODEL_ENABLED = true;
 const LIVE_MODEL_EVENT_ID = 'haoduoyu_live_model';
-const LIVE_MODEL_SESSION = { type: 'transcription', audio: { input: {
+export const LIVE_MODEL_SESSION = { type: 'transcription', audio: { input: {
   transcription: { model: 'gpt-live-transcribe', languages: ['zh-cn'] }, turn_detection: null } } };
 // 网站侧开关 (2026-12-14)。话筒搬进编辑框那一行以后，它只在点开「＋」之后才看得见，预连从那一刻才开始，
 // 手机上要两秒左右才连好。主人点完「＋」马上按话筒，几乎每次都是按下才现连：出字晚，开头几个字字幕没听到，
@@ -124,7 +124,7 @@ function voicePreconnectOn() {
   return !state.lectureActive && VOICE_PRECONNECT_ENABLED && !hasNativeRecording() && appVoiceAvailable();
 }
 
-function voiceAuthHeaders() {
+export function voiceAuthHeaders() {
   const isPublic = Boolean(state.me?.publicBusiness), csrf = state.me?.csrfToken;
   if (isPublic) return { 'X-Public-Business': '1' };
   return csrf ? { 'X-CSRF-Token': csrf } : null;
@@ -415,7 +415,7 @@ function voiceShowTakes() {
   }
 }
 
-const liveFailure = reason => Object.assign(new Error('live ' + reason), { reason });
+export const liveFailure = reason => Object.assign(new Error('live ' + reason), { reason });
 
 export function voiceClock(ms) {
   const total = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(total / 60), sec = total % 60;
@@ -894,7 +894,7 @@ async function voiceConnectLive(s, headers) {
   s.live = true; s.liveAt = Date.now(); noteLive(s, 'connected'); voicePaint();
 }
 
-function voiceWaitChannel(channel, signal, waitMs = LIVE_CONNECT_MS) {
+export function voiceWaitChannel(channel, signal, waitMs = LIVE_CONNECT_MS) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const finish = error => {

@@ -26,6 +26,7 @@ import {librarySelected, selectNotesView} from "./daily-notes-controller.mjs";
 import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from "./core/daily-notes-state.mjs";
 import {paintNavigation, registerNavigationPress, closeMediaNavigation, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {registerAppVoiceButton} from "./app-voice-button.mjs";
+import { registerCloudCaptions } from "./cloud-captions.mjs";
 import {installRecordingLibrary} from "./recording-hooks.mjs";
 import {backToResults, returningToResults, searchKey} from "./site-search.mjs";
 import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
@@ -257,6 +258,7 @@ function registerEvents() {
   });
   installRecordingLibrary();
   registerAppVoiceButton();
+  registerCloudCaptions();
   registerTodosClock();
   registerTouchPress();
   startAutoSync();

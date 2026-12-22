@@ -420,6 +420,7 @@ function loadRecordingFlag(initEpoch) {
       if (state.diaryPage && !hadDiary) paintDiaryEntrance();
       else if ((hadDiary || saved?.diaryPage) && !state.diaryPage) closeDiary();
       else if (Boolean(hadLibrary) !== state.recordingLibrary) paintModuleLinks();
+      if (flag.auto_organize === true) void recordingLibraryHooks().autoOrganize();
       if (bindLecture(flag) === false) throw new Error('暂未收到手机录音开关');
       if (state.page === 'notes') paintDailyNotesPage();
       else if (state.recordingLibrary) void recordingLibraryHooks().flushVoices();

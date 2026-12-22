@@ -8,11 +8,12 @@ import {limitNoteWrites,noteEditor} from './public-note-access.mjs';
 import {availableKeys,editProviderKeys,lostId,providerKeys,routedKeys,testKey} from './ai-keys.mjs';
 import {closeNotices,listNotices,markNoticesSeen} from './ai-notices.mjs';
 import {CLAUDE_MODELS,claudeHeaders,claudeModelsUrl} from './claude-ai.mjs';
-import {AI_FEATURES,PROVIDER_NAMES,canServe,checkAccount,cleanAccount,cleanRoute,queueProviderSettings,readProviderSettings,
+import {AI_FEATURES,PROVIDER_NAMES,canServe,checkAccount,cleanAccount,captionHours,cleanRoute,queueProviderSettings,readProviderSettings,
   unavailableReason} from './ai-provider-settings.mjs';
 import {accountId,accountOf,accountView,cappedAccounts,modelPrice,pricedModels,serviceOf,speechModels,spentMicros,usageKey,usageSince} from './ai-usage.mjs';
 import {effortFor,queueReviewSettings,reviewAiChoice,reviewAiSettings,routedModel} from './review-ai.mjs';
 import {realtimeTranscriptionSession} from './speech-realtime.mjs';
+import {captionSeconds} from './speech-captions.mjs';
 
 const json=(data,status=200)=>Response.json({data},{status,headers:{'Cache-Control':'no-store'}});
 const invalid=message=>{throw fail(400,'VALIDATION_ERROR',message);};
@@ -68,6 +69,9 @@ async function featureView(db,env,owner,id,context) {
   const ready=entry=>!resting(entry.id)&&!(id==='realtime'&&resting('realtime:'+entry.id))&&!context.capped.has(accountOf(entry));
   const next=off?null:order.find(entry=>ready(entry)&&!(saved&&resting(lostId(id,entry))))||order.find(ready);
   return {id,name:spec.name,capability:spec.capability,live:spec.live,fixed:Boolean(spec.fixed),custom:Boolean(saved),...(id==='todo'?{off}:{}),
+    ...(id==='recording'?{auto_organize:Boolean(context.settings.auto_organize)}:{}),
+    ...(id==='realtime'?{cloud_captions:{...context.settings.cloud_captions,used_minutes:Math.ceil(context.captionUsed/60),
+      price_per_minute:modelPrice('openai','gpt-live-transcribe').per_minute}}:{}),
     effort_supported:spec.effort,effort,
     providers:types.map(type=>{
       const entry=order.find(item=>item.type===type);
@@ -82,8 +86,9 @@ async function view(db,env,owner) {
   const store=storeFor(db),[settings,held]=await Promise.all([readProviderSettings(db),providerKeys(db,env)]);
   // 上一期最早从上个月开始；校准过的从校准那个月读起。
   const days=[beijingDay(Date.now()-31*86400000),...Object.values(settings.accounts).map(value=>value.calibration?.day).filter(Boolean)].sort();
-  const [rows,old,notices]=await Promise.all([usageSince(store,days[0].slice(0,7)),reviewAiSettings(db,owner),listNotices(db)]);
-  const context={settings,held,rows,old,capped:await cappedAccounts(db,settings,Date.now(),rows)};
+  const [rows,old,notices,captionUsed]=await Promise.all([usageSince(store,days[0].slice(0,7)),reviewAiSettings(db,owner),listNotices(db),
+    captionSeconds(store)]);
+  const context={settings,held,rows,old,captionUsed,capped:await cappedAccounts(db,settings,Date.now(),rows)};
   const entries=held.builtinActive?[...held.builtin,...held.entries]:held.entries;
   const hosts=new Set([...entries.filter(entry=>entry.type==='compatible').map(serviceOf),
     ...Object.keys(settings.accounts).filter(id=>id.startsWith('compatible:'))]);
@@ -131,9 +136,11 @@ async function legacyChoice(store,env,feature,route) {
   return {model:legacyModel.test(model||'')?model:'',effort:route.effort};
 }
 async function saveSettings(db,env,owner,input,actor) {
-  if(Object.keys(input).some(key=>!['expected_version','routes','accounts','todo_off'].includes(key)))invalid('请求字段无效');
+  if(Object.keys(input).some(key=>!['expected_version','routes','accounts','todo_off','auto_organize','cloud_captions',
+    'cloud_captions_hours'].includes(key)))invalid('请求字段无效');
   for(const key of ['routes','accounts'])if(input[key]!==undefined&&(!input[key]||typeof input[key]!=='object'||Array.isArray(input[key])))invalid('请求字段无效');
-  if(input.todo_off!==undefined&&typeof input.todo_off!=='boolean')invalid('请求字段无效');
+  for(const key of ['todo_off','auto_organize','cloud_captions'])if(input[key]!==undefined&&typeof input[key]!=='boolean')invalid('请求字段无效');
+  if(input.cloud_captions_hours!==undefined&&captionHours(input.cloud_captions_hours)===null)invalid('每月最多请填 1 到 300 小时');
   await mutate(db,async store=>{
     const settings=await readProviderSettings(db,store),old=await reviewAiSettings(db,owner),features={...old.features};
     if(input.expected_version!==settings.version)throw fail(409,'VERSION_CONFLICT','设置已在别处改过，请刷新后再改');
@@ -158,6 +165,11 @@ async function saveSettings(db,env,owner,input,actor) {
       if(value===null)delete settings.accounts[id];
       else settings.accounts[id]={...cleanAccount(value,settings.accounts[id]),calibration:settings.accounts[id]?.calibration??null};
     }
+    // 已经开着的再存一次不改时刻；关了再开从新的时刻算起。
+    if(input.auto_organize===false)settings.auto_organize=null;
+    else if(input.auto_organize)settings.auto_organize??={since:Date.now()};
+    if(input.cloud_captions!==undefined)settings.cloud_captions.on=input.cloud_captions;
+    if(input.cloud_captions_hours!==undefined)settings.cloud_captions.hours=captionHours(input.cloud_captions_hours);
     settings.version++;
     queueProviderSettings(store,settings);
     if(JSON.stringify(features)!==JSON.stringify(old.features))await queueReviewSettings(store,owner,{...old,features});

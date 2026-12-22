@@ -78,12 +78,19 @@ export function cleanAccount(input,saved) {
 const calibrationOf=value=>plain(value)&&Number.isFinite(value.balance_usd)&&/^\d{4}-\d{2}-\d{2}$/.test(value.day)&&Number.isFinite(value.day_micros)&&
   typeof value.at==='string'?{balance_usd:value.balance_usd,at:value.at,day:value.day,day_micros:value.day_micros,
     day_unpriced:Number.isInteger(value.day_unpriced)?value.day_unpriced:0}:null;
+/** 长录音用云端字幕每月最多几小时。没设过是 30。 */
+export const CAPTION_HOURS=30;
+export const captionHours=value=>typeof value==='number'&&Number.isFinite(value)&&value>=1&&value<=300?Math.round(value*2)/2:null;
 const quietly=work=>{try{return work();}catch{return null;}};
 
 /** 读保存过的设置。一项看不懂只丢这一项（当作没设过），不影响别的。 */
 export async function readProviderSettings(db,store=storeFor(db)) {
   const row=await store.get('SELECT detail_json FROM audit WHERE id=?',rowId),saved=row?quietly(()=>JSON.parse(row.detail_json)):null;
-  const result={version:Number.isInteger(saved?.version)?saved.version:0,routes:{},accounts:{},before:{}};
+  const result={version:Number.isInteger(saved?.version)?saved.version:0,routes:{},accounts:{},before:{},
+    // 长录音录完自动整理：没打开是 null；打开时记下时刻，在那以前录完的不管。
+    auto_organize:Number.isFinite(saved?.auto_organize?.since)?{since:saved.auto_organize.since}:null,
+    // 长录音用云端字幕：没打开过、看不懂都当关着。旧版网站存设置时不认识这一项，会丢掉它，也就是关掉。
+    cloud_captions:{on:saved?.cloud_captions?.on===true,hours:captionHours(saved?.cloud_captions?.hours)??CAPTION_HOURS}};
   for(const [name,value] of Object.entries(plain(saved?.routes)?saved.routes:{})) {
     const route=quietly(()=>cleanRoute(name,value));if(route)result.routes[name]=route;
   }

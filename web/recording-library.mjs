@@ -15,6 +15,7 @@ import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
 import { checkSwitches } from './ai-switch-notices.mjs';
+import { autoOrganize, forgetOrganizing, organizeRecording, organizeRunning, organizeWords, organizing, watchOrganizing } from './recording-organizer.mjs';
 import { paintNavigation } from './ui/workbench.mjs';
 import { TODO_READ_MAX, findTodosIn, noteReadingEnabled, onNoteSuggestRepaint, paintNoteSuggestion, todoReadingText } from './pages/note-suggest.mjs';
 import { dismissVoiceSaved, phoneRecorder, recordingOpen, registerRecordingLibrary,
@@ -65,6 +66,7 @@ const ui = {
   archive: [], archiveError: false, readError: false, source:'all',
   expanded: new Set(), filter: 'all', query: '', deleted: false, days: [], failed: 0, more: false, before: '',
   loaded: false, selected: '', detail: null, tab: 'ai', speed: 1, playing: false,
+  organizeAsk: '', organizeFresh: '',
 };
 let installed = false, badgeStarted = false, ticket = 0, paneKey = '', searchTimer = 0, busy = false;
 let draft = null, rec = null, pendingDelete = null;
@@ -310,14 +312,16 @@ function tagsFor(item, detail = false) {
     && item.status === 'done' && !item.deleted_at ? '已存 Drive' : recordingMessage(item.status_label);
   const bad = item.status === 'failed' || label.includes('没转') || label.includes('还没传');
   const wait = !bad && (item.pendingKind || ['recording', 'transcribing', 'organizing'].includes(item.status) || label.startsWith('已存好，之后'));
-  const tags = [], fish = fishIcon(item, wait && label.startsWith('正在'));
+  const organizingNow = !detail && organizeRunning(item.id);
+  const tags = [], busyLabel = wait && label.startsWith('正在'), fish = fishIcon(item, organizingNow || busyLabel);
   if (label) {
     let text = label;
     if (detail && item.mode === 'long' && !item.readOnly && item.status === 'done' && (item.organized || item.markdown))
       text = 'AI 整理好了（要点 · 提纲 · 金句）';
     // 正在录、转、整理、上传：小钟换成三条小鱼。「已存好，之后整理」「还没选种类」这种等人、等明天的，照旧是小钟。
-    tags.push([bad ? 'bad' : wait ? 'wait' : 'ok', bad ? 'alert' : fish || (wait ? 'clock' : 'check'), text]);
+    tags.push([bad ? 'bad' : wait ? 'wait' : 'ok', bad ? 'alert' : busyLabel ? fish : wait ? 'clock' : 'check', text]);
   }
+  if (organizingNow) tags.push(['wait', fish, organizeWords(organizing(item.id))]);
   if (item.mode === 'long' && item.status === 'done' && item.drive_state === 'pending') tags.push(['wait', 'cloud', '等待存入 Drive']);
   if (item.drive_state === 'done' && item.mode === 'long' && !item.category) {
     const path = detail && item.drive_path ? '已存 Drive：' + item.drive_path : '已存 Drive';
@@ -714,11 +718,12 @@ function cardHtml(item, desktop) {
     ${item.deleted_at ? `<div class="rl-actions"><button class="btn" type="button" data-rl-action="restore" data-id="${esc(item.id)}">找回</button></div>` : ''}
   </article>`;
 }
+const paneKeyOf = detail => [detail?.id || '', ui.tab, detail?.version || '', detail?.status || '', wide() ? 'w' : 'm'].join(':');
 function paintPane() {
   const pane = libraryRoot()?.querySelector('.rl-pane');
   if (!pane) return;
   const detail = ui.detail && ui.detail.id === ui.selected ? ui.detail : null;
-  const key = [detail?.id || '', ui.tab, detail?.version || '', detail?.status || '', wide() ? 'w' : 'm'].join(':');
+  const key = paneKeyOf(detail);
   if (!detail) {
     paneKey = key;
     const closed = ui.deleted && allItems().every(protectedDelete);
@@ -733,6 +738,7 @@ function paintPane() {
     return;
   }
   paneKey = key;
+  if (ui.tab === 'ai') ui.organizeFresh = '';
   releaseLocalPlayer();
   const when = detail.category ? recordingMeta(detail) : `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock(detail.started_at)}`;
   const audio = canPlay(detail);
@@ -755,7 +761,7 @@ function paintPane() {
       </div>` : failed ? failHtml(detail) : ''}
     ${draft ? `<div class="rl-transcript rl-early-text"><strong>手机初稿</strong>
       <p class="rl-note">实时字幕可能有遗漏，完整转写以原声为准。</p><p>${esc(draft)}</p></div>`
-      : !failed && tabbed(detail) ? tabsHtml(detail) : ''}
+      : !failed && tabbed(detail) ? `<div class="rl-organize">${organizeHtml(detail)}</div>` + tabsHtml(detail) : ''}
     ${!failed && !tabbed(detail) && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ''}
     <div class="rl-actions">
       ${(detail.readOnly ? detail[ui.tab === 'text' ? 'transcript' : 'markdown'] : detail.transcript) ?
@@ -777,6 +783,57 @@ function paintPane() {
   wirePlayer(pane.querySelector('#rl-audio'));
   applyDetailChrome();
   paintTodoFinder();
+}
+// 「AI 整理」：整份原文分几步做，进度只画在这一格里，不碰正在放的原声。网站没给 organize 的（旧网站、别人看）不出现。
+function organizeHtml(detail) {
+  const seen = organizing(detail.id) || detail.organize, id = esc(detail.id);
+  if (!seen || detail.status !== 'done' || detail.deleted_at) return '';
+  const button = (action, label, kind = '') => `<button class="btn${kind}" type="button" data-rl-action="${action}" data-id="${id}">${label}</button>`;
+  if (seen.running) return `<p class="rl-note hdy-wait" role="status">${organizeWords(seen)}</p>
+    <p class="rl-note">可以先看别的。关掉网页会停下，回来再接着整理。</p>`;
+  if (ui.organizeFresh === detail.id) return `<p class="rl-note" role="status">整理好了。</p>
+    <button class="btn" type="button" data-rl-action="tab" data-tab="ai">看整理</button>`;
+  if (['paused', 'busy', 'stopped'].includes(seen.state)) return `${seen.error ? `<p class="rl-note is-bad" role="alert">${esc(seen.error)}。</p>` : ''}
+    ${seen.done ? `<p class="rl-note">已经做好 ${seen.done}/${seen.total}，还要请求 AI 约 ${seen.total - seen.done} 次。</p>` : ''}
+    ${button('organize-go', seen.done ? '继续整理' : '再试一次')}`;
+  if (ui.organizeAsk === detail.id) return `<p>${seen.total > 1 ? `文字比较长，大约要请求 AI ${seen.total} 次。` : ''}${
+    detail.organized ? '整理好以后，会换掉现在这份。' : ''}</p>${button('organize-go', '开始整理', ' primary')}${button('organize-no', '先不', ' text')}`;
+  return detail.organized ? button('organize', '重新整理', ' text') : button('organize', 'AI 整理');
+}
+function paintOrganizing(id) {
+  if (libraryRoot()?.hidden !== false) return;
+  if (id) paintList(false);
+  const slot = libraryRoot().querySelector('.rl-organize');
+  if (!slot || !ui.detail || id && ui.detail.id !== id) return;
+  // 只换步数，等待的小鱼不从头游。
+  const words = organizeRunning(ui.detail.id) && slot.querySelector('.hdy-wait');
+  if (words) words.textContent = organizeWords(organizing(ui.detail.id));
+  else slot.innerHTML = organizeHtml(ui.detail);
+}
+function organizeAction(action, id) {
+  if (!action.startsWith('organize')) return false;
+  const detail = ui.detail, seen = detail?.id === id && (organizing(id) || detail.organize);
+  if (!seen) return true;
+  const ask = action === 'organize' && (seen.total > 1 || Boolean(detail.organized));
+  ui.organizeAsk = ask ? id : '';
+  if (ask || action === 'organize-no') paintOrganizing();
+  else void organizeRecording(id, { version: detail.version, total: seen.total, done: seen.state === 'done' ? 0 : seen.done });
+  return true;
+}
+// 整份换上了。正在放原声、往下看原文、或是自动整理的：不打断，留一个「看整理」；还看得见进度那一行的直接翻到整理稿。
+async function organizedDone(id, { auto }) {
+  const detail = ui.detail, owner = recordingOwner();
+  if (detail?.id !== id) { if (!auto) toast('录音整理好了'); }
+  else try {
+    const fresh = await api('/recordings/' + id, { headers: authHeaders(), cache: 'no-store' });
+    if (ui.detail !== detail || owner !== recordingOwner() || fresh?.id !== id) return;
+    for (const name of ['organized', 'markdown', 'version', 'title', 'status_label', 'organize']) detail[name] = fresh[name];
+    const audio = audioNode();
+    const reading = ui.tab !== 'ai' && !(libraryRoot()?.querySelector('.rl-organize')?.getBoundingClientRect().bottom > 0);
+    if (auto || reading || audio && !audio.paused || libraryRoot()?.hidden) { ui.organizeFresh = id; paneKey = paneKeyOf(detail); paintOrganizing(); }
+    else { ui.tab = 'ai'; paneKey = ''; paintPane(); }
+  } catch { toast('整理好了，重新打开这条就能看'); }
+  if (owner === recordingOwner() && libraryRoot()?.hidden === false) void refresh(false);
 }
 // 「找出待办」：转好的文字才有，开关和碎碎念的「AI 读碎碎念」是同一个。结果画在按钮下面，勾了才加。
 const findable = detail => Boolean(detail && (detail.readOnly || detail.status === 'done') && !detail.deleted_at && !detail.pendingKind &&
@@ -1012,6 +1069,7 @@ async function refresh(append, active) {
     setDot(ui.failed > 0);
     paintList();
     paintConfirmHint();
+    if (data.auto_organize) void autoOrganize();
     // 顺带问一句换没换服务；问不成也不碍着列表。
     if (state.me?.login) try { checkSwitches(apiNetwork); } catch { /* 少说一句没关系。 */ }
   } catch (error) {
@@ -1085,6 +1143,7 @@ async function openItem(id, indexed) {
   stopPlayer();
   ui.selected = id;
   ui.detail = null;
+  ui.organizeAsk = ui.organizeFresh = '';
   ui.tab = 'ai';
   paneKey = '';
   const {current, options} = beginDetailRequest(id);
@@ -1100,6 +1159,7 @@ async function openItem(id, indexed) {
       : await api('/recordings/' + id, options);
     if (!current() || detail.id !== id || protectedDelete(detail)) return;
     if (detail.readOnly && !detail.markdown) ui.tab = 'text';
+    forgetOrganizing(id);
     displayDetail(detail);
   } catch (error) {
     if (current() && !isRequestAbort(error)) {
@@ -3365,6 +3425,7 @@ function onClick(event) {
     }).catch(error => toast(error.message, true)).finally(() => { busy = false; });
     return;
   }
+  if (organizeAction(action, id)) return;
   if (action === 'retry' || action === 'reorganize') { void retryItem(id); return; }
   if (action === 'delete') { askDelete(id); return; }
   if (action === 'confirm-delete' && pendingDelete) { void removeItem(pendingDelete); return; }
@@ -3531,7 +3592,8 @@ async function rename(id) {
 
 export function install() {
   registerRecordingLibrary({ openSheet, navClock, taking: () => Boolean(rec || starting), archiveHeld, holdVoice, linkVoice, releaseVoice,
-    flushVoices: flushOutbox, ensureTab, render, clearHeader, keepForLogin: loginKeepTake, search: searchLibrary });
+    flushVoices: flushOutbox, ensureTab, render, clearHeader, keepForLogin: loginKeepTake, search: searchLibrary, autoOrganize });
+  watchOrganizing(paintOrganizing, organizedDone);
   if (installed || typeof document === 'undefined') return;
   installed = true;
   if (hasLectureBridge()) {

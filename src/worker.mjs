@@ -9,6 +9,7 @@ import {diaryDays} from './mcp-diary.mjs';
 import {addDiary} from './muse-diary.mjs';
 import {handleAiKeys} from './ai-keys.mjs';
 import {handleAiProviders} from './ai-providers.mjs';
+import {handleSpeechCaptions} from './speech-captions.mjs';
 import {readArticleReconciliation} from './article-reconciliation.mjs';
 import {MCP_PATHS,handleMcp,internalDispatch} from './mcp.mjs';
 import { randomUUID,randomBytes } from 'node:crypto';
@@ -473,6 +474,8 @@ async function handle(request,env,trace) {
       return handleSpeechTranscribe(db,request,env,origin);
     if(route==='/speech/realtime')
       return handleSpeechRealtime(db,request,env,origin);
+    if(route==='/speech/captions'||route==='/speech/captions/usage')
+      return handleSpeechCaptions(db,request,route,env,origin);
     if(route==='/ai-keys'||route.startsWith('/ai-keys/'))return handleAiKeys(db,request,route,env,origin);
     if(route==='/ai-providers'||route.startsWith('/ai-providers/'))return handleAiProviders(db,request,route,env,origin);
     if(route===RECORDING_ROUTE)
