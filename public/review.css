@@ -1622,14 +1622,3 @@ body:has(#content-review.review-list-fullscreen) { overflow:hidden; }
   #content-review .review-secondary-bar:has(> .review-account-tabs) { gap:8px; margin-bottom:8px; }
   #content-review .review-secondary-tabs button { min-height:40px; padding:0 12px; font-size:14px; }
 }
-
-#ai-key-settings .key-count { margin:6px 0 18px; font-size:15px; color:var(--color-text-muted); }
-#ai-key-settings ol { display:grid; list-style:none; gap:10px; margin:0; padding:0; }
-#ai-key-settings li { padding:14px 16px; background:var(--skin-card,var(--surface)); border:1px solid var(--line); border-radius:14px; overflow-wrap:anywhere; }
-#ai-key-settings li small { margin-left:10px; color:var(--color-text-muted); font-variant-numeric:tabular-nums; }
-#ai-key-settings li div { display:flex; gap:6px; flex-wrap:wrap; margin-top:12px; }
-#ai-key-settings .key-add { margin-top:12px; color:var(--site-accent); }
-#ai-key-form { color:var(--color-text); max-width:480px; }
-#ai-key-form label { display:grid; gap:6px; margin:0 0 12px; }
-#ai-key-form .input { width:100%; min-width:0; }
-.model-options { border-top:1px solid var(--line); padding:6px 0; min-width:0; }

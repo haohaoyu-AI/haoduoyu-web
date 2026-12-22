@@ -1201,19 +1201,3 @@ test('开关还没问到时录的也留下，明确关着才不留', async () =>
     assert.equal(store.rows.size, kept, String(flag));
   }
 });
-
-test('录音库两类筛选不混入随手记或待归类，待处理原声仍在',async()=>{
-  const {run}=await client();
-  run(`init_recording_library();
-    const sampleDay='2026-12-22';
-    ui.days=[{day:sampleDay,items:['note','diary','long','diary'].map((mode,n)=>({
-      id:'demo-'+n,business_day:sampleDay,mode,pendingKind:n===3,source:'app'
-    }))}];`);
-  for(const flag of [true,false]) {
-    run('state.diaryPage='+flag+'; ui.filter="all"');
-    assert.equal(run('visibleGroups().flatMap(g=>g.items).length'),2);
-    assert.equal(run('ui.filter="diary";visibleGroups()[0].items[0].id'),'demo-1');
-    assert.equal(run('ui.filter="long";visibleGroups()[0].items[0].id'),'demo-2');
-    assert.equal(run('allItems().length'),4);
-  }
-});

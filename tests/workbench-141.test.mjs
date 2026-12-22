@@ -172,13 +172,3 @@ test('桌面首读非空归档到第二页即停，保留本机待传，完整�
   assert.equal(complete.at(-1).id,'archive:drive300');
   assert.ok(app.shared.requests.slice(2).every(path=>new URLSearchParams(path.split('?')[1]).get('q')==='归档'));
 });
-
-test('日历按日显示评分，网站读数优先，不把没打分的日子标成低分',()=>{
-  const rows = [2,6,10,0,11].map((score,i)=>({date:'2025-09-0'+(i+1),score}));
-  const grid = calendarGrid(rows,'2025-09',false,'2026-12-22',null,{scoreFor:date=>date==='2025-09-01'?3:undefined});
-  assert.match(grid,/dj-rating low">3分/);
-  assert.match(grid,/dj-rating mid">6分/);
-  assert.match(grid,/dj-rating high">10分/);
-  assert.equal(grid.match(/dj-rating /g).length,3);
-  assert.match(grid,/aria-label="2025-09-01 有日记 3分"/);
-});

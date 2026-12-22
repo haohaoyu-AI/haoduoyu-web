@@ -35,17 +35,6 @@ const organized=JSON.stringify({v:1,voices:{[voiceKey(original)]:[{title:'合成
 await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,body,organized,drive_path,audio_json,visibility,fingerprint)
   VALUES('synthetic-heart-original','diary','obsidian',?,?,?,?,'Obsidian知识库/日记/synthetic.md','[]','public',?)`)
   .bind(today,today+' 合成记录',diary,organized,'a'.repeat(64)).run();
-if(process.argv.includes('--calendar')) {
-  env.AI_KEYS_ENCRYPTION_SECRET=randomBytes(32).toString('hex');
-  for(const [index,score] of [9,7,5,8,6,3,10,9,6,8,4,6,10,5,7,8,9,4,7,6,10,8,5,4,7].entries()){
-    const date='2025-09-'+String(index+1).padStart(2,'0'), time=date+'T12:00:00Z';
-    await app.db.prepare(`INSERT INTO matrix_drive_archive(id,kind,source,date,title,body,drive_path,audio_json,visibility,fingerprint)
-      VALUES(?, 'diary','obsidian',?,?,?,?,'[]','public',?)`)
-      .bind('test-'+date,date,date+' 九月漫步','仿真日记，湖边有风。'.repeat(50),'synthetic/'+date+'.md',randomBytes(32).toString('hex')).run();
-    await app.db.prepare('INSERT INTO matrix_daily_scores(user_id,date,score,version,created_at,updated_at) VALUES(?,?,?,1,?,?)')
-      .bind(owner,date,score,time,time).run();
-  }
-}
 console.log(JSON.stringify({origin,today,historical}));
 for(const signal of ['SIGINT','SIGTERM'])process.once(signal,async()=>{
   server.closeAllConnections();

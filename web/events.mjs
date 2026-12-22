@@ -1,4 +1,3 @@
-import {diaryBack, restoreDiaryStep} from "./diary-controller.mjs";
 import {chooseSkin} from "./core/skin.mjs";
 import {inputUnscheduledTodo,toggleUnscheduledTodo} from "./pages/unscheduled-todos.mjs";
 import {addUnscheduledTodoExtra} from "./pages/unscheduled-todos.mjs";
@@ -26,27 +25,7 @@ import {paintNavigation, registerNavigationPress, closeMediaNavigation, paintMob
 import {registerAppVoiceButton} from "./app-voice-button.mjs";
 import {installRecordingLibrary} from "./recording-hooks.mjs";
 import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
-function workbenchBack() {
-  const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
-  const collapse = $('#rl-rec-layer [data-rl-action="collapse"]');
-  if (cancel) cancel.click();
-  else if (runtime.activePopover) closePopover();
-  else if ($("#overlay")?.firstChild) closeModal();
-  else if (collapse) collapse.click();
-  else if ($('#rl-sheet-layer')) return true;
-  else if ($(".shell.menu-open")) setMenu(false);
-  else if ($(".module-menu[open]")) $(".module-menu[open]").open = false;
-  else if (diaryBack()) return true;
-  else if ($(".is-detail .rl-back")) $(".is-detail .rl-back").click();
-  else if ($('#notes-recordings [data-return-library]')) $('#notes-recordings [data-return-library]').click();
-  else if (state.page === "notes" && librarySelected() && !history.state?.inApp && $('#daily-notes [data-notes-view="today"]'))
-    $('#daily-notes [data-notes-view="today"]').click();
-  else if (history.state?.inApp) history.back();
-  else return false;
-  return true;
-}
 async function handleClick(event) {
-  if (event.target.closest?.('.site-back')) { workbenchBack(); return; }
   closeMobileMenuOutside(event.target);
   closeMediaNavigation(event.target);
   if (runtime.activePopover?.node.contains(event.target) && event.target.closest("[role=menuitem]")) closePopover();
@@ -194,7 +173,6 @@ function handleResize() {
 }
 function handlePopstate() {
   closeModal();
-  if (restoreDiaryStep()) return;
   readRoute();
   if (state.me) {
     updateRoute();
@@ -203,7 +181,6 @@ function handlePopstate() {
   }
 }
 function registerEvents() {
-  window.__haoduoyuBack = workbenchBack;
   window.addEventListener("haoduoyu-app-ready", () => {
     paintMobileBuildInfo();
     const nav = $(".mobile-nav");
