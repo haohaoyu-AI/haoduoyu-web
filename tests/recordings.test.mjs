@@ -1578,7 +1578,14 @@ test('登录站长录音收尾后才进入私有队列，回执验签、版本�
   for(const native of [true,false]) {
     const id=randomUUID(),base='/recordings/'+id,path='/recording-sync/'+id+'/long-result';
     const create=await call('/recordings','POST',JSON.stringify({id,mode:'long',source:native?'app':'web',
-      ...(native?{native_lecture:true}:{}),started_at:Date.now(),duration_ms:0}),{'content-type':'application/json'});
+      ...(native?{native_lecture:true,caption_draft:'第一段初稿'}:{}),started_at:Date.now(),duration_ms:0}),
+      {'content-type':'application/json','X-Recording-Client':'android-v1'});
+    if(native) {
+      assert.equal((await call('/recordings/enabled','GET',undefined,{'X-Recording-Client':'android-v1'})).data.lecture.caption_draft,true);
+      const early=(await call(base)).data;
+      assert.equal(early.caption_draft,'第一段初稿');
+      assert.equal(early.transcript,'');
+    }
     assert.equal(create.status,200,JSON.stringify(create.error));
     const segments=[];
     for(let seq=1;seq<=2;seq++) {
@@ -1618,6 +1625,7 @@ test('登录站长录音收尾后才进入私有队列，回执验签、版本�
     const detail=(await call(base)).data;
     assert.equal(detail.transcript,segments.map(s=>s.text).join('\n'));
     assert.equal(detail.status,'done');
+    assert.equal(detail.caption_draft,undefined);
     assert.equal(detail.audio_bytes,10000);
     assert.equal((await finish()).data.status,'done');
     assert.deepEqual((await call(queue)).data.items,[]);

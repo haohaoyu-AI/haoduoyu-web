@@ -139,6 +139,7 @@ export async function recordingFlag(db,request,env,origin) {
     if(!lectureCapable(env))return json({...flag,lecture:null});
     const {owner,actor}=await editor(db,request,env,origin,false);
     flag.lecture={max_ms:LECTURE_MS,max_files:LECTURE_FILES,scope:noteDraftScope(owner),public:actor.kind==='public'};
+    if(loginRequired(env)&&env.verifiedLoginUserId===owner&&!museGrant(request))flag.lecture.caption_draft=true;
   }
   return json(flag);
 }
@@ -188,6 +189,13 @@ function uploadReceipt(request,item) {
 async function linkedDetail(db,request,owner,env,{row,segments}) {
   const item=view(row,segments,true,await recordingFolders(db,request,owner,[row],env));
   // 日记录音整理好的小标题和要点（按现在的原文对上的才带）。这一查失败也只是少了整理版，原文照给。
+  if(loginRequired(env)&&row.lecture&&appLecture(row)&&!row.deleted_at&&!row.transcript&&row.status!=='done'&&
+    request.headers.get('x-recording-client')!=='android-v1') {
+    const preview=await db.prepare(`SELECT p.draft FROM matrix_lecture_previews p
+      JOIN matrix_recordings r ON r.id=p.recording_id WHERE r.id=? AND r.user_id=? AND r.deleted_at IS NULL
+      AND r.transcript IS NULL AND r.status!='done'`).bind(row.id,owner).first();
+    if(preview)item.caption_draft=preview.draft;
+  }
   const voice=await recordingVoiceSummary(db,row).catch(()=>null);
   return json(uploadReceipt(request,voice?{...item,voice_summary:voice}:item));
 }
@@ -824,13 +832,16 @@ async function listRecordings(db,request,env,origin,owner) {
 }
 async function createRecording(db,request,env,origin,owner) {
   const input=await bodyFor(request);
-  keysOf(input,['id','mode','source','started_at','duration_ms','business_day','day_basis','title','transcript','note_entry_id','organize_md','drive_path','native_lecture']);
+  keysOf(input,['id','mode','source','started_at','duration_ms','business_day','day_basis','title','transcript','note_entry_id','organize_md','drive_path','native_lecture','caption_draft']);
   if(typeof input.id!=='string'||!uuid.test(input.id)||!MODES.has(input.mode))throw fail(400,'VALIDATION_ERROR','请提供有效的录音编号和模式');
   const source=input.source||'web';
   if(!SOURCES.has(source))throw fail(400,'VALIDATION_ERROR','请提供有效的来源');
   if(!Number.isSafeInteger(input.started_at)||input.started_at<Date.UTC(2020,0,1)||input.started_at>Date.now()+5*60*1000)
     throw fail(400,'VALIDATION_ERROR','开录时间无效');
   const lecture=input.native_lecture===true;
+  if(input.caption_draft!=null&&(!lecture||env.verifiedLoginUserId!==owner||!loginRequired(env)||museGrant(request)||
+      request.headers.get('x-recording-client')!=='android-v1'))throw fail(403,'FORBIDDEN','仅登录的手机长录音可提交初稿');
+  const draft=text(input.caption_draft,41000,true);
   if(lecture&&(source!=='app'||input.mode!=='long'||!lectureCapable(env)))throw fail(400,'VALIDATION_ERROR','手机长录音暂不可用');
   const duration=input.duration_ms==null?0:input.duration_ms;
   if(!Number.isSafeInteger(duration)||duration<0||duration>(lecture?LECTURE_MS:LIMITS[input.mode]))throw fail(400,'TOO_LONG','这段录音超过了这个模式的时长');
@@ -865,6 +876,7 @@ async function createRecording(db,request,env,origin,owner) {
       report?'drive':'none',report?'audio/mpeg':null,drive,report?report.drivePath:null,now,now);
     store.expectChange();
     if(lecture)store.queue('INSERT INTO matrix_recording_lectures(recording_id) VALUES(?)',input.id);
+    if(draft)store.queue('INSERT INTO matrix_lecture_previews(recording_id,draft) VALUES(?,?)',input.id,draft);
   });
   return json(view({id:input.id,mode:input.mode,source,title,started_at:input.started_at,duration_ms:duration,
     business_day:day,day_basis:basis,status,transcript,note_entry_id:noteId,organized:organized?JSON.stringify(organized):null,

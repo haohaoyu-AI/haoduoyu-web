@@ -49,9 +49,15 @@ export const RECORDING_DDL=Object.freeze([
   ');',
 ]);
 export const RECORDING_TABLES=Object.freeze(['matrix_recordings','matrix_recording_segments']);
+// Transient phone preview, not a transcript, archive or backup-format field.
+// Cascade on purge. The authoritative audio and its existing backup stay unchanged.
+const CAPTION_DDL=`CREATE TABLE IF NOT EXISTS matrix_lecture_previews (
+  recording_id TEXT PRIMARY KEY REFERENCES matrix_recordings(id) ON DELETE CASCADE,
+  draft TEXT NOT NULL
+)`;
 const ready=new WeakMap();
 /** 每个 isolate 对每个数据库只核对一次；失败时下次请求再试。 */
 export function ensureRecordingSchema(db) {
-  if(!ready.has(db))ready.set(db,db.batch([...RECORDING_DDL,LECTURE_DDL].map(sql=>db.prepare(sql))).catch(error=>{ready.delete(db);throw error;}));
+  if(!ready.has(db))ready.set(db,db.batch([...RECORDING_DDL,LECTURE_DDL,CAPTION_DDL].map(sql=>db.prepare(sql))).catch(error=>{ready.delete(db);throw error;}));
   return ready.get(db);
 }

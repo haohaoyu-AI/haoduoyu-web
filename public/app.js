@@ -14977,11 +14977,24 @@ function libraryDays() {
   }
   return days2.sort((a3, b) => b.day.localeCompare(a3.day));
 }
+async function showPhoneDraft(row) {
+  const owner3 = recordingOwner();
+  if (!state.recordingLibrary || !state.lectureScope) return;
+  if (!libraryRoot() || libraryRoot().hidden || state.page !== "notes") await openLibrary();
+  if (owner3 !== recordingOwner() || !phoneRow(row.id) || phoneRow(row.id).deleting || !state.lectureScope) return;
+  clearSelection();
+  ui.selected = row.id;
+  ui.tab = "text";
+  ui.detail = { ...row, source: "app", phone: true, segments: [], audio_store: "none" };
+  paintList();
+}
 function receiveLecture(snapshot) {
   if (snapshot.account !== state.me?.id || snapshot.scope !== state.lectureScope) return;
   if (snapshot.message) toast2(snapshot.message, true);
   const before = lecture, oldRows = phoneRows;
   phoneRows = snapshot.rows || [];
+  const draft3 = phoneRows.find((r) => r.mode === "long" && !r.active && !r.deleting && r.caption_draft);
+  if (draft3) void showPhoneDraft(draft3);
   lecture = phoneRows.find((row) => row.active);
   state.lectureActive = !!lecture;
   if (!!before !== !!lecture) window.dispatchEvent(new Event("haoduoyu:lecture-change"));
@@ -15075,7 +15088,8 @@ function tagsFor(item, detail = false) {
   const tags = [], fish = fishIcon(item, wait && label.startsWith("正在"));
   if (label) {
     let text = label;
-    if (detail && item.mode === "long" && !item.readOnly && item.status === "done") text = "AI 整理好了（要点 · 提纲 · 金句）";
+    if (detail && item.mode === "long" && !item.readOnly && item.status === "done" && (item.organized || item.markdown))
+      text = "AI 整理好了（要点 · 提纲 · 金句）";
     tags.push([bad ? "bad" : wait ? "wait" : "ok", bad ? "alert" : fish || (wait ? "clock" : "check"), text]);
   }
   if (item.mode === "long" && item.status === "done" && item.drive_state === "pending") tags.push(["wait", "cloud", "等待存入 Drive"]);
@@ -15486,6 +15500,7 @@ function paintPane() {
   const when = detail.category ? recordingMeta(detail) : `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock2(detail.started_at)}`;
   const audio = canPlay(detail);
   const failed = detail.status === "failed";
+  const draft3 = detail.mode === "long" && !detail.transcript && detail.caption_draft;
   const confirmLabel = detail.confirmation === "save-note" ? "存进碎碎念" : detail.confirmation === "partial" ? "确实就这些" : "确实有内容";
   pane.innerHTML = `<section class="rl-detail">
     ${wide() ? "" : `<button type="button" class="rl-back" data-rl-action="back">${icon2("back", 18)}录音</button>`}
@@ -15495,17 +15510,18 @@ function paintPane() {
       ${durationSuffix(detail.duration_ms, " · ")}
       ${detail.category ? "" : " · " + esc(sourceLabel(detail.source, true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
-    ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>' : audio ? playerHtml(detail) : '<p class="rl-note">暂无原声</p>'}
+    ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>' : audio ? playerHtml(detail) : draft3 ? "" : '<p class="rl-note">暂无原声</p>'}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail)}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === "partial" ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ""}
       </div>` : failed ? failHtml(detail) : ""}
-    ${!failed && tabbed(detail) ? tabsHtml(detail) : ""}
+    ${draft3 ? `<div class="rl-transcript rl-early-text"><strong>手机初稿</strong>
+      <p class="rl-note">实时字幕可能有遗漏，完整转写以原声为准。</p><p>${esc(draft3)}</p></div>` : !failed && tabbed(detail) ? tabsHtml(detail) : ""}
     ${!failed && !tabbed(detail) && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ""}
     <div class="rl-actions">
       ${(detail.readOnly ? detail[ui.tab === "text" ? "transcript" : "markdown"] : detail.transcript) ? `<button class="btn" type="button" data-rl-action="copy">${icon2("copy", 16)}${ui.tab === "text" || !tabbed(detail) ? "复制全文" : "复制整理"}</button>` : ""}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon2("down", 16)}下载音频</button>` : ""}
-      ${detail.readOnly || detail.pendingKind ? "" : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
+      ${detail.readOnly || detail.pendingKind || detail.phone ? "" : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>` : failed && !detail.confirmation ? "" : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon2("trash", 16)}删除</button>`}`}
     </div>
@@ -15781,8 +15797,13 @@ async function openItem(id2, indexed) {
     paintLecture();
     return;
   }
-  if (findItem(id2)?.phone && !phoneRow(id2)?.site) {
-    toast2(phoneRow(id2).status_label);
+  const phone = phoneRow(id2);
+  if (phone && !phone.site && !phone.deleting && phone.has_caption_draft) {
+    lectureCommand("read-draft", { id: id2 });
+    return;
+  }
+  if (findItem(id2)?.phone && !phone?.site) {
+    toast2(phone?.status_label);
     return;
   }
   const local = findItem(id2) || indexed;
@@ -15805,7 +15826,10 @@ async function openItem(id2, indexed) {
     if (detail.readOnly && !detail.markdown) ui.tab = "text";
     displayDetail(detail);
   } catch (error2) {
-    if (current4() && !isRequestAbort(error2)) toast2(error2?.message || "没有打开这条录音", true);
+    if (current4() && !isRequestAbort(error2)) {
+      if (phone?.has_caption_draft && !phone.deleting && navigator.onLine === false) lectureCommand("read-draft", { id: id2 });
+      else toast2(error2?.message || "没有打开这条录音", true);
+    }
   }
 }
 async function retryItem(id2) {
