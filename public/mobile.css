@@ -1011,29 +1011,70 @@ body > .app-voice-button:not(.is-floating) { display:none; }
 
 /* 日历与录音页只在打开时覆盖工作台。 */
 .dj-sheet:has(.dj-calendar) { display:grid; place-items:center; z-index:110; }
-.dj-calendar { position:relative; width:min(548px,94vw); max-height:96dvh; overflow:auto; overscroll-behavior:contain;
-  padding:24px 32px 32px; background:var(--surface); color:var(--color-text); border-radius:26px; box-shadow:0 20px 64px #0002; }
-.dj-calendar header { display:flex; justify-content:space-between; align-items:center; text-align:center; margin-bottom:26px; }
-.dj-calendar header div { background:var(--accent-weak); padding:4px; border-radius:14px; }
+.dj-calendar { position:relative; width:min(720px,94vw); max-height:96dvh; overflow:auto; overscroll-behavior:contain;
+  padding:18px 32px 28px; background:#faf6ef; color:#382e27; border-radius:26px; box-shadow:0 20px 64px #0002; color-scheme:light; }
+.dj-calendar header { display:flex; justify-content:space-between; align-items:center; text-align:center; margin-bottom:14px; }
+.dj-calendar header div { background:#eee8df; padding:3px; border-radius:14px; }
 .dj-calendar button { background:transparent; border:0; border-radius:12px; min-width:40px; min-height:40px; cursor:pointer; font:inherit; color:inherit; }
-.dj-calendar header > button { font-size:26px; }
+.dj-calendar button:focus-visible { outline:2px solid #794029; outline-offset:1px; }
+.dj-calendar header > button { font-size:24px; padding:0; border-radius:50%; }
 .dj-calendar header div button { min-height:34px; padding:0 16px; font-size:14px; }
-.dj-calendar header div button[aria-pressed=true] { background:var(--surface); font-weight:650; box-shadow:0 1px 4px #0002; }
-.dj-calendar header:first-child > button:last-child { font-size:15px; color:var(--site-accent); }
-.dj-calendar strong { font-size:26px; }
-.dj-calendar small { display:block; font-size:14px; font-weight:400; margin-top:6px; opacity:.72; }
-.dj-months,.dj-days { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; text-align:center; }
-.dj-months button { background:var(--accent-weak); min-height:clamp(68px,11dvh,94px); font-size:17px; font-weight:600; }
-.dj-days { grid-template-columns:repeat(7,minmax(0,1fr)); gap:10px 2px; }
-.dj-days span { color:var(--color-text-muted); font-size:14px; }
-.dj-days button { min-height:52px; min-width:0; font-size:17px; position:relative; }
-.dj-days button:disabled { opacity:.48; cursor:default; }
-.dj-days button.has-entry:after { content:""; position:absolute; width:5px; height:5px; border-radius:50%; bottom:5px; background:#e77b45; left:calc(50% - 2.5px); }
-.dj-days button[aria-current] { color:var(--site-accent); font-weight:700; }
-.dj-calendar :is(.dj-months,.dj-days) button[aria-pressed=true] { background:#272624; color:#fff; }
+.dj-calendar header div button[aria-pressed=true] { background:#fffdf9; font-weight:650; box-shadow:0 1px 4px #0002; }
+.dj-calendar header:first-child > button:last-child { font-size:15px; color:#a6491a; }
+.dj-calendar header:nth-last-child(2) > button { background:#fffcf8; border:1px solid #e5d6c3; }
+.dj-calendar strong { font-size:19px; font-weight:600; }
+.dj-calendar small { display:block; font-size:13px; font-weight:400; margin-top:3px; color:#79614e; }
+.dj-stats { display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:18px 0 14px; padding:0 0 18px; border-bottom:1px solid #eadfce; }
+.dj-stats > div { min-width:0; color:#775c48; font-size:14px; }
+.dj-stats > div + div { text-align:right; }
+.dj-stats b { font:400 46px/1.15 Georgia,"Noto Serif SC",serif; color:#382e27; font-variant-numeric:lining-nums; }
+.dj-stats > div + div b { color:#b64c1c; }
+.dj-stats small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dj-stats > div:first-child small { color:#4c382a; }
+.dj-calendar .dj-months,.dj-days { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; text-align:center; }
+.dj-calendar .dj-months button { background:#f1e9dc; min-height:clamp(68px,11dvh,94px); font-size:17px; font-weight:600; }
+.dj-days { grid-template-columns:repeat(7,minmax(0,1fr)); gap:6px; }
+.dj-days > span { color:#795e49; font-size:13px; padding:2px 0; }
+.dj-days button { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0; gap:2px;
+  min-height:clamp(54px,9dvh,88px); min-width:0; font-size:13px; box-shadow:inset 0 0 0 1px #e9dac7; color:#816a54; }
+.dj-days button:disabled { cursor:default; }
+.dj-days button:disabled:not([data-points]) { opacity:.65; }
+.dj-days button i { font:normal 18px/1.3 Georgia,serif; }
+.dj-days button.has-entry i { font-size:10px; color:#bb5a28; line-height:24px; }
+.dj-days button[data-points] { background:#cedcd4; color:#295044; box-shadow:none; }
+.dj-days button[data-points="4"] { background:#d7e0d3; color:#3d543a; }
+.dj-days button[data-points="5"] { background:#e0e4cd; color:#465530; }
+.dj-days button[data-points="6"] { background:#f0e6c8; color:#71531b; }
+.dj-days button[data-points="7"] { background:#f7ddba; color:#834712; }
+.dj-days button[data-points="8"] { background:#f1c4b5; color:#8a3119; }
+.dj-days button[data-points="9"] { background:#efb19c; color:#822614; }
+.dj-days button[data-points="10"] { background:#e99d89; color:#711f13; }
+.dj-days .dj-rating { font:400 28px/1.1 Georgia,"Noto Serif SC",serif; font-variant-numeric:lining-nums; }
+.dj-days button[aria-current] { box-shadow:inset 0 0 0 1.5px #816858; font-weight:700; }
+.dj-calendar :is(.dj-months,.dj-days) button[aria-pressed=true] { box-shadow:inset 0 0 0 2px #c45116; }
+@media(hover:hover) {
+  .dj-calendar button:enabled:hover { box-shadow:inset 0 0 0 1.5px #c45116; }
+}
 .dj-picked { outline:1px solid #e77b45; outline-offset:-1px; border-radius:14px; }
+.dj-return { border:0; background:transparent; color:var(--site-accent-deep,#a44420); font-size:14px; padding:0 6px; min-height:42px; white-space:nowrap; cursor:pointer; }
 @media(max-width:767px) {
-  .dj-calendar { width:100%; height:100%; max-height:none; border-radius:0; padding:calc(18px + env(safe-area-inset-top)) 18px calc(20px + env(safe-area-inset-bottom)); }
+  .dj-calendar { width:100%; max-height:100dvh; border-radius:22px 22px 0 0; align-self:end;
+    padding:calc(12px + env(safe-area-inset-top)) 14px calc(22px + env(safe-area-inset-bottom)); }
+  .dj-stats { margin:14px 0; padding-bottom:12px; grid-template-columns:46fr 54fr; }
+  .dj-stats > div, .dj-stats small, .dj-days > span { font-size:12px; }
+  .dj-stats > div + div small { white-space:normal; }
+  .dj-stats small span { white-space:nowrap; }
+  .dj-stats b { font-size:36px; }
+  .dj-days { gap:4px; }
+  .dj-days button { min-height:clamp(50px,7.4dvh,72px); border-radius:9px; font-size:12px; }
+  .dj-days .dj-rating { font-size:22px; }
+  .dj-calendar header { margin-bottom:10px; }
+}
+@media(max-width:400px) {
+  #diary .dj-top:has(.dj-return:not([hidden])) { gap:0; }
+  #diary .dj-top:has(.dj-return:not([hidden])) .dj-when { font-size:18px; padding:0; gap:1px; white-space:nowrap; }
+  #diary .dj-top:has(.dj-return:not([hidden])) .dj-icon { width:35px; }
+  .dj-return { font-size:12px; padding:0 3px; }
 }
 .shell .mobile-nav .nav-record { align-self:center; background:#252421; color:#ff8048; width:56px; height:56px; min-height:0;
   padding:0; border-radius:50%; box-shadow:0 2px 6px #0002; }
@@ -1144,13 +1185,6 @@ body:has(.rl-full) { overflow:hidden; }
   .rl-full-text .live-cap-window { flex-basis:8em; }
 }
 
-/* 日历评分保留文字，不靠颜色区分。 */
-.dj-days button { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:2px 0; gap:2px; }
-.dj-days button.has-entry:has(.dj-rating)::after { display:none; }
-.dj-calendar .dj-days .dj-rating { display:block; margin:0; border-radius:10px; padding:0 6px; font:600 12px/18px system-ui,sans-serif; }
-.dj-days .dj-rating.high { color:#155949; background:#d4eee2; }
-.dj-days .dj-rating.mid { color:#784910; background:#ffebc5; }
-.dj-days .dj-rating.low { color:#922f3e; background:#f9dce0; }
 .site-back[hidden],.shell:has(#diary[data-mode="day"]) .site-back { display:none; }
 .mobile-bar .site-back { flex:none; width:36px; min-width:36px; margin-inline:-6px; }
 #diary .dj-dayhead { position:sticky; top:0; z-index:3; background:var(--skin-card,var(--surface)); border-radius:14px; }
