@@ -193,26 +193,11 @@ function libraryDays() {
   }
   return days.sort((a, b) => b.day.localeCompare(a.day));
 }
-// Native supplies the private text only on classification or explicit reopen.
-async function showPhoneDraft(row) {
-  const owner = recordingOwner();
-  if (!state.recordingLibrary || !state.lectureScope) return;
-  if (!libraryRoot() || libraryRoot().hidden || state.page !== 'notes') await openLibrary();
-  if (owner !== recordingOwner() || !phoneRow(row.id) || phoneRow(row.id).deleting || !state.lectureScope) return;
-  clearSelection();
-  ui.selected = row.id;
-  ui.tab = 'text';
-  ui.detail = { ...row, source:'app', phone:true, segments:[], audio_store:'none' };
-  paintList();
-}
-
 function receiveLecture(snapshot) {
   if (snapshot.account !== state.me?.id || snapshot.scope !== state.lectureScope) return;
   if (snapshot.message) toast(snapshot.message, true);
   const before = lecture, oldRows = phoneRows;
   phoneRows = snapshot.rows || [];
-  const draft = phoneRows.find(r => r.mode === 'long' && !r.active && !r.deleting && r.caption_draft);
-  if (draft) void showPhoneDraft(draft);
   lecture = phoneRows.find(row => row.active);
   state.lectureActive = !!lecture;
   if (!!before !== !!lecture) window.dispatchEvent(new Event('haoduoyu:lecture-change'));
@@ -309,8 +294,7 @@ function tagsFor(item, detail = false) {
   const tags = [], fish = fishIcon(item, wait && label.startsWith('正在'));
   if (label) {
     let text = label;
-    if (detail && item.mode === 'long' && !item.readOnly && item.status === 'done' && (item.organized || item.markdown))
-      text = 'AI 整理好了（要点 · 提纲 · 金句）';
+    if (detail && item.mode === 'long' && !item.readOnly && item.status === 'done') text = 'AI 整理好了（要点 · 提纲 · 金句）';
     // 正在录、转、整理、上传：小钟换成三条小鱼。「已存好，之后整理」「还没选种类」这种等人、等明天的，照旧是小钟。
     tags.push([bad ? 'bad' : wait ? 'wait' : 'ok', bad ? 'alert' : fish || (wait ? 'clock' : 'check'), text]);
   }
@@ -723,7 +707,6 @@ function paintPane() {
   const when = detail.category ? recordingMeta(detail) : `${monthDay(detail.business_day)} ${weekday(detail.business_day)} ${clock(detail.started_at)}`;
   const audio = canPlay(detail);
   const failed = detail.status === 'failed';
-  const draft = detail.mode === 'long' && !detail.transcript && detail.caption_draft;
   const confirmLabel = detail.confirmation === 'save-note' ? '存进碎碎念' : detail.confirmation === 'partial' ? '确实就这些' : '确实有内容';
   pane.innerHTML = `<section class="rl-detail">
     ${wide() ? '' : `<button type="button" class="rl-back" data-rl-action="back">${icon('back', 18)}录音</button>`}
@@ -734,22 +717,19 @@ function paintPane() {
       ${detail.category ? '' : ' · ' + esc(sourceLabel(detail.source,true))}</div>
     <div class="rl-dest">${tagHtml(tagsFor(detail, true))}</div>
     ${detail.pendingKind ? classification(detail) + '<div class="rl-local-audio"><button class="btn" data-rl-action="listen-local">回听本机原声</button></div>'
-      : audio ? playerHtml(detail) : draft ? '' : '<p class="rl-note">暂无原声</p>'}
+      : audio ? playerHtml(detail) : '<p class="rl-note">暂无原声</p>'}
     ${detail.confirmation ? `<div class="rl-fail-box"><b>${esc(recordingMessage(detail.status_label))}</b><p>${linkTimes(detail)}</p>
       <button class="btn primary" type="button" data-rl-action="confirm-content" data-id="${esc(detail.id)}">${confirmLabel}</button>
       ${detail.confirmation === 'partial' ? `<button class="btn" type="button" data-rl-action="retry" data-id="${esc(detail.id)}">重试转文字</button>` : ''}
       </div>` : failed ? failHtml(detail) : ''}
-    ${draft ? `<div class="rl-transcript rl-early-text"><strong>手机初稿</strong>
-      <p class="rl-note">实时字幕可能有遗漏，完整转写以原声为准。</p><p>${esc(draft)}</p></div>`
-      : !failed && tabbed(detail) ? tabsHtml(detail) : ''}
+    ${!failed && tabbed(detail) ? tabsHtml(detail) : ''}
     ${!failed && !tabbed(detail) && detail.transcript ? `<div class="rl-transcript"><p>${linkTimes(detail)}</p></div>` : ''}
     <div class="rl-actions">
       ${(detail.readOnly ? detail[ui.tab === 'text' ? 'transcript' : 'markdown'] : detail.transcript) ?
         `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
         ui.tab === 'text' || !tabbed(detail) ? '复制全文' : '复制整理'}</button>` : ''}
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon('down', 16)}下载音频</button>` : ''}
-      ${detail.readOnly || detail.pendingKind || detail.phone ? '' :
-        `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
+      ${detail.readOnly || detail.pendingKind ? '' : `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
       ${detail.deleted_at ? `<button class="btn" type="button" data-rl-action="restore" data-id="${esc(detail.id)}">找回</button>`
         : failed && !detail.confirmation ? '' : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除</button>`}`}
@@ -1024,12 +1004,7 @@ function displayDetail(detail) {
 }
 async function openItem(id, indexed) {
   if (phoneRow(id)?.active) { paintLecture(); return; }
-  const phone = phoneRow(id);
-  if (phone && !phone.site && !phone.deleting && phone.has_caption_draft) {
-    lectureCommand('read-draft', {id});
-    return;
-  }
-  if (findItem(id)?.phone && !phone?.site) { toast(phone?.status_label); return; }
+  if (findItem(id)?.phone && !phoneRow(id)?.site) { toast(phoneRow(id).status_label); return; }
   const local = findItem(id) || indexed;
   if (protectedDelete(local) || (id.startsWith('archive:') && (!state.diaryPage || !local?.readOnly))) return;
   stopPlayer();
@@ -1052,10 +1027,7 @@ async function openItem(id, indexed) {
     if (detail.readOnly && !detail.markdown) ui.tab = 'text';
     displayDetail(detail);
   } catch (error) {
-    if (current() && !isRequestAbort(error)) {
-      if (phone?.has_caption_draft && !phone.deleting && navigator.onLine === false) lectureCommand('read-draft', {id});
-      else toast(error?.message || '没有打开这条录音', true);
-    }
+    if (current() && !isRequestAbort(error)) toast(error?.message || '没有打开这条录音', true);
   }
 }
 async function retryItem(id) {
