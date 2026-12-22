@@ -1,10 +1,11 @@
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-length.mjs";
-// 设置 → 安全（网站要登录以后，2026-12-17）：用户名、退出、退出所有设备、改密码，
-// 还有能读写网站的 AI 连接和后台程序，不认识的可以撤销。
+// 设置 → 账号安全（网站要登录以后，2026-12-17）：用户名、退出、退出所有设备、改密码。
+// 设置 → AI 里的「AI 助理」：能读写网站的 AI 连接和后台程序，不认识的可以撤销。
 import { api } from "../core/api.mjs";
 import { e, icon } from "../core/dom.mjs";
 import { time } from "../core/format.mjs";
-import { runtime } from "../core/state.mjs";
+import { runtime, state } from "../core/state.mjs";
+import { isRequestAbort } from "../core/requests.mjs";
 import { formEnd } from "../ui/components.mjs";
 import { closeModal, openModal } from "../ui/modal.mjs";
 import { toast } from "../ui/toast.mjs";
@@ -17,11 +18,6 @@ function siteLoginConnectorRow(row) {
     `data-action="site-login-revoke" ` +
     `data-id="${e(row.id)}" data-name="${e(row.name)}">撤销</button></li>`;
 }
-// 网站 211：「授权外部助理」（给 HTTP 连接器签专用钥匙）拿掉了，助理都改走 MCP。已签出去的钥匙照旧能用，在下面「已连接」里撤销。
-function assistantAccess() {
-  return `<section class="card panel security-panel"><h2>AI 助理管理</h2>
-    <p>在助理里添加 MCP 连接器，地址 <code>https://haoduoyu.xyz/mcp</code> 。</p></section>`;
-}
 function assistantStatus(row) {
   if (row.kind !== "assistant") return "";
   const term = row.expired ? "已过期" : row.expires_at ? `${time(row.expires_at)} 到期` : "长期有效";
@@ -31,12 +27,12 @@ function assistantStatus(row) {
   return `<div class="cell-sub">${e(term)} · ${row.drive ? "含历史补记" : "未授权历史补记"}${e(last)}</div>`;
 }
 function siteLoginAccountHtml(account) {
-  const connectors = Array.isArray(account?.connectors) ? account.connectors : [];
   return `<section class="card panel security-panel site-login-panel"><h2>登录</h2><p class="muted security-context">用户名：` +
     `<strong>${e(account?.username || "")}</strong> · 登录着的设备 ${e(String(account?.devices ?? 0))} 台</p>` +
     `<div class="form-actions site-login-actions"><button class="btn" type="button" data-action="site-login-sign-out">${icon("logout", 14)}退出` +
     `</button><button class="btn" type="button" data-action="site-login-everywhere">退出所有设备</button></div>` +
-    `<form id="site-login-password-form" class="detail-section" method="post" action="/"><h3>改密码</h3>` +
+    `<details class="settings-fold settings-row"><summary>改密码</summary>` +
+    `<form id="site-login-password-form" class="detail-section" method="post" action="/">` +
     `<div class="form-field"><label for="site-login-current">当前密码</label><input class="input" type="password" id="site-login-current" ` +
     `name="currentPassword" autocomplete="current-password" required></div>` +
     `<div class="form-field field-spaced"><label for="site-login-new">新密码</label><input class="input" type="password" id="site-login-new" ` +
@@ -45,14 +41,41 @@ function siteLoginAccountHtml(account) {
     `<div class="form-field field-spaced"><label for="site-login-confirm">再输一次</label><input class="input" type="password" ` +
     `id="site-login-confirm" name="confirmPassword" autocomplete="new-password" ` +
     `minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" ` +
-    `role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></section>` +
-    assistantAccess() +
-    `<section class="card panel site-login-connectors"><h2>已连接</h2><p class="hint">这些能读写网站。不认识的就撤销。</p>` +
+    `role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></details>` +
+    `<button class="settings-row settings-link" type="button" data-action="settings-tab" data-tab="ai">已连接的 AI 助理</button></section>`;
+}
+// 网站 211：「授权外部助理」（给 HTTP 连接器签专用钥匙）拿掉了，助理都改走 MCP。已签出去的钥匙照旧能用，在「已连接」里撤销。
+function siteLoginConnectorsHtml(account) {
+  const connectors = Array.isArray(account?.connectors) ? account.connectors : [];
+  return `<section class="card panel site-login-connectors"><h2>AI 助理</h2>` +
+    `<p>在助理里添加 MCP 连接器，地址 <code>https://haoduoyu.xyz/mcp</code></p>` +
+    `<h3>已连接</h3><p class="hint">这些能读写网站。不认识的就撤销。</p>` +
     (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) +
     `</section>`;
 }
 async function siteLoginAccountTab(context) {
   return siteLoginAccountHtml(await api("/auth/account", { context }));
+}
+// 不等它：先画出钥匙和模型，这一块读到了再填；读不到只在这一块提示。后台安静重读时先留着原来的，读不到也不换掉。
+const connectorsBox = () => globalThis.document?.querySelector?.(".site-login-connectors");
+function siteLoginConnectors(context) {
+  void fillSiteLoginConnectors(context);
+  return context?.silent && connectorsBox()?.outerHTML || siteLoginConnectorsNote(`<p class="muted" role="status">正在读取…</p>`);
+}
+function siteLoginConnectorsNote(note) {
+  return `<section class="card panel site-login-connectors" data-unread><h2>AI 助理</h2>${note}</section>`;
+}
+async function fillSiteLoginConnectors(context) {
+  let html;
+  try { html = siteLoginConnectorsHtml(await api("/auth/account", { context })); }
+  catch (error) {
+    if (isRequestAbort(error) || error.staleSession || !state.me) return;
+    if (context?.silent && connectorsBox()?.dataset.unread === undefined) return;
+    html = siteLoginConnectorsNote(`<p role="alert">${e(error.message || "读取失败")}</p>` +
+      `<button class="btn small" type="button" data-action="refresh">重试</button>`);
+  }
+  const box = connectorsBox();
+  if (box && box.outerHTML !== html) box.outerHTML = html;
 }
 // 退出以后：这台存着的身份和副本一起删（没传完的留着），别的标签页一起退，回登录页（controller 里的 runtime.loginLost）。
 async function siteLoginSignOut() {
@@ -87,6 +110,6 @@ async function siteLoginPasswordSubmit({ form, data }) {
   runtime.loginRefresh?.();
 }
 export {
-  siteLoginAccountTab, siteLoginSignOut, siteLoginEverywhere, siteLoginEverywhereSubmit, siteLoginRevokeAsk, siteLoginRevokeSubmit,
-  siteLoginPasswordSubmit
+  siteLoginAccountTab, siteLoginConnectors, fillSiteLoginConnectors, siteLoginSignOut, siteLoginEverywhere, siteLoginEverywhereSubmit, siteLoginRevokeAsk,
+  siteLoginRevokeSubmit, siteLoginPasswordSubmit
 };

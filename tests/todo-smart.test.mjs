@@ -21,12 +21,14 @@ test('AI settings list only the features in use, each with one line, and the to-
   const features=Object.fromEntries(['weekly','titles','benchmarks','diagnosis','body','todo'].map(name=>[name,{model:'',effort:''}]));
   const html=renderAiSettings({status:'ready',data:{configured:true,default_model:'synthetic-model',settings:{daily_limit:30,features},usage:{used:0,limit:30},runs:[]},
     models:['synthetic-large','synthetic-mini']});
-  assert.deepEqual(AI_FEATURES_SHOWN.map(([name])=>name),['body','todo','diagnosis','recording']);
-  for(const label of ['大小便周小结','一句话加待办','单篇文章分析'])assert.match(html,new RegExp(label));
-  for(const label of ['周报','标题归类','爆文拆解'])assert.doesNotMatch(html,new RegExp('<th scope="row">'+label));
+  assert.deepEqual(AI_FEATURES_SHOWN.map(([name])=>name),['body','todo','recording']);
+  for(const label of ['大小便周小结','待办和碎碎念'])assert.match(html,new RegExp(label));
+  for(const label of ['周报','标题归类','爆文拆解','单篇文章分析'])assert.doesNotMatch(html,new RegExp('<th scope="row">'+label));
   assert.match(html,/默认模型：<b>synthetic-model<\/b>/);
   assert.match(html,/建议选小模型，比如 synthetic-mini/);
-  assert.match(html,/<option value="off">关闭（按原文添加）<\/option>/);
+  // 这一个开关还管着读碎碎念、补标签、整理想法、清单指令（src/todo-assist.mjs 的 modelOff），要写明白。
+  assert.match(html,/ai-feature-note">一句话加待办、清单指令、读碎碎念、补标签、整理想法都用它。/);
+  assert.match(html,/<option value="off">全部关闭（待办按原文添加）<\/option>/);
   assert.equal((html.match(/value="off"/g)||[]).length,1,'only the to-do reader has an off choice');
 });
 

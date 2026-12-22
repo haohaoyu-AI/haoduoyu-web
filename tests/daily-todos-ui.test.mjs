@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {webcrypto} from 'node:crypto';
+import {carriedTodoId} from '../src/todo-carry.mjs';
 import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
 import {frontendSource} from './frontend-client.mjs';
@@ -180,7 +182,7 @@ test('template reads from an earlier selected date cannot replace the current in
   assert.equal(c.run('templateState().loading'),false);
 });
 
-function client({search = '', now = '2026-10-23T08:00:00Z', mobile = false, draftStorage = new Map()} = {}) {
+function client({search = '', now = '2026-10-23T08:00:00Z', mobile = false, draftStorage = new Map(), localStore = new Map(), online = true} = {}) {
   let currentTime = Date.parse(now), uuid = 0, timerId = 0, index = 0;
   const timers = new Map(), intervals = new Map(), events = new Map(), windowEvents = new Map(), nodes = new Map();
   const entries = [`http://localhost/${search}`], location = {href: entries[0], search};
@@ -210,17 +212,19 @@ function client({search = '', now = '2026-10-23T08:00:00Z', mobile = false, draf
     constructor(...args) {super(...(args.length ? args : [currentTime]));}
     static now() {return currentTime;}
   }
-  const setTimer = callback => {const id = ++timerId;timers.set(id, callback);return id;};
+  const delays = new Map();
+  const setTimer = (callback, delay) => {const id = ++timerId;timers.set(id, callback);delays.set(id, delay);return id;};
   const setIntervalTimer = (callback, delay) => {const id = ++timerId;intervals.set(id, {callback, delay});return id;};
   const context = vm.createContext({
     AbortController, AbortSignal, DOMException, Headers, Response, URL, URLSearchParams, Intl, console, queueMicrotask,
     Date: Clock, crypto: {randomUUID: () => `00000000-0000-4000-8000-${String(++uuid).padStart(12, '0')}`},
-    document, location, history, localStorage: {getItem() {return null;}, setItem() {}},
+    document, location, history,
+    localStorage: {getItem: key => localStore.get(key) ?? null, setItem: (key, value) => localStore.set(key, value), removeItem: key => localStore.delete(key)},
     sessionStorage: {getItem: key => draftStorage.get(key), setItem: (key, value) => draftStorage.set(key, value),
       removeItem: key => draftStorage.delete(key)},
     CSS: {escape: value => value},
     window: {
-      navigator: {onLine: true},
+      navigator: {onLine: online},
       setInterval: setIntervalTimer, clearInterval: id => intervals.delete(id),
       // Several modules listen to the same window event (e.g. focus: today's date check and auto sync); keep them all.
       addEventListener: (name, handler) => {
@@ -252,6 +256,8 @@ function client({search = '', now = '2026-10-23T08:00:00Z', mobile = false, draf
   run("state.me={id:'synthetic-todo-user',username:'Synthetic user',csrfToken:'synthetic-csrf'};state.page='todos'");
   return {
     run, nodes, events, windowEvents, location, timers,
+    // 只跑正好等这么久的那几个定时器。
+    elapse(delay) {for (const [id, callback] of [...timers]) if (delays.get(id) === delay) {timers.delete(id);callback();}},
     // Auto sync calls this once another device saved (the old 20 s poll is gone).
     refreshTimer() {return run('refreshVisibleDay()');},
     setNow(value) {currentTime = Date.parse(value);},
@@ -520,6 +526,10 @@ test('immediate completion waits for the blurred note, uses its acknowledged ver
     {note:'合成新备注', version:1}, {completed:true, version:2},
   ]);
   assert.equal(c.run('todoDay().items[0].note'),'合成新备注');
+  assert.doesNotMatch(c.run('renderTodos()'),/恢复备注草稿/);
+  // 刚勾完先留几秒，到点才收起来。
+  assert.match(c.run('renderTodos()'),/data-todo-id="note-completion"/);
+  c.elapse(5000);
   assert.doesNotMatch(c.run('renderTodos()'),/恢复备注草稿|data-todo-id="note-completion"/);
 });
 
@@ -842,7 +852,8 @@ test('repeated canonical navigation retains history, legacy reviews resolves to 
   legacy.run("navigate('reviews')");
   assert.equal(legacy.run('state.page'),'review');
   assert.equal(new URL(legacy.location.href).searchParams.get('page'),'review');
-  assert.equal(legacy.historyLength,length+1);
+  // 同一页再打开一次照样重画，但不多记一步历史。
+  assert.equal(legacy.historyLength,length);
   assert.equal(legacy.run('rendered'),1);
 });
 
@@ -856,7 +867,7 @@ test('daily-plan navigation returns historical dates to today and settings navig
     c.run(`navigateLink(${JSON.stringify(page)})`);
     assert.equal(c.run(check), true, search);
     assert.equal(c.run('rendered'), 1, search);
-    assert.equal(c.historyLength, 2, search);
+    assert.equal(c.historyLength, 1, 'going to the main view of the same page does not add a step: ' + search);
   }
 });
 
@@ -887,12 +898,13 @@ test('navigation reuses the shell within one session and rebuilds it after the u
     Object.defineProperty(c.nodes.get('#app'), 'innerHTML', {
       get() {return appHTML;}, set(value) {appWrites++;appHTML = value;},
     });
-    c.put('history', {state:{}});
-    c.run("state.page='todos';let renders=0;renderPage=()=>{renders++};renderShell()");
+    c.location.href = 'http://localhost/?page=todos';
+    c.run("firstPage='todos';state.page='todos';let renders=0;renderPage=()=>{renders++};renderShell()");
     assert.equal(appWrites, 0, change);
-    assert.equal(back.hidden, true, 'hide the back button on the initial page');
-    c.run("history.state.inApp=true;renderShell()");
-    assert.equal(back.hidden, false, 'show the back button after in-app navigation');
+    assert.equal(back.hidden, true, 'hide the back button on the home page, where back leaves');
+    c.location.href = 'http://localhost/?page=todos&todo_panel=history';
+    c.run("renderShell()");
+    assert.equal(back.hidden, false, 'show the back button whenever back has somewhere to go');
     assert.equal(appWrites, 0, 'the existing header was updated without replacing the shell');
     assert.equal(shell.classList.contains('menu-open'), false, 'shell reuse also closes the real navigation menu state');
     assert.match(main.innerHTML, /id="page-content"/);
@@ -913,11 +925,14 @@ test('hidden completion reacts immediately and a failed save restores the row wi
   c.run(`paintTodos=()=>{};todoDay().items=[original];todoDay().loaded=true;receiveTodoPreferences('hide',2);
     let calls=0,rejectSave;api=()=>{calls++;return new Promise((_,reject)=>rejectSave=reject)};
     let save=toggleTodo({dataset:{todoId:original.id,date:original.date},checked:true})`);
-  assert.doesNotMatch(c.run('renderTodos()'), /data-todo-id="hide-failure"/);
+  // 先划线留着、带「撤销」，不是一点就没了。
+  assert.match(c.run('renderTodos()'), /is-complete is-leaving" data-id="hide-failure"/);
+  assert.match(c.run('renderTodos()'), /todo-linger-undo" for="todo-check-hide-failure"[^>]*>撤销</);
   assert.doesNotMatch(c.run('renderTodos()'), /保存中/);
   c.run("rejectSave(new Error('Synthetic completion failed'))");
   await c.run('save');
   assert.match(c.run('renderTodos()'), /data-todo-id="hide-failure"/);
+  assert.doesNotMatch(c.run('renderTodos()'), /is-leaving|撤销/, '没存上就回到没做完的样子');
   assert.match(c.run('renderTodos()'), /Synthetic completion failed/);
   assert.equal(c.run('todoDay().items[0].completed'), false);
   assert.equal(c.run('calls'), 1);
@@ -1073,4 +1088,231 @@ test('compact phone calendar keeps repeated month/week date navigation and day d
   assert.match(c.run('todoCalendar(todoDate())'),/aria-current="date"/);
   assert.equal(c.run('todoDate()'),'2026-10-23');
   assert.equal(c.run("todoDay('2026-12-31').draft"),'未提交的日计划');
+});
+
+test('隐藏已完成：刚勾的那条几秒内点撤销就回来，到点了才收起；划线显示时不多出撤销', async () => {
+  const c = client();
+  c.put('original', item('linger', '2026-10-23'));
+  c.run(`paintTodos=()=>{};todoDay().items=[original];todoDay().loaded=true;receiveTodoPreferences('hide',2);let writes=[];
+    api=async(path,options)=>{writes.push(options.body);return {...todoDay().items[0],completed:options.body.completed,version:options.body.version+1}};
+    const tickRow=checked=>toggleTodo({dataset:{todoId:original.id,date:original.date},checked})`);
+  await c.run('tickRow(true)');
+  assert.match(c.run('renderTodos()'), /is-leaving/);
+  await c.run('tickRow(false)');
+  assert.match(c.run('renderTodos()'), /data-id="linger"/); assert.doesNotMatch(c.run('renderTodos()'), /is-leaving|is-complete/);
+  c.elapse(5000);
+  assert.match(c.run('renderTodos()'), /data-id="linger"/, '撤销以后，原来的定时不会再把它收起来');
+  await c.run('tickRow(true)'); c.elapse(5000);
+  assert.doesNotMatch(c.run('renderTodos()'), /data-id="linger"/);
+  assert.deepEqual(JSON.parse(c.run('JSON.stringify(writes)')), [{completed:true,version:1},{completed:false,version:2},{completed:true,version:3}]);
+  c.run("receiveTodoPreferences('strike',3)");
+  assert.match(c.run('renderTodos()'), /is-complete" data-id="linger"/); assert.doesNotMatch(c.run('renderTodos()'), /todo-linger-undo/);
+});
+
+test('勾掉的那条收起来时，焦点挪到挨着的一条，页面不滚动，也不去碰输入框', () => {
+  const c = client(), focused = [];
+  const box = id => ({dataset:{todoId:id}, focus: options => focused.push([id, options])});
+  c.put('fakeRoot', {querySelector: selector => { const id = /data-todo-id="([^"]+)"/.exec(selector)?.[1];
+    return id && id !== 'b' ? box(id) : selector === '[data-todo-id]' ? box('a') : null; }});
+  c.run("refocusTodoRow(fakeRoot,'b',null,['a','b','c'])");
+  assert.equal(focused[0][0], 'c'); assert.equal(focused[0][1].preventScroll, true);
+  c.run("refocusTodoRow(fakeRoot,'b',null,['a','b'])"); assert.equal(focused[1][0], 'a');
+  c.run("refocusTodoRow(fakeRoot,null,null,[])"); assert.equal(focused.length, 2, '原来没有焦点就不动');
+  assert.doesNotMatch(c.run('refocusTodoRow.toString()'), /todo-text/);
+});
+
+// 一个假网站：按日期的和未来的待办，都带版本核对。fail 里写上哪一步要出错。
+function todoSite(c, rows) {
+  c.put('siteRows', new Map(rows.map(row => [row.id, {...row}])));
+  c.put('siteFuture', new Map()); c.put('siteCalls', []); c.put('siteFail', {});
+  c.run(`paintTodos=()=>{};loadTodoTemplates=async()=>{};loadDueTodos=async()=>{};refreshFutureTodos=()=>{};
+    const siteError=(status,message)=>Object.assign(new Error(message),{status});
+    api=async(path,options={})=>{
+      const method=options.method||'GET',body=options.body||{};siteCalls.push(method+' '+path);
+      const table=path.startsWith('/unscheduled-todos')?siteFuture:siteRows;
+      for(const [key,error] of Object.entries(siteFail))if((method+' '+path).startsWith(key)){if(error.after)error.after();throw error.error||error;}
+      if(method==='GET'&&path.startsWith('/todos?date=')){const date=path.split('=')[1];return {items:[...siteRows.values()].filter(row=>row.date===date&&!row.deleted_at)};}
+      if(method==='GET')return {items:[...table.values()].filter(row=>!row.deleted_at)};
+      if(method==='POST'&&(path==='/todos'||path==='/unscheduled-todos')){const row={...body,completed:false,version:1,deleted_at:null};table.set(row.id,row);return {...row};}
+      const id=path.split('/')[2],row=siteRows.get(id)||siteFuture.get(id);
+      if(!row)throw siteError(404,'没有');if(row.version!==body.version)throw siteError(409,'版本不对');
+      row.version++;
+      if(path.endsWith('/note'))row.note=body.note;else if(path.endsWith('/text'))row.text=body.text;
+      else if(path.endsWith('/restore'))row.deleted_at=null;
+      else if(method==='DELETE')row.deleted_at='2026-10-23T09:00:00Z';else row.completed=body.completed;
+      return {...row};
+    };
+    todoDay().items=[...siteRows.values()].map(row=>({...row}));todoDay().loaded=true;
+    let undoMove=null;actionToast=(message,label,run)=>{undoMove={message,label,run}};
+    const liveRows=()=>JSON.stringify([...siteRows.values(),...siteFuture.values()].filter(row=>!row.deleted_at).map(row=>[row.date||'future',row.text,row.note||'']))`);
+}
+
+test('移到明天：新的一天多一条、备注和计次都带着，原来的拿掉；撤销后完全回到原样', async () => {
+  const c = client();
+  todoSite(c, [item('move-me', '2026-10-23', {note:'2/5 次 · 带水杯', version:4}), item('stay', '2026-10-23')]);
+  c.run("todoDay('2026-10-24').loaded=true");
+  assert.equal(await c.run("moveTodo({id:'move-me',date:'2026-10-23',to:'2026-10-24'})"), true);
+  assert.deepEqual(JSON.parse(c.run('liveRows()')), [['2026-10-23','Synthetic stay',''],['2026-10-24','Synthetic move-me','2/5 次 · 带水杯']]);
+  assert.equal(c.run('undoMove.message'), '已移到明天（10月24日 周六）');
+  assert.doesNotMatch(c.run('renderTodos()'), /data-id="move-me"|已删除：|移动中/);
+  assert.equal(c.run("todoDay('2026-10-24').items[0].note"), '2/5 次 · 带水杯');
+  assert.equal(await c.run('undoMove.run()'), undefined);
+  assert.deepEqual(JSON.parse(c.run('liveRows()')), [['2026-10-23','Synthetic move-me','2/5 次 · 带水杯'],['2026-10-23','Synthetic stay','']]);
+  assert.match(c.run('renderTodos()'), /data-id="move-me"/);
+});
+
+test('放到未来待办也带着备注，也能撤销', async () => {
+  const c = client();
+  todoSite(c, [item('later', '2026-10-23', {note:'不急'})]);
+  await c.run("moveTodo({id:'later',date:'2026-10-23',to:'future'})");
+  assert.deepEqual(JSON.parse(c.run('liveRows()')), [['future','Synthetic later','不急']]);
+  assert.equal(c.run('undoMove.message'), '已放到未来待办');
+  await c.run('undoMove.run()');
+  assert.deepEqual(JSON.parse(c.run('liveRows()')), [['2026-10-23','Synthetic later','不急']]);
+});
+
+test('移动哪一步没成，原来那条都在，新加的那条收回去', async () => {
+  for (const [step, error] of [['PATCH /todos/', '备注没写上'], ['DELETE /todos/broken', '拿不掉']]) {
+    const c = client();
+    todoSite(c, [item('broken', '2026-10-23', {note:'留着'})]);
+    c.run(`siteFail[${JSON.stringify(step)}]=siteError(400,${JSON.stringify(error)});countNote=async(row,note)=>api('/todos/'+row.id+'/note',{method:'PATCH',body:{note,version:row.version}})`);
+    assert.equal(await c.run("moveTodo({id:'broken',date:'2026-10-23',to:'2026-10-24'})"), false);
+    assert.deepEqual(JSON.parse(c.run('liveRows()')), [['2026-10-23','Synthetic broken','留着']], step);
+    assert.match(c.run('renderTodos()'), /data-id="broken"/); assert.match(c.run('renderTodos()'), new RegExp('没移成，原来那条还在。' + error));
+    assert.equal(c.run('undoMove'), null); assert.equal(c.run('todoDay().removals.size'), 0);
+  }
+});
+
+test('拿掉原来那条时断在半路：新的那条先留着，不会两边都没了', async () => {
+  const c = client();
+  todoSite(c, [item('half', '2026-10-23')]);
+  c.run("siteFail['DELETE /todos/half']={after(){siteRows.get('half').deleted_at='2026-10-23T09:00:00Z'},error:Object.assign(new Error('断了'),{code:'NETWORK_UNAVAILABLE'})}");
+  assert.equal(await c.run("moveTodo({id:'half',date:'2026-10-23',to:'2026-10-24'})"), false);
+  assert.deepEqual(JSON.parse(c.run('liveRows()')), [['2026-10-24','Synthetic half','']]);
+  assert.match(c.run('renderTodos()'), /没弄清移成了没有。两边都看一下/);
+});
+
+test('以前没做完的已经自动带到今天了，就不再从以前那天移一条过来', async () => {
+  const c = client({search: '?page=todos&date=2026-10-21'}), old = '00000000-0000-4000-8000-0000000000aa';
+  c.put('crypto', {...webcrypto, subtle: webcrypto.subtle, randomUUID: () => '00000000-0000-4000-8000-0000000000bb'}); c.put('TextEncoder', TextEncoder);
+  const today = await carriedTodoId(await carriedTodoId(old)); // 21 日带到 22 日，再带到 23 日
+  todoSite(c, [item(old, '2026-10-21'), item(today, '2026-10-23')]);
+  c.run("state.todoDate='2026-10-21';todoDay().items=[{...siteRows.get('" + old + "')}];todoDay().loaded=true");
+  for (const to of ['2026-10-23', '2026-10-24', 'future'])
+    assert.equal(await c.run(`moveTodo({id:'${old}',date:'2026-10-21',to:'${to}'})`), false);
+  assert.equal(c.run("siteCalls.filter(call=>!call.startsWith('GET')).length"), 0);
+  assert.match(c.run('renderTodos()'), /已经自动带到今天了/); assert.match(c.run('renderTodos()'), new RegExp(`data-id="${old}"`));
+  c.run(`siteRows.get('${today}').deleted_at='2026-10-23T09:00:00Z'`);
+  assert.equal(await c.run(`moveTodo({id:'${old}',date:'2026-10-21',to:'2026-10-23'})`), true);
+  assert.deepEqual(JSON.parse(c.run('liveRows()')), [['2026-10-23', 'Synthetic ' + old, '']]);
+});
+
+test('计次还在保存时先不移，免得把旧次数带过去', async () => {
+  const c = client();
+  todoSite(c, [item('counting', '2026-10-23', {note:'1/3 次'})]);
+  c.run("todoDay().countWrites=new Set(['counting'])");
+  assert.equal(await c.run("moveTodo({id:'counting',date:'2026-10-23',to:'2026-10-24'})"), false);
+  assert.equal(c.run('siteCalls.length'), 0); assert.match(c.run('renderTodos()'), /次数还在保存/);
+});
+
+test('没存上的文字修改跟着待办一起移走，撤销后也还在', async () => {
+  const localStore = new Map(), c = client({localStore});
+  todoSite(c, [item('typed', '2026-10-23')]);
+  c.run("keepTodoWords('text','typed',{text:'断网时改的',base:'Synthetic typed'})");
+  await c.run("moveTodo({id:'typed',date:'2026-10-23',to:'2026-10-24'})");
+  c.run("var movedId=[...siteRows.values()].find(row=>row.date==='2026-10-24').id");
+  assert.equal(c.run("keptTodoWords('text',movedId).text"), '断网时改的');
+  await c.run('undoMove.run()');
+  assert.match(c.run('renderTodos()'), /有没存上的修改/);
+});
+
+test('断网时备注没存上也能打勾，备注还留着；联网后能存', async () => {
+  const localStore = new Map(), c = client({online: false, localStore});
+  todoSite(c, [item('ticked', '2026-10-23', {note:'旧'})]);
+  c.run("keepTodoWords('note','ticked',{text:'断网写的',base:'旧'})");
+  await c.run("toggleTodo({dataset:{todoId:'ticked',date:'2026-10-23'},checked:true})");
+  assert.equal(c.run("siteRows.get('ticked').completed"), true); assert.equal(c.run("siteRows.get('ticked').note"), '旧');
+  assert.equal(c.run("keptTodoWords('note','ticked').text"), '断网写的');
+  assert.match(c.run('renderTodos()'), /恢复备注草稿/);
+  c.run('window.navigator.onLine=true');
+  assert.equal(await c.run("saveDailyTodoNote(todoDay(),todoDay().items[0],todoOwner())"), true);
+  assert.equal(c.run("siteRows.get('ticked').note"), '断网写的');
+  assert.equal([...localStore.keys()].filter(key => key.includes('todo-words')).length, 0);
+});
+
+test('备注其实写上了、答复丢了：先问清新的那条是第几版再收回，不会留下对不上的删除', async () => {
+  const c = client();
+  todoSite(c, [item('lost-reply', '2026-10-23', {note:'重要'})]);
+  c.run(`countNote=async(row,note)=>{const saved=siteRows.get(row.id);saved.note=note;saved.version=2;throw Object.assign(new Error('断了'),{code:'NETWORK_UNAVAILABLE'})}`);
+  await c.run("moveTodo({id:'lost-reply',date:'2026-10-23',to:'2026-10-24'})");
+  assert.deepEqual(JSON.parse(c.run('liveRows()')), [['2026-10-23','Synthetic lost-reply','重要']]);
+  assert.match(c.run('renderTodos()'), /没有网络，没移成，原来那条还在。/);
+});
+
+test('已完成的、常用待办带出来的不给移；断网时带备注的先不移', async () => {
+  const c = client({online: false});
+  todoSite(c, [item('noted', '2026-10-23', {note:'有备注'})]);
+  c.run("document.addEventListener=()=>{}");
+  const menu = extra => { c.put('menuItem', item('m', extra.date || '2026-10-23', extra)); return c.run("todoMoveMenuItems(menuItem,'')"); };
+  assert.match(menu({}), /data-todo-move="2026-10-24"[^>]*>移到明天[\s\S]*选日期…[\s\S]*放到未来待办/); assert.doesNotMatch(menu({}), /移到今天/);
+  assert.match(menu({date:'2026-10-20'}), /移到今天[\s\S]*移到明天/);
+  assert.doesNotMatch(menu({date:'2026-10-24'}), /移到明天|移到今天/);
+  assert.equal(menu({completed:true}), ''); assert.equal(menu({template_id:'habit'}), '');
+  assert.equal(await c.run("moveTodo({id:'noted',date:'2026-10-23',to:'2026-10-24'})"), false);
+  assert.equal(c.run('siteCalls.length'), 0); assert.match(c.run('renderTodos()'), /带备注的这条要联网后才能移/);
+});
+
+test('断网时改的待办文字留在这台设备上，重开还在；联网后按原文核对再存', async () => {
+  const localStore = new Map(), c = client({online: false, localStore});
+  todoSite(c, [item('words', '2026-10-23')]);
+  const form = (client, text, base) => { const message = {textContent:''}, button = {disabled:false};
+    client.put('wordsForm', {dataset:{id:'words',date:'2026-10-23',owner:client.run('todoOwner()'),future:'',base}, querySelector: q => q === '.form-message' ? message : button});
+    client.put('wordsData', {text}); return message; };
+  let message = form(c, '改好的字', 'Synthetic words');
+  await c.run('submitTodoText({form:wordsForm,data:wordsData})');
+  assert.match(message.textContent, /没有网络，还没存上。写好的字已留在这台设备上/);
+  assert.equal(c.run('siteCalls.length'), 0);
+  const again = client({localStore});
+  todoSite(again, [item('words', '2026-10-23')]);
+  assert.match(again.run('renderTodos()'), /有没存上的修改/);
+  let opened = ''; again.put('seen', html => { opened = html; });
+  again.run("openModal=(title,html)=>seen(html);document.getElementById=()=>null;openTodoText({id:'words',date:'2026-10-23'})");
+  assert.match(opened, /value="改好的字"/); assert.match(opened, /data-base="Synthetic words"/);
+  assert.match(opened, /data-todo-words-drop>不要这次修改</);
+  form(again, '改好的字', 'Synthetic words');
+  await again.run('submitTodoText({form:wordsForm,data:wordsData})');
+  assert.equal(again.run("siteRows.get('words').text"), '改好的字');
+  assert.equal([...localStore.keys()].filter(key => key.includes('todo-words')).length, 0, '存上了就不再留');
+  assert.doesNotMatch(again.run('renderTodos()'), /有没存上的修改/);
+  // 别处先改过：不盖掉，告诉主人。
+  again.run("keepTodoWords('text','words',{text:'我又改的',base:'改好的字'});siteRows.get('words').text='别处改的';siteRows.get('words').version++");
+  message = form(again, '我又改的', '改好的字');
+  await again.run('submitTodoText({form:wordsForm,data:wordsData})');
+  assert.equal(again.run("siteRows.get('words').text"), '别处改的'); assert.match(message.textContent, /刚在别处改成了「别处改的」/);
+  assert.equal(again.run("keptTodoWords('text','words').text"), '我又改的');
+  again.run("state.me={id:'someone-else'}"); assert.equal(again.run("keptTodoWords('text','words')"), null, '换了人看不到');
+});
+
+test('断网时写的备注关掉页面也还在，联网打开就能存', async () => {
+  const localStore = new Map(), c = client({online: false, localStore});
+  setupNoteCompletion(c);
+  await c.run('commitTodoNote(editor)');
+  assert.equal(c.run('writes.length'), 0); assert.match(c.run('renderTodos()'), /没有网络，备注还没存上，已留在这台设备上/);
+  // 没关页面、等网回来：点一下备注再点别处，就重新存上。
+  const same = client({online: false});
+  setupNoteCompletion(same);
+  await same.run('commitTodoNote(editor)'); await same.run('commitTodoNote(editor)'); assert.equal(same.run('writes.length'), 0);
+  same.run('window.navigator.onLine=true;let saving=commitTodoNote(editor)');
+  for (let i = 0; i < 20 && !same.run('writes.length'); i++) await Promise.resolve();
+  same.run('finishNote()'); await same.run('saving');
+  assert.equal(same.run('writes.length'), 1); assert.doesNotMatch(same.run('renderTodos()'), /没有网络/);
+  const again = client({localStore}); // sessionStorage 是空的，等于重开了一次 App
+  todoSite(again, [item('note-completion', '2026-10-23', {note:'已保存备注'})]);
+  assert.match(again.run('renderTodos()'), /恢复备注草稿/);
+  again.put('editor', {dataset:{id:'note-completion', date:'2026-10-23'}, isContentEditable:true, textContent:'合成新备注'});
+  again.run("openTodoNote({id:'note-completion',date:'2026-10-23'})");
+  assert.match(again.run('renderTodos()'), /合成新备注/);
+  await again.run('commitTodoNote(editor)');
+  assert.equal(again.run("siteRows.get('note-completion').note"), '合成新备注');
+  assert.equal([...localStore.keys()].filter(key => key.includes('todo-words')).length, 0);
 });

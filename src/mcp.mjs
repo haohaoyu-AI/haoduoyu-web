@@ -75,8 +75,8 @@ function consent(params,origin,signIn=false) {
   const input=authorizeParams(params);
   const hidden=Object.entries(input).map(([name,value])=>`<input type="hidden" name="${name}" value="${esc(value)}">`).join('');
   const who=signIn&&input.redirect_uri.startsWith('http:')?'本机助理':clientName(input.redirect_uri);
-  // 网站要登录以后（LOGIN_REQUIRED=1）：登录就是主人登录，撤销在「设置 → 安全」的已连接里。
-  const where=signIn?'网站「设置 → 安全」的已连接':'网站的 API 凭证';
+  // 网站要登录以后（LOGIN_REQUIRED=1）：登录就是主人登录，撤销在「设置 → AI」的已连接里。
+  const where=signIn?'网站「设置 → AI」的已连接':'网站的 API 凭证';
   const login=signIn?'需要先在这个浏览器里登录好多鱼工作台（<a href="/" target="_blank" rel="noopener">打开网站</a>）。'
     :'需要先在这个浏览器里用管理员账号登录（<a href="/?page=login" target="_blank" rel="noopener">登录页</a>）。';
   // 当前站主授权的所有有效 MCP 连接共用同一业务策略。

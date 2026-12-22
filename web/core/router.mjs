@@ -1,6 +1,7 @@
 import { defaultFilters, legacyPages, modeLabels, nav, settingsTabs } from "./constants.mjs";
 import { state } from "./state.mjs";
 import { storage } from "./storage.mjs";
+import { bjtDate } from "./format.mjs";
 import { dailyNotesRouteDate, setDailyNotesRouteDate, dailyNotesRouteCategory, setDailyNotesRouteCategory } from "./daily-notes-state.mjs";
 import { validTodoDate } from "./todos-state.mjs";
 
@@ -43,7 +44,133 @@ function pageRouteParams() {
   if (state.page === "review") return { account: state.account || "V字" };
   return {};
 }
-function updateRoute(push = false, { exitReviewArchive = false } = {}) {
+// ---- 返回按层级走，不重放走过的每一步 ----
+// 浏览器历史里每一条都带着从首页到这里的层级 trail，如 ["todos","notes","notes*"]：
+// 星号是这一页里面的下一层（往日、日历、文章详情）。底栏、侧栏换模块只换掉最后一条，不越积越长。
+let firstPage = "", knownTrail = [], settling = null;
+/** 首页：手机和 App 是每日待办；电脑是内容复盘（不带 page 打开时本来就是它），直接打开每日待办的就是每日待办。
+ *  一次打开里不变，转屏、拉窗口不换。 */
+export function homePage() {
+  if (firstPage) return firstPage;
+  const phone = isMobileLayout() || globalThis.window?.HaoduoyuApp?.version;
+  return firstPage = phone || pageIn(history.state?.trail?.[0] || placeOf(location.href)) === "todos" ? "todos" : "review";
+}
+const pageIn = place => place.replace(/\*+$/, ""), depthIn = place => place.length - pageIn(place).length;
+function reviewDepth(params) {
+  if (params.get("review_article") && !params.get("review_benchmark")) return 2;
+  const section = params.get("review_section");
+  if (params.get("review_benchmark")) return 1;
+  if (section) return ["cockpit", "trends"].includes(section) ? 0 : 1;
+  return ["articles", "playbook", "playbooks"].includes(params.get("tab") || params.get("review_view")) ? 1 : 0;
+}
+function placeOf(href) {
+  const params = new URL(href).searchParams, page = params.get("page") || "review", date = params.get("date");
+  let depth = 0;
+  if (page === "review") depth = reviewDepth(params);
+  else if (page === "todos") depth = params.get("todo_panel") || date && date !== bjtDate() ? 1 : 0;
+  else if (page === "notes") depth = date && date !== bjtDate() ? 1 : 0;
+  return page + "*".repeat(depth);
+}
+function currentTrail() {
+  const step = history.state, trail = Array.isArray(step?.trail) && step.trail.length ? step.trail : knownTrail;
+  // 日记自己多记了一步（diary-controller 的 diaryStep），也算一层。
+  return step?.detail && trail.length ? [...trail, pageIn(trail.at(-1)) + "*"] : trail;
+}
+/** view：同一页里换地方；bar：底栏、侧栏换模块；link：从页面里点过去，回来还在这一页。 */
+function nextTrail(cur, place, mode) {
+  const home = homePage(), page = pageIn(place), root = cur.length && pageIn(cur[0]) === home ? [cur[0]] : [];
+  if (!cur.length || place === home) return [place];
+  if (mode === "replace") return [...cur.slice(0, -1), place];
+  if (mode === "bar") return page === home ? [place] : [...root, place];
+  if (mode === "link") return [...cur.slice(0, cur.includes(place) ? cur.indexOf(place) : cur.length), place];
+  const kept = [...cur];
+  while (kept.length && pageIn(kept.at(-1)) === page && depthIn(kept.at(-1)) >= depthIn(place)) kept.pop();
+  return [...kept, place];
+}
+function writeStep(from, trail, url, top) {
+  const step = {inApp: trail.length > 1, trail}, extra = (from || 1) - trail.length;
+  if (extra < 0) { history.pushState(step, "", url); return; }
+  history.replaceState(step, "", url);
+  // 比现在浅：先换好地址，再悄悄退到那一层，把那一条改成现在的样子（settleRoute）。
+  if (!extra || typeof history.go !== "function") return;
+  waitForStep({step, url, top}, -extra);
+}
+// 页面正忙时，到点和「退到了」会挤在一起：到点后再让一让，先认真的那一下，免得把它当成人按的返回。
+function waitForStep(task, distance) {
+  settling = {...task, later: []};
+  const mine = settling, giveUp = () => { if (settling === mine) settleRoute(); };
+  mine.timer = setTimeout(() => { mine.timer = setTimeout(giveUp, 300); }, 600);
+  history.go(distance);
+}
+/** 地址换成 url，并按层级记进历史。 */
+export function commitRoute(url, mode = "replace") {
+  const cur = settling ? knownTrail : currentTrail(), place = placeOf(url), trail = nextTrail(cur, place, mode);
+  if (mode === "replace" && place === "diary" && !settling && history.state?.diaryStep && Array.isArray(history.state.trail)) {
+    // 日记自己记的那一步留着，回来还是那一天。
+    history.replaceState(history.state, "", url);
+    knownTrail = cur;
+    syncBackButtons();
+    return;
+  }
+  if (settling) {
+    settling.later.push([trail, String(url)]);
+    history.replaceState({inApp: trail.length > 1, trail}, "", url);
+  } else writeStep(cur.length, trail, String(url), mode === "view" ? undefined : 0);
+  knownTrail = trail;
+  syncBackButtons();
+}
+/** 自己悄悄退的那一步到了：不算人按的返回，画面不动。 */
+export function settleRoute() {
+  const task = settling;
+  if (!task) return false;
+  settling = null;
+  clearTimeout(task.timer);
+  if (task.step) history.replaceState(task.step, "", task.url);
+  // 画面已经是对的：浏览器随后会滚回上次离开这一条时的地方，下一帧画出来之前再放回来。
+  const top = task.top ?? window.scrollY;
+  requestAnimationFrame(() => { if (window.scrollY !== top) window.scrollTo({top, behavior: "instant"}); });
+  let from = task.step ? task.step.trail.length : task.from;
+  for (const [trail, url] of task.later) {
+    if (settling) settling.later.push([trail, url]);
+    else writeStep(from, trail, url);
+    from = trail.length;
+  }
+  return true;
+}
+/** 弹窗开着时浏览器退（进）了一格：走回原来那一条，页面不换。走不回去返回 false。 */
+export function undoRouteStep() {
+  const here = currentTrail().length, step = history.state;
+  if (!Array.isArray(step?.trail) || !knownTrail.length || typeof history.go !== "function") return false;
+  const from = knownTrail.length === here && step.diaryStep && !step.detail ? here + 1 : knownTrail.length;
+  if (from === here) return false;
+  waitForStep({from, top: window.scrollY}, from - here);
+  return true;
+}
+/** 人按了返回、前进：记下现在站在哪一层。 */
+export function landRoute() {
+  knownTrail = [];
+  knownTrail = currentTrail();
+}
+/** 在首页最外层：再按返回就是离开，返回箭头也不显示。 */
+export function atHome() { return placeOf(location.href) === homePage(); }
+/** 退到打开这里的那一层；下面没有了返回 false。whole：不管这一页里面的层，直接离开这一页。 */
+export function stepBack(whole = false) {
+  if (settling) return true;
+  const cur = currentTrail(), here = placeOf(location.href);
+  const same = place => pageIn(place) === pageIn(here) && (whole || depthIn(place) >= depthIn(here));
+  let to = cur.length - 2;
+  while (to >= 0 && same(cur[to])) to--;
+  if (to < 0 || typeof history.go !== "function") return false;
+  history.go(to - cur.length + 1);
+  return true;
+}
+/** 现在是不是在这一页的下一层（往日、日历、文章详情…）。 */
+export function insidePage() { return depthIn(placeOf(location.href)) > 0; }
+export function syncBackButtons() {
+  if (typeof document === "undefined") return;
+  for (const button of document.querySelectorAll?.(".site-back") || []) button.hidden = atHome();
+}
+function updateRoute(push = false, { exitReviewArchive = false, mode = "view" } = {}) {
   const page = mobilePage(state.page), redirected = page !== state.page;
   if (redirected) state.page = page;
   state.filters.status = "published";
@@ -60,8 +187,7 @@ function updateRoute(push = false, { exitReviewArchive = false } = {}) {
   } else if (exitReviewArchive && u.searchParams.get("review_section") === "archive") {
     u.searchParams.delete("review_section");
   }
-  const forward = push && !redirected;
-  history[forward ? "pushState" : "replaceState"](forward ? {inApp:true} : history.state || {}, "", u);
+  commitRoute(u, push && !redirected ? mode : "replace");
   storage.set("haoduoyu.account", state.account);
 }
 function resolvedSettingsTab(raw, tabParam) {

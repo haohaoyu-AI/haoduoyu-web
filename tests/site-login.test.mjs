@@ -126,6 +126,20 @@ test('the owner signs in once and the workspace works as before; repeated wrong 
   assert.doesNotMatch(audit.detail_json,new RegExp(PASSWORD));
 });
 
+test('改文字 works for the signed-in owner only, with the same-origin workspace header and version check',async t=>{
+  const app=await setup(t),cookie=await app.signIn(),row=todo('原来的字');
+  const created=(await app.call('/api/v1/todos',{method:'POST',cookie,headers:page,body:row})).data;
+  const path=`/api/v1/todos/${row.id}/text`,change={text:'改过的字',version:created.version};
+  assert.equal((await app.call(path,{method:'PATCH',headers:page,body:change})).json.error.code,'LOGIN_REQUIRED');
+  assert.equal((await app.call(path,{method:'PATCH',cookie,body:change})).status,403);
+  assert.equal((await app.call(path,{method:'PATCH',cookie,headers:{...page,Origin:'https://example.invalid'},body:change})).status,403);
+  const saved=await app.call(path,{method:'PATCH',cookie,headers:page,body:change});
+  assert.equal(saved.status,200,saved.text);assert.equal(saved.data.text,'改过的字');
+  assert.equal((await app.call(path,{method:'PATCH',cookie,headers:page,body:{text:'别的字',version:created.version}})).status,409);
+  // 不登录的公开模式照旧不能改字。
+  assert.equal((await app.call(path,{method:'PATCH',headers:page,body:change,settings:{...app.env,LOGIN_REQUIRED:'0',PUBLIC_BUSINESS_MODE:'1'}})).status,401);
+});
+
 test('a login keeps itself alive: near expiry it is extended and the cookie renewed, an expired one asks to sign in',async t=>{
   const app=await setup(t),cookie=await app.signIn(),hash=digest(cookie.split('=')[1]);
   assert.equal((await app.call('/api/v1/auth/me',{cookie})).headers.get('set-cookie'),null);
@@ -427,7 +441,7 @@ test('approving a new AI connection needs the owner signed in on this site',asyn
   const form=new URLSearchParams({response_type:'code',client_id:'claude-1',redirect_uri:'https://claude.ai/api/mcp/auth_callback',
     code_challenge:'a'.repeat(43),code_challenge_method:'S256',state:'s'}).toString();
   const consent=await app.call('/oauth/authorize?'+form);
-  assert.equal(consent.status,200);assert.match(consent.text,/设置 → 安全/);assert.doesNotMatch(consent.text,/管理员/);
+  assert.equal(consent.status,200);assert.match(consent.text,/设置 → AI/);assert.doesNotMatch(consent.text,/管理员/);
   const post=cookie=>app.call('/oauth/authorize',{method:'POST',cookie,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form});
   const anonymous=await post();
   assert.equal(anonymous.status,200);assert.match(anonymous.text,/需要先登录/);assert.doesNotMatch(anonymous.text,/公开模式/);

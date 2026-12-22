@@ -6,7 +6,9 @@ import { isRequestAbort } from "./core/requests.mjs";
 import { handleResponsiveLayout, navigate, navigateLink, renderShell } from "./controller.mjs";
 import { startAutoSync } from "./auto-sync-controller.mjs";
 import { $, $$ } from "./core/dom.mjs";
-import { readRoute, updateRoute } from "./core/router.mjs";
+import {atHome, homePage, insidePage, landRoute, readRoute, settleRoute, stepBack, syncBackButtons, undoRouteStep,
+  updateRoute} from "./core/router.mjs";
+import {restoreReviewStep, reviewUp} from "./review-controller.mjs";
 import { runtime, state } from "./core/state.mjs";
 import { inputTodo, registerTodosClock, selectTodoDate, setTodoPanel, toggleTodo } from "./pages/todos.mjs";
 import { inputTodoTemplate, loadTodoTemplates } from "./pages/todo-templates.mjs";
@@ -14,7 +16,7 @@ import { canOpenTodoMenu, openTodoMenu } from "./pages/todo-actions.mjs";
 import { changeTodoCompletedMode } from "./pages/todo-preferences.mjs";
 import { registerTodoGestures } from "./ui/todo-gestures.mjs";
 import { closeMobileMenuOutside, setMenu, syncMenu, trapMobileMenuFocus } from "./ui/menu.mjs";
-import { closeModal } from "./ui/modal.mjs";
+import { closeModal, requestCloseModal } from "./ui/modal.mjs";
 import { closePopover } from "./ui/popover.mjs";
 import { toast } from "./ui/toast.mjs";
 import { actions } from "./actions.mjs";
@@ -26,24 +28,47 @@ import {paintNavigation, registerNavigationPress, closeMediaNavigation, paintMob
 import {registerAppVoiceButton} from "./app-voice-button.mjs";
 import {installRecordingLibrary} from "./recording-hooks.mjs";
 import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
+// 安卓返回键、Windows 侧键和页面上的返回箭头都走这里：先关盖在上面的，再回这一页的主界面，再回打开它的那一页，
+// 最后回首页。已经在首页就返回 false，由 App 自己决定离开。
 function workbenchBack() {
   const cancel = $('#rl-dialog-layer [data-rl-action="cancel"],.rl-drop [data-rl-action="drop-no"]');
   const collapse = $('#rl-rec-layer [data-rl-action="collapse"]');
   if (cancel) cancel.click();
   else if (runtime.activePopover) closePopover();
-  else if ($("#overlay")?.firstChild) closeModal();
+  else if ($("#overlay")?.firstChild) requestCloseModal();
   else if (collapse) collapse.click();
   else if ($('#rl-sheet-layer')) return true;
   else if ($(".shell.menu-open")) setMenu(false);
   else if ($(".module-menu[open]")) $(".module-menu[open]").open = false;
+  else if (!state.me) return false; // 登录页下面没有可回的
   else if (diaryBack()) return true;
   else if ($(".is-detail .rl-back")) $(".is-detail .rl-back").click();
   else if ($('#notes-recordings [data-return-library]')) $('#notes-recordings [data-return-library]').click();
-  else if (state.page === "notes" && librarySelected() && !history.state?.inApp && $('#daily-notes [data-notes-view="today"]'))
-    $('#daily-notes [data-notes-view="today"]').click();
-  else if (history.state?.inApp) history.back();
-  else return false;
+  else if ($(".review-list-fullscreen")) $('[data-review-action="toggle-fullscreen"]')?.click();
+  else if (notesBack()) return true;
+  else if (atHome()) return false;
+  else {
+    // 录音库不在地址里，盖着的碎碎念停在哪一天都看不见：直接离开，不白按一次。
+    const library = state.page === "notes" && librarySelected();
+    if (!stepBack(library)) { if (library) navigate(homePage()); else pageUp(); }
+  }
   return true;
+}
+// 碎碎念的时间轴、标签管理不在地址里：先回上一级。录音库在底栏里自成一页，不走这里。
+function notesBack() {
+  if (state.page !== "notes" || librarySelected()) return false;
+  const labels = $("#notes-labels"), history = $("#notes-history");
+  const up = labels && !labels.hidden ? "history" : history && !history.hidden ? "today" : "";
+  const tab = up ? $(`#daily-notes [data-notes-view="${up}"]`) : null;
+  tab?.click();
+  return Boolean(tab);
+}
+// 直接从链接打开的页面，下面没有上一层：先回这一页的主界面，再回首页。
+function pageUp() {
+  if (!insidePage()) { navigate(homePage()); return; }
+  if (state.page === "review") { reviewUp(); return; }
+  if (state.page === "notes") setDailyNotesRouteDate("");
+  navigate(state.page);
 }
 async function handleClick(event) {
   if (event.target.closest?.('.site-back')) { workbenchBack(); return; }
@@ -57,7 +82,7 @@ async function handleClick(event) {
   }
   const target = event.target.closest("[data-action],[data-nav]");
   if (!target) {
-    if (event.target.classList.contains("modal-backdrop")) closeModal();
+    if (event.target.classList.contains("modal-backdrop")) requestCloseModal();
     if (event.target.classList.contains("shell") && $(".shell").classList.contains("menu-open")) setMenu(false);
     return;
   }
@@ -65,6 +90,7 @@ async function handleClick(event) {
   if (target.dataset.nav) {
     if (target.matches(".mobile-nav-item") && target.dataset.nav !== state.page) haptic();
     event.preventDefault();
+    const link = !target.closest(".nav-item,.mobile-nav-item,.brand");
     if (target.dataset.nav === "notes" && !target.dataset.notesView && librarySelected()) {
       if (state.page === "notes" && !target.dataset.notesDate) {
         $('#daily-notes [data-notes-view="today"]')?.click();
@@ -77,9 +103,9 @@ async function handleClick(event) {
     if (target.dataset.notesCategory || target.dataset.notesDate) {
       if (target.dataset.notesCategory) setDailyNotesRouteCategory(target.dataset.notesCategory);
       if (target.dataset.notesDate) setDailyNotesRouteDate(target.dataset.notesDate);
-      navigate("notes");
+      navigate("notes", undefined, link);
     }
-    else navigateLink(target.dataset.nav);
+    else navigateLink(target.dataset.nav, link);
     return;
   }
   const action = target.dataset.action, id = target.dataset.id;
@@ -168,9 +194,10 @@ function handleKeydown(event) {
     event.preventDefault(); void setTodoPanel(""); return;
   }
   if (!$("#overlay").firstChild) return;
-  if (event.key === "Escape") {
+  // 输入法正选字时的 Esc 只收候选字。
+  if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
     event.preventDefault();
-    closeModal();
+    requestCloseModal();
   }
   if (event.key === "Tab") {
     const nodes = $$('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]', $(
@@ -193,11 +220,21 @@ function handleResize() {
   else syncMenu();
 }
 function handlePopstate() {
+  if (settleRoute()) { syncBackButtons(); return; }
+  // 弹窗、小菜单开着时，浏览器的返回只关它，页面不换。
+  const modal = $("#overlay")?.firstChild;
+  if ((modal || runtime.activePopover) && undoRouteStep()) {
+    if (runtime.activePopover) closePopover(); else requestCloseModal();
+    return;
+  }
   closeModal();
+  landRoute();
   if (restoreDiaryStep()) return;
+  const from = state.page;
   readRoute();
   if (state.me) {
     updateRoute();
+    if (from === "review" && state.page === "review" && restoreReviewStep()) return;
     transitionRoute(renderShell, true);
     openFocusFromRoute();
   }

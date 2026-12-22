@@ -1,4 +1,5 @@
-import {transcribeAudio} from './ai-transcribe.mjs';
+import {audioFiles,stockOutro,transcribeAudio} from './ai-transcribe.mjs';
+import {countTranscribed,speechWords} from './speech-extras.mjs';
 import { fail } from './security.mjs';
 import { storeFor } from './storage.mjs';
 import { noteEditor } from './public-note-access.mjs';
@@ -6,6 +7,8 @@ import { dailyNotesOwner } from './daily-notes.mjs';
 
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 25000;
+// 手机等 90 秒：Google 用掉的时间从备用转写里扣。
+const TOTAL_BUDGET_MS = 80000;
 const TOKEN_REFRESH_MARGIN_MS = 60000;
 const DEFAULT_LOCATION = 'eu';
 const DEFAULT_MODEL = 'chirp_3';
@@ -192,13 +195,27 @@ export async function handleSpeechTranscribe(db, request, env, origin) {
   const duration = request.headers.get('X-Audio-Duration-Ms');
   if (LONG_AUDIO_FILES[contentType] && duration !== null && !(Number(duration) > 0 && Number(duration) <= 55000)) {
     const data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn);
+    await countTranscribed(db,duration);
     return Response.json({data},{headers:{'Cache-Control':'no-store'}});
   }
-  const {text,model,location}=await recognizeGoogleAudio(audioBytes,env,fetchFn);
-  return Response.json({data:{text,model,location}},{headers:{'Cache-Control':'no-store'}});
+  const startedAt=Date.now();
+  let data;
+  try {
+    const {text,model,location}=await recognizeGoogleAudio(audioBytes,env,fetchFn,{words:await speechWords(db,env)});
+    data={text,model,location};
+  } catch(error) {
+    // Google 没转成：同一份原声用主人自己的钥匙再转一次；这条路也不通时，照旧报 Google 的原因。
+    if(!Object.hasOwn(audioFiles,contentType))throw error;
+    const timeoutMs=Math.max(15000,TOTAL_BUDGET_MS-(Date.now()-startedAt));
+    data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn,undefined,{maxAttempts:1,timeoutMs}).catch(()=>{throw error;});
+    // 只转出一句片尾套话，多半是没说话：别直接写进碎碎念，原声照旧留着重试。
+    if(stockOutro(data.text))throw error;
+  }
+  await countTranscribed(db,duration);
+  return Response.json({data},{headers:{'Cache-Control':'no-store'}});
 }
 
-export async function recognizeGoogleAudio(audioBytes,env,fetchFn,{wordTimes=false}={}) {
+export async function recognizeGoogleAudio(audioBytes,env,fetchFn,{wordTimes=false,words=[]}={}) {
   const sa = parseServiceAccount(env?.GCP_SPEECH_SERVICE_ACCOUNT);
   if (!sa) throw fail(503, 'SPEECH_NOT_CONFIGURED', '语音转文字服务尚未配置密钥');
 
@@ -211,7 +228,7 @@ export async function recognizeGoogleAudio(audioBytes,env,fetchFn,{wordTimes=fal
 
   const token = await getAccessToken(sa, fetchFn);
   const endpoint = `https://${location}-speech.googleapis.com/v2/projects/${encodeURIComponent(sa.project_id)}/locations/${encodeURIComponent(location)}/recognizers/_:recognize`;
-  const upstream = await fetchWithTimeout(fetchFn, endpoint, {
+  const send = adaptation => fetchWithTimeout(fetchFn, endpoint, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -223,11 +240,19 @@ export async function recognizeGoogleAudio(audioBytes,env,fetchFn,{wordTimes=fal
         model,
         languageCodes: ['cmn-Hans-CN'],
         features: { enableAutomaticPunctuation: true, ...(wordTimes?{enableWordTimeOffsets:true}:{}) },
+        ...(adaptation?{adaptation}:{}),
       },
       content: Buffer.from(audioBytes.buffer,audioBytes.byteOffset,audioBytes.byteLength).toString('base64'),
     }),
   });
 
+  // chirp_3 按提示词参考常用词。万一它不收，去掉常用词照常识别。
+  const adaptation = model === DEFAULT_MODEL && words.length ? { phraseSets: [{ inlinePhraseSet: { phrases: words.map(value => ({ value })) } }] } : null;
+  let upstream = await send(adaptation);
+  if (adaptation && upstream.status === 400) {
+    await upstream.body?.cancel?.().catch(() => {});
+    upstream = await send(null);
+  }
   if (!upstream.ok) {
     await upstream.body?.cancel?.().catch(() => {});
     const status = upstream.status;

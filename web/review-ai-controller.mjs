@@ -94,6 +94,7 @@ export function reviewAiInput(target) {
   if (!key || !ai.data) return false;
   const draft = structuredClone(ai.draft || ai.data.settings);
   if (key === 'daily_limit') draft.daily_limit = Number(target.value);
+  else if (key === 'vocabulary') draft.vocabulary = target.value;
   else draft.features[target.dataset.aiFeature][key] = target.value;
   ai = {...ai, draft, dirty:true}; say('settings', '');
   return true;
@@ -102,14 +103,17 @@ export async function saveReviewAiSettings() {
   if (!ai.draft || ai.busy) return;
   if (!Number.isInteger(ai.draft.daily_limit) || ai.draft.daily_limit < 0 || ai.draft.daily_limit > 200) { say('settings', '每日上限请填 0 到 200 的整数', true);
     emit(); return; }
+  const sent = ai.draft;
   ai = {...ai, busy:'settings'}; say('settings', ''); emit();
   try {
     const saved = await request('/review/ai/settings', {method:'PUT', body:ai.draft});
     const withSettings = data => ({...data, settings:saved.settings, usage:{...data?.usage, limit:saved.settings.daily_limit}});
     // 设置不分账号：各账号留着的那份也一起换成新的。
     for (const [name, data] of aiByAccount) aiByAccount.set(name, withSettings(data));
-    ai = {...ai, dirty:false, draft:structuredClone(saved.settings), data:withSettings(ai.data)};
-    say('settings', '已保存');
+    // 保存的时候又改了几个字：留着，还能再存。
+    const later = ai.draft !== sent;
+    ai = {...ai, dirty:later, draft:later ? ai.draft : structuredClone(saved.settings), data:withSettings(ai.data)};
+    say('settings', later ? '' : '已保存');
   } catch (error) { say('settings', error.message || '保存失败，请重试', true); }
   ai = {...ai, busy:''}; emit();
 }

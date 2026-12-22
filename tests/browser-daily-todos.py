@@ -499,6 +499,7 @@ with sync_playwright() as playwright:
         capture(page, 'settings-accounts', width)
         page.locator('[data-action=settings-tab][data-tab=security]').click()
         ready(page)
+        page.locator('.settings-fold > summary').click()
         expect(page.locator('#password-form')).to_be_visible()
         no_overflow(page)
         mark('navigation_articles_settings_and_layout_' + str(width))

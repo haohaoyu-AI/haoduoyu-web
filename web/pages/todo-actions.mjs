@@ -2,7 +2,7 @@ import { api } from "../core/api.mjs";
 import { $, e } from "../core/dom.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { state } from "../core/state.mjs";
-import { dailyTodoDraft, persistDailyTodoDraft } from "../core/todo-note-drafts.mjs";
+import { persistDailyTodoDraft } from "../core/todo-note-drafts.mjs";
 import { mergeTodoTemplate, templateState } from "../core/todo-templates-state.mjs";
 import { mergeTodo, todoDate, todoDay, todoOwner, todoSessionActive, validTodoDate } from "../core/todos-state.mjs";
 import { popover } from "../ui/popover.mjs";
@@ -13,6 +13,8 @@ import { refreshOpenTodoTemplates } from "./todo-templates.mjs";
 import { futureRepainting, futureTodoView, paintUnscheduledTodos } from "./unscheduled-todos.mjs";
 import { loadTodos, paintTodos, setTodoNotice, todoRepainting } from "./todos.mjs";
 import { todoFocusMenuItems } from "../focus-controller.mjs";
+import { dropTodoWords, keepTodoWords, keptTodoWords, noTodoNetwork, todoNetworkLost, todoNoteDraft } from "./todo-kept-words.mjs";
+import { todoMoveMenuItems } from "./todo-move.mjs";
 function todoBusy(day, id) {
   return day.updates.has(id) || day.noteCompletions.has(id) || day.removals.has(id) || day.templateWrites.has(id);
 }
@@ -41,7 +43,7 @@ function openTodoMenu({ target, id, date, anchor }) {
 ${count.done ? `<button data-action="todo-count-undo" ${attributes}>撤回一次</button>` : ""}
 <button data-action="todo-count-clear" ${attributes}>取消计次</button>` : `<button data-action="todo-count-set" ${attributes}>设置次数</button>`;
   popover(trigger, `${todoFocusMenuItems(`${attributes} data-text="${e(item.text)}"`)}<button data-action="todo-edit-text" ${attributes}>修改文字</button>
-${counting}<button data-action="${commonAction}" ${attributes}>${commonLabel}</button>
+${todoMoveMenuItems(item, attributes)}${counting}<button data-action="${commonAction}" ${attributes}>${commonLabel}</button>
 <button data-action="todo-delete" ${attributes}>删除</button>`, { menu: true, label: "事项操作" });
 }
 // Counting writes through the ordinary note endpoint, one versioned save per tap.
@@ -58,7 +60,7 @@ async function changeTodoCount(options, action, target = 0) {
     return true;
   } catch (error) {
     if (isRequestAbort(error) || !todoSessionActive(owner)) return false;
-    setTodoNotice(day, error.status === 404 ? "这项待办可能仍在同步，请稍后再记。" : error.message || "没有记上，请重试");
+    setTodoNotice(day, todoNetworkLost(error) ? "没有网络，这次没记上，联网后再点。" : error.status === 404 ? "这项待办可能仍在同步，请稍后再记。" : error.message || "没有记上，请重试");
     return false;
   } finally {
     day.countWrites.delete(item.id);
@@ -119,7 +121,9 @@ function rememberNote(node) {
   }
   if (node.dataset.future === "1") {
     const view = futureTodoView();
-    if (view.noteEdit?.id === node.dataset.id) view.noteEdit.text = text;
+    if (view.noteEdit?.id !== node.dataset.id) return;
+    view.noteEdit.text = text;
+    if (noTodoNetwork()) keepTodoWords("note", view.noteEdit.id, { text, base: view.noteEdit.base ?? "" });
     return;
   }
   const day = todoDay(node.dataset.date);
@@ -130,6 +134,7 @@ function rememberNote(node) {
   // Reverting to the old text is still an edit while a different value is being saved.
   if (draft.save) draft.check = true;
   persistDailyTodoDraft(day, draft);
+  if (noTodoNetwork()) keepTodoWords("note", draft.id, draft);
 }
 function watchTodoNotes() {
   if (watchTodoNotes.ready || typeof document === "undefined") return;
@@ -174,7 +179,8 @@ function openFutureNote(options) {
   const view=futureTodoView(),id=options.id || options.target?.dataset.id;
   const item=view.items.find(row=>row.id===id&&!row.deleted_at&&!row.deleted);
   if(!item||view.pending||view.uncertain[id])return;
-  view.noteEdit={id:item.id,text:item.note || "",base:item.note || ""};
+  const kept=keptTodoWords("note",item.id);
+  view.noteEdit={id:item.id,text:kept?.text ?? (item.note || ""),base:kept?.base ?? (item.note || "")};
   view.noteError="";
   paintUnscheduledTodos();
   placeNoteCaret(document.querySelector(`#todo-future [data-todo-note-input][data-id="${CSS.escape(item.id)}"]`));
@@ -185,7 +191,8 @@ function openTodoNote(options) {
   const context=todoActionContext({...options,date:options.date || options.target?.dataset.date,owner:options.owner || options.target?.dataset.owner});
   if (!context || context.item.deleted_at || todoBusy(context.day, context.item.id)) return;
   const {item, day} = context;
-  const draft = dailyTodoDraft(day, item.id) || {id: item.id, text: item.note || "", base: item.note || ""};
+  const draft = todoNoteDraft(day, item.id) || {id: item.id, text: item.note || "", base: item.note || ""};
+  if (draft.offline) { draft.offline = false; draft.error = ""; } // 断网时没存上的，再打开就能重新存
   day.noteDrafts.set(item.id, draft);
   day.noteEdit = draft;
   paintTodos();
@@ -217,7 +224,9 @@ async function rememberSavedNote(type, row) {
   if (!offline?.acceptTodoNote || !row) return;
   try { await offline.acceptTodoNote(type, row, offline.captureRateLimitContext?.()); } catch { /* the server copy is already saved */ }
 }
+const lostNetwork = () => Object.assign(new Error("没有网络"), { code: "NETWORK_UNAVAILABLE" });
 async function saveNoteFresh({ id, text, base, version, latest, type = "todo", active = () => true }) {
+  if (noTodoNetwork()) throw lostNetwork();
   const settled = await settleQueuedTodo(type, id);
   if (!active()) throw new DOMException("请求已取消", "AbortError");
   if (!settled && type === "todo") throw new Error("这项待办上一步还在同步，请等几秒再点一次。");
@@ -261,14 +270,15 @@ async function sendNote({ id, text, base, version, latest, active }) {
 }
 const elsewhereMessage = note => note ? `这条备注刚在别处改成了「${note}」。你写的还在框里，点空白会用你的版本保存。` :
   "这条备注刚在别处被清空了。你写的还在框里，点空白会用你的版本保存。";
-const noteFailure = error => error.status === 404 ? "这项待办可能仍在同步，请稍后重试；备注内容已保留。" :
+const offlineNote = "没有网络，备注还没存上，已留在这台设备上。联网后点开再存。";
+const noteFailure = error => todoNetworkLost(error) ? offlineNote : error.status === 404 ? "这项待办可能仍在同步，请稍后重试；备注内容已保留。" :
   noteConflict(error) ? "这项待办正在别处更新，备注还没存上，内容已保留。稍后点空白再存一次。" : error.message || "保存失败，请重试";
 async function commitFutureNote(input) {
   if(futureRepainting())return;
   const view=futureTodoView(),item=view.items.find(row=>row.id===input.dataset.id);
   if(!item||view.noteEdit?.id!==item.id||view.noteEdit.committing)return;
   const text=readNote(input);
-  if(text===(item.note || "")){view.noteEdit=null;view.noteError="";paintUnscheduledTodos();return;}
+  if(text===(item.note || "")){dropTodoWords("note",item.id);view.noteEdit=null;view.noteError="";paintUnscheduledTodos();return;}
   view.noteEdit.committing=true; view.noteEdit.text=text;
   try {
     const saved=await saveNoteFresh({id:item.id,text,base:view.noteEdit.base ?? (item.note || ""),version:item.version,
@@ -277,9 +287,11 @@ async function commitFutureNote(input) {
       Object.assign(item,saved.fresh); if(!saved.fresh.note)delete item.note;
       if(view.noteEdit?.id===item.id){view.noteEdit.committing=false;view.noteEdit.base=saved.fresh.note || "";}
       view.noteError=elsewhereMessage(saved.fresh.note);
+      keepTodoWords("note",item.id,{text,base:saved.fresh.note || ""});
     } else {
       Object.assign(item,saved);
       if(!saved.note)delete item.note;
+      dropTodoWords("note",item.id);
       if(view.noteEdit?.id===item.id)view.noteEdit=null;
       view.noteError="";
     }
@@ -288,6 +300,7 @@ async function commitFutureNote(input) {
     if(view.noteEdit?.id===item.id){
       view.noteEdit.committing=false;
       view.noteError=noteFailure(error);
+      keepTodoWords("note",item.id,{text,base:view.noteEdit.base});
     }
   }
   paintUnscheduledTodos();
@@ -296,6 +309,7 @@ async function commitFutureNote(input) {
 function finishDailyTodoNote(day, draft) {
   if (day.noteEdit === draft) day.noteEdit = null;
   day.noteDrafts.delete(draft.id);
+  dropTodoWords("note", draft.id);
 }
 async function storeDailyTodoNote(day, item, owner, draft, text) {
   const active = () => todoSessionActive(owner);
@@ -314,6 +328,7 @@ async function storeDailyTodoNote(day, item, owner, draft, text) {
       const note = saved.fresh.note;
       draft.error = note ? `另一设备已保存「${note}」。你的草稿仍在，请先核对两个版本。` :
         "另一设备已清空备注。你的草稿仍在，请先核对。";
+      keepTodoWords("note", draft.id, draft);
       return false;
     }
     draft.base = text;
@@ -323,7 +338,11 @@ async function storeDailyTodoNote(day, item, owner, draft, text) {
     finishDailyTodoNote(day, draft);
     return true;
   } catch (error) {
-    if (active()) draft.error = `备注未保存，草稿已保留。按回车可重试。${error?.message ? " " + error.message : ""}`;
+    if (active()) {
+      draft.offline = todoNetworkLost(error);
+      draft.error = draft.offline ? offlineNote : `备注未保存，草稿已保留。按回车可重试。${error?.message ? " " + error.message : ""}`;
+      keepTodoWords("note", draft.id, draft);
+    }
     return false;
   } finally {
     draft.save = null;
@@ -331,7 +350,7 @@ async function storeDailyTodoNote(day, item, owner, draft, text) {
   }
 }
 function saveDailyTodoNote(day, item, owner) {
-  const draft = dailyTodoDraft(day, item.id);
+  const draft = todoNoteDraft(day, item.id);
   if (!draft) return true;
   if (draft.save) return draft.save;
   if (!draft.check && draft.text === draft.base) {
@@ -342,6 +361,11 @@ function saveDailyTodoNote(day, item, owner) {
   draft.save = storeDailyTodoNote(day, item, owner, draft, draft.text);
   return draft.save;
 }
+/** 断网时没存上的备注已经留在这台设备上，就不拦着打勾；联网后点开备注再存。 */
+function noteKeptForLater(day, item) {
+  const draft = noTodoNetwork() ? todoNoteDraft(day, item.id) : null;
+  return Boolean(draft && !draft.save && draft.text !== draft.base && keepTodoWords("note", item.id, draft));
+}
 async function commitTodoNote(input, {retry = false} = {}) {
   if (input?.dataset?.future === "1") return commitFutureNote(input);
   if (todoRepainting()) return;
@@ -349,7 +373,8 @@ async function commitTodoNote(input, {retry = false} = {}) {
   if (!context || context.day.noteEdit?.id !== context.item.id) return;
   const {day, item, owner} = context;
   rememberNote(input);
-  if (day.noteEdit.error && !retry) return;
+  // 断网没存上的，联网后点开、再点别处就重新存；别的失败仍要按回车确认。
+  if (day.noteEdit.error && !retry && (!day.noteEdit.offline || noTodoNetwork())) return;
   if (await saveDailyTodoNote(day, item, owner) && todoSessionActive(owner)) paintTodos();
 }
 async function submitTodoNote({form,data}) {
@@ -382,23 +407,31 @@ function openTodoText(options) {
   const target = textTarget(options);
   if (!target) return;
   const { item } = target, future = options.future === "1" ? "1" : "";
+  // 上次没存上的字还在这台设备上：接着用它，原文也按当时的来核对。
+  const kept = keptTodoWords("text", item.id), text = kept?.text ?? item.text, base = kept?.base ?? item.text;
   openModal("修改文字", `<form id="todo-text-form" data-id="${e(item.id)}" data-date="${e(options.date || "")}" data-owner="${e(options.owner || todoOwner())}"
-data-future="${future}" data-base="${e(item.text)}">
+data-future="${future}" data-base="${e(base)}">
 <label class="sr-only" for="todo-text-input">待办内容</label>
-<input class="input" id="todo-text-input" name="text" maxlength="500" required value="${e(item.text)}" autocomplete="off">
+<input class="input" id="todo-text-input" name="text" maxlength="500" required value="${e(text)}" autocomplete="off">
 <p class="form-message" role="alert"></p>
-<div class="form-actions"><button class="btn primary" type="submit">保存</button></div></form>`);
+<div class="form-actions">${kept ? '<button class="btn" type="button" data-todo-words-drop>不要这次修改</button>' : ""}
+<button class="btn primary" type="submit">保存</button></div></form>`);
+  $("#todo-text-form [data-todo-words-drop]")?.addEventListener("click", () => {
+    dropTodoWords("text", item.id); closeModal();
+    if (future) paintUnscheduledTodos(); else paintTodos();
+  });
   const input = document.getElementById("todo-text-input");
   input?.focus(); input?.select?.();
 }
 async function sendText({ id, text, base, type, latest, active }) {
+  if (noTodoNetwork()) throw lostNetwork();
   const settled = await settleQueuedTodo(type, id);
   if (!active()) throw new DOMException("请求已取消", "AbortError");
   if (!settled && type === "todo") throw new Error("这项待办上一步还在同步，请等几秒再保存。");
   let lastError = null;
   for (const delay of NOTE_RETRY_DELAYS) {
     if (delay) await pause(delay);
-    const fresh = await latest().catch(() => null);
+    const fresh = await latest().catch(error => { if (todoNetworkLost(error)) throw error; return null; });
     if (!fresh || fresh.deleted_at || !Number.isSafeInteger(fresh.version)) throw lastError || Object.assign(new Error("这项待办暂不可用"), { status: 404 });
     if (!active()) throw new DOMException("请求已取消", "AbortError");
     if (fresh.text === text) return fresh;
@@ -420,9 +453,10 @@ async function submitTodoText({ form, data }) {
   if (!text || text.length > 500) { message.textContent = "待办内容需要 1 至 500 个字"; return; }
   if (button.disabled) return;
   const { item } = target, future = options.future === "1", base = form.dataset.base;
-  if (text === item.text) { closeModal(); return; }
+  if (text === item.text) { dropTodoWords("text", item.id); closeModal(); return; }
   const owner = target.owner, active = () => future || todoSessionActive(owner);
   button.disabled = true; message.textContent = "";
+  const kept = keepTodoWords("text", item.id, { text, base });
   try {
     const saved = await sendText({ id: item.id, text, base, type: future ? "unscheduled_todo" : "todo", active,
       latest: future ? async () => (await api("/unscheduled-todos", { patient: true }))?.items?.find(row => row.id === item.id)
@@ -433,19 +467,24 @@ async function submitTodoText({ form, data }) {
     else { mergeTodo(target.day, row); target.day.revision++; paintTodos(); }
     if (saved.changedElsewhere) {
       form.dataset.base = row.text;
+      keepTodoWords("text", item.id, { text, base: row.text });
       message.textContent = `这项待办刚在别处改成了「${row.text}」。你写的还在框里，再点保存会用你的版本。`;
       return;
     }
+    dropTodoWords("text", item.id);
     await rememberSavedNote(future ? "unscheduled_todo" : "todo", row);
     closeModal();
   } catch (error) {
     if (isRequestAbort(error)) return;
-    message.textContent = error.status === 404 ? "这项待办可能仍在同步，请稍后重试；你写的内容已保留。" :
+    if (future) paintUnscheduledTodos(); else paintTodos();
+    message.textContent = todoNetworkLost(error) ? (kept ? "没有网络，还没存上。写好的字已留在这台设备上，联网后再点保存。" :
+      "没有网络，还没存上。先别关这个窗口，联网后再点保存。") :
+      error.status === 404 ? "这项待办可能仍在同步，请稍后重试；你写的内容已保留。" :
       noteConflict(error) ? "这项待办正在别处更新，还没存上，内容已保留。稍后再点保存。" : error.message || "保存失败，请重试";
   } finally { button.disabled = false; }
 }
 function renderTodoUndo(day) {
-  return [...day.removals.entries()].map(([id, ticket]) => {
+  return [...day.removals.entries()].filter(([, ticket]) => ticket.phase !== "moving").map(([id, ticket]) => {
     const label = ticket.phase === "deleting" ? "删除中…" : ticket.phase === "restoring" ? "恢复中…" : "已删除";
     return `<div class="todo-undo-entry"><span>${label}：${e(ticket.item.text)}</span>
 <button class="btn text small" data-action="todo-restore" data-id="${e(id)}" data-date="${e(day.date)}"
@@ -579,6 +618,6 @@ async function changeTodoTemplate(options, remove = false) {
     }
   }
 }
-export { settleQueuedTodo, changeTodoCount, openTodoCount, openTodoText, submitTodoText, submitTodoCount,
+export { settleQueuedTodo, rememberSavedNote, todoActionContext, changeTodoCount, openTodoCount, openTodoText, submitTodoText, submitTodoCount,
   canOpenTodoMenu, changeTodoTemplate, deleteTodo, openTodoMenu, openTodoNote, submitTodoNote,
-  renderTodoUndo, restoreTodo, saveDailyTodoNote, todoBusy };
+  noteKeptForLater, renderTodoUndo, restoreTodo, saveDailyTodoNote, todoBusy };

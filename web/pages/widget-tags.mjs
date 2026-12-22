@@ -1,4 +1,4 @@
-// 设置 → 挂件标签：勾选哪些标签显示在桌面/手机挂件上，拖动排序。存在网站上（/api/v1/widget-settings）。
+// 设置 → 待办与挂件 → 挂件标签：勾选哪些标签显示在桌面/手机挂件上，拖动排序。存在网站上（/api/v1/widget-settings）。
 import {api} from "../core/api.mjs";
 import {$, $$, e} from "../core/dom.mjs";
 import {toast} from "../ui/toast.mjs";

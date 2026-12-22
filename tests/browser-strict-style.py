@@ -554,6 +554,7 @@ class Run:
         self.go('page=settings&tab=security')
         page = self.page
         new_password = secrets.token_urlsafe(32)
+        page.locator('.settings-fold > summary').click()
         page.locator('#current-password').fill(self.password)
         page.locator('#new-password').fill(new_password)
         page.locator('#confirm-password').fill(new_password + '-different')

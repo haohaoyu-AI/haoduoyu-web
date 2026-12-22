@@ -11,7 +11,7 @@ import { commandCandidates, runTodoCommand } from "./todo-command.mjs";
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 export const FUTURE_SCOPE = "future";
 const smart = { sentence: "", date: "", status: "", proposal: null, error: "", busy: false, sequence: 0, rows: null, done: null };
-let hooks = null;
+let hooks = null, smartRequest = null;
 
 const el = (tag, className, text) => {
   const node = document.createElement(tag);
@@ -68,6 +68,7 @@ export function smartTodoActive(scope) {
 }
 export function clearSmartTodo() {
   smart.sequence++;
+  smartRequest?.abort(); smartRequest = null; // 还在读的那次不等了，回来也不算数
   Object.assign(smart, { sentence: "", date: "", status: "", proposal: null, error: "", busy: false, rows: null, done: null });
 }
 
@@ -77,13 +78,14 @@ export function clearSmartTodo() {
  * plain(day, text) adds the sentence as typed; repaint(). */
 export async function startSmartTodo(day, sentence, given) {
   hooks = given;
-  const sequence = ++smart.sequence;
+  smartRequest?.abort();
+  const sequence = ++smart.sequence, { signal } = smartRequest = new AbortController();
   Object.assign(smart, { sentence, date: day.date, status: "reading", proposal: null, error: "", busy: false });
   hooks.repaint();
   try {
     if (TODO_COMMAND_HINT.test(sentence) && hooks.commandItems) {
       const { rows, items } = await commandCandidates(hooks.commandItems(day));
-      const reading = items.length ? await api("/todo-command", { method: "POST", body: { text: sentence, items } }) : null;
+      const reading = items.length ? await api("/todo-command", { method: "POST", body: { text: sentence, items }, signal }) : null;
       if (sequence !== smart.sequence) return;
       if (reading?.needs_model && reading.action !== "none") {
         Object.assign(smart, { status: "ready", proposal: { ...reading, kind: "command" }, rows });
@@ -92,7 +94,7 @@ export async function startSmartTodo(day, sentence, given) {
       if (!TODO_PARSE_HINT.test(sentence)) { clearSmartTodo(); hooks.repaint(); await hooks.plain(day, sentence); return; }
     }
     const context = day.date === FUTURE_SCOPE ? "future" : "today";
-    const data = await api("/todo-parse", { method: "POST", body: { text: sentence, context } });
+    const data = await api("/todo-parse", { method: "POST", body: { text: sentence, context }, signal });
     if (sequence !== smart.sequence) return;
     if (!data.needs_model) { clearSmartTodo(); hooks.repaint(); await hooks.plain(day, sentence, data); return; }
     smart.status = "ready"; smart.proposal = data;
@@ -158,6 +160,7 @@ function commandSummary(proposal) {
 }
 async function plainSmartTodo(day) {
   const sentence = smart.sentence;
+  if (!sentence || smart.busy || smart.date !== day.date) return; // 连点两下也只加一次
   clearSmartTodo(); hooks.repaint();
   await hooks.plain(day, sentence);
 }
@@ -211,7 +214,7 @@ export function paintSmartTodo(root, day) {
     parts.push(actions); row.replaceChildren(...parts); return;
   }
   if (smart.status === "ready") button(smart.busy ? (command ? "正在处理…" : "正在添加…") : "确认", "btn primary", () => void confirmSmartTodo(day));
-  if (smart.status !== "reading") button("按原文添加", "btn text", () => void plainSmartTodo(day));
+  button("按原文添加", "btn text", () => void plainSmartTodo(day));
   button("取消", "btn text", () => { clearSmartTodo(); hooks?.repaint(); });
   parts.push(actions);
   row.replaceChildren(...parts);

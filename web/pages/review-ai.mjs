@@ -4,12 +4,11 @@ import {experiments, patternStats, ruleNames} from '../../shared/review-experime
 import {renderReviewMarkdown} from '../core/review-markdown.mjs';
 
 export const AI_FEATURE_LABELS = {weekly:'周报', titles:'标题归类', benchmarks:'爆文拆解', diagnosis:'单篇文章分析', body:'大小便周小结',
-  todo:'一句话加待办', recording:'录音整理', diary:'日记录音整理'};
+  todo:'待办和碎碎念', recording:'录音整理', diary:'日记录音整理'};
 // Only features still in use get a row. Removed features keep their saved choice, so turning one back on finds it unchanged.
 export const AI_FEATURES_SHOWN = [
   ['body', '每周把碎碎念里的大小便记录整理成一段小结。'],
-  ['todo', '把“明天下午取快递”这样的一句话拆成日期和事项，确认后才添加。'],
-  ['diagnosis', '内容复盘里，对单篇文章做一次分析。'],
+  ['todo', '一句话加待办、清单指令、读碎碎念、补标签、整理想法都用它。'],
   ['recording', '桌面录音先转成文字，再按钥匙顺序整理要点。'],
 ];
 const MODELS_NOTE = '模型列表来自你的 API 账号。每个功能都可以选 OpenAI 或 Gemini 的模型。强度只对支持推理强度的模型有效，不支持时会自动忽略。';
@@ -183,8 +182,8 @@ export function renderAiSettings(ai) {
   const data = ai.data, draft = ai.draft || data.settings, models = ai.models || [];
   const modelSelect = (feature, value) => {
     const list = [...new Set([...(value && value !== 'off' ? [value] : []), ...models])];
-    // Only the to-do reader can be switched off: sentences are then added exactly as typed.
-    const off = feature === 'todo' ? `<option value="off"${value === 'off' ? ' selected' : ''}>关闭（按原文添加）</option>` : '';
+    // Only this one can be switched off (note reading, labels and ideas go with it): sentences are then added exactly as typed.
+    const off = feature === 'todo' ? `<option value="off"${value === 'off' ? ' selected' : ''}>全部关闭（待办按原文添加）</option>` : '';
     return `<select class="input" data-ai-setting="model" data-ai-feature="${feature}" aria-label="${AI_FEATURE_LABELS[feature]}的模型">
       <option value="">服务器默认${data.default_model ? `（${e(data.default_model)}）` : ''}</option>${list.map(id =>
         `<option value="${e(id)}"${id === value ? ' selected' : ''}>${providerOf(id)}${e(id)}</option>`).join('')}${off}</select>`;
@@ -192,9 +191,9 @@ export function renderAiSettings(ai) {
   const effortSelect = (feature, value) => `<select class="input" data-ai-setting="effort" data-ai-feature="${feature}"
     aria-label="${AI_FEATURE_LABELS[feature]}的强度">
     ${AI_EFFORT_LABELS.map(([id,label]) => `<option value="${id}"${id === value ? ' selected' : ''}>${label}</option>`).join('')}</select>`;
-  const rows = AI_FEATURES_SHOWN.filter(([feature]) => draft.features[feature]).map(([feature]) => `<tr><th scope="row">${AI_FEATURE_LABELS[feature]}
-    ${feature === 'todo' && smallHint(draft.features.todo.model, models)
-      ? `<span class="ai-feature-note">${smallHint(draft.features.todo.model, models).trim()}</span>` : ''}</th>
+  // 「待办和碎碎念」一个开关管好几样，写明白；其他的看名字就知道。
+  const rows = AI_FEATURES_SHOWN.filter(([feature]) => draft.features[feature]).map(([feature, about]) => `<tr><th scope="row">${AI_FEATURE_LABELS[feature]}
+    ${feature === 'todo' ? `<span class="ai-feature-note">${about}${smallHint(draft.features.todo.model, models)}</span>` : ''}</th>
     <td data-label="模型">${modelSelect(feature, draft.features[feature].model)}</td><td data-label="强度">${effortSelect(feature,
       draft.features[feature].effort)}</td></tr>`).join('');
   const status = {succeeded:'成功', failed:'失败', running:'进行中'};
@@ -216,7 +215,10 @@ export function renderAiSettings(ai) {
     ${data.gemini_configured ? '' : `<p class="muted">${GEMINI_MISSING}</p>`}
     <label class="ai-settings-limit">每日最多调用次数<input class="input" type="number" min="0" max="200" step="1" inputmode="numeric"
       data-ai-setting="daily_limit" value="${draft.daily_limit}"></label>
-    <p class="muted">今天 ${data.usage.used} / ${data.usage.limit} 次（文章分析每天最多 20 篇）</p>
+    <p class="muted">今天 ${data.usage.used} / ${data.usage.limit} 次${data.transcription?.minutes
+      ? ` · 本月录音转文字约 ${data.transcription.minutes} 分钟` : ''}</p>
+    <label class="ai-settings-limit ai-settings-words">常用词<textarea class="input" rows="3" maxlength="500" data-ai-setting="vocabulary"
+      placeholder="人名、专有名词，用顿号或换行隔开">${e(draft.vocabulary || '')}</textarea></label>
     <div class="form-actions"><button class="btn primary" type="submit"${ai.busy === 'settings' || !ai.dirty ? ' disabled' : ''}>${ai.busy === 'settings'
       ? '正在保存…' : '保存'}</button>
     <span role="${message?.error ? 'alert' : 'status'}" class="${message?.error ? 'ai-run-failed' : 'muted'}">${e(message?.text || (ai.dirty

@@ -27,10 +27,9 @@ try:
   expect(page.locator('#daily-notes')).to_have_attribute('data-category','life')
   expect(page.locator('#notes-entry-list')).to_contain_text('【自动测试】快照未打开life')
   assert '【自动测试】快照未打开work' not in page.locator('#notes-entry-list').inner_text()
-  page.go_back();expect(page.locator('#notes-compose-label')).to_have_value('工作')
-  expect(page.locator('#notes-entry-list')).to_contain_text('【自动测试】快照未打开work')
-  page.go_forward();expect(page.locator('#notes-compose-label')).to_have_value('生活')
-  expect(page.locator('#notes-entry-list')).to_contain_text('【自动测试】快照未打开life')
+  # 换分类不多记一步：返回先回今天，不是上一个分类。
+  assert page.evaluate('window.__haoduoyuBack()');expect(page.locator('#notes-compose-label')).to_have_value('生活')
+  assert yesterday not in page.url,page.url
   assert not errors,errors
   print(json.dumps({'synthetic':True,'real_worker':True,'default':'生活','deep_link':'工作',
                     'switch_back_forward':True,'legacy_visible':True,'aria_current':True,'pageerrors':errors},ensure_ascii=False))

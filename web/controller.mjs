@@ -5,15 +5,12 @@ import { retryUntil } from "./core/retry-after.mjs";
 import { legacyPages, settingsTabs } from "./core/constants.mjs";
 import { $, $$, e, icon } from "./core/dom.mjs";
 import { num } from "./core/format.mjs";
-import { readRoute, updateRoute, mobilePage, activeNavigation, availablePage } from "./core/router.mjs";
+import { atHome, readRoute, updateRoute, mobilePage, activeNavigation, availablePage } from "./core/router.mjs";
 import { resetSessionIndexes } from "./core/session-index-state.mjs";
 import { runtime, state } from "./core/state.mjs";
 import { storage } from "./core/storage.mjs";
 import { renderLogin, renderInitializationError, sessionStarted, renderSiteLoginSetup, siteLoginSetupWanted } from "./pages/login.mjs";
-import { renderAudit, renderKeys, renderSecurity } from "./pages/settings.mjs";
-import { siteLoginAccountTab } from "./pages/site-login-account.mjs";
 import { loadTodos, paintTodos, renderTodos, syncTodosPage, todosSyncBusy } from "./pages/todos.mjs";
-import { loadTodoPreferences } from "./pages/todo-preferences.mjs";
 import { renderDailyNotes, notesTabs } from "./pages/daily-notes.mjs";
 import { forgetOfflineLogin, getOfflineRuntime, useSavedOfflineIdentity } from "./offline/runtime.mjs";
 import { refreshFutureTodos } from "./pages/unscheduled-todos.mjs";
@@ -35,19 +32,16 @@ import { segmented } from "./ui/segmented.mjs";
 import {mobileNavigation, paintNavigation, mobileModuleMenu, sidebarNavigation, settingsNavigation, syncWorkbenchNavigation,
   renderSidebarResizer, setupSidebarResize,
   syncMobileViewport, setupMobileViewport, paintMobileBuildInfo} from "./ui/workbench.mjs";
-import {skinSetting} from "./core/skin.mjs";
 import {paintSyncStatus} from "./ui/sync-status.mjs";
-import {renderTodoSettings} from "./pages/workbench-settings.mjs";
+import {paintSettingsBadge, renderSettingsTab, settingsAbout, settingsSlot} from "./pages/workbench-settings.mjs";
 import {renderAiReports} from "./pages/ai-reports.mjs";
 import {loadAiReports} from "./ai-reports-controller.mjs";
 import {loadIdeas, renderIdeas} from "./pages/ideas.mjs";
 import {renderContentReview} from "./pages/content-review.mjs";
 const reviewHomeHref = "?page=review&account=V%E5%AD%97";
-import {aiSettingsPage, loadAiSettings} from "./ai-settings-controller.mjs";
 import {loadContentReview, paintContentReviewPage, prefetchContentReview, syncReviewAccountLinks} from "./review-controller.mjs";
 import {focusChip, openFocusFromRoute, refreshFocus, refreshTodoMeta, startFocusClock} from "./focus-controller.mjs";
 import {loginKeepRecordings, recordingLibraryHooks, voiceOwner} from "./recording-hooks.mjs";
-import {loadWidgetTags} from "./pages/widget-tags.mjs";
 
 import {beginTouchProgress, transitionRoute} from "./core/touch-feedback.mjs";
 const PAGE_HEADERS = {
@@ -57,7 +51,7 @@ const PAGE_HEADERS = {
   diary: ["日记", "一天一篇，说出来就行"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
   "ai-reports": ["AI 日报", "日报和周报"],
-  settings: ["设置", "外观、待办偏好、AI 配置与账号安全"]
+  settings: ["设置", "通用、待办、录音、AI 和账号安全"]
 };
 export function syncLibraryHeading(open) {
   const heading = $('#page-header .page-head-titles');
@@ -77,25 +71,24 @@ function renderPageHeader() {
 <p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
 }
 function availableSettingsTabs() {
-  const {appearance, todo, ai, security} = settingsTabs;
-  // 网站要登录以后（/auth/me 带 login）：「安全」里是退出、改密码和已连接的 AI。
-  if (state.me?.publicBusiness) return state.me.login === true ? {appearance, todo, ai, security} : {appearance, todo, ai};
+  const {appearance, todo, recording, ai, security, about} = settingsTabs;
+  // 网站要登录以后（/auth/me 带 login）：「账号安全」里是退出和改密码，已连接的 AI 助理在「AI」里。
+  if (state.me?.publicBusiness) return {appearance, todo, recording, ai, ...(state.me.login === true ? {security} : {}), about};
   return settingsTabs;
 }
 function mainContent() {
-  const tabs = state.page === "settings" ?
-    segmented("settings-tab", Object.entries(availableSettingsTabs()), state.settingsTab, "设置分类", "tab", "page-tabs") : "";
-  return `<div id="page-header" class="page-head">${renderPageHeader()}</div>${tabs}` +
+  const tab = state.page === "settings" ? state.settingsTab : "";
+  const tabs = tab ? segmented("settings-tab", Object.entries(availableSettingsTabs()), tab, "设置分类", "tab", "page-tabs") : "";
+  // data-settings-tab：老版 Windows 往每个标签都塞「桌面端更新」，靠它只在「关于与更新」里露出来（workbench.css）。
+  return `<div id="page-header" class="page-head"${tab ? ` data-settings-tab="${e(tab)}"` : ""}>${renderPageHeader()}</div>${tabs}` +
     `<div id="page-content"></div>` +
-    (state.page === "settings" ? '<section class="card panel settings-offline-card" aria-label="本地待处理">' +
-      '<h2>本地待处理</h2>' +
-      '<div id="offline-settings-entry"></div></section>' +
-      // 设置页最下面也有一行写全的版本号和更新时间（手机顶栏那行是短的）；点一下照旧能看说话记录。
-      '<p class="settings-build"><small class="mobile-build-info settings-build-info"></small></p>' : "");
+    // 断网时 #page-content 会藏起来，待处理的内容和 App 放进来的卡片在它外面，照样能看，页面重画也不会冲掉。
+    (tab === "about" ? settingsAbout() + '<section class="card panel settings-offline-card" aria-label="本地待处理">' +
+      '<h2>本地待处理</h2><div id="offline-settings-entry"></div></section>' : settingsSlot(tab));
 }
 function backButton() {
   return `<button class="icon-button site-back" type="button" aria-label="返回" title="返回"
-    ${globalThis.history?.state?.inApp ? '' : 'hidden'}>${icon('arrow',19)}</button>`;
+    ${atHome() ? 'hidden' : ''}>${icon('arrow',19)}</button>`;
 }
 function reuseShell() {
   const shell = $(".shell"), main = $("#main");
@@ -110,7 +103,7 @@ function reuseShell() {
   syncWorkbenchNavigation();
   syncReviewAccountLinks(state.account || "V字");
   const back = $(".mobile-bar .site-back",shell);
-  if (back) back.hidden = !globalThis.history?.state?.inApp;
+  if (back) back.hidden = atHome();
   main.innerHTML = mainContent();
   paintMobileBuildInfo();
   return true;
@@ -160,7 +153,8 @@ function handleResponsiveLayout() {
   if (redirected && state.me) renderShell();
   return redirected;
 }
-function navigateLink(page) {
+// link：从页面里点过去的（不是底栏、侧栏），返回时回到点它的那一页。
+function navigateLink(page, link = false) {
   const target = mobilePage(page);
   const same = target === state.page && 
     (page !== "settings" || state.settingsTab === "todo") && (page !== "todos" || !state.todoDate && !state.todoPanel);
@@ -168,9 +162,9 @@ function navigateLink(page) {
     setMenu(false);
     return;
   }
-  navigate(page);
+  navigate(page, undefined, link);
 }
-function navigate(page, tab) {
+function navigate(page, tab, link = false) {
   page = mobilePage(page);
   const legacy = Object.hasOwn(legacyPages, page) ? legacyPages[page] : null;
   if (legacy) page = "settings";
@@ -181,7 +175,8 @@ function navigate(page, tab) {
     const resolved = tab === "keys" || tab === "openai" ? "ai" : tab === "workspace" ? "todo" : tab;
     state.settingsTab = legacy || (Object.hasOwn(settingsTabs, resolved) ? resolved : "todo");
   }
-  updateRoute(true, {exitReviewArchive:true});
+  // 设置从哪里打开就回哪里，换设置里的分类不多记一步。
+  updateRoute(true, {exitReviewArchive:true, mode:link || page === "settings" ? "link" : "bar"});
   closeModal();
   return transitionRoute(() => {
     renderShell();
@@ -252,19 +247,8 @@ async function renderPage({foreground = false, signal} = {}) {
         await loadContentReview(context);
         break;
       case "settings":
-        if (state.settingsTab === "appearance") html = skinSetting();
-        else if (state.settingsTab === "todo") {
-          await Promise.all([loadTodoPreferences(context), loadWidgetTags(context)]); html = renderTodoSettings();
-        }
-        else if (state.settingsTab === "ai") {
-          const keys = state.me?.publicBusiness ? null : await api("/api-keys", { context });
-          html = `${aiSettingsPage()}${keys ? `<div class="settings-keys-card">${renderKeys(keys)}</div>` : ""}`;
-          void loadAiSettings();
-        } else if (state.settingsTab === "security") html = state.me?.publicBusiness ? await siteLoginAccountTab(context) : renderSecurity();
-        else {
-          const [audit, keys] = await Promise.all([api("/audit", { context }), api("/api-keys", { context })]);
-          html = renderAudit(audit, keys);
-        }
+        paintSettingsBadge();
+        html = await renderSettingsTab(context);
         break;
     }
     if (!signal?.aborted && version === runtime.renderVersion && state.me && (!foreground || !editingCurrentPage())) {

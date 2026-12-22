@@ -1,10 +1,11 @@
-import {withKeys,checkedFetch,availableKeys} from './ai-keys.mjs';
+import {withKeys,checkedFetch,availableKeys,lostContact} from './ai-keys.mjs';
 import {randomUUID} from 'node:crypto';
 import {bodyFor,fail,digest,stable} from './security.mjs';
 import {storeFor,statement,mutate} from './storage.mjs';
 import {openaiReviewSettings} from './openai-review.mjs';
 import {askGemini,geminiModels,geminiSettings,isGeminiModel} from './gemini-ai.mjs';
 import {beijingDay} from './lib/time.mjs';
+import {transcribedMinutes} from './speech-extras.mjs';
 import {day,enrichArticles,median} from '../shared/review-analytics.mjs';
 import {reviewView} from './content-review-validation.mjs';
 import {reviewReceiptJoin,reviewCanonicalWhere} from './review-publication-receipts.mjs';
@@ -18,6 +19,8 @@ export const REVIEW_AI_FEATURES=['weekly','titles','benchmarks','diagnosis','bod
 // 没在设置里单独选模型时，个别功能有自己的默认：日记录音整理用最便宜、快的小模型（2026-12 OpenAI 价目表最便宜的一档）。
 const FEATURE_MODELS={diary:'gpt-6-luna'};
 const EFFORTS=['','low','medium','high'];
+// 常用词（人名、专有名词）和功能设置存在同一份里，转文字时一起带给服务商。
+const VOCABULARY_MAX=500;
 const modelPattern=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 const json=(data,status=200)=>Response.json({data},{status,headers:{'Cache-Control':'no-store'}});
 const actorId=owner=>'review-ai:'+owner;
@@ -45,7 +48,10 @@ function cleanSettings(input) {
   }
   const limit=input?.daily_limit===undefined?30:input.daily_limit;
   if(!Number.isInteger(limit)||limit<0||limit>200)invalid('每日上限须为 0 到 200 的整数');
-  return {daily_limit:limit,features};
+  const vocabulary=input?.vocabulary??'';
+  if(typeof vocabulary!=='string'||vocabulary.length>VOCABULARY_MAX)invalid('常用词最多 '+VOCABULARY_MAX+' 字');
+  const words=vocabulary.replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g,' ').trim();
+  return {daily_limit:limit,features,...(words?{vocabulary:words}:{})};
 }
 export async function reviewAiSettings(db,owner) {
   const saved=(await events(db,owner,entity.settings(),1))[0];
@@ -59,9 +65,13 @@ export async function reviewAiChoice(db,owner,env,feature,override={}) {
   const model=override.model||saved.model||FEATURE_MODELS[feature]||server.model||'gpt-4o-mini';
   const preferred=isGeminiModel(model)?'gemini':'openai';
   const keys=await availableKeys(db,env,preferred);
-  const first=preferred==='gemini'&&keys.every(k=>k.id.startsWith('env-'))?keys.find(k=>k.type==='gemini'):keys[0];
-  return {key:first?.key,provider:first?.type||preferred,model,preferred,effort:override.effort??saved.effort,settings};
-
+  // 主人点名选了模型，就先用能跑这个模型的钥匙；没点名的照钥匙顺序。兼容服务的模型名只有它自己认得，换到别家时用那家的默认模型。
+  const compatible=keys.some(k=>k.type==='compatible'&&k.model===model);
+  const serves=k=>compatible?k.type==='compatible'&&k.model===model:k.type===preferred;
+  const prefer=override.model||saved.model?serves:undefined;
+  const first=preferred==='gemini'&&keys.every(k=>k.id.startsWith('env-'))?keys.find(k=>k.type==='gemini'):prefer&&keys.find(prefer)||keys[0];
+  return {key:first?.key,provider:first?.type||preferred,model,preferred,prefer,modelOf:entry=>modelFor(entry,compatible?'':model,env),
+    first,effort:override.effort??saved.effort,settings};
 }
 async function usage(db,owner,settings,now=Date.now()) {
   const date=beijingDay(now),rows=await events(db,owner,entity.runs(date),400);
@@ -86,9 +96,24 @@ function outputText(data) {
 /** One Responses API call. A 400 with an effort set is retried once without it: the request was rejected, nothing was generated. */
 export async function askOpenAi({env,key,model,effort,system,user,maxTokens,baseUrl,timeoutMs=150000}) {
   if(baseUrl){
-    const response=await checkedFetch(env.REVIEW_AI_FETCH||fetch,baseUrl+'/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-      signal:AbortSignal.timeout(timeoutMs),body:JSON.stringify({model,messages:[{role:'system',content:system},{role:'user',content:user}],max_tokens:maxTokens})});
-    const data=response.ok?await response.json():null,text=data?.choices?.[0]?.message?.content;
+    let response,data;
+    try {
+      response=await checkedFetch(env.REVIEW_AI_FETCH||fetch,baseUrl+'/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
+        signal:AbortSignal.timeout(timeoutMs),body:JSON.stringify({model,messages:[{role:'system',content:system},{role:'user',content:user}],max_tokens:maxTokens})});
+    } catch(error) {
+      if(error?.aiRetry)throw error;
+      throw lostContact(error?.name==='TimeoutError'?'兼容服务等太久没有回答，没有保存结果':'连不上兼容服务，请检查接口地址');
+    }
+    if(!response.ok) {
+      await response.body?.cancel?.().catch(()=>{});
+      const status=response.status;
+      throw fail(502,'REVIEW_AI_FAILED',status===404?'兼容服务找不到这个接口或模型，请检查接口地址和模型名':[400,422].includes(status)?
+        '兼容服务不接受这次请求，请检查模型名':'兼容服务没有完成这次请求（HTTP '+status+'）');
+    }
+    try{data=await response.json();}
+    catch(error){if(error?.name==='TimeoutError')throw lostContact('兼容服务等太久没有回答，没有保存结果');throw fail(502,'REVIEW_AI_FAILED','兼容服务返回的内容读不懂，请检查接口地址');}
+    const text=data?.choices?.[0]?.message?.content;
+    if((typeof text!=='string'||!text.trim())&&data?.choices?.[0]?.finish_reason==='length')throw fail(502,'REVIEW_AI_INCOMPLETE','兼容服务的回答太长被截断了，请换一个模型再试');
     if(typeof text!=='string'||!text.trim()||text.includes(key))throw fail(502,'REVIEW_AI_FAILED','兼容服务没有返回可用内容');
     return {text:text.trim(),input_tokens:data.usage?.prompt_tokens,output_tokens:data.usage?.completion_tokens};
   }
@@ -110,7 +135,7 @@ export async function askOpenAi({env,key,model,effort,system,user,maxTokens,base
     if(response.status===400&&effort){await response.body?.cancel?.().catch(()=>{});response=await send(false);effortIgnored=true;}
   } catch(error) {
     if(error?.status||error?.aiRetry)throw error;
-    throw fail(504,'REVIEW_AI_TIMEOUT','等待模型超时或连接中断，没有保存结果');
+    throw lostContact('等待模型超时或连接中断，没有保存结果');
   }
   if(!response.ok) {
     await response.body?.cancel?.().catch(()=>{});
@@ -137,13 +162,14 @@ async function run(db,owner,env,feature,override,call) {
   if(!choice.key||!choice.model)throw fail(503,'OPENAI_REVIEW_NOT_CONFIGURED','服务器尚未配置有效 API 密钥和模型，未调用 API');
   const spent=await usage(db,owner,choice.settings);
   if(spent.used>=spent.limit)throw fail(429,'REVIEW_AI_LIMIT','今天的 AI 调用次数已到上限（'+spent.limit+' 次），可在设置里调整');
-  const id=randomUUID(),started=Date.now(),log=entity.runs(spent.date),common={id,feature,model:choice.model,effort:choice.effort};
+  const id=randomUUID(),started=Date.now(),log=entity.runs(spent.date),common={id,feature,model:choice.modelOf(choice.first),effort:choice.effort};
   await record(db,owner,'run',log,{...common,phase:'started'});
+  // 记录里写实际用到的模型：换了钥匙，模型也可能跟着换。
   try {
     const result=await withKeys(db,env,'text',async entry=>{
-      const model=modelFor(entry,choice.model,env);
+      const model=common.model=choice.modelOf(entry);
       return {...await call({...choice,...entry,model}),model};
-    },choice.preferred);
+    },choice.preferred,2,{prefer:choice.prefer});
     await record(db,owner,'run',log,{...common,phase:'finished',status:'succeeded',elapsed_ms:Date.now()-started,
       input_tokens:result.input_tokens,output_tokens:result.output_tokens,effort_ignored:result.effortIgnored});
     return {...result,model:result.model,effort:result.effortIgnored?'':choice.effort};
@@ -259,7 +285,7 @@ async function state(db,owner,env,account,accountData) {
   const library=await benchmarkArticles(db,owner,account);
   const published=enrichArticles(data,{account}).filter(row=>reviewPublishState(row)==='published');
   const keys=await availableKeys(db,env);
-  return {account,configured:Boolean(keys.length),gemini_configured:keys.some(k=>k.type==='gemini'),default_model:server.model,settings,usage:await usage(db,owner,settings),runs,
+  return {account,configured:Boolean(keys.length),gemini_configured:keys.some(k=>k.type==='gemini'),default_model:server.model,settings,usage:await usage(db,owner,settings),transcription:await transcribedMinutes(db),runs,
     weekly:weekly.slice(0,8),titles:labels,patterns:patternStats(published,labels),benchmarks:notes,
     candidates:await proposedRules(db,owner,await currentBooks(db,owner)),
     pending:{titles:unlabelled,benchmarks:library.filter(row=>!notes[row.id]).length,weekly:seen.has(period.start)?null:period}};
@@ -401,8 +427,9 @@ export async function handleReviewAi({db,request,route,env,origin,owner,actorFor
   const input=await bodyFor(request);
   if(!input||typeof input!=='object'||Array.isArray(input))invalid();
   if(action==='settings') {
-    if(Object.keys(input).some(key=>!['daily_limit','features'].includes(key)))invalid();
-    const settings=cleanSettings(input);await record(db,owner,'settings',entity.settings(),settings);
+    if(Object.keys(input).some(key=>!['daily_limit','features','vocabulary'].includes(key)))invalid();
+    // 旧页面不会带常用词，保存时留着原来的。
+    const settings=cleanSettings({...input,vocabulary:input.vocabulary??(await reviewAiSettings(db,owner)).vocabulary});await record(db,owner,'settings',entity.settings(),settings);
     return json({settings});
   }
   if(Object.keys(input).some(key=>!['account','model','effort','redo','period_start'].includes(key)))invalid('请求字段无效');

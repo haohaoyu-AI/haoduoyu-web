@@ -4,6 +4,7 @@ import {normalizeReviewData} from './core/review-data.mjs';
 import {renderContentReviewContent, REVIEW_VIEWS, REVIEW_SECTIONS, REVIEW_SECTION_GROUPS} from './pages/content-review.mjs';
 import {articleDensity, reviewSortKeys} from './pages/review-article-list.mjs';
 import {day,shiftDay} from './core/review-data.mjs';
+import {commitRoute} from './core/router.mjs';
 import {localCopies} from './core/local-first.mjs';
 import {REVIEW_COPIES} from './offline/forget.mjs';
 import {answeredFromPhone, countPageRead, markPageBehind} from './core/page-reads.mjs';
@@ -245,7 +246,7 @@ function writeRoute(values) {
   }
   for (const key of ['review_view','review_date','review_period','review_compare']) url.searchParams.delete(key);
   if (!url.searchParams.has('tab')) url.searchParams.set('tab',vm.view);
-  history.replaceState({},'',url);
+  commitRoute(url,'view');
 }
 function syncViewFromRoute() { vm = {...vm,...route(),loading:false,error:'',stale:false}; }
 function focusBenchmark(id) {
@@ -460,7 +461,7 @@ async function switchReviewAccount(next) {
   const url = new URL(location.href);
   url.searchParams.set('account',next);
   for (const key of ['review_article','review_benchmark','review_version']) url.searchParams.delete(key);
-  history.replaceState({},'',url);
+  commitRoute(url,'view');
   state.account = next; updateRoute(); syncReviewAccountLinks(next);
   vm = {...vm,article:'',benchmark:'',version:''};
   await reloadContentReview();
@@ -505,7 +506,10 @@ async function loadArticleTags(read, account, current, me, still) {
   }
 }
 function closeArticle() {
-  vm.article = ''; writeRoute({article:''}); paintContentReviewPage();
+  vm.article = ''; writeRoute({article:''}); paintContentReviewPage(); showArticlePlace();
+}
+// 从文章详情回来：停在刚才点的那一篇。
+function showArticlePlace() {
   const node = [...(root()?.querySelectorAll('[data-review-article]') || [])].find(el => el.dataset.reviewArticle === returnFocusId);
   node?.focus({preventScroll:true}); window.scrollTo({top:returnScroll,behavior:'instant'});
 }
@@ -711,8 +715,21 @@ function registerEvents() {
     filterRoot?.querySelector(`[data-review-filter="${key}"]`)?.focus({preventScroll:true});
   });
   document.addEventListener('keydown', onReviewKeydown);
-  window.addEventListener('popstate',() => { if (!root()) return; const next = route(); if (next.account !== vm.account) void reloadContentReview(); 
-    else { syncViewFromRoute(); paintContentReviewPage(); focusBenchmark(vm.benchmark); } });
+}
+/** 返回、前进后还在内容复盘、还是这个账号：只换这一块，不整页重读。不归这里管时返回 false。 */
+export function restoreReviewStep() {
+  if (!root() || vm.error || route().account !== vm.account) return false;
+  const opened = vm.article;
+  if (vm.loading) vm = {...vm,...route()}; else syncViewFromRoute();
+  paintContentReviewPage();
+  if (opened && !vm.article) showArticlePlace(); else focusBenchmark(vm.benchmark);
+  return true;
+}
+/** 直接打开的文章、栏目下面没有上一层：详情回列表，栏目回驾驶舱。 */
+export function reviewUp() {
+  if (vm.article) { closeArticle(); return; }
+  vm.secondary = 'cockpit'; vm.benchmark = '';
+  writeRoute({section:'cockpit',benchmark:''}); paintContentReviewPage();
 }
 
 const ARTICLE_VIEW_KEY = 'haoduoyu-review-article-view';

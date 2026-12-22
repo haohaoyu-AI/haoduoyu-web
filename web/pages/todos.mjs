@@ -1,7 +1,6 @@
 import { addFutureTodo, futureTodosBusy, loadDueTodos, loadUnscheduledTodos, paintUnscheduledTodos, refreshFutureTodos, renderUnscheduledTodos,
   setFutureBridge, syncFutureTodos } from "./unscheduled-todos.mjs";
 import { todoNoteField as renderTodoNote } from "./todo-note-field.mjs";
-import { dailyTodoDraft } from "../core/todo-note-drafts.mjs";
 import { todoCount } from "../core/todo-count.mjs";
 import { createTodoDayRefresh } from "../core/todo-live-refresh.mjs";
 import { loadTodoMeta, todoFocusMeta } from "../focus-controller.mjs";
@@ -13,11 +12,13 @@ import { bjtDate } from "../core/format.mjs";
 import { phoneCopy } from "../core/phone-read.mjs";
 import { isRequestAbort } from "../core/requests.mjs";
 import { updateRoute } from "../core/router.mjs";
+import { touchMode } from "../core/touch-feedback.mjs";
 import { runtime, state } from "../core/state.mjs";
 import { mergeTodo, syncTodoDay, todoDate, todoDay, todoOwner, todoSessionActive, todoTemplateAdded, validTodoDate } from "../core/todos-state.mjs";
 import { todosState } from "../core/todos-state.mjs";
 import { loadTodoTemplates, paintTodoTemplates, refreshOpenTodoTemplates, renderInlineTodoTemplates, renderTodoTemplates } from "./todo-templates.mjs";
-import { renderTodoUndo, saveDailyTodoNote, todoBusy } from "./todo-actions.mjs";
+import { noteKeptForLater, renderTodoUndo, saveDailyTodoNote, todoBusy } from "./todo-actions.mjs";
+import { keptTextButton, todoNoteDraft } from "./todo-kept-words.mjs";
 import { confirmSmartTodo, paintSmartTodo, smartTodoReady, smartTodoWanted, startSmartTodo } from "./todo-smart.mjs";
 import {
   receiveTodoPreferences, savedTodoPreferences, todoCompletedMode, todoPreferences
@@ -218,20 +219,40 @@ function todoCountButton(item, day, pending) {
   return `<button class="todo-count-add btn small" type="button" data-action="todo-count-add" data-id="${e(item.id)}" data-date="${e(day.date)}"
 aria-label="${full ? `已记满 ${count.target} 次` : `记一次，目前 ${so}`}" ${pending || full ? "disabled" : ""}>${full ? "已满" : "+1"}</button>`;
 }
+// 「隐藏已完成」时，刚勾完的那条先划线留几秒，旁边有「撤销」，免得点错了一下子找不着；过后再收起来。
+const TODO_LINGER_MS = 5000;
+const lingeringTodos = new WeakMap();
+const todoLingers = (day, id) => Boolean(lingeringTodos.get(day)?.has(id));
+function stopTodoLinger(day, id) {
+  const kept = lingeringTodos.get(day);
+  clearTimeout(kept?.get(id));
+  return Boolean(kept?.delete(id));
+}
+function lingerTodo(day, id) {
+  stopTodoLinger(day, id);
+  if (!lingeringTodos.has(day)) lingeringTodos.set(day, new Map());
+  const timer = setTimeout(() => { if (stopTodoLinger(day, id) && todosVisible() && todoDay() === day) paintTodos(); }, TODO_LINGER_MS);
+  timer?.unref?.();
+  lingeringTodos.get(day).set(id, timer);
+}
 function todoRow(item, day) {
   const pending = todoBusy(day, item.id);
   const completed = day.updates.has(item.id) ? day.updates.get(item.id) : item.completed;
   const removal = day.removals.get(item.id), deleted = removal ? removal.phase !== "restoring" : Boolean(item.deleted_at);
   if (deleted) return "";
-  const draft = dailyTodoDraft(day, item.id), hasDraft = draft && (draft.save || draft.check || draft.text !== draft.base);
-  if (completed && !hasDraft && todoCompletedMode() === "hide" && state.todoPanel !== "history") return "";
+  const draft = todoNoteDraft(day, item.id), hasDraft = draft && (draft.save || draft.check || draft.text !== draft.base);
+  const hiding = completed && !hasDraft && todoCompletedMode() === "hide" && state.todoPanel !== "history", lingers = hiding && todoLingers(day, item.id);
+  if (hiding && !lingers) return "";
   const note = renderTodoNote(item, {date: day.date, pending, editing: day.noteEdit, error: draft?.error, hasDraft});
   const check = `todo-check-${e(item.id)}`;
-  return `<li class="daily-todo-row${completed ? " is-complete" : ""}" data-id="${e(item.id)}" data-date="${e(day.date)}">
+  // 撤销就是把勾去掉：用同一个复选框，读屏和键盘照旧操作那个框。
+  const undo = lingers ? `<label class="btn text small todo-linger-undo" for="${check}" aria-hidden="true">撤销</label>` : "";
+  const words = keptTextButton(item, {date: day.date, owner: todoOwner(), pending});
+  return `<li class="daily-todo-row${completed ? " is-complete" : ""}${lingers ? " is-leaving" : ""}" data-id="${e(item.id)}" data-date="${e(day.date)}">
 <label class="daily-todo-check" for="${check}"><input id="${check}" type="checkbox" data-todo-id="${e(item.id)}" data-date="${e(day.date)}"
 ${completed ? "checked" : ""} aria-disabled="${pending}"></label>
 <div class="daily-todo-main"><label class="daily-todo-text" for="${check}">${e(item.text)}</label>
-${todoFocusMeta(item.id)}${note}</div>${todoCountButton(item, day, pending)}
+${todoFocusMeta(item.id)}${words}${note}</div>${undo || todoCountButton(item, day, pending)}
 <button class="todo-row-menu icon-button" type="button" data-action="todo-menu" data-id="${e(item.id)}" data-date="${e(day.date)}"
 aria-label="事项操作" aria-haspopup="menu" aria-expanded="false" ${pending ? "disabled" : ""}>⋯</button></li>`;
 }
@@ -280,6 +301,8 @@ async function setTodoPanel(panel) {
   updateRoute(true); paintTodos();
   if (state.todoPanel === "future") await loadUnscheduledTodos();
   else { void loadDueTodos(); await loadTodos(); if (state.todoPanel === "history") void loadTodoMonth(todoCalendarMonth(todoDay().date)); }
+  // 手机上不抢着弹键盘盖住清单，只把焦点留在刚点的标签上。
+  if (touchMode()) { $('[data-action="todo-panel"][aria-current="page"]')?.focus({ preventScroll: true }); return; }
   const selector = state.todoPanel === 'future' ? '#todo-future-text' : state.todoPanel ?
     state.todoPanel === 'history' ? '#todo-calendar-month-input' : '#todo-template-text' : '#todo-text';
   $(selector)?.focus();
@@ -378,6 +401,7 @@ function paintTodoDom() {
   const parts = { "todo-caption": todoCaption(day), "todo-status": todoStatus(day), "todo-undo": renderTodoUndo(day),
     "todo-items": day.items.map((item) => todoRow(item, day)).join("") + pendingTodo(day), "todo-feedback": todoFeedback(day),
     "todo-history-empty": todoHistoryEmpty(day) };
+  const order = checkbox || menu ? todoRowOrder(root) : [];
   for (const [id, html] of Object.entries(parts)) {
     if (id === "todo-items" && keepNote) continue;
     const node = $("#" + id, root);
@@ -403,10 +427,19 @@ function paintTodoDom() {
   paintTodoSaving(root, day);
   paintTodoPanels(root);
   paintUnscheduledTodos();
-  const focus = checkbox ? `[data-todo-id="${CSS.escape(checkbox)}"]` : menu ? `[data-action="todo-menu"][data-id="${CSS.escape(menu)}"]` : "";
-  if (focus) ($(focus, root) || $("[data-todo-id]", root) || $("#todo-text", root))?.focus();
+  refocusTodoRow(root, checkbox, menu, order);
   paintTodoTemplates();
   paintSmartTodo(root, day);
+}
+const todoRowOrder = root => [...root.querySelectorAll?.("#todo-items [data-todo-id]") || []].map(node => node.dataset.todoId);
+// 重画后把焦点放回原来那条；那条收起来了，就放到挨着的下一条（没有就上一条）。只挪焦点，不滚动页面，也不弹键盘。
+function refocusTodoRow(root, checkbox, menu, order) {
+  const id = checkbox || menu;
+  if (!id) return;
+  const box = value => $(`[data-todo-id="${CSS.escape(value)}"]`, root), at = order.indexOf(id);
+  let target = checkbox ? box(id) : $(`[data-action="todo-menu"][data-id="${CSS.escape(id)}"]`, root);
+  for (const near of [...order.slice(at + 1), ...order.slice(0, Math.max(at, 0)).reverse()]) target ||= box(near);
+  (target || $("[data-todo-id]", root) || $('.todo-page-tab[aria-current="page"]', root))?.focus({preventScroll: true});
 }
 function todoReadActive(owner, version, date, day, sequence) {
   return todoSessionActive(owner) && version === runtime.renderVersion && todoDate() === date && day.sequence === sequence && todosVisible();
@@ -603,6 +636,9 @@ const smartHooks = {
 async function addToOtherDay(request, note) {
   let item = await api("/todos", { method: "POST", body: request });
   if (note) item = await countNote(item, note);
+  return keepOtherDayTodo(item);
+}
+function keepOtherDayTodo(item) {
   const other = todoDay(item.date);
   if (other.loaded) { mergeTodo(other, item); other.revision++; }
   if (monthSnapshot.owner === monthOwner() && monthSnapshot.month === item.date.slice(0, 7)) {
@@ -657,7 +693,7 @@ async function toggleTodo(target, {floating = false} = {}) {
     return;
   }
   const completed = target.checked;
-  const note = saveDailyTodoNote(day, item, owner);
+  const note = noteKeptForLater(day, item) || saveDailyTodoNote(day, item, owner);
   if (note !== true) {
     day.noteCompletions.add(id);
     target.checked = item.completed;
@@ -677,6 +713,7 @@ async function toggleTodo(target, {floating = false} = {}) {
     }
   }
   day.updates.set(item.id, completed);
+  if (completed) lingerTodo(day, item.id); else stopTodoLinger(day, item.id);
   day.error = "";
   day.notice = "";
   day.revision++;
@@ -688,6 +725,7 @@ async function toggleTodo(target, {floating = false} = {}) {
       if (updated.template_id) refreshOpenTodoTemplates();
     }
   } catch (error) {
+    stopTodoLinger(day, item.id);
     if (!todoSessionActive(owner)) return;
     day.updates.set(item.id, item.completed);
     showTodoFailure(day, error);
@@ -825,6 +863,7 @@ function registerTodosClock() {
   scheduleTodoClock();
 }
 export {
+  addToOtherDay as addOtherDayTodo, countNote, keepOtherDayTodo,
   floatingTodoSupported, inputTodo, loadFloatingToday, loadTodos, moveTodoDate, moveTodoMonth, paintTodos, refreshTodos, todoRepainting,
   registerTodosClock, renderTodos, retryTodoCreate, syncTodosPage, todosSyncBusy,
   observeTodoChanges, selectTodoDate, setTodoNotice, setTodoPanel, submitTodo, submitTodoTemplate, toggleTodo

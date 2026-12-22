@@ -5,6 +5,13 @@
   try {
     const saved = localStorage.getItem("haoduoyu.skin");
     if (["warm", "night", "plain", "journal"].includes(saved)) skin = saved;
+    // 「跟随系统」：系统是深色用夜航，浅色用最近选过的浅色皮肤（和 web/core/skin.mjs 的 savedSkin 一样）。
+    if (localStorage.getItem("haoduoyu.skin.auto") === "1") {
+      const light = localStorage.getItem("haoduoyu.skin.light");
+      if (["sketch", "warm", "plain", "journal"].includes(light)) skin = light;
+      else if (skin === "night") skin = "sketch";
+      if (globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches) skin = "night";
+    }
   } catch {
     // Storage can be unavailable; the default skin still applies.
   }

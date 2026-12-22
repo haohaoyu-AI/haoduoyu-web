@@ -14,6 +14,7 @@ import {createNoteEntriesStore, validCustomNoteLabel} from './core/note-entries-
 import {checkedNoteMonth, coalesceNoteMonthFlight, noteMonthWeeks, shiftNoteMonth, validNoteMonth} from './core/notes-month.mjs';
 import {createNotesEditorView, noteDraftNeedsAttention} from './core/notes-editor-view.mjs';
 import {paintNoteEntries, IDEA_LABEL} from './pages/daily-notes.mjs';
+import {configureDeletedNotes, noteWasDeleted, openDeletedNotes, paintDeletedEntry} from './pages/daily-notes-deleted.mjs';
 import {openNoteTodo} from './pages/ideas.mjs';
 import {closePopover, popover} from './ui/popover.mjs';
 import {paintBodySummary} from './body-summary-controller.mjs';
@@ -901,6 +902,20 @@ function registerNotesInputEvents() {
 
   });
 }
+// 恢复好的那条：扔掉页面上记着「已删除」的旧样子，重读那一天。
+const deletedNoteHooks = {
+  identity: notesIdentityNow,
+  root: () => notesVisible() ? document.querySelector('#daily-notes') : null,
+  async restored({id, category, date}) {
+    const store = entryStores.get(category), item = store?.entry(id), page = store?.pages.get(date);
+    if (item?.deleted && !item.pending && !item.dirty) {
+      if (page) page.ids = page.ids.filter(value => value !== id);
+      store.entries.delete(id);
+    }
+    if (page?.loaded) await store.read(date);
+    if (notesVisible() && notesView === 'history' && historyMonth) await loadHistory(historyMonth, historyDate);
+  }
+};
 async function handleEntryAction(target, entries) {
   const id = target.closest('[data-note-entry]')?.dataset.noteEntry, item = entries.entry(id);
   if (!item) return;
@@ -922,7 +937,9 @@ async function handleEntryAction(target, entries) {
   else if (action === 'cancel-delete') { notesConfirmEntry = ''; paintDailyNotesPage(); }
   else if (action === 'confirm-delete') {
     const view = editorViews.page(item.category, item.date), revision = view.revision;
+    const saved = Boolean(item.version || item.localVersion); // 从没发出去过的草稿，网站上没有，删了就没有「撤销」
     notesConfirmEntry = ''; await entries.deleteEntry(id);
+    if (saved && item.deleted && !item.pending) noteWasDeleted(item);
     if ((!entries.entry(id) || entries.entry(id).deleted && !entries.entry(id).pending) && view.active === id && view.revision === revision)
       editorViews.activate(item.category, item.date, '');
     paintDailyNotesPage();
@@ -1042,6 +1059,7 @@ async function handleNotesClick(event) {
   const action = target.dataset.notesAction;
   if (action === 'new') {
     const item = entries.start(date); if (item) openEditor(item.id); }
+  else if (action === 'recent-deleted') await openDeletedNotes();
   else if (action === 'manage-labels') await openLabelManager();
   else if (action === 'create-label') await createNoteLabel(root);
   else if (action === 'pin-label' && target.dataset.labelName) { notesLabelMessage = togglePin(target.dataset.labelName); paintDailyNotesPage(); }
@@ -1310,8 +1328,10 @@ export async function loadDailyNotes() {
   const date = dailyNotesRouteDate(), expected = notesIdentityNow();
   void showSavedNotes(date, expected).catch(() => {});
   void readNoteLabels();
+  configureDeletedNotes(deletedNoteHooks); void paintDeletedEntry();
   await readMixedNotes(date);
   if (expected !== notesIdentityNow()) return;
+  void paintDeletedEntry();
   const historyRoot = document.querySelector('#daily-notes');
   if (notesView === 'history' && (!historyMonth || historyRoot?.dataset.historyLoadedMonth !== historyMonth))
     void loadHistory(historyMonth, historyDate);

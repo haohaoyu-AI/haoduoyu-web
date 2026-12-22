@@ -6,7 +6,7 @@ import {deletedAccountIds,publicAccountHistory} from './public-audit-scope.mjs';
 
 const buckets=new Map();
 const reads=new Set(['/auth/me','/ideas','/accounts','/account-profiles','/articles','/observations','/daily-metrics','/dashboard','/overview','/due-reviews',
-  '/article-reconciliation','/todos','/todo-templates','/todo-preferences','/export']);
+  '/article-reconciliation','/todos','/todo-templates','/todo-preferences','/export','/note-suggest']);
 export function publicBusinessRoute(route,method) {
   if(method==='GET') return reads.has(route)||/^\/articles\/[^/]+$/.test(route)||/^\/unscheduled-todos(?:\/[^/]+)?$/.test(route);
   if(method==='POST') return ['/accounts','/articles','/observations','/daily-metrics','/todos','/todo-templates','/todo-carry','/todo-parse','/note-suggest','/todo-command'].includes(route)||
@@ -48,8 +48,9 @@ async function boundedRequest(request) {
 export async function publicBusinessAccess(db,request,route,env,origin,{desktopTodoText=false}={}) {
   // Desktop text writes apply an atomic workspace precondition in their handler.
   // The ordinary public routes keep their existing authorization.
+  // 登录已核对过的主人（env 由 site-login 写入，不来自请求）在网页上改字走同一条，下面照旧核对归属、同源和请求头。
   const grant=museGrant(request);
-  const guardedText=(desktopTodoText||grant) && request.method==='PATCH' && /^\/todos\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/text$/.test(route);
+  const guardedText=(desktopTodoText||grant||env.verifiedLoginUserId) && request.method==='PATCH' && /^\/todos\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/text$/.test(route);
   if(env.PUBLIC_BUSINESS_MODE!=='1'||!guardedText&&!publicBusinessRoute(route,request.method)) return null;
   // Preserve valid pre-existing identities and token scopes. Never silently
   // rebind another logged-in user's write to the anonymous workspace owner.

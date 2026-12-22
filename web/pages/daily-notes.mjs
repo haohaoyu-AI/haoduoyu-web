@@ -100,7 +100,8 @@ export function renderDailyNotes() {
     `${icon('close', 20)}</button></div>` +
     '<div id="notes-active-entry"></div>' + legacyEditorMarkup() + '</section>' +
     '<p id="notes-entry-empty" class="notes-empty" hidden>这一天还没有记录。</p>' +
-    '<div id="notes-unpublished" class="notes-entry-list"></div></div></section>';
+    '<div id="notes-unpublished" class="notes-entry-list"></div>' +
+    '<button class="btn text notes-recent-deleted" type="button" data-notes-action="recent-deleted" hidden>最近删除</button></div></section>';
 }
 
 const statuses = {loading: '', dirty: '未发送', saving: '发送中…', conflict: '草稿有冲突',

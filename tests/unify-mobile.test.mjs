@@ -104,9 +104,11 @@ test('initial history, back and forward canonicalize an article entry without ad
 test('phone navigation and resize replace articles once, preserve an open editor, and never restore articles when widened',()=>{
   const app=browser({search:'?page=notes'});
   app.run('readRoute();let shellCalls=0;renderShell=()=>shellCalls++;navigate("articles")');
-  assert.equal(app.run('state.page'),'review');assert.equal(app.changes.push,1);assert.equal(app.changes.replace,0);
-  app.run('navigateLink("articles")');assert.equal(app.run('shellCalls'),1);assert.equal(app.changes.push,1);
-  app.window.innerWidth=1440;app.run('navigate("articles")');assert.equal(app.run('state.page'),'review');assert.equal(app.changes.push,2);
+  // 换模块只换掉当前这一条，不越积越长。
+  assert.equal(app.run('state.page'),'review');assert.equal(app.changes.push,0);assert.equal(app.changes.replace,1);
+  app.run('navigateLink("articles")');assert.equal(app.run('shellCalls'),1);assert.equal(app.changes.replace,1);
+  app.window.innerWidth=1440;app.run('navigate("articles")');assert.equal(app.run('state.page'),'review');
+  assert.equal(app.changes.push,0);assert.equal(app.entries.length,1);
   app.overlay.innerHTML='<textarea>unsaved synthetic draft</textarea>';
   const version=app.run('runtime.modalRequestVersion');app.window.innerWidth=767;
   assert.equal(app.run('handleResponsiveLayout()'),false);assert.equal(app.run('state.page'),'review');
