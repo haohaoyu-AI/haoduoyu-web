@@ -812,6 +812,16 @@ async function acceptTodoNote(context, type, row, token) {
   if (result === 'saved' && active()) { await context.refresh(); context.broadcast(); }
   return result;
 }
+// 本机知道的、已经删掉的碎碎念：只有编号、日期和删除时间，字要另外问网站。
+async function deletedNotes(context) {
+  const owner = context.state.scope, generation = context.generation;
+  if (!owner) return [];
+  const rows = await context.cache.entities();
+  if (owner !== context.state.scope || generation !== context.generation) return [];
+  return rows.filter(row => row.entity_id.startsWith('note-entry:')).map(offlineValue)
+    .filter(value => value?.date && ['life', 'work'].includes(value.category) && (value.deleted || value.deleted_at))
+    .map(({id, source_id, category, date, deleted_at, updated_at}) => ({id: id || source_id, category, date, deleted_at: deleted_at || updated_at || ''}));
+}
 // True once this to-do has no queued, sending or conflicting offline operation.
 async function todoSettled(context, type, todoId) {
   const owner = context.state.scope;
@@ -873,6 +883,7 @@ export function createOfflineRuntime(options) {
     acceptMovedTodo: (move, token) => acceptMovedTodo(context, move, token),
     acceptTodoNote: (type, row, token) => acceptTodoNote(context, type, row, token),
     todoSettled: (type, id) => todoSettled(context, type, id),
+    deletedNotes: () => deletedNotes(context),
     queue: context.queue, resolve: context.resolve, invalidate: context.invalidate, state: context.state,
     useSavedIdentity: context.useSavedIdentity,
     localRead: async path => (await context.cache.read(path)).data,

@@ -20,7 +20,7 @@ import { changeTodoCount, changeTodoTemplate, deleteTodo, openTodoCount,
   openTodoMenu, openTodoNote, openTodoText, restoreTodo } from "./pages/todo-actions.mjs";
 import { formEnd } from "./ui/components.mjs";
 import { setMenu } from "./ui/menu.mjs";
-import { closeModal, openModal } from "./ui/modal.mjs";
+import { closeModal, keepModal, openModal, requestCloseModal } from "./ui/modal.mjs";
 import { popover } from "./ui/popover.mjs";
 import { toast } from "./ui/toast.mjs";
 import { toggleVoiceInput } from "./core/voice-input.mjs";
@@ -32,8 +32,10 @@ function todoTextFor(target) {
   return target.dataset.text || row?.querySelector(".daily-todo-text")?.textContent?.trim() || "";
 }
 
-function actionCloseModal({}) {
-  closeModal();
+// 右上角的叉和点空白处一样先看有没有没存的字；「取消」是想好了的，直接关。
+function actionCloseModal({ target }) {
+  if (target?.closest?.(".modal-head")) requestCloseModal();
+  else closeModal();
 }
 function actionMenu({}) {
   setMenu(!$(".shell").classList.contains("menu-open"));
@@ -136,6 +138,7 @@ const actions = {
   "todo-today": () => selectTodoDate(bjtDate()),
   "todo-reload": refreshTodos,
   "close-modal": actionCloseModal,
+  "keep-modal": () => keepModal(),
   "menu": actionMenu,
   "settings-tab": actionSettingsTab,
   "detail-info": actionDetailInfo,

@@ -11,7 +11,7 @@ import {createMemoryDB} from '../web/offline/db.mjs';
 const ui = await build({entryPoints:['web/offline/ui.mjs'],bundle:true,format:'cjs',platform:'node',write:false,
   plugins:[{name:'test-export',setup(b){b.onLoad({filter:/[\\/]web[\\/]offline[\\/]ui\.mjs$/},async args=>
     ({contents:(await readFile(args.path,'utf8'))+'\nexport {mountRuntimeUI};\n',loader:'js'}));}}]});
-const context=vm.createContext({module:{exports:{}},exports:{},URL,AbortController,structuredClone,
+const context=vm.createContext({module:{exports:{}},exports:{},URL,AbortController,structuredClone,setTimeout:()=>0,
   CustomEvent:class {constructor(type,options){this.type=type;this.detail=options?.detail;}},
   MutationObserver:class {observe(){} disconnect(){}}});
 new vm.Script(ui.outputFiles[0].text).runInContext(context);
@@ -87,4 +87,22 @@ test('automatic synchronization still starts and retries on focus and online eve
     document.visibilityState='hidden';await new Promise(resolve=>setTimeout(resolve,10));const before=attempts;
     documentEvents.get('visibilitychange')();await new Promise(resolve=>setTimeout(resolve,20));assert.equal(attempts,before);
   } finally {stop();runtime.stop();}
+});
+
+test('主屏有冲突时出现「1 处冲突」，点开就展开设置里的待处理项；没有冲突就不出现',async()=>{
+  const f=fixture(),line=new Element('small');line.className='sync-status';f.body.append(line);
+  Object.defineProperty(line,'nextElementSibling',{get(){return this.parent.children[this.parent.children.indexOf(this)+1]||null;}});
+  line.after=chip=>{f.body.append(chip);chip.classList={contains:name=>chip.className.split(' ').includes(name)};};
+  f.document.querySelectorAll=selector=>selector==='.sync-status'?[line]:[];
+  let tell;f.runtime.subscribe=callback=>{tell=callback;callback(f.runtime.state);return ()=>{};};
+  const chip=()=>descendants(f.body).find(node=>String(node.className||'').split(' ').includes('sync-conflicts'));
+  const stop=mountRuntimeUI(f.runtime,{document:f.document,window:f.window});
+  assert.equal(chip().textContent,'1 处冲突');assert.equal(chip().dataset.nav,'settings');
+  chip().events.click();await flush();
+  assert.ok(descendants(f.host).some(node=>node.className==='offline-conflict'),'原来的冲突对比直接展开');
+  chip().events.click();await flush();
+  assert.ok(descendants(f.host).some(node=>node.className==='offline-conflict'),'再点一次还是展开着，不会收起来');
+  tell({...f.runtime.state,conflicts:2});assert.equal(chip().textContent,'2 处冲突');
+  tell({...f.runtime.state,conflicts:0});assert.equal(chip(),undefined);
+  tell({...f.runtime.state,conflicts:1});assert.ok(chip());stop();assert.equal(chip(),undefined);
 });

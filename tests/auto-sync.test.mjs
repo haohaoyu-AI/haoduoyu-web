@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createAutoSync, syncStatusText, AUTO_SYNC_INTERVAL_MS} from '../web/core/auto-sync.mjs';
+import {createAutoSync, syncFailure, syncStatusText, AUTO_SYNC_INTERVAL_MS} from '../web/core/auto-sync.mjs';
 
 // A fake browser window: manual clock and timers, visibility and online flags, real events.
 function browser() {
@@ -106,7 +106,7 @@ test('a network return (online) and a computer waking from sleep both check', as
   b.sync.stop();
 });
 
-test('failures show 离线，会自动重试 without popups and recover on the next minute', async () => {
+test('网站答了 503：说是网站的问题、不说离线，下一分钟自己恢复', async () => {
   const srv = server(), env = browser(), b = device(srv, env);
   await settle();
   let down = true;
@@ -114,10 +114,10 @@ test('failures show 离线，会自动重试 without popups and recover on the n
   b.sync.stop();
   const statuses = [];
   const sync = createAutoSync({window: env.window, document: env.document, now: env.now,
-    readMarker: async () => { if (down) throw new Error('503'); return srv.revision; },
+    readMarker: async () => { if (down) throw Object.assign(new Error('sync marker 503'), {status: 503}); return srv.revision; },
     refresh: async () => { b.todos = [...srv.todos]; }, onStatus: s => statuses.push(s)});
   await settle();
-  assert.equal(syncStatusText(statuses.at(-1), env.now()), '离线，会自动重试');
+  assert.equal(syncStatusText(statuses.at(-1), env.now()), '网站暂时出错，会自动重试');
   down = false; srv.save('恢复后看到');
   assert.notEqual(srv.revision, original);
   await env.advance(AUTO_SYNC_INTERVAL_MS);
@@ -242,7 +242,27 @@ test('status text', () => {
   assert.equal(syncStatusText({syncedAt: t - 3 * 60000}, t), '3 分钟前已同步');
   assert.equal(syncStatusText({syncedAt: t - 2 * 3600000}, t), '2 小时前已同步');
   assert.equal(syncStatusText({syncedAt: t, failed: true}, t), '离线，会自动重试');
+  assert.equal(syncStatusText({syncedAt: t, failed: true, reason: 'offline'}, t), '离线，会自动重试');
+  assert.equal(syncStatusText({syncedAt: t, failed: true, reason: 'site'}, t), '网站暂时出错，会自动重试');
+  assert.equal(syncStatusText({syncedAt: t, failed: true, reason: 'login'}, t), '需要重新登录');
   assert.equal(syncStatusText({syncedAt: t, waiting: true}, t), '有新内容，编辑完再更新');
   assert.equal(syncStatusText({syncedAt: t, checking: true}, t), '正在核对更新');
   assert.equal(syncStatusText({syncedAt: t, checking: true, waiting: true}, t), '还没核对更新');
+});
+
+test('没连上的原因：没网、网站出错、要重新登录，各说各的', async () => {
+  assert.equal(syncFailure(new Error('offline')), 'offline');
+  assert.equal(syncFailure({code: 'NETWORK_UNAVAILABLE'}), 'offline');
+  // 403 多半是网站前面的防护挡了一下，叫人重新登录也没用。
+  for (const status of [403, 429, 500, 503]) assert.equal(syncFailure({status}), 'site');
+  assert.equal(syncFailure({notFromSite: true}), 'site');
+  assert.equal(syncFailure({status: 401}), 'login');
+  const env = browser(); let error = Object.assign(new Error('x'), {status: 401});
+  const statuses = [], text = () => syncStatusText(statuses.at(-1), env.now());
+  const sync = createAutoSync({window: env.window, document: env.document, now: env.now,
+    readMarker: async () => { if (error) throw error; return 7; }, refresh: async () => {}, onStatus: s => statuses.push(s)});
+  await settle(); assert.equal(text(), '需要重新登录');
+  error = new Error('offline'); await env.advance(AUTO_SYNC_INTERVAL_MS); assert.equal(text(), '离线，会自动重试');
+  error = null; await env.advance(AUTO_SYNC_INTERVAL_MS); assert.equal(text(), '刚刚已同步');
+  sync.stop();
 });

@@ -8,6 +8,7 @@ import {phoneCopy} from '../core/phone-read.mjs';
 import {getOfflineRuntime} from '../offline/runtime.mjs';
 import {toast} from '../ui/toast.mjs';
 import {todoNoteField} from './todo-note-field.mjs';
+import {keptTextButton,keptTodoWords} from './todo-kept-words.mjs';
 import {PERIOD_GROUPS,dueGroup,dueLabel,dueSoon,daysUntil,periodChoices,periodFits,periodGroup,periodPast} from '../../shared/todo-period.mjs';
 import {FUTURE_SCOPE,confirmSmartTodo,paintSmartTodo,smartTodoActive,smartTodoReady,smartTodoWanted,startSmartTodo} from './todo-smart.mjs';
 // The add menu also offers the two repeats; they land in 本周 / 本月 and come back every week or month.
@@ -155,7 +156,8 @@ function groupRow(group) {
 function futureRow(item) {
   if(item.group)return groupRow(item.group);
   const v=current(),busy=v.pending||v.uncertain[item.id],off=busy?'disabled':'',check=`future-check-${item.id}`,open=v.open===item.id;
-  const note=todoNoteField(item,{pending:busy,editing:v.noteEdit,error:v.noteError,future:true});
+  const note=todoNoteField(item,{pending:busy,editing:v.noteEdit,error:v.noteError,future:true,
+    hasDraft:Boolean(keptTodoWords('note',item.id))});
   const badge=item.recurrence?`<span class="todo-future-repeat">${REPEAT_LABEL[item.recurrence]||''}</span>`:'';
   const today=bjtDate(),due=item.due_date?`<span class="todo-future-due${dueSoon(item.due_date,today)?' is-soon':''}` +
     `${daysUntil(item.due_date,today)<0?' is-over':''}">${dueLabel(item.due_date,today)}</span>`:'';
@@ -165,7 +167,7 @@ function futureRow(item) {
     `<label class="daily-todo-check" for="${e(check)}"><input id="${e(check)}" type="checkbox" data-future-todo-id="${e(item.id)}" ` +
     `${item.completed?'checked':''} ${off}></label>` +
     `<div class="daily-todo-main"><label class="daily-todo-text" for="${e(check)}">${e(item.text)}</label>${badge}${due}${late}` +
-    `${todoFocusMeta(item.id)}${note}</div>` +
+    `${todoFocusMeta(item.id)}${keptTextButton(item,{future:true,pending:busy})}${note}</div>` +
     `<button class="todo-row-menu icon-button todo-future-more" type="button" data-action="todo-future-menu" data-id="${e(item.id)}" ` +
     `aria-expanded="${open}" aria-controls="todo-future-panel-${e(item.id)}" aria-label="事项操作：${e(item.text)}">⋯</button>` +
     (v.uncertain[item.id]?dateField(item,v,''):open?futurePanel(item,v,off):'') + `</li>`;

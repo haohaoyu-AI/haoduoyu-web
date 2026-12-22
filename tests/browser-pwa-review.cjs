@@ -104,7 +104,7 @@ async function checkReview(browser,origin) {
   await checkDesktopBack(browser,origin);
   const desktop=await installedContext(browser,false);
   try {
-    const p=await desktop.newPage(); await p.goto(origin+'/?page=settings');
+    const p=await desktop.newPage(); await p.goto(origin+'/?page=settings&tab=appearance');
     await p.locator('#page-content[aria-busy=false]').waitFor();
     assert.equal(await p.locator('#touch-vibration').count(),0);
     assert.equal(await p.evaluate(()=>matchMedia('(pointer:coarse)').matches),false);
@@ -142,7 +142,7 @@ async function checkReview(browser,origin) {
     await page.locator('#page-content[aria-busy=false]').waitFor();
     await checkTransparentPress(page);
     const gestures=await checkGestures(page);
-    await page.goto(origin+'/?page=settings');
+    await page.goto(origin+'/?page=settings&tab=appearance');
     await page.locator('#touch-vibration').waitFor();
     await page.locator('[data-action=settings-tab][data-tab=ai]:visible').tap();
     await page.waitForFunction(()=>document.activeElement?.dataset.tab==='ai');

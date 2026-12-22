@@ -10,6 +10,7 @@ import {TODO_COMMAND_HINT} from '../shared/todo-assist-hint.mjs';
 
 // Two readings that share the 一句话加待办 model and its AI settings (feature "todo"); nothing is saved here.
 // POST /note-suggest: a sent 碎碎念 → a to-do it states or quietly implies ("好久没见小黑了" → 约小黑见个面), and suggested labels.
+// GET /note-suggest: {enabled} — switched on and a key is present; asks no model. The recording page shows 找出待办 only then.
 // POST /todo-command: "删掉每周看电影" → which existing to-do and what to do with it.
 const WEEKDAYS=['日','一','二','三','四','五','六'];
 const invalid=message=>{throw fail(400,'VALIDATION_ERROR',message);};
@@ -55,6 +56,11 @@ const NOTE_SYSTEM=[
 ].join('\n');
 /** POST /note-suggest {text, labels, current?}: {needs_model:false} or {needs_model:true, todo, todos, labels, idea}. */
 export async function handleNoteSuggest(db,request,env,origin) {
+  if(request.method==='GET') {
+    const actor=await authenticate(storeFor(db),request,'read');requireUser(actor);
+    const choice=await reviewAiChoice(db,dailyNotesOwner(env),env,'todo').catch(()=>null);
+    return Response.json({data:{enabled:Boolean(choice?.key)&&choice.model!==TODO_PARSE_OFF}},{headers:{'Cache-Control':'no-store'}});
+  }
   const input=await begin(db,request,env,origin);
   exact(input,['text','labels','current']);
   if(typeof input.text!=='string'||!input.text.trim()||input.text.length>4000)invalid('请提供 1–4000 字的碎碎念');

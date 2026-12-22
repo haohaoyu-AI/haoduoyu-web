@@ -12,7 +12,8 @@ import {LECTURE_MS,LECTURE_FILES,FREE_WAIT,lectureCapable,lectureJoin,lectureCol
 import {limitNoteWrites,noteEditor,noteDraftScope} from './public-note-access.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {recognizeGoogleAudio} from './speech-transcribe.mjs';
-import {audioFiles,cleanRecordingTranscript,transcribeAudio} from './ai-transcribe.mjs';
+import {countTranscribed,speechWords} from './speech-extras.mjs';
+import {audioFiles,cleanRecordingTranscript,stockOutro,transcribeAudio} from './ai-transcribe.mjs';
 import {askOpenAi,runReviewAi} from './review-ai.mjs';
 import {bodyFor,fail} from './security.mjs';
 import {consistentRead,mutate,storeFor} from './storage.mjs';
@@ -402,11 +403,17 @@ function diaryActivity(request,duration) {
 async function transcribeRecordingSegment(db,env,row,seg,bytes,type) {
   if(row.lecture)return transcribeLecture(env,bytes);
   if(row.mode==='diary'&&seg.duration_ms<=55000&&bytes.length<=5*1024*1024&&env.GCP_SPEECH_SERVICE_ACCOUNT) {
-    try {return await recognizeGoogleAudio(bytes,env,env.SPEECH_FETCH||fetch,{wordTimes:true});}
+    try {
+      const result=await recognizeGoogleAudio(bytes,env,env.SPEECH_FETCH||fetch,{wordTimes:true,words:await speechWords(db,env)});
+      await countTranscribed(db,seg.duration_ms);
+      return result;
+    }
     catch { /* Google 不可用时，整份原声再交给原有的文件识别。 */ }
   }
   const minute=row.mode==='long'?Math.floor(seg.start_ms/60000):undefined;
-  return transcribeAudio(db,env,bytes,env.REVIEW_AI_FETCH||fetch,minute,{recordingType:type});
+  const result=await transcribeAudio(db,env,bytes,env.REVIEW_AI_FETCH||fetch,minute,{recordingType:type});
+  await countTranscribed(db,seg.duration_ms);
+  return result;
 }
 function incompleteDiary(transcript,activity,endMs,duration) {
   if(duration>55000)return false;
@@ -497,8 +504,7 @@ function speechCharacters(value,limit=41) {
 // 仅文件模型返回整句常见片尾词时留给本人确认，保留真实原声和文字。
 function unconfirmedOutro(segments,transcript) {
   if(transcript.length>100||!segments.some(seg=>seg.transcript&&seg.model!=='google'&&seg.model!=='linked-note'&&!seg.model?.startsWith('chirp')))return false;
-  const words=transcript.replace(/\[\d{1,3}:\d{2}(?::\d{2})?\]/gu,'').replace(/[^\p{L}\p{N}]/gu,'');
-  return /^(?:谢谢观看|请不吝点赞订阅(?:转发打赏支持明镜与点点栏目)?|字幕由.{1,32}提供)$/u.test(words);
+  return stockOutro(transcript);
 }
 // 录完再选的随手记能不能不经确认直接进碎碎念：音量没测到或低于静音线、每分钟不到 8 个字（10 秒以上）、
 // 整句是常见片尾套话（谢谢观看、谢谢大家……），都算拿不准。按住说话的老规则不走这里。

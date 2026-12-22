@@ -21,6 +21,7 @@ function readable(value) {
   if (!value) return '（线上已不存在）';
   const text = value.body !== undefined ? value.title + '\n' + value.body : value.text ?? value.title;
   if (typeof value.completed === 'boolean') return `${text || ''}${value.date ? '\n日期：' + value.date : ''}` +
+    (value.note ? '\n备注：' + value.note : '') +
     `\n完成：${value.completed ? '是' : '否'}\n版本：${value.version || ''}`;
   return typeof text === 'string' ? text : JSON.stringify(value, null, 2);
 }
@@ -122,6 +123,20 @@ function pageAnnotation(document, state) {
     content.dataset.offlineHidden = String(unavailable);
   }
 }
+// 主屏上的「1 处冲突」：跟在同步那行小字后面，点开就是设置里的「待处理项」。没有冲突就不出现。
+function paintConflictChips(document, state, open) {
+  const label = state.identity && state.conflicts ? `${state.conflicts} 处冲突` : '';
+  for (const line of document.querySelectorAll?.('.sync-status') || []) {
+    const next = line.nextElementSibling;
+    let chip = next?.classList.contains('sync-conflicts') ? next : null;
+    if (!label) { chip?.remove(); continue; }
+    if (!chip) {
+      chip = textNode(document, 'button', '', 'sync-conflicts'); chip.type = 'button';
+      chip.dataset.nav = 'settings'; chip.addEventListener('click', open); line.after(chip);
+    }
+    if (chip.textContent !== label) { chip.textContent = label; chip.setAttribute('aria-label', label + '，点开处理'); }
+  }
+}
 function historyControls(document,runtime,history,refresh) {
   const root=document.createDocumentFragment();
   root.append(textNode(document,'p','手机里只存最近 60 天'));
@@ -180,20 +195,28 @@ function mountRuntimeUI(runtime, {document, window}) {
     root.hidden = !state.identity;
     if (button.textContent !== label) button.textContent = label;
     root.dataset.phase = state.conflicts ? 'conflict' : state.phase;
+    paintConflictChips(document, state, openConflicts);
     pageAnnotation(document, state);
   }
-  button.addEventListener('click', () => {
-    expanded = !expanded; panel.hidden = !expanded; button.setAttribute('aria-expanded', String(expanded));
+  function expand(value) {
+    expanded = value; panel.hidden = !expanded; button.setAttribute('aria-expanded', String(expanded));
     if (!expanded) requests.cancel();
     if (expanded) void refreshQueue();
-  });
+  }
+  // 换到设置页由页面自己的导航来做（data-nav），这里只管展开，等页面换好了把它露出来。
+  function openConflicts() {
+    expand(true);
+    setTimeout(() => { if (root.isConnected) root.scrollIntoView({block: 'start'}); }, 400);
+  }
+  button.addEventListener('click', () => expand(!expanded));
   const unsubscribe = runtime.subscribe(next => {
     state = next; mount(); if (expanded) void refreshQueue();
     window.dispatchEvent(new CustomEvent('haoduoyu-offline-status', {detail: {pending: state.pending, conflicts: state.conflicts}}));
   });
   const observer = new MutationObserver(mount); observer.observe(document.body, {childList: true, subtree: true});
   const stop = runtime.start({window, document}); mount();
-  return () => { requests.cancel(); unsubscribe(); observer.disconnect(); stop(); root.remove(); };
+  return () => { requests.cancel(); unsubscribe(); observer.disconnect(); stop(); root.remove();
+    paintConflictChips(document, {}, openConflicts); };
 }
 export function startOfflineUI({document = globalThis.document, window = globalThis.window} = {}) {
   if (!document?.body || !window) return () => {};

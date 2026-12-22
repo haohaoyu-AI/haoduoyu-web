@@ -89,7 +89,7 @@ async function createDiagnosis(db, env, owner, article) {
   if (again?.result_text) return again;
   const choice = await reviewAiChoice(db, owner, env, 'diagnosis').catch(() => ({}));
   const {text}=await withKeys(db,env,'text',entry=>askOpenAi({env:{...env,REVIEW_AI_FETCH:env.ARTICLE_DIAGNOSIS_FETCH||env.REVIEW_AI_FETCH},
-    ...entry,model:modelFor(entry,choice.model,env),effort:choice.effort,system:prompt,user:facts.text,maxTokens:choice.effort?4000:500,timeoutMs:45000}),choice.preferred);
+    ...entry,model:choice.modelOf?.(entry)??modelFor(entry,choice.model,env),effort:choice.effort,system:prompt,user:facts.text,maxTokens:choice.effort?4000:500,timeoutMs:45000}),choice.preferred,2,{prefer:choice.prefer});
   const winner = await savedDiagnosis(db, owner, article.id);
   if (winner?.result_text) return winner;
   return storeResult(db, owner, article, promptRow, prompt, facts, text);

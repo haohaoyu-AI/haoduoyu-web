@@ -30,7 +30,8 @@ try:
   for key,section in [('history','#todo-history'),('templates','#todo-templates'),('','#todo-main'),('future','#todo-future')]:
    page.locator('[data-action=todo-panel][data-panel="'+key+'"]').click();expect(page.locator(section)).to_be_visible()
   page.locator('[data-action=todo-panel][data-panel=history]').click();expect(page.locator('#todo-history')).to_be_visible()
-  page.go_back();expect(page.locator('#todo-future')).to_be_visible()
+  # 今日以外的几个标签只算一层：返回直接回今日，不重放点过的每个标签。
+  page.go_back();expect(page.locator('#todo-main')).to_be_visible();expect(page.locator('#todo-future')).to_be_hidden()
   for width in (1440,375,390):
    page.set_viewport_size({'width':width,'height':900});page.wait_for_timeout(200)
    for key,section in [('future','#todo-future'),('history','#todo-history'),('templates','#todo-templates'),('','#todo-main')]:
@@ -48,7 +49,7 @@ try:
   deep.locator('[data-action=todo-panel][data-panel=history]').click()
   expect(deep.locator('#todo-history')).to_be_visible()
   expect(deep.locator('#todo-main')).to_contain_text('指定日期合成计划',timeout=15000)
-  deep.go_back();expect(deep.locator('#todo-future')).to_be_visible()
+  assert deep.evaluate('window.__haoduoyuBack()');expect(deep.locator('#todo-main')).to_be_visible();expect(deep.locator('#todo-history')).to_be_hidden()
   isolated.close()
   assert not errors,errors
   print(json.dumps({'synthetic':True,'error_feedback':'ok','offline_visible':True,'server_before_sync':0,'server_after_sync':1,'unscheduled':True,'history_common_today_back':'ok','viewport':[1440,375,390],'pageerrors':errors},ensure_ascii=False))

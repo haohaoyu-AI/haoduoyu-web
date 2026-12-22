@@ -32,7 +32,7 @@ async function checkDeviceSkins(browser, origin) {
     for (const tab of [page,peer]) {
       assert.equal(await tab.locator('[data-tab="todo"]').getAttribute('aria-pressed'),'true');
       const firstTab = tab.locator('[data-action="settings-tab"]').first();
-      assert.equal(await firstTab.innerText(),'外观');
+      assert.equal(await firstTab.innerText(),'通用');
       assert.equal(await tab.locator('.skin-picker').count(),0);
       await firstTab.click();
     }

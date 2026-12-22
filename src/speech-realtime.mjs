@@ -2,7 +2,8 @@ import { fail } from './security.mjs';
 import { storeFor } from './storage.mjs';
 import { noteEditor } from './public-note-access.mjs';
 import { dailyNotesOwner } from './daily-notes.mjs';
-import {withKeys} from './ai-keys.mjs';
+import {withKeys,unreachable} from './ai-keys.mjs';
+import {speechWords,wordsLine} from './speech-extras.mjs';
 
 // App 说话大按钮 (2026-12-06, Claude): live speech-to-text while the person is still speaking.
 // The phone sends its WebRTC offer here and gets OpenAI's answer back; audio then flows phone → OpenAI directly and
@@ -26,14 +27,14 @@ const UPSTREAM_MESSAGE = '实时转写暂时连不上，请稍后再试';
 // connected on time, the saved text; recordings transcribed as a whole file are unaffected.
 export const REALTIME_TRANSCRIBE_PROMPT = '简体中文普通话口述记录（待办、提醒、生活碎碎念）。请用简体字和中文标点，按原话转写。';
 
-export function realtimeTranscriptionSession(env = {}, { minimal = false } = {}) {
+export function realtimeTranscriptionSession(env = {}, { minimal = false, words = [] } = {}) {
   const configured = typeof env.OPENAI_REALTIME_TRANSCRIBE_MODEL === 'string' ? env.OPENAI_REALTIME_TRANSCRIBE_MODEL.trim() : '';
   const model = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/.test(configured) ? configured : DEFAULT_MODEL;
   // The documented minimum, used once if OpenAI rejects the fuller description below.
   if (minimal) return { type: 'transcription', audio: { input: { transcription: { model } } } };
   // 4o transcribes committed turns. Commit on pauses so captions can arrive before the user stops recording.
   if (model === DEFAULT_MODEL) {
-    return { type: 'transcription', audio: { input: { transcription: { model, language: 'zh', prompt: REALTIME_TRANSCRIBE_PROMPT },
+    return { type: 'transcription', audio: { input: { transcription: { model, language: 'zh', prompt: REALTIME_TRANSCRIBE_PROMPT + wordsLine(words) },
       turn_detection: { type: 'server_vad' } } } };
   }
   // gpt-live-transcribe takes the plural languages list (zh-cn is a documented code) and no server VAD:
@@ -87,13 +88,13 @@ async function send(fetchFn, url, init) {
   catch { return null; }
 }
 
-async function createClientSecret(fetchFn, key, env, signal) {
+async function createClientSecret(fetchFn, key, env, signal, words) {
   let failure;
   for (const minimal of [false, true]) {
     const response = await send(fetchFn, SECRETS_URL, {
       method: 'POST', signal,
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session: realtimeTranscriptionSession(env, { minimal }) }),
+      body: JSON.stringify({ session: realtimeTranscriptionSession(env, { minimal, words }) }),
     });
     if (!response) return { failure: { reason: 'S0', stage: 'secret', upstream: { status: 0 } } };
     if (response.ok) {
@@ -151,17 +152,21 @@ export async function handleSpeechRealtime(db, request, env, origin) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   let lastFailure;
+  const reading=speechWords(db,env);
   try {
     const {response}=await withKeys(db,env,'realtime',async ({key})=>{
       const secretAt=Date.now();
-      const secret=await createClientSecret(fetchFn,key,env,controller.signal);
+      const secret=await createClientSecret(fetchFn,key,env,controller.signal,await reading);
       const callAt=Date.now();
       const call=secret.failure?secret:await connectCall(fetchFn,secret.value,sdp,controller.signal);
       if(call.failure){
         lastFailure=call.failure;
         const {status,code,type}=call.failure.upstream;
-        if(status===429||status===402||status>=500||/insufficient_quota|credit_balance_exhausted/.test([type,code].join(' ')))
-          throw Object.assign(new Error('实时字幕暂不可用'),{aiRetry:true});
+        const reason=status===402||/insufficient_quota|credit_balance_exhausted/.test([type,code].join(' '))?'quota':
+          status===429||status>=500?'busy':status===403||code==='missing_scope'?'denied':status===401?'invalid':null;
+        // 问题只记在实时字幕名下，整理、转文字照样能用这把钥匙。
+        if(reason)throw Object.assign(new Error('实时字幕暂不可用'),{aiRetry:true,reason});
+        if(status===0&&!controller.signal.aborted)throw unreachable(new Error('实时字幕暂不可用'));
         return {response:upstreamFailure(call.failure,startedAt)};
       }
       return {response:new Response(call.answer,{status:201,headers:{'Content-Type':'application/sdp','Cache-Control':'no-store',
@@ -170,7 +175,7 @@ export async function handleSpeechRealtime(db, request, env, origin) {
     });
     return response;
   } catch(error){
-    if(lastFailure && error.code==='AI_KEYS_UNAVAILABLE')return upstreamFailure(lastFailure,startedAt);
+    if(lastFailure && (error.code==='AI_KEYS_UNAVAILABLE' || error.aiNext))return upstreamFailure(lastFailure,startedAt);
     throw error;
   } finally {
     clearTimeout(timer);

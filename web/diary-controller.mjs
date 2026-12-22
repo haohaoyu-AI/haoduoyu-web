@@ -526,18 +526,27 @@ let diaryStep = Date.now();
 // 浏览器只保存不透明的步骤编号，查询词和日期仅在本页内存保留。
 function openDiaryDay(view,date,id='') {
   if (view.mode !== 'day' && typeof history !== 'undefined' && history.pushState && history.replaceState) {
-    const step = ++diaryStep, route = history.state || {};
+    const route = history.state || {};
+    // 重新打开后还站在「某一天」那一条上（或从那一天直接换成了列表）：接着用它，不再叠一条。
+    const again = Boolean(route.detail && route.diaryStep), step = again ? route.diaryStep : ++diaryStep;
     view.restore = null;
     view.trail = {step, mode:view.mode, scroll:window.scrollY, limit:view.limit, query:view.query};
-    history.replaceState({...route, diaryStep:step, detail:false},'');
-    history.pushState({...route, diaryStep:step, detail:true},'');
+    if (!again) {
+      history.replaceState({...route, diaryStep:step, detail:false},'');
+      history.pushState({...route, diaryStep:step, detail:true},'');
+    }
   }
   if (view.trail) Object.assign(view.trail,{date,id});
   return showDay(view,date,id);
 }
 export function restoreDiaryStep() {
   const view = current, trail = view?.trail;
-  if (!trail || !active(view) || history.state?.diaryStep !== trail.step) return false;
+  if (!trail || history.state?.diaryStep !== trail.step) return false;
+  if (!active(view)) {
+    // 从碎碎念、设置回到日记：页面要重新摆，记着刚才看的是哪一天。
+    if (history.state.detail && trail.date) pendingDay = {date:trail.date, id:trail.id, trail};
+    return false;
+  }
   if (history.state.detail) {
     void showDay(view,trail.date,trail.id);
   } else {
@@ -754,9 +763,10 @@ export function mountDiary(signal) {
     const id = target.dataset?.orig;
     if (id) view.opened[target.open ? 'add' : 'delete'](id);
   },{capture:true, signal});
-  const {date, wait = false} = pendingDay || {};
+  const {date, id = '', wait = false, trail} = pendingDay || {};
   pendingDay = null;
-  void (date ? showDay(view,date,'',{wait}) : showList(view));
+  if (trail) view.trail = trail;
+  void (date ? showDay(view,date,id,{wait}) : showList(view));
   return view.shown;
 }
 // 刚录完跳过来，要看的就是刚才那条：等网站的最新内容，不先摆手机里的旧的。

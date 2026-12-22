@@ -131,7 +131,7 @@ test('audio skips compatible keys; quota, HTTP failures and expiry drive the sha
     await invoke();assert.deepEqual(seen,['openai','gemini','gemini']);
     await db.prepare("UPDATE matrix_audit SET created_at=? WHERE action='ai-keys.cooldown'").bind(new Date(Date.now()-1800001).toISOString()).run();
     await invoke();assert.deepEqual(seen.slice(-2),['openai','gemini']);
-    await assert.rejects(withKeys(db,env,'audio',()=>checkedFetch(async()=>new Response(null,{status:503}),'https://mock.invalid',{})),/额度不足或服务暂时不可用/);
+    await assert.rejects(withKeys(db,env,'audio',()=>checkedFetch(async()=>new Response(null,{status:503}),'https://mock.invalid',{})),/暂时不可用，约 \d+ 分钟后再试/);
   }
 });
 

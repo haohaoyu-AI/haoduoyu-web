@@ -37,7 +37,7 @@ function syncSteps(page, {readMarker, refresh, editing, reads, markBehind, now, 
   }
   async function compare() {
     const revision = await readMarker();
-    page.failed = false;
+    page.failed = "";
     // Not signed in yet: no timer; signing in (haoduoyu:session-ready) or the next return to the window checks again.
     if (revision === undefined) { page.lastCheck = -Infinity; page.signedOut = true; return; }
     page.signedOut = false;
@@ -51,14 +51,14 @@ function syncSteps(page, {readMarker, refresh, editing, reads, markBehind, now, 
 export function createAutoSync({window, document, readMarker, refresh, editing = () => false, onStatus = () => {},
   reads = () => ({}), markBehind = () => {}, now = Date.now, interval = AUTO_SYNC_INTERVAL_MS, timers = window}) {
   const later = (fn, ms) => { const id = timers.setTimeout(fn, ms); id?.unref?.(); return id; };
-  const page = {seen: null, missed: false, wanted: null, syncedAt: 0, lastCheck: -Infinity, failed: false, signedOut: false};
+  const page = {seen: null, missed: false, wanted: null, syncedAt: 0, lastCheck: -Infinity, failed: "", signedOut: false};
   let running = null, again = false, timer = 0, deferTimer = 0, stopped = false, retryAt = 0;
   const visible = () => document.visibilityState !== 'hidden';
   const status = () => {
     const {behind = false, slow = false} = reads();
-    onStatus({syncedAt: page.syncedAt, failed: page.failed, waiting: page.wanted !== null && !running, checking: behind || slow});
+    onStatus({syncedAt: page.syncedAt, failed: Boolean(page.failed), reason: page.failed, waiting: page.wanted !== null && !running, checking: behind || slow});
   };
-  const missedCheck = () => { page.failed = true; page.missed ||= page.seen === null; };
+  const missedCheck = reason => { page.failed = reason; page.missed ||= page.seen === null; };
   function schedule() {
     timers.clearTimeout(timer); timer = 0;
     if (!stopped && visible()) timer = later(() => { void check('interval'); }, reads().behind ? Math.min(INTERRUPTED_MS, interval) : interval);
@@ -74,7 +74,7 @@ export function createAutoSync({window, document, readMarker, refresh, editing =
       try { await step(); }
       catch (error) {
         if (error?.name === 'AbortError') return;
-        missedCheck();
+        missedCheck(syncFailure(error));
         retryAt = now() + Math.max(0, Number(error?.retryAfterMs) || 0);
       } finally {
         running = null;
@@ -89,7 +89,7 @@ export function createAutoSync({window, document, readMarker, refresh, editing =
     if (!visible()) { timers.clearTimeout(timer); timers.clearTimeout(deferTimer); timer = deferTimer = 0; return; }
     const time = now();
     if (reason !== 'interval' && time - page.lastCheck < TRIGGER_GAP_MS || time < retryAt) { if (!running) schedule(); return; }
-    if (window.navigator?.onLine === false) { missedCheck(); status(); schedule(); return; }
+    if (window.navigator?.onLine === false) { missedCheck('offline'); status(); schedule(); return; }
     page.lastCheck = time;
     return run(compare);
   }
@@ -106,7 +106,7 @@ export function createAutoSync({window, document, readMarker, refresh, editing =
     status();
     if (event === 'behind') schedule();
   }
-  const stopWaking = wakeUps(window, document, type => { void check(type); }, () => { page.failed = true; status(); });
+  const stopWaking = wakeUps(window, document, type => { void check(type); }, () => { page.failed = 'offline'; status(); });
   void check('start');
   return {
     check: () => check('manual'), pageRead,
@@ -125,9 +125,15 @@ function wakeUps(window, document, wake, offline) {
   return () => { for (const [target, type, handler] of listeners) target.removeEventListener(type, handler); };
 }
 
+// 没连上的原因：网站答了话（带状态码）就不是没网。401 是要重新登录，其余是网站一时出错或太忙。
+export function syncFailure(error) {
+  if (error?.status === 401) return 'login';
+  return error?.status || error?.notFromSite ? 'site' : 'offline';
+}
+const failureText = {offline: '离线，会自动重试', site: '网站暂时出错，会自动重试', login: '需要重新登录'};
 // "刚刚已同步" / "3 分钟前已同步" / "离线，会自动重试": short enough for the corner it lives in.
-export function syncStatusText({syncedAt = 0, failed = false, waiting = false, checking = false} = {}, time = Date.now()) {
-  if (failed) return '离线，会自动重试';
+export function syncStatusText({syncedAt = 0, failed = false, reason = '', waiting = false, checking = false} = {}, time = Date.now()) {
+  if (failed) return failureText[reason] || failureText.offline;
   if (checking) return waiting ? '还没核对更新' : '正在核对更新';
   if (waiting) return '有新内容，编辑完再更新';
   if (!syncedAt) return '';

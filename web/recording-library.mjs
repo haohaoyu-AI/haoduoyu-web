@@ -10,10 +10,12 @@ import { parseRetryAfter } from './core/retry-after.mjs';
 import { announceSlow, archiveCategory, archiveMarkdown, archiveRows, combineRecordings, audioPosition, audioSource, canPlay, learnDuration, linkedFolder,
   recordingGroups, recordingMessage, resolveRecording, resolveRecordingAudio, sourceOf, transcriptMs } from './drive-recordings.mjs';
 import { previewMs, wireSeek } from './audio-seek.mjs';
+import { recordingKinds } from './core/constants.mjs';
 import { runtime, state } from './core/state.mjs';
 import { dailyNotesToday } from './core/daily-notes-state.mjs';
 import { toast as showToast } from './ui/toast.mjs';
 import { paintNavigation } from './ui/workbench.mjs';
+import { TODO_READ_MAX, findTodosIn, noteReadingEnabled, onNoteSuggestRepaint, paintNoteSuggestion, todoReadingText } from './pages/note-suggest.mjs';
 import { dismissVoiceSaved, phoneRecorder, recordingOpen, registerRecordingLibrary,
   verifiedVoiceHeaders, voiceCanSend, voiceOwner, voiceSavedSignal } from './recording-hooks.mjs';
 
@@ -55,9 +57,7 @@ const ICONS = {
 const MODES = {
   other: ['其他录音','mic'],
   pending: ['待归类', 'clock'],
-  note: ['随手记', 'mic', '最长 10 分钟', '转成文字，存进今天的碎碎念'],
-  diary: ['日记', 'diary', '最长 3 小时', '转成文字，第二天早上整理进那天的日记'],
-  long: ['长录音', 'long', '最长 3 小时', '上课、讲座：录完 AI 整理要点、提纲、金句，存一份到 Drive'],
+  ...recordingKinds,
 };
 
 const ui = {
@@ -236,6 +236,9 @@ function receiveLecture(snapshot) {
     } else paintList();
   }
 }
+// 登录模式下长录音只转文字，没有 AI 整理；别的模式录完会接着整理。
+const organizes = () => !state.me?.login;
+const endLabel = () => organizes() ? '结束并整理' : '结束';
 function paintLecture() {
   let layer = document.getElementById('rl-rec-layer');
   if (!layer) {
@@ -253,7 +256,7 @@ function paintLecture() {
     <div class="rl-segs"><div class="rl-progress"><i data-rl-pct="0"></i></div><p></p></div>
     <p class="rl-rec-tip"></p>
     <div class="rl-rec-btns"><button type="button" class="rl-round" data-rl-action="pause"></button>
-      <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>结束并整理</button></div>
+      <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>${endLabel()}</button></div>
   </div>`;
   updateLecture();
 }
@@ -401,7 +404,7 @@ function paintConfirmHint(root = document.querySelector('#daily-notes')) {
 function lectureEntry() {
   return state.lectureScope && hasLectureBridge() && !window.HaoduoyuApp?.nativeTextOnly ? `<div class="rl-lecture-entry">
     <button type="button" class="btn rl-lecture-start" data-rl-action="lecture-start">${icon('mic', 16, 2.2)}锁屏录长的</button>
-    <span>上课、开会：可以锁屏，最长 3 小时，录完整理成长录音</span></div>` : '';
+    <span>上课、开会：可以锁屏，最长 3 小时，录完存成长录音</span></div>` : '';
 }
 function render(root) {
   checkLibraryOwner();
@@ -716,6 +719,7 @@ function paintPane() {
   if (key === paneKey && pane.querySelector('.rl-detail')) {
     paintPlayerTime();
     applyDetailChrome();
+    paintTodoFinder();
     return;
   }
   paneKey = key;
@@ -747,6 +751,8 @@ function paintPane() {
       ${(detail.readOnly ? detail[ui.tab === 'text' ? 'transcript' : 'markdown'] : detail.transcript) ?
         `<button class="btn" type="button" data-rl-action="copy">${icon('copy', 16)}${
         ui.tab === 'text' || !tabbed(detail) ? '复制全文' : '复制整理'}</button>` : ''}
+      <button class="btn" type="button" data-rl-action="find-todos" hidden>${icon('check', 16)}找出待办${
+        todoReadingText(detail.transcript).cut ? `（前 ${TODO_READ_MAX} 字）` : ''}</button>
       ${audio ? `<button class="btn text" type="button" data-rl-action="download">${icon('down', 16)}下载音频</button>` : ''}
       ${detail.readOnly || detail.pendingKind || detail.phone ? '' :
         `<button class="btn text" type="button" data-rl-action="rename" data-id="${esc(detail.id)}">改名字</button>
@@ -754,11 +760,42 @@ function paintPane() {
         : failed && !detail.confirmation ? '' : `<button class="btn text rl-danger" type="button"
           data-rl-action="delete" data-id="${esc(detail.id)}">${icon('trash', 16)}删除</button>`}`}
     </div>
+    <div class="rl-todos"></div>
   </section>
   ${audio ? '<audio id="rl-audio" crossorigin="anonymous" preload="none"></audio>' : ''}`;
   applyRecordingMetrics(pane);
   wirePlayer(pane.querySelector('#rl-audio'));
   applyDetailChrome();
+  paintTodoFinder();
+}
+// 「找出待办」：转好的文字才有，开关和碎碎念的「AI 读碎碎念」是同一个。结果画在按钮下面，勾了才加。
+const findable = detail => Boolean(detail && (detail.readOnly || detail.status === 'done') && !detail.deleted_at && !detail.pendingKind &&
+  [...String(detail.transcript || '').trim()].length >= 4 && noteReadingEnabled());
+const todoKey = detail => 'recording:' + detail.id;
+function paintTodoFinder() {
+  const pane = libraryRoot()?.querySelector('.rl-pane'), box = pane?.querySelector('.rl-todos');
+  if (!box || !ui.detail) return;
+  const button = pane.querySelector('[data-rl-action="find-todos"]');
+  if (button) button.hidden = !findable(ui.detail);
+  paintNoteSuggestion(box, {id: todoKey(ui.detail)});
+}
+// 手机上点按钮的那一下选中的文字就没了，记住刚才选的。
+let selection = null;
+function selectedTranscript() {
+  const picked = window.getSelection?.();
+  return picked && !picked.isCollapsed && picked.anchorNode?.parentElement?.closest('.rl-transcript') ? picked.toString().trim() : '';
+}
+function watchSelection() {
+  const text = selectedTranscript();
+  if (text) selection = {id: ui.selected, text, gone: 0};
+  else if (selection && !selection.gone) selection.gone = Date.now();
+}
+function findTodos() {
+  const detail = ui.detail;
+  if (!findable(detail)) return;
+  const kept = selection?.id === detail.id && (!selection.gone || Date.now() - selection.gone < 1000) ? selection.text : '';
+  selection = null;
+  void findTodosIn(todoKey(detail), todoReadingText(detail.transcript, selectedTranscript() || kept));
 }
 function playerHtml(detail) {
   const total = detail.duration_ms ? ' / ' + playerClock(detail.duration_ms) : '';
@@ -798,7 +835,8 @@ function tabsHtml(detail) {
         `<li>${timeLink(detail,item.at)}${esc(item.text)}</li>`).join('')}</ul></div>` : ''}
     ${organized.quotes?.length ? `<div class="rl-sec"><h3>金句</h3>
       ${organized.quotes.map(quote => `<p class="rl-quote">${esc(quote)}</p>`).join('')}</div>` : ''}`
-    : detail.status === 'organizing' ? '<p class="rl-note hdy-wait" role="status">正在整理。</p>' : '<p class="rl-note">录完才会整理。</p>';
+    : detail.status === 'organizing' ? '<p class="rl-note hdy-wait" role="status">正在整理。</p>' : `<p class="rl-note">${detail.status === 'done'
+      ? '这条没有整理稿，文字在「原文」里。' : organizes() ? '录完才会整理。' : '录完会转成文字，在「原文」里看。'}</p>`;
   const text = `<div class="rl-transcript">${detail.readOnly && !/\[\d{1,3}:\d{2}/.test(detail.transcript || '') ? '' : `<p class="rl-note">${hint}</p>`}
     ${transcriptBody(detail)}</div>`;
   return `<div class="segmented rl-tabs">
@@ -1258,7 +1296,7 @@ function toggleSheetLabel(name) {
 // 现在不选也行：这条先标成「待归类」留在这台设备上，不交给网站、不按默认归类，以后在录音库里再选。
 let choice = null;
 const KIND_SAVED = { note: '录音存好了，字稍后进今天的碎碎念。', diary: '录音存好了，稍后整理进当天的日记。',
-  long: '录音存好了，在「录音」里转文字、整理。' };
+  long: '录音存好了，转好的文字在「录音」里看。' };
 const KIND_CHOICES = ['diary', 'long'];
 const PARKED = '原声留在这台设备上，可以在录音库的「需要处理的录音」里再选。';
 function kindTile(mode, c) {
@@ -2062,7 +2100,8 @@ function paintOverlay() {
     <div class="rl-wave">${bars}</div>
     <div class="rl-saved" role="status"><i></i><b></b><small></small></div>
     <div class="rl-rec-btns">${pauseButton}
-      <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>${rec.mode === 'long' ? '结束并整理' : '结束'}</button></div>
+      <button type="button" class="rl-round stop" data-rl-action="stop"><span>${icon('stop', 30)}</span>${
+        rec.mode === 'long' ? endLabel() : '结束'}</button></div>
   </div>`;
   paintClock();
 }
@@ -2251,13 +2290,13 @@ async function completeRecording(session, failed) {
         void openRecordedDiary(session.date);
         if (finished.status !== 'done') toast(recordingMessage(finished.status_label) || '已保存录音，请稍后查看文字',true);
         else toast(session.date === dailyNotesToday() ? '已写进今天的日记' : '已写进昨天的日记');
-      } else toast(recordingMessage(finished?.status_label) || '联网后会补传并整理', finished?.status === 'failed');
+      } else toast(recordingMessage(finished?.status_label) || '联网后会自动补传', finished?.status === 'failed');
     }
   } catch (error) {
     if (session.id && session.mode !== 'note') await rememberFinish(session.id, session.owner).catch(() => {});
     if (session.leaving) return;
     if (!session.kept || session.missingPart) { toast('录音未能完整存到这台设备，请检查可用空间。', true); return; }
-    const message = error?.code === 'NETWORK_UNAVAILABLE' ? '录音已存好，联网后会继续整理。' : error?.message;
+    const message = error?.code === 'NETWORK_UNAVAILABLE' ? '录音已存好，联网后会自动补传。' : error?.message;
     toast((session.interrupted ? NOTE_CUT : '') + (message || '结尾没存好，音频还在这台设备上'), true);
   } finally { clearTimeout(slow); letTakeGo(session); }
   void refresh(false);
@@ -3333,6 +3372,7 @@ function onClick(event) {
   if (action === 'seek') { seekBar(target, event); return; }
   if (action === 'outline') { seekTo(Number(target.dataset.offset)/1000); return; }
   if (action === 'copy') { void copyDetail(); return; }
+  if (action === 'find-todos') { findTodos(); return; }
   if (action === 'download') { downloadAudio(); return; }
   if (action === 'rename') { void rename(id); return; }
 }
@@ -3496,6 +3536,8 @@ export function install() {
   }
   guardRecordGesture();
   document.addEventListener('click', onClick);
+  document.addEventListener('selectionchange', watchSelection);
+  onNoteSuggestRepaint(paintTodoFinder);
   window.addEventListener('online', () => { if (state.recordingLibrary) void refresh(false); });
   document.addEventListener('visibilitychange', onTakeVisibility);
   window.addEventListener('pagehide', () => { if (rec) void keepSlice(rec); });

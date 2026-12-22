@@ -18,6 +18,7 @@ function chatBody(body,model){
 export function reviewTransport(db,env,fetcher){
   return async (url,init)=>{
     const body=JSON.parse(init.body);
+    // 报告这一步只发一次：没连上时结果未知，不换钥匙重发。钥匙不对的，照原样告诉报告页是验证问题。
     const {response}=await withKeys(db,env,'text',async k=>{
       const headers=new Headers(init.headers);headers.set('Authorization','Bearer '+k.key);
       if(k.type==='openai')return {response:await checkedFetch(fetcher,url,{...init,headers})};
@@ -30,6 +31,9 @@ export function reviewTransport(db,env,fetcher){
       const output=msg.tool_calls?.map(c=>({type:'function_call',name:c.function.name,arguments:c.function.arguments,call_id:c.id}))
         ||[{type:'message',content:[{type:'output_text',text:msg.content}]}];
       return {response:Response.json({status:choice.finish_reason==='length'?'incomplete':'completed',output})};
+    },'openai',2,{failover:false}).catch(error=>{
+      if(error.code==='AI_KEYS_UNAVAILABLE'&&[401,403].includes(error.httpStatus))return {response:new Response(null,{status:error.httpStatus})};
+      throw error;
     });
     return response;
   };

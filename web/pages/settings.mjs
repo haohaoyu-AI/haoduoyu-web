@@ -74,8 +74,9 @@ function renderSecurity() {
     ? `<div class="detail-section security-logout"><h3>工作台会话</h3><p class="hint">退出当前账号登录状态。</p>` +
       `<button class="btn" type="button" data-action="logout">${icon("logout", 14)}退出登录</button></div>`
     : "";
-  return `<section class="card panel security-panel"><h2>登录与安全</h2><p class="muted security-context">当前登录：${e(state.me.username)}</p><form ` +
-    `id="password-form" method="post" action="/"><div class="form-field"><label for="current-password">当前密码</label><input class="input" type="password" ` +
+  return `<section class="card panel security-panel"><h2>登录与安全</h2><p class="muted security-context">当前登录：${e(state.me.username)}</p>` +
+    `<details class="settings-fold settings-row"><summary>改密码</summary><form id="password-form" method="post" action="/">` +
+    `<div class="form-field"><label for="current-password">当前密码</label><input class="input" type="password" ` +
     `id="current-password" name="currentPassword" autocomplete="current-password" required></div><div class="form-field field-spaced"><label ` +
     `for="new-password">新密码</label><input class="input" type="password" id="new-password" name="newPassword" autocomplete="new-password" ` +
     `minlength="${MIN_PASSWORD_LENGTH}" required>` +
@@ -83,7 +84,8 @@ function renderSecurity() {
     `</label><input class="input" type="password" id="confirm-password" name="confirmPassword" autocomplete="new-password" ` +
     `minlength="${MIN_PASSWORD_LENGTH}" ` +
     `required></div><p class="form-message" role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">更新密码</button>` +
-    `</div></form><div class="detail-section"><h3>数据导出</h3><a class="btn" href="/api/v1/export" download>${icon("download", 14)}导出发布记录 CSV</a></div>` +
+    `</div></form></details>` +
+    `<div class="detail-section"><h3>数据导出</h3><a class="btn" href="/api/v1/export" download>${icon("download", 14)}导出发布记录 CSV</a></div>` +
     `${logoutSection}</section>`;
 }
 function renderAudit(audit, keys = []) {

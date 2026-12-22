@@ -29,14 +29,15 @@ test('legacy settings routes canonicalize while supported filters and account su
   assert.equal(c.run('state.filters.sort'),'reads');
  }
 });
-test('page and tab history restores review tabs and settings on popstate',()=>{
+test('page and tab history restores settings and the page that opened it on popstate',()=>{
  const c=client('?page=articles&q=hello&account=a');c.run('readRoute();updateRoute();renderShell=()=>{}');
  assert.equal(c.run('state.page'),'review');
  c.run("navigate('settings','keys')");assert.equal(c.run('state.settingsTab'),'ai');
- c.run("navigate('reviews')");assert.equal(c.run('state.page'),'review');assert.match(c.location.search,/page=review/);
- c.back();assert.equal(c.run('state.page'),'settings');assert.equal(c.run('state.settingsTab'),'ai');
+ c.run("navigate('settings','appearance')");c.run("navigate('settings','keys')");
+ // 换设置分类不多记一步：退一次就回到打开设置的那一页。
  c.back();assert.equal(c.run('state.page'),'review');assert.equal(c.run('state.account'),'a');
- c.forward();assert.equal(c.run('state.settingsTab'),'ai');
+ c.forward();assert.equal(c.run('state.page'),'settings');assert.equal(c.run('state.settingsTab'),'ai');
+ c.run("navigate('reviews')");assert.equal(c.run('state.page'),'review');assert.match(c.location.search,/page=review/);
 });
 test('a late old settings response cannot overwrite a newer page or its loading state',async()=>{
  const c=client();c.run("let finish;api=path=>path==='/api-keys'?Promise.resolve([]):new Promise(resolve=>finish=resolve);state.page='settings';state.settingsTab='log';let pending=renderPage()");

@@ -15,7 +15,13 @@ const nav = [
   { id: "ai-reports", label: "AI 日报", icon: "calendar" },
   { id: "settings", label: "设置", icon: "settings" }
 ];
-const settingsTabs = { appearance: "外观", todo: "待办与挂件", ai: "API 钥匙", security: "安全", log: "操作日志" };
+const settingsTabs = { appearance: "通用", todo: "待办与挂件", recording: "录音", ai: "AI", security: "账号安全", about: "关于与更新", log: "操作日志" };
+// 名字、图标、时长、录完怎么处理：录音库和设置里的「录音」共用这一份。
+export const recordingKinds = {
+  note: ["随手记", "mic", "最长 10 分钟", "转成文字，存进今天的碎碎念"],
+  diary: ["日记", "diary", "最长 3 小时", "转成文字，第二天早上整理进那天的日记"],
+  long: ["长录音", "long", "最长 3 小时", "上课、讲座：录完转成文字，存一份到 Drive"],
+};
 const legacyPages = { management: "todo", accounts: "todo", keys: "ai", openai: "ai", workspace: "todo" };
 const defaultFilters = () => ({ mode: "", from: "", to: "", sort: "published_at", order: "desc", group: "", platform: "", topic: "",
   data_status: "", status: "published", slot: "", writer: "", has_warnings: "", has_pending_verify: "", series_no_min: "", series_no_max: "" });

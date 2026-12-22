@@ -8,8 +8,31 @@ const IDEA_LABEL = "想法池";
 // "AI 读碎碎念": after a 碎碎念 is sent it is read once; under it the page may offer a to-do it states or implies
 // ("要不要约小黑见个面？") and suggested labels. Nothing is added or labelled until the person taps it.
 const readings = new Map();
-let repaint = () => {};
-export function setNoteSuggestRepaint(callback) { repaint = callback; }
+const painters = new Set();
+let paintNotes = () => {};
+const repaint = () => { paintNotes(); for (const paint of painters) paint(); };
+export function setNoteSuggestRepaint(callback) { paintNotes = callback; }
+export function onNoteSuggestRepaint(callback) { painters.add(callback); }
+
+// 没开、没配钥匙、登录没了、内容不收的：重试也没用，不出声。
+const SILENT = new Set(["OPENAI_REVIEW_NOT_CONFIGURED", "OPENAI_REVIEW_INVALID_KEY_FORMAT", "GEMINI_NOT_CONFIGURED",
+  "GEMINI_INVALID_KEY_FORMAT", "SPEECH_NOT_CONFIGURED", "KEY_STORAGE_UNAVAILABLE"]);
+const LIMIT_TEXT = "今天的 AI 次数用完了，明天再帮你看。次数可以在设置里调。", LIMIT_DAY = "hdy-ai-limit-day";
+let limitDay = "";
+function firstLimitToday() {
+  const today = bjtDate();
+  let told = limitDay;
+  try { told ||= localStorage.getItem(LIMIT_DAY); localStorage.setItem(LIMIT_DAY, today); } catch { /* 存不了就只记在内存里 */ }
+  limitDay = today;
+  return told !== today;
+}
+/** "" 不出声；"limit" 今天的次数用完；"retry" 过一会儿可能就好。 */
+function failureKind(error) {
+  // 上限设成 0 等于主人关掉了，不算用完。
+  if (error?.code === "REVIEW_AI_LIMIT") return /（0 次）/.test(error.message) ? "" : "limit";
+  if (error?.name === "AbortError" || SILENT.has(error?.code) || [400, 401, 403, 404, 410, 413].includes(error?.status)) return "";
+  return "retry";
+}
 const FUTURE = { this_week: "本周", next_week: "下周", this_month: "本月", next_month: "下个月", every_week: "每周", every_month: "每月" };
 function whenLabel(todo, today = bjtDate()) {
   if (todo.when === "day" && todo.date) return smartDayLabel(todo.date, today);
@@ -22,10 +45,13 @@ export async function suggestForNote(item, labels) {
   const text = String(item?.serverText ?? item?.draft ?? "").trim(), key = `${item?.id}:${item?.version}`;
   // Very short notes are skipped; labels do not determine whether a note is eligible for reading.
   if (!item?.id || [...text].length < 4 || readings.get(item.id)?.key === key) return;
+  await readNote(item, key, { text, labels, current: item.labels || [] }, 0);
+}
+async function readNote(item, key, body, tries) {
   const reading = { key, status: "reading", todo: null, todos: [], picked: [], labels: [], idea: "", done: {}, error: "" };
   readings.set(item.id, reading); repaint();
   try {
-    const data = await api("/note-suggest", { method: "POST", body: { text, labels, current: item.labels || [] } });
+    const data = await api("/note-suggest", { method: "POST", body });
     if (readings.get(item.id) !== reading) return;
     // A long paragraph can name several to-dos (todos); older replies carry only todo.
     const todos = Array.isArray(data.todos) ? data.todos.filter(todo => todo?.text) : data.todo ? [data.todo] : [];
@@ -34,25 +60,82 @@ export async function suggestForNote(item, labels) {
     if (!data.needs_model || !todos.length && !data.labels?.length && !idea) { readings.delete(item.id); repaint(); return; }
     Object.assign(reading, { status: "ready", todo: todos.length === 1 ? todos[0] : null, todos: todos.length > 1 ? todos : [],
       picked: todos.map(() => true), labels: data.labels || [], idea });
-  } catch { readings.delete(item.id); }
+  } catch (error) {
+    if (readings.get(item.id) !== reading) return;
+    const kind = failureKind(error);
+    if (kind === "retry") Object.assign(reading, { status: "failed", message: tries ? error?.message || "" : "",
+      retry: () => readNote(item, key, body, tries + 1) });
+    // 留一条看不见的记号：同一版碎碎念不会自己再去问一遍。
+    else if (kind === "limit") Object.assign(reading, firstLimitToday() ? { status: "limit", message: LIMIT_TEXT } : { status: "quiet" });
+    else readings.delete(item.id);
+  }
   repaint();
 }
 
+// 录音文字里「找出待办」：同一个接口、同一套勾选，点一下只问一次；选中了文字就只看选中的。
+export const TODO_READ_MAX = 4000;
+export function todoReadingText(transcript, selected = "") {
+  const clean = value => String(value || "").replace(/\[\d{1,3}:\d{2}(?::\d{2})?\]/g, " ").replace(/[^\S\n]+/g, " ").trim();
+  const picked = clean(selected), whole = picked || clean(transcript);
+  let text = whole.slice(0, TODO_READ_MAX);
+  if (/[\ud800-\udbff]$/.test(text)) text = text.slice(0, -1); // 别把一个表情切成两半
+  const cut = whole.length > TODO_READ_MAX;
+  return { text, cut, scope: `${picked ? "只看了选中的文字" : cut ? "" : "看了全文"}${cut
+    ? `${picked ? "里的" : "只看了"}前 ${TODO_READ_MAX} 字${picked ? "" : "，要看别处就先选中那段再点"}` : ""}` };
+}
+let enabled = null, enabledAt = 0, asking = null;
+/** 这项功能开着、也有钥匙可用吗？问网站，五分钟内记住；不会去问 AI。没问到时返回 false，问到了会重画。 */
+export function noteReadingEnabled() {
+  if (!asking && Date.now() - enabledAt > 300000) {
+    asking = api("/note-suggest", { suppressAuthRedirect: true }).then(data => { enabled = data?.enabled === true; enabledAt = Date.now(); },
+      () => { enabledAt = Date.now() - 270000; }).then(() => { asking = null; repaint(); }); // 没问到，半分钟后再问
+  }
+  return enabled === true;
+}
+export async function findTodosIn(id, { text, scope }) {
+  if (readings.get(id)?.status === "reading" || readings.get(id)?.busy) return;
+  const reading = { status: "reading", scope, todo: null, todos: [], picked: [], labels: [], idea: "", done: {}, error: "" };
+  readings.set(id, reading); repaint();
+  try {
+    const data = await api("/note-suggest", { method: "POST", body: { text, labels: [] } });
+    if (readings.get(id) !== reading) return;
+    if (data.off) { enabled = false; enabledAt = Date.now(); readings.delete(id); repaint(); return; } // 刚在设置里关掉了
+    const todos = Array.isArray(data.todos) ? data.todos.filter(todo => todo?.text) : data.todo ? [data.todo] : [];
+    Object.assign(reading, { status: todos.length ? "ready" : "empty", todo: todos.length === 1 ? todos[0] : null,
+      todos: todos.length > 1 ? todos : [], picked: todos.map(() => true) });
+  } catch (error) {
+    if (readings.get(id) !== reading) return;
+    const kind = failureKind(error);
+    Object.assign(reading, kind === "limit" ? { status: "limit", message: LIMIT_TEXT }
+      : { status: "failed", message: error?.message || "", ...(kind === "retry" ? { retry: () => findTodosIn(id, { text, scope }) } : {}) });
+  }
+  repaint();
+}
+
+function headline(reading) {
+  if (reading.status === "reading") return "AI 正在看这条…";
+  if (reading.status === "failed") return `没识别成${reading.message ? "：" + reading.message : ""}${reading.retry ? " · " : ""}`;
+  if (reading.status === "limit") return reading.message;
+  return [reading.status === "empty" ? "没找到要做的事" : "AI 看了这条", reading.scope].filter(Boolean).join(" · ");
+}
 /** Under a saved 碎碎念: the reading, while there is something left to offer. */
 export function paintNoteSuggestion(node, item) {
   const reading = readings.get(item.id);
   let box = node.querySelector(":scope > .note-suggest");
-  if (!reading || item.deleted) { box?.remove(); return; }
+  if (!reading || reading.status === "quiet" || item.deleted) { box?.remove(); return; }
   if (!box) { box = document.createElement("div"); box.className = "note-suggest"; box.setAttribute("role", "status"); node.append(box); }
   const inPool = (item.labels || []).includes(IDEA_LABEL);
-  const key = JSON.stringify([reading.status, reading.done, reading.error, reading.busy, reading.picked, inPool]);
+  const key = JSON.stringify([reading.status, reading.done, reading.error, reading.busy, reading.picked, inPool, reading.message, reading.scope]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   const make = (tag, className, text) => {
     const node = document.createElement(tag); node.className = className; if (text) node.textContent = text; return node;
   };
-  const looking = reading.status === "reading";
-  const head = make("p", looking ? "note-suggest-head hdy-wait" : "note-suggest-head", looking ? "AI 正在看这条…" : "AI 看了这条");
+  const head = make("p", reading.status === "reading" ? "note-suggest-head hdy-wait" : "note-suggest-head", headline(reading));
+  if (reading.retry && reading.status === "failed") {
+    const again = make("button", "note-suggest-btn", "重试"); again.type = "button";
+    again.dataset.noteSuggest = "retry"; again.dataset.noteSuggestId = item.id; head.append(again);
+  }
   if (reading.status !== "reading") {
     const close = make("button", "note-suggest-close", "×"); close.type = "button";
     close.dataset.noteSuggest = "dismiss"; close.dataset.noteSuggestId = item.id;
@@ -140,6 +223,7 @@ async function addTodo(todo) {
 export async function actOnNoteSuggestion(target, { relabel, current }) {
   const id = target.dataset.noteSuggestId, reading = readings.get(id), action = target.dataset.noteSuggest;
   if (!reading || reading.busy) return;
+  if (action === "retry") { if (reading.status === "failed") void reading.retry?.(); return; }
   if (action === "dismiss") { readings.delete(id); repaint(); return; }
   if (action === "pick") {
     const index = Number(target.dataset.noteSuggestIndex);

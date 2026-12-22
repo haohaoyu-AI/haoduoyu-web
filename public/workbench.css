@@ -28,10 +28,6 @@
 .workbench-setting-links { display:flex; flex-wrap:wrap; gap:var(--space-12); margin-top:var(--space-24); }
 .workbench-settings>p { margin-top:var(--space-10); }
 .workbench-settings { min-width:0; overflow-wrap:anywhere; }
-.todo-settings { margin-top:var(--space-24); }
-.todo-settings .todo-list-options { justify-content:flex-start; flex-wrap:wrap; }
-.todo-settings .todo-list-options .form-message { flex-basis:100%; }
-.todo-settings .todo-list-options .form-message:empty { display:none; }
 .page-tabs { max-width:100%; }
 .daily-todos [hidden] { display:none!important; }
 .todo-view-links { display:flex; gap:var(--space-4); }
@@ -1152,14 +1148,63 @@ body.floating-workbench {
   max-width:980px; width:100%; margin-inline:auto; box-sizing:border-box;
 }
 #main:has(.page-tabs) > .page-tabs { display:flex; margin-bottom:18px; }
-.settings-keys-card { margin-top:16px; }
-.settings-offline-card { margin-top:18px; }
 .security-logout { margin-top:18px; padding-top:16px; border-top:1px dashed var(--color-divider); }
 .security-logout .btn { margin-top:8px; }
-/* 网站要登录以后的「安全」：退出、改密码、已连接 */
+/* 设置页：每块都是同样的卡片、标题和间距 */
+#page-header[data-settings-tab] ~ :is(.card,[data-client-slot]) { max-width:980px; margin:16px auto 0; }
+#page-header[data-settings-tab] ~ .page-tabs + .card,
+#page-header[data-settings-tab] ~ #page-content:empty + .card { margin-top:0; }
+#page-header[data-settings-tab] ~ .card + #page-content { margin-top:16px; }
+#page-header[data-settings-tab] ~ #page-content > * + *,[data-client-slot] > * + * { margin-top:16px; }
+[data-client-slot]:empty { display:none; }
+#page-header[data-settings-tab] ~ * .skin-picker { margin-block:0; }
+#page-header[data-settings-tab] ~ * :is(.hint,.security-context) { font-size:13px; }
+#page-header[data-settings-tab] ~ .card .offline-settings-toggle { margin-inline-start:-12px; padding-inline:12px; }
+/* 老版 Windows 在每个标签都放「桌面端更新」，只在「关于与更新」里露出来 */
+#page-header[data-settings-tab]:not([data-settings-tab="about"]) ~ #desktop-update-settings { display:none; }
+#page-header[data-settings-tab] ~ * h2 { margin:0 0 12px; font-size:17px; }
+#page-header[data-settings-tab] ~ * h3 { margin:16px 0 4px; font-size:15px; }
+#page-header[data-settings-tab] ~ .page-tabs > [data-waiting]::before {
+  content:""; order:1; flex:none; width:7px; height:7px; margin-left:6px; border-radius:50%; background:var(--skin-danger,var(--danger)); /* ::after 是按下的颜色 */
+}
+.todo-settings .todo-list-options { justify-content:space-between; flex-wrap:wrap; margin:0; color:var(--ink); font-size:15px; }
+.todo-settings .todo-list-options .form-message { flex-basis:100%; margin:0; }
+.todo-settings .todo-list-options .form-message:empty { display:none; }
+/* 勾选项（触摸轻震，和手机 App 放进来的那一行）：勾和字对齐，一整行都能点 */
+:is(.settings-checks,#android-today-settings) label { display:flex; align-items:center; gap:10px; min-height:44px; font-size:15px; cursor:pointer; }
+:is(.settings-checks,#android-today-settings) input[type=checkbox] { flex:none; width:18px; height:18px; margin:0; accent-color:var(--accent); }
+.recording-settings ul { list-style:none; margin:0; padding:0; }
+.recording-settings li { display:grid; gap:2px; padding:10px 0; border-top:1px dashed var(--color-divider); font-size:15px; }
+.recording-settings li:first-child { padding-top:0; border-top:0; }
+.recording-settings li span { color:var(--ink-2); font-size:14px; line-height:1.5; }
+.recording-settings .btn { margin-top:12px; }
+/* 点开才展开的一行：改密码、模型与用量 */
+.settings-fold > summary { justify-content:space-between; min-height:44px; padding:0; font-size:15px; font-weight:600; }
+.settings-fold > summary::before,.settings-fold[open] > summary::before { display:none; }
+.settings-fold > summary::after,.settings-link::after {
+  content:""; flex:none; width:8px; height:8px; margin-right:4px; border:solid var(--ink-3); border-width:0 2px 2px 0; transform:rotate(45deg);
+}
+.settings-fold[open] > summary::after { transform:rotate(-135deg); }
+.settings-link::after { transform:rotate(-45deg); }
+.settings-row { border-top:1px dashed var(--color-divider); }
+.settings-link {
+  display:flex; align-items:center; justify-content:space-between; width:100%; min-height:44px; padding:0; border-width:1px 0 0;
+  background:none; color:var(--ink); font:inherit; font-size:15px; font-weight:600; text-align:left; cursor:pointer;
+}
+.settings-row > form { max-width:400px; margin:0; padding:8px 0 16px; border:0; }
+#page-header[data-settings-tab] ~ * .model-options > summary { margin-block:-10px; }
+#page-header[data-settings-tab] ~ * .model-options > summary > h2 { margin:0; }
+#page-header[data-settings-tab] ~ * .model-options .ai-settings { padding-top:22px; }
+#page-header[data-settings-tab] ~ * #ai-settings h2 { margin:24px 0 10px; font-size:15px; }
+#page-header[data-settings-tab] ~ * #ai-settings-form:first-child > h2:first-child { margin-top:0; }
+@media (max-width:560px) {
+  /* 手机上六个标签排两行，一眼看全，不用左右划 */
+  #page-header[data-settings-tab] ~ .page-tabs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); border-radius:18px; }
+  #page-header[data-settings-tab] ~ .page-tabs > .btn { justify-content:center; padding-inline:4px; }
+}
+/* 「账号安全」和「AI」里的「AI 助理」 */
 .site-login-actions { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:8px; margin:4px 0 18px; }
-.site-login-panel #site-login-password-form { padding-top:16px; border-top:1px dashed var(--color-divider); }
-.site-login-connectors { max-width:560px; margin-top:16px; }
+.site-login-connectors code { overflow-wrap:anywhere; }
 .site-login-connector-list { list-style:none; margin:8px 0 0; padding:0; }
 .site-login-connector {
   display:flex; align-items:center; justify-content:space-between; gap:12px; padding:10px 0; border-top:1px dashed var(--color-divider);
@@ -1399,6 +1444,8 @@ body.floating-workbench {
 .skin-choice:has(:checked) { border-color:var(--site-accent); box-shadow:inset 0 0 0 1px var(--site-accent); }
 .skin-choice input { margin:0; width:18px; height:18px; accent-color:var(--site-accent); }
 .skin-choice:focus-within { outline:2px solid var(--site-accent); outline-offset:2px; }
+/* 「跟随系统」的小样：左边浅色皮肤的底，右边夜航的底。 */
+.skin-picker .skin-swatch[data-preview="auto"] { background:linear-gradient(90deg,#f7f6f2 0 50%,#142228 50%); }
 .skin-swatch {
   grid-column:1 / -1; height:30px; border-radius:4px;
   background:linear-gradient(90deg,var(--skin-canvas) 0 38%,var(--skin-card) 38% 72%,var(--skin-accent) 72%);
@@ -1481,9 +1528,7 @@ body.floating-workbench {
 .focus-bars.is-month small { font-size:9px; }
 .focus-bars.is-month .focus-bar:not(:first-child):not(.is-today):not(:nth-child(5n)) small { visibility:hidden; }
 
-.widget-tags-card { margin-top:16px; }
-.widget-tags h2 { margin:0 0 4px; font-size:16px; }
-.widget-tag-preview { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0; padding:10px 12px; border-radius:12px; background:var(--color-white-a-55, rgba(255,255,255,.5)); }
+.widget-tag-preview { display:flex; flex-wrap:wrap; gap:6px; margin:12px 0; }
 .widget-tag-chip { padding:3px 10px; border-radius:999px; font-size:12.5px; border:1px solid var(--color-divider); color:var(--color-text-secondary); }
 .widget-tag-chip.is-first { background:var(--accent); border-color:var(--accent); color:var(--skin-on-accent, #fff); }
 .widget-tag-list { list-style:none; margin:0; padding:0; display:grid; gap:2px; }
@@ -1553,6 +1598,7 @@ body.floating-workbench {
 .rl-progress > i { display:block; height:100%; width:var(--w, 0%); border-radius:3px; background:var(--site-accent); }
 .rl-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .rl-actions .btn { min-height:38px; }
+.rl-actions .btn[hidden] { display:none; }
 .btn.rl-danger { color:var(--color-danger); }
 .rl-foot { font-size:12.5px; color:var(--color-text-muted); text-align:center; padding:4px 0 0; }
 .rl-quiet { margin:0; text-align:center; }
