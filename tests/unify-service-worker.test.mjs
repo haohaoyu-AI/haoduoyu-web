@@ -231,6 +231,69 @@ test('background refresh detects a different build without replacing any old-gen
   assert.equal(await cached.text(),a.assets['/app.js']);
 });
 
+const opened=(runtime,built,options={})=>Promise.all([
+  fetched(runtime,'/',{request:{url:ORIGIN+'/',method:'GET',mode:'navigate'},...options}),
+  ...Object.keys(built.assets).map(path=>fetched(runtime,`${path}?__shell=${built.version}`,options))]);
+const paths=runtime=>runtime.requests.map(request=>new URL(request.url).pathname);
+
+test('reopening an unchanged version downloads only the small version page, never the other shell files',async()=>{
+  const built=fixture(),runtime=await installed(built);
+  for(let i=0;i<3;i++) {
+    runtime.requests.length=0;
+    await opened(runtime,built);
+    assert.ok(runtime.requests.length>0&&paths(runtime).every(path=>path==='/'),paths(runtime).join());
+    assert.ok(runtime.requests.every(request=>request.options.cache==='no-store'));
+  }
+  assert.equal(runtime.state.updates,0);
+});
+
+test('damaged, unreadable or missing cached files are downloaded again on their own and then stay local',async()=>{
+  const built=fixture(),runtime=await installed(built),cache=await runtime.caches.open(PREFIX+built.version);
+  const damage={
+    damaged:key=>cache.put(key,new Response('broken')),
+    missing:key=>cache.delete(key),
+    unreadable:key=>cache.entries.set(key,{clone:()=>({arrayBuffer:async()=>{throw Error('synthetic disk failure');}})})
+  };
+  for(const [kind,apply] of Object.entries(damage))for(const path of ['/style.css','/app.js']) {
+    await apply(ORIGIN+path);runtime.requests.length=0;
+    await fetched(runtime,`${path}?__shell=${built.version}`);
+    assert.equal(paths(runtime).filter(value=>value===path).length,1,kind+path);
+    assert.equal(await (await cache.match(ORIGIN+path)).text(),built.assets[path],kind+path);
+    runtime.requests.length=0;await opened(runtime,built);
+    assert.ok(paths(runtime).every(value=>value==='/'),kind+path);
+  }
+  assert.equal(runtime.state.updates,0);
+});
+
+test('a damaged file never takes bytes from a different release, which is reported as an update instead',async()=>{
+  const a=fixture('A'),runtime=await installed(a),cache=await runtime.caches.open(PREFIX+a.version);
+  await cache.put(ORIGIN+'/style.css',new Response('broken'));
+  runtime.state.network=fixture('B').network;
+  await fetched(runtime,`/style.css?__shell=${a.version}`);
+  assert.equal(runtime.state.updates,1);
+  assert.equal(await (await cache.match(ORIGIN+'/style.css')).text(),'broken');
+});
+
+test('any release, forward or back, is noticed by a navigation and by a host page that only loads app.js',async()=>{
+  const a=fixture('A'),b=fixture('B');
+  for(const [from,to] of [[a,b],[b,a]]) {
+    const page=await installed(from);page.state.network=to.network;
+    await fetched(page,'/',{request:{url:ORIGIN+'/',method:'GET',mode:'navigate'}});
+    assert.equal(page.state.updates,1);
+    const host=await installed(from);host.state.network=to.network;
+    await fetched(host,`/app.js?__shell=${from.version}`);
+    assert.equal(host.state.updates,1);
+  }
+  // A page still pinned to A under an active B asks about B: no update while B is what the site serves.
+  const old=await installed(a,{clients:[{id:'old-tab'}]});
+  await fetched(old,`/app.js?__shell=${a.version}`,{clientId:'old-tab'});
+  const current=await installed(b,{caches:old.caches,clients:[{id:'old-tab'}]});current.requests.length=0;
+  assert.equal(await (await fetched(current,`/app.js?__shell=${a.version}`,{clientId:'old-tab'})).text(),a.assets['/app.js']);
+  assert.deepEqual(paths(current),['/']);assert.equal(current.state.updates,0);
+  const kept=await (await old.caches.open(PREFIX+a.version)).match(ORIGIN+'/');
+  assert.equal(await kept.text(),a.indexHtml);
+});
+
 test('concurrent shell hash mismatches deduplicate registration.update() and skip while installing or waiting',async()=>{
   const a=fixture('A'),b=fixture('B'),started=deferred(),pending=deferred(),twoSettled=deferred();
   const runtime=await installed(a,{registration:{update:async()=>{
