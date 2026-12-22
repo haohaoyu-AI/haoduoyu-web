@@ -1,13 +1,11 @@
 // 只读日记目录。一天多篇分别计数，录音占位和周总结不算日记。
-export function calendarGrid(rows, month, yearView, today, selected, {heartDates=[], canOpenEmpty=false, scoreFor=()=>undefined} = {}) {
+export function calendarGrid(rows, month, yearView, today, selected, {heartDates=[], canOpenEmpty=false} = {}) {
   const year = Number(month.slice(0,4)), m = Number(month.slice(5));
   const totals = Array(12).fill(0), days = new Set();
-  const scores = new Map();
-  for (const {date,score} of rows || []) {
+  for (const {date} of rows || []) {
     if (!date?.startsWith(year + '-')) continue;
     totals[Number(date.slice(5,7)) - 1]++;
     days.add(date);
-    if (score != null && !scores.has(date)) scores.set(date,score);
   }
   const heart = new Set(heartDates);
   const count = n => rows ? n + ' 篇' : '目录未就绪';
@@ -24,12 +22,7 @@ export function calendarGrid(rows, month, yearView, today, selected, {heartDates
       const date = month + '-' + String(i).padStart(2,'0');
       const has = days.has(date), hasHeart = heart.has(date);
       const availability = date === today ? 'aria-current="date"' : date > today || !has && !hasHeart && !canOpenEmpty ? 'disabled' : '';
-      const local = scoreFor(date), score = local === undefined ? scores.get(date) : local;
-      const rated = Number.isInteger(score) && score >= 1 && score <= 10;
-      const tone = score >= 8 ? 'high' : score >= 5 ? 'mid' : 'low';
-      const badge = rated ? `<small class="dj-rating ${tone}">${score}分</small>` : '';
-      const label = date + (has ? ' 有日记' : hasHeart ? ' 有心灵交流' : '') + (rated ? ' ' + score + '分' : '');
-      cells += button(date,i + badge,`${chosen(date === selected)} aria-label="${label}"
+      cells += button(date,i,`${chosen(date === selected)} aria-label="${date}${has ? ' 有日记' : hasHeart ? ' 有心灵交流' : ''}"
         class="${has || hasHeart ? 'has-entry' : ''}" ${availability}`);
     }
   }

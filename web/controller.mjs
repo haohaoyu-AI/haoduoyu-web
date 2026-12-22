@@ -73,8 +73,7 @@ function renderPageHeader() {
   // 2026-12-16：V字 / Z极客 改成内容复盘页里的顶部标签；AI 日报不再切账号。
   // No login button anywhere: the owner signs in only by opening ?page=login directly.
   const actions = `<div class="head-actions">${focusChip()}</div>`;
-  return `<div class="heading-left">${backButton()}<div class="page-head-titles"><h1>${e(title)}</h1>\
-<p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
+  return `<div class="heading-left"><div class="page-head-titles"><h1>${e(title)}</h1><p class="page-head-sub">${e(subtitle)}</p></div></div>${actions}`;
 }
 function availableSettingsTabs() {
   const {appearance, todo, ai, security} = settingsTabs;
@@ -93,10 +92,6 @@ function mainContent() {
       // 设置页最下面也有一行写全的版本号和更新时间（手机顶栏那行是短的）；点一下照旧能看说话记录。
       '<p class="settings-build"><small class="mobile-build-info settings-build-info"></small></p>' : "");
 }
-function backButton() {
-  return `<button class="icon-button site-back" type="button" aria-label="返回" title="返回"
-    ${globalThis.history?.state?.inApp ? '' : 'hidden'}>${icon('arrow',19)}</button>`;
-}
 function reuseShell() {
   const shell = $(".shell"), main = $("#main");
   if (!main || shell?.dataset.session !== String(runtime.sessionEpoch) || shell.dataset.user !== state.me?.id) return false;
@@ -109,8 +104,6 @@ function reuseShell() {
   }
   syncWorkbenchNavigation();
   syncReviewAccountLinks(state.account || "V字");
-  const back = $(".mobile-bar .site-back",shell);
-  if (back) back.hidden = !globalThis.history?.state?.inApp;
   main.innerHTML = mainContent();
   paintMobileBuildInfo();
   return true;
@@ -134,7 +127,7 @@ href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}
   "close")}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div \
 class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div>\
 </aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">\
-${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
+<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
 <small class="sync-status"></small></span>${focusChip()}\
 <a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" \
 aria-label="设置">${icon("settings", 20)}</a></header>\

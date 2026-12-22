@@ -434,7 +434,7 @@ function clearHeader() {
 function archiveTools() {
   const options = [['all','全部来源'],['haoduoyu','好多鱼'],['dedao','得到大脑']].map(([value,label]) =>
     `<option value="${value}"${value === ui.source ? ' selected' : ''}>${label}</option>`).join('');
-  const filters = [['diary','日记'],['long','长录音']].map(([mode,label]) =>
+  const filters = [['all','全部'],['pending','待归类'],['long','长录音'],['diary','日记'],['note','随手记']].map(([mode,label]) =>
     `<button type="button" class="rl-chip" data-rl-action="filter" data-mode="${mode}">${label}</button>`).join('');
   return `<div class="dj-tools"><label class="dj-search">${icon('search')}
     <input type="search" class="rl-search" maxlength="40" placeholder="搜标题和录音里说的话" aria-label="搜标题和录音里说的话" value="${esc(ui.query)}">
@@ -447,6 +447,9 @@ function paintShell(section) {
     ${state.diaryPage ? archiveTools() : `
     <div class="rl-toolbar">
       <div class="rl-filters" role="group" aria-label="按种类筛选">
+        <button type="button" class="rl-chip" data-rl-action="filter" data-mode="all" aria-pressed="true">全部 <small>0</small></button>
+        <button type="button" class="rl-chip" data-rl-action="filter" data-mode="pending" aria-pressed="false">待归类</button>
+        <button type="button" class="rl-chip" data-rl-action="filter" data-mode="note" aria-pressed="false">随手记</button>
         <button type="button" class="rl-chip" data-rl-action="filter" data-mode="diary" aria-pressed="false">日记</button>
         <button type="button" class="rl-chip" data-rl-action="filter" data-mode="long" aria-pressed="false">长录音</button>
       </div>
@@ -574,28 +577,24 @@ function clearSelection() {
 }
 function visibleGroups() {
   const days = libraryDays();
-  if (ui.deleted) return days;
-  const groups = state.diaryPage ? recordingGroups(days, ui.archive, ui.source, ui.filter) : days;
-  return groups.map(group => ({...group, items:group.items.filter(item =>
-    !item.pendingKind && ['diary','long'].includes(item.mode) && (ui.filter === 'all' || item.mode === ui.filter)
-  )})).filter(group => group.items.length);
-}
-function recoveryCards(items,desktop,open) {
-  if (ui.deleted || ui.query || ui.source === 'dedao') return '';
-  const pending = items.filter(item => item.pendingKind ||
-    item.mode === 'note' && (item.localOnly || item.localPending || item.confirmation === 'save-note' || item.status === 'failed'));
-  if (!pending.length) return '';
-  return `<details class="rl-recovery" ${open?'open':''}><summary>需要处理的录音 · ${pending.length}</summary>
-    ${pending.map(item => cardHtml(item,desktop)).join('')}</details>`;
+  if (!state.diaryPage || ui.deleted) return days;
+  if (ui.filter === 'pending') return recordingGroups(days.map(day => ({...day, items:day.items.filter(item => item.pendingKind)})), [], ui.source, 'all');
+  return recordingGroups(days, ui.archive, ui.source, ui.filter);
 }
 function groupHtml(groups, desktop) {
   let lastMonth = '';
-  return groups.map(({day,items,label}) => {
+  return groups.map(group => {
+    const {day, items} = group;
+    const notes = items.filter(item => item.mode === 'note');
+    const fold = !ui.query && ui.filter === 'all' && notes.length;
+    const expanded = ui.expanded.has(day);
+    const toggle = fold ? `<button class="rl-notes-toggle" data-rl-action="notes" data-day="${esc(day)}" aria-expanded="${expanded}">
+      随手记 ${notes.length} 条${icon('chev',13)}</button>` : '';
     const month = day ? day.slice(0,4) + '年' + Number(day.slice(5,7)) + '月' : '没日期';
-    const title = label || (lastMonth === month ? '' : month);
-    lastMonth = label ? '' : month;
-    const heading = title ? `<div class="rl-day">${esc(title)}</div>` : '';
-    return heading + items.map(item => cardHtml(item,desktop)).join('');
+    const label = group.label || (lastMonth === month ? '' : month);
+    lastMonth = group.label ? '' : month;
+    const heading = label || toggle ? `<div class="rl-day">${esc(label)}${toggle}</div>` : '';
+    return heading + items.filter(item => !fold || expanded || item.mode !== 'note').map(item => cardHtml(item,desktop)).join('');
   }).join('');
 }
 function paintList(withDetail = true) {
@@ -604,7 +603,9 @@ function paintList(withDetail = true) {
   if (!list) return;
   root.classList.toggle('is-wide', wide());
   const items = allItems();
-  const recovery = recoveryCards(items,wide(),list.querySelector?.('.rl-recovery')?.open);
+  const counts = items.length;
+  const total = root.querySelector('.rl-chip[data-mode="all"] small');
+  if (total) total.textContent = String(counts);
   root.querySelectorAll('.rl-chip[data-mode]').forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.mode === ui.filter));
   });
@@ -615,17 +616,17 @@ function paintList(withDetail = true) {
   } else if (ui.deleted && ui.readError) {
     list.innerHTML = '<button type="button" class="btn" data-rl-action="reload">最近删除没读出来，点这里重试</button>';
   } else if (state.diaryPage && !ui.deleted) {
-    list.innerHTML = (groupHtml(groups,desktop) + recovery) || '<p class="rl-note">没有找到这样的录音。</p>';
+    list.innerHTML = groupHtml(groups,desktop) || '<p class="rl-note">没有找到这样的录音。</p>';
     if (ui.archiveError) list.innerHTML += '<button type="button" class="btn" data-rl-action="reload">旧录音没读出来，点这里重试</button>';
     applyRecordingMetrics(list);
-  } else if (!groups.length && !recovery) {
+  } else if (!items.length) {
     list.innerHTML = `<p class="rl-note">${ui.deleted ? '最近删除里是空的。' : ui.query ? '没有找到这样的录音。' : '还没有录音。'}</p>`;
   } else {
     list.innerHTML = groups.map(day => {
-      const visible = day.items || [];
+      const visible = (day.items || []).filter(item => ui.filter === 'all' || (ui.filter === 'pending' ? item.pendingKind : item.mode === ui.filter));
       if (!visible.length) return '';
       return `<div class="rl-day">${esc(day.label || day.day)}</div>` + visible.map(item => cardHtml(item, desktop)).join('');
-    }).join('') + recovery;
+    }).join('');
     applyRecordingMetrics(list);
   }
   const foot = root.querySelector('.rl-foot');
@@ -637,8 +638,7 @@ function paintList(withDetail = true) {
   }
   const quiet = root.querySelector('.rl-quiet');
   if (quiet) {
-    quiet.innerHTML = `<button type="button" class="btn text" data-rl-action="deleted"
-      ${ui.deleted?'data-return-library':''}>${ui.deleted ? '返回录音库' : '最近删除'}</button>`;
+    quiet.innerHTML = `<button type="button" class="btn text" data-rl-action="deleted">${ui.deleted ? '返回录音库' : '最近删除'}</button>`;
   }
   if (withDetail) paintPane();
 }
@@ -1232,7 +1232,7 @@ let choice = null;
 const KIND_SAVED = { note: '录音存好了，字稍后进今天的碎碎念。', diary: '录音存好了，稍后整理进当天的日记。',
   long: '录音存好了，在「录音」里转文字、整理。' };
 const KIND_CHOICES = ['diary', 'long'];
-const PARKED = '原声留在这台设备上，可以在录音库的「需要处理的录音」里再选。';
+const PARKED = '已放进「待归类」，原声在这台设备上，可以到录音库里再选。';
 function kindTile(mode, c) {
   const [top, bottom] = { diary: ['整理进当天的', '日记'], long: ['开会、上课', '只进录音库'] }[mode];
   const on = mode === c.mode;
@@ -1242,14 +1242,14 @@ function kindTile(mode, c) {
 }
 function choiceHtml(c) {
   const head = c.recovered ? '上次录到一半的还在 · ' : '录好了 · ';
-  const done = c.mode ? '存为' + MODES[c.mode][0] : c.unsaved?.size ? '请先选一种' : '稍后选择';
+  const done = c.mode ? '存为' + MODES[c.mode][0] : c.unsaved?.size ? '请先选一种' : '先放待归类';
   return `<div class="rl-backdrop" data-rl-action="kind-later"></div>
     <div class="rl-sheet rl-entry rl-after${c.dropping ? ' is-asking' : ''}" role="dialog" aria-modal="true" aria-label="录好了，选日记还是长录音">
     <div class="rl-grab"></div>
     <div class="rl-sheet-head"><h2>${head}${esc(formatDuration(c.durationMs))}</h2>
       <button type="button" class="rl-x" data-rl-action="kind-later" aria-label="稍后再选">${icon('x', 18)}</button></div>
     ${c.unsaved?.size ? '<p class="rl-after-note is-warn">手机空间不够，有一段还没存进手机，先别关这个页面。选好种类会直接传上去；腾出手机空间也会再存。</p>'
-    : '<p class="rl-after-note">原声已经存在这台设备上，选哪种都留着原声。稍后可在录音库的「需要处理的录音」里再选。</p>'}
+    : '<p class="rl-after-note">原声已经存在这台设备上，选哪种都留着原声。现在不选就先放进「待归类」，以后在录音库里再选。</p>'}
     <div class="rl-kinds rl-kinds-two" role="group" aria-label="录音种类">${KIND_CHOICES.map(mode => kindTile(mode, c)).join('')}</div>
     <div class="rl-take-foot">
       <div class="rl-after-acts"><button type="button" class="rl-drop-btn" data-rl-action="kind-drop" aria-label="不要这段"
@@ -1857,7 +1857,7 @@ function captionsDown(session, active, unavailable = false) {
   const tries = session.captionTries = (session.captionTries || 0) + 1;
   if (!unavailable && tries <= CAPTION_AUTO_TRIES && !session.stopped && !session.pausedAt) {
     session.captionStatus = '字幕断了一下，正在恢复…';
-    session.captionRetry = setTimeout(() => { if (rec === session) void startCaptions(session); }, [250,700,1600][tries-1] ?? 2400);
+    session.captionRetry = setTimeout(() => { if (rec === session) void startCaptions(session); }, 800 * tries);
   } else {
     session.captionDown = true;
     session.captionStatus = '本机实时字幕不可用，原声继续录制';
@@ -3252,8 +3252,8 @@ function onClick(event) {
   }
   if (action === 'reload') { void refresh(false); return; }
   if (action === 'filter') {
-    clearSelection();
-    ui.filter = ui.filter === target.dataset.mode ? 'all' : target.dataset.mode;
+    if (state.diaryPage) clearSelection();
+    ui.filter = target.dataset.mode || 'all';
     paintList();
     return;
   }

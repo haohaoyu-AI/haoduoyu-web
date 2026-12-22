@@ -868,9 +868,7 @@ test('navigation reuses the shell within one session and rebuilds it after the u
       setAttribute(name, value) {this[name] = value;}, removeAttribute(name) {delete this[name];},
     }));
     const shellClasses = new Set(['menu-open']);
-    const back = {hidden:null};
     const shell = {
-      querySelector: selector => selector === '.mobile-bar .site-back' ? back : null,
       dataset: {session: '0', user: 'synthetic-todo-user'},
       classList: {
         contains(name) {return shellClasses.has(name);},
@@ -887,13 +885,8 @@ test('navigation reuses the shell within one session and rebuilds it after the u
     Object.defineProperty(c.nodes.get('#app'), 'innerHTML', {
       get() {return appHTML;}, set(value) {appWrites++;appHTML = value;},
     });
-    c.put('history', {state:{}});
     c.run("state.page='todos';let renders=0;renderPage=()=>{renders++};renderShell()");
     assert.equal(appWrites, 0, change);
-    assert.equal(back.hidden, true, 'hide the back button on the initial page');
-    c.run("history.state.inApp=true;renderShell()");
-    assert.equal(back.hidden, false, 'show the back button after in-app navigation');
-    assert.equal(appWrites, 0, 'the existing header was updated without replacing the shell');
     assert.equal(shell.classList.contains('menu-open'), false, 'shell reuse also closes the real navigation menu state');
     assert.match(main.innerHTML, /id="page-content"/);
     assert.equal(links[0].classList.current, false);
@@ -902,7 +895,7 @@ test('navigation reuses the shell within one session and rebuilds it after the u
     c.run(change === 'session' ? 'runtime.sessionEpoch++' : "state.me={id:'other-user',username:'Other user'}");
     c.run('renderShell()');
     assert.equal(appWrites, 1, change);
-    assert.equal(c.run('renders'), 3);
+    assert.equal(c.run('renders'), 2);
     assert.match(appHTML, change === 'session' ? /data-session="1"/ : /data-user="other-user"/);
   }
 });

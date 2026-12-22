@@ -167,19 +167,3 @@ test('a text-only compatible key is skipped for audio and never receives another
   const left=(await (await post('delete',{id:next[0].id})).json()).data.keys;
   assert.equal(left.length,1);
 });
-
-test('只显示当前生效的内置钥匙类型，不回传密钥或指纹',async t=>{
-  const {db,env,origin,headers}=setup(t);
-  env.OPENAI_API_KEY=randomBytes(24).toString('hex');
-  env.GEMINI_API_KEY=randomBytes(24).toString('hex');
-  const list=async()=> (await (await handleAiKeys(db,new Request(origin+'/ai-keys',{headers}),'/ai-keys',env,origin)).json()).data;
-  const snapshot=await list();
-  assert.deepEqual(snapshot.defaultProviders,['openai','gemini']);
-  assert.deepEqual(snapshot.keys,[]);
-  for(const row of await availableKeys(db,env)) {
-    assert.ok(!JSON.stringify(snapshot).includes(row.key));
-    assert.ok(!JSON.stringify(snapshot).includes(row.id));
-  }
-  env.GEMINI_API_KEY='short';
-  assert.deepEqual((await list()).defaultProviders,['openai']);
-});

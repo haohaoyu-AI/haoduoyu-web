@@ -381,7 +381,7 @@ test('结束只有日记和长录音，默认待归类，任何时长都不自�
   let html = f.run('sheet().innerHTML');
   for (const mode of ['diary','long']) assert.ok(html.includes('data-mode="'+mode+'"'));
   assert.doesNotMatch(html,/随手记|15 秒|pick-label/);
-  assert.match(html,/稍后选择/);
+  assert.match(html,/先放待归类/);
   f.run("chooseKind('long')");
   assert.match(f.run('sheet().innerHTML'),/存为长录音/);
   f.run("chooseKind('long')");
@@ -430,7 +430,7 @@ test('录完再选的面板：「完成」左边有垃圾桶，点了先问「�
     askKind({ id: 'r1', durationMs: 84000, segments: 1 });`);
   const click = (action, data = {}) => f.run(`choiceAction(${JSON.stringify(action)}, { dataset: ${JSON.stringify(data)} })`);
   let html = f.run('sheet().innerHTML');
-  assert.match(html, /<div class="rl-after-acts"><button type="button" class="rl-drop-btn" data-rl-action="kind-drop" aria-label="不要这段"[^>]*>[\s\S]*<svg[\s\S]*data-rl-action="kind-done">稍后选择<\/button><\/div>/,
+  assert.match(html, /<div class="rl-after-acts"><button type="button" class="rl-drop-btn" data-rl-action="kind-drop" aria-label="不要这段"[^>]*>[\s\S]*<svg[\s\S]*data-rl-action="kind-done">先放待归类<\/button><\/div>/,
     '垃圾桶是个符号钮，排在「完成」左边');
   assert.doesNotMatch(html, /不要这段？/, '没点之前不问');
   assert.equal(click('kind-drop'), true);
@@ -450,7 +450,7 @@ test('录完再选的面板：「完成」左边有垃圾桶，点了先问「�
   html = f.run('sheet().innerHTML');
   assert.doesNotMatch(html, /不要这段？/, '取消：回到选种类');
   assert.match(html, /class="rl-sheet rl-entry rl-after"/, '倒数条重新走');
-  assert.match(html, /稍后选择/);
+  assert.match(html, /先放待归类/);
   click('kind-drop');
   assert.equal(click('drop-yes'), true);
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
