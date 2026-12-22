@@ -60,7 +60,8 @@ function updateRoute(push = false, { exitReviewArchive = false } = {}) {
   } else if (exitReviewArchive && u.searchParams.get("review_section") === "archive") {
     u.searchParams.delete("review_section");
   }
-  history[push && !redirected ? "pushState" : "replaceState"]({}, "", u);
+  const forward = push && !redirected;
+  history[forward ? "pushState" : "replaceState"](forward ? {inApp:true} : history.state || {}, "", u);
   storage.set("haoduoyu.account", state.account);
 }
 function resolvedSettingsTab(raw, tabParam) {

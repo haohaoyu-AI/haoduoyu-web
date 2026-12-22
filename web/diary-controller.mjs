@@ -293,7 +293,8 @@ function drawView(view) {
     if (node) {
       node.classList.add('dj-picked');
       if (!view.jumped) node.scrollIntoView({block:'center',behavior:'instant'});
-      view.jumped = true;
+      // 第一屏可能只有标题。摘要排好后再定位一次，避免目标行被挤出屏幕。
+      view.jumped = !data.items.some(item => item.waiting);
     }
   }
   view.seen();
@@ -302,9 +303,9 @@ function drawView(view) {
     if (target && target !== view.results.querySelector('[data-entry]')) target.scrollIntoView({block:'center'});
     view.id = '';
   }
-  if (view.restore != null && view.mode === 'list' && data.items.length) {
+  if (view.restore != null && view.mode !== 'day' && data.items?.length) {
     window.scrollTo({top:view.restore,behavior:'instant'});
-    view.restore = null;
+    if (!data.items.some(item => item.waiting)) view.restore = null;
   }
   return true;
 }
@@ -486,7 +487,7 @@ function paint(view, {quiet=false, append=false, wait=false} = {}) {
   if (!append) Object.assign(view,{warnings:[], textFailed:false, hold:quiet ? view.hold : wait});
   if (!quiet && !append) {
     Object.assign(view,{extra:null, fresh:false, found:null, local:null, partial:'loading', html:null, late:false, scoring:null, titling:null});
-    if (view.mode !== 'list' || !view.keepLimit) view.limit = PAGE;
+    if (!view.keepLimit) view.limit = PAGE;
     view.keepLimit = false;
     tools(view);
     view.player?.dispose();
@@ -508,6 +509,41 @@ function paint(view, {quiet=false, append=false, wait=false} = {}) {
 }
 function leaveList(view) {
   if (view.mode === 'list') view.listScroll = window.scrollY;
+}
+let diaryStep = Date.now();
+// 浏览器只保存不透明的步骤编号，查询词和日期仅在本页内存保留。
+function openDiaryDay(view,date,id='') {
+  if (view.mode !== 'day' && typeof history !== 'undefined' && history.pushState && history.replaceState) {
+    const step = ++diaryStep, route = history.state || {};
+    view.restore = null;
+    view.trail = {step, mode:view.mode, scroll:window.scrollY, limit:view.limit, query:view.query};
+    history.replaceState({...route, diaryStep:step, detail:false},'');
+    history.pushState({...route, diaryStep:step, detail:true},'');
+  }
+  if (view.trail) Object.assign(view.trail,{date,id});
+  return showDay(view,date,id);
+}
+export function restoreDiaryStep() {
+  const view = current, trail = view?.trail;
+  if (!trail || !active(view) || history.state?.diaryStep !== trail.step) return false;
+  if (history.state.detail) {
+    void showDay(view,trail.date,trail.id);
+  } else {
+    Object.assign(view,{mode:trail.mode, query:trail.query, date:'', id:'', limit:trail.limit, keepLimit:true, restore:trail.scroll});
+    if (trail.mode === 'search') view.field.value = trail.query;
+    void paint(view);
+  }
+  return true;
+}
+export function diaryBack() {
+  const view = current;
+  if (!view || !active(view)) return false;
+  if (!$('.dj-sheet',view.root).hidden) closePicker(view);
+  else if (view.root.dataset.mode === 'search') $('[data-dj="cancel"]',view.root)?.click();
+  else if (view.mode !== 'day') return false;
+  else if (view.trail && history.state?.diaryStep === view.trail.step && history.state.detail) history.back();
+  else void showList(view,null,{restore:true});
+  return true;
 }
 function showDay(view, date, id='', options) {
   const today = dailyNotesToday();
@@ -756,7 +792,19 @@ function markWheel(wheel) {
 function renderCalendar(view) {
   const c = view.calendar, sheet = $('.dj-sheet',view.root);
   c.book = currentBook();
-  sheet.innerHTML = calendarGrid(c.book?.rows,c.month,c.year,view.today,view.jump,{heartDates:heartDates(view),canOpenEmpty:canReadHeart(view)});
+  sheet.innerHTML = calendarGrid(c.book?.rows,c.month,c.year,view.today,view.jump,
+    {heartDates:heartDates(view),canOpenEmpty:canReadHeart(view),scoreFor:knownScore});
+  const month = c.month;
+  clearTimeout(c.timer);
+  if (!c.year && c.scored !== month) c.timer = setTimeout(async () => {
+    const visible = () => active(view) && view.calendar === c && !c.year && c.month === month;
+    if (!visible()) return;
+    c.scored = month;
+    try { await readMonthScores(month,view.today,view.signal); } catch { return; }
+    if (!visible()) return;
+    c.focus = document.activeElement?.dataset.value || c.focus;
+    renderCalendar(view);
+  },180);
   sheet.hidden = false;
   document.body.classList.add('dj-picking');
   const buttons = [...sheet.querySelectorAll('button')];
@@ -776,7 +824,7 @@ function calendarAction(view,value) {
   } else if (value && validDailyNotesDate(value)) {
     closePicker(view);
     view.month = value.slice(0,7);
-    if (canReadHeart(view) && !rowsOfDay(value).length && value !== view.today && !hasVoiceDay(value)) return showDay(view,value);
+    if (canReadHeart(view) && !rowsOfDay(value).length && value !== view.today && !hasVoiceDay(value)) return openDiaryDay(view,value);
     view.jump = value;
     view.jumped = false;
     return showList(view);
@@ -908,8 +956,8 @@ async function diaryAction(view,target,event) {
   if (runtime.booting && !readOnlyActions.includes(dj)) await runtime.booting;
   if (!active(view)) return;
   // 过了零点再点「今天」那行：打开的是新的今天。
-  if (dj === 'day') return showDay(view,date === view.today && rolled(view) ? dailyNotesToday() : date,id);
-  if (dj === 'back') return showList(view,null,{restore:true});
+  if (dj === 'day') return openDiaryDay(view,date === view.today && rolled(view) ? dailyNotesToday() : date,id);
+  if (dj === 'back') return diaryBack();
   if (dj === 'play') return playDiary(view,target,event);
   if (dj === 'confirm' || dj === 'transcribe') return reviewVoice(view,target,dj === 'confirm');
   // 列表里的周总结：点开看全文，能编辑。用列表已经读到的那一版，不再问网站。

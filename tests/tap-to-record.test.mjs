@@ -531,7 +531,7 @@ test('手机里删不掉（事务中止）：先记的「待删」留着，一�
   app.store.failDelete = false;
   act(app, 'kind-drop');
   act(app, 'drop-no');
-  assert.match(app.run('choiceHtml(choice)'), /待归类/);
+  assert.match(app.run('choiceHtml(choice)'), /需要处理的录音/);
   app.run("chooseKind('diary')");
   act(app, 'kind-done');
   await app.settle();

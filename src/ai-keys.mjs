@@ -35,7 +35,13 @@ async function read(store,env) {
     return JSON.parse(Buffer.concat([cipher.update(data),cipher.final()]).toString());
   }catch{throw fail(503,'KEY_STORAGE_UNAVAILABLE','钥匙列表无法解密，请检查服务器加密密钥');}
 }
-const snapshot=(keys,env)=>({keys:keys.map(({id,type,note,key})=>({id,type,note,last4:key.slice(-4)})),serverDefaultOpenAi:Boolean(env.OPENAI_API_KEY?.trim())});
+function defaultEntries(env) {
+  return ['openai','gemini'].map(type=>({type,key:env[type==='openai'?'OPENAI_API_KEY':'GEMINI_API_KEY']?.trim()}))
+    .filter(r=>r.key&&/^[\x21-\x7e]{20,512}$/.test(r.key)).map(r=>({...r,id:'env-'+createHash('sha256').update(r.key).digest('hex')}));
+}
+// 只返回实际启用的内置服务名，密钥、散列和地址均不进入响应。
+const snapshot=(keys,env)=>({keys:keys.map(({id,type,note,key})=>({id,type,note,last4:key.slice(-4)})),
+  defaultProviders:keys.length?[]:defaultEntries(env).map(row=>row.type),serverDefaultOpenAi:Boolean(env.OPENAI_API_KEY?.trim())});
 function parseKey(item,env) {
   const {type,note='',key}=item||{};
   if(!providers.includes(type)||typeof note!=='string'||note.length>80||typeof key!=='string'||!/^[\x21-\x7e]{12,512}$/.test(key)||note.includes(key))
@@ -85,8 +91,7 @@ export async function handleAiKeys(db,request,route,env,origin) {
 export async function availableKeys(db,env,preferred='openai') {
   const list=await read(storeFor(db),env);
   if(list.length)return list;
-  const entries=['openai','gemini'].map(type=>({type,key:env[type==='openai'?'OPENAI_API_KEY':'GEMINI_API_KEY']?.trim()}))
-    .filter(r=>r.key&&/^[\x21-\x7e]{20,512}$/.test(r.key)).map(r=>({...r,id:'env-'+createHash('sha256').update(r.key).digest('hex')}));
+  const entries=defaultEntries(env);
   if(preferred==='gemini')entries.reverse();
   return entries;
 }

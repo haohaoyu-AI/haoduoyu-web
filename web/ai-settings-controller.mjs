@@ -27,7 +27,11 @@ function register() {
     if (target && visible()) reviewAiClick(target, {account:state.account || 'V字'});
   });
 }
-export function aiSettingsPage() { register(); return aiKeyPanel()+renderAiSettings(reviewAiView().status === 'idle' ? {status:'loading'} : reviewAiView()); }
+export function aiSettingsPage() {
+  register();
+  const models=renderAiSettings(reviewAiView().status === 'idle' ? {status:'loading'} : reviewAiView());
+  return aiKeyPanel()+`<details class="model-options"><summary>模型设置与使用记录</summary>${models}</details>`;
+}
 export async function loadAiSettings() {
   register();
   void loadKeyList();
