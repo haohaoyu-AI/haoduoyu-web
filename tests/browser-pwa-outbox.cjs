@@ -227,6 +227,14 @@ async function recoverOld(page,old,context,attempts,restartOld) {
   await page.reload();
   await page.locator('.mobile-nav .library-link').click();
   const card=id=>page.locator('.rl-item[data-id="'+id+'"]');
+  const recovery=page.locator('.rl-recovery');
+  await recovery.locator('summary').waitFor();
+  assert.deepEqual(await page.locator('.rl-filters button').allTextContents(),['日记','长录音']);
+  for(const id of ids) {
+    await card(id).waitFor({state:'attached'});
+    assert.equal(await card(id).isVisible(),false);
+  }
+  await recovery.locator('summary').click();
   for(const id of ids) await card(id).waitFor();
   await restartOld(before,writes);
   await page.bringToFront();
