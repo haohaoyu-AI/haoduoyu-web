@@ -27,6 +27,7 @@ import {setDailyNotesRouteCategory, setDailyNotesRouteDate} from "./core/daily-n
 import {paintNavigation, registerNavigationPress, closeMediaNavigation, paintMobileBuildInfo} from "./ui/workbench.mjs";
 import {registerAppVoiceButton} from "./app-voice-button.mjs";
 import {installRecordingLibrary} from "./recording-hooks.mjs";
+import {backToResults, returningToResults, searchKey} from "./site-search.mjs";
 import {haptic, registerTouchPress, setVibration, touchSubmit, transitionRoute} from "./core/touch-feedback.mjs";
 // 安卓返回键、Windows 侧键和页面上的返回箭头都走这里：先关盖在上面的，再回这一页的主界面，再回打开它的那一页，
 // 最后回首页。已经在首页就返回 false，由 App 自己决定离开。
@@ -41,6 +42,7 @@ function workbenchBack() {
   else if ($(".shell.menu-open")) setMenu(false);
   else if ($(".module-menu[open]")) $(".module-menu[open]").open = false;
   else if (!state.me) return false; // 登录页下面没有可回的
+  else if (backToResults()) return true;
   else if (diaryBack()) return true;
   else if ($(".is-detail .rl-back")) $(".is-detail .rl-back").click();
   else if ($('#notes-recordings [data-return-library]')) $('#notes-recordings [data-return-library]').click();
@@ -162,7 +164,7 @@ function handleInput(event) {
   inputTodoTemplate(el);
 }
 function handleKeydown(event) {
-  if (trapMobileMenuFocus(event)) return;
+  if (trapMobileMenuFocus(event) || searchKey(event)) return;
   if (event.key === "Escape") closeMediaNavigation();
   if (runtime.activePopover) {
     if (event.key === "Tab") {
@@ -227,16 +229,23 @@ function handlePopstate() {
     if (runtime.activePopover) closePopover(); else requestCloseModal();
     return;
   }
+  const results = returningToResults();
   closeModal();
   landRoute();
+  const landed = showLanding();
+  // 从搜索结果点过去又回来：底下那一页摆好以后，把结果放回来。
+  if (results) void Promise.resolve(landed).then(results);
+}
+function showLanding() {
   if (restoreDiaryStep()) return;
   const from = state.page;
   readRoute();
   if (state.me) {
     updateRoute();
     if (from === "review" && state.page === "review" && restoreReviewStep()) return;
-    transitionRoute(renderShell, true);
+    const painted = transitionRoute(renderShell, true);
     openFocusFromRoute();
+    return painted;
   }
 }
 function registerEvents() {

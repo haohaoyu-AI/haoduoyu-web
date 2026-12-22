@@ -46,6 +46,7 @@ const hooks = {
   render() {},
   clearHeader() {},
   keepForLogin() {},
+  search() {},
 };
 // 登录没了（退出、过期、在别处被退出；controller 里的 runtime.loginLost）：正在录的停下，说到这里的原声按开录时的身份
 // 落进这台设备，不传、不收尾、不问种类。重新登录同一个人后照「App 被收掉重开」那样补传（同一编号、同一段号只存一份），

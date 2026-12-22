@@ -178,7 +178,8 @@ test('测试钥匙只读元数据，分得清几种情况，回答和记录里�
   assert.equal(await state(gemini.id,()=>Response.json({models:[]})),'ok');assert.equal((await list())[1].state,undefined);
   assert.equal(await state(openai.id,()=>Response.json({error:{code:'insufficient_quota'}},{status:429})),'quota');
   const topped=await (answer=()=>Response.json({data:[]}),post('test',{id:openai.id}));
-  assert.equal(topped.test.state,'quota');assert.match(topped.test.message,/钥匙有效/);assert.equal(rests().length,0,'充值后马上能再用');
+  assert.equal(topped.test.state,'quota');assert.match(topped.test.message,/钥匙有效/);assert.equal((await list())[0].state,undefined,'充值后马上能再试');
+  assert.equal(rests().length,1,'用成了才算恢复');clear();
   assert.equal(await state(openai.id,()=>Response.json({error:{message:'Missing scopes: api.model.read'}},{status:403})),'ok');
   assert.equal(await state(openai.id,()=>new Response('',{status:403})),'denied');
   assert.equal(await state(openai.id,()=>{throw new TypeError('dns');}),'unreachable');
@@ -190,7 +191,7 @@ test('测试钥匙只读元数据，分得清几种情况，回答和记录里�
   assert.equal(await state(router.id,()=>Response.json({data:{limit_remaining:0}})),'quota');
   assert.equal(seen.at(-1).url,'https://openrouter.ai/api/v1/key');
   assert.equal(await state(router.id,()=>Response.json({data:{limit_remaining:null}})),'quota','刚才额度不足，如实说');
-  assert.equal(await state(router.id,()=>Response.json({data:{limit_remaining:null}})),'ok');
+  assert.equal(await state(router.id,()=>Response.json({data:{limit_remaining:3}})),'ok','这家查得到剩多少');
   assert.ok(seen.every(call=>call.method==='GET'));
   clear();const before=seen.length;
   await assert.rejects(post('test',{id:'other'}),error=>error.code==='KEY_CHANGED');

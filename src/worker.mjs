@@ -8,6 +8,7 @@ import {museWeek} from './muse-week.mjs';
 import {diaryDays} from './mcp-diary.mjs';
 import {addDiary} from './muse-diary.mjs';
 import {handleAiKeys} from './ai-keys.mjs';
+import {handleAiProviders} from './ai-providers.mjs';
 import {readArticleReconciliation} from './article-reconciliation.mjs';
 import {MCP_PATHS,handleMcp,internalDispatch} from './mcp.mjs';
 import { randomUUID,randomBytes } from 'node:crypto';
@@ -47,6 +48,7 @@ import {validateArticlePipelineQueryMultiplicity} from './article-pipeline-query
 import {handleSnapshot} from './snapshot.mjs';
 import {handleNoteEntries} from './note-entries.mjs';
 import {isIdeaRoute,handleIdeas} from './idea-pool.mjs';
+import {handleSiteSearch} from './site-search.mjs';
 import {handleBodySummary,BODY_SUMMARY_ROUTES} from './body-summary.mjs';
 import {handleWorkbenchSnapshot} from './workbench-snapshot.mjs';
 import {handleWorkReminders} from './work-reminders.mjs';
@@ -332,7 +334,7 @@ async function handle(request,env,trace) {
     if(archiveRead&&(!loginRequired(env)||env.DRIVE_ARCHIVE_PRIVATE_READ!=='1'||route==='/drive-archive/sync'||route==='/drive-archive/sync/v2'))
       throw fail(404,'NOT_FOUND','归档不存在');
     if(!env.DB) throw fail(503,'CONFIGURATION','D1 绑定未配置');
-    env={...env,onAiFallback:provider=>{trace.fallbackProvider=provider;}};
+    env={...env,onAiFallback:provider=>{trace.fallbackProvider=provider;},aiDefer:trace.defer};
     const origin=originFor(env),db=env.DB;
     // 网站要登录（LOGIN_REQUIRED=1）：先认人，认出来照旧按工作台往下走，认不出来就 401（见 site-login.mjs）。
     let admitted=null;
@@ -472,6 +474,7 @@ async function handle(request,env,trace) {
     if(route==='/speech/realtime')
       return handleSpeechRealtime(db,request,env,origin);
     if(route==='/ai-keys'||route.startsWith('/ai-keys/'))return handleAiKeys(db,request,route,env,origin);
+    if(route==='/ai-providers'||route.startsWith('/ai-providers/'))return handleAiProviders(db,request,route,env,origin);
     if(route===RECORDING_ROUTE)
       return handleRecordingProcess(db,request,env,origin);
     // 录音库开关默认关。这个查询永远有答案，不进 /auth/me（离线身份会把多出来的字段剥掉）。
@@ -498,6 +501,7 @@ async function handle(request,env,trace) {
       validateArticleStatusQuery(url.searchParams);
       validateArticlePipelineQueryMultiplicity(url.searchParams);
     }
+    if(route==='/search') return handleSiteSearch(db,access?.request||request,env,origin);
     if(access) {
       request=access.request;
       if(route==='/auth/me') return json({id:'public-business',username:'公开编辑',publicBusiness:true,...(admitted?.session?{login:true,recordingScope:recordingScope(admitted.session.userId)}:{})});
@@ -559,6 +563,8 @@ async function handle(request,env,trace) {
 export default {
   async fetch(request,env,ctx) {
     const trace=requestTrace(request.method);
+    // 记用量这类小事放到回完话以后做，不让人等。
+    if(typeof ctx?.waitUntil==='function')trace.defer=work=>ctx.waitUntil(work);
     let response,caughtError,didThrow=false;
     try {response=await handle(request,env,trace);} catch(error) {
       caughtError=error;didThrow=true;

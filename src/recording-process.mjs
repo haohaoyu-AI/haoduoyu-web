@@ -3,6 +3,7 @@ import {storeFor} from './storage.mjs';
 import {noteEditor} from './public-note-access.mjs';
 import {dailyNotesOwner} from './daily-notes.mjs';
 import {audioFiles,transcribeAudio} from './ai-transcribe.mjs';
+import {audioSeconds} from './ai-usage.mjs';
 import {askOpenAi,runReviewAi} from './review-ai.mjs';
 
 // Each independently recoverable piece returns both files the desktop needs.
@@ -40,10 +41,12 @@ export async function handleRecordingProcess(db,request,env,origin) {
   if(!Object.hasOwn(audioFiles,type))throw fail(415,'UNSUPPORTED_AUDIO_TYPE','不支持这种录音格式');
   const start=Number(request.headers.get('X-Recording-Start-Minute')||0);
   if(!Number.isInteger(start)||start<0||start>56||start%8)throw fail(400,'INVALID_SEGMENT','录音分段起点无效');
-  const audio=await transcribeAudio(db,env,await readAudio(request,type),env.REVIEW_AI_FETCH||fetch,start);
+  const sound=await readAudio(request,type),head=new Uint8Array(await sound.slice(0,65536).arrayBuffer());
+  const audio=await transcribeAudio(db,env,sound,env.REVIEW_AI_FETCH||fetch,start,{seconds:audioSeconds(head,type,sound.size)});
   const transcript=audio.text;
   if(!transcript)throw fail(422,'RECORDING_EMPTY','没有转出文字，录音可能太安静或太短');
-  const result=await runReviewAi(db,owner,env,'recording',{},choice=>askOpenAi({env,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,
+  const result=await runReviewAi(db,owner,env,'recording',{},choice=>askOpenAi({env,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,
+    effort:choice.effort,
     system:analysisSystem,user:transcript.slice(0,60000),maxTokens:4000}));
   return Response.json({data:{transcript,analysis:result.text,model:result.model,notice:result.notice||audio.notice}},{headers:{'Cache-Control':'no-store'}});
 }

@@ -24,6 +24,7 @@ import { closeModal, keepModal, openModal, requestCloseModal } from "./ui/modal.
 import { popover } from "./ui/popover.mjs";
 import { toast } from "./ui/toast.mjs";
 import { toggleVoiceInput } from "./core/voice-input.mjs";
+import {expandSearchGroup, openSearchElsewhere, openSearchResult, openSiteSearch, searchAgain, searchOlder} from "./site-search.mjs";
 import {finishFocus, openFocusPanel, openTodoTag, pauseFocus, pickFocusOption, pickTodoTag, resumeFocus, setFocusStatsPeriod, startFocus,
   startTodoFocus} from "./focus-controller.mjs";
 import {moveWidgetTag, saveWidgetTags, toggleWidgetTag} from "./pages/widget-tags.mjs";
@@ -137,6 +138,12 @@ const actions = {
   "todo-next": () => moveTodoDate(1),
   "todo-today": () => selectTodoDate(bjtDate()),
   "todo-reload": refreshTodos,
+  "site-search": openSiteSearch,
+  "search-result": openSearchResult,
+  "search-elsewhere": openSearchElsewhere,
+  "search-expand": expandSearchGroup,
+  "search-older": searchOlder,
+  "search-again": searchAgain,
   "close-modal": actionCloseModal,
   "keep-modal": () => keepModal(),
   "menu": actionMenu,

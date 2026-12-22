@@ -9,6 +9,7 @@ import {createNoteMutations, noteMutationRoute} from './note-mutations.mjs';
 import {createDraftJournal} from './drafts.mjs';
 import {captureConflictDraftGuard} from './conflict-draft-guards.mjs';
 import {dropReadCopies} from './forget.mjs';
+import {searchRows} from './search-rows.mjs';
 import {createMemoOfflineAdapter, memoRoute} from './memos.mjs';
 import {MAX_TIMER_DELAY, retryUntil} from '../core/retry-after.mjs';
 import {answeredFromPhone, siteAnswered} from '../core/page-reads.mjs';
@@ -812,6 +813,12 @@ async function acceptTodoNote(context, type, row, token) {
   if (result === 'saved' && active()) { await context.refresh(); context.broadcast(); }
   return result;
 }
+// 全局搜索用：手机里存着的这个人的内容（web/offline/search-rows.mjs）。读到一半换了人就当没有。
+async function searchableRows(context) {
+  const owner = context.state.scope, generation = context.generation;
+  const entities = owner ? await context.cache.entities() : [];
+  return searchRows(owner === context.state.scope && generation === context.generation ? entities : []);
+}
 // 本机知道的、已经删掉的碎碎念：只有编号、日期和删除时间，字要另外问网站。
 async function deletedNotes(context) {
   const owner = context.state.scope, generation = context.generation;
@@ -883,7 +890,7 @@ export function createOfflineRuntime(options) {
     acceptMovedTodo: (move, token) => acceptMovedTodo(context, move, token),
     acceptTodoNote: (type, row, token) => acceptTodoNote(context, type, row, token),
     todoSettled: (type, id) => todoSettled(context, type, id),
-    deletedNotes: () => deletedNotes(context),
+    deletedNotes: () => deletedNotes(context), searchRows: () => searchableRows(context),
     queue: context.queue, resolve: context.resolve, invalidate: context.invalidate, state: context.state,
     useSavedIdentity: context.useSavedIdentity,
     localRead: async path => (await context.cache.read(path)).data,

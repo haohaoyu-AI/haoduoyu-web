@@ -1,4 +1,4 @@
-import {checkedFetch,lostContact} from './ai-keys.mjs';
+import {answerError,checkedFetch,lostContact,turnedDown} from './ai-keys.mjs';
 import {fail} from './security.mjs';
 
 // Gemini models share the per-feature AI settings with OpenAI: a model id starting with "gemini-"
@@ -42,18 +42,20 @@ export async function askGemini({env, key, model, effort, system, user, maxToken
   if (!response.ok) {
     await response.body?.cancel?.().catch(() => {});
     const status = response.status;
-    throw fail(502, 'REVIEW_AI_FAILED', status === 401 || status === 403 ? 'Gemini 密钥未通过验证，请检查服务器配置'
+    throw answerError('REVIEW_AI_FAILED', status === 401 || status === 403 ? 'Gemini 密钥未通过验证，请检查服务器配置'
       : status === 404 || status === 400 ? 'Gemini 模型不可用或不接受这次请求，请在设置里换一个模型'
-        : status === 429 ? 'Gemini 限流或额度不足，请稍后再试' : 'Gemini 没有完成这次请求（HTTP ' + status + '）');
+        : status === 429 ? 'Gemini 限流或额度不足，请稍后再试' : 'Gemini 没有完成这次请求（HTTP ' + status + '）', turnedDown(status));
   }
-  let data; try { data = await response.json(); } catch { throw fail(502, 'REVIEW_AI_FAILED', 'Gemini 返回内容无法读取'); }
+  let data; try { data = await response.json(); } catch { throw answerError('REVIEW_AI_FAILED', 'Gemini 返回内容无法读取', {aiUsage: {model}}); }
+  const usage = data?.usageMetadata || {}, input_tokens = Number(usage.promptTokenCount) || null,
+    output_tokens = (Number(usage.candidatesTokenCount) || 0) + (Number(usage.thoughtsTokenCount) || 0) || null;
+  // 没用上的回答也花了 token，一起记账。
+  const unusable = (code, message) => answerError(code, message, {aiUsage: {model, input_tokens, output_tokens}});
   const candidate = data?.candidates?.[0];
-  if (candidate?.finishReason === 'MAX_TOKENS') throw fail(502, 'REVIEW_AI_INCOMPLETE', '输出被截断：请把强度调低一档后重试');
+  if (candidate?.finishReason === 'MAX_TOKENS') throw unusable('REVIEW_AI_INCOMPLETE', '输出被截断：请把强度调低一档后重试');
   const text = (candidate?.content?.parts || []).filter(part => !part?.thought && typeof part?.text === 'string').map(part => part.text).join('').trim();
-  if (!text || text.includes(key)) throw fail(502, 'REVIEW_AI_FAILED', 'Gemini 没有返回可用内容');
-  const usage = data.usageMetadata || {};
-  return {text, effortIgnored, input_tokens: Number(usage.promptTokenCount) || null,
-    output_tokens: (Number(usage.candidatesTokenCount) || 0) + (Number(usage.thoughtsTokenCount) || 0) || null};
+  if (!text || text.includes(key)) throw unusable('REVIEW_AI_FAILED', 'Gemini 没有返回可用内容');
+  return {text, effortIgnored, input_tokens, output_tokens};
 }
 
 /** Text models the Gemini key can call; falls back to a fixed list when the list cannot be read. */

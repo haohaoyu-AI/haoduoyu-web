@@ -1192,10 +1192,16 @@ body:has(.rl-full) { overflow:hidden; }
 .mobile-bar .site-back { flex:none; width:36px; min-width:36px; margin-inline:-6px; }
 #diary .dj-dayhead { position:sticky; top:0; z-index:3; background:var(--skin-card,var(--surface)); border-radius:14px; }
 .rl-recovery { padding:12px 0; }
-.rl-recovery > summary,.key-add > summary { cursor:pointer; padding:12px 0; font-weight:600; }
+.rl-recovery > summary { cursor:pointer; padding:12px 0; font-weight:600; }
 @media(max-width:760px) {
   #diary .dj-dayhead { top:calc(52px + env(safe-area-inset-top)); }
   .mobile-bar:has(.site-back:not([hidden])) .mobile-brand { display:none; }
+}
+@media(max-width:480px) {
+  /* 多了返回箭头，版本和时间放不下：只写版本号，和同步那行一共两行。 */
+  .mobile-bar:has(.site-back:not([hidden])) .mobile-build-info[data-short] { font-size:0; white-space:nowrap; }
+  .mobile-bar:has(.site-back:not([hidden])) .mobile-build-info[data-short]::before { content:attr(data-short); font-size:12px; }
+  .mobile-bar:has(.site-back:not([hidden])) .sync-status { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 }
 .site-back svg { transform:scaleX(-1); }
 
@@ -1291,4 +1297,18 @@ body:has(#todo-undo .todo-undo-entry) #toasts { bottom:96px; }
 @media (max-width:389px) {
   #daily-todos #todo-calendar.ui-card { padding-inline:8px; }
   #todo-history .todo-calendar-grid { column-gap:0; }
+}
+/* 顶栏多了搜索（2026-12-23）：三个圆钮挨近一点，中间还是最多两行。「刚刚已同步」只在断网时出现，App 里本来就这样。 */
+@media (max-width:430px) {
+  .mobile-bar { gap:8px; }
+  .mobile-bar .sync-status:not(.is-offline) { display:none; }
+  .mobile-bar-meta:has(.sync-status.is-offline) .mobile-build-info { display:none; }
+  .mobile-bar:has(.site-back:not([hidden])):has(.focus-chip:not(.is-idle)) .mobile-build-info { display:none; }
+}
+@media (max-width:389px) {
+  .mobile-bar:has(.focus-chip:not(.is-idle)) .mobile-build-info { display:none; }
+  .mobile-bar:has(.site-back:not([hidden])) .mobile-build-info { font-size:11px; letter-spacing:0; }
+}
+@media (max-width:339px) {
+  .mobile-bar .mobile-build-info { display:none; }
 }

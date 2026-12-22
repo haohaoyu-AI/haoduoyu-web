@@ -51,7 +51,7 @@ const PAGE_HEADERS = {
   diary: ["日记", "一天一篇，说出来就行"],
   ideas: ["想法池", "碎碎念里的灵感，想好了就转成待办"],
   "ai-reports": ["AI 日报", "日报和周报"],
-  settings: ["设置", "通用、待办、录音、AI 和账号安全"]
+  settings: ["设置", "通用、待办、录音、API 和账号安全"]
 };
 export function syncLibraryHeading(open) {
   const heading = $('#page-header .page-head-titles');
@@ -72,7 +72,7 @@ function renderPageHeader() {
 }
 function availableSettingsTabs() {
   const {appearance, todo, recording, ai, security, about} = settingsTabs;
-  // 网站要登录以后（/auth/me 带 login）：「账号安全」里是退出和改密码，已连接的 AI 助理在「AI」里。
+  // 网站要登录以后（/auth/me 带 login）：「账号安全」里是退出和改密码，已连接的 AI 助理在「API 管理」里。
   if (state.me?.publicBusiness) return {appearance, todo, recording, ai, ...(state.me.login === true ? {security} : {}), about};
   return settingsTabs;
 }
@@ -124,11 +124,14 @@ class="sidebar" aria-label="主要导航"><div class="sidebar-brand"><a \
 href="?page=review&amp;account=${e(encodeURIComponent(state.account || "V字"))}" class="brand" data-nav="review">\
 <span class="brand-mark" aria-hidden="true"></span><span class="brand-title">好多鱼工作台</span></a>\
 <button class="icon-button mobile-menu" data-action="menu" aria-label="关闭导航" aria-expanded="false" aria-controls="site-nav">${icon(
-  "close")}</button></div><nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div \
+ "close")}</button></div><button class="nav-item sidebar-search" type="button" data-action="site-search" aria-label="搜索" title="搜索（Ctrl+K）" \
+aria-keyshortcuts="Control+K" aria-haspopup="dialog">${icon("search", 18)}<span class="nav-label">搜索</span><kbd class="nav-label">Ctrl K</kbd></button>\
+<nav class="nav-list" tabindex="0" aria-label="模块导航">${sidebarNavigation()}</nav><div \
 class="sidebar-bottom"><small class="sync-status"></small>${settingsNavigation()}</div>\
 </aside>${renderSidebarResizer()}<div class="workspace"><header class="mobile-bar">\
 ${backButton()}<span class="mobile-brand">好多鱼工作台</span>${mobileModuleMenu()}<span class="mobile-bar-meta"><small class="mobile-build-info"></small>\
 <small class="sync-status"></small></span>${focusChip()}\
+<button class="icon-button mobile-search-trigger" type="button" data-action="site-search" aria-label="搜索" aria-haspopup="dialog">${icon("search", 19)}</button>\
 <a class="icon-button mobile-settings-trigger" href="?page=settings&amp;tab=todo" data-nav="settings" \
 aria-label="设置">${icon("settings", 20)}</a></header>\
 <main id="main" class="content" \

@@ -194,7 +194,7 @@ export async function handleSpeechTranscribe(db, request, env, origin) {
   // recognition stops at one minute, so longer ones go to file transcription. Legacy clients keep their existing provider.
   const duration = request.headers.get('X-Audio-Duration-Ms');
   if (LONG_AUDIO_FILES[contentType] && duration !== null && !(Number(duration) > 0 && Number(duration) <= 55000)) {
-    const data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn);
+    const data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn,undefined,{seconds:Number(duration)/1000});
     await countTranscribed(db,duration);
     return Response.json({data},{headers:{'Cache-Control':'no-store'}});
   }
@@ -207,7 +207,8 @@ export async function handleSpeechTranscribe(db, request, env, origin) {
     // Google 没转成：同一份原声用主人自己的钥匙再转一次；这条路也不通时，照旧报 Google 的原因。
     if(!Object.hasOwn(audioFiles,contentType))throw error;
     const timeoutMs=Math.max(15000,TOTAL_BUDGET_MS-(Date.now()-startedAt));
-    data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn,undefined,{maxAttempts:1,timeoutMs}).catch(()=>{throw error;});
+    data=await transcribeAudio(db,env,new Blob([audioBytes],{type:contentType}),fetchFn,undefined,{maxAttempts:1,timeoutMs,
+      seconds:Number(duration)/1000}).catch(()=>{throw error;});
     // 只转出一句片尾套话，多半是没说话：别直接写进碎碎念，原声照旧留着重试。
     if(stockOutro(data.text))throw error;
   }

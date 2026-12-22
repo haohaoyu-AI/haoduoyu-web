@@ -1,6 +1,6 @@
 import { MIN_PASSWORD_LENGTH } from "../../shared/password-length.mjs";
 // 设置 → 账号安全（网站要登录以后，2026-12-17）：用户名、退出、退出所有设备、改密码。
-// 设置 → AI 里的「AI 助理」：能读写网站的 AI 连接和后台程序，不认识的可以撤销。
+// 设置 → API 管理最下面的「连进网站的助理」：能读写网站的 AI 连接和后台程序，不认识的可以撤销。
 import { api } from "../core/api.mjs";
 import { e, icon } from "../core/dom.mjs";
 import { time } from "../core/format.mjs";
@@ -10,6 +10,7 @@ import { formEnd } from "../ui/components.mjs";
 import { closeModal, openModal } from "../ui/modal.mjs";
 import { toast } from "../ui/toast.mjs";
 
+const CONNECTORS_TITLE = "连进网站的 AI 助理";
 const siteLoginKinds = { assistant: "外部助理", ai: "AI 连接", service: "后台程序", key: "老 API 凭证" };
 function siteLoginConnectorRow(row) {
   const used = row.last_used_at ? `最近用过 ${e(time(row.last_used_at))}` : "还没用过";
@@ -42,14 +43,15 @@ function siteLoginAccountHtml(account) {
     `id="site-login-confirm" name="confirmPassword" autocomplete="new-password" ` +
     `minlength="${MIN_PASSWORD_LENGTH}" required></div><p class="form-message" ` +
     `role="alert"></p><div class="form-actions"><button class="btn primary" type="submit">改密码</button></div></form></details>` +
-    `<button class="settings-row settings-link" type="button" data-action="settings-tab" data-tab="ai">已连接的 AI 助理</button></section>`;
+    `<button class="settings-row settings-link" type="button" data-action="settings-tab" data-tab="ai">连进网站的 AI 助理</button></section>`;
 }
 // 网站 211：「授权外部助理」（给 HTTP 连接器签专用钥匙）拿掉了，助理都改走 MCP。已签出去的钥匙照旧能用，在「已连接」里撤销。
 function siteLoginConnectorsHtml(account) {
   const connectors = Array.isArray(account?.connectors) ? account.connectors : [];
-  return `<section class="card panel site-login-connectors"><h2>AI 助理</h2>` +
+  return `<section class="card panel site-login-connectors"><h2>${CONNECTORS_TITLE}</h2>` +
+    `<p class="hint">这里管谁能读写网站，和上面的钥匙无关。</p>` +
     `<p>在助理里添加 MCP 连接器，地址 <code>https://haoduoyu.xyz/mcp</code></p>` +
-    `<h3>已连接</h3><p class="hint">这些能读写网站。不认识的就撤销。</p>` +
+    `<h3>已连接</h3><p class="hint">不认识的就撤销。</p>` +
     (connectors.length ? `<ul class="site-login-connector-list">${connectors.map(siteLoginConnectorRow).join("")}</ul>` : `<p class="muted">没有</p>`) +
     `</section>`;
 }
@@ -63,7 +65,7 @@ function siteLoginConnectors(context) {
   return context?.silent && connectorsBox()?.outerHTML || siteLoginConnectorsNote(`<p class="muted" role="status">正在读取…</p>`);
 }
 function siteLoginConnectorsNote(note) {
-  return `<section class="card panel site-login-connectors" data-unread><h2>AI 助理</h2>${note}</section>`;
+  return `<section class="card panel site-login-connectors" data-unread><h2>${CONNECTORS_TITLE}</h2>${note}</section>`;
 }
 async function fillSiteLoginConnectors(context) {
   let html;

@@ -1,116 +1,161 @@
-import {apiNetwork} from './core/api.mjs';
-import {e} from './core/dom.mjs';
+// 设置 → API 管理 →「我的钥匙」：加、换、删、测钥匙，填额度和上限。只收集操作，数据在 ai-providers-store.mjs。
+import {forgetProviderModels,loadProviders,providerBox,repaintBox,sendProviders} from './ai-providers-store.mjs';
+import {renderProviderCards} from './pages/ai-provider-cards.mjs';
 
-const types={openai:'OpenAI',gemini:'Gemini',compatible:'OpenAI 兼容'};
-let settingsChanged=()=>{};
-let keys=[],defaults=[],loaded=false,message='',busy=false,testing=false,generation=0;
-// 每把钥匙最近一次「测试」的结果；内置的按类型记。
-let tested={};
-const button=(label,action,id,disabled=false)=>
-  `<button type="button" class="btn small" data-key-action="${action}" data-id="${e(id)}" ${disabled?'disabled':''}>${label}</button>`;
-const wait=k=>k.retry_minutes?`，约 ${k.retry_minutes} 分钟后再试`:'';
-const states={invalid:()=>'没通过验证，请替换',denied:()=>'被服务商拒绝',quota:k=>'额度不足'+wait(k),busy:k=>'刚才没用成'+wait(k)};
-const condition=(k,id)=>{
-  const text=tested[id]||states[k.state]?.(k)||'';
-  return `<small role="status" data-key-state>${e(text)}</small>`;
+let keysChanged=()=>{};
+const freshKeyUi=()=>({form:null,tested:{},accounts:{},messages:{},folds:{}});
+let keyUi=freshKeyUi(),keyEpoch;
+// 正在填的钥匙只留在这里，不写进网页源码；存好、取消、离开这一页就清掉。
+let typedKey='';
+const keyPanel=()=>document.querySelector('#ai-key-settings');
+const showKey=node=>{const field=node?.querySelector?.('input[name=key]');if(field&&field.value!==typedKey)field.value=typedKey;};
+const keyContents=()=>renderProviderCards(providerBox(),keyUi);
+export function paintKeys() {
+  const node=keyPanel();
+  if(node)repaintBox(node,keyContents(),showKey);
+}
+/** 画这一块的外壳。换过登录就全清；重新进这一页时，没存的钥匙和测试结果不留，额度那些没存的改动留着。 */
+export function aiKeyPanel() {
+  const box=providerBox();
+  if(keyEpoch!==box.epoch){keyUi=freshKeyUi();typedKey='';keyEpoch=box.epoch;}
+  else if(!keyPanel()){keyUi={...keyUi,form:null,tested:{},messages:{}};typedKey='';}
+  setTimeout(()=>{const node=keyPanel();if(node){node.__painted=undefined;paintKeys();}},0);
+  return `<section class="card panel ai-settings" id="ai-key-settings">${keyContents()}</section>`;
+}
+const providerCardOf=id=>providerBox().view?.providers.find(card=>card.id===id);
+function sayKey(key,text,error=false){keyUi.messages={...keyUi.messages,[key]:text?{text,error}:null};paintKeys();}
+/** 办一件事：做完说一句，没成把原因写在原处，填的内容都留着。 */
+async function keyAct(name,path,body,{key,done='',method}={}) {
+  sayKey(key,'');
+  try {
+    const data=await sendProviders(name,path,body,method);
+    if(done)sayKey(key,done);
+    return data;
+  }catch(error){sayKey(key,error.message||'没有保存，请重试',true);return null;}
+}
+async function saveKey(id) {
+  const {form}=keyUi,replacing=form?.kind==='replace',type=id.split(':')[0],key=typedKey.trim();
+  if(!form)return;
+  if(!key)return sayKey('form:'+id,'请先粘贴钥匙',true);
+  const text=name=>(form[name]||'').trim();
+  const body=replacing?{id:form.id,key}:{provider:type,key,note:text('note'),...(type==='compatible'?{baseUrl:text('baseUrl'),model:text('model')}:{})};
+  const data=await keyAct(`save-key:${id}:`,'/keys/'+(replacing?'replace':'add'),body,{key:'form:'+id});
+  if(!data)return;
+  if(keyUi.form===form){keyUi.form=null;typedKey='';}
+  if(type==='compatible')keyUi.folds={...keyUi.folds,others:true};
+  const idle=type==='claude'&&!data.features.some(item=>item.providers.some(one=>one.provider==='claude'));
+  sayKey('form:'+id,idle?'已保存。到下面「每个功能用哪家」里选上 Claude 才会用它。':'已保存');
+  forgetProviderModels(type);keysChanged();
+}
+async function testKey(id,provider) {
+  const mark=id||'builtin:'+provider,tested=(text,tone)=>{keyUi.tested={...keyUi.tested,[mark]:{text,tone}};paintKeys();};
+  if(providerBox().busy)return sayKey('form:'+provider,'上一步还没做完，稍等一下再点');
+  tested('正在测试…','');
+  try {
+    const {test}=await sendProviders(`test:${provider}:${id}`,'/keys/test',id?{id}:{provider});
+    const good=test.state==='ok',tone=['invalid','quota','denied'].includes(test.state)?'bad':'warn';
+    tested('测试：'+(good?'能用（看不出余额）':test.message),good?'good':tone);
+  }catch(error){tested(error.message||'没测成，请重试','bad');}
+}
+async function dropKey(id,provider) {
+  const {view}=providerBox(),card=providerCardOf(provider),key=card?.keys.find(item=>item.id===id);
+  if(!key)return;
+  const rest=view.providers.filter(item=>item.provider!=='claude').flatMap(item=>item.keys.filter(one=>!one.builtin));
+  const back=card.provider!=='claude'&&rest.length===1&&view.providers.some(item=>item.builtin?.configured);
+  if(!confirm(`删除 ${card.name} 钥匙 •••• ${key.last4}？${back?'删完会改用服务器内置的钥匙。':''}`))return;
+  if(!await keyAct(`delete:${provider}:${id}`,'/keys/delete',{id},{key:'form:'+provider,done:'已删除'}))return;
+  if(keyUi.form?.id===id){keyUi.form=null;typedKey='';paintKeys();}
+  forgetProviderModels(card.provider);keysChanged();
+}
+const dollarsOf=value=>value===''||value===null||value===undefined?null:Number(value);
+const ACCOUNT_FIELDS={quota_usd:'每月额度',reset_day:'重新算的日子',cap_usd:'每月上限'};
+const accountTexts=account=>Object.fromEntries(Object.keys(ACCOUNT_FIELDS).map(name=>[name,account?.[name]===null||!account?'':String(account[name])]));
+const editedFields=draft=>Object.keys(ACCOUNT_FIELDS).filter(name=>draft[name]!==draft.base[name]);
+/** 表单开着时别处改过：没动过的格子换成最新的；动过的留着，返回一句话说清别处改成了什么。 */
+function catchUpAccount(id) {
+  const draft=keyUi.accounts[id],now=accountTexts(providerCardOf(id)?.account),edited=editedFields(draft);
+  const clash=edited.filter(name=>now[name]!==draft.base[name]&&now[name]!==draft[name]);
+  const kept=Object.fromEntries(edited.map(name=>[name,draft[name]]));
+  if(Object.keys(now).some(name=>now[name]!==draft.base[name]))keyUi.accounts={...keyUi.accounts,[id]:{...draft,...now,...kept,base:now}};
+  return clash.length?`别处刚改过：${clash.map(name=>ACCOUNT_FIELDS[name]+(now[name]===''?'清空了':'改成了 '+now[name])).join('，')}。要用你填的就再点一次保存。`:'';
+}
+async function saveAccount(id) {
+  if(!keyUi.accounts[id])return;
+  const clash=catchUpAccount(id),draft=keyUi.accounts[id];
+  if(clash)return sayKey('account:'+id,clash,true);
+  // 只交改过的格子，别的由网站照旧留着。
+  const body=Object.fromEntries(editedFields(draft).map(name=>[name,dollarsOf(draft[name])]));
+  if(Object.values(body).some(Number.isNaN))return sayKey('account:'+id,'请填数字',true);
+  if(!Object.keys(body).length)return sayKey('account:'+id,'没有改动');
+  const data=await keyAct(`save-account:${id}:`,'/settings',{expected_version:providerBox().view.version,accounts:{[id]:body}},
+    {key:'account:'+id,method:'PUT'});
+  if(!data){const said=catchUpAccount(id);if(said)sayKey('account:'+id,said,true);return;}
+  // 保存的时候又改了：接着留着。
+  if(keyUi.accounts[id]===draft)keyUi.accounts={...keyUi.accounts,[id]:null};
+  sayKey('account:'+id,'已保存');
+}
+async function calibrate(id,balance) {
+  const key='calibrate:'+id;
+  if(balance!==null&&(!Number.isFinite(balance)||balance<0))return sayKey(key,'请填官网上看到的余额',true);
+  const data=await keyAct(`${balance===null?'uncalibrate':'calibrate'}:${id}:`,'/calibrate',{expected_version:providerBox().view.version,account:id,
+    balance_usd:balance},{key,done:balance===null?'已取消':'已校准，往后的估算从这个数往下减'});
+  if(data&&keyUi.accounts[id]){keyUi.accounts={...keyUi.accounts,[id]:{...keyUi.accounts[id],balance_usd:''}};paintKeys();}
+}
+function openKeyForm(kind,provider,id='') {
+  keyUi.form={kind,provider,id};typedKey='';
+  if(provider==='compatible')keyUi.folds={...keyUi.folds,others:true};
+  sayKey('form:'+provider,'');
+  keyPanel()?.querySelector('[data-ai-form=key] input')?.focus();
+}
+function openAccount(id) {
+  const {account}=providerCardOf(id)||{};
+  if(!account)return;
+  const base=accountTexts(account);
+  keyUi.accounts={...keyUi.accounts,[id]:keyUi.accounts[id]?null:{...base,base,balance_usd:''}};
+  keyUi.messages={...keyUi.messages,['calibrate:'+id]:null};
+  sayKey('account:'+id,'');
+}
+const keyActions={
+  reload:()=>void loadProviders(),
+  add:({provider})=>openKeyForm('add',provider),
+  replace:({provider,id})=>openKeyForm('replace',provider,id),
+  'cancel-key':({provider})=>{keyUi.form=null;typedKey='';sayKey('form:'+provider,'');},
+  test:({provider,id})=>void testKey(id,provider),
+  up:({provider,id})=>void keyAct(`up:${provider}:${id}`,'/keys/move',{id,direction:-1},{key:'form:'+provider}).then(data=>data&&keysChanged()),
+  delete:({provider,id})=>void dropKey(id,provider),
+  account:({provider})=>openAccount(provider),
+  uncalibrate:({provider})=>void calibrate(provider,null),
+  seen:()=>{const ids=(providerBox().view?.notices||[]).filter(item=>!item.seen).map(item=>item.id);
+    void keyAct('seen::','/notices/seen',{ids},{key:'seen'});},
 };
-function contents(){
-  const rows=keys.map((k,i)=>`<li><strong>${e(types[k.type])}</strong> · ${e(k.note)} <small>•••• ${e(k.last4)}</small>${condition(k,k.id)}
-    <div>${button('测试','test',k.id)} ${button('上移','up',k.id,i===0)} ${button('下移','down',k.id,i===keys.length-1)}
-    ${button('替换','replace',k.id)} ${button('删除','delete',k.id)}</div></li>`).join('');
-  const providers=keys.length?keys.map(k=>k.type):defaults;
-  const label=loaded?`已配置 ${providers.length} 把 · ${new Set(providers).size} 类接口`:message?'读取失败':'读取中…';
-  const builtin=defaults.map(type=>`<li><strong>${e(types[type])}</strong><small>服务器内置</small>${condition({},type)}
-    <div>${button('测试','test',type)}</div></li>`).join('');
-  const top=`<h2>API 钥匙管理</h2><p class="key-count">${label}</p>`;
-  if(!loaded)return top+(message?`<p role="alert">${e(message)}</p>${button('重试','retry','')}`:'');
-  return `${top}
-    ${rows||builtin?`<ol>${rows||builtin}</ol>`:'<p class="muted">尚未添加钥匙</p>'}
-    ${keys.length>1?'<p class="muted">按顺序使用，用不了时自动换下一把。</p>':''}
-    <details class="key-add"><summary>添加钥匙</summary>
-    ${builtin?'<p>添加后将优先使用自定义列表，内置钥匙暂停使用。</p>':''}
-    <form id="ai-key-form" autocomplete="off"><label>类型<select class="input" name="type">
-    ${Object.entries(types).map(([id,name])=>`<option value="${id}">${name}</option>`).join('')}</select></label>
-    <label>备注<input class="input" name="note" maxlength="80" placeholder="例如：录音备用"></label>
-    <div data-compatible hidden><label>接口地址<input class="input" type="url" name="baseUrl" placeholder="https://api.deepseek.com/v1"></label>
-    <label>模型名<input class="input" name="model"></label></div>
-    <label>钥匙<input class="input" type="password" name="key" autocomplete="new-password" required></label>
-    <button class="btn primary">添加钥匙</button> ${button('取消','cancel','')}</form></details><small role="status">${e(message)}</small>`;
-}
-export function aiKeyPanel(){
-  generation++;
-  keys=[];defaults=[];loaded=false;message='';busy=testing=false;tested={};
-  return `<section class="card panel ai-settings" id="ai-key-settings">${contents()}</section>`;
-}
-function paint(){const node=document.querySelector('#ai-key-settings');if(node)node.innerHTML=contents();}
-function update(data){
-  keys=data.keys;defaults=keys.length?[]:data.defaultProviders??(data.serverDefaultOpenAi?['openai']:[]);
-  loaded=true;paint();
-}
-export async function loadKeyList(){
-  const token=++generation;
-  message='';paint();
-  try{const data=await apiNetwork('/ai-keys');if(token===generation)update(data);}
-  catch(error){if(token===generation){message=error.message;paint();}}
-}
-// 表单下面那行字；每把钥匙旁边的状态是另外的。
-function say(text){const status=document.querySelector('#ai-key-settings > [role=status]');if(status)status.textContent=text;}
-async function saveAiKey(route,body){
-  if(testing)say('正在测试钥匙，稍等一下再点');
-  if(busy)return;
-  const token=generation;
-  busy=true;
-  try{const data=await apiNetwork('/ai-keys/'+route,{method:'POST',body});
-    if(token!==generation)return;
-    message='已保存';update(data);void settingsChanged();}
-  catch(error){if(token!==generation)return;
-    message=error.message;say(message);}
-  finally{if(token===generation)busy=false;}
-}
-async function testKey(target){
-  const {id}=target.dataset,builtin=defaults.includes(id),token=generation;
-  // 只改这一行的字，正在填的新钥匙不受影响。
-  const show=text=>{tested={...tested,[id]:text};const node=target.closest('li')?.querySelector('[data-key-state]');if(node)node.textContent=text;};
-  busy=testing=true;show('正在测试…');
-  try{
-    const data=await apiNetwork('/ai-keys/test',{method:'POST',body:builtin?{type:id}:{id}});
-    if(token===generation){keys=data.keys;show(data.test.message);}
-  }catch(error){if(token===generation)show(error.message);}
-  finally{if(token===generation){busy=testing=false;say(message);}}
-}
-export function registerKeySettings(onChanged){
-  settingsChanged=onChanged;
-  document.addEventListener('change',event=>{
-    if(event.target.matches('#ai-key-form select'))event.target.form.querySelector('[data-compatible]').hidden=event.target.value!=='compatible';
+export function registerKeySettings(onChanged) {
+  keysChanged=onChanged;
+  const own=target=>target?.closest?.('#ai-key-settings');
+  document.addEventListener('click',event=>{
+    const target=event.target.closest?.('#ai-key-settings [data-ai-do]');
+    if(target)keyActions[target.dataset.aiDo]?.(target.dataset);
+  });
+  // 边填边记：同步、保存、别的卡片重画时，填的内容不丢。
+  document.addEventListener('input',event=>{
+    const {target}=event,form=target.closest?.('#ai-key-settings [data-ai-form]');
+    if(!form)return;
+    if(form.dataset.aiForm!=='key'){const id=form.dataset.provider;keyUi.accounts={...keyUi.accounts,[id]:{...keyUi.accounts[id],[target.name]:target.value}};}
+    else if(target.name==='key')typedKey=target.value;
+    else if(keyUi.form)keyUi.form={...keyUi.form,[target.name]:target.value};
   });
   document.addEventListener('submit',event=>{
-    if(event.target.id!=='ai-key-form')return;
+    if(!own(event.target))return;
     event.preventDefault();
-    const fields=Object.fromEntries(new FormData(event.target));
-    if(event.target.dataset.replace)void saveAiKey('replace',{id:event.target.dataset.replace,key:fields.key});
-    else void saveAiKey('import',{keys:[fields]});
+    const {aiForm:kind,provider}=event.target.dataset;
+    // 数字框里打了别的字，浏览器只给空值：不能当成「没填」存上去。
+    if([...event.target.elements||[]].some(field=>field.validity?.badInput))
+      return sayKey((kind==='calibrate'?'calibrate:':'account:')+provider,'请填数字',true);
+    if(kind==='key')void saveKey(provider);
+    else if(kind==='account')void saveAccount(provider);
+    else {const raw=keyUi.accounts[provider]?.balance_usd??'';void calibrate(provider,raw===''?NaN:Number(raw));}
   });
-  document.addEventListener('click',event=>{
-    const target=event.target.closest?.('[data-key-action]');
-    if(!target)return;
-    const {keyAction:action,id}=target.dataset;
-    if(testing)say('正在测试钥匙，稍等一下再点');
-    if(busy)return;
-    if(action==='retry')return void loadKeyList();
-    if(action==='test')return void testKey(target);
-    if(action==='cancel')return paint();
-    if(action==='replace'){
-      paint();
-      const form=document.querySelector('#ai-key-form');
-      form.parentElement.open=true;
-      form.parentElement.querySelector('summary').textContent='替换钥匙';
-      form.dataset.replace=id;
-      for(const name of ['type','note','baseUrl','model'])form.elements[name].disabled=true;
-      const row=keys.find(k=>k.id===id);
-      form.elements.type.value=row.type;form.elements.note.value=row.note;
-      form.querySelector('button').textContent='保存替换';form.elements.key.focus();
-    }else if(action==='delete'){
-      if(confirm('删除这把 AI 钥匙？'))void saveAiKey('delete',{id});
-    }else void saveAiKey('move',{id,direction:action==='up'?-1:1});
-  });
+  document.addEventListener('toggle',event=>{
+    const {target}=event;
+    if(target.dataset?.aiFold&&own(target))keyUi.folds={...keyUi.folds,[target.dataset.aiFold]:target.open};
+  },true);
 }

@@ -1,4 +1,4 @@
-import {toast} from '../ui/toast.mjs';
+import {tellSwitch} from '../ai-switch-notices.mjs';
 import { clearArticleIndexes, resetSessionIndexes } from "./session-index-state.mjs";
 import { runtime, state } from "./state.mjs";
 import { sessionEnded } from "../pages/login.mjs";
@@ -49,14 +49,15 @@ async function apiTransport(path, opts, alive) {
     throw Object.assign(new Error("暂时无法连接网站，请检查网络后重试。"), {code: "NETWORK_UNAVAILABLE"});
   }
   alive?.();
-  if (response.ok && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
+  // 全局搜索用 POST 只是不想把字放进地址，什么都没改，手上读好的照旧用。
+  if (response.ok && path !== "/search" && !["GET", "HEAD"].includes((opts.method || "GET").toUpperCase())) {
     if (["/auth/login", "/auth/logout", "/auth/password", "/auth/setup", "/auth/sign-out", "/auth/sign-out-everywhere"].includes(path))
       resetSessionIndexes();
     else clearArticleIndexes();
   }
   const fallback=response.headers?.get?.('X-AI-Fallback');
-  if(response.ok && ['openai','gemini','compatible'].includes(fallback))
-    toast('已改用 '+{openai:'OpenAI',gemini:'Gemini',compatible:'OpenAI 兼容'}[fallback], false, true);
+  const changedTo={openai:'OpenAI',claude:'Claude',gemini:'Gemini',compatible:'OpenAI 兼容'}[fallback];
+  if(response.ok && changedTo)void tellSwitch(apiNetwork,'已改用 '+changedTo);
   let text;
   try {
     text = await readingText(response, alive);

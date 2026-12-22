@@ -9,7 +9,7 @@ const reads=new Set(['/auth/me','/ideas','/accounts','/account-profiles','/artic
   '/article-reconciliation','/todos','/todo-templates','/todo-preferences','/export','/note-suggest']);
 export function publicBusinessRoute(route,method) {
   if(method==='GET') return reads.has(route)||/^\/articles\/[^/]+$/.test(route)||/^\/unscheduled-todos(?:\/[^/]+)?$/.test(route);
-  if(method==='POST') return ['/accounts','/articles','/observations','/daily-metrics','/todos','/todo-templates','/todo-carry','/todo-parse','/note-suggest','/todo-command'].includes(route)||
+  if(method==='POST') return ['/accounts','/articles','/observations','/daily-metrics','/todos','/todo-templates','/todo-carry','/todo-parse','/note-suggest','/todo-command','/search'].includes(route)||
     /^\/todos\/[^/]+\/(restore|template)$/.test(route)||/^\/todo-templates\/[^/]+\/(archive|restore)$/.test(route)||route==='/unscheduled-todos'||/^\/unscheduled-todos\/[^/]+\/(restore|move|complete-today)$/.test(route);
   if(method==='PUT') return /^\/(accounts|articles)\/[^/]+$/.test(route);
   if(method==='PATCH') return route==='/articles'||route==='/todo-preferences'||/^\/todos\/[^/]+\/note$/.test(route)||/^\/unscheduled-todos\/[^/]+\/period$/.test(route)||/^\/(todos|todo-templates|unscheduled-todos)\/[^/]+$/.test(route);
@@ -78,7 +78,8 @@ export async function publicBusinessAccess(db,request,route,env,origin,{desktopT
     requireOrigin(request,origin);
     if(request.headers.get('X-Public-Business')!=='1') throw fail(403,'CSRF','公开写入需要同源业务请求');
   }
-  limitPublicBusiness(origin+':'+id,write);
+  // 搜索用 POST 只是为了不把字放进地址，它不写东西，不占保存的次数。
+  limitPublicBusiness(origin+':'+id,write&&route!=='/search');
   if(write&&!grant) request=await boundedRequest(request);
   if(!await db.prepare('SELECT id FROM matrix_users WHERE id=?').bind(id).first())
     throw fail(503,'CONFIGURATION','公开业务的数据归属尚未确认');

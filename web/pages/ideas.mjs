@@ -123,6 +123,13 @@ export async function loadIdeas(context) {
 export function setIdeasFilter(filter) {
   if (FILTERS.some(([id]) => id === filter)) { view.filter = filter; paint(); }
 }
+/** 从搜索结果点过来：换到这条所在的分类并展开，交回它的卡片；还没读到就是 null。 */
+export function showIdea(id) {
+  const item = view.items.find(row => row.id === id), filter = item && SINK[item.status] ? item.status : "open";
+  if (!item) return null;
+  if (view.filter !== filter || !view.open.has(id)) { view.filter = filter; view.open.add(id); paint(); }
+  return document.querySelector(`[data-idea="${CSS.escape(id)}"]`);
+}
 export function openIdeaMenu(trigger) {
   const item = view.items.find(row => row.id === trigger.dataset.id);
   if (item && !trigger.disabled) popover(trigger, ideaMenu(item), {menu: true, label: "这条想法"});

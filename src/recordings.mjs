@@ -411,7 +411,7 @@ async function transcribeRecordingSegment(db,env,row,seg,bytes,type) {
     catch { /* Google 不可用时，整份原声再交给原有的文件识别。 */ }
   }
   const minute=row.mode==='long'?Math.floor(seg.start_ms/60000):undefined;
-  const result=await transcribeAudio(db,env,bytes,env.REVIEW_AI_FETCH||fetch,minute,{recordingType:type});
+  const result=await transcribeAudio(db,env,bytes,env.REVIEW_AI_FETCH||fetch,minute,{recordingType:type,seconds:seg.duration_ms/1000});
   await countTranscribed(db,seg.duration_ms);
   return result;
 }
@@ -542,7 +542,8 @@ async function attachRecordedNote(store,owner,row,transcript,now) {
 async function organize(db,env,owner,transcript,lecture) {
   if(!transcript)return {ok:false,error:'没有文字可以整理'};
   try {
-    const result=lecture?await organizeLecture(env,transcript):await runReviewAi(db,owner,env,'recording',{},choice=>askOpenAi({env,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,
+    const result=lecture?await organizeLecture(env,transcript):await runReviewAi(db,owner,env,'recording',{},
+      choice=>askOpenAi({env,type:choice.type,baseUrl:choice.baseUrl,key:choice.key,model:choice.model,effort:choice.effort,
       system:ORGANIZE_SYSTEM,user:transcript.slice(0,60000),maxTokens:4000}));
     const parsed=parseOrganized(result.text,transcript);
     if(!parsed)return {ok:false,error:'整理结果无法读取'};
