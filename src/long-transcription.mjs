@@ -67,7 +67,6 @@ export async function completeLong(db,owner,id,raw) {
       AND changes()=? AND (SELECT count(*) FROM matrix_recording_segments WHERE recording_id=?)=?`,
       heard?'done':'failed',heard?null:NO_SPEECH,transcript||null,now,id,owner,row.status,row.error,row.version,lines.length,id,lines.length);
     store.expectChange();
-    if(heard)store.queue('DELETE FROM matrix_lecture_previews WHERE recording_id=?',id);
     return {actor:null,response:{id,status:heard?'done':'failed',version:row.version+1}};
   })).response;
 }

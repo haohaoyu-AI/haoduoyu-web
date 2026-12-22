@@ -173,7 +173,7 @@ const TOOLS=[
   {name:'api_request',description:['以网站主人的身份调用允许连接器访问的 /api/v1 接口。path 写 /api/v1 之后的部分。',
     '常用：/todos?date= · /unscheduled-todos ·（改待办文字：PATCH /todos/{id}/text，body {text,version}，日期和未来待办都适用，id、勾选、备注不变）· /note-entries?date=&category=（写入用 PUT /note-entries/{新uuid}，头 X-Note-Labels-Version: 3）·',
     '/daily-scores/{date} · /ai-reports · /work-reminders?date= · /focus/current · /focus/summary?period=day|week|month&date=&label= · /review/articles · /review/playbooks · /review/notes · /review/ai ·',
-    '/articles · /accounts · /observations · /daily-metrics。开启登录的网站还支持：GET /recordings/{id}（一条站内录音的转写和版本，caption_draft 是可能缺字的手机初稿，完成后以 transcript 为准）· GET /drive-archive/diaries/{id}（一篇归档日记）· GET /drive-archive/recordings?date=&text=1 · ',
+    '/articles · /accounts · /observations · /daily-metrics。开启登录的网站还支持：GET /recordings/{id}（一条站内录音的转写和版本）· GET /drive-archive/diaries/{id}（一篇归档日记）· GET /drive-archive/recordings?date=&text=1 · ',
     'GET /diary-inputs/{今天} · GET /assistant/week?from=&to= · /assistant/weekly · /assistant/heart-dialogue · /assistant/voice-summaries · POST /assistant/recording-date（优先用上面有名字的工具）。',
     'GET /assistant/me 可核对当前连接的权限、diary_body 和 transfer_tools。POST /assistant/diary-audio、/assistant/diary-audio-link 使用对应工具参数。PATCH /recordings/{id} 带 {title,version} 改录音标题。',
     '在开启登录的网站，按主人明确要求可删除任何作者的业务记录。先读再删，遇到冲突停止核对。DELETE /recordings/{id} 带 {version}，30 天内 POST /recordings/{id}/restore 找回。云盘原件不动。',

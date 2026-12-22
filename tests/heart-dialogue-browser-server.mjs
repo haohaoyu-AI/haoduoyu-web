@@ -28,7 +28,6 @@ const owner=(await app.db.prepare('SELECT id FROM matrix_users LIMIT 1').first()
 env={DB:app.db,SITE_ORIGIN:origin,LOGIN_REQUIRED:'1',PUBLIC_BUSINESS_MODE:'1',PUBLIC_BUSINESS_USER_ID:owner,DAILY_NOTES_OWNER_ID:owner,
   MEMOS_OWNER_ID:owner,PUBLIC_BUSINESS_ACCOUNT_IDS:'[]',RECORDING_LIBRARY:'1',DIARY_PAGE:'1',DRIVE_ARCHIVE_PRIVATE_READ:'1',
   DRIVE_ARCHIVE_SYNC_TOKEN:randomBytes(32).toString('hex')};
-if(process.argv.includes('--lecture'))env.RECORDING_AUDIO=app.db;
 const original='全人工合成的日记原文。'+'这是足够长的合成语音转写，以便检验总结和原文的分区。'.repeat(24);
 const diary='# 仿真日记\n\n## 得到大脑当天语音速记原文\n\n**🎙 录音 · 07:50**\n\n'+original+
   '\n\n## 网站当天碎碎念汇总\n\n**10:00**\n\n- 合成碎碎念一条。';
